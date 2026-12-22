@@ -2498,13 +2498,13 @@ def surfLayout (ms : List LMem) :
 
 -- the psABI's layout: bit-fields share a storage unit while they fit
 -- in one of their declared type, and the structure is aligned as it
-#guard surfLayout [.bits (some "a") .uint 3 false, .bits (some "b") .uint 5 false, .plain "c" (.int .int) false]
+#guard surfLayout [.bits (some "a") .uint 3 false, .bits (some "b") .uint 5 false, .plain "c" (.int .int) false 0]
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf0", 3, 5)])
 #guard coreLayout "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
   int main(void) { return 0; }" == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4)
 -- a bit-field that would cross a unit starts the next; `: 0` ends the unit
-#guard surfLayout [.plain "x" (.int .char) false, .bits (some "a") .uint 30 false, .bits none .int 0 false,
+#guard surfLayout [.plain "x" (.int .char) false 0, .bits (some "a") .uint 30 false, .bits none .int 0 false,
     .bits (some "f") .bool 1 false, .bits none .uint 3 false, .bits (some "b") .int 31 false]
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4,
     [("a", ".bf0", 24, 30), ("f", ".bf0", 56, 1), ("b", ".bf0", 88, 31)])
@@ -2513,7 +2513,7 @@ def surfLayout (ms : List LMem) :
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
 -- a named bit-field of a union is at its first bit, in a member of the
 -- core type of its own (§6.7.2.1p16); the union is aligned as its type
-#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false, .plain "c" (.int .char) false,
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false, .plain "c" (.int .char) false 0,
     .bits none .int 0 false, .bits (some "b") .int 12 false]).map (fun p =>
       (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width)))
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4,
@@ -4966,5 +4966,38 @@ def asgB : Ast.Expr := setB g' (.unary "*" pg')
 -- would evaluate the pointer twice
 #guard lunitOf "struct P { int x; }; int main(void) { struct P a = { 1 }, b = { 2 }, *p = &a; return (*p = b).x; }" == none
 #guard coreRun "struct P { int x; }; int main(void) { struct P a = { 1 }, b = { 2 }, *p = &a; return (*p = b).x; }" == some 2
+
+-- alignment specifiers of members (§6.7.5): with a type name and a
+-- constant expression, the strictest of several (§6.7.5p6), `_Alignas(0)`,
+-- in structures, unions, anonymous ones, after bit-fields and in a block
+def alMem : String := "typedef struct { long long l; long double d; } max; enum { A = 8 };
+typedef struct block { unsigned long size; _Alignas(max) struct block *next; char tag; } block_t;
+struct s { char c; _Alignas(A) char d; char e; _Alignas(int) const char f; }; union u { _Alignas(8) char c; short s; };
+struct b { unsigned p : 3; const _Alignas(4) _Alignas(short) char r; unsigned v : 5; }; struct w { char a; _Alignas(4) struct { char p, q; }; _Alignas(0) char z; };
+static int off(const void *b, const void *m) { return (int)((const char *)m - (const char *)b); }
+int main(void) { static block_t pool[2]; struct s s = { 1, 2, 3, 4 }; struct b b = { 5, 7, 21 }; struct w w = { 1, { 2, 3 }, 4 };
+  struct t { char a; _Alignas(16) char b; } t = { 1, 2 }; pool[0].next = &pool[1]; pool[1].tag = 3; b.v++;
+  return off(pool, &pool[0].next) + pool[0].next->tag + off(&s, &s.d) + off(&s, &s.f) + s.d + s.f + off(&b, &b.r) + b.p + b.r + b.v
+    + off(&w, &w.q) + w.q + off(&w, &w.z) + off(&t, &t.b) + t.b + (int)(sizeof(union u) + _Alignof(block_t) + sizeof t); }"
+#guard lunitOf alMem == some ["off", "main"]
+#guard coreRun alMem == some 171
+-- none for a bit-field, not even `_Alignas(0)` (§6.7.5p2); an alignment is
+-- 0 or one the implementation has (§6.7.5p3), not less than the type's
+-- (§6.7.5p4), of an array that of its elements
+#guard bothReject "struct s { _Alignas(8) int b : 3; }; int main(void) { return 0; }"
+#guard bothReject "struct s { _Alignas(0) int b : 3; }; int main(void) { return 0; }"
+#guard bothReject "struct s { _Alignas(3) char b; }; int main(void) { return 0; }"
+#guard bothReject "struct s { _Alignas(32) char b; }; int main(void) { return 0; }"
+#guard bothReject "struct s { _Alignas(2) int b; }; int main(void) { return 0; }"
+#guard bothReject "struct s { int n; _Alignas(short) int b[]; }; int main(void) { return 0; }"
+#guard bothReject "struct s { _Alignas(1) struct { int b; }; }; int main(void) { return 0; }"
+#guard bothReject "typedef _Alignas(0) int t; int main(void) { return 0; }"
+#guard bothReject "int f(_Alignas(0) int x) { return x; } int main(void) { return f(0); }"
+#guard bothReject "_Alignas(0) int f(void) { return 0; } int main(void) { return f(); }"
+#guard bothReject "int main(void) { register _Alignas(0) int x = 0; return x; }"
+-- the weaker of two specifiers has no effect (§6.7.5p6)
+#guard lunitOf "struct s { _Alignas(1) _Alignas(int) int b; }; int main(void) { return 0; }" == some ["main"]
+-- alignment specifiers of objects are not of the fragment
+#guard lunitOf "_Alignas(8) char c; int main(void) { return c; }" == none
 
 end SemTests

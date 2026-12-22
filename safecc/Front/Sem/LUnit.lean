@@ -75,10 +75,10 @@ theorem lfields_stats : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Str
   | blk, σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     have h2 := lfields_stats hr
-    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
-    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, pre, hpre, rfl, h1, -⟩
+    obtain ⟨d', _, _, _, _, -, -, -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, pre, -, rfl, h1, -, hlt⟩
     · exact h2
-    rcases hpre with rfl | rfl <;> exact h2.trans (ldefine_stats h1)
+    exact h2.trans (ldefine_stats h1)
 end
 
 theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : Option String}

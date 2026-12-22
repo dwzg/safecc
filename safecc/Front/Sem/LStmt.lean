@@ -670,20 +670,23 @@ without (§6.7.2.1p4, p12), `const`-qualified or not; or an anonymous
 structure or union of the
 type `t` (§6.7.2.1p13), whose members are members of the type that
 contains it, `const`-qualified or not (then they are, §6.5.2.3p3); or a flexible array member `x`, an array of unknown size
-of elements of type `t`, `const`-qualified or not (§6.7.2.1p18). -/
+of elements of type `t`, `const`-qualified or not (§6.7.2.1p18). But for a
+bit-field, which may have none (§6.7.5p2), `a` is the strictest alignment
+of the alignment specifiers of the declaration (§6.7.5p6), or 0 if they
+ask for none. -/
 inductive LMem where
-  | plain (x : String) (t : CType) (c : Bool)
+  | plain (x : String) (t : CType) (c : Bool) (a : Nat)
   | bits (x : Option String) (k : IntKind) (w : Nat) (c : Bool)
-  | anon (t : CType) (c : Bool)
-  | flex (x : String) (t : CType) (c : Bool)
+  | anon (t : CType) (c : Bool) (a : Nat)
+  | flex (x : String) (t : CType) (c : Bool) (a : Nat)
 
-/-- A member declarator `x` of type `t`, `const`-qualified or not: a
-flexible array member if `t` is an array of unknown size
-(§6.7.2.1p18), an ordinary member otherwise. -/
-def flexOr (x : String) (t : CType) (c : Bool) : LMem :=
+/-- A member declarator `x` of type `t`, `const`-qualified or not, with
+the alignment `a`: a flexible array member if `t` is an array of unknown
+size (§6.7.2.1p18), an ordinary member otherwise. -/
+def flexOr (x : String) (t : CType) (c : Bool) (a : Nat) : LMem :=
   match t with
-  | .array e 0 => .flex x e c
-  | _ => .plain x t c
+  | .array e 0 => .flex x e c a
+  | _ => .plain x t c a
 
 /-- Whether a member declaration is a flexible array member (§6.7.2.1p18). -/
 def LMem.isFlex : LMem → Bool
@@ -709,7 +712,7 @@ those of the members of an anonymous structure or union
 def LMem.names (σ : PEnv) : LMem → List String
   | .plain x .. => [x]
   | .bits x .. => x.toList
-  | .anon t _ => σ.srcNames Elab.fuel t
+  | .anon t .. => σ.srcNames Elab.fuel t
   | .flex x .. => [x]
 
 /-- Whether `t` is a real floating type (§6.2.5p10) or an array of a
@@ -724,7 +727,7 @@ array member, nor a member of a floating type or an array of one
 (`fltTy`), which the fragment has only in the types of file scope. -/
 def LMem.inBlock : LMem → Bool
   | .flex .. => false
-  | .plain _ t _ => !fltTy t
+  | .plain _ t .. => !fltTy t
   | _ => true
 
 theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex = false
@@ -735,7 +738,7 @@ theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex =
 whether `const`-qualified. -/
 def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
   ms.filterMap fun
-    | .plain x t c => some (x, t, c)
+    | .plain x t c _ => some (x, t, c)
     | _ => none
 
 /-- A member declaration of the fragment at file scope (§6.7.2.1p1),
@@ -751,14 +754,17 @@ or without (§6.7.2.1p12). Without a declarator, an anonymous structure
 or union (§6.7.2.1p13), `const`-qualified or not: `lfields` reads the definition of a structure or
 union type without a tag (`ldefine`) and then the member declaration as
 with the type the name `tagOf none` names, which no tag of the source
-is (§6.4.2.1p1). -/
-def lfield (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+is (§6.4.2.1p1). The alignment specifiers of the declaration, which are not
+among the specifiers here, ask for the alignment `al`, or there are none
+(`lalign`, §6.7.5); a bit-field may have none (§6.7.5p2). -/
+def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
     Ast.StructDecl → Option LMem
-  | .field specs [.mk d none] => (lmdeclr sz st td specs d).map fun (x, t, c) => flexOr x t c
+  | .field specs [.mk d none] =>
+    (lmdeclr sz st td specs d).map fun (x, t, c) => flexOr x t c (al.getD 0)
   | .field specs [.mk (.mk [] dd) (some we)] =>
     match lbase st td specs, sz we with
     | some (.int k, q), some w =>
-      if 0 ≤ w then
+      if 0 ≤ w ∧ al = none then
         match dd with
         | .ident x => some (.bits (some x) k w.toNat q)
         | .none => some (.bits none k w.toNat q)
@@ -770,7 +776,7 @@ def lfield (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind
     | some (_, y, _) =>
       if y = Elab.anonTag then
         match lbase st td specs with
-        | some (.composite k c, q) => some (.anon (.composite k c) q)
+        | some (.composite k c, q) => some (.anon (.composite k c) q (al.getD 0))
         | _ => none
       else none
     | none => none
@@ -812,6 +818,33 @@ def LPack.close (p : LPack) : LPack :=
                   cur := st + ((p.bitpos + 7) / 8 - st), runs := p.runs + 1 }
   | none => p
 
+/-- A member of the type's alignment `al` that is declared with the
+alignment `a` (§6.7.5p6, 0 for none) comes next, at an offset that is a
+multiple of both. If that is not the next offset a multiple of `al`, the
+bytes before it are padding (§6.7.2.1p15), a member of the core type that
+no member of the source is called (`isRunMember`); so the core type has the
+member at that offset, though its type does not ask for it. -/
+def LPack.pad (p : LPack) (al a : Nat) : LPack :=
+  if alignUp p.cur (max al a) > alignUp p.cur al then
+    { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) (alignUp p.cur (max al a) - p.cur) }],
+             cur := alignUp p.cur (max al a), runs := p.runs + 1 }
+  else p
+
+/-- The layout `p` with an ordinary member of the size `sz` and the
+alignment `al` next, declared with the alignment `a` (`LPack.pad`), as the
+member `m` of the core type: after the bit-fields before it, at the next
+offset the alignments allow in a structure, at offset 0 in a union
+(`u`, §6.7.2.1p15, p16). The type is aligned as the member is
+(§6.7.5p6). -/
+def LPack.add (p : LPack) (u : Bool) (sz al a : Nat) (m : Member) (cqs : List String) : LPack :=
+  let p' := if u then p.close else p.close.pad al a
+  { p' with
+    ms := p'.ms ++ [m]
+    cur := (if u then 0 else alignUp p.close.cur (max al a)) + sz
+    start := none
+    align := max p.align a
+    cqs := cqs }
+
 /-- The members of the core type at the end of the layout: the run of
 bit-fields in progress is the last, if it has bytes. -/
 def LPack.final (p : LPack) : List Member :=
@@ -826,8 +859,9 @@ def LPack.final (p : LPack) : List Member :=
 (`u` true)** (§6.7.2.1p11, p15–p17; implementation-defined, the
 psABI's, RISC-V ELF psABI, "Bit-fields"), with the types `E`. An
 ordinary member of a structure is at the next offset its type's
-alignment allows, after the bit-fields before it; that of a union at
-offset 0. The bit-fields of a structure that follow each other are
+alignment and that of its alignment specifiers allow (§6.7.5p6), after the
+bit-fields before it; that of a union at
+offset 0 (`LPack.add`). The bit-fields of a structure that follow each other are
 allocated from the least significant bit of the first byte after the
 members before them on, each inside a unit of its declared type
 aligned as that type (a unit of the size of the type, at an offset
@@ -846,23 +880,15 @@ laid out as if it were omitted, but aligned as its elements are too
 (`PEnv.defCore` puts it after the others). -/
 def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Option LPack
   | p, [] => some p
-  | p, .plain x t _ :: ms =>
+  | p, .plain x t _ a :: ms =>
     match sizeAlign dm E t with
-    | some (sz, al) =>
-      lpack dm E u { p.close with
-        ms := p.close.ms ++ [{ name := x, ty := t }]
-        cur := (if u then 0 else alignUp p.close.cur al) + sz
-        start := none
-        cqs := p.cqs } ms
+    | some (sz, al) => lpack dm E u (p.add u sz al a { name := x, ty := t } p.cqs) ms
     | none => none
-  | p, .anon t c :: ms =>
+  | p, .anon t c a :: ms =>
     match sizeAlign dm E t with
     | some (sz, al) =>
-      lpack dm E u { p.close with
-        ms := p.close.ms ++ [{ name := s!".{p.ms.length}", ty := t }]
-        cur := (if u then 0 else alignUp p.close.cur al) + sz
-        start := none
-        cqs := if c then s!".{p.ms.length}" :: p.cqs else p.cqs } ms
+      lpack dm E u (p.add u sz al a { name := s!".{p.ms.length}", ty := t }
+        (if c then s!".{p.ms.length}" :: p.cqs else p.cqs)) ms
     | none => none
   | p, .bits x k w c :: ms =>
     if u then
@@ -893,9 +919,10 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
                    cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs }
         | none => p
       lpack dm E u { p' with start := some st, bitpos := bp + w } ms
-  | p, .flex x t c :: ms =>
+  | p, .flex x t c a :: ms =>
     match sizeAlign dm E t with
-    | some (_, al) => lpack dm E u { p with flex := some (x, t, c), falign := al, align := max p.align al } ms
+    | some (_, al) =>
+      lpack dm E u { p with flex := some (x, t, c), falign := max a al, align := max (max p.align a) (max a al) } ms
     | none => none
 
 /-- Pointers that are not `volatile` to a structure or union type,
@@ -925,6 +952,14 @@ pointers to structure or union types that need not be complete yet, or
 to functions (`incPtr`, §6.2.5p20, §6.7.2.1p3). -/
 def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t || incPtr t
 
+/-- Alignment specifiers that ask for the alignment `a`, or 0, may stand in
+the declaration of a member or an object of type `t` (§6.7.5p4): they do
+not ask for less than the type needs. -/
+def alOk (dm : DataModel) (E : TypeEnv) (t : CType) (a : Nat) : Bool :=
+  a == 0 || match sizeAlign dm E t with
+    | some (_, al) => decide (al ≤ a)
+    | none => false
+
 /-- A member declaration of the fragment with the types `E`: an
 ordinary member of a complete type of the fragment (`memTy`: an object
 type of the fragment, a real floating type or an array of one, or a
@@ -936,18 +971,19 @@ positive if it has a name (§6.7.2.1p4), of which an expression of the
 fragment designates those of the types `bfType` (`bfOf`); an anonymous structure or
 union of a complete type (§6.7.2.1p13); a flexible array member of
 elements of a complete object type of the fragment (§6.7.2.1p18,
-§6.7.6.2p1). No name is one of the
+§6.7.6.2p1). None is declared with a weaker alignment than that of its type
+(`alOk`, §6.7.5p4). No name is one of the
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
-  | .plain x t _ => memTy E t && !Elab.isRunMember x && !x.startsWith "."
+  | .plain x t _ a => memTy E t && !Elab.isRunMember x && !x.startsWith "." && alOk dm E t a
   | .bits x k w _ =>
     decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
       x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."
-  | .anon t _ =>
+  | .anon t _ a =>
     match t with
-    | .composite .. => objTy E t
+    | .composite .. => objTy E t && alOk dm E t a
     | _ => false
-  | .flex x t _ => objTy E t && !Elab.isRunMember x && !x.startsWith "."
+  | .flex x t _ a => objTy E t && !Elab.isRunMember x && !x.startsWith "." && alOk dm E t a
 
 /-- The names of the tags `σ` with the name `y` declaring the structure
 or union type of the kind `k` and the core tag `c` (§6.2.1p7, §6.7.2.3p6):
@@ -1004,8 +1040,8 @@ def flexShape (σ : PEnv) (k : CompositeKind) (ms : List LMem) : Bool :=
   (!ms.any (·.isFlex) ||
     (k == .struct && decide (2 ≤ (ms.flatMap (LMem.names σ)).length))) &&
   ms.all fun
-    | .plain _ (.array t _) _ => !σ.flexIn Elab.fuel t
-    | .plain _ t _ | .anon t _ => k == .union || !σ.flexIn Elab.fuel t
+    | .plain _ (.array t _) .. => !σ.flexIn Elab.fuel t
+    | .plain _ t .. | .anon t .. => k == .union || !σ.flexIn Elab.fuel t
     | _ => true
 
 /-- The flexible array member of the structure type of the kind `k` and
@@ -1053,6 +1089,104 @@ def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
           flex := flexEntry dm σ.tags k c p ++ σ.flex }
     | none => none
   else none
+
+/-- Whether a declaration specifier is an alignment specifier (§6.7.5p1). -/
+def isAl : Ast.Spec → Bool
+  | .alignasT _ | .alignasE _ => true
+  | _ => false
+
+/-- Whether a declaration specifier may declare a tag or enumeration
+constants (§6.7.2.1, §6.7.2.2, §6.7.2.3p7). -/
+def isTagSpec : Ast.Spec → Bool
+  | .su .. | .suRef .. | .enum .. => true
+  | _ => false
+
+/-- The alignment an alignment specifier asks for (§6.7.5p3, p5), with the
+tags `st`, the typedef names `td` and the types `E` in scope: that of the
+type a type name of the fragment (`ltyName`) names, `_Alignas(T)`, which
+is `_Alignas(_Alignof(T))`; or the value `sz` gives an integer constant
+expression, one of the alignments the implementation has, the powers of two
+up to 16, the alignment of `max_align_t` (the psABI's, §6.2.8p2, p3); or 0,
+which has no effect (§6.7.5p6). -/
+def lalignOf (dm : DataModel) (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (E : TypeEnv) : Ast.Spec → Option Nat
+  | .alignasT tn =>
+    match ltyName st td tn with
+    | some t => (sizeAlign dm E t).map (·.2)
+    | none => none
+  | .alignasE e =>
+    match sz e with
+    | some v => if v ∈ [0, 1, 2, 4, 8, 16] then some v.toNat else none
+    | none => none
+  | _ => none
+
+/-- The alignment that the alignment specifiers among the declaration
+specifiers `ss` ask for, each of an alignment that `f` gives (`lalignOf`):
+the strictest one (§6.7.5p6), or `none` if there are none; and the other
+specifiers. Those of the fragment come before a specifier with a tag or an
+enumerator list, which may declare what they would name. -/
+def lalign (f : Ast.Spec → Option Nat) : List Ast.Spec → Option (Option Nat × List Ast.Spec)
+  | [] => some (none, [])
+  | s :: ss =>
+    if isAl s then
+      match f s, lalign f ss with
+      | some a, some (o, ss') => some (some (max a (o.getD 0)), ss')
+      | _, _ => none
+    else if isTagSpec s then if ss.any isAl then none else some (none, s :: ss)
+    else (lalign f ss).map fun r => (r.1, s :: r.2)
+
+/-- The alignment specifiers of a member declaration (`lalign`), with the
+identifiers in scope `σ`. -/
+def PEnv.malign (dm : DataModel) (σ : PEnv) : List Ast.Spec → Option (Option Nat × List Ast.Spec) :=
+  lalign (lalignOf dm (lsize dm σ.ecs) σ.stags σ.tds σ.tags)
+
+/-- The specifiers `const`, if `q`. -/
+def constIf (q : Bool) : List Ast.Spec := if q then [.qual "const"] else []
+
+/-- Declaration specifiers of the fragment that define a structure or union
+type (§6.7.2.1p1), with the qualifier `const` before the definition or not
+(§6.7.3p5): whether `const` is there, whether it is a union, its tag, if
+any, and its member declarations. -/
+def lsuDef : List Ast.Spec → Option (Bool × Bool × Option String × List Ast.StructDecl)
+  | [.su u tag ms] => some (false, u, tag, ms)
+  | [.qual "const", .su u tag ms] => some (true, u, tag, ms)
+  | _ => none
+
+theorem lsuDef_some {ss : List Ast.Spec} {q u : Bool} {tag : Option String} {ms : List Ast.StructDecl}
+    (h : lsuDef ss = some (q, u, tag, ms)) : ss = constIf q ++ [.su u tag ms] := by
+  unfold lsuDef at h
+  split at h <;> cases h <;> rfl
+
+theorem lalign_size {f : Ast.Spec → Option Nat} : ∀ {ss : List Ast.Spec} {o : Option Nat}
+    {ss' : List Ast.Spec}, lalign f ss = some (o, ss') → sizeOf ss' ≤ sizeOf ss
+  | [], o, ss', h => by simp only [lalign, Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; exact Nat.le_refl _
+  | s :: ss, o, ss', h => by
+    unfold lalign at h
+    split at h
+    · split at h
+      · rename_i h1
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        have := lalign_size h1
+        rw [← h.2]; simp only [List.cons.sizeOf_spec]; omega
+      · cases h
+    · split at h
+      · split at h
+        · cases h
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          rw [← h.2]; exact Nat.le_refl _
+      · obtain ⟨⟨o1, ss1⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at h2
+        have := lalign_size h1
+        rw [← h2.2]; simp only [List.cons.sizeOf_spec]; omega
+
+/-- The members of a definition that the specifiers of a member declaration
+have are smaller than the declaration. -/
+theorem malign_size {dm : DataModel} {σ : PEnv} {specs ss : List Ast.Spec} {al : Option Nat} {q u : Bool}
+    {tag : Option String} {ms : List Ast.StructDecl} (h1 : σ.malign dm specs = some (al, ss))
+    (h2 : lsuDef ss = some (q, u, tag, ms)) : 1 + sizeOf ms < sizeOf specs := by
+  have := lalign_size h1
+  rw [lsuDef_some h2] at this
+  cases q <;> simp [constIf] at this <;> omega
 
 mutual
 /-- **The definition of a structure or union type** (§6.7.2.1,
@@ -1102,6 +1236,7 @@ def ldefine (dm : DataModel) (blk : Bool) (σ : PEnv) (u : Bool) :
     | some (σ', ms) =>
       σ'.defCore dm (if u then .union else .struct) Elab.anonTag (Elab.blockTag Elab.anonTag σ.ntag) ms
     | none => none
+termination_by _ members => (sizeOf members, 1)
 
 /-- The member declarations `members` of a structure or union type, at
 file scope or, if `blk`, in a block, one after the other, with the
@@ -1115,28 +1250,40 @@ there (`lmemOk`, §6.7.2.1p3), not a flexible array member in a block
 or one that defines a structure or union type (`ldefine`), with the
 qualifier `const` before it or not (§6.7.3p5), whose name
 is in scope after it (§6.2.1p4, p7) and which then declares the member
-as with that name (§6.7.2.3p9). The identifiers in scope after them,
+as with that name (§6.7.2.3p9). A declaration may have alignment
+specifiers (`PEnv.malign`, §6.7.5), before the definition of a type if it
+has one. The identifiers in scope after them,
 and their members. -/
 def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
     List Ast.StructDecl → Option (PEnv × List LMem)
   | [] => some (σ, [])
   | .field specs ds :: rest =>
-    match (match specs with
-      | [.su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-      | [.qual "const", .su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 =>
-          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-      | _ => some (σ, .field specs ds)) with
-    | some (σ1, d) =>
-      match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
-      | some m =>
-        if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
-          (lfields dm blk σ1 rest).map fun r => (r.1, m :: r.2)
-        else none
-      | none => none
+    match h1 : σ.malign dm specs with
     | none => none
+    | some (al, ss) =>
+      match (match h2 : lsuDef ss with
+        | some (q, u, tag, ms) =>
+          (ldefine dm blk σ u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+        | none => some (σ, .field ss ds)) with
+      | some (σ1, d) =>
+        match lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        | some m =>
+          if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
+            (lfields dm blk σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2)
+          else none
+        | none => none
+      | none => none
   | .assert .. :: _ => none
+termination_by members => (sizeOf members, 0)
+decreasing_by
+  · have := malign_size h1 h2
+    apply Prod.Lex.left
+    simp only [List.cons.sizeOf_spec, Ast.StructDecl.field.sizeOf_spec]
+    omega
+  · apply Prod.Lex.left
+    simp only [List.cons.sizeOf_spec]
+    omega
 end
 
 /-- The identifiers `σ` in a block after the definition of a structure or
@@ -1783,7 +1930,7 @@ variable {dm : DataModel}
 theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
     (ms.filterMap LMem.name?).Sublist (ms.flatMap (LMem.names σ))
   | [] => List.Sublist.slnil
-  | .plain x t c :: ms => by
+  | .plain x t c a :: ms => by
     simpa [LMem.name?, LMem.names] using names_sublist σ ms
   | .bits x k w c :: ms => by
     cases x with
@@ -1792,10 +1939,10 @@ theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
         List.nil_append]
       exact names_sublist σ ms
     | some y => simpa [LMem.name?, LMem.names] using names_sublist σ ms
-  | .anon t c :: ms => by
+  | .anon t c a :: ms => by
     simp only [List.filterMap_cons, LMem.name?, List.flatMap_cons]
     exact (names_sublist σ ms).trans (List.sublist_append_right _ _)
-  | .flex x t c :: ms => by
+  | .flex x t c a :: ms => by
     simpa [LMem.name?, LMem.names] using names_sublist σ ms
 
 theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
@@ -1841,18 +1988,19 @@ identifiers in scope after it, with the type it defines, if any
 (§6.2.1p4), and its member. -/
 def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option (PEnv × LMem)
   | .field specs ds =>
-    match (match specs with
-      | [.su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-      | [.qual "const", .su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 =>
-          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-      | _ => some (σ, .field specs ds)) with
-    | some (σ1, d) =>
-      match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
-      | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
-      | none => none
+    match σ.malign dm specs with
     | none => none
+    | some (al, ss) =>
+      match (match lsuDef ss with
+        | some (q, u, tag, ms) =>
+          (ldefine dm blk σ u tag ms).map fun σ1 =>
+            (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+        | none => some (σ, .field ss ds)) with
+      | some (σ1, d) =>
+        match lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
+        | none => none
+      | none => none
   | .assert .. => none
 
 theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : List Ast.StructDecl) :
@@ -1861,114 +2009,84 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
   cases d with
   | assert => simp [lfields, lfstep]
   | field specs ds =>
-    have hsimp : ∀ (σ1 : PEnv) (d : Ast.StructDecl), (match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
-        | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
-            (lfields dm blk σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2) else none
-        | none => none) = ((match lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
-          | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
-          | none => none).bind fun (r : PEnv × LMem) =>
-            (lfields dm blk r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) := by
-      intro σ1 d
-      cases lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
-      | none => rfl
-      | some m => simp only; split <;> simp
-    by_cases hn : ∃ u tag ms, specs = [.su u tag ms]
-    · obtain ⟨u, tag, ms, rfl⟩ := hn
-      rw [lfields.eq_2]
-      simp only [lfstep]
-      cases ldefine dm blk σ u tag ms with
-      | none => rfl
-      | some σ1 => exact hsimp σ1 _
-    by_cases hq : ∃ u tag ms, specs = [.qual "const", .su u tag ms]
-    · obtain ⟨u, tag, ms, rfl⟩ := hq
-      rw [lfields.eq_3]
-      simp only [lfstep]
-      cases ldefine dm blk σ u tag ms with
-      | none => rfl
-      | some σ1 => exact hsimp σ1 _
-    · rw [lfields.eq_4 _ _ _ _ _ _ (fun u tag ms h => hn ⟨u, tag, ms, h⟩)
-        (fun u tag ms h => hq ⟨u, tag, ms, h⟩)]
-      simp only [lfstep]
-      have e : (match specs with
-          | [.su u tag ms] =>
-            (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-          | [.qual "const", .su u tag ms] =>
+    rw [lfields.eq_2]
+    simp only [lfstep]
+    split
+    · rename_i h1; simp only [h1]; rfl
+    · rename_i al ss h1
+      simp only [h1]
+      have e : (match h2 : lsuDef ss with
+          | some (q, u, tag, ms) =>
             (ldefine dm blk σ u tag ms).map fun σ1 =>
-              (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-          | _ => some (σ, .field specs ds)) = some (σ, .field specs ds) := by
-        split
-        · rename_i u tag ms
-          exact absurd ⟨u, tag, ms, rfl⟩ hn
-        · rename_i u tag ms
-          exact absurd ⟨u, tag, ms, rfl⟩ hq
-        · rfl
+              (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+          | none => some (σ, .field ss ds)) = (match lsuDef ss with
+          | some (q, u, tag, ms) =>
+            (ldefine dm blk σ u tag ms).map fun σ1 =>
+              (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
+          | none => some (σ, .field ss ds)) := by
+        split <;> rename_i h2 <;> simp only [h2]
       rw [e]
-      exact hsimp σ _
+      split
+      · rename_i σ1 d _
+        cases lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        | none => rfl
+        | some m => simp only; split <;> simp
+      · rfl
 
 /-- The specifiers before the definition of a structure or union type in a
-member declaration of the fragment (`lfields`): none, or `const`
-(§6.7.3). -/
+member declaration of the fragment (`lfields`), but alignment specifiers:
+none, or `const` (§6.7.3). -/
 def SuPre (pre : List Ast.Spec) : Prop := pre = [] ∨ pre = [.qual "const"]
 
-/-- What `lfields` reads from a member declaration: a member declaration
-of the fragment, or one that defines a type (`ldefine`) and declares a
-member of it, as with its name. -/
+theorem SuPre.constIf (q : Bool) : SuPre (Sem.constIf q) := by
+  cases q
+  · exact .inl rfl
+  · exact .inr rfl
+
+/-- What `lfields` reads from a member declaration, of the specifiers `ss`
+but for its alignment specifiers, which ask for the alignment `al`: a
+member declaration of the fragment, or one that defines a type
+(`ldefine`) and declares a member of it, as with its name. -/
 theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
     (h : lfstep dm blk σ d = some (σ1, m)) :
-    ∃ d', lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d' = some m ∧ lmemOk dm σ1.tags m = true ∧
-      (blk = true → m.inBlock = true) ∧
-      ((σ1 = σ ∧ d' = d) ∨ ∃ u tag members ds pre, SuPre pre ∧ d = .field (pre ++ [.su u tag members]) ds ∧
-        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds) := by
+    ∃ d' al specs ss ds, lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d' = some m ∧
+      lmemOk dm σ1.tags m = true ∧
+      (blk = true → m.inBlock = true) ∧ d = .field specs ds ∧ σ.malign dm specs = some (al, ss) ∧
+      ((σ1 = σ ∧ d' = .field ss ds) ∨ ∃ u tag members pre, SuPre pre ∧ ss = pre ++ [.su u tag members] ∧
+        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds ∧
+        sizeOf members < sizeOf d) := by
   cases d with
   | assert => simp [lfstep] at h
   | field specs ds =>
-  have key : ∀ σ1 d', (match specs with
-      | [.su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-      | [.qual "const", .su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 =>
-          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-      | _ => some (σ, .field specs ds)) = some (σ1, d') →
-      ((σ1 = σ ∧ d' = .field specs ds) ∨ ∃ u tag members ds' pre, SuPre pre ∧ Ast.StructDecl.field specs ds =
-        .field (pre ++ [.su u tag members]) ds' ∧
-        ldefine dm blk σ u tag members = some σ1 ∧ d' = .field (pre ++ [.suRef u (tagOf tag)]) ds') := by
-    intro σ1 d' hst
-    split at hst
-    · rename_i u tag members
-      obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
-      simp only [Prod.mk.injEq] at he
-      obtain ⟨rfl, rfl⟩ := he
-      exact .inr ⟨u, tag, members, ds, [], .inl rfl, rfl, h1, rfl⟩
-    · rename_i u tag members
-      obtain ⟨σ1', h1, he⟩ := Option.map_eq_some_iff.1 hst
-      simp only [Prod.mk.injEq] at he
-      obtain ⟨rfl, rfl⟩ := he
-      exact .inr ⟨u, tag, members, ds, [.qual "const"], .inr rfl, rfl, h1, rfl⟩
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hst
-      obtain ⟨rfl, rfl⟩ := hst
-      exact .inl ⟨rfl, rfl⟩
   simp only [lfstep] at h
-  generalize hst : (match specs with
-      | [.su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-      | [.qual "const", .su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 =>
-          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-      | _ => some (σ, .field specs ds)) = o at h
-  rcases o with _ | ⟨σ1', d'⟩
+  split at h
   · cases h
-  · simp only at h
-    rcases hm : lfield (lsize dm σ1'.ecs) σ1'.stags σ1'.tds d' with _ | m'
-    · rw [hm] at h; cases h
-    · rw [hm] at h
-      simp only at h
+  rename_i al ss h1
+  split at h
+  · rename_i σ1' d' hst
+    split at h
+    · rename_i m' hm
       split at h
       · rename_i hok
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hok
-        exact ⟨d', hm, hok.1, fun hb => hok.2.resolve_left (by simp [hb]), key _ d' hst⟩
+        refine ⟨d', al, specs, ss, ds, hm, hok.1, fun hb => hok.2.resolve_left (by simp [hb]), rfl, h1, ?_⟩
+        split at hst
+        · rename_i q u tag ms h2
+          obtain ⟨σ2, h3, he⟩ := Option.map_eq_some_iff.1 hst
+          simp only [Prod.mk.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          refine .inr ⟨u, tag, ms, _, .constIf q, lsuDef_some h2, h3, rfl, ?_⟩
+          have := malign_size h1 h2
+          simp only [Ast.StructDecl.field.sizeOf_spec]
+          omega
+        · simp only [Option.some.injEq, Prod.mk.injEq] at hst
+          obtain ⟨rfl, rfl⟩ := hst
+          exact .inl ⟨rfl, rfl⟩
       · cases h
+    · cases h
+  · cases h
 
 /-- What `lfields` reads from a member declaration and those after it. -/
 theorem lfields_cons {blk : Bool} {σ σ2 : PEnv} {d : Ast.StructDecl}
@@ -2056,14 +2174,19 @@ theorem lfields_ids : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Struc
   | blk, σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     have h2 := lfields_ids hr
-    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
-    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, pre, hpre, rfl, h1, -⟩
+    obtain ⟨d', _, _, _, _, -, -, -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, pre, -, rfl, h1, -, hlt⟩
     · exact h2
-    rcases hpre with rfl | rfl <;>
     · have h1' := ldefine_ids h1
       exact ⟨h2.1.trans h1'.1, h2.2.1.trans h1'.2.1, h2.2.2.1.trans h1'.2.2.1,
         h2.2.2.2.trans h1'.2.2.2⟩
 end
+
+/-- An ordinary member next in a layout leaves its flexible array member. -/
+theorem LPack.add_flex (p : LPack) (u : Bool) (sz al a : Nat) (m : Member) (cqs : List String) :
+    (p.add u sz al a m cqs).flex = p.flex := by
+  unfold LPack.add LPack.pad LPack.close
+  cases u <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> (try split) <;> (try split) <;> rfl
 
 /-- Without flexible array members in the member declarations, the
 layout has none. -/
@@ -2071,17 +2194,15 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
     ∀ (p : LPack) (ms : List LMem) (q : LPack), (∀ m ∈ ms, m.isFlex = false) →
       lpack dm E u p ms = some q → q.flex = p.flex
   | p, [], q, _, h => by simp only [lpack, Option.some.injEq] at h; rw [h]
-  | p, .plain x t c :: ms, q, hb, h => by
+  | p, .plain x t c a :: ms, q, hb, h => by
     simp only [lpack] at h
     split at h
-    · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
-      unfold LPack.close; split <;> (try split) <;> rfl
+    · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h, LPack.add_flex]
     · cases h
-  | p, .anon t c :: ms, q, hb, h => by
+  | p, .anon t c a :: ms, q, hb, h => by
     simp only [lpack] at h
     split at h
-    · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h]
-      unfold LPack.close; split <;> (try split) <;> rfl
+    · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h, LPack.add_flex]
     · cases h
   | p, .bits x k w c :: ms, q, hb, h => by
     simp only [lpack] at h
@@ -2113,7 +2234,7 @@ theorem lfields_inBlock : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
     exact fun _ h => (by cases h)
   | σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, rfl⟩ := lfields_cons h
-    obtain ⟨d', -, -, hib, -⟩ := lfstep_some hs
+    obtain ⟨d', _, _, _, _, -, -, hib, -⟩ := lfstep_some hs
     intro m' hm'
     rcases List.mem_cons.1 hm' with rfl | hm'
     · exact hib rfl
@@ -2171,10 +2292,9 @@ theorem lfields_here : ∀ {σ σ2 : PEnv} {members : List Ast.StructDecl}
   | σ, σ2, d :: rest, ms, h => by
     obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
     obtain ⟨H2, hn2⟩ := lfields_here hr
-    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
-    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, pre, hpre, rfl, h1, -⟩
+    obtain ⟨d', _, _, _, _, -, -, -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, pre, -, rfl, h1, -, hlt⟩
     · exact ⟨H2, hn2⟩
-    rcases hpre with rfl | rfl <;>
     · obtain ⟨H1, hn1⟩ := ldefine_here h1
       refine ⟨fun z hz => ?_, by omega⟩
       obtain ⟨a1, b1⟩ := H1 z hz
@@ -2385,20 +2505,11 @@ theorem PEnv.defCore_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) 
     · rfl
   · rfl
 
-theorem lfstep_field (dm : DataModel) (blk : Bool) (σ : PEnv) (specs : List Ast.Spec)
-    (ds : List Ast.StructDeclarator) :
-    lfstep dm blk σ (.field specs ds) = (match specs with
-      | [.su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-      | [.qual "const", .su u tag ms] =>
-        (ldefine dm blk σ u tag ms).map fun σ1 =>
-          (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-      | _ => some (σ, .field specs ds)).bind fun r =>
-        match lfield (lsize dm r.1.ecs) r.1.stags r.1.tds r.2 with
-        | some m => if lmemOk dm r.1.tags m && (!blk || m.inBlock) then some (r.1, m) else none
-        | none => none := by
-  simp only [lfstep]
-  split <;> rename_i heq <;> simp only [heq, Option.bind_some, Option.bind_none]
+theorem PEnv.malign_withTy (dm : DataModel) {σ τ : PEnv} (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) :
+    (σ.withTy τ).malign dm = τ.malign dm := by
+  unfold PEnv.malign
+  rw [show (σ.withTy τ).ecs = τ.ecs from he, show (σ.withTy τ).tds = τ.tds from ht,
+    PEnv.withTy_stags, PEnv.withTy_tags]
 
 mutual
 /-- A definition in a block reads only the tags, the types, the
@@ -2436,64 +2547,39 @@ theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast
   | σ, τ, .assert .. :: _, _, _ => by simp [lfields]
   | σ, τ, .field specs ds :: rest, he, ht => by
     rw [lfields_cons_eq, lfields_cons_eq]
-    have hs : (match specs with
-        | [.su u tag ms] =>
-          (ldefine dm true (σ.withTy τ) u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-        | [.qual "const", .su u tag ms] =>
-          (ldefine dm true (σ.withTy τ) u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-        | _ => some (σ.withTy τ, .field specs ds)) = (match specs with
-        | [.su u tag ms] =>
-          (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-        | [.qual "const", .su u tag ms] =>
-          (ldefine dm true τ u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-        | _ => some (τ, .field specs ds)).map fun (r : PEnv × Ast.StructDecl) => (σ.withTy r.1, r.2) := by
-      split
-      · rename_i u tag ms
-        rw [ldefine_withTy dm σ τ u tag ms he ht]
-        cases ldefine dm true τ u tag ms <;> rfl
-      · rename_i u tag ms
-        rw [ldefine_withTy dm σ τ u tag ms he ht]
-        cases ldefine dm true τ u tag ms <;> rfl
-      · rfl
-    have hids : ∀ r, (match specs with
-        | [.su u tag ms] =>
-          (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-        | [.qual "const", .su u tag ms] =>
-          (ldefine dm true τ u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-        | _ => some (τ, .field specs ds)) = some r → r.1.ids = τ.ids := by
-      intro r hr
-      split at hr
-      · obtain ⟨σ1, h1, rfl⟩ := Option.map_eq_some_iff.1 hr
-        exact (ldefine_ids h1).1
-      · obtain ⟨σ1, h1, rfl⟩ := Option.map_eq_some_iff.1 hr
-        exact (ldefine_ids h1).1
-      · cases hr; rfl
-    rw [lfstep_field, lfstep_field, hs]
-    generalize (match specs with
-        | [.su u tag ms] =>
-          (ldefine dm true τ u tag ms).map fun σ1 => (σ1, Ast.StructDecl.field [.suRef u (tagOf tag)] ds)
-        | [.qual "const", .su u tag ms] =>
-          (ldefine dm true τ u tag ms).map fun σ1 =>
-            (σ1, Ast.StructDecl.field [.qual "const", .suRef u (tagOf tag)] ds)
-        | _ => some (τ, .field specs ds)) = o at hids ⊢
-    rcases o with _ | ⟨σ1, d⟩
+    have hF : ∀ (o : Option Nat) (r : PEnv × Ast.StructDecl), r.1.ids = τ.ids →
+        ((match lfield o (lsize dm (σ.withTy r.1).ecs) (σ.withTy r.1).stags (σ.withTy r.1).tds r.2 with
+          | some m => if lmemOk dm (σ.withTy r.1).tags m && (!true || m.inBlock) then
+              some (σ.withTy r.1, m) else none
+          | none => none).bind fun (r : PEnv × LMem) => (lfields dm true r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) =
+        ((match lfield o (lsize dm r.1.ecs) r.1.stags r.1.tds r.2 with
+          | some m => if lmemOk dm r.1.tags m && (!true || m.inBlock) then some (r.1, m) else none
+          | none => none).bind fun (r : PEnv × LMem) => (lfields dm true r.1 rest).map fun (r' : PEnv × List LMem) =>
+            (r'.1, r.2 :: r'.2)).map fun (r : PEnv × List LMem) => (σ.withTy r.1, r.2) := by
+      rintro o ⟨σ1, d⟩ hid
+      simp only at hid
+      have he1 : σ.ecs = σ1.ecs := by rw [he]; unfold PEnv.ecs; rw [hid]
+      have ht1 : σ.tds = σ1.tds := by rw [ht]; unfold PEnv.tds; rw [hid]
+      simp only [PEnv.withTy_stags, PEnv.withTy_tags,
+        show (σ.withTy σ1).ecs = σ1.ecs from he1, show (σ.withTy σ1).tds = σ1.tds from ht1]
+      cases lfield o (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+      | none => rfl
+      | some m =>
+        by_cases hc : (lmemOk dm σ1.tags m && (!true || m.inBlock)) = true
+        · simp only [hc, ↓reduceIte, Option.bind_some, lfields_withTy dm σ σ1 rest he1 ht1, Option.map_map]
+          rfl
+        · simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.bind_none, Option.map_none]
+    simp only [lfstep, PEnv.malign_withTy dm he ht]
+    rcases h1 : τ.malign dm specs with _ | ⟨o, ss⟩
     · rfl
-    have hid : σ1.ids = τ.ids := hids _ rfl
-    have he1 : σ.ecs = σ1.ecs := by rw [he]; unfold PEnv.ecs; rw [hid]
-    have ht1 : σ.tds = σ1.tds := by rw [ht]; unfold PEnv.tds; rw [hid]
-    simp only [Option.map_some, Option.bind_some, PEnv.withTy_stags, PEnv.withTy_tags,
-      show (σ.withTy σ1).ecs = σ1.ecs from he1, show (σ.withTy σ1).tds = σ1.tds from ht1]
-    cases lfield (lsize dm σ1.ecs) σ1.stags σ1.tds d with
-    | none => rfl
-    | some m =>
-      by_cases hc : (lmemOk dm σ1.tags m && (!true || m.inBlock)) = true
-      · simp only [hc, ↓reduceIte, Option.bind_some, lfields_withTy dm σ σ1 rest he1 ht1, Option.map_map]
-        rfl
-      · simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.bind_none, Option.map_none]
+    simp only
+    rcases h2 : lsuDef ss with _ | ⟨q, u, tag, ms⟩
+    · exact hF o (τ, .field ss ds) rfl
+    · have := malign_size h1 h2
+      simp only [ldefine_withTy dm σ τ u tag ms he ht]
+      rcases hd : ldefine dm true τ u tag ms with _ | σ1
+      · rfl
+      · exact hF o (σ1, _) (ldefine_ids hd).1
 end
 
 theorem PEnv.defBlock_withTy (dm : DataModel) (σ τ : PEnv) (u : Bool) (x : Option String)
