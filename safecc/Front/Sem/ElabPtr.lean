@@ -2416,7 +2416,6 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               rw [derefEV_eq tb (σ := σ) (by simpa using hw.2) sb hab.guard] at h1
               cases h1
               dsimp only at he
-              simp only [StateT.pure, pure, Except.pure] at he
               obtain ⟨ce1, hch, hx⟩ := selectMember_agree hab rfl hm he
               cases hx
               refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩

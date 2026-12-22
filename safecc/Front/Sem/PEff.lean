@@ -40,6 +40,102 @@ open safecc.C
 
 variable (dm : DataModel) (σ : PEnv)
 
+/-- Whether the value of the expression `e`, of a structure or union type,
+is that of an object `e` designates or assigns to, or that one of its
+operands does: not the value of a call. The elaborator keeps the value of a
+call in an object of its own where a member of it is selected
+(§6.2.4p8), which the fragment does not have. -/
+def aggE : Ast.Expr → Bool
+  | .call .. => false
+  | .paren e => aggE e
+  | .cond _ a b => aggE a && aggE b
+  | .comma _ b => aggE b
+  | .assign op l _ => op == "=" && bfBase l
+  | _ => true
+
+/-- The member `f` of the value of the expression `e` of the classification
+`c`, a structure or union that is no lvalue (§6.5.2.3p3, `aggE`): its offset
+and its type, which is a scalar, a structure or a union type of the
+fragment, not an array type (§6.2.4p8). The member lies in the structure, at
+an offset aligned for its type, as the layout has it (§6.7.2.1p15). -/
+def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
+  match c with
+  | some (.rv (.composite k tag)) =>
+    match σ.member? k tag f, sizeAlign dm σ.tags (.composite k tag) with
+    | some (o, t, _), some (n, al) =>
+      match sizeAlign dm σ.tags t with
+      | some (s, a) =>
+        if (aggE e && (scalarTy t || compTy t) && objTy σ.tags t) = true ∧ o + s ≤ n ∧ a ≠ 0 ∧
+            al ≠ 0 ∧ al % a = 0 ∧ o % a = 0 then some (o, t)
+        else none
+      | none => none
+    | _, _ => none
+  | _ => none
+
+/-- What `rvMem` requires. -/
+theorem rvMem_some {e : Ast.Expr} {c : Option Cl} {f : String} {o : Nat} {t : CType}
+    (h : rvMem dm σ e c f = some (o, t)) :
+    ∃ k tag c0 n al s a, c = some (.rv (.composite k tag)) ∧ σ.member? k tag f = some (o, t, c0) ∧
+      sizeAlign dm σ.tags (.composite k tag) = some (n, al) ∧ sizeAlign dm σ.tags t = some (s, a) ∧
+      aggE e = true ∧ (scalarTy t || compTy t) = true ∧ objTy σ.tags t = true ∧
+      o + s ≤ n ∧ a ≠ 0 ∧ al ≠ 0 ∧ al % a = 0 ∧ o % a = 0 := by
+  unfold rvMem at h
+  split at h
+  · rename_i k tag
+    split at h
+    · rename_i o' t' c0 n al hm hs
+      split at h
+      · rename_i s a hst
+        split at h
+        · rename_i hc
+          cases h
+          simp only [Bool.and_eq_true] at hc
+          exact ⟨k, tag, c0, n, al, s, a, rfl, hm, hs, hst, hc.1.1.1, hc.1.1.2, hc.1.2, hc.2⟩
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- The member of a value is no lvalue (§6.5.2.3p3). -/
+theorem rvMem_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q : Bool} :
+    ((rvMem dm σ e c f).map (fun r => Cl.rv r.2) = some (.lv t q)) = False := by
+  cases rvMem dm σ e c f <;> simp
+
+/-- An lvalue is not a value that is no lvalue. -/
+@[simp] theorem rvMem_lv {e : Ast.Expr} {f : String} {t : CType} {q : Bool} :
+    rvMem dm σ e (some (.lv t q)) f = none := rfl
+
+@[simp] theorem rvMem_none {e : Ast.Expr} {f : String} : rvMem dm σ e none f = none := rfl
+
+/-- Whether every object of the memory has addresses that a pointer can
+represent (§6.2.4p2: an object has a constant address; §6.5.3.2p3). An
+allocation keeps this where `Mem.limit` is such an address, as the start-up
+sets it (`addrsOk_alloc`); that a whole run does is not proved. The
+elaborator reads a member of a value from the object the value is that of. -/
+def addrsOk (m : Mem) : Bool :=
+  m.allocs.all fun a => decide (a.base + a.size ≤ 2 ^ (8 * dm.sizeofPointer))
+
+/-- The value of the member of type `t` at offset `o` of the structure or
+union value `v` in the memory `m` (§6.5.2.3p3): what its bytes represent
+(§6.2.6.1p4), as they would in an object (`readInt`, `readPtr`). In a memory
+that is not `addrsOk` it has none. -/
+def aggVal (m : Mem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
+  if addrsOk dm m then
+    match v, t with
+    | .agg bs, .int k => (Mem.decodeInt dm k ((bs.drop o).take (dm.sizeOf k))).map .int
+    | .agg bs, .pointer .. => (m.decodePtr ((bs.drop o).take dm.sizeofPointer)).map .ptr
+    | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
+    | _, _ => .ok (.int 0)
+  else .error .outOfBounds
+
+/-- `rvMem` depends on the members and the types in scope. -/
+theorem rvMem_congr {σ σ' : PEnv} (hm : σ'.member? = σ.member?) (ht : σ'.tags = σ.tags) :
+    rvMem dm σ' = rvMem dm σ := by
+  funext e c f; simp only [rvMem, hm, ht]
+
+theorem aggVal_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) : aggVal dm σ' = aggVal dm σ := by
+  funext m o t v; simp only [aggVal, ht]
+
 mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
@@ -93,7 +189,9 @@ undefined (§6.4.5p7), and the store fails. An identifier that denotes a
 function, a function designator, is converted to a value, the pointer
 to the function (§6.3.2.1p4), of a pointer type of the fragment
 (`objTy`); `&` of a function designator is that pointer (§6.5.3.2p3);
-`sizeof` does not take a function designator (§6.5.3.4p1). `*` of a
+`sizeof` does not take a function designator (§6.5.3.4p1). A member of a
+structure or union that is no lvalue, as the result of an assignment, `?:` or
+a comma, is a value (§6.5.2.3p3, `rvMem`). `*` of a
 pointer to a function is a function designator too (§6.5.3.2p4),
 converted to the pointer to the function (§6.3.2.1p4, `derefE`): `(*f)(x)`
 and `(**f)(x)` are the call `f(x)`. The fragment does not have `&*E` of
@@ -245,7 +343,9 @@ def qty : Ast.Expr → Option Cl
           | some b =>
             if bfBase e then some (.rv (.int (bfKind dm b.kind b.width))) else none
           | none => none
-      | _ => none
+      -- a member of a structure or union that is no lvalue: a value
+      -- (§6.5.2.3p3)
+      | _ => if arrow then none else (rvMem dm σ e (some c) f).map fun r => .rv r.2
     | none => none
   | .assign op l r =>
     if op = "=" then
@@ -558,14 +658,17 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       pure (.int x, m1, { fp with rd := bfSpan dm b r.toPtr :: fp.rd })
     | none =>
     qmap (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e) else fun m => qrun m e)
-      (fun _ r =>
+      (fun m1 r =>
         match (qty dm σ e).bind (Cl.base arrow) with
         | some (.composite k tag, _) =>
           match σ.member? k tag f with
           | some (o, _) =>
             pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
           | none => pure (.int 0)
-        | _ => pure (.int 0)) m
+        | _ =>
+          match rvMem dm σ e (qty dm σ e) f with
+          | some (o, t) => aggVal dm σ m1 o t r
+          | none => pure (.int 0)) m
   | .assign op l r =>
     match qty dm σ l with
     | some (.lv t _) =>

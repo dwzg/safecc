@@ -407,7 +407,6 @@ theorem elab_shape (hsn : Sane dm) :
               rw [derefEV_eq (h5.trans hv) hoc _ (ha.refs hR).guard] at h1
               cases h1
               dsimp only at he
-              simp only [StateT.pure, pure, Except.pure] at he
               exact key ⟨rfl, rfl, rfl, rfl, rfl, objTy_ptr_vol hwf⟩ hR he
             · cases hb
         · cases ht

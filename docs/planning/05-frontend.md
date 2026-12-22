@@ -291,6 +291,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Members of structure values* (§6.5.2.3p3). The value of a call, an
      assignment, `?:` or a comma is no lvalue; it is kept in a temporary
      object of the block (§6.2.4p8), and the member is read from there.
+     Outside the safe profile a member that is no array, bit-field or
+     `volatile` member is read at once from the object the value is that
+     of, where the expression has one (`Elab.valAddr`): not that of a call.
    - *Compound literals* (§6.5.2.5). Outside a function the literal is
      an object of the program with a constant initializer. In a function
      it is an object of the innermost enclosing block that the
