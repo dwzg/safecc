@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import Lean
+import Lint.Axioms
 /-!
 # Statement lock
 
@@ -23,7 +24,7 @@ printed readably (full names, nothing elided or truncated), for review;
 the digest guards what the readable text may not show, such as an implicit
 argument or a coercion. Where the printer fails, so does this tool.
 
-The axioms are collected by walking the proofs here (`visit`), not read
+The axioms are collected by walking the proofs (`Lint/Axioms.lean`), not read
 from the lists Lean stores in `.olean` files.
 
 The body digest covers the auxiliary definitions Lean generates under
@@ -200,75 +201,6 @@ def indent (s : String) : String :=
 
 inductive Kind | thm | type | defn
 
-/-- The constants a constant refers to: in its type, its body, and, for an
-inductive type, its constructors. -/
-def succs (env : Environment) (c : Name) : Array Name :=
-  match env.find? c with
-  | some (.defnInfo v) => v.type.getUsedConstants ++ v.value.getUsedConstants
-  | some (.thmInfo v) => v.type.getUsedConstants ++ v.value.getUsedConstants
-  | some (.opaqueInfo v) => v.type.getUsedConstants ++ v.value.getUsedConstants
-  | some (.inductInfo v) => v.type.getUsedConstants ++ v.ctors.toArray
-  | some info => info.type.getUsedConstants
-  | none => #[]
-
-/-- State of Tarjan's strongly-connected-components algorithm. -/
-structure Walk where
-  next : Nat := 0
-  index : NameMap Nat := {}
-  low : NameMap Nat := {}
-  stack : Array Name := #[]
-  onStack : NameSet := {}
-  axioms : NameMap NameSet := {}
-
-/-- Walk the constants reachable from `v` (Tarjan's algorithm), and
-record, for each, the axioms it depends on, transitively. The constants
-of a strongly connected component (an inductive type and its
-constructors) depend on the same axioms; components are finished after
-the ones they refer to. The cache is shared by all the constants asked
-for, as the proofs share most of their lemmas. Unlike
-`Lean.collectAxioms`, this walks every body itself, instead of using the
-axiom lists that Lean stores in `.olean` files. -/
-partial def visit (env : Environment) (v : Name) : StateM Walk Unit := do
-  let i := (← get).next
-  modify fun s => { s with
-    next := i + 1
-    index := s.index.insert v i
-    low := s.low.insert v i
-    stack := s.stack.push v
-    onStack := s.onStack.insert v }
-  for w in succs env v do
-    if !(← get).index.contains w then
-      visit env w
-      modify fun s => { s with low := s.low.insert v (min ((s.low.get? v).getD 0) ((s.low.get? w).getD 0)) }
-    else if (← get).onStack.contains w then
-      modify fun s => { s with low := s.low.insert v (min ((s.low.get? v).getD 0) ((s.index.get? w).getD 0)) }
-  let s ← get
-  if (s.low.get? v).getD 0 == i then
-    -- `v` is the root of a component: its members are on the stack above it.
-    let some pos := s.stack.findIdx? (· == v) | return
-    let comp := s.stack.extract pos s.stack.size
-    let inComp : NameSet := comp.foldl (·.insert ·) {}
-    let mut axs : NameSet := {}
-    for m in comp do
-      if let some (.axiomInfo _) := env.find? m then axs := axs.insert m
-      for w in succs env m do
-        unless inComp.contains w do
-          axs := axs.union ((s.axioms.get? w).getD {})
-    let found := axs
-    set { s with
-      stack := s.stack.extract 0 pos
-      onStack := comp.foldl (·.erase ·) s.onStack
-      axioms := comp.foldl (·.insert · found) s.axioms }
-
-def axiomsOf (env : Environment) (names : Array Name) : Array (Array String) :=
-  let go : StateM Walk (Array (Array String)) := names.mapM fun n => do
-    let s : Walk ← get
-    unless s.index.contains n do visit env n
-    let s : Walk ← get
-    let axs := (s.axioms.get? n).getD {}
-    return (axs.toArray.map toString).qsort (· < ·)
-  go.run' {}
-
 /-- The auxiliary definitions Lean generated for the definition `n` and
 that its body uses, transitively: the constants named under `n`
 (`n._f` of structural recursion, the matchers `n.match_1`, `n._unary`
@@ -355,7 +287,8 @@ def main (args : List String) : IO UInt32 := do
   let ctx : Core.Context :=
     { fileName := "<stmtlock>", fileMap := default, maxHeartbeats := 0 }
   let st : Core.State := { env }
-  let axs := axiomsOf env (items.map (·.2))
+  let axs := (axiomwalk.axiomsOf env (items.map (·.2))).map fun a =>
+    (a.map toString).qsort (· < ·)
   let mut first := true
   for (k, n) in items, ax in axs do
     let (s, _) ← ((entry k n ax).run' {} {}).toIO ctx st
