@@ -135,7 +135,7 @@ theorem sel_load {d a : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
     rw [offset_zero (by rw [hx]; exact hpa)]; exact h1
   refine ⟨_, ?_, RM.set hrm (loadVal_vm hdm hok h1).1⟩
   simp only [Select.selInstr]
-  rw [exec_load hra hl, hx]; rfl
+  rw [exec_load (fitsTy_isFloat hok) hra hl, hx]; rfl
 
 theorem sel_loadInt {d a : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
     (hrm : RM ctx.dm X tmp regs) (hok : Select.fits X ctx.dm k = true)
@@ -160,7 +160,7 @@ theorem sel_loadInt {d a : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
   rw [← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at hlv
   refine ⟨_, ?_, RM.set hrm hvm⟩
   simp only [Select.selInstr]
-  rw [exec_load hra hlv, hx]; rfl
+  rw [exec_load rfl hra hlv, hx]; rfl
 
 theorem sel_loadPtr {d a : Temp} {elem : CType} {s : Temp} (hdm : DMOK ctx.dm X)
     (hrm : RM ctx.dm X tmp regs)
@@ -183,7 +183,7 @@ theorem sel_loadPtr {d a : Temp} {elem : CType} {s : Temp} (hdm : DMOK ctx.dm X)
   rw [← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at hlv
   refine ⟨_, ?_, RM.set hrm hvm⟩
   simp only [Select.selInstr]
-  rw [exec_load hra hlv, hx]; rfl
+  rw [exec_load rfl hra hlv, hx]; rfl
 
 end Cases
 
@@ -260,7 +260,7 @@ theorem sel_store {d a b : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
   rw [← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at h2
   refine ⟨_, ?_, RM.set hrm hvm⟩
   simp only [Select.selInstr]
-  rw [exec_store hra hst', exec_load hra h2, hx]; rfl
+  rw [exec_store hra hst', exec_load (fitsTy_isFloat hok) hra h2, hx]; rfl
 
 theorem sel_norm {d a : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
     (hrm : RM ctx.dm X tmp regs) (hok : Select.fitsTy X ctx.dm t = true)
@@ -268,7 +268,7 @@ theorem sel_norm {d a : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
     SelOk ctx g X env tmp regs m m' (Select.selInstr X ctx.dm ctx.tenv s (.norm d t a)) d v := by
   have hx : Sel.xlen (Kit.mapCtx g ctx) = X := hdm.ptr
   simp only [Flat.Instr.eval] at h
-  obtain ⟨hm, hint, hoth⟩ := regVal_ok hdm (hrm a) h
+  obtain ⟨hm, hint, hoth⟩ := regVal_ok hdm hok (hrm a) h
   subst hm
   cases t with
   | int k =>

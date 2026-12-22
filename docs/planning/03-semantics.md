@@ -245,8 +245,9 @@ stated against the semantics defined here.
 
 The following items are deferred. All of them are needed for full C17
 conformance:
-- floating-point types in the core language. The IEEE 754 model is
-  `safecc.C.Ieee`; until the core language has the types, the front end
+- floating-point operations in the core language. The interpreter has
+  objects of the types, as objects of their encodings (09-floats). The
+  IEEE 754 model of the operations is `safecc.C.Ieee`; the front end
   elaborates `float` and `double` to integers, `long double` to a
   structure of two, and their operations to calls (05-frontend,
   stage 8), so the semantics does not report the undefined behaviour of

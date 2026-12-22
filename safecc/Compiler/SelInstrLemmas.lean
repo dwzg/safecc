@@ -248,6 +248,9 @@ theorem loadVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer} 
     have := loadBytes_length hbs
     exact decodePtr_addr (by have := hdm.ptr; omega) hq
   · cases h; exact ⟨.agg _, rfl⟩
+  · simp [Select.fitsTy] at hfit
+  · simp [Select.fitsTy] at hfit
+  · simp [Select.fitsTy] at hfit
   · cases h
 
 /-! ## Matching values -/
@@ -404,14 +407,19 @@ theorem exec_toPtr_ptr {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {p : Poi
   refine execOps_cons_of (w := some _) ?_
   simp only [Op.eval, h]; rfl
 
+theorem fitsTy_isFloat {X : Nat} {dm : DataModel} {t : CType} (h : Select.fitsTy X dm t = true) :
+    t.isFloat = false := by
+  cases t <;> first | rfl | simp [Select.fitsTy] at h
+
 theorem exec_load {d a : Temp} {t : CType} {off : Int} {os : List Op} {r : Regs} {m m1 : Mem}
-    {p : Pointer} {v : Value} (h : r a = .ptr p)
+    {p : Pointer} {v : Value} (hf : t.isFloat = false) (h : r a = .ptr p)
     (hl : loadVal c t (Sel.offset c p off) m = .ok (v, m1)) :
     execOps c env (.load d t a off :: os) r m =
       execOps c env os (r.set d (Sel.ofValue (Sel.xlen c) v)) m1 := by
   refine execOps_cons_of (w := some _) ?_
   simp only [Op.eval, h, Sel.asPtr]
-  rw [bind_of (pure_eq p m), bind_of hl]; rfl
+  rw [bind_of (pure_eq p m), show Sel.loadObj c t = loadVal c t by
+    funext p; simp [Sel.loadObj, hf], bind_of hl]; rfl
 
 theorem exec_store {a b : Temp} {t : CType} {off : Int} {os : List Op} {r : Regs} {m m1 : Mem}
     {p : Pointer} (h : r a = .ptr p)
@@ -697,10 +705,17 @@ theorem encodeVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {sz : Nat} {
       simp only [Sel.toValue, encodeVal] at h ⊢
       rw [convert_convert _ (hdm.widths k), convert_ofInt_of hdm hr hw hwk]
       exact h
+    | float _ => simp [Select.fitsTy] at hfit
     | _ => unfold encodeVal at h; cases h
   | ptr _ => exact h
-  | agg _ => exact h
-  | void _ => cases t <;> unfold encodeVal at h <;> cases h
+  | agg _ =>
+    cases t with
+    | float _ => simp [Select.fitsTy] at hfit
+    | _ => exact h
+  | void _ =>
+    cases t with
+    | float _ => simp [Select.fitsTy] at hfit
+    | _ => unfold encodeVal at h; cases h
   | missing => exact h
 
 theorem storeVal_int_congr {B : Type} {ctx : Ctx B} {k k1 k2 : IntKind} {p : Pointer}
@@ -728,18 +743,24 @@ theorem storeVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer}
       rw [storeVal_int_congr (k2 := k') (y2 := x)
         (by rw [convert_convert _ (hdm.widths k), convert_ofInt_of hdm hr hw hwk])]
       exact h
+    | float _ => simp [Select.fitsTy] at hfit
     | _ =>
       unfold storeVal at h
       obtain ⟨sa, m2, _, h1⟩ := bind_ok h
       obtain ⟨sz, al⟩ := sa
       exact (stuck_bind_ok h1).elim
   | ptr _ => exact h
-  | agg _ => exact h
+  | agg _ =>
+    cases t with
+    | float _ => simp [Select.fitsTy] at hfit
+    | _ => exact h
   | void _ =>
     unfold storeVal at h
     obtain ⟨sa, m2, _, h1⟩ := bind_ok h
     obtain ⟨sz, al⟩ := sa
-    cases t <;> exact (stuck_bind_ok h1).elim
+    cases t with
+    | float _ => simp [Select.fitsTy] at hfit
+    | _ => exact (stuck_bind_ok h1).elim
   | missing => exact h
 
 theorem decodeInt_encode_convert {dm : DataModel} {k : IntKind} (x : Int) (hw : 0 < dm.width k) :
@@ -769,7 +790,7 @@ theorem decodePtr_encodePtr (m : Mem) {s : Nat} {q : Pointer} (hs : 0 < s) (h : 
 /-- What `regVal` gives (§6.5.16.1p2): the conversion of an integer to the
 object's kind, or the value itself. -/
 theorem regVal_ok {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {v v' : Value} {w : Val}
-    {m m1 : Mem} (hdm : DMOK ctx.dm X) (hv : VM ctx.dm X v w)
+    {m m1 : Mem} (hdm : DMOK ctx.dm X) (hfit : Select.fitsTy X ctx.dm t = true) (hv : VM ctx.dm X v w)
     (h : regVal ctx t v m = .ok (v', m1)) :
     m1 = m ∧ (∀ k, t = .int k → ∃ k' x, v = .int k' x ∧ v' = .int k (ctx.dm.convert k x)) ∧
       ((∀ k, t ≠ .int k) → v' = v) := by
@@ -829,6 +850,7 @@ theorem regVal_ok {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {v v' : Value} 
         exact ⟨rfl, fun k hk => (by cases hk), fun _ => rfl⟩
       · exact (throw_ok he).elim
     | _ => simp only [encodeVal] at he <;> first | exact (throw_ok he).elim | cases he
+  | float _ => simp [Select.fitsTy] at hfit
   | _ => cases v <;> simp only [encodeVal] at he <;> first | exact (throw_ok he).elim | cases he
 
 theorem exec_arith0 {c : Ctx Sel.Graph} {env : Env} {X : Nat} (hx : Sel.xlen c = X)

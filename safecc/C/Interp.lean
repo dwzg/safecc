@@ -234,7 +234,11 @@ def asPtr (v : Value) : Act Pointer :=
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected a pointer value"
 
-/-- Lvalue conversion: read a value of type `t` at `p` (§6.3.2.1p2). -/
+/-- Lvalue conversion: read a value of type `t` at `p` (§6.3.2.1p2). The
+value of an object of floating type is the encoding that represents it
+(§6.2.6.1p4, §F.2): an `unsigned int` for `float`, an `unsigned long long`
+for `double`, and the 16 bytes for `long double`. A program that is
+compiled has no such object (`Front.Elab.Fp.coreProgram`). -/
 def loadVal (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value := do
   let (s, a) ← sizeAlignOf ctx t
   let m ← get
@@ -243,15 +247,22 @@ def loadVal (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value := do
   | .int k => return .int k (← liftUB (Mem.decodeInt ctx.dm k bs))
   | .pointer .. => return .ptr (← liftUB (m.decodePtr bs))
   | .composite .. => return .agg bs
+  | .float .float => return .int .uint (← liftUB (Mem.decodeInt ctx.dm .uint bs))
+  | .float .double => return .int .ullong (← liftUB (Mem.decodeInt ctx.dm .ullong bs))
+  | .float .longDouble => return .agg bs
   | _ => stuck s!"cannot load a value of type {t}"
 
-/-- Store a value of type `t` at `p`. -/
+/-- Store a value of type `t` at `p`; for a floating type, its encoding
+(`loadVal`). -/
 def storeVal (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Unit := do
   let (s, a) ← sizeAlignOf ctx t
   let bs ← match t, v with
     | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
     | .pointer .., .ptr q => pure (Mem.encodePtr s q)
     | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
+    | .float .float, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .uint x))
+    | .float .double, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .ullong x))
+    | .float .longDouble, .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
     | _, .missing => throw (.ub .missingReturn)
     | _, _ => stuck s!"cannot store this value as {t}"
   let m ← get
@@ -264,6 +275,9 @@ def encodeVal (ctx : Ctx B) (t : CType) (s : Nat) (v : Value) : Act (List MemByt
   | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
   | .pointer .., .ptr q => pure (Mem.encodePtr s q)
   | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
+  | .float .float, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .uint x))
+  | .float .double, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .ullong x))
+  | .float .longDouble, .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
   | _, .missing => throw (.ub .missingReturn)
   | _, _ => stuck s!"cannot store this value as {t}"
 
@@ -275,6 +289,9 @@ def decodeVal (ctx : Ctx B) (t : CType) (bs : List MemByte) : Act Value := do
   | .int k => return .int k (← liftUB (Mem.decodeInt ctx.dm k bs))
   | .pointer .. => return .ptr (← liftUB (m.decodePtr bs))
   | .composite .. => return .agg bs
+  | .float .float => return .int .uint (← liftUB (Mem.decodeInt ctx.dm .uint bs))
+  | .float .double => return .int .ullong (← liftUB (Mem.decodeInt ctx.dm .ullong bs))
+  | .float .longDouble => return .agg bs
   | _ => stuck s!"cannot load a value of type {t}"
 
 /-- The value an object of type `t` holds once `v` has been stored in it:
@@ -512,6 +529,8 @@ def retCheck (t : CType) (v : Value) : Act Unit :=
   | .pointer .., _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
   | .composite .., .agg _ => pure ()
   | .composite .., _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
+  | .float .float, .int .uint _ | .float .double, .int .ullong _ | .float .longDouble, .agg _ => pure ()
+  | .float _, _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
   | _, _ => pure ()
 
 /-- Leave a function whose body completed with `out`: end the lifetime of

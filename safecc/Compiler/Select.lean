@@ -249,9 +249,12 @@ def trProg (t : safecc.Target) (prog : Cfg.Program) : Sel.Program :=
 /-- Whether an integer kind fits a register. -/
 def fits (k : IntKind) : Bool := dm.width k ≤ X
 
-/-- Whether a type is no integer wider than a register. -/
+/-- Whether a type is neither an integer wider than a register nor a
+floating type: a program is compiled with its floating objects as those
+of their encodings (`Front.Elab.Fp.coreProgram`). -/
 def fitsTy : CType → Bool
   | .int k => fits X dm k
+  | .float _ => false
   | _ => true
 
 /-- Whether a flat instruction only uses integers that fit registers. -/
@@ -265,9 +268,10 @@ def instrOk : Flat.Instr → Bool
   | _ => true
 
 /-- Whether a function only uses integers that fit registers: in its
-instructions and its parameters (an argument is passed in a register). -/
+instructions and its parameters (an argument is passed in a register), and
+does not return a value of floating type. -/
 def funOk (f : Cfg.FunDef) : Bool :=
-  f.params.all (fun p => fitsTy X dm p.2) && f.body.code.all fun
+  !f.ret.isFloat && f.params.all (fun p => fitsTy X dm p.2) && f.body.code.all fun
     | .op i _ => instrOk X dm i
     | _ => true
 
