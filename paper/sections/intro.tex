@@ -107,7 +107,9 @@ paper that such checks matter.
   every computable hypothesis of the end-to-end theorem, and of the
   \runOrdinary{} ordinary programs of \lean{tests/Run/ordinary},
   \runOrdinaryInside{} do; these programs guided the extension of the
-  fragment, so that count does not predict others (\cref{sec:fragment}).
+  fragment, so that count does not predict others. Of \heldAll{} programs written
+  without knowledge of the fragment, \heldFirstInside{} were inside when
+  first measured (\cref{sec:fragment}).
 \item \emph{Not all executions.} The source-level theorems speak of
   executions in which \lean{main} returns. They say nothing of a source
   program that diverges or has undefined behaviour. The front end is

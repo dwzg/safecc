@@ -1,0 +1,45 @@
+# The first measurement of tests/Heldout, taken after the programs were
+# committed and before anything was changed because of them:
+# lake exe paper-fragment --why. Do not edit or regenerate.
+#@f47138b 2026-12-22
+path	stage	category	line	detail
+tests/Heldout/arena.c	lunit	fundef:return-or-param-type	87	static const Trie trie_find
+tests/Heldout/avl.c	inside	inside	0	
+tests/Heldout/bank.c	lunit	expr:compound-literal-in-block	121	
+tests/Heldout/base64.c	lunit	decl:block-static	112	static const struct  {..} vec
+tests/Heldout/bf.c	lunit	expr:compound-literal	29	statement: (insn){…} [insn]
+tests/Heldout/bignum.c	inside	inside	0	
+tests/Heldout/bitpack.c	lunit	decl:block-static	133	static const record_t recs
+tests/Heldout/calc.c	lunit	file:struct-definition	163	static const struct  {..} tests
+tests/Heldout/calendar.c	lunit	expr:compound-literal-in-block	88	
+tests/Heldout/crc.c	lunit	decl:block-static	90	static uint8_t big
+tests/Heldout/fft.c	compile	compile	0	emit: c_add has a frame or registers the pass does not support
+tests/Heldout/fmt.c	lunit	decl:other	62	char tmp
+tests/Heldout/framing.c	lunit	file:object	77	struct receiver 
+tests/Heldout/grid_path.c	inside	inside	0	
+tests/Heldout/heap.c	lunit	decl:block-static	92	static struct task tasks
+tests/Heldout/huffman.c	lunit	file:struct-definition	12	struct code {..} 
+tests/Heldout/hull.c	lunit	decl:block-static	102	static const point arrow
+tests/Heldout/ini.c	lunit	file:struct-definition	10	struct config {..} 
+tests/Heldout/ipudp.c	lunit	expr:compound-literal-in-block	125	
+tests/Heldout/json.c	lunit	file:typedef	10	typedef enum  {..} JsonType
+tests/Heldout/life.c	lunit	fundef:inline	14	static inline uint64_t rotl
+tests/Heldout/lisp.c	lunit	file:typedef	9	typedef struct cell cell
+tests/Heldout/lru.c	lunit	fundef:inline	18	static inline void list_init
+tests/Heldout/lu.c	compile	compile	0	emit: fabs_ has a frame or registers the pass does not support
+tests/Heldout/lzss.c	lunit	expr:compound-literal	169	condition: (const uint8_t){…} [const uint8_t]
+tests/Heldout/malloc.c	lunit	file:typedef-struct-definition	14	typedef struct block {..} block_t
+tests/Heldout/orbit.c	compile	compile	0	emit: sqrt_newton has a frame or registers the pass does not support
+tests/Heldout/pid.c	lunit	expr:floating-or-other-constant	90	initializer: <lit>
+tests/Heldout/raster.c	lunit	decl:block-tag-definition	92	struct  {..} stack
+tests/Heldout/regex.c	lunit	fundef:return-or-param-type	87	static const char match_here
+tests/Heldout/regs.c	lunit	file:typedef-struct-definition	15	typedef struct  {..} GPIO_TypeDef
+tests/Heldout/sched.c	lunit	decl:block-static	173	static struct thread th
+tests/Heldout/sha256.c	lunit	expr:compound-literal-in-block	123	
+tests/Heldout/sort.c	compile	compile	0	emit: cmp_employee has a frame or registers the pass does not support
+tests/Heldout/stackvm.c	lunit	file:struct-definition	20	static const struct  {..} optab
+tests/Heldout/strmap.c	lunit	expr:compound-literal-in-block	116	
+tests/Heldout/uart_ring.c	lunit	file:typedef-struct-definition	18	typedef struct  {..} uart_regs_t
+tests/Heldout/utf8.c	lunit	decl:block-static	17	static const rune min_for_len
+tests/Heldout/vending.c	lunit	file:typedef	8	typedef enum  {..} state_t
+tests/Heldout/wrap.c	lunit	decl:block-static	138	static struct out a

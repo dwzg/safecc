@@ -6,6 +6,7 @@ compile	9	6	0
 file:struct-definition	6	6	0
 fundef:return-or-param-type	4	3	0
 fundef:variadic	6	2	0
+expr:compound-literal	2	2	0
 expr:conditional-types	2	2	0
 expr:object-type	2	2	0
 file:volatile	2	2	0
@@ -14,7 +15,6 @@ decl:volatile	2	1	0
 fun:more-than-8-params	2	1	0
 decl:other	1	1	0
 expr:assign-types	1	1	0
-expr:compound-literal	1	1	0
 expr:compound-literal-in-block	1	1	0
 file:enum-definition	1	1	0
 file:object	1	1	0

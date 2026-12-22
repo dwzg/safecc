@@ -168,7 +168,23 @@ an independent measure any more. When the programs were written, none was
 inside; they have not been changed since, but the reasons they were
 outside decided what the fragment was extended by next. The count shows
 that those obstacles are gone, not how a program not yet seen would
-fare. That needs new programs, chosen by someone else.
+fare.
+
+\paragraph{Held-out programs.} So a sub-agent that was told not to read
+the repository, nor to guess what the compiler supports, wrote
+\heldAll{} more programs of 138 to 200 lines (\lean{tests/Heldout}):
+parsers, allocators, codecs, drivers, small interpreters, numeric code.
+It fixed the topics before it wrote any code, and the programs were
+committed before safecc was run on them. \heldFirstInside{} of the
+\heldAll{} were inside the fragment. The most frequent first reasons were
+\lean{static} objects in blocks that the hoisting leaves there, compound
+literals, structure definitions, among them \lean{typedef struct} forms,
+and floating point (\lean{paper/data/heldout-first.tsv}). This is the
+number to judge the fragment by. It has limits too: a model of the same
+family wrote the programs, and one of them, \lean{arena.c}, breaks the
+rule on effective types (§6.5p7), as arenas do. Once a program here leads
+to a change, later counts are no longer held out. The same run found a
+miscompilation (\cref{sec:notfound}).
 
 \paragraph{Why programs are outside.} \lean{lake exe paper-fragment
 --why} names, for each program, the first computable hypothesis that
