@@ -422,7 +422,6 @@ theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : Stri
   split at h
   · split at h
     · rename_i hb; exact lbaseP_single hb
-    · cases h
     · split at h
       · rename_i hv
         simp only [Bool.and_eq_true] at hv

@@ -439,7 +439,9 @@ def lprotoParams (st : String → Option (CompositeKind × String)) (td : String
   | ps => ps.mapM (lprotoParam st td)
 
 /-- The declarator of a declaration of a function of the fragment that
-is not a definition (§6.7.6.3, §6.9.1): as `lfunDecl`, but the
+is not a definition (§6.7.6.3, §6.9.1): as `lfunDecl`, with the
+unqualified version of the type the specifiers and the pointer declarators
+give for the return type (§6.7.6.3p5), but the
 parameters may be unnamed (`lprotoParams`); those that are named have
 distinct identifiers (§6.7p3). The identifier, the return type and the
 parameter types. -/
@@ -448,12 +450,11 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
     Ast.Declarator → Option (String × CType × List CType)
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
-    | some (t0, false) =>
-      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 &&
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 &&
           decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st td params).map fun ts => (x, (ptrDecl (t0, false) ptrs).1, ts)
+        (lprotoParams st td params).map fun ts => (x, (ptrDecl tc0 ptrs).1, ts)
       else none
-    | some (_, true) => none
     | none =>
       if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st td params).map fun ts => (x, .void, ts)
@@ -1346,7 +1347,7 @@ theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
   unfold lprotoDecl at h ⊢
   split at h
   · rename_i ptrs x pps
-    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | ⟨t0, _ | _⟩ <;> rw [hb] at h <;>
+    rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | tc0 <;> rw [hb] at h <;>
       dsimp only at h
     · split at h
       · rename_i hp
@@ -1369,7 +1370,6 @@ theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
         obtain ⟨L, hL, rfl⟩ := Option.map_eq_some_iff.1 h
         simp only [hp, ↓reduceIte, lprotoParams_noTd hL, Option.map_some]
       · cases h
-    · cases h
   · cases h
 
 theorem lfnTy_noTd {st : String → Option (CompositeKind × String)}

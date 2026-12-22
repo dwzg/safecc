@@ -177,9 +177,10 @@ def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Optio
   | ps => ps.mapM (lparam dm ec st td)
 
 /-- The declarator of a function definition of the fragment (§6.9.1p2,
-§6.7.6.3): declaration specifiers that name a type (`lbase`), not
-`const`-qualified, pointer declarators without qualifiers, of a type that
-is not an array type (`retTy`, §6.7.6.3p1), and a function declarator with a parameter type list without `, ...`; or the
+§6.7.6.3): declaration specifiers that name a type (`lbaseP`) and
+pointer declarators whose qualifiers are `const` (`ptrDecl`), of a type that
+is not an array type (`retTy`, §6.7.6.3p1), whose unqualified version the
+function returns (§6.7.6.3p5: `const int f(void)` returns an `int`), and a function declarator with a parameter type list without `, ...`; or the
 specifier `void` (`voidSpecs`) and no pointer declarator, for a function
 that returns `void` (§6.9.1p3); or a function that returns a pointer to a
 function, `T (*x(params))(params')`: such a function declarator with a
@@ -192,18 +193,17 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
     Ast.Declarator → Option (String × CType × List (String × CType))
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
-    | some (t0, false) =>
-      if ptrs.all (·.isEmpty) && retTy (ptrDecl (t0, false) ptrs).1 then
-        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (t0, false) ptrs).1, ps)
+    | some tc0 =>
+      if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 then
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl tc0 ptrs).1, ps)
       else none
-    | some (_, true) => none
     | none =>
       if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, ps)
       else none
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all (·.isEmpty) then
+      if (q :: qs).all (·.all (· == "const")) then
         (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, false) (q :: qs)).1, ps)
       else none
     | none => none
@@ -335,7 +335,7 @@ def lprotoFn (st : String → Option (CompositeKind × String)) (td : String →
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
+      if (q :: qs).all (·.all (· == "const")) && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st td params).map fun ts => (x, (ptrDecl (ft, false) (q :: qs)).1, ts)
       else none
     | none => none
@@ -346,7 +346,7 @@ theorem lprotoFn_some {st : String → Option (CompositeKind × String)}
     {x : String} {r : CType} {tys : List CType} (h : lprotoFn st td specs d = some (x, r, tys)) :
     ∃ ptrs q qs params pps ft,
       d = .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) ∧
-      lfnTy st td specs ptrs pps = some ft ∧ (q :: qs).all (·.isEmpty) = true ∧
+      lfnTy st td specs ptrs pps = some ft ∧ (q :: qs).all (·.all (· == "const")) = true ∧
       lprotoParams st td params = some tys ∧ r = (ptrDecl (ft, false) (q :: qs)).1 := by
   unfold lprotoFn at h
   split at h
