@@ -64,6 +64,17 @@ list being no scope of its own (§6.2.1p4), and begin only earlier
 specifiers and members that mention none of the identifiers it declares,
 and its values are formed from constants and enumeration constants alone.
 
+The function specifier `inline` of a function that is declared with
+`static` it leaves out (`dropInline`, §6.7.4): it makes the function an
+inline function, of which it suggests that calls be fast, which is no part
+of what the program means (§6.7.4p6); any function with internal linkage
+may be one, and its definition is a definition as without `inline`: only a
+function with external linkage may have an inline definition, which
+provides no external definition and has constraints of its own (§6.7.4p3,
+p7). `inline` stays, for the elaborator to check, where no `static` is
+with it, where a declarator declares no function (§6.7.4p2) and for `main`
+(§6.7.4p4).
+
 Both the elaborator and the surface semantics take a translation unit
 so rewritten.
 -/
@@ -363,13 +374,35 @@ def outDecl (specs : List Spec) (bare : Bool) : List Decl × List Spec :=
     | some (e :: es, specs', _) => (e :: es, specs')
     | _ => ([], specs)
 
+/-- Whether a declarator is that of a function other than `main`, or of a
+function that returns a pointer to a function (§6.7.6.3p1). -/
+def Declarator.isFun : Declarator → Bool
+  | .mk _ (.func (.ident x) _ _) => x != "main"
+  | .mk _ (.func (.paren (.mk (_ :: _) (.func (.ident x) _ _))) _ _) => x != "main"
+  | _ => false
+
+/-- Whether a specifier is `inline` (§6.7.4p1). -/
+def Spec.isInline : Spec → Bool
+  | .func k => k == "inline"
+  | _ => false
+
+/-- The declaration specifiers `specs` of a declaration that declares only
+functions if `fn`, other than `main`, without `inline`, if `static` is
+among them (§6.7.4p6, p7: the module documentation says why the meaning is
+the same); the specifiers as they are otherwise. -/
+def dropInline (specs : List Spec) (fn : Bool) : List Spec :=
+  if fn && specs.any (fun | .storage k => k == "static" | _ => false) then
+    specs.filter (!·.isInline)
+  else specs
+
 /-- A declaration (§6.7p1) as declarations with one declarator each, where
 the specifiers can be given again (`specsAgain`); the specifiers with
-their member declarations rewritten (`splitSpecs`), and the enumerations
-they define before it (`outDecl`). -/
+their member declarations rewritten (`splitSpecs`), the enumerations
+they define before it (`outDecl`), and without `inline` where a function is
+declared with `static` (`dropInline`). -/
 def splitDecl : Decl → List Decl
   | .decl specs ds =>
-    let r := outDecl specs ds.isEmpty
+    let r := outDecl (dropInline specs (!ds.isEmpty && ds.all (·.d.isFun))) ds.isEmpty
     let ss := splitSpecs r.2
     r.1 ++ match specsAgain ss (ds.filterMap (·.d.name?)) (!ds.any InitDeclarator.hasSu) with
     | some later => declsOne ss later ds
@@ -424,10 +457,12 @@ def Decl.enumObj : Decl → Bool
 
 /-- An external declaration (§6.9) as external declarations whose
 declarations have one declarator each (`splitDecl`), in the body of a
-function definition too; the definition of an enumeration with one
+function definition too, whose specifiers are without `inline` if `static`
+is with it (`dropInline`); the definition of an enumeration with one
 declarator (`Decl.enumObj`) as it is. -/
 def splitExt : ExtDecl → List ExtDecl
-  | .fn l specs d kr body => [.fn l (splitSpecs specs) d kr (splitItems body)]
+  | .fn l specs d kr body =>
+    [.fn l (splitSpecs (dropInline specs d.isFun)) d kr (splitItems body)]
   | .decl l d => if d.enumObj then [.decl l d] else (splitDecl d).map (.decl l)
 
 /-- A translation unit (§6.9) whose declarations have one declarator
@@ -442,10 +477,11 @@ declarations have at most one declarator each as it is (`splitUnit_single`). -/
 mutual
 /-- A declaration specifier whose member declarations, if any, have at
 most one member declarator each, and that defines no enumeration
-(`outDecl`). -/
+(`outDecl`) and is not `inline` (`dropInline`). -/
 def specSingle : Spec → Bool
   | .su _ _ ms => fieldsSingle ms
   | .enum .. => false
+  | .func k => k != "inline"
   | _ => true
 
 /-- `specSingle` for each specifier. -/
@@ -534,6 +570,24 @@ theorem splitFields_single : ∀ ms : List StructDecl, fieldsSingle ms = true �
     simp only [splitFields, splitFields_single rest h]
 end
 
+theorem dropInline_single : ∀ {ss : List Spec} (b : Bool), specsSingle ss = true →
+    dropInline ss b = ss := by
+  have h : ∀ ss : List Spec, specsSingle ss = true → ss.filter (!·.isInline) = ss := by
+    intro ss
+    induction ss with
+    | nil => intro _; rfl
+    | cons s ss ih =>
+      intro h
+      simp only [specsSingle, Bool.and_eq_true] at h
+      have hs : s.isInline = false := by
+        cases s <;> first | rfl | (simp only [specSingle, bne_iff_ne, ne_eq] at h; simp [Spec.isInline, h.1])
+      simp [hs, ih h.2]
+  intro ss b hs
+  unfold dropInline
+  split
+  · exact h ss hs
+  · rfl
+
 mutual
 theorem specHasEnum_single : ∀ s : Spec, specSingle s = true → specHasEnum s = false
   | .su _ _ ms, h => by
@@ -575,11 +629,12 @@ theorem splitDecl_single (d : Decl) (h : declSingle d = true) : splitDecl d = [d
   | decl specs ds =>
     simp only [declSingle, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
     obtain ⟨hl, h | ⟨he, h⟩⟩ := h
-    · simp only [splitDecl, outDecl_single h, splitSpecs_single specs h, List.nil_append]
+    · simp only [splitDecl, dropInline_single _ h, outDecl_single h, splitSpecs_single specs h,
+        List.nil_append]
       split <;> simp [declsOne_single _ _ _ hl]
     · unfold enumDef at h
       split at h
-      · simp only [splitDecl, outDecl, he, List.any_cons, Spec.isEnum, Bool.true_or, Bool.and_self,
+      · simp only [splitDecl, he, Bool.not_true, Bool.false_and, dropInline, Bool.false_eq_true, outDecl, List.any_cons, Spec.isEnum, Bool.true_or, Bool.and_self,
           Bool.or_true, ↓reduceIte, splitSpecs, splitSpec, List.nil_append]
         split <;> simp [declsOne_single _ _ _ hl]
       · cases h
@@ -625,7 +680,8 @@ theorem splitUnit_single : ∀ tu : TransUnit, tu.all extSingle = true → split
     cases e with
     | fn l specs d kr body =>
       simp only [extSingle, Bool.and_eq_true] at h
-      simp [splitExt, splitSpecs_single specs h.1.1, splitItems_single body h.1.2]
+      simp [splitExt, dropInline_single _ h.1.1, splitSpecs_single specs h.1.1,
+        splitItems_single body h.1.2]
     | decl l d =>
       simp only [extSingle, Bool.or_eq_true] at h
       by_cases ho : d.enumObj = true

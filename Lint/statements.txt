@@ -79,6 +79,7 @@ def safecc.Front.Ast.outDecl
 def safecc.Front.Ast.outSpecs
 def safecc.Front.Ast.outSpec
 def safecc.Front.Ast.outFields
+def safecc.Front.Ast.dropInline
 def safecc.Front.Ast.unitDecls
 def safecc.Front.Ast.strDecls
 def safecc.Front.Ast.nameUnit

@@ -2171,7 +2171,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 3b3b4337a0b7530f5c3022332693d3f6a1616981241a642480200aa6cc7b044d
-body-digest: 087affca02f422c29c87a4c6b942514d9b1dffc5fd1ea5f9472187ea44af2cfe
+body-digest: 6ebcc2ea6df29a41e008c2032ed23b0165bb77ab4f7cf7bab1db3f05dbf6abee
 body-aux: safecc.Front.Ast.splitExt.match_1
 type:
     safecc.Front.Ast.ExtDecl → List safecc.Front.Ast.ExtDecl
@@ -2181,7 +2181,8 @@ body:
         (fun (l : Nat) (specs : List safecc.Front.Ast.Spec) (d : safecc.Front.Ast.Declarator)
             (kr : List safecc.Front.Ast.Decl) (body : List safecc.Front.Ast.BlockItem) =>
           List.cons
-            (safecc.Front.Ast.ExtDecl.fn l (safecc.Front.Ast.splitSpecs specs) d kr (safecc.Front.Ast.splitItems body))
+            (safecc.Front.Ast.ExtDecl.fn l (safecc.Front.Ast.splitSpecs (safecc.Front.Ast.dropInline specs d.isFun)) d kr
+              (safecc.Front.Ast.splitItems body))
             List.nil)
         fun (l : Nat) (d : safecc.Front.Ast.Decl) =>
         ite (Eq d.enumObj Bool.true) (List.cons (safecc.Front.Ast.ExtDecl.decl l d) List.nil)
@@ -2192,7 +2193,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 5c6e3cff892f2250bca98782bfeacc58aa9e591142dc6723ff9c9de454e40849
-body-digest: d76407bc01405ede961f04c759cdc26c2fd94843cf51fd4d5ed813c73c98bffa
+body-digest: d70577ebc23b40a66c74d9616a4cf0da7072f419f758da146fe3106c8d56d223
 body-aux: safecc.Front.Ast.splitDecl.match_1
 type:
     safecc.Front.Ast.Decl → List safecc.Front.Ast.Decl
@@ -2200,7 +2201,11 @@ body:
     fun (x : safecc.Front.Ast.Decl) =>
       safecc.Front.Ast.splitDecl.match_1 (fun (x : safecc.Front.Ast.Decl) => List safecc.Front.Ast.Decl) x
         (fun (specs : List safecc.Front.Ast.Spec) (ds : List safecc.Front.Ast.InitDeclarator) =>
-          have r := safecc.Front.Ast.outDecl specs ds.isEmpty;
+          have r :=
+            safecc.Front.Ast.outDecl
+              (safecc.Front.Ast.dropInline specs
+                (ds.isEmpty.not.and (ds.all fun (x : safecc.Front.Ast.InitDeclarator) => x.d.isFun)))
+              ds.isEmpty;
           have ss := safecc.Front.Ast.splitSpecs r.snd;
           instHAppendOfAppend.hAppend r.fst
             (safecc.Front.Ast.splitFields.match_1
@@ -2342,6 +2347,27 @@ body:
         (fun (t : Option safecc.Front.Ast.Expr) (f : safecc.Front.Ast.Expr.below_9 t) => PUnit.unit)
         (fun (t : List safecc.Front.Ast.Param) (f : safecc.Front.Ast.Expr.below_10 t) => PUnit.unit)
         (fun (t : List safecc.Front.Ast.Designator) (f : safecc.Front.Ast.Expr.below_11 t) => PUnit.unit) seen
+
+## safecc.Front.Ast.dropInline
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 765c5d8c42925dde4faf1070c6845470eabef54fff1a727702292a86e32376a1
+body-digest: 6369cc0b96766ea618061a3d288693e7fa69d6cc0c08841c91bfa211b784d277
+body-aux: safecc.Front.Ast.dropInline._sparseCasesOn_1, safecc.Front.Ast.dropInline.match_1
+type:
+    List safecc.Front.Ast.Spec → Bool → List safecc.Front.Ast.Spec
+body:
+    fun (specs : List safecc.Front.Ast.Spec) (fn : Bool) =>
+      ite
+        (Eq
+          (fn.and
+            (specs.any fun (x : safecc.Front.Ast.Spec) =>
+              safecc.Front.Ast.dropInline.match_1 (fun (x : safecc.Front.Ast.Spec) => Bool) x
+                (fun (k : String) => String.instLinearOrderPackage.beq k "static") fun (x : safecc.Front.Ast.Spec) =>
+                Bool.false))
+          Bool.true)
+        (List.filter (fun (x : safecc.Front.Ast.Spec) => x.isInline.not) specs) specs
 
 ## safecc.Front.Ast.unitDecls
 kind: def

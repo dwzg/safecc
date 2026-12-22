@@ -4719,4 +4719,39 @@ int main(void) { struct { enum { LOW = 7 } a; } b = { LOW }; struct cfg c = c0; 
 -- pointer to it is passed
 #guard lunitOf "typedef struct x x; x *p; int main(void) { return 0; }" == none
 
+/-! ## `static inline` functions (§6.7.4) -/
+
+-- `inline` with `static`, in any order and more than once (§6.7.4p5), on
+-- declarations and definitions: the function is as without it (§6.7.4p6, p7)
+def staticInline : String := "static inline int sq(int x); typedef int bin(int); static inline unsigned long rotl(unsigned long x, int n) { return x << n | x >> (64 - n); }
+inline static int sq(int x) { return x * x; } static inline inline void set(int *p, int v) { *p = v; } static const inline int five(void) { return 5; }
+static inline int twice(int x), thrice(int x); static int twice(int x) { return 2 * x; } static inline int thrice(int x) { return 3 * x; }
+static inline bin *pick(int c) { return c ? sq : twice; } static inline int (*pick2(void))(int) { return thrice; }
+int main(void) { int a; set(&a, 3); return sq(a) + (int)rotl(1ul << 63, 3) + five() * 10 + pick(1)(4) + pick(0)(5) + pick2()(1); }"
+#guard lunitOf staticInline == some ["rotl", "sq", "set", "five", "twice", "thrice", "pick", "pick2", "main"]
+#guard coreRun staticInline == some 92
+-- `inline` for what is no function (§6.7.4p2) and for `main` (§6.7.4p4)
+#guard bothReject "static inline int x = 1; int main(void) { return x; }"
+#guard bothReject "static inline struct s { int a; } v; int main(void) { return 0; }"
+#guard bothReject "typedef inline int t; int main(void) { return 0; }"
+#guard bothReject "int main(void) { static inline int f(void); return 0; }"
+#guard bothReject "static int g(inline int x) { return x; } int main(void) { return g(0); }"
+#guard bothReject "static inline int main(void) { return 0; }"
+#guard bothReject "inline int main(void) { return 0; }"
+#guard bothReject "struct s { inline int a; }; int main(void) { return 0; }"
+-- an inline definition of a function with external linkage (§6.7.4p7) is
+-- outside, with `extern`, which makes it an external definition, too
+#guard lunitOf "inline int f(void) { return 1; } extern int f(void); int main(void) { return f(); }" == none
+#guard lunitOf "extern inline int f(void) { return 1; } int main(void) { return f(); }" == none
+#guard coreRun "extern inline int f(void) { return 1; } int main(void) { return f(); }" == some 1
+-- its constraints: it defines no modifiable object with static storage
+-- duration and names nothing with internal linkage (§6.7.4p3); a
+-- `static inline` function may do both
+#guard bothReject "inline int f(void) { static int n; return ++n; } int main(void) { return f(); }"
+#guard bothReject "static int g; inline int f(void) { return g; } int main(void) { return f(); }"
+#guard bothReject "static int h(void) { return 1; } inline int f(void) { return h(); } int main(void) { return f(); }"
+def inlineStatics : String := "static int g = 4; static inline int f(void) { static int n; return ++n + g; } int main(void) { return f() + f(); }"
+#guard lunitOf inlineStatics == some ["f", "main"]
+#guard coreRun inlineStatics == some 11
+
 end SemTests
