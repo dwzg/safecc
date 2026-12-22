@@ -59,6 +59,24 @@ theorem fnPtrElab_ok : FnPtrElab := by
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨v.1, hv, by simp [hn', hty', adjustParam]⟩
 
+/-- The elaborator on the declarator of a declaration of a function of the
+fragment (`ProtoAs`): the identifier and the function type, from the type
+the specifiers name. -/
+theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
+    ∃ ps t0, Sem.lbaseP st td (lnoStatic specs) ps = some (t0, false) ∧
+      ∀ n s di s', TagsOk st s → TdOk td s.ids →
+        elabDeclarator n { ty := t0, const := false } d s = .ok (di, s') →
+        s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys false } ∧ di.counts = [] := by
+  rcases h with h | ⟨rfl, hb⟩
+  · obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some h
+    obtain ⟨ps, hb'⟩ := hb.lbaseP
+    exact ⟨ps, t0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape hb hpt hps ht htd h1⟩
+  · refine ⟨[], _, hb, fun n s di s' _ _ h1 => ?_⟩
+    obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (ptrs := []) (sizeOk_lit s) rfl rfl h1
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
 /-- The elaborator on a declaration of a function of the fragment at file
 scope that is not a definition (§6.7.6.3, §6.9): it records the linkage
 of the identifier (`linkName`, §6.2.2p5) and the declaration of the
@@ -68,7 +86,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} (hsh : TdShape td) {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
     {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
-    (hd : lprotoDecl st td (lnoStatic specs) d = some (x, ret, tys)) (ht : TagsOk st s)
+    (hd : ProtoAs st td specs d x ret tys) (ht : TagsOk st s)
     (htd : TdOk td s.ids) (hone : s.ids.length ≤ 1)
     (hln : ∀ c s2, linkName x (lstg specs) true s = .ok (c, s2) → c = x ∧ s2 = { s with links := lk })
     (hdf : ∀ T s3, declareFun x x (.function ret tys false) false none true false false []
@@ -77,14 +95,14 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
     (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     s' = { s with links := lk, funSigs := sigs,
                   ids := bindIds s.ids x (.func x (.function ret tys false)) } := by
-  obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some hd
+  obtain ⟨ps0, t0, hb0, hD⟩ := hd.elab
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   simp only [StateT.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb ht htd h1
+  obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb0 ht htd h1
   generalize lstg specs = stg at hstg hln h
   have hf : decide (s1.ids.length ≤ 1) = true := by simpa using hone
   rcases hstg with rfl | rfl
@@ -98,7 +116,7 @@ theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
     obtain ⟨rfl, rfl⟩ := h
     obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
     obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-    obtain ⟨rfl, hn, hty, hc⟩ := elabDeclarator_proto hsh hb hpt hps ht htd h5
+    obtain ⟨rfl, hn, hty, hc⟩ := hD _ _ _ _ ht htd h5
     dsimp only at h4
     simp only [hn, hty, hc, isFunc, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
       Option.some.injEq, String.reduceEq] at h4

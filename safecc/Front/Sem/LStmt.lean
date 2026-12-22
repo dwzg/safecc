@@ -367,17 +367,20 @@ def lsize (ec : String → Option Int) (e : Ast.Expr) : Option Int := (litSize e
 or not (`tc.2`) (§6.7.6.3p7): an array type (named by a typedef name,
 §6.7.8p3), of elements of an integer or pointer type, is adjusted to a
 pointer to the element type, whose elements are `const`-qualified if the
-array's are (§6.7.3p9), the pointer itself not `const`-qualified;
+array's are (§6.7.3p9), the pointer itself not `const`-qualified; a
+function type (named by a typedef name) is adjusted to a pointer to the
+function type (§6.7.6.3p8);
 another type is the type of the parameter, which is not
 `const`-qualified. -/
 def ladjust : CType × Bool → Option CType
   | (.array e _, c) => if scalarTy e then some (.pointer { const := c } e) else none
+  | (.function r ps v, c) => if c then none else some (.pointer {} (.function r ps v))
   | (t, c) => if c then none else some t
 
-/-- Whether a function may return the type `t`: no array type
+/-- Whether a function may return the type `t`: no array or function type
 (§6.7.6.3p1). -/
 def retTy : CType → Bool
-  | .array .. => false
+  | .array .. | .function .. => false
   | _ => true
 
 /-- Declaration specifiers that are the type specifier `void` alone
@@ -491,11 +494,24 @@ def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind
   | .mk ptrs dd =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
-      if ptrs.all (·.all (· == "const")) then
+      -- not a declarator of a function, whose type a typedef name names
+      if ptrs.all (·.all (· == "const")) && !(ptrs.isEmpty && funTy tc0.1) then
         let tc := ptrDecl tc0 ptrs
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
     | none => none
+
+/-- The declaration specifiers `specs` and a declarator of a typedef
+declaration of the fragment (§6.7.8): a declarator of a declaration of an
+object (`ldeclr`), or that of a function with a prototype, `T x(params)`,
+which gives a function type (`lfnTy`, §6.7.6.3p5). The identifier, the type
+it names, and whether that type is `const`-qualified. -/
+def ltdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
+    Ast.Declarator → Option (String × CType × Bool)
+  | .mk ptrs (.func (.ident x) pps false) =>
+    (lfnTy st td specs ptrs pps).map fun t => (x, t, false)
+  | d => ldeclr sz st td specs d
 
 /-- A declaration of the fragment (§6.7): declaration specifiers that
 name a type and one declarator (`ldeclr`, with the tags in scope `st` and
@@ -1150,15 +1166,16 @@ def lenumDecl (dm : DataModel) (σ : PEnv) : Ast.Decl → Option PEnv
 
 /-- A typedef declaration of the fragment (§6.7.8), with the identifiers
 `σ`: the storage-class specifier `typedef` first (§6.7.1p5), then
-declaration specifiers and one declarator without an initializer, as in
-a declaration of an object of the fragment (`ldecl`), of an object type
-of the fragment (`objTy`). The identifier, the type it names (§6.7.8p3)
+declaration specifiers and one declarator without an initializer
+(`ltdeclr`), as in a declaration of an object of the fragment or of a
+function, of an object type or a function type
+of the fragment (`tdTy`). The identifier, the type it names (§6.7.8p3)
 and whether that type is `const`-qualified. -/
 def ltdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (String × CType × Bool)
-  | .decl (.storage "typedef" :: specs) ds =>
-    match ldecl dm σ.ecs σ.stags σ.tds (.decl specs ds) with
-    | some (x, t, c, none) => if objTy σ.tags t then some (x, t, c) else none
-    | _ => none
+  | .decl (.storage "typedef" :: specs) [⟨d, none⟩] =>
+    match ltdeclr (lsize dm σ.ecs) σ.stags σ.tds specs d with
+    | some (x, t, c) => if tdTy σ.tags t c then some (x, t, c) else none
+    | none => none
   | _ => none
 
 /-- The identifiers `σ` after a typedef declaration of the fragment
@@ -1169,18 +1186,19 @@ def ltdefDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
   (ltdef dm σ d).map fun (x, t, c) => σ.bind x (.tdef t c)
 
 theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
-    (h : ltdef dm σ d = some (x, t, c)) : ∃ specs ds, d = .decl (.storage "typedef" :: specs) ds ∧
-      ldecl dm σ.ecs σ.stags σ.tds (.decl specs ds) = some (x, t, c, none) ∧ objTy σ.tags t = true := by
+    (h : ltdef dm σ d = some (x, t, c)) :
+    ∃ specs dr, d = .decl (.storage "typedef" :: specs) [⟨dr, none⟩] ∧
+      ltdeclr (lsize dm σ.ecs) σ.stags σ.tds specs dr = some (x, t, c) ∧ tdTy σ.tags t c = true := by
   unfold ltdef at h
   split at h
-  · rename_i specs ds
+  · rename_i specs dr
     split at h
     · rename_i x' t' c' hd
       split at h
       · rename_i hot
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl, rfl⟩ := h
-        exact ⟨specs, ds, rfl, hd, hot⟩
+        exact ⟨specs, dr, rfl, hd, hot⟩
       · cases h
     · cases h
   · cases h
@@ -1230,6 +1248,17 @@ theorem ldeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (Co
   · split at h
     · rename_i hb; exact ⟨_, _, hb⟩
     · cases h
+
+theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Bool} (h : ltdeclr sz st td specs d = some r) :
+    ∃ ps tc, lbaseP st td specs ps = some tc := by
+  unfold ltdeclr at h
+  split at h
+  · obtain ⟨t, h1, -⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 h1
+    exact lprotoDecl_lbaseP h2
+  · exact ldeclr_lbaseP h
 
 theorem ldecl_lbaseP {dm : DataModel} {ec : String → Option Int}
     {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
@@ -1566,6 +1595,21 @@ theorem ddName_ldeclr {sz : Ast.Expr → Option Int} {st : String → Option (Co
       · cases h
     · cases h
 
+theorem ddName_ltdeclr {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {dd : Ast.DirectDecl} {x : String} {t : CType} {c : Bool}
+    (h : ltdeclr sz st td specs (.mk ptrs dd) = some (x, t, c)) : ddName dd = some x := by
+  unfold ltdeclr at h
+  split at h
+  · rename_i he
+    simp only [Ast.Declarator.mk.injEq] at he
+    obtain ⟨-, rfl⟩ := he
+    obtain ⟨t', -, he⟩ := Option.map_eq_some_iff.1 h
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, -⟩ := he
+    rfl
+  · exact ddName_ldeclr h
+
 /-- After a declaration of the fragment of the identifier `x` of an
 object (`ldecl`), `x` is not an enumeration constant, and the others are
 as before (§6.2.1p4). -/
@@ -1656,29 +1700,23 @@ theorem ecAfter_enum {σ σ1 : PEnv} {o : Option String} {items : List Ast.Enume
 follows, which hides an enumeration constant (§6.2.1p4, p7). -/
 theorem ecAfter_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
     (h : ltdef dm σ d = some (x, t, c)) : ecAfter dm σ.ecs d = (σ.bind x (.tdef t c)).ecs := by
-  unfold ltdef at h
-  split at h
-  · rename_i specs ds
-    split at h
-    · rename_i x' t' c' hd
-      split at h
-      · simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl, rfl⟩ := h
-        have e := ecAfter_ldecl dm hd t' c' default
-        have hs : ecSpecs dm σ.ecs specs = σ.ecs := by
-          unfold ecSpecs
-          split
-          · exfalso
-            obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP hd
-            simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
-          · rfl
-        have e2 : ecAfter dm σ.ecs (.decl (.storage "typedef" :: specs) ds) =
-            ecAfter dm σ.ecs (.decl specs ds) := by
-          funext y; simp only [ecAfter, hs]; rfl
-        rw [e2, e, PEnv.bind_ecs, PEnv.bind_ecs]; rfl
-      · cases h
-    · cases h
-  · cases h
+  obtain ⟨specs, dr, rfl, hd, -⟩ := ltdef_some h
+  obtain ⟨ps, tc, hb⟩ := ltdeclr_lbaseP hd
+  obtain ⟨ptrs, dd⟩ := dr
+  have hn := ddName_ltdeclr hd
+  have hs : ecSpecs dm σ.ecs (.storage "typedef" :: specs) = σ.ecs := by
+    cases specs with
+    | nil => rfl
+    | cons sp rest =>
+      cases sp <;> cases rest <;>
+        first
+        | rfl
+        | simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
+  rw [PEnv.bind_ecs]
+  funext z
+  simp only [ecAfter, declNames, List.filterMap_cons, List.filterMap_nil, hn, hs,
+    List.mem_singleton]
+  split <;> rfl
 
 theorem enumOf_mapE (o : Option Int) : enumOf (o.map PDen.enumC) = o := by
   cases o <;> rfl

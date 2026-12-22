@@ -515,44 +515,24 @@ theorem lnoStatic_cases (specs : List Ast.Spec) :
       exact absurd rfl (h ss)
     · rfl
 
-theorem elabSpecs_voidS {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (h : elabSpecs n [.storage "static", .prim "void"] s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := .void }, storage := some "static" } := by
-  cases n with
-  | zero => rw [elabSpecs] at h; exact absurd h err_ok
-  | succ n =>
-  rw [elabSpecs] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rw [List.forIn_cons] at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  simp only [Option.isSome_none, Bool.false_and, Bool.or_false, pure] at h
-  esimp h
-  simp [PrimCount.add, PrimCount.total, PrimCount.type, pure, StateT.pure,
-    Except.pure] at h
-  exact ⟨h.2.symm, h.1.symm⟩
-
 /-- The declaration specifiers of a function definition of the fragment,
 `static` first or not (`lnoStatic`), give the return type, with the
 storage-class specifier `lstg`, and nothing else (§6.7.1, §6.9.1p2). -/
 theorem elabSpecs_retS {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
     {t0 : CType} {ptrs : List (List String)} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : RetSpecs st td (lnoStatic specs) t0 ptrs) (ht : TagsOk st s) (htd : TdOk td s.ids)
-    (h : elabSpecs n specs s = .ok (info, s')) :
+    (hb : lbaseP st td (lnoStatic specs) ptrs = some (t0, false)) (ht : TagsOk st s)
+    (htd : TdOk td s.ids) (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t0, const := false }, storage := lstg specs } ∧
       (lstg specs = none ∨ lstg specs = some "static") := by
   rcases lnoStatic_cases specs with ⟨e1, e2⟩ | ⟨e1, e2⟩
   · rw [e2]
     rw [e1] at h
-    refine ⟨?_, ?_, .inr rfl⟩ <;>
-    rcases hb with ⟨hb, -⟩ | ⟨hv, rfl, -⟩
-    · exact (elabSpecs_stor (k := "static") (by decide) hb ht htd h).1
-    · rw [voidSpecs_eq hv] at h; exact (elabSpecs_voidS h).1
-    · exact (elabSpecs_stor (k := "static") (by decide) hb ht htd h).2
-    · rw [voidSpecs_eq hv] at h; exact (elabSpecs_voidS h).2
+    obtain ⟨h1, h2⟩ := elabSpecs_stor (k := "static") (by decide) hb ht htd h
+    exact ⟨h1, h2, .inr rfl⟩
   · rw [e1] at hb
     rw [e2]
-    obtain ⟨h1, h2⟩ := elabSpecs_ret hb ht htd h
+    obtain ⟨h1, h2⟩ := elabSpecs_lbaseP hb ht htd h
     exact ⟨h1, h2, .inl rfl⟩
 
 theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
@@ -742,8 +722,9 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)} {s
   dsimp only at h
   have hbt : (baseTy (ptrDecl (t0, false) ptrs).1 || (ptrDecl (t0, false) ptrs).1 == .void) = true := by
     rcases hb with ⟨hb, hr⟩ | ⟨-, rfl, rfl⟩
-    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩
+    · rcases lbaseP_shape hsh hb with h | ⟨e, n, h⟩ | ⟨⟨r, ps, h⟩, -⟩
       · simp [h]
+      · rw [h] at hr; cases hr
       · rw [h] at hr; cases hr
     · simp [ptrDecl]
   have hf : isFunc (ptrDecl (t0, false) ptrs).1 = false := by
@@ -1279,7 +1260,8 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
-  obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb ht htd h1
+  obtain ⟨ps0, hb0⟩ := hb.lbaseP
+  obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb0 ht htd h1
   generalize lstg specs = stg at hstg he
   rcases hstg with rfl | rfl
   all_goals

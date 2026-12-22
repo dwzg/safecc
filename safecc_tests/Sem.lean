@@ -4147,4 +4147,33 @@ int main(void) { int (*f)(int, int) = add; int (*const k)(void) = one; void (*s)
 #guard lunitOf "int f() { return 1; } int main(void) { int (*g)() = f; return g(); }" == none
 #guard lunitOf "int main(void) { int (*g)(int, ...) = 0; return !g; }" == none
 
+/-! ## Typedef names of function types (§6.7.8p3) -/
+
+-- a function type a typedef name names: declarations of functions with it,
+-- `static` or not, pointers to it, and a parameter of it, which is adjusted
+-- to a pointer to it (§6.7.6.3p8), in definitions and declarations
+def fnTypedefs : String := "typedef int binop(int, int); typedef struct { int a; } pr; typedef void act(pr *);
+binop add; static binop sub; act bump;
+static int apply(binop f, int a, int b); int twice(binop *, int);
+int main(void) { typedef int un(int); pr p = {4}; binop *f = add, *t[2] = {sub, add}; act *g = &bump; un *u = 0;
+  g(&p); return apply(sub, 9, 2) * 10 + twice(f, p.a) + t[0](1, 1) + (*t[1])(1, 1) + !u; }
+int add(int a, int b) { return a + b; } int sub(int a, int b) { return a - b; }
+void bump(pr *p) { p->a++; }
+int apply(binop f, int a, int b) { return f(a, b); } int twice(binop *f, int a) { return (*f)(a, a); }"
+#guard lunitOf fnTypedefs == some ["main", "add", "sub", "bump", "apply", "twice"]
+#guard coreRun fnTypedefs == some 83
+-- a function is not defined by a typedef name (§6.9.1p2), does not return a
+-- function type (§6.7.6.3p1), and no array has it as its element type
+-- (§6.7.6.2p1); nor does an object or a member (§6.7.2.1p3)
+#guard bothReject "typedef int f0(void); f0 g { return 1; } int main(void) { return g(); }"
+#guard bothReject "typedef int f0(void); f0 g(void); int main(void) { return 0; }"
+#guard bothReject "typedef int f0(void); f0 a[2]; int main(void) { return 0; }"
+#guard bothReject "typedef int f0(void); struct s { f0 g; }; int main(void) { return 0; }"
+#guard bothReject "typedef int f0(void); f0 g = 0; int main(void) { return 0; }"
+#guard bothReject "typedef int f0(void); int main(void) { return sizeof(f0); }"
+-- the definition has another type (§6.7p4)
+#guard bothReject "typedef int f0(void); f0 g; int g(int a) { return a; } int main(void) { return 0; }"
+-- a qualified function type is undefined (§6.7.3p9)
+#guard lunitOf "typedef int f0(void); int g(void) { return 1; } int main(void) { const f0 *p = 0; return 0; }" == none
+
 end SemTests

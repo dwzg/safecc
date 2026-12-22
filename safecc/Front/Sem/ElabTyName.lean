@@ -490,9 +490,12 @@ theorem lbase_cases {st : String → Option (CompositeKind × String)}
         · simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           exact .inr (.inr (.inr ⟨tag, rfl, rfl, rfl⟩))
-      obtain ⟨⟨t', c'⟩, ht, e⟩ := Option.map_eq_some_iff.1 h
-      simp only [Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
+      rcases ht : td y with _ | ⟨t', c'⟩ <;> simp only [ht] at h
+      · cases h
+      split at h
+      · cases h
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
       exact .inr (.inr (.inl ⟨y, c, c', rfl, rfl, rfl, ht, rfl⟩))
     rcases ht : st tag with _ | ⟨k, core⟩ <;> simp only [ht] at h
     · cases h
