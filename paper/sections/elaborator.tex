@@ -181,7 +181,10 @@ the surface semantics had the same fault: it looks up the same name, so it
 gave the program undefined behaviour, and the theorem, which speaks of
 executions that return, said nothing. The semantics and the elaborator
 share definitions such as this name; where a shared definition is wrong,
-the proof that they agree cannot show it. Compound literals now have a
+the proof that they agree cannot show it. The front-end audit of the day
+before had listed this very name as ``circular in intent'' and dismissed
+it as unreachable from \lean{lunit}, which it then was; the change that
+made it reachable was made without going back to the audit. Compound literals now have a
 name of their own, and a lemma says that no string literal has it
 (\lean{strName_ne_litName}).
 
