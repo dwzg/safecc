@@ -166,7 +166,9 @@ matchers), and the fixture script checks that one of them is covered
 (64b8dc0). A third fault was in the digest itself. It was of the text of
 Lean's pretty printer, which gives a fixed error message in place of a
 term it fails on. On the project's CI machines it
-did so for some locked definitions, which then had the same digest. The
+did so for some locked definitions, which then had the same digest (the
+tool was linked there without the symbols that printing rules, run by
+Lean's interpreter, look up). The
 digests did not match the lock, so nothing passed wrongly; but the check
 failed there on every push for a day, and the agent, which read only its
 local runs, did not see it (\cref{tab:log}). The digest is now of the
