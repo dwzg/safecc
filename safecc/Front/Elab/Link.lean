@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Stmt
 import safecc.Front.NameLits
+import safecc.Front.Fp.Link
 
 /-!
 # Translation units and the program
@@ -347,7 +348,9 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
 /-- The core program of translation units for the target `t`: floating
 values are the integers of their encodings, or structures of two for
 `long double`, and the functions for floating arithmetic that the
-program calls are part of it (`safecc.Front.Elab.Fp`). -/
+program calls are part of it, with those they call (`Front.Fp.needed`).
+`safecc.Front.Fp.Correct` proves that those for `float` and `double`
+compute what the model of `safecc.C.Ieee` says. -/
 def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
     Except String Program := do
   let (p, used) ← elabUnits t.dataModel tus guard
@@ -355,16 +358,7 @@ def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Boo
   if used.isEmpty then return p
   if p.funs.any (·.name.startsWith Fp.pre) then
     throw s!"an identifier that starts with {Fp.pre} is reserved for floating-point arithmetic"
-  let fail {α : Type} (e : String) : Except String α :=
-    throw s!"the functions for floating-point arithmetic: {e}"
-  match Id.run (parseFile t (fun _ => (none : Option String)) "<floating-point arithmetic>"
-      (Fp.source used)) with
-  | .error e => fail e
-  | .ok rtu =>
-    match elabUnit t.dataModel rtu with
-    | .error e => fail e
-    | .ok (rt, _) =>
-      return { p with funs := (Fp.coreProgram rt).funs.filter (·.name != "main") ++ p.funs }
+  return { p with funs := Front.Fp.needed used ++ p.funs }
 
 end safecc.Front.Elab
 
