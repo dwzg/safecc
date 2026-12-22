@@ -22,7 +22,7 @@ tests/Run/float_basic.c	compile	compile	0	emit: sq has a frame or registers the 
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
 tests/Run/globals.c	lunit	file:struct-definition	7	struct shape {..} 
 tests/Run/headers.c	lunit	file:static-assert	12	
-tests/Run/init_nested.c	lunit	file:struct-definition	17	static struct  {..} g8
+tests/Run/init_nested.c	lunit	init:list	19	g10 : union u
 tests/Run/init.c	lunit	init:list	65	a18 : struct line
 tests/Run/long_double.c	compile	compile	0	emit: add has a frame or registers the pass does not support
 tests/Run/main_args.c	inside	inside	0	
@@ -257,10 +257,10 @@ tests/Run/safe/pointers.c	inside	inside	0
 tests/Run/safe/recursive/counted_move.c	inside	inside	0	
 tests/Run/safe/recursive/function_pointer_params.c	lunit	fundef:return-or-param-type	9	static int apply
 tests/Run/safe/recursive/local_arrays.c	inside	inside	0	
-tests/Run/safe/recursive/mutual.c	lunit	file:static-prototype	5	static int odd
+tests/Run/safe/recursive/mutual.c	inside	inside	0	
 tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0	
 tests/Run/safe/recursive/pointer_sort.c	inside	inside	0	
-tests/Run/safe/recursive/recursion.c	lunit	file:static-prototype	3	static int odd
+tests/Run/safe/recursive/recursion.c	inside	inside	0	
 tests/Run/safe/reject/array_loop_counter.c	inside	inside	0	
 tests/Run/safe/reject/array_loop_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_partial.c	inside	inside	0	
@@ -328,12 +328,12 @@ tests/Run/safe/returned_pointers.c	lunit	fundef:return-or-param-type	16	static c
 tests/Run/safe/rv64/array64.c	inside	inside	0	
 tests/Run/safe/sort.c	inside	inside	0	
 tests/Run/safe/state_machine.c	inside	inside	0	
-tests/Run/safe/static_pointer_objects.c	lunit	unit:twin-accepts	0	
+tests/Run/safe/static_pointer_objects.c	inside	inside	0	
 tests/Run/safe/static_pointers.c	inside	inside	0	
 tests/Run/safe/statics.c	inside	inside	0	
 tests/Run/safe/struct_members.c	inside	inside	0	
 tests/Run/safe/struct_values.c	lunit	expr:conditional-types	33	statement: i ? d : origin
-tests/Run/safe/structs.c	lunit	file:struct-definition	9	static struct  {..} bits
+tests/Run/safe/structs.c	inside	inside	0	
 tests/Run/safe/switch.c	inside	inside	0	
 tests/Run/safe/trap/count_index.c	inside	inside	0	
 tests/Run/safe/trap/count_large.c	inside	inside	0	

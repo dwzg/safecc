@@ -58,8 +58,10 @@ tests/Run/safe/pointers_own.c
 tests/Run/safe/pointers.c
 tests/Run/safe/recursive/counted_move.c
 tests/Run/safe/recursive/local_arrays.c
+tests/Run/safe/recursive/mutual.c
 tests/Run/safe/recursive/out_param_recursive.c
 tests/Run/safe/recursive/pointer_sort.c
+tests/Run/safe/recursive/recursion.c
 tests/Run/safe/reject/array_loop_counter.c
 tests/Run/safe/reject/array_loop_partial.c
 tests/Run/safe/reject/array_partial.c
@@ -116,9 +118,11 @@ tests/Run/safe/returned_pointers_passed.c
 tests/Run/safe/rv64/array64.c
 tests/Run/safe/sort.c
 tests/Run/safe/state_machine.c
+tests/Run/safe/static_pointer_objects.c
 tests/Run/safe/static_pointers.c
 tests/Run/safe/statics.c
 tests/Run/safe/struct_members.c
+tests/Run/safe/structs.c
 tests/Run/safe/switch.c
 tests/Run/safe/trap/count_index.c
 tests/Run/safe/trap/count_large.c

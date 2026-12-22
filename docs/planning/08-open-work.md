@@ -180,7 +180,9 @@ the code.
     (`tests/Run/safe/static_pointer_objects.c` shows as
     `unit:twin-accepts` in `paper-fragment --why`); `&v.b` and `&b[1]`
     alone are accepted, so `lunitOk`'s address-constant check
-    (`laddrLv`) is the likely cause.
+    (`laddrLv`) is the likely cause. **Fixed** in 048f13b: `lconstK`
+    takes an array-typed member, subscript or indirection of an address
+    constant as an address constant (§6.6p9).
 - The surface semantics is stricter than C17 in two places:
   - reading an uninitialized byte is undefined even through `unsigned
     char`;
