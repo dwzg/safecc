@@ -41,6 +41,13 @@ theorem voidNull_call (e : Ast.Expr) : voidNull dm { σ with call := cl } e = vo
   voidNull_congr dm σ (σ' := { σ with call := cl }) (fun _ => rfl) rfl e
 
 theorem bfOf_call : bfOf dm { σ with call := cl } = bfOf dm σ := rfl
+theorem fnDes_call' : ∀ e, fnDes { σ with call := cl } e = fnDes σ e
+  | .ident _ => rfl
+  | .paren e => by simp only [fnDes, fnDes_call' e]
+  | .member .. | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
+  | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
+  | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => rfl
+theorem fnDes_call : fnDes { σ with call := cl } = fnDes σ := funext (fnDes_call' σ cl)
 theorem member_call : ({ σ with call := cl } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
 theorem qbfAsg_call : qbfAsg dm { σ with call := cl } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
 
@@ -58,7 +65,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e 
     -- a compound literal
     | (apply qty_lit_call; assumption)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, qbfAsg_call, member_call]; done)
+        voidNull_call, bfOf_call, qbfAsg_call, member_call, fnDes_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
@@ -67,7 +74,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl } e = qty dm σ e 
     | (simp only [qtyArgs]; simp_all [nullConst_call]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
-    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
+    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all [fnDes_call])
        -- the catch-all case, against a comma whose left operand is a cast of a call
        all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
 
@@ -1391,7 +1398,7 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     {p : Pointer} (ha : PAgrees dm { σ0 with call := call' } s0 ctx []) (hfo : FileObjs σ0 s0)
     (hfs : ∀ n, s0.funSigs.any (·.name == n) = true → fs.any (·.name == n) = true)
     (hlen : tys.length ≤ 8) (htys : ∀ t ∈ tys, objTy σ0.tags t = true)
-    (hp : ctx.funPtrs.lookup c = some p)
+    (hp : ctx.funPtrs.lookup c = some p) (hcg : c = g)
     (hcall : CallOk s0.dm ctx (coreFunType ret tys false) p ret tys (call' g)) :
     PAgrees dm { σ0.bind x (.fn g ret tys) with ret := ret, call := call' }
       (FunSt s0 x c lk fs ret tys body) ctx [] := by
@@ -1439,7 +1446,8 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
       cases hy
       subst hyx
       rw [hid]; simp only [↓reduceIte]
-      exact ⟨c, p, rfl, hlen, hp, hcall⟩
+      subst hcg
+      exact ⟨p, rfl, hlen, hp, hcall⟩
     · rename_i hyx
       rw [hid]; simp only [hyx, ↓reduceIte]
       exact ha.fn y g' r ps hy
@@ -1472,7 +1480,7 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
       ∀ (ctx : Ctx Stmt) (call' : String → List SV → Mem → Except Err (Option SV × Mem)) (p : Pointer),
         ctx.dm = dm → PAgrees dm { σ0 with call := call' } s0 ctx [] → FileObjs σ0 s0 →
         TExt (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).tags ctx.tenv →
-        ctx.funPtrs.lookup c = some p →
+        ctx.funPtrs.lookup c = some p → c = g →
         CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
           (call' g) →
         s1.ids.findSome? (·.lookup x) = some (.func c (.function ret (params.map (·.2)) false)) ∧
@@ -1574,12 +1582,12 @@ theorem elabFun_ok (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     obtain ⟨c, lk, fs, ps, u9, i9, r9, cn, css, sQ, hfs, hpr, h9, hids, fd, hfd, hn, hr, hp, hbody⟩ := key
     obtain ⟨hty, hnd, hfr, htl, hlen'⟩ := hpr.props (List.cons_ne_nil _ _)
     refine ⟨c, fd, hfd, hn, hr, by rw [hp, hty], by rw [hp]; exact hnd,
-      fun ctx call' p hc ha hfo htb hcp hcall => ?_⟩
+      fun ctx call' p hc ha hfo htb hcp hcg hcall => ?_⟩
     have hok0' := hok
     simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
     obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
     have ha0 := funSt_pagrees (x := x) (lk := lk) (fs := fs) (body := body) ha hfo hfs (by simpa using hlen)
-      (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcall
+      (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcg hcall
     have hl2 : 2 ≤ i9.length := by
       rw [hlen']
       show 2 ≤ (bindIds sb.ids x _).length + 1

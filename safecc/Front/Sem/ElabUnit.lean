@@ -131,7 +131,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     (hc : ctx.dm = dm) (ha : PAgrees dm { σ0 with call := call' } s0 ctx [])
     (hfo : FileObjs σ0 s0)
     (htb : TExt (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).tags ctx.tenv)
-    (hcp : ctx.funPtrs.lookup x = some p)
+    (hcp : ctx.funPtrs.lookup x = some p) (hxg : x = g)
     (hcall : CallOk s0.dm ctx (coreFunType ret (params.map (·.2)) false) p ret (params.map (·.2))
       (call' g)) :
     ∃ fd : FunDef, fd.name = x ∧ s1.funs = s0.funs.push fd ∧ s1.funUnits = s0.funUnits.push s0.unit ∧
@@ -249,7 +249,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     obtain ⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, hokb⟩ := hok
     have ha0 := funSt_pagrees (x := x) (lk := lk) (body := body) ha hfo
       (fun n hn => by rw [sigKey_any hsg]; exact hfs n hn)
-      (by simpa using hlen) (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hcall
+      (by simpa using hlen) (lfunOk_objTy (σ := σ0.bind _ _) hok0') hcp hxg hcall
     have hl2 : 2 ≤ i9.length := by
       rw [hlen']
       show 2 ≤ (bindIds sb.ids x _).length + 1
@@ -1161,7 +1161,7 @@ theorem UScope.pagrees {σ : PEnv} {s : Elab.St} {ctx : Ctx Stmt}
       ⟨_, _, he⟩
     · cases he
       obtain ⟨p, hp1, hp2⟩ := hcs y f hf
-      refine ⟨y, p, h.ids y r ps hy, hl, hp1, ?_⟩
+      refine ⟨p, h.ids y r ps hy, hl, hp1, ?_⟩
       rw [h.edm, ← hr, ← hp]
       exact hp2
     · cases he
@@ -1360,6 +1360,9 @@ theorem qty_lit_ret (σ : PEnv) (r : CType) {tn : Ast.TypeName} {x : Ast.Expr} {
   simp only [qty, ih, nullConst_ret]
   rfl
 
+theorem fnDes_ret (σ : PEnv) (r : CType) : fnDes { σ with ret := r } = fnDes σ :=
+  fnDes_congr σ fun _ => rfl
+
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
@@ -1367,7 +1370,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     -- a compound literal
     | (apply qty_lit_ret; assumption)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, qbfAsg_ret, member_ret]; done)
+        voidNull_ret, bfOf_ret, qbfAsg_ret, member_ret, fnDes_ret]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,
@@ -1548,7 +1551,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     elabFun_state (σ0 := { σ with ret := s.ret }) hs x hd hok ht h.tdef h.tdShape hln hdf hfs he
       (ctx := dummyCtx dm ptrs FS OS (tagsS dm (σ.bind x (.fn x ret (params.map fun p : String × CType => p.2)))
         (.compound body)).tags) rfl (h.pagrees hxB dummy_callsAt dummy_globals)
-      hfo (by rw [hB]; exact TExt.refl _) hp0
+      hfo (by rw [hB]; exact TExt.refl _) hp0 rfl
       (by rw [h.edm]; exact hcall0)
   rw [hB] at kty kun
   obtain ⟨c, fd', hb, hn, hr, hps, hnd, hall⟩ :=
@@ -1566,7 +1569,7 @@ theorem UInv.stepGen (hs : PSane dm) {ptrs : String → Pointer} {FS pre : List 
     ⟨hr, hps, hnd, fun ctx call' hc ht' hg hcs qs hq => by
       obtain ⟨p, hp1, hp2⟩ := hcs x _ hF
       exact ((hall ctx call' p hc (h.pagrees (hxB.trans ht') hcs hg) hfo
-        (by rw [hB]; exact ht') (by rw [hcx]; exact hp1)
+        (by rw [hB]; exact ht') (by rw [hcx]; exact hp1) hcx
         (by rw [h.edm]; exact hp2)).2 qs hq)⟩
   have hlen : (params.map (·.2)).length ≤ 8 := by
     simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok

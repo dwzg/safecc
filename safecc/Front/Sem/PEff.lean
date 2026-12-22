@@ -862,6 +862,37 @@ def qbfAsg (l : Ast.Expr) (c : Option Cl) : Option IntKind :=
   | _, _ => none
 
 
+/-- The function a function designator of the fragment designates
+(§6.3.2.1p4): an identifier that denotes a function (§6.5.1p2), in
+parentheses or not (§6.5.1p5); its name, its return type and its
+parameter types. -/
+def fnDes : Ast.Expr → Option (String × CType × List CType)
+  | .ident x =>
+    if reserved x then none
+    else match σ.ids x with
+      | some (.fn g r ps) => some (g, r, ps)
+      | _ => none
+  | .paren e => fnDes e
+  | _ => none
+
+/-- Which function a designator designates depends only on the
+identifiers in scope. -/
+theorem fnDes_congr {σ' : PEnv} (h : ∀ x, σ'.ids x = σ.ids x) : fnDes σ' = fnDes σ := by
+  funext e
+  induction e using fnDes.induct (σ := σ) <;> simp_all [fnDes]
+
+/-- The pointer to the function `g` in the memory `m`: to the first
+allocation of the function (§6.2.4p2: a function exists throughout the
+execution; `AllocKind.function`), at its base, from the allocation of
+index `i` on. -/
+def fnAtFrom (g : String) : List Allocation → Nat → Option Pointer
+  | [], _ => none
+  | a :: as, i => if a.kind = .function g then some ⟨.alloc i, a.base⟩ else fnAtFrom g as (i + 1)
+
+/-- The pointer to the function `g` in the memory `m` (§6.3.2.1p4): to
+its allocation (`fnAtFrom`). -/
+def fnAt (m : Mem) (g : String) : Option Pointer := fnAtFrom g m.allocs 0
+
 /-- A member of a structure or union (§6.5.2.3), in parentheses or not. -/
 def bfExpr : Ast.Expr → Bool
   | .member .. => true
@@ -931,7 +962,11 @@ character string literal designates the array of its characters
 (§6.4.5p6) that the translation unit declares for it (`Ast.strDecls`,
 named `Elab.strName`), an lvalue of the type `char [N]`, not
 `const`-qualified (§6.4.5p6), though the array is: modifying it is
-undefined (§6.4.5p7), and the store fails. -/
+undefined (§6.4.5p7), and the store fails. An identifier that denotes a
+function, a function designator, is converted to a value, the pointer
+to the function (§6.3.2.1p4), of a pointer type of the fragment
+(`objTy`); `&` of a function designator is that pointer (§6.5.3.2p3);
+`sizeof` does not take a function designator (§6.5.3.4p1). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -940,6 +975,12 @@ def qty : Ast.Expr → Option Cl
     else match σ.ids x with
       | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
+      -- a function designator, converted to a pointer to the function
+      -- (§6.3.2.1p4)
+      | some (.fn _ r ps) =>
+        if objTy σ.tags (.pointer {} (.function r ps false)) then
+          some (.rv (.pointer {} (.function r ps false)))
+        else none
       | _ => none
   | .string (.str .char vs) =>
     match σ.ids (Elab.strName vs) with
@@ -952,7 +993,9 @@ def qty : Ast.Expr → Option Cl
       if op = "&" then
         match c with
         | .lv t q => some (.rv (.pointer { const := q } t))
-        | .rv _ => none
+        -- `&` of a function designator: a pointer to the function
+        -- (§6.5.3.2p1, p3)
+        | .rv t => if (fnDes σ e).isSome then some (.rv t) else none
       else if op = "*" then
         match c.vt with
         | .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
@@ -1118,7 +1161,7 @@ def qty : Ast.Expr → Option Cl
     -- a bit-field (§6.5.3.4p1)
     match qty e with
     | some (.lv t _) => szCl dm σ.tags false t
-    | some (.rv t) => if bfExpr e then none else szCl dm σ.tags false t
+    | some (.rv t) => if bfExpr e || (fnDes σ e).isSome then none else szCl dm σ.tags false t
     | none => none
   | .sizeofT tn =>
     match ltyName σ.stags σ.tds tn with
@@ -1567,7 +1610,9 @@ assignment from a pointer to another pointer type is converted as
 and the alignment of the type (`szNum`), and the operand of `sizeof` is
 not evaluated (§6.5.3.4p2, p3). A string literal designates the array of
 its characters (§6.4.5p6, `Ast.strDecls`): its value is the pointer to
-it. -/
+it. A function designator is converted to the pointer to the function
+(§6.3.2.1p4): to the allocation of the function in the memory (`fnAt`,
+§6.2.4p2). -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -1575,6 +1620,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | some (.enumC v) => pure (.int v, m, {})
+    -- a function designator: the pointer to the function (§6.3.2.1p4)
+    | some (.fn g _ _) =>
+      match fnAt m g with
+      | some p => pure (.ptr p, m, {})
+      | none => throw (.ub .notAFunction)
     | _ => pure (.int 0, m, {})
   | .string (.str .char vs) =>
     match σ.ids (Elab.strName vs) with

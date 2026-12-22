@@ -1394,6 +1394,17 @@ theorem qbfAsg_erase (l : Ast.Expr) (c : Option Cl) : qbfAsg dm σ.erase l c = q
   unfold qbfAsg
   rw [qbf_erase, qbfA_erase, scratchPtr_erase]
 
+theorem fnDes_erase : ∀ (e : Ast.Expr), fnDes σ.erase e = fnDes σ e
+  | .ident x => by
+    simp only [fnDes, PEnv.erase_ids]
+    rcases σ.ids x with _ | d
+    · rfl
+    · cases d <;> rfl
+  | .paren e => by simp only [fnDes, fnDes_erase e]
+  | .member .. | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
+  | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
+  | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => rfl
+
 theorem qty_lit_erase {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
     (ih : qty dm σ.erase x = qty dm σ x) :
     qty dm σ.erase (.compound tn [.mk [] (.expr x)] cm) =
@@ -1414,7 +1425,8 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     -- a compound literal
     | (apply qty_lit_erase; assumption)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase]; done)
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase,
+        fnDes_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)
@@ -1423,7 +1435,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
     -- the arguments of a call, but for the shapes above
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
-    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
+    | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all [fnDes_erase])
        -- the catch-all case, against a comma whose left operand is a cast of a call
        all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
   -- an identifier that denotes a function
