@@ -42,18 +42,27 @@ open safecc.C
 
 variable (dm : DataModel) (σ : PEnv)
 
+/-- The type of the elements of an array type that are no arrays
+themselves (§6.2.5p20), and another type itself: an array of arrays
+contains, "recursively", the objects of that type (§6.3.2.1p1). -/
+def arrElem : CType → CType
+  | .array t _ => arrElem t
+  | t => t
+
 /-- Whether an object of type `t` has no member, at any depth, declared
 `const`: an lvalue of structure or union type is modifiable only then
-(§6.3.2.1p1). `n` bounds the depth: a structure or union contains only
-types defined before it. -/
+(§6.3.2.1p1). `n` bounds how deep the structures and unions are nested, in
+arrays or not (`arrElem`): a structure or union contains only types
+defined before it (§6.7.2.1p3). -/
 def constFree : Nat → CType → Bool
   | 0, _ => false
-  | n + 1, .composite k tag =>
-    match σ.tags.find? k tag with
-    | some ci => ci.decl.members.all fun m => !σ.cq k tag m.name && constFree n m.ty
-    | none => false
-  | n + 1, .array t _ => constFree n t
-  | _ + 1, _ => true
+  | n + 1, t =>
+    match arrElem t with
+    | .composite k tag =>
+      match σ.tags.find? k tag with
+      | some ci => ci.decl.members.all fun m => !σ.cq k tag m.name && constFree n m.ty
+      | none => false
+    | _ => true
 
 /-- The type of an assignment of the fragment, or `none` for an
 expression outside it (§6.5.16p3, §6.5.2.4p2, §6.5.3.1p2: the type of
