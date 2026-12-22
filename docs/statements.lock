@@ -1743,7 +1743,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: e78e61a29eee38c09cc1d0000347fa56449ef1bdc1df629ce108b33388d6a456
+body-digest: c4c6c6ebd30c6f794f845f996679e9a48c10b29696a4e28b2237ea118035428c
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_19, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -1767,7 +1767,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: b4bc054bfd0e0bde9b0e099dfdb07960a8ee0fec167f53dafb88212b219b6bcc
-body-digest: 61c6123e765e4dd9b67f505378ef71afaeb6ff2ac4c3e9498a3859fa28702d14
+body-digest: 32f1ebe1af5ad513ef8f170b338a186b93f5d7fdff58a3d36c14dfff74f91024
 body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
     safecc.C.DataModel →
@@ -1822,7 +1822,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 8095f73d66de8ef6e37644c6d5ff6194cde097d9084abd49231b28d51cdda0af
-body-digest: 26c3b375806aefef42fbf2bafe16f1ed0b1dc81e202e3663b3f99a9c601d40cf
+body-digest: b419be63b933bcdad7ba3743a68ac226c96b3085c295ddd9e11d630ab30d8765
 type:
     safecc.C.DataModel →
       (String → safecc.C.Pointer) → Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj) → Bool
@@ -1830,7 +1830,8 @@ body:
     fun (dm : safecc.C.DataModel) (ptrs : String → safecc.C.Pointer)
         (r : Prod (List (Prod String safecc.Front.Sem.LFun)) (List safecc.Front.Sem.LObj)) =>
       (((r.fst.all fun (p : Prod String safecc.Front.Sem.LFun) =>
-                    safecc.Front.Sem.lbodyOk p.snd.ret p.snd.params p.snd.body).and
+                    (safecc.Front.Sem.lbodyOk p.snd.ret p.snd.params p.snd.body).and
+                      (p.snd.regs.all fun (x : String) => (safecc.Front.Sem.lampI x p.snd.body).not)).and
                 (r.snd.all fun (o : safecc.Front.Sem.LObj) => Option.all (safecc.Front.Sem.lconstI dm o.σ) o.init)).and
             (safecc.Front.Sem.lmainOk r.fst)).and
         (r.snd.all fun (o : safecc.Front.Sem.LObj) =>

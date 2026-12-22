@@ -364,18 +364,26 @@ integer constant expression (§6.6p6, `caseVal`). -/
 def lsize (ec : String → Option Int) (e : Ast.Expr) : Option Int := (litSize e).or (caseVal dm ec e)
 
 /-- The type of a parameter declared with the type `tc.1`, `const`-qualified
-or not (`tc.2`) (§6.7.6.3p7): an array type (named by a typedef name,
+or not (`tc.2`) (§6.7.6.3p7), without its own qualifier, which is not part
+of the type of the function (§6.7.6.3p15; `lqual`): an array type (named by a typedef name,
 §6.7.8p3), of elements of an integer or pointer type, is adjusted to a
 pointer to the element type, whose elements are `const`-qualified if the
 array's are (§6.7.3p9), the pointer itself not `const`-qualified; a
 function type (named by a typedef name) is adjusted to a pointer to the
 function type (§6.7.6.3p8);
-another type is the type of the parameter, which is not
-`const`-qualified. -/
+another type is the type of the parameter. -/
 def ladjust : CType × Bool → Option CType
   | (.array e _, c) => if scalarTy e then some (.pointer { const := c } e) else none
   | (.function r ps v, c) => if c then none else some (.pointer {} (.function r ps v))
-  | (t, c) => if c then none else some t
+  | (t, _) => some t
+
+/-- Whether a parameter declared with the type `tc.1`, `const`-qualified if
+`tc.2`, is `const`-qualified (§6.7.3p6): the pointer to which an array type
+is adjusted is not, as the qualifier is that of the elements (§6.7.3p9,
+§6.7.6.3p7), nor that to which a function type is. -/
+def lqual : CType × Bool → Bool
+  | (.array .., _) | (.function .., _) => false
+  | (_, c) => c
 
 /-- Whether a function may return the type `t`: no array or function type
 (§6.7.6.3p1). -/
