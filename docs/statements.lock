@@ -410,6 +410,125 @@ type:
                                                             (Except.ok { fst := safecc.C.Value.int k v, snd := m' }))
                                                       (safecc.Front.Fp.After m m'))))))
 
+## safecc.Front.Fp.fp_correct128
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 2ca1d4497b8f3b788be9f3219e8b1f28d0a525f90f82970be56afe2a1427fc0e
+type:
+    ∀ {ctx : safecc.C.Ctx safecc.C.Stmt},
+      safecc.Front.Fp.DmOk ctx.dm →
+        safecc.Front.Fp.LdOk ctx →
+          ∀ {used : List String},
+            (∀ (fd : safecc.C.FunDef),
+                List.instMembership.mem (safecc.Front.Fp.needed used) fd → safecc.Front.Fp.Linked ctx fd.name fd) →
+              ∀ {name : String},
+                List.instMembership.mem used name →
+                  ∀ {t : safecc.C.CType} {ts : List safecc.C.CType},
+                    List.instMembership.mem safecc.Front.Fp.sigsQ { fst := name, snd := { fst := t, snd := ts } } →
+                      ∀ {args : List Int} {r : safecc.Front.Elab.Fp.Val},
+                        Eq args.length ts.length →
+                          (∀ (x : Prod safecc.C.CType Int),
+                              List.instMembership.mem (ts.zip args) x → safecc.Front.Fp.argOk ctx.dm x.fst x.snd) →
+                            Eq (safecc.Front.Elab.Fp.eval name args) (Option.some r) →
+                              Exists fun (p : safecc.C.Pointer) =>
+                                And
+                                  (Eq (List.lookup (instHAppendOfAppend.hAppend "__safecc_fp_" name) ctx.funPtrs)
+                                    (Option.some p))
+                                  (∀ (m : safecc.C.Mem),
+                                    safecc.Front.Fp.Base ctx m →
+                                      Exists fun (N : Nat) =>
+                                        Or
+                                          (∀ (f : Nat),
+                                            instLENat.le N f →
+                                              Eq
+                                                (safecc.C.Interp.callFun ctx f (t.function ts Bool.false)
+                                                  (safecc.C.Value.ptr p) (List.zipWith safecc.Front.Fp.argVal ts args) m)
+                                                (Except.error safecc.C.Stop.outOfMemory))
+                                          (Exists fun (m' : safecc.C.Mem) =>
+                                            And
+                                              (∀ (f : Nat),
+                                                instLENat.le N f →
+                                                  Eq
+                                                    (safecc.C.Interp.callFun ctx f (t.function ts Bool.false)
+                                                      (safecc.C.Value.ptr p) (List.zipWith safecc.Front.Fp.argVal ts args)
+                                                      m)
+                                                    (Except.ok { fst := safecc.Front.Fp.resVal r, snd := m' }))
+                                              (safecc.Front.Fp.After m m')))
+
+## safecc.Front.Fp.fp_program128
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: d0d7ac7f076214a4a05bdd32a26c4e764f1d94babbd9e15680dbfd95273a0447
+type:
+    ∀ {t : safecc.Target},
+      Or (Eq t safecc.Target.rv64) (Eq t safecc.Target.rv32) →
+        ∀ {tus : List (Prod String safecc.Front.Ast.TransUnit)} {guard : Bool} {p p0 : safecc.C.Program}
+          {used : List String},
+          Eq (safecc.Front.Elab.elabProgram t tus guard) (Except.ok p) →
+            Eq (safecc.Front.Elab.elabUnits t.dataModel tus guard) (Except.ok { fst := p0, snd := used }) →
+              (List.map (fun (x : safecc.C.Fun safecc.C.Stmt) => x.name) p.funs).Nodup →
+                List.instMembership.mem p.composites safecc.Front.Elab.Fp.ldDef →
+                  ∀ {pf : safecc.C.Platform} {ctx : safecc.C.Ctx safecc.C.Stmt} {m0 : safecc.C.Mem}
+                    {mainPtr : safecc.C.Pointer},
+                    Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx, snd := { fst := m0, snd := mainPtr } }) →
+                      And (safecc.Front.Fp.Base ctx m0)
+                        (∀ {name : String},
+                          List.instMembership.mem used name →
+                            ∀ {ty : safecc.C.CType} {ts : List safecc.C.CType},
+                              List.instMembership.mem safecc.Front.Fp.sigsQ
+                                  { fst := name, snd := { fst := ty, snd := ts } } →
+                                ∀ {args : List Int} {r : safecc.Front.Elab.Fp.Val},
+                                  Eq args.length ts.length →
+                                    (∀ (x : Prod safecc.C.CType Int),
+                                        List.instMembership.mem (ts.zip args) x →
+                                          safecc.Front.Fp.argOk ctx.dm x.fst x.snd) →
+                                      Eq (safecc.Front.Elab.Fp.eval name args) (Option.some r) →
+                                        Exists fun (q : safecc.C.Pointer) =>
+                                          And
+                                            (Eq (List.lookup (instHAppendOfAppend.hAppend "__safecc_fp_" name) ctx.funPtrs)
+                                              (Option.some q))
+                                            (∀ (m : safecc.C.Mem),
+                                              safecc.Front.Fp.Base ctx m →
+                                                Exists fun (N : Nat) =>
+                                                  Or
+                                                    (∀ (f : Nat),
+                                                      instLENat.le N f →
+                                                        Eq
+                                                          (safecc.C.Interp.callFun ctx f (ty.function ts Bool.false)
+                                                            (safecc.C.Value.ptr q)
+                                                            (List.zipWith safecc.Front.Fp.argVal ts args) m)
+                                                          (Except.error safecc.C.Stop.outOfMemory))
+                                                    (Exists fun (m' : safecc.C.Mem) =>
+                                                      And
+                                                        (∀ (f : Nat),
+                                                          instLENat.le N f →
+                                                            Eq
+                                                              (safecc.C.Interp.callFun ctx f (ty.function ts Bool.false)
+                                                                (safecc.C.Value.ptr q)
+                                                                (List.zipWith safecc.Front.Fp.argVal ts args) m)
+                                                              (Except.ok { fst := safecc.Front.Fp.resVal r, snd := m' }))
+                                                        (safecc.Front.Fp.After m m'))))
+
+## safecc.Front.Fp.eval_sig
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 831efc2f0e9e854b36bd044986baff2a2037e1c898f4060ec85855f949e99235
+type:
+    ∀ {name : String} {args : List Int} {r : safecc.Front.Elab.Fp.Val},
+      Eq (safecc.Front.Elab.Fp.eval name args) (Option.some r) →
+        Or
+          (Exists fun (t : safecc.C.CType) =>
+            Exists fun (ts : List safecc.C.CType) =>
+              And (List.instMembership.mem safecc.Front.Fp.sigsQ { fst := name, snd := { fst := t, snd := ts } })
+                (Eq args.length ts.length))
+          (Exists fun (k : safecc.C.IntKind) =>
+            Exists fun (v : Int) =>
+              And (Eq r (safecc.Front.Elab.Fp.Val.int k v))
+                (Eq (safecc.Front.Elab.Fp.evalInt name args) (Option.some { fst := k, snd := v })))
+
 ## safecc.C.Machine.runMain_iff
 kind: theorem
 universes: []
@@ -1877,6 +1996,69 @@ body:
         (fun (a : Int) => r64 (safecc.C.Ieee.ofInt f64 a)) (fun (a : Int) => r64 (safecc.C.Ieee.ofInt f64 a))
         fun (x : String) (x_1 : List Int) => Option.none
 
+## safecc.Front.Elab.Fp.eval
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: ccdc9889af8603acaefbbf4c8981f4cba0f239c82f9c5b9ae516e53b299e482a
+body-digest: 003437997492c6a648aec0e8d21b2b3d5a5a1ce65c999fe0a14b91a7202e38c8
+body-aux: safecc.Front.Elab.Fp.eval.match_1, safecc.Front.Elab.Fp.eval.match_3
+type:
+    String → List Int → Option safecc.Front.Elab.Fp.Val
+body:
+    fun (name : String) (args : List Int) =>
+      have f32 := safecc.C.Ieee.binary32;
+      have f64 := safecc.C.Ieee.binary64;
+      have q := safecc.C.Ieee.binary128;
+      have bool := fun (b : Bool) =>
+        Option.some (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.int (ite (Eq b Bool.true) 1 0));
+      have quad := fun (v : Nat) => Option.some (safecc.Front.Elab.Fp.Val.quad v);
+      safecc.Front.Elab.Fp.eval.match_3 (fun (name : String) (args : List Int) => Option safecc.Front.Elab.Fp.Val) name args
+        (fun (lo hi : Int) =>
+          quad
+            (instHAdd.hAdd (instHMod.hMod lo.toNat (instHPow.hPow 2 64))
+              (instHMul.hMul (instHPow.hPow 2 64) (instHMod.hMod hi.toNat (instHPow.hPow 2 64)))))
+        (fun (a : Int) =>
+          Option.some
+            (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.ullong (instHMod.hMod a.toNat.cast (instHPow.hPow 2 64))))
+        (fun (a : Int) =>
+          Option.some
+            (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.ullong (instHDiv.hDiv a.toNat.cast (instHPow.hPow 2 64))))
+        (fun (a : Int) => quad (safecc.C.Ieee.neg q a.toNat))
+        (fun (a b : Int) => quad (safecc.C.Ieee.add q a.toNat b.toNat))
+        (fun (a b : Int) => quad (safecc.C.Ieee.sub q a.toNat b.toNat))
+        (fun (a b : Int) => quad (safecc.C.Ieee.mul q a.toNat b.toNat))
+        (fun (a b : Int) => quad (safecc.C.Ieee.div q a.toNat b.toNat))
+        (fun (a b : Int) => bool (safecc.C.Ieee.eq q a.toNat b.toNat))
+        (fun (a b : Int) => bool (safecc.C.Ieee.eq q a.toNat b.toNat).not)
+        (fun (a b : Int) => bool (safecc.C.Ieee.lt q a.toNat b.toNat))
+        (fun (a b : Int) => bool (safecc.C.Ieee.le q a.toNat b.toNat))
+        (fun (a b : Int) => bool (safecc.C.Ieee.lt q b.toNat a.toNat))
+        (fun (a b : Int) => bool (safecc.C.Ieee.le q b.toNat a.toNat))
+        (fun (a : Int) => bool (safecc.C.Ieee.nonzero q a.toNat))
+        (fun (a : Int) => quad (safecc.C.Ieee.convert f32 q a.toNat))
+        (fun (a : Int) => quad (safecc.C.Ieee.convert f64 q a.toNat))
+        (fun (a : Int) =>
+          Option.some (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.uint (safecc.C.Ieee.convert q f32 a.toNat).cast))
+        (fun (a : Int) =>
+          Option.some (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.ullong (safecc.C.Ieee.convert q f64 a.toNat).cast))
+        (fun (a : Int) =>
+          (safecc.C.Ieee.toInt q a.toNat).bind fun (v : Int) =>
+            ite
+              (And (Int.instLEInt.le (Int.instNegInt.neg (instHPow.hPow 2 63)) v) (Int.instLTInt.lt v (instHPow.hPow 2 63)))
+              (Option.some (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.llong v)) Option.none)
+        (fun (a : Int) =>
+          (safecc.C.Ieee.toInt q a.toNat).bind fun (v : Int) =>
+            ite (And (Int.instLEInt.le 0 v) (Int.instLTInt.lt v (instHPow.hPow 2 64)))
+              (Option.some (safecc.Front.Elab.Fp.Val.int safecc.C.IntKind.ullong v)) Option.none)
+        (fun (a : Int) => quad (safecc.C.Ieee.ofInt q a)) (fun (a : Int) => quad (safecc.C.Ieee.ofInt q a))
+        fun (x : String) (x_1 : List Int) =>
+        Option.map
+          (fun (x : Prod safecc.C.IntKind Int) =>
+            safecc.Front.Elab.Fp.eval.match_1 (fun (x : Prod safecc.C.IntKind Int) => safecc.Front.Elab.Fp.Val) x
+              fun (k : safecc.C.IntKind) (v : Int) => safecc.Front.Elab.Fp.Val.int k v)
+          (safecc.Front.Elab.Fp.evalInt name args)
+
 ## safecc.Front.Fp.sigs
 kind: def
 universes: []
@@ -2059,6 +2241,196 @@ body:
                                                                           snd :=
                                                                             List.cons safecc.C.IntKind.ullong List.nil } }
                                                                     List.nil)))))))))))))))))))))))))))))))
+
+## safecc.Front.Fp.sigsQ
+kind: def
+universes: []
+axioms: 
+type-digest: ad6fa64b21bc21787e80e9357f01e29f22ad4cfc733640e11a64f250efc3bcdc
+body-digest: 24b5413b66dfe30cd06209e53cf44108670691a2763dd639eafca4bdebf55b02
+type:
+    List (Prod String (Prod safecc.C.CType (List safecc.C.CType)))
+body:
+    List.cons
+      { fst := "mk128",
+        snd :=
+          { fst := safecc.Front.Fp.ldTy,
+            snd :=
+              List.cons (safecc.C.CType.int safecc.C.IntKind.ullong)
+                (List.cons (safecc.C.CType.int safecc.C.IntKind.ullong) List.nil) } }
+      (List.cons
+        { fst := "lo128",
+          snd := { fst := safecc.C.CType.int safecc.C.IntKind.ullong, snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+        (List.cons
+          { fst := "hi128",
+            snd := { fst := safecc.C.CType.int safecc.C.IntKind.ullong, snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+          (List.cons
+            { fst := "neg128", snd := { fst := safecc.Front.Fp.ldTy, snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+            (List.cons
+              { fst := "add128",
+                snd :=
+                  { fst := safecc.Front.Fp.ldTy,
+                    snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+              (List.cons
+                { fst := "sub128",
+                  snd :=
+                    { fst := safecc.Front.Fp.ldTy,
+                      snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                (List.cons
+                  { fst := "mul128",
+                    snd :=
+                      { fst := safecc.Front.Fp.ldTy,
+                        snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                  (List.cons
+                    { fst := "div128",
+                      snd :=
+                        { fst := safecc.Front.Fp.ldTy,
+                          snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                    (List.cons
+                      { fst := "eq128",
+                        snd :=
+                          { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                            snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                      (List.cons
+                        { fst := "ne128",
+                          snd :=
+                            { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                              snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                        (List.cons
+                          { fst := "lt128",
+                            snd :=
+                              { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                                snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                          (List.cons
+                            { fst := "le128",
+                              snd :=
+                                { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                                  snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                            (List.cons
+                              { fst := "gt128",
+                                snd :=
+                                  { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                                    snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                              (List.cons
+                                { fst := "ge128",
+                                  snd :=
+                                    { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                                      snd := List.cons safecc.Front.Fp.ldTy (List.cons safecc.Front.Fp.ldTy List.nil) } }
+                                (List.cons
+                                  { fst := "nz128",
+                                    snd :=
+                                      { fst := safecc.C.CType.int safecc.C.IntKind.int,
+                                        snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+                                  (List.cons
+                                    { fst := "f2q",
+                                      snd :=
+                                        { fst := safecc.Front.Fp.ldTy,
+                                          snd := List.cons (safecc.C.CType.int safecc.C.IntKind.uint) List.nil } }
+                                    (List.cons
+                                      { fst := "d2q",
+                                        snd :=
+                                          { fst := safecc.Front.Fp.ldTy,
+                                            snd := List.cons (safecc.C.CType.int safecc.C.IntKind.ullong) List.nil } }
+                                      (List.cons
+                                        { fst := "q2f",
+                                          snd :=
+                                            { fst := safecc.C.CType.int safecc.C.IntKind.uint,
+                                              snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+                                        (List.cons
+                                          { fst := "q2d",
+                                            snd :=
+                                              { fst := safecc.C.CType.int safecc.C.IntKind.ullong,
+                                                snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+                                          (List.cons
+                                            { fst := "q2i",
+                                              snd :=
+                                                { fst := safecc.C.CType.int safecc.C.IntKind.llong,
+                                                  snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+                                            (List.cons
+                                              { fst := "q2u",
+                                                snd :=
+                                                  { fst := safecc.C.CType.int safecc.C.IntKind.ullong,
+                                                    snd := List.cons safecc.Front.Fp.ldTy List.nil } }
+                                              (List.cons
+                                                { fst := "i2q",
+                                                  snd :=
+                                                    { fst := safecc.Front.Fp.ldTy,
+                                                      snd :=
+                                                        List.cons (safecc.C.CType.int safecc.C.IntKind.llong) List.nil } }
+                                                (List.cons
+                                                  { fst := "u2q",
+                                                    snd :=
+                                                      { fst := safecc.Front.Fp.ldTy,
+                                                        snd :=
+                                                          List.cons (safecc.C.CType.int safecc.C.IntKind.ullong)
+                                                            List.nil } }
+                                                  List.nil))))))))))))))))))))))
+
+## safecc.Front.Fp.ldVal
+kind: def
+universes: []
+axioms: 
+type-digest: 5249942c346ccfe7d1658a6cb2209bc8e9dee8a17938a44ce7e69d0b4917771d
+body-digest: 6980b43c6a8dc1a15eca35e7c7a68b98d6fb734da6ec667e2834ebc0a8b05f29
+type:
+    Nat → safecc.C.Value
+body:
+    fun (x : Nat) => safecc.C.Value.agg (safecc.C.Mem.encodeInt 16 x.cast)
+
+## safecc.Front.Fp.argVal
+kind: def
+universes: []
+axioms: propext
+type-digest: 0df5441ed99c8c75f390ec8e5319e2665fef98fcc1d2f08ed414f33cff59ace3
+body-digest: eb83c7b6c8a4932312b590b67524a69b16a103a0c1c724cd305c318b5de55d92
+body-aux: safecc.Front.Fp.argVal._sparseCasesOn_1, safecc.Front.Fp.argVal.match_1
+type:
+    safecc.C.CType → Int → safecc.C.Value
+body:
+    fun (x : safecc.C.CType) (x_1 : Int) =>
+      safecc.Front.Fp.argVal.match_1 (fun (x : safecc.C.CType) (x_2 : Int) => safecc.C.Value) x x_1
+        (fun (k : safecc.C.IntKind) (v : Int) => safecc.C.Value.int k v) fun (x : safecc.C.CType) (v : Int) =>
+        safecc.Front.Fp.ldVal v.toNat
+
+## safecc.Front.Fp.argOk
+kind: def
+universes: []
+axioms: propext
+type-digest: 6f3455f15cd2908222056640616287c2748061f704cfdd7b7494f21833ceb0fd
+body-digest: cfbb574fcc710e93f8be003f6f282626f0e994ef30e98c4e05d4e52f3318d17b
+type:
+    safecc.C.DataModel → safecc.C.CType → Int → Prop
+body:
+    fun (dm : safecc.C.DataModel) (x : safecc.C.CType) (x_1 : Int) =>
+      safecc.Front.Fp.argVal.match_1 (fun (x : safecc.C.CType) (x_2 : Int) => Prop) x x_1
+        (fun (k : safecc.C.IntKind) (v : Int) => dm.inRange k v) fun (x : safecc.C.CType) (v : Int) =>
+        And (Int.instLEInt.le 0 v) (Int.instLTInt.lt v (instHPow.hPow 2 128))
+
+## safecc.Front.Fp.resVal
+kind: def
+universes: []
+axioms: 
+type-digest: 65ddbc851e67adddebf2552666c44423c20d79efffe29e7316f67d79dff46599
+body-digest: 6eb4bebdf8462b1c7a49de3bc5f7be39c6c5c7a74f1ff5dd2bf396f076a81144
+body-aux: safecc.Front.Fp.resVal.match_1
+type:
+    safecc.Front.Elab.Fp.Val → safecc.C.Value
+body:
+    fun (x : safecc.Front.Elab.Fp.Val) =>
+      safecc.Front.Fp.resVal.match_1 (fun (x : safecc.Front.Elab.Fp.Val) => safecc.C.Value) x
+        (fun (k : safecc.C.IntKind) (v : Int) => safecc.C.Value.int k v) fun (b : Nat) => safecc.Front.Fp.ldVal b
+
+## safecc.Front.Fp.LdOk
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: e93bc3f7bb35a6d314da851c3316e5b6338b244c0735b0a30a10207a955da69f
+body-digest: 65f9ec53b03a3d3657909ff85075e473622a3c9d54ffa6e4015c6c2f5da87423
+type:
+    safecc.C.Ctx safecc.C.Stmt → Prop
+body:
+    fun (ctx : safecc.C.Ctx safecc.C.Stmt) =>
+      Eq (safecc.C.sizeAlign ctx.dm ctx.tenv safecc.Front.Fp.ldTy) (Option.some { fst := 16, snd := 16 })
 
 ## safecc.Front.Fp.After
 kind: def

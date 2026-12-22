@@ -349,8 +349,8 @@ def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × L
 values are the integers of their encodings, or structures of two for
 `long double`, and the functions for floating arithmetic that the
 program calls are part of it, with those they call (`Front.Fp.needed`).
-`safecc.Front.Fp.Correct` proves that those for `float` and `double`
-compute what the model of `safecc.C.Ieee` says. -/
+`safecc.Front.Fp.Correct` and `safecc.Front.Fp.Correct128` prove that
+they compute what the model of `safecc.C.Ieee` says. -/
 def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
     Except String Program := do
   let (p, used) ← elabUnits t.dataModel tus guard

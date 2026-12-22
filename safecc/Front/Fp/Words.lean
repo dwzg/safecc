@@ -405,7 +405,7 @@ theorem mk_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (hlk : Linked ctx "__safecc_
   refine Run.bind (Run.act (P := fun r m' => r = (env', ids) ∧ m' = m1)
     (by rw [← List.append_nil ids]; exact g1) ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
-  simp only [cells, List.nil_append, List.map_cons, List.map_nil, List.cons_append] at g2
+  simp only [List.nil_append, List.map_cons, List.map_nil] at g2
   obtain ⟨plo, l1, l1'⟩ := g3 "lo" 0 rfl
   obtain ⟨phi, l2, l2'⟩ := g3 "hi" 1 rfl
   obtain ⟨pr, l3, l3'⟩ := g3 "r" 2 rfl

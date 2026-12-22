@@ -17,7 +17,8 @@ function (§5.2.4.1), as for any call.
 
 A conversion to an integer type is covered where the integer has a value
 in the type; the behaviour is undefined otherwise (§6.3.1.4p1), and
-`evalInt` gives no value. The functions for `long double` are not covered.
+`evalInt` gives no value. The functions for `long double` are in
+`safecc.Front.Fp.Correct128`.
 -/
 
 namespace safecc.Front.Fp

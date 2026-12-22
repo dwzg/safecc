@@ -1243,7 +1243,9 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   and integers, against the model `safecc.C.Ieee`: no library of
   floating-point proofs was read or used. The statement that rounding
   needs only two digits more than the precision and a sticky one
-  (`round_jam`), the quotient with a sticky digit (`jamQ`), and the
+  (`round_jam`), the quotient with a sticky digit (`jamQ`), the
+  arithmetic of numbers of two words for `long double`
+  (`safecc/Front/Fp/Ops128.lean`), and the
   verification conditions for core functions (`wp`), with their proof
   against the interpreter, are its own. The two references were cited
   from general knowledge of their argument; they were not fetched for
