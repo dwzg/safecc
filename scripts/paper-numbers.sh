@@ -242,6 +242,15 @@ top = groups.get(".", [])
 m("runTop", fmt(len(top)))
 m("runTopInside", fmt(sum(1 for b in top if inside(b))))
 
+# The held-out programs (tests/Heldout): the first measurement, recorded
+# before anything was changed because of them.
+held = [l.rstrip("\n").split("\t") for l in open("paper/data/heldout-first.tsv", encoding="utf-8")
+        if l.startswith("tests/")]
+if len(held) != len([f for f in cfiles if f.startswith("tests/Heldout/")]):
+    sys.exit("paper-numbers: paper/data/heldout-first.tsv does not match tests/Heldout")
+m("heldAll", fmt(len(held)))
+m("heldFirstInside", fmt(sum(1 for r in held if r[2] == "inside")))
+
 desc = {
     ".": "feature tests, defined behaviour",
     "reject": "programs the compiler must reject",

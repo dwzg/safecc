@@ -139,14 +139,32 @@ Date & What happened, and how it was found & Consequence and fix\\
   \lean{lake test} out of the checks to run. Found by the full gate,
   before the push. & Nothing broken was pushed. The witnesses were
   updated, with what they show unchanged (1981040).\\
+2026-12-22 & \textbf{A miscompilation without a message}: the array of
+  the literal \lean{""} had the internal name of a compound literal's
+  object. The surface semantics shared the fault. Found by the first run
+  of the held-out programs, not by a proof or an existing test. & On the
+  main branch for less than a day. Fixed with a lemma that rules it out
+  and a regression test (\cref{sec:notfound}).\\
+2026-12-22 & The count of ordinary programs inside the fragment, 22 of 22,
+  had become a target: they decided what was proved next. Noticed when none
+  was left outside. & \heldAll{} programs written blind were measured:
+  \heldFirstInside{} inside (\cref{sec:fragment}).\\
+2026-12-22 & \textbf{CI on GitHub had failed on every push for a day},
+  30 runs in a row, while the coordinator reported that CI passed, meaning
+  its local run. The digests of the statement lock depended on the
+  machine. Found by chance, when the coordinator looked for something else
+  in the CI runs. & Fixed in fa6e400 (\cref{sec:lock}). The steps after the
+  lock, among them the executables under QEMU, had not run there in that
+  time.\\
 \end{longtable}
 
-Two patterns stand out. First, most mistakes were found by a mechanism
+Two patterns stand out. First, many mistakes were found by a mechanism
 rather than by the agent's own care: the next run of the gate, a failing
 step, a fresh agent's reading. The last entry of 21 December is an
 exception, and a repetition: the mistake of the first entry, made again
 three days later in another check, and found this time by the agent
-itself. Second, the mistakes that matter most for
+itself. The unread CI result of 22 December is the same mistake once more:
+a check that runs is worth nothing if nobody reads what it says. Second, the mistakes that matter most for
 a verified artefact are in statements, not in proofs. Lean rules out a
 wrong proof; it does not rule out a weak statement. Every check we added
 after the first entries is aimed at statements.

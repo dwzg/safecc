@@ -125,7 +125,7 @@ gained a hypothesis on \lean{.scratch}), and the change was noticed only
 in the agent's own report (\cref{sec:built}). The lock
 (\lean{Lint/Statements.lean}, 2b49b37) records, for each of
 \lockedAll{} declarations, the statement printed in full, a SHA-256
-digest of the statement printed with every implicit argument, and the
+digest of the term of the statement, implicit arguments included, and the
 axioms it depends on; for the \lockedDefs{} definitions that give the
 statements their meaning, also the body. These are \lean{lunit} and the
 definitions it is made of (\lean{lunitA}, \lean{lfileDecl},
@@ -161,7 +161,15 @@ the digest did not change; the sub-agent noticed that
 \lean{--accept} rewrote nothing and reported it. The digest now covers
 the auxiliary definitions Lean generates under the name (\lean{._f}, the
 matchers), and the fixture script checks that one of them is covered
-(64b8dc0). The lock still covers a definition's body and its generated
+(64b8dc0). A third fault was in the digest itself. It was of the text of
+Lean's pretty printer, which for a term too deep for the stack gives a
+fixed error message in place of the term. On the project's CI machines it
+did so for some locked definitions, which then had the same digest. The
+digests did not match the lock, so nothing passed wrongly; but the check
+failed there on every push for a day, and the agent, which read only its
+local runs, did not see it (\cref{tab:log}). The digest is now of the
+term itself, and the fixture script requires different definitions to
+have different ones (fa6e400). The lock still covers a definition's body and its generated
 auxiliaries, not, recursively, everything it calls.
 
 \paragraph{Mutants of the elaborator.} Are the theorems strong enough to

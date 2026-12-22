@@ -159,5 +159,31 @@ struct { struct { char b; } in; long b; } x, y;
   initializer is evaluated without undefined behaviour (\lean{linitC}).
 \end{itemize}
 
+\subsection{A fault that neither the proofs nor the tests found}
+\label{sec:notfound}
+
+The first run of the held-out programs (\cref{sec:fragment}) reported a
+write to a read-only object in a valid program. The array of a string
+literal was named \lean{.lit} and its character codes, so that of
+\lean{""} was \lean{.lit}, the name under which the elaborator looks up the
+object of a compound literal. In
+\begin{Verbatim}
+struct p { int a, b; }; static struct p g; const char *e = "";
+int main(void) { int x = 3; if (x) g = (struct p){x, 4}; return g.a; }
+\end{Verbatim}
+the compound literal designated the array of \lean{""}, and the compiler
+gave an executable that writes to it, without a message. The fault was
+on the main branch for less than a day.
+
+No theorem was false. This program is outside the fragment. But with
+\lean{(int){x}} in place of the structure, such a program was inside, and
+the surface semantics had the same fault: it looks up the same name, so it
+gave the program undefined behaviour, and the theorem, which speaks of
+executions that return, said nothing. The semantics and the elaborator
+share definitions such as this name; where a shared definition is wrong,
+the proof that they agree cannot show it. Compound literals now have a
+name of their own, and a lemma says that no string literal has it
+(\lean{strName_ne_litName}).
+
 \todo{Count the faults found by testing
 and by proving from the history, with a script, and quote the counts.}

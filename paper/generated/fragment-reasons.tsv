@@ -17,6 +17,7 @@ tests/Run/control.c	inside	inside	0
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
+tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
 tests/Run/flexible_array.c	compile	compile	0	emit: main has a frame or registers the pass does not support
 tests/Run/float_basic.c	compile	compile	0	emit: sq has a frame or registers the pass does not support
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
