@@ -1,0 +1,41 @@
+# Topics
+- strmap.c: string-keyed hash table with open addressing and tombstones
+- avl.c: AVL tree over a static node pool, with insert, delete and invariant check
+- lru.c: LRU cache built on an intrusive doubly linked list (container_of)
+- heap.c: generic binary heap with void* elements and a comparison callback
+- uart_ring.c: interrupt-style UART driver with receive and transmit ring buffers
+- json.c: JSON parser producing a flat token array, plus queries on it
+- calc.c: recursive-descent expression evaluator with variables and error reporting
+- ini.c: INI file parser filling a config struct through a descriptor table
+- regex.c: small backtracking regular expression matcher with classes and repetition
+- utf8.c: UTF-8 decoder, encoder and validator
+- wrap.c: paragraph word wrapping and full justification into a text buffer
+- lu.c: LU decomposition with partial pivoting, solve and determinant (double)
+- fft.c: radix-2 complex FFT with home-made sine and cosine, round trip and Parseval check
+- orbit.c: fourth-order Runge-Kutta integration of a two-body orbit, energy drift check
+- bignum.c: arbitrary-precision unsigned integers: factorial, Fibonacci, decimal conversion
+- pid.c: Q16.16 fixed-point PID controller driving a simulated heater
+- regs.c: timer/GPIO peripheral register map with volatile accesses and field masks
+- vending.c: table-driven vending machine state machine with action callbacks
+- bitpack.c: bit-level writer and reader packing sensor records
+- crc.c: CRC-32, CRC-16 and Adler-32 checksums, incremental and one-shot
+- base64.c: Base64 and hex encoding and decoding with malformed-input rejection
+- lzss.c: LZSS compressor and decompressor round trip
+- huffman.c: canonical Huffman coding, encode and decode
+- sha256.c: SHA-256 with streaming interface and known test vectors
+- stackvm.c: bytecode stack virtual machine with calls, plus a small assembler
+- bf.c: Brainfuck interpreter with precomputed jump table
+- lisp.c: tiny Lisp reader and evaluator with tagged-union cells
+- malloc.c: first-fit heap allocator with block splitting and coalescing over a static buffer
+- arena.c: arena allocator with alignment and save/restore, used to build a trie
+- raster.c: line, circle and flood-fill drawing in a 1-bit framebuffer
+- hull.c: convex hull, polygon area and point-in-polygon on integer points
+- life.c: Conway's Game of Life on a torus using bitboards
+- bank.c: discrete-event simulation of a bank queue with several tellers
+- sched.c: preemptive priority scheduler simulation with round robin and aging
+- framing.c: byte-stuffed serial packet protocol, with a resynchronising receiver
+- ipudp.c: building and parsing IPv4/UDP headers with the Internet checksum
+- sort.c: generic qsort-style sort, binary search and multi-key comparators
+- fmt.c: snprintf-like formatter with varargs, width, precision and padding
+- grid_path.c: Dijkstra shortest path over a weighted ASCII map
+- calendar.c: date arithmetic, weekdays, ISO formatting and recurrence rules
