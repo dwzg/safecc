@@ -591,9 +591,7 @@ for d in tests/Link/*/; do
       echo "link    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
     fi
     if command -v "$2" >/dev/null 2>&1; then
-      # float_table takes half a minute for RV32 on a fast machine, where its
-      # arithmetic is in software; the limit is for programs that hang.
-      set +e; timeout 300 "$2" "$dir/run.elf"; status=$?; set -e
+      set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
       if [ "$status" -ne "$want" ]; then
         echo "link    FAIL $name ($2): exit $status, the interpreter exits $want"; exit 1
       fi
@@ -652,7 +650,9 @@ if [ "${#hosts[@]}" -gt 0 ]; then
         echo "exec    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
       fi
       if command -v "$2" >/dev/null 2>&1; then
-        set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+        # float_table takes half a minute for RV32 on a fast machine, where its
+        # arithmetic is in software; the limit is for programs that hang.
+        set +e; timeout 300 "$2" "$dir/run.elf"; status=$?; set -e
         if [ "$status" -ne "$want" ]; then
           echo "exec    FAIL $name ($2): exit $status, ${hosts[0]} exits $want"; exit 1
         fi
