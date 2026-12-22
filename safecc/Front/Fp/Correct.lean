@@ -303,7 +303,8 @@ objects of the functions that were called, whose lifetimes have ended
 (§6.2.4p2). -/
 def After (m m' : Mem) : Prop :=
   ∃ dead, m' = { m with allocs := m.allocs ++ dead } ∧ ∀ a ∈ dead,
-    a.live = false ∧ a.kind = .object ∧ a.size ≤ 16 ∧ a.bytes.length = a.size
+    a.live = false ∧ a.kind = .object ∧ (a.size ≤ 16 ∧ a.base + a.size ≤ m.limit) ∧
+      a.bytes.length = a.size
 
 /-- **The functions for floating-point arithmetic are correct.** Let the
 program contain the functions `needed used`, with the function `name`

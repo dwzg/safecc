@@ -131,7 +131,7 @@ theorem MEv.assign_agg (hc : ctx.dm = dm) {k : CompositeKind} {tag : String} {n 
   obtain ⟨q, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
   obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
   cases v with
-  | int _ | ptr _ => cases hfv
+  | int _ | ptr _ | flt _ _ => cases hfv
   | agg bs =>
   simp only [pstore, hsz, SV.toPtr] at hm1
   split at hm1

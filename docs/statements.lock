@@ -2803,7 +2803,7 @@ kind: def
 universes: []
 axioms: 
 type-digest: ef55de20fc8de0924cf04919cee642416ec01c42b41b6a499ea0b6a7a46ada5c
-body-digest: 0590caca95c5af174eaf6a03eef0cad75e6eedaf0b02582867fffb79861170a1
+body-digest: c0c1a752d55a55d05eb32898db321bcdc11dc00d90a28a77dd41fbcfa6adce57
 type:
     safecc.C.Mem → safecc.C.Mem → Prop
 body:
@@ -2816,7 +2816,9 @@ body:
           (∀ (a : safecc.C.Allocation),
             List.instMembership.mem dead a →
               And (Eq a.live Bool.false)
-                (And (Eq a.kind safecc.C.AllocKind.object) (And (instLENat.le a.size 16) (Eq a.bytes.length a.size))))
+                (And (Eq a.kind safecc.C.AllocKind.object)
+                  (And (And (instLENat.le a.size 16) (instLENat.le (instHAdd.hAdd a.base a.size) m.limit))
+                    (Eq a.bytes.length a.size))))
 
 ## safecc.Front.Fp.needed
 kind: def
@@ -2866,7 +2868,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 47d5215fb22f9486658f4fc68b32c6833e69cdfd49cc11c277e2ff8edc1d4952
-body-digest: 6701730065c69b8a824c295ed4f34ddb692efa3d70a86de583d7a053bb33e1f2
+body-digest: bc438ae14fa098bc5ee7e26b9485db11b55edc4053c213fd845b0d974f34675f
 body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal._sparseCasesOn_2, safecc.Front.Sem.aggVal.match_1
 type:
     safecc.C.DataModel →
@@ -2881,6 +2883,9 @@ body:
           Except.map safecc.Front.Sem.SV.int (safecc.C.Mem.decodeInt dm k (List.take (dm.sizeOf k) (List.drop o bs))))
         (fun (bs : List safecc.C.MemByte) (q : safecc.C.Quals) (pointee : safecc.C.CType) =>
           Except.map safecc.Front.Sem.SV.ptr (m.decodePtr (List.take dm.sizeofPointer (List.drop o bs))))
+        (fun (bs : List safecc.C.MemByte) (k : safecc.C.FloatKind) =>
+          Except.map (fun (vs : List UInt8) => safecc.Front.Sem.SV.flt k (safecc.C.Mem.leValue vs))
+            (safecc.C.Mem.byteValues (List.take (safecc.Front.Sem.fltSize k) (List.drop o bs))))
         (fun (bs : List safecc.C.MemByte) (t : safecc.C.CType) =>
           Except.ok (safecc.Front.Sem.SV.agg (List.take (safecc.Front.Sem.szOf dm σ.tags t) (List.drop o bs))))
         fun (x : safecc.Front.Sem.SV) (x_1 : safecc.C.CType) => Except.ok (safecc.Front.Sem.SV.int 0)

@@ -127,9 +127,28 @@ def tdSpecs : List Ast.Spec → Option (String × Bool)
   | .qual "const" :: ss => (tdSpecs ss).map fun r => (r.1, true)
   | _ => none
 
+/-- The spellings of the real floating types (§6.7.2p2, §6.2.5p10). -/
+def floatSpellings : List (List String × FloatKind) :=
+  [(["float"], .float), (["double"], .double), (["long", "double"], .longDouble)]
+
+/-- The real floating type the type specifiers `ks` name, in any order
+(§6.7.2p2). -/
+def primFloat (ks : List String) : Option FloatKind :=
+  (floatSpellings.find? fun w => ks.isPerm w.1).map (·.2)
+
+/-- The arithmetic type of the fragment the type specifiers `ks` name, in
+any order (§6.7.2p2): an integer type, or a floating type of `fragFlt`. -/
+def primTy (ks : List String) : Option CType :=
+  match primKind ks with
+  | some k => some (.int k)
+  | none =>
+    match primFloat ks with
+    | some k => if fragFlt k then some (.float k) else none
+    | none => none
+
 /-- The type that declaration specifiers of the fragment give, and
-whether it is `const`-qualified: an integer type (`primSpecs`,
-§6.7.2p2), the structure or union type that a tag in scope declares
+whether it is `const`-qualified: an arithmetic type (`primSpecs`,
+`primTy`, §6.7.2p2), the structure or union type that a tag in scope declares
 (`suSpecs`, `st`, §6.7.2.3p4, p7), or the type a typedef name in scope
 names (`tdSpecs`, `td`, §6.7.8p3), `const`-qualified if it is or if the
 specifiers have `const` (§6.7.3p5; for an array type, its elements are,
@@ -141,7 +160,7 @@ those of the programs it accepts. -/
 def lbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
     (specs : List Ast.Spec) : Option (CType × Bool) :=
   match primSpecs specs with
-  | some (ks, c) => (primKind ks).map fun k => (.int k, c)
+  | some (ks, c) => (primTy ks).map fun t => (t, c)
   | none =>
     match suSpecs specs with
     | some (u, tag, c) =>
@@ -159,19 +178,10 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
         | some (_, c) => some (.int .int, c)
         | none => none
 
-/-- The spellings of the real floating types (§6.7.2p2, §6.2.5p10). -/
-def floatSpellings : List (List String × FloatKind) :=
-  [(["float"], .float), (["double"], .double), (["long", "double"], .longDouble)]
-
-/-- The real floating type the type specifiers `ks` name, in any order
-(§6.7.2p2). -/
-def primFloat (ks : List String) : Option FloatKind :=
-  (floatSpellings.find? fun w => ks.isPerm w.1).map (·.2)
-
 /-- The type that the declaration specifiers of a member declaration of
 the fragment give, and whether it is `const`-qualified: that of `lbase`,
-or a real floating type (§6.7.2p2, §6.2.5p10), `const` or not (§6.7.3).
-The fragment has no value of a floating type: such a member only gives
+or `long double` (§6.7.2p2, §6.2.5p10), `const` or not (§6.7.3).
+The fragment has no value of type `long double`: such a member only gives
 its structure or union its layout (§6.7.2.1p15–p17), and no expression
 of the fragment designates it (`pty`, `objTy`). -/
 def lmbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
@@ -593,13 +603,14 @@ parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1),
 an integer to an
 integer, a pointer to a pointer of its type or a null pointer constant
 (`ptrAsg`), a structure or union to one of its type, whose value is a
-copy (§6.5.2.2p4). -/
+copy (§6.5.2.2p4), and a floating value to a floating type that is its own. -/
 def argOk : Option Cl → Bool → Bool → CType → Bool
   | some c, _, _, .int _ => match c.vt with
     | .int _ => true
     | _ => false
   | some c, nz, nv, t@(.pointer ..) => ptrAsg t c.vt nz nv
   | some c, _, _, t@(.composite ..) => c.vt == t
+  | some c, _, _, t@(.float _) => c.vt == t
   | _, _, _, _ => false
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the

@@ -341,12 +341,12 @@ theorem bitZero_scalar {t : CType} (ht : scalarTy t = true) (lv : Expr) (s : Ela
 
 theorem isComplete_scalar {t : CType} (ht : scalarTy t = true) (s : Elab.St) :
     isComplete t s = .ok (true, s) := by
-  cases t <;> simp_all [scalarTy, isComplete, sizeAlign, get, getThe, MonadStateOf.get, StateT.get,
+  cases t <;> simp_all [scalarTy, isComplete, sizeAlign_flt, sizeAlign, get, getThe, MonadStateOf.get, StateT.get,
     bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
 theorem alignedType_scalar {t : CType} (ht : scalarTy t = true) (s : Elab.St) :
     alignedType t 0 s = .ok (t, s) := by
-  cases t <;> simp_all [scalarTy, alignedType, alignOf, sizeAlign, get, getThe, MonadStateOf.get,
+  cases t <;> simp_all [scalarTy, alignedType, alignOf, sizeAlign_flt, sizeAlign, get, getThe, MonadStateOf.get,
     StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
 /-- The scopes after `x` is declared as `b` in the innermost one. -/
@@ -439,7 +439,7 @@ theorem initObject_scalar {e : Ast.Expr} : ∀ (n : Nat) {t : CType} {off : Nat}
 
 theorem sizeOf_scalar {t : CType} (ht : scalarTy t = true) (s : Elab.St) :
     sizeOf t s = .ok ((sizeAlign s.dm s.tenv t).elim 0 (·.1), s) := by
-  cases t <;> simp_all [scalarTy, Elab.sizeOf, sizeAlign, get, getThe, MonadStateOf.get, StateT.get,
+  cases t <;> simp_all [scalarTy, Elab.sizeOf, sizeAlign_flt, sizeAlign, get, getThe, MonadStateOf.get, StateT.get,
     bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
 theorem forIn_eq {α β : Type} (l : List α) (init : β) {f : α → β → E (ForInStep β)}
@@ -512,6 +512,8 @@ theorem foldl_append_map {α β : Type} (f : α → β) : ∀ (l : List α) (acc
 def zeroE (t : CType) : Expr :=
   match t with
   | .int k => .intConst k 0
+  | .float .float => .intConst .uint 0
+  | .float _ => .intConst .ullong 0
   | _ => .nullPtr t
 
 theorem iteS_ok {α : Type} {c : Prop} [Decidable c] {A B : E α} {s : Elab.St} {x : α × Elab.St}
@@ -707,8 +709,8 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
             exact absurd hs errBind_ok
     · rw [forIn_yield _ _ specStep] at h
       · rw [specStep_fold specs _ _ _ hp] at h
-        obtain ⟨ht, hz⟩ := primKind_type hk
-        simp [ht, hz, pure, StateT.pure, Except.pure] at h
+        obtain ⟨ht, hz, -, hl⟩ := primTy_type hk
+        simp [ht, hz, hl, pure, StateT.pure, Except.pure] at h
         exact ⟨h.2.symm, h.1.symm⟩
       · intro x hx b s
         obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
@@ -1621,11 +1623,17 @@ theorem linitOk_cases {t : CType} {e : Ast.Expr} (h : linitOk dm σ t e = true) 
     scalarTy t = true ∨ ∃ k tag, t = .composite k tag := by
   unfold linitOk at h
   split at h
-  · split at h
+  · rename_i cl hq
+    split at h
     · exact .inl rfl
     · exact .inl rfl
     · exact .inl rfl
     · exact .inr ⟨_, _, rfl⟩
+    · rename_i hvt
+      simp only [beq_iff_eq] at h
+      have hw := Cl.WF.vt (qty_wf e hq)
+      rw [h] at hw
+      exact .inl hw
     · cases h
   · cases h
 

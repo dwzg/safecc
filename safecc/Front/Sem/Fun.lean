@@ -358,6 +358,7 @@ scope `E` (§6.9.1p3, §6.7.6.3p1): `void`, a scalar type, or a structure
 or union type that is complete (§6.2.5p1). -/
 def lretTy (E : TypeEnv) : CType → Bool
   | .void | .int _ | .pointer .. => true
+  | .float k => fragFlt k
   | t@(.composite ..) => objTy E t
   | _ => false
 
@@ -1424,13 +1425,15 @@ correctly aligned (§6.3.2.3p7), the access of the value of an object
 integer (§6.6p6, p8); a pointer to the object of static storage duration
 of the identifier `y`, `off` bytes from its start (§6.6p9); a pointer
 converted from an integer, at the address `a` (§6.3.2.3p5), which points
-into no object if `z`: it is made from the integer 0; or the pointer
-to the function `g` (§6.6p9, §6.3.2.1p4). -/
+into no object if `z`: it is made from the integer 0; the pointer
+to the function `g` (§6.6p9, §6.3.2.1p4); or a value of a floating type,
+by its encoding (§6.6p8, §F.2). -/
 inductive LCV where
   | int (x : Int)
   | obj (y : String) (off : Nat)
   | addr (a : Nat) (z : Bool)
   | fn (g : String)
+  | flt (k : FloatKind) (b : Nat)
 
 /-- The size and the alignment of the object with static storage
 duration `y` of the objects `os` (§6.2.8, §6.5.3.4p2). -/
@@ -1484,7 +1487,7 @@ def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v 
     match sizeAlign dm E t with
     | some (_, al) => if al = 0 ∨ a % al = 0 then some v else none
     | none => some v
-  | .fn _ => none
+  | .fn _ | .flt .. => none
 
 /-- A value of the classification `c` converted as if by assignment to
 the type `t` (`ptrConvRun`, §6.5.16.1p2). -/
@@ -1513,7 +1516,7 @@ def lcmem (tab : String → Option (Nat × Nat)) (v : LCV) (o : Nat) : Option LC
     | some (sz, _) => if off + o ≤ sz then some (.obj y (off + o)) else none
     | none => none
   | .addr a z => some (.addr ((a + o) % 2 ^ (8 * dm.sizeofPointer)) z)
-  | .int _ | .fn _ => none
+  | .int _ | .fn _ | .flt .. => none
 
 /-- What a constant expression of the fragment evaluates to (`qrun`), the
 pointer to the object an lvalue designates or a value, with the
@@ -1528,6 +1531,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     Ast.Expr → Option LCV
   | .const (.int v _) => some (.int v)
   | .const (.char v _) => some (.int v)
+  | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
   | .ident x =>
     match σ.ids x with
     | some (.obj _ _ p) => if p = ptrs x ∧ (tab x).isSome then some (.obj x 0) else none
@@ -1701,9 +1705,11 @@ def lcinit (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (�
   lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
 
 /-- The bytes, and the alignment, of a store of a scalar of type `t`
-(`pstore`, §6.2.6.1p2): those of an integer of its kind, or of a pointer. -/
+(`pstore`, §6.2.6.1p2): those of an integer of its kind, of a floating
+type, or of a pointer. -/
 def lsalign : CType → Nat
   | .int k => dm.sizeOf k
+  | .float k => fltSize k
   | _ => dm.sizeofPointer
 
 /-- The offset that the steps `path` lead to (§6.5.2.1p2, §6.5.2.3p3). -/

@@ -46,10 +46,11 @@ needs no evaluation, the size of an array (§6.7.6.2p1, `lsize`). -/
 def caseVal (ec : String → Option Int) (e : Ast.Expr) : Option Int :=
   (iceVal dm (PEnv.ofEcs ec) e).map (·.2)
 
-/-- The scalar types of the fragment: integer and pointer types
-(§6.2.5p21). -/
+/-- The scalar types of the fragment: integer types, floating types
+(`fragFlt`) and pointer types (§6.2.5p18, p21). -/
 def scalarTy : CType → Bool
   | .int _ | .pointer .. => true
+  | .float k => fragFlt k
   | _ => false
 
 /-- The initializer of a scalar without the braces it may be enclosed in
@@ -93,9 +94,11 @@ def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × 
       let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
       pure (w, m')) m).map (·.2.1)
 
-/-- The zero of a scalar type: `0` or a null pointer (§6.7.9p10). -/
+/-- The zero of a scalar type: `0`, the positive zero of a floating type,
+whose encoding is 0 (§F.2), or a null pointer (§6.7.9p10). -/
 def lzero : CType → SV
   | .pointer .. => .ptr .null
+  | .float k => .flt k 0
   | _ => .int 0
 
 /-! ### Initializer lists (§6.7.9p17–p21) -/
@@ -567,8 +570,7 @@ def lpkOk (ls : List LLeaf) : Bool :=
       decide (l.pk = l'.pk)
 
 /-- Whether an initializer list for an object of type `t` is of the
-fragment as far as the type goes: its scalars are integers and pointers
-of the fragment, its arrays have a length greater than zero that is a
+fragment as far as the type goes: its scalars are those of `scalarTy`, its arrays have a length greater than zero that is a
 value of `ptrdiff_t`, and its structures and unions are complete and
 have members (§6.7.2.1p8), those of a union with distinct names, each at
 an offset of its layout (§6.7.2.1p16). The members of the core type that
@@ -576,6 +578,7 @@ hold bit-fields are arrays of `unsigned char` (`lflds`). -/
 def laggOk (E : TypeEnv) : Nat → CType → Bool
   | 0, _ => false
   | _ + 1, .int _ => true
+  | _ + 1, .float k => fragFlt k
   | _ + 1, .pointer q t => objTy E (.pointer q t)
   | n + 1, .array t len =>
     len != 0 && decide ((len : Int) ≤ dm.maxValue (pdKind dm)) && laggOk E n t
@@ -661,7 +664,7 @@ def linitOkQ (Q : Ast.Expr → Option Cl) (t : CType) (e : Ast.Expr) : Bool :=
     | .int _, .int _ => true
     | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e
-    | .composite .., .composite .. => cl.vt == t
+    | .composite .., .composite .. | .float _, .float _ => cl.vt == t
     | _, _ => false
   | none => false
 

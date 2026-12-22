@@ -199,6 +199,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
       clear hD hd
       cases ret <;> simp only [lretTy, reduceCtorEq] at hsc <;> esimp he <;>
       · try rw [isComplete_scalar rfl] at he
+        try rw [isComplete_scalar (show scalarTy (.float _) = true from hsc)] at he
         try rw [isComplete_objTy hs ha.pos hsc ha.dm ha.tenv] at he
         try esimp he
         obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he
@@ -3149,7 +3150,7 @@ the type `t` (§6.7p3), is declared at file scope as a typedef name for
 the type `t` (§6.7.8p3, §6.2.1p4). -/
 theorem UInv.bindTdef {σ : PEnv} {s : Elab.St} {x : String} {t : CType} {c : Bool}
     (h : UInv dm ptrs FS pre OS opre σ s) (hx : σ.ids x = none ∨ σ.ids x = some (.tdef t c))
-    (hf : ∀ k, t ≠ .float k)
+    (hf : t ≠ .float .longDouble)
     (hot : tdTy σ.tags t c = true) :
     UInv dm ptrs FS pre OS opre (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } := by
@@ -3215,7 +3216,7 @@ theorem UInv.tdefDecl (hs : PSane dm) {σ : PEnv} {s s' : Elab.St} {d : Ast.Decl
   obtain ⟨-, rfl⟩ := elabDecl_tdef
     (fun _ _ _ h1 => elabSpecs_stor (by decide) hb h.ft.tagsOk h.tdef h1)
     (hD s (sizeOk_lsizeT hs.sane h.toUScope.sz) h.ft.tagsOk h.tdef) he
-  exact h.bindTdef hx (fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot) hot
+  exact h.bindTdef hx (fun e => by subst e; simp [tdTy, objTy, fragFlt, fnTy, incTd] at hot) hot
 
 /-- The elaborator on a declaration at file scope of an object with
 `extern` and without an initializer (§6.7.1, §6.9.2p1) of an identifier
@@ -3660,7 +3661,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
         exact ⟨rfl, rfl⟩)
       (hD S (sizeOk_lsizeT hs.sane hU.toUScope.sz) hU.ft.tagsOk
         hU.tdef) he
-    exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot) hot
+    exact hU.bindTdef (.inl hx) (fun e => by subst e; simp [tdTy, objTy, fragFlt, fnTy, incTd] at hot) hot
   · cases htd
   rename_i u tag members d0
   split at htd
@@ -3685,7 +3686,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
       exact elabSpecs_tdefSu hS2 h1)
     (hD S (sizeOk_lsizeT hs.sane hU.toUScope.sz) hU.ft.tagsOk
       hU.tdef) he
-  exact hU.bindTdef (.inl hx) (fun k e => by subst e; simp [tdTy, objTy, fnTy, incTd] at hot) hot
+  exact hU.bindTdef (.inl hx) (fun e => by subst e; simp [tdTy, objTy, fragFlt, fnTy, incTd] at hot) hot
 
 /-- The elaborator on a declaration of enumeration constants at file
 scope (§6.7.2.2), with a tag or without: the scopes agree after it, with

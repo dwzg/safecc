@@ -73,7 +73,12 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
       StateT.pure, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
     obtain ⟨-, rfl⟩ := hc
     generalize l.ty = ty at h
-    cases ty <;> rcases cv2 with _ | ⟨k, v⟩ | ⟨_ | x, d⟩ | b <;> simp only at h
+    cases ty <;> rcases cv2 with _ | ⟨k, v⟩ | ⟨_ | x, d⟩ | b <;> try simp only at h
+    case float.some.quad fk =>
+      cases fk <;> first
+        | (simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+           exact ⟨refs, h.2.symm⟩)
+        | exact absurd h err_bind_ok
     all_goals first
       | (simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
          exact ⟨refs, h.2.symm⟩)

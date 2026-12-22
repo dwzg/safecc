@@ -109,11 +109,13 @@ theorem rvMem_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q :
 
 /-- The value of the member of type `t` at offset `o` of the structure or
 union value `v` in the memory `m` (§6.5.2.3p3): what its bytes represent
-(§6.2.6.1p4), as they would in an object (`readInt`, `readPtr`). -/
+(§6.2.6.1p4), as they would in an object (`readInt`, `readPtr`, `readFlt`). -/
 def aggVal (m : Mem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
   match v, t with
   | .agg bs, .int k => (Mem.decodeInt dm k ((bs.drop o).take (dm.sizeOf k))).map .int
   | .agg bs, .pointer .. => (m.decodePtr ((bs.drop o).take dm.sizeofPointer)).map .ptr
+  | .agg bs, .float k =>
+    (Mem.byteValues ((bs.drop o).take (fltSize k))).map fun vs => .flt k (Mem.leValue vs)
   | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
   | _, _ => .ok (.int 0)
 
@@ -192,6 +194,11 @@ of the expressions of the list. -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
+  -- a floating constant (§6.4.4.2)
+  | .const (.float sp) =>
+    match fltConst sp with
+    | some (k, _) => some (.rv (.float k))
+    | none => none
   | .ident x =>
     if reserved x then none
     else match σ.ids x with
@@ -353,6 +360,8 @@ def qty : Ast.Expr → Option Cl
       | some (.lv (.composite k tag) false), some cr =>
         if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.rv (.composite k tag)) else none
+      | some (.lv (.float k) false), some cr =>
+        if cr.vt = .float k then some (.rv (.float k)) else none
       | _, _ => none
     else
       -- a compound assignment to a bit-field that is not `const`, of an
@@ -503,6 +512,10 @@ order of the list), and designates it (§6.5.2.5p4). -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
+  | .const (.float sp) =>
+    match fltConst sp with
+    | some (k, b) => pure (.flt k b, m, {})
+    | none => pure (.int 0, m, {})
   | .ident x =>
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
@@ -875,7 +888,7 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     | _, _ => none := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
-    rw [qty.eq_11]
+    rw [qty.eq_12]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk, qty_callId]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
@@ -883,7 +896,7 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call f args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
-    rw [qty.eq_12 _ _ _ _ _ hn]
+    rw [qty.eq_13 _ _ _ _ _ hn]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk_not dm σ hn, Bool.or_false]
       exact match_isSome _ _
@@ -892,11 +905,11 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
       exact match_isSome _ _
   by_cases hk : ∃ f args, a = .call f args
   · obtain ⟨f, args, rfl⟩ := hk
-    rw [qty.eq_13]
+    rw [qty.eq_14]
     simp only [voidArg, discOk, vcallOk, qty_callId]
   have hn : ∀ f args, a ≠ .call f args := fun f args h => hk ⟨f, args, h⟩
   have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
-  rw [qty.eq_14 _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+  rw [qty.eq_15 _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
     (fun f args h => hk ⟨f, args, h⟩)]
   simp only [voidArg_not hc', discOk, vcallOk_not dm σ hn, Bool.or_false]
   exact match_isSome _ _
@@ -908,24 +921,24 @@ theorem qrun_comma (m : Mem) (a b : Ast.Expr) : qrun dm σ m (.comma a b) = (do
     qseq fa (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m1) := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
-    rw [qrun.eq_13]
+    rw [qrun.eq_14]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, qdisc]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast, qrun_callId]
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call f args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
-    rw [qrun.eq_14 _ _ _ _ _ _ hn]
+    rw [qrun.eq_15 _ _ _ _ _ _ hn]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, qdisc_qval dm σ hn, qval]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast]
   by_cases hk : ∃ f args, a = .call f args
   · obtain ⟨f, args, rfl⟩ := hk
-    rw [qrun.eq_15]
+    rw [qrun.eq_16]
     simp only [voidArg, qdisc]
   have hn : ∀ f args, a ≠ .call f args := fun f args h => hk ⟨f, args, h⟩
   have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
-  rw [qrun.eq_16 _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+  rw [qrun.eq_17 _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
     (fun f args h => hk ⟨f, args, h⟩)]
   simp only [voidArg_not hc', qdisc_qval dm σ hn, qval]
 

@@ -56,11 +56,14 @@ namespace Static
 /-! ## The items of `staticItems` -/
 
 
-/-- The item that the start-up stores for a leaf of integer or pointer
-type whose value is the constant `c` (`staticItems`, §6.7.9p4, §6.6p9). -/
+/-- The item that the start-up stores for a leaf of integer, floating
+(but `long double`) or pointer type whose value is the constant `c`
+(`staticItems`, §6.7.9p4, §6.6p8, p9): of a floating value, the integer
+of its encoding (`Elab.Fp.repr`). -/
 def leafItem (dm : DataModel) (l : Leaf) : CVal → Option InitItem
-  | .int _ v => match l.ty with
+  | .int k' v => match l.ty with
     | .int k => some (.int l.off k v)
+    | .float _ => some (.int l.off k' v)
     | _ => none
   | .addr (some x) d => match l.ty with
     | .pointer .. => if d < 0 then none else some (.addr l.off x d.toNat)
@@ -91,9 +94,9 @@ theorem AllItems.snoc {s : Elab.St} {l : Leaf} {it : InitItem} :
   | [], _ :: _, h, _ | _ :: _, [], h, _ => h.elim
 
 /-- A leaf of the fragment: a value, not a mark of a union, of an object
-that is not a bit-field, and not of floating type (§6.7.9p17). -/
+that is not a bit-field, and not of type `long double` (§6.7.9p17). -/
 def ScalarLeaf (l : Leaf) : Prop :=
-  l.pick = none ∧ l.bits = none ∧ isFloat l.ty = false
+  l.pick = none ∧ l.bits = none ∧ l.ty ≠ .float .longDouble
 
 /-- `staticItems` on leaves of the fragment, values and marks that a
 union is initialized through one member, the same for each union (§6.7.9p17): the completed type,
@@ -146,11 +149,15 @@ theorem staticItems_scalar {t : QType} {leaves : List Leaf} {used : Nat} {s s' :
     rw [bind_of hcv] at hf
     generalize hc : Elab.constVal s0.dm s0.tenv (fun x => s0.isGlobalName x) a.val = oc at hf
     obtain ⟨off, aty, alv, aval, apick, abits⟩ := a
-    cases aty <;> simp only [isFloat, Bool.true_eq_false] at hsc <;> dsimp only at hf hc ⊢
+    cases aty <;> dsimp only at hf hc hsc ⊢
     all_goals rcases oc with _ | ⟨k', v⟩ | ⟨_ | x, d⟩ | b
     all_goals first
       | exact absurd hf err_ok
+      | (rename_i fk; cases fk <;> first | exact absurd rfl hsc | exact absurd hf err_ok)
       | skip
+    · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      exact ⟨_, rfl, hb, ⟨rs, rfl⟩, AllItems.snoc hA ⟨_, hc, rfl⟩⟩
     · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hf
       obtain ⟨rfl, rfl⟩ := hf
       exact ⟨_, rfl, hb, ⟨rs, rfl⟩, AllItems.snoc hA ⟨_, hc, rfl⟩⟩
@@ -276,6 +283,10 @@ theorem lstore_zero {m m' : Mem} {t : CType} {r1 : Mem → Except Err (SV × Mem
   | pointer q u =>
     simp only [pstore, storeV, lzero, SV.toPtr, encodePtr_null] at h
     exact storeBytes_zero hp ha hz h
+  | float k =>
+    simp only [pstore, storeV, lzero, SV.toBits] at h
+    rw [show ((0 : Nat) : Int) = 0 from rfl, encodeInt_zero] at h
+    exact storeBytes_zero hp ha hz h
   | _ => simp [scalarTy] at hsc
 
 /-- What the elaborator gives for an expression of the fragment that
@@ -305,6 +316,16 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, fun _ => QR.toKind (k := k) hs.sane hc t2 ev2⟩
+  · -- a floating value of the type of the object
+    rw [ptrConvRun_nptr _ (by simp)]
+    simp only [beq_iff_eq] at hok
+    rw [hok] at hvt
+    rw [hvt] at t2 ev2
+    obtain ⟨rfl, rfl⟩ := convertTo_flt hot t2 h3
+    refine ⟨k2, fun _ => ev2.mono fun m _ w m' fp hw => ?_⟩
+    obtain ⟨w0, hw0, hw⟩ := qmap_ok hw
+    cases hw
+    exact ⟨fp, hw0⟩
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]
@@ -417,7 +438,7 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
   obtain ⟨hpv, hm1⟩ := hr1 _ e1
   simp only at hpv hm1
   rw [hm1] at e2
-  obtain ⟨-, -, N, hN⟩ := hQ m hm _ _ _ (qmap_of e2 rfl)
+  obtain ⟨hfit, -, N, hN⟩ := hQ m hm _ _ _ (qmap_of e2 rfl)
   obtain ⟨hm2, hci, hce⟩ := (const_ok hc hte hsz hse hgf hfp N).1 _ _ _ _ _
     hcv (hN N (Nat.le_refl _))
   subst hm2
@@ -474,6 +495,32 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
         simp only [storeItem, hqe]
         rw [hszp, ← henc]
         exact storeBytes_one e3
+    | quad _ => simp [leafItem] at hit
+  | float k =>
+    obtain ⟨b, hb, hlt'⟩ := hfit.flt
+    simp only [storeV] at hb
+    subst hb
+    obtain ⟨c1, c2⟩ := convert_enc hs hlt'
+    cases c with
+    | int k' x =>
+      simp only [leafItem, hlt, Option.some.injEq] at hit
+      subst hit
+      cases k with
+      | longDouble => cases hsc
+      | float =>
+        simp only [CValIs, toVal, storeV, SV.toBits, fltVal, Value.int.injEq] at hci
+        obtain ⟨rfl, rfl⟩ := hci
+        simp only [pstore, storeV, hpv, SV.toBits, fltSize] at e3
+        simp only [storeItem, hqe, c1 rfl, DataModel.sizeOf, hs.i32]
+        exact storeBytes_one e3
+      | double =>
+        simp only [CValIs, toVal, storeV, SV.toBits, fltVal, Value.int.injEq] at hci
+        obtain ⟨rfl, rfl⟩ := hci
+        simp only [pstore, storeV, hpv, SV.toBits, fltSize] at e3
+        simp only [storeItem, hqe, c2 rfl, DataModel.sizeOf, hs.i64]
+        exact storeBytes_one e3
+    | addr b d =>
+      cases b <;> simp [leafItem, hlt] at hit
     | quad _ => simp [leafItem] at hit
   | _ => simp [scalarTy] at hsc
 
@@ -845,12 +892,13 @@ theorem Leaves.scalarLeaf {env : C.Env} {K : Nat} {lv0 : Expr} {S S' : Elab.St} 
       rw [e5]
       have := e9.1
       revert this
-      cases sl.ty <;> simp [scalarTy, compTy, isFloat]
+      cases sl.ty <;> simp [scalarTy, compTy]
+      rename_i k; cases k <;> simp [fragFlt]
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l' hl
   | chr _ e2 _ _ e5 e6 e7 _ _ _ _ ih =>
     intro l' hl
     rcases List.mem_cons.1 hl with rfl | hl
-    · exact .inr ⟨e6, e7, by rw [e5, e2]; rfl⟩
+    · exact .inr ⟨e6, e7, by rw [e5, e2]; simp⟩
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l' hl
   | skip _ _ ih => exact ih hnb
 
@@ -1143,7 +1191,10 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
         simp only [List.mem_singleton] at hl
         subst hl
         refine .inr ⟨rfl, rfl, ?_⟩
-        cases t <;> simp_all [scalarTy, isFloat]) (by simp) hsi
+        intro e
+        simp only at e
+        rw [e] at hsc
+        cases hsc) (by simp) hsi
       obtain ⟨it, rfl, c, hcv, hit⟩ := AllItems.one (by simpa using hA)
       rw [ha0.dm, ha0.tenv] at hcv
       rw [ha0.dm] at hit
@@ -1157,6 +1208,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
     · -- a structure or union: no constant of the fragment
       obtain ⟨k, tag, rfl⟩ : ∃ k tag, t = .composite k tag := by
         cases t <;> simp only [scalarTy, objTy, Bool.false_eq_true, not_true_eq_false] at hsc hot
+        · exact absurd hot hsc
         · simp [linitOk] at hio'
           split at hio' <;> simp_all
         · exact ⟨_, _, rfl⟩
@@ -1168,7 +1220,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       obtain ⟨-, -, hA⟩ := staticItems_scalar (fun l hl => by
         simp only [List.mem_singleton] at hl
         subst hl
-        exact .inr ⟨rfl, rfl, rfl⟩) (by simp) hsi
+        exact .inr ⟨rfl, rfl, by simp⟩) (by simp) hsi
       obtain ⟨it, -, c, -, hit⟩ := AllItems.one (by simpa using hA)
       exfalso
       cases c with
@@ -1249,12 +1301,16 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
         simp only [List.mem_singleton] at hl
         subst hl
         refine .inr ⟨rfl, rfl, ?_⟩
-        cases t <;> simp_all [scalarTy, isFloat]) (by simp) hsi
+        intro e
+        simp only at e
+        rw [e] at hsc
+        cases hsc) (by simp) hsi
       refine ⟨?_, s0, rs, k1, rfl⟩
       rw [hty, hqt]
       cases t <;> simp_all [scalarTy, completeArray]
     · obtain ⟨k, tag, rfl⟩ : ∃ k tag, t = .composite k tag := by
         cases t <;> simp only [scalarTy, objTy, Bool.false_eq_true, not_true_eq_false] at hsc hot
+        · exact absurd hot hsc
         · simp [linitOk] at hio'
           split at hio' <;> simp_all
         · exact ⟨_, _, rfl⟩
@@ -1266,7 +1322,7 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
       obtain ⟨-, -, hA⟩ := staticItems_scalar (fun l hl => by
         simp only [List.mem_singleton] at hl
         subst hl
-        exact .inr ⟨rfl, rfl, rfl⟩) (by simp) hsi
+        exact .inr ⟨rfl, rfl, by simp⟩) (by simp) hsi
       obtain ⟨it, -, c, -, hit⟩ := AllItems.one (by simpa using hA)
       exfalso
       cases c with

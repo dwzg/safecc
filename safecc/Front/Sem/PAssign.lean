@@ -105,11 +105,13 @@ def asgTy : Ast.Expr → Option CType
 
 /-- Store the value `v` of type `t` into the object at `p`: the bytes of
 its representation (§6.2.6.1p2), an integer converted to `t` first
-(§6.3.1.3); a structure or union is its bytes (§6.2.6.1p4). -/
+(§6.3.1.3), a floating value its encoding (§F.2); a structure or union is
+its bytes (§6.2.6.1p4). -/
 def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
   match t, v with
   | .int k, v => m.storeBytes p (Mem.encodeInt (dm.sizeOf k) (dm.convert k v.toInt)) (dm.sizeOf k)
   | .pointer .., v => m.storeBytes p (Mem.encodePtr dm.sizeofPointer v.toPtr) dm.sizeofPointer
+  | .float k, v => m.storeBytes p (Mem.encodeInt (fltSize k) v.toBits) (fltSize k)
   | .composite k tag, .agg bs =>
     match sizeAlign dm σ.tags (.composite k tag) with
     | some (n, a) => if bs.length = n then m.storeBytes p bs a else .error .uninitialized

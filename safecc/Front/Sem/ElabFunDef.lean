@@ -1497,6 +1497,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
       clear hD hd
       cases ret <;> simp only [lretTy, reduceCtorEq] at hsc <;> esimp he <;>
       · try rw [isComplete_scalar rfl] at he
+        try rw [isComplete_scalar (show scalarTy (.float _) = true from hsc)] at he
         try rw [isComplete_objTy hs hpos hsc hdm hte] at he
         try esimp he
         obtain ⟨⟨u, sc⟩, h3, he⟩ := bind_ok.1 he

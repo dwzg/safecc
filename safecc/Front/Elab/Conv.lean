@@ -785,8 +785,8 @@ def tempMember (v : EV) (f : String) : E EV := do
 (§6.5.2.3p3), as of the result of an assignment, `?:` or a comma: a value,
 read from the object `v` is the value of (`valAddr`) at once, so before
 anything can modify that object. An array member, which is converted to a
-pointer into the value (§6.3.2.1p3), a bit-field, a `volatile` member and the
-member of the result of a call are those of a temporary object (`tempMember`), as in the safe
+pointer into the value (§6.3.2.1p3), a bit-field, a `volatile` member, one of type
+`long double` and the member of the result of a call are those of a temporary object (`tempMember`), as in the safe
 profile. -/
 def valMember (v : EV) (f : String) : E EV := do
   let a := match v.t with
@@ -797,7 +797,8 @@ def valMember (v : EV) (f : String) : E EV := do
   | some a =>
     let m ← selectMember { e := .deref a, t := v.t, lv := true } f
     match m.t, m.bits, m.volatile with
-    | .int _, none, false | .pointer .., none, false | .composite .., none, false => rval m
+    | .int _, none, false | .pointer .., none, false | .composite .., none, false
+    | .float .float, none, false | .float .double, none, false => rval m
     | _, _, _ => tempMember v f
   | none => tempMember v f
 

@@ -161,6 +161,10 @@ theorem Shaped.rval {v v' : EV} {t : CType} {c : Bool} {s s' : Elab.St} {E : Typ
       exact absurd h7 err_ok
     · cases he
       exact ⟨rfl, rfl⟩
+  | float k =>
+    cases k with
+    | longDouble => cases hq
+    | _ => cases he; exact ⟨rfl, rfl⟩
   | _ => simp [objTy] at hq
 
 theorem ptrPlus_t {p i v : EV} {neg : Bool} {s s' : Elab.St}

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.Int
 import safecc.Front.Sem.Effect
+import safecc.Front.Sem.Cst
 import safecc.Front.Headers
 import safecc.Front.Elab.Basic
 
@@ -44,13 +45,15 @@ namespace safecc.Front.Sem
 
 open safecc.C
 
-/-- A value of the fragment: an integer, a pointer, or the bytes of a
-structure or union (§6.2.6.1p4). An lvalue evaluates to the pointer to
-its object. -/
+/-- A value of the fragment: an integer, a pointer, the bytes of a
+structure or union (§6.2.6.1p4), or a value of a floating type, by its
+encoding (§F.2, `safecc.Front.Sem.Float`). An lvalue evaluates to the
+pointer to its object. -/
 inductive SV where
   | int (x : Int)
   | ptr (p : Pointer)
   | agg (bs : List MemByte)
+  | flt (k : FloatKind) (bits : Nat)
 
 /-- What an identifier denotes in the fifth fragment: an object of type
 `t`, `const`-qualified or not, at `p`, an enumeration constant, a
@@ -230,6 +233,7 @@ structure and union types, whose values are the bytes of their objects
 (§6.2.6.1p4). -/
 def valTy : CType → Bool
   | .int _ | .pointer .. | .composite .. => true
+  | .float k => fragFlt k
   | _ => false
 
 /-- Whether a type is a function type (§6.2.5p20). -/
@@ -239,7 +243,7 @@ def funTy : CType → Bool
 
 mutual
 /-- The object types of the fragment, for the structure and union types
-`E`: integer types, pointers to them or to `void` that are not
+`E`: integer types, the floating types `fragFlt`, pointers to them or to `void` that are not
 `volatile`, and unqualified pointers to a function type of the fragment
 (`fnTy`; a function type has no qualifiers, §6.7.3p9) (§6.2.5p19, p20,
 p28),
@@ -255,6 +259,7 @@ def objTy (E : TypeEnv) : CType → Bool
   | .pointer q t => !q.volatile && (t == .void || objTy E t) || q == {} && fnTy E t
   | .array t n => n != 0 && objTy E t
   | .composite k tag => (E.find? k tag).isSome
+  | .float k => fragFlt k
   | _ => false
 
 /-- The function types of the fragment, for the structure and union
@@ -497,6 +502,22 @@ def SV.toPtr : SV → Pointer
   | .ptr p => p
   | _ => .null
 
+theorem sizeAlign_flt (dm : DataModel) (E : TypeEnv) (k : FloatKind) :
+    sizeAlign dm E (.float k) = some (fltSize k, fltSize k) := by cases k <;> rfl
+
+/-- The encoding of a floating value, or `0`. -/
+def SV.toBits : SV → Nat
+  | .flt _ b => b
+  | _ => 0
+
+/-- The value of the floating object at `p` (§6.3.2.1p2): the encoding its
+bytes are, the lowest first (§6.2.6.1p4, §F.2). Reading a byte that is
+indeterminate is undefined, as for an integer. -/
+def readFlt (m : Mem) (k : FloatKind) (p : Pointer) : Except UB Nat := do
+  let bs ← m.loadBytes p (fltSize k) (fltSize k)
+  let vs ← Mem.byteValues bs
+  return Mem.leValue vs
+
 /-- The value of the pointer object at `p` (§6.3.2.1p2): its bytes, read
 as a pointer (§6.2.6.1p5). -/
 def readPtr (m : Mem) (p : Pointer) : Except UB Pointer := do
@@ -508,6 +529,7 @@ classification `c` evaluates to. -/
 def lconv (m : Mem) : Option Cl → SV → Except UB SV
   | some (.lv (.int k) _), v => .int <$> readInt dm m k v.toPtr
   | some (.lv (.pointer ..) _), v => .ptr <$> readPtr dm m v.toPtr
+  | some (.lv (.float k) _), v => .flt k <$> readFlt m k v.toPtr
   | some (.lv (.composite k tag) _), v =>
     match sizeAlign dm σ.tags (.composite k tag) with
     | some (n, a) => .agg <$> m.loadBytes v.toPtr n a

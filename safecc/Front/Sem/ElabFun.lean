@@ -95,6 +95,7 @@ theorem Small.ofPstore {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : S
   split at h
   · exact hm.store h
   · exact hm.store h
+  · exact hm.store h
   · split at h
     · split at h
       · exact hm.store h
@@ -115,7 +116,7 @@ theorem Small.lstores {σ : PEnv} : ∀ {ts : List CType} {ps : List Pointer} {v
 /-- The core stores a value of a scalar type as `pstore` does
 (§6.2.6.1p2, §6.3.1.3), and a value of a structure or union type, the
 bytes of its object, of a type complete in `σ` (§6.2.6.1p4). -/
-theorem storeVal_pstore (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : SV}
+theorem storeVal_pstore (hs : PSane dm) (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : SV}
     (hte : TExt σ.tags ctx.tenv) (ht : valTy t = true) (hf : Fits dm t v)
     (hsz : (sizeAlign dm σ.tags t).isSome = true) (h : pstore dm σ m t p v = .ok m') :
     storeVal ctx t p (toVal t v) m = .ok ((), m') := by
@@ -128,7 +129,7 @@ theorem storeVal_pstore (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} 
     ev_simp [storeVal, toVal, Interp.sizeAlignOf, sizeAlign, hc, h, set, StateT.set, MonadStateOf.set]
   | composite k tag =>
     cases v with
-    | int _ | ptr _ => cases hf
+    | int _ | ptr _ | flt _ _ => cases hf
     | agg bs =>
     rcases hsa : sizeAlign dm σ.tags (.composite k tag) with _ | ⟨n, a⟩
     · rw [hsa] at hsz; cases hsz
@@ -139,6 +140,9 @@ theorem storeVal_pstore (hc : ctx.dm = dm) {σ : PEnv} {m m' : Mem} {t : CType} 
     · rename_i hlen
       ev_simp [storeVal, toVal, Interp.sizeAlignOf, hsa', hlen, h, set, StateT.set, MonadStateOf.set]
     · cases h
+  | float k =>
+    obtain ⟨b, rfl, hb⟩ := hf.flt
+    exact storeVal_flt hs hc ht hb h
   | _ => simp [valTy] at ht
 
 /-- The core accepts a value of a return type of the fragment, converted
@@ -147,13 +151,15 @@ theorem retCheck_retConv {t : CType} (ht : valTy t = true) (v : SV) (m : Mem) :
     retCheck t (toVal t (retConv dm t v)) m = .ok ((), m) := by
   cases t <;> simp [valTy] at ht
   · simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
+  · rename_i k
+    cases k <;> first | rfl | cases ht
   · simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
   · cases v <;> simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
 
 
 /-- The stores of the arguments in the parameters of a call, as the core
 interpreter makes them, are the stores `lstores` makes. -/
-theorem forIn_stores (hc : ctx.dm = dm) {σ : PEnv} (env : C.Env) :
+theorem forIn_stores (hs : PSane dm) (hc : ctx.dm = dm) {σ : PEnv} (env : C.Env) :
     ∀ (D : List (Ident × CType)) (ps : List Pointer) (vs : List SV) (m1 m2 : Mem),
     TExt σ.tags ctx.tenv → Pend env D ps →
     (∀ t ∈ D.map (·.2), valTy t = true ∧ (sizeAlign dm σ.tags t).isSome = true) →
@@ -173,8 +179,8 @@ theorem forIn_stores (hc : ctx.dm = dm) {σ : PEnv} (env : C.Env) :
   | (x, t) :: D, p :: ps, v :: vs, m1, m2, hte, hp, ht, hl, h => by
     obtain ⟨m3, h1, h2⟩ := mbind_ok.1 h
     have e : storeVal ctx t p (toVal t v) m1 = .ok ((), m3) :=
-      storeVal_pstore hc hte (ht _ (List.mem_cons_self ..)).1 hl.1 (ht _ (List.mem_cons_self ..)).2 h1
-    have ih := forIn_stores hc env D ps vs m3 m2 hte hp.2 (fun t h => ht t (List.mem_cons_of_mem _ h))
+      storeVal_pstore hs hc hte (ht _ (List.mem_cons_self ..)).1 hl.1 (ht _ (List.mem_cons_self ..)).2 h1
+    have ih := forIn_stores hs hc env D ps vs m3 m2 hte hp.2 (fun t h => ht t (List.mem_cons_of_mem _ h))
       hl.2 h2
     simp only [List.map_cons, List.zipWith_cons_cons, List.zip_cons_cons, List.forIn_cons]
     simp only [bind, StateT.bind, Except.bind, pure] at ih ⊢
@@ -209,6 +215,7 @@ theorem fits_retConv_val (hs : Sane dm) {rt : CType} (h : valTy rt = true) (w : 
     Fits dm rt (retConv dm rt w) := by
   cases rt <;> simp [valTy] at h
   · exact dm.convert_inRange _ _ (hs.width _)
+  · exact ⟨rfl, Nat.mod_lt _ (Nat.two_pow_pos _)⟩
   · trivial
   · cases w <;> trivial
 
@@ -394,7 +401,7 @@ theorem lcall_coreR (hs : PSane dm) (hc : ctx.dm = dm) {P : LProg}
   have hty' : fd.type = Elab.coreFunType f.ret f.tys false := by
     have h8' : f.tys.length ≤ 8 := by simpa [LFun.tys] using h8
     simp [Fun.type, Elab.coreFunType, Elab.regParams, Elab.hasBlock, hret, hpt, h8']
-  have hstores := forIn_stores hc (benv fd.params ps []) fd.params ps vs m1 m2 hct
+  have hstores := forIn_stores hs hc (benv fd.params ps []) fd.params ps vs m1 m2 hct
     (benv_new _ _ _ hnd hl) (by
       rw [hpt]
       refine fun t ht => ⟨(hty t ht).1, ?_⟩

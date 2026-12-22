@@ -79,6 +79,13 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     refine (QR.assign_int (σ := σ) hs.sane hc hl (QR.toKind hs.sane hc t2 ev2)).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩
     simpa [qstore_qmap, SV.toInt_int] using hx
+  · -- a floating value of the type of the object
+    rw [ptrConvRun_nptr _ (by simp)]
+    simp only [beq_iff_eq] at hok
+    rw [hok] at hvt
+    rw [hvt] at t2 ev2
+    obtain ⟨rfl, rfl⟩ := convertTo_flt hot t2 h3
+    exact ⟨k2, storeP_of (QR.assign_flt (σ := σ) hs hc hot hl ev2)⟩
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]
@@ -143,6 +150,14 @@ theorem zeroP (hs : PSane dm) (hc : ctx.dm = dm) {elem : CType} {lv : Expr}
       simpa [lzero] using hx
   | pointer q t =>
     exact storeP_of ((QR.assign_ptr (σ := σ) hc hl QR.nullPtr).mono
+      fun m _ x m' fp hx => ⟨fp, by simpa [lzero] using hx⟩)
+  | float k =>
+    have hk : fragFlt k = true := hsc
+    have hrep : ∃ rk, zeroE (.float k) = .intConst rk (0 : Nat) ∧ Elab.Fp.repr k = some rk := by
+      cases k <;> first | exact ⟨_, rfl, rfl⟩ | cases hk
+    obtain ⟨rk, hz, hrep⟩ := hrep
+    rw [hz]
+    exact storeP_of ((QR.assign_flt (σ := σ) hs hc hk hl (QR.fltConst hs hc hrep (Nat.two_pow_pos _))).mono
       fun m _ x m' fp hx => ⟨fp, by simpa [lzero] using hx⟩)
   | _ => simp [scalarTy] at hsc
 
@@ -400,7 +415,8 @@ theorem Leaves.bitInfo {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : Lis
   | skip _ _ ih => exact ih
 
 /-- A scalar type of the compound literals of the fragment. -/
-def LitScalar (t : CType) : Prop := (∃ k, t = .int k) ∨ ∃ q a, t = .pointer q a
+def LitScalar (t : CType) : Prop :=
+  (∃ k, t = .int k) ∨ (∃ q a, t = .pointer q a) ∨ ∃ k, t = .float k ∧ fragFlt k = true
 
 /-- The initializer of a compound literal of the fragment: one expression
 in braces, for a scalar (§6.7.9p11). -/
@@ -414,16 +430,16 @@ theorem initObject_lit {x : Ast.Expr} {b : Bool} : ∀ (n : Nat) {t : CType} {lv
   | 1, _, _, _, _, _, _, h => by
     rw [initObject] at h
     rotate_left
-    all_goals try (intros; subst_vars; rename_i ht; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h; done)
+    all_goals try (intros; subst_vars; rename_i ht; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ <;> cases h; done)
     rw [initObject] at h
     exact absurd h err_ok
   | n + 2, t, lv, s, s', r, ht, h => by
     rw [initObject] at h
     rotate_left
-    all_goals try (intros; subst_vars; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h; done)
+    all_goals try (intros; subst_vars; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ <;> cases h; done)
     rw [initObject] at h
     rotate_left
-    all_goals try (intros; subst_vars; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h; done)
+    all_goals try (intros; subst_vars; rcases ht with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ <;> cases h; done)
     simp only [bind, StateT.bind, Except.bind] at h
     obtain ⟨⟨v0, s1⟩, h2, h1⟩ := bind_ok.1 h
     obtain ⟨⟨v, s2⟩, h3, h1⟩ := bind_ok.1 h1
@@ -441,7 +457,7 @@ theorem autoStores_lit {t : CType} {c' : Bool} {core : Ident} {val : Expr} {s s'
     r = ([.assign t (.var core) val], t) ∧ s' = s := by
   unfold autoStores at h
   revert h
-  rcases ht with ⟨k, rfl⟩ | ⟨q, a, rfl⟩ <;> intro h <;>
+  rcases ht with ⟨k, rfl⟩ | ⟨q, a, rfl⟩ | ⟨k, rfl, -⟩ <;> intro h <;>
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
       Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;> exact ⟨rfl, rfl⟩
@@ -684,7 +700,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
   by_cases hsc : LitScalar t
   · -- a scalar: one expression in braces (§6.7.9p11)
     have hub : unbraceAt t (.list items b) = unbrace (.list items b) := by
-      rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ <;> rfl
+      rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> rfl
     rw [hub] at hio ⊢
     obtain ⟨x, rfl⟩ : ∃ x, items = [.mk [] (.expr x)] := by
       unfold unbrace at hio
@@ -695,8 +711,8 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         cases i with
         | expr x => exact ⟨x, rfl⟩
         | list is b2 =>
-          rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ <;> simp [linitIOk] at hio
-      · rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ <;> simp [linitIOk] at hio
+          rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> simp [linitIOk] at hio
+      · rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> simp [linitIOk] at hio
     have hok : linitOk dm σ t x = true := hio
     obtain ⟨n', v0, s4, v1, s5, val, hn', f1, f2, f3, hr⟩ := initObject_lit n hsc e1
     simp only [Prod.mk.injEq] at hr
@@ -714,7 +730,8 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     have hub : unbraceAt t (.list items b) = .list items b := by
       cases t with
       | int k => exact absurd (.inl ⟨k, rfl⟩) hsc
-      | pointer q' a => exact absurd (.inr ⟨q', a, rfl⟩) hsc
+      | pointer q' a => exact absurd (.inr (.inl ⟨q', a, rfl⟩)) hsc
+      | float k => exact absurd (.inr (.inr ⟨k, rfl, hot⟩)) hsc
       | array => rfl
       | composite => rfl
       | _ =>

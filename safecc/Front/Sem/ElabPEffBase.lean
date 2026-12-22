@@ -559,6 +559,66 @@ theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
       simp only [h1, bind, Except.bind] at hx
       ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal, SV.toPtr]
 
+theorem QR.load_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fragFlt k = true) {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.load (.float k) ce) (.float k)
+      (qmap r fun m v => .flt k <$> readFlt m k v.toPtr) := by
+  refine fun m hm w m' fp hv => ?_
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  obtain ⟨p, rfl, hm', N, hN⟩ := h m hm _ _ _ hr
+  cases hx : readFlt m' k p with
+  | error u => simp [SV.toPtr, hx, Functor.map, Except.map] at hv
+  | ok b =>
+    simp only [SV.toPtr, hx, Functor.map, Except.map, Except.ok.injEq] at hv
+    subst hv
+    obtain ⟨h1, h2⟩ := loadVal_flt (ctx := ctx) hs hc hk hx
+    refine ⟨⟨rfl, h2⟩, hm', N + 1, fun f hf => ?_⟩
+    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+    have hp := hN f (by omega)
+    rw [evalRv]
+    simp only [bind, StateT.bind, hp]
+    ev_simp [h1, toVal, SV.toBits]
+
+theorem fltConst_ok {sp : String} {k : FloatKind} {b : Nat} (h : Sem.fltConst sp = some (k, b)) :
+    Elab.Fp.literal sp = .ok (k, b) ∧ fragFlt k = true ∧ b < 2 ^ (8 * fltSize k) := by
+  unfold Sem.fltConst at h
+  split at h
+  · rename_i h0
+    split at h
+    · rename_i hb
+      cases h
+      exact ⟨h0, hb⟩
+    · cases h
+  · cases h
+
+theorem fltConst_frag {sp : String} {k : FloatKind} {b : Nat} (h : Sem.fltConst sp = some (k, b)) :
+    fragFlt k = true := (fltConst_ok h).2.1
+
+/-- A floating constant (§6.4.4.2): the elaborator has its encoding in the
+integer type that holds it. -/
+theorem QR.fltConst (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : IntKind} {b : Nat}
+    (hr : Elab.Fp.repr k = some rk) (hb : b < 2 ^ (8 * fltSize k)) :
+    QR dm ctx env (.intConst rk b) (.float k) (fun m => .ok (.flt k b, m, {})) := by
+  obtain ⟨c1, c2⟩ := convert_enc hs hb
+  refine fun m hm v m' fp hv => ?_
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  refine ⟨⟨rfl, hb⟩, hm, 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  cases k with
+  | longDouble => cases hr
+  | float =>
+    cases hr
+    have hi : ctx.dm.inRange .uint b := by
+      rw [hc]; have := dm.convert_inRange .uint b (hs.sane.width .uint); rwa [c1 rfl] at this
+    ev_simp [Interp.constVal, hi, toVal, SV.toBits, fltVal]
+  | double =>
+    cases hr
+    have hi : ctx.dm.inRange .ullong b := by
+      rw [hc]; have := dm.convert_inRange .ullong b (hs.sane.width .ullong); rwa [c2 rfl] at this
+    ev_simp [Interp.constVal, hi, toVal, SV.toBits, fltVal]
+
 theorem QR.load_agg {k : CompositeKind} {tag : String} {n a : Nat} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)}
     (hsz : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, a))
@@ -1719,6 +1779,30 @@ theorem QR.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr
       ev_simp [toVal, SV.toPtr, assignVal, storeVal, loadVal, Interp.sizeAlignOf,
         sizeAlign, hc, hm4, h3, hx, set, StateT.set, MonadStateOf.set]
 
+theorem QR.assign_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fragFlt k = true)
+    {ce1 ce2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.float k) r2) :
+    QR dm ctx env (.assign (.float k) ce1 ce2) (.float k) (qstore dm σ (.float k) false r1 r2 fun _ m p v => do
+      let m' ← pstore dm σ m (.float k) p v
+      let w ← lconv dm σ m' (some (.lv (.float k) false)) (.ptr p)
+      pure (w, m')) := by
+  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun a v w m1 m2 m3 hm2 hfv hr => ?_
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  obtain ⟨w1, hw1, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨b, rfl, hb⟩ := hfv.flt
+  simp only [lconv, SV.toPtr] at hw1
+  simp only [pstore, SV.toBits] at hm4
+  cases hx : readFlt m4 k a with
+  | error u => simp [hx, Functor.map, Except.map] at hw1
+  | ok y =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at hw1
+    subst hw1
+    obtain ⟨h3, h4⟩ := loadVal_flt (ctx := ctx) hs hc hk hx
+    refine ⟨hm2.store hm4, ⟨rfl, h4⟩, ?_⟩
+    ev_simp [toVal, SV.toBits, assignVal, storeVal_flt hs hc hk hb hm4, h3]
+
 theorem QR.assign_agg {k : CompositeKind} {tag : String} {n a : Nat} (hc : ctx.dm = dm)
     (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, a)) (hte : TExt σ.tags ctx.tenv)
     {ce1 ce2 : Expr} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
@@ -1734,7 +1818,7 @@ theorem QR.assign_agg {k : CompositeKind} {tag : String} {n a : Nat} (hc : ctx.d
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
   obtain ⟨rfl, rfl⟩ := hr
   cases v with
-  | int _ | ptr _ => cases hfv
+  | int _ | ptr _ | flt _ _ => cases hfv
   | agg bs =>
   simp only [pstore, hsz] at hm4
   split at hm4
@@ -2107,7 +2191,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     simp only [qty, castCl] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; first | rfl | assumption)
-  | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
+  | .const (.float sp), c, h => by
+    simp only [qty] at h
+    split at h
+    · rename_i hf
+      cases h
+      exact fltConst_frag hf
+    · cases h
+  | .const (.kw _), _, h | .const (.ident _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [qty] at h
 
 theorem qmap_qmap (r : Mem → Except Err (SV × Mem × BFoot)) (c : SV → SV)
@@ -2439,6 +2530,15 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       · refine (QR.load_agg (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsa) hr).mono fun m _ w m' fp hw => ?_
         obtain ⟨v, f, h1, h2⟩ := qval_ok hw
         simp only [hp, lconv, hsa] at h2
+        exact ⟨f, qmap_of h1 h2⟩
+    | float k =>
+      have hrep : ∃ rk, Elab.Fp.repr k = some rk := by cases k <;> first | exact ⟨_, rfl⟩ | cases hw
+      obtain ⟨rk, hrep⟩ := hrep
+      refine ⟨{ e := .load (.float k) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval; simp [hf, hl, hb, ht, hvol, hrep, pure, StateT.pure, Except.pure]
+      · refine (QR.load_flt hs hc hw hr).mono fun m _ w m' fp hw => ?_
+        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        simp only [hp, lconv] at h2
         exact ⟨f, qmap_of h1 h2⟩
     | _ => simp [objTy] at hw
 
@@ -3440,6 +3540,17 @@ theorem condPtr_sel {a1 b1 : EV} {x y : Ast.Expr} {qa qb : Quals} {ta tb T : CTy
     subst hT
     exact ⟨_, _, rfl, by simp [na]⟩
 
+/-- A floating value converted to its own type is itself. -/
+theorem convertTo_flt {k : FloatKind} {v : EV} {w : String} {s s' : Elab.St} {e : Expr}
+    (hk : fragFlt k = true) (ht : v.t = .float k) (h : convertTo (.float k) v w s = .ok (e, s')) :
+    e = v.e ∧ s' = s := by
+  cases k with
+  | longDouble => cases hk
+  | _ =>
+    simp only [convertTo, arithConv, ht] at h
+    cases h
+    exact ⟨rfl, rfl⟩
+
 /-- An argument of a call: its value, converted as if by assignment to
 the type `t` of its parameter (§6.5.2.2p7). -/
 theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t : CType}
@@ -3465,7 +3576,21 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, QR.toKind hs.sane hc t2 ev2⟩
-  | void | float _ | array _ _ | function _ _ _ => simp [argOk] at hok
+  | float k =>
+    rw [show ptrConvRun dm σ (.float k) (qty dm σ a) (fun m => qval dm σ m a) =
+      fun m => qval dm σ m a from rfl]
+    simp only [argOk, beq_iff_eq] at hok
+    rw [hok] at t2 ev2
+    obtain ⟨rfl, rfl⟩ := convertTo_flt hto t2 h3
+    refine ⟨k2, ev2.mono fun m _ x m' fp hx => ?_⟩
+    simp only [qmap, bind, Except.bind] at hx
+    rcases hq : qval dm σ m a with _ | ⟨y, m1, f1⟩ <;> rw [hq] at hx
+    · cases hx
+    · simp only [argConv, lift, Except.mapError, pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at hx
+      obtain ⟨rfl, rfl, rfl⟩ := hx
+      exact ⟨_, rfl⟩
+  | void | array _ _ | function _ _ _ => simp [argOk] at hok
   | composite ck tag =>
     -- a structure or union of the parameter's type, whose value is a
     -- copy of its bytes (§6.5.2.2p4)

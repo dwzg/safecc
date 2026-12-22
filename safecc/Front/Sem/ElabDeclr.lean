@@ -41,7 +41,7 @@ theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
     s' = s ∧ info = { ty := { ty := t0, const := c0 } } := by
   rcases lbase_cases hb with ⟨ks, k, hp, hk, rfl⟩ | ⟨u, tag, k, core, hsu, htg, hk, rfl⟩ |
     ⟨y, c, c', -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
-  · exact elabSpecs_prim hp hk h
+  · exact elabSpecs_primTy hp hk h
   · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
   · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
   · exact elabSpecs_enumRef hen h
@@ -108,6 +108,7 @@ theorem objTy_shape {E : TypeEnv} {t : CType} (h : objTy E t = true) :
     baseTy t = true ∨ ∃ e n, t = .array e n := by
   cases t with
   | array e n => exact .inr ⟨e, n, rfl⟩
+  | float => exact .inl h
   | _ => first | exact .inl rfl | simp [objTy] at h
 
 /-- The types a typedef name of the fragment names have that shape. -/
@@ -132,9 +133,9 @@ theorem lbase_ty {st : String → Option (CompositeKind × String)}
     {t0 : CType} {c0 : Bool} (hb : lbase st td specs = some (t0, c0)) :
     DeclShape t0 c0 := by
   have hb0 := hb
-  rcases lbase_cases hb with ⟨ks, k, -, -, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩ |
+  rcases lbase_cases hb with ⟨ks, k, -, hk, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩ |
     ⟨y, c, c', hp, hs, ht, h, rfl⟩ | ⟨tag, -, -, rfl⟩
-  · exact .inl rfl
+  · exact .inl (primTy_type hk).2.2.1
   · exact .inl rfl
   · rcases htd _ _ _ h with h' | h' | ⟨⟨r, ps, rfl⟩, rfl⟩
     · exact .inl h'
@@ -191,7 +192,8 @@ theorem ladjust_baseTy {tc : CType × Bool} {t : CType} (h : ladjust tc = some t
     (hs : DeclShape tc.1 tc.2) : baseTy t = true := by
   obtain ⟨t0, c⟩ := tc
   rcases hs with hs | ⟨e, n, rfl⟩ | ⟨⟨r, ps, rfl⟩, rfl⟩
-  · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> cases h <;> rfl
+  · cases t0 <;> simp only [baseTy, Bool.false_eq_true] at hs <;> simp only [ladjust] at h <;>
+      cases h <;> first | rfl | exact hs
   · simp only [ladjust] at h
     split at h
     · cases h; rfl
@@ -216,7 +218,7 @@ theorem ladjust_adjust {tc : CType × Bool} {t : CType} (h : ladjust tc = some t
 theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {ptrs : List (List String)}
     {tc : CType × Bool} (hb : lbaseP st td [] ptrs = some tc) : False := by
-  have hk : primKind [] = none := rfl
+  have hk : primTy [] = none := rfl
   simp [lbaseP, lbase, primSpecs, hk] at hb
 
 theorem stripCount_const {ptrs : List (List String)} {x : String}

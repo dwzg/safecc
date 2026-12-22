@@ -432,6 +432,21 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               obtain ⟨-, hsm, N, hN⟩ := hq2 m hm _ m' fp (qmap_of hw' rfl)
               exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
             | _ => cases hfit
+          · -- a floating value
+            simp only [beq_iff_eq] at hok
+            rw [← hok] at hvt
+            rw [hvt] at tv hr
+            rw [hrt] at h3
+            rw [hvt] at hw
+            obtain ⟨rfl, rfl⟩ := convertTo_flt hw tv h3
+            refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_,
+              k1.news.congr fun nm => by simp [statsS]⟩
+            refine fun m hm w m' fp hw' => ?_
+            rw [hrt] at hw'
+            obtain ⟨hfit, hsm, N, hN⟩ := hr m hm w m' fp hw'
+            obtain ⟨b, rfl, hb⟩ := hfit.flt
+            exact ⟨hsm, N, fun f hf => by
+              rw [hrt]; simpa only [retConv, SV.toBits, Nat.mod_eq_of_lt hb] using hN f hf⟩
           · -- a null pointer constant (§6.3.2.3p3)
             rw [hvt] at tv hr
             rw [hrt] at h3
