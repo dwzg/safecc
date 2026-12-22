@@ -69,13 +69,19 @@ theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
       ∀ n s di s', TagsOk st s → TdOk td s.ids →
         elabDeclarator n { ty := t0, const := false } d s = .ok (di, s') →
         s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys false } ∧ di.counts = [] := by
-  rcases h with h | ⟨rfl, hb⟩
+  rcases h with h | ⟨rfl, hb⟩ | h
   · obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some h
     obtain ⟨ps, hb'⟩ := hb.lbaseP
-    exact ⟨ps, t0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape hb hpt hps ht htd h1⟩
+    exact ⟨ps, t0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps ht htd h1⟩
   · refine ⟨[], _, hb, fun n s di s' _ _ h1 => ?_⟩
     obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (ptrs := []) (sizeOk_lit s) rfl rfl h1
     exact ⟨rfl, rfl, rfl, rfl⟩
+  · obtain ⟨ptrs, q, qs, pps, pps', ft, rfl, hf, hqs, hps, rfl⟩ := lprotoFn_some h
+    obtain ⟨ps, t0, hb, hD, hbt⟩ := elabDeclarator_retFn (q := q) (qs := qs)
+      (dd := .func (.ident x) pps false) hf
+    refine ⟨ps, t0, hb, fun n s di s' ht htd h1 => ?_⟩
+    obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
+    exact elabDeclarator_proto htd.shape hbt hqs hps ht htd h2
 
 /-- The elaborator on a declaration of a function of the fragment at file
 scope that is not a definition (§6.7.6.3, §6.9): it records the linkage

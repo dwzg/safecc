@@ -149,30 +149,28 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         (∀ k f, (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2)))) (.compound body)).cq k y f =
           σ0.cq k y f) ∧
         (y ∈ s1.coreTags ↔ y ∈ s0.coreTags) := by
-  obtain ⟨ptrs, pps, t0, rfl, hb, hpt, hps, rfl⟩ := lfunDecl_some hd
-  obtain ⟨hid, -⟩ := lparams_identList hsh hps
+  obtain ⟨hid, ps0, t0, hb0, hD⟩ := lfunDecl_elab hsh hs.sane fnPtrElab_ok hd
   unfold elabFun at he
   simp only [bind, StateT.bind, Except.bind] at he
   obtain ⟨⟨info, sa⟩, h1, he⟩ := bind_ok.1 he
-  obtain ⟨ps0, hb0⟩ := hb.lbaseP
   obtain ⟨rfl, rfl, hstg⟩ := elabSpecs_retS hb0 ht htd h1
   generalize lstg specs = stg at hstg he hln
   rcases hstg with rfl | rfl
   all_goals
-    simp only [stripIdents_fun hid] at he
+    simp only [hid] at he
     esimp he
     obtain ⟨⟨di, sb⟩, h2, he⟩ := bind_ok.1 he
-    obtain ⟨rfl, cs, rfl⟩ := elabDeclarator_fun hsh hb hpt hs.sane fnPtrElab_ok ha.ice.ofEcs hps ht htd h2
-    have hsc : lretTy σ0.tags (ptrDecl (t0, false) ptrs).1 = true := by
+    obtain ⟨rfl, cs, rfl⟩ := hD _ _ _ _ ha.ice.ofEcs ht htd h2
+    have hsc : lretTy σ0.tags ret = true := by
       simp only [lfunOk, Bool.and_eq_true] at hok; exact hok.1.1.1.1
     have key : ∃ (sg : Array FunSig) (ps : List (Ident × CType)) (u9 : List Ident)
         (i9 : List (List (String × Binding)))
         (r9 : List Ident) (cn : List (Ident × Ident × IntKind)) (css : List Stmt) (sQ : Elab.St) (fd : FunDef)
         (sigs' : Array FunSig), sg.toList.map sigKey = sigs.toList.map sigKey ∧
-        ParamsRun params (FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body) ps
-          { FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+        ParamsRun params (FunSt sb x x lk sg ret (params.map (·.2)) body) ps
+          { FunSt sb x x lk sg ret (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9 } ∧
-        elabItems fuel body { FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+        elabItems fuel body { FunSt sb x x lk sg ret (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9, counts := cn } = .ok (css, sQ) ∧ fd.name = x ∧
         s1.funs = sQ.funs.push fd ∧ s1.funUnits = sQ.funUnits.push sQ.unit ∧ s1.funSigs = sigs' ∧
         sigs'.toList.map sigKey = sQ.funSigs.toList.map sigKey ∧ s1.links = sQ.links ∧
@@ -181,7 +179,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         s1.flex = sQ.flex ∧ s1.memberQuals = sQ.memberQuals ∧ s1.tags = sQ.tags.tail ∧
         s1.ids = sQ.ids.tail ∧ s1.coreTags = sQ.coreTags ∧ s1.tagNext = sQ.tagNext ∧
         s1.tagCount = sQ.tagCount ∧ s1.bitFields = sQ.bitFields := by
-      generalize (ptrDecl (t0, false) ptrs).1 = ret at he hsc hok hdf ⊢
+      clear hD hd
       cases ret <;> simp only [lretTy, reduceCtorEq] at hsc <;> esimp he <;>
       · try rw [isComplete_scalar rfl] at he
         try rw [isComplete_objTy hs ha.pos hsc ha.dm ha.tenv] at he
@@ -258,21 +256,21 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     have hq0 : (params.map fun _ => (default : Pointer)).length = params.length := by simp
     have ha1 := ((hpr.pagrees (ha0.fresh hfr _) (benv_new ps _ [] hnd
       (by rw [hq0, ← List.length_map (f := (·.2)), ← hty, List.length_map]))).enter).counts cn
-    have hok1 : litemsOk dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
-        ret := (ptrDecl (t0, false) ptrs).1, call := call' } params
+    have hok1 : litemsOk dm (bindParams { σ0.bind x (.fn g ret (params.map (·.2))) with
+        ret := ret, call := call' } params
         (params.map fun _ => default)).enter body = true := by
       rw [bindParams_enter, ← bindParams_withTy]
       exact litemsOk_params call' hq0 hokb
     have hTI := tagsI_params (dm := dm)
-      (sg := (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2)))).sigs) (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))))
-      (ptrDecl (t0, false) ptrs).1 call' params (params.map fun _ => default) body
-    have ht1 : TExt (tagsI dm (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1
-        (params.map (·.2))) with ret := (ptrDecl (t0, false) ptrs).1, call := call' } params
+      (sg := (σ0.bind x (.fn g ret (params.map (·.2)))).sigs) (σ0.bind x (.fn g ret (params.map (·.2))))
+      ret call' params (params.map fun _ => default) body
+    have ht1 : TExt (tagsI dm (bindParams { σ0.bind x (.fn g ret
+        (params.map (·.2))) with ret := ret, call := call' } params
         (params.map fun _ => default)).enter body).tags ctx.tenv := by
       rw [hTI]; exact htb
-    have hh : HereAg (bindParams { σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))) with
-        ret := (ptrDecl (t0, false) ptrs).1, call := call' } params (params.map fun _ => default)).enter
-        { FunSt sb x x lk sg (ptrDecl (t0, false) ptrs).1 (params.map (·.2)) body with
+    have hh : HereAg (bindParams { σ0.bind x (.fn g ret (params.map (·.2))) with
+        ret := ret, call := call' } params (params.map fun _ => default)).enter
+        { FunSt sb x x lk sg ret (params.map (·.2)) body with
             used := u9, ids := i9, registers := r9, counts := cn } :=
       ⟨fun tg => by simp [FunSt], fun tg h => (by cases h), by simp [FunSt]⟩
     obtain ⟨k, -⟩ := (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hok1 ha1 hh ht1 rfl hl2 h9
@@ -280,7 +278,7 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
     have kp := k.prog
     simp only [progOf', FunSt, Prod.mk.injEq] at kp
     obtain ⟨p1, p2, p3, p4, p5, p6, p7, p8, p9⟩ := kp
-    have kty : TyAg (tagsS dm (σ0.bind x (.fn g (ptrDecl (t0, false) ptrs).1 (params.map (·.2))))
+    have kty : TyAg (tagsS dm (σ0.bind x (.fn g ret (params.map (·.2))))
         (.compound body)) s1 :=
       (k.ty.of e13 e14 e15 e11 e20 e7 e21).peq rfl rfl rfl
         rfl
@@ -818,6 +816,35 @@ theorem ladjust_objTy {E : TypeEnv} {tc : CType × Bool} {t : CType} (h : ladjus
     · exact ho
     · simp [fnTy] at ho
 
+/-- The types of the parameters of a declaration of a function of the
+fragment are object types of the fragment (§6.7.6.3p4). -/
+theorem lprotoParam_objTy {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {E : TypeEnv}
+    (hst : ∀ y k c, st y = some (k, c) → (E.find? k c).isSome = true)
+    (htdo : ∀ y t c, td y = some (t, c) → tdTy E t c = true) :
+    ∀ (ps : List Ast.Param) (ts : List CType), ps.mapM (lprotoParam st td) = some ts →
+      ∀ t ∈ ts, objTy E t = true := by
+  intro ps
+  induction ps with
+  | nil => intro ts h t ht; simp at h; subst h; cases ht
+  | cons p ps ih =>
+    intro ts h t ht
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨t1, h1, ts', h2, rfl⟩ := h
+    rcases List.mem_cons.1 ht with rfl | ht
+    · obtain ⟨specs', ptrs', d', t0, c0, rfl, hb, -, hcase⟩ := lprotoParam_some h1
+      rcases hcase with ⟨-, hc⟩ | ⟨-, -, -, -, hsc, -, rfl⟩
+      · exact ladjust_objTy hc (lbaseP_tdTy hst htdo hb)
+      · have h3 := lbaseP_tdTy hst htdo hb
+        simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h3
+        rcases h3 with h3 | ⟨h3, -⟩
+        · simp [objTy, h3]
+        · obtain ⟨r, ps, e, -⟩ := fnTy_fun h3
+          rw [e] at hsc
+          simp [scalarTy] at hsc
+    · exact ih ts' h2 t ht
+
 /-- The parameter types of a declaration of a function of the fragment
 are object types of the fragment (§6.7.6.3p4). -/
 theorem protoAs_objTy {st : String → Option (CompositeKind × String)}
@@ -826,41 +853,24 @@ theorem protoAs_objTy {st : String → Option (CompositeKind × String)}
     (htdo : ∀ y t c, td y = some (t, c) → tdTy E t c = true) {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
     (h : ProtoAs st td specs d x ret tys) : ∀ t ∈ tys, objTy E t = true := by
-  rcases h with h | ⟨-, hb⟩
+  have hp : ∀ {pps : List Ast.Param}, lprotoParams st td pps = some tys → ∀ t ∈ tys, objTy E t = true := by
+    intro pps hps
+    unfold lprotoParams at hps
+    split at hps
+    · cases hps
+    · cases hps; intro t ht; cases ht
+    · exact lprotoParam_objTy hst htdo _ _ hps
+  rcases h with h | ⟨-, hb⟩ | h
   rotate_left
   · have := lbaseP_tdTy hst htdo hb
     simp only [ptrDecl, tdTy, objTy, Bool.false_or, Bool.and_eq_true] at this
     obtain ⟨_, _, e, -, -, hp⟩ := fnTy_fun this.1
     cases e
     exact fun t ht => (parTys_mem hp t ht).2
-  obtain ⟨-, pps, -, -, -, -, hps, -⟩ := lprotoDecl_some h
-  have key : ∀ (ps : List Ast.Param) (ts : List CType), ps.mapM (lprotoParam st td) = some ts →
-      ∀ t ∈ ts, objTy E t = true := by
-    intro ps
-    induction ps with
-    | nil => intro ts h t ht; simp at h; subst h; cases ht
-    | cons p ps ih =>
-      intro ts h t ht
-      simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-        Option.some.injEq] at h
-      obtain ⟨t1, h1, ts', h2, rfl⟩ := h
-      rcases List.mem_cons.1 ht with rfl | ht
-      · obtain ⟨specs', ptrs', d', t0, c0, rfl, hb, -, hcase⟩ := lprotoParam_some h1
-        rcases hcase with ⟨-, hc⟩ | ⟨-, -, -, -, hsc, -, rfl⟩
-        · exact ladjust_objTy hc (lbaseP_tdTy hst htdo hb)
-        · have h3 := lbaseP_tdTy hst htdo hb
-          simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h3
-          rcases h3 with h3 | ⟨h3, -⟩
-          · simp [objTy, h3]
-          · obtain ⟨r, ps, e, -⟩ := fnTy_fun h3
-            rw [e] at hsc
-            simp [scalarTy] at hsc
-      · exact ih ts' h2 t ht
-  unfold lprotoParams at hps
-  split at hps
-  · cases hps
-  · cases hps; intro t ht; cases ht
-  · exact key _ _ hps
+  · obtain ⟨_, _, _, _, _, _, -, -, -, hps, -⟩ := lprotoFn_some h
+    exact hp hps
+  · obtain ⟨-, pps, -, -, -, -, hps, -⟩ := lprotoDecl_some h
+    exact hp hps
 
 /-- What the program takes of the declarations of a function (`sigKey`,
 §6.2.7p2, §6.9p5). -/
