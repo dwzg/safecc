@@ -39,6 +39,18 @@ would not mean the same again:
   (§6.2.1p4: it would hide the typedef name from the specifiers of the
   declarations after it).
 
+A `for` statement whose declaration has several declarators (§6.8.5.3p1)
+it rewrites to the block it is equivalent to: the scope of the
+identifiers the declaration declares is the rest of the declaration and
+the whole loop (§6.8.5.3p1), and the declaration is reached once, before
+the first evaluation of the controlling expression; so
+`for (int i = 0, j = 1; c; st) s` is `{ int i = 0; int j = 1; for (; c; st) s }`,
+whose declaration is then rewritten as any other of a block (`forSplit`).
+It keeps a `for` statement whose declaration has a storage-class
+specifier other than `auto` and `register` whole, so that the elaborator
+still rejects it (§6.8.5p3), as it keeps one whose declaration has one
+declarator.
+
 Both the elaborator and the surface semantics take a translation unit
 so rewritten.
 -/
@@ -227,9 +239,20 @@ def splitDecl : Decl → List Decl
     | none => [.decl ss ds]
   | .assert e msg => [.assert e msg]
 
+/-- Whether the declaration of a `for` statement is rewritten with the
+statement to a block (§6.8.5.3p1): it has several declarators, and no
+storage-class specifier other than `auto` and `register` (§6.8.5p3,
+which the elaborator checks of a declaration it keeps). -/
+def forSplit : Decl → Bool
+  | .decl specs (_ :: _ :: _) =>
+    specs.all fun | .storage s => s == "auto" || s == "register" | _ => true
+  | _ => false
+
 mutual
 /-- A statement with the declarations of its blocks rewritten
-(`splitDecl`). The declaration of a `for` statement is kept whole. -/
+(`splitDecl`). The declaration of a `for` statement is kept whole, but
+for one with several declarators (`forSplit`), which is rewritten with
+the statement to the block it is equivalent to (§6.8.5.3p1). -/
 def splitStmt : Stmt → Stmt
   | .labeled l s => .labeled l (splitStmt s)
   | .case e s => .case e (splitStmt s)
@@ -241,7 +264,10 @@ def splitStmt : Stmt → Stmt
   | .while c s => .while c (splitStmt s)
   | .doWhile s c => .doWhile (splitStmt s) c
   | .for i c st s => .for i c st (splitStmt s)
-  | .forDecl d c st s => .forDecl d c st (splitStmt s)
+  | .forDecl d c st s =>
+    if forSplit d then
+      .compound ((splitDecl d).map (.decl 0) ++ [.stmt 0 (.for none c st (splitStmt s))])
+    else .forDecl d c st (splitStmt s)
   | s@(.expr _) | s@(.goto _) | s@.continue | s@.break | s@(.return _) => s
 
 /-- Block items with their declarations rewritten (`splitDecl`), each
@@ -298,7 +324,8 @@ mutual
 declarator each (`declSingle`). -/
 def stmtSingle : Stmt → Bool
   | .labeled _ s | .case _ s | .default s | .ifThen _ s | .switch _ s | .while _ s
-  | .doWhile s _ | .for _ _ _ s | .forDecl _ _ _ s => stmtSingle s
+  | .doWhile s _ | .for _ _ _ s => stmtSingle s
+  | .forDecl d _ _ s => !forSplit d && stmtSingle s
   | .ifElse _ t e => stmtSingle t && stmtSingle e
   | .compound items => itemsSingle items
   | .expr _ | .goto _ | .continue | .break | .return _ => true
@@ -354,6 +381,13 @@ theorem splitFields_single : ∀ ms : List StructDecl, fieldsSingle ms = true �
     simp only [splitFields, splitFields_single rest h]
 end
 
+/-- A declaration with at most one declarator is not rewritten with its
+`for` statement. -/
+theorem forSplit_single {d : Decl} (h : declSingle d = true) : forSplit d = false := by
+  match d with
+  | .decl _ [] | .decl _ [_] | .assert .. => rfl
+  | .decl _ (_ :: _ :: _) => simp [declSingle] at h
+
 theorem splitDecl_single (d : Decl) (h : declSingle d = true) : splitDecl d = [d] := by
   cases d with
   | decl specs ds =>
@@ -365,9 +399,12 @@ theorem splitDecl_single (d : Decl) (h : declSingle d = true) : splitDecl d = [d
 mutual
 theorem splitStmt_single : ∀ s : Stmt, stmtSingle s = true → splitStmt s = s
   | .labeled _ s, h | .case _ s, h | .default s, h | .ifThen _ s, h | .switch _ s, h
-  | .while _ s, h | .doWhile s _, h | .for _ _ _ s, h | .forDecl _ _ _ s, h => by
+  | .while _ s, h | .doWhile s _, h | .for _ _ _ s, h => by
     simp only [stmtSingle] at h
     simp only [splitStmt, splitStmt_single s h]
+  | .forDecl d _ _ s, h => by
+    simp only [stmtSingle, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [splitStmt, h.1, splitStmt_single s h.2, Bool.false_eq_true, ↓reduceIte]
   | .ifElse _ t e, h => by
     simp only [stmtSingle, Bool.and_eq_true] at h
     simp only [splitStmt, splitStmt_single t h.1, splitStmt_single e h.2]

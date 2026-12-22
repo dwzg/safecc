@@ -3981,4 +3981,25 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 -- an argument of another function type is not converted (§6.5.16.1p1)
 #guard lunitOf "int g(void) { return 1; } int h(int (*f)(int)) { return !f; } int main(void) { return h(g); }" == none
 
+-- a `for` statement whose declaration has several declarators: the block
+-- it is equivalent to (§6.8.5.3p1), whose declaration `Ast.splitUnit`
+-- splits; the second initializer sees the first identifier (§6.2.1p7)
+#guard lunitOf "int main(void) { int r = 0; for (int i = 0, j = i + 5; i < j; i++, j--) r += j - i;
+  return r; }" == some ["main"]
+#guard coreRun "int main(void) { int r = 0; for (int i = 0, j = i + 5; i < j; i++, j--) r += j - i;
+  return r; }" == some 9
+#guard lunitOf "int main(void) { int r = 0; for (int i = 0, *p = &r; i < 3; i++) { *p += i; if (i == 1) continue; }
+  return r; }" == some ["main"]
+#guard coreRun "int main(void) { int r = 0; for (int i = 0, *p = &r; i < 3; i++) { *p += i; if (i == 1) continue; }
+  return r; }" == some 3
+-- the identifiers are not in scope after the loop (§6.8.5p5)
+#guard lunitOf "int main(void) { int i = 7; for (int i = 0, j = 1; i < j; i++) ; return i; }" ==
+  some ["main"]
+#guard coreRun "int main(void) { int i = 7; for (int i = 0, j = 1; i < j; i++) ; return i; }" == some 7
+-- a storage-class specifier other than auto and register: the statement
+-- is kept whole, and the elaborator rejects it (§6.8.5p3)
+#guard lunitOf "int main(void) { for (static int i = 0, j = 1; i < j; i++) ; return 0; }" == none
+#guard coreRun "int main(void) { for (static int i = 0, j = 1; i < j; i++) ; return 0; }" == none
+#guard coreRun "int main(void) { for (register int i = 0, j = 1; i < j; i++) ; return 3; }" == some 3
+
 end SemTests
