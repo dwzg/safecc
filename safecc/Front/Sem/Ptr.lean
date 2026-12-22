@@ -111,6 +111,11 @@ structure PEnv where
   its offset from the start of the structure, as `PEnv.defCore` lays it
   out. The core type has no member for it. -/
   flex : List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)) := []
+  /-- The types of the functions of the program, by their names: the
+  return type and the parameter types of each definition (§6.7.6.3p1,
+  §6.9.1p2), which a call through a pointer to the function must have
+  (§6.5.2.2p9). -/
+  sigs : String → Option (CType × List CType) := fun _ => none
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
 and whether that type is `const`-qualified. An identifier that an inner

@@ -207,13 +207,16 @@ theorem QD.call {core : Ident} {p : Pointer} {fty r : CType} {ps : List CType} {
 theorem FunsAt.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (hm : FunsAt ctx m) (h : m.storeBytes p bs al = .ok m') : FunsAt ctx m' := by
   obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
-  refine hm.mono fun i b hb => ?_
-  by_cases e : id = i
-  · subst e
-    rw [ha] at hb
-    cases hb
-    exact ⟨_, List.getElem?_set_self (List.getElem?_eq_some_iff.1 ha).1, rfl⟩
-  · exact ⟨b, by rw [List.getElem?_set_ne e]; exact hb, rfl⟩
+  refine hm.keep (fun i b hb => ?_) (fun i a' ha' hl => ?_)
+  · by_cases e : id = i
+    · subst e
+      rw [ha] at hb
+      cases hb
+      exact ⟨_, List.getElem?_set_self (List.getElem?_eq_some_iff.1 ha).1, rfl, rfl⟩
+    · exact ⟨b, by rw [List.getElem?_set_ne e]; exact hb, rfl, rfl⟩
+  · have := (List.getElem?_eq_some_iff.1 ha').1
+    simp only [List.length_set] at this
+    omega
 
 /-- A store keeps the sizes of the allocations and the functions. -/
 theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm ctx m)
@@ -757,13 +760,17 @@ theorem Small.ptrToInt {m : Mem} (hm : Small dm ctx m) (p : Pointer) :
         reduceCtorEq, Option.some.injEq] at h
       refine ⟨b, rfl, ?_⟩
       split at h <;> subst h <;> exact ⟨rfl, rfl, rfl⟩
-    refine ⟨fun a ha => ?_, hm.2.1.mono fun i a h => ?_, WF_of hm.2.2 fun a ha => ?_⟩
+    refine ⟨fun a ha => ?_, hm.2.1.keep (fun i a h => ?_) (fun i a' ha' hl => ?_),
+      WF_of hm.2.2 fun a ha => ?_⟩
     · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
       obtain ⟨b, hb, hs, -⟩ := key i a hi
       rw [hs]
       exact hm.1 b (List.mem_of_getElem? hb)
     · simp only [Mem.expose, List.getElem?_map, List.getElem?_zipIdx, h, Option.map_some]
-      exact ⟨_, rfl, by split <;> rfl⟩
+      exact ⟨_, rfl, by split <;> rfl, by split <;> rfl⟩
+    · have := (List.getElem?_eq_some_iff.1 ha').1
+      simp only [Mem.expose, List.length_map, List.length_zipIdx] at this
+      omega
     · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
       obtain ⟨b, hb, hs, -, hbs⟩ := key i a hi
       exact ⟨b, List.mem_of_getElem? hb, by rw [hbs], hs⟩

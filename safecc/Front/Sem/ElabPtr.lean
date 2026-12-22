@@ -57,10 +57,14 @@ theorem psane_ilp32 : PSane DataModel.ilp32 :=
 
 /-- The functions of the core program are where its pointers to them say:
 each is an allocation of the memory, at the address of the pointer
-(§6.2.4p2: a function exists throughout the execution). -/
+(§6.2.4p2: a function exists throughout the execution); and an
+allocation of a function `g` is the one the pointer to `g` designates
+(§6.3.2.1p4, §6.5.2.2p1). -/
 def FunsAt (ctx : Ctx Stmt) (m : Mem) : Prop :=
-  ∀ c p, ctx.funPtrs.lookup c = some p →
-    ∃ id a, p.prov = .alloc id ∧ m.allocs[id]? = some a ∧ a.base = p.addr
+  (∀ c p, ctx.funPtrs.lookup c = some p →
+    ∃ id a, p.prov = .alloc id ∧ m.allocs[id]? = some a ∧ a.base = p.addr) ∧
+  ∀ id a g, m.allocs[id]? = some a → a.kind = .function g →
+    ctx.funPtrs.lookup g = some ⟨.alloc id, a.base⟩
 
 /-- The objects of a memory are no larger than the largest value of
 `ptrdiff_t` (§5.2.4.1), the functions are where the core program has
@@ -82,12 +86,34 @@ theorem WF_of {m m' : Mem} (hw : m.WF)
 allocation at its index, at its base. -/
 theorem FunsAt.mono {ctx : Ctx Stmt} {m m' : Mem} (hm : FunsAt ctx m)
     (h : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a →
-      ∃ a' : Allocation, m'.allocs[i]? = some a' ∧ a'.base = a.base) :
+      ∃ a' : Allocation, m'.allocs[i]? = some a' ∧ a'.base = a.base)
+    (hk : ∀ (i : AllocId) (a' : Allocation) g, m'.allocs[i]? = some a' → a'.kind = .function g →
+      ∃ a : Allocation, m.allocs[i]? = some a ∧ a.kind = .function g ∧ a'.base = a.base) :
     FunsAt ctx m' := by
-  intro c p hp
-  obtain ⟨i, a, hi, ha, hb⟩ := hm c p hp
-  obtain ⟨a', ha', hb'⟩ := h i a ha
-  exact ⟨i, a', hi, ha', hb'.trans hb⟩
+  refine ⟨fun c p hp => ?_, fun i a' g ha' hg => ?_⟩
+  · obtain ⟨i, a, hi, ha, hb⟩ := hm.1 c p hp
+    obtain ⟨a', ha', hb'⟩ := h i a ha
+    exact ⟨i, a', hi, ha', hb'.trans hb⟩
+  · obtain ⟨a, ha, hk', hb⟩ := hk i a' g ha' hg
+    rw [hb]; exact hm.2 i a g ha hk'
+
+/-- A memory that keeps each allocation at its index, with its kind and
+base, and appends only objects, keeps the functions where they are. -/
+theorem FunsAt.keep {ctx : Ctx Stmt} {m m' : Mem} (hm : FunsAt ctx m)
+    (h : ∀ (i : AllocId) (a : Allocation), m.allocs[i]? = some a →
+      ∃ a' : Allocation, m'.allocs[i]? = some a' ∧ a'.base = a.base ∧ a'.kind = a.kind)
+    (hn : ∀ (i : AllocId) (a' : Allocation), m'.allocs[i]? = some a' → m.allocs.length ≤ i →
+      a'.kind = .object) :
+    FunsAt ctx m' := by
+  refine hm.mono (fun i a ha => ?_) (fun i a' g ha' hg => ?_)
+  · obtain ⟨a', h1, h2, -⟩ := h i a ha
+    exact ⟨a', h1, h2⟩
+  · by_cases hi : i < m.allocs.length
+    · obtain ⟨a, ha⟩ : ∃ a, m.allocs[i]? = some a := ⟨_, List.getElem?_eq_getElem hi⟩
+      obtain ⟨b, hb, h2, h3⟩ := h i a ha
+      rw [hb] at ha'; cases ha'
+      exact ⟨a, ha, h3 ▸ hg, h2⟩
+    · rw [hn i a' ha' (Nat.le_of_not_lt hi)] at hg; cases hg
 
 /-! ## Types -/
 
