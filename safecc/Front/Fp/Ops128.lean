@@ -310,6 +310,116 @@ theorem jam_low {W k : Nat} (h : W % 2 ^ k ≠ 0) :
   simp only [h, ne_eq, not_false_eq_true, true_and]
   split <;> constructor <;> omega
 
+/-! ## Products -/
+
+/-- The carry of a sum of two words. -/
+theorem carry {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+    ∃ k, k ≤ 1 ∧ (if (a + b) % 2 ^ 64 < b then 1 else 0) = k ∧ a + b = k * 2 ^ 64 + (a + b) % 2 ^ 64 := by
+  by_cases h : (a + b) % 2 ^ 64 < b
+  · exact ⟨1, by omega, ite_eq_left h, by omega⟩
+  · exact ⟨0, by omega, ite_eq_right h, by omega⟩
+
+/-- The product of two numbers of two words, from the four products of
+words: its words from the lowest, with the carries. -/
+theorem mul_sum {A C D E u c w v z y : Nat} (hC : C < 2 ^ 113) (hD : D < 2 ^ 113) (hA : A < 2 ^ 128)
+    (hu : u = (A / 2 ^ 64 + C % 2 ^ 64) % 2 ^ 64)
+    (hc : c = C / 2 ^ 64 + if u < C % 2 ^ 64 then 1 else 0)
+    (hw : w = (u + D % 2 ^ 64) % 2 ^ 64)
+    (hv : v = c + (D / 2 ^ 64 + if w < D % 2 ^ 64 then 1 else 0))
+    (hz : z = (v + E % 2 ^ 64) % 2 ^ 64)
+    (hy : y = E / 2 ^ 64 + if z < E % 2 ^ 64 then 1 else 0) :
+    A % 2 ^ 64 = ((E * 2 ^ 64 + (C + D)) * 2 ^ 64 + A) % 2 ^ 64 ∧
+    w = ((E * 2 ^ 64 + (C + D)) * 2 ^ 64 + A) / 2 ^ 64 % 2 ^ 64 ∧
+    y * 2 ^ 64 + z = ((E * 2 ^ 64 + (C + D)) * 2 ^ 64 + A) / 2 ^ 64 / 2 ^ 64 ∧ v < 2 ^ 51 := by
+  have e : (E * 2 ^ 64 + (C + D)) * 2 ^ 64 + A = A + 2 ^ 64 * (E * 2 ^ 64 + (C + D)) := by
+    rw [Nat.mul_comm (2 ^ 64) (E * 2 ^ 64 + (C + D)), Nat.add_comm]
+  rw [e, Nat.add_mul_div_left _ _ (two_pow_pos 64), Nat.add_mul_mod_self_left]
+  have hA' : A / 2 ^ 64 < 2 ^ 64 := by apply Nat.div_lt_of_lt_mul; exact hA
+  have hC' : C / 2 ^ 64 < 2 ^ 49 := by apply Nat.div_lt_of_lt_mul; exact hC
+  have hD' : D / 2 ^ 64 < 2 ^ 49 := by apply Nat.div_lt_of_lt_mul; exact hD
+  have eC := words C
+  have eD := words D
+  have eE := words E
+  have lC := Nat.mod_lt C (two_pow_pos 64)
+  have lD := Nat.mod_lt D (two_pow_pos 64)
+  have lE := Nat.mod_lt E (two_pow_pos 64)
+  clear hA hC hD e
+  generalize A / 2 ^ 64 = a1 at *
+  generalize C / 2 ^ 64 = c1 at *
+  generalize C % 2 ^ 64 = c0 at *
+  generalize D / 2 ^ 64 = d1 at *
+  generalize D % 2 ^ 64 = d0 at *
+  generalize E / 2 ^ 64 = e1 at *
+  generalize E % 2 ^ 64 = e0 at *
+  subst eC eD
+  obtain ⟨k1, p1, q1, r1⟩ := carry hA' lC
+  rw [← hu] at q1 r1
+  rw [q1] at hc
+  have hul : u < 2 ^ 64 := by rw [hu]; exact Nat.mod_lt _ (by decide)
+  obtain ⟨k2, p2, q2, r2⟩ := carry hul lD
+  rw [← hw] at q2 r2
+  rw [q2] at hv
+  have hwl : w < 2 ^ 64 := by rw [hw]; exact Nat.mod_lt _ (by decide)
+  have hvl : v < 2 ^ 51 := by omega
+  obtain ⟨k3, p3, q3, r3⟩ := carry (Nat.lt_trans hvl (by decide)) lE
+  rw [← hz] at q3 r3
+  rw [q3] at hy
+  clear hu hw hz q1 q2 q3 hul
+  have h3 : a1 + (E * 2 ^ 64 + (c1 * 2 ^ 64 + c0 + (d1 * 2 ^ 64 + d0))) = w + 2 ^ 64 * (E + v) := by omega
+  rw [h3, Nat.add_mul_div_left _ _ (two_pow_pos 64), Nat.add_mul_mod_self_left, Nat.div_eq_of_lt hwl,
+    Nat.mod_eq_of_lt hwl]
+  refine ⟨rfl, rfl, ?_, hvl⟩
+  rw [hy, Nat.add_mul, Nat.zero_add]
+  exact aux r3 eE
+where
+  aux {p q z e v e0 : Nat} (h1 : v + e0 = q + z) (h2 : p + e0 = e) : p + q + z = e + v := by omega
+
+/-- The product of two numbers of two words. -/
+theorem mul_words (h l h' l' : Nat) : (h * 2 ^ 64 + l) * (h' * 2 ^ 64 + l') =
+    (h * h' * 2 ^ 64 + (l * h' + h * l')) * 2 ^ 64 + l * l' := by
+  generalize 2 ^ 64 = B
+  have e1 : h * B * (h' * B) = h * h' * B * B := by
+    rw [Nat.mul_mul_mul_comm, Nat.mul_assoc (h * h')]
+  have e2 : l * (h' * B) = l * h' * B := (Nat.mul_assoc ..).symm
+  have e3 : h * B * l' = h * l' * B := Nat.mul_right_comm ..
+  rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.add_mul, Nat.add_mul, e1, e2, e3]
+  omega
+
+/-- A shift by less than 64 digits of a number of three words, when two
+are left. -/
+theorem shr3 {T k : Nat} (h0 : 0 < k) (hk : k < 64) (hT : T / 2 ^ k < 2 ^ 128) :
+    (T % 2 ^ 64 / 2 ^ k ||| T / 2 ^ 64 % 2 ^ 64 * 2 ^ (64 - k) % 2 ^ 64) = T / 2 ^ k % 2 ^ 64 ∧
+    (T / 2 ^ 64 % 2 ^ 64 / 2 ^ k ||| T / 2 ^ 64 / 2 ^ 64 * 2 ^ (64 - k) % 2 ^ 64) = T / 2 ^ k / 2 ^ 64 ∧
+    T % 2 ^ 64 % 2 ^ k = T % 2 ^ k := by
+  have l0 := Nat.mod_lt T (two_pow_pos 64)
+  have l1 := Nat.mod_lt (T / 2 ^ 64) (two_pow_pos 64)
+  obtain ⟨a1, a2, a3⟩ := shr_words (h := T / 2 ^ 64) l0 h0 hk
+  obtain ⟨b1, -, -⟩ := shr_words (h := T / 2 ^ 64 / 2 ^ 64) l1 h0 hk
+  rw [words] at a1 a2 a3 b1
+  rw [Nat.mod_mul_mod, a1, b1, a2]
+  refine ⟨rfl, ?_, a3.symm⟩
+  apply Nat.mod_eq_of_lt
+  apply Nat.div_lt_of_lt_mul
+  exact hT
+
+/-- The digits of a number that are left when those of `P / 2^128` are cut
+off. -/
+theorem top_digits {P l : Nat} (h0 : P / 2 ^ 64 / 2 ^ 64 ≠ 0) (hl : blen (P / 2 ^ 64 / 2 ^ 64) = l) :
+    P / 2 ^ l < 2 ^ 128 ∧ 2 ^ 127 ≤ P / 2 ^ l := by
+  rw [Nat.div_div_eq_div_mul, ← Nat.pow_add] at h0 hl
+  obtain ⟨b1, b2⟩ := log2_bounds h0
+  rw [blen_ne h0] at hl
+  rw [hl] at b2
+  have hp := two_pow_pos (64 + 64)
+  constructor
+  · apply Nat.div_lt_of_lt_mul
+    exact (Nat.div_lt_iff_lt_mul hp).1 b2
+  · apply (Nat.le_div_iff_mul_le (two_pow_pos l)).2
+    have h1 := (Nat.le_div_iff_mul_le hp).1 b1
+    rw [← Nat.pow_add] at h1 ⊢
+    rw [show 127 + l = (P / 2 ^ (64 + 64)).log2 + (64 + 64) by omega]
+    exact h1
+
 /-! ## Comparison -/
 
 /-- The order of two numbers of two words. -/
