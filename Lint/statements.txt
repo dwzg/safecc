@@ -70,5 +70,15 @@ def safecc.Front.Sem.allocObjs
 def safecc.Front.Sem.allocFuns
 def safecc.Front.Sem.startFuns
 def safecc.Front.Sem.ZeroObjs
+# The rewrites of the source that both the elaborator and the surface
+# semantics start from (trusted: argued in prose)
+def safecc.Front.Ast.splitUnit
+def safecc.Front.Ast.unitDecls
+def safecc.Front.Ast.strDecls
+def safecc.Front.Ast.nameUnit
+def safecc.Front.Ast.nameB
+def safecc.Front.Ast.nameS
+def safecc.Front.Ast.nameE
+def safecc.Front.Ast.litDecl
 def safecc.Compiler.cLTS
 def safecc.Rv.eflts
