@@ -4444,6 +4444,7 @@ int main(void) { struct p a = {1, 2}; int n = 3, r = 0; struct line l1 = {a, org
   struct line q[3] = {l1, a, a, 1, {org, a}}; r += sizeof q / sizeof q[0] + sl(q[1]) + sl(q[2]) + m[1][0].y;
   struct line o = {.from = org, .from.y = 1}; r += sl(o); struct line c = {n ? a : org, (a = org, a)}; return (r + sl(c)) % 251; }"
 #guard lunitOf wholeInits == some ["mk", "sl", "main"]
+#guard coreRun wholeInits == some 240
 -- an expression of another structure type, or for a member that is no
 -- structure (§6.5.16.1p1), and too many (§6.7.9p2)
 #guard bothReject "struct p { int x; }; struct q { int x; }; int main(void) { struct q b = {1}; struct { struct p a; } v = {b}; return 0; }"
