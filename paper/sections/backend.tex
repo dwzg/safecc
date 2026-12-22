@@ -96,24 +96,27 @@ encoding is decoded to $\pm m \times 2^e$ or an infinity or NaN, the exact
 result is formed on integers of any size, and it is rounded once, to
 nearest, ties to even.
 
-\lean{fp_correct} says that each of the \fpProved{} functions for
-\lean{float} and \lean{double} (arithmetic, comparisons, conversions
-between the two and from and to the integer types) returns what the model
+\lean{fp_correct}, and \lean{fp_correct128} for \lean{long double}, say
+that each of the \fpProved{} functions the elaborator calls (arithmetic, comparisons, conversions
+between the formats and from and to the integer types) returns what the model
 says, for every argument for which the model gives a value; a conversion
 to an integer type that cannot represent the result is undefined in C
 (§6.3.1.4p1) and is left out. The call terminates, has no undefined
 behaviour and leaves the memory of the program as it was, or it finds no
-room for its frame. \lean{fp_program} carries this to every program the
-elaborator gives. The heart is one lemma on rounding: two digits beyond
+room for its frame. \lean{fp_program} and \lean{fp_program128} carry this
+to every program the elaborator gives; the second assumes that the
+program declares the structure that holds a \lean{long double}, which is
+checked on examples and not proved. The heart is one lemma on rounding: two digits beyond
 the precision and a sticky digit are enough (\lean{round_jam}).
 
 The functions used to be parsed from their C text each time a program
 needed them. They are now terms of the core language in a Lean file, so
 that the proof is about what is linked; a test checks that the terms are
 what the elaborator gives for the C text. The proof found no fault in the
-functions. Not covered are the functions for \lean{long double}, and the
-other half of the matter: floating types in the surface semantics, and
-the proof that the elaborator calls the right function with the right
+functions, nor did a comparison of their C text, compiled by GCC~14 for
+AArch64, with GCC's own arithmetic on 50 million random and special
+cases. Not covered is the other half of the matter: floating types in
+the surface semantics, and the proof that the elaborator calls the right function with the right
 operands. Until then no end-to-end theorem speaks of a program that uses
 floating point.
 
