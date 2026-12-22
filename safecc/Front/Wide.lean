@@ -688,6 +688,67 @@ end
 /-- Whether a name is one of those this pass adds. -/
 def reserved (x : String) : Bool := x.startsWith tag
 
+mutual
+/-- Whether an integer type wider than 32 bits does not occur in a type. -/
+def narrowTy (dm : DataModel) : CType → Bool
+  | .int k => !wide dm k
+  | .pointer _ t | .array t _ => narrowTy dm t
+  | .function r ps _ => narrowTy dm r && narrowTys dm ps
+  | _ => true
+def narrowTys (dm : DataModel) : List CType → Bool
+  | [] => true
+  | t :: ts => narrowTy dm t && narrowTys dm ts
+end
+
+mutual
+/-- Whether an expression has no integer wider than 32 bits: no such type
+and no operator on one. -/
+def narrowExpr (dm : DataModel) : Expr → Bool
+  | .intConst k _ => !wide dm k
+  | .nullPtr t => narrowTy dm t
+  | .var _ | .funcAddr _ => true
+  | .deref e | .member e _ _ _ | .addrOf e | .decay e | .lnot e => narrowExpr dm e
+  | .load t e => narrowTy dm t && narrowExpr dm e
+  | .unop _ k e | .vload k e => !wide dm k && narrowExpr dm e
+  | .binop _ k a b | .cmp _ k a b | .vstore k a b => !wide dm k && narrowExpr dm a && narrowExpr dm b
+  | .ptrCmp _ a b | .logAnd a b | .logOr a b | .comma a b => narrowExpr dm a && narrowExpr dm b
+  | .ptrAdd t a b | .ptrDiff t a b | .assign t a b | .ptrAssignAdd t _ a b =>
+    narrowTy dm t && narrowExpr dm a && narrowExpr dm b
+  | .cast s d e => narrowTy dm s && narrowTy dm d && narrowExpr dm e
+  | .cond c a b => narrowExpr dm c && narrowExpr dm a && narrowExpr dm b
+  | .assignOp lk _ ck _ a b => !wide dm lk && !wide dm ck && narrowExpr dm a && narrowExpr dm b
+  | .call t f args => narrowTy dm t && narrowExpr dm f && narrowExprs dm args
+def narrowExprs (dm : DataModel) : List Expr → Bool
+  | [] => true
+  | e :: es => narrowExpr dm e && narrowExprs dm es
+end
+
+/-- Whether a statement has no integer wider than 32 bits. -/
+def narrowStmt (dm : DataModel) : Stmt → Bool
+  | .skip | .break | .continue | .goto _ => true
+  | .expr e => narrowExpr dm e
+  | .return e => e.all (narrowExpr dm)
+  | .seq a b => narrowStmt dm a && narrowStmt dm b
+  | .ite c a b => narrowExpr dm c && narrowStmt dm a && narrowStmt dm b
+  | .while c b | .doWhile b c => narrowExpr dm c && narrowStmt dm b
+  | .for c s b => c.all (narrowExpr dm) && s.all (narrowExpr dm) && narrowStmt dm b
+  | .block ds b => ds.all (fun d => narrowTy dm d.2) && narrowStmt dm b
+  | .labeled _ s => narrowStmt dm s
+  | .switch k e b => !wide dm k && narrowExpr dm e && narrowStmt dm b
+  | .uninit _ t => narrowTy dm t
+
+/-- Whether the functions of a program have no integer wider than 32 bits,
+and no initializer has one: `lower` leaves such a program as it is. An
+object with static storage duration, or a member, may have such a type:
+no function reads or writes it as an integer (the elaborator's own
+object, `Elab.scratchName`, is one in every program), and the compiler
+needs only its size. -/
+def narrowProg (dm : DataModel) (p : Program) : Bool :=
+  p.globals.all (fun g => g.init.all fun
+    | .int _ k _ => !wide dm k
+    | .addr .. => true) &&
+  p.funs.all fun f => narrowTy dm f.ret && f.params.all (fun d => narrowTy dm d.2) && narrowStmt dm f.body
+
 /-- The program without integers wider than a register, for the target
 `t` with registers of 32 bits. With `checked`, an arithmetic operator on
 wide integers that the standard leaves undefined on its operands has
@@ -698,6 +759,7 @@ def lower (t : Target) (prog : Program) (checked : Bool := false) : Except Strin
   if prog.funs.any (reserved ·.name) || prog.globals.any (reserved ·.name) ||
       prog.composites.any (reserved ·.tag) then
     throw s!"an identifier that starts with {tag} is reserved for 64-bit integers on this target"
+  if narrowProg dm prog then return prog
   let (funs, st) ← (prog.funs.mapM (fn dm)).run { checked }
   let rt ← runtime t st.used checked
   return { prog with
@@ -718,5 +780,21 @@ target with registers of 32 bits, without wider integers (`Wide.lower`).
 def forTarget (t : Target) (prog : safecc.C.Program) (checked : Bool := false) :
     Except String safecc.C.Program :=
   if t.xlen < 64 then Wide.lower t prog checked else .ok prog
+
+/-- **What the compiler takes is the core program** on a target with
+registers of 64 bits, and on one with registers of 32 bits for a program
+without wider integers (`Wide.narrowProg`). -/
+theorem forTarget_eq {t : Target} {p p' : safecc.C.Program} {checked : Bool}
+    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p = true) (h : forTarget t p checked = .ok p') :
+    p' = p := by
+  unfold forTarget at h
+  split at h
+  · rename_i hx
+    unfold Wide.lower at h
+    simp only [hw hx, ite_true, bind, Except.bind, pure, Except.pure] at h
+    split at h
+    · cases h
+    · cases h; rfl
+  · cases h; rfl
 
 end safecc.Front

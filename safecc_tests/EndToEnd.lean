@@ -231,7 +231,8 @@ theorem init_H : ∃ m0 m1, linitObjs Target.rv64.dataModel ptrsH luH.2 m0 = .ok
     (Option.eq_some_of_isSome parse_ok) loads hi
   exact ⟨m0, m1, h1⟩
 
-/-! ## The program that is compiled (`elabProgram_compile_exit_init`) -/
+/-! ## The program that is compiled (`elabProgram_compile_exit_init`,
+`driver_compile_exit_init`) -/
 
 theorem used_H : elabH.2 = [] := by
   have : elabH.2.isEmpty = true := by decide +kernel
@@ -265,8 +266,10 @@ theorem exits_3_program : ∀ I : Rv.Input,
     (Option.eq_some_of_isSome lunit_ok) hmainH
     (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
     (Option.eq_some_of_isSome parse_ok) loads returnsH
-  obtain ⟨m1, h1, h⟩ := elabProgram_compile_exit_init (t := Target.rv64) (by simp [Target.all])
-    (Option.eq_some_of_isSome lunit_ok) hmainH elabProgram_eq
+  -- the file has some name, and the driver passes the program through `forTarget`
+  obtain ⟨m1, h1, h⟩ := driver_compile_exit_init (t := Target.rv64) (path := "dir/main.c")
+    (by simp [Target.all]) (Option.eq_some_of_isSome lunit_ok) hmainH elabProgram_eq
+    (rfl : Front.forTarget Target.rv64 elabH.1 = .ok elabH.1) (by decide)
     (by rw [← used_H]; exact eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ start_ok)
     (Option.eq_some_of_isSome parse_ok) loads hi
   have hr := returnsH

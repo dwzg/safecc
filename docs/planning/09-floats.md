@@ -76,27 +76,36 @@ the same memory and gives the same result.
 
 ### The memory a helper leaves
 
-The surface semantics gets the storage that the implementation uses for
-an operation as a parameter, as it already has the frame of each function
-(`Platform.frame`, `room`) and the address of each object: an operation
-gives the value of the model and the memory after it, `σ.fst op args m`,
-or there is no room (`outOfMemory`, §5.2.4.1).
+Decided 2026-12-22. The surface semantics gets the storage that the
+implementation uses for an operation as a parameter, as it already has
+the frame of each function (`Platform.frame`, `room`) and the address of
+each object. The parameter cannot bend the specification, by its type and
+not by a hypothesis:
 
-- The *value* never comes from the parameter.
-- What is asked of the parameter is stated: it adds dead objects and
-  changes nothing else (`After`).
-- In the end-to-end theorem the parameter is a definition, not an
-  existential: what the call of the function in the linked program does
-  to the memory. So a run from which nothing follows cannot be hidden
-  behind a bad choice. If a helper finds no room, the surface run does
-  not return either, as for the frame of a function today.
+- It gives only *which dead objects* an operation leaves behind, from the
+  memory before it: a list of allocations, or `none` where there is no
+  room (`outOfMemory`, §5.2.4.1).
+- The semantics appends them itself, after the objects that are there,
+  with their lifetimes ended (§6.2.4p2), whatever the parameter says of
+  them.
+- The *value* of the operation is that of `safecc.C.Ieee`, and whether
+  its behaviour is undefined depends on the operands alone.
+
+So no choice of the parameter changes a value, a live object, or a check
+of undefined behaviour. This is a lemma beside the definition: two
+choices that both find room give the same value and the same live
+objects.
+
+In the end-to-end theorem the parameter is a definition, not an
+existential: the objects that the call of the function in the linked
+program leaves. If a helper finds no room, the surface run does not
+return either, as for the frame of a function today.
 
 The alternative, no trace in the surface memory and a renaming of
-allocations between the two runs, would give the cleaner specification.
-It needs a second semantics of the core language with floating operations
-as primitives, a simulation for all of the interpreter, and an extra
-hypothesis that the program does not run out of memory. It is not
-excluded for later: the parameter is one field.
+allocations between the two runs, needs a second semantics of the core
+language with floating operations as primitives, a simulation for all of
+the interpreter, and an extra hypothesis that the program does not run
+out of memory.
 
 ### Constants
 
@@ -113,7 +122,11 @@ does not fold outside of initializers. The first is the plan.
 `elabProgram_compile_exit_init` states the end-to-end theorem for the
 program of `elabProgram`. The locked theorems about `elabUnit` stay as
 they are. It covers translation units that use none of the functions
-(`used = []`). For the others two things are missing besides the
+(`used = []`). `driver_compile_exit_init` states it for the program that
+`Main.lean` hands to `compile`: a file of any name, after `forTarget`. On
+RV64 that is every program; on RV32 those whose functions and
+initializers have no integers of 64 bits (`Wide.narrowProg`), as the
+lowering of the others is not proved. For the others two things are missing besides the
 fragment itself:
 
 - the functions of `needed used` come first in the program, so start-up
@@ -157,6 +170,7 @@ keeps the value in `.scratch`.
 | `coreProgram` preserves the run (`Fp.Map`) | done |
 | `ldDef` checked by `elabProgram` | done |
 | End-to-end theorem for the program of `elabProgram`, without floating operations | done |
+| The theorem for the program of the driver (`driver_compile_exit_init`) | done |
 | The functions in front at start-up (`startFuns`, `elabUnit_progG`) | open |
 | `SV.flt`, objects, loads and stores | open |
 | Operations, with the storage parameter | open |
