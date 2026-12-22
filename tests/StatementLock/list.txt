@@ -4,3 +4,4 @@ theorem safecc.Front.parse_sound
 theorem safecc.C.Machine.runMain_iff
 def safecc.Compiler.cLTS
 type safecc.Rv.eflts
+def safecc.Front.Sem.allocFuns

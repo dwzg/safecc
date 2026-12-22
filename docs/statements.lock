@@ -1743,7 +1743,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: dd517f024a2321829d03315afbb7d2da11ffe16db1687c2bfd0667132f4cbee1
-body-digest: 5926275c3182794e683c5b7570e17ec32813d368088d87a230826cea275e2e0a
+body-digest: db3285d3b2f8c4c7c4bf425d4fa2385839b96233e19bd0ff8f24dbf22a9651db
+body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_19, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
       (String → Nat) →
@@ -1766,7 +1767,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 613f9f847785e30973354e710e2359bd6397c99d8b3b407ffcdfc61082f320c1
-body-digest: 3d07d62b4620aacf11f3c96ed41f3d62f884882cac273b475c52aa79423f394a
+body-digest: e67c4035c6f1f4d37b99cda107378b940ff2662ee86419e84aa44c8bd46c3e0a
+body-aux: safecc.Front.Sem.lfileDecl.match_1, safecc.Front.Sem.lfileDecl.match_3, safecc.Front.Sem.lfileDecl.match_5
 type:
     safecc.C.DataModel →
       (String → Option Int) →
@@ -1839,7 +1841,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 04236d5ba7caf9b114ca72c19360509d28dd957df355bfdd80b375da11d5aa72
-body-digest: 2bfcf39db5d83821073ac1e185e507460c48b3898f2cd4751a5f19add33cf0a0
+body-digest: 7f851d33c13466e69953c2f2b35258512de933ec9904ff4fb1498bee35245cbe
+body-aux: safecc.Front.Sem.linitC.match_1
 type:
     safecc.C.DataModel →
       (String → safecc.C.Pointer) → (String → Option (Prod Nat Nat)) → safecc.Front.Sem.LObj → safecc.Front.Ast.Init → Bool
@@ -1877,7 +1880,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: d72069a780e83c6194a0964893b2b2081f94c3c2282fad9d068a7e8bcdbc8f44
-body-digest: b94ff652b78cc9109fd9aaacc05aa8a3ee9a54ccd10925e715bfe485ced96b5f
+body-digest: e52caa298dc70d92ce99c44b8733ea38612717638bdc1c9eff83ffaf5b9de2e3
+body-aux: safecc.Front.Sem.linitObjs._f, safecc.Front.Sem.linitObjs.match_1
 type:
     safecc.C.DataModel →
       (String → safecc.C.Pointer) → List safecc.Front.Sem.LObj → safecc.C.Mem → Except safecc.Front.Sem.Err safecc.C.Mem
@@ -1907,7 +1911,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 080035193c934015bd2ce7a8d593d70d658c8a678c3d482871eac9409ddddeb7
-body-digest: 356b451ab6f933adcb20a782560fe3693319e792bc5c8d1e48682d6730076d0c
+body-digest: 9a1d158996f296338497c12c35f954b79aa2f926be41ce3ebec62f12f4054a00
+body-aux: safecc.Front.Sem.LProg.Returns.match_1
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.LProg → safecc.C.Pointer → safecc.C.Mem → safecc.Front.Sem.SV → safecc.C.Mem → Prop
@@ -1985,7 +1990,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 5096aea8f37d45668f9804def886b52aa77db010afee08f15333ba675eefa618
-body-digest: c8ee697fb575955efe54a99c229cef0d2e60d9129738625013a4e6424e6e75d1
+body-digest: c87de1c85d1be1052935e5953e57268e921cabc5b5130a7a2e3470f1eb761ec2
+body-aux: safecc.Front.Sem.allocObjs._f, safecc.Front.Sem.allocObjs.match_1, safecc.Front.Sem.allocObjs.match_3
 type:
     safecc.C.DataModel → List safecc.Front.Sem.LObj → safecc.C.Mem → Option safecc.C.Mem
 body:
@@ -1998,7 +2004,8 @@ kind: def
 universes: []
 axioms: 
 type-digest: 0489bcd06cfc1447b908f857c4c1049bb7f42edfeebb449821a39ff453f43f7d
-body-digest: 2f0fcfbc6e842b4e9720ee303b33345acd676831dbebfc996d580b1a266f8439
+body-digest: 96271d1165625bae3ea26525c6f3f51d523664be8f5f3fe0a92f975e0edbdd32
+body-aux: safecc.Front.Sem.allocFuns._f, safecc.Front.Sem.allocFuns.match_1
 type:
     List String → safecc.C.Mem → Option safecc.C.Mem
 body:
@@ -2060,7 +2067,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: c5f58f572db3aba835ef7c7f3e03fbb27f9ed9e2e3b82e7f9eb9810df0099bb4
-body-digest: bb300b640a6190d52f4a1041fb73f2aa93ce0b1b10d1bf409ef96a10817ff302
+body-digest: fb554aea612c6f0c20b819258359ad1c19c9f38fedccfb4118c55870ac286c6b
+body-aux: safecc.Compiler.cLTS._sparseCasesOn_3, safecc.Compiler.cLTS._sparseCasesOn_6, safecc.Compiler.cLTS._sparseCasesOn_7, safecc.Compiler.cLTS.match_1, safecc.Compiler.cLTS.match_3, safecc.Compiler.cLTS.match_6
 type:
     safecc.C.Ctx safecc.C.Stmt → safecc.Compiler.LTS
 body:

@@ -12,6 +12,9 @@
 #   - a locked theorem dropped from the list (FixtureDropped.thm);
 #   - a locked and listed theorem that no longer exists (FixtureMissing.thm).
 # safecc.Rv.eflts is left alone and must not be reported.
+# It also checks that the body digest of a definition by structural
+# recursion (safecc.Front.Sem.allocFuns) covers its auxiliary `._f`,
+# which holds its cases (the body itself is only `brecOn` applied to it).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,6 +26,10 @@ fail=0
 scripts/check-statements.sh --list "$list" --lock "$tmp/lock" --accept >/dev/null
 if ! out="$(scripts/check-statements.sh --list "$list" --lock "$tmp/lock" 2>&1)"; then
   echo "FAIL: the unchanged lock is rejected:"; echo "$out"; exit 1
+fi
+if ! awk '/^## /{name=$2} name=="safecc.Front.Sem.allocFuns" && /^body-aux:/' "$tmp/lock" \
+    | grep -qF 'safecc.Front.Sem.allocFuns._f'; then
+  echo "FAIL: the body digest of allocFuns does not cover allocFuns._f"; exit 1
 fi
 
 # Plant the faults.
