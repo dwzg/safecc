@@ -1,0 +1,519 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.ElabConst
+import safecc.Front.Sem.ElabPtr
+
+/-!
+# The sizes of objects and types that the elaborator folds
+
+An integer constant expression may take `sizeof` of an object in scope
+and `sizeof` and `_Alignof` of a type a tag or a typedef name in scope
+names (§6.6p6, §6.5.3.4p2, p3; `iceT`, `szScope`). The operand of `sizeof`
+is not evaluated: only its type matters. `elab_shape` says that the
+elaborator gives an operand of the fragment (`szShape`) the type the
+surface semantics gives it (`pty`), and changes nothing of its state but
+the references it notes, which `sizeof` drops. It needs only what the
+elaborator's state says of the identifiers and the types in scope
+(`SzScope`), so it holds at file scope as in a function.
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.Front.Elab
+
+variable {dm : DataModel} {σ : PEnv}
+
+/-- The elaborator's state agrees with the scope `σ` on what the types of
+expressions depend on: the enumeration constants and the tags
+(`IceAgrees`), the typedef names (§6.7.8p3), the types and their members
+(`MemAgrees`), and the types of the objects in scope (§6.2.1p4). -/
+structure SzScope (dm : DataModel) (σ : PEnv) (s : Elab.St) : Prop where
+  ice : IceAgrees dm σ s
+  tdef : TdOk σ.tds s.ids
+  mem : MemAgrees σ s
+  guard : s.guard = false
+  obj : ∀ x t c p, σ.ids x = some (.obj t c p) → ∃ core q st,
+    s.ids.findSome? (·.lookup x) = some (.var core q st) ∧ q.ty = t ∧ q.const = c ∧
+      q.volatile = false
+
+theorem PAgrees.sz {s : Elab.St} {ctx : Ctx Stmt} {env : C.Env} (h : PAgrees dm σ s ctx env) :
+    SzScope dm σ s :=
+  ⟨h.ice, h.tdef, h.mem, h.guard, fun x t c p hx => by
+    obtain ⟨core, q, st, h1, h2, h3, h4, -⟩ := h.obj x t c p hx
+    exact ⟨core, q, st, h1, h2, h3, h4⟩⟩
+
+/-- The state `s'` is `s` but for the references the elaborator noted. -/
+def Refs (s s' : Elab.St) : Prop := s' = { s with refs := s'.refs }
+
+theorem Refs.refl (s : Elab.St) : Refs s s := rfl
+
+theorem Refs.trans {s1 s2 s3 : Elab.St} (h : Refs s1 s2) (h' : Refs s2 s3) : Refs s1 s3 := by
+  unfold Refs at *; rw [h', h]
+
+theorem SzScope.refs {s s' : Elab.St} (h : SzScope dm σ s) (hr : Refs s s') : SzScope dm σ s' := by
+  rw [hr]
+  exact ⟨⟨h.ice.dm, h.ice.enum, h.ice.stag⟩, h.tdef,
+    ⟨h.mem.comps, h.mem.tenv, h.mem.bits, h.mem.bitsOk, h.mem.flex, h.mem.quals⟩, h.guard, h.obj⟩
+
+/-- An integer constant expression without side effects is no pointer
+(§6.6p6). -/
+theorem pty_ice : ∀ (e : Ast.Expr) {k : IntKind} {x : Int} {c : Cl},
+    iceVal dm σ e = some (k, x) → pty dm σ e = some c → ∃ k', c = .rv (.int k')
+  | .const (.int v k'), k, x, c, h, hp | .const (.char v k'), k, x, c, h, hp => by
+    simp only [pty] at hp
+    split at hp <;> cases hp
+    exact ⟨_, rfl⟩
+  | .ident y, k, x, c, h, hp => by
+    simp only [iceVal, iceValS] at h
+    simp only [pty] at hp
+    split at h
+    · cases h
+    rename_i hr
+    simp only [hr, ↓reduceIte] at hp
+    split at h
+    · rename_i v hv
+      unfold enumOf at hv
+      split at hv <;> cases hv
+      rename_i hi
+      rw [hi] at hp
+      dsimp only at hp
+      by_cases hin : dm.inRange .int v
+      · rw [if_pos hin] at hp; cases hp; exact ⟨_, rfl⟩
+      · rw [if_neg hin] at hp; cases hp
+    · cases h
+  | .paren e, k, x, c, h, hp => by
+    simp only [iceVal, iceValS] at h
+    simp only [pty] at hp
+    exact pty_ice e h hp
+  | .unary op e, k, x, c, h, hp => by
+    simp only [iceVal, iceValS] at h
+    simp only [pty] at hp
+    split at h
+    · split at hp
+      · rename_i ce hpe
+        by_cases h1 : op = "&"
+        · subst h1; simp at h
+        by_cases h2 : op = "*"
+        · subst h2; simp at h
+        simp only [h1, h2, ↓reduceIte] at hp
+        repeat' split at hp
+        all_goals first | (cases hp; exact ⟨_, rfl⟩) | cases hp
+      · cases hp
+    · cases h
+  | .binary op a b, k, x, c, h, hp => by
+    simp only [iceVal, iceValS] at h
+    simp only [pty] at hp
+    split at h
+    · rename_i ha hb
+      split at hp
+      · rename_i ca cb hpa hpb
+        obtain ⟨ka, rfl⟩ := pty_ice a ha hpa
+        obtain ⟨kb, rfl⟩ := pty_ice b hb hpb
+        simp only [Cl.vt] at hp
+        cases op <;> cases hp <;> exact ⟨_, rfl⟩
+      · cases hp
+    · cases h
+  | .cond d a b, k, x, c, h, hp => by
+    simp only [pty] at hp
+    repeat' split at hp
+    all_goals first | (cases hp; exact ⟨_, rfl⟩) | cases hp
+  | .cast .., _, _, _, _, hp | .sizeofE _, _, _, _, _, hp | .sizeofT _, _, _, _, _, hp
+  | .alignofT _, _, _, _, _, hp | .string _, _, _, _, _, hp | .generic .., _, _, _, _, hp
+  | .call .., _, _, _, _, hp | .postfix .., _, _, _, _, hp | .compound .., _, _, _, _, hp
+  | .prefix .., _, _, _, _, hp | .assign .., _, _, _, _, hp => by simp [pty] at hp
+  | .index .., _, _, _, h, _ | .member .., _, _, _, h, _ | .comma .., _, _, _, h, _ => by
+    simp [iceVal, iceValS] at h
+  | .const (.kw _), _, _, _, h, _ | .const (.ident _), _, _, _, h, _
+  | .const (.float _), _, _, _, h, _ | .const (.str ..), _, _, _, h, _
+  | .const (.punct _), _, _, _, h, _ => by simp [iceVal, iceValS] at h
+
+/-- What the elaborator gives for an operand of `sizeof`: an expression of
+its type, no bit-field and no function. -/
+structure Shaped (v : EV) (t : CType) (c : Bool) : Prop where
+  t : v.t = t
+  lv : v.lv = true
+  fn : v.fn = false
+  bits : v.bits = none
+  const : v.const = c
+  vol : v.volatile = false
+
+theorem Shaped.rval {v v' : EV} {t : CType} {c : Bool} {s s' : Elab.St} {E : TypeEnv}
+    (h : Shaped v t c) (hq : objTy E t = true) (he : Elab.rval v s = .ok (v', s')) :
+    s' = s ∧ v'.t = (Cl.lv t c).vt := by
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+  unfold Elab.rval at he
+  simp only [h1, h2, h3, h4, h5, h6, Bool.false_eq_true, ↓reduceIte, Bool.not_true] at he
+  cases t with
+  | array e n =>
+    simp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind, Except.ok.injEq,
+      Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨rfl, rfl⟩
+  | int k | pointer q u =>
+    simp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind, Except.ok.injEq,
+      Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨rfl, rfl⟩
+  | composite k tag =>
+    simp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind, isComplete, get,
+      getThe, MonadStateOf.get, StateT.get] at he
+    split at he
+    · obtain ⟨_, _, h7, -⟩ := st_bind_ok.1 he
+      exact absurd h7 err_ok
+    · cases he
+      exact ⟨rfl, rfl⟩
+  | _ => simp [objTy] at hq
+
+theorem ptrPlus_t {p i v : EV} {neg : Bool} {s s' : Elab.St}
+    (h : ptrPlus p i neg s = .ok (v, s')) : s' = s ∧ v.t = p.t := by
+  unfold ptrPlus at h
+  obtain ⟨el, s1, h1, h⟩ := st_bind_ok.1 h
+  obtain ⟨k, s2, h2, h⟩ := st_bind_ok.1 h
+  obtain ⟨s3, s4, h3, h⟩ := st_bind_ok.1 h
+  have e1 : s1 = s := by
+    unfold elemOf at h1
+    cases hp : p.t <;> simp only [hp] at h1 <;> try exact absurd h1 err_ok
+    obtain ⟨b, s5, h4, h1⟩ := st_bind_ok.1 h1
+    cases h4
+    split at h1
+    · obtain ⟨_, _, h7, -⟩ := st_bind_ok.1 h1
+      exact absurd h7 err_ok
+    · cases h1; rfl
+  have e2 : s2 = s1 := by
+    unfold kindOf at h2
+    cases hi : i.t <;> simp only [hi] at h2 <;> try exact absurd h2 err_ok
+    cases h2; rfl
+  cases h3
+  cases h
+  exact ⟨e2.trans e1, rfl⟩
+
+/-- What the elaborator gives for the operands of `sizeof` of the fragment:
+an lvalue (`Shaped`), or an enumeration constant, an `int` (§6.4.4.3p2). -/
+def ShapedCl (v : EV) : Cl → Prop
+  | .lv t c => Shaped v t c
+  | .rv t => t = .int .int ∧ v.t = .int .int ∧ v.lv = false ∧ v.fn = false
+
+theorem ShapedCl.rval {v v' : EV} {c : Cl} {s s' : Elab.St} {E : TypeEnv}
+    (h : ShapedCl v c) (hq : c.WF E) (he : Elab.rval v s = .ok (v', s')) :
+    s' = s ∧ v'.t = c.vt := by
+  cases c with
+  | lv t c => exact Shaped.rval h hq he
+  | rv t =>
+    obtain ⟨rfl, h1, h2, h3⟩ := h
+    rw [rval_plain h3 h2] at he
+    cases he
+    exact ⟨rfl, h1⟩
+
+/-- **The type the elaborator gives an operand of `sizeof`** of the fragment
+(`szShape`, §6.5.3.4p2) is the one the surface semantics gives it (`pty`),
+and the elaborator's state is as before but for the references it notes. -/
+theorem elab_shape (hsn : Sane dm) :
+    ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
+      SzScope dm σ s → szShape dm σ e = true → pty dm σ e = some c →
+      elabExpr n e s = .ok (v, s') → Refs s s' ∧ ShapedCl v c
+  | e, 0, s, c, v, s', ha, hs, ht, he => by
+    rw [elabExpr] at he; exact absurd he err_ok
+  | .ident x, n + 1, s, c, v, s', ha, hs, ht, he => by
+    simp only [pty] at ht
+    split at ht
+    · cases ht
+    rename_i hres
+    rw [elabExpr] at he
+    split at he <;> try contradiction
+    · rename_i hx; cases hx; simp [reserved] at hres
+    rename_i hx
+    cases hx
+    simp only [lookupId] at he
+    el_simp at he
+    split at ht
+    · rename_i t q p hx
+      split at ht
+      · cases ht
+        obtain ⟨core, qt, st, h1, rfl, rfl, h4⟩ := ha.obj x _ _ p hx
+        rw [h1] at he
+        cases st
+        · cases he
+          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, h4⟩
+        · cases he
+          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, h4⟩
+      · cases ht
+    · rename_i w hx
+      split at ht
+      · cases ht
+        rw [ha.ice.enum x w hx] at he
+        cases he
+        exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+      · cases ht
+    · cases ht
+  | .paren e, n + 1, s, c, v, s', ha, hs, ht, he => by
+    simp only [szShape] at hs
+    simp only [pty] at ht
+    rw [elabExpr] at he
+    exact elab_shape hsn e n ha hs ht he
+  | .unary op e, n + 1, s, c, v, s', ha, hs, ht, he => by
+    obtain ⟨rfl, hs⟩ : op = "*" ∧ szShape dm σ e = true := by
+      unfold szShape at hs
+      split at hs <;> simp_all
+    simp only [pty] at ht
+    rcases hp : pty dm σ e with _ | ce <;> rw [hp] at ht
+    · cases ht
+    simp only [String.reduceEq, ↓reduceIte] at ht
+    rw [elabExpr] at he
+    el_simp at he
+    replace he := bind_ok.1 he
+    obtain ⟨⟨v0, s1⟩, h1, he⟩ := he
+    replace he := bind_ok.1 he
+    obtain ⟨⟨v1, s2⟩, h2, he⟩ := he
+    obtain ⟨hR, h3⟩ := elab_shape hsn e n ha hs hp h1
+    obtain ⟨rfl, h4⟩ := h3.rval (pty_wf e hp) h2
+    split at ht
+    · rename_i q t hv
+      split at ht
+      · rename_i hot
+        cases ht
+        have := objTy_ptr_vol (E := σ.tags) (hv ▸ (pty_wf e hp).vt)
+        dsimp only at he
+        rw [derefEV_eq (h4.trans hv) hot _ (ha.refs hR).guard] at he
+        cases he
+        exact ⟨hR, rfl, rfl, rfl, rfl, rfl, this⟩
+      · cases ht
+    · cases ht
+  | .index a i, n + 1, s, c, v, s', ha, hs, ht, he => by
+    simp only [szShape, Bool.and_eq_true] at hs
+    obtain ⟨hs, hi⟩ := hs
+    obtain ⟨⟨k, x⟩, hi⟩ := Option.isSome_iff_exists.1 hi
+    simp only [pty] at ht
+    rcases hp : pty dm σ a with _ | ca <;> rw [hp] at ht
+    · cases ht
+    rcases hpi : pty dm σ i with _ | ci <;> rw [hpi] at ht
+    · cases ht
+    rw [elabExpr] at he
+    el_simp at he
+    replace he := bind_ok.1 he
+    obtain ⟨⟨a0, s1⟩, h1, he⟩ := he
+    replace he := bind_ok.1 he
+    obtain ⟨⟨a1, s2⟩, h2, he⟩ := he
+    obtain ⟨hR, h3⟩ := elab_shape hsn a n ha hs hp h1
+    obtain ⟨rfl, h4⟩ := h3.rval (pty_wf a hp) h2
+    replace he := bind_ok.1 he
+    obtain ⟨⟨i0, s3⟩, h5, he⟩ := he
+    replace he := bind_ok.1 he
+    obtain ⟨⟨i1, s4⟩, h6, he⟩ := he
+    obtain ⟨rfl, tI, lI, fI, -⟩ := elab_ice hsn i n (ha.refs hR).ice hi h5
+    rw [rval_plain fI lI] at h6
+    cases h6
+    replace he := bind_ok.1 he
+    obtain ⟨⟨i2, s5⟩, h7, he⟩ := he
+    have hg := (ha.refs hR).guard
+    have hi2 : i2 = i0 ∧ s5 = s3 := by
+      revert h7
+      dsimp only
+      generalize a0.t = T
+      generalize a1.e = E
+      intro h7
+      split at h7
+      · simp [StateT.get, bind, StateT.bind, hg, pure, StateT.pure, Except.pure, Except.bind] at h7
+        exact ⟨h7.1.symm, h7.2.symm⟩
+      · rename_i p
+        simp only [StateT.get, bind, StateT.bind, pure, Except.pure, Except.bind] at h7
+        cases hL : List.lookup p s3.counts with
+        | none =>
+          simp only [hL, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h7
+          exact ⟨h7.1.symm, h7.2.symm⟩
+        | some ck =>
+          simp only [hL, hg, Bool.false_eq_true, ite_false, StateT.pure, pure, Except.pure,
+            Except.ok.injEq, Prod.mk.injEq] at h7
+          exact ⟨h7.1.symm, h7.2.symm⟩
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h7
+        exact ⟨h7.1.symm, h7.2.symm⟩
+    obtain ⟨rfl, rfl⟩ := hi2
+    replace he := bind_ok.1 he
+    obtain ⟨⟨w, s6⟩, h8, he⟩ := he
+    dsimp only at he
+    have hvt := (pty_wf a hp).vt
+    dsimp only at h8
+    unfold addEV at h8
+    rw [h4, tI] at h8
+    dsimp only at ht
+    generalize ca.vt = A at ht h4 hvt h8
+    split at ht
+    · split at ht
+      · rename_i hot
+        cases ht
+        obtain ⟨rfl, hw⟩ := ptrPlus_t h8
+        have hvol := objTy_ptr_vol (E := σ.tags) hvt
+        rw [derefEV_eq (hw.trans h4) hot _ hg] at he
+        cases he
+        exact ⟨hR, rfl, rfl, rfl, rfl, rfl, hvol⟩
+      · cases ht
+    · rename_i hci
+      obtain ⟨k', rfl⟩ := pty_ice i hi hpi
+      cases hci
+    · cases ht
+  | .member e arrow f, n + 1, s, c, v, s', ha, hs, ht, he => by
+    simp only [szShape] at hs
+    simp only [pty] at ht
+    split at ht
+    · rename_i ce hpe
+      split at ht
+      · rename_i k tag q hb
+        split at ht
+        · rename_i o t c' hm
+          simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+          obtain ⟨hot, rfl⟩ := ht
+          rw [elabExpr] at he
+          el_simp at he
+          have key : ∀ {v0 : EV} {s0 : Elab.St}, Shaped v0 (.composite k tag) q →
+              Refs s s0 → selectMember v0 f s0 = .ok (v, s') →
+              Refs s s' ∧ Shaped v t (q || c') := by
+            intro v0 s0 h0 h1 h2
+            have hm0 : MemAgrees σ s0 := (ha.refs h1).mem
+            obtain ⟨ce1, -, hx⟩ := selectMember_mem hm0 h0.t hm h2
+            cases hx
+            exact ⟨h1, rfl, rfl, rfl, rfl, by simp [h0.const], h0.vol⟩
+          cases arrow with
+          | false =>
+            cases ce with
+            | rv _ => simp [Cl.base] at hb
+            | lv t0 q0 =>
+              simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
+                Prod.mk.injEq] at hb
+              obtain ⟨rfl, rfl⟩ := hb
+              replace he := bind_ok.1 he
+              obtain ⟨⟨v0, s0⟩, h1, he⟩ := he
+              obtain ⟨hR, h2⟩ := elab_shape hsn e n ha hs hpe h1
+              have h2' : Shaped v0 (.composite k tag) q0 := h2
+              dsimp only at he
+              simp only [h2'.lv, h2'.t, StateT.pure, pure, Except.pure] at he
+              exact key h2' hR he
+          | true =>
+            simp only [Cl.base, ↓reduceIte] at hb
+            split at hb
+            · rename_i q1 t1 hv
+              cases hb
+              replace he := bind_ok.1 he
+              obtain ⟨⟨v0, s0⟩, h1, he⟩ := he
+              replace h1 := bind_ok.1 h1
+              obtain ⟨⟨v1, s1⟩, h3, h1⟩ := h1
+              replace h1 := bind_ok.1 h1
+              obtain ⟨⟨v2, s2⟩, h4, h1⟩ := h1
+              obtain ⟨hR, h2⟩ := elab_shape hsn e n ha hs hpe h3
+              obtain ⟨rfl, h5⟩ := h2.rval (pty_wf e hpe) h4
+              have hwf := hv ▸ (pty_wf e hpe).vt
+              have hoc : objTy σ.tags (.composite k tag) = true := by
+                rcases (objTy_ptr_nfun hwf rfl).2 with h | h
+                · cases h
+                · exact h
+              dsimp only at h1
+              rw [derefEV_eq (h5.trans hv) hoc _ (ha.refs hR).guard] at h1
+              cases h1
+              dsimp only at he
+              simp only [StateT.pure, pure, Except.pure] at he
+              exact key ⟨rfl, rfl, rfl, rfl, rfl, objTy_ptr_vol hwf⟩ hR he
+            · cases hb
+        · cases ht
+      · cases ht
+    · cases ht
+  | .const _, _ + 1, _, _, _, _, _, hs, _, _ | .string _, _ + 1, _, _, _, _, _, hs, _, _
+  | .generic .., _ + 1, _, _, _, _, _, hs, _, _ | .call .., _ + 1, _, _, _, _, _, hs, _, _
+  | .postfix .., _ + 1, _, _, _, _, _, hs, _, _ | .compound .., _ + 1, _, _, _, _, _, hs, _, _
+  | .prefix .., _ + 1, _, _, _, _, _, hs, _, _ | .sizeofE _, _ + 1, _, _, _, _, _, hs, _, _
+  | .sizeofT _, _ + 1, _, _, _, _, _, hs, _, _ | .alignofT _, _ + 1, _, _, _, _, _, hs, _, _
+  | .cast .., _ + 1, _, _, _, _, _, hs, _, _ | .binary .., _ + 1, _, _, _, _, _, hs, _, _
+  | .cond .., _ + 1, _, _, _, _, _, hs, _, _ | .assign .., _ + 1, _, _, _, _, _, hs, _, _
+  | .comma .., _ + 1, _, _, _, _, _, hs, _, _ => by simp [szShape] at hs
+
+/-- **The elaborator folds `sizeof` and `_Alignof` of what is in scope to
+the values the surface semantics gives them** (`szScope`, §6.5.3.4p2, p3,
+§6.6p6), and leaves its state as it is. -/
+theorem SzScope.agrees (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
+    SzAgrees dm (szScope dm σ) s := by
+  have hte : s.tenv = σ.tags := h.mem.tenv
+  refine ⟨fun e z hz => ?_, fun e z hz n v s' he => ?_⟩
+  · unfold szScope at hz
+    split at hz
+    · split at hz
+      · split at hz
+        · exact szVal_inRange hz
+        · cases hz
+      · cases hz
+    · obtain ⟨t, -, hz⟩ := Option.bind_eq_some_iff.1 hz
+      exact szVal_inRange hz
+    · obtain ⟨t, -, hz⟩ := Option.bind_eq_some_iff.1 hz
+      exact szVal_inRange hz
+    · cases hz
+  · cases n with
+    | zero => rw [elabExpr] at he; exact absurd he err_ok
+    | succ n =>
+    unfold szScope at hz
+    split at hz
+    · rename_i e
+      split at hz
+      · rename_i hsh
+        split at hz
+        · rename_i t q hp
+          rw [elabExpr] at he
+          el_simp at he
+          replace he := bind_ok.1 he
+          obtain ⟨⟨v0, s1⟩, h1, he⟩ := he
+          obtain ⟨hR, hS⟩ := elab_shape hs e n h hsh hp h1
+          have hS' : Shaped v0 t q := hS
+          have e1 : ({ s1 with objs := s.objs, refs := s.refs, blocks := s.blocks } : Elab.St) = s := by
+            rw [hR]
+          dsimp only at he
+          simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.bind, bind,
+            Except.bind, pure, Except.pure, StateT.pure, hS'.fn, hS'.bits, hS'.t, e1,
+            Bool.false_eq_true, ↓reduceIte, Option.isSome_none] at he
+          rw [elab_sizeOf (by rw [h.ice.dm, hte]; exact hz)] at he
+          cases he
+          exact ⟨rfl, by rw [h.ice.dm, szKind_eq]⟩
+        · cases hz
+      · cases hz
+    · rename_i tn
+      obtain ⟨t, ht, hz⟩ := Option.bind_eq_some_iff.1 hz
+      rw [elabExpr] at he
+      el_simp at he
+      replace he := bind_ok.1 he
+      obtain ⟨⟨qt, s1⟩, h1, he⟩ := he
+      obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName h.ice.stag h.tdef ht h1
+      dsimp only at he
+      rw [hqt, elab_sizeOf (by rw [h.ice.dm, hte]; exact hz)] at he
+      cases he
+      exact ⟨rfl, by rw [h.ice.dm, szKind_eq]⟩
+    · rename_i tn
+      obtain ⟨t, ht, hz⟩ := Option.bind_eq_some_iff.1 hz
+      rw [elabExpr] at he
+      el_simp at he
+      replace he := bind_ok.1 he
+      obtain ⟨⟨qt, s1⟩, h1, he⟩ := he
+      obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName h.ice.stag h.tdef ht h1
+      dsimp only at he
+      rw [hqt, elab_alignOf (by rw [h.ice.dm, hte]; exact hz)] at he
+      cases he
+      exact ⟨rfl, by rw [h.ice.dm, szKind_eq]⟩
+    · cases hz
+
+/-- **`elabICE` folds an integer constant expression of the fragment to its
+value** (§6.6p6, p11), `sizeof` of the objects and types in scope among them
+(`iceT`), in any scope, and leaves the elaborator's state unchanged. -/
+theorem elabICE_iceT (hs : Sane dm) {e : Ast.Expr} {n : Nat} {what : String} {s s' : Elab.St}
+    {k k' : IntKind} {x x' : Int} (h : SzScope dm σ s) (hi : iceT dm σ e = some (k, x))
+    (he : elabICE n e what s = .ok ((k', x'), s')) : s' = s ∧ k' = k ∧ x' = x :=
+  elabICE_iceS hs h.ice (h.agrees hs) hi he
+
+/-- The sizes of the array declarators of a declaration of the fragment
+(`lsizeT`) are those the elaborator gives them. -/
+theorem sizeOk_lsizeT (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
+    SizeOk (lsizeT dm σ) s := by
+  intro e v n what p s' hv he
+  unfold lsizeT at hv
+  rcases hl : litSize e with _ | y <;> rw [hl] at hv
+  · rw [Option.none_or] at hv
+    obtain ⟨⟨k, x⟩, hi, rfl⟩ := Option.map_eq_some_iff.1 hv
+    obtain ⟨k', x'⟩ := p
+    obtain ⟨h1, -, h2⟩ := elabICE_iceT hs h hi he
+    exact ⟨h1, h2⟩
+  · simp only [Option.some_or, Option.some.injEq] at hv
+    subst hv
+    exact elabICE_litSize hl he
+
+end safecc.Front.Sem

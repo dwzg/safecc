@@ -190,7 +190,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           ∀ env' ps, PAgrees dm σ s ctx env' → Pend env' D ps →
             AgreeLI dm σ.enter ps (topK s) ctx env' (seqs css) (forBlock d c st b)) ha
         (fun s1 css s2 hA hH ht hb hl hu hg hp => by
-          obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok hd0
+          obtain ⟨x, t, q, i, hd, -, hrest⟩ := litemsOk_decl hok (by rw [lsizeT_enter]; exact hd0)
           obtain ⟨specs, dr, i0, rfl, -, hdr⟩ := ldecl_some hd
           obtain ⟨ps0, ⟨t0, c0⟩, hps⟩ := ldeclr_lbaseP hdr
           simp only at hp
@@ -212,7 +212,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               Except.pure] at hcc hcst hcb ⊢
             simp only [hcc, hcst, hcb]
             rfl
-          have H := itemsC_decl hs hc (σ := σ.enter) (l := 0) (rest := [.stmt 0 (.for none c st b)]) hd0 hok
+          have H := itemsC_decl hs hc (σ := σ.enter) (l := 0) (rest := [.stmt 0 (.for none c st b)]) (by rw [lsizeT_enter]; exact hd0) hok
             (hA env ha) hH htx hb hl heq (q := (do let f ← elabStmt (n + 1) (.for none c st b); pure [f]))
             (fun σ' env' s1 r s2' B' hr ha' hh' htx' hb' hl' hq => by
               simp only [bind, StateT.bind] at hq
@@ -235,8 +235,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             fun env' ps ha' hpe => (hag env' ps (hA env' ha') hpe).retop ht⟩) he
       refine ⟨k, agreeL_forDecl ?_, hw.congr fun nm => by
         obtain ⟨⟨x, t, q, i⟩, hd⟩ := Option.isSome_iff_exists.1 hd0
-        have hd' : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, q, i) := hd
-        simp only [statsS, forBlock, statsI, PEnv.enter_ecs, PEnv.enter_stags, PEnv.enter_tds, hd',
+        have hd' : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, q, i) := hd
+        simp only [statsS, forBlock, statsI, lsizeT_enter, PEnv.enter_stags, PEnv.enter_tds, hd',
           List.append_nil]
         rfl⟩
       rcases hcs with ⟨rfl, rfl⟩ | ⟨-, rfl⟩
@@ -521,7 +521,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             (ihA σ' env').2 rest s1 r s2' B' bs hr ha' hh' htx' hb' hl' hq
         have ha1 := ha.keep (kl l)
         have hh1 : HereAg σ { s with line := l } := hh.congr rfl rfl rfl
-        rcases hd : ldecl dm σ.ecs σ.stags σ.tds d with _ | r
+        rcases hd : ldecl (lsizeT dm σ) σ.stags σ.tds d with _ | r
         · have hok' := hok
           simp only [litemsOk, hd] at hok'
           rcases ht : ltagItem dm σ d with _ | ⟨σ1, o⟩
@@ -632,7 +632,7 @@ theorem elab_lstmtT (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
   ((lstmtClaim hs hc n σ env).1 st s cs s' hok ha htx he).2.1.fwdN hm hr hf
 
-/-- Whether a declaration may declare a tag (`ltagItem`, `ltagOf`):
+/-- Whether a declaration may declare a tag (`ltagItem`):
 `struct S;`, one whose specifier defines a structure or union type,
 with a tag or without, or an enumeration with a tag (§6.7.2.3p6, p7). -/
 def declTag : Ast.Decl → Bool
@@ -651,24 +651,31 @@ theorem ltagItem_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
   · simp [declTag] at h
   · rfl
 
-theorem tagsD_none_of {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
-    (tagsD dm σ d).tags = σ.tags := by
-  unfold tagsD
-  rcases e : ltagOf dm σ d with _ | σ1
-  · rcases e2 : lstatTy dm σ d with _ | ⟨σ1, d'⟩
-    · rfl
-    · obtain ⟨specs, ds, rfl, ⟨rfl, -⟩ | ⟨pre, u, o, members, hpre, rfl, -, -⟩⟩ := lstatTy_some e2
-      · rfl
-      · rcases hpre with rfl | rfl <;> simp [declTag] at h
-  · unfold ltagOf at e
-    split at e
-    · simp [declTag] at h
-    · simp [declTag] at h
-    · rename_i o _ _
-      cases o
-      · simp only [Option.some.injEq] at e; subst e; rfl
-      · simp [declTag] at h
-    · cases e
+theorem scopeD_noTag {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
+    (scopeD dm σ d).tags = σ.tags := by
+  unfold scopeD
+  rw [ltagItem_none_of h]
+  split
+  · rfl
+  · dsimp only
+    split
+    · rename_i h1
+      obtain ⟨o, items, c, rfl, h2⟩ := lenumDecl_some h1
+      obtain ⟨f, rfl, -⟩ := lenumerators_some h2
+      simp
+    · split
+      · rename_i h1
+        obtain ⟨x, t, c, -, rfl⟩ := ltdefDecl_some h1
+        rfl
+      · split
+        · rename_i h1
+          obtain ⟨d', h2, -⟩ := lstatDecl_some h1
+          obtain ⟨specs, ds, rfl, ⟨rfl, -⟩ | ⟨pre, u, o, members, hpre, rfl, -, -⟩⟩ := lstatTy_some h2
+          · rfl
+          · rcases hpre with rfl | rfl <;> simp [declTag] at h
+        · split
+          · simp [declTag] at h
+          · rfl
 
 mutual
 /-- A statement no block of which declares a tag (`declTag`):
@@ -708,7 +715,7 @@ theorem tagsS_noTag : ∀ (σ : PEnv) (st : Ast.Stmt), noTagDecl st = true →
   | σ, .forDecl d _ _ b, h => by
     simp only [noTagDecl, Bool.and_eq_true, Bool.not_eq_true'] at h
     simp only [tagsS, PEnv.adopt]
-    rw [tagsS_noTag _ b h.2, tagsD_none_of h.1]; rfl
+    rw [tagsS_noTag _ b h.2, scopeD_noTag h.1]; rfl
   | σ, .expr _, _ | σ, .goto _, _ | σ, .continue, _ | σ, .break, _ | σ, .return _, _ => by
     simp [tagsS]
 
@@ -720,7 +727,7 @@ theorem tagsI_noTag : ∀ (σ : PEnv) (items : List Ast.BlockItem), noTagDeclI i
     simp only [tagsI]; rw [tagsI_noTag _ rest h.2, tagsS_noTag σ s h.1]
   | σ, .decl _ d :: rest, h => by
     simp only [noTagDeclI, Bool.and_eq_true, Bool.not_eq_true'] at h
-    simp only [tagsI]; rw [tagsI_noTag _ rest h.2, tagsD_none_of h.1]
+    simp only [tagsI]; rw [tagsI_noTag _ rest h.2, scopeD_noTag h.1]
 end
 
 /-- **`elab_lstmt`**: `elab_lstmtT` for a statement no block of which

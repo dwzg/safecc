@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabDim
+import safecc.Front.Sem.ElabSize
 import safecc.Front.Sem.Fun
 
 /-!
@@ -1197,13 +1198,13 @@ theorem ltdeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Com
       obtain ⟨rfl, rfl⟩ := hD s h1 h2 h3 n di s' h4
       exact ⟨rfl, rfl, rfl⟩⟩
 
-theorem ldecl_some {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldecl_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {d : Ast.Decl}
     {x : String}
     {t : CType} {c : Bool} {i : Option Ast.Init}
-    (h : ldecl dm ec st td d = some (x, t, c, i)) : ∃ specs dr i0,
+    (h : ldecl sz st td d = some (x, t, c, i)) : ∃ specs dr i0,
     d = .decl specs [⟨dr, i0⟩] ∧ i = i0.map (unbraceAt t) ∧
-      ldeclr (lsize dm ec) st td specs dr = some (x, t, c) := by
+      ldeclr sz st td specs dr = some (x, t, c) := by
   unfold ldecl at h
   split at h
   · rename_i specs dr i'
@@ -1222,7 +1223,7 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
     {t : CType}
     {c : Bool}
-    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
+    {out : List Stmt} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
     (hnb : lnoBits σ.tags fuel t = true) (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
       s' = { s with
@@ -1235,7 +1236,7 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
   | none =>
     obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab hdr
     exact elabDecl_base (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1) hl
-      (hD s (sizeOk_lsize hs ha.ice.ofEcs) ha.stag ha.tdef) (by rw [ha.tenv]; exact hot)
+      (hD s (sizeOk_lsizeT hs ha.sz) ha.stag ha.tdef) (by rw [ha.tenv]; exact hot)
       (by rw [ha.tenv]; exact hnb) h
 
 theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
@@ -1247,7 +1248,7 @@ block. -/
 theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
     {t : CType} {c : Bool} {e : Ast.Expr}
-    {out : List Stmt} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some (.expr e)))
+    {out : List Stmt} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some (.expr e)))
     (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hl : 2 ≤ s.ids.length)
     (h : elabDecl d s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
@@ -1273,6 +1274,6 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
       · exact .inl ⟨ht, by rw [← unbraceAt_scalar ht]; exact hi.symm⟩
       · exact .inr ⟨⟨k, tag, rfl⟩, hi.symm⟩
     exact elabDecl_baseI (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1)
-      (hD s (sizeOk_lsize hs ha.ice.ofEcs) ha.stag ha.tdef) hl hx h
+      (hD s (sizeOk_lsizeT hs ha.sz) ha.stag ha.tdef) hl hx h
 
 end safecc.Front.Sem

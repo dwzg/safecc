@@ -201,6 +201,19 @@ def PEnv.member? (σ : PEnv) (k : CompositeKind) (tag f : String) : Option (Nat 
   | some (some r) => some r
   | _ => none
 
+/-- The members depend on the types in scope only. -/
+theorem memberOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
+    (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) :
+    ∀ n k tag f, σ'.memberOf? n k tag f = σ.memberOf? n k tag f
+  | 0, _, _, _ => rfl
+  | n + 1, k, tag, f => by
+    simp only [PEnv.memberOf?, PEnv.srcFields, ht, hb, hq, hf, memberOf_congr ht hq hb hf n]
+
+theorem member_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
+    (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : σ'.member? = σ.member? := by
+  funext k tag f
+  simp only [PEnv.member?, memberOf_congr ht hq hb hf]
+
 /-- The layout of a structure type as the fragment has it: an offset for
 each member; the members have distinct names (§6.2.3p1, §6.7p3); and
 each member lies before the next, so that no two overlap (§6.7.2.1p15).

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabTagBase
+import safecc.Front.Sem.ElabSize
 
 /-!
 # Enumeration constants declared by the elaborator
@@ -42,13 +43,13 @@ theorem checkFree_here {x : String} {s s' : Elab.St} {u : Unit}
 
 /-- **The enumerators as the elaborator declares them** (§6.7.2.2p3): a
 property of the identifiers of the surface semantics and the state of
-the elaborator that gives the enumeration constants and tags the
-integer constant expressions use (`IceAgrees`), and that is kept when
+the elaborator that gives what the integer constant expressions use of the
+identifiers and types in scope (`SzScope`), and that is kept when
 an identifier not declared in the innermost scope of the elaborator
 (§6.7p3) is bound to an enumeration constant in both, holds after the
 enumerators. -/
 theorem elabEnumerators_inv (hs : Sane dm) (P : PEnv → Elab.St → Prop)
-    (hI : ∀ σ s, P σ s → IceAgrees dm σ s)
+    (hI : ∀ σ s, P σ s → SzScope dm σ s)
     (hB : ∀ σ s x v, P σ s → s.ids.head?.bind (·.lookup x) = none →
       P (σ.bind x (.enumC v)) { s with ids := bindIds s.ids x (.enumConst v) }) :
     ∀ (n : Nat) (items : List Ast.Enumerator) (next : Int) (σ σ1 : PEnv) (s s' : Elab.St),
@@ -68,7 +69,7 @@ theorem elabEnumerators_inv (hs : Sane dm) (P : PEnv → Elab.St → Prop)
     obtain ⟨val, s1, h1, hk⟩ := st_bind_ok.1 he
     clear he
     obtain ⟨w, hw, hr, hl⟩ : ∃ w, (match v with
-        | some e => (iceVal dm σ e).map (·.2)
+        | some e => (iceT dm σ e).map (·.2)
         | none => some next) = some w ∧ dm.inRange .int w ∧
         lenumerators dm (σ.bind x (.enumC w)) rest (w + 1) = some σ1 := by
       simp only [lenumerators] at hl
@@ -87,7 +88,7 @@ theorem elabEnumerators_inv (hs : Sane dm) (P : PEnv → Elab.St → Prop)
         obtain ⟨⟨k, w'⟩, hi, rfl⟩ := Option.map_eq_some_iff.1 hw
         obtain ⟨c, s2, h2, h3⟩ := st_bind_ok.1 h1
         obtain ⟨k', x'⟩ := c
-        obtain ⟨rfl, -, rfl⟩ := elabICE_ice hs (hI σ s hp) hi h2
+        obtain ⟨rfl, -, rfl⟩ := elabICE_iceT hs (hI σ s hp) hi h2
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
         exact ⟨h3.1.symm, h3.2.symm⟩
     obtain ⟨rfl, rfl⟩ := key
@@ -97,7 +98,7 @@ theorem elabEnumerators_inv (hs : Sane dm) (P : PEnv → Elab.St → Prop)
       Prod.mk.injEq] at h2
     obtain ⟨e1, e2⟩ := h2
     subst e1 e2
-    have hd : s1.dm.inRange .int val := by rw [(hI σ s1 hp).dm]; exact hr
+    have hd : s1.dm.inRange .int val := by rw [(hI σ s1 hp).ice.dm]; exact hr
     simp only [hd, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hk2
     obtain ⟨u3, s3, h3, hk3⟩ := st_bind_ok.1 hk2
     clear hk2

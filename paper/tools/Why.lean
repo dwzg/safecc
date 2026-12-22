@@ -92,18 +92,18 @@ def exprStr : Nat → Ast.Expr → String
 
 def es (e : Ast.Expr) : String := exprStr 4 e
 
-/-- The innermost subexpression of `e` that `iceVal` does not take,
+/-- The innermost subexpression of `e` that `iceT` does not take,
 though it takes its operands. -/
 def iceWhy (dm : DataModel) (σ : PEnv) : Ast.Expr → Ast.Expr
   | e@(.paren a) | e@(.unary _ a) | e@(.cast _ a) | e@(.sizeofE a) =>
-    if (iceVal dm σ a).isNone then iceWhy dm σ a else e
+    if (iceT dm σ a).isNone then iceWhy dm σ a else e
   | e@(.binary _ a b) =>
-    if (iceVal dm σ a).isNone then iceWhy dm σ a
-    else if (iceVal dm σ b).isNone then iceWhy dm σ b else e
+    if (iceT dm σ a).isNone then iceWhy dm σ a
+    else if (iceT dm σ b).isNone then iceWhy dm σ b else e
   | e@(.cond c a b) =>
-    if (iceVal dm σ c).isNone then iceWhy dm σ c
-    else if (iceVal dm σ a).isNone then iceWhy dm σ a
-    else if (iceVal dm σ b).isNone then iceWhy dm σ b else e
+    if (iceT dm σ c).isNone then iceWhy dm σ c
+    else if (iceT dm σ a).isNone then iceWhy dm σ a
+    else if (iceT dm σ b).isNone then iceWhy dm σ b else e
   | e => e
 
 def ctyStr : CType → String
@@ -292,7 +292,7 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
       | some e, _ => some (exprWhy dm σ1 line "condition" e)
       | _, some e => some (exprWhy dm σ1 line "for-step" e)
       | none, none => stmtWhy dm σ1 line b
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, k, none) =>
       if !ldeclOk dm σ.enter x t then some { line, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr t }
       else if !lnoBits σ.tags Elab.fuel t then
@@ -319,7 +319,7 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
       -- the labels of the statement are distinct (`lswOk`, §6.8.4.2p3)
       (if lswOk dm σ c b then none
        else if ((swKind dm σ c).map fun k =>
-           decide (((swLabels dm k σ.ecs b).filter (· == .dflt)).length ≤ 1)).getD true then
+           decide (((swLabels dm k σ b).filter (· == .dflt)).length ≤ 1)).getD true then
          some { line, cat := "stmt:switch-case-twice", detail := "" }
        else some { line, cat := "stmt:switch-default-twice", detail := "" })
 
@@ -344,7 +344,7 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
           | .expr e => some (exprWhy dm σi l "initializer" e)
           | .list .. => some { line := l, cat := "init:list", detail := x ++ " : " ++ ctyStr T }
         else itemsWhy dm (σ0.bind x (.obj T c default)) rest
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, i) => obj σ x t c i
     | none =>
       match ltagItem dm σ d with
@@ -469,7 +469,7 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
       else if ldeclared σ x ret tys then unitWhy dm frame ptrs σ os rest
       else { line := l, cat := "file:prototype-redeclared", detail := x }
     | none =>
-      match lfileDecl dm σ.ecs σ.stags σ.tds dcl with
+      match lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl with
       | some (x, t, c, init, ext) =>
         if ext && init.isNone && (σ.ids x).isNone && !lknown os x && !implName x &&
             rest.all (lextOnly x) then
@@ -515,7 +515,7 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
                 if lassertOk dm σ dcl then unitWhy dm frame ptrs σ os rest
                 else match dcl with
                   | .assert e _ =>
-                    if (iceVal dm σ e).isSome then
+                    if (iceT dm σ e).isSome then
                       { line := l, cat := "file:static-assert-fails", detail := es e }
                     else { line := l, cat := "file:static-assert", detail := es (iceWhy dm σ e) }
                   | _ =>
@@ -536,7 +536,7 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
         | none =>
           if !lstatsOk dm σ' os B then { line := l, cat := "fun:block-statics", detail := x }
           else if lfunOk dm (σ'.withStats ptrs B) ret params consts body then
-            unitWhy dm frame ptrs (tagsS dm σ' (.compound body)) (os ++ B.map (·, true)) rest
+            unitWhy dm frame ptrs (tagsF dm σ' params consts body) (os ++ B.map (·, true)) rest
           else { line := l, cat := "fun:twin-mismatch", detail := x }
     | none =>
       let (c, s) := funDeclCat specs d

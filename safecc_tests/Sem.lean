@@ -773,10 +773,10 @@ theorem lblk {m : Mem} {items : List Ast.BlockItem} {t : Option Tgt} {r : LRes}
 -- §6.8.4.2p1: the controlling expression has integer type
 #guard !lstmtOk dm σp (.switch p .break)
 -- §6.8.4.2p3: the labels of a nested `switch` are its own
-#guard hasL dm (fun _ => none) (.case .int 10) (.compound [.stmt 1 (.case (c 10) .break)])
-#guard !hasL dm (fun _ => none) (.case .int 10) (.compound [.stmt 1 (.switch a (.case (c 10) .break))])
+#guard hasL dm PEnv.noIds (.case .int 10) (.compound [.stmt 1 (.case (c 10) .break)])
+#guard !hasL dm PEnv.noIds (.case .int 10) (.compound [.stmt 1 (.switch a (.case (c 10) .break))])
 -- but its ordinary labels are not (§6.8.6.1p1)
-#guard hasL dm (fun _ => none) (.named "L") (.compound [.stmt 1 (.switch a (.labeled "L" .break))])
+#guard hasL dm PEnv.noIds (.named "L") (.compound [.stmt 1 (.switch a (.labeled "L" .break))])
 -- §6.8.4.2p4: control jumps to `case 10`, falls through to `case 20`, and
 -- `break` ends the `switch` (§6.8.6.3p2)
 #guard (readInt dm (pset1 (pclr sm.1)) .int arr.2.1,
@@ -827,40 +827,40 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
   .decl specs [⟨.mk ptrs (.ident x), none⟩]
 
 -- §6.7.2p2: the type specifiers name a type in any order
-#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
+#guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "unsigned", .prim "int"] [] "x")).map
   (·.2.1)
   == some (.int .ulong)
-#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
+#guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
   (·.2.2.1)
   == some true
-#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
+#guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
+#guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
 -- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
 -- `const int`, and is not `const`
-#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
+#guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
   == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
-#guard (ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
+#guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
   (·.2.2.1) == some false
 -- §6.7.2.3p7: `struct S` names the structure type the tag `S` in scope
 -- declares, `const` or not; a tag of a union is not a structure tag
 -- (§6.7.2.3p2), and a tag not in scope is not of the fragment
-#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
+#guard (ldecl (lsize dm fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.qual "const", .suRef false "S"] [] "x")).map (·.2.1) == some (.composite .struct "S.1")
-#guard (ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
+#guard (ldecl (lsize dm fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.suRef false "S", .qual "const"] [[]] "p")).map (·.2.1)
   == some (.pointer { const := true } (.composite .struct "S.1"))
-#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
+#guard ldecl (lsize dm fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.suRef true "S"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
-#guard ldecl dm (fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
+#guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.suRef false "S"] [] "x") |>.isNone
+#guard ldecl (lsize dm fun _ => none) (fun t => if t = "S" then some (.struct, "S.1") else none) (fun _ => none)
   (dcl [.suRef false "S", .prim "int"] [] "x") |>.isNone
 -- §6.7.8p3: a typedef name names its type, `const` if it is or if the
 -- specifiers have `const`; an identifier that is no typedef name does not
-#guard (ldecl dm (fun _ => none) (fun _ => none)
+#guard (ldecl (lsize dm fun _ => none) (fun _ => none)
   (fun y => if y = "T" then some (.array (.int .int) 3, false) else none)
   (dcl [.typedefName "T", .qual "const"] [] "x")).map (fun r => (r.2.1, r.2.2.1))
   == some (.array (.int .int) 3, true)
-#guard ldecl dm (fun _ => none) (fun _ => none) (fun _ => none)
+#guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none)
   (dcl [.typedefName "T"] [] "x") |>.isNone
 
 -- §6.2.4p6: a block allocates its objects as it is entered, an object
@@ -3064,10 +3064,10 @@ def ltysOf (src : String) : Option (List CType) :=
 #guard lunitOf "enum { A }; int main(void) { switch (0) { int A; case A: return 1; } return 0; }"
   == none
 -- the label of a `switch` with the enumeration constants of its scope
-#guard hasLI Target.rv64.dataModel (fun _ => none) (.case .int 3)
+#guard hasLI Target.rv64.dataModel PEnv.noIds (.case .int 3)
   [.decl 0 (.decl [.enum none [.mk "A" (some (.const (.int 3 .int)))] false] []),
    .stmt 0 (.case (.ident "A") (.expr none))]
-#guard !hasLI Target.rv64.dataModel (fun x => if x = "A" then some 3 else none) (.case .int 3)
+#guard !hasLI Target.rv64.dataModel (PEnv.ofEcs fun x => if x = "A" then some 3 else none) (.case .int 3)
   [.decl 0 (.decl [.prim "int"] [⟨.mk [] (.ident "A"), none⟩]),
    .stmt 0 (.case (.ident "A") (.expr none))]
 -- in the size of an array (§6.7.6.2p1, §6.6p6), at file scope and in a block
@@ -3351,7 +3351,7 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
     ∃ c, t = .composite (if u then .union else .struct) c ∧
       σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
       HereAg σ1 s' ∧ s'.bitFields = σ1.bits := by
-  obtain ⟨c, ht, hst, -, hB, -⟩ := ldefine_elabB hs n (BlockTagsP.ofAgrees ha hh) ha.dm hl2 hd he
+  obtain ⟨c, ht, hst, -, hB, -⟩ := ldefine_elabB hs n (BlockTagsP.ofAgrees ha hh) ha.dm hl2 ha.tdef ha.ice.ofEcs hd he
   exact ⟨c, ht, hst, hB.here, hB.bits⟩
 
 -- a structure type with a tag defined in a member list in a block: its
@@ -3422,10 +3422,10 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 #guard lunitOf "struct S { unsigned f : 3; }; int main(void) { struct S s; return sizeof s.f; }" == none
 #guard lunitOf "int f(void) { return 0; } int main(void) { return sizeof f; }" == none
 #guard lunitOf "struct T; int main(void) { return sizeof(struct T); }" == none
--- not yet of the fragment: a tag or an object in an integer constant
--- expression
-#guard lunitOf "struct S { int a; }; int main(void) { char b[sizeof(struct S)]; return 0; }" == none
-#guard lunitOf "int main(void) { int a[3]; char b[sizeof a]; return 0; }" == none
+-- of a tagged type or an object in an integer constant expression
+-- (§6.6p6)
+#guard lunitOf "struct S { int a; }; int main(void) { char b[sizeof(struct S)]; return 0; }" == some ["main"]
+#guard lunitOf "int main(void) { int a[3]; char b[sizeof a]; return 0; }" == some ["main"]
 
 -- flexible array members (§6.7.2.1p18): the size is as if the array were
 -- omitted, but for the padding its alignment asks; the other members are
@@ -4832,5 +4832,54 @@ int main(void) { op g = inc; void (*n)(void) = 0; int r = 0; for (int i = 0; i <
 #guard bothReject "int f(void) { return 0; } int g(void) { return 1; } int main(void) { return f < g; }"
 #guard bothReject "int f(void) { return 0; } int main(void) { return f > (void *)0; }"
 #guard bothReject "int f(void) { return 0; } int main(void) { int *p = 0; return (1 ? f : p) == 0; }"
+
+/-! ## `sizeof` of what is in scope in integer constant expressions -/
+
+-- `sizeof` of objects, elements and members, and of typedef and tagged
+-- types, in the values of enumerators, the sizes of arrays, static
+-- assertions and `case` labels through enumerators (§6.6p6, §6.5.3.4p2), at
+-- file scope and in blocks
+def szConst : String := "typedef struct block { struct block *next; unsigned size; char tag[6]; } block_t; typedef unsigned long long word;
+enum { HEAP = 256, BW = sizeof(word) / 2 }; static block_t heap[HEAP / sizeof(block_t)]; static short tab[] = { 3, 1, 4, 1, 5 };
+enum { NTAB = sizeof tab / sizeof tab[0], NHEAP = sizeof heap / sizeof *heap }; static int copy[NTAB + sizeof heap[0].tag]; typedef int row_t[sizeof(struct block) / sizeof(int)];
+_Static_assert(sizeof(block_t) == 24 && _Alignof(block_t) == 8 && sizeof copy == 44, \"layout\");
+static int pick(int x) { struct p { char c; int v[3]; } s, *q = &s; enum { A = sizeof s, B = sizeof q->v / sizeof(q->v)[0], C = sizeof(struct p) + 1, D = _Alignof(struct p) + sizeof(row_t) };
+  switch (x) { case A: return 1; case B: return 2; case C: return 3; case D: return 4; case NTAB: return 5; default: return 6; } }
+int main(void) { static const unsigned char msg[] = { 9, 8, 7 }; enum { N = sizeof msg / sizeof msg[0], M = N * (sizeof(word)) }; int a[N], b[sizeof a / sizeof a[0] + 1], sum = 0;
+  for (int i = 0; i < N; i++) { enum { K = sizeof i }; char z[K * 2]; a[i] = msg[i]; sum += a[i] + (int)sizeof z; } { typedef char word; enum { M = sizeof(word) }; char w[M]; sum += sizeof w + M; }
+  b[N] = 1; return sum + b[N] + M + BW + NHEAP + pick(16) + pick(3) * 2 + pick(17) + pick(28) + pick(5) + pick(99); }"
+#guard lunitOf szConst == some ["pick", "main"]
+#guard coreRun szConst == some 112
+-- an object that is not in scope yet (§6.2.1p7), an incomplete type
+-- (§6.5.3.4p1), a function (§6.5.3.4p1), a value that is no constant
+-- (§6.6p6) and a static assertion that fails (§6.7.10p2)
+#guard bothReject "int main(void) { enum { N = sizeof a }; int a[2]; return N; }"
+#guard bothReject "struct s; enum { N = sizeof(struct s) }; int main(void) { return N; }"
+#guard bothReject "int f(void) { return 1; } enum { N = sizeof f }; int main(void) { return N; }"
+#guard bothReject "int main(void) { int a[2] = { 1, 2 }; enum { N = a[0] }; return N; }"
+#guard bothReject "typedef int t; _Static_assert(sizeof(t) == 8, \"no\"); int main(void) { return 0; }"
+-- two enumerators of the same value in `case` labels (§6.8.4.2p3)
+#guard bothReject "int main(void) { int a[2]; switch (3) { enum { A = sizeof a, B = sizeof(long) }; case A: return 1; case B: return 2; } return 0; }"
+-- a type declared in a block hides a typedef name there (§6.2.1p4)
+#guard bothReject "typedef int t; int main(void) { int t = 1; enum { N = sizeof(t) + 0 }; struct s { t x; }; return N; }"
+
+/-! ## Typedef names in the member lists of blocks -/
+
+-- the members of a structure defined in a block may be of types that
+-- typedef names in scope name (§6.7.8p3), those of the block and of the
+-- parameters' scope among them, and arrays of constant sizes (§6.7.6.2p1)
+def tdMember : String := "typedef unsigned char u8; typedef enum { IDLE, BUSY = 5, DONE } state_t; typedef int (*act)(int); typedef struct { short x, y; } pt; enum { CAP = 4 };
+static int twice(int v) { return 2 * v; } static int neg(int v) { return -v; }
+static int fill(int n, const pt *from) { struct { pt p; int d; } stack[CAP * 2]; int top = 0, r = 0; stack[top].p = *from; stack[top++].d = n;
+  while (top) { pt q = stack[--top].p; int d = stack[top].d; r += q.x + q.y; if (d) { stack[top].p = q; stack[top].p.x++; stack[top++].d = d - 1; } } return r; }
+int main(void) { static const struct { state_t from, to; act f; u8 bytes[CAP]; } script[] = { { IDLE, BUSY, twice, { 1, 2 } }, { BUSY, DONE, neg, { 3, [3] = 4 } }, { DONE, IDLE, 0, { 5 } } };
+  typedef short u8; struct in { u8 v; struct { state_t s; u8 w[2]; } n; union { u8 a; int b; }; }; struct in z = { 7, { DONE, { 1, 2 } }, { .b = 70000 } }; int r = 0;
+  for (unsigned i = 0; i < sizeof script / sizeof script[0]; i++) { r += script[i].from * 3 + script[i].to; if (script[i].f != 0) r += script[i].f(10); for (int j = 0; j < CAP; j++) r += script[i].bytes[j]; }
+  { typedef long state_t; struct in2 { state_t s; }; r += sizeof(struct in2); } pt o = { 1, 2 }; r += fill(3, &o); return r + z.v + z.n.s + z.n.w[1] + (z.b == 70000) + (z.a == 4464) + sizeof(struct in) / 4; }"
+#guard lunitOf tdMember == some ["twice", "neg", "fill", "main"]
+#guard coreRun tdMember == some 116
+-- a parameter hides a typedef name in the body (§6.2.1p4)
+#guard bothReject "typedef int t; int f(int t) { struct { t x; } s = { 1 }; return s.x; } int main(void) { return f(1); }"
+#guard bothReject "int main(void) { struct { unknown x; } s; return 0; }"
 
 end SemTests

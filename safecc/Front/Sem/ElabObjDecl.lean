@@ -79,13 +79,13 @@ identifier denotes it, with the type `declareObj` gives, the composite
 of the types of its declarations (§6.2.7p4); with an initializer, the
 object is in scope in it (§6.2.1p7), and the constant initializer
 (`staticInit`, §6.7.9p4) defines it (§6.9.2p1). -/
-theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
+theorem elabDecl_fileObj {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator}
     {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
     {out : List Stmt} {stg : Option String} {lk : List (String × Ident × Bool)}
-    (hs : Sane dm) (hia : IceAgrees dm (PEnv.ofEcs ec) s)
-    (hd : ldecl dm ec st td (.decl specs' ds) = some (x, t, c, init))
+    (hia : SizeOk sz s)
+    (hd : ldecl sz st td (.decl specs' ds) = some (x, t, c, init))
     (hstg : stg = none ∨ stg = some "extern" ∨ stg = some "static")
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
@@ -130,7 +130,7 @@ theorem elabDecl_fileObj {ec : String → Option Int} {st : String → Option (C
   obtain ⟨rfl, rfl⟩ := h
   obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
-  obtain ⟨rfl, rfl⟩ := hD s1 (sizeOk_lsize hs hia) ht htd _ _ _ h5
+  obtain ⟨rfl, rfl⟩ := hD s1 hia ht htd _ _ _ h5
   simp only [hft, hT, hAR, Bool.false_eq_true, ↓reduceIte, Bool.or_self] at h4
   obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
   cases checkFree_ok h6

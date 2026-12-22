@@ -1297,6 +1297,14 @@ theorem enumOf_erase (o : Option PDen) : enumOf (o.map PDen.erase) = enumOf o :=
   · rfl
   · cases d <;> rfl
 
+theorem PEnv.erase_sim (σ : PEnv) : σ.erase.Sim σ :=
+  ⟨fun y => by simp only [PEnv.erase]; rcases σ.ids y with _ | (_ | _ | _ | _) <;> rfl, rfl⟩
+
+theorem PEnv.Sim.of_erase {σ τ : PEnv} (h : τ.erase = σ.erase) : τ.Sim σ :=
+  (PEnv.erase_sim τ).symm.trans (h ▸ PEnv.erase_sim σ)
+
+@[simp] theorem lsizeT_erase (σ : PEnv) : lsizeT dm σ.erase = lsizeT dm σ := lsizeT_sim σ.erase_sim
+
 /-- The enumeration constants an enumeration declares do not depend on
 where the objects in scope are. -/
 theorem lenumerators_erase : ∀ (σ τ : PEnv) (items : List Ast.Enumerator) (n : Int),
@@ -1304,11 +1312,7 @@ theorem lenumerators_erase : ∀ (σ τ : PEnv) (items : List Ast.Enumerator) (n
     (lenumerators dm τ items n).map PEnv.erase = (lenumerators dm σ items n).map PEnv.erase
   | σ, τ, [], n, h => by simp [lenumerators, h]
   | σ, τ, .mk x v :: rest, n, h => by
-    have hi : ∀ e, iceVal dm τ e = iceVal dm σ e := fun e => by
-      refine iceVal_congr dm σ (fun y => ?_) (by simpa using congrArg PEnv.stags h) e
-      have := congrArg (fun ρ : PEnv => enumOf (ρ.ids y)) h
-      simpa [enumOf_erase] using this
-    simp only [lenumerators, hi]
+    simp only [lenumerators, iceT_sim (PEnv.Sim.of_erase h)]
     split
     · split
       · exact lenumerators_erase _ _ rest _ (by rw [PEnv.erase_bindD, PEnv.erase_bindD, h])
@@ -1319,11 +1323,7 @@ theorem lenumerators_erase : ∀ (σ τ : PEnv) (items : List Ast.Enumerator) (n
 are. -/
 theorem ltdef_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) :
     ltdef dm τ d = ltdef dm σ d := by
-  have e1 : τ.ecs = σ.ecs := by rw [← PEnv.erase_ecs τ, h, PEnv.erase_ecs]
-  have e2 : τ.tds = σ.tds := by rw [← PEnv.erase_tds τ, h, PEnv.erase_tds]
-  have e3 : τ.stags = σ.stags := by rw [← PEnv.erase_stags τ, h, PEnv.erase_stags]
-  have e4 : τ.tags = σ.tags := by rw [← PEnv.erase_tags τ, h, PEnv.erase_tags]
-  unfold ltdef; rw [e1, e2, e3, e4]
+  exact ltdef_sim (PEnv.Sim.of_erase h) d
 
 theorem ltdefDecl_erase (σ τ : PEnv) (d : Ast.Decl) (h : τ.erase = σ.erase) :
     (ltdefDecl dm τ d).map PEnv.erase = (ltdefDecl dm σ d).map PEnv.erase := by
@@ -1346,26 +1346,21 @@ theorem PEnv.withTy_erase (σ τ : PEnv) : (σ.withTy τ).erase = σ.erase.withT
 theorem PEnv.erase_enter (σ : PEnv) : σ.erase.enter = σ.enter.erase := rfl
 
 theorem tagsS_erase (σ : PEnv) (st : Ast.Stmt) : tagsS dm σ.erase st = (tagsS dm σ st).erase := by
-  rw [show σ.erase = σ.erase.withTy σ from rfl, tagsS_withTy, tagsS_eq dm σ st]
-  rfl
-
-theorem tagsI_erase (σ : PEnv) (items : List Ast.BlockItem) :
-    tagsI dm σ.erase items = (tagsI dm σ items).erase := by
-  rw [show σ.erase = σ.erase.withTy σ from rfl, tagsI_withTy, tagsI_eq dm σ items]
+  rw [tagsS_eq dm σ.erase st, (tagsS_sim σ.erase_sim st).withTy_eq, tagsS_eq dm σ st]
   rfl
 
 theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
 
 theorem ltagItem_eq {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Bool × Option Ast.Init)}
     (h : ltagItem dm σ d = some (σ1, o)) : σ1 = σ.withTy σ1 := by
-  have h2 := ltagItem_withTy dm σ σ d rfl
+  have h2 := ltagItem_withTy dm σ σ d (.refl σ)
   rw [PEnv.withTy_self, h] at h2
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
   exact h2.1
 
 theorem ltagItem_erase (σ : PEnv) (d : Ast.Decl) :
     ltagItem dm σ.erase d = (ltagItem dm σ d).map fun r => (r.1.erase, r.2) := by
-  rw [show σ.erase = σ.erase.withTy σ from rfl, ltagItem_withTy _ _ _ _ (PEnv.erase_ecs σ)]
+  rw [show σ.erase = σ.erase.withTy σ from rfl, ltagItem_withTy _ _ _ _ σ.erase_sim.ids]
   rcases h : ltagItem dm σ d with _ | ⟨σ1, o⟩
   · rfl
   · simp only [Option.map_some]
@@ -1390,7 +1385,7 @@ theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
     (lstatItem dm σ.erase d).map PEnv.erase = (lstatItem dm σ d).map PEnv.erase := by
   unfold lstatItem
   rw [show σ.erase = σ.erase.withTy σ from rfl,
-    lstatDecl_withTy _ _ _ _ (PEnv.erase_ecs σ) (PEnv.erase_tds σ)]
+    lstatDecl_withTy _ _ _ _ σ.erase_sim.ids]
   rcases h : lstatDecl dm σ d with _ | ⟨σ1, x, t, c, i⟩
   · rfl
   · obtain ⟨d', h1, -⟩ := lstatDecl_some h
@@ -1420,7 +1415,8 @@ theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
       · rfl
 
 theorem lswOk_erase (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm σ.erase c b = lswOk dm σ c b := by
-  simp only [lswOk, swKind, qty_erase, PEnv.erase_ecs]
+  have hl : ∀ k, swLabels dm k σ.erase b = swLabels dm k σ b := fun k => swLabels_sim dm k σ.erase_sim b
+  simp only [lswOk, swKind, qty_erase, hl]
 
 mutual
 /-- Whether a statement is of the fragment does not depend on where
@@ -1443,7 +1439,7 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .case e b => by simp [lstmtOk, lstmtOk_erase σ b]
   | σ, .switch c b => by simp [lstmtOk, swKind, qty_erase, lstmtOk_erase σ b, lswOk_erase]
   | σ, .forDecl d c st b => by
-    simp only [lstmtOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
+    simp only [lstmtOk, PEnv.erase_stags, lsizeT_erase, PEnv.erase_tds]
     rw [PEnv.erase_enter]
     split
     · rename_i x t k h
@@ -1469,7 +1465,7 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
   | σ, .stmt _ s :: rest => by
     simp [litemsOk, lstmtOk_erase σ s, tagsS_erase, litemsOk_erase (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
-    simp only [litemsOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
+    simp only [litemsOk, PEnv.erase_stags, lsizeT_erase, PEnv.erase_tds]
     split
     · rename_i x t c h
       rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
@@ -1516,8 +1512,8 @@ end
 /-- A declaration of block items of the fragment that declares an
 object. -/
 theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
-    (h : litemsOk dm σ (.decl l d :: rest) = true) (hd0 : (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true) :
-    ∃ x t c i, ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) = true ∧
+    (h : litemsOk dm σ (.decl l d :: rest) = true) (hd0 : (ldecl (lsizeT dm σ) σ.stags σ.tds d).isSome = true) :
+    ∃ x t c i, ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) = true ∧
       litemsOk dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default)) rest = true := by
   simp only [litemsOk] at h
   split at h
@@ -1537,17 +1533,17 @@ it is equivalent to is, where the declaration declares an object
 (§6.8.5p3, §6.8.5.3p1). -/
 theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
     (h : lstmtOk dm σ (.forDecl d c st b) = true) :
-    (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
+    (ldecl (lsizeT dm σ) σ.stags σ.tds d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
   simp only [lstmtOk] at h
   simp only [forBlock, litemsOk]
   split at h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
-    rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
+    rw [show σ.enter.stags = σ.stags from rfl, lsizeT_enter, PEnv.enter_tds, hd]
     simpa [litemsOk, lstmtOk, show σ.enter.bits = σ.bits from rfl] using h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
-    rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
+    rw [show σ.enter.stags = σ.stags from rfl, lsizeT_enter, PEnv.enter_tds, hd]
     simpa [litemsOk, lstmtOk, show σ.enter.bits = σ.bits from rfl] using h
   · cases h
 

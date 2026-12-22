@@ -531,7 +531,7 @@ def ltagStatic (dm : DataModel) (σ : PEnv) (pre : List Ast.Spec) (u : Bool) (ta
   match ldefineT dm σ u tag members, ds with
   | some _, [] => none
   | some σ1, _ =>
-    match ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl (pre ++ [.suRef u (tagOf tag)]) ds) with
+    match ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl (pre ++ [.suRef u (tagOf tag)]) ds) with
     | some r => if r.2.2.2.isNone && lincomplete r.2.1 then none else some (σ1, some r)
     | none => none
   | none, _ => none
@@ -559,7 +559,7 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     match ldefineT dm σ u tag members, ds with
     | some σ1, [] => if tag.isSome then some (σ1, none) else none
     | some σ1, _ =>
-      (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
+      (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
     | none, _ => none
   | .decl [.storage "static", .su u tag members] ds => ltagStatic dm σ [] u tag members ds
   | .decl [.storage "static", .qual "const", .su u tag members] ds =>
@@ -568,7 +568,7 @@ def ltagDecl (dm : DataModel) (σ : PEnv) :
     match ldefineT dm σ u tag members, ds with
     | some _, [] => none
     | some σ1, _ =>
-      (ldecl dm σ1.ecs σ1.stags (fun _ => none)
+      (ldecl (lsizeT dm σ1) σ1.stags σ1.tds
         (.decl [.qual "const", .suRef u (tagOf tag)] ds)).map fun r => (σ1, some r)
     | none, _ => none
   | _ => none
@@ -586,7 +586,7 @@ def lenumObj (dm : DataModel) (σ : PEnv) :
     match lenumDecl dm σ (.decl [.enum o items c] []) with
     | some σ1 =>
       if (lenumIds items).all (fun y => (σ.ids y).isNone) then
-        (ldecl dm σ1.ecs σ1.stags (fun _ => none) (.decl [.prim "int"] [d])).map fun r => (σ1, r)
+        (ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.prim "int"] [d])).map fun r => (σ1, r)
       else none
     | none => none
   | _ => none
@@ -607,20 +607,20 @@ def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Bool) : Bool :=
 
 /-- A static assertion of the fragment (§6.7.10), with the identifiers
 `σ`: its constant expression is an integer constant expression
-(§6.7.10p1, §6.6p6) of the fragment (`iceVal`), whose value does not
+(§6.7.10p1, §6.6p6) of the fragment (`iceT`), whose value does not
 compare equal to 0 (§6.7.10p2). A static assertion whose value is 0
 violates the constraint (§6.7.10p2), and one whose expression is not an
 integer constant expression the syntax (§6.7.10p1): neither is of the
 fragment. It declares nothing (§6.7p2). -/
 def lassertOk (dm : DataModel) (σ : PEnv) : Ast.Decl → Bool
   | .assert e _ =>
-    match iceVal dm σ e with
+    match iceT dm σ e with
     | some (_, v) => v != 0
     | none => false
   | .decl .. => false
 
 theorem lassertOk_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} (h : lassertOk dm σ d = true) :
-    ∃ e msg k v, d = .assert e msg ∧ iceVal dm σ e = some (k, v) ∧ v ≠ 0 := by
+    ∃ e msg k v, d = .assert e msg ∧ iceT dm σ e = some (k, v) ∧ v ≠ 0 := by
   unfold lassertOk at h
   split at h
   · rename_i e msg
@@ -674,21 +674,21 @@ both linkages is undefined, §6.2.2p7, and rejected), and which, as a
 tentative definition, is not of an incomplete type (§6.9.2p3). Its
 identifier, type, whether it is `const`-qualified, its initializer, and
 whether it is declared with `extern`. -/
-def lfileDecl (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+def lfileDecl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (dcl : Ast.Decl) :
     Option (String × CType × Bool × Option Ast.Init × Bool) :=
-  match ldecl dm ec st td dcl with
+  match ldecl sz st td dcl with
   | some (x, t, c, init) => some (x, t, c, init, false)
   | none =>
     match lextern dcl with
     | some d =>
-      match ldecl dm ec st td d with
+      match ldecl sz st td d with
       | some (x, t, c, none) => some (x, t, c, none, true)
       | _ => none
     | none =>
       match lstatic dcl with
       | some d =>
-        match ldecl dm ec st td d with
+        match ldecl sz st td d with
         | some (x, t, c, init) =>
           if init.isNone && lincomplete t then none else some (x, t, c, init, false)
         | none => none
@@ -876,7 +876,7 @@ def statsS (dm : DataModel) (σ : PEnv) (nm : String → Option String) : Ast.St
   | .default t | .switch _ t => statsS dm σ nm t
   | .ifElse _ t e => statsS dm σ nm t ++ statsS dm (tagsS dm σ t) nm e
   | .forDecl d _ _ b =>
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, i) =>
       statsS dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default))
         (nmBind nm x none) b
@@ -889,7 +889,7 @@ def statsI (dm : DataModel) (σ : PEnv) (nm : String → Option String) :
   | [] => []
   | .stmt _ s :: rest => statsS dm σ nm s ++ statsI dm (tagsS dm σ s) nm rest
   | .decl _ d :: rest =>
-    match ldecl dm σ.ecs σ.stags σ.tds d with
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, i) =>
       statsI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default))
         (nmBind nm x none) rest
@@ -920,6 +920,36 @@ of `σ`, and the parameters. -/
 def lfunIn (σ : PEnv) (ret : CType) (params : List (String × CType)) (consts : List String) : PEnv :=
   params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
     { σ with ret := ret, here := [] }
+
+/-- The scope of the body of a function is the same in the same scopes,
+whatever the function returns. -/
+theorem lfunIn_sim {σ τ : PEnv} (h : σ.Sim τ) (r r' : CType) (ps : List (String × CType))
+    (cs : List String) : (lfunIn σ r ps cs).Sim (lfunIn τ r' ps cs) := by
+  have key : ∀ (l : List (String × CType)) {σ τ : PEnv}, σ.Sim τ →
+      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) σ).Sim
+        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ) := by
+    intro l
+    induction l with
+    | nil => exact fun h => h
+    | cons a l ih => exact fun h => ih (h.bind a.1 rfl)
+  refine key ps ⟨h.ids, ?_⟩
+  conv => rhs; rw [h.withTy]
+  rfl
+
+/-- The identifiers `σ` in scope after a function definition with the
+parameters `params`, those named in `consts` `const`, and the body `body`,
+with the structure and union types its blocks declare (`tagsI`,
+`PEnv.adopt`): the parameters are in scope there (§6.2.1p4), and hide the
+typedef names they are called as. -/
+def tagsF (dm : DataModel) (σ : PEnv) (params : List (String × CType)) (consts : List String)
+    (body : List Ast.BlockItem) : PEnv :=
+  σ.adopt (tagsI dm (lfunIn σ .void params consts) body)
+
+/-- A function definition leaves the identifiers in scope, but for its own,
+which `tagsF` does not declare. -/
+@[simp] theorem tagsF_ids (dm : DataModel) (σ : PEnv) (params : List (String × CType))
+    (consts : List String) (body : List Ast.BlockItem) :
+    (tagsF dm σ params consts body).ids = σ.ids := rfl
 
 /-- The objects with static storage duration that the blocks of a
 function definition declare (`statsI`), with the identifiers `σ` in scope
@@ -1028,7 +1058,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
       else if ldeclared σ x ret tys then lunitA dm frame ptrs σ os rest
       else none
     | none =>
-      match lfileDecl dm σ.ecs σ.stags σ.tds dcl with
+      match lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl with
       | some (x, t, c, init, ext) =>
         if ext && init.isNone && (σ.ids x).isNone && !lknown os x && !implName x &&
             rest.all (lextOnly x) then
@@ -1085,7 +1115,7 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
           lfunOk dm (σ'.withStats ptrs B) ret params consts body
         && !implName x && lstatsOk dm σ' os B
       then
-        (lunitA dm frame ptrs (tagsS dm σ' (.compound body)) (os ++ B.map (·, true)) rest).bind fun r =>
+        (lunitA dm frame ptrs (tagsF dm σ' params consts body) (os ++ B.map (·, true)) rest).bind fun r =>
           if x ∈ r.1.map (·.1) then none
           else some ((x, { σ := σ'.withStats ptrs B, ret, params, body, frame := frame x, consts, regs := lregs d }) :: r.1, r.2)
       else none
