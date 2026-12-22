@@ -432,7 +432,7 @@ def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Op
     .function r.2.1 r.2.2 false
 
 /-- The declaration specifiers `specs`, which name a type, and a declarator
-of a declaration of the fragment (§6.7.6), either
+(§6.7.6), either
 * an identifier with pointer declarators whose qualifiers are `const`
   (`ptrDecl`, §6.7.6.1p1) and array declarators (`ldirect`, §6.7.6.2p3),
   whose sizes `sz` gives, of the type of the specifiers (`lbaseP`); or
@@ -442,7 +442,7 @@ of a declaration of the fragment (§6.7.6), either
   `lfnTy` (§6.7.6.3p5), so a pointer to such a function, an array of them,
   or a pointer to such a pointer.
 Its identifier, its type, and whether that type is `const`-qualified. -/
-def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+def ldeclr1 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × Bool)
   | .mk ptrs (.func (.paren (.mk (q :: qs) dd)) pps false) =>
@@ -462,6 +462,82 @@ def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
     | none => none
+
+/-- A direct declarator of an array whose innermost part is a declarator
+with at least one pointer declarator in parentheses, `(*d)[n1][n2]`
+(§6.7.6p6, §6.7.6.2p3), from the type `t`: the type of the array, from the
+outermost size on, each an integer constant expression greater than zero
+(§6.7.6.2p1), whose values `sz` gives, and the pointer declarators and the
+direct declarator in the parentheses, which declare a pointer to the array,
+an array of such pointers or a pointer to such a pointer (§6.7.6.1p1). -/
+def lptrArr (sz : Ast.Expr → Option Int) :
+    CType → Ast.DirectDecl → Option (CType × List (List String) × Ast.DirectDecl)
+  | t, .paren (.mk (q :: qs) d) => some (t, q :: qs, d)
+  | t, .array d [] (some e) =>
+    match sz e with
+    | some v => if 0 < v then lptrArr sz (.array t v.toNat) d else none
+    | none => none
+  | _, _ => none
+
+/-- The declaration specifiers `specs`, which name a type, and a declarator
+of a declaration of the fragment (§6.7.6): one that `ldeclr1` reads, or a
+pointer to an array, `T (*x)[n]` (`lptrArr`), whose elements are
+`const`-qualified where the specifiers and the pointer declarators before
+the parentheses say so (§6.7.3p9). Its identifier, its type, and whether
+that type is `const`-qualified. -/
+def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) (d : Ast.Declarator) :
+    Option (String × CType × Bool) :=
+  match ldeclr1 sz st td specs d with
+  | some r => some r
+  | none =>
+    match d with
+    | .mk ptrs dd =>
+      match lbaseP st td specs ptrs with
+      | some tc0 =>
+        if ptrs.all (·.all (· == "const")) && !(ptrs.isEmpty && funTy tc0.1) then
+          let tc := ptrDecl tc0 ptrs
+          match lptrArr sz tc.1 dd with
+          | some (t, q :: qs, d') =>
+            if (q :: qs).all (·.all (· == "const")) then
+              let tc' := ptrDecl (t, tc.2) (q :: qs)
+              (ldirect sz tc'.1 d').map fun (x, t) => (x, t, tc'.2)
+            else none
+          | _ => none
+        else none
+      | none => none
+
+/-- What a pointer to an array reads (`ldeclr`). -/
+theorem ldeclr_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Bool} (h : ldeclr sz st td specs d = some r) :
+    ldeclr1 sz st td specs d = some r ∨
+    ∃ ptrs dd tc0 t q qs d', d = .mk ptrs dd ∧ lbaseP st td specs ptrs = some tc0 ∧
+      ptrs.all (·.all (· == "const")) = true ∧
+      lptrArr sz (ptrDecl tc0 ptrs).1 dd = some (t, q :: qs, d') ∧
+      (q :: qs).all (·.all (· == "const")) = true ∧
+      (ldirect sz (ptrDecl (t, (ptrDecl tc0 ptrs).2) (q :: qs)).1 d').map (fun (x, u) =>
+        (x, u, (ptrDecl (t, (ptrDecl tc0 ptrs).2) (q :: qs)).2)) = some r := by
+  obtain ⟨ptrs, dd⟩ := d
+  unfold ldeclr at h
+  rcases h1 : ldeclr1 sz st td specs (.mk ptrs dd) with _ | r1 <;> rw [h1] at h
+  · right
+    dsimp only at h
+    rcases hb : lbaseP st td specs ptrs with _ | tc0 <;> rw [hb] at h
+    · cases h
+    dsimp only at h
+    split at h
+    · rename_i hp
+      rcases ha : lptrArr sz (ptrDecl tc0 ptrs).1 dd with _ | ⟨t, _ | ⟨q, qs⟩, d'⟩ <;> rw [ha] at h
+      · cases h
+      · cases h
+      dsimp only at h
+      split at h
+      · rename_i hq
+        exact ⟨_, _, tc0, t, q, qs, d', rfl, hb, (Bool.and_eq_true_iff.1 hp).1, ha, hq, h⟩
+      · cases h
+    · cases h
+  · cases h; exact .inl rfl
 
 /-- The declaration specifiers `specs` and a declarator of a typedef
 declaration of the fragment (§6.7.8): a declarator of a declaration of an
@@ -1219,12 +1295,11 @@ theorem lprotoDecl_lbaseP {st : String → Option (CompositeKind × String)}
     · exact ⟨_, _, hb⟩
   · cases h
 
-/-- The specifiers of a declaration of the fragment name a type. -/
-theorem ldeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+theorem ldeclr1_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {r : String × CType × Bool} (h : ldeclr sz st td specs d = some r) :
+    {r : String × CType × Bool} (h : ldeclr1 sz st td specs d = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
-  unfold ldeclr at h
+  unfold ldeclr1 at h
   split at h
   · split at h
     · rename_i hf
@@ -1234,6 +1309,15 @@ theorem ldeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (Co
   · split at h
     · rename_i hb; exact ⟨_, _, hb⟩
     · cases h
+
+/-- The specifiers of a declaration of the fragment name a type. -/
+theorem ldeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Bool} (h : ldeclr sz st td specs d = some r) :
+    ∃ ps tc, lbaseP st td specs ps = some tc := by
+  rcases ldeclr_some h with h | ⟨ptrs, dd, tc0, t, q, qs, d', rfl, hb, -⟩
+  · exact ldeclr1_lbaseP h
+  · exact ⟨_, _, hb⟩
 
 theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
@@ -1355,31 +1439,6 @@ theorem lfnTy_noTd {st : String → Option (CompositeKind × String)}
     lfnTy st td specs ptrs pps = some t := by
   obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
   simp only [lfnTy, lprotoDecl_noTd hr, Option.map_some]
-
-theorem ldeclr_noTd {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {r : String × CType × Bool} (h : ldeclr sz st (fun _ => none) specs d = some r) :
-    ldeclr sz st td specs d = some r := by
-  unfold ldeclr at h ⊢
-  split at h
-  · split at h
-    · rename_i hf
-      rw [lfnTy_noTd hf]
-      exact h
-    · cases h
-  · split at h
-    · rename_i hb; simp only [lbaseP_noTd hb]; exact h
-    · cases h
-
-theorem ldecl_noTd {sz : Ast.Expr → Option Int}
-    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init}
-    (h : ldecl sz st (fun _ => none) d = some r) : ldecl sz st td d = some r := by
-  unfold ldecl at h ⊢
-  split at h
-  · obtain ⟨r', h1, rfl⟩ := Option.map_eq_some_iff.1 h
-    simp only [ldeclr_noTd h1, Option.map_some]
-  · cases h
 
 /-- The enumerators of an enumeration declare enumeration constants and
 nothing else (§6.7.2.2p3): the identifiers after them are those before,

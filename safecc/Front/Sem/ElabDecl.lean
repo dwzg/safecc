@@ -142,6 +142,65 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
     simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
     rfl
 
+/-- The elaborator gives an array declarator around a declarator in
+parentheses (`lptrArr`, §6.7.6.2p3) the type the declarator in the
+parentheses gets from the type of the array. -/
+theorem elabDirect_ptrArr {s : Elab.St} (hsz : SizeOk sz s) :
+    ∀ (dd : Ast.DirectDecl) (n : Nat) (q : QType) {s' : Elab.St} {di : DeclInfo} {t : CType}
+    {ps : List (List String)} {d' : Ast.DirectDecl}, lptrArr sz q.ty dd = some (t, ps, d') →
+    elabDirect n q dd s = .ok (di, s') → ∃ m, elabDeclarator m { q with ty := t } (.mk ps d') s = .ok (di, s')
+  | .paren (.mk ps0 d0), n, q, s', di, t, ps, d', hd, h => by
+    cases ps0 with
+    | nil => simp [lptrArr] at hd
+    | cons a as =>
+      simp only [lptrArr, Option.some.injEq, Prod.mk.injEq] at hd
+      obtain ⟨rfl, rfl, rfl⟩ := hd
+      cases n with
+      | zero => rw [elabDirect] at h; exact absurd h err_ok
+      | succ n => rw [elabDirect] at h; exact ⟨n, h⟩
+  | .array d qs so, n, q, s', di, t, ps, d', hd, h => by
+    obtain ⟨e, v, rfl, rfl, hsv, hv, hd⟩ : ∃ e v, so = some e ∧ qs = [] ∧ sz e = some v ∧ 0 < v ∧
+        lptrArr sz (.array q.ty v.toNat) d = some (t, ps, d') := by
+      cases qs with
+      | cons _ _ => simp [lptrArr] at hd
+      | nil =>
+        cases so with
+        | none => simp [lptrArr] at hd
+        | some e =>
+          simp only [lptrArr] at hd
+          split at hd
+          · split at hd
+            · exact ⟨e, _, rfl, rfl, by assumption, by assumption, hd⟩
+            · cases hd
+          · cases hd
+    cases n with
+    | zero => rw [elabDirect] at h; exact absurd h err_ok
+    | succ n =>
+      rw [elabDirect] at h
+      simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind,
+        StateT.bind, Except.bind] at h
+      rw [show isComplete q.ty s = .ok ((sizeAlign s.dm s.tenv q.ty).isSome, s) from rfl] at h
+      dsimp only at h
+      split at h
+      · exact absurd h err_bind_ok
+      simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure,
+        bind, Except.bind] at h
+      split at h
+      · exact absurd h err_bind_ok
+      obtain ⟨⟨len, s2⟩, h1, h⟩ := bind_ok.1 h
+      simp only [StateT.bind] at h1
+      obtain ⟨⟨⟨k1, r2⟩, s3⟩, h3, h4⟩ := bind_ok.1 h1
+      obtain ⟨rfl, hr⟩ := hsz e v _ _ _ _ hsv h3
+      simp only at hr
+      subst hr
+      have hv' : ¬ (r2 ≤ 0) := by omega
+      simp only [hv', ↓reduceIte, StateT.pure, pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at h4
+      obtain ⟨rfl, rfl⟩ := h4
+      exact elabDirect_ptrArr hsz d n { q with ty := .array q.ty r2.toNat } hd h
+  | .none, _, _, _, _, _, _, _, hd, _ | .ident _, _, _, _, _, _, _, _, hd, _
+  | .func .., _, _, _, _, _, _, _, hd, _ => by simp [lptrArr] at hd
+
 /-- The elaborator, in the state `s`, gives the declarator `d` after
 specifiers of the type `base` the identifier `x` and the type `t`,
 `const`-qualified if `c`, and leaves the state as it is (§6.7.6). -/
