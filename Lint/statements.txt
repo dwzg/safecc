@@ -20,6 +20,9 @@ theorem safecc.Front.parse_sound
 ## The functions for floating-point arithmetic against the model of IEC 60559
 theorem safecc.Front.Fp.fp_correct
 theorem safecc.Front.Fp.fp_program
+theorem safecc.Front.Fp.fp_correct128
+theorem safecc.Front.Fp.fp_program128
+theorem safecc.Front.Fp.eval_sig
 
 ## Core C: interpreter and abstract machine
 theorem safecc.C.Machine.runMain_iff
@@ -57,7 +60,14 @@ theorem safecc.Safe.elabUnit_compileBounded_init
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Elab.Fp.evalInt
+def safecc.Front.Elab.Fp.eval
 def safecc.Front.Fp.sigs
+def safecc.Front.Fp.sigsQ
+def safecc.Front.Fp.ldVal
+def safecc.Front.Fp.argVal
+def safecc.Front.Fp.argOk
+def safecc.Front.Fp.resVal
+def safecc.Front.Fp.LdOk
 def safecc.Front.Fp.After
 def safecc.Front.Fp.needed
 def safecc.C.Ieee.decode

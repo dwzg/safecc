@@ -345,9 +345,9 @@ theorem cmp128_ok (hF : F.Sep) (hlo : F.p "__safecc_fp_lo128" = some loS)
     vc
     by_cases hxy : ah' < bh' ∨ (ah' = bh' ∧ al < bl)
     · have : bh' ≤ ah' → ah' = bh' ∧ al < bl := by omega
-      simp [hxy, this]
+      simp [hxy]
     · have : ¬ (bh' ≤ ah' → ah' = bh' ∧ al < bl) := by omega
-      simp only [hxy, this, ite_false]; rfl
+      simp only [hxy, ite_false]; rfl
   · exact hpre.elim
 
 end safecc.Front.Fp

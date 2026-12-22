@@ -986,7 +986,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
 
 8. **Floating point** (`safecc.C.Ieee`, `safecc.Front.Elab.Fp`,
    `Conv.lean` "Floating types"). Done for `float`, `double` and
-   `long double`, tested, not proved.
+   `long double`; the functions for the arithmetic are proved, the
+   elaboration into calls of them is tested.
    - *Why here.* The core language, its semantics and the compiler have
      no floating types, and the targets are used without the F and D
      extensions (02-decisions, section 2). The elaborator keeps a value
@@ -1087,17 +1088,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
      is not defined).
    - *Not supported.* Complex types (`__STDC_NO_COMPLEX__`).
-   - *Proved.* The functions for `float` and `double` compute the
-     model's operations in the interpreter of the core language, for all
-     arguments (`safecc.Front.Fp.Correct`, `fp_correct`;
-     `safecc.Front.Fp.Program`, `fp_program`, for the programs of
-     `elabProgram`). A program gets the functions as terms of the core
+   - *Proved.* The functions compute the model's operations in the
+     interpreter of the core language, for all arguments: those for
+     `float` and `double` (`safecc.Front.Fp.Correct`, `fp_correct`) and
+     those for `long double` (`safecc.Front.Fp.Correct128`,
+     `fp_correct128`), and so in the programs of `elabProgram`
+     (`fp_program`, `fp_program128`; the second assumes that the program
+     has the structure `Fp.ldDef`, which `link` adds where the type
+     occurs). A program gets the functions as terms of the core
      language (`safecc.Front.Fp.Helpers`), which
      `scripts/fp-helpers.lean` writes from the C text and
      `safecc_tests/FpHelpers.lean` compares with its elaboration.
-   - *To prove.* The same for the functions for `long double`; then
-     floating types in the surface semantics, with the model as their
-     meaning.
+   - *To prove.* Floating types in the surface semantics, with the
+     model as their meaning; and that a program that uses a function for
+     `long double` has `Fp.ldDef`.
    - *Open: speed.* Every operation is a call. In the interpreter a
      floating operation makes some 65 allocations, and its memory is
      quadratic in their number (stage 6): 400 operations take a minute

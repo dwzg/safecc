@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Fp.Correct
+import safecc.Front.Fp.Correct128
 import safecc.Front.Elab.Link
 
 /-!
@@ -19,6 +19,7 @@ open safecc safecc.C safecc.Front safecc.Front.Elab
 deriving instance BEq for Expr
 deriving instance BEq for Stmt
 deriving instance BEq for Fun
+deriving instance BEq for Value
 
 /-- The functions of the C text, elaborated for the target `t`. -/
 def ofText (t : Target) (used : List String) : Except String (List FunDef) := do
@@ -81,5 +82,78 @@ def agrees (name : String) (args : List Int) : Bool :=
 #guard agrees "d2f" [0x3690000000000001]
 #guard agrees "ge64" [0x7ff8000000000000, 0]
 #guard agrees "i2f" [-16777217]
+
+/-! ## The functions for `long double`
+
+Calls as `fp_correct128` has them, and the structure `struct .ld` that it
+asks a program for. -/
+
+/-- The value of a call of the function `name` for `long double`. -/
+def callQ (name : String) (ty : CType) (ts : List CType) (args : List Int) : Except Stop Value := do
+  let main : FunDef :=
+    { name := "main", ret := .int .int, params := [], body := .return (some (.intConst .int 0)) }
+  let (ctx, m, _) ← startProgram .rv64
+    { composites := [Fp.ldDef], funs := Front.Fp.needed [name] ++ [main] } {}
+  match ctx.funPtrs.lookup (Fp.pre ++ name) with
+  | some p =>
+    let (v, _) ← Interp.callFun ctx 5000 (.function ty ts false) (.ptr p)
+      (List.zipWith Front.Fp.argVal ts args) m
+    return v
+  | none => .error (.stuck "function")
+
+def agreesQ (name : String) (args : List Int) : Bool :=
+  match Front.Fp.sigsQ.lookup name, Fp.eval name args with
+  | some (ty, ts), some r =>
+    (match callQ name ty ts args with | .ok w => w == Front.Fp.resVal r | .error _ => false)
+  | _, _ => false
+
+/-- 1, 3 and the least subnormal number, as binary128. -/
+def one : Int := 0x3fff0000000000000000000000000000
+def three : Int := 0x40008000000000000000000000000000
+def tiny : Int := 1
+
+#guard agreesQ "mk128" [5, 7]
+#guard agreesQ "lo128" [three + 9]
+#guard agreesQ "hi128" [three + 9]
+#guard agreesQ "neg128" [one]
+#guard agreesQ "add128" [one, three + 1]
+#guard agreesQ "sub128" [one, one]
+#guard agreesQ "mul128" [three + 1, three + 3]
+#guard agreesQ "mul128" [tiny, 0x3ffe0000000000000000000000000001]
+#guard agreesQ "div128" [one, three]
+#guard agreesQ "div128" [0, 0]
+#guard agreesQ "lt128" [one, three]
+#guard agreesQ "ge128" [0x7fff8000000000000000000000000000, one]
+#guard agreesQ "nz128" [tiny]
+#guard agreesQ "f2q" [0x3dcccccd]
+#guard agreesQ "d2q" [1]
+#guard agreesQ "q2f" [three + 1]
+#guard agreesQ "q2d" [0x3fff0000000000000800000000000000]
+#guard agreesQ "q2i" [0x80000000000000000000000000000000 + three]
+#guard agreesQ "q2u" [three]
+#guard agreesQ "i2q" [-9223372036854775808]
+#guard agreesQ "u2q" [18446744073709551615]
+-- the comparison is not trivial
+#guard (match callQ "add128" Front.Fp.ldTy [Front.Fp.ldTy, Front.Fp.ldTy] [one, one] with
+  | .ok w => w != Front.Fp.ldVal one.toNat | .error _ => false)
+
+/-- What `fp_program128` asks: the program of the sources uses the
+function `name`, and it has the structure of a `long double`. -/
+def hasLd (name : String) (srcs : List String) : Bool :=
+  [Target.rv64, Target.rv32].all fun t =>
+    let r : Except String Bool := do
+      let tus ← srcs.mapM fun s => do
+        return ("t.c", ← Id.run (parseFile t (fun _ => (none : Option String)) "t.c" s))
+      let (_, used) ← elabUnits t.dataModel tus
+      let p ← elabProgram t tus
+      return used.contains name && p.composites.contains Fp.ldDef && (p.funs.map (·.name)).Nodup
+    match r with | .ok b => b | .error _ => false
+
+#guard hasLd "add128" ["long double f(long double a) { return a + a; }\nint main(void) { return f(1) != 2; }\n"]
+#guard hasLd "mk128" ["int main(void) { return 1.0L != 1.0L; }\n"]
+#guard hasLd "d2q" ["double d;\nint main(void) { return d < 1.0L; }\n"]
+#guard hasLd "mul128" ["int g(void) { return 0; }\n",
+  "int g(void);\nint main(void) { long double x = g(); return x * x != 0; }\n"]
+#guard hasLd "sub128" ["struct s { long double x; } u;\nint main(void) { return (int)(u.x - 1); }\n"]
 
 end FpHelpersTests
