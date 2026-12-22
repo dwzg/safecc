@@ -11,7 +11,9 @@ tests/Run/assigned_on_path.c	inside	inside	0
 tests/Run/bitfields_wide.c	lunit	init:static	13	ga
 tests/Run/bitfields.c	lunit	init:static	13	ga
 tests/Run/boundaries.c	inside	inside	0	
-tests/Run/compound_literal_items.c	lunit	expr:compound-literal-in-block	7	
+tests/Run/compound_literal_items.c	inside	inside	0	
+tests/Run/compound_literal_jumps.c	inside	inside	0	
+tests/Run/compound_literal_lists.c	inside	inside	0	
 tests/Run/compound_literals.c	lunit	expr:compound-literal	11	initializer: (int){…} [int]
 tests/Run/control.c	inside	inside	0	
 tests/Run/conversions.c	inside	inside	0	
@@ -167,7 +169,7 @@ tests/Run/reject/ldbl_switch.c	elab	elab	0	line 2: in function 'main': the expre
 tests/Run/reject/linkage_extern_after.c	elab	elab	0	line 3: 'x' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
 tests/Run/reject/linkage_function.c	elab	elab	0	line 3: 'f' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
 tests/Run/reject/linkage_static_after.c	elab	elab	0	line 3: 'x' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
-tests/Run/reject/lit_excess.c	elab	elab	0	line 2: in function 'main': too many initializers (C17 6.7.9p2) | lunit0: expr:compound-literal-in-block line 2
+tests/Run/reject/lit_excess.c	elab	elab	0	line 2: in function 'main': too many initializers (C17 6.7.9p2) | lunit0: init:list line 2
 tests/Run/reject/lit_file_nonconst.c	elab	elab	0	line 2: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: expr:compound-literal line 2
 tests/Run/reject/lit_incomplete.c	elab	elab	0	line 2: in function 'main': a compound literal of the incomplete type struct s (C17 6.5.2.5p1) | lunit0: file:object line 2
 tests/Run/reject/lit_static.c	elab	elab	0	line 2: in function 'main': the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: expr:compound-literal
