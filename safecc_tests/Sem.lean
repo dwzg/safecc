@@ -3880,6 +3880,16 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 -- the elaborator still rejects the initializer (§6.7.9p4)
 #guard lunitOf "int main(void) { static int *p = (int[]){1}; return *p; }" == none
 #guard coreRun "int main(void) { static int *p = (int[]){1}; return *p; }" == none
+-- with a structure returned by value and a string literal
+#guard lunitOf "struct P { int x, y; };
+  static struct P next(void) { static struct P last = {1, 2}; last.x += last.y; return last; }
+  static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+  int main(void) { struct P p = next(); p = next(); return p.x + len(\"abc\"); }" ==
+  some ["next", "len", "main"]
+#guard coreRun "struct P { int x, y; };
+  static struct P next(void) { static struct P last = {1, 2}; last.x += last.y; return last; }
+  static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+  int main(void) { struct P p = next(); p = next(); return p.x + len(\"abc\"); }" == some 8
 #guard lunitOf "int main(void) { static int a = 1; { static int a = 2; return a; } }" == none
 #guard coreRun "int main(void) { static int a = 1; { static int a = 2; return a; } }" == some 2
 
