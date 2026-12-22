@@ -17,9 +17,8 @@ The digest is SHA-256 of the term itself, written out node by node
 (`termText`): constants with their universe levels, applications, binders
 with their names and kinds, literals. It pins down the term (but for the
 names of bound variables where a subterm occurs again) and does not go through the pretty
-printer, which gives a fixed error message for a term too deep for the
-stack: a digest of its output would then be that of the message, whatever
-the term, and depend on the machine. The lock also shows the statement
+printer, which gives an error message in place of a term where it fails: a
+digest of its output would then be that of the message, whatever the term. The lock also shows the statement
 printed readably (full names, nothing elided or truncated), for review;
 the digest guards what the readable text may not show, such as an implicit
 argument or a coercion. Where the printer fails, so does this tool.
@@ -127,15 +126,19 @@ def readable (o : Options) : Options :=
     |>.set `pp.maxSteps (100000000 : Nat)
     |>.set `format.width (100 : Nat)
 
-/-- The expression printed readably. The printer does not throw where it
-fails: it returns a message in place of the term, which must not get into
-the lock. -/
-def pp (e : Expr) : MetaM String :=
-  withOptions readable do
-    let s := toString (← ppExpr e)
-    if (s.splitOn "failed to pretty print").length > 1 then
-      throwError "stmtlock: the pretty printer failed on a locked declaration"
-    return s
+/-- The expression `e` of the declaration `n` printed readably. The printer
+does not throw where it fails: it returns the error in place of the term
+(`pp.rawOnError`), which must not get into the lock. This throws it, with
+the name of the declaration and the work done so far. -/
+def pp (n : Name) (e : Expr) : MetaM String := do
+  let start ← IO.getNumHeartbeats
+  let s ← withOptions (fun o => (readable o).setBool `pp.rawOnError true) do
+    return toString (← ppExpr e)
+  match s.splitOn "[Error pretty printing expression: " with
+  | _ :: why :: _ =>
+    throwError "stmtlock: the pretty printer failed on {n} after \
+      {(← IO.getNumHeartbeats) - start} heartbeats: {(why.splitOn "Falling back").head!.take 2000}"
+  | _ => return s
 
 /-! ## The term as text, for the digest -/
 
@@ -254,9 +257,9 @@ def entry (kind : Kind) (n : Name) (axs : Array String) : MetaM String := do
       out := out ++ s!"body-aux: {", ".intercalate (aux.toList.map toString)}\n"
   | .defn, none => out := out ++ "body-digest: none\n"
   | _, _ => pure ()
-  out := out ++ s!"type:\n{indent (← pp ty)}\n"
+  out := out ++ s!"type:\n{indent (← pp n ty)}\n"
   match kind, info.value? (allowOpaque := true) with
-  | .defn, some v => out := out ++ s!"body:\n{indent (← pp v)}\n"
+  | .defn, some v => out := out ++ s!"body:\n{indent (← pp n v)}\n"
   | _, _ => pure ()
   return out
 
