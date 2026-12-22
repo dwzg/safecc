@@ -2,6 +2,7 @@
 import safecc.Front.Elab.Stmt
 import safecc.Front.NameLits
 import safecc.Front.Fp.Link
+import safecc.Front.Fp.LdOk
 
 /-!
 # Translation units and the program
@@ -350,10 +351,14 @@ values are the integers of their encodings, or structures of two for
 `long double`, and the functions for floating arithmetic that the
 program calls are part of it, with those they call (`Front.Fp.needed`).
 `safecc.Front.Fp.Correct` and `safecc.Front.Fp.Correct128` prove that
-they compute what the model of `safecc.C.Ieee` says. -/
+they compute what the model of `safecc.C.Ieee` says, and
+`safecc.Front.Fp.Map` that replacing the floating types keeps the meaning
+of the program. That a program with a `long double` has the structure for
+it is checked (`Front.Fp.ldOk`); `link` gives no other. -/
 def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
     Except String Program := do
   let (p, used) ← elabUnits t.dataModel tus guard
+  if !Front.Fp.ldOk p used then throw "internal error: the structure of `long double` is missing"
   let p := Fp.coreProgram p
   if used.isEmpty then return p
   if p.funs.any (·.name.startsWith Fp.pre) then
