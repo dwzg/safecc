@@ -428,6 +428,12 @@ theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : Stri
         simp only [Bool.and_eq_true] at hv
         exact voidSpecs_single hv.1
       · cases h
+  · split at h
+    · rename_i hf
+      obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 hf
+      obtain ⟨ps, tc, hb⟩ := lprotoDecl_lbaseP h2
+      exact lbaseP_single hb
+    · cases h
   · cases h
 
 theorem lfileDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}

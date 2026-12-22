@@ -181,7 +181,11 @@ def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Optio
 `const`-qualified, pointer declarators without qualifiers, of a type that
 is not an array type (`retTy`, §6.7.6.3p1), and a function declarator with a parameter type list without `, ...`; or the
 specifier `void` (`voidSpecs`) and no pointer declarator, for a function
-that returns `void` (§6.9.1p3). The identifier, the return type and the
+that returns `void` (§6.9.1p3); or a function that returns a pointer to a
+function, `T (*x(params))(params')`: such a function declarator with a
+pointer declarator, in parentheses and followed by the parameter type list
+of the function pointed to, whose type is `lfnTy` (§6.7.6.3p5). The
+identifier, the return type and the
 parameters. -/
 def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
@@ -196,6 +200,13 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
     | none =>
       if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, ps)
       else none
+  | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
+    match lfnTy st td specs ptrs pps with
+    | some ft =>
+      if (q :: qs).all (·.isEmpty) then
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, false) (q :: qs)).1, ps)
+      else none
+    | none => none
   | _ => none
 
 /-- The declaration specifiers of an external declaration without the
@@ -314,8 +325,46 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
     litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 false default))
       { σ with ret := ret, here := [] }) body
 
+/-- The declarator of a declaration of a function of the fragment that
+returns a pointer to a function, `T (*x(params))(params')`, as `lfunDecl`
+reads it in a definition (§6.7.6.1, §6.7.6.3p5), but the parameters may be
+unnamed (`lprotoParams`). The identifier, the return type and the
+parameter types. -/
+def lprotoFn (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (specs : List Ast.Spec) : Ast.Declarator → Option (String × CType × List CType)
+  | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
+    match lfnTy st td specs ptrs pps with
+    | some ft =>
+      if (q :: qs).all (·.isEmpty) && decide (params.filterMap paramIdent).Nodup then
+        (lprotoParams st td params).map fun ts => (x, (ptrDecl (ft, false) (q :: qs)).1, ts)
+      else none
+    | none => none
+  | _ => none
+
+theorem lprotoFn_some {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {x : String} {r : CType} {tys : List CType} (h : lprotoFn st td specs d = some (x, r, tys)) :
+    ∃ ptrs q qs params pps ft,
+      d = .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) ∧
+      lfnTy st td specs ptrs pps = some ft ∧ (q :: qs).all (·.isEmpty) = true ∧
+      lprotoParams st td params = some tys ∧ r = (ptrDecl (ft, false) (q :: qs)).1 := by
+  unfold lprotoFn at h
+  split at h
+  · split at h
+    · rename_i hf
+      split at h
+      · rename_i hq
+        simp only [Bool.and_eq_true] at hq
+        obtain ⟨ts, hps, he⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at he
+        obtain ⟨rfl, rfl, rfl⟩ := he
+        exact ⟨_, _, _, _, _, _, rfl, hf, hq.1, hps, rfl⟩
+      · cases h
+    · cases h
+  · cases h
+
 /-- The declaration of a function that is not a definition, of the
-fragment (`lprotoDecl`, §6.7.6.3): one declarator, without an
+fragment (`lprotoDecl`, `lprotoFn`, §6.7.6.3): one declarator, without an
 initializer, with the storage-class specifier `static` first or not
 (`lnoStatic`, §6.7.1), or an identifier alone, of a function type that a
 typedef name of the specifiers names (§6.7.8p3): with `static` the
@@ -333,25 +382,31 @@ def lprotoOf (st : String → Option (CompositeKind × String)) (td : String →
         match lbaseP st td (lnoStatic specs) [] with
         | some (.function r tys false, false) => some (x, r, tys)
         | _ => none
-      | _ => none
+      | d => lprotoFn st td (lnoStatic specs) d
   | _ => none
 
 /-- The declarator `d`, after the specifiers `specs`, `static` first or not
 (`lnoStatic`), declares the function `x` of the return type `r` and the
 parameter types `tys`, as `lprotoOf` reads it: by a function declarator
-(`lprotoDecl`, §6.7.6.3), or by the type a typedef name names (§6.7.8p3). -/
+(`lprotoDecl`, §6.7.6.3), or by the type a typedef name names (§6.7.8p3),
+or by the declarator of a function that returns a pointer to a function
+(`lprotoFn`). -/
 def ProtoAs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
     (specs : List Ast.Spec) (d : Ast.Declarator) (x : String) (r : CType) (tys : List CType) : Prop :=
   lprotoDecl st td (lnoStatic specs) d = some (x, r, tys) ∨
-    d = .mk [] (.ident x) ∧ lbaseP st td (lnoStatic specs) [] = some (.function r tys false, false)
+    d = .mk [] (.ident x) ∧ lbaseP st td (lnoStatic specs) [] = some (.function r tys false, false) ∨
+    lprotoFn st td (lnoStatic specs) d = some (x, r, tys)
 
 theorem ProtoAs.lbaseP {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
     ∃ ps tc, Sem.lbaseP st td (lnoStatic specs) ps = some tc := by
-  rcases h with h | ⟨-, h⟩
+  rcases h with h | ⟨-, h⟩ | h
   · exact lprotoDecl_lbaseP h
   · exact ⟨_, _, h⟩
+  · obtain ⟨_, _, _, _, _, _, -, hf, -⟩ := lprotoFn_some h
+    obtain ⟨r', h2, -⟩ := Option.map_eq_some_iff.1 hf
+    exact lprotoDecl_lbaseP h2
 
 theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Bool)} {dcl : Ast.Decl}
@@ -369,9 +424,10 @@ theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
       · split at h
         · rename_i hb
           cases h
-          exact ⟨specs, _, _, _, _, rfl, rfl, .inr ⟨rfl, hb⟩⟩
+          exact ⟨specs, _, _, _, _, rfl, rfl, .inr (.inl ⟨rfl, hb⟩)⟩
         · cases h
-      · cases h
+      · obtain ⟨x, r, tys⟩ := res
+        exact ⟨specs, _, _, _, _, rfl, rfl, .inr (.inr h)⟩
   · cases h
 
 /-- An initializer of an object with static storage duration of the

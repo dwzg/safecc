@@ -4211,4 +4211,34 @@ int main(void) { struct ops o = mk(), *p = &o, *t[2] = {p, 0}; int r = o.f(1, 2)
 #guard lunitOf "struct s { int (*f)(void); }; struct s a; int main(void) { return a.f(); }" == some ["main"]
 #guard coreRun "struct s { int (*f)(void); }; struct s a; int main(void) { return a.f(); }" == none
 
+/-! ## Functions that return a pointer to a function (§6.7.6.3p1, §6.7.6.3p5) -/
+
+-- `T (*x(params))(params')`, in a definition and in a declaration, and the
+-- call of what it returns; the
+-- same type by a typedef name is the same declaration (§6.7.8p3, §6.7p4)
+def retFnPtr : String := "typedef int op(int, int); struct s { int k; };
+static int (*pick(int which))(int, int); void (*act(void))(struct s *);
+int add(int a, int b) { return a + b; } int sub(int a, int b) { return a - b; }
+void bump(struct s *p) { p->k += 5; }
+op *same(op *f) { return f; } int (*same(op *))(int, int);
+int main(void) { struct s v = {1}; act()(&v); (*act())(&v); typedef int (*r)(int, int); r (*pp)(int) = pick;
+  return pick(1)(3, 4) * 10 + (*pick(0))(9, 4) + same(pick(1))(v.k, 1) + !!pp; }
+static int (*pick(int which))(int, int) { return which ? add : sub; }
+void (*act(void))(struct s *) { return bump; }"
+#guard lunitOf retFnPtr == some ["add", "sub", "bump", "same", "main", "pick", "act"]
+#guard coreRun retFnPtr == some 88
+-- what is returned is of the type (§6.8.6.4p3, §6.5.16.1p1), and a function
+-- returns no function (§6.7.6.3p1)
+#guard bothReject "int f(void) { return 1; } int (*g(void))(int) { return f; } int main(void) { return 0; }"
+#guard bothReject "int (g(void))(int) { return 0; } int main(void) { return 0; }"
+#guard bothReject "int (*g(void))(int); int (*g(void))(void) { return 0; } int main(void) { return 0; }"
+-- a parameter `T (*f)(params)` of a declaration that is no definition is
+-- outside, but by a typedef name
+#guard lunitOf "int g(int (*f)(int)); int g(int (*f)(int)) { return f(1); } int main(void) { return 0; }" == none
+#guard lunitOf "typedef int op(int); int g(op *f); int g(int (*f)(int)) { return f(1); } int main(void) { return 0; }" ==
+  some ["g", "main"]
+-- a null pointer returned and called: undefined (§6.5.2.2p1)
+#guard lunitOf "int (*g(void))(int) { return 0; } int main(void) { return g()(1); }" == some ["g", "main"]
+#guard coreRun "int (*g(void))(int) { return 0; } int main(void) { return g()(1); }" == none
+
 end SemTests
