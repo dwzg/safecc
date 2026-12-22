@@ -1265,6 +1265,22 @@ theorem cmpEV_void {op : DataModel.CmpOp} {a b : EV} {qa qb : Quals} {ta tb : CT
   rcases hv with rfl | rfl <;>
     simp [ha, hb, heq, isFloat, isArith, hfa, hfb, pure, StateT.pure, Except.pure]
 
+/-- A comparison of two pointers that the elaborator takes (§6.5.8p2,
+§6.5.9p2) compares them as they are. -/
+theorem cmpEV_ptrs {op : DataModel.CmpOp} {a b v : EV} {qa qb : Quals} {ta tb : CType}
+    {s s' : Elab.St} (ha : a.t = .pointer qa ta) (hb : b.t = .pointer qb tb)
+    (h : cmpEV op a b s = .ok (v, s')) :
+    v = { e := .ptrCmp op a.e b.e, t := tInt } ∧ s' = s := by
+  unfold cmpEV at h
+  simp only [ha, hb, isFloat, isArith, isInt, Bool.or_self, Bool.false_and, Bool.false_eq_true,
+    ↓reduceIte] at h
+  split at h
+  all_goals split at h
+  all_goals first
+    | exact absurd h err_ok
+    | (simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+       exact ⟨h.1.symm, h.2.symm⟩)
+
 /-- A null pointer constant converted as if by assignment to the pointer
 type `t` (§6.5.16.1p1, p2, §6.3.2.3p3): the null pointer, which the
 surface semantics gets from the value of the constant. -/
@@ -1979,7 +1995,11 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
             simp [Cl.WF, objTy, wa.1, wb.1, wa.2]
           · split at h <;> (try split at h) <;> cases h <;>
               simp [Cl.WF, objTy, wa.1, wb.1, wa.2, wb.2]
-        · cases h
+        · split at h
+          · cases h; exact wb
+          · split at h
+            · cases h; exact wa
+            · cases h
       · split at h
         · cases h
           rename_i hva _ _
@@ -3207,7 +3227,7 @@ theorem QR.condPtrArm (hc : ctx.dm = dm) {x : Ast.Expr} {cx : Cl} {s : Elab.St}
     (hp : qty dm σ x = some cx) (ha : PAgrees dm σ s ctx env) {v : EV} (nv : NVOk x v = true)
     {q r' : Quals} {u b : CType} (hvt : cx.vt = .pointer r' b) (t2 : v.t = .pointer r' b)
     (ev : QR dm ctx env v.e (.pointer r' b) fun m => qval dm σ m x)
-    (hu : u = .void ∨ objTy σ.tags u = true) :
+    (hu : v.nullVoid = true ∨ CType.pointer r' b = .pointer q u ∨ u = .void ∨ objTy σ.tags u = true) :
     QR dm ctx env (if v.nullVoid then .nullPtr (.pointer q u)
         else if CType.pointer r' b == .pointer q u then v.e
         else .cast (.pointer r' b) (.pointer q u) v.e) (.pointer q u)
@@ -3237,7 +3257,9 @@ theorem QR.condPtrArm (hc : ctx.dm = dm) {x : Ast.Expr} {cx : Cl} {s : Elab.St}
       cases h1
       rw [h2] at ev
       exact QR.nullVoidConv ev
-    · simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
+    · rename_i hn
+      replace hu := (hu.resolve_left hn).resolve_left hne
+      simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
       exact QR.ptrCast hc (sizeAlign_objTy_ext ha.ctenv hu) ev _
 
 /-- Whether the elaborator marks an operand as a null pointer constant of
