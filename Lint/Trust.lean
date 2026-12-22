@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import Lean
+import Lint.Axioms
 import safecc
 /-!
 # Trust linter
@@ -67,8 +68,10 @@ def isCompilerGenerated (env : Environment) (name : Name) : Bool :=
       Compiler.getImplementedBy? env name == some (name.str "_impl")
   | _ => false
 
-def checkDecl (env : Environment) (name : Name) (info : ConstantInfo) :
-    CoreM (Array Violation) := do
+/-- The violations of the declaration `name`, which depends on the axioms
+`axs`. -/
+def checkDecl (env : Environment) (name : Name) (info : ConstantInfo) (axs : Array Name) :
+    Array Violation := Id.run do
   let mut vs : Array Violation := #[]
   if isCompilerGenerated env name then
     return vs
@@ -83,7 +86,6 @@ def checkDecl (env : Environment) (name : Name) (info : ConstantInfo) :
   if let some impl := Compiler.getImplementedBy? env name then
     vs := vs.push ⟨name, s!"has `@[implemented_by {impl}]`"⟩
   unless info.isUnsafe do
-    let axs ← collectAxioms name
     let bad := axs.filter (fun a => !allowedAxioms.contains a)
     -- An `axiom` declaration in scope is already reported above.
     let bad := bad.filter (· != name)
@@ -91,13 +93,14 @@ def checkDecl (env : Environment) (name : Name) (info : ConstantInfo) :
       vs := vs.push ⟨name, s!"depends on disallowed axioms {bad.toList}"⟩
   return vs
 
-def lintRoot (env : Environment) (root : Name) : CoreM (Nat × Array Violation) := do
+def lintRoot (env : Environment) (root : Name) : Nat × Array Violation := Id.run do
   let decls := env.constants.map₁.fold (init := #[]) fun acc n info =>
     if definedUnder env root n then acc.push (n, info) else acc
   let decls := decls.qsort (fun a b => Name.quickLt a.1 b.1)
   let mut vs := #[]
-  for (n, info) in decls do
-    vs := vs ++ (← checkDecl env n info)
+  let axs := axiomwalk.axiomsOf env (decls.map (·.1))
+  for (n, info) in decls, a in axs do
+    vs := vs ++ checkDecl env n info a
   return (decls.size, vs)
 
 end trustlint
@@ -107,11 +110,9 @@ def main (args : List String) : IO UInt32 := do
   let roots : List Name := if args.isEmpty then [`safecc] else args.map String.toName
   initSearchPath (← findSysroot)
   let env ← importModules (roots.map fun r => ({ module := r } : Import)).toArray {}
-  let ctx : Core.Context := { fileName := "<trustlint>", fileMap := default }
-  let st : Core.State := { env }
   let mut failed := false
   for root in roots do
-    let ((count, vs), _) ← (lintRoot env root).toIO ctx st
+    let (count, vs) := lintRoot env root
     if vs.isEmpty then
       IO.println s!"trustlint: {root}: {count} declarations checked, no violations"
     else

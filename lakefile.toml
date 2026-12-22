@@ -28,6 +28,11 @@ srcDir = "tests"
 name = "safecc"
 root = "Main"
 
+# The walk over the constants that the two tools below share.
+[[lean_lib]]
+name = "LintAxioms"
+roots = ["Lint.Axioms"]
+
 # Trust linter (`lake lint`).
 [[lean_exe]]
 name = "trustlint"
