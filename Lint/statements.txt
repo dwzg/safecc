@@ -82,6 +82,9 @@ def safecc.Front.Fp.resVal
 def safecc.Front.Fp.LdOk
 def safecc.Front.Fp.After
 def safecc.Front.Fp.needed
+def safecc.Front.Sem.Small
+def safecc.Front.Sem.AddrsOk
+def safecc.Front.Sem.aggVal
 def safecc.Front.Sem.fmtOf
 def safecc.Front.Sem.fcmp
 def safecc.Front.Sem.FArith.eval

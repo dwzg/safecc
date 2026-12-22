@@ -107,26 +107,15 @@ theorem rvMem_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q :
 
 @[simp] theorem rvMem_none {e : Ast.Expr} {f : String} : rvMem dm σ e none f = none := rfl
 
-/-- Whether every object of the memory has addresses that a pointer can
-represent (§6.2.4p2: an object has a constant address; §6.5.3.2p3). An
-allocation keeps this where `Mem.limit` is such an address, as the start-up
-sets it (`addrsOk_alloc`); that a whole run does is not proved. The
-elaborator reads a member of a value from the object the value is that of. -/
-def addrsOk (m : Mem) : Bool :=
-  m.allocs.all fun a => decide (a.base + a.size ≤ 2 ^ (8 * dm.sizeofPointer))
-
 /-- The value of the member of type `t` at offset `o` of the structure or
 union value `v` in the memory `m` (§6.5.2.3p3): what its bytes represent
-(§6.2.6.1p4), as they would in an object (`readInt`, `readPtr`). In a memory
-that is not `addrsOk` it has none. -/
+(§6.2.6.1p4), as they would in an object (`readInt`, `readPtr`). -/
 def aggVal (m : Mem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
-  if addrsOk dm m then
-    match v, t with
-    | .agg bs, .int k => (Mem.decodeInt dm k ((bs.drop o).take (dm.sizeOf k))).map .int
-    | .agg bs, .pointer .. => (m.decodePtr ((bs.drop o).take dm.sizeofPointer)).map .ptr
-    | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
-    | _, _ => .ok (.int 0)
-  else .error .outOfBounds
+  match v, t with
+  | .agg bs, .int k => (Mem.decodeInt dm k ((bs.drop o).take (dm.sizeOf k))).map .int
+  | .agg bs, .pointer .. => (m.decodePtr ((bs.drop o).take dm.sizeofPointer)).map .ptr
+  | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
+  | _, _ => .ok (.int 0)
 
 /-- `rvMem` depends on the members and the types in scope. -/
 theorem rvMem_congr {σ σ' : PEnv} (hm : σ'.member? = σ.member?) (ht : σ'.tags = σ.tags) :

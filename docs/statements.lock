@@ -2831,6 +2831,60 @@ body:
       (safecc.Front.Fp.needs (List.map (fun (x : safecc.C.Ident) => instHAppendOfAppend.hAppend "__safecc_fp_" x) used)
           safecc.Front.Fp.Core.funs).snd
 
+## safecc.Front.Sem.Small
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: c04ba65015a29e04d9a110f46fd68407b66b4892f8cd1e9c22fc443d6fb7ebc0
+body-digest: 1de17000285003010d342d297621141ffb11d98ca6e9e9f79035a665c764eec0
+type:
+    safecc.C.DataModel → safecc.C.Ctx safecc.C.Stmt → safecc.C.Mem → Prop
+body:
+    fun (dm : safecc.C.DataModel) (ctx : safecc.C.Ctx safecc.C.Stmt) (m : safecc.C.Mem) =>
+      And
+        (∀ (a : safecc.C.Allocation),
+          List.instMembership.mem m.allocs a → Int.instLEInt.le a.size.cast (dm.maxValue (safecc.Front.Sem.pdKind dm)))
+        (And (safecc.Front.Sem.FunsAt ctx m) (And m.WF (safecc.Front.Sem.AddrsOk dm m)))
+
+## safecc.Front.Sem.AddrsOk
+kind: def
+universes: []
+axioms: 
+type-digest: 86197e66fdb7e39a3970e71370755f0ef7a7d8f743838763790297eee067cec5
+body-digest: 9b03c18efed7e1dc03d9b28c9636a566b1c4de9cae8101cd2affe1e879e370d7
+type:
+    safecc.C.DataModel → safecc.C.Mem → Prop
+body:
+    fun (dm : safecc.C.DataModel) (m : safecc.C.Mem) =>
+      And (instLENat.le m.limit (instHPow.hPow 2 (instHMul.hMul 8 dm.sizeofPointer)))
+        (∀ (a : safecc.C.Allocation),
+          List.instMembership.mem m.allocs a →
+            instLENat.le (instHAdd.hAdd a.base a.size) (instHPow.hPow 2 (instHMul.hMul 8 dm.sizeofPointer)))
+
+## safecc.Front.Sem.aggVal
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 47d5215fb22f9486658f4fc68b32c6833e69cdfd49cc11c277e2ff8edc1d4952
+body-digest: 6701730065c69b8a824c295ed4f34ddb692efa3d70a86de583d7a053bb33e1f2
+body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal._sparseCasesOn_2, safecc.Front.Sem.aggVal.match_1
+type:
+    safecc.C.DataModel →
+      safecc.Front.Sem.PEnv →
+        safecc.C.Mem → Nat → safecc.C.CType → safecc.Front.Sem.SV → Except safecc.C.UB safecc.Front.Sem.SV
+body:
+    fun (dm : safecc.C.DataModel) (σ : safecc.Front.Sem.PEnv) (m : safecc.C.Mem) (o : Nat) (t : safecc.C.CType)
+        (v : safecc.Front.Sem.SV) =>
+      safecc.Front.Sem.aggVal.match_1
+        (fun (v : safecc.Front.Sem.SV) (t : safecc.C.CType) => Except safecc.C.UB safecc.Front.Sem.SV) v t
+        (fun (bs : List safecc.C.MemByte) (k : safecc.C.IntKind) =>
+          Except.map safecc.Front.Sem.SV.int (safecc.C.Mem.decodeInt dm k (List.take (dm.sizeOf k) (List.drop o bs))))
+        (fun (bs : List safecc.C.MemByte) (q : safecc.C.Quals) (pointee : safecc.C.CType) =>
+          Except.map safecc.Front.Sem.SV.ptr (m.decodePtr (List.take dm.sizeofPointer (List.drop o bs))))
+        (fun (bs : List safecc.C.MemByte) (t : safecc.C.CType) =>
+          Except.ok (safecc.Front.Sem.SV.agg (List.take (safecc.Front.Sem.szOf dm σ.tags t) (List.drop o bs))))
+        fun (x : safecc.Front.Sem.SV) (x_1 : safecc.C.CType) => Except.ok (safecc.Front.Sem.SV.int 0)
+
 ## safecc.Front.Sem.fmtOf
 kind: def
 universes: []

@@ -257,6 +257,44 @@ theorem forIn_funs_wf : ∀ (G : List String) (s r : Mem × List (Ident × Point
       exact forIn_funs_wf G _ r (Mem.alloc_wf hw ha) h
     · cases h
 
+/-- Allocating the functions keeps the addresses ones a pointer represents. -/
+theorem forIn_funs_addrs : ∀ (G : List String) (s r : Mem × List (Ident × Pointer) × List AllocId),
+    AddrsOk dm s.1 →
+    forIn G s (fun f (s : Mem × List (Ident × Pointer) × List AllocId) =>
+      match s.1.alloc (AllocKind.function f) 1 1 true with
+      | some (m', id) =>
+        Except.ok (ForInStep.yield
+          (m', (f, ({ prov := Provenance.alloc id, addr := m'.allocs[id]!.base } : Pointer))
+            :: s.2.1, id :: s.2.2))
+      | _ => (Except.error Stop.outOfMemory : Except Stop _)) = .ok r → AddrsOk dm r.1
+  | [], s, r, hw, h => by cases h; exact hw
+  | g :: G, s, r, hw, h => by
+    simp only [List.forIn_cons] at h
+    split at h
+    · rename_i m' id ha
+      exact forIn_funs_addrs G _ r (hw.alloc ha) h
+    · cases h
+
+theorem startLimit_le (pf : Platform) (top : Nat) : pf.limit top ≤ top := by
+  unfold Platform.limit
+  generalize pf.devices = l
+  induction l generalizing top with
+  | nil => exact Nat.le_refl _
+  | cons d l ih =>
+    simp only [List.foldl_cons]
+    split
+    · exact Nat.le_trans (ih _) (Nat.min_le_left _ _)
+    · exact ih _
+
+/-- The memory of start-up before anything is allocated: its addresses end
+at `2^XLEN` or below, and a pointer is as wide as a register
+(`Target.ptr_width`). -/
+theorem startMem_addrs (t : Target) (pf : Platform) {m : Mem} (hl : m.limit = pf.limit (2 ^ t.xlen))
+    (h : m.allocs = []) : AddrsOk t.dataModel m := by
+  refine .nil ?_ h
+  rw [hl, Nat.mul_comm, t.ptr_width]
+  exact startLimit_le pf _
+
 /-- Program start-up (§5.1.2.2.1) for a program of functions of distinct
 names, without objects of static storage duration and without structure
 types: the context has the target's data model, no composites, no
@@ -296,7 +334,8 @@ theorem startProgram_funs {t : Target} {prog : Program} {pf : Platform} {ctx : C
       (by simpa using hn) (by simp [Mem.empty]) hr
     simp only [List.nil_append] at h3
     refine ⟨rfl, rfl, rfl, rfl, rfl, hmp,
-      ⟨fun a ha => ?_, ⟨h2, h4⟩, forIn_funs_wf _ _ r (by intro a ha; simp [Mem.empty] at ha) hr⟩, h3⟩
+      ⟨fun a ha => ?_, ⟨h2, h4⟩, forIn_funs_wf _ _ r (by intro a ha; simp [Mem.empty] at ha) hr,
+        forIn_funs_addrs _ _ r (startMem_addrs t pf rfl rfl) hr⟩, h3⟩
     rw [h1 a ha]
     exact_mod_cast one_le_maxValue hs
   · cases h
@@ -458,7 +497,13 @@ theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm c
   unfold protectAt
   split
   · rename_i id _
-    refine ⟨fun a ha => ?_, h.2.1.keep (fun i a ha => ?_) (fun i a' ha' hl => ?_), fun a ha => ?_⟩
+    refine ⟨fun a ha => ?_, h.2.1.keep (fun i a ha => ?_) (fun i a' ha' hl => ?_), fun a ha => ?_,
+      h.2.2.2.of rfl fun a ha => ?_⟩
+    rotate_right
+    · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
+      have hj' : j < m.allocs.length := by simpa using hj
+      simp only [List.getElem_modify]
+      exact ⟨_, List.getElem_mem hj', by split <;> rfl, by split <;> rfl⟩
     · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
       have hj' : j < m.allocs.length := by simpa using hj
       have := h.1 _ (List.getElem_mem hj')
@@ -472,7 +517,7 @@ theorem protectAt_small {ctx : Ctx Stmt} {m : Mem} (p : Pointer) (h : Small dm c
       omega
     · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.1 ha
       have hj' : j < m.allocs.length := by simpa using hj
-      have := h.2.2 _ (List.getElem_mem hj')
+      have := h.2.2.1 _ (List.getElem_mem hj')
       simp only [List.getElem_modify]
       split <;> exact this
   · exact h
@@ -948,8 +993,19 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
       ({ platform := pf, dm := t.dataModel, tenv := E, globals := g1.snd.fst,
          funPtrs := r.snd.fst, funcs := r.snd.snd.zip prog.funs.reverse,
          mainName := prog.main } : Ctx Stmt) r.1 := by
-    refine ⟨fun a ha => ?_, ⟨fun c p hp => ?_, hkind⟩, forIn_funs_wf _ _ r ?_ hr⟩
+    refine ⟨fun a ha => ?_, ⟨fun c p hp => ?_, hkind⟩, forIn_funs_wf _ _ r ?_ hr,
+      forIn_funs_addrs _ _ r ?_ hr⟩
     rotate_left 2
+    rotate_left
+    · exact forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) => AddrsOk t.dataModel s.1)
+        _ _ _ _ (fun g _ s r0 hi h0 => by
+          split at h0
+          · split at h0
+            · cases h0
+              exact ⟨_, rfl, hi.alloc (by assumption)⟩
+            · cases h0
+          · cases h0) (startMem_addrs t pf rfl rfl) hg1
+    rotate_right
     · exact forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) => s.1.WF)
         _ _ _ _ (fun g _ s r0 hi h0 => by
           split at h0

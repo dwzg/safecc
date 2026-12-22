@@ -364,8 +364,14 @@ theorem FunsAt.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
 /-- A store keeps the sizes of the allocations and the functions. -/
 theorem Small.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat} (hm : Small dm ctx m)
     (h : m.storeBytes p bs al = .ok m') : Small dm ctx m' := by
-  refine ⟨?_, hm.2.1.store h, store_wf hm.2.2 h⟩
+  have hwf := store_wf hm.2.2.1 h
+  have hfn := hm.2.1.store h
   obtain ⟨id, off, a, -, ha, -, rfl⟩ := storeBytes_ok h
+  refine ⟨?_, hfn, hwf, hm.2.2.2.of rfl fun b hb => ?_⟩
+  rotate_left
+  · rcases List.mem_or_eq_of_mem_set hb with hb | rfl
+    · exact ⟨b, hb, rfl, rfl⟩
+    · exact ⟨a, List.mem_of_getElem? ha, rfl, rfl⟩
   intro b hb
   rcases List.mem_or_eq_of_mem_set hb with hb | rfl
   · exact hm.1 b hb
@@ -996,7 +1002,7 @@ theorem Small.ptrToInt {m : Mem} (hm : Small dm ctx m) (p : Pointer) :
       refine ⟨b, rfl, ?_⟩
       split at h <;> subst h <;> exact ⟨rfl, rfl, rfl⟩
     refine ⟨fun a ha => ?_, hm.2.1.keep (fun i a h => ?_) (fun i a' ha' hl => ?_),
-      WF_of hm.2.2 fun a ha => ?_⟩
+      WF_of hm.2.2.1 fun a ha => ?_, hm.2.2.2.of rfl fun a ha => ?_⟩
     · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
       obtain ⟨b, hb, hs, -⟩ := key i a hi
       rw [hs]
@@ -1009,6 +1015,9 @@ theorem Small.ptrToInt {m : Mem} (hm : Small dm ctx m) (p : Pointer) :
     · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
       obtain ⟨b, hb, hs, -, hbs⟩ := key i a hi
       exact ⟨b, List.mem_of_getElem? hb, by rw [hbs], hs⟩
+    · obtain ⟨i, hi⟩ := List.getElem?_of_mem ha
+      obtain ⟨b, hb, hs, hb', -⟩ := key i a hi
+      exact ⟨b, List.mem_of_getElem? hb, hb', hs⟩
 
 theorem qmapM_ok {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB (SV × Mem)}
     {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qmapM r g m = .ok (w, m', fp)) :
@@ -2945,7 +2954,7 @@ theorem QR.bfPostA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBas
       fun w => Except.ok (SV.int (dm.convert b.kind w.toInt))) hve hm hm2 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
     (by simpa [SV.toInt] using h3) h3r (X := dm.convert b.kind nv)
     (by simp only [rk, ck, Except.bind, Except.map, SV.toInt, hnv]) h4
-    (pvalA_bytes hb hq hap (hm2.storeW h3).2.2 (by rw [readPtr_write h3 hpa, e2, hP0]))
+    (pvalA_bytes hb hq hap (hm2.storeW h3).2.2.1 (by rw [readPtr_write h3 hpa, e2, hP0]))
   exact ⟨dm.convert_inRange _ _ (hs.sane.width _), hm4, N',
     fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
 
@@ -2980,7 +2989,7 @@ theorem QR.bfStoreA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBa
   have hP3 : readPtr dm m3 (bfAddr dm σ e).toPtr = .ok P0 := by rw [readPtr_write h3 hpa, hP]
   obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
     (x := dm.convert b.kind v.toInt) hm hm1 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
-    h3 h3r h4 (pvalA_bytes hb hq hap (hm1.storeW h3).2.2 hP3)
+    h3 h3r h4 (pvalA_bytes hb hq hap (hm1.storeW h3).2.2.1 hP3)
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
 
 /-- The value kept in the scratch object (`stashedEV`) refines
@@ -3067,7 +3076,7 @@ theorem QR.bfUpdA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase
   have hP4 : readPtr dm m4 (bfAddr dm σ e).toPtr = .ok P0 := by rw [readPtr_write h4 hpa, hP0]
   obtain ⟨hm5, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
     (x := dm.convert b.kind v.toInt) hm2 hm3 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
-    h4 h4r h5 (pvalA_bytes hb hq hap (hm3.storeW h4).2.2 hP4)
+    h4 h4r h5 (pvalA_bytes hb hq hap (hm3.storeW h4).2.2.1 hP4)
   -- the right operand, kept first
   obtain ⟨NV, hNV⟩ := LEv.var (dm := dm) (ctx := ctx) (env := env) hsc
   have hcc : dm.convert .ullong (dm.convert .ullong y') = dm.convert .ullong y' :=

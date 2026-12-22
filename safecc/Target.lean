@@ -19,6 +19,9 @@ structure Target where
   xlen : Nat
   /-- Implementation-defined data-model parameters. -/
   dataModel : C.DataModel
+  /-- A pointer is as wide as a register (the RISC-V psABI's `XLEN`), so it
+  represents every address of the machine. -/
+  ptr_width : dataModel.sizeofPointer * 8 = xlen := by decide
   deriving Repr
 
 namespace Target

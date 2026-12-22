@@ -1744,14 +1744,20 @@ theorem FunsAt.kill {m : Mem} (hm : FunsAt ctx m) (id : AllocId) : FunsAt ctx (m
     omega
 
 theorem Small.kill {m : Mem} (hm : Small dm ctx m) (id : AllocId) : Small dm ctx (m.kill id) := by
-  refine ⟨?_, hm.2.1.kill id, ?_⟩
+  refine ⟨?_, hm.2.1.kill id, ?_, hm.2.2.2.of rfl fun a ha => ?_⟩
+  rotate_left 2
+  · simp only [Mem.kill] at ha
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 ha
+    simp only [List.getElem_modify]
+    have hi' : i < m.allocs.length := by simpa using hi
+    exact ⟨_, List.getElem_mem hi', by split <;> rfl, by split <;> rfl⟩
   rotate_left
   · intro a ha
     simp only [Mem.kill] at ha
     obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 ha
     simp only [List.getElem_modify]
     have hi' : i < m.allocs.length := by simpa using hi
-    have := hm.2.2 _ (List.getElem_mem hi')
+    have := hm.2.2.1 _ (List.getElem_mem hi')
     split <;> simpa using this
   intro a ha
   simp only [Mem.kill] at ha
@@ -1791,7 +1797,7 @@ theorem FunsAt.alloc {m m' : Mem} {sz a : Nat} {ro : Bool} {init : List MemByte}
 theorem Small.alloc {m m' : Mem} {sz a : Nat} {id : AllocId} (hm : Small dm ctx m)
     (hs : 0 < sz) (hb : (sz : Int) ≤ dm.maxValue (pdKind dm))
     (h : m.alloc .object sz a false = some (m', id)) : Small dm ctx m' := by
-  refine ⟨?_, hm.2.1.alloc h, Mem.alloc_wf hm.2.2 h⟩
+  refine ⟨?_, hm.2.1.alloc h, Mem.alloc_wf hm.2.2.1 h, hm.2.2.2.alloc h⟩
   unfold Mem.alloc at h
   dsimp only at h
   split at h
