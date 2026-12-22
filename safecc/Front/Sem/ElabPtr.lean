@@ -1211,6 +1211,19 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   sigs : ∀ g r ps, σ.sigs g = some (r, ps) → ∀ vs m ov m', σ.call g vs m = .ok (ov, m') →
     ∃ p, ctx.funPtrs.lookup g = some p ∧
       CallOk s.dm ctx (Elab.coreFunType r ps false) p r ps (σ.call g)
+  /-- No object of a function has the name of an object or function of
+  the program, nor one that only those have (`Elab.dotted`). -/
+  envg : ∀ c, s.isGlobalName c = true → env.lookup c = none
+  /-- The objects with static storage duration of the blocks of the
+  function are objects of the program, at their pointers (§6.2.4p3). -/
+  stat : ∀ y p, σ.stats y = some p → ctx.globals.lookup y = some p
+
+/-- What the elaborator has of the program tells which names are those of
+its objects and functions. -/
+theorem isGlobalName_prog {s s' : Elab.St} (h : progOf s' = progOf s) (c : Ident) :
+    s'.isGlobalName c = s.isGlobalName c := by
+  simp only [progOf, Prod.mk.injEq] at h
+  simp only [Elab.St.isGlobalName, h]
 
 theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps s s') :
     PAgrees dm σ s' ctx env :=
@@ -1229,7 +1242,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
     by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef,
-    by rw [hk.dm]; exact h.sigs⟩
+    by rw [hk.dm]; exact h.sigs, fun c hc => h.envg c (by rwa [isGlobalName_prog hk.prog] at hc), h.stat⟩
 
 mutual
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
@@ -1268,14 +1281,18 @@ theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Bool} (h : t
   exact h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩
 
 /-- What the elaborator has of the program but for its structure and
-union types. -/
-def progOf' (s : Elab.St) : Array GlobalObj × Array FunSig × Array FunDef × Array Nat ×
+union types, and for its objects only which names they may have
+(`Elab.St.isGlobalName`): a statement may declare objects with static
+storage duration in its blocks (§6.2.4p3), which have names that no
+object of a function has (`Elab.statName`). -/
+def progOf' (s : Elab.St) : (Ident → Bool) × Array FunSig × Array FunDef × Array Nat ×
     List (String × Ident × Bool) × Bool × Nat × Bool × List (String × Nat) :=
-  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.ld, s.unit, s.multi, s.tagNext)
+  (s.isGlobalName, s.funSigs, s.funs, s.funUnits, s.links, s.ld, s.unit, s.multi, s.tagNext)
 
 theorem progOf'_eq {s s' : Elab.St} (h : progOf s' = progOf s) : progOf' s' = progOf' s := by
+  have hg : s'.isGlobalName = s.isGlobalName := funext (isGlobalName_prog h)
   simp only [progOf, Prod.mk.injEq] at h
-  simp only [progOf', h]
+  simp only [progOf', hg, h]
 
 /-- The structure and union types of the elaborator are those of the
 surface semantics `σ`, as `PAgrees` says (§6.7.2.1, §6.7.2.3). -/
@@ -1390,7 +1407,10 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
       rw [hi] at hx; exact objTy_ext hk.ext t (h.fnps x g r ps hx t ht),
     hk.ty.cnt, hk.ty.comps, hk.ty.impl, hk.ty.complete, hk.ty.qdef,
     by rw [hk.ids, PEnv.tds_of_ids hi]; exact h.tdef,
-    by rw [hk.dm, hsg, hc]; exact h.sigs⟩
+    by rw [hk.dm, hsg, hc]; exact h.sigs,
+    fun c hc => h.envg c (by rwa [show s'.isGlobalName c = s.isGlobalName c from
+      congrFun (congrArg (·.1) hk.prog) c] at hc),
+    by rw [show σ'.stats = σ.stats by rw [hk.same]; rfl]; exact h.stat⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its

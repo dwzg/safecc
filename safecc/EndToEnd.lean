@@ -117,7 +117,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     have hob' : ∀ o ∈ os, TExt o.σ.tags E ∧ ldeclOk t.dataModel o.σ o.name o.ty = true ∧
         ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
           lstaticOk o.σ.tags o.ty i = true :=
-      fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
+      fun o ho => ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩
     have hnd : (prog.funs.map (·.name)).Nodup := by
       rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, -, -, -⟩ := static_start hs hptrs' hgr hco
@@ -145,7 +145,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
         ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
           lstaticOk o.σ.tags o.ty i = true := fun o ho => by
       rcases List.mem_append.1 ho with ho | ho
-      · exact ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
+      · exact ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩
       · rw [List.mem_singleton] at ho
         subst ho
         exact argvObj_ok (main_ptrBound hu hfm hp) E

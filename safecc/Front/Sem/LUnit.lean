@@ -28,6 +28,59 @@ theorem bind_ids_ne {σ : PEnv} {x y : String} {d : PDen} (h : y ≠ x) :
 theorem bind_ids_self {σ : PEnv} {x : String} {d : PDen} : (σ.bind x d).ids x = some d := by
   simp [PEnv.bind]
 
+theorem ldefine_stat0 {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefine dm blk σ u tag members = some σ1) :
+    ∃ σ0 y c σ' ms, lfields dm blk σ0 members = some (σ', ms) ∧
+      σ'.defCore dm (if u then .union else .struct) y c ms = some σ1 ∧ σ0.stats = σ.stats := by
+  cases tag with
+  | some x =>
+    cases blk
+    · simp only [ldefine, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+        · cases h
+      · cases h
+    · simp only [ldefine, ↓reduceIte] at h
+      split at h
+      · cases h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+        · cases h
+  | none =>
+    unfold ldefine at h
+    split at h
+    · rename_i σ' ms hf
+      exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+    · cases h
+
+mutual
+/-- A definition of a structure or union type declares no object
+(§6.7.2.3p6). -/
+theorem ldefine_stats : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm blk σ u tag members = some σ1 → σ1.stats = σ.stats
+  | blk, σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, h1⟩ := ldefine_stat0 h
+    obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some hd
+    exact (lfields_stats hf).trans h1
+
+theorem lfields_stats : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm blk σ members = some (σ2, ms) → σ2.stats = σ.stats
+  | blk, σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | blk, σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    have h2 := lfields_stats hr
+    obtain ⟨d', -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, ds, pre, hpre, rfl, h1, -⟩
+    · exact h2
+    rcases hpre with rfl | rfl <;> exact h2.trans (ldefine_stats h1)
+end
+
 theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
     {r : Option (String × CType × Bool × Option Ast.Init)}
@@ -432,13 +485,14 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
     kr = [] ∧ ∃ x ret params consts fs', lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d =
         some (x, ret, params, consts) ∧
       ((σ.ids x).isNone && !lknown os x || ldeclared σ x ret (params.map (·.2))) = true ∧
-      lfunOk dm (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body = true ∧
+      lfunOk dm ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body)) ret params consts body = true ∧
       implName x = false ∧
       lunitA dm frame ptrs (tagsS dm (σ.bind x (.fn x ret (params.map (·.2)))) (.compound body))
-        os rest = some (fs', os') ∧
+        (os ++ (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body).map (·, true)) rest = some (fs', os') ∧
       x ∉ fs'.map (·.1) ∧
-      fs = (x, LFun.mk (σ.bind x (.fn x ret (params.map (·.2)))) ret params body (frame x) consts (lregs d)) ::
-        fs' := by
+      fs = (x, LFun.mk ((σ.bind x (.fn x ret (params.map (·.2)))).withStats ptrs (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body)) ret params body (frame x) consts (lregs d)) ::
+        fs' ∧
+      lstatsOk dm (σ.bind x (.fn x ret (params.map (·.2)))) os (lfunStats dm ptrs (σ.bind x (.fn x ret (params.map (·.2)))) ret params consts body) = true := by
   cases kr with
   | cons _ _ => simp [lunitA] at h
   | nil =>
@@ -455,7 +509,7 @@ theorem lunitA_fn {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {specs : List
         · rename_i hx
           simp only [Option.some.injEq, Prod.mk.injEq] at h2
           obtain ⟨rfl, rfl⟩ := h2
-          exact ⟨x, ret, params, consts, r.1, hd, hc.1.1, hc.1.2, hc.2, h1, hx, rfl⟩
+          exact ⟨x, ret, params, consts, r.1, hd, hc.1.1.1, hc.1.1.2, hc.1.2, h1, hx, rfl, hc.2⟩
       · cases h
     · cases h
 
@@ -496,7 +550,7 @@ theorem lunitA_names :
     obtain ⟨_, _, h1⟩ := lunitA_rest h
     exact lunitA_names rest _ _ _ _ h1
   | .fn .. :: rest, _, _, _, _, h => by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, hx, rfl⟩ := lunitA_fn h
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, h1, hx, rfl, -⟩ := lunitA_fn h
     exact List.nodup_cons.2 ⟨hx, lunitA_names rest _ _ _ _ h1⟩
 
 /-- The functions `lunitA` reads from a translation unit: each takes the
@@ -512,7 +566,7 @@ theorem lunitA_mem :
     obtain ⟨_, _, h1⟩ := lunitA_rest h
     exact lunitA_mem h1 x f hx
   | _, _, .fn .. :: _, _, _, h, x, f, hx => by
-    obtain ⟨_, y, _, _, _, _, _, _, hok, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, y, _, _, _, _, _, _, hok, _, h1, _, rfl, -⟩ := lunitA_fn h
     simp only [List.lookup_cons] at hx
     split at hx
     · cases hx
@@ -535,7 +589,7 @@ theorem lunitA_noImpl :
     obtain ⟨_, _, h1⟩ := lunitA_rest h
     exact lunitA_noImpl h1 y hy
   | _, _, .fn .. :: _, _, _, h, y, hy => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, hi, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, hi, h1, _, rfl, -⟩ := lunitA_fn h
     simp only [List.map_cons, List.mem_cons] at hy
     rcases hy with rfl | hy
     · exact hi
@@ -556,12 +610,32 @@ def AccOk1 (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (p : LObj ×
       lstaticOk p.1.σ.tags p.1.ty i = true) ∧
     implName p.1.name = false
 
+/-- What an object that a block declares with static storage duration has
+(`lstatsOk`): a complete type of the fragment (§6.7p7), an initializer of
+the fragment, if any, and a name that is none of the implementation's. -/
+def StatOk (dm : DataModel) (o : LObj) : Prop :=
+  ldeclOk dm o.σ o.name o.ty = true ∧
+    (∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
+    implName o.name = false
+
+/-- What `lstatsOk` checks. -/
+theorem lstatsOk_some {σ : PEnv} {os : List (LObj × Bool)} {B : List LObj}
+    (h : lstatsOk dm σ os B = true) :
+    (∀ o ∈ B, StatOk dm o ∧ lknown os o.name = false ∧ σ.ids o.name = none) ∧
+      (B.map (·.name)).Nodup := by
+  simp only [lstatsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.not_eq_true',
+    Option.isNone_iff_eq_none] at h
+  refine ⟨fun o ho => ?_, h.2⟩
+  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h.1 o ho
+  exact ⟨⟨h1, fun i hi => ⟨by simpa [hi] using h2, by simpa [hi] using h3⟩, h4⟩, h5, h6⟩
+
 /-- What the objects declared so far have (`lunitA`): each is in scope
-(`AccOk1`), or is an object the translation unit does not define
-(`lextObj`), whose identifier is not in scope. -/
+(`AccOk1`), or its name is no identifier in scope, and it is an object
+the translation unit does not define (`lextObj`), or one with static
+storage duration of a block (`StatOk`). -/
 def AccOk (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) :
     Prop :=
-  ∀ p ∈ os, AccOk1 dm ptrs σ p ∨ (σ.ids p.1.name = none ∧ p.2 = false)
+  ∀ p ∈ os, AccOk1 dm ptrs σ p ∨ (σ.ids p.1.name = none ∧ (p.2 = false ∨ StatOk dm p.1))
 
 theorem lknown_of {os : List (LObj × Bool)} {p : LObj × Bool} (hp : p ∈ os) :
     lknown os p.1.name = true :=
@@ -704,30 +778,58 @@ theorem AccOk.ext {σ : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs σ o
   · exact h p hp
   · simp only [List.mem_singleton] at hp
     subst hp
-    exact .inr ⟨hx, rfl⟩
+    exact .inr ⟨hx, .inl rfl⟩
 
-/-- The objects `lunitA` reads from a translation unit: each is in a scope
-in which its identifier denotes an object at its pointer (§6.2.1p7), its
-declaration is of the fragment, and so is its initializer, if it has
+/-- The objects with static storage duration of the blocks of a function
+keep what the objects declared so far have (`AccOk`). -/
+theorem AccOk.stats {σ σ' : PEnv} {os : List (LObj × Bool)} {B : List LObj} (h : AccOk dm ptrs σ os)
+    (hB : lstatsOk dm σ os B = true) (he : σ'.ids = σ.ids) :
+    AccOk dm ptrs σ' (os ++ B.map (·, true)) := fun p hp => by
+  rcases List.mem_append.1 hp with hp | hp
+  · exact (h.ids he) p hp
+  · obtain ⟨o, ho, rfl⟩ := List.mem_map.1 hp
+    obtain ⟨h1, -, h2⟩ := (lstatsOk_some hB).1 o ho
+    exact .inr ⟨by rw [he]; exact h2, .inr h1⟩
+
+/-- What the objects declared so far are not known by stays so as a
+function is declared. -/
+theorem lstatsOk_nodup {σ : PEnv} {os : List (LObj × Bool)} {B : List LObj}
+    (hB : lstatsOk dm σ os B = true) (hn : (os.map (·.1.name)).Nodup) :
+    ((os ++ B.map (·, true)).map (·.1.name)).Nodup := by
+  obtain ⟨h1, h2⟩ := lstatsOk_some hB
+  rw [List.map_append, List.map_map]
+  refine List.nodup_append.2 ⟨hn, h2, fun a ha b hb => ?_⟩
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.1 ha
+  obtain ⟨o, ho, rfl⟩ := List.mem_map.1 hb
+  intro e
+  have := lknown_of hp
+  simp only [Function.comp_apply] at e
+  rw [e, (h1 o ho).2.1] at this
+  cases this
+
+/-- The objects `lunitA` reads from a translation unit: the declaration
+of each is of the fragment, and so is its initializer, if it has
 one; its identifier is no name of the implementation. -/
 theorem lunitA_objs :
     ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
       {os' : List LObj},
     lunitA dm frame ptrs σ os tu = some (fs, os') → AccOk dm ptrs σ os →
-    ∀ o ∈ os', ((∃ t c, o.σ.ids o.name = some (.obj t c (ptrs o.name))) ∧
-      ldeclOk dm o.σ o.name o.ty = true ∧
+    ∀ o ∈ os', (ldeclOk dm o.σ o.name o.ty = true ∧
       ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
       implName o.name = false
   | _, _, [], fs, os', h, ha, o, ho => by
     obtain ⟨-, -, rfl⟩ := lunitA_nil h
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 ho
     obtain ⟨hp, hd⟩ := List.mem_filter.1 hp
-    rcases ha p hp with ⟨-, h2, h3, h4, h5⟩ | ⟨-, h2⟩
-    · refine ⟨⟨h2, h3, fun i hi => ?_⟩, h5⟩
+    rcases ha p hp with ⟨-, h2, h3, h4, h5⟩ | ⟨-, h2 | ⟨h3, h4, h5⟩⟩
+    · refine ⟨⟨h3, fun i hi => ?_⟩, h5⟩
       obtain ⟨hT, h6, h7⟩ := h4 i hi
       simp only [lfill_of _ hT]
       exact ⟨h6, h7⟩
     · rw [h2] at hd; cases hd
+    · dsimp only
+      rw [lfill_of _ (ldeclOk_lincomplete h3)]
+      exact ⟨⟨h3, h4⟩, h5⟩
   | σ, _, .decl _ _ :: _, _, _, h, ha, o, ho => by
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, hk, h1, _⟩ | ⟨hs, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
@@ -749,10 +851,10 @@ theorem lunitA_objs :
     · exact lunitA_objs h1 ha o ho
     · exact lunitA_objs h1 ha o ho
   | σ, _, .fn .. :: _, _, _, h, ha, o, ho => by
-    obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl, hB⟩ := lunitA_fn h
     simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none,
       Bool.not_eq_true'] at hc
-    refine lunitA_objs h1 ((ha.bindNe (fun t c q he => ?_) ?_).ids (tagsS_ids _ _ _)) o ho
+    refine lunitA_objs h1 ((ha.bindNe (fun t c q he => ?_) ?_).stats hB (tagsS_ids _ _ _)) o ho
     · rcases hc with ⟨hn, -⟩ | hd
       · rw [hn] at he; cases he
       · simp only [ldeclared, he] at hd; cases hd
@@ -838,9 +940,20 @@ theorem lunitA_objFresh :
     · exact lunitA_objFresh h1 o ho
     · exact lunitA_objFresh h1 o ho
   | σ, _, .fn .. :: _, _, _, h, o, ho => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl, hB⟩ := lunitA_fn h
+    have hbn : ∀ (d : PDen) y, (σ.bind x d).ids y = none → σ.ids y = none := fun d y hy => by
+      by_cases e : y = x
+      · rw [e, bind_ids_self] at hy; cases hy
+      · rwa [bind_ids_ne e] at hy
     rcases lunitA_objFresh h1 o ho with h2 | h2
-    · exact .inl h2
+    · rw [List.map_append, List.mem_append, List.map_map] at h2
+      rcases h2 with h2 | h2
+      · exact .inl h2
+      · obtain ⟨b, hb, hbe⟩ := List.mem_map.1 h2
+        have := ((lstatsOk_some hB).1 b hb).2.2
+        simp only [Function.comp_apply] at hbe
+        rw [hbe] at this
+        exact .inr (hbn _ _ this)
     · by_cases e : o.name = x
       · rw [tagsS_ids, e, bind_ids_self] at h2; cases h2
       · rw [tagsS_ids, bind_ids_ne e] at h2; exact .inr h2
@@ -900,8 +1013,55 @@ theorem lunitA_objSub :
     · exact lunitA_objSub h1 p hp hs
     · exact lunitA_objSub h1 p hp hs
   | σ, _, .fn .. :: _, _, _, h, p, hp, hs => by
-    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
-    exact lunitA_objSub h1 p hp (by rw [tagsS_ids]; exact bind_isSome_of hs)
+    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
+    exact lunitA_objSub h1 p (List.mem_append_left _ hp) (by rw [tagsS_ids]; exact bind_isSome_of hs)
+
+/-- The objects defined before a translation unit are objects of it
+(§6.9.2), whatever their names denote: those of the blocks of functions
+are in no scope of the unit (§6.2.2p6). -/
+theorem lunitA_defSub :
+    ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
+      {os' : List LObj},
+    lunitA dm frame ptrs σ os tu = some (fs, os') →
+      ∀ p ∈ os, p.2 = true → p.1.name ∈ os'.map (·.name)
+  | σ, _, [], fs, os', h, p, hp, hs => by
+    obtain ⟨-, -, rfl⟩ := lunitA_nil h
+    rw [List.map_map]
+    exact List.mem_map_of_mem (f := fun p => p.1.name) (List.mem_filter.2 ⟨hp, hs⟩)
+  | σ, os, .decl _ _ :: _, _, _, h, p, hp, hs => by
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+        {init : Option Ast.Init} {ext : Bool} {os'' : List LObj},
+        lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) →
+        (∀ q ∈ os2, q.2 = true → q.1.name ∈ os''.map (·.name)) →
+        p.1.name ∈ os''.map (·.name) := by
+      intro σ1 σ2 os2 x t c init ext os'' hd ih
+      rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
+        ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
+      · exact ih p (List.mem_append_left _ hp) hs
+      · have := ih _ (List.mem_map_of_mem (f := lupd x (lcomposite T0
+          (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t init)) init (σ1.bind x (.obj (lcomposite T0 t) c (ptrs x)))
+          ext) hp) (by unfold lupd; split <;> simp [hs])
+        rwa [lupd_name] at this
+    rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, -, h1, _⟩ | ⟨_, _, h1⟩⟩ |
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, hfr, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
+      ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
+      ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+    · exact lunitA_defSub h1 p hp hs
+    · exact lunitA_defSub h1 p hp hs
+    · exact hobj hd (fun q hq hq' => lunitA_defSub h1 q hq hq')
+    · exact lunitA_defSub h1 p hp hs
+    · exact lunitA_defSub h1 p hp hs
+    · exact lunitA_defSub h1 p hp hs
+    · exact lunitA_defSub h1 p hp hs
+    · exact hobj hd (fun q hq hq' => lunitA_defSub h1 q hq hq')
+    · exact lunitA_defSub h1 p (List.mem_append_left _ hp) hs
+    · exact lunitA_defSub h1 p hp hs
+    · exact lunitA_defSub h1 p hp hs
+  | σ, _, .fn .. :: _, _, _, h, p, hp, hs => by
+    obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
+    exact lunitA_defSub h1 p (List.mem_append_left _ hp) hs
 
 /-- The functions a translation unit defines are declared by no
 declaration before it, or as functions (§6.9.1, §6.2.2p2). -/
@@ -965,7 +1125,7 @@ theorem lunitA_funFresh :
     · exact lunitA_funFresh h1 y hy
     · exact lunitA_funFresh h1 y hy
   | σ, _, .fn .. :: _, _, _, h, y, hy => by
-    obtain ⟨_, x, ret, params, _, fs', _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, fs', _, hc, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     have hx : σ.ids x = none ∨ ∃ r ps, σ.ids x = some (.fn x r ps) := by
       simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
       rcases hc with hn | hd
@@ -1047,7 +1207,7 @@ theorem lunitA_distinct :
     · exact lunitA_distinct h1 ha hn
     · exact lunitA_distinct h1 ha hn
   | σ, os, .fn .. :: _, _, _, h, ha, hn => by
-    obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl, hB⟩ := lunitA_fn h
     simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none,
       Bool.not_eq_true'] at hc
     have hxo : ∀ t c q, σ.ids x ≠ some (.obj t c q) := by
@@ -1059,14 +1219,22 @@ theorem lunitA_distinct :
       rcases hc with ⟨-, hk⟩ | hd
       · exact .inr hk
       · left; intro he; simp only [ldeclared, he] at hd; cases hd
-    obtain ⟨hn', hd⟩ := lunitA_distinct h1 ((ha.bindNe hxo hxk).ids (tagsS_ids _ _ _)) hn
+    obtain ⟨hn', hd⟩ := lunitA_distinct h1 ((ha.bindNe hxo hxk).stats hB (tagsS_ids _ _ _))
+      (lstatsOk_nodup hB hn)
     refine ⟨hn', fun y hy o ho => ?_⟩
     simp only [List.map_cons, List.mem_cons] at hy
     rcases hy with rfl | hy
     · intro e
       rcases lunitA_objFresh h1 o ho with h2 | h2
-      · obtain ⟨p, hp, hpn⟩ := List.mem_map.1 h2
-        exact ha.ne hxo hxk p hp (by rw [hpn]; exact e.symm)
+      · rw [List.map_append, List.mem_append, List.map_map] at h2
+        rcases h2 with h2 | h2
+        · obtain ⟨p, hp, hpn⟩ := List.mem_map.1 h2
+          exact ha.ne hxo hxk p hp (by rw [hpn]; exact e.symm)
+        · obtain ⟨b, hb, hbe⟩ := List.mem_map.1 h2
+          have := ((lstatsOk_some hB).1 b hb).2.2
+          simp only [Function.comp_apply] at hbe
+          rw [hbe, ← e, bind_ids_self] at this
+          cases this
       · rw [tagsS_ids, ← e, bind_ids_self] at h2
         cases h2
     · exact hd y hy o ho
@@ -1113,14 +1281,12 @@ theorem lunit_noImpl {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun
     (h : lunit dm frame ptrs σ tu = some (fs, os)) : ∀ y ∈ fs.map (·.1), implName y = false :=
   lunitA_noImpl (lunit_some h).2
 
-/-- The objects `lunit` reads from a translation unit: each is in a scope
-in which its identifier denotes an object at its pointer (§6.2.1p7), its
-declaration is of the fragment, with its type after the unit (§6.9.2p2),
+/-- The objects `lunit` reads from a translation unit: the declaration of
+each is of the fragment, with its type after the unit (§6.9.2p2),
 and so is its initializer, if it has one. -/
 theorem lunit_objs {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
-    ∀ o ∈ os, (∃ t c, o.σ.ids o.name = some (.obj t c (ptrs o.name))) ∧
-      ldeclOk dm o.σ o.name o.ty = true ∧
+    ∀ o ∈ os, ldeclOk dm o.σ o.name o.ty = true ∧
       ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true :=
   fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).1
 
@@ -1163,6 +1329,76 @@ theorem FnsIn.enum {F : List String} {σ σ1 : PEnv} {d : Ast.Decl} (h : FnsIn F
 theorem FnsIn.of_ids {F : List String} {σ σ1 : PEnv} (h : FnsIn F σ) (hi : σ1.ids = σ.ids) :
     FnsIn F σ1 := by
   intro y g r ps hy; rw [hi] at hy; exact h y g r ps hy
+
+mutual
+/-- The objects with static storage duration that a statement declares see
+only functions that are in scope at it (§6.2.1p4). -/
+theorem statsS_fnsIn {F : List String} : ∀ (σ : PEnv) (nm : String → Option String) (s : Ast.Stmt),
+    FnsIn F σ → ∀ o ∈ statsS dm σ nm s, FnsIn F o.σ
+  | σ, nm, .compound items, h, o, ho => statsI_fnsIn σ.enter nm items h o (by simpa [statsS] using ho)
+  | σ, nm, .ifThen _ t, h, o, ho | σ, nm, .while _ t, h, o, ho | σ, nm, .doWhile t _, h, o, ho
+  | σ, nm, .for _ _ _ t, h, o, ho | σ, nm, .labeled _ t, h, o, ho | σ, nm, .case _ t, h, o, ho
+  | σ, nm, .default t, h, o, ho | σ, nm, .switch _ t, h, o, ho =>
+    statsS_fnsIn σ nm t h o (by simpa [statsS] using ho)
+  | σ, nm, .ifElse _ t e, h, o, ho => by
+    simp only [statsS, List.mem_append] at ho
+    rcases ho with ho | ho
+    · exact statsS_fnsIn σ nm t h o ho
+    · exact statsS_fnsIn _ nm e (h.of_ids (tagsS_ids _ _ _)) o ho
+  | σ, nm, .forDecl d _ _ b, h, o, ho => by
+    simp only [statsS] at ho
+    split at ho
+    · exact statsS_fnsIn _ _ b (FnsIn.bind (σ := σ.enter) h (fun _ _ _ e => by cases e)) o ho
+    · cases ho
+  | _, _, .expr _, _, _, ho | _, _, .goto _, _, _, ho | _, _, .continue, _, _, ho
+  | _, _, .break, _, _, ho | _, _, .return _, _, _, ho => by simp [statsS] at ho
+
+theorem statsI_fnsIn {F : List String} : ∀ (σ : PEnv) (nm : String → Option String)
+    (items : List Ast.BlockItem), FnsIn F σ → ∀ o ∈ statsI dm σ nm items, FnsIn F o.σ
+  | _, _, [], _, _, ho => by simp [statsI] at ho
+  | σ, nm, .stmt _ s :: rest, h, o, ho => by
+    simp only [statsI, List.mem_append] at ho
+    rcases ho with ho | ho
+    · exact statsS_fnsIn σ nm s h o ho
+    · exact statsI_fnsIn _ nm rest (h.of_ids (tagsS_ids _ _ _)) o ho
+  | σ, nm, .decl _ d :: rest, h, o, ho => by
+    simp only [statsI] at ho
+    split at ho
+    · exact statsI_fnsIn _ _ rest (h.bind (fun _ _ _ e => by cases e)) o ho
+    split at ho
+    · rename_i ht
+      exact statsI_fnsIn _ _ rest ((h.of_ids (ltagItem_ids ht)).bind (fun _ _ _ e => by cases e)) o ho
+    · rename_i ht
+      exact statsI_fnsIn _ _ rest (h.of_ids (ltagItem_ids ht)) o ho
+    split at ho
+    · rename_i he
+      exact statsI_fnsIn _ _ rest (h.enum he) o ho
+    split at ho
+    · rename_i he
+      obtain ⟨x, t, c, -, rfl⟩ := ltdefDecl_some he
+      exact statsI_fnsIn _ _ rest (h.bind (fun _ _ _ e => by cases e)) o ho
+    split at ho
+    · rename_i hs
+      have h1 := FnsIn.of_ids h (lstatDecl_ids hs)
+      rcases List.mem_cons.1 ho with rfl | ho
+      · exact FnsIn.bind (σ := PEnv.nextStat _) h1 (fun _ _ _ e => by cases e)
+      · exact statsI_fnsIn _ _ rest (FnsIn.bind (σ := PEnv.nextStat _) h1
+          (fun _ _ _ e => by cases e)) o ho
+    · cases ho
+end
+
+theorem lfunIn_fnsIn {F : List String} {ret : CType} {cs : List String} :
+    ∀ (params : List (String × CType)) {σ : PEnv}, FnsIn F σ →
+      FnsIn F (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) σ)
+  | [], _, h => h
+  | _ :: ps, _, h => lfunIn_fnsIn (ret := ret) ps (h.bind (fun _ _ _ e => by cases e))
+
+theorem lfunStats_fnsIn {F : List String} {σ : PEnv} {ret : CType} {params : List (String × CType)}
+    {cs : List String} {body : List Ast.BlockItem} (h : FnsIn F σ) :
+    ∀ o ∈ lfunStats dm ptrs σ ret params cs body, FnsIn F o.σ := by
+  intro o ho
+  obtain ⟨o', ho', rfl⟩ := List.mem_map.1 ho
+  exact statsI_fnsIn _ _ body (lfunIn_fnsIn (ret := ret) params (by exact h)) o' ho'
 
 /-- The objects of a translation unit see only functions that it defines
 (§6.9p5; `lunitA` takes no other declaration of a function): where those
@@ -1231,12 +1467,16 @@ theorem lunitA_fnsIn {F : List String} :
     · exact lunitA_fnsIn h1 hF hσ hos o ho
     · exact lunitA_fnsIn h1 hF hσ hos o ho
   | σ, _, .fn .. :: _, _, _, h, hF, hσ, hos, o, ho => by
-    obtain ⟨_, x, ret, params, _, _, _, _, _, _, h1, _, rfl⟩ := lunitA_fn h
+    obtain ⟨_, x, ret, params, cs, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     have hb : FnsIn F (σ.bind x (.fn x ret (params.map (·.2)))) := hσ.bind fun g r ps e => by
       cases e
       exact hF _ (List.mem_cons_self ..)
-    exact lunitA_fnsIn h1 (fun g hg => hF g (List.mem_cons_of_mem _ hg))
-      (hb.of_ids (by rw [tagsS_ids])) hos o ho
+    refine lunitA_fnsIn h1 (fun g hg => hF g (List.mem_cons_of_mem _ hg))
+      (hb.of_ids (by rw [tagsS_ids])) (fun p hp => ?_) o ho
+    rcases List.mem_append.1 hp with hp | hp
+    · exact hos p hp
+    · obtain ⟨b, hb', rfl⟩ := List.mem_map.1 hp
+      exact lfunStats_fnsIn hb b hb'
 
 /-- The objects of a translation unit see only functions it defines. -/
 theorem lunit_fnsIn {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}

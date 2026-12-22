@@ -57,6 +57,9 @@ def safecc.Front.Sem.lunitA
 def safecc.Front.Sem.lfileDecl
 def safecc.Front.Sem.lunitOk
 def safecc.Front.Sem.linitC
+def safecc.Front.Sem.linitN
+def safecc.Front.Sem.lstatItem
+def safecc.Front.Sem.lfunStats
 def safecc.Front.Sem.linitObjs
 def safecc.Front.Sem.lprotect
 def safecc.Front.Sem.LProg.Returns

@@ -51,8 +51,8 @@ Declarations & Block-scope objects of integer, pointer, structure or
   initializer lists with nested aggregates, elided braces, designators
   and string literals; arrays completed by their initializer; objects of
   static storage duration with constant initializers, \lean{const} or
-  not; \lean{static} objects in blocks, moved to file scope by
-  \lean{Ast.hoistUnit} where that keeps their meaning; character string
+  not; \lean{static} objects in blocks, also with a type the declaration
+  defines; character string
   literals in expressions and constant initializers, each the array
   \lean{Ast.strDecls} declares for it; \lean{static} functions and
   objects at file scope, read as with
@@ -178,7 +178,7 @@ parsers, allocators, codecs, drivers, small interpreters, numeric code.
 It fixed the topics before it wrote any code, and the programs were
 committed before safecc was run on them. \heldFirstInside{} of the
 \heldAll{} were inside the fragment. The most frequent first reasons were
-\lean{static} objects in blocks that the hoisting leaves there, compound
+\lean{static} objects in blocks that the rewrite of that time left there, compound
 literals, structure definitions, among them \lean{typedef struct} forms,
 and floating point (\lean{paper/data/heldout-first.tsv}). This is the
 number to judge the fragment by. It has limits too: a model of the same

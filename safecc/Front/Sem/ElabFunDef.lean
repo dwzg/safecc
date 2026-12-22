@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabLStmt
+import safecc.Front.Sem.ElabClaim
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.ElabDeclr
 
@@ -161,6 +161,35 @@ theorem ltdefDecl_call (cl : String → List SV → Mem → Except Err (Option S
   rw [show ltdef dm { σ with call := cl, sigs := sg } d = ltdef dm σ d by unfold ltdef; rfl]
   rcases ltdef dm σ d with _ | ⟨x, t, c⟩ <;> rfl
 
+theorem lstatItem_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
+    {sg : String → Option (CType × List CType)} (σ : PEnv)
+    (d : Ast.Decl) : lstatItem dm { σ with call := cl, sigs := sg } d =
+      (lstatItem dm σ d).map fun r => { r with call := cl, sigs := sg } := by
+  unfold lstatItem
+  rw [show ({ σ with call := cl, sigs := sg } : PEnv) = ({ σ with call := cl, sigs := sg } : PEnv).withTy σ from rfl,
+    lstatDecl_withTy dm { σ with call := cl, sigs := sg } σ d rfl rfl]
+  rcases h : lstatDecl dm σ d with _ | ⟨σ1, x, t, c, i⟩
+  · rfl
+  · obtain ⟨d', h1, -⟩ := lstatDecl_some h
+    have e1 : ({ σ with call := cl, sigs := sg } : PEnv).withTy σ1 = { σ1 with call := cl, sigs := sg } := by
+      rw [lstatTy_eq h1]; rfl
+    simp only [Option.map_some, e1]
+    show (match σ1.stats (Elab.statName x σ1.ntag) with | some p => _ | none => none) = _
+    cases σ1.stats (Elab.statName x σ1.ntag) with
+    | none => rfl
+    | some p =>
+      have hli : linitIOk dm (({ σ1 with call := cl, sigs := sg } : PEnv).nextStat.bind x (.obj t c p))
+          (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) =
+          linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) :=
+        funext fun a => linitIOk_call (σ1.nextStat.bind x (.obj t c p)) cl sg
+      show (if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
+          i.all (linitIOk dm (({ σ1 with call := cl, sigs := sg } : PEnv).nextStat.bind x (.obj t c p))
+            (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
+          i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) then _ else none) = _
+      rw [hli]
+      dsimp only
+      split <;> rfl
+
 theorem lenumDecl_call (cl : String → List SV → Mem → Except Err (Option SV × Mem))
     {sg : String → Option (CType × List CType)} (σ : PEnv)
     (d : Ast.Decl) : lenumDecl dm { σ with call := cl, sigs := sg } d =
@@ -255,7 +284,11 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
         · simp only [Option.map_none]
           rw [ltdefDecl_call]
           rcases ltdefDecl dm σ d with _ | σ2
-          · rfl
+          · simp only [Option.map_none]
+            rw [lstatItem_call]
+            rcases lstatItem dm σ d with _ | σ3
+            · rfl
+            · exact litemsOk_call cl σ3 rest
           · exact litemsOk_call cl σ2 rest
         · exact litemsOk_call cl σ1 rest
       · exact litemsOk_call cl σ1 rest
@@ -1158,7 +1191,7 @@ theorem ParamsRun.pagrees {cs : List String} {ctx : Ctx Stmt} {env : C.Env} : �
     obtain ⟨rfl, hu, hg, rg, h⟩ := h
     obtain ⟨hq, hp⟩ := hp
     have h1 := ha.bindObj (x := x) (t := t') (c := cs.contains x) (core := c) (p := q) s.blocks
-      (fun _ _ => rfl) (by rw [hq]; rfl)
+      (fun _ _ => rfl) (by rw [hq]; rfl) ha.envg
     have h2 : PAgrees dm (σ.bind x (.obj t' (cs.contains x) q)) { s with
         used := c :: s.used
         ids := bindIds s.ids x (.var c { ty := t', const := cs.contains x } false)
@@ -1317,7 +1350,8 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
   refine ⟨ha.dm, ha.guard, fun y t c' p' hy => ?_, fun y v hy => ?_, ha.tenv, ha.ctenv, ha.pos,
     ha.bits, ha.bitsOk, ha.bitsIn, ha.flex, ha.quals, rfl, fun y t c' p' hy => ?_, List.cons_ne_nil _ _,
     fun tg k c' h' => ha.stag tg k c' h', ha.lay, fun y g' r ps hy => ?_, fun y g' r ps hy => ?_,
-    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_, ha.sigs⟩
+    ha.cnt, ha.comps, ha.impl, ha.complete, ha.qdef, fun y t c' hy => ?_, ha.sigs,
+    fun _ _ => rfl, ha.stat⟩
   rotate_right
   · by_cases hyx : y = x
     · subst hyx; simp [PEnv.tds, PEnv.bind] at hy
@@ -1346,9 +1380,10 @@ theorem funSt_pagrees {ctx : Ctx Stmt} {σ0 : PEnv} {s0 : Elab.St} {x g : String
     obtain ⟨core, q, st, h1, h2⟩ := hfo y t c' p' hy
     refine ⟨core, q, st, h1, .inr ?_⟩
     simp only [Elab.St.isGlobalName, Bool.or_eq_true] at h2 ⊢
-    rcases h2 with h2 | h2
-    · exact .inl h2
-    · exact .inr (hfs core h2)
+    rcases h2 with (h2 | h2) | h2
+    · exact .inl (.inl h2)
+    · exact .inl (.inr (hfs core h2))
+    · exact .inr h2
   · rw [hb] at hy
     split at hy
     · rename_i hyx
@@ -1539,7 +1574,7 @@ theorem elabFun_ok (hs : PSane dm) (hfp : FnPtrElab) {specs : List Ast.Spec} {d 
       rw [findSome_bindIds ha.scope]
       simp
     · obtain ⟨hokq, haq, htq⟩ := main qs hl
-      obtain ⟨kq, D, hbD, hD, hnD, hfD, -, hag⟩ :=
+      obtain ⟨kq, -, D, hbD, hD, hnD, hfD, -, hag⟩ :=
         (lstmtClaim hs hc fuel _ _).2 body _ css sQ [] [] hokq haq (hh _ rfl) htq rfl hl2 h9
       rw [hbody, hbD, hp]
       simp only [List.nil_append, List.head?_cons, Option.getD_some]

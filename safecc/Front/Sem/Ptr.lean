@@ -85,9 +85,11 @@ structure PEnv where
   the type each declares (§6.2.3p1, §6.7.2.3p4, p7). -/
   stags : String → Option (CompositeKind × String) := fun _ => none
   /-- How many structure and union types the translation unit has
-  declared before, in block scope or without a tag: each such
-  declaration declares a new type (§6.7.2.3p5–p7), whose core tag its
-  number makes unique (`Elab.blockTag`). -/
+  declared before, in block scope or without a tag, and how many objects
+  with static storage duration in block scope: each such declaration
+  declares a new type (§6.7.2.3p5–p7), whose core tag its number makes
+  unique (`Elab.blockTag`), or a new object (§6.2.4p3, §6.2.2p6), whose
+  name its number makes unique (`Elab.statName`). -/
   ntag : Nat := 0
   /-- The tags declared in the innermost block (§6.2.1p4): a declaration
   of one of them there declares no new type (§6.7.2.3p4, p7). -/
@@ -116,6 +118,12 @@ structure PEnv where
   §6.9.1p2), which a call through a pointer to the function must have
   (§6.5.2.2p9). -/
   sigs : String → Option (CType × List CType) := fun _ => none
+  /-- The objects with static storage duration that the blocks of the
+  function whose body is executed declare (§6.2.4p3, §6.7.1p3), by their
+  names (`Elab.statName`): the pointer to each, which is the same in
+  every execution of its declaration, as the object lives during the
+  whole execution of the program. -/
+  stats : String → Option Pointer := fun _ => none
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
 and whether that type is `const`-qualified. An identifier that an inner

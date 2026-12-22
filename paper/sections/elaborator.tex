@@ -81,30 +81,30 @@ against the standard.
 
 \subsection{String literals and static objects in blocks}
 
-Two more rewrites run on the split unit, in \lean{Ast.unitDecls}, before
+One more rewrite runs on the split unit, in \lean{Ast.unitDecls}, before
 either side reads it. \lean{Ast.strDecls} declares, ahead of the unit,
 one \lean{static const char} array for each distinct character string
 literal, initialized with its characters and a null character
 (§6.4.5p6); a literal in an expression then means the name of that
 array, without \lean{const}, so that writing to it is undefined because
 the array is read-only (§6.4.5p7, which also allows identical literals
-to share it). \lean{Ast.hoistUnit} moves an object a block declares
-with \lean{static} to file scope, just before its function, under a name
-no source identifier has (\lean{f.x}), and renames its uses in the rest
-of its block: such an object has static storage duration and is
-initialized once before the program starts (§6.2.4p3, §5.1.2p1), so at
-file scope it means the same, provided every identifier in its
-declaration denotes there what it denotes in the block. \lean{hoistOk}
-checks this conservatively: no identifier the declaration names is
-declared anywhere in the function, it defines no tag, has no compound
-literal and is not in an \lean{inline} function; otherwise the
-declaration stays in its block and is outside the fragment. Writing the
-first version of \lean{hoistOk}, the agent moved a declaration with a
-compound literal, which at file scope is a constant (§6.5.2.5p5), so the
-compiler accepted a program it must reject; an existing elaborator test
-caught it. Like \lean{splitUnit}, both rewrites are argued in prose
-(\lean{safecc/Front/Strings.lean}, \lean{safecc/Front/Hoist.lean}) and
-are part of the trusted base.
+to share it). Like \lean{splitUnit}, this rewrite is argued in prose
+(\lean{safecc/Front/Strings.lean}) and is part of the trusted base.
+
+An object that a block declares with \lean{static} is not rewritten. The
+surface semantics reads the declaration where it is (\lean{lstatItem}):
+its identifier denotes, to the end of the block (§6.2.1p4), an object of
+the program under a name no source identifier has (\lean{x.7}); reaching
+the declaration does nothing (§6.8p3); and \lean{lunitA} collects the
+objects of the blocks (\lean{statsI}), each with its initializer in the
+scope of its declaration, which start-up evaluates (§5.1.2p1). The
+elaborator is proved to declare the same objects, in the same order,
+with the same initial values. An earlier version moved some of these
+declarations to file scope before either side read the unit, which was
+argued in prose; its first form moved a declaration with a compound
+literal, which at file scope is a constant (§6.5.2.5p5), so the compiler
+accepted a program it must reject, until an existing elaborator test
+caught it.
 
 \subsection{Faults found by proving}\label{sec:faults}
 

@@ -275,19 +275,19 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
     have hlk : ctx.globals.lookup g.name = some (ptrs o.name) := by rw [hgn]; exact hga o ho
     obtain ⟨id, a, hpid, ha, hab, hzero⟩ := hz o List.mem_cons_self
     simp only [storeAll, hlk]
-    rcases hinit with ⟨hi, hgi⟩ | ⟨t, i, i0, s, ty', s', hi, hu, hT, hst, hpa⟩
+    rcases hinit with ⟨hi, hgi⟩ | hinit
     · simp only [hgi, storeItems]
       simp only [linitObjs, hi, bind, Except.bind] at h
       exact linitObjs_storeAll hs hc hszs hgf hfp hga hfn hob hinj gs os' m m1 hr hsub'
         hnd' hsm hx (fun o' h' => hz o' (List.mem_cons_of_mem _ h')) h
-    · simp only [linitObjs, hi, bind, Except.bind] at h
+    · -- the initializer in the scope of the types of the declaration
+      let ctx' : Ctx Stmt := { ctx with tenv := o.σ.tags }
+      obtain ⟨t, i, i0, s, ty', s', env, hi, hu, hT, hst, hpa'⟩ := hinit.2 ctx' hc rfl hga hfn
+      simp only [linitObjs, hi, bind, Except.bind] at h
       split at h
       · cases h
       rename_i m2 h2
       obtain ⟨hok, hio⟩ := hob o ho
-      -- the initializer in the scope of the types of the declaration
-      let ctx' : Ctx Stmt := { ctx with tenv := o.σ.tags }
-      have hpa' := hpa ctx' hc rfl hga hfn
       have h2' : linitI dm { o.σ with ret := s.ret } m o.ty (ptrs o.name) i = .ok m2 := by
         rw [linitI_ret]; exact h2
       obtain ⟨hsz, hszp⟩ := hszs o ho (by simp [hi])
@@ -380,10 +380,9 @@ theorem GlobalsR.mono {OS OS' : List LObj} (hs : ∀ o ∈ OS, o ∈ OS') :
   | _ :: _, _ :: _, h => by
     obtain ⟨⟨h1, h2, h3, h4⟩, h⟩ := h
     refine ⟨⟨h1, h2, h3, ?_⟩, GlobalsR.mono hs h⟩
-    rcases h4 with h4 | ⟨t, i, i0, s, ty', s', hi, hu, hT, hst, hpa⟩
+    rcases h4 with h4 | ⟨hi, hst⟩
     · exact .inl h4
-    · exact .inr ⟨t, i, i0, s, ty', s', hi, hu, hT, hst, fun ctx hc ht hga hfn =>
-        hpa ctx hc ht (fun o ho => hga o (hs o ho)) hfn⟩
+    · exact .inr ⟨hi, fun ctx hc ht hga hfn => hst ctx hc ht (fun o ho => hga o (hs o ho)) hfn⟩
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
 theorem GlobalsR.append {OS : List LObj} :
@@ -714,7 +713,7 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
       cases hf
   have hs1 : storeAll t.dataModel ctx.globals ctx.funPtrs prog.globals m0 = .ok m1 :=
     linitObjs_storeAll hs hdm hszs hgf hfp' hga hfn'
-      (fun o ho => ⟨(hob o ho).2.1, (hob o ho).2.2⟩) hzero.2 _ _ m0 m1 hgr
+      (fun o ho => (hob o ho).2) hzero.2 _ _ m0 m1 hgr
       (fun _ h => h) hond hsm0 hx0 (fun o ho => by
         obtain ⟨id, a, sz, al, h1, h2, h3, -, h5, h6, -⟩ := hzero.1 o ho
         exact ⟨id, a, h1, h2, h3, by rw [h5]; exact h6⟩) hl
@@ -982,7 +981,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, hzero, hinit, hrun⟩ := static_start hs hptrs' hgr hco
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
-      (fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩)
+      (fun o ho => ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩)
       (fun _ _ _ => ⟨hsz, hszp⟩) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
@@ -1015,7 +1014,7 @@ theorem elabUnit_runStaticM {t : Target} {pf : Platform} {frame : String → Nat
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
         rcases List.mem_append.1 ho with ho | ho
-        · exact ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
+        · exact ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩
         · rw [List.mem_singleton] at ho
           subst ho
           exact argvObj_ok (main_ptrBound hu hfm hp) E)
@@ -1166,7 +1165,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
     obtain ⟨hdm, htenv, hpf, hmp, hptr, hga, m0, -, -, hrun⟩ := static_start hs hptrs' hgr hco
       hpos (by rw [hfuns, hfnames]; exact lunit_names _ _ _ _ hu)
-      (fun o ho => ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩)
+      (fun o ho => ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩)
       (fun o ho h => by rw [hnone o ho] at h; cases h) hond (by rw [hfuns, hfnames]; exact hdisj)
       (by rw [hfuns, hfnames]; exact lunit_noFp hu)
       (fun g f hf => by rw [hfuns, hfnames]; exact lookup_mem_keys hf) hst
@@ -1191,7 +1190,7 @@ theorem elabUnit_run {t : Target} {pf : Platform} {frame : String → Nat}
       hpos (by rw [hfuns]; exact hnd)
       (fun o ho => by
         rcases List.mem_append.1 ho with ho | ho
-        · exact ⟨hot o ho, (hob o ho).2.1, (hob o ho).2.2⟩
+        · exact ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩
         · rw [List.mem_singleton] at ho
           subst ho
           exact argvObj_ok (main_ptrBound hu hfm hp) E)

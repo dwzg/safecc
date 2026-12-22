@@ -53,6 +53,7 @@ theorem retConvd_brkN {rt : CType} {r : LRes} (h : RetConvd dm rt r) :
 theorem retConvd_lofErr {rt : CType} {x : Err} : RetConvd dm rt (lofErr x) := by
   cases x <;> trivial
 
+set_option maxHeartbeats 800000 in
 mutual
 theorem LExec.retConvd {σ : PEnv} {m : Mem} {st : Ast.Stmt} {t : Option Tgt} {r : LRes} :
     LExec dm σ m st t r → RetConvd dm σ.ret r
@@ -145,6 +146,7 @@ theorem LItems.retConvd {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List 
   | .tagDef hd h => PEnv.defBlock_ret hd ▸ h.retConvd
   | .enumD he h => (lenumerators_ret he).trans (PEnv.enumTag_ret _ _) ▸ h.retConvd
   | .tdefD _ h => h.retConvd
+  | .statD hd h => lstatItem_ret hd ▸ h.retConvd
   | .decl _ _ h => h.retConvd
   | .declErr _ _ => trivial
   | .declI _ _ h => h.retConvd

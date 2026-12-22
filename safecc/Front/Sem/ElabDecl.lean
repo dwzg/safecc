@@ -1295,6 +1295,8 @@ theorem tagsI_erase (σ : PEnv) (items : List Ast.BlockItem) :
   rw [show σ.erase = σ.erase.withTy σ from rfl, tagsI_withTy, tagsI_eq dm σ items]
   rfl
 
+theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
+
 theorem ltagItem_eq {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Bool × Option Ast.Init)}
     (h : ltagItem dm σ d = some (σ1, o)) : σ1 = σ.withTy σ1 := by
   have h2 := ltagItem_withTy dm σ σ d rfl
@@ -1323,7 +1325,40 @@ theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = l
     rw [e]
     rfl
 
-theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
+/-- A declaration of an object with static storage duration does not
+depend on where the objects in scope are, but for its own. -/
+theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
+    (lstatItem dm σ.erase d).map PEnv.erase = (lstatItem dm σ d).map PEnv.erase := by
+  unfold lstatItem
+  rw [show σ.erase = σ.erase.withTy σ from rfl,
+    lstatDecl_withTy _ _ _ _ (PEnv.erase_ecs σ) (PEnv.erase_tds σ)]
+  rcases h : lstatDecl dm σ d with _ | ⟨σ1, x, t, c, i⟩
+  · rfl
+  · obtain ⟨d', h1, -⟩ := lstatDecl_some h
+    have e := lstatTy_eq h1
+    have e1 : σ.erase.withTy σ1 = σ1.erase := by rw [e]; rfl
+    simp only [Option.map_some]
+    rw [e1, PEnv.erase_tags, PEnv.erase_bits, PEnv.erase_ecsIn, ldeclOk_erase]
+    show Option.map _ (match σ1.stats (Elab.statName x σ1.ntag) with | some p => _ | none => none) = _
+    cases σ1.stats (Elab.statName x σ1.ntag) with
+    | none => rfl
+    | some p =>
+      dsimp only
+      have hli : (fun a => linitIOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a) =
+          fun a => linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a := by
+        funext a
+        rw [← linitIOk_erase (σ := σ1.erase.nextStat.bind x (.obj t c p)),
+          ← linitIOk_erase (σ := σ1.nextStat.bind x (.obj t c p)),
+          show σ1.erase.nextStat = σ1.nextStat.erase from rfl, PEnv.erase_bindD, PEnv.erase_bindD,
+          PEnv.erase_erase]
+      rw [show i.all (linitIOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) =
+        i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) from
+          congrArg (Option.all · i) hli]
+      split
+      · simp only [Option.map_some]
+        rw [show σ1.erase.nextStat = σ1.nextStat.erase from rfl, PEnv.erase_bindD, PEnv.erase_bindD,
+          PEnv.erase_erase]
+      · rfl
 
 theorem lswOk_erase (c : Ast.Expr) (b : Ast.Stmt) : lswOk dm σ.erase c b = lswOk dm σ c b := by
   simp only [lswOk, swKind, qty_erase, PEnv.erase_ecs]
@@ -1401,7 +1436,12 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
         · rcases h3 : ltdefDecl dm σ.erase d with _ | σ2' <;>
             rcases h4 : ltdefDecl dm σ d with _ | σ2 <;> simp only [h3, h4, Option.map_none,
               Option.map_some, reduceCtorEq, Option.some.injEq] at e' ⊢
-          rw [← litemsOk_erase σ2' rest, e', litemsOk_erase σ2 rest]
+          · have e2 := lstatItem_erase (dm := dm) σ d
+            rcases h5 : lstatItem dm σ.erase d with _ | σ3' <;>
+              rcases h6 : lstatItem dm σ d with _ | σ3 <;> simp only [h5, h6, Option.map_none,
+                Option.map_some, reduceCtorEq, Option.some.injEq] at e2 ⊢
+            rw [← litemsOk_erase σ3' rest, e2, litemsOk_erase σ3 rest]
+          · rw [← litemsOk_erase σ2' rest, e', litemsOk_erase σ2 rest]
         · rw [← litemsOk_erase σ1' rest, e, litemsOk_erase σ1 rest]
       · exact litemsOk_erase σ1 rest
       · simp only [Option.map_some]

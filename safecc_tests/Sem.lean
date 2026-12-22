@@ -3833,9 +3833,9 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 
 /-! ## Objects of blocks with static storage duration (§6.2.4p3, §6.7.1) -/
 
--- declared at file scope just before their function (`Ast.hoistUnit`),
--- under a name no identifier has; initialized once, before the program
--- starts (§5.1.2p1, §6.7.9p10), not where the block declares them
+-- objects of the program, under names no identifier has (`Elab.statName`);
+-- initialized once, before the program starts (§5.1.2p1, §6.7.9p10), not
+-- where the block declares them (`lstatItem`)
 #guard lunitOf "int f(void) { static int calls; calls++; return calls; }
   int main(void) { f(); f(); return f(); }" == some ["f", "main"]
 #guard coreRun "int f(void) { static int calls; calls++; return calls; }
@@ -3846,12 +3846,12 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   some 6
 -- in the order of the declarations of the unit (`InitMem`)
 #guard lobjsOf "int a; int f(void) { static int s = 2; return s; } int b; int main(void) { return f(); }" ==
-  some [("a", false), ("f.s", true), ("b", false)]
+  some [("a", false), ("s.0", true), ("b", false)]
 -- a `const` table is in read-only storage (§6.7.3p6, `lprotect`)
 #guard (lunitIn (fun _ => default) "int days(int m) {
     static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return d[m]; }
   int main(void) { return days(1); }").map (·.2.map fun o => (o.name, o.const)) ==
-  some [(".scratch", false), ("days.d", true)]
+  some [(".scratch", false), ("d.0", true)]
 #guard coreRun "int days(int m) {
     static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return d[m]; }
   int main(void) { return days(1); }" == some 28
@@ -3868,11 +3868,13 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   static int *p = &k; return names[i][0] + *p; } int main(void) { return f(1); }" == some ["f", "main"]
 #guard coreRun "int k = 3; int f(int i) { static const char *names[2] = {\"ab\", \"c\"};
   static int *p = &k; return names[i][0] + *p; } int main(void) { return f(1); }" == some 102
--- still outside: where the declaration would mean something else at file
--- scope, or the identifier is declared again in the function
+-- the size of a parameter (§6.6p6), and a type of the block
 #guard lunitOf "int f(int n) { static int s = sizeof(n); return s; } int main(void) { return f(1); }" ==
-  none
-#guard lunitOf "int main(void) { struct P { int a; }; static struct P p; return p.a; }" == none
+  some ["f", "main"]
+#guard coreRun "int f(int n) { static int s = sizeof(n); return s; } int main(void) { return f(1); }" ==
+  some 4
+#guard lunitOf "int main(void) { struct P { int a; }; static struct P p; return p.a; }" == some ["main"]
+#guard coreRun "int main(void) { struct P { int a; }; static struct P p; return p.a; }" == some 0
 -- a compound literal, of automatic storage duration in a block (§6.5.2.5p5):
 -- the elaborator still rejects the initializer (§6.7.9p4)
 #guard lunitOf "int main(void) { static int *p = (int[]){1}; return *p; }" == none
@@ -3887,8 +3889,94 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   static struct P next(void) { static struct P last = {1, 2}; last.x += last.y; return last; }
   static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
   int main(void) { struct P p = next(); p = next(); return p.x + len(\"abc\"); }" == some 8
-#guard lunitOf "int main(void) { static int a = 1; { static int a = 2; return a; } }" == none
+#guard lunitOf "int main(void) { static int a = 1; { static int a = 2; return a; } }" ==
+  some ["main"]
 #guard coreRun "int main(void) { static int a = 1; { static int a = 2; return a; } }" == some 2
+
+-- the values of the next programs are those clang's executables return
+-- a counter that keeps its value between calls (§6.2.4p3)
+def statCounter : String := "int next(void) { static int n = 10; static unsigned char calls; calls += 200; n += 3; return n * 1000 + calls; }
+int main(void) { next(); next(); return next() % 256; }"
+#guard lunitOf statCounter == some ["next", "main"]
+#guard coreRun statCounter == some 144
+-- recursion: every call has the same object (§6.2.4p3)
+def statRec : String := "int depth(int n) { static int most; static int now; now++; if (now > most) most = now;
+  if (n > 0) depth(n - 1); if (n > 2) depth(n - 3); now--; return most * 10 + now; }
+int main(void) { depth(4); return depth(1); }"
+#guard lunitOf statRec == some ["depth", "main"]
+#guard coreRun statRec == some 50
+-- the same identifier in two functions and in nested blocks, hiding a
+-- parameter or an object of file scope in its scope only (§6.2.1p4)
+def statNames : String := "int x = 7; int f(void) { static int x = 1; return x++; } int g(void) { static int x = 20; { static int x = 40; x++; { int x = 3; x++; } } { static int x = 60; x += 2; return x; } }
+int h(int x) { { static int x = 5; x += 5; if (x > 12) return x; } return x; }
+int main(void) { f(); f(); g(); int r = f() + g() + x; h(1); r += h(2) + h(3); { extern_: ; static int x; x++; r += x; } return r; }"
+#guard lunitOf statNames == some ["f", "g", "h", "main"]
+#guard coreRun statNames == some 110
+-- initializers in the scope of the declaration (§6.2.1p4): addresses of other
+-- objects of the block and of itself, enumeration constants of the block,
+-- string literals, arrays of unknown size, no initializer (§6.7.9p10)
+def statInits : String := "enum { A = 2, B }; int f(int i) { enum { M = B + 1 }; static int a[M] = {[A] = 7, 8}; static int *const p = &a[A], **pp; static int *q = a + M;
+  static const char *const names[] = {\"zero\", \"one\", \"two\"}; static char s[] = \"xyz\"; static int (*fn)(int); pp = (int **)&p; s[i]++;
+  static const int len = sizeof names / sizeof names[0], self = (int)sizeof(self); static struct node { int v; struct node *next; } n1 = {1, 0}, n2 = {2, &n1};
+  return *p + (int)(q - p) + **pp + names[i][0] + s[i] + len + self + n2.next->v + (fn == 0) + a[3]; }
+int main(void) { f(1); return f(1) % 256; }"
+#guard lunitOf statInits == some ["f", "main"]
+#guard coreRun statInits == some 11
+-- structure and union types defined in the declaration, without a tag
+-- (§6.7.2.3p6), and typedef names
+def statTypes : String := "typedef struct { unsigned lo : 4, hi : 4; } nib; int f(int i) { static const struct { const char *in; int out; } vec[] = {{\"a\", 1}, {\"bc\", 2}, {\"def\", 3}};
+  static struct { int n; int hist[4]; } st; static union { int i; char c[4]; } u; typedef int row[2]; static row t[2] = {{1, 2}, {3, 4}};
+  st.hist[st.n++ % 4] = vec[i].out; u.i = 0; u.c[0] = (char)i; t[1][0] += st.n;
+  return (int)(sizeof vec / sizeof vec[0]) * 10 + st.hist[(st.n - 1) % 4] + vec[i].in[0] - 'a' + u.i + t[1][0]; }
+int main(void) { f(0); f(1); return f(2); }"
+#guard lunitOf statTypes == some ["f", "main"]
+#guard coreRun statTypes == some 47
+-- in loops, before a `case` label and after a label that a `goto` jumps to:
+-- jumping past the declaration changes nothing (§6.8p3, §5.1.2p1)
+def statFlow : String := "int f(int k) { int r = 0; for (int i = 0; i < 3; i++) { static int n = 1; int a = n; n *= 2; r += a; if (i == k) goto out; }
+  switch (k) { static int s = 9; case 5: s++; r += s; break; default: r += 100; } return r; out: ; static int z = 3; return r + z++; }
+int main(void) { int r = f(1); r += f(5); return (r + f(0)) % 256; }"
+#guard lunitOf statFlow == some ["f", "main"]
+#guard coreRun statFlow == some 80
+-- objects with automatic storage duration as operands of `sizeof` (§6.6p6)
+def statSize : String := "int f(int n) { char buf[5]; long l = 1; static int s = sizeof(n) * 10 + sizeof buf + sizeof l; buf[0] = (char)l; return s + buf[0] - 1; }
+int main(void) { return f(1); }"
+#guard lunitOf statSize == some ["f", "main"]
+#guard coreRun statSize == some 53
+-- pointers to the objects outlive the calls (§6.2.4p2)
+def statPtr : String := "int *cell(int i) { static int c[3] = {1, 2, 3}; return &c[i]; } struct p { int a; struct p *self; };
+int main(void) { static struct p me = {4, &me}; *cell(1) += 5; int *q = cell(1); *q *= 2; me.self->self->a++; return *cell(1) * 10 + me.a + *cell(2); }"
+#guard lunitOf statPtr == some ["cell", "main"]
+#guard coreRun statPtr == some 148
+-- `static` after a qualifier: outside, as at file scope (`lfileDecl`)
+def statConst : String := "int days(int m) { static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; const static int off = 2; return d[m] + off; } int main(void) { return days(1); }"
+#guard lunitOf statConst == none
+#guard coreRun statConst == some 30
+-- an initializer that is no constant expression (§6.7.9p4): the value of an
+-- object, or the address of one with automatic storage duration (§6.6p9),
+-- also where it hides an object of file scope
+#guard bothReject "int f(int n) { static int s = n; return s; } int main(void) { return f(1); }"
+#guard bothReject "int main(void) { int a = 1; static int *p = &a; return *p; }"
+#guard bothReject "int main(void) { int a[2] = {1, 2}; static int *p = a + 1; return *p; }"
+#guard bothReject "int main(void) { static int a = 1; static int b = a; return b; }"
+#guard bothReject "int y; int main(void) { int y = 1; static int *p = &y; return *p; }"
+-- a function declared with `static` in a block (§6.7.1p7)
+#guard bothReject "int main(void) { static int f(void); return 0; }"
+-- two declarations in one scope (§6.7p3), also of a parameter (§6.2.1p4)
+#guard bothReject "int main(void) { static int a; static int a; return a; }"
+#guard bothReject "int main(void) { int a = 1; static int a; return a; }"
+#guard bothReject "int f(int a) { static int a; return a; } int main(void) { return f(1); }"
+-- an incomplete type (§6.7p7)
+#guard bothReject "int main(void) { static int a[]; return 0; }"
+-- in the declaration of a `for` statement (§6.8.5p3)
+#guard bothReject "int main(void) { for (static int i = 0; i < 1; i++) ; return 0; }"
+-- a `const` object is not assigned to (§6.5.16p2)
+#guard bothReject "int main(void) { static const int a = 1; a = 2; return a; }"
+#guard bothReject "int main(void) { static struct S s; return 0; }"
+-- not in scope after its block (§6.2.1p4)
+#guard bothReject "int main(void) { { static int a = 1; } return a; }"
+-- more initializers than elements (§6.7.9p2)
+#guard bothReject "int main(void) { static int a[2] = {1, 2, 3}; return a[0]; }"
 
 /-! ## Definitions of structure types with `static` and an object (§6.7.1, §6.2.2p3) -/
 

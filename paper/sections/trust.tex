@@ -45,11 +45,9 @@ Translation phases 1 to 7: the lexer, the preprocessor and the parser &
   neither is composed with the theorem; the preprocessor is unproved.
   Differential tests against clang.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
-  each declarator of \lean{struct {...} x, y;} its own declaration;
+  each declarator of \lean{struct {...} x, y;} its own declaration, and
   declare an array for each distinct string literal
-  (\lean{Ast.strDecls}); and move each \lean{static} object of a block
-  that \lean{hoistOk} accepts to file scope under a name of its own
-  (\lean{Ast.hoistUnit}), all before both the elaborator and the
+  (\lean{Ast.strDecls}), before both the elaborator and the
   semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.

@@ -1223,6 +1223,36 @@ enclosing scope (§6.2.1p4). The declaration declares no object. -/
 def ltdefDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
   (ltdef dm σ d).map fun (x, t, c) => σ.bind x (.tdef t c)
 
+/-- The identifiers `σ` after the declaration of one more object with
+static storage duration in a block (`PEnv.ntag`). -/
+def PEnv.nextStat (σ : PEnv) : PEnv := { σ with ntag := σ.ntag + 1 }
+
+/-- A declaration in a block with the storage-class specifier `static`
+first (§6.7.1p1, p3), with the identifiers `σ`: the identifiers after the
+structure or union type its specifiers define, if they do
+(`PEnv.defBlock`, §6.7.2.3p6), perhaps after `const` (§6.7.3p5), and the
+declaration without `static`, with the type the tag, or `tagOf none`, now
+names (§6.7.2.3p9). -/
+def lstatTy (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × Ast.Decl)
+  | .decl [.storage "static", .su u o members] ds =>
+    (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl [.suRef u (tagOf o)] ds)
+  | .decl [.storage "static", .qual "const", .su u o members] ds =>
+    (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl [.qual "const", .suRef u (tagOf o)] ds)
+  | .decl (.storage "static" :: specs) ds => some (σ, .decl specs ds)
+  | _ => none
+
+/-- A declaration of the fragment in a block of an object with static
+storage duration (§6.2.4p3, §6.7.1p3): the identifiers after the type it
+defines, if any (`lstatTy`), and the object, as `ldecl` gives it: its
+identifier, its declared type, whether that is `const`-qualified, and its
+initializer. A function is not declared so (§6.7.1p7), as `ldecl` reads
+no declarator of a function. -/
+def lstatDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) :
+    Option (PEnv × String × CType × Bool × Option Ast.Init) :=
+  match lstatTy dm σ d with
+  | some (σ1, d') => (ldecl dm σ1.ecs σ1.stags σ1.tds d').map fun r => (σ1, r)
+  | none => none
+
 theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
     (h : ltdef dm σ d = some (x, t, c)) :
     ∃ specs dr, d = .decl (.storage "typedef" :: specs) [⟨dr, none⟩] ∧
@@ -1904,11 +1934,16 @@ def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
 @[simp] theorem PEnv.enter_here (σ : PEnv) : σ.enter.here = [] := rfl
 
 /-- The identifiers `σ` in a block after the declaration `d`, as far as
-the tags are concerned (`ltagItem`). -/
+the types are concerned: the tags it declares (`ltagItem`), and, for the
+declaration of an object with static storage duration (`lstatTy`), those
+of the type it defines and one more such object (`PEnv.nextStat`). -/
 def tagsD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
   match ltagOf dm σ d with
   | some σ1 => σ1
-  | none => σ
+  | none =>
+    match lstatTy dm σ d with
+    | some r => r.1.nextStat
+    | none => σ
 
 theorem tagsD_item {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
@@ -1929,6 +1964,47 @@ theorem tagsD_tdef {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : ltdefDec
   obtain ⟨x, t, c, h1, -⟩ := ltdefDecl_some h
   obtain ⟨specs, ds, rfl, -⟩ := ltdef_some h1
   rfl
+
+/-- What `lstatTy` reads: a declaration with `static` first, and the
+definition of a type in it, if any. -/
+theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
+    (h : lstatTy dm σ d = some (σ1, d')) :
+    ∃ specs ds, d = .decl (.storage "static" :: specs) ds ∧
+      ((σ1 = σ ∧ d' = .decl specs ds) ∨
+        ∃ pre u o members, (pre = [] ∨ pre = [.qual "const"]) ∧ specs = pre ++ [.su u o members] ∧
+          σ.defBlock dm u o members = some σ1 ∧ d' = .decl (pre ++ [.suRef u (tagOf o)]) ds) := by
+  unfold lstatTy at h
+  split at h
+  · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
+    cases h2
+    exact ⟨_, _, rfl, .inr ⟨[], _, _, _, .inl rfl, rfl, h1, rfl⟩⟩
+  · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
+    cases h2
+    exact ⟨_, _, rfl, .inr ⟨[.qual "const"], _, _, _, .inr rfl, rfl, h1, rfl⟩⟩
+  · cases h
+    exact ⟨_, _, rfl, .inl ⟨rfl, rfl⟩⟩
+  · cases h
+
+theorem lstatDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
+    ∃ d', lstatTy dm σ d = some (σ1, d') ∧ ldecl dm σ1.ecs σ1.stags σ1.tds d' = some r := by
+  unfold lstatDecl at h
+  split at h
+  · rename_i σ2 d' h1
+    obtain ⟨r', h2, h3⟩ := Option.map_eq_some_iff.1 h
+    cases h3
+    exact ⟨d', h1, h2⟩
+  · cases h
+
+/-- A declaration with a storage-class specifier first declares no tag as
+`ltagOf` has it. -/
+theorem ltagOf_storage {dm : DataModel} {σ : PEnv} {k : String} {specs : List Ast.Spec}
+    {ds : List Ast.InitDeclarator} : ltagOf dm σ (.decl (.storage k :: specs) ds) = none := rfl
+
+theorem tagsD_stat {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
+    (h : lstatTy dm σ d = some (σ1, d')) : tagsD dm σ d = σ1.nextStat := by
+  obtain ⟨specs, ds, rfl, -⟩ := lstatTy_some h
+  simp only [tagsD, ltagOf_storage, h]
 
 theorem tagsD_enum {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lenumDecl dm σ d = some σ1) :
     ∃ o, tagsD dm σ d = σ.enumTag o := by
@@ -2594,6 +2670,29 @@ theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (he : σ.
       cases ldecl dm σ1.ecs σ1.stags (fun _ => none) _ <;> rfl
   · rfl
 
+/-- A declaration of a tag declares no ordinary identifier (§6.2.3p1). -/
+theorem ltagItem_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
+    σ1.ids = σ.ids := by
+  have h2 := ltagItem_withTy dm σ σ d rfl
+  rw [PEnv.withTy_self, h] at h2
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h2
+  rw [h2.1]; rfl
+
+/-- The type that the declaration of an object with static storage
+duration defines, if any, changes only the types and the tags. -/
+theorem lstatTy_eq {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
+    (h : lstatTy dm σ d = some (σ1, d')) : σ1 = σ.withTy σ1 := by
+  obtain ⟨specs, ds, -, ⟨rfl, -⟩ | ⟨pre, u, o, members, -, -, hb, -⟩⟩ := lstatTy_some h
+  · rfl
+  · exact PEnv.defBlock_eq hb
+
+theorem lstatDecl_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
+    σ1.ids = σ.ids := by
+  obtain ⟨d', h1, -⟩ := lstatDecl_some h
+  rw [lstatTy_eq h1]; rfl
+
 theorem PEnv.enumTag_withTy (σ τ : PEnv) (o : Option String) :
     (σ.withTy τ).enumTag o = σ.withTy (τ.enumTag o) := by
   cases o <;> rfl
@@ -2612,12 +2711,36 @@ theorem ltagOf_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
   · simp [PEnv.enumTag_withTy]
   · rfl
 
+theorem lstatTy_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
+    lstatTy dm (σ.withTy τ) d = (lstatTy dm τ d).map fun r => (σ.withTy r.1, r.2) := by
+  unfold lstatTy
+  split
+  · rw [PEnv.defBlock_withTy]
+    cases τ.defBlock dm _ _ _ <;> rfl
+  · rw [PEnv.defBlock_withTy]
+    cases τ.defBlock dm _ _ _ <;> rfl
+  · rfl
+  · rfl
+
+theorem lstatDecl_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (he : σ.ecs = τ.ecs)
+    (ht : σ.tds = τ.tds) :
+    lstatDecl dm (σ.withTy τ) d = (lstatDecl dm τ d).map fun r => (σ.withTy r.1, r.2) := by
+  unfold lstatDecl
+  rw [lstatTy_withTy]
+  rcases h : lstatTy dm τ d with _ | ⟨σ1, d'⟩
+  · rfl
+  · simp only [Option.map_some, PEnv.withTy_stags]
+    have e := lstatTy_eq h
+    rw [show (σ.withTy σ1).ecs = σ1.ecs by rw [e]; exact he,
+      show (σ.withTy σ1).tds = σ1.tds by rw [e]; exact ht]
+    cases ldecl dm σ1.ecs σ1.stags σ1.tds d' <;> rfl
+
 theorem tagsD_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) :
     tagsD dm (σ.withTy τ) d = σ.withTy (tagsD dm τ d) := by
   unfold tagsD
-  rw [ltagOf_withTy]
+  rw [ltagOf_withTy, lstatTy_withTy]
   cases ltagOf dm τ d with
-  | none => rfl
+  | none => cases lstatTy dm τ d <;> rfl
   | some r => rfl
 
 mutual
@@ -3413,9 +3536,117 @@ def ldim (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) : Op
       | none => t
     | _ => t
 
+/-- An initializer of an object with static storage duration of the
+fragment of the type `t`, of the structure and union types `E`: not an
+expression of structure or union type, which is no constant expression
+(§6.6p7, §6.7.9p4); a list for an object without bit-fields
+(`lnoBits`). -/
+def lstaticOk (E : TypeEnv) (t : CType) : Ast.Init → Bool
+  | .expr _ => match t with
+    | .composite .. => false
+    | _ => true
+  | .list .. => lnoBits E Elab.fuel t
+
+/-- The identifiers `σ` in a block after a declaration of an object with
+static storage duration of the fragment (`lstatDecl`): its identifier,
+which has no linkage (§6.2.2p6), denotes, from just after the declarator
+to the end of the block (§6.2.1p4, p7), an object of the program that
+lives during its whole execution (§6.2.4p3), the one of the name
+`Elab.statName` gives it, at its pointer (`PEnv.stats`), of the declared
+type, which its initializer completes (§6.7.9p22) and which is complete
+(§6.7p7). The initializer is of the fragment (`linitIOk`, `lstaticOk`),
+with the identifier in scope in it, of the declared type (§6.2.1p7); it is
+not evaluated here (§5.1.2p1). -/
+def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
+  match lstatDecl dm σ d with
+  | some (σ1, x, t, c, i) =>
+    match σ1.stats (Elab.statName x σ1.ntag) with
+    | some p =>
+      if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
+          i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
+          i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) then
+        some (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c p))
+      else none
+    | none => none
+  | none => none
+
+theorem lstatItem_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lstatItem dm σ d = some σ1) :
+    ∃ σ2 x t c i p, lstatDecl dm σ d = some (σ2, x, t, c, i) ∧
+      σ2.stats (Elab.statName x σ2.ntag) = some p ∧
+      ldeclOk dm σ2 x (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) = true ∧
+      (∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true ∧
+        lstaticOk σ2.tags (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true) ∧
+      σ1 = σ2.nextStat.bind x (.obj (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p) := by
+  unfold lstatItem at h
+  split at h
+  · rename_i σ2 x t c i h1
+    split at h
+    · rename_i p hp
+      split at h
+      · rename_i hok
+        simp only [Bool.and_eq_true] at hok
+        exact ⟨σ2, x, t, c, i, p, h1, hp, hok.1.1, fun i' hi => by subst hi; exact ⟨hok.1.2, hok.2⟩,
+          (Option.some.inj h).symm⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- A declaration of an object with static storage duration has `static`
+first (§6.7.1p1). -/
+theorem lstatItem_storage {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lstatItem dm σ d = some σ1) :
+    ∃ specs ds, d = .decl (.storage "static" :: specs) ds := by
+  obtain ⟨σ2, x, t, c, i, p, h1, -⟩ := lstatItem_some h
+  obtain ⟨d', h2, -⟩ := lstatDecl_some h1
+  obtain ⟨specs, ds, h3, -⟩ := lstatTy_some h2
+  exact ⟨specs, ds, h3⟩
+
+theorem lstatItem_ret {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lstatItem dm σ d = some σ1) : σ1.ret = σ.ret := by
+  obtain ⟨σ2, x, t, c, i, p, h1, -, -, -, rfl⟩ := lstatItem_some h
+  obtain ⟨d', h2, -⟩ := lstatDecl_some h1
+  rw [lstatTy_eq h2]; rfl
+
+/-- A declaration with `static` first is no declaration of an object that
+the block allocates (`ldecl`). -/
+theorem ldecl_lstatItem {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lstatItem dm σ d = some σ1) (ec : String → Option Int)
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    ldecl dm ec st td d = none := by
+  obtain ⟨specs, ds, rfl⟩ := lstatItem_storage h
+  exact ldecl_storage ec st td _ _ _
+
+/-- After a declaration of an object with static storage duration, its
+identifier is no enumeration constant, and the others are as before
+(§6.2.1p4). -/
+theorem ecAfter_stat {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
+    (h : lstatItem dm σ d = some σ1) : ecAfter dm σ.ecs d = σ1.ecs := by
+  obtain ⟨σ2, x, t, c, i, p, h1, -, -, -, rfl⟩ := lstatItem_some h
+  obtain ⟨d', h2, h3⟩ := lstatDecl_some h1
+  have e := ecAfter_ldecl dm h3 t c p
+  have hec : σ2.ecs = σ.ecs := by rw [lstatTy_eq h2]; rfl
+  have hid : ∀ specs ds, d' = .decl specs ds → ecSpecs dm σ2.ecs specs = σ2.ecs := by
+    rintro specs ds rfl
+    obtain ⟨ps, tc, hb⟩ := ldecl_lbaseP h3
+    unfold ecSpecs
+    split
+    · simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
+    · rfl
+  have key : ∀ specs specs' ds, d' = .decl specs' ds →
+      ecAfter dm σ.ecs (.decl (.storage "static" :: specs) ds) = ecAfter dm σ2.ecs d' := by
+    rintro specs specs' ds rfl
+    funext y
+    simp only [ecAfter, hid specs' ds rfl]
+    rw [← hec]; rfl
+  obtain ⟨specs, ds, rfl, ⟨-, hd⟩ | ⟨pre, u, o, members, -, -, -, hd⟩⟩ := lstatTy_some h2
+  · rw [key specs _ ds hd, e, PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+  · rw [key specs _ ds hd, e, PEnv.bind_ecs, PEnv.bind_ecs]; rfl
+
 /-- The types of the objects the declarations of block items declare,
 in order, completed by their initializers (`ldim`, §6.7.9p22), which
-are allocated as the block is entered (§6.2.4p6), with the identifiers
+are allocated as the block is entered (§6.2.4p6), but those with static
+storage duration, which the program has (`lstatDecl`, §6.2.4p3), with the identifiers
 `σ`: those of the declarations of tags (`ltagItem`) and of the types
 declared in the statements before them (`tagsS`) count, and the
 enumeration constants and typedef names in scope at each declaration
@@ -3437,7 +3668,11 @@ def blockTys (σ : PEnv) : List Ast.BlockItem → List CType
         | none =>
           match ltdefDecl dm σ d with
           | some σ1 => blockTys σ1 rest
-          | none => blockTys σ rest
+          | none =>
+            match lstatDecl dm σ d with
+            | some (σ1, x, t, c, i) =>
+              blockTys (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default)) rest
+            | none => blockTys σ rest
   | .stmt _ s :: rest => blockTys (tagsS dm σ s) rest
 
 /-- A `for` statement whose first clause is a declaration, as the block
@@ -3533,7 +3768,9 @@ identifier a declaration declares is in scope after its declarator
 and with the type the initializer completes after it (`ldim`,
 §6.7.9p22); and declarations of enumeration constants (`lenumDecl`) and
 typedef declarations (`ltdefDecl`), whose identifiers are in scope after
-them (§6.2.1p7). No item has a compound literal whose object the block
+them (§6.2.1p7); and declarations of objects with static storage duration
+(`lstatItem`), whose initializers the program evaluates before it starts
+(§5.1.2p1). No item has a compound literal whose object the block
 allocates (`Elab.itemLit`, §6.5.2.5p5). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
@@ -3563,7 +3800,10 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
         | none =>
           match ltdefDecl dm σ d with
           | some σ1 => litemsOk σ1 rest
-          | none => false
+          | none =>
+            match lstatItem dm σ d with
+            | some σ1 => litemsOk σ1 rest
+            | none => false
 end
 
 /-- The left operand of a conjunction that holds. -/
@@ -3763,7 +4003,11 @@ object for the items after it (§6.2.1p4, p7), and, where it is reached,
 makes it indeterminate or initializes it (§6.2.4p6); a declaration of
 enumeration constants (`lenumDecl`) declares them for the items after it
 (§6.7.2.2p3), and a typedef declaration (`ltdef`) its typedef name
-(§6.7.8p3); neither does anything where it is reached. -/
+(§6.7.8p3); neither does anything where it is reached. Nor does the
+declaration of an object with static storage duration (`lstatItem`),
+which is initialized before the program starts, and not where its
+declaration is reached (§5.1.2p1, §6.2.4p3, §6.8p3): it only makes its
+identifier denote the object for the items after it. -/
 inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop
   | nil {σ m} : LItems σ [] m [] none (.ok .normal m)
   | next {σ ps m l s rest m' r} : LRun σ m s none (.ok .normal m') →
@@ -3804,6 +4048,9 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
       LItems σ ps m (.decl l (.decl [.enum o items c] []) :: rest) tg r
   | tdefD {σ ps m l d rest tg x t c r} : ltdef dm σ d = some (x, t, c) →
       LItemsRun (σ.bind x (.tdef t c)) ps m rest tg r →
+      LItems σ ps m (.decl l d :: rest) tg r
+  | statD {σ ps m l d rest tg σ1 r} : lstatItem dm σ d = some σ1 →
+      LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l d :: rest) tg r
 
 /-- `LRun` for block items. -/
