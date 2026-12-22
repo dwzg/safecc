@@ -102,8 +102,7 @@ order. That decision shaped the elaborator. The elaborator was changed to
 avoid block-scope temporaries, so that the core memory stays the surface
 memory: for example, bit-field stores through a pointer now re-evaluate
 the lvalue for each byte and keep operands in the elaborator's one object
-\lean{.scratch} (9cf0ccb). Compound literals are allocated where the core
-allocates them (c652097).
+\lean{.scratch} (9cf0ccb).
 
 Sharing the model has a cost. An error in the memory model, in the
 integer conversions, or in structure layout is the same on both sides,
@@ -203,11 +202,11 @@ theorem says nothing, although the program is valid C.
 semantics follows the elaborator's lowering rather than the standard.
 Bit-field stores write through the elaborator's \lean{.scratch} object
 and read back each byte, with conditions of undefinedness that exist
-only because of that object. A compound literal is ``the object the
-elaborator hoists'', found by its internal name; that shared name was
-once a fault in both (\cref{sec:notfound}). And the
+only because of that object. And the
 meaning of a declaration with several declarators is the rewrite
-\lean{Ast.splitUnit}, and that of a string literal the array
-\lean{Ast.strDecls} declares for it, both
+\lean{Ast.splitUnit}, that of a string literal the array
+\lean{Ast.strDecls} declares for it, and the object of a compound literal
+the one \lean{Ast.nameUnit} declares in the innermost enclosing block
+(§6.5.2.5p5), all
 shared by both sides (\cref{sec:elaborator}). An
 error in these is invisible to the theorems.

@@ -1186,7 +1186,6 @@ theorem litemsOk_sizes (hs : PSane dm) :
   | σ, .decl _ d :: rest, E, hx, hpos, h => by
     simp only [tagsI] at hx
     simp only [litemsOk] at h
-    replace h := band_right h
     simp only [blockTys]
     split at h
     · rename_i x t c hd

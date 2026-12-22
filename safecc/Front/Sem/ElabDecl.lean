@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.LStmt
-import safecc.Front.Sem.ElabPStmt
+import safecc.Front.Sem.ElabPEffBase
+import safecc.Front.Elab.Stmt
 import safecc.Front.Sem.ElabConst
 
 /-!
@@ -243,6 +244,10 @@ theorem ptrDecl_scalar : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
     scalarTy t = true → scalarTy (ptrDecl (t, c) ptrs).1 = true
   | [], _, _, h => h
   | _ :: qs, _, _, _ => ptrDecl_scalar qs _ _ rfl
+
+theorem checkAlignas_zero (t : CType) (w : String) (s : Elab.St) :
+    checkAlignas 0 t w s = .ok ((), s) := by
+  simp [checkAlignas, pure, StateT.pure, Except.pure]
 
 theorem checkFree_ok {x : String} {again : Binding → Bool} {s s' : Elab.St} {u : Unit}
     (h : checkFree x again s = .ok (u, s')) : s' = s := by
@@ -787,6 +792,46 @@ theorem autoInit_expr {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i :
   · exact autoInit_scalar ht hi h
   · exact autoInit_comp h
 
+/-- What reaching the declaration of `x` elaborates to (`Elab.declInit`):
+its initialization, `a`; for the object of a compound literal nothing,
+`b` (`Ast.litDecl`). -/
+def litSel {α : Type} (x : String) (a b : α) : α := if isLitName x then b else a
+
+/-- The elaborator's declaration initializes the object as `autoInit`
+does, or, for that of a compound literal, only takes the type from it. -/
+theorem declInit_ok {x : String} {t : QType} {c : Ident} {i : Ast.Init} {s s' : Elab.St}
+    {r : List Stmt × CType} (h : declInit x t c i s = .ok (r, s')) :
+    ∃ stmts s3, autoInit t (.var c) i s = .ok ((stmts, r.2), s3) ∧
+      seqs r.1 = litSel x (seqs stmts) .skip ∧ s' = litSel x s3 s := by
+  unfold declInit at h
+  unfold litSel
+  by_cases hx : isLitName x = true
+  · simp only [hx, ↓reduceIte] at h ⊢
+    have h : (do
+        let s ← get
+        let (_, ty) ← autoInit t (.var c) i
+        set s
+        return ([], ty) : E (List Stmt × CType)) s = .ok (r, s') := by
+      revert h
+      simp only [bind, StateT.bind, Except.bind, isComplete_eq]
+      cases !isIncompleteArray t.ty && !(sizeAlign s.dm s.tenv t.ty).isSome
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        exact id
+      · simp only [↓reduceIte]
+        intro h
+        exact absurd h err_bind_ok
+    simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
+      StateT.get, pure, Except.pure] at h
+    split at h
+    · cases h
+    rename_i v hv
+    simp only [set, StateT.set, StateT.pure, pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨v.1.1, v.2, hv, rfl, rfl⟩
+  · simp only [hx, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    exact ⟨r.1, s', h, rfl, rfl⟩
+
 /-- A declaration with an initializer, in a block, whose specifiers give
 the type `t0`: as `elabDecl_auto`, for structure and union types too, and
 for an array of unknown size, whose type the initializer completes
@@ -804,10 +849,12 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } =
         .ok ((stmts, T), s3) ∧
-      out = [seqs stmts] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨T, c, false⟩ false)
-        blocks := addBlock s3.blocks core T } := by
+      out = [litSel x (seqs stmts) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+          used := core :: s.used
+          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+      s' = { s4 with
+        ids := bindIds s4.ids x (.var core ⟨T, c, false⟩ false)
+        blocks := addBlock s4.blocks core T } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
@@ -841,6 +888,8 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
   obtain ⟨-, rfl⟩ := h8
   simp only [bind, Except.bind] at h4
   obtain ⟨⟨⟨stmts, T⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
+  obtain ⟨stmts0, s90, h9, hst9, hs9⟩ := declInit_ok h9
+  dsimp only at h9 hst9
   simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure] at h4
   simp only [Bool.or_eq_false_iff] at hfr
   simp only [List.nil_append] at h
@@ -854,12 +903,12 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
     simp only [alignedType_complete hsa] at h4
     simp only [StateT.modifyGet, StateT.pure, pure, Except.pure] at h4
     obtain ⟨rfl, rfl⟩ := h4
-    refine ⟨core, by simpa using hfr.1, hfr.2, stmts, T, s9, ?_, ?_⟩
+    refine ⟨core, by simpa using hfr.1, hfr.2, stmts0, T, s90, ?_, ?_⟩
     · simpa [bindIds, hids] using h9
     rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
       obtain ⟨rfl, rfl⟩ := h <;>
-      exact ⟨rfl, by simp [bindIds, addBlock, hi9]⟩
+      exact ⟨by rw [hst9]; rfl, s9, by simpa [bindIds, hids] using hs9, by simp [bindIds, addBlock, hi9, hb9]⟩
 
 /-- A declaration with an expression as initializer, in a block, whose
 specifiers give the type `t0`: as `elabDecl_primI`, for structure and
@@ -878,10 +927,12 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧
       convertTo t v "initialization" s2 = .ok (val, s3) ∧
-      out = [.expr (.assign t (.var core) val)] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨t, c, false⟩ false)
-        blocks := addBlock s3.blocks core t } := by
+      out = [litSel x (.expr (.assign t (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+          used := core :: s.used
+          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+      s' = { s4 with
+        ids := bindIds s4.ids x (.var core ⟨t, c, false⟩ false)
+        blocks := addBlock s4.blocks core t } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
   simp only [List.isEmpty_cons, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
@@ -915,6 +966,8 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
   obtain ⟨-, rfl⟩ := h8
   simp only [bind, Except.bind] at h4
   obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
+  obtain ⟨stmts0, s90, h9, hst9, hs9⟩ := declInit_ok h9
+  dsimp only at h9 hst9
   obtain ⟨N, v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_expr hi h9
   simp only [Prod.mk.injEq] at he9
   obtain ⟨rfl, hty⟩ := he9
@@ -932,12 +985,12 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
     simp only [alignedType_complete hsa] at h4
     simp only [StateT.modifyGet, StateT.pure, pure, Except.pure] at h4
     obtain ⟨rfl, rfl⟩ := h4
-    refine ⟨core, by simpa using hfr.1, hfr.2, N, v0, s10, v, s11, val, s9, ?_, h11, h12, ?_⟩
+    refine ⟨core, by simpa using hfr.1, hfr.2, N, v0, s10, v, s11, val, s90, ?_, h11, h12, ?_⟩
     · simpa [bindIds, hids] using h10
     rcases hb9 : s9.blocks with _ | ⟨b9, bs9⟩ <;> simp only [hb9] at h <;>
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
       obtain ⟨rfl, rfl⟩ := h <;>
-      exact ⟨rfl, by simp [bindIds, addBlock, hi9]⟩
+      exact ⟨by rw [hst9]; rfl, s9, by simpa [bindIds, hids] using hs9, by simp [bindIds, addBlock, hi9, hb9]⟩
 
 theorem constSpecs_mem' : ∀ (ss : List Ast.Spec), constSpecs ss = true → ∀ y ∈ ss, y = .qual "const"
   | [], _, y, hy => by cases hy
@@ -1061,6 +1114,8 @@ theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFr
 theorem castCl_erase : castCl σ.erase = castCl σ := by
   unfold castCl; rw [PEnv.erase_tds]; rfl
 
+theorem PDen.erase_erase (d : PDen) : d.erase.erase = d.erase := by cases d <;> rfl
+
 theorem nullConst_erase (e : Ast.Expr) : nullConst dm σ.erase e = nullConst dm σ e :=
   nullConst_congr dm σ (σ' := σ.erase) (fun x => by
     cases h : σ.ids x with
@@ -1144,25 +1199,27 @@ theorem fnDes_erase : ∀ (e : Ast.Expr), fnDes σ.erase e = fnDes σ e
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
   | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => rfl
 
-theorem qty_lit_erase {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
-    (ih : qty dm σ.erase x = qty dm σ x) :
-    qty dm σ.erase (.compound tn [.mk [] (.expr x)] cm) =
-      qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
-  simp only [qty, ih, PEnv.erase_ids, PEnv.erase_stags, PEnv.erase_tds, PEnv.erase_tags,
-    nullConst_erase]
-  rcases σ.ids litName with _ | d
+theorem qty_lit_erase {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
+    (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
+      qtyTab dm σ.erase items = qtyTab dm σ items) :
+    qty dm σ.erase (.compound (.mk specs d) items b) = qty dm σ (.compound (.mk specs d) items b) := by
+  refine qty_lit_congr (σ := σ) (σ' := σ.erase) (fun y => ?_) rfl rfl nullConst_erase ih
+  simp only [PEnv.erase_ids]
+  rcases σ.ids y with _ | d
   · rfl
-  · rcases ltyNameQ σ.stags σ.tds tn with _ | ⟨t, c⟩ <;> rcases qty dm σ x with _ | cx <;>
-      cases d <;> (try cases t) <;> rfl
+  · simp [PDen.erase_erase]
 
+set_option maxHeartbeats 1000000 in
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
+    (motive_3 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     -- a compound literal
-    | (apply qty_lit_erase; assumption)
+    | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
         callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase,
         fnDes_erase]; done)
@@ -1176,7 +1233,10 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all [fnDes_erase])
        -- the catch-all case, against a comma whose left operand is a cast of a call
-       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
+       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim)
+       -- and against a compound literal
+       all_goals try (rename_i h; exact absurd (((h _ _ _).1 rfl rfl rfl).symm.trans
+         ((h _ _ _).2 rfl rfl rfl)) (by decide)))
   -- an identifier that denotes a function
   all_goals (split <;> (try rfl) <;> rename_i heq <;> simp only [Option.map_eq_some_iff] at heq <;>
     obtain ⟨d, hd, he⟩ := heq <;> cases d <;> simp_all [PDen.erase])
@@ -1198,7 +1258,6 @@ theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
 theorem pcondOk_erase : pcondOk dm σ.erase = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_erase]
 
-theorem PDen.erase_erase (d : PDen) : d.erase.erase = d.erase := by cases d <;> rfl
 
 theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Bool) :
     (σ.bind x (.obj t c default)).erase = σ.erase.bind x (.obj t c default) := by
@@ -1386,7 +1445,6 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
   | σ, .forDecl d c st b => by
     simp only [lstmtOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
     rw [PEnv.erase_enter]
-    congr 1
     split
     · rename_i x t k h
       rw [ldeclOk_erase, PEnv.erase_tags, ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
@@ -1412,7 +1470,6 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
     simp [litemsOk, lstmtOk_erase σ s, tagsS_erase, litemsOk_erase (tagsS dm σ s) rest]
   | σ, .decl _ d :: rest => by
     simp only [litemsOk, PEnv.erase_stags, PEnv.erase_ecs, PEnv.erase_tds]
-    congr 1
     split
     · rename_i x t c h
       rw [ldeclOk_erase, PEnv.erase_tags, ← litemsOk_erase (σ.erase.bind x (.obj t c default)) rest,
@@ -1463,7 +1520,6 @@ theorem litemsOk_decl {l : Nat} {d : Ast.Decl} {rest : List Ast.BlockItem}
     ∃ x t c i, ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) ∧ ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) = true ∧
       litemsOk dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default)) rest = true := by
   simp only [litemsOk] at h
-  replace h := band_right h
   split at h
   · rename_i x t c hd
     simp only [Bool.and_eq_true] at h
@@ -1482,18 +1538,17 @@ it is equivalent to is, where the declaration declares an object
 theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
     (h : lstmtOk dm σ (.forDecl d c st b) = true) :
     (ldecl dm σ.ecs σ.stags σ.tds d).isSome = true ∧ litemsOk dm σ.enter (forBlock d c st b) = true := by
-  simp only [lstmtOk, Bool.and_eq_true] at h
-  obtain ⟨hlit, h⟩ := h
-  simp only [forBlock, litemsOk, hlit, Bool.true_and]
+  simp only [lstmtOk] at h
+  simp only [forBlock, litemsOk]
   split at h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
     rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
-    simpa [litemsOk, lstmtOk, itemNoLit, show σ.enter.bits = σ.bits from rfl] using h
+    simpa [litemsOk, lstmtOk, show σ.enter.bits = σ.bits from rfl] using h
   · rename_i hd
     refine ⟨by simp [hd], ?_⟩
     rw [show σ.enter.stags = σ.stags from rfl, PEnv.enter_ecs, PEnv.enter_tds, hd]
-    simpa [litemsOk, lstmtOk, itemNoLit, show σ.enter.bits = σ.bits from rfl] using h
+    simpa [litemsOk, lstmtOk, show σ.enter.bits = σ.bits from rfl] using h
   · cases h
 
 /-- The block items after a declaration are of the fragment wherever

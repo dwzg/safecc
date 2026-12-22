@@ -67,53 +67,49 @@ theorem bfPtr_ret : bfPtr dm { σ with ret := r } = bfPtr dm σ := by
 theorem bfMem_ret : bfMem dm { σ with ret := r } = bfMem dm σ := by
   funext e a f; simp only [bfMem, qty_ret, bfOf_congr (σ := σ) (σ' := { σ with ret := r }) rfl rfl]
 
-/-- The array of no string literal has the name of the object of a compound
-literal: else a compound literal of a program with that string literal
-would designate the array (§6.5.2.5p5, §6.4.5p6). -/
-theorem strName_ne_litName (vs : List Nat) : Elab.strName vs ≠ Elab.litName := by
-  intro h
-  have h := congrArg String.toList h
-  rw [Elab.strName, String.toList_append] at h
-  have e1 : ".lit".toList = ['.', 'l', 'i', 't'] := by decide
-  have e2 : Elab.litName.toList = ['.', 'c', 'o', 'm', 'p', 'o', 'u', 'n', 'd'] := by decide
-  rw [e1, e2] at h
-  simp at h
+theorem qtyTab_ret (items : List Ast.InitItem) :
+    qtyTab dm { σ with ret := r } items = qtyTab dm σ items := by
+  simp only [qtyTab_eq, qty_ret]
 
-theorem qrun_lit_ret (m : Mem) {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
-    (ih : ∀ m, qrun dm { σ with ret := r } m x = qrun dm σ m x) :
-    qrun dm { σ with ret := r } m (.compound tn [.mk [] (.expr x)] cm) =
-      qrun dm σ m (.compound tn [.mk [] (.expr x)] cm) := by
-  have e : (fun m => qrun dm { σ with ret := r } m x) = fun m => qrun dm σ m x := funext ih
-  simp only [qrun, ih, qty_ret, qconv_ret, qstore_ret, pstore_ret, lconv_ret, ptrConvRun_ret]
-  rfl
+/-- The initialization of the object of a compound literal does not
+depend on the return type of the function it is in (§6.8.6.4p3). -/
+theorem linitF_ret : linitF dm { σ with ret := r } = linitF dm σ := by
+  funext Q V m t p i
+  have h1 : lzeros dm { σ with ret := r } = lzeros dm σ := by
+    funext p zs; induction zs <;> funext m <;> simp_all [lzeros, lstore_ret, lat_ret]
+  have h2 : lleavesF dm { σ with ret := r } = lleavesF dm σ := by
+    funext Q V p ls
+    have hs : lstoreF dm { σ with ret := r } = lstoreF dm σ := rfl
+    induction ls <;> funext m <;>
+      simp_all [lleavesF, lat_ret, ptrConvRun_ret, scratchPtr_ret]
+  have h3 : lokQ dm { σ with ret := r } = lokQ dm σ := by
+    funext Q t e; simp only [lokQ, linitOkQ, nullConst_ret]
+  cases i <;> simp only [linitF, h1, h2, h3, ptrConvRun_ret] <;> rfl
 
-theorem qrun_lit_none_ret (m : Mem) {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
-    (h : ∀ t c p t1 c1, σ.ids litName = some (.obj t c p) →
-      ltyNameQ σ.stags σ.tds tn = some (t1, c1) → False) :
-    qrun dm { σ with ret := r } m (.compound tn [.mk [] (.expr x)] cm) =
-      qrun dm σ m (.compound tn [.mk [] (.expr x)] cm) := by
-  simp only [qrun]
-  have e : ({ σ with ret := r } : PEnv).tds = σ.tds := rfl
-  rw [e]
-  rcases h1 : σ.ids litName with _ | d
+theorem qrun_lit_ret (m : Mem) {specs : List Ast.Spec} {d : Ast.Declarator}
+    {items : List Ast.InitItem} {b : Bool} (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
+      qrunTab dm { σ with ret := r } items = qrunTab dm σ items) :
+    qrun dm { σ with ret := r } m (.compound (.mk specs d) items b) =
+      qrun dm σ m (.compound (.mk specs d) items b) := by
+  simp only [qrun, qtyTab_ret, linitF_ret]
+  rcases h : d.name?.bind σ.ids with _ | d1
   · rfl
-  · rcases h2 : ltyNameQ σ.stags σ.tds tn with _ | ⟨t1, c1⟩
-    · cases d <;> rfl
-    · cases d with
-      | obj t c p => exact (h t c p t1 c1 h1 h2).elim
-      | _ => rfl
+  · cases d1 with
+    | obj t c p => rw [ih ⟨t, c, p, h⟩]
+    | _ => rfl
 
 /-- The evaluation of an expression does not depend on the return type of
 the function it is in: only a `return` statement converts to it
 (§6.8.6.4p3). -/
 theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = qrun dm σ m e := by
   induction m, e using qrun.induct (dm := dm) (σ := σ)
-    (motive_2 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
+    (motive_2 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
+    (motive_3 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
     first
     | rfl
     -- a compound literal
-    | (apply qrun_lit_ret; assumption)
-    | (apply qrun_lit_none_ret; assumption)
+    | (apply qrun_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (simp only [qrunTab, qty_ret, qconv_ret]; simp_all; done)
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, padd_ret, pdiff_ret,
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
         condArm_ret, scratchPtr_ret, qbfE_ret, qbfAE_ret, bfPtr_ret, bfMem_ret, bfAddr_ret,

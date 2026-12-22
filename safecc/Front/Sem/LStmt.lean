@@ -118,30 +118,6 @@ def lenumerators (dm : DataModel) (σ : PEnv) : List Ast.Enumerator → Int → 
     | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (w + 1) else none
     | none => none
 
-/-- No identifier in scope and no tag (§6.2.1). -/
-def PEnv.noIds : PEnv := { ids := fun _ => none }
-
-/-- The enumeration constants in scope (§6.4.4.3, §6.7.2.2p3), with their
-values: of the identifiers in scope, all that an integer constant
-expression may use (§6.6p6). -/
-def PEnv.ecs (σ : PEnv) : String → Option Int := fun x => enumOf (σ.ids x)
-
-/-- The identifiers in scope that are the enumeration constants `ec`, and
-no tag (§6.4.4.3): where the integer constant expressions of `case`
-labels, of the sizes of arrays and of array designators are taken
-(§6.6p6), with the enumeration constants in scope there. -/
-def PEnv.ofEcs (ec : String → Option Int) : PEnv := { ids := fun x => (ec x).map .enumC }
-
-/-- The value of an integer constant expression of the fragment (§6.6p6,
-`iceVal`), with the enumeration constants `ec` in scope: integer,
-character and enumeration constants (§6.4.4.1p5, §6.4.4.4p10,
-§6.4.4.3p2), the operators of the fragment on them and casts of them to
-integer types. It is the constant of a `case` label (§6.8.4.2p3), an
-array designator (§6.7.9p6) and, but for an integer constant, which
-needs no evaluation, the size of an array (§6.7.6.2p1, `lsize`). -/
-def caseVal (ec : String → Option Int) (e : Ast.Expr) : Option Int :=
-  (iceVal dm (PEnv.ofEcs ec) e).map (·.2)
-
 /-- Whether `case e:` is the label `t`: its constant, converted to the
 promoted type of the controlling expression, is the value (§6.8.4.2p5),
 with the enumeration constants `ec` in scope. -/
@@ -287,39 +263,39 @@ def PEnv.erase (σ : PEnv) : PEnv := { σ with ids := fun y => (σ.ids y).map PD
   simp only [PEnv.tds, PEnv.erase]
   rcases σ.ids y with _ | (_ | _ | _ | _) <;> rfl
 
-/-- The scalar types of the fragment: integer and pointer types
-(§6.2.5p21). -/
-def scalarTy : CType → Bool
-  | .int _ | .pointer .. => true
-  | _ => false
-
-/-- The initializer of a scalar without the braces it may be enclosed in
-(§6.7.9p11): `{ i }` is `i`. -/
-def unbrace : Ast.Init → Ast.Init
-  | .list [.mk [] i] _ => i
-  | i => i
-
-/-- The string literal an expression is, perhaps in parentheses
-(§6.5.1p5, §6.4.5): the kind of its elements and their values. -/
-def lstr : Ast.Expr → Option (IntKind × List Nat)
-  | .string (.str k vs) => some (k, vs)
-  | .paren e => lstr e
-  | _ => none
-
-/-- The initializer of an object of type `t` without the braces of a
-scalar (`unbrace`): the braces of the initializer of an array are those
-of its list (§6.7.9p16), and those of the initializer of a structure or
-union those of the list of its members (§6.7.9p13, p16). A string
-literal that initializes an array may be in braces or not (§6.7.9p14):
-here it is. -/
-def unbraceAt (t : CType) (i : Ast.Init) : Ast.Init :=
-  match t with
-  | .array .. =>
-    match i with
-    | .expr x => if (lstr x).isSome then .list [.mk [] (.expr x)] false else i
-    | _ => i
-  | .composite .. => i
-  | _ => unbrace i
+/-- The classification of a compound literal in the scope of other
+identifiers, which denote the same but for where the objects are: the
+same, where those of the expressions of its list are. -/
+theorem qty_lit_congr {dm : DataModel} {σ σ' : PEnv}
+    (hid : ∀ y, (σ'.ids y).map PDen.erase = (σ.ids y).map PDen.erase) (ht : σ'.tags = σ.tags)
+    (hb : σ'.bits = σ.bits) (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e)
+    {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
+    (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) → qtyTab dm σ' items = qtyTab dm σ items) :
+    qty dm σ' (.compound (.mk specs d) items b) = qty dm σ (.compound (.mk specs d) items b) := by
+  have he : σ'.ecs = σ.ecs := by
+    funext y
+    have := hid y
+    simp only [PEnv.ecs]
+    rcases h1 : σ'.ids y with _ | (_ | _ | _ | _) <;> rcases h2 : σ.ids y with _ | (_ | _ | _ | _) <;>
+      simp_all [PDen.erase, enumOf]
+  have hs : (scratchPtr σ').isSome = (scratchPtr σ).isSome := by
+    have := hid scratchId
+    unfold scratchPtr
+    rcases h1 : σ'.ids scratchId with _ | (_ | _ | _ | _) <;>
+      rcases h2 : σ.ids scratchId with _ | (_ | _ | _ | _) <;>
+      simp_all [PDen.erase]
+    repeat' split
+    all_goals simp_all
+  rw [qty, qty]
+  simp only [linitIOkQ_congr he ht hb hs hn, ht]
+  rcases hd : d.name? with _ | y
+  · rfl
+  · have := hid y
+    simp only [hd, Option.bind_some] at ih ⊢
+    rcases h1 : σ'.ids y with _ | (_ | _ | _ | _) <;> rcases h2 : σ.ids y with _ | (_ | _ | _ | _) <;>
+      simp only [h1, h2, Option.map_some, Option.map_none, PDen.erase, Option.some.injEq,
+        reduceCtorEq, PDen.obj.injEq] at this ⊢
+    rw [ih ⟨_, _, _, h2⟩, this.1, this.2.1]
 
 /-- The expressions of an initializer list without designators whose
 elements are expressions, each of which may be enclosed in braces
@@ -2909,19 +2885,6 @@ def ldeclOk (x : String) (t : CType) : Bool :=
   !(reserved x || flexArr σ.flex σ.tags t) && objTy σ.tags t &&
     (sizeAlign dm σ.tags t).any fun p => decide ((p.1 : Int) ≤ dm.maxValue (pdKind dm))
 
-/-- The store of the value `r2` gives in the object of type `t` that `r1`
-designates, as by simple assignment (§6.5.16.1p2, `qrun`); the memory
-after it. -/
-def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
-    Except Err Mem :=
-  (qstore dm σ t false r1 r2
-    (fun _ m2 p v => do
-      let m' ← pstore dm σ m2 t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
-        | _ => v)
-      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
-      pure (w, m')) m).map (·.2.1)
-
 /-- The initialization of the object of type `t` at `p` with the
 expression `e`, in the scope of the identifier of the object (§6.2.1p7):
 the value of `e`, converted as for simple assignment (§6.7.9p11,
@@ -2933,11 +2896,6 @@ object is unsequenced with the store (§6.5p2): the semantics leaves it
 undefined. -/
 def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
   lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e)
-
-/-- The zero of a scalar type: `0` or a null pointer (§6.7.9p10). -/
-def lzero : CType → SV
-  | .pointer .. => .ptr .null
-  | _ => .int 0
 
 /-- Whether the expression `e` may initialize an object of type `t`
 (§6.7.9p11, p13, §6.5.16.1p1): an integer an integer object, a pointer
@@ -2956,434 +2914,10 @@ def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
     | _, _ => false
   | none => false
 
-/-! ### Initializer lists (§6.7.9p17–p21) -/
-
-/-- A step from an object to one of its subobjects: element `i` of an
-array whose elements have type `t` (§6.5.2.1p2), or the member at offset
-`o` of a structure or union (§6.5.2.3p3, §6.7.2.1p15, p16). -/
-inductive LStep where
-  | elem (t : CType) (i : Nat)
-  | mem (o : Nat)
-
-/-- The subobject one step from the object that `r` designates: `r[i]`,
-that is `*(r + i)` (§6.5.2.1p2, §6.5.6p8), or the member at offset `o`
-(§6.5.2.3p3). -/
-def lstep (r : Mem → Except Err (SV × Mem × BFoot)) : LStep → Mem → Except Err (SV × Mem × BFoot)
-  | .elem t i => qbin r (fun m => .ok (.int i, m, {})) fun m v1 v2 => padd dm σ m t v1.toPtr v2.toInt
-  | .mem o => qmap r fun _ v =>
-    .ok (.ptr { v.toPtr with addr := (v.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
-
-/-- The subobject that the steps `path` lead to from the object at `p`. -/
-def lat (p : Pointer) (path : List LStep) : Mem → Except Err (SV × Mem × BFoot) :=
-  path.foldl (lstep dm σ) fun m => .ok (.ptr p, m, {})
-
-/-- An expression of an initializer list and the scalar subobject, or the
-subobject of structure or union type, it
-initializes (§6.7.9p13, p17): at the offset `off` of the object, of type
-`ty`, which the steps `path` lead to; or a mark that a union is
-initialized through one of its members. -/
-structure LLeaf where
-  off : Nat
-  ty : CType
-  path : List LStep
-  e : Ast.Expr
-  /-- The value of a character of a string literal that initializes an
-  array (§6.7.9p14): the scalar gets it, not the value of `e`. -/
-  cv : Option Int
-  /-- A mark, not a value: the union of type `ty` at `off` is
-  initialized through its member `pk` (§6.7.9p17). -/
-  pk : Option Nat
-  /-- For a bit-field (§6.7.2.1p9): where its bits are, the first and
-  their number, in the bytes that hold it, which `path` leads to; `ty`
-  is its declared type. -/
-  bf : Option (Nat × Nat) := none
-
-/-- The bit-fields of the structure and union types (§6.7.2.1p11, the
-psABI's layout, `PEnv.bits`): for each type, its bit-fields, each in a
-member of the core type that holds it. -/
-abbrev LBits := List ((CompositeKind × String) × List Elab.BitField)
-
-/-- A member of a structure or union type as the source declares it
-(§6.7.2.1p15): a member of the core type, with its number and offset
-there, or a bit-field (§6.7.2.1p9) in such a member. -/
-inductive LFld where
-  | plain (idx : Nat) (off : Nat) (m : Member)
-  | bits (idx : Nat) (off : Nat) (b : Elab.BitField)
-
-/-- The name of a member. -/
-def LFld.name : LFld → String
-  | .plain _ _ m => m.name
-  | .bits _ _ b => b.name
-
-/-- The members of the structure or union type `k tag`, of the structure
-and union types `E` and their bit-fields `B`, in the order of their
-declarations (§6.7.2.1p15), as an initializer list has them: a member of
-the core type, with its number and offset there, or a bit-field, with
-the number and offset of the member of the core type that holds it
-(`Elab.isRunMember`). An unnamed bit-field is no member (§6.7.2.1p12),
-nor in `B`. -/
-def lflds (E : TypeEnv) (B : LBits) (k : CompositeKind) (tag : String) :
-    Option (List LFld) :=
-  match E.find? k tag with
-  | none => none
-  | some ci =>
-    let bfs := (B.lookup (k, tag)).getD []
-    some ((List.range ci.decl.members.length).zip (ci.decl.members.zip ci.offsets) |>.flatMap
-      fun (i, m, off) =>
-        if Elab.isRunMember m.name then (bfs.filter (·.run == m.name)).map (LFld.bits i off ·)
-        else [LFld.plain i off m])
-
-/-- A bit-field of the fragment (`bfOf`): its declared type is one of
-`bfType` (§6.7.2.1p5), its width is positive and at most
-that of the type (§6.7.2.1p4), it lies inside an `unsigned int` from the
-byte of its first bit, and the bytes that hold it are at offsets that
-`ptrdiff_t` represents. -/
-def lbfOk (b : Elab.BitField) : Bool :=
-  bfType b.kind && decide (0 < b.width) && decide (b.width ≤ dm.width b.kind) &&
-    decide (b.bit % 8 + b.width ≤ dm.width .uint) &&
-    decide (((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
-
-/-- The number of subobjects of an aggregate or union of type `t`, of
-the structure and union types `E` and their bit-fields `B`, for an
-initializer list: the elements of an array, the members of a structure,
-named bit-fields included and unnamed ones not (§6.7.9p9), the first
-member of a union (§6.7.9p17). A structure or union without a named
-member is not of the fragment (§6.7.2.1p8). -/
-def lcount (E : TypeEnv) (B : LBits) : CType → Option Nat
-  | .array _ n => some n
-  | .composite k tag => (lflds E B k tag).bind fun fs =>
-    if fs.isEmpty then none else some (if k == .union then min 1 fs.length else fs.length)
-  | _ => some 0
-
-/-- Subobject `i` of the aggregate or union of type `t` at the offset
-`off`, which `path` leads to: its offset, its type and the steps to it,
-element `i` of an array (§6.5.2.1p3) or member `i` of a structure or
-union (§6.7.2.1p15, p16). -/
-def lsub (E : TypeEnv) (t : CType) (off : Nat) (path : List LStep) (i : Nat) :
-    Option (Nat × CType × List LStep) :=
-  match t with
-  | .array elem _ => some (off + i * szOf dm E elem, elem, path ++ [.elem elem i])
-  | .composite k tag =>
-    match E.find? k tag with
-    | some ci =>
-      match ci.decl.members[i]?, ci.offsets[i]? with
-      | some m, some o => some (off + o, m.ty, path ++ [.mem o])
-      | _, _ => none
-    | none => none
-  | _ => none
-
-/-- Subobject `i` of the aggregate or union of type `t` at the offset
-`off`, which `path` leads to, for an initializer list (§6.7.9p17): element
-`i` of an array (§6.5.2.1p3), or member `i` of a structure or union as
-the source declares them (`lflds`, §6.7.2.1p15, p16). Its offset, its type
-(the declared type of a bit-field), the steps to it (for a bit-field, to
-the member of the core type that holds it), for a bit-field where its
-bits are there (§6.7.2.1p11), and the number of the member of the core
-type. A bit-field must be one of the fragment (`lbfOk`). -/
-def lfsub (E : TypeEnv) (B : LBits) (t : CType) (off : Nat) (path : List LStep) (i : Nat) :
-    Option (Nat × CType × List LStep × Option (Nat × Nat) × Nat) :=
-  match t with
-  | .array elem _ => some (off + i * szOf dm E elem, elem, path ++ [.elem elem i], none, i)
-  | .composite k tag =>
-    match lflds E B k tag with
-    | some fs =>
-      match fs[i]? with
-      | some (.plain j o m) => some (off + o, m.ty, path ++ [.mem o], none, j)
-      | some (.bits j o b) =>
-        if lbfOk dm b then some (off + o, .int b.kind, path ++ [.mem o], some (b.bit, b.width), j)
-        else none
-      | none => none
-    | none => none
-  | _ => none
-
-/-- The leaves of the initializer of a bit-field (`lfsub`): they say where
-its bits are. -/
-def lbits : Option (Nat × Nat) → List LLeaf → List LLeaf
-  | none, ls => ls
-  | some b, ls => ls.map fun l => { l with bf := some b }
-
-/-- The subobject of the current object, of type `t`, that a designation
-designates (§6.7.9p17): `[k]` element `k` of an array, `k` an integer
-constant expression that is not negative (§6.7.9p6), with the
-enumeration constants `ec` in scope (`caseVal`, §6.6p6); `.m` the member `m` of a
-structure or of a union (§6.7.9p7); no designator the next subobject,
-`idx`. With the designators after the first, which are for that
-subobject (§6.7.9p18). -/
-def ldesig (ec : String → Option Int) (E : TypeEnv) (B : LBits) (t : CType) (idx : Nat) :
-    List Ast.Designator → Option (Nat × List Ast.Designator)
-  | [] => some (idx, [])
-  | .index e :: ds =>
-    match t, caseVal dm ec e with
-    | .array .., some v => if v < 0 then none else some (v.toNat, ds)
-    | _, _ => none
-  | .field f :: ds =>
-    match t with
-    | .composite k tag =>
-      match lflds E B k tag with
-      | some fs => (fs.findIdx? (·.name == f)).map (·, ds)
-      | none => none
-    | _ => none
-
-/-- Whether the subobject `idx` of the current object, of type `t` with
-`count` subobjects, is past its end: a union takes one initializer, unless
-designated (§6.7.9p17); `nodesig` says that there is no designation. -/
-def lfull (t : CType) (nodesig : Bool) (idx count : Nat) : Bool :=
-  match t with
-  | .composite .union _ => nodesig && decide (1 ≤ idx)
-  | _ => decide (count ≤ idx)
-
-/-- Whether the initializer `i` for a subobject of type `t` starts a list
-without braces for it (§6.7.9p20): an expression for an array, or for a
-structure or union but one of its type, which `ok t e` says and which
-initializes it as a whole (§6.7.9p13); not a string literal,
-which initializes an array of characters as a whole (§6.7.9p14), and
-which starts no list without braces in the fragment. -/
-def lelide (ok : CType → Ast.Expr → Bool) (i : Ast.Init) (t : CType) : Bool :=
-  match i, t with
-  | .expr x, .array .. => (lstr x).isNone
-  | .expr x, .composite .. => (lstr x).isNone && !ok t x
-  | _, _ => false
-
-/-- Whether a string literal whose elements have kind `k` may initialize
-an array whose elements have kind `e` (§6.7.9p14, p15): a character
-string literal an array of a character type, a wide string literal an
-array of a compatible type, here of the same size and signedness, but
-not `_Bool`. -/
-def lstrFits (k e : IntKind) : Bool :=
-  if k == .char then e == .char || e == .schar || e == .uchar
-  else dm.sizeOf k == dm.sizeOf e && dm.isSigned k == dm.isSigned e && e != .bool
-
-/-- A string literal that the initializer `i` of an object of type `t`
-is, perhaps in braces (§6.7.9p14): for an array whose elements have an
-integer type, the kind of its elements, its length, the literal, the kind
-of its elements and their values. -/
-def lstrOf : CType → Ast.Init → Option (IntKind × Nat × Ast.Expr × IntKind × List Nat)
-  | .array (.int k) len, .expr x | .array (.int k) len, .list [.mk [] (.expr x)] _ =>
-    (lstr x).map fun (k', vs) => (k, len, x, k', vs)
-  | _, _ => none
-
-/-- The leaves of the string literal `x`, of the values `vs`, that
-initializes the array of `len` elements of kind `k` at the offset `off`,
-which `path` leads to: successive characters of the literal, the
-terminating null character too if there is room, initialize the
-elements of the array, from the first on (§6.7.9p14). A literal longer
-than the array is not allowed (§6.7.9p2). -/
-def lchars (E : TypeEnv) (k : IntKind) (len off : Nat) (path : List LStep) (x : Ast.Expr)
-    (vs : List Nat) : Option (List LLeaf) :=
-  if len < vs.length then none else
-  let all := if vs.length < len then vs ++ [0] else vs
-  some ((List.range all.length).zip all |>.map fun (i, v) =>
-    ⟨off + i * szOf dm E (.int k), .int k, path ++ [.elem (.int k) i], x, some (v : Int), none, none⟩)
-
-/-- The mark that the union of type `t` at the offset `off`, which `path`
-leads to, is initialized through its member `j` (§6.7.9p17); nothing for
-an aggregate. -/
-def lmark (t : CType) (off : Nat) (path : List LStep) (j : Nat) : List LLeaf :=
-  match t with
-  | .composite .union _ => [⟨off, t, path, .ident "", none, some j, none⟩]
-  | _ => []
-
-mutual
-/-- The leaves of the initializer `i` of the subobject of type `t` at the
-offset `off`, which `path` leads to, of the structure and union types
-`E`, where `ok t e` says whether the expression `e` may initialize a
-scalar of type `t`, or is of the structure or union type `t`: an expression
-initializes a scalar (§6.7.9p11), and
-may be in braces (§6.7.9p11), or a structure or union of its type
-(§6.7.9p13); a list in braces initializes an array, a
-structure or a union (`llist`, §6.7.9p16, p17); a string literal,
-perhaps in braces, an array of characters (`lchars`, §6.7.9p14). Another
-expression for an array, and an empty list
-(§6.7.9p1), are not of the fragment. -/
-def lobj (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
-    Nat → CType → Nat → List LStep → Ast.Init → Option (List LLeaf)
-  | 0, _, _, _, _ => none
-  | n + 1, t, off, path, i =>
-    match lstrOf t i with
-    | some (k, len, x, k', vs) => if lstrFits dm k' k then lchars dm E k len off path x vs else none
-    | none =>
-    match t, i with
-    | .array .., .list items _ | .composite .., .list items _ =>
-      if items.isEmpty then none else
-      match llist ec E B ok n t off path items true true with
-      | some (ls, []) => some ls
-      | _ => none
-    | .array .., .expr _ => none
-    | _, .expr x => if ok t x then some [⟨off, t, path, x, none, none, none⟩] else none
-    | _, .list [.mk [] i'] _ => lobj ec E B ok n t off path i'
-    | _, .list .. => none
-  termination_by structural n _ _ _ _ => n
-
-/-- The leaves of the initializers `items` for the subobjects of the
-aggregate or union of type `t`, from the first on (§6.7.9p17). With
-`braced` the list has its own braces; without, an initializer of an
-enclosing list started it, for a subaggregate without braces, and it
-takes only as many initializers as the subaggregate has subobjects
-(§6.7.9p20); `first` says that a designation of the first item is for
-this aggregate. With the initializers left over. -/
-def llist (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
-    Nat → CType → Nat → List LStep → List Ast.InitItem → Bool → Bool →
-    Option (List LLeaf × List Ast.InitItem)
-  | 0, _, _, _, _, _, _ => none
-  | n + 1, t, off, path, items, braced, first =>
-    match lcount E B t with
-    | some count => litems ec E B ok n t off path items braced first 0 count
-    | none => none
-  termination_by structural n _ _ _ _ _ _ => n
-
-/-- The loop of `llist`: `idx` is the next subobject of the current
-object (§6.7.9p17), which has `count`. A designation is for the
-innermost list with braces (§6.7.9p17, p20): a list without braces ends
-at an item with one, unless it is its first. A designation makes the
-subobject it designates the current one, and the rest of the
-designators are for it; the initializers after it go on with the
-subobject after (§6.7.9p17, p18). A union takes one initializer, for
-its first member or the one designated (§6.7.9p17), which a mark
-(`lmark`) before the leaves of the member records. An expression for an aggregate or union
-starts a list without braces for it, which takes the initializers it
-needs (§6.7.9p20). Past the last subobject, a list with braces has too
-many initializers (§6.7.9p2), and one without ends. -/
-def litems (ec : String → Option Int) (E : TypeEnv) (B : LBits) (ok : CType → Ast.Expr → Bool) :
-    Nat → CType → Nat → List LStep → List Ast.InitItem → Bool → Bool → Nat → Nat →
-    Option (List LLeaf × List Ast.InitItem)
-  | 0, _, _, _, _, _, _, _, _ => none
-  | _ + 1, _, _, _, [], _, _, _, _ => some ([], [])
-  | n + 1, t, off, path, .mk desig i :: rest, braced, first, idx, count =>
-    if !desig.isEmpty && !(braced || first) then some ([], .mk desig i :: rest) else
-    match ldesig dm ec E B t idx desig with
-    | none => none
-    | some (idx, desig') =>
-      if lfull t desig.isEmpty idx count then
-        if !desig.isEmpty || braced then none else some ([], .mk desig i :: rest)
-      else
-      match lfsub dm E B t off path idx with
-      | none => none
-      | some (soff, sty, spath, bf, j) =>
-        if !desig'.isEmpty then
-          match llist ec E B ok n sty soff spath (.mk desig' i :: rest) false true with
-          | some (ls, rest') =>
-            (litems ec E B ok n t off path rest' braced false (idx + 1) count).map
-              fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
-          | none => none
-        else if lelide ok i sty then
-          match llist ec E B ok n sty soff spath (.mk [] i :: rest) false false with
-          | some (ls, rest') =>
-            if rest.length + 1 ≤ rest'.length then none else
-            (litems ec E B ok n t off path rest' braced false (idx + 1) count).map
-              fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
-          | none => none
-        else
-          match lobj ec E B ok n sty soff spath i with
-          | some ls =>
-            (litems ec E B ok n t off path rest braced false (idx + 1) count).map
-              fun r => (lmark t off path j ++ lbits bf ls ++ r.1, r.2)
-          | none => none
-  termination_by structural n _ _ _ _ _ _ _ _ => n
-end
-
-/-- The scalar subobjects of the object of type `t` at the offset `off`,
-which `path` leads to, in order, with their offsets, types and the steps
-to them: those of its elements or members, or of the member of a union
-it is initialized through, `pk off t` (§6.7.9p10, p17, p21). -/
-def lscalars (E : TypeEnv) (pk : Nat → CType → Nat) :
-    Nat → CType → Nat → List LStep → List (Nat × CType × List LStep)
-  | 0, _, _, _ => []
-  | n + 1, t, off, path =>
-    let sub (i : Nat) : List (Nat × CType × List LStep) :=
-      match lsub dm E t off path i with
-      | some (o, t', p') => lscalars E pk n t' o p'
-      | none => []
-    match t with
-    | .composite .union _ => sub (pk off t)
-    | .array _ len => (List.range len).flatMap sub
-    | .composite k tag =>
-      match E.find? k tag with
-      | some ci => (List.range ci.decl.members.length).flatMap sub
-      | none => []
-    | _ => [(off, t, path)]
-
-/-- Whether a leaf of `ls`, not a mark nor a bit-field, initializes a
-byte of the scalar at the offset `off` of type `t` (§6.7.9p19). A
-bit-field leaves the other bits of the bytes that hold it as they are
-(§3.14p2), so that they are zeroed as the other scalars. -/
-def lcovers (E : TypeEnv) (ls : List LLeaf) (off : Nat) (t : CType) : Bool :=
-  ls.any fun l => l.pk.isNone && l.bf.isNone && decide (l.off < off + szOf dm E t) &&
-    decide (off < l.off + szOf dm E l.ty)
-
-/-- The bytes that hold the bit-fields of the object of type `t` at the
-offset `off`, which `path` leads to, of its elements and members, and of
-every member of its unions, each as an `unsigned char` (§6.2.6.1p4): the
-bytes of the members of the core type that hold them
-(`Elab.isRunMember`), each member at its offset (§6.7.2.1p15, p16). -/
-def lruns (E : TypeEnv) : Nat → CType → Nat → List LStep → List (Nat × CType × List LStep)
-  | 0, _, _, _ => []
-  | n + 1, .array elem len, off, path =>
-    (List.range len).flatMap fun i =>
-      lruns E n elem (off + i * szOf dm E elem) (path ++ [.elem elem i])
-  | n + 1, .composite k tag, off, path =>
-    match E.find? k tag with
-    | some ci => ci.decl.members.flatMap fun m =>
-      match memberOffset? E k tag m.name with
-      | some (o, _) =>
-        match Elab.isRunMember m.name, m.ty with
-        | true, .array _ len =>
-          (List.range len).map fun i => (off + o + i, .int .uchar, path ++ [.mem o, .elem (.int .uchar) i])
-        | _, _ => lruns E n m.ty (off + o) (path ++ [.mem o])
-      | none => []
-    | none => []
-  | _ + 1, _, _, _ => []
-
-/-- The member through which the leaves `ls` initialize the union of type
-`t` at the offset `off`: that of its mark, or the first (§6.7.9p17). -/
-def lpick (ls : List LLeaf) (off : Nat) (t : CType) : Nat :=
-  ((ls.filter fun l => decide (l.off = off) && decide (l.ty = t)).findSome? (·.pk)).getD 0
-
-/-- Whether the marks of `ls` initialize each union through one member:
-an initializer for another member of a union than an earlier one
-overrides it (§6.7.9p19), which is not of the fragment. -/
-def lpkOk (ls : List LLeaf) : Bool :=
-  ls.all fun l => ls.all fun l' =>
-    !(l.pk.isSome && l'.pk.isSome && decide (l.off = l'.off) && decide (l.ty = l'.ty)) ||
-      decide (l.pk = l'.pk)
-
-/-- Whether an initializer list for an object of type `t` is of the
-fragment as far as the type goes: its scalars are integers and pointers
-of the fragment, its arrays have a length greater than zero that is a
-value of `ptrdiff_t`, and its structures and unions are complete and
-have members (§6.7.2.1p8), those of a union with distinct names, each at
-an offset of its layout (§6.7.2.1p16). The members of the core type that
-hold bit-fields are arrays of `unsigned char` (`lflds`). -/
-def laggOk (E : TypeEnv) : Nat → CType → Bool
-  | 0, _ => false
-  | _ + 1, .int _ => true
-  | _ + 1, .pointer q t => objTy E (.pointer q t)
-  | n + 1, .array t len =>
-    len != 0 && decide ((len : Int) ≤ dm.maxValue (pdKind dm)) && laggOk E n t
-  | n + 1, .composite k tag =>
-    match E.find? k tag with
-    | some ci => !ci.decl.members.isEmpty &&
-      ci.decl.members.all (fun m => laggOk E n m.ty) &&
-      (k != .union || (ci.offsets.length == ci.decl.members.length &&
-        decide (ci.decl.members.map (·.name)).Nodup))
-    | none => false
-  | _ + 1, _ => false
-
-/-- Whether `t` is a structure or union type. -/
-def compTy : CType → Bool
-  | .composite .. => true
-  | _ => false
-
 /-- Whether the expression `e` initializes a scalar of type `t` of the
 fragment (§6.7.9p11), or a structure or union of the type `t` as a whole,
 with its value (§6.7.9p13). -/
 def lok (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool := (scalarTy t || compTy t) && linitOk dm σ t e
-
-/-- Each scalar of `zs` gets the value zero, in order (§6.7.9p10, p21). -/
-def lzeros (σ : PEnv) (p : Pointer) : List (Nat × CType × List LStep) → Mem → Except Err Mem
-  | [], m => .ok m
-  | (_, t, path) :: zs, m => do
-    let m ← lstore dm σ m t (lat dm σ p path) fun m => .ok (lzero t, m, {})
-    lzeros σ p zs m
 
 /-- The value a leaf gives its scalar: a character of a string literal
 (§6.7.9p14), or the value of its expression (§6.7.9p11). -/
@@ -3418,10 +2952,6 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
           lleaves σ p ls m
         | _, _ => .ok m
 
-/-- How deep an initializer may nest: a limit of the implementation
-(§5.2.4.1). -/
-def lfuel : Nat := 100000
-
 /-- The initialization of the object of type `t` at `p` with the
 initializer `i`. An expression initializes it as `linit` says. A list
 initializes the scalars its leaves designate (`lobj`, §6.7.9p17–p20),
@@ -3453,38 +2983,16 @@ def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except
       lleaves dm σ p ls m
     | none => .ok m
 
-/-- Whether the steps `path` select members only, no element of an array
-(§6.5.2.3p3). -/
-def lmemPath (path : List LStep) : Bool :=
-  path.all fun st => match st with
-    | .mem _ => true
-    | .elem .. => false
-
-/-- One more than the index of the element of an array (§6.5.2.1p2), `k`
-steps from the object, that the leaf `l` is in; zero if it is in none. -/
-def lidx (k : Nat) (l : LLeaf) : Nat :=
-  match l.path[k]? with
-  | some (.elem _ i) => i + 1
-  | _ => 0
-
-/-- One more than the largest index of an element of an array with a
-leaf, where `k` steps lead to the array from the object: the number of
-elements up to the last one with an initializer (§6.7.9p22). -/
-def lspan (k : Nat) (ls : List LLeaf) : Nat :=
-  ls.foldr (fun l n => max (lidx k l) n) 0
-
-/-- Whether the leaves `ls` for an object of type `t` with structures or
-unions initialized as a whole (§6.7.9p13) are of the fragment: none is the
-object itself, which its list does not initialize so (§6.7.9p16); and for an
-array, they reach its last element, so that they are those of an array of
-unknown size too, which then gets this size (`ldim`, §6.7.9p22: which
-initializers a structure takes depends there on the types of the
-expressions, which `ldim` does not have). -/
-def lwholeOk (t : CType) (ls : List LLeaf) : Bool :=
-  ls.all (fun l => l.pk.isSome || l.ty != t) &&
-    (ls.all (fun l => l.pk.isSome || scalarTy l.ty) || match t with
-      | .array _ n => lspan 0 ls == n
-      | _ => true)
+/-- What reaching the declaration of the object `x` of type `t` at `p`
+with the initializer `i` does to it (§6.8p3, §6.2.4p6): it initializes
+it, as `linitI` says. The declaration of the object of a compound
+literal (`Ast.litDecl`) does nothing: that object is initialized each
+time the literal is reached, not the declaration (§6.2.4p6: "each time
+the declaration or compound literal is reached"), and keeps its value
+until then. -/
+def linitD (σ : PEnv) (m : Mem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
+    Except Err Mem :=
+  if Elab.isLitName x then .ok m else linitI dm σ m t p i
 
 /-- Whether the initializer `i` may initialize an object of type `t`: an
 expression as `linitOk` says, or a list for an array, a structure or a
@@ -3743,7 +3251,6 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
   | .forDecl d c st b =>
     -- `litemsOk σ.enter (forBlock d c st b)`, where the declaration
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
-    Elab.itemNoLit (.decl 0 d) &&
     match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, k, none) =>
       ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
@@ -3770,13 +3277,11 @@ and with the type the initializer completes after it (`ldim`,
 typedef declarations (`ltdefDecl`), whose identifiers are in scope after
 them (§6.2.1p7); and declarations of objects with static storage duration
 (`lstatItem`), whose initializers the program evaluates before it starts
-(§5.1.2p1). No item has a compound literal whose object the block
-allocates (`Elab.itemLit`, §6.5.2.5p5). -/
+(§5.1.2p1). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
-  | .stmt l s :: rest => Elab.itemNoLit (.stmt l s) && lstmtOk σ s && litemsOk (tagsS dm σ s) rest
-  | .decl l d :: rest =>
-    Elab.itemNoLit (.decl l d) &&
+  | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
+  | .decl _ d :: rest =>
     match ldecl dm σ.ecs σ.stags σ.tds d with
     | some (x, t, c, none) =>
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
@@ -3815,16 +3320,8 @@ theorem band_right {a b : Bool} (h : (a && b) = true) : b = true := by
   cases a <;> simp_all
 
 theorem litemsOk_stmt {dm : DataModel} {σ : PEnv} {l : Nat} {s : Ast.Stmt} {rest : List Ast.BlockItem} :
-    litemsOk dm σ (.stmt l s :: rest) = true ↔ Elab.itemNoLit (.stmt l s) = true ∧
-      lstmtOk dm σ s = true ∧ litemsOk dm (tagsS dm σ s) rest = true := by
-  simp [litemsOk, Bool.and_assoc]
-
-theorem litemsOk_lit {dm : DataModel} {σ : PEnv} {it : Ast.BlockItem} {rest : List Ast.BlockItem}
-    (h : litemsOk dm σ (it :: rest) = true) : Elab.itemLit it = false := by
-  apply Elab.itemLit_of_noLit
-  cases it <;> simp only [litemsOk, Bool.and_eq_true] at h
-  · exact h.1
-  · exact h.1.1
+    litemsOk dm σ (.stmt l s :: rest) = true ↔ lstmtOk dm σ s = true ∧ litemsOk dm (tagsS dm σ s) rest = true := by
+  simp [litemsOk]
 
 mutual
 /-- The execution of a statement from its beginning (`none`) or from the
@@ -4000,7 +3497,8 @@ inductive LCatch : PEnv → Ast.Stmt → LRes → LRes → Prop
 in them (§6.8p3), with the identifiers `σ` and the objects `ps` of the
 declarations among them: a declaration binds its identifier to the next
 object for the items after it (§6.2.1p4, p7), and, where it is reached,
-makes it indeterminate or initializes it (§6.2.4p6); a declaration of
+makes it indeterminate or initializes it (§6.2.4p6), but for the object
+of a compound literal, which the literal initializes (`linitD`); a declaration of
 enumeration constants (`lenumDecl`) declares them for the items after it
 (§6.7.2.2p3), and a typedef declaration (`ltdef`) its typedef name
 (§6.7.8p3); neither does anything where it is reached. Nor does the
@@ -4027,11 +3525,11 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | declErr {σ p ps m l d rest x t c u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, none) →
       lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
   | declI {σ p ps m l d rest x t c i m1 r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .ok m1 →
+      linitD dm (σ.bind x (.obj t c p)) m x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .ok m1 →
       LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declIErr {σ p ps m l d rest x t c i u} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i) →
-      linitI dm (σ.bind x (.obj t c p)) m (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .error u →
+      linitD dm (σ.bind x (.obj t c p)) m x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .error u →
       LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declL {σ p ps m l d rest x t c i tg r} : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, i) →
       LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c p)) ps m rest (some tg) r →

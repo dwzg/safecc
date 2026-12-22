@@ -122,9 +122,11 @@ import safecc.Front.Preprocess
 import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
+import safecc.Front.AstEq
 import safecc.Front.Parse
 import safecc.Front.Split
 import safecc.Front.Strings
+import safecc.Front.NameLits
 import safecc.Front.Elab.Basic
 import safecc.Front.Elab.Conv
 import safecc.Front.Elab.Init
@@ -147,9 +149,14 @@ import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabBit
 import safecc.Front.Sem.ElabBitBase
 import safecc.Front.Sem.ElabPAssign
+import safecc.Front.Sem.PBase
+import safecc.Front.Sem.InitList
 import safecc.Front.Sem.PEff
 import safecc.Front.Sem.ElabTyName
 import safecc.Front.Sem.ElabCast
+import safecc.Front.Sem.ElabPEffBase
+import safecc.Front.Sem.LTab
+import safecc.Front.Sem.ElabLit
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabIce
 import safecc.Front.Sem.ElabConst
@@ -180,6 +187,7 @@ import safecc.Front.Sem.ElabProg
 import safecc.Front.Sem.ConstVal
 import safecc.Front.Sem.ElabRun
 import safecc.Front.Sem.LInit
+import safecc.Front.Sem.LitNames
 import safecc.EndToEnd
 import safecc.Front.Wide
 import safecc.Compiler.Registerise

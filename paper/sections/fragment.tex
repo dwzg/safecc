@@ -83,7 +83,7 @@ RV32 wide integers & 64-bit integers on RV32, lowered to pairs of words
   (\lean{Front.Wide}).\\
 Front-end corners & Bit-fields through side-effecting or volatile
   lvalues; bit-fields in unions, in block-scope types and in initializer
-  lists of static objects; compound literals; calls with more than eight
+  lists of static objects; compound literals at file scope; calls with more than eight
   arguments; block-scope \lean{extern}; access to flexible array members;
   \lean{_Generic}; old-style definitions; variadic functions; functions
   declared and not defined in the unit; \lean{main} called by the

@@ -41,6 +41,21 @@ def autoInit (t : QType) (lv : Expr) (i : Ast.Init) : E (List Stmt × CType) := 
   let (es, ty) ← autoStores t lv leaves used
   return (es.map Stmt.expr, ty)
 
+/-- The initialization of the automatic object `x`, the core object `c`
+of type `t`, where its declaration with the initializer `i` is reached,
+and the completed type (`autoInit`). The declaration of the object of a
+compound literal (`isLitName`, `Ast.litDecl`) initializes nothing: only
+the type is taken (§6.7.9p22), and the state is as it was. -/
+def declInit (x : String) (t : QType) (c : Ident) (i : Ast.Init) : E (List Stmt × CType) := do
+  if isLitName x then
+    if !isIncompleteArray t.ty && !(← isComplete t.ty) then
+      err s!"a compound literal of the incomplete type {t.ty} (C17 6.5.2.5p1)"
+    let s ← get
+    let (_, ty) ← autoInit t (.var c) i
+    set s
+    return ([], ty)
+  else autoInit t (.var c) i
+
 /-- The constant initializer of an object with static storage duration
 (§6.7.9p4), and the completed type. -/
 def staticInit (t : QType) (i : Ast.Init) : E (List InitItem × CType) := do
@@ -226,7 +241,9 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           | _ => false
         bindId x (.typedef di.ty)
       else if isFunc di.ty.ty then
-        if init.isSome then err s!"the function '{x}' has an initializer (C17 6.7.9p3)"
+        if init.isSome then
+          err (if isLitName x then "a compound literal of a function type (C17 6.5.2.5p1)"
+            else s!"the function '{x}' has an initializer (C17 6.7.9p3)")
         if !file && (info.storage.isSome && info.storage != some "extern") then
           err s!"the function '{x}' is declared in a block with a storage-class specifier \
             other than extern (C17 6.7.1p7)"
@@ -287,14 +304,14 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
         setAlign g
       else
         checkFree x
-        let c ← localName x
+        let c ← localName (autoName x)
         bindId x (.var c di.ty false)
         if info.storage == some "register" then
           modify fun s => { s with registers := c :: s.registers }
         let mut ty := di.ty.ty
         match init with
         | some i =>
-          let (stmts, ty') ← autoInit di.ty (.var c) i
+          let (stmts, ty') ← declInit x di.ty c i
           -- one statement: the initialization of the object (§6.7.9p23)
           out := out ++ [seqs stmts]
           bindId x (.var c { di.ty with ty := ty' } false)
@@ -334,44 +351,6 @@ def elabDecl (d : Ast.Decl) : E (List Stmt) := do
     if ds.isEmpty && !specs.any declares then err "a declaration that declares nothing (C17 6.7p2)"
     let info ← elabSpecs fuel specs
     elabDeclarators file info ds
-
-/-- The type of the object of a compound literal of the type name `tn`
-and the initializer list `items` (§6.5.2.5p4, p5): the type the type name
-names, an array of unknown size completed by the list (§6.7.9p22), with
-the alignment the type name specifies (§6.7.5); as `elabExpr` gives it. -/
-def litType (tn : Ast.TypeName) (items : List Ast.InitItem) (comma : Bool) : E CType := do
-  let .mk tss td := tn
-  let tinfo ← elabSpecs fuel tss
-  let t := (← elabDeclarator fuel tinfo.ty td).ty
-  let ty ← if isIncompleteArray t.ty then do
-      let (_, used) ← initObject fuel t.ty 0 (.var "") (.list items comma)
-      pure (completeArray t.ty used)
-    else pure t.ty
-  alignedType ty tinfo.align
-
-/-- Elaborate the block item `it` with `p`. If it has exactly one compound
-literal (`itemLit?`), the object of the literal, of automatic storage
-duration (§6.5.2.5p5), is named before the item, under `litName`, which
-the literal finds, and declared at the head of the core block after the
-item, with the type of the literal (`litType`, elaborated again and the
-state kept as it was), so that the block allocates it as it is entered
-(§6.2.4p6). -/
-def withLit {α : Type} (it : Ast.BlockItem) (p : E α) : E α :=
-  match itemLit? it with
-  | some (tn, items, comma) => do
-    let c ← localName "lit"
-    bindId litName (.var c { ty := .void } false)
-    let r ← p
-    let s ← get
-    let t ← litType tn items comma
-    set { s with ids := (match s.ids with
-                         | f :: fs => f.filter (·.1 != litName) :: fs
-                         | [] => []),
-                 blocks := (match s.blocks with
-                            | b :: bs => (b ++ [(c, t)]) :: bs
-                            | [] => []) }
-    return r
-  | none => p
 
 /-- Run `p` as the contents of a block (§6.8.2): its scope, and its
 objects at the head of the core block. -/
@@ -504,11 +483,11 @@ def elabItems : Nat → List Ast.BlockItem → E (List Stmt)
   | _, [] => return []
   | n + 1, .decl l d :: rest => do
     modify fun s => { s with line := l }
-    let s ← withLit (.decl l d) (elabDecl d)
+    let s ← elabDecl d
     return s ++ (← elabItems n rest)
   | n + 1, .stmt l s :: rest => do
     modify fun st => { st with line := l }
-    let s ← withLit (.stmt l s) (elabStmt n s)
+    let s ← elabStmt n s
     return s :: (← elabItems n rest)
 end
 

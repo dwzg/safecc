@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.LitBase
 import safecc.Front.Sem.ElabNest
 import safecc.Front.Sem.ElabDeclr
 import safecc.Front.Sem.ElabEnum
@@ -1359,93 +1358,42 @@ theorem RunP.seqs_cons {a : Stmt} {l : List Stmt} {F G : Mem → Except Err Mem}
   | nil => exact absurd rfl hl
   | cons b l => exact ha.seq hb
 
-theorem map_ok {ε α β : Type} {x : Except ε α} {f : α → β} {y : β} (h : x.map f = .ok y) :
-    ∃ a, x = .ok a ∧ f a = y := by
-  cases x <;> simp_all [Except.map]
-
-/-- The store of the core assignment `ce`, as `lstore` says. -/
-theorem storeP_of {ce : Expr} {t : CType} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
-    (h : QR dm ctx env ce t (qstore dm σ t false r1 r2 (fun _ m2 p v => do
-        let m' ← pstore dm σ m2 t p (match t with
-          | .int k => .int (dm.convert k v.toInt)
-          | _ => v)
-        let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
-        pure (w, m')))) : RunP dm ctx env (.expr ce) fun m => lstore dm σ m t r1 r2 := by
+/-- The core statement of an expression evaluated as a void expression
+(§6.8.3p2). -/
+theorem EffP.runP {ce : Expr} {F : Mem → Except Err Mem} (h : EffP dm ctx env ce F) :
+    RunP dm ctx env (.expr ce) F := by
   refine fun m hm m' hx => ?_
-  unfold lstore at hx
-  obtain ⟨⟨w, m1, fp⟩, hq, rfl⟩ := map_ok hx
-  obtain ⟨-, hsm, N, hN⟩ := h m hm w m1 fp hq
-  exact ⟨hsm, N, fun f hf => by rw [exec_expr']; simp [cstep, effOf, hN f hf]⟩
+  obtain ⟨hsm, N, hN⟩ := h m hm m' hx
+  refine ⟨hsm, N, fun f hf => ?_⟩
+  obtain ⟨x, hx⟩ := hN f hf
+  rw [exec_expr']; simp [cstep, effOf, hx]
 
-/-- The core statement `cs`, which has no label, initializes the object
-of type `t` at `p` with `i` as `linitI` says. -/
-def InitP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt) (t : CType)
-    (p : Pointer) (i : Ast.Init) : Prop :=
-  (∀ l, cs.hasLabel l = false) ∧ RunP dm ctx env cs fun m => linitI dm σ m t p i
+/-- The core statement `cs`, which has no label, does to the object `x`
+of type `t` at `p` what reaching its declaration with the initializer
+`i` does, as `linitD` says. -/
+def InitP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt) (x : String)
+    (t : CType) (p : Pointer) (i : Ast.Init) : Prop :=
+  (∀ l, cs.hasLabel l = false) ∧ RunP dm ctx env cs fun m => linitD dm σ m x t p i
 
-/-- The core of a store of an initializer of the fragment in the object
-that the core lvalue `lv` designates, as `r1` says. -/
-theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr} {lv : Expr}
-    {r1 : Mem → Except Err (SV × Mem × BFoot)} {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
-    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ t e = true) (hot : objTy σ.tags t = true)
-    (hl : QL dm ctx env lv r1)
-    {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ RunP dm ctx env (.expr (.assign t lv val))
-      fun m => lstore dm σ m t r1 (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e) := by
-  unfold linitOk at hok
-  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
-  · cases hok
-  have ev := elab_peff hs hc e n ha hq h1
-  have nv := ev.rval_nv hs hc ha hq h2
-  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
-  · rw [hvt] at t2 ev2
-    rw [ptrConvRun_nptr _ (by simp)]
-    simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
-      Prod.mk.injEq] at h3
-    obtain ⟨rfl, rfl⟩ := h3
-    refine ⟨k2, storeP_of ?_⟩
-    refine (QR.assign_int (σ := σ) hs.sane hc hl (QR.toKind hs.sane hc t2 ev2)).mono
-      fun m _ x m' fp hx => ⟨fp, ?_⟩
-    simpa [qstore_qmap, SV.toInt_int] using hx
-  · -- a null pointer constant (§6.3.2.3p3)
-    rw [hvt] at t2 ev2 hmap
-    rw [ptrConvRun_int _ hmap]
-    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
-    refine ⟨k2, storeP_of ((QR.assign_ptr (σ := σ) hc hl ev3).mono
-      fun m _ x m' fp hx => ⟨fp, ?_⟩)⟩
-    simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
-  · -- a pointer, converted as if by assignment (§6.5.16.1p1)
-    rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee' hot) h3
-    rw [hq] at ev3
-    exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
-  · rename_i k tag k' tag'
-    rw [ptrConvRun_nptr _ (by simp)]
-    simp only [beq_iff_eq] at hok
-    rw [hok] at hvt
-    rw [hvt] at t2 ev2
-    simp only [objTy, Option.isSome_iff_exists] at hot
-    obtain ⟨ci, hci⟩ := hot
-    have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
-      simp [sizeAlign, hci]
-    simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
-      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
-    obtain ⟨rfl, rfl⟩ := h3
-    exact ⟨k2, storeP_of (QR.assign_agg (σ := σ) hc hsa ha.ctenv hl ev2)⟩
+/-- The statement the elaborator gives for a declaration (`litSel`):
+the initialization of the object, or nothing for that of a compound
+literal (§6.2.4p6). -/
+theorem InitP.sel {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.Init}
+    (hl : ∀ l, cs.hasLabel l = false) (h : RunP dm ctx env cs fun m => linitI dm σ m t p i) :
+    InitP dm σ ctx env (litSel x cs .skip) x t p i := by
+  unfold InitP litSel
+  by_cases hx : isLitName x = true
+  · simp only [hx, ↓reduceIte, linitD]
+    refine ⟨fun _ => rfl, fun m hm m' h => ?_⟩
+    cases h
+    exact ⟨hm, 0, fun f _ => by rw [execStmt]; rfl⟩
+  · simp only [hx, Bool.false_eq_true, ↓reduceIte, linitD]
+    exact ⟨hl, h⟩
 
-/-- The core of the initializer of an object of the fragment. -/
-theorem elabInit_ok (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} {e : Ast.Expr} {core : Ident}
-    {p : Pointer} {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
-    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ t e = true) (hot : objTy σ.tags t = true)
-    (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
-    {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ InitP dm σ ctx env (.expr (.assign t (.var core) val)) t p (.expr e) := by
-  obtain ⟨k, h⟩ := elabStore_ok hs hc ha hok hot (QL.var hp) h1 h2 h3
-  exact ⟨k, fun _ => rfl, h.congr fun _ => rfl⟩
+theorem PKeeps.sel {x : String} {s s' : Elab.St} (h : PKeeps s s') : PKeeps s (litSel x s' s) := by
+  unfold litSel; split
+  · exact PKeeps.refl _
+  · exact h
 
 /-- A declaration with an initializer, then the block items `rest`: the
 core initializes the object (§6.2.4p6, §6.7.9p11), and runs the core
@@ -1453,7 +1401,7 @@ statement of `rest`. -/
 theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
     {rest : List Ast.BlockItem} (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i))
-    (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i)
+    (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i)
     (h2 : AgreeLI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps k ctx env cr rest) :
     AgreeLI dm σ (p :: ps) k ctx env (.seq cs cr) (.decl l d :: rest) := by
   obtain ⟨hnl, hi⟩ := hi
@@ -1508,7 +1456,7 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
     {rest : List Ast.BlockItem}
     (hd : ldecl dm σ.ecs σ.stags σ.tds d = some (x, t, c, some i))
-    (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i)
+    (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i)
     (h2 : AgreeLI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps k ctx env .skip rest) :
     AgreeLI dm σ (p :: ps) k ctx env cs (.decl l d :: rest) := by
   obtain ⟨hnl, hi⟩ := hi
@@ -3075,63 +3023,6 @@ theorem forL_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {i c st : Option As
     cases heq
     exact agreeL_for_init hi hcc hst hb'
 
-/-- The core null pointer constant of a pointer type (§6.3.2.3p3). -/
-theorem QR.nullPtr {q : Quals} {t : CType} :
-    QR dm ctx env (.nullPtr (.pointer q t)) (.pointer q t) (fun m => .ok (.ptr .null, m, {})) := by
-  refine fun m hm v m' fp hv => ?_
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hv
-  obtain ⟨rfl, rfl, rfl⟩ := hv
-  refine ⟨trivial, hm, 1, fun f hf => ?_⟩
-  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-  rw [evalRv]; simp [toVal, SV.toPtr, pure, StateT.pure, Except.pure]
-
-/-- Zero converts to zero (§6.3.1.3p1). -/
-theorem convert_zero (k : IntKind) : dm.convert k 0 = 0 := by
-  unfold DataModel.convert; split <;> simp
-
-/-- The zero store of an element the list leaves out (§6.7.9p10, p21). -/
-theorem zeroP (hs : PSane dm) (hc : ctx.dm = dm) {elem : CType} {lv : Expr}
-    {r1 : Mem → Except Err (SV × Mem × BFoot)} (hsc : scalarTy elem = true)
-    (hl : QL dm ctx env lv r1) :
-    RunP dm ctx env (.expr (.assign elem lv (zeroE elem)))
-      fun m => lstore dm σ m elem r1 fun m => .ok (lzero elem, m, {}) := by
-  cases elem with
-  | int k =>
-    refine storeP_of ((QR.assign_int (σ := σ) hs.sane hc hl
-      (QR.const hc ⟨minValue_le_zero k, ?_⟩)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩)
-    · unfold DataModel.maxValue
-      split
-      · have : (0 : Int) < 2 ^ (dm.width k - 1) := Int.pow_pos (by decide)
-        omega
-      · have : (0 : Int) < 2 ^ dm.width k := Int.pow_pos (by decide)
-        omega
-    · have e : (fun m => (Except.ok (SV.int 0, m, ({} : BFoot)) : Except Err (SV × Mem × BFoot))) =
-          qmap (fun m => .ok (.int 0, m, {})) fun _ v => .ok (.int (dm.convert k v.toInt)) := by
-        funext m; simp [qmap, convert_zero, SV.toInt_int]; rfl
-      rw [e, qstore_qmap]
-      simpa [lzero] using hx
-  | pointer q t =>
-    exact storeP_of ((QR.assign_ptr (σ := σ) hc hl QR.nullPtr).mono
-      fun m _ x m' fp hx => ⟨fp, by simpa [lzero] using hx⟩)
-  | _ => simp [scalarTy] at hsc
-
-/-- The store of a character of a string literal that initializes an
-array (§6.7.9p14): the core stores the character converted to the type
-of the element. -/
-theorem chrP (hs : PSane dm) (hc : ctx.dm = dm) {k : IntKind} {lv : Expr}
-    {r1 : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv r1) (v : Int) :
-    RunP dm ctx env (.expr (.assign (.int k) lv (.intConst k (dm.convert k v))))
-      fun m => lstore dm σ m (.int k) r1 fun m => .ok (.int v, m, {}) := by
-  refine storeP_of ((QR.assign_int (σ := σ) hs.sane hc hl
-    (QR.const hc (dm.convert_inRange _ _ (hs.sane.width k)))).mono
-    fun m _ x m' fp hx => ⟨fp, ?_⟩)
-  have e : (fun m => (Except.ok (SV.int (dm.convert k v), m, ({} : BFoot)) :
-      Except Err (SV × Mem × BFoot))) =
-      qmap (fun m => .ok (.int v, m, {})) fun _ w => .ok (.int (dm.convert k w.toInt)) := by
-    funext m; simp [qmap, SV.toInt_int]; rfl
-  rw [e, qstore_qmap]
-  simpa [convert_convert hs.sane] using hx
-
 /-- Statements in sequence, each of which runs as its function says:
 they run as the functions one after the other (§6.8.3p2). -/
 theorem RunP.seqsF : ∀ (l : List (Stmt × (Mem → Except Err Mem))), l ≠ [] →
@@ -3154,206 +3045,6 @@ theorem seqs_noLabel : ∀ (l : List Stmt), (∀ a ∈ l, ∀ lb, a.hasLabel lb 
     simp only [seqs, Stmt.hasLabel, h a (List.mem_cons_self ..), Bool.false_or]
     exact seqs_noLabel (b :: l) (fun x hx => h x (List.mem_cons_of_mem _ hx)) lb
 
-/-- The zero stores of the scalars a list leaves out (§6.7.9p10, p21):
-each runs as `lzeros` says. -/
-theorem SLeaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Pointer}
-    (hp : (env.lookup core <|> ctx.globals.lookup core) = some p) {zs ws}
-    (h : SLeaves dm σ ctx env (.var core) zs ws) :
-    ∃ Z : List (Stmt × (Mem → Except Err Mem)),
-      Z.map (·.1) = zs.map (fun z => Stmt.expr (.assign z.2.1 z.2.2 (zeroE z.2.1))) ∧
-      (∀ x ∈ Z, RunP dm ctx env x.1 x.2) ∧
-      ∀ m, Z.foldlM (fun m x => x.2 m) m = lzeros dm σ p ws m := by
-  induction h with
-  | nil => exact ⟨[], rfl, by simp, fun m => rfl⟩
-  | @cons z w zs ws e1 e2 e3 e4 _ ih =>
-    obtain ⟨Z, f1, f2, f3⟩ := ih
-    refine ⟨(.expr (.assign z.2.1 z.2.2 (zeroE z.2.1)),
-      fun m => lstore dm σ m w.2.1 (lat dm σ p w.2.2) fun m => .ok (lzero w.2.1, m, {})) :: Z,
-      by simp [f1], ?_, ?_⟩
-    · intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · rw [e2]
-        exact zeroP hs hc e4 (e3.1 _ (QL.var hp))
-      · exact f2 x hx
-    · intro m
-      obtain ⟨o, u, path⟩ := w
-      simp only [List.foldlM_cons, lzeros]
-      cases lstore dm σ m u (lat dm σ p path) (fun m => .ok (lzero u, m, {})) with
-      | error _ => rfl
-      | ok m1 => exact f3 m1
-
-/-- The value of an expression that initializes an integer (§6.7.9p11):
-converted to its type as by assignment (§6.5.16.1p2). -/
-theorem elabVal_int (hs : PSane dm) (hc : ctx.dm = dm) {k : IntKind} {e : Ast.Expr}
-    {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
-    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.int k) e = true)
-    {n : Nat} (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo (.int k) v "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ QR dm ctx env val (.int k)
-      (qmap (fun m => qval dm σ m e) fun _ w => .ok (.int (dm.convert k w.toInt))) := by
-  unfold linitOk at hok
-  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
-  · cases hok
-  have ev := elab_peff hs hc e n ha hq h1
-  obtain ⟨k2, -, -, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
-  rw [hvt] at t2 ev2
-  simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
-    Prod.mk.injEq] at h3
-  obtain ⟨rfl, rfl⟩ := h3
-  exact ⟨k2, QR.toKind hs.sane hc t2 ev2⟩
-
-/-- A core expression statement runs as the surface semantics of its
-expression says (§6.8.3p2). -/
-theorem exprP_of {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
-    (h : QR dm ctx env ce t r) : RunP dm ctx env (.expr ce) fun m => (r m).map (·.2.1) := by
-  refine fun m hm m' hx => ?_
-  obtain ⟨⟨w, m1, fp⟩, hq, rfl⟩ := map_ok hx
-  obtain ⟨-, hsm, N, hN⟩ := h m hm w m1 fp hq
-  exact ⟨hsm, N, fun f hf => by rw [exec_expr']; simp [cstep, effOf, hN f hf]⟩
-
-/-- The member a path of members only leads to (`lmemPath`). -/
-def memEnd (dm : DataModel) (P : SV) : List LStep → SV
-  | [] => P
-  | .mem o :: path => memEnd dm (.ptr { P.toPtr with addr := (P.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }) path
-  | .elem .. :: path => memEnd dm P path
-
-/-- Steps to members only (§6.5.2.3p3) do not depend on the memory: the
-surface semantics and the core find the same pointer. -/
-theorem memPath_const : ∀ (path : List LStep) (P : SV), lmemPath path = true →
-    path.foldl (lstep dm σ) (fun m => .ok (P, m, {})) = (fun m => .ok (memEnd dm P path, m, {})) ∧
-    path.foldl (lstepU dm σ) (fun _ => .ok P) = fun _ => .ok (memEnd dm P path)
-  | [], _, _ => ⟨rfl, rfl⟩
-  | .mem o :: path, P, h => by
-    simp only [lmemPath, List.all_cons, Bool.and_eq_true] at h
-    simp only [List.foldl_cons, memEnd]
-    have e1 : lstep dm σ (fun m => .ok (P, m, {})) (.mem o) = fun m =>
-        .ok (.ptr { P.toPtr with addr := (P.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }, m, {}) := by
-      funext m; simp [lstep, qmap, lift, bind, Except.bind, pure, Except.pure, Except.mapError]
-    have e2 : lstepU dm σ (fun _ => .ok P) (.mem o) = fun _ =>
-        .ok (.ptr { P.toPtr with addr := (P.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }) := by
-      funext m; simp [lstepU, Except.bind]
-    rw [e1, e2]
-    exact memPath_const path _ (by simpa [lmemPath] using h.2)
-  | .elem .. :: path, P, h => by simp [lmemPath] at h
-
-theorem memEnd_mem (P : SV) (pre : List LStep) (o : Nat) :
-    ∃ q : Pointer, memEnd dm P (pre ++ [.mem o]) = .ptr q ∧ q.addr < 2 ^ (8 * dm.sizeofPointer) := by
-  induction pre generalizing P with
-  | nil =>
-    exact ⟨_, rfl, Nat.mod_lt _ (Nat.two_pow_pos _)⟩
-  | cons st pre ih =>
-    cases st with
-    | mem o' => exact ih _
-    | elem => exact ih _
-
-/-- The store of a leaf of a bit-field, of a member of an object (§6.7.9p17,
-§6.7.2.1p10): the core runs `bfStoreExpr` as `qbfStore` stores. -/
-theorem bfLeafP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p ps : Pointer}
-    (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
-    (hsc : (env.lookup sc <|> ctx.globals.lookup sc) = some ps) {lv val : Expr}
-    {path : List LStep} (hlv : LvAtE dm σ ctx env (.var core) lv path) (hmp : lmemPath path = true)
-    {pre : List LStep} {o : Nat} (hpre : path = pre ++ [.mem o])
-    {bit w : Nat} {k : IntKind} (hk : bfType k = true) (hw0 : 0 < w) (hwk : w ≤ dm.width k)
-    (hsw : bit % 8 + w ≤ dm.width .uint)
-    (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
-    {R : Mem → Except Err (SV × Mem × BFoot)}
-    (hv : QR dm ctx env val (.int k) (qmap R fun _ w => .ok (.int (dm.convert k w.toInt)))) :
-    RunP dm ctx env (.expr (bfStoreExpr dm lv sc val bit w k)) fun m =>
-      (qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p path) R m).map (·.2.1) := by
-  obtain ⟨e1, e2⟩ := memPath_const (dm := dm) (σ := σ) path (.ptr p) hmp
-  have hl := hlv _ (LEv.var hp)
-  rw [e2] at hl
-  obtain ⟨q, hq, hlt⟩ := memEnd_mem (dm := dm) (.ptr p) pre o
-  rw [← hpre] at hq
-  rw [hq] at hl e1
-  have hl' : LEv dm ctx env lv (fun _ => .ok (.ptr
-      { (SV.ptr q).toPtr with addr := ((SV.ptr q).toPtr.addr + (⟨0, bit, w, k⟩ : BitF).off) %
-        2 ^ (8 * dm.sizeofPointer) })) := by
-    have : q.addr % 2 ^ (8 * dm.sizeofPointer) = q.addr := Nat.mod_eq_of_lt hlt
-    simpa [SV.toPtr_ptr, this] using hl
-  have := exprP_of (QR.bfStore (b := ⟨0, bit, w, k⟩) hs hc hl' hsc hk hw0 hwk hsw hj hv)
-  refine this.congr fun m => ?_
-  unfold lat
-  rw [e1]
-  rfl
-
-/-- The stores of the leaves of a list (§6.7.9p17): each runs as
-`lleaves` says; a leaf of a bit-field through the implementation's own
-object `sc` (§6.7.2.1p10). -/
-theorem Leaves.runP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p : Pointer}
-    (hp : (env.lookup core <|> ctx.globals.lookup core) = some p) {S S' : Elab.St}
-    {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env (.var core) S ls sls S')
-    (ha : PAgrees dm σ S ctx env)
-    (hbf : ∀ sl ∈ sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
-      ∃ ps, scratchPtr σ = some ps ∧ (env.lookup sc <|> ctx.globals.lookup sc) = some ps) :
-    ∃ L : List (Stmt × (Mem → Except Err Mem)),
-      L.map (·.1) = (ls.filter fun l => l.pick.isNone).map
-        (fun l => Stmt.expr (leafStore dm sc l)) ∧
-      (∀ x ∈ L, RunP dm ctx env x.1 x.2) ∧
-      ∀ m, L.foldlM (fun m x => x.2 m) m = lleaves dm σ p sls m := by
-  induction h with
-  | nil => exact ⟨[], rfl, by simp, fun m => rfl⟩
-  | pick hp' e2 _ _ _ _ _ ih =>
-    obtain ⟨L, f1, f2, f3⟩ := ih ha fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
-    exact ⟨L, by simp [hp', f1], f2, fun m => by simp only [lleaves, e2]; exact f3 m⟩
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
-    have hok : linitOk dm σ sl.ty sl.e = true := by
-      simp only [lok, Bool.and_eq_true] at e9; exact e9.2
-    have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
-      funext m; simp [lval, e11]
-    rcases hbs : sl.bf with _ | ⟨bit, w⟩
-    · obtain ⟨k, hr⟩ := elabStore_ok hs hc ha hok e10 (e8.1 _ (QL.var hp)) e1 e2 e3
-      obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
-      refine ⟨(.expr (.assign l.ty l.lv l.val),
-        fun m => lstore dm σ m sl.ty (lat dm σ p sl.path)
-          (ptrConvRun dm σ sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e)) :: L,
-        by simp [e6, f1, leafStore, e7, hbs], ?_, ?_⟩
-      · intro x hx
-        rcases List.mem_cons.1 hx with rfl | hx
-        · rw [e5]; exact hr.congr fun _ => rfl
-        · exact f2 x hx
-      · intro m
-        simp only [List.foldlM_cons, lleaves, hv, e12, hbs]
-        cases lstore dm σ m sl.ty (lat dm σ p sl.path)
-          (ptrConvRun dm σ sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e) with
-        | error _ => rfl
-        | ok m1 => exact f3 m1
-    · obtain ⟨kk, hty, hk, hw0, hwk, hsw, hj, pre, o, hpre⟩ := e13 bit w hbs
-      obtain ⟨hmp, ps, hps, hsc⟩ := hbf sl (List.mem_cons_self ..) e12 (by simp [hbs])
-      rw [hty] at hok
-      obtain ⟨k, hval⟩ := elabVal_int hs hc ha hok e1 e2 (hty ▸ e3)
-      obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
-      have hP := bfLeafP (σ := σ) hs hc hp hsc e8.2.1 hmp hpre hk hw0 hwk hsw hj hval
-      refine ⟨(.expr (bfStoreExpr dm l.lv sc l.val bit w kk), fun m =>
-        (qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) m).map
-          (·.2.1)) :: L, by simp [e6, f1, leafStore, e7, hbs, e5, hty], ?_, ?_⟩
-      · intro x hx
-        rcases List.mem_cons.1 hx with rfl | hx
-        · exact hP
-        · exact f2 x hx
-      · intro m
-        simp only [List.foldlM_cons, lleaves, hv, e12, hbs, hty, hps]
-        cases qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) m with
-        | error _ => rfl
-        | ok x => exact f3 x.2.1
-  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
-    obtain ⟨L, f1, f2, f3⟩ := ih ha fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
-    have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
-      funext m; simp [lval, e1]
-    refine ⟨(.expr (.assign l.ty l.lv l.val),
-      fun m => lstore dm σ m sl.ty (lat dm σ p sl.path) fun m => .ok (.int v, m, {})) :: L,
-      by simp [e6, f1, leafStore, e7], ?_, ?_⟩
-    · intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · rw [e5, e2, e3]; exact chrP hs hc (e8.1 _ (QL.var hp)) v
-      · exact f2 x hx
-    · intro m
-      simp only [List.foldlM_cons, lleaves, hv, e9, e10, ptrConvRun_nptr _ (t := sl.ty) (by simp [e2])]
-      cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => .ok (.int v, m, {})) with
-      | error _ => rfl
-      | ok m1 => exact f3 m1
-
 theorem lok_bind {x : String} {t : CType} {c : Bool} (p : Pointer) :
     lok dm (σ.bind x (.obj t c p)) = lok dm (σ.bind x (.obj t c default)) := by
   funext t' e
@@ -3373,13 +3064,6 @@ theorem autoInit_ty {t : CType} {c' : Bool} {lv : Expr} (hinc : isIncompleteArra
   · simp [isIncompleteArray] at hinc
   · rfl
 
-theorem scratchPtr_ids {σ : PEnv} {ps : Pointer} (h : scratchPtr σ = some ps) :
-    σ.ids scratchId = some (.obj (.int .ullong) false ps) := by
-  unfold scratchPtr at h
-  split at h
-  · rename_i p hp; cases h; exact hp
-  · cases h
-
 theorem scratchPtr_bind_isSome {x : String} {t : CType} {c : Bool} (p p' : Pointer) :
     (scratchPtr (σ.bind x (.obj t c p))).isSome = (scratchPtr (σ.bind x (.obj t c p'))).isSome := by
   unfold scratchPtr PEnv.bind
@@ -3387,33 +3071,6 @@ theorem scratchPtr_bind_isSome {x : String} {t : CType} {c : Bool} (p p' : Point
   · simp only [hx, ↓reduceIte]
     split <;> split <;> simp_all
   · simp [hx]
-
-/-- The leaves of bit-fields: those of the surface semantics, of the
-fragment (`BitOk`). -/
-theorem Leaves.bitInfo {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}
-    (h : Leaves dm σ ctx env lv0 s ls sls s') :
-    ∀ l ∈ ls, ∀ bit w, l.bits = some (bit, w) → ∃ sl ∈ sls, sl.bf = some (bit, w) ∧
-      l.pick = none ∧ sl.pk = none ∧ l.ty = sl.ty ∧ BitOk dm sl ∧ LvAt dm σ ctx env lv0 l.lv sl.path := by
-  induction h with
-  | nil => simp
-  | pick _ _ _ _ e5 _ _ ih =>
-    intro l hl bit w hb
-    rcases List.mem_cons.1 hl with rfl | hl
-    · rw [e5] at hb; cases hb
-    · obtain ⟨sl, hsl, r⟩ := ih l hl bit w hb
-      exact ⟨sl, List.mem_cons_of_mem _ hsl, r⟩
-  | leaf _ _ _ _ e5 e6 e7 e8 _ _ _ e12 e13 _ ih =>
-    intro l hl bit w hb
-    rcases List.mem_cons.1 hl with rfl | hl
-    · exact ⟨_, List.mem_cons_self .., e7 ▸ hb, e6, e12, e5, e13, e8⟩
-    · obtain ⟨sl, hsl, r⟩ := ih l hl bit w hb
-      exact ⟨sl, List.mem_cons_of_mem _ hsl, r⟩
-  | chr _ _ _ _ _ _ e7 _ _ _ _ ih =>
-    intro l hl bit w hb
-    rcases List.mem_cons.1 hl with rfl | hl
-    · rw [e7] at hb; cases hb
-    · obtain ⟨sl, hsl, r⟩ := ih l hl bit w hb
-      exact ⟨sl, List.mem_cons_of_mem _ hsl, r⟩
 
 /-- A declaration of the fragment whose initializer is a list, of an
 array, a structure or a union: the core initializes the object as
@@ -3440,7 +3097,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
         PKeeps { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } s7 ∧
-        InitP dm (σ.bind x (.obj t c p)) ctx env' cs (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) p
+        InitP dm (σ.bind x (.obj t c p)) ctx env' cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) p
           (.list items b) := by
   -- the list: the leaves of the surface semantics
   have hio' := hio
@@ -3483,17 +3140,19 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     | some i1 =>
       simp only [Option.map_some, Option.some.injEq] at hi
       exact ⟨_, rfl, hi.symm⟩
-  obtain ⟨core, hcu, hcg, stmts, T', s3, hauto, rfl, rfl⟩ : ∃ core, core ∉ s.used ∧
+  obtain ⟨core, hcu, hcg, stmts, T', s3, hauto, rfl, s4, hs4, rfl⟩ : ∃ core, core ∉ s.used ∧
       s.isGlobalName core = false ∧ ∃ stmts T' s3,
       autoInit { ty := t, const := c } (.var core)
         i1 { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } =
         .ok ((stmts, T'), s3) ∧
-      out = [seqs stmts] ∧
-      s' = { s3 with
-        ids := bindIds s3.ids x (.var core ⟨T', c, false⟩ false)
-        blocks := addBlock s3.blocks core T' } := by
+      out = [litSel x (seqs stmts) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+          used := core :: s.used
+          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+      s' = { s4 with
+        ids := bindIds s4.ids x (.var core ⟨T', c, false⟩ false)
+        blocks := addBlock s4.blocks core T' } := by
     exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_lbaseP hb ha0.stag ha0.tdef h1) hl
       (hD s (sizeOk_lsize hs.sane ha0.ice.ofEcs) ha0.stag ha0.tdef)
       (by rcases hagt with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl) h
@@ -3511,7 +3170,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   have hLv : ∀ p env', PAgrees dm (σ.bind x (.obj t c p)) { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx env' →
-      Leaves dm (σ.bind x (.obj t c p)) ctx env' (.var core)
+      Leaves dm (σ.bind x (.obj t c p)) ctx env' fuel (.var core)
         { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) }
@@ -3519,7 +3178,8 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     intro p env' ha
     clear hauto hauto'
     rcases hcase with ⟨rfl, hne'⟩ | ⟨e, N, rfl, rfl⟩
-    · refine ⟨(flat_claims hs hc (.var core) fuel).1 lfuel t 0 (.var core) [] _ _ _ _ sls
+    · refine ⟨(flat_claims hs hc (elabBelow hs hc fuel) (.var core) fuel (Nat.le_refl _)).1 lfuel
+        (Nat.le_refl _) lfuel t 0 (.var core) [] _ _ _ _ sls
         ha hag LvAt.nil (hsl' p) hO, ?_⟩
       clear hO hag hagg' hsl hsl' hT hTt hagt hi1
       cases t with
@@ -3530,7 +3190,8 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
       | _ => rfl
     · obtain ⟨hN0, hNl⟩ := laggOk_arr (M := 99999) hag
       obtain ⟨hsp, hstr⟩ := ldim_span hN0 hNl hsl hwh hT
-      obtain ⟨hu, hL⟩ := initObject_unknown (n := 99999) (M := 99999) hs hc ha hag (hsl' p)
+      obtain ⟨hu, hL⟩ := initObject_unknown (K := fuel) (n := 99999) (M := 99999) hs hc
+        (by decide) ha hag (hsl' p)
         hsp hstr hO
       simp only at hu
       exact ⟨hL, by rw [hu]; rfl⟩
@@ -3568,101 +3229,32 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
       subst hu
       rw [← autoStores_arr hN0]
       exact hAS
-  refine ⟨core, hcu, hcg, s2, _, rfl, rfl, fun p env' ha hp => ?_⟩
+  refine ⟨core, hcu, hcg, s4, _, rfl, rfl, fun p env' ha hp => ?_⟩
   have hL := (hLv p env' ha).1
-  have k1 := hL.keeps hs hc ha
-  have ha1 := ha.keep k1
-  obtain ⟨hcons, hpk, hpk0⟩ := hL.pickOk hpkok
-  -- the implementation's own object, for the bit-fields (§6.7.2.1p10)
-  obtain ⟨sc, hscp⟩ : ∃ sc, ∀ ps, scratchPtr (σ.bind x (.obj t c p)) = some ps →
-      (∃ qt st, s0.ids.findSome? (·.lookup scratchName) = some (.var sc qt st)) ∧
-      (env'.lookup sc <|> ctx.globals.lookup sc) = some ps := by
-    rcases hps : scratchPtr (σ.bind x (.obj t c p)) with _ | ps
-    · exact ⟨default, fun _ h => by cases h⟩
-    · have hσs : (σ.bind x (.obj t c p)).ids scratchId =
-          some (.obj (.int .ullong) false ps) := by
-        exact scratchPtr_ids hps
-      obtain ⟨c', qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
-      exact ⟨c', fun ps' h' => by cases h'; exact ⟨⟨qt, st, hfind⟩, hcore⟩⟩
-  have hsome : ∀ sl ∈ sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
-      ∃ ps, scratchPtr (σ.bind x (.obj t c p)) = some ps := by
-    intro sl hsl _ hb
-    have := List.all_eq_true.1 hall sl hsl
-    rcases hbf : sl.bf with _ | ⟨bit, w⟩
-    · simp [hbf] at hb
-    · simp only [hbf, Bool.and_eq_true] at this
-      obtain ⟨⟨-, hsp⟩, hmp⟩ := this
-      exact ⟨hmp, Option.isSome_iff_exists.1 (by rw [scratchPtr_bind_isSome p default]; exact hsp)⟩
-  have hbit : ∀ l ∈ leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
-      (∃ k, l.ty = .int k ∧ bfType k = true ∧ bit % 8 + w ≤ dm.width .uint) ∧
-      effectFree l.lv = true ∧
-      ∃ qt st, s0.ids.findSome? (·.lookup scratchName) = some (.var sc qt st) := by
-    intro l hl bit w hb
-    obtain ⟨sl, hsl, hbf, hpk', hspk, hty, hbo, hlv⟩ := hL.bitInfo l hl bit w hb
-    obtain ⟨k, hk, hbt, -, -, hsw, -, -⟩ := hbo bit w hbf
-    obtain ⟨-, ps, hps⟩ := hsome sl hsl hspk (by simp [hbf])
-    exact ⟨hpk', ⟨k, hty.trans hk, hbt, hsw⟩, hlv.2.2 rfl, (hscp ps hps).1⟩
-  obtain ⟨rfl, -, zb, zs, hZB, hZS, hes⟩ :=
-    autoStores_gen hs hc ha1 hag (Nat.le_refl _) hagg' hbit hcons hpk hpk0 hL.bits
-      (fun l hl hn => by
-        obtain ⟨a, h, -⟩ := objTy_size hs _ ha1.pos _ (hL.objs l hl hn)
-        rw [h]; rfl)
-      (fun l hl hn he => by
-        have hm : (l.off, l.ty) ∈ (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
-          rw [← hL.vals]
-          exact List.mem_map_of_mem (f := fun l : Leaf => (l.off, l.ty))
-            (List.mem_filter.2 ⟨hl, by simp [hn]⟩)
-        obtain ⟨sl, hsl, e⟩ := List.mem_map.1 hm
-        simp only [Prod.mk.injEq] at e
-        obtain ⟨hsl, hpn⟩ := List.mem_filter.1 hsl
-        simp only [lwholeOk, Bool.and_eq_true, List.all_eq_true] at hwh
-        have := hwh.1 sl hsl
-        rw [e.2, he] at this
-        simp at this hpn
-        simp [hpn] at this) hAS'
-  subst hes
-  refine ⟨k1, seqs_noLabel _ (fun a ha lb => by
-    obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl), ?_⟩
-  obtain ⟨ZB, b1, b2, b3⟩ := hZB.runP hs hc hp
-  obtain ⟨Z, z1, z2, z3⟩ := hZS.runP hs hc hp
-  obtain ⟨L, l1, l2, l3⟩ := hL.runP (sc := sc) hs hc hp ha fun sl hsl h1 h2 => by
-    obtain ⟨hm, ps, hps⟩ := hsome sl hsl h1 h2
-    exact ⟨hm, ps, hps, (hscp ps hps).2⟩
-  have hLne : L ≠ [] := by
-    intro hL0
-    have := congrArg List.length l1
-    have h2 := congrArg List.length hL.vals
-    simp only [hL0, List.map_nil, List.length_nil, List.length_map] at this h2
-    rw [← this] at h2
-    obtain ⟨l, hl, hn⟩ := List.any_eq_true.1 hne
-    have : l ∈ sls.filter fun l => l.pk.isNone := List.mem_filter.2 ⟨hl, hn⟩
-    rw [List.length_eq_zero_iff.1 h2.symm] at this
-    cases this
-  have hR := RunP.seqsF (ZB ++ Z ++ L) (by simp [hLne]) fun y hy => by
-    rcases List.mem_append.1 hy with hy | hy
-    · rcases List.mem_append.1 hy with hy | hy
-      · exact b2 y hy
-      · exact z2 y hy
-    · exact l2 y hy
-  have hmap : (ZB ++ Z ++ L).map (·.1) = List.map Stmt.expr
-      (List.map (fun z => Expr.assign z.2.1 z.2.2 (zeroE z.2.1)) zb ++
-        List.map (fun z => Expr.assign z.2.1 z.2.2 (zeroE z.2.1)) zs ++
-        List.map (leafStore dm sc) (leaves.filter fun l => l.pick.isNone)) := by
-    rw [List.map_append, List.map_append, b1, z1, l1, List.map_append, List.map_append]
+  have hio2 : linitIOk dm (σ.bind x (.obj t c p)) T' (.list items b) = true := by
+    rw [linitIOk_bind, ← hT]; exact hio
+  obtain ⟨rfl, -, hne', L, rfl, l2, l3⟩ :=
+    listStores hs hc (elabBelow hs hc fuel) ha hio2 (hsl' p) hL hp hAS'
+  refine ⟨hs4 ▸ (hL.keeps hs hc (elabBelow hs hc fuel) ha).sel, InitP.sel (seqs_noLabel _ fun a ha lb => by
+    obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl) ?_⟩
+  have hR := RunP.seqsF (L.map fun x => (Stmt.expr x.1, x.2)) (by
+      intro h; exact hne' (by simpa using h)) fun y hy => by
+    obtain ⟨z, hz, rfl⟩ := List.mem_map.1 hy
+    exact (l2 z hz).runP
+  have hmap : (L.map fun x => (Stmt.expr x.1, x.2)).map (·.1) =
+      (L.map (·.1)).map Stmt.expr := by
     simp only [List.map_map, Function.comp_def]
   rw [hmap] at hR
   refine hR.congr fun m => ?_
-  rw [List.foldlM_append, List.foldlM_append]
-  simp only [linitI, hsl' p]
-  rw [b3]
-  cases lzeros dm (σ.bind x (.obj t c p)) p _ m with
-  | error _ => rfl
-  | ok m1 =>
-    simp only [bind, Except.bind]
-    rw [z3]
-    cases lzeros dm (σ.bind x (.obj t c p)) p _ m1 with
+  rw [← l3 m]
+  generalize L = L0
+  induction L0 generalizing m with
+  | nil => rfl
+  | cons a L0 ih =>
+    simp only [List.map_cons, List.foldlM_cons]
+    cases a.2 m with
     | error _ => rfl
-    | ok m2 => exact (l3 m2).symm
+    | ok m1 => exact ih m1
 
 /-- What the elaborator gives for a declaration of the fragment with an
 initializer: a core object whose name no object in scope or of the
@@ -3687,7 +3279,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
         PKeeps { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } s7 ∧
-        InitP dm (σ.bind x (.obj t c p)) ctx env' cs (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i := by
+        InitP dm (σ.bind x (.obj t c p)) ctx env' cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i := by
   have hot : objTy σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) = true := by
     simp only [ldeclOk, Bool.and_eq_true] at hdo
     exact hdo.1.2
@@ -3710,12 +3302,14 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       split at hio' <;> simp_all
     rw [hT] at hot hio ⊢
     have hio' : linitOk dm (σ.bind x (.obj t c default)) t e = true := hio
-    obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, rfl⟩ :=
+    obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, s8, hs8, rfl⟩ :=
       elabDecl_init hs.sane ha hd (linitOk_cases hio') hl h
-    refine ⟨core, hcu, hcg, s7, _, rfl, rfl, fun p env' ha hp => ?_⟩
+    refine ⟨core, hcu, hcg, s8, _, rfl, rfl, fun p env' ha hp => ?_⟩
     have hio'' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
       rw [linitOk_bind]; exact hio'
-    exact elabInit_ok hs hc ha hio'' hot hp h5 h6 h7
+    obtain ⟨k, hE⟩ := elabStore_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
+      (Nat.lt_succ_self nf) h5 h6 h7
+    exact ⟨hs8 ▸ k.sel, InitP.sel (fun _ => rfl) (hE.runP.congr fun _ => rfl)⟩
   | list items b => exact elabDecl_list hs hc ha hd hio hot hl h
 
 /-! ## Structure and union types declared in blocks -/
@@ -3899,7 +3493,6 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
     (heq2 : q s2 = .ok (cr, s3)) :
     ItemsC dm ctx σ (.decl l d :: rest) s (out ++ cr) s3 B bs := by
   simp only [litemsOk] at hok
-  replace hok := band_right hok
   split at hok
   · rename_i x t c hd
     simp only [tagsI, tagsD_ldecl hd] at htx
@@ -5492,7 +5085,7 @@ theorem itemsC_fwd {l : Nat} {u : Bool} {x : String} {rest : List Ast.BlockItem}
   have hk : litemsOk dm (σ.fwdTag K x) rest = true := by
     have h0 := hok
     simp only [litemsOk] at h0
-    rw [← hK]; simpa [litemsOk, ldecl_nil, ltagItem] using band_right h0
+    rw [← hK]; simpa [litemsOk, ldecl_nil, ltagItem] using h0
   have htI : tagsI dm σ (.decl l (.decl [.suRef u x] []) :: rest) = tagsI dm (σ.fwdTag K x) rest := by
     rw [← hK]; simp [tagsI, tagsD, ltagOf]
   have hsT : ∀ nm, statsI dm σ nm (.decl l (.decl [.suRef u x] []) :: rest) =
@@ -5583,7 +5176,7 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     have hok' : litemsOk dm σ1 rest = true := by
       have h0 := hok
       simp only [litemsOk] at h0
-      simpa [litemsOk, ldecl_su, ltagItem, hdb, hxs'] using band_right h0
+      simpa [litemsOk, ldecl_su, ltagItem, hdb, hxs'] using h0
     rw [elabDeclarators_nil rfl rfl] at h2
     simp only [Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
@@ -5609,8 +5202,7 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
       ldecl_noTd hd0
     have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) = true := by
       simp only [litemsOk, ldecl_su, e, hd0, Option.map_some] at hok
-      simp only [litemsOk, hd, itemNoLit_suRef (band_left hok), Bool.true_and]
-      replace hok := band_right hok
+      simp only [litemsOk, hd]
       cases i <;> exact hok
     have hbT : blockTys dm σ (.decl l (.decl [.su u x members] (d :: ds')) :: rest) =
         blockTys dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) := by
@@ -5653,7 +5245,7 @@ theorem itemsC_enum (hs : PSane dm) {l : Nat} {o : Option String} {items : List 
   have hok' : litemsOk dm σ1 rest = true := by
     have h0 := hok
     simp only [litemsOk] at h0
-    simpa [litemsOk, ldecl_nil, ltagItem, hd] using band_right h0
+    simpa [litemsOk, ldecl_nil, ltagItem, hd] using h0
   have htI : tagsI dm σ (.decl l (.decl [.enum o items c] []) :: rest) =
       tagsI dm (σ.enumTag o) rest := rfl
   have hbT : blockTys dm σ (.decl l (.decl [.enum o items c] []) :: rest) = blockTys dm σ1 rest := by
@@ -5730,7 +5322,7 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
   have hok' : litemsOk dm (σ.bind x (.tdef t c)) rest = true := by
     have h0 := hok
     simp only [litemsOk] at h0
-    simpa [litemsOk, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd] using band_right h0
+    simpa [litemsOk, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd] using h0
   have htI : tagsI dm σ (.decl l (.decl (.storage "typedef" :: specs) [⟨dr, none⟩]) :: rest) =
       tagsI dm σ rest := by
     simp [tagsI, tagsD, ltagOf, lstatTy]
@@ -5927,7 +5519,7 @@ theorem lobj_noBits {dm : DataModel} {ec : String → Option Int} {E : TypeEnv} 
 /-- The leaves of the elaborator for leaves of the surface semantics of no
 bit-field are of no bit-field. -/
 theorem Leaves.noBits {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {lv0 : Expr}
-    {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env lv0 s ls sls s')
+    {K : Nat} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env K lv0 s ls sls s')
     (hnb : ∀ sl ∈ sls, sl.bf = none) : ∀ l ∈ ls, l.bits = none := by
   induction h with
   | nil => simp
@@ -5936,7 +5528,7 @@ theorem Leaves.noBits {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
     rcases List.mem_cons.1 hl with rfl | hl
     · exact e5
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l hl
-  | leaf _ _ _ _ _ _ e7 _ _ _ _ _ _ _ ih =>
+  | leaf _ _ _ _ _ _ _ e7 _ _ _ _ _ _ _ ih =>
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
     · exact e7.trans (hnb _ (List.mem_cons_self ..))

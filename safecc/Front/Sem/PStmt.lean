@@ -82,12 +82,10 @@ def pstmtOk : Ast.Stmt → Bool
   | .compound items => pitemsOk items
   | _ => false
 
-/-- Whether block items are of the fragment: statements, none of whose
-expressions has a compound literal that the block allocates
-(`Elab.itemLit`, §6.5.2.5p5): the fragment of declarations has those. -/
+/-- Whether block items are of the fragment: statements. -/
 def pitemsOk : List Ast.BlockItem → Bool
   | [] => true
-  | .stmt l s :: rest => Elab.itemNoLit (.stmt l s) && pstmtOk s && pitemsOk rest
+  | .stmt _ s :: rest => pstmtOk s && pitemsOk rest
   | .decl .. :: _ => false
 end
 

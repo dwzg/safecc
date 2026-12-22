@@ -572,20 +572,21 @@ def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
 
 /-! ### Compound literals -/
 
-/-- `σp` where the block item being executed has a compound literal,
-whose object the block allocated: that of `s` (`Elab.litName`,
-§6.5.2.5p5). -/
-def σl : PEnv :=
-  { σp with ids := fun y => if y == Elab.litName then some (.obj .void false sm.2.1) else σp.ids y }
+/-- `σp` with the object of a compound literal, of type `t`, `const` or
+not, where `s` is: the declaration of the literal's object, which
+`Ast.nameUnit` puts before the block item, has been reached
+(§6.5.2.5p5). -/
+def σl (t : CType) (q : Bool := false) : PEnv := σp.bind (Elab.litName 0) (.obj t q sm.2.1)
 
-/-- `(T){ x }`, with `T` the type name of the specifiers `specs` and
-`ptrs` pointer declarators. -/
+/-- `(T){ x }`, named, with `T` the type name of the specifiers `specs`
+and `ptrs` pointer declarators. -/
 def lit (specs : List Ast.Spec) (ptrs : Nat) (x : Ast.Expr) : Ast.Expr :=
-  .compound (.mk specs (.mk (List.replicate ptrs []) .none)) [.mk [] (.expr x)] false
+  .compound (.mk specs (.mk (List.replicate ptrs []) (.ident (Elab.litName 0))))
+    [.mk [] (.expr x)] false
 
 /-- `qrun1` with `σl`. -/
-def qrunL (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
-  match qval dm σl sm.1 e with
+def qrunL (σ : PEnv) (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
+  match qval dm σ sm.1 e with
   | .error .unseq => none
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
@@ -593,41 +594,46 @@ def qrunL (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
       | .int x => x
       | .ptr q => q.addr - pbase
       | _ => 0
-    match pval dm σl m' r with
+    match pval dm σ m' r with
     | .ok (.int y) => some (.ok (x, y))
     | .ok (.ptr q) => some (.ok (x, q.addr - pbase))
     | .ok _ => some (.ok (x, 0))
     | .error u => some (.error u)
 
 def vInt : Ast.Expr := mem (.ident "s") "x"
+def tI : CType := .int .int
+def tIP : CType := .pointer {} (.int .int)
 
 -- §6.5.2.5p4: `(int){ a[1] + 1 }` is an lvalue of type `int` whose object
 -- holds the value of the initializer (§6.7.9p11), in the object of `s`
-#guard qty dm σl (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) matches some (.lv (.int .int) false)
-#guard qrunL (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) vInt matches some (.ok (21, 21))
+#guard qty dm (σl tI) (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) matches some (.lv (.int .int) false)
+#guard qrunL (σl tI) (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) vInt matches some (.ok (21, 21))
 -- converted as for assignment (§6.5.16.1p2): `(unsigned char){ 0x1ff }`
-#guard qrunL (lit [.prim "unsigned", .prim "char"] 0 (c 0x1ff)) (c 0) matches some (.ok (0xff, 0))
+#guard qrunL (σl (.int .uchar)) (lit [.prim "unsigned", .prim "char"] 0 (c 0x1ff)) (c 0) matches some (.ok (0xff, 0))
 -- `const` is kept (§6.5.2.5p4, §6.7.3), and makes the literal unmodifiable
-#guard qty dm σl (lit [.qual "const", .prim "int"] 0 (c 1)) matches some (.lv (.int .int) true)
-#guard qty dm σl (asn (lit [.qual "const", .prim "int"] 0 (c 1)) (c 2)) matches none
+#guard qty dm (σl tI true) (lit [.qual "const", .prim "int"] 0 (c 1)) matches some (.lv (.int .int) true)
+#guard qty dm (σl tI true) (asn (lit [.qual "const", .prim "int"] 0 (c 1)) (c 2)) matches none
 -- the literal is modifiable, and its initialization is done before (§6.5.16p3)
-#guard qrunL (asn (lit [.prim "int"] 0 (c 1)) (c 2)) vInt matches some (.ok (2, 2))
+#guard qrunL (σl tI) (asn (lit [.prim "int"] 0 (c 1)) (c 2)) vInt matches some (.ok (2, 2))
 -- `&(int){ 3 }` points to the object, and `*&(int){ 3 }` is it (§6.5.3.2p3)
-#guard qrunL (deref (.unary "&" (lit [.prim "int"] 0 (c 3)))) vInt matches some (.ok (3, 3))
+#guard qrunL (σl tI) (deref (.unary "&" (lit [.prim "int"] 0 (c 3)))) vInt matches some (.ok (3, 3))
 -- `(int *){ a }`: an array converted to a pointer (§6.3.2.1p3)
-#guard qty dm σl (lit [.prim "int"] 1 a) matches some (.lv (.pointer _ (.int .int)) false)
-#guard qrunL (deref (lit [.prim "int"] 1 (bin .add a (c 2)))) (c 0) matches some (.ok (30, 0))
+#guard qty dm (σl tIP) (lit [.prim "int"] 1 a) matches some (.lv (.pointer _ (.int .int)) false)
+#guard qrunL (σl tIP) (deref (lit [.prim "int"] 1 (bin .add a (c 2)))) (c 0) matches some (.ok (30, 0))
 -- `(int *){ 0 }`: a null pointer constant (§6.3.2.3p3)
-#guard qty dm σl (lit [.prim "int"] 1 (c 0)) matches some (.lv (.pointer _ (.int .int)) false)
+#guard qty dm (σl tIP) (lit [.prim "int"] 1 (c 0)) matches some (.lv (.pointer _ (.int .int)) false)
 -- §6.5p2: the initializer and another operand, unsequenced
-#guard qrunL (bin .add (lit [.prim "int"] 0 (.postfix false (idx a (c 0)))) (idx a (c 0))) (c 0)
+#guard qrunL (σl tI) (bin .add (lit [.prim "int"] 0 (.postfix false (idx a (c 0)))) (idx a (c 0))) (c 0)
   matches none
+-- and the initialization of the object and another access to it
+#guard qrunL (σl tI) (bin .add (lit [.prim "int"] 0 (c 1)) vInt) (c 0) matches none
 -- outside the fragment: no object for the literal, a pointer from an integer
--- that is not a null pointer constant, and a list of two initializers
+-- that is not a null pointer constant, and a list of two initializers for
+-- a scalar (§6.7.9p11)
 #guard qty dm σp (lit [.prim "int"] 0 (c 1)) matches none
-#guard qty dm σl (lit [.prim "int"] 1 (c 1)) matches none
-#guard qty dm σl (.compound (.mk [.prim "int"] (.mk [] .none)) [.mk [] (.expr (c 1)), .mk [] (.expr (c 2))]
-  false) matches none
+#guard qty dm (σl tIP) (lit [.prim "int"] 1 (c 1)) matches none
+#guard qty dm (σl tI) (.compound (.mk [.prim "int"] (.mk [] (.ident (Elab.litName 0))))
+  [.mk [] (.expr (c 1)), .mk [] (.expr (c 2))] false) matches none
 
 /-! ### Calls -/
 
@@ -4580,5 +4586,74 @@ int main(void) { struct pt p = org; p.x++; const struct pt *q = &org; int r = 0;
 #guard bothReject "const struct s { int a; } v = {1}; int main(void) { int *p = &v.a; return 0; }"
 #guard bothReject "const struct s { int a; } v = {1}; int main(void) { struct s w = v; v = w; return 0; }"
 #guard bothReject "static const struct { int a; }; int main(void) { return 0; }"
+
+/-! ## Compound literals (§6.5.2.5)
+
+The values are those clang gives; `tests/Run/compound_literal_lists.c` has
+more of them. -/
+
+/-- Whether a program with a compound literal is of the fragment, and what
+its core program returns. -/
+def litRun (src : String) (r : Int) : Bool := (lunitOf src).isSome && coreRun src == some r
+
+-- structures, unions and arrays, with designators and omitted members
+-- (§6.7.9p7, p19, p21), of unknown size (§6.7.9p22), of a string (§6.7.9p14)
+def litS : String := "typedef struct { int op; char sign; long arg; } insn; struct p { int x, y; }; "
+#guard litRun (litS ++ "insn code[4]; int main(void) { int n = 0; code[n++] = (insn){5, '+'}; code[n++] = (insn){.arg = 7, .op = 2}; return n * 1000 + code[0].op * 100 + code[1].op * 10 + code[1].arg + code[1].sign; }") 2527
+#guard litRun (litS ++ "int f(struct p *a, struct p *b) { return a->x * 1000 + a->y * 100 + b->x * 10 + b->y; } int main(void) { return f(&(struct p){1, 2}, &(struct p){.y = 4, .x = 3}); }") 1234
+#guard litRun "int sum(const unsigned char *a, int n) { int s = 0; while (n--) s += *a++; return s; } int main(void) { return sum((const unsigned char[]){1, 2, 3, [5] = 300}, 6) * 100 + sizeof (int[]){1, [6] = 2}; }" 5028
+#guard litRun "int main(void) { char *s = (char[]){\"abc\"}; s[1]++; return s[1] * 10 + s[3] + sizeof (char[]){\"abc\"}; }" 994
+#guard litRun "union u { int i; unsigned char b[4]; }; struct f { unsigned a : 3, b : 5; }; int main(void) { struct f v = (struct f){9, 31}; return (union u){.b = {1, 2}}.i + v.b + v.a; }" 545
+#guard litRun (litS ++ "struct l { struct p a, b; }; int main(void) { struct p q = {8, 9}; struct l v = (struct l){q, .b.y = 3}; return v.a.y * 100 + v.b.x * 10 + (struct l){{1, 2}, q}.b.x; }") 908
+-- the literal is an lvalue (§6.5.2.5p4): its member, element and address,
+-- and an assignment to it
+#guard litRun (litS ++ "int main(void) { return ((struct p){1, 2}.x = 40) + *&(struct p){5}.x + (int[]){6, 7}[1]; }") 52
+-- a literal in the list of a literal
+#guard litRun "struct n { int v; struct n *next; }; int main(void) { int s = 0; for (struct n *p = &(struct n){1, &(struct n){2, &(struct n){3}}}; p; p = p->next) s = s * 10 + p->v; return s; }" 123
+-- one object for each literal (§6.5.2.5p5), the same each time it is
+-- evaluated in its block (§6.5.2.5p16, example 8)
+#guard litRun "int main(void) { int *p = &(int){3}, *q = &(int){3}; *p += 1; return (p != q) * 100 + *p * 10 + *q; }" 143
+#guard litRun "struct s { int i; }; int f(void) { struct s *p = 0, *q; int j = 0; again: q = p, p = &((struct s){j++}); if (j < 2) goto again; return p == q && q->i == 1; } int main(void) { return f(); }" 1
+-- which keeps its value until the literal is evaluated again (§6.2.4p6)
+#guard litRun "struct s { int n, y; }; int main(void) { struct s *p = 0; int n = 0, s = 0; again: n++; p = &(struct s){n, p ? p->y + 10 : 0}; s = s * 100 + p->y; p->y += 5; if (n < 3) goto again; return s; }" 1530
+-- a new object in each iteration and each call
+#guard litRun "int main(void) { int s = 0; for (int k = 0; k < 3; k++) { int *q = (int[4]){k}; q[1] += k + 1; s = s * 10 + q[0] + q[1] + q[2]++; } return s; }" 135
+#guard litRun "int d(int n, const int *up) { const int *m = (int[]){n, n * n}; int b = n ? d(n - 1, m) : 0; return b + m[1] + (up ? up[0] : 0); } int main(void) { return d(3, 0); }" 20
+-- in controlling expressions, the clauses of `for`, and substatements,
+-- which are blocks (§6.8.4p3, §6.8.5p5)
+#guard litRun (litS ++ "int a(struct p v) { return v.x * v.y; } int main(void) { int s = 0, i = 0; while (a((struct p){i, 2}) < 6) i++; do i--; while (a((struct p){i, i}) > 1); if (a((struct p){.x = 1})) s = -1; else s = a((struct p){4, 5}); for (int k = 0; k < (int[3]){[2] = 4}[2]; k += (struct p){.y = 2}.y) if (k) s += a((struct p){k, k}); switch ((int[]){5, 6}[i]) case 6: s += a((struct p){10, 10}); return s; }") 124
+-- the identifier of a declaration hides one of an outer scope in its
+-- initializer (§6.2.1p7), and a literal that names it is left out
+#guard litRun "int main(void) { int x = 1; { int y = x, x = (int){y + 1}; return x; } }" 2
+#guard lunitOf "int main(void) { int x = (int){sizeof x}; return x; }" == none
+#guard coreRun "int main(void) { int x = (int){sizeof x}; return x; }" == some 4
+-- `const` (§6.5.2.5p4): the object may not be modified
+#guard bothReject "int main(void) { (const int){1} = 2; return 0; }"
+#guard bothReject (litS ++ "int main(void) { (const struct p){1, 2}.x = 2; return 0; }")
+-- constraints on the initializers (§6.7.9p2, §6.5.16.1p1), and no literal
+-- of an incomplete type or a function type (§6.5.2.5p1)
+#guard bothReject (litS ++ "int main(void) { return (struct p){1, 2, 3}.x; }")
+#guard bothReject "int main(void) { return (int){1, 2}; }"
+#guard bothReject "int main(void) { int *p = (int *){1.0}; return 0; }"
+#guard bothReject "struct q; int main(void) { struct q *p = &(struct q){1}; return 0; }"
+#guard bothReject "int main(void) { (int (void)){1}; return 0; }"
+-- the members a literal leaves out are zero, but another object is not
+-- initialized: reading it is undefined (§6.3.2.1p2)
+#guard lunitOf (litS ++ "int main(void) { struct p a; return (struct p){a.x}.x; }") == some ["main"]
+#guard coreRun (litS ++ "int main(void) { struct p a; return (struct p){a.x}.x; }") == none
+-- a pointer to the object of a literal of a block that has ended
+-- (§6.2.4p2): here a substatement
+#guard lunitOf "int main(void) { int *p; if (1) p = &(int){3}; return *p; }" == some ["main"]
+#guard coreRun "int main(void) { int *p; if (1) p = &(int){3}; return *p; }" == none
+#guard coreRun "int main(void) { int *p; { p = &(int){3}; } return *p; }" == none
+#guard litRun "int main(void) { int *p; p = &(int){3}; return *p; }" 3
+-- with objects of a block with static storage duration, whose initializers
+-- a literal may not give: in a block its object is automatic (§6.5.2.5p5),
+-- so neither its address nor its value is a constant (§6.6p7, p9)
+#guard litRun "int f(void) { static int n = 3; int *p = &(int){n++}; { static int n = 1; return *p * 10 + *(int[]){n++}; } } int main(void) { return f() + f(); }" 73
+#guard bothReject (litS ++ "int main(void) { static struct p *q = &(struct p){1, 2}; return q->x; }")
+#guard bothReject "int main(void) { static int k = (int){1}; return k; }"
+-- the names of the objects do not clash with a string literal's array
+#guard litRun "int main(void) { const char *e = \"\"; int *p = (int[]){7, 8}; return p[1] * 10 + *e; }" 80
 
 end SemTests

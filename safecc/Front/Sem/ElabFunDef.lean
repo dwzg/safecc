@@ -53,19 +53,23 @@ theorem fnDes_call : fnDes { σ with call := cl, sigs := sg } = fnDes σ := fune
 theorem member_call : ({ σ with call := cl, sigs := sg } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
 theorem qbfAsg_call : qbfAsg dm { σ with call := cl, sigs := sg } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
 
-theorem qty_lit_call {tn : Ast.TypeName} {x : Ast.Expr} {cm : Bool}
-    (ih : qty dm { σ with call := cl, sigs := sg } x = qty dm σ x) :
-    qty dm { σ with call := cl, sigs := sg } (.compound tn [.mk [] (.expr x)] cm) =
-      qty dm σ (.compound tn [.mk [] (.expr x)] cm) := by
-  simp only [qty, ih, nullConst_call]
-  rfl
+theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem}
+    {b : Bool} (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
+      qtyTab dm { σ with call := cl, sigs := sg } items = qtyTab dm σ items) :
+    qty dm { σ with call := cl, sigs := sg } (.compound (.mk specs d) items b) =
+      qty dm σ (.compound (.mk specs d) items b) :=
+  qty_lit_congr (σ := σ) (σ' := { σ with call := cl, sigs := sg }) (fun _ => rfl) rfl rfl
+    (fun e => nullConst_call σ cl sg e) ih
 
+set_option maxHeartbeats 1000000 in
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg } as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun items => qtyTab dm { σ with call := cl, sigs := sg } items = qtyTab dm σ items)
+    (motive_3 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg } as ts = qtyArgs dm σ as ts) <;>
     first
     -- a compound literal
-    | (apply qty_lit_call; assumption)
+    | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
         voidNull_call, bfOf_call, qbfAsg_call, member_call, fnDes_call]; done)
     -- the comma operator, whose left operand is a void expression
@@ -78,7 +82,10 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg } e = 
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all [fnDes_call])
        -- the catch-all case, against a comma whose left operand is a cast of a call
-       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim))
+       all_goals try (rename_i h; exact (h _ _ _ _ rfl rfl rfl rfl).elim)
+       -- and against a compound literal
+       all_goals try (rename_i h; exact absurd (((h _ _ _).1 rfl rfl rfl).symm.trans
+         ((h _ _ _).2 rfl rfl rfl)) (by decide)))
 
 theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm { σ with call := cl, sigs := sg } as ts = qtyArgs dm σ as ts
@@ -265,7 +272,6 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
     simp only [litemsOk]
     rw [show ({ σ with call := cl, sigs := sg } : PEnv).ecs = σ.ecs from rfl,
       show ({ σ with call := cl, sigs := sg } : PEnv).tds = σ.tds from rfl]
-    congr 1
     split
     · rename_i x t c h
       rw [bind_call, litemsOk_call cl _ rest]
