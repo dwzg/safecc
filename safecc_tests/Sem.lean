@@ -4796,4 +4796,17 @@ int main(void) { union u a = { .l = -1, .c = { 1 } }; struct z b = { .u.l = -1, 
 -- a flexible array member is not initialized (§6.7.2.1p18)
 #guard bothReject "struct f { int n; int d[]; }; struct f g = { .d = { 1 } }; int main(void) { return 0; }"
 
+/-! ## Assignment of structures with arrays of arrays -/
+
+-- a structure whose members are arrays of arrays, and of arrays of
+-- structures, is modifiable (§6.3.2.1p1), unless a member of an element is
+-- `const`, however deep
+def asgDeep : String := "typedef struct { int m[2][3]; } mat; typedef struct { mat a[2][2]; unsigned long long r[4]; } deep;
+static mat add(mat a, mat b) { for (int i = 0; i < 2; i++) for (int j = 0; j < 3; j++) a.m[i][j] += b.m[i][j]; return a; }
+static void put(deep *d, deep s) { *d = s; }
+int main(void) { mat r = {{{1, 2, 3}, {4, 5, 6}}}, z; z = add(r, r); r = add(z, r); deep d = {0}, e; d.a[1][0] = r; put(&e, d); d.a[0][1] = e.a[1][0]; e = d; return e.a[0][1].m[1][2] + e.a[1][0].m[0][1] + (int)e.r[3]; }"
+#guard lunitOf asgDeep == some ["add", "put", "main"]
+#guard coreRun asgDeep == some 24
+#guard bothReject "struct s { int a; const int b; }; struct t { struct s x[2][2]; }; int main(void) { struct t a = {0}, b = {0}; a = b; return 0; }"
+
 end SemTests

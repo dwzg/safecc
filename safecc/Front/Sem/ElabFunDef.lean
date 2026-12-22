@@ -28,7 +28,7 @@ variable (σ : PEnv) (cl : String → List SV → Mem → Except Err (Option SV 
   (sg : String → Option (CType × List CType))
 
 theorem constFree_call {n : Nat} {t : CType} : constFree { σ with call := cl, sigs := sg } n t = constFree σ n t := by
-  induction n generalizing t <;> cases t <;> simp [constFree, *]
+  induction n generalizing t <;> simp [constFree, *]
 
 theorem castCl_call : castCl { σ with call := cl, sigs := sg } = castCl σ := rfl
 

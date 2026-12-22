@@ -1110,7 +1110,7 @@ theorem dummy_callsAt :
 
 theorem constFree_ret (σ : PEnv) (r : CType) {n : Nat} {t : CType} :
     constFree { σ with ret := r } n t = constFree σ n t := by
-  induction n generalizing t <;> cases t <;> simp [constFree, *]
+  induction n generalizing t <;> simp [constFree, *]
 
 theorem castCl_ret (σ : PEnv) (r : CType) : castCl { σ with ret := r } = castCl σ := rfl
 

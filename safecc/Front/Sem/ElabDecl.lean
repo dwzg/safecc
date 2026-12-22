@@ -1109,7 +1109,7 @@ on where it is. -/
     σ.erase.ids x = (σ.ids x).map PDen.erase := rfl
 
 theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFree σ n t := by
-  induction n generalizing t <;> cases t <;> simp [constFree, *]
+  induction n generalizing t <;> simp [constFree, *]
 
 theorem castCl_erase : castCl σ.erase = castCl σ := by
   unfold castCl; rw [PEnv.erase_tds]; rfl
