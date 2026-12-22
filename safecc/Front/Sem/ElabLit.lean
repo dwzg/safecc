@@ -88,7 +88,8 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
     rw [hvt] at t2 ev2
-    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok (objTy_ptee' hot) h3
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok
+      (fun h => nv_voidNull hs.sane ha.ice h1 h2 nv (by simpa using h)) (objTy_ptee' hot) h3
     rw [hq] at ev3
     exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
   · rename_i k tag k' tag'

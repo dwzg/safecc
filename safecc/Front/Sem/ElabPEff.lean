@@ -1190,6 +1190,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [hct] at t2 ev2
           rw [t1] at h5
           obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hpr (ha1.keep k2) nv hct t2 ev2 hvt
+            (fun h => nv_voidNull hs.sane ha1.ice h3 h4 nv (by simpa using h))
             (objTy_ptee' (qty_wf l hpl)) h5
           have hae : assignEV l1 x5 s5 = .ok (v, s') := by assumption
           unfold assignEV at hae

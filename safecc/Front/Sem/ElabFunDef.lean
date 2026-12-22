@@ -59,7 +59,7 @@ theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List 
     qty dm { σ with call := cl, sigs := sg } (.compound (.mk specs d) items b) =
       qty dm σ (.compound (.mk specs d) items b) :=
   qty_lit_congr (σ := σ) (σ' := { σ with call := cl, sigs := sg }) (fun _ => rfl) rfl rfl
-    (fun e => nullConst_call σ cl sg e) ih
+    (fun e => nullConst_call σ cl sg e) (fun e => voidNull_call σ cl sg e) ih
 
 set_option maxHeartbeats 1000000 in
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg } e = qty dm σ e := by
@@ -77,8 +77,8 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg } e = 
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
         vcallB_call]; done)
     | rfl
-    | (simp only [qtyArgs]; simp_all [nullConst_call]; done)
-    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call]; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_call, voidNull_call]; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call, voidNull_call]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all [fnDes_call])
        -- the catch-all case, against a comma whose left operand is a cast of a call
@@ -90,7 +90,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg } e = 
 theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm { σ with call := cl, sigs := sg } as ts = qtyArgs dm σ as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, qtyArgs_call as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, voidNull_call, qtyArgs_call as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := sg } e = vcallOk dm σ e := by
@@ -106,7 +106,7 @@ theorem pcondOk_call : pcondOk dm { σ with call := cl, sigs := sg } = pcondOk d
 
 theorem linitOk_call {t : CType} {e : Ast.Expr} :
     linitOk dm { σ with call := cl, sigs := sg } t e = linitOk dm σ t e := by
-  simp [linitOk, qty_call, nullConst_call]
+  simp [linitOk, qty_call, nullConst_call, voidNull_call]
 
 theorem linitIOk_call {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with call := cl, sigs := sg } t i = linitIOk dm σ t i := by
@@ -226,7 +226,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
     ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl, sigs := sg } st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
   | σ, .expr (some e) => by simp [lstmtOk, peffOk, discOk, qty_call, vcallOk_call']
-  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call]
+  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call, voidNull_call]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
   | σ, .ifElse c t e => by
     simp only [lstmtOk]

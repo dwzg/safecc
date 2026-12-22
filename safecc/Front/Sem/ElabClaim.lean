@@ -449,7 +449,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rw [hvt] at tv hr
             rw [hrt] at h3
             simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
-            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1 hok.2 h3
+            obtain ⟨rfl, ev⟩ := QR.ptrConvert hc hq (ha.keep k1) nv hvt tv hr hok.1
+              (fun h => nv_voidNull hs.sane ha.ice h1 h2 nv (by simpa using h)) hok.2 h3
             refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_,
               k1.news.congr fun nm => by simp [statsS]⟩
             refine fun m hm w m' fp hw' => ?_

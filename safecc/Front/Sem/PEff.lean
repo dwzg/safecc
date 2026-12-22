@@ -260,7 +260,7 @@ def qty : Ast.Expr → Option Cl
         | .int _ => some (.rv (.int k))
         | _ => none
       | some (.lv (.pointer q t) false), some cr =>
-        if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) then some (.rv (.pointer q t)) else none
+        if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) (voidNull dm σ r == some true) then some (.rv (.pointer q t)) else none
       | some (.lv (.composite k tag) false), some cr =>
         if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.rv (.composite k tag)) else none
@@ -350,7 +350,7 @@ type. -/
 def qtyArgs : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
-    argOk (qty a) (nullConst dm σ a) t && qtyArgs as ts
+    argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t && qtyArgs as ts
   | _, _ => false
 end
 

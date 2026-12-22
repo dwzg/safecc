@@ -569,31 +569,35 @@ as `int *` to `const int *`); a pointer to an object type and `t` a
 pointer to `void`, or a pointer to `void` and `t` a pointer to an object
 type (§6.5.16.1p1, third bullet); in both cases `t` points to a type
 with all the qualifiers of the type `vt` points to (the fragment has
-only `const`); or a null pointer constant (§6.3.2.3p3). -/
-def ptrAsg (t vt : CType) (nz : Bool) : Bool :=
+only `const`); or a null pointer constant (§6.5.16.1p1, last but one
+bullet, §6.3.2.3p3), an integer constant expression with the value 0, or
+such an expression cast to `void *` where `nv` (`voidNull`), which may be
+assigned to a pointer to a function too. -/
+def ptrAsg (t vt : CType) (nz nv : Bool) : Bool :=
   vt == t || match vt with
     | .int _ => nz
     | .pointer r b =>
       match t with
       | .pointer q a =>
-        (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) &&
+        nv || (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) &&
           (q.const || !r.const)
       | _ => false
     | _ => false
 
 /-- Whether an argument of the classification `c` may be passed to a
 parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1),
-`nz` saying whether it is a null pointer constant: an integer to an
+`nz` and `nv` saying whether it is a null pointer constant, as for `ptrAsg`:
+an integer to an
 integer, a pointer to a pointer of its type or a null pointer constant
 (`ptrAsg`), a structure or union to one of its type, whose value is a
 copy (§6.5.2.2p4). -/
-def argOk : Option Cl → Bool → CType → Bool
-  | some c, _, .int _ => match c.vt with
+def argOk : Option Cl → Bool → Bool → CType → Bool
+  | some c, _, _, .int _ => match c.vt with
     | .int _ => true
     | _ => false
-  | some c, nz, t@(.pointer ..) => ptrAsg t c.vt nz
-  | some c, _, t@(.composite ..) => c.vt == t
-  | _, _, _ => false
+  | some c, nz, nv, t@(.pointer ..) => ptrAsg t c.vt nz nv
+  | some c, _, _, t@(.composite ..) => c.vt == t
+  | _, _, _, _ => false
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the
 fragment only a cast, in parentheses or not, may be a null pointer

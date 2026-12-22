@@ -659,7 +659,7 @@ def linitOkQ (Q : Ast.Expr → Option Cl) (t : CType) (e : Ast.Expr) : Bool :=
   | some cl =>
     match t, cl.vt with
     | .int _, .int _ => true
-    | .pointer .., .pointer .. => ptrAsg t cl.vt false
+    | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e
     | .composite .., .composite .. => cl.vt == t
     | _, _ => false
@@ -764,10 +764,11 @@ enumeration constants, the types and whether the implementation's object
 is in scope. -/
 theorem linitIOkQ_congr {dm : DataModel} {σ σ' : PEnv} (he : σ'.ecs = σ.ecs) (ht : σ'.tags = σ.tags)
     (hb : σ'.bits = σ.bits) (hs : (scratchPtr σ').isSome = (scratchPtr σ).isSome)
-    (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e) (Q : Ast.Expr → Option Cl) (t : CType)
+    (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e)
+    (hv : ∀ e, voidNull dm σ' e = voidNull dm σ e) (Q : Ast.Expr → Option Cl) (t : CType)
     (i : Ast.Init) : linitIOkQ dm σ' Q t i = linitIOkQ dm σ Q t i := by
   have h1 : linitOkQ dm σ' Q = linitOkQ dm σ Q := by
-    funext t e; simp only [linitOkQ, hn]
+    funext t e; simp only [linitOkQ, hn, hv]
   have h2 : lokQ dm σ' Q = lokQ dm σ Q := by
     funext t e; simp only [lokQ, h1]
   cases i with
