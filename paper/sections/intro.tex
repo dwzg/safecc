@@ -106,7 +106,8 @@ paper that such checks matter.
   of \lean{tests/Run} with defined behaviour, \runDefinedInside{} meet
   every computable hypothesis of the end-to-end theorem, and of the
   \runOrdinary{} ordinary programs of \lean{tests/Run/ordinary},
-  \runOrdinaryInside{} do (\cref{sec:fragment}).
+  \runOrdinaryInside{} do; these programs guided the extension of the
+  fragment, so that count does not predict others (\cref{sec:fragment}).
 \item \emph{Not all executions.} The source-level theorems speak of
   executions in which \lean{main} returns. They say nothing of a source
   program that diverges or has undefined behaviour. The front end is

@@ -22,6 +22,7 @@ tests/Run/ordinary/linked_list.c
 tests/Run/ordinary/matrix.c
 tests/Run/ordinary/number_theory.c
 tests/Run/ordinary/primes.c
+tests/Run/ordinary/records_sort.c
 tests/Run/ordinary/ring_buffer.c
 tests/Run/ordinary/rle.c
 tests/Run/ordinary/rpn_calc.c
@@ -57,6 +58,7 @@ tests/Run/safe/pointer_locals.c
 tests/Run/safe/pointers_own.c
 tests/Run/safe/pointers.c
 tests/Run/safe/recursive/counted_move.c
+tests/Run/safe/recursive/function_pointer_params.c
 tests/Run/safe/recursive/local_arrays.c
 tests/Run/safe/recursive/mutual.c
 tests/Run/safe/recursive/out_param_recursive.c
@@ -75,6 +77,7 @@ tests/Run/safe/reject/count_unchecked.c
 tests/Run/safe/reject/count_unknown.c
 tests/Run/safe/reject/counted_assign.c
 tests/Run/safe/reject/function_pointer_assigned.c
+tests/Run/safe/reject/funptr.c
 tests/Run/safe/reject/global_pointer.c
 tests/Run/safe/reject/goto_followed_loop.c
 tests/Run/safe/reject/goto_into_block.c
@@ -210,4 +213,5 @@ tests/Run/ub/ptrdiff.c
 tests/Run/ub/shift.c
 tests/Run/ub/shiftneg.c
 tests/Run/ub/uninit.c
+tests/Run/wide_forms.c
 tests/Run/wide.c
