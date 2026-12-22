@@ -223,7 +223,7 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
         | none => modify fun s => { s with threads := (c, info.threadLocal) :: s.threads }
       -- §6.7.5p2, p4: an alignment specifier is for an object that is not
       -- declared with register, and asks for no less than its type needs
-      if info.align != 0 then
+      if info.alignas then
         if info.storage == some "typedef" || info.storage == some "register" || isFunc di.ty.ty then
           err s!"'{x}' is declared with an alignment specifier and is a typedef name, a function \
             or an object declared with register (C17 6.7.5p2)"
@@ -540,7 +540,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   let info ← elabSpecs fuel specs
   if info.threadLocal then
     err "the storage-class specifier '_Thread_local' in a function definition (C17 6.7.1p4)"
-  if info.align != 0 then err "an alignment specifier for a function (C17 6.7.5p2)"
+  if info.alignas then err "an alignment specifier for a function (C17 6.7.5p2)"
   match info.storage with
   | none | some "static" | some "extern" => pure ()
   | some k => err s!"the storage-class specifier '{k}' in a function definition (C17 6.9.1p4)"
@@ -579,7 +579,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
         let pinfo ← elabSpecs fuel ss
         if pinfo.isInline || pinfo.noreturn then
           err "a function specifier in the declaration of a parameter (C17 6.7.4p2)"
-        if pinfo.threadLocal || pinfo.align != 0 || (pinfo.storage.isSome && pinfo.storage != some "register") then
+        if pinfo.threadLocal || pinfo.alignas || (pinfo.storage.isSome && pinfo.storage != some "register") then
           err "the declaration of a parameter has a storage-class specifier other than register \
             or an alignment specifier (C17 6.9.1p6)"
         if ds.isEmpty then err "a declaration that declares no parameter (C17 6.9.1p6)"

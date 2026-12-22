@@ -101,13 +101,13 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
       -- that is a valid alignment or 0, which has no effect (§6.7.5p6)
       | .alignasT tn =>
         let a ← alignOf (← elabTypeName n tn).ty
-        info := { info with align := max info.align a }
+        info := { info with align := max info.align a, alignas := true }
       | .alignasE e =>
         let (_, v) ← elabICE n e "the operand of _Alignas"
         if !(v ∈ [0, 1, 2, 4, 8, 16]) then
           err s!"the alignment {v}: the alignments are the powers of two up to 16, that of \
             max_align_t (C17 6.7.5p3)"
-        info := { info with align := max info.align v.toNat }
+        info := { info with align := max info.align v.toNat, alignas := true }
       | .typedefName x =>
         if ty.isSome then err "more than one type in declaration specifiers (C17 6.7.2p2)"
         match ← lookupId x with
@@ -257,7 +257,7 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
           | .mk d (some width) =>
             -- §6.7.2.1p4–p5: a bit-field of an integer type; its width is
             -- an integer constant expression from 0 to the width of the type
-            if info.align != 0 then err "an alignment specifier for a bit-field (C17 6.7.5p2)"
+            if info.alignas then err "an alignment specifier for a bit-field (C17 6.7.5p2)"
             let di ← elabDeclarator n info.ty d
             let (.int k) := di.ty.ty
               | err s!"a bit-field of type {di.ty.ty}, not an integer type (C17 6.7.2.1p5)"
@@ -396,7 +396,7 @@ def elabTypeName : Nat → Ast.TypeName → E QType
   | 0, _ => err "elaboration: out of fuel"
   | n + 1, .mk ss d => do
     let info ← elabSpecs n ss
-    if info.align != 0 then
+    if info.alignas then
       err "an alignment specifier in a type name that is not that of a compound literal \
         (C17 6.7.5p2)"
     return (← elabDeclarator n info.ty d).ty
@@ -495,7 +495,7 @@ def elabParams : Nat → List Ast.Param → E (List (Option String × QType))
     let info ← elabSpecs n ss
     if info.threadLocal then
       err "the storage-class specifier '_Thread_local' in a parameter declaration (C17 6.7.6.3p2)"
-    if info.align != 0 then err "an alignment specifier for a parameter (C17 6.7.5p2)"
+    if info.alignas then err "an alignment specifier for a parameter (C17 6.7.5p2)"
     if info.isInline || info.noreturn then
       err "a function specifier in a parameter declaration (C17 6.7.4p2)"
     match info.storage with

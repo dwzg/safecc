@@ -581,6 +581,9 @@ structure SpecInfo where
   /-- The strictest alignment of the alignment specifiers (§6.7.5p6), or
   0 if there is none or they are `_Alignas(0)`. -/
   align : Nat := 0
+  /-- Whether there is an alignment specifier, `_Alignas(0)` too, which has
+  no effect (§6.7.5p6) but may not stand where none may (§6.7.5p2). -/
+  alignas : Bool := false
   isInline : Bool := false
   noreturn : Bool := false
 
