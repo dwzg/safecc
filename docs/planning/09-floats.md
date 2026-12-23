@@ -145,7 +145,8 @@ is undefined.
 the semantics says it so (`fpAsg`), for an `E1` whose form shows that it
 has no side effect (`pureE`: identifiers, integer constants, members,
 subscripts, `*`, and the binary arithmetic operators). That `E1` is evaluated twice then makes no
-difference. The elaborator evaluates the core lvalue twice too, where it
+difference, except where `E2` calls a function that changes the object: see
+"Known deviations" in `08-open-work.md`. The elaborator evaluates the core lvalue twice too, where it
 has no effect (`effectFree`); before, it kept the address in a temporary
 object, which is an object that the source does not have. `elab_free`
 proves that the elaborator gives an `effectFree` lvalue for a `pureE`

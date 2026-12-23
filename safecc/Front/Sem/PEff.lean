@@ -174,8 +174,11 @@ def fasgOk (l : Ast.Expr) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
 /-- `E1 op= E2` of operands of the arithmetic types `t` and `tr`, one of
 them a floating type, by `r1`, which gives the object that `E1`
 designates, and `rl` and `rr`, which give the values of `E1` and `E2`:
-`E1 = E1 op E2` (§6.5.16.2p3). The only difference, that `E1` is evaluated
-once there, is none as it has no side effect. The operands are converted
+`E1 = E1 op E2` (§6.5.16.2p3). That `E1` is evaluated once there makes no
+difference, as it has no side effect. The other exception of that clause is
+not followed yet: where `E2` calls a function that changes the object, the
+old value is read before the call, as for integers (`qupd`; "Known
+deviations", `docs/planning/08-open-work.md`). The operands are converted
 to the common real type (§6.3.1.8p1), and the result to the type of
 `E1` (§6.5.16.1p2, §6.3.1.4p1, §6.3.1.5p1). -/
 def fpAsg (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (r1 rl rr : Mem → Except Err (SV × Mem × BFoot)) :
