@@ -329,15 +329,20 @@ theorem parse_header {X : Nat} (hX : X = 32 ∨ X = 64) {e n : Nat} (he : e < 2 
         fun segs => { xlen := X, entry := e, segs := segs.filterMap id } := by
   generalize hF : header X e n ++ rest = F
   have hF' := hF
+  -- The magic number is a variable while the parser is evaluated: with the
+  -- literal, an independent checker (scripts/check-independent.sh) runs out
+  -- of memory.
+  obtain ⟨M, hM⟩ : ∃ M : Nat, M = 0x464c457f := ⟨_, rfl⟩
+  have hM4 : M < 256 ^ 4 := by rw [hM]; decide
   rcases hX with rfl | rfl
   · have h4 : (2:Nat) ^ 32 = 256 ^ 4 := rfl
     have h2 : (2:Nat) ^ 16 = 256 ^ 2 := rfl
     rw [h4] at he; rw [h2] at hn
     simp only [header, W, ehsize, phentsize, shentsize, show (32:Nat) = 64 ↔ False by decide,
-      ↓reduceIte, List.append_assoc] at hF
+      ↓reduceIte, List.append_assoc, ← hM] at hF
     subst hF
-    simp (config := { decide := true }) only [parse, ehsize, rd_leBytes _ _ _ he, rd_leBytes _ _ _ hn, W, ↓reduceIte,
-      rd_leBytes _ _ _ (show 0x464c457f < 256 ^ 4 by decide), rd_leBytes _ _ _ (show 1 < 256 ^ 1 by decide),
+    simp (config := { decide := true }) only [parse, ← hM, ne_eq, not_true_eq_false, ehsize, rd_leBytes _ _ _ he, rd_leBytes _ _ _ hn, W, ↓reduceIte,
+      rd_leBytes _ _ _ hM4, rd_leBytes _ _ _ (show 1 < 256 ^ 1 by decide),
       rd_leBytes _ _ _ (show 0 < 256 ^ 1 by decide), rd_leBytes _ _ _ (show 0 < 256 ^ 8 by decide),
       rd_leBytes _ _ _ (show 2 < 256 ^ 2 by decide), rd_leBytes _ _ _ (show 243 < 256 ^ 2 by decide),
       rd_leBytes _ _ _ (show 1 < 256 ^ 4 by decide), rd_leBytes _ _ _ (show 52 < 256 ^ 4 by decide),
@@ -348,10 +353,10 @@ theorem parse_header {X : Nat} (hX : X = 32 ∨ X = 64) {e n : Nat} (he : e < 2 
   · have h8 : (2:Nat) ^ 64 = 256 ^ 8 := rfl
     have h2 : (2:Nat) ^ 16 = 256 ^ 2 := rfl
     rw [h8] at he; rw [h2] at hn
-    simp only [header, W, ehsize, phentsize, shentsize, ↓reduceIte, List.append_assoc] at hF
+    simp only [header, W, ehsize, phentsize, shentsize, ↓reduceIte, List.append_assoc, ← hM] at hF
     subst hF
-    simp (config := { decide := true }) only [parse, ehsize, rd_leBytes _ _ _ he, rd_leBytes _ _ _ hn, W,
-      ↓reduceIte, rd_leBytes _ _ _ (show 0x464c457f < 256 ^ 4 by decide),
+    simp (config := { decide := true }) only [parse, ← hM, ne_eq, not_true_eq_false, ehsize, rd_leBytes _ _ _ he, rd_leBytes _ _ _ hn, W,
+      ↓reduceIte, rd_leBytes _ _ _ hM4,
       rd_leBytes _ _ _ (show 1 < 256 ^ 1 by decide), rd_leBytes _ _ _ (show 2 < 256 ^ 1 by decide),
       rd_leBytes _ _ _ (show 0 < 256 ^ 1 by decide), rd_leBytes _ _ _ (show 0 < 256 ^ 8 by decide),
       rd_leBytes _ _ _ (show 2 < 256 ^ 2 by decide), rd_leBytes _ _ _ (show 243 < 256 ^ 2 by decide),
