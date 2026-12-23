@@ -191,6 +191,7 @@ import safecc.Front.Sem.LInit
 import safecc.Front.Sem.LitNames
 import safecc.EndToEnd
 import safecc.EndToEndProgram
+import safecc.EndToEndWide
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Sem.ElabFloat
@@ -218,6 +219,9 @@ import safecc.Front.Wide.GenCall
 import safecc.Front.Wide.Kinds
 import safecc.Front.Wide.SimExpr
 import safecc.Front.Wide.SimStmt
+import safecc.Front.Wide.Layout
+import safecc.Front.Wide.Start
+import safecc.Front.Wide.Program
 import safecc.Front.Wide.Checked
 import safecc.Front.Wide
 import safecc.Compiler.Registerise

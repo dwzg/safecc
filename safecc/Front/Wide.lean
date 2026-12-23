@@ -58,9 +58,10 @@ def lower (t : Target) (prog : Program) (checked : Bool := false) : Except Strin
   if checked then return ← Checked.lower t prog
   let low := lowered t.dataModel prog
   -- the names of the functions made for the program are made from what
-  -- they do (`Gen.name`)
-  if !decide ((inFront t.dataModel prog).map (·.name)).Nodup then
-    throw "internal error: two functions for 64-bit integers have one name"
+  -- they do (`Gen.name`), and no other function or object has such a name
+  let names := (inFront t.dataModel prog).map (·.name)
+  if !decide (low.funs.map (·.name)).Nodup || prog.globals.any (fun g => names.contains g.name) then
+    throw "internal error: two functions or objects have one name"
   return low
 
 end safecc.Front.Wide

@@ -24,8 +24,9 @@ def outcome (r : Except Stop Int) : String :=
   | .error e => s!"stop: {reprStr e}"
 
 /-- What the core program of `main` with body `b` gives on RV32, if the
-lowered program gives the same and the compiler takes it. -/
-def val (b : String) (pre : String := "") : String :=
+lowered program gives the same and the compiler takes it. `ok` says
+whether the lowering is proved for the program (`Wide.okProg`). -/
+def val (b : String) (pre : String := "") (ok : Bool := true) : String :=
   match core (pre ++ " int main(void) { " ++ b ++ " }") with
   | .error e => s!"error: {e}"
   | .ok prog =>
@@ -37,6 +38,7 @@ def val (b : String) (pre : String := "") : String :=
       if r != r' then s!"the core program: {r}, the lowered program: {r'}"
       else if !Compiler.Select.supported Target.rv32 (Compiler.Pipeline.toCfgReg low) then
         "the lowered program has 64-bit integers in registers"
+      else if Wide.okProg .ilp32 prog != ok then s!"okProg is {!ok}"
       else r
 
 /-- Whether lowering fails with a message that contains `frag`. -/
@@ -124,8 +126,8 @@ def rejects (src frag : String) : Bool :=
 
 /-! ## Volatile objects of 64 bits (§6.7.3p7): two accesses, the low word first -/
 
-#guard val "volatile long long v = 0x100000002LL; v += 0x300000001LL; return (int)(v >> 32) * 10 + (int)v;" = "exit 43"
-#guard val "volatile unsigned long long v = 5, *p = &v; (*p)++; *p *= 3; return (int)v + (v == 18);" = "exit 19"
+#guard val "volatile long long v = 0x100000002LL; v += 0x300000001LL; return (int)(v >> 32) * 10 + (int)v;" (ok := false) = "exit 43"
+#guard val "volatile unsigned long long v = 5, *p = &v; (*p)++; *p *= 3; return (int)v + (v == 18);" (ok := false) = "exit 19"
 
 /-! ## Undefined behaviour stays that of the core program -/
 

@@ -686,6 +686,14 @@ restoring step.
   ELF psABI. No run-time library of another compiler was read; gcc and
   clang were used as test oracles.
 - **Added:** 2026-12-12.
+- **Proof** (`safecc/Front/Wide/*.lean`, `safecc/EndToEndWide.lean`): written
+  for this project from the C standard and the definitions of the core
+  semantics; the design is in `docs/planning/11-wide.md`. The relation of
+  pointers by their address alone, with provenance as a reason to stop,
+  comes from what TS 6010 leaves to the program. The conditions on the
+  functions are weakest preconditions (E. W. Dijkstra, "Guarded Commands,
+  Nondeterminacy and Formal Derivation of Programs", CACM 18(8), 1975).
+  Added 2026-12-23.
 
 ## Floating point (`safecc/C/Ieee.lean`, `safecc/Front/Elab/Fp.lean`, `Conv.lean`)
 
