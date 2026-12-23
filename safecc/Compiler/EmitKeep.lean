@@ -112,22 +112,22 @@ theorem RG.word {R : Raw.Regs} {s : State} (h : RG t ctx top R s) {l n : Nat} (h
 
 theorem MR.set {M : Raw.Mem} {s : State} (h : MR ctx FB M s) (r : Reg) (v : Nat) :
     MR ctx FB M (s.set r v) := by
-  intro y hy hc; rw [St.set_mem]; exact h y hy hc
+  intro y hy; rw [St.set_mem]; exact h y hy
 
 theorem MR.write {M : Raw.Mem} {s : State} (h : MR ctx FB M s) (a : Nat) (bs : List UInt8) :
     MR ctx FB (M.write a bs) (s.write a bs) := by
-  intro y hy hc
+  intro y hy
   simp only [State.write, Raw.Mem.write]
   split
   · rfl
-  · exact h y hy hc
+  · exact h y hy
 
 theorem MR.read {M : Raw.Mem} {s : State} (h : MR ctx FB M s) {a n : Nat}
-    (ha : a + n ≤ FB + room ctx) (hc : ∀ k < n, Clear ctx (a + k)) : s.read a n = M.read a n := by
+    (ha : a + n ≤ FB + room ctx) : s.read a n = M.read a n := by
   unfold State.read Raw.Mem.read
   refine List.map_congr_left fun i hi => ?_
   have := List.mem_range.1 hi
-  exact h _ (by omega) (hc i this)
+  exact h _ (by omega)
 
 theorem RaAt.set {s : State} {e r : Nat} (h : RaAt t ctx s e r) (x : Reg) (v : Nat) :
     RaAt t ctx (s.set x v) e r := by

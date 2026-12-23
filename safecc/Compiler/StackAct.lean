@@ -369,7 +369,7 @@ theorem allocObjects_good {B : Type} (ctx : Ctx B) (sz : CType → Nat)
     (hsz : ∀ t s a, safecc.C.sizeAlign ctx.dm ctx.tenv t = some (s, a) → sz t = s)
     {top : Nat} {S0 : List Slot} (hi E : Nat) (bs : List Blk) (decls : List (Ident × CType))
     (Lenv : List (Ident × Nat)) (d : Nat) {M M' : Raw.Mem} {r : Raw.Env × List AllocId}
-    (hp : M.place = Placement.stack top) (hg : Good top S0 M (bs ++ [⟨[], E - d, hi⟩]))
+    (hp : ∃ code, M.place = Placement.stack top code) (hg : Good top S0 M (bs ++ [⟨[], E - d, hi⟩]))
     (hd : d ≤ E) (hx : Raw.allocObjects ctx (emap E Lenv) decls M = .ok (r, M')) :
     r.1 = emap E (Stack.place sz decls Lenv d).1 ∧ d ≤ (Stack.place sz decls Lenv d).2 ∧
       (Stack.place sz decls Lenv d).2 ≤ E ∧
@@ -406,7 +406,7 @@ theorem allocObjects_good {B : Type} (ctx : Ctx B) (sz : CType → Nat)
     simp only at eb hr
     rw [← hs] at eb hr
     have eb' : q.2 = E - (d + Stack.room (sz t)) := by omega
-    have hp' : M1.place = Placement.stack top := by rw [eM]; exact hp
+    have hp' : ∃ code, M1.place = Placement.stack top code := by rw [eM]; exact hp
     have henv : (x, q.2) :: emap E Lenv = emap E ((x, d + Stack.room (sz t)) :: Lenv) := by
       simp only [emap, List.map_cons, eb']
     rw [eb'] at hg'

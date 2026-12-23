@@ -405,7 +405,7 @@ variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat �
 
 /-- Where start-up puts things: the buffers' first `B` bytes above the
 objects, the frames above the buffers, the return addresses above the
-frames, the text above the return addresses, every device above the
+frames, the code above the return addresses, every device above the
 return addresses or below the lowest address of an object, and the
 frames and return addresses below `2 ^ XLEN`. The machine has memory
 from the end of the first page, or from the platform's floor if that is
@@ -418,28 +418,20 @@ structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : N
   fit : FB + 2 * room ctx < 2 ^ t.xlen
   dev : ∀ d ∈ ctx.platform.devices,
     FB + 2 * room ctx ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 ctx.platform.floor
-  tb : FB + 2 * room ctx ≤ c.TB
+  tb : FB + 2 * room ctx ≤ c.CB
+  code : ∀ y, y < FB + 2 * room ctx → c.rom y = false
   ram : ∀ a, max 4096 ctx.platform.floor ≤ a → a < FB + 2 * room ctx → V a = false
   halt : c.halt % 4 = 0 ∧ c.halt < max 4096 ctx.platform.floor
 
-/-- Below the end of the return addresses, the code is the trampolines:
-an address clear of them is writable. -/
-theorem rom_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {y : Nat}
-    (hy : y < FB + 2 * room ctx) (hc : Clear ctx y) : c.rom y = false := by
-  cases h : c.rom y
-  · rfl
-  · obtain ⟨fp, hm, h1, h2⟩ := H.tramps y (by have := L.tb; omega) h
-    rcases hc fp hm with h3 | h3 <;> omega
-
-/-- A store of `n` bytes from `a`, each clear of the trampolines and below
-the end of the return addresses, does not reach the code. -/
-theorem romStore_clear (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, a + k < FB + 2 * room ctx ∧ Clear ctx (a + k)) :
+/-- A store of `n` bytes from `a`, below the end of the return addresses,
+does not reach the code. -/
+theorem romStore_low {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
+    (h : ∀ k < n, a + k < FB + 2 * room ctx) :
     Rv.romStore (cfgOf t ctx c V) a n = false := by
   have : Rv.inRom (cfgOf t ctx c V) a n = false := by
     simp only [Rv.inRom, List.any_eq_false, List.mem_range, Bool.not_eq_true]
     intro k hk
-    exact rom_clear H L (h k hk).1 (h k hk).2
+    exact L.code _ (h k hk)
   simp [Rv.romStore, this]
 
 /-- An access of `n` bytes from `a`, each from the lowest address of an
@@ -461,33 +453,11 @@ theorem load_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
   ⟨vacant_clear L h, fun e => by cases e⟩
 
 /-- A store of `n` bytes from `a`, each from the lowest address of an
-object to the end of the return addresses and clear of the trampolines,
-does not fault. -/
-theorem store_ok (H : Hyp t ctx c) {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, (max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) ∧
-      Clear ctx (a + k)) :
+object to the end of the return addresses, does not fault. -/
+theorem store_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
+    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
     accessOk (cfgOf t ctx c V) true a n :=
-  ⟨vacant_clear L fun k hk => (h k hk).1, fun _ => romStore_clear H L fun k hk =>
-    ⟨(h k hk).1.2, (h k hk).2⟩⟩
-
-/-- Addresses from `top` up are clear of the trampolines. -/
-theorem MI.clear_high {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {y : Nat}
-    (hy : top ≤ y) : Clear ctx y :=
-  fun fp hm => Or.inr (by have := (h.fns fp hm).2.1; omega)
-
-/-- What the source may access is clear of the trampolines: the automatic
-objects lie below them, and the other objects apart. -/
-theorem MI.clear_access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M)
-    {a n : Nat} (hc : M.canAccess a n = true) {y : Nat} (h1 : a ≤ y) (h2 : y < a + n) :
-    Clear ctx y := by
-  intro fp hm
-  obtain ⟨ha, -, hs⟩ := h.fns fp hm
-  rcases (Raw.Mem.canAccess_iff M a n).1 hc with ⟨-, -, h3⟩ | ⟨i, sl, hi, hf, -, h3, h4⟩
-  · exact Or.inl (by omega)
-  · rw [h.slots] at hi
-    rcases hs i sl hi hf with h5 | h5
-    · exact Or.inl (by omega)
-    · exact Or.inr (by omega)
+  ⟨vacant_clear L h, fun _ => romStore_low L fun k hk => (h k hk).2⟩
 
 /-- What the source may access lies above the first page and at or above
 the platform's floor. -/
@@ -501,10 +471,10 @@ theorem MI.access_low {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top
 /-- What the source may access lies below `top`. -/
 theorem MI.access {top : Nat} {S0 : List Slot} {M : Raw.Mem} (h : MI ctx top S0 M) {a n : Nat}
     (hc : M.canAccess a n = true) : a + n ≤ top := by
-  rcases Raw.Mem.canAccess_slot hc with ⟨-, -, h3⟩ | ⟨s, hs, -, -, h4⟩
+  rcases (Raw.Mem.canAccess_iff M a n).1 hc with ⟨-, -, h3⟩ | ⟨i, s, hs, hf, -, -, h4⟩
   · exact Nat.le_trans h3 h.auto
   · rw [h.slots] at hs
-    exact Nat.le_trans h4 (h.below s hs)
+    exact Nat.le_trans h4 (h.below i s hs hf)
 
 /-- An access below `top`, at or above the lowest address of an object,
 reaches no device. -/
@@ -724,8 +694,7 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
     unfold Rv.loadBytes
     rw [show (cfgOf t ctx c V).platform = ctx.platform from rfl, hnd]
     simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [read_set, hmr.read (by have := L.buf; omega)
-      (fun k hk => hmi.clear_access hca (by omega) (by omega)), hval]
+    rw [read_set, hmr.read (by have := L.buf; omega), hval]
   have hrg' := (hrg.set_t4 x).set hd32 hdo hdg (v := .int m) (fun n e => by cases e; exact hm)
     (fun e => absurd e (instrOk_dest_sp hok rfl))
   rw [bits_int hm] at hrg'
@@ -786,7 +755,7 @@ theorem RG.write {R : Raw.Regs} {s : State} (h : RG t ctx top R s) (a : Nat) (bs
     RG t ctx top R (s.write a bs) := ⟨fun l hl ho => h.regs l hl ho, h.bnd, h.gp, h.sp⟩
 
 theorem MI.write {M : Raw.Mem} (h : MI ctx top S0 M) (a : Nat) (bs : List UInt8) :
-    MI ctx top S0 (M.write a bs) := ⟨h.slots, h.below, h.auto, h.frames, h.fns, h.low, h.autoLow, h.floor, h.fl⟩
+    MI ctx top S0 (M.write a bs) := ⟨h.slots, h.below, h.auto, h.frames, h.low, h.autoLow, h.floor, h.fl⟩
 
 theorem leBytes_mod : ∀ (n v : Nat),
     safecc.C.Mem.leBytes n (v % 2 ^ (8 * n)) = safecc.C.Mem.leBytes n v
@@ -916,8 +885,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       rw [St.get_set_ne (reg_ne_ra hu32 huo), hrg.regs u hu32 huo, ← hA, hX]; rfl
     rw [h, e]
     have hlow := hmi.access_low hca
-    exact store_ok H L fun k hk =>
-      ⟨⟨by omega, by have := L.buf; omega⟩, hmi.clear_access hca (by omega) (by omega)⟩
+    exact store_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he hl hcl ?_ ?_ ?_ ?_ rfl rfl
     ?_ <;> (try rw [hs1])
   · exact hmi.write _ _
@@ -1059,8 +1027,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       obtain ⟨hca, rfl⟩ := hsrc
       have hbelow := hmi.access hca
       refine ⟨s, ?_, rfl, rfl, ?_, leValue_read_lt _ _ _⟩
-      · rw [hmr.read (by have := L.buf; omega)
-          (fun k hk => hmi.clear_access hca (by omega) (by omega))]; rfl
+      · rw [hmr.read (by have := L.buf; omega)]; rfl
       · rw [dev_read_out (by simpa using hdv), hev]
   obtain ⟨s2, hs1, hm2, hr2, he2, hn⟩ := key
   have hval := hext n hn
@@ -1073,8 +1040,8 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   rw [hX, H.dm]
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he (by simp [simple])
     hcl ?_ ?_ ?_ ?_ ?_ rfl ?_ <;> (try rw [hs1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩
-  · intro y hy hcy; rw [St.set_mem, hm2]; exact hmr y hy hcy
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩
+  · intro y hy; rw [St.set_mem, hm2]; exact hmr y hy
   · rw [St.set_events, he2, H.dm]
   · rw [hval]; exact hrg'
   · simp only [Raw.Regs.set, show Stk.tp ≠ d from fun e => hdt e.symm, ↓reduceIte]
@@ -1177,8 +1144,8 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
     · next hdv =>
       simp only [hdv, ↓reduceIte] at hsrc
       subst hsrc
-      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩,
-        fun y' hy' hc' => by rw [St.set_mem]; exact hmr y' hy' hc', ?_, rfl, rfl,
+      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩,
+        fun y' hy' => by rw [St.set_mem]; exact hmr y' hy', ?_, rfl, rfl,
         fun y' _ => by rw [St.set_mem]⟩
       show _ :: (s.set Emit.t4 y).events = _
       rw [dev_write_in hdv, St.set_events, hev, hcv]
@@ -1190,7 +1157,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
           (2 : Int) ^ (8 * o.bytes)).toNat = val % 2 ^ (8 * o.bytes) := by
         rw [hcv]; rfl
       rw [hbs]
-      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩,
+      refine ⟨_, rfl, ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.low, hmi.autoLow, hmi.floor, hmi.fl⟩,
         (hmr.set _ _).write _ _, ?_, rfl, rfl, ?_⟩
       · show (s.set Emit.t4 y).events = _
         rw [St.set_events, hev, dev_write_out (by simpa using hdv)]
@@ -1209,8 +1176,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
       obtain ⟨hca, -⟩ := hsrc
       have hbelow := hmi.access hca
       have hlow := hmi.access_low hca
-      exact store_ok H L fun k hk =>
-        ⟨⟨by omega, by have := L.buf; omega⟩, hmi.clear_access hca (by omega) (by omega)⟩
+      exact store_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
     · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
         fun _ => by simp [Rv.romStore, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv]⟩
   obtain ⟨s2, hs2, hmi', hmr', hev', hr2, hfr', hmem'⟩ := key2

@@ -423,7 +423,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
     {p : Stk.Place} {n A : Nat} (hok : PlaceOk f B p n) (hp : PlaceAt ctx (Raw.view R sl) M p n A) :
     (Emit.base p).1 ≠ Emit.ra ∧ (Emit.base p).1 ≠ Emit.t4 ∧
       trunc t.xlen (s.get (Emit.base p).1 + (Emit.base p).2) = A ∧ A + n ≤ FB + room ctx ∧
-      max 4096 ctx.platform.floor ≤ A ∧ Zone top FB e (e + f) p n A ∧ ∀ k < n, Clear ctx (A + k) := by
+      max 4096 ctx.platform.floor ≤ A ∧ Zone top FB e (e + f) p n A := by
   have hfit := L.fit
   have hbuf := L.buf
   cases p with
@@ -431,8 +431,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
     obtain ⟨hu, huo⟩ := hok
     obtain ⟨rfl, hca⟩ := hp
     have hlt := hmi.access hca
-    refine ⟨reg_ne_ra hu huo, reg_ne_t4 hu huo, ?_, by omega, hmi.access_low hca, hlt,
-      fun k hk => hmi.clear_access hca (by omega) (by omega)⟩
+    refine ⟨reg_ne_ra hu huo, reg_ne_t4 hu huo, ?_, by omega, hmi.access_low hca, hlt⟩
     show trunc t.xlen (s.get (reg u) + off) = _
     rw [hrg.regs u hu huo]
     unfold Stk.memAddr
@@ -445,7 +444,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
     cases hg
     have htop : top < 2 ^ t.xlen := by omega
     refine ⟨show reg Stk.gp ≠ Emit.ra by decide, show reg Stk.gp ≠ Emit.t4 by decide, ?_,
-      by omega, by have := hmi.floor; omega, ⟨rfl, by omega⟩, fun k _ => hmi.clear_high (by omega)⟩
+      by omega, by have := hmi.floor; omega, ⟨rfl, by omega⟩⟩
     show trunc t.xlen (s.get (reg Stk.gp) + (off : Int)) = _
     rw [hrg.regs _ (by decide) (by decide), hrg.gp, bits_int htop,
       show ((top : Nat) : Int) + (off : Int) = ((top + off : Nat) : Int) by push_cast; rfl]
@@ -462,8 +461,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
       unfold ofInt
       rw [Int.emod_eq_of_lt (by omega) hzl, Int.toNat_of_nonneg (by omega)]
     refine ⟨show reg Stk.tp ≠ Emit.ra by decide, show reg Stk.tp ≠ Emit.t4 by decide, ?_,
-      by omega, by have := hmi.floor; omega, ⟨hA, by omega, by omega⟩,
-      fun k _ => hmi.clear_high (by omega)⟩
+      by omega, by have := hmi.floor; omega, ⟨hA, by omega, by omega⟩⟩
     show trunc t.xlen (s.get (reg Stk.tp) + off) = _
     rw [hrg.regs _ tp_lt tp_owned, htp, bits_int (by omega)]
     rfl
@@ -535,9 +533,9 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
   rw [hlen] at hpd
   -- the machine
   have hte : top ≤ e := by have := L.buf; omega
-  obtain ⟨hsr, hs4, hAs, hAsn, hAsl, hzs, hcs⟩ :=
+  obtain ⟨hsr, hs4, hAs, hAsn, hAsl, hzs⟩ :=
     place_machine H L hmi hrg htpe hef he2 hte hso hpa
-  obtain ⟨hdr, hd4, hAd, hAdn, hAdl, hzd, hcd⟩ :=
+  obtain ⟨hdr, hd4, hAd, hAdn, hAdl, hzd⟩ :=
     place_machine H L hmi hrg htpe hef he2 hte hdo hpd
   have hov := zones_apart (top := top) (by have := L.buf; omega) hFe hap hzd hzs
   have hfit := L.fit
@@ -546,8 +544,7 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
     (fun j hj => ⟨L.not_dev' (by omega) Nat.one_pos (by omega),
       L.not_dev' (by omega) Nat.one_pos (by omega)⟩)
     (fun j hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
-      store_ok H L fun k hk => ⟨⟨by omega, by unfold room at *; omega⟩,
-        by have := hcd j hj; rwa [show Ad + j + k = Ad + j by omega]⟩⟩)
+      store_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩⟩)
   rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at hf hcln
   have he : trI t ctx a.fd a.pc (.copy dst src n nx) =
       sq t ctx a.fd a.pc (Emit.copyBytes t.xlen dst src n) nx := rfl
@@ -564,14 +561,14 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
     · exact viaRa_simple (cfgOf t ctx c V) _ _ _ (fun _ _ => rfl) x hx
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he hl hcln (hmi.write _ _) ?_ ?_ ?_ rfl rfl ?_ <;> rw [hf]
-  · intro y hy hcy
+  · intro y hy
     rw [hm y]
     simp only [Raw.Mem.write, hlen]
     split
     · rename_i hy'
       rw [read_getD M (by omega)]
-      exact hmr _ (by omega) (hcs _ (by omega))
-    · exact hmr y hy hcy
+      exact hmr _ (by omega)
+    · exact hmr y hy
   · rw [hev']; exact hev
   · exact hrg.of_get hreg
   · intro y hy

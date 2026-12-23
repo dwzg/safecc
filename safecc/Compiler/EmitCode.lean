@@ -249,18 +249,21 @@ theorem mem_of_lookup {l : List (Nat × Instr)} {a : Nat} {i : Instr} (h : l.loo
 
 section Link
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {base : Nat → Option Nat} {TB : Nat} {c : Linked} {V : Nat → Bool}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {base : Nat → Option Nat} {CB : Nat} {c : Linked} {V : Nat → Bool}
   {H : Nat}
 
-theorem link_eq (h : link t ctx base TB H = .ok c) :
+theorem link_eq (h : link t ctx base CB H = .ok c) :
+    ∃ TB, TB = Emit.textBase CB ctx.funcs.length ∧
     ∃ text tr, layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs =
-      .ok (text, tr) ∧ c = { TB, text, tramps := tr, halt := H } ∧
+      .ok (text, tr) ∧ c = { TB, text, tramps := tr, halt := H, CB } ∧
       (∀ i ∈ text, i.valid t.xlen = true) ∧ (∀ e ∈ tr, e.2.valid t.xlen = true) ∧
-      (∀ e ∈ tr, 0 < e.1 ∧ e.1 % 4 = 0 ∧ e.1 + 4 < TB ∧
-        ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ e.1 ∧ e.1 ≤ fp.2.addr + 4) ∧ (tr.map (·.1)).Nodup ∧
+      (∀ e ∈ tr, 0 < e.1 ∧ e.1 % 4 = 0 ∧ e.1 + 4 < TB ∧ CB ≤ e.1) ∧ (tr.map (·.1)).Nodup ∧
       TB + 4 * text.length < 2 ^ t.xlen ∧
       TB % 4 = 0 := by
+  obtain ⟨TB, hTB⟩ : ∃ TB, TB = Emit.textBase CB ctx.funcs.length := ⟨_, rfl⟩
+  refine ⟨TB, hTB, ?_⟩
   unfold link at h
+  simp only [← hTB] at h
   cases hl : layout t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) base TB ctx.funcs with
   | error e => rw [hl] at h; cases h
   | ok r =>
@@ -294,15 +297,15 @@ theorem link_eq (h : link t ctx base TB H = .ok c) :
             simpa using this
           · intro e he
             have := h2.1 e he
-            simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.any_eq_true,
-              Prod.exists] at this
-            obtain ⟨⟨⟨h0, h4⟩, ht⟩, a, b, hm, hb1, hb2⟩ := this
-            exact ⟨h0, h4, ht, ⟨(a, b), hm, hb1, show e.1 ≤ b.addr + 4 by omega⟩⟩
+            simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at this
+            obtain ⟨⟨⟨h0, h4⟩, hc⟩, ht⟩ := this
+            exact ⟨h0, h4, ht, hc⟩
           · simpa using h2.2
 
 /-- `main` returns to the platform's end of the program. -/
-theorem link_halt (h : link t ctx base TB H = .ok c) : c.halt = ctx.platform.halt := by
+theorem link_halt (h : link t ctx base CB H = .ok c) : c.halt = ctx.platform.halt := by
   unfold link at h
+  dsimp only at h
   split at h
   · cases h
   · split at h
@@ -318,9 +321,9 @@ theorem link_halt (h : link t ctx base TB H = .ok c) : c.halt = ctx.platform.hal
             simpa using h4
 
 /-- Every instruction of linked code is valid. -/
-theorem link_valid (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr} (hc : c.code a = some i) :
+theorem link_valid (h : link t ctx base CB H = .ok c) {a : Nat} {i : Instr} (hc : c.code a = some i) :
     i.valid t.xlen = true := by
-  obtain ⟨text, tr, _, rfl, hv1, hv2, -⟩ := link_eq h
+  obtain ⟨_, _, text, tr, _, rfl, hv1, hv2, -⟩ := link_eq h
   unfold Linked.code at hc
   split at hc
   · split at hc
@@ -329,9 +332,9 @@ theorem link_valid (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr} (hc 
   · exact hv2 _ (mem_of_lookup hc)
 
 /-- Linked code lies at multiples of 4. -/
-theorem link_aligned (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr}
+theorem link_aligned (h : link t ctx base CB H = .ok c) {a : Nat} {i : Instr}
     (hc : c.code a = some i) : a % 4 = 0 := by
-  obtain ⟨text, tr, _, rfl, -, -, hlo, -, -, h4⟩ := link_eq h
+  obtain ⟨TB, _, text, tr, _, rfl, -, -, hlo, -, -, h4⟩ := link_eq h
   unfold Linked.code at hc
   split at hc
   · split at hc
@@ -339,26 +342,36 @@ theorem link_aligned (h : link t ctx base TB H = .ok c) {a : Nat} {i : Instr}
     · cases hc
   · exact (hlo _ (mem_of_lookup hc)).2.1
 
-/-- Below the text, the code is the trampolines, each within 8 bytes of a
-function's address. -/
-theorem link_tramps (h : link t ctx base TB H = .ok c) {y : Nat} (hy : y < c.TB)
-    (hr : c.rom y = true) : ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ y ∧ y < fp.2.addr + 8 := by
-  obtain ⟨text, tr, _, rfl, -, -, hlo, -⟩ := link_eq h
+/-- Where linked code starts and where its text does. -/
+theorem link_bases (h : link t ctx base CB H = .ok c) :
+    c.CB = CB ∧ c.TB = Emit.textBase CB ctx.funcs.length ∧ CB ≤ c.TB := by
+  obtain ⟨TB, hTB, text, tr, _, rfl, -⟩ := link_eq h
+  refine ⟨rfl, hTB, ?_⟩
+  show CB ≤ TB
+  rw [hTB]; exact Nat.le_add_right _ _
+
+/-- Linked code lies from `CB` up: the trampolines, and then the text. -/
+theorem link_rom (h : link t ctx base CB H = .ok c) {y : Nat} (hr : c.rom y = true) : CB ≤ y := by
+  have hle := (link_bases h).2.2
+  obtain ⟨TB, -, text, tr, _, rfl, -, -, hlo, -⟩ := link_eq h
+  simp only at hle
+  by_cases hy : TB ≤ y / 4 * 4
+  · omega
   unfold Linked.rom Linked.code at hr
-  simp only at hy hr
-  simp only [show ¬ TB ≤ y / 4 * 4 by omega, ↓reduceIte] at hr
+  simp only [hy, ↓reduceIte] at hr
   cases hl : tr.lookup (y / 4 * 4) with
   | none => rw [hl] at hr; cases hr
   | some i =>
-    obtain ⟨-, -, -, fp, hm, h1, h2⟩ := hlo _ (mem_of_lookup hl)
-    exact ⟨fp, hm, by simp only at h1; omega, by simp only at h2; omega⟩
+    have h1 := (hlo _ (mem_of_lookup hl)).2.2.2
+    simp only at h1
+    omega
 
 /-- Where linked code puts a function: from `bf` in the text, node `n`'s
 items at `bf + nodeOff its n`, resolved, all below `2 ^ X`; its trampoline
-at the base `p` of its allocation, to its entry. -/
-theorem link_fun (h : link t ctx base TB H = .ok c) {id : Nat} {f : Stk.FunDef}
+at the base `p` of its allocation, below the text, to its entry. -/
+theorem link_fun (h : link t ctx base CB H = .ok c) {id : Nat} {f : Stk.FunDef}
     (hm : (id, f) ∈ ctx.funcs) :
-    ∃ bf p, base id = some p ∧ 0 < p ∧ p % 4 = 0 ∧ p + 8 < TB ∧ TB ≤ bf ∧
+    ∃ bf p, base id = some p ∧ CB ≤ p ∧ p % 4 = 0 ∧ p + 8 < c.TB ∧ c.TB ≤ bf ∧
       (∀ n (hn : n < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f).size) j
         (hj : j < (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f)[n].length),
         c.code (bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) n +
@@ -375,13 +388,13 @@ theorem link_fun (h : link t ctx base TB H = .ok c) {id : Nat} {f : Stk.FunDef}
       (∀ e ∈ trampoline p
           (bf + nodeOff (orderOf f.body) (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) f.body.entry),
         c.code e.1 = some e.2) := by
-  obtain ⟨text, tr, hl, rfl, -, -, hlo, hnd, hx, h4⟩ := link_eq h
+  obtain ⟨TB, _, text, tr, hl, rfl, -, -, hlo, hnd, hx, h4⟩ := link_eq h
   obtain ⟨k, p, hp, hc, hk, ht, hcv⟩ := layout_fun hl hm
   have hp0 := hlo _ (ht _ (List.mem_cons_self))
   have hp4 := hlo _ (ht _ (List.mem_cons_of_mem _ List.mem_cons_self))
   simp only at hp0 hp4
   have hp4t := hp4.2.2.1
-  refine ⟨TB + 4 * k, p, hp, hp0.1, hp0.2.1, by omega, by omega, fun n hn j hj => ?_,
+  refine ⟨TB + 4 * k, p, hp, hp0.2.2.2, hp0.2.1, by show p + 8 < TB; omega, Nat.le_add_right _ _, fun n hn j hj => ?_,
     fun n hn => ?_, by omega, fun e he => ?_⟩
   · have hpl : (orderOf f.body).placed n = true := by
       have := List.all_eq_true.1 hcv n (List.mem_range.2 hn)
@@ -414,7 +427,7 @@ theorem link_fun (h : link t ctx base TB H = .ok c) {id : Nat} {f : Stk.FunDef}
       (items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f) (TB + 4 * k) n
     omega
   · have hmem := ht e he
-    have hlt := (hlo e hmem).2.2
+    have hlt := (hlo e hmem).2.2.1
     unfold Linked.code
     simp only
     rw [ite_eq_right_of_eq_false _ _ (eq_false (by omega))]

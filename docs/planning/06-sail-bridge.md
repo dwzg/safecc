@@ -625,7 +625,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
        (`SailBridge.outside`).
      - The code lies in `[lo, hi)` when the text ends at or below `hi`:
        it is the trampolines, at the functions' allocations, and the
-       text from `TB` (`EmitProof.linkProgram_rom`).
+       text above them (`EmitProof.linkProgram_rom`).
    - Done in `compiled_agree`, `compiled_reset_agree` and
      `compiled_elf_agree`: device regions. The platform has none, or
      its device is the model's CLINT (`DevicesOk`), below the platform's

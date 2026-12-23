@@ -30,7 +30,6 @@ structure Hyp (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Prop where
   dm : ctx.dm = t.dataModel
   globals : ∀ x p, ctx.globals.lookup x = some p → p.addr < 2 ^ t.xlen
   funs : ∀ f p, ctx.funPtrs.lookup f = some p → p.addr < 2 ^ t.xlen
-  tramps : ∀ y, y < c.TB → c.rom y = true → ∃ fp ∈ ctx.funPtrs, fp.2.addr ≤ y ∧ y < fp.2.addr + 8
 
 /-! ## The check, node by node -/
 

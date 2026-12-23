@@ -28,12 +28,16 @@ def withAdded (t : Target) (p : Program) : Program := Fp.withFuns ((addedFuns t 
 
 /-- The platform for the core program: `pf` without the memory that the
 functions which `lower` adds may need (`memNeed`). If that has no bound or
-there is not enough of it, there is no room for anything. (The functions
-have a bound, since they do not call each other in a cycle.) -/
+there is not enough of it, there is no room for anything: not for the
+frames, or not for the objects, where the first object of a program would
+lie below what is left (`Platform.place`). (The functions have a bound,
+since they do not call each other in a cycle.) -/
 def userPlatform (t : Target) (p : Program) (pf : Platform) : Platform :=
   if changes t p then
     match memNeed pf.frame p with
-    | some n => if n.2 ≤ pf.frameRoom then aside n pf else { pf with floor := 2 ^ t.xlen }
+    | some n =>
+      if n.2 ≤ pf.frameRoom ∧ max 4096 pf.floor + n.1 ≤ pf.place .object [] 1 1 then aside n pf
+      else { pf with floor := 2 ^ t.xlen }
     | none => { pf with floor := 2 ^ t.xlen }
   else pf
 
@@ -86,7 +90,7 @@ the program is not changed) starts as `p'`, and when its `main` returns an
 integer, `main` of `p'` returns it too, with the same events, unless a
 run of `p'` runs out of memory (`Lim`). -/
 theorem forTarget_run {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p = .ok p')
-    (hw : changes t p = true → okProg t.dataModel p = true) {pf : Platform} {top : Nat} (hp : pf.place = .stack top)
+    (hw : changes t p = true → okProg t.dataModel p = true) {pf : Platform} {top code : Nat} (hp : pf.place = .stack top code)
     {ctx : Ctx Stmt} {m : Mem} {q : Pointer} (hs : startProgram t p' pf = .ok (ctx, m, q)) :
     ∃ ctx0, startProgram t (withAdded t p) pf = .ok (ctx0, m, q) ∧ ctx0.globals = ctx.globals ∧
       ∀ {n : Nat} {x : Int} {m1 : Mem}, runMain t (withAdded t p) pf n = .ok (.int .int x, m1) →
@@ -129,7 +133,7 @@ needs set aside.** The program `p` runs on `userPlatform t p pf`, `p'` on
 `pf`, where the devices are above the objects or below the floor. Then
 `p'` starts too, and does the same with no condition on its run. -/
 theorem forTarget_room {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p = .ok p')
-    (hw : changes t p = true → okProg t.dataModel p = true) {pf : Platform} {top : Nat} (hp : pf.place = .stack top)
+    (hw : changes t p = true → okProg t.dataModel p = true) {pf : Platform} {top code : Nat} (hp : pf.place = .stack top code)
     (htop : top ≤ 2 ^ t.xlen) (hdev : ∀ d ∈ pf.devices, 4096 ≤ d.1 ∧ (top ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ pf.floor))
     {ctx : Ctx Stmt} {m : Mem} {q : Pointer} (hs : startProgram t p' (userPlatform t p pf) = .ok (ctx, m, q)) :
     ∃ ctx0 ctx1 m', startProgram t (withAdded t p) (userPlatform t p pf) = .ok (ctx0, m, q) ∧
@@ -147,9 +151,9 @@ theorem forTarget_room {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h 
     rw [hd] at hok
     rw [hx] at htop
     -- without room nothing starts
-    have hno : ∀ pf' : Platform, pf'.place = .stack top → startProgram t (lowered .ilp32 p) { pf' with floor := 2 ^ t.xlen } =
+    have hno : ∀ pf' : Platform, pf'.place = .stack top code → startProgram t (lowered .ilp32 p) { pf' with floor := 2 ^ t.xlen } =
         .ok (ctx, m, q) → False := fun pf' hp' hs => by
-      have := (start_top hd hx (pf := { pf' with floor := 2 ^ t.xlen }) (top := top) hp' h2 hs).2
+      have := (start_top hd hx (pf := { pf' with floor := 2 ^ t.xlen }) (top := top) hp' h2 hs)
       rw [hx] at this
       exact Nat.lt_irrefl _ this
     unfold userPlatform at hs ⊢
@@ -159,12 +163,15 @@ theorem forTarget_room {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h 
     | some n =>
       rw [hn] at hs
       simp only at hs ⊢
-      by_cases hfr : n.2 ≤ pf.frameRoom
+      by_cases hfr : n.2 ≤ pf.frameRoom ∧ max 4096 pf.floor + n.1 ≤ pf.place .object [] 1 1
       rotate_left
       · rw [ite_eq_right hfr] at hs; exact (hno pf hp hs).elim
       rw [ite_eq_left hfr] at hs ⊢
-      have hlow : max 4096 (aside n pf).floor ≤ top / 16 * 16 := (start_top hd hx (pf := aside n pf) hp h2 hs).1
-      have hlow : max 4096 pf.floor + n.1 ≤ top / 16 * 16 := Nat.le_trans (Nat.le_max_right _ _) hlow
+      obtain ⟨hfr, hlow⟩ := hfr
+      have hlow : max 4096 pf.floor + n.1 ≤ top / 16 * 16 := by
+        rw [hp] at hlow
+        have : (top / 16 * 16 - 1 - 1) / 16 * 16 ≤ top / 16 * 16 := by omega
+        exact Nat.le_trans hlow this
       have h16 := Nat.div_mul_le_self top 16
       have hside : ∀ d ∈ pf.devices, (max 4096 pf.floor + n.1 ≤ d.1 ↔ pf.floor ≤ d.1) := fun d hd => by
         have := hdev d hd

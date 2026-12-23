@@ -121,7 +121,7 @@ does not fit (`safecc.C.Mem.alloc`). -/
 def alloc (m : Mem) (size align : Nat) : Option (Mem × AllocId × Nat) :=
   let size := max size 1
   let align := max align 1
-  let base := m.place m.slots size align
+  let base := m.place .object m.slots size align
   if m.fits base size align then
     some ({ m with slots := m.slots ++ [⟨base, size, true⟩] }, m.slots.length, base)
   else none

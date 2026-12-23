@@ -24,10 +24,10 @@ on platform `pf`. -/
 def runCode (t : Target) (prog : Program) (pf : Platform) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
-  let pf := { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
-    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
+  let pf := { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, code := cb }
+  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb cb 1000000 pf
 
 #guard match runCode Target.rv64 hello uart with
   | .ok (v, tr) => v == 3 && tr == expectedTrace
@@ -69,11 +69,11 @@ def runAt (t : Target) (prog : Program) (top floor : Nat) (vacant : Nat → Bool
     (pf : Platform := {}) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
-  let pf : Platform :=
-    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
-    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf vacant
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
+  let pf : Platform :=
+    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor, code := cb }
+  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb cb 1000000 pf vacant
 
 def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (hi ≤ a)
 
@@ -120,12 +120,12 @@ def runStartAt (t : Target) (prog : Program) (top floor : Nat) (regs : Rv.Reg �
     (pf : Platform := {}) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
+  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
   let pf : Platform :=
     { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor,
-              halt := floor - 2048 }
-  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runStart t fp top (Compiler.Frame.bufEnd fp) fb
-    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf (floor - 2048)
+              halt := floor - 2048, code := cb }
+  Compiler.Emit.runStart t fp top (Compiler.Frame.bufEnd fp) fb cb 1000000 pf (floor - 2048)
     (outside floor ramHi) regs
 
 /-- Registers as a reset may leave them. -/
@@ -150,7 +150,7 @@ def garbage : Rv.Reg → Nat := fun r => 0xdeadbeef + 4099 * r.val
 -- `main`'s return address must lie below the platform's memory.
 #guard match Compiler.Pipeline.toAgg Target.rv64 Difftest.gcd.prog >>=
     Compiler.Frame.trProg Target.rv64 with
-  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) { halt := 8192 } 8192 with
+  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) { halt := 8192, code := 2 ^ 27 } 8192 with
     | .ok _ => false
     | .error _ => true
   | .error _ => false
