@@ -24,6 +24,7 @@ theorem safecc.Front.Sem.evalCall_sound
 theorem safecc.Front.Sem.evalCalls_justified
 theorem safecc.Front.Sem.evalMain_sound
 theorem safecc.Front.Sem.evalProg_sound
+theorem safecc.Front.Sem.fpStore_ok
 
 ## The functions for floating-point arithmetic against the model of IEC 60559
 theorem safecc.Front.Fp.fp_correct
@@ -69,6 +70,12 @@ theorem safecc.Front.Sem.driver_compile_exit_fp
 theorem safecc.Front.forTarget_eq
 theorem safecc.Front.Sem.driver_compile_exit_wide
 theorem safecc.Front.Sem.driver_compile_exit_wide_fp
+theorem safecc.Front.Sem.driver_compile_exit_init_eval
+theorem safecc.Front.Sem.driver_compile_exit_fp_eval
+theorem safecc.Front.Sem.driver_compile_exit_wide_eval
+theorem safecc.Front.Sem.driver_compile_exit_wide_fp_eval
+theorem safecc.Front.Sem.runSource_exit
+theorem safecc.Front.Sem.runSource_exit_rv64
 theorem safecc.Front.Wide.forTarget_run
 theorem safecc.Front.Wide.needs_calls
 theorem safecc.Front.Sem.elabUnit_linitObjs
@@ -159,6 +166,8 @@ def safecc.Front.Sem.evalCalls
 def safecc.Front.Sem.evalMain
 def safecc.Front.Sem.evalFrom
 def safecc.Front.Sem.evalProg
+def safecc.Front.Sem.fpStore
+def safecc.Front.Sem.runSource
 def safecc.Front.Sem.emptyMem
 def safecc.Front.Sem.allocObjs
 def safecc.Front.Sem.allocFuns
