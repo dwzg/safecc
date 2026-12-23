@@ -4,11 +4,11 @@
 # scripts/paper-numbers.sh, which checks that the names match the
 # script's current list.
 # commit	date
-#@ a2561af	2026-12-21
+#@ 4034d0d	2026-12-23
 # mutant	result
 sub-swap	caught
 conv-drop	caught
 member-offset	caught
 bitfield-width	caught
 land-lor	caught
-float-sub-swap	SURVIVED
+float-sub-swap	caught

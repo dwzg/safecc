@@ -202,15 +202,16 @@ proofs to fail to build. On commit \texttt{\mutantsCommit}
 (\mutantsDate), \mutantsCaught{} of \mutantsAll{} mutants were caught:
 integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
-store one bit short, and \lean{&&} and \lean{||} swapped.
-\mutantsSurvived{} survived: floating subtraction with its operands
-swapped. It survived because floating types were outside the fragment then: the
-function for the subtraction was proved (\cref{sec:fp}), but no theorem said
-with which operands the elaborator calls it. They are in the fragment now;
-the check has not been run again since. The check is not part of CI, because each
-mutant rebuilds the proofs of the front end; it is run before
-publication. \todo{Rerun \lean{scripts/check-mutants.sh} on the commit
-this paper describes, and update \lean{paper/data/mutants.tsv}.}
+store one bit short, \lean{&&} and \lean{||} swapped, and floating
+subtraction with its operands swapped. The last one had survived the first
+run (a2561af, 2026-12-21): floating types were outside the fragment then,
+the function for the subtraction was proved (\cref{sec:fp}), but no theorem
+said with which operands the elaborator calls it. A caught mutant is weaker
+evidence than a survivor: the proofs also fail to build after many changes
+that would be correct. And the mutants change the elaborator alone; a fault
+that the semantics shares with it (\cref{sec:notfound}) is not among them.
+The check is not part of CI, because each mutant rebuilds the proofs of the
+front end; it is run before publication.
 
 \paragraph{Audits of the statements.}\label{sec:audits} Nothing above
 checks that a statement says what it is meant to say. For that, fresh
