@@ -1,7 +1,6 @@
 # Where the surface semantics is known to differ from what was expected
 # (scripts/difftest-surface.sh): the file, what the semantics gives, what was
 # expected, and what the standard says.
-tests/Run/volatile_ops.c	undefined behaviour: unsequenced (C17 6.5p2)	98	line 47, `wide |= wide >> 38`, reads the volatile object twice, unsequenced. Each access is a side effect (5.1.2.3p2), so 6.5p2 makes it undefined: the semantics is right, and the program is not a test of defined behaviour. The core interpreter does not look for unsequenced accesses.
 tests/Heldout/malloc.c	undefined behaviour: uninitialized (C17 6.3.2.1p2)	82	line 106 copies a block byte by byte, with padding of the structure that line 43 assigned to it (6.2.6.1p6: unspecified values). Reading those bytes as unsigned char is defined, and their values do not matter here: the standard gives 82. The semantics takes any use of an indeterminate byte for undefined (docs/planning/03-semantics.md, decision 5).
 tests/Surface/apart/bitfields_one_byte.c	undefined behaviour: unsequenced (C17 6.5p2)	0	two bit-fields are two objects (6.5p2); the semantics records accesses by bytes. It defines too little.
 tests/Surface/apart/init_assigns.c	undefined behaviour: unsequenced (C17 6.5p2)	0	the initializer is a full expression (6.8p4); the semantics takes the initialization for an assignment. It defines too little.
