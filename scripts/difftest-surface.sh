@@ -53,7 +53,7 @@ msg="$(head -n 1 "$tmp" | sed 's/^safecc: [^ ]*: //')"
 if [ "$status" -eq 124 ] && [ "$secs" -ge "$LIMIT" ]; then say slow - -; exit; fi
 case "$msg" in "outside the fragment"*) say outside - -; exit ;; esac
 got="${msg:-$status}"
-known="$(awk -F'\t' -v f="$f" '$1 == f {print $2}' tests/Surface/DIFFERENCES.tsv)"
+known="$(awk -F'\t' -v f="$f" -v t="$t" '$1 == f || $1 == f ":" t {print $2}' tests/Surface/DIFFERENCES.tsv)"
 case "$f" in
   */ub/*|*/trap/*) want="undefined behaviour" ;;
   tests/Heldout*/*) want="$(awk -F'\t' -v f="$(basename "$f")" '$1 == f {print $2}' "$(dirname "$f")/EXPECTED.tsv")" ;;
