@@ -18,6 +18,13 @@ theorem safecc.Front.Sem.elab_peff
 theorem safecc.Front.Sem.elab_lstmt
 theorem safecc.Front.parse_sound
 
+## The evaluator of the surface semantics against its relation
+theorem safecc.Front.Sem.evalR_sound
+theorem safecc.Front.Sem.evalCall_sound
+theorem safecc.Front.Sem.evalCalls_justified
+theorem safecc.Front.Sem.evalMain_sound
+theorem safecc.Front.Sem.evalProg_sound
+
 ## The functions for floating-point arithmetic against the model of IEC 60559
 theorem safecc.Front.Fp.fp_correct
 theorem safecc.Front.Fp.fp_program
@@ -146,6 +153,12 @@ def safecc.Front.Sem.lprotect
 def safecc.Front.Sem.LProg.Returns
 def safecc.Front.Sem.LProg.RunsFrom
 def safecc.Front.Sem.InitMem
+def safecc.Front.Sem.evalR
+def safecc.Front.Sem.evalCall
+def safecc.Front.Sem.evalCalls
+def safecc.Front.Sem.evalMain
+def safecc.Front.Sem.evalFrom
+def safecc.Front.Sem.evalProg
 def safecc.Front.Sem.emptyMem
 def safecc.Front.Sem.allocObjs
 def safecc.Front.Sem.allocFuns

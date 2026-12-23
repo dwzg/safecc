@@ -170,6 +170,7 @@ import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.ElabBStat
 import safecc.Front.Sem.ElabClaim
 import safecc.Front.Sem.Fun
+import safecc.Front.Sem.Eval
 import safecc.Front.Sem.LUnit
 import safecc.Front.Sem.LSplit
 import safecc.Front.Sem.ElabTagBase
