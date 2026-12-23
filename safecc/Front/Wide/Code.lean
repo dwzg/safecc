@@ -550,7 +550,7 @@ theorem bit_lo {a b j : Nat} (hj : j < 32) : a / 2 ^ j % 2 = (a + 4294967296 * b
   have hp := pow_split (show j ≤ 32 by omega)
   have e : 4294967296 * b = 2 * (2 ^ (31 - j) * b) * 2 ^ j := by
     rw [← hp, show 32 - j = (31 - j) + 1 by omega, Nat.pow_succ]
-    simp only [Nat.mul_comm, Nat.mul_left_comm, Nat.mul_assoc]
+    simp only [Nat.mul_comm, Nat.mul_left_comm]
   rw [e, Nat.add_mul_div_right _ _ (Nat.two_pow_pos j)]
   omega
 
@@ -573,7 +573,7 @@ theorem quo_hi {x y j R Q : Nat} (h : DivInv x y (j + 1) R Q) (hj : 32 ≤ j) (h
     rw [show (4294967296 : Nat) = 2 ^ 32 from rfl, ← Nat.pow_add, show 32 + (j - 32) = j by omega]
   have e' : q * 2 ^ (j + 1) = 4294967296 * (q * 2 ^ (j - 32 + 1)) := by
     rw [Nat.pow_succ, e, Nat.pow_succ]
-    simp only [Nat.mul_comm, Nat.mul_left_comm, Nat.mul_assoc]
+    simp only [Nat.mul_comm, Nat.mul_assoc]
   have e2 : (q * 2 ^ (j - 32 + 1) ||| 2 ^ (j - 32)) = q * 2 ^ (j - 32 + 1) + 2 ^ (j - 32) :=
     or_add (by rw [Nat.pow_succ]; have := Nat.two_pow_pos (j - 32); omega)
   rw [e', e, Nat.mod_eq_of_lt hlt, Nat.mul_div_cancel_left _ (by decide), e2]
