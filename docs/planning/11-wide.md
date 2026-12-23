@@ -9,7 +9,8 @@ words, and the operations on it become calls of functions. The end-to-end
 theorem for the driver, `driver_compile_exit_init`, covers only programs
 the lowering leaves as they are (`Wide.narrowProg`). This note says how the
 lowering is proved. The theorem without that hypothesis is
-`driver_compile_exit_wide` (`safecc/EndToEndWide.lean`).
+`driver_compile_exit_room` (`safecc/EndToEndWide.lean`); its older form
+`driver_compile_exit_wide` has a premise about the lowered program.
 
 ## The statement
 
@@ -164,8 +165,8 @@ nothing to show. Three things remain.
   objects are outside the fragment (`okProg`). Two ways to include them:
   let the core semantics emit two events on targets of 32 bits (a change
   of a locked definition, and right for the hardware), or relate the
-  traces by splitting. The first is better. It is left open; a volatile
-  object of up to 32 bits, device registers included, is in.
+  traces by splitting. It is left open; a volatile object of up to 32
+  bits, device registers included, is in.
 
 ## The lowering without temporaries
 
@@ -237,31 +238,36 @@ convert pointers to integers (above). The tests of
 
 ## The hypotheses of the end-to-end theorem
 
-`driver_compile_exit_wide` has the hypotheses of
-`driver_compile_exit_init`, with these differences.
+`driver_compile_exit_room` has the hypotheses of
+`driver_compile_exit_init`, with these differences. It has none about the
+lowered program.
 
 * `hw`: `okProg` in place of `narrowProg`, and only for a program that the
   lowering changes (`Wide.changes`). By computation.
 * `hi`: the memory the source defines (`InitMem`) lists the functions of
   the lowering (`Wide.addedFuns`) before the others. By computation. The
   theorem says in its conclusion that the initializations succeed from it.
-* For a program that is changed, the statement about the process has the
-  premise that no run of the lowered program runs out of memory, for the
-  answers `I` of the devices it is about. One run that returns is enough
-  (`Wide.no_limit`).
+* The start (`hst`), `hi` and the room for frames of the surface program
+  are those of `Wide.userPlatform` (above).
+
+`driver_compile_exit_wide` is the older form. There the C program runs on
+the whole platform, and for a program that is changed the statement about
+the process has the premise that no run of the lowered program runs out of
+memory, for the answers `I` of the devices it is about. One run that
+returns is enough (`Wide.no_limit`). Neither form follows from the other: a
+program that needs the last bytes of the memory may meet the hypotheses of
+this one only. Both have a version for floating types (`_fp`).
 
 What `lower` checks itself is no hypothesis: that no two functions have one
 name, and that no name of the program is one of the lowering.
 `safecc_tests/EndToEndWide.lean` has a program with all of it discharged by
-the kernel, up to the exit status of the process.
+the kernel, up to the exit status of the process, for both forms; for
+`driver_compile_exit_room` that is for all answers of the devices.
 
 ## What is not done
 
 * **Volatile objects of 64 bits** (above): decide how the core semantics
-  counts an access on a target of 32 bits; then `vld` and `vst` are two
-  more made functions, of the kind of `upd`.
-* **Memory** in the end-to-end theorem: it still has the premise, and not
-  yet the form of `forTarget_room`.
+  counts an access on a target of 32 bits.
 * **That `memNeed` always has a value** is computed for each program, not
   proved for all.
 * **The compiler with run-time checks** has a lowering of its own

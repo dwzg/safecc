@@ -10,8 +10,12 @@ the kernel (`decide +kernel`): the elaborator, the lowering and the
 compiler succeed, the program is changed by the lowering and is one for
 which that is proved (`Wide.okProg`), the memory the source defines
 exists, `main` returns 3 in the surface semantics from it, and the lowered
-program does not stop at a limit. The conclusion: the process of the
+program does not run out of memory. The conclusion: the process of the
 executable exits with status 3 and does nothing else.
+
+`driver_compile_exit_room` is instantiated for the same program (`Room`).
+It needs nothing about the run of the lowered program, and gives the
+conclusion for all answers of the devices.
 -/
 
 namespace EndToEndWideTests
@@ -181,6 +185,93 @@ theorem exits_3 :
   rw [v_eq] at hT
   rw [show (o.cfg T).withInput input = o.cfg T from Rv.Config.withInput_self _] at hS hT hD
   exact ⟨hS, hT, hD⟩
+
+/-! ## With the room for the functions set aside
+
+The same for `driver_compile_exit_room`, which has no condition on the
+lowered program: the C program runs with as much less memory as the added
+functions may need, and the statement holds for all answers of the
+devices. -/
+
+namespace Room
+
+/-- What the functions need: they have a bound, and there is room for it
+in frames. -/
+theorem need : ((Wide.memNeed pf.frame p1).any fun n => 0 < n.1 && 0 < n.2 && n.2 ≤ pf.frameRoom) = true := by
+  decide +kernel
+
+/-- The platform of the C program. -/
+abbrev pfU : Platform := Wide.userPlatform T p1 pf
+
+/-- It has less memory than that of the executable. -/
+theorem less : pf.floor < pfU.floor ∧ pfU.frameRoom < pf.frameRoom := by decide +kernel
+
+theorem startU_ok : okB (startProgram T prog pfU) = true := by decide +kernel
+def stU : Ctx Stmt × Mem × Pointer := getOk _ startU_ok
+
+theorem same_globals : stU.1.globals = st.1.globals := by decide +kernel
+theorem same_ptrs : (fun x => (stU.1.globals.lookup x).getD default) = ptrs := by rw [same_globals]; rfl
+
+def imU := (allocObjs T.dataModel (lu.2 ++ argvObjs (lu.1.lookup "main")) (emptyMem T.xlen pfU)).bind
+  (allocFuns ((Wide.addedFuns T p1 ++ Front.Fp.needed el.2).map (·.name) ++ startFuns lu.1))
+theorem imU_some : imU.isSome = true := by decide +kernel
+def mU : Mem := imU.get imU_some
+theorem initU : InitMem T.dataModel T.xlen pfU (lu.2 ++ argvObjs (lu.1.lookup "main"))
+    ((Wide.addedFuns T p1 ++ Front.Fp.needed el.2).map (·.name) ++ startFuns lu.1) mU :=
+  (Option.some_get imU_some).symm
+
+def m2 : Mem := { mU with frames := mU.frames + f.frame }
+
+/-- The program of the surface semantics, with less room for frames. -/
+def P : LProg :=
+  { funs := fun g => lu.1.lookup g, room := pfU.frameRoom, objs := lu.2, startFrame := o.pf.frame ".start" }
+
+theorem ret_ok : okB (ptrConvRun T.dataModel ((f.env P.sigs noCall []).enter.fpAt T.dataModel big)
+    (f.env P.sigs noCall []).enter.ret (qty T.dataModel (f.env P.sigs noCall []).enter big)
+    (fun m => qval T.dataModel (f.env P.sigs noCall []).enter m big) m2) = true := by
+  decide +kernel
+def ret : SV × Mem × BFoot := getOk _ ret_ok
+
+def v : SV := retConv T.dataModel f.ret ret.1
+def mEnd : Mem := lkillM [] { lkillM [] ret.2.1 with frames := (lkillM [] ret.2.1).frames - f.frame }
+
+theorem v_eq : v.toInt = 3 := by decide +kernel
+
+theorem returns : P.Returns T.dataModel (ptrs ".argv") mU v mEnd := by
+  refine ⟨0, noCall, f, (by simp [Justified, noCall]), (Option.some_get main_ok).symm, ?_⟩
+  rw [f_params]
+  refine ⟨(by decide +kernel), m2, [], m2, lkillM [] ret.2.1, by rw [f_params]; rfl, rfl,
+    .inl ⟨v, rfl, (by decide +kernel), ?_⟩, rfl⟩
+  rw [f_body]
+  refine .run (r0 := .jump (.ret (some (f.ret, v))) (lkillM [] ret.2.1)) ?_
+    (.pass fun _ _ h => nomatch h)
+  refine LExec.block (m1 := m2) (ps := []) rfl (.run (.stop (.run (.retv
+    (eq_getOk _ ret_ok)) (.pass fun _ _ h => nomatch h)) fun _ h => nomatch h)
+    (.pass fun _ _ h => nomatch h))
+
+/-- **The process exits with 3, whatever the devices answer**, and no run
+of the lowered program was needed to know it. -/
+theorem exits_3 (I : Rv.Input) :
+    let L := Rv.eflts ((o.cfg T).withInput I)
+    L.Safe s ∧ (∀ x tr, L.Terminates s x tr ↔
+      x = 3 ∧ tr = deviceEvents o.pf mEnd.events.reverse) ∧ ¬ L.Diverges s := by
+  have hlu : lunit T.dataModel o.pf.frame (fun x => (stU.1.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some lu := by
+    rw [same_ptrs]; exact Option.eq_some_of_isSome lunit_ok
+  obtain ⟨m1, h1, h⟩ := driver_compile_exit_room (t := T) (path := "main.c") (by simp [Target.all])
+    hlu hmain (eq_getOk _ prog_ok) (eq_getOk _ low_ok) (fun _ => proved)
+    (eq_getOk _ elab_ok) (eq_getOk _ comp_ok) (eq_getOk _ startU_ok) (Option.eq_some_of_isSome parse_ok) loads initU
+  have e : ∀ m : Mem, linitObjs T.dataModel ptrs lu.2 m = .ok m := fun m =>
+    linitObjs_none _ _ _ fun x hx => (obj x hx).1
+  rw [same_ptrs] at h1 h
+  obtain rfl : mU = m1 := Except.ok.inj ((e mU).symm.trans h1)
+  have hr : P.Returns T.dataModel (ptrs ".argv") (lprotect ptrs lu.2 mU) v mEnd := by
+    rw [lprotect_nc _ _ fun x hx => (obj x hx).2]; exact returns
+  have hT := (h v mEnd hr).2 I
+  rw [v_eq] at hT
+  exact hT
+
+end Room
 
 /-- The trace is empty: the program accesses no device. -/
 theorem trace : deviceEvents o.pf mEnd.events.reverse = [] := by decide +kernel

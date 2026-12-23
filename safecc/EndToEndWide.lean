@@ -20,42 +20,34 @@ open safecc.C safecc.C.Interp safecc.Front.Elab safecc.Compiler
 /-- The function that stands for one of the lowering has no floating type. -/
 theorem coreFun_dummy (g : FunDef) : Front.Fp.coreFun (Wide.dummy g) = Wide.dummy g := rfl
 
-/-- The theorem with any storage `st` of the operations on floating types
-that is the program's (`elabProgram_compile_exit_st`). -/
-theorem driver_compile_exit_wide_st {t : Target} {path : String} {tu : Ast.TransUnit}
+/-- **From the source to the core program with the functions of the lowering
+in front**, on any platform `U` with the frame sizes of the surface
+program: when the initializations have succeeded and `main` returns `v` in
+the surface semantics, it does in the core program
+(`linkedUnit_runStaticM`), whatever the devices answer. -/
+theorem driver_core_run {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
-    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
-    {s : Rv.State} (ht : t ∈ Target.all)
-    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+    {frame : String → Nat} {U : Platform} {ctx ctx2 : Ctx Stmt} {m : Mem} {p : Pointer} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel frame (fun x => (ctx.globals.lookup x).getD default)
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
     (he : Elab.elabProgram t [(path, tu)] = .ok p1)
     (hf : Front.forTarget t p1 = .ok prog)
-    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
-    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
-    (hc : compile t prog ly = .ok o)
-    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
-    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
-    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
-      (os ++ argvObjs (fs.lookup "main"))
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used)) (hUf : U.frame = frame)
+    (hst2 : startProgram t (Wide.withAdded t p1) U = .ok (ctx2, m, p)) (hg2 : ctx2.globals = ctx.globals)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen U (os ++ argvObjs (fs.lookup "main"))
       ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
     {st : FpStore} (hsto : ∀ ctx0, startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
-        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p) →
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) U = .ok (ctx0, m, p) →
       ∀ I, StoreOk (ctx0.withInput I) st) :
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
-    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
-               startFrame := o.pf.frame ".start", fst := st } : LProg).Returns t.dataModel
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := U.frameRoom, objs := os,
+               startFrame := frame ".start", fst := st } : LProg).Returns t.dataModel
             ((fun x => (ctx.globals.lookup x).getD default) ".argv")
             (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
-    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
-    (Wide.changes t p1 = true → ∀ k e,
-      runMain t prog ((Stk.stackPlatform o.pf o.top).withInput I) k = .error e → ¬ Wide.Lim e) →
-    let L := Rv.eflts ((o.cfg t).withInput I)
-    L.Safe s ∧
-      (∀ x tr, L.Terminates s x tr ↔
-        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
-      ¬ L.Diverges s := by
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input, ∃ N,
+      runMain t (Wide.withAdded t p1) (U.withInput I) N = .ok (.int .int v.toInt, m') := by
   obtain ⟨hps, hdm⟩ := psane_target ht
   have hsz : t.dataModel.sizeofInt = 4 ∧ t.dataModel.sizeofLongLong = 8 := by
     rcases hdm with e | e <;> rw [e] <;> decide
@@ -103,12 +95,10 @@ theorem driver_compile_exit_wide_st {t : Target} {path : String} {tu : Ast.Trans
           exact h3 g hg hy
         · exact .inl (hn2 y hy)
   -- the start of that program
-  obtain ⟨ctx2, hst2, hg2, -⟩ := Wide.forTarget_run ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl hst
-  obtain ⟨ctx0, hst0, hctx⟩ : ∃ ctx0, startProgram t P (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p) ∧
-      ctx.globals = ctx0.globals := by
-    have h1 := (Front.Fp.startProgram_core (pf := Stk.stackPlatform o.pf o.top) hsz hokP).1
+  obtain ⟨ctx0, hst0, hctx⟩ : ∃ ctx0, startProgram t P U = .ok (ctx0, m, p) ∧ ctx.globals = ctx0.globals := by
+    have h1 := (Front.Fp.startProgram_core (pf := U) hsz hokP).1
     rw [← hP, hst2] at h1
-    cases h2 : startProgram t P (Stk.stackPlatform o.pf o.top) with
+    cases h2 : startProgram t P U with
     | error e => rw [h2] at h1; cases h1
     | ok r =>
       obtain ⟨c, m2, q⟩ := r
@@ -120,28 +110,70 @@ theorem driver_compile_exit_wide_st {t : Target} {path : String} {tu : Ast.Trans
       (Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) := by
     simp [Wide.dummy, Function.comp_def]
   have run := fun (I : Rv.Input) =>
-    linkedUnit_runStaticM (prog := P) (pf := (Stk.stackPlatform o.pf o.top).withInput I) (ctx := ctx0.withInput I)
+    linkedUnit_runStaticM (prog := P) (pf := U.withInput I) (ctx := ctx0.withInput I)
       hps hdm hu hmain h0 hfront (by simp [P, Front.Fp.withFuns, List.append_assoc])
-      (Pipeline.startProgram_withInput I hst0) rfl (hsto ctx0 hst0 I)
+      (Pipeline.startProgram_withInput I hst0) hUf (hsto ctx0 hst0 I)
   rw [hnm] at run
   obtain ⟨m1, h1⟩ : ∃ m1, linitObjs t.dataModel (fun x => (ctx0.globals.lookup x).getD default) os m0 =
       .ok m1 := by
-    obtain ⟨m0', hi', hz, -⟩ := run (o.cfg t).platform.input
+    obtain ⟨m0', hi', hz, -⟩ := run U.input
     obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
     exact linitObjs_init hps hu (fun g hg => List.mem_append_right _ (List.mem_append_left _ hg)) hi hz
       (fun o ho => List.mem_append_left _ ho) (Nat.le_of_eq (xlen_target ht))
   refine ⟨m1, h1, fun v m' hr => ?_⟩
   have key : ∀ I : Rv.Input, t.dataModel.inRange .int v.toInt ∧ ∃ N,
-      runMain t P ((Stk.stackPlatform o.pf o.top).withInput I) N = .ok (.int .int v.toInt, m') := by
+      runMain t P (U.withInput I) N = .ok (.int .int v.toInt, m') := by
     intro I
     obtain ⟨m0', hi', -, -, hrun⟩ := run I
     obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
     obtain ⟨h2, N, hN⟩ := hrun v m' ⟨m1, h1, hr⟩
     exact ⟨h2, N, (hN N (Nat.le_refl N)).1⟩
-  refine ⟨(key (o.cfg t).platform.input).1, fun I hlim => ?_⟩
+  refine ⟨(key U.input).1, fun I => ?_⟩
   obtain ⟨-, N, hN⟩ := key I
   have hN := Front.Fp.runMain_core hsz hokP hN
   rw [← hP] at hN
+  exact ⟨N, hN⟩
+
+/-- The theorem with any storage `st` of the operations on floating types
+that is the program's (`elabProgram_compile_exit_st`). -/
+theorem driver_compile_exit_wide_st {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {st : FpStore} (hsto : ∀ ctx0, startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p) →
+      ∀ I, StoreOk (ctx0.withInput I) st) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start", fst := st } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    (Wide.changes t p1 = true → ∀ k e,
+      runMain t prog ((Stk.stackPlatform o.pf o.top).withInput I) k = .error e → ¬ Wide.Lim e) →
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨ctx2, hst2, hg2, -⟩ := Wide.forTarget_run ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl hst
+  obtain ⟨m1, h1, h⟩ := driver_core_run (U := Stk.stackPlatform o.pf o.top) ht hu hmain he hf h0 rfl hst2 hg2 hi hsto
+  refine ⟨m1, h1, fun v m' hr => ⟨(h v m' hr).1, fun I hlim => ?_⟩⟩
+  obtain ⟨N, hN⟩ := (h v m' hr).2 I
   obtain ⟨-, -, -, hsim⟩ := Wide.forTarget_run ht hf hw (pf := (Stk.stackPlatform o.pf o.top).withInput I) rfl
     (Pipeline.startProgram_withInput I hst)
   obtain ⟨k, m2, h2, h3⟩ := hsim hN hlim
@@ -228,6 +260,186 @@ theorem driver_compile_exit_wide_fp {t : Target} {path : String} {tu : Ast.Trans
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s :=
   driver_compile_exit_wide_st ht hu hmain he hf hw h0 hc hst hp hs hi fun c h I => by
+    rw [hst0] at h; cases h; exact storeOk_input I
+
+/-! ## Without a condition on the lowered program -/
+
+/-- The devices of a compiled program are above its objects or below its
+stack, which are in the address space. -/
+theorem compile_devices {t : Target} {prog : Program} {ly : Layout} {o : Compiled} (hc : compile t prog ly = .ok o) :
+    o.top ≤ 2 ^ t.xlen ∧ ∀ d ∈ o.pf.devices, 4096 ≤ d.1 ∧ (o.top ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ o.pf.floor) := by
+  unfold compile compileCfg at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  simp only at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i hlay
+  split at hc <;> try cases hc
+  rename_i hdev
+  split at hc <;> try cases hc
+  obtain ⟨h1, -, h2, h3⟩ := hlay
+  dsimp only [Layout.platform] at h1 h2 h3 hdev ⊢
+  refine ⟨by omega, fun d hd => ?_⟩
+  obtain ⟨h4, -, h5⟩ := hdev d hd
+  exact ⟨h4, h5.imp (fun h => by omega) (fun h => h)⟩
+
+theorem userPlatform_input (t : Target) (p : Program) (pf : Platform) (I : Rv.Input) :
+    Wide.userPlatform t p (pf.withInput I) = (Wide.userPlatform t p pf).withInput I := by
+  unfold Wide.userPlatform
+  rw [show (pf.withInput I).frame = pf.frame from rfl, show (pf.withInput I).frameRoom = pf.frameRoom from rfl]
+  split
+  · split
+    · split <;> rfl
+    · rfl
+  · rfl
+
+theorem userPlatform_frame (t : Target) (p : Program) (pf : Platform) :
+    (Wide.userPlatform t p pf).frame = pf.frame := by
+  unfold Wide.userPlatform
+  split
+  · split
+    · split <;> rfl
+    · rfl
+  · rfl
+
+/-- The theorem with any storage `st` of the operations on floating types
+that is the program's (`elabProgram_compile_exit_st`). -/
+theorem driver_compile_exit_room_st {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top))
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {st : FpStore} (hsto : ∀ ctx0, startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx0, m, p) →
+      ∀ I, StoreOk (ctx0.withInput I) st) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom,
+               objs := os,
+               startFrame := o.pf.frame ".start", fst := st } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨htop, hdev⟩ := compile_devices hc
+  obtain ⟨ctx2, ctx1, m', hst2, hg2, hstR, -⟩ := Wide.forTarget_room ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl
+    htop hdev hst
+  obtain ⟨m1, h1, h⟩ := driver_core_run (U := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) ht hu hmain he hf h0
+    (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top)) hst2 hg2 hi hsto
+  refine ⟨m1, h1, fun v m' hr => ⟨(h v m' hr).1, fun I => ?_⟩⟩
+  obtain ⟨N, hN⟩ := (h v m' hr).2 I
+  rw [← userPlatform_input] at hN
+  obtain ⟨-, -, -, -, -, -, hsim⟩ := Wide.forTarget_room ht hf hw (pf := (Stk.stackPlatform o.pf o.top).withInput I) rfl
+    htop hdev (by rw [userPlatform_input]; exact Pipeline.startProgram_withInput I hst)
+  obtain ⟨k, m2, h2, h3⟩ := hsim hN
+  rw [← h3]
+  exact compile_exit_of_runMain_input ht hc hstR hp hs I h2
+
+/-- **The C source to the process, for every program that the driver
+compiles in the fragment** (§5.1.2.2.3): as `driver_compile_exit_init`, for
+the program `p1` of `elabProgram` and the program `prog` that `forTarget`
+makes of it for the target, with 64-bit integers on RV32 and no condition
+on what `prog` does.
+
+On RV32 the lowering adds functions to a program that has 64-bit integers
+(`Wide.addedFuns`), and their calls need memory. So that the C program does
+not run out of it where the executable would not, or the other way round,
+it runs on a platform that has as much less (`Wide.userPlatform`): the
+memory for its objects ends `n.1` bytes above that of the executable, and
+its calls have `n.2` bytes less for their frames, where `n` is what the
+functions may need (`Wide.memNeed`), computed from the program. For a
+program that the lowering does not change (`Wide.changes`), and so on RV64,
+the platform is that of the executable, and this is
+`driver_compile_exit_init`. -/
+theorem driver_compile_exit_room {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top))
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom,
+               objs := os,
+               startFrame := o.pf.frame ".start" } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s :=
+  driver_compile_exit_room_st ht hu hmain he hf hw h0 hc hst hp hs hi fun _ _ _ => storeOk_none
+
+/-- **The same with floating types**: with the storage of the operations as
+in `elabProgram_compile_exit_fp`. -/
+theorem driver_compile_exit_room_fp {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top))
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx0, m, p)) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom,
+               objs := os,
+               startFrame := o.pf.frame ".start", fst := callStore ctx0 } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s :=
+  driver_compile_exit_room_st ht hu hmain he hf hw h0 hc hst hp hs hi fun c h I => by
     rw [hst0] at h; cases h; exact storeOk_input I
 
 end safecc.Front.Sem
