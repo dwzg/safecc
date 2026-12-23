@@ -131,9 +131,16 @@ caught it.
 
 Writing the proofs found faults in the compiler that the differential
 tests had not found. Each was fixed in the compiler, most with a
-regression test. The list below is collected from the commit messages.
-\todo{Check the history once more for faults found by proving that the
-commit messages describe in other words.}
+regression test. The history has \faultsAll{} faults that were in a commit
+and were found later (\lean{paper/data/faults.tsv}). In \faultsProof{} a
+proof failed or a theorem could not be stated; \faultsPlanning{} showed when
+the code was read or examples were run to plan a proof; \faultsCompare{} when
+a run was compared with another compiler or an expected value
+(\cref{sec:notfound}); and for \faultsUnknown{}, mended while the proofs were
+extended, the commit message does not say what showed them. The numbers do not
+compare proving with testing: what the tests found before a commit left no
+trace in the history. The list has the faults of the first two kinds that
+affected programs, and one of the last.
 
 \begin{itemize}
 \item \emph{An untagged structure in a declaration with two declarators}
@@ -159,6 +166,17 @@ struct { struct { char b; } in; long b; } x, y;
   complement, not on the low bit, that a compound assignment read its
   old value without checking the lvalue's kind, and that the value
   relation needed addresses below $2^{\mathrm{XLEN}}$.
+\item \emph{A local object with the name of a global one} (bf97c8c). The
+  elaborator gives a local \lean{x} that hides a global one another name in
+  the core program. It looked for a free name among too few candidates, and
+  took the last one without a check. In
+\begin{Verbatim}
+int x__1 = 5; int x;
+int main(void) { int x = 3; return x__1; }
+\end{Verbatim}
+  \lean{main} returned 3: the wrong value, without a message. No proof
+  failed. The function was read to plan the proof about declarations,
+  and the program above confirmed the suspicion.
 \item \emph{Tentative arrays of unknown size} (a5da49e). \lean{int a[];}
   with external linkage and no initializer in the unit was rejected,
   though §6.9.2p2 and EXAMPLE~2 of §6.9.2p5 complete it to one element
@@ -235,5 +253,3 @@ prove that both evaluations give that object. The lesson is to
 state the rule of the standard in the semantics directly, not the way in
 which the compiler meets it.
 
-\todo{Count the faults found by testing
-and by proving from the history, with a script, and quote the counts.}
