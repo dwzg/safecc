@@ -24,6 +24,7 @@ def run (src : String) (t : Target := Target.rv64) (fuel : Nat := 1000) (d : Nat
     | .error (.reject e) => s!"rejected: {e}"
     | .error .start => "start"
     | .error .outside => "outside"
+    | .error .wide => "wide"
     | .error .main => "main"
     | .error (.why (.err (.ub u))) => s!"undefined: {u.clause}"
     | .error (.why (.err .unseq)) => "undefined: unsequenced"
@@ -54,6 +55,13 @@ def fact : String :=
 #guard run "int main(int argc, char **argv) { return argc + (argv[0] == 0) + 5; }\n" == "6"
 -- floating types: the storage of the operations is computed (`fpStore`)
 #guard run "double d = 0.5; int main(void) { d = d * 3 + 1; return d * 2; }\n" == "5"
+-- 64-bit integers on RV32: from less memory than the executable has
+-- (`Wide.userPlatform`); not a volatile one, for which the lowering is not proved
+def square : String := "int main(void) { long long x = 3000000000; return x * x / 1000000000000000000; }\n"
+#guard run square == "9"
+#guard run square Target.rv32 == "9"
+#guard run "volatile long long x = 7; int main(void) { return x; }\n" == "7"
+#guard run "volatile long long x = 7; int main(void) { return x; }\n" Target.rv32 == "wide"
 -- outside the fragment
 #guard run "int main(void) { extern int x; return 0; }\n" == "outside"
 
