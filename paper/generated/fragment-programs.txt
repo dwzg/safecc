@@ -46,6 +46,7 @@ tests/Run/safe/array_loops.c
 tests/Run/safe/arrays.c
 tests/Run/safe/assigned_loop.c
 tests/Run/safe/call_chain.c
+tests/Run/safe/compound_call.c
 tests/Run/safe/const.c
 tests/Run/safe/const64.c
 tests/Run/safe/counted_struct.c
