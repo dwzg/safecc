@@ -5008,8 +5008,6 @@ int main(void) { static block_t pool[2]; struct s s = { 1, 2, 3, 4 }; struct b b
 #guard bothReject "int main(void) { register _Alignas(0) int x = 0; return x; }"
 -- the weaker of two specifiers has no effect (§6.7.5p6)
 #guard lunitOf "struct s { _Alignas(1) _Alignas(int) int b; }; int main(void) { return 0; }" == some ["main"]
--- alignment specifiers of objects are not of the fragment
-#guard lunitOf "_Alignas(8) char c; int main(void) { return c; }" == none
 
 /-! ### Floating types: objects, constants, loads, stores -/
 
@@ -5738,5 +5736,60 @@ def tdParam : List (String × Int) := [
 #guard bothReject "typedef int o[]; int f(o a[2]) { return 0; } int main(void) { return 0; }"
 #guard bothReject "typedef int o[]; int f(o a[2]); int main(void) { return 0; }"
 #guard bothReject "typedef int v[3]; int f(v a[2]); int f(int **a) { return 0; } int main(void) { return 0; }"
+
+/-! ### Alignment specifiers of objects with static storage duration (§6.7.5) -/
+
+/-- The objects of a unit that `lunit` reads, with the alignment that their
+declarations ask for. -/
+def alignsOf (src : String) : Option (List (String × Nat)) :=
+  (lunitIn (fun _ => default) src).map fun r => (r.2.drop 1).map fun o => (o.name, o.align)
+
+#guard alignsOf "_Alignas(16) char a[3]; static _Alignas(8) _Alignas(int) char b; _Alignas(0) int c; char d; int main(void) { return 0; }"
+  == some [("a", 16), ("b", 8), ("c", 0), ("d", 0)]
+#guard alignsOf "enum { N = 8 }; typedef double D; _Alignas(N * 2) char a[] = {1, 2}; const _Alignas(D) char b = 1; int main(void) { return 0; }"
+  == some [("a", 16), ("b", 8)]
+#guard (alignsOf "int main(void) { static _Alignas(16) char b[2] = {1}; static const _Alignas(long) short s; { static char b; } return 0; }").map
+  (·.map (·.2)) == some [16, 8, 0]
+-- the object is at an address of that alignment, for its address too, and of
+-- the size of its type
+def alignIn : List (String × Int) := [
+  ("char p; _Alignas(16) char a[3] = {1, 2, 3}; char q; int main(void) { return (int)((unsigned long)a % 16) + a[2] + sizeof a; }", 6),
+  ("char p = 1; static _Alignas(8) char a; char *q = &a; int main(void) { *q = 3; return (int)((unsigned long)&a % 8) + a; }", 3),
+  ("int f(void) { static char p = 1; static _Alignas(16) char n = 4; n++; return (int)((unsigned long)&n % 16) + n + p; } int main(void) { f(); return f(); }", 7),
+  ("struct s { char c[2]; }; _Alignas(8) struct s a[2] = {{{1, 2}}, {{3, 4}}}; int main(void) { return a[1].c[1] + sizeof a; }", 8),
+  -- a declaration of a type with a tag in the block
+  ("int main(void) { static _Alignas(8) struct s { char c; } a = {5}; struct s b = a; return b.c + (int)((unsigned long)&a % 8); }", 5),
+  -- an object so aligned may be accessed as one of a stricter type (§6.3.2.3p7)
+  ("_Alignas(8) char a[8]; int main(void) { return (long *)(void *)a == 0; }", 0),
+  ("_Alignas(8) char a[8]; long *p = (long *)(void *)a; int main(void) { return p == 0; }", 0)]
+#guard alignIn.all fun p => (lunitOf p.1).isSome && coreRun p.1 == some p.2
+-- without the alignment that conversion may be undefined, so it is no
+-- constant of the fragment
+#guard lunitOf "char a[8]; long *p = (long *)(void *)a; int main(void) { return p == 0; }" == none
+-- the memory of the start-up is that of the surface semantics: an object of
+-- 3 bytes, at a multiple of 16
+#guard (allocObjs dm [{ name := "a", ty := .array (.int .char) 3, init := none, σ := { ids := fun _ => none }, align := 16 }]
+  ((Mem.empty 64).alloc .object 1 1 false []).get!.1).map (fun m => (m.allocs.getLast?.map fun a => (a.base % 16, a.size))) == some (some (0, 3))
+-- outside: another declaration of the object, automatic objects, a specifier
+-- before `static` in a block, a type defined in the declaration at file scope
+def alignOut : List (String × Int) := [
+  ("_Alignas(8) char a; extern char a; int main(void) { return a; }", 0),
+  ("extern _Alignas(8) char a; _Alignas(8) char a = 2; int main(void) { return a; }", 2),
+  ("int main(void) { _Alignas(8) char a = 3; return a; }", 3),
+  ("int main(void) { _Alignas(8) static char a = 3; return a; }", 3),
+  ("_Alignas(8) struct s { char c; } a = {4}; int main(void) { return a.c; }", 4),
+  ("int main(void) { return *(_Alignas(8) char[1]){5}; }", 5)]
+#guard alignOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
+-- an alignment that is none, or less than the type needs (§6.7.5p3, p4), a
+-- function, a typedef name, `register` (§6.7.5p2)
+#guard bothReject "_Alignas(3) char a; int main(void) { return 0; }"
+#guard bothReject "_Alignas(2) int a; int main(void) { return 0; }"
+#guard bothReject "_Alignas(4) long a[2]; int main(void) { return 0; }"
+#guard bothReject "_Alignas(1) int a[] = {1}; int main(void) { return 0; }"
+#guard bothReject "int main(void) { static _Alignas(2) int a; return 0; }"
+#guard bothReject "int main(void) { static _Alignas(24) char a; return 0; }"
+#guard bothReject "static _Alignas(8) int f(void); int main(void) { return 0; }"
+#guard bothReject "int main(void) { typedef _Alignas(8) char t; return 0; }"
+#guard bothReject "char c; _Alignas(c) char a; int main(void) { return 0; }"
 
 end SemTests

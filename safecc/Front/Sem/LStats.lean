@@ -152,7 +152,9 @@ theorem statsI_stats : ∀ (σ : PEnv) (nm : String → Option String) (items : 
               have e1 := (lstatDecl_stats_eq hs).1
               have h0 : S (Elab.statName x σ1.ntag) = σ1.stats (Elab.statName x σ1.ntag) := by
                 rw [e1]; exact h _ (List.mem_cons_self ..)
-              simp only [List.map_cons]
+              have e0 : lstatAl dm { σ with stats := S } d = lstatAl dm σ d :=
+                lstatAl_sim (stats_sim S σ) d
+              simp only [List.map_cons, e0]
               congr 1
               · simp only [lstatObj, LObj.setStats, h0]; rfl
               · rw [h0]

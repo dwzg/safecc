@@ -177,7 +177,7 @@ defined as if with the initializer `{ 0 }`, so its array has one element. -/
 def completeTentative (d : GlobalObj) : GlobalObj :=
   match d.ty.ty with
   | .array e 0 =>
-    if d.tentative && d.init.isNone && !d.internal && d.cty.isNone then
+    if d.tentative && d.init.isNone && !d.internal then
       { d with ty := { d.ty with ty := .array e 1 } } else d
   | _ => d
 
@@ -277,7 +277,9 @@ def link (s : St) : Except String (Program × List String) := do
           throw s!"the object '{x}' is declared with an alignment specifier in {file g.unit} that \
             its definition in {file d.unit} does not have (C17 6.7.5p7)"
       globals := globals.push
-        { name := d.name, ty := d.cty.getD d.ty.ty, readOnly := d.ty.const, init := d.init.getD [] }
+        { name := d.name, ty := d.ty.ty, readOnly := d.ty.const, init := d.init.getD [],
+          -- §6.7.5p6: the strictest alignment its declarations ask for
+          align := group.foldl (fun a g => max a g.align) 0 }
     | g :: h :: _ =>
       throw s!"the object '{x}' is defined in {file g.unit} and in {file h.unit} (C17 6.9p5)"
   -- the structure that holds a `long double`, before the types that have
@@ -329,16 +331,6 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
       if multi then
         try unit catch e => throw s!"{file}: {e}"
       else unit
-    -- the core types of the objects that are declared with an alignment
-    -- (§6.7.5), in whichever unit
-    for o in (← get).objs do
-      let all := (← get).objs.toList
-      let a := if !multi then o.align else
-        (all.filter (·.name == o.name)).foldl (fun a o' => max a o'.align) 0
-      if a != 0 && (sizeAlign dm (← get).tenv o.ty.ty).isSome then
-        let cty ← alignedType o.ty.ty a
-        modify fun s => { s with objs := s.objs.map fun o' =>
-          if o'.name == o.name && o'.unit == o.unit then { o' with cty := some cty } else o' }
   -- the names are for the messages about several units: the program of
   -- one unit does not depend on the name of its file
   let files := if multi then (tus.map (·.1)).toArray else #[""]

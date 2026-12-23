@@ -1320,12 +1320,16 @@ theorem LMemOk.init {xlen : Nat} {pf : Platform} {objs os : List LObj} {fns : Li
   refine ⟨w2, (allocFuns_has fns h2).2, fun y sz al hy => ?_⟩
   simp only [ltab] at hy
   obtain ⟨o, hf, hsa⟩ := Option.bind_eq_some_iff.1 hy
+  obtain ⟨⟨sz0, al0⟩, hsa0, he⟩ := Option.map_eq_some_iff.1 hsa
+  cases he
+  clear hsa
   have ho := List.mem_of_find?_eq_some hf
   have hn : o.name = y := by simpa using List.find?_some hf
   subst hn
   obtain ⟨id, a, sz', al', hp, ha, hb, hsa', hsz, -, hk, hl, hro, hal, hlt⟩ := hz.1 o (hos o ho)
-  rw [hsa] at hsa'
+  rw [hsa0] at hsa'
   cases hsa'
+  dsimp only
   exact ⟨id, a, hp, ha, hb, by omega, hl, hk, hro, hal, by omega⟩
 
 /-- The initializations of the objects with static storage duration of

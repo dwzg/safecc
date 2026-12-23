@@ -194,7 +194,7 @@ def program (dm : DataModel) (p : Program) : String := Id.run do
   for f in p.funs do
     out := out ++ s!"{funHeader f};\n"
   for g in p.globals do
-    let q := if g.readOnly then "const " else ""
+    let q := (if g.align > 1 then s!"_Alignas({g.align}) " else "") ++ if g.readOnly then "const " else ""
     match initializer dm tenv g with
     | some i => out := out ++ s!"static {q}{declare g.ty g.name}{i};\n"
     | none => out := out ++ s!"#error \"cannot print initialiser of {g.name}\"\n"

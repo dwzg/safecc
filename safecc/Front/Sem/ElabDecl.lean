@@ -1471,6 +1471,7 @@ depend on where the objects in scope are, but for its own. -/
 theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
     (lstatItem dm σ.erase d).map PEnv.erase = (lstatItem dm σ d).map PEnv.erase := by
   unfold lstatItem
+  rw [lstatAl_sim σ.erase_sim d]
   rw [show σ.erase = σ.erase.withTy σ from rfl,
     lstatDecl_withTy _ _ _ _ σ.erase_sim.ids]
   rcases h : lstatDecl dm σ d with _ | ⟨σ1, x, t, c, i⟩

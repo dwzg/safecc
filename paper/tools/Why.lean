@@ -95,6 +95,8 @@ def es (e : Ast.Expr) : String := exprStr 4 e
 /-- The innermost subexpression of `e` that `iceT` does not take,
 though it takes its operands. -/
 def iceWhy (dm : DataModel) (σ : PEnv) : Ast.Expr → Ast.Expr
+  -- `offsetof` as `<stddef.h>` expands it (`offAddr`, §7.19p3): the whole
+  | e@(.cast _ (.unary "&" _)) => e
   | e@(.paren a) | e@(.unary _ a) | e@(.cast _ a) | e@(.sizeofE a) =>
     if (iceT dm σ a).isNone then iceWhy dm σ a else e
   | e@(.binary _ a b) =>
@@ -376,6 +378,8 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
                   match i with
                   | some (.expr e) => some (exprWhy dm σi l "initializer" e)
                   | _ => some { line := l, cat := "init:list", detail := x ++ " : " ++ ctyStr T }
+                else if !alOk dm σ1.tags T (lstatAl dm σ d) then
+                  some { line := l, cat := "decl:alignment", detail := x ++ " : " ++ ctyStr T }
                 else some { line := l, cat := "init:static", detail := x }
               | none =>
                 let (c, s) := blockDeclCat d
@@ -426,6 +430,7 @@ def fileDeclCat (d : Ast.Decl) : String × String :=
     else if kwIn specs "typedef" then
       (if specs.any (fun x => match x with | .su .. => true | _ => false) then
         "file:typedef-struct-definition" else "file:typedef", s)
+    else if specs.any isAl then ("file:alignas", s)
     else if kwIn specs "volatile" then ("file:volatile", s)
     else if kwIn specs "_Thread_local" then ("file:thread-local", s)
     else if specs.any (fun x => match x with | .su .. => true | _ => false) then
@@ -518,7 +523,12 @@ def unitWhy (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer
               | none =>
                 -- a static assertion that holds (`lassertOk`, §6.7.10)
                 if lassertOk dm σ dcl then unitWhy dm frame ptrs σ os rest
-                else match dcl with
+                else
+                -- an object with alignment specifiers (`lalObj`, §6.7.5)
+                match lalObj dm ptrs σ os rest dcl with
+                | some (σ1, os1) => unitWhy dm frame ptrs σ1 os1 rest
+                | none =>
+                match dcl with
                   | .assert e _ =>
                     if (iceT dm σ e).isSome then
                       { line := l, cat := "file:static-assert-fails", detail := es e }

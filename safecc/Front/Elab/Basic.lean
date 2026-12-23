@@ -76,8 +76,6 @@ structure GlobalObj where
   unit : Nat := 0
   /-- Whether the identifier has internal linkage (§6.2.2p3). -/
   internal : Bool := false
-  /-- The type of the core object, if it is not `ty` (`alignedType`). -/
-  cty : Option CType := none
   deriving Inhabited
 
 /-- A bit-field (§6.7.2.1p10) of declared integer kind `kind` and of

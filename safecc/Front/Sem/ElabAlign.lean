@@ -506,4 +506,70 @@ theorem LPack.addU_rest {q : LPack} {M : List Member × Nat × Nat}
     unfold LPack.close; split <;> (try split) <;> exact ⟨rfl, rfl⟩
   simp [LPack.add, hb.1, hb.2]
 
+/-! ## Alignment specifiers of objects -/
+
+/-- What the alignment `a` that the specifiers of a declaration ask for does
+to the object of the name `x` of the unit (§6.7.5p6): it is aligned as the
+strictest of its declarations asks. -/
+def setAl (x : Ident) (a : Nat) (s : Elab.St) : Elab.St :=
+  { s with objs := s.objs.map fun o =>
+      if (o.name == x && o.unit == s.unit) = true then { o with align := max o.align a } else o }
+
+/-- A declaration without an alignment specifier does nothing to it. -/
+theorem setAl_zero (x : Ident) (s : Elab.St) : setAl x 0 s = s := by
+  have : s.objs.map (fun o => if (o.name == x && o.unit == s.unit) = true then
+      { o with align := max o.align 0 } else o) = s.objs := by
+    conv => rhs; rw [← Array.map_id s.objs]
+    congr 1
+    funext o
+    split <;> simp
+  rw [setAl, this]
+
+/-- The check that alignment specifiers do not ask for less than the type
+needs (§6.7.5p4) leaves the state as it is. -/
+theorem checkAlignas_st {a : Nat} {t : CType} {w : String} {s s' : Elab.St} {u : Unit}
+    (h : checkAlignas a t w s = .ok (u, s')) : s' = s := by
+  unfold checkAlignas at h
+  simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at h
+  split at h
+  · cases h; rfl
+  obtain ⟨b, s1, h1, h'⟩ := stbind_ok h
+  clear h
+  rw [isComplete_eq] at h1
+  cases h1
+  split at h'
+  · cases h'; rfl
+  obtain ⟨n, s2, h2, h3⟩ := stbind_ok h'
+  clear h'
+  have e : s2 = s := by
+    unfold Elab.alignOf at h2
+    simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure] at h2
+    rcases hs : sizeAlign s.dm s.tenv (checkAlignas.elem t) with _ | p <;> rw [hs] at h2
+    · exact absurd h2 err_ok
+    · cases h2; rfl
+  subst e
+  split at h3
+  · exact absurd h3 err_ok
+  · cases h3; rfl
+
+/-- `static` does not matter to the alignment specifiers after it. -/
+theorem lalign_static {f : Ast.Spec → Option Nat} {ss ss' : List Ast.Spec} {o : Option Nat} {k : String}
+    (h : lalign f ss = some (o, ss')) :
+    lalign f (.storage k :: ss) = some (o, .storage k :: ss') := by
+  rw [lalign]
+  simp [isAl, isTagSpec, h]
+
+/-- What an object's alignment does not change: which names are those of
+objects and functions of the program. -/
+theorem setAl_isGlobalName (x : Ident) (a : Nat) (s : Elab.St) (c : Ident) :
+    (setAl x a s).isGlobalName c = s.isGlobalName c := by
+  simp only [Elab.St.isGlobalName, setAl]
+  congr 2
+  rw [Bool.eq_iff_iff, Array.any_eq_true, Array.any_eq_true]
+  simp only [Array.size_map, Array.getElem_map]
+  constructor <;> rintro ⟨i, hi, h⟩ <;> refine ⟨i, hi, ?_⟩
+  · revert h; split <;> exact id
+  · split <;> exact h
+
 end safecc.Front.Sem

@@ -338,50 +338,47 @@ def statMid (s : Elab.St) (x : String) (t : CType) (c : Qual) (ib : Option Strin
     ids := bindIds s.ids x (.var (statName x s.tagCount) ⟨t, c.const, c.volatile⟩ true)
     inlBad := ib }
 
-/-- What a declaration without an alignment specifier does to the
-alignment of the object `n` of the unit: nothing. -/
-def noAlign (n : Ident) : E Unit := modify fun s =>
+/-- What the alignment specifiers of a declaration that ask for the
+alignment `a` do to the object `n` of the unit (`setAl`, §6.7.5p6). -/
+def alignAs (n : Ident) (a : Nat) : E Unit := modify fun s =>
   { s with objs := s.objs.map fun o =>
-      if (o.name == n && o.unit == s.unit) = true then { o with align := max o.align 0 } else o }
+      if (o.name == n && o.unit == s.unit) = true then { o with align := max o.align a } else o }
 
-theorem noAlign_ok {n : Ident} {s s' : Elab.St} {u : Unit} (h : noAlign n s = .ok (u, s')) :
-    s' = s := by
-  have hal : s.objs.map (fun o => if (o.name == n && o.unit == s.unit) = true then
-      { o with align := max o.align 0 } else o) = s.objs := by
-    conv => rhs; rw [← Array.map_id s.objs]
-    congr 1
-    funext o
-    split <;> simp
-  simp only [noAlign, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+theorem alignAs_ok {n : Ident} {a : Nat} {s s' : Elab.St} {u : Unit} (h : alignAs n a s = .ok (u, s')) :
+    s' = setAl n a s := by
+  simp only [alignAs, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  rw [← h.2, hal]
+  exact h.2.symm
 
+set_option maxHeartbeats 800000 in
 /-- A declaration of an object of the fragment in a block with `static`
 (§6.2.4p3), whose specifiers give the type of the declaration without it
 (`hsp`): no core statement; the object of the program that `newStat`
 names, with the items of its constant initializer (`staticInit`,
-§6.7.9p4), if any, in which its identifier is in scope (§6.2.1p7). -/
+§6.7.9p4), if any, in which its identifier is in scope (§6.2.1p7), with the
+alignment `a` that the alignment specifiers ask for (§6.7.5p6). -/
 theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs specs' : List Ast.Spec}
     {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Qual} {init : Option Ast.Init}
-    {s0 s s' : Elab.St} {out : List Stmt}
+    {s0 s s' : Elab.St} {out : List Stmt} {a : Nat} {al : Bool}
     (hia : SizeOk sz s)
     (hd : ldecl sz st td (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
-        info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "static" })
+        info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "static",
+                 align := a, alignas := al })
     (ht : TagsOk st s) (htd : TdOk td s.ids)
     (hl : 2 ≤ s0.ids.length) (hft : isFunc t = false)
     (h : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
     out = [] ∧ s.objs.any (·.name == statName x s.tagCount) = false ∧
       s.funSigs.any (·.name == statName x s.tagCount) = false ∧
-    ∃ ib, match init with
-    | none => s' = statMid s x t c ib
+    ∃ ib s2, s' = setAl (statName x s.tagCount) a s2 ∧ match init with
+    | none => s2 = statMid s x t c ib
     | some i => ∃ i0 items ty' s9 T2 s10, unbraceAt t i0 = i ∧
         staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (statMid s x t c ib) = .ok ((items, ty'), s9) ∧
         declareObj x (statName x s.tagCount) { ty := ty', const := c.const, volatile := c.volatile } (some items) false s9 =
           .ok (T2, s10) ∧
-        s' = { s10 with ids := bindIds s10.ids x (.var (statName x s.tagCount) T2 true) } := by
+        s2 = { s10 with ids := bindIds s10.ids x (.var (statName x s.tagCount) T2 true) } := by
   obtain ⟨specs0, dr, i0, he0, hi, hdr⟩ := ldecl_some hd
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr
   simp only [Ast.Decl.decl.injEq] at he0
@@ -404,6 +401,14 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
   obtain ⟨⟨st', s4⟩, h4, h⟩ := bind_ok.1 h3
   obtain ⟨⟨di, s5⟩, h5, h4⟩ := bind_ok.1 h4
   obtain ⟨rfl, rfl⟩ := hD s1 hia ht htd _ _ _ h5
+  cases al
+  case' true =>
+    simp only [hft, Bool.false_eq_true, ↓reduceIte, Bool.or_self,
+      show (some "static" == some "typedef") = false by decide,
+      show (some "static" == some "register") = false by decide] at h4
+    obtain ⟨u0, s50, h50, h4⟩ := stbind_ok h4
+    cases checkAlignas_st h50
+  all_goals
   simp only [hft, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, Option.some.injEq, Bool.or_self,
     show ¬("static" = "typedef") by decide, show ¬("static" = "extern") by decide] at h4
   obtain ⟨u, s6, h6, h4⟩ := stbind_ok h4
@@ -439,11 +444,11 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
       | some i => StateT.bind (staticInit { ty := t, const := c.const, volatile := c.volatile } i) fun r =>
           StateT.bind (declareObj x (statName x s5.tagCount) { ty := r.2, const := c.const, volatile := c.volatile } (some r.1) false)
             fun T => StateT.bind (bindId x (.var (statName x s5.tagCount) T true)) fun _ =>
-              StateT.bind (noAlign (statName x s5.tagCount)) fun _ => StateT.pure (ForInStep.yield [])
+              StateT.bind (alignAs (statName x s5.tagCount) a) fun _ => StateT.pure (ForInStep.yield [])
       | none => if isIncompleteArray t = true then
             StateT.bind (err s!"the object '{x}' has the incomplete type {t} (C17 6.7p7)" : E Unit) fun _ =>
-              StateT.bind (noAlign (statName x s5.tagCount)) fun _ => StateT.pure (ForInStep.yield [])
-          else StateT.bind (noAlign (statName x s5.tagCount)) fun _ => StateT.pure (ForInStep.yield []) :
+              StateT.bind (alignAs (statName x s5.tagCount) a) fun _ => StateT.pure (ForInStep.yield [])
+          else StateT.bind (alignAs (statName x s5.tagCount) a) fun _ => StateT.pure (ForInStep.yield []) :
         E (ForInStep (List Stmt))) (statMid s5 x t c ib) = .ok (st', s4) := by
     split at h4
     · obtain ⟨u3, s12, h12, h4⟩ := stbind_ok h4
@@ -460,12 +465,12 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
     split at h4
     · exact absurd h4 err_bind_ok
     obtain ⟨u3, s12, h12, h4⟩ := stbind_ok h4
-    cases noAlign_ok h12
+    obtain rfl := alignAs_ok h12
     simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
     obtain ⟨rfl, rfl⟩ := h4
     simp only [pure] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, hno, hnf, ib, rfl⟩
+    exact ⟨rfl, hno, hnf, ib, _, rfl, rfl⟩
   | some i1 =>
     simp only at h4
     obtain ⟨⟨items, ty'⟩, s9, h9, h4⟩ := stbind_ok h4
@@ -475,13 +480,13 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
       Except.pure, Except.ok.injEq, Prod.mk.injEq] at h14
     obtain ⟨-, rfl⟩ := h14
     obtain ⟨u3, s12, h12, h4⟩ := stbind_ok h4
-    cases noAlign_ok h12
+    obtain rfl := alignAs_ok h12
     simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
     obtain ⟨rfl, rfl⟩ := h4
     simp only [pure] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨rfl, hno, hnf, ib, i1, items, ty', s9, T2, s13, rfl, h9, h13, ?_⟩
-    rcases hids : s13.ids with _ | ⟨f, fs⟩ <;> simp only [bindIds]
+    refine ⟨rfl, hno, hnf, ib, _, ?_, i1, items, ty', s9, T2, s13, rfl, h9, h13, rfl⟩
+    rcases hids : s13.ids with _ | ⟨f, fs⟩ <;> simp only [bindIds, setAl]
 
 /-- The agreement of scopes after a declaration of an object with static
 storage duration in a block: its identifier denotes the object of the
@@ -605,32 +610,46 @@ theorem statSpecs_ok (hs : PSane dm) {d d' : Ast.Decl} {σ2 : PEnv} {s s' : Elab
     (h2 : lstatTy dm σ d = some (σ2, d')) (h3 : ldecl (lsizeT dm σ2) σ2.stags σ2.tds d' = some r)
     (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s) (hl2 : 2 ≤ s.ids.length)
     (hct : TExt σ2.tags ctx.tenv) (heq : elabDecl d s = .ok (out, s')) :
-    ∃ specs specs' ds S, d = .decl (.storage "static" :: specs) ds ∧ d' = .decl specs' ds ∧
+    ∃ specs specs' ds S al, d = .decl (.storage "static" :: specs) ds ∧ d' = .decl specs' ds ∧
       (∀ info s1, elabSpecs fuel (.storage "static" :: specs) s = .ok (info, s1) → s1 = S ∧
         ∀ ps t0 c0, lbaseP σ2.stags σ2.tds specs' ps = some (t0, c0) →
-          info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "static" }) ∧
+          info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "static",
+                   align := lstatAl dm σ d, alignas := al }) ∧
       HereAg σ2 S ∧ IKeeps σ σ2 s S ∧ S.ids = s.ids ∧ S.blocks = s.blocks ∧ S.used = s.used ∧
       (∀ c, S.isGlobalName c = s.isGlobalName c) ∧ S.switches = s.switches ∧ S.objs = s.objs ∧
       ∀ env', PAgrees dm σ s ctx env' → PAgrees dm σ2 S ctx env' := by
-  obtain ⟨specs, ds, rfl, ⟨rfl, rfl⟩ | ⟨pre, u, o, members, hpre, rfl, hdb, rfl⟩⟩ := lstatTy_some h2
-  · refine ⟨specs, specs, ds, s, rfl, rfl, fun info s1 h1 => ?_, hh, (PKeeps.refl _).ikeeps ha.tyAg,
+  obtain ⟨specsA, ds, al, specs, rfl, hal, hcase⟩ := lstatTy_some h2
+  -- the elaborator's specifiers are those without the alignment specifiers
+  have hAl : ∀ {info s1}, elabSpecs fuel (.storage "static" :: specsA) s = .ok (info, s1) →
+      ∃ info', elabSpecs fuel (.storage "static" :: specs) s = .ok (info', s1) ∧
+        info = { info' with align := lstatAl dm σ (.decl (.storage "static" :: specsA) ds),
+                            alignas := al.isSome } := by
+    intro info s1 h1
+    have := elabSpecs_lalign (sizeOk_lsizeT hs.sane ha.sz) ha.stag ha.tdef ha.dm ha.tenv
+      (lalign_static hal) h1
+    simpa only [lstatAl, hal, Option.bind_some] using this
+  rcases hcase with ⟨rfl, rfl⟩ | ⟨pre, u, o, members, hpre, rfl, hdb, rfl⟩
+  · refine ⟨specsA, specs, ds, s, al.isSome, rfl, rfl, fun info s1 h1 => ?_, hh, (PKeeps.refl _).ikeeps ha.tyAg,
       rfl, rfl, rfl, fun _ => rfl, rfl, rfl, fun _ h => h⟩
     obtain ⟨x, t, c, i⟩ := r
     obtain ⟨ps, ⟨t0, c0⟩, hb⟩ := ldecl_lbaseP h3
-    obtain ⟨rfl, rfl⟩ := elabSpecs_stor (by decide) hb ha.stag ha.tdef h1
+    obtain ⟨info', h1', rfl⟩ := hAl h1
+    obtain ⟨rfl, rfl⟩ := elabSpecs_stor (by decide) hb ha.stag ha.tdef h1'
     refine ⟨rfl, fun ps' t0' c0' hb' => ?_⟩
-    obtain ⟨-, e⟩ := elabSpecs_stor (k := "static") (by decide) hb' ha.stag ha.tdef h1
-    exact e
+    obtain ⟨-, e⟩ := elabSpecs_stor (k := "static") (by decide) hb' ha.stag ha.tdef h1'
+    rw [e]
   · obtain ⟨x, t, c, i⟩ := r
     obtain ⟨specs0, dr, i0, he0, -, -⟩ := ldecl_some h3
     simp only [Ast.Decl.decl.injEq] at he0
     obtain ⟨-, rfl⟩ := he0
-    obtain ⟨info, s1, h1⟩ := elabDecl_specs heq
+    obtain ⟨infoA, s1, h1A⟩ := elabDecl_specs heq
+    obtain ⟨info, h1, -⟩ := hAl h1A
     rw [show fuel = 99998 + 1 + 1 from rfl] at h1
     obtain ⟨t', S, hS⟩ := elabSpecs_storSu_ok (by decide) hpre h1
     obtain ⟨c1, rfl, hst1, hx1, hh1, k1, hi1, hb1, hu1, hg1, hsw1, hob1, hA⟩ :=
       elabStruct_block hs ha hh hl2 hdb hct hS
-    refine ⟨_, _, _, S, rfl, rfl, fun info' s2 h2' => ?_, hh1, k1, hi1, hb1, hu1, hg1, hsw1, hob1, hA⟩
+    refine ⟨_, _, _, S, al.isSome, rfl, rfl, fun infoB s2 h2B => ?_, hh1, k1, hi1, hb1, hu1, hg1, hsw1, hob1, hA⟩
+    obtain ⟨info', h2', rfl⟩ := hAl h2B
     rw [show fuel = 99998 + 1 + 1 from rfl] at h2'
     obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS hpre h2'
     exact ⟨rfl, fun _ t0 c0 hb => by
@@ -662,7 +681,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
     IKeeps σ2 (σ2.nextStat.bind x (.obj T c p)) S s2 ∧
       (∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm (σ2.nextStat.bind x (.obj T c p)) s2 ctx env') ∧
       s2.tags = S.tags ∧ s2.blocks = S.blocks ∧ s2.ids.length = S.ids.length ∧
-      ∀ nm, ∃ g, s2.objs = S.objs.push g ∧ StatAt dm ctx S.unit (lstatObj dm nm σ2 x t c i) g := by
+      ∀ nm, ∃ g, s2.objs = S.objs.push g ∧ StatAt dm ctx S.unit (lstatObj dm nm σ2 x t c i 0) g := by
   have hcn : S.tagCount = σ2.ntag := ha.cnt
   have hpg : ctx.globals.lookup (statName x σ2.ntag) = some p := ha.stat _ _ hsp
   obtain ⟨f, fs, hids⟩ : ∃ f fs, S.ids = f :: fs := by
@@ -688,7 +707,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
     subst hs2
     obtain rfl : t = T := hT
     refine ⟨kM, hM, rfl, rfl, kM.len, fun nm => ⟨_, rfl, ?_⟩⟩
-    exact ⟨by rw [hcn]; rfl, rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+    exact ⟨by rw [hcn]; rfl, rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
   | some i =>
     obtain ⟨i0, items, ty', s9, T2, s10, rfl, h9, h10, rfl⟩ := hs2
     obtain ⟨hio1, hst⟩ := hio _ rfl
@@ -764,13 +783,85 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
         exact congrArg (fun f => (f, _)) this,
         ha3.tyAg, TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩,
       hA, k9.tags, k9.blocks, by simp [bindIds, hi9, hids], fun nm => ⟨_, rfl, ?_⟩⟩
-    refine ⟨by rw [hcn]; rfl, ?_, rfl, rfl, rfl, rfl, .inr ⟨t, _, i0, _, _, _, env, items, rfl, rfl, rfl,
+    refine ⟨by rw [hcn]; rfl, ?_, rfl, rfl, rfl, .inr ⟨t, _, i0, _, _, _, env, items, rfl, rfl, rfl,
       ?_, h9, ?_⟩⟩
     · simp only [lstatObj, hT]
     · simp only [lstatObj]
       rw [PEnv.bind_obj_ecs]; rfl
     · simp only [lstatObj, hsp, Option.getD_some]
       exact haM
+
+/-- What `statDecl_state` says holds after the object gets the alignment `a`
+that its declaration asks for (§6.7.5p6). -/
+theorem statDecl_al {σ2 σ3 : PEnv} {S s2 : Elab.St} {n : Ident} {a : Nat}
+    (hk : IKeeps σ2 σ3 S s2)
+    (hA : ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm σ3 s2 ctx env')
+    (ha : PAgrees dm σ2 S ctx env) :
+    IKeeps σ2 σ3 S (setAl n a s2) ∧
+      ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm σ3 (setAl n a s2) ctx env' := by
+  have h1 : ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm σ3 (setAl n a s2) ctx env' := fun env' h =>
+    (hA env' h).same rfl rfl rfl rfl rfl rfl rfl rfl (setAl_isGlobalName n a s2) rfl rfl rfl rfl
+  refine ⟨⟨hk.ids, hk.len, hk.dm, hk.guard, hk.swk, hk.ret, hk.used,
+    fun c h => (setAl_isGlobalName n a s2 c).trans (hk.glob c h), hk.tags, hk.tlen, ?_, (h1 env ha).tyAg,
+    hk.ext, hk.undot⟩, h1⟩
+  rw [← hk.prog]
+  simp only [progOf', show (setAl n a s2).isGlobalName = s2.isGlobalName from
+    funext (setAl_isGlobalName n a s2)]
+  rfl
+
+/-- The object that a block declares, with the alignment `a` that its
+declaration asks for. -/
+theorem statAt_al {S s2 : Elab.St} {g : GlobalObj} {a : Nat} {n : Ident} {nm : String → Option String}
+    {σ2 : PEnv} {x : String} {t : CType} {c : Qual} {i : Option Ast.Init}
+    (ho : s2.objs = S.objs.push g) (hu : s2.unit = S.unit) (hn : n = statName x σ2.ntag)
+    (hno : S.objs.any (·.name == n) = false)
+    (hg : StatAt dm ctx S.unit (lstatObj dm nm σ2 x t c i 0) g) :
+    (setAl n a s2).objs = S.objs.push { g with align := a } ∧
+      StatAt dm ctx S.unit (lstatObj dm nm σ2 x t c i a) { g with align := a } := by
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hg
+  refine ⟨?_, h1, h2, h3, rfl, h5, h6⟩
+  have hgn : (g.name == n && g.unit == s2.unit) = true := by
+    rw [h1, h3, hu, hn]; simp [lstatObj]
+  have hga : max g.align a = a := by rw [h4]; simp [lstatObj]
+  simp only [setAl, ho, Array.map_push, hgn, ↓reduceIte, hga]
+  congr 1
+  conv => rhs; rw [← Array.map_id S.objs]
+  apply Array.map_congr_left
+  intro o hm
+  have := Array.any_eq_false.1 hno
+  obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.1 hm
+  simp [this j hj]
+
+/-- `statDecl_state` for a declaration whose alignment specifiers ask for the
+alignment `a` (§6.7.5p6). -/
+theorem statDecl_stateA (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : Elab.St} {x : String}
+    {t T : CType} {c : Qual} {i : Option Ast.Init} {p : Pointer} {ib : Option String} {a : Nat}
+    (ha : PAgrees dm σ2 S ctx env) (hT : ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i = T)
+    (hsp : σ2.stats (statName x σ2.ntag) = some p) (hot : objTy σ2.tags T = true)
+    (hio : ∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) T i' = true ∧
+      lstaticOk σ2.tags T i' = true)
+    (hno : S.objs.any (·.name == statName x S.tagCount) = false)
+    (hnf : S.funSigs.any (·.name == statName x S.tagCount) = false)
+    (hs2 : match i with
+      | none => s2 = statMid S x t c ib
+      | some i => ∃ i0 items ty' s9 T2 s10, unbraceAt t i0 = i ∧
+          staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (statMid S x t c ib) = .ok ((items, ty'), s9) ∧
+          declareObj x (statName x S.tagCount) { ty := ty', const := c.const, volatile := c.volatile } (some items) false s9 =
+            .ok (T2, s10) ∧
+          s2 = { s10 with ids := bindIds s10.ids x (.var (statName x S.tagCount) T2 true) }) :
+    IKeeps σ2 (σ2.nextStat.bind x (.obj T c p)) S (setAl (statName x S.tagCount) a s2) ∧
+      (∀ env', PAgrees dm σ2 S ctx env' →
+        PAgrees dm (σ2.nextStat.bind x (.obj T c p)) (setAl (statName x S.tagCount) a s2) ctx env') ∧
+      (setAl (statName x S.tagCount) a s2).tags = S.tags ∧
+      (setAl (statName x S.tagCount) a s2).blocks = S.blocks ∧
+      (setAl (statName x S.tagCount) a s2).ids.length = S.ids.length ∧
+      ∀ nm, ∃ g, (setAl (statName x S.tagCount) a s2).objs = S.objs.push g ∧
+        StatAt dm ctx S.unit (lstatObj dm nm σ2 x t c i a) g := by
+  obtain ⟨k2, hA2, ht2, hbl2, hle2, hg2⟩ := statDecl_state (ib := ib) hs hc ha hT hsp hot hio hno hnf hs2
+  obtain ⟨k3, hA3⟩ := statDecl_al (n := statName x S.tagCount) (a := a) k2 hA2 ha
+  refine ⟨k3, hA3, ht2, hbl2, hle2, fun nm => ?_⟩
+  obtain ⟨g, hg, hga⟩ := hg2 nm
+  exact ⟨_, statAt_al hg (congrArg (·.2.2.2.2.2.2.1) k2.prog) (by rw [ha.cnt]) hno hga⟩
 
 /-- A declaration of an object with static storage duration in a block
 (§6.2.4p3), then the block items `rest`, which the elaborator elaborates
@@ -793,7 +884,7 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
       (.obj (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p)) rest) :=
     tagsI_sim (scopeD_stat_sim hst) rest
   rw [hST.tags] at htx
-  obtain ⟨specs, specs', ds, S, rfl, rfl, hspec, hh2, k1, hi1, hb1, hu1, hg1, hsw1, hob1, hA⟩ :=
+  obtain ⟨specs, specs', ds, S, alf, rfl, rfl, hspec, hh2, k1, hi1, hb1, hu1, hg1, hsw1, hob1, hA⟩ :=
     statSpecs_ok hs h2 h3 ha hh hl2 ((tagsI_ext (σ2.nextStat.bind x _) rest).trans htx) heq
   generalize hT : ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i = T at *
   have hnl : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl (.storage "static" :: specs) ds) = none :=
@@ -818,10 +909,14 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
     · cases t <;> simp_all [isIncompleteArray, isFunc]
     · rw [ldim_complete (by simpa using hin)] at hT
       rw [hT]; exact objTy_isFunc hot
-  obtain ⟨rfl, hno, hnf, ib, hs2⟩ := elabDecl_blockStat (sizeOk_lsizeT hs.sane ha2.sz) h3 hspec ha2.stag ha2.tdef
+  obtain ⟨rfl, hno, hnf, ib, s2, rfl, hs2⟩ := elabDecl_blockStat (sizeOk_lsizeT hs.sane ha2.sz) h3 hspec ha2.stag ha2.tdef
     hl2 hft heq
-  obtain ⟨k2, hA2, ht2, hbl2, hle2, hg2⟩ := statDecl_state (ib := ib) (s2 := s2) hs hc ha2 hT hsp hot
+  obtain ⟨k2, hA2, ht2, hbl2, hle2, hg2⟩ := statDecl_stateA (ib := ib) hs hc ha2 hT hsp hot
     hio hno hnf (by cases i <;> exact hs2)
+  generalize setAl _ _ s2 = s2' at *
+  clear hs2
+  clear s2
+  rename Elab.St => s2
   have htx' : TExt (tagsI dm (σ2.nextStat.bind x (.obj T c p)) rest).tags ctx.tenv := htx
   obtain ⟨k3, hw3, D, hb3, hD, hn, hfr, hu, hag⟩ :=
     hq _ env _ cr s3 B hok' (hA2 env ha2) (hh2.congr ht2 rfl rfl) htx'
@@ -838,7 +933,7 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
     have hu1' : S.unit = s.unit := congrArg (·.2.2.2.2.2.2.1) k1.prog
     refine ⟨g :: gs, by rw [e3, hgo, hob1]; simp, ?_⟩
     have e : statsI dm σ nm (.decl l (.decl (.storage "static" :: specs) ds) :: rest) =
-        lstatObj dm nm σ2 x t c i :: statsI dm (σ2.nextStat.bind x (.obj T c p))
+        lstatObj dm nm σ2 x t c i (lstatAl dm σ (.decl (.storage "static" :: specs) ds)) :: statsI dm (σ2.nextStat.bind x (.obj T c p))
           (nmBind nm x (some (statName x σ2.ntag))) rest := by
       simp only [statsI, hnl, hti, hle, hltd, h1, hT, hsp, Option.getD_some]
     show StatsR dm ctx s.unit (statsI dm σ nm _) _

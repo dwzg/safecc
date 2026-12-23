@@ -644,7 +644,7 @@ def GlobalAt (dm : DataModel) (E : TypeEnv) (gl : List (Ident × Pointer)) (m : 
   ∃ p id a sz al, gl.lookup g.name = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
     a.base = p.addr ∧ sizeAlign dm E g.ty = some (sz, al) ∧ a.size = sz ∧
     a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-    a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m.limit
+    a.readOnly = false ∧ a.base % max (Nat.lcm al (max g.align 1)) 1 = 0 ∧ a.base + a.size < m.limit
 
 theorem GlobalAt.mono {E : TypeEnv} {gl gl' : List (Ident × Pointer)} {m m' : Mem}
     {g : GlobalVar} (h : GlobalAt dm E gl m g) (hl : gl'.lookup g.name = gl.lookup g.name)
@@ -680,7 +680,7 @@ theorem forIn_globals (hs : PSane dm) {E : TypeEnv} (hE : ∀ ci ∈ E, 0 < ci.s
       Except Stop (ForInStep (Mem × List (Ident × Pointer) × List (Ident × AllocId))))
     (s r : Mem × List (Ident × Pointer) × List (Ident × AllocId)),
     (∀ g s r, f g s = .ok r → ∃ m' id sz al, sizeAlign dm E g.ty = some (sz, al) ∧
-      s.1.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
+      s.1.alloc .object sz (Nat.lcm al (max g.align 1)) false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
       r = .yield (m', (g.name, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1, (g.name, id) :: s.2.2)) →
     (∀ g ∈ G, ∀ sz al, sizeAlign dm E g.ty = some (sz, al) →
       (sz : Int) ≤ dm.maxValue (pdKind dm)) →
@@ -777,7 +777,7 @@ def allocGs (dm : DataModel) (E : TypeEnv) : List GlobalVar → Mem → Option M
   | g :: gs, m =>
     match sizeAlign dm E g.ty with
     | some (sz, al) =>
-      match m.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) with
+      match m.alloc .object sz (Nat.lcm al (max g.align 1)) false (List.replicate sz (.byte 0 .empty)) with
       | some (m', _) => allocGs dm E gs m'
       | none => none
     | none => none
@@ -788,7 +788,7 @@ theorem forIn_allocGs {E : TypeEnv}
     (f : GlobalVar → Mem × List (Ident × Pointer) × List (Ident × AllocId) →
       Except Stop (ForInStep (Mem × List (Ident × Pointer) × List (Ident × AllocId))))
     (hf : ∀ g s r, f g s = .ok r → ∃ m' id sz al, sizeAlign dm E g.ty = some (sz, al) ∧
-      s.1.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
+      s.1.alloc .object sz (Nat.lcm al (max g.align 1)) false (List.replicate sz (.byte 0 .empty)) = some (m', id) ∧
       r = .yield (m', (g.name, ⟨.alloc id, m'.allocs[id]!.base⟩) :: s.2.1, (g.name, id) :: s.2.2)) :
     ∀ (G : List GlobalVar) (s r : Mem × List (Ident × Pointer) × List (Ident × AllocId)),
       forIn G s f = .ok r → allocGs dm E G s.1 = some r.1
@@ -857,7 +857,7 @@ theorem startProgram_globalsE {t : Target} {prog : Program} {pf : Platform} {ctx
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
         sizeAlign t.dataModel E g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-        a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
+        a.readOnly = false ∧ a.base % max (Nat.lcm al (max g.align 1)) 1 = 0 ∧ a.base + a.size < m0.limit) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
       (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
@@ -1098,7 +1098,7 @@ theorem startProgram_globalsRO {t : Target} {prog : Program} {pf : Platform} {ct
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
         sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-        a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
+        a.readOnly = false ∧ a.base % max (Nat.lcm al (max g.align 1)) 1 = 0 ∧ a.base + a.size < m0.limit) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
       (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧
@@ -1134,7 +1134,7 @@ theorem startProgram_globals {t : Target} {prog : Program} {pf : Platform} {ctx 
         p.prov = .alloc id ∧ m0.allocs[id]? = some a ∧ a.base = p.addr ∧
         sizeAlign t.dataModel [] g.ty = some (sz, al) ∧ a.size = sz ∧
         a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-        a.readOnly = false ∧ a.base % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
+        a.readOnly = false ∧ a.base % max (Nat.lcm al (max g.align 1)) 1 = 0 ∧ a.base + a.size < m0.limit) ∧
       (∀ x p, ctx.globals.lookup x = some p → x ∈ prog.globals.map (·.name)) ∧
       (∀ x y p q id, ctx.globals.lookup x = some p → ctx.globals.lookup y = some q →
         p.prov = .alloc id → q.prov = .alloc id → x = y) ∧

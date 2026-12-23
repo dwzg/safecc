@@ -73,6 +73,9 @@ structure LObj where
   σ : PEnv
   const : Bool := false
   volatile : Bool := false
+  /-- The strictest alignment that the declaration of the object asks for
+  (`_Alignas`, §6.7.5p6), or 0 if it asks for none. -/
+  align : Nat := 0
   /-- The name of the object with static storage duration that an
   identifier in scope in the initializer denotes, if it denotes one: at
   file scope the identifier itself; in a block, `none` for an object with
@@ -82,6 +85,11 @@ structure LObj where
 
 /-- The qualifiers of the type of the object (§6.7.3). -/
 abbrev LObj.qual (o : LObj) : Qual := ⟨o.const, o.volatile⟩
+
+/-- The alignment of the object, where that of its type is `al` (§6.2.8,
+§6.7.5p6): the least alignment that meets the requirement of the type and
+that of its declaration. -/
+def LObj.al (o : LObj) (al : Nat) : Nat := Nat.lcm al (max o.align 1)
 
 /-- A program: the definition of each function, by the name `PDen.fn`
 gives it, and the room for the frames of the calls in progress
@@ -746,17 +754,19 @@ declared type, which `linitIOk` and `lstaticOk` say is of the fragment.
 An array of unknown size is completed by its initializer (`ldim`,
 §6.7.9p22), or, without one, at the end of the unit (`lfill`,
 §6.9.2p2). The declaration is a definition unless it is declared with
-`extern` (§6.9.2p1, p2). The identifiers in scope after it and the
+`extern` (§6.9.2p1, p2). Its alignment specifiers ask for the alignment
+`al` (§6.7.5p6). The identifiers in scope after it and the
 objects. -/
 def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
-    (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) :
+    (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) (al : Nat := 0) :
     Option (PEnv × List (LObj × Bool)) :=
   let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let σ' := σ.bind x (.obj t c (ptrs x))
   if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
       init.all (lstaticOk σ.tags T) && !implName x && !lknown os x then
     some (σ.bind x (.obj T c (ptrs x)),
-      os ++ [({ name := x, ty := T, init := init, σ := σ', const := c.const, volatile := c.volatile }, !ext)])
+      os ++ [(({ name := x, ty := T, init := init, σ := σ', const := c.const, volatile := c.volatile,
+                 align := al } : LObj), !ext)])
   else none
 
 /-- The object `p` after a declaration of the identifier `x` at file
@@ -802,12 +812,14 @@ def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (
 the identifiers in scope `σ` and the objects `os` declared before it: the
 first declaration of `x` (`lnewObj`), or another declaration of the
 object `x` denotes (`lredecl`, §6.2.2p2, §6.9.2). An identifier that
-denotes a function is not declared as an object (§6.7p3). -/
+denotes a function is not declared as an object (§6.7p3). The alignment
+specifiers of the first declaration ask for `al` (§6.7.5p6); another
+declaration has none. -/
 def lobjDecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
-    (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) :
+    (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) (al : Nat := 0) :
     Option (PEnv × List (LObj × Bool)) :=
   match σ.ids x with
-  | none => lnewObj dm ptrs σ os x t c init ext
+  | none => lnewObj dm ptrs σ os x t c init ext al
   | some (.obj T0 c0 _) => lredecl dm ptrs σ os x T0 c0 t c init ext
   | some _ => none
 
@@ -872,12 +884,13 @@ block declares (`lstatDecl`, §6.2.4p3), with the identifiers `σ` after
 the type it defines, if any: its identifier `x` is in scope in its
 initializer (§6.2.1p7), with the declared type `t`, and denotes the
 object, whose name is `Elab.statName`; its type is completed by the
-initializer (§6.7.9p22). -/
+initializer (§6.7.9p22), and its alignment specifiers ask for `al`
+(`lstatAl`, §6.7.5p6). -/
 def lstatObj (dm : DataModel) (nm : String → Option String) (σ : PEnv) (x : String) (t : CType)
-    (c : Qual) (i : Option Ast.Init) : LObj :=
+    (c : Qual) (i : Option Ast.Init) (al : Nat) : LObj :=
   { name := Elab.statName x σ.ntag, ty := ldim dm (σ.ecsIn x) σ.tags σ.bits t i, init := i,
     σ := σ.nextStat.bind x (.obj t c ((σ.stats (Elab.statName x σ.ntag)).getD default)), const := c.const,
-    volatile := c.volatile,
+    volatile := c.volatile, align := al,
     nm := nmBind nm x (some (Elab.statName x σ.ntag)) }
 
 mutual
@@ -925,7 +938,7 @@ def statsI (dm : DataModel) (σ : PEnv) (nm : String → Option String) :
           | none =>
             match lstatDecl dm σ d with
             | some (σ1, x, t, c, i) =>
-              lstatObj dm nm σ1 x t c i ::
+              lstatObj dm nm σ1 x t c i (lstatAl dm σ d) ::
                 statsI dm (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c
                   ((σ1.stats (Elab.statName x σ1.ntag)).getD default)))
                   (nmBind nm x (some (Elab.statName x σ1.ntag))) rest
@@ -994,6 +1007,31 @@ def lstatsOk (dm : DataModel) (σ : PEnv) (os : List (LObj × Bool)) (B : List L
       o.init.all (lstaticOk o.σ.tags o.ty) && !implName o.name && !lknown os o.name &&
       (σ.ids o.name).isNone) &&
     decide (B.map (·.name)).Nodup
+
+/-- A declaration with alignment specifiers of an object at file scope
+(§6.7.5), with the identifiers in scope `σ` and the objects `os` declared
+before it, before the external declarations `rest`: the only declaration of
+the object in the unit (§6.7.5p7 leaves the others none or the same
+specifiers), and a definition (§6.9.2p1, p2). Without the alignment
+specifiers it is a declaration of the fragment (`lfileDecl`), not with
+`extern`, nor of a function, a typedef name or an object declared with
+`register` (§6.7.5p2); and they ask for an alignment that is not less strict
+than that of the type (`alOk`, §6.7.5p4), once an array of unknown size is
+complete. The identifiers in scope after it and the objects (`lobjDecl`). -/
+def lalObj (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool))
+    (rest : Ast.TransUnit) : Ast.Decl → Option (PEnv × List (LObj × Bool))
+  | .decl specs ds =>
+    match σ.oalign dm specs with
+    | some (some al, ss) =>
+      match lfileDecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) with
+      | some (x, t, c, init, false) =>
+        if (σ.ids x).isNone && alOk dm σ.tags (lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) al &&
+            rest.all (fun e => !(lextNames e).contains x) then
+          lobjDecl dm ptrs σ os x t c init false al
+        else none
+      | _ => none
+    | _ => none
+  | .assert .. => none
 
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),
@@ -1122,7 +1160,12 @@ def lunitA (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer)
                 else none
               | none =>
                 -- a static assertion that holds (`lassertOk`, §6.7.10)
-                if lassertOk dm σ dcl then lunitA dm frame ptrs σ os rest else none
+                if lassertOk dm σ dcl then lunitA dm frame ptrs σ os rest
+                else
+                  -- an object with alignment specifiers (§6.7.5)
+                  match lalObj dm ptrs σ os rest dcl with
+                  | some (σ1, os1) => lunitA dm frame ptrs σ1 os1 rest
+                  | none => none
   | σ, os, .fn _ specs d [] body :: rest =>
     match lfunDecl dm σ.ecs σ.stags σ.tds (lnoStatic specs) d with
     | some (x, ret, params, consts) =>
@@ -1454,7 +1497,7 @@ inductive LCV where
 /-- The size and the alignment of the object with static storage
 duration `y` of the objects `os` (§6.2.8, §6.5.3.4p2). -/
 def ltab (os : List LObj) (y : String) : Option (Nat × Nat) :=
-  (os.find? (·.name == y)).bind fun o => sizeAlign dm o.σ.tags o.ty
+  (os.find? (·.name == y)).bind fun o => (sizeAlign dm o.σ.tags o.ty).map fun r => (r.1, o.al r.2)
 
 /-- The value of a constant expression of the classification `c`, as an
 lvalue conversion gives it (`lconv`, §6.3.2.1p2, p3): the pointer an
@@ -2021,13 +2064,15 @@ zero, as an object with static storage duration without an initializer
 of the fragment, of an integer or pointer type or an array or structure
 of them, is initialized (§6.7.9p10: zero, a null pointer; §6.2.6.1p5 and
 the target's representations, in which both are all zero bytes). Each is
-aligned for its type (§6.2.8p1) and ends below the limit of the memory,
+aligned for its type and as its declaration asks (`LObj.al`, §6.2.8p1,
+§6.7.5p6) and ends below the limit of the memory,
 the end of the addresses the platform gives objects (`Mem.fits`). -/
 def ZeroObjs (objs : List LObj) (ptrs : String → Pointer) (m0 : Mem) : Prop :=
   (∀ o ∈ objs, ∃ id a sz al, (ptrs o.name).prov = .alloc id ∧ m0.allocs[id]? = some a ∧
     a.base = (ptrs o.name).addr ∧ sizeAlign dm o.σ.tags o.ty = some (sz, al) ∧ a.size = sz ∧
     a.bytes = List.replicate sz (.byte 0 .empty) ∧ a.kind = .object ∧ a.live = true ∧
-    a.readOnly = false ∧ (ptrs o.name).addr % max al 1 = 0 ∧ a.base + a.size < m0.limit) ∧
+    a.readOnly = false ∧ (ptrs o.name).addr % max (o.al al) 1 = 0 ∧
+    a.base + a.size < m0.limit) ∧
   ∀ o ∈ objs, ∀ o' ∈ objs, (ptrs o.name).prov = (ptrs o'.name).prov → o.name = o'.name
 
 /-- The memory of the platform `pf` before anything is allocated, on a
@@ -2040,8 +2085,9 @@ def emptyMem (xlen : Nat) (pf : Platform) : Mem :=
   { allocs := [], limit := pf.limit (2 ^ xlen), place := pf.place, floor := pf.floor }
 
 /-- The objects `objs` with static storage duration allocated in `m`, in
-order, each an allocation of its own of the size and alignment of its
-type (§6.2.4p2, p3, §6.2.8), whose bytes are all zero (§6.7.9p10,
+order, each an allocation of its own of the size of its type, aligned for
+its type and as its declaration asks (`LObj.al`, §6.2.4p2, p3, §6.2.8,
+§6.7.5p6), whose bytes are all zero (§6.7.9p10,
 §6.2.6.1p5), where the placement of the platform puts it; `none` when
 the memory has no room for one (§5.2.4.1). -/
 def allocObjs : List LObj → Mem → Option Mem
@@ -2049,7 +2095,7 @@ def allocObjs : List LObj → Mem → Option Mem
   | o :: os, m =>
     match sizeAlign dm o.σ.tags o.ty with
     | some (sz, al) =>
-      match m.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) with
+      match m.alloc .object sz (o.al al) false (List.replicate sz (.byte 0 .empty)) with
       | some (m', _) => allocObjs os m'
       | none => none
     | none => none
