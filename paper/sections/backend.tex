@@ -149,7 +149,11 @@ by volatile accesses through pointers made from integers (§6.3.2.3p5,
 machine records one for each load or store to a device. The theorem
 relates the machine's trace to the device events of the source, in
 order and with their values (§5.1.2.3p6). Volatile accesses to ordinary
-objects are not part of the trace. \lean{compile_correct} is stated for
+objects are not part of the machine's trace. For these the proofs reach to
+the core program: a run of the source and the run of the core program end
+in the same memory, its list of events included. That the machine code
+makes each of them, once and in that order, is not a theorem; we looked at
+it in the loads and stores of one small program, on both targets. \lean{compile_correct} is stated for
 the layout's own device-input function. \lean{compile_correct_input}
 holds for every input: what a volatile read returns is unknown to the
 implementation (§6.7.3p7), and the executable does not depend on it

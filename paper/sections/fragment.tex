@@ -44,6 +44,14 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   a constant initializer, and a parameter written \lean{T (*f)(...)} in a
   declaration that is not a definition (one through a typedef name is
   inside).\\
+Volatile objects & Of integer type, in ordinary memory: at file scope,
+  \lean{static}, automatic, members, elements, and through pointers. Each
+  read and each store is an event of the source and of the core program
+  (§5.1.2.3p2, §6.7.3p7), once, also in \lean{op=}, \lean{++} and
+  \lean{--}; two unsequenced accesses to one object, as in \lean{v + v},
+  are undefined. Outside: volatile pointers, floating objects, bit-fields
+  and parameters, structures with volatile members as wholes, and devices
+  (\cref{sec:looser}).\\
 Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
   \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
   constant labels, labels, \lean{goto} (also into loop bodies),
@@ -211,8 +219,8 @@ counted, so removing one reason may expose another in the same program.
 The categories that block ordinary code are mostly ordinary constructs:
 \begin{itemize}
 \item \lean{file:struct-definition}: a structure or union type at file
-  scope that it does not read, such as one with a \lean{volatile} member, or a
-  bit-field it does not lay out;
+  scope that it does not read, such as one with a volatile bit-field, or
+  with a bit-field it does not lay out;
 \item \lean{fundef:variadic}: a variadic function definition;
 \item \lean{compile}: the back end rejects the program, which then is
   outside every theorem.

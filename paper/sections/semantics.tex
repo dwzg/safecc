@@ -180,6 +180,13 @@ and copied (§6.2.4p2). There is no effective-type rule (§6.5p7).
 \lean{main} reaching its \texttt{\}} returns 0 for recursive calls too, not
 only for the initial call (§5.1.2.2.3).
 
+\paragraph{One order where the standard allows several.} Accesses to two
+different volatile objects by unsequenced operands, as in \lean{v + w},
+are observable, and the standard leaves their order open (§5.1.2.3p6,
+§6.5p3). The surface semantics has the order the implementation uses. The
+theorem therefore says which of the allowed orders the program has, but
+a reader must not take the order in the semantics for the only one.
+
 \paragraph{Stricter: valid programs without a meaning.} For these the
 theorem says nothing, although the program is valid C.
 \begin{itemize}
@@ -196,6 +203,14 @@ theorem says nothing, although the program is valid C.
 \item Pointer subtraction is undefined when the distance does not fit
   \lean{ptrdiff_t}, an implementation limit written into the source
   semantics, as GCC and Clang have it.
+\item An access to a register of a device, through a pointer made from an
+  integer, has no meaning in the surface semantics, which knows no objects
+  but the program's own. \lean{lunit} rejects the cast of a constant
+  address to a pointer to volatile objects. An address that is computed in
+  another way it does not see: such a program counts as inside the
+  fragment, and the theorem says nothing about its runs that make such an
+  access. For devices the claims are those of the core language
+  (\cref{sec:backend}).
 \end{itemize}
 
 \paragraph{Restating the implementation.} In three places the surface
