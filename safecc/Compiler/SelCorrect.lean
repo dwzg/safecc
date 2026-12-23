@@ -745,13 +745,24 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
     by_cases hcall : ∃ d fty f args, ins = .call d fty f args
     · obtain ⟨d, fty, f, args, rfl⟩ := hcall
       simp only [Cfg.step, hi] at hs
+      obtain ⟨fv, m1, hf, hs⟩ := bind_ok hs
       obtain ⟨rfl, rfl⟩ := pure_ok hs
-      refine ⟨0, _, sel_run1 rfl ?_, .call (ha.regs f) (VMs.map ha.regs args)
+      obtain rfl := Flat.Callee.eval_mem hf
+      -- the called function's address
+      obtain ⟨w, hw, hfw⟩ : ∃ w, VM ctx.dm X fv w ∧
+          Sel.callee (sctx ctx X) r f m1 = .ok (w, m1) := by
+        cases f with
+        | tmp t => cases hf; exact ⟨_, ha.regs t, rfl⟩
+        | fn g =>
+          have hf : funcVal ctx g m1 = .ok (fv, m1) := hf
+          obtain ⟨p, rfl, hp, -⟩ := SelSim.funcVal_addr hc.funPtrs hf
+          exact ⟨_, .ptr hp, bind_ok_of (show funcVal (sctx ctx X) g m1 = _ from hf) rfl⟩
+      refine ⟨0, _, sel_run1 rfl ?_, .call hw (VMs.map ha.regs args)
         (.cons (f := ⟨d, { a with pc := s }⟩) ⟨ha.regs, ha.scratch, ha.ok, ha.addrs⟩
           (hts d (by simp [Select.instrTemps])) hst) (Bot.push hbot)⟩
       simp only [Select.selNode, Select.selInstr, Select.expand] at hh'
       simp only [Sel.step, hh']
-      rfl
+      exact bind_ok_of hfw rfl
     · have hnc : ∀ d fty f args, ins ≠ .call d fty f args :=
         fun d fty f args e => hcall ⟨d, fty, f, args, e⟩
       rw [cfg_step_op hi hnc] at hs

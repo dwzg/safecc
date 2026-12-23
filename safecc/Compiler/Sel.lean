@@ -174,8 +174,8 @@ inductive Op where
   | vload (d : Temp) (k : IntKind) (a : Temp)
   /-- A volatile write of kind `k` (§6.7.3p7). -/
   | vstore (k : IntKind) (a b : Temp)
-  /-- A call through the function pointer in `f` (§6.5.2.2). -/
-  | call (d : Temp) (fty : CType) (f : Temp) (args : List Temp)
+  /-- A call of `f` (§6.5.2.2). -/
+  | call (d : Temp) (fty : CType) (f : Flat.Callee) (args : List Temp)
   deriving Inhabited
 
 /-- Graph instructions: those of the graph language, with operations on
@@ -285,6 +285,32 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
     return none
   | .call .. => stuck "sel: call evaluated as an operation"
 
+/-- The pointer to the function a call calls: the value in a temporary, or
+the address of the function it names (§6.5.2.2p1, §6.3.2.1p4). -/
+def callee (ctx : Ctx Graph) (r : Regs) : Flat.Callee → Act Val
+  | .tmp t => pure (r t)
+  | .fn f => do return ofValue (xlen ctx) (← funcVal ctx f)
+
+/-- The callee's pointer leaves the memory as it is. -/
+theorem callee_ok {ctx : Ctx Graph} {r : Regs} {f : Flat.Callee} {m m' : Mem} {v : Val}
+    (h : callee ctx r f m = .ok (v, m')) : m' = m := by
+  cases f with
+  | tmp t => cases h; rfl
+  | fn g =>
+    unfold callee funcVal at h
+    cases hg : ctx.funPtrs.lookup g with
+    | none => simp only [hg] at h; cases h
+    | some p => simp only [hg] at h; cases h; rfl
+
+/-- The callee's pointer depends on the temporary that holds it, and on
+where the functions are. -/
+theorem callee_map {ctx ctx' : Ctx Graph} (hp : ctx'.funPtrs = ctx.funPtrs)
+    (hd : ctx'.dm = ctx.dm) {r r' : Regs} {φ : Temp → Temp} {f : Flat.Callee}
+    (h : ∀ t ∈ f.temps, r' (φ t) = r t) : callee ctx' r' (f.map φ) = callee ctx r f := by
+  cases f with
+  | tmp t => simp only [callee, Flat.Callee.map, h t (List.mem_singleton_self t)]
+  | fn g => simp only [callee, Flat.Callee.map, funcVal, hp, xlen, hd]
+
 /-- The destination of an operation. -/
 def Op.dest : Op → Option Temp
   | .li d _ | .mv d _ | .alu _ d .. | .alui _ d .. | .ext d .. | .la d _ | .lfun d _
@@ -309,8 +335,9 @@ def step : State → Act State
       | .jump k s => do
         let r ← Cfg.closeScopes k a.env a.scopes
         pure (.run { a with pc := s, env := r.1, scopes := r.2 } stk)
-      | .op (.call d fty f args) s =>
-        pure (.call fty (a.regs f) (args.map a.regs) (⟨d, { a with pc := s }⟩ :: stk))
+      | .op (.call d fty f args) s => do
+        let fv ← callee ctx a.regs f
+        pure (.call fty fv (args.map a.regs) (⟨d, { a with pc := s }⟩ :: stk))
       | .op o s => do
         let v ← o.eval ctx a.env a.regs
         pure (.run { a with pc := s, regs := setDest a.regs o.dest v } stk)
@@ -403,6 +430,11 @@ theorem grows_eval (ctx : Ctx Graph) (env : Env) (r : Regs) (o : Op) :
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_eval _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact Cfg.grows_closeScopes _ _ _)
+
+theorem grows_callee (ctx : Ctx Graph) (r : Regs) (f : Flat.Callee) : Grows (callee ctx r f) := by
+  cases f <;> unfold callee <;> grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_callee _ _ _)
 
 theorem grows_step (ctx : Ctx Graph) (s : State) : Grows (step ctx s) := by
   match s with

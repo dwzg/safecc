@@ -190,162 +190,179 @@ theorem switchTarget_trStmt (dm : safecc.C.DataModel) (body : safecc.C.Stmt) :
 
 /-! ## The invariant -/
 
+/-- The callee `c` of a call whose function pointer the C machine holds as
+`fv`: the value in temporary `d`, or the address of the function named, in
+a program whose functions have the addresses `P`. -/
+def CalleeIs (P : List (Ident × Pointer)) (d : Nat) (tmp : Temps) (c : Flat.Callee) (fv : Value) :
+    Prop :=
+  (c = .tmp d ∧ tmp d = fv) ∨ ∃ g p, c = .fn g ∧ P.lookup g = some p ∧ fv = .ptr p
+
+theorem CalleeIs.eval {ctx : Ctx safecc.C.Stmt} {d : Nat} {tmp : Temps} {c : Flat.Callee} {fv : Value}
+    (h : CalleeIs ctx.funPtrs d tmp c fv) (m : Mem) :
+    c.eval (mapCtx ctx) tmp m = .ok (fv, m) := by
+  rcases h with ⟨rfl, rfl⟩ | ⟨g, p, rfl, h, rfl⟩
+  · rfl
+  · show funcVal ctx g m = _
+    unfold funcVal; rw [h]; rfl
+
+variable {P : List (Ident × Pointer)}
+
 open Machine (Frame) in
 mutual
 
 /-- Statement continuations, waiting for an outcome. -/
-inductive MatchS : Machine.Cont → Flat.Cont → Prop
-  | catchF {env s k K} : MatchS k K → MatchS (.catchF env s :: k) (.catchF env (trStmt s) :: K)
-  | seqF {env s2 k K} : MatchS k K → MatchS (.seqF env s2 :: k) (.seqF env (trStmt s2) :: K)
-  | whileF {env c body k K} : MatchS k K →
-      MatchS (.whileF env c body :: k) (.whileF env (trRv 0 c) 0 (trStmt body) :: K)
-  | doWhileF {env body c k K} : MatchS k K →
-      MatchS (.doWhileF env body c :: k) (.doWhileF env (trStmt body) (trRv 0 c) 0 :: K)
-  | forF {env cond st body k K} : MatchS k K →
-      MatchS (.forF env cond st body :: k)
+inductive MatchS (P : List (Ident × Pointer)) : Machine.Cont → Flat.Cont → Prop
+  | catchF {env s k K} : MatchS P k K → MatchS P (.catchF env s :: k) (.catchF env (trStmt s) :: K)
+  | seqF {env s2 k K} : MatchS P k K → MatchS P (.seqF env s2 :: k) (.seqF env (trStmt s2) :: K)
+  | whileF {env c body k K} : MatchS P k K →
+      MatchS P (.whileF env c body :: k) (.whileF env (trRv 0 c) 0 (trStmt body) :: K)
+  | doWhileF {env body c k K} : MatchS P k K →
+      MatchS P (.doWhileF env body c :: k) (.doWhileF env (trStmt body) (trRv 0 c) 0 :: K)
+  | forF {env cond st body k K} : MatchS P k K →
+      MatchS P (.forF env cond st body :: k)
         (.forF env (trCond cond) (trStep st) (trStmt body) :: K)
-  | switchBodyF {k K} : MatchS k K → MatchS (.switchBodyF :: k) (.switchBodyF :: K)
-  | blockF {ids k K} : MatchS k K → MatchS (.blockF ids :: k) (.blockF ids :: K)
-  | retF {fd ids k K} : MatchC k K → MatchS (.retF fd ids :: k) (.retF (trFun fd) ids :: K)
+  | switchBodyF {k K} : MatchS P k K → MatchS P (.switchBodyF :: k) (.switchBodyF :: K)
+  | blockF {ids k K} : MatchS P k K → MatchS P (.blockF ids :: k) (.blockF ids :: K)
+  | retF {fd ids k K} : MatchC P k K → MatchS P (.retF fd ids :: k) (.retF (trFun fd) ids :: K)
 
 /-- Continuations of a function call, waiting for the returned value. -/
-inductive MatchC : Machine.Cont → Flat.Cont → Prop
-  | top : MatchC [] []
-  | resume {d tmp k K} : MatchE d tmp k K → MatchC k (.resumeF d tmp :: K)
+inductive MatchC (P : List (Ident × Pointer)) : Machine.Cont → Flat.Cont → Prop
+  | top : MatchC P [] []
+  | resume {d tmp k K} : MatchE P d tmp k K → MatchC P k (.resumeF d tmp :: K)
 
 /-- Expression continuations, waiting for a value (or an lvalue's address)
 in temporary `d`; the values they hold are in the temporaries `tmp` below
 `d`. -/
-inductive MatchE : Nat → Temps → Machine.Cont → Flat.Cont → Prop
+inductive MatchE (P : List (Ident × Pointer)) : Nat → Temps → Machine.Cont → Flat.Cont → Prop
   -- tests and values of statements, at depth 0
-  | exprF {tmp k K} : MatchS k K → MatchE 0 tmp (.exprF :: k) K
-  | returnF {tmp k K} : MatchS k K → MatchE 0 tmp (.returnF :: k) (.returnF 0 :: K)
-  | iteF {tmp env s1 s2 k K} : MatchS k K →
-      MatchE 0 tmp (.iteF env s1 s2 :: k) (.iteF env 0 (trStmt s1) (trStmt s2) :: K)
-  | whileCondF {tmp env c body k K} : MatchS k K →
-      MatchE 0 tmp (.whileCondF env c body :: k) (.whileCondF env (trRv 0 c) 0 (trStmt body) :: K)
-  | doWhileCondF {tmp env body c k K} : MatchS k K →
-      MatchE 0 tmp (.doWhileCondF env body c :: k)
+  | exprF {tmp k K} : MatchS P k K → MatchE P 0 tmp (.exprF :: k) K
+  | returnF {tmp k K} : MatchS P k K → MatchE P 0 tmp (.returnF :: k) (.returnF 0 :: K)
+  | iteF {tmp env s1 s2 k K} : MatchS P k K →
+      MatchE P 0 tmp (.iteF env s1 s2 :: k) (.iteF env 0 (trStmt s1) (trStmt s2) :: K)
+  | whileCondF {tmp env c body k K} : MatchS P k K →
+      MatchE P 0 tmp (.whileCondF env c body :: k) (.whileCondF env (trRv 0 c) 0 (trStmt body) :: K)
+  | doWhileCondF {tmp env body c k K} : MatchS P k K →
+      MatchE P 0 tmp (.doWhileCondF env body c :: k)
         (.doWhileCondF env (trStmt body) (trRv 0 c) 0 :: K)
-  | forCondF {tmp env c st body k K} : MatchS k K →
-      MatchE 0 tmp (.forCondF env c st body :: k)
+  | forCondF {tmp env c st body k K} : MatchS P k K →
+      MatchE P 0 tmp (.forCondF env c st body :: k)
         (.forCondF env (trRv 0 c) 0 (trStep st) (trStmt body) :: K)
-  | forStepF {tmp env cond st body k K} : MatchS k K →
-      MatchE 0 tmp (.forStepF env cond st body :: k)
+  | forStepF {tmp env cond st body k K} : MatchS P k K →
+      MatchE P 0 tmp (.forStepF env cond st body :: k)
         (.forStepF env (trCond cond) (trStep st) (trStmt body) :: K)
-  | switchF {tmp env body k K} : MatchS k K →
-      MatchE 0 tmp (.switchF env body :: k) (.switchF env 0 (trStmt body) :: K)
+  | switchF {tmp env body k K} : MatchS P k K →
+      MatchE P 0 tmp (.switchF env body :: k) (.switchF env 0 (trStmt body) :: K)
   -- frames waiting for an lvalue
-  | derefF {d tmp k K} : MatchE d tmp k K → MatchE d tmp (.derefF :: k) K
-  | addrF {d tmp k K} : MatchE d tmp k K → MatchE d tmp (.addrF :: k) K
-  | memberF {d tmp k K env kd tag f} : MatchE d tmp k K →
-      MatchE d tmp (.memberF kd tag f :: k) (.codeSeqF env (.instr (.member d d kd tag f)) :: K)
-  | loadF {d tmp k K env t} : MatchE d tmp k K →
-      MatchE d tmp (.loadF t :: k) (.codeSeqF env (.instr (.load d t d)) :: K)
-  | vloadF {d tmp k K env ik} : MatchE d tmp k K →
-      MatchE d tmp (.vloadF ik :: k) (.codeSeqF env (.instr (.vload d ik d)) :: K)
-  | vstore1F {d tmp k K env ik rhs} : MatchE d tmp k K →
-      MatchE d tmp (.vstore1F ik env rhs :: k)
+  | derefF {d tmp k K} : MatchE P d tmp k K → MatchE P d tmp (.derefF :: k) K
+  | addrF {d tmp k K} : MatchE P d tmp k K → MatchE P d tmp (.addrF :: k) K
+  | memberF {d tmp k K env kd tag f} : MatchE P d tmp k K →
+      MatchE P d tmp (.memberF kd tag f :: k) (.codeSeqF env (.instr (.member d d kd tag f)) :: K)
+  | loadF {d tmp k K env t} : MatchE P d tmp k K →
+      MatchE P d tmp (.loadF t :: k) (.codeSeqF env (.instr (.load d t d)) :: K)
+  | vloadF {d tmp k K env ik} : MatchE P d tmp k K →
+      MatchE P d tmp (.vloadF ik :: k) (.codeSeqF env (.instr (.vload d ik d)) :: K)
+  | vstore1F {d tmp k K env ik rhs} : MatchE P d tmp k K →
+      MatchE P d tmp (.vstore1F ik env rhs :: k)
         (.codeSeqF env (.seq (trRv (d + 1) rhs) (.instr (.vstore d ik d (d + 1)))) :: K)
-  | assign1F {d tmp k K env t rhs} : MatchE d tmp k K →
-      MatchE d tmp (.assign1F t env rhs :: k)
+  | assign1F {d tmp k K env t rhs} : MatchE P d tmp k K →
+      MatchE P d tmp (.assign1F t env rhs :: k)
         (.codeSeqF env (.seq (trRv (d + 1) rhs) (.instr (.store d t d (d + 1)))) :: K)
-  | assignOp1F {d tmp k K env lk op ck post rhs} : MatchE d tmp k K →
-      MatchE d tmp (.assignOp1F lk op ck post env rhs :: k)
+  | assignOp1F {d tmp k K env lk op ck post rhs} : MatchE P d tmp k K →
+      MatchE P d tmp (.assignOp1F lk op ck post env rhs :: k)
         (.codeSeqF env (.seq (trRv (d + 2) rhs) (.seq (.instr (.loadInt (d + 1) lk d))
           (.instr (.assignOp d lk op ck post d (d + 1) (d + 2))))) :: K)
-  | ptrAssign1F {d tmp k K env elem post n} : MatchE d tmp k K →
-      MatchE d tmp (.ptrAssign1F elem post env n :: k)
+  | ptrAssign1F {d tmp k K env elem post n} : MatchE P d tmp k K →
+      MatchE P d tmp (.ptrAssign1F elem post env n :: k)
         (.codeSeqF env (.seq (trRv (d + 2) n) (.seq (.instr (.loadPtr (d + 1) elem d))
           (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2))))) :: K)
   -- frames waiting for a value
-  | unopF {d tmp k K env op ik} : MatchE d tmp k K →
-      MatchE d tmp (.unopF op ik :: k) (.codeSeqF env (.instr (.unop d op ik d)) :: K)
-  | lnotF {d tmp k K env} : MatchE d tmp k K →
-      MatchE d tmp (.lnotF :: k) (.codeSeqF env (.instr (.lnot d d)) :: K)
-  | castF {d tmp k K env dst} : MatchE d tmp k K →
-      MatchE d tmp (.castF dst :: k) (.codeSeqF env (.instr (.cast d dst d)) :: K)
-  | truthF {d tmp k K env} : MatchE d tmp k K →
-      MatchE d tmp (.truthF :: k) (.codeSeqF env (.instr (.truth d d)) :: K)
-  | binop1F {d tmp k K env op ik e2} : MatchE d tmp k K →
-      MatchE d tmp (.binop1F op ik env e2 :: k)
+  | unopF {d tmp k K env op ik} : MatchE P d tmp k K →
+      MatchE P d tmp (.unopF op ik :: k) (.codeSeqF env (.instr (.unop d op ik d)) :: K)
+  | lnotF {d tmp k K env} : MatchE P d tmp k K →
+      MatchE P d tmp (.lnotF :: k) (.codeSeqF env (.instr (.lnot d d)) :: K)
+  | castF {d tmp k K env dst} : MatchE P d tmp k K →
+      MatchE P d tmp (.castF dst :: k) (.codeSeqF env (.instr (.cast d dst d)) :: K)
+  | truthF {d tmp k K env} : MatchE P d tmp k K →
+      MatchE P d tmp (.truthF :: k) (.codeSeqF env (.instr (.truth d d)) :: K)
+  | binop1F {d tmp k K env op ik e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.binop1F op ik env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.binop d op ik d (d + 1)))) :: K)
-  | binop2F {d tmp k K env op ik a} : MatchE d tmp k K → tmp d = .int ik a →
-      MatchE (d + 1) tmp (.binop2F op ik a :: k)
+  | binop2F {d tmp k K env op ik a} : MatchE P d tmp k K → tmp d = .int ik a →
+      MatchE P (d + 1) tmp (.binop2F op ik a :: k)
         (.codeSeqF env (.instr (.binop d op ik d (d + 1))) :: K)
-  | cmp1F {d tmp k K env op ik e2} : MatchE d tmp k K →
-      MatchE d tmp (.cmp1F op ik env e2 :: k)
+  | cmp1F {d tmp k K env op ik e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.cmp1F op ik env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.cmp d op ik d (d + 1)))) :: K)
-  | cmp2F {d tmp k K env op ik a} : MatchE d tmp k K → tmp d = .int ik a →
-      MatchE (d + 1) tmp (.cmp2F op ik a :: k)
+  | cmp2F {d tmp k K env op ik a} : MatchE P d tmp k K → tmp d = .int ik a →
+      MatchE P (d + 1) tmp (.cmp2F op ik a :: k)
         (.codeSeqF env (.instr (.cmp d op ik d (d + 1))) :: K)
-  | ptrCmp1F {d tmp k K env op e2} : MatchE d tmp k K →
-      MatchE d tmp (.ptrCmp1F op env e2 :: k)
+  | ptrCmp1F {d tmp k K env op e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.ptrCmp1F op env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.ptrCmp d op d (d + 1)))) :: K)
-  | ptrCmp2F {d tmp k K env op p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 1) tmp (.ptrCmp2F op p :: k)
+  | ptrCmp2F {d tmp k K env op p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 1) tmp (.ptrCmp2F op p :: k)
         (.codeSeqF env (.instr (.ptrCmp d op d (d + 1))) :: K)
-  | ptrAdd1F {d tmp k K env elem e2} : MatchE d tmp k K →
-      MatchE d tmp (.ptrAdd1F elem env e2 :: k)
+  | ptrAdd1F {d tmp k K env elem e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.ptrAdd1F elem env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.ptrAdd d elem d (d + 1)))) :: K)
-  | ptrAdd2F {d tmp k K env elem p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 1) tmp (.ptrAdd2F elem p :: k)
+  | ptrAdd2F {d tmp k K env elem p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 1) tmp (.ptrAdd2F elem p :: k)
         (.codeSeqF env (.instr (.ptrAdd d elem d (d + 1))) :: K)
-  | ptrDiff1F {d tmp k K env elem e2} : MatchE d tmp k K →
-      MatchE d tmp (.ptrDiff1F elem env e2 :: k)
+  | ptrDiff1F {d tmp k K env elem e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.ptrDiff1F elem env e2 :: k)
         (.codeSeqF env (.seq (trRv (d + 1) e2) (.instr (.ptrDiff d elem d (d + 1)))) :: K)
-  | ptrDiff2F {d tmp k K env elem p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 1) tmp (.ptrDiff2F elem p :: k)
+  | ptrDiff2F {d tmp k K env elem p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 1) tmp (.ptrDiff2F elem p :: k)
         (.codeSeqF env (.instr (.ptrDiff d elem d (d + 1))) :: K)
-  | andF {d tmp k K env e2} : MatchE d tmp k K →
-      MatchE d tmp (.andF env e2 :: k)
+  | andF {d tmp k K env e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.andF env e2 :: k)
         (.codeSeqF env (.ite d (.seq (trRv d e2) (.instr (.truth d d)))
           (.instr (.bool d false))) :: K)
-  | orF {d tmp k K env e2} : MatchE d tmp k K →
-      MatchE d tmp (.orF env e2 :: k)
+  | orF {d tmp k K env e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.orF env e2 :: k)
         (.codeSeqF env (.ite d (.instr (.bool d true))
           (.seq (trRv d e2) (.instr (.truth d d)))) :: K)
-  | condF {d tmp k K env e1 e2} : MatchE d tmp k K →
-      MatchE d tmp (.condF env e1 e2 :: k) (.codeSeqF env (.ite d (trRv d e1) (trRv d e2)) :: K)
-  | assign2F {d tmp k K env t p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 1) tmp (.assign2F t p :: k)
+  | condF {d tmp k K env e1 e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.condF env e1 e2 :: k) (.codeSeqF env (.ite d (trRv d e1) (trRv d e2)) :: K)
+  | assign2F {d tmp k K env t p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 1) tmp (.assign2F t p :: k)
         (.codeSeqF env (.instr (.store d t d (d + 1))) :: K)
-  | assignOp2F {d tmp k K env lk op ck post p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 2) tmp (.assignOp2F lk op ck post p :: k)
+  | assignOp2F {d tmp k K env lk op ck post p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 2) tmp (.assignOp2F lk op ck post p :: k)
         (.codeSeqF env (.seq (.instr (.loadInt (d + 1) lk d))
           (.instr (.assignOp d lk op ck post d (d + 1) (d + 2)))) :: K)
-  | assignOp3F {d tmp k K env lk op ck post p old} : MatchE d tmp k K → tmp d = .ptr p →
+  | assignOp3F {d tmp k K env lk op ck post p old} : MatchE P d tmp k K → tmp d = .ptr p →
       tmp (d + 1) = .int lk old →
-      MatchE (d + 2) tmp (.assignOp3F lk op ck post p old :: k)
+      MatchE P (d + 2) tmp (.assignOp3F lk op ck post p old :: k)
         (.codeSeqF env (.instr (.assignOp d lk op ck post d (d + 1) (d + 2))) :: K)
-  | ptrAssign2F {d tmp k K env elem post p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 2) tmp (.ptrAssign2F elem post p :: k)
+  | ptrAssign2F {d tmp k K env elem post p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 2) tmp (.ptrAssign2F elem post p :: k)
         (.codeSeqF env (.seq (.instr (.loadPtr (d + 1) elem d))
           (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2)))) :: K)
-  | ptrAssign3F {d tmp k K env elem post p old} : MatchE d tmp k K → tmp d = .ptr p →
+  | ptrAssign3F {d tmp k K env elem post p old} : MatchE P d tmp k K → tmp d = .ptr p →
       tmp (d + 1) = .ptr old →
-      MatchE (d + 2) tmp (.ptrAssign3F elem post p old :: k)
+      MatchE P (d + 2) tmp (.ptrAssign3F elem post p old :: k)
         (.codeSeqF env (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2))) :: K)
-  | vstore2F {d tmp k K env ik p} : MatchE d tmp k K → tmp d = .ptr p →
-      MatchE (d + 1) tmp (.vstore2F ik p :: k)
+  | vstore2F {d tmp k K env ik p} : MatchE P d tmp k K → tmp d = .ptr p →
+      MatchE P (d + 1) tmp (.vstore2F ik p :: k)
         (.codeSeqF env (.instr (.vstore d ik d (d + 1))) :: K)
-  | commaF {d tmp k K env e2} : MatchE d tmp k K →
-      MatchE d tmp (.commaF env e2 :: k) (.codeSeqF env (trRv d e2) :: K)
-  | call1F {d tmp k K env fty as} : MatchE d tmp k K →
-      MatchE d tmp (.call1F fty env as :: k)
+  | commaF {d tmp k K env e2} : MatchE P d tmp k K →
+      MatchE P d tmp (.commaF env e2 :: k) (.codeSeqF env (trRv d e2) :: K)
+  | call1F {d tmp k K env fty as} : MatchE P d tmp k K →
+      MatchE P d tmp (.call1F fty env as :: k)
         (.codeSeqF env (.seq (trArgs (d + 1) as)
-          (.instr (.call d fty d (List.range' (d + 1) as.length)))) :: K)
-  | arg1F {d tmp k K env es} : MatchA d (es.length + 1) tmp k K →
-      MatchE d tmp (.arg1F env es :: k) (.codeSeqF env (trArgs (d + 1) es) :: K)
+          (.instr (.call d fty (.tmp d) (List.range' (d + 1) as.length)))) :: K)
+  | arg1F {d tmp k K env es} : MatchA P d (es.length + 1) tmp k K →
+      MatchE P d tmp (.arg1F env es :: k) (.codeSeqF env (trArgs (d + 1) es) :: K)
 
 /-- Argument continuations, waiting for `n` values in the temporaries
 `d`, …, `d + n - 1`. -/
-inductive MatchA : Nat → Nat → Temps → Machine.Cont → Flat.Cont → Prop
-  | call2F {d n tmp k K env fty fv} : MatchE d tmp k K → tmp d = fv →
-      MatchA (d + 1) n tmp (.call2F fty fv :: k)
-        (.codeSeqF env (.instr (.call d fty d (List.range' (d + 1) n))) :: K)
-  | arg2F {d n tmp k K v} : MatchA d (n + 1) tmp k K → tmp d = v →
-      MatchA (d + 1) n tmp (.arg2F v :: k) K
+inductive MatchA (P : List (Ident × Pointer)) : Nat → Nat → Temps → Machine.Cont → Flat.Cont → Prop
+  | call2F {d n tmp k K env fty fv c} : MatchE P d tmp k K → CalleeIs P d tmp c fv →
+      MatchA P (d + 1) n tmp (.call2F fty fv :: k)
+        (.codeSeqF env (.instr (.call d fty c (List.range' (d + 1) n))) :: K)
+  | arg2F {d n tmp k K v} : MatchA P d (n + 1) tmp k K → tmp d = v →
+      MatchA P (d + 1) n tmp (.arg2F v :: k) K
 
 end
 
@@ -365,7 +382,7 @@ theorem Agree.le {d d' : Nat} {tmp tmp' : Temps} (h : Agree d tmp tmp') (hd : d'
 mutual
 
 theorem MatchE.mono {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont}
-    (h : MatchE d tmp k K) {tmp' : Temps} (ha : Agree d tmp tmp') : MatchE d tmp' k K :=
+    (h : MatchE P d tmp k K) {tmp' : Temps} (ha : Agree d tmp tmp') : MatchE P d tmp' k K :=
   match h with
   | .exprF h => .exprF h
   | .returnF h => .returnF h
@@ -416,33 +433,45 @@ theorem MatchE.mono {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont}
   | .arg1F h => .arg1F (h.mono ha)
 
 theorem MatchA.mono {d n : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont}
-    (h : MatchA d n tmp k K) {tmp' : Temps} (ha : Agree d tmp tmp') : MatchA d n tmp' k K :=
+    (h : MatchA P d n tmp k K) {tmp' : Temps} (ha : Agree d tmp tmp') : MatchA P d n tmp' k K :=
   match h with
-  | .call2F h h1 => .call2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
+  | .call2F h h1 => .call2F (h.mono (ha.le (by omega)))
+    (h1.imp (fun h1 => ⟨h1.1, by rw [ha _ (by omega), h1.2]⟩) id)
   | .arg2F h h1 => .arg2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
 
 end
 
 /-- The state invariant. -/
-inductive Match : Machine.State × Mem → Flat.State × Mem → Prop
-  | lv {d tmp k K env e m} : MatchE d tmp k K → Match (.lv env e k, m) (.code env (trLv d e) tmp K, m)
-  | rv {d tmp k K env e m} : MatchE d tmp k K → Match (.rv env e k, m) (.code env (trRv d e) tmp K, m)
-  | args {d tmp k K env es m} : MatchA d es.length tmp k K →
-      Match (.args env es k, m) (.code env (trArgs d es) tmp K, m)
-  | retLv {d tmp k K p m} : MatchE d tmp k K → tmp d = .ptr p →
-      Match (.retLv p k, m) (.out .normal tmp K, m)
-  | retRv {d tmp k K v m} : MatchE d tmp k K → tmp d = v →
-      Match (.retRv v k, m) (.out .normal tmp K, m)
-  | retArgs {d tmp k K vs m} : MatchA d vs.length tmp k K → (List.range' d vs.length).map tmp = vs →
-      Match (.retArgs vs k, m) (.out .normal tmp K, m)
-  | stmt {tmp k K env s tgt m} : MatchS k K →
-      Match (.stmt env s tgt k, m) (.stmt env (trStmt s) tgt tmp K, m)
-  | out {tmp k K o m} : MatchS k K → Match (.out o k, m) (.out o tmp K, m)
-  | call {k K fty fv vs m} : MatchC k K → Match (.call fty fv vs k, m) (.call fty fv vs K, m)
-  | final {v m} : Match (.retRv v [], m) (.ret v [], m)
+inductive Match (P : List (Ident × Pointer)) : Machine.State × Mem → Flat.State × Mem → Prop
+  | lv {d tmp k K env e m} : MatchE P d tmp k K → Match P (.lv env e k, m) (.code env (trLv d e) tmp K, m)
+  | rv {d tmp k K env e m} : MatchE P d tmp k K → Match P (.rv env e k, m) (.code env (trRv d e) tmp K, m)
+  | args {d tmp k K env es m} : MatchA P d es.length tmp k K →
+      Match P (.args env es k, m) (.code env (trArgs d es) tmp K, m)
+  | retLv {d tmp k K p m} : MatchE P d tmp k K → tmp d = .ptr p →
+      Match P (.retLv p k, m) (.out .normal tmp K, m)
+  | retRv {d tmp k K v m} : MatchE P d tmp k K → tmp d = v →
+      Match P (.retRv v k, m) (.out .normal tmp K, m)
+  | retArgs {d tmp k K vs m} : MatchA P d vs.length tmp k K → (List.range' d vs.length).map tmp = vs →
+      Match P (.retArgs vs k, m) (.out .normal tmp K, m)
+  | stmt {tmp k K env s tgt m} : MatchS P k K →
+      Match P (.stmt env s tgt k, m) (.stmt env (trStmt s) tgt tmp K, m)
+  | out {tmp k K o m} : MatchS P k K → Match P (.out o k, m) (.out o tmp K, m)
+  | call {k K fty fv vs m} : MatchC P k K → Match P (.call fty fv vs k, m) (.call fty fv vs K, m)
+  /-- A call of a function by its name: the C machine evaluates the
+  function designator, for which there is no code. -/
+  | named {d tmp k K env g fty as m} : MatchE P d tmp k K →
+      Match P (.rv env (.funcAddr g) (.call1F fty env as :: k), m)
+        (.code env .skip tmp (.codeSeqF env (.seq (trArgs (d + 1) as)
+          (.instr (.call d fty (.fn g) (List.range' (d + 1) as.length)))) :: K), m)
+  /-- Then it holds the function's address. -/
+  | addr {d tmp k K env g p fty as m} : MatchE P d tmp k K → P.lookup g = some p →
+      Match P (.retRv (.ptr p) (.call1F fty env as :: k), m)
+        (.out .normal tmp (.codeSeqF env (.seq (trArgs (d + 1) as)
+          (.instr (.call d fty (.fn g) (List.range' (d + 1) as.length)))) :: K), m)
+  | final {v m} : Match P (.retRv v [], m) (.ret v [], m)
 
 theorem MatchE.set {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont}
-    (h : MatchE d tmp k K) (v : Value) : MatchE d (tmp.set d v) k K :=
+    (h : MatchE P d tmp k K) (v : Value) : MatchE P d (tmp.set d v) k K :=
   h.mono (Agree.set tmp v (Nat.le_refl d))
 
 @[simp] theorem Temps.set_same (tmp : Temps) (d : Temp) (v : Value) : tmp.set d v d = v := by
@@ -484,8 +513,8 @@ variable (ctx : Ctx safecc.C.Stmt)
 
 /-- What one C step from `a` to `a'` must be matched by, from `b`. -/
 def Next (a a' : Machine.State × Mem) (b : Flat.State × Mem) : Prop :=
-  (∃ n b', (Flat.lts (mapCtx ctx)).run (n + 1) b = .ok b' ∧ Match a' b') ∨
-    (measure a' < measure a ∧ Match a' b)
+  (∃ n b', (Flat.lts (mapCtx ctx)).run (n + 1) b = .ok b' ∧ Match ctx.funPtrs a' b') ∨
+    (measure a' < measure a ∧ Match ctx.funPtrs a' b)
 
 theorem frefl {c : Ctx Flat.Stmt} {x : Flat.State × Mem} : (Flat.lts c).run 0 x = .ok x := rfl
 
@@ -517,11 +546,11 @@ macro "eval_ok " h:term : tactic => `(tactic| first
   | exact bind_ok_of rfl (bind_ok_of rfl (bind_ok_of $h rfl)))
 
 theorem MatchE.ne_nil {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont}
-    (h : MatchE d tmp k K) : k ≠ [] := by
+    (h : MatchE ctx.funPtrs d tmp k K) : k ≠ [] := by
   cases h <;> nofun
 
 theorem sim_lv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env : Env} {e : Expr}
-    {m m' : Mem} {s' : Machine.State} (hk : MatchE d tmp k K)
+    {m m' : Mem} {s' : Machine.State} (hk : MatchE ctx.funPtrs d tmp k K)
     (hs : Machine.step ctx (.lv env e k) m = .ok (s', m')) :
     Next ctx (.lv env e k, m) (s', m') (.code env (trLv d e) tmp K, m) := by
   cases e with
@@ -539,7 +568,7 @@ theorem sim_lv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env :
   | _ => cases hs
 
 theorem sim_rv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env : Env} {e : Expr}
-    {m m' : Mem} {s' : Machine.State} (hk : MatchE d tmp k K)
+    {m m' : Mem} {s' : Machine.State} (hk : MatchE ctx.funPtrs d tmp k K)
     (hs : Machine.step ctx (.rv env e k) m = .ok (s', m')) :
     Next ctx (.rv env e k, m) (s', m') (.code env (trRv d e) tmp K, m) := by
   cases e with
@@ -583,13 +612,17 @@ theorem sim_rv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env :
   | vload ik e => cases hs; exact .inl ⟨0, _, fstep rfl frefl, .lv (.vloadF hk)⟩
   | vstore ik lhs rhs => cases hs; exact .inl ⟨0, _, fstep rfl frefl, .lv (.vstore1F hk)⟩
   | comma e1 e2 => cases hs; exact .inl ⟨0, _, fstep rfl frefl, .rv (.commaF hk)⟩
-  | call fty f as => cases hs; exact .inl ⟨0, _, fstep rfl frefl, .rv (.call1F hk)⟩
+  | call fty f as =>
+    cases hs
+    cases f
+    case funcAddr g => exact .inl ⟨0, _, fstep rfl frefl, .named hk⟩
+    all_goals exact .inl ⟨0, _, fstep rfl frefl, .rv (.call1F hk)⟩
   | var _ => cases hs
   | deref _ => cases hs
   | member _ _ _ _ => cases hs
 
 theorem sim_args {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env : Env}
-    {es : List Expr} {m m' : Mem} {s' : Machine.State} (hk : MatchA d es.length tmp k K)
+    {es : List Expr} {m m' : Mem} {s' : Machine.State} (hk : MatchA ctx.funPtrs d es.length tmp k K)
     (hs : Machine.step ctx (.args env es k) m = .ok (s', m')) :
     Next ctx (.args env es k, m) (s', m') (.code env (trArgs d es) tmp K, m) := by
   cases es with
@@ -597,7 +630,7 @@ theorem sim_args {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env
   | cons e es => cases hs; exact .inl ⟨0, _, fstep rfl frefl, .rv (.arg1F hk)⟩
 
 theorem sim_retLv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {p : Pointer}
-    {m m' : Mem} {s' : Machine.State} (hk : MatchE d tmp k K) (hp : tmp d = .ptr p)
+    {m m' : Mem} {s' : Machine.State} (hk : MatchE ctx.funPtrs d tmp k K) (hp : tmp d = .ptr p)
     (hs : Machine.step ctx (.retLv p k) m = .ok (s', m')) :
     Next ctx (.retLv p k, m) (s', m') (.out .normal tmp K, m) := by
   cases hk with
@@ -637,15 +670,15 @@ theorem sim_retLv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {p 
   | _ => cases hs
 
 theorem sim_retArgs {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {vs : List Value}
-    {m m' : Mem} {s' : Machine.State} (hk : MatchA d vs.length tmp k K)
+    {m m' : Mem} {s' : Machine.State} (hk : MatchA ctx.funPtrs d vs.length tmp k K)
     (hvs : (List.range' d vs.length).map tmp = vs)
     (hs : Machine.step ctx (.retArgs vs k) m = .ok (s', m')) :
     Next ctx (.retArgs vs k, m) (s', m') (.out .normal tmp K, m) := by
   cases hk with
   | call2F h hfv =>
     cases hs
-    refine .inl ⟨1, _, fstep rfl (fstep rfl frefl), ?_⟩
-    rw [hvs, hfv]
+    refine .inl ⟨1, _, fstep rfl (fstep (bind_ok_of (hfv.eval m) rfl) frefl), ?_⟩
+    rw [hvs]
     exact .call (.resume h)
   | arg2F h hv =>
     cases hs
@@ -653,7 +686,7 @@ theorem sim_retArgs {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {
     rw [List.length_cons, List.range'_succ, List.map_cons, hv, hvs]
 
 theorem sim_call {k : Machine.Cont} {K : Flat.Cont} {fty : CType} {fv : Value} {vs : List Value}
-    {m m' : Mem} {s' : Machine.State} (hk : MatchC k K)
+    {m m' : Mem} {s' : Machine.State} (hk : MatchC ctx.funPtrs k K)
     (hs : Machine.step ctx (.call fty fv vs k) m = .ok (s', m')) :
     Next ctx (.call fty fv vs k, m) (s', m') (.call fty fv vs K, m) := by
   obtain ⟨r, m1, h1, h2⟩ := bind_ok hs
@@ -671,7 +704,7 @@ macro "op_step " hs:ident h:ident : tactic => `(tactic| (
     .retRv (MatchE.set $h _) (Temps.set_same ..)⟩))
 
 theorem sim_retRv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {v : Value}
-    {m m' : Mem} {s' : Machine.State} (hk : MatchE d tmp k K) (hv : tmp d = v)
+    {m m' : Mem} {s' : Machine.State} (hk : MatchE ctx.funPtrs d tmp k K) (hv : tmp d = v)
     (hs : Machine.step ctx (.retRv v k) m = .ok (s', m')) :
     Next ctx (.retRv v k, m) (s', m') (.out .normal tmp K, m) := by
   subst hv
@@ -797,14 +830,14 @@ theorem sim_retRv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {v 
     exact .inl ⟨0, _, fstep rfl frefl, .rv h⟩
   | call1F h =>
     cases hs
-    exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .args (.call2F h rfl)⟩
+    exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .args (.call2F h (.inl ⟨rfl, rfl⟩))⟩
   | arg1F h =>
     cases hs
     exact .inl ⟨0, _, fstep rfl frefl, .args (.arg2F h rfl)⟩
   | _ => cases hs
 
 theorem sim_stmt {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env : Env}
-    {s : safecc.C.Stmt} {tgt : Option Label} {m m' : Mem} {s' : Machine.State} (hk : MatchS k K)
+    {s : safecc.C.Stmt} {tgt : Option Label} {m m' : Mem} {s' : Machine.State} (hk : MatchS ctx.funPtrs k K)
     (hs : Machine.step ctx (.stmt env s tgt k) m = .ok (s', m')) :
     Next ctx (.stmt env s tgt k, m) (s', m') (.stmt env (trStmt s) tgt tmp K, m) := by
   cases s with
@@ -872,7 +905,7 @@ theorem sim_stmt {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {env : Env}
       exact .inl ⟨0, _, fstep (bind_ok_of h1 rfl) frefl, .out hk⟩
 
 theorem sim_out {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {o : Outcome} {m m' : Mem}
-    {s' : Machine.State} (hk : MatchS k K) (hs : Machine.step ctx (.out o k) m = .ok (s', m')) :
+    {s' : Machine.State} (hk : MatchS ctx.funPtrs k K) (hs : Machine.step ctx (.out o k) m = .ok (s', m')) :
     Next ctx (.out o k, m) (s', m') (.out o tmp K, m) := by
   cases hk with
   | @catchF env s k K h =>
@@ -943,7 +976,7 @@ end Step
 /-- The C machine is simulated by the flat machine running the flattened
 program. -/
 def sim (ctx : Ctx safecc.C.Stmt) : FwdSim (cLTS ctx) (Flat.lts (mapCtx ctx)) where
-  R := Match
+  R := Match ctx.funPtrs
   measure := measure
   final := by
     rintro a b h -
@@ -969,6 +1002,20 @@ def sim (ctx : Ctx safecc.C.Stmt) : FwdSim (cLTS ctx) (Flat.lts (mapCtx ctx)) wh
     | stmt hk => exact sim_stmt ctx hk hs
     | out hk => exact sim_out ctx hk hs
     | call hk => exact sim_call ctx hk hs
+    | named hk =>
+      obtain ⟨r, m1, h1, h2⟩ := bind_ok hs
+      obtain ⟨rfl, rfl⟩ := pure_ok h2
+      rename_i g _ _ _
+      unfold funcVal at h1
+      cases hq : ctx.funPtrs.lookup g with
+      | none => simp only [hq] at h1; cases h1
+      | some q =>
+        simp only [hq] at h1
+        obtain ⟨rfl, rfl⟩ := pure_ok h1
+        exact .inl ⟨0, _, fstep rfl frefl, .addr hk hq⟩
+    | addr hk hq =>
+      cases hs
+      exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .args (.call2F hk (.inr ⟨_, _, rfl, hq, rfl⟩))⟩
     | final => cases hs
 
 /-- The initial states correspond: the call of `main`. -/

@@ -184,6 +184,11 @@ for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
 done
 echo "qemu    ok   $n executables exited as expected"
 
+# No page of an executable may be both writable and executable
+# (Compiler.compile_wx): the program headers are read without safecc.
+scripts/check-wx.py --self-test
+scripts/check-wx.py "$dir"/*.elf
+
 # The programs of tests/Run, from C source. The interpreter of the C
 # semantics on the elaborated program (`safecc --run`) gives the exit
 # status. gcc and clang, natively at -O0 and -O2, must give the same; so
@@ -230,6 +235,7 @@ for f in tests/Run/*.c tests/Run/ordinary/*.c; do
       if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" $mode 2>"$dir/run.err"; then
         echo "source  FAIL $name ($1 $mode): $(head -n 1 "$dir/run.err")"; exit 1
       fi
+      scripts/check-wx.py "$dir/run.elf" >"$dir/run.out" || { cat "$dir/run.out"; exit 1; }
       if command -v "$2" >/dev/null 2>&1; then
         set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
         if [ "$status" -ne "$want" ]; then
@@ -467,6 +473,7 @@ for f in tests/Device/*.c tests/Device/trap/*.c; do
           --top 0x82000000 2>"$dir/run.err"; then
         echo "device  FAIL $name ($t $mode): $(head -n 1 "$dir/run.err")"; exit 1
       fi
+      scripts/check-wx.py "$dir/dev.elf" >"$dir/run.out" || { cat "$dir/run.out"; exit 1; }
       q="qemu-system-riscv${t#rv}"
       if command -v "$q" >/dev/null 2>&1; then
         scripts/bare-shim.py "$dir/dev.elf" "$dir/shim.bin"

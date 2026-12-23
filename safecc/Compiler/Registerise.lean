@@ -66,7 +66,7 @@ def _root_.safecc.Compiler.Flat.Instr.temps : Instr → List Temp
   | .binop d _ _ a b | .cmp d _ _ a b | .ptrCmp d _ a b | .ptrAdd d _ a b | .ptrDiff d _ a b
   | .store d _ a b | .vstore d _ a b | .arithOk d _ _ a b => [d, a, b]
   | .assignOp d _ _ _ _ a o b | .ptrAssignAdd d _ _ a o b => [d, a, o, b]
-  | .call d _ f args => d :: f :: args
+  | .call d _ f args => d :: (f.temps ++ args)
 
 /-- Whether code mentions the temporary `t`. -/
 def _root_.safecc.Compiler.Flat.Code.mentions (t : Temp) : Code → Bool

@@ -31,6 +31,17 @@ namespace safecc.Compiler.Flatten
 open safecc.C (Expr Fun Prog)
 open Flat (Code Instr Temp)
 
+/-- Whether the called expression names a function (§6.3.2.1p4). -/
+def named : Expr → Bool
+  | .funcAddr _ => true
+  | _ => false
+
+/-- What a call of the expression `f` calls: the function it names, or the
+one its value in temporary `d` points to. -/
+def callee (d : Temp) : Expr → Flat.Callee
+  | .funcAddr g => .fn g
+  | _ => .tmp d
+
 mutual
 
 /-- Code leaving the address of the lvalue `e` in temporary `d`. -/
@@ -77,8 +88,9 @@ def trRv (d : Temp) : Expr → Code
     .seq (trLv d lhs) (.seq (trRv (d + 1) rhs) (.instr (.vstore d k d (d + 1))))
   | .comma e1 e2 => .seq (trRv d e1) (trRv d e2)
   | .call fty f args =>
-    .seq (trRv d f) (.seq (trArgs (d + 1) args)
-      (.instr (.call d fty d (List.range' (d + 1) args.length))))
+    -- a function that is named needs no temporary for its address
+    .seq (if named f then .skip else trRv d f) (.seq (trArgs (d + 1) args)
+      (.instr (.call d fty (callee d f) (List.range' (d + 1) args.length))))
   | .var _ | .deref _ | .member .. => .skip
 
 /-- Code leaving the values of `es` in temporaries `d`, `d + 1`, …. -/

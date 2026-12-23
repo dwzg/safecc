@@ -237,7 +237,7 @@ theorem room_mod (s : Nat) : Stack.room s % 16 = 0 := by
 /-- Allocating with the stack oracle puts the object `room size` bytes
 below the last block, which grows down to it. -/
 theorem alloc_good {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk} {b : Blk}
-    {s a : Nat} {id base : Nat} (hp : M.place = Placement.stack top)
+    {s a : Nat} {id base : Nat} (hp : ∃ code, M.place = Placement.stack top code)
     (h : Good top S0 M (bs ++ [b])) (ha : M.alloc s a = some (M', id, base)) :
     base = b.lo - Stack.room s ∧ Stack.room s ≤ b.lo ∧ max 4096 M.floor ≤ base ∧
       base + max s 1 + 1 ≤ M.limit ∧
@@ -245,6 +245,7 @@ theorem alloc_good {top : Nat} {S0 : List Slot} {M M' : Raw.Mem} {bs : List Blk}
       Good top S0 M' (bs ++ [⟨id :: b.ids, base, b.hi⟩]) := by
   have hsp := good_sp h
   rw [topOf_append] at hsp
+  obtain ⟨code, hp⟩ := hp
   unfold Raw.Mem.alloc at ha
   simp only [hp, Placement.stack, hsp] at ha
   split at ha

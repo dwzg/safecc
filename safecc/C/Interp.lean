@@ -150,6 +150,11 @@ structure Platform where
   (pass 10). The semantics of C does not read it (§5.1.2.1: how a
   freestanding program ends is implementation-defined). -/
   halt : Nat := 0
+  /-- The address at which the code of the compiled program starts. The
+  compiler's allocation oracle puts the functions' addresses there
+  (`safecc.Compiler.Stk.stackPlatform`); the semantics of C does not read
+  it. -/
+  code : Nat := 0
 
 instance : Inhabited Platform := ⟨{}⟩
 

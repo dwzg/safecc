@@ -219,7 +219,7 @@ theorem write_ok {n : Nat} {o : Op} {s : Nat} (hi : g.code[n]? = some (.op o s))
 
 /-- Across a call, every temporary live after it but its result is in a
 location that a call keeps. -/
-theorem call_ok {n : Nat} {d : Temp} {fty : CType} {f : Temp} {args : List Temp} {s : Nat}
+theorem call_ok {n : Nat} {d : Temp} {fty : CType} {f : Flat.Callee} {args : List Temp} {s : Nat}
     (hi : g.code[n]? = some (.op (.call d fty f args) s)) {t : Temp}
     (ht : TSet.mem (liveAt g s) t) (hne : t ≠ d) :
     Loc.callerSaved (phi g t) = false ∧ phi g t ≠ phi g d := by

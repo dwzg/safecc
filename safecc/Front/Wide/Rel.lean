@@ -287,7 +287,7 @@ structure MR (st : Bool) (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop
   floor : m'.floor ≤ m.floor
   wf : m.WF
   sep : m'.Sep
-  stack : ∃ top, m.place = .stack top
+  stack : ∃ top code, m.place = .stack top code
   lim32 : m.limit ≤ 4294967296
   words : ∀ a ∈ m.allocs, a.base % 4 = 0
   unexp : st = false → ∀ a ∈ m.allocs, a.exposed = false
@@ -595,9 +595,9 @@ theorem MR.sp {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m 
     exact ⟨this.1, (h.slots hX (fun b _ => _ ≤ b)).1 this.2⟩
 
 theorem MR.placed {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (s al : Nat) :
-    m'.place m'.slots s al = m.place m.slots s al := by
+    m'.place .object m'.slots s al = m.place .object m.slots s al := by
   rw [h.place]
-  obtain ⟨top, ht⟩ := h.stack
+  obtain ⟨top, code, ht⟩ := h.stack
   rw [ht]
   simp only [Placement.stack, h.sp hX top]
 
@@ -648,7 +648,7 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
     simp only [Option.some.injEq, Prod.mk.injEq] at hm
     obtain ⟨rfl, rfl⟩ := hm
     have hpl := h.placed hX (max s 1) (max al 1)
-    generalize hb : m.place m.slots (max s 1) (max al 1) = b at *
+    generalize hb : m.place .object m.slots (max s 1) (max al 1) = b at *
     generalize ha : (⟨.object, b, max s 1, true, false, false,
       ([] ++ List.replicate (max s 1) MemByte.uninit).take (max s 1)⟩ : Allocation) = a at *
     have hself : (m.allocs ++ [a])[m.allocs.length]? = some a := by simp
@@ -739,7 +739,7 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         · exact h.words c hc
         · simp only [List.mem_singleton] at hc
           rw [hc, hab, ← hb]
-          obtain ⟨top, ht⟩ := h.stack
+          obtain ⟨top, code, ht⟩ := h.stack
           rw [ht]; simp only [Placement.stack]; omega
       · rcases List.mem_append.1 hc with hc | hc
         · exact h.unexp hst c hc

@@ -295,16 +295,18 @@ theorem step_run {a : Sel.Activation} {r' : Regs} {stk stk' : Sel.Stack}
     by_cases hcall : ∃ d fty f args, o = .call d fty f args
     · obtain ⟨d, fty, f, args, rfl⟩ := hcall
       simp only [Sel.step, hi] at hs
+      obtain ⟨fv, m1, h1, hs⟩ := bind_ok hs
       obtain ⟨rfl, rfl⟩ := pure_ok hs
-      have hf : r' (phi a.fd.body f) = a.regs f :=
-        (hu f (by simp [Allocate.Instr.uses, Allocate.Op.uses])).symm
+      have hf : Sel.callee (tctx ctx) r' (f.map (phi a.fd.body)) = Sel.callee ctx a.regs f :=
+        Sel.callee_map rfl rfl fun t ht =>
+          (hu t (by simp [Allocate.Instr.uses, Allocate.Op.uses, ht])).symm
       have hargs : (args.map (phi a.fd.body)).map r' = args.map a.regs := by
         rw [List.map_map]
         exact List.map_congr_left fun u hu' =>
           (hu u (by simp [Allocate.Instr.uses, Allocate.Op.uses, hu'])).symm
       refine ⟨_, ?_, .call (.cons (f := ⟨d, { a with pc := s }⟩) (r' := r') hok ?_ hst)⟩
       · simp only [Loc.step, Sel.step, hc, Allocate.Instr.rename, Allocate.Op.rename, tact_regs, hf, hargs]
-        rfl
+        exact bind_ok_of h1 rfl
       · intro t ht hne
         obtain ⟨h1, h2⟩ := Allocate.call_ok hok hi ht hne
         exact ⟨h1, h2, hag t (Allocate.live_succ hok hi (List.mem_singleton_self s) ht

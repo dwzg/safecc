@@ -99,18 +99,20 @@ structure Slot where
 /-- The slot of an allocation. -/
 def Allocation.slot (a : Allocation) : Slot := ⟨a.base, a.size, a.live⟩
 
-/-- An allocation oracle: given the slots of all allocations so far, in ID
-order, and the size (at least 1) and alignment (at least 1) of a new
+/-- An allocation oracle: given what a new allocation holds, an object or
+the address of a function, the slots of all allocations so far, in ID
+order, and the size (at least 1) and alignment (at least 1) of the new
 allocation, its base address. Addresses are the implementation's choice
-(§6.2.4p2, §6.3.2.3p5–6); the oracle sees where objects lie, but not their
-contents. -/
-abbrev Placement := List Slot → Nat → Nat → Nat
+(§6.2.4p2, §6.3.2.3p5–6), also those of functions (§6.3.2.1p4), which are
+not objects (§6.2.5p1) and may lie apart from them; the oracle sees where
+objects lie, but not their contents. -/
+abbrev Placement := AllocKind → List Slot → Nat → Nat → Nat
 
 /-- The default oracle: the first allocation at address 4096, each later one
 at the next suitably aligned address at least one byte past the end of the
 previous one. (A platform whose memory starts higher, `Platform.floor`,
 names an oracle that places objects there, as `Placement.stack`.) -/
-def Placement.bump : Placement := fun slots _ align =>
+def Placement.bump : Placement := fun _ slots _ align =>
   alignUp (match slots.getLast? with
     | some s => s.base + s.size + 1
     | none => 4096) align
@@ -120,14 +122,21 @@ it is lower: the stack pointer of `Placement.stack`. -/
 def Placement.sp (top : Nat) (slots : List Slot) : Nat :=
   slots.foldl (fun b s => if s.live then min b s.base else b) (top / 16 * 16)
 
-/-- A stack below `top`: each allocation just below the lowest live one, at
-least one byte away, and aligned to 16 bytes, the strictest alignment of a
-type (§6.2.8p2, `max_align_t` of §7.19p2). The lifetimes of automatic
-objects nest (§6.2.4p6), so they lie as on a stack, at offsets from a stack
-pointer that the compiled code can compute statically
-(`safecc.Compiler.Stack`). -/
-def Placement.stack (top : Nat) : Placement := fun slots size _ =>
-  (Placement.sp top slots - size - 1) / 16 * 16
+/-- A stack below `top`, and the functions from `code` up.
+
+* Each object lies just below the lowest live allocation, at least one
+  byte away, and aligned to 16 bytes, the strictest alignment of a type
+  (§6.2.8p2, `max_align_t` of §7.19p2). The lifetimes of automatic objects
+  nest (§6.2.4p6), so they lie as on a stack, at offsets from a stack
+  pointer that the compiled code can compute statically
+  (`safecc.Compiler.Stack`).
+* The addresses of functions are 16 bytes apart, from the multiple of 16
+  at or below `code`, one after another: the compiled program has code
+  there (`safecc.Compiler.Emit.trampoline`), away from every object. -/
+def Placement.stack (top code : Nat) : Placement := fun kind slots size _ =>
+  match kind with
+  | .object => (Placement.sp top slots - size - 1) / 16 * 16
+  | .function _ => (code / 16 + slots.countP fun s => code / 16 * 16 ≤ s.base) * 16
 
 /-- The memory state. `allocs[i]` is the allocation with ID `i`. -/
 structure Mem where
@@ -179,7 +188,7 @@ def alloc (m : Mem) (kind : AllocKind) (size align : Nat) (readOnly : Bool)
     (init : List MemByte := []) : Option (Mem × AllocId) :=
   let size := max size 1
   let align := max align 1
-  let base := m.place m.slots size align
+  let base := m.place kind m.slots size align
   if m.fits base size align = true then
     let a : Allocation := { kind, base, size, live := true, readOnly, exposed := false,
                             bytes := (init ++ List.replicate size MemByte.uninit).take size }
@@ -496,14 +505,14 @@ theorem alloc_fresh {m m' : Mem} {kind size align readOnly init id}
 fits. -/
 theorem alloc_slot {m m' : Mem} {kind size align readOnly init id}
     (h : m.alloc kind size align readOnly init = some (m', id)) :
-    ∃ a : Allocation, m'.allocs[id]? = some a ∧ a.base = m.place m.slots (max size 1) (max align 1) ∧
+    ∃ a : Allocation, m'.allocs[id]? = some a ∧ a.base = m.place kind m.slots (max size 1) (max align 1) ∧
       a.size = max size 1 ∧ a.live = true ∧ m.fits a.base a.size (max align 1) = true := by
   unfold alloc at h
   dsimp only at h
   split at h
   · cases h
     rename_i hf
-    refine ⟨Allocation.mk kind (m.place m.slots (max size 1) (max align 1)) (max size 1) true
+    refine ⟨Allocation.mk kind (m.place kind m.slots (max size 1) (max align 1)) (max size 1) true
       readOnly false ((init ++ List.replicate (max size 1) MemByte.uninit).take (max size 1)),
       ?_, rfl, rfl, rfl, hf⟩
     simp

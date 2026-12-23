@@ -67,6 +67,15 @@ variable {cfg cfg' : Config}
 
 /-! ## Fetching from memory -/
 
+/-- The `ecall` that ends the program is fetched from read-only memory
+too. -/
+theorem efinal_fetch {s : State} {v : Int} (h : (eflts cfg).final s = some v) :
+    s.pc % 4 = 0 ∧ cfg.rom s.pc = true := by
+  simp only [eflts] at h
+  split at h
+  · rename_i hc; exact hc.1
+  · cases h
+
 section Fetch
 
 variable (hI : Image cfg)

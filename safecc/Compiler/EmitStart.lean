@@ -191,12 +191,12 @@ Then, if the source does not fail, neither does the machine; it reaches
 `H` exactly when the source terminates, with the same exit status
 (§5.1.2.2.3) and trace, and otherwise produces the same trace prefixes. -/
 theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (his : is = Emit.startOf t m top FB p.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
@@ -220,7 +220,7 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
   obtain ⟨hs, hte, hd, ho⟩ := emit_correct ht hl hbuf hfit hdev htb hram hsafe
   obtain ⟨-, -, -, hlink, -, hH4, hHlt⟩ := linkProgram_ok hl
   have hH : c.halt = H := linkProgram_halt hl
-  obtain ⟨hma, hmt⟩ := main_addr hl
+  obtain ⟨hma, hmt, hmx, hmf⟩ := main_addr hl
   have hpos : 0 < is.length := by
     rw [his]
     unfold Emit.startOf Emit.startInstrs
@@ -244,7 +244,7 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       have h4 := link_aligned hlink hc
       have hr : c.rom a = true := by
         unfold Linked.rom; rw [show a / 4 * 4 = a by omega, hc]; rfl
-      have := (linkProgram_rom hl (by omega) h4 hr).1
+      have := (linkProgram_rom hl h4 hr).1
       omega
   have hx : Rv.Extends (cfgOf t ctx c V) W := hWd ▸ Rv.withCode_extends hnone
   have hI : Rv.Image W := hWd ▸ Rv.withCode_image (image_cfgOf ht hlink) (by omega) hval
@@ -279,7 +279,7 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
   obtain ⟨s1, hrun, hs1pc, hs1m, hs1e, hs1g⟩ := start_run W s hat hpc
     (by rw [hWh, hWx, show Emit.startInstrs t.xlen (Placement.sp top m.slots) top FB p.addr = is
       from his.symm]; omega)
-    (by rw [hWh]; omega) (by omega) (by omega) (by omega) (by omega) hp4
+    (by rw [hWh]; omega) (by omega) (by omega) (by omega) (by rw [hWx]; omega) hp4
   have heq : Rv.EqV (cfgOf t ctx c V) (Emit.initState m c top FB p.addr) s1 := by
     refine ⟨hs1pc, fun r => ?_, by rw [hs1e, hev]; rfl, fun a ha => by rw [hs1m]; exact hmem a ha⟩
     rw [hs1g r, hWh, ← hH]
@@ -300,10 +300,10 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
 address of an object to the end of the text, the bytes of
 `Emit.initState`. -/
 theorem loaded_start {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H : Nat} {is : List Instr} {s : State}
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c)) (htop : top ≤ TB)
-    (hmem : ∀ a, max 4096 pf.floor ≤ a → a < TB + 4 * c.text.length →
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) (htop : top ≤ CB)
+    (hmem : ∀ a, max 4096 pf.floor ≤ a → a < c.TB + 4 * c.text.length →
       s.mem a = (Emit.initState m c top FB p.addr).mem a)
     (hstart : ∀ j k (hj : j < is.length), k < 4 →
       s.mem (H - 4 * is.length + 4 * j + k) = is[j].bytes.getD k 0) :
@@ -336,7 +336,8 @@ theorem loaded_start {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     have h4 := link_aligned hlink hc'
     have hr : c.rom a = true := by
       unfold Linked.rom; rw [show a / 4 * 4 = a by omega, hc']; rfl
-    obtain ⟨h1, h2⟩ := linkProgram_rom hl htop h4 hr
+    obtain ⟨h1, h2⟩ := linkProgram_rom hl h4 hr
+    have hmf := (main_addr hl).2.2.2
     have hL : Rv.Loaded (cfgOf t ctx c V) (Emit.initState m c top FB p.addr) :=
       Rv.loaded_loadCode (fun _ _ hc => link_aligned hlink hc) rfl
     rw [← hL a i hc']
@@ -348,9 +349,9 @@ theorem loaded_start {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
 registers: its memory is that of `Emit.initState` but for the start-up
 code, at addresses without data memory, and it holds the code. -/
 theorem startState_ok {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hlen : 4 * is.length ≤ H) (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hvac : ∀ a, H - 4 * is.length ≤ a → a < H → V a = true) (FB pc : Nat) (regs : Reg → Nat) :
     (∀ a, V a = false →
