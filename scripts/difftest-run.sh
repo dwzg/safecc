@@ -531,7 +531,7 @@ if command -v gcc >/dev/null 2>&1; then
     for flag in "" --checked; do
       # shellcheck disable=SC2086
       .lake/build/bin/safecc "$dir/far.c" -o "$dir/far.elf" --target "$t" $flag
-      size=$(stat -c %s "$dir/far.elf")
+      size=$(wc -c <"$dir/far.elf" | tr -d " ")
       if [ "$size" -le 1048576 ]; then
         echo "far     FAIL ($t $flag): the executable has $size bytes, no function over 1 MiB"; exit 1
       fi
