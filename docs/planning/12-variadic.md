@@ -1,11 +1,14 @@
 # Functions with a variable number of arguments in the proved fragment
 
-Status (2026-12-23): the design, before the proofs.
+Status (2026-12-23): calls and definitions of such functions, `va_start`,
+`va_arg`, `va_copy`, `va_end` and `va_list` as a type like any other are in
+the fragment, for arguments that fit in eight bytes. The last section says
+what is left out.
 
 The compiler could do this before; the surface semantics
-(`safecc/Front/Sem`) gives these programs no meaning, so the end-to-end
-theorems say nothing about them. This note says what the semantics is to
-say, what the elaborator does, how the two are related, and which undefined
+(`safecc/Front/Sem`) gave these programs no meaning, so the end-to-end
+theorems said nothing about them. This note says what the semantics says
+now, what the elaborator does, how the two are related, and which undefined
 behaviour the semantics does not find.
 
 ## What the standard says
@@ -95,7 +98,7 @@ another type is found by the bytes only.
 
 That an argument is found again where it was stored rests on points 2 and 5:
 argument `i` is stored in element `i`, and each `va_arg` moves the list by
-one element, as every type of the fragment here takes one. A signed and an
+one element, as each argument of the fragment takes one. A signed and an
 unsigned type of the same rank have the same size and the same
 representation of the values in both (§6.2.5p9), and so have all pointers to
 objects here, which gives the exceptions of §7.16.1.1p2.
@@ -133,6 +136,12 @@ Before this change the arguments after the named ones were evaluated before
 the named ones; now all are evaluated from left to right. Both are orders
 §6.5.2.2p10 allows.
 
+A parameter type list of `void` and an ellipsis violates a constraint
+(§6.7.6.3p10); the elaborator accepted it and now rejects it.
+
+The macros `va_start`, `va_copy` and `va_end` of the header are now plain
+casts to `void`, as the statements of the fragment have them.
+
 The convention is safecc's own and not that of the psABI, so a function with
 an ellipsis can be called only by code that safecc compiled.
 
@@ -153,6 +162,11 @@ new proofs are:
   and all that follows it holds as before.
 * `elabDeclarator_fun`, `elabDeclarator_proto`: the declarators with an
   ellipsis.
+
+`safecc_tests/Sem.lean` computes what some programs return by the surface
+semantics alone (`surfCall`), through the macros of the header, and compares
+it with the core program: lists that are copied, passed on, reached through a
+pointer, the exceptions of §7.16.1.1p2, and the undefined cases above.
 
 The end-to-end theorems (`driver_compile_exit_init`,
 `driver_compile_exit_fp`, `driver_compile_exit_wide`) have the statements

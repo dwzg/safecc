@@ -157,6 +157,7 @@ import safecc.Front.Sem.ElabCast
 import safecc.Front.Sem.ElabPEffBase
 import safecc.Front.Sem.LTab
 import safecc.Front.Sem.ElabLit
+import safecc.Front.Sem.ElabTrailing
 import safecc.Front.Sem.ElabPEff
 import safecc.Front.Sem.ElabIce
 import safecc.Front.Sem.ElabConst

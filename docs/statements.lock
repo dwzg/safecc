@@ -3449,7 +3449,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: a87d630d8e20a072e78b1e9a59f0008da4e9786d97c987c71a26ffcd44308f68
-body-digest: db7ab39ada06759744974c76e913e768aa7a41afe6e85e4b8a6f92ab5de6d79b
+body-digest: a98c9d78e95de8aeb547c258b9fea68073469476f79d2a736ec4e312fb46eecf
 body-aux: safecc.Front.Sem.fcVal._f, safecc.Front.Sem.fcVal._sparseCasesOn_5, safecc.Front.Sem.fcVal._sparseCasesOn_6, safecc.Front.Sem.fcVal.match_1, safecc.Front.Sem.fcVal.match_3, safecc.Front.Sem.fcVal.match_5
 type:
     safecc.C.DataModel → safecc.Front.Ast.Expr → Option safecc.Front.Sem.CstV
@@ -4822,7 +4822,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 765c5d8c42925dde4faf1070c6845470eabef54fff1a727702292a86e32376a1
-body-digest: 6369cc0b96766ea618061a3d288693e7fa69d6cc0c08841c91bfa211b784d277
+body-digest: 11d48df03afff1f0f13751c0802f27c9530863441e4fdfc8e64d74203c11f6e7
 body-aux: safecc.Front.Ast.dropInline._sparseCasesOn_1, safecc.Front.Ast.dropInline.match_1
 type:
     List safecc.Front.Ast.Spec → Bool → List safecc.Front.Ast.Spec
@@ -4866,7 +4866,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: f9dfc10bab20fd0f89c730c495cb2e7cb32581cf8b13bf17a9cc9d18cb78156e
+body-digest: 72e7f33f24538cc3f5fa7eb8a8569d5e1b1208aac857e3e5d39aff44f4f0a68e
 body-aux: safecc.Front.Ast.nameUnit._sparseCasesOn_1, safecc.Front.Ast.nameUnit.match_1
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
@@ -4874,6 +4874,7 @@ body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
       ite (Eq (List.all tu safecc.Front.Ast.extSingle) Bool.true)
         (have rs := List.filterMap safecc.Front.Ast.ExtDecl.ret tu;
+        have vs := List.filterMap safecc.Front.Ast.ExtDecl.variadic? tu;
         List.map
           (fun (x : safecc.Front.Ast.ExtDecl) =>
             safecc.Front.Ast.nameUnit.match_1 (fun (x : safecc.Front.Ast.ExtDecl) => safecc.Front.Ast.ExtDecl) x
@@ -4882,7 +4883,7 @@ body:
                 safecc.Front.Ast.ExtDecl.fn l specs d kr
                   (StateT.run
                       (safecc.Front.Ast.nameB
-                        (safecc.Front.Ast.retsIn rs
+                        (safecc.Front.Ast.retsIn rs vs
                           (instHAppendOfAppend.hAppend d.paramTrees (safecc.Front.Ast.BlockItem.trees body)))
                         body)
                       { fst := 0, snd := List.nil }).fst)
@@ -4923,7 +4924,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: c312ab5694232e23d170b1156059010df5607c2cc896b12f614f774362e78364
-body-digest: e9e055e1b1ffec186075538b702d8169b5599c1dde378a3ef728467a59ac9bd5
+body-digest: 1dc999bc0e57544c34d6e17e7d7c7e439cd7cb93c4bc7ae89a6263f9a97cbcb8
 body-aux: safecc.Front.Ast.nameE._f, safecc.Front.Ast.nameE.match_1
 type:
     safecc.Front.Ast.Rets → Nat → safecc.Front.Ast.Expr → safecc.Front.Ast.NameM safecc.Front.Ast.Expr

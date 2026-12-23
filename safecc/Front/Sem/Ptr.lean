@@ -268,7 +268,8 @@ def objTy (E : TypeEnv) : CType → Bool
 
 /-- The function types of the fragment, for the structure and union
 types `E`, to which a pointer to a function may point (§6.2.5p20): with
-a prototype (§6.7.6.3p1, p14), without `, ...`, of at most eight
+a prototype (§6.7.6.3p1, p14), without `, ...` or with a last parameter in
+its place (`Elab.argsTy`, §6.7.6.3p9), of at most eight
 parameters, of object types of the fragment of which the values are
 passed (`valTy`, §6.5.2.2p4), returning `void` or such a type
 (§6.9.1p3). -/
