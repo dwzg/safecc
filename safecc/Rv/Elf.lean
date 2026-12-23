@@ -198,6 +198,27 @@ def Segment.byte? (s : Segment) (a : Nat) : Option UInt8 :=
 that contains it; `none` where no segment does. -/
 def Image.mem (img : Image) (a : Nat) : Option UInt8 := img.segs.findSome? (·.byte? a)
 
+/-! ## Permissions -/
+
+/-- Address `a` is in the memory of segment `s`. -/
+def Segment.has (s : Segment) (a : Nat) : Prop := s.vaddr ≤ a ∧ a < s.vaddr + s.memsz
+
+/-- The process may write the segment (`PF_W`, bit 1 of `p_flags`). -/
+def Segment.writable (s : Segment) : Prop := s.flags / 2 % 2 = 1
+
+/-- The process may execute the segment (`PF_X`, bit 0 of `p_flags`). -/
+def Segment.executable (s : Segment) : Prop := s.flags % 2 = 1
+
+/-- No page is both writable and executable: no page has an address of a
+writable segment and one of an executable segment. An operating system
+gives permissions to whole pages (System V ABI, "Program Loading"; RISC-V
+Privileged ISA, "Virtual-Memory System"), so this, and not only that the
+segments lie apart, is what separates the code from what the program
+writes. -/
+def Image.WX (img : Image) : Prop :=
+  ∀ s ∈ img.segs, ∀ s' ∈ img.segs, s.writable → s'.executable →
+    ∀ a b, s.has a → s'.has b → a / page ≠ b / page
+
 /-! ## Reading a written file -/
 
 /-- The fields of an image fit their widths, and the file its offsets. -/

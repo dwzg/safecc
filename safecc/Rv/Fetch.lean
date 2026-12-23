@@ -157,6 +157,14 @@ theorem exec_rom {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') {x : Nat
       · rfl
   | ecall => cases h
 
+/-- The machine fetches from read-only memory, at multiples of 4. -/
+theorem fstep_fetch {s s' : State} (h : fstep cfg s = .ok s') :
+    s.pc % 4 = 0 ∧ cfg.rom s.pc = true := by
+  unfold fstep at h
+  split at h
+  · assumption
+  · cases h
+
 /-- Memory with the code loaded over it holds the code's encoding, when
 the code is at multiples of 4. -/
 theorem loaded_loadCode (ha : ∀ a i, cfg.code a = some i → a % 4 = 0) {base : Nat → UInt8}

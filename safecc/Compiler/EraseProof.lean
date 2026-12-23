@@ -259,8 +259,14 @@ theorem step_run {a : Abi.Activation} {A : Raw.Activation} {regs : Sel.Regs} {R 
     | op o s =>
       cases o with
       | call d fty f args =>
-        exact Sim.pure ⟨.call (hv f) hr (.cons ⟨rfl, rfl, rfl, rfl, rfl, hsl, heo, hso⟩ hs),
-          bot_run hb (by rfl)⟩
+        refine Sim.bind (r := VR X) ?_ fun fv FV hfv =>
+          Sim.pure ⟨.call hfv hr (.cons ⟨rfl, rfl, rfl, rfl, rfl, hsl, heo, hso⟩ hs),
+            bot_run hb (by rfl)⟩
+        cases f with
+        | tmp t => exact Sim.pure (hv t)
+        | fn g =>
+          simp only [Sel.callee, Raw.callee, hc.xlen]
+          exact Sim.bind (funcVal_sim ctx hc.funPtrs g) fun v a h => Sim.pure h
       | _ => exact step_op hc hr hs hsl heo hso hb _ s
     | cond t s1 s2 =>
       simp only [(hv t).isWord, hX', (hv t).bits, hc.xlen]

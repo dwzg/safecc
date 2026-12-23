@@ -547,14 +547,26 @@ theorem startup_mem {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalV
 /-- The memory `m` on a platform whose memory starts at `F`. -/
 def withFloor (F : Nat) (m : Mem) : Mem := { m with floor := F }
 
+/-- Start-up gives the memory the platform's allocation oracle. -/
+theorem startup_place {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
+    {r : Startup} (h : startup dm 32 cs gs fs pf = .ok r) : r.mem.place = pf.place :=
+  Compiler.StackProof.startup_inv (fun m => m.place = pf.place) (fun _ => rfl)
+    (fun hm hal => by
+      unfold Mem.alloc at hal
+      dsimp only at hal
+      split at hal
+      · cases hal; exact hm
+      · cases hal)
+    (fun hm hst => (Compiler.StackProof.storeBytes_place hst).trans hm) (fun _ hm => hm) h
+
 /-- The memory of start-up is related to itself, also if there is more
 below it. -/
 theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
-    {r : Startup} {top : Nat} (hp : pf.place = .stack top)
+    {r : Startup} {top code : Nat} (hp : pf.place = .stack top code)
     (h1 : StartMem pf r.funIds (r.globals ++ r.funPtrs) r.mem) (h : startup dm 32 cs gs fs pf = .ok r) {F : Nat}
     (hF : F ≤ pf.floor) : MR st {} id r.mem (withFloor F r.mem) := by
   have h2 := (Compiler.Erase.startup_si h).1
-  have h3 := Compiler.StackProof.startup_ai hp h
+  have h3 := Compiler.StackProof.startup_ai ⟨_, hp⟩ h
   have hself : ∀ a ∈ r.mem.allocs, BsR st id r.mem.allocs.length a.bytes a.bytes := fun a ha => by
     have hx : ∀ j : Nat, XO id r.mem.allocs.length a.bytes[j]? a.bytes[j]? := fun j => by
       cases hj : a.bytes[j]? with
@@ -731,7 +743,7 @@ the lowered one and of `Q` with those of the program. `Q` is on the
 platform `pfU`, which has less memory below its objects and less room for
 frames than `pf` (or as much). -/
 theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {p P Q : Program} {pfU pf : Platform}
-    {top : Nat} (hp : pf.place = .stack top) (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr })
+    {top code : Nat} (hp : pf.place = .stack top code) (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr })
     (hfl : pf.floor ≤ pfU.floor) (hroom : pfU.frameRoom ≤ pf.frameRoom)
     (hlim : pfU.limit (2 ^ 32) = pf.limit (2 ^ 32))
     (hc : p.composites.all (fun d => d.members.all fun m => tyOk m.ty) = true)
@@ -746,14 +758,14 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
     (htoo : StartsToo P pfU pf) :
     ∃ ctx ctx', startProgram t Q pfU = .ok (ctx, m, q) ∧ startProgram t P pf = .ok (ctx', withFloor pf.floor m, q) ∧
       ctx.globals = ctxU.globals ∧ PtrR id m.allocs.length q q ∧ (∀ fd ∈ P.funs, Linked ctx' fd) ∧
-      m.floor = pfU.floor ∧ (∀ a ∈ m.allocs, a.live = true → pfU.floor ≤ a.base ∧ a.base ≤ top) ∧ m.allocs ≠ [] ∧
+      m.floor = pfU.floor ∧ (∀ a ∈ m.allocs, a.live = true → pfU.floor ≤ a.base) ∧ m.allocs ≠ [] ∧
       (∃ r E, ctx = ctxOf pfU r r.tenv Q.funs p.main ∧ ctx' = ctxOf pf r E P.funs p.main ∧
         E = Compiler.Select.tenvOf .ilp32 P.composites) ∧
       CtxR st (usedBy p) (gens .ilp32 p) ctx ctx' ∧
       R (st := st) (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m) := by
   have hnames : P.funs.map (·.name) = Q.funs.map (·.name) := by
     rw [p4, q4, List.map_map, List.map_map]; exact pairs_names p
-  have hpU : pfU.place = .stack top := by obtain ⟨_, _, rfl⟩ := hU; exact hp
+  have hpU : pfU.place = .stack top code := by obtain ⟨_, _, rfl⟩ := hU; exact hp
   obtain ⟨r', hr', hctx, hm, hq⟩ := (startProgram_iff hdm hx).1 h
   have hr2 := htoo r' hr'
   have h' : startProgram t P pf = .ok (ctxOf pf r' r'.tenv P.funs P.main, withFloor pf.floor m, q) :=
@@ -761,7 +773,7 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
   obtain ⟨-, hb, hl⟩ := Fp.startProgram_linked (by rw [hdm, hx]; decide) hn h'
   have hdev := (Compiler.Erase.startup_si hr2).1.devices
   have hte' := Compiler.SelStart.startup_tenv hr'
-  have hai := Compiler.StackProof.startup_ai hpU hr'
+  have hai := Compiler.StackProof.startup_ai ⟨_, hpU⟩ hr'
   have hflU := Compiler.StackProof.startup_floor hr'
   rw [hnames, p1, p2] at hr'
   have hg' : ∀ g ∈ p.globals, tyOk g.ty = true ∧ objOk .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) g.ty = true :=
@@ -795,7 +807,6 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
       exact this) hlk, ?_⟩
   · exact (startProgram_iff hdm hx).2 ⟨r, by rw [q1, q2]; exact hr, by rw [q3], rfl, by rw [q3]; exact hq⟩
   · have h1 := hai.low a.slot (List.mem_map_of_mem ha)
-    have h2 := hai.below a.slot (List.mem_map_of_mem ha)
     rw [hflU] at h1
     have e : a.slot.base = a.base := rfl
     omega
@@ -813,13 +824,13 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
       floor' := rfl
       limit := by rw [hsm.limit, hlim]; rfl
       frames := by rw [Compiler.StackProof.startup_frames hr]; exact Nat.zero_le _
-      place := hai.place.trans hp.symm }
+      place := ((startup_place hr).trans hpU).trans hp.symm }
 
 /-- **The start of the lowered program**: the core program with functions
 in front starts with the same memory, and the contexts and the memory are
 related as the simulation asks (`CtxR`, `R`). -/
 theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {p : Program} {pfU pf : Platform}
-    {top : Nat} (hp : pf.place = .stack top) (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr })
+    {top code : Nat} (hp : pf.place = .stack top code) (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr })
     (hfl : pf.floor ≤ pfU.floor) (hroom : pfU.frameRoom ≤ pf.frameRoom)
     (hlim : pfU.limit (2 ^ 32) = pf.limit (2 ^ 32)) (hok : okProg .ilp32 p = true)
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : ((lowered .ilp32 p).funs.map (·.name)).Nodup)
@@ -828,7 +839,7 @@ theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {
     ∃ st ctx ctx', startProgram t (withDummies p) pfU = .ok (ctx, m, q) ∧
       startProgram t (lowered .ilp32 p) pf = .ok (ctx', withFloor pf.floor m, q) ∧
       ctx.globals = ctxU.globals ∧ PtrR id m.allocs.length q q ∧ (∀ fd ∈ (lowered .ilp32 p).funs, Linked ctx' fd) ∧
-      m.floor = pfU.floor ∧ (∀ a ∈ m.allocs, a.live = true → pfU.floor ≤ a.base ∧ a.base ≤ top) ∧ m.allocs ≠ [] ∧
+      m.floor = pfU.floor ∧ (∀ a ∈ m.allocs, a.live = true → pfU.floor ≤ a.base) ∧ m.allocs ≠ [] ∧
       (∃ r E, ctx = ctxOf pfU r r.tenv (withDummies p).funs p.main ∧
         ctx' = ctxOf pf r E (lowered .ilp32 p).funs p.main ∧
         E = Compiler.Select.tenvOf .ilp32 (lowered .ilp32 p).composites) ∧

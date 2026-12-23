@@ -46,8 +46,8 @@ theorem within_fold (g : FunDef → Option (Nat × Nat)) {n : Nat × Nat} : ∀ 
 
 /-- **The functions have the room they need** on the platform `pf`, if the
 core program runs on `aside n pf`. -/
-theorem setAside {p : Program} {pf : Platform} {top : Nat} {n : Nat × Nat} (hn : memNeed pf.frame p = some n)
-    (hfr : n.2 ≤ pf.frameRoom) (hp : pf.place = .stack top) (htop : top ≤ pf.limit (2 ^ 32))
+theorem setAside {p : Program} {pf : Platform} {top code : Nat} {n : Nat × Nat} (hn : memNeed pf.frame p = some n)
+    (hfr : n.2 ≤ pf.frameRoom) (hp : pf.place = .stack top code) (htop : top ≤ pf.limit (2 ^ 32))
     (hlow : max 4096 pf.floor + n.1 ≤ top / 16 * 16) {ctx ctx' : Ctx Stmt} (hc : ctx.platform = aside n pf)
     {r : Startup} {main : Ident}
     (hc' : ctx' = ctxOf pf r (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 p).composites) (lowered .ilp32 p).funs main)
@@ -70,7 +70,7 @@ theorem setAside {p : Program} {pf : Platform} {top : Nat} {n : Nat × Nat} (hn 
     exact within_fold (fun f => ((safecc.Safe.needTab .ilp32 (Compiler.Select.tenvOf .ilp32
       (lowered .ilp32 p).composites) pf.frame (inFront .ilp32 p) (inFront .ilp32 p).length).lookup f.name).join) _
       ⟨n, hn, Nat.le_refl _, Nat.le_refl _⟩ fd h
-  refine ⟨top, n, by rw [hpf]; exact hp, by rw [hpf]; exact htop, by rw [hpf, hc]; exact Nat.le_refl _,
+  refine ⟨top, n, by rw [hpf]; exact ⟨_, hp⟩, by rw [hpf]; exact htop, by rw [hpf, hc]; exact Nat.le_refl _,
     by rw [hc]; exact hlow, by rw [hpf, hc]; show pf.frameRoom - n.2 + n.2 ≤ _; omega, fun g hg q hq m hm f fty vs => ?_⟩
   -- the function is one of those in front
   obtain ⟨fd, h1, rfl⟩ : ∃ fd ∈ inFront .ilp32 p, fd.name = g := by
@@ -125,7 +125,7 @@ theorem alloc_lower {G : Nat} {m m' : Mem} (hG : G ≤ m.floor) {k : AllocKind} 
       obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hf
       refine ⟨⟨⟨h1, ?_⟩, h3⟩, h4⟩
       simp only [decide_eq_true_eq] at h2 ⊢
-      show max 4096 G ≤ m.place m.slots _ _
+      show max 4096 G ≤ m.place k m.slots _ _
       omega
   · cases h
 
@@ -279,25 +279,21 @@ theorem startup_lower {dm : DataModel} {cs : List CompositeDef} {gs : List Globa
 
 end
 
-/-- A program that starts has its functions above the floor and at or
-below the top of the stack, in the address space. -/
+/-- A program that starts has its functions above the floor, in the
+address space. -/
 theorem start_top {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {p : Program} {pf : Platform}
-    {top : Nat} (hp : pf.place = .stack top) (hn : (p.funs.map (·.name)).Nodup) {ctx : Ctx Stmt} {m : Mem} {q : Pointer}
-    (h : startProgram t p pf = .ok (ctx, m, q)) : max 4096 pf.floor ≤ top / 16 * 16 ∧ pf.floor < 2 ^ 32 := by
+    {top code : Nat} (hp : pf.place = .stack top code) (hn : (p.funs.map (·.name)).Nodup) {ctx : Ctx Stmt} {m : Mem} {q : Pointer}
+    (h : startProgram t p pf = .ok (ctx, m, q)) : pf.floor < 2 ^ 32 := by
   obtain ⟨-, hb, -⟩ := Fp.startProgram_linked (by rw [hdm, hx]; decide) hn h
   obtain ⟨r, hr, rfl, rfl, hq⟩ := (startProgram_iff hdm hx).1 h
-  have hai := Compiler.StackProof.startup_ai hp hr
+  have hai := Compiler.StackProof.startup_ai ⟨_, hp⟩ hr
   have hfl := Compiler.StackProof.startup_floor hr
   -- the function `main` is there
   obtain ⟨id, a, -, h0, -⟩ := hb.funs p.main q hq
-  have hs : a.slot ∈ r.mem.slots := List.mem_map_of_mem (List.mem_of_getElem? h0)
-  have h1 := hai.low _ hs
-  have h2 := hai.below _ hs
-  have h3 := hai.align _ hs
   have hsb := Compiler.SelStart.startup_sb hr
   have h4 := hsb.bounded (a.base, a.size) (List.mem_map.2 ⟨a, List.mem_of_getElem? h0, rfl⟩)
   have h5 := hsb.limit
-  rw [hfl] at h1 h4
-  exact ⟨by omega, Nat.lt_of_le_of_lt h4.1 (Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) h4.2) h5)⟩
+  rw [hfl] at h4
+  exact Nat.lt_of_le_of_lt h4.1 (Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (Nat.le_add_right _ _) h4.2) h5)
 
 end safecc.Front.Wide

@@ -231,7 +231,7 @@ theorem sim_jumpTable (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw
 
 theorem sim_callop (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {F : Nat → UInt8} {b : Nat}
-    {d : Nat} {fty : CType} {f : Nat} {args : List Nat} {s : Nat} {s' : Stk.State}
+    {d : Nat} {fty : CType} {f : Flat.Callee} {args : List Nat} {s : Nat} {s' : Stk.State}
     (hc : a.fd.body.code[a.pc]? = some (.op (.call d fty f args) s))
     (hg : Good ctx r BE a.fd) (hR : RG ctx top R RT)
     (hT : RT Stk.tp = .int (b + size ctx r a.fd)) (hE : FB + M.frames = b + size ctx r a.fd)
@@ -241,27 +241,46 @@ theorem sim_callop (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Re
     Post ctx r BE FB top s' M' (.run (tact ctx r a) RT STK) (mixB FB M F) := by
   have hB : b + size ctx r a.fd < 2 ^ Raw.xlen ctx := by have := H.fb; omega
   simp only [Stk.step, hc] at h
+  obtain ⟨fv, M1, h1, h⟩ := rbind_ok h
   obtain ⟨rfl, hM⟩ := rpure_ok h
+  obtain ⟨rfl, hfv⟩ := Raw.callee_ok ctx h1
   rw [hM]
-  have htr : trInstr (lay ctx r a.fd) (.op (.call d fty f args) s) =
-      (readLoc (lay ctx r a.fd) f t5).1 ++ [fun _ => .op (.call (Abi.argReg 0) fty
-        (readLoc (lay ctx r a.fd) f t5).2 []) (node s)] := rfl
-  obtain ⟨RT1, hrun, hR1, hT1, hlt, -, hx⟩ :=
-    exec_read H hc hg (by simp [Instr.locs, Allocate.Op.uses]) htr (STK := STK)
-      (MT := mixB FB M F) hR hT hB hfs
-  have hcode := code_after (ctx := ctx) (r := r) hc htr
-  have e2 : Stk.step (fctx ctx r) (.run (TA ctx r a (readLoc (lay ctx r a.fd) f t5).1.length)
-      RT1 STK) (mixB FB M F) = .ok (.call fty (RT1 (readLoc (lay ctx r a.fd) f t5).2) RT1
-        (tact ctx r { a with pc := s } :: STK), mixB FB M F) := by
-    simp only [Stk.step, hcode, Raw.view, hlt, ↓reduceIte]
-    rfl
-  refine ⟨_, _, (LTS.run_add_ok hrun).trans (strict_cons (n := 0) e2 hR1.noAgg rfl), hfit,
-    ⟨F, rfl⟩, hroom, ?_⟩
-  have hsk' : SK ctx r BE FB (mixB FB M F) (FB + M.frames) ({ a with pc := s } :: stk)
+  have hsk' : SK ctx r BE FB (mixB FB M1 F) (FB + M1.frames) ({ a with pc := s } :: stk)
       (tact ctx r { a with pc := s } :: STK) := by
     rw [hE]
     exact SK.cons (a := { a with pc := s }) hg (hfs.congr rfl rfl) hsk
-  exact .call hR1 (by rw [hT1, hT, hE]) hx hsk'
+  cases f with
+  | tmp f =>
+    cases h1
+    have htr : trInstr (lay ctx r a.fd) (.op (.call d fty (.tmp f) args) s) =
+        (readLoc (lay ctx r a.fd) f t5).1 ++ [fun _ => .op (.call (Abi.argReg 0) fty
+          (.tmp (readLoc (lay ctx r a.fd) f t5).2) []) (node s)] := rfl
+    obtain ⟨RT1, hrun, hR1, hT1, hlt, -, hx⟩ :=
+      exec_read H hc hg (by simp [Instr.locs, Allocate.Op.uses, Flat.Callee.temps]) htr (STK := STK)
+        (MT := mixB FB M1 F) hR hT hB hfs
+    have hcode := code_after (ctx := ctx) (r := r) hc htr
+    have e2 : Stk.step (fctx ctx r) (.run (TA ctx r a (readLoc (lay ctx r a.fd) f t5).1.length)
+        RT1 STK) (mixB FB M1 F) = .ok (.call fty (RT1 (readLoc (lay ctx r a.fd) f t5).2) RT1
+          (tact ctx r { a with pc := s } :: STK), mixB FB M1 F) := by
+      simp only [Stk.step, hcode, Raw.callee, Raw.view, hlt, ↓reduceIte]
+      rfl
+    exact ⟨_, _, (LTS.run_add_ok hrun).trans (strict_cons (n := 0) e2 hR1.noAgg rfl), hfit,
+      ⟨F, rfl⟩, hroom, .call hR1 (by rw [hT1, hT, hE]) hx hsk'⟩
+  | fn g =>
+    have htr : trInstr (lay ctx r a.fd) (.op (.call d fty (.fn g) args) s) =
+        [] ++ [fun _ => .op (.call (Abi.argReg 0) fty (.fn g) []) (node s)] := rfl
+    have hcode : (TA ctx r a 0).fd.body.code[(TA ctx r a 0).pc]? =
+        some (.op (.call (Abi.argReg 0) fty (.fn g) []) (node s)) :=
+      code_after (ctx := ctx) (r := r) hc htr
+    have hfv' : Raw.callee (fctx ctx r) (Raw.view RT (TA ctx r a 0).slots) (.fn g) (mixB FB M1 F) =
+        .ok (fv, mixB FB M1 F) := hfv _
+    have e2 : Stk.step (fctx ctx r) (.run (TA ctx r a 0) RT STK) (mixB FB M1 F) =
+        .ok (.call fty fv RT (tact ctx r { a with pc := s } :: STK), mixB FB M1 F) := by
+      simp only [Stk.step, hcode]
+      rw [rbind_of hfv']
+      rfl
+    exact ⟨_, _, strict_cons (n := 0) e2 hR.noAgg rfl, hfit, ⟨F, rfl⟩, hroom,
+      .call hR (by rw [hT, hE]) (fun _ => rfl) hsk'⟩
 
 /-! ## Returns -/
 

@@ -24,16 +24,18 @@ variable (top : Nat)
 def mixB (M : Raw.Mem) (B : Nat → UInt8) : Raw.Mem :=
   { M with bytes := fun x => if x < top then M.bytes x else B x }
 
-/-- Every object and the range of automatic objects lie below `top`. -/
-def Fits (M : Raw.Mem) : Prop := M.autoHi ≤ top ∧ ∀ s ∈ M.slots, s.base + s.size ≤ top
+/-- Every object and the range of automatic objects lie below `top`. A
+function is not an object (§6.2.5p1) and may lie elsewhere. -/
+def Fits (M : Raw.Mem) : Prop := M.autoHi ≤ top ∧ 
+  ∀ (i : Nat) (s : Slot), M.slots[i]? = some s → i ∉ M.funs → s.base + s.size ≤ top
 
 variable {top}
 
 theorem fits_access {M : Raw.Mem} (h : Fits top M) {a n : Nat}
     (hc : M.canAccess a n = true) : a + n ≤ top := by
-  rcases Raw.Mem.canAccess_slot hc with ⟨-, -, h3⟩ | ⟨s, hs, -, -, h4⟩
+  rcases (Raw.Mem.canAccess_iff M a n).1 hc with ⟨-, -, h3⟩ | ⟨i, s, hs, hf, -, -, h4⟩
   · exact Nat.le_trans h3 h.1
-  · exact Nat.le_trans h4 (h.2 s hs)
+  · exact Nat.le_trans h4 (h.2 i s hs hf)
 
 theorem mixB_canAccess (M : Raw.Mem) (B : Nat → UInt8) (a n : Nat) :
     (mixB top M B).canAccess a n = M.canAccess a n := rfl

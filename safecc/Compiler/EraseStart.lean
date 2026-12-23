@@ -42,7 +42,7 @@ theorem alloc_slots {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat} {ro : B
   dsimp only at h
   split at h
   · cases h
-    exact ⟨⟨m.place m.slots (max s 1) (max a 1), max s 1, true⟩,
+    exact ⟨⟨m.place kind m.slots (max s 1) (max a 1), max s 1, true⟩,
       by simp [Mem.slots, Allocation.slot], rfl, by simp [Mem.slots]⟩
   · cases h
 

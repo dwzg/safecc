@@ -193,6 +193,9 @@ macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_lookupFun 
 theorem rg_eval (env : Env) (r : Regs) (o : Sel.Op) : RG (Op.eval ctx env r o) := by
   cases o <;> simp only [Op.eval] <;> rgrows
 
+theorem rg_callee (r : Regs) (f : Flat.Callee) : RG (callee ctx r f) := by
+  cases f <;> unfold callee <;> rgrows
+
 theorem rg_bindParams (ps : List (Ident × CType)) (vs : List Val) :
     RG (bindParams ctx ps vs) := by
   unfold bindParams
@@ -207,6 +210,7 @@ theorem rg_leaveFun (fd : safecc.C.Fun B) (ids : List Nat) (t : Option Val) :
 end Actions
 
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_eval _ _ _ _)
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_callee _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_bindParams _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_leaveFun _ _ _ _)
 

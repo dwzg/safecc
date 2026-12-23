@@ -53,6 +53,24 @@ def Temps.set (tmp : Temps) (d : Temp) (v : Value) : Temps :=
 
 instance : Inhabited Temps := ⟨Temps.init⟩
 
+/-- What a call calls: the function that a pointer in a temporary
+designates, or a function by its name (§6.5.2.2p1). The passes keep the
+name, so that the code can jump to the function itself (pass 10). -/
+inductive Callee where
+  | tmp (t : Temp)
+  | fn (f : Ident)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The temporary that holds the called function's address, if one does. -/
+def Callee.temps : Callee → List Temp
+  | .tmp t => [t]
+  | .fn _ => []
+
+/-- The callee with its temporary renamed. -/
+def Callee.map (φ : Temp → Temp) : Callee → Callee
+  | .tmp t => .tmp (φ t)
+  | .fn f => .fn f
+
 /-- Three-address instructions. Each writes the temporary `d`; the clause
 cited is that of the C operation it performs. -/
 inductive Instr where
@@ -113,8 +131,8 @@ inductive Instr where
   §6.5.7p3, §6.5.7p4). The test a run-time check makes before the
   operator; no C expression has this instruction. -/
   | arithOk (d : Temp) (op : DataModel.ArithOp) (k : IntKind) (a b : Temp)
-  /-- A call through the function pointer in `f` (§6.5.2.2). -/
-  | call (d : Temp) (fty : CType) (f : Temp) (args : List Temp)
+  /-- A call of `f` (§6.5.2.2). -/
+  | call (d : Temp) (fty : CType) (f : Callee) (args : List Temp)
   deriving Inhabited
 
 /-- Code: instructions in sequence, with conditionals for `&&`, `||` and
@@ -213,6 +231,23 @@ def arithOkVal {B : Type} (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind) (
   let b ← (if op.isShift then asInt v else asIntOf k v)
   return intVal (ctx.dm.arith op k a b).isOk
 
+/-- The pointer to the function a call calls: the value in a temporary, or
+the address of the function it names (§6.5.2.2p1, §6.3.2.1p4). -/
+def Callee.eval {B : Type} (ctx : Ctx B) (tmp : Temps) : Callee → Act Value
+  | .tmp t => pure (tmp t)
+  | .fn f => funcVal ctx f
+
+/-- The pointer to the called function leaves the memory as it is. -/
+theorem Callee.eval_mem {B : Type} {ctx : Ctx B} {tmp : Temps} {f : Callee} {m m' : Mem} {v : Value}
+    (h : f.eval ctx tmp m = .ok (v, m')) : m' = m := by
+  cases f with
+  | tmp t => cases h; rfl
+  | fn g =>
+    unfold Callee.eval funcVal at h
+    cases hg : ctx.funPtrs.lookup g with
+    | none => simp only [hg] at h; cases h
+    | some p => simp only [hg] at h; cases h; rfl
+
 /-- The value an instruction other than a call computes. -/
 def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Act Value
   | .const _ k v => constVal ctx k v
@@ -309,7 +344,9 @@ def step (ctx : Ctx Stmt) : State → Act State
       match tmp t with
       | .int .int x => pure (.ret (.int .int x) [])
       | _ => stuck "flat: the status is not an int"
-    | .instr (.call d fty f args) => pure (.call fty (tmp f) (args.map tmp) (.resumeF d tmp :: k))
+    | .instr (.call d fty f args) => do
+      let fv ← f.eval ctx tmp
+      pure (.call fty fv (args.map tmp) (.resumeF d tmp :: k))
     | .instr i => do
       let v ← i.eval ctx env tmp
       pure (.out .normal (tmp.set i.dest v) k)
@@ -512,6 +549,11 @@ theorem grows_eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) (i : Instr
   cases i <;> unfold Instr.eval <;> grows
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_eval _ _ _ _)
+
+theorem grows_callee {B : Type} (ctx : Ctx B) (tmp : Temps) (f : Callee) : Grows (f.eval ctx tmp) := by
+  cases f <;> unfold Callee.eval <;> grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_callee _ _ _)
 
 theorem grows_step (ctx : Ctx Stmt) (s : State) : Grows (step ctx s) := by
   match s with

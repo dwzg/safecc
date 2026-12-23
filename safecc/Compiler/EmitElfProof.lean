@@ -39,12 +39,12 @@ from the executable, when the machine has data memory only inside the
 image (`V`) and the image's stack starts at or below the platform's
 memory. -/
 theorem elf_state {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H lo : Nat} {img : Rv.Elf.Image} {s : State}
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
-    (hbuf : top + B ≤ FB) (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
+    (hbuf : top + B ≤ FB) (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hi : Emit.elfImage t m c top FB p.addr lo = .ok img) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length) (hs : Loads img s) :
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length) (hs : Loads img s) :
     4 * (Emit.startOf t m top FB p.addr).length ≤ H ∧
     (∀ i ∈ Emit.startOf t m top FB p.addr, i.valid t.xlen = true) ∧
     (∀ a, H - 4 * (Emit.startOf t m top FB p.addr).length ≤ a → a < H → V a = true) ∧
@@ -53,12 +53,11 @@ theorem elf_state {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     Rv.Loaded (c.startCfg t ctx (Emit.startOf t m top FB p.addr) V) s := by
   obtain ⟨-, -, -, hlink, -, -, -⟩ := linkProgram_ok hl
   have hH : c.halt = H := linkProgram_halt hl
-  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink; rfl
   obtain ⟨-, hen, hle, hhl, hval⟩ := Emit.elfImage_entry hi
   rw [hH] at hen hle hhl
-  have hmem : ∀ a, lo ≤ a → a < TB + 4 * c.text.length →
+  have hmem : ∀ a, lo ≤ a → a < c.TB + 4 * c.text.length →
       s.mem a = (Emit.initState m c top FB p.addr).mem a := fun a h1 h2 =>
-    hs.mem _ _ (Emit.elfImage_mem hi h1 (by rw [hTB]; exact h2))
+    hs.mem _ _ (Emit.elfImage_mem hi h1 h2)
   refine ⟨hle, hval, fun a _ h2 => ?_, by rw [hs.pc, hen], fun a ha => hmem a (hV a ha).1 (hV a ha).2,
     loaded_start hl (by omega) (fun a h1 h2 => hmem a (by omega) h2) fun j k hj hk => ?_⟩
   · cases hv : V a with
@@ -78,15 +77,15 @@ does not fail, neither does the machine; it reaches the exit code exactly
 when the source terminates, with the exit status (§5.1.2.2.3) in `a0` and
 the same trace, and otherwise produces the same trace prefixes. -/
 theorem elf_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H lo : Nat} {img : Rv.Elf.Image} {s : State} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hi : Emit.elfImage t m c top FB p.addr lo = .ok img) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],

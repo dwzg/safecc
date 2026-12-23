@@ -265,13 +265,13 @@ theorem toFrame_correct {A : LTS} {a : A.S}
 /-- `Pipeline.toRv_of` for the graphs of any front (`Front`). -/
 theorem toRv_of {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {H : Nat} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (h : startProgram t cp (Stk.stackPlatform pf top) = .ok (ctx, m, p))
@@ -323,17 +323,17 @@ theorem toRv_of {A : LTS} {a : A.S}
 /-- `Pipeline.toRv_correct` for the graphs of any front (`Front`). -/
 theorem toRv_correct {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (h : startProgram t cp (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hfront : Front A a (Cfg.lts ctx) (.call mainType (.ptr p) [] [], m)) :
@@ -353,18 +353,18 @@ theorem toRv_correct {A : LTS} {a : A.S}
 /-- `Pipeline.toRv_start_correct` for the graphs of any front (`Front`). -/
 theorem toRv_start_correct {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} {is : List Rv.Instr}
     (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
@@ -390,21 +390,21 @@ theorem toRv_start_correct {A : LTS} {a : A.S}
 /-- `Pipeline.toRv_elf_correct` for the graphs of any front (`Front`). -/
 theorem toRv_elf_correct {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
     {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (h : startProgram t cp (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hfront : Front A a (Cfg.lts ctx) (.call mainType (.ptr p) [] [], m))
     (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) :
@@ -427,21 +427,21 @@ theorem toRv_elf_correct {A : LTS} {a : A.S}
 /-- `Pipeline.toRv_elf_exit_correct` for the graphs of any front (`Front`). -/
 theorem toRv_elf_exit_correct {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
     {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (h : startProgram t cp (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hfront : Front A a (Cfg.lts ctx) (.call mainType (.ptr p) [] [], m))
     (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) :

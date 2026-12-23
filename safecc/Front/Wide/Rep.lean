@@ -407,7 +407,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {env : Env} {σ : Store} (h : Rep ctx 
       simp only [Option.some.injEq, Prod.mk.injEq] at hm
       obtain ⟨rfl, rfl⟩ := hm
       simp only [set, MonadStateOf.set]
-      generalize hb : m.place m.slots s s = b at *
+      generalize hb : m.place .object m.slots s s = b at *
       let a : Allocation := ⟨.object, b, s, true, false, false,
         (List.replicate s MemByte.uninit).take s⟩
       have hself : (m.allocs ++ [a])[m.allocs.length]? = some a := by simp

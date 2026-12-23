@@ -18,12 +18,14 @@ passes 4 to 10 (`compileCfg`, `compileCfg_correct`).
 
 The layout (`Layout`), from low to high addresses: the start-up and exit
 code in the page below `lo`; the stack of the objects whose address is
-taken, down from the globals to `lo`; the globals and the trampolines of
-the functions below `top`; the buffers of struct values from `top`; the
-frames and the return addresses from `FB`; the text from `TB`. The process
-has data memory from `lo` to the end of the text, and nowhere else
+taken, down from the globals to `lo`; the globals below `top`; the buffers
+of struct values from `top`; the frames and the return addresses from
+`FB`; the code from `CB`, the functions' trampolines and above them the
+text. The process has data memory from `lo` to the code, and nowhere else
 (`Compiled.vacant`): a C program that does not fail never touches another
-address, and the theorem says that its code does not either. The devices
+address, and the theorem says that its code does not either. The code can
+be read as instructions only, and no page of the executable is both
+writable and executable (`compile_wx`). The devices
 of the platform (`Layout.devices`) lie outside that memory: a volatile
 access of the C program that reaches one (§6.7.3p7) is an access of the
 machine to it, and these accesses are the trace (§5.1.2.3p6).
@@ -77,9 +79,9 @@ structure Compiled where
   pf : Platform
   /-- The top of the objects (`Layout.top`). -/
   top : Nat
-  /-- Where the frames start, the text starts and the stack ends. -/
+  /-- Where the frames start, the code starts and the stack ends. -/
   FB : Nat
-  TB : Nat
+  CB : Nat
   lo : Nat
   /-- The program of pass 9 at start-up, its memory and `main`. -/
   ctx : Ctx Stk.Graph
@@ -89,12 +91,14 @@ structure Compiled where
   code : Emit.Linked
 
 /-- The addresses where the process has no data memory: those below the
-stack or above the text. -/
+stack, and from the code up. A load or store there faults, so the program
+neither changes nor reads its code. -/
 def Compiled.vacant (o : Compiled) (a : Nat) : Bool :=
-  !(decide (o.lo ≤ a) && decide (a < o.TB + 4 * o.code.text.length))
+  !(decide (o.lo ≤ a) && decide (a < o.CB))
 
 /-- The machine the executable runs on: the linked code with the start-up
-and exit code, and memory only where the executable has it. -/
+and exit code, and data memory only where the executable has the stack,
+the objects and the frames. -/
 def Compiled.cfg (t : safecc.Target) (o : Compiled) : Rv.Config :=
   o.code.exitCfg t o.ctx (Emit.startOf t o.mem o.top o.FB o.main.addr) o.vacant
 
@@ -119,10 +123,11 @@ def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
     match Frame.trProg t gp with
     | .error e => .error e
     | .ok fp =>
-      let pf : Platform := ly.platform (Frame.sizes t gp)
       let B := Frame.bufEnd fp
       let FB := Frame.roundUp 16 (ly.top + max (Frame.bufEnd gp) B)
-      let TB := Frame.roundUp 4096 (FB + 2 * ly.frameRoom)
+      -- the code starts on a page of its own
+      let CB := Frame.roundUp 4096 (FB + 2 * ly.frameRoom)
+      let pf : Platform := { ly.platform (Frame.sizes t gp) with code := CB }
       -- the stack pointer starts below the globals: the stack ends
       -- `stackRoom` below its page
       -- (the devices do not matter for where it starts: they are checked
@@ -133,22 +138,22 @@ def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
         let lo := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom
         -- a device inside the memory would leave start-up no room: say so
         -- here (the check below is the one the theorem needs)
-        if ly.devices.any fun d => lo < d.1 + d.2 + 4096 && d.1 < TB then
+        if ly.devices.any fun d => lo < d.1 + d.2 + 4096 && d.1 < CB then
           .error "a device region overlaps the memory of the executable"
         else
         -- `main` returns to the exit code, in the page below the stack
-        match Emit.linkProgram t fp ly.top B TB { pf with floor := lo, halt := lo - 2048 }
+        match Emit.linkProgram t fp ly.top B CB { pf with floor := lo, halt := lo - 2048 }
             (lo - 2048) with
         | .error e => .error e
         | .ok (ctx, m, mainPtr, c) =>
           if ly.top + Frame.bufEnd gp ≤ FB ∧ ly.top + B ≤ FB ∧
-              FB + 2 * ly.frameRoom < 2 ^ t.xlen ∧ FB + 2 * ly.frameRoom ≤ TB then
+              FB + 2 * ly.frameRoom < 2 ^ t.xlen ∧ FB + 2 * ly.frameRoom ≤ CB then
             if ∀ d ∈ ly.devices, 4096 ≤ d.1 ∧ d.1 + d.2 ≤ 2 ^ t.xlen ∧
-                (TB + 4 * c.text.length ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ lo) then
+                (c.TB + 4 * c.text.length ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ lo) then
               match Emit.elfFile t m c ly.top FB mainPtr.addr lo with
               | .error e => .error e
               | .ok f =>
-                .ok { file := f, pf := { pf with floor := lo, halt := lo - 2048 }, top := ly.top, FB := FB, TB := TB,
+                .ok { file := f, pf := { pf with floor := lo, halt := lo - 2048 }, top := ly.top, FB := FB, CB := CB,
                       lo := lo, ctx := ctx, mem := m, main := mainPtr, code := c }
             else .error "a device region overlaps the memory of the executable, or is outside \
               the address space"
@@ -195,6 +200,76 @@ theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o :
     o.pf.devices = ly.devices ∧ o.pf.accepts = ly.accepts ∧ o.pf.input = ly.input ∧
       o.pf.frameRoom = ly.frameRoom ∧ o.pf.floor = o.lo ∧ o.top = ly.top :=
   compileCfg_platform hc
+
+/-- **The program and its code are apart.** Let `compileCfg` give `o`, and
+let the file `o.file` read as the image `img`. Then
+
+* no page of the image is both writable and executable (`Elf.Image.WX`);
+* every instruction the machine `o.cfg` fetches, in any state, is one of
+  an executable segment, and no byte of it is in a writable one;
+* a step of the machine, from any state, changes the memory in writable
+  segments only, so it never changes the code.
+
+`compileCfg_correct` adds that the machine of a program that does not fail
+never faults, so it never tries to do otherwise. -/
+theorem compileCfg_wx {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : Compiled}
+    {img : Rv.Elf.Image} (hc : compileCfg t cp ly = .ok o) (hp : Rv.Elf.parse o.file = some img) :
+    let L := Rv.eflts (o.cfg t)
+    img.WX ∧
+    (∀ s : Rv.State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
+      (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
+      ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
+    ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
+      ∃ g ∈ img.segs, g.writable ∧ g.has a := by
+  intro L
+  unfold compileCfg at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  simp only at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i ctx' m' p' c hl
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i f hf
+  obtain ⟨img', hp', hi⟩ := Emit.elfFile_spec hf
+  dsimp only at hp
+  rw [hp] at hp'
+  cases hp'
+  exact EmitProof.elf_wx hl hi fun a ha => by
+    simpa only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq] using ha
+
+/-- As `compileCfg_wx`, for `compile`: **no page of the executable is both
+writable and executable**, the machine fetches its instructions from the
+executable segments only, and changes the writable ones only. -/
+theorem compile_wx {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {img : Rv.Elf.Image} (hc : compile t prog ly = .ok o) (hp : Rv.Elf.parse o.file = some img) :
+    let L := Rv.eflts (o.cfg t)
+    img.WX ∧
+    (∀ s : Rv.State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
+      (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
+      ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
+    ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
+      ∃ g ∈ img.segs, g.writable ∧ g.has a :=
+  compileCfg_wx hc hp
+
+/-- As `compile_wx`, for `compileChecked`. -/
+theorem compileChecked_wx {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {img : Rv.Elf.Image} (hc : compileChecked t prog ly = .ok o)
+    (hp : Rv.Elf.parse o.file = some img) :
+    let L := Rv.eflts (o.cfg t)
+    img.WX ∧
+    (∀ s : Rv.State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
+      (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
+      ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
+    ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
+      ∃ g ∈ img.segs, g.writable ∧ g.has a :=
+  compileCfg_wx hc hp
 
 /-- **Passes 4 to 10 and the executable are correct** behind any front
 (`Back.Front`): let `compileCfg` give `o` for a graph program that
@@ -245,7 +320,8 @@ theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Pro
   exact Back.toRv_elf_exit_correct (V := Compiled.vacant _) ht hsup habi hstk hagg hfr hl rfl
     hfb hbuf hfit (fun d hd => by
       rcases (hdev d hd).2.2 with h1 | h1
-      · exact .inl (Nat.le_trans htb (Nat.le_trans (Nat.le_add_right _ _) h1))
+      · exact .inl (Nat.le_trans htb (Nat.le_trans (EmitProof.linkProgram_bases hl).2.2
+          (Nat.le_trans (Nat.le_add_right _ _) h1)))
       · exact .inr (Nat.le_trans (Nat.le_trans (Nat.le_add_right _ _) h1) (Nat.le_max_right _ _))) htb
     (fun a ha hb => by
       simp only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
@@ -253,8 +329,9 @@ theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Pro
       exact ⟨by omega, by omega⟩)
     hf (Nat.le_max_right _ _)
     (fun a ha => by
-      simpa only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
-        using ha)
+      have hb := (EmitProof.linkProgram_bases hl).2.2
+      simp only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq] at ha
+      exact ⟨ha.1, Nat.lt_of_lt_of_le ha.2 (Nat.le_trans hb (Nat.le_add_right _ _))⟩)
     h hfront hp hs
 
 /-- **The compiler is correct**, from the core language to the executable.
@@ -356,11 +433,13 @@ theorem compileCfg_withInput {t : safecc.Target} {cp : Cfg.Program} {ly : Layout
   simp only at hc ⊢
   split at hc <;> try cases hc
   rename_i c0 m0 p0 hst
+  generalize hCB : Frame.roundUp 4096 (Frame.roundUp 16 (ly.top + max (Frame.bufEnd gp)
+    (Frame.bufEnd fp)) + 2 * ly.frameRoom) = CB at hst hc ⊢
   have hst' := Pipeline.startProgram_withInput (pf := Stk.stackPlatform
-    { ly.platform (Frame.sizes t gp) with devices := [] } ly.top) I hst
+    { ly.platform (Frame.sizes t gp) with code := CB, devices := [] } ly.top) I hst
   have e1 : Stk.stackPlatform { ({ ly with input := I } : Layout).platform (Frame.sizes t gp) with
-      devices := [] } ly.top = (Stk.stackPlatform
-        { ly.platform (Frame.sizes t gp) with devices := [] } ly.top).withInput I := rfl
+      code := CB, devices := [] } ly.top = (Stk.stackPlatform
+        { ly.platform (Frame.sizes t gp) with code := CB, devices := [] } ly.top).withInput I := rfl
   rw [e1, hst']
   simp only
   split at hc <;> try cases hc
@@ -370,9 +449,11 @@ theorem compileCfg_withInput {t : safecc.Target} {cp : Cfg.Program} {ly : Layout
   rename_i ctx' m' p' c hl
   have hl' := Pipeline.linkProgram_withInput I hl
   have e2 : ({ ({ ly with input := I } : Layout).platform (Frame.sizes t gp) with
+      code := CB,
       floor := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom,
       halt := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom - 2048 } : Platform) =
       ({ ly.platform (Frame.sizes t gp) with
+        code := CB,
         floor := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom,
         halt := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom - 2048 } :
           Platform).withInput I := rfl

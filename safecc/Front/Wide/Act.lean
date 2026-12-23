@@ -123,7 +123,7 @@ memory of the core program ends `n.1` bytes above that of the lowered one,
 and it has `n.2` bytes less for frames; and with that much room, a call of
 one of the functions does not run out of memory. -/
 def SetAside (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop :=
-  ∃ (top : Nat) (n : Nat × Nat), ctx'.platform.place = .stack top ∧ top ≤ ctx'.platform.limit (2 ^ 32) ∧
+  ∃ (top : Nat) (n : Nat × Nat), (∃ code, ctx'.platform.place = .stack top code) ∧ top ≤ ctx'.platform.limit (2 ^ 32) ∧
     max 4096 ctx'.platform.floor + n.1 ≤ ctx.platform.floor ∧ ctx.platform.floor ≤ top / 16 * 16 ∧
     ctx.platform.frameRoom + n.2 ≤ ctx'.platform.frameRoom ∧
     ∀ g, ((g ∈ used ∧ (F g).isSome = true) ∨ g ∈ gs.map Gen.name) → ∀ p, ctx'.funPtrs.lookup g = some p → ∀ m,
@@ -170,7 +170,7 @@ theorem R.fine [hL : Spare L X used gs ctx ctx'] {f : AllocId → AllocId} {m m'
     (vs : List Value) : L ∨ ∀ k, callFun ctx' k fty (.ptr p) vs m' ≠ .error .outOfMemory := by
   rcases hL.or with hL | ⟨rfl, top, n, h1, h2, h3, h4, h5, h6⟩
   · exact .inl hL
-  refine .inr fun k => h6 g hg p hp m' ⟨h.place.trans h1, ?_, ?_, ?_⟩ k fty vs
+  refine .inr fun k => h6 g hg p hp m' ⟨by rw [h.place]; exact h1, ?_, ?_, ?_⟩ k fty vs
   · rw [h.mr.limit, h.limit]; exact h2
   · rw [h.floor', h.mr.sp rfl]
     refine Nat.le_trans h3 ?_

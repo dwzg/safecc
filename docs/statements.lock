@@ -1033,14 +1033,72 @@ type:
                                   tr0)
                                 (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0))))))
 
+## safecc.Compiler.compile_wx
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 2b811bc7ef7e6cd3a21706d6427d561e2a265cad7253ae36be8d02e8a5778491
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {img : safecc.Rv.Elf.Image},
+      Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+        Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+          let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o);
+          And img.WX
+            (And
+              (∀ (s : safecc.Rv.State),
+                Or (Exists fun (s' : L.S) => Eq (L.step s) (Except.ok s'))
+                    (Exists fun (v : Int) => Eq (L.final s) (Option.some v)) →
+                  And
+                    (Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g)
+                        (And g.executable (∀ (k : Nat), instLTNat.lt k 4 → g.has (instHAdd.hAdd s.pc k))))
+                    (∀ (g : safecc.Rv.Elf.Segment),
+                      List.instMembership.mem img.segs g →
+                        g.writable → ∀ (k : Nat), instLTNat.lt k 4 → Not (g.has (instHAdd.hAdd s.pc k))))
+              (∀ (s s' : safecc.Rv.State) (a : Nat),
+                Eq (L.step s) (Except.ok s') →
+                  Ne (s'.mem a) (s.mem a) →
+                    Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
+
+## safecc.Compiler.compileChecked_wx
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 01e4e1202bb969867a5611be701c79ce89abce5a4b58bf804ceca6b54af9d45b
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {img : safecc.Rv.Elf.Image},
+      Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
+        Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+          let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o);
+          And img.WX
+            (And
+              (∀ (s : safecc.Rv.State),
+                Or (Exists fun (s' : L.S) => Eq (L.step s) (Except.ok s'))
+                    (Exists fun (v : Int) => Eq (L.final s) (Option.some v)) →
+                  And
+                    (Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g)
+                        (And g.executable (∀ (k : Nat), instLTNat.lt k 4 → g.has (instHAdd.hAdd s.pc k))))
+                    (∀ (g : safecc.Rv.Elf.Segment),
+                      List.instMembership.mem img.segs g →
+                        g.writable → ∀ (k : Nat), instLTNat.lt k 4 → Not (g.has (instHAdd.hAdd s.pc k))))
+              (∀ (s s' : safecc.Rv.State) (a : Nat),
+                Eq (L.step s) (Except.ok s') →
+                  Ne (s'.mem a) (s.mem a) →
+                    Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
+
 ## safecc.Compiler.Pipeline.toRv_correct
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 30808f4f42ddfa55ae45143e68bb314676cce6b76b609fecd5a9d01a65e74e69
+type-digest: 0f20a8769f161b4f3e822c1502089e2a9bf957ff81528358b8b582fc1b2f4909
 type:
     ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
-      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB CB : Nat}
       {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
       {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
       {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H : Nat},
@@ -1050,7 +1108,7 @@ type:
             Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
               Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
                 Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
-                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B CB pf H)
                       (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
                     Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
                       instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
@@ -1060,7 +1118,7 @@ type:
                                 List.instMembership.mem pf.devices d →
                                   Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
                                     (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
-                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) CB →
                                 (∀ (a : Nat),
                                     instLENat.le (Nat.instMax.max 4096 pf.floor) a →
                                       instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
@@ -1115,10 +1173,10 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 8e2efcbde849f0ea3f4e30d5b78f417a01210cbb16a7e867256577003a200c4a
+type-digest: 75c900036106a2191c98cbeb4724abf9db662af1ac2502e76d11a8b31de49eec
 type:
     ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
-      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB CB : Nat}
       {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
       {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
       {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8} {img : safecc.Rv.Elf.Image}
@@ -1129,7 +1187,7 @@ type:
             Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
               Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
                 Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
-                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B CB pf H)
                       (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
                     Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
                       instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
@@ -1139,7 +1197,7 @@ type:
                                 List.instMembership.mem pf.devices d →
                                   Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
                                     (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
-                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) CB →
                                 (∀ (a : Nat),
                                     instLENat.le (Nat.instMax.max 4096 pf.floor) a →
                                       instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
@@ -1149,7 +1207,7 @@ type:
                                       (∀ (a : Nat),
                                           Eq (V a) Bool.false →
                                             And (instLENat.le lo a)
-                                              (instLTNat.lt a (instHAdd.hAdd TB (instHMul.hMul 4 c.text.length)))) →
+                                              (instLTNat.lt a (instHAdd.hAdd c.TB (instHMul.hMul 4 c.text.length)))) →
                                         Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform pf top))
                                             (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
                                           (safecc.Compiler.cLTS ctx).Safe
@@ -1204,10 +1262,10 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 679f1cf7e01c35c0fc2d8283542c0466fb44075f2a6e38eca900286b7a4299f8
+type-digest: 58b4f5a62c71cf8b51644c9c563eece1020b0e987d24838e2eb192e946188505
 type:
     ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
-      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB CB : Nat}
       {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
       {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
       {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8} {img : safecc.Rv.Elf.Image}
@@ -1218,7 +1276,7 @@ type:
             Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
               Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
                 Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
-                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B CB pf H)
                       (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
                     Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
                       instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
@@ -1228,7 +1286,7 @@ type:
                                 List.instMembership.mem pf.devices d →
                                   Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
                                     (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
-                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) CB →
                                 (∀ (a : Nat),
                                     instLENat.le (Nat.instMax.max 4096 pf.floor) a →
                                       instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
@@ -1238,7 +1296,7 @@ type:
                                       (∀ (a : Nat),
                                           Eq (V a) Bool.false →
                                             And (instLENat.le lo a)
-                                              (instLTNat.lt a (instHAdd.hAdd TB (instHMul.hMul 4 c.text.length)))) →
+                                              (instLTNat.lt a (instHAdd.hAdd c.TB (instHMul.hMul 4 c.text.length)))) →
                                         Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform pf top))
                                             (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
                                           (safecc.Compiler.cLTS ctx).Safe
@@ -1293,10 +1351,10 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 09c69fd664c9b0cbdc0740fbabea77ae56566a516585f3c9089636e8b48816a9
+type-digest: ffa5208c4abf01e263dc36de0199efa50528c6b330ba532cd988f6a2780f050f
 type:
     ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
-      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB CB : Nat}
       {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
       {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
       {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8} {img : safecc.Rv.Elf.Image}
@@ -1307,7 +1365,7 @@ type:
             Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
               Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
                 Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
-                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B CB pf H)
                       (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
                     Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
                       instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
@@ -1317,7 +1375,7 @@ type:
                                 List.instMembership.mem pf.devices d →
                                   Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
                                     (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
-                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) CB →
                                 (∀ (a : Nat),
                                     instLENat.le (Nat.instMax.max 4096 pf.floor) a →
                                       instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
@@ -1327,7 +1385,7 @@ type:
                                       (∀ (a : Nat),
                                           Eq (V a) Bool.false →
                                             And (instLENat.le lo a)
-                                              (instLTNat.lt a (instHAdd.hAdd TB (instHMul.hMul 4 c.text.length)))) →
+                                              (instLTNat.lt a (instHAdd.hAdd c.TB (instHMul.hMul 4 c.text.length)))) →
                                         Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform pf top))
                                             (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
                                           Eq (safecc.Rv.Elf.parse f) (Option.some img) →
@@ -1384,10 +1442,10 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: dbc2a679ba789ede6ab05f5f4bb5a04cb1bca2739b084fb90690cb84ad6e53c9
+type-digest: 28aa3d80de1f7f027ed732ff770a442359f7f046794473140b9e724af9fba3d5
 type:
     ∀ {t : safecc.Target} {prog : safecc.C.Program} {prog' : safecc.Compiler.Sel.Program}
-      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB TB : Nat}
+      {prog'' progA progF : safecc.Compiler.Stk.Program} {pf : safecc.C.Platform} {top B FB CB : Nat}
       {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {p : safecc.C.Pointer}
       {ctx' : safecc.C.Ctx safecc.Compiler.Stk.Graph} {m' : safecc.C.Mem} {p' : safecc.C.Pointer}
       {c : safecc.Compiler.Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8} {img : safecc.Rv.Elf.Image}
@@ -1398,7 +1456,7 @@ type:
             Eq (safecc.Compiler.Stack.trProg t prog') (Except.ok prog'') →
               Eq (safecc.Compiler.Agg.trProg t prog'') (Except.ok progA) →
                 Eq (safecc.Compiler.Frame.trProg t progA) (Except.ok progF) →
-                  Eq (safecc.Compiler.Emit.linkProgram t progF top B TB pf H)
+                  Eq (safecc.Compiler.Emit.linkProgram t progF top B CB pf H)
                       (Except.ok { fst := ctx', snd := { fst := m', snd := { fst := p', snd := c } } }) →
                     Eq pf.frame (safecc.Compiler.Frame.sizes t progA) →
                       instLENat.le (instHAdd.hAdd top (safecc.Compiler.Frame.bufEnd progA)) FB →
@@ -1408,7 +1466,7 @@ type:
                                 List.instMembership.mem pf.devices d →
                                   Or (instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) d.fst)
                                     (instLENat.le (instHAdd.hAdd d.fst d.snd) (Nat.instMax.max 4096 pf.floor))) →
-                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) TB →
+                              instLENat.le (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) CB →
                                 (∀ (a : Nat),
                                     instLENat.le (Nat.instMax.max 4096 pf.floor) a →
                                       instLTNat.lt a (instHAdd.hAdd FB (instHMul.hMul 2 pf.frameRoom)) →
@@ -1418,7 +1476,7 @@ type:
                                       (∀ (a : Nat),
                                           Eq (V a) Bool.false →
                                             And (instLENat.le lo a)
-                                              (instLTNat.lt a (instHAdd.hAdd TB (instHMul.hMul 4 c.text.length)))) →
+                                              (instLTNat.lt a (instHAdd.hAdd c.TB (instHMul.hMul 4 c.text.length)))) →
                                         Eq (safecc.C.startProgram t prog (safecc.Compiler.Stk.stackPlatform pf top))
                                             (Except.ok { fst := ctx, snd := { fst := m, snd := p } }) →
                                           Eq (safecc.Rv.Elf.parse f) (Option.some img) →
@@ -2293,15 +2351,15 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 15aefa1fa2957ee799e5d183c721ebdca27d6913850bf0aaf6eaeaed4e053b76
+type-digest: 2952c600aa99064ea41866f64b9d1258a2420d3d4b3c70ad1c18b2c8767dce08
 type:
     ∀ {t : safecc.Target},
       List.instMembership.mem safecc.Target.all t →
         ∀ {p p' : safecc.C.Program},
           Eq (safecc.Front.forTarget t p) (Except.ok p') →
             (Eq (safecc.Front.Wide.changes t p) Bool.true → Eq (safecc.Front.Wide.okProg t.dataModel p) Bool.true) →
-              ∀ {pf : safecc.C.Platform} {top : Nat},
-                Eq pf.place (safecc.C.Placement.stack top) →
+              ∀ {pf : safecc.C.Platform} {top code : Nat},
+                Eq pf.place (safecc.C.Placement.stack top code) →
                   ∀ {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {q : safecc.C.Pointer},
                     Eq (safecc.C.startProgram t p' pf) (Except.ok { fst := ctx, snd := { fst := m, snd := q } }) →
                       Exists fun (ctx0 : safecc.C.Ctx safecc.C.Stmt) =>
@@ -2326,15 +2384,15 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 7c0fb1fb2ceb13717255dc62d27f4d69e038effc3c141cb65afcfebb088c17d7
+type-digest: 2b7b04cb558971f66daeb408cd565590c5dac8fc17f969ee2c1f356eabf667d4
 type:
     ∀ {t : safecc.Target},
       List.instMembership.mem safecc.Target.all t →
         ∀ {p p' : safecc.C.Program},
           Eq (safecc.Front.forTarget t p) (Except.ok p') →
             (Eq (safecc.Front.Wide.changes t p) Bool.true → Eq (safecc.Front.Wide.okProg t.dataModel p) Bool.true) →
-              ∀ {pf : safecc.C.Platform} {top : Nat},
-                Eq pf.place (safecc.C.Placement.stack top) →
+              ∀ {pf : safecc.C.Platform} {top code : Nat},
+                Eq pf.place (safecc.C.Placement.stack top code) →
                   instLENat.le top (instHPow.hPow 2 t.xlen) →
                     (∀ (d : Prod Nat Nat),
                         List.instMembership.mem pf.devices d →
@@ -4043,21 +4101,21 @@ kind: def
 universes: []
 axioms: 
 type-digest: ffbdc62f68fe9e315e4503009d28b744f554030ccc5c23b31422ecb48f001ae4
-body-digest: 1facc22ecd3219cbbd1b8d4cb1c8ca7db78c04d3c9ba4049ae85f27ce6d7e356
+body-digest: d0d8eea7df0360a032cae3e65e9e58f86beb1f712f44f3e3c3c42d5278ca83c3
 type:
     Prod Nat Nat → safecc.C.Platform → safecc.C.Platform
 body:
     fun (n : Prod Nat Nat) (pf : safecc.C.Platform) =>
       { devices := pf.devices, accepts := pf.accepts, input := pf.input, place := pf.place,
         floor := instHAdd.hAdd (Nat.instMax.max 4096 pf.floor) n.fst, frame := pf.frame,
-        frameRoom := instHSub.hSub pf.frameRoom n.snd, halt := pf.halt }
+        frameRoom := instHSub.hSub pf.frameRoom n.snd, halt := pf.halt, code := pf.code }
 
 ## safecc.Front.Wide.userPlatform
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 8547adb6d234bb1d3c1216b8e70dfa621779a9b534a547331c18857082982d87
-body-digest: 7150d1e8b3b253b45644920614c5c3538491e80f0144971e340f73ba4c4cd395
+body-digest: 926db0a409836219a87cf3e7378da9f70ba346cb01bc02c719edc885a56b2c2b
 body-aux: safecc.Front.Wide.userPlatform.match_1
 type:
     safecc.Target → safecc.C.Program → safecc.C.Platform → safecc.C.Platform
@@ -4067,12 +4125,18 @@ body:
         (safecc.Front.Wide.userPlatform.match_1 (fun (x : Option (Prod Nat Nat)) => safecc.C.Platform)
           (safecc.Front.Wide.memNeed pf.frame p)
           (fun (n : Prod Nat Nat) =>
-            ite (instLENat.le n.snd pf.frameRoom) (safecc.Front.Wide.aside n pf)
+            ite
+              (And (instLENat.le n.snd pf.frameRoom)
+                (instLENat.le (instHAdd.hAdd (Nat.instMax.max 4096 pf.floor) n.fst)
+                  (pf.place safecc.C.AllocKind.object List.nil 1 1)))
+              (safecc.Front.Wide.aside n pf)
               { devices := pf.devices, accepts := pf.accepts, input := pf.input, place := pf.place,
-                floor := instHPow.hPow 2 t.xlen, frame := pf.frame, frameRoom := pf.frameRoom, halt := pf.halt })
+                floor := instHPow.hPow 2 t.xlen, frame := pf.frame, frameRoom := pf.frameRoom, halt := pf.halt,
+                code := pf.code })
           fun (_ : Unit) =>
           { devices := pf.devices, accepts := pf.accepts, input := pf.input, place := pf.place,
-            floor := instHPow.hPow 2 t.xlen, frame := pf.frame, frameRoom := pf.frameRoom, halt := pf.halt })
+            floor := instHPow.hPow 2 t.xlen, frame := pf.frame, frameRoom := pf.frameRoom, halt := pf.halt,
+            code := pf.code })
         pf
 
 ## safecc.Front.Wide.Lim
