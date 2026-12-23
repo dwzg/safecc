@@ -28,6 +28,8 @@ import safecc_tests.FpHelpers
 import safecc_tests.Sem
 import safecc_tests.EndToEnd
 import safecc_tests.EndToEndWide
+import safecc_tests.Overview
+import safecc_tests.Surface
 import safecc_tests.Witness
 /-!
 # safecc tests
