@@ -1161,7 +1161,7 @@ theorem protectAt_eq (p : Pointer) (m : FMem) : (protectAt p m).mem = Sem.protec
   unfold protectAt Sem.protectAt
   cases p.prov with
   | empty => rfl
-  | alloc id => cases m; simp [FMem.protect, FMem.mem]
+  | alloc id => exact FMem.protect_eq m id
 
 theorem lprotect_eq (ptrs : String → Pointer) : ∀ (objs : List LObj) (m : FMem),
     (lprotect ptrs objs m).mem = Sem.lprotect ptrs objs m.mem

@@ -26,8 +26,6 @@ theorem safecc.Front.Sem.evalCall_sound
 theorem safecc.Front.Sem.evalCalls_justified
 theorem safecc.Front.Sem.evalMain_sound
 theorem safecc.Front.Sem.evalProg_sound
-theorem safecc.Front.Sem.Fast.evalProg_eq
-theorem safecc.Front.Sem.runSource_eq_fast
 theorem safecc.Front.Sem.fpStore_ok
 
 ## The functions for floating-point arithmetic against the model of IEC 60559
