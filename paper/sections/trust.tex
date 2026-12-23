@@ -28,8 +28,9 @@ Component & Why it is trusted, and what mitigates it\\
 Lean's kernel and the axioms \lean{propext}, \lean{Classical.choice},
 \lean{Quot.sound} & Check every proof. The statement lock records the
   axioms of each locked theorem, and the trust linter bans
-  \lean{sorry}, \lean{axiom} and the other escapes. Proofs could be
-  rechecked by an independent checker; we have not done so.\\
+  \lean{sorry}, \lean{axiom} and the other escapes. The proofs of the
+  locked theorems are rechecked by \lean{nanoda}, which shares no code
+  with Lean's kernel (\cref{sec:recheck}).\\
 Lean's code generator, its runtime (\lean{lean.h}), and the C
 compiler and linker shipped with Lean & Turn the proved Lean function
   \lean{compile} into the \lean{safecc} executable. Unverified.\\
@@ -216,6 +217,32 @@ that the semantics shares with it (\cref{sec:notfound}) is not among them.
 The check is not part of CI, because each mutant rebuilds the proofs of the
 front end; it is run before publication.
 
+\paragraph{A second checker.}\label{sec:recheck} Lean's kernel is a program,
+and a fault in it could let a wrong proof pass.
+\lean{scripts/check-independent.sh} exports the locked theorems with
+everything they depend on, Lean's own library included, and has
+\lean{nanoda} check the export: a type checker for Lean written in Rust,
+which shares no code with the kernel. On commit \texttt{\indepCommit}
+(\indepDate), \lean{nanoda}~\indepVersion{} accepted all \indepThms{}
+theorems behind the \indepLocked{} locked ones, and the export had no axioms
+but Lean's three. The export as a whole needed more memory than the machine
+had (over 26~GB when we stopped it), so it is checked in parts: in each, some
+of the theorems are checked and the others assumed, and each is checked in one
+part. For that to be sound no two theorems may be proved by each other; the
+checker lets a theorem use only what comes before it. The script plants such a
+circle, a wrong proof and an axiom, and requires all three to be rejected.
+
+It took work to get there. \lean{nanoda} stopped with an arithmetic overflow
+on lemmas that ask the checker to compare the semantics of expressions in two
+environments by unfolding both, and ran out of memory on one that evaluates
+the ELF parser on a header with a literal in it. We rewrote five proofs so that
+they do not need such computations, and left their statements as they were;
+\lean{nanoda} accepts all five. And the first success was none: \lean{nanoda} reports that it found no errors in an export that is empty,
+which a mistake of ours had produced. The script now compares the number of
+declarations checked with the number of theorems. The check says that the
+proofs prove the statements, not that the statements say what they should. It
+takes half an hour and is not part of CI.
+
 \paragraph{Audits of the statements.}\label{sec:audits} Nothing above
 checks that a statement says what it is meant to say. For that, fresh
 instances of the same agent read each headline theorem, and the
@@ -287,7 +314,6 @@ reading of the statement against its intent did.
 \item No person outside the project has read the statements or the
   proofs.
 \item The audits are by the same agent, with a fresh context.
-\item The proofs have not been rechecked by an independent checker.
 \item The mutants cover the elaborator only; there are none for the back
   end or the semantics.
 \end{itemize}

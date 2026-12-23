@@ -17,6 +17,10 @@ The numbers of this draft are from commit \texttt{\commitNumbers} of
 \item \lean{scripts/check-mutants.sh}: the mutants of the elaborator; not
   part of the gate. The results quoted are recorded in
   \lean{paper/data/mutants.tsv}.
+\item \lean{scripts/check-independent.sh}: the proofs of the locked theorems
+  checked again with \lean{nanoda}, which comes with the toolchain; not part of
+  the gate. It takes half an hour and about 6~GB of memory. The result quoted
+  is recorded in \lean{paper/data/independent.tsv}.
 \item \lean{scripts/paper-numbers.sh}: every number of this paper,
   written to \lean{paper/generated/}, including the fragment check of
   \cref{tab:fragment} (\lean{lake exe paper-fragment}).
