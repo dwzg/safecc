@@ -1,0 +1,25 @@
+# Faults of the compiler that were in a commit and were found later, with how
+# each was found. Collected by hand on 2026-12-23 from the commit messages, the
+# agent log and, for bf97c8c, the session record. Read by
+# scripts/paper-numbers.sh. A fault that was found and mended before its first
+# commit is not in the history and not here.
+# how: proof     a proof failed, or a theorem could not be stated
+#      planning  reading the code or running examples to plan a proof
+#      compare   a run compared with another compiler or an expected value
+#      unknown   mended while the proofs were extended; the message does not
+#                say what showed it
+# fixed in	how	fault
+aa19154	proof	the complement of a _Bool was selected on the whole word
+3a3337f	proof	the check of the last pass accepted a return of sp
+d542af7	proof	the fold of &p->m at an integer address did not wrap
+e432db7	proof	an untagged type in a member list took the name of the outer one
+91dce8b	proof	undefined address constants were folded
+bf97c8c	planning	a local object could take the core name of a global one
+a5da49e	planning	a tentative array of unknown size was rejected
+8935a3e	compare	a compound literal designated the array of ""
+aabe468	compare	a compound assignment read its object before the right operand
+6a8cdf3	compare	a floating compound assignment determined its object twice
+4eb030c	unknown	the safe profile accepted unsequenced side effects
+a9846b2	unknown	1 ? 0 : z was taken for a null pointer constant
+6754867	unknown	static int a[]; in a block was completed to one element
+214cea5	unknown	struct x; was accepted where x is an enumeration or a union

@@ -181,6 +181,12 @@ m("indepDate", idate)
 m("indepLocked", ilocked)
 m("indepThms", fmt(int(ithms)))
 m("indepVersion", iver)
+hows = [l.split("\t")[1] for l in open("paper/data/faults.tsv", encoding="utf-8") if not l.startswith("#")]
+if set(hows) != {"proof", "planning", "compare", "unknown"}:
+    sys.exit(f"paper-numbers: paper/data/faults.tsv has the kinds {sorted(set(hows))}")
+m("faultsAll", str(len(hows)))
+for h in sorted(set(hows)):
+    m("faults" + h.capitalize(), str(hows.count(h)))
 
 # The agent log and the audits.
 log = open("docs/paper/agent-log.md", encoding="utf-8").read()
