@@ -396,6 +396,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [hvt] at t2 ev2
+          obtain ⟨r2, hr2, t2, ev2⟩ := REv.src (some r) t2 ev2
+          rw [← hr2] at h5
           rw [t1] at h5
           simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
             Prod.mk.injEq] at h5
@@ -485,6 +487,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
           have ha1 := ha.keep k1
           obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
           rw [hvt] at t2 ev2
+          obtain ⟨r2, hr2, t2, ev2⟩ := REv.src (some r) t2 ev2
+          rw [← hr2] at he
           obtain ⟨rfl, rfl⟩ := assignOpEV_int' t1 b1 vol1 t2 he
           have hd : s'.dm = dm := (ha1.keep k2).dm
           cases hsh : aop.isShift
@@ -549,6 +553,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
             have ha1 := ha.keep k1
             obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
             rw [hvt] at t2 ev2
+            obtain ⟨r2, hr2, t2, ev2⟩ := REv.src (some r) t2 ev2
+            rw [← hr2] at he
             obtain ⟨rfl, rfl⟩ := assignOpEV_ptr hs (ha1.keep k2) t1 hot vol1 t2 has he
             obtain ⟨sz, hsz, hpos⟩ := objTy_size hs σ.tags ha.pos t' hot
             have hsz' : sizeAlign ctx.dm ctx.tenv t' = some (szOf dm σ.tags t', sz) := by

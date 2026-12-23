@@ -57,6 +57,8 @@ theorem safecc.Front.Sem.elabUnit_compile_exit_src
 theorem safecc.Front.Sem.elabUnit_compile_exit_init
 theorem safecc.Front.Sem.elabProgram_compile_exit_init
 theorem safecc.Front.Sem.driver_compile_exit_init
+theorem safecc.Front.Sem.elabProgram_compile_exit_fp
+theorem safecc.Front.Sem.driver_compile_exit_fp
 theorem safecc.Front.forTarget_eq
 theorem safecc.Front.Sem.elabUnit_linitObjs
 theorem safecc.Front.Sem.elabUnit_compile_exit_funs
@@ -92,6 +94,8 @@ def safecc.Front.Sem.FOp.val
 def safecc.Front.Sem.leave
 def safecc.Front.Sem.fpRun
 def safecc.Front.Sem.callStore
+def safecc.Front.Sem.LeavesDead
+def safecc.Front.Sem.fcVal
 def safecc.Front.forTarget
 def safecc.Front.Wide.narrowProg
 def safecc.Front.Wide.narrowStmt

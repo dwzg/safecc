@@ -109,6 +109,9 @@ def iceWhy (dm : DataModel) (σ : PEnv) : Ast.Expr → Ast.Expr
 def ctyStr : CType → String
   | .void => "void"
   | .int k => reprStr k
+  | .float .float => "float"
+  | .float .double => "double"
+  | .float .longDouble => "long double"
   | .pointer _ t => ctyStr t ++ "*"
   | .array t n => ctyStr t ++ s!"[{n}]"
   | .composite k tag => (match k with | .struct => "struct " | .union => "union ") ++ tag
@@ -133,7 +136,8 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
   | .const t =>
     match t with
     | .int .. | .char .. => ("expr:constant-out-of-range", "")
-    | _ => ("expr:floating-or-other-constant", "")
+    | .float _ => ("expr:floating-constant", "")
+    | _ => ("expr:other-constant", "")
   | .ident x =>
     match σ.ids x with
     | none => ("expr:identifier-not-in-scope", x)

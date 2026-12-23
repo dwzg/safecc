@@ -152,6 +152,11 @@ theorem convertTo_int {v : EV} {k kr : IntKind} (ht : v.t = .int kr) (w : String
     convertTo (.int k) v w s = .ok (Elab.toKind k v, s) := by
   unfold convertTo; rw [ht]; rfl
 
+/-- As `convertTo_int`, for a value that says what its expression is. -/
+theorem convertTo_intS {v : EV} {k kr : IntKind} (ht : v.t = .int kr) (x : Option Ast.Expr) (w : String)
+    (s : Elab.St) : convertTo (.int k) { v with src := x } w s = .ok (Elab.toKind k v, s) :=
+  convertTo_int (v := { v with src := x }) ht w s
+
 theorem assignOpEV_int {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
     {lk rk : IntKind} (ht : l.t = .int lk) (hl : l.lv = true) (htm : l.temp = false)
     (hb : l.bits = none) (hv : l.volatile = false) (hr : r.t = .int rk)
@@ -271,7 +276,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
           obtain ⟨⟨r0, sr0⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he
           obtain ⟨tr, -, -, ir, dr, br, evr⟩ := elab_int hs hc r n (ha.of_eq il dl) htr h3 h4
-          simp only [lt, convertTo_int tr, assignEV_plain lbits lvol, le] at he
+          simp only [lt, convertTo_intS tr, assignEV_plain lbits lvol, le] at he
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
@@ -296,7 +301,9 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he
           obtain ⟨tr, -, -, ir, dr, br, evr⟩ := elab_int hs hc r n (ha.of_eq il dl) htr h3 h4
           simp only [assignArith_eq, haop] at he
-          obtain ⟨rfl, rfl⟩ := assignOpEV_int lt llv ltmp lbits lvol tr he
+          obtain ⟨rfl, rfl⟩ := assignOpEV_int (r := { r1 with src := some r }) lt llv ltmp lbits lvol tr he
+          rw [show ∀ k, Elab.toKind k { r1 with src := some r } = Elab.toKind k r1 from fun _ => rfl,
+            show ∀ k, Elab.toKind k { r1 with src := some r } = Elab.toKind k r1 from fun _ => rfl] at hr
           have hd := dr.trans (dl.trans ha.dm)
           have rR : ∀ m y, val dm σ m r = .ok y → dm.inRange kr y :=
             fun m y hy => val_inRange hs m r htr hy

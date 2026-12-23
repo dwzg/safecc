@@ -80,7 +80,7 @@ theorem lstatDecl_stats (σ : PEnv) (d : Ast.Decl) : lstatDecl dm { σ with stat
 
 theorem lstatDecl_stats_eq {σ σ1 : PEnv} {d : Ast.Decl}
     {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
-    σ1.stats = σ.stats ∧ σ1.call = σ.call := by
+    σ1.stats = σ.stats ∧ (σ1.call, σ1.fst) = (σ.call, σ.fst) := by
   obtain ⟨d', h1, -⟩ := lstatDecl_some h
   rw [lstatTy_eq h1]; exact ⟨rfl, rfl⟩
 
@@ -168,12 +168,18 @@ theorem statsI_stats : ∀ (σ : PEnv) (nm : String → Option String) (items : 
 end
 end
 
+/-- A statement changes neither what calls mean nor the storage of the
+operations on floating types. -/
+theorem tagsS_run (dm : DataModel) (σ : PEnv) (s : Ast.Stmt) :
+    ((tagsS dm σ s).call, (tagsS dm σ s).fst) = (σ.call, σ.fst) := by
+  rw [tagsS_eq]; rfl
+
 mutual
 /-- Each object that a statement declares with static storage duration is
 in a scope of the types of the unit after the statement (§6.2.1p4), where
 calls mean what they mean at the statement. -/
 theorem statsS_facts : ∀ (σ : PEnv) (nm : String → Option String) (st : Ast.Stmt),
-    ∀ o ∈ statsS dm σ nm st, o.σ.call = σ.call ∧ TExt o.σ.tags (tagsS dm σ st).tags
+    ∀ o ∈ statsS dm σ nm st, (o.σ.call, o.σ.fst) = (σ.call, σ.fst) ∧ TExt o.σ.tags (tagsS dm σ st).tags
   | σ, nm, .compound items, o, h => by
     simp only [statsS] at h
     simp only [tagsS]
@@ -191,7 +197,7 @@ theorem statsS_facts : ∀ (σ : PEnv) (nm : String → Option String) (st : Ast
     · obtain ⟨h1, h2⟩ := statsS_facts σ nm t o h
       exact ⟨h1, h2.trans (tagsS_ext _ e)⟩
     · obtain ⟨h1, h2⟩ := statsS_facts (tagsS dm σ t) nm e o h
-      exact ⟨h1.trans (tagsS_call dm σ t), h2⟩
+      exact ⟨h1.trans (tagsS_run dm σ t), h2⟩
   | σ, nm, .forDecl d _ _ b, o, h => by
     simp only [statsS] at h
     split at h
@@ -206,7 +212,7 @@ theorem statsS_facts : ∀ (σ : PEnv) (nm : String → Option String) (st : Ast
   | _, _, .return _, _, h => by simp [statsS] at h
 
 theorem statsI_facts : ∀ (σ : PEnv) (nm : String → Option String) (items : List Ast.BlockItem),
-    ∀ o ∈ statsI dm σ nm items, o.σ.call = σ.call ∧ TExt o.σ.tags (tagsI dm σ items).tags
+    ∀ o ∈ statsI dm σ nm items, (o.σ.call, o.σ.fst) = (σ.call, σ.fst) ∧ TExt o.σ.tags (tagsI dm σ items).tags
   | _, _, [], _, h => by simp [statsI] at h
   | σ, nm, .stmt _ s :: rest, o, h => by
     simp only [statsI, List.mem_append] at h
@@ -215,7 +221,7 @@ theorem statsI_facts : ∀ (σ : PEnv) (nm : String → Option String) (items : 
     · obtain ⟨h1, h2⟩ := statsS_facts σ nm s o h
       exact ⟨h1, h2.trans (tagsI_ext _ rest)⟩
     · obtain ⟨h1, h2⟩ := statsI_facts (tagsS dm σ s) nm rest o h
-      exact ⟨h1.trans (tagsS_call dm σ s), h2⟩
+      exact ⟨h1.trans (tagsS_run dm σ s), h2⟩
   | σ, nm, .decl _ d :: rest, o, h => by
     simp only [statsI] at h
     simp only [tagsI]
@@ -300,18 +306,19 @@ theorem lfunStats_with {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
 the unit after the function, where calls mean what they mean at it. -/
 theorem lfunStats_facts {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
     {params : List (String × CType)} {cs : List String} {body : List Ast.BlockItem} :
-    ∀ o ∈ lfunStats dm ptrs σ ret params cs body, o.σ.call = σ.call ∧
+    ∀ o ∈ lfunStats dm ptrs σ ret params cs body, (o.σ.call, o.σ.fst) = (σ.call, σ.fst) ∧
       TExt o.σ.tags (tagsF dm σ params cs body).tags := by
   intro o ho
   obtain ⟨o', ho', rfl⟩ := List.mem_map.1 ho
   obtain ⟨h1, h2⟩ := statsI_facts _ _ body o' ho'
   have key : ∀ (l : List (String × CType)) (τ : PEnv),
-      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).call = τ.call := by
+      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).call = τ.call ∧
+        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).fst = τ.fst := by
     intro l
     induction l with
-    | nil => intro τ; rfl
+    | nil => intro τ; exact ⟨rfl, rfl⟩
     | cons a l ih => intro τ; exact ih (τ.bind a.1 (.obj a.2 (cs.contains a.1) default))
-  refine ⟨h1.trans (key params _), ?_⟩
+  refine ⟨h1.trans (Prod.ext (key params _).1 (key params _).2), ?_⟩
   rw [(tagsI_sim (lfunIn_sim (stats_sim _ σ) ret .void params cs) body).tags] at h2
   exact h2
 

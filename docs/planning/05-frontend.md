@@ -1099,13 +1099,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`fp_program`, `fp_program128`). Replacing the floating types by
      those of their encodings keeps what a program does
      (`safecc.Front.Fp.Map`, `runMain_core`), so the end-to-end theorem
-     holds for the program that is compiled, if it uses none of the
-     functions (`safecc.EndToEndProgram`). A program gets the functions as terms of the core
+     holds for the program that is compiled (`safecc.EndToEndProgram`).
+     The surface semantics has `float` and `double`, with the model as
+     their meaning: the theorems `elabProgram_compile_exit_fp` and
+     `driver_compile_exit_fp` are for programs that compute with them
+     ([09-floats.md](09-floats.md)). A program gets the functions as terms of the core
      language (`safecc.Front.Fp.Helpers`), which
      `scripts/fp-helpers.lean` writes from the C text and
      `safecc_tests/FpHelpers.lean` compares with its elaboration.
-   - *To prove.* Floating types in the surface semantics, with the
-     model as their meaning ([09-floats.md](09-floats.md)).
+   - *To prove.* Compound assignment, `++` and `--` on floating types,
+     and `long double`, in the surface semantics
+     ([09-floats.md](09-floats.md)).
    - *Open: speed.* Every operation is a call. In the interpreter a
      floating operation makes some 65 allocations, and its memory is
      quadratic in their number (stage 6): 400 operations take a minute

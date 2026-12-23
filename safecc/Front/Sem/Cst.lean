@@ -69,6 +69,14 @@ def FArith.of : DataModel.ArithOp → Option FArith
   | .div => some .div
   | _ => none
 
+/-- The operators in the names of the functions that compute them
+(`Elab.Fp.helpers`). -/
+def FArith.name : FArith → String
+  | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
+
+def cmpName : DataModel.CmpOp → String
+  | .lt => "lt" | .gt => "gt" | .le => "le" | .ge => "ge" | .eq => "eq" | .ne => "ne"
+
 variable (dm : DataModel)
 
 /-- The operation that converts a value of one arithmetic type to another,

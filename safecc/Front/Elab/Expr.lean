@@ -519,7 +519,7 @@ def elabArgs : Nat → List Ast.Expr → List CType → Nat → E (List Expr)
   | _, [], [], _ => return []
   | n + 1, a :: as, p :: ps, i => do
     let v ← rval (← elabExpr n a)
-    let e ← convertTo p v s!"argument {i}"
+    let e ← convertTo p { v with src := some a } s!"argument {i}"
     return e :: (← elabArgs n as ps (i + 1))
   | _, _, _, _ => err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
 
@@ -543,7 +543,7 @@ def elabCounted : Nat → List Ast.Expr → List CType → List (Nat × Nat) →
     for ((a, p), i) in (as.zip ps).zipIdx do
       let a0 ← elabExpr n a
       let v ← rval a0
-      pre := pre.push (a0.t, v.e, ← convertTo p v s!"argument {i + 1}")
+      pre := pre.push (a0.t, v.e, ← convertTo p { v with src := some a } s!"argument {i + 1}")
     let s ← get
     let mut out := pre.map (·.2.2)
     for j in (counts.map (·.2)).eraseDups do
@@ -689,7 +689,7 @@ def elabExpr : Nat → Ast.Expr → E EV
           match v.t with
           | .int k => extra := extra ++ [(.int (dm.promote k), toKind (dm.promote k) v)]
           | .float .float =>
-            extra := extra ++ [(.float .double, ← arithConv (.float .double) v)]
+            extra := extra ++ [(.float .double, ← arithConv (.float .double) { v with src := some a })]
           | .float _ | .pointer .. | .composite .. => extra := extra ++ [(v.t, v.e)]
           | t => err s!"an argument of type {t}"
         let (ps, variadic, named) :=
@@ -861,7 +861,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       let v ← rval (← elabExpr n e)
       -- §6.5.3.3p1: `+` and `-` take an arithmetic operand, `~` an integer
       if isFloat v.t && op == "+" then return v
-      if isFloat v.t && op == "-" then return ← fpNeg v
+      if isFloat v.t && op == "-" then return ← fpNegC v (Sem.fcVal dm e)
       let k := dm.promote (← kindOf v s!"the operand of {op}")
       let e' := toKind k v
       if op == "+" then return { e := e', t := .int k }
@@ -904,13 +904,16 @@ def elabExpr : Nat → Ast.Expr → E EV
       | .pointer .., .pointer .. =>
         return { e := if v.t == t then v.e else .cast v.t t v.e, t := t }
       | .int _, .float _ | .float _, .int _ | .float _, .float _ =>
-        return { e := ← arithConv t v, t := t }
+        return { e := ← arithConv t { v with src := some e }, t := t }
       | .pointer .., .float _ | .float _, .pointer .. =>
         err s!"a cast from {v.t} to {t} (C17 6.5.4p4)"
       | _, _ => err s!"a cast from {v.t} to {t} (C17 6.5.4p2)"
-    | .binary op a b =>
-      let a ← rval (← elabExpr n a)
-      let b ← rval (← elabExpr n b)
+    | .binary op ea eb =>
+      let a ← rval (← elabExpr n ea)
+      let b ← rval (← elabExpr n eb)
+      -- §6.3.1.8: the usual arithmetic conversions to a floating type
+      if fltOps op a b then
+        return ← fpBinary op { a with src := some ea } { b with src := some eb }
       match op with
       | .land | .lor =>
         requireScalar a "an operand of a logical operator"
@@ -949,17 +952,17 @@ def elabExpr : Nat → Ast.Expr → E EV
         | some aop, _ => arithBinop aop a b
         | _, some cop => cmpEV cop a b
         | _, _ => err "elaboration: unknown binary operator"
-    | .cond c a b =>
+    | .cond c ea eb =>
       let c ← rval (← elabExpr n c)
       requireScalar c "the first operand of ?:"
       let c : EV := { c with e := ← truth c }
-      let a ← rval (← elabExpr n a)
-      let b ← rval (← elabExpr n b)
+      let a ← rval (← elabExpr n ea)
+      let b ← rval (← elabExpr n eb)
       -- §6.5.15p3, p5, p6
       if (isFloat a.t || isFloat b.t) && isArith a.t && isArith b.t then
         let t ← commonType a.t b.t
-        let x ← arithConv t a
-        let y ← arithConv t b
+        let x ← arithConv t { a with src := some ea }
+        let y ← arithConv t { b with src := some eb }
         return { e := .cond c.e x y, t := t }
       match a.t, b.t with
       | .int ka, .int kb =>
@@ -987,16 +990,16 @@ def elabExpr : Nat → Ast.Expr → E EV
       | ta, tb =>
         if ta == tb then return { e := .cond c.e a.e b.e, t := ta }
         else err s!"the operands of ?: have the types {ta} and {tb} (C17 6.5.15p3)"
-    | .assign "=" l r =>
+    | .assign "=" l er =>
       let l ← elabExpr n l
       requireModifiable l
-      let r ← rval (← elabExpr n r)
-      assignEV l (← convertTo l.t r "assignment")
-    | .assign op l r =>
+      let r ← rval (← elabExpr n er)
+      assignEV l (← convertTo l.t { r with src := some er } "assignment")
+    | .assign op l er =>
       let l ← elabExpr n l
-      let r ← rval (← elabExpr n r)
+      let r ← rval (← elabExpr n er)
       match assignArith op with
-      | some aop => assignOpEV aop false l r
+      | some aop => assignOpEV aop false l { r with src := some er }
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)
@@ -1027,14 +1030,14 @@ def initObject : Nat → CType → Nat → Expr → Ast.Init → E (List Leaf ×
     | .array .., .expr _ => err "an array is initialized with an expression (C17 6.7.9p16)"
     | .composite .., .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t v "initialization" }], 0)
+      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
     | .array .., .list items _ | .composite .., .list items _ =>
       let (ls, rest, used) ← initList n t off lv items true true
       if !rest.isEmpty then err "too many initializers (C17 6.7.9p2)"
       return (ls, used)
     | _, .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t v "initialization" }], 0)
+      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
     | _, .list [.mk [] i'] _ => initObject n t off lv i'   -- a scalar in braces (§6.7.9p11)
     | _, .list .. => err "a scalar is initialized with a list of several initializers (C17 6.7.9p11)"
 

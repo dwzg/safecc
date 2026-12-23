@@ -661,10 +661,11 @@ def linitOkQ (Q : Ast.Expr → Option Cl) (t : CType) (e : Ast.Expr) : Bool :=
   match Q e with
   | some cl =>
     match t, cl.vt with
-    | .int _, .int _ => true
+    | .int _, .int _ | .int _, .float _ => true
+    | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e
-    | .composite .., .composite .. | .float _, .float _ => cl.vt == t
+    | .composite .., .composite .. => cl.vt == t
     | _, _ => false
   | none => false
 
@@ -715,6 +716,14 @@ def lvalV (V : Ast.Expr → Mem → Except Err (SV × Mem × BFoot)) (l : LLeaf)
   | some v => .ok (.int v, m, {})
   | none => V l.e m
 
+/-- The value of the leaf `l`, whose expression has the classification `c`
+and is evaluated by `r`, converted as if by assignment to the type of its
+scalar (§6.7.9p11, §6.5.16.1p2, `ptrConvRun`); the value of a character of a
+string literal has the type of the element already (§6.7.9p14). -/
+def lleafRun (c : Option Cl) (l : LLeaf) (r : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  if l.cv.isSome then r else ptrConvRun dm (σ.fpAt dm l.e) l.ty c r
+
 /-- The leaves `ls` stored in order, as `lleaves` stores them, with their
 accesses together. The evaluations of the initializers of a list are
 indeterminately sequenced with each other (§6.7.9p23), so they do not
@@ -730,13 +739,13 @@ def lleavesF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (
       match l.bf with
       | none => do
         let (m, f) ← lstoreF dm σ m l.ty (lat dm σ p l.path)
-          (ptrConvRun dm σ l.ty (Q l.e) (lvalV V l))
+          (lleafRun dm σ (Q l.e) l (lvalV V l))
         let (m, g) ← lleavesF Q V p ls m
         pure (m, f.union g)
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, f) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lvalV V l) m
+          let (_, m, f) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lleafRun dm σ (Q l.e) l (lvalV V l)) m
           let (m, g) ← lleavesF Q V p ls m
           pure (m, { f with pend := f.pend.drop 1 }.union g)
         | _, _ => .ok (m, {})
@@ -750,7 +759,7 @@ access of one of them is unsequenced with the evaluations the literal is
 unsequenced with (§6.5p2). -/
 def linitF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (SV × Mem × BFoot))
     (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err (Mem × BFoot)
-  | .expr e => lstoreF dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm σ t (Q e) (V e))
+  | .expr e => lstoreF dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm (σ.fpAt dm e) t (Q e) (V e))
   | .list items b =>
     match lobj dm σ.ecs σ.tags σ.bits (lokQ dm σ Q) lfuel t 0 [] (.list items b) with
     | some ls0 => do

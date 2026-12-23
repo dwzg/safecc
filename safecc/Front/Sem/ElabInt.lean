@@ -491,6 +491,9 @@ theorem intBinop_eq {op : DataModel.ArithOp} {a b : EV} {ka kb : IntKind} (ha : 
     Except.pure, Except.bind, kindOf_int ha, kindOf_int hb]
   cases op.isShift <;> rfl
 
+theorem fltOps_int {op : Ast.BinOp} {a b : EV} {ka kb : IntKind} (ha : a.t = .int ka)
+    (hb : b.t = .int kb) : fltOps op a b = false := by simp [fltOps, ha, hb, isFloat]
+
 theorem arithBinop_int {op : DataModel.ArithOp} {a b : EV} {ka kb : IntKind} (ha : a.t = .int ka)
     (hb : b.t = .int kb) (s : Elab.St) : arithBinop op a b s = intBinop op a b s := by
   unfold arithBinop
@@ -713,6 +716,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
       have hids : sb1.ids = s.ids := ib.trans ia
       have hdm : sb1.dm = s.dm := db.trans da
       have hbl : sb1.blocks = s.blocks := bb.trans ba
+      simp only [fltOps_int tA tB, Bool.false_eq_true, ↓reduceIte] at he
       cases op
       all_goals simp only [Option.some.injEq] at ht
       all_goals subst ht

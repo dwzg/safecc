@@ -130,7 +130,8 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨by simp [qty, q1, Cl.vt], ?_⟩
-      simp only [qrun, hamp, hst, ↓reduceIte, q1]
+      simp only [qrun, hamp, hst, ↓reduceIte, q1, fltOf, Option.map_some, Cl.vt, Option.isSome_none,
+        Bool.false_eq_true, and_false, String.reduceEq, qtest]
       exact r1'.map (fun m => by simp [kindOfCl, Cl.vt, SV.toInt, pure, Except.pure])
     by_cases h2 : op = "-"
     · subst h2
@@ -139,21 +140,24 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       simp only [Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨by simp [qty, q1, Cl.vt], ?_⟩
-      simp only [qrun, hamp, hst, ↓reduceIte, q1]
+      simp only [qrun, hamp, hst, ↓reduceIte, q1, fltOf, Option.map_some, Cl.vt, Option.isSome_none,
+        Bool.false_eq_true, and_false, String.reduceEq, qtest]
       exact r1'.map (fun m => by simp [kindOfCl, Cl.vt, SV.toInt, hn, Functor.map, Except.map])
     by_cases h3 : op = "~"
     · subst h3
       simp only [↓reduceIte, h1, h2, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨by simp [qty, q1, Cl.vt], ?_⟩
-      simp only [qrun, hamp, hst, ↓reduceIte, q1]
+      simp only [qrun, hamp, hst, ↓reduceIte, q1, fltOf, Option.map_some, Cl.vt, Option.isSome_none,
+        Bool.false_eq_true, and_false, String.reduceEq, qtest]
       exact r1'.map (fun m => by simp [kindOfCl, Cl.vt, SV.toInt, pure, Except.pure])
     by_cases h4 : op = "!"
     · subst h4
       simp only [↓reduceIte, h1, h2, h3, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨by simp [qty, q1, Cl.vt], ?_⟩
-      simp only [qrun, hamp, hst, ↓reduceIte, q1]
+      simp only [qrun, hamp, hst, ↓reduceIte, q1, fltOf, Option.map_some, Cl.vt, Option.isSome_none,
+        Bool.false_eq_true, and_false, String.reduceEq, qtest]
       exact r1'.map (fun m => by simp [SV.toInt, pure, Except.pure])
     simp [h1, h2, h3, h4] at h
   | .cast tn e, k, x, h => by
@@ -167,7 +171,8 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     have ht : ltyName σ.stags σ.tds tn = some (.int k1) := ltyName_noTd ht0
     obtain ⟨q1, r1⟩ := iceVal_run e he
     refine ⟨by simp [qty, castCl, ht, q1, Cl.vt], ?_⟩
-    simp only [qrun, castRun, ht, q1, Option.map_some, Cl.vt]
+    have ht' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some (.int k1) := ht
+    simp only [qrun, castRun, ht', q1, Option.map_some, Cl.vt]
     exact (IceRun.conv k0 r1).map (fun m => by simp [SV.toInt, pure, Except.pure])
   | .binary op a b, k, x, h => by
     simp only [iceVal, iceValS] at h
@@ -225,13 +230,13 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     case lt | gt | le | ge | eq | ne =>
       obtain ⟨rfl, rfl⟩ := h
       refine ⟨by simp [qty, qa, qb, Cl.vt], ?_⟩
-      simp only [qrun, qa, qb, Option.map_some, Option.getD_some, Cl.vt, cmpOf]
+      simp only [qrun, qa, qb, Option.map_some, Option.getD_some, Cl.vt, cmpOf, fltConv, Bool.false_eq_true, ↓reduceIte]
       exact IceRun.bin ra' rb' (fun m => by
         simp [kindOfCl, Cl.vt, SV.toInt, arithOf, pure, Except.pure])
     all_goals
       obtain ⟨z, hz, rfl, rfl⟩ := h
       refine ⟨by simp [qty, qa, qb, Cl.vt], ?_⟩
-      simp only [qrun, qa, qb, Option.map_some, Option.getD_some, Cl.vt, cmpOf]
+      simp only [qrun, qa, qb, Option.map_some, Option.getD_some, Cl.vt, cmpOf, fltConv, Bool.false_eq_true, ↓reduceIte]
       exact IceRun.bin ra' rb' (fun m => by
         simp [kindOfCl, Cl.vt, SV.toInt, arithOf, DataModel.ArithOp.isShift, hz,
           Functor.map, Except.map])

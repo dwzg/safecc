@@ -52,6 +52,8 @@ inductive SRes where
 def ofErr : Err → SRes
   | .ub u => .ub u
   | .unseq => .unseq
+  -- the expressions here have no operation that needs storage (`FpStore`)
+  | .room => .unseq
 
 /-- Whether an execution ended without completing. -/
 def SRes.failed : SRes → Bool

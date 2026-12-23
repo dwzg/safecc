@@ -397,7 +397,7 @@ theorem Agree.congr {cs : Stmt} {P Q : Mem → SRes → Prop} (h : Agree ctx env
 theorem ofErr_ne {x : Err} (h : ofErr x ≠ .unseq) : ∃ u, x = .ub u := by
   cases x with
   | ub u => exact ⟨u, rfl⟩
-  | unseq => exact absurd rfl h
+  | unseq | room => exact absurd rfl h
 
 theorem failed_ne {r : SRes} (h : r.failed = true) {o : Out} {m : Mem} : r ≠ .ok o m := by
   rintro rfl; cases h
@@ -424,7 +424,7 @@ unsequenced accesses. -/
 def ER {α : Type} : Except Err α → Except Stop α → Prop
   | .ok a, c => c = .ok a
   | .error (.ub u), c => c = .error (.ub u)
-  | .error .unseq, _ => True
+  | .error .unseq, _ | .error .room, _ => True
 
 theorem ER.ok {α : Type} {a : α} {c : Except Stop α} (h : ER (.ok a) c) : c = .ok a := h
 
@@ -466,15 +466,17 @@ theorem ccond_some (f : Nat) (c : Expr) (m : Mem) :
 
 theorem cond_of {k : IntKind} {r : Except Err (Int × Mem × Foot)} {c : Except Stop (Value × Mem)}
     (h : coreE k r c) : ER (tested (r.map fun p => (p.1, p.2.1))) (ctruth c) := by
-  rcases r with (u | _) | ⟨x, m', fp⟩
+  rcases r with (u | _ | _) | ⟨x, m', fp⟩
   · rw [coreE_ub h]; rfl
+  · trivial
   · trivial
   · rw [coreE_ok h]; rfl
 
 theorem step_of {k : IntKind} {r : Except Err (Int × Mem × Foot)} {c : Except Stop (Value × Mem)}
     (h : coreE k r c) : ER (r.map fun p => p.2.1) (effOf c) := by
-  rcases r with (u | _) | ⟨x, m', fp⟩
+  rcases r with (u | _ | _) | ⟨x, m', fp⟩
   · rw [coreE_ub h]; rfl
+  · trivial
   · trivial
   · rw [coreE_ok h]; rfl
 

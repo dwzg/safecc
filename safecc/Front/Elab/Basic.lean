@@ -3,6 +3,7 @@ import safecc.Front.Ast
 import safecc.Front.Headers
 import safecc.C.Syntax
 import safecc.Front.Elab.Fp
+import safecc.Front.Sem.Cst
 
 /-!
 # Elaboration: environment, types and constant expressions

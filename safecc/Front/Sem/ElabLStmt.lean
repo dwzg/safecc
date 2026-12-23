@@ -719,7 +719,7 @@ enough fuel for the run. -/
 def RetE (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr)
     (e : Ast.Expr) : Prop :=
   ∀ m, Small dm ctx m → ∀ v m' fp,
-    ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .ok (v, m', fp) →
+    ptrConvRun dm (σ.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .ok (v, m', fp) →
     Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f →
       evalRv ctx env f ce m = .ok (toVal σ.ret (retConv dm σ.ret v), m')
 
@@ -2414,7 +2414,7 @@ theorem PAgrees.same {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hi : s'.ids
     by rw [hd]; exact h.lay, fun x g r ps hx => by rw [hi, hd]; exact h.fn x g r ps hx,
     hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
     by rw [hd]; exact h.complete, h.qdef, by rw [hi]; exact h.tdef, by rw [hd]; exact h.sigs,
-    fun c hc => h.envg c (by rwa [hgl] at hc), h.stat⟩
+    fun c hc => h.envg c (by rwa [hgl] at hc), h.stat, h.fst⟩
 
 theorem TyAg.of {s s' : Elab.St} (h : TyAg σ s) (h1 : s'.tenv = s.tenv) (h2 : s'.flex = s.flex)
     (h3 : s'.memberQuals = s.memberQuals) (h4 : s'.dm = s.dm) (h5 : s'.tagCount = s.tagCount)
@@ -2629,7 +2629,7 @@ theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx en
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, hE, h.stat⟩
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, hE, h.stat, h.fst⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2680,7 +2680,7 @@ theorem PAgrees.rebind {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} 
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    fun y t c hy => by rw [key]; exact h.tdef y t c hy, h.sigs, h.envg, h.stat⟩
+    fun y t c hy => by rw [key]; exact h.tdef y t c hy, h.sigs, h.envg, h.stat, h.fst⟩
   · show ∃ core q st, (bindIds s.ids x b).findSome? (·.lookup y) = _ ∧ _
     rw [key]; exact h.obj y t c p hy
   · show (bindIds s.ids x b).findSome? (·.lookup y) = _
@@ -2701,7 +2701,7 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
     h.lay, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat⟩
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat, h.fst⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2742,7 +2742,7 @@ theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
     h.lay, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hf, hfn⟩), h.sigs, h.envg, h.stat⟩
+    h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hf, hfn⟩), h.sigs, h.envg, h.stat, h.fst⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2792,7 +2792,7 @@ theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {c
         rw [PEnv.bind_tds, PEnv.bind_tds]
       rw [e] at hy
       have hyx : y ≠ x := by rintro rfl; simp [PEnv.bind_tds] at hy
-      rw [findSome_bindIds h.scope]; simp only [hyx, ite_false]; exact h.tdef y t' c' hy, h.sigs, h.envg, h.stat⟩
+      rw [findSome_bindIds h.scope]; simp only [hyx, ite_false]; exact h.tdef y t' c' hy, h.sigs, h.envg, h.stat, h.fst⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -2831,7 +2831,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
     PAgrees dm σ s ctx (benv D ps env) := by
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, h.enum, h.tenv, h.ctenv, h.pos, h.bits, h.bitsOk, h.bitsIn,
     h.flex, h.quals, h.ret, h.taken, h.scope, h.stag, h.lay, h.fn, h.cnt, h.comps, h.impl,
-    h.complete, h.qdef, h.tdef, h.sigs, fun c hc => ?_, h.stat⟩
+    h.complete, h.qdef, h.tdef, h.sigs, fun c hc => ?_, h.stat, h.fst⟩
   rotate_left
   · rw [benv_old D ps env fun hm => by rw [(hD c hm).2] at hc; cases hc]
     exact h.envg c hc
@@ -2850,7 +2850,7 @@ theorem PAgrees.fresh {s : Elab.St} (h : PAgrees dm σ s ctx env) {D : List (Ide
 theorem PAgrees.enter {s : Elab.St} (h : PAgrees dm σ s ctx env) : PAgrees dm σ.enter s ctx env :=
   ⟨h.dm, h.guard, h.obj, h.enum, h.tenv, h.ctenv, h.pos, h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, h.taken,
     h.scope, h.stag, h.lay, h.fn, h.cnt, h.comps, h.impl, h.complete, h.qdef, h.tdef, h.sigs,
-    h.envg, h.stat⟩
+    h.envg, h.stat, h.fst⟩
 
 /-- The tags declared in the innermost scope of the elaborator are those
 declared in the innermost block for the surface semantics (§6.2.1p4). -/
@@ -3685,7 +3685,8 @@ theorem PAgrees.retype {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx en
     (hgl : ∀ c, s'.isGlobalName c = s.isGlobalName c)
     (hst : ∀ tg k c, σ'.stags tg = some (k, c) →
       s'.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
-    (hty : TyAg σ' s') (hsta : σ'.stats = σ.stats := by rfl) : PAgrees dm σ' s' ctx env :=
+    (hty : TyAg σ' s') (hsta : σ'.stats = σ.stats := by rfl)
+    (hfst : σ'.fst = σ.fst := by rfl) : PAgrees dm σ' s' ctx env :=
   ⟨hd.trans h.dm, hg.trans h.guard, fun x t c p hx => by
     rw [hsi]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
     rw [hsi]; rw [hi] at hx; exact h.enum x v hx,
@@ -3699,7 +3700,7 @@ theorem PAgrees.retype {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx en
       rw [hi] at hx; rw [hsi, hd, hc]; exact h.fn x g r ps hx,
     hty.cnt, hty.comps, hty.impl, hty.complete, hty.qdef,
     by rw [hsi, PEnv.tds_of_ids hi]; exact h.tdef, by rw [hd, hsg, hc]; exact h.sigs,
-    fun c hc' => h.envg c (by rwa [hgl] at hc'), by rw [hsta]; exact h.stat⟩
+    fun c hc' => h.envg c (by rwa [hgl] at hc'), by rw [hsta]; exact h.stat, by rw [hfst]; exact h.fst⟩
 
 /-- The elaborator's tags after `bindTag x ti` in a block. -/
 theorem bindTag_ok {x : String} {ti : TagInfo} {s s' : Elab.St} (h : bindTag x ti s = .ok ((), s')) :
@@ -5007,6 +5008,7 @@ theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool
       fun _ => by rw [hTF]; try rfl, by rw [hTF]; try rfl, congrArg (·.objs) hTF, fun env' h' => ?_⟩
     exact h'.retype hi1 hr1 hc1 hsg1 hB.ext hct hTF.ids hTF.dm (by rw [hTF]; try rfl) (by rw [hTF]; try rfl)
       (by rw [hTF]; try rfl) (fun _ => by rw [hTF]; try rfl) hB.stag hty (by rw [PEnv.defBlock_eq hdb]; rfl)
+      (by rw [PEnv.defBlock_eq hdb]; rfl)
   -- a definition that completes a type the block declares before
   obtain ⟨x, rfl, hx⟩ := hre
   have hdb' : σ.defAgain dm (if u then .union else .struct) x members = some σ1 := by

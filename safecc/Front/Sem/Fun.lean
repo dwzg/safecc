@@ -90,6 +90,11 @@ structure LProg where
   /-- The room the frame of the start-up takes, from which `main` is
   called when it has parameters (§5.1.2.2.1p1, §5.2.4.1). -/
   startFrame : Nat := 0
+  /-- The storage that the operations on floating types use while the
+  program runs, which the standard leaves to the implementation
+  (`FpStore`). Without it only the operations computed at translation
+  have a meaning (§6.6p2, `fcVal`). -/
+  fst : FpStore := fun _ _ => none
 
 /-- Whether a direct declarator is an identifier (§6.7.6p1). -/
 def isIdent : Ast.DirectDecl → Bool
@@ -306,12 +311,14 @@ def LProg.sigs (P : LProg) (g : String) : Option (CType × List CType) :=
 /-- The identifiers in the body of `f`: those in scope where it is
 defined, and each parameter, which denotes the object at its pointer of
 `ps` (§6.2.1p4, §6.9.1p9); `return` converts to the return type, the
-calls mean what `call` says, and the functions of the program have the
-types `sigs` (§6.9.1p2, §6.5.2.2p9). -/
+calls mean what `call` says, the functions of the program have the
+types `sigs` (§6.9.1p2, §6.5.2.2p9), and the operations on floating types
+use the storage `fst`. -/
 def LFun.env (f : LFun) (sigs : String → Option (CType × List CType))
-    (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer) : PEnv :=
+    (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer)
+    (fst : FpStore := fun _ _ => none) : PEnv :=
   (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 (f.consts.contains xt.1) p))
-    { f.σ with ret := f.ret, call := call, sigs := sigs }
+    { f.σ with ret := f.ret, call := call, sigs := sigs, fst := fst }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
 in the memory `m` returns the value `v`, if any, and the memory `m'`,
@@ -336,11 +343,11 @@ def LCall (P : LProg) (call : String → List SV → Mem → Except Err (Option 
       some (m1, ps) ∧
     lstores dm f.σ (f.params.map (·.2)) ps vs m1 = .ok m2 ∧
     ((∃ w, v = some w ∧ f.ret ≠ .void ∧
-        LRun dm (f.env P.sigs call ps) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
+        LRun dm (f.env P.sigs call ps P.fst) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
       v = none ∧ f.ret = .void ∧
-        LRun dm (f.env P.sigs call ps) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
+        LRun dm (f.env P.sigs call ps P.fst) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
       (if g = "main" then f.ret = .int .int ∧ v = some (.int 0) else v = none) ∧
-        LRun dm (f.env P.sigs call ps) m2 (.compound f.body) none (.ok .normal m3)) ∧
+        LRun dm (f.env P.sigs call ps P.fst) m2 (.compound f.body) none (.ok .normal m3)) ∧
     m' = lkillM ps { m3 with frames := m3.frames - f.frame }
 
 /-- The meanings of the calls of the program `P` at the depth of calls
@@ -1490,13 +1497,16 @@ def lcpconv (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (v 
   | .fn _ | .flt .. => none
 
 /-- A value of the classification `c` converted as if by assignment to
-the type `t` (`ptrConvRun`, §6.5.16.1p2). -/
+the type `t` (`ptrConvRun`, §6.5.16.1p2). A conversion between arithmetic
+types that computes a floating value, or with one, is `CstV.conv`'s, of
+constants alone. -/
 def lcptr (E : TypeEnv) (tab : String → Option (Nat × Nat)) (t : CType) (c : Option Cl)
     (v : Option LCV) : Option LCV :=
   match t, c.map Cl.vt with
   | .pointer q a, some (.pointer r' b) =>
     if CType.pointer r' b = .pointer q a then v else v.bind (lcpconv dm E tab a)
-  | _, _ => v
+  | t, some vt => if fltConv t vt && t != vt then none else v
+  | _, none => v
 
 /-- An operand of the classification `c` of a conditional operator whose
 result has the pointer type `t` (`condArm`, §6.5.15p5, p6): a null pointer
@@ -1526,7 +1536,9 @@ an object (§6.6p4, p9, p11). The operands are evaluated as `qrun`
 evaluates them, and converted as `lcconv` says. Of a conditional
 operator only the operand that is evaluated counts (§6.5.15p4). A
 character string literal designates the array of its characters
-(§6.4.5p6), an object of the unit (`Ast.strDecls`). -/
+(§6.4.5p6), an object of the unit (`Ast.strDecls`). An operator on a
+floating type, a conversion between it and another arithmetic type, and
+its comparison with 0 are not here, but in `fcVal` (§6.6p8). -/
 def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) :
     Ast.Expr → Option LCV
   | .const (.int v _) => some (.int v)
@@ -1549,6 +1561,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
   | .paren e => lcrun ptrs tab σ e
   | .unary op e =>
     if op = "&" then lcrun ptrs tab σ e
+    else if (fltOf (qty dm σ e)).isSome then none
     else
       match (lcrun ptrs tab σ e).bind (lcconv (qty dm σ e)) with
       | some v =>
@@ -1569,6 +1582,8 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
           | none => none
       | none => none
   | .cast tn e =>
+    if ((ltyName σ.stags σ.tds tn).bind fun t => ((qty dm σ e).map Cl.vt).map (fltConv t)) = some true then none
+    else
     match ltyName σ.stags σ.tds tn, (qty dm σ e).map Cl.vt with
     -- a pointer into no object converted to an integer is its address
     -- (§6.3.2.3p6), as in `offsetof` (§7.19p3)
@@ -1600,6 +1615,8 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
   | .binary op a b =>
     let va := (lcrun ptrs tab σ a).bind (lcconv (qty dm σ a))
     let vb := (lcrun ptrs tab σ b).bind (lcconv (qty dm σ b))
+    if (fltOf (qty dm σ a)).isSome || (fltOf (qty dm σ b)).isSome then none
+    else
     match op with
     | .land =>
       match (qty dm σ a).map Cl.vt, va.bind lcint with
@@ -1659,6 +1676,8 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
         | _, _ => none
   | .cond c a b =>
     let k := dm.commonKind (kindOfCl (qty dm σ a)) (kindOfCl (qty dm σ b))
+    if (fltOf (qty dm σ c)).isSome then none
+    else
     match (qty dm σ c).map Cl.vt, ((lcrun ptrs tab σ c).bind (lcconv (qty dm σ c))).bind lcint with
     | some (.pointer ..), _ => none
     | _, none => none
@@ -1670,7 +1689,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
         else
           lcarm dm σ.tags tab (.pointer q t) (qty dm σ b) ((lcrun ptrs tab σ b).bind (lcconv (qty dm σ b)))
       -- the value of a structure or union is no constant (§6.6p7)
-      | some (.composite ..) => none
+      | some (.composite ..) | some (.float _) => none
       | _ =>
         if x != 0 then
           (((lcrun ptrs tab σ a).bind (lcconv (qty dm σ a))).bind lcint).map fun y => .int (dm.convert k y)
@@ -1697,12 +1716,22 @@ def lcval (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     Option LCV :=
   (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e))
 
+/-- The value of a constant (`fcVal`). -/
+def CstV.lcv : CstV → LCV
+  | .int _ x => .int x
+  | .flt k b => .flt k b
+
 /-- The value a constant expression gives a scalar of type `t` it
 initializes, converted as if by assignment (§6.7.9p11, §6.5.16.1p2,
-`linit`). -/
+`linit`); a constant of a floating type, or for one, as `CstV.conv` says
+(§6.6p8). -/
 def lcinit (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (t : CType)
     (e : Ast.Expr) : Option LCV :=
-  lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
+  match fcVal dm e with
+  | some c =>
+    if fltConv t c.ty then (c.conv dm t).map CstV.lcv
+    else lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
+  | none => lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
 
 /-- The bytes, and the alignment, of a store of a scalar of type `t`
 (`pstore`, §6.2.6.1p2): those of an integer of its kind, of a floating

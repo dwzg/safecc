@@ -59,9 +59,9 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ t e = true) (hot : objTy σ.tags t = true)
     (hl : QL dm ctx env lv r1)
     {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
+    (h3 : convertTo t { v with src := some e } "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ EffP dm ctx env (.assign t lv val)
-      fun m => lstore dm σ m t r1 (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e) := by
+      fun m => lstore dm σ m t r1 (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e) := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
@@ -69,9 +69,22 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
   have nv := ev.rval_nv hs hc ha hq h2
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
-  · rw [hvt] at t2 ev2
-    rw [ptrConvRun_nptr _ (by simp)]
+  by_cases hfl : fltConv t cl.vt = true
+  · -- a conversion between arithmetic types, one of them a floating type
+    obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
+    rw [hq] at q5
+    refine ⟨k2.trans k5, storeP_of ?_⟩
+    cases t with
+    | int k =>
+      refine (QR.assign_int (σ := σ) hs.sane hc hl (q5.argConv hs)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+      simpa [qstore_qmap, argConv, SV.toInt_int] using hx
+    | float k => exact QR.assign_flt (σ := σ) hs hc hot hl q5
+    | _ => cases hfl
+  replace hfl : fltConv t cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
+  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
+  · rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp)]
+    rw [hvt] at t2 ev2
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
@@ -79,13 +92,6 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     refine (QR.assign_int (σ := σ) hs.sane hc hl (QR.toKind hs.sane hc t2 ev2)).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩
     simpa [qstore_qmap, SV.toInt_int] using hx
-  · -- a floating value of the type of the object
-    rw [ptrConvRun_nptr _ (by simp)]
-    simp only [beq_iff_eq] at hok
-    rw [hok] at hvt
-    rw [hvt] at t2 ev2
-    obtain ⟨rfl, rfl⟩ := convertTo_flt hot t2 h3
-    exact ⟨k2, storeP_of (QR.assign_flt (σ := σ) hs hc hot hl ev2)⟩
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]
@@ -100,7 +106,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     rw [hq] at ev3
     exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
   · rename_i k tag k' tag'
-    rw [ptrConvRun_nptr _ (by simp)]
+    rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp)]
     simp only [beq_iff_eq] at hok
     rw [hok] at hvt
     rw [hvt] at t2 ev2
@@ -212,15 +218,22 @@ theorem elabVal_int (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
     {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
     (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.int k) e = true)
     {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo (.int k) v "initialization" s3 = .ok (val, s4)) :
+    (h3 : convertTo (.int k) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ QR dm ctx env val (.int k)
-      (qmap (fun m => qval dm σ m e) fun _ w => .ok (.int (dm.convert k w.toInt))) := by
+      (qmap (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e) fun _ w => .ok (.int (dm.convert k w.toInt))) := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
   have ev := ihE e n hn ha hq h1
   obtain ⟨k2, -, -, t2, ev2⟩ := ev.rval hs hc ha hq h2
-  rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
+  by_cases hfl : fltConv (.int k) cl.vt = true
+  · obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl (show objTy σ.tags (.int k) = true from rfl) t2 ev2 h3
+    rw [hq] at q5
+    exact ⟨k2.trans k5, q5.argConv hs⟩
+  replace hfl : fltConv (.int k) cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
+  rw [ptrConvRun_nptr _ (vt := cl.vt) rfl hfl (by simp)]
+  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
   rw [hvt] at t2 ev2
   simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
     Prod.mk.injEq] at h3
@@ -332,16 +345,17 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
       refine ⟨((.assign l.ty l.lv l.val),
         fun m => lstore dm σ m sl.ty (lat dm σ p sl.path)
-          (ptrConvRun dm σ sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e)) :: L,
+          (ptrConvRun dm (σ.fpAt dm sl.e) sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e)) :: L,
         by simp [e6, f1, leafStore, e7, hbs], ?_, ?_⟩
       · intro x hx
         rcases List.mem_cons.1 hx with rfl | hx
         · rw [e5]; exact hr.congr fun _ => rfl
         · exact f2 x hx
       · intro m
-        simp only [List.foldlM_cons, lleaves, hv, e12, hbs]
+        simp only [List.foldlM_cons, lleaves, hv, e12, hbs, lleafRun, e11, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte]
         cases lstore dm σ m sl.ty (lat dm σ p sl.path)
-          (ptrConvRun dm σ sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e) with
+          (ptrConvRun dm (σ.fpAt dm sl.e) sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e) with
         | error _ => rfl
         | ok m1 => exact f3 m1
     · obtain ⟨kk, hty, hk, hw0, hwk, hsw, hj, pre, o, hpre⟩ := e13 bit w hbs
@@ -351,15 +365,18 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
       have hP := bfLeafP (σ := σ) hs hc hp hsc e8.2.1 hmp hpre hk hw0 hwk hsw hj hval
       refine ⟨((bfStoreExpr dm l.lv sc l.val bit w kk), fun m =>
-        (qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) m).map
+        (qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
+          (ptrConvRun dm (σ.fpAt dm sl.e) (.int kk) (qty dm σ sl.e) fun m => qval dm σ m sl.e) m).map
           (·.2.1)) :: L, by simp [e6, f1, leafStore, e7, hbs, e5, hty], ?_, ?_⟩
       · intro x hx
         rcases List.mem_cons.1 hx with rfl | hx
         · exact hP
         · exact f2 x hx
       · intro m
-        simp only [List.foldlM_cons, lleaves, hv, e12, hbs, hty, hps]
-        cases qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path) (fun m => qval dm σ m sl.e) m with
+        simp only [List.foldlM_cons, lleaves, hv, e12, hbs, hty, hps, lleafRun, e11, Option.isSome_none,
+          Bool.false_eq_true, ↓reduceIte]
+        cases qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
+          (ptrConvRun dm (σ.fpAt dm sl.e) (.int kk) (qty dm σ sl.e) fun m => qval dm σ m sl.e) m with
         | error _ => rfl
         | ok x => exact f3 x.2.1
   | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
@@ -374,7 +391,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       · rw [e5, e2, e3]; exact chrP hs hc (e8.1 _ (QL.var hp)) v
       · exact f2 x hx
     · intro m
-      simp only [List.foldlM_cons, lleaves, hv, e9, e10, ptrConvRun_nptr _ (t := sl.ty) (by simp [e2])]
+      simp only [List.foldlM_cons, lleaves, hv, e9, e10, lleafRun, e1, Option.isSome_some, ↓reduceIte]
       cases lstore dm σ m sl.ty (lat dm σ p sl.path) (fun m => .ok (.int v, m, {})) with
       | error _ => rfl
       | ok m1 => exact f3 m1
@@ -424,7 +441,7 @@ theorem initObject_lit {x : Ast.Expr} {b : Bool} : ∀ (n : Nat) {t : CType} {lv
     {s s' : Elab.St} {r : List Leaf × Nat}, LitScalar t →
     initObject n t 0 lv (.list [.mk [] (.expr x)] b) s = .ok (r, s') →
     ∃ n' v0 s1 v s2 val, n' < n ∧ elabExpr n' x s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      convertTo t { v with src := some x } "initialization" s2 = .ok (val, s') ∧
       r = ([{ off := 0, ty := t, lv := lv, val := val }], 0)
   | 0, _, _, _, _, _, _, h => by rw [initObject] at h; exact absurd h err_ok
   | 1, _, _, _, _, _, _, h => by
@@ -722,7 +739,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     obtain ⟨rfl, rfl⟩ := hr
     obtain ⟨hk, hE⟩ := elabStore_ok hs hc ihE ha hok hot (QL.var hcore) hn' f1 f2 f3
     refine ⟨hk, rfl, [(_, fun m => lstore dm σ m ty (fun m => .ok (.ptr p, m, {}))
-      (ptrConvRun dm σ ty (qty dm σ x) fun m => qval dm σ m x))], rfl, fun y hy => ?_, fun m => ?_⟩
+      (ptrConvRun dm (σ.fpAt dm x) ty (qty dm σ x) fun m => qval dm σ m x))], rfl, fun y hy => ?_, fun m => ?_⟩
     · rw [List.mem_singleton.1 hy]; exact hE
     · simp only [List.foldlM_cons, List.foldlM_nil, unbrace, linitI, linit]
       cases lstore dm σ m ty _ _ <;> rfl

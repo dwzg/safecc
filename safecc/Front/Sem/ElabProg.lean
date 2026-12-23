@@ -53,12 +53,12 @@ def CoreFuns (dm : DataModel) (ctx : Ctx Stmt) (fs : List (String × LFun)) : Pr
     ∀ call' : String → List SV → Mem → Except Err (Option SV × Mem),
       (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
         CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
-      ∀ qs : List Pointer, qs.length = f.params.length →
-        AgreeRet dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body) ∧
+      ∀ st : FpStore, StoreOk ctx st → ∀ qs : List Pointer, qs.length = f.params.length →
+        AgreeRet dm (f.env (sigsOf fs) call' qs st) ctx (benv fd.params qs []) fd.body (.compound f.body) ∧
         (x = "main" →
-          AgreeEnd dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body)) ∧
+          AgreeEnd dm (f.env (sigsOf fs) call' qs st) ctx (benv fd.params qs []) fd.name fd.body (.compound f.body)) ∧
         (x ≠ "main" →
-          AgreeNorm dm (f.env (sigsOf fs) call' qs) ctx (benv fd.params qs []) fd.body (.compound f.body))
+          AgreeNorm dm (f.env (sigsOf fs) call' qs st) ctx (benv fd.params qs []) fd.body (.compound f.body))
 
 /-- The core pointer to the function `g`. -/
 def corePtr (ctx : Ctx Stmt) (g : String) : Pointer := (ctx.funPtrs.lookup g).getD default
@@ -76,8 +76,8 @@ theorem coreFuns_of {E : TypeEnv} {fs : List (String × LFun)} {funs : List (Fun
         ctx.dm = dm → ctx.tenv = E →
         (∀ g f', fs.lookup g = some f' → ∃ p, ctx.funPtrs.lookup g = some p ∧
           CallOk dm ctx (Elab.coreFunType f'.ret f'.tys false) p f'.ret f'.tys (call' g)) →
-        ∀ qs : List Pointer, qs.length = f.params.length →
-          AgreeL dm (f.env (sigsOf fs) call' qs) .int ctx (benv fd.params qs []) fd.body (.compound f.body))
+        ∀ st : FpStore, StoreOk ctx st → ∀ qs : List Pointer, qs.length = f.params.length →
+          AgreeL dm (f.env (sigsOf fs) call' qs st) .int ctx (benv fd.params qs []) fd.body (.compound f.body))
     (hdm : ctx.dm = dm) (htenv : ctx.tenv = E) (hmn : ctx.mainName = "main") :
     CoreFuns dm ctx fs := by
   intro x f hx
@@ -89,10 +89,10 @@ theorem coreFuns_of {E : TypeEnv} {fs : List (String × LFun)} {funs : List (Fun
   obtain ⟨f', hf', hret, hpt, hnd, hbody⟩ := hel fd hfd
   rw [hx] at hf'
   cases hf'
-  exact ⟨p, id, fd, hp, hpid, hf, rfl, hret, hpt, hnd, fun call' hok qs hq =>
-    ⟨(hbody ctx call' hdm htenv hok qs hq).ret, fun hx =>
-      (hbody ctx call' hdm htenv hok qs hq).agreeEnd (by rw [hx, hmn]),
-      fun _ => (hbody ctx call' hdm htenv hok qs hq).agreeNorm⟩⟩
+  exact ⟨p, id, fd, hp, hpid, hf, rfl, hret, hpt, hnd, fun call' hok st hst qs hq =>
+    ⟨(hbody ctx call' hdm htenv hok st hst qs hq).ret, fun hx =>
+      (hbody ctx call' hdm htenv hok st hst qs hq).agreeEnd (by rw [hx, hmn]),
+      fun _ => (hbody ctx call' hdm htenv hok st hst qs hq).agreeNorm⟩⟩
 
 /-- The core function of each function of a program of the fragment
 computes each call of it that returns, when the core calls compute the
@@ -103,7 +103,7 @@ theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat
     (hft : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hcf : CoreFuns dm ctx fs) (hP : P.funs = fun g => fs.lookup g)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = P.room)
-    (htenv : ctx.tenv = E) (call' : String → List SV → Mem → Except Err (Option SV × Mem))
+    (htenv : ctx.tenv = E) (hfst : StoreOk ctx P.fst) (call' : String → List SV → Mem → Except Err (Option SV × Mem))
     (hok : CallsOk dm ctx P (corePtr ctx) call') :
     BodiesOk dm ctx P (corePtr ctx) call' := by
   have hsg : P.sigs = sigsOf fs := by
@@ -125,9 +125,9 @@ theorem prog_bodiesOk (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat
     rwa [show corePtr ctx g' = p' by simp [corePtr, hp']] at this
   exact lcall_coreR hs hc (by rw [htenv]; exact ht.1) ht.2 hp hpid hfd
     (by rw [hfr, hname, hfm]) hroom hret hrt hpt hnd (fun t h => ⟨(hty t h).1, (hty t h).2.1⟩)
-    (fun t h => (hty t h).2.2) h8 (fun qs hq => by rw [hsg]; exact (hbody call' hok' qs hq).1)
-    (fun hg qs hq => by rw [hsg]; exact (hbody call' hok' qs hq).2.1 hg)
-    fun hg qs hq => by rw [hsg]; exact (hbody call' hok' qs hq).2.2 hg
+    (fun t h => (hty t h).2.2) h8 (fun qs hq => by rw [hsg]; exact (hbody call' hok' _ hfst qs hq).1)
+    (fun hg qs hq => by rw [hsg]; exact (hbody call' hok' _ hfst qs hq).2.1 hg)
+    fun hg qs hq => by rw [hsg]; exact (hbody call' hok' _ hfst qs hq).2.2 hg
 
 /-- What a program of the fragment returns from `main` (`LProg.Returns`),
 the core call of `main` returns, with enough fuel (§5.1.2.2.3,
@@ -139,7 +139,7 @@ theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {�
     (hft : ∀ g f, fs.lookup g = some f → TExt f.σ.tags E ∧ ∀ ci ∈ f.σ.tags, 0 < ci.size)
     (hcf : CoreFuns dm ctx fs) (hP : P.funs = fun g => fs.lookup g)
     (hfr : ctx.platform.frame = frame) (hroom : ctx.platform.frameRoom = P.room)
-    (htenv : ctx.tenv = E)
+    (htenv : ctx.tenv = E) (hfst : StoreOk ctx P.fst)
     (hmain : ∃ f, fs.lookup "main" = some f ∧ f.ret = .int .int ∧ f.params = [])
     {argv : Pointer} {m m' : Mem} {v : SV} (hm : Small dm ctx m)
     (hr : P.Returns dm argv m v m') :
@@ -151,8 +151,8 @@ theorem prog_main (hs : PSane dm) (hc : ctx.dm = dm) {frame : String → Nat} {�
   rw [hf2] at hf'
   cases hf'
   rw [hps] at hl
-  have hB := prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv call
-    (justified_callOk (prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv) d call hJ)
+  have hB := prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv hfst call
+    (justified_callOk (prog_bodiesOk hs hc hu hft hcf hP hfr hroom htenv hfst) d call hJ)
   have htys : f.tys = [] := by simp [LFun.tys, hps]
   obtain ⟨-, w, N, hN, hw⟩ := hB "main" f hf m hm [] (by rw [htys]; trivial) _ m' hl
   obtain ⟨hv, rfl⟩ := hw v rfl

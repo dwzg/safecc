@@ -257,15 +257,11 @@ theorem convertTo_state {t : CType} {v : EV} {w : String} {s s' : Elab.St} {x : 
     (ht : (∃ k k', t = .int k ∧ v.t = .int k') ∨
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
-        v.nullVoid = false) ∨ (∃ k tag, t = .composite k tag ∧ v.t = t) ∨
-      ∃ k, t = .float k ∧ v.t = t) :
+        v.nullVoid = false) ∨ ∃ k tag, t = .composite k tag ∧ v.t = t) :
     s' = s := by
   rcases ht with ⟨k, k', rfl, hv⟩ | ⟨q, a, q', b, rfl, hv⟩ | ⟨q, a, k', rfl, hv, hl, hf, nv⟩ |
-    ⟨k, tag, rfl, hv⟩ | ⟨k, rfl, hv⟩
-  rotate_left 4
-  · cases k <;>
-      (simp only [convertTo, arithConv, hv] at h; cases h; rfl)
-  rotate_right 1
+    ⟨k, tag, rfl, hv⟩
+  rotate_left 3
   · simp only [convertTo, hv, beq_self_eq_true, Bool.and_self, ↓reduceIte, pure, StateT.pure,
       Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     exact h.2.symm
@@ -296,7 +292,7 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env
       (∃ q a q' b, t = .pointer q a ∧ v.t = .pointer q' b) ∨
       (∃ q a k', t = .pointer q a ∧ v.t = .int k' ∧ v.lv = false ∧ v.fn = false ∧
         v.nullVoid = false) ∨ (∃ k tag, t = .composite k tag ∧ v.t = t) ∨
-      ∃ k, t = .float k ∧ v.t = t) := by
+      fltConv t v.t = true) := by
   simp only [lok, Bool.and_eq_true] at hok
   obtain ⟨hsc, hok⟩ := hok
   unfold linitOk at hok
@@ -310,7 +306,9 @@ theorem leaf_vt (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env
   clear hsc
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
   · exact .inl ⟨_, _, rfl, rfl⟩
-  · exact .inr (.inr (.inr (.inr ⟨_, rfl, by simpa using hok⟩)))
+  · exact .inr (.inr (.inr (.inr rfl)))
+  · exact .inr (.inr (.inr (.inr rfl)))
+  · exact .inr (.inr (.inr (.inr rfl)))
   · rw [hvt] at t2
     exact .inr (.inr (.inl ⟨_, _, _, rfl, rfl, l2, f2, NVOk.int nv t2⟩))
   · exact .inr (.inl ⟨_, _, _, _, rfl, rfl⟩)
@@ -337,11 +335,31 @@ the fragment keeps. -/
 theorem leaf_keeps (hs : PSane dm) (hc : ctx.dm = dm) (ih : ElabBelow dm σ ctx env K) {t : CType} {e : Ast.Expr}
     {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr} (ha : PAgrees dm σ s1 ctx env)
     (hok : lok dm σ t e = true) {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2))
-    (h2 : rval v0 s2 = .ok (v, s3)) (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
+    (h2 : rval v0 s2 = .ok (v, s3)) (h3 : convertTo t { v with src := some e } "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 := by
   obtain ⟨k, ht⟩ := leaf_vt hs hc ih ha hok hn h1 h2
-  rw [convertTo_state h3 ht]
-  exact k
+  by_cases hfl : fltConv t v.t = true
+  · -- a floating type: the conversion may be a call
+    simp only [lok, linitOk, Bool.and_eq_true] at hok
+    rcases hq : qty dm σ e with _ | cl
+    · simp [hq] at hok
+    obtain ⟨-, -, -, t2, ev2⟩ := (ih e n hn ha hq h1).rval hs hc ha hq h2
+    rw [t2] at hfl
+    have hot : objTy σ.tags t = true := fltConv_obj hfl fun k' hk => by
+      subst hk
+      have h' := hok.2
+      simp only [hq] at h'
+      cases hv : cl.vt <;> rw [hv] at h' hfl <;> first | exact h' | cases hfl
+    exact k.trans (convertTo_fp hs hc (ha.keep k) hq hfl hot t2 ev2 h3).1
+  · rw [convertTo_src (by simpa using hfl)] at h3
+    rw [convertTo_state h3 (by
+      rcases ht with h | h | h | h | h
+      · exact .inl h
+      · exact .inr (.inl h)
+      · exact .inr (.inr (.inl h))
+      · exact .inr (.inr (.inr h))
+      · exact absurd h hfl)]
+    exact k
 
 /-- The elaborator's leaves `ls` of an initializer list, elaborated from
 the state `s` to `s'`, and the leaves `sls` of the surface semantics, one
@@ -363,7 +381,7 @@ inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K 
   | leaf {s s1 s2 s3 s' : Elab.St} {l : Leaf} {ls : List Leaf} {sl : LLeaf} {sls : List LLeaf}
       {n : Nat} {v0 v : EV} (hnK : n < K) :
       elabExpr n sl.e s = .ok (v0, s1) → rval v0 s1 = .ok (v, s2) →
-      convertTo sl.ty v "initialization" s2 = .ok (l.val, s3) →
+      convertTo sl.ty { v with src := some sl.e } "initialization" s2 = .ok (l.val, s3) →
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = sl.bf →
       LvAt dm σ ctx env lv0 l.lv sl.path → lok dm σ sl.ty sl.e = true →
       objTy σ.tags sl.ty = true → sl.cv = none → sl.pk = none →
