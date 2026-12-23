@@ -108,7 +108,7 @@ Entry format:
     continuation.
   - J. C. Reynolds, "Definitional Interpreters for Higher-Order Programming
     Languages" (1972), for defunctionalised continuations (the frames).
-  - M. S. Ager, D. Biernacka, O. Danvy and J. Midtgaard, "A Functional
+  - M. S. Ager, D. Biernacki, O. Danvy and J. Midtgaard, "A Functional
     Correspondence between Evaluators and Abstract Machines" (PPDP 2003),
     for the correspondence between an interpreter and a machine.
 - **Notes:** the machine shares the interpreter's primitive actions. The
