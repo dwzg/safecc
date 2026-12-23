@@ -227,6 +227,17 @@ def twoWays : Program := { funs := [
       o.code.tramps.map (·.1) == [16, 20, 0, 4].map (o.code.CB + ·)
   | .error _ => false
 
+/-- Whether the code of a program has an instruction that does nothing: a
+register moved to itself, or a jump to the next instruction. -/
+def idle (t : Target) (prog : Program) : Option Bool :=
+  match Compiler.compile t prog with
+  | .ok o => some (o.code.text.any fun i =>
+      match i with | .opimm .addi d a 0 => d == a | .jal r off => r == Compiler.Emit.zero && off == 4 | _ => false)
+  | .error _ => none
+
+#guard [Difftest.gcd, Difftest.primes, Difftest.gotoLoops].all fun p =>
+  idle Target.rv64 p.prog == some false && idle Target.rv32 p.prog == some false
+
 #guard (Compiler.Emit.goto false 0).length == 1 && Compiler.Emit.gotoLen true == 2
 
 /-- A graph whose entry 0 continues at node 3, which branches to 1 and 4;

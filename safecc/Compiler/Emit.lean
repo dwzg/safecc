@@ -39,7 +39,8 @@ RISC-V code for the machine model `safecc.Rv`
 * **Control.** A function's nodes lie in the order of a depth-first walk
   from its entry (`orderOf`, `code`), so that most nodes are followed by
   their successor. A node that continues at the node that lies next ends
-  without a jump (`fallsTo`, `seq`); a conditional node skips its one
+  without a jump (`fallsTo`, `seq`), and one that does nothing else, like a
+  move of a register to itself, has no code; a conditional node skips its one
   jump when either successor lies next. The order is not trusted:
   `fallsTo` and `covers` check the places they use. A jump is `jal x0`, which reaches 1 MiB; in a
   function whose code may be longer (`isFar`) every jump is `auipc t4`
@@ -107,10 +108,10 @@ def tail (far : Bool) (ft : Node → Bool) (s : Node) : List Item :=
   if ft s then [] else goto far s
 
 /-- The items of a node of straight-line instructions `pre` that
-continues at `s`. A node without instructions keeps its jump, so that
-every node takes a step of the machine. -/
+continues at `s`. A node without instructions whose successor lies next
+has no code: it has the address of its successor. -/
 def seq (far : Bool) (ft : Node → Bool) (pre : List Instr) (s : Node) : List Item :=
-  pre.map fixed ++ if pre.isEmpty then goto far s else tail far ft s
+  pre.map fixed ++ tail far ft s
 
 /-! ## Constants -/
 
@@ -157,9 +158,13 @@ def iop (o : AluOp) (imm : Int) : Option IOp :=
   | .sra => if 0 ≤ imm ∧ imm < X then some .srai else none
   | _ => none
 
+/-- `d := a`: nothing if they are the same register. -/
+def mvTo (d a : Reg) : List Instr := if d = a then [] else [.opimm .addi d a 0]
+
 /-- `d := a o imm`: one instruction when the immediate fits it, else the
-immediate in `t4` first. -/
+immediate in `t4` first; nothing where it adds 0 to a register. -/
 def aluImm (o : AluOp) (d a : Reg) (imm : Int) : List Instr :=
+  if o = .add ∧ d = a ∧ imm = 0 then [] else
   match iop X o imm with
   | some io => if Rv.fits 12 imm || io = .slli || io = .srli || io = .srai
       then [.opimm io d a imm]
@@ -169,14 +174,22 @@ def aluImm (o : AluOp) (d a : Reg) (imm : Int) : List Instr :=
 /-- The low `w` bits of `a`, sign- or zero-extended, in `d`. -/
 def extend (d a : Reg) (signed : Bool) (w : Nat) : List Instr :=
   if w = 0 then [.opimm .addi d zero 0]
-  else if X ≤ w then [.opimm .addi d a 0]
+  else if X ≤ w then mvTo d a
   else [.opimm .slli d a (X - w : Nat), .opimm (if signed then .srai else .srli) d d (X - w : Nat)]
 
-/-- `rd := op(rs + off)`: one instruction when the offset fits, else the
-address in `t4` first. -/
-def withOff (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
+/-- `k` at the address `rs + off`: one instruction when the offset fits.
+Otherwise the address but for the low 12 bits of the offset goes to the
+scratch register `rt` first, by `lui` and `add`, and `k` takes these bits;
+or, for an offset that is too large for a `lui`, all of it. -/
+def through (rt rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
+  let lo := Int.bmod off 4096
+  let hi := (off - lo) / 4096
   if Rv.fits 12 off then [k rs off]
-  else li X t4 (Sel.ofInt X off) ++ [.op .add t4 t4 rs, k t4 0]
+  else if Rv.fits 20 hi then [.lui rt hi, .op .add rt rt rs, k rt lo]
+  else li X rt (Sel.ofInt X off) ++ [.op .add rt rt rs, k rt 0]
+
+/-- `rd := op(rs + off)`, through `t4` when the offset does not fit. -/
+def withOff (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr := through X t4 rs off k
 
 /-- The load of a value of type `t`, as the raw machine reads it
 (`Raw.loadVal`): the width of the type, sign-extended for a signed
@@ -247,7 +260,7 @@ variable (E : Env)
 /-- The instructions of an operation other than a call. -/
 def trOp : Op → List Instr
   | .li d n => li X (reg d) n
-  | .mv d a | .toInt d a | .toPtr d a => [.opimm .addi (reg d) (reg a) 0]
+  | .mv d a | .toInt d a | .toPtr d a => mvTo (reg d) (reg a)
   | .alu o d a b => [.op (rop o) (reg d) (reg a) (reg b)]
   | .alui o d a imm => aluImm X o (reg d) (reg a) imm
   | .ext d a s w => extend X (reg d) (reg a) s w
@@ -293,10 +306,8 @@ def copyBytes (dst src : Place) (n : Nat) : List Instr :=
     let i : Int := j
     let (bs, os) := base src
     let (bd, od) := base dst
-    (if Rv.fits 12 (os + i) then [.load .lbu t4 bs (os + i)]
-      else li X ra (Sel.ofInt X (os + i)) ++ [.op .add ra ra bs, .load .lbu t4 ra 0]) ++
-    (if Rv.fits 12 (od + i) then [.store .sb bd t4 (od + i)]
-      else li X ra (Sel.ofInt X (od + i)) ++ [.op .add ra ra bd, .store .sb ra t4 0])
+    through X ra bs (os + i) (fun r j => .load .lbu t4 r j) ++
+      through X ra bd (od + i) (fun r j => .store .sb r t4 j)
 
 /-- The value a function returns, in `a0` (`Raw.leaveFun`): converted to
 its return type. Without one, `a0` is `0`: that is `main`'s result, and
@@ -306,7 +317,7 @@ def retVal (ret : CType) : Option Nat → List Instr
     match ret with
     | .int .bool => [.op .sltu a0 zero (reg t)]
     | .int k => extend X a0 (reg t) (E.dm.isSigned k) (E.dm.width k)
-    | _ => [.opimm .addi a0 (reg t) 0]
+    | _ => mvTo a0 (reg t)
   | none => [.opimm .addi a0 zero 0]
 
 /-- The offset of the return address from `tp`. -/
@@ -318,13 +329,12 @@ lie next after this one (`tail`).
 
 A conditional node branches over its one jump: to the second successor
 when the first lies next, else to the first, and then to the second
-unless that one lies next. The caller's jump after a call stays: its
-callee returns to it. -/
+unless that one lies next. -/
 def trInstr (W : Nat) (ret : CType) (far : Bool) (ft : Node → Bool) : Stk.Instr → List Item
   | .jump n s => seq far ft (addSp X n) s
   | .alloc n s => seq far ft (addSp X (-(n : Int))) s
-  | .op (.call _ _ (.tmp f) _) s => fixed (.jalr ra (reg f) 0) :: goto far s
-  | .op (.call _ _ (.fn f) _) s => callTo E.farCall (E.entry (E.fn f)) ++ goto far s
+  | .op (.call _ _ (.tmp f) _) s => fixed (.jalr ra (reg f) 0) :: tail far ft s
+  | .op (.call _ _ (.fn f) _) s => callTo E.farCall (E.entry (E.fn f)) ++ tail far ft s
   | .op (.alui .add d a k) s =>
     if d = Stk.tp then
       if 0 ≤ k then

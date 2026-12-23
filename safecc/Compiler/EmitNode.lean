@@ -37,6 +37,31 @@ theorem cfgOf_eq : cfgOf t ctx c V = c.cfg t ctx V := rfl
 def Valid (t : safecc.Target) (c : Linked) : Prop :=
   ∀ a i, c.code a = some i → i.valid t.xlen = true
 
+/-- How the machine keeps up with a step of the source from `x` to `y`: it
+takes some instructions to a related state, or stays where it is, which
+happens a bounded number of times in a row (`measure`). -/
+def Follows (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Nat → Bool) (B FB top : Nat)
+    (S0 : List safecc.C.Slot) (x y : Stk.State × Raw.Mem) (s : State) : Prop :=
+  (∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧ Rel t ctx c B FB top S0 y s') ∨
+    (measure y < measure x ∧ Rel t ctx c B FB top S0 y s)
+
+theorem Follows.of_run {B FB top : Nat} {S0 : List safecc.C.Slot} {x y : Stk.State × Raw.Mem} {s s' : State}
+    {k : Nat} (hrun : (Rv.lts (cfgOf t ctx c V)).run k s = .ok s')
+    (hk : k = 0 → measure y < measure x) (h : Rel t ctx c B FB top S0 y s') :
+    Follows t ctx c V B FB top S0 x y s := by
+  cases k with
+  | zero => cases hrun; exact .inr ⟨hk rfl, h⟩
+  | succ k => exact .inl ⟨k, s', hrun, h⟩
+
+/-- From a node to the one that lies next, fewer nodes are left. -/
+theorem measure_fall {a : Stk.Activation} {R R' sl : Raw.Regs} {stk stk' : List Stk.Activation}
+    {M M' : Raw.Mem} {nx : Nat} (h : Emit.fallsTo (Emit.orderOf a.fd.body) a.pc nx = true) :
+    measure (.run { a with pc := nx, slots := sl } R' stk', M') < measure (.run a R stk, M) := by
+  simp only [Emit.fallsTo, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨hlt, -⟩ := placed_spec h.1
+  simp only [measure]
+  omega
+
 theorem its_size (f : Stk.FunDef) : (its t ctx c f).size = f.body.code.size := by
   simp [its, items, Emit.itemsWith]
 
@@ -167,7 +192,7 @@ theorem ra_ne_zero : Emit.ra ≠ 0 := by decide
 /-- A call of the code at `e`: the machine reaches it, with the return
 address in `ra`. -/
 theorem run_callsAt (hv : Valid t c) (s : State) {e r : Nat} (hj : CallsAt c s.pc e r)
-    (hpos : c.halt < s.pc) (hr : r + 4 < 2 ^ t.xlen) (he : e < 2 ^ t.xlen) (he4 : e % 4 = 0) :
+    (hpos : c.halt < s.pc) (hr : r < 2 ^ t.xlen) (he : e < 2 ^ t.xlen) (he4 : e % 4 = 0) :
     ∃ k, (Rv.lts (cfgOf t ctx c V)).run (k + 1) s =
       .ok { s.set Emit.ra r with pc := e } := by
   have hcx : (cfgOf t ctx c V).xlen = t.xlen := rfl
@@ -224,26 +249,25 @@ theorem jumpAt_goto {f : Stk.FunDef} {bf s' p : Nat} {fr : Bool}
     · exact h1
 
 /-- A node of straight-line instructions `l` that continues at `s'`: the
-machine runs them and reaches `s'`, changing at most `t4` after them. -/
+machine runs them and reaches `s'`, changing at most `t4` after them. It
+takes no step only where the node has no code and `s'` lies next. -/
 theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
     {i : Stk.Instr} (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) {l : List Instr}
     (he : trI t ctx c f n i = sq t ctx c f n l s')
     (hs' : s' < f.body.code.size) (hl : ∀ x ∈ l, simple x = true)
     (hr : Clean (cfgOf t ctx c V) s l) (hpc : s.pc = nodeAddr t ctx c f bf n) :
-    ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (k + 1) s =
+    ∃ k x, (Rv.lts (cfgOf t ctx c V)).run k s =
       .ok (({ l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx c f bf s' } : State).set
-        Emit.t4 x) := by
-  have hn : n < f.body.code.size := (Array.getElem?_eq_some_iff.1 hi).1
+        Emit.t4 x) ∧
+      (k = 0 → Emit.fallsTo (Emit.orderOf f.body) n s' = true) := by
   obtain ⟨hat, hrest⟩ := placed_items (V := V) hv hp hi he
-  have h1 := run_seq (cfgOf t ctx c V) l s (by rw [hpc]; exact hat) hl hr
+  have h1 := run_seq' (cfgOf t ctx c V) l s (by rw [hpc]; exact hat) hl hr
   have hpos := hp.pos n
-  -- the jump, where the node has one
-  have hjump : ∀ (hg : (if l.isEmpty then Emit.goto (far t ctx c f) s'
-        else Emit.tail (far t ctx c f) (Emit.fallsTo (Emit.orderOf f.body) n) s') = Emit.goto (far t ctx c f) s'),
-      ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (l.length + (k + 1)) s =
-        .ok (({ l.foldl (sexec (cfgOf t ctx c V)) s with pc := nodeAddr t ctx c f bf s' } : State).set
-          Emit.t4 x) := by
-    intro hg
+  cases hft : Emit.fallsTo (Emit.orderOf f.body) n s' with
+  | false =>
+    -- the jump after them
+    have hg : Emit.tail (far t ctx c f) (Emit.fallsTo (Emit.orderOf f.body) n) s' =
+        Emit.goto (far t ctx c f) s' := by simp [Emit.tail, hft]
     rw [hg] at hrest
     have hj : JumpAt t c (nodeAddr t ctx c f bf n + 4 * l.length) (nodeAddr t ctx c f bf s') :=
       jumpAt_goto fun j hj => by
@@ -253,42 +277,27 @@ theorem run_node (hv : Valid t c) {s : State} {f : Stk.FunDef} {bf n s' : Nat}
         exact this
     have hb := (hrest 0 (by cases far t ctx c f <;> simp [Emit.goto])).2
     have h1' := h1 (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
-      (by show c.halt < s.pc; rw [hpc]; exact hpos)
+      (fun j hj => by show s.pc + 4 * j ≠ c.halt; omega)
     obtain ⟨k, x, h2⟩ := run_jump (V := V) hv
       { l.foldl (sexec (cfgOf t ctx c V)) s with pc := s.pc + 4 * l.length }
       (by show JumpAt t c (s.pc + 4 * l.length) _; rw [hpc]; exact hj)
       (by show c.halt < s.pc + 4 * l.length; omega) (hp.lt hs') (hp.mod s')
-    exact ⟨k, x, by rw [LTS.run_add_ok h1']; exact h2⟩
-  cases hle : l.isEmpty with
+    exact ⟨l.length + (k + 1), x, by rw [LTS.run_add_ok h1']; exact h2, fun e => by omega⟩
   | true =>
-    obtain ⟨k, x, h⟩ := hjump (by rw [hle]; rfl)
-    have : l = [] := by simpa using hle
-    subst this
-    exact ⟨k, x, by simpa using h⟩
-  | false =>
-    cases hft : Emit.fallsTo (Emit.orderOf f.body) n s' with
-    | false =>
-      obtain ⟨k, x, h⟩ := hjump (by rw [hle]; simp [Emit.tail, hft])
-      exact ⟨l.length + k, x, by rw [show l.length + k + 1 = l.length + (k + 1) by omega]; exact h⟩
-    | true =>
-      -- the successor lies next
-      obtain ⟨hnn, hits⟩ := its_get (t := t) (ctx := ctx) (c := c) hi
-      have hlen : ((its t ctx c f).getD n []).length = l.length := by
-        rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits, he]
-        simp [sq, Emit.seq, hle, Emit.tail, hft]
-      have hfall := nodeAddr_fall (t := t) (ctx := ctx) (c := c) bf hft
-      rw [hlen] at hfall
-      have hlt := hp.lt hs'
-      have h1' := h1 (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
-        (by show c.halt < s.pc; rw [hpc]; exact hpos)
-      have hpos' : 0 < l.length := by
-        cases l with
-        | nil => simp at hle
-        | cons _ _ => simp
-      refine ⟨l.length - 1, (l.foldl (sexec (cfgOf t ctx c V)) s).get Emit.t4, ?_⟩
-      rw [show l.length - 1 + 1 = l.length by omega, h1', hpc, ← hfall]
-      congr 1
-      exact (set_t4_self _).symm
+    -- the successor lies next
+    obtain ⟨hnn, hits⟩ := its_get (t := t) (ctx := ctx) (c := c) hi
+    have hlen : ((its t ctx c f).getD n []).length = l.length := by
+      rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits, he]
+      simp [sq, Emit.seq, Emit.tail, hft]
+    have hfall := nodeAddr_fall (t := t) (ctx := ctx) (c := c) bf hft
+    rw [hlen] at hfall
+    have hlt := hp.lt hs'
+    have h1' := h1 (by show s.pc + 4 * l.length < 2 ^ t.xlen; rw [hpc]; omega)
+      (fun j hj => by show s.pc + 4 * j ≠ c.halt; omega)
+    refine ⟨l.length, (l.foldl (sexec (cfgOf t ctx c V)) s).get Emit.t4, ?_, fun _ => rfl⟩
+    rw [h1', hpc, ← hfall]
+    congr 1
+    exact (set_t4_self _).symm
 
 end Node
 

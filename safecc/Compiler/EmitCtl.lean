@@ -42,16 +42,15 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (hrg : RG t ctx top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
     (hfr : M'.frames = M.frames)
     (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c V)) s).mem y = s.mem y) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (.run { a with pc := nx, slots := sl } R' stk, M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (.run { a with pc := nx, slots := sl } R' stk, M') s := by
   obtain ⟨-, -, -, hss⟩ := hrel
   cases hss with
   | run hk hg hp hpc hfr0 hrg0 hspc hcl hop =>
   obtain ⟨hcl0, hsu⟩ := open_of hg hc hpro hret hrl
   obtain ⟨hnx', hclx⟩ := hsu nx hnx
   obtain ⟨htp0, hra⟩ := hop hcl0
-  obtain ⟨k, x, hrun⟩ := run_node (V := V) H.valid hp hc he hnx' hl hcln hspc
-  refine ⟨k, _, hrun, Rel.set_t4 ?_ x⟩
+  obtain ⟨k, x, hrun, hk0⟩ := run_node (V := V) H.valid hp hc he hnx' hl hcln hspc
+  refine Follows.of_run hrun (fun e => measure_fall (hk0 e)) (Rel.set_t4 ?_ x)
   exact rel_next hk hg hp hfr0 htp0 hra hnx' hclx hmi hmr hev (hrg.with_pc _) htp hfr rfl
     fun y h1 _ => hmem y h1
 
@@ -79,8 +78,7 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {n nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.jump n nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   simp only [Stk.step, hc] at h
   obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
@@ -96,7 +94,7 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   have hspv : s.get (reg Stk.sp) = p := by
     rw [hrg.regs _ sp_lt sp_owned, hp]; exact bits_int (by omega)
   obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
-    (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
+    (reg_ne_zero sp_lt sp_owned) (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
   rw [hspv, hcx, add_val hlt] at hv1
   have he : trI t ctx c a.fd a.pc (.jump n nx) =
       sq t ctx c a.fd a.pc (Emit.addSp t.xlen (n : Int)) nx := rfl
@@ -122,8 +120,7 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {n nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.alloc n nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   simp only [Stk.step, hc] at h
   obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
@@ -139,7 +136,7 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
   have hspv : s.get (reg Stk.sp) = p := by
     rw [hrg.regs _ sp_lt sp_owned, hp]; exact bits_int hplt
   obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
-    (reg_ne_t4 sp_lt sp_owned) (-(n : Int)) s (by rw [hspv, hcx]; omega)
+    (reg_ne_zero sp_lt sp_owned) (reg_ne_t4 sp_lt sp_owned) (-(n : Int)) s (by rw [hspv, hcx]; omega)
   have hvn : Sel.AluOp.eval t.xlen .add p (ofInt t.xlen (-(n : Int))) = p - n := by
     have := release_val (X := t.xlen) (e := p - n) (f := n) (by omega)
     rwa [show p - n + n = p by omega] at this
@@ -219,8 +216,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d : Nat} {off : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.ldf d off nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
   cases hss with
@@ -325,8 +321,7 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {x : Nat} {off : Int} {nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.stf off x nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
   cases hss with

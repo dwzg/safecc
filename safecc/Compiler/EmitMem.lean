@@ -139,11 +139,19 @@ section Exec
 
 variable (cfg : Config)
 
-theorem withOff_simple (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr)
-    (hk : ∀ r i, simple (k r i) = true) : ∀ i ∈ Emit.withOff X rs off k, simple i = true := by
-  unfold Emit.withOff
+theorem through_simple (X : Nat) (rt rs : Reg) (off : Int) (k : Reg → Int → Instr)
+    (hk : ∀ r i, simple (k r i) = true) : ∀ i ∈ Emit.through X rt rs off k, simple i = true := by
+  unfold Emit.through
+  dsimp only
   split
   · simp [hk]
+  split
+  · intro i hi
+    simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
+    rcases hi with rfl | rfl | rfl
+    · rfl
+    · rfl
+    · exact hk _ _
   · intro i hi
     simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi
     rcases hi with hi | rfl | rfl
@@ -151,17 +159,72 @@ theorem withOff_simple (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Ins
     · rfl
     · exact hk _ _
 
-theorem withOff_noMem (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr)
-    (hk : ∀ r i, isMem (k r i) = false) : ∀ i ∈ Emit.withOff X rs off k, isMem i = false := by
-  unfold Emit.withOff
+/-- `through` is some instructions that neither load nor store and put a
+value in the scratch register, and then its instruction, on the address
+`rs + off`, held in a register and an offset. -/
+theorem through_split {rt rs : Reg} (hrt : rt ≠ 0) (hrs : rs ≠ rt) (off : Int)
+    (k : Reg → Int → Instr) (s : State) :
+    ∃ pre x r i, Emit.through cfg.xlen rt rs off k = pre ++ [k r i] ∧
+      (∀ j ∈ pre, isMem j = false) ∧ pre.foldl (sexec cfg) s = s.set rt x ∧
+      trunc cfg.xlen ((s.set rt x).get r + i) = trunc cfg.xlen (s.get rs + off) := by
+  unfold Emit.through
+  dsimp only
   split
-  · simp [hk]
-  · intro i hi
-    simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi
-    rcases hi with hi | rfl | rfl
-    · exact li_noMem X _ _ i hi
-    · rfl
-    · exact hk _ _
+  · exact ⟨[], s.get rt, rs, off, rfl, by simp, (set_get_self s hrt).symm, by rw [set_get_self s hrt]⟩
+  split
+  · refine ⟨[.lui rt ((off - Int.bmod off 4096) / 4096), .op .add rt rt rs],
+      trunc cfg.xlen ((trunc cfg.xlen ((off - Int.bmod off 4096) / 4096 * 4096) : Nat) + s.get rs),
+      rt, Int.bmod off 4096, rfl, ?_, ?_, ?_⟩
+    · intro j hj
+      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hj
+      rcases hj with rfl | rfl <;> rfl
+    · simp only [List.foldl_cons, List.foldl_nil, sexec]
+      rw [St.get_set_same hrt, St.get_set_ne hrs, St.set_set_same]
+      rfl
+    · rw [St.get_set_same hrt, trunc_add_trunc, Int.add_assoc, trunc_add_trunc,
+        show (off - Int.bmod off 4096) / 4096 * 4096 + ((s.get rs : Int) + Int.bmod off 4096) =
+          s.get rs + ((off - Int.bmod off 4096) / 4096 * 4096 + Int.bmod off 4096) by omega, lo_hi]
+  · refine ⟨Emit.li cfg.xlen rt (ofInt cfg.xlen off) ++ [.op .add rt rt rs],
+      trunc cfg.xlen ((ofInt cfg.xlen off : Nat) + s.get rs), rt, 0, by simp, ?_, ?_, ?_⟩
+    · intro j hj
+      rcases List.mem_append.1 hj with hj | hj
+      · exact li_noMem _ _ _ j hj
+      · rw [List.mem_singleton.1 hj]; rfl
+    · rw [List.foldl_append, li_spec cfg hrt, List.foldl_cons, List.foldl_nil]
+      simp only [sexec]
+      rw [St.get_set_same hrt, St.get_set_ne hrs, Nat.mod_eq_of_lt (ofInt_lt _ _),
+        St.set_set_same]
+      rfl
+    · rw [St.get_set_same hrt, Int.add_zero, trunc_nat (trunc_lt _ _),
+        show ((ofInt cfg.xlen off : Nat) : Int) = (trunc cfg.xlen off : Nat) from rfl,
+        trunc_add_trunc, Int.add_comm]
+
+/-- `through` runs its instruction on the address `rs + off`; the scratch
+register may change. -/
+theorem through_spec {rt rs : Reg} (hrt : rt ≠ 0) (hrs : rs ≠ rt) (off : Int)
+    (k : Reg → Int → Instr) (s : State) :
+    ∃ x r i, (Emit.through cfg.xlen rt rs off k).foldl (sexec cfg) s =
+        sexec cfg (s.set rt x) (k r i) ∧
+      trunc cfg.xlen ((s.set rt x).get r + i) = trunc cfg.xlen (s.get rs + off) := by
+  obtain ⟨pre, x, r, i, e, -, h1, h2⟩ := through_split cfg hrt hrs off k s
+  exact ⟨x, r, i, by rw [e, List.foldl_append, h1]; rfl, h2⟩
+
+/-- `through` reaches memory only through its last instruction, at the
+address `rs + off`: the instructions before it neither load nor store. -/
+theorem through_clean {rt rs : Reg} (hrt : rt ≠ 0) (hrs : rs ≠ rt) (off : Int)
+    (k : Reg → Int → Instr) (s : State)
+    (hk : ∀ x r i, trunc cfg.xlen ((s.set rt x).get r + i) = trunc cfg.xlen (s.get rs + off) →
+      noFault cfg (s.set rt x) (k r i)) :
+    Clean cfg s (Emit.through cfg.xlen rt rs off k) := by
+  obtain ⟨pre, x, r, i, e, hn, h1, h2⟩ := through_split cfg hrt hrs off k s
+  rw [e]
+  refine (clean_append cfg).2 ⟨clean_noMem cfg _ hn, ?_⟩
+  rw [h1]
+  exact (clean_cons cfg).2 ⟨hk _ _ _ h2, clean_nil cfg _⟩
+
+theorem withOff_simple (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr)
+    (hk : ∀ r i, simple (k r i) = true) : ∀ i ∈ Emit.withOff X rs off k, simple i = true :=
+  through_simple X _ rs off k hk
 
 /-- `withOff` runs its instruction on the address `rs + off`, held in a
 register and an offset; `t4` may change. -/
@@ -169,20 +232,8 @@ theorem withOff_spec {rs : Reg} (hrs : rs ≠ Emit.t4) (off : Int) (k : Reg → 
     (s : State) :
     ∃ x r i, (Emit.withOff cfg.xlen rs off k).foldl (sexec cfg) s =
         sexec cfg (s.set Emit.t4 x) (k r i) ∧
-      trunc cfg.xlen ((s.set Emit.t4 x).get r + i) = trunc cfg.xlen (s.get rs + off) := by
-  unfold Emit.withOff
-  split
-  · refine ⟨s.get Emit.t4, rs, off, ?_, ?_⟩ <;> rw [set_get_self s t4_ne_zero]; rfl
-  · refine ⟨trunc cfg.xlen ((ofInt cfg.xlen off : Nat) + s.get rs), Emit.t4, 0, ?_, ?_⟩
-    · rw [List.foldl_append, li_spec cfg t4_ne_zero, List.foldl_cons, List.foldl_cons,
-        List.foldl_nil]
-      simp only [sexec]
-      rw [St.get_set_same t4_ne_zero, St.get_set_ne hrs, Nat.mod_eq_of_lt (ofInt_lt _ _),
-        St.set_set_same]
-      rfl
-    · rw [St.get_set_same t4_ne_zero, Int.add_zero, trunc_nat (trunc_lt _ _),
-        show ((ofInt cfg.xlen off : Nat) : Int) = (trunc cfg.xlen off : Nat) from rfl,
-        trunc_add_trunc, Int.add_comm]
+      trunc cfg.xlen ((s.set Emit.t4 x).get r + i) = trunc cfg.xlen (s.get rs + off) :=
+  through_spec cfg t4_ne_zero hrs off k s
 
 /-- `withOff` reaches memory only through its last instruction, at the
 address `rs + off`: the instructions before it neither load nor store. -/
@@ -190,27 +241,8 @@ theorem withOff_clean {rs : Reg} (hrs : rs ≠ Emit.t4) (off : Int) (k : Reg →
     (s : State)
     (hk : ∀ x r i, trunc cfg.xlen ((s.set Emit.t4 x).get r + i) = trunc cfg.xlen (s.get rs + off) →
       noFault cfg (s.set Emit.t4 x) (k r i)) :
-    Clean cfg s (Emit.withOff cfg.xlen rs off k) := by
-  unfold Emit.withOff
-  split
-  · have := hk (s.get Emit.t4) rs off (by rw [set_get_self s t4_ne_zero])
-    rw [set_get_self s t4_ne_zero] at this
-    exact (clean_cons cfg).2 ⟨this, clean_nil cfg _⟩
-  · refine (clean_append cfg).2 ⟨clean_noMem cfg _ (li_noMem _ _ _), ?_⟩
-    rw [li_spec cfg t4_ne_zero]
-    refine (clean_cons cfg).2 ⟨trivial, (clean_cons cfg).2 ⟨?_, clean_nil cfg _⟩⟩
-    have e : sexec cfg (s.set Emit.t4 (ofInt cfg.xlen off % 2 ^ cfg.xlen))
-        (.op .add Emit.t4 Emit.t4 rs) =
-        s.set Emit.t4 (trunc cfg.xlen ((ofInt cfg.xlen off : Nat) + s.get rs)) := by
-      simp only [sexec]
-      rw [St.get_set_same t4_ne_zero, St.get_set_ne hrs, Nat.mod_eq_of_lt (ofInt_lt _ _),
-        St.set_set_same]
-      rfl
-    rw [e]
-    refine hk _ _ _ ?_
-    rw [St.get_set_same t4_ne_zero, Int.add_zero, trunc_nat (trunc_lt _ _),
-      show ((ofInt cfg.xlen off : Nat) : Int) = (trunc cfg.xlen off : Nat) from rfl,
-      trunc_add_trunc, Int.add_comm]
+    Clean cfg s (Emit.withOff cfg.xlen rs off k) :=
+  through_clean cfg t4_ne_zero hrs off k s hk
 
 end Exec
 
@@ -581,16 +613,15 @@ theorem sim_gen (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List Ac
     (hrg : RG t ctx top R' (l.foldl (sexec (cfgOf t ctx c V)) s)) (htp : R' Stk.tp = R Stk.tp)
     (hfr : M'.frames = M.frames)
     (hmem : ∀ y, FB + room ctx ≤ y → (l.foldl (sexec (cfgOf t ctx c V)) s).mem y = s.mem y) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (.run { a with pc := nx, slots := sl } R' stk, M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (.run { a with pc := nx, slots := sl } R' stk, M') s := by
   obtain ⟨-, -, -, hss⟩ := hrel
   cases hss with
   | run hk hg hp hpc hfr0 hrg0 hspc hcl' hop =>
   obtain ⟨hcl0, hsu⟩ := open_of hg hc (fun k s' e => by injection e with e1; exact hpro k e1) rfl hrl
   obtain ⟨hnx, hclx⟩ := hsu nx (by simp [Emit.succs])
   obtain ⟨htp0, hra⟩ := hop hcl0
-  obtain ⟨k, x, hrun⟩ := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
-  refine ⟨k, _, hrun, Rel.set_t4 ?_ x⟩
+  obtain ⟨k, x, hrun, hk0⟩ := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
+  refine Follows.of_run hrun (fun e => measure_fall (hk0 e)) (Rel.set_t4 ?_ x)
   exact rel_next hk hg hp hfr0 htp0 hra hnx hclx hmi hmr hev (hrg.with_pc _) htp hfr rfl
     fun y h1 _ => hmem y h1
 
@@ -631,8 +662,7 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d u : Nat} {ty : CType} {off : Int}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.load d ty u off) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -775,8 +805,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {u b : Nat} {ty : CType} {off : Int}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.store ty u off b) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -949,8 +978,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d u : Nat} {k : IntKind}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vload d k u) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -1061,8 +1089,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {u b : Nat} {k : IntKind}
     {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vstore k u b) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
@@ -1208,8 +1235,7 @@ theorem sim_op (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c
     (hc : a.fd.body.code[a.pc]? = some (.op o nx)) (hnc : FrameProof.NotCall o)
     (htp : ∀ d a k, o = .alui .add d a k → d ≠ Stk.tp)
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   cases o with
   | load => exact sim_load H ht L hrel hc h
   | store => exact sim_store H ht L hrel hc h

@@ -25,9 +25,8 @@ open StackProof (rbind_ok rpure_ok)
 section Bytes
 
 /-- The address `rs + off`, through `ra` when the offset does not fit. -/
-def viaRa (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
-  if Rv.fits 12 off then [k rs off]
-  else Emit.li X Emit.ra (ofInt X off) ++ [.op .add Emit.ra Emit.ra rs, k Emit.ra 0]
+abbrev viaRa (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
+  Emit.through X Emit.ra rs off k
 
 theorem copyBytes_eq (X : Nat) (dst src : Stk.Place) (n : Nat) :
     Emit.copyBytes X dst src n = (List.range n).flatMap fun (j : Nat) =>
@@ -35,7 +34,7 @@ theorem copyBytes_eq (X : Nat) (dst src : Stk.Place) (n : Nat) :
           (fun r i => .load .lbu Emit.t4 r i) ++
         viaRa X (Emit.base dst).1 ((Emit.base dst).2 + (j : Int))
           (fun r i => .store .sb r Emit.t4 i) := by
-  unfold Emit.copyBytes viaRa
+  unfold Emit.copyBytes
   generalize Emit.base src = p
   generalize Emit.base dst = q
   rfl
@@ -43,76 +42,21 @@ theorem copyBytes_eq (X : Nat) (dst src : Stk.Place) (n : Nat) :
 variable (cfg : Config)
 
 theorem viaRa_simple (rs : Reg) (off : Int) (k : Reg → Int → Instr)
-    (hk : ∀ r i, simple (k r i) = true) : ∀ i ∈ viaRa cfg.xlen rs off k, simple i = true := by
-  unfold viaRa
-  split
-  · simp [hk]
-  · intro i hi
-    rcases List.mem_append.1 hi with hi | hi
-    · exact li_simple _ _ _ i hi
-    · simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
-      rcases hi with rfl | rfl
-      · rfl
-      · exact hk _ _
+    (hk : ∀ r i, simple (k r i) = true) : ∀ i ∈ viaRa cfg.xlen rs off k, simple i = true :=
+  through_simple _ _ rs off k hk
 
-theorem viaRa_noMem (rs : Reg) (off : Int) (k : Reg → Int → Instr)
-    (hk : ∀ r i, isMem (k r i) = false) : ∀ i ∈ viaRa cfg.xlen rs off k, isMem i = false := by
-  unfold viaRa
-  split
-  · simp [hk]
-  · intro i hi
-    rcases List.mem_append.1 hi with hi | hi
-    · exact li_noMem _ _ _ i hi
-    · simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
-      rcases hi with rfl | rfl
-      · rfl
-      · exact hk _ _
-
-/-- `viaRa` reaches memory only through its last instruction, at the
-address `rs + off`: the instructions before it neither load nor store. -/
 theorem viaRa_clean {rs : Reg} (hrs : rs ≠ Emit.ra) (off : Int) (k : Reg → Int → Instr)
     (s : State)
     (hk : ∀ y r i, trunc cfg.xlen ((s.set Emit.ra y).get r + i) = trunc cfg.xlen (s.get rs + off) →
       noFault cfg (s.set Emit.ra y) (k r i)) :
-    Clean cfg s (viaRa cfg.xlen rs off k) := by
-  unfold viaRa
-  split
-  · have := hk (s.get Emit.ra) rs off (by rw [set_get_self s ra_ne_zero])
-    rw [set_get_self s ra_ne_zero] at this
-    exact (clean_cons cfg).2 ⟨this, clean_nil cfg _⟩
-  · refine (clean_append cfg).2 ⟨clean_noMem cfg _ (li_noMem _ _ _), ?_⟩
-    rw [li_spec cfg ra_ne_zero]
-    refine (clean_cons cfg).2 ⟨trivial, (clean_cons cfg).2 ⟨?_, clean_nil cfg _⟩⟩
-    have e : sexec cfg (s.set Emit.ra (ofInt cfg.xlen off % 2 ^ cfg.xlen))
-        (.op .add Emit.ra Emit.ra rs) =
-        s.set Emit.ra (trunc cfg.xlen ((ofInt cfg.xlen off : Nat) + s.get rs)) := by
-      simp only [sexec]
-      rw [St.get_set_same ra_ne_zero, St.get_set_ne hrs, Nat.mod_eq_of_lt (ofInt_lt _ _),
-        St.set_set_same]
-      rfl
-    rw [e]
-    refine hk _ _ _ ?_
-    rw [St.get_set_same ra_ne_zero, Int.add_zero, trunc_nat (trunc_lt _ _),
-      show ((ofInt cfg.xlen off : Nat) : Int) = (trunc cfg.xlen off : Nat) from rfl,
-      trunc_add_trunc, Int.add_comm]
+    Clean cfg s (viaRa cfg.xlen rs off k) :=
+  through_clean cfg ra_ne_zero hrs off k s hk
 
 theorem viaRa_spec {rs : Reg} (hrs : rs ≠ Emit.ra) (off : Int) (k : Reg → Int → Instr)
     (s : State) :
     ∃ y r i, (viaRa cfg.xlen rs off k).foldl (sexec cfg) s = sexec cfg (s.set Emit.ra y) (k r i) ∧
-      trunc cfg.xlen ((s.set Emit.ra y).get r + i) = trunc cfg.xlen (s.get rs + off) := by
-  unfold viaRa
-  split
-  · refine ⟨s.get Emit.ra, rs, off, ?_, ?_⟩ <;> rw [set_get_self s ra_ne_zero]; rfl
-  · refine ⟨trunc cfg.xlen ((ofInt cfg.xlen off : Nat) + s.get rs), Emit.ra, 0, ?_, ?_⟩
-    · rw [List.foldl_append, li_spec cfg ra_ne_zero, List.foldl_cons, List.foldl_cons,
-        List.foldl_nil]
-      simp only [sexec]
-      rw [St.get_set_same ra_ne_zero, St.get_set_ne hrs, Nat.mod_eq_of_lt (ofInt_lt _ _),
-        St.set_set_same]
-      rfl
-    · rw [St.get_set_same ra_ne_zero, Int.add_zero, trunc_nat (trunc_lt _ _),
-        show ((ofInt cfg.xlen off : Nat) : Int) = (trunc cfg.xlen off : Nat) from rfl,
-        trunc_add_trunc, Int.add_comm]
+      trunc cfg.xlen ((s.set Emit.ra y).get r + i) = trunc cfg.xlen (s.get rs + off) :=
+  through_spec cfg ra_ne_zero hrs off k s
 
 theorem leBytes_one (b : UInt8) : safecc.C.Mem.leBytes 1 (b.toNat % 2 ^ (8 * 1)) = [b] := by
   simp only [safecc.C.Mem.leBytes, List.cons.injEq, and_true]
@@ -502,8 +446,7 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
     (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {dst src : Stk.Place} {n nx : Nat}
     (hc : a.fd.body.code[a.pc]? = some (.copy dst src n nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   have hrel' := hrel
   obtain ⟨hmi, hmr, hev, hss⟩ := hrel'
   cases hss with
