@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.EndToEndProgram
+import safecc.EndToEndWide
 import Why
 
 /-!
@@ -8,16 +8,19 @@ import Why
 For the paper (`scripts/paper-numbers.sh`). Not part of the verified
 library: it reads files, so it uses `IO`.
 
-For each C file on the command line, on RV64, this checks the hypotheses
-of the end-to-end theorem `safecc.Front.Sem.driver_compile_exit_init` that
-are computable, in the order the theorem states them:
+For each C file on the command line, on RV64, or on RV32 with `--rv32`
+first, this checks the hypotheses of the end-to-end theorem
+`safecc.Front.Sem.driver_compile_exit_room` that are computable, in the
+order the theorem states them (on RV64 it is `driver_compile_exit_init`):
 
 - `parse`: the front end reads the file (`Front.parseFile`);
 - `elab`:  the elaborator gives a core program (`Elab.elabProgram`,
   `he`), as the driver takes it for the target (`Front.forTarget`, `hf`);
 - `compile`: the back end gives an executable (`compile` with the
   default layout, `hc`);
-- `start`: the core start-up succeeds on the compiled platform (`hst`);
+- `start`: the core start-up succeeds on the platform for the program
+  (`Wide.userPlatform`, `hst`), and the lowering of 64-bit integers is
+  proved for the program, if it changes it (`Wide.okProg`, `hw`);
 - `lunit`: the surface semantics reads the unit, once split, with the
   frame sizes and object addresses of the compiled program (`hu`);
 - `main`: `main` is `int main(void)` or `int main(int, char **)`
@@ -55,9 +58,14 @@ def mainOk (fs : List (String × LFun)) : Bool :=
   | none => false
   | some f => f.params.isEmpty || decide (f.params.map (·.2) = [.int .int, argvParamTy])
 
-/-- The program that the driver compiles for the file `path`. -/
-def driverProg (t : Target) (path : String) (tu : Ast.TransUnit) : Except String Program := do
-  Front.forTarget t (← Elab.elabProgram t [(path, tu)])
+/-- The program that the driver compiles for the file `path`, and before it
+the one that the elaborator gives. -/
+def driverProgs (t : Target) (path : String) (tu : Ast.TransUnit) : Except String (Program × Program) := do
+  let p1 ← Elab.elabProgram t [(path, tu)]
+  return (p1, ← Front.forTarget t p1)
+
+def driverProg (t : Target) (path : String) (tu : Ast.TransUnit) : Except String Program :=
+  (·.2) <$> driverProgs t path tu
 
 def check (t : Target) (path : String) : IO String := do
   let src ← IO.FS.readFile path
@@ -67,15 +75,16 @@ def check (t : Target) (path : String) : IO String := do
     let tu' := Ast.splitUnit tu
     let l0 := (lunit t.dataModel (fun _ => 0) (fun _ => default) { ids := fun _ => none } tu').isSome
     let rest : Bool × Bool × Bool × Bool × Bool :=
-      match driverProg t path tu with
+      match driverProgs t path tu with
       | .error _ => (false, false, false, false, false)
-      | .ok prog =>
+      | .ok (p1, prog) =>
         match compile t prog {} with
         | .error _ => (true, false, false, false, false)
         | .ok o =>
-          match startProgram t prog (Stk.stackPlatform o.pf o.top) with
+          match startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
           | .error _ => (true, true, false, false, false)
           | .ok (ctx, _, _) =>
+            if Wide.changes t p1 && !Wide.okProg t.dataModel p1 then (true, true, false, false, false) else
             match lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
                 { ids := fun _ => none } tu' with
             | none => (true, true, true, false, false)
@@ -152,6 +161,10 @@ def main (args : List String) : IO UInt32 := do
   if args.head? == some "--why-relax-maxalign" then
     for p in args.tail do
       IO.println (← whyLine Target.rv64 p false true)
+    return 0
+  if args.head? == some "--rv32" then
+    for p in args.tail do
+      IO.println (← check Target.rv32 p)
     return 0
   for p in args do
     IO.println (← check Target.rv64 p)
