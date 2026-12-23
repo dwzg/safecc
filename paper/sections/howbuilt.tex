@@ -162,6 +162,12 @@ was rerun and passed. This log then said that sub-agents'
   audits had not noticed. Found by a sub-agent that asked why programs with
   floating point are outside. & The theorem for the program that is
   compiled was added the same day (\cref{sec:overview}).\\
+2026-12-23 & \lean{x += g()} read \lean{x} before the call, in the core
+  language, the surface semantics and so the compiler. Found by the
+  coordinator, comparing a test of floating-point code with GCC before a
+  merge; the integers had the fault from the start. & Recorded, and being
+  corrected in the specification and the compiler
+  (\cref{sec:notfound}).\\
 \end{longtable}
 
 Two patterns stand out. First, many mistakes were found by a mechanism

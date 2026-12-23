@@ -185,10 +185,10 @@ integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, and \lean{&&} and \lean{||} swapped.
 \mutantsSurvived{} survived: floating subtraction with its operands
-swapped. It survives because floating types are outside the fragment: the
-function for the subtraction is proved (\cref{sec:fp}), but no theorem says
-with which operands the elaborator calls it. The mutant stays in the script
-so that the gap stays visible. The check is not part of CI, because each
+swapped. It survived because floating types were outside the fragment then: the
+function for the subtraction was proved (\cref{sec:fp}), but no theorem said
+with which operands the elaborator calls it. They are in the fragment now;
+the check has not been run again since. The check is not part of CI, because each
 mutant rebuilds the proofs of the front end; it is run before
 publication. \todo{Rerun \lean{scripts/check-mutants.sh} on the commit
 this paper describes, and update \lean{paper/data/mutants.tsv}.}

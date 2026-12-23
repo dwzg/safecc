@@ -143,7 +143,9 @@ theorem for the program that \lean{Main.lean} hands to the back end for
 one file, without \lean{--checked} or \lean{--safe}: on RV64 without a
 further condition, on RV32 for programs whose functions and initializers
 have no 64-bit integer (\lean{Wide.narrowProg}), as the lowering of the
-others is unproved (\cref{sec:limitations}).
+others is unproved (\cref{sec:limitations}). For programs that compute with
+\lean{float} or \lean{double} the theorem is
+\lean{driver_compile_exit_fp} (\cref{sec:fp}).
 
 \paragraph{In words.} Let \lean{tu} be a translation unit, on RV64 or
 RV32. Suppose:

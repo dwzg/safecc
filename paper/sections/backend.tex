@@ -115,10 +115,23 @@ that the proof is about what is linked; a test checks that the terms are
 what the elaborator gives for the C text. The proof found no fault in the
 functions, nor did a comparison of their C text, compiled by GCC~14 for
 AArch64, with GCC's own arithmetic on 50 million random and special
-cases. Not covered is the other half of the matter: floating types in
-the surface semantics, and the proof that the elaborator calls the right function with the right
-operands. Until then no end-to-end theorem speaks of a program that uses
-floating point.
+cases.
+
+The other half of the matter is that the elaborator calls the right
+function with the right operands. The surface semantics has values of the
+types \lean{float} and \lean{double}, whose operations are those of the
+model, and \lean{driver_compile_exit_fp} is the end-to-end theorem for
+programs that use them. One detail shows in its statement. A call of such
+a function leaves its own dead objects in the memory, at addresses that no
+later object has, so the semantics must know of them. It takes them from a
+parameter, the storage of an operation, which by its type can only add dead
+objects: no value and no undefined behaviour depends on it
+(\lean{fpRun_indep}, \lean{fpRun_undef}). In the theorem the parameter is a
+definition, what the call in the linked program leaves behind
+(\lean{callStore}), and not a hypothesis. The other end-to-end theorems have
+no storage, and say nothing of a run that computes with floating types.
+\lean{long double}, the postfix operators on floating types, and a compound
+assignment whose left side has side effects are not in the fragment.
 
 \subsection{Devices and traces}
 

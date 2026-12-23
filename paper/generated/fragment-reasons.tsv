@@ -23,21 +23,23 @@ tests/Run/conversions.c	inside	inside	0
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
-tests/Run/flexible_array.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
-tests/Run/float_basic.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/flexible_array.c	lunit	file:static-assert	10	((struct msg*)0)->data
+tests/Run/float_basic.c	lunit	fundef:variadic	21	static double sum
+tests/Run/float_constants.c	lunit	file:object	11	static int arr
+tests/Run/float_ops.c	inside	inside	0	
 tests/Run/function_compare.c	inside	inside	0	
 tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
 tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
 tests/Run/headers.c	lunit	file:static-assert	21	((struct  {..}*)0)->i
 tests/Run/init_nested.c	inside	inside	0	
 tests/Run/init.c	inside	inside	0	
-tests/Run/long_double.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/long_double.c	lunit	file:object	15	static long double g
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	lunit	file:volatile	23	static volatile int port
 tests/Run/mixed.c	lunit	expr:call-void-in-value-context	34	statement: nothing() [nothing]
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
-tests/Run/old_style.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/old_style.c	lunit	file:prototype	5	int add
 tests/Run/ordinary/base64.c	inside	inside	0	
 tests/Run/ordinary/bits.c	inside	inside	0	
 tests/Run/ordinary/bst.c	inside	inside	0	
@@ -130,19 +132,19 @@ tests/Run/reject/flex_member.c	elab	elab	0	line 2: the member 's' is a structure
 tests/Run/reject/flex_middle.c	elab	elab	0	line 2: a flexible array member is not the last member of its structure (C17 6.7.2.1p18) | lunit0: file:struct-definition line 2
 tests/Run/reject/flex_sizeof.c	elab	elab	0	line 2: the type int[] is incomplete or not an object type | lunit0: expr:member-unknown line 2
 tests/Run/reject/flex_union.c	elab	elab	0	line 2: the member 'a' has the incomplete or function type int[] (C17 6.7.2.1p3) | lunit0: file:struct-definition line 2
-tests/Run/reject/float_assign.c	elab	elab	0	line 2: in function 'main': assignment: a value of type double is not converted to int * (C17 6.5.16.1p1) | lunit0: decl:other line 2
-tests/Run/reject/float_band.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types double and int | lunit0: decl:other line 2
+tests/Run/reject/float_assign.c	elab	elab	0	line 2: in function 'main': assignment: a value of type double is not converted to int * (C17 6.5.16.1p1) | lunit0: expr:assign-types line 2
+tests/Run/reject/float_band.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types double and int | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/float_bitfield.c	elab	elab	0	line 2: a bit-field of type float, not an integer type (C17 6.7.2.1p5) | lunit0: file:struct-definition line 2
 tests/Run/reject/float_case.c	elab	elab	0	line 2: in function 'main': the expression of a case label is not an integer constant expression (C17 6.6p6) | lunit0: stmt:case-label line 2
-tests/Run/reject/float_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and double | lunit0: decl:other line 2
-tests/Run/reject/float_not.c	elab	elab	0	line 2: in function 'main': the operand of ~ has type float, not an integer type | lunit0: decl:other line 2
-tests/Run/reject/float_ptradd.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and double | lunit0: expr:floating-or-other-constant line 2
-tests/Run/reject/float_ptrcast.c	elab	elab	0	line 2: in function 'main': a cast from int * to double (C17 6.5.4p4) | lunit0: decl:other line 2
-tests/Run/reject/float_rem.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types double and double | lunit0: decl:other line 2
-tests/Run/reject/float_shift.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types int and double | lunit0: decl:other line 2
+tests/Run/reject/float_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and double | lunit0: expr:index-types line 2
+tests/Run/reject/float_not.c	elab	elab	0	line 2: in function 'main': the operand of ~ has type float, not an integer type | lunit0: expr:unary-~ line 2
+tests/Run/reject/float_ptradd.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and double | lunit0: expr:binary-operand-types line 2
+tests/Run/reject/float_ptrcast.c	elab	elab	0	line 2: in function 'main': a cast from int * to double (C17 6.5.4p4) | lunit0: expr:cast-types line 2
+tests/Run/reject/float_rem.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types double and double | lunit0: expr:binary-operand-types line 2
+tests/Run/reject/float_shift.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types int and double | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/float_size.c	elab	elab	0	line 2: in function 'main': the size of an array (variable length arrays are not supported) is not an integer constant expression (C17 6.6p6) | lunit0: decl:oth
-tests/Run/reject/float_switch.c	elab	elab	0	line 2: in function 'main': the expression of a switch statement has type double, not an integer type | lunit0: decl:other line 2
-tests/Run/reject/float_toptr.c	elab	elab	0	line 2: in function 'main': a cast from double to int * (C17 6.5.4p4) | lunit0: decl:other line 2
+tests/Run/reject/float_switch.c	elab	elab	0	line 2: in function 'main': the expression of a switch statement has type double, not an integer type | lunit0: ctx:switch line 2
+tests/Run/reject/float_toptr.c	elab	elab	0	line 2: in function 'main': a cast from double to int * (C17 6.5.4p4) | lunit0: expr:cast-types line 2
 tests/Run/reject/fn_array.c	elab	elab	0	line 3: a function that returns an array (C17 6.7.6.3p1) | lunit0: file:prototype line 3
 tests/Run/reject/fn_init.c	elab	elab	0	line 2: the function 'f' has an initializer (C17 6.7.9p3) | lunit0: file:prototype line 2
 tests/Run/reject/for_static.c	elab	elab	0	line 2: in function 'main': the declaration of a for statement has a storage-class specifier other than auto and register (C17 6.8.5p3) | lunit0: stmt:for-decla
@@ -167,10 +169,10 @@ tests/Run/reject/inline_param.c	elab	elab	0	line 2: a function specifier in a pa
 tests/Run/reject/inline_typedef.c	elab	elab	0	line 2: 'T' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: file:prototype line 2
 tests/Run/reject/label_twice.c	elab	elab	0	line 2: in function 'main': the label 'l' is defined twice (C17 6.8.1p3) | lunit0: unit:body-constraint line 0
 tests/Run/reject/ldbl_bitfield.c	elab	elab	0	line 2: a bit-field of type long double, not an integer type (C17 6.7.2.1p5) | lunit0: file:struct-definition line 2
-tests/Run/reject/ldbl_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and long double | lunit0: expr:floating-or-other-constant line 2
+tests/Run/reject/ldbl_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and long double | lunit0: expr:floating-constant line 2
 tests/Run/reject/ldbl_mod.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types long double and int | lunit0: decl:other line 2
 tests/Run/reject/ldbl_pointer.c	elab	elab	0	line 2: in function 'main': a cast from int * to long double (C17 6.5.4p4) | lunit0: expr:cast-type-name line 2
-tests/Run/reject/ldbl_shift.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types int and long double | lunit0: expr:floating-or-other-constant line 2
+tests/Run/reject/ldbl_shift.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types int and long double | lunit0: expr:floating-constant line 2
 tests/Run/reject/ldbl_specs.c	elab	elab	0	line 2: an invalid combination of type specifiers (C17 6.7.2p2) | lunit0: file:object line 2
 tests/Run/reject/ldbl_switch.c	elab	elab	0	line 2: in function 'main': the expression of a switch statement has type long double, not an integer type | lunit0: decl:other line 2
 tests/Run/reject/linkage_extern_after.c	elab	elab	0	line 3: 'x' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
@@ -284,7 +286,7 @@ tests/Run/safe/reject/count_unchecked.c	inside	inside	0
 tests/Run/safe/reject/count_unknown.c	inside	inside	0	
 tests/Run/safe/reject/counted_assign.c	inside	inside	0	
 tests/Run/safe/reject/device_unknown.c	lunit	expr:cast-type-name	5	statement: (volatile unsigned char*)268435456 [volatile unsigned char*]
-tests/Run/safe/reject/float.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/safe/reject/float.c	inside	inside	0	
 tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
 tests/Run/safe/reject/funptr.c	inside	inside	0	
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
@@ -447,9 +449,9 @@ tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … 
 tests/Run/varargs.c	lunit	fundef:variadic	7	struct big mk
 tests/Run/varargs32.c	lunit	fundef:variadic	5	static int sum
 tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
-tests/Run/volatile_pointer.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/volatile_pointer.c	lunit	file:object	5	int gp
 tests/Run/volatile_struct.c	lunit	file:struct-definition	4	struct r {..} 
-tests/Run/volatile_wide.c	compile	compile	0	the program uses 64-bit integers in registers, which is not supported on this target
+tests/Run/volatile_wide.c	lunit	file:volatile	3	volatile long long g
 tests/Run/volatile.c	lunit	file:volatile	4	static volatile unsigned char regs
 tests/Run/wide_forms.c	inside	inside	0	
 tests/Run/wide_ops.c	inside	inside	0	
