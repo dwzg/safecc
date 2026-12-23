@@ -395,12 +395,13 @@ theorem cstep_op {fd ids n i s env scopes tmp stk m m' v}
   | call d fty f args => exact absurd rfl (hi d fty f args)
   | _ => rw [Act_bind_apply, eval_map, hv]; rfl
 
-theorem cstep_call {fd ids n d fty f args s env scopes tmp stk m}
-    (h : (gr fd)[n]? = some (.op (.call d fty f args) s)) :
+theorem cstep_call {fd ids n d fty f args s env scopes tmp stk m m' fv}
+    (h : (gr fd)[n]? = some (.op (.call d fty f args) s)) (hf : f.eval ctx tmp m = .ok (fv, m')) :
     Cfg.step (cctx ctx) (.run (act fd ids n env scopes tmp) stk) m =
-      .ok (.call fty (tmp f) (args.map tmp) (⟨d, act fd ids s env scopes tmp⟩ :: stk), m) := by
+      .ok (.call fty fv (args.map tmp) (⟨d, act fd ids s env scopes tmp⟩ :: stk), m') := by
   simp only [Cfg.step, code_trFun, h]
-  rfl
+  have hf' : f.eval (cctx ctx) tmp m = .ok (fv, m') := by cases f <;> exact hf
+  exact bind_ok_of hf' rfl
 
 theorem cstep_ret {fd ids n t env tmp stk m m' v}
     (h : (gr fd)[n]? = some (.ret t))
@@ -573,8 +574,10 @@ theorem sim_code {fd ids stk tc nxt env c n tmp scopes k s' m m'}
   | @instr i _ _ hi =>
     cases i with
     | call d fty f args =>
-      simp only [Flat.step] at hs; obtain ⟨rfl, rfl⟩ := pure_ok hs
-      exact matched (cstep_call hi) (.call (.resumeF hk))
+      simp only [Flat.step] at hs
+      obtain ⟨fv, m1, hf, hs⟩ := bind_ok hs
+      obtain ⟨rfl, rfl⟩ := pure_ok hs
+      exact matched (cstep_call hi hf) (.call (.resumeF hk))
     | _ =>
       simp only [Flat.step] at hs
       obtain ⟨v, m1, hv, hs⟩ := bind_ok hs

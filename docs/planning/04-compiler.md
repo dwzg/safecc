@@ -373,9 +373,11 @@ one per activation; only stack slots belong to an activation.
 
 - **Calls.** A call passes its arguments in `a0`–`a7` and gets its result
   in `a0` (RISC-V ELF psABI, integer calling convention). The translation
-  copies each argument and the function pointer to a fresh *staging* slot,
-  then the staged arguments to `a0`, `a1`, …, so no argument register is
-  overwritten before it is read, whatever locations the arguments are in.
+  copies the arguments to `a0`, `a1`, …. Where one of them, or the function
+  pointer, is in a register this writes, it first copies them all to fresh
+  *staging* slots, so no argument register is overwritten before it is
+  read, whatever locations the arguments are in (`CallConv.direct`,
+  `callOps_spec`).
   The callee reads its parameters from the argument registers at entry.
   More than eight arguments (the psABI passes the rest on the stack) are
   refused; the front end does not produce such calls (it passes the
@@ -684,7 +686,13 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
   allocation. The stack oracle puts these 16 bytes apart where the code
   starts (`Placement.stack`, `Platform.code`), so the function's address
   holds a *trampoline*: `auipc t4`, `jalr x0` to the function's code in the
-  text just above. A call is `jalr ra, 0(f)`.
+  text just above. A call through a pointer is `jalr ra, 0(f)`.
+  - *Calls by name.* A call of a function by its name (§6.3.2.1p4) keeps
+    the name through all passes (`Flat.Callee`), and pass 10 jumps to the
+    function's entry node: `jal ra`, or `auipc ra` and `jalr ra` in a
+    program with 1 MiB of code or more (`Emit.callTo`). The entries come
+    from a first layout, since the lengths of the code do not depend on
+    them; `linkWith` checks them against the layout that uses them.
   - *Why there.* A first layout had the functions between the static
     objects and the stack, as the oracle puts every other allocation. Then
     the trampolines shared their pages with data, so the executable had a
@@ -812,8 +820,8 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     is in the region of return addresses; while it is closed (at the
     entry and at a `ret`), it is in `ra`. `main`'s is 0.
   - *Steps.* A source step is matched by its node's instructions, a call
-    by the `jalr` and the trampoline, a return by the restore and the
-    `jalr`.
+    by the `jal ra` or by the `jalr ra` and the trampoline, a return by the
+    restore and the `jalr`.
 - **Open after pass 10.**
   - *Function allocations* (done). `Raw`'s access check allowed the one
     byte of a function's allocation; on a machine whose code shares the

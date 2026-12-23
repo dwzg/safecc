@@ -91,8 +91,9 @@ def step : State → Act State
       | .jump k s => do
         let c ← Cfg.closeScopes k a.env a.scopes
         pure (.run { a with pc := s, env := c.1, scopes := c.2 } regs stk)
-      | .op (.call _ fty f _) s =>
-        pure (.call fty (r f) regs ({ a with pc := s } :: stk))
+      | .op (.call _ fty f _) s => do
+        let fv ← Sel.callee ctx r f
+        pure (.call fty fv regs ({ a with pc := s } :: stk))
       | .op o s => do
         let v ← o.eval ctx a.env r
         let w := setDest regs a.slots o.dest v
@@ -179,6 +180,7 @@ open safecc.C safecc.C.Interp
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact Sel.grows_asPtr _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact Sel.grows_eval _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact Sel.grows_callee _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact Cfg.grows_closeScopes _ _ _)
 
 theorem grows_step (ctx : Ctx Sel.Graph) (s : State) : Grows (step ctx s) := by

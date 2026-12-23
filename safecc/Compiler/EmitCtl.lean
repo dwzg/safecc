@@ -34,7 +34,7 @@ theorem sim_line (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (hpro : ∀ k s, i ≠ .op (.alui .add Stk.tp Stk.tp k) s) (hret : Emit.isRet i = false)
     (hrl : ∀ S, Emit.isRelease S i = false) (hnx : nx ∈ Emit.succs i)
     {l : List Instr}
-    (he : trI t ctx a.fd a.pc i = sq t ctx a.fd a.pc l nx)
+    (he : trI t ctx c a.fd a.pc i = sq t ctx c a.fd a.pc l nx)
     (hl : ∀ x ∈ l, simple x = true) (hcln : Clean (cfgOf t ctx c V) s l) {R' sl : Raw.Regs}
     {M' : Raw.Mem} (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' (l.foldl (sexec (cfgOf t ctx c V)) s))
     (hev : (l.foldl (sexec (cfgOf t ctx c V)) s).events =
@@ -98,8 +98,8 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
     (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
   rw [hspv, hcx, add_val hlt] at hv1
-  have he : trI t ctx a.fd a.pc (.jump n nx) =
-      sq t ctx a.fd a.pc (Emit.addSp t.xlen (n : Int)) nx := rfl
+  have he : trI t ctx c a.fd a.pc (.jump n nx) =
+      sq t ctx c a.fd a.pc (Emit.addSp t.xlen (n : Int)) nx := rfl
   have hp4 := hrg.sp p hp
   have hrg' := (hrg.set_t4 v1).set sp_lt sp_owned sp_ne_gp (v := .int (p + n))
     (fun m e => by cases e; omega) (fun _ m e => by cases e; omega)
@@ -144,8 +144,8 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     have := release_val (X := t.xlen) (e := p - n) (f := n) (by omega)
     rwa [show p - n + n = p by omega] at this
   rw [hspv, hcx, hvn] at hv1
-  have he : trI t ctx a.fd a.pc (.alloc n nx) =
-      sq t ctx a.fd a.pc (Emit.addSp t.xlen (-(n : Int))) nx := rfl
+  have he : trI t ctx c a.fd a.pc (.alloc n nx) =
+      sq t ctx c a.fd a.pc (Emit.addSp t.xlen (-(n : Int))) nx := rfl
   have hrg' := (hrg.set_t4 v1).set sp_lt sp_owned sp_ne_gp (v := .int (p - n))
     (fun m e => by cases e; omega) (fun _ m e => by cases e; omega)
   rw [bits_int (by omega)] at hrg'
@@ -290,8 +290,8 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     rw [show (cfgOf t ctx c V).platform = ctx.platform from rfl, hnd]
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [(word_ops ht).2.1, hrd, (word_ops ht).2.2 _ hlt]
-  have he : trI t ctx a.fd a.pc (.ldf d off nx) =
-      sq t ctx a.fd a.pc (Emit.withOff t.xlen (reg Stk.tp) off
+  have he : trI t ctx c a.fd a.pc (.ldf d off nx) =
+      sq t ctx c a.fd a.pc (Emit.withOff t.xlen (reg Stk.tp) off
         fun r i => .load (Emit.ldw t.xlen) (reg d) r i) nx := rfl
   have hb : Bnd t.xlen (.int (safecc.C.Mem.leValue (M.read A (wb t)))) :=
     fun n e' => by cases e'; exact hlt
@@ -385,8 +385,8 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     simp only [sexec]
     rw [hcx, hA', storeBytes_low (cfgOf t ctx c V) _ _ hnd, St.get_set_ne (reg_ne_t4 hx hxo),
       hrg.regs x hx hxo, (word_ops ht).1, leBytes_mod]
-  have he : trI t ctx a.fd a.pc (.stf off x nx) =
-      sq t ctx a.fd a.pc (Emit.withOff t.xlen (reg Stk.tp) off
+  have he : trI t ctx c a.fd a.pc (.stf off x nx) =
+      sq t ctx c a.fd a.pc (Emit.withOff t.xlen (reg Stk.tp) off
         fun r i => .store (Emit.stw t.xlen) r (reg x) i) nx := rfl
   have hcln : Clean (cfgOf t ctx c V) s (Emit.withOff t.xlen (reg Stk.tp) off
       fun r i => .store (Emit.stw t.xlen) r (reg x) i) := by
@@ -417,7 +417,7 @@ variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Boo
 /-- Items `its` of function `f`, placed at `bf`, lie from address `p`. -/
 def ItemsAt (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (f : Stk.FunDef) (bf p : Nat)
     (its : List Emit.Item) : Prop :=
-  ∀ j (hj : j < its.length), c.code (p + 4 * j) = some (its[j] (nodeAddr t ctx f bf) (p + 4 * j)) ∧
+  ∀ j (hj : j < its.length), c.code (p + 4 * j) = some (its[j] (nodeAddr t ctx c f bf) (p + 4 * j)) ∧
     p + 4 * j + 4 < 2 ^ t.xlen
 
 theorem ItemsAt.drop {f : Stk.FunDef} {bf p : Nat} {xs ys : List Emit.Item}
@@ -442,7 +442,7 @@ theorem ItemsAt.fixed (H : Hyp t ctx c) {f : Stk.FunDef} {bf p : Nat} {l : List 
 /-- The items of a node lie at its address. -/
 theorem itemsAt_node (H : Hyp t ctx c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Instr}
     (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) :
-    ItemsAt t ctx c f bf (nodeAddr t ctx f bf n) (trI t ctx f n i) := by
+    ItemsAt t ctx c f bf (nodeAddr t ctx c f bf n) (trI t ctx c f n i) := by
   obtain ⟨-, hrest⟩ := placed_items (V := fun _ => false) (l := []) H.valid hp hi rfl
   intro j hj
   have := hrest j hj
@@ -459,7 +459,7 @@ theorem run_goto (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t ct
     (hi : ItemsAt t ctx c f bf s.pc (Emit.goto fr s' ++ ys)) (hs' : s' < f.body.code.size)
     (hpos : c.halt < s.pc) :
     ∃ k x, (Rv.lts (cfgOf t ctx c V)).run (k + 1) s =
-      .ok (({ s with pc := nodeAddr t ctx f bf s' } : State).set Emit.t4 x) :=
+      .ok (({ s with pc := nodeAddr t ctx c f bf s' } : State).set Emit.t4 x) :=
   run_jump H.valid s (jumpAt_goto (fr := fr) fun j hj => by
     have := hi j (by rw [List.length_append]; omega)
     rwa [List.getElem_append_left hj] at this) hpos (hp.lt hs') (hp.mod s')
@@ -503,7 +503,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   subst st' M'
   rw [H.xlen]
   have hia := itemsAt_node H hp hc
-  obtain ⟨hnn, hits⟩ := its_get (t := t) (ctx := ctx) hc
+  obtain ⟨hnn, hits⟩ := its_get (t := t) (ctx := ctx) (c := c) hc
   have hpos := hp.pos a.pc
   have h4 := hp.mod a.pc
   have hget : s.get (reg u) = (R u).bits t.xlen := hrg.regs u hu huo
@@ -512,7 +512,7 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   -- the relation at a successor
   have hfin : ∀ nx ∈ Emit.succs (.cond u s1 s2), ∀ x,
       Rel t ctx c B FB top S0 (.run { a with pc := nx } R stk, M)
-        (({ s with pc := nodeAddr t ctx a.fd bf nx } : State).set Emit.t4 x) := by
+        (({ s with pc := nodeAddr t ctx c a.fd bf nx } : State).set Emit.t4 x) := by
     intro nx hnx x
     obtain ⟨hnx', hclx⟩ := hsu nx hnx
     refine Rel.set_t4 ?_ x
@@ -521,39 +521,39 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
   -- a successor that lies next, reached by the branch alone
   have hnext : ∀ nx ∈ Emit.succs (.cond u s1 s2), ∀ p,
       (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := p } →
-      p = nodeAddr t ctx a.fd bf nx →
+      p = nodeAddr t ctx c a.fd bf nx →
       ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
         Rel t ctx c B FB top S0 (.run { a with pc := nx } R stk, M) s' := by
     intro nx hnx p h1 hp'
     subst hp'
     refine ⟨0, _, h1, ?_⟩
     have := hfin nx hnx (s.get Emit.t4)
-    rwa [show (({ s with pc := nodeAddr t ctx a.fd bf nx } : State).set Emit.t4 (s.get Emit.t4)) =
-      { s with pc := nodeAddr t ctx a.fd bf nx } from
-      set_t4_self { s with pc := nodeAddr t ctx a.fd bf nx }] at this
+    rwa [show (({ s with pc := nodeAddr t ctx c a.fd bf nx } : State).set Emit.t4 (s.get Emit.t4)) =
+      { s with pc := nodeAddr t ctx c a.fd bf nx } from
+      set_t4_self { s with pc := nodeAddr t ctx c a.fd bf nx }] at this
   -- a successor reached by a jump after the branch
   have hjump : ∀ nx ∈ Emit.succs (.cond u s1 s2), ∀ p (ys : List Emit.Item),
       (Rv.lts (cfgOf t ctx c V)).run 1 s = .ok { s with pc := p } → c.halt < p →
-      ItemsAt t ctx c a.fd bf p (Emit.goto (far t ctx a.fd) nx ++ ys) →
+      ItemsAt t ctx c a.fd bf p (Emit.goto (far t ctx c a.fd) nx ++ ys) →
       ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
         Rel t ctx c B FB top S0 (.run { a with pc := nx } R stk, M) s' := by
     intro nx hnx p ys h1 hpp hi
     obtain ⟨k, x, h2⟩ := run_goto (V := V) H hp { s with pc := p } hi (hsu nx hnx).1 hpp
     exact ⟨k + 1, _, by rw [show k + 1 + 1 = 1 + (k + 1) by omega, LTS.run_add_ok h1]; exact h2,
       hfin nx hnx x⟩
-  generalize hgl : Emit.gotoLen (far t ctx a.fd) = g at *
+  generalize hgl : Emit.gotoLen (far t ctx c a.fd) = g at *
   cases hf1 : Emit.fallsTo (Emit.orderOf a.fd.body) a.pc s1 with
   | true =>
     -- the first successor lies next: `bne` skips the jump to the second
-    have htr : trI t ctx a.fd a.pc (.cond u s1 s2) =
+    have htr : trI t ctx c a.fd a.pc (.cond u s1 s2) =
         fixed (.branch .bne (reg u) Emit.zero (4 + 4 * (g : Int))) ::
-          Emit.goto (far t ctx a.fd) s2 := by
+          Emit.goto (far t ctx c a.fd) s2 := by
       simp only [trI, Emit.trInstr, hf1, ↓reduceIte, hgl]
     rw [htr] at hia hits
-    have hlen : ((its t ctx a.fd).getD a.pc []).length = 1 + g := by
+    have hlen : ((its t ctx c a.fd).getD a.pc []).length = 1 + g := by
       rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits]
       simp [goto_length, hgl]; omega
-    have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hf1
+    have hfall := nodeAddr_fall (t := t) (ctx := ctx) (c := c) bf hf1
     rw [hlen] at hfall
     obtain ⟨hc0, -⟩ := hia 0 (by simp)
     obtain ⟨-, hbg⟩ := hia g (by simp [goto_length, hgl])
@@ -571,10 +571,10 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
       exact hnext s1 (by simp [Emit.succs]) _ h1 (by rw [hspc, hfall]; omega)
   | false =>
     -- `beq` skips the jump to the first successor
-    have htr : trI t ctx a.fd a.pc (.cond u s1 s2) =
+    have htr : trI t ctx c a.fd a.pc (.cond u s1 s2) =
         fixed (.branch .beq (reg u) Emit.zero (4 + 4 * (g : Int))) ::
-          (Emit.goto (far t ctx a.fd) s1 ++
-            Emit.tail (far t ctx a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) s2) := by
+          (Emit.goto (far t ctx c a.fd) s1 ++
+            Emit.tail (far t ctx c a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) s2) := by
       simp only [trI, Emit.trInstr, hf1, Bool.false_eq_true, ↓reduceIte, hgl]
     rw [htr] at hia hits
     obtain ⟨hc0, -⟩ := hia 0 (by simp)
@@ -586,26 +586,26 @@ theorem sim_cond (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     · simp only [hz, beq_self_eq_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h1 ⊢
       cases hf2 : Emit.fallsTo (Emit.orderOf a.fd.body) a.pc s2 with
       | true =>
-        have hlen : ((its t ctx a.fd).getD a.pc []).length = 1 + g := by
+        have hlen : ((its t ctx c a.fd).getD a.pc []).length = 1 + g := by
           rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits]
           simp [goto_length, hgl, Emit.tail, hf2]; omega
-        have hfall := nodeAddr_fall (t := t) (ctx := ctx) bf hf2
+        have hfall := nodeAddr_fall (t := t) (ctx := ctx) (c := c) bf hf2
         rw [hlen] at hfall
         exact hnext s2 (by simp [Emit.succs]) _ h1 (by rw [hspc, hfall]; omega)
       | false =>
         refine hjump s2 (by simp [Emit.succs]) _ [] h1 (by omega) ?_
         have := hia.drop (xs := fixed (.branch .beq (reg u) Emit.zero (4 + 4 * (g : Int))) ::
-          Emit.goto (far t ctx a.fd) s1)
+          Emit.goto (far t ctx c a.fd) s1)
         simp only [Emit.tail, hf2, Bool.false_eq_true, ↓reduceIte,
           List.length_cons, goto_length, hgl] at this
-        rw [hspc, List.append_nil, show nodeAddr t ctx a.fd bf a.pc + (4 + 4 * g) =
-          nodeAddr t ctx a.fd bf a.pc + 4 * (g + 1) by omega]
+        rw [hspc, List.append_nil, show nodeAddr t ctx c a.fd bf a.pc + (4 + 4 * g) =
+          nodeAddr t ctx c a.fd bf a.pc + 4 * (g + 1) by omega]
         exact this
     · simp only [show ((R u).bits t.xlen == 0) = false by simpa using hz,
         show ((R u).bits t.xlen != 0) = true by simpa using hz, Bool.false_eq_true,
         ↓reduceIte] at h1 ⊢
       refine hjump s1 (by simp [Emit.succs]) _
-        (Emit.tail (far t ctx a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) s2) h1 (by omega) ?_
+        (Emit.tail (far t ctx c a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) s2) h1 (by omega) ?_
       have := hia.drop (xs := [fixed (.branch .beq (reg u) Emit.zero (4 + 4 * (g : Int)))])
       simp only [List.length_cons, List.length_nil, Nat.zero_add, Nat.mul_one] at this
       rw [hspc]
@@ -641,7 +641,7 @@ theorem run_chain (H : Hyp t ctx c) {f : Stk.FunDef} {bf : Nat} (hp : Placed t c
       (∀ k ∈ cs, k.1 < 2 ^ t.xlen ∧ k.2 < f.body.code.size) → s.get (reg u) = b →
       c.halt < s.pc → s.pc % 4 = 0 →
       ∃ n x, (Rv.lts (cfgOf t ctx c V)).run (n + 1) s =
-        .ok (({ s with pc := nodeAddr t ctx f bf ((cs.lookup b).getD dflt) } : State).set Emit.t4 x)
+        .ok (({ s with pc := nodeAddr t ctx c f bf ((cs.lookup b).getD dflt) } : State).set Emit.t4 x)
   | [], s, hi, _, _, hpos, _ =>
     run_goto (ys := []) H hp s (by rw [List.append_nil]; exact hi) hdf hpos
   | (k, sk) :: cs, s, hi, hcs, hb, hpos, hal => by
@@ -745,7 +745,7 @@ theorem sim_jumpTable (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : L
   rw [H.xlen]
   -- the machine
   have hia : ItemsAt t ctx c a.fd bf s.pc
-      (chain t.xlen (far t ctx a.fd) u cases ++ Emit.goto (far t ctx a.fd) dflt) := by
+      (chain t.xlen (far t ctx c a.fd) u cases ++ Emit.goto (far t ctx c a.fd) dflt) := by
     rw [hspc]; exact itemsAt_node H hp hc
   obtain ⟨n, x, hrun⟩ := run_chain (V := V) H hp (reg_ne_t4 hu huo) hdf cases s hia hcs
     (hrg.regs u hu huo) (by rw [hspc]; exact hp.pos _) (by rw [hspc]; exact hp.mod _)

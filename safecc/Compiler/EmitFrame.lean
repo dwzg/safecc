@@ -146,33 +146,33 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
   have hval' : Sel.AluOp.eval t.xlen .add e (ofInt t.xlen k) = e + fsz a.fd := by
     have := hval; rw [hX] at this; simpa [Raw.Val.bits, Nat.mod_eq_of_lt (by omega : e < 2 ^ t.xlen)]
       using this
-  have he : trI t ctx a.fd a.pc (.op (.alui .add Stk.tp Stk.tp k) nx) =
-      sq t ctx a.fd a.pc (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
-        Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+  have he : trI t ctx c a.fd a.pc (.op (.alui .add Stk.tp Stk.tp k) nx) =
+      sq t ctx c a.fd a.pc (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
+        Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
           fun r i => .store (Emit.stw t.xlen) r Emit.ra i) nx := by
     simp only [trI, sq, Emit.trInstr, ↓reduceIte, show (0 : Int) ≤ k by omega]
   obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.tp)
     (reg_ne_t4 tp_lt tp_owned) k s (by rw [htpv, hcx]; omega)
   rw [htpv, hcx, hval'] at hv1
   obtain ⟨x, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned)
-    (Emit.raOff (Emit.envOf t ctx) (wb t)) (fun r i => .store (Emit.stw t.xlen) r Emit.ra i)
+    (Emit.raOff (Emit.envOf t ctx c) (wb t)) (fun r i => .store (Emit.stw t.xlen) r Emit.ra i)
     ((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd))
   have hA : trunc t.xlen ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x).get r'
       + i) = e + fsz a.fd + room ctx - wb t := by
     rw [hcx] at haddr
     rw [haddr, St.get_set_same (reg_ne_zero tp_lt tp_owned)]
     unfold Emit.raOff
-    rw [show ((e + fsz a.fd : Nat) : Int) + (((Emit.envOf t ctx).room : Nat) - (wb t : Nat) : Int) =
+    rw [show ((e + fsz a.fd : Nat) : Int) + (((Emit.envOf t ctx c).room : Nat) - (wb t : Nat) : Int) =
       ((e + fsz a.fd + room ctx - wb t : Nat) : Int) by
         show _ = ((e + fsz a.fd + ctx.platform.frameRoom - wb t : Nat) : Int)
         push_cast [show wb t ≤ e + fsz a.fd + ctx.platform.frameRoom by omega]
-        simp only [Emit.envOf]; omega]
+        simp only [Emit.envWith]; omega]
     exact trunc_nat (by omega)
   have hnd : safecc.C.Interp.inDevice ctx.platform (e + fsz a.fd + room ctx - wb t)
       (Emit.stw t.xlen).bytes = false := by
     rw [(word_ops ht).1]; exact L.not_dev' (by omega) hWp (by have := hmi.floor; have := L.buf; omega)
   have hs : (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
-      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
         fun r i => .store (Emit.stw t.xlen) r Emit.ra i).foldl (sexec (cfgOf t ctx c V)) s =
       ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x).write
         (e + fsz a.fd + room ctx - wb t) (safecc.C.Mem.leBytes (wb t) r)) := by
@@ -182,7 +182,7 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
     rw [hcx, hA, storeBytes_low (cfgOf t ctx c V) _ _ hnd, St.get_set_ne ra_ne_t4,
       St.get_set_ne ra_ne_tp, St.get_set_ne ra_ne_t4, hra, (word_ops ht).1, leBytes_mod]
   have hl : ∀ y ∈ Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
-      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
         (fun r i => .store (Emit.stw t.xlen) r Emit.ra i), simple y = true := by
     intro y hy
     rcases List.mem_append.1 hy with hy | hy
@@ -193,7 +193,7 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
     simp only [closed, hen, bne_self_eq_false, Bool.false_and] at hjr ⊢
     simp [hne, hj, hjr]
   have hcl : Clean (cfgOf t ctx c V) s (Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) k ++
-      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+      Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
         (fun r i => .store (Emit.stw t.xlen) r Emit.ra i)) := by
     refine (clean_append _).2 ⟨clean_noMem _ _ (aluImm_noMem _ _ _ _ _), ?_⟩
     rw [hv1]
@@ -222,7 +222,7 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
     have := ((((hrg.set_t4 v1).set tp_lt tp_owned tp_ne_gp hb
       (fun e => absurd e (by decide))).set_t4 x).write
       (e + fsz a.fd + room ctx - wb t) (safecc.C.Mem.leBytes (wb t) r)).with_pc
-      (nodeAddr t ctx a.fd bf nx)
+      (nodeAddr t ctx c a.fd bf nx)
     rwa [bits_int (by omega)] at this
   · simp [Raw.Regs.set]
   · unfold RaAt
@@ -301,22 +301,22 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
   have hWp : 0 < wb t := by have := H.x32; omega
   have htpv : s.get (reg Stk.tp) = e + fsz a.fd := by
     rw [hrg.regs _ tp_lt tp_owned, htpe]; exact bits_int (by omega)
-  have he : trI t ctx a.fd a.pc (.op (.alui .add Stk.tp Stk.tp (-S)) nx) =
-      sq t ctx a.fd a.pc ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+  have he : trI t ctx c a.fd a.pc (.op (.alui .add Stk.tp Stk.tp (-S)) nx) =
+      sq t ctx c a.fd a.pc ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
           fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) ++
         Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S)) nx := by
     simp only [trI, sq, Emit.trInstr, ↓reduceIte, show ¬ (0 : Int) ≤ -S by omega]
   obtain ⟨x, r', i, hfold, haddr⟩ := withOff_spec (cfgOf t ctx c V) (reg_ne_t4 tp_lt tp_owned)
-    (Emit.raOff (Emit.envOf t ctx) (wb t)) (fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) s
+    (Emit.raOff (Emit.envOf t ctx c) (wb t)) (fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) s
   rw [hcx] at hfold haddr
   have hA : trunc t.xlen ((s.set Emit.t4 x).get r' + i) = e + fsz a.fd + room ctx - wb t := by
     rw [haddr, htpv]
     unfold Emit.raOff
-    rw [show ((e + fsz a.fd : Nat) : Int) + (((Emit.envOf t ctx).room : Nat) - (wb t : Nat) : Int) =
+    rw [show ((e + fsz a.fd : Nat) : Int) + (((Emit.envOf t ctx c).room : Nat) - (wb t : Nat) : Int) =
       ((e + fsz a.fd + room ctx - wb t : Nat) : Int) by
         show _ = ((e + fsz a.fd + ctx.platform.frameRoom - wb t : Nat) : Int)
         push_cast [show wb t ≤ e + fsz a.fd + ctx.platform.frameRoom by omega]
-        simp only [Emit.envOf]; omega]
+        simp only [Emit.envWith]; omega]
     exact trunc_nat (by omega)
   have hnd : safecc.C.Interp.inDevice ctx.platform (e + fsz a.fd + room ctx - wb t)
       (Emit.ldw t.xlen).bytes = false := by
@@ -330,7 +330,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
         omega)
   rw [St.get_set_ne (Ne.symm ra_ne_tp), St.get_set_ne (reg_ne_t4 tp_lt tp_owned), htpv, hcx, hSf,
     release_val (by omega)] at hv1
-  have hs : ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+  have hs : ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
           fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) ++
         Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S)).foldl (sexec (cfgOf t ctx c V)) s =
       ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e) := by
@@ -343,7 +343,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
     rw [(word_ops ht).2.1, hrd, leValue_leBytes_word (by rw [hwb]; exact hr),
       (word_ops ht).2.2 r hr, hSf]
     exact hv1
-  have hl : ∀ y ∈ (Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+  have hl : ∀ y ∈ (Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
       fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) ++
         Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S), simple y = true := by
     intro y hy
@@ -357,7 +357,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
     rw [hrl, show (a.pc != a.fd.body.entry) = true by simp [hen]] at hjr
     simp [closed, hj, hjr]
   have hcln : Clean (cfgOf t ctx c V) s
-      ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx) (wb t))
+      ((Emit.withOff t.xlen (reg Stk.tp) (Emit.raOff (Emit.envOf t ctx c) (wb t))
         fun r i => .load (Emit.ldw t.xlen) Emit.ra r i) ++
         Emit.aluImm t.xlen .add (reg Stk.tp) (reg Stk.tp) (-S)) := by
     refine (clean_append _).2 ⟨?_, clean_noMem _ _ (aluImm_noMem _ _ _ _ _)⟩
@@ -383,7 +383,7 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
   · have hb : Bnd t.xlen (.int e) := fun n e' => by cases e'; omega
     have := ((((hrg.set_t4 x).set_ra r).set_t4 v1).set tp_lt tp_owned tp_ne_gp hb
       (fun e => absurd e (by decide))).with_pc
-      (nodeAddr t ctx a.fd bf nx)
+      (nodeAddr t ctx c a.fd bf nx)
     rwa [bits_int (by omega)] at this
   · simp [Raw.Regs.set]
   · show ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e).get Emit.ra = r

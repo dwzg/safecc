@@ -546,8 +546,8 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
     (fun j hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
       store_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩⟩)
   rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at hf hcln
-  have he : trI t ctx a.fd a.pc (.copy dst src n nx) =
-      sq t ctx a.fd a.pc (Emit.copyBytes t.xlen dst src n) nx := rfl
+  have he : trI t ctx c a.fd a.pc (.copy dst src n nx) =
+      sq t ctx c a.fd a.pc (Emit.copyBytes t.xlen dst src n) nx := rfl
   rw [copyBytes_eq] at he
   have hl : ∀ x ∈ (List.range n).flatMap (fun (j : Nat) =>
       viaRa t.xlen (Emit.base src).1 ((Emit.base src).2 + (j : Int))

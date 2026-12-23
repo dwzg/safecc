@@ -814,13 +814,20 @@ theorem step_run
         subst hss
         obtain ⟨Ks, hKs, hle, -⟩ := hsucc _ (List.mem_singleton_self _)
         simp only at hle
-        have hf' := hg f (.inl (by simp [Allocate.Op.uses]))
-        have hadd := view_addr (slots := a.slots) hR hf' hadr
+        have hadd : ∀ l ∈ f.temps, Raw.view RT a.slots l = Raw.view R a.slots l := fun l hl =>
+          view_addr (slots := a.slots) hR (hg l (.inl (by simp [Allocate.Op.uses, hl])))
+            (List.all_eq_true.1 hadr l hl)
         have h32 : 32 ≤ K.length := by rw [hlen]; exact le_width _
         have hac := afterCall_eq (sz := sz) (ps := ps) (va := va) (r := r) hkept h32
         dsimp only [Agg.trInstr]
+        obtain ⟨fv, M1, h1, h⟩ := rbind_ok h
         obtain ⟨rfl, rfl⟩ := rpure_ok h
-        rw [hadd]
+        obtain ⟨rfl, hfv⟩ := Raw.callee_ok ctx h1
+        have h1' : Raw.callee (tctx sz Z ctx) (Raw.view RT a.slots) f (mixB top M' B) =
+            .ok (fv, mixB top M' B) := by
+          rw [Raw.callee_congr ctx (ctx' := tctx sz Z ctx) rfl hadd]
+          exact hfv _
+        rw [rbind_of h1']
         refine ⟨_, _, rfl, hf, ⟨B, rfl⟩, .call rfl
           (hR.mono fun l hl _ => entry_le hkept hargs l hl)
           (.cons ⟨rfl, hok, Ks, hKs, fun l hl _ => ?_, hS.mono fun l hl => ?_⟩ hSK)⟩

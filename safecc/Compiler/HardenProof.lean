@@ -654,17 +654,24 @@ theorem step_run {a : Cfg.Activation} {tmp' : Temps} {stk stk' : Cfg.Stack}
     by_cases hcall : ∃ d fty f args, ins = .call d fty f args
     · obtain ⟨d, fty, f, args, rfl⟩ := hcall
       simp only [Cfg.step, hi] at hs
+      obtain ⟨fv, m1, hf, hs⟩ := bind_ok hs
       obtain ⟨rfl, rfl⟩ := pure_ok hs
       refine ⟨0, _, run1 rfl ?_, .call (.cons (f := ⟨d, { a with pc := s }⟩) hag hst)⟩
       simp only [Harden.hardenNode, Harden.tests] at hh'
       simp only [Cfg.step, hh']
-      have ef : (hAct ctx a tmp').tmp f = a.tmp f :=
-        hag f (hlt f (by simp [Select.temps, Select.instrTemps]))
+      have ef : f.eval (hctx ctx) (hAct ctx a tmp').tmp m = .ok (fv, m') := by
+        cases f with
+        | tmp t =>
+          have : (hAct ctx a tmp').tmp t = a.tmp t :=
+            hag t (hlt t (by simp [Select.temps, Select.instrTemps, Flat.Callee.temps]))
+          simp only [Flat.Callee.eval, this]
+          exact hf
+        | fn g => exact hf
       have ea : args.map (hAct ctx a tmp').tmp = args.map a.tmp :=
         List.map_congr_left fun u hu =>
           hag u (hlt u (by simp [Select.temps, Select.instrTemps, hu]))
-      rw [ef, ea]
-      rfl
+      rw [ea]
+      exact bind_ok_of ef rfl
     · have hnc : ∀ d fty f args, ins ≠ .call d fty f args :=
         fun d fty f args e => hcall ⟨d, fty, f, args, e⟩
       rw [cfg_step_op hi hnc] at hs

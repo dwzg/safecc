@@ -463,20 +463,38 @@ theorem sim_code {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env}
   | instr i =>
     by_cases hcall : ∃ d fty f args, i = .call d fty f args
     · obtain ⟨d, fty, f, args, rfl⟩ := hcall
-      cases hs
-      have htf := hok.temp (t := f) (by simp [Instr.temps])
+      simp only [Flat.step] at hs
+      obtain ⟨fv, m1, hf, hs⟩ := bind_ok hs
+      obtain ⟨rfl, rfl⟩ := pure_ok hs
+      obtain rfl := Flat.Callee.eval_mem hf
+      have htf : ∀ t ∈ f.temps, t < fd.body.bound ∧ ¬ Hides H t :=
+        fun t ht => hok.temp (by simp [Instr.temps, ht])
       have hd := hok.temp (t := d) (by simp [Instr.temps])
       have hargs : ∀ a ∈ args, a < fd.body.bound ∧ ¬ Hides H a :=
         fun a ha => hok.temp (by simp [Instr.temps, ha])
       have hl := hcur.2.1
-      have e1 : tmp' f = tmp f := hl.temps f htf.1 (not_mem_fst htf.2)
+      -- the callee is the same function in both programs, and good
+      obtain ⟨hg, e1⟩ : VG R m1 fv ∧
+          f.eval (tctx ctx) tmp' (erase R m1) = .ok (fv, erase R m1) := by
+        cases f with
+        | tmp t =>
+          obtain ⟨h1, h2⟩ := htf t (List.mem_singleton_self t)
+          cases hf
+          exact ⟨hl.good t (not_mem_fst h2), by
+            show Except.ok (tmp' t, _) = _
+            rw [hl.temps t h1 (not_mem_fst h2)]⟩
+        | fn g =>
+          have hf : funcVal ctx g m1 = .ok (fv, m1) := hf
+          obtain ⟨h1, h2⟩ := commQ_funcVal (R := R) ctx g m1 ho hc
+          rw [hf] at h1
+          exact ⟨(h2 fv m1 hf).2.2.2, h1⟩
       have e2 : args.map tmp' = args.map tmp :=
         List.map_congr_left fun a ha => hl.temps a (hargs a ha).1 (not_mem_fst (hargs a ha).2)
-      refine .step (.one (b' := (.call fty (tmp f) (args.map tmp) (.resumeF d tmp' :: k'),
-        erase R m)) (by simp only [trCode_instr, Flat.step, e1, e2]; rfl) rfl)
-        ⟨R, ho, rfl, hc, .call (U := m.allocs.length)
+      refine .step (.one (b' := (.call fty fv (args.map tmp) (.resumeF d tmp' :: k'),
+        erase R m1)) (by simp only [trCode_instr, Flat.step, e2]; exact bind_ok_of e1 rfl) rfl)
+        ⟨R, ho, rfl, hc, .call (U := m1.allocs.length)
           (.resumeF hcur.1 (hl.mono_own fun i hi ho' => ⟨ho', ho.bounded i hi⟩) hd.1 hd.2
-            hcur.2.2) (Nat.le_refl _) (hl.good f (not_mem_fst htf.2)) ?_⟩
+            hcur.2.2) (Nat.le_refl _) hg ?_⟩
       intro v hv
       obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hv
       exact hl.good a (not_mem_fst (hargs a ha).2)

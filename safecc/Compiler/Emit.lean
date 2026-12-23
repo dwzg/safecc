@@ -30,7 +30,10 @@ RISC-V code for the machine model `safecc.Rv`
   the load.
 * **Function addresses.** A function's address (its one-byte allocation,
   §6.3.2.1p4) holds a *trampoline*, `auipc t4` and `jalr x0`, to its code:
-  a call is `jalr ra, 0(f)`. The trampolines lie just below the text, away
+  a call through a pointer is `jalr ra, 0(f)`. A call of a function by its
+  name goes to its code, by `jal ra`, or by `auipc ra` and `jalr ra` in a
+  program whose code is too long for that (`callTo`). The trampolines lie
+  just below the text, away
   from every object (`Placement.stack`, `Platform.code`), so that no
   memory the program writes is on a page with code (`safecc.Compiler.EmitElf`).
 * **Control.** A function's nodes lie in the order of a depth-first walk
@@ -223,6 +226,21 @@ structure Env where
   room : Nat
   /-- The address at which the program ends (`Platform.halt`). -/
   halt : Nat := 0
+  /-- The address of the code of the function at an address (its entry
+  node), where its trampoline goes. -/
+  entry : Nat → Nat := fun _ => 0
+  /-- Whether the code is too long for a `jal` from a call to the called
+  function. -/
+  farCall : Bool := false
+
+/-- A call of the code at `e`: `jal ra`, or at any distance `auipc ra`,
+which puts the address but for its low 12 bits in `ra`, and `jalr ra`
+with them (RISC-V Unprivileged ISA, "Unconditional Jumps"). -/
+def callTo (far : Bool) (e : Nat) : List Item :=
+  if far then
+    [fun _ a => .auipc ra (((e : Int) - a - Int.bmod ((e : Int) - a) 4096) / 4096),
+     fun _ a => .jalr ra ra (Int.bmod ((e : Int) - (a - 4 : Nat)) 4096)]
+  else [fun _ a => .jal ra ((e : Int) - a)]
 
 variable (E : Env)
 
@@ -305,7 +323,8 @@ callee returns to it. -/
 def trInstr (W : Nat) (ret : CType) (far : Bool) (ft : Node → Bool) : Stk.Instr → List Item
   | .jump n s => seq far ft (addSp X n) s
   | .alloc n s => seq far ft (addSp X (-(n : Int))) s
-  | .op (.call _ _ f _) s => fixed (.jalr ra (reg f) 0) :: goto far s
+  | .op (.call _ _ (.tmp f) _) s => fixed (.jalr ra (reg f) 0) :: goto far s
+  | .op (.call _ _ (.fn f) _) s => callTo E.farCall (E.entry (E.fn f)) ++ goto far s
   | .op (.alui .add d a k) s =>
     if d = Stk.tp then
       if 0 ≤ k then
@@ -579,18 +598,21 @@ def trampoline (p c : Nat) : List (Nat × Instr) :=
   [(p, .auipc t4 ((d - lo) / 4096)), (p + 4, .jalr zero t4 lo)]
 
 /-- Lay out functions from address `b`, the function of allocation `id`
-with its trampoline at `base id`: the text and the trampolines. -/
+with its trampoline at `base id`: the text, the trampolines, and for each
+function its address and that of its entry node. -/
 def layout (X W : Nat) (E : Env) (base : Nat → Option Nat) :
-    Nat → List (Nat × Stk.FunDef) → Except String (List Instr × List (Nat × Instr))
-  | _, [] => .ok ([], [])
+    Nat → List (Nat × Stk.FunDef) →
+      Except String (List Instr × List (Nat × Instr) × List (Nat × Nat))
+  | _, [] => .ok ([], [], [])
   | b, (id, f) :: fs => do
     let its := items X W E f
     let o := orderOf f.body
     let some p := base id | .error s!"emit: no address for {f.name}"
     if !covers o its then .error s!"emit: a node of {f.name} has no place"
     else
-      let (text, tr) ← layout X W E base (b + 4 * (code o its b).length) fs
-      return (code o its b ++ text, trampoline p (b + nodeOff o its f.body.entry) ++ tr)
+      let (text, tr, en) ← layout X W E base (b + 4 * (code o its b).length) fs
+      return (code o its b ++ text, trampoline p (b + nodeOff o its f.body.entry) ++ tr,
+        (p, b + nodeOff o its f.body.entry) :: en)
 
 /-- Linked code: the trampolines from `CB`, and above them the text from
 `TB`, one instruction every 4 bytes. -/
@@ -602,6 +624,12 @@ structure Linked where
   halt : Nat := 0
   /-- Where the code starts, with the trampolines. -/
   CB : Nat := 0
+  /-- For each function its address, where its trampoline lies, and the
+  address of its entry node, where the trampoline and the calls by its
+  name go. -/
+  entries : List (Nat × Nat) := []
+  /-- Whether these calls take two instructions (`callTo`). -/
+  farCall : Bool := false
 
 /-- Where the text starts, above the trampolines of `n` functions, which
 lie from `CB`, 16 bytes apart (`Placement.stack`). -/
@@ -622,13 +650,36 @@ def Linked.cfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked)
     (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
   { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := c.halt, rom := c.rom, vacant }
 
-/-- The environment of start-up's context `ctx` for target `t`. -/
-def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
+/-- The environment of start-up's context `ctx` for target `t`, in a
+program whose functions have the entry nodes `entries`. -/
+def envWith (t : safecc.Target) (ctx : Ctx Graph) (entries : List (Nat × Nat)) (farCall : Bool) :
+    Env :=
   { dm := t.dataModel,
     glob := fun x => ((ctx.globals.lookup x).map (·.addr)).getD 0,
     fn := fun f => ((ctx.funPtrs.lookup f).map (·.addr)).getD 0,
     room := ctx.platform.frameRoom
-    halt := ctx.platform.halt }
+    halt := ctx.platform.halt
+    entry := fun a => (entries.lookup a).getD 0
+    farCall }
+
+/-- The environment of start-up's context `ctx` for target `t` and the
+linked code `c`. -/
+abbrev envOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Env :=
+  envWith t ctx c.entries c.farCall
+
+/-- The entry nodes of the functions, and whether the code is too long for
+the calls to reach them with one `jal` (1 MiB, the RISC-V Unprivileged
+specification, "Unconditional Jumps"). The lengths of the code do not
+depend on any address, so a first layout gives them. `linkWith` checks
+that the entries are right. -/
+def entriesOf (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat) :
+    Except String (List (Nat × Nat) × Bool) := do
+  let lay (far : Bool) := layout t.xlen t.dataModel.sizeofPointer (envWith t ctx [] far) base
+    (textBase CB ctx.funcs.length) ctx.funcs
+  let (text, _, en) ← lay false
+  if 4 * text.length < 2 ^ 20 then return (en, false)
+  let (_, _, en) ← lay true
+  return (en, true)
 
 /-- The machine code of a program, given start-up's context `ctx`, the
 base of each function's allocation (`base`), and the base `CB` of the
@@ -639,13 +690,14 @@ not between `CB` and the text, is at 0, is not at a multiple of 4 or
 shares an address with another;
 or if the text leaves the address space or does not start at a multiple
 of 4; or if `halt`, the address `main` returns to, is not the platform's
-end of the program (`Platform.halt`), where an `exit` goes. -/
-def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat)
-    (halt : Nat := 0) : Except String Linked :=
+end of the program (`Platform.halt`), where an `exit` goes; or if the
+functions' entry nodes are not where `entries` says. -/
+def linkWith (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB halt : Nat)
+    (entries : List (Nat × Nat)) (farCall : Bool) : Except String Linked :=
   let TB := textBase CB ctx.funcs.length
-  match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
+  match layout t.xlen t.dataModel.sizeofPointer (envWith t ctx entries farCall) base TB ctx.funcs with
   | .error e => .error e
-  | .ok (text, tramps) =>
+  | .ok (text, tramps, en) =>
     if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
       .error "emit: an immediate does not fit its instruction"
     else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && CB ≤ a && a + 4 < TB) ||
@@ -655,7 +707,16 @@ def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB :
       .error "emit: the text leaves the address space or is not aligned"
     else if halt != ctx.platform.halt then
       .error "emit: main's return address is not the platform's end of the program"
-    else .ok { TB, text, tramps, halt, CB }
+    else if en != entries || !(entries.map (·.1)).Nodup then
+      .error "emit: a function is not where its calls go"
+    else .ok { TB, text, tramps, halt, CB, entries, farCall }
+
+/-- The machine code of a program (`linkWith`), with the functions' entry
+nodes as a first layout gives them (`entriesOf`). -/
+def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat)
+    (halt : Nat := 0) : Except String Linked := do
+  let (en, far) ← entriesOf t ctx base CB
+  linkWith t ctx base CB halt en far
 
 /-- The linked code as assembly text: the text from `TB`, then each
 trampoline at its address. -/
