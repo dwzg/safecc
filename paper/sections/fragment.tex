@@ -66,7 +66,7 @@ Declarations & Block-scope objects of integer, pointer, structure or
   anonymous members, bit-fields laid out as the psABI says (those of
   \lean{long} and \lean{long long} are not accessed), alignment
   specifiers of members, flexible
-  array members at file scope; members of floating type in structure
+  array members at file scope; members of type \lean{long double} in structure
   and union types at file scope, which give the type its layout but are
   never read or written in the fragment (this covers the
   \lean{max_align_t} of \lean{<stddef.h>}); enumerations; typedef names;
@@ -80,9 +80,9 @@ Constraints & The constraints on jumps, labels, scopes, constant
 \midrule
 \multicolumn{2}{@{}l}{\textbf{Compiled, tested, not proved}}\\
 \midrule
-Floating types & \lean{float}, \lean{double}, \lean{long double}
-  (binary128), as functions on IEEE~754 encodings, which are
-  proved on their own (\cref{sec:fp}).\\
+\lean{long double} & binary128, as functions on the encodings, which are
+  proved on their own (\cref{sec:fp}); \lean{x++} and \lean{x--} on any
+  floating type.\\
 Preprocessor & Phase 4, with the freestanding headers built in.\\
 RV32 wide integers & 64-bit integers on RV32, lowered to pairs of words
   (\lean{Front.Wide}).\\
@@ -215,10 +215,9 @@ The categories that block ordinary code are mostly ordinary constructs:
   bit-field it does not lay out;
 \item \lean{fundef:variadic}: a variadic function definition;
 \item \lean{compile}: the back end rejects the program, which then is
-  outside every theorem, such as a function with floating-point
-  arithmetic, whose frame the last pass does not support.
+  outside every theorem.
 \end{itemize}
-Floating point, variadic functions and the other rows ``compiled, tested,
+\lean{long double}, variadic functions and the other rows ``compiled, tested,
 not proved'' of \cref{tab:fragment-lang} are outside by design until the
 items of the open work that cover them are done (\cref{sec:limitations}).
 

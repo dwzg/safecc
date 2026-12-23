@@ -12,6 +12,7 @@ tests/Run/compound_literal_lists.c
 tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
+tests/Run/float_ops.c
 tests/Run/function_compare.c
 tests/Run/init_nested.c
 tests/Run/init.c
@@ -86,6 +87,7 @@ tests/Run/safe/reject/count_one_object.c
 tests/Run/safe/reject/count_unchecked.c
 tests/Run/safe/reject/count_unknown.c
 tests/Run/safe/reject/counted_assign.c
+tests/Run/safe/reject/float.c
 tests/Run/safe/reject/function_pointer_assigned.c
 tests/Run/safe/reject/funptr.c
 tests/Run/safe/reject/global_pointer.c

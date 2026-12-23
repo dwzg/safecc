@@ -210,5 +210,14 @@ literals now have names of their own, one each, and lemmas say that no
 string literal has one (\lean{strName_ne_litName}) and that no two
 literals of a function share one (\lean{nameB_nodup}).
 
+A second fault of this kind was found on 2026-12-23, when the
+coordinator compared floating-point programs with GCC before merging their
+proofs. With \lean{x} equal to 1 and a function \lean{g} that sets
+\lean{x} to 10 and returns 1, \lean{x += g()} gave 2; GCC and clang give
+11. A compound assignment is ``a single evaluation'' with respect to such a
+call (§6.5.16.2p3), so the call cannot fall between the read and the store.
+The core language, written first, read the object before the right operand,
+and the surface semantics was written to the same order. Every theorem held.
+
 \todo{Count the faults found by testing
 and by proving from the history, with a script, and quote the counts.}

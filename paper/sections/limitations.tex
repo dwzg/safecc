@@ -9,7 +9,7 @@ and the limits found while writing this paper.
 \item The fragment (\cref{sec:fragment}) covers \runDefinedInside{} of
   the \runDefined{} test programs with defined behaviour, and
   \runOrdinaryInside{} of the \runOrdinary{} ordinary programs. Its
-  growth is item~1 of the open work, the largest: floating types, \lean{volatile} (a design is in
+  growth is item~1 of the open work, the largest: \lean{volatile} (a design is in
   \lean{docs/planning/10-volatile.md}), \lean{_Alignas} on objects,
   \lean{inline} and variadic functions
   are among the first reasons programs are outside
@@ -26,6 +26,10 @@ and the limits found while writing this paper.
   order gives the same result is proved only for integer expressions
   without side effects, and the orders considered choose which operand
   goes first, without interleaving the evaluations of two operands.
+\item \lean{x += g()} uses the value that \lean{x} has before the call. Where
+  \lean{g} changes \lean{x}, GCC and clang use the one after it, as
+  §6.5.16.2p3 asks for. The specification has the same order as the
+  compiler, so no theorem shows the fault (\cref{sec:notfound}).
 \item The surface semantics differs from C17 in the ways listed in
   \cref{sec:looser}; in particular it is stricter on uninitialized
   \lean{unsigned char} and on bit-fields that share a byte.
@@ -33,9 +37,8 @@ and the limits found while writing this paper.
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
-\item Floating types in the surface semantics, with the IEEE~754 model of
-  \lean{safecc.C.Ieee} as their meaning (item~2; the functions that
-  compute them are proved, \cref{sec:fp}); and then floating types in the safe profile
+\item \lean{long double} in the surface semantics (item~2; the functions that
+  compute it are proved, \cref{sec:fp}), and floating types in the safe profile
   (item~3).
 \item The preprocessor, against a specification of §6.10 (item~5).
 \item The RV32 lowering of 64-bit integers, \lean{Front.Wide}, and its
