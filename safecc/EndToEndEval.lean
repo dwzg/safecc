@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEndWide
 import safecc.Front.Sem.FpEval
+import safecc.Front.Sem.FastEq
 
 /-!
 # The end-to-end theorems, with the run of the source computed
@@ -251,6 +252,109 @@ def runSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (f
     | .error w => .error (.why w)
     | .ok (v, m') => .ok (o, v, m')
   else .error .main
+
+/-- `runSource`, with the evaluator on a fast memory
+(`safecc.Front.Sem.FastEval`). -/
+def runSourceFast (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (fuel d fpFuel : Nat) :
+    Except SrcFail (Compiled × SV × Mem) :=
+  match Elab.elabProgram t [(path, tu)] with
+  | .error e => .error (.reject e)
+  | .ok p1 =>
+  match Front.forTarget t p1 with
+  | .error e => .error (.reject e)
+  | .ok prog =>
+  match Elab.elabUnit t.dataModel tu with
+  | .error e => .error (.reject e)
+  | .ok (p0, used) =>
+  match compile t prog ly with
+  | .error e => .error (.reject e)
+  | .ok o =>
+  match startProgram t prog (Stk.stackPlatform o.pf o.top) with
+  | .error _ => .error .start
+  | .ok (ctx, _, _) =>
+  match lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) with
+  | none => .error .outside
+  | some (fs, os) =>
+  if mainOk fs then
+    match (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+        (emptyMem t.xlen (Stk.stackPlatform o.pf o.top))).bind
+        (allocFuns ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
+    | none => .error .start
+    | some m0 =>
+    match startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Stk.stackPlatform o.pf o.top) with
+    | .error _ => .error .start
+    | .ok (ctx0, _, _) =>
+    match Fast.evalProg t.dataModel
+        { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+        (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top) with
+    | .error w => .error (.why w)
+    | .ok (v, m') => .ok (o, v, m'.mem)
+  else .error .main
+
+/-- **The fast evaluator gives what the evaluator gives**, so Lean's compiler
+may take it (`@[csimp]`, which asks for this proof): `safecc --run-surface`
+runs `runSourceFast`. -/
+@[csimp] theorem runSource_eq_fast : @runSource = @runSourceFast := by
+  funext t path tu ly fuel d fpFuel
+  unfold runSource runSourceFast
+  cases Elab.elabProgram t [(path, tu)] with
+  | error e => rfl
+  | ok p1 =>
+  dsimp only
+  cases Front.forTarget t p1 with
+  | error e => rfl
+  | ok prog =>
+  dsimp only
+  cases Elab.elabUnit t.dataModel tu with
+  | error e => rfl
+  | ok r =>
+  obtain ⟨p0, used⟩ := r
+  dsimp only
+  cases compile t prog ly with
+  | error e => rfl
+  | ok o =>
+  dsimp only
+  cases startProgram t prog (Stk.stackPlatform o.pf o.top) with
+  | error e => rfl
+  | ok r =>
+  obtain ⟨ctx, _, _⟩ := r
+  dsimp only
+  cases hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) with
+  | none => rfl
+  | some r =>
+  obtain ⟨fs, os⟩ := r
+  dsimp only
+  split
+  case isFalse => rfl
+  cases hi : (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+      (emptyMem t.xlen (Stk.stackPlatform o.pf o.top))).bind
+      (allocFuns ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
+  | none => rfl
+  | some m0 =>
+  dsimp only
+  cases startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Stk.stackPlatform o.pf o.top) with
+  | error e => rfl
+  | ok r =>
+  obtain ⟨ctx0, _, _⟩ := r
+  dsimp only
+  have hm : (FMem.ofMem m0 o.top).mem = m0 := FMem.ofMem_mem (Fast.initMem_place hi)
+  have key := Fast.evalProg_eq (dm := t.dataModel)
+    (P := { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+            startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 }) (Fast.lunit_nocall hu) fuel d
+    (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top)
+  rw [hm] at key
+  rw [← key]
+  cases Fast.evalProg t.dataModel
+      { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+      (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top) with
+  | error w => rfl
+  | ok r => rfl
 
 /-- **If `runSource` says what a program returns, the executable does it**
 (§5.1.2.2.3). Let `runSource` give the executable `o`, the value `v` and the

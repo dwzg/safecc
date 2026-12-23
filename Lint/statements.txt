@@ -20,10 +20,14 @@ theorem safecc.Front.parse_sound
 
 ## The evaluator of the surface semantics against its relation
 theorem safecc.Front.Sem.evalR_sound
+theorem safecc.Front.Sem.evalR_complete
+theorem safecc.Front.Sem.LRun.det
 theorem safecc.Front.Sem.evalCall_sound
 theorem safecc.Front.Sem.evalCalls_justified
 theorem safecc.Front.Sem.evalMain_sound
 theorem safecc.Front.Sem.evalProg_sound
+theorem safecc.Front.Sem.Fast.evalProg_eq
+theorem safecc.Front.Sem.runSource_eq_fast
 theorem safecc.Front.Sem.fpStore_ok
 
 ## The functions for floating-point arithmetic against the model of IEC 60559
