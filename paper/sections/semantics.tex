@@ -177,6 +177,11 @@ theorems stronger, not weaker. Bounds are checked per allocation, not per
 subobject (§6.5.6p8). An automatic \lean{const} object can be written
 through a cast (§6.7.3p6). A dangling pointer value can still be read
 and copied (§6.2.4p2). There is no effective-type rule (§6.5p7).
+A \lean{va_list} is a pointer into the arguments, and the macros of
+\lean{<stdarg.h>} are expressions on it, so some misuse has a meaning:
+\lean{va_arg} with another type whose bytes were all passed (§7.16.1.1p2), a
+list used after \lean{va_end}, or by the caller after a function it was passed
+to has used it (§7.16p3), and a missing \lean{va_end} (§7.16.1p1).
 \lean{main} reaching its \texttt{\}} returns 0 for recursive calls too, not
 only for the initial call (§5.1.2.2.3).
 
@@ -213,7 +218,7 @@ theorem says nothing, although the program is valid C.
   (\cref{sec:backend}).
 \end{itemize}
 
-\paragraph{Restating the implementation.} In three places the surface
+\paragraph{Restating the implementation.} In several places the surface
 semantics follows the elaborator's lowering rather than the standard.
 Bit-field stores write through the elaborator's \lean{.scratch} object
 and read back each byte, with conditions of undefinedness that exist
@@ -222,6 +227,7 @@ meaning of a declaration with several declarators is the rewrite
 \lean{Ast.splitUnit}, that of a string literal the array
 \lean{Ast.strDecls} declares for it, and the object of a compound literal
 the one \lean{Ast.nameUnit} declares in the innermost enclosing block
-(§6.5.2.5p5), all
+(§6.5.2.5p5), and the same rewrite declares the object that keeps the
+arguments of a call after the named ones, all
 shared by both sides (\cref{sec:elaborator}). An
 error in these is invisible to the theorems.

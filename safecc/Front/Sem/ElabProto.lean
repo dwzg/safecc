@@ -26,9 +26,7 @@ function, `T (*x)(params)`, of the fragment (`lparam`, §6.7.6.1,
 (`adjustParam` keeps a pointer), and the state kept. -/
 theorem fnPtrElab_ok : FnPtrElab := by
   intro st td specs ptrs x pps r tys rest n s s' res hsh ht htd hl h
-  obtain ⟨ptrs', pps', t0, c0, he, hb, hpt, hps, rfl⟩ := lprotoDecl_some hl
-  simp only [Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, and_true] at he
-  obtain ⟨rfl, -, rfl⟩ := he
+  obtain ⟨t0, c0, -, hb, hpt, hps, rfl⟩ := lprotoDecl_fixed hl
   rw [elabParams] at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨info, s1⟩, h1, h⟩ := bind_ok.1 h
@@ -71,9 +69,9 @@ theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
         elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } d s = .ok (di, s') →
         s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys false } ∧ di.counts = [] := by
   rcases h with h | ⟨rfl, hb⟩ | h
-  · obtain ⟨ptrs, pps, t0, c0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some h
+  · obtain ⟨ptrs, pps, va, ts, t0, c0, rfl, hb, hpt, hps, hva, rfl, rfl⟩ := lprotoDecl_some h
     obtain ⟨ps, hb'⟩ := hb.lbaseP
-    exact ⟨ps, t0, c0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps ht htd h1⟩
+    exact ⟨ps, t0, c0, hb', fun n s di s' ht htd h1 => elabDeclarator_proto htd.shape (hb.baseTy htd.shape) hpt hps hva ht htd h1⟩
   · refine ⟨[], _, _, hb, fun n s di s' _ _ h1 => ?_⟩
     obtain ⟨rfl, rfl⟩ := elabDeclarator_ldirect (ptrs := []) (sizeOk_lit s) rfl rfl h1
     exact ⟨rfl, rfl, rfl, rfl⟩
@@ -82,7 +80,7 @@ theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
       (dd := .func (.ident x) pps false) hf
     refine ⟨ps, t0, c0, hb, fun n s di s' ht htd h1 => ?_⟩
     obtain ⟨n', h2⟩ := hD n s di s' ht htd h1
-    exact elabDeclarator_proto htd.shape hbt hqs hps ht htd h2
+    exact elabDeclarator_proto htd.shape hbt hqs hps rfl ht htd h2
 
 /-- The elaborator on a declaration of a function of the fragment at file
 scope that is not a definition (§6.7.6.3, §6.9): it records the linkage

@@ -668,7 +668,11 @@ C17 §6.5.2.2, §6.7.6.3 and §7.16 (what `va_start`, `va_arg`, `va_copy` and
 convention of the RISC-V ELF psABI, and no other compiler's `<stdarg.h>`
 was read for it. gcc and clang were used as test oracles on the programs
 of `tests/Run`.
-- **Added:** 2026-12-12.
+
+The meaning of these functions in the surface semantics (`Expr.trailing`,
+`argPromote`, `slotRun`, `qrunTrail`, `vaStartRun`, `lellipsis`) was written
+from the same clauses; the design is in `docs/planning/12-variadic.md`.
+- **Added:** 2026-12-12; the semantics 2026-12-23.
 
 ## 64-bit integers on RV32 (`safecc/Front/Wide.lean`)
 
@@ -689,8 +693,8 @@ restoring step.
 - **Proof** (`safecc/Front/Wide/*.lean`, `safecc/EndToEndWide.lean`): written
   for this project from the C standard and the definitions of the core
   semantics; the design is in `docs/planning/11-wide.md`. The relation of
-  pointers by their address alone, with provenance as a reason to stop,
-  comes from what TS 6010 leaves to the program. The conditions on the
+  pointers follows the provenance of TS 6010: the lowered program may have
+  one where the program has lost it, not the other way round. The conditions on the
   functions are weakest preconditions (E. W. Dijkstra, "Guarded Commands,
   Nondeterminacy and Formal Derivation of Programs", CACM 18(8), 1975).
   Added 2026-12-23.

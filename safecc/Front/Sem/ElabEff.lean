@@ -686,7 +686,7 @@ theorem run_inRange (h : Sane dm) :
     · cases ht
   | .string _, _, _, _, _, _, ht, _ | .generic .., _, _, _, _, _, ht, _
   | .index .., _, _, _, _, _, ht, _ | .call .., _, _, _, _, _, ht, _
-  | .member .., _, _, _, _, _, ht, _ | .compound .., _, _, _, _, _, ht, _
+  | .member .., _, _, _, _, _, ht, _ | .trailing .., _, _, _, _, _, ht, _ | .compound .., _, _, _, _, _, ht, _
   | .sizeofE _, _, _, _, _, _, ht, _ | .sizeofT _, _, _, _, _, _, ht, _
   | .alignofT _, _, _, _, _, _, ht, _ | .cast .., _, _, _, _, _, ht, _ => by simp [tyE] at ht
   | .const (.kw _), _, _, _, _, _, ht, _ | .const (.ident _), _, _, _, _, _, ht, _
@@ -1139,7 +1139,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
   | .index .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .call .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .member .., _ + 1, _, _, _, _, _, _, _, ht, _, _
-  | .compound .., _ + 1, _, _, _, _, _, _, _, ht, _, _
+  | .trailing .., _ + 1, _, _, _, _, _, _, _, ht, _, _ | .compound .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .sizeofE _, _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .sizeofT _, _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .alignofT _, _ + 1, _, _, _, _, _, _, _, ht, _, _

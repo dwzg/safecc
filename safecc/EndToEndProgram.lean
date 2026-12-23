@@ -197,7 +197,7 @@ target. On RV64 that is the same program, and `hw` holds of every program
 (`t.xlen` is 64). On RV32 the theorem is for the programs whose functions
 and initializers have no integer type and no operator of 64 bits
 (`Wide.narrowProg`), which `Wide.lower` leaves as they are; for the others
-there is `driver_compile_exit_wide` (`safecc.EndToEndWide`). -/
+there is `driver_compile_exit_room` (`safecc.EndToEndWide`). -/
 theorem driver_compile_exit_init {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}

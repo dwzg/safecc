@@ -141,6 +141,20 @@ theorem qmap_eq {rF r} {gF : FMem → SV → Except UB SV} {g : Mem → SV → E
     (hg : ∀ m v, gF m v = g m.mem v) : Sim (qmap rF gF) (Sem.qmap r g) := fun m =>
   bindM (h m) fun ⟨v, m1, f⟩ => bind0 (by simp only [hg]) fun _ => rfl
 
+theorem vaStartRun_eq (p : Pointer) : Sim (vaStartRun dm σ p) (Sem.vaStartRun dm σ p) :=
+  qmap_eq (fun _ => qconv_eq ..) fun _ _ => pconv_eq ..
+
+theorem slotRun_eq (t : CType) (p : Pointer) (i : Nat) :
+    Sim (slotRun dm σ t p i) (Sem.slotRun dm σ t p i) := fun m =>
+  bind0 (by simp only [padd_eq]) fun q => bind0 (by simp only [pconv_eq]) fun _ => rfl
+
+theorem qtrailCons_eq {rF RF : FMem → Except Err (FMem × BFoot)} {r R : Mem → Except Err (Mem × BFoot)}
+    (h : ∀ m, (rF m).map c12 = r m.mem) (h' : ∀ m, (RF m).map c12 = R m.mem) (m : FMem) :
+    (qtrailCons rF RF m).map c12 = Sem.qtrailCons r R m.mem := by
+  refine bindM (h m) fun ⟨m1, f1⟩ => bindM (h' m1) fun ⟨m2, f2⟩ => ?_
+  dsimp only
+  split <;> rfl
+
 theorem qmapM_eq {rF r} {gF : FMem → SV → Except UB (SV × FMem)} {g : Mem → SV → Except UB (SV × Mem)}
     (h : Sim rF r) (hg : ∀ m v, (gF m v).map c2 = g m.mem v) : Sim (qmapM rF gF) (Sem.qmapM r g) := fun m =>
   bindM (h m) fun ⟨v, m1, _⟩ => bindM (liftM (hg m1 v)) fun _ => rfl
@@ -649,6 +663,10 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     | _ => simp only [qrun, Sem.qrun] <;> rfl
   | .ident x, m => by
     simp only [qrun, Sem.qrun, ← FMem.fnAt_eq]
+    split
+    · cases σ.ids Elab.argsName with
+      | none => rfl
+      | some d => cases d <;> first | rfl | exact vaStartRun_eq _ m
     cases σ.ids x with
     | none => rfl
     | some d =>
@@ -782,6 +800,13 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
   | .sizeofT tn, m => by simp only [qrun, Sem.qrun]; rfl
   | .alignofT tn, m => by simp only [qrun, Sem.qrun]; rfl
   | .generic e as, m => by simp only [qrun, Sem.qrun]; rfl
+  | .trailing x as, m => by
+    simp only [qrun, Sem.qrun]
+    split
+    · rfl
+    cases σ.ids x with
+    | none => rfl
+    | some d => cases d <;> first | rfl | exact bindM (qrunTrail_eq hc _ as 0 m) fun _ => rfl
   | .call f args, m => by
     simp only [qrun, Sem.qrun]
     exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc args ps) m
@@ -1014,6 +1039,15 @@ theorem qrunArgs_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.Expr) (ps : Li
     exact qargsCons_eq (qmap_eq (ptrConvRun_eq _ _ (V! a)) fun _ _ => rfl) (qrunArgs_eq hc as ts)
   | [], _ => by intro m; cases ‹List CType› <;> simp only [qrunArgs, Sem.qrunArgs] <;> rfl
   | _ :: _, [] => by intro m; simp only [qrunArgs, Sem.qrunArgs]; rfl
+termination_by as => (sizeOf as, 0)
+
+theorem qrunTrail_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (as : List Ast.Expr) (i : Nat) (m : FMem),
+    (qrunTrail dm σ c m p i as).map c12 = Sem.qrunTrail dm σ m.mem p i as
+  | [], _, _ => by simp only [qrunTrail, Sem.qrunTrail]; rfl
+  | a :: as, i, m => by
+    simp only [qrunTrail, Sem.qrunTrail]
+    exact qtrailCons_eq (fun m => lstoreF_eq m _ (slotRun_eq _ _ _) (ptrConvRun_eq _ _ (V! a)))
+      (qrunTrail_eq hc p as (i + 1)) m
 termination_by as => (sizeOf as, 0)
 
 /-- `Fast.qdisc` does what `qdisc` does. -/

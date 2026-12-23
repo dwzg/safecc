@@ -444,24 +444,27 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
       exact ⟨.flt r.1 r.2, by simp only [qrun, hr]; rfl, rfl⟩
     all_goals (subst h; exact ⟨_, by simp only [qrun]; rfl, rfl⟩)
   | .ident x, w, h => by
-    simp only [lcrun] at h
+    rcases hr : reserved x with _ | _
+    rotate_left
+    · simp [lcrun, hr] at h
+    simp only [lcrun, hr, Bool.false_eq_true, ↓reduceIte] at h
     rcases hx : σ.ids x with _ | ⟨t, c, p⟩ | v | _ | _ <;> simp only [hx, reduceCtorEq] at h
     · by_cases hc : p = ptrs x ∧ (tab x).isSome = true
       · simp only [hc, and_self, ↓reduceIte, Option.some.injEq] at h
         subst h
         obtain ⟨rfl, hs⟩ := hc
         obtain ⟨⟨sz, al⟩, hy⟩ := Option.isSome_iff_exists.1 hs
-        exact ⟨_, by simp only [qrun, hx]; rfl, sz, al, hy, Nat.zero_le _, rfl⟩
+        exact ⟨_, by simp only [qrun, hr, Bool.false_eq_true, ↓reduceIte, hx]; rfl, sz, al, hy, Nat.zero_le _, rfl⟩
       · simp [hc] at h
     · simp only [Option.some.injEq] at h
       subst h
-      exact ⟨_, by simp only [qrun, hx]; rfl, rfl⟩
+      exact ⟨_, by simp only [qrun, hr, Bool.false_eq_true, ↓reduceIte, hx]; rfl, rfl⟩
     · -- a function designator (§6.3.2.1p4)
       simp only [Option.some.injEq] at h
       subst h
       obtain ⟨i, a, ha, hk⟩ := hm.2.1 _ (hf x _ _ _ hx)
       obtain ⟨p, hp⟩ := fnAtFrom_of 0 ha hk
-      exact ⟨.ptr p, by simp only [qrun, hx, fnAt, hp]; rfl, p, rfl⟩
+      exact ⟨.ptr p, by simp only [qrun, hr, Bool.false_eq_true, ↓reduceIte, hx, fnAt, hp]; rfl, p, rfl⟩
   | .string tk, w, h => by
     obtain ⟨vs, rfl⟩ : ∃ vs, tk = .str .char vs := by
       cases tk with
@@ -851,7 +854,7 @@ theorem lcrun_ok {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf : FnsIn fns σ) :
     refine ⟨_, qmap_of h1 ?_, lcmem_ok hw h h2⟩
     simp only [hmem]
     rfl
-  | .generic .., w, h | .call .., w, h | .postfix .., w, h | .compound .., w, h
+  | .generic .., w, h | .call .., w, h | .postfix .., w, h | .trailing .., w, h | .compound .., w, h
   | .prefix .., w, h | .assign .., w, h | .comma .., w, h => by simp [lcrun] at h
 
 /-! ### The stores of an initialization -/

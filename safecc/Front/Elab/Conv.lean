@@ -515,7 +515,7 @@ def selfPromoting : CType → Bool
 one without a prototype (§6.7.6.3p15): no ellipsis, and parameters that
 are their own promotions. -/
 def protoFitsNone (ps : List CType) (variadic : Bool) : Bool :=
-  !variadic && ps.all selfPromoting
+  !variadic && ps.all fun t => selfPromoting t && t != argsTy
 
 /-- Whether two types are compatible (§6.2.7), as far as the core types
 tell: the same type, arrays of compatible elements one of which has no
@@ -845,8 +845,16 @@ The core language and the compiler pass at most eight arguments, in
 registers. A function with more parameters, or with a variable number of
 arguments (§6.7.6.3p9), gets its first seven arguments so and the others
 in a block: an array of 8-byte slots in an object of the caller, whose
-address is the eighth argument. An argument takes the slots its size
+address is the last argument. An argument takes the slots its size
 needs, from an even slot if its type is aligned to 16 bytes (`slotAt`).
+
+The type of a function with a variable number of arguments has a last
+parameter for that address, of the type `argsTy`. In a definition with at
+most seven other parameters it is a parameter like them, with the name
+`argsName`; and in a call where `Ast.nameUnit` has put the arguments after
+the named ones in the place of its argument (`Ast.Expr.trailing`), it is an
+argument like the others. The other cases are those of `callForm` and
+`blockPtr`.
 This is not the calling convention of the psABI, which matters only
 once code that safecc did not compile is linked with the program. -/
 
@@ -863,14 +871,16 @@ def regParams (ps : List CType) (variadic : Bool) : Nat :=
 /-- Whether a function takes a block of arguments. -/
 def hasBlock (ps : List CType) (variadic : Bool) : Bool := variadic || ps.length > 8
 
-/-- The type of the parameter that points to the block of arguments: a
-pointer to a structure without content whose tag, which no program can
+/-- The type of the parameter that points to the block of arguments: for a
+function with a variable number of them and at most seven parameters
+`argsTy`, and otherwise a pointer to a structure without content whose tag, which no program can
 write, gives the types of the parameters in the block and says whether
 more arguments follow. So functions whose types are not compatible keep
 types that differ in the core language, and a call through a pointer of
 the wrong type stays the undefined behaviour that the interpreter reports
 (§6.5.2.2p9). -/
 def blockPtr (ps : List CType) (variadic : Bool) : CType :=
+  if variadic && ps.length ≤ 7 then argsTy else
   .pointer {} (.composite .struct
     (".args(" ++ ", ".intercalate ((ps.drop 7).map toString ++ if variadic then ["..."] else [])
       ++ ")"))
@@ -897,6 +907,62 @@ def slotLv (dm : DataModel) (t : CType) (base : Expr) (off : Nat) : Expr :=
   let p : Expr := if off == 0 then base
     else .ptrAdd (.int .ullong) base (.intConst (ptrdiffKind dm) off)
   .deref (if t == .int .ullong then p else .cast slotPtr (.pointer {} t) p)
+
+/-- Whether the arguments of a call end in those after the named ones as
+one argument (`Ast.Expr.trailing`). -/
+def endsTrailing (as : List Ast.Expr) : Bool :=
+  match as.getLast? with
+  | some (.trailing ..) => true
+  | _ => false
+
+/-- The arguments of a call one by one: those after the named ones not as
+one argument (`Ast.Expr.trailing`). -/
+def flatArgs (as : List Ast.Expr) : List Ast.Expr :=
+  match as.getLast? with
+  | some (.trailing _ bs) => as.dropLast ++ bs
+  | _ => as
+
+/-- The arguments of a call of a function with the parameter types `ps`
+(`variadic` for a type without a prototype, `noProto`), as the call passes
+them, the types of the parameters they are for, and whether there may be
+more arguments than parameters. Where the arguments after the named ones
+are one argument (`Ast.Expr.trailing`), and the registers hold all, the
+call is one of a function with a fixed number of arguments. -/
+def callForm (as : List Ast.Expr) (ps : List CType) (variadic : Bool) :
+    List Ast.Expr × List CType × Bool :=
+  if ps.getLast? = some argsTy then
+    if endsTrailing as ∧ as.length = ps.length ∧ ps.length ≤ 8 then (as, ps, variadic)
+    else (flatArgs as, ps.dropLast, true)
+  else (flatArgs as, ps, variadic)
+
+/-- The assignments that store the arguments `as`, each of its type and in
+one slot, in the array of slots `c` from slot `i` on. -/
+def argStores (dm : DataModel) (c : Ident) : List (CType × Expr) → Nat → List Expr
+  | [], _ => []
+  | (t, e) :: as, i =>
+    .assign t (.deref (.cast slotPtr (.pointer {} t)
+      (.ptrAdd (.int .ullong) (.decay (.var c)) (.intConst (ptrdiffKind dm) i)))) e ::
+      argStores dm c as (i + 1)
+
+/-- The address of a new block of the caller that holds the arguments `as`,
+of the type `bt`: an expression that stores them there, one after the
+other. -/
+def placeArgs (bt : CType) (as : List (CType × Expr)) : E Expr := do
+  if as.isEmpty then return .nullPtr bt
+  let dm := (← get).dm
+  let mut total := 0
+  let mut wide := false
+  let mut placed : List (Nat × CType × Expr) := []
+  for (t, e) in as do
+    let off ← slotAt total t
+    if (← alignOf t) > 8 then wide := true
+    placed := placed ++ [(off, t, e)]
+    total := off + (← slotsOf t)
+  -- the block is aligned as its strictest argument is
+  let blk ← tempVar (← alignedType (.array (.int .ullong) total) (if wide then 16 else 8))
+  let base : Expr := .decay (.var blk)
+  let stores := placed.map fun (off, t, e) => Expr.assign t (slotLv dm t base off) e
+  return stores.foldr (fun st acc => Expr.comma st acc) (.cast slotPtr bt base)
 
 /-- The parameter type for a declared type (§6.7.6.3p7–p8): an array
 becomes a pointer to its element, a function a pointer to it. -/

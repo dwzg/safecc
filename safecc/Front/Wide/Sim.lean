@@ -15,6 +15,8 @@ statements in `safecc.Front.Wide.SimStmt`.
 namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
+
+variable {st : Bool}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 open Fp (callees calleesL calleesS)
 
@@ -38,8 +40,8 @@ theorem act_ok {α : Type} {x : Act α} {m : Mem} {r : α × Mem} (h : act x m =
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
 
-local notation "RR" => R (ctx := ctx) (ctx' := ctx') X
-local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') X
+local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') X
+local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') X
 
 /-! ## Actions that change nothing -/
 
@@ -103,7 +105,7 @@ theorem ptrCmpVal_ok {op : DataModel.CmpOp} {p : Pointer} {v r : Value} {m m1 : 
 
 /-- Evaluating such an expression leaves the memory as it is. -/
 theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (m : Mem), m.WF → pureE e = true →
-    okE .ilp32 e = true → (∀ p m1, evalLv ctx env n e m = .ok (p, m1) → m1 = m) ∧
+    okE .ilp32 ctx.tenv st e = true → (∀ p m1, evalLv ctx env n e m = .ok (p, m1) → m1 = m) ∧
       ∀ v m1, evalRv ctx env n e m = .ok (v, m1) → m1 = m ∧ KR e v := by
   intro n
   induction n with
@@ -131,7 +133,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         exact ihl e (by simpa [pureE] using hp) hok.2 q _ h1
       | _ => simp only [evalLv] at h; cases h
     · intro v m1 h
-      have two : ∀ {a b : Expr}, pureE a = true → pureE b = true → okE .ilp32 a = true → okE .ilp32 b = true →
+      have two : ∀ {a b : Expr}, pureE a = true → pureE b = true → okE .ilp32 ctx.tenv st a = true → okE .ilp32 ctx.tenv st b = true →
           ∀ {v1 v2 : Value} {m2 m3 : Mem}, evalRv ctx env n a m = .ok (v1, m2) → evalRv ctx env n b m2 = .ok (v2, m3) →
             m2 = m ∧ m3 = m := fun {a b} h1 h2 h3 h4 {v1 v2 m2 m3} h5 h6 => by
         obtain ⟨rfl, -⟩ := ihr a h1 h3 _ _ h5
@@ -157,7 +159,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         simp only [okE, Bool.and_eq_true] at hok
         obtain ⟨q, m2, h1, h2⟩ := bindM_ok h
         obtain rfl := ihl e (by simpa [pureE] using hp) hok.2 q _ h1
-        obtain ⟨rfl, h3, h4, h5, -⟩ := loadVal_src hd hok.1 hwf (act_ok h2)
+        obtain ⟨rfl, h3, h4, h5, -⟩ := loadVal_src hd hok.1.1 hwf (act_ok h2)
         refine ⟨rfl, ?_⟩
         cases t with
         | int k => obtain ⟨x, rfl⟩ := h3 k rfl; rfl
@@ -276,7 +278,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         cases s with
         | int ks =>
           obtain ⟨rfl, hk⟩ := ihr e (by simpa [pureE] using hp) hok.2 _ _ h1
-          have hks : kindOf e = some ks := by simpa [srcOk] using hok.1.1
+          have hks : kindOf e = some ks := by simpa [srcOk] using hok.1.1.1
           have h2 := act_ok h2
           cases v1 with
           | int k x =>

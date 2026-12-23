@@ -109,6 +109,7 @@ def Expr.hasSu : Expr → Bool
   | .generic c as => c.hasSu || assocsHasSu as
   | .index a b | .binary _ a b | .assign _ a b | .comma a b => a.hasSu || b.hasSu
   | .call f args => f.hasSu || exprsHasSu args
+  | .trailing _ args => exprsHasSu args
   | .compound t items _ => t.hasSu || itemsHasSu items
   | .sizeofT t | .alignofT t => t.hasSu
   | .cast t e => t.hasSu || e.hasSu

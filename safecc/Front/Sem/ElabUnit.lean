@@ -210,7 +210,15 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         have hhb0 : hasBlock (params.map (·.2)) false = false := by
           simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
           simp [hasBlock]; omega
-        simp only [hhb0, Bool.false_eq_true, and_false, ↓reduceIte] at he
+        have hnp : ∀ r, isNoProto (.function r (params.map (·.2)) false) = false := fun r => by simp [isNoProto]
+        have h8n : ¬ 8 < params.length := by
+          simp only [lfunOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+          omega
+        simp only [hnp, List.length_map, h8n, hhb0, Bool.false_eq_true, and_false, decide_false, Bool.and_false, false_or,
+          ↓reduceIte] at he
+        -- no `__counted_by` where the function has an ellipsis
+        rcases iteS_ok he with he | he
+        · simp [StateT.bind, StateT.get, StateT.lift, bind, Except.bind, pure, Except.pure] at he
         esimp he
         obtain ⟨⟨T, se⟩, h5, he⟩ := bind_ok.1 he
         dsimp only at h5 he
@@ -1150,6 +1158,7 @@ theorem rvMem_ret (σ : PEnv) (r : CType) : rvMem dm { σ with ret := r } = rvMe
 theorem aggVal_ret (σ : PEnv) (r : CType) : aggVal dm { σ with ret := r } = aggVal dm σ :=
   aggVal_congr dm rfl
 theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = aggFree σ := aggFree_congr rfl rfl
+theorem trailOk_ret (σ : PEnv) (r : CType) : trailOk dm { σ with ret := r } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_ret (σ : PEnv) (r : CType) : PEnv.tds { σ with ret := r } = σ.tds := rfl
 theorem scratchPtr_withRet (σ : PEnv) (r : CType) : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 
@@ -1170,10 +1179,13 @@ theorem fnDes_ret (σ : PEnv) (r : CType) : fnDes { σ with ret := r } = fnDes �
 set_option maxHeartbeats 1000000 in
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
-    (motive_3 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
-    (motive_4 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun as => qtyTrail dm { σ with ret := r } as = qtyTrail dm σ as)
+    (motive_3 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
+    (motive_4 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
+    (motive_5 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
+    | (rw [qtyTrail, qtyTrail]; done)
+    | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_ret]; done)
     | (rw [volIn, volIn]; simp_all [tds_ret]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)

@@ -437,6 +437,10 @@ def sumSrc : String :=
   "va_start in a function without a variable number of arguments (C17 7.16.1.4)"
 #guard rejects (mainOf "return f();" "int f(int n, ...) { return n; }")
   "wrong number of arguments (C17 6.5.2.2p2)"
+#guard rejects (mainOf "return 0;" "int f(void, ...);")
+  "a parameter type list of void and an ellipsis (C17 6.7.6.3p10)"
+#guard rejects (mainOf "int (*p)(int) = f; return p(1);" "int f(int n, ...) { return n; }")
+  "the pointer types int(int, ...) * and int(int) * are not compatible"
 #guard rejects (mainOf "return 0;" "int f(int n, ...); int f(int n) { return n; }")
   "is declared with the types"
 #guard rejects (mainOf "int (*p)(int) = f; return p(0);" "int f(int n, ...) { return n; }")

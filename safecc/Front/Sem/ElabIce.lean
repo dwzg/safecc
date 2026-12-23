@@ -112,7 +112,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       rename_i v
       split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨by simp [qty, *], fun m => ⟨{}, rfl, by simp [qrun, hσ, pure, Except.pure]⟩⟩
+      refine ⟨by simp [qty, *], fun m => ⟨{}, rfl, by simp [qrun, hr, hσ, pure, Except.pure]⟩⟩
   | .paren e, k, x, h => by
     simp only [iceVal, iceValS] at h
     obtain ⟨h1, h2⟩ := iceVal_run e h
@@ -279,7 +279,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
   | .const (.kw _), _, _, h | .const (.ident _), _, _, h | .const (.float _), _, _, h
   | .const (.str ..), _, _, h | .const (.punct _), _, _, h | .string _, _, _, h
   | .generic .., _, _, h | .index .., _, _, h | .call .., _, _, h | .member .., _, _, h
-  | .postfix .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h
+  | .postfix .., _, _, h | .trailing .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h
   | .assign .., _, _, h | .comma .., _, _, h => by
     simp [iceVal, iceValS] at h
   | .sizeofE e, k, x, h => by

@@ -12,7 +12,7 @@ and the limits found while writing this paper.
   growth is item~1 of the open work, the largest: the registers of devices and the other uses of
   \lean{volatile} that \cref{tab:fragment-lang} leaves out (a design is in
   \lean{docs/planning/10-volatile.md}), \lean{_Alignas} on automatic
-  objects, \lean{inline} and variadic functions
+  objects and \lean{_Generic}
   are among the first reasons programs are outside
   (\cref{tab:reasons}).
 \item Only executions in which \lean{main} returns are covered, in one
@@ -38,11 +38,10 @@ and the limits found while writing this paper.
   compute it are proved, \cref{sec:fp}), and floating types in the safe profile
   (item~3).
 \item The preprocessor, against a specification of §6.10 (item~5).
-\item On RV32, volatile 64-bit integers, and the lowering of 64-bit
-  integers with run-time checks, \lean{Front.Wide.Checked} (item~7). The
-  theorem for the lowering without them has a hypothesis on the lowered
-  program, that no run of it ends at a limit (\cref{sec:wide}), where the
-  other theorems have hypotheses on the source only.
+\item On RV32, for programs with 64-bit integers: volatile ones, programs
+  that both convert a pointer to an integer and copy a structure of an
+  alignment below 4, and the lowering with run-time checks,
+  \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).
 \end{itemize}
 
 \paragraph{The machine.}

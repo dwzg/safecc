@@ -15,97 +15,104 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-/-- The stops that the lowered program may have where the core program has
-a result. It runs out of memory: the calls of the functions for 64-bit
-integers need room (§5.2.4.1). Or an operation on a pointer is undefined
-because of the object the pointer belongs to: a 64-bit integer that is
-read from the bytes of a pointer is a structure in the lowered program,
-whose bytes keep the provenance. -/
+/-- The stop that the lowered program may have where the core program has
+a result: it runs out of memory, since the calls of the functions for
+64-bit integers need room (§5.2.4.1). -/
 def Lim : Stop → Prop
   | .outOfMemory => True
-  | .ub .deadObject | .ub .invalidDeref | .ub .outOfBounds | .ub .arithNoObject
-  | .ub .subDifferentObjects | .ub .cmpDifferentObjects | .ub .notAFunction => True
   | _ => False
 
-/-- With enough fuel, `c` ends from the memory `m` as `P` says, or at a
-limit. -/
-def Run {α : Type} (c : Nat → M α) (m : Mem) (P : α → Mem → Prop) : Prop :=
-  ∃ N, (∃ e, Lim e ∧ ∀ f, N ≤ f → c f m = .error e) ∨
+/-- With enough fuel, `c` ends from the memory `m` as `P` says, or, if `L`
+allows it, runs out of memory. -/
+def Run (L : Prop) {α : Type} (c : Nat → M α) (m : Mem) (P : α → Mem → Prop) : Prop :=
+  ∃ N, (L ∧ ∃ e, Lim e ∧ ∀ f, N ≤ f → c f m = .error e) ∨
     ∃ a m', (∀ f, N ≤ f → c f m = .ok (a, m')) ∧ P a m'
 
-theorem Run.mono {α : Type} {c : Nat → M α} {m : Mem} {P Q : α → Mem → Prop} (h : Run c m P)
-    (hpq : ∀ a m', P a m' → Q a m') : Run c m Q := by
+theorem Run.mono {L : Prop} {α : Type} {c : Nat → M α} {m : Mem} {P Q : α → Mem → Prop} (h : Run L c m P)
+    (hpq : ∀ a m', P a m' → Q a m') : Run L c m Q := by
   obtain ⟨N, h | ⟨a, m', h, hp⟩⟩ := h
   · exact ⟨N, .inl h⟩
   · exact ⟨N, .inr ⟨a, m', h, hpq a m' hp⟩⟩
 
-theorem Run.bind {α β : Type} {c : Nat → M α} {d : Nat → α → M β} {m : Mem} {P : α → Mem → Prop}
-    {Q : β → Mem → Prop} (h : Run c m P) (hd : ∀ a m', P a m' → Run (fun f => d f a) m' Q) :
-    Run (fun f => c f >>= d f) m Q := by
-  obtain ⟨N, ⟨e, he, h⟩ | ⟨a, m', h, hp⟩⟩ := h
-  · refine ⟨N, .inl ⟨e, he, fun f hf => ?_⟩⟩
+theorem Run.bind {L : Prop} {α β : Type} {c : Nat → M α} {d : Nat → α → M β} {m : Mem} {P : α → Mem → Prop}
+    {Q : β → Mem → Prop} (h : Run L c m P) (hd : ∀ a m', P a m' → Run L (fun f => d f a) m' Q) :
+    Run L (fun f => c f >>= d f) m Q := by
+  obtain ⟨N, ⟨hL, e, he, h⟩ | ⟨a, m', h, hp⟩⟩ := h
+  · refine ⟨N, .inl ⟨hL, e, he, fun f hf => ?_⟩⟩
     simp only [Bind.bind, StateT.bind, Except.bind, h f hf]
-  · obtain ⟨K, ⟨e, he, h'⟩ | ⟨b, m'', h', hq⟩⟩ := hd a m' hp
-    · refine ⟨max N K, .inl ⟨e, he, fun f hf => ?_⟩⟩
+  · obtain ⟨K, ⟨hL, e, he, h'⟩ | ⟨b, m'', h', hq⟩⟩ := hd a m' hp
+    · refine ⟨max N K, .inl ⟨hL, e, he, fun f hf => ?_⟩⟩
       simp only [Bind.bind, StateT.bind, Except.bind, h f (by omega)]
       exact h' f (by omega)
     · refine ⟨max N K, .inr ⟨b, m'', fun f hf => ?_, hq⟩⟩
       simp only [Bind.bind, StateT.bind, Except.bind, h f (by omega)]
       exact h' f (by omega)
 
-theorem Run.pure {α : Type} {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
-    Run (fun _ => (Pure.pure a : M α)) m P := ⟨0, .inr ⟨a, m, fun _ _ => rfl, h⟩⟩
+theorem Run.pure {L : Prop} {α : Type} {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
+    Run L (fun _ => (Pure.pure a : M α)) m P := ⟨0, .inr ⟨a, m, fun _ _ => rfl, h⟩⟩
 
 /-- One unit of fuel for the evaluation itself. -/
-theorem Run.succ {α : Type} {c d : Nat → M α} {m : Mem} {P : α → Mem → Prop}
-    (h : ∀ f, c (f + 1) = d f) (hd : Run d m P) : Run c m P := by
-  obtain ⟨N, ⟨e, he, hd⟩ | ⟨a, m', hd, hp⟩⟩ := hd
-  · refine ⟨N + 1, .inl ⟨e, he, fun f hf => ?_⟩⟩
+theorem Run.succ {L : Prop} {α : Type} {c d : Nat → M α} {m : Mem} {P : α → Mem → Prop}
+    (h : ∀ f, c (f + 1) = d f) (hd : Run L d m P) : Run L c m P := by
+  obtain ⟨N, ⟨hL, e, he, hd⟩ | ⟨a, m', hd, hp⟩⟩ := hd
+  · refine ⟨N + 1, .inl ⟨hL, e, he, fun f hf => ?_⟩⟩
     obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
     rw [h]; exact hd g (by omega)
   · refine ⟨N + 1, .inr ⟨a, m', fun f hf => ?_, hp⟩⟩
     obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
     rw [h]; exact hd g (by omega)
 
-/-- What an action gives: a result that meets the condition, or a limit. -/
-def Does {α : Type} (x : Act α) (m : Mem) (P : α → Mem → Prop) : Prop :=
-  (∃ e, x m = .error e ∧ Lim e.toStop) ∨ ∃ a m', x m = .ok (a, m') ∧ P a m'
+/-- What an action gives: a result that meets the condition, or, if `L`
+allows it, a limit. -/
+def Does (L : Prop) {α : Type} (x : Act α) (m : Mem) (P : α → Mem → Prop) : Prop :=
+  (L ∧ ∃ e, x m = .error e ∧ Lim e.toStop) ∨ ∃ a m', x m = .ok (a, m') ∧ P a m'
 
-theorem Does.ok {α : Type} {x : Act α} {m m' : Mem} {a : α} {P : α → Mem → Prop}
-    (h : x m = .ok (a, m')) (hp : P a m') : Does x m P := .inr ⟨a, m', h, hp⟩
+theorem Does.ok {L : Prop} {α : Type} {x : Act α} {m m' : Mem} {a : α} {P : α → Mem → Prop}
+    (h : x m = .ok (a, m')) (hp : P a m') : Does L x m P := .inr ⟨a, m', h, hp⟩
 
-theorem Does.lim {α : Type} {x : Act α} {m : Mem} {e : Fault} {P : α → Mem → Prop}
-    (h : x m = .error e) (he : Lim e.toStop) : Does x m P := .inl ⟨e, h, he⟩
+theorem Does.lim {L : Prop} {α : Type} {x : Act α} {m : Mem} {e : Fault} {P : α → Mem → Prop}
+    (h : x m = .error e) (he : Lim e.toStop) (hL : L) : Does L x m P := .inl ⟨hL, e, h, he⟩
 
-theorem Does.mono {α : Type} {x : Act α} {m : Mem} {P Q : α → Mem → Prop} (h : Does x m P)
-    (hpq : ∀ a m', P a m' → Q a m') : Does x m Q := by
+theorem Does.mono {L : Prop} {α : Type} {x : Act α} {m : Mem} {P Q : α → Mem → Prop} (h : Does L x m P)
+    (hpq : ∀ a m', P a m' → Q a m') : Does L x m Q := by
   rcases h with h | ⟨a, m', h, hp⟩
   · exact .inl h
   · exact .inr ⟨a, m', h, hpq a m' hp⟩
 
-theorem Does.pure {α : Type} {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
-    Does (Pure.pure a) m P := .inr ⟨a, m, rfl, h⟩
+theorem Does.pure {L : Prop} {α : Type} {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
+    Does L (Pure.pure a) m P := .inr ⟨a, m, rfl, h⟩
 
-theorem Does.bind {α β : Type} {x : Act α} {y : α → Act β} {m : Mem} {P : α → Mem → Prop}
-    {Q : β → Mem → Prop} (h : Does x m P) (hy : ∀ a m', P a m' → Does (y a) m' Q) :
-    Does (x >>= y) m Q := by
-  rcases h with ⟨e, h, he⟩ | ⟨a, m', h, hp⟩
-  · exact .inl ⟨e, by simp only [Bind.bind, StateT.bind, Except.bind, h], he⟩
-  · rcases hy a m' hp with ⟨e, h', he⟩ | ⟨b, m'', h', hq⟩
-    · exact .inl ⟨e, by simp only [Bind.bind, StateT.bind, Except.bind, h]; exact h', he⟩
+theorem Does.bind {L : Prop} {α β : Type} {x : Act α} {y : α → Act β} {m : Mem} {P : α → Mem → Prop}
+    {Q : β → Mem → Prop} (h : Does L x m P) (hy : ∀ a m', P a m' → Does L (y a) m' Q) :
+    Does L (x >>= y) m Q := by
+  rcases h with ⟨hL, e, h, he⟩ | ⟨a, m', h, hp⟩
+  · exact .inl ⟨hL, e, by simp only [Bind.bind, StateT.bind, Except.bind, h], he⟩
+  · rcases hy a m' hp with ⟨hL, e, h', he⟩ | ⟨b, m'', h', hq⟩
+    · exact .inl ⟨hL, e, by simp only [Bind.bind, StateT.bind, Except.bind, h]; exact h', he⟩
     · exact .inr ⟨b, m'', by simp only [Bind.bind, StateT.bind, Except.bind, h]; exact h', hq⟩
 
-theorem Run.act {α : Type} {x : Act α} {m : Mem} {P : α → Mem → Prop} (h : Does x m P) :
-    Run (fun _ => safecc.C.act x) m P := by
-  rcases h with ⟨e, h, he⟩ | ⟨a, m', h, hp⟩
-  · exact ⟨0, .inl ⟨_, he, fun _ _ => by simp only [safecc.C.act, h]⟩⟩
+theorem Run.act {L : Prop} {α : Type} {x : Act α} {m : Mem} {P : α → Mem → Prop} (h : Does L x m P) :
+    Run L (fun _ => safecc.C.act x) m P := by
+  rcases h with ⟨hL, e, h, he⟩ | ⟨a, m', h, hp⟩
+  · exact ⟨0, .inl ⟨hL, _, he, fun _ _ => by simp only [safecc.C.act, h]⟩⟩
   · exact ⟨0, .inr ⟨a, m', fun _ _ => by simp only [safecc.C.act, h], hp⟩⟩
 
 /-- An action after an evaluation. -/
-theorem Run.andThen {α β : Type} {c : Nat → M α} {x : α → Act β} {m : Mem} {P : α → Mem → Prop}
-    {Q : β → Mem → Prop} (h : Run c m P) (hx : ∀ a m', P a m' → Does (x a) m' Q) :
-    Run (fun f => c f >>= fun a => safecc.C.act (x a)) m Q :=
+theorem Run.andThen {L : Prop} {α β : Type} {c : Nat → M α} {x : α → Act β} {m : Mem} {P : α → Mem → Prop}
+    {Q : β → Mem → Prop} (h : Run L c m P) (hx : ∀ a m', P a m' → Does L (x a) m' Q) :
+    Run L (fun f => c f >>= fun a => safecc.C.act (x a)) m Q :=
   h.bind fun a m' hp => Run.act (hx a m' hp)
+
+/-- A computation that does not run out of memory. -/
+theorem Run.strong {L : Prop} {α : Type} {c : Nat → M α} {m : Mem} {P : α → Mem → Prop} (h : Run True c m P)
+    (hL : L ∨ ∀ f, c f m ≠ .error .outOfMemory) : Run L c m P := by
+  obtain ⟨N, ⟨-, e, he, h⟩ | h⟩ := h
+  · rcases hL with hL | hL
+    · exact ⟨N, .inl ⟨hL, e, he, h⟩⟩
+    · refine absurd ?_ (hL N)
+      rw [h N (Nat.le_refl N)]
+      cases e <;> first | rfl | exact he.elim
+  · exact ⟨N, .inr h⟩
 
 /-! ## Words -/
 

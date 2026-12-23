@@ -76,6 +76,7 @@ def exprStr : Nat → Ast.Expr → String
   | _ + 1, .generic .. => "_Generic(…)"
   | n + 1, .index a i => exprStr n a ++ "[" ++ exprStr n i ++ "]"
   | n + 1, .call f as => exprStr n f ++ "(" ++ ", ".intercalate (as.map (exprStr n)) ++ ")"
+  | n + 1, .trailing _ as => ", ".intercalate (as.map (exprStr n))
   | n + 1, .member e ar f => exprStr n e ++ (if ar then "->" else ".") ++ f
   | n + 1, .postfix d e => exprStr n e ++ (if d then "--" else "++")
   | _ + 1, .compound tn _ _ => "(" ++ tnStr tn ++ "){…}"
@@ -127,7 +128,7 @@ def operands : Ast.Expr → List Ast.Expr
   | .cast _ e => [e]
   | .index a b | .binary _ a b | .assign _ a b | .comma a b => [a, b]
   | .cond c a b => [c, a, b]
-  | .call (.ident _) as => as
+  | .call (.ident _) as | .trailing _ as => as
   | .call f as => f :: as
   | _ => []
 
@@ -153,6 +154,8 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
     | some (.fn _ r ts) =>
       if r == .void then ("expr:call-void-in-value-context", f)
       else if !scalarTy r then ("expr:call-returns-aggregate", f ++ " : " ++ ctyStr r)
+      -- a call of a variadic function that `Ast.nameUnit` leaves alone
+      else if ts.getLast? == some Elab.argsTy && !args.any isTrailing then ("expr:call-variadic", f)
       else if args.length != ts.length then ("expr:call-arity", f)
       -- a parameter that points to a type not complete at the call (`callCl`)
       else if !ts.all (objTy σ.tags) then
@@ -221,6 +224,13 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
   | .sizeofT tn | .alignofT tn => ("expr:sizeof-type", tnStr tn)
   | .compound tn _ _ => ("expr:compound-literal", tnStr tn)
   | .generic .. => ("expr:generic", "")
+  -- the arguments after the named ones (`qtyTrail`)
+  | .trailing _ as =>
+    match as.find? fun a => !trailOk dm σ (qty dm σ a) with
+    | some a => ("expr:variadic-argument", es a ++ (match qty dm σ a with
+        | some c => " : " ++ ctyStr c.vt
+        | none => ""))
+    | none => ("expr:variadic-arguments", "")
   | .paren _ => ("expr:paren", "")
 
 /-- The innermost subexpression `qty` rejects whose operands it accepts,

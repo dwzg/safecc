@@ -466,26 +466,57 @@ def lprotoParams (st : String → Option (CompositeKind × String)) (td : String
   | [.mk [.prim "void"] (.mk [] .none)] => some []
   | ps => ps.mapM (lprotoParam st td)
 
+/-- The parameters of a function whose parameter type list declares `ps` and
+ends in `, ...` where `va` (§6.7.6.3p9): then the function takes a variable
+number of arguments after those for them, and the type of the function has a
+last parameter `a` for these, of the type `Elab.argsTy`, which no type of
+the source is. So the type differs from that of every function that takes a
+fixed number of arguments, or has other parameters (§6.7.6.3p15). At least
+one parameter comes before the ellipsis (§6.7.6p1). -/
+def lellipsis {α : Type} (va : Bool) (a : α) (ps : List α) : Option (List α) :=
+  if va then if ps.isEmpty then none else some (ps ++ [a]) else some ps
+
+theorem lellipsis_some {α : Type} {va : Bool} {a : α} {ps qs : List α} (h : lellipsis va a ps = some qs) :
+    qs = if va then ps ++ [a] else ps := by
+  unfold lellipsis at h
+  cases va
+  · cases h; rfl
+  · simp only [↓reduceIte] at h
+    split at h
+    · cases h
+    · cases h; rfl
+
+theorem lellipsis_ne {α : Type} {va : Bool} {a : α} {ps qs : List α} (h : lellipsis va a ps = some qs) :
+    (va && ps.isEmpty) = false := by
+  cases va with
+  | false => rfl
+  | true =>
+    cases ps with
+    | nil => cases h
+    | cons => rfl
+
+@[simp] theorem lellipsis_false {α : Type} (a : α) (ps : List α) : lellipsis false a ps = some ps := rfl
+
 /-- The declarator of a declaration of a function of the fragment that
 is not a definition (§6.7.6.3, §6.9.1): as `lfunDecl`, with the
 unqualified version of the type the specifiers and the pointer declarators
 give for the return type (§6.7.6.3p5), but the
 parameters may be unnamed (`lprotoParams`); those that are named have
-distinct identifiers (§6.7p3). The identifier, the return type and the
-parameter types. -/
+distinct identifiers (§6.7p3). The parameter type list may end in `, ...`
+(`lellipsis`). The identifier, the return type and the parameter types. -/
 def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List CType)
-  | .mk ptrs (.func (.ident x) params false) =>
+  | .mk ptrs (.func (.ident x) params va) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 &&
           decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st td params).map fun ts => (x, (ptrDecl tc0 ptrs).1, ts)
+        ((lprotoParams st td params).bind (lellipsis va Elab.argsTy)).map fun ts => (x, (ptrDecl tc0 ptrs).1, ts)
       else none
     | none =>
       if voidSpecs specs && ptrs.isEmpty && decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st td params).map fun ts => (x, .void, ts)
+        ((lprotoParams st td params).bind (lellipsis va Elab.argsTy)).map fun ts => (x, .void, ts)
       else none
   | _ => none
 
@@ -1530,7 +1561,7 @@ theorem lprotoDecl_lbaseP {st : String → Option (CompositeKind × String)}
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold lprotoDecl at h
   split at h
-  · rename_i ptrs x' pps
+  · rename_i ptrs x' pps va
     rcases hb : lbaseP st td specs ptrs with _ | tc
     · rw [hb] at h
       dsimp only at h
@@ -1654,12 +1685,13 @@ theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
     lprotoDecl st td specs d = some r := by
   unfold lprotoDecl at h ⊢
   split at h
-  · rename_i ptrs x pps
+  · rename_i ptrs x pps va
     rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | tc0 <;> rw [hb] at h <;>
       dsimp only at h
     · split at h
       · rename_i hp
-        obtain ⟨L, hL, rfl⟩ := Option.map_eq_some_iff.1 h
+        obtain ⟨L, hL', rfl⟩ := Option.map_eq_some_iff.1 h
+        obtain ⟨L0, hL, hva⟩ := Option.bind_eq_some_iff.1 hL'
         have hp' := hp
         simp only [Bool.and_eq_true, List.isEmpty_iff] at hp'
         obtain ⟨⟨hv, rfl⟩, -⟩ := hp'
@@ -1669,14 +1701,15 @@ theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
           · have : primTy ["void"] = none := by decide
             simp [lbaseP, lbase, primSpecs, this]
           · cases hv
-        simp only [hn, hp, ↓reduceIte, lprotoParams_noTd hL, Option.map_some]
+        simp only [hn, hp, ↓reduceIte, lprotoParams_noTd hL, Option.bind_some, hva, Option.map_some]
       · cases h
     · rw [lbaseP_noTd hb]
       dsimp only
       split at h
       · rename_i hp
-        obtain ⟨L, hL, rfl⟩ := Option.map_eq_some_iff.1 h
-        simp only [hp, ↓reduceIte, lprotoParams_noTd hL, Option.map_some]
+        obtain ⟨L, hL', rfl⟩ := Option.map_eq_some_iff.1 h
+        obtain ⟨L0, hL, hva⟩ := Option.bind_eq_some_iff.1 hL'
+        simp only [hp, ↓reduceIte, lprotoParams_noTd hL, Option.bind_some, hva, Option.map_some]
       · cases h
   · cases h
 
