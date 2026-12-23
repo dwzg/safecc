@@ -5,6 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+echo "== the evaluator's copy of the semantics (scripts/gen-fast.py)"
+python3 scripts/gen-fast.py --check
+
 echo "== build"
 lake build
 
