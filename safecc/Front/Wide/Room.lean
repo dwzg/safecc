@@ -135,12 +135,14 @@ theorem store_lower {G : Nat} {m m' : Mem} {p : Pointer} {bs : List MemByte} (h 
   exact ⟨rfl, storeBytes_iff.2 ⟨id, a, h1, h2, h3, h4, h5, h6, h7, rfl⟩⟩
 
 /-- A program that starts on a platform starts in the same way on one with
-more memory below and more room for frames. -/
+more memory below and more room for frames. (For any `xlen`, not only 32:
+with the literal, an independent checker, scripts/check-independent.sh, runs
+out of stack.) -/
 theorem startup_lower {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {ns : List Ident}
-    (hF : pf.floor ≤ F) (hdev : ∀ d ∈ pf.devices, 4096 ≤ d.1 ∧ ¬ (d.1 < pf.floor ∧ pf.floor < d.1 + d.2))
-    (hlim : ({ pf with floor := F, frameRoom := fr } : Platform).limit (2 ^ 32) = pf.limit (2 ^ 32)) {r : Startup}
-    (h : startup dm 32 cs gs ns { pf with floor := F, frameRoom := fr } = .ok r) :
-    startup dm 32 cs gs ns pf = .ok { r with mem := withFloor pf.floor r.mem } := by
+    {xlen : Nat} (hF : pf.floor ≤ F) (hdev : ∀ d ∈ pf.devices, 4096 ≤ d.1 ∧ ¬ (d.1 < pf.floor ∧ pf.floor < d.1 + d.2))
+    (hlim : ({ pf with floor := F, frameRoom := fr } : Platform).limit (2 ^ xlen) = pf.limit (2 ^ xlen)) {r : Startup}
+    (h : startup dm xlen cs gs ns { pf with floor := F, frameRoom := fr } = .ok r) :
+    startup dm xlen cs gs ns pf = .ok { r with mem := withFloor pf.floor r.mem } := by
   unfold startup at h ⊢
   simp only [bind, Except.bind] at h ⊢
   split at h
@@ -164,8 +166,8 @@ theorem startup_lower {dm : DataModel} {cs : List CompositeDef} {gs : List Globa
   · cases h
   rename_i v4 hv4
   cases h
-  have hlim' : ({ pf with floor := F, frameRoom := fr } : Platform).limit (Mem.empty 32 pf.place).limit =
-    pf.limit (Mem.empty 32 pf.place).limit := hlim
+  have hlim' : ({ pf with floor := F, frameRoom := fr } : Platform).limit (Mem.empty xlen pf.place).limit =
+    pf.limit (Mem.empty xlen pf.place).limit := hlim
   rw [hlim'] at hv1
   obtain ⟨i1, k1⟩ := forIn_rel (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) =>
     (withFloor pf.floor s.1, s.2)) (fun s => s.1.floor = F) gs (g := fun g s =>
