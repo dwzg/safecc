@@ -1298,7 +1298,12 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)
-    | rfl
+    -- not by `rfl`, which would have to unfold `qty` in both environments: an
+    -- independent checker (scripts/check-independent.sh) runs over its limits
+    | (rw [qty, qty]; done)
+    | (rw [volIn, volIn]; done)
+    | (rw [qtyTab, qtyTab]; done)
+    | (rw [qtyArgs, qtyArgs]; done)
     | (simp only [qtyArgs]; simp_all [nullConst_erase, voidNull_erase]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all; done)
     -- the arguments of a call, but for the shapes above

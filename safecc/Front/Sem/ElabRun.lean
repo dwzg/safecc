@@ -124,7 +124,12 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     (motive_2 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
     (motive_3 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
     first
-    | rfl
+    -- not by `rfl`, which would have to unfold `qrun` in both environments: an
+    -- independent checker (scripts/check-independent.sh) runs over its limits
+    | (rw [qrun, qrun]; done)
+    | (simp only [qrun, tds_ret]; done)
+    | (rw [qrunTab, qrunTab]; done)
+    | (rw [qrunArgs, qrunArgs]; done)
     -- a compound literal
     | (apply qrun_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (simp only [qrunTab, qty_ret, qconv_ret]; simp_all; done)

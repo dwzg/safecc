@@ -83,12 +83,17 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
         voidNull_call, bfOf_call, qbfAsg_call, scratchPtr_call, member_call, rvMem_call, fnDes_call,
-        aggFree_call]; done)
+        aggFree_call, tds_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
         vcallB_call, aggFree_call]; done)
-    | rfl
+    -- not by `rfl`, which would have to unfold `qty` in both environments: an
+    -- independent checker (scripts/check-independent.sh) runs over its limits
+    | (rw [qty, qty]; done)
+    | (rw [volIn, volIn]; done)
+    | (rw [qtyTab, qtyTab]; done)
+    | (rw [qtyArgs, qtyArgs]; done)
     | (simp only [qtyArgs]; simp_all [nullConst_call, voidNull_call, aggFree_call]; done)
     | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call, voidNull_call, aggFree_call]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
