@@ -288,6 +288,12 @@ if len(held) != len([f for f in cfiles if f.startswith("tests/Heldout/")]):
     sys.exit("paper-numbers: paper/data/heldout-first.tsv does not match tests/Heldout")
 m("heldAll", fmt(len(held)))
 m("heldFirstInside", fmt(sum(1 for r in held if r[2] == "inside")))
+held2 = [l.rstrip("\n").split("\t") for l in open("paper/data/heldout2-first.tsv", encoding="utf-8")
+         if l.startswith("tests/")]
+if len(held2) != len([f for f in cfiles if f.startswith("tests/Heldout2/")]):
+    sys.exit("paper-numbers: paper/data/heldout2-first.tsv does not match tests/Heldout2")
+m("heldTwoAll", fmt(len(held2)))
+m("heldTwoFirstInside", fmt(sum(1 for r in held2 if r[2] == "inside")))
 
 desc = {
     ".": "feature tests, defined behaviour",
