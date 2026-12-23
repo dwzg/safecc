@@ -136,9 +136,9 @@ def rejects (src frag : String) : Bool :=
 
 /-! ## The functions that are added -/
 
-#guard (Wide.closure ["divs"]).map (·.1) = ["sub", "neg", "ltu", "udm", "divs"]
-#guard (Wide.closure []).map (·.1) = []
-#guard (Wide.closure ["leu", "mk"]).map (·.1) = ["mk", "ltu", "leu"]
+#guard (Wide.Checked.closure ["divs"]).map (·.1) = ["sub", "neg", "ltu", "divu", "divs"]
+#guard (Wide.Checked.closure []).map (·.1) = []
+#guard (Wide.Checked.closure ["leu", "mk"]).map (·.1) = ["mk", "ltu", "leu"]
 -- a program without 64-bit integers gets no function
 #guard (match core "int main(void) { return 3; }" >>= Wide.lower Target.rv32 with
   | .ok p => p.funs.length

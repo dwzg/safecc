@@ -1,0 +1,600 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.C.Syntax
+
+/-!
+# The functions on 64-bit integers for RV32
+
+The functions of `safecc.Front.Wide.helpers` as terms of the core
+language: what `Wide.lower` adds to a program. Written by
+`scripts/fp-helpers.lean` (argument `wide`) from their C text, which says
+what they are; `safecc_tests/WideHelpers.lean` checks that these are the
+terms the elaborator gives for it. Do not edit.
+-/
+
+namespace safecc.Front.Wide.Core
+
+open safecc.C
+
+/-- `__safecc_ll_mk`. -/
+def mk : FunDef where
+  name := "__safecc_ll_mk"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("lo", (.int .uint)), ("hi", (.int .uint))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.load (.int
+        .uint) (.var "lo")))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.load (.int
+        .uint) (.var "hi")))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_lo`. -/
+def lo : FunDef where
+  name := "__safecc_ll_lo"
+  ret := (.int .uint)
+  params := [("a", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")))
+
+/-- `__safecc_ll_nz`. -/
+def nz : FunDef where
+  name := "__safecc_ll_nz"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.cmp .ne .uint (.binop .bor .uint (.load (.int .uint) (.member (.var "a")
+        .struct "__safecc_ll" "lo")) (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "hi"))) (.cast (.int .int) (.int .uint) (.intConst .int 0))))
+
+/-- `__safecc_ll_sext`. -/
+def sext : FunDef where
+  name := "__safecc_ll_sext"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("x", (.int .int))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.cast (.int
+        .int) (.int .uint) (.load (.int .int) (.var "x"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.cond (.cmp
+        .lt .int (.load (.int .int) (.var "x")) (.intConst .int 0)) (.unop .bnot .uint (.intConst
+        .uint 0)) (.intConst .uint 0)))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_zext`. -/
+def zext : FunDef where
+  name := "__safecc_ll_zext"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("x", (.int .uint))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.load (.int
+        .uint) (.var "x")))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.cast (.int
+        .int) (.int .uint) (.intConst .int 0)))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_add`. -/
+def add : FunDef where
+  name := "__safecc_ll_add"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .add
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .add
+        .uint (.binop .add .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "hi")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi"))) (.cast (.int
+        .int) (.int .uint) (.cmp .lt .uint (.load (.int .uint) (.member (.var "r") .struct
+        "__safecc_ll" "lo")) (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "lo"))))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_sub`. -/
+def sub : FunDef where
+  name := "__safecc_ll_sub"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .sub
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .sub
+        .uint (.binop .sub .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "hi")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi"))) (.cast (.int
+        .int) (.int .uint) (.cmp .lt .uint (.load (.int .uint) (.member (.var "a") .struct
+        "__safecc_ll" "lo")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll"
+        "lo"))))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_mul`. -/
+def mul : FunDef where
+  name := "__safecc_ll_mul"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("a0", (.int .uint)), ("a1", (.int .uint)), ("b0", (.int .uint)), ("b1", (.int
+      .uint)), ("p00", (.int .uint)), ("p01", (.int .uint)), ("p10", (.int .uint)), ("p11", (.int
+      .uint)), ("mid", (.int .uint)), ("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.expr (.assign (.int .uint) (.var "a0") (.binop .band .uint (.load (.int .uint) (.member
+        (.var "a") .struct "__safecc_ll" "lo")) (.intConst .uint 65535)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "a1") (.binop .shr .uint (.load (.int .uint) (.member
+        (.var "a") .struct "__safecc_ll" "lo")) (.intConst .int 16)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "b0") (.binop .band .uint (.load (.int .uint) (.member
+        (.var "b") .struct "__safecc_ll" "lo")) (.intConst .uint 65535)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "b1") (.binop .shr .uint (.load (.int .uint) (.member
+        (.var "b") .struct "__safecc_ll" "lo")) (.intConst .int 16)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "p00") (.binop .mul .uint (.load (.int .uint) (.var
+        "a0")) (.load (.int .uint) (.var "b0"))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "p01") (.binop .mul .uint (.load (.int .uint) (.var
+        "a0")) (.load (.int .uint) (.var "b1"))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "p10") (.binop .mul .uint (.load (.int .uint) (.var
+        "a1")) (.load (.int .uint) (.var "b0"))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "p11") (.binop .mul .uint (.load (.int .uint) (.var
+        "a1")) (.load (.int .uint) (.var "b1"))))) <|
+    .seq (.expr (.assign (.int .uint) (.var "mid") (.binop .add .uint (.binop .add .uint (.binop
+        .shr .uint (.load (.int .uint) (.var "p00")) (.intConst .int 16)) (.binop .band .uint
+        (.load (.int .uint) (.var "p01")) (.intConst .uint 65535))) (.binop .band .uint (.load
+        (.int .uint) (.var "p10")) (.intConst .uint 65535))))) <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .bor
+        .uint (.binop .band .uint (.load (.int .uint) (.var "p00")) (.intConst .uint 65535))
+        (.binop .shl .uint (.load (.int .uint) (.var "mid")) (.intConst .int 16))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .add
+        .uint (.binop .add .uint (.binop .add .uint (.binop .add .uint (.binop .add .uint (.load
+        (.int .uint) (.var "p11")) (.binop .shr .uint (.load (.int .uint) (.var "p01")) (.intConst
+        .int 16))) (.binop .shr .uint (.load (.int .uint) (.var "p10")) (.intConst .int 16)))
+        (.binop .shr .uint (.load (.int .uint) (.var "mid")) (.intConst .int 16))) (.binop .mul
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "hi")))) (.binop .mul .uint (.load (.int
+        .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load (.int .uint) (.member (.var
+        "b") .struct "__safecc_ll" "lo")))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_band`. -/
+def band : FunDef where
+  name := "__safecc_ll_band"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .band
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .band
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "hi"))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_bor`. -/
+def bor : FunDef where
+  name := "__safecc_ll_bor"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .bor
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .bor
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "hi"))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_bxor`. -/
+def bxor : FunDef where
+  name := "__safecc_ll_bxor"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .bxor
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .bxor
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "hi"))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_neg`. -/
+def neg : FunDef where
+  name := "__safecc_ll_neg"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop .sub
+        .uint (.intConst .uint 0) (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .add
+        .uint (.unop .bnot .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "hi"))) (.cast (.int .int) (.int .uint) (.cmp .eq .uint (.load (.int .uint) (.member (.var
+        "a") .struct "__safecc_ll" "lo")) (.cast (.int .int) (.int .uint) (.intConst .int 0)))))))
+        <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_bnot`. -/
+def bnot : FunDef where
+  name := "__safecc_ll_bnot"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.unop .bnot
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo"))))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.unop .bnot
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi"))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_shl`. -/
+def shl : FunDef where
+  name := "__safecc_ll_shl"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("n", (.int .uint))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+        (.intConst .int 0)))
+       (.return (some (.load (.composite .struct "__safecc_ll") (.var "a"))))
+       (.skip)) <|
+    .seq (.ite (.cmp .ge .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+        (.intConst .int 32)))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.cast
+           (.int .int) (.int .uint) (.intConst .int 0)))) <|
+        .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .shl
+            .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.binop .sub
+            .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint) (.intConst .int
+            32))))))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
+           .shl .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load
+           (.int .uint) (.var "n"))))) <|
+        .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .bor
+            .uint (.binop .shl .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+            "hi")) (.load (.int .uint) (.var "n"))) (.binop .shr .uint (.load (.int .uint) (.member
+            (.var "a") .struct "__safecc_ll" "lo")) (.binop .sub .uint (.cast (.int .int) (.int
+            .uint) (.intConst .int 32)) (.load (.int .uint) (.var "n")))))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_shr`. -/
+def shr : FunDef where
+  name := "__safecc_ll_shr"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("n", (.int .uint))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+        (.intConst .int 0)))
+       (.return (some (.load (.composite .struct "__safecc_ll") (.var "a"))))
+       (.skip)) <|
+    .seq (.ite (.cmp .ge .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+        (.intConst .int 32)))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
+           .shr .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.binop
+           .sub .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint) (.intConst
+           .int 32)))))) <|
+        .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.cast (.int
+            .int) (.int .uint) (.intConst .int 0))))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
+           .bor .uint (.binop .shr .uint (.load (.int .uint) (.member (.var "a") .struct
+           "__safecc_ll" "lo")) (.load (.int .uint) (.var "n"))) (.binop .shl .uint (.load (.int
+           .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.binop .sub .uint (.cast (.int
+           .int) (.int .uint) (.intConst .int 32)) (.load (.int .uint) (.var "n"))))))) <|
+        .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .shr
+            .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load (.int
+            .uint) (.var "n")))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_sar`. -/
+def sar : FunDef where
+  name := "__safecc_ll_sar"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("n", (.int .uint))]
+  body := .block [("r", (.composite .struct "__safecc_ll")), ("s", (.int .uint))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.expr (.assign (.int .uint) (.var "s") (.cond (.binop .shr .uint (.load (.int .uint)
+        (.member (.var "a") .struct "__safecc_ll" "hi")) (.intConst .int 31)) (.unop .bnot .uint
+        (.intConst .uint 0)) (.intConst .uint 0)))) <|
+    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+        (.intConst .int 0)))
+       (.return (some (.load (.composite .struct "__safecc_ll") (.var "a"))))
+       (.skip)) <|
+    .seq (.ite (.cmp .eq .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+        (.intConst .int 32)))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.load
+           (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")))) <|
+        .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.load (.int
+            .uint) (.var "s"))))
+       (.ite (.cmp .gt .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+           (.intConst .int 32)))
+          (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo")
+              (.binop .bor .uint (.binop .shr .uint (.load (.int .uint) (.member (.var "a") .struct
+              "__safecc_ll" "hi")) (.binop .sub .uint (.load (.int .uint) (.var "n")) (.cast (.int
+              .int) (.int .uint) (.intConst .int 32)))) (.binop .shl .uint (.load (.int .uint)
+              (.var "s")) (.binop .sub .uint (.cast (.int .int) (.int .uint) (.intConst .int 64))
+              (.load (.int .uint) (.var "n"))))))) <|
+           .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.load (.int
+               .uint) (.var "s"))))
+          (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo")
+              (.binop .bor .uint (.binop .shr .uint (.load (.int .uint) (.member (.var "a") .struct
+              "__safecc_ll" "lo")) (.load (.int .uint) (.var "n"))) (.binop .shl .uint (.load (.int
+              .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.binop .sub .uint (.cast
+              (.int .int) (.int .uint) (.intConst .int 32)) (.load (.int .uint) (.var "n"))))))) <|
+           .expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop .bor
+               .uint (.binop .shr .uint (.load (.int .uint) (.member (.var "a") .struct
+               "__safecc_ll" "hi")) (.load (.int .uint) (.var "n"))) (.binop .shl .uint (.load
+               (.int .uint) (.var "s")) (.binop .sub .uint (.cast (.int .int) (.int .uint)
+               (.intConst .int 32)) (.load (.int .uint) (.var "n"))))))))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "r")))
+
+/-- `__safecc_ll_eq`. -/
+def eq : FunDef where
+  name := "__safecc_ll_eq"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.logAnd (.cmp .eq .uint (.load (.int .uint) (.member (.var "a") .struct
+        "__safecc_ll" "lo")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "lo")))
+        (.cmp .eq .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load
+        (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi")))))
+
+/-- `__safecc_ll_ne`. -/
+def ne : FunDef where
+  name := "__safecc_ll_ne"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.logOr (.cmp .ne .uint (.load (.int .uint) (.member (.var "a") .struct
+        "__safecc_ll" "lo")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "lo")))
+        (.cmp .ne .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "hi")) (.load
+        (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi")))))
+
+/-- `__safecc_ll_ltu`. -/
+def ltu : FunDef where
+  name := "__safecc_ll_ltu"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.logOr (.cmp .lt .uint (.load (.int .uint) (.member (.var "a") .struct
+        "__safecc_ll" "hi")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi")))
+        (.logAnd (.cmp .eq .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll"
+        "hi")) (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi"))) (.cmp .lt
+        .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load (.int
+        .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))))
+
+/-- `__safecc_ll_leu`. -/
+def leu : FunDef where
+  name := "__safecc_ll_leu"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.lnot (.call (.function (.int .int) [(.composite .struct "__safecc_ll"),
+        (.composite .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_ltu") [(.load
+        (.composite .struct "__safecc_ll") (.var "b")), (.load (.composite .struct "__safecc_ll")
+        (.var "a"))])))
+
+/-- `__safecc_ll_gtu`. -/
+def gtu : FunDef where
+  name := "__safecc_ll_gtu"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.call (.function (.int .int) [(.composite .struct "__safecc_ll"), (.composite
+        .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_ltu") [(.load (.composite .struct
+        "__safecc_ll") (.var "b")), (.load (.composite .struct "__safecc_ll") (.var "a"))]))
+
+/-- `__safecc_ll_geu`. -/
+def geu : FunDef where
+  name := "__safecc_ll_geu"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.lnot (.call (.function (.int .int) [(.composite .struct "__safecc_ll"),
+        (.composite .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_ltu") [(.load
+        (.composite .struct "__safecc_ll") (.var "a")), (.load (.composite .struct "__safecc_ll")
+        (.var "b"))])))
+
+/-- `__safecc_ll_lts`. -/
+def lts : FunDef where
+  name := "__safecc_ll_lts"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("x", (.int .uint)), ("y", (.int .uint))] <|
+    .seq (.expr (.assign (.int .uint) (.var "x") (.binop .bxor .uint (.load (.int .uint) (.member
+        (.var "a") .struct "__safecc_ll" "hi")) (.intConst .uint 2147483648)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "y") (.binop .bxor .uint (.load (.int .uint) (.member
+        (.var "b") .struct "__safecc_ll" "hi")) (.intConst .uint 2147483648)))) <|
+    .return (some (.logOr (.cmp .lt .uint (.load (.int .uint) (.var "x")) (.load (.int .uint) (.var
+        "y"))) (.logAnd (.cmp .eq .uint (.load (.int .uint) (.var "x")) (.load (.int .uint) (.var
+        "y"))) (.cmp .lt .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo"))
+        (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))))
+
+/-- `__safecc_ll_les`. -/
+def les : FunDef where
+  name := "__safecc_ll_les"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.lnot (.call (.function (.int .int) [(.composite .struct "__safecc_ll"),
+        (.composite .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_lts") [(.load
+        (.composite .struct "__safecc_ll") (.var "b")), (.load (.composite .struct "__safecc_ll")
+        (.var "a"))])))
+
+/-- `__safecc_ll_gts`. -/
+def gts : FunDef where
+  name := "__safecc_ll_gts"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.call (.function (.int .int) [(.composite .struct "__safecc_ll"), (.composite
+        .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_lts") [(.load (.composite .struct
+        "__safecc_ll") (.var "b")), (.load (.composite .struct "__safecc_ll") (.var "a"))]))
+
+/-- `__safecc_ll_ges`. -/
+def ges : FunDef where
+  name := "__safecc_ll_ges"
+  ret := (.int .int)
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [] <|
+    .return (some (.lnot (.call (.function (.int .int) [(.composite .struct "__safecc_ll"),
+        (.composite .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_lts") [(.load
+        (.composite .struct "__safecc_ll") (.var "a")), (.load (.composite .struct "__safecc_ll")
+        (.var "b"))])))
+
+/-- `__safecc_ll_divu`. -/
+def divu : FunDef where
+  name := "__safecc_ll_divu"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("n", (.composite .struct "__safecc_ll")), ("d", (.composite .struct "__safecc_ll"))]
+  body := .block [("q", (.composite .struct "__safecc_ll")), ("r", (.composite .struct
+      "__safecc_ll")), ("i", (.int .int))] <|
+    .seq (.uninit "q" (.composite .struct "__safecc_ll")) <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.uninit "i" (.int .int)) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "q") .struct "__safecc_ll" "lo") (.cast (.int
+        .int) (.int .uint) (.intConst .int 0)))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "q") .struct "__safecc_ll" "hi") (.cast (.int
+        .int) (.int .uint) (.intConst .int 0)))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.cast (.int
+        .int) (.int .uint) (.intConst .int 0)))) <|
+    .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.cast (.int
+        .int) (.int .uint) (.intConst .int 0)))) <|
+    .seq (.ite (.logAnd (.logAnd (.cmp .eq .uint (.load (.int .uint) (.member (.var "n") .struct
+        "__safecc_ll" "hi")) (.cast (.int .int) (.int .uint) (.intConst .int 0))) (.cmp .eq .uint
+        (.load (.int .uint) (.member (.var "d") .struct "__safecc_ll" "hi")) (.cast (.int .int)
+        (.int .uint) (.intConst .int 0)))) (.cmp .ne .uint (.load (.int .uint) (.member (.var "d")
+        .struct "__safecc_ll" "lo")) (.cast (.int .int) (.int .uint) (.intConst .int 0))))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "q") .struct "__safecc_ll" "lo") (.binop
+           .div .uint (.load (.int .uint) (.member (.var "n") .struct "__safecc_ll" "lo")) (.load
+           (.int .uint) (.member (.var "d") .struct "__safecc_ll" "lo"))))) <|
+        .return (some (.load (.composite .struct "__safecc_ll") (.var "q"))))
+       (.skip)) <|
+    .seq (.seq (.expr (.assign (.int .int) (.var "i") (.cond (.load (.int .uint) (.member (.var
+        "n") .struct "__safecc_ll" "hi")) (.intConst .int 63) (.intConst .int 31)))) <|
+     .for (some (.cmp .ge .int (.load (.int .int) (.var "i")) (.intConst .int 0))) (some (.assignOp
+         .int .sub .int true (.var "i") (.intConst .int 1)))
+       (.block [("bit", (.int .uint)), ("carry", (.int .uint))] <|
+        .seq (.expr (.assign (.int .uint) (.var "bit") (.cond (.cmp .ge .int (.load (.int .int)
+            (.var "i")) (.intConst .int 32)) (.binop .band .uint (.binop .shr .uint (.load (.int
+            .uint) (.member (.var "n") .struct "__safecc_ll" "hi")) (.binop .sub .int (.load (.int
+            .int) (.var "i")) (.intConst .int 32))) (.intConst .uint 1)) (.binop .band .uint
+            (.binop .shr .uint (.load (.int .uint) (.member (.var "n") .struct "__safecc_ll" "lo"))
+            (.load (.int .int) (.var "i"))) (.intConst .uint 1))))) <|
+        .seq (.expr (.assign (.int .uint) (.var "carry") (.binop .shr .uint (.load (.int .uint)
+            (.member (.var "r") .struct "__safecc_ll" "hi")) (.intConst .int 31)))) <|
+        .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.binop
+            .bor .uint (.binop .shl .uint (.load (.int .uint) (.member (.var "r") .struct
+            "__safecc_ll" "hi")) (.intConst .int 1)) (.binop .shr .uint (.load (.int .uint)
+            (.member (.var "r") .struct "__safecc_ll" "lo")) (.intConst .int 31))))) <|
+        .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
+            .bor .uint (.binop .shl .uint (.load (.int .uint) (.member (.var "r") .struct
+            "__safecc_ll" "lo")) (.intConst .int 1)) (.load (.int .uint) (.var "bit"))))) <|
+        .ite (.logOr (.load (.int .uint) (.var "carry")) (.lnot (.call (.function (.int .int)
+            [(.composite .struct "__safecc_ll"), (.composite .struct "__safecc_ll")] false)
+            (.funcAddr "__safecc_ll_ltu") [(.load (.composite .struct "__safecc_ll") (.var "r")),
+            (.load (.composite .struct "__safecc_ll") (.var "d"))])))
+          (.seq (.expr (.assign (.composite .struct "__safecc_ll") (.var "r") (.call (.function
+              (.composite .struct "__safecc_ll") [(.composite .struct "__safecc_ll"), (.composite
+              .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_sub") [(.load (.composite
+              .struct "__safecc_ll") (.var "r")), (.load (.composite .struct "__safecc_ll") (.var
+              "d"))]))) <|
+           .ite (.cmp .ge .int (.load (.int .int) (.var "i")) (.intConst .int 32))
+             (.expr (.assignOp .uint .bor .uint false (.member (.var "q") .struct "__safecc_ll"
+                 "hi") (.binop .shl .uint (.intConst .uint 1) (.binop .sub .int (.load (.int .int)
+                 (.var "i")) (.intConst .int 32)))))
+             (.expr (.assignOp .uint .bor .uint false (.member (.var "q") .struct "__safecc_ll"
+                 "lo") (.binop .shl .uint (.intConst .uint 1) (.load (.int .int) (.var "i"))))))
+          (.skip))) <|
+    .return (some (.load (.composite .struct "__safecc_ll") (.var "q")))
+
+/-- `__safecc_ll_remu`. -/
+def remu : FunDef where
+  name := "__safecc_ll_remu"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("r", (.composite .struct "__safecc_ll"))] <|
+    .seq (.uninit "r" (.composite .struct "__safecc_ll")) <|
+    .seq (.ite (.logAnd (.logAnd (.cmp .eq .uint (.load (.int .uint) (.member (.var "a") .struct
+        "__safecc_ll" "hi")) (.cast (.int .int) (.int .uint) (.intConst .int 0))) (.cmp .eq .uint
+        (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll" "hi")) (.cast (.int .int)
+        (.int .uint) (.intConst .int 0)))) (.cmp .ne .uint (.load (.int .uint) (.member (.var "b")
+        .struct "__safecc_ll" "lo")) (.cast (.int .int) (.int .uint) (.intConst .int 0))))
+       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
+           .rem .uint (.load (.int .uint) (.member (.var "a") .struct "__safecc_ll" "lo")) (.load
+           (.int .uint) (.member (.var "b") .struct "__safecc_ll" "lo"))))) <|
+        .seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "hi") (.cast
+            (.int .int) (.int .uint) (.intConst .int 0)))) <|
+        .return (some (.load (.composite .struct "__safecc_ll") (.var "r"))))
+       (.skip)) <|
+    .return (some (.call (.function (.composite .struct "__safecc_ll") [(.composite .struct
+        "__safecc_ll"), (.composite .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_sub")
+        [(.load (.composite .struct "__safecc_ll") (.var "a")), (.call (.function (.composite
+        .struct "__safecc_ll") [(.composite .struct "__safecc_ll"), (.composite .struct
+        "__safecc_ll")] false) (.funcAddr "__safecc_ll_mul") [(.call (.function (.composite .struct
+        "__safecc_ll") [(.composite .struct "__safecc_ll"), (.composite .struct "__safecc_ll")]
+        false) (.funcAddr "__safecc_ll_divu") [(.load (.composite .struct "__safecc_ll") (.var
+        "a")), (.load (.composite .struct "__safecc_ll") (.var "b"))]), (.load (.composite .struct
+        "__safecc_ll") (.var "b"))])]))
+
+/-- `__safecc_ll_divs`. -/
+def divs : FunDef where
+  name := "__safecc_ll_divs"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("na", (.int .uint)), ("nb", (.int .uint))] <|
+    .seq (.expr (.assign (.int .uint) (.var "na") (.binop .shr .uint (.load (.int .uint) (.member
+        (.var "a") .struct "__safecc_ll" "hi")) (.intConst .int 31)))) <|
+    .seq (.expr (.assign (.int .uint) (.var "nb") (.binop .shr .uint (.load (.int .uint) (.member
+        (.var "b") .struct "__safecc_ll" "hi")) (.intConst .int 31)))) <|
+    .seq (.ite (.load (.int .uint) (.var "na"))
+       (.expr (.assign (.composite .struct "__safecc_ll") (.var "a") (.call (.function (.composite
+           .struct "__safecc_ll") [(.composite .struct "__safecc_ll")] false) (.funcAddr
+           "__safecc_ll_neg") [(.load (.composite .struct "__safecc_ll") (.var "a"))])))
+       (.skip)) <|
+    .seq (.ite (.load (.int .uint) (.var "nb"))
+       (.expr (.assign (.composite .struct "__safecc_ll") (.var "b") (.call (.function (.composite
+           .struct "__safecc_ll") [(.composite .struct "__safecc_ll")] false) (.funcAddr
+           "__safecc_ll_neg") [(.load (.composite .struct "__safecc_ll") (.var "b"))])))
+       (.skip)) <|
+    .seq (.expr (.assign (.composite .struct "__safecc_ll") (.var "a") (.call (.function
+        (.composite .struct "__safecc_ll") [(.composite .struct "__safecc_ll"), (.composite .struct
+        "__safecc_ll")] false) (.funcAddr "__safecc_ll_divu") [(.load (.composite .struct
+        "__safecc_ll") (.var "a")), (.load (.composite .struct "__safecc_ll") (.var "b"))]))) <|
+    .return (some (.cond (.cmp .ne .uint (.load (.int .uint) (.var "na")) (.load (.int .uint) (.var
+        "nb"))) (.call (.function (.composite .struct "__safecc_ll") [(.composite .struct
+        "__safecc_ll")] false) (.funcAddr "__safecc_ll_neg") [(.load (.composite .struct
+        "__safecc_ll") (.var "a"))]) (.load (.composite .struct "__safecc_ll") (.var "a"))))
+
+/-- `__safecc_ll_rems`. -/
+def rems : FunDef where
+  name := "__safecc_ll_rems"
+  ret := (.composite .struct "__safecc_ll")
+  params := [("a", (.composite .struct "__safecc_ll")), ("b", (.composite .struct "__safecc_ll"))]
+  body := .block [("na", (.int .uint))] <|
+    .seq (.expr (.assign (.int .uint) (.var "na") (.binop .shr .uint (.load (.int .uint) (.member
+        (.var "a") .struct "__safecc_ll" "hi")) (.intConst .int 31)))) <|
+    .seq (.ite (.load (.int .uint) (.var "na"))
+       (.expr (.assign (.composite .struct "__safecc_ll") (.var "a") (.call (.function (.composite
+           .struct "__safecc_ll") [(.composite .struct "__safecc_ll")] false) (.funcAddr
+           "__safecc_ll_neg") [(.load (.composite .struct "__safecc_ll") (.var "a"))])))
+       (.skip)) <|
+    .seq (.ite (.binop .shr .uint (.load (.int .uint) (.member (.var "b") .struct "__safecc_ll"
+        "hi")) (.intConst .int 31))
+       (.expr (.assign (.composite .struct "__safecc_ll") (.var "b") (.call (.function (.composite
+           .struct "__safecc_ll") [(.composite .struct "__safecc_ll")] false) (.funcAddr
+           "__safecc_ll_neg") [(.load (.composite .struct "__safecc_ll") (.var "b"))])))
+       (.skip)) <|
+    .seq (.expr (.assign (.composite .struct "__safecc_ll") (.var "a") (.call (.function
+        (.composite .struct "__safecc_ll") [(.composite .struct "__safecc_ll"), (.composite .struct
+        "__safecc_ll")] false) (.funcAddr "__safecc_ll_remu") [(.load (.composite .struct
+        "__safecc_ll") (.var "a")), (.load (.composite .struct "__safecc_ll") (.var "b"))]))) <|
+    .return (some (.cond (.load (.int .uint) (.var "na")) (.call (.function (.composite .struct
+        "__safecc_ll") [(.composite .struct "__safecc_ll")] false) (.funcAddr "__safecc_ll_neg")
+        [(.load (.composite .struct "__safecc_ll") (.var "a"))]) (.load (.composite .struct
+        "__safecc_ll") (.var "a"))))
+
+/-- The functions, each after those it calls. -/
+def funs : List FunDef := [mk, lo, nz, sext, zext, add, sub, mul, band, bor, bxor, neg, bnot, shl,
+    shr, sar, eq, ne, ltu, leu, gtu, geu, lts, les, gts, ges, divu, remu, divs, rems]
+
+end safecc.Front.Wide.Core

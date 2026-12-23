@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Link
+import safecc.Front.Wide.Text
 
 /-!
 Writes `safecc/Front/Fp/Helpers.lean`: the functions for floating-point
@@ -9,7 +10,10 @@ arithmetic as terms of the core language, from their C text
     lake env lean --run scripts/fp-helpers.lean > /tmp/Helpers.lean
     mv /tmp/Helpers.lean safecc/Front/Fp/Helpers.lean
 
-`safecc_tests/FpHelpers.lean` checks that the file is up to date.
+`safecc_tests/FpHelpers.lean` checks that the file is up to date. With the
+argument `wide` it writes `safecc/Front/Wide/Core.lean`, the functions on
+64-bit integers for RV32 (`safecc.Front.Wide.helpers`), in the same way;
+`safecc_tests/WideHelpers.lean` checks that one.
 -/
 
 open safecc safecc.C safecc.Front safecc.Front.Elab
@@ -36,6 +40,7 @@ partial def ex : Expr → String
   | .addrOf e => s!"(.addrOf {ex e})"
   | .funcAddr f => s!"(.funcAddr {f.quote})"
   | .unop op k e => s!"(.unop {last (reprStr op)} {kind k} {ex e})"
+  | .lnot e => s!"(.lnot {ex e})"
   | .binop op k a b => s!"(.binop {last (reprStr op)} {kind k} {ex a} {ex b})"
   | .cmp op k a b => s!"(.cmp {last (reprStr op)} {kind k} {ex a} {ex b})"
   | .ptrAdd t a b => s!"(.ptrAdd {ty t} {ex a} {ex b})"
@@ -76,42 +81,70 @@ partial def wrap (l : String) : List String :=
       go (acc ++ [(String.ofList (cs.take (k - 1)))]) (List.replicate (ind + 4) ' ' ++ cs.drop k)
   go [] l.toList
 
-def short (f : FunDef) : String := (f.name.drop Fp.pre.length).toString
+/-- What is written: the C text, the prefix of the names, and the head of
+the file, up to its namespace. -/
+structure Job where
+  text : String
+  pre : String
+  head : String
+  ns : String
 
-def main : IO Unit := do
-  match Id.run (parseFile .rv64 (fun _ => (none : Option String)) "<floating-point arithmetic>"
-      (Fp.source (Fp.helpers.map (·.1)))) with
+def fpJob : Job where
+  text := Fp.source (Fp.helpers.map (·.1))
+  pre := Fp.pre
+  head := "# The functions for floating-point arithmetic
+
+The functions of `safecc.Front.Elab.Fp.helpers` as terms of the core
+language: what `elabProgram` adds to a program (`safecc.Front.Fp.Link`).
+Written by `scripts/fp-helpers.lean` from their C text, which says what
+they are; `safecc_tests/FpHelpers.lean` checks that these are the terms
+the elaborator gives for it. Do not edit."
+  ns := "safecc.Front.Fp.Core"
+
+def wideJob : Job where
+  text := Wide.source Wide.helpers
+  pre := "__safecc_ll_"
+  head := "# The functions on 64-bit integers for RV32
+
+The functions of `safecc.Front.Wide.helpers` as terms of the core
+language: what `Wide.lower` adds to a program. Written by
+`scripts/fp-helpers.lean` (argument `wide`) from their C text, which says
+what they are; `safecc_tests/WideHelpers.lean` checks that these are the
+terms the elaborator gives for it. Do not edit."
+  ns := "safecc.Front.Wide.Core"
+
+/-- The name of the definition: that of the function without the prefix. -/
+def short (j : Job) (f : FunDef) : String :=
+  (f.name.drop j.pre.length).toString
+
+def main (args : List String) : IO Unit := do
+  let j := if args == ["wide"] then wideJob else fpJob
+  match Id.run (parseFile .rv64 (fun _ => (none : Option String)) "<functions>" j.text) with
   | .error e => throw (.userError e)
   | .ok tu =>
     match elabUnit Target.rv64.dataModel tu with
     | .error e => throw (.userError e)
     | .ok (p, _) =>
       let funs := (Fp.coreProgram p).funs.filter (·.name != "main")
-      IO.println "-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+      IO.println s!"-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.C.Syntax
 
 /-!
-# The functions for floating-point arithmetic
-
-The functions of `safecc.Front.Elab.Fp.helpers` as terms of the core
-language: what `elabProgram` adds to a program (`safecc.Front.Fp.Link`).
-Written by `scripts/fp-helpers.lean` from their C text, which says what
-they are; `safecc_tests/FpHelpers.lean` checks that these are the terms
-the elaborator gives for it. Do not edit.
+{j.head}
 -/
 
-namespace safecc.Front.Fp.Core
+namespace {j.ns}
 
 open safecc.C
 "
       for f in funs do
         IO.println s!"/-- `{f.name}`. -/"
-        IO.println s!"def {short f} : FunDef where"
+        IO.println s!"def {short j f} : FunDef where"
         IO.println s!"  name := {f.name.quote}"
         IO.println s!"  ret := {ty f.ret}"
         for l in (s!"  params := {decls f.params}" :: ("  body := " ++ st "    " f.body).splitOn "\n") do
           for w in wrap l do IO.println w
         IO.println ""
       IO.println "/-- The functions, each after those it calls. -/"
-      for w in wrap s!"def funs : List FunDef := [{", ".intercalate (funs.map short)}]" do IO.println w
-      IO.println "\nend safecc.Front.Fp.Core"
+      for w in wrap s!"def funs : List FunDef := [{", ".intercalate (funs.map (short j))}]" do IO.println w
+      IO.println s!"\nend {j.ns}"
