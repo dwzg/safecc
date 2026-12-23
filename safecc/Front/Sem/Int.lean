@@ -40,9 +40,16 @@ inductive Den where
 /-- The identifiers in scope (§6.2.1p4). -/
 abbrev Denv := String → Option Den
 
-/-- The name `<stdarg.h>` uses inside the elaborator; not an identifier
-of the program. -/
+/-- The name that `va_start` of `<stdarg.h>` expands to for the value it
+gives its first operand (§7.16.1.4); not an identifier of the program
+(§7.1.3p1). -/
 def reserved (x : String) : Bool := x == "__safecc_va_start"
+
+/-- Whether an expression is the arguments of a call after those for the
+parameters of the function (`Ast.Expr.trailing`, §6.5.2.2p7). -/
+def isTrailing : Ast.Expr → Bool
+  | .trailing .. => true
+  | _ => false
 
 variable (dm : DataModel) (σ : Denv)
 

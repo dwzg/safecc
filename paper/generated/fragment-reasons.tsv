@@ -28,7 +28,7 @@ tests/Run/core_names.c	inside	inside	0
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
 tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
-tests/Run/float_basic.c	lunit	fundef:variadic	21	static double sum
+tests/Run/float_basic.c	lunit	expr:incdec-types	77	statement: a++
 tests/Run/float_constants.c	lunit	file:object	11	static int arr
 tests/Run/float_ops.c	inside	inside	0	
 tests/Run/function_compare.c	inside	inside	0	
@@ -239,8 +239,8 @@ tests/Run/reject/thread_param.c	elab	elab	0	line 2: the storage-class specifier 
 tests/Run/reject/thread_typedef.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:typedef line 2
 tests/Run/reject/typedef_expr.c	parse	parse	0	line 3: syntax error at 'T': a type name where an expression is expected
 tests/Run/reject/undeclared.c	elab	elab	0	line 2: in function 'main': 'x' is not declared (C17 6.5.1p2) | lunit0: expr:identifier-not-in-scope line 2
-tests/Run/reject/variadic_args.c	elab	elab	0	line 3: in function 'main': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: fundef:variadic line 2
-tests/Run/reject/variadic_decl.c	elab	elab	0	line 3: 'f' is declared with the types int(int, ...) and int(int) (C17 6.7p4) | lunit0: file:variadic-prototype line 2
+tests/Run/reject/variadic_args.c	elab	elab	0	line 3: in function 'main': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: expr:call-variadic line 3
+tests/Run/reject/variadic_decl.c	elab	elab	0	line 3: 'f' is declared with the types int(int, ...) and int(int) (C17 6.7p4) | lunit0: fundef:redeclared line 3
 tests/Run/reject/void_fnptr.c	elab	elab	0	line 3: in function 'main': assignment: the pointer types void * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: expr:assign-types line 3
 tests/Run/reject/void_param.c	elab	elab	0	line 2: a parameter of type void (C17 6.7.6.3p10) | lunit0: fundef:return-or-param-type line 2
 tests/Run/safe/array_decay.c	inside	inside	0	
@@ -433,7 +433,7 @@ tests/Run/ub/dangling.c	inside	inside	0
 tests/Run/ub/divmin.c	inside	inside	0	
 tests/Run/ub/divzero.c	inside	inside	0	
 tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3	
-tests/Run/ub/funtype_variadic.c	lunit	fundef:variadic	3	static int f
+tests/Run/ub/funtype_variadic.c	lunit	decl:object-type	4	p : <type>*
 tests/Run/ub/funtype.c	lunit	expr:cast-type-name	3	initializer: (long)f [long]
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
@@ -448,13 +448,15 @@ tests/Run/ub/ptrdiff.c	inside	inside	0
 tests/Run/ub/shift.c	inside	inside	0	
 tests/Run/ub/shiftneg.c	inside	inside	0	
 tests/Run/ub/uninit.c	inside	inside	0	
-tests/Run/ub/va_arg_end.c	lunit	fundef:variadic	3	static int f
-tests/Run/ub/va_arg_none.c	lunit	fundef:variadic	3	static int f
-tests/Run/ub/va_arg_type.c	lunit	fundef:variadic	3	static int f
+tests/Run/ub/va_arg_end.c	inside	inside	0	
+tests/Run/ub/va_arg_none.c	inside	inside	0	
+tests/Run/ub/va_arg_type.c	inside	inside	0	
 tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
 tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … : …).i
-tests/Run/varargs.c	lunit	fundef:variadic	7	struct big mk
-tests/Run/varargs32.c	lunit	fundef:variadic	5	static int sum
+tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
+tests/Run/varargs32.c	inside	inside	0	
+tests/Run/variadic_lists.c	inside	inside	0	
+tests/Run/variadic_small.c	inside	inside	0	
 tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
 tests/Run/volatile_ops.c	inside	inside	0	
 tests/Run/volatile_pointer.c	lunit	file:object	5	int gp

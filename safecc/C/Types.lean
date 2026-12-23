@@ -75,6 +75,9 @@ def CType.render : CType → String
   | .float .float => "float"
   | .float .double => "double"
   | .float .longDouble => "long double"
+  -- the last parameter of a function that takes a variable number of
+  -- arguments, as the front end gives it a type (§6.7.6.3p9)
+  | .pointer ⟨false, false, true⟩ .void => "..."
   | .pointer q t =>
     t.render ++ (if q.const then " const" else "") ++ (if q.volatile then " volatile" else "") ++
       " *" ++ (if q.restrict then " restrict" else "")

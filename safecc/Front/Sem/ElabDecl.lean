@@ -1176,6 +1176,8 @@ theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFr
 
 @[simp] theorem aggFree_erase : aggFree σ.erase = aggFree σ := aggFree_congr rfl rfl
 
+@[simp] theorem trailOk_erase : trailOk dm σ.erase = trailOk dm σ := trailOk_congr rfl rfl
+
 theorem castCl_erase : castCl σ.erase = castCl σ := by
   unfold castCl; rw [PEnv.erase_tds]; rfl
 
@@ -1228,7 +1230,7 @@ theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
   | .member e false f => by simp only [bfTy, bfTy_erase e, member_erase]; rfl
   | .member _ true _ | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
-  | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => by simp [bfTy]
+  | .sizeofT _ | .alignofT _ | .generic .. | .trailing .. | .compound .. => by simp [bfTy]
 
 theorem qbf_erase (l : Ast.Expr) : qbf dm σ.erase l = qbf dm σ l := by
   unfold qbf
@@ -1264,7 +1266,7 @@ theorem fnDes_erase : ∀ (e : Ast.Expr), fnDes σ.erase e = fnDes σ e
   | .paren e => by simp only [fnDes, fnDes_erase e]
   | .member .. | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
-  | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => rfl
+  | .sizeofT _ | .alignofT _ | .generic .. | .trailing .. | .compound .. => rfl
 
 theorem qty_lit_erase {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
     (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
@@ -1281,10 +1283,13 @@ set_option maxHeartbeats 1000000 in
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
-    (motive_3 := fun e => volIn dm σ.erase e = volIn dm σ e)
-    (motive_4 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun as => qtyTrail dm σ.erase as = qtyTrail dm σ as)
+    (motive_3 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
+    (motive_4 := fun e => volIn dm σ.erase e = volIn dm σ e)
+    (motive_5 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
+    | (rw [qtyTrail, qtyTrail]; done)
+    | (rw [qtyTrail, qtyTrail]; simp_all; done)
     | (rw [volIn, volIn]; simp_all; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)

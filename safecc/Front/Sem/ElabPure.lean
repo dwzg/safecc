@@ -57,7 +57,7 @@ theorem quietE_noAgg : ∀ (e : Ast.Expr), quietE e = true → ∀ k tag, qty dm
     all_goals cases hq
   | .string _, h, _, _, _ | .sizeofE _, h, _, _, _ | .sizeofT _, h, _, _, _ | .alignofT _, h, _, _, _
   | .call .., h, _, _, _ | .postfix .., h, _, _, _ | .prefix .., h, _, _, _ | .assign .., h, _, _, _
-  | .cond .., h, _, _, _ | .comma .., h, _, _, _ | .compound .., h, _, _, _ | .generic .., h, _, _, _
+  | .cond .., h, _, _, _ | .comma .., h, _, _, _ | .trailing .., h, _, _, _ | .compound .., h, _, _, _ | .generic .., h, _, _, _
   | .const (.kw _), h, _, _, _ | .const (.ident _), h, _, _, _
   | .const (.float _), h, _, _, _ | .const (.str ..), h, _, _, _ | .const (.punct _), h, _, _, _ => by
     simp [quietE] at h
@@ -84,7 +84,7 @@ theorem volIn_bfBase : ∀ {e : Ast.Expr}, bfBase e = true → volIn dm σ e = s
   | .assign .., h | .comma .., h | .call .., h
   | .index .., h | .postfix .., h | .prefix .., h
   | .cast .., h | .sizeofE _, h | .sizeofT _, h
-  | .alignofT _, h | .generic .., h | .compound .., h => by simp [bfBase] at h
+  | .alignofT _, h | .generic .., h | .trailing .., h | .compound .., h => by simp [bfBase] at h
 
 /-- An expression of the form `pureE` is one of the form `quietE`. -/
 theorem pureE_quietE : ∀ {e : Ast.Expr}, pureE e = true → quietE e = true
@@ -102,7 +102,7 @@ theorem pureE_quietE : ∀ {e : Ast.Expr}, pureE e = true → quietE e = true
     simp [quietE, cstOp_eq, h.1.1, pureE_quietE h.1.2, pureE_quietE h.2]
   | .string _, h | .cond .., h | .assign .., h | .comma .., h | .call .., h
   | .postfix .., h | .prefix .., h | .sizeofE _, h | .sizeofT _, h
-  | .alignofT _, h | .generic .., h | .compound .., h | .const (.kw _), h | .const (.ident _), h
+  | .alignofT _, h | .generic .., h | .trailing .., h | .compound .., h | .const (.kw _), h | .const (.ident _), h
   | .const (.float _), h | .const (.str ..), h | .const (.punct _), h => by simp [pureE] at h
 
 /-- Reading a bit-field through an lvalue without side effects has none. -/
@@ -294,11 +294,13 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
     subst hb
     have hR := ih (.ident x) (n + 1) hn ha ht he
     have hwf := qty_wf _ ht
+    rcases hres : reserved x with _ | _
+    rotate_left
+    · obtain ⟨rfl, q, p, hi⟩ := qty_reserved dm σ hres ht
+      obtain ⟨-, core, -, rfl⟩ := elabExpr_vaStart ha hres hi he
+      exact .value rfl rfl rfl
     have hsh : effectFree v.e = true := by
-      simp only [qty] at ht
-      split at ht
-      · cases ht
-      rename_i hres
+      simp only [qty, hres, Bool.false_eq_true, ↓reduceIte] at ht
       rw [elabExpr] at he
       split at he <;> try contradiction
       · rename_i hx; cases hx; simp [reserved] at hres
@@ -801,7 +803,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
   | .call .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .postfix .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
   | .prefix .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .assign .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
   | .cond .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .comma .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
-  | .compound .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .generic .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .trailing .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .compound .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .generic .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
   | .const (.kw _), _ + 1, _, h, _, _, _, _, _, _, _, _, _
   | .const (.ident _), _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .const (.float _), _ + 1, _, h, _, _, _, _, _, _, _, _, _
   | .const (.str ..), _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .const (.punct _), _ + 1, _, h, _, _, _, _, _, _, _, _, _ => by
@@ -906,9 +908,14 @@ theorem bfRaw_emit (m : Mem) (ev : Event) (p : Pointer) (bit : Nat) :
 gives the same. -/
 theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty dm σ e = some c →
     volIn dm σ e = some false → Quiet fun m => qrun dm σ m e
-  | .ident x, _, _, _, _ => by
+  | .ident x, _, _, ht, _ => by
+    rcases hres : reserved x with _ | _
+    rotate_left
+    · obtain ⟨-, q, p, hi⟩ := qty_reserved dm σ hres ht
+      simp only [qrun, hres, ↓reduceIte, hi]
+      exact ((Quiet.pure _).qconv (vkind_none rfl)).qmap fun _ _ _ => rfl
     intro m v m' fp h
-    simp only [qrun] at h ⊢
+    simp only [qrun, hres, Bool.false_eq_true, ↓reduceIte] at h ⊢
     split at h
     · cases h; exact ⟨rfl, fun _ => rfl⟩
     · cases h; exact ⟨rfl, fun _ => rfl⟩
@@ -1090,7 +1097,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
   | .string _, h, _, _, _ | .sizeofE _, h, _, _, _ | .sizeofT _, h, _, _, _
   | .alignofT _, h, _, _, _ | .call .., h, _, _, _ | .postfix .., h, _, _, _
   | .prefix .., h, _, _, _ | .assign .., h, _, _, _ | .cond .., h, _, _, _
-  | .comma .., h, _, _, _ | .compound .., h, _, _, _ | .generic .., h, _, _, _
+  | .comma .., h, _, _, _ | .trailing .., h, _, _, _ | .compound .., h, _, _, _ | .generic .., h, _, _, _
   | .const (.kw _), h, _, _, _
   | .const (.ident _), h, _, _, _ | .const (.float _), h, _, _, _
   | .const (.str ..), h, _, _, _ | .const (.punct _), h, _, _, _ => by

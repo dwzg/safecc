@@ -656,7 +656,7 @@ theorem elabEffV (hs : PSane dm) (hc : ctx.dm = dm) : ∀ (e : Ast.Expr) (n : Na
   | .prefix .., _, _, _, _, _, _, ha, hok, h1, h2 | .postfix .., _, _, _, _, _, _, ha, hok, h1, h2
   | .call .., _, _, _, _, _, _, ha, hok, h1, h2 | .string _, _, _, _, _, _, _, ha, hok, h1, h2
   | .generic .., _, _, _, _, _, _, ha, hok, h1, h2
-  | .compound .., _, _, _, _, _, _, ha, hok, h1, h2
+  | .trailing .., _, _, _, _, _, _, ha, hok, h1, h2 | .compound .., _, _, _, _, _, _, ha, hok, h1, h2
   | .sizeofE _, _, _, _, _, _, _, ha, hok, h1, h2 | .sizeofT _, _, _, _, _, _, _, ha, hok, h1, h2
   | .alignofT _, _, _, _, _, _, _, ha, hok, h1, h2 =>
     elabEffQ hs hc ha rfl hok h1 h2

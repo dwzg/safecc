@@ -62,8 +62,8 @@ repository has:
   semantics, which reports undefined behaviour. On RV32 the compiler
   takes the program after 64-bit integers have become pairs of words
   (`safecc.Front.Wide`), which is proved but for volatile 64-bit
-  integers, where the lowered program stays within its memory
-  (`driver_compile_exit_wide`);
+  integers, with the memory that the added functions need set aside
+  (`driver_compile_exit_room`);
 - devices: the executable is laid out for a platform with memory-mapped
   devices (`--device BASE:SIZE[:WIDTH]`, `--top ADDR`;
   `Compiler.Layout`), which a program reaches by volatile accesses

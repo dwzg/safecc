@@ -9,7 +9,8 @@ words, and the operations on it become calls of functions. The end-to-end
 theorem for the driver, `driver_compile_exit_init`, covers only programs
 the lowering leaves as they are (`Wide.narrowProg`). This note says how the
 lowering is proved. The theorem without that hypothesis is
-`driver_compile_exit_wide` (`safecc/EndToEndWide.lean`).
+`driver_compile_exit_room` (`safecc/EndToEndWide.lean`); its older form
+`driver_compile_exit_wide` has a premise about the lowered program.
 
 ## The statement
 
@@ -18,8 +19,7 @@ same platform. If `main` of `p1` returns `v`, with enough fuel, and leaves
 the events `evs`, then the run of `low` with enough fuel
 
 1. returns `v` and leaves the events `evs`, or
-2. stops at a *limit* (`Lim`): it is out of memory, or an operation on a
-   pointer fails because of the pointer's provenance.
+2. runs out of memory (`Lim`).
 
 The direction is that of all passes: the source is defined, so the target
 does the same. There is nothing to say about a source with undefined
@@ -28,29 +28,106 @@ signed overflow, a shift by 64, a division by zero, `INT64_MIN / -1`.
 
 ### Why there is a second case
 
-* **Memory.** A call of a function takes a frame and room for its objects
-  (`Platform.frameRoom`, `Mem.fits`). The core program has an operator
-  there, which takes none. So `low` may run out of memory where `p1` does
-  not (§5.2.4.1). For floating-point arithmetic the same thing is in the
-  semantics as a storage (`callStore`); here it is a case of the result.
-* **Provenance.** An integer that is read from the bytes of a pointer
-  (through a union, or a pointer to `long long`) has no provenance in the
-  core semantics (`Mem.decodeInt`). In `low` the same read is one of a
-  structure, whose value is its bytes, and they keep the provenance. If
-  they are stored and read as a pointer again, the pointer of `p1` has
-  none and the one of `low` may have that of an object. When the lifetime
-  of that object has ended, a comparison `p == 0` is undefined in `low`
-  (§6.2.4p2) and not in `p1`. The addresses are the same, and so is what
-  the machine does. The proof relates pointers by their address alone, so
-  it says nothing about which provenance `low` has: only that a fault of
-  this kind is the one thing that can differ.
+A call of a function takes a frame and room for its objects
+(`Platform.frameRoom`, `Mem.fits`). The core program has an operator
+there, which takes none. So `low` may run out of memory where `p1` does
+not (§5.2.4.1). For floating-point arithmetic the same thing is in the
+semantics as a storage (`callStore`); here it is a case of the result.
 
-The theorem for the executable has the hypothesis that the run of `low`
-does not stop at a limit. Limits of provenance can be looked for by running
-`low` in the interpreter (`safecc --run-lowered`); those of memory cannot,
-since that run is not on the platform of the layout. Arithmetic, conversions, missing
-returns, wrong calls and ill-formed programs are not among the limits: a
-lowering that made undefined arithmetic would make the theorem false.
+The case goes away when the core program runs with less memory than `low`.
+The next section says how much less.
+
+Arithmetic, conversions, pointers, missing returns, wrong calls and
+ill-formed programs are not among the cases: a lowering that made
+undefined arithmetic would make the theorem false.
+
+### The room for the functions
+
+The functions that the lowering adds call no function of the program, and
+each other only in one direction, so what they need at a time has a bound.
+`Wide.memNeed` computes it from the program and the frame sizes: `n.1`
+bytes for parameters and objects, `n.2` bytes for frames, the most over all
+added functions with everything they call. `Wide.userPlatform` is the
+platform with that much less: the memory for objects ends `n.1` bytes
+earlier, and `frameRoom` is `n.2` bytes smaller. For a program that is not
+lowered it is the platform itself. `Wide.forTarget_room` says that if
+`main` of `p1` returns on `userPlatform`, then `main` of `low` returns on
+the whole platform, with the same value and events and no second case.
+
+*Why this form.* There were three candidates.
+
+* *A bound as a hypothesis on the run*: "at every call at least `n` bytes
+  are free". It speaks of every state of a run, and the surface semantics
+  has no such notion.
+* *A storage in the semantics*, as for floating point: every operator on
+  64-bit integers takes room. It would change the surface semantics on RV32
+  for something that is a property of this compiler.
+* *A smaller machine.* The C program is the same and the semantics is the
+  same. Only the numbers that say how much memory there is change, and the
+  statement has them already: `room := frameRoom` in the surface program,
+  and the floor in the platform that `InitMem` and `startProgram` take. A
+  reader sees a C program that runs on a machine with a little less stack.
+
+The third is what the theorem has. The numbers are small. For the 28
+programs of `tests/Run` that the lowering changes, `n.1` is at most 392
+bytes and `n.2` at most 2560, and the layout of the driver has 16 MB of
+each.
+
+*What happens without a bound.* `memNeed` is an `Option`. If it were
+`none`, or more than the room for frames, `userPlatform` would be a
+platform on which nothing starts, and the theorem would say nothing. A test
+in `safecc_tests/Wide.lean` checks for every program there that there is a
+bound; that there always is one is not proved.
+
+*The proof* (`Room.lean`). That the functions stay within the bound is
+`safecc.Safe.fineAll`, the theorem of the safe profile about code that
+needs a bounded room (`setAside`). The simulation is stated for a
+proposition `L`, "the lowered program may run out of memory" (`Run`,
+`Does`), and `Spare` says that `L` holds or that the room is set aside, so
+one proof gives both forms. The initial memories are equal but for the
+floor (`startup_lower`).
+
+### Pointers that went through a 64-bit integer
+
+An integer that is read from the bytes of a pointer (through a union, or a
+pointer to `long long`) has no provenance in the core semantics
+(`Mem.decodeInt`). In `low` the same read is one of a structure, whose
+value is its bytes, and they keep the provenance. If they are stored and
+read as a pointer again, the pointer of `p1` has none and the one of `low`
+may have that of an object. This is the only way in which the two come
+apart, and the relation says so: a provenance that a pointer or a byte has
+in `p1` it has in `low` too, and one without may have some in `low`.
+
+For most operations that is enough. An access, `p + n`, `p - q` and
+`p < q` are undefined in `p1` for a pointer without provenance, so there is
+nothing to show. Three things remain.
+
+* **`p == q`, `!p`, `if (p)`** are defined in `p1`, and undefined in `low`
+  when the object has ended (§6.2.4p2). The lowering compares the
+  addresses, `(unsigned)p == (unsigned)q`.
+* **A volatile access to a register of a device** asks for a pointer
+  without provenance (`Interp.isDeviceAccess`). The lowering makes the
+  pointer anew from its address (`freshE`): for a register it has no
+  provenance then, and for an object it has the right one (TS 6010, the
+  conversion exposes the object). Both changes cost a register move or
+  nothing: the executables of `tests/` for RV32 grow by at most 2 %, and
+  most of them not at all.
+* **A pointer whose bytes have different origins** gets a provenance from
+  its address, if the object is exposed (`Mem.decodePtr`). In `low` these
+  bytes might agree, and give another object. Bytes of a pointer and bytes
+  that went through an integer come into one word only when a structure
+  is copied that is not aligned as a word: all else that is copied is
+  whole words, or shorter integers, which have no provenance on either
+  side. So
+  the relation knows for every word which of the two kinds it is
+  (`BsR.word`). `okProg` asks for one of two things: that no structure or
+  union whose alignment is below 4 is copied as a whole, or that no
+  pointer is converted to an integer, so that no object is ever exposed.
+  Of the programs of `tests/` that the lowering changes, one does both,
+  `tests/Run/variadic_small.c`: `va_arg` of `<stdarg.h>` has the conversion
+  `(unsigned long)(ap)`, for types aligned to 16 bytes, and the program reads
+  structures of alignment 2 with it. A macro without the conversion for the
+  other types would bring it in.
 
 ## What is related to what
 
@@ -71,10 +148,12 @@ lowering that made undefined arithmetic would make the theorem false.
   that are not in the image are dead. The identifiers differ, since
   the dead objects of the calls take some.
 * **Bytes.** The same value; what is indeterminate in `p1` may have any
-  value in `low`; the provenance may differ.
+  value in `low`; the provenance is the counterpart (`f`) of the one in
+  `p1`, or there is none in `p1`.
 * **Values.** An integer of 32 bits or less: itself. A 64-bit integer `x`:
   8 bytes with the value of `x` modulo `2^64`. A pointer: one with
-  the same address. A structure: related bytes.
+  the same address and the counterpart of its provenance, if it has one. A
+  structure: related bytes.
 * **Types.** `ty t` has the size and the alignment of `t`: the structure of
   two words has the alignment 8. So layouts, offsets, array strides and
   the initial memory are the same.
@@ -90,8 +169,9 @@ lowering that made undefined arithmetic would make the theorem false.
   objects are outside the fragment (`okProg`). Two ways to include them:
   let the core semantics emit two events on targets of 32 bits (a change
   of a locked definition, and right for the hardware), or relate the
-  traces by splitting. The first is better. It is left open; a volatile
-  object of up to 32 bits, device registers included, is in.
+  traces by splitting. It is left open, with a proposal at the end of this
+  note; a volatile object of up to 32 bits, device registers included, is
+  in.
 
 ## The lowering without temporaries
 
@@ -147,48 +227,139 @@ All files are in `safecc/Front/Wide`.
 7. **Start-up and the program** (`Layout.lean`, `Start.lean`,
    `Program.lean`): both programs start with the same memory
    (`start_rel`), and `forTarget_run` is the statement above for what the
-   driver compiles. Then `safecc/EndToEndWide.lean`.
+   driver compiles.
+8. **The room for the functions** (`Room.lean`): `setAside`, and
+   `forTarget_room` in `Program.lean`. Then `safecc/EndToEndWide.lean`.
 
 ## The fragment
 
 `Wide.okProg` (`Ok.lean`) is computable. It asks for what the elaborator
 gives anyway (the type a conversion names is that of its operand, the two
 arms of `?:` have one type, no floating types, which `Fp.coreProgram` has
-replaced), and excludes volatile objects of 64 bits. The tests of
+replaced, no object of 2 GB or more), and excludes volatile objects of 64
+bits, and programs that both copy structures of an alignment below 4 and
+convert pointers to integers (above). The tests of
 `safecc_tests/Wide.lean` compute it for each of their programs.
 
 ## The hypotheses of the end-to-end theorem
 
-`driver_compile_exit_wide` has the hypotheses of
-`driver_compile_exit_init`, with these differences.
+`driver_compile_exit_room` has the hypotheses of
+`driver_compile_exit_init`, with these differences. It has none about the
+lowered program.
 
 * `hw`: `okProg` in place of `narrowProg`, and only for a program that the
   lowering changes (`Wide.changes`). By computation.
 * `hi`: the memory the source defines (`InitMem`) lists the functions of
   the lowering (`Wide.addedFuns`) before the others. By computation. The
   theorem says in its conclusion that the initializations succeed from it.
-* For a program that is changed, the statement about the process has the
-  premise that no run of the lowered program ends at a limit, for the
-  answers `I` of the devices it is about. One run that returns is enough
-  (`Wide.no_limit`).
+* The start (`hst`), `hi` and the room for frames of the surface program
+  are those of `Wide.userPlatform` (above).
+
+`driver_compile_exit_wide` is the older form. There the C program runs on
+the whole platform, and for a program that is changed the statement about
+the process has the premise that no run of the lowered program runs out of
+memory, for the answers `I` of the devices it is about. One run that
+returns is enough (`Wide.no_limit`). Neither form follows from the other: a
+program that needs the last bytes of the memory may meet the hypotheses of
+this one only. Both have a version for floating types (`_fp`).
 
 What `lower` checks itself is no hypothesis: that no two functions have one
 name, and that no name of the program is one of the lowering.
 `safecc_tests/EndToEndWide.lean` has a program with all of it discharged by
-the kernel, up to the exit status of the process.
+the kernel, up to the exit status of the process, for both forms; for
+`driver_compile_exit_room` that is for all answers of the devices.
 
 ## What is not done
 
-* **Volatile objects of 64 bits** (above): decide how the core semantics
-  counts an access on a target of 32 bits; then `vld` and `vst` are two
-  more made functions, of the kind of `upd`.
-* **Memory.** A bound on what the functions need would give the premise
-  about limits for memory from one on the C program, as `callStore` does
-  for floating-point arithmetic. The functions do not recurse, so the
-  bound is a constant for each.
-* **Provenance.** The second reason for the premise goes away if the
-  proof relates the provenance too, for programs that read no pointer as
-  a 64-bit integer, or if the core semantics reads provenance from the
-  bytes of any integer.
+* **Volatile objects of 64 bits**: the proposal below.
+* **That `memNeed` always has a value** is computed for each program, not
+  proved for all.
 * **The compiler with run-time checks** has a lowering of its own
   (`Checked.lean`). It is tested, not proved.
+
+## Proposal: volatile objects of 64 bits on RV32
+
+Nothing of this is implemented.
+
+### What there is to decide
+
+An access to a volatile object is a side effect (§5.1.2.3p2), and part of
+the observable behaviour (§5.1.2.3p6). What constitutes an access is
+implementation-defined (§6.7.3p7). RV32 has no instruction that loads or
+stores 8 bytes, so the executable makes two accesses of 4 bytes. The core
+semantics and the surface semantics both say that there is one, of 8 bytes
+(`volatileLoad`, `vget`). At a device register the difference is visible:
+the trace of the process has two events, and the device is asked twice.
+So no theorem can include these accesses as the definitions are.
+
+In ordinary memory the end-to-end theorems show no volatile access, since
+`deviceEvents` keeps those that reach a device.
+
+### The choices
+
+**A. One access of 8 bytes, as now.** No definition changes. A 64-bit
+access to a device on RV32 has to be excluded, for example by
+`accepts a 8 = false` for the platforms of RV32: then the access is
+undefined in the core. Objects in ordinary memory could come in if the
+simulation related `deviceEvents` instead of all events. That makes the
+conclusion of the locked `forTarget_run` weaker, and leaves a definition of
+an access that the machine does not meet: it would have to be given up the
+day the theorem shows accesses to ordinary memory.
+
+**B. Two accesses, made by the core semantics.** `volatileLoad` and
+`volatileStore` do one access for each part of register width, the lower
+address first, with the width from the data model.
+- *Locked definitions*: those two, and `vget`, `vput` and `vrdMem` of the
+  surface semantics. Theorem texts stay.
+- *RV64*: the same meaning. No integer is wider than a register, so the new
+  definitions can be proved equal to the old ones there.
+- *Cost*: 30 files of the back end, the safe profile and the lowering
+  mention the two actions. The passes before instruction selection are
+  proved for any kind of integer, so they would have to treat an access as
+  a sequence. After that, `vld` and `vst` are two more made functions to
+  prove.
+
+**C. Two accesses, made by the elaborator.** The core language keeps its
+rule, one access for each `vload` and `vstore`. On a target of 32 bits the
+elaborator writes a read of a 64-bit volatile object as two reads of
+`unsigned int`, the lower address first, and puts the value together; and a
+store as two stores. It does this already for the halves of a volatile
+`long double`.
+- *Locked definitions*: `vget`, `vput` and `vrdMem`, which give one event
+  for each part. The core semantics, the passes and the theorem texts stay.
+- *RV64*: the core program is the same, and the surface definitions are
+  equal to the old ones, by the same argument as in B.
+- *Cost*: `Conv.lean` (`rval`, `assignEV`, `volatileOpEV`, `volatileOnce`),
+  `ElabVol.lean`, `ElabPEffBase.lean` and the lemmas about the three
+  definitions (5 files mention them). The value stored is needed twice, so
+  the elaborator needs a second object of its own beside `.scratch`, which
+  may hold the right operand of `op=` at that time. The lvalue is evaluated
+  twice, so the proved fragment has to ask that it has no side effect, as it
+  does for `op=` on volatile objects now.
+- *The lowering* has no wide `vload` left to translate. `okE` keeps its
+  condition, which every program from the elaborator then meets, and `vld`
+  and `vst` go. A small rule that makes a pair directly from two words keeps
+  the code as short as it is.
+
+**D. Two traces and a relation.** The source has one event, the process two,
+and the theorem says that one trace is the other one split. No definition
+changes, but the conclusion gets a function on traces, and the answers of
+the devices to the source have to be derived from those to the machine,
+which for an answer that changes between the two halves is not one value a
+device gave. It is the hardest to read.
+
+### Recommendation
+
+C. §6.7.3p7 gives the choice to the implementation, and the elaborator is
+where this compiler makes such choices. The definition is then what the
+hardware does, on both targets, and neither the back end nor its locked
+definitions change. B has the same meaning for a user and costs more
+proofs. The first step would be the three definitions with the proof that
+they are the old ones on RV64, in a commit of its own, since they are
+locked.
+
+What a user has to know with B or C, and what the safety manual should say:
+a 64-bit volatile access on RV32 is two accesses, low word first, and is not
+atomic. A 64-bit timer may change between them; the way to read one is high,
+low, high, and again if the high words differ. An interrupt may come between
+them too; interrupts are outside the semantics.

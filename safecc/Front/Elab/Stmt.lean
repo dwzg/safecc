@@ -547,7 +547,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
   let (d, ids) := stripIdents d
   let di ← elabDeclarator fuel info.ty d
   let some x := di.name | err "a function definition without a name"
-  let (.function ret cps variadic) := di.ty.ty
+  let (.function ret cps _) := di.ty.ty
     | err s!"'{x}' is defined with a body but is not a function"
   if x == "main" && info.storage != some "static" && (info.isInline || info.noreturn) then
     err "a declaration of main has a function specifier (C17 6.7.4p4)"
@@ -601,12 +601,17 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
       | none => err s!"the parameter '{p}' is not declared (C17 6.9.1p6)"
   else if !kr.isEmpty then err "declarations of parameters after a parameter type list"
   let cps := if old then params.map fun (_, t) => promoteArg dm t.ty else cps
-  let variadic := !old && variadic
+  -- with a variable number of arguments and more than seven parameters,
+  -- the parameter for the others is the one for those that are not passed
+  -- in registers (`blockPtr`)
+  let variadic := decide (cps.getLast? = some argsTy ∧ cps.length > 8)
+  let cps := if variadic then cps.dropLast else cps
+  params := if variadic then params.dropLast else params
   checkFree x fun
     | .func .. => true
     | _ => false
   let c ← linkName x info.storage true
-  if !di.counts.isEmpty && (old || hasBlock cps variadic) then
+  if !di.counts.isEmpty && (old || hasBlock cps variadic || cps.getLast? == some argsTy) then
     err s!"the function '{x}' has parameters declared with __counted_by, and more parameters \
       than are passed in registers, or a variable number of them"
   bindId x (.func c (← declareFun x c di.ty.ty true (if old then some cps else none) true
@@ -630,7 +635,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
       let some p := name | err "a parameter without a name in a function definition (C17 6.9.1p5)"
       if !(← isComplete t.ty) then err s!"the parameter '{p}' has the incomplete type {t.ty}"
       checkFree p
-      let c ← localName p
+      let c ← localName (paramName p)
       let pt := if old then promoteArg dm t.ty else t.ty
       if pt == t.ty then
         bindId p (.var c t false)

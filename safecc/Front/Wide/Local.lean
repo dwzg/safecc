@@ -12,12 +12,14 @@ allocated, written, read and given back here.
 namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
+
+variable {st : Bool}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
-local notation "RX" => R (ctx := ctx) (ctx' := ctx')
+local notation "RX" => R (st := st) (ctx := ctx) (ctx' := ctx')
 
 /-- A new object of the lowered program. -/
 theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X f m m') {s : Nat} (h0 : 0 < s)
@@ -66,7 +68,10 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
       obtain ⟨⟨_, h1⟩, -⟩ := h.mr.loc x hx
       have := (List.getElem?_eq_some_iff.1 h1).1
       rw [e] at this; exact absurd this (Nat.lt_irrefl _)
-    have hgrow : Grow m' { m' with allocs := m'.allocs ++ [a] } := ⟨fun i c hc => ⟨c, hget hc, rfl, rfl⟩, rfl⟩
+    have hgrow : Grow m' { m' with allocs := m'.allocs ++ [a] } := ⟨fun i c hc => ⟨c, hget hc, rfl, rfl⟩,
+      fun i c d hc hd => by
+        have hd : (m'.allocs ++ [a])[i]? = some d := hd
+        rw [hget hc] at hd; cases hd; exact ⟨rfl, id⟩, rfl, rfl, rfl⟩
     refine ⟨a, hab.trans hbase.symm, by rw [← haa], by rw [← haa], by rw [← haa], by rw [← haa],
       by rw [show (_ : Nat) = b from hbase]; exact hfit.1, by rw [← haa]; simp, hfresh, ?_⟩
     refine { h with
@@ -91,10 +96,10 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
         exact ⟨⟨e, hget h1⟩, h2⟩
     · rcases hinv hc with hc | ⟨rfl, rfl⟩
       · exact h.mr.fit i c hc hl
-      · have h1 := h.mr.floor; have h2 := h.mr.limit
+      · have h2 := h.mr.limit
         have h3 : c.size = s := by rw [← haa]
         rw [hab, h3]
-        exact ⟨by rw [← h1]; exact hfit.2.1, by omega⟩
+        exact ⟨hfit.2.1, by omega⟩
 
 /-- Changes to an object of the lowered program that keep its place. -/
 theorem R.setLoc {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId} {m m' : Mem} {id : AllocId}
@@ -155,7 +160,11 @@ theorem R.setLoc {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId →
     · rw [hbase, hsize]; exact h.mr.fit _ { a with exposed := e0 } k1 (hlive hl)
     · exact h.mr.fit i c hc' hl
   · refine Grow.base ?_ h.base
-    refine ⟨fun j c hc => ?_, rfl⟩
+    refine ⟨fun j c hc => ?_, fun j c d hc hd => ?_, rfl, rfl, rfl⟩
+    rotate_left
+    · rcases hinv hd with ⟨rfl, rfl⟩ | ⟨-, hd⟩
+      · rw [k1] at hc; cases hc; exact ⟨hsize, hlive⟩
+      · rw [hc] at hd; cases hd; exact ⟨rfl, fun h => h⟩
     by_cases hj : j = id
     · subst hj
       rw [k1] at hc; cases hc
@@ -187,10 +196,10 @@ theorem R.killLoc {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId �
 
 /-! ## Values in these objects -/
 
-/-- The bytes `cs` hold the counterpart of the value `v` of the type `t` of
-the core program, in an object of size `s`. -/
-def Holds (ctx' : Ctx Stmt) (t : CType) (v : Value) (s : Nat) (cs : List MemByte) : Prop :=
-  cs.length = s ∧ ∀ m : Mem, ∃ w, decodeVal ctx' (ty .ilp32 t) cs m = .ok (w, m) ∧ VR v w
+/-- The bytes `cs` hold the value `w` of the lowered program, in an object
+of size `s` that has the type `t` in the core language. -/
+def Holds (ctx' : Ctx Stmt) (t : CType) (w : Value) (s : Nat) (cs : List MemByte) : Prop :=
+  cs.length = s ∧ ∀ m : Mem, decodeVal ctx' (ty .ilp32 t) cs m = .ok (w, m)
 
 /-- A value of the type itself. -/
 def Exact : CType → Value → Prop
@@ -198,7 +207,8 @@ def Exact : CType → Value → Prop
   | .pointer .., .ptr _ => True
   | _, _ => False
 
-theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {v w : Value} (hv : VR v w) (he : Exact t v) :
+theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
+    (hv : VR st f n v w) (he : Exact t v) :
     ∃ s bs, 0 < s ∧ sizeAlign c.dm c.tenv t = some (s, s) ∧ bs.length = s ∧
       ∀ m : Mem, encodeVal c t s v m = .ok (bs, m) ∧ decodeVal c t bs m = .ok (v, m) := by
   cases t with
@@ -228,7 +238,7 @@ theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {v w : Value} 
   | pointer q t =>
     cases v with
     | ptr p =>
-      obtain ⟨hlt, -⟩ := hv
+      obtain ⟨-, -, hlt, -, -⟩ := hv
       refine ⟨4, Mem.encodePtr 4 p, by decide, by rw [hd]; rfl, by simp [Mem.encodePtr, Mem.leBytes_length],
         fun m => ⟨rfl, ?_⟩⟩
       simp only [decodeVal, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
@@ -237,46 +247,84 @@ theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {v w : Value} 
     | _ => exact he.elim
   | _ => cases v <;> exact he.elim
 
+/-- The same for the counterpart in the lowered program. -/
+theorem roundtrip' (hc : CtxR st used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
+    (hv : VR st f n v w) (he : Exact t v) {s : Nat} (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
+    ∃ cs, cs.length = s ∧ ∀ m : Mem, encodeVal ctx' (ty .ilp32 t) s w m = .ok (cs, m) ∧
+      decodeVal ctx' (ty .ilp32 t) cs m = .ok (w, m) := by
+  cases t with
+  | int k =>
+    cases v with
+    | int k' x =>
+      obtain rfl : k' = k := he
+      have hsz : s = DataModel.ilp32.sizeOf k' := by
+        simp only [sizeAlign, hc.dm, Option.some.injEq, Prod.mk.injEq] at hs; exact hs.1.symm
+      rw [ty_int]
+      by_cases hk : wide .ilp32 k' = true
+      · obtain ⟨⟨cs, rfl, hcs⟩, -⟩ := hv.wide hk
+        rw [ite_eq_left hk]
+        have h8 := hcs.length
+        rw [width_wide hk] at hsz
+        exact ⟨cs, h8.trans hsz.symm, fun m => ⟨by simp only [encodeVal, S, h8, hsz, ite_true]; rfl, rfl⟩⟩
+      · obtain ⟨rfl, -⟩ := hv.slim (by simpa using hk)
+        rw [ite_eq_right hk]
+        obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (c := ctx') hc.tc.dm (t := .int k') hv rfl
+        have : s' = s := by
+          simp only [sizeAlign, hc.tc.dm, Option.some.injEq, Prod.mk.injEq] at h1; rw [hsz]; exact h1.1.symm
+        subst this
+        exact ⟨bs, h2, h3⟩
+    | _ => exact he.elim
+  | pointer q t =>
+    cases v with
+    | ptr p =>
+      obtain ⟨p', rfl, hp⟩ := hv
+      rw [ty_ptr]
+      obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (st := st) (c := ctx') hc.tc.dm (t := .pointer q (ty .ilp32 t)) (f := f) (n := 0)
+        (v := .ptr ⟨.empty, p'.addr⟩) (w := .ptr ⟨.empty, p'.addr⟩) ⟨_, rfl, by rw [hp.addr]; exact hp.lt, rfl, nofun⟩ trivial
+      have : s' = s := by
+        simp only [sizeAlign, hc.tc.dm, hc.dm, Option.some.injEq, Prod.mk.injEq] at h1 hs; exact h1.1.symm.trans hs.1
+      subst this
+      have hs4 : s' = 4 := by
+        simp only [sizeAlign, hc.dm, Option.some.injEq, Prod.mk.injEq] at hs; exact hs.1.symm
+      subst hs4
+      refine ⟨Mem.encodePtr 4 p', by simp [Mem.encodePtr, Mem.leBytes_length], fun m => ⟨rfl, ?_⟩⟩
+      simp only [decodeVal, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+        Except.pure, Fp.decodePtr_enc m (show 0 < 4 by decide) (q := p') (by rw [hp.addr]; simpa using hp.lt)]
+      rfl
+    | _ => exact he.elim
+  | _ => cases v <;> exact he.elim
+
 /-- A value is stored in an object of the lowered program and can be read
 from it. -/
-theorem storeLoc (hc : CtxR used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
+theorem storeLoc (hc : CtxR st used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
     {m m' : Mem} {id : AllocId} {a : Allocation} (h : RX ⟨(id, a) :: xs, fr⟩ f m m') (hn : ∀ x ∈ xs, x.1 ≠ id)
-    {t : CType} (ht : tyOk t = true) {v w : Value} (hv : VR v w) (he : Exact t v) {s : Nat}
+    {t : CType} (ht : tyOk t = true) {f0 : AllocId → AllocId} {n0 : Nat} {v w : Value} (hv : VR st f0 n0 v w)
+    (he : Exact t v) {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
     (hro : a.readOnly = false) (hsz : a.size = s) (hal : a.base % s = 0) (hlen : a.bytes.length = s) :
-    ∃ cs m1', storeVal ctx' (ty .ilp32 t) ⟨.alloc id, a.base⟩ w m' = .ok ((), m1') ∧ Holds ctx' t v s cs ∧
+    ∃ cs m1', storeVal ctx' (ty .ilp32 t) ⟨.alloc id, a.base⟩ w m' = .ok ((), m1') ∧ Holds ctx' t w s cs ∧
       RX ⟨(id, { a with bytes := cs }) :: xs, fr⟩ f m m1' := by
-  obtain ⟨s', bs, -, hs', hbl, hed⟩ := roundtrip hc.dm hv he
-  rw [hs] at hs'; cases hs'
-  have hfit : Fit t v := by
-    intro k k' x e1 e2; subst e1 e2
-    have : k' = k := he
-    rw [this]
-  obtain ⟨-, cs, h1, h2⟩ := encode_rel hc ht hs hv hfit (hed m).1 m'
-  have hcl : cs.length = s := h2.length.trans hbl
+  obtain ⟨cs, hcl, hed⟩ := roundtrip' hc hv he hs
   obtain ⟨⟨e, k1⟩, -⟩ := h.mr.loc (id, a) List.mem_cons_self
   have hst := store_in (o := 0) (al := s) (bs := cs) k1 hl hk hro (by simp only [hsz]; omega) (by simpa using hal)
   rw [writeAt_all (by simp only [hlen, hcl])] at hst
   have hs2 : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, s) := by
     rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
-  refine ⟨cs, _, storeVal_bytes hs2 h1 hst, ⟨hcl, fun m2 => ?_⟩, ?_⟩
-  · obtain ⟨-, -, -, -, w', g1, g2⟩ := decode_rel hc ht hs h2 hbl (hed m).2 m2
-    exact ⟨w', g1, g2⟩
-  · exact h.setLoc (e := e) (a1 := { a with bytes := cs }) hn rfl rfl rfl (fun h => h) _ (.inl rfl)
+  exact ⟨cs, _, storeVal_bytes hs2 (hed m').1 hst, ⟨hcl, fun m2 => (hed m2).2⟩,
+    h.setLoc (e := e) (a1 := { a with bytes := cs }) hn rfl rfl rfl (fun h => h) _ (.inl rfl)⟩
 
 /-- The value is read. -/
-theorem loadLoc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
-    {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs) {t : CType} (ht : tyOk t = true) {v : Value} {s : Nat}
+theorem loadLoc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+    {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs) {t : CType} (ht : tyOk t = true) {w : Value} {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
-    (hsz : a.size = s) (hal : a.base % s = 0) (hh : Holds ctx' t v s a.bytes) :
-    ∃ w, loadVal ctx' (ty .ilp32 t) ⟨.alloc id, a.base⟩ m' = .ok (w, m') ∧ VR v w := by
+    (hsz : a.size = s) (hal : a.base % s = 0) (hh : Holds ctx' t w s a.bytes) :
+    loadVal ctx' (ty .ilp32 t) ⟨.alloc id, a.base⟩ m' = .ok (w, m') := by
   obtain ⟨⟨e, k1⟩, -⟩ := h.mr.loc (id, a) hx
   have hld := load_in (o := 0) (n := s) (al := s) k1 hl hk (by simp only [hsz]; omega) (by simpa using hal)
   simp only [Nat.add_zero, List.drop_zero, List.take_of_length_le (Nat.le_of_eq hh.1)] at hld
   have hs2 : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, s) := by
     rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
-  obtain ⟨w, g1, g2⟩ := hh.2 m'
-  exact ⟨w, (loadVal_bytes hs2 hld).trans g1, g2⟩
+  exact (loadVal_bytes hs2 hld).trans (hh.2 m')
 
 end
 

@@ -5792,4 +5792,153 @@ def alignOut : List (String × Int) := [
 #guard bothReject "int main(void) { typedef _Alignas(8) char t; return 0; }"
 #guard bothReject "char c; _Alignas(c) char a; int main(void) { return 0; }"
 
+/-! ### Functions with a variable number of arguments (§6.5.2.2p6, p7, §6.9.1p8, §7.16) -/
+
+mutual
+/-- A call of a function of `fs` in the surface semantics, for bodies of
+declarations of objects without an initializer, expression statements and a
+last `return` with a value: what `LCall` says of them, computed. The depth of
+the calls is at most the first argument. -/
+def surfCall (fs : List (String × LFun)) : Nat → String → List SV → Mem → Except Err (Option SV × Mem)
+  | 0, _, _, _ => .error (.ub .missingReturn)
+  | n + 1, g, vs, m =>
+    match fs.lookup g with
+    | none => .error (.ub .notAFunction)
+    | some f =>
+      let tys := f.params.map (·.2)
+      match lalloc dm f.σ.tags m tys with
+      | none => .error (.ub .missingReturn)
+      | some (m, ps) =>
+        match lstores dm f.σ tys ps vs m with
+        | .error u => .error (.ub u)
+        | .ok m => surfItems fs n (f.env (LProg.ofList fs 0).sigs (surfCall fs n) ps fun _ _ => none) m f.body
+/-- The items of such a body, in the scope `σ`. -/
+def surfItems (fs : List (String × LFun)) (n : Nat) (σ : PEnv) (m : Mem) :
+    List Ast.BlockItem → Except Err (Option SV × Mem)
+  | [] => .ok (none, m)
+  | .stmt _ (.expr (some e)) :: rest =>
+    match qdisc dm σ m e with
+    | .ok (_, m, _) => surfItems fs n σ m rest
+    | .error u => .error u
+  | .stmt _ (.return (some e)) :: _ => (qval dm σ m e).map fun r => (some r.1, r.2.1)
+  | .decl _ d :: rest =>
+    match ldecl (lsizeT dm σ) σ.stags σ.tds d with
+    | some (x, t, c, none) =>
+      match lalloc dm σ.tags m [t] with
+      | some (m, [p]) => surfItems fs n (σ.bind x (.obj t c p)) m rest
+      | _ => .error (.ub .missingReturn)
+    | _ => .error (.ub .missingReturn)
+  | _ :: _ => .error (.ub .missingReturn)
+end
+
+/-- The value that `main` of a source text returns by the surface semantics
+(`surfCall`), or whether its behaviour is undefined; and what the
+interpreter says of the core program. -/
+def vaBoth (src : String) : Option (Except Bool Int) × Option Int :=
+  let src := "#include <stdarg.h>\n" ++ src
+  ((lunitIn (fun _ => default) src).map fun r =>
+      match (r.1.map (·.1)).foldl (fun (o : Option (Mem × Nat)) g =>
+          o.bind fun (m, k) => (m.alloc (.function g) 1 1 false []).map fun r => (r.1, k + 1))
+          (some (Mem.empty 64, 0)) with
+      | none => .error false
+      | some (m, _) => match surfCall r.1 16 "main" [] m with
+        | .ok (some v, _) => .ok v.toInt
+        | .ok (none, _) => .error false
+        | .error (.ub _) => .error true
+        | .error .unseq => .error true
+        | .error _ => .error false,
+    coreRun src)
+
+/-- `sum(n, …)` of `n` arguments of type `int`, by recursion, and functions
+that read some arguments. -/
+def vaDs : String := "
+  int vsum(int n, va_list ap) { int x; x = n ? va_arg(ap, int) : 0; return n ? x + 10 * vsum(n - 1, ap) : 0; }
+  int sum(int n, ...) { va_list ap; va_start(ap, n); return vsum(n, ap); }
+  int one(int n, ...) { va_list ap; int r; va_start(ap, n); r = va_arg(ap, int); va_end(ap); return r; }
+  long lon(int n, ...) { va_list ap; long r; va_start(ap, n); r = va_arg(ap, long); va_end(ap); return r; }
+  int cpy(int n, ...) { va_list ap, aq; int r; va_start(ap, n); r = va_arg(ap, int); va_copy(aq, ap);
+    r = r * 10 + va_arg(ap, int); r = r * 10 + va_arg(aq, int); r = r * 10 + va_arg(ap, int); va_end(aq); va_end(ap); return r; }
+  int two(va_list *ap) { return va_arg(*ap, int); }
+  int ptr(int n, ...) { va_list ap; int r; va_start(ap, n); r = two(&ap); r = r * 10 + two(&ap); va_end(ap); return r; }
+  int mix(const char *f, ...) { va_list ap; int r; va_start(ap, f); r = va_arg(ap, unsigned); r = r * 10 + *va_arg(ap, char *);
+    r = r * 10 + (int)va_arg(ap, unsigned long long); r = r * 10 + *(int *)va_arg(ap, void *); va_end(ap); return r; }
+  int non(int n, ...) { return n; }
+  void inc(int *p, ...) { ++*p; } "
+
+/-- Programs of the fragment whose value both semantics give. -/
+def vaIn : List (String × Int) := [
+  ("int main(void) { return sum(3, 1, 2, 3); }", 321),
+  ("int main(void) { return sum(9, 1, 1, 1, 1, 1, 1, 1, 1, 1); }", 111111111),
+  ("int main(void) { return sum(0) + non(4) + non(4, 5, \"x\"); }", 8),
+  -- the default argument promotions, of a bit-field too
+  ("int main(void) { signed char c; unsigned short s; c = -3; s = 65535; return one(0, c) + one(1, s, 9); }", 65532),
+  ("int main(void) { char c; _Bool b; c = 'a'; b = 7; return one(0, c) + one(0, b); }", 98),
+  -- a list copied, and one reached through a pointer to it
+  ("int main(void) { return cpy(0, 1, 2, 3); }", 1223),
+  ("int main(void) { return ptr(0, 4, 5); }", 45),
+  -- the exceptions of §7.16.1.1p2: `unsigned` for an `int`, `char *` for a
+  -- `void *`, and the reverse
+  ("int main(void) { int v; char c; v = 7; c = 2; return mix(\"\", 1, (void *)&c, 3LL, (void *)&v); }", 1237),
+  -- calls in the arguments, each with an object of its own for its arguments
+  ("int main(void) { return sum(2, sum(2, 1, 2), sum(1, sum(1, 5))); }", 71),
+  ("int main(void) { int i; i = 1; return sum(++i, 4, 5); }", 54),
+  ("int main(void) { int i; i = 1; inc(&i); inc(&i, i, 2, 3); return i; }", 3),
+  -- declared before it is defined
+  ("int late(int, ...); int main(void) { return late(1, 2, 3); } int late(int n, ...) { va_list ap; int r; va_start(ap, n); r = va_arg(ap, int); va_end(ap); return n + r; }", 3)]
+#guard vaIn.all fun p => match vaBoth (vaDs ++ p.1) with
+  | (some (.ok v), some w) => v == p.2 && w == p.2
+  | _ => false
+
+/-- Programs of the fragment whose behaviour is undefined, in the surface
+semantics; the core program gives a value (`some`) or is undefined too. -/
+def vaUb : List (String × Option Int) := [
+  -- no next argument, and none at all (§7.16.1.1p2)
+  ("int main(void) { return cpy(0, 1); }", none),
+  ("int main(void) { return one(0); }", none),
+  ("int main(void) { return sum(3, 1, 2); }", none),
+  -- another type than that of the argument (§7.16.1.1p2)
+  ("int main(void) { return (int)lon(0, 1); }", none),
+  -- a list that was not started
+  ("int f(int n, ...) { va_list ap; return va_arg(ap, int); } int main(void) { return f(0, 1); }", none),
+  -- the evaluations of the arguments are unsequenced (§6.5p2, §6.5.2.2p10)
+  ("int f(int n, va_list ap) { return va_arg(ap, int) + va_arg(ap, int); } int g(int n, ...) { va_list ap; va_start(ap, n); return f(n, ap); } int main(void) { return g(0, 1, 2); }", some 3),
+  ("int main(void) { int i; i = 1; return sum(2, i, ++i); }", some 21),
+  ("int main(void) { int i; i = 1; return sum(i++, i); }", some 2),
+  -- a function that is defined with an ellipsis, called through a pointer to
+  -- a function without one (§6.5.2.2p9)
+  ("typedef int (*fp)(int, int); int main(void) { fp p; p = (fp)one; return p(0, 1); }", none)]
+#guard vaUb.all fun p => match vaBoth (vaDs ++ p.1) with
+  | (some (.error true), w) => w == p.2
+  | _ => false
+
+-- outside: arguments that take more than eight bytes, a call through a
+-- pointer to a function with an ellipsis and a declarator of one, a function
+-- whose name is declared again where it is called, more than seven parameters
+def vaOut : List (String × Int) := [
+  ("struct s { int a[3]; }; int f(int n, ...) { va_list ap; va_start(ap, n); return va_arg(ap, struct s).a[2]; } int main(void) { struct s x = {{1, 2, 3}}; return f(0, x); }", 3),
+  ("int f(int n, ...) { return n; } int main(void) { return f(4, 1.0L); }", 4),
+  ("int f(int n, ...) { return n; } int main(void) { return (&f)(4, 1); }", 4),
+  ("int f(int n, ...) { return n; } int main(void) { int (*p)(int, ...) = f; return p(4, 1); }", 4),
+  ("int f(int n, ...) { return n; } int main(void) { int f(int, ...); return f(4, 1); }", 4),
+  ("int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { va_list ap; va_start(ap, i); return va_arg(ap, int) + i; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }", 17)]
+#guard vaOut.all fun p => lunitOf ("#include <stdarg.h>\n" ++ p.1) == none &&
+  coreRunF ("#include <stdarg.h>\n" ++ p.1) == some p.2
+-- arguments of eight bytes that are no integers or pointers
+#guard (lunitOf "union u { int i; }; struct s { short a; char b; }; int f(int n, ...); int main(void) { struct s x = {1, 2}; union u y = {3}; return f(1, x, y, 1.0f, 2.0); } int f(int n, ...) { return n; }").isSome
+#guard lunitOf "int f(int a, char *b, ...); int f(int a, char *b, ...) { return a; } int main(void) { return f(1, 0) + f(1, 0, 0); }" == some ["f", "main"]
+-- fewer arguments than parameters (§6.5.2.2p2)
+#guard bothReject "int f(int n, ...) { return n; } int main(void) { return f(); }"
+#guard bothReject "int f(int n, int m, ...) { return n; } int main(void) { return f(1); }"
+-- a type with an ellipsis is not compatible with one without (§6.7.6.3p15)
+#guard bothReject "int f(int n, ...); int f(int n) { return n; } int main(void) { return f(1); }"
+#guard bothReject "int f(int n); int f(int n, ...) { return n; } int main(void) { return f(1); }"
+#guard bothReject "int f(int n, ...); int f(int n, void *p) { return n; } int main(void) { return f(1, 0); }"
+#guard bothReject "int f(int n, ...); int f(long n, ...) { return n; } int main(void) { return f(1, 0); }"
+#guard bothReject "int f(int n, ...) { return n; } int main(void) { int (*p)(int) = f; return p(1); }"
+-- an argument of type `void` (§6.5.2.2p4), `void` before an ellipsis (§6.7.6.3p10)
+#guard bothReject "void g(void) { } int f(int n, ...) { return n; } int main(void) { return f(1, g()); }"
+#guard bothReject "int f(void, ...) { return 0; } int main(void) { return 0; }"
+-- `va_start` in a function without an ellipsis (§7.16.1.4p1)
+#guard bothReject "#include <stdarg.h>\nint f(int n) { va_list ap; va_start(ap, n); return n; } int main(void) { return f(1); }"
+
 end SemTests

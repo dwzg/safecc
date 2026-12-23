@@ -152,39 +152,39 @@ used. A compound assignment whose left operand cannot be evaluated twice
 calls a function made for its types and operator, and a \lean{switch} calls
 one that gives the number of the label.
 
-The theorem \lean{Wide.forTarget_run} says that when \lean{main} of the core
-program returns an integer, \lean{main} of the lowered program returns it
-too, with the same events, or a run of the lowered program ends at a
-\emph{limit}. There are two kinds. The first is memory: a call needs a frame
-where the operator needed none, so the lowered program may run out of memory
-where the program does not (§5.2.4.1). The second is provenance: a pointer
-stored as bytes and read as a 64-bit integer loses its provenance in the core
-semantics, while the two words of the lowered program keep that of the bytes.
-The proof relates pointers by their addresses alone, so it cannot exclude that
-an operation on such a pointer is undefined in one program and not in the
-other. Undefined arithmetic, a missing return value or an ill-formed program
-is not a limit, so a lowering that introduced one would make the theorem
-false.
+The calls need memory where the operators needed none, so the lowered
+program may run out of it where the program does not (§5.2.4.1). The
+functions do not call each other in a cycle, so what they need has a bound,
+and \lean{Wide.memNeed} computes it from the program. The theorem
+\lean{Wide.forTarget_room} says that when \lean{main} of the core program
+returns an integer on a platform with that much less memory, \lean{main} of
+the lowered program returns it on the whole platform, with the same events.
+For the programs of \lean{tests/Run} it is a very small part of the memory that
+the layout has.
 
-\lean{driver_compile_exit_wide} composes this with the other theorems, up to
+A pointer stored as bytes and read as a 64-bit integer loses its provenance in
+the core semantics, while the two words of the lowered program keep that of
+the bytes. The proof relates the two exactly: the lowered program may have a
+provenance where the program has none, and not the other way round. Where
+that could make a difference, the lowering works on addresses.
+
+\lean{driver_compile_exit_room} composes this with the other theorems, up to
 the exit status and the device accesses of the process, and
-\lean{driver_compile_exit_wide_fp} does so with \lean{float} and
-\lean{double}. For a program that is lowered, both have a hypothesis that the
-theorem of \cref{sec:headline} does not have: that no run of the
-\emph{lowered} program ends at a limit. That is a statement about the output
-of a pass and not about the source, and so weaker than we want. One run that
-returns shows it (\lean{Wide.no_limit}), if it is a run on the platform of the
-layout, with its frames and its stack. \lean{safecc --run-lowered} runs the
-lowered program in the interpreter, but on a platform with room for
-everything, so it can show a limit of the second kind only. A bound on the memory the functions need would
-replace the first half of it; the functions do not recurse.
+\lean{driver_compile_exit_room_fp} does so with \lean{float} and
+\lean{double}. Neither has a hypothesis about the lowered program. The first
+version of the theorem had one, that no run of it ends at a limit, which is a
+statement about the output of a pass and not about the source.
 
 To make the proof possible the lowering was written anew. The old one put
 temporary objects into the blocks of the program, which moved the program's
 own objects to other addresses, and a program can see addresses. In the new
 one every object keeps its address, and what an operation needs besides is in
-objects of the called function, which are dead when it returns. Two things
-are left out. An access to a volatile 64-bit integer is one event of the core
+objects of the called function, which are dead when it returns. Three things
+are left out. A program that both converts a pointer to an integer and copies
+a structure of an alignment below 4 could put a pointer together from pieces of
+different origin. One of our test programs is left out for that: the macro
+\lean{va_arg} has such a conversion, for types aligned to 16 bytes, and the
+program reads small structures with it. An access to a volatile 64-bit integer is one event of the core
 semantics and two loads of the machine, and which of them §6.7.3p7 should
 count on RV32 is not decided. And the compiler with run-time checks still has
 the old lowering, tested and not proved.

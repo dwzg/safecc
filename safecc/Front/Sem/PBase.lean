@@ -646,7 +646,7 @@ theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Qual))
   | .sizeofE e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
   | .sizeofT _ | .alignofT _ => by simp only [iceValS]
   | .string _ | .generic .. | .index .. | .call .. | .member .. | .postfix ..
-  | .compound .. | .prefix .. | .assign .. | .comma .. => by
+  | .trailing .. | .compound .. | .prefix .. | .assign .. | .comma .. => by
     simp only [iceValS]
 
 theorem iceVal_congrE {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
@@ -701,6 +701,37 @@ def argOk : Option Cl → Bool → Bool → CType → Bool
   | some c, nz, nv, t@(.pointer ..) => ptrAsg t c.vt nz nv
   | some c, _, _, t@(.composite ..) => c.vt == t
   | _, _, _, _ => false
+
+/-- The type of a value of the type `t` after the default argument
+promotions (§6.5.2.2p6): an integer after the integer promotions, a
+`float` as a `double`, and any other value as it is. -/
+def argPromote (dm : DataModel) : CType → CType
+  | .int k => .int (dm.promote k)
+  | .float .float => .float .double
+  | t => t
+
+/-- The type of an argument of the classification `c`, for no parameter of
+the function, after the default argument promotions (`argPromote`,
+§6.5.2.2p6). -/
+def trailTy (dm : DataModel) (c : Option Cl) : CType := argPromote dm ((c.map Cl.vt).getD (.int .int))
+
+/-- Whether an argument of the classification `c`, for no parameter of a
+function that takes a variable number of arguments (§6.5.2.2p7), is of the
+fragment: its value, promoted (`argPromote`), has an object type, and an
+object of the type fits in the element of the implementation's array that
+holds it, of eight bytes, aligned so (`qrunTrail`). That leaves out `long
+double`, and structures and unions that are larger. -/
+def trailOk (dm : DataModel) (σ : PEnv) (c : Option Cl) : Bool :=
+  match c with
+  | some cl =>
+    let t := trailTy dm c
+    valTy cl.vt && objTy σ.tags t && aggFree σ c && Elab.oneSlot dm σ.tags t
+  | none => false
+
+theorem trailOk_congr {dm : DataModel} {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq) :
+    trailOk dm σ' = trailOk dm σ := by
+  funext c
+  simp only [trailOk, ht, aggFree_congr ht hq]
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the
 fragment only a cast, in parentheses or not, may be a null pointer
@@ -1203,6 +1234,15 @@ def qmap (r : Mem → Except Err (SV × Mem × BFoot)) (g : Mem → SV → Excep
   let w ← lift (g m1 v)
   pure (w, m1, f)
 
+/-- The value that `va_start` gives its first operand (§7.16.1.4p3): a
+pointer to the first of the arguments of the call of the function that are
+for none of its parameters, as a pointer to `unsigned long long`, the type
+`va_list` of `<stdarg.h>`. It is read from the parameter of the
+implementation, the object at `p`, that holds it (`Elab.argsName`). -/
+def vaStartRun (p : Pointer) : Mem → Except Err (SV × Mem × BFoot) :=
+  qmap (fun m => qconv dm σ (some (.lv Elab.argsTy {})) (.ptr p, m, {}))
+    fun m1 v => pconv dm σ.tags (.int .ullong) m1 v
+
 /-- An evaluation by `r`, then a step `g` on its value that touches no
 bytes but may change the memory otherwise (a conversion of a pointer to
 an integer, which exposes the object, `pToInt`). -/
@@ -1444,6 +1484,26 @@ def qargsCons (r1 : Mem → Except Err (SV × Mem × BFoot))
   let (vs, m2, f2) ← R m1
   if f1.clash f2 then throw .unseq
   pure (v :: vs, m2, f1.union f2)
+
+/-- The object of type `t` that is element `i` of the array of `unsigned
+long long` at `p` where the implementation keeps the arguments of a call
+that are for no parameter (§7.16p3, `Ast.argsDecl`): its address. -/
+def slotRun (t : CType) (p : Pointer) (i : Nat) (m : Mem) : Except Err (SV × Mem × BFoot) := do
+  let q ← lift (padd dm σ m (.int .ullong) p i)
+  let q ← lift (pconv dm σ.tags t m q)
+  pure (q, m, {})
+
+/-- An argument of a call that is for no parameter (§6.5.2.2p7), by `r1`,
+which evaluates it and stores its value where the implementation keeps it,
+and then the ones after it, by `R`: the memory after them, and their
+accesses. The evaluations of the arguments are unsequenced (§6.5.2.2p10), so
+their accesses must not clash (§6.5p2). -/
+def qtrailCons (r1 : Mem → Except Err (Mem × BFoot)) (R : Mem → Except Err (Mem × BFoot)) (m : Mem) :
+    Except Err (Mem × BFoot) := do
+  let (m1, f1) ← r1 m
+  let (m2, f2) ← R m1
+  if f1.clash f2 then throw .unseq
+  pure (m2, f1.union f2)
 
 /-- A call whose value is used: its arguments by `R`, then, after the
 sequence point before the call (§6.5.2.2p10), the function as `call`

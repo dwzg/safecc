@@ -293,7 +293,15 @@ such a designator. A compound literal is an lvalue of the type of its
 object, which is in scope under the name `Ast.nameUnit` gives it
 (§6.5.2.5p4, p5), if its initializer list may initialize an object of that
 type (`linitIOkQ`, §6.5.2.5p2, §6.7.9), with the classifications `qtyTab`
-of the expressions of the list. -/
+of the expressions of the list. The arguments of a call after those for the
+parameters of the function (`Ast.Expr.trailing`, §6.5.2.2p7) are one
+argument, for the parameter that the implementation gives a function that
+takes them (`Elab.argsTy`): there are none, or each may be passed so
+(`qtyTrail`) and the object that keeps them, which `Ast.nameUnit` declares,
+has an element for each, and no more than `ptrdiff_t` counts. The name that
+`va_start` of `<stdarg.h>` gives its first operand the value of
+(§7.16.1.4p3) is a value of the type `va_list`, in a function that has such a
+parameter (`Elab.argsName`). -/
 def qty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
@@ -303,7 +311,12 @@ def qty : Ast.Expr → Option Cl
     | some (k, _) => some (.rv (.float k))
     | none => none
   | .ident x =>
-    if reserved x then none
+    if reserved x then
+      -- `va_start` (§7.16.1.4): where the arguments are that are for no
+      -- parameter of the function
+      match σ.ids Elab.argsName with
+      | some (.obj t _ _) => if t = Elab.argsTy then some (.rv (.pointer {} (.int .ullong))) else none
+      | _ => none
     else match σ.ids x with
       | some (.obj t c _) => if objTy σ.tags t && volTy t c then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
@@ -568,6 +581,16 @@ def qty : Ast.Expr → Option Cl
     match ltyName σ.stags σ.tds tn with
     | some t => szCl dm σ.tags true t
     | none => none
+  -- the arguments of a call after the named ones (§6.5.2.2p7): the pointer
+  -- to the object that keeps them
+  | .trailing x as =>
+    if as.isEmpty then some (.rv Elab.argsTy)
+    else match σ.ids x with
+      | some (.obj (.array (.int .ullong) n) _ _) =>
+        if decide (as.length ≤ n ∧ (n : Int) ≤ dm.maxValue (pdKind dm)) && qtyTrail as then
+          some (.rv Elab.argsTy)
+        else none
+      | _ => none
   | _ => none
 
 /-- Whether the evaluation of an expression of the fragment of the form
@@ -612,13 +635,44 @@ def qtyTab : List Ast.InitItem → List (Ast.Expr × Option Cl)
 to the parameters of the types `ps`: as many, each of which may be
 assigned to an object of the type of its parameter (§6.5.2.2p2, p7,
 §6.5.16.1p1): an integer to an integer, a pointer to a pointer of its
-type. -/
+type. The arguments for no parameter, as one argument (`Ast.Expr.trailing`),
+are for the parameter of the type `Elab.argsTy`, and no other argument is. -/
 def qtyArgs : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
-    argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t && aggFree σ (qty a) && qtyArgs as ts
+    argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t &&
+      (isTrailing a == (t == Elab.argsTy)) && aggFree σ (qty a) && qtyArgs as ts
   | _, _ => false
+
+/-- Whether each of the arguments `as` may be passed for no parameter of a
+function that takes a variable number of arguments (`trailOk`, §6.5.2.2p6,
+p7). -/
+def qtyTrail : List Ast.Expr → Bool
+  | [] => true
+  | a :: as => trailOk dm σ (qty a) && qtyTrail as
 end
+
+/-- The classification of the name that `va_start` uses: that of a value of
+the type `va_list` (§7.16p3). -/
+theorem qty_reserved {x : String} (hr : reserved x = true) {c : Cl} (h : qty dm σ (.ident x) = some c) :
+    c = .rv (.pointer {} (.int .ullong)) ∧ ∃ q p, σ.ids Elab.argsName = some (.obj Elab.argsTy q p) := by
+  simp only [qty, hr, ↓reduceIte] at h
+  split at h
+  · rename_i t q p hi
+    split at h
+    · rename_i ht
+      subst ht
+      cases h
+      exact ⟨rfl, q, p, hi⟩
+    · cases h
+  · cases h
+
+/-- An identifier that is an lvalue is not the name that `va_start` uses. -/
+theorem qty_ident_lv {x : String} {t : CType} {q : Qual} (h : qty dm σ (.ident x) = some (.lv t q)) :
+    reserved x = false := by
+  cases hr : reserved x with
+  | false => rfl
+  | true => cases (qty_reserved dm σ hr h).1
 
 /-- A string literal of the fragment is a character string literal
 (§6.4.5p3, p6). -/
@@ -676,7 +730,11 @@ it. A function designator is converted to the pointer to the function
 (§6.3.2.1p4): to the allocation of the function in the memory (`fnAt`,
 §6.2.4p2). A compound literal initializes its object with the values
 `qrunTab` of the expressions of its list (`linitF`, §6.7.9p23: in the
-order of the list), and designates it (§6.5.2.5p4). -/
+order of the list), and designates it (§6.5.2.5p4). The arguments of a call
+after those for the parameters of the function are stored in the object that
+keeps them (`qrunTrail`, §7.16p3), and the value is the pointer to it, or a
+null pointer where there are none; `va_start` gives a function that pointer
+(§7.16.1.4p3), from its own parameter for it (§6.9.1p10). -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -685,6 +743,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (k, b) => pure (.flt k b, m, {})
     | none => pure (.int 0, m, {})
   | .ident x =>
+    if reserved x then
+      match σ.ids Elab.argsName with
+      | some (.obj _ _ p) => vaStartRun dm σ p m
+      | _ => pure (.int 0, m, {})
+    else
     match σ.ids x with
     | some (.obj _ _ p) => pure (.ptr p, m, {})
     | some (.enumC v) => pure (.int v, m, {})
@@ -988,6 +1051,13 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | _ => pure (.int 0, m, {})
   | .alignofT tn =>
     pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags true)).getD 0), m, {})
+  | .trailing x as =>
+    if as.isEmpty then pure (.ptr .null, m, {})
+    else match σ.ids x with
+      | some (.obj _ _ p) => do
+        let (m1, f) ← qrunTrail m p 0 as
+        pure (.ptr p, m1, f)
+      | _ => pure (.int 0, m, {})
   | _ => pure (.int 0, m, {})
 
 /-- The values of the expressions of an initializer list, those of the
@@ -1009,6 +1079,20 @@ def qrunArgs (m : Mem) : List Ast.Expr → List CType → Except Err (List SV ×
       fun _ w => .ok (argConv dm t w))
       (fun m => qrunArgs m as ts) m
   | _, _ => pure ([], m, {})
+
+/-- The arguments `as` of a call that are for no parameter of the function
+(§6.5.2.2p7), stored in the array at `p` from element `i` on: the memory
+after them, and their accesses. They are evaluated from left to right,
+unsequenced (`qtrailCons`, §6.5.2.2p10); the value of each is converted to
+its promoted type (`argPromote`, §6.5.2.2p6) and stored as an object of that
+type (`slotRun`, §6.5.16.1p2). The store is the implementation's: it is no
+side effect that is pending (`lstoreF`). -/
+def qrunTrail (m : Mem) (p : Pointer) (i : Nat) : List Ast.Expr → Except Err (Mem × BFoot)
+  | [] => pure (m, {})
+  | a :: as =>
+    qtrailCons (fun m => lstoreF dm σ m (trailTy dm (qty dm σ a)) (slotRun dm σ (trailTy dm (qty dm σ a)) p i)
+        (ptrConvRun dm (σ.fpAt dm a) (trailTy dm (qty dm σ a)) (qty dm σ a) fun m => qrun m a >>= qconv dm σ (qty dm σ a)))
+      (fun m => qrunTrail m p (i + 1) as) m
 end
 
 /-- The value of an expression of the fragment, the memory after its

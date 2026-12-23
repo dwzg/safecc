@@ -59,8 +59,8 @@ variable (hT : TC ctx) {m0 : Mem} {fr : Nat} {env : Env} {σ : Store}
 include hT
 
 theorem lv_sound {m : Mem} (hm : Rep ctx m0 fr env σ m) {e : Expr} (h : lvOk σ e) :
-    Run (fun f => evalLv ctx env f e) m fun p m' => p = lvPtr env e ∧ m' = m := by
-  have hvar : ∀ {x c}, σ.lookup x = some c → Run (fun f => evalLv ctx env f (.var x)) m fun p m' =>
+    Run True (fun f => evalLv ctx env f e) m fun p m' => p = lvPtr env e ∧ m' = m := by
+  have hvar : ∀ {x c}, σ.lookup x = some c → Run True (fun f => evalLv ctx env f (.var x)) m fun p m' =>
       p = (env.lookup x).getD .null ∧ m' = m := fun {x c} hx => by
     obtain ⟨p, hp, -⟩ := hm.cells.lookup hx
     refine Run.succ (d := fun _ => act (lookupVar ctx env x)) (fun f => by rw [evalLv]) ?_
@@ -485,7 +485,7 @@ enough fuel, gives the value and leaves dead objects, or stops at a
 limit. -/
 def Calls (ctx : Ctx Stmt) (g : Ident) (s : HFn) : Prop :=
   ∃ p, ctx.funPtrs.lookup g = some p ∧ ∀ hs vs, s.pre hs → HAs hs vs → ∀ m, Fp.Base ctx m →
-    Run (fun f => callFun ctx f s.ty (.ptr p) vs) m fun r m' => HR (s.val hs) r ∧ Dead m m'
+    Run True (fun f => callFun ctx f s.ty (.ptr p) vs) m fun r m' => HR (s.val hs) r ∧ Dead m m'
 
 section
 variable (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls ctx g s)
@@ -503,7 +503,7 @@ include hT hF hb
 mutual
 /-- An expression has the value `ev`, if `ok` holds. -/
 theorem ev_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem}, Rep ctx m0 fr env σ m → ok F σ e →
-    Run (fun f => evalRv ctx env f e) m fun r m' => HR (ev F σ e) r ∧ Rep ctx m0 fr env σ m'
+    Run True (fun f => evalRv ctx env f e) m fun r m' => HR (ev F σ e) r ∧ Rep ctx m0 fr env σ m'
   | .intConst k v, env, σ, m, hm, h => by
     simp only [ok] at h
     refine Run.succ (d := fun _ => act (constVal ctx k v)) (fun f => by rw [evalRv]) (Run.act ?_)
@@ -655,7 +655,7 @@ theorem ev_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem}, Rep ctx m0
   | .ptrAssignAdd .., _, _, _, _, h | .vload .., _, _, _, _, h | .vstore .., _, _, _, _, h
   | .comma .., _, _, _, _, h => by simp only [ok] at h
 theorem evs_sound : ∀ (es : List Expr) {env : Env} {σ : Store} {m : Mem}, Rep ctx m0 fr env σ m →
-    oks F σ es → Run (fun f => evalArgs ctx env f es) m fun rs m' =>
+    oks F σ es → Run True (fun f => evalArgs ctx env f es) m fun rs m' =>
       HAs (evs F σ es) rs ∧ Rep ctx m0 fr env σ m'
   | [], env, σ, m, hm, _ =>
     Run.succ (d := fun _ => pure []) (fun f => by rw [evalArgs]) (Run.pure ⟨by simp [evs, HAs], hm⟩)
@@ -675,7 +675,7 @@ end
 /-- What an assignment does. -/
 theorem wpX_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem} {Q : Store → Prop},
     Rep ctx m0 fr env σ m → wpX F σ Q e →
-    Run (fun f => evalRv ctx env f e) m fun _ m' => ∃ σ', Rep ctx m0 fr env σ' m' ∧ Q σ'
+    Run True (fun f => evalRv ctx env f e) m fun _ m' => ∃ σ', Rep ctx m0 fr env σ' m' ∧ Q σ'
   | .assign t l r, env, σ, m, Q, hm, h => by
     simp only [wpX] at h
     obtain ⟨h1, h2, hQ⟩ := h
@@ -787,8 +787,8 @@ theorem run_stmt {env : Env} {s : Stmt} {d : Nat → M Outcome} {m : Mem} {Q : E
     (h : ∀ f, execStmt ctx env (f + 1) s none = d f >>= fun o =>
       match o with
       | .goto l => if s.catches l then execStmt ctx env f s (some (.named l)) else pure o
-      | o => pure o) (hd : Run d m (PostS ctx m0 fr env Q)) :
-    Run (fun f => execStmt ctx env f s none) m (PostS ctx m0 fr env Q) := by
+      | o => pure o) (hd : Run True d m (PostS ctx m0 fr env Q)) :
+    Run True (fun f => execStmt ctx env f s none) m (PostS ctx m0 fr env Q) := by
   refine Run.succ (d := fun f => d f >>= fun o =>
       match o with
       | .goto l => if s.catches l then execStmt ctx env f s (some (.named l)) else pure o
@@ -862,7 +862,7 @@ include hT hF hb
 
 /-- A statement does what `wp` says. -/
 theorem wp_sound : ∀ (s : Stmt) {env : Env} {σ : Store} {Q : End → Store → Prop} {m : Mem},
-    Rep ctx m0 fr env σ m → wp F s σ Q → Run (fun f => execStmt ctx env f s none) m (PostS ctx m0 fr env Q)
+    Rep ctx m0 fr env σ m → wp F s σ Q → Run True (fun f => execStmt ctx env f s none) m (PostS ctx m0 fr env Q)
   | .skip, env, σ, Q, m, hm, h => by
     refine run_stmt (d := fun _ => pure .normal) (fun f => by rw [execStmt.eq_def]; rfl) ?_
     exact Run.pure ⟨.norm, σ, rfl, hm, h⟩
@@ -914,7 +914,7 @@ theorem wp_sound : ∀ (s : Stmt) {env : Env} {σ : Store} {Q : End → Store �
     have e0 : allocObjects ctx env ds = ds.foldlM (allocStep ctx) (env, []) := rfl
     rcases allocs_sound hT ds env [] σ m hm (fun d hd => List.all_eq_true.1 hds d hd)
       with h' | ⟨es, ids, m1, g1, g2, g3, g4⟩
-    · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) (by rw [e0]; exact h') trivial)) ?_
+    · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) (by rw [e0]; exact h') trivial trivial)) ?_
       intro _ _ hf; exact hf.elim
     refine Run.bind (Run.act (P := fun r m' => r = (es ++ env, ids) ∧ m' = m1)
       (.ok (by rw [e0, g1, List.append_nil]) ⟨rfl, rfl⟩)) ?_
@@ -960,8 +960,8 @@ theorem wp_sound : ∀ (s : Stmt) {env : Env} {σ : Store} {Q : End → Store �
     obtain ⟨I, n, hI, hstep⟩ := h
     have step : ∀ n (σ : Store) (m : Mem), Rep ctx m0 fr env σ m → I n σ →
         (∀ k (σ : Store) (m : Mem), n = k + 1 → Rep ctx m0 fr env σ m → I k σ →
-          Run (fun f => execStmt ctx env f (.for (some c) (some st) b) none) m (PostS ctx m0 fr env Q)) →
-        Run (fun f => execStmt ctx env f (.for (some c) (some st) b) none) m (PostS ctx m0 fr env Q) := by
+          Run True (fun f => execStmt ctx env f (.for (some c) (some st) b) none) m (PostS ctx m0 fr env Q)) →
+        Run True (fun f => execStmt ctx env f (.for (some c) (some st) b) none) m (PostS ctx m0 fr env Q) := by
       intro n σ m hm hI ih
       refine run_stmt (d := fun f => evalRv ctx env f c >>= fun v => act (truth v) >>= fun t =>
         if t then execStmt ctx env f b none >>= fun o =>
@@ -1132,7 +1132,7 @@ theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls
     simp only [lookupFun, hid, hf, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
       StateT.get, pure, Except.pure, e2, e3, beq_self_eq_true, ite_true, StateT.pure]
   by_cases hroom : ctx.platform.frameRoom < m.frames + ctx.platform.frame fd.name
-  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial)) (fun _ _ h => h.elim)
+  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial trivial)) (fun _ _ h => h.elim)
     simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk]
     simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
       Except.pure, hroom, throw, throwThe, MonadExceptOf.throw, StateT.lift]
@@ -1144,7 +1144,7 @@ theorem FnOk.calls (hT : TC ctx) {F : Fns} (hF : ∀ g s, F g = some s → Calls
   generalize ({ m with frames := m.frames + ctx.platform.frame fd.name } : Mem) = m1 at *
   have htys' : (fd.type != fd.type ∨ fd.params.length != vs.length) ↔ False := by simp [hal]
   rcases allocs_sound hT fd.params [] [] [] m1 hm1 hpt with h' | ⟨es, ids, m2, g1, g2, g3, g4⟩
-  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial)) (fun _ _ h => h.elim)
+  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial trivial)) (fun _ _ h => h.elim)
     have h'' : allocObjects ctx [] fd.params m1 = .error .outOfMemory := h'
     simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
       hpush, bindParams, htys', ite_false, h'']

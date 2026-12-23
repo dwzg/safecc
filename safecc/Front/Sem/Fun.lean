@@ -238,6 +238,16 @@ def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Optio
   | [.mk [.prim "void"] (.mk [] .none)] => some []
   | ps => ps.mapM (lparam dm ec st td)
 
+/-- The parameters of a function definition of the fragment (`lparams`),
+whose parameter type list ends in `, ...` where `va` (`lellipsis`,
+§6.7.6.3p9). The arguments of a call after those for the parameters are then
+reached through one more parameter (§7.16p3), of the implementation, which
+points to them: the object `Elab.argsName`, whose name no identifier is. -/
+def lparamsV (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
+    (td : String → Option (CType × Qual)) (va : Bool) (ps : List Ast.Param) :
+    Option (List (String × CType × Bool)) :=
+  (lparams dm ec st td ps).bind (lellipsis va (Elab.argsName, Elab.argsTy, false))
+
 /-- What a function definition has of its parameters `ps` (`lparams`): their
 identifiers and types, which are those of the function's type
 (§6.7.6.3p15), and the identifiers of those that are `const`-qualified. -/
@@ -256,7 +266,9 @@ def lregs : Ast.Declarator → List String
 §6.7.6.3): declaration specifiers that name a type (`lbaseP`) and
 pointer declarators whose qualifiers are `const` (`ptrDecl`), of a type that
 is not an array type (`retTy`, §6.7.6.3p1), whose unqualified version the
-function returns (§6.7.6.3p5: `const int f(void)` returns an `int`), and a function declarator with a parameter type list without `, ...`; or the
+function returns (§6.7.6.3p5: `const int f(void)` returns an `int`), and a
+function declarator with a parameter type list, which may end in `, ...`
+(`lparamsV`); or the
 specifier `void` (`voidSpecs`) and no pointer declarator, for a function
 that returns `void` (§6.9.1p3); or a function that returns a pointer to a
 function, `T (*x(params))(params')`: such a function declarator with a
@@ -267,14 +279,14 @@ parameters, and which of them are `const`-qualified (`lpsplit`). -/
 def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List (String × CType) × List String)
-  | .mk ptrs (.func (.ident x) params false) =>
+  | .mk ptrs (.func (.ident x) params va) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 then
-        (lparams dm ec st td params).map fun ps => (x, (ptrDecl tc0 ptrs).1, lpsplit ps)
+        (lparamsV dm ec st td va params).map fun ps => (x, (ptrDecl tc0 ptrs).1, lpsplit ps)
       else none
     | none =>
-      if voidSpecs specs && ptrs.isEmpty then (lparams dm ec st td params).map fun ps => (x, .void, lpsplit ps)
+      if voidSpecs specs && ptrs.isEmpty then (lparamsV dm ec st td va params).map fun ps => (x, .void, lpsplit ps)
       else none
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
@@ -388,7 +400,8 @@ def lretTy (E : TypeEnv) : CType → Bool
 /-- The function definitions of the fragment (§6.9.1), in the scope of
 the identifiers `σ`, the function among them (§6.2.1p4): the function
 returns `void`, a scalar type, or a structure or union type (`lretTy`,
-§6.9.1p3); it has at most eight parameters, of distinct identifiers
+§6.9.1p3); it has at most eight parameters, that for the arguments after
+the others (`lparamsV`) among them, of distinct identifiers
 (§6.7p3), which may be used in expressions, of scalar, structure or union
 object types of the fragment (`valTy`) whose sizes fit in `ptrdiff_t`
 (`ldeclOk`, §6.9.1p9); a structure or union is passed and returned by
@@ -1597,7 +1610,9 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
   | .const (.char v _) => some (.int v)
   | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
   | .ident x =>
-    match σ.ids x with
+    -- the value of `va_start` is no constant
+    if reserved x then none
+    else match σ.ids x with
     | some (.obj _ _ p) => if p = ptrs x ∧ (tab x).isSome then some (.obj x 0) else none
     | some (.enumC v) => some (.int v)
     -- a function designator: the pointer to the function (§6.3.2.1p4)
@@ -1852,6 +1867,7 @@ def lanyE (p : Ast.Expr → Bool) : Ast.Expr → Bool
   | e@(.generic c as) => p e || lanyE p c || lanyG p as
   | e@(.index a b) | e@(.binary _ a b) | e@(.assign _ a b) | e@(.comma a b) => p e || lanyE p a || lanyE p b
   | e@(.call f as) => p e || lanyE p f || lanyL p as
+  | e@(.trailing _ as) => p e || lanyL p as
   | e@(.compound _ items _) => p e || lanyIs p items
   | e@(.cond c a b) => p e || lanyE p c || lanyE p a || lanyE p b
 
