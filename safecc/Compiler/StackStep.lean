@@ -296,10 +296,18 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
       cases o with
       | call d fty f args =>
         dsimp only [Stack.trInstr] at h ⊢
+        obtain ⟨fv, M1, h1, h⟩ := rbind_ok h
         obtain ⟨e1, e2⟩ := rpure_ok h
         subst e1 e2
-        rw [view_rg hr _ (hsp f (by simp [Allocate.Instr.temps, Allocate.Instr.uses,
-          Allocate.Op.uses]))]
+        obtain ⟨rfl, hfv⟩ := Raw.callee_ok ctx h1
+        have h1' : Raw.callee (tctx sz ctx) (Raw.view R' a.slots) f (TM top S0 M') =
+            .ok (fv, TM top S0 M') := by
+          have e := Raw.callee_congr ctx (ctx' := tctx sz ctx) rfl (r := Raw.view R a.slots)
+            (r' := Raw.view R' a.slots) (f := f) fun t ht => view_rg hr _ (hsp t (by
+              simp [Allocate.Instr.temps, Allocate.Instr.uses, Allocate.Op.uses, ht]))
+          rw [e]
+          exact hfv _
+        rw [rbind_of h1']
         refine ⟨_, rfl, _, .call (.cons hfr hE ⟨rfl, hok, rfl, hl', rfl, henv, hsc, hdep, hwf⟩)
           ?_, hg, hp⟩
         rw [top_frame]

@@ -215,8 +215,9 @@ def step : State → Act State
       | .jump n s => do
         let regs ← free ctx n regs
         pure (.run { a with pc := s } regs stk)
-      | .op (.call _ fty f _) s =>
-        pure (.call fty (r f) regs ({ a with pc := s } :: stk))
+      | .op (.call _ fty f _) s => do
+        let fv ← Raw.callee ctx r f
+        pure (.call fty fv regs ({ a with pc := s } :: stk))
       | .op o s => do
         let v ← Raw.Op.eval ctx [] r o
         let w := Raw.setDest regs a.slots o.dest v

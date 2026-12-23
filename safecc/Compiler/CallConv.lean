@@ -11,11 +11,13 @@ calling-convention language (`safecc.Compiler.Abi`); see
 `docs/planning/04-compiler.md`, pass 6. Each node keeps its index; the
 extra instructions go after the last node, as in pass 4.
 
-* **Calls.** `call d fty f args` becomes: copy every argument and `f` to a
-  *staging* slot, copy the staged arguments to `a0`, `a1`, …, call through
-  the staged `f`, and copy `a0` to `d`. Staging first means that no
-  argument register is written before every argument has been read, so the
-  order of the copies does not matter. At most eight arguments are
+* **Calls.** `call d fty f args` becomes: copy the arguments to `a0`,
+  `a1`, …, call `f`, and copy `a0` to `d`. If an argument, or the pointer
+  `f`, is in one of the registers this writes, every argument and `f` are
+  first copied to a *staging* slot, and from there. Then no argument
+  register is written before every argument has been read, so the order of
+  the copies does not matter (`direct`). A function that is called by its
+  name needs no copy. At most eight arguments are
   supported (the psABI passes further ones on the stack).
 * **Callee-saved registers** (RISC-V ELF psABI, "Integer Register
   Convention"): the registers `s0`–`s11` that a function mentions are
@@ -57,13 +59,23 @@ def saveOps (g : Graph) : List Op :=
 def restoreOps (g : Graph) : List Op :=
   (saved g).zipIdx.map fun (r, j) => .mv r (saveSlot g j)
 
+/-- Whether the arguments `args` of a call of `f` can be copied to the
+argument registers in any order: none of them, nor the pointer to the
+called function, is in a register the copies write. -/
+def direct (f : Flat.Callee) (args : List Loc) : Bool :=
+  (f.temps ++ args).all fun l => !(10 ≤ l && l < 10 + args.length)
+
 /-- The operations of a call. -/
-def callOps (g : Graph) (d : Loc) (fty : safecc.C.CType) (f : Loc) (args : List Loc) :
+def callOps (g : Graph) (d : Loc) (fty : safecc.C.CType) (f : Flat.Callee) (args : List Loc) :
     List Op :=
-  args.zipIdx.map (fun (a, i) => .mv (stageSlot g i) a) ++
-    [.mv (stageSlot g args.length) f] ++
-    (List.range args.length).map (fun i => .mv (Abi.argReg i) (stageSlot g i)) ++
-    [.call (Abi.argReg 0) fty (stageSlot g args.length) [], .mv d (Abi.argReg 0)]
+  if direct f args then
+    args.zipIdx.map (fun (a, i) => .mv (Abi.argReg i) a) ++
+      [.call (Abi.argReg 0) fty f [], .mv d (Abi.argReg 0)]
+  else
+    args.zipIdx.map (fun (a, i) => .mv (stageSlot g i) a) ++
+      f.temps.map (fun l => .mv (stageSlot g args.length) l) ++
+      (List.range args.length).map (fun i => .mv (Abi.argReg i) (stageSlot g i)) ++
+      [.call (Abi.argReg 0) fty (f.map fun _ => stageSlot g args.length) [], .mv d (Abi.argReg 0)]
 
 /-- Operations followed by a final instruction: the first instruction, and
 the rest, which go from node `next` on. -/
@@ -109,13 +121,17 @@ the operations that restore the saved registers at every return, each in
 time linear in the function. `trBodyFast` computes them once. -/
 
 /-- `callOps` with the first free location `b`. -/
-def callOpsAt (b : Nat) (d : Loc) (fty : safecc.C.CType) (f : Loc) (args : List Loc) :
+def callOpsAt (b : Nat) (d : Loc) (fty : safecc.C.CType) (f : Flat.Callee) (args : List Loc) :
     List Op :=
   let stage (i : Nat) : Nat := b + Loc.calleeRegs.length + i
-  args.zipIdx.map (fun (a, i) => .mv (stage i) a) ++
-    [.mv (stage args.length) f] ++
-    (List.range args.length).map (fun i => .mv (Abi.argReg i) (stage i)) ++
-    [.call (Abi.argReg 0) fty (stage args.length) [], .mv d (Abi.argReg 0)]
+  if direct f args then
+    args.zipIdx.map (fun (a, i) => .mv (Abi.argReg i) a) ++
+      [.call (Abi.argReg 0) fty f [], .mv d (Abi.argReg 0)]
+  else
+    args.zipIdx.map (fun (a, i) => .mv (stage i) a) ++
+      f.temps.map (fun l => .mv (stage args.length) l) ++
+      (List.range args.length).map (fun i => .mv (Abi.argReg i) (stage i)) ++
+      [.call (Abi.argReg 0) fty (f.map fun _ => stage args.length) [], .mv d (Abi.argReg 0)]
 
 /-- `trNode` with the first free location `b` and the operations
 `restore` that restore the saved registers. -/

@@ -31,7 +31,7 @@ private def add : Graph :=
 
 /-- `t0 := 1; t1 := &f; t2 := t1(); t3 := t0 + t2; return t3`. -/
 private def call : Graph :=
-  { code := #[.op (.li 0 1) 1, .op (.lfun 1 "f") 2, .op (.call 2 .void 1 []) 3,
+  { code := #[.op (.li 0 1) 1, .op (.lfun 1 "f") 2, .op (.call 2 .void (.tmp 1) []) 3,
               .op (.alu .add 3 0 2) 4, .ret (some 3)],
     entry := 0 }
 

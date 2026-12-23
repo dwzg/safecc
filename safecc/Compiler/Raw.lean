@@ -279,6 +279,30 @@ def funcVal (f : Ident) : Act Nat :=
   | some p => pure p.addr
   | none => stuck "raw: unknown function"
 
+/-- The address of the function a call calls (`Sel.callee`). -/
+def callee (r : Regs) : Flat.Callee → Act Val
+  | .tmp t => pure (r t)
+  | .fn f => do return .int (← funcVal ctx f)
+
+/-- The callee's address does not depend on the memory. -/
+theorem callee_ok {r : Regs} {f : Flat.Callee} {M M' : Mem} {v : Val}
+    (h : callee ctx r f M = .ok (v, M')) : M' = M ∧ ∀ M1, callee ctx r f M1 = .ok (v, M1) := by
+  cases f with
+  | tmp t => cases h; exact ⟨rfl, fun _ => rfl⟩
+  | fn g =>
+    unfold callee funcVal at h ⊢
+    cases hg : ctx.funPtrs.lookup g with
+    | none => simp only [hg] at h; cases h
+    | some p => simp only [hg] at h ⊢; cases h; exact ⟨rfl, fun _ => rfl⟩
+
+/-- The callee's address depends on the location that holds it, and on
+where the functions are. -/
+theorem callee_congr {C : Type} {ctx' : Ctx C} (hp : ctx'.funPtrs = ctx.funPtrs) {r r' : Regs}
+    {f : Flat.Callee} (h : ∀ t ∈ f.temps, r' t = r t) : callee ctx' r' f = callee ctx r f := by
+  cases f with
+  | tmp t => simp only [callee, h t (List.mem_singleton_self t)]
+  | fn g => simp only [callee, funcVal, hp]
+
 /-- Take the frame of a call of `f` (`Interp.pushFrame`, §5.2.4.1). -/
 def pushFrame (f : Fun B) : Act Unit := do
   let m ← get
@@ -428,8 +452,9 @@ def step : State → Act State
       | .jump k s => do
         let c ← closeScopes k a.env a.scopes
         pure (.run { a with pc := s, env := c.1, scopes := c.2 } regs stk)
-      | .op (.call _ fty f _) s =>
-        pure (.call fty (r f) regs ({ a with pc := s } :: stk))
+      | .op (.call _ fty f _) s => do
+        let fv ← callee ctx r f
+        pure (.call fty fv regs ({ a with pc := s } :: stk))
       | .op o s => do
         let v ← Op.eval ctx a.env r o
         let w := setDest regs a.slots o.dest v

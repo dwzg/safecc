@@ -35,19 +35,19 @@ variable (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (B FB top : Nat)
 
 /-- The items of a function's nodes. -/
 abbrev its (f : Stk.FunDef) : Array (List Emit.Item) :=
-  items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
+  items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx c) f
 
 /-- The address of node `n` of `f`, placed at `bf`. -/
 def nodeAddr (f : Stk.FunDef) (bf n : Nat) : Nat :=
-  bf + nodeOff (Emit.orderOf f.body) (its t ctx f) n
+  bf + nodeOff (Emit.orderOf f.body) (its t ctx c f) n
 
 /-- Function `f` is placed at `bf`: each node's items at its address. -/
 def Placed (f : Stk.FunDef) (bf : Nat) : Prop :=
-  bf % 4 = 0 ∧ c.halt < bf ∧ (∀ n, n ≤ (its t ctx f).size → nodeAddr t ctx f bf n < 2 ^ t.xlen) ∧
-  ∀ n (hn : n < (its t ctx f).size) j (hj : j < (its t ctx f)[n].length),
-    c.code (nodeAddr t ctx f bf n + 4 * j) =
-      some ((its t ctx f)[n][j] (nodeAddr t ctx f bf) (nodeAddr t ctx f bf n + 4 * j)) ∧
-    nodeAddr t ctx f bf n + 4 * j + 4 < 2 ^ t.xlen
+  bf % 4 = 0 ∧ c.halt < bf ∧ (∀ n, n ≤ (its t ctx c f).size → nodeAddr t ctx c f bf n < 2 ^ t.xlen) ∧
+  ∀ n (hn : n < (its t ctx c f).size) j (hj : j < (its t ctx c f)[n].length),
+    c.code (nodeAddr t ctx c f bf n + 4 * j) =
+      some ((its t ctx c f)[n][j] (nodeAddr t ctx c f bf) (nodeAddr t ctx c f bf n + 4 * j)) ∧
+    nodeAddr t ctx c f bf n + 4 * j + 4 < 2 ^ t.xlen
 
 /-- The size of a function's frame, from its prologue. -/
 def fsz (f : Stk.FunDef) : Nat := ((Emit.frameOf f.body).getD 0).toNat
@@ -77,16 +77,16 @@ def RaAt (s : State) (e r : Nat) : Prop :=
 
 /-- Whether `f` jumps with two instructions (`Emit.isFar`). -/
 abbrev far (f : Stk.FunDef) : Bool :=
-  Emit.isFar t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
+  Emit.isFar t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx c) f
 
 /-- The items of node `n` of `f`, which holds `i`. -/
 abbrev trI (f : Stk.FunDef) (n : Nat) (i : Stk.Instr) : List Emit.Item :=
-  Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) i
+  Emit.trInstr t.xlen (Emit.envOf t ctx c) (wb t) f.ret (far t ctx c f) (Emit.fallsTo (Emit.orderOf f.body) n) i
 
 /-- The items of a node `n` of `f` with straight-line instructions `l`
 that continues at `s` (`Emit.seq`). -/
 abbrev sq (f : Stk.FunDef) (n : Nat) (l : List Instr) (s : Nat) : List Emit.Item :=
-  Emit.seq (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) l s
+  Emit.seq (far t ctx c f) (Emit.fallsTo (Emit.orderOf f.body) n) l s
 
 /-- Address `r` holds a jump to `target` (`Emit.goto`): a `jal`, or
 `auipc t4` and `jalr x0`, which are the instructions of a trampoline. -/
@@ -106,7 +106,7 @@ inductive SK (s : State) : Nat → Nat → Nat → List Activation → Prop
   | cons {a : Activation} {e r q : Nat} {stk : List Activation} {bf r' : Nat} :
       SK s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
       a.pc < a.fd.body.code.size → closed a.fd a.pc = false →
-      RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx a.fd bf a.pc) →
+      RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx c a.fd bf a.pc) →
       SK s (e + fsz a.fd) r' (q + ctx.platform.frame a.fd.name) (a :: stk)
 
 /-- The registers. The stack pointer stays above the first page and at or
@@ -137,20 +137,29 @@ structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   floor : max 4096 ctx.platform.floor ≤ top
   fl : M.floor = ctx.platform.floor
 
+/-- Address `p` holds a call of the code at `e` (`Emit.callTo`) that
+returns to `r`, just past it: a `jal ra`, or `auipc ra` and `jalr ra`. -/
+def CallsAt (p e r : Nat) : Prop :=
+  (c.code p = some (.jal Emit.ra ((e : Int) - p)) ∧ r = p + 4) ∨
+  (c.code p = some (.auipc Emit.ra (((e : Int) - p - Int.bmod ((e : Int) - p) 4096) / 4096)) ∧
+    c.code (p + 4) = some (.jalr Emit.ra Emit.ra (Int.bmod ((e : Int) - p) 4096)) ∧ r = p + 8)
+
 /-- Where the machine is at a call: at the start, at `main`'s trampoline
-with the return address where the machine stops; otherwise at the caller's `jalr` through the
-register that holds the callee's address, returning just past it. -/
+with the return address where the machine stops; otherwise at the caller's
+`jalr` through the register that holds the callee's address, or at its
+call of the callee's entry node (`CallsAt`), returning just past it. -/
 def CallAt (fv : Raw.Val) (R : Raw.Regs) (stk : List Activation) (r : Nat) (s : State) : Prop :=
   (stk = [] ∧ r = c.halt ∧ s.pc = fv.bits t.xlen ∧ s.get Emit.ra = c.halt) ∨
   (∃ x, x < 32 ∧ owned x = false ∧ R x = fv ∧ c.code s.pc = some (.jalr Emit.ra (reg x) 0) ∧
-    r = s.pc + 4 ∧ c.halt < s.pc)
+    r = s.pc + 4 ∧ c.halt < s.pc) ∨
+  (CallsAt c s.pc ((c.entries.lookup (fv.bits t.xlen)).getD 0) r ∧ c.halt < s.pc)
 
 /-- The states. -/
 inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
   | run {a : Activation} {R : Raw.Regs} {stk : List Activation} {e r q bf : Nat} :
       SK t ctx c B FB s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
       a.pc < a.fd.body.code.size → M.frames = q + ctx.platform.frame a.fd.name →
-      RG t ctx top R s → s.pc = nodeAddr t ctx a.fd bf a.pc →
+      RG t ctx top R s → s.pc = nodeAddr t ctx c a.fd bf a.pc →
       (closed a.fd a.pc = true → R Stk.tp = .int e ∧ s.get Emit.ra = r) →
       (closed a.fd a.pc = false → R Stk.tp = .int (e + fsz a.fd) ∧ RaAt t ctx s (e + fsz a.fd) r) →
       SS M s (.run a R stk)

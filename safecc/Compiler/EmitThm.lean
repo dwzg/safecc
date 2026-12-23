@@ -143,6 +143,7 @@ theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {
         · obtain ⟨d, fty, f, args, rfl⟩ := hcall
           have hr := sim_callNode A.hyp hab hc h
           simp only [Stk.step, hc] at h
+          obtain ⟨fv, M1, -, h⟩ := StackProof.rbind_ok h
           obtain ⟨rfl, rfl⟩ := rpure_ok h
           exact .inr ⟨Nat.zero_lt_one, hr⟩
         · have hnc : FrameProof.NotCall o := by
@@ -530,7 +531,7 @@ theorem linkProgram_halt {t : safecc.Target} {prog : Stk.Program} {top B CB : Na
     {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
     (h : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) : c.halt = H := by
   obtain ⟨-, -, -, hlink, -⟩ := linkProgram_ok h
-  obtain ⟨_, _, _, _, _, rfl, _⟩ := link_eq hlink
+  obtain ⟨_, _, _, _, _, _, _, rfl, _⟩ := link_eq hlink
   rfl
 
 /-- `main`'s address is where the code starts or above, and its trampoline
@@ -546,7 +547,7 @@ theorem main_addr {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat} {pf 
   have hsp : Placement.sp top m.slots ≤ top :=
     Nat.le_trans (StackProof.low_le_init _ _) (Nat.div_mul_le_self top 16)
   have hx : c.TB < 2 ^ t.xlen := by
-    obtain ⟨_, _, _, _, _, rfl, _, _, _, _, hx, _⟩ := link_eq hlink
+    obtain ⟨_, _, _, _, _, _, _, rfl, _, _, _, _, hx, _⟩ := link_eq hlink
     exact Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hx
   refine ⟨h1, ?_, hx, by omega⟩
   rw [(link_bases hlink).2.1]
@@ -572,7 +573,7 @@ theorem linkProgram_rom {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat
   obtain ⟨-, -, -, hlink, -, -, -⟩ := linkProgram_ok h
   refine ⟨link_rom hlink hr, ?_⟩
   have h4 : c.TB % 4 = 0 := by
-    obtain ⟨_, _, _, _, _, rfl, _, _, _, _, _, h4⟩ := link_eq hlink; exact h4
+    obtain ⟨_, _, _, _, _, _, _, rfl, _, _, _, _, _, h4, _⟩ := link_eq hlink; exact h4
   unfold Linked.rom Linked.code at hr
   rw [show a / 4 * 4 = a by omega] at hr
   split at hr
@@ -634,7 +635,7 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.lts (cfgOf t ctx c V)).Observes r0 tr) := by
   obtain ⟨hck, hst, hfc, hlink, hsp4, hH4, hHlt⟩ := linkProgram_ok hl
   have hCB : c.CB = CB := (link_bases hlink).1
-  have hH : c.halt = H := by obtain ⟨_, _, _, _, _, rfl, _⟩ := link_eq hlink; rfl
+  have hH : c.halt = H := by obtain ⟨_, _, _, _, _, _, _, rfl, _⟩ := link_eq hlink; rfl
   obtain ⟨-, -, hmem, hdm, -⟩ := StackProof.start_stack hst
   obtain ⟨-, -, -, hsb, -⟩ := SelStart.start_sel hst
   have hpl := (FrameProof.start_platform hst).1

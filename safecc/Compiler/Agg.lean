@@ -172,7 +172,7 @@ def opKinds (K : KMap) : Op → Option KMap
   | .vload d _ a => if addrOk K a then some (K.set d .word) else none
   | .vstore _ a _ => if addrOk K a then some K else none
   | .call _ fty f _ =>
-    if addrOk K f && argsOk sz K fty then some (afterCall sz K fty) else none
+    if f.temps.all (addrOk K) && argsOk sz K fty then some (afterCall sz K fty) else none
   | o => match o.dest with
     | some d => some (K.set d .word)
     | none => some K
