@@ -1,7 +1,9 @@
-# Sources for the Related Work section
+# Sources for the paper's citations
 
-Read on 21 December 2026. For each citation: the URL read, what was read, and
-the claims in `related.tex` taken from it. Bibliographic metadata (authors,
+Read on 21 December 2026 for `related.tex`, and on 23 December 2026 for
+`intro.tex` and `backend.tex` (the section "Introduction and back end"). For
+each citation: the URL read, what was read, and the claims in our text taken
+from it. Bibliographic metadata (authors,
 venue, pages, DOI) was checked against Crossref (`api.crossref.org/works/<DOI>`)
 unless noted. PDFs were converted to text locally and read; arXiv papers were
 read as HTML with code blocks stripped.
@@ -9,7 +11,9 @@ read as HTML with code blocks stripped.
 **Clean room.** No CompCert, CompCert4Lean or other port repository was opened.
 For CompCert and CompCert4Lean only the papers' prose was read. Code listings
 were not read; for CompCert4Lean, `<pre>`, `<code>` and `<figure>` blocks were
-removed before reading. Nothing from those papers' code appears in our text.
+removed before reading. The two papers on CompCert under "Introduction and back
+end" are an exception, noted there: some of their formal definitions were seen
+with the prose. Nothing from those papers' code appears in our text.
 
 ---
 
@@ -374,6 +378,95 @@ removed before reading. Nothing from those papers' code appears in our text.
 - **Claims taken:**
   - It is a formal specification of RISC-V written in Sail, under BSD-2-Clause.
   - It supports Lean among its proof-assistant targets.
+
+## Introduction and back end
+
+All read on 2026-12-23.
+
+### elsayed2024tools (a talk on IEC 61508-3 §7.4.4)
+- **URL:** https://61508.org/wp-content/uploads/2024/11/09B-IEC-61508-Why-tool-qualification_V2_cut.pdf,
+  on the site of The 61508 Association. Author, company and date from slide 1.
+- **Read:** the text of all 23 slides.
+- **Claims taken:**
+  - Slide 10, on IEC 61508 Part 3 (ed. 2), clause 7.4.4: class T3 tools
+    generate outputs that can contribute to the executable code; an optimising
+    compiler is an example.
+  - Slide 11: "for each tool in class T3, evidence shall be available that the
+    tool conforms to its specification or documentation".
+  - Slide 9, a list of kinds of evidence: tool validation ("Requirements based,
+    testing of tool operational requirements"), "Increased confidence from use"
+    ("an extensive history of successful previous use"), and others.
+- **Not read:** the standard itself. It is sold, and we found no legitimate
+  free text of the clause. Our text therefore quotes the talk, as a talk, and
+  not the standard. We dropped "usually a test suite and a history of use": no
+  source we read says what is usual.
+
+### felleisen1986cek
+- **URL:** https://web.archive.org/web/20170705060915/ftp://cs.indiana.edu/pub/techreports/TR197.pdf,
+  the Internet Archive's copy of the department's own file server, which no
+  longer serves it. A scan, read as page images.
+- **Read:** cover, abstract, first two pages of §1, all of §2 from Definition 1
+  on, and the start of §3 (report pp. 1, 2, 4–6).
+- **Metadata:** authors, title, number and date from the cover, which also says
+  it is to appear in *Formal Description of Programming Concepts III*. The
+  pages there (193–217) are from the reference list of Felleisen and Hieb's
+  "Revised Report" (https://www2.ccs.neu.edu/racket/pubs/tcs92-fh.pdf); the
+  volume was not opened. We cite the report.
+- **Claims taken:** the machine "works on states which are triples composed of a
+  control string, an environment, and a continuation code; it is accordingly
+  referred to as the CEK-machine" (p. 4).
+
+### ager2003functional
+- **URL:** https://www.brics.dk/RS/03/13/BRICS-RS-03-13.pdf, the publisher of
+  the report. Metadata from its cover; for the PPDP paper, Crossref,
+  10.1145/888251.888254 (pp. 8–19).
+- **Read:** abstract, §1, §2.1, the start of §2.2 and §7. The PPDP version was
+  not opened, so we cite the report.
+- **Claims taken:** a two-way derivation between evaluators for the λ-calculus
+  and abstract machines, by closure conversion, CPS transformation and
+  defunctionalization; the CEK machine corresponds to a call-by-value
+  evaluator.
+- **Note:** the second author is Dariusz Biernacki. Our draft and
+  `docs/provenance.md` had "Biernacka"; corrected.
+
+### rideau2010cc
+- **URL:** https://xavierleroy.org/publi/validation-regalloc.pdf, the author's
+  copy. Metadata: Crossref, 10.1007/978-3-642-11970-5_13 (pp. 224–243); the
+  volume number, LNCS 6011, from the author's page
+  https://xavierleroy.org/bibrefs/Rideau-Leroy-regalloc.html.
+- **Read:** abstract, §1, the prose of §2, the first paragraph of §4 and most of
+  §5. The paper is about CompCert: no link to code was followed. The text read
+  included the paper's own grammars of the languages (§2) and transition rules
+  (§4.1); nothing of them is used in our text or code.
+- **Claims taken:**
+  - A validator checks a posteriori the result of one run of register
+    allocation; its soundness is proved in Coq; the allocator is untrusted.
+  - It copes with spilling and live range splitting, for which moves are
+    inserted in the code (§2.3).
+
+### kuznetsov2014osdi
+- **URL:** https://www.usenix.org/system/files/conference/osdi14/osdi14-paper-kuznetsov.pdf,
+  the publisher's PDF. Metadata: the BibTeX entry on the USENIX page of the
+  paper (pp. 147–163).
+- **Read:** abstract, start of §1, part of §3.2.2, and §3.2.4 (The Safe Stack).
+- **Claims taken:** return addresses, spilled registers and objects whose
+  accesses are proved safe go on the safe stack; the other objects get frames
+  on a separate, regular stack.
+
+### carbonneaux2014pldi
+- **URL:** https://flint.cs.yale.edu/flint/publications/veristack.pdf, the
+  authors' project page, with the ACM copyright block and DOI on its first
+  page. Metadata: Crossref, 10.1145/2594291.2594301 (pp. 270–281).
+- **Read:** abstract, §1, §2, and the prose of §3 on the metric, the finite
+  stack and Theorem 1. The paper is about a modified CompCert: no link to code
+  was followed. The text read included the example C program (Fig. 1) and the
+  statement of Theorem 1; nothing of them is used in our text or code.
+- **Claims taken:**
+  - The weight of a trace of call and return events, under a cost metric the
+    compiler produces from its stack frames, bounds the stack the compiled code
+    uses.
+  - The source and intermediate languages keep an unbounded stack; only the
+    target assembly has a finite one.
 
 ## safecc facts used (from this repository, not external)
 - `README.md`:

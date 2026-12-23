@@ -5,9 +5,12 @@ Almost everyone who writes C trusts the compiler. The trust rests on
 testing, on use, and on the size of the community that would notice a
 fault. It does not rest on a proof. Where a fault in the compiler matters,
 as in safety-related software, the standards for such software ask for
-evidence about the tool, and that evidence is usually a test suite and a
-history of use. \todo{cite: IEC 61508-3 §7.4.4 on tool qualification, read
-at the source.}
+evidence about the tool. A public talk on one of them, IEC~61508-3, puts an
+optimising compiler in the class of tools for which ``evidence shall be
+available that the tool conforms to its specification or documentation''
+\citep[slides 10--11]{elsayed2024tools}. The kinds of evidence it lists
+include tests against the tool's requirements and a history of successful
+use (slide~9).
 
 Verified compilers change this for the translation from source to machine
 code. They come with a proof that the code behaves as the source does.
