@@ -75,18 +75,21 @@ def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
     | _, _ => none
   | _ => none
 
-/-- An expression whose evaluation has no side effect and calls no
-function, as its form shows (§5.1.2.3p2): of identifiers, integer
-constants, members, subscripts, casts, `*`, `&`, and the binary arithmetic operators. As an
-lvalue it may be evaluated twice (§6.5.16.2p3) where nothing is stored in
-between. -/
-def pureE : Ast.Expr → Bool
-  | .ident _ | .const (.int ..) | .const (.char ..) => true
-  | .paren e | .member e _ _ | .cast _ e => pureE e
-  | .unary op e => (op == "*" || op == "&") && pureE e
-  | .index a i => pureE a && pureE i
-  | .binary op a b => (arithOf op).isSome && pureE a && pureE b
-  | _ => false
+/-- The bit-field that `E.f` (`arrow` false) or `E->f` (`arrow` true)
+designates as an operand that is assigned to (§6.5.2.3p3, p4, §6.5.16p2), `E`
+of the classification `c`: `f` is one of a structure or union that is not
+`const`, nor is the bit-field, and none is `volatile`, which the fragment does
+not have. The implementation evaluates `E` once for each byte of the bit-field
+that it reads or stores, so the form of `E` shows no side effect but a
+volatile access (`pureE`), and it has none of those: `vl` is `some false`
+(`volIn`, §5.1.2.3p2). -/
+def bfLhs (e : Ast.Expr) (arrow : Bool) (f : String) (c : Option Cl) (vl : Option Bool) : Option BitF :=
+  if pureE e && vl == some false then
+    match c.bind (Cl.base arrow) with
+    | some (.composite k tag, q) =>
+      if q.const || q.volatile || (σ.cq k tag f).const then none else bfOf dm σ k tag f
+    | _ => none
+  else none
 
 /-- What `rvMem` requires. -/
 theorem rvMem_some {e : Ast.Expr} {c : Option Cl} {f : String} {o : Nat} {t : CType}
@@ -170,11 +173,13 @@ theorem cmpOf_binOf (aop : DataModel.ArithOp) : cmpOf (binOf aop) = none := by c
 
 /-- Whether `E1 op= E2`, of operands of the arithmetic types `t` and `tr`,
 one of them a floating type, is of the fragment (§6.5.16.2p2): `op` is
-one of `+ - * /` (§6.5.5p2, §6.5.6p2), and `E1` has no side effect:
+one of `+ - * /` (§6.5.5p2, §6.5.6p2), and either `E1` has no side effect:
 its form shows none but a volatile access (`pureE`), and `vl` says that it
-has none of those (`volIn`, §5.1.2.3p2). -/
-def fasgOk (l : Ast.Expr) (vl : Option Bool) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
-  fltConv t tr && pureE l && vl == some false && (FArith.of aop).isSome
+has none of those (`volIn`, §5.1.2.3p2); or its side effects are only those of
+`x++` and `x--` on identifiers (`stepE`), and the implementation's object for
+its address is in scope, as `pl` says (`placePtr`). -/
+def fasgOk (l : Ast.Expr) (vl : Option Bool) (pl : Bool) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
+  fltConv t tr && (FArith.of aop).isSome && (pureE l && vl == some false || stepE l && pl)
 
 /-- Whether the compound assignment `E1 op= E2` to a volatile object of
 integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): the
@@ -193,28 +198,18 @@ value and no access of the program depends on it. -/
 def vstash (r : Ast.Expr) (vr : Option Bool) (ps : Option Pointer) : Option Pointer :=
   if quietE r && vr == some false then none else ps
 
-/-- `E1 op= E2` of operands of the arithmetic types `t` and `tr`, one of
-them a floating type (§6.5.16.2p3), by `r1`, which gives the object that
-`E1` designates, and `rr`, which gives the value of `E2`: as
-`E1 = E1 op E2`, but that `E1` is evaluated once.
-- `E2` is evaluated first (the operands are unsequenced, §6.5.16p3), and
-  converted to the common real type (§6.3.1.8p1). The implementation keeps
-  the value in its own object at `ps` (`Elab.scratchVar`), as for a
-  bit-field (`qbfUpdR`).
-- Then `r1` gives the object, at `p`, once. Its old value is read there,
-  and the result, converted to the type of `E1` (§6.5.16.1p2, §6.3.1.4p1,
-  §6.3.1.5p1), is stored there. So the object that is read is the one that
-  is stored, whatever `E2` changes, and a function that `E2` calls does not
-  run between the read and the store (§6.5.16.2p3).
+/-- The last step of `E1 op= E2` of operands of the arithmetic types `t` and
+`tr`, one of them a floating type (§6.5.16.2p3), on the object at `p`, which
+`E1` gave with the accesses `fl`, and the value `y` of `E2` in the common real
+type (§6.3.1.8p1), which `E2` gave with the accesses `fr`: the old value is
+read from the object, and the result, converted to the type of `E1`
+(§6.5.16.1p2, §6.3.1.4p1, §6.3.1.5p1), stored in it.
 - The accesses of `E1`, the read of the object among them, must not clash
   with those of `E2` (`fpBin`, §6.5p2), nor the store touch a modification
   that is pending (`qstore`, §6.5.16p3). -/
-def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
-    (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+def fpStep (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
+    Mem → Except Err (SV × Mem × BFoot) :=
   let k := fcomTy t tr
-  let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
-  let m2 ← lift (writeInt dm m1 .ullong ps y.toBits)
-  let (p, m3, fl) ← r1 m2
   qstore dm σ t false (fun m => pure (p, m, fl))
     (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float k)))
       (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
@@ -225,7 +220,46 @@ def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)
       let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
-      pure (w, m')) m3
+      pure (w, m'))
+
+/-- `E1 op= E2` of operands of the arithmetic types `t` and `tr`, one of
+them a floating type (§6.5.16.2p3), by `r1`, which gives the object that
+`E1` designates, and `rr`, which gives the value of `E2`: as
+`E1 = E1 op E2`, but that `E1` is evaluated once.
+- `E2` is evaluated first (the operands are unsequenced, §6.5.16p3), and
+  converted to the common real type (§6.3.1.8p1). The implementation keeps
+  the value in its own object at `ps` (`Elab.scratchVar`), as for a
+  bit-field (`qbfUpdR`).
+- Then `r1` gives the object, at `p`, once. Its old value is read there,
+  and the result is stored there (`fpStep`). So the object that is read is
+  the one that is stored, whatever `E2` changes, and a function that `E2`
+  calls does not run between the read and the store (§6.5.16.2p3). -/
+def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+    (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let k := fcomTy t tr
+  let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
+  let m2 ← lift (writeInt dm m1 .ullong ps y.toBits)
+  let (p, m3, fl) ← r1 m2
+  fpStep dm σ l r op t tr p fl y fr m3
+
+/-- As `fpAsg`, for an `E1` with side effects of the form `stepE`, as `*p++`:
+the implementation keeps the address of the object that `r1` gives, once, in
+its own object at `pp` (`Ast.placeDecls`), and reads and stores the object
+through it. An `E1` of that form stores nothing but identifiers of the program,
+so it leaves the value of `E2` in the object at `ps` as it is. The
+implementation reads both objects again; the check that they hold what was
+stored in them never fails, as no program designates one of them. -/
+def fpAsgP (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+    (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let k := fcomTy t tr
+  let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
+  let m2 ← lift (writeInt dm m1 .ullong ps y.toBits)
+  let (p, m3, fl) ← r1 m2
+  let m4 ← lift (pstore dm σ m3 (.pointer {} t) pp (.ptr p.toPtr))
+  let z ← lift (readInt dm m4 .ullong ps)
+  let q ← lift (readPtr dm m4 pp)
+  if z ≠ (y.toBits : Int) ∨ q ≠ p.toPtr then throw (.ub .invalidDeref)
+  fpStep dm σ l r op t tr p fl y fr m4
 
 /-- The constant 1 that `++E` adds to `E` (§6.5.3.1p2). -/
 def oneE : Ast.Expr := .const (.int 1 .int)
@@ -472,7 +506,8 @@ def qty : Ast.Expr → Option Cl
           -- a bit-field, read (§6.3.2.1p2) and promoted (§6.3.1.1p2)
           match bfOf dm σ k tag f with
           | some b =>
-            if bfBase e && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
+            -- the implementation evaluates `E` once for each byte it reads
+            if (pureE e && volIn e == some false) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
           | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
@@ -482,7 +517,7 @@ def qty : Ast.Expr → Option Cl
     if op = "=" then
       -- a bit-field that is not `const` (§6.5.16p2), assigned an integer
       -- (§6.5.16.1p1), where the implementation's object is in scope
-      match qbfAsg dm σ l (qty r) with
+      match bfAsg dm σ (bfL l) (qty r) with
       | some k => some (.rv (.int k))
       | none =>
       match qty l, qty r with
@@ -504,7 +539,7 @@ def qty : Ast.Expr → Option Cl
     else
       -- a compound assignment to a bit-field that is not `const`, of an
       -- integer (§6.5.16.2p1, p3)
-      match compoundOf op, qbfAsg dm σ l (qty r) with
+      match compoundOf op, bfAsg dm σ (bfL l) (qty r) with
       | some _, some k => some (.rv (.int k))
       | _, _ =>
       match compoundOf op, qty l, qty r with
@@ -514,10 +549,15 @@ def qty : Ast.Expr → Option Cl
           if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome then
             some (.rv (.int k))
           else none
-        | .float k' => if !vq && (scratchPtr σ).isSome && fasgOk l (volIn l) aop (.int k) (.float k') then some (.rv (.int k)) else none
+        | .float k' =>
+          if !vq && (scratchPtr σ).isSome && fasgOk l (volIn l) (placePtr σ).isSome aop (.int k) (.float k') then
+            some (.rv (.int k))
+          else none
         | _ => none
       | some aop, some (.lv (.float k) ⟨false, false⟩), some cr =>
-        if (scratchPtr σ).isSome && fasgOk l (volIn l) aop (.float k) cr.vt then some (.rv (.float k)) else none
+        if (scratchPtr σ).isSome && fasgOk l (volIn l) (placePtr σ).isSome aop (.float k) cr.vt then
+          some (.rv (.float k))
+        else none
       | some aop, some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
         if aop = .add ∨ aop = .sub then
           if objTy σ.tags t then
@@ -538,7 +578,7 @@ def qty : Ast.Expr → Option Cl
     | _ =>
       -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
       -- `E -= 1` (§6.5.3.1p2)
-      match qbfAsg dm σ l (some (.rv (.int .int))) with
+      match bfAsg dm σ (bfL l) (some (.rv (.int .int))) with
       | some k => some (.rv (.int k))
       | none => none
   | .postfix _ l =>
@@ -550,7 +590,7 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
     | _ =>
       -- `E++` and `E--` on a bit-field that is not `const` (§6.5.2.4p1)
-      match qbfAsg dm σ l (some (.rv (.int .int))) with
+      match bfAsg dm σ (bfL l) (some (.rv (.int .int))) with
       | some k => some (.rv (.int k))
       | none => none
   | .call f args => callCl σ f (qty f) fun ps => qtyArgs args ps
@@ -591,6 +631,15 @@ def qty : Ast.Expr → Option Cl
           some (.rv Elab.argsTy)
         else none
       | _ => none
+  | _ => none
+
+/-- The bit-field that the left operand of an assignment, or the operand of
+`++` or `--`, designates (`bfLhs`), if it is one: of an object that the
+program names or a member of one (`bfBase`), or, where the implementation's
+object for its address is in scope (`placePtr`), of any. -/
+def bfL : Ast.Expr → Option BitF
+  | .member e arrow f =>
+    if bfBase (.member e arrow f) || (placePtr σ).isSome then bfLhs dm σ e arrow f (qty e) (volIn e) else none
   | _ => none
 
 /-- Whether the evaluation of an expression of the fragment of the form
@@ -681,12 +730,6 @@ theorem qty_string {tk : Token} {c : Cl} (h : qty dm σ (.string tk) = some c) :
   cases tk with
   | str k vs => cases k <;> first | exact ⟨vs, rfl⟩ | simp [qty] at h
   | _ => simp [qty] at h
-
-/-- The pointer `E` of a bit-field `E->f` of the fragment (`qbfA`), read
-(§6.3.2.1p2): `E` has the shape `bfBase`, so it designates the object at
-`bfAddr` whatever the memory, whose bytes the read touches. -/
-def bfPtr (e : Ast.Expr) (m : Mem) : Except Err (SV × Mem × BFoot) :=
-  qconv dm σ (qty dm σ e) (bfAddr dm σ e, m, {})
 
 /-- The bit-field that `E.f` (`arrow` false) or `E->f` (`arrow` true)
 designates (§6.5.2.3p3, p4), if `f` names one of the fragment (`bfOf`). -/
@@ -947,6 +990,13 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match scratchPtr σ with
         | some ps =>
+          if stepE l then
+            match placePtr σ with
+            | some pp =>
+              fpAsgP dm σ ps pp l r (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
+                (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+          else
           fpAsg dm σ ps l r (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
             (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
         | none => pure (.int 0, m, {})
@@ -955,28 +1005,27 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           (fun m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
             m2 p y) m
     | _ =>
-      -- a simple or compound assignment to a bit-field
-      match qbfE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
+      -- a simple or compound assignment to a bit-field: the right operand
+      -- first (§6.5.16p3)
+      match bfL dm σ l, scratchPtr σ with
+      | some b, some ps =>
+        match bfBase l, placePtr σ with
+        | false, some pp =>
+          if op = "=" then
+            qbfStoreP dm b ps pp (fun m => qbase m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+          else
+            match compoundOf op with
+            | some aop =>
+              qbfUpdP dm b ps pp aop (kindOfCl (qty dm σ r)) (fun m => qbase m l)
+                (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+        | _, _ =>
         if op = "=" then
-          qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
-            (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+          qbfStoreR dm b ps (fun m => qbase m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
         else
           match compoundOf op with
           | some aop =>
-            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => pure (bfAddr dm σ e, m, {}))
-              (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
-          | none => pure (.int 0, m, {})
-      | _, _ =>
-      -- through a pointer: the right operand first (§6.5.16p3)
-      match qbfAE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        if op = "=" then
-          qbfStoreR dm b ps (bfPtr dm σ e) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
-        else
-          match compoundOf op with
-          | some aop =>
-            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (bfPtr dm σ e) (fun m => qrun m l)
+            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => qbase m l) (fun m => qrun m l)
               (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
           | none => pure (.int 0, m, {})
       | _, _ => pure (.int 0, m, {})
@@ -1000,15 +1049,15 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m2 p y) m
     | _ =>
       -- `++E` or `--E` on a bit-field: `E += 1` or `E -= 1` (§6.5.3.1p2)
-      match qbfE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => pure (bfAddr dm σ e, m, {}))
-          (fun m => qrun m l) (fun m => pure (.int 1, m, {})) m
-      | _, _ =>
-      match qbfAE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfUpdR dm b ps (if dec then .sub else .add) .int (bfPtr dm σ e) (fun m => qrun m l)
-          (fun m => pure (.int 1, m, {})) m
+      match bfL dm σ l, scratchPtr σ with
+      | some b, some ps =>
+        match bfBase l, placePtr σ with
+        | false, some pp =>
+          qbfUpdP dm b ps pp (if dec then .sub else .add) .int (fun m => qbase m l)
+            (fun m => pure (.int 1, m, {})) m
+        | _, _ =>
+          qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => qbase m l) (fun m => qrun m l)
+            (fun m => pure (.int 1, m, {})) m
       | _, _ => pure (.int 0, m, {})
   | .postfix dec l =>
     match qty dm σ l with
@@ -1022,14 +1071,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m2 p y) m
     | _ =>
       -- `E++` or `E--` on a bit-field (§6.5.2.4p2)
-      match qbfE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfPost dm b ps (if dec then .sub else .add) (fun m => pure (bfAddr dm σ e, m, {}))
-          (fun m => qrun m l) m
-      | _, _ =>
-      match qbfAE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfPost dm b ps (if dec then .sub else .add) (bfPtr dm σ e) (fun m => qrun m l) m
+      match bfL dm σ l, scratchPtr σ with
+      | some b, some ps =>
+        match bfBase l, placePtr σ with
+        | false, some pp => qbfPostP dm b ps pp (if dec then .sub else .add) (fun m => qbase m l) m
+        | _, _ => qbfPost dm b ps (if dec then .sub else .add) (fun m => qbase m l) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
   | .call f args => callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m
@@ -1058,6 +1104,14 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         let (m1, f) ← qrunTrail m p 0 as
         pure (.ptr p, m1, f)
       | _ => pure (.int 0, m, {})
+  | _ => pure (.int 0, m, {})
+
+/-- The structure or union that the bit-field `l`, a member `E.f` or `E->f`,
+is a member of (§6.5.2.3p3, p4): the pointer to the object that `E`
+designates, or the value of `E`, which points to it, with the accesses of its
+evaluation, the read of a pointer object among them. -/
+def qbase (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
+  | .member e arrow _ => if arrow then qrun m e >>= qconv dm σ (qty dm σ e) else qrun m e
   | _ => pure (.int 0, m, {})
 
 /-- The values of the expressions of an initializer list, those of the

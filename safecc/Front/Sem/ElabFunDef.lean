@@ -56,9 +56,11 @@ theorem rvMem_call : rvMem dm { σ with call := cl, sigs := sg, fst := fst } = r
 theorem aggFree_call : aggFree { σ with call := cl, sigs := sg, fst := fst } = aggFree σ := aggFree_congr rfl rfl
 theorem trailOk_call : trailOk dm { σ with call := cl, sigs := sg, fst := fst } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_call : PEnv.tds { σ with call := cl, sigs := sg, fst := fst } = σ.tds := rfl
+theorem placePtr_call : placePtr { σ with call := cl, sigs := sg, fst := fst } = placePtr σ := rfl
 theorem scratchPtr_call : scratchPtr { σ with call := cl, sigs := sg, fst := fst } = scratchPtr σ := rfl
 
-theorem qbfAsg_call : qbfAsg dm { σ with call := cl, sigs := sg, fst := fst } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
+theorem bfAsg_call : bfAsg dm { σ with call := cl, sigs := sg, fst := fst } = bfAsg dm σ := bfAsg_congr rfl
+theorem bfLhs_call : bfLhs dm { σ with call := cl, sigs := sg, fst := fst } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem}
     {b : Bool} (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
@@ -73,9 +75,12 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as => qtyTrail dm { σ with call := cl, sigs := sg, fst := fst } as = qtyTrail dm σ as)
     (motive_3 := fun items => qtyTab dm { σ with call := cl, sigs := sg, fst := fst } items = qtyTab dm σ items)
-    (motive_4 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst } e = volIn dm σ e)
-    (motive_5 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts) <;>
+    (motive_4 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst } e = bfL dm σ e)
+    (motive_5 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst } e = volIn dm σ e)
+    (motive_6 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts) <;>
     first
+    | (rw [bfL, bfL]; simp_all [bfLhs_call, placePtr_call]; done)
+    | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
     | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_call]; done)
     | (rw [volIn, volIn]; simp_all [tds_call]; done)
@@ -86,7 +91,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, qbfAsg_call, scratchPtr_call, member_call, rvMem_call, fnDes_call,
+        voidNull_call, bfOf_call, bfAsg_call, scratchPtr_call, placePtr_call, member_call, rvMem_call, fnDes_call,
         aggFree_call, tds_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

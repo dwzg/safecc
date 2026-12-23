@@ -1220,24 +1220,6 @@ theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl
 
 theorem rvMem_erase : rvMem dm σ.erase = rvMem dm σ := rvMem_congr dm member_erase rfl
 
-theorem bfTy_erase : ∀ e : Ast.Expr, bfTy σ.erase e = bfTy σ e
-  | .ident x => by
-    simp only [bfTy]
-    cases h : σ.ids x with
-    | none => simp [PEnv.erase, h]
-    | some d => cases d <;> simp [PEnv.erase, h, PDen.erase] <;> rfl
-  | .paren e => by simp only [bfTy]; exact bfTy_erase e
-  | .member e false f => by simp only [bfTy, bfTy_erase e, member_erase]; rfl
-  | .member _ true _ | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
-  | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
-  | .sizeofT _ | .alignofT _ | .generic .. | .trailing .. | .compound .. => by simp [bfTy]
-
-theorem qbf_erase (l : Ast.Expr) : qbf dm σ.erase l = qbf dm σ l := by
-  unfold qbf
-  split
-  · simp only [bfTy_erase]; rfl
-  · rfl
-
 theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome := by
   unfold scratchPtr
   cases h : σ.ids scratchId with
@@ -1247,15 +1229,20 @@ theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
 
-theorem qbfA_erase (l : Ast.Expr) : qbfA dm σ.erase l = qbfA dm σ l := by
-  unfold qbfA
-  split
-  · simp only [bfTy_erase]; rfl
-  · rfl
+theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := by
+  unfold placePtr
+  cases h : σ.ids placeName with
+  | none => simp [PEnv.erase, h]
+  | some d =>
+    cases d with
+    | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
+    | _ => simp [PEnv.erase, h, PDen.erase]
 
-theorem qbfAsg_erase (l : Ast.Expr) (c : Option Cl) : qbfAsg dm σ.erase l c = qbfAsg dm σ l c := by
-  unfold qbfAsg
-  rw [qbf_erase, qbfA_erase, scratchPtr_erase]
+theorem bfLhs_erase : bfLhs dm σ.erase = bfLhs dm σ := bfLhs_congr rfl rfl rfl
+
+theorem bfAsg_erase (b : Option BitF) (c : Option Cl) : bfAsg dm σ.erase b c = bfAsg dm σ b c := by
+  unfold bfAsg
+  rw [scratchPtr_erase]
 
 theorem fnDes_erase : ∀ (e : Ast.Expr), fnDes σ.erase e = fnDes σ e
   | .ident x => by
@@ -1285,9 +1272,12 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as => qtyTrail dm σ.erase as = qtyTrail dm σ as)
     (motive_3 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
-    (motive_4 := fun e => volIn dm σ.erase e = volIn dm σ e)
-    (motive_5 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_4 := fun e => bfL dm σ.erase e = bfL dm σ e)
+    (motive_5 := fun e => volIn dm σ.erase e = volIn dm σ e)
+    (motive_6 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
+    | (rw [bfL, bfL]; simp_all [bfLhs_erase, placePtr_erase]; done)
+    | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
     | (rw [qtyTrail, qtyTrail]; simp_all; done)
     | (rw [volIn, volIn]; simp_all; done)
@@ -1298,7 +1288,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, qbfAsg_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, member_erase,
         rvMem_erase, fnDes_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

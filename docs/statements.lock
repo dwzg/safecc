@@ -3841,8 +3841,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 0ee54353100f5de14e38c1c51f87b8f3c08dae360953dc4606ba7628a664dd44
-body-digest: 1353b8fd720ee0621bb3dfd515de5ebe98ef191b7623e1cc0ee20c78988df13a
-body-aux: safecc.Front.Sem.fpAsg._sparseCasesOn_1, safecc.Front.Sem.fpAsg.match_1, safecc.Front.Sem.fpAsg.match_4
+body-digest: 90eaf79a34d7e8c6ffb540eb63219dba97df1bba24995960dc26702098ce7b5d
+body-aux: safecc.Front.Sem.fpAsg.match_1
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -3868,37 +3868,17 @@ body:
       have k := safecc.Front.Sem.fcomTy t tr;
       do
       let __x ← safecc.Front.Sem.fpConv dm (safecc.Front.Sem.PEnv.fpAt dm σ r).fst (safecc.C.CType.float k) tr rr m
-      safecc.Front.Sem.fpAsg.match_4
+      safecc.Front.Sem.fpAsg.match_1
           (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
             Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
           __x fun (y : safecc.Front.Sem.SV) (m1 : safecc.C.Mem) (fr : safecc.Front.Sem.BFoot) => do
           let m2 ← safecc.Front.Sem.lift (safecc.Front.Sem.writeInt dm m1 safecc.C.IntKind.ullong ps y.toBits.cast)
           let __x ← r1 m2
-          safecc.Front.Sem.fpAsg.match_4
+          safecc.Front.Sem.fpAsg.match_1
               (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
                 Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
               __x fun (p : safecc.Front.Sem.SV) (m3 : safecc.C.Mem) (fl : safecc.Front.Sem.BFoot) =>
-              safecc.Front.Sem.qstore dm σ t Bool.false
-                (fun (m : safecc.C.Mem) => Except.instMonad.pure { fst := p, snd := { fst := m, snd := fl } })
-                (safecc.Front.Sem.ptrConvRun dm (safecc.Front.Sem.PEnv.fpAt dm σ (safecc.Front.Ast.Expr.binary op l r)) t
-                  (Option.some (safecc.Front.Sem.Cl.rv (safecc.C.CType.float k)))
-                  (safecc.Front.Sem.fpBin dm (safecc.Front.Sem.PEnv.fpAt dm σ (safecc.Front.Ast.Expr.binary op l r)).fst
-                    (safecc.Front.Sem.PEnv.fpAt dm σ l).fst (safecc.Front.Sem.PEnv.fpAt dm σ l).fst k
-                    (safecc.Front.Sem.fbinOp op k) t (safecc.C.CType.float k)
-                    (fun (m : safecc.C.Mem) =>
-                      safecc.Front.Sem.qconv dm σ (Option.some (safecc.Front.Sem.Cl.lv t { }))
-                        { fst := p, snd := { fst := m, snd := fl } })
-                    fun (m : safecc.C.Mem) => Except.instMonad.pure { fst := y, snd := { fst := m, snd := fr } }))
-                (fun (m2 : safecc.C.Mem) (p : safecc.C.Pointer) (v : safecc.Front.Sem.SV) => do
-                  let m' ←
-                    safecc.Front.Sem.pstore dm σ m2 t p
-                        (safecc.Front.Sem.fpAsg.match_1 (fun (t : safecc.C.CType) => safecc.Front.Sem.SV) t
-                          (fun (k : safecc.C.IntKind) => safecc.Front.Sem.SV.int (dm.convert k v.toInt))
-                          fun (x : safecc.C.CType) => v)
-                  let w ←
-                    safecc.Front.Sem.lconv dm σ m' (Option.some (safecc.Front.Sem.Cl.lv t { })) (safecc.Front.Sem.SV.ptr p)
-                  Except.instMonad.pure { fst := w, snd := m' })
-                m3
+              safecc.Front.Sem.fpStep dm σ l r op t tr p fl y fr m3
 
 ## safecc.Front.forTarget
 kind: def
@@ -5115,13 +5095,14 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 4822a372336d911c6c82d27b42ada107fdc2d7b2bad44bf545cce45e68651862
+body-digest: 4b60033c14575cb0ec551416662f5fc57b2b6b9d1d5db11b53b6dd4722c2a6b3
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
-        (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu)))
+        (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
+          (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu))))
 
 ## safecc.Front.Ast.strDecls
 kind: def
