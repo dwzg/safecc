@@ -153,7 +153,8 @@ def showEvent : C.Event → String
   | .vwrite a s v => s!"write {a} {s} {v}"
 
 /-- Run the program of the files in the interpreter of the C semantics
-(`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
+(`--run`): the exit status is the low 8 bits of `main`'s result (C17
+§5.1.2.2.3), as a process that returns it has on Linux. Undefined
 behaviour, and a run that does not finish, are reported with status 125.
 With `lowered`, the program is the one the compiler takes for the target
 (`Front.forTarget`, `--run-lowered`). With `checked`, that program runs in
@@ -179,7 +180,7 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     | .ok (v, evs) =>
       if trace then
         for e in C.Interp.deviceEvents pf evs do IO.println (showEvent e)
-      return v.toNat.toUInt32
+      return (v % 256).toNat.toUInt32
     | .error (.ub u) =>
       let name := ((reprStr u).splitOn ".").getLastD ""
       IO.eprintln s!"{label}undefined behaviour: {name} (C17 {u.clause})"; return 125
