@@ -15,6 +15,10 @@
 # It also checks that the body digest of a definition by structural
 # recursion (safecc.Front.Sem.allocFuns) covers its auxiliary `._f`,
 # which holds its cases (the body itself is only `brecOn` applied to it).
+#
+# Then it checks the lock of the definitions under the statements on two
+# versions of a module, tests/StatementLock/{before,after}, that differ in
+# such definitions while the statement of the listed theorem is the same.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -98,4 +102,27 @@ fi
 if [ "$fail" -ne 0 ]; then
   echo "--- check output ---"; echo "$out"; exit 1
 fi
-echo "statement lock fixtures: OK (${#expected[@]} planted faults reported, no false positives)"
+
+# The definitions under the statements: compile the two versions, and
+# compare what the tool prints for them.
+lean="$(lake env printenv LEAN 2>/dev/null || true)"; lean="${lean:-lean}"
+tool="$PWD/.lake/build/bin/stmtlock"
+printf '%s\n' "import LockFixture" "theorem LockFixture.thm" "subject LockFixture.subject" >"$tmp/fixture.txt"
+for v in before after; do
+  mkdir "$tmp/$v"
+  "$lean" -o "$tmp/$v/LockFixture.olean" "tests/StatementLock/$v/LockFixture.lean"
+  LEAN_PATH="$tmp/$v" "$tool" "$tmp/fixture.txt" | grep -v '^axioms:' >"$tmp/$v.lock"
+  LEAN_PATH="$tmp/$v" "$tool" --closure "$tmp/fixture.txt" >"$tmp/$v.under"
+done
+if ! cmp -s "$tmp/before.lock" "$tmp/after.lock"; then
+  echo "FAIL: the statement of LockFixture.thm differs between the versions"; exit 1
+fi
+if ! grep -q '^subject LockFixture.subject ' "$tmp/before.under"; then
+  echo "FAIL: LockFixture.subject is not under the statement"; exit 1
+fi
+got="$({ diff "$tmp/before.under" "$tmp/after.under" || true; } | awk '/^[<>]/ {print $3}' | LC_ALL=C sort -u | paste -sd' ' -)"
+want="LockFixture.Rule LockFixture.helper LockFixture.rec'"
+if [ "$got" != "$want" ]; then
+  echo "FAIL: changed under the statement: $want"; echo "      reported: $got"; exit 1
+fi
+echo "statement lock fixtures: OK ($((${#expected[@]} + 3)) planted faults reported, no false positives)"

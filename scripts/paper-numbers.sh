@@ -143,6 +143,8 @@ with open("docs/statements.lock", encoding="utf-8") as fh:
             k = l.split()[1]; kinds[k] = kinds.get(k, 0) + 1
 m("lockedAll", str(sum(kinds.values())))
 m("lockedThms", str(kinds["theorem"]))
+with open("docs/statements-under.lock", encoding="utf-8") as fh:
+    m("lockedUnder", fmt(sum(1 for l in fh if not l.startswith("#"))))
 lock_commits = [l for l in git("log", "--format=%h", "--", "docs/statements.lock").split() if l]
 m("lockChanges", str(len(lock_commits) - 1))  # rewrites after the first
 m("lockedDefs", str(kinds.get("def", 0) + kinds.get("type", 0)))
@@ -153,7 +155,8 @@ arr = re.search(r"expected=\(\s*(.*?)\)", src, re.S).group(1).split()
 m("lintFaults", str(len(arr)))
 src = open("scripts/check-statements-fixtures.sh", encoding="utf-8").read()
 arr = re.search(r"expected=\(\s*(.*?)\n\)", src, re.S).group(1)
-m("lockFaults", str(len(re.findall(r'^\s*"', arr, re.M))))
+want = re.search(r'^want="(.*)"$', src, re.M).group(1).split()  # under the statements
+m("lockFaults", str(len(re.findall(r'^\s*"', arr, re.M)) + len(want)))
 
 # Mutants: the list is the script's; the results are recorded.
 names = [l.split(":")[0] for l in open(f"{tmp}/mutants-list.txt") if l.strip()]
