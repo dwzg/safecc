@@ -123,7 +123,11 @@ nothing to show. Three things remain.
   (`BsR.word`). `okProg` asks for one of two things: that no structure or
   union whose alignment is below 4 is copied as a whole, or that no
   pointer is converted to an integer, so that no object is ever exposed.
-  Of the programs of `tests/` that the lowering changes, none does both.
+  Of the programs of `tests/` that the lowering changes, one does both,
+  `tests/Run/variadic_small.c`: `va_arg` of `<stdarg.h>` has the conversion
+  `(unsigned long)(ap)`, for types aligned to 16 bytes, and the program reads
+  structures of alignment 2 with it. A macro without the conversion for the
+  other types would bring it in.
 
 ## What is related to what
 

@@ -182,8 +182,9 @@ one every object keeps its address, and what an operation needs besides is in
 objects of the called function, which are dead when it returns. Three things
 are left out. A program that both converts a pointer to an integer and copies
 a structure of an alignment below 4 could put a pointer together from pieces of
-different origin; none of our test programs that the lowering changes does
-both. An access to a volatile 64-bit integer is one event of the core
+different origin. One of our test programs is left out for that: the macro
+\lean{va_arg} has such a conversion, for types aligned to 16 bytes, and the
+program reads small structures with it. An access to a volatile 64-bit integer is one event of the core
 semantics and two loads of the machine, and which of them §6.7.3p7 should
 count on RV32 is not decided. And the compiler with run-time checks still has
 the old lowering, tested and not proved.
