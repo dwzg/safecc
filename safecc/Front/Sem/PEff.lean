@@ -72,6 +72,18 @@ def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
     | _, _ => none
   | _ => none
 
+/-- An expression whose evaluation has no side effect and calls no
+function, as its form shows (§5.1.2.3p2): of identifiers, integer
+constants, members, subscripts, `*`, and the binary arithmetic operators. As an
+lvalue it may be evaluated twice (§6.5.16.2p3). -/
+def pureE : Ast.Expr → Bool
+  | .ident _ | .const (.int ..) | .const (.char ..) => true
+  | .paren e | .member e _ _ => pureE e
+  | .unary op e => op == "*" && pureE e
+  | .index a i => pureE a && pureE i
+  | .binary op a b => (arithOf op).isSome && pureE a && pureE b
+  | _ => false
+
 /-- What `rvMem` requires. -/
 theorem rvMem_some {e : Ast.Expr} {c : Option Cl} {f : String} {o : Nat} {t : CType}
     (h : rvMem dm σ e c f = some (o, t)) :
@@ -143,6 +155,44 @@ def fbinOp (op : Ast.BinOp) (k : FloatKind) : Nat → Nat → FOp :=
   match cmpOf op with
   | some c => .cmp c k
   | none => .arith (((arithOf op).bind FArith.of).getD .add) k
+
+/-- The binary operator of a compound assignment (§6.5.16.2p3). -/
+def binOf : DataModel.ArithOp → Ast.BinOp
+  | .mul => .mul | .div => .div | .rem => .rem | .add => .add | .sub => .sub
+  | .shl => .shl | .shr => .shr | .band => .band | .bxor => .bxor | .bor => .bor
+
+theorem arithOf_binOf (aop : DataModel.ArithOp) : arithOf (binOf aop) = some aop := by cases aop <;> rfl
+theorem cmpOf_binOf (aop : DataModel.ArithOp) : cmpOf (binOf aop) = none := by cases aop <;> rfl
+
+/-- Whether `E1 op= E2`, of operands of the arithmetic types `t` and `tr`,
+one of them a floating type, is of the fragment (§6.5.16.2p2): `op` is
+one of `+ - * /` (§6.5.5p2, §6.5.6p2), and `E1` has no side effect
+(`pureE`). -/
+def fasgOk (l : Ast.Expr) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
+  fltConv t tr && pureE l && (FArith.of aop).isSome
+
+/-- `E1 op= E2` of operands of the arithmetic types `t` and `tr`, one of
+them a floating type, by `r1`, which gives the object that `E1`
+designates, and `rl` and `rr`, which give the values of `E1` and `E2`:
+`E1 = E1 op E2` (§6.5.16.2p3). The only difference, that `E1` is evaluated
+once there, is none as it has no side effect. The operands are converted
+to the common real type (§6.3.1.8p1), and the result to the type of
+`E1` (§6.5.16.1p2, §6.3.1.4p1, §6.3.1.5p1). -/
+def fpAsg (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (r1 rl rr : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  let st := (σ.fpAt dm (.binary op l r)).fst
+  qstore dm σ t false r1
+    (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float (fcomTy t tr))))
+      (fpBin dm st (σ.fpAt dm l).fst (σ.fpAt dm r).fst (fcomTy t tr) (fbinOp op (fcomTy t tr)) t tr rl rr))
+    (fun _ m2 p v => do
+      let m' ← pstore dm σ m2 t p (match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v)
+      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+      pure (w, m'))
+
+/-- The constant 1 that `++E` adds to `E` (§6.5.3.1p2). -/
+def oneE : Ast.Expr := .const (.int 1 .int)
 
 mutual
 /-- The classification of an expression of the fragment, or `none` for
@@ -402,10 +452,13 @@ def qty : Ast.Expr → Option Cl
       | some _, some k => some (.rv (.int k))
       | _, _ =>
       match compoundOf op, qty l, qty r with
-      | some _, some (.lv (.int k) false), some cr =>
+      | some aop, some (.lv (.int k) false), some cr =>
         match cr.vt with
         | .int _ => some (.rv (.int k))
+        | .float k' => if fasgOk l aop (.int k) (.float k') then some (.rv (.int k)) else none
         | _ => none
+      | some aop, some (.lv (.float k) false), some cr =>
+        if fasgOk l aop (.float k) cr.vt then some (.rv (.float k)) else none
       | some aop, some (.lv (.pointer q t) false), some cr =>
         if aop = .add ∨ aop = .sub then
           if objTy σ.tags t then
@@ -418,6 +471,8 @@ def qty : Ast.Expr → Option Cl
   | .prefix _ l =>
     match qty l with
     | some (.lv (.int k) false) => some (.rv (.int k))
+    -- `E += 1` and `E -= 1` (§6.5.3.1p2)
+    | some (.lv (.float k) false) => if pureE l then some (.rv (.float k)) else none
     | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
     | _ =>
       -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
@@ -732,6 +787,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
               | _ => v)
             let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
             pure (w, m')) m
+      else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
+        fpAsg dm σ l r (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
+          (fun m => qrun m l) (fun m => qrun m l >>= qconv dm σ (qty dm σ l))
+          (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
       else
         qstore dm σ t true (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r))
           (fun m1 m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
@@ -766,6 +825,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .prefix dec l =>
     match qty dm σ l with
     | some (.lv t _) =>
+      if fltTyp t then
+        -- `E += 1` or `E -= 1` (§6.5.3.1p2)
+        fpAsg dm σ l oneE (binOf (if dec then .sub else .add)) t (.int .int) (fun m => qrun m l)
+          (fun m => qrun m l >>= qconv dm σ (qty dm σ l)) (fun m => pure (.int 1, m, {})) m
+      else
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m1 m2 p y) m
     | _ =>

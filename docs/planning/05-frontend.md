@@ -1107,8 +1107,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      language (`safecc.Front.Fp.Helpers`), which
      `scripts/fp-helpers.lean` writes from the C text and
      `safecc_tests/FpHelpers.lean` compares with its elaboration.
-   - *To prove.* Compound assignment, `++` and `--` on floating types,
-     and `long double`, in the surface semantics
+   - *To prove.* Postfix `++` and `--` on floating types, and
+     `long double`, in the surface semantics
      ([09-floats.md](09-floats.md)).
    - *Open: speed.* Every operation is a call. In the interpreter a
      floating operation makes some 65 allocations, and its memory is

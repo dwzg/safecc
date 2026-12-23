@@ -1111,7 +1111,19 @@ theorem lcinit_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf 
       refine ⟨c'.sv, ?_, by cases c' <;> rfl⟩
       rw [ptrConvRun_flt _ (vt := c.ty) (by rw [h1]; rfl) hft, hst]
       exact (fpConv_const hs hft (qval_rv h1 (h4 m)) hc').1
-    · exact hrest h
+    · rename_i hft
+      cases t with
+      | int k' =>
+        simp only [↓reduceIte, Option.some.injEq] at h
+        subst h
+        obtain ⟨h1, -, h3, h4⟩ := fcVal_run (σ := σ) hs e hc
+        refine ⟨c.sv, ?_, by cases c <;> rfl⟩
+        rcases h3 with ⟨k, h3⟩ | ⟨k, h3, -⟩
+        · rw [ptrConvRun_int _ (k := k) (by rw [h1, ← h3]; rfl) (by simp)]
+          exact qval_rv h1 (h4 m)
+        · rw [h3] at hft
+          exact absurd rfl hft
+      | _ => exact hrest h
   · exact hrest h
 
 /-- The value of a leaf of a list, converted for its scalar, of a list

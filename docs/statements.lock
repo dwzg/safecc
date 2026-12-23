@@ -3235,7 +3235,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: a87d630d8e20a072e78b1e9a59f0008da4e9786d97c987c71a26ffcd44308f68
-body-digest: 6aec14f81e911e5302c61bbb35eb2d25918c6759cc689ae8b039ad745a1c9534
+body-digest: db7ab39ada06759744974c76e913e768aa7a41afe6e85e4b8a6f92ab5de6d79b
 body-aux: safecc.Front.Sem.fcVal._f, safecc.Front.Sem.fcVal._sparseCasesOn_5, safecc.Front.Sem.fcVal._sparseCasesOn_6, safecc.Front.Sem.fcVal.match_1, safecc.Front.Sem.fcVal.match_3, safecc.Front.Sem.fcVal.match_5
 type:
     safecc.C.DataModel → safecc.Front.Ast.Expr → Option safecc.Front.Sem.CstV

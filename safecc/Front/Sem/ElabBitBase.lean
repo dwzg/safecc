@@ -550,6 +550,75 @@ def bitRV (dm : DataModel) (lv : Expr) (b : BitF) : EV :=
       (bitLoad dm (fun i => elemLv dm (.int .uchar) lv i) b.bit b.width false) b.width b.kind,
     t := .int (bfKind dm b.kind b.width) }
 
+/-- What the elaborator gives for the base `e` of `e.f` or `e->f`, the name
+of an object or a member of one (`bfBase`): a core lvalue of the
+structure, which may be evaluated again. -/
+theorem elab_bfBaseLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Bool} {f : String}
+    {n : Nat} {s s1 : Elab.St} {v : EV} {k : CompositeKind} {tag : String} {q : Bool}
+    {t0 : CType} {q0 : Bool} (ha : PAgrees dm σ s ctx env) (hb : bfBase e = true) (hpe : pty dm σ e = some (.lv t0 q0))
+    (hbase : (Cl.lv t0 q0).base arrow = some (.composite k tag, q))
+    (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
+    ∃ vb sb, PKeeps s sb ∧ vb.t = .composite k tag ∧
+      selectMember vb f sb = .ok (v, s1) ∧
+      LEv dm ctx env vb.e (fun m => if arrow then pval dm σ m e else ev dm σ m e) ∧
+      vb.volatile = false ∧ effectFree vb.e = true := by
+  cases arrow with
+  | false =>
+    rw [elabExpr] at he
+    el_simp at he
+    obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+    simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
+      Prod.mk.injEq] at hbase
+    obtain ⟨rfl, rfl⟩ := hbase
+    obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := elab_ptr hs hc e n ha hpe h1
+    dsimp only at he
+    simp only [l1, t1, StateT.pure, pure, Except.pure] at he
+    exact ⟨v0, s0, k1, t1, he, by simpa using ev1, vol1,
+      simpleLv_effectFree _ (elab_simple hs hc e n hb ha hpe h1)⟩
+  | true =>
+    simp only [Cl.base, ↓reduceIte, Cl.vt] at hbase
+    split at hbase
+    · rename_i q' t' hvt
+      simp only [Option.some.injEq, Prod.mk.injEq] at hbase
+      obtain ⟨rfl, rfl⟩ := hbase
+      have hw := (pty_wf e hpe).vt
+      unfold Cl.vt at hw
+      rw [hvt] at hw
+      replace hw := objTy_ptr_old hw rfl
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+      simp only [↓reduceIte] at h1
+      obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
+      obtain ⟨⟨vc, sc⟩, h3, h1⟩ := bind_ok.1 h1
+      have Pe := elab_ptr hs hc e n ha hpe h2
+      obtain ⟨kc, lc, fc, tc, evc⟩ := Pe.rval hs hc ha hpe h3
+      unfold Cl.vt at tc evc
+      rw [hvt] at tc evc
+      obtain ⟨-, f1, b1, l1, t1, -, vol1, -⟩ := Pe
+      have hfa : effectFree vc.e = true := by
+        have hfr := simpleLv_effectFree _ (elab_simple hs hc e n hb ha hpe h2)
+        cases t0 with
+        | pointer =>
+          rw [rval_lvPtr f1 l1 b1 t1 vol1] at h3
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h3
+          obtain ⟨rfl, rfl⟩ := h3
+          simpa [effectFree] using hfr
+        | array =>
+          rw [rval_lvArr f1 l1 b1 t1] at h3
+          simp only [Except.ok.injEq, Prod.mk.injEq] at h3
+          obtain ⟨rfl, rfl⟩ := h3
+          simpa [effectFree, arrEV] using hfr
+        | _ => simp at hvt
+      have hac := ha.keep kc
+      dsimp only at h1
+      rw [derefEV_eq tc (σ := σ) (by simpa using hw.2) sc hac.guard] at h1
+      cases h1
+      dsimp only at he
+      exact ⟨_, _, kc, rfl, he, (LEv.deref evc).mono fun m _ w hw => by simpa using hw, hw.1,
+        by simpa [effectFree] using hfa⟩
+    · cases hbase
+
 /-- Reading a bit-field of the fragment: the elaborator's value of it
 (`Elab.rval`, which keeps its state) is the value `bfRead` gives, of the
 promoted type (§6.3.2.1p2, §6.3.1.1p2). -/
@@ -567,66 +636,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : B
   obtain ⟨t0, q0, rfl⟩ := bfBase_lv hb hq hbase
   obtain ⟨hpe, -⟩ := qty_bfBase e hb hq
   -- the lvalue of the structure, and the core lvalue of the base
-  obtain ⟨vb, sb, kb, hvb, hsel, evb, hvol, hfree⟩ : ∃ vb sb, PKeeps s sb ∧ vb.t = .composite k tag ∧
-      selectMember vb f sb = .ok (v, s1) ∧
-      LEv dm ctx env vb.e (fun m => if arrow then pval dm σ m e else ev dm σ m e) ∧
-      vb.volatile = false ∧ effectFree vb.e = true := by
-    cases arrow with
-    | false =>
-      rw [elabExpr] at he
-      el_simp at he
-      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-      simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
-        Prod.mk.injEq] at hbase
-      obtain ⟨rfl, rfl⟩ := hbase
-      obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := elab_ptr hs hc e n ha hpe h1
-      dsimp only at he
-      simp only [l1, t1, StateT.pure, pure, Except.pure] at he
-      exact ⟨v0, s0, k1, t1, he, by simpa using ev1, vol1,
-        simpleLv_effectFree _ (elab_simple hs hc e n hb ha hpe h1)⟩
-    | true =>
-      simp only [Cl.base, ↓reduceIte, Cl.vt] at hbase
-      split at hbase
-      · rename_i q' t' hvt
-        simp only [Option.some.injEq, Prod.mk.injEq] at hbase
-        obtain ⟨rfl, rfl⟩ := hbase
-        have hw := (pty_wf e hpe).vt
-        unfold Cl.vt at hw
-        rw [hvt] at hw
-        replace hw := objTy_ptr_old hw rfl
-        rw [elabExpr] at he
-        el_simp at he
-        obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-        simp only [↓reduceIte] at h1
-        obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
-        obtain ⟨⟨vc, sc⟩, h3, h1⟩ := bind_ok.1 h1
-        have Pe := elab_ptr hs hc e n ha hpe h2
-        obtain ⟨kc, lc, fc, tc, evc⟩ := Pe.rval hs hc ha hpe h3
-        unfold Cl.vt at tc evc
-        rw [hvt] at tc evc
-        obtain ⟨-, f1, b1, l1, t1, -, vol1, -⟩ := Pe
-        have hfa : effectFree vc.e = true := by
-          have hfr := simpleLv_effectFree _ (elab_simple hs hc e n hb ha hpe h2)
-          cases t0 with
-          | pointer =>
-            rw [rval_lvPtr f1 l1 b1 t1 vol1] at h3
-            simp only [Except.ok.injEq, Prod.mk.injEq] at h3
-            obtain ⟨rfl, rfl⟩ := h3
-            simpa [effectFree] using hfr
-          | array =>
-            rw [rval_lvArr f1 l1 b1 t1] at h3
-            simp only [Except.ok.injEq, Prod.mk.injEq] at h3
-            obtain ⟨rfl, rfl⟩ := h3
-            simpa [effectFree, arrEV] using hfr
-          | _ => simp at hvt
-        have hac := ha.keep kc
-        dsimp only at h1
-        rw [derefEV_eq tc (σ := σ) (by simpa using hw.2) sc hac.guard] at h1
-        cases h1
-        dsimp only at he
-        exact ⟨_, _, kc, rfl, he, (LEv.deref evc).mono fun m _ w hw => by simpa using hw, hw.1,
-          by simpa [effectFree] using hfa⟩
-      · cases hbase
+  obtain ⟨vb, sb, kb, hvb, hsel, evb, hvol, hfree⟩ := elab_bfBaseLv hs hc ha hb hpe hbase he
   have hab := ha.keep kb
   obtain ⟨rn, tr, hr, hsel'⟩ := selectMember_bits hab hvb hbf
   rw [hsel'] at hsel

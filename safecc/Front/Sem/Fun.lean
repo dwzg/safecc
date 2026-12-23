@@ -1724,12 +1724,14 @@ def CstV.lcv : CstV → LCV
 /-- The value a constant expression gives a scalar of type `t` it
 initializes, converted as if by assignment (§6.7.9p11, §6.5.16.1p2,
 `linit`); a constant of a floating type, or for one, as `CstV.conv` says
-(§6.6p8). -/
+(§6.6p8), and one of an integer type, for one, as it is: the store
+converts it (§6.3.1.3). -/
 def lcinit (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (t : CType)
     (e : Ast.Expr) : Option LCV :=
   match fcVal dm e with
   | some c =>
     if fltConv t c.ty then (c.conv dm t).map CstV.lcv
+    else if (match t with | .int _ => true | _ => false) then some c.lcv
     else lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
   | none => lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
 
