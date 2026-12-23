@@ -74,7 +74,8 @@ def primKind (ks : List String) : Option IntKind :=
   (kindSpellings.find? fun w => ks.isPerm w.1).map (·.2)
 
 /-- The type qualifiers `const` and `volatile` (§6.7.3p1), or `none` for
-another one: `restrict` qualifies pointer types only (§6.7.3p2), and
+another one: `restrict` qualifies pointer types only (§6.7.3p2), and is of
+the fragment in a pointer declarator (`pquOk`), and
 `_Atomic` is optional (§6.10.8.3). -/
 def qualOf : String → Option Qual
   | "const" => some { const := true }
@@ -129,12 +130,24 @@ def enumSpecs : List Ast.Spec → Option (String × Qual)
     | none => none
   | _ => none
 
+/-- Whether the qualifiers of a pointer declarator are of the fragment
+(§6.7.6.1p1, §6.7.3p1): `const` and `restrict`, each as often as it is there
+(§6.7.3p5). `restrict` does not change the type the semantics gives the
+pointer, nor what an access through it means: the promise a
+`restrict`-qualified pointer makes of the accesses to its object
+(§6.7.3.1p4), which "a translator is free to ignore" (§6.7.3.1p6), the
+fragment does not look at. A program that breaks the promise, whose behaviour
+is undefined, has here the meaning it has without `restrict`, so that the
+theorems say something of it too (§3.4.3p2 allows any behaviour); of a
+program that keeps it, `restrict` says nothing that its other parts do not. -/
+def pquOk (q : List String) : Bool := q.all fun k => k == "const" || k == "restrict"
+
 /-- The type of the identifier that declaration specifiers of the
 fragment and the pointer declarators `ptrs` declare, and its qualifiers
 (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give a type (`lbase`),
 qualified or not; each pointer declarator, from the specifiers on, makes
 the type a pointer to it, qualified with its qualifiers. Those of the
-fragment are `const`: it has no `volatile` pointer objects. -/
+fragment are `const` and `restrict` (`pquOk`), of which only `const` is kept: it has no `volatile` pointer objects. -/
 def ptrDecl : CType × Qual → List (List String) → CType × Qual
   | tc, [] => tc
   | (t, c), q :: qs => ptrDecl (.pointer c.quals t, { const := q.contains "const" }) qs
@@ -298,14 +311,14 @@ def lbaseP (st : String → Option (CompositeKind × String)) (td : String → O
 
 /-- The type a type name of the fragment names (§6.7.7p2): specifiers
 that name a type (`lbaseP`) and an abstract declarator of pointer
-declarators whose qualifiers are `const` (`ptrDecl`, §6.7.6.1p1). The
+declarators whose qualifiers are `const` or `restrict` (`ptrDecl`, §6.7.6.1p1). The
 qualifiers of the type do not matter to a cast, which converts to the
 unqualified version of the type (§6.5.4p5), so only the type is kept. -/
 def ltyName (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     Ast.TypeName → Option CType
   | .mk specs (.mk ptrs .none) =>
     match lbaseP st td specs ptrs with
-    | some tc0 => if ptrs.all (·.all (· == "const")) then some (ptrDecl tc0 ptrs).1 else none
+    | some tc0 => if ptrs.all pquOk then some (ptrDecl tc0 ptrs).1 else none
     | none => none
   | _ => none
 

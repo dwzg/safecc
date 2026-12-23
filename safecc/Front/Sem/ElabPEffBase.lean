@@ -1743,6 +1743,29 @@ theorem CstV.arith_flt {op : DataModel.ArithOp} {a b : CstV} {f : FArith} (hf : 
     generalize CstV.conv _ _ _ = Y
     rcases X with _ | (_ | _) <;> rcases Y with _ | (_ | _) <;> rfl
 
+/-- A comparison of two constants, one of a floating type. -/
+theorem CstV.cmp_flt {op : DataModel.CmpOp} {a b : CstV}
+    (h : (∃ k, a.ty = .float k) ∨ ∃ k, b.ty = .float k) :
+    CstV.cmp dm op a b = match a.conv dm (.float (fcomTy a.ty b.ty)), b.conv dm (.float (fcomTy a.ty b.ty)) with
+      | some (.flt _ x), some (.flt _ y) =>
+        ((FOp.cmp op (fcomTy a.ty b.ty) x y).val dm).bind (·.cst (.int .int))
+      | _, _ => none := by
+  cases a <;> cases b
+  · rcases h with ⟨k, h⟩ | ⟨k, h⟩ <;> cases h
+  all_goals
+    simp only [CstV.cmp, CstV.ty, fcomTy]
+    generalize CstV.conv _ _ _ = X
+    generalize CstV.conv _ _ _ = Y
+    rcases X with _ | (_ | _) <;> rcases Y with _ | (_ | _) <;> rfl
+
+/-- The value of a comparison of two constants of a floating type. -/
+theorem cmp_cst {op : DataModel.CmpOp} {k : FloatKind} {x y : Nat} {c : CstV}
+    (h : ((FOp.cmp op k x y).val dm).bind (·.cst (.int .int)) = some c) :
+    c.ty = .int .int ∧ c.sv = (fbit (fcmp op (fmtOf k) x y)).sv := by
+  simp only [FOp.val, fbit, Option.bind_some, FVal.cst, Option.some.injEq] at h
+  subst h
+  exact ⟨rfl, rfl⟩
+
 theorem fcomTy_frag {a b : CType} (ha : ArithTy a) (hb : ArithTy b)
     (h : (∃ k, a = .float k) ∨ ∃ k, b = .float k) : fragFlt (fcomTy a b) = true := by
   rcases ha with ⟨i, rfl⟩ | ⟨i, rfl, ha⟩ <;> rcases hb with ⟨j, rfl⟩ | ⟨j, rfl, hb⟩
@@ -1919,15 +1942,57 @@ theorem QR.fpCmp (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV}
     (hca : CstOf dm ta ra ca) (hcb : CstOf dm tb rb cb) (h : fpCmp op a b ca cb s = .ok (v, s')) :
     PKeeps s s' ∧ v = { e := v.e, t := tInt } ∧
       QR dm ctx env v.e (.int .int)
-        (fpBin dm (callStore ctx) (cstSt ctx ca) (cstSt ctx cb)
+        (fpBin dm (cstSt ctx (ca.bind fun x => cb.bind fun y => x.cmp dm op y)) (cstSt ctx ca) (cstSt ctx cb)
           (fcomTy ta tb) (.cmp op (fcomTy ta tb)) ta tb ra rb) := by
   have hk := fcomTy_frag ha hb hfl
   have hat : ArithTy (.float (fcomTy ta tb)) := .inr ⟨_, rfl, hk⟩
   unfold Elab.fpCmp at h
+  obtain ⟨s0, s1, h0, h⟩ := st_bind_ok.1 h
+  cases h0
   obtain ⟨t, s1, h0, h⟩ := st_bind_ok.1 h
   rw [hta, htb, commonType_flt ha hb hfl] at h0
   cases h0
-  dsimp only at h
+  simp only [hd] at h
+  rcases hcc : (ca.bind fun x => cb.bind fun y => x.cmp dm op y) with _ | c <;> simp only [hcc] at h
+  rotate_left
+  · -- computed here
+    have hh := h
+    obtain ⟨c1, hc1, hcc⟩ := Option.bind_eq_some_iff.1 hcc
+    obtain ⟨c2, hc2, hcc⟩ := Option.bind_eq_some_iff.1 hcc
+    subst hc1 hc2
+    obtain ⟨h1, -, -⟩ := hca c1 rfl
+    obtain ⟨h2, -, -⟩ := hcb c2 rfl
+    have hfl' : (∃ k, c1.ty = .float k) ∨ ∃ k, c2.ty = .float k := by rw [h1, h2]; exact hfl
+    replace hcc : CstV.cmp dm op c1 c2 = some c := hcc
+    rw [CstV.cmp_flt hfl', h1, h2] at hcc
+    split at hcc
+    rotate_left
+    · cases hcc
+    rename_i k1 x k2 y e1 e2
+    obtain ⟨hct, hcs⟩ := cmp_cst hcc
+    obtain ⟨e, s2, h3, h4⟩ := st_bind_ok.1 hh
+    cases h4
+    have hok : c.ok dm := by
+      cases c with
+      | flt => cases hct
+      | int k z =>
+        cases hct
+        have := fbit_range hs (fcmp op (fmtOf (fcomTy ta tb)) x y)
+        have hz : z = if fcmp op (fmtOf (fcomTy ta tb)) x y = true then 1 else 0 := SV.int.inj hcs
+        rw [← hz] at this
+        exact this
+    obtain ⟨rfl, hq⟩ := QR.cstE (env := env) (c := c) hs hc (.inl ⟨_, hct⟩) hok h3
+    rw [hct] at hq
+    refine ⟨PKeeps.refl _, rfl, hq.mono fun m _ w m' fp hw => ?_⟩
+    obtain ⟨v1, m1, f1, v2, m2, f2, z, g1, g2, -, g3, rfl, rfl⟩ := fpBin_ok hw
+    obtain ⟨c1', k1, k2, k3, rfl, rfl⟩ := fpConv_cst hs (.inl ⟨_, rfl⟩) hat hca g1
+    obtain ⟨c2', l1, l2, l3, rfl, rfl⟩ := fpConv_cst hs (.inl ⟨_, rfl⟩) hat hcb g2
+    rw [e1] at k1; cases k1
+    rw [e2] at l1; cases l1
+    simp only [cstSt, Option.isSome_some, ↓reduceIte, CstV.sv, SV.toBits] at g3
+    obtain ⟨hv, rfl⟩ := noSt_run g3
+    cases hv
+    exact ⟨{}, by rw [hcs]⟩
   obtain ⟨i, s1, h0, h⟩ := st_bind_ok.1 h
   rw [fpInfo_frag hk] at h0
   cases h0
@@ -1940,7 +2005,7 @@ theorem QR.fpCmp (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV}
   obtain ⟨k3, rfl⟩ := fpEmit_ok h3
   refine ⟨(k1.trans k2).trans k3, rfl, ?_⟩
   have := QR.fpCall2 (res := .int .int) (o := .cmp op (fcomTy ta tb)) hc q1 q2 (fun x y => rfl)
-    (fun x y v hx hy hv => by cases hv; exact ⟨fbit_range hs _, rfl⟩) (st := callStore ctx) rfl
+    (fun x y v hx hy hv => by cases hv; exact ⟨fbit_range hs _, rfl⟩) (st := cstSt ctx none) rfl
   revert this
   generalize fcomTy ta tb = K at *
   intro this
@@ -4968,6 +5033,28 @@ theorem fpConv_const (hs : PSane dm) {t : CType} {c0 c' : CstV} {r : Mem → Exc
 
 theorem cstOp_eq (op : Ast.BinOp) : cstOp op = arithOf op := by cases op <;> rfl
 
+theorem cstCmp_eq (op : Ast.BinOp) : cstCmp op = cmpOf op := by cases op <;> rfl
+
+/-- An integer constant converted to an integer type (§6.3.1.3). -/
+theorem conv_int (hs : PSane dm) {k0 k : IntKind} {x : Int} {c : CstV} (h2 : (CstV.int k0 x).ok dm)
+    (h : (CstV.int k0 x).conv dm (.int k) = some c) : c = .int k (dm.convert k x) := by
+  simp only [CstV.conv, CstV.ty, convOp] at h
+  by_cases hkk : k0 = k
+  · subst hkk
+    simp only [↓reduceIte, Option.some.injEq] at h
+    rw [← h, inRange_convert hs h2]
+  · simp only [CType.int.injEq, hkk, ↓reduceIte, Option.some.injEq] at h
+    exact h.symm
+
+/-- The type of a conditional operator on constants, one of a floating type. -/
+theorem common_flt {y z : CstV} (h : (∃ k, y.ty = .float k) ∨ ∃ k, z.ty = .float k) :
+    CstV.common dm y z = .float (fcomTy y.ty z.ty) := by
+  cases y <;> cases z <;> first | rfl | (rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h)
+
+theorem qseq_const {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} {v : SV}
+    (h : r m = .ok (v, m, {})) : qseq {} r m = .ok (v, m, {}) := by
+  simp [qseq, h, BFoot.seq, bind, Except.bind, pure, Except.pure]
+
 theorem qmap_const {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV} {m : Mem} {v w : SV}
     (h : r m = .ok (v, m, {})) (hg : g m v = .ok w) : qmap r g m = .ok (w, m, {}) := by
   simp [qmap, h, hg, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
@@ -5122,8 +5209,105 @@ theorem fcVal_run (hs : PSane dm) : ∀ (e : Ast.Expr) {c : CstV}, fcVal dm e = 
     have h0 := h
     simp only [fcVal] at h
     split at h
-    rotate_left
+    rotate_left 2
     · cases h
+    rotate_left
+    · -- a comparison (§6.5.8, §6.5.9)
+      rename_i x y hop hx hy
+      obtain ⟨cop, hcop, h⟩ := Option.bind_eq_some_iff.1 h
+      rw [cstOp_eq] at hop
+      rw [cstCmp_eq] at hcop
+      obtain ⟨a1, a2, a3, a4⟩ := fcVal_run hs a hx
+      obtain ⟨b1, b2, b3, b4⟩ := fcVal_run hs b hy
+      have a5 := fun m => qval_rv a1 (a4 m)
+      have b5 := fun m => qval_rv b1 (b4 m)
+      have hnl : ¬ (op = .land ∨ op = .lor) := by rintro (rfl | rfl) <;> cases hcop
+      by_cases hfl : (∃ k, x.ty = .float k) ∨ ∃ k, y.ty = .float k
+      · rw [CstV.cmp_flt hfl] at h
+        have hK := fcomTy_frag a3 b3 hfl
+        generalize hKe : fcomTy x.ty y.ty = K at h hK
+        split at h
+        rotate_left
+        · cases h
+        rename_i k1 u k2 v e1 e2
+        obtain ⟨hct, hcs⟩ := cmp_cst h
+        have g1 : fltConv (.float K) x.ty = true := by
+          rcases a3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> rfl
+        have g2 : fltConv (.float K) y.ty = true := by
+          rcases b3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> rfl
+        have hst1 : (σ.fpAt dm a).fst = noSt := by simp [PEnv.fpAt, hx]
+        have hst2 : (σ.fpAt dm b).fst = noSt := by simp [PEnv.fpAt, hy]
+        have hst : (σ.fpAt dm (.binary op a b)).fst = noSt := by simp [PEnv.fpAt, h0]
+        refine ⟨?_, ?_, .inl ⟨_, hct⟩, fun m => ?_⟩
+        · have hq : fbinCl op K = some (.rv (.int .int)) := by simp [fbinCl, hop, hcop]
+          rw [hct]
+          simp only [qty, a1, b1, hnl, false_and, ↓reduceIte, Cl.vt]
+          rcases a3 with ⟨i, hi⟩ | ⟨i, hi, -⟩ <;> rcases b3 with ⟨j, hj⟩ | ⟨j, hj, -⟩ <;>
+            rw [hi, hj] at hKe ⊢ <;> simp only [fcomTy] at hKe ⊢
+          · rcases hfl with ⟨k, h⟩ | ⟨k, h⟩
+            · rw [hi] at h; cases h
+            · rw [hj] at h; cases h
+          all_goals (rw [hKe]; exact hq)
+        · cases c with
+          | flt => cases hct
+          | int k z =>
+            cases hct
+            have := fbit_range hs (fcmp cop (fmtOf K) u v)
+            have hz : z = if fcmp cop (fmtOf K) u v = true then 1 else 0 := SV.int.inj hcs
+            rw [← hz] at this
+            exact this
+        · have hc : fltConv x.ty y.ty = true := by
+            rcases a3 with ⟨i, hi⟩ | ⟨i, hi, -⟩ <;> rcases b3 with ⟨j, hj⟩ | ⟨j, hj, -⟩ <;> rw [hi, hj] <;> try rfl
+            rcases hfl with ⟨k, h⟩ | ⟨k, h⟩
+            · rw [hi] at h; cases h
+            · rw [hj] at h; cases h
+          have hrun : fpBin dm noSt noSt noSt K (fbinOp op K) x.ty y.ty
+              (fun m => qrun dm σ m a >>= qconv dm σ (qty dm σ a))
+              (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m = .ok (c.sv, m, {}) := by
+            refine qbind_ok.2 ⟨_, (fpConv_const hs g1 (a5 m) e1).1, qbind_ok.2 ⟨_, (fpConv_const hs g2 (b5 m) e2).1, ?_⟩⟩
+            simp only [show BFoot.clash {} {} = false from rfl, Bool.false_eq_true, ↓reduceIte]
+            refine qbind_ok.2 ⟨(c.sv, m), runOp_ok.2 ⟨fbit (fcmp cop (fmtOf K) u v), ?_, hcs⟩, rfl⟩
+            simp only [fbinOp, hcop, CstV.sv, SV.toBits, fpRun, FOp.val, noSt, leave_nil]
+          have hrun' : fpBin dm (σ.fpAt dm (.binary op a b)).fst (σ.fpAt dm a).fst (σ.fpAt dm b).fst
+              (fcomTy x.ty y.ty) (fbinOp op (fcomTy x.ty y.ty)) x.ty y.ty
+              (fun m => qrun dm σ m a >>= qconv dm σ (qty dm σ a))
+              (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m = .ok (c.sv, m, {}) := by
+            rw [hst, hst1, hst2, hKe]; exact hrun
+          simp only [qrun, a1, b1, Option.map_some, Cl.vt, Option.getD_some]
+          simp only [a1, b1] at hrun'
+          cases op <;> first | (exact absurd (.inl rfl) hnl; done) | (exact absurd (.inr rfl) hnl; done) |
+            (simp only [hc, ↓reduceIte]; exact hrun')
+      · -- two integers
+        cases x with
+        | flt k _ => exact absurd (.inl ⟨k, rfl⟩) hfl
+        | int ka xa =>
+        cases y with
+        | flt k _ => exact absurd (.inr ⟨k, rfl⟩) hfl
+        | int kb xb =>
+        simp only [CstV.cmp, Option.some.injEq] at h
+        subst h
+        refine ⟨?_, ?_, .inl ⟨_, rfl⟩, fun m => ?_⟩
+        · simp only [qty, a1, b1, hnl, false_and, ↓reduceIte, Cl.vt, CstV.ty]
+          cases op <;> cases hcop <;> rfl
+        · have hb : ∀ b : Bool, dm.inRange .int (bit b) := fun b => inRange_bit hs.sane b
+          simp only [CstV.ok]
+          cases cop <;> exact hb _
+        · have a5 := a5 m
+          have b5 := b5 m
+          simp only [a1, b1] at a5 b5
+          have hb : ∀ (g : Mem → SV → SV → Except UB SV) {w : SV}, g m (.int xa) (.int xb) = .ok w →
+              qbin (fun m => qrun dm σ m a >>= qconv dm σ (some (Cl.rv (.int ka))))
+                (fun m => qrun dm σ m b >>= qconv dm σ (some (Cl.rv (.int kb)))) g m = .ok (w, m, {}) := by
+            intro g w hg
+            simp only [CstV.sv, CstV.ty] at a5 b5
+            refine qbind_ok.2 ⟨_, a5, qbind_ok.2 ⟨_, b5, ?_⟩⟩
+            simp only [show BFoot.clash {} {} = false from rfl, Bool.false_eq_true, ↓reduceIte]
+            exact qbind_ok.2 ⟨w, by rw [hg]; rfl, rfl⟩
+          simp only [qrun, a1, b1, Option.map_some, Cl.vt, Option.getD_some, CstV.ty, CstV.sv]
+          cases op <;> cases hcop <;>
+            (simp only [fltConv, Bool.false_eq_true, ↓reduceIte, cmpOf]
+             refine hb _ ?_
+             simp only [arithOf, kindOfCl, Option.map_some, Cl.vt, SV.toInt, pure, Except.pure])
     rename_i aop x y hop hx hy
     rw [cstOp_eq] at hop
     obtain ⟨a1, a2, a3, a4⟩ := fcVal_run hs a hx
@@ -5279,9 +5463,83 @@ theorem fcVal_run (hs : PSane dm) : ∀ (e : Ast.Expr) {c : CstV}, fcVal dm e = 
         have := qval_rv h1 (h4 m)
         simp only [castRun, hl, h1, Option.map_some, Cl.vt, CstV.ty] at this ⊢
         exact qmap_const this rfl
+  | .cond c0 a b, c, h => by
+    simp only [fcVal] at h
+    split at h
+    rotate_left
+    · cases h
+    rename_i k x y z hc ha hb
+    obtain ⟨c1, -, -, c4⟩ := fcVal_run hs c0 hc
+    obtain ⟨a1, a2, a3, a4⟩ := fcVal_run hs a ha
+    obtain ⟨b1, b2, b3, b4⟩ := fcVal_run hs b hb
+    have c5 := fun m => qval_rv c1 (c4 m)
+    have a5 := fun m => qval_rv a1 (a4 m)
+    have b5 := fun m => qval_rv b1 (b4 m)
+    have hq : qty dm σ (.cond c0 a b) = some (.rv (CstV.common dm y z)) := by
+      simp only [qty, c1, a1, b1, Cl.vt, CstV.ty, condTy]
+      cases y <;> cases z <;> rfl
+    have hsta : (σ.fpAt dm a).fst = noSt := by simp [PEnv.fpAt, ha]
+    have hstb : (σ.fpAt dm b).fst = noSt := by simp [PEnv.fpAt, hb]
+    simp only [c1, CstV.sv, CstV.ty] at c5
+    by_cases hfl : (∃ k, y.ty = .float k) ∨ ∃ k, z.ty = .float k
+    · -- a floating type
+      have hK := fcomTy_frag a3 b3 hfl
+      rw [common_flt hfl] at h hq
+      generalize fcomTy y.ty z.ty = K at h hK hq
+      have g1 : fltConv (.float K) y.ty = true := by
+        rcases a3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> rfl
+      have g2 : fltConv (.float K) z.ty = true := by
+        rcases b3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> rfl
+      have key : c.ty = .float K ∧ c.ok dm ∧ ∀ m, (if x != 0 then
+          ptrConvRun dm (σ.fpAt dm a) (.float K) (qty dm σ a) (fun m => qrun dm σ m a >>= qconv dm σ (qty dm σ a)) m
+          else ptrConvRun dm (σ.fpAt dm b) (.float K) (qty dm σ b)
+            (fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) m) = .ok (c.sv, m, {}) := by
+        rw [ptrConvRun_flt _ (vt := y.ty) (by rw [a1]; rfl) g1, ptrConvRun_flt _ (vt := z.ty) (by rw [b1]; rfl) g2,
+          hsta, hstb]
+        by_cases hx : (x != 0) = true
+        · simp only [hx, ↓reduceIte] at h ⊢
+          have := fun m => fpConv_const (r := fun m => qrun dm σ m a >>= qconv dm σ (qty dm σ a)) hs g1 (a5 m) h
+          exact ⟨(this (Mem.empty 64)).2.1, (this (Mem.empty 64)).2.2 a2, fun m => (this m).1⟩
+        · simp only [hx, Bool.false_eq_true, ↓reduceIte] at h ⊢
+          have := fun m => fpConv_const (r := fun m => qrun dm σ m b >>= qconv dm σ (qty dm σ b)) hs g2 (b5 m) h
+          exact ⟨(this (Mem.empty 64)).2.1, (this (Mem.empty 64)).2.2 b2, fun m => (this m).1⟩
+      refine ⟨by rw [hq, key.1], key.2.1, .inr ⟨K, key.1, hK⟩, fun m => ?_⟩
+      have h3 := key.2.2 m
+      simp only [qrun, hq, Option.map_some, Cl.vt]
+      refine qbind_ok.2 ⟨(.int x, m, {}), by simpa only [qtest, c1, Option.map_some, Cl.vt, CstV.ty] using c5 m, ?_⟩
+      simp only [SV.toInt]
+      by_cases hx : (x != 0) = true
+      · simp only [hx, ↓reduceIte] at h3 ⊢
+        exact qseq_const h3
+      · simp only [hx, Bool.false_eq_true, ↓reduceIte] at h3 ⊢
+        exact qseq_const h3
+    · -- two integers
+      cases y with
+      | flt k _ => exact absurd (.inl ⟨k, rfl⟩) hfl
+      | int ky vy =>
+      cases z with
+      | flt k _ => exact absurd (.inr ⟨k, rfl⟩) hfl
+      | int kz vz =>
+      simp only [CstV.common] at h hq
+      have key : c = .int (dm.commonKind ky kz) (dm.convert (dm.commonKind ky kz) (if x != 0 then vy else vz)) := by
+        by_cases hx : (x != 0) = true
+        · simp only [hx, ↓reduceIte] at h ⊢; exact conv_int hs a2 h
+        · simp only [hx, Bool.false_eq_true, ↓reduceIte] at h ⊢; exact conv_int hs b2 h
+      subst key
+      refine ⟨hq, dm.convert_inRange _ _ (hs.sane.width _), .inl ⟨_, rfl⟩, fun m => ?_⟩
+      simp only [qrun, hq, Option.map_some, Cl.vt]
+      refine qbind_ok.2 ⟨(.int x, m, {}), by simpa only [qtest, c1, Option.map_some, Cl.vt, CstV.ty] using c5 m, ?_⟩
+      simp only [SV.toInt]
+      by_cases hx : (x != 0) = true
+      · simp only [hx, ↓reduceIte]
+        refine qseq_const (qmap_const (a5 m) ?_)
+        simp [kindOfCl, a1, b1, Cl.vt, CstV.ty, CstV.sv, SV.toInt, pure, Except.pure]
+      · simp only [hx, Bool.false_eq_true, ↓reduceIte]
+        refine qseq_const (qmap_const (b5 m) ?_)
+        simp [kindOfCl, a1, b1, Cl.vt, CstV.ty, CstV.sv, SV.toInt, pure, Except.pure]
   | .ident _, _, h | .string _, _, h | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h
   | .index .., _, h | .call .., _, h | .member .., _, h | .postfix .., _, h | .prefix .., _, h
-  | .assign .., _, h | .cond .., _, h | .comma .., _, h | .trailing .., _, h | .compound .., _, h | .generic .., _, h => by
+  | .assign .., _, h | .comma .., _, h | .trailing .., _, h | .compound .., _, h | .generic .., _, h => by
     simp [fcVal] at h
 
 /-- The value of an operand that is a constant (`CstOf`). -/
@@ -5471,8 +5729,10 @@ theorem fpBinary_ok (hs : PSane dm) (hc : ctx.dm = dm) {a b : Ast.Expr} {ca cb c
     rw [hfo] at hw
     refine fpBin_le ?_ (fpAt_le ha.fst a) (fpAt_le ha.fst b) hw
     have := fpAt_le (dm := dm) ha.fst (.binary op a b)
-    have e : fcVal dm (.binary op a b) = none := by
-      simp only [fcVal, cstOp_eq, hop]
+    have e : fcVal dm (.binary op a b) =
+        (fcVal dm a).bind fun x => (fcVal dm b).bind fun y => x.cmp dm cop y := by
+      simp only [fcVal, cstOp_eq, hop, cstCmp_eq, hcm]
+      cases fcVal dm a <;> cases fcVal dm b <;> rfl
     rwa [e] at this
   · exact absurd he err_ok
 
@@ -5741,16 +6001,33 @@ theorem elab_callP (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     (fun t ht => (hts t ht).2) hargs
   exact ⟨fv.e, named, k1.trans k2, rfl, hF, hQ⟩
 
+/-- A call of a function that returns `void` (`vcallOk`), of the function an
+identifier denotes. -/
+theorem vcallOk_ret {f : Ast.Expr} {args : List Ast.Expr} {g : String} {r : CType} {ps : List CType}
+    (h : vcallOk dm σ (.call f args) = true) (hf : fnId σ f = some (g, r, ps)) : r = .void := by
+  simp only [vcallOk, vcallB, vret, hf] at h
+  cases r <;> first | rfl | cases h
+
+/-- A call of a function that returns `void` (`vcallOk`), through a pointer. -/
+theorem vcallOk_retP {f : Ast.Expr} {args : List Ast.Expr} {q : Quals} {r : CType} {ps : List CType}
+    (h : vcallOk dm σ (.call f args) = true) (hf : fnId σ f = none)
+    (hq : (qty dm σ f).map Cl.vt = some (.pointer q (.function r ps false))) : r = .void := by
+  simp only [vcallOk, vcallB, vret, hf, hq] at h
+  cases r <;> first | rfl | cases h
+
 /-- What the elaborator gives for a call, evaluated as a void expression
 (§6.3.2.2p1, §6.8.3p2, §6.5.17p2): the core evaluates it as `qdisc` says,
 which discards its value, if any (§6.5.2.2p5, §6.9.1p12). The elaborator
-is correct below the fuel `N`, for the callee and the arguments. -/
-theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm σ ctx env N)
+is correct below the fuel `N`, for the callee and the arguments. The
+expression has the type `void` if the function returns `void` (`vcallOk`,
+§6.5.2.2p5). -/
+theorem elab_callT (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm σ ctx env N)
     {f : Ast.Expr} {args : List Ast.Expr} {s s1 s2 : Elab.St} {v0 v : EV}
     (ha : PAgrees dm σ s ctx env) (hok : discOk dm σ (.call f args) = true)
     (h1 : elabExpr N (.call f args) s = .ok (v0, s1))
     (h2 : rval v0 s1 = .ok (v, s2)) :
-    PKeeps s s2 ∧ QD dm ctx env v.e (fun m => qdisc dm σ m (.call f args)) := by
+    PKeeps s s2 ∧ QD dm ctx env v.e (fun m => qdisc dm σ m (.call f args)) ∧
+      (vcallOk dm σ (.call f args) = true → v.t = .void) := by
   obtain ⟨n, rfl⟩ : ∃ n, N = n + 2 := by
     match N, h1 with
     | 0, h1 => rw [elabExpr] at h1; exact absurd h1 err_ok
@@ -5774,15 +6051,25 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
     obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ _ named (ha.keep k0) hqa
       hpt hargs
-    refine ⟨k0.trans k1, ?_⟩
+    refine ⟨k0.trans k1, ?_, fun hv => vcallOk_ret hv hf⟩
     simpa only [qdisc, callRun, hf, ↓reduceIte] using QD.call hp hQ hcall
   · obtain ⟨fe, ces, k, rfl, hF, hQ⟩ := elab_callP hs hc ih ha hq hvt hobj hqa h1
     rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
-    refine ⟨k, ?_⟩
+    refine ⟨k, ?_, fun hv => vcallOk_retP hv hf (by rw [hq]; exact congrArg some hvt)⟩
     have := QD.callP (σ := σ) hF hQ fun g hg => by
       have := ha.sigs g r ps hg; rwa [ha.dm] at this
     simpa only [qdisc, callRun, hf, hq, hvt, Option.map_some, ↓reduceIte, qval] using this
+
+/-- `elab_callT` without the type. -/
+theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm σ ctx env N)
+    {f : Ast.Expr} {args : List Ast.Expr} {s s1 s2 : Elab.St} {v0 v : EV}
+    (ha : PAgrees dm σ s ctx env) (hok : discOk dm σ (.call f args) = true)
+    (h1 : elabExpr N (.call f args) s = .ok (v0, s1))
+    (h2 : rval v0 s1 = .ok (v, s2)) :
+    PKeeps s s2 ∧ QD dm ctx env v.e (fun m => qdisc dm σ m (.call f args)) :=
+  let ⟨k, q, _⟩ := elab_callT hs hc ih ha hok h1 h2
+  ⟨k, q⟩
 
 /-- What the elaborator gives for `*E`, where `E` has a pointer-to-function
 type (§6.5.3.2p4): a designator of the function (`FnRes`), whose

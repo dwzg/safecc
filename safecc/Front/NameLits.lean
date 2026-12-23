@@ -483,12 +483,121 @@ def nameUnit (tu : TransUnit) : TransUnit :=
       | e => e
   else tu
 
+/-- The declaration of `__func__` in the function `f` (§6.4.2.2p1), from
+line `l`: `static const char __func__[] = "f";`. -/
+def funcDecl (l : Nat) (f : String) : BlockItem :=
+  .decl l (.decl [.storage "static", .qual "const", .prim "char"]
+    [⟨.mk [] (.array (.ident funcName) [] none),
+      some (.expr (.string (.str .char (f.toUTF8.toList.map (·.toNat)))))⟩])
+
+/-- The function definition, or the declaration, `d`, with the identifier
+`__func__` declared by the translator "as if, immediately following the
+opening brace of each function definition, the declaration `static const
+char __func__[] = "function-name";` appeared" (§6.4.2.2p1), in each
+function whose body mentions it. Of one that does not, no expression
+designates the object, so that nothing tells whether there is one. -/
+def funcExt : ExtDecl → ExtDecl
+  | .fn l specs d kr body =>
+    if (BlockItem.trees body).any (namesTree funcName treeFuel) then
+      .fn l specs d kr (funcDecl l (d.name?.getD "") :: body)
+    else .fn l specs d kr body
+  | e => e
+
+/-- The translation unit with `__func__` declared in its functions
+(`funcExt`, §6.4.2.2p1). -/
+def funcUnit (tu : TransUnit) : TransUnit := tu.map funcExt
+
+/-- The declaration of `__func__` has one declarator (`extSingle`). -/
+theorem funcUnit_single (tu : TransUnit) : (funcUnit tu).all extSingle = tu.all extSingle := by
+  simp only [funcUnit, List.all_map]
+  congr 1
+  funext e
+  cases e with
+  | decl => rfl
+  | fn l specs d kr body =>
+    simp only [Function.comp_apply, funcExt]
+    split
+    · simp [extSingle, itemsSingle, funcDecl, declSingle, specsSingle, specSingle]
+    · rfl
+
+/-! ## Tags that a declaration declares by naming them -/
+
+mutual
+/-- The tags that a declaration specifier at file scope names before any
+declaration of them (§6.7.2.3p8), each with whether it is one of a union, in
+order, after those of `st.1`, where the tags `st.2` are declared; and the tags
+that are declared after it. Those that parameter declarations name are not
+among them, as they have a scope of their own (§6.2.1p4); nor are those of
+type names in expressions. -/
+def specTags (st : List (Bool × String) × List String) : Spec → List (Bool × String) × List String
+  | .suRef u x =>
+    -- `Elab.anonTag` is no tag of the source
+    if st.2.contains x || x == Elab.anonTag then st else (st.1 ++ [(u, x)], x :: st.2)
+  | .su _ x ms => fieldsTags (st.1, x.toList ++ st.2) ms
+  | .enum x _ _ => (st.1, x.toList ++ st.2)
+  | _ => st
+
+/-- `specTags` for the specifiers of a list. -/
+def specsTags (st : List (Bool × String) × List String) :
+    List Spec → List (Bool × String) × List String
+  | [] => st
+  | s :: ss => specsTags (specTags st s) ss
+
+/-- `specTags` for the specifiers of member declarations (§6.7.2.1): a member
+list is no scope of its own (§6.2.1p4). -/
+def fieldsTags (st : List (Bool × String) × List String) :
+    List StructDecl → List (Bool × String) × List String
+  | [] => st
+  | .field ss _ :: rest => fieldsTags (specsTags st ss) rest
+  | .assert .. :: rest => fieldsTags st rest
+end
+
+/-- The external declaration `e`, where the tags `seen` are declared, after
+declarations of the tags that its specifiers declare by naming them; and the
+tags that are declared after it. "If a type specifier of the form
+`struct-or-union identifier` occurs other than as part of one of the above
+forms, and no other declaration of the identifier as a tag is visible, then
+it declares an incomplete structure or union type, and declares the
+identifier as the tag of that type" (§6.7.2.3p8), as `struct x;` does
+(§6.7.2.3p7). At file scope both have the scope of the rest of the unit
+(§6.2.1p4), and the declaration that is put before `e` begins it only
+earlier (§6.2.1p7), where nothing names the tag: so
+`struct t { struct x *p; };` is `struct x; struct t { struct x *p; };`. -/
+def fwdExt (seen : List String) (e : ExtDecl) : List ExtDecl × List String :=
+  match e with
+  | .decl _ (.decl [.suRef _ x] []) => ([e], x :: seen)
+  | .decl l (.decl specs _) | .fn l specs _ _ _ =>
+    let r := specsTags ([], seen) specs
+    (r.1.map (fun p => .decl l (.decl [.suRef p.1 p.2] [])) ++ [e], r.2)
+  | _ => ([e], seen)
+
+/-- The translation unit with the tags that its declarations at file scope
+declare by naming them declared before (`fwdExt`, §6.7.2.3p8), where the tags
+`seen` are declared. -/
+def fwdUnit (seen : List String) : TransUnit → TransUnit
+  | [] => []
+  | e :: tu => (fwdExt seen e).1 ++ fwdUnit (fwdExt seen e).2 tu
+
+/-- A declaration of a tag has no declarator (`extSingle`). -/
+theorem fwdUnit_single : ∀ (seen : List String) (tu : TransUnit),
+    (fwdUnit seen tu).all extSingle = tu.all extSingle
+  | _, [] => rfl
+  | seen, e :: tu => by
+    have h : ∀ (l : Nat) (r : List (Bool × String)),
+        (r.map fun p => ExtDecl.decl l (.decl [.suRef p.1 p.2] [])).all extSingle = true := by
+      intro l r
+      simp [extSingle, declSingle, specsSingle, specSingle]
+    simp only [fwdUnit, List.all_append, fwdUnit_single _ tu, List.all_cons, fwdExt]
+    split <;> simp [h]
+
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
-have one declarator each (`Ast.splitUnit`): those of the unit, with the
+have one declarator each (`Ast.splitUnit`): those of the unit, after the
+declarations of the tags that they declare by naming them (`fwdUnit`), with
+`__func__` declared in the functions that mention it (`funcUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`). -/
-def unitDecls (tu : TransUnit) : TransUnit := strDecls tu ++ nameUnit tu
+def unitDecls (tu : TransUnit) : TransUnit := strDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu))
 
 end safecc.Front.Ast

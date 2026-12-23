@@ -220,19 +220,15 @@ theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)}
   simp [lbaseP, lbase, primSpecs, hk] at hb
 
 theorem stripCount_const {ptrs : List (List String)} {x : String}
-    (hq : ptrs.all (·.all (· == "const")) = true) :
+    (hq : ptrs.all pquOk = true) :
     stripCount (.mk ptrs (.ident x)) = .mk ptrs (.ident x) := by
   unfold stripCount
   simp only [bareDecl]
   split
   · rename_i q rest _ heq
-    have hq' : q.all (· == "const") = true :=
+    have hq' : pquOk q = true :=
       List.all_eq_true.1 hq q (List.mem_reverse.1 (by rw [heq]; exact List.mem_cons_self ..))
-    have hf : q.filter (fun k => (Ast.countedBy? k).isNone) = q := by
-      rw [List.filter_eq_self]
-      intro a ha
-      have : a = "const" := by simpa using List.all_eq_true.1 hq' a ha
-      subst this; decide
+    have hf : q.filter (fun k => (Ast.countedBy? k).isNone) = q := pquOk_filter hq'
     rw [hf, ← heq, List.reverse_reverse]
   · rfl
 
@@ -271,13 +267,13 @@ theorem lprotoDecl_name {st : String → Option (CompositeKind × String)}
 
 /-- Parameters whose pointer declarators have no `__counted_by`. -/
 def NoCounts (ps : List Ast.Param) : Prop :=
-  ∀ p ∈ ps, ∃ ss ptrs d, p = .mk ss (.mk ptrs d) ∧ ptrs.all (·.all (· == "const")) = true
+  ∀ p ∈ ps, ∃ ss ptrs d, p = .mk ss (.mk ptrs d) ∧ ptrs.all pquOk = true
 
-theorem getLast_countOf {ptrs : List (List String)} (hq : ptrs.all (·.all (· == "const")) = true) :
+theorem getLast_countOf {ptrs : List (List String)} (hq : ptrs.all pquOk = true) :
     ptrs.getLast?.bind Ast.countOf = none := by
   rcases h : ptrs.getLast? with _ | q
   · rfl
-  · exact allConst_countOf (List.all_eq_true.1 hq q (List.mem_of_getLast? h))
+  · exact pquOk_countOf (List.all_eq_true.1 hq q (List.mem_of_getLast? h))
 
 /-- Without `__counted_by`, no parameter is counted. -/
 theorem paramCounts_none {ps : List Ast.Param} (hn : NoCounts ps)
@@ -414,7 +410,7 @@ theorem lprotoParam_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {p : Ast.Param}
     {t : CType} (h : lprotoParam st td p = some t) :
     ∃ specs ptrs d t0 c0, p = .mk specs (.mk ptrs d) ∧
-      lbaseP st td specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
+      lbaseP st td specs ptrs = some (t0, c0) ∧ ptrs.all pquOk = true ∧
       (((d = .none ∨ ∃ x, d = .ident x) ∧ ladjust (ptrDecl (t0, c0) ptrs) = some t) ∨
         ∃ d' sz, d = .array d' [] sz ∧ (d' = .none ∨ ∃ x, d' = .ident x) ∧
           parElTy (ptrDecl (t0, c0) ptrs).1 = true ∧ protoSize sz = true ∧
@@ -449,29 +445,25 @@ theorem lprotoParam_some {st : String → Option (CompositeKind × String)}
   | _ => simp [lprotoParam] at h
 
 theorem stripCount_bare {ptrs : List (List String)} {d : Ast.DirectDecl}
-    (hd : d = .none ∨ ∃ x, d = .ident x) (hq : ptrs.all (·.all (· == "const")) = true) :
+    (hd : d = .none ∨ ∃ x, d = .ident x) (hq : ptrs.all pquOk = true) :
     stripCount (.mk ptrs d) = .mk ptrs d := by
   rcases hd with rfl | ⟨x, rfl⟩
   · unfold stripCount
     simp only [bareDecl]
     split
     · rename_i q rest _ heq
-      have hq' : q.all (· == "const") = true :=
+      have hq' : pquOk q = true :=
         List.all_eq_true.1 hq q (List.mem_reverse.1 (by rw [heq]; exact List.mem_cons_self ..))
-      have hf : q.filter (fun k => (Ast.countedBy? k).isNone) = q := by
-        rw [List.filter_eq_self]
-        intro a ha
-        have : a = "const" := by simpa using List.all_eq_true.1 hq' a ha
-        subst this; decide
+      have hf : q.filter (fun k => (Ast.countedBy? k).isNone) = q := pquOk_filter hq'
       rw [hf, ← heq, List.reverse_reverse]
     · rfl
   · exact stripCount_const hq
 
 /-- The declarator of a parameter of the fragment, named or not, with
-pointer declarators whose qualifiers are `const` (§6.7.6.1). -/
+pointer declarators whose qualifiers are of the fragment (`pquOk`). -/
 theorem elabDeclarator_bare {n : Nat} {base : QType} {ptrs : List (List String)}
     {d : Ast.DirectDecl} {s s' : Elab.St} {di : DeclInfo} (hd : d = .none ∨ ∃ x, d = .ident x)
-    (hq : ptrs.all (·.all (· == "const")) = true)
+    (hq : ptrs.all pquOk = true)
     (h : elabDeclarator n base (.mk ptrs d) s = .ok (di, s')) :
     s' = s ∧ di.ty = ptrs.foldl ptrQ base := by
   cases n with
@@ -489,9 +481,9 @@ theorem elabDeclarator_bare {n : Nat} {base : QType} {ptrs : List (List String)}
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
         exact ⟨h.2.symm, by rw [← h.1]⟩
   · intro q hq' b s
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
 /-- The elaborator on the array declarator of a parameter of a function
@@ -501,7 +493,7 @@ zero (§6.7.6.2): an array of them. -/
 theorem elabDeclarator_parrP {n : Nat} {t0 : CType} {c0 : Qual} {ptrs : List (List String)}
     {d : Ast.DirectDecl} {sz : Option Ast.Expr} {s s' : Elab.St} {di : DeclInfo}
     (hd : d = .none ∨ ∃ x, d = .ident x)
-    (hq : ptrs.all (·.all (· == "const")) = true) (hsz : protoSize sz = true)
+    (hq : ptrs.all pquOk = true) (hsz : protoSize sz = true)
     (h : elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } (.mk ptrs (.array d [] sz)) s =
       .ok (di, s')) :
     s' = s ∧ ∃ len : Nat, di.ty =
@@ -513,9 +505,9 @@ theorem elabDeclarator_parrP {n : Nat} {t0 : CType} {c0 : Qual} {ptrs : List (Li
   rw [elabDeclarator] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
   generalize ptrDecl (t0, c0) ptrs = tc at h ⊢
@@ -633,7 +625,7 @@ theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} (hsh : TdShape td) :
     ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st td) = some L →
       (∀ t ∈ L, baseTy t = true) ∧ ∀ p ∈ ps, ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧
-        ∃ ptrs, d.1 = ptrs ∧ ptrs.all (·.all (· == "const")) = true
+        ∃ ptrs, d.1 = ptrs ∧ ptrs.all pquOk = true
   | [], L, h => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
     subst h; simp
@@ -727,7 +719,7 @@ theorem lprotoDecl_some {st : String → Option (CompositeKind × String)}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType}
     (h : lprotoDecl st td specs d = some (x, ret, tys)) :
     ∃ ptrs pps va ts t0 c0, d = .mk ptrs (.func (.ident x) pps va) ∧ RetSpecs st td specs t0 c0 ptrs ∧
-      ptrs.all (·.all (· == "const")) = true ∧ lprotoParams st td pps = some ts ∧
+      ptrs.all pquOk = true ∧ lprotoParams st td pps = some ts ∧
       (va && ts.isEmpty) = false ∧ (tys = if va then ts ++ [argsTy] else ts) ∧ ret = (ptrDecl (t0, c0) ptrs).1 := by
   unfold lprotoDecl at h
   split at h
@@ -760,7 +752,7 @@ theorem lprotoDecl_fixed {st : String → Option (CompositeKind × String)}
     {pps : List Ast.Param} {y x : String} {ret : CType} {tys : List CType}
     (h : lprotoDecl st td specs (.mk ptrs (.func (.ident y) pps false)) = some (x, ret, tys)) :
     ∃ t0 c0, y = x ∧ RetSpecs st td specs t0 c0 ptrs ∧
-      ptrs.all (·.all (· == "const")) = true ∧ lprotoParams st td pps = some tys ∧
+      ptrs.all pquOk = true ∧ lprotoParams st td pps = some tys ∧
       ret = (ptrDecl (t0, c0) ptrs).1 := by
   obtain ⟨ptrs', pps', va, ts, t0, c0, he, hb, hpt, hps, -, hva, rfl⟩ := lprotoDecl_some h
   simp only [Ast.Declarator.mk.injEq, Ast.DirectDecl.func.injEq, Ast.DirectDecl.ident.injEq] at he
@@ -790,7 +782,7 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
     {t0 : CType} {c0 : Qual} {tys : List CType} {va : Bool} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     {td : String → Option (CType × Qual)} (hsh : TdShape td)
     (hbt : (baseTy (ptrDecl (t0, c0) ptrs).1 || (ptrDecl (t0, c0) ptrs).1 == .void) = true)
-    (hpt : ptrs.all (·.all (· == "const")) = true)
+    (hpt : ptrs.all pquOk = true)
     (hps : lprotoParams st td pps = some tys) (hva : (va && tys.isEmpty) = false) (ht : TagsOk st s) (htd : TdOk td s.ids)
     (h : elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } (.mk ptrs (.func (.ident x) pps va)) s =
       .ok (di, s')) :
@@ -804,9 +796,9 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   rw [elabDeclarator] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
   cases n with
@@ -879,7 +871,7 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
     {dd : Ast.DirectDecl} {pps : List Ast.Param}
     {t0 : CType} {c0 : Qual} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     {td : String → Option (CType × Qual)} (hsh : TdShape td)
-    (hb : RetSpecs st td specs t0 c0 ptrs) (hpt : ptrs.all (·.all (· == "const")) = true)
+    (hb : RetSpecs st td specs t0 c0 ptrs) (hpt : ptrs.all pquOk = true)
     (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s) (htd : TdOk td s.ids)
     (h : elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile }
       (.mk ptrs (.func (.paren (.mk (q :: qs) dd)) pps false)) s = .ok (di, s')) :
@@ -893,9 +885,9 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
   rw [elabDeclarator] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
   cases n with
@@ -978,9 +970,9 @@ theorem elabDeclarator_fnDeclr {sz : Ast.Expr → Option Int}
     {dd : Ast.DirectDecl} {x : String} {t : CType} {pps : List Ast.Param}
     {t0 : CType} {c0 : Qual} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     {td : String → Option (CType × Qual)} (hsh : TdShape td)
-    (hb : RetSpecs st td specs t0 c0 ptrs) (hpt : ptrs.all (·.all (· == "const")) = true)
+    (hb : RetSpecs st td specs t0 c0 ptrs) (hpt : ptrs.all pquOk = true)
     (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s) (htd : TdOk td s.ids)
-    (hsz : SizeOk sz s) (hqs : (q :: qs).all (·.all (· == "const")) = true)
+    (hsz : SizeOk sz s) (hqs : (q :: qs).all pquOk = true)
     (hdd : ldirect sz (ptrDecl (.function (ptrDecl (t0, c0) ptrs).1 tys false, {}) (q :: qs)).1
       dd = some (x, t))
     (h : elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile }
@@ -1000,7 +992,7 @@ theorem elabDeclarator_fnPtr {st : String → Option (CompositeKind × String)}
     {specs : List Ast.Spec} {ptrs : List (List String)} {x : String} {pps : List Ast.Param}
     {t0 : CType} {c0 : Qual} {tys : List CType} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     {td : String → Option (CType × Qual)} (hsh : TdShape td)
-    (hb : RetSpecs st td specs t0 c0 ptrs) (hpt : ptrs.all (·.all (· == "const")) = true)
+    (hb : RetSpecs st td specs t0 c0 ptrs) (hpt : ptrs.all pquOk = true)
     (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s) (htd : TdOk td s.ids)
     (h : elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } (.mk ptrs (.func (.paren (.mk [[]] (.ident x))) pps false)) s =
       .ok (di, s')) :
@@ -1097,9 +1089,9 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
       have := elabDeclarator_ldirect hsz hq (by rw [ptrQ_fold _ _ _ hq]; exact hd) h2
       rwa [ptrQ_fold _ _ _ hq] at this
     · intro q' hq' b s
-      have hc : q'.all (· == "const") = true := List.all_eq_true.1 hp q' hq'
-      have ha' : q'.contains "_Atomic" = false := allConst_contains hc (by decide)
-      simp only [ha', Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+      have hc : pquOk q' = true := List.all_eq_true.1 hp q' hq'
+      have ha' : q'.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+      simp only [ha', Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
       rfl
 
 /-- The declaration specifiers of a member declaration name the type `t0`,

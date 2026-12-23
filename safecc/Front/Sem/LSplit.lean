@@ -651,7 +651,7 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
   simp only [Ast.unitDecls, List.all_append, Bool.and_eq_true] at h1
   by_cases hs : tu.all extSingle = true
   · exact hs
-  · simp only [Ast.nameUnit, hs, Bool.false_eq_true, ↓reduceIte] at h1
+  · simp only [Ast.nameUnit, funcUnit_single, fwdUnit_single, hs, Bool.false_eq_true, ↓reduceIte] at h1
     exact h1.2.elim
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/

@@ -125,7 +125,7 @@ theorem elabDirect_ldirect {s : Elab.St} (hsz : SizeOk sz s) :
 fragment (§6.7.6.1p1, §6.7.6.2p3). -/
 theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List String)}
     {dd : Ast.DirectDecl} {x : String} {t : CType} {s s' : Elab.St} {di : DeclInfo}
-    (hsz : SizeOk sz s) (hq : ptrs.all (·.all (· == "const")) = true)
+    (hsz : SizeOk sz s) (hq : ptrs.all pquOk = true)
     (hd : ldirect sz (ptrs.foldl ptrQ base).ty dd = some (x, t))
     (h : elabDeclarator n base (.mk ptrs dd) s = .ok (di, s')) :
     s' = s ∧ di = { name := some x, ty := { ptrs.foldl ptrQ base with ty := t } } := by
@@ -137,9 +137,9 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
   rw [forIn_yield _ _ ptrQ] at h
   · exact elabDirect_ldirect hsz dd n _ hd h
   · intro q hq' b s
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
 /-- The elaborator gives an array declarator around a declarator in
@@ -1334,11 +1334,16 @@ theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e :
   | call f args => simp only [vcallOk, vcallB_erase, qty_erase, qtyArgs_erase]
   | _ => rfl
 
-theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
-  funext e; simp [peffOk, discOk, qty_erase, vcallOk_erase]
-
 theorem pcondOk_erase : pcondOk dm σ.erase = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_erase]
+
+theorem voidE_erase (e : Ast.Expr) : voidE dm σ.erase e = voidE dm σ e := by
+  induction e using voidE.induct <;> simp_all [voidE, vcallOk_erase]
+
+theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
+  funext e
+  induction e using peffOk.induct <;>
+    simp_all [peffOk, discOk, voidE_erase, pcondOk_erase, qty_erase, vcallOk_erase, aggFree_erase]
 
 
 theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Qual) :
@@ -1516,7 +1521,7 @@ mutual
 objects are. -/
 theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
-  | σ, .expr (some e) => by simp [lstmtOk, peffOk, discOk, qty_erase, vcallOk_erase]
+  | σ, .expr (some e) => by simp [lstmtOk, peffOk_erase]
   | σ, .return (some e) => by simp [lstmtOk, retOk, qty_erase, nullConst_erase, voidNull_erase]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_erase, lstmtOk_erase σ t]
   | σ, .ifElse c t e => by

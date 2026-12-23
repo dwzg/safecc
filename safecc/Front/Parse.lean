@@ -102,8 +102,13 @@ def lookupTypedef (scopes : List (List (String × Bool))) (x : String) : Bool :=
   | some b => b
   | none => false
 
-/-- Declare `x` in the innermost scope, as a typedef name or not. -/
-def declare (x : String) (td : Bool) : P Unit :=
+/-- Declare `x` in the innermost scope, as a typedef name or not. A program
+does not declare `__func__`, which the implementation declares in each
+function definition (§6.4.2.2p1) and which is reserved (§7.1.3p1: the
+behaviour of a program that declares it is undefined, p2). -/
+def declare (x : String) (td : Bool) : P Unit := do
+  if x == funcName then
+    fail s!"'{x}' is declared, a reserved identifier (C17 6.4.2.2, 7.1.3p2)"
   modify fun s =>
     match s.scopes with
     | f :: fs => { s with scopes := ((x, td) :: f) :: fs }

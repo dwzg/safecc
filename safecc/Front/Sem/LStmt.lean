@@ -427,7 +427,7 @@ def protoSize : Option Ast.Expr → Bool
 /-- The type of a parameter declaration of a function declarator that is
 not part of a definition (§6.7.6.3): declaration specifiers that name a
 type (`lbase`) and a declarator, abstract or not, of pointer declarators
-whose qualifiers are `const` (`ptrDecl`), either
+whose qualifiers are `const` or `restrict` (`ptrDecl`), either
 * the identifier, or none, itself, the parameter of the type `ladjust`
   gives; or
 * an array declarator of the identifier, or of none, without
@@ -442,10 +442,10 @@ def lprotoParam (st : String → Option (CompositeKind × String)) (td : String 
   | .mk specs (.mk ptrs d) =>
     match d, lbaseP st td specs ptrs with
     | .ident _, some tc0 | .none, some tc0 =>
-      if ptrs.all (·.all (· == "const")) then ladjust (ptrDecl tc0 ptrs) else none
+      if ptrs.all pquOk then ladjust (ptrDecl tc0 ptrs) else none
     | .array (.ident _) [] sz, some tc0 | .array .none [] sz, some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && parElTy tc.1 && protoSize sz then
+      if ptrs.all pquOk && parElTy tc.1 && protoSize sz then
         some (.pointer tc.2.quals tc.1)
       else none
     | _, _ => none
@@ -510,7 +510,7 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
   | .mk ptrs (.func (.ident x) params va) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
-      if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 &&
+      if ptrs.all pquOk && retTy (ptrDecl tc0 ptrs).1 &&
           decide (params.filterMap paramIdent).Nodup then
         ((lprotoParams st td params).bind (lellipsis va Elab.argsTy)).map fun ts => (x, (ptrDecl tc0 ptrs).1, ts)
       else none
@@ -531,7 +531,7 @@ def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Op
 
 /-- The declaration specifiers `specs`, which name a type, and a declarator
 (§6.7.6), either
-* an identifier with pointer declarators whose qualifiers are `const`
+* an identifier with pointer declarators whose qualifiers are `const` or `restrict`
   (`ptrDecl`, §6.7.6.1p1) and array declarators (`ldirect`, §6.7.6.2p3),
   whose sizes `sz` gives, of the type of the specifiers (`lbaseP`); or
 * such a declarator with at least one pointer declarator, in parentheses
@@ -546,7 +546,7 @@ def ldeclr1 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
   | .mk ptrs (.func (.paren (.mk (q :: qs) dd)) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all (·.all (· == "const")) then
+      if (q :: qs).all pquOk then
         let tc := ptrDecl (ft, {}) (q :: qs)
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
@@ -555,7 +555,7 @@ def ldeclr1 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
     match lbaseP st td specs ptrs with
     | some tc0 =>
       -- not a declarator of a function, whose type a typedef name names
-      if ptrs.all (·.all (· == "const")) && !(ptrs.isEmpty && funTy tc0.1) then
+      if ptrs.all pquOk && !(ptrs.isEmpty && funTy tc0.1) then
         let tc := ptrDecl tc0 ptrs
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
@@ -593,11 +593,11 @@ def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind
     | .mk ptrs dd =>
       match lbaseP st td specs ptrs with
       | some tc0 =>
-        if ptrs.all (·.all (· == "const")) && !(ptrs.isEmpty && funTy tc0.1) then
+        if ptrs.all pquOk && !(ptrs.isEmpty && funTy tc0.1) then
           let tc := ptrDecl tc0 ptrs
           match lptrArr sz tc.1 dd with
           | some (t, q :: qs, d') =>
-            if (q :: qs).all (·.all (· == "const")) then
+            if (q :: qs).all pquOk then
               let tc' := ptrDecl (t, tc.2) (q :: qs)
               (ldirect sz tc'.1 d').map fun (x, t) => (x, t, tc'.2)
             else none
@@ -611,9 +611,9 @@ theorem ldeclr_some {sz : Ast.Expr → Option Int} {st : String → Option (Comp
     {r : String × CType × Qual} (h : ldeclr sz st td specs d = some r) :
     ldeclr1 sz st td specs d = some r ∨
     ∃ ptrs dd tc0 t q qs d', d = .mk ptrs dd ∧ lbaseP st td specs ptrs = some tc0 ∧
-      ptrs.all (·.all (· == "const")) = true ∧
+      ptrs.all pquOk = true ∧
       lptrArr sz (ptrDecl tc0 ptrs).1 dd = some (t, q :: qs, d') ∧
-      (q :: qs).all (·.all (· == "const")) = true ∧
+      (q :: qs).all pquOk = true ∧
       (ldirect sz (ptrDecl (t, (ptrDecl tc0 ptrs).2) (q :: qs)).1 d').map (fun (x, u) =>
         (x, u, (ptrDecl (t, (ptrDecl tc0 ptrs).2) (q :: qs)).2)) = some r := by
   obtain ⟨ptrs, dd⟩ := d
@@ -678,7 +678,7 @@ def lmember (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
 declaration of the fragment (§6.7.2.1p1): as in a declaration of the
 fragment (`ldeclr`), so that a member may be a pointer to a function; or
 of the real floating type the specifiers name (`lmbase`), an identifier
-with pointer declarators whose qualifiers are `const` and array
+with pointer declarators whose qualifiers are `const` or `restrict` and array
 declarators (`ldirect`, whose sizes `sz` gives). Its identifier, its type, and its
 qualifiers (§6.7.3). -/
 def lmdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
@@ -688,7 +688,7 @@ def lmdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
   | none =>
     match lmbase st td specs, d with
     | some tc0, .mk ptrs dd =>
-      if ptrs.all (·.all (· == "const")) then
+      if ptrs.all pquOk then
         let tc := ptrDecl tc0 ptrs
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
