@@ -1285,10 +1285,14 @@ from the call `LProg.Returns` makes: with the object for the arguments
 pointing to it (§5.1.2.2.1p2); without arguments if `main` has no
 parameters. -/
 def mainRet (src : String) (fst : FpStore := fun _ _ => none) : Option Int :=
-  match (Mem.empty 64).alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
+  -- the implementation's own object (`scratchObj`) is `m0`'s only one
+  let (m0, sc) := match (Mem.empty 64).alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
+    | some (m, i) => (m, (⟨.alloc i, (m.allocs.getD i default).base⟩ : Pointer))
+    | none => (Mem.empty 64, default)
+  match m0.alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
   | some (m, i) =>
     let ap : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
-    match (lunitIn (fun _ => default) src).bind fun r => r.1.lookup "main" with
+    match (lunitIn (fun x => if x == ".scratch" then sc else default) src).bind fun r => r.1.lookup "main" with
     | some f =>
       let args : List SV := match f.params with | [] => [] | _ :: _ => [.int 0, .ptr ap]
       match lalloc dm f.σ.tags m (f.params.map (·.2)) with
@@ -5170,12 +5174,20 @@ def fltAsgs : List (String × Int) := [
 #guard fltAsgs.all fun (e, v) =>
   let src := "int main(int argc, char **argv) { return " ++ e ++ "; }"
   mainRet src noSt == some v && coreRunF src == some v
--- to an object `d` of the type `double`, 1.5 before
-def md : Mem × Pointer :=
+-- to an object `d` of the type `double`, 1.5 before, with the
+-- implementation's own object
+def md : Mem × Pointer × Pointer :=
   match (Mem.empty 64).alloc .object 8 8 false (Mem.encodeInt 8 0x3ff8000000000000) with
-  | some (m, i) => (m, ⟨.alloc i, (m.allocs.getD i default).base⟩)
-  | none => (Mem.empty 64, default)
-def σd : PEnv := { (σp.bind "d" (.obj (.float .double) false md.2)) with fst := noSt }
+  | some (m, i) =>
+    let pd : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
+    match m.alloc .object 8 8 false (Mem.encodeInt 8 0) with
+    | some (m, i) => (m, pd, ⟨.alloc i, (m.allocs.getD i default).base⟩)
+    | none => (m, pd, default)
+  | none => (Mem.empty 64, default, default)
+def σd : PEnv := { ((σp.bind "d" (.obj (.float .double) false md.2.1)).bind ".scratch"
+  (.obj (.int .ullong) false md.2.2)) with fst := noSt }
+-- without that object in scope the assignment is outside the fragment
+#guard (qty dm (σp.bind "d" (.obj (.float .double) false md.2.1)) (.assign "+=" (.ident "d") (c 1))).isNone
 /-- The encoding of the value of the expression and of `d` after it. -/
 def dval (e : Ast.Expr) : Option (Nat × Nat) :=
   match qval dm σd md.1 e with
@@ -5248,7 +5260,7 @@ def gval (σ : PEnv) (m : Mem) (op : String) (l : Ast.Expr) : Option (SV × SV) 
 #guard match gval (σg σp arr.2.2 (Mem.encodePtr 8 arr.2.1)) sm.1 "+=" p with
   | some (.ptr q, .ptr q') => q.addr == pbase + 4 && q == q'
   | _ => false
-#guard gval (σg σd md.2 (Mem.encodeInt 8 0x4024000000000000)) md.1 "+=" (.ident "d")
+#guard gval (σg σd md.2.1 (Mem.encodeInt 8 0x4024000000000000)) md.1 "+=" (.ident "d")
   matches some (.flt .double 0x4026000000000000, .flt .double 0x4026000000000000)
 -- `g.a` and `pg->a`, 5 before, changed to 2
 #guard gval (σg σB bm.2.1 (Mem.encodeInt 1 106)) bm.1 "+=" (mem g' "a") matches some (.int 3, .int 3)
@@ -5257,6 +5269,53 @@ def gval (σ : PEnv) (m : Mem) (op : String) (l : Ast.Expr) : Option (SV × SV) 
 #guard gval (σg σp arr.2.1 (Mem.encodeInt 4 10)) sm.1 "+=" (idx a (.postfix false (idx a (c 0)))) matches none
 #guard qval dm (σg σp arr.2.1 (Mem.encodeInt 4 10)) sm.1 (.assign "+=" (idx a (c 0))
   (bin .add (call "chg" []) (asn (idx a (c 0)) (c 1)))) matches .error .unseq
+-- the object of a compound assignment is determined once, also where the
+-- call changes what the left operand designates (§6.5.16.2p3): `d1` is 5.0,
+-- `d2` is 20.0, `pd` points to `d1`, and the call makes it point to `d2`
+def m2 : Mem × Pointer × Pointer × Pointer × Pointer :=
+  match (Mem.empty 64).alloc .object 16 8 false (Mem.encodeInt 8 0x4014000000000000 ++ Mem.encodeInt 8 0x4034000000000000) with
+  | some (m, i) =>
+    let p1 : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
+    let p2 : Pointer := { p1 with addr := p1.addr + 8 }
+    match m.alloc .object 8 8 false (Mem.encodePtr 8 p1) with
+    | some (m, i) =>
+      let pp : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
+      match m.alloc .object 8 8 false (Mem.encodeInt 8 0) with
+      | some (m, i) => (m, p1, p2, pp, ⟨.alloc i, (m.allocs.getD i default).base⟩)
+      | none => (m, p1, p2, pp, default)
+    | none => (m, p1, p2, default, default)
+  | none => (Mem.empty 64, default, default, default, default)
+def σ2 : PEnv := σg { ((((σp.bind "d1" (.obj (.float .double) false m2.2.1)).bind "d2"
+  (.obj (.float .double) false m2.2.2.1)).bind "pd" (.obj (.pointer {} (.float .double)) false m2.2.2.2.1)).bind
+  ".scratch" (.obj (.int .ullong) false m2.2.2.2.2)) with fst := noSt } m2.2.2.2.1 (Mem.encodePtr 8 m2.2.2.1)
+/-- The encodings of the value of `*pd += chg()`, `d1` and `d2` after it:
+exactly one of the two is changed by 1.0. -/
+def once : Option (Nat × Nat × Nat) :=
+  match qval dm σ2 m2.1 (.assign "+=" (deref (.ident "pd")) (call "chg" [])) with
+  | .ok (v, m, _) => match qval dm σ2 m (.ident "d1"), qval dm σ2 m (.ident "d2") with
+    | .ok (x, _, _), .ok (y, _, _) => some (v.toBits, x.toBits, y.toBits)
+    | _, _ => none
+  | .error _ => none
+#guard once == some (0x4035000000000000, 0x4014000000000000, 0x4035000000000000) ||
+  once == some (0x4018000000000000, 0x4018000000000000, 0x4034000000000000)
+-- `E1` and the read of the object are unsequenced with `E2` (§6.5p2): `E2`
+-- modifies the pointer that `E1` reads, or the object
+#guard qval dm σ2 m2.1 (.assign "+=" (deref (.ident "pd")) (.unary "*" (.postfix false (.ident "pd"))))
+  matches .error .unseq
+#guard qval dm σ2 m2.1 (.assign "+=" (deref (.ident "pd")) (.assign "=" (.ident "d1") (c 1))) matches .error .unseq
+def onceAsgs : List String := [
+  "static int i; static float a[4]; static float h(void) { i = 2; return 1.0f; }
+    int main(void) { a[1] = 5; a[2] = 20; i = 1; a[i] += h(); return a[1] * 100 + a[2]; }",
+  "static int i; static double a[4]; static double h(void) { i = 2; return 1; }
+    int main(void) { a[1] = 5; a[2] = 20; i = 1; a[i] += h(); return a[1] * 100 + a[2]; }",
+  "static int i; static int a[4]; static double h(void) { i = 2; return 1; }
+    int main(void) { a[1] = 5; a[2] = 20; i = 1; a[i] += h(); return a[1] * 100 + a[2]; }",
+  "static int i; static long long a[4]; static float h(void) { i = 2; return 1; }
+    int main(void) { a[1] = 5; a[2] = 20; i = 1; a[i] += h(); return a[1] * 100 + a[2]; }",
+  "static struct s { int b : 7; float f; } a[4], *p; static float h(void) { p = &a[2]; return 1; }
+    int main(void) { a[1].f = 5; a[2].f = 20; p = &a[1]; p->f += h(); return a[1].f * 100 + a[2].f; }"]
+#guard onceAsgs.all fun src => lunitOf src == some ["h", "main"] &&
+  (coreRunF src == some 620 || coreRunF src == some 521)
 def fltCallAsgs : List (String × Int) := [
   ("static double x; static double g(void) { x = 10; return 1; } int main(void) { x = 1; x += g(); return x; }", 11),
   ("static float x; static int g(void) { x = 10; return 4; } int main(void) { x = 1; x /= g(); return x * 10; }", 25),

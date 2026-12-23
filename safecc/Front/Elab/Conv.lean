@@ -1007,20 +1007,6 @@ def fpArith (op : DataModel.ArithOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV
       return { e := ← fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
   | _, _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}"
 
-/-- `a op b` of a compound assignment `a op= b` (§6.5.16.2p3), one of the
-two of a floating type, with `b` evaluated before the object `a` is read:
-the arguments of the call are evaluated from left to right, so the function
-takes `b` first. `cb` is the value of `b`, a constant. -/
-def fpArithR (op : DataModel.ArithOp) (a b : EV) (cb : Option Sem.CstV) : E EV := do
-  let t ← commonType a.t b.t
-  match t, Sem.FArith.of op with
-  | .float fk, some f =>
-    let (sz, _, R) ← fpInfo fk
-    let y ← arithConvC t b cb
-    let x ← arithConvC t a none
-    return { e := ← fpEmit ("r" ++ f.name ++ sz) R [R, R] [y, x], t := t }
-  | _, _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}"
-
 /-- A comparison of two arithmetic operands, one of them of a floating
 type (§6.5.8p3, §6.5.9p4): the usual arithmetic conversions. -/
 def fpCmp (op : DataModel.CmpOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV := do
@@ -1381,11 +1367,14 @@ def volatileUpdate (post : Bool) (l : EV) (stash : Option Expr) (new : EV → E 
 
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
 `l = l op r` with `l` evaluated once. The address of `l` is kept in a
-temporary object if `l` is not simple, and so is the old value, for the
-result of the postfix operators (§6.5.2.4p2). The order is that of the
-core language for integers: the address, the right operand, the old value
-(`fpArithR`), the store, so that a function that the right operand calls
-does not run between the read and the store (§6.5.16.2p3). -/
+temporary object if `l` has an effect; otherwise `l` is evaluated twice,
+both times after `r`, with no call of a function of the source in between,
+so that it designates one object. The value of `r`, converted to the common
+real type (§6.3.1.8p1), is kept in the elaborator's own object
+(`scratchVar`), where it fits, or in a temporary one. A function that `r`
+calls does not run between the read and the store. The old value is kept in
+a temporary object for the result of the postfix operators (§6.5.2.4p2),
+whose right operand is a constant. -/
 def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then
@@ -1394,7 +1383,7 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   if l.volatile then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
-  -- an lvalue without side effects is evaluated twice (§6.5.16.2p3)
+  -- an lvalue without side effects is evaluated twice, after `r`
   let (pre, lv) ← (if effectFree l.e then pure (none, l.e) else onceLv l : E (Option Expr × Expr))
   let cur ← rval { e := lv, t := l.t, lv := true }
   let body ← (if post then do
@@ -1403,8 +1392,20 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
       let n ← new r oldV
       pure (Expr.comma (.assign l.t (.var old) cur.e) (.comma (.assign l.t lv n) oldV.e))
     else do
-      let v ← fpArithR op cur r (r.src.bind (Sem.fcVal (← get).dm))
-      pure (Expr.assign l.t lv (← convertTo l.t v "assignment")) : E Expr)
+      let dm := (← get).dm
+      let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
+      match Fp.repr fk with
+      | some rk =>
+        let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
+        let tmp ← scratchVar
+        let ull : CType := .int .ullong
+        let u : Expr := .load ull (.var tmp)
+        let v ← fpArith op cur { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .float fk } none none
+        pure (.comma (.assign ull (.var tmp) (if rk == .ullong then y else .cast (.int rk) ull y))
+          (.assign l.t lv (← convertTo l.t v "assignment")))
+      | none =>
+        let (stash, r) ← keepRhs r
+        pure (afterPre stash (.assign l.t lv (← new r cur))) : E Expr)
   return { e := afterPre pre body, t := l.t }
 
 /-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,

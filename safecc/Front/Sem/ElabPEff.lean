@@ -1633,8 +1633,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           · cases ht
           rename_i hfa
           cases ht
+          simp only [Bool.and_eq_true] at hfa
+          obtain ⟨hsc, hfa⟩ := hfa
           rw [← hvt] at hfa
-          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
+          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hsc hfa he
         · cases ht
       · -- an object of a floating type (§6.5.16.2p2, p3)
         rename_i aop k cr haop hpl hpr
@@ -1643,7 +1645,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · cases ht
         rename_i hfa
         cases ht
-        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
+        simp only [Bool.and_eq_true] at hfa
+        obtain ⟨hsc, hfa⟩ := hfa
+        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hsc hfa he
       · rename_i aop q t' cr haop hpl hpr
         split at ht
         · rename_i has
@@ -1717,7 +1721,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · cases ht
       rename_i hpu
       cases ht
-      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha hpl hpu he
+      simp only [Bool.and_eq_true] at hpu
+      obtain ⟨hsc, hpu⟩ := hpu
+      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha hpl hsc hpu he
     · rename_i q t' hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨hot, rfl⟩ := ht

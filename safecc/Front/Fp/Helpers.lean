@@ -687,92 +687,6 @@ def div64 : FunDef where
         (.int .int)] false) (.funcAddr "__safecc_fp_div") [(.load (.int .ullong) (.var "a")),
         (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)]))
 
-/-- `__safecc_fp_radd32`. -/
-def radd32 : FunDef where
-  name := "__safecc_fp_radd32"
-  ret := (.int .uint)
-  params := [("b", (.int .uint)), ("a", (.int .uint))]
-  body := .block [] <|
-    .return (some (.cast (.int .ullong) (.int .uint) (.call (.function (.int .ullong) [(.int
-        .ullong), (.int .ullong), (.int .int), (.int .int)] false) (.funcAddr "__safecc_fp_add")
-        [(.cast (.int .uint) (.int .ullong) (.load (.int .uint) (.var "a"))), (.cast (.int .uint)
-        (.int .ullong) (.load (.int .uint) (.var "b"))), (.intConst .int 23), (.intConst .int 8)])))
-
-/-- `__safecc_fp_rsub32`. -/
-def rsub32 : FunDef where
-  name := "__safecc_fp_rsub32"
-  ret := (.int .uint)
-  params := [("b", (.int .uint)), ("a", (.int .uint))]
-  body := .block [] <|
-    .return (some (.cast (.int .ullong) (.int .uint) (.call (.function (.int .ullong) [(.int
-        .ullong), (.int .ullong), (.int .int), (.int .int)] false) (.funcAddr "__safecc_fp_add")
-        [(.cast (.int .uint) (.int .ullong) (.load (.int .uint) (.var "a"))), (.cast (.int .uint)
-        (.int .ullong) (.binop .bxor .uint (.load (.int .uint) (.var "b")) (.intConst .uint
-        2147483648))), (.intConst .int 23), (.intConst .int 8)])))
-
-/-- `__safecc_fp_rmul32`. -/
-def rmul32 : FunDef where
-  name := "__safecc_fp_rmul32"
-  ret := (.int .uint)
-  params := [("b", (.int .uint)), ("a", (.int .uint))]
-  body := .block [] <|
-    .return (some (.cast (.int .ullong) (.int .uint) (.call (.function (.int .ullong) [(.int
-        .ullong), (.int .ullong), (.int .int), (.int .int)] false) (.funcAddr "__safecc_fp_mul")
-        [(.cast (.int .uint) (.int .ullong) (.load (.int .uint) (.var "a"))), (.cast (.int .uint)
-        (.int .ullong) (.load (.int .uint) (.var "b"))), (.intConst .int 23), (.intConst .int 8)])))
-
-/-- `__safecc_fp_rdiv32`. -/
-def rdiv32 : FunDef where
-  name := "__safecc_fp_rdiv32"
-  ret := (.int .uint)
-  params := [("b", (.int .uint)), ("a", (.int .uint))]
-  body := .block [] <|
-    .return (some (.cast (.int .ullong) (.int .uint) (.call (.function (.int .ullong) [(.int
-        .ullong), (.int .ullong), (.int .int), (.int .int)] false) (.funcAddr "__safecc_fp_div")
-        [(.cast (.int .uint) (.int .ullong) (.load (.int .uint) (.var "a"))), (.cast (.int .uint)
-        (.int .ullong) (.load (.int .uint) (.var "b"))), (.intConst .int 23), (.intConst .int 8)])))
-
-/-- `__safecc_fp_radd64`. -/
-def radd64 : FunDef where
-  name := "__safecc_fp_radd64"
-  ret := (.int .ullong)
-  params := [("b", (.int .ullong)), ("a", (.int .ullong))]
-  body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_add") [(.load (.int .ullong) (.var "a")),
-        (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)]))
-
-/-- `__safecc_fp_rsub64`. -/
-def rsub64 : FunDef where
-  name := "__safecc_fp_rsub64"
-  ret := (.int .ullong)
-  params := [("b", (.int .ullong)), ("a", (.int .ullong))]
-  body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_add") [(.load (.int .ullong) (.var "a")),
-        (.binop .bxor .ullong (.load (.int .ullong) (.var "b")) (.binop .shl .ullong (.intConst
-        .ullong 1) (.intConst .int 63))), (.intConst .int 52), (.intConst .int 11)]))
-
-/-- `__safecc_fp_rmul64`. -/
-def rmul64 : FunDef where
-  name := "__safecc_fp_rmul64"
-  ret := (.int .ullong)
-  params := [("b", (.int .ullong)), ("a", (.int .ullong))]
-  body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_mul") [(.load (.int .ullong) (.var "a")),
-        (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)]))
-
-/-- `__safecc_fp_rdiv64`. -/
-def rdiv64 : FunDef where
-  name := "__safecc_fp_rdiv64"
-  ret := (.int .ullong)
-  params := [("b", (.int .ullong)), ("a", (.int .ullong))]
-  body := .block [] <|
-    .return (some (.call (.function (.int .ullong) [(.int .ullong), (.int .ullong), (.int .int),
-        (.int .int)] false) (.funcAddr "__safecc_fp_div") [(.load (.int .ullong) (.var "a")),
-        (.load (.int .ullong) (.var "b")), (.intConst .int 52), (.intConst .int 11)]))
-
 /-- `__safecc_fp_eq32`. -/
 def eq32 : FunDef where
   name := "__safecc_fp_eq32"
@@ -1701,46 +1615,6 @@ def div128 : FunDef where
         "qh")), (.load (.int .ullong) (.var "ql")), (.binop .sub .int (.binop .sub .int (.load
         (.int .int) (.var "e")) (.load (.int .int) (.var "k"))) (.intConst .int 116))]))
 
-/-- `__safecc_fp_radd128`. -/
-def radd128 : FunDef where
-  name := "__safecc_fp_radd128"
-  ret := (.composite .struct ".ld")
-  params := [("b", (.composite .struct ".ld")), ("a", (.composite .struct ".ld"))]
-  body := .block [] <|
-    .return (some (.call (.function (.composite .struct ".ld") [(.composite .struct ".ld"),
-        (.composite .struct ".ld")] false) (.funcAddr "__safecc_fp_add128") [(.load (.composite
-        .struct ".ld") (.var "a")), (.load (.composite .struct ".ld") (.var "b"))]))
-
-/-- `__safecc_fp_rsub128`. -/
-def rsub128 : FunDef where
-  name := "__safecc_fp_rsub128"
-  ret := (.composite .struct ".ld")
-  params := [("b", (.composite .struct ".ld")), ("a", (.composite .struct ".ld"))]
-  body := .block [] <|
-    .return (some (.call (.function (.composite .struct ".ld") [(.composite .struct ".ld"),
-        (.composite .struct ".ld")] false) (.funcAddr "__safecc_fp_sub128") [(.load (.composite
-        .struct ".ld") (.var "a")), (.load (.composite .struct ".ld") (.var "b"))]))
-
-/-- `__safecc_fp_rmul128`. -/
-def rmul128 : FunDef where
-  name := "__safecc_fp_rmul128"
-  ret := (.composite .struct ".ld")
-  params := [("b", (.composite .struct ".ld")), ("a", (.composite .struct ".ld"))]
-  body := .block [] <|
-    .return (some (.call (.function (.composite .struct ".ld") [(.composite .struct ".ld"),
-        (.composite .struct ".ld")] false) (.funcAddr "__safecc_fp_mul128") [(.load (.composite
-        .struct ".ld") (.var "a")), (.load (.composite .struct ".ld") (.var "b"))]))
-
-/-- `__safecc_fp_rdiv128`. -/
-def rdiv128 : FunDef where
-  name := "__safecc_fp_rdiv128"
-  ret := (.composite .struct ".ld")
-  params := [("b", (.composite .struct ".ld")), ("a", (.composite .struct ".ld"))]
-  body := .block [] <|
-    .return (some (.call (.function (.composite .struct ".ld") [(.composite .struct ".ld"),
-        (.composite .struct ".ld")] false) (.funcAddr "__safecc_fp_div128") [(.load (.composite
-        .struct ".ld") (.var "a")), (.load (.composite .struct ".ld") (.var "b"))]))
-
 /-- `__safecc_fp_cmp128`. -/
 def cmp128 : FunDef where
   name := "__safecc_fp_cmp128"
@@ -2067,11 +1941,10 @@ def i2q : FunDef where
 
 /-- The functions, each after those it calls. -/
 def funs : List FunDef := [unpack, len, round, add, mul, div, cmp, conv, toint, ofint, add32,
-    sub32, mul32, div32, add64, sub64, mul64, div64, radd32, rsub32, rmul32, rdiv32, radd64,
-    rsub64, rmul64, rdiv64, eq32, ne32, lt32, le32, gt32, ge32, eq64, ne64, lt64, le64, gt64, ge64,
-    nz32, nz64, f2d, d2f, f2i, f2u, d2i, d2u, i2f, u2f, i2d, u2d, mk128, lo128, hi128, unpackq,
-    shlq, shrq, lenq, roundq, neg128, add128, sub128, mulw, mul128, div128, radd128, rsub128,
-    rmul128, rdiv128, cmp128, eq128, ne128, lt128, le128, gt128, ge128, nz128, widen, narrow, f2q,
-    d2q, q2f, q2d, q2u, q2i, u2q, i2q]
+    sub32, mul32, div32, add64, sub64, mul64, div64, eq32, ne32, lt32, le32, gt32, ge32, eq64,
+    ne64, lt64, le64, gt64, ge64, nz32, nz64, f2d, d2f, f2i, f2u, d2i, d2u, i2f, u2f, i2d, u2d,
+    mk128, lo128, hi128, unpackq, shlq, shrq, lenq, roundq, neg128, add128, sub128, mulw, mul128,
+    div128, cmp128, eq128, ne128, lt128, le128, gt128, ge128, nz128, widen, narrow, f2q, d2q, q2f,
+    q2d, q2u, q2i, u2q, i2q]
 
 end safecc.Front.Fp.Core

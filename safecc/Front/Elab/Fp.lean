@@ -167,10 +167,7 @@ any format of at most 64 bits, given the bits of its fraction and of its
 exponent. Those for `long double` keep a significand in two words, the
 high one first, and reach the halves of an encoding through a pointer to
 `unsigned long long`, which is what the object holds in the core
-program. `radd32` and the others with an `r` take the right operand
-first: the core language evaluates arguments from left to right, and a
-compound assignment reads its object after the right operand
-(§6.5.16.2p3, `Elab.fpArithR`). -/
+program. -/
 def helpers : List (String × String) := [
   ("unpack", "static int __safecc_fp_unpack(U b, int mb, int eb, unsigned *neg, U *m, int *e) {\n\
        int emask = (1 << eb) - 1, bias = emask >> 1;\n\
@@ -311,14 +308,6 @@ def helpers : List (String × String) := [
   ("sub64", "static U __safecc_fp_sub64(U a, U b) { return __safecc_fp_add(a, b ^ (1ULL << 63), 52, 11); }"),
   ("mul64", "static U __safecc_fp_mul64(U a, U b) { return __safecc_fp_mul(a, b, 52, 11); }"),
   ("div64", "static U __safecc_fp_div64(U a, U b) { return __safecc_fp_div(a, b, 52, 11); }"),
-  ("radd32", "static unsigned __safecc_fp_radd32(unsigned b, unsigned a) { return (unsigned)__safecc_fp_add(a, b, 23, 8); }"),
-  ("rsub32", "static unsigned __safecc_fp_rsub32(unsigned b, unsigned a) { return (unsigned)__safecc_fp_add(a, b ^ 0x80000000u, 23, 8); }"),
-  ("rmul32", "static unsigned __safecc_fp_rmul32(unsigned b, unsigned a) { return (unsigned)__safecc_fp_mul(a, b, 23, 8); }"),
-  ("rdiv32", "static unsigned __safecc_fp_rdiv32(unsigned b, unsigned a) { return (unsigned)__safecc_fp_div(a, b, 23, 8); }"),
-  ("radd64", "static U __safecc_fp_radd64(U b, U a) { return __safecc_fp_add(a, b, 52, 11); }"),
-  ("rsub64", "static U __safecc_fp_rsub64(U b, U a) { return __safecc_fp_add(a, b ^ (1ULL << 63), 52, 11); }"),
-  ("rmul64", "static U __safecc_fp_rmul64(U b, U a) { return __safecc_fp_mul(a, b, 52, 11); }"),
-  ("rdiv64", "static U __safecc_fp_rdiv64(U b, U a) { return __safecc_fp_div(a, b, 52, 11); }"),
   ("eq32", "static int __safecc_fp_eq32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) == 0; }"),
   ("ne32", "static int __safecc_fp_ne32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) != 0; }"),
   ("lt32", "static int __safecc_fp_lt32(unsigned a, unsigned b) { return __safecc_fp_cmp(a, b, 23, 8) == -1; }"),
@@ -456,10 +445,6 @@ def helpers : List (String × String) := [
        qh = (qh << 1) | (ql >> 63); ql = (ql << 1) | ((mh | ml) != 0);\n\
        return __safecc_fp_roundq(s ^ t, qh, ql, e - k - 116);\n\
      }"),
-  ("radd128", "static Q __safecc_fp_radd128(Q b, Q a) { return __safecc_fp_add128(a, b); }"),
-  ("rsub128", "static Q __safecc_fp_rsub128(Q b, Q a) { return __safecc_fp_sub128(a, b); }"),
-  ("rmul128", "static Q __safecc_fp_rmul128(Q b, Q a) { return __safecc_fp_mul128(a, b); }"),
-  ("rdiv128", "static Q __safecc_fp_rdiv128(Q b, Q a) { return __safecc_fp_div128(a, b); }"),
   ("cmp128", "static int __safecc_fp_cmp128(Q a, Q b) {\n\
        U al = __safecc_fp_lo128(a), ah = __safecc_fp_hi128(a), bl = __safecc_fp_lo128(b), bh = __safecc_fp_hi128(b);\n\
        U inf = 0x7fffULL << 48;\n\
@@ -533,23 +518,6 @@ def source (used : List String) : String :=
 /-- The result of a comparison: 1 or 0, of type `int` (§6.5.8p6). -/
 def ofBool (b : Bool) : Option (IntKind × Int) := some (.int, if b then 1 else 0)
 
-/-- `evalInt` for the functions that take the right operand first. -/
-def evalRev (name : String) (args : List Int) : Option (IntKind × Int) :=
-  let f32 := Ieee.binary32
-  let f64 := Ieee.binary64
-  let r32 (v : Nat) : Option (IntKind × Int) := some (.uint, v)
-  let r64 (v : Nat) : Option (IntKind × Int) := some (.ullong, v)
-  match name, args with
-  | "radd32", [b, a] => r32 (Ieee.add f32 a.toNat b.toNat)
-  | "rsub32", [b, a] => r32 (Ieee.sub f32 a.toNat b.toNat)
-  | "rmul32", [b, a] => r32 (Ieee.mul f32 a.toNat b.toNat)
-  | "rdiv32", [b, a] => r32 (Ieee.div f32 a.toNat b.toNat)
-  | "radd64", [b, a] => r64 (Ieee.add f64 a.toNat b.toNat)
-  | "rsub64", [b, a] => r64 (Ieee.sub f64 a.toNat b.toNat)
-  | "rmul64", [b, a] => r64 (Ieee.mul f64 a.toNat b.toNat)
-  | "rdiv64", [b, a] => r64 (Ieee.div f64 a.toNat b.toNat)
-  | _, _ => none
-
 /-- The value of a call of the function `name` for `float` or `double`
 on constant arguments, by the model: an integer of a kind. `none` if the
 name is not one of the functions that are called from elaborated code, or
@@ -597,7 +565,7 @@ def evalInt (name : String) (args : List Int) : Option (IntKind × Int) :=
   | "u2f", [a] => r32 (Ieee.ofInt f32 a)
   | "i2d", [a] => r64 (Ieee.ofInt f64 a)
   | "u2d", [a] => r64 (Ieee.ofInt f64 a)
-  | _, _ => evalRev name args
+  | _, _ => none
 
 /-- The value of a floating operation on constants: an integer of a
 kind, which for `float` and `double` is the encoding, or the encoding of
@@ -642,10 +610,6 @@ def eval (name : String) (args : List Int) : Option Val :=
       if 0 ≤ v ∧ v < 2 ^ 64 then some (.int .ullong v) else none
   | "i2q", [a] => quad (Ieee.ofInt q a)
   | "u2q", [a] => quad (Ieee.ofInt q a)
-  | "radd128", [b, a] => quad (Ieee.add q a.toNat b.toNat)
-  | "rsub128", [b, a] => quad (Ieee.sub q a.toNat b.toNat)
-  | "rmul128", [b, a] => quad (Ieee.mul q a.toNat b.toNat)
-  | "rdiv128", [b, a] => quad (Ieee.div q a.toNat b.toNat)
   | _, _ => (evalInt name args).map fun (k, v) => .int k v
 
 /-! ## Floating constants (§6.4.4.2) -/

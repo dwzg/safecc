@@ -141,22 +141,33 @@ is undefined.
 
 ### Compound assignment
 
-`E1 op= E2` with a floating operand is `E1 = E1 op E2` (§6.5.16.2p3):
-the semantics says it so (`fpAsg`), for an `E1` whose form shows that it
-has no side effect (`pureE`: identifiers, integer constants, members,
-subscripts, `*`, and the binary arithmetic operators). That `E1` is evaluated twice then makes no
-difference. The value of `E1` is read after `E2` is evaluated: with respect
-to a function that `E2` calls, the operation is a single evaluation, so the
-function must not run between the read and the store. A core call evaluates
-its arguments from left to right, so the elaborator calls a function that
-takes the right operand first (`fpArithR`: `radd32`, `rsub64`, ...). It
-does what the other function does with its arguments exchanged; in the
-semantics it is the operation `FOp.arithR`, with the value of `FOp.arith`
-and a storage of its own. The elaborator evaluates the core lvalue twice too, where it
-has no effect (`effectFree`); before, it kept the address in a temporary
-object, which is an object that the source does not have. `elab_free`
-proves that the elaborator gives an `effectFree` lvalue for a `pureE`
-one. `++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of
+`E1 op= E2` with a floating operand is `E1 = E1 op E2`, but that `E1` is
+evaluated once (§6.5.16.2p3). The semantics (`fpAsg`) says it so, for an
+`E1` whose form shows that it has no side effect (`pureE`: identifiers,
+integer constants, members, subscripts, `*`, and the binary arithmetic
+operators):
+1. the value of `E2`, converted to the common real type (§6.3.1.8p1), is
+   kept in the implementation's own object, as for a bit-field;
+2. `E1` gives the object, once;
+3. the old value is read from that object, and the result stored in it.
+
+So a function that `E2` calls does not run between the read and the store,
+and the object that is read is the one that is stored, also where the
+function changes what `E1` designates (`a[i] += h()`, where `h` changes
+`i`). The operands are unsequenced (§6.5.16p3), so `E2` may come first; the
+checks of §6.5p2 are those of unsequenced operands. An earlier version
+evaluated `E1` before `E2` for the store and after it for the read, which
+mixed two objects; the semantics did the same, so no theorem showed it.
+
+The elaborator evaluates the core lvalue twice, both times after `E2`, with
+nothing stored in between, where it has no effect (`effectFree`):
+`qrun_pure` proves that it leaves the memory as it is, so that both times it
+designates the object of step 2. An lvalue with an effect is evaluated
+once, before `E2`: its address is kept in a temporary object, which is an
+object that the source does not have, so this is not in the fragment.
+`elab_free` proves that the elaborator gives an `effectFree` lvalue for a
+`pureE` one. A `long double` does not fit the implementation's object; `E2`
+is kept in a temporary one (not in the fragment either). `++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of
 `E++` is the old one, which the elaborator keeps in a temporary object:
 not in the fragment yet; it could use `.scratch`, as for a bit-field.
 

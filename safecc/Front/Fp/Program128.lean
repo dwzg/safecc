@@ -200,7 +200,7 @@ theorem eval_sig {name : String} {args : List Int} {r : Elab.Fp.Val} (h : Elab.F
   unfold Elab.Fp.eval at h
   simp only at h
   split at h
-  case h_28 =>
+  case h_24 =>
     right
     obtain ⟨⟨k, v⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
     exact ⟨k, v, h2.symm, h1⟩
