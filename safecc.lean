@@ -198,6 +198,14 @@ import safecc.Front.Wide.Types
 import safecc.Front.Wide.Text
 import safecc.Front.Wide.Core
 import safecc.Front.Wide.Trans
+import safecc.Front.Wide.Run
+import safecc.Front.Wide.Vc
+import safecc.Front.Wide.Rep
+import safecc.Front.Wide.Sound
+import safecc.Front.Wide.Spec
+import safecc.Front.Wide.Code
+import safecc.Front.Wide.Correct
+import safecc.Front.Wide.Values
 import safecc.Front.Wide.Checked
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
