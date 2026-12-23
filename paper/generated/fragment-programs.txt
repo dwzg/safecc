@@ -2,6 +2,7 @@
 # every computable hypothesis of elabUnit_compile_exit holds (RV64).
 tests/Run/algorithms.c
 tests/Run/alignas_members.c
+tests/Run/alignas_static.c
 tests/Run/arith.c
 tests/Run/assigned_on_path.c
 tests/Run/block_constants.c
@@ -117,8 +118,11 @@ tests/Run/safe/reject/pointer_return_local.c
 tests/Run/safe/reject/pointer_return.c
 tests/Run/safe/reject/pointer_subscript.c
 tests/Run/safe/reject/pointer_to_pointer.c
+tests/Run/safe/reject/pointer_volatile.c
 tests/Run/safe/reject/string.c
 tests/Run/safe/reject/struct_partial.c
+tests/Run/safe/reject/struct_path.c
+tests/Run/safe/reject/struct_pointer_member.c
 tests/Run/safe/reject/struct_unassigned.c
 tests/Run/safe/reject/switch_label_in_loop.c
 tests/Run/safe/reject/switch_past_declaration.c
@@ -130,7 +134,9 @@ tests/Run/safe/reject/union_bool.c
 tests/Run/safe/reject/union_char_array.c
 tests/Run/safe/reject/union_partial_overlap.c
 tests/Run/safe/reject/union_unassigned.c
+tests/Run/safe/reject/union_value.c
 tests/Run/safe/reject/unsequenced.c
+tests/Run/safe/reject/volatile.c
 tests/Run/safe/returned_pointers_passed.c
 tests/Run/safe/returned_pointers.c
 tests/Run/safe/rv64/array64.c
@@ -140,6 +146,7 @@ tests/Run/safe/static_pointer_objects.c
 tests/Run/safe/static_pointers.c
 tests/Run/safe/statics.c
 tests/Run/safe/struct_members.c
+tests/Run/safe/struct_values.c
 tests/Run/safe/structs.c
 tests/Run/safe/switch.c
 tests/Run/safe/trap/count_index.c
@@ -227,6 +234,8 @@ tests/Run/ub/ptrdiff.c
 tests/Run/ub/shift.c
 tests/Run/ub/shiftneg.c
 tests/Run/ub/uninit.c
+tests/Run/volatile_ops.c
 tests/Run/wide_forms.c
+tests/Run/wide_once.c
 tests/Run/wide_ops.c
 tests/Run/wide.c

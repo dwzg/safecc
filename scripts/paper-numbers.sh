@@ -174,6 +174,13 @@ m("mutantsCaught", str(sum(1 for v in res.values() if v == "caught")))
 m("mutantsSurvived", str(sum(1 for v in res.values() if v == "SURVIVED")))
 m("mutantsCommit", mcommit)
 m("mutantsDate", mdate)
+icommit, idate, ilocked, ithms, iver = [l.rstrip("\n").split("\t") for l in
+    open("paper/data/independent.tsv", encoding="utf-8") if not l.startswith("#")][-1]
+m("indepCommit", icommit)
+m("indepDate", idate)
+m("indepLocked", ilocked)
+m("indepThms", fmt(int(ithms)))
+m("indepVersion", iver)
 
 # The agent log and the audits.
 log = open("docs/paper/agent-log.md", encoding="utf-8").read()

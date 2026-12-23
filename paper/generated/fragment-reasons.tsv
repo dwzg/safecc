@@ -3,9 +3,10 @@
 # the first construct the surface semantics rejects (paper/tools/Why.lean).
 path	stage	category	line	detail
 tests/Run/algorithms.c	inside	inside	0	
-tests/Run/alignas_flex.c	lunit	file:object	5	static _Alignas(..) unsigned char room
+tests/Run/alignas_flex.c	lunit	expr:member-unknown	8	statement: f->data [data]
 tests/Run/alignas_members.c	inside	inside	0	
-tests/Run/alignas.c	lunit	file:static-assert	10	((struct s*)0)->d
+tests/Run/alignas_static.c	inside	inside	0	
+tests/Run/alignas.c	lunit	file:alignas	19	extern _Alignas(..) int ge
 tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
 tests/Run/array_param.c	lunit	file:prototype	4	int f
@@ -14,6 +15,7 @@ tests/Run/bitfields_wide.c	lunit	init:static	13	ga
 tests/Run/bitfields.c	lunit	init:static	13	ga
 tests/Run/block_constants.c	inside	inside	0	
 tests/Run/boundaries.c	inside	inside	0	
+tests/Run/call_member.c	lunit	expr:member-base-type	27	statement: mk(1, 1).year [struct date]
 tests/Run/compound_call.c	lunit	file:object	20	static long double ld
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
@@ -25,22 +27,23 @@ tests/Run/conversions.c	inside	inside	0
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
-tests/Run/flexible_array.c	lunit	file:static-assert	10	((struct msg*)0)->data
+tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
 tests/Run/float_basic.c	lunit	fundef:variadic	21	static double sum
 tests/Run/float_constants.c	lunit	file:object	11	static int arr
 tests/Run/float_ops.c	inside	inside	0	
 tests/Run/function_compare.c	inside	inside	0	
-tests/Run/generic.c	lunit	decl:volatile	18	volatile int vi
+tests/Run/generic.c	lunit	expr:generic	20	statement: _Generic(…)
 tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
-tests/Run/headers.c	lunit	file:static-assert	21	((struct  {..}*)0)->i
+tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
 tests/Run/init_nested.c	inside	inside	0	
 tests/Run/init.c	inside	inside	0	
 tests/Run/long_double.c	lunit	file:object	15	static long double g
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
-tests/Run/misc.c	lunit	file:volatile	23	static volatile int port
+tests/Run/misc.c	lunit	ctx:initializer	55	a : safecc.C.IntKind.int*
 tests/Run/mixed.c	lunit	expr:call-void-in-value-context	34	statement: nothing() [nothing]
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
+tests/Run/offsetof.c	lunit	init:undefined-constant	0	offsets
 tests/Run/old_style.c	lunit	file:prototype	5	int add
 tests/Run/ordinary/base64.c	inside	inside	0	
 tests/Run/ordinary/bits.c	inside	inside	0	
@@ -67,7 +70,7 @@ tests/Run/ordinary/words.c	inside	inside	0
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	decl:register	8	register int i
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
-tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:member-base-type line 4
+tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 4
 tests/Run/reject/alignas_bitfield.c	elab	elab	0	line 2: an alignment specifier for a bit-field (C17 6.7.5p2) | lunit0: file:struct-definition line 2
 tests/Run/reject/alignas_function.c	elab	elab	0	line 2: 'f' is declared with an alignment specifier and is a typedef name, a function or an object declared with register (C17 6.7.5p2) | lunit0: file:prototype
 tests/Run/reject/alignas_member.c	elab	elab	0	line 2: the member 'm' is declared with the alignment 1, less than the 4 of its type (C17 6.7.5p4) | lunit0: file:struct-definition line 2
@@ -75,8 +78,8 @@ tests/Run/reject/alignas_param.c	elab	elab	0	line 2: an alignment specifier for 
 tests/Run/reject/alignas_register.c	elab	elab	0	line 2: in function 'g': 'r' is declared with an alignment specifier and is a typedef name, a function or an object declared with register (C17 6.7.5p2) | lunit
 tests/Run/reject/alignas_typedef.c	elab	elab	0	line 2: 'T' is declared with an alignment specifier and is a typedef name, a function or an object declared with register (C17 6.7.5p2) | lunit0: file:typedef l
 tests/Run/reject/alignas_typename.c	elab	elab	0	line 2: an alignment specifier in a type name that is not that of a compound literal (C17 6.7.5p2) | lunit0: expr:sizeof-type line 2
-tests/Run/reject/alignas_value.c	elab	elab	0	line 2: the alignment 3: the alignments are the powers of two up to 16, that of max_align_t (C17 6.7.5p3) | lunit0: file:object line 2
-tests/Run/reject/alignas_weaker.c	elab	elab	0	line 2: 'x' is declared with the alignment 2, less than the 4 of its type (C17 6.7.5p4) | lunit0: file:object line 2
+tests/Run/reject/alignas_value.c	elab	elab	0	line 2: the alignment 3: the alignments are the powers of two up to 16, that of max_align_t (C17 6.7.5p3) | lunit0: file:alignas line 2
+tests/Run/reject/alignas_weaker.c	elab	elab	0	line 2: 'x' is declared with the alignment 2, less than the 4 of its type (C17 6.7.5p4) | lunit0: file:alignas line 2
 tests/Run/reject/alignas_zero_bitfield.c	elab	elab	0	line 3: an alignment specifier for a bit-field (C17 6.7.5p2) | lunit0: file:struct-definition line 3
 tests/Run/reject/alignas_zero_param.c	elab	elab	0	line 2: an alignment specifier for a parameter (C17 6.7.5p2) | lunit0: fundef:return-or-param-type line 2
 tests/Run/reject/alignas_zero_typedef.c	elab	elab	0	line 2: 't' is declared with an alignment specifier and is a typedef name, a function or an object declared with register (C17 6.7.5p2) | lunit0: file:typedef l
@@ -96,7 +99,7 @@ tests/Run/reject/assign_array.c	elab	elab	0	line 2: in function 'main': assignme
 tests/Run/reject/assign_const_member.c	elab	elab	0	line 3: in function 'main': assignment to an object of type struct s, which has a const member (C17 6.5.16p2) | lunit0: expr:assign-types line 3
 tests/Run/reject/assign_const.c	elab	elab	0	line 2: in function 'main': assignment to an object of const-qualified type (C17 6.5.16p2) | lunit0: expr:assign-const line 2
 tests/Run/reject/assign_rvalue.c	parse	parse	0	line 2: syntax error at '=': the left operand of an assignment is not a unary expression
-tests/Run/reject/assign_temp.c	elab	elab	0	line 4: in function 'main': the left operand of an assignment is not an lvalue (C17 6.5.16p2) | lunit0: expr:member-base-type line 4
+tests/Run/reject/assign_temp.c	elab	elab	0	line 4: in function 'main': the left operand of an assignment is not an lvalue (C17 6.5.16p2) | lunit0: expr:assign-rvalue line 4
 tests/Run/reject/bitfield_addr.c	elab	elab	0	line 2: in function 'main': the operand of & is a bit-field (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/bitfield_bool.c	elab	elab	0	line 2: the width 2 of a bit-field of type _Bool (C17 6.7.2.1p4) | lunit0: file:struct-definition line 2
 tests/Run/reject/bitfield_const_whole.c	elab	elab	0	line 2: in function 'main': assignment to an object of type struct s, which has a const member (C17 6.5.16p2) | lunit0: expr:assign-types line 2
@@ -288,7 +291,7 @@ tests/Run/safe/reject/count_one_object.c	inside	inside	0
 tests/Run/safe/reject/count_unchecked.c	inside	inside	0	
 tests/Run/safe/reject/count_unknown.c	inside	inside	0	
 tests/Run/safe/reject/counted_assign.c	inside	inside	0	
-tests/Run/safe/reject/device_unknown.c	lunit	expr:cast-type-name	5	statement: (volatile unsigned char*)268435456 [volatile unsigned char*]
+tests/Run/safe/reject/device_unknown.c	lunit	unit:device-address	0	main
 tests/Run/safe/reject/float.c	inside	inside	0	
 tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
 tests/Run/safe/reject/funptr.c	inside	inside	0	
@@ -319,11 +322,11 @@ tests/Run/safe/reject/pointer_return.c	inside	inside	0
 tests/Run/safe/reject/pointer_subscript.c	inside	inside	0	
 tests/Run/safe/reject/pointer_to_pointer.c	inside	inside	0	
 tests/Run/safe/reject/pointer_unassigned.c	compile	compile	0	agg: the struct values of f do not fit the check
-tests/Run/safe/reject/pointer_volatile.c	lunit	fundef:return-or-param-type	2	static int f
+tests/Run/safe/reject/pointer_volatile.c	inside	inside	0	
 tests/Run/safe/reject/string.c	inside	inside	0	
 tests/Run/safe/reject/struct_partial.c	inside	inside	0	
-tests/Run/safe/reject/struct_path.c	lunit	expr:member-base-type	5	return: f(1).x [struct p]
-tests/Run/safe/reject/struct_pointer_member.c	lunit	expr:member-base-type	5	return: f(a).x [struct p]
+tests/Run/safe/reject/struct_path.c	inside	inside	0	
+tests/Run/safe/reject/struct_pointer_member.c	inside	inside	0	
 tests/Run/safe/reject/struct_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/switch_label_in_loop.c	inside	inside	0	
 tests/Run/safe/reject/switch_past_declaration.c	inside	inside	0	
@@ -335,9 +338,9 @@ tests/Run/safe/reject/union_bool.c	inside	inside	0
 tests/Run/safe/reject/union_char_array.c	inside	inside	0	
 tests/Run/safe/reject/union_partial_overlap.c	inside	inside	0	
 tests/Run/safe/reject/union_unassigned.c	inside	inside	0	
-tests/Run/safe/reject/union_value.c	lunit	expr:member-base-type	4	return: f(v).i [union u]
+tests/Run/safe/reject/union_value.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced.c	inside	inside	0	
-tests/Run/safe/reject/volatile.c	lunit	decl:volatile	1	volatile int x
+tests/Run/safe/reject/volatile.c	inside	inside	0	
 tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
 tests/Run/safe/returned_pointers.c	inside	inside	0	
 tests/Run/safe/rv64/array64.c	inside	inside	0	
@@ -347,7 +350,7 @@ tests/Run/safe/static_pointer_objects.c	inside	inside	0
 tests/Run/safe/static_pointers.c	inside	inside	0	
 tests/Run/safe/statics.c	inside	inside	0	
 tests/Run/safe/struct_members.c	inside	inside	0	
-tests/Run/safe/struct_values.c	lunit	expr:member-base-type	35	return: mk(5, 6).y [struct P]
+tests/Run/safe/struct_values.c	inside	inside	0	
 tests/Run/safe/structs.c	inside	inside	0	
 tests/Run/safe/switch.c	inside	inside	0	
 tests/Run/safe/trap/count_index.c	inside	inside	0	
@@ -419,6 +422,7 @@ tests/Run/trap/sub_assign.c	inside	inside	0
 tests/Run/trap/ullong_div_zero.c	inside	inside	0	
 tests/Run/trap/ullong_rem_zero.c	inside	inside	0	
 tests/Run/trap/ullong_shr_count.c	inside	inside	0	
+tests/Run/typedef_params.c	lunit	file:typedef	10	typedef char open
 tests/Run/ub/align.c	inside	inside	0	
 tests/Run/ub/beyond.c	inside	inside	0	
 tests/Run/ub/blockend.c	inside	inside	0	
@@ -452,10 +456,12 @@ tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … 
 tests/Run/varargs.c	lunit	fundef:variadic	7	struct big mk
 tests/Run/varargs32.c	lunit	fundef:variadic	5	static int sum
 tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
+tests/Run/volatile_ops.c	inside	inside	0	
 tests/Run/volatile_pointer.c	lunit	file:object	5	int gp
-tests/Run/volatile_struct.c	lunit	file:struct-definition	4	struct r {..} 
-tests/Run/volatile_wide.c	lunit	file:volatile	3	volatile long long g
-tests/Run/volatile.c	lunit	file:volatile	4	static volatile unsigned char regs
+tests/Run/volatile_struct.c	lunit	ctx:return	7	x : struct r
+tests/Run/volatile_wide.c	lunit	ctx:initializer	12	<lit> : double
+tests/Run/volatile.c	lunit	expr:assign-volatile	10	statement: regs[next()] += 10 [safecc.C.IntKind.uchar, safecc.C.IntKind.uchar += safecc.C.IntKind.int]
 tests/Run/wide_forms.c	inside	inside	0	
+tests/Run/wide_once.c	inside	inside	0	
 tests/Run/wide_ops.c	inside	inside	0	
 tests/Run/wide.c	inside	inside	0	

@@ -112,6 +112,17 @@ gap in the theorems: report it, never hide it. It takes long, so it is
 not part of `scripts/ci.sh`; run it before publishing results and before
 a release.
 
+### Independent check of the proofs (before a release)
+
+`scripts/check-independent.sh` exports the locked theorems with all they
+depend on and has nanoda, a type checker that shares no code with Lean's
+kernel, check them. It takes about half an hour, so it is not part of
+`scripts/ci.sh`; run it before publishing results and before a release, and
+record the result in `paper/data/independent.tsv`. If it stops on a proof
+that Lean accepts, the usual reasons are a `rfl` that unfolds a large
+definition twice, or a function evaluated on a large literal; change the
+proof, not the statement.
+
 ### The Sail bridge
 
 `bridge/` proves that the RISC-V model of `safecc.Rv` agrees with the Sail
