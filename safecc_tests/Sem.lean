@@ -2824,8 +2824,8 @@ def tagsB : TypeEnv :=
   (TypeEnv.define dm [] d).getD []
 
 /-- `struct B g = {5, -3, 7};`, `struct B *pg = &g;` and the
-elaborator's own object. -/
-def bm : Mem × Pointer × Pointer × Pointer :=
+elaborator's own objects, `.scratch` and `.place`. -/
+def bm : Mem × Pointer × Pointer × Pointer × Pointer :=
   match (Mem.empty 64).alloc .object 8 4 false (Mem.encodeInt 4 109 ++ Mem.encodeInt 4 7) with
   | some (m, id) =>
     let pg : Pointer := ⟨.alloc id, (m.allocs.getD id default).base⟩
@@ -2833,16 +2833,21 @@ def bm : Mem × Pointer × Pointer × Pointer :=
     | some (m, id') =>
       let ppg : Pointer := ⟨.alloc id', (m.allocs.getD id' default).base⟩
       match m.alloc .object 8 8 false (Mem.encodeInt 8 0) with
-      | some (m, i) => (m, pg, ppg, ⟨.alloc i, (m.allocs.getD i default).base⟩)
-      | none => (m, pg, ppg, Pointer.null)
-    | none => (m, pg, Pointer.null, Pointer.null)
-  | none => (Mem.empty 64, Pointer.null, Pointer.null, Pointer.null)
+      | some (m, i) =>
+        let ps : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
+        match m.alloc .object 8 8 false (Mem.encodeInt 8 0) with
+        | some (m, i) => (m, pg, ppg, ps, ⟨.alloc i, (m.allocs.getD i default).base⟩)
+        | none => (m, pg, ppg, ps, Pointer.null)
+      | none => (m, pg, ppg, Pointer.null, Pointer.null)
+    | none => (m, pg, Pointer.null, Pointer.null, Pointer.null)
+  | none => (Mem.empty 64, Pointer.null, Pointer.null, Pointer.null, Pointer.null)
 
-def σB (scratch : Bool := true) : PEnv where
+def σB (scratch : Bool := true) (place : Bool := scratch) : PEnv where
   ids y :=
     if y == "g" then some (.obj (.composite .struct "B") {} bm.2.1)
     else if y == "pg" then some (.obj (.pointer {} (.composite .struct "B")) {} bm.2.2.1)
-    else if y == ".scratch" && scratch then some (.obj (.int .ullong) {} bm.2.2.2)
+    else if y == ".scratch" && scratch then some (.obj (.int .ullong) {} bm.2.2.2.1)
+    else if y == ".place" && place then some (.obj (.pointer {} .void) {} bm.2.2.2.2)
     else none
   tags := tagsB
   bits := [((.struct, "B"), [⟨"a", ".bf0", 0, 3, .uint⟩, ⟨"b", ".bf0", 3, 4, .int⟩])]
@@ -2908,9 +2913,8 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.postfix true (mem g' "b")) (mem g' "a") == some ((-3, 5))
 #guard bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "b"))
 #guard !bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "c"))
--- through a pointer (§6.5.2.3p4): the right operand first, the pointer
--- read again for each byte, which may not be in the bit-field's bytes
--- (§6.5p7)
+-- through a pointer (§6.5.2.3p4): the right operand first, then the pointer,
+-- once (§6.5.16p3)
 #guard qty dm (σB) (setB (arw pg' "a") (c 1)) matches some (.rv (.int .int))
 #guard bval (setB (arw pg' "a") (c 13)) (mem g' "a") == some ((5, 5))
 #guard bval (setB (arw pg' "b") (c 6)) (mem g' "a") == some ((6, 5))
@@ -2928,6 +2932,12 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard (qty dm (σB false) (.assign "+=" (mem g' "a") (c 1))).isNone
 #guard (qty dm (σB false) (.postfix false (mem g' "a"))).isNone
 #guard (qty dm (σB false) (setB (arw pg' "a") (c 1))).isNone
+-- the object for the address is needed only through a pointer
+#guard (qty dm (σB true false) (setB (mem g' "a") (c 1))).isSome
+#guard (qty dm (σB true false) (setB (arw pg' "a") (c 1))).isNone
+#guard (qty dm (σB true false) (.prefix true (arw pg' "a"))).isNone
+#guard (qty dm (σB true false) (.postfix true (arw pg' "a"))).isNone
+#guard (qty dm (σB true false) (arw pg' "a")).isSome
 /-! ## Objects declared more than once at file scope (§6.2.2p2, §6.9.2) -/
 
 /-- The types of the objects `lunit` reads from a source text. -/
@@ -5204,13 +5214,12 @@ def fl (s : String) : Ast.Expr := .const (.float s)
 #guard dval (.prefix true (.paren (.ident "d"))) == some (0x3fe0000000000000, 0x3fe0000000000000)
 -- the operands are unsequenced (§6.5.16p3), as those of `d = d + (d = 1.0)`
 #guard qval dm σd md.1 (.assign "+=" (.ident "d") (.assign "=" (.ident "d") (fl "1.0"))) matches .error .unseq
--- `%=` and the others take integers (§6.5.16.2p2); an lvalue with side
--- effects is outside, and so is a postfix `++`, which needs an object
+-- `%=` and the others take integers (§6.5.16.2p2); a postfix `++`, which needs
+-- an object for the old value, is outside
 #guard (qty dm σd (.assign "%=" (.ident "d") (c 1))).isNone
 #guard bothReject "int main(void) { double d = 1; d %= 2; return 0; }"
 #guard bothReject "int main(void) { int i = 1; i <<= 1.0; return 0; }"
 #guard bothReject "int main(void) { const double d = 1; d += 2; return 0; }"
-#guard lunitOf "int main(void) { double d[2] = { 1, 2 }; int i = 0; d[i++] += 1; return 0; }" == none
 #guard lunitOf "int main(void) { double d = 1; d++; return 0; }" == none
 #guard coreRunF "int main(void) { double d[2] = { 1, 2 }; int i = 0; d[i++] += 1; d[1]--; return i * 10 + (int)(d[0] + d[1]); }" == some 13
 def fltOps2 : String := "struct q { double v[3]; float w; int n; }; static double tot;
@@ -6078,5 +6087,92 @@ def q16 : String := "typedef int q16_t; \n#define Q16(x) ((q16_t)((x) * 65536.0 
 -- outside the range of the type (§6.3.1.4p1): no constant expression (§6.6p4)
 #guard (lunitOf (q16 ++ "static q16_t a = Q16(40000); int main(void) { return 0; }")).isNone
 #guard (lunitOf (q16 ++ "static q16_t a = Q16(0.0 / 0.0); int main(void) { return 0; }")).isNone
+
+/-! ### Bit-fields of any lvalue without side effects (§6.5.2.3p3, p4), and
+compound assignments of a floating type to lvalues with side effects
+(§6.5.16.2p3) -/
+
+/-- Declarations for bit-fields of members, of elements and through pointers. -/
+def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w : 13; }; struct d { int id; struct c c; struct { unsigned lo : 4, hi : 4; } n[2]; struct d *p; }; struct d g[2]; struct c *t[2]; int k; int two(void) { return 2; } "
+#guard inRun (bfDs ++ "int main(void) { struct d *q = g; q->c.m = 7; q->c.o = 5; q->c.s = -3; return q->c.m * 100 + g[0].c.o * 10 - (*q).c.s; }") 353
+#guard inRun (bfDs ++ "int main(void) { int i = 1; g[i].n[i].hi = 9; g[i].n[i - 1].lo = 17; (g + 1)->n[0].hi += 4; (&g[1])->n[i].hi--; return g[1].n[1].hi * 100 + g[1].n[0].lo * 10 + g[1].n[0].hi; }") 814
+#guard inRun (bfDs ++ "int main(void) { g[0].p = &g[1]; g[1].p = g; g[0].p->p->p->c.w = 8191; g->p->c.w += two(); t[1] = &g[0].p->c; return t[k + 1]->w++ * 10 + t[1]->w; }") 12
+-- the value of the assignment (§6.5.16p3), and the bits beside it (§3.14p2)
+#guard inRun (bfDs ++ "int main(void) { struct d *q = &g[1]; q->c.o = 7; q->c.w = 5461; int r = q->c.s = 9; return (r + 8) * 10 + (q->c.o == 7) + (q->c.w == 5461) + q->c.m; }") 12
+-- the structure is determined after the right operand, once (§6.5.16p3)
+#guard inRun (bfDs ++ "int mv(void) { k = 1; return 2; } int main(void) { g[k].c.o += mv(); return g[0].c.o * 10 + g[1].c.o + (g[0].c.o + g[1].c.o == 2); }") 3
+-- not of the fragment: a structure that an expression with side effects or a
+-- call designates, a `volatile` or `const` one, and one in parentheses
+#guard outRun (bfDs ++ "int main(void) { int i = 0; g[i++].c.o = 3; return i * 10 + g[0].c.o; }") 13
+#guard outRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = 3; return g[0].c.o; }") 3
+#guard outRun (bfDs ++ "int main(void) { volatile struct c v = {0}; v.o = 3; return 0; }") 0
+#guard outRun (bfDs ++ "int main(void) { (g[1].c.o) = 3; return g[1].c.o; }") 3
+#guard bothReject (bfDs ++ "int main(void) { const struct d *q = g; q->c.o = 3; return 0; }")
+#guard bothReject (bfDs ++ "int main(void) { return &g[1].c.o != 0; }")
+-- undefined: unsequenced side effects on a bit-field (§6.5p2), a null pointer
+#guard (lunitOf (bfDs ++ "int main(void) { g[1].c.o = g[1].c.o++; return 0; }")).isSome
+#guard coreRun (bfDs ++ "int main(void) { return g[0].p->c.o; }") == none
+#guard coreRun (bfDs ++ "int main(void) { g[0].p->c.o = 1; return 0; }") == none
+#guard coreRun (bfDs ++ "int main(void) { int i = 2; g[i].c.o = 1; return 0; }") == none
+
+-- the structure is determined once (§6.5.16p3), where the bit-field lies in
+-- what its lvalue reads: the first byte stored changes the index, the pointer
+#guard inRun "struct t { unsigned next : 12, w : 4; } v[300]; int main(void) { v[v[0].next].next = 257; return (v[0].next == 257) + 2 * (v[1].next == 0) + 4 * (v[257].next == 0); }" 7
+#guard inRun "struct t { unsigned next : 12, w : 4; } v[300]; int main(void) { v[v[0].next].next += 258; v[1].next = 255; v[v[2].next + 1].next++; int r = v[v[2].next + 2].next--; return (v[0].next == 258) + 2 * (v[1].next == 256) + 4 * (r == 0) + 8 * (v[2].next == 4095); }" 15
+#guard inRun "union u { union u *q; struct { unsigned a : 8, b : 24; } s; }; union u x; int main(void) { x.q = &x; x.q->s.b = 0x123456; return x.s.b == 0x123456; }" 1
+-- an assignment through an address in the right operand of another, and in a
+-- function that it calls
+#guard inRun (bfDs ++ "int f(int i) { g[i].c.o = 6; return g[i].c.o++; } int main(void) { g[k].c.w = (g[k + 1].c.w = 4100) + 1; g[k].c.o += f(k + 1); return (g[0].c.w == 4101) + 2 * (g[1].c.w == 4100) + 4 * (g[0].c.o == 6) + 8 * (g[1].c.o == 7); }") 15
+-- the object for the address, where a unit may need it
+#guard lobjsOf "struct s { int f : 9; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [(".place", false), ("v", false), ("i", false)]
+#guard lobjsOf "struct s { int f : 9; } v; int i; int main(void) { v.f = 1; return 0; }" == some [("v", false), ("i", false)]
+#guard lobjsOf "struct s { int f; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [("v", false), ("i", false)]
+
+-- `*p++ op= e` and `a[i++] op= e`: the lvalue is evaluated once
+#guard inRun "double y[3] = {1, 2, 3}, x[3] = {10, 20, 30}; int main(void) { double *p = y; const double *q = x; int n = 3; while (n--) *p++ += 0.5 * *q++; return (int)(y[0] + y[1] * 10 + y[2] * 100) + (p == y + 3) + (q == x + 3); }" 1928
+#guard inRun "float a[3] = {1, 2, 3}; int main(void) { int i = 0; a[i++] *= 2.0; a[i++] -= 1; a[i--] /= 2; return i * 1000 + (int)(a[0] * 100 + a[1] * 10 + a[2] * 2); }" 1213
+#guard inRun "int n[2] = {7, 8}; struct s { int k; double d; } v[2] = {{1, 1.5}, {2, 2.5}}; int main(void) { int *p = n; struct s *q = v; *p++ *= 1.5; *p-- += 0.75; q++->d += 1; (*q).d += q->k; return n[0] * 100 + n[1] * 10 + (int)(v[0].d + v[1].d) + (p == n) + (q == v + 1); }" 1089
+-- the value of the assignment (§6.5.16p3), and one in the right operand of
+-- another, and in a function that the right operand calls
+#guard inRun "double a[2] = {1, 2}, b[2] = {3, 4}; int main(void) { double *p = a, *q = b; double r = *p++ += *q++ += 0.5; return (int)(r * 10) + (int)(b[0] * 10) + (p - a) + (q - b); }" 82
+#guard inRun "double a[2] = {1, 2}, b[2] = {3, 4}; double f(void) { double *q = b; *q++ *= 2; return b[0]; } int main(void) { double *p = a; *p++ += f(); *p-- -= f(); return (int)(a[0] * 100 + a[1]) + (p == a); }" 691
+-- one object `.place` where a unit has such an assignment and mentions a
+-- floating type, and none elsewhere
+#guard lobjsOf "double a[2]; int main(void) { double *p = a; *p++ += 1; return 0; }" == some [(".place", false), ("a", false)]
+#guard lobjsOf "double a[2]; int main(void) { double *p = a; *p += 1; p++; return 0; }" == some [("a", false)]
+#guard lobjsOf "int a[2]; int main(void) { int *p = a; *p++ += 1; return 0; }" == some [("a", false)]
+-- the surface semantics itself, on the value of an expression, with the objects
+-- `objs` as in `surfTrace`
+def surfRet (objs : List (String × List Nat)) (src : String) : Option Int :=
+  (surfTrace ((".place", List.replicate 8 0) :: objs) src).map (·.1)
+def zs (n : Nat) : List Nat := List.replicate n 0
+/-- Two elements with a bit-field of two bytes, which hold 0 and 3. -/
+def tv (e : String) : Option Int :=
+  surfRet [("v", [0, 0, 0, 0, 3, 0, 0, 0])]
+    ("struct t { unsigned n : 12, w : 4; }; static struct t v[2]; int main(void) { return " ++ e ++ "; }")
+-- a bit-field in the bytes that its lvalue reads is no error (§6.5.16p3)
+#guard tv "v[v[0].n].n = 257, v[0].n * 10 + v[1].n" == some 2573
+#guard tv "v[v[0].n].n += 258, v[0].n * 10 + v[1].n" == some 2583
+#guard tv "v[v[0].n].n--, v[0].n * 10 + v[1].n" == some 40953
+#guard tv "++v[v[0].n].n, v[0].n * 10 + v[1].n" == some 13
+#guard tv "(v[v[0].n].n = 4099) * 10 + v[1].n" == some 33
+-- unsequenced: the right operand changes what the lvalue reads, or the
+-- bit-field (§6.5p2)
+#guard tv "v[v[0].n].n = v[0].n++" == none
+#guard tv "v[v[0].n].n = (v[1].n = 0)" == some 0
+#guard tv "v[v[0].n].n += v[0].n = 0" == none
+/-- An index, and two objects of the type `ty`, of `n` bytes, which hold 0. -/
+def dv (ty : String) (n : Nat) (e : String) : Option Int :=
+  surfRet [("i", zs 4), ("a", zs (2 * n))]
+    ("static int i; static " ++ ty ++ " a[2]; int main(void) { return " ++ e ++ "; }")
+-- the lvalue changes what the right operand reads (§6.5p2); an object of
+-- another place is none
+#guard dv "double" 8 "a[i++] += i" == none
+#guard coreRunF "double a[2]; int main(void) { double *p = a + 2; *p++ += 1; return 0; }" == none
+#guard coreRunF "int main(void) { double *p = 0; *p-- += 1; return 0; }" == none
+-- not of the fragment: other side effects in the lvalue, a `long double`, and
+-- `++` and `--` of a floating type on such an lvalue
+#guard outRun "double a[3]; int f(void) { return 1; } int main(void) { double *p = a; *++p += 1; a[f()] += 2; ++*p++; return (int)a[1] * 10 + (int)(p - a); }" 42
+#guard outRun "long double a[2]; int main(void) { long double *p = a; *p++ += 1.5L; return (int)(a[0] * 2) + (int)(p - a); }" 4
 
 end SemTests

@@ -600,11 +600,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      without an initializer (`lnoBits`: the elaborator zeroes the bytes
      of their bit-fields, of which the surface semantics says nothing);
      and bit-fields in expressions other than those below.
-     Bit-fields in expressions (`elab_peff`, ElabBitBase.lean): a
+     Bit-fields in expressions (`elab_peff`, ElabBitBase.lean), first a
      read `E.f` or `E->f` where `E` is an identifier, a parenthesized
      one or a `.` member chain of one (`bfBase`), and a simple
      assignment `E.f = e` to a bit-field that is not `const`, of an
-     integer `e`. The surface semantics finds the bit-field with
+     integer `e` (more lvalues: see below). The surface semantics finds the bit-field with
      `bfOf` (`PEnv.bits`), reads its bytes (`bfRead`, §6.3.2.1p2) and
      stores them (`qbfStore`, `bfStoreBytes`, §6.5.16.1p2); both
      accesses touch the bytes of the storage unit, a memory location
@@ -667,14 +667,36 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      scratch object (`qbfUpdR`, §6.5.16.2p3), then lowers them as the
      simple assignment, with the read of the bit-field in the new value
      (`assignOpEV_bit`, `QR.bfUpd`), through the same scratch object.
-     Not yet: postfix `++`/`--` on bit-fields (`bitAssign` keeps the
-     old value in a temporary of the block; it could be recomputed from
-     the scratch object for all but `_Bool`), stores through `->`,
-     bit-fields read through an lvalue that is not
-     simple, `volatile` bit-fields, and the other temporaries (the
-     pointer of `bitAssign` for a non-simple lvalue, `rval`'s for a
-     multi-byte bit-field read through an lvalue with side effects,
-     those of `volatileOpEV` and `volatileUpdate` for `volatile` objects
+     Postfix `++` and `--` keep the value read in the scratch object and
+     compute the new value from it for each byte (`qbfPost`).
+     *The structure is determined once* (§6.5.16p3, §6.5.16.2p3). The bytes
+     of a bit-field are read and stored one after the other, and a store
+     may change what its lvalue reads: in `v[v[0].f].f = 257` the first
+     byte stored changes the index. Until 2026-12-23 the elaborator
+     evaluated an lvalue without effects again for each byte, on the ground
+     that §6.5p7 kept the bit-field apart from the objects that the lvalue
+     reads. That is wrong for an index that is a bit-field and for a member
+     of a union, and the second byte went to another element. No theorem
+     showed it: the fragment had these lvalues only where the program names
+     the structure, or a pointer to it, and the semantics called a clash
+     with the pointer undefined. Now the elaborator evaluates the lvalue
+     once, after the right operand, and keeps its address in a second
+     object of its own, `.place` (`Elab.bitPlace`), unless it is at a fixed
+     address (`fixedLv`). `Ast.placeDecls` declares it, a `static void *`,
+     in a unit that has an assignment to a member of a structure that is
+     not an object the program names, and a bit-field; or a compound
+     assignment for which it is needed (`09-floats.md`). The surface
+     semantics does the same (`qbfPlaced`): it evaluates the lvalue once,
+     and an access of it that the store changes is no error. The proof
+     needs of the object only that it keeps the address while the bytes
+     are stored (`placed_quiet`, `QR.place`).
+     So the fragment has assignments to, and reads of, every bit-field that
+     is not `volatile`, of a structure or union designated by an expression
+     without side effects (`bfLhs`, `pureE`): `dev->ctrl.mode = 2`,
+     `tab[i].flags.f |= 1`, `p->q->f++`.
+     Not yet: such an lvalue with a side effect (`a[i++].f = 1`),
+     `volatile` bit-fields, and the other temporaries (those of
+     `volatileOpEV` and `volatileUpdate` for `volatile` objects
      but the integers `volatileOnce` takes,
      `fpAssignOp`, calls with more than eight arguments, compound
      literals). Those whose live range has no evaluation of

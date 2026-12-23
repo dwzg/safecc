@@ -206,9 +206,9 @@ theorem LvAtE.mem (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {lv0 lv : Exp
   rw [List.foldl_append]
   exact LEv.member hc (memberOffset_ext hct hm) (h R hR)
 
-theorem effectFree_elemLv {elem : CType} {lv : Expr} (h : effectFree lv = true) (j : Nat) :
-    effectFree (elemLv dm elem lv j) = true := by
-  simp [elemLv, effectFree, h]
+theorem fixedLv_elemLv {elem : CType} {lv : Expr} (h : fixedLv lv = true) (j : Nat) :
+    fixedLv (elemLv dm elem lv j) = true := by
+  simp [elemLv, fixedLv, h]
 
 /-- The core lvalue `lv` designates the subobject that the steps `path`
 lead to from the object that `lv0` designates (§6.5.2.1p2, §6.5.2.3p3):
@@ -217,7 +217,7 @@ as the surface semantics finds it (`LvAtQ`), as the core does
 def LvAt (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (lv0 lv : Expr)
     (path : List LStep) : Prop :=
   LvAtQ dm σ ctx env lv0 lv path ∧ LvAtE dm σ ctx env lv0 lv path ∧
-    (effectFree lv0 = true → effectFree lv = true)
+    (fixedLv lv0 = true → fixedLv lv = true)
 
 theorem LvAt.nil {lv0 : Expr} : LvAt dm σ ctx env lv0 lv0 [] := ⟨LvAtQ.nil, LvAtE.nil, id⟩
 
@@ -228,14 +228,14 @@ theorem LvAt.elem (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.ten
     (hj : (j : Int) ≤ dm.maxValue (pdKind dm)) :
     LvAt dm σ ctx env lv0 (elemLv dm elem lv j) (path ++ [.elem elem j]) :=
   ⟨h.1.elem hs hc hct hpos hot hj, h.2.1.elem hs hc hct hpos hot hj,
-    fun e => effectFree_elemLv (h.2.2 e) j⟩
+    fun e => fixedLv_elemLv (h.2.2 e) j⟩
 
 /-- A member of a structure or union (§6.5.2.3p3). -/
 theorem LvAt.mem (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {lv0 lv : Expr}
     {path : List LStep} (h : LvAt dm σ ctx env lv0 lv path) {k : CompositeKind} {tag f : String}
     {o : Nat} {t : CType} (hm : memberOffset? σ.tags k tag f = some (o, t)) :
     LvAt dm σ ctx env lv0 (.member lv k tag f) (path ++ [.mem o]) :=
-  ⟨h.1.mem hc hct hm, h.2.1.mem hc hct hm, fun e => by simpa [effectFree] using h.2.2 e⟩
+  ⟨h.1.mem hc hct hm, h.2.1.mem hc hct hm, fun e => by simpa [fixedLv] using h.2.2 e⟩
 
 /-- A bit-field leaf of the fragment (`lbfOk`): of a declared type
 `_Bool`, `int` or `unsigned int` (§6.7.2.1p5), with a width that the
@@ -2350,16 +2350,16 @@ def leafStore (dm : DataModel) (core : Ident) (l : Leaf) : Expr :=
 /-- The elaborator on the store of a leaf of a bit-field (`Elab.bitAssign`)
 whose lvalue has no side effects: `bfStoreExpr`. -/
 theorem assignEV_bits {s : Elab.St} {lv val : Expr} {bit w : Nat} {k : IntKind} {core : Ident}
-    {qt : QType} {st : Bool} (hd : s.dm = dm) (hfree : effectFree lv = true)
+    {qt : QType} {st : Bool} (hd : s.dm = dm) (hfree : fixedLv lv = true)
     (hk : bfType k = true) (hsw : bit % 8 + w ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val s =
+    assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val false s =
       .ok ({ e := bfStoreExpr dm lv core val bit w k, t := .int (bitKind dm k w) }, s) := by
   have hwk : bitWork dm bit w = .uint := by simp [bitWork, hsw]
   have hku : (k == .ullong) = false := by
     cases k <;> simp_all [bfType]
-  unfold assignEV
-  simp only [Option.isSome_some, ↓reduceIte]
+  unfold assignEV bitPlace
+  simp only [Option.isSome_some, ↓reduceIte, Bool.false_and, Bool.false_eq_true]
   unfold bitAssign
   simp [hfree, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
@@ -2380,7 +2380,7 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
     (hagg : (∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag))
     (hbit : ∀ l ∈ leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
       (∃ k, l.ty = .int k ∧ bfType k = true ∧ bit % 8 + w ≤ dm.width .uint) ∧
-      effectFree l.lv = true ∧ ∃ qt st, s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
+      fixedLv l.lv = true ∧ ∃ qt st, s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hcons : ∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
       l.off = l'.off → l.ty = l'.ty → j = j')
     (hpk : ∀ o u j, (∃ l ∈ leaves, l.pick = some j ∧ l.off = o ∧ l.ty = u) → pk o u = j)

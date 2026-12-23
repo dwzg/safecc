@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Strings
+import safecc.Front.Sem.Cst
 
 /-!
 # The unnamed objects of a function: compound literals, values and arguments of calls
@@ -590,6 +591,111 @@ theorem fwdUnit_single : ∀ (seen : List String) (tu : TransUnit),
     simp only [fwdUnit, List.all_append, fwdUnit_single _ tu, List.all_cons, fwdExt]
     split <;> simp [h]
 
+/-! ## The object for the address of an lvalue -/
+
+mutual
+/-- Whether `p` holds of an expression or of one of the expressions in it. -/
+def someE (p : Expr → Bool) (e : Expr) : Bool := p e || match e with
+  | .ident _ | .const _ | .string _ | .sizeofT _ | .alignofT _ => false
+  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e | .cast _ e =>
+    someE p e
+  | .index a b | .binary _ a b | .comma a b | .assign _ a b => someE p a || someE p b
+  | .cond c a b => someE p c || someE p a || someE p b
+  | .call f as => someE p f || someL p as
+  | .trailing _ as => someL p as
+  | .generic c as => someE p c || someG p as
+  | .compound _ items _ => someIs p items
+
+/-- `someE` for one of the expressions of a list. -/
+def someL (p : Expr → Bool) : List Expr → Bool
+  | [] => false
+  | e :: es => someE p e || someL p es
+
+/-- `someE` for one of the expressions of generic associations. -/
+def someG (p : Expr → Bool) : List GenericAssoc → Bool
+  | [] => false
+  | .mk _ e :: as => someE p e || someG p as
+
+/-- `someE` for one of the expressions of an initializer. -/
+def someI (p : Expr → Bool) : Init → Bool
+  | .expr e => someE p e
+  | .list items _ => someIs p items
+
+/-- `someE` for one of the expressions of the initializers of a list. -/
+def someIs (p : Expr → Bool) : List InitItem → Bool
+  | [] => false
+  | .mk _ i :: rest => someI p i || someIs p rest
+end
+
+/-- `someE` for one of the initializers of a declaration. -/
+def someD (p : Expr → Bool) : Decl → Bool
+  | .decl _ ds => ds.any fun d => d.init.any (someI p)
+  | .assert .. => false
+
+mutual
+/-- `someE` for one of the expressions of a statement. -/
+def someS (p : Expr → Bool) : Stmt → Bool
+  | .labeled _ s | .default s | .case _ s => someS p s
+  | .compound items => someB p items
+  | .expr e | .return e => e.any (someE p)
+  | .ifThen c s | .switch c s | .while c s | .doWhile s c => someE p c || someS p s
+  | .ifElse c t e => someE p c || someS p t || someS p e
+  | .for i c st s => i.any (someE p) || c.any (someE p) || st.any (someE p) || someS p s
+  | .forDecl d c st s => someD p d || c.any (someE p) || st.any (someE p) || someS p s
+  | .goto _ | .continue | .break => false
+
+/-- `someS` for block items. -/
+def someB (p : Expr → Bool) : List BlockItem → Bool
+  | [] => false
+  | .decl _ d :: rest => someD p d || someB p rest
+  | .stmt _ s :: rest => someS p s || someB p rest
+end
+
+/-- Whether the tree `t` has the keyword `float` or `double`, or a floating
+constant (§6.4.4.2); `true` when the fuel runs out. -/
+def floatTree : Nat → Tree → Bool
+  | 0, _ => true
+  | _ + 1, .leaf (.kw k) => k == "float" || k == "double"
+  | _ + 1, .leaf (.float _) => true
+  | _ + 1, .leaf _ => false
+  | n + 1, .node _ kids => kids.any (floatTree n)
+
+/-- Whether the tree `t` has a bit-field in it: a member declarator with a
+width (§6.7.2.1p1); `true` when the fuel runs out. -/
+def bitTree : Nat → Tree → Bool
+  | 0, _ => true
+  | _ + 1, .leaf _ => false
+  | n + 1, .node x kids => (x == .structDeclarator && kids.length > 1) || kids.any (bitTree n)
+
+/-- A compound assignment `E1 op= E2` whose left operand has side effects of
+the form `Sem.stepE`. -/
+def stepAsg : Expr → Bool
+  | .assign op l _ => op != "=" && Sem.stepE l
+  | _ => false
+
+/-- An assignment to a member of a structure or union that is not an object
+the program names, nor a member of one (`Sem.bfBase`), or `++` or `--` on
+such a member. -/
+def memAsg : Expr → Bool
+  | .assign _ (.member e a f) _ | .prefix _ (.member e a f) | .postfix _ (.member e a f) =>
+    !Sem.bfBase (.member e a f)
+  | _ => false
+
+/-- Whether `p` holds of one of the expressions of the functions of a unit. -/
+def someU (p : Expr → Bool) (tu : TransUnit) : Bool :=
+  tu.any fun | .fn _ _ _ _ body => someB p body | _ => false
+
+/-- The declaration of the implementation's object that keeps the address of
+an lvalue (`Elab.placeName`), `static void *NAME;`, for a unit that has an
+assignment that may need it: one of the form `stepAsg`, where a floating type
+is mentioned, or of the form `memAsg`, where a bit-field is. The operands
+decide whether it is used (`Elab.fpStepOp`, `Elab.bitPlace`). -/
+def placeDecls (tu : TransUnit) : TransUnit :=
+  if someU stepAsg tu && tu.any (fun e => floatTree treeFuel e.tree) ||
+      someU memAsg tu && tu.any (fun e => bitTree treeFuel e.tree) then
+    [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
+  else []
+
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, after the
@@ -597,7 +703,8 @@ declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
-literals (`strDecls`). -/
-def unitDecls (tu : TransUnit) : TransUnit := strDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu))
+literals (`strDecls`) and of the object for addresses, if it needs one
+(`placeDecls`). -/
+def unitDecls (tu : TransUnit) : TransUnit := strDecls tu ++ (placeDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu)))
 
 end safecc.Front.Ast

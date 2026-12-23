@@ -194,6 +194,45 @@ def quietE : Ast.Expr → Bool
   | .binary op a b => (cstOp op).isSome && quietE a && quietE b
   | _ => false
 
+/-- An expression whose evaluation has no side effect and calls no
+function, as its form shows (§5.1.2.3p2): of identifiers, integer
+constants, members, subscripts, casts, `*`, `&`, and the binary arithmetic operators. As an
+lvalue it may be evaluated twice (§6.5.16.2p3) where nothing is stored in
+between. -/
+def pureE : Ast.Expr → Bool
+  | .ident _ | .const (.int ..) | .const (.char ..) => true
+  | .paren e | .member e _ _ | .cast _ e => pureE e
+  | .unary op e => (op == "*" || op == "&") && pureE e
+  | .index a i => pureE a && pureE i
+  | .binary op a b => (cstOp op).isSome && pureE a && pureE b
+  | _ => false
+
+/-- An expression that designates the same object however often it is
+evaluated, whatever the memory, with no effect: an identifier, or a
+member (`.`) of such an expression, in parentheses or not. -/
+def bfBase : Ast.Expr → Bool
+  | .ident _ => true
+  | .paren e => bfBase e
+  | .member e false _ => bfBase e
+  | _ => false
+
+/-- As `pureE`, but the expression may also have `x++` and `x--` on
+identifiers `x` in it (§6.5.2.4p2). -/
+def stepS : Ast.Expr → Bool
+  | .ident _ | .const (.int ..) | .const (.char ..) | .postfix _ (.ident _) => true
+  | .paren e | .member e _ _ | .cast _ e => stepS e
+  | .unary op e => (op == "*" || op == "&") && stepS e
+  | .index a i => stepS a && stepS i
+  | .binary op a b => (cstOp op).isSome && stepS a && stepS b
+  | _ => false
+
+/-- An expression whose form shows no side effects but those of `x++` and
+`x--` on identifiers `x` in it, and one of these at least (`stepS`, `pureE`),
+as `*p++` and `a[i++]`. As an lvalue it must not be evaluated twice
+(§6.5.16.2p3); its evaluation calls no function and stores nothing but these
+identifiers. -/
+def stepE (e : Ast.Expr) : Bool := stepS e && !pureE e
+
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/
 def castPrims : List (List String × CType) := [
