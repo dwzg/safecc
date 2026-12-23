@@ -62,6 +62,10 @@ type `k`. -/
 inductive FOp where
   /-- `a + b`, `a - b`, `a * b`, `a / b` (§6.5.5, §6.5.6). -/
   | arith (op : FArith) (k : FloatKind) (a b : Nat)
+  /-- The operation `a op b` of a compound assignment `E1 op= E2`
+  (§6.5.16.2p3), where `b`, the value of `E2`, is evaluated before `a`.
+  The value is that of `arith`; only the storage may differ (`FpStore`). -/
+  | arithR (op : FArith) (k : FloatKind) (b a : Nat)
   /-- `a < b` and the others (§6.5.8, §6.5.9). -/
   | cmp (op : DataModel.CmpOp) (k : FloatKind) (a b : Nat)
   /-- `-a` (§6.5.3.3p3). -/
@@ -107,7 +111,7 @@ undefined: the conversion to an integer type of a value whose integral
 part the type cannot represent, an infinity and a NaN among them
 (§6.3.1.4p1). -/
 def FOp.val (dm : DataModel) : FOp → Option FVal
-  | .arith op k a b => some (.flt k (op.eval (fmtOf k) a b))
+  | .arith op k a b | .arithR op k b a => some (.flt k (op.eval (fmtOf k) a b))
   | .cmp op k a b => some (fbit (fcmp op (fmtOf k) a b))
   | .neg k a => some (.flt k (Ieee.neg (fmtOf k) a))
   | .test k a => some (fbit (Ieee.nonzero (fmtOf k) a))

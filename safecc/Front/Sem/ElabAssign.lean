@@ -79,8 +79,8 @@ theorem Ev2.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : Ev ctx env rhs kr r)
     (hk : op.isShift = false → kr = ck) :
     Ev2 ctx env (.assignOp lk op ck post (.var c) rhs) lk (fun m => do
-      let old ← readInt dm m lk p
       let v ← r m
+      let old ← readInt dm m lk p
       let res ← dm.arith op ck (dm.convert ck old) v
       let m' ← writeInt dm m lk p (dm.convert lk res)
       pure (if post then old else dm.convert lk res, m')) := by
@@ -92,6 +92,10 @@ theorem Ev2.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
   simp only [bind, StateT.bind, hN (g + 1) (by omega)]
   rw [evalLv]
   have cc := convert_convert hs lk
+  cases hr : r m with
+  | error u =>
+    ev_simp! [Interp.lookupVar, coreRes2]
+  | ok v =>
   cases h1 : m.loadBytes p (dm.sizeOf lk) (dm.sizeOf lk) with
   | error u =>
     ev_simp! [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
@@ -102,11 +106,6 @@ theorem Ev2.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     ev_simp! [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
       coreRes2, readInt]
   | ok old =>
-  cases hr : r m with
-  | error u =>
-    ev_simp! [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
-      coreRes2, readInt, Interp.asInt]
-  | ok v =>
   cases ha : dm.arith op ck (dm.convert ck old) v with
   | error u =>
     cases hsh : op.isShift

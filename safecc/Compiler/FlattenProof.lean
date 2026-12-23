@@ -252,12 +252,12 @@ inductive MatchE : Nat → Temps → Machine.Cont → Flat.Cont → Prop
         (.codeSeqF env (.seq (trRv (d + 1) rhs) (.instr (.store d t d (d + 1)))) :: K)
   | assignOp1F {d tmp k K env lk op ck post rhs} : MatchE d tmp k K →
       MatchE d tmp (.assignOp1F lk op ck post env rhs :: k)
-        (.codeSeqF env (.seq (.instr (.loadInt (d + 1) lk d))
-          (.seq (trRv (d + 2) rhs) (.instr (.assignOp d lk op ck post d (d + 1) (d + 2))))) :: K)
+        (.codeSeqF env (.seq (trRv (d + 2) rhs) (.seq (.instr (.loadInt (d + 1) lk d))
+          (.instr (.assignOp d lk op ck post d (d + 1) (d + 2))))) :: K)
   | ptrAssign1F {d tmp k K env elem post n} : MatchE d tmp k K →
       MatchE d tmp (.ptrAssign1F elem post env n :: k)
-        (.codeSeqF env (.seq (.instr (.loadPtr (d + 1) elem d))
-          (.seq (trRv (d + 2) n) (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2))))) :: K)
+        (.codeSeqF env (.seq (trRv (d + 2) n) (.seq (.instr (.loadPtr (d + 1) elem d))
+          (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2))))) :: K)
   -- frames waiting for a value
   | unopF {d tmp k K env op ik} : MatchE d tmp k K →
       MatchE d tmp (.unopF op ik :: k) (.codeSeqF env (.instr (.unop d op ik d)) :: K)
@@ -310,13 +310,21 @@ inductive MatchE : Nat → Temps → Machine.Cont → Flat.Cont → Prop
   | assign2F {d tmp k K env t p} : MatchE d tmp k K → tmp d = .ptr p →
       MatchE (d + 1) tmp (.assign2F t p :: k)
         (.codeSeqF env (.instr (.store d t d (d + 1))) :: K)
-  | assignOp2F {d tmp k K env lk op ck post p old} : MatchE d tmp k K → tmp d = .ptr p →
+  | assignOp2F {d tmp k K env lk op ck post p} : MatchE d tmp k K → tmp d = .ptr p →
+      MatchE (d + 2) tmp (.assignOp2F lk op ck post p :: k)
+        (.codeSeqF env (.seq (.instr (.loadInt (d + 1) lk d))
+          (.instr (.assignOp d lk op ck post d (d + 1) (d + 2)))) :: K)
+  | assignOp3F {d tmp k K env lk op ck post p old} : MatchE d tmp k K → tmp d = .ptr p →
       tmp (d + 1) = .int lk old →
-      MatchE (d + 2) tmp (.assignOp2F lk op ck post p old :: k)
+      MatchE (d + 2) tmp (.assignOp3F lk op ck post p old :: k)
         (.codeSeqF env (.instr (.assignOp d lk op ck post d (d + 1) (d + 2))) :: K)
-  | ptrAssign2F {d tmp k K env elem post p old} : MatchE d tmp k K → tmp d = .ptr p →
+  | ptrAssign2F {d tmp k K env elem post p} : MatchE d tmp k K → tmp d = .ptr p →
+      MatchE (d + 2) tmp (.ptrAssign2F elem post p :: k)
+        (.codeSeqF env (.seq (.instr (.loadPtr (d + 1) elem d))
+          (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2)))) :: K)
+  | ptrAssign3F {d tmp k K env elem post p old} : MatchE d tmp k K → tmp d = .ptr p →
       tmp (d + 1) = .ptr old →
-      MatchE (d + 2) tmp (.ptrAssign2F elem post p old :: k)
+      MatchE (d + 2) tmp (.ptrAssign3F elem post p old :: k)
         (.codeSeqF env (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2))) :: K)
   | vstore2F {d tmp k K env ik p} : MatchE d tmp k K → tmp d = .ptr p →
       MatchE (d + 1) tmp (.vstore2F ik p :: k)
@@ -394,11 +402,13 @@ theorem MatchE.mono {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont}
   | .orF h => .orF (h.mono ha)
   | .condF h => .condF (h.mono ha)
   | .assign2F h h1 => .assign2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
-  | .assignOp2F h h1 h2 =>
-    .assignOp2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
+  | .assignOp2F h h1 => .assignOp2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
+  | .assignOp3F h h1 h2 =>
+    .assignOp3F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
       (by rw [ha _ (by omega), h2])
-  | .ptrAssign2F h h1 h2 =>
-    .ptrAssign2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
+  | .ptrAssign2F h h1 => .ptrAssign2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
+  | .ptrAssign3F h h1 h2 =>
+    .ptrAssign3F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
       (by rw [ha _ (by omega), h2])
   | .vstore2F h h1 => .vstore2F (h.mono (ha.le (by omega))) (by rw [ha _ (by omega), h1])
   | .commaF h => .commaF (h.mono ha)
@@ -619,19 +629,11 @@ theorem sim_retLv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {p 
     cases hs
     exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .rv (.assign2F h hp)⟩
   | assignOp1F h =>
-    obtain ⟨old, m1, h1, h2⟩ := bind_ok hs
-    obtain ⟨rfl, rfl⟩ := pure_ok h2
-    exact .inl ⟨4, _, fstep rfl (fstep rfl (fstep (step_instr ctx (by intros; nofun)
-      (by simp only [Flat.Instr.eval, hp]; eval_ok h1)) (fstep rfl (fstep rfl frefl)))),
-      .rv (.assignOp2F (h.mono (Agree.set _ _ (by simp [Flat.Instr.dest])))
-        (by rw [Temps.set_ne _ _ (by simp [Flat.Instr.dest])]; exact hp) (Temps.set_same ..))⟩
+    cases hs
+    exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .rv (.assignOp2F h hp)⟩
   | ptrAssign1F h =>
-    obtain ⟨old, m1, h1, h2⟩ := bind_ok hs
-    obtain ⟨rfl, rfl⟩ := pure_ok h2
-    exact .inl ⟨4, _, fstep rfl (fstep rfl (fstep (step_instr ctx (by intros; nofun)
-      (by simp only [Flat.Instr.eval, hp]; eval_ok h1)) (fstep rfl (fstep rfl frefl)))),
-      .rv (.ptrAssign2F (h.mono (Agree.set _ _ (by simp [Flat.Instr.dest])))
-        (by rw [Temps.set_ne _ _ (by simp [Flat.Instr.dest])]; exact hp) (Temps.set_same ..))⟩
+    cases hs
+    exact .inl ⟨1, _, fstep rfl (fstep rfl frefl), .rv (.ptrAssign2F h hp)⟩
   | _ => cases hs
 
 theorem sim_retArgs {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {vs : List Value}
@@ -771,8 +773,24 @@ theorem sim_retRv {d : Nat} {tmp : Temps} {k : Machine.Cont} {K : Flat.Cont} {v 
     obtain ⟨rfl, rfl⟩ := pure_ok h2
     cases b <;> exact .inl ⟨1, _, fstep rfl (fstep (bind_ok_of h1 rfl) frefl), .rv h⟩
   | assign2F h hp => op_step hs h
-  | assignOp2F h hp hold => op_step hs h
-  | ptrAssign2F h hp hold => op_step hs h
+  | assignOp2F h hp =>
+    obtain ⟨old, m1, h1, h2⟩ := bind_ok hs
+    obtain ⟨rfl, rfl⟩ := pure_ok h2
+    exact .inl ⟨2, _, fstep rfl (fstep rfl (fstep (step_instr ctx (by intros; nofun)
+      (by simp only [Flat.Instr.eval, hp]; eval_ok h1)) frefl)),
+      .retRv (.assignOp3F (h.mono (Agree.set _ _ (by simp [Flat.Instr.dest])))
+        (by rw [Temps.set_ne _ _ (by simp [Flat.Instr.dest])]; exact hp) (Temps.set_same ..))
+        (Temps.set_ne _ _ (by simp [Flat.Instr.dest]))⟩
+  | assignOp3F h hp hold => op_step hs h
+  | ptrAssign2F h hp =>
+    obtain ⟨old, m1, h1, h2⟩ := bind_ok hs
+    obtain ⟨rfl, rfl⟩ := pure_ok h2
+    exact .inl ⟨2, _, fstep rfl (fstep rfl (fstep (step_instr ctx (by intros; nofun)
+      (by simp only [Flat.Instr.eval, hp]; eval_ok h1)) frefl)),
+      .retRv (.ptrAssign3F (h.mono (Agree.set _ _ (by simp [Flat.Instr.dest])))
+        (by rw [Temps.set_ne _ _ (by simp [Flat.Instr.dest])]; exact hp) (Temps.set_same ..))
+        (Temps.set_ne _ _ (by simp [Flat.Instr.dest]))⟩
+  | ptrAssign3F h hp hold => op_step hs h
   | vstore2F h hp => op_step hs h
   | commaF h =>
     cases hs

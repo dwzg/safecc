@@ -163,9 +163,9 @@ theorem flatten_keep {a : safecc.C.Machine.State × Mem} {b : Flat.State × Mem}
                 cases v <;> first | cases hft | simpa [frameTraps] using hft
               obtain ⟨hf, f', hs', htp⟩ := flat_traps (ctx := mapCtx ctx) env tmp K m htr
               exact ⟨1, _, f', _, fstep rfl frefl, hf, hs', htp, .final⟩
-          | assignOp2F lk op ck post p old =>
+          | assignOp3F lk op ck post p old =>
             cases hk with
-            | assignOp2F h hp hold =>
+            | assignOp3F h hp hold =>
               rename_i d K env
               have htr : (Instr.assignOp d lk op ck post d (d + 1) (d + 2)).traps
                   ctx.dm tmp = true := by
@@ -232,8 +232,7 @@ theorem reg_keep {a b : Flat.State × Mem} {f : Fault} {a' : Flat.State × Mem}
             ⟨_, _, _, _, _, _, h, _⟩
           · cases h; cases htr
           all_goals cases h
-        | pre4 hx hok hr hi hcur =>
-          rcases hi with ⟨o, lk, rfl⟩ | ⟨o, elem, rfl⟩ <;> cases htr
+        | reading hx hrd => cases hrd <;> cases htr
         | tail htl hokc hcur =>
           cases htl with
           | store hx hbd => cases htr

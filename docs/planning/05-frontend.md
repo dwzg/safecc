@@ -271,8 +271,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      checked.
    - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
      of the core language; `op=`, `++` and `--` read once and write once,
-     through temporaries where the lvalue or the old value has to be
-     kept. What an access is, is implementation-defined, and the core
+     through temporaries where the lvalue, the right operand (evaluated
+     before the read, §6.5.16.2p3) or the old value has to be kept. What an access is, is implementation-defined, and the core
      language has volatile accesses of integers only:
      - a `float` or `double` is accessed as the integer of its encoding
        (stage 8), a `long double` as the two halves of its encoding,
@@ -461,7 +461,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `run` does, except that an oracle chooses, at each operator whose
      operands are unsequenced (§6.5p3) and between the left operand's
      value computation and the right operand of a compound assignment,
-     which comes first. The theorem `run_order` states that where `run`
+     which comes first. (`run` reads the object after the right operand.) The theorem `run_order` states that where `run`
      gives a value, every oracle gives the same value, memory and
      accesses, and where one oracle gives a value, `run` gives it: an
      expression that is undefined left to right gives a value in no
@@ -646,9 +646,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      §6.5.3.1p2): the value of the bit-field, promoted, and `y`,
      converted by the usual arithmetic conversions (each promoted for a
      shift), unsequenced, then stored as by simple assignment
-     (`qbfStore`). The elaborator lowers them as the simple
-     assignment, with the read of the bit-field in the new value
-     (`assignOpEV_bit`, `QR.bfOp`), through the same scratch object.
+     (`qbfStore`). The elaborator evaluates `y` first and keeps it in the
+     scratch object (`qbfUpdR`, §6.5.16.2p3), then lowers them as the
+     simple assignment, with the read of the bit-field in the new value
+     (`assignOpEV_bit`, `QR.bfUpd`), through the same scratch object.
      Not yet: postfix `++`/`--` on bit-fields (`bitAssign` keeps the
      old value in a temporary of the block; it could be recomputed from
      the scratch object for all but `_Bool`), stores through `->`,
@@ -938,11 +939,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      only, which is why the functions for division assign the object
      the remainder goes to before they pass its address.
    - *Compound assignment* is written out in the order of the core
-     semantics (address, old value, right operand, store). Where
+     semantics (address, right operand, old value, store); a right
+     operand that is not made of names, constants and arithmetic is kept
+     in a temporary. Where
      evaluating the left operand changes nothing (`Wide.simpleLv`: names,
      members, elements, objects pointers point to, with integer
-     arithmetic in the indices) it is evaluated twice, both times before
-     the right operand; otherwise a temporary holds its address. The
+     arithmetic in the indices) it is evaluated twice, with the values
+     that it loads in temporaries if the right operand may change them
+     (`Wide.holdLv`; not for a pointer); otherwise a temporary holds its
+     address. The
      first form keeps such programs in the safe profile
      (`07-safe-profile.md`), which has no objects of pointer type other
      than parameters. A *`switch`* becomes

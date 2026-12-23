@@ -27,15 +27,15 @@ For a variable `x` kept in the temporary `r`:
 * `addrOf d x; e; store d t d b` (simple assignment, §6.5.16.1) becomes
   `e; norm r t b; copy d r`, where `norm` gives the value a store and a
   load of type `t` produce.
-* `addrOf d x; loadInt o k d; e; assignOp d k op ck post d o b` (compound
-  assignment, §6.5.16.2) becomes `copy o r; e; cast d ck o;
+* `addrOf d x; e; loadInt o k d; assignOp d k op ck post d o b` (compound
+  assignment, §6.5.16.2) becomes `e; copy o r; cast d ck o;
   binop d op ck d b; cast d k d; norm r k d`, then `copy d o` for a
   postfix operator: the same arithmetic as `assignOpVal`.
-* The pointer form `addrOf d x; loadPtr o elem d; e; ptrAssignAdd …`
+* The pointer form `addrOf d x; e; loadPtr o elem d; ptrAssignAdd …`
   likewise, with `ptrAdd`.
 
 In each pattern the code `e` must not mention `d` (which holds `&x` in the
-source program until the pattern ends), nor `o`.
+source program until the pattern ends).
 
 ## The variable's object
 
@@ -119,12 +119,12 @@ def okCode (x : Ident) (t : CType) : Code → Bool
       | .instr (.load d' t' a) => d' == d && a == d && t' == t
       | .seq e (.instr (.store d' t' a b)) =>
         d' == d && a == d && t' == t && b != d && !e.mentions d && okCode x t e
-      | .seq (.instr (.loadInt o lk a)) (.seq e (.instr (.assignOp d' lk' _ _ _ a' o' b))) =>
+      | .seq e (.seq (.instr (.loadInt o lk a)) (.instr (.assignOp d' lk' _ _ _ a' o' b))) =>
         a == d && d' == d && a' == d && o' == o && lk' == lk && t == .int lk && o != d &&
-          b != d && !e.mentions d && !e.mentions o && okCode x t e
-      | .seq (.instr (.loadPtr o elem a)) (.seq e (.instr (.ptrAssignAdd d' elem' _ a' o' b))) =>
+          b != d && !e.mentions d && okCode x t e
+      | .seq e (.seq (.instr (.loadPtr o elem a)) (.instr (.ptrAssignAdd d' elem' _ a' o' b))) =>
         a == d && d' == d && a' == d && o' == o && elem' == elem && t == .pointer {} elem &&
-          o != d && b != d && !e.mentions d && !e.mentions o && okCode x t e
+          o != d && b != d && !e.mentions d && okCode x t e
       | _ => false
     else okCode x t rest
   | .seq c1 c2 => okCode x t c1 && okCode x t c2
@@ -176,13 +176,13 @@ def trCode (σ : Subst) : Code → Code
       | .instr (.load ..) => .instr (.copy d r)
       | .seq e (.instr (.store _ t _ b)) =>
         .seq (trCode σ e) (.seq (.instr (.norm r t b)) (.instr (.copy d r)))
-      | .seq (.instr (.loadInt o _ _)) (.seq e (.instr (.assignOp _ lk op ck post _ _ b))) =>
-        .seq (.instr (.copy o r)) (.seq (trCode σ e)
+      | .seq e (.seq (.instr (.loadInt o _ _)) (.instr (.assignOp _ lk op ck post _ _ b))) =>
+        .seq (trCode σ e) (.seq (.instr (.copy o r))
           (.seq (.instr (.cast d (.int ck) o)) (.seq (.instr (.binop d op ck d b))
             (.seq (.instr (.cast d (.int lk) d)) (.seq (.instr (.norm r (.int lk) d))
               (if post then .instr (.copy d o) else .skip))))))
-      | .seq (.instr (.loadPtr o _ _)) (.seq e (.instr (.ptrAssignAdd _ elem post _ _ b))) =>
-        .seq (.instr (.copy o r)) (.seq (trCode σ e)
+      | .seq e (.seq (.instr (.loadPtr o _ _)) (.instr (.ptrAssignAdd _ elem post _ _ b))) =>
+        .seq (trCode σ e) (.seq (.instr (.copy o r))
           (.seq (.instr (.ptrAdd d elem o b)) (.seq (.instr (.norm r (.pointer {} elem) d))
             (if post then .instr (.copy d o) else .skip))))
       | _ => .skip

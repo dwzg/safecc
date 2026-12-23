@@ -729,14 +729,17 @@ def evalRv (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
       let v ← evalRv ctx env fuel rhs
       act (assignVal ctx t p v)
     | .assignOp lk op ck post lhs rhs => do
+      -- the object is read after the right operand: a function that the
+      -- operand calls does not run between the read and the store
+      -- (§6.5.16.2p3)
       let p ← evalLv ctx env fuel lhs
-      let old ← act (loadInt ctx lk p)
       let v ← evalRv ctx env fuel rhs
+      let old ← act (loadInt ctx lk p)
       act (assignOpVal ctx lk op ck post p old v)
     | .ptrAssignAdd elem post lhs n => do
       let p ← evalLv ctx env fuel lhs
-      let old ← act (loadPtr ctx elem p)
       let v ← evalRv ctx env fuel n
+      let old ← act (loadPtr ctx elem p)
       act (ptrAssignAddVal ctx elem post p old v)
     | .vload k e => do
       let p ← evalLv ctx env fuel e

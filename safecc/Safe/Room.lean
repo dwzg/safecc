@@ -1001,13 +1001,13 @@ theorem fine_rv {fuel : Nat} (ih : FineAll ctx funs top fuel) (k : Nat) (env : E
       Fine.act (calm_assignVal ctx t p v)
   | assignOp lk op ck post lhs rhs =>
     simp only [needRv, within_both] at h
-    exact (ih.lv k env lhs r h.1).bind fun p => (Fine.act (calm_loadInt ctx lk p)).bind fun old =>
-      (ih.rv k env rhs r h.2).bind fun v => Fine.act (calm_assignOpVal ctx lk op ck post p old v)
+    exact (ih.lv k env lhs r h.1).bind fun p => (ih.rv k env rhs r h.2).bind fun v =>
+      (Fine.act (calm_loadInt ctx lk p)).bind fun old => Fine.act (calm_assignOpVal ctx lk op ck post p old v)
   | ptrAssignAdd elem post lhs n =>
     simp only [needRv, within_both] at h
     exact (ih.lv k env lhs r h.1).bind fun p =>
-      (Fine.act (calm_loadPtr ctx elem p)).bind fun old =>
-      (ih.rv k env n r h.2).bind fun v => Fine.act (calm_ptrAssignAddVal ctx elem post p old v)
+      (ih.rv k env n r h.2).bind fun v =>
+      (Fine.act (calm_loadPtr ctx elem p)).bind fun old => Fine.act (calm_ptrAssignAddVal ctx elem post p old v)
   | vload k' e =>
     simp only [needRv] at h
     exact (ih.lv k env e r h).bind fun p => Fine.act (calm_volatileLoad ctx k' p)

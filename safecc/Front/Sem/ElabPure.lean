@@ -600,29 +600,9 @@ theorem fasgOk_some {l : Ast.Expr} {aop : DataModel.ArithOp} {t tr : CType} (h :
   simp only [fasgOk, Bool.and_eq_true, Option.isSome_iff_exists] at h
   exact ⟨h.1.1, h.1.2, h.2⟩
 
-/-- `E1 op E2` of `E1 op= E2` (§6.5.16.2p3): its type, and what `fpAsg`
-has for its value. -/
-theorem fpAsg_binary {l r : Ast.Expr} {aop : DataModel.ArithOp} {cl cr : Cl} (hpl : qty dm σ l = some cl)
-    (hpr : qty dm σ r = some cr) (hok : fasgOk l aop cl.vt cr.vt = true) :
-    qty dm σ (.binary (binOf aop) l r) = some (.rv (.float (fcomTy cl.vt cr.vt))) ∧
-    ∀ m, qrun dm σ m (.binary (binOf aop) l r) =
-      fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm r).fst (fcomTy cl.vt cr.vt)
-        (fbinOp (binOf aop) (fcomTy cl.vt cr.vt)) cl.vt cr.vt (fun m => qval dm σ m l) (fun m => qval dm σ m r) m := by
-  obtain ⟨hfc, -, f, hf⟩ := fasgOk_some hok
-  have hcl : ∀ k, fbinCl (binOf aop) k = some (.rv (.float k)) := by
-    intro k; simp [fbinCl, arithOf_binOf, hf]
-  refine ⟨?_, fun m => ?_⟩
-  · have hnl : ¬ (binOf aop = .land ∨ binOf aop = .lor) := by cases aop <;> simp [binOf]
-    simp only [qty, hpl, hpr, hnl, false_and, ↓reduceIte]
-    cases hl : cl.vt <;> cases hr : cr.vt <;> rw [hl, hr] at hfc <;> first
-      | (cases hfc; done)
-      | exact hcl _
-  · simp only [qrun, qval, hpl, hpr, Option.map_some, Option.getD_some]
-    cases aop <;> first | (cases hf; done) | simp only [binOf, hfc, ↓reduceIte]
-
 /-- **The elaborator on `E1 op= E2` where one operand has a floating type**
 (§6.5.16.2p3), and `E1` has no side effect: the core assignment evaluates
-`E1` twice, as `fpAsg` does. -/
+`E1` twice, and its value after that of `E2`, as `fpAsg` does. -/
 theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
     {cr : Cl} {l0 r1 v : EV} {s s1 s2 s' : Elab.St} (ha : PAgrees dm σ s ctx env) (ha2 : PAgrees dm σ s2 ctx env)
     (hpl : qty dm σ l = some (.lv t false)) (hl : QRes dm σ ctx env l s l0 s1 (.lv t false))
@@ -650,11 +630,11 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
     (hcur l0 s1 rfl t1 l1 f1 b1 vol1)).2.2.2.2
   have hfl := fcVal_lv hs hpl
   have hvt : (Cl.lv t false).vt = t := by cases t <;> first | rfl | cases hfc
-  obtain ⟨hqb, hrb⟩ := fpAsg_binary hpl hpr (by rw [hvt]; exact hok)
-  rw [hvt] at hqb hrb qv
+  rw [hvt] at qv
   have hfb : fcVal dm (.binary (binOf aop) l r) = none := by
     simp only [fcVal, hfl]
     split <;> simp_all
+  obtain ⟨a1, a2, a3⟩ := arithTy_obj hfc hot (qty_wf r hpr).vt
   -- the elaborator
   unfold fpAssignOp at he
   simp only [b1, vol1, hfree, t1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, afterPre] at he
@@ -666,65 +646,37 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   cases h3
   obtain ⟨body, s4, h4, he⟩ := st_bind_ok.1 he
   cases he
-  obtain ⟨x, s5, h5, he⟩ := st_bind_ok.1 h4
-  cases he
-  obtain ⟨b, s6, h6, h7⟩ := st_bind_ok.1 h5
-  -- the operation (§6.5.16.2p3)
-  have hfo : fltOps (binOf aop) { e := .load t l0.e, t := t } r1 = true := by
-    unfold fltOps
-    rw [t2]
-    cases aop <;> first | (cases hf; done) | (cases t <;> cases h : cr.vt <;> rw [h] at hfc <;> first
-      | (cases hfc; done) | simp [binOf, isFloat, isArith, isInt])
-  have h6' : fpBinary (binOf aop) { ({ e := .load t l0.e, t := t } : EV) with src := some l } { r1 with src := some r } s2 =
-      .ok (b, s6) := by
-    have hcnd : (!(isFloat t || isFloat cr.vt) || !(isArith t && isArith cr.vt)) = false := by
-      cases t <;> cases h : cr.vt <;> rw [h] at hfc <;> first
-        | (cases hfc; done) | simp [isFloat, isArith, isInt]
-    unfold arithBinop at h6
-    simp only [t2, hcnd, Bool.false_eq_true, ↓reduceIte] at h6
-    rw [← t2] at h6
-    unfold fpBinary
-    have hao : Elab.arithOp (binOf aop) = some aop := by cases aop <;> rfl
-    obtain ⟨st, s7, h7, h6⟩ := st_bind_ok.1 h6
-    cases h7
-    refine st_bind_ok.2 ⟨s2, s2, rfl, ?_⟩
-    simp only [hao, Option.bind_some, Option.bind_none, ha2.dm, hfl] at h6 ⊢
-    exact h6
-  obtain ⟨t', ht', -, k6, eb, qb⟩ := fpBinary_ok hs hc ha2 hpl hpr (by rw [hvt]) t2 (by rw [hvt]; exact qv) ev2 hfo hqb h6'
-  cases ht'
-  -- its value, converted to the type of `E1`
+  obtain ⟨st, s5, h5, h4⟩ := st_bind_ok.1 h4
+  cases h5
+  obtain ⟨b, s6, h6, h4⟩ := st_bind_ok.1 h4
+  obtain ⟨x, s7, h7, h4⟩ := st_bind_ok.1 h4
+  cases h4
+  -- the operation (§6.5.16.2p3), the right operand first
+  simp only [Option.bind_some, ha2.dm] at h6
+  obtain ⟨k6, eb, qb⟩ := QR.fpArithR hs hc ha2.dm rfl t2 a1 a2 a3 hf qv ev2 (cstOf hs hpr) h6
   have ha6 := ha2.keep k6
   have hK : fltConv t (.float (fcomTy t cr.vt)) = true := by cases t <;> first | rfl | cases hfc
-  have h7' : convertTo t { b with src := some (.binary (binOf aop) l r) } "assignment" s6 = .ok (x, s') := by
+  have hop : fbinOpR (binOf aop) (fcomTy t cr.vt) = .arithR f (fcomTy t cr.vt) := by
+    simp [fbinOpR, arithOf_binOf, hf]
+  have hst := fpAt_le (dm := dm) ha2.fst (.binary (binOf aop) l r)
+  have hstl := fpAt_le (dm := dm) ha2.fst l
+  rw [hfb] at hst
+  rw [hfl] at hstl
+  have qb' : QR dm ctx env b.e (.float (fcomTy t cr.vt))
+      (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm r).fst (σ.fpAt dm l).fst (fcomTy t cr.vt)
+        (fbinOpR (binOf aop) (fcomTy t cr.vt)) cr.vt t (fun m => qval dm σ m r) (fun m => qval dm σ m l)) :=
+    qb.mono fun m _ w m' fp hw => ⟨fp, by
+      rw [hop] at hw; exact fpBin_le hst (fpAt_le ha2.fst r) hstl hw⟩
+  -- its value, converted to the type of `E1` (§6.5.16.1p2)
+  have h7' : arithConvC t b none s6 = .ok (x, s') := by
     rw [eb] at h7 ⊢
-    have e : ∀ y : Option Ast.Expr, y.bind (fcVal dm) = none →
-        convertTo t { ({ e := b.e, t := .float (fcomTy t cr.vt) } : EV) with src := y } "assignment" s6 =
-          arithConvC t { e := b.e, t := .float (fcomTy t cr.vt) } none s6 := by
-      intro y hy
-      have e1 : convertTo t { ({ e := b.e, t := .float (fcomTy t cr.vt) } : EV) with src := y } "assignment" =
-          arithConv t { ({ e := b.e, t := .float (fcomTy t cr.vt) } : EV) with src := y } := by
-        unfold convertTo
-        cases t <;> first | rfl | cases hfc
-      rw [e1]
-      show arithConvC t _ (y.bind (fcVal s6.dm)) s6 = _
-      rw [ha6.dm, hy]
-      rfl
-    rw [e _ (by simpa using hfb), ← e none rfl]
-    exact h7
-  obtain ⟨k7, q7⟩ := convertTo_fp hs hc ha6 hqb hK hot (by rw [eb]; rfl)
-    (qb.mono fun m _ w m' fp hw => ⟨fp, by rw [qval_rvE hqb] at hw; exact hw⟩) h7'
+    cases t <;> first | exact h7 | cases hfc
+  obtain ⟨k7, q7⟩ := QR.arithConv hs hc ha6.dm (by rw [eb]) (.inr ⟨_, rfl, fcomTy_frag a1 a2 a3⟩) a1
+    (.inr ⟨_, rfl⟩) qb' (fun _ h => by cases h) h7'
   refine ⟨k6.trans k7, rfl, ?_⟩
-  -- the semantics
-  have hsem : (ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t (qty dm σ (.binary (binOf aop) l r))
-        fun m => qval dm σ m (.binary (binOf aop) l r)) =
-      ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t (some (.rv (.float (fcomTy t cr.vt))))
-        (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm r).fst (fcomTy t cr.vt)
-          (fbinOp (binOf aop) (fcomTy t cr.vt)) t cr.vt (fun m => qval dm σ m l) (fun m => qval dm σ m r)) := by
-    rw [hqb]
-    congr 1
-    funext m
-    rw [qval_rvE hqb, hrb]
-  rw [hsem] at q7
+  replace q7 := q7.mono (r' := ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
+      (some (.rv (.float (fcomTy t cr.vt)))) _) fun m _ w m' fp hw => ⟨fp, by
+    rw [ptrConvRun_flt _ rfl hK] at hw; exact fpConv_le hst hw⟩
   unfold fpAsg
   cases t with
   | int k =>

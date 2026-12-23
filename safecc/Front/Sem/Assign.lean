@@ -61,11 +61,12 @@ def writeInt (m : Mem) (k : IntKind) (p : Pointer) (x : Int) : Except UB Mem :=
 `kr` and the value `y` (§6.5.16.2p3): the old value and `E2` converted
 as for `E1 op E2` (§6.3.1.8, or for a shift the promotions, §6.5.7p3),
 the result converted to `k` (§6.5.16.1p2) and stored. The value is the
-new one, or for a postfix operator the old one (§6.5.2.4p2). -/
+new one, or for a postfix operator the old one (§6.5.2.4p2). The object
+is read after `E2` is evaluated, as in the fragments with calls (`qupd`). -/
 def update (m : Mem) (k : IntKind) (p : Pointer) (aop : DataModel.ArithOp) (post : Bool)
     (kr : IntKind) (y : Mem → Except UB Int) : Except UB (Int × Mem) := do
-  let old ← readInt dm m k p
   let v ← y m
+  let old ← readInt dm m k p
   let res ← if aop.isShift then
       dm.arith aop (dm.promote k) (dm.convert (dm.promote k) old) (dm.convert (dm.promote kr) v)
     else

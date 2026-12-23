@@ -368,13 +368,15 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
     split at h
     · rename_i i hi
       obtain ⟨rfl, hr, hok, hb, ht, hQ⟩ := h
-      obtain ⟨h1, h2, h3, h4⟩ := readV_sound hd hm hr
-      generalize hold : (readV S (.int lk) (some i)).2 = old at *
-      refine Run.succ (d := fun f => evalLv ctx env f l >>= fun p => act (loadInt ctx lk p) >>=
-        fun o => evalRv ctx env f r >>= fun v => act (assignOpVal ctx lk op lk post p o v))
+      refine Run.succ (d := fun f => evalLv ctx env f l >>= fun p => evalRv ctx env f r >>=
+        fun v => act (loadInt ctx lk p) >>= fun o => act (assignOpVal ctx lk op lk post p o v))
         (fun f => by rw [evalRv]) ?_
       refine Run.bind (lvI_sound hd hE hm hi) ?_
-      rintro _ m' ⟨rfl, rfl⟩
+      rintro _ _ ⟨rfl, rfl⟩
+      refine Run.bind (ev_sound hF hd hE r hm hok) ?_
+      rintro _ m1 ⟨rfl, hg, hm1⟩
+      obtain ⟨h1, h2, h3, h4⟩ := readV_sound hd hm1 hr
+      generalize hold : (readV S (.int lk) (some i)).2 = old at h1 h2 h3 hb ht hQ
       have hnum : asInt (conc ρ old) = asIntOf lk (conc ρ old) ∧ conc ρ old = .int lk old.val ∧
           ctx.dm.convert lk old.val = old.val := by
         cases old <;> cases lk <;> first
@@ -384,11 +386,9 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
           | exact ⟨rfl, rfl, conv_llong hd h2⟩
           | exact ⟨rfl, rfl, conv_ullong hd h2⟩
       obtain ⟨n1, n2, n3⟩ := hnum
-      refine Run.bind (Run.act (P := fun o m'' => o = old.val ∧ m'' = m') (m' := m')
-        (by simp only [loadInt, bind, StateT.bind, Except.bind, h1, n1, bin_left hb m']) ⟨rfl, rfl⟩) ?_
-      rintro _ _ ⟨rfl, rfl⟩
-      refine Run.andThen (ev_sound hF hd hE r hm hok) ?_
-      rintro _ m1 ⟨rfl, hg, hm1⟩
+      refine Run.andThen (Run.act (P := fun o m'' => o = old.val ∧ m'' = m1) (m' := m1)
+        (by simp only [loadInt, bind, StateT.bind, Except.bind, h1, n1, bin_left hb m1]) ⟨rfl, rfl⟩) ?_
+      rintro _ m1 ⟨rfl, rfl⟩
       obtain ⟨b1, b2, b3⟩ := bin_sound hd rfl (ρ := ρ) (h2.mono (Nat.le_of_lt h4)) hg hb m1
       generalize hnew : (V.bin op lk old (ev F E S r)).2 = new at *
       have hset : okSet S i (.int lk) new := by

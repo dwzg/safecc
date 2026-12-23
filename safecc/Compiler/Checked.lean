@@ -42,7 +42,7 @@ def frameTraps (dm : DataModel) (v : Value) : safecc.C.Machine.Frame → Bool
     match v with
     | .int kb y => (op.isShift || decide (kb = k)) && !(dm.arith op k a y).isOk
     | _ => false
-  | .assignOp2F _ op ck _ _ old =>
+  | .assignOp3F _ op ck _ _ old =>
     match v with
     | .int kb y => (op.isShift || decide (kb = ck)) && !(dm.arith op ck (dm.convert ck old) y).isOk
     | _ => false

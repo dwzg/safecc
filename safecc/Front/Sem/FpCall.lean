@@ -54,6 +54,7 @@ type, and the arguments, integers or encodings; `none` for negation in
 conversion of a type to itself, which is none. -/
 def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType × List Int)
   | .arith op k a b => some (op.name ++ fSize k, fTy k, [fTy k, fTy k], [a, b])
+  | .arithR op k b a => some ("r" ++ op.name ++ fSize k, fTy k, [fTy k, fTy k], [b, a])
   | .cmp op k a b => some (cmpName op ++ fSize k, .int .int, [fTy k, fTy k], [a, b])
   | .neg .longDouble a => some ("neg128", fTy .longDouble, [fTy .longDouble], [a])
   | .neg _ _ => none

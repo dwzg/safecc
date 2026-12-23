@@ -6,7 +6,8 @@ import safecc.Front.Sem.Effect
 
 The standard leaves the order in which the operands of an operator are
 evaluated unspecified (§6.5p3); the semantics of `safecc.Front.Sem.Effect`
-fixes one, from left to right (`run`). Here every order is given: `runO`
+fixes one, from left to right, but for the object of a compound
+assignment, which it reads after the right operand (`run`). Here every order is given: `runO`
 evaluates as `run` does, except that an oracle chooses, at each operator
 whose operands are unsequenced, which operand is evaluated first.
 
@@ -291,7 +292,9 @@ def binv (op : Ast.BinOp) (ka kb : IntKind) (x y : Int) : Except UB Int :=
 /-- `run` in the order the oracle chooses: at a binary operator whose
 operands are unsequenced (§6.5p3), and between the value computation of
 the left operand of a compound assignment and the evaluation of its
-right operand (§6.5.16p3), the oracle says which comes first. Elsewhere
+right operand (§6.5.16p3), the oracle says which comes first (`false`:
+the left operand of a binary operator, and the right operand of a
+compound assignment). Elsewhere
 the order is the one the standard fixes, by sequence points (§6.5.13p4,
 §6.5.14p4, §6.5.15p4, §6.5.17p2) or the dependence of a value on its
 operands. -/
@@ -352,13 +355,13 @@ def runO (o : Oracle) (m : Mem) : Ast.Expr → Except Err (Int × Mem × Foot)
         match compoundOf op with
         | some aop =>
           (if o [] then
-            runO (o.sub 0) m r >>= fun (y, m1, fr) =>
-            chk (fr.wr.contains p) >>= fun _ =>
-            lift (readInt dm m1 k p) >>= fun old => pure (old, y, m1, fr)
-          else
             lift (readInt dm m k p) >>= fun old =>
             runO (o.sub 0) m r >>= fun (y, m1, fr) =>
-            chk (fr.wr.contains p) >>= fun _ => pure (old, y, m1, fr)) >>=
+            chk (fr.wr.contains p) >>= fun _ => pure (old, y, m1, fr)
+          else
+            runO (o.sub 0) m r >>= fun (y, m1, fr) =>
+            chk (fr.wr.contains p) >>= fun _ =>
+            lift (readInt dm m1 k p) >>= fun old => pure (old, y, m1, fr)) >>=
           fun (old, y, m1, fr) =>
           lift (arithE dm aop k ((tyE dm σ r).getD .int) old y) >>= fun res =>
           lift (writeInt dm m1 k p (dm.convert k res)) >>= fun m' =>
@@ -388,7 +391,7 @@ variable {dm σ}
 @[simp] theorem Oracle.sub_const (b : Bool) (i : Nat) : Oracle.sub (fun _ => b) i = fun _ => b :=
   rfl
 
-/-- Left to right, `runO` is `run`. -/
+/-- Where the oracle always answers `false`, `runO` is `run`. -/
 theorem runO_left : ∀ (e : Ast.Expr) (m : Mem), runO dm σ (fun _ => false) m e = run dm σ m e
   | .const t, m => by cases t <;> rfl
   | .ident x, m => rfl
@@ -426,13 +429,13 @@ theorem runO_left : ∀ (e : Ast.Expr) (m : Mem), runO dm σ (fun _ => false) m 
       · rcases compoundOf op with _ | aop
         · rfl
         · simp only [bind, Except.bind, Bool.false_eq_true, ↓reduceIte]
-          rcases lift (readInt dm m k p) with _ | old
+          rcases run dm σ m r with _ | ⟨y, m1, fr⟩
           · rfl
-          · dsimp only
-            rcases run dm σ m r with _ | ⟨y, m1, fr⟩
+          · dsimp only [chk]
+            cases fr.wr.contains p
+            · simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure]
+              rcases lift (readInt dm m1 k p) with _ | old <;> rfl
             · rfl
-            · dsimp only [chk]
-              cases fr.wr.contains p <;> rfl
   | .prefix dec l, m => rfl
   | .postfix dec l, m => rfl
   | .string _, m => rfl
@@ -586,8 +589,8 @@ theorem runO_keep (hs : Sep dm σ) : ∀ (o : Oracle) (e : Ast.Expr) (m : Mem) {
       · split at h
         · ro_simp at h
           obtain ⟨old, y, m1, fr, hr, res, -, m2, hw2, -, rfl, rfl⟩ := h
-          rcases hr with ⟨-, y', m1', fr', h1, -, old', -, rfl, rfl, rfl, rfl⟩ |
-            ⟨-, old', -, y', m1', fr', h1, -, rfl, rfl, rfl, rfl⟩
+          rcases hr with ⟨-, old', -, y', m1', fr', h1, -, rfl, rfl, rfl, rfl⟩ |
+            ⟨-, y', m1', fr', h1, -, old', -, rfl, rfl, rfl, rfl⟩
           all_goals
             have k1 := runO_keep hs _ r m h1 hw
             exact k1.trans (Kp.write hs hx k1.1 hw2) (by intro q hq; simp [hq])
@@ -758,20 +761,20 @@ theorem runO_past (hs : Sep dm σ) {y : String} {kq : IntKind} {q : Pointer} {z 
         ro_simp at h
         obtain ⟨old, y', m1, fr, hor, res, hres, m2, hw2, rfl, rfl, rfl⟩ := h
         have hpq : p ≠ q := nmem_h hwr
-        rcases hor with ⟨ho, y'', m1x, fr', h1, hc, old', hold, rfl, rfl, rfl, rfl⟩ |
-          ⟨ho, old', hold, y'', m1x, fr', h1, hc, rfl, rfl, rfl, rfl⟩
-        · obtain ⟨m1', e1, w1⟩ := runO_past hs hy _ r m mq h1 hw hq (nmem_t hr) (nmem_t hwr)
-          have hw1 := (runO_keep hs _ r m e1 hw).1
-          rw [read_write_apart hw1 w1 (apart_of hs hx hy hpq)] at hold
-          obtain ⟨mp, ep, wp⟩ := write_write_apart hw1 w1 hw2 (apart_of hs hx hy hpq)
-          exact ⟨mp, by simp only [ho, ↓reduceIte, e1, ok_bind, hc, chk_false, hold, lift_ok',
-            pure_bind, hres, ep]; rfl, wp⟩
+        rcases hor with ⟨ho, old', hold, y'', m1x, fr', h1, hc, rfl, rfl, rfl, rfl⟩ |
+          ⟨ho, y'', m1x, fr', h1, hc, old', hold, rfl, rfl, rfl, rfl⟩
         · obtain ⟨m1', e1, w1⟩ := runO_past hs hy _ r m mq h1 hw hq (nmem_t hr) (nmem_t hwr)
           have hw1 := (runO_keep hs _ r m e1 hw).1
           rw [read_write_apart hw hq (apart_of hs hx hy hpq)] at hold
           obtain ⟨mp, ep, wp⟩ := write_write_apart hw1 w1 hw2 (apart_of hs hx hy hpq)
-          exact ⟨mp, by simp only [ho, Bool.false_eq_true, ↓reduceIte, e1, ok_bind, hc, chk_false,
+          exact ⟨mp, by simp only [ho, ↓reduceIte, e1, ok_bind, hc, chk_false,
             hold, lift_ok', pure_bind, hres, ep]; rfl, wp⟩
+        · obtain ⟨m1', e1, w1⟩ := runO_past hs hy _ r m mq h1 hw hq (nmem_t hr) (nmem_t hwr)
+          have hw1 := (runO_keep hs _ r m e1 hw).1
+          rw [read_write_apart hw1 w1 (apart_of hs hx hy hpq)] at hold
+          obtain ⟨mp, ep, wp⟩ := write_write_apart hw1 w1 hw2 (apart_of hs hx hy hpq)
+          exact ⟨mp, by simp only [ho, Bool.false_eq_true, ↓reduceIte, e1, ok_bind, hc, chk_false, hold, lift_ok',
+            pure_bind, hres, ep]; rfl, wp⟩
       · rename_i hco
         simp only [hop, ↓reduceIte]
         ro_simp at h
@@ -958,20 +961,20 @@ theorem runO_comm (hs : Sep dm σ) {ob : Oracle} {b : Ast.Expr} :
         obtain ⟨old, y', m0, fr, hor, res, hres, mw, hw2, rfl, rfl, rfl⟩ := h
         have hpr : p ∉ fb.rd := (hd.1 p (by simp)).1
         have hpw : p ∉ fb.wr := (hd.1 p (by simp)).2
-        rcases hor with ⟨ho, y'', m0x, fr', h1, hc, old', hold, rfl, rfl, rfl, rfl⟩ |
-          ⟨ho, old', hold, y'', m0x, fr', h1, hc, rfl, rfl, rfl, rfl⟩
-        · have hw0 := (runO_keep hs _ r m h1 hw).1
-          obtain ⟨m0', e0, w0⟩ := runO_past hs hx ob b _ mw hb hw0 hw2 hpr hpw
-          rw [← (runO_keep hs ob b _ e0 hw0).2 v k p hx hpw] at hold
-          obtain ⟨mb, eb, er⟩ := runO_comm hs _ r m h1 e0 hw (hd.mono sub_t sub_t)
-          exact ⟨mb, eb, by simp only [ho, ↓reduceIte, er, ok_bind, hc, chk_false, hold, lift_ok',
-            pure_bind, hres, w0]; rfl⟩
+        rcases hor with ⟨ho, old', hold, y'', m0x, fr', h1, hc, rfl, rfl, rfl, rfl⟩ |
+          ⟨ho, y'', m0x, fr', h1, hc, old', hold, rfl, rfl, rfl, rfl⟩
         · have hw0 := (runO_keep hs _ r m h1 hw).1
           obtain ⟨m0', e0, w0⟩ := runO_past hs hx ob b _ mw hb hw0 hw2 hpr hpw
           obtain ⟨mb, eb, er⟩ := runO_comm hs _ r m h1 e0 hw (hd.mono sub_t sub_t)
           rw [← (runO_keep hs ob b m eb hw).2 v k p hx hpw] at hold
-          exact ⟨mb, eb, by simp only [ho, Bool.false_eq_true, ↓reduceIte, hold, lift_ok', ok_bind,
+          exact ⟨mb, eb, by simp only [ho, ↓reduceIte, hold, lift_ok', ok_bind,
             er, hc, chk_false, pure_bind, hres, w0]; rfl⟩
+        · have hw0 := (runO_keep hs _ r m h1 hw).1
+          obtain ⟨m0', e0, w0⟩ := runO_past hs hx ob b _ mw hb hw0 hw2 hpr hpw
+          rw [← (runO_keep hs ob b _ e0 hw0).2 v k p hx hpw] at hold
+          obtain ⟨mb, eb, er⟩ := runO_comm hs _ r m h1 e0 hw (hd.mono sub_t sub_t)
+          exact ⟨mb, eb, by simp only [ho, Bool.false_eq_true, ↓reduceIte, er, ok_bind, hc, chk_false, hold, lift_ok',
+            pure_bind, hres, w0]; rfl⟩
       · ro_simp at h
         obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨m2, hb, by simp only [hop, ↓reduceIte]; rfl⟩
   | o, .prefix dec l, m, x, m1, fa, y, m2, fb, h, hb, hw, hd => by
@@ -1120,30 +1123,32 @@ theorem runO_order (hs : Sep dm σ) :
         ro_simp at h
         obtain ⟨old, y', m0, fr, hor, res, hres, mw, hw2, rfl, rfl, rfl⟩ := h
         have hpair : (if o' [] = true then
-              runO dm σ (o'.sub 0) m r >>= fun (y, m1, fr) =>
-              chk (fr.wr.contains p) >>= fun _ =>
-              lift (readInt dm m1 k p) >>= fun old => pure (old, y, m1, fr)
-            else
               lift (readInt dm m k p) >>= fun old =>
               runO dm σ (o'.sub 0) m r >>= fun (y, m1, fr) =>
-              chk (fr.wr.contains p) >>= fun _ => pure (old, y, m1, fr)) =
+              chk (fr.wr.contains p) >>= fun _ => pure (old, y, m1, fr)
+            else
+              runO dm σ (o'.sub 0) m r >>= fun (y, m1, fr) =>
+              chk (fr.wr.contains p) >>= fun _ =>
+              lift (readInt dm m1 k p) >>= fun old => pure (old, y, m1, fr)) =
             .ok (old, y', m0, fr) := by
-          rcases hor with ⟨-, y'', m0x, fr', h1, hc, old', hold, rfl, rfl, rfl, rfl⟩ |
-            ⟨-, old', hold, y'', m0x, fr', h1, hc, rfl, rfl, rfl, rfl⟩
-          · have h1' := runO_order hs _ (o'.sub 0) r m h1 hw
+          have h1'' : ∀ {y'' m0x fr'}, runO dm σ (o.sub 0) m r = .ok (y'', m0x, fr') → _ :=
+            fun h1 => runO_order hs _ (o'.sub 0) r m h1 hw
+          rcases hor with ⟨-, old', hold, y'', m0x, fr', h1, hc, rfl, rfl, rfl, rfl⟩ |
+            ⟨-, y'', m0x, fr', h1, hc, old', hold, rfl, rfl, rfl, rfl⟩
+          · have h1' := h1'' h1
             by_cases ho : o' [] = true
-            · simp only [ho, ↓reduceIte, h1', ok_bind, hc, chk_false, hold, lift_ok']; rfl
-            · have hp : p ∉ fr'.wr := by simpa using hc
-              rw [(runO_keep hs _ r m h1 hw).2 x k p hx hp] at hold
-              simp only [ho, Bool.false_eq_true, ↓reduceIte, hold, lift_ok', ok_bind, h1', hc,
-                chk_false]; rfl
-          · have h1' := runO_order hs _ (o'.sub 0) r m h1 hw
-            by_cases ho : o' [] = true
+            · simp only [ho, ↓reduceIte, hold, lift_ok', ok_bind, h1', hc, chk_false]; rfl
             · have hp : p ∉ fr'.wr := by simpa using hc
               rw [← (runO_keep hs _ r m h1 hw).2 x k p hx hp] at hold
-              simp only [ho, ↓reduceIte, h1', ok_bind, hc, chk_false, hold, lift_ok']; rfl
-            · simp only [ho, Bool.false_eq_true, ↓reduceIte, hold, lift_ok', ok_bind, h1', hc,
-                chk_false]; rfl
+              simp only [ho, Bool.false_eq_true, ↓reduceIte, h1', ok_bind, hc, chk_false, hold,
+                lift_ok']; rfl
+          · have h1' := h1'' h1
+            by_cases ho : o' [] = true
+            · have hp : p ∉ fr'.wr := by simpa using hc
+              rw [(runO_keep hs _ r m h1 hw).2 x k p hx hp] at hold
+              simp only [ho, ↓reduceIte, hold, lift_ok', ok_bind, h1', hc, chk_false]; rfl
+            · simp only [ho, Bool.false_eq_true, ↓reduceIte, h1', ok_bind, hc, chk_false, hold,
+                lift_ok']; rfl
         simp only [hpair, ok_bind, hres, lift_ok', hw2]; rfl
       · simp only [hop, ↓reduceIte]
         exact h

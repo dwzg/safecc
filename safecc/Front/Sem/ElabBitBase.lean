@@ -1262,7 +1262,7 @@ theorem bitAssign_simple {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : S
     (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    bitAssign (bitEV vb k tag rn c b) (fun _ => pure ve) false true ag s =
+    bitAssign (bitEV vb k tag rn c b) (fun _ => pure ve) false true ag none s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core ve b.bit b.width b.kind,
              t := .int (bitKind dm b.kind b.width) }, s) := by
   have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
@@ -1596,7 +1596,7 @@ theorem bitAssign_post {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Str
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new (postCur dm core b) s = .ok (ve, s)) :
-    bitAssign (bitEV vb k tag rn c b) new true false ag s =
+    bitAssign (bitEV vb k tag rn c b) new true false ag none s =
       .ok ({ e := bfPostExpr dm (.member vb.e k tag rn) core b ve,
              t := .int (bitKind dm b.kind b.width) }, s) := by
   have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]

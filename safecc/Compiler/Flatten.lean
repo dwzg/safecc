@@ -66,11 +66,12 @@ def trRv (d : Temp) : Expr → Code
   | .assign t lhs rhs =>
     .seq (trLv d lhs) (.seq (trRv (d + 1) rhs) (.instr (.store d t d (d + 1))))
   | .assignOp lk op ck post lhs rhs =>
-    .seq (trLv d lhs) (.seq (.instr (.loadInt (d + 1) lk d))
-      (.seq (trRv (d + 2) rhs) (.instr (.assignOp d lk op ck post d (d + 1) (d + 2)))))
+    -- the object is read after the right operand (§6.5.16.2p3)
+    .seq (trLv d lhs) (.seq (trRv (d + 2) rhs)
+      (.seq (.instr (.loadInt (d + 1) lk d)) (.instr (.assignOp d lk op ck post d (d + 1) (d + 2)))))
   | .ptrAssignAdd elem post lhs n =>
-    .seq (trLv d lhs) (.seq (.instr (.loadPtr (d + 1) elem d))
-      (.seq (trRv (d + 2) n) (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2)))))
+    .seq (trLv d lhs) (.seq (trRv (d + 2) n)
+      (.seq (.instr (.loadPtr (d + 1) elem d)) (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2)))))
   | .vload k e => .seq (trLv d e) (.instr (.vload d k d))
   | .vstore k lhs rhs =>
     .seq (trLv d lhs) (.seq (trRv (d + 1) rhs) (.instr (.vstore d k d (d + 1))))

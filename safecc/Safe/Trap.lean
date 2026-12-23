@@ -424,7 +424,7 @@ theorem plain_binopVal (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Val
 operands the checked semantics traps on (§6.5.16.2p3). -/
 theorem plain_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
     (p : Pointer) (old : Int) (v : Value) :
-    Plain (frameTraps ctx.dm v (.assignOp2F lk op ck post p old) = true)
+    Plain (frameTraps ctx.dm v (.assignOp3F lk op ck post p old) = true)
       (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal
   refine plain_bind_of (by plain) fun b m m' hb => ?_
@@ -453,7 +453,7 @@ theorem traps_binopVal (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Val
 
 theorem traps_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
     (p : Pointer) (old : Int) (v : Value) (c : Machine.Cont) :
-    Plain (Traps ctx.dm (.retRv v (.assignOp2F lk op ck post p old :: c)))
+    Plain (Traps ctx.dm (.retRv v (.assignOp3F lk op ck post p old :: c)))
       (assignOpVal ctx lk op ck post p old v) :=
   plain_assignOpVal ctx lk op ck post p old v
 

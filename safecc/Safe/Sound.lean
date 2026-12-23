@@ -2195,21 +2195,23 @@ theorem sound_assignOpVar {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) 
         split at hc
         · rename_i hcond
           cases hc
-          obtain ⟨hk0, hi0⟩ := hcond0
-          obtain ⟨hk, hro, hty⟩ := hcond
+          obtain ⟨hk, hi, hro, hty⟩ := hcond
           subst hk
-          obtain ⟨_, p, hl, hh0⟩ := hg.1.read_scalar hfind0
-          rw [hk0, hi0] at hh0
-          obtain ⟨old, hold⟩ := loadInt_r hh0
+          obtain ⟨_, p, hl, -⟩ := hg.1.read_scalar hfind0
           refine OkM.bind (hlv _ hl) ?_
           rintro _ _ ⟨rfl, rfl⟩
-          refine OkM.eq_abind hold ?_
           refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg hr) ?_
           rintro u m1 ⟨hu1, hg1, hf1⟩
           have hop : Operand op ck u := by
             rcases hty with rfl | ⟨hs, hi⟩
             · exact .inl hu1.elim_int
             · exact .inr ⟨hs, hu1.int hi⟩
+          obtain ⟨_, p1, hl1, hh1⟩ := hg1.1.read_scalar hfind
+          rw [hl] at hl1
+          cases hl1
+          rw [hi] at hh1
+          obtain ⟨old, hold⟩ := loadInt_r hh1
+          refine OkM.eq_abind hold ?_
           obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind hro
           rw [hl] at hl'
           cases hl'
@@ -2639,26 +2641,24 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
           · rename_i w hw
             split at hc
             · rename_i hcond
-              obtain ⟨hwa, hro, hty⟩ := hcond
+              obtain ⟨hwa, hrd, hro, hty⟩ := hcond
               cases hc
               refine OkM.bind (sound_lv hpos hptr fuel ihs _ _ _ _ _ _ hg hrl) ?_
               rintro q m1 ⟨hg1, hf1, q0, o, w1, hw1, -, hroot, hs, rfl, hoff⟩
-              rw [hw0] at hw1
-              cases hw1
               rw [hsub] at hs
-              obtain ⟨id1, base1, o1, B1, hq1, hs1, hh1, hB1, -⟩ :=
-                hg1.1.find_obj hptr hw0 hwa0 hroot
-              have hb : w0.has o = true := by
+              have hb : w.has o = true := by
                 cases ho : pl.off with
                 | none => rw [ho] at hrd; exact Var.has_init hrd o
                 | some c => rw [ho] at hrd; rw [hoff c ho]; exact hrd
+              refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg1 hr) ?_
+              rintro u m2 ⟨hu1, hg2, hf2⟩
+              obtain ⟨id1, base1, o1, B1, hq1, hs1, hh1, hB1, -⟩ :=
+                hg2.1.find_obj hptr hw hwa (hroot.frame hf2)
               obtain ⟨old, hold⟩ := loadInt_leaf hh1 (hs1.trans hs).leaf_int (hB1 o hb)
-              have hold' : loadInt ctx lk ⟨q0.prov, q0.addr + o⟩ m1 = .ok (old, m1) := by
+              have hold' : loadInt ctx lk ⟨q0.prov, q0.addr + o⟩ m2 = .ok (old, m2) := by
                 rw [hq1]
                 simpa only [Nat.add_assoc] using hold
               refine OkM.eq_abind hold' ?_
-              refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg1 hr) ?_
-              rintro u m2 ⟨hu1, hg2, hf2⟩
               have hop : Operand op ck u := by
                 rcases hty with rfl | ⟨hs, hi⟩
                 · exact .inl hu1.elim_int

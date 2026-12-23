@@ -326,9 +326,5 @@ theorem sim_out {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env} 
     obtain rfl : o = .normal := hH.resolve_left nofun
     obtain ⟨rfl, rfl⟩ := pure_ok hs
     exact .step (.one rfl rfl) ⟨R, ho, rfl, hc, .tail ht hcok ⟨hk0, hl, hL⟩⟩
-  | @midF _ _ _ _ _ H0 p c c' e k0 k0' ht hcok hcoke hk0 =>
-    obtain rfl : o = .normal := hH.resolve_left nofun
-    obtain ⟨rfl, rfl⟩ := pure_ok hs
-    exact .step (.one rfl rfl) ⟨R, ho, rfl, hc, .mid ht hcok hcoke ⟨hk0, hl, hL⟩⟩
 
 end safecc.Compiler.RegFrame

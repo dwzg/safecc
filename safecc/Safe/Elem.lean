@@ -1478,8 +1478,8 @@ theorem step_fixed (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {env : Env} {x 
         cases fuel with
         | zero => cases h
         | succ f =>
-          have h0 : (evalLv ctx env f (.var y) >>= fun p => act (loadInt ctx lk p) >>= fun old =>
-              evalRv ctx env f (.intConst c' d) >>= fun v =>
+          have h0 : (evalLv ctx env f (.var y) >>= fun p =>
+              evalRv ctx env f (.intConst c' d) >>= fun v => act (loadInt ctx lk p) >>= fun old =>
               act (assignOpVal ctx lk op ck post p old v)) m = .ok (v, m') := h
           obtain ⟨p1, m1, h1, hA⟩ := M_bind_ok h0
           cases f with
@@ -1488,15 +1488,15 @@ theorem step_fixed (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {env : Env} {x 
             have h1' := act_ok (x := lookupVar ctx env y) h1
             rw [lookupVar_ok hl] at h1'
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h1')
-            obtain ⟨old, m2, h2, hB⟩ := M_bind_ok hA
+            obtain ⟨v3, m3, h3, hA⟩ := M_bind_ok hA
+            obtain ⟨rfl, rfl⟩ := And.intro (evalRv_const_inv h3) (evalRv_const_mem h3).symm
+            obtain ⟨old, m2, h2, hC⟩ := M_bind_ok hA
             have h2' := act_ok h2
             obtain ⟨a, ha, hd⟩ := hK
             have hld := loadVal_dec hh.toR ha hd
             unfold loadInt at h2'
             rw [Act_bind_apply, hld] at h2'
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h2')
-            obtain ⟨v3, m3, h3, hC⟩ := M_bind_ok hB
-            obtain ⟨rfl, rfl⟩ := And.intro (evalRv_const_inv h3) (evalRv_const_mem h3).symm
             have hD := act_ok hC
             unfold assignOpVal at hD
             obtain ⟨r1, m4, h4, hE⟩ := Act_bind_ok hD

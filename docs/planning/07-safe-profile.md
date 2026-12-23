@@ -251,9 +251,12 @@ Three things in `Front.Wide` are as they are for the profile:
   the object in a temporary, which the profile does not have. Where
   evaluating the left operand changes nothing (names, members, elements
   with indices free of calls and assignments, objects pointers point
-  to), it is now evaluated twice instead, both times before the right
-  operand; the pointer remains for the other left operands, and those
-  are outside the profile.
+  to), it is now evaluated twice instead, once where the object is read
+  and once where it is stored, both after the right operand; where that
+  may change something, the integers that the left operand loads are kept
+  in temporaries first. The pointer remains for the other left operands,
+  and for one that loads a pointer where the right operand may change
+  something; those are outside the profile.
 - The operations that are undefined for some operands (§6.5p5, §6.5.5p5,
   §6.5.7p3) call a function that divides by zero where they are, as
   before: the checked semantics ends the program there.
