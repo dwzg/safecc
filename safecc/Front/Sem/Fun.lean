@@ -170,8 +170,8 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
 * array declarators of the identifier, as in a declaration of the
   fragment (`ldirect`: sizes that are integer constant expressions
   greater than zero, none for the identifier's own, which may have the
-  keyword `static` and the qualifier `const`, `pstatic`), of elements of an integer or pointer
-  type or arrays of them: the parameter, of an array type, is adjusted
+  keyword `static` and the qualifier `const`, `pstatic`), of elements of a scalar type or
+  arrays (`parElTy`), or arrays of them: the parameter, of an array type, is adjusted
   to a pointer to the element type, `const`-qualified if its own array
   declarator says so (`pquals`, §6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
   `int a[3][4]` declares `a` an `int (*)[4]`; or
@@ -200,7 +200,7 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
     match lbaseP st td (lnoReg specs) ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 then
+      if ptrs.all (·.all (· == "const")) && parElTy tc.1 then
         match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
         | some (x, .array e _) =>
           some (x, .pointer tc.2.quals e, (pquals (.array d q sz)).contains "const")

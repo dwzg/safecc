@@ -196,9 +196,7 @@ theorem ladjust_baseTy {tc : CType × Qual} {t : CType} (h : ladjust tc = some t
   · cases t0 <;> simp only [baseTy, Bool.false_eq_true] at hs <;> simp only [ladjust] at h <;>
       cases h <;> first | rfl | exact hs
   · simp only [ladjust] at h
-    split at h
-    · cases h; rfl
-    · cases h
+    cases h; rfl
   · cases h; rfl
 
 /-- The type of a parameter (`ladjust`) is the type the elaborator
@@ -212,9 +210,7 @@ theorem ladjust_adjust {tc : CType × Qual} {t : CType} (h : ladjust tc = some t
   · cases t0 <;> simp [baseTy] at hs <;> simp only [ladjust] at h <;> cases h <;>
       simp_all [adjustParam, lqual]
   · simp only [ladjust] at h
-    split at h
-    · cases h; rfl
-    · cases h
+    cases h; rfl
   · cases h; rfl
 
 theorem lbaseP_ne_nil {st : String → Option (CompositeKind × String)}
@@ -421,7 +417,7 @@ theorem lprotoParam_some {st : String → Option (CompositeKind × String)}
       lbaseP st td specs ptrs = some (t0, c0) ∧ ptrs.all (·.all (· == "const")) = true ∧
       (((d = .none ∨ ∃ x, d = .ident x) ∧ ladjust (ptrDecl (t0, c0) ptrs) = some t) ∨
         ∃ d' sz, d = .array d' [] sz ∧ (d' = .none ∨ ∃ x, d' = .ident x) ∧
-          scalarTy (ptrDecl (t0, c0) ptrs).1 = true ∧ protoSize sz = true ∧
+          parElTy (ptrDecl (t0, c0) ptrs).1 = true ∧ protoSize sz = true ∧
           t = .pointer (ptrDecl (t0, c0) ptrs).2.quals (ptrDecl (t0, c0) ptrs).1) := by
   obtain ⟨specs, ptrs, d⟩ := p
   rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩

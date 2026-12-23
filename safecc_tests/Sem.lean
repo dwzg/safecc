@@ -5717,4 +5717,26 @@ def callOut : List (String × Int) := [
 -- a structure that is not complete (§6.5.2.2p1)
 #guard bothReject "struct s; struct s f(void); int main(void) { return f().x; }"
 
+/-! ### Parameters of array types that typedef names name (§6.7.6.3p7, §6.7.8p3) -/
+
+#guard lunitOf "typedef double m[2][2]; double f(m a, int i) { return a[i][1]; } int main(void) { m a = {{1, 2}, {3, 4}}; return f(a, 1) == 4; }"
+  == some ["f", "main"]
+def tdParam : List (String × Int) := [
+  ("typedef int m[2][3]; int f(m a) { return a[1][2]; } int main(void) { m a = {{1, 2, 3}, {4, 5, 6}}; return f(a); }", 6),
+  ("typedef int v[3]; int f(v a[2]) { return a[1][2]; } int main(void) { v a[2] = {{1, 2, 3}, {4, 5, 6}}; return f(a); }", 6),
+  ("typedef int v[3]; int f(v a[][2]) { return a[0][1][2]; } int main(void) { v a[1][2] = {{{1, 2, 3}, {4, 5, 6}}}; return f(a); }", 6),
+  ("typedef int v[3]; int f(v[], v a[2]); int f(v *a, v *b) { return 0; } int g(v a) { a[0] = 9; return a[1]; } int main(void) { v a = {1, 2, 3}; return g(a) + a[0]; }", 11),
+  ("struct p { int x, y; }; typedef struct p ps[2]; int f(ps); int f(ps p) { return p[1].y; } int main(void) { ps p = {{1, 2}, {3, 4}}; return f(p); }", 4),
+  ("typedef int m[2][2]; int f(const m a) { return a[1][0]; } int main(void) { const m a = {{1, 2}, {3, 4}}; return f(a); }", 3)]
+#guard tdParam.all fun p => (lunitOf p.1).isSome && coreRun p.1 == some p.2
+-- the qualifiers are those of the elements (§6.7.3p9)
+#guard bothReject "typedef int m[2][2]; void f(const m a) { a[1][0] = 1; } int main(void) { return 0; }"
+-- the parameter is a pointer, not an array: it may be assigned to
+#guard coreRun "typedef int v[3]; int f(v a) { a++; return *a + (int)sizeof a; } int main(void) { v a = {1, 2, 3}; return f(a); }" == some 10
+-- an array of elements of an incomplete type (§6.7.6.2p1), and a parameter
+-- of another type than that of the prototype (§6.7p4)
+#guard bothReject "typedef int o[]; int f(o a[2]) { return 0; } int main(void) { return 0; }"
+#guard bothReject "typedef int o[]; int f(o a[2]); int main(void) { return 0; }"
+#guard bothReject "typedef int v[3]; int f(v a[2]); int f(int **a) { return 0; } int main(void) { return 0; }"
+
 end SemTests
