@@ -71,7 +71,7 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
     have hgrow : Grow m' { m' with allocs := m'.allocs ++ [a] } := ⟨fun i c hc => ⟨c, hget hc, rfl, rfl⟩,
       fun i c d hc hd => by
         have hd : (m'.allocs ++ [a])[i]? = some d := hd
-        rw [hget hc] at hd; cases hd; exact ⟨rfl, id⟩, rfl⟩
+        rw [hget hc] at hd; cases hd; exact ⟨rfl, id⟩, rfl, rfl, rfl⟩
     refine ⟨a, hab.trans hbase.symm, by rw [← haa], by rw [← haa], by rw [← haa], by rw [← haa],
       by rw [show (_ : Nat) = b from hbase]; exact hfit.1, by rw [← haa]; simp, hfresh, ?_⟩
     refine { h with
@@ -96,10 +96,10 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
         exact ⟨⟨e, hget h1⟩, h2⟩
     · rcases hinv hc with hc | ⟨rfl, rfl⟩
       · exact h.mr.fit i c hc hl
-      · have h1 := h.mr.floor; have h2 := h.mr.limit
+      · have h2 := h.mr.limit
         have h3 : c.size = s := by rw [← haa]
         rw [hab, h3]
-        exact ⟨by rw [← h1]; exact hfit.2.1, by omega⟩
+        exact ⟨hfit.2.1, by omega⟩
 
 /-- Changes to an object of the lowered program that keep its place. -/
 theorem R.setLoc {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId} {m m' : Mem} {id : AllocId}
@@ -160,7 +160,7 @@ theorem R.setLoc {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId →
     · rw [hbase, hsize]; exact h.mr.fit _ { a with exposed := e0 } k1 (hlive hl)
     · exact h.mr.fit i c hc' hl
   · refine Grow.base ?_ h.base
-    refine ⟨fun j c hc => ?_, fun j c d hc hd => ?_, rfl⟩
+    refine ⟨fun j c hc => ?_, fun j c d hc hd => ?_, rfl, rfl, rfl⟩
     rotate_left
     · rcases hinv hd with ⟨rfl, rfl⟩ | ⟨-, hd⟩
       · rw [k1] at hc; cases hc; exact ⟨hsize, hlive⟩

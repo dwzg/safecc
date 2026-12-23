@@ -2,6 +2,7 @@
 import safecc.Front.Wide.Rel
 import safecc.Front.Wide.Ok
 import safecc.Compiler.EraseRel
+import safecc.Safe.Room
 
 /-!
 # The actions of the interpreter on related memories
@@ -16,7 +17,7 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
+variable {st : Bool} {L : Prop}
 
 /-- A value of the core program and its counterpart: a 64-bit integer is a
 pair of words with its representation, a pointer has the same address and
@@ -83,7 +84,11 @@ and `gs` the functions made for it. -/
 structure CtxR (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop where
   dm : ctx.dm = .ilp32
   tc : TC ctx'
-  platform : ctx'.platform = ctx.platform
+  devs : ctx'.platform.devices = ctx.platform.devices
+  accepts : ctx'.platform.accepts = ctx.platform.accepts
+  input : ctx'.platform.input = ctx.platform.input
+  frame : ctx'.platform.frame = ctx.platform.frame
+  room : ctx.platform.frameRoom ≤ ctx'.platform.frameRoom
   mainName : ctx'.mainName = ctx.mainName
   globals : ctx'.globals = ctx.globals
   funPtrs : ctx'.funPtrs = ctx.funPtrs
@@ -97,7 +102,7 @@ structure CtxR (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx S
   calls : ∀ g ∈ used, ∀ s, F g = some s → Calls ctx' g s
   gens : ∀ g ∈ gs, Linked ctx' (g.fn .ilp32) ∧ ∀ h ∈ Fp.calleesS (g.fn .ilp32).body, h ∈ used
   devices : ∀ a s, 0 < s → inDevice ctx.platform a s = true →
-    a + s ≤ max 4096 ctx.platform.floor ∨ ctx.platform.limit (2 ^ 32) ≤ a
+    a + s ≤ max 4096 ctx'.platform.floor ∨ ctx'.platform.limit (2 ^ 32) ≤ a
 
 /-- The memories of the two programs between two steps. -/
 structure R {st : Bool} {ctx ctx' : Ctx Stmt} (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop where
@@ -108,7 +113,21 @@ structure R {st : Bool} {ctx ctx' : Ctx Stmt} (X : Loc) (f : AllocId → AllocId
   globs : ∀ x p, ctx.globals.lookup x = some p → p.prov ≠ .empty ∧ PtrR f m.allocs.length p p
   fptrs : ∀ x p, ctx.funPtrs.lookup x = some p → PtrR f m.allocs.length p p
   floor : m.floor = ctx.platform.floor
-  limit : m.limit ≤ ctx.platform.limit (2 ^ 32)
+  floor' : m'.floor = ctx'.platform.floor
+  limit : m.limit = ctx'.platform.limit (2 ^ 32)
+  frames : m.frames ≤ ctx.platform.frameRoom
+  place : m'.place = ctx'.platform.place
+
+/-- The room that is set aside for the functions of the lowering. The
+memory of the core program ends `n.1` bytes above that of the lowered one,
+and it has `n.2` bytes less for frames; and with that much room, a call of
+one of the functions does not run out of memory. -/
+def SetAside (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop :=
+  ∃ (top : Nat) (n : Nat × Nat), ctx'.platform.place = .stack top ∧ top ≤ ctx'.platform.limit (2 ^ 32) ∧
+    max 4096 ctx'.platform.floor + n.1 ≤ ctx.platform.floor ∧ ctx.platform.floor ≤ top / 16 * 16 ∧
+    ctx.platform.frameRoom + n.2 ≤ ctx'.platform.frameRoom ∧
+    ∀ g, ((g ∈ used ∧ (F g).isSome = true) ∨ g ∈ gs.map Gen.name) → ∀ p, ctx'.funPtrs.lookup g = some p → ∀ m,
+      safecc.Safe.Room top ctx'.platform.frameRoom m n → ∀ f fty vs, callFun ctx' f fty (.ptr p) vs m ≠ .error .outOfMemory
 
 /-- How the counterparts of allocations change: those there are stay. -/
 structure Ext (f : AllocId → AllocId) (m : Mem) (f1 : AllocId → AllocId) (m1 : Mem) : Prop where
@@ -130,19 +149,51 @@ theorem EnvR.at {f f1 : AllocId → AllocId} {m m1 : Mem} (h : Ext f m f1 m1) {e
 theorem PtrR.at {f f1 : AllocId → AllocId} {m m1 : Mem} (h : Ext f m f1 m1) {p q : Pointer}
     (hv : PtrR f m.allocs.length p q) : PtrR f1 m1.allocs.length p q := hv.ext h.grow.len h.same
 
+/-- Whether a computation may run out of memory (`L`), or there is room for
+the functions of the lowering: then the lowered program must have no
+objects of its own yet. -/
+class Spare (L : Prop) (X : Loc) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop where
+  or : L ∨ X = {} ∧ SetAside used gs ctx ctx'
+
+instance {X : Loc} {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} : Spare True X used gs ctx ctx' :=
+  ⟨.inl trivial⟩
+
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
 
 local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') X
 
+/-- With room set aside, a call of a function of the lowering does not run
+out of memory. -/
+theorem R.fine [hL : Spare L X used gs ctx ctx'] {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') {g : Ident}
+    (hg : (g ∈ used ∧ (F g).isSome = true) ∨ g ∈ gs.map Gen.name) {p : Pointer} (hp : ctx'.funPtrs.lookup g = some p) (fty : CType)
+    (vs : List Value) : L ∨ ∀ k, callFun ctx' k fty (.ptr p) vs m' ≠ .error .outOfMemory := by
+  rcases hL.or with hL | ⟨rfl, top, n, h1, h2, h3, h4, h5, h6⟩
+  · exact .inl hL
+  refine .inr fun k => h6 g hg p hp m' ⟨h.place.trans h1, ?_, ?_, ?_⟩ k fty vs
+  · rw [h.mr.limit, h.limit]; exact h2
+  · rw [h.floor', h.mr.sp rfl]
+    refine Nat.le_trans h3 ?_
+    unfold Placement.sp
+    refine (foldl_min (fun s => s.live) _ _ _).2 ⟨h4, fun s hs hl => ?_⟩
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hs
+    obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.1 ha
+    have := (h.mr.fit0 (List.getElem?_eq_getElem hi) (by rw [e]; exact hl)).1
+    rw [h.floor, e] at this
+    exact Nat.le_trans (Nat.le_max_right _ _) this
+  · have h7 := h.mr.frames
+    have h8 := h.frames
+    simp only [Nat.add_zero] at h7
+    omega
+
 theorem R.dead {f : AllocId → AllocId} {m m' m'' : Mem} (h : RR f m m') (hd : Dead m' m'') : RR f m m'' :=
-  { h with mr := h.mr.deadExt hd, base := hd.grow.base h.base }
+  { h with mr := h.mr.deadExt hd, base := hd.grow.base h.base, floor' := hd.grow.floor.trans h.floor', place := hd.grow.place.trans h.place }
 
 /-- After an action that keeps the allocations of the core program. -/
 theorem R.step {f f1 : AllocId → AllocId} {m m' m1 m1' : Mem} (h : RR f m m') (hr : MR st X f1 m1 m1')
     (he : Ext f m f1 m1) (hg : Grow m' m1')
     (hl : ∀ (id : Nat) a n, m1.allocs[id]? = some a → a.kind = .function n → a.live = true)
-    (hf : m1.floor = m.floor) : RR f1 m1 m1' where
+    (hfr : m1.frames = m.frames) : RR f1 m1 m1' where
   mr := hr
   base := hg.base h.base
   funs id fd hid := by
@@ -152,8 +203,11 @@ theorem R.step {f f1 : AllocId → AllocId} {m m' m1 m1' : Mem} (h : RR f m m') 
   live := hl
   globs x p hx := ⟨(h.globs x p hx).1, (h.globs x p hx).2.at he⟩
   fptrs x p hx := (h.fptrs x p hx).at he
-  floor := hf.trans h.floor
+  floor := he.grow.floor.trans h.floor
+  floor' := hg.floor.trans h.floor'
   limit := he.grow.limit ▸ h.limit
+  frames := hfr ▸ h.frames
+  place := hg.place.trans h.place
 
 /-- The memory of the lowered program after steps that take the core
 program from `m` to `m1`. -/
@@ -554,7 +608,7 @@ theorem loadVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = t
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v : Value}
     (h : loadVal ctx t p m = .ok (v, m1)) :
     m1 = m ∧ (∀ k, t = .int k → ∃ x, v = .int k x) ∧ ((∀ k, t ≠ .int k) → ∀ k x, v ≠ .int k x) ∧ v ≠ .missing ∧
-      Does (loadVal ctx' (ty .ilp32 t) q) m' fun w m1' => m1' = m' ∧ VR st f m.allocs.length v w := by
+      Does L (loadVal ctx' (ty .ilp32 t) q) m' fun w m1' => m1' = m' ∧ VR st f m.allocs.length v w := by
   obtain ⟨g1, g2, g3, g3', s, al, bs, hs, hb, -, hd⟩ := loadVal_src hc.dm ht hr.mr.wf h
   obtain ⟨hl, cs, h1, h2, h3⟩ := hr.mr.loadBytes hq hb
   have hs' : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, al) := by
@@ -742,7 +796,7 @@ theorem storeBytes_R {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') 
     ∃ m1', m'.storeBytes q cs al = .ok m1' ∧ RR f m1 m1' ∧ Ext f m f m1 := by
   obtain ⟨hg, m1', h3, h4, h5⟩ := hr.mr.storeBytes hq hbs hw hb
   refine ⟨safecc.Compiler.Erase.storeBytes_wf hr.mr.wf hb, ?_⟩
-  have hl : m1.floor = m.floor ∧
+  have hl : m1.frames = m.frames ∧
       ∀ (id : Nat) a n, m1.allocs[id]? = some a → a.kind = .function n → a.live = true := by
     unfold Mem.storeBytes at hb
     simp only [bind, Except.bind] at hb
@@ -770,7 +824,7 @@ theorem storeVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = 
     (hvo : copyOk .ilp32 ctx.tenv st t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v w : Value}
     (hv : VR st f m.allocs.length v w) (hf : Fit t v) (h : storeVal ctx t p v m = .ok ((), m1)) :
-    Does (storeVal ctx' (ty .ilp32 t) q w) m' (fun _ m1' => RR f m1 m1' ∧ Ext f m f m1) ∧ m1.WF := by
+    Does L (storeVal ctx' (ty .ilp32 t) q w) m' (fun _ m1' => RR f m1 m1' ∧ Ext f m f m1) ∧ m1.WF := by
   rw [storeVal_eq] at h
   cases hs : sizeAlign ctx.dm ctx.tenv t with
   | none => simp only [sizeAlignOf, hs, bind, StateT.bind, Except.bind] at h; cases h

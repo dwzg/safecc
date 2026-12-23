@@ -12,12 +12,12 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
+variable {st : Bool} {L : Prop}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 open Fp (callees calleesL calleesS)
 
 section
-variable (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt)
+variable (L : Prop) (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt)
 
 local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
 local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
@@ -32,32 +32,32 @@ structure Sim (n : Nat) : Prop where
   lv : ∀ {env env' : Env} {e : Expr} {f : AllocId → AllocId} {m m' m1 : Mem} {p : Pointer},
     okE .ilp32 ctx.tenv st e = true → (∀ g ∈ callees (expr .ilp32 e), g ∈ used) → (∀ g ∈ gensE .ilp32 e, g ∈ gs) →
     EnvR f m.allocs.length env env' → RR f m m' → evalLv ctx env n e m = .ok (p, m1) →
-    Run (fun k => evalLv ctx' env' k (expr .ilp32 e)) m'
+    Run L (fun k => evalLv ctx' env' k (expr .ilp32 e)) m'
       (PP f m m1 p)
   rv : ∀ {env env' : Env} {e : Expr} {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value},
     okE .ilp32 ctx.tenv st e = true → (∀ g ∈ callees (expr .ilp32 e), g ∈ used) → (∀ g ∈ gensE .ilp32 e, g ∈ gs) →
     EnvR f m.allocs.length env env' → RR f m m' → evalRv ctx env n e m = .ok (v, m1) →
-    Ev ctx' env' (expr .ilp32 e) m' (PV f m m1 v)
+    Ev L ctx' env' (expr .ilp32 e) m' (PV f m m1 v)
   args : ∀ {env env' : Env} {es : List Expr} {f : AllocId → AllocId} {m m' m1 : Mem} {vs : List Value},
     okEs .ilp32 ctx.tenv st es = true → (∀ g ∈ calleesL (exprs .ilp32 es), g ∈ used) → (∀ g ∈ gensEs .ilp32 es, g ∈ gs) →
     EnvR f m.allocs.length env env' → RR f m m' → evalArgs ctx env n es m = .ok (vs, m1) →
-    Run (fun k => evalArgs ctx' env' k (exprs .ilp32 es)) m' fun ws =>
+    Run L (fun k => evalArgs ctx' env' k (exprs .ilp32 es)) m' fun ws =>
       PQ f m m1 fun f1 => VRs st f1 m1.allocs.length vs ws
   call : ∀ {fty : CType} {fv fw : Value} {vs ws : List Value} {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value},
     tyOk fty = true → VR st f m.allocs.length fv fw → VRs st f m.allocs.length vs ws → (∀ r ps va, fty = .function r ps va → Fits ps vs) → RR f m m' →
     callFun ctx n fty fv vs m = .ok (v, m1) →
-    Run (fun k => callFun ctx' k (ty .ilp32 fty) fw ws) m' (PV f m m1 v)
+    Run L (fun k => callFun ctx' k (ty .ilp32 fty) fw ws) m' (PV f m m1 v)
   exec : ∀ {rv : Bool} {env env' : Env} {s : Stmt} {tgt : Option Label} {f : AllocId → AllocId} {m m' m1 : Mem}
     {o : Outcome}, okS .ilp32 ctx.tenv st rv s = true → (∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used) →
     (∀ g ∈ gensS .ilp32 s, g ∈ gs) → (∀ l, tgt = some l → s.hasLabel l = true) → EnvR f m.allocs.length env env' → RR f m m' →
     execStmt ctx env n s tgt m = .ok (o, m1) →
-    Run (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' =>
+    Run L (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' =>
       PQ f m m1 fun f1 => OutR st f1 m1.allocs.length o o'
 
 end
 
 section
-variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
+variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} [hL : Spare L {} used gs ctx ctx']
 
 local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
 local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
@@ -65,19 +65,21 @@ local notation "PQ" => PostQ (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
 local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
 local notation "PP" => PostP (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
 
-theorem sim_zero : Sim st used gs ctx ctx' 0 where
+omit hL in
+theorem sim_zero : Sim L st used gs ctx ctx' 0 where
   lv := fun _ _ _ _ _ h => by rw [evalLv] at h; cases h
   rv := fun _ _ _ _ _ h => by rw [evalRv] at h; cases h
   args := fun _ _ _ _ _ h => by rw [evalArgs] at h; cases h
   call := fun _ _ _ _ _ h => by rw [callFun] at h; cases h
   exec := fun _ _ _ _ _ _ h => by rw [execStmt] at h; cases h
 
+omit hL in
 /-- The step for lvalues (§6.3.2.1p1). -/
-theorem sim_lv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim st used gs ctx ctx' n) {env env' : Env} {e : Expr}
+theorem sim_lv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {e : Expr}
     {f : AllocId → AllocId} {m m' m1 : Mem} {p : Pointer} (hok : okE .ilp32 ctx.tenv st e = true)
     (hu : ∀ g ∈ callees (expr .ilp32 e), g ∈ used) (hg : ∀ g ∈ gensE .ilp32 e, g ∈ gs) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : evalLv ctx env (n + 1) e m = .ok (p, m1)) :
-    Run (fun k => evalLv ctx' env' k (expr .ilp32 e)) m' (PP f m m1 p) := by
+    Run L (fun k => evalLv ctx' env' k (expr .ilp32 e)) m' (PP f m m1 p) := by
   cases e with
   | var x =>
     rw [evalLv] at h
@@ -107,12 +109,13 @@ theorem sim_lv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim st used gs ct
     exact .ok k4 ⟨f1, k5, k3⟩
   | _ => simp only [evalLv] at h; cases h
 
+omit hL in
 /-- The step for arguments (§6.5.2.2p4). -/
-theorem sim_args {n : Nat} (ih : Sim st used gs ctx ctx' n) {env env' : Env} {es : List Expr}
+theorem sim_args {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {es : List Expr}
     {f : AllocId → AllocId} {m m' m1 : Mem} {vs : List Value} (hok : okEs .ilp32 ctx.tenv st es = true)
     (hu : ∀ g ∈ calleesL (exprs .ilp32 es), g ∈ used) (hg : ∀ g ∈ gensEs .ilp32 es, g ∈ gs) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : evalArgs ctx env (n + 1) es m = .ok (vs, m1)) :
-    Run (fun k => evalArgs ctx' env' k (exprs .ilp32 es)) m' fun ws =>
+    Run L (fun k => evalArgs ctx' env' k (exprs .ilp32 es)) m' fun ws =>
       PQ f m m1 fun f1 => VRs st f1 m1.allocs.length vs ws := by
   cases es with
   | nil =>
@@ -146,8 +149,8 @@ theorem truthVal_ok {v r : Value} {m m1 : Mem} (h : truthVal v m = .ok (r, m1)) 
   exact ⟨b, h1, rfl⟩
 
 theorem run_assoc {α β γ : Type} {c : Nat → M α} {d : Nat → α → M β} {e : Nat → β → M γ} {m : Mem}
-    {P : γ → Mem → Prop} (h : Run (fun f => (c f >>= d f) >>= e f) m P) :
-    Run (fun f => c f >>= fun a => d f a >>= e f) m P := by
+    {P : γ → Mem → Prop} (h : Run L (fun f => (c f >>= d f) >>= e f) m P) :
+    Run L (fun f => c f >>= fun a => d f a >>= e f) m P := by
   have : (fun f => c f >>= fun a => d f a >>= e f) = fun f => (c f >>= d f) >>= e f := by
     funext f; rw [bind_assoc]
   rw [this]; exact h
@@ -255,12 +258,13 @@ theorem var_prov (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {m m'
     | member e k tg fd => obtain ⟨x, hx⟩ := hx; simp [expr] at hx
     | _ => simp only [evalLv] at h; cases h
 
+omit hL in
 /-- The lvalue of a volatile access: a pointer made from the address. It
 is the counterpart if the object is there. -/
 theorem lv_fresh (hc : CtxR st used gs ctx ctx') {env' : Env} {l' : Expr} {f : AllocId → AllocId} {ms m m1 : Mem}
-    {p : Pointer} (h : Run (fun k => evalLv ctx' env' k l') m (PP f ms m1 p))
+    {p : Pointer} (h : Run L (fun k => evalLv ctx' env' k l') m (PP f ms m1 p))
     (hvar : (∃ x, l' = .var x) → p.prov ≠ .empty) :
-    Run (fun k => evalLv ctx' env' k (freshE l')) m fun q =>
+    Run L (fun k => evalLv ctx' env' k (freshE l')) m fun q =>
       PQ f ms m1 fun f1 => (p.addr < 4294967296 ∧ q.addr = p.addr ∧ Fresh ctx p q) ∧
         ∀ i, p.prov = .alloc i → i < m1.allocs.length ∧ (LiveAt m1 i p → q.prov = .alloc (f1 i)) := by
   by_cases hx : ∃ x, l' = .var x
@@ -270,11 +274,11 @@ theorem lv_fresh (hc : CtxR st used gs ctx ctx') {env' : Env} {l' : Expr} {f : A
   have e : freshE l' = .deref (.cast U (.pointer {} .void) (addrE (.addrOf l'))) := by
     cases l' <;> first | rfl | exact absurd ⟨_, rfl⟩ hx
   rw [e]
-  have h1 : Ev ctx' env' (.addrOf l') m (PV f ms m1 (.ptr p)) := by
+  have h1 : Ev L ctx' env' (.addrOf l') m (PV f ms m1 (.ptr p)) := by
     refine Run.succ (d := fun f => evalLv ctx' env' f l' >>= fun p => pure (.ptr p)) (fun f => by rw [evalRv]) ?_
     exact Run.bind h fun q _ ⟨f1, k1, k2⟩ => Run.pure ⟨f1, ⟨q, rfl, k1⟩, k2⟩
   -- the address, with the object exposed
-  have h2 : Ev ctx' env' (addrE (.addrOf l')) m fun w m1' => ∃ f1 q, w = .int .uint p.addr ∧ PtrR f1 m1.allocs.length p q ∧
+  have h2 : Ev L ctx' env' (addrE (.addrOf l')) m fun w m1' => ∃ f1 q, w = .int .uint p.addr ∧ PtrR f1 m1.allocs.length p q ∧
       Ext f ms f1 m1 ∧ ∃ m2', RR f1 m1 m2' ∧ m1' = m2'.expose (provIds q.prov) := by
     refine Ev.cast h1 ?_
     rintro w m1' ⟨f1, ⟨q, rfl, hq⟩, k1, k2⟩
@@ -321,17 +325,17 @@ theorem lv_fresh (hc : CtxR st used gs ctx ctx') {env' : Env} {l' : Expr} {f : A
         · cases hp'
         · obtain ⟨a, h1, -, h2, -, h4, h5⟩ := recover_some hp'
           have hfit := hr2.mr.fit j a h1 h2
-          have h6 := hr2.limit; have h7 := hr2.floor
+          have h6 := hr2.limit; have h7 := hr2.floor'
           rcases hc.devices _ _ hs hdv with h8 | h8 <;> omega
   · rintro _ m1' ⟨q', rfl, h⟩
     exact .ok rfl h
 
 /-- The step for values (§6.5). -/
-theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim st used gs ctx ctx' n) {env env' : Env} {e : Expr}
+theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {e : Expr}
     {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value} (hok : okE .ilp32 ctx.tenv st e = true)
     (hu : ∀ g ∈ callees (expr .ilp32 e), g ∈ used) (hg : ∀ g ∈ gensE .ilp32 e, g ∈ gs) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : evalRv ctx env (n + 1) e m = .ok (v, m1)) :
-    Ev ctx' env' (expr .ilp32 e) m' (PV f m m1 v) := by
+    Ev L ctx' env' (expr .ilp32 e) m' (PV f m m1 v) := by
   have hsrc := hc.src n
   cases e with
   | intConst k x =>
@@ -840,7 +844,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim st used gs ct
         refine Run.bind (ih.lv hok.1 hul (fun g h => hg g (.inl h)) he hr h1) ?_
         rintro q m1' ⟨f1, hq, k2, k3⟩
         -- the old value: the left operand once more
-        have hold : Ev ctx' env' (.load (ty .ilp32 (.int lk)) (expr .ilp32 l)) m1' (PV f1 m3 m3 (.int lk old)) := by
+        have hold : Ev L ctx' env' (.load (ty .ilp32 (.int lk)) (expr .ilp32 l)) m1' (PV f1 m3 m3 (.int lk old)) := by
           refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>=
             fun p => act (loadVal ctx' (ty .ilp32 (.int lk)) p)) (fun f => by rw [evalRv]) ?_
           refine Run.andThen (ih.lv hok.1 hul (fun g h => hg g (.inl h)) (he.at k3) k2 h1) ?_
@@ -877,7 +881,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim st used gs ct
           hu g (by simp [Gen.call, callees, calleesL, h])
         have hur : ∀ g ∈ callees (expr .ilp32 r), g ∈ used := fun g h =>
           hu g (by simp [Gen.call, callees, calleesL, h])
-        have hav : Ev ctx' env' (.addrOf (expr .ilp32 l)) m' (PV f m m2 (.ptr p)) := by
+        have hav : Ev L ctx' env' (.addrOf (expr .ilp32 l)) m' (PV f m m2 (.ptr p)) := by
           refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>= fun p => pure (.ptr p))
             (fun f => by rw [evalRv]) ?_
           refine Run.bind (ih.lv hok.1 hul (fun g h => hg g (.inl (.inr h))) he hr h1) ?_
@@ -894,7 +898,8 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim st used gs ct
             have hpf : ctx'.funPtrs.lookup (Gen.upd lk op ck post k').name = some pf := hpf
             rw [hpf] at hpf'; cases hpf'; rfl
           subst this
-          exact hrun.mono fun _ _ h => .trans l3 h
+          exact (hrun.strong (l2.fine (used := used) (gs := gs) (.inr
+            (List.mem_map_of_mem (hg _ (.inl (.inl rfl))))) hpf' _ _)).mono fun _ _ h => .trans l3 h
   | var x | deref e | member e k tg fd => rw [evalRv] at h; cases h
 
 end

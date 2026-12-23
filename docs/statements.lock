@@ -2158,6 +2158,53 @@ type:
                                           (Except.ok { fst := safecc.C.Value.int safecc.C.IntKind.int x, snd := m2 }))
                                         (Eq m2.events m1.events)))
 
+## safecc.Front.Wide.forTarget_room
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 7c0fb1fb2ceb13717255dc62d27f4d69e038effc3c141cb65afcfebb088c17d7
+type:
+    ∀ {t : safecc.Target},
+      List.instMembership.mem safecc.Target.all t →
+        ∀ {p p' : safecc.C.Program},
+          Eq (safecc.Front.forTarget t p) (Except.ok p') →
+            (Eq (safecc.Front.Wide.changes t p) Bool.true → Eq (safecc.Front.Wide.okProg t.dataModel p) Bool.true) →
+              ∀ {pf : safecc.C.Platform} {top : Nat},
+                Eq pf.place (safecc.C.Placement.stack top) →
+                  instLENat.le top (instHPow.hPow 2 t.xlen) →
+                    (∀ (d : Prod Nat Nat),
+                        List.instMembership.mem pf.devices d →
+                          And (instLENat.le 4096 d.fst)
+                            (Or (instLENat.le top d.fst)
+                              (instLENat.le (instHAdd.hAdd (instHAdd.hAdd d.fst d.snd) 4096) pf.floor))) →
+                      ∀ {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {q : safecc.C.Pointer},
+                        Eq (safecc.C.startProgram t p' (safecc.Front.Wide.userPlatform t p pf))
+                            (Except.ok { fst := ctx, snd := { fst := m, snd := q } }) →
+                          Exists fun (ctx0 : safecc.C.Ctx safecc.C.Stmt) =>
+                            Exists fun (ctx1 : safecc.C.Ctx safecc.C.Stmt) =>
+                              Exists fun (m' : safecc.C.Mem) =>
+                                And
+                                  (Eq
+                                    (safecc.C.startProgram t (safecc.Front.Wide.withAdded t p)
+                                      (safecc.Front.Wide.userPlatform t p pf))
+                                    (Except.ok { fst := ctx0, snd := { fst := m, snd := q } }))
+                                  (And (Eq ctx0.globals ctx.globals)
+                                    (And
+                                      (Eq (safecc.C.startProgram t p' pf)
+                                        (Except.ok { fst := ctx1, snd := { fst := m', snd := q } }))
+                                      (∀ {n : Nat} {x : Int} {m1 : safecc.C.Mem},
+                                        Eq
+                                            (safecc.C.runMain t (safecc.Front.Wide.withAdded t p)
+                                              (safecc.Front.Wide.userPlatform t p pf) n)
+                                            (Except.ok { fst := safecc.C.Value.int safecc.C.IntKind.int x, snd := m1 }) →
+                                          Exists fun (k : Nat) =>
+                                            Exists fun (m2 : safecc.C.Mem) =>
+                                              And
+                                                (Eq (safecc.C.runMain t p' pf k)
+                                                  (Except.ok
+                                                    { fst := safecc.C.Value.int safecc.C.IntKind.int x, snd := m2 }))
+                                                (Eq m2.events m1.events))))
+
 ## safecc.Front.Wide.needs_calls
 kind: theorem
 universes: []
@@ -3807,6 +3854,62 @@ type:
 body:
     fun (g : safecc.C.FunDef) =>
       { name := g.name, ret := safecc.Front.Wide.S, params := List.nil, body := safecc.C.Stmt.skip, counts := g.counts }
+
+## safecc.Front.Wide.memNeed
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 4cf6ef7519185e9887976b7a7485edbacac5335cf7aa8ec83ffb87daa5a0b7ce
+body-digest: e0a2f993526e99047237984a10e6469aef0f4f42a84fe79bc3653ff43d75a5eb
+type:
+    (safecc.C.Ident → Nat) → safecc.C.Program → Option (Prod Nat Nat)
+body:
+    fun (frame : safecc.C.Ident → Nat) (p : safecc.C.Program) =>
+      have fs := safecc.Front.Wide.inFront safecc.C.DataModel.ilp32 p;
+      have tab :=
+        safecc.Safe.needTab safecc.C.DataModel.ilp32
+          (safecc.Compiler.Select.tenvOf safecc.C.DataModel.ilp32
+            (safecc.Front.Wide.lowered safecc.C.DataModel.ilp32 p).composites)
+          frame fs fs.length;
+      List.foldr (fun (f : safecc.C.FunDef) (n : Option (Prod Nat Nat)) => safecc.Safe.both (List.lookup f.name tab).join n)
+        (Option.some { fst := 0, snd := 0 }) fs
+
+## safecc.Front.Wide.aside
+kind: def
+universes: []
+axioms: 
+type-digest: ffbdc62f68fe9e315e4503009d28b744f554030ccc5c23b31422ecb48f001ae4
+body-digest: 1facc22ecd3219cbbd1b8d4cb1c8ca7db78c04d3c9ba4049ae85f27ce6d7e356
+type:
+    Prod Nat Nat → safecc.C.Platform → safecc.C.Platform
+body:
+    fun (n : Prod Nat Nat) (pf : safecc.C.Platform) =>
+      { devices := pf.devices, accepts := pf.accepts, input := pf.input, place := pf.place,
+        floor := instHAdd.hAdd (Nat.instMax.max 4096 pf.floor) n.fst, frame := pf.frame,
+        frameRoom := instHSub.hSub pf.frameRoom n.snd, halt := pf.halt }
+
+## safecc.Front.Wide.userPlatform
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 8547adb6d234bb1d3c1216b8e70dfa621779a9b534a547331c18857082982d87
+body-digest: 7150d1e8b3b253b45644920614c5c3538491e80f0144971e340f73ba4c4cd395
+body-aux: safecc.Front.Wide.userPlatform.match_1
+type:
+    safecc.Target → safecc.C.Program → safecc.C.Platform → safecc.C.Platform
+body:
+    fun (t : safecc.Target) (p : safecc.C.Program) (pf : safecc.C.Platform) =>
+      ite (Eq (safecc.Front.Wide.changes t p) Bool.true)
+        (safecc.Front.Wide.userPlatform.match_1 (fun (x : Option (Prod Nat Nat)) => safecc.C.Platform)
+          (safecc.Front.Wide.memNeed pf.frame p)
+          (fun (n : Prod Nat Nat) =>
+            ite (instLENat.le n.snd pf.frameRoom) (safecc.Front.Wide.aside n pf)
+              { devices := pf.devices, accepts := pf.accepts, input := pf.input, place := pf.place,
+                floor := instHPow.hPow 2 t.xlen, frame := pf.frame, frameRoom := pf.frameRoom, halt := pf.halt })
+          fun (_ : Unit) =>
+          { devices := pf.devices, accepts := pf.accepts, input := pf.input, place := pf.place,
+            floor := instHPow.hPow 2 t.xlen, frame := pf.frame, frameRoom := pf.frameRoom, halt := pf.halt })
+        pf
 
 ## safecc.Front.Wide.Lim
 kind: def

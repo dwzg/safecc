@@ -33,9 +33,58 @@ there, which takes none. So `low` may run out of memory where `p1` does
 not (§5.2.4.1). For floating-point arithmetic the same thing is in the
 semantics as a storage (`callStore`); here it is a case of the result.
 
+The case goes away when the core program runs with less memory than `low`.
+The next section says how much less.
+
 Arithmetic, conversions, pointers, missing returns, wrong calls and
 ill-formed programs are not among the cases: a lowering that made
 undefined arithmetic would make the theorem false.
+
+### The room for the functions
+
+The functions that the lowering adds call no function of the program, and
+each other only in one direction, so what they need at a time has a bound.
+`Wide.memNeed` computes it from the program and the frame sizes: `n.1`
+bytes for parameters and objects, `n.2` bytes for frames, the most over all
+added functions with everything they call. `Wide.userPlatform` is the
+platform with that much less: the memory for objects ends `n.1` bytes
+earlier, and `frameRoom` is `n.2` bytes smaller. For a program that is not
+lowered it is the platform itself. `Wide.forTarget_room` says that if
+`main` of `p1` returns on `userPlatform`, then `main` of `low` returns on
+the whole platform, with the same value and events and no second case.
+
+*Why this form.* There were three candidates.
+
+* *A bound as a hypothesis on the run*: "at every call at least `n` bytes
+  are free". It speaks of every state of a run, and the surface semantics
+  has no such notion.
+* *A storage in the semantics*, as for floating point: every operator on
+  64-bit integers takes room. It would change the surface semantics on RV32
+  for something that is a property of this compiler.
+* *A smaller machine.* The C program is the same and the semantics is the
+  same. Only the numbers that say how much memory there is change, and the
+  statement has them already: `room := frameRoom` in the surface program,
+  and the floor in the platform that `InitMem` and `startProgram` take. A
+  reader sees a C program that runs on a machine with a little less stack.
+
+The third is what the theorem has. The numbers are small. For the 28
+programs of `tests/Run` that the lowering changes, `n.1` is at most 392
+bytes and `n.2` at most 2560, and the layout of the driver has 16 MB of
+each.
+
+*What happens without a bound.* `memNeed` is an `Option`. If it were
+`none`, or more than the room for frames, `userPlatform` would be a
+platform on which nothing starts, and the theorem would say nothing. A test
+in `safecc_tests/Wide.lean` checks for every program there that there is a
+bound; that there always is one is not proved.
+
+*The proof* (`Room.lean`). That the functions stay within the bound is
+`safecc.Safe.fineAll`, the theorem of the safe profile about code that
+needs a bounded room (`setAside`). The simulation is stated for a
+proposition `L`, "the lowered program may run out of memory" (`Run`,
+`Does`), and `Spare` says that `L` holds or that the room is set aside, so
+one proof gives both forms. The initial memories are equal but for the
+floor (`startup_lower`).
 
 ### Pointers that went through a 64-bit integer
 
@@ -172,7 +221,9 @@ All files are in `safecc/Front/Wide`.
 7. **Start-up and the program** (`Layout.lean`, `Start.lean`,
    `Program.lean`): both programs start with the same memory
    (`start_rel`), and `forTarget_run` is the statement above for what the
-   driver compiles. Then `safecc/EndToEndWide.lean`.
+   driver compiles.
+8. **The room for the functions** (`Room.lean`): `setAside`, and
+   `forTarget_room` in `Program.lean`. Then `safecc/EndToEndWide.lean`.
 
 ## The fragment
 
@@ -209,9 +260,9 @@ the kernel, up to the exit status of the process.
 * **Volatile objects of 64 bits** (above): decide how the core semantics
   counts an access on a target of 32 bits; then `vld` and `vst` are two
   more made functions, of the kind of `upd`.
-* **Memory.** A bound on what the functions need would give the premise
-  about limits for memory from one on the C program, as `callStore` does
-  for floating-point arithmetic. The functions do not recurse, so the
-  bound is a constant for each.
+* **Memory** in the end-to-end theorem: it still has the premise, and not
+  yet the form of `forTarget_room`.
+* **That `memNeed` always has a value** is computed for each program, not
+  proved for all.
 * **The compiler with run-time checks** has a lowering of its own
   (`Checked.lean`). It is tested, not proved.
