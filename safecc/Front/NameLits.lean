@@ -2,7 +2,7 @@
 import safecc.Front.Strings
 
 /-!
-# The unnamed objects of a function: compound literals, values of calls
+# The unnamed objects of a function: compound literals, values and arguments of calls
 
 A compound literal in the body of a function designates an unnamed
 object with automatic storage duration (§6.5.2.5p4, p5): one object for
@@ -81,6 +81,26 @@ typedef name (`retSpecs`), and where neither the identifier `f` nor that
 tag or typedef name is declared again in the function that contains the
 call (`redeclares`, §6.2.1p4), so that `T` names the return type there.
 Other calls are left to the elaborator, as above.
+
+## The arguments of functions that take a variable number of them
+
+A call of a function declared with `, ...` passes the arguments after
+those for its parameters (§6.5.2.2p7) so that the function can reach them
+by `<stdarg.h>` (§7.16). Where they are in the meantime the standard leaves
+to the implementation (§7.16p3). safecc keeps them in an object of the
+calling function: an array of `unsigned long long`, one element for each
+argument (`argsDecl`), which gets a name and is declared in the same way as
+the object of a compound literal, in the innermost enclosing block. In the
+call, the arguments are put together as one (`Expr.trailing`), which stores
+them there, each in an element as an object of its own type, and is the
+address of the object. The object is the implementation's: no expression of
+the source names it, and only `<stdarg.h>` gives a pointer into it.
+
+It is done where the call names a function that a declaration of the unit
+declares with an ellipsis (`ExtDecl.variadic?`), whose identifier is not
+declared again in the function that contains the call. For other calls, and
+where an argument needs more than one element, the elaborator allocates an
+object of the size that is needed.
 -/
 
 namespace safecc.Front.Ast
@@ -175,22 +195,48 @@ def redeclares (tag : Bool) (x : String) : Nat → Tree → Bool
       else named && (y == .directDeclarator || y == .enumerator || y == .enumerationConstant)) ||
     kids.any (redeclares tag x n)
 
-/-- The type specifiers of the return types of functions, by their
-identifiers: where a call's value is kept in an object (`callDecl`). -/
-abbrev Rets := String → Option Spec
+/-- What the declarations of the unit say of the functions, by their
+identifiers. -/
+structure Rets where
+  /-- The type specifiers of the return types: where a call's value is kept
+  in an object (`callDecl`). -/
+  ret : String → Option Spec
+  /-- The number of parameters of a function that is declared with an
+  ellipsis (§6.7.6.3p9): where the arguments after those for them are put
+  together (`nameTrailing`). -/
+  variadic : String → Option Nat
 
-/-- The functions `rs` (`ExtDecl.ret`) whose return types the declarations in
-a function with the parts `ts`, its parameters and its body, can name: they
-declare neither the function's identifier again nor the tag or the typedef
-name of its return type (`redeclares`, §6.2.1p4). -/
-def retsIn (rs : List (String × Spec × String)) (ts : List Tree) : Rets := fun f =>
-  match rs.lookup f with
-  | some (s, x) =>
-    let tag := match s with
-      | .suRef .. => true
-      | _ => false
-    if ts.any fun t => redeclares false f treeFuel t || redeclares tag x treeFuel t then none else some s
-  | none => none
+/-- The function that an external declaration with one declarator declares
+or defines with an ellipsis (§6.7.6.3p9): its identifier, and the number of
+its parameters. -/
+def ExtDecl.variadic? : ExtDecl → Option (String × Nat)
+  | .fn _ specs (.mk _ (.func (.ident f) ps true)) _ _
+  | .decl _ (.decl specs [⟨.mk _ (.func (.ident f) ps true), none⟩]) =>
+    if specs.any fun s => match s with
+      | .storage k => k == "typedef"
+      | _ => false then none
+    else some (f, ps.length)
+  | _ => none
+
+/-- What a function with the parts `ts`, its parameters and its body, can
+name of the unit. Of the functions `rs` (`ExtDecl.ret`) the return types,
+where the declarations in it declare neither the function's identifier again
+nor the tag or the typedef name of its return type (`redeclares`,
+§6.2.1p4); of the functions `vs` (`ExtDecl.variadic?`) those whose
+identifier they do not declare again. -/
+def retsIn (rs : List (String × Spec × String)) (vs : List (String × Nat)) (ts : List Tree) : Rets where
+  ret f :=
+    match rs.lookup f with
+    | some (s, x) =>
+      let tag := match s with
+        | .suRef .. => true
+        | _ => false
+      if ts.any fun t => redeclares false f treeFuel t || redeclares tag x treeFuel t then none else some s
+    | none => none
+  variadic f :=
+    match vs.lookup f with
+    | some n => if ts.any (redeclares false f treeFuel) then none else some n
+    | none => none
 
 /-- The identifier that an expression is, in parentheses or not (§6.5.1p5). -/
 def Expr.id? : Expr → Option String
@@ -201,7 +247,7 @@ def Expr.id? : Expr → Option String
 /-- The type specifier for the object that keeps the value of the
 expression, if it is a call that `rets` has the return type of. -/
 def callRet (rets : Rets) : Expr → Option Spec
-  | .call f _ => f.id?.bind rets
+  | .call f _ => f.id?.bind rets.ret
   | _ => none
 
 /-- The declaration of the object `x` that keeps the value of the call `e`
@@ -209,6 +255,12 @@ def callRet (rets : Rets) : Expr → Option Spec
 initializes nothing (`Elab.isLitName`). -/
 def callDecl (l : Nat) (x : String) (s : Spec) (e : Expr) : BlockItem :=
   .decl l (.decl [s] [⟨.mk [] (.ident x), some (.expr e)⟩])
+
+/-- The declaration of the object `x` for `k` arguments of a call (§7.16p3),
+from line `l`: `unsigned long long x[k];`. -/
+def argsDecl (l : Nat) (x : String) (k : Nat) : BlockItem :=
+  .decl l (.decl [.prim "unsigned", .prim "long", .prim "long"]
+    [⟨.mk [] (.array (.ident x) [] (some (.const (.int k .int)))), none⟩])
 
 /-- The trees of the parameters of the function a definition with the
 declarator declares (§6.9.1p5); of a declarator of another form, its own. -/
@@ -239,11 +291,29 @@ def keepCall (l : Nat) : Expr → NameM Expr
       return .paren (.assign "=" (.ident x) e)
     | none => return e
 
+/-- The arguments `as` of a call of the function that `f` is, with those
+after the arguments for the parameters put together as one
+(`Expr.trailing`), if `f` names a function that `rets` has with an ellipsis
+and there are enough of them (§6.5.2.2p2): in an object that is declared for
+them (`argsDecl`), if there are any. -/
+def nameTrailing (l : Nat) (f : Expr) (as : List Expr) : NameM (List Expr) :=
+  match f.id?.bind rets.variadic with
+  | some k =>
+    if as.length < k then return as
+    else if as.length = k then return as ++ [.trailing "" []]
+    else do
+      let (n, ds) ← get
+      let x := Elab.litName n
+      set (n + 1, ds ++ [argsDecl l x (as.length - k)])
+      return as.take k ++ [.trailing x (as.drop k)]
+  | none => return as
+
 mutual
 /-- The expression with its compound literals named (`Elab.litName`), but
-those in type names, and with the values of the calls of which a member is
-selected kept in objects (`keepCall`), and the declarations of their objects (`litDecl`),
-from line `l`. -/
+those in type names, with the values of the calls of which a member is
+selected kept in objects (`keepCall`), with the arguments after the named
+ones of the calls put together (`nameTrailing`), and the declarations of
+their objects (`litDecl`), from line `l`. -/
 def nameE (l : Nat) : Expr → NameM Expr
   | .compound (.mk specs d) items c => do
     let items ← nameItems l items
@@ -268,7 +338,11 @@ def nameE (l : Nat) : Expr → NameM Expr
   | .assign op a b => return .assign op (← nameE l a) (← nameE l b)
   | .comma a b => return .comma (← nameE l a) (← nameE l b)
   | .cond c a b => return .cond (← nameE l c) (← nameE l a) (← nameE l b)
-  | .call f as => return .call (← nameE l f) (← nameL l as)
+  | .call f as => do
+    let f ← nameE l f
+    let as ← nameL l as
+    return .call f (← nameTrailing rets l f as)
+  | .trailing x as => return .trailing x (← nameL l as)
   | .generic c as => return .generic (← nameE l c) (← nameAssocs l as)
 
 /-- `nameE` on each expression of a list. -/
@@ -293,11 +367,11 @@ def nameItems (l : Nat) : List InitItem → NameM (List InitItem)
   | .mk ds i :: rest => return .mk ds (← nameI l i) :: (← nameItems l rest)
 end
 
-/-- `nameE` on an expression of a statement, if it has a literal to name
-and defines no type. -/
+/-- `nameE` on an expression of a statement, if there is nothing to declare
+or it defines no type. -/
 def nameX (l : Nat) (e : Expr) : NameM Expr := fun s =>
   let r := nameE rets l e (s.1, [])
-  if r.2.2.isEmpty || definesTree treeFuel (e.at 0) then (e, s) else (r.1, (r.2.1, s.2 ++ r.2.2))
+  if r.2.2.isEmpty || !definesTree treeFuel (e.at 0) then (r.1, (r.2.1, s.2 ++ r.2.2)) else (e, s)
 
 /-- `nameX` on an optional expression. -/
 def nameO (l : Nat) : Option Expr → NameM (Option Expr)
@@ -313,18 +387,18 @@ def autoSpecs (specs : List Spec) : Bool :=
     | .su .. | .enum .. => false
     | _ => true
 
-/-- `nameE` on the initializer of a declaration in a block, if it has a
-literal to name, of an object with automatic storage duration whose
-identifier no literal of the initializer names. -/
+/-- `nameE` on the initializer of a declaration in a block of an object with
+automatic storage duration, if there is nothing to declare, or it defines no
+type and what is to be declared does not name the identifier of the object. -/
 def nameD (l : Nat) (d : Decl) : NameM Decl := fun s =>
   match d with
   | .decl specs [⟨dr, some i⟩] =>
     let r := (nameI rets l i).run (s.1, [])
     match dr.name? with
     | some x =>
-      if !r.2.2.isEmpty && autoSpecs specs && !definesTree treeFuel i.tree && r.2.2.all fun
+      if autoSpecs specs && (r.2.2.isEmpty || !definesTree treeFuel i.tree && r.2.2.all fun
           | .decl _ d => !namesTree x treeFuel d.tree
-          | .stmt .. => false then
+          | .stmt .. => false) then
         (.decl specs [⟨dr, some r.1⟩], (r.2.1, s.2 ++ r.2.2))
       else (d, s)
     | none => (d, s)
@@ -395,15 +469,17 @@ def nameB : List BlockItem → NameM (List BlockItem)
 end
 
 /-- The translation unit with the compound literals of its function
-definitions, and the values of calls of which a member is selected, named (`nameB`), if it has one declarator in each declaration
+definitions, the values of calls of which a member is selected and the
+arguments of calls after the named ones, named (`nameB`), if it has one declarator in each declaration
 (`extSingle`). The literals outside the body of a function have static
 storage duration (§6.5.2.5p5). -/
 def nameUnit (tu : TransUnit) : TransUnit :=
   if tu.all extSingle then
     let rs := tu.filterMap ExtDecl.ret
+    let vs := tu.filterMap ExtDecl.variadic?
     tu.map fun
       | .fn l specs d kr body =>
-        .fn l specs d kr ((nameB (retsIn rs (d.paramTrees ++ BlockItem.trees body)) body).run (0, [])).1
+        .fn l specs d kr ((nameB (retsIn rs vs (d.paramTrees ++ BlockItem.trees body)) body).run (0, [])).1
       | e => e
   else tu
 

@@ -1146,7 +1146,7 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
       · cases h
     · cases h
   | .string _, _, h | .generic .., _, h | .call .., _, h
-  | .postfix .., _, h | .compound .., _, h | .prefix .., _, h | .sizeofE _, _, h
+  | .postfix .., _, h | .trailing .., _, h | .compound .., _, h | .prefix .., _, h | .sizeofE _, _, h
   | .sizeofT _, _, h | .alignofT _, _, h | .cast .., _, h | .assign .., _, h
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [pty] at h
@@ -1194,7 +1194,7 @@ theorem pty_vol : ∀ (e : Ast.Expr) {t : CType} {q : Qual}, pty dm σ e = some 
       | cases h; done
       | (rename_i ho; cases h; simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho; exact ho.2)
   | .string _, _, _, h | .generic .., _, _, h | .call .., _, _, h
-  | .postfix .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h | .sizeofE _, _, _, h
+  | .postfix .., _, _, h | .trailing .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h | .sizeofE _, _, _, h
   | .sizeofT _, _, _, h | .alignofT _, _, _, h | .cast .., _, _, h | .assign .., _, _, h
   | .const (.kw _), _, _, h | .const (.ident _), _, _, h | .const (.float _), _, _, h
   | .const (.str ..), _, _, h | .const (.punct _), _, _, h => by simp [pty] at h
@@ -2685,7 +2685,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
   | .generic .., _ + 1, _, _, _, _, _, ht, _
   | .call .., _ + 1, _, _, _, _, _, ht, _
   | .postfix .., _ + 1, _, _, _, _, _, ht, _
-  | .compound .., _ + 1, _, _, _, _, _, ht, _
+  | .trailing .., _ + 1, _, _, _, _, _, ht, _ | .compound .., _ + 1, _, _, _, _, _, ht, _
   | .prefix .., _ + 1, _, _, _, _, _, ht, _
   | .sizeofE _, _ + 1, _, _, _, _, _, ht, _
   | .sizeofT _, _ + 1, _, _, _, _, _, ht, _

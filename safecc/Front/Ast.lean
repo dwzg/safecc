@@ -122,6 +122,13 @@ inductive Expr where
   | assign (op : String) (l r : Expr)
   /-- `a , b` (§6.5.17). -/
   | comma (a b : Expr)
+  /-- The arguments `as` of a call after those for the parameters of a
+  function that takes a variable number of them (§6.5.2.2p7), as one
+  argument, and the name `x` of the object that keeps them for the called
+  function (§7.16p3). There is no syntax for it: the parser gives the
+  arguments of a call as they are written, and `nameUnit` puts it in their
+  place. -/
+  | trailing (x : String) (as : List Expr)
 
 /-- A generic association (§6.5.1.1): a type name, or `default`, and an
 expression. -/
@@ -335,6 +342,7 @@ def lift (lo hi : Nat) (t : Tree) : Tree := liftN (hi - lo) hi t
 def Expr.level : Expr → Nat
   | .ident _ | .const _ | .string _ | .paren _ | .generic .. => 16
   | .index .. | .call .. | .member .. | .postfix .. | .compound .. => 15
+  | .trailing .. => 1
   | .prefix .. | .unary .. | .sizeofE _ | .sizeofT _ | .alignofT _ => 14
   | .cast .. => 13
   | .binary op _ _ => op.level
@@ -461,6 +469,7 @@ def Expr.raw : Expr → Tree
     .node .assignmentExpression
       [lift 14 l.level l.raw, .node .assignmentOperator [pt op], lift 1 r.level r.raw]
   | .comma a b => .node .expression [lift 0 a.level a.raw, pt ",", lift 1 b.level b.raw]
+  | .trailing _ as => leftList .argumentExpressionList [pt ","] (single (Expr.raws 1 as))
 
 /-- `generic-association` (§6.5.1.1). -/
 def GenericAssoc.tree : GenericAssoc → Tree

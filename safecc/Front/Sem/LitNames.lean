@@ -217,12 +217,30 @@ theorem keepCall_named (l : Nat) : ∀ e, Named [] noW (keepCall rets l e)
         simp [noW, lnames]
       · exact Named.pure' rfl
     all_goals intros; contradiction
-  | .ident _ | .const _ | .string _ | .sizeofT _ | .alignofT _ | .compound .. | .member ..
+  | .ident _ | .const _ | .string _ | .sizeofT _ | .alignofT _ | .trailing .. | .compound .. | .member ..
   | .postfix .. | .prefix .. | .unary .. | .sizeofE _ | .cast .. | .index .. | .binary ..
   | .assign .. | .generic .. => by
     rw [keepCall]
     · simp only [callRet]; exact Named.pure' rfl
     all_goals intros; contradiction
+
+theorem blits_argsDecl (l n k : Nat) :
+    blits [argsDecl l (Elab.litName n) k] = [Elab.litName n] := by
+  simp [argsDecl, blits, dlits, Declarator.name?, DirectDecl.name?, isLitName_litName]
+
+theorem nameTrailing_named (l : Nat) (f : Expr) (as : List Expr) :
+    Named [] noW (nameTrailing rets l f as) := by
+  unfold nameTrailing
+  split
+  · split
+    · exact Named.pure' rfl
+    · split
+      · exact Named.pure' rfl
+      · intro s
+        refine ⟨1, [argsDecl l (Elab.litName s.1) _], rfl, ?_⟩
+        rw [blits_argsDecl]
+        simp [noW, lnames]
+  · exact Named.pure' rfl
 
 mutual
 theorem nameE_named (l : Nat) : ∀ e, Named [] noW (nameE rets l e)
@@ -244,7 +262,11 @@ theorem nameE_named (l : Nat) : ∀ e, Named [] noW (nameE rets l e)
     rw [nameE]
     exact (nameE_named l c).bind fun _ => (nameE_named l a).bind fun _ =>
       (nameE_named l b).bind fun _ => Named.pure' rfl
-  | .call f as => by rw [nameE]; exact Named.map2 _ (nameE_named l f) (nameL_named l as)
+  | .call f as => by
+    rw [nameE]
+    exact (nameE_named l f).bind fun _ => (nameL_named l as).bind fun _ =>
+      Named.map _ (nameTrailing_named rets l _ _)
+  | .trailing x as => by rw [nameE]; exact Named.map _ (nameL_named l as)
   | .generic c as => by rw [nameE]; exact Named.map2 _ (nameE_named l c) (nameAssocs_named l as)
 
 theorem nameL_named (l : Nat) : ∀ es, Named [] noW (nameL rets l es)
@@ -272,10 +294,10 @@ theorem nameX_named (l : Nat) (e : Expr) : Named [] noW (nameX rets l e) := by
   unfold nameX
   dsimp only
   split
-  · exact ⟨0, [], by simp, by simp [blits, lnames, noW]⟩
   · obtain ⟨k, new, h1, h2⟩ := nameE_named rets l e (s.1, [])
     refine ⟨k, new, ?_, by simpa [noW] using h2⟩
     rw [h1]; simp
+  · exact ⟨0, [], by simp, by simp [blits, lnames, noW]⟩
 
 theorem nameO_named (l : Nat) : ∀ e, Named [] noW (nameO rets l e)
   | some e => Named.map _ (nameX_named rets l e)

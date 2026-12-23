@@ -54,6 +54,9 @@ theorem qupd_ret : qupd dm { σ with ret := r } = qupd dm σ := rfl
 theorem lstore_ret : lstore dm { σ with ret := r } = lstore dm σ := rfl
 theorem lat_ret : lat dm { σ with ret := r } = lat dm σ := rfl
 theorem castRun_ret : castRun dm { σ with ret := r } = castRun dm σ := rfl
+theorem lstoreF_ret : lstoreF dm { σ with ret := r } = lstoreF dm σ := rfl
+theorem slotRun_ret : slotRun dm { σ with ret := r } = slotRun dm σ := rfl
+theorem vaStartRun_ret : vaStartRun dm { σ with ret := r } = vaStartRun dm σ := rfl
 theorem callRun_ret : callRun { σ with ret := r } = callRun σ := rfl
 theorem ptrConvRun_ret : ptrConvRun dm { σ with ret := r } = ptrConvRun dm σ := rfl
 theorem ptrConvRun_at_ret (e : Ast.Expr) : ptrConvRun dm (PEnv.fpAt dm { σ with ret := r } e) =
@@ -108,7 +111,7 @@ theorem qrun_lit_ret (m : Mem) {specs : List Ast.Spec} {d : Ast.Declarator}
 
 theorem volIn_ret (e : Ast.Expr) : volIn dm { σ with ret := r } e = volIn dm σ e := by
   induction e using volIn.induct (dm := dm) (σ := σ) (motive_1 := fun _ => True)
-    (motive_2 := fun _ => True) (motive_4 := fun _ _ => True) <;>
+    (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_5 := fun _ _ => True) <;>
     first
     | trivial
     | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret]; done)
@@ -121,14 +124,17 @@ the function it is in: only a `return` statement converts to it
 (§6.8.6.4p3). -/
 theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = qrun dm σ m e := by
   induction m, e using qrun.induct (dm := dm) (σ := σ)
-    (motive_2 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
-    (motive_3 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
+    (motive_2 := fun m p i as => qrunTrail dm { σ with ret := r } m p i as = qrunTrail dm σ m p i as)
+    (motive_3 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
+    (motive_4 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
     first
     -- not by `rfl`, which would have to unfold `qrun` in both environments: an
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qrun, qrun]; done)
     | (simp only [qrun, tds_ret]; done)
     | (rw [qrunTab, qrunTab]; done)
+    | (rw [qrunTrail, qrunTrail]; done)
+    | (simp only [qrunTrail, qty_ret, qconv_ret, lstoreF_ret, slotRun_ret, ptrConvRun_at_ret]; simp_all; done)
     | (rw [qrunArgs, qrunArgs]; done)
     -- a compound literal
     | (apply qrun_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
@@ -137,7 +143,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
         ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsg_ret,
         condArm_ret, scratchPtr_ret, qbfE_ret, qbfAE_ret, bfPtr_ret, bfMem_ret, bfAddr_ret,
-        member_ret, rvMem_ret, aggVal_ret]; done)
+        member_ret, rvMem_ret, aggVal_ret, vaStartRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, ptrConvRun_at_ret]; done)
 
 theorem qval_ret : qval dm { σ with ret := r } = qval dm σ := by

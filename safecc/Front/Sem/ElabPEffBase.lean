@@ -413,7 +413,7 @@ theorem fnDes_bfExpr : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → bfExpr
   | .member .., h => by simp [fnDes] at h
   | .const _, h | .string _, h | .unary .., h | .binary .., h | .cond .., h | .assign .., h
   | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h | .cast .., h
-  | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h | .compound .., h => by
+  | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h | .trailing .., h | .compound .., h => by
     simp [fnDes] at h
 
 /-- `*E` is no member (§6.5.2.3). -/
@@ -423,7 +423,7 @@ theorem derefE_bfExpr : ∀ {e : Ast.Expr}, derefE e = true → bfExpr e = false
   | .ident _, _ | .const _, _ | .string _, _ | .unary .., _ | .binary .., _ | .cond .., _
   | .assign .., _ | .comma .., _ | .call .., _ | .index .., _ | .postfix .., _ | .prefix .., _
   | .cast .., _ | .sizeofE _, _ | .sizeofT _, _ | .alignofT _, _ | .generic .., _
-  | .compound .., _ => rfl
+  | .trailing .., _ | .compound .., _ => rfl
 
 /-- The elaborator gives a function designator for one of the fragment
 (§6.3.2.1p4). -/
@@ -466,7 +466,7 @@ theorem elabExpr_fnDes {s s' : Elab.St} {v : EV} (ha : PAgrees dm σ s ctx env) 
   | .binary .., _, h, _ | .cond .., _, h, _ | .assign .., _, h, _ | .comma .., _, h, _
   | .call .., _, h, _ | .index .., _, h, _ | .postfix .., _, h, _ | .prefix .., _, h, _
   | .cast .., _, h, _ | .sizeofE _, _, h, _ | .sizeofT _, _, h, _ | .alignofT _, _, h, _
-  | .generic .., _, h, _ | .compound .., _, h, _ => by simp [fnDes] at h
+  | .generic .., _, h, _ | .trailing .., _, h, _ | .compound .., _, h, _ => by simp [fnDes] at h
 
 theorem fnAtFrom_some {g : String} : ∀ {as : List Allocation} {i : Nat} {p : Pointer},
     fnAtFrom g as i = some p → ∃ j a, as[j]? = some a ∧ a.kind = .function g ∧ p = ⟨.alloc (i + j), a.base⟩
@@ -3162,6 +3162,10 @@ theorem fbinCl_wf {E : TypeEnv} {op : Ast.BinOp} {k : FloatKind} {c : Cl} (hk : 
   · cases h; rfl
   · cases h
 
+/-- The type of the parameter for the arguments after the named ones is one
+of the fragment. -/
+theorem objTy_argsTy (E : TypeEnv) : objTy E argsTy = true := by simp [objTy, argsTy]
+
 theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.tags
   | .const (.int v k), c, h | .const (.char v k), c, h => by
     simp only [qty] at h
@@ -3169,9 +3173,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     · cases h; rfl
     · cases h
   | .ident x, c, h => by
-    simp only [qty] at h
-    split at h
-    · cases h
+    rcases hr : reserved x with _ | _
+    rotate_left
+    · rw [(qty_reserved dm σ hr h).1]; rfl
+    simp only [qty, hr, Bool.false_eq_true, ↓reduceIte] at h
     split at h
     · split at h
       · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
@@ -3445,6 +3450,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
     cases h
     exact ⟨ho.1.1, volTy_none ho.1.2⟩
+  | .trailing _ _, c, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | (cases h; exact objTy_argsTy σ.tags)
   | .string tk, c, h => by
     obtain ⟨vs, rfl⟩ := qty_string dm σ h
     simp only [qty] at h
@@ -3854,7 +3863,7 @@ theorem iceVal_bfExpr : ∀ {e : Ast.Expr}, bfExpr e = true → iceVal dm σ e =
   | .ident _, h | .const _, h | .string _, h | .unary .., h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
   | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
-  | .compound .., h => by simp [bfExpr] at h
+  | .trailing .., h | .compound .., h => by simp [bfExpr] at h
 
 /-- No integer constant expression is a function designator (§6.6p6). -/
 theorem iceVal_fnDes : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → iceVal dm σ e = none
@@ -3869,7 +3878,7 @@ theorem iceVal_fnDes : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → iceVal
   | .member .., h | .const _, h | .string _, h | .unary .., h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
   | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
-  | .compound .., h => by simp [fnDes] at h
+  | .trailing .., h | .compound .., h => by simp [fnDes] at h
 
 /-- No integer constant expression is an expression `*E` (§6.6p6). -/
 theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e = none
@@ -3890,7 +3899,7 @@ theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e =
   | .ident _, h | .member .., h | .const _, h | .string _, h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
   | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
-  | .compound .., h => by simp [derefE] at h
+  | .trailing .., h | .compound .., h => by simp [derefE] at h
 
 /-- A simple assignment to a bit-field (§6.5.16.1p2, `Elab.bitAssign`):
 the core expression stores the value as the surface semantics does
@@ -4668,6 +4677,29 @@ theorem qtyArgs_length : ∀ (as : List Ast.Expr) (ts : List CType),
     simp [qtyArgs_length as ts h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [qtyArgs] at h
 
+theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs dm σ as ts = true →
+    ∀ a t, as.getLast? = some a → ts.getLast? = some t → (isTrailing a = true ↔ t = argsTy)
+  | [], _, _, _, _, h, _ => by cases h
+  | _ :: _, [], h, _, _, _, _ => by simp [qtyArgs] at h
+  | [a], t :: ts, h, a', t', ha, ht => by
+    have hl := qtyArgs_length _ _ h
+    obtain rfl : ts = [] := List.eq_nil_of_length_eq_zero (by simpa using hl.symm)
+    simp only [List.getLast?_singleton, Option.some.injEq] at ha ht
+    subst ha ht
+    simp only [qtyArgs, Bool.and_eq_true, beq_iff_eq] at h
+    rw [h.1.1.2, beq_iff_eq]
+  | _ :: _ :: _, [_], h, _, _, _, _ => by have := qtyArgs_length _ _ h; simp at this
+  | a :: b :: as, t :: u :: ts, h, a', t', ha, ht => by
+    rw [List.getLast?_cons_cons] at ha ht
+    rw [qtyArgs, Bool.and_eq_true] at h
+    exact qtyArgs_trailing (b :: as) (u :: ts) h.2 a' t' ha ht
+
+/-- A call of the fragment passes the arguments after the named ones as one,
+which the elaborator takes as it is. -/
+theorem qtyArgs_callForm {as : List Ast.Expr} {ts : List CType} (h : qtyArgs dm σ as ts = true)
+    (h8 : ts.length ≤ 8) : callForm as ts false = (as, ts, false) :=
+  callForm_eq (qtyArgs_length as ts h) h8 (qtyArgs_trailing as ts h)
+
 /-- A pointer argument is passed as it is (`argConv`). -/
 theorem QR.argPtr {q : Quals} {u : CType} {ce : Expr} {R : Mem → Except Err (SV × Mem × BFoot)}
     (h : QR dm ctx env ce (.pointer q u) R) :
@@ -5249,7 +5281,7 @@ theorem fcVal_run (hs : PSane dm) : ∀ (e : Ast.Expr) {c : CstV}, fcVal dm e = 
         exact qmap_const this rfl
   | .ident _, _, h | .string _, _, h | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h
   | .index .., _, h | .call .., _, h | .member .., _, h | .postfix .., _, h | .prefix .., _, h
-  | .assign .., _, h | .cond .., _, h | .comma .., _, h | .compound .., _, h | .generic .., _, h => by
+  | .assign .., _, h | .cond .., _, h | .comma .., _, h | .trailing .., _, h | .compound .., _, h | .generic .., _, h => by
     simp [fcVal] at h
 
 /-- The value of an operand that is a constant (`CstOf`). -/
@@ -5536,6 +5568,36 @@ theorem QRes.arg (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {t :
       exact ⟨k2, QR.argPtr ev⟩
     all_goals simp [ptrAsg] at hok
 
+/-- What the elaborator gives for the name that `va_start` uses (§7.16.1.4):
+the value of the parameter that points to the arguments, as a value of the
+type `va_list`. -/
+theorem elabExpr_vaStart {x : String} {n : Nat} {s s' : Elab.St} {v : EV} {q : Qual} {p : Pointer}
+    (ha : PAgrees dm σ s ctx env) (hr : reserved x = true)
+    (hi : σ.ids argsName = some (.obj argsTy q p)) (he : elabExpr (n + 1) (.ident x) s = .ok (v, s')) :
+    s' = s ∧ ∃ core, (env.lookup core <|> ctx.globals.lookup core) = some p ∧
+      v = { e := .cast argsTy slotPtr (.load argsTy (.var core)), t := slotPtr } := by
+  obtain rfl : x = "__safecc_va_start" := by simpa [reserved] using hr
+  obtain ⟨core, qt, st, hf, hq, -, -, hl⟩ := ha.obj _ _ _ _ hi
+  rw [elabExpr] at he
+  simp only [lookupId] at he
+  el_simp at he
+  rw [hf] at he
+  cases he
+  exact ⟨rfl, core, hl, by rw [hq]⟩
+
+/-- The value that `va_start` gives, in the core. -/
+theorem QR.vaStart (hc : ctx.dm = dm) {core : Ident} {p : Pointer}
+    (hl : (env.lookup core <|> ctx.globals.lookup core) = some p) :
+    QR dm ctx env (.cast argsTy slotPtr (.load argsTy (.var core))) slotPtr (vaStartRun dm σ p) := by
+  refine (QR.ptrCast (E := σ.tags) hc (by simp only [sizeAlign]) (QR.load_ptr hc (QL.var hl)) argsTy).mono
+    fun m _ w m' fp hw => ⟨{}, ?_⟩
+  obtain ⟨v, h1, h2⟩ := qmap_ok hw
+  rw [qconv_none dm σ (vkind_none rfl)] at h1
+  obtain ⟨u, h3, h1⟩ := qbind_ok.1 h1
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+  obtain ⟨rfl, rfl, rfl⟩ := h1
+  exact qmap_of (qmap_of rfl (lift_ok h3)) h2
+
 /-- The elaborator's correctness on the expressions of the fragment for
 which the fuel is less than `N`: what `elab_peff` says, as a hypothesis
 for the arguments of a call. -/
@@ -5559,7 +5621,7 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
   | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hts, hA => by
     obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
     simp only [qtyArgs, Bool.and_eq_true] at hq
-    obtain ⟨⟨hq1, -⟩, hq2⟩ := hq
+    obtain ⟨⟨⟨hq1, -⟩, -⟩, hq2⟩ := hq
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
     rw [hqa] at hq1
@@ -5674,7 +5736,7 @@ theorem elab_callP (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
   rw [hvt] at ht hF
   obtain ⟨h8, hts⟩ := objTy_fnPtr hobj
   obtain ⟨named, hargs, rfl⟩ := elabExpr_callP h0 h1 ht
-    (ha.keep k1).guard (qtyArgs_length args ps hqa) h8 he
+    (ha.keep k1).guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) he
   obtain ⟨k2, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 s2 s' named (ha.keep k1) hqa
     (fun t ht => (hts t ht).2) hargs
   exact ⟨fv.e, named, k1.trans k2, rfl, hF, hQ⟩
@@ -5705,7 +5767,7 @@ theorem elab_callD (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow 
     generalize hcore : g = core at hx hp
     rw [ha.dm] at hcall
     obtain ⟨named, hargs, rfl⟩ :=
-      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 h1
+      elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) h1
     rw [rval_plain rfl rfl, Except.ok.injEq, Prod.mk.injEq] at h2
     obtain ⟨rfl, rfl⟩ := h2
     have k0 : PKeeps s { s with refs := core :: s.refs } :=

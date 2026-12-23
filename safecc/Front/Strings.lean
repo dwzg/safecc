@@ -43,6 +43,7 @@ def strsE : Nat → Expr → List (List Nat)
     strsE n a ++ strsE n b
   | n + 1, .call f as => strsE n f ++ strsL n as
   | n + 1, .compound _ items _ => strsItems n items
+  | n + 1, .trailing _ as => strsL n as
   | n + 1, .cond c a b => strsE n c ++ strsE n a ++ strsE n b
 
 /-- The character string literals of a list of expressions. -/

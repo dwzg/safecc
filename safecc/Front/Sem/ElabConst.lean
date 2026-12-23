@@ -201,7 +201,7 @@ theorem iceValS_inRange (hs : Sane dm) {td : String → Option (CType × Qual)}
   | .call .., _, _, h
   | .member .., _, _, h
   | .postfix .., _, _, h
-  | .compound .., _, _, h
+  | .trailing .., _, _, h | .compound .., _, _, h
   | .prefix .., _, _, h
   | .assign .., _, _, h
   | .comma .., _, _, h
@@ -564,7 +564,7 @@ theorem elab_iceS (hs : Sane dm) {td : String → Option (CType × Qual)}
   | .call .., _ + 1, _, _, _, _, _, _, _, _, hi, _
   | .member .., _ + 1, _, _, _, _, _, _, _, _, hi, _
   | .postfix .., _ + 1, _, _, _, _, _, _, _, _, hi, _
-  | .compound .., _ + 1, _, _, _, _, _, _, _, _, hi, _
+  | .trailing .., _ + 1, _, _, _, _, _, _, _, _, hi, _ | .compound .., _ + 1, _, _, _, _, _, _, _, _, hi, _
   | .prefix .., _ + 1, _, _, _, _, _, _, _, _, hi, _
   | .assign .., _ + 1, _, _, _, _, _, _, _, _, hi, _
   | .comma .., _ + 1, _, _, _, _, _, _, _, _, hi, _
@@ -753,7 +753,7 @@ theorem voidNull_castE : ∀ x : Ast.Expr, castE x = false → voidNull dm σ x 
   | .cast .., h => by simp [castE] at h
   | .const _, _ | .ident _, _ | .unary .., _ | .binary .., _ | .cond .., _ | .string _, _
   | .generic .., _ | .index .., _ | .call .., _ | .member .., _ | .postfix .., _
-  | .compound .., _ | .prefix .., _ | .sizeofE _, _ | .sizeofT _, _ | .alignofT _, _
+  | .trailing .., _ | .compound .., _ | .prefix .., _ | .sizeofE _, _ | .sizeofT _, _ | .alignofT _, _
   | .assign .., _ | .comma .., _ => by simp [voidNull]
 
 /-- **The null pointer constants of type `void *` of the surface semantics
@@ -855,7 +855,7 @@ theorem elab_voidNull (hs : Sane dm) :
   | .cond .., n + 1, _, _, _, _, _, hx, _, _ | .string _, n + 1, _, _, _, _, _, hx, _, _
   | .generic .., n + 1, _, _, _, _, _, hx, _, _ | .index .., n + 1, _, _, _, _, _, hx, _, _
   | .call .., n + 1, _, _, _, _, _, hx, _, _ | .member .., n + 1, _, _, _, _, _, hx, _, _
-  | .postfix .., n + 1, _, _, _, _, _, hx, _, _ | .compound .., n + 1, _, _, _, _, _, hx, _, _
+  | .postfix .., n + 1, _, _, _, _, _, hx, _, _ | .trailing .., n + 1, _, _, _, _, _, hx, _, _ | .compound .., n + 1, _, _, _, _, _, hx, _, _
   | .prefix .., n + 1, _, _, _, _, _, hx, _, _ | .sizeofE _, n + 1, _, _, _, _, _, hx, _, _
   | .sizeofT _, n + 1, _, _, _, _, _, hx, _, _ | .alignofT _, n + 1, _, _, _, _, _, hx, _, _
   | .assign .., n + 1, _, _, _, _, _, hx, _, _ | .comma .., n + 1, _, _, _, _, _, hx, _, _ => by

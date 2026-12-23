@@ -119,7 +119,7 @@ theorem pty_ice : ∀ (e : Ast.Expr) {k : IntKind} {x : Int} {c : Cl},
     all_goals first | (cases hp; exact ⟨_, rfl⟩) | cases hp
   | .cast .., _, _, _, _, hp | .sizeofE _, _, _, _, _, hp | .sizeofT _, _, _, _, _, hp
   | .alignofT _, _, _, _, _, hp | .string _, _, _, _, _, hp | .generic .., _, _, _, _, hp
-  | .call .., _, _, _, _, hp | .postfix .., _, _, _, _, hp | .compound .., _, _, _, _, hp
+  | .call .., _, _, _, _, hp | .postfix .., _, _, _, _, hp | .trailing .., _, _, _, _, hp | .compound .., _, _, _, _, hp
   | .prefix .., _, _, _, _, hp | .assign .., _, _, _, _, hp => by simp [pty] at hp
   | .index .., _, _, _, h, _ | .member .., _, _, _, h, _ | .comma .., _, _, _, h, _ => by
     simp [iceVal, iceValS] at h
@@ -429,7 +429,7 @@ theorem elab_shape (hsn : Sane dm) :
     · cases ht
   | .const _, _ + 1, _, _, _, _, _, hs, _, _ | .string _, _ + 1, _, _, _, _, _, hs, _, _
   | .generic .., _ + 1, _, _, _, _, _, hs, _, _ | .call .., _ + 1, _, _, _, _, _, hs, _, _
-  | .postfix .., _ + 1, _, _, _, _, _, hs, _, _ | .compound .., _ + 1, _, _, _, _, _, hs, _, _
+  | .postfix .., _ + 1, _, _, _, _, _, hs, _, _ | .trailing .., _ + 1, _, _, _, _, _, hs, _, _ | .compound .., _ + 1, _, _, _, _, _, hs, _, _
   | .prefix .., _ + 1, _, _, _, _, _, hs, _, _ | .sizeofE _, _ + 1, _, _, _, _, _, hs, _, _
   | .sizeofT _, _ + 1, _, _, _, _, _, hs, _, _ | .alignofT _, _ + 1, _, _, _, _, _, hs, _, _
   | .cast .., _ + 1, _, _, _, _, _, hs, _, _ | .binary .., _ + 1, _, _, _, _, _, hs, _, _
@@ -535,7 +535,7 @@ theorem elab_offBase (hsn : Sane dm) :
     · cases hb
   | .const _, _ + 1, _, _, _, _, _, _, hs, _ | .string _, _ + 1, _, _, _, _, _, _, hs, _
   | .generic .., _ + 1, _, _, _, _, _, _, hs, _ | .call .., _ + 1, _, _, _, _, _, _, hs, _
-  | .postfix .., _ + 1, _, _, _, _, _, _, hs, _ | .compound .., _ + 1, _, _, _, _, _, _, hs, _
+  | .postfix .., _ + 1, _, _, _, _, _, _, hs, _ | .trailing .., _ + 1, _, _, _, _, _, _, hs, _ | .compound .., _ + 1, _, _, _, _, _, _, hs, _
   | .prefix .., _ + 1, _, _, _, _, _, _, hs, _ | .sizeofE _, _ + 1, _, _, _, _, _, _, hs, _
   | .sizeofT _, _ + 1, _, _, _, _, _, _, hs, _ | .alignofT _, _ + 1, _, _, _, _, _, _, hs, _
   | .ident _, _ + 1, _, _, _, _, _, _, hs, _ | .binary .., _ + 1, _, _, _, _, _, _, hs, _
@@ -592,7 +592,7 @@ theorem offAddr_inRange : ∀ (e : Ast.Expr) {o : Nat}, offAddr dm σ e = some o
       · cases h
     · cases h
   | .const _, _, h | .string _, _, h | .generic .., _, h | .call .., _, h
-  | .postfix .., _, h | .compound .., _, h | .prefix .., _, h | .sizeofE _, _, h
+  | .postfix .., _, h | .trailing .., _, h | .compound .., _, h | .prefix .., _, h | .sizeofE _, _, h
   | .sizeofT _, _, h | .alignofT _, _, h | .ident _, _, h | .binary .., _, h
   | .cond .., _, h | .assign .., _, h | .cast .., _, h | .index .., _, h | .member .., _, h
   | .comma .., _, h => by simp [offAddr] at h
@@ -727,7 +727,7 @@ theorem elab_offLv (hsn : Sane dm) :
     · cases hb
   | .const _, _ + 1, _, _, _, _, _, _, hs, _, _ | .string _, _ + 1, _, _, _, _, _, _, hs, _, _
   | .generic .., _ + 1, _, _, _, _, _, _, hs, _, _ | .call .., _ + 1, _, _, _, _, _, _, hs, _, _
-  | .postfix .., _ + 1, _, _, _, _, _, _, hs, _, _ | .compound .., _ + 1, _, _, _, _, _, _, hs, _, _
+  | .postfix .., _ + 1, _, _, _, _, _, _, hs, _, _ | .trailing .., _ + 1, _, _, _, _, _, _, hs, _, _ | .compound .., _ + 1, _, _, _, _, _, _, hs, _, _
   | .prefix .., _ + 1, _, _, _, _, _, _, hs, _, _ | .sizeofE _, _ + 1, _, _, _, _, _, _, hs, _, _
   | .sizeofT _, _ + 1, _, _, _, _, _, _, hs, _, _ | .alignofT _, _ + 1, _, _, _, _, _, _, hs, _, _
   | .ident _, _ + 1, _, _, _, _, _, _, hs, _, _ | .binary .., _ + 1, _, _, _, _, _, _, hs, _, _
@@ -779,7 +779,7 @@ theorem elab_offAddr (hsn : Sane dm) :
     · cases hb
   | .const _, _ + 1, _, _, _, _, _, hs, _ | .string _, _ + 1, _, _, _, _, _, hs, _
   | .generic .., _ + 1, _, _, _, _, _, hs, _ | .call .., _ + 1, _, _, _, _, _, hs, _
-  | .postfix .., _ + 1, _, _, _, _, _, hs, _ | .compound .., _ + 1, _, _, _, _, _, hs, _
+  | .postfix .., _ + 1, _, _, _, _, _, hs, _ | .trailing .., _ + 1, _, _, _, _, _, hs, _ | .compound .., _ + 1, _, _, _, _, _, hs, _
   | .prefix .., _ + 1, _, _, _, _, _, hs, _ | .sizeofE _, _ + 1, _, _, _, _, _, hs, _
   | .sizeofT _, _ + 1, _, _, _, _, _, hs, _ | .alignofT _, _ + 1, _, _, _, _, _, hs, _
   | .ident _, _ + 1, _, _, _, _, _, hs, _ | .binary .., _ + 1, _, _, _, _, _, hs, _

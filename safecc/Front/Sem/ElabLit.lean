@@ -59,7 +59,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ t e = true) (hot : objTy σ.tags t = true)
     (hl : QL dm ctx env lv r1)
     {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo t { v with src := some e } "initialization" s3 = .ok (val, s4)) :
+    {w : String} (h3 : convertTo t { v with src := some e } w s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ EffP dm ctx env (.assign t lv val)
       fun m => lstore dm σ m t r1 (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e) := by
   unfold linitOk at hok

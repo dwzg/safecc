@@ -2,7 +2,7 @@
 import safecc.Front.Sem.ElabPure
 import safecc.Front.Sem.ElabVol
 import safecc.Front.Sem.ElabValMem
-import safecc.Front.Sem.ElabLit
+import safecc.Front.Sem.ElabTrailing
 
 /-!
 # The elaborator on pointers and arrays with side effects
@@ -107,10 +107,14 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     · exact Or.inr (Or.inr ⟨by simpa [fnDes, derefE] using hfd, t, hct, hk, hf, htt,
         h6.mono fun m _ w m' fp hw => ⟨fp, by simpa [qrun] using hw⟩⟩)
   | .ident x, n + 1, s, c, v, s', ha, ht, he => by
-    simp only [qty] at ht
-    split at ht
-    · cases ht
-    rename_i hres
+    rcases hres : reserved x with _ | _
+    rotate_left
+    · -- the value that `va_start` gives (§7.16.1.4p3)
+      obtain ⟨rfl, q, p, hi⟩ := qty_reserved dm σ hres ht
+      obtain ⟨rfl, core, hl, rfl⟩ := elabExpr_vaStart ha hres hi he
+      exact Or.inl ⟨PKeeps.refl _, rfl, rfl, NVOk.of rfl rfl, rfl, (QR.vaStart hc hl).mono
+        fun m _ w m' fp hw => ⟨fp, by simpa only [qrun, hres, ↓reduceIte, hi] using hw⟩⟩
+    simp only [qty, hres, Bool.false_eq_true, ↓reduceIte] at ht
     rw [elabExpr] at he
     split at he <;> try contradiction
     · rename_i hx; cases hx; simp [reserved] at hres
@@ -145,7 +149,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨hk, h5, h6, h3, h2, h7, h4, ?_⟩
           rw [h1]
           exact (QL.var hl).mono fun m _ w m' fp hw => by
-            simp [qrun, hσ, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩
+            simp [qrun, hres, hσ, pure, Except.pure] at hw ⊢; exact ⟨hw.1, hw.2.1⟩
         · cases ht
       | enumC w =>
         simp only [hσ] at ht
@@ -157,7 +161,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           cases he
           refine Or.inl ?_
           exact ⟨PKeeps.refl _, rfl, rfl, rfl, rfl, (QR.const hc hin).mono fun m _ u m' fp hu => by
-            simp [qrun, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
+            simp [qrun, hres, hσ, pure, Except.pure] at hu ⊢; exact ⟨hu.1, hu.2.1⟩⟩
         · cases ht
       | fn g r ps =>
         -- a function designator (§6.3.2.1p4)
@@ -172,7 +176,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine Or.inr (Or.inr ⟨by simp [fnDes, hres, hσ], _, rfl,
             ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩,
             rfl, rfl, QR.funcAddr fun m w m' fp hw => ?_⟩)
-          simp only [qrun, hσ] at hw
+          simp only [qrun, hres, Bool.false_eq_true, ↓reduceIte, hσ] at hw
           split at hw
           · rename_i p' hp'
             simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hw
@@ -970,7 +974,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         generalize hcore : g = core at hx hp
         rw [ha.dm] at hcall
         obtain ⟨named, hargs, rfl⟩ :=
-          elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 he
+          elabExpr_call hx hr ha.guard (qtyArgs_length args ps hqa) h8 (qtyArgs_callForm hqa h8) he
         have k0 : PKeeps s { s with refs := core :: s.refs } :=
           ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩
         obtain ⟨k1, hQ⟩ := argsOf_qargsB hs hc ih args ps 1 _ s' named (ha.keep k0) hqa
@@ -1177,6 +1181,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
   | .const (.punct _), _ + 1, _, _, _, _, _, ht, _ => by simp [qty] at ht
   | .compound (.mk specs d) items b, n + 1, s, c, v, s', ha, ht, he =>
     Or.inl (elab_lit hs hc (fun e n' _ => elab_peff hs hc e n') ha ht he)
+  | .trailing x as, n + 1, s, c, v, s', ha, ht, he =>
+    Or.inl (elab_trailing hs hc (fun e n' _ => elab_peff hs hc e n') ha ht he)
   | .sizeofT tn, n + 1, s, c, v, s', ha, ht, he => by
     refine Or.inl ?_
     simp only [qty] at ht
