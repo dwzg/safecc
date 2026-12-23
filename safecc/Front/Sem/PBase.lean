@@ -1021,47 +1021,50 @@ def qseq (f : BFoot) (r : Mem → Except Err (SV × Mem × BFoot)) :
 
 /-- An update of the object of type `t` an lvalue designates: the lvalue
 by `r1` and the right operand by `r2`, unsequenced (§6.5.16p3), then the
-update `g`, given the memory after the lvalue, where a compound
-assignment (`cmp`) reads the object, and the memory after the operand,
-which it changes.
+update `g`, given the memory after both, which it changes, and in which a
+compound assignment (`cmp`) reads the object: a function that the right
+operand calls does not run between the read and the store (§6.5.16.2p3).
 - The value computations of the operands must not clash (§6.5p2).
 - The store is sequenced after their value computations (§6.5.16p3),
   not after their side effects: it must not touch the bytes of a
   modification they leave pending.
 - The read of a compound assignment is the value computation of its
   left operand (§6.5.16.2p3), unsequenced with the right operand: that
-  must not modify the object. -/
+  must not modify the object, but in a function that it calls, whose
+  accesses are not among those of the operand (§6.5.2.2p10). -/
 def qstore (t : CType) (cmp : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot))
-    (g : Mem → Mem → Pointer → SV → Except UB (SV × Mem)) :
+    (g : Mem → Pointer → SV → Except UB (SV × Mem)) :
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
   let (v, m2, fr) ← r2 m1
   let sp : Span := (p.toPtr, szOf dm σ.tags t)
   if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) || (cmp && hits [sp] fr.wr) then throw .unseq
-  let (w, m3) ← lift (g m1 m2 p.toPtr v)
+  let (w, m3) ← lift (g m2 p.toPtr v)
   pure (w, m3, ⟨(if cmp then [sp] else []) ++ fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr),
     sp :: (fl.pend ++ fr.pend)⟩)
 
 /-- A compound assignment `E op= y` (`post` false), or `E++` (`post`
-true, `y` 1), on the object of type `t` at `p`, which holds `old` in the
-memory `m1` before the right operand, the store in the memory `m2`
-after it (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2): the integer update of
-`update`, or the pointer one of `pupdate`. -/
+true, `y` 1), on the object of type `t` at `p`, in the memory `m` after
+the right operand (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2): the integer
+update of `update`, or the pointer one of `pupdate`. The object is read
+and stored in `m`, so that the operation is a single evaluation with
+respect to a function that the right operand calls (§6.5.16.2p3): the call
+comes before it, as the store needs its value. -/
 def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
-    (m1 m2 : Mem) (p : Pointer) (y : SV) : Except UB (SV × Mem) :=
+    (m : Mem) (p : Pointer) (y : SV) : Except UB (SV × Mem) :=
   match t with
   | .int k => do
-    let old ← readInt dm m1 k p
+    let old ← readInt dm m k p
     let res ← arithE dm aop k kr old y.toInt
     let new := dm.convert k res
-    let m' ← writeInt dm m2 k p new
+    let m' ← writeInt dm m k p new
     pure (.int (if post then old else new), m')
   | .pointer q t' => do
-    let old ← readPtr dm m1 p
-    let new ← m2.ptrAdd old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
-    let m' ← pstore dm σ m2 (.pointer q t') p (.ptr new)
+    let old ← readPtr dm m p
+    let new ← m.ptrAdd old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
+    let m' ← pstore dm σ m (.pointer q t') p (.ptr new)
     pure (.ptr (if post then old else new), m')
-  | _ => pure (.int 0, m2)
+  | _ => pure (.int 0, m)
 
 /-! ### Operations on floating types (§6.3.1.4, §6.3.1.5, §6.5.5, §6.5.6) -/
 
@@ -1362,8 +1365,9 @@ def bfStoreBytes (q : Pointer) (bit w U : Nat) (m : Mem) : Nat → Except UB Mem
 
 /-- The value a compound assignment `E op= y` to a bit-field stores
 (§6.5.16.2p3: `E = E op (y)` with `E` evaluated once): the value of the
-bit-field by `R1`, promoted to `ck` (§6.3.1.1p2), and the value of `y` by
-`R2`, of kind `kr`, unsequenced (§6.5p2), converted by the usual
+bit-field by `R1`, promoted to `ck` (§6.3.1.1p2), and the value of `y`,
+which has been evaluated (`qbfUpdR`), by `R2`, of kind `kr`, unsequenced
+(§6.5p2), converted by the usual
 arithmetic conversions (§6.3.1.8), or each promoted for a shift
 (§6.5.7p3), and the operation (`DataModel.arith`, undefined where
 §6.5.5p5, §6.5.5p6 and §6.5.7p3, p4 say). The bit-field is converted
@@ -1434,8 +1438,9 @@ def qstashed (ps : Pointer) (kr : IntKind) (fr : BFoot) (m : Mem) :
 that `r1` gives (§6.5.16.2p3), with `y` evaluated first by `R2`, of kind
 `kr`, and kept in the implementation's object at `ps` while `r1` gives
 the structure and `R1` reads the bit-field (the operands are
-unsequenced, §6.5.16p3); then as `qbfStore` stores what `qbfUpd`
-computes. -/
+unsequenced, §6.5.16p3, but a function that `y` calls must not run between
+the read and the store, §6.5.16.2p3); then as `qbfStore` stores what
+`qbfUpd` computes. -/
 def qbfUpdR (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
     (r1 R1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   fun m => do

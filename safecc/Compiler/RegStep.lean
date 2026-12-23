@@ -119,11 +119,11 @@ theorem okCode_pat {x : Ident} {t : CType} {d : Temp} {rest : Code}
     (∃ e b, rest = .seq e (.instr (.store d t d b)) ∧ b ≠ d ∧ e.mentions d = false ∧
       okCode x t e = true) ∨
     (∃ o lk e op ck post b, t = .int lk ∧
-      rest = .seq (.instr (.loadInt o lk d)) (.seq e (.instr (.assignOp d lk op ck post d o b))) ∧
-      o ≠ d ∧ b ≠ d ∧ e.mentions d = false ∧ e.mentions o = false ∧ okCode x t e = true) ∨
+      rest = .seq e (.seq (.instr (.loadInt o lk d)) (.instr (.assignOp d lk op ck post d o b))) ∧
+      o ≠ d ∧ b ≠ d ∧ e.mentions d = false ∧ okCode x t e = true) ∨
     (∃ o elem e post b, t = .pointer {} elem ∧
-      rest = .seq (.instr (.loadPtr o elem d)) (.seq e (.instr (.ptrAssignAdd d elem post d o b))) ∧
-      o ≠ d ∧ b ≠ d ∧ e.mentions d = false ∧ e.mentions o = false ∧ okCode x t e = true) := by
+      rest = .seq e (.seq (.instr (.loadPtr o elem d)) (.instr (.ptrAssignAdd d elem post d o b))) ∧
+      o ≠ d ∧ b ≠ d ∧ e.mentions d = false ∧ okCode x t e = true) := by
   rw [okCode.eq_def] at h
   simp only [↓reduceIte] at h
   split at h
@@ -134,11 +134,11 @@ theorem okCode_pat {x : Ident} {t : CType} {d : Temp} {rest : Code}
     obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hb⟩, he⟩, hok⟩ := h
     exact .inr (.inl ⟨_, _, rfl, hb, he, hok⟩)
   · simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, ho⟩, hb⟩, he⟩, heo⟩, hok⟩ := h
-    exact .inr (.inr (.inl ⟨_, _, _, _, _, _, _, rfl, rfl, ho, hb, he, heo, hok⟩))
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, ho⟩, hb⟩, he⟩, hok⟩ := h
+    exact .inr (.inr (.inl ⟨_, _, _, _, _, _, _, rfl, rfl, ho, hb, he, hok⟩))
   · simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, Bool.not_eq_true'] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, ho⟩, hb⟩, he⟩, heo⟩, hok⟩ := h
-    exact .inr (.inr (.inr ⟨_, _, _, _, _, rfl, rfl, ho, hb, he, heo, hok⟩))
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, ho⟩, hb⟩, he⟩, hok⟩ := h
+    exact .inr (.inr (.inr ⟨_, _, _, _, _, rfl, rfl, ho, hb, he, hok⟩))
   · cases h
 
 theorem okCode_addrOf_ne {x y : Ident} {t : CType} {d : Temp} {rest : Code} (hy : y ≠ x)
@@ -156,6 +156,23 @@ theorem okCode_seq_instr {x : Ident} {t : CType} {e : Code} {i : Instr}
       simp only [↓reduceIte] at h
       split at h
       · rename_i heq; cases heq; exact absurd rfl (hi _ _ _)
+      all_goals first | cases h | (rename_i heq; cases heq)
+    · simp [okCode, hz]
+  · exact (okCode_seq h fun d e' => he ⟨d, x, e'⟩).1
+
+/-- As `okCode_seq_instr`, with two instructions after `e`. -/
+theorem okCode_seq_instr2 {x : Ident} {t : CType} {e : Code} {i j : Instr}
+    (h : okCode x t (.seq e (.seq (.instr i) (.instr j))) = true)
+    (hj : ∀ d t' a b, j ≠ .store d t' a b) : okCode x t e = true := by
+  by_cases he : ∃ d z, e = .instr (.addrOf d z)
+  · obtain ⟨d, z, rfl⟩ := he
+    by_cases hz : z = x
+    · subst hz
+      rw [okCode.eq_def] at h
+      simp only [↓reduceIte] at h
+      split at h
+      · rename_i heq; cases heq
+      · rename_i heq; cases heq; exact absurd rfl (hj _ _ _ _)
       all_goals first | cases h | (rename_i heq; cases heq)
     · simp [okCode, hz]
   · exact (okCode_seq h fun d e' => he ⟨d, x, e'⟩).1
@@ -207,29 +224,9 @@ theorem pattern_parts {fd : Flat.FunDef} {σ : Subst} {H : List Pend} {d : Temp}
     d < fd.body.bound ∧ ¬ Hides H d ∧ (
     (rest = .instr (.load d t d) ∧
       trCode σ (.seq (.instr (.addrOf d x)) rest) = .instr (.copy d r)) ∨
-    (∃ e b, rest = .seq e (.instr (.store d t d b)) ∧
-      Tail σ (d, x, none) (.instr (.store d t d b))
-        (.seq (.instr (.norm r t b)) (.instr (.copy d r))) ∧
-      COK fd σ H (.instr (.store d t d b)) ∧ COK fd σ ((d, x, none) :: H) e ∧
-      e.mentions d = false ∧
-      trCode σ (.seq (.instr (.addrOf d x)) rest) =
-        .seq (trCode σ e) (.seq (.instr (.norm r t b)) (.instr (.copy d r)))) ∨
-    (∃ o lk e op ck post b,
-      rest = .seq (.instr (.loadInt o lk d)) (.seq e (.instr (.assignOp d lk op ck post d o b))) ∧
-      Tail σ (d, x, some (o, lk)) (.instr (.assignOp d lk op ck post d o b))
-        (tailA d r lk op ck post o b) ∧
-      COK fd σ H (.instr (.assignOp d lk op ck post d o b)) ∧
-      COK fd σ ((d, x, some (o, lk)) :: H) e ∧
-      o < fd.body.bound ∧ ¬ Hides H o ∧ o ≠ d ∧ t = .int lk ∧
-      trCode σ (.seq (.instr (.addrOf d x)) rest) =
-        .seq (.instr (.copy o r)) (.seq (trCode σ e) (tailA d r lk op ck post o b))) ∨
-    (∃ o elem e post b,
-      rest = .seq (.instr (.loadPtr o elem d)) (.seq e (.instr (.ptrAssignAdd d elem post d o b))) ∧
-      Tail σ (d, x, none) (.instr (.ptrAssignAdd d elem post d o b)) (tailP d r elem post o b) ∧
-      COK fd σ H (.instr (.ptrAssignAdd d elem post d o b)) ∧ COK fd σ ((d, x, none) :: H) e ∧
-      o < fd.body.bound ∧ ¬ Hides H o ∧ o ≠ d ∧ t = .pointer {} elem ∧
-      trCode σ (.seq (.instr (.addrOf d x)) rest) =
-        .seq (.instr (.copy o r)) (.seq (trCode σ e) (tailP d r elem post o b)))) := by
+    (∃ e c c', rest = .seq e c ∧ Tail σ (d, x, none) c c' ∧ COK fd σ H c ∧
+      COK fd σ ((d, x, none) :: H) e ∧
+      trCode σ (.seq (.instr (.addrOf d x)) rest) = .seq (trCode σ e) c')) := by
   have hP : ∀ t', rest.mentions t' = true →
       (Code.seq (.instr (.addrOf d x)) rest).mentions t' = true := fun t' ht => by
     rw [mentions_seq, ht, Bool.or_true]
@@ -242,53 +239,31 @@ theorem pattern_parts {fd : Flat.FunDef} {σ : Subst} {H : List Pend} {d : Temp}
     fun y r' t' hy hyx => okCode_addrOf_ne (Ne.symm hyx) (h.2.2 y r' t' hy)
   have hpat := okCode_pat (h.2.2 x r t hx)
   refine ⟨hd, hhd, ?_⟩
-  rcases hpat with rfl | ⟨e, b, rfl, hb, hed, hoke⟩ |
-    ⟨o, lk, e, op, ck, post, b, rfl, rfl, ho, hb, hed, heo, hoke⟩ |
-    ⟨o, elem, e, post, b, rfl, rfl, ho, hb, hed, heo, hoke⟩
+  -- the parts of `rest = .seq e c`
+  have hC : ∀ {e c : Code}, rest = .seq e c →
+      (∀ y r' t', σ.find y = some (r', t') → okCode y t' c = true) → COK fd σ H c :=
+    fun {e c} he hokc => h.of_sub (Nat.le_trans (by rw [he]; exact Nat.le_max_right _ _) hbP)
+      (fun t' ht => hP t' (by rw [he, mentions_seq, ht, Bool.or_true])) hokc
+  have hE : ∀ {e c : Code}, rest = .seq e c → e.mentions d = false → okCode x t e = true →
+      (∀ y t', okCode y t' (.seq e c) = true → okCode y t' e = true) →
+      COK fd σ ((d, x, none) :: H) e := fun {e c} he hed hoke hoky => by
+    refine (h.of_sub (Nat.le_trans (by rw [he]; exact Nat.le_max_left _ _) hbP)
+      (fun t' ht => hP t' (by rw [he, mentions_seq, ht, Bool.true_or])) fun y r' t' hy => ?_).push
+      hed nofun
+    by_cases hyx : y = x
+    · subst hyx; rw [hx] at hy; cases hy; exact hoke
+    · exact hoky y t' (he ▸ hrest y r' t' hy hyx)
+  rcases hpat with rfl | ⟨e, b, he, hb, hed, hoke⟩ |
+    ⟨o, lk, e, op, ck, post, b, rfl, he, ho, hb, hed, hoke⟩ |
+    ⟨o, elem, e, post, b, rfl, he, ho, hb, hed, hoke⟩
   · exact .inl ⟨rfl, trCode_load hx⟩
-  · refine .inr (.inl ⟨e, b, rfl, .store hx hb, ?_, ?_, hed, trCode_store hx⟩)
-    · exact h.instr_of (Nat.le_trans (Nat.le_max_right _ _) hbP)
-        (fun t' ht => hP t' (by rw [mentions_seq, ht, Bool.or_true])) fun _ _ => nofun
-    · refine (h.of_sub (Nat.le_trans (Nat.le_max_left _ _) hbP)
-        (fun t' ht => hP t' (by rw [mentions_seq, ht, Bool.true_or])) fun y r' t' hy => ?_).push
-        hed nofun
-      by_cases hyx : y = x
-      · subst hyx; rw [hx] at hy; cases hy; exact hoke
-      · exact okCode_seq_instr (hrest y r' t' hy hyx) nofun
-  · have hLm : ∀ t', (Code.instr (.loadInt o lk d)).mentions t' = true →
-        (Code.seq (.instr (.addrOf d x)) (.seq (.instr (.loadInt o lk d))
-          (.seq e (.instr (.assignOp d lk op ck post d o b))))).mentions t' = true :=
-      fun t' ht => hP t' (by rw [mentions_seq, ht, Bool.true_or])
-    have hom : (Code.instr (.loadInt o lk d)).mentions o = true := by
-      simp [Code.mentions, Instr.temps]
-    refine .inr (.inr (.inl ⟨o, lk, e, op, ck, post, b, rfl, .assign hx hb ho, ?_, ?_,
-      Nat.lt_of_lt_of_le (mentions_lt (hLm o hom)) h.1, h.2.1 o (hLm o hom), ho, rfl,
-      trCode_assignOp hx⟩))
-    · exact h.instr_of (Nat.le_trans (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _))
-        hbP) (fun t' ht => hP t' (by simp [mentions_seq, ht])) fun _ _ => nofun
-    · refine (h.of_sub (Nat.le_trans (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _))
-        hbP) (fun t' ht => hP t' (by simp [mentions_seq, ht])) fun y r' t' hy => ?_).push
-        hed fun o' lk' e' => by cases e'; exact heo
-      by_cases hyx : y = x
-      · subst hyx; rw [hx] at hy; cases hy; exact hoke
-      · exact okCode_seq_instr (okCode_seq (hrest y r' t' hy hyx) nofun).2 nofun
-  · have hLm : ∀ t', (Code.instr (.loadPtr o elem d)).mentions t' = true →
-        (Code.seq (.instr (.addrOf d x)) (.seq (.instr (.loadPtr o elem d))
-          (.seq e (.instr (.ptrAssignAdd d elem post d o b))))).mentions t' = true :=
-      fun t' ht => hP t' (by rw [mentions_seq, ht, Bool.true_or])
-    have hom : (Code.instr (.loadPtr o elem d)).mentions o = true := by
-      simp [Code.mentions, Instr.temps]
-    refine .inr (.inr (.inr ⟨o, elem, e, post, b, rfl, .ptr hx hb ho, ?_, ?_,
-      Nat.lt_of_lt_of_le (mentions_lt (hLm o hom)) h.1, h.2.1 o (hLm o hom), ho, rfl,
-      trCode_ptrAssignAdd hx⟩))
-    · exact h.instr_of (Nat.le_trans (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _))
-        hbP) (fun t' ht => hP t' (by simp [mentions_seq, ht])) fun _ _ => nofun
-    · refine (h.of_sub (Nat.le_trans (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _))
-        hbP) (fun t' ht => hP t' (by simp [mentions_seq, ht])) fun y r' t' hy => ?_).push
-        hed nofun
-      by_cases hyx : y = x
-      · subst hyx; rw [hx] at hy; cases hy; exact hoke
-      · exact okCode_seq_instr (okCode_seq (hrest y r' t' hy hyx) nofun).2 nofun
+  · exact .inr ⟨e, _, _, he, .store hx hb, hC he fun _ _ _ _ => rfl,
+      hE he hed hoke fun _ _ h => okCode_seq_instr h nofun, by rw [he, trCode_store hx]⟩
+  · exact .inr ⟨e, _, _, he, .read hx .int ho (.assign hx hb ho), hC he fun _ _ _ _ => rfl,
+      hE he hed hoke fun _ _ h => okCode_seq_instr2 h nofun, by rw [he, trCode_assignOp hx]; rfl⟩
+  · exact .inr ⟨e, _, _, he, .read hx .ptr ho (.ptr hx hb ho), hC he fun _ _ _ _ => rfl,
+      hE he hed hoke fun _ _ h => okCode_seq_instr2 h nofun,
+      by rw [he, trCode_ptrAssignAdd hx]; rfl⟩
 
 /-! ## Evaluation -/
 
@@ -735,7 +710,7 @@ theorem eval_loadPtr_reg {B : Type} {c : Ctx B} {env : Env} {tmp : Temps} {d a0 
   subst_vars
   exact ⟨rfl, rfl, hw⟩
 
-/-- The code before the last instruction of a pattern. -/
+/-- The code before the end of a pattern. -/
 theorem sim_mid {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env} {n : Nat}
     {H : List Pend} {p : Pend} {c c' e : Code} {tmp tmp' : Temps} {k k' : Cont}
     {s' : State} {m' : Mem} (ho : Ok R m) (hc : CtxG R ctx m)
@@ -757,8 +732,7 @@ theorem sim_pre3 {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env}
       (.code env (trCode σ (.seq (.instr (.addrOf d x)) rest)) tmp' k', erase R m) s' m' := by
   obtain ⟨⟨r, t⟩, hrt⟩ := Option.isSome_iff_exists.mp hx
   obtain ⟨hd, hhd, hpat⟩ := pattern_parts hok hrt
-  rcases hpat with ⟨rfl, htr⟩ | ⟨e, b, rfl, ht, hokc, hoke, -, htr⟩ |
-    ⟨o, lk, e, op, ck, post, b, rfl, -⟩ | ⟨o, elem, e, post, b, rfl, -⟩
+  rcases hpat with ⟨rfl, htr⟩ | ⟨e, c, c', rfl, ht, hokc, hoke, htr⟩
   · obtain ⟨j, a, hq, -, -, -, ha, hobj, -, -⟩ := reg_ptr hcur.2.1 hrt
     rw [step_instr ctx env tmp k (fun _ _ _ _ h => by cases h)] at hs
     obtain ⟨v, m1, hv, hs⟩ := bind_ok hs
@@ -771,65 +745,43 @@ theorem sim_pre3 {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env}
       ⟨R, ho, rfl, hc, .out ⟨hcur.1, hcur.2.1.pop hd hhd hvg, hcur.2.2⟩ (.inr rfl) trivial⟩
   · rw [htr]
     exact sim_mid ho hc ht hokc hoke hcur hs
-  · cases hs
-    refine .stutter ?_ ⟨R, ho, rfl, hc, .pre4 hx hok rfl (.inl ⟨o, lk, rfl⟩) hcur⟩
-    simp only [RegSim.measure, csz, kw]; omega
-  · cases hs
-    refine .stutter ?_ ⟨R, ho, rfl, hc, .pre4 hx hok rfl (.inr ⟨o, elem, rfl⟩) hcur⟩
-    simp only [RegSim.measure, csz, kw]; omega
 
-theorem sim_pre4 {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env} {n : Nat}
-    {H : List Pend} {d : Temp} {x : Ident} {rest r2 : Code} {i : Instr} {tmp tmp' : Temps}
+/-- The read of the old value of a compound assignment: the target copies
+the register. -/
+theorem sim_reading {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env} {n : Nat}
+    {H : List Pend} {d o r : Temp} {x : Ident} {t : CType} {i j : Instr} {c' : Code}
+    {opt : Option (Temp × safecc.C.IntKind)} {tmp tmp' : Temps}
     {k k' : Cont} {s' : State} {m' : Mem} (ho : Ok R m) (hc : CtxG R ctx m)
-    (hx : (σ.find x).isSome) (hok : COK fd σ H (.seq (.instr (.addrOf d x)) rest))
-    (hr : rest = .seq (.instr i) r2)
-    (hi : (∃ o lk, i = .loadInt o lk d) ∨ (∃ o elem, i = .loadPtr o elem d))
+    (hrt : σ.find x = some (r, t)) (hrd : Rd d o i t opt) (hod : o ≠ d) (hob : o < fd.body.bound)
+    (hho : ¬ Hides H o) (ht : Tail σ (d, x, opt) (.instr j) c') (hokc : COK fd σ H (.instr j))
     (hcur : Cur R ctx m fd L σ env n H ((d, x, none) :: H) tmp tmp' k k')
-    (hs : Flat.step ctx (.code env (.instr i) tmp (.codeSeqF env r2 :: k)) m = .ok (s', m')) :
-    Next ctx (.code env (.instr i) tmp (.codeSeqF env r2 :: k))
-      (.code env (trCode σ (.seq (.instr (.addrOf d x)) rest)) tmp' k', erase R m) s' m' := by
-  subst hr
-  obtain ⟨⟨r, t⟩, hrt⟩ := Option.isSome_iff_exists.mp hx
-  obtain ⟨hd, hhd, hpat⟩ := pattern_parts hok hrt
+    (hs : Flat.step ctx (.code env (.instr i) tmp (.codeSeqF env (.instr j) :: k)) m =
+      .ok (s', m')) :
+    Next ctx (.code env (.instr i) tmp (.codeSeqF env (.instr j) :: k))
+      (.code env (.instr (.copy o r)) tmp' (.codeSeqF env c' :: k'), erase R m) s' m' := by
   obtain ⟨j, a, hq, -, -, -, ha, hobj, -, -⟩ := reg_ptr hcur.2.1 hrt
-  rcases hpat with ⟨he, -⟩ | ⟨e, b, he, -, -, -, hme, -⟩ |
-    ⟨o, lk, e, op, ck, post, b, he, ht, hokc, hoke, hob, hho, hod, htk, htr⟩ |
-    ⟨o, elem, e, post, b, he, ht, hokc, hoke, hob, hho, hod, htk, htr⟩
-  · cases he
-  · cases he
-    rcases hi with ⟨o, lk, rfl⟩ | ⟨o, elem, rfl⟩ <;>
-      simp [Code.mentions, Instr.temps] at hme
-  · cases he
-    subst htk
+  cases hrd with
+  | @int lk =>
     rw [step_instr _ env tmp _ (fun _ _ _ _ h => by cases h)] at hs
     obtain ⟨v, m1, hv, hs⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok hs
     obtain ⟨e1, e2, ⟨y, hy⟩, hl⟩ := eval_loadInt_reg hq ha hobj hv
     subst e1; subst m1
-    have hvg := loadVal_reg_good ho ha hl
     have hset := hcur.2.1.set (Keep.refl m) (Nat.le_refl _) hob
-      (not_hides_cons hod hho nofun) hvg
-    rw [htr]
-    refine .step (.cons (b1 := (.code env (.instr (.copy o r)) tmp'
-      (.codeSeqF env (.seq (trCode σ e) (tailA d r lk op ck post o b)) :: k'), erase R m))
-      rfl rfl (.one rfl rfl)) ⟨R, ho, rfl, hc, .out ⟨.midF ht hokc hoke hcur.1,
-        hset.old (o := o) (lk := lk) ⟨y, by simp [Temps.set, hy]⟩, hcur.2.2⟩
+      (not_hides_cons hod hho nofun) (loadVal_reg_good ho ha hl)
+    exact .step (.one rfl rfl) ⟨R, ho, rfl, hc, .out ⟨.patF ht hokc hcur.1,
+      hset.old (o := o) (lk := lk) ⟨y, by simp [Temps.set, hy]⟩, hcur.2.2⟩
       (.inr rfl) trivial⟩
-  · cases he
-    subst htk
+  | @ptr elem =>
     rw [step_instr _ env tmp _ (fun _ _ _ _ h => by cases h)] at hs
     obtain ⟨v, m1, hv, hs⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok hs
     obtain ⟨e1, e2, hl⟩ := eval_loadPtr_reg hq ha hobj hv
     subst e1; subst m1
-    have hvg := loadVal_reg_good ho ha hl
     have hset := hcur.2.1.set (Keep.refl m) (Nat.le_refl _) hob
-      (not_hides_cons hod hho nofun) hvg
-    rw [htr]
-    refine .step (.cons (b1 := (.code env (.instr (.copy o r)) tmp'
-      (.codeSeqF env (.seq (trCode σ e) (tailP d r elem post o b)) :: k'), erase R m))
-      rfl rfl (.one rfl rfl)) ⟨R, ho, rfl, hc, .out ⟨.midF ht hokc hoke hcur.1,
-        hset, hcur.2.2⟩ (.inr rfl) trivial⟩
+      (not_hides_cons hod hho nofun) (loadVal_reg_good ho ha hl)
+    exact .step (.one rfl rfl) ⟨R, ho, rfl, hc, .out ⟨.patF ht hokc hcur.1, hset, hcur.2.2⟩
+      (.inr rfl) trivial⟩
 
 /-! ## Target runs inside a pattern -/
 
@@ -1175,7 +1127,7 @@ theorem sim_tail_ptr {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : 
     rw [heq] at hr3
     exact .step hr3 ⟨R, ho1, he.symm, hc1, .out ⟨hcur1.1, hpop, hcur1.2.2⟩ (.inr rfl) trivial⟩
 
-/-- The last instruction of a pattern. -/
+/-- The end of a pattern. -/
 theorem sim_tail {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env} {n : Nat}
     {H : List Pend} {p : Pend} {c c' : Code} {tmp tmp' : Temps} {k k' : Cont}
     {s' : State} {m' : Mem} (hdm : DMPos ctx.dm) (ho : Ok R m) (hc : CtxG R ctx m)
@@ -1187,5 +1139,14 @@ theorem sim_tail {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : Env}
   | store hx hbd => exact sim_tail_store hdm ho hc hx hbd hokc hcur hs
   | assign hx hbd hod => exact sim_tail_assign hdm ho hc hx hbd hod hokc hcur hs
   | ptr hx hbd hod => exact sim_tail_ptr hdm ho hc hx hbd hod hokc hcur hs
+  | @read d x r t o i opt j c' hx hrd hod ht =>
+    cases hs
+    have hom : (Code.seq (.instr i) (.instr j)).mentions o = true := by
+      cases hrd <;> simp [Code.mentions, Instr.temps]
+    refine .step (.one rfl rfl) ⟨R, ho, rfl, hc, .reading hx hrd hod
+      (Nat.lt_of_lt_of_le (mentions_lt hom) hokc.1) (hokc.2.1 o hom) ht
+      (hokc.of_sub (Nat.le_max_right _ _) (fun t' ht' => by rw [mentions_seq, ht', Bool.or_true])
+        fun _ _ _ _ => ?_) hcur⟩
+    cases ht <;> rfl
 
 end safecc.Compiler.RegStep

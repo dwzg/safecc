@@ -190,8 +190,9 @@ name refers to is decided by the enclosing blocks.
 - **Patterns.** A load `addrOf d x; load d t d` becomes `copy d r`. A
   store `addrOf d x; e; store d t d b` becomes `e; norm r t b; copy d r`,
   where `norm` computes the value a store of type `t` followed by a load
-  gives (`safecc.C.Interp.regVal`). A compound assignment reads the old
-  value with `copy`, computes the new one with the instructions of the
+  gives (`safecc.C.Interp.regVal`). A compound assignment evaluates the
+  right operand, reads the old value with `copy` (§6.5.16.2p3: a function
+  that the right operand calls does not run between the read and the store), computes the new one with the instructions of the
   ordinary operators, and writes it back with `norm`. `uninit x t`
   becomes `skip`: reading an indeterminate value is undefined (§6.2.4p6,
   §6.3.2.1p2), so the source program cannot observe the difference.

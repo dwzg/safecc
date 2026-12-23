@@ -121,11 +121,11 @@ def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
 /-- `E1 += n` on the object of type `q t *` at `p`, `n` given by `y`
 (§6.5.16.2p3): the pointer `E1` holds is moved by `n` elements
 (§6.5.6p8) and stored. The value is the new pointer, or for a postfix
-operator the old one (§6.5.2.4p2). -/
+operator the old one (§6.5.2.4p2). The order is that of `update`. -/
 def pupdate (m : Mem) (q : Quals) (t : CType) (p : Pointer) (post : Bool)
     (y : Mem → Except UB Int) : Except UB (SV × Mem) := do
-  let old ← readPtr dm m p
   let n ← y m
+  let old ← readPtr dm m p
   let new ← m.ptrAdd old n (szOf dm σ.tags t)
   let m' ← pstore dm σ m (.pointer q t) p (.ptr new)
   pure (.ptr (if post then old else new), m')

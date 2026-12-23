@@ -1365,7 +1365,8 @@ def assignVar (Γ : Scope) (k : IntKind) (x : Ident) (r : Except String (Ty × S
   | none => .error s!"{x} is not an integer object"
 
 /-- A compound assignment to the integer object `x` of the type `lk`
-(§6.5.16.2), whose right operand checks as `r`. -/
+(§6.5.16.2), whose right operand checks as `r`. The object is read after
+the right operand (§6.5.16.2p3), so it must hold a value then too. -/
 def assignOpVar (Γ : Scope) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (x : Ident)
     (r : Except String (Ty × Scope)) : Except String (Ty × Scope) :=
   match Γ.scalar x with
@@ -1374,7 +1375,7 @@ def assignOpVar (Γ : Scope) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKi
       let r ← r
       match r.2.scalar x with
       | some w =>
-        if w.kind = lk ∧ w.ro = false ∧
+        if w.kind = lk ∧ w.init = true ∧ w.ro = false ∧
             (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
           .ok (.int lk, r.2.assign x)
         else .error s!"{x} {w.roWhy} and is assigned (C17 6.5.16p2), or an operand has the wrong type"
@@ -1581,7 +1582,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
             let r ← chkRv rl.2 rhs
             match r.2.find rl.1.root with
             | some w =>
-              if w.obj = some rl.1.ty ∧ w.ro = false ∧
+              if w.obj = some rl.1.ty ∧ w.reads rl.1.off = true ∧ w.ro = false ∧
                   (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
                 .ok (.int lk, r.2)
               else .error s!"{rl.1.root} is const and is assigned (C17 6.5.16p2), or an operand \

@@ -40,7 +40,7 @@ theorem EffP.congr {ce : Expr} {F G : Mem → Except Err Mem} (h : EffP dm ctx e
 
 /-- The store of the core assignment `ce`, as `lstore` says. -/
 theorem storeP_of {ce : Expr} {t : CType} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
-    (h : QR dm ctx env ce t (qstore dm σ t false r1 r2 (fun _ m2 p v => do
+    (h : QR dm ctx env ce t (qstore dm σ t false r1 r2 (fun m2 p v => do
         let m' ← pstore dm σ m2 t p (match t with
           | .int k => .int (dm.convert k v.toInt)
           | _ => v)

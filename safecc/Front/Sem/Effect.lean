@@ -145,7 +145,8 @@ evaluation fails.
 - The evaluation of the right operand of an assignment must not leave a
   modification of the object pending (§6.5.16p3); that of a compound
   assignment must not modify it at all, which the value computation of
-  the left operand reads (§6.5.16.2p3).
+  the left operand reads (§6.5.16.2p3). The object is read after the
+  right operand, as in the fragments with calls (`qupd`).
 - `&&`, `||`, `?:` and `,` have a sequence point after their first
   operand (§6.5.13p4, §6.5.14p4, §6.5.15p4, §6.5.17p2). -/
 def run (m : Mem) : Ast.Expr → Except Err (Int × Mem × Foot)
@@ -215,9 +216,9 @@ def run (m : Mem) : Ast.Expr → Except Err (Int × Mem × Foot)
       else
         match compoundOf op with
         | some aop => do
-          let old ← lift (readInt dm m k p)
           let (y, m1, fr) ← run m r
           if fr.wr.contains p then throw .unseq
+          let old ← lift (readInt dm m1 k p)
           let res ← lift (arithE dm aop k ((tyE dm σ r).getD .int) old y)
           let new := dm.convert k res
           let m' ← lift (writeInt dm m1 k p new)

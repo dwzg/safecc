@@ -47,9 +47,9 @@ theorem trCode_store {σ : Subst} {d d' a b : Temp} {x : Ident} {r : Temp} {t t'
 theorem trCode_assignOp {σ : Subst} {d o a b d' a' o' : Temp} {x : Ident} {r : Temp}
     {t : CType} {lk : safecc.C.IntKind} {op : safecc.C.DataModel.ArithOp}
     {ck lk2 : safecc.C.IntKind} {post : Bool} {e : Code} (h : σ.find x = some (r, t)) :
-    trCode σ (.seq (.instr (.addrOf d x)) (.seq (.instr (.loadInt o lk a))
-      (.seq e (.instr (.assignOp d' lk2 op ck post a' o' b))))) =
-      .seq (.instr (.copy o r)) (.seq (trCode σ e)
+    trCode σ (.seq (.instr (.addrOf d x)) (.seq e (.seq (.instr (.loadInt o lk a))
+      (.instr (.assignOp d' lk2 op ck post a' o' b))))) =
+      .seq (trCode σ e) (.seq (.instr (.copy o r))
         (.seq (.instr (.cast d (.int ck) o)) (.seq (.instr (.binop d op ck d b))
           (.seq (.instr (.cast d (.int lk2) d)) (.seq (.instr (.norm r (.int lk2) d))
             (if post then .instr (.copy d o) else .skip)))))) := by
@@ -57,9 +57,9 @@ theorem trCode_assignOp {σ : Subst} {d o a b d' a' o' : Temp} {x : Ident} {r : 
 
 theorem trCode_ptrAssignAdd {σ : Subst} {d o a b d' a' o' : Temp} {x : Ident} {r : Temp}
     {t elem elem' : CType} {post : Bool} {e : Code} (h : σ.find x = some (r, t)) :
-    trCode σ (.seq (.instr (.addrOf d x)) (.seq (.instr (.loadPtr o elem a))
-      (.seq e (.instr (.ptrAssignAdd d' elem' post a' o' b))))) =
-      .seq (.instr (.copy o r)) (.seq (trCode σ e)
+    trCode σ (.seq (.instr (.addrOf d x)) (.seq e (.seq (.instr (.loadPtr o elem a))
+      (.instr (.ptrAssignAdd d' elem' post a' o' b))))) =
+      .seq (trCode σ e) (.seq (.instr (.copy o r))
         (.seq (.instr (.ptrAdd d elem' o b)) (.seq (.instr (.norm r (.pointer {} elem') d))
           (if post then .instr (.copy d o) else .skip)))) := by
   simp only [trCode, h]
@@ -364,7 +364,16 @@ def tailP (d r : Temp) (elem : CType) (post : Bool) (o b : Temp) : Code :=
   .seq (.instr (.ptrAdd d elem o b)) (.seq (.instr (.norm r (.pointer {} elem) d))
     (if post then .instr (.copy d o) else .skip))
 
-/-- The last instruction of a pattern and its translation. -/
+/-- The instruction that reads the old value of a compound assignment into
+`o` through the address in `d`, the type of the variable, and what the
+pattern then holds in `o` (`Pend`). -/
+inductive Rd (d o : Temp) : Instr → CType → Option (Temp × safecc.C.IntKind) → Prop
+  | int {lk} : Rd d o (.loadInt o lk d) (.int lk) (some (o, lk))
+  | ptr {elem} : Rd d o (.loadPtr o elem d) (.pointer {} elem) none
+
+/-- What a pattern does after the code `e` in it, and its translation: the
+last instruction, and for a compound assignment the read of the old value
+before it (`read`). -/
 inductive Tail (σ : Subst) : Pend → Code → Code → Prop
   | store {d x r t b} : σ.find x = some (r, t) → b ≠ d →
       Tail σ (d, x, none) (.instr (.store d t d b)) (.seq (.instr (.norm r t b)) (.instr (.copy d r)))
@@ -373,6 +382,9 @@ inductive Tail (σ : Subst) : Pend → Code → Code → Prop
         (tailA d r lk op ck post o b)
   | ptr {d x r elem post o b} : σ.find x = some (r, .pointer {} elem) → b ≠ d → o ≠ d →
       Tail σ (d, x, none) (.instr (.ptrAssignAdd d elem post d o b)) (tailP d r elem post o b)
+  | read {d x r t o i opt j c'} : σ.find x = some (r, t) → Rd d o i t opt → o ≠ d →
+      Tail σ (d, x, opt) (.instr j) c' →
+      Tail σ (d, x, none) (.seq (.instr i) (.instr j)) (.seq (.instr (.copy o r)) c')
 
 /-- The state of an activation: the temporaries agree below the function's
 bound except for the address temporaries of patterns under way, which hold
@@ -449,15 +461,10 @@ inductive MatchK (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) :
         (.switchF env t (trStmt σ n body) :: k')
   | returnF {fd L σ env n t k k'} : t < fd.body.bound → MatchK R ctx m fd L σ env n [] k k' →
       MatchK R ctx m fd L σ env n [] (.returnF t :: k) (.returnF t :: k')
-  /-- The last instruction of a pattern waits for the code before it. -/
+  /-- The end of a pattern waits for the code before it. -/
   | patF {fd L σ env n H p c c' k k'} : Tail σ p c c' → COK fd σ H c →
       MatchK R ctx m fd L σ env n H k k' →
       MatchK R ctx m fd L σ env n (p :: H) (.codeSeqF env c :: k) (.codeSeqF env c' :: k')
-  /-- The rest of a compound assignment waits for its old value. -/
-  | midF {fd L σ env n H p c c' e k k'} : Tail σ p c c' → COK fd σ H c → COK fd σ (p :: H) e →
-      MatchK R ctx m fd L σ env n H k k' →
-      MatchK R ctx m fd L σ env n (p :: H) (.codeSeqF env (.seq e c) :: k)
-        (.codeSeqF env (.seq (trCode σ e) c') :: k')
 
 /-- `MatchStack R ctx m U k k'`: suspended callers, owning allocations
 below `U`. -/
@@ -480,7 +487,7 @@ def Cur (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) (fd : Flat.FunDef) (L 
 
 /-- `RSt R ctx m s s'`: the source state `s` and the target state `s'` match.
 Inside a pattern, the source takes steps the target does not (`pre1` to
-`pre4`), and the target then catches up (`mid`, `tail`). -/
+`pre3`), and the target catches up at its end (`tail`, `reading`). -/
 inductive RSt (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) : State → State → Prop
   | stmt {fd L σ env n s tgt tmp tmp' k k'} : SOK fd σ s →
       Cur R ctx m fd L σ env n [] [] tmp tmp' k k' →
@@ -506,15 +513,12 @@ inductive RSt (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) : State → Stat
       Cur R ctx m fd L σ env n H ((d, x, none) :: H) tmp tmp' k k' →
       RSt R ctx m (.code env rest tmp k)
         (.code env (trCode σ (.seq (.instr (.addrOf d x)) rest)) tmp' k')
-  | pre4 {fd L σ env n H d x rest i r2 tmp tmp' k k'} : (σ.find x).isSome →
-      COK fd σ H (.seq (.instr (.addrOf d x)) rest) → rest = .seq (.instr i) r2 →
-      ((∃ o lk, i = .loadInt o lk d) ∨ (∃ o elem, i = .loadPtr o elem d)) →
+  | reading {fd L σ env n H d x r t o i opt j c' tmp tmp' k k'} : σ.find x = some (r, t) →
+      Rd d o i t opt → o ≠ d → o < fd.body.bound → ¬ Hides H o →
+      Tail σ (d, x, opt) (.instr j) c' → COK fd σ H (.instr j) →
       Cur R ctx m fd L σ env n H ((d, x, none) :: H) tmp tmp' k k' →
-      RSt R ctx m (.code env (.instr i) tmp (.codeSeqF env r2 :: k))
-        (.code env (trCode σ (.seq (.instr (.addrOf d x)) rest)) tmp' k')
-  | mid {fd L σ env n H p c c' e tmp tmp' k k'} : Tail σ p c c' → COK fd σ H c →
-      COK fd σ (p :: H) e → Cur R ctx m fd L σ env n H (p :: H) tmp tmp' k k' →
-      RSt R ctx m (.code env (.seq e c) tmp k) (.code env (.seq (trCode σ e) c') tmp' k')
+      RSt R ctx m (.code env (.instr i) tmp (.codeSeqF env (.instr j) :: k))
+        (.code env (.instr (.copy o r)) tmp' (.codeSeqF env c' :: k'))
   | tail {fd L σ env n H p c c' tmp tmp' k k'} : Tail σ p c c' → COK fd σ H c →
       Cur R ctx m fd L σ env n H (p :: H) tmp tmp' k k' →
       RSt R ctx m (.code env c tmp k) (.code env c' tmp' k')
@@ -602,7 +606,6 @@ theorem MatchK.transfer {R1 : AllocId → Bool} {m1 : Mem} {fd : Flat.FunDef} {L
   | .switchF h1 h2 h => .switchF h1 h2 (MatchK.transfer ht hk h)
   | .returnF h1 h => .returnF h1 (MatchK.transfer ht hk h)
   | .patF h1 h2 h => .patF h1 h2 (MatchK.transfer ht hk h)
-  | .midF h1 h2 h3 h => .midF h1 h2 h3 (MatchK.transfer ht hk h)
 
 theorem MatchStack.transfer {R1 : AllocId → Bool} {m1 : Mem} {U : Nat} {k k' : Cont}
     (ht : Trans R R1 m m1) (hk : Kept R (· < U) m m1) :

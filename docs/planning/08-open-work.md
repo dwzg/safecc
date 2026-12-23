@@ -114,14 +114,6 @@ what the body of the function gives. The steps:
   where a later initializer for the same union overrides it (§6.7.9p4;
   clang accepts it too). Its value is not used, so no wrong code results;
   the surface semantics rejects the program.
-- **`E1 op= E2` reads `E1` too early** where `E2` calls a function that
-  changes the object. With `x` 1 and a `g` that sets `x` to 10 and returns 1,
-  `x += g()` gives 2; gcc and clang give 11 (found 2026-12-23). §6.5.16.2p3
-  makes the operation "a single evaluation" with respect to the call, so the
-  call must not fall between the read and the store. The core language
-  (`assignOp`, `ptrAssignAdd`) and the surface semantics (`qupd`, `fpAsg`)
-  specify the same early read, so the theorems hold and do not show it. To
-  fix in both: read the object after the right operand.
 
 ## Audit findings (2026-12-21)
 

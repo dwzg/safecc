@@ -74,6 +74,7 @@ theorem safecc.Safe.elabUnit_compileBounded_init
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Elab.Fp.evalInt
+def safecc.Front.Elab.Fp.evalRev
 def safecc.Front.Elab.Fp.eval
 def safecc.Front.Fp.sigs
 def safecc.Front.Fp.sigsQ
@@ -96,6 +97,10 @@ def safecc.Front.Sem.fpRun
 def safecc.Front.Sem.callStore
 def safecc.Front.Sem.LeavesDead
 def safecc.Front.Sem.fcVal
+def safecc.Front.Sem.qstore
+def safecc.Front.Sem.qupd
+def safecc.Front.Sem.qbfUpdR
+def safecc.Front.Sem.fpAsg
 def safecc.Front.forTarget
 def safecc.Front.Wide.narrowProg
 def safecc.Front.Wide.narrowStmt

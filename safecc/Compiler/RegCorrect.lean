@@ -89,8 +89,8 @@ theorem step_next (hdm : DMPos ctx.dm) {a b a' : State × Mem} (hab : RS ctx a b
   | pre1 hx hok hcur => exact sim_pre1 ho hc hx hok hcur rfl rfl hs
   | pre2 hx hok hcur => exact sim_pre2 ho hc hx hok hcur hs
   | pre3 hx hok hcur => exact sim_pre3 ho hc hx hok hcur hs
-  | pre4 hx hok hr hi hcur => exact sim_pre4 ho hc hx hok hr hi hcur hs
-  | mid ht hokc hoke hcur => exact sim_mid ho hc ht hokc hoke hcur hs
+  | reading hx hrd hod hob hho ht hokc hcur =>
+    exact sim_reading ho hc hx hrd hod hob hho ht hokc hcur hs
   | tail ht hokc hcur => exact sim_tail hdm ho hc ht hokc hcur hs
   | call hst hU _ hvs => exact sim_call ho hc hst hU hvs hs
   | ret hst hU hv => exact sim_ret ho hc hst hU hv hs

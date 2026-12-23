@@ -956,7 +956,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
     have hld := Mem.load_store_same hm.1 hst
     rw [encodeInt_length] at hld
     obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .int k) (cmp := false)
-      (g := fun _ m2 p v => do
+      (g := fun m2 p v => do
         let m' ← pstore dm σ m2 (.int k) p (.int (dm.convert k v.toInt))
         let w ← lconv dm σ m' (some (.lv (.int k) false)) (.ptr p)
         pure (w, m')) (w := .int n) h1 h2
@@ -980,7 +980,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
         bytes := Mem.writeAt a.bytes (q.addr - a.base) (Mem.encodePtr dm.sizeofPointer v.toPtr) } }
       dm.sizeofPointer v.toPtr
     obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .pointer q' u) (cmp := false)
-      (g := fun _ m2 p v => do
+      (g := fun m2 p v => do
         let m' ← pstore dm σ m2 (.pointer q' u) p v
         let w ← lconv dm σ m' (some (.lv (.pointer q' u) false)) (.ptr p)
         pure (w, m')) (w := .ptr n) h1 h2
@@ -1000,7 +1000,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
     obtain ⟨vs, hvs⟩ : ∃ vs, Mem.byteValues (Mem.encodeInt (fltSize k) v.toBits) = .ok vs :=
       ⟨_, by unfold Mem.encodeInt; exact Mem.byteValues_map _ _⟩
     obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .float k) (cmp := false)
-      (g := fun _ m2 p v => do
+      (g := fun m2 p v => do
         let m' ← pstore dm σ m2 (.float k) p v
         let w ← lconv dm σ m' (some (.lv (.float k) false)) (.ptr p)
         pure (w, m')) (w := .flt k (Mem.leValue vs)) h1 h2

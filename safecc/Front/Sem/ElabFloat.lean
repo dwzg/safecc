@@ -31,7 +31,7 @@ def FRep : Elab.Fp.Val → FVal → Prop
 /-- The operands of an operation are encodings of their type and integers
 of theirs (§6.2.6.1p4). -/
 def FOp.wf (dm : DataModel) : FOp → Prop
-  | .arith _ k a b | .cmp _ k a b => a < 2 ^ (fmtOf k).width ∧ b < 2 ^ (fmtOf k).width
+  | .arith _ k a b | .arithR _ k a b | .cmp _ k a b => a < 2 ^ (fmtOf k).width ∧ b < 2 ^ (fmtOf k).width
   | .neg k a | .test k a | .conv k _ a | .toInt k _ a => a < 2 ^ (fmtOf k).width
   | .ofInt i _ x => dm.inRange i x
 
@@ -68,7 +68,7 @@ theorem callOf_eval {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp}
     (hc : o.callOf dm = some (name, t, ts, args)) :
     ∃ r, Elab.Fp.eval name args = some r ∧ FRep r v := by
   cases o with
-  | arith op k a b =>
+  | arith op k a b | arithR op k a b =>
     cases op <;> cases k <;> cases hc <;> cases hv <;> exact ⟨_, rfl, rfl⟩
   | cmp op k a b =>
     cases hv
@@ -127,7 +127,7 @@ theorem sigs_eval : ∀ x ∈ Fp.sigs, ∀ args,
     Elab.Fp.eval x.1 args = (Elab.Fp.evalInt x.1 args).map fun (k, v) => .int k v := by
   intro x hx args
   simp only [Fp.sigs, List.mem_cons, List.not_mem_nil, or_false] at hx
-  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-- The function that is called has a signature of `Fp.sigs` or
 `Fp.sigsQ`, and the arguments are in their types. -/
@@ -174,7 +174,7 @@ theorem callOf_sig {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp} 
     · exact h
     · exact one h' y hy
   cases o with
-  | arith op k a b =>
+  | arith op k a b | arithR op k a b =>
     cases hc
     exact ⟨rfl, two (hf k a hw.1) (hf k b hw.2), sg _ _ _ (by cases op <;> cases k <;> decide +kernel)⟩
   | cmp op k a b =>
@@ -230,7 +230,8 @@ theorem ret_eq {dm : DataModel} {o : FOp} {v : FVal} {r : Elab.Fp.Val} {name : S
     {args : List Int} (hc : o.callOf dm = some (name, t, ts, args)) (hv : o.val dm = some v)
     (hr : Elab.Fp.eval name args = some r) (h : FRep r v) : Fp.resVal r = v.ret t := by
   cases o with
-  | arith op k a b => cases op <;> cases k <;> cases hc <;> cases hv <;> cases hr <;> rfl
+  | arith op k a b | arithR op k a b =>
+    cases op <;> cases k <;> cases hc <;> cases hv <;> cases hr <;> rfl
   | cmp op k a b =>
     cases op <;> cases k <;> cases hc <;> cases hv <;> cases hr <;> exact congrArg (Value.int .int) h
   | neg k a => cases k <;> cases hc <;> cases hv <;> cases hr <;> rfl

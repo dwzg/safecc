@@ -75,10 +75,15 @@ inductive Frame where
   | assign2F (t : CType) (p : Pointer)
   | assignOp1F (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
       (env : Env) (rhs : Expr)
+  /-- The right operand is evaluated: read the object at `p` (§6.5.16.2p3). -/
   | assignOp2F (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
+      (p : Pointer)
+  /-- The object is read too: compute and store. -/
+  | assignOp3F (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
       (p : Pointer) (old : Int)
   | ptrAssign1F (elem : CType) (post : Bool) (env : Env) (n : Expr)
-  | ptrAssign2F (elem : CType) (post : Bool) (p old : Pointer)
+  | ptrAssign2F (elem : CType) (post : Bool) (p : Pointer)
+  | ptrAssign3F (elem : CType) (post : Bool) (p old : Pointer)
   | vloadF (k : IntKind)
   | vstore1F (k : IntKind) (env : Env) (rhs : Expr)
   | vstore2F (k : IntKind) (p : Pointer)
@@ -218,12 +223,8 @@ def step (ctx : Ctx Stmt) : State → Act State
     | .vloadF ik => do return .retRv (← volatileLoad ctx ik p) k
     | .vstore1F ik env rhs => pure (.rv env rhs (.vstore2F ik p :: k))
     | .assign1F t env rhs => pure (.rv env rhs (.assign2F t p :: k))
-    | .assignOp1F lk op ck post env rhs => do
-      let old ← loadInt ctx lk p
-      pure (.rv env rhs (.assignOp2F lk op ck post p old :: k))
-    | .ptrAssign1F elem post env n => do
-      let old ← loadPtr ctx elem p
-      pure (.rv env n (.ptrAssign2F elem post p old :: k))
+    | .assignOp1F lk op ck post env rhs => pure (.rv env rhs (.assignOp2F lk op ck post p :: k))
+    | .ptrAssign1F elem post env n => pure (.rv env n (.ptrAssign2F elem post p :: k))
     | _ => stuck "machine: lvalue passed to a wrong frame"
   | .retRv v (f :: k) =>
     match f with
@@ -262,9 +263,15 @@ def step (ctx : Ctx Stmt) : State → Act State
       let b ← truth v
       pure (.rv env (if b then e1 else e2) k)
     | .assign2F t p => do return .retRv (← assignVal ctx t p v) k
-    | .assignOp2F lk op ck post p old => do
+    | .assignOp2F lk op ck post p => do
+      let old ← loadInt ctx lk p
+      pure (.retRv v (.assignOp3F lk op ck post p old :: k))
+    | .assignOp3F lk op ck post p old => do
       return .retRv (← assignOpVal ctx lk op ck post p old v) k
-    | .ptrAssign2F elem post p old => do
+    | .ptrAssign2F elem post p => do
+      let old ← loadPtr ctx elem p
+      pure (.retRv v (.ptrAssign3F elem post p old :: k))
+    | .ptrAssign3F elem post p old => do
       return .retRv (← ptrAssignAddVal ctx elem post p old v) k
     | .vstore2F ik p => do return .retRv (← volatileStore ctx ik p v) k
     | .commaF env e2 => pure (.rv env e2 k)

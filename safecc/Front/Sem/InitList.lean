@@ -87,7 +87,7 @@ after it. -/
 def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Except Err Mem :=
   (qstore dm σ t false r1 r2
-    (fun _ m2 p v => do
+    (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)
@@ -701,7 +701,7 @@ which designates the initialized object (§6.5.2.5p4). -/
 def lstoreF (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Except Err (Mem × BFoot) :=
   (qstore dm σ t false r1 r2
-    (fun _ m2 p v => do
+    (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)

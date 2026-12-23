@@ -356,16 +356,18 @@ theorem simAll_rv {fuel : Nat} (ih : SimAll ctx fuel) (env : Env) (e : Expr) (k 
   | assignOp lk op ck post lhs rhs =>
     pstep
     refine sim_bind (ih.lv env lhs _) fun _ => ?_
+    pstep0
+    refine sim_bind (ih.rv env rhs _) fun _ => ?_
     astep0
     intro _
-    refine sim_bind (ih.rv env rhs _) fun _ => ?_
     fin_act
   | ptrAssignAdd elem post lhs n =>
     pstep
     refine sim_bind (ih.lv env lhs _) fun _ => ?_
+    pstep0
+    refine sim_bind (ih.rv env n _) fun _ => ?_
     astep0
     intro _
-    refine sim_bind (ih.rv env n _) fun _ => ?_
     fin_act
   | vload ik e =>
     pstep

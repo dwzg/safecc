@@ -145,8 +145,14 @@ is undefined.
 the semantics says it so (`fpAsg`), for an `E1` whose form shows that it
 has no side effect (`pureE`: identifiers, integer constants, members,
 subscripts, `*`, and the binary arithmetic operators). That `E1` is evaluated twice then makes no
-difference, except where `E2` calls a function that changes the object: see
-"Known deviations" in `08-open-work.md`. The elaborator evaluates the core lvalue twice too, where it
+difference. The value of `E1` is read after `E2` is evaluated: with respect
+to a function that `E2` calls, the operation is a single evaluation, so the
+function must not run between the read and the store. A core call evaluates
+its arguments from left to right, so the elaborator calls a function that
+takes the right operand first (`fpArithR`: `radd32`, `rsub64`, ...). It
+does what the other function does with its arguments exchanged; in the
+semantics it is the operation `FOp.arithR`, with the value of `FOp.arith`
+and a storage of its own. The elaborator evaluates the core lvalue twice too, where it
 has no effect (`effectFree`); before, it kept the address in a temporary
 object, which is an object that the source does not have. `elab_free`
 proves that the elaborator gives an `effectFree` lvalue for a `pureE`

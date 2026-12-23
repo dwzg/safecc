@@ -376,9 +376,9 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE ctx env rhs kr r)
     (hk : op.isShift = false → kr = ck) :
     EvE ctx env (.assignOp lk op ck post (.var c) rhs) lk (fun m => do
-      let old ← lift (readInt dm m lk p)
       let (v, m1, fr) ← r m
       if fr.wr.contains p then throw .unseq
+      let old ← lift (readInt dm m1 lk p)
       let res ← lift (dm.arith op ck (dm.convert ck old) v)
       let m' ← lift (writeInt dm m1 lk p (dm.convert lk res))
       pure (if post then old else dm.convert lk res, m', ⟨p :: fr.rd, p :: fr.wr, p :: fr.pend⟩)) := by
@@ -390,26 +390,25 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
   simp only [bind, StateT.bind]
   rw [evalLv]
   have cc := convert_convert hs lk
-  cases h1 : m.loadBytes p (dm.sizeOf lk) (dm.sizeOf lk) with
-  | error u =>
-    ee_simp [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
-      readInt]
-  | ok bs =>
-  cases h2 : Mem.decodeInt dm lk bs with
-  | error u =>
-    ee_simp [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
-      readInt]
-  | ok old =>
   have e1 := hN (g + 1) (by omega) m
   rcases hr : r m with (u | _ | _) | ⟨v, m1, fr⟩
   · rw [hr] at e1
-    ee_simp [coreE_ub e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
-      sizeAlign, readInt, Interp.asInt]
-  · ee_simp [readInt]
-  · ee_simp [readInt]
+    ee_simp [coreE_ub e1, Interp.lookupVar]
+  · ee_simp
+  · ee_simp
   · rw [hr] at e1
     cases hp : fr.wr.contains p
     · have hp' : p ∉ fr.wr := by simpa using hp
+      cases h1 : m1.loadBytes p (dm.sizeOf lk) (dm.sizeOf lk) with
+      | error u =>
+        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+          sizeAlign, readInt]
+      | ok bs =>
+      cases h2 : Mem.decodeInt dm lk bs with
+      | error u =>
+        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+          sizeAlign, readInt]
+      | ok old =>
       cases ha : dm.arith op ck (dm.convert ck old) v with
       | error u =>
         cases hsh : op.isShift
@@ -1067,8 +1066,8 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
             refine (EvE.assignOp hs hc hl (EvE.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
               fun m => ?_
-            cases h1 : readInt dm m k p <;> rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
-              simp [run, target, hres, hσ, hv, h1, hop', haop, htr, arithE, hsh, bind,
+            rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
+              simp [run, target, hres, hσ, hv, hop', haop, htr, arithE, hsh, bind,
                 Except.bind, pure, Except.pure, lift, Except.mapError]
           · simp only [hsh, ↓reduceIte, hd, le] at hr
             rw [rval_plain rfl rfl] at hr
@@ -1076,8 +1075,8 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
             refine (EvE.assignOp hs hc hl (EvE.toKindE hs hc tr evr rR)
               (fun h => by rw [hsh] at h; cases h)).congr fun m => ?_
-            cases h1 : readInt dm m k p <;> rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
-              simp [run, target, hres, hσ, hv, h1, hop', haop, htr, arithE, hsh, bind,
+            rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
+              simp [run, target, hres, hσ, hv, hop', haop, htr, arithE, hsh, bind,
                 Except.bind, pure, Except.pure, lift, Except.mapError]
       · cases ht
     · cases ht

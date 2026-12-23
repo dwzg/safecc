@@ -5215,4 +5215,59 @@ int main(void) { return a + b % 64 + (d == 1) * 2 + (e == 16777216) + (t[0] == 1
 #guard lunitOf fltInit == some ["main"]
 #guard coreRunF fltInit == some 24
 
+-- a compound assignment whose right operand calls a function that changes
+-- the object: the object is read after the call (§6.5.16.2p3); gcc and
+-- clang give the same values
+def callAsgs : List (String × Int) := [
+  ("static int x; static int g(void) { x = 10; return 1; } int main(void) { x = 1; x += g(); return x; }", 11),
+  ("static unsigned char x; static int g(void) { x = 250; return 10; } int main(void) { x = 1; x += g(); return x; }", 4),
+  ("static long long x; static int g(void) { x = 1LL << 40; return 1; } int main(void) { x = 1; x -= g(); return x == (1LL << 40) - 1; }", 1),
+  ("static _Bool x; static int g(void) { x = 0; return 0; } int main(void) { x = 1; x += g(); return x; }", 0),
+  ("static int a[4], *p; static int g(void) { p = a + 1; return 2; } int main(void) { p = a; p += g(); return p - a; }", 3),
+  ("static int a[4]; static int g(void) { a[2] = 40; return 2; } int main(void) { a[2] = 1; a[2] += g(); return a[2]; }", 42),
+  ("static struct { unsigned b : 5; } s; static int g(void) { s.b = 30; return 5; } int main(void) { s.b = 1; s.b += g(); return s.b; }", 3),
+  ("static struct t { int k; int b : 7; } s, *q = &s; static int g(void) { q->b = -30; q->k = 50; return 4; } int main(void) { q->b = 1; q->b += g(); q->k = 1; q->k -= g(); return q->k - q->b; }", 76),
+  ("int g(int *p) { *p = 40; return 2; } int main(void) { int x = 1; return x += g(&x); }", 42),
+  ("static int x; static int g(void) { x = 10; return 1; } int main(void) { int r; x = 1; r = x++; return r * 10 + (x += (g(), 2)); }", 22)]
+#guard callAsgs.all fun (src, v) => (lunitOf src).isSome && coreRunF src == some v
+-- the surface semantics gives 11 too, with functions that return 1 and
+-- change `a[0]` to 10, `p` to `a`, and `d` to 10.0
+def σg (σ : PEnv) (q : Pointer) (bs : List MemByte) : PEnv :=
+  { σ with
+    ids := fun y => if y == "chg" then some (.fn "chg" (.int .int) []) else σ.ids y
+    call := fun _ _ m => match m.storeBytes q bs bs.length with
+      | .ok m => .ok (some (.int 1), m)
+      | .error u => .error (.ub u) }
+/-- The value of the assignment and of its left operand after it. -/
+def gval (σ : PEnv) (m : Mem) (op : String) (l : Ast.Expr) : Option (SV × SV) :=
+  match qval dm σ m (.assign op l (call "chg" [])) with
+  | .ok (v, m, _) => (qval dm σ m l).toOption.map fun x => (v, x.1)
+  | .error _ => none
+#guard gval (σg σp arr.2.1 (Mem.encodeInt 4 10)) sm.1 "+=" (idx a (c 0)) matches some (.int 11, .int 11)
+#guard gval (σg σp arr.2.1 (Mem.encodeInt 4 10)) sm.1 "-=" (idx a (c 0)) matches some (.int 9, .int 9)
+#guard match gval (σg σp arr.2.2 (Mem.encodePtr 8 arr.2.1)) sm.1 "+=" p with
+  | some (.ptr q, .ptr q') => q.addr == pbase + 4 && q == q'
+  | _ => false
+#guard gval (σg σd md.2 (Mem.encodeInt 8 0x4024000000000000)) md.1 "+=" (.ident "d")
+  matches some (.flt .double 0x4026000000000000, .flt .double 0x4026000000000000)
+-- `g.a` and `pg->a`, 5 before, changed to 2
+#guard gval (σg σB bm.2.1 (Mem.encodeInt 1 106)) bm.1 "+=" (mem g' "a") matches some (.int 3, .int 3)
+#guard gval (σg σB bm.2.1 (Mem.encodeInt 1 106)) bm.1 "-=" (.member pg' true "a") matches some (.int 1, .int 1)
+-- the read is not sequenced after a modification by the operand itself
+#guard gval (σg σp arr.2.1 (Mem.encodeInt 4 10)) sm.1 "+=" (idx a (.postfix false (idx a (c 0)))) matches none
+#guard qval dm (σg σp arr.2.1 (Mem.encodeInt 4 10)) sm.1 (.assign "+=" (idx a (c 0))
+  (bin .add (call "chg" []) (asn (idx a (c 0)) (c 1)))) matches .error .unseq
+def fltCallAsgs : List (String × Int) := [
+  ("static double x; static double g(void) { x = 10; return 1; } int main(void) { x = 1; x += g(); return x; }", 11),
+  ("static float x; static int g(void) { x = 10; return 4; } int main(void) { x = 1; x /= g(); return x * 10; }", 25),
+  ("static int x; static double g(void) { x = 10; return 2.5; } int main(void) { x = 1; x -= g(); return x; }", 7)]
+#guard fltCallAsgs.all fun (src, v) => lunitOf src == some ["g", "main"] && coreRunF src == some v
+-- but the read and a modification by the operand itself stay unsequenced
+-- (§6.5p2)
+def unseqAsgs : List String := [
+  "int main(int x, char **v) { return x += (x = 2); }",
+  "int main(int x, char **v) { return x += (x = 2, 3); }",
+  "int main(int x, char **v) { return x += x++; }"]
+#guard unseqAsgs.all fun src => (lunitOf src).isSome && mainRet src == none
+
 end SemTests

@@ -158,8 +158,8 @@ theorem MEv.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     (hk : op.isShift = false → kr = ck) :
     MEv dm ctx env (.assignOp lk op ck post ce1 ce2) (.int lk) (fun m => do
       let p ← r1 m
-      let old ← readInt dm m lk p.toPtr
       let v ← r2 m
+      let old ← readInt dm m lk p.toPtr
       let res ← dm.arith op ck (dm.convert ck old) v.toInt
       let m' ← writeInt dm m lk p.toPtr (dm.convert lk res)
       pure (.int (if post then old else dm.convert lk res), m')) := by
@@ -167,8 +167,8 @@ theorem MEv.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
   obtain ⟨N2, hN2⟩ := h2
   refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
   obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
-  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
   obtain ⟨v, hv, hr⟩ := mbind_ok.1 hr
+  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
   obtain ⟨res, hres, hr⟩ := mbind_ok.1 hr
   obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
@@ -211,8 +211,8 @@ theorem MEv.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind
   refine ⟨N1 + N2 + 1, fun f hf m hm w m' hr => ?_⟩
   obtain ⟨p, hp, hr⟩ := mbind_ok.1 hr
   simp only [pupdate] at hr
-  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
   obtain ⟨x, hx, hr⟩ := mbind_ok.1 hr
+  obtain ⟨old, hold, hr⟩ := mbind_ok.1 hr
   obtain ⟨new, hnew, hr⟩ := mbind_ok.1 hr
   obtain ⟨m1, hm1, hr⟩ := mbind_ok.1 hr
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
@@ -261,8 +261,8 @@ theorem MEv.ptrAssignSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CTy
     (REv.neg hs.sane hc (REv.toKind hs.sane hc ht h2))).mono fun m hm x hx => ?_
   obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
   simp only [pupdate] at hx
-  obtain ⟨old, hold, hx⟩ := mbind_ok.1 hx
   obtain ⟨n, hn, hx⟩ := mbind_ok.1 hx
+  obtain ⟨old, hold, hx⟩ := mbind_ok.1 hx
   obtain ⟨new, hnew, hx⟩ := mbind_ok.1 hx
   cases hv : r2 m with
   | error u => simp [hv, Functor.map, Except.map] at hn
@@ -499,13 +499,13 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
             obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
             obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
             simp only [update, hsh, Bool.false_eq_true, ↓reduceIte] at hu
-            obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
             cases hpv : pval dm σ m r with
             | error u => simp [hpv, Functor.map, Except.map, bind, Except.bind] at hu
             | ok z =>
               simp only [hpv, Functor.map, Except.map] at hu
               obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
               cases hw
+              obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
               obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
               obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
               simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
@@ -518,13 +518,13 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
             obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
             obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
             simp only [update, hsh, ↓reduceIte] at hu
-            obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
             cases hpv : pval dm σ m r with
             | error u => simp [hpv, Functor.map, Except.map, bind, Except.bind] at hu
             | ok z =>
               simp only [hpv, Functor.map, Except.map] at hu
               obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
               cases hw
+              obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
               obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
               obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
               simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
@@ -597,10 +597,10 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
         obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
         simp only [update, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte] at hu
-        obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
         obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
         simp only [pure, Except.pure, Except.ok.injEq] at hw
         subst hw
+        obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
         obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
         obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu
@@ -660,10 +660,10 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
         obtain ⟨p, hp, hx⟩ := mbind_ok.1 hx
         obtain ⟨⟨y, m2⟩, hu, hx⟩ := mbind_ok.1 hx
         simp only [update, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte] at hu
-        obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
         obtain ⟨w, hw, hu⟩ := mbind_ok.1 hu
         simp only [pure, Except.pure, Except.ok.injEq] at hw
         subst hw
+        obtain ⟨old, h1', hu⟩ := mbind_ok.1 hu
         obtain ⟨res, hres, hu⟩ := mbind_ok.1 hu
         obtain ⟨m3, hm3, hu⟩ := mbind_ok.1 hu
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hu

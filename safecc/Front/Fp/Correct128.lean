@@ -32,6 +32,10 @@ def sigsQ : List (String × CType × List CType) := [
   ("sub128", ldTy, [ldTy, ldTy]),
   ("mul128", ldTy, [ldTy, ldTy]),
   ("div128", ldTy, [ldTy, ldTy]),
+  ("radd128", ldTy, [ldTy, ldTy]),
+  ("rsub128", ldTy, [ldTy, ldTy]),
+  ("rmul128", ldTy, [ldTy, ldTy]),
+  ("rdiv128", ldTy, [ldTy, ldTy]),
   ("eq128", .int .int, [ldTy, ldTy]),
   ("ne128", .int .int, [ldTy, ldTy]),
   ("lt128", .int .int, [ldTy, ldTy]),
@@ -354,7 +358,7 @@ theorem sigsQ_calls (hd : DmOk ctx.dm) (hL : LdOk ctx) {used : List String}
     rw [← he]
     exact h2.calls h1 hd (hl _ hm) (.inr hL) hv
   simp only [sigsQ, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hs
-  rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
+  rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
   · -- mk128
     refine ⟨_, C.mk128_calls hL (M Core.mk128 (by mem) rfl), rfl, fun args hlen hr v hv => ?_⟩
     match args, hlen with
@@ -385,6 +389,10 @@ theorem sigsQ_calls (hd : DmOk ctx.dm) (hL : LdOk ctx) {used : List String}
   · exact ⟨_, C.sub128_calls hL (M Core.sub128 (by mem) rfl), binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
   · exact ⟨_, C.mul128_calls hL (M Core.mul128 (by mem) rfl), binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
   · exact ⟨_, C.div128_calls hL (M Core.div128 (by mem) rfl), binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
+  · exact ⟨_, H Core.radd128 (M Core.radd128 (by mem) rfl) rfl (by decide) (C.add128_calls hL (C.closed _ (M Core.radd128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => radd128_ok hF h, binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
+  · exact ⟨_, H Core.rsub128 (M Core.rsub128 (by mem) rfl) rfl (by decide) (C.sub128_calls hL (C.closed _ (M Core.rsub128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => rsub128_ok hF h, binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
+  · exact ⟨_, H Core.rmul128 (M Core.rmul128 (by mem) rfl) rfl (by decide) (C.mul128_calls hL (C.closed _ (M Core.rmul128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => rmul128_ok hF h, binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
+  · exact ⟨_, H Core.rdiv128 (M Core.rdiv128 (by mem) rfl) rfl (by decide) (C.div128_calls hL (C.closed _ (M Core.rdiv128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => rdiv128_ok hF h, binQ_models fun a b v hv => by cases hv; exact conc_ldV _ _⟩
   · exact ⟨_, H Core.eq128 (M Core.eq128 (by mem) rfl) rfl (by decide) (C.cmp128_calls hL (C.closed _ (M Core.eq128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => eq128_ok hF h, binQ_models fun a b v hv => by cases hv; rfl⟩
   · exact ⟨_, H Core.ne128 (M Core.ne128 (by mem) rfl) rfl (by decide) (C.cmp128_calls hL (C.closed _ (M Core.ne128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => ne128_ok hF h, binQ_models fun a b v hv => by cases hv; rfl⟩
   · exact ⟨_, H Core.lt128 (M Core.lt128 (by mem) rfl) rfl (by decide) (C.cmp128_calls hL (C.closed _ (M Core.lt128 (by mem) rfl) _ (by mem) (by decide))) fun hF h => lt128_ok hF h, binQ_models fun a b v hv => by cases hv; rfl⟩

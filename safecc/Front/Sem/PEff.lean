@@ -156,6 +156,12 @@ def fbinOp (op : Ast.BinOp) (k : FloatKind) : Nat → Nat → FOp :=
   | some c => .cmp c k
   | none => .arith (((arithOf op).bind FArith.of).getD .add) k
 
+/-- The operation of an arithmetic operator (`fbinOp`), given the encoding
+of the right operand first: for a compound assignment, which evaluates it
+first (§6.5.16.2p3). -/
+def fbinOpR (op : Ast.BinOp) (k : FloatKind) : Nat → Nat → FOp :=
+  .arithR (((arithOf op).bind FArith.of).getD .add) k
+
 /-- The binary operator of a compound assignment (§6.5.16.2p3). -/
 def binOf : DataModel.ArithOp → Ast.BinOp
   | .mul => .mul | .div => .div | .rem => .rem | .add => .add | .sub => .sub
@@ -175,10 +181,10 @@ def fasgOk (l : Ast.Expr) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
 them a floating type, by `r1`, which gives the object that `E1`
 designates, and `rl` and `rr`, which give the values of `E1` and `E2`:
 `E1 = E1 op E2` (§6.5.16.2p3). That `E1` is evaluated once there makes no
-difference, as it has no side effect. The other exception of that clause is
-not followed yet: where `E2` calls a function that changes the object, the
-old value is read before the call, as for integers (`qupd`; "Known
-deviations", `docs/planning/08-open-work.md`). The operands are converted
+difference, as it has no side effect. The value of `E1` is read after `E2`
+is evaluated, as for integers (`qupd`), so that a function that `E2` calls
+does not run between the read and the store (§6.5.16.2p3); the operands are
+unsequenced all the same (`fpBin`). The operands are converted
 to the common real type (§6.3.1.8p1), and the result to the type of
 `E1` (§6.5.16.1p2, §6.3.1.4p1, §6.3.1.5p1). -/
 def fpAsg (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (r1 rl rr : Mem → Except Err (SV × Mem × BFoot)) :
@@ -186,8 +192,8 @@ def fpAsg (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (r1 rl rr : Mem → E
   let st := (σ.fpAt dm (.binary op l r)).fst
   qstore dm σ t false r1
     (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float (fcomTy t tr))))
-      (fpBin dm st (σ.fpAt dm l).fst (σ.fpAt dm r).fst (fcomTy t tr) (fbinOp op (fcomTy t tr)) t tr rl rr))
-    (fun _ m2 p v => do
+      (fpBin dm st (σ.fpAt dm r).fst (σ.fpAt dm l).fst (fcomTy t tr) (fbinOpR op (fcomTy t tr)) tr t rr rl))
+    (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)
@@ -784,7 +790,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       if op = "=" then
         qstore dm σ t false (fun m => qrun m l)
           (ptrConvRun dm (σ.fpAt dm r) t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
-          (fun _ m2 p v => do
+          (fun m2 p v => do
             let m' ← pstore dm σ m2 t p (match t with
               | .int k => .int (dm.convert k v.toInt)
               | _ => v)
@@ -796,8 +802,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
       else
         qstore dm σ t true (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r))
-          (fun m1 m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
-            m1 m2 p y) m
+          (fun m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
+            m2 p y) m
     | _ =>
       -- a simple or compound assignment to a bit-field
       match qbfE dm σ l, scratchPtr σ with
@@ -808,9 +814,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         else
           match compoundOf op with
           | some aop =>
-            qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
-              (qbfUpd dm aop (bfKind dm b.kind b.width) (kindOfCl (qty dm σ r)) (fun m => qrun m l)
-                (fun m => qrun m r >>= qconv dm σ (qty dm σ r))) m
+            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => pure (bfAddr dm σ e, m, {}))
+              (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
           | none => pure (.int 0, m, {})
       | _, _ =>
       -- through a pointer: the right operand first (§6.5.16p3)
@@ -834,14 +839,13 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           (fun m => qrun m l >>= qconv dm σ (qty dm σ l)) (fun m => pure (.int 1, m, {})) m
       else
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
-        (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m1 m2 p y) m
+        (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m2 p y) m
     | _ =>
       -- `++E` or `--E` on a bit-field: `E += 1` or `E -= 1` (§6.5.3.1p2)
       match qbfE dm σ l, scratchPtr σ with
       | some (e, b), some ps =>
-        qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
-          (qbfUpd dm (if dec then .sub else .add) (bfKind dm b.kind b.width) .int
-            (fun m => qrun m l) (fun m => pure (.int 1, m, {}))) m
+        qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => pure (bfAddr dm σ e, m, {}))
+          (fun m => qrun m l) (fun m => pure (.int 1, m, {})) m
       | _, _ =>
       match qbfAE dm σ l, scratchPtr σ with
       | some (e, b), some ps =>
@@ -852,7 +856,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     match qty dm σ l with
     | some (.lv t _) =>
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
-        (fun m1 m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m1 m2 p y) m
+        (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m2 p y) m
     | _ =>
       -- `E++` or `E--` on a bit-field (§6.5.2.4p2)
       match qbfE dm σ l, scratchPtr σ with

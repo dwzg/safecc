@@ -84,7 +84,8 @@ inductive Expr where
   `lhs` of type `t` (§6.5.16.1). The value is the stored value. -/
   | assign (t : CType) (lhs rhs : Expr)
   /-- Compound assignment `lhs op= rhs` on an integer lvalue of kind `lk`,
-  with operation kind `ck` (§6.5.16.2). The lvalue is evaluated once. If
+  with operation kind `ck` (§6.5.16.2). The lvalue is evaluated once, before
+  `rhs`, and the object is read after `rhs` (§6.5.16.2p3). If
   `post` is true, the value is the old value (`x++`, `x--`); otherwise it is
   the new value. -/
   | assignOp (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)

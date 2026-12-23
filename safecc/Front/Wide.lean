@@ -355,6 +355,30 @@ def simpleLv : Expr → Bool
   | .cast (.int _) (.int _) e => simpleLv e
   | _ => false
 
+/-- An lvalue for `l`, for which `simpleLv` holds, that designates the
+object that `l` designates now, also after something is stored: the values
+that `l` loads are kept in temporaries, by the assignments that are
+returned to be evaluated first. `none` if `l` loads a pointer. -/
+def holdLv : Expr → Option (M (List Expr × Expr))
+  | .member e k t f => (holdLv e).map fun a => do let (as, e) ← a; return (as, .member e k t f)
+  | .deref e => (holdLv e).map fun a => do let (as, e) ← a; return (as, .deref e)
+  | .decay e => (holdLv e).map fun a => do let (as, e) ← a; return (as, .decay e)
+  | .unop op k e => (holdLv e).map fun a => do let (as, e) ← a; return (as, .unop op k e)
+  | .cast s t e => (holdLv e).map fun a => do let (as, e) ← a; return (as, .cast s t e)
+  | .ptrAdd t e g => (holdLv e).bind fun a => (holdLv g).map fun b => do
+    let (as, e) ← a
+    let (bs, g) ← b
+    return (as ++ bs, .ptrAdd t e g)
+  | .binop op k e g => (holdLv e).bind fun a => (holdLv g).map fun b => do
+    let (as, e) ← a
+    let (bs, g) ← b
+    return (as ++ bs, .binop op k e g)
+  | .load (.int k) e => some do
+    let t ← temp (.int k)
+    return ([.assign (.int k) (.var t) (.load (.int k) e)], .load (.int k) (.var t))
+  | .load .. => none
+  | e => some (pure ([], e))
+
 /-- The low word of a translated wide integer. -/
 def lo (e : Expr) : M Expr := callH "lo" U [S] [e]
 
@@ -523,36 +547,34 @@ def expr : Expr → M Expr
     let r' ← expr r
     if !wide dm lk && !wide dm ck then
       return .assignOp lk op ck post l' (← if op.isShift then narrowCount dm r r' else pure r')
-    -- §6.5.16.2p3: the address once, then the old value, the right
-    -- operand, the operation at `ck` and the store, as the core
-    -- semantics orders them
+    -- §6.5.16.2p3: the address once, then the right operand, the old
+    -- value, the operation at `ck` and the store, as the core semantics
+    -- orders them. A right operand that may change something is kept in a
+    -- temporary, so that the object is read after it
     let T := ty dm (.int lk)
+    let quiet := simpleLv r
+    let (keep, rv) ← (if quiet then pure ([], r') else do
+      let Tr := ty dm (.int ((kindOf r).getD ck))
+      let t ← temp Tr
+      pure ([.assign Tr (.var t) r'], .load Tr (.var t)) : M (List Expr × Expr))
+    -- an lvalue whose evaluation changes nothing needs no pointer to its
+    -- object: it is evaluated twice, with the values it loads kept if the
+    -- right operand may change them
+    let held : Option (M (List Expr × Expr)) :=
+      if !simpleLv l' then none else if quiet then some (pure ([], l')) else holdLv l'
+    let (addr, obj) ← held.getD do
+      let pt : CType := .pointer {} T
+      let p ← temp pt
+      return ([.assign pt (.var p) (.addrOf l')], .deref (.load pt (.var p)))
     let new (old : Expr) : M Expr := do
       let a ← cast dm (.int lk) (.int ck) old
-      cast dm (.int ck) (.int lk) (← arith dm op ck a r' r)
-    -- an lvalue whose evaluation changes nothing needs no pointer to its
-    -- object: it is evaluated twice, both times before the right operand,
-    -- and the old value is still read before the right operand is
-    -- evaluated
-    if simpleLv l' then
-      if post then
-        let o ← temp T
-        let n ← new (.load T (.var o))
-        return .comma (.assign T (.var o) (.load T l'))
-          (.comma (.assign T l' n) (.load T (.var o)))
-      else
-        return .assign T l' (← new (.load T l'))
-    let pt : CType := .pointer {} T
-    let p ← temp pt
-    let obj : Expr := .deref (.load pt (.var p))
-    let setp : Expr := .assign pt (.var p) (.addrOf l')
-    if post then
+      cast dm (.int ck) (.int lk) (← arith dm op ck a rv r)
+    let body ← (if post then do
       let o ← temp T
       let n ← new (.load T (.var o))
-      return .comma setp (.comma (.assign T (.var o) (.load T obj))
-        (.comma (.assign T obj n) (.load T (.var o))))
-    else
-      return .comma setp (.assign T obj (← new (.load T obj)))
+      pure (.comma (.assign T (.var o) (.load T obj)) (.comma (.assign T obj n) (.load T (.var o))))
+    else do pure (.assign T obj (← new (.load T obj))) : M Expr)
+    return (addr ++ keep).foldr .comma body
   | .ptrAssignAdd elem post l n => do
     let l' ← expr l
     let n' ← expr n
