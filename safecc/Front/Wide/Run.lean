@@ -15,16 +15,11 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-/-- The stops that the lowered program may have where the core program has
-a result. It runs out of memory: the calls of the functions for 64-bit
-integers need room (§5.2.4.1). Or an operation on a pointer is undefined
-because of the object the pointer belongs to: a 64-bit integer that is
-read from the bytes of a pointer is a structure in the lowered program,
-whose bytes keep the provenance. -/
+/-- The stop that the lowered program may have where the core program has
+a result: it runs out of memory, since the calls of the functions for
+64-bit integers need room (§5.2.4.1). -/
 def Lim : Stop → Prop
   | .outOfMemory => True
-  | .ub .deadObject | .ub .invalidDeref | .ub .outOfBounds | .ub .arithNoObject
-  | .ub .subDifferentObjects | .ub .cmpDifferentObjects | .ub .notAFunction => True
   | _ => False
 
 /-- With enough fuel, `c` ends from the memory `m` as `P` says, or at a

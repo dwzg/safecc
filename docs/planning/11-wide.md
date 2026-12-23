@@ -18,8 +18,7 @@ same platform. If `main` of `p1` returns `v`, with enough fuel, and leaves
 the events `evs`, then the run of `low` with enough fuel
 
 1. returns `v` and leaves the events `evs`, or
-2. stops at a *limit* (`Lim`): it is out of memory, or an operation on a
-   pointer fails because of the pointer's provenance.
+2. runs out of memory (`Lim`).
 
 The direction is that of all passes: the source is defined, so the target
 does the same. There is nothing to say about a source with undefined
@@ -28,29 +27,53 @@ signed overflow, a shift by 64, a division by zero, `INT64_MIN / -1`.
 
 ### Why there is a second case
 
-* **Memory.** A call of a function takes a frame and room for its objects
-  (`Platform.frameRoom`, `Mem.fits`). The core program has an operator
-  there, which takes none. So `low` may run out of memory where `p1` does
-  not (§5.2.4.1). For floating-point arithmetic the same thing is in the
-  semantics as a storage (`callStore`); here it is a case of the result.
-* **Provenance.** An integer that is read from the bytes of a pointer
-  (through a union, or a pointer to `long long`) has no provenance in the
-  core semantics (`Mem.decodeInt`). In `low` the same read is one of a
-  structure, whose value is its bytes, and they keep the provenance. If
-  they are stored and read as a pointer again, the pointer of `p1` has
-  none and the one of `low` may have that of an object. When the lifetime
-  of that object has ended, a comparison `p == 0` is undefined in `low`
-  (§6.2.4p2) and not in `p1`. The addresses are the same, and so is what
-  the machine does. The proof relates pointers by their address alone, so
-  it says nothing about which provenance `low` has: only that a fault of
-  this kind is the one thing that can differ.
+A call of a function takes a frame and room for its objects
+(`Platform.frameRoom`, `Mem.fits`). The core program has an operator
+there, which takes none. So `low` may run out of memory where `p1` does
+not (§5.2.4.1). For floating-point arithmetic the same thing is in the
+semantics as a storage (`callStore`); here it is a case of the result.
 
-The theorem for the executable has the hypothesis that the run of `low`
-does not stop at a limit. Limits of provenance can be looked for by running
-`low` in the interpreter (`safecc --run-lowered`); those of memory cannot,
-since that run is not on the platform of the layout. Arithmetic, conversions, missing
-returns, wrong calls and ill-formed programs are not among the limits: a
-lowering that made undefined arithmetic would make the theorem false.
+Arithmetic, conversions, pointers, missing returns, wrong calls and
+ill-formed programs are not among the cases: a lowering that made
+undefined arithmetic would make the theorem false.
+
+### Pointers that went through a 64-bit integer
+
+An integer that is read from the bytes of a pointer (through a union, or a
+pointer to `long long`) has no provenance in the core semantics
+(`Mem.decodeInt`). In `low` the same read is one of a structure, whose
+value is its bytes, and they keep the provenance. If they are stored and
+read as a pointer again, the pointer of `p1` has none and the one of `low`
+may have that of an object. This is the only way in which the two come
+apart, and the relation says so: a provenance that a pointer or a byte has
+in `p1` it has in `low` too, and one without may have some in `low`.
+
+For most operations that is enough. An access, `p + n`, `p - q` and
+`p < q` are undefined in `p1` for a pointer without provenance, so there is
+nothing to show. Three things remain.
+
+* **`p == q`, `!p`, `if (p)`** are defined in `p1`, and undefined in `low`
+  when the object has ended (§6.2.4p2). The lowering compares the
+  addresses, `(unsigned)p == (unsigned)q`.
+* **A volatile access to a register of a device** asks for a pointer
+  without provenance (`Interp.isDeviceAccess`). The lowering makes the
+  pointer anew from its address (`freshE`): for a register it has no
+  provenance then, and for an object it has the right one (TS 6010, the
+  conversion exposes the object). Both changes cost a register move or
+  nothing: the executables of `tests/` for RV32 grow by at most 2 %, and
+  most of them not at all.
+* **A pointer whose bytes have different origins** gets a provenance from
+  its address, if the object is exposed (`Mem.decodePtr`). In `low` these
+  bytes might agree, and give another object. Bytes of a pointer and bytes
+  that went through an integer come into one word only when a structure
+  is copied that is not aligned as a word: all else that is copied is
+  whole words, or shorter integers, which have no provenance on either
+  side. So
+  the relation knows for every word which of the two kinds it is
+  (`BsR.word`). `okProg` asks for one of two things: that no structure or
+  union whose alignment is below 4 is copied as a whole, or that no
+  pointer is converted to an integer, so that no object is ever exposed.
+  Of the programs of `tests/` that the lowering changes, none does both.
 
 ## What is related to what
 
@@ -71,10 +94,12 @@ lowering that made undefined arithmetic would make the theorem false.
   that are not in the image are dead. The identifiers differ, since
   the dead objects of the calls take some.
 * **Bytes.** The same value; what is indeterminate in `p1` may have any
-  value in `low`; the provenance may differ.
+  value in `low`; the provenance is the counterpart (`f`) of the one in
+  `p1`, or there is none in `p1`.
 * **Values.** An integer of 32 bits or less: itself. A 64-bit integer `x`:
   8 bytes with the value of `x` modulo `2^64`. A pointer: one with
-  the same address. A structure: related bytes.
+  the same address and the counterpart of its provenance, if it has one. A
+  structure: related bytes.
 * **Types.** `ty t` has the size and the alignment of `t`: the structure of
   two words has the alignment 8. So layouts, offsets, array strides and
   the initial memory are the same.
@@ -154,7 +179,9 @@ All files are in `safecc/Front/Wide`.
 `Wide.okProg` (`Ok.lean`) is computable. It asks for what the elaborator
 gives anyway (the type a conversion names is that of its operand, the two
 arms of `?:` have one type, no floating types, which `Fp.coreProgram` has
-replaced), and excludes volatile objects of 64 bits. The tests of
+replaced, no object of 2 GB or more), and excludes volatile objects of 64
+bits, and programs that both copy structures of an alignment below 4 and
+convert pointers to integers (above). The tests of
 `safecc_tests/Wide.lean` compute it for each of their programs.
 
 ## The hypotheses of the end-to-end theorem
@@ -168,7 +195,7 @@ replaced), and excludes volatile objects of 64 bits. The tests of
   the lowering (`Wide.addedFuns`) before the others. By computation. The
   theorem says in its conclusion that the initializations succeed from it.
 * For a program that is changed, the statement about the process has the
-  premise that no run of the lowered program ends at a limit, for the
+  premise that no run of the lowered program runs out of memory, for the
   answers `I` of the devices it is about. One run that returns is enough
   (`Wide.no_limit`).
 
@@ -186,9 +213,5 @@ the kernel, up to the exit status of the process.
   about limits for memory from one on the C program, as `callStore` does
   for floating-point arithmetic. The functions do not recurse, so the
   bound is a constant for each.
-* **Provenance.** The second reason for the premise goes away if the
-  proof relates the provenance too, for programs that read no pointer as
-  a 64-bit integer, or if the core semantics reads provenance from the
-  bytes of any integer.
 * **The compiler with run-time checks** has a lowering of its own
   (`Checked.lean`). It is tested, not proved.

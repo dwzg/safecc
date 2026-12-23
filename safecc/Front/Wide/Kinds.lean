@@ -14,6 +14,8 @@ These are facts on the core program only.
 namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
+
+variable {md : Bool}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 
 /-- The value of a call of the type `fty`. -/
@@ -222,7 +224,7 @@ theorem enterFun_type {fty : CType} {fv : Value} {vs : List Value} {m m1 : Mem} 
             cases h4; rfl
           · cases h4
 
-theorem leaveFun_kind {fd : FunDef} (hok : okFn .ilp32 ctx.mainName fd = true) {ids : List AllocId} {o : Outcome}
+theorem leaveFun_kind {fd : FunDef} (hok : okFn .ilp32 ctx.tenv md ctx.mainName fd = true) {ids : List AllocId} {o : Outcome}
     (hrv : ∀ v, o = .ret (some v) → fd.ret ≠ .void) {m m1 : Mem} {v : Value}
     (h : leaveFun ctx fd ids o m = .ok (v, m1)) : KT fd.ret v := by
   simp only [okFn, Bool.and_eq_true] at hok
@@ -273,15 +275,15 @@ theorem leaveFun_kind {fd : FunDef} (hok : okFn .ilp32 ctx.mainName fd = true) {
   | goto l => cases h
 
 /-- What holds of all evaluations with the fuel `n`. -/
-structure Src (ctx : Ctx Stmt) (n : Nat) : Prop where
-  rv : ∀ {env : Env} {e : Expr} {m m1 : Mem} {v : Value}, okE .ilp32 e = true →
+structure Src (md : Bool) (ctx : Ctx Stmt) (n : Nat) : Prop where
+  rv : ∀ {env : Env} {e : Expr} {m m1 : Mem} {v : Value}, okE .ilp32 ctx.tenv md e = true →
     evalRv ctx env n e m = .ok (v, m1) → KR e v
-  args : ∀ {env : Env} {es : List Expr} {m m1 : Mem} {vs : List Value}, okEs .ilp32 es = true →
+  args : ∀ {env : Env} {es : List Expr} {m m1 : Mem} {vs : List Value}, okEs .ilp32 ctx.tenv md es = true →
     evalArgs ctx env n es m = .ok (vs, m1) → ∀ ps, fitsAll .ilp32 ps es = true → Fits ps vs
   call : ∀ {fty : CType} {fv : Value} {vs : List Value} {m m1 : Mem} {v : Value}, tyOk fty = true →
     callFun ctx n fty fv vs m = .ok (v, m1) → KTf fty v
   exec : ∀ {rv : Bool} {env : Env} {s : Stmt} {tgt : Option Label} {m m1 : Mem} {o : Outcome},
-    okS .ilp32 rv s = true → execStmt ctx env n s tgt m = .ok (o, m1) → ∀ v, o = .ret (some v) → rv = true
+    okS .ilp32 ctx.tenv md rv s = true → execStmt ctx env n s tgt m = .ok (o, m1) → ∀ v, o = .ret (some v) → rv = true
 
 /-- The kind of an lvalue conversion or an assignment. -/
 theorem kr_of {t : CType} {e : Expr} {v : Value} (hk : kindOf e = match t with | .int k => some k | _ => none)
@@ -300,8 +302,8 @@ theorem kr_of {t : CType} {e : Expr} {v : Value} (hk : kindOf e = match t with |
 theorem KR.eq {e e' : Expr} {v : Value} (h : KR e v) (hk : kindOf e' = kindOf e) : KR e' v := by
   cases v <;> first | trivial | (show kindOf _ = _; rw [hk]; exact h)
 
-theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨ okFn .ilp32 ctx.mainName fd = true)
-    {n : Nat} (ih : Src ctx n) : Src ctx (n + 1) where
+theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨ okFn .ilp32 ctx.tenv md ctx.mainName fd = true)
+    {n : Nat} (ih : Src md ctx n) : Src md ctx (n + 1) where
   rv := fun {env e m m1 v} hok h => by
     cases e with
     | intConst k x =>
@@ -313,7 +315,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       rw [evalRv] at h
       simp only [okE, Bool.and_eq_true] at hok
       obtain ⟨q, m2, -, h2⟩ := bindM_ok h
-      exact kr_of (by cases t <;> rfl) (loadVal_kind hok.1 (act_ok h2))
+      exact kr_of (by cases t <;> rfl) (loadVal_kind hok.1.1 (act_ok h2))
     | addrOf e | decay e =>
       rw [evalRv] at h; obtain ⟨q, m2, -, h2⟩ := bindM_ok h; cases h2; rfl
     | unop op k e =>
@@ -390,7 +392,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       simp only [okE, Bool.and_eq_true] at hok
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
       obtain ⟨c, m3, -, h⟩ := bindM_ok h
-      exact kr_of (by cases t <;> rfl) (assignVal_kind hok.1.1.1 (act_ok h))
+      exact kr_of (by cases t <;> rfl) (assignVal_kind hok.1.1.1.1 (act_ok h))
     | assignOp lk op ck post l r =>
       rw [evalRv] at h
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
@@ -455,7 +457,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       unfold Dummy at hd
       rw [Fun.type, hd] at hty
       simp [tyOk, S] at hty
-    · have hs : okS .ilp32 (r.1.ret != .void) r.1.body = true := by
+    · have hs : okS .ilp32 ctx.tenv md (r.1.ret != .void) r.1.body = true := by
         simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.2
       exact ⟨_, _, _, rfl, leaveFun_kind hok (fun v hv => by simpa using ih.exec hs h2 v hv) (act_ok h4)⟩
   exec := fun {rv env s tgt m m1 o} hok h v hv => by
@@ -475,7 +477,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
         · cases h2
       | _ => cases h2 <;> exact hd h1
     -- what a loop does after its body, and what a sequence does after its first part
-    have hafter : ∀ {b : Stmt} {t : Option Label} {k : M Outcome} {m m2 : Mem}, okS .ilp32 rv b = true →
+    have hafter : ∀ {b : Stmt} {t : Option Label} {k : M Outcome} {m m2 : Mem}, okS .ilp32 ctx.tenv md rv b = true →
         (execStmt ctx env n b t >>= fun o =>
           match o with
           | .normal | .cont => k
@@ -488,7 +490,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       | cont => exact hk h2
       | brk => cases h2
       | _ => cases h2 <;> exact ih.exec hb h1 v rfl
-    have hseq : ∀ {a b : Stmt} {t : Option Label} {m m2 : Mem}, okS .ilp32 rv a = true → okS .ilp32 rv b = true →
+    have hseq : ∀ {a b : Stmt} {t : Option Label} {m m2 : Mem}, okS .ilp32 ctx.tenv md rv a = true → okS .ilp32 ctx.tenv md rv b = true →
         (execStmt ctx env n a t >>= fun o =>
           match o with
           | .normal => execStmt ctx env n b none
@@ -500,7 +502,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
     rw [execStmt.eq_def] at h
     refine hwrap h fun {m2} h => ?_
     have hstep : ∀ {st : Option Expr} {c : Option Expr} {b : Stmt} {m2 m3 : Mem},
-        okS .ilp32 rv (.for c st b) = true → (match st with
+        okS .ilp32 ctx.tenv md rv (.for c st b) = true → (match st with
           | some st' => do
             let _ ← evalRv ctx env n st'
             execStmt ctx env n (.for c st b) none
@@ -539,7 +541,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
         · rw [ite_eq_left hl] at h; exact ih.exec hok.1.2 h v rfl
         · rw [ite_eq_right hl] at h; exact ih.exec hok.2 h v rfl
     | «while» c b =>
-      have hb : okS .ilp32 rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
+      have hb : okS .ilp32 ctx.tenv md rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
       cases tgt with
       | none =>
         obtain ⟨x, m3, -, h⟩ := bindM_ok h
@@ -549,7 +551,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
         | false => cases h
       | some l => exact hafter hb h fun h => ih.exec hok h v rfl
     | doWhile b c =>
-      have hb : okS .ilp32 rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
+      have hb : okS .ilp32 ctx.tenv md rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
       refine hafter hb h fun h => ?_
       obtain ⟨x, m3, -, h⟩ := bindM_ok h
       obtain ⟨t, m4, -, h⟩ := bindM_ok h
@@ -557,7 +559,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       | true => exact ih.exec hok h v rfl
       | false => cases h
     | «for» c st b =>
-      have hb : okS .ilp32 rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
+      have hb : okS .ilp32 ctx.tenv md rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
       cases c with
       | none => exact hafter hb h fun h => hstep hok h
       | some c =>
@@ -615,8 +617,8 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       | some l => cases h
 
 /-- **Values have the kinds that the translation takes them to have.** -/
-theorem src (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨ okFn .ilp32 ctx.mainName fd = true) :
-    ∀ n, Src ctx n
+theorem src (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨ okFn .ilp32 ctx.tenv md ctx.mainName fd = true) :
+    ∀ n, Src md ctx n
   | 0 => { rv := fun _ h => (by rw [evalRv] at h; cases h)
            args := fun _ h => (by rw [evalArgs] at h; cases h)
            call := fun _ h => (by rw [callFun] at h; cases h)

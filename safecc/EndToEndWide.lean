@@ -151,16 +151,14 @@ theorem driver_compile_exit_wide_st {t : Target} {path : String} {tu : Ast.Trans
 /-- **The C source to the process, for the program that the driver hands
 to the compiler, 64-bit integers on RV32 included** (§5.1.2.2.3). As
 `driver_compile_exit_init`, where on a target with registers of 32 bits
-the program may have integers of 64 bits and arithmetic on them, but no
-volatile objects of that size (`hw`; `Wide.okProg` asks nothing else of a
-program that the elaborator gives). The functions of the lowering
-(`Wide.addedFuns`) are in the memory the program starts with. For a
-program that the lowering changes (`Wide.changes`) the statement about the
-process has one hypothesis more: no run of the lowered program ends at a
-limit (`Wide.Lim`): it has room for its objects and frames, of which it
-has more than the C program (§5.2.4.1), and it uses no pointer that it got
-from an integer of 64 bits in a way that depends on where it came from
-(TS 6010). -/
+the program may have integers of 64 bits and arithmetic on them (`hw`;
+`Wide.okProg` leaves out volatile objects of that size, and programs that
+both convert pointers to integers and copy structures whose alignment is
+below 4). The functions of the lowering (`Wide.addedFuns`) are in the
+memory the program starts with. For a program that the lowering changes
+(`Wide.changes`) the statement about the process has one hypothesis more:
+no run of the lowered program runs out of memory (`Wide.Lim`), of which it
+needs more than the C program (§5.2.4.1). -/
 theorem driver_compile_exit_wide {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}

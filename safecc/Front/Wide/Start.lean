@@ -20,6 +20,8 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
+variable {st : Bool}
+
 /-! ## Initializers -/
 
 theorem writeAt_append (l : List MemByte) (off : Nat) (as bs : List MemByte) (h : off + as.length ≤ l.length) :
@@ -220,7 +222,7 @@ theorem forIn_ofAll {dm : DataModel} {gl fp : List (Ident × Pointer)} :
 starts. -/
 theorem startup_low {cs : List CompositeDef} {gs : List GlobalVar} {ns : List Ident} {pf : Platform} {r' : Startup}
     (ht : ∀ d ∈ cs, d.tag ≠ tag) (hc : cs.all (fun d => d.members.all fun m => tyOk m.ty) = true)
-    (hg : gs.all (fun g => tyOk g.ty) = true)
+    (hg : ∀ g ∈ gs, tyOk g.ty = true)
     (h : startup .ilp32 32 (sDef .ilp32 :: cs.map (defn .ilp32)) (gs.map (global .ilp32)) ns pf = .ok r') :
     ∃ r, startup .ilp32 32 cs gs ns pf = .ok r ∧ r' = { r with tenv := envLow r.tenv } ∧ NoTag r.tenv := by
   obtain ⟨f1, f2⟩ := fold_all ht hc
@@ -238,7 +240,7 @@ theorem startup_low {cs : List CompositeDef} {gs : List GlobalVar} {ns : List Id
     rename_i hdev
     rw [ite_eq_right hdev]
     rw [Fp.forIn_map_congr (f := global .ilp32) gs _ (fun g hgm s => by
-      have := ty_size hE g.ty (List.all_eq_true.1 hg g hgm)
+      have := ty_size hE g.ty (hg g hgm)
       simp only [global, this]
       rfl)] at h
     split at h
@@ -303,24 +305,42 @@ theorem startup_low {cs : List CompositeDef} {gs : List GlobalVar} {ns : List Id
 
 /-! ## The memory of start-up -/
 
-/-- The memory `m` of start-up, whose functions are the allocations `ids`. -/
-structure StartMem (pf : Platform) (ids : List AllocId) (m : Mem) : Prop where
+theorem mem_lookup {α β : Type} [BEq α] [LawfulBEq α] {x : α} {b : β} : ∀ {l : List (α × β)},
+    l.lookup x = some b → (x, b) ∈ l
+  | (a, c) :: l, h => by
+    rw [List.lookup_cons] at h
+    split at h
+    · rename_i e; cases h; rw [eq_of_beq e]; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_lookup h)
+
+
+/-- The memory `m` of start-up, whose functions are the allocations `ids`,
+and the pointers `ps` to objects and functions. -/
+structure StartMem (pf : Platform) (ids : List AllocId) (ps : List (Ident × Pointer)) (m : Mem) : Prop where
   limit : m.limit = pf.limit (2 ^ 32)
   live : ∀ a ∈ m.allocs, a.live = true
   top : ∀ a ∈ m.allocs, a.base + a.size < m.limit
+  small : ∀ a ∈ m.allocs, a.size < 2147483648
+  unexp : ∀ a ∈ m.allocs, a.exposed = false
   funs : ∀ i ∈ ids, ∃ a n, m.allocs[i]? = some a ∧ a.kind = .function n
+  bytes : ∀ a ∈ m.allocs, ∀ v i, MemByte.byte v (.alloc i) ∈ a.bytes → i < m.allocs.length
+  ptrs : ∀ e ∈ ps, ∃ i, e.2.prov = .alloc i ∧ i < m.allocs.length
 
-theorem StartMem.alloc {pf : Platform} {ids : List AllocId} {m m' : Mem} {k : AllocKind} {s a : Nat} {ro : Bool}
-    {init : List MemByte} {id : AllocId} (h : StartMem pf ids m) (ha : m.alloc k s a ro init = some (m', id)) :
-    StartMem pf ids m' ∧ ∃ b, m'.allocs[id]? = some b ∧ b.kind = k := by
+/-- No byte has a provenance. -/
+def NoProv (bs : List MemByte) : Prop := ∀ v i, MemByte.byte v (.alloc i) ∉ bs
+
+theorem StartMem.alloc {pf : Platform} {ids : List AllocId} {ps : List (Ident × Pointer)} {m m' : Mem} {k : AllocKind}
+    {s a : Nat} {ro : Bool} {init : List MemByte} {id : AllocId} (h : StartMem pf ids ps m) (hs : s < 2147483648)
+    (hi : NoProv init) (ha : m.alloc k s a ro init = some (m', id)) :
+    StartMem pf ids ps m' ∧ id < m'.allocs.length ∧ ∃ b, m'.allocs[id]? = some b ∧ b.kind = k := by
   unfold Mem.alloc at ha
   dsimp only at ha
   split at ha
   · rename_i hfit
     cases ha
     simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hfit
-    refine ⟨⟨h.limit, fun x hx => ?_, fun x hx => ?_, fun i hi => ?_⟩, _,
-      by rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl, rfl⟩
+    refine ⟨⟨h.limit, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun i hi => ?_,
+      fun x hx v i hv => ?_, fun e he => ?_⟩, by simp, _, by rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl, rfl⟩
     · rcases List.mem_append.1 hx with hx | hx
       · exact h.live x hx
       · rw [List.mem_singleton] at hx; subst hx; rfl
@@ -330,134 +350,233 @@ theorem StartMem.alloc {pf : Platform} {ids : List AllocId} {m m' : Mem} {k : Al
         have := hfit.1.2
         dsimp only at this ⊢
         omega
+    · rcases List.mem_append.1 hx with hx | hx
+      · exact h.small x hx
+      · rw [List.mem_singleton] at hx; subst hx
+        dsimp only; omega
+    · rcases List.mem_append.1 hx with hx | hx
+      · exact h.unexp x hx
+      · rw [List.mem_singleton] at hx; subst hx; rfl
     · obtain ⟨b, n, h1, h2⟩ := h.funs i hi
       exact ⟨b, n, by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 h1).1]; exact h1, h2⟩
+    · simp only [List.length_append, List.length_singleton]
+      rcases List.mem_append.1 hx with hx | hx
+      · exact Nat.lt_succ_of_lt (h.bytes x hx v i hv)
+      · rw [List.mem_singleton] at hx; subst hx
+        rcases List.mem_append.1 (List.mem_of_mem_take hv) with hv | hv
+        · exact absurd hv (hi v i)
+        · cases (List.eq_of_mem_replicate hv)
+    · obtain ⟨i, h1, h2⟩ := h.ptrs e he
+      exact ⟨i, h1, by simp only [List.length_append, List.length_singleton]; exact Nat.lt_succ_of_lt h2⟩
   · cases ha
 
-theorem StartMem.store {pf : Platform} {ids : List AllocId} {m m' : Mem} {p : Pointer} {bs : List MemByte}
-    (h : StartMem pf ids m) (hs : m.storeBytes p bs 1 = .ok m') : StartMem pf ids m' := by
+theorem StartMem.store {pf : Platform} {ids : List AllocId} {ps : List (Ident × Pointer)} {m m' : Mem} {p : Pointer}
+    {bs : List MemByte} (h : StartMem pf ids ps m)
+    (hb : ∀ v i, MemByte.byte v (.alloc i) ∈ bs → i < m.allocs.length) (hs : m.storeBytes p bs 1 = .ok m') :
+    StartMem pf ids ps m' := by
   obtain ⟨id, a, -, ha, hl, hk, -, -, -, rfl⟩ := storeBytes_iff.1 hs
   have hm := List.mem_of_getElem? ha
-  refine ⟨h.limit, fun x hx => ?_, fun x hx => ?_, fun i hi => ?_⟩
+  refine ⟨h.limit, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun i hi => ?_,
+    fun x hx v i hv => ?_, fun e he => ?_⟩
   · rcases List.mem_or_eq_of_mem_set hx with hx | rfl
     · exact h.live x hx
     · exact hl
   · rcases List.mem_or_eq_of_mem_set hx with hx | rfl
     · exact h.top x hx
     · exact h.top a hm
+  · rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+    · exact h.small x hx
+    · exact h.small a hm
+  · rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+    · exact h.unexp x hx
+    · exact h.unexp a hm
   · obtain ⟨b, n, h1, h2⟩ := h.funs i hi
     by_cases hii : id = i
     · subst hii; rw [ha] at h1; cases h1; rw [hk] at h2; cases h2
     · exact ⟨b, n, (List.getElem?_set_ne hii).trans h1, h2⟩
+  · simp only [List.length_set]
+    rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+    · exact h.bytes x hx v i hv
+    · unfold Mem.writeAt at hv
+      rcases List.mem_append.1 hv with hv | hv
+      · rcases List.mem_append.1 hv with hv | hv
+        · exact h.bytes a hm v i (List.mem_of_mem_take hv)
+        · exact hb v i hv
+      · exact h.bytes a hm v i (List.mem_of_mem_drop hv)
+  · simpa only [List.length_set] using h.ptrs e he
 
-theorem StartMem.readOnly {pf : Platform} {ids : List AllocId} {m : Mem} (h : StartMem pf ids m) (id : AllocId) :
-    StartMem pf ids { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } := by
+theorem StartMem.readOnly {pf : Platform} {ids : List AllocId} {ps : List (Ident × Pointer)} {m : Mem}
+    (h : StartMem pf ids ps m) (id : AllocId) :
+    StartMem pf ids ps { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } := by
   have key : ∀ x ∈ m.allocs.modify id (fun a => { a with readOnly := true }),
-      ∃ a ∈ m.allocs, x.live = a.live ∧ x.base = a.base ∧ x.size = a.size := fun x hx => by
+      ∃ a ∈ m.allocs, x.live = a.live ∧ x.base = a.base ∧ x.size = a.size ∧ x.bytes = a.bytes ∧ x.exposed = a.exposed := fun x hx => by
     obtain ⟨j, hj, e⟩ := List.getElem_of_mem hx
     simp only [List.getElem_modify] at e
     have hj' : j < m.allocs.length := by simpa using hj
     refine ⟨m.allocs[j], List.getElem_mem hj', ?_⟩
-    split at e <;> subst e <;> exact ⟨rfl, rfl, rfl⟩
-  refine ⟨h.limit, fun x hx => ?_, fun x hx => ?_, fun i hi => ?_⟩
+    split at e <;> subst e <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨h.limit, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, fun i hi => ?_,
+    fun x hx v i hv => ?_, fun e he => ?_⟩
   · obtain ⟨a, ha, e, -⟩ := key x hx; rw [e]; exact h.live a ha
-  · obtain ⟨a, ha, -, e1, e2⟩ := key x hx; rw [e1, e2]; exact h.top a ha
+  · obtain ⟨a, ha, -, e1, e2, -⟩ := key x hx; rw [e1, e2]; exact h.top a ha
+  · obtain ⟨a, ha, -, -, e2, -⟩ := key x hx; rw [e2]; exact h.small a ha
+  · obtain ⟨a, ha, -, -, -, -, e⟩ := key x hx; rw [e]; exact h.unexp a ha
   · obtain ⟨b, n, h1, h2⟩ := h.funs i hi
-    simp only [List.getElem?_modify, h1]
+    simp only [List.getElem?_modify, h1, Option.map_some]
     refine ⟨_, n, rfl, ?_⟩
     split <;> exact h2
+  · obtain ⟨a, ha, -, -, -, e, -⟩ := key x hx
+    rw [e] at hv
+    simpa only [List.length_modify] using h.bytes a ha v i hv
+  · simpa only [List.length_modify] using h.ptrs e he
+
+theorem noProv_int (s : Nat) (x : Int) : NoProv (Mem.encodeInt s x) := by
+  intro v i h
+  obtain ⟨w, -, e⟩ := List.mem_map.1 h
+  cases e
+
+theorem prov_ptr {s : Nat} {p : Pointer} {v : UInt8} {i : AllocId} (h : MemByte.byte v (.alloc i) ∈ Mem.encodePtr s p) :
+    p.prov = .alloc i := by
+  obtain ⟨w, -, e⟩ := List.mem_map.1 h
+  injection e
 
 /-- Start-up gives such a memory (§5.1.2, §6.7.9p10). -/
 theorem startup_mem {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
-    {r : Startup} (h : startup dm 32 cs gs fs pf = .ok r) : StartMem pf r.funIds r.mem := by
+    {r : Startup} (hsz : ∀ g ∈ gs, ∀ s a, sizeAlign dm r.tenv g.ty = some (s, a) → s < 2147483648)
+    (h : startup dm 32 cs gs fs pf = .ok r) : StartMem pf r.funIds (r.globals ++ r.funPtrs) r.mem := by
   unfold startup at h
   simp only [bind, Except.bind] at h
   split at h
   · cases h
+  rename_i E hE
   split at h
   · cases h
   split at h
   · cases h
   rename_i v1 hv1
-  have g1 : StartMem pf [] v1.1 := by
-    refine Compiler.RegStart.forIn_inv gs (fun s => StartMem pf [] s.1) ?_ _ _
-      ⟨rfl, fun _ h => by simp [Mem.empty] at h, fun _ h => by simp [Mem.empty] at h, fun _ h => by cases h⟩ hv1
-    intro g s r hs' hf
-    split at hf
-    · split at hf
-      · rename_i m' id hal
-        cases hf
-        exact (hs'.alloc hal).1
-      · cases hf
-    · cases hf
   split at h
   · cases h
   rename_i v2 hv2
-  have g2 : StartMem pf v2.2.2 v2.1 := by
-    refine Compiler.RegStart.forIn_inv fs (fun s => StartMem pf s.2.2 s.1) ?_ _ _ g1 hv2
-    intro f s r hs' hf
-    split at hf
-    · rename_i m' id hal
-      cases hf
-      obtain ⟨h1, b, h2, h3⟩ := hs'.alloc hal
-      refine ⟨h1.limit, h1.live, h1.top, fun i hi => ?_⟩
-      rcases List.mem_cons.1 hi with rfl | hi
-      · exact ⟨b, f, h2, h3⟩
-      · exact h1.funs i hi
-    · cases hf
   split at h
   · cases h
   rename_i v3 hv3
-  have g3 : StartMem pf v2.2.2 v3 := by
-    refine Compiler.RegStart.forIn_inv gs (fun s => StartMem pf v2.2.2 s) ?_ _ _ g2 hv3
+  split at h
+  · cases h
+  rename_i v4 hv4
+  cases h
+  dsimp only at hsz ⊢
+  have g1 : StartMem pf [] v1.2.1 v1.1 := by
+    refine Sem.forIn_inv (fun s : Mem × List (Ident × Pointer) × List (Ident × AllocId) => StartMem pf [] s.2.1 s.1)
+      _ _ _ _ (fun g hg s r hs' hf => ?_) ⟨rfl, fun _ h => by simp [Mem.empty] at h, fun _ h => by simp [Mem.empty] at h,
+        fun _ h => by simp [Mem.empty] at h, fun _ h => by simp [Mem.empty] at h, fun _ h => (by cases h), fun _ h => by simp [Mem.empty] at h,
+        fun _ h => (by cases h)⟩ hv1
+    split at hf
+    · rename_i s0 a0 hs0
+      split at hf
+      · rename_i m' id hal
+        cases hf
+        obtain ⟨h1, h2, -⟩ := hs'.alloc (hsz g hg _ _ hs0) (fun v i h => by cases List.eq_of_mem_replicate h) hal
+        refine ⟨_, rfl, h1.limit, h1.live, h1.top, h1.small, h1.unexp, h1.funs, h1.bytes, fun e he => ?_⟩
+        rcases List.mem_cons.1 he with rfl | he
+        · exact ⟨id, rfl, h2⟩
+        · exact h1.ptrs e he
+      · cases hf
+    · cases hf
+  have g2 : StartMem pf v2.2.2 (v1.2.1 ++ v2.2.1) v2.1 := by
+    refine Sem.forIn_inv (fun s : Mem × List (Ident × Pointer) × List AllocId => StartMem pf s.2.2 (v1.2.1 ++ s.2.1) s.1)
+      _ _ _ _ (fun f _ s r hs' hf => ?_) (by simpa using g1) hv2
+    split at hf
+    · rename_i m' id hal
+      cases hf
+      obtain ⟨h1, h2, b, h3, h4⟩ := hs'.alloc (by decide) (fun _ _ h => by cases h) hal
+      refine ⟨_, rfl, h1.limit, h1.live, h1.top, h1.small, h1.unexp, fun i hi => ?_, h1.bytes, fun e he => ?_⟩
+      · rcases List.mem_cons.1 hi with rfl | hi
+        · exact ⟨b, f, h3, h4⟩
+        · exact h1.funs i hi
+      · rcases List.mem_append.1 he with he | he
+        · exact h1.ptrs e (List.mem_append_left _ he)
+        · rcases List.mem_cons.1 he with rfl | he
+          · exact ⟨id, rfl, h2⟩
+          · exact h1.ptrs e (List.mem_append_right _ he)
+    · cases hf
+  have g3 : StartMem pf v2.2.2 (v1.2.1 ++ v2.2.1) v3 := by
+    refine Compiler.RegStart.forIn_inv gs (fun s => StartMem pf v2.2.2 (v1.2.1 ++ v2.2.1) s) ?_ _ _ g2 hv3
     intro g s r hs' hf
     split at hf
     · split at hf
       · cases hf
       · rename_i m' hin
         cases hf
-        refine Compiler.RegStart.forIn_inv g.init (fun s => StartMem pf v2.2.2 s) ?_ _ _ hs' hin
+        refine Compiler.RegStart.forIn_inv g.init (fun s => StartMem pf v2.2.2 (v1.2.1 ++ v2.2.1) s) ?_ _ _ hs' hin
         intro item s1 r1 hs1 hf1
         split at hf1
         · rename_i m2 hm2
           cases hf1
           split at hm2
-          · exact hs1.store hm2
-          · split at hm2
-            · exact hs1.store hm2
+          · exact hs1.store (fun v i h => absurd h (noProv_int _ _ v i)) hm2
+          · rename_i off x delta
+            split at hm2
+            · rename_i q hq
+              refine hs1.store (fun v i h => ?_) hm2
+              have hmem : ∃ e ∈ v1.2.1 ++ v2.2.1, e.2 = q := by
+                cases hg : v1.2.1.lookup x with
+                | some p =>
+                  simp only [hg, HOrElse.hOrElse, OrElse.orElse, Option.orElse] at hq
+                  cases hq
+                  exact ⟨(x, q), List.mem_append_left _ (mem_lookup hg), rfl⟩
+                | none =>
+                  simp only [hg, HOrElse.hOrElse, OrElse.orElse, Option.orElse] at hq
+                  exact ⟨(x, q), List.mem_append_right _ (mem_lookup hq), rfl⟩
+              obtain ⟨e, he, rfl⟩ := hmem
+              obtain ⟨j, h1, h2⟩ := hs1.ptrs e he
+              have := prov_ptr h
+              rw [show ({ e.2 with addr := _ } : Pointer).prov = e.2.prov from rfl, h1] at this
+              cases this; exact h2
             · cases hm2
         · cases hf1
     · cases hf
-  split at h
-  · cases h
-  rename_i v4 hv4
-  have g4 : StartMem pf v2.2.2 v4 := by
-    refine Compiler.RegStart.forIn_inv gs (fun s => StartMem pf v2.2.2 s) ?_ _ _ g3 hv4
-    intro g s r hs' hf
-    split at hf
-    · split at hf
-      · cases hf
-        exact hs'.readOnly _
-      · cases hf; exact hs'
+  refine Compiler.RegStart.forIn_inv gs (fun s => StartMem pf v2.2.2 (v1.2.1 ++ v2.2.1) s) ?_ _ _ g3 hv4
+  intro g s r hs' hf
+  split at hf
+  · split at hf
+    · cases hf
+      exact hs'.readOnly _
     · cases hf; exact hs'
-  cases h
-  exact g4
+  · cases hf; exact hs'
 
 /-- The memory of start-up is related to itself. -/
 theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
-    {r : Startup} {top : Nat} (hp : pf.place = .stack top) (h : startup dm 32 cs gs fs pf = .ok r) :
-    MR {} id r.mem r.mem := by
-  have h1 := startup_mem h
+    {r : Startup} {top : Nat} (hp : pf.place = .stack top)
+    (h1 : StartMem pf r.funIds (r.globals ++ r.funPtrs) r.mem) (h : startup dm 32 cs gs fs pf = .ok r) :
+    MR st {} id r.mem r.mem := by
   have h2 := (Compiler.Erase.startup_si h).1
   have h3 := Compiler.StackProof.startup_ai hp h
+  have hself : ∀ a ∈ r.mem.allocs, BsR st id r.mem.allocs.length a.bytes a.bytes := fun a ha => by
+    have hx : ∀ j : Nat, XO id r.mem.allocs.length a.bytes[j]? a.bytes[j]? := fun j => by
+      cases hj : a.bytes[j]? with
+      | none => trivial
+      | some b =>
+        cases b with
+        | uninit => trivial
+        | byte v p =>
+          cases p with
+          | empty => rfl
+          | alloc i => exact ⟨h1.bytes a ha v i (List.mem_of_getElem? hj), rfl⟩
+    exact ⟨rfl, fun j => (hx j).y, fun _ _ => .inr fun j _ => hx j⟩
   exact {
-    get := fun i a ha => ⟨a, ha, ⟨rfl, rfl, rfl, rfl, rfl, .refl _⟩⟩
+    get := fun i a ha => ⟨a, ha, ⟨rfl, rfl, rfl, rfl, rfl, hself a (List.mem_of_getElem? ha), id⟩⟩
     inj := fun i j _ _ h => h
     dead := fun j b hj _ => .inl ⟨j, (List.getElem?_eq_some_iff.1 hj).1, rfl⟩
     loc := fun x hx => by cases hx
     limit := rfl, events := rfl, place := rfl, frames := rfl, floor := rfl
     wf := h2.wf, sep := h2.sep, stack := ⟨top, h3.place⟩
     lim32 := by rw [h1.limit]; exact Compiler.SelStart.limit_le _ _
+    words := fun a ha => by
+      have := h3.align a.slot (List.mem_map_of_mem ha)
+      have e : a.slot.base = a.base := rfl
+      omega
+    small := h1.small
+    unexp := fun _ => h1.unexp
     fit := fun i a ha _ => by
       have hm := List.mem_of_getElem? ha
       exact ⟨h3.low a.slot (List.mem_map_of_mem hm), h1.top a hm⟩ }
@@ -486,14 +605,6 @@ theorem lookup_zip_map {α β γ : Type} [BEq α] (f : β → γ) (x : α) : ∀
     split
     · rfl
     · exact lookup_zip_map f x as bs
-
-theorem mem_lookup {α β : Type} [BEq α] [LawfulBEq α] {x : α} {b : β} : ∀ {l : List (α × β)},
-    l.lookup x = some b → (x, b) ∈ l
-  | (a, c) :: l, h => by
-    rw [List.lookup_cons] at h
-    split at h
-    · rename_i e; cases h; rw [eq_of_beq e]; exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (mem_lookup h)
 
 theorem lookup_zip_mem {α β : Type} [BEq α] [LawfulBEq α] {x : α} {b : β} {as : List α} {bs : List β}
     (h : (as.zip bs).lookup x = some b) : x ∈ as ∧ b ∈ bs :=
@@ -533,10 +644,11 @@ theorem startProgram_iff {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen 
 
 /-- The contexts of the two programs are related as the simulation asks. -/
 theorem ctx_rel {p : Program} {pf : Platform} {F F' : List FunDef} {r : Startup} (hE : NoTag r.tenv)
-    (hf : p.funs.all (okFn .ilp32 p.main) = true) (e1 : F = (pairs p).map (·.1)) (e2 : F' = (pairs p).map (·.2))
+    (hf : p.funs.all (okFn .ilp32 r.tenv st p.main) = true) (e1 : F = (pairs p).map (·.1)) (e2 : F' = (pairs p).map (·.2))
     (hr : startup .ilp32 32 p.composites p.globals (F.map (·.name)) pf = .ok r)
+    (hsm : StartMem pf r.funIds (r.globals ++ r.funPtrs) r.mem)
     (hlk : ∀ fd ∈ F', Linked (ctxOf pf r (envLow r.tenv) F' p.main) fd) :
-    CtxR (usedBy p) (gens .ilp32 p) (ctxOf pf r r.tenv F p.main) (ctxOf pf r (envLow r.tenv) F' p.main) := by
+    CtxR st (usedBy p) (gens .ilp32 p) (ctxOf pf r r.tenv F p.main) (ctxOf pf r (envLow r.tenv) F' p.main) := by
   have hT : TC (ctxOf pf r (envLow r.tenv) F' p.main) := tc_low hE rfl rfl
   have l1 : ∀ id, (ctxOf pf r r.tenv F p.main).funcs.lookup id =
       ((r.funIds.zip (pairs p).reverse).lookup id).map (·.1) := fun id => by
@@ -546,7 +658,6 @@ theorem ctx_rel {p : Program} {pf : Platform} {F F' : List FunDef} {r : Startup}
       ((r.funIds.zip (pairs p).reverse).lookup id).map (·.2) := fun id => by
     show (r.funIds.zip F'.reverse).lookup id = _
     rw [e2, ← List.map_reverse, lookup_zip_map]
-  have hsb := Compiler.SelStart.startup_sb hr
   have hfront : ∀ fd ∈ inFront .ilp32 p, fd ∈ F' := fun fd h => by
     rw [e2, pairs, List.map_append, List.map_map]
     exact List.mem_append_left _ (List.mem_map.2 ⟨fd, h, rfl⟩)
@@ -575,10 +686,8 @@ theorem ctx_rel {p : Program} {pf : Platform} {F F' : List FunDef} {r : Startup}
     calls := needs_calls hT fun fd h => hlk fd (hfront fd (List.mem_append_left _ h))
     gens := fun g h => ⟨hlk _ (hfront _ (hgen g h)), fun x hx =>
       List.mem_flatMap.2 ⟨g.fn .ilp32, List.mem_append_left _ (List.mem_map_of_mem h), hx⟩⟩
-    globalAddr := fun x p h => hsb.addrs (x, p) (List.mem_append_left _ (mem_lookup h))
-    funAddr := fun x p h => hsb.addrs (x, p) (List.mem_append_right _ (mem_lookup h))
     devices := fun a s _ h => by
-      have hlim := (startup_mem hr).limit
+      have hlim := hsm.limit
       have hfl := Compiler.StackProof.startup_floor hr
       simp only [inDevice, Bool.and_eq_true, List.any_eq_true, decide_eq_true_eq] at h
       obtain ⟨⟨d, hd, h1, h2⟩, -⟩ := h
@@ -599,35 +708,48 @@ theorem lowered_funs (p : Program) : (lowered .ilp32 p).funs = (pairs p).map (·
 the lowered one and of `Q` with those of the program. -/
 theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {p P Q : Program} {pf : Platform}
     {top : Nat} (hp : pf.place = .stack top) (hc : p.composites.all (fun d => d.members.all fun m => tyOk m.ty) = true)
-    (hg : p.globals.all (fun g => tyOk g.ty) = true) (hf : p.funs.all (okFn .ilp32 p.main) = true)
+    (hg : p.globals.all (fun g => tyOk g.ty && objOk .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) g.ty) = true)
+    (hf : p.funs.all (okFn .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) st p.main) = true)
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : (P.funs.map (·.name)).Nodup)
     (p1 : P.composites = sDef .ilp32 :: p.composites.map (defn .ilp32)) (p2 : P.globals = p.globals.map (global .ilp32))
     (p3 : P.main = p.main) (p4 : P.funs = (pairs p).map (·.2))
     (q1 : Q.composites = p.composites) (q2 : Q.globals = p.globals) (q3 : Q.main = p.main)
     (q4 : Q.funs = (pairs p).map (·.1))
     {ctx' : Ctx Stmt} {m : Mem} {q : Pointer} (h : startProgram t P pf = .ok (ctx', m, q)) :
-    ∃ ctx, startProgram t Q pf = .ok (ctx, m, q) ∧ CtxR (usedBy p) (gens .ilp32 p) ctx ctx' ∧
-      R (ctx := ctx) (ctx' := ctx') {} id m m := by
+    ∃ ctx, startProgram t Q pf = .ok (ctx, m, q) ∧ CtxR st (usedBy p) (gens .ilp32 p) ctx ctx' ∧
+      R (st := st) (ctx := ctx) (ctx' := ctx') {} id m m := by
   obtain ⟨-, hb, hl⟩ := Fp.startProgram_linked (by rw [hdm, hx]; decide) hn h
   have hnames : P.funs.map (·.name) = Q.funs.map (·.name) := by
     rw [p4, q4, List.map_map, List.map_map]; exact pairs_names p
   obtain ⟨r', hr', hctx, hm, hq⟩ := (startProgram_iff hdm hx).1 h
   rw [hnames, p1, p2] at hr'
-  obtain ⟨r, hr, hrr, hE⟩ := startup_low ht hc hg hr'
+  have hg' : ∀ g ∈ p.globals, tyOk g.ty = true ∧ objOk .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) g.ty = true :=
+    fun g h => by have := List.all_eq_true.1 hg g h; simpa only [Bool.and_eq_true] using this
+  obtain ⟨r, hr, hrr, hE⟩ := startup_low ht hc (fun g h => (hg' g h).1) hr'
+  have hte := Compiler.SelStart.startup_tenv hr
   subst hrr
   dsimp only at hctx hm hq
   subst hm
   rw [p3] at hq hctx
   have hctx : ctx' = ctxOf pf r (envLow r.tenv) P.funs p.main := hctx
   subst hctx
-  have hsm := startup_mem hr
-  refine ⟨ctxOf pf r r.tenv Q.funs p.main, ?_, ctx_rel hE hf q4 p4 hr fun fd h => ⟨(hl fd h).ptr⟩, ?_⟩
+  have hsm := startup_mem (fun g h s a hs => by
+    have := (hg' g h).2
+    rw [hte] at this
+    simpa only [objOk, hs, decide_eq_true_eq] using this) hr
+  have hsb := Compiler.SelStart.startup_sb hr
+  have hptr : ∀ e ∈ r.globals ++ r.funPtrs, e.2.prov ≠ .empty ∧ PtrR id r.mem.allocs.length e.2 e.2 := fun e he => by
+    obtain ⟨i, h1, h2⟩ := hsm.ptrs e he
+    exact ⟨(by rw [h1]; exact nofun), hsb.addrs e he, rfl, fun j hj => by rw [h1] at hj; cases hj; exact ⟨h2, h1⟩⟩
+  refine ⟨ctxOf pf r r.tenv Q.funs p.main, ?_, ctx_rel hE (hte ▸ hf) q4 p4 hr hsm fun fd h => ⟨(hl fd h).ptr⟩, ?_⟩
   · exact (startProgram_iff hdm hx).2 ⟨r, by rw [q1, q2]; exact hr, by rw [q3], rfl, by rw [q3]; exact hq⟩
   · exact {
-      mr := startup_mr hp hr
+      mr := startup_mr hp hsm hr
       base := hb
       funs := fun id fd h => ⟨rfl, hsm.funs id (lookup_zip_mem h).1⟩
       live := fun id a n h _ => hsm.live a (List.mem_of_getElem? h)
+      globs := fun x p h => hptr (x, p) (List.mem_append_left _ (mem_lookup h))
+      fptrs := fun x p h => (hptr (x, p) (List.mem_append_right _ (mem_lookup h))).2
       floor := Compiler.StackProof.startup_floor hr
       limit := Nat.le_of_eq hsm.limit }
 
@@ -638,8 +760,8 @@ theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {
     {top : Nat} (hp : pf.place = .stack top) (hok : okProg .ilp32 p = true)
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : ((lowered .ilp32 p).funs.map (·.name)).Nodup)
     {ctx' : Ctx Stmt} {m : Mem} {q : Pointer} (h : startProgram t (lowered .ilp32 p) pf = .ok (ctx', m, q)) :
-    ∃ ctx, startProgram t (withDummies p) pf = .ok (ctx, m, q) ∧ CtxR (usedBy p) (gens .ilp32 p) ctx ctx' ∧
-      R (ctx := ctx) (ctx' := ctx') {} id m m := by
+    ∃ st ctx, startProgram t (withDummies p) pf = .ok (ctx, m, q) ∧ CtxR st (usedBy p) (gens .ilp32 p) ctx ctx' ∧
+      R (st := st) (ctx := ctx) (ctx' := ctx') {} id m m := by
   have p1 : (lowered .ilp32 p).composites = sDef .ilp32 :: p.composites.map (defn .ilp32) := by unfold lowered; rfl
   have p2 : (lowered .ilp32 p).globals = p.globals.map (global .ilp32) := by unfold lowered; rfl
   have p3 : (lowered .ilp32 p).main = p.main := by unfold lowered; rfl
@@ -651,13 +773,14 @@ theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {
   simp only [okProg, Bool.and_eq_true] at hok
   generalize lowered .ilp32 p = P at *
   generalize withDummies p = Q at *
-  exact start_rel_of hdm hx hp hok.1.1 hok.1.2 hok.2 ht hn p1 p2 p3 p4 q1 q2 q3 q4 h
+  rcases (by simpa only [Bool.or_eq_true] using hok.2) with hf | hf
+  · exact ⟨true, start_rel_of hdm hx hp hok.1.1 hok.1.2 hf ht hn p1 p2 p3 p4 q1 q2 q3 q4 h⟩
+  · exact ⟨false, start_rel_of hdm hx hp hok.1.1 hok.1.2 hf ht hn p1 p2 p3 p4 q1 q2 q3 q4 h⟩
 
 /-- **The lowered program does what the program does**: when `main` of the
 program, with functions in front that it does not call, returns an
 integer, `main` of the lowered program returns it with the same events, or
-ends at a limit (`Lim`): there is no room for an object or a frame, or a
-pointer that was kept in an integer of 64 bits is not the one it was. -/
+runs out of memory (`Lim`): there is no room for an object or a frame. -/
 theorem runMain_low {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {p : Program} {pf : Platform}
     {top : Nat} (hp : pf.place = .stack top) (hok : okProg .ilp32 p = true)
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : ((lowered .ilp32 p).funs.map (·.name)).Nodup)
@@ -665,14 +788,14 @@ theorem runMain_low {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32)
     {ctx' : Ctx Stmt} {m : Mem} {q : Pointer} (hs : startProgram t (lowered .ilp32 p) pf = .ok (ctx', m, q)) :
     ∃ N, (∃ e, Lim e ∧ ∀ k, N ≤ k → runMain t (lowered .ilp32 p) pf k = .error e) ∨
       ∃ m1', (∀ k, N ≤ k → runMain t (lowered .ilp32 p) pf k = .ok (.int .int x, m1')) ∧ m1'.events = m1.events := by
-  obtain ⟨ctx, h1, hc, hr⟩ := start_rel hdm hx hp hok ht hn hs
-  have hq : q.addr < 4294967296 := by
+  obtain ⟨st, ctx, h1, hc, hr⟩ := start_rel hdm hx hp hok ht hn hs
+  have hq : PtrR id m.allocs.length q q := by
     obtain ⟨r, -, rfl, -, h2⟩ := (startProgram_iff hdm hx).1 h1
-    exact hc.funAddr _ q h2
+    exact hr.fptrs _ q h2
   unfold runMain at h ⊢
   simp only [h1, hs, bind, Except.bind] at h ⊢
-  obtain ⟨N, ⟨e, he, h2⟩ | ⟨w, m1', h2, h3, f1, h4, -⟩⟩ := (sim hc n).call (fty := mainType) (fv := .ptr q) (fw := .ptr q)
-    (vs := []) (ws := []) rfl ⟨hq, q, rfl, rfl⟩ trivial (fun _ _ _ e => by cases e; trivial) hr h
+  obtain ⟨N, ⟨e, he, h2⟩ | ⟨w, m1', h2, f1, h3, h4, -⟩⟩ := (sim hc n).call (fty := mainType) (fv := .ptr q) (fw := .ptr q)
+    (vs := []) (ws := []) rfl ⟨q, rfl, hq⟩ trivial (fun _ _ _ e => by cases e; trivial) hr h
   · exact ⟨N, .inl ⟨e, he, h2⟩⟩
   · obtain rfl := (h3.slim rfl).1
     exact ⟨N, .inr ⟨m1', h2, h4.mr.events⟩⟩
