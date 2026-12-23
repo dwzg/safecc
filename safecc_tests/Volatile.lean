@@ -90,7 +90,7 @@ is a stack in that memory, since the default one starts at the first
 page. -/
 
 def uartBelow : Platform :=
-  { uart with floor := 2 ^ 31, place := Placement.stack (2 ^ 31 + 2 ^ 26) }
+  { uart with floor := 2 ^ 31, place := Placement.stack (2 ^ 31 + 2 ^ 26) (2 ^ 31 + 2 ^ 26) }
 
 #guard traceIs (runTrace Target.rv64 hello uartBelow 10000) 3 expectedTrace
 #guard traceIs (Machine.runTrace Target.rv64 hello uartBelow 10000) 3 expectedTrace

@@ -104,7 +104,7 @@ structure Asm (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (V : Nat �
   hyp : Hyp t ctx c
   target : t ∈ safecc.Target.all
   lay : Lay t ctx c V B FB top
-  link : ∃ TB, Emit.link t ctx (fun id => S0[id]?.map (·.base)) TB c.halt = .ok c
+  link : ∃ CB, Emit.link t ctx (fun id => S0[id]?.map (·.base)) CB c.halt = .ok c
   good : ∀ id f, (id, f) ∈ ctx.funcs → Good t ctx B f
 
 /-- Call states come first: the step to one stutters. -/
@@ -390,25 +390,13 @@ theorem reg_inj {l k : Nat} (hl : l < 32) (hk : k < 32) : reg l = reg k ↔ l = 
     exact this
   · intro h; rw [h]
 
-/-- What `funsClear` checks: the 8 bytes from each function's address are
-below `top`, above the stack pointer `q`, and apart from every slot that is
-not a function's. -/
-theorem funsClear_fns {ctx : Ctx Stk.Graph} {m : Mem} {top q : Nat}
-    (h : Emit.funsClear ctx m top q = true) :
-    ∀ fp ∈ ctx.funPtrs, q ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ top ∧
-      ∀ i sl, m.slots[i]? = some sl → i ∉ Raw.funIds m →
-        sl.base + sl.size ≤ fp.2.addr ∨ fp.2.addr + 8 ≤ sl.base := by
+/-- What `funsHigh` checks: the 8 bytes from each function's address are
+between the start of the code and the text. -/
+theorem funsHigh_fns {ctx : Ctx Stk.Graph} {CB : Nat} (h : Emit.funsHigh ctx CB = true) :
+    ∀ fp ∈ ctx.funPtrs, CB ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ Emit.textBase CB ctx.funcs.length := by
   intro fp hfp
-  unfold Emit.funsClear at h
-  simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨h1, h2⟩, h3⟩ := h fp hfp
-  refine ⟨h1, h2, fun i sl hi hf => ?_⟩
-  have := h3 (sl, i) (List.mem_zipIdx_iff_getElem?.2 (by simpa [Raw.ofMem] using hi))
-  simp only [Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem] at this
-  rcases this with (h4 | h4) | h4
-  · exact absurd h4 hf
-  · exact Or.inl h4
-  · exact Or.inr h4
+  unfold Emit.funsHigh at h
+  simpa only [Bool.and_eq_true, decide_eq_true_eq] using List.all_eq_true.1 h fp hfp
 
 /-- The source's and the machine's states at start-up are related: `main`
 is called with the return address where the machine stops, no frames are in use, and the registers
@@ -418,7 +406,6 @@ theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Na
     (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {prog : Stk.Program} {pf : Platform}
     {m : Mem} {p : Pointer}
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
-    (hfc : Emit.funsClear ctx m top (Placement.sp top m.slots) = true)
     (hsp4 : max 4096 ctx.platform.floor ≤ Placement.sp top m.slots) :
     Rel t ctx c B FB top m.slots
       (.call safecc.C.mainType (.int p.addr)
@@ -435,11 +422,11 @@ theorem start_rel {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Na
   have hb := L.buf
   have hf := L.fit
   have hp := H.funs _ _ hmain
-  refine ⟨⟨rfl, hai.below, hsp, ?_, funsClear_fns hfc, hfl ▸ hai.low, hsp4, by omega, hfl⟩,
-    fun y hy hcy => ?_, ?_, ?_⟩
+  refine ⟨⟨rfl, fun _ _ hs hf => hai.objs hs hf, hsp, ?_, hfl ▸ hai.low, hsp4, by omega, hfl⟩,
+    fun y hy => ?_, ?_, ?_⟩
   · show m.frames ≤ _
     rw [hfr]; exact Nat.zero_le _
-  · have hr := rom_clear H L (by unfold room at *; omega) hcy
+  · have hr := L.code y (by unfold room at *; omega)
     unfold Linked.rom at hr
     show Rv.loadCode c.code _ y = _
     unfold Rv.loadCode
@@ -499,13 +486,13 @@ open safecc.C (Mem Pointer Platform Placement startProgram)
 /-- What `linkProgram` did: the check passed, start-up succeeded, and the
 code linked with the slots' bases as the functions' addresses; the stack
 pointer starts above the first page and at or above the platform's floor. -/
-theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
+theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat} {pf : Platform}
     {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
-    (h : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c)) :
+    (h : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) :
     Emit.check t prog B pf.frame = .ok () ∧
     startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p) ∧
-    Emit.funsClear ctx m top (Placement.sp top m.slots) = true ∧
-    Emit.link t ctx (fun id => m.slots[id]?.map (·.base)) TB H = .ok c ∧
+    Emit.funsHigh ctx CB = true ∧
+    Emit.link t ctx (fun id => m.slots[id]?.map (·.base)) CB H = .ok c ∧
     max 4096 pf.floor ≤ Placement.sp top m.slots ∧ H % 4 = 0 ∧ H < max 4096 pf.floor := by
   unfold Emit.linkProgram at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -515,7 +502,7 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
   split at h
   · next r hr =>
     obtain ⟨ctx', m', p'⟩ := r
-    cases hf : Emit.funsClear ctx' m' top (Placement.sp top m'.slots) with
+    cases hf : Emit.funsHigh ctx' CB with
     | false => simp only [hf, Bool.not_false, ↓reduceIte, reduceCtorEq] at h
     | true =>
       simp only [hf, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -529,7 +516,7 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
       simp only [hH, Bool.false_eq_true, ↓reduceIte] at h
       simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, not_or, Decidable.not_not,
         Nat.not_le] at hH
-      cases hc' : Emit.link t ctx' (fun id => m'.slots[id]?.map (·.base)) TB H with
+      cases hc' : Emit.link t ctx' (fun id => m'.slots[id]?.map (·.base)) CB H with
       | error e => simp only [hc', reduceCtorEq] at h
       | ok c' =>
         simp only [hc', Except.ok.injEq, Prod.mk.injEq] at h
@@ -539,52 +526,64 @@ theorem linkProgram_ok {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat}
 
 
 /-- The linked code stops where `linkProgram` was told `main` returns to. -/
-theorem linkProgram_halt {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
+theorem linkProgram_halt {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat} {pf : Platform}
     {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
-    (h : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c)) : c.halt = H := by
+    (h : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) : c.halt = H := by
   obtain ⟨-, -, -, hlink, -⟩ := linkProgram_ok h
-  obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink
+  obtain ⟨_, _, _, _, _, rfl, _⟩ := link_eq hlink
   rfl
 
-/-- `main`'s address is at or above the lowest address of an object, and
-its trampoline ends at or below `top`. -/
-theorem main_addr {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
+/-- `main`'s address is where the code starts or above, and its trampoline
+ends at or below the text, in the address space. The platform's memory
+starts below the top of the objects. -/
+theorem main_addr {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat} {pf : Platform}
     {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
-    (h : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c)) :
-    max 4096 pf.floor ≤ p.addr ∧ p.addr + 8 ≤ top := by
-  obtain ⟨-, hst, hfc, -, hsp4, -, -⟩ := linkProgram_ok h
+    (h : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) :
+    CB ≤ p.addr ∧ p.addr + 8 ≤ c.TB ∧ c.TB < 2 ^ t.xlen ∧ max 4096 pf.floor ≤ top := by
+  obtain ⟨-, hst, hfc, hlink, hsp4, -, -⟩ := linkProgram_ok h
   obtain ⟨-, -, hmain⟩ := start_emit hst
-  obtain ⟨h1, h2, -⟩ := funsClear_fns hfc (_, p) (RegSim.mem_of_lookup hmain)
-  simp only at h1 h2
-  exact ⟨by omega, h2⟩
-
-/-- Where the code of a linked program lies, when the text is above the
-stack: every word of it, a trampoline or in the text, is at or above the
-lowest address of an object and ends at or below the end of the text. -/
-theorem linkProgram_rom {t : safecc.Target} {prog : Stk.Program} {top B TB : Nat} {pf : Platform}
-    {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
-    (h : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c)) (htop : top ≤ TB) {a : Nat}
-    (ha : a % 4 = 0) (hr : c.rom a = true) :
-    max 4096 pf.floor ≤ a ∧ a + 4 ≤ TB + 4 * c.text.length := by
-  obtain ⟨-, -, hfc, hlink, hsp4, -, -⟩ := linkProgram_ok h
+  obtain ⟨h1, h2⟩ := funsHigh_fns hfc (_, p) (RegSim.mem_of_lookup hmain)
   have hsp : Placement.sp top m.slots ≤ top :=
     Nat.le_trans (StackProof.low_le_init _ _) (Nat.div_mul_le_self top 16)
-  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink; rfl
-  have h4 : TB % 4 = 0 := by obtain ⟨_, _, _, _, _, _, _, _, _, h4⟩ := link_eq hlink; exact h4
-  by_cases hlt : a < TB
-  · obtain ⟨fp, hm, h1, -⟩ := link_tramps hlink (y := a) (by rw [hTB]; exact hlt) hr
-    have := (funsClear_fns hfc fp hm).1
-    exact ⟨by omega, by omega⟩
-  · unfold Linked.rom Linked.code at hr
-    rw [hTB, show a / 4 * 4 = a by omega] at hr
-    simp only [show TB ≤ a by omega, ↓reduceIte] at hr
-    split at hr
-    · have hlen : (a - TB) / 4 < c.text.length := by
-        cases e : c.text[(a - TB) / 4]? with
+  have hx : c.TB < 2 ^ t.xlen := by
+    obtain ⟨_, _, _, _, _, rfl, _, _, _, _, hx, _⟩ := link_eq hlink
+    exact Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hx
+  refine ⟨h1, ?_, hx, by omega⟩
+  rw [(link_bases hlink).2.1]
+  exact h2
+
+/-- Where the code of a linked program starts, `CB`, and where its text
+does: above the trampolines, which are at the functions' addresses. -/
+theorem linkProgram_bases {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat} {pf : Platform}
+    {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
+    (h : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) :
+    c.CB = CB ∧ c.TB = Emit.textBase CB ctx.funcs.length ∧ CB ≤ c.TB := by
+  obtain ⟨-, -, -, hlink, -, -, -⟩ := linkProgram_ok h
+  exact link_bases hlink
+
+/-- Where the code of a linked program lies: every word of it, a
+trampoline or in the text, is at or above `CB` and ends at or below the
+end of the text. -/
+theorem linkProgram_rom {t : safecc.Target} {prog : Stk.Program} {top B CB : Nat} {pf : Platform}
+    {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked} {H : Nat}
+    (h : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c)) {a : Nat}
+    (ha : a % 4 = 0) (hr : c.rom a = true) :
+    CB ≤ a ∧ a + 4 ≤ c.TB + 4 * c.text.length := by
+  obtain ⟨-, -, -, hlink, -, -, -⟩ := linkProgram_ok h
+  refine ⟨link_rom hlink hr, ?_⟩
+  have h4 : c.TB % 4 = 0 := by
+    obtain ⟨_, _, _, _, _, rfl, _, _, _, _, _, h4⟩ := link_eq hlink; exact h4
+  unfold Linked.rom Linked.code at hr
+  rw [show a / 4 * 4 = a by omega] at hr
+  split at hr
+  · split at hr
+    · have hlen : (a - c.TB) / 4 < c.text.length := by
+        cases e : c.text[(a - c.TB) / 4]? with
         | none => rw [e] at hr; cases hr
         | some i => exact (List.getElem?_eq_some_iff.1 e).1
-      exact ⟨by omega, by omega⟩
+      omega
     · cases hr
+  · omega
 
 /-- The check accepts every function of the program (§6.9.1). -/
 theorem check_ok {t : safecc.Target} {prog : Stk.Program} {B : Nat} {fr : safecc.C.Ident → Nat}
@@ -613,12 +612,12 @@ the machine; it halts where `main` returns to (`H`, by default 0) exactly
 when the source terminates, with the same exit status (§5.1.2.2.3) and
 trace, and otherwise produces the same trace prefixes. -/
 theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H : Nat} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
@@ -634,15 +633,15 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     ((srcLts ctx).Diverges s0 ↔ (Rv.lts (cfgOf t ctx c V)).Diverges r0) ∧
     (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.lts (cfgOf t ctx c V)).Observes r0 tr) := by
   obtain ⟨hck, hst, hfc, hlink, hsp4, hH4, hHlt⟩ := linkProgram_ok hl
-  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink; rfl
-  have hH : c.halt = H := by obtain ⟨_, _, _, rfl, _⟩ := link_eq hlink; rfl
+  have hCB : c.CB = CB := (link_bases hlink).1
+  have hH : c.halt = H := by obtain ⟨_, _, _, _, _, rfl, _⟩ := link_eq hlink; rfl
   obtain ⟨-, -, hmem, hdm, -⟩ := StackProof.start_stack hst
   obtain ⟨-, -, -, hsb, -⟩ := SelStart.start_sel hst
   have hpl := (FrameProof.start_platform hst).1
   have hok := (SelSim.dmok_all t ht).ptr
   have H : Hyp t ctx c := by
     refine ⟨fun _ _ hc => link_valid hlink hc, ?_, ?_, ?_, hdm, fun x q hq => ?_,
-      fun f q hq => ?_, fun y hy hr => link_tramps hlink hy hr⟩
+      fun f q hq => ?_⟩
     · show 8 * ctx.dm.sizeofPointer = t.xlen
       rw [hdm]; exact hok
     · simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
@@ -651,7 +650,7 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     · exact hsb.addrs (x, q) (List.mem_append_left _ (RegSim.mem_of_lookup hq))
     · exact hsb.addrs (f, q) (List.mem_append_right _ (RegSim.mem_of_lookup hq))
   have L : Lay t ctx c V B FB top := by
-    refine ⟨hbuf, ?_, ?_, ?_, fun a h1 h2 => ?_, by rw [hH, hpl]; exact ⟨hH4, hHlt⟩⟩
+    refine ⟨hbuf, ?_, ?_, ?_, fun y hy => ?_, fun a h1 h2 => ?_, by rw [hH, hpl]; exact ⟨hH4, hHlt⟩⟩
     rotate_right
     · have h1' : max 4096 ctx.platform.floor ≤ a := h1
       have h2' : a < FB + 2 * ctx.platform.frameRoom := h2
@@ -663,19 +662,24 @@ theorem emit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       show FB + 2 * ctx.platform.frameRoom ≤ _ ∨ _ ≤ max 4096 ctx.platform.floor
       rw [hpl] at hd ⊢; exact hdev d hd
     · show FB + 2 * ctx.platform.frameRoom ≤ _
-      rw [hpl, hTB]; exact htb
+      rw [hpl, hCB]; exact htb
+    · have hy : y < FB + 2 * ctx.platform.frameRoom := hy
+      rw [hpl] at hy
+      cases h : c.rom y with
+      | false => rfl
+      | true => have := link_rom hlink h; have htb' : FB + 2 * pf.frameRoom ≤ CB := htb; exact absurd hy (by show ¬ y < FB + 2 * pf.frameRoom; omega)
   have A : Asm t ctx c V B FB top m.slots := by
-    refine ⟨H, ht, L, ⟨TB, by rw [hH]; exact hlink⟩, fun id f hf => ?_⟩
+    refine ⟨H, ht, L, ⟨CB, by rw [hH]; exact hlink⟩, fun id f hf => ?_⟩
     have := check_ok hck f (hmem (id, f) hf)
     show Emit.funOk _ _ _ (ctx.platform.frame f.name) _ = true
     rw [hpl]; exact this
-  exact emit_preserves A (start_rel H L hst hfc (by rw [hpl]; exact hsp4)) hsafe
+  exact emit_preserves A (start_rel H L hst (by rw [hpl]; exact hsp4)) hsafe
 
 /-- The machine of linked code has the code as its read-only bytes, at
 multiples of 4. -/
 theorem image_cfgOf {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool}
-    {base : Nat → Option Nat} {TB H : Nat} (ht : t ∈ safecc.Target.all)
-    (hlink : Emit.link t ctx base TB H = .ok c) : Rv.Image (cfgOf t ctx c V) where
+    {base : Nat → Option Nat} {CB H : Nat} (ht : t ∈ safecc.Target.all)
+    (hlink : Emit.link t ctx base CB H = .ok c) : Rv.Image (cfgOf t ctx c V) where
   xlen := by
     show t.xlen = 32 ∨ t.xlen = 64
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
@@ -691,12 +695,12 @@ machine never loads from or stores to a vacant address: every access of
 the compiled program outside the devices lies from the end of the first
 page to the end of the return addresses. -/
 theorem emit_correct_fetch {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H : Nat} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp

@@ -108,7 +108,7 @@ theorem sim_jump (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List A
     (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _)
     (clean_noMem _ _ (addSp_noMem _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low,
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.low,
       by show max 4096 ctx.platform.floor ≤ p + n; omega, hmi.floor, hmi.fl⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
@@ -153,7 +153,7 @@ theorem sim_alloc (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     (by simp [Emit.succs]) he (aluImm_simple _ _ _ _ _)
     (clean_noMem _ _ (addSp_noMem _ _)) ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [Emit.addSp, hv1])
-  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.fns, hmi.low,
+  · exact ⟨hmi.slots, hmi.below, hmi.auto, hmi.frames, hmi.low,
       by show max 4096 ctx.platform.floor ≤ p - n; omega, hmi.floor, hmi.fl⟩
   · exact (hmr.set _ _).set _ _
   · rw [St.set_events, St.set_events]; exact hev
@@ -277,7 +277,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
       (by have := hmi.floor; have := L.buf; omega)
   have hrd : (s.set Emit.t4 x).read A (wb t) = M.read A (wb t) := by
     rw [read_set]
-    exact hmr.read (by omega) (fun k hk => hmi.clear_high (by have := L.buf; omega))
+    exact hmr.read (by omega)
   have hlt : safecc.C.Mem.leValue (M.read A (wb t)) < 2 ^ t.xlen := by
     have := leValue_read_lt M A (wb t); rwa [hwb] at this
   have hs : (Emit.withOff t.xlen (reg Stk.tp) off
@@ -394,9 +394,8 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     show accessOk (cfgOf t ctx c V) true
       (trunc (cfgOf t ctx c V).xlen ((s.set Emit.t4 y').get r + i)) (Emit.stw t.xlen).bytes
     rw [h, hcx, ← haddr, hA', (word_ops ht).1]
-    exact store_ok H L fun k hk =>
-      ⟨⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩,
-        hmi.clear_high (by have := L.buf; omega)⟩
+    exact store_ok L fun k hk =>
+      ⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl) hcln (hmi.write _ _) ?_ ?_
     ?_ rfl rfl ?_ <;> (try rw [hs])

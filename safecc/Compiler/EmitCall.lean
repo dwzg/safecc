@@ -382,11 +382,11 @@ theorem sim_retNode (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {a : Activat
   refine ⟨_, _, by rw [LTS.run_add_ok h1]; exact h2, ?_, ?_, ?_, .ret (e := e) (r := r) (q := q)
     (hk.mem fun y _ _ => ?_) ?_ ?_ ?_ rfl⟩
   · exact ⟨hmi.slots, hmi.below, hmi.auto, by have := hmi.frames; simp only at this ⊢; omega,
-      hmi.fns, hmi.low, by show max 4096 ctx.platform.floor ≤ p + n; have := hrg.sp p hsp; omega, hmi.floor, hmi.fl⟩
-  · intro y hy hcy
+      hmi.low, by show max 4096 ctx.platform.floor ≤ p + n; have := hrg.sp p hsp; omega, hmi.floor, hmi.fl⟩
+  · intro y hy
     show (s1.set Emit.a0 (v.bits t.xlen)).mem y = _
     rw [St.set_mem, ← hs1, St.set_mem, St.set_mem]
-    exact hmr y hy hcy
+    exact hmr y hy
   · show (s1.set Emit.a0 (v.bits t.xlen)).events = _
     rw [St.set_events, ← hs1, St.set_events, St.set_events]
     exact hev
@@ -454,10 +454,10 @@ theorem sim_exit (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top)
     simp only [Rv.jumpTo, h4, ↓reduceIte]
   refine ⟨_, _, by rw [LTS.run_add_ok h1]; exact h2, hmi, ?_, ?_,
     .halt ((hrg.set_t4 c.halt).with_pc c.halt) rfl⟩
-  · intro y hy hcy
+  · intro y hy
     show (s.set Emit.t4 c.halt).mem y = _
     rw [St.set_mem]
-    exact hmr y hy hcy
+    exact hmr y hy
   · show (s.set Emit.t4 c.halt).events = _
     rw [St.set_events]
     exact hev
@@ -495,7 +495,7 @@ called; §6.2.4p6: its automatic storage begins): the `jalr` puts the
 return address in `ra` and reaches the function's trampoline, which jumps
 to its entry. At start-up the machine is at `main`'s trampoline. -/
 theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Nat → Option Nat}
-    {TB : Nat} (hlink : Emit.link t ctx base TB c.halt = .ok c) (hbase : ∀ id, base id = S0[id]?.map (·.base))
+    {CB : Nat} (hlink : Emit.link t ctx base CB c.halt = .ok c) (hbase : ∀ id, base id = S0[id]?.map (·.base))
     (hgood : ∀ id f, (id, f) ∈ ctx.funcs → Good t ctx B f)
     {fty : safecc.C.CType} {fv : Raw.Val} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem}
     {s : State} (hrel : Rel t ctx c B FB top S0 (.call fty fv R stk, M) s)
@@ -540,17 +540,8 @@ theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Na
   have hfl := hmi.floor
   have hbuf := Ly.buf
   have htb := Ly.tb
-  have hTBc : c.TB = TB := by obtain ⟨_, _, _, e, _⟩ := link_eq hlink; rw [e]
-  have hp0' : c.halt < fv.bits t.xlen := by
-    have hsl := hbase id
-    rw [hpred] at hsl
-    cases hid : S0[id]? with
-    | none => rw [hid] at hsl; cases hsl
-    | some sl =>
-      rw [hid] at hsl
-      simp only [Option.map_some, Option.some.injEq] at hsl
-      have := hmi.low sl (List.mem_of_getElem? hid)
-      omega
+  have hCB : c.CB = CB := (link_bases hlink).1
+  have hp0' : c.halt < fv.bits t.xlen := by omega
   have hpl : Placed t ctx c fd bf := ⟨hbf4, by omega, hlt, hcode⟩
   have hen := hg.entry_lt
   have htg := hpl.lt hen
@@ -564,9 +555,9 @@ theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Na
       Rel t ctx c B FB top S0 (.run { fd, pc := fd.body.entry, slots := Raw.Regs.init } R stk,
         { M with frames := M.frames + ctx.platform.frame fd.name }) s' := by
     intro s' hm he hr hra hpc
-    refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega, hmi.fns, hmi.low,
+    refine ⟨⟨hmi.slots, hmi.below, hmi.auto, by simp only; unfold room; omega, hmi.low,
         hmi.autoLow, hmi.floor, hmi.fl⟩,
-      fun y hy hcy => by rw [hm]; exact hmr y hy hcy, by rw [he]; exact hev,
+      fun y hy => by rw [hm]; exact hmr y hy, by rw [he]; exact hev,
       .run (e := e) (r := r) (q := q) (hk.mem fun y _ _ => by rw [hm]) hg hpl hen
         (by simp only; rw [hfr]) ⟨fun l hl ho => by rw [hr l hl ho]; exact hrg.regs l hl ho,
           hrg.bnd, hrg.gp, hrg.sp⟩ hpc (fun _ => ⟨htp, hra⟩) (fun h => by simp [closed] at h)⟩

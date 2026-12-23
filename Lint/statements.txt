@@ -45,6 +45,8 @@ theorem safecc.Compiler.compile_correct_input
 theorem safecc.Compiler.compile_timed
 theorem safecc.Compiler.compile_withInput
 theorem safecc.Compiler.compileChecked_correct
+theorem safecc.Compiler.compile_wx
+theorem safecc.Compiler.compileChecked_wx
 theorem safecc.Compiler.Pipeline.toRv_correct
 theorem safecc.Compiler.Pipeline.toRv_elf_correct
 theorem safecc.Compiler.Pipeline.toRv_elf_exit_correct

@@ -42,12 +42,12 @@ the source does not fail, neither does the machine in an environment with
 (§5.1.2.2.3) in `a0` and the same trace; and otherwise it produces the
 same trace prefixes. -/
 theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (his : is = Emit.startOf t m top FB p.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
@@ -71,7 +71,7 @@ theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
   intro s0
   obtain ⟨-, -, -, hlink, -, hH4, hHlt⟩ := linkProgram_ok hl
   have hH : c.halt = H := linkProgram_halt hl
-  obtain ⟨hma, hmt⟩ := main_addr hl
+  obtain ⟨hma, hmt, hmx, hmf⟩ := main_addr hl
   have hpos : 0 < is.length := by
     rw [his]
     unfold Emit.startOf Emit.startInstrs
@@ -99,7 +99,7 @@ theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       have h4 := link_aligned hlink hc
       have hr : c.rom a = true := by
         unfold Linked.rom; rw [show a / 4 * 4 = a by omega, hc]; rfl
-      have := (linkProgram_rom hl (by omega) h4 hr).1
+      have := (linkProgram_rom hl h4 hr).1
       omega
   have hx : Rv.Extends (c.startCfg t ctx is V) (c.exitCfg t ctx is V) :=
     hE ▸ Rv.withCode_extends hnone
@@ -166,15 +166,15 @@ does the machine; it calls `exit` exactly when the source terminates, with
 the source's exit status (§5.1.2.2.3) as the argument and the same trace;
 and otherwise it produces the same trace prefixes. -/
 theorem elf_exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
-    {top B FB TB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
     {V : Nat → Bool} {H lo : Nat} {img : Rv.Elf.Image} {s : State} (ht : t ∈ safecc.Target.all)
-    (hl : Emit.linkProgram t prog top B TB pf H = .ok (ctx, m, p, c))
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hi : Emit.elfImage t m c top FB p.addr lo = .ok img) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
@@ -201,5 +201,60 @@ theorem elf_exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform
   · unfold Linked.exitCfg
     rw [hH]
     exact loaded_withCode hcode fun j k hj hk => hs.mem _ _ (hH ▸ hbytes hj hk)
+
+/-- **The program and its code are apart.** Let the machine have data
+memory only from `lo` to the code. Then no page of the executable is both
+writable and executable (`Elf.Image.WX`); every instruction the machine
+fetches, in any state, lies in an executable segment, and no byte of it in
+a writable one; and a step of the machine, from any state, changes the
+memory in writable segments only. -/
+theorem elf_wx {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
+    {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
+    {V : Nat → Bool} {H lo : Nat} {img : Rv.Elf.Image}
+    (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
+    (hi : Emit.elfImage t m c top FB p.addr lo = .ok img)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < CB) :
+    let L := Rv.eflts (c.exitCfg t ctx (Emit.startOf t m top FB p.addr) V)
+    img.WX ∧
+    (∀ s : State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
+      (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
+      ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
+    ∀ (s s' : State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
+      ∃ g ∈ img.segs, g.writable ∧ g.has a := by
+  have hwx := Emit.elfImage_wx hi
+  obtain ⟨⟨g1, hg1, hx1, hs1⟩, ⟨g2, hg2, hx2, hs2⟩, hw⟩ := Emit.elfImage_segs hi
+  obtain ⟨-, -, hle, -, -⟩ := Emit.elfImage_entry hi
+  have hCB := (linkProgram_bases hl).1
+  rw [hCB] at hs2 hw
+  generalize Emit.startOf t m top FB p.addr = is at *
+  -- what the machine fetches is in an executable segment
+  have hfetch : ∀ a, a % 4 = 0 → (c.exitCfg t ctx is V).rom a = true →
+      ∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (a + k) := by
+    intro a ha hr
+    have hr : (decide (c.halt ≤ a ∧ a < c.halt + 4 * Emit.exitInstrs.length) ||
+      (decide (c.halt - 4 * is.length ≤ a ∧ a < c.halt - 4 * is.length + 4 * is.length) ||
+        c.rom a)) = true := hr
+    have h4 : c.halt % 4 = 0 := by
+      obtain ⟨-, -, -, -, -, h, -⟩ := linkProgram_ok hl
+      rw [linkProgram_halt hl]; exact h
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at hr
+    rcases hr with hr | hr | hr
+    · exact ⟨g1, hg1, hx1, fun k hk => hs1 _ (by omega) (by omega)⟩
+    · exact ⟨g1, hg1, hx1, fun k hk => hs1 _ (by omega) (by omega)⟩
+    · have := linkProgram_rom hl ha hr
+      exact ⟨g2, hg2, hx2, fun k hk => hs2 _ (by omega) (by omega)⟩
+  refine ⟨hwx, fun s hs => ?_, fun s s' a hst hne => ?_⟩
+  · have h : s.pc % 4 = 0 ∧ (c.exitCfg t ctx is V).rom s.pc = true := by
+      rcases hs with ⟨s', hs⟩ | ⟨v, hs⟩
+      · exact Rv.fstep_fetch hs
+      · exact Rv.efinal_fetch hs
+    obtain ⟨g, hg, hx, hh⟩ := hfetch s.pc h.1 h.2
+    exact ⟨⟨g, hg, hx, hh⟩, fun g' hg' hw' k hk hh' => hwx g' hg' g hg hw' hx _ _ hh' (hh k hk) rfl⟩
+  · have h : V a = false := by
+      cases e : V a with
+      | false => rfl
+      | true => exact absurd (Rv.fstep_vacant hst e) hne
+    obtain ⟨h1, h2⟩ := hV a h
+    exact hw a h1 h2
 
 end safecc.Compiler.EmitProof

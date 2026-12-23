@@ -92,7 +92,7 @@ theorem step_retS {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Ac
     {R R' : Raw.Regs} {M M' : Raw.Mem} {s' : Raw.State}
     (hfr : FR sz (Placement.sp top S0) bs stk STK)
     (hr : RG R R' (topOf (Placement.sp top S0) bs))
-    (hg : Good top S0 M bs) (hp : M.place = Placement.stack top)
+    (hg : Good top S0 M bs) (hp : ∃ code, M.place = Placement.stack top code)
     (h : Raw.step ctx (.ret R stk) M = .ok (s', M')) :
     ∃ S', Stk.step (tctx sz ctx) (.ret R' STK) (TM top S0 M) =
       .ok (S', TM top S0 M') ∧ Next (sz := sz) top S0 s' M' S' := by
@@ -130,7 +130,7 @@ theorem final_eq {s : Raw.State} {S : Stk.State} {bs : List Blk} {q : Nat}
 def SR (sz : CType → Nat) (top : Nat) (S0 : List Slot) (a : Raw.State × Raw.Mem)
     (b : Stk.State × Raw.Mem) : Prop :=
   ∃ bs, SS sz (Placement.sp top S0) a.1 b.1 bs ∧ Good top S0 a.2 bs ∧
-    a.2.place = Placement.stack top ∧ b.2 = TM top S0 a.2
+    (∃ code, a.2.place = Placement.stack top code) ∧ b.2 = TM top S0 a.2
 
 /-- The forward simulation of the raw machine under the stack oracle by the
 stack-pointer machine running the translated program. -/
@@ -248,7 +248,7 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
   have hg : Good top m.slots (Raw.ofMem m) [] :=
     ⟨fun _ _ => rfl, trivial, fun _ h => (nomatch h), fun _ h => (nomatch h), honly,
       fun _ h => (nomatch h), hstart16, fun _ h => (nomatch h), rfl⟩
-  have hp : (Raw.ofMem m).place = Placement.stack top := hai.place
+  have hp : ∃ code, (Raw.ofMem m).place = Placement.stack top code := hai.place
   -- the stack pointer is below 2^XLEN: the first step finds `main`
   have hq : Placement.sp top m.slots < 2 ^ Raw.xlen ctx := by
     obtain ⟨⟨s1, M1⟩, e1⟩ := safe_step hsafe rfl
@@ -256,7 +256,7 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
         .ok (s1, M1) := e1
     dsimp only [Raw.step] at e1'
     obtain ⟨f, M2, e2, -⟩ := rbind_ok e1'
-    obtain ⟨-, ⟨e, he, -, hb⟩, -⟩ := lookupFun_sim (sz := sz) (Placement.stack top) 0 0 hg hf e2
+    obtain ⟨-, ⟨e, he, -, hb⟩, -⟩ := lookupFun_sim (sz := sz) (Raw.ofMem m).place 0 0 hg hf e2
     obtain ⟨s, hs, hl⟩ := hlive e he
     rw [hs] at hb
     simp only [Option.map_some, Option.some.injEq, Raw.Val.bits] at hb
@@ -271,9 +271,8 @@ theorem stack_correct {t : safecc.Target} {prog : Sel.Program} {prog' : Stk.Prog
     · simp [Raw.Regs.set, hl]
     · simp [Raw.Regs.set, topOf]
     · show Stk.initMem m _ = { Raw.ofMem m with
-        slots := m.slots, place := Placement.stack top, autoLo := Placement.sp top m.slots,
+        slots := m.slots, place := m.place, autoLo := Placement.sp top m.slots,
         autoHi := Placement.sp top m.slots }
-      rw [← hp]
       rfl
   exact ⟨hstart, (stackSim hsz' hq hf hok).preserves (stk_eventsGrow _) hrel hsafe⟩
 

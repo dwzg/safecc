@@ -19,12 +19,25 @@ open safecc.C (Ident CType Ctx Slot Placement AllocId Fun Prog Mem MemByte Point
 /-! ## Start-up under the stack oracle -/
 
 /-- A memory of the stack oracle whose allocations lie at multiples of 16,
-below `top`, above the first page and at or above the floor (`Mem.fits`). -/
+above the first page and at or above the floor (`Mem.fits`), and whose
+objects lie below `top`. -/
 structure AI (top : Nat) (m : Mem) : Prop where
-  place : m.place = Placement.stack top
+  place : ∃ code, m.place = Placement.stack top code
   align : ∀ s ∈ m.slots, s.base % 16 = 0
-  below : ∀ s ∈ m.slots, s.base + s.size ≤ top
+  below : ∀ a ∈ m.allocs, a.kind = .object → a.base + a.size ≤ top
   low : ∀ s ∈ m.slots, max 4096 m.floor ≤ s.base
+
+/-- The slots of the raw memory that are not functions' lie below `top`. -/
+theorem AI.objs {top : Nat} {m : Mem} (h : AI top m) {i : Nat} {s : Slot}
+    (hs : m.slots[i]? = some s) (hf : i ∉ Raw.funIds m) : s.base + s.size ≤ top := by
+  simp only [Mem.slots, List.getElem?_map, Option.map_eq_some_iff] at hs
+  obtain ⟨a, ha, rfl⟩ := hs
+  refine h.below a (List.mem_of_getElem? ha) ?_
+  cases hk : a.kind with
+  | object => rfl
+  | function n =>
+    refine absurd (List.mem_map.2 ⟨(a, i), List.mem_filter.2
+      ⟨List.mem_zipIdx_iff_getElem?.2 ha, by simp [hk]⟩, rfl⟩) hf
 
 theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat}
     {ro : Bool} {init : List MemByte} {id : AllocId} (h : AI top m)
@@ -49,15 +62,18 @@ theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat
       rcases hx with hx | hx
       · exact h.align x hx
       · subst hx
-        simp only [safecc.C.Allocation.slot, h.place, Placement.stack]
-        exact Nat.mul_mod_left _ _
-    · simp only [Mem.slots, List.map_append, List.map_cons, List.map_nil, List.mem_append,
-        List.mem_singleton] at hx
+        obtain ⟨code, hp⟩ := h.place
+        simp only [safecc.C.Allocation.slot, hp, Placement.stack]
+        cases kind <;> exact Nat.mul_mod_left _ _
+    · intro hk
+      simp only [List.mem_append, List.mem_singleton] at hx
       rcases hx with hx | hx
-      · exact h.below x hx
+      · exact h.below x hx hk
       · subst hx
-        simp only [safecc.C.Allocation.slot]
-        rw [h.place] at hfit ⊢
+        obtain ⟨code, hp⟩ := h.place
+        simp only at hk ⊢
+        subst hk
+        rw [hp] at hfit ⊢
         simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hfit
         obtain ⟨⟨⟨-, h4096⟩, -⟩, -⟩ := hfit
         have e1 := Nat.div_mul_le_self (Placement.sp top m.slots - max s 1 - 1) 16
@@ -65,7 +81,8 @@ theorem AI.alloc {top : Nat} {m m' : Mem} {kind : safecc.C.AllocKind} {s a : Nat
           rw [sp_def]; exact low_le_init _ _
         have e3 := Nat.div_mul_le_self top 16
         simp only [Placement.stack] at h4096 ⊢
-        simp only [Mem.slots] at h4096 e1 e2
+        show (Placement.sp top m.slots - max s 1 - 1) / 16 * 16 + max s 1 ≤ top
+        have h4096 : max 4096 m.floor ≤ (Placement.sp top m.slots - max s 1 - 1) / 16 * 16 := h4096
         omega
   · cases ha
 
@@ -95,15 +112,41 @@ theorem storeBytes_floor {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Na
   cases h
   rfl
 
+/-- A store changes the bytes of an allocation only. -/
+theorem storeBytes_allocs {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
+    (h : m.storeBytes p bs al = .ok m') :
+    ∀ a ∈ m'.allocs, ∃ b ∈ m.allocs, a.kind = b.kind ∧ a.base = b.base ∧ a.size = b.size := by
+  unfold Mem.storeBytes at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i c hc
+  split at h
+  · cases h
+  cases h
+  intro a ha
+  rcases List.mem_or_eq_of_mem_set ha with ha | rfl
+  · exact ⟨a, ha, rfl, rfl, rfl⟩
+  · exact ⟨c, List.mem_of_getElem? hc, rfl, rfl, rfl⟩
+
 theorem AI.store {top : Nat} {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
     (h : AI top m) (hs : m.storeBytes p bs al = .ok m') : AI top m' :=
   ⟨by rw [storeBytes_place hs]; exact h.place, by rw [Erase.storeBytes_slots hs]; exact h.align,
-    by rw [Erase.storeBytes_slots hs]; exact h.below,
+    fun a ha hk => by
+      obtain ⟨b, hb, e1, e2, e3⟩ := storeBytes_allocs hs a ha
+      rw [e2, e3]; exact h.below b hb (e1 ▸ hk),
     by rw [Erase.storeBytes_slots hs, storeBytes_floor hs]; exact h.low⟩
 
 theorem AI.readOnly {top : Nat} {m : Mem} (h : AI top m) (id : AllocId) :
     AI top { m with allocs := m.allocs.modify id fun a => { a with readOnly := true } } :=
-  ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align, by rw [Erase.slots_readOnly]; exact h.below,
+  ⟨h.place, by rw [Erase.slots_readOnly]; exact h.align, fun a ha hk => by
+      obtain ⟨j, hj, e⟩ := List.getElem_of_mem ha
+      simp only [List.getElem_modify] at e
+      have hm : m.allocs[j]'(by simpa using hj) ∈ m.allocs := List.getElem_mem _
+      have hb := h.below _ hm
+      split at e <;> subst e <;> exact hb hk,
     by rw [Erase.slots_readOnly]; exact h.low⟩
 
 /-- An invariant of start-up: one that holds of the empty memory and that
@@ -189,11 +232,11 @@ theorem startup_inv {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.C
 
 theorem startup_ai {dm : safecc.C.DataModel} {xlen : Nat} {cs : List safecc.C.CompositeDef}
     {gs : List safecc.C.GlobalVar} {fs : List Ident} {pf : Platform} {r : safecc.C.Startup}
-    {top : Nat} (hp : pf.place = Placement.stack top)
+    {top : Nat} (hp : ∃ code, pf.place = Placement.stack top code)
     (h : safecc.C.startup dm xlen cs gs fs pf = .ok r) : AI top r.mem :=
   startup_inv (AI top)
     (fun _ => ⟨hp, fun a ha => by simp [Mem.empty, Mem.slots] at ha,
-      fun a ha => by simp [Mem.empty, Mem.slots] at ha,
+      fun a ha => by simp [Mem.empty] at ha,
       fun a ha => by simp [Mem.empty, Mem.slots] at ha⟩)
     AI.alloc AI.store (fun id h => h.readOnly id) h
 
@@ -252,7 +295,7 @@ theorem start_stack {B : Type} {t : safecc.Target} {prog : Prog B} {pf : Platfor
   cases hr
   split at h
   · cases h
-    refine ⟨startup_ai rfl hsu, fun e he => ?_, fun e he => hfs _ (List.mem_map_of_mem he),
+    refine ⟨startup_ai ⟨_, rfl⟩ hsu, fun e he => ?_, fun e he => hfs _ (List.mem_map_of_mem he),
       hdm, htenv⟩
     exact (Erase.startup_si hsu).2 e.1 (List.of_mem_zip he).1
   · cases h

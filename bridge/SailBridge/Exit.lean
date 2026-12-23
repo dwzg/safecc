@@ -175,17 +175,17 @@ mode at the base of the trap vector, with `mcause` "environment call
 from M-mode", `mepc` the address of the `ecall`, 93 (Linux's `exit`) in
 `a7`, and `v` in `a0` (C17 §5.1.2.2.3). -/
 theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {lo hi H sb : Nat} {f : List UInt8}
     {img : safecc.Rv.Elf.Image} {σ : SState} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
     -- the 64-bit target; no devices, or the CLINT
@@ -195,7 +195,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     (himg : safecc.Rv.Elf.parse f = some img)
     -- the image is in main memory of the model
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
-    (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
@@ -204,7 +204,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     :
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t m' top FB p'.addr
-      let V := outside (max 4096 pf.floor) (TB + 4 * c.text.length)
+      let V := outside (max 4096 pf.floor) (c.TB + 4 * c.text.length)
       let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
@@ -255,7 +255,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     have hlen : 4 * Emit.exitInstrs.length = 8 := rfl
     rw [← safecc.Rv.frun_flts] at hrun
     rw [safecc.Rv.frun_vacant n _ _ hrun (x := H + 4 * j + k') (by
-      show outside (max 4096 pf.floor) (TB + 4 * c.text.length) _ = true
+      show outside (max 4096 pf.floor) (c.TB + 4 * c.text.length) _ = true
       simp only [outside, Bool.or_eq_true, decide_eq_true_eq]
       omega)]
     show UInt8.ofBitVec (σ.mem _) = _

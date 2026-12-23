@@ -30,7 +30,9 @@ RISC-V code for the machine model `safecc.Rv`
   the load.
 * **Function addresses.** A function's address (its one-byte allocation,
   §6.3.2.1p4) holds a *trampoline*, `auipc t4` and `jalr x0`, to its code:
-  a call is `jalr ra, 0(f)`.
+  a call is `jalr ra, 0(f)`. The trampolines lie just below the text, away
+  from every object (`Placement.stack`, `Platform.code`), so that no
+  memory the program writes is on a page with code (`safecc.Compiler.EmitElf`).
 * **Control.** A function's nodes lie in the order of a depth-first walk
   from its entry (`orderOf`, `code`), so that most nodes are followed by
   their successor. A node that continues at the node that lies next ends
@@ -40,7 +42,7 @@ RISC-V code for the machine model `safecc.Rv`
   function whose code may be longer (`isFar`) every jump is `auipc t4`
   and `jalr x0` (`goto`).
 * **Linking** (`link`) resolves the addresses of objects and functions from
-  start-up, places the code from the text base `TB`, and refuses an
+  start-up, places the code from the text base, and refuses an
   instruction its immediates do not fit (`Rv.Instr.valid`). The proof
   then needs no range argument.
 -/
@@ -590,14 +592,20 @@ def layout (X W : Nat) (E : Env) (base : Nat → Option Nat) :
       let (text, tr) ← layout X W E base (b + 4 * (code o its b).length) fs
       return (code o its b ++ text, trampoline p (b + nodeOff o its f.body.entry) ++ tr)
 
-/-- Linked code: the text from `TB`, one instruction every 4 bytes, and the
-trampolines below it. -/
+/-- Linked code: the trampolines from `CB`, and above them the text from
+`TB`, one instruction every 4 bytes. -/
 structure Linked where
   TB : Nat
   text : List Instr
   tramps : List (Nat × Instr)
   /-- The address `main` returns to, where the machine stops. -/
   halt : Nat := 0
+  /-- Where the code starts, with the trampolines. -/
+  CB : Nat := 0
+
+/-- Where the text starts, above the trampolines of `n` functions, which
+lie from `CB`, 16 bytes apart (`Placement.stack`). -/
+def textBase (CB n : Nat) : Nat := CB + 16 * n
 
 /-- The instruction at address `a`. -/
 def Linked.code (c : Linked) (a : Nat) : Option Instr :=
@@ -623,30 +631,31 @@ def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
     halt := ctx.platform.halt }
 
 /-- The machine code of a program, given start-up's context `ctx`, the
-base of each function's allocation (`base`), and the text base `TB`: each
-function's body, one after another from `TB`, and its trampoline. Fails if
+base of each function's allocation (`base`), and the base `CB` of the
+code: each function's trampoline at its address, from `CB`, and its body,
+one after another from the text base above them (`textBase`). Fails if
 an instruction cannot be encoded (`Rv.Instr.valid`); if a trampoline is
-not below the text, is at 0, is not at a multiple of 4, shares an
-address with another or is not within 8 bytes of a function's address;
+not between `CB` and the text, is at 0, is not at a multiple of 4 or
+shares an address with another;
 or if the text leaves the address space or does not start at a multiple
 of 4; or if `halt`, the address `main` returns to, is not the platform's
 end of the program (`Platform.halt`), where an `exit` goes. -/
-def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat)
+def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat)
     (halt : Nat := 0) : Except String Linked :=
+  let TB := textBase CB ctx.funcs.length
   match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
   | .error e => .error e
   | .ok (text, tramps) =>
     if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
       .error "emit: an immediate does not fit its instruction"
-    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && a + 4 < TB &&
-          ctx.funPtrs.any fun (_, p) => p.addr ≤ a && a + 4 ≤ p.addr + 8) ||
+    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && CB ≤ a && a + 4 < TB) ||
         !(tramps.map (·.1)).Nodup then
       .error "emit: the trampolines overlap or are misaligned"
     else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
       .error "emit: the text leaves the address space or is not aligned"
     else if halt != ctx.platform.halt then
       .error "emit: main's return address is not the platform's end of the program"
-    else .ok { TB, text, tramps, halt }
+    else .ok { TB, text, tramps, halt, CB }
 
 /-- The linked code as assembly text: the text from `TB`, then each
 trampoline at its address. -/
@@ -655,22 +664,20 @@ def Linked.listing (c : Linked) : String :=
     String.join (c.tramps.map fun (a, i) => s!"\t# at {a}\n\t{i.toAsm}\n")
 
 /-- Each function's 8 bytes from its address, where its trampoline lies,
-are clear of every object and below `top`, and of the automatic objects,
-which lie below the stack pointer `q` (`Placement.stack`). -/
-def funsClear (ctx : Ctx Graph) (m : safecc.C.Mem) (top q : Nat) : Bool :=
-  ctx.funPtrs.all fun (_, p) => q ≤ p.addr && p.addr + 8 ≤ top &&
-    (Raw.ofMem m).slots.zipIdx.all fun (s, i) =>
-      (Raw.funIds m).contains i || s.base + s.size ≤ p.addr || p.addr + 8 ≤ s.base
+are between `CB`, where the code starts, and the text. -/
+def funsHigh (ctx : Ctx Graph) (CB : Nat) : Bool :=
+  ctx.funPtrs.all fun (_, p) =>
+    CB ≤ p.addr && p.addr + 8 ≤ textBase CB ctx.funcs.length
 
 /-- Check, start up and link a program the frames pass produced, with the
-stack below `top`, the buffers' first `B` bytes in use and the text from
-`TB`: start-up's context, memory and pointer to `main`, and the code.
+stack below `top`, the buffers' first `B` bytes in use and the code from
+`CB`: start-up's context, memory and pointer to `main`, and the code.
 `main` returns to `halt` (by default 0). Fails if a function's trampoline
-would not be clear of the objects (`funsClear`), if the stack pointer
+would not lie at the start of the code (`funsHigh`), if the stack pointer
 starts in the first page or below the platform's floor, where no object
 lies (`Mem.fits`), or if `halt` is not a multiple of 4 below them: the
 proof uses that `main`'s return address lies below all the code. -/
-def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
+def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B CB : Nat)
     (pf : safecc.C.Platform) (halt : Nat := 0) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
   match check t prog B pf.frame with
@@ -679,14 +686,14 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
   let (ctx, m, mainPtr) ← match safecc.C.startProgram t prog (Stk.stackPlatform pf top) with
     | .ok r => pure r
     | .error e => throw s!"start-up: {repr e}"
-  if !funsClear ctx m top (safecc.C.Placement.sp top m.slots) then
-    throw "emit: a function's address is not clear of the objects"
+  if !funsHigh ctx CB then
+    throw "emit: a function's address is not at the start of the code"
   if safecc.C.Placement.sp top m.slots < max 4096 pf.floor then
     throw "emit: the stack starts in the first page or below the platform's memory"
   if halt % 4 != 0 || max 4096 pf.floor ≤ halt then
     throw "emit: main's return address is misaligned or not below the platform's memory"
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
-  let c ← link t ctx base TB halt
+  let c ← link t ctx base CB halt
   return (ctx, m, mainPtr, c)
 
 /-- The machine at start-up: at `pc`, `main`'s address, with the stack

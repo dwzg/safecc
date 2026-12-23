@@ -98,7 +98,7 @@ theorem alloc_fits {m m' : Mem} {k : AllocKind} {sz al : Nat} {ro : Bool} {init 
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp only [Mem.fits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
-    exact ⟨Allocation.mk k (m.place m.slots (max sz 1) (max al 1)) (max sz 1) true ro false
+    exact ⟨Allocation.mk k (m.place k m.slots (max sz 1) (max al 1)) (max sz 1) true ro false
       (List.take (max sz 1) (init ++ List.replicate (max sz 1) MemByte.uninit)),
       by simp, hf.1.1.1, by dsimp only; omega, rfl⟩
   · cases h

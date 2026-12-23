@@ -202,18 +202,17 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
       ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x').get r + i))
       (Emit.stw t.xlen).bytes
     rw [h, ← haddr, hcx, hA, (word_ops ht).1]
-    exact store_ok H L fun k hk =>
-      ⟨⟨by have := hmi.floor; have := L.buf; omega, by omega⟩,
-        hmi.clear_high (by have := L.buf; omega)⟩
+    exact store_ok L fun k hk =>
+      ⟨by have := hmi.floor; have := L.buf; omega, by omega⟩
   obtain ⟨kj, xj, hrun⟩ := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
   rw [hs] at hrun
   refine ⟨kj, _, hrun, Rel.set_t4 ?_ xj⟩
   refine ⟨hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun h => by rw [hclx] at h; cases h) fun _ => ⟨?_, ?_⟩⟩
-  · intro y hy hcy
+  · intro y hy
     show (((((s.set Emit.t4 v1).set (reg Stk.tp) _).set Emit.t4 x).write _ _)).mem y = _
     rw [write_mem_below _ _ (by unfold room at hy ⊢; omega), St.set_mem, St.set_mem, St.set_mem]
-    exact hmr y hy hcy
+    exact hmr y hy
   · show ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x)).events = _
     rw [St.set_events, St.set_events, St.set_events]; exact hev
   · refine hk.mem fun y h1 h2 => ?_
@@ -372,10 +371,10 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
   refine ⟨kj, _, hrun, Rel.set_t4 ?_ xj⟩
   refine ⟨hmi, ?_, ?_, .run (e := e) (r := r) (q := q) ?_ hg hp hnx hfr ?_ rfl
     (fun _ => ⟨?_, ?_⟩) (fun h => by rw [hclx] at h; cases h)⟩
-  · intro y hy hcy
+  · intro y hy
     show ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e).mem y = _
     rw [St.set_mem, St.set_mem, St.set_mem, St.set_mem]
-    exact hmr y hy hcy
+    exact hmr y hy
   · show ((((s.set Emit.t4 x).set Emit.ra r).set Emit.t4 v1).set (reg Stk.tp) e).events = _
     rw [St.set_events, St.set_events, St.set_events, St.set_events]; exact hev
   · refine hk.mem fun y _ _ => ?_

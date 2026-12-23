@@ -202,7 +202,7 @@ theorem frame_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platf
       (.call mainType (.int p.addr) (((Raw.Regs.init.set Stk.sp
         (.int (Placement.sp top m.slots))).set Stk.gp (.int top)).set Stk.tp (.int FB)) [],
         Stk.initMem m (Placement.sp top m.slots)) := by
-    refine ⟨⟨Nat.le_trans hsp htop, fun s hs => Nat.le_trans (hai.below s hs) htop⟩,
+    refine ⟨⟨Nat.le_trans hsp htop, fun i s hs hf => Nat.le_trans (hai.objs hs hf) htop⟩,
       ⟨_, (mixB_self _).symm⟩, by rw [hM0]; exact Nat.zero_le _, ?_⟩
     refine .call ⟨fun l _ hl => ?_, fun l n e => ?_, fun l _ => ?_, ?_, ?_, fun l => ?_⟩
       (by rw [hM0]; simp [Raw.Regs.set]) (fun _ => rfl) (by rw [hM0]; exact .nil)

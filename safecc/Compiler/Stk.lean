@@ -321,8 +321,11 @@ def run (strict : Bool) : Nat → State → Mem → Except Fault (State × Mem)
 objects at the stack pointer `q`. -/
 def initMem (m : safecc.C.Mem) (q : Nat) : Mem := { Raw.ofMem m with autoLo := q, autoHi := q }
 
-/-- The platform `pf` with the stack below `top` as its allocation oracle. -/
-def stackPlatform (pf : Platform) (top : Nat) : Platform := { pf with place := .stack top }
+/-- The platform `pf` with the stack below `top`, and the functions'
+addresses where the code starts (`Platform.code`), as its allocation
+oracle. -/
+def stackPlatform (pf : Platform) (top : Nat) : Platform :=
+  { pf with place := .stack top pf.code }
 
 /-- Run `int main(void)` for at most `steps` transitions, with the stack
 below `top`: its exit status. Start-up places static objects and functions
