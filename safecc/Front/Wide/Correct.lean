@@ -38,7 +38,7 @@ theorem ev_congr (σ : Store) : ∀ e : Expr, (∀ g ∈ callees e, F g = G g) �
     obtain ⟨h1, h2⟩ := ev_congr σ a fun g hg => h g (.inl (.inr hg))
     obtain ⟨h3, h4⟩ := ev_congr σ b fun g hg => h g (.inr hg)
     obtain ⟨h5, h6⟩ := ev_congr σ c fun g hg => h g (.inl (.inl hg))
-    exact ⟨by simp only [ev, h1, h3, h5], by simp only [ok, h1, h2, h3, h4, h5, h6]⟩
+    exact ⟨by simp only [ev, h1, h3, h5], by simp only [ok, h2, h4, h5, h6]⟩
   | .call t f args, h => by
     cases f with
     | funcAddr g =>

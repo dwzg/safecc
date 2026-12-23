@@ -728,7 +728,7 @@ theorem wpX_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem} {Q : Store
          (op.isShift = false ∧ asIntOf lk v m1 = .ok ((match v with | .int _ b => b | _ => 0), m1))) := by
       cases hs : op.isShift <;> cases v <;>
         simp only [binopVal, hs, asInt, asIntOf, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
-          ite_true, Bool.false_eq_true, ite_false, throw, throwThe, MonadExceptOf.throw, StateT.lift, stuck] at b1 ⊢
+          ite_true, Bool.false_eq_true, ite_false, throw, throwThe, MonadExceptOf.throw, stuck] at b1 ⊢
       all_goals first
         | (cases b1; done)
         | skip
@@ -749,7 +749,7 @@ theorem wpX_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem} {Q : Store
         | ok y =>
           rw [ha] at b1
           cases b1
-          exact ⟨y, rfl, rfl, by simp [pure, StateT.pure, Except.pure]⟩
+          exact ⟨y, rfl, rfl, by simp []⟩
     obtain ⟨y, rfl, ha, hv'⟩ := hc
     have hy : ctx.dm.convert lk y = y := by
       cases new with

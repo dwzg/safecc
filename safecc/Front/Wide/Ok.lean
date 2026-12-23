@@ -1,0 +1,111 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Wide.Trans
+
+/-!
+# The programs for which the lowering of 64-bit integers is proved
+
+`okProg` asks of a core program what the elaborator gives anyway: the type
+that a conversion names is that of its operand, both arms of `?:` have one
+type, arguments have the types of the parameters, and there is no floating
+type, which `Elab.Fp.coreProgram` has replaced. It excludes one thing that
+C has: volatile objects of 64 bits (§6.7.3p7), whose accesses the lowering
+makes two (`docs/planning/11-wide.md`).
+-/
+
+namespace safecc.Front.Wide
+
+open safecc.C
+
+mutual
+/-- A type without floating types and without the structure of the
+lowering. -/
+def tyOk : CType → Bool
+  | .float _ => false
+  | .composite _ tg => tg != tag
+  | .pointer _ t | .array t _ => tyOk t
+  | .function r ps _ => tyOk r && tysOk ps
+  | _ => true
+def tysOk : List CType → Bool
+  | [] => true
+  | t :: ts => tyOk t && tysOk ts
+end
+
+section
+variable (dm : DataModel)
+
+/-- The value of `e` fits an object of type `t` as far as the translation
+is concerned: a wide integer in a wide object, and another in another. -/
+def fits (t : CType) (e : Expr) : Bool :=
+  match t, kindOf e with
+  | .int k, some k' => wide dm k == wide dm k'
+  | _, _ => true
+
+def fitsAll : List CType → List Expr → Bool
+  | t :: ts, e :: es => fits dm t e && fitsAll ts es
+  | _, _ => true
+
+/-- The type `s` that a conversion to `d` names is that of its operand: an
+integer type or a pointer type, or any if the value is not used
+(§6.3.2.2). -/
+def srcOk (s d : CType) (e : Expr) : Bool :=
+  match s with
+  | .int k => kindOf e == some k
+  | .pointer .. => kindOf e == none
+  | _ => d == .void
+
+mutual
+/-- Whether the lowering of an expression is proved. -/
+def okE : Expr → Bool
+  | .intConst .. | .var _ | .funcAddr _ | .nullPtr _ => true
+  | .deref e | .addrOf e | .decay e | .unop _ _ e | .lnot e => okE e
+  | .member e _ tg _ => tg != tag && okE e
+  | .load t e => tyOk t && okE e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .logAnd a b | .logOr a b | .comma a b
+  | .assignOp _ _ _ _ a b => okE a && okE b
+  | .ptrAdd t a b | .ptrDiff t a b | .ptrAssignAdd t _ a b => tyOk t && okE a && okE b
+  | .cast s d e => srcOk s d e && tyOk d && okE e
+  | .cond c a b => kindOf a == kindOf b && okE c && okE a && okE b
+  | .assign t l r => tyOk t && fits dm t r && okE l && okE r
+  | .vload k e => !wide dm k && okE e
+  | .vstore k l r => !wide dm k && !wideE dm r && okE l && okE r
+  | .call t f args => tyOk t && (match t with | .function _ ps _ => fitsAll dm ps args | _ => true) &&
+      okE f && okEs args
+def okEs : List Expr → Bool
+  | [] => true
+  | e :: es => okE e && okEs es
+end
+
+/-- Whether the lowering of a statement is proved. `rv` says whether the
+function returns a value (§6.8.6.4p1). -/
+def okS (rv : Bool) : Stmt → Bool
+  | .skip | .break | .continue | .goto _ | .return none => true
+  | .expr e => okE dm e
+  | .return (some e) => rv && okE dm e
+  | .seq a b => okS rv a && okS rv b
+  | .ite c a b => okE dm c && okS rv a && okS rv b
+  | .while c b | .doWhile b c => okE dm c && okS rv b
+  | .for c s b => c.all (okE dm) && s.all (okE dm) && okS rv b
+  | .block ds b => ds.all (fun d => tyOk d.2) && okS rv b
+  | .labeled _ s => okS rv s
+  | .switch k e b => kindOf e == some k && decide (b.caseLabels.length < 2147483647) && okE dm e && okS rv b
+  | .uninit _ t => tyOk t
+
+/-- The types that a function returns (§6.7.6.3p1). -/
+def retOk : CType → Bool
+  | .int _ | .pointer .. | .composite .. | .void => true
+  | _ => false
+
+/-- Whether the lowering of a function is proved; `main` returns an `int`
+(§5.1.2.2.1p1). -/
+def okFn (main : Ident) (f : FunDef) : Bool :=
+  retOk f.ret && tyOk f.ret && f.params.all (fun d => tyOk d.2) && okS dm (f.ret != .void) f.body &&
+    (f.name != main || f.ret == I)
+
+/-- **The programs for which the lowering is proved.** -/
+def okProg (p : Program) : Bool :=
+  p.composites.all (fun d => d.members.all fun m => tyOk m.ty) && p.globals.all (fun g => tyOk g.ty) &&
+    p.funs.all (okFn dm p.main)
+
+end
+
+end safecc.Front.Wide

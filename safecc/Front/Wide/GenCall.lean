@@ -1,0 +1,634 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Wide.Local
+import safecc.Front.Wide.Sim
+
+/-!
+# The functions made for a program
+
+What a call of a function that the lowering makes does: a compound
+assignment (`Gen.upd`) is the one of the core language (`upd_call`), and
+`Gen.sel` gives the number of the constant (`sel_call`).
+-/
+
+namespace safecc.Front.Wide
+
+open safecc.C safecc.C.Interp
+open safecc.Compiler.Kit (bind_ok pure_ok)
+open Fp (callees calleesL calleesS)
+
+/-! ## Statements without jumps -/
+
+section
+variable {ctx' : Ctx Stmt}
+
+theorem run_plain {env : Env} {s : Stmt} {d : Nat → M Outcome} {m : Mem} {Q : Outcome → Mem → Prop}
+    (h : ∀ f, execStmt ctx' env (f + 1) s none = d f >>= fun o =>
+      match o with
+      | .goto l => if s.catches l then execStmt ctx' env f s (some (.named l)) else pure o
+      | o => pure o) (hg : ∀ o m, Q o m → ∀ l, o ≠ .goto l) (hd : Run d m Q) :
+    Run (fun f => execStmt ctx' env f s none) m Q := by
+  refine Run.succ (d := fun f => d f >>= fun o =>
+      match o with
+      | .goto l => if s.catches l then execStmt ctx' env f s (some (.named l)) else pure o
+      | o => pure o) h ?_
+  refine Run.bind hd ?_
+  intro o m' hq
+  cases o with
+  | goto l => exact absurd rfl (hg _ _ hq l)
+  | _ => exact Run.pure hq
+
+/-- A statement that returns a value of which `P` holds. -/
+def Rets (P : Value → Mem → Prop) (o : Outcome) (m : Mem) : Prop := ∃ w, o = .ret (some w) ∧ P w m
+
+theorem Rets.plain {P : Value → Mem → Prop} : ∀ o m, Rets P o m → ∀ l, o ≠ .goto l := by
+  rintro _ m ⟨w, rfl, -⟩ l; exact nofun
+
+theorem exec_ret {env : Env} {e : Expr} {m : Mem} {P : Value → Mem → Prop} (h : Ev ctx' env e m P) :
+    Run (fun f => execStmt ctx' env f (.return (some e)) none) m (Rets P) :=
+  run_plain (d := fun f => evalRv ctx' env f e >>= fun v => pure (.ret (some v)))
+    (fun f => by rw [execStmt.eq_def]; rfl) Rets.plain (Run.bind h fun v _ hv => Run.pure ⟨v, rfl, hv⟩)
+
+theorem exec_expr_seq {env : Env} {e : Expr} {b : Stmt} {m : Mem} {P : Value → Mem → Prop} {Q : Value → Mem → Prop}
+    (h : Ev ctx' env e m P)
+    (hb : ∀ v m1, P v m1 → Run (fun f => execStmt ctx' env f b none) m1 (Rets Q)) :
+    Run (fun f => execStmt ctx' env f (.seq (.expr e) b) none) m (Rets Q) := by
+  refine run_plain (d := fun f => execStmt ctx' env f (.expr e) none >>= fun o =>
+      match o with
+      | .normal => execStmt ctx' env f b none
+      | o => pure o) (fun f => by rw [execStmt.eq_def]; rfl) Rets.plain ?_
+  refine Run.bind (P := fun o m1 => o = .normal ∧ ∃ v, P v m1) ?_ ?_
+  · refine run_plain (d := fun f => evalRv ctx' env f e >>= fun _ => pure .normal)
+      (fun f => by rw [execStmt.eq_def]; rfl) (by rintro _ _ ⟨rfl, -⟩ l; exact nofun) ?_
+    exact Run.bind h fun v _ hv => Run.pure ⟨rfl, v, hv⟩
+  · rintro _ m1 ⟨rfl, v, hv⟩
+    exact hb v m1 hv
+
+end
+
+section
+variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
+
+local notation "RX" => R (ctx := ctx) (ctx' := ctx')
+local notation "PX" => PostM (ctx := ctx) (ctx' := ctx')
+
+/-- Only the counterparts of allocations that there are matter. -/
+theorem R.congr {X : Loc} {f f1 : AllocId → AllocId} {m m' : Mem} (h : RX X f1 m m')
+    (he : ∀ i, i < m.allocs.length → f i = f1 i) : RX X f m m' :=
+  { h with
+    mr := { h.mr with
+      get := fun i a ha => by rw [he i (List.getElem?_eq_some_iff.1 ha).1]; exact h.mr.get i a ha
+      inj := fun i j hi hj hij => h.mr.inj i j hi hj (by rw [← he i hi, ← he j hj]; exact hij)
+      dead := fun j b hb hl => (h.mr.dead j b hb hl).imp_left fun ⟨i, hi, hf⟩ => ⟨i, hi, (he i hi).trans hf⟩
+      loc := fun x hx => ⟨(h.mr.loc x hx).1, fun i hi => by rw [he i hi]; exact (h.mr.loc x hx).2 i hi⟩ }
+    funs := fun id fd hid => by
+      obtain ⟨h1, a, n, h2, h3⟩ := h.funs id fd hid
+      exact ⟨(he id (List.getElem?_eq_some_iff.1 h2).1).trans h1, a, n, h2, h3⟩ }
+
+/-- A live object of the lowered program of size `s`. -/
+structure IsLoc (s : Nat) (a : Allocation) : Prop where
+  live : a.live = true
+  kind : a.kind = .object
+  ro : a.readOnly = false
+  size : a.size = s
+  al : a.base % s = 0
+  len : a.bytes.length = s
+
+/-- A new object with a name. -/
+theorem allocStep_loc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+    {env : Env} {ids : List AllocId} {x : Ident} {t : CType} (ht : tyOk t = true) {s : Nat} (h0 : 0 < s)
+    (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
+    Does (allocStep ctx' (env, ids) (x, ty .ilp32 t)) m' fun r m1' => ∃ id a, IsLoc s a ∧
+      (∀ x ∈ X.objs, x.1 ≠ id) ∧ r = ((x, ⟨.alloc id, a.base⟩) :: env, id :: ids) ∧
+      RX { X with objs := (id, a) :: X.objs } f m m1' := by
+  have hs2 : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, s) := by
+    rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
+  simp only [allocStep]
+  refine Does.bind (P := fun a m1' => a = (s, s) ∧ m1' = m') (.ok (by simp only [sizeAlignOf, hs2]; rfl) ⟨rfl, rfl⟩) ?_
+  rintro _ m' ⟨rfl, rfl⟩
+  cases ha : allocObject s s m' with
+  | error e =>
+    have he : e = .outOfMemory := by
+      rw [allocObject_eq] at ha
+      cases hm : m'.alloc .object s s false with
+      | none => rw [hm] at ha; cases ha; rfl
+      | some r => rw [hm] at ha; cases ha
+    subst he
+    exact .lim (e := .outOfMemory) (by simp only [bind, StateT.bind, Except.bind, ha]) trivial
+  | ok r =>
+    obtain ⟨⟨id, b⟩, m1'⟩ := r
+    obtain ⟨a, e1, e2, e3, e4, e5, e6, e7, e8, e9⟩ := h.newLoc h0 ha
+    refine .ok (a := ((x, ⟨.alloc id, b⟩) :: env, id :: ids)) (m' := m1')
+      (by simp only [bind, StateT.bind, Except.bind, ha]; rfl)
+      ⟨id, a, ⟨e2, e3, e4, e5, by rw [e1]; exact e6, e7⟩, e8, by rw [e1], e9⟩
+
+/-- The value of a named object of the lowered program. -/
+theorem ev_loc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+    {env : Env} {x : Ident} {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs)
+    (he : env.lookup x = some ⟨.alloc id, a.base⟩) {t : CType} (ht : tyOk t = true) {v : Value} {s : Nat}
+    (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : IsLoc s a) (hh : Holds ctx' t v s a.bytes) :
+    Ev ctx' env (.load (ty .ilp32 t) (.var x)) m' fun w m1' => VR v w ∧ m1' = m' := by
+  refine Run.succ (d := fun f => evalLv ctx' env f (.var x) >>= fun p => act (loadVal ctx' (ty .ilp32 t) p))
+    (fun f => by rw [evalRv]) ?_
+  refine Run.andThen (P := fun p m1' => p = ⟨.alloc id, a.base⟩ ∧ m1' = m')
+    (Run.succ (d := fun _ => act (lookupVar ctx' env x)) (fun f => by rw [evalLv])
+      (Run.act (.ok (by simp only [lookupVar, he]; rfl) ⟨rfl, rfl⟩))) ?_
+  rintro _ m' ⟨rfl, rfl⟩
+  obtain ⟨w, h1, h2⟩ := loadLoc hc h hx ht hs hl.live hl.kind hl.size hl.al hh
+  exact .ok h1 ⟨h2, rfl⟩
+
+/-! ## What a compound assignment is -/
+
+theorem loadInt_ok (hd : ctx.dm = .ilp32) {k : IntKind} {p : Pointer} {m m1 : Mem} (hwf : m.WF) {x : Int}
+    (h : loadInt ctx k p m = .ok (x, m1)) : m1 = m ∧ loadVal ctx (.int k) p m = .ok (.int k x, m) := by
+  unfold loadInt at h
+  obtain ⟨v, m2, h1, h2⟩ := bind_ok h
+  obtain ⟨rfl, h3, -⟩ := loadVal_src hd rfl hwf h1
+  obtain ⟨y, rfl⟩ := h3 k rfl
+  cases h2
+  exact ⟨rfl, h1⟩
+
+theorem assignOpVal_ok (hd : ctx.dm = .ilp32) {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool} {p : Pointer}
+    {old : Int} {v r : Value} {m m1 : Mem} (h : assignOpVal ctx lk op ck post p old v m = .ok (r, m1)) :
+    ∃ z, binopVal ctx op ck (DataModel.ilp32.convert ck old) v m = .ok (.int ck z, m) ∧
+      storeVal ctx (.int lk) p (.int lk (DataModel.ilp32.convert lk z)) m = .ok ((), m1) ∧
+      r = .int lk (if post then old else DataModel.ilp32.convert lk z) := by
+  have e : assignOpVal ctx lk op ck post p old v =
+      (do let r ← binopVal ctx op ck (DataModel.ilp32.convert ck old) v
+          let res ← asInt r
+          storeVal ctx (.int lk) p (.int lk (DataModel.ilp32.convert lk res))
+          return .int lk (if post then old else DataModel.ilp32.convert lk res) : Act Value) := by
+    unfold assignOpVal binopVal
+    funext m
+    simp only [bind, StateT.bind, Except.bind, hd, pure, StateT.pure, Except.pure]
+    cases (if op.isShift = true then asInt v else asIntOf ck v : Act Int) m with
+    | error e => rfl
+    | ok z =>
+      simp only
+      cases liftUB (DataModel.ilp32.arith op ck (DataModel.ilp32.convert ck old) z.1) z.2 <;> rfl
+  rw [e] at h
+  obtain ⟨r1, m3, h3, h4⟩ := bind_ok h
+  obtain ⟨res, m4, h5, h6⟩ := bind_ok h4
+  obtain ⟨u, m5, h7, h8⟩ := bind_ok h6
+  obtain ⟨rfl, rfl⟩ := pure_ok h8
+  obtain ⟨rfl, _, _, z, -, -, -, rfl⟩ := binopVal_ok h3
+  cases h5
+  exact ⟨res, h3, h7, rfl⟩
+
+/-- What is stored is read: a store as the assignment (§6.5.16p3). -/
+theorem assign_of_store (hd : ctx.dm = .ilp32) {k : IntKind} {x : Int} (hx : DataModel.ilp32.inRange k x)
+    {p : Pointer} {m m1 : Mem} (hwf : m.WF) (h : storeVal ctx (.int k) p (.int k x) m = .ok ((), m1)) :
+    assignVal ctx (.int k) p (.int k x) m = .ok (.int k x, m1) := by
+  by_cases hk : ∃ w, VR (.int k x) w
+  · obtain ⟨w, hw⟩ := hk
+    obtain ⟨s, bs, -, hs, hl, hed⟩ := roundtrip (c := ctx) hd (t := .int k) hw rfl
+    unfold assignVal
+    simp only [bind, StateT.bind, Except.bind, h]
+    rw [storeVal_eq] at h
+    simp only [sizeAlignOf, hs, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, (hed m).1, get,
+      getThe, MonadStateOf.get, StateT.get] at h
+    cases hb : m.storeBytes p bs s with
+    | error e => rw [hb] at h; cases h
+    | ok m2 =>
+      rw [hb] at h; cases h
+      have := Mem.load_store_same hwf hb
+      rw [hl] at this
+      exact (loadVal_bytes hs this).trans (hed _).2
+  · refine absurd ?_ hk
+    by_cases hw : wide .ilp32 k = true
+    · exact ⟨.agg (Mem.encodeInt 8 x), .ofWide hw hx ⟨_, rfl, LL_encodeInt x⟩⟩
+    · exact ⟨_, .int (by simpa using hw) hx⟩
+
+/-! ## The body of `Gen.upd` -/
+
+section
+variable (hc : CtxR used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp}
+include hc
+
+/-- The object that the parameter `p` points to. -/
+theorem lv_obj {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+    {env : Env} {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs)
+    (he : env.lookup "p" = some ⟨.alloc id, a.base⟩) (hl : IsLoc 4 a) {p : Pointer}
+    (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr p) 4 a.bytes) :
+    Run (fun f => evalLv ctx' env f (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p")))) m'
+      fun q m1' => (q.addr = p.addr ∧ p.addr < 4294967296) ∧ m1' = m' := by
+  have h1 := ev_loc hc h hx he (t := .pointer {} (.int lk)) rfl (s := 4) (by rw [hc.dm]; rfl) hl hh
+  rw [ty_ptr] at h1
+  refine Run.succ (d := fun f => evalRv ctx' env f (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p")) >>=
+    fun v => act (asPtr v)) (fun f => by rw [evalLv]) ?_
+  refine Run.andThen h1 ?_
+  rintro w m' ⟨⟨k1, q, rfl, k2⟩, rfl⟩
+  exact .ok rfl ⟨⟨k2, k1⟩, rfl⟩
+
+/-- The new value. -/
+theorem ev_updNew {X : Loc} {f : AllocId → AllocId} {m m' : Mem} {env : Env} {old y z : Int} {oldE : Expr}
+    (hold : Ev ctx' env oldE m' fun w m1' => VR (.int lk old) w ∧ PX X f m m m1')
+    (hr : ∀ f1 m1', RX X f1 m m1' → Ev ctx' env (.load (ty .ilp32 (.int rk)) (.var "r")) m1' fun w m2' =>
+      VR (.int rk y) w ∧ PX X f1 m m m2')
+    (hz : binopVal ctx op ck (DataModel.ilp32.convert ck old) (.int rk y) m = .ok (.int ck z, m))
+    (hu : ∀ g ∈ callees (updNew .ilp32 lk op ck rk oldE), g ∈ used) :
+    Ev ctx' env (updNew .ilp32 lk op ck rk oldE) m' fun w m1' =>
+      VR (.int lk (DataModel.ilp32.convert lk z)) w ∧ PX X f m m m1' := by
+  unfold updNew at hu ⊢
+  let e0 : Expr := .load (.int lk) (.var "p")
+  let er : Expr := .load (.int rk) (.var "r")
+  let e1 : Expr := .binop op ck (.cast (.int lk) (.int ck) e0) er
+  have hc1 : castVal ctx (.int ck) (.int lk old) m = .ok (.int ck (DataModel.ilp32.convert ck old), m) := by
+    rw [castVal_int, hc.dm]
+  have hc2 : castVal ctx (.int lk) (.int ck z) m = .ok (.int lk (DataModel.ilp32.convert lk z), m) := by
+    rw [castVal_int, hc.dm]
+  have hu1 := callees_castE (s := .int ck) (d := .int lk) hu
+  have g1 := (ev_castE hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl
+    (show KR e0 (.int lk old) from rfl) hc1
+    (callees_arithE hu1).1 hold).2
+  have g2 := (ev_arithE hc (e2 := er) (v := .int rk y) (show KR er (.int rk y) from rfl) hz hu1 g1 hr).2.2
+  exact (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl
+    (show KR e1 (.int ck z) from rfl) hc2 hu g2).2
+
+/-- The assignment of the new value to the object. -/
+theorem ev_updAssign {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} {env : Env} {old y z : Int} {oldE : Expr}
+    (hr0 : RX X f m m') {ip : AllocId} {ap : Allocation} (hx : (ip, ap) ∈ X.objs)
+    (he : env.lookup "p" = some ⟨.alloc ip, ap.base⟩) (hl : IsLoc 4 ap) {p : Pointer}
+    (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr p) 4 ap.bytes)
+    (hold : Ev ctx' env oldE m' fun w m1' => VR (.int lk old) w ∧ PX X f m m m1')
+    (hr : ∀ f1 m1', RX X f1 m m1' → Ev ctx' env (.load (ty .ilp32 (.int rk)) (.var "r")) m1' fun w m2' =>
+      VR (.int rk y) w ∧ PX X f1 m m m2')
+    (hz : binopVal ctx op ck (DataModel.ilp32.convert ck old) (.int rk y) m = .ok (.int ck z, m))
+    (hs : storeVal ctx (.int lk) p (.int lk (DataModel.ilp32.convert lk z)) m = .ok ((), m1))
+    (hu : ∀ g ∈ callees (updNew .ilp32 lk op ck rk oldE), g ∈ used) :
+    Ev ctx' env (.assign (ty .ilp32 (.int lk)) (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p")))
+        (updNew .ilp32 lk op ck rk oldE)) m' fun w m1' =>
+      VR (.int lk (DataModel.ilp32.convert lk z)) w ∧ PX X f m m1 m1' := by
+  refine Run.succ (d := fun f => evalLv ctx' env f (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) >>=
+    fun p => evalRv ctx' env f (updNew .ilp32 lk op ck rk oldE) >>= fun v =>
+      act (assignVal ctx' (ty .ilp32 (.int lk)) p v)) (fun f => by rw [evalRv]) ?_
+  refine Run.bind (lv_obj hc hr0 hx he hl hh) ?_
+  rintro q m' ⟨⟨hq, -⟩, rfl⟩
+  refine Run.andThen (ev_updNew hc hold hr hz hu) ?_
+  rintro w m2' ⟨hv, f1, h1, h2⟩
+  have ha := assign_of_store hc.dm (conv_range lk z) hr0.mr.wf hs
+  obtain ⟨-, -, -, h3⟩ := assignVal_rel hc rfl h1 hq hv (fun k k' x e1 e2 => by cases e1; cases e2; rfl) ha
+  exact h3.mono fun _ _ ⟨k1, k2⟩ => ⟨k1, .trans h2 k2⟩
+
+end
+
+/-- The old value. -/
+theorem ev_loadObj (hc : CtxR used gs ctx ctx') {lk : IntKind} {X : Loc} {f : AllocId → AllocId} {m m' : Mem}
+    {env : Env} {old : Int} (hr : RX X f m m') {ip : AllocId} {ap : Allocation} (hx : (ip, ap) ∈ X.objs)
+    (he : env.lookup "p" = some ⟨.alloc ip, ap.base⟩) (hl : IsLoc 4 ap) {p : Pointer}
+    (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr p) 4 ap.bytes)
+    (h : loadVal ctx (.int lk) p m = .ok (.int lk old, m)) :
+    Ev ctx' env (.load (ty .ilp32 (.int lk)) (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p")))) m'
+      fun w m1' => VR (.int lk old) w ∧ PX X f m m m1' := by
+  refine Run.succ (d := fun f => evalLv ctx' env f (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) >>=
+    fun p => act (loadVal ctx' (ty .ilp32 (.int lk)) p)) (fun f => by rw [evalRv]) ?_
+  refine Run.andThen (lv_obj hc hr hx he hl hh) ?_
+  rintro q m' ⟨⟨hq, -⟩, rfl⟩
+  exact (loadVal_rel hc rfl hr hq h).2.2.2.2.mono fun w _ ⟨h1, h2⟩ => ⟨h2, h1 ▸ .refl hr⟩
+
+theorem retCheck_int {lk : IntKind} {x : Int} {w : Value} (h : VR (.int lk x) w) :
+    retCheck (ty .ilp32 (.int lk)) w = pure () := by
+  rw [ty_int]
+  by_cases hw : wide .ilp32 lk = true
+  · obtain ⟨⟨bs, rfl, -⟩, -⟩ := h.wide hw
+    rw [ite_eq_left hw]; rfl
+  · obtain ⟨rfl, -⟩ := h.slim (by simpa using hw)
+    rw [ite_eq_right hw]
+    unfold retCheck; simp only [ite_true]
+
+/-- **A compound assignment** (§6.5.16.2) as a call: the function gets the
+address of the object and the right operand, reads the object, stores the
+new value, and returns that or, with `post`, the old one. -/
+theorem upd_call (hc : CtxR used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp} {post : Bool}
+    (hg : Linked ctx' ((Gen.upd lk op ck post rk).fn .ilp32))
+    (hu : ∀ h ∈ calleesS ((Gen.upd lk op ck post rk).fn .ilp32).body, h ∈ used)
+    {f : AllocId → AllocId} {m m' m0 m1 : Mem} (hr : RX {} f m m') {p q : Pointer} (hq : q.addr = p.addr)
+    (hp : p.addr < 4294967296) {y old : Int} {w r : Value} (hw : VR (.int rk y) w)
+    (h0 : loadInt ctx lk p m = .ok (old, m0)) (h : assignOpVal ctx lk op ck post p old (.int rk y) m0 = .ok (r, m1)) :
+    ∃ pf, ctx'.funPtrs.lookup (Gen.upd lk op ck post rk).name = some pf ∧ (∃ x, r = .int lk x) ∧
+      Run (fun k => callFun ctx' k ((Gen.upd lk op ck post rk).ty .ilp32) (.ptr pf) [.ptr q, w]) m'
+        fun v m1' => VR r v ∧ PX {} f m m1 m1' := by
+  obtain ⟨hm0, hload⟩ := loadInt_ok hc.dm hr.mr.wf h0
+  obtain rfl := hm0.symm
+  obtain ⟨z, hz, hst, rfl⟩ := assignOpVal_ok hc.dm h
+  obtain ⟨pf, idf, hpf, hidf, hfn⟩ := hg.ptr
+  refine ⟨pf, hpf, ⟨_, rfl⟩, ?_⟩
+  generalize hfd : (Gen.upd lk op ck post rk).fn .ilp32 = fd at *
+  have htyp : (Gen.upd lk op ck post rk).ty .ilp32 = fd.type := by rw [← hfd]; rfl
+  have hpar : fd.params = [("p", ty .ilp32 (.pointer {} (.int lk))), ("r", ty .ilp32 (.int rk))] := by
+    rw [← hfd, ty_ptr]; rfl
+  rw [htyp]
+  refine Run.succ (d := fun f => act (enterFun ctx' fd.type (.ptr pf) [.ptr q, w]) >>= fun r =>
+    execStmt ctx' r.2.1 f r.1.body none >>= fun out => act (leaveFun ctx' r.1 r.2.2 out))
+    (fun f => by rw [callFun]) ?_
+  -- the function is found, and its frame is taken
+  obtain ⟨id', a, e1, e2, e3⟩ := hr.base.funs _ pf hpf
+  rw [hidf] at e1; cases e1
+  have hlk : lookupFun ctx' pf m' = pushFrame ctx' fd m' >>= fun x => .ok (fd, x.2) := by
+    simp only [lookupFun, hidf, hfn, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
+      StateT.get, pure, Except.pure, e2, e3, beq_self_eq_true, ite_true, StateT.pure]
+  generalize hfr : ctx'.platform.frame fd.name = nf at *
+  by_cases hroom : ctx'.platform.frameRoom < m'.frames + nf
+  · refine Run.bind (P := fun _ _ => False) (Run.act (.lim (e := .outOfMemory) ?_ trivial)) (fun _ _ h => h.elim)
+    simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk]
+    simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure, hfr, hroom, throw, throwThe, MonadExceptOf.throw, StateT.lift]
+  have hpush : pushFrame ctx' fd m' = .ok ((), { m' with frames := m'.frames + nf }) := by
+    simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure, hfr, hroom, set, StateT.set, MonadStateOf.set]
+  have hr1 : RX ⟨[], nf⟩ f m { m' with frames := m'.frames + nf } :=
+    R.locFrames (xs := []) (fr := 0) hr (by rw [show m'.frames = m.frames from hr.mr.frames])
+  -- the sizes of the parameters
+  have hsp : sizeAlign ctx.dm ctx.tenv (.pointer {} (.int lk)) = some (4, 4) := by rw [hc.dm]; rfl
+  generalize hsz : DataModel.ilp32.sizeOf rk = sr
+  have hsr : sizeAlign ctx.dm ctx.tenv (.int rk) = some (sr, sr) := by rw [hc.dm, ← hsz]; rfl
+  generalize hslk : DataModel.ilp32.sizeOf lk = sl
+  have hsl : sizeAlign ctx.dm ctx.tenv (.int lk) = some (sl, sl) := by rw [hc.dm, ← hslk]; rfl
+  have hvp : VR (.ptr p) (.ptr q) := ⟨hp, q, rfl, hq⟩
+  -- the parameters
+  refine Run.bind (P := fun r m1' => ∃ ip ap ir ar, IsLoc 4 ap ∧ IsLoc sr ar ∧ ip ≠ ir ∧
+      Holds ctx' (.pointer {} (.int lk)) (.ptr p) 4 ap.bytes ∧ Holds ctx' (.int rk) (.int rk y) sr ar.bytes ∧
+      r = (fd, [("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)], [ir, ip]) ∧
+      RX ⟨[(ir, ar), (ip, ap)], nf⟩ f m m1') ?_ ?_
+  · refine Run.act ?_
+    unfold enterFun
+    refine Does.bind (P := fun a m1' => a = pf ∧ m1' = m') (.ok rfl ⟨rfl, rfl⟩) ?_
+    rintro _ m' ⟨rfl, rfl⟩
+    refine Does.bind (P := fun a m1' => fd = a ∧ m1' = { m' with frames := m'.frames + nf })
+      (.ok (a := fd) (by rw [hlk]; simp only [bind, Except.bind, hpush]) ⟨rfl, rfl⟩) ?_
+    rintro _ _ ⟨rfl, rfl⟩
+    generalize ({ m' with frames := m'.frames + nf } : Mem) = m2 at *
+    refine Does.bind (P := fun r m1' => ∃ ip ap ir ar, IsLoc 4 ap ∧ IsLoc sr ar ∧ ip ≠ ir ∧
+      Holds ctx' (.pointer {} (.int lk)) (.ptr p) 4 ap.bytes ∧ Holds ctx' (.int rk) (.int rk y) sr ar.bytes ∧
+      r = ([("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)], [ir, ip]) ∧
+      RX ⟨[(ir, ar), (ip, ap)], nf⟩ f m m1') ?_ ?_
+    · unfold bindParams
+      rw [ite_eq_right (by rw [hpar]; simp)]
+      have e0 : allocObjects ctx' [] fd.params = (do
+          let r1 ← allocStep ctx' ([], []) ("p", ty .ilp32 (.pointer {} (.int lk)))
+          allocStep ctx' r1 ("r", ty .ilp32 (.int rk))) := by
+        rw [hpar]
+        show List.foldlM (allocStep ctx') _ _ = _
+        simp only [List.foldlM_cons, List.foldlM_nil, bind_pure]
+      rw [e0]
+      refine Does.bind (P := fun r m1' => ∃ ip ap ir ar, IsLoc 4 ap ∧ IsLoc sr ar ∧ ip ≠ ir ∧
+        r = ([("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)], [ir, ip]) ∧
+        RX ⟨[(ir, ar), (ip, ap)], nf⟩ f m m1') ?_ ?_
+      · refine (allocStep_loc hc hr1 rfl (by decide) hsp).bind ?_
+        rintro _ m3 ⟨ip, ap, k1, -, rfl, k2⟩
+        refine (allocStep_loc hc k2 rfl (hsz ▸ sizeOf_pos rk) hsr).mono ?_
+        rintro _ m4 ⟨ir, ar, k3, k4, rfl, k5⟩
+        exact ⟨ip, ap, ir, ar, k1, k3, k4 (ip, ap) (by simp), rfl, k5⟩
+      · rintro _ m3 ⟨ip, ap, ir, ar, k1, k2, k3, rfl, k4⟩
+        -- the pointer is stored: its object is not the last one
+        have k4' : RX ⟨[(ip, ap), (ir, ar)], nf⟩ f m m3 :=
+          { k4 with mr := { k4.mr with
+              dead := fun j b hb hl => (k4.mr.dead j b hb hl).imp_right fun ⟨a, ha⟩ => ⟨a, by
+                simp only [List.mem_cons, List.not_mem_nil, or_false] at ha ⊢; exact ha.symm⟩
+              loc := fun x hx => k4.mr.loc x (by
+                simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢; exact hx.symm) } }
+        obtain ⟨cp, m4, l1, l2, l3⟩ := storeLoc hc k4' (by simp; exact Ne.symm k3) (t := .pointer {} (.int lk)) rfl hvp
+          trivial hsp k1.live k1.kind k1.ro k1.size k1.al k1.len
+        have l3' : RX ⟨[(ir, ar), (ip, { ap with bytes := cp })], nf⟩ f m m4 :=
+          { l3 with mr := { l3.mr with
+              dead := fun j b hb hl => (l3.mr.dead j b hb hl).imp_right fun ⟨a, ha⟩ => ⟨a, by
+                simp only [List.mem_cons, List.not_mem_nil, or_false] at ha ⊢; exact ha.symm⟩
+              loc := fun x hx => l3.mr.loc x (by
+                simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢; exact hx.symm) } }
+        obtain ⟨cr, m5, n1, n2, n3⟩ := storeLoc hc l3' (by simp; exact k3) (t := .int rk) rfl hw
+          (show rk = rk from rfl) hsr k2.live k2.kind k2.ro k2.size k2.al k2.len
+        refine .ok (a := ([("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)], [ir, ip])) (m' := m5) ?_
+          ⟨ip, { ap with bytes := cp }, ir, { ar with bytes := cr },
+            ⟨k1.live, k1.kind, k1.ro, k1.size, k1.al, l2.1⟩, ⟨k2.live, k2.kind, k2.ro, k2.size, k2.al, n2.1⟩, k3, l2, n2,
+            rfl, n3⟩
+        rw [hpar]
+        simp only [List.zip_cons_cons, List.zip_nil_left, List.forIn_cons, List.forIn_nil, bind, StateT.bind,
+          Except.bind, pure, StateT.pure, Except.pure, List.lookup, show ("p" == "r") = false from rfl,
+          show ("p" == "p") = true from rfl, show ("r" == "r") = true from rfl, l1, n1]
+    · rintro r m3 ⟨ip, ap, ir, ar, k1, k2, k3, k4, k5, rfl, k6⟩
+      exact Does.pure ⟨ip, ap, ir, ar, k1, k2, k3, k4, k5, rfl, k6⟩
+  rintro _ m2 ⟨ip, ap, ir, ar, k1, k2, k3, k4, k5, rfl, k6⟩
+  have hmem : (ip, ap) ∈ (⟨[(ir, ar), (ip, ap)], nf⟩ : Loc).objs := by simp
+  -- the body
+  have hbody : Run (fun k => execStmt ctx' [("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)] k fd.body none) m2
+      (Rets fun v m1' => VR (.int lk (if post then old else DataModel.ilp32.convert lk z)) v ∧
+        PX ⟨[(ir, ar), (ip, ap)], nf⟩ f m m1 m1') := by
+    cases post with
+    | false =>
+      have hb : fd.body = .return (some (.assign (ty .ilp32 (.int lk)) (.deref (.load (.pointer {}
+          (ty .ilp32 (.int lk))) (.var "p"))) (updNew .ilp32 lk op ck rk (.load (ty .ilp32 (.int lk))
+          (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))))))) := by rw [← hfd]; rfl
+      rw [hb] at hu ⊢
+      refine exec_ret (ev_updAssign hc k6 hmem rfl k1 k4 (ev_loadObj hc k6 hmem rfl k1 k4 hload) ?_ hz hst
+        fun g hg => hu g (by simp [calleesS, callees, hg]))
+      intro f1 m1' h1
+      exact (ev_loc hc h1 (id := ir) (a := ar) (by simp) rfl (t := .int rk) rfl hsr k2 k5).mono
+        fun _ _ ⟨g1, g2⟩ => ⟨g1, g2 ▸ .refl h1⟩
+    | true =>
+      have hb : fd.body = .block [("o", ty .ilp32 (.int lk))] (.seq (.expr (.assign (ty .ilp32 (.int lk)) (.var "o")
+          (.load (ty .ilp32 (.int lk)) (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))))))
+          (.seq (.expr (.assign (ty .ilp32 (.int lk)) (.deref (.load (.pointer {}
+          (ty .ilp32 (.int lk))) (.var "p"))) (updNew .ilp32 lk op ck rk (.load (ty .ilp32 (.int lk)) (.var "o")))))
+          (.return (some (.load (ty .ilp32 (.int lk)) (.var "o")))))) := by rw [← hfd]; rfl
+      rw [hb] at hu ⊢
+      refine run_plain (d := fun f => act (allocObjects ctx' _ [("o", ty .ilp32 (.int lk))]) >>= fun r =>
+        execStmt ctx' r.1 f _ none >>= fun o => act (killAll r.2) >>= fun _ => pure o)
+        (fun f => by rw [execStmt.eq_def]; rfl) Rets.plain ?_
+      have e0 : ∀ env, allocObjects ctx' env [("o", ty .ilp32 (.int lk))] =
+          allocStep ctx' (env, []) ("o", ty .ilp32 (.int lk)) := fun env => by
+        show List.foldlM (allocStep ctx') _ _ = _
+        simp only [List.foldlM_cons, List.foldlM_nil, bind_pure]
+      refine Run.bind (Run.act (by rw [e0]; exact allocStep_loc hc k6 rfl (hslk ▸ sizeOf_pos lk) hsl)) ?_
+      rintro _ m3 ⟨io, ao, l1, l2, rfl, l3⟩
+      refine Run.bind (P := Rets fun v m1' => VR (.int lk old) v ∧ ∃ ao', PX ⟨[(io, ao'), (ir, ar), (ip, ap)], nf⟩ f
+        m m1 m1') ?_ ?_
+      · -- the old value is kept
+        refine exec_expr_seq (P := fun _ m4 => ∃ co, IsLoc sl { ao with bytes := co } ∧
+          Holds ctx' (.int lk) (.int lk old) sl co ∧
+          RX ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f m m4) ?_ ?_
+        · refine Run.succ (d := fun f => evalLv ctx' _ f (.var "o") >>= fun p => evalRv ctx' _ f (.load _ _) >>= fun v =>
+            act (assignVal ctx' (ty .ilp32 (.int lk)) p v)) (fun f => by rw [evalRv]) ?_
+          refine Run.bind (P := fun p m1' => p = ⟨.alloc io, ao.base⟩ ∧ m1' = m3)
+            (Run.succ (d := fun _ => act (lookupVar ctx' _ "o")) (fun f => by rw [evalLv])
+              (Run.act (.ok (by simp only [lookupVar, List.lookup_cons, beq_self_eq_true]; rfl) ⟨rfl, rfl⟩))) ?_
+          rintro _ m3 ⟨rfl, rfl⟩
+          refine Run.andThen (ev_loadObj hc l3 (ip := ip) (ap := ap) (by simp) rfl k1 k4 hload) ?_
+          rintro v m4 ⟨n1, f1, n2, n3⟩
+          obtain ⟨co, m5, n4, n5, n6⟩ := storeLoc hc n2 l2 (t := .int lk) rfl n1 (show lk = lk from rfl) hsl
+            l1.live l1.kind l1.ro l1.size l1.al l1.len
+          have hl' : IsLoc sl { ao with bytes := co } := ⟨l1.live, l1.kind, l1.ro, l1.size, l1.al, n5.1⟩
+          obtain ⟨v', n7, -⟩ := loadLoc hc n6 (id := io) (a := { ao with bytes := co }) (by simp) (t := .int lk) rfl hsl hl'.live hl'.kind hl'.size hl'.al n5
+          refine .ok (a := v') (m' := m5) (by simp only [assignVal, bind, StateT.bind, Except.bind, n4]; exact n7)
+            ⟨co, hl', n5, ?_⟩
+          -- the memory of the core program has not changed
+          exact n6.congr fun i hi => (n3.same i hi).symm
+        · rintro _ m4 ⟨co, n1, n2, n3⟩
+          have hold : ∀ {f1 m1 m1'}, RX ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f1 m1 m1' →
+              Ev ctx' _ (.load (ty .ilp32 (.int lk)) (.var "o")) m1' fun w m2' => VR (.int lk old) w ∧
+                PX ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f1 m1 m1 m2' := fun {f1 m1 m1'} h1 =>
+            (ev_loc hc h1 (id := io) (a := { ao with bytes := co }) (by simp) (env :=
+              ("o", ⟨.alloc io, ao.base⟩) :: [("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)]) rfl
+              (t := .int lk) rfl hsl n1 n2).mono fun _ _ ⟨g1, g2⟩ => ⟨g1, g2 ▸ .refl h1⟩
+          refine exec_expr_seq (ev_updAssign hc n3 (ip := ip) (ap := ap) (by simp) rfl k1 k4 (hold n3) ?_ hz hst
+            fun g hg => hu g (by simp [calleesS, callees, hg])) ?_
+          · intro f1 m1' h1
+            exact (ev_loc hc h1 (id := ir) (a := ar) (by simp) rfl (t := .int rk) rfl hsr k2 k5).mono
+              fun _ _ ⟨g1, g2⟩ => ⟨g1, g2 ▸ .refl h1⟩
+          · rintro _ m5 ⟨-, f1, o1, o2⟩
+            refine exec_ret ((hold o1).mono fun w m6 ⟨p1, p2⟩ => ⟨p1, _, .trans o2 p2⟩)
+      · rintro _ m4 ⟨v, rfl, n1, ao', f1, n2, n3⟩
+        refine Run.bind (P := fun _ m1' => m1' = [io].foldl Mem.kill m4)
+          (Run.act (.ok (x := killAll [io]) (a := ()) rfl rfl)) ?_
+        rintro _ _ rfl
+        exact Run.pure ⟨v, rfl, n1, f1, n2.killLoc l2, n3⟩
+  refine Run.andThen hbody ?_
+  rintro _ m3 ⟨v, rfl, l1, f1, l2, l3⟩
+  have hret : fd.ret = ty .ilp32 (.int lk) := by rw [← hfd]; rfl
+  have hfrm : m3.frames - nf = m1.frames := by
+    have : m3.frames = m1.frames + nf := l2.mr.frames
+    omega
+  have l4 : RX ⟨[(ir, ar), (ip, ap)], 0⟩ f1 m1 { m3 with frames := m3.frames - nf } := l2.locFrames (by omega)
+  have l5 := (l4.killLoc (by simp; exact k3)).killLoc (by simp)
+  refine .ok (a := v) (m' := [ir, ip].foldl Mem.kill { m3 with frames := m3.frames - nf }) ?_ ⟨l1, f1, l5, l3⟩
+  simp only [leaveFun, popFrame, killAll, modify, modifyGet, MonadStateOf.modifyGet, bind, StateT.bind, Except.bind,
+    StateT.modifyGet, pure, Except.pure, StateT.pure, hfr, hret, retCheck_int l1]
+
+end
+
+/-! ## The number of a `case` label -/
+
+/-- The number, counted from `i`, of the first constant that `x`
+represents, or 0. -/
+def selIdx (x : Nat) : Nat → List Int → Int
+  | _, [] => 0
+  | i, c :: cs => if x = rep c then (i : Int) else selIdx x (i + 1) cs
+
+theorem selIdx_range (x : Nat) : ∀ (cs : List Int) (i : Nat), i + cs.length < 2147483648 → inI32 (selIdx x i cs)
+  | [], _, _ => by unfold selIdx inI32; omega
+  | c :: cs, i, h => by
+    simp only [List.length_cons] at h
+    unfold selIdx
+    split
+    · unfold inI32; omega
+    · exact selIdx_range x cs (i + 1) (by omega)
+
+/-- What `selE` computes. -/
+theorem selE_ok {a b : Nat} (ha : a < 4294967296) (hb : b < 4294967296) : ∀ (cs : List Int) (i : Nat),
+    i + cs.length < 2147483648 →
+    ok (fun _ => none) [("v", .l (some a) (some b))] (selE (.var "v") i cs) ∧
+      ev (fun _ => none) [("v", .l (some a) (some b))] (selE (.var "v") i cs) =
+        .i (selIdx (a + 4294967296 * b) i cs)
+  | [], _, _ => by
+    unfold selE selIdx
+    exact ⟨.inr ⟨rfl, by unfold inI32; omega⟩, rfl⟩
+  | c :: cs, i, h => by
+    simp only [List.length_cons] at h
+    obtain ⟨h1, h2⟩ := selE_ok ha hb cs (i + 1) (by omega)
+    have hl := rep_lt c
+    have e : (c % 2 ^ 64).toNat = rep c := rfl
+    have e32 : (2 : Nat) ^ 32 = 4294967296 := by decide
+    have hi : ok (fun _ => none) [("v", .l (some a) (some b))] (.intConst .int (i : Nat)) :=
+      .inr ⟨rfl, by unfold inI32; omega⟩
+    have hv : ev (fun _ => none) [("v", .l (some a) (some b))] (.intConst .int (i : Nat)) = .i i := rfl
+    have hc : ok (fun _ => none) [("v", .l (some a) (some b))]
+          (.logAnd (.cmp .eq .uint (.load U (word (.var "v") "lo")) (.intConst .uint (rep c % 2 ^ 32 : Nat)))
+            (.cmp .eq .uint (.load U (word (.var "v") "hi")) (.intConst .uint (rep c / 2 ^ 32 : Nat)))) ∧
+        ev (fun _ => none) [("v", .l (some a) (some b))]
+          (.logAnd (.cmp .eq .uint (.load U (word (.var "v") "lo")) (.intConst .uint (rep c % 2 ^ 32 : Nat)))
+            (.cmp .eq .uint (.load U (word (.var "v") "hi")) (.intConst .uint (rep c / 2 ^ 32 : Nat)))) =
+          ofProp (a + 4294967296 * b = rep c) := by
+      rw [e32]
+      constructor
+      · simp [ok, ev, readV, word, HV.cmp, cmpU, List.lookup, HV.num, ofProp, U, tag,
+          -Int.natCast_ediv, -Int.natCast_emod]
+        omega
+      · have hlo : ev (fun _ => none) [("v", .l (some a) (some b))] (.cmp .eq .uint (.load U (word (.var "v") "lo"))
+            (.intConst .uint (rep c % 4294967296 : Nat))) = ofProp (a = rep c % 4294967296) := by
+          simp [ev, readV, word, HV.cmp, cmpU, List.lookup, U, tag, -Int.natCast_ediv, -Int.natCast_emod]
+        have hhi : ev (fun _ => none) [("v", .l (some a) (some b))] (.cmp .eq .uint (.load U (word (.var "v") "hi"))
+            (.intConst .uint (rep c / 4294967296 : Nat))) = ofProp (b = rep c / 4294967296) := by
+          simp [ev, readV, word, HV.cmp, cmpU, List.lookup, U, tag, -Int.natCast_ediv, -Int.natCast_emod]
+        show ofProp _ = ofProp _
+        unfold ofProp
+        congr 1
+        refine ite_congr' ?_
+        rw [hlo, hhi, truth_ofProp, truth_ofProp]
+        omega
+    unfold selE selIdx
+    simp only [e]
+    refine ⟨⟨hc.1, by rw [hc.2]; trivial, fun _ => hi, fun _ => h1⟩, ?_⟩
+    rw [ev, sel_eq]
+    by_cases hx : a + 4294967296 * b = rep c
+    · rw [ite_eq_left (by rw [hc.2]; exact truth_ofProp.2 hx), ite_eq_left hx, hv]
+    · rw [ite_eq_right (by rw [hc.2]; exact fun h => hx (truth_ofProp.1 h)), ite_eq_right hx, h2]
+
+/-- The specification of `Gen.sel`. -/
+def selS (cs : List Int) : HFn where
+  ty := .function I [S] false
+  pre | [.l a b] => a < 4294967296 ∧ b < 4294967296 | _ => False
+  val | [.l a b] => .i (selIdx (a + 4294967296 * b) 1 cs) | _ => .i 0
+
+theorem sel_ok {cs : List Int} (hl : cs.length < 2147483647) :
+    FnOk (fun _ => none) ((Gen.sel cs).fn .ilp32) (selS cs) := by
+  refine fnOk rfl (by simp [Gen.fn]) (by simp [Gen.fn, I]) (by simp [Gen.fn]; decide) fun args ha => ?_
+  match args, ha with
+  | [.l a b], ha =>
+    obtain ⟨h1, h2⟩ := selE_ok ha.1 ha.2 cs 1 (by omega)
+    refine ⟨rfl, rfl, h1, ?_⟩
+    exact congrArg End.ret h2
+
+theorem selIdx_mem {k : IntKind} (hk : wide .ilp32 k = true) {x : Int} (hx : DataModel.ilp32.inRange k x) :
+    ∀ (cs : List Int) (i : Nat), (∀ c ∈ cs, DataModel.ilp32.inRange k c) →
+      selIdx (rep x) i cs = if x ∈ cs then ((cs.idxOf x + i : Nat) : Int) else 0
+  | [], _, _ => rfl
+  | c :: cs, i, h => by
+    unfold selIdx
+    have hc := h c List.mem_cons_self
+    by_cases hxc : x = c
+    · subst hxc
+      simp
+    · have : rep x ≠ rep c := fun e => hxc (rep_inj (wide_iff.1 hk) hx hc e)
+      rw [ite_eq_right this, selIdx_mem hk hx cs (i + 1) fun d hd => h d (List.mem_cons_of_mem _ hd)]
+      have e : (x ∈ c :: cs) ↔ x ∈ cs := by simp [hxc]
+      by_cases hm : x ∈ cs
+      · rw [ite_eq_left hm, ite_eq_left (e.2 hm), List.idxOf_cons]
+        have : (c == x) = false := by simpa using fun e => hxc e.symm
+        rw [this]
+        show ((cs.idxOf x + (i + 1) : Nat) : Int) = ((cs.idxOf x + 1 + i : Nat) : Int)
+        congr 1; omega
+      · rw [ite_eq_right hm, ite_eq_right (fun h => hm (e.1 h))]
+
+section
+variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
+
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') X
+
+theorem Ev_sel (hc : CtxR used gs ctx ctx') {cs : List Int} (hl : cs.length < 2147483647) (hg : Gen.sel cs ∈ gs)
+    {k : IntKind} (hk : wide .ilp32 k = true) {x : Int} (hcs : ∀ c ∈ cs, DataModel.ilp32.inRange k c) {env : Env}
+    {e' : Expr} {m : Mem} {f : AllocId → AllocId} {ms m1 : Mem}
+    (he : Ev ctx' env e' m fun w m1' => VR (.int k x) w ∧ PM f ms m1 m1') :
+    Ev ctx' env ((Gen.sel cs).call .ilp32 [e']) m fun w m1' =>
+      w = .int .int (if x ∈ cs then ((cs.idxOf x + 1 : Nat) : Int) else 0) ∧ PM f ms m1 m1' := by
+  obtain ⟨p, hp, hcall⟩ := (sel_ok hl).calls hc.tc (F := fun _ => none) nofun (hc.gens _ hg).1
+  refine Run.succ (d := fun f => evalRv ctx' env f (.funcAddr (Gen.sel cs).name) >>= fun fv =>
+    evalArgs ctx' env f [e'] >>= fun vs => callFun ctx' f ((Gen.sel cs).ty .ilp32) fv vs)
+    (fun f => by unfold Gen.call; rw [evalRv]) ?_
+  refine Run.bind (P := fun v m' => v = .ptr p ∧ m' = m) (Run.succ (d := fun _ => act (funcVal ctx' _))
+    (fun f => by rw [evalRv]) (Run.act (.ok (by
+      have hp : ctx'.funPtrs.lookup (Gen.sel cs).name = some p := hp
+      simp only [funcVal, hp]; rfl) ⟨rfl, rfl⟩))) ?_
+  rintro _ _ ⟨rfl, rfl⟩
+  refine Run.bind (args1 he) ?_
+  rintro _ m1' ⟨w, rfl, h1, h2⟩
+  have hrl := rep_lt x
+  refine (hcall [pr (rep x)] [w] ⟨by omega, by omega⟩ ⟨h1.ha hk, trivial⟩ m1' h2.base).mono ?_
+  rintro v m2' ⟨k1, k2⟩
+  refine ⟨?_, h2.dead k2⟩
+  have e : (selS cs).val [pr (rep x)] = .i (selIdx (rep x) 1 cs) := by
+    show HV.i (selIdx (rep x % 4294967296 + 4294967296 * (rep x / 4294967296)) 1 cs) = _
+    rw [words_id]
+  rw [e] at k1
+  rw [k1.1, selIdx_mem hk h1.1 cs 1 hcs]
+
+end
+
+end safecc.Front.Wide

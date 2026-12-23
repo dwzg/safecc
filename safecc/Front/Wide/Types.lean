@@ -51,6 +51,7 @@ def kindOf : Expr → Option IntKind
   | .cast _ (.int k) _ => some k
   | .cond _ e1 _ => kindOf e1
   | .assign (.int k) _ _ => some k
+  | .ptrDiff .. => some .long
   | .assignOp lk .. => some lk
   | .vload k _ | .vstore k _ _ => some k
   | .comma _ e2 => kindOf e2
