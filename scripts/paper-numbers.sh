@@ -128,7 +128,7 @@ for f in cfiles:
     d = f.split("/")[1]
     dirs[d] = dirs.get(d, 0) + 1
 for d, n in sorted(dirs.items()):
-    m(f"tests{d}", fmt(n))
+    m("tests" + d.replace("2", "Two"), fmt(n))  # no digits in a macro
 m("testsAll", fmt(len(cfiles)))
 guards = 0
 for f in lean:
