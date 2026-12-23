@@ -284,7 +284,7 @@ structure MR (st : Bool) (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop
   events : m'.events = m.events
   place : m'.place = m.place
   frames : m'.frames = m.frames + X.fr
-  floor : m'.floor = m.floor
+  floor : m'.floor ≤ m.floor
   wf : m.WF
   sep : m'.Sep
   stack : ∃ top, m.place = .stack top
@@ -292,7 +292,8 @@ structure MR (st : Bool) (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop
   words : ∀ a ∈ m.allocs, a.base % 4 = 0
   unexp : st = false → ∀ a ∈ m.allocs, a.exposed = false
   small : ∀ a ∈ m.allocs, a.size < 2147483648
-  fit : ∀ (i : Nat) a, m'.allocs[i]? = some a → a.live = true → max 4096 m.floor ≤ a.base ∧ a.base + a.size < m.limit
+  fit0 : ∀ {i : Nat} {a}, m.allocs[i]? = some a → a.live = true → max 4096 m.floor ≤ a.base ∧ a.base + a.size < m.limit
+  fit : ∀ (i : Nat) a, m'.allocs[i]? = some a → a.live = true → max 4096 m'.floor ≤ a.base ∧ a.base + a.size < m.limit
 
 theorem MR.deadExt {X : Loc} {f : AllocId → AllocId} {m m' m'' : Mem} (h : MR st X f m m') (hd : Dead m' m'') : MR st X f m m'' := by
   obtain ⟨dead, rfl, hd⟩ := hd
@@ -315,14 +316,6 @@ theorem MR.deadExt {X : Loc} {f : AllocId → AllocId} {m m' m'' : Mem} (h : MR 
       exact ⟨⟨e, hget h1⟩, h2⟩
     sep := fun i j a b hij ha hb hla hlb => h.sep i j a b hij (hold ha hla) (hold hb hlb) hla hlb
     fit := fun i a ha hl => h.fit i a (hold ha hl) hl }
-
-/-- A live object of the core program lies in the memory of the platform. -/
-theorem MR.fit0 {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {i : Nat} {a : Allocation}
-    (ha : m.allocs[i]? = some a) (hl : a.live = true) :
-    max 4096 m.floor ≤ a.base ∧ a.base + a.size < m.limit := by
-  obtain ⟨b, hb, hr⟩ := h.get i a ha
-  have := h.fit (f i) b hb (hr.live.trans hl)
-  rwa [hr.base, hr.size] at this
 
 /-- Two addresses in the same live object: one candidate only. -/
 theorem MR.same {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {i j : Nat} {a b : Allocation}
@@ -390,8 +383,10 @@ structure Grow (m m1 : Mem) : Prop where
   get : ∀ (i : Nat) a, m.allocs[i]? = some a → ∃ b, m1.allocs[i]? = some b ∧ b.base = a.base ∧ b.kind = a.kind
   old : ∀ (i : Nat) a b, m.allocs[i]? = some a → m1.allocs[i]? = some b → b.size = a.size ∧ (b.live = true → a.live = true)
   limit : m1.limit = m.limit
+  floor : m1.floor = m.floor
+  place : m1.place = m.place
 
-theorem Grow.refl (m : Mem) : Grow m m := ⟨fun _ a h => ⟨a, h, rfl, rfl⟩, fun _ a b h h' => by rw [h] at h'; cases h'; exact ⟨rfl, id⟩, rfl⟩
+theorem Grow.refl (m : Mem) : Grow m m := ⟨fun _ a h => ⟨a, h, rfl, rfl⟩, fun _ a b h h' => by rw [h] at h'; cases h'; exact ⟨rfl, id⟩, rfl, rfl, rfl⟩
 
 theorem Grow.trans {m m1 m2 : Mem} (h : Grow m m1) (h' : Grow m1 m2) : Grow m m2 :=
   ⟨fun i a ha => by
@@ -400,7 +395,7 @@ theorem Grow.trans {m m1 m2 : Mem} (h : Grow m m1) (h' : Grow m1 m2) : Grow m m2
     exact ⟨c, h4, h5.trans h2, h6.trans h3⟩, fun i a c ha hc => by
     obtain ⟨b, hb, -⟩ := h.get i a ha
     exact ⟨(h'.old i b c hb hc).1.trans (h.old i a b ha hb).1, fun hl => (h.old i a b ha hb).2 ((h'.old i b c hb hc).2 hl)⟩,
-    h'.limit.trans h.limit⟩
+    h'.limit.trans h.limit, h'.floor.trans h.floor, h'.place.trans h.place⟩
 
 theorem Grow.len {m m1 : Mem} (h : Grow m m1) : m.allocs.length ≤ m1.allocs.length := by
   by_cases h0 : m.allocs.length = 0
@@ -415,7 +410,7 @@ theorem Dead.grow {m m' : Mem} (h : Dead m m') : Grow m m' := by
   exact ⟨fun i a ha => ⟨a, by
     rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 ha).1]; exact ha, rfl, rfl⟩, fun i a b ha hb => by
     have hb : (m.allocs ++ d)[i]? = some b := hb
-    rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 ha).1, ha] at hb; cases hb; exact ⟨rfl, id⟩, rfl⟩
+    rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 ha).1, ha] at hb; cases hb; exact ⟨rfl, id⟩, rfl, rfl, rfl⟩
 
 theorem Grow.base {ctx : Ctx Stmt} {m m1 : Mem} (h : Grow m m1) (hb : Fp.Base ctx m) : Fp.Base ctx m1 where
   limit := h.limit ▸ hb.limit
@@ -427,7 +422,7 @@ theorem Grow.base {ctx : Ctx Stmt} {m m1 : Mem} (h : Grow m m1) (hb : Fp.Base ct
 theorem grow_set {m : Mem} {i : Nat} {a b : Allocation} (ha : m.allocs[i]? = some a) (h1 : b.base = a.base)
     (h2 : b.kind = a.kind) (h3 : b.size = a.size) (h4 : b.live = true → a.live = true) :
     Grow m { m with allocs := m.allocs.set i b } := by
-  refine ⟨fun j c hc => ?_, fun j c d hc hd => ?_, rfl⟩
+  refine ⟨fun j c hc => ?_, fun j c d hc hd => ?_, rfl, rfl, rfl⟩
   rotate_left
   · by_cases hj : j = i
     · subst hj
@@ -479,6 +474,7 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     words := fun c hc => ?_
     unexp := fun hst c hc => ?_
     small := fun c hc => ?_
+    fit0 := fun {j c} hc hl => ?_
     fit := fun j c hc hl => ?_ }
   · rcases hget hc with ⟨rfl, rfl⟩ | ⟨hj, hc⟩
     · exact ⟨b1, List.getElem?_set_self hfi, by simpa using hr⟩
@@ -515,6 +511,9 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     rcases hget (by rw [List.getElem?_eq_getElem hj, e]) with ⟨-, rfl⟩ | ⟨-, hc⟩
     · rw [h2]; exact h.small a (List.mem_of_getElem? ha)
     · exact h.small c (List.mem_of_getElem? hc)
+  · rcases hget hc with ⟨rfl, rfl⟩ | ⟨hj, hc'⟩
+    · rw [h1, h2]; exact h.fit0 ha (h3 hl)
+    · exact h.fit0 hc' hl
   · rcases hget' hc with ⟨rfl, rfl⟩ | ⟨hj, hc'⟩
     · rw [e1, e2]; exact h.fit _ _ hb (e3 hl)
     · exact h.fit _ _ hc' hl
@@ -583,34 +582,38 @@ theorem MR.slots {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f
     have := hp b.slot (List.mem_map.2 ⟨_, List.mem_of_getElem? h1, rfl⟩) (h2.live.trans hl)
     simpa [Allocation.slot, h2.base, h2.size] using this
 
+/-- The stack pointer of the oracle is the same. -/
+theorem MR.sp {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (top : Nat) :
+    Placement.sp top m'.slots = Placement.sp top m.slots := by
+  unfold Placement.sp
+  apply Nat.le_antisymm
+  · rw [foldl_min (fun s => s.live)]
+    have := (foldl_min (fun s => s.live) m'.slots (top / 16 * 16) _).1 (Nat.le_refl _)
+    exact ⟨this.1, (h.slots hX (fun b _ => _ ≤ b)).2 this.2⟩
+  · rw [foldl_min (fun s => s.live)]
+    have := (foldl_min (fun s => s.live) m.slots (top / 16 * 16) _).1 (Nat.le_refl _)
+    exact ⟨this.1, (h.slots hX (fun b _ => _ ≤ b)).1 this.2⟩
+
 theorem MR.placed {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (s al : Nat) :
     m'.place m'.slots s al = m.place m.slots s al := by
   rw [h.place]
   obtain ⟨top, ht⟩ := h.stack
   rw [ht]
-  have : Placement.sp top m'.slots = Placement.sp top m.slots := by
-    unfold Placement.sp
-    apply Nat.le_antisymm
-    · rw [foldl_min (fun s => s.live)]
-      have := (foldl_min (fun s => s.live) m'.slots (top / 16 * 16) _).1 (Nat.le_refl _)
-      exact ⟨this.1, (h.slots hX (fun b _ => _ ≤ b)).2 this.2⟩
-    · rw [foldl_min (fun s => s.live)]
-      have := (foldl_min (fun s => s.live) m.slots (top / 16 * 16) _).1 (Nat.le_refl _)
-      exact ⟨this.1, (h.slots hX (fun b _ => _ ≤ b)).1 this.2⟩
-  simp only [Placement.stack, this]
+  simp only [Placement.stack, h.sp hX top]
 
-theorem MR.fits {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (b s al : Nat) :
-    m'.fits b s al = m.fits b s al := by
-  unfold Mem.fits
-  rw [h.floor, h.limit]
-  congr 1
-  rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
+theorem MR.fits {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) {b s al : Nat}
+    (hf : m.fits b s al = true) : m'.fits b s al = true := by
   have e := h.slots hX (fun x n => b + s < x ∨ x + n < b)
-  have key : ∀ l : List Slot, (∀ x ∈ l, (!x.live || decide (b + s < x.base) || decide (x.base + x.size < b)) = true) ↔
-      ∀ x ∈ l, x.live = true → (b + s < x.base ∨ x.base + x.size < b) := fun l =>
-    forall_congr' fun x => imp_congr_right fun _ => by cases x.live <;> simp
-  rw [key, key]
-  exact e.symm
+  have key : ∀ l : List Slot, (l.all fun x => !x.live || decide (b + s < x.base) || decide (x.base + x.size < b)) = true ↔
+      ∀ x ∈ l, x.live = true → (b + s < x.base ∨ x.base + x.size < b) := fun l => by
+    rw [List.all_eq_true]
+    exact forall_congr' fun x => imp_congr_right fun _ => by cases x.live <;> simp
+  have hfl := h.floor
+  unfold Mem.fits at hf ⊢
+  rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hf ⊢
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hf
+  simp only [decide_eq_true_eq] at h2 h3 ⊢
+  exact ⟨⟨⟨h1, by omega⟩, by rw [h.limit]; exact h3⟩, (key _).2 (e.1 ((key _).1 h4))⟩
 
 theorem allocObject_eq (s al : Nat) (m : Mem) : Interp.allocObject s al m =
     match m.alloc .object s al false with
@@ -656,7 +659,7 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
     have hm' : m'.alloc .object s al false = some ({ m' with allocs := m'.allocs ++ [a] }, m'.allocs.length) := by
       unfold Mem.alloc
       dsimp only
-      rw [hpl, h.fits hX, ite_eq_left hf, ← ha]
+      rw [hpl, ite_eq_left (h.fits hX hf), ← ha]
     have hget : ∀ {l : List Allocation} {i : Nat} {c : Allocation}, l[i]? = some c → (l ++ [a])[i]? = some c :=
       fun h => by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 h).1]; exact h
     have hinv : ∀ {l : List Allocation} {i : Nat} {c : Allocation}, (l ++ [a])[i]? = some c →
@@ -671,7 +674,7 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
     have hgrow : ∀ m : Mem, Grow m { m with allocs := m.allocs ++ [a] } := fun m =>
       ⟨fun i c hc => ⟨c, hget hc, rfl, rfl⟩, fun i c d hc hd => by
         have hd : (m.allocs ++ [a])[i]? = some d := hd
-        rw [hget hc] at hd; cases hd; exact ⟨rfl, id⟩, rfl⟩
+        rw [hget hc] at hd; cases hd; exact ⟨rfl, id⟩, rfl, rfl, rfl⟩
     have hsz : a.size = max s 1 := by rw [← ha]
     have hal : a.live = true := by rw [← ha]
     have hfit : max 4096 m.floor ≤ b ∧ b + max s 1 + 1 ≤ m.limit := by
@@ -697,6 +700,7 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         words := fun c hc => ?_
         unexp := fun hst c hc => ?_
         small := fun c hc => ?_
+        fit0 := fun {i c} hc hl => ?_
         fit := fun i c hc hl => ?_ }
       · rcases hinv hc with ⟨hi, hc⟩ | ⟨rfl, rfl⟩
         · obtain ⟨d, h1, h2⟩ := h.get i c hc
@@ -746,8 +750,13 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         · simp only [List.mem_singleton] at hc
           rw [hc, hsz]; omega
       · rcases hinv hc with ⟨-, hc⟩ | ⟨rfl, rfl⟩
-        · exact h.fit i c hc hl
+        · exact h.fit0 hc hl
         · rw [hab, hsz]; exact ⟨hfit.1, by show _ < m.limit; omega⟩
+      · rcases hinv hc with ⟨-, hc⟩ | ⟨rfl, rfl⟩
+        · exact h.fit i c hc hl
+        · rw [hab, hsz]
+          have := h.floor
+          exact ⟨by show max 4096 m'.floor ≤ b; omega, by show _ < m.limit; omega⟩
 
 /-- The end of a lifetime (§6.2.4p2). -/
 theorem MR.kill {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {i : Nat} (hi : i < m.allocs.length) :

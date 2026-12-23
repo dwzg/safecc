@@ -221,6 +221,7 @@ import safecc.Front.Wide.SimExpr
 import safecc.Front.Wide.SimStmt
 import safecc.Front.Wide.Layout
 import safecc.Front.Wide.Start
+import safecc.Front.Wide.Room
 import safecc.Front.Wide.Program
 import safecc.Front.Wide.Checked
 import safecc.Front.Wide

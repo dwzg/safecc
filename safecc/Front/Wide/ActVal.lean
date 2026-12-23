@@ -12,7 +12,7 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
+variable {st : Bool} {L : Prop}
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
@@ -66,7 +66,7 @@ theorem expose_grow (m : Mem) (ids : List AllocId) : Grow m (m.expose ids) :=
     obtain ⟨e, he⟩ := expose_get m ids i
     exact ⟨{ a with exposed := e a }, by rw [he, ha]; rfl, rfl, rfl⟩, fun i a b ha hb => by
     obtain ⟨e, he⟩ := expose_get m ids i
-    rw [he, ha] at hb; cases hb; exact ⟨rfl, id⟩, rfl⟩
+    rw [he, ha] at hb; cases hb; exact ⟨rfl, id⟩, rfl, rfl, rfl⟩
 
 theorem expose_inv {m : Mem} {ids : List AllocId} {i : Nat} {a : Allocation}
     (h : (m.expose ids).allocs[i]? = some a) : ∃ b e, m.allocs[i]? = some b ∧ a = { b with exposed := e } := by
@@ -142,6 +142,9 @@ theorem MR.expose {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (i
       obtain ⟨c, e, hc, rfl⟩ := expose_inv ha
       obtain ⟨d, e', hd, rfl⟩ := expose_inv hb
       exact h.sep i j c d hij hc hd hla hlb
+    fit0 := fun {i a} ha hl => by
+      obtain ⟨c, e, hc, rfl⟩ := expose_inv ha
+      exact h.fit0 (a := c) hc hl
     fit := fun i a ha hl => by
       obtain ⟨c, e, hc, rfl⟩ := expose_inv ha
       exact h.fit i c hc hl }
@@ -193,7 +196,7 @@ theorem exposeAddr_rel {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') {p
 theorem truth_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {x : Int} {w : Value}
     (hv : VR st f n (.int k x) w) (hs : wide .ilp32 k = false) {m m1 : Mem} {b : Bool}
     (h : truth (.int k x) m = .ok (b, m1)) (m' : Mem) :
-    m1 = m ∧ Does (truth w) m' fun b' m1' => b' = b ∧ m1' = m' := by
+    m1 = m ∧ Does L (truth w) m' fun b' m1' => b' = b ∧ m1' = m' := by
   obtain ⟨rfl, -⟩ := hv.slim hs
   cases h
   exact ⟨rfl, .ok rfl ⟨rfl, rfl⟩⟩
@@ -226,7 +229,7 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
     (hdw : ∀ k, d = .int k → wide .ilp32 k = false) {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m')
     {v w : Value} (hv : VR st f m.allocs.length v w) (hs : d ≠ .void → Slim v)
     (hb : d = .int .bool → ∀ p, v ≠ .ptr p) (hca : (∃ p, v = .ptr p) → (∃ k, d = .int k) → st = true) {r : Value} (h : castVal ctx d v m = .ok (r, m1)) :
-    Does (castVal ctx' (ty .ilp32 d) w) m' fun r' m1' =>
+    Does L (castVal ctx' (ty .ilp32 d) w) m' fun r' m1' =>
       PQ f m m1 (fun f1 => VR st f1 m1.allocs.length r r') m1' := by
   have same : ∀ {r r' : Value}, VR st f m.allocs.length r r' → PQ f m m (fun f1 => VR st f1 m.allocs.length r r') m' :=
     fun h => ⟨f, h, hr, .refl f m⟩
@@ -652,7 +655,7 @@ theorem ptrAddVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t =
     (hx : x' = x ∨ x' = Int.bmod x 4294967296) {v r : Value}
     (hv : ∀ k y, v = .int k y → y = x) (h : ptrAddVal ctx t p v m = .ok (r, m1)) :
     m1 = m ∧ (∃ p, r = .ptr p) ∧
-      Does (ptrAddVal ctx' (ty .ilp32 t) p' (.int k' x')) m' fun r' m1' => VR st f m.allocs.length r r' ∧ m1' = m' := by
+      Does L (ptrAddVal ctx' (ty .ilp32 t) p' (.int k' x')) m' fun r' m1' => VR st f m.allocs.length r r' ∧ m1' = m' := by
   unfold ptrAddVal at h ⊢
   simp only [bind, StateT.bind, Except.bind] at h
   cases v with

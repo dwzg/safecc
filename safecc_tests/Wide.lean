@@ -23,6 +23,10 @@ def outcome (r : Except Stop Int) : String :=
   | .error (.ub u) => s!"UB {((reprStr u).splitOn ".").getLastD ""}"
   | .error e => s!"stop: {reprStr e}"
 
+/-- Whether what the added functions need has a bound (`Wide.memNeed`),
+here for frames of 100 bytes. -/
+def bounded (prog : Program) : Bool := (Wide.memNeed (fun _ => 100) prog).isSome
+
 /-- What the core program of `main` with body `b` gives on RV32, if the
 lowered program gives the same and the compiler takes it. `ok` says
 whether the lowering is proved for the program (`Wide.okProg`). -/
@@ -39,6 +43,7 @@ def val (b : String) (pre : String := "") (ok : Bool := true) : String :=
       else if !Compiler.Select.supported Target.rv32 (Compiler.Pipeline.toCfgReg low) then
         "the lowered program has 64-bit integers in registers"
       else if Wide.okProg .ilp32 prog != ok then s!"okProg is {!ok}"
+      else if !bounded prog then "no bound on the memory of the added functions"
       else r
 
 /-- Whether lowering fails with a message that contains `frag`. -/

@@ -63,6 +63,7 @@ theorem safecc.Front.forTarget_eq
 theorem safecc.Front.Sem.driver_compile_exit_wide
 theorem safecc.Front.Sem.driver_compile_exit_wide_fp
 theorem safecc.Front.Wide.forTarget_run
+theorem safecc.Front.Wide.forTarget_room
 theorem safecc.Front.Wide.needs_calls
 theorem safecc.Front.Sem.elabUnit_linitObjs
 theorem safecc.Front.Sem.elabUnit_compile_exit_funs
@@ -113,6 +114,9 @@ def safecc.Front.Wide.changes
 def safecc.Front.Wide.addedFuns
 def safecc.Front.Wide.withAdded
 def safecc.Front.Wide.dummy
+def safecc.Front.Wide.memNeed
+def safecc.Front.Wide.aside
+def safecc.Front.Wide.userPlatform
 def safecc.Front.Wide.Lim
 def safecc.Front.Wide.okProg
 def safecc.Front.Wide.okFn
