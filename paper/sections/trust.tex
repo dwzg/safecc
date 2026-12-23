@@ -50,7 +50,8 @@ The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   \lean{inline} beside \lean{static}, and
   declare an array for each distinct string literal
   (\lean{Ast.strDecls}) and an object for each compound literal of a
-  function (\lean{Ast.nameUnit}), before both the elaborator and the
+  function and for each value of a call of which a member is selected
+  (\lean{Ast.nameUnit}), before both the elaborator and the
   semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.
@@ -58,9 +59,11 @@ The surface semantics & It \emph{is} the specification of C source.
   only. Shares the memory model, layout and integer arithmetic with the
   core, so an error there is invisible to the theorems
   (\cref{sec:looser}).\\
-The lowering of 64-bit integers on RV32 (\lean{Front.Wide}) & Unproved;
-  on RV32 the theorems start from the program after it. Differential
-  tests only.\\
+The lowering of 64-bit integers on RV32 & Proved for the compiler
+  without run-time checks, but for volatile 64-bit integers and under a
+  hypothesis on limits (\cref{sec:wide}). With \lean{--checked} and
+  \lean{--safe} (\lean{Front.Wide.Checked}) unproved: there the theorems
+  start from the program after it. Differential tests only.\\
 \lean{safecc.Rv} on RV32 and in Linux user mode & Tied to the Sail
   model only for RV64 on bare metal in machine mode, from reset to the
   final environment call (\lean{SailBridge.compiled_elf_exit}). For

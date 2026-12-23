@@ -46,8 +46,9 @@ signed overflow, a shift by 64, a division by zero, `INT64_MIN / -1`.
   this kind is the one thing that can differ.
 
 The theorem for the executable has the hypothesis that the run of `low`
-does not stop at a limit. It can be checked by running `low` in the
-interpreter (`safecc --run-lowered`). Arithmetic, conversions, missing
+does not stop at a limit. Limits of provenance can be looked for by running
+`low` in the interpreter (`safecc --run-lowered`); those of memory cannot,
+since that run is not on the platform of the layout. Arithmetic, conversions, missing
 returns, wrong calls and ill-formed programs are not among the limits: a
 lowering that made undefined arithmetic would make the theorem false.
 
