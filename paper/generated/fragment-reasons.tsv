@@ -14,10 +14,12 @@ tests/Run/bitfields_wide.c	lunit	init:static	13	ga
 tests/Run/bitfields.c	lunit	init:static	13	ga
 tests/Run/block_constants.c	inside	inside	0	
 tests/Run/boundaries.c	inside	inside	0	
+tests/Run/compound_call.c	lunit	file:object	20	static long double ld
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
 tests/Run/compound_literal_lists.c	inside	inside	0	
 tests/Run/compound_literals.c	lunit	expr:compound-literal	11	initializer: (int){…} [int]
+tests/Run/compound_once.c	lunit	file:object	13	static long double aq
 tests/Run/control.c	inside	inside	0	
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
@@ -244,6 +246,7 @@ tests/Run/safe/array_loops.c	inside	inside	0
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
 tests/Run/safe/call_chain.c	inside	inside	0	
+tests/Run/safe/compound_call.c	inside	inside	0	
 tests/Run/safe/const.c	inside	inside	0	
 tests/Run/safe/const64.c	inside	inside	0	
 tests/Run/safe/counted_struct.c	inside	inside	0	

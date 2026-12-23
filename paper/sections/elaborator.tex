@@ -218,6 +218,22 @@ proofs. With \lean{x} equal to 1 and a function \lean{g} that sets
 call (§6.5.16.2p3), so the call cannot fall between the read and the store.
 The core language, written first, read the object before the right operand,
 and the surface semantics was written to the same order. Every theorem held.
+Both specifications, the compiler and the proofs now read the object after
+the right operand. No theorem statement changed, which is the point: the
+statements are about whatever the semantics says.
+
+The first version of that correction had a fault of the same kind. For
+floating types, both the semantics and the elaborator evaluated the left
+operand twice, now once before and once after the right one. In
+\lean{a[i] += h()}, where \lean{h} changes \lean{i}, they read one element
+and stored into another, though the operand is to be evaluated only once
+(§6.5.16.2p3). All proofs went through again. A test the coordinator had
+written for the first fault showed it before the merge. The semantics now
+determines the object once and both reads and stores through the pointer
+it gives; the elaborator still evaluates the operand twice, and has to
+prove that both evaluations give that object. The lesson is to
+state the rule of the standard in the semantics directly, not the way in
+which the compiler meets it.
 
 \todo{Count the faults found by testing
 and by proving from the history, with a script, and quote the counts.}

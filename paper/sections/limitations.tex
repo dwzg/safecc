@@ -26,10 +26,6 @@ and the limits found while writing this paper.
   order gives the same result is proved only for integer expressions
   without side effects, and the orders considered choose which operand
   goes first, without interleaving the evaluations of two operands.
-\item \lean{x += g()} uses the value that \lean{x} has before the call. Where
-  \lean{g} changes \lean{x}, GCC and clang use the one after it, as
-  §6.5.16.2p3 asks for. The specification has the same order as the
-  compiler, so no theorem shows the fault (\cref{sec:notfound}).
 \item The surface semantics differs from C17 in the ways listed in
   \cref{sec:looser}; in particular it is stricter on uninitialized
   \lean{unsigned char} and on bit-fields that share a byte.
