@@ -61,12 +61,11 @@ mutant land-lor safecc/Front/Elab/Expr.lean \
   '        return { e := if op == .land then .logAnd x y else .logOr x y, t := tInt }' \
   '        return { e := if op == .land then .logOr x y else .logAnd x y, t := tInt }' \
   '&& elaborated as || and the converse (§6.5.13, §6.5.14)'
-# Survives (2026-12-21): floating types are outside the fragment of the
-# surface semantics, so no theorem speaks of floating arithmetic. Kept so
-# that the gap stays visible until they are in.
+# Survived on 2026-12-21, when floating types were outside the fragment of
+# the surface semantics and no theorem spoke of floating arithmetic.
 mutant float-sub-swap safecc/Front/Elab/Conv.lean \
-  '    return { e := ← fpCall (name ++ sz) R [R, R] [x, y], t }' \
-  '    return { e := ← fpCall (name ++ sz) R [R, R] [y, x], t }' \
+  '      return { e := ← fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }' \
+  '      return { e := ← fpEmit (f.name ++ sz) R [R, R] [y, x], t := t }' \
   'floating a - b (and a / b) computed with the operands swapped (§6.5.5, §6.5.6)'
 
 keep=0
