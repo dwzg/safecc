@@ -29,6 +29,7 @@ def eqE : Expr → Expr → Bool
   | .binary o a x, .binary p b y => o == p && eqE a b && eqE x y
   | .assign o a x, .assign p b y => o == p && eqE a b && eqE x y
   | .cond a x u, .cond b y v => eqE a b && eqE x y && eqE u v
+  | .trailing x a, .trailing y b => x == y && eqL a b
   | _, _ => false
 termination_by structural a => a
 
@@ -175,6 +176,7 @@ theorem eqE_refl : ∀ a, eqE a a = true
   | .sizeofT t | .alignofT t => by simp [eqE, eqT_refl t]
   | .cast t a => by simp [eqE, eqT_refl t, eqE_refl a]
   | .cond a b c => by simp [eqE, eqE_refl a, eqE_refl b, eqE_refl c]
+  | .trailing _ x => by simp [eqE, eqL_refl x]
 
 theorem eqL_refl : ∀ a, eqL a a = true
   | [] => rfl

@@ -153,9 +153,13 @@ theorem bfOf_member {k : CompositeKind} {tag f : String} {b : BitF}
 theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : Qual},
     qty dm σ e = some (.lv t q) ↔ bfTy σ e = some (t, q)
   | .ident x, _, t, q => by
-    simp only [qty, bfTy]
-    split
-    · simp
+    rcases hr : reserved x with _ | _
+    rotate_left
+    · simp only [bfTy, hr, ↓reduceIte, reduceCtorEq, iff_false]
+      intro h
+      rw [qty_ident_lv dm σ h] at hr
+      cases hr
+    simp only [qty, bfTy, hr, Bool.false_eq_true, ↓reduceIte]
     rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | v | _ <;> simp only [reduceCtorEq]
     · simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Prod.mk.injEq]
     · split <;> simp
@@ -202,7 +206,7 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
   | .assign .., hb, _, _ | .comma .., hb, _, _ | .call .., hb, _, _
   | .index .., hb, _, _ | .postfix .., hb, _, _ | .prefix .., hb, _, _
   | .cast .., hb, _, _ | .sizeofE _, hb, _, _ | .sizeofT _, hb, _, _
-  | .alignofT _, hb, _, _ | .generic .., hb, _, _ | .compound .., hb, _, _ => by
+  | .alignofT _, hb, _, _ | .generic .., hb, _, _ | .trailing .., hb, _, _ | .compound .., hb, _, _ => by
     simp [bfBase] at hb
 
 /-- The base of a bit-field of the fragment, an lvalue that is not
@@ -213,17 +217,15 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     pty dm σ e = some (.lv t q) ∧
       ∀ m, ev dm σ m e = .ok (bfAddr dm σ e) ∧ qrun dm σ m e = .ok (bfAddr dm σ e, m, {})
   | .ident x, _, t, q, h, hv => by
-    simp only [qty] at h
-    split at h
-    · cases h
-    rename_i hr
+    have hr := qty_ident_lv dm σ h
+    simp only [qty, hr, Bool.false_eq_true, ↓reduceIte] at h
     rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | v | _ <;> simp only [hσ, reduceCtorEq] at h
     · refine ⟨?_, fun m => ?_⟩
       · simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Bool.and_eq_true] at h
         obtain ⟨⟨ho, -⟩, rfl, rfl⟩ := h
         simp [pty, hr, hσ, ho, hv]
       exact ⟨by simp [ev, hσ, bfAddr, pure, Except.pure],
-        by simp [qrun, hσ, bfAddr, pure, Except.pure]⟩
+        by simp [qrun, hr, hσ, bfAddr, pure, Except.pure]⟩
     · split at h <;> cases h
     · split at h <;> cases h
   | .paren e, hb, t, q, h, hv => by
@@ -266,7 +268,7 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
   | .assign .., hb, _, _, _, _ | .comma .., hb, _, _, _, _ | .call .., hb, _, _, _, _
   | .index .., hb, _, _, _, _ | .postfix .., hb, _, _, _, _ | .prefix .., hb, _, _, _, _
   | .cast .., hb, _, _, _, _ | .sizeofE _, hb, _, _, _, _ | .sizeofT _, hb, _, _, _, _
-  | .alignofT _, hb, _, _, _, _ | .generic .., hb, _, _, _, _ | .compound .., hb, _, _, _, _ => by
+  | .alignofT _, hb, _, _, _, _ | .generic .., hb, _, _, _, _ | .trailing .., hb, _, _, _, _ | .compound .., hb, _, _, _, _ => by
     simp [bfBase] at hb
 
 /-- The lvalue the elaborator gives for the bit-field `b` of the
@@ -441,7 +443,7 @@ theorem elab_simple (hs : PSane dm) (hc : ctx.dm = dm) :
   | .cast .., _ + 1, hb, _, _, _, _, _, _, _, _ | .sizeofE _, _ + 1, hb, _, _, _, _, _, _, _, _
   | .sizeofT _, _ + 1, hb, _, _, _, _, _, _, _, _ | .alignofT _, _ + 1, hb, _, _, _, _, _, _, _, _
   | .generic .., _ + 1, hb, _, _, _, _, _, _, _, _
-  | .compound .., _ + 1, hb, _, _, _, _, _, _, _, _ => by
+  | .trailing .., _ + 1, hb, _, _, _, _, _, _, _, _ | .compound .., _ + 1, hb, _, _, _, _, _, _, _, _ => by
     simp [bfBase] at hb
 
 theorem simpleLv_effectFree (e : Expr) (h : simpleLv e = true) : effectFree e = true := by
@@ -449,20 +451,24 @@ theorem simpleLv_effectFree (e : Expr) (h : simpleLv e = true) : effectFree e = 
 
 /-- A base of a bit-field of the fragment that is no lvalue is an
 integer, an enumeration constant or a bit-field, or a function
-designator, a pointer to a function (§6.3.2.1p4). -/
+designator, a pointer to a function (§6.3.2.1p4), or the pointer that
+`va_start` gives (§7.16.1.4p3). -/
 theorem qty_bfBase_rv : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType},
-    qty dm σ e = some (.rv t) → (∃ k, t = .int k) ∨ ∃ r ps, t = .pointer {} (.function r ps false)
+    qty dm σ e = some (.rv t) → (∃ k, t = .int k) ∨ (∃ r ps, t = .pointer {} (.function r ps false)) ∨
+      t = .pointer {} (.int .ullong)
   | .ident x, _, t, h => by
-    simp only [qty] at h
-    split at h
-    · cases h
+    rcases hr : reserved x with _ | _
+    rotate_left
+    · cases (qty_reserved dm σ hr h).1
+      exact .inr (.inr rfl)
+    simp only [qty, hr, Bool.false_eq_true, ↓reduceIte] at h
     rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | v | _ <;> simp only [hσ, reduceCtorEq] at h
     · split at h <;> cases h
     · split at h
       · cases h; exact .inl ⟨_, rfl⟩
       · cases h
     · split at h
-      · cases h; exact .inr ⟨_, _, rfl⟩
+      · cases h; exact .inr (.inl ⟨_, _, rfl⟩)
       · cases h
   | .paren e, hb, t, h => by
     simp only [qty] at h
@@ -479,14 +485,14 @@ theorem qty_bfBase_rv : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType},
         obtain ⟨⟨o, t'⟩, h, -⟩ := h
         obtain ⟨k, tag, _, _, _, _, _, hc, -⟩ := rvMem_some _ _ h
         cases hc
-        rcases qty_bfBase_rv e (by simpa [bfBase] using hb) hce with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+        rcases qty_bfBase_rv e (by simpa [bfBase] using hb) hce with ⟨_, h⟩ | ⟨_, _, h⟩ | h <;> cases h
     · cases h
   | .member _ true _, hb, _, _ | .const _, hb, _, _ | .string _, hb, _, _
   | .unary .., hb, _, _ | .binary .., hb, _, _ | .cond .., hb, _, _
   | .assign .., hb, _, _ | .comma .., hb, _, _ | .call .., hb, _, _
   | .index .., hb, _, _ | .postfix .., hb, _, _ | .prefix .., hb, _, _
   | .cast .., hb, _, _ | .sizeofE _, hb, _, _ | .sizeofT _, hb, _, _
-  | .alignofT _, hb, _, _ | .generic .., hb, _, _ | .compound .., hb, _, _ => by
+  | .alignofT _, hb, _, _ | .generic .., hb, _, _ | .trailing .., hb, _, _ | .compound .., hb, _, _ => by
     simp [bfBase] at hb
 
 /-- The base of a bit-field of the fragment is an lvalue. -/
@@ -496,7 +502,7 @@ theorem bfBase_lv {e : Ast.Expr} {ce : Cl} {arrow : Bool} {k : CompositeKind} {t
   cases ce with
   | lv t0 q0 => exact ⟨t0, q0, rfl⟩
   | rv t =>
-    rcases qty_bfBase_rv e hb hq with ⟨k', rfl⟩ | ⟨r, ps, rfl⟩ <;>
+    rcases qty_bfBase_rv e hb hq with ⟨k', rfl⟩ | ⟨r, ps, rfl⟩ | rfl <;>
       cases arrow <;> simp [Cl.base, Cl.vt] at hbase
 
 /-- The object the base of a bit-field designates is one an lvalue of the
@@ -730,7 +736,7 @@ theorem bfTy_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.t
   | .member e false f => by simp only [bfTy, bfTy_congr hi ht hq hb hf e, ht, member_congr ht hq hb hf]
   | .member _ true _ | .const _ | .string _ | .unary .. | .binary .. | .cond .. | .assign ..
   | .comma .. | .call .. | .index .. | .postfix .. | .prefix .. | .cast .. | .sizeofE _
-  | .sizeofT _ | .alignofT _ | .generic .. | .compound .. => by simp [bfTy]
+  | .sizeofT _ | .alignofT _ | .generic .. | .trailing .. | .compound .. => by simp [bfTy]
 
 theorem bfAddr_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) (ht : σ'.tags = σ.tags)
     (hq : σ'.cq = σ.cq) (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) : bfAddr dm σ' = bfAddr dm σ := by

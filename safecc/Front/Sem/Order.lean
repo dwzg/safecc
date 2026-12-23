@@ -443,7 +443,7 @@ theorem runO_left : ∀ (e : Ast.Expr) (m : Mem), runO dm σ (fun _ => false) m 
   | .index .., m => rfl
   | .call .., m => rfl
   | .member .., m => rfl
-  | .compound .., m => rfl
+  | .trailing .., m | .compound .., m => rfl
   | .sizeofE .., m => rfl
   | .sizeofT .., m => rfl
   | .alignofT .., m => rfl
@@ -626,7 +626,7 @@ theorem runO_keep (hs : Sep dm σ) : ∀ (o : Oracle) (e : Ast.Expr) (m : Mem) {
   | o, .index .., m, v, m', f, h, hw
   | o, .call .., m, v, m', f, h, hw
   | o, .member .., m, v, m', f, h, hw
-  | o, .compound .., m, v, m', f, h, hw
+  | o, .trailing .., m, v, m', f, h, hw | o, .compound .., m, v, m', f, h, hw
   | o, .sizeofE .., m, v, m', f, h, hw
   | o, .sizeofT .., m, v, m', f, h, hw
   | o, .alignofT .., m, v, m', f, h, hw
@@ -818,7 +818,7 @@ theorem runO_past (hs : Sep dm σ) {y : String} {kq : IntKind} {q : Pointer} {z 
   | o, .member .., m, mq, v, m'', f, h, hw, hq, hr, hwr => by
     ro_simp at h
     obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨m, rfl, hq⟩
-  | o, .compound .., m, mq, v, m'', f, h, hw, hq, hr, hwr => by
+  | o, .trailing .., m, mq, v, m'', f, h, hw, hq, hr, hwr | o, .compound .., m, mq, v, m'', f, h, hw, hq, hr, hwr => by
     ro_simp at h
     obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨m, rfl, hq⟩
   | o, .sizeofE .., m, mq, v, m'', f, h, hw, hq, hr, hwr => by
@@ -1018,7 +1018,7 @@ theorem runO_comm (hs : Sep dm σ) {ob : Oracle} {b : Ast.Expr} :
   | o, .member .., m, x, m1, fa, y, m2, fb, h, hb, hw, hd => by
     ro_simp at h
     obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨m2, hb, rfl⟩
-  | o, .compound .., m, x, m1, fa, y, m2, fb, h, hb, hw, hd => by
+  | o, .trailing .., m, x, m1, fa, y, m2, fb, h, hb, hw, hd | o, .compound .., m, x, m1, fa, y, m2, fb, h, hb, hw, hd => by
     ro_simp at h
     obtain ⟨rfl, rfl, rfl⟩ := h; exact ⟨m2, hb, rfl⟩
   | o, .sizeofE .., m, x, m1, fa, y, m2, fb, h, hb, hw, hd => by
@@ -1159,7 +1159,7 @@ theorem runO_order (hs : Sep dm σ) :
   | o, o', .index .., m, v, m', f, h, hw => h
   | o, o', .call .., m, v, m', f, h, hw => h
   | o, o', .member .., m, v, m', f, h, hw => h
-  | o, o', .compound .., m, v, m', f, h, hw => h
+  | o, o', .trailing .., m, v, m', f, h, hw | o, o', .compound .., m, v, m', f, h, hw => h
   | o, o', .sizeofE .., m, v, m', f, h, hw => h
   | o, o', .sizeofT .., m, v, m', f, h, hw => h
   | o, o', .alignofT .., m, v, m', f, h, hw => h

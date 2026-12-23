@@ -456,7 +456,12 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
       | [(none, { ty := .void, const := false, volatile := false })] => []
       | ps => ps
     if params.any fun (_, pt) => pt.ty == .void then err "a parameter of type void (C17 6.7.6.3p10)"
-    let fty : CType := .function t.ty (params.map (·.2.ty)) variadic
+    if variadic && params.isEmpty then
+      err "a parameter type list of void and an ellipsis (C17 6.7.6.3p10)"
+    -- §6.7.6.3p9: with an ellipsis, a last parameter for the arguments
+    -- after those for the others
+    let params := if variadic then params ++ [(some argsName, { ty := argsTy })] else params
+    let fty : CType := .function t.ty (params.map (·.2.ty)) false
     let r ← elabDirect n { ty := fty } d
     if Parse.isJustName d then
       return { r with params := some params, counts := ← paramCounts ps params }
@@ -522,6 +527,21 @@ def elabArgs : Nat → List Ast.Expr → List CType → Nat → E (List Expr)
     let e ← convertTo p { v with src := some a } s!"argument {i}"
     return e :: (← elabArgs n as ps (i + 1))
   | _, _, _, _ => err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+
+/-- The arguments of a call after those for the parameters of the function
+(§6.5.2.2p7), each with its type after the default argument promotions
+(§6.5.2.2p6), converted to it. -/
+def elabTrailing : Nat → List Ast.Expr → E (List (CType × Expr))
+  | 0, _ => err "elaboration: out of fuel"
+  | _, [] => return []
+  | n + 1, a :: as => do
+    let v ← rval (← elabExpr n a)
+    match v.t with
+    | .int _ | .float _ | .pointer .. | .composite .. => pure ()
+    | t => err s!"an argument of type {t}"
+    let t := promoteArg (← get).dm v.t
+    let e ← convertTo t { v with src := some a } "an argument"
+    return (t, e) :: (← elabTrailing n as)
 
 /-- The arguments of a call of a function with parameters declared with
 `__counted_by` (`counts`, by their positions), for the safe profile:
@@ -589,6 +609,9 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .ident "__safecc_va_start" =>
       -- what `va_start` of `<stdarg.h>` assigns (§7.16.1.4): the address of
       -- the first argument after the named ones, in the block of arguments
+      match ← lookupId argsName with
+      | some (.var c t _) => return { e := .cast t.ty slotPtr (.load t.ty (.var c)), t := slotPtr }
+      | _ =>
       match (← get).va with
       | some (bp, bt, off) =>
         let base : Expr := .cast bt slotPtr (.load bt (.var bp))
@@ -662,12 +685,13 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .call f args =>
       let f ← rval (← elabExpr n f)
       match f.t with
-      | .pointer _ (.function r ps variadic) =>
+      | .pointer _ (.function r ps noProto) =>
+        let (args, ps, variadic) := callForm args ps noProto
         -- §6.5.2.2p6: a function without a prototype is called with the
         -- default argument promotions of all arguments. The core call has
         -- the type they give: a definition with other parameters makes the
         -- call undefined, which the interpreter reports.
-        let none := ps.isEmpty && variadic
+        let none := ps.isEmpty && noProto
         if args.length < ps.length then
           err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
         -- the parameters of the function that are declared with
@@ -682,43 +706,37 @@ def elabExpr : Nat → Ast.Expr → E EV
           else elabArgs n (args.take ps.length) ps 1)
         -- the arguments after the named ones get the default argument
         -- promotions (§6.5.2.2p7)
-        let mut extra : List (CType × Expr) := []
-        for a in args.drop ps.length do
-          if !variadic then err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
-          let v ← rval (← elabExpr n a)
-          match v.t with
-          | .int k => extra := extra ++ [(.int (dm.promote k), toKind (dm.promote k) v)]
-          | .float .float =>
-            extra := extra ++ [(.float .double, ← arithConv (.float .double) { v with src := some a })]
-          | .float _ | .pointer .. | .composite .. => extra := extra ++ [(v.t, v.e)]
-          | t => err s!"an argument of type {t}"
+        if !variadic && args.length > ps.length then
+          err "a call with the wrong number of arguments (C17 6.5.2.2p2)"
+        if !variadic && !hasBlock ps variadic then
+          return { e := .call (coreFunType r ps variadic) f.e named, t := r }
+        let extra ← elabTrailing n (args.drop ps.length)
         let (ps, variadic, named) :=
           if none then (extra.map (·.1), false, extra.map (·.2)) else (ps, variadic, named)
-        if none then extra := []
+        let extra := if none then [] else extra
         let cty := coreFunType r ps variadic
         if !hasBlock ps variadic then return { e := .call cty f.e named, t := r }
         -- the arguments that are not passed in registers go into a block
         -- of the caller (`Passing arguments`)
         let k := regParams ps variadic
-        let inBlock := (ps.drop k).zip (named.drop k) ++ extra
-        let bt := blockPtr ps variadic
-        if inBlock.isEmpty then
-          return { e := .call cty f.e (named.take k ++ [.nullPtr bt]), t := r }
-        let mut total := 0
-        let mut wide := false
-        let mut placed : List (Nat × CType × Expr) := []
-        for (t, e) in inBlock do
-          let off ← slotAt total t
-          if (← alignOf t) > 8 then wide := true
-          placed := placed ++ [(off, t, e)]
-          total := off + (← slotsOf t)
-        -- the block is aligned as its strictest argument is
-        let blk ← tempVar (← alignedType (.array (.int .ullong) total) (if wide then 16 else 8))
-        let base : Expr := .decay (.var blk)
-        let stores := placed.map fun (off, t, e) => Expr.assign t (slotLv dm t base off) e
-        let call : Expr := .call cty f.e (named.take k ++ [.cast slotPtr bt base])
-        return { e := stores.foldr (fun st acc => Expr.comma st acc) call, t := r }
+        let p ← placeArgs (blockPtr ps variadic) ((ps.drop k).zip (named.drop k) ++ extra)
+        return { e := .call cty f.e (named.take k ++ [p]), t := r }
       | t => err s!"a call of an expression of type {t}, not a function (C17 6.5.2.2p1)"
+    | .trailing x as => do
+      -- the arguments of a call after the named ones (`Ast.nameUnit`): the
+      -- address of the object `x`, an array of slots that a declaration of
+      -- the innermost enclosing block declares, with each stored in one of
+      -- them; or of another object, where one needs more than a slot
+      if as.isEmpty then return { e := .nullPtr argsTy, t := argsTy }
+      let es ← elabTrailing n as
+      match ← lookupId x with
+      | some (.var c { ty := .array (.int .ullong) k, .. } false) =>
+        let s ← get
+        if es.all (fun a => oneSlot s.dm s.tenv a.1) && es.length ≤ k then
+          return { e := (argStores dm c es 0).foldr (fun st acc => Expr.comma st acc)
+                     (.cast slotPtr argsTy (.decay (.var c))), t := argsTy }
+        else return { e := ← placeArgs argsTy es, t := argsTy }
+      | _ => err "elaboration: the object for the arguments of a call is not declared"
     | .member e arrow f =>
       let v ← (if arrow then do derefEV (← rval (← elabExpr n e)) else elabExpr n e : E EV)
       -- §6.5.2.3p3: a structure value that is not an lvalue (the result of a

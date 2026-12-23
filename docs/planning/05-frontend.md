@@ -377,7 +377,18 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        there, after stepping to a slot at an address that is a multiple
        of 16 for a type that is aligned so; `va_copy` is an assignment;
        `va_end` does nothing.
-     - The pointer to the block points to a structure without content
+     - A function with an ellipsis and at most seven named parameters has
+       a parameter `.args` for the address of the block, of a type
+       (`Elab.argsTy`) that is the last parameter of its function type and
+       of no type of the source. In a call that names it, `Ast.nameUnit`
+       puts the arguments after the named ones together as one
+       (`Ast.Expr.trailing`), and declares the block, one slot for each,
+       like the object of a compound literal; where one needs more than a
+       slot, and in other calls, the elaborator allocates the block. All
+       arguments are evaluated from left to right. The surface semantics
+       has these calls (docs/planning/12-variadic.md).
+     - In other functions with a block, the pointer to it points to a
+       structure without content
        whose tag gives the types of the parameters in the block. So two
        functions whose types are not compatible keep different types in
        the core language, and the interpreter reports a call through a
@@ -665,8 +676,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      multi-byte bit-field read through an lvalue with side effects,
      those of `volatileOpEV` and `volatileUpdate` for `volatile` objects
      but the integers `volatileOnce` takes,
-     `fpAssignOp`, calls with more than eight or variadic arguments,
-     compound literals). Those whose live range has no evaluation of
+     `fpAssignOp`, calls with more than eight arguments, compound
+     literals). Those whose live range has no evaluation of
      source code in it can share the scratch object in the same way.
      The sixth fragment (`safecc.Front.Sem.PAssign`) is the simple
      assignment `E1 = E2` whose operands are expressions of the fifth

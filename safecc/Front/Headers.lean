@@ -153,15 +153,18 @@ def iso646H : String :=
      "#define compl ~", "#define not !", "#define not_eq !=", "#define or ||",
      "#define or_eq |=", "#define xor ^", "#define xor_eq ^="]
 
-/-- `<stdarg.h>` (§7.16). -/
+/-- `<stdarg.h>` (§7.16). `va_start`, `va_copy` and `va_end` are void
+expressions (§7.16.1.2p1, §7.16.1.3p1, §7.16.1.4p1): casts to `void`, not in
+parentheses, as no operator that takes a void expression binds more tightly
+than a cast (§6.5). -/
 def stdargH : String :=
   mkHeader "__SAFECC_STDARG_H"
     ["typedef unsigned long long *va_list;",
-     "#define va_start(ap, parmN) ((void)sizeof(parmN), (void)((ap) = __safecc_va_start))",
+     "#define va_start(ap, parmN) (void)(sizeof(parmN), (ap) = __safecc_va_start)",
      "#define va_arg(ap, type) (*(type *)(((ap) += (_Alignof(type) > 8 && ((unsigned long)(ap) & 8) != 0) \
         + (sizeof(type) + 7) / 8) - (sizeof(type) + 7) / 8))",
-     "#define va_copy(dest, src) ((void)((dest) = (src)))",
-     "#define va_end(ap) ((void)(ap))"]
+     "#define va_copy(dest, src) (void)((dest) = (src))",
+     "#define va_end(ap) (void)(ap)"]
 
 /-- `<float.h>` (§5.2.4.2.2) for IEEE 754 binary32, binary64 and binary128. -/
 def floatH : String :=
