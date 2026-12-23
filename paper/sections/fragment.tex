@@ -98,11 +98,11 @@ Several units & Programs of several translation units
 \midrule
 \multicolumn{2}{@{}l}{\textbf{Rejected} by the compiler}\\
 \midrule
- & Variable-length arrays, atomics, threads and complex types, which the
-  implementation declares absent (\lean{__STDC_NO_VLA__} and the like);
-  constraint violations, with the line of the source. \todo{Check this
-  row against the safety manual and the elaborator's messages before
-  publication.}\\
+ & Variable-length arrays, \lean{_Atomic}, complex types and the header
+  \lean{threads.h}, which the implementation declares absent
+  (\lean{__STDC_NO_VLA__} and the like); constraint violations, with the
+  line of the source. \lean{_Thread_local} is accepted: there is one
+  thread.\\
 \bottomrule
 \end{tabularx}
 \caption{The fragment by feature, from item~1 of
