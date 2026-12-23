@@ -38,14 +38,6 @@ def sigs : List (String × IntKind × List IntKind) := [
   ("sub64", .ullong, [.ullong, .ullong]),
   ("mul64", .ullong, [.ullong, .ullong]),
   ("div64", .ullong, [.ullong, .ullong]),
-  ("radd32", .uint, [.uint, .uint]),
-  ("rsub32", .uint, [.uint, .uint]),
-  ("rmul32", .uint, [.uint, .uint]),
-  ("rdiv32", .uint, [.uint, .uint]),
-  ("radd64", .ullong, [.ullong, .ullong]),
-  ("rsub64", .ullong, [.ullong, .ullong]),
-  ("rmul64", .ullong, [.ullong, .ullong]),
-  ("rdiv64", .ullong, [.ullong, .ullong]),
   ("eq32", .int, [.uint, .uint]),
   ("ne32", .int, [.uint, .uint]),
   ("lt32", .int, [.uint, .uint]),
@@ -71,18 +63,6 @@ def sigs : List (String × IntKind × List IntKind) := [
   ("i2d", .ullong, [.llong]),
   ("u2d", .ullong, [.ullong])]
 
-theorem evalRev_sig {name : String} {args : List Int} {k : IntKind} {v : Int}
-    (h : Elab.Fp.evalRev name args = some (k, v)) :
-    ∃ ks, (name, k, ks) ∈ sigs ∧ args.length = ks.length := by
-  unfold Elab.Fp.evalRev at h
-  simp only at h
-  split at h <;> first
-    | (simp only [Option.some.injEq, Prod.mk.injEq] at h
-       obtain ⟨rfl, -⟩ := h
-       first
-         | exact ⟨[.uint, .uint], by decide, rfl⟩ | exact ⟨[.ullong, .ullong], by decide, rfl⟩)
-    | cases h
-
 /-- Every function that the model gives a value has a signature. -/
 theorem evalInt_sig {name : String} {args : List Int} {k : IntKind} {v : Int}
     (h : Elab.Fp.evalInt name args = some (k, v)) :
@@ -102,7 +82,7 @@ theorem evalInt_sig {name : String} {args : List Int} {k : IntKind} {v : Int}
        obtain ⟨rfl, -⟩ := h
        first
          | exact ⟨[.uint], by decide, rfl⟩ | exact ⟨[.ullong], by decide, rfl⟩)
-    | exact evalRev_sig h
+    | cases h
 
 /-! ## Each function, given that those it calls are there -/
 
@@ -230,7 +210,7 @@ theorem sigs_calls (hd : DmOk ctx.dm) {used : List String}
     rw [← he]
     exact h2.calls h1 hd (hl _ hm) (.inl hp) hv
   simp only [sigs, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hs
-  rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
+  rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
   · exact H Core.add32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.add32 Core.add hn (by mem) (by decide)) ) fun hF h => add32_ok hF h) rfl (by decide) (by decide)
   · exact H Core.sub32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub32 Core.add hn (by mem) (by decide)) ) fun hF h => sub32_ok hF h) rfl (by decide) (by decide)
   · exact H Core.mul32 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul32 Core.mul hn (by mem) (by decide)) ) fun hF h => mul32_ok hF h) rfl (by decide) (by decide)
@@ -239,14 +219,6 @@ theorem sigs_calls (hd : DmOk ctx.dm) {used : List String}
   · exact H Core.sub64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.sub64 Core.add hn (by mem) (by decide)) ) fun hF h => sub64_ok hF h) rfl (by decide) (by decide)
   · exact H Core.mul64 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.mul64 Core.mul hn (by mem) (by decide)) ) fun hF h => mul64_ok hF h) rfl (by decide) (by decide)
   · exact H Core.div64 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.div64 Core.div hn (by mem) (by decide)) ) fun hF h => div64_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.radd32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.radd32 Core.add hn (by mem) (by decide)) ) fun hF h => radd32_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.rsub32 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.rsub32 Core.add hn (by mem) (by decide)) ) fun hF h => rsub32_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.rmul32 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.rmul32 Core.mul hn (by mem) (by decide)) ) fun hF h => rmul32_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.rdiv32 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.rdiv32 Core.div hn (by mem) (by decide)) ) fun hF h => rdiv32_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.radd64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.radd64 Core.add hn (by mem) (by decide)) ) fun hF h => radd64_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.rsub64 (by mem) hu (fun hn => one (g := "__safecc_fp_add") (C.add_calls (cal Core.rsub64 Core.add hn (by mem) (by decide)) ) fun hF h => rsub64_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.rmul64 (by mem) hu (fun hn => one (g := "__safecc_fp_mul") (C.mul_calls (cal Core.rmul64 Core.mul hn (by mem) (by decide)) ) fun hF h => rmul64_ok hF h) rfl (by decide) (by decide)
-  · exact H Core.rdiv64 (by mem) hu (fun hn => one (g := "__safecc_fp_div") (C.div_calls (cal Core.rdiv64 Core.div hn (by mem) (by decide)) ) fun hF h => rdiv64_ok hF h) rfl (by decide) (by decide)
   · exact H Core.eq32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.eq32 Core.cmp hn (by mem) (by decide)) ) fun hF h => eq32_ok hF h) rfl (by decide) (by decide)
   · exact H Core.ne32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.ne32 Core.cmp hn (by mem) (by decide)) ) fun hF h => ne32_ok hF h) rfl (by decide) (by decide)
   · exact H Core.lt32 (by mem) hu (fun hn => one (g := "__safecc_fp_cmp") (C.cmp_calls (cal Core.lt32 Core.cmp hn (by mem) (by decide)) ) fun hF h => lt32_ok hF h) rfl (by decide) (by decide)
@@ -308,16 +280,6 @@ theorem args_conc (hd : DmOk ctx.dm) (ρ : List Pointer) : ∀ (ks : List IntKin
 
 theorem sigs_kinds : ∀ x ∈ sigs, (∀ k ∈ x.2.2, k = .uint ∨ k = .ullong ∨ k = .llong) := by decide
 
-theorem toV_concR {k : IntKind} {v : Int} {name : String} {args : List Int} (ρ : List Pointer)
-    (h : Elab.Fp.evalRev name args = some (k, v)) : conc ρ (toV k v) = .int k v := by
-  unfold Elab.Fp.evalRev at h
-  simp only at h
-  split at h <;> first
-    | (simp only [Option.some.injEq, Prod.mk.injEq] at h
-       obtain ⟨rfl, rfl⟩ := h
-       simp [toV, conc])
-    | cases h
-
 /-- The value of the model is one of the kind of the result. -/
 theorem toV_conc {k : IntKind} {v : Int} {name : String} {args : List Int} (ρ : List Pointer)
     (h : Elab.Fp.evalInt name args = some (k, v)) : conc ρ (toV k v) = .int k v := by
@@ -334,7 +296,7 @@ theorem toV_conc {k : IntKind} {v : Int} {name : String} {args : List Int} (ρ :
        first
          | rfl
          | simp [toV, conc, Int.toNat_of_nonneg hw.1])
-    | exact toV_concR ρ h
+    | cases h
 
 /-- What a call leaves of the memory `m`: all of it as it was, and the
 objects of the functions that were called, whose lifetimes have ended

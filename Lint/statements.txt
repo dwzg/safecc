@@ -74,7 +74,6 @@ theorem safecc.Safe.elabUnit_compileBounded_init
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Elab.Fp.evalInt
-def safecc.Front.Elab.Fp.evalRev
 def safecc.Front.Elab.Fp.eval
 def safecc.Front.Fp.sigs
 def safecc.Front.Fp.sigsQ

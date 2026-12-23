@@ -1835,44 +1835,6 @@ theorem QR.fpArith (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : E
     intro this
     cases K <;> first | exact this | cases hk
 
-/-- **`+`, `-`, `*` and `/` of a compound assignment** (§6.5.16.2p3), with
-the right operand `b` evaluated first (`Elab.fpArithR`). -/
-theorem QR.fpArithR (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV} {cb : Option CstV}
-    {ra rb : Mem → Except Err (SV × Mem × BFoot)} {s s' : Elab.St} {op : DataModel.ArithOp} {f : FArith}
-    (hd : s.dm = dm) (hta : a.t = ta) (htb : b.t = tb) (ha : ArithTy ta) (hb : ArithTy tb)
-    (hfl : (∃ k, ta = .float k) ∨ ∃ k, tb = .float k) (hf : FArith.of op = some f)
-    (eva : QR dm ctx env a.e ta ra) (evb : QR dm ctx env b.e tb rb)
-    (hcb : CstOf dm tb rb cb) (h : Elab.fpArithR op a b cb s = .ok (v, s')) :
-    PKeeps s s' ∧ v = { e := v.e, t := .float (fcomTy ta tb) } ∧
-      QR dm ctx env v.e (.float (fcomTy ta tb))
-        (fpBin dm (callStore ctx) (cstSt ctx cb) (cstSt ctx none)
-          (fcomTy ta tb) (.arithR f (fcomTy ta tb)) tb ta rb ra) := by
-  have hk := fcomTy_frag ha hb hfl
-  have hat : ArithTy (.float (fcomTy ta tb)) := .inr ⟨_, rfl, hk⟩
-  unfold Elab.fpArithR at h
-  obtain ⟨t, s1, h0, h⟩ := st_bind_ok.1 h
-  rw [hta, htb, commonType_flt ha hb hfl] at h0
-  cases h0
-  simp only [hf] at h
-  obtain ⟨i, s1, h0, h⟩ := st_bind_ok.1 h
-  rw [fpInfo_frag hk] at h0
-  cases h0
-  obtain ⟨y, s2, h1, h⟩ := st_bind_ok.1 h
-  obtain ⟨x, s3, h2, h⟩ := st_bind_ok.1 h
-  obtain ⟨e, s4, h3, h⟩ := st_bind_ok.1 h
-  cases h
-  obtain ⟨k1, q1⟩ := QR.arithConv hs hc hd htb hb hat (.inl ⟨_, rfl⟩) evb hcb h1
-  obtain ⟨k2, q2⟩ := QR.arithConv hs hc (k1.dm.trans hd) hta ha hat (.inl ⟨_, rfl⟩) eva
-    (fun _ h => by cases h) h2
-  obtain ⟨k3, rfl⟩ := fpEmit_ok h3
-  refine ⟨(k1.trans k2).trans k3, rfl, ?_⟩
-  have := QR.fpCall2 (res := .float (fcomTy ta tb)) (o := .arithR f (fcomTy ta tb)) hc q1 q2 (fun x y => rfl)
-    (fun x y v hx hy hv => by cases hv; exact ⟨⟨rfl, FArith.eval_lt hy hx⟩, rfl⟩) (st := callStore ctx) rfl
-  revert this
-  generalize fcomTy ta tb = K at *
-  intro this
-  cases K <;> first | exact this | cases hk
-
 /-- **Comparisons of operands of floating type** (§6.5.8, §6.5.9). -/
 theorem QR.fpCmp (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV} {ca cb : Option CstV}
     {ra rb : Mem → Except Err (SV × Mem × BFoot)} {s s' : Elab.St} {op : DataModel.CmpOp}
@@ -4346,6 +4308,58 @@ theorem qbfUpdR_ok {b : BitF} {ps : Pointer} {aop : DataModel.ArithOp} {kr : Int
   unfold qstashed at hu2
   obtain ⟨z2, hz2, -⟩ := qbind_ok'.1 hu2
   exact ⟨y, m1, fr, _, z2, h0, lift_eq_ok.1 hw2, lift_eq_ok.1 hz2, h⟩
+
+theorem scratchPtr_ids {σ : PEnv} {ps : Pointer} (h : scratchPtr σ = some ps) :
+    σ.ids scratchId = some (.obj (.int .ullong) false ps) := by
+  unfold scratchPtr at h
+  split at h
+  · rename_i p hp; cases h; exact hp
+  · cases h
+
+/-- An encoding of at most 64 bits stored in an `unsigned long long` is
+read back. -/
+theorem readInt_kept (hs : PSane dm) {m m' : Mem} {p : Pointer} {b : Nat} (hm : m.WF) (hb : b < 2 ^ 64)
+    (h : writeInt dm m .ullong p (b : Int) = .ok m') : readInt dm m' .ullong p = .ok (b : Int) := by
+  have hr : dm.inRange .ullong (b : Int) := by
+    have h8 := hs.i64
+    simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
+      DataModel.width, DataModel.sizeOf, DataModel.charBit, h8, Bool.false_eq_true, ↓reduceIte]
+    omega
+  unfold writeInt at h
+  have h1 := Mem.load_store_same hm h
+  rw [encodeInt_length] at h1
+  unfold readInt
+  simp only [h1, bind, Except.bind]
+  exact Mem.decodeInt_encodeInt dm .ullong b (by simp) (hs.sane.width _) hr
+
+/-- A value of a floating type kept in the scratch object (`stashedEV`),
+read back. -/
+theorem QR.stashedF (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
+    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {k : FloatKind} {ik : IntKind}
+    (hk : Elab.Fp.repr k = some ik) (fr : BFoot) {b : Nat} (hb : b < 2 ^ (8 * fltSize k)) :
+    QR dm ctx env (stashedEV core ik).e (.float k) (fun m => do
+      let z ← lift (readInt dm m .ullong ps)
+      if z = (b : Int) then pure (.flt k b, m, fr) else throw .unseq) := by
+  intro m hm v m' fp h
+  obtain ⟨z, hz, h⟩ := qbind_ok'.1 h
+  split at h
+  rotate_left
+  · cases h
+  rename_i hzb
+  cases h
+  have hr : dm.convert ik (b : Int) = b := by
+    refine dm.convert_of_inRange _ _ (hs.sane.width _) ?_
+    have h4 := hs.i32
+    have h8 := hs.i64
+    cases k <;> cases hk <;> simp only [fltSize] at hb <;>
+      simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
+        DataModel.width, DataModel.sizeOf, DataModel.charBit, h4, h8, Bool.false_eq_true, ↓reduceIte] <;>
+      omega
+  obtain ⟨-, hm', N, hN⟩ := QR.stashed hs.sane hc hsc ik fr m hm (.int (dm.convert ik z)) m fr
+    (qbind_ok'.2 ⟨z, hz, rfl⟩)
+  refine ⟨⟨rfl, hb⟩, hm', N, fun f hf => ?_⟩
+  rw [hN f hf, hzb]
+  cases k <;> cases hk <;> simp only [toVal, SV.toInt, SV.toBits, hr] <;> rfl
 
 /-- A compound assignment to a bit-field `E.f` (§6.5.16.2p3,
 `Elab.assignOpEV`, which keeps the right operand in the scratch object):

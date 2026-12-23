@@ -396,13 +396,6 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       | error _ => rfl
       | ok m1 => exact f3 m1
 
-theorem scratchPtr_ids {σ : PEnv} {ps : Pointer} (h : scratchPtr σ = some ps) :
-    σ.ids scratchId = some (.obj (.int .ullong) false ps) := by
-  unfold scratchPtr at h
-  split at h
-  · rename_i p hp; cases h; exact hp
-  · cases h
-
 /-- The leaves of bit-fields: those of the surface semantics, of the
 fragment (`BitOk`). -/
 theorem Leaves.bitInfo {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LLeaf}

@@ -107,33 +107,6 @@ theorem sub128_ok (ha : F.p "__safecc_fp_add128" = some addqS) (hn : F.p "__safe
     vc [Core.sub128, ha, hn, addqS, negqS, binQ, unQ, ldTy, sub_eq shape128, ldV, e]
     exact ⟨⟨b1, b2⟩, ⟨a1, a2⟩, h2, h1⟩) trivial rfl
 
-/-! The same with the right operand first (§6.5.16.2p3): each calls the
-other function with its arguments exchanged. -/
-
-theorem radd128_ok (h : F.p "__safecc_fp_add128" = some addqS) :
-    POk F Core.radd128 (binQ (fun y x => ldV (Ieee.add binary128 x y)) ldTy) :=
-  wrapQ2 rfl (by decide) (fun _ _ => ldV_ok _) fun bl bh al ah b1 b2 a1 a2 => wp_body hF (by
-    vc [Core.radd128, h, addqS, binQ, ldTy, ldV]
-    exact ⟨⟨a1, a2⟩, b1, b2⟩) trivial rfl
-
-theorem rsub128_ok (h : F.p "__safecc_fp_sub128" = some (binQ (fun x y => ldV (Ieee.sub binary128 x y)) ldTy)) :
-    POk F Core.rsub128 (binQ (fun y x => ldV (Ieee.sub binary128 x y)) ldTy) :=
-  wrapQ2 rfl (by decide) (fun _ _ => ldV_ok _) fun bl bh al ah b1 b2 a1 a2 => wp_body hF (by
-    vc [Core.rsub128, h, binQ, ldTy, ldV]
-    exact ⟨⟨a1, a2⟩, b1, b2⟩) trivial rfl
-
-theorem rmul128_ok (h : F.p "__safecc_fp_mul128" = some mulqS) :
-    POk F Core.rmul128 (binQ (fun y x => ldV (Ieee.mul binary128 x y)) ldTy) :=
-  wrapQ2 rfl (by decide) (fun _ _ => ldV_ok _) fun bl bh al ah b1 b2 a1 a2 => wp_body hF (by
-    vc [Core.rmul128, h, mulqS, binQ, ldTy, ldV]
-    exact ⟨⟨a1, a2⟩, b1, b2⟩) trivial rfl
-
-theorem rdiv128_ok (h : F.p "__safecc_fp_div128" = some divqS) :
-    POk F Core.rdiv128 (binQ (fun y x => ldV (Ieee.div binary128 x y)) ldTy) :=
-  wrapQ2 rfl (by decide) (fun _ _ => ldV_ok _) fun bl bh al ah b1 b2 a1 a2 => wp_body hF (by
-    vc [Core.rdiv128, h, divqS, binQ, ldTy, ldV]
-    exact ⟨⟨a1, a2⟩, b1, b2⟩) trivial rfl
-
 /-! Comparisons (§6.5.8, §6.5.9), and the test against zero (§6.3.1.2). -/
 
 theorem eq128_ok (h : F.p "__safecc_fp_cmp128" = some cmpqS) :

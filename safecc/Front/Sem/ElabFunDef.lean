@@ -53,6 +53,8 @@ theorem fnDes_call : fnDes { σ with call := cl, sigs := sg, fst := fst } = fnDe
 theorem member_call : ({ σ with call := cl, sigs := sg, fst := fst } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
 theorem rvMem_call : rvMem dm { σ with call := cl, sigs := sg, fst := fst } = rvMem dm σ :=
   rvMem_congr dm (member_call σ cl sg fst) rfl
+theorem scratchPtr_call : scratchPtr { σ with call := cl, sigs := sg, fst := fst } = scratchPtr σ := rfl
+
 theorem qbfAsg_call : qbfAsg dm { σ with call := cl, sigs := sg, fst := fst } = qbfAsg dm σ := qbfAsg_congr rfl rfl rfl rfl rfl
 
 theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem}
@@ -73,7 +75,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, qbfAsg_call, member_call, rvMem_call, fnDes_call]; done)
+        voidNull_call, bfOf_call, qbfAsg_call, scratchPtr_call, member_call, rvMem_call, fnDes_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
