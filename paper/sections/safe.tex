@@ -82,7 +82,8 @@ the elaborator in a shape that \lean{check} recognizes, so the check does
 not trust the elaborator for the absence of faults; but what the checked
 core program means for the C source is the elaborator's word wherever
 the source run does not return. On RV32 the core program is the one
-after the unproved lowering of 64-bit integers. And the source-level
+after the lowering of 64-bit integers, which is unproved in the form the
+checks need (\cref{sec:wide}). And the source-level
 safe theorems are stated for the layout's own device input only:
 \lean{compileChecked_correct} has no version for every input yet.
 ``No reasoning about undefined behaviour is left to the user'' thus

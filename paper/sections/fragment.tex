@@ -24,14 +24,17 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   types, between integers and pointers (TS~6010 exposure), and to
   \lean{void}; null pointer constants; \lean{void *} and its implicit
   conversions; \lean{sizeof} and \lean{_Alignof}; members of the
-  result of an assignment, \lean{?:} or a comma; compound
+  result of an assignment, \lean{?:} or a comma, and scalar and
+  structure members of the value of a call, \lean{f(x).y}; compound
   literals in functions; integer constant
   expressions as the elaborator folds them, with \lean{sizeof} of what is
-  in scope.\\
+  in scope and, in static assertions, enumerators and array sizes, with
+  \lean{offsetof}.\\
 Calls & Functions with prototypes returning an integer, a pointer, a
   structure or union, or \lean{void}, with arguments in registers and
   structures and unions passed by value; recursion and mutual recursion
-  through declarations; \lean{const} and \lean{register} parameters; parameters declared as arrays;
+  through declarations; \lean{const} and \lean{register} parameters; parameters declared as arrays, also
+  through a typedef name of an array of arrays or structures;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
   meaning in C17).\\
 Pointers to functions & A function's name and \lean{&} of it as values,
@@ -73,7 +76,7 @@ Declarations & Block-scope objects of integer, pointer, structure or
   structures and unions with and without tags at file and block scope,
   anonymous members, bit-fields laid out as the psABI says (those of
   \lean{long} and \lean{long long} are not accessed), alignment
-  specifiers of members, flexible
+  specifiers of members and of objects of static storage duration, flexible
   array members at file scope; members of type \lean{long double} in structure
   and union types at file scope, which give the type its layout but are
   never read or written in the fragment (this covers the
@@ -92,9 +95,11 @@ Constraints & The constraints on jumps, labels, scopes, constant
   proved on their own (\cref{sec:fp}); \lean{x++} and \lean{x--} on any
   floating type.\\
 Preprocessor & Phase 4, with the freestanding headers built in.\\
-RV32 wide integers & 64-bit integers on RV32, lowered to pairs of words
-  (\lean{Front.Wide}).\\
-Front-end corners & Bit-fields through side-effecting or volatile
+RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
+  of 64-bit integers for the compiler with run-time checks. That of the
+  compiler without them is proved (\cref{sec:wide}).\\
+Front-end corners & Alignment specifiers of automatic objects;
+  members of the value of a call through a pointer; bit-fields through side-effecting or volatile
   lvalues; bit-fields in unions, in block-scope types and in initializer
   lists of static objects; compound literals at file scope; calls with more than eight
   arguments; block-scope \lean{extern}; access to flexible array members;

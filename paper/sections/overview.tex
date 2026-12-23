@@ -142,8 +142,10 @@ same (\cref{tab:log}). \lean{driver_compile_exit_init} now states the
 theorem for the program that \lean{Main.lean} hands to the back end for
 one file, without \lean{--checked} or \lean{--safe}: on RV64 without a
 further condition, on RV32 for programs whose functions and initializers
-have no 64-bit integer (\lean{Wide.narrowProg}), as the lowering of the
-others is unproved (\cref{sec:limitations}). For programs that compute with
+have no 64-bit integer (\lean{Wide.narrowProg}). On RV32 the others are
+lowered to pairs of words first; for them the theorem is
+\lean{driver_compile_exit_wide}, with one hypothesis more
+(\cref{sec:wide}). For programs that compute with
 \lean{float} or \lean{double} the theorem is
 \lean{driver_compile_exit_fp} (\cref{sec:fp}).
 
