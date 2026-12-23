@@ -131,7 +131,8 @@ gives (§6.4.4.2). An operation the elaborator computes uses no storage.
 The semantics says which operations those are; the choice is the
 implementation's (§6.6p5). They are those of the expressions built from
 constants alone: integer, character and floating constants, parentheses,
-unary `+` and `-`, the binary arithmetic operators, casts to arithmetic
+unary `+` and `-`, the binary arithmetic operators and the comparisons,
+`?:` with a first operand of integer type, casts to arithmetic
 types named by keywords, and a conversion of such an expression as if by assignment
 (`fcVal`, `safecc.Front.Sem.Cst`, a function on the source without a
 scope). The elaborator uses the same function (`EV.src`), and `fcVal_run`
@@ -226,8 +227,8 @@ and `volatile` floating objects.
 | `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
-| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators and casts to arithmetic types named by keywords |
+| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators, the comparisons, `?:` and casts to arithmetic types named by keywords; the operand of the outermost casts of an initializer may be one, so that these may use typedef names |
 | Compound assignment, prefix `++` and `--` | done, for an lvalue without side effects |
 | Postfix `++` and `--`; a compound assignment to an lvalue with side effects | open |
-| Constant expressions with enumeration constants, `sizeof`, comparisons or `?:`, and a floating operand | open |
+| Constant expressions with enumeration constants, `sizeof`, `!`, `&&` or `\|\|`, and a floating operand | open |
 | `long double` | open |

@@ -2453,8 +2453,11 @@ int main(void) { struct S s; s.in.a = 1; s.in.b = 2; s.un.i = 3; s.m.t.t = 4; s.
 -- yet, or of the type whose member list it is in, is not of the fragment
 -- (§6.7.2.1p3, p8)
 #guard lunitOf "struct S { struct { struct S s; } in; } y; int main(void) { return 0; }" == none
+#guard lunitOf "struct S { struct { struct { struct S s; } in; } q; } y; int main(void) { return 0; }" == none
+-- a member that points to a type of a tag that is not declared before
+-- declares it (§6.7.2.3p8, `Ast.fwdUnit`)
 #guard lunitOf "struct { struct { int a; } in; struct { struct S *p; } q; } y;
-  int main(void) { return 0; }" == none
+  int main(void) { return 0; }" == some ["main"]
 -- const members of a type without a tag (§6.7.3p1)
 #guard coreRun "struct S { struct { const int c; int d; } in; } g = {{4, 5}};
   int main(void) { g.in.d = 6; return g.in.c + g.in.d; }" == some 10
@@ -4509,10 +4512,11 @@ int main(void) { bin *f = add; int r, a[3] = {1, 2, 3}; struct p v = {4, 5}; con
 #guard lunitOf "int f(const int a) { const int *p = &a; return *p; } int main(void) { return f(7); }" == some ["f", "main"]
 #guard coreRun "int f(const int a) { const int *p = &a; return *p; } int main(void) { return f(7); }" == some 7
 -- a `const` where only the outermost array declarator may have it
--- (§6.7.6.2p1), and `restrict`, whose rules the semantics does not have
--- (§6.7.3.1)
+-- (§6.7.6.2p1), as `restrict`, whose promise the semantics does not look at
+-- (§6.7.3.1p6, `pquOk`)
 #guard bothReject "int f(int a[2][const 3]) { return 0; } int main(void) { return 0; }"
-#guard lunitOf "int f(int a[restrict]) { return *a; } int main(void) { int b = 0; return f(&b); }" == none
+#guard lunitOf "int f(int a[restrict]) { return *a; } int main(void) { int b = 0; return f(&b); }" == some ["f", "main"]
+#guard bothReject "int f(int a[2][restrict 3]) { return 0; } int main(void) { return 0; }"
 -- `register` parameters of scalar types: everything but their address
 def registerParams : String := "static int f(register int a, register const char *s, register const unsigned k) { register_: ;
   int n = 0; for (int i = 0; s[i]; i++) n += s[i] - '0' + a; a++; return n + a + (int)sizeof a + k; }
@@ -5113,7 +5117,8 @@ def fltVals : List (String × Int) := [
   ("1.5 + 2.5f == 4 && 1 / 4.0 == .25 && (float)0.1 != 0.1 && -(2 * 3.5) == -7.0", 1)]
 #guard fltVals.all fun (e, v) => fltBoth e == (some v, some v)
 -- without storage only constants are computed (§6.6p8)
-#guard mainRet "int main(void) { return 1.5 + 2.5f == 4; }" == none
+#guard mainRet "int main(void) { return 1.5 + 2.5f == 4; }" == some 1
+#guard mainRet "int main(void) { double d = 1.5; return d + 2.5f == 4; }" == none
 #guard mainRet "int main(void) { int x = 3; double d = (1.5 + 'a') / -4; return x; }" == none
 #guard lunitOf "int main(void) { return 1.5 + 2.5f == 4; }" == some ["main"]
 -- undefined: a value out of the range of the integer type (§6.3.1.4p1),
@@ -5940,5 +5945,138 @@ def vaOut : List (String × Int) := [
 #guard bothReject "int f(void, ...) { return 0; } int main(void) { return 0; }"
 -- `va_start` in a function without an ellipsis (§7.16.1.4p1)
 #guard bothReject "#include <stdarg.h>\nint f(int n) { va_list ap; va_start(ap, n); return n; } int main(void) { return f(1); }"
+
+/-! ### `__func__` (§6.4.2.2), `restrict` (§6.7.3p8), void expressions, tags that a
+declaration declares by naming them (§6.7.2.3p8), constants of comparisons -/
+
+/-- Whether a source text is of the fragment, and its program exits with `v`. -/
+def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF src == some v
+
+/-- Whether a source text is not of the fragment, but its program exits with
+`v`. -/
+def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
+
+-- the array of the function's name, with the null character
+#guard inRun "int name(void) { return (int)sizeof __func__ * 10 + (__func__[0] == 'n' && __func__[3] == 'e' && !__func__[4]); } int main(void) { return name(); }" 51
+#guard inRun "int main(void) { return (int)sizeof(__func__) + __func__[1]; }" 102
+-- each function has its own; one object for all calls (`static`)
+#guard inRun "const char *f(void) { return __func__; } const char *gg(void) { return __func__; } int main(void) { return (f() == f()) * 100 + (f() != gg()) * 10 + (f()[1] == 0) + gg()[1] - 'g'; }" 111
+-- in a nested block, in an initializer, also of static storage duration, in the
+-- size of an array, as an operand of `&`
+#guard inRun "int main(void) { { const char *p = __func__; for (int i = 0; i < 1; i++) { static const char *const q = __func__; if (p != q) return 1; } } return 0; }" 0
+#guard inRun "int main(void) { char a[sizeof __func__]; const char (*p)[5] = &__func__; return (int)sizeof a + (*p)[0]; }" 114
+#guard inRun "int main(void) { switch (__func__[0]) { case 'm': return 4; } return 0; }" 4
+#guard coreRun "int main(void) { _Static_assert(sizeof __func__ == 5, \"\"); return 3; }" == some 3
+-- a function that returns a pointer to a function, and one with parameters
+#guard inRun "int one(void) { return 1; } int (*pick(int k))(void) { return __func__[k] == 'c' ? one : 0; } int main(void) { return pick(2)(); }" 1
+#guard inRun "int nth(const char *s, int i) { return s[i]; } int f(int i, ...) { return nth(__func__, i); } int main(void) { return f(0, 1, 2); }" 102
+-- a literal with the same characters is another array, or not (§6.4.5p7), and
+-- has the same characters
+#guard inRun "int main(void) { const char *s = \"main\"; int i = 0; while (s[i] && s[i] == __func__[i]) i++; return i; }" 4
+-- it is `const` (§6.4.2.2p1): a constraint violation, and undefined (§6.7.3p6)
+#guard bothReject "int main(void) { __func__[0] = 1; return 0; }"
+#guard bothReject "int main(void) { char *p = __func__; return 0; }"
+#guard coreRun "int main(void) { char *p = (char *)__func__; p[0] = 1; return 0; }" == none
+-- not outside the body of a function (§6.4.2.2p1: after the opening brace)
+#guard bothReject "const char *p = __func__; int main(void) { return 0; }"
+#guard bothReject "int f(int a[sizeof __func__]) { return 0; } int main(void) { return 0; }"
+#guard bothReject "int main(void) { return __FUNCTION__[0]; }"
+-- a program does not declare it (§7.1.3p1, p2)
+#guard bothReject "int main(void) { int __func__ = 1; return __func__; }"
+#guard bothReject "int main(void) { { char __func__[2]; } return __func__[0]; }"
+#guard bothReject "int __func__; int main(void) { return 0; }"
+#guard bothReject "int f(int __func__) { return 1; } int main(void) { return 0; }"
+#guard bothReject "enum { __func__ }; int main(void) { return 0; }"
+#guard bothReject "typedef int __func__; int main(void) { return 0; }"
+-- a function that does not mention it has no such object
+#guard lobjsOf "int f(void) { return __func__[0]; } int main(void) { return f(); }" == some [("__func__.0", true)]
+#guard lobjsOf "int f(void) { return 1; } int main(void) { return f(); }" == some []
+
+-- `restrict` on the pointers of parameters, objects, members, type names and
+-- typedef names, of definitions and of other declarations
+#guard inRun "void *cp(void *restrict d, const void *restrict s, unsigned long n) { char *restrict p = d; const char *restrict q = s; while (n--) *p++ = *q++; return d; } int main(void) { int a[2] = {3, 4}, b[2]; cp(b, a, sizeof a); return b[0] * 10 + b[1]; }" 34
+#guard inRun "int f(int *restrict); int f(int *const restrict p) { return *p; } int x = 5; int *restrict g = &x; struct s { int *restrict m; }; typedef int *restrict ip; int main(void) { struct s t = {g}; ip q = t.m; return f((int *restrict)q); }" 5
+#guard inRun "int sum(int n, int a[restrict static 1], int b[const restrict]) { int t = 0; for (int i = 0; i < n; i++) t += a[i] * b[i]; return t; } int main(void) { int a[2] = {1, 2}, b[2] = {3, 4}; return sum(2, a, b); }" 11
+#guard inRun "int f(int *restrict restrict *restrict p) { return **p; } int main(void) { int x = 3, *q = &x; return f(&q); }" 3
+-- a program that breaks the promise (§6.7.3.1p4) has the meaning it has without
+#guard inRun "int f(int *restrict p, int *restrict q) { *p = 1; *q = 2; return *p; } int main(void) { int x; return f(&x, &x); }" 2
+-- a type with `...` differs from one with a parameter `void *restrict`
+#guard bothReject "int f(int n, ...); int f(int n, void *restrict p) { return n; } int main(void) { return f(1, 0); }"
+#guard bothReject "int f(int *restrict p) { p = 0; return *p; } int f(int *p) { return 0; } int main(void) { return 0; }"
+-- not in the specifiers: `restrict` qualifies pointers only (§6.7.3p2)
+#guard (lunitOf "int main(void) { restrict int x = 1; return x; }").isNone
+
+/-- Whether an expression statement of a function body is of the fragment,
+where `n`, `a` and `b` are objects of type `int`, `nop` and `set` functions
+that return `void`, and `get` one that returns an `int`; and what the program
+exits with, which returns `n * 100 + a * 10 + b`. -/
+def voidSt (st : String) : Bool × Option Int :=
+  let src := "int n, a, b; void nop(void) { n++; } void set(int *p, int v) { *p = v; n++; } int get(void) { n += 2; return 3; } int nov(int k) { if (k) return 1; } int main(void) { " ++
+    st ++ " return n * 100 + a * 10 + b; }"
+  ((lunitOf src).isSome, coreRunF src)
+
+def voidSts : List (String × Int) := [
+  -- a cast to `void`, or a call of a function that returns `void`, as either
+  -- operand of the comma operator, and more than one
+  ("(void)a, (void)b;", 0), ("(void)a, (void)b, (void)a, (void)n;", 0),
+  ("a = 1, nop();", 110), ("nop(), nop();", 200), ("nop(), a = 1, nop(), b = 2, nop();", 312),
+  ("(void)(a = 1), (void)(b = a + 1);", 12), ("((void)(a = 4), nop());", 140),
+  ("(void)(nop(), (void)get());", 300), ("(void)((void)a, b = 7);", 7),
+  -- from left to right, with a sequence point (§6.5.17p2)
+  ("a = 1, set(&a, a + 1), set(&b, a * 3);", 226), ("a++, (void)a++, a++;", 30),
+  -- in the clauses of `for`
+  ("for (a = 5, nop(); a < 8; a++, nop()) b++;", 483),
+  ("for (nop(); b < 2; (void)b, b++, nop()) ;", 302),
+  -- the conditional operator with two operands of type `void` (§6.5.15p3, p5):
+  -- one of them is evaluated (§6.5.15p4), as `assert` uses it
+  ("a ? nop() : set(&b, 5);", 105), ("(a = 1) ? nop() : set(&b, 5);", 110),
+  ("get() ? (void)0 : set(&b, 5);", 200), ("&a ? (void)(a = 1) : (void)(b = 1);", 10),
+  ("0.5 ? nop() : (void)b;", 100), ("(b = 2) > 2 ? nop() : b ? (void)(a = 3) : nop();", 32),
+  ("a++ ? nop() : (nop(), set(&a, a + 1));", 220),
+  ("((void)0, a ? nop() : nop());", 100),
+  -- the value of a call that has none is not used (§6.9.1p12)
+  ("nop(), nov(0);", 100), ("(nov(0));", 0), ("a ? nop() : (void)nov(0);", 0)]
+#guard voidSts.all fun p => voidSt p.1 == (true, some p.2)
+-- a void expression has no value (§6.3.2.2p1): not one that is converted,
+-- compared, assigned or tested
+#guard ["a = nop();", "a = (nop(), nop());", "if ((a, nop())) ;", "a ? nop() : 1;", "a ? 1 : nop();",
+    "(void)a + 1;", "nop() ? 1 : 2;", "a = (b ? nop() : nop());", "while ((void)a) ;", "return (nop(), nop());",
+    "nop(), get(nop());", "!nop();", "(nop() ? nop() : nop());"].all fun st =>
+  voidSt st == (false, none)
+-- undefined in one of the operands
+#guard ["(void)a, a = a++;", "a / b, nop();", "a ? nop() : (void)(a / b);", "(void)(a = nov(0)), nop();"].all fun st =>
+  let r := voidSt st
+  r.1 && (r.2 == none || st == "(void)a, a = a++;")
+
+-- a member, an object, a typedef name and a function's type that name a tag
+-- first, whose type is defined later or not at all
+#guard inRun "struct t { int k; struct m *w; }; struct m { struct t *o; int v; }; int main(void) { struct t a; struct m b; a.w = &b; b.o = &a; b.v = 7; a.k = 1; return a.w->v * 10 + a.w->o->k; }" 71
+#guard inRun "struct t { struct l { struct m *h; } q; union u *z; }; union u { int i; char c; }; struct m { int v; }; int main(void) { struct m x = {6}; union u y = {3}; struct t a = {{&x}, &y}; return a.q.h->v * 10 + a.z->i; }" 63
+-- (an object that points to a type that is not complete where it is declared, a
+-- function with such a parameter or result where it is defined, and a use of a
+-- structure with a member that points to a type that is never complete are not
+-- of the fragment)
+#guard outRun "struct s *p; struct s { int v; }; struct s x = {4}; int main(void) { p = &x; return p->v; }" 4
+#guard inRun "typedef struct s *sp; struct s { sp n; int v; }; int main(void) { struct s x = {0, 5}; sp p = &x; return p->v; }" 5
+#guard outRun "struct s *id(struct s *p) { return p; } struct s { int v; }; int main(void) { struct s x = {3}; return id(&x)->v; }" 3
+#guard outRun "struct t { struct never *p; int v; }; int main(void) { struct t a = {0, 2}; return a.v + !a.p; }" 3
+-- a tag that only a parameter names has the scope of the prototype
+-- (§6.2.1p4): the types are different ones
+#guard bothReject "void f(struct s *p); struct s { int v; }; void f(struct s *p) { } int main(void) { return 0; }"
+-- a tag declared as one of a structure and of a union (§6.7.2.3p2)
+#guard bothReject "struct t { struct m *p; }; union m { int v; }; int main(void) { return 0; }"
+-- an object of an incomplete type (§6.7p7), and a member
+#guard bothReject "struct t { struct m p; }; struct m { int v; }; int main(void) { return 0; }"
+
+-- a comparison and a conditional operator of constants, one of a floating type,
+-- in the initializer of an object with static storage duration (§6.6p6, p8), as
+-- fixed-point macros use them; also with a typedef name in the cast
+def q16 : String := "typedef int q16_t; \n#define Q16(x) ((q16_t)((x) * 65536.0 + ((x) < 0 ? -0.5 : 0.5)))\n"
+#guard inRun (q16 ++ "static const q16_t a = Q16(0.0625), b = Q16(-1.5), c[2] = { Q16(0), Q16(2) }; int main(void) { static q16_t d = Q16(1e-5); return a == 4096 && b == -98304 && c[0] == 0 && c[1] == 131072 && d == 1; }") 1
+#guard inRun "static int a = 1.5 < 2, b = 2.0f >= 2, c = 0.1f == 0.1, d = 1 ? 2.5 : 3, e = (int)(0 ? 1 : 2.9) != 2; static double x = 1 > 2 ? 1 : 2.5f; static float y = 3 < 4 ? 1 : 2.0; int main(void) { return a * 1000 + b * 100 + c * 10 + d + e + (x == 2.5) + (y == 1); }" 1104
+#guard inRun "int main(void) { return (1.0 < 2.0) + (1.0 > 2 ? 10 : 20) + (int)(1 ? 0.5 : 2) + (2.0 != 2); }" 21
+-- outside the range of the type (§6.3.1.4p1): no constant expression (§6.6p4)
+#guard (lunitOf (q16 ++ "static q16_t a = Q16(40000); int main(void) { return 0; }")).isNone
+#guard (lunitOf (q16 ++ "static q16_t a = Q16(0.0 / 0.0); int main(void) { return 0; }")).isNone
 
 end SemTests

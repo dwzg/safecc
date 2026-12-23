@@ -1074,11 +1074,16 @@ def fpArith (op : DataModel.ArithOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV
   | _, _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}"
 
 /-- A comparison of two arithmetic operands, one of them of a floating
-type (§6.5.8p3, §6.5.9p4): the usual arithmetic conversions. -/
+type (§6.5.8p3, §6.5.9p4): the usual arithmetic conversions. `ca` and `cb`
+are the values of the operands where they are constants. -/
 def fpCmp (op : DataModel.CmpOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV := do
+  let dm := (← get).dm
   let t ← commonType a.t b.t
   match t with
   | .float fk =>
+    -- a comparison of constants is computed here (§6.6p2, `Sem.fcVal`)
+    if let some c := ca.bind fun x => cb.bind fun y => x.cmp dm op y then
+      return { e := ← cstE c, t := tInt }
     let (sz, _, R) ← fpInfo fk
     let x ← arithConvC t a ca
     let y ← arithConvC t b cb

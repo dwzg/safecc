@@ -119,11 +119,16 @@ theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := 
   | call f args => simp only [vcallOk, qty_call, qtyArgs_call, vcallB_call]
   | _ => rfl
 
-theorem peffOk_call : peffOk dm { σ with call := cl, sigs := sg, fst := fst } = peffOk dm σ := by
-  funext e; simp [peffOk, discOk, qty_call, vcallOk_call', aggFree_call]
-
 theorem pcondOk_call : pcondOk dm { σ with call := cl, sigs := sg, fst := fst } = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_call]
+
+theorem voidE_call (e : Ast.Expr) : voidE dm { σ with call := cl, sigs := sg, fst := fst } e = voidE dm σ e := by
+  induction e using voidE.induct <;> simp_all [voidE, vcallOk_call']
+
+theorem peffOk_call : peffOk dm { σ with call := cl, sigs := sg, fst := fst } = peffOk dm σ := by
+  funext e
+  induction e using peffOk.induct <;>
+    simp_all [peffOk, discOk, voidE_call, pcondOk_call, qty_call, vcallOk_call', aggFree_call]
 
 theorem linitOk_call {t : CType} {e : Ast.Expr} :
     linitOk dm { σ with call := cl, sigs := sg, fst := fst } t e = linitOk dm σ t e := by
@@ -350,7 +355,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {p : Ast.Param}
     {xt : String × CType × Bool} (h : lparam dm ec st td p = some xt) :
     (∃ specs ptrs t0 c0, lbaseP st td (lnoReg specs) ptrs = some (t0, c0) ∧
-      ptrs.all (·.all (· == "const")) = true ∧
+      ptrs.all pquOk = true ∧
       ((∃ ptrs0, p = .mk specs (.mk ptrs0 (.ident xt.1)) ∧ uncount ptrs0 = ptrs ∧
           ladjust (ptrDecl (t0, c0) ptrs) = some xt.2.1 ∧
           lqual (ptrDecl (t0, c0) ptrs) = ⟨xt.2.2, false⟩) ∨
@@ -416,18 +421,18 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
   | _ => simp [lparam] at h
 
 /-- The elaborator takes from a parameter's declarator of the fragment
-the keywords `static` and `const` that `pstatic` takes (§6.7.6.3p7), and
+the keywords `static`, `const` and `restrict` that `pstatic` takes (§6.7.6.3p7), and
 nothing else (`pquals`). -/
 theorem stripDirectQuals_pstatic {sz : Ast.Expr → Option Int} :
     ∀ (dd : Ast.DirectDecl) {t : CType} {x : String} {T : CType},
       ldirect sz t (pstatic dd) = some (x, T) →
       stripDirectQuals dd = (pstatic dd, pquals dd) ∧
-        (pquals dd).all (fun k => k == "static" || k == "const") = true
+        (pquals dd).all (fun k => k == "static" || k == "const" || k == "restrict") = true
   | .ident _, _, _, _, _ => by simp [pstatic, stripDirectQuals, pquals]
   | .array d q so, t, x, T, h => by
     cases d with
     | ident y =>
-      by_cases hc : (q.all (fun k => k == "static" || k == "const") &&
+      by_cases hc : (q.all (fun k => k == "static" || k == "const" || k == "restrict") &&
           (so.isSome || !q.contains "static")) = true
       · have hp : pstatic (.array (.ident y) q so) = .array (.ident y) [] so := by
           rw [pstatic.eq_1, ite_eq_left (by simpa [isIdent, Bool.and_assoc] using hc)]
@@ -606,16 +611,16 @@ theorem elabParams_ok {st : String → Option (CompositeKind × String)}
         rw [hda]; simp [stripCount, bareDecl]
       generalize pquals (.array d q sz) = qq at hsq hs2 ⊢
       have hqq : qq.contains "_Atomic" = false ∧ Ast.countOf qq = none := by
-        have hk : ∀ k ∈ qq, k = "static" ∨ k = "const" := by
-          simpa [List.all_eq_true] using hs2
+        have hk : ∀ k ∈ qq, k = "static" ∨ k = "const" ∨ k = "restrict" := by
+          simpa [List.all_eq_true, or_assoc] using hs2
         refine ⟨?_, ?_⟩
         · simp only [List.contains_eq_mem, decide_eq_false_iff_not]
           intro hm
-          rcases hk _ hm with e | e <;> exact absurd e (by decide)
+          rcases hk _ hm with e | e | e <;> exact absurd e (by decide)
         · unfold Ast.countOf
           rw [List.findSome?_eq_none_iff]
           intro k hm
-          rcases hk k hm with rfl | rfl <;> decide
+          rcases hk k hm with rfl | rfl | rfl <;> decide
       simp only [hsq, hqq, Bool.false_eq_true, ↓reduceIte, Option.isSome_none, hsc'] at h
       obtain ⟨⟨di, s2⟩, h2, h⟩ := bind_ok.1 h
       have hd' : ldirect (lsize dm ec) ((ptrs.foldl ptrQ { ty := t0, const := c0.const, volatile := c0.volatile }).ty)
@@ -683,11 +688,11 @@ theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
     {d : Ast.Declarator} {x : String} {ret : CType} {params : List (String × CType)}
     {cs : List String} (h : lfunDecl dm ec st td specs d = some (x, ret, params, cs)) :
     ∃ L, lpsplit L = (params, cs) ∧ ((∃ ptrs pps va t0 c0, d = .mk ptrs (.func (.ident x) pps va) ∧ RetSpecs st td specs t0 c0 ptrs ∧
-      ptrs.all (·.all (· == "const")) = true ∧ lparamsV dm ec st td va pps = some L ∧
+      ptrs.all pquOk = true ∧ lparamsV dm ec st td va pps = some L ∧
       ret = (ptrDecl (t0, c0) ptrs).1) ∨
     ∃ ptrs q qs pps pps' ft,
       d = .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) pps false))) pps' false) ∧
-      lfnTy st td specs ptrs pps' = some ft ∧ (q :: qs).all (·.all (· == "const")) = true ∧
+      lfnTy st td specs ptrs pps' = some ft ∧ (q :: qs).all pquOk = true ∧
       lparamsV dm ec st td false pps = some L ∧ ret = (ptrDecl (ft, {}) (q :: qs)).1) := by
   unfold lfunDecl at h
   split at h
@@ -856,7 +861,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
     {L : List (String × CType × Bool)} {va : Bool} {n : Nat} {s s' : Elab.St} {di : DeclInfo}
     {td : String → Option (CType × Qual)} (hsh : TdShape td)
     (hbt : (baseTy (ptrDecl (t0, c0) ptrs).1 || (ptrDecl (t0, c0) ptrs).1 == .void) = true)
-    (hpt : ptrs.all (·.all (· == "const")) = true)
+    (hpt : ptrs.all pquOk = true)
     (hs : Sane dm) (hfp : FnPtrElab) (hdm : IceAgrees dm (PEnv.ofEcs ec) s)
     (hps : lparamsV dm ec st td va pps = some L) (ht : TagsOk st s)
     (htd : TdOk td s.ids)
@@ -879,9 +884,9 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
   rw [elabDeclarator] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
   cases n with

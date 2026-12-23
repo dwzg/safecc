@@ -3660,8 +3660,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: a87d630d8e20a072e78b1e9a59f0008da4e9786d97c987c71a26ffcd44308f68
-body-digest: a98c9d78e95de8aeb547c258b9fea68073469476f79d2a736ec4e312fb46eecf
-body-aux: safecc.Front.Sem.fcVal._f, safecc.Front.Sem.fcVal._sparseCasesOn_5, safecc.Front.Sem.fcVal._sparseCasesOn_6, safecc.Front.Sem.fcVal.match_1, safecc.Front.Sem.fcVal.match_3, safecc.Front.Sem.fcVal.match_5
+body-digest: 6abb4fd33c103b0be20e563742733ed6cd22a5f67a7b0df1b98e026a4913e429
+body-aux: safecc.Front.Sem.fcVal._f, safecc.Front.Sem.fcVal._sparseCasesOn_7, safecc.Front.Sem.fcVal._sparseCasesOn_8, safecc.Front.Sem.fcVal.match_1, safecc.Front.Sem.fcVal.match_3, safecc.Front.Sem.fcVal.match_5, safecc.Front.Sem.fcVal.match_7
 type:
     safecc.C.DataModel → safecc.Front.Ast.Expr → Option safecc.Front.Sem.CstV
 body:
@@ -5115,12 +5115,13 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: acf70fa4936972f2dfb2fa066b64109549431b5c9ade54eed0eb2e866bf21245
+body-digest: 4822a372336d911c6c82d27b42ada107fdc2d7b2bad44bf545cce45e68651862
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
-      instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu) (safecc.Front.Ast.nameUnit tu)
+      instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
+        (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu)))
 
 ## safecc.Front.Ast.strDecls
 kind: def

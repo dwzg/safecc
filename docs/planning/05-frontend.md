@@ -751,6 +751,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      is a refinement for the results the surface semantics gives: of
      executions with undefined behaviour and of executions that run
      forever it says nothing yet.
+     An expression evaluated for its side effects (`peff`) may be a cast
+     to `void` or a call of a function that returns `void`, in
+     parentheses or not, a comma operator with two such operands, and a
+     conditional operator whose second and third operands have the type
+     `void` (`voidE`), as `assert` is written. Where a value is used, the
+     right operand of a comma and the operands of `?:` still need one.
      The ninth fragment (`safecc.Front.Sem.LStmt`) adds `switch`, its
      `case` and `default` labels, and ordinary labels. Its semantics
      (`LExec`) relates a statement and where its execution starts, at
@@ -1181,5 +1187,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
     core language printer writes them go through the front end, and
     give the expected outcome in the interpreter and as executables
     (`scripts/difftest-run.sh`). Done.
-16. Next: the speed of the interpreter (its memory) and of the code
+16. `__func__` (§6.4.2.2): in each function that mentions it, declared
+    after the opening brace as the standard writes the declaration
+    (`Ast.funcUnit`), by the rewriting of the unit that the elaborator and
+    the surface semantics share, so that the proof for objects with static
+    storage duration in blocks covers it. A program that declares it is
+    rejected (§7.1.3p2). Done.
+17. Next: the speed of the interpreter (its memory) and of the code
     for 64-bit integers on RV32; the proofs of stages 7 and 8.
