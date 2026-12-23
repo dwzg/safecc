@@ -18,19 +18,16 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.Front.Ast
 
-theorem constSpecs_single : ∀ ss : List Ast.Spec, constSpecs ss = true → specsSingle ss = true
-  | [], _ => rfl
-  | .qual q :: ss, h => by
-    by_cases hq : q = "const"
-    · subst hq
-      simp only [constSpecs] at h
-      simp [specsSingle, specSingle, constSpecs_single ss h]
-    · simp [constSpecs, hq] at h
-  | .storage _ :: _, h | .prim _ :: _, h | .func _ :: _, h | .su .. :: _, h | .suRef .. :: _, h
-  | .enum .. :: _, h | .enumRef _ :: _, h | .typedefName _ :: _, h | .alignasT _ :: _, h
-  | .alignasE _ :: _, h => by simp [constSpecs] at h
+theorem qualSpecs_single : ∀ (ss : List Ast.Spec) (r : Qual), qualSpecs ss = some r → specsSingle ss = true
+  | [], _, _ => rfl
+  | .qual q :: ss, r, h => by
+    obtain ⟨c, r', -, h', -⟩ := qualSpecs_qual.1 h
+    simp [specsSingle, specSingle, qualSpecs_single ss r' h']
+  | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h | .suRef .. :: _, _, h
+  | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h | .alignasT _ :: _, _, h
+  | .alignasE _ :: _, _, h => by simp [qualSpecs] at h
 
-theorem primSpecs_single : ∀ (ss : List Ast.Spec) (r : List String × Bool),
+theorem primSpecs_single : ∀ (ss : List Ast.Spec) (r : List String × Qual),
     primSpecs ss = some r → specsSingle ss = true
   | [], _, _ => rfl
   | .prim k :: ss, r, h => by
@@ -38,76 +35,54 @@ theorem primSpecs_single : ∀ (ss : List Ast.Spec) (r : List String × Bool),
     obtain ⟨r', h', -⟩ := h
     simp [specsSingle, specSingle, primSpecs_single ss r' h']
   | .qual q :: ss, r, h => by
-    by_cases hq : q = "const"
-    · subst hq
-      simp only [primSpecs, Option.map_eq_some_iff] at h
-      obtain ⟨r', h', -⟩ := h
-      simp [specsSingle, specSingle, primSpecs_single ss r' h']
-    · simp [primSpecs, hq] at h
+    obtain ⟨c, r', -, h', -⟩ := primSpecs_qual.1 h
+    simp [specsSingle, specSingle, primSpecs_single ss r' h']
   | .storage _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h | .suRef .. :: _, _, h
   | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h
   | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [primSpecs] at h
 
-theorem suSpecs_single : ∀ (ss : List Ast.Spec) (r : Bool × String × Bool),
+theorem suSpecs_single : ∀ (ss : List Ast.Spec) (r : Bool × String × Qual),
     suSpecs ss = some r → specsSingle ss = true
   | [], _, h => by simp [suSpecs] at h
   | .suRef u tag :: ss, r, h => by
-    simp only [suSpecs] at h
-    split at h
-    · rename_i hc; simp [specsSingle, specSingle, constSpecs_single ss hc]
-    · cases h
+    obtain ⟨c, hc, -⟩ := Option.map_eq_some_iff.1 h
+    simp [specsSingle, specSingle, qualSpecs_single ss c hc]
   | .qual q :: ss, r, h => by
-    by_cases hq : q = "const"
-    · subst hq
-      simp only [suSpecs, Option.map_eq_some_iff] at h
-      obtain ⟨r', h', -⟩ := h
-      simp [specsSingle, specSingle, suSpecs_single ss r' h']
-    · simp [suSpecs, hq] at h
+    obtain ⟨c, r', -, h', -⟩ := suSpecs_qual.1 h
+    simp [specsSingle, specSingle, suSpecs_single ss r' h']
   | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h
   | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h
   | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [suSpecs] at h
 
-theorem tdSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Bool),
+theorem tdSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Qual),
     tdSpecs ss = some r → specsSingle ss = true
   | [], _, h => by simp [tdSpecs] at h
   | .typedefName y :: ss, r, h => by
-    simp only [tdSpecs] at h
-    split at h
-    · rename_i hc; simp [specsSingle, specSingle, constSpecs_single ss hc]
-    · cases h
+    obtain ⟨c, hc, -⟩ := Option.map_eq_some_iff.1 h
+    simp [specsSingle, specSingle, qualSpecs_single ss c hc]
   | .qual q :: ss, r, h => by
-    by_cases hq : q = "const"
-    · subst hq
-      simp only [tdSpecs, Option.map_eq_some_iff] at h
-      obtain ⟨r', h', -⟩ := h
-      simp [specsSingle, specSingle, tdSpecs_single ss r' h']
-    · simp [tdSpecs, hq] at h
+    obtain ⟨c, r', -, h', -⟩ := tdSpecs_qual.1 h
+    simp [specsSingle, specSingle, tdSpecs_single ss r' h']
   | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h
   | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .suRef .. :: _, _, h
   | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [tdSpecs] at h
 
-theorem enumSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Bool),
+theorem enumSpecs_single : ∀ (ss : List Ast.Spec) (r : String × Qual),
     enumSpecs ss = some r → specsSingle ss = true
   | [], _, h => by simp [enumSpecs] at h
   | .enumRef tag :: ss, r, h => by
-    simp only [enumSpecs] at h
-    split at h
-    · rename_i hc; simp [specsSingle, specSingle, constSpecs_single ss hc]
-    · cases h
+    obtain ⟨c, hc, -⟩ := Option.map_eq_some_iff.1 h
+    simp [specsSingle, specSingle, qualSpecs_single ss c hc]
   | .qual q :: ss, r, h => by
-    by_cases hq : q = "const"
-    · subst hq
-      simp only [enumSpecs, Option.map_eq_some_iff] at h
-      obtain ⟨r', h', -⟩ := h
-      simp [specsSingle, specSingle, enumSpecs_single ss r' h']
-    · simp [enumSpecs, hq] at h
+    obtain ⟨c, r', -, h', -⟩ := enumSpecs_qual.1 h
+    simp [specsSingle, specSingle, enumSpecs_single ss r' h']
   | .storage _ :: _, _, h | .prim _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h
   | .enum .. :: _, _, h | .suRef .. :: _, _, h | .typedefName _ :: _, _, h
   | .alignasT _ :: _, _, h | .alignasE _ :: _, _, h => by simp [enumSpecs] at h
 
 theorem lbase_single {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {r : CType × Bool} (h : lbase st td specs = some r) : specsSingle specs = true := by
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {r : CType × Qual} (h : lbase st td specs = some r) : specsSingle specs = true := by
   unfold lbase at h
   rcases hp : primSpecs specs with _ | r1
   · rcases hs : suSpecs specs with _ | r2
@@ -120,8 +95,8 @@ theorem lbase_single {st : String → Option (CompositeKind × String)}
   · exact primSpecs_single _ _ hp
 
 theorem lbaseP_single {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {r : CType × Bool} (h : lbaseP st td specs ptrs = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {r : CType × Qual} (h : lbaseP st td specs ptrs = some r) :
     specsSingle specs = true := by
   unfold lbaseP at h
   rcases hb : lbase st td specs with _ | r1
@@ -138,8 +113,8 @@ theorem voidSpecs_single {specs : List Ast.Spec} (h : voidSpecs specs = true) :
   · cases h
 
 theorem ldecl_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init} (h : ldecl sz st td d = some r) :
+    {td : String → Option (CType × Qual)}
+    {d : Ast.Decl} {r : String × CType × Qual × Option Ast.Init} (h : ldecl sz st td d = some r) :
     declSingle d = true := by
   unfold ldecl at h
   split at h
@@ -150,8 +125,8 @@ theorem ldecl_single {sz : Ast.Expr → Option Int} {st : String → Option (Com
 
 /-- The declaration of an object has specifiers that define no type. -/
 theorem ldecl_specs {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ds : List Ast.InitDeclarator}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl sz st td (.decl specs ds) = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {ds : List Ast.InitDeclarator}
+    {r : String × CType × Qual × Option Ast.Init} (h : ldecl sz st td (.decl specs ds) = some r) :
     ds.length ≤ 1 ∧ specsSingle specs = true := by
   unfold ldecl at h
   split at h
@@ -167,7 +142,7 @@ asks. -/
 theorem declSingle_ext {d : Ast.Decl} (h : declSingle d = true) :
     (d.enumObj || declSingle d) = true := by simp [h]
 
-theorem ltdef_single {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
+theorem ltdef_single {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Qual}
     (h : ltdef dm σ d = some r) : declSingle d = true := by
   obtain ⟨x, t, c⟩ := r
   obtain ⟨specs, dr, rfl, hd, -⟩ := ltdef_some h
@@ -180,8 +155,8 @@ theorem ltdefDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
   exact ltdef_single hr
 
 theorem lmember_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {m : Ast.StructDecl}
-    {r : String × CType × Bool} (h : lmember sz st td m = some r) : fieldsSingle [m] = true := by
+    {td : String → Option (CType × Qual)} {m : Ast.StructDecl}
+    {r : String × CType × Qual} (h : lmember sz st td m = some r) : fieldsSingle [m] = true := by
   unfold lmember at h
   split at h
   · obtain ⟨ps, tc, hb⟩ := ldeclr_lbaseP h
@@ -189,8 +164,8 @@ theorem lmember_single {sz : Ast.Expr → Option Int} {st : String → Option (C
   · cases h
 
 theorem lmbase_single {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {r : CType × Bool} (h : lmbase st td specs = some r) : specsSingle specs = true := by
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {r : CType × Qual} (h : lmbase st td specs = some r) : specsSingle specs = true := by
   unfold lmbase at h
   rcases hb : lbase st td specs with _ | r1
   · rcases hp : primSpecs specs with _ | r2
@@ -199,7 +174,7 @@ theorem lmbase_single {st : String → Option (CompositeKind × String)}
   · exact lbase_single hb
 
 theorem lfield_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {al : Option Nat} {m : Ast.StructDecl}
+    {td : String → Option (CType × Qual)} {al : Option Nat} {m : Ast.StructDecl}
     {r : LMem} (h : lfield al sz st td m = some r) : fieldsSingle [m] = true := by
   unfold lfield at h
   split at h
@@ -251,16 +226,16 @@ theorem specsSingle_lnoStatic {specs : List Ast.Spec}
   · exact h
 
 theorem lprotoOf_single {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {d : Ast.Decl}
+    {td : String → Option (CType × Qual)} {d : Ast.Decl}
     {r : String × CType × List CType} (h : lprotoOf st td d = some r) : declSingle d = true := by
   obtain ⟨specs, dr, x, r, tys, rfl, rfl, hp⟩ := lprotoOf_some h
   obtain ⟨ps, tc, hb⟩ := hp.lbaseP
   simp [declSingle, specsSingle_lnoStatic (lbaseP_single hb)]
 
 theorem ldecl_suRef_len {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)}
+    {td : String → Option (CType × Qual)}
     {u : Bool} {x : String} {ds : List Ast.InitDeclarator}
-    {r : String × CType × Bool × Option Ast.Init}
+    {r : String × CType × Qual × Option Ast.Init}
     {pre : List Ast.Spec} (_ : SuPre pre)
     (h : ldecl sz st td (.decl (pre ++ [.suRef u x]) ds) = some r) : ds.length ≤ 1 := by
   have := ldecl_single h
@@ -324,7 +299,7 @@ theorem lfields_single {dm : DataModel} : ∀ {blk : Bool} {σ σ2 : PEnv}
 end
 
 theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
+    {o : Option (String × CType × Qual × Option Ast.Init)} (h : ltagDecl dm σ d = some (σ1, o)) :
     declSingle d = true := by
   rcases ltagDecl_some h with ⟨_, _, rfl, -, -⟩ | ⟨u, tag, members, ds, pr, hpr, hd,
     ⟨rfl, hr⟩ | ⟨rfl, -, r', -, hr, -⟩⟩
@@ -340,7 +315,7 @@ theorem ltagDecl_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     rcases hpr with rfl | rfl <;> simp [declSingle, specsSingle, specSingle, hf, hl]
 
 theorem ltagTdef_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType}
-    {c : Bool} (h : ltagTdef dm σ d = some (σ1, x, t, c)) : declSingle d = true := by
+    {c : Qual} (h : ltagTdef dm σ d = some (σ1, x, t, c)) : declSingle d = true := by
   unfold ltagTdef at h
   split at h
   · split at h
@@ -367,7 +342,7 @@ theorem defBlock_single {dm : DataModel} {σ σ2 : PEnv} {u : Bool} {x : Option 
   | none => exact ldefine_single hd
 
 theorem ltagItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
+    {o : Option (String × CType × Qual × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
     declSingle d = true := by
   unfold ltagItem at h
   split at h
@@ -480,7 +455,7 @@ theorem litemsOk_single {dm : DataModel} : ∀ (σ : PEnv) (items : List Ast.Blo
 end
 
 theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)}
+    {td : String → Option (CType × Qual)}
     {specs : List Ast.Spec} {d : Ast.Declarator} {r : String × CType × List (String × CType) × List String}
     (h : lfunDecl dm ec st td specs d = some r) : specsSingle specs = true := by
   unfold lfunDecl at h
@@ -501,8 +476,8 @@ theorem lfunDecl_single {dm : DataModel} {ec : String → Option Int} {st : Stri
   · cases h
 
 theorem lfileDecl_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)}
-    {d : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
+    {td : String → Option (CType × Qual)}
+    {d : Ast.Decl} {r : String × CType × Qual × Option Ast.Init × Bool}
     (h : lfileDecl sz st td d = some r) : declSingle d = true := by
   unfold lfileDecl at h
   split at h

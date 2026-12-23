@@ -56,13 +56,14 @@ def aggE : Ast.Expr → Bool
 /-- The member `f` of the value of the expression `e` of the classification
 `c`, a structure or union that is no lvalue (§6.5.2.3p3, `aggE`): its offset
 and its type, which is a scalar, a structure or a union type of the
-fragment, not an array type (§6.2.4p8). The member lies in the structure, at
+fragment, not an array type (§6.2.4p8), and not `volatile` (the value of a
+structure with such a member is not of the fragment, `aggFree`). The member lies in the structure, at
 an offset aligned for its type, as the layout has it (§6.7.2.1p15). -/
 def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
   match c with
   | some (.rv (.composite k tag)) =>
     match σ.member? k tag f, sizeAlign dm σ.tags (.composite k tag) with
-    | some (o, t, _), some (n, al) =>
+    | some (o, t, ⟨_, false⟩), some (n, al) =>
       match sizeAlign dm σ.tags t with
       | some (s, a) =>
         if (aggE e && (scalarTy t || compTy t) && objTy σ.tags t) = true ∧ o + s ≤ n ∧ a ≠ 0 ∧
@@ -74,13 +75,13 @@ def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
 
 /-- An expression whose evaluation has no side effect and calls no
 function, as its form shows (§5.1.2.3p2): of identifiers, integer
-constants, members, subscripts, `*`, and the binary arithmetic operators. As an
+constants, members, subscripts, casts, `*`, `&`, and the binary arithmetic operators. As an
 lvalue it may be evaluated twice (§6.5.16.2p3) where nothing is stored in
 between. -/
 def pureE : Ast.Expr → Bool
   | .ident _ | .const (.int ..) | .const (.char ..) => true
-  | .paren e | .member e _ _ => pureE e
-  | .unary op e => op == "*" && pureE e
+  | .paren e | .member e _ _ | .cast _ e => pureE e
+  | .unary op e => (op == "*" || op == "&") && pureE e
   | .index a i => pureE a && pureE i
   | .binary op a b => (arithOf op).isSome && pureE a && pureE b
   | _ => false
@@ -88,7 +89,7 @@ def pureE : Ast.Expr → Bool
 /-- What `rvMem` requires. -/
 theorem rvMem_some {e : Ast.Expr} {c : Option Cl} {f : String} {o : Nat} {t : CType}
     (h : rvMem dm σ e c f = some (o, t)) :
-    ∃ k tag c0 n al s a, c = some (.rv (.composite k tag)) ∧ σ.member? k tag f = some (o, t, c0) ∧
+    ∃ k tag c0 n al s a, c = some (.rv (.composite k tag)) ∧ σ.member? k tag f = some (o, t, ⟨c0, false⟩) ∧
       sizeAlign dm σ.tags (.composite k tag) = some (n, al) ∧ sizeAlign dm σ.tags t = some (s, a) ∧
       aggE e = true ∧ (scalarTy t || compTy t) = true ∧ objTy σ.tags t = true ∧
       o + s ≤ n ∧ a ≠ 0 ∧ al ≠ 0 ∧ al % a = 0 ∧ o % a = 0 := by
@@ -110,12 +111,12 @@ theorem rvMem_some {e : Ast.Expr} {c : Option Cl} {f : String} {o : Nat} {t : CT
   · cases h
 
 /-- The member of a value is no lvalue (§6.5.2.3p3). -/
-theorem rvMem_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q : Bool} :
+theorem rvMem_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q : Qual} :
     ((rvMem dm σ e c f).map (fun r => Cl.rv r.2) = some (.lv t q)) = False := by
   cases rvMem dm σ e c f <;> simp
 
 /-- An lvalue is not a value that is no lvalue. -/
-@[simp] theorem rvMem_lv {e : Ast.Expr} {f : String} {t : CType} {q : Bool} :
+@[simp] theorem rvMem_lv {e : Ast.Expr} {f : String} {t : CType} {q : Qual} :
     rvMem dm σ e (some (.lv t q)) f = none := rfl
 
 @[simp] theorem rvMem_none {e : Ast.Expr} {f : String} : rvMem dm σ e none f = none := rfl
@@ -167,10 +168,28 @@ theorem cmpOf_binOf (aop : DataModel.ArithOp) : cmpOf (binOf aop) = none := by c
 
 /-- Whether `E1 op= E2`, of operands of the arithmetic types `t` and `tr`,
 one of them a floating type, is of the fragment (§6.5.16.2p2): `op` is
-one of `+ - * /` (§6.5.5p2, §6.5.6p2), and `E1` has no side effect
-(`pureE`). -/
-def fasgOk (l : Ast.Expr) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
-  fltConv t tr && pureE l && (FArith.of aop).isSome
+one of `+ - * /` (§6.5.5p2, §6.5.6p2), and `E1` has no side effect:
+its form shows none but a volatile access (`pureE`), and `vl` says that it
+has none of those (`volIn`, §5.1.2.3p2). -/
+def fasgOk (l : Ast.Expr) (vl : Option Bool) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
+  fltConv t tr && pureE l && vl == some false && (FArith.of aop).isSome
+
+/-- Whether the compound assignment `E1 op= E2` to a volatile object of
+integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): the
+implementation evaluates `E1` twice, so its form shows no side effect but a
+volatile access (`pureE`), and it has none of those: `vl` is `some false`
+(`volIn`, §5.1.2.3p2). The value of `E2` is kept in the implementation's own
+object where `E2` is not of the form `quietE` or, as `vr` says, has a
+volatile access; `sc` says whether that object is in scope. -/
+def vasgOk (l r : Ast.Expr) (vl vr : Option Bool) (sc : Bool) : Bool :=
+  pureE l && vl == some false && (if quietE r then vr == some false || vr == some true && sc else sc)
+
+/-- Where the implementation keeps the value of `E2` of a compound
+assignment `E1 op= E2` to a volatile object while it evaluates `E1`
+(`qvupd`), `vr` as for `vasgOk`: in its own object, at `ps`, or nowhere. No
+value and no access of the program depends on it. -/
+def vstash (r : Ast.Expr) (vr : Option Bool) (ps : Option Pointer) : Option Pointer :=
+  if quietE r && vr == some false then none else ps
 
 /-- `E1 op= E2` of operands of the arithmetic types `t` and `tr`, one of
 them a floating type (§6.5.16.2p3), by `r1`, which gives the object that
@@ -198,12 +217,12 @@ def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float k)))
       (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
         t (.float k)
-        (fun m => qconv dm σ (some (.lv t false)) (p, m, fl)) (fun m => pure (y, m, fr))))
+        (fun m => qconv dm σ (some (.lv t {})) (p, m, fl)) (fun m => pure (y, m, fr))))
     (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)
-      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m')) m3
 
 /-- The constant 1 that `++E` adds to `E` (§6.5.3.1p2). -/
@@ -284,7 +303,7 @@ def qty : Ast.Expr → Option Cl
   | .ident x =>
     if reserved x then none
     else match σ.ids x with
-      | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
+      | some (.obj t c _) => if objTy σ.tags t && volTy t c then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
       -- a function designator, converted to a pointer to the function
       -- (§6.3.2.1p4)
@@ -295,7 +314,7 @@ def qty : Ast.Expr → Option Cl
       | _ => none
   | .string (.str .char vs) =>
     match σ.ids (Elab.strName vs) with
-    | some (.obj t _ _) => if objTy σ.tags t then some (.lv t false) else none
+    | some (.obj t _ _) => if objTy σ.tags t then some (.lv t {}) else none
     | _ => none
   | .paren e => qty e
   | .unary op e =>
@@ -303,14 +322,14 @@ def qty : Ast.Expr → Option Cl
     | some c =>
       if op = "&" then
         match c with
-        | .lv t q => some (.rv (.pointer { const := q } t))
+        | .lv t q => some (.rv (.pointer q.quals t))
         -- `&` of a function designator: a pointer to the function
         -- (§6.5.3.2p1, p3)
         | .rv t => if (fnDes σ e).isSome then some (.rv t) else none
       else if op = "*" then
         match c.vt with
         | .pointer q t =>
-          if objTy σ.tags t then some (.lv t q.const)
+          if objTy σ.tags t && volTy t (.of q) then some (.lv t (.of q))
           -- a function designator (§6.5.3.2p4), converted to a pointer to
           -- the function (§6.3.2.1p4)
           else if fnTy σ.tags t then some (.rv (.pointer {} t))
@@ -333,7 +352,8 @@ def qty : Ast.Expr → Option Cl
     match qty a, qty i with
     | some ca, some ci =>
       match ca.vt, ci.vt with
-      | .pointer q t, .int _ | .int _, .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
+      | .pointer q t, .int _ | .int _, .pointer q t =>
+        if objTy σ.tags t && volTy t (.of q) then some (.lv t (.of q)) else none
       | _, _ => none
     | _, _ => none
   | .binary op a b =>
@@ -393,7 +413,9 @@ def qty : Ast.Expr → Option Cl
         if nullConst dm σ a then some (.rv (.pointer qb tb)) else none
       -- two structures or two unions of the same type (§6.5.15p3, p5)
       | .int _, .composite ka ta, .composite kb tb =>
-        if ka = kb ∧ ta = tb then some (.rv (.composite ka ta)) else none
+        if (ka = kb ∧ ta = tb) ∧ aggFree σ (some ca) ∧ aggFree σ (some cb) then
+          some (.rv (.composite ka ta))
+        else none
       -- a floating type: the usual arithmetic conversions (§6.5.15p3, p5)
       | .int _, .float ka, .float kb => some (.rv (.float (fcommon ka kb)))
       | .int _, .float ka, .int _ => some (.rv (.float ka))
@@ -403,23 +425,26 @@ def qty : Ast.Expr → Option Cl
   | .comma (.cast tn (.call f args)) b =>
     -- the left operand is `voidArg a`, a void expression (`qty_comma`)
     match (if voidName tn then
-        (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome ||
+        (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome &&
+            aggFree σ (callCl σ f (qty f) fun ps => qtyArgs args ps) ||
           vcallB σ f (qty f) fun ps => qtyArgs args ps
       else (castCl σ tn (callCl σ f (qty f) fun ps => qtyArgs args ps)).isSome), qty b with
-    | true, some cb => some (.rv cb.vt)
+    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
     | _, _ => none
   | .comma (.cast tn e) b =>
-    match (if voidName tn then qty e else castCl σ tn (qty e)), qty b with
-    | some _, some cb => some (.rv cb.vt)
+    match (if voidName tn then (qty e).isSome && aggFree σ (qty e)
+      else (castCl σ tn (qty e)).isSome), qty b with
+    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
     | _, _ => none
   | .comma (.call f args) b =>
-    match (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome ||
+    match (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome &&
+          aggFree σ (callCl σ f (qty f) fun ps => qtyArgs args ps) ||
         (vcallB σ f (qty f) fun ps => qtyArgs args ps), qty b with
-    | true, some cb => some (.rv cb.vt)
+    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
     | _, _ => none
   | .comma a b =>
-    match qty a, qty b with
-    | some _, some cb => some (.rv cb.vt)
+    match (qty a).isSome && aggFree σ (qty a), qty b with
+    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
     | _, _ => none
   | .member e arrow f =>
     match qty e with
@@ -427,12 +452,12 @@ def qty : Ast.Expr → Option Cl
       match c.base arrow with
       | some (.composite k tag, q) =>
         match σ.member? k tag f with
-        | some (_, t, c) => if objTy σ.tags t then some (.lv t (q || c)) else none
+        | some (_, t, c) => if objTy σ.tags t && volTy t (q.or c) then some (.lv t (q.or c)) else none
         | none =>
           -- a bit-field, read (§6.3.2.1p2) and promoted (§6.3.1.1p2)
           match bfOf dm σ k tag f with
           | some b =>
-            if bfBase e then some (.rv (.int (bfKind dm b.kind b.width))) else none
+            if bfBase e && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
           | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
@@ -446,16 +471,17 @@ def qty : Ast.Expr → Option Cl
       | some k => some (.rv (.int k))
       | none =>
       match qty l, qty r with
-      | some (.lv (.int k) false), some cr =>
+      | some (.lv (.int k) ⟨false, _⟩), some cr =>
         match cr.vt with
         | .int _ | .float _ => some (.rv (.int k))
         | _ => none
-      | some (.lv (.pointer q t) false), some cr =>
+      | some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
         if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) (voidNull dm σ r == some true) then some (.rv (.pointer q t)) else none
-      | some (.lv (.composite k tag) false), some cr =>
-        if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
+      | some (.lv (.composite k tag) ⟨false, false⟩), some cr =>
+        if (cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true) ∧
+            aggFree σ (some cr)
         then some (.rv (.composite k tag)) else none
-      | some (.lv (.float k) false), some cr =>
+      | some (.lv (.float k) ⟨false, false⟩), some cr =>
         match cr.vt with
         | .int _ | .float _ => some (.rv (.float k))
         | _ => none
@@ -467,14 +493,17 @@ def qty : Ast.Expr → Option Cl
       | some _, some k => some (.rv (.int k))
       | _, _ =>
       match compoundOf op, qty l, qty r with
-      | some aop, some (.lv (.int k) false), some cr =>
+      | some aop, some (.lv (.int k) ⟨false, vq⟩), some cr =>
         match cr.vt with
-        | .int _ => some (.rv (.int k))
-        | .float k' => if (scratchPtr σ).isSome && fasgOk l aop (.int k) (.float k') then some (.rv (.int k)) else none
+        | .int _ =>
+          if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome then
+            some (.rv (.int k))
+          else none
+        | .float k' => if !vq && (scratchPtr σ).isSome && fasgOk l (volIn l) aop (.int k) (.float k') then some (.rv (.int k)) else none
         | _ => none
-      | some aop, some (.lv (.float k) false), some cr =>
-        if (scratchPtr σ).isSome && fasgOk l aop (.float k) cr.vt then some (.rv (.float k)) else none
-      | some aop, some (.lv (.pointer q t) false), some cr =>
+      | some aop, some (.lv (.float k) ⟨false, false⟩), some cr =>
+        if (scratchPtr σ).isSome && fasgOk l (volIn l) aop (.float k) cr.vt then some (.rv (.float k)) else none
+      | some aop, some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
         if aop = .add ∨ aop = .sub then
           if objTy σ.tags t then
             match cr.vt with
@@ -485,10 +514,12 @@ def qty : Ast.Expr → Option Cl
       | _, _, _ => none
   | .prefix _ l =>
     match qty l with
-    | some (.lv (.int k) false) => some (.rv (.int k))
+    | some (.lv (.int k) ⟨false, vq⟩) =>
+      if !vq || pureE l && volIn l == some false then some (.rv (.int k)) else none
     -- `E += 1` and `E -= 1` (§6.5.3.1p2)
-    | some (.lv (.float k) false) => if (scratchPtr σ).isSome && pureE l then some (.rv (.float k)) else none
-    | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
+    | some (.lv (.float k) ⟨false, false⟩) =>
+      if (scratchPtr σ).isSome && pureE l && volIn l == some false then some (.rv (.float k)) else none
+    | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
     | _ =>
       -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
       -- `E -= 1` (§6.5.3.1p2)
@@ -497,8 +528,11 @@ def qty : Ast.Expr → Option Cl
       | none => none
   | .postfix _ l =>
     match qty l with
-    | some (.lv (.int k) false) => some (.rv (.int k))
-    | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
+    | some (.lv (.int k) ⟨false, vq⟩) =>
+      -- on a volatile object, not of type `_Bool`: the implementation
+      -- computes the old value from the new one
+      if !vq || pureE l && volIn l == some false && k != .bool then some (.rv (.int k)) else none
+    | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
     | _ =>
       -- `E++` and `E--` on a bit-field that is not `const` (§6.5.2.4p1)
       match qbfAsg dm σ l (some (.rv (.int .int))) with
@@ -524,7 +558,7 @@ def qty : Ast.Expr → Option Cl
     match d.name?.bind σ.ids with
     | some (.obj t c _) =>
       if objTy σ.tags t &&
-          linitIOkQ dm σ (tabE none (qtyTab items)) t (unbraceAt t (.list items b)) then
+          !c.volatile && linitIOkQ dm σ (tabE none (qtyTab items)) t (unbraceAt t (.list items b)) then
         some (.lv t c)
       else none
     | _ => none
@@ -532,6 +566,36 @@ def qty : Ast.Expr → Option Cl
     match ltyName σ.stags σ.tds tn with
     | some t => szCl dm σ.tags true t
     | none => none
+  | _ => none
+
+/-- Whether the evaluation of an expression of the fragment of the form
+`quietE`, before its lvalue conversion, has an access to a volatile object
+(§5.1.2.3p2, §6.7.3p7): whether an operand that is converted to its value
+(§6.3.2.1p2) is a volatile lvalue (`volConv`). `none` where an operand has a
+floating or a structure or union type, and for an expression of another
+form. Such an access is the only side effect an expression of the form can
+have. -/
+def volIn : Ast.Expr → Option Bool
+  | .const (.int ..) | .const (.char ..) | .ident _ => some false
+  | .paren e => volIn e
+  -- the pointer of `E->f` is no volatile object (`volTy`)
+  | .member e _ _ => volIn e
+  | .unary op e =>
+    -- the operand of `&` is not read (§6.5.3.2p3)
+    if op = "&" then volIn e
+    else if op = "*" then volIn e
+    else if (op = "+" ∨ op = "-" ∨ op = "~") ∧ intCl (qty e) then volConv (volIn e) (qty e) else none
+  | .cast tn e =>
+    match ltyName σ.stags σ.tds tn with
+    | some (.int _) => if intCl (qty e) then volConv (volIn e) (qty e) else none
+    -- a pointer converted to another pointer type (§6.3.2.3p7)
+    | some (.pointer ..) => if ptrCl (qty e) then volConv (volIn e) (qty e) else none
+    | _ => none
+  | .index a i => volOr (volConv (volIn a) (qty a)) (volConv (volIn i) (qty i))
+  | .binary op a b =>
+    if op = .add ∨ op = .sub ∨ (intCl (qty a) ∧ intCl (qty b)) then
+      volOr (volConv (volIn a) (qty a)) (volConv (volIn b) (qty b))
+    else none
   | _ => none
 
 /-- The classifications of the expressions of an initializer list
@@ -550,7 +614,7 @@ type. -/
 def qtyArgs : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
-    argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t && qtyArgs as ts
+    argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t && aggFree σ (qty a) && qtyArgs as ts
   | _, _ => false
 end
 
@@ -792,7 +856,20 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           | none => pure (.int 0)) m
   | .assign op l r =>
     match qty dm σ l with
-    | some (.lv t _) =>
+    | some (.lv t q) =>
+      match vkind (some (.lv t q)) with
+      | some k =>
+        -- a volatile object, accessed once (`vasgn`), or read and then
+        -- written once (`qvupd`)
+        if op = "=" then
+          qstore dm σ (.int k) false (fun m => qrun m l)
+            (ptrConvRun dm (σ.fpAt dm r) (.int k) (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
+            (fun m2 p v => vasgn dm k m2 p v) m
+        else
+          qvupd dm σ (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
+            ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)
+            (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+      | none =>
       if op = "=" then
         qstore dm σ t false (fun m => qrun m l)
           (ptrConvRun dm (σ.fpAt dm r) t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
@@ -800,7 +877,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             let m' ← pstore dm σ m2 t p (match t with
               | .int k => .int (dm.convert k v.toInt)
               | _ => v)
-            let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+            let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
             pure (w, m')) m
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match scratchPtr σ with
@@ -840,7 +917,12 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       | _, _ => pure (.int 0, m, {})
   | .prefix dec l =>
     match qty dm σ l with
-    | some (.lv t _) =>
+    | some (.lv t q) =>
+      match vkind (some (.lv t q)) with
+      | some k =>
+        qvupd dm σ none k (if dec then .sub else .add) .int false (fun m => qrun m l)
+          (fun m => pure (.int 1, m, {})) m
+      | none =>
       if fltTyp t then
         -- `E += 1` or `E -= 1` (§6.5.3.1p2)
         match scratchPtr σ with
@@ -865,7 +947,12 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       | _, _ => pure (.int 0, m, {})
   | .postfix dec l =>
     match qty dm σ l with
-    | some (.lv t _) =>
+    | some (.lv t q) =>
+      match vkind (some (.lv t q)) with
+      | some k =>
+        qvupd dm σ none k (if dec then .sub else .add) .int true (fun m => qrun m l)
+          (fun m => pure (.int 1, m, {})) m
+      | none =>
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m2 p y) m
     | _ =>
@@ -940,7 +1027,7 @@ def vcallOk : Ast.Expr → Bool
 /-- Whether an expression of the fragment may be evaluated as a void
 expression (§6.3.2.2p1): an expression of the fragment, or a call of a
 function that returns `void` (`vcallOk`). -/
-def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome || vcallOk dm σ e
+def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome && aggFree σ (qty dm σ e) || vcallOk dm σ e
 
 /-- An expression evaluated as a void expression, for its side effects
 (§6.8.3p2, §6.5.17p2): a call discards its value, if any (`qcallD`, §6.5.2.2p5, §6.9.1p12); another
@@ -991,6 +1078,12 @@ theorem qrun_callId (m : Mem) (f : Ast.Expr) (args : List Ast.Expr) :
 theorem vcallOk_callId (f : Ast.Expr) (args : List Ast.Expr) :
     vcallOk dm σ (.call f args) = vcallB σ f (qty dm σ f) fun ps => qtyArgs dm σ args ps := rfl
 
+/-- A cast gives a value of a scalar type. -/
+theorem aggFree_castCl (tn : Ast.TypeName) (c : Option Cl) : aggFree σ (castCl σ tn c) = true := by
+  unfold castCl
+  repeat' split
+  all_goals rfl
+
 /-- A cast as the left operand of a comma operator: to `void`, its
 operand is the void expression (§6.5.4p2, §6.3.2.2p1); to another type,
 the cast is. -/
@@ -999,23 +1092,15 @@ theorem discOk_voidArg_cast (tn : Ast.TypeName) (e : Ast.Expr) :
       if voidName tn then discOk dm σ e else (castCl σ tn (qty dm σ e)).isSome := by
   by_cases h : voidName tn = true
   · simp only [voidArg, h, ↓reduceIte]
-  · simp only [voidArg, h, Bool.false_eq_true, ↓reduceIte, discOk, qty_cast, Bool.or_eq_left_iff_imp]
+  · simp only [voidArg, h, Bool.false_eq_true, ↓reduceIte, discOk, qty_cast, aggFree_castCl,
+      Bool.and_true, Bool.or_eq_left_iff_imp]
     intro hv; cases hv
-
-theorem match_isSome (o o2 : Option Cl) :
-    (match o, o2 with
-      | some _, some cb => some (Cl.rv cb.vt)
-      | _, _ => none) =
-    (match o.isSome, o2 with
-      | true, some cb => some (Cl.rv cb.vt)
-      | _, _ => none) := by
-  cases o <;> cases o2 <;> rfl
 
 /-- The comma operator classifies its left operand as `voidArg` says,
 as a void expression (`discOk`, §6.5.17p2). -/
 theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     match discOk dm σ (voidArg a), qty dm σ b with
-    | true, some cb => some (.rv cb.vt)
+    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
     | _, _ => none := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
@@ -1023,17 +1108,15 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk, qty_callId]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
-        qty_callId, Bool.or_false]
+        qty_callId, aggFree_castCl, Bool.and_true, Bool.or_false]
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call f args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
     rw [qty.eq_13 _ _ _ _ _ hn]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk_not dm σ hn, Bool.or_false]
-      exact match_isSome _ _
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
-        Bool.or_false]
-      exact match_isSome _ _
+        aggFree_castCl, Bool.and_true, Bool.or_false]
   by_cases hk : ∃ f args, a = .call f args
   · obtain ⟨f, args, rfl⟩ := hk
     rw [qty.eq_14]
@@ -1043,7 +1126,6 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
   rw [qty.eq_15 _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
     (fun f args h => hk ⟨f, args, h⟩)]
   simp only [voidArg_not hc', discOk, vcallOk_not dm σ hn, Bool.or_false]
-  exact match_isSome _ _
 
 /-- The comma operator evaluates its left operand as `voidArg` says, as
 a void expression (`qdisc`, §6.5.17p2). -/

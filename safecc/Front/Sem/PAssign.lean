@@ -60,9 +60,52 @@ def constFree : Nat → CType → Bool
     match arrElem t with
     | .composite k tag =>
       match σ.tags.find? k tag with
-      | some ci => ci.decl.members.all fun m => !σ.cq k tag m.name && constFree n m.ty
+      | some ci => ci.decl.members.all fun m => !(σ.cq k tag m.name).const && constFree n m.ty
       | none => false
     | _ => true
+
+/-- Whether an object of type `t` has no member, at any depth, declared
+`volatile` (§6.7.3p7), as `constFree`. -/
+def volFree : Nat → CType → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match arrElem t with
+    | .composite k tag =>
+      match σ.tags.find? k tag with
+      | some ci => ci.decl.members.all fun m => !(σ.cq k tag m.name).volatile && volFree n m.ty
+      | none => false
+    | _ => true
+
+/-- Whether an expression of the classification `c` may be converted to its
+value: not a structure or union as a whole that is volatile or has a
+volatile member. Whether that would access the volatile objects in it is
+implementation-defined (§6.7.3p7), and the fragment leaves it out; their
+members are accessed one by one. -/
+def aggFree (c : Option Cl) : Bool :=
+  match c with
+  | some c =>
+    match c.vt with
+    | .composite k tag =>
+      volFree σ (σ.tags.length + 1) (.composite k tag) &&
+        match c with
+        | .lv _ q => !q.volatile
+        | .rv _ => true
+    | _ => true
+  | none => true
+
+/-- `aggFree` depends on the types in scope and the qualifiers of their
+members. -/
+theorem volFree_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq) :
+    volFree σ' = volFree σ := by
+  funext n
+  induction n with
+  | zero => funext t; rfl
+  | succ n ih => funext t; simp only [volFree, ht, hq, ih]
+
+theorem aggFree_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq) :
+    aggFree σ' = aggFree σ := by
+  funext c
+  simp only [aggFree, volFree_congr ht hq, ht]
 
 /-- The type of an assignment of the fragment, or `none` for an
 expression outside it (§6.5.16p3, §6.5.2.4p2, §6.5.3.1p2: the type of
@@ -73,23 +116,23 @@ def asgTy : Ast.Expr → Option CType
   | .assign op l r =>
     if op = "=" then
       match pty dm σ l, pty dm σ r with
-      | some (.lv (.int k) false), some cr =>
+      | some (.lv (.int k) ⟨false, false⟩), some cr =>
         match cr.vt with
         | .int _ => some (.int k)
         | _ => none
-      | some (.lv (.pointer q t) false), some cr =>
+      | some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
         if cr.vt = .pointer q t then some (.pointer q t) else none
-      | some (.lv (.composite k tag) false), some cr =>
+      | some (.lv (.composite k tag) ⟨false, false⟩), some cr =>
         if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.composite k tag) else none
       | _, _ => none
     else
       match compoundOf op, pty dm σ l, pty dm σ r with
-      | some _, some (.lv (.int k) false), some cr =>
+      | some _, some (.lv (.int k) ⟨false, false⟩), some cr =>
         match cr.vt with
         | .int _ => some (.int k)
         | _ => none
-      | some aop, some (.lv (.pointer q t) false), some cr =>
+      | some aop, some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
         if (aop = .add ∨ aop = .sub) ∧ objTy σ.tags t then
           match cr.vt with
           | .int _ => some (.pointer q t)
@@ -98,8 +141,8 @@ def asgTy : Ast.Expr → Option CType
       | _, _, _ => none
   | .prefix _ l | .postfix _ l =>
     match pty dm σ l with
-    | some (.lv (.int k) false) => some (.int k)
-    | some (.lv (.pointer q t) false) => if objTy σ.tags t then some (.pointer q t) else none
+    | some (.lv (.int k) ⟨false, false⟩) => some (.int k)
+    | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.pointer q t) else none
     | _ => none
   | _ => none
 
@@ -144,7 +187,7 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
         | .int k => .int (dm.convert k v.toInt)
         | _ => v
       let m' ← pstore dm σ m t p.toPtr v
-      let w ← lconv dm σ m' (some (.lv t false)) p
+      let w ← lconv dm σ m' (some (.lv t {})) p
       pure (w, m')
     else
       match t, compoundOf op, (pty dm σ r).map Cl.vt with

@@ -2,6 +2,7 @@
 import safecc.Front.Sem.Int
 import safecc.Front.Sem.Effect
 import safecc.Front.Sem.Cst
+import safecc.Front.Sem.Qual
 import safecc.Front.Headers
 import safecc.Front.Elab.Basic
 
@@ -59,15 +60,15 @@ inductive SV where
 `t`, `const`-qualified or not, at `p`, an enumeration constant, a
 function, or a typedef name. -/
 inductive PDen where
-  | obj (t : CType) (c : Bool) (p : Pointer)
+  | obj (t : CType) (c : Qual) (p : Pointer)
   | enumC (v : Int)
   /-- A function `f` that returns `r` and has a prototype with the
   parameter types `ps` (§6.7.6.3p1, p5). -/
   | fn (f : String) (r : CType) (ps : List CType)
-  /-- A typedef name for the type `t`, `const`-qualified if `c`
+  /-- A typedef name for the type `t` with the qualifiers `c`
   (§6.7.8p3): an ordinary identifier (§6.2.3p1), which no expression
   designates. -/
-  | tdef (t : CType) (c : Bool)
+  | tdef (t : CType) (c : Qual)
 
 /-- The identifiers in scope (§6.2.1p4), and the structure and union
 types. -/
@@ -78,9 +79,9 @@ structure PEnv where
   implementation defines (§6.7.2.1p15–p17, §6.2.5p25; the psABI's). It
   is the layout the core semantics has. -/
   tags : TypeEnv := []
-  /-- Whether the member `f` of a structure or union type is declared
-  with `const` (§6.7.3). -/
-  cq : CompositeKind → String → String → Bool := fun _ _ _ => false
+  /-- The qualifiers the member `f` of a structure or union type is
+  declared with (§6.7.3). -/
+  cq : CompositeKind → String → String → Qual := fun _ _ _ => {}
   /-- The return type of the function whose body is executed, to which
   a `return` statement converts its value (§6.8.6.4p3). -/
   ret : CType := .void
@@ -112,8 +113,7 @@ structure PEnv where
   bits : List ((CompositeKind × String) × List Elab.BitField) := []
   /-- The flexible array members of the structure types (§6.7.2.1p18):
   for a type that has one, its name, its element type, whether it is
-  declared `const` (§6.7.3) or `volatile` (never, in the fragment), and
-  its offset from the start of the structure, as `PEnv.defCore` lays it
+  declared `const` or `volatile` (§6.7.3), and its offset from the start of the structure, as `PEnv.defCore` lays it
   out. The core type has no member for it. -/
   flex : List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)) := []
   /-- The types of the functions of the program, by their names: the
@@ -133,9 +133,9 @@ structure PEnv where
   fst : FpStore := fun _ _ => none
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
-and whether that type is `const`-qualified. An identifier that an inner
+and the qualifiers of that type (§6.7.3). An identifier that an inner
 declaration declares as something else is not one there (§6.2.1p4). -/
-def PEnv.tds (σ : PEnv) (x : String) : Option (CType × Bool) :=
+def PEnv.tds (σ : PEnv) (x : String) : Option (CType × Qual) :=
   match σ.ids x with
   | some (.tdef t c) => some (t, c)
   | _ => none
@@ -171,7 +171,7 @@ def PEnv.srcNames (σ : PEnv) : Nat → CType → List String
 /-- **The member `f` of the structure or union type of the kind `k` and
 the core tag `tag`** (§6.5.2.3p3), with at most `n` types nested: `some
 (some (o, t, c))` for an ordinary member of the type `t` at the offset
-`o` from the start of the structure or union, `const`-qualified if `c`
+`o` from the start of the structure or union, with the qualifiers `c`
 (§6.7.3); `some none` for a bit-field (§6.7.2.1p9) or a flexible array
 member (§6.7.2.1p18, `PEnv.flex`), which are not ordinary members;
 `none` if the type has no member `f`. The members of the type
@@ -179,10 +179,10 @@ member (§6.7.2.1p18, `PEnv.flex`), which are not ordinary members;
 flexible array member; then those of its anonymous structures
 and unions (§6.7.2.1p13: they are members of the type that contains
 them), in the order of their declarations, at their offsets plus that
-of the anonymous member, `const`-qualified also where the anonymous
-member is. -/
+of the anonymous member, with the qualifiers of the anonymous member
+too (§6.5.2.3p3). -/
 def PEnv.memberOf? (σ : PEnv) : Nat → CompositeKind → String → String →
-    Option (Option (Nat × CType × Bool))
+    Option (Option (Nat × CType × Qual))
   | 0, _, _, _ => none
   | n + 1, k, tag, f =>
     match σ.srcFields k tag with
@@ -196,14 +196,14 @@ def PEnv.memberOf? (σ : PEnv) : Nat → CompositeKind → String → String →
         fs.findSome? fun
         | (g, some (o, .composite k' tag')) =>
           if Elab.isAnonMember g then
-            (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, σ.cq k tag g || r.2.2))
+            (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, (σ.cq k tag g).or r.2.2))
           else none
         | _ => none
 
 /-- The ordinary member `f` of the structure or union type of the kind
 `k` and the core tag `tag` (`PEnv.memberOf?`, §6.5.2.3p3, §6.7.2.1p13):
-its offset, its type and whether it is `const`-qualified (§6.7.3). -/
-def PEnv.member? (σ : PEnv) (k : CompositeKind) (tag f : String) : Option (Nat × CType × Bool) :=
+its offset, its type and its qualifiers (§6.7.3). -/
+def PEnv.member? (σ : PEnv) (k : CompositeKind) (tag f : String) : Option (Nat × CType × Qual) :=
   match σ.memberOf? Elab.fuel k tag f with
   | some (some r) => some r
   | _ => none
@@ -247,8 +247,8 @@ def funTy : CType → Bool
 
 mutual
 /-- The object types of the fragment, for the structure and union types
-`E`: integer types, the floating types `fragFlt`, pointers to them or to `void` that are not
-`volatile`, and unqualified pointers to a function type of the fragment
+`E`: integer types, the floating types `fragFlt`, pointers to them or to `void`, qualified or
+not, and unqualified pointers to a function type of the fragment
 (`fnTy`; a function type has no qualifiers, §6.7.3p9) (§6.2.5p19, p20,
 p28),
 arrays of a known positive length of them, and complete structure and
@@ -260,7 +260,7 @@ a pointer to a function is not dereferenced to an lvalue (§6.5.3.2p4)
 nor moved (§6.5.6p2). -/
 def objTy (E : TypeEnv) : CType → Bool
   | .int _ => true
-  | .pointer q t => !q.volatile && (t == .void || objTy E t) || q == {} && fnTy E t
+  | .pointer q t => t == .void || objTy E t || q == {} && fnTy E t
   | .array t n => n != 0 && objTy E t
   | .composite k tag => (E.find? k tag).isSome
   | .float k => fragFlt k
@@ -299,51 +299,44 @@ theorem fnTy_fun {E : TypeEnv} {t : CType} (h : fnTy E t = true) :
 
 /-- The types a typedef name may name that need not be of the fragment
 where it is declared, as a structure or union type in them is not complete
-there (§6.2.5p22, §6.7.2.3p3): a structure or union type, a pointer that is
-not `volatile` to such a type or to a function (§6.2.5p20), and a function
-type without `, ...`, not `const`-qualified (§6.7.3p9), whose parameters
+there (§6.2.5p22, §6.7.2.3p3): a structure or union type, a pointer to
+such a type or to a function (§6.2.5p20), and a function
+type without `, ...`, not qualified (§6.7.3p9), whose parameters
 and result may be of such pointer types (§6.7.6.3p4, p12). Where the
 typedef name is used, the type is of the fragment, or the use is not. -/
-def incTd : CType → Bool → Bool
+def incTd : CType → Qual → Bool
   | .composite .., _ => true
-  | .pointer q (.composite ..), _ | .pointer q (.function ..), _ => !q.volatile
-  | .function _ _ false, c => !c
+  | .pointer _ (.composite ..), _ | .pointer _ (.function ..), _ => true
+  | .function _ _ false, c => c == {}
   | _, _ => false
 
 /-- The types a typedef name of the fragment may name (§6.7.8p3), for the
 structure and union types `E`: object types of the fragment, and function
-types of the fragment (`fnTy`), which are not `const`-qualified
+types of the fragment (`fnTy`), which are not qualified
 (§6.7.3p9); and those which may become such types when a structure or union
 type is completed (`incTd`). -/
-def tdTy (E : TypeEnv) (t : CType) (c : Bool) : Bool := objTy E t || fnTy E t && !c || incTd t c
+def tdTy (E : TypeEnv) (t : CType) (c : Qual) : Bool := objTy E t || fnTy E t && c == {} || incTd t c
 
 /-- A function type is no object type (§6.2.5p1). -/
 theorem fnTy_objTy {E : TypeEnv} {t : CType} (h : fnTy E t = true) : objTy E t = false := by
   obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
   rfl
 
-/-- The pointer types of the fragment (`objTy`): a pointer, not
-`volatile`, to `void` or an object type of the fragment, or an
+/-- The pointer types of the fragment (`objTy`): a pointer
+to `void` or an object type of the fragment, or an
 unqualified pointer to a function type of the fragment (§6.2.5p20). -/
 theorem objTy_ptr {E : TypeEnv} {q : Quals} {t : CType} :
     objTy E (.pointer q t) = true ↔
-      (q.volatile = false ∧ (t = .void ∨ objTy E t = true)) ∨ (q = {} ∧ fnTy E t = true) := by
-  simp only [objTy, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
+      (t = .void ∨ objTy E t = true) ∨ (q = {} ∧ fnTy E t = true) := by
+  simp only [objTy, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
 
 /-- A pointer type of the fragment that does not point to a function
 points to `void` or to an object type of the fragment. -/
 theorem objTy_ptr_nf {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
-    (hf : fnTy E t = false) : q.volatile = false ∧ (t = .void ∨ objTy E t = true) := by
+    (hf : fnTy E t = false) : t = .void ∨ objTy E t = true := by
   rcases objTy_ptr.1 h with h | ⟨-, h⟩
   · exact h
   · rw [hf] at h; cases h
-
-/-- A pointer type of the fragment is not `volatile` (§6.7.3). -/
-theorem objTy_ptr_vol {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true) :
-    q.volatile = false := by
-  rcases objTy_ptr.1 h with h | ⟨rfl, -⟩
-  · exact h.1
-  · rfl
 
 /-- An object type is not a function type (§6.2.5p1). -/
 theorem objTy_funTy {E : TypeEnv} {t : CType} (h : objTy E t = true) : funTy t = false := by
@@ -352,40 +345,53 @@ theorem objTy_funTy {E : TypeEnv} {t : CType} (h : objTy E t = true) : funTy t =
 /-- A pointer type of the fragment to a type that is not a function
 type, as `objTy` has it for such a type. -/
 theorem objTy_ptr_old {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
-    (hf : funTy t = false) : q.volatile = false ∧ (t == .void || objTy E t) = true := by
+    (hf : funTy t = false) : (t == .void || objTy E t) = true := by
   have h' := objTy_ptr_nf h (by cases t <;> simp_all [fnTy, funTy])
-  refine ⟨h'.1, ?_⟩
-  rcases h'.2 with rfl | h2 <;> simp [*]
+  rcases h' with rfl | h2 <;> simp [*]
 
 /-- A pointer type of the fragment to a type that is not a function type
 points to `void` or to an object type of the fragment. -/
 theorem objTy_ptr_nfun {E : TypeEnv} {q : Quals} {t : CType} (h : objTy E (.pointer q t) = true)
-    (hf : funTy t = false) : q.volatile = false ∧ (t = .void ∨ objTy E t = true) := by
+    (hf : funTy t = false) : t = .void ∨ objTy E t = true := by
   refine objTy_ptr_nf h ?_
   cases t <;> simp_all [fnTy, funTy]
 
 /-- How an expression of the fragment is classified: an lvalue that
-designates an object of type `t`, `const`-qualified or not (§6.3.2.1p1),
-or a value of type `t`. -/
+designates an object of type `t` with the qualifiers `c` (§6.3.2.1p1,
+§6.7.3), or a value of type `t`. -/
 inductive Cl where
-  | lv (t : CType) (c : Bool)
+  | lv (t : CType) (c : Qual)
   | rv (t : CType)
+
+/-- Whether an object of type `t` with the qualifiers `c` may be
+designated by an lvalue of the fragment: a volatile one only where the
+accesses to it (§6.7.3p7) are to an object of integer type (`vkind`), or it
+is an array or a structure or union, whose elements and members are
+accessed (§6.7.3p9, §6.5.2.3p3). A volatile object of pointer or floating
+type is not of the fragment. -/
+def volTy : CType → Qual → Bool
+  | .int _, _ | .composite .., _ => true
+  | .array t _, c => volTy t c
+  | _, c => !c.volatile
+
+theorem volTy_none {t : CType} {c : Qual} (h : c.volatile = false) : volTy t c = true := by
+  fun_induction volTy t c <;> simp_all
 
 /-- The type of the value of an expression: an lvalue of array type is
 converted to a pointer to the first element (§6.3.2.1p3), another to the
 value of its object (§6.3.2.1p2). -/
 def Cl.vt : Cl → CType
-  | .lv (.array t _) c => .pointer { const := c } t
+  | .lv (.array t _) c => .pointer c.quals t
   | .lv t _ => t
   | .rv t => t
 
 /-- The structure or union whose member `E.f` (`arrow` false) or `E->f`
 (`arrow` true) designates, for an `E` of the classification `c`, and
-whether it is `const`-qualified (§6.5.2.3p1, p2). -/
-def Cl.base (arrow : Bool) (c : Cl) : Option (CType × Bool) :=
+its qualifiers (§6.5.2.3p1–p4). -/
+def Cl.base (arrow : Bool) (c : Cl) : Option (CType × Qual) :=
   if arrow then
     match c.vt with
-    | .pointer q t => some (t, q.const)
+    | .pointer q t => some (t, .of q)
     | _ => none
   else
     match c with
@@ -411,14 +417,15 @@ fragment (`ty`), on operands whose values are integers. A pointer is
 moved by an integer, and two pointers are subtracted, only where they
 point to an object type of the fragment, not to `void` (§6.5.6p2, p3).
 Two pointers to functions are not compared here (§6.5.8p2: only
-pointers to object types are ordered). -/
+pointers to object types are ordered). An lvalue of a volatile type is
+not of this fragment: reading it is a side effect (§5.1.2.3p2). -/
 def pty : Ast.Expr → Option Cl
   | .const (.int v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .const (.char v k) => if dm.inRange k v then some (.rv (.int k)) else none
   | .ident x =>
     if reserved x then none
     else match σ.ids x with
-      | some (.obj t c _) => if objTy σ.tags t then some (.lv t c) else none
+      | some (.obj t c _) => if objTy σ.tags t && !c.volatile then some (.lv t c) else none
       | some (.enumC v) => if dm.inRange .int v then some (.rv (.int .int)) else none
       | _ => none
   | .paren e => pty e
@@ -427,11 +434,11 @@ def pty : Ast.Expr → Option Cl
     | some c =>
       if op = "&" then
         match c with
-        | .lv t q => some (.rv (.pointer { const := q } t))
+        | .lv t q => some (.rv (.pointer q.quals t))
         | .rv _ => none
       else if op = "*" then
         match c.vt with
-        | .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
+        | .pointer q t => if objTy σ.tags t && !q.volatile then some (.lv t (.of q)) else none
         | _ => none
       else match c.vt with
         | .int k =>
@@ -444,7 +451,8 @@ def pty : Ast.Expr → Option Cl
     match pty a, pty i with
     | some ca, some ci =>
       match ca.vt, ci.vt with
-      | .pointer q t, .int _ | .int _, .pointer q t => if objTy σ.tags t then some (.lv t q.const) else none
+      | .pointer q t, .int _ | .int _, .pointer q t =>
+        if objTy σ.tags t && !q.volatile then some (.lv t (.of q)) else none
       | _, _ => none
     | _, _ => none
   | .binary op a b =>
@@ -490,7 +498,7 @@ def pty : Ast.Expr → Option Cl
       match c.base arrow with
       | some (.composite k tag, q) =>
         match σ.member? k tag f with
-        | some (_, t, c) => if objTy σ.tags t then some (.lv t (q || c)) else none
+        | some (_, t, c) => if objTy σ.tags t && !(q.or c).volatile then some (.lv t (q.or c)) else none
         | none => none
       | _ => none
     | none => none

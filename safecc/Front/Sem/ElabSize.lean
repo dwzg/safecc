@@ -32,8 +32,8 @@ structure SzScope (dm : DataModel) (σ : PEnv) (s : Elab.St) : Prop where
   mem : MemAgrees σ s
   guard : s.guard = false
   obj : ∀ x t c p, σ.ids x = some (.obj t c p) → ∃ core q st,
-    s.ids.findSome? (·.lookup x) = some (.var core q st) ∧ q.ty = t ∧ q.const = c ∧
-      q.volatile = false
+    s.ids.findSome? (·.lookup x) = some (.var core q st) ∧ q.ty = t ∧ q.const = c.const ∧
+      q.volatile = c.volatile
 
 theorem PAgrees.sz {s : Elab.St} {ctx : Ctx Stmt} {env : C.Env} (h : PAgrees dm σ s ctx env) :
     SzScope dm σ s :=
@@ -128,18 +128,19 @@ theorem pty_ice : ∀ (e : Ast.Expr) {k : IntKind} {x : Int} {c : Cl},
 
 /-- What the elaborator gives for an operand of `sizeof`: an expression of
 its type, no bit-field and no function. -/
-structure Shaped (v : EV) (t : CType) (c : Bool) : Prop where
+structure Shaped (v : EV) (t : CType) (c : Qual) : Prop where
   t : v.t = t
   lv : v.lv = true
   fn : v.fn = false
   bits : v.bits = none
-  const : v.const = c
-  vol : v.volatile = false
+  const : v.const = c.const
+  vol : v.volatile = c.volatile
 
-theorem Shaped.rval {v v' : EV} {t : CType} {c : Bool} {s s' : Elab.St} {E : TypeEnv}
-    (h : Shaped v t c) (hq : objTy E t = true) (he : Elab.rval v s = .ok (v', s')) :
+theorem Shaped.rval {v v' : EV} {t : CType} {c : Qual} {s s' : Elab.St} {E : TypeEnv}
+    (h : Shaped v t c) (hw : (Cl.lv t c).WF E) (he : Elab.rval v s = .ok (v', s')) :
     s' = s ∧ v'.t = (Cl.lv t c).vt := by
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+  have hq := hw.1
   unfold Elab.rval at he
   simp only [h1, h2, h3, h4, h5, h6, Bool.false_eq_true, ↓reduceIte, Bool.not_true] at he
   cases t with
@@ -148,9 +149,15 @@ theorem Shaped.rval {v v' : EV} {t : CType} {c : Bool} {s s' : Elab.St} {E : Typ
       Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨rfl, rfl⟩
-  | int k | pointer q u =>
+  | int k =>
     simp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind, Except.ok.injEq,
       Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    exact ⟨rfl, rfl⟩
+  | pointer q u =>
+    have hv : c.volatile = false := by simpa [volTy] using hw.2
+    simp only [hv, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, pure, StateT.pure, Except.pure,
+      Except.bind, Except.ok.injEq, Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨rfl, rfl⟩
   | composite k tag =>
@@ -164,7 +171,10 @@ theorem Shaped.rval {v v' : EV} {t : CType} {c : Bool} {s s' : Elab.St} {E : Typ
   | float k =>
     cases k with
     | longDouble => cases hq
-    | _ => cases he; exact ⟨rfl, rfl⟩
+    | _ =>
+      have hv : c.volatile = false := by simpa [volTy] using hw.2
+      simp only [hv] at he
+      cases he; exact ⟨rfl, rfl⟩
   | _ => simp [objTy] at hq
 
 theorem ptrPlus_t {p i v : EV} {neg : Bool} {s s' : Elab.St}
@@ -232,13 +242,13 @@ theorem elab_shape (hsn : Sane dm) :
     · rename_i t q p hx
       split at ht
       · cases ht
-        obtain ⟨core, qt, st, h1, rfl, rfl, h4⟩ := ha.obj x _ _ p hx
+        obtain ⟨core, qt, st, h1, rfl, h3, h4⟩ := ha.obj x _ _ p hx
         rw [h1] at he
         cases st
         · cases he
-          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, h4⟩
+          exact ⟨rfl, rfl, rfl, rfl, rfl, h3, h4⟩
         · cases he
-          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, h4⟩
+          exact ⟨rfl, rfl, rfl, rfl, rfl, h3, h4⟩
       · cases ht
     · rename_i w hx
       split at ht
@@ -274,11 +284,11 @@ theorem elab_shape (hsn : Sane dm) :
       split at ht
       · rename_i hot
         cases ht
-        have := objTy_ptr_vol (E := σ.tags) (hv ▸ (pty_wf e hp).vt)
+        simp only [Bool.and_eq_true] at hot
         dsimp only at he
-        rw [derefEV_eq (h4.trans hv) hot _ (ha.refs hR).guard] at he
+        rw [derefEV_eq (h4.trans hv) hot.1 _ (ha.refs hR).guard] at he
         cases he
-        exact ⟨hR, rfl, rfl, rfl, rfl, rfl, this⟩
+        exact ⟨hR, rfl, rfl, rfl, rfl, rfl, rfl⟩
       · cases ht
     · cases ht
   | .index a i, n + 1, s, c, v, s', ha, hs, ht, he => by
@@ -344,10 +354,10 @@ theorem elab_shape (hsn : Sane dm) :
       · rename_i hot
         cases ht
         obtain ⟨rfl, hw⟩ := ptrPlus_t h8
-        have hvol := objTy_ptr_vol (E := σ.tags) hvt
-        rw [derefEV_eq (hw.trans h4) hot _ hg] at he
+        simp only [Bool.and_eq_true] at hot
+        rw [derefEV_eq (hw.trans h4) hot.1 _ hg] at he
         cases he
-        exact ⟨hR, rfl, rfl, rfl, rfl, rfl, hvol⟩
+        exact ⟨hR, rfl, rfl, rfl, rfl, rfl, rfl⟩
       · cases ht
     · rename_i hci
       obtain ⟨k', rfl⟩ := pty_ice i hi hpi
@@ -368,12 +378,12 @@ theorem elab_shape (hsn : Sane dm) :
           el_simp at he
           have key : ∀ {v0 : EV} {s0 : Elab.St}, Shaped v0 (.composite k tag) q →
               Refs s s0 → selectMember v0 f s0 = .ok (v, s') →
-              Refs s s' ∧ Shaped v t (q || c') := by
+              Refs s s' ∧ Shaped v t (q.or c') := by
             intro v0 s0 h0 h1 h2
             have hm0 : MemAgrees σ s0 := (ha.refs h1).mem
             obtain ⟨ce1, -, hx⟩ := selectMember_mem hm0 h0.t hm h2
             cases hx
-            exact ⟨h1, rfl, rfl, rfl, rfl, by simp [h0.const], h0.vol⟩
+            exact ⟨h1, rfl, rfl, rfl, rfl, by simp [h0.const], by simp [h0.vol]⟩
           cases arrow with
           | false =>
             cases ce with
@@ -404,14 +414,14 @@ theorem elab_shape (hsn : Sane dm) :
               obtain ⟨rfl, h5⟩ := h2.rval (pty_wf e hpe) h4
               have hwf := hv ▸ (pty_wf e hpe).vt
               have hoc : objTy σ.tags (.composite k tag) = true := by
-                rcases (objTy_ptr_nfun hwf rfl).2 with h | h
+                rcases objTy_ptr_nfun hwf rfl with h | h
                 · cases h
                 · exact h
               dsimp only at h1
               rw [derefEV_eq (h5.trans hv) hoc _ (ha.refs hR).guard] at h1
               cases h1
               dsimp only at he
-              exact key ⟨rfl, rfl, rfl, rfl, rfl, objTy_ptr_vol hwf⟩ hR he
+              exact key ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ hR he
             · cases hb
         · cases ht
       · cases ht

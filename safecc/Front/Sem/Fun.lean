@@ -64,19 +64,24 @@ structure LFun where
 /-- An object with static storage duration of a translation unit of the
 fragment (§6.2.4p3, §6.9.2): its identifier, its type, and its
 initializer, with the identifiers in scope there (§6.2.1p7), and whether
-it is defined with a `const`-qualified type (§6.7.3p6). -/
+it is defined with a `const`- and with a `volatile`-qualified type
+(§6.7.3p6, p7). -/
 structure LObj where
   name : String
   ty : CType
   init : Option Ast.Init
   σ : PEnv
   const : Bool := false
+  volatile : Bool := false
   /-- The name of the object with static storage duration that an
   identifier in scope in the initializer denotes, if it denotes one: at
   file scope the identifier itself; in a block, `none` for an object with
   automatic storage duration (§6.2.4p3, p5), whose address is no constant
   (§6.6p9). -/
   nm : String → Option String := some
+
+/-- The qualifiers of the type of the object (§6.7.3). -/
+abbrev LObj.qual (o : LObj) : Qual := ⟨o.const, o.volatile⟩
 
 /-- A program: the definition of each function, by the name `PDen.fn`
 gives it, and the room for the frames of the calls in progress
@@ -174,9 +179,10 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
   whose return and parameter types are those of a function declaration
   of the fragment (`lprotoDecl`, §6.7.6.1, §6.7.6.3): the parameter, of
   the type pointer to that function type (§6.7.6.3p8).
-Its identifier, its type, and whether it is `const`-qualified. -/
+Its identifier, its type, and whether it is `const`-qualified. The fragment
+has no `volatile` parameters. -/
 def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) :
+    (td : String → Option (CType × Qual)) :
     Ast.Param → Option (String × CType × Bool)
   | .mk specs (.mk ptrs0 (.ident x)) =>
     let ptrs := uncount ptrs0
@@ -184,7 +190,9 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
     | some tc0 =>
       if ptrs.all (·.all (· == "const")) then
         match ladjust (ptrDecl tc0 ptrs) with
-        | some t => if lisReg specs && !scalarTy t then none else some (x, t, lqual (ptrDecl tc0 ptrs))
+        | some t =>
+          if lisReg specs && !scalarTy t || (lqual (ptrDecl tc0 ptrs)).volatile then none
+          else some (x, t, (lqual (ptrDecl tc0 ptrs)).const)
         | none => none
       else none
     | none => none
@@ -195,7 +203,7 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
       if ptrs.all (·.all (· == "const")) && scalarTy tc.1 then
         match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
         | some (x, .array e _) =>
-          some (x, .pointer { const := tc.2 } e, (pquals (.array d q sz)).contains "const")
+          some (x, .pointer tc.2.quals e, (pquals (.array d q sz)).contains "const")
         | _ => none
       else none
     | none => none
@@ -216,7 +224,7 @@ def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" ||
 parameters (`lparam`). An empty list declares no prototype
 (§6.7.6.3p14) and is not of the fragment. -/
 def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) :
+    (td : String → Option (CType × Qual)) :
     List Ast.Param → Option (List (String × CType × Bool))
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
@@ -249,7 +257,7 @@ of the function pointed to, whose type is `lfnTy` (§6.7.6.3p5). The
 identifier, the return type, the
 parameters, and which of them are `const`-qualified (`lpsplit`). -/
 def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
+    (td : String → Option (CType × Qual)) (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List (String × CType) × List String)
   | .mk ptrs (.func (.ident x) params false) =>
     match lbaseP st td specs ptrs with
@@ -264,7 +272,7 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
     match lfnTy st td specs ptrs pps with
     | some ft =>
       if (q :: qs).all (·.all (· == "const")) then
-        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, false) (q :: qs)).1, lpsplit ps)
+        (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, {}) (q :: qs)).1, lpsplit ps)
       else none
     | none => none
   | _ => none
@@ -317,7 +325,7 @@ use the storage `fst`. -/
 def LFun.env (f : LFun) (sigs : String → Option (CType × List CType))
     (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer)
     (fst : FpStore := fun _ _ => none) : PEnv :=
-  (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 (f.consts.contains xt.1) p))
+  (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := f.consts.contains xt.1 } p))
     { f.σ with ret := f.ret, call := call, sigs := sigs, fst := fst }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
@@ -386,7 +394,7 @@ def lfunOk (dm : DataModel) (σ : PEnv) (ret : CType) (params : List (String × 
     (consts : List String) (body : List Ast.BlockItem) : Bool :=
   lretTy σ.tags ret && decide (params.length ≤ 8) && decide (params.map (·.1)).Nodup &&
     params.all (fun xt => valTy xt.2 && ldeclOk dm σ xt.1 xt.2) &&
-    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
+    litemsOk dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := consts.contains xt.1 } default))
       { σ with ret := ret, here := [] }) body
 
 /-- The declarator of a declaration of a function of the fragment that
@@ -394,24 +402,24 @@ returns a pointer to a function, `T (*x(params))(params')`, as `lfunDecl`
 reads it in a definition (§6.7.6.1, §6.7.6.3p5), but the parameters may be
 unnamed (`lprotoParams`). The identifier, the return type and the
 parameter types. -/
-def lprotoFn (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+def lprotoFn (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) : Ast.Declarator → Option (String × CType × List CType)
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
       if (q :: qs).all (·.all (· == "const")) && decide (params.filterMap paramIdent).Nodup then
-        (lprotoParams st td params).map fun ts => (x, (ptrDecl (ft, false) (q :: qs)).1, ts)
+        (lprotoParams st td params).map fun ts => (x, (ptrDecl (ft, {}) (q :: qs)).1, ts)
       else none
     | none => none
   | _ => none
 
 theorem lprotoFn_some {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {r : CType} {tys : List CType} (h : lprotoFn st td specs d = some (x, r, tys)) :
     ∃ ptrs q qs params pps ft,
       d = .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) ∧
       lfnTy st td specs ptrs pps = some ft ∧ (q :: qs).all (·.all (· == "const")) = true ∧
-      lprotoParams st td params = some tys ∧ r = (ptrDecl (ft, false) (q :: qs)).1 := by
+      lprotoParams st td params = some tys ∧ r = (ptrDecl (ft, {}) (q :: qs)).1 := by
   unfold lprotoFn at h
   split at h
   · split at h
@@ -434,7 +442,7 @@ initializer, with the storage-class specifier `static` first or not
 typedef name of the specifiers names (§6.7.8p3): with `static` the
 identifier has internal linkage (§6.2.2p3), which in a program of one translation unit denotes the same
 function as external linkage would (§6.2.2p2). -/
-def lprotoOf (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) : Ast.Decl →
+def lprotoOf (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) : Ast.Decl →
     Option (String × CType × List CType)
   | .decl specs [⟨d, none⟩] =>
     match lprotoDecl st td (lnoStatic specs) d with
@@ -444,7 +452,7 @@ def lprotoOf (st : String → Option (CompositeKind × String)) (td : String →
       match d with
       | .mk [] (.ident x) =>
         match lbaseP st td (lnoStatic specs) [] with
-        | some (.function r tys false, false) => some (x, r, tys)
+        | some (.function r tys false, ⟨false, false⟩) => some (x, r, tys)
         | _ => none
       | d => lprotoFn st td (lnoStatic specs) d
   | _ => none
@@ -455,14 +463,14 @@ parameter types `tys`, as `lprotoOf` reads it: by a function declarator
 (`lprotoDecl`, §6.7.6.3), or by the type a typedef name names (§6.7.8p3),
 or by the declarator of a function that returns a pointer to a function
 (`lprotoFn`). -/
-def ProtoAs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+def ProtoAs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) (d : Ast.Declarator) (x : String) (r : CType) (tys : List CType) : Prop :=
   lprotoDecl st td (lnoStatic specs) d = some (x, r, tys) ∨
-    d = .mk [] (.ident x) ∧ lbaseP st td (lnoStatic specs) [] = some (.function r tys false, false) ∨
+    d = .mk [] (.ident x) ∧ lbaseP st td (lnoStatic specs) [] = some (.function r tys false, {}) ∨
     lprotoFn st td (lnoStatic specs) d = some (x, r, tys)
 
 theorem ProtoAs.lbaseP {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
     ∃ ps tc, Sem.lbaseP st td (lnoStatic specs) ps = some tc := by
   rcases h with h | ⟨-, h⟩ | h
@@ -473,7 +481,7 @@ theorem ProtoAs.lbaseP {st : String → Option (CompositeKind × String)}
     exact lprotoDecl_lbaseP h2
 
 theorem lprotoOf_some {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {dcl : Ast.Decl}
+    {td : String → Option (CType × Qual)} {dcl : Ast.Decl}
     {res : String × CType × List CType} (h : lprotoOf st td dcl = some res) :
     ∃ specs d x r tys, res = (x, r, tys) ∧ dcl = .decl specs [⟨d, none⟩] ∧
       ProtoAs st td specs d x r tys := by
@@ -535,7 +543,7 @@ scope that defines its structure or union type (`ltagDecl`), with the
 qualifiers `pre` before the definition (§6.7.3). -/
 def ltagStatic (dm : DataModel) (σ : PEnv) (pre : List Ast.Spec) (u : Bool) (tag : Option String)
     (members : List Ast.StructDecl) (ds : List Ast.InitDeclarator) :
-    Option (PEnv × Option (String × CType × Bool × Option Ast.Init)) :=
+    Option (PEnv × Option (String × CType × Qual × Option Ast.Init)) :=
   match ldefineT dm σ u tag members, ds with
   | some _, [] => none
   | some σ1, _ =>
@@ -560,7 +568,7 @@ says), and, as a tentative definition, the object is not of an
 incomplete type (§6.9.2p3). The identifiers in scope after the
 definition, and the object, if any. -/
 def ltagDecl (dm : DataModel) (σ : PEnv) :
-    Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
+    Ast.Decl → Option (PEnv × Option (String × CType × Qual × Option Ast.Init))
   | .decl [.suRef u x] [] =>
     (σ.fwdFile (if u then .union else .struct) x).map fun σ1 => (σ1, none)
   | .decl [.su u tag members] ds =>
@@ -589,7 +597,7 @@ type `int`, the integer type the implementation makes the enumerated
 type compatible with (§6.7.2.2p4). The identifiers in scope after the
 constants, and the object. -/
 def lenumObj (dm : DataModel) (σ : PEnv) :
-    Ast.Decl → Option (PEnv × (String × CType × Bool × Option Ast.Init))
+    Ast.Decl → Option (PEnv × (String × CType × Qual × Option Ast.Init))
   | .decl [.enum o items c] [d] =>
     match lenumDecl dm σ (.decl [.enum o items c] []) with
     | some σ1 =>
@@ -605,10 +613,10 @@ def lenumObjIds : Ast.Decl → List String
   | .decl [.enum _ items _] [_] => lenumIds items
   | _ => []
 
-/-- Whether `σ` declares `x` as a typedef name for the type `t`,
-`const`-qualified or not (`c`): a typedef name may be declared again as
+/-- Whether `σ` declares `x` as a typedef name for the type `t` with the
+qualifiers `c`: a typedef name may be declared again as
 the same type (§6.7p3), which changes nothing. -/
-def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Bool) : Bool :=
+def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Qual) : Bool :=
   match σ.ids x with
   | some (.tdef t' c') => decide (t' = t ∧ c' = c)
   | _ => false
@@ -646,9 +654,9 @@ typedef name as with the type the tag, or `tagOf none`, now names
 (`ltdef`, §6.7.2.3p9); or a tag that is not declared before, which declares
 a structure or union type that is not complete (`PEnv.fwdFile`,
 §6.7.2.3p8), as in `typedef struct x x;`. The identifiers in scope after the definition, and
-the typedef name, the type it names and whether that type is
-`const`-qualified. -/
-def ltagTdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × String × CType × Bool)
+the typedef name, the type it names and the qualifiers of that
+type. -/
+def ltagTdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × String × CType × Qual)
   | .decl [.storage "typedef", .su u tag members] [d] =>
     match ldefineT dm σ u tag members with
     | some σ1 => (ltdef dm σ1 (.decl [.storage "typedef", .suRef u (tagOf tag)] [d])).map fun r => (σ1, r)
@@ -680,11 +688,11 @@ translation unit denotes in each of its declarations the same object as
 one with external linkage would (§6.2.2p2; a unit that declares it with
 both linkages is undefined, §6.2.2p7, and rejected), and which, as a
 tentative definition, is not of an incomplete type (§6.9.2p3). Its
-identifier, type, whether it is `const`-qualified, its initializer, and
+identifier, type, the qualifiers of the type, its initializer, and
 whether it is declared with `extern`. -/
 def lfileDecl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (dcl : Ast.Decl) :
-    Option (String × CType × Bool × Option Ast.Init × Bool) :=
+    (td : String → Option (CType × Qual)) (dcl : Ast.Decl) :
+    Option (String × CType × Qual × Option Ast.Init × Bool) :=
   match ldecl sz st td dcl with
   | some (x, t, c, init) => some (x, t, c, init, false)
   | none =>
@@ -730,7 +738,7 @@ def lknown (os : List (LObj × Bool)) (x : String) : Bool := os.any (·.1.name =
 /-- The object of the first declaration of the identifier `x` at file
 scope (§6.9.2), with the identifiers in scope `σ` and the objects `os`
 declared before it, each with whether it is defined so far: an object of
-the declared type `t`, `const`-qualified if `c` (§6.7.3), with the
+the declared type `t` with the qualifiers `c` (§6.7.3), with the
 initializer `init`, declared with `extern` if `ext`. It has static
 storage duration (§6.2.4p3) and external linkage (§6.2.2p5), is at
 `ptrs x`, and is in scope in its initializer (§6.2.1p7), with the
@@ -741,14 +749,14 @@ An array of unknown size is completed by its initializer (`ldim`,
 `extern` (§6.9.2p1, p2). The identifiers in scope after it and the
 objects. -/
 def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
-    (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
+    (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
   let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let σ' := σ.bind x (.obj t c (ptrs x))
   if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
       init.all (lstaticOk σ.tags T) && !implName x && !lknown os x then
     some (σ.bind x (.obj T c (ptrs x)),
-      os ++ [({ name := x, ty := T, init := init, σ := σ', const := c }, !ext)])
+      os ++ [({ name := x, ty := T, init := init, σ := σ', const := c.const, volatile := c.volatile }, !ext)])
   else none
 
 /-- The object `p` after a declaration of the identifier `x` at file
@@ -766,12 +774,12 @@ def lupd (x : String) (C : CType) (init : Option Ast.Init) (σ' : PEnv) (ext : B
   else p
 
 /-- A declaration at file scope of the identifier `x` that an earlier
-declaration declares as the object of the type `T0`, `const`-qualified
-if `c0`, with the identifiers in scope `σ` and the objects `os` (§6.2.2p2,
-§6.9.2): of the declared type `t`, `const`-qualified if `c`, with the
+declaration declares as the object of the type `T0` with the qualifiers
+`c0`, with the identifiers in scope `σ` and the objects `os` (§6.2.2p2,
+§6.9.2): of the declared type `t` with the qualifiers `c`, with the
 initializer `init`, declared with `extern` if `ext`. It declares the
 same object (external linkage, §6.2.2p4, p5), with the same
-qualification and a compatible type (§6.7p4, §6.7.3p10, `lcompat`), the
+qualifiers and a compatible type (§6.7p4, §6.7.3p10, `lcompat`), the
 declared type completed by the initializer (§6.7.9p22); the identifier
 has the composite type after it (§6.2.7p4, `lcomposite`), and in its
 initializer, if any, where it is in scope (§6.2.1p7), the composite of
@@ -779,7 +787,7 @@ the type before and the declared type. At most one declaration of an
 object has an initializer (§6.9p5); the object is of the fragment once
 complete (`lfill`, §6.9.2p2). -/
 def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
-    (T0 : CType) (c0 : Bool) (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
+    (T0 : CType) (c0 : Qual) (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
   let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let C := lcomposite T0 T
@@ -796,7 +804,7 @@ first declaration of `x` (`lnewObj`), or another declaration of the
 object `x` denotes (`lredecl`, §6.2.2p2, §6.9.2). An identifier that
 denotes a function is not declared as an object (§6.7p3). -/
 def lobjDecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
-    (t : CType) (c : Bool) (init : Option Ast.Init) (ext : Bool) :
+    (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) :
     Option (PEnv × List (LObj × Bool)) :=
   match σ.ids x with
   | none => lnewObj dm ptrs σ os x t c init ext
@@ -821,16 +829,16 @@ def lextOnly (x : String) (e : Ast.ExtDecl) : Bool :=
     | _ => false
 
 /-- Whether the objects `os` declared so far have one of the identifier
-`x`, of the type `t`, `const`-qualified if `c`: for an identifier not in
+`x`, of the type `t` with the qualifiers `c`: for an identifier not in
 scope, an object declared with `extern` that the translation unit does
 not define (`lextObj`), which a declaration with `extern` of the same
 type declares again (§6.2.2p4, §6.7p4). -/
-def lextKnown (os : List (LObj × Bool)) (x : String) (t : CType) (c : Bool) : Bool :=
-  os.any fun p => p.1.name == x && decide (p.1.ty = t) && p.1.const == c
+def lextKnown (os : List (LObj × Bool)) (x : String) (t : CType) (c : Qual) : Bool :=
+  os.any fun p => p.1.name == x && decide (p.1.ty = t) && p.1.const == c.const && p.1.volatile == c.volatile
 
 /-- The object of a declaration of the identifier `x` at file scope with
 `extern` and without an initializer (§6.7.1, §6.9.2p1), which is no
-definition, of the type `t`, `const`-qualified if `c`, with the
+definition, of the type `t` with the qualifiers `c`, with the
 identifiers in scope `σ`, when no declaration of the translation unit
 after it declares `x` again, but with `extern` and without an initializer
 (`lextOnly`), as the same object: the object has external linkage (§6.2.2p4,
@@ -839,8 +847,8 @@ another translation unit defines it; an expression that uses it is then
 outside the program of the unit, which has no definition of it (§6.9p5).
 So it is in no scope of the unit's semantics: the unit is of the
 fragment only if nothing after the declaration uses it. -/
-def lextObj (σ : PEnv) (x : String) (t : CType) (c : Bool) : LObj :=
-  { name := x, ty := t, init := none, σ := σ, const := c }
+def lextObj (σ : PEnv) (x : String) (t : CType) (c : Qual) : LObj :=
+  { name := x, ty := t, init := none, σ := σ, const := c.const, volatile := c.volatile }
 
 /-- The objects of a translation unit at its end (§6.9.2p2), with the
 identifiers `σ` in scope at file scope: each object in scope is defined,
@@ -866,9 +874,10 @@ initializer (§6.2.1p7), with the declared type `t`, and denotes the
 object, whose name is `Elab.statName`; its type is completed by the
 initializer (§6.7.9p22). -/
 def lstatObj (dm : DataModel) (nm : String → Option String) (σ : PEnv) (x : String) (t : CType)
-    (c : Bool) (i : Option Ast.Init) : LObj :=
+    (c : Qual) (i : Option Ast.Init) : LObj :=
   { name := Elab.statName x σ.ntag, ty := ldim dm (σ.ecsIn x) σ.tags σ.bits t i, init := i,
-    σ := σ.nextStat.bind x (.obj t c ((σ.stats (Elab.statName x σ.ntag)).getD default)), const := c,
+    σ := σ.nextStat.bind x (.obj t c ((σ.stats (Elab.statName x σ.ntag)).getD default)), const := c.const,
+    volatile := c.volatile,
     nm := nmBind nm x (some (Elab.statName x σ.ntag)) }
 
 mutual
@@ -926,7 +935,7 @@ end
 /-- The identifiers in the body of a function as `lfunOk` reads it: those
 of `σ`, and the parameters. -/
 def lfunIn (σ : PEnv) (ret : CType) (params : List (String × CType)) (consts : List String) : PEnv :=
-  params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
+  params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := consts.contains xt.1 } default))
     { σ with ret := ret, here := [] }
 
 /-- The scope of the body of a function is the same in the same scopes,
@@ -934,8 +943,8 @@ whatever the function returns. -/
 theorem lfunIn_sim {σ τ : PEnv} (h : σ.Sim τ) (r r' : CType) (ps : List (String × CType))
     (cs : List String) : (lfunIn σ r ps cs).Sim (lfunIn τ r' ps cs) := by
   have key : ∀ (l : List (String × CType)) {σ τ : PEnv}, σ.Sim τ →
-      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) σ).Sim
-        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ) := by
+      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) σ).Sim
+        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ) := by
     intro l
     induction l with
     | nil => exact fun h => h
@@ -1790,65 +1799,91 @@ def lampId : Ast.Expr → Option String
   | _ => none
 
 mutual
-/-- Whether the expression has `&` with the identifier `x` as its operand
-(§6.5.3.2p1), which may not be that of an object declared with `register`.
-An identifier declared in the body that hides the parameter counts too:
-such a program is then not of the fragment. Of the expressions in type names,
-which are the sizes of arrays (§6.7.7), none takes an address (§6.6p6). -/
-def lampE (x : String) : Ast.Expr → Bool
-  | .ident _ | .const _ | .string _ | .sizeofT _ | .alignofT _ => false
-  | .unary op e => op == "&" && lampId e == some x || lampE x e
-  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .sizeofE e | .cast _ e => lampE x e
-  | .generic c as => lampE x c || lampG x as
-  | .index a b | .binary _ a b | .assign _ a b | .comma a b => lampE x a || lampE x b
-  | .call f as => lampE x f || lampL x as
-  | .compound _ items _ => lampIs x items
-  | .cond c a b => lampE x c || lampE x a || lampE x b
+/-- Whether the expression or an expression in it satisfies `p`. Those in type
+names, which are the sizes of arrays (§6.7.7), do not count: they are
+constants without addresses (§6.6p6). -/
+def lanyE (p : Ast.Expr → Bool) : Ast.Expr → Bool
+  | e@(.ident _) | e@(.const _) | e@(.string _) | e@(.sizeofT _) | e@(.alignofT _) => p e
+  | e@(.unary _ a) | e@(.paren a) | e@(.member a _ _) | e@(.postfix _ a) | e@(.prefix _ a)
+  | e@(.sizeofE a) | e@(.cast _ a) => p e || lanyE p a
+  | e@(.generic c as) => p e || lanyE p c || lanyG p as
+  | e@(.index a b) | e@(.binary _ a b) | e@(.assign _ a b) | e@(.comma a b) => p e || lanyE p a || lanyE p b
+  | e@(.call f as) => p e || lanyE p f || lanyL p as
+  | e@(.compound _ items _) => p e || lanyIs p items
+  | e@(.cond c a b) => p e || lanyE p c || lanyE p a || lanyE p b
 
-/-- `lampE` for one of several expressions. -/
-def lampL (x : String) : List Ast.Expr → Bool
+/-- `lanyE` for one of several expressions. -/
+def lanyL (p : Ast.Expr → Bool) : List Ast.Expr → Bool
   | [] => false
-  | e :: es => lampE x e || lampL x es
+  | e :: es => lanyE p e || lanyL p es
 
-/-- `lampE` for the expressions of generic associations (§6.5.1.1). -/
-def lampG (x : String) : List Ast.GenericAssoc → Bool
+/-- `lanyE` for the expressions of generic associations (§6.5.1.1). -/
+def lanyG (p : Ast.Expr → Bool) : List Ast.GenericAssoc → Bool
   | [] => false
-  | .mk _ e :: as => lampE x e || lampG x as
+  | .mk _ e :: as => lanyE p e || lanyG p as
 
-/-- `lampE` for the expressions of an initializer (§6.7.9). -/
-def lampIn (x : String) : Ast.Init → Bool
-  | .expr e => lampE x e
-  | .list items _ => lampIs x items
+/-- `lanyE` for the expressions of an initializer (§6.7.9). -/
+def lanyIn (p : Ast.Expr → Bool) : Ast.Init → Bool
+  | .expr e => lanyE p e
+  | .list items _ => lanyIs p items
 
-/-- `lampE` for the expressions of the initializers of a list (§6.7.9). -/
-def lampIs (x : String) : List Ast.InitItem → Bool
+/-- `lanyE` for the expressions of the initializers of a list (§6.7.9). -/
+def lanyIs (p : Ast.Expr → Bool) : List Ast.InitItem → Bool
   | [] => false
-  | .mk _ i :: items => lampIn x i || lampIs x items
+  | .mk _ i :: items => lanyIn p i || lanyIs p items
 end
 
-/-- `lampE` for the initializers of a declaration (§6.7.9). -/
-def lampD (x : String) : Ast.Decl → Bool
-  | .decl _ ds => ds.any fun d => d.init.any (lampIn x)
+/-- `lanyE` for the initializers of a declaration (§6.7.9). -/
+def lanyD (p : Ast.Expr → Bool) : Ast.Decl → Bool
+  | .decl _ ds => ds.any fun d => d.init.any (lanyIn p)
   | .assert .. => false
 
 mutual
-/-- `lampE` for the expressions of a statement (§6.8). -/
-def lampS (x : String) : Ast.Stmt → Bool
-  | .expr e | .return e => e.any (lampE x)
-  | .labeled _ s | .default s => lampS x s
-  | .case e s | .ifThen e s | .switch e s | .while e s | .doWhile s e => lampE x e || lampS x s
-  | .ifElse e a b => lampE x e || lampS x a || lampS x b
-  | .for a b c s => a.any (lampE x) || b.any (lampE x) || c.any (lampE x) || lampS x s
-  | .forDecl d b c s => lampD x d || b.any (lampE x) || c.any (lampE x) || lampS x s
-  | .compound items => lampI x items
+/-- `lanyE` for the expressions of a statement (§6.8). -/
+def lanyS (p : Ast.Expr → Bool) : Ast.Stmt → Bool
+  | .expr e | .return e => e.any (lanyE p)
+  | .labeled _ s | .default s => lanyS p s
+  | .case e s | .ifThen e s | .switch e s | .while e s | .doWhile s e => lanyE p e || lanyS p s
+  | .ifElse e a b => lanyE p e || lanyS p a || lanyS p b
+  | .for a b c s => a.any (lanyE p) || b.any (lanyE p) || c.any (lanyE p) || lanyS p s
+  | .forDecl d b c s => lanyD p d || b.any (lanyE p) || c.any (lanyE p) || lanyS p s
+  | .compound items => lanyI p items
   | .goto _ | .continue | .break => false
 
-/-- `lampE` for the expressions of block items (§6.8.2). -/
-def lampI (x : String) : List Ast.BlockItem → Bool
+/-- `lanyE` for the expressions of block items (§6.8.2). -/
+def lanyI (p : Ast.Expr → Bool) : List Ast.BlockItem → Bool
   | [] => false
-  | .stmt _ s :: rest => lampS x s || lampI x rest
-  | .decl _ d :: rest => lampD x d || lampI x rest
+  | .stmt _ s :: rest => lanyS p s || lanyI p rest
+  | .decl _ d :: rest => lanyD p d || lanyI p rest
 end
+
+/-- Whether the expression is `&` with the identifier `x` as its operand
+(§6.5.3.2p1), which may not be that of an object declared with `register`.
+An identifier declared in the body that hides the parameter counts too:
+such a program is then not of the fragment. -/
+def lampOf (x : String) : Ast.Expr → Bool
+  | .unary op e => op == "&" && lampId e == some x
+  | _ => false
+
+/-- Whether the expression is a cast of an integer constant other than 0 to
+a pointer through which volatile objects are accessed (§6.3.2.3p5, §6.7.3p7):
+to a volatile type, or to a structure or union type with a volatile member.
+Such a pointer is the address of the registers of a device, which the
+semantics does not have: it points to no object, and an access through it
+would be undefined. The types are those at file scope, `σ`. A program that
+computes such an address otherwise is of the fragment, but its accesses to a
+device are undefined in the semantics. -/
+def ldevCast (σ : PEnv) : Ast.Expr → Bool
+  | .cast tn@(.mk specs _) e =>
+    (match ltyName σ.stags σ.tds tn with
+      | some (.pointer q t) => q.volatile || match arrElem t with
+        | .composite k tag =>
+          (σ.tags.find? k tag).isSome && !volFree σ (σ.tags.length + 1) (.composite k tag)
+        | _ => false
+      | some _ => false
+      | none => specs.any fun s => match s with | .qual q => q == "volatile" | _ => false) &&
+      (iceT dm σ e).any fun r => r.2 != 0
+  | _ => false
 
 /-- Whether `main`, if the program defines it, is defined as a hosted
 environment requires (§5.1.2.2.1p1): it returns `int`, and has no
@@ -1881,15 +1916,17 @@ def linitN (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (o
 static storage duration that `lunitA` reads from a translation unit
 meet the constraints it does not check: each body as `lbodyOk` says
 (§6.8.1, §6.8.6, §6.7p3) and without the address of a parameter declared
-with `register` (`lampI`, §6.5.3.2p1), each initializer of an object a constant
+with `register` (`lampOf`, §6.5.3.2p1), each initializer of an object a constant
 expression (`lconstI`, §6.7.9p4) whose value is defined, as the
 initialization of the object at its pointer `ptrs` evaluates it
-(`linitN`, §6.6p11, §6.5.6p8, §6.3.2.3p7), and `main` as `lmainOk` says
-(§5.1.2.2.1p1). -/
+(`linitN`, §6.6p11, §6.5.6p8, §6.3.2.3p7), `main` as `lmainOk` says
+(§5.1.2.2.1p1), and no expression the address of a device (`ldevCast`). -/
 def lunitOk (ptrs : String → Pointer) (r : List (String × LFun) × List LObj) : Bool :=
-  r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body && p.2.regs.all fun x => !lampI x p.2.body) &&
+  r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body && p.2.regs.all fun x => !lanyI (lampOf x) p.2.body) &&
     r.2.all (fun o => o.init.all (lconstI dm o.consts)) && lmainOk r.1 &&
-    r.2.all (fun o => o.init.all (linitN dm ptrs (ltab dm r.2) o))
+    r.2.all (fun o => o.init.all (linitN dm ptrs (ltab dm r.2) o)) &&
+    (r.1.all (fun p => !lanyI (ldevCast dm p.2.σ) p.2.body) &&
+      r.2.all fun o => o.init.all fun i => !lanyIn (ldevCast dm o.σ) i)
 
 /-- The identifiers `σ` with the implementation's own object at `p`
 (`scratchId`, `Elab.scratchVar`): an `unsigned long long` with static
@@ -1897,7 +1934,7 @@ storage duration (§6.2.4p3), in scope in the whole translation unit. Its
 name is no identifier (§6.4.2.1), so no declaration of the program
 declares it and no expression of the program designates it. -/
 def withScratch (σ : PEnv) (p : Pointer) : PEnv :=
-  σ.bind scratchId (.obj (.int .ullong) false p)
+  σ.bind scratchId (.obj (.int .ullong) {} p)
 
 /-- The implementation's own object at `p` (`withScratch`): where the
 implementation keeps the value an assignment stores in a bit-field

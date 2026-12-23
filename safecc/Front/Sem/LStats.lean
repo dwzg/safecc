@@ -79,7 +79,7 @@ theorem lstatDecl_stats (σ : PEnv) (d : Ast.Decl) : lstatDecl dm { σ with stat
     rfl
 
 theorem lstatDecl_stats_eq {σ σ1 : PEnv} {d : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
+    {r : String × CType × Qual × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
     σ1.stats = σ.stats ∧ (σ1.call, σ1.fst) = (σ.call, σ.fst) := by
   obtain ⟨d', h1, -⟩ := lstatDecl_some h
   rw [lstatTy_eq h1]; exact ⟨rfl, rfl⟩
@@ -271,8 +271,8 @@ theorem lfunIn_stats (S : String → Option Pointer) (σ : PEnv) (ret : CType)
     lfunIn { σ with stats := S } ret params cs = { lfunIn σ ret params cs with stats := S } := by
   unfold lfunIn
   suffices h : ∀ (l : List (String × CType)) (τ : PEnv),
-      l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) { τ with stats := S } =
-        { l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ with stats := S } from
+      l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) { τ with stats := S } =
+        { l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ with stats := S } from
     h params { σ with ret := ret, here := [] }
   intro l
   induction l with
@@ -312,12 +312,12 @@ theorem lfunStats_facts {ptrs : String → Pointer} {σ : PEnv} {ret : CType}
   obtain ⟨o', ho', rfl⟩ := List.mem_map.1 ho
   obtain ⟨h1, h2⟩ := statsI_facts _ _ body o' ho'
   have key : ∀ (l : List (String × CType)) (τ : PEnv),
-      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).call = τ.call ∧
-        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) τ).fst = τ.fst := by
+      (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ).call = τ.call ∧
+        (l.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) τ).fst = τ.fst := by
     intro l
     induction l with
     | nil => intro τ; exact ⟨rfl, rfl⟩
-    | cons a l ih => intro τ; exact ih (τ.bind a.1 (.obj a.2 (cs.contains a.1) default))
+    | cons a l ih => intro τ; exact ih (τ.bind a.1 (.obj a.2 { const := cs.contains a.1 } default))
   refine ⟨h1.trans (Prod.ext (key params _).1 (key params _).2), ?_⟩
   rw [(tagsI_sim (lfunIn_sim (stats_sim _ σ) ret .void params cs) body).tags] at h2
   exact h2

@@ -36,7 +36,7 @@ theorem MEv.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 
       let p ← r1 m
       let v ← r2 m
       let m' ← pstore dm σ m (.int k) p.toPtr v
-      let w ← lconv dm σ m' (some (.lv (.int k) false)) p
+      let w ← lconv dm σ m' (some (.lv (.int k) {})) p
       pure (w, m')) := by
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
@@ -76,7 +76,7 @@ theorem MEv.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Exp
       let p ← r1 m
       let v ← r2 m
       let m' ← pstore dm σ m (.pointer q t) p.toPtr v
-      let w ← lconv dm σ m' (some (.lv (.pointer q t) false)) p
+      let w ← lconv dm σ m' (some (.lv (.pointer q t) {})) p
       pure (w, m')) := by
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
@@ -117,7 +117,7 @@ theorem MEv.assign_agg (hc : ctx.dm = dm) {k : CompositeKind} {tag : String} {n 
       let p ← r1 m
       let v ← r2 m
       let m' ← pstore dm σ m (.composite k tag) p.toPtr v
-      let w ← lconv dm σ m' (some (.lv (.composite k tag) false)) p
+      let w ← lconv dm σ m' (some (.lv (.composite k tag) {})) p
       pure (w, m')) := by
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
@@ -419,8 +419,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       · rename_i q t' cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hvt, rfl⟩ := ht
-        have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
-        simp only [Cl.WF] at hw
+        have hw : objTy σ.tags (.pointer q t') = true := (pty_wf l hpl).1
         obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
         have ha1 := ha.keep k1
         have nv := (elab_ptr hs hc r n ha1 hpr h3).rval_nv hs hc ha1 hpr h4
@@ -443,8 +442,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       · rename_i k tag cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨⟨hvt, -⟩, rfl⟩ := ht
-        have hw : Cl.WF σ.tags (.lv (.composite k tag) false) := pty_wf l hpl
-        simp only [Cl.WF, objTy, Option.isSome_iff_exists] at hw
+        have hw : objTy σ.tags (.composite k tag) = true := (pty_wf l hpl).1
+        simp only [objTy, Option.isSome_iff_exists] at hw
         obtain ⟨ci, hci⟩ := hw
         have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
           simp [sizeAlign, hci]
@@ -547,8 +546,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
             obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
             obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
             simp only [assignArith_eq, haop] at he
-            have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
-            simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+            have hw : objTy σ.tags (.pointer q t') = true := (pty_wf l hpl).1
+            simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
             obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := elab_ptr hs hc l n ha hpl h1
             have ha1 := ha.keep k1
             obtain ⟨k2, -, -, t2, ev2⟩ := (elab_ptr hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
@@ -609,8 +608,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
     · rename_i q t' hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨hot, rfl⟩ := ht
-      have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
-      simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      have hw : objTy σ.tags (.pointer q t') = true := (pty_wf l hpl).1
+      simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
@@ -672,8 +671,8 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
     · rename_i q t' hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨hot, rfl⟩ := ht
-      have hw : Cl.WF σ.tags (.lv (.pointer q t') false) := pty_wf l hpl
-      simp only [Cl.WF, objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      have hw : objTy σ.tags (.pointer q t') = true := (pty_wf l hpl).1
+      simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       rw [elabExpr] at he
       el_simp at he
       obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he

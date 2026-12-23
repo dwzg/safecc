@@ -119,6 +119,10 @@ theorem QR.ofREv {ce : Expr} {t : CType} {r : Mem → Except UB SV}
   rw [he]
   exact ⟨(hN N (Nat.le_refl _) m hm v hr).1, hm, N, fun f hf => (hN f hf m hm v hr).2⟩
 
+theorem map_okE {ε α β : Type} {x : Except ε α} {f : α → β} {y : β} (h : x.map f = .ok y) :
+    ∃ a, x = .ok a ∧ f a = y := by
+  cases x <;> simp_all [Except.map]
+
 theorem qbind_ok {α β : Type} {x : Except Err α} {f : α → Except Err β} {b : β} :
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
   cases x <;> simp [bind, Except.bind]
@@ -252,7 +256,7 @@ are passed (`fnTy`, §6.5.2.2p4, §6.7.6.3p4). -/
 theorem objTy_fnPtr {E : TypeEnv} {pq : Quals} {r : CType} {ps : List CType}
     (h : objTy E (.pointer pq (.function r ps false)) = true) :
     ps.length ≤ 8 ∧ ∀ t ∈ ps, valTy t = true ∧ objTy E t = true := by
-  rcases objTy_ptr.1 h with ⟨-, h | h⟩ | ⟨-, h⟩
+  rcases objTy_ptr.1 h with (h | h) | ⟨-, h⟩
   · cases h
   · simp [objTy] at h
   obtain ⟨r', ps', e, h8, -, hp⟩ := fnTy_fun h
@@ -540,6 +544,81 @@ theorem QR.load_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
     | ok bs =>
       simp only [h1, bind, Except.bind] at hx
       ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal, SV.toInt]
+
+/-- An event of the trace changes no object. -/
+theorem Small.emit {m : Mem} (hm : Small dm ctx m) (e : Event) : Small dm ctx (emitEv m e) := hm
+
+/-- Only a pointer with provenance is read or written through
+(TS 6010): so no access of the fragment goes to a device
+(`Interp.isDeviceAccess`). -/
+theorem prov_of_load {m : Mem} {p : Pointer} {n a : Nat} {bs : List MemByte}
+    (h : m.loadBytes p n a = .ok bs) : (p.prov == .empty) = false := by
+  obtain ⟨prov, addr⟩ := p
+  cases prov with
+  | empty =>
+    simp [Mem.loadBytes, Mem.check, Mem.objectOf, bind, Except.bind, throw, throwThe,
+      MonadExceptOf.throw] at h
+  | alloc id => rfl
+
+/-- A volatile read of the core language (§6.7.3p7) of an object of the
+memory is the read `vget`, one access. -/
+theorem volatileLoad_ok (hc : ctx.dm = dm) {k : IntKind} {m m' : Mem} {p : Pointer} {x : Int}
+    (h : vget dm k m p = .ok (x, m')) : volatileLoad ctx k p m = .ok (.int k x, m') := by
+  unfold vget at h
+  obtain ⟨y, hy, h⟩ := mbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  unfold readInt at hy
+  obtain ⟨bs, hb, hy⟩ := mbind_ok.1 hy
+  have hd : isDeviceAccess ctx p (dm.sizeOf k) = false := by simp [isDeviceAccess, prov_of_load hb]
+  unfold volatileLoad
+  ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, loadVal, hb, hy, asInt, emit, emitEv, modify,
+    modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+
+/-- An evaluation by `r` of an lvalue, then a volatile read of its object of
+type `k`. -/
+def vloadRun (dm : DataModel) (k : IntKind) (r : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  qmapM r fun m v => (vget dm k m v.toPtr).map fun x => (.int x.1, x.2)
+
+theorem vloadRun_ok {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {w : SV}
+    {fp : BFoot} (h : vloadRun dm k r m = .ok (w, m', fp)) :
+    ∃ v m1 x, r m = .ok (v, m1, fp) ∧ vget dm k m1 v.toPtr = .ok (x, m') ∧ w = .int x := by
+  unfold vloadRun qmapM at h
+  obtain ⟨⟨v, m1, f⟩, h1, h⟩ := qbind_ok.1 h
+  obtain ⟨⟨w', m2⟩, h2, h⟩ := qbind_ok.1 h
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl⟩ := h
+  obtain ⟨⟨x, m3⟩, h3, h4⟩ := map_okE (lift_ok h2)
+  cases h4
+  exact ⟨v, m1, x, h1, h3, rfl⟩
+
+theorem vloadRun_of {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
+    {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
+    (h2 : .int <$> readInt dm m1 k v.toPtr = .ok w) :
+    vloadRun dm k r m = .ok (w, vrdMem dm (some (.lv (.int k) ⟨a, true⟩)) v w m1, f) := by
+  obtain ⟨x, hx, rfl⟩ := map_okE h2
+  simp [vloadRun, qmapM, h1, vget, hx, lift, Except.mapError, Except.map, bind, Except.bind, pure,
+    Except.pure, vrdMem, SV.toInt]
+
+/-- A volatile load of the core language: one access (§6.7.3p7). -/
+theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.vload k ce) (.int k) (vloadRun dm k r) := by
+  refine fun m hm w m' fp hv => ?_
+  obtain ⟨v, m1, x, hr, hx, rfl⟩ := vloadRun_ok hv
+  obtain ⟨p, rfl, hm1, N, hN⟩ := h m hm _ _ _ hr
+  have hx' := hx
+  unfold vget at hx'
+  obtain ⟨y, hy, hx'⟩ := mbind_ok.1 hx'
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hx'
+  obtain ⟨rfl, rfl⟩ := hx'
+  refine ⟨readInt_inRange hs hy, hm1.emit _, N + 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  have hx2 := volatileLoad_ok (ctx := ctx) hc hx
+  simp only [SV.toPtr] at hx2
+  simp only [bind, StateT.bind, hN f (by omega), Except.bind, act, hx2, toVal, SV.toInt, SV.toPtr]
 
 theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
@@ -1008,10 +1087,6 @@ theorem QR.fltConst (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} {rk : Int
     have hi : ctx.dm.inRange .ullong b := by
       rw [hc]; have := dm.convert_inRange .ullong b (hs.sane.width .ullong); rwa [c2 rfl] at this
     ev_simp [Interp.constVal, hi, toVal, SV.toBits, fltVal]
-
-theorem map_okE {ε α β : Type} {x : Except ε α} {f : α → β} {y : β} (h : x.map f = .ok y) :
-    ∃ a, x = .ok a ∧ f a = y := by
-  cases x <;> simp_all [Except.map]
 
 /-! ### Operations on floating types -/
 
@@ -2861,7 +2936,7 @@ theorem QR.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 :
     (h2 : QR dm ctx env ce2 (.int k) r2) :
     QR dm ctx env (.assign (.int k) ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 fun m p v => do
       let m' ← pstore dm σ m (.int k) p v
-      let w ← lconv dm σ m' (some (.lv (.int k) false)) (.ptr p)
+      let w ← lconv dm σ m' (some (.lv (.int k) {})) (.ptr p)
       pure (w, m')) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m2 m3 hm2 hfv hr => ?_
   obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
@@ -2890,7 +2965,7 @@ theorem QR.assign_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr
     (h2 : QR dm ctx env ce2 (.pointer q t) r2) :
     QR dm ctx env (.assign (.pointer q t) ce1 ce2) (.pointer q t) (qstore dm σ (.pointer q t) false r1 r2 fun m p v => do
       let m' ← pstore dm σ m (.pointer q t) p v
-      let w ← lconv dm σ m' (some (.lv (.pointer q t) false)) (.ptr p)
+      let w ← lconv dm σ m' (some (.lv (.pointer q t) {})) (.ptr p)
       pure (w, m')) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun a v w m2 m3 hm2 hfv hr => ?_
   obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
@@ -2919,7 +2994,7 @@ theorem QR.assign_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : f
     (h2 : QR dm ctx env ce2 (.float k) r2) :
     QR dm ctx env (.assign (.float k) ce1 ce2) (.float k) (qstore dm σ (.float k) false r1 r2 fun m p v => do
       let m' ← pstore dm σ m (.float k) p v
-      let w ← lconv dm σ m' (some (.lv (.float k) false)) (.ptr p)
+      let w ← lconv dm σ m' (some (.lv (.float k) {})) (.ptr p)
       pure (w, m')) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun a v w m2 m3 hm2 hfv hr => ?_
   obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
@@ -2945,7 +3020,7 @@ theorem QR.assign_agg {k : CompositeKind} {tag : String} {n a : Nat} (hc : ctx.d
     QR dm ctx env (.assign (.composite k tag) ce1 ce2) (.composite k tag)
       (qstore dm σ (.composite k tag) false r1 r2 fun m p v => do
         let m' ← pstore dm σ m (.composite k tag) p v
-        let w ← lconv dm σ m' (some (.lv (.composite k tag) false)) (.ptr p)
+        let w ← lconv dm σ m' (some (.lv (.composite k tag) {})) (.ptr p)
         pure (w, m')) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m2 m3 hm2 hfv hr => ?_
   obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
@@ -3099,7 +3174,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     · cases h
     split at h
     · split at h
-      · cases h; assumption
+      · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
       · cases h
     · split at h
       · cases h; rfl
@@ -3119,14 +3194,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
           cases h
           have := qty_wf e he
           simp only [Cl.WF] at this
-          simp [Cl.WF, objTy, this]
+          simp [Cl.WF, objTy, this.1]
         · split at h
           · cases h; exact qty_wf e he
           · cases h
       · split at h
         · split at h
           · split at h
-            · cases h; assumption
+            · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
             · split at h
               · rename_i ho
                 cases h
@@ -3158,10 +3233,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     split at h
     · split at h
       · split at h
-        · cases h; assumption
+        · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
         · cases h
       · split at h
-        · cases h; assumption
+        · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
         · cases h
       · cases h
     · cases h
@@ -3239,9 +3314,9 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
               rcases h1 with rfl | h1
               · simp [fnTy] at h2
               · rw [fnTy_objTy h2] at h1; cases h1
-            rcases objTy_ptr.1 wa with ⟨v1, h1⟩ | ⟨rfl, h1⟩ <;>
-              rcases objTy_ptr.1 wb with ⟨v2, h2⟩ | ⟨rfl, h2⟩
-            · exact objTy_ptr.2 (.inl ⟨by simp [v1, v2], h1⟩)
+            rcases objTy_ptr.1 wa with h1 | ⟨rfl, h1⟩ <;>
+              rcases objTy_ptr.1 wb with h2 | ⟨rfl, h2⟩
+            · exact objTy_ptr.2 (.inl h1)
             · exact (nf h1 h2).elim
             · exact (nf h2 h1).elim
             · exact objTy_ptr.2 (.inr ⟨rfl, h1⟩)
@@ -3250,9 +3325,9 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
           simp only [condPtr] at h
           split at h
           · cases h
-            simp [Cl.WF, objTy, wa.1, wb.1, wa.2]
+            simp [Cl.WF, objTy, wa]
           · split at h <;> (try split at h) <;> cases h <;>
-              simp [Cl.WF, objTy, wa.1, wb.1, wa.2, wb.2]
+              simp [Cl.WF, objTy, wa, wb]
         · split at h
           · cases h; exact wb
           · split at h
@@ -3299,35 +3374,39 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     rw [qty_comma] at h
     split at h
     · rename_i ca cb ha hb
-      cases h
-      exact (qty_wf b hb).vt
+      split at h
+      · cases h
+        exact (qty_wf b hb).vt
+      · cases h
     · cases h
   | .member e arrow f, c, h => by
     simp only [qty] at h
     repeat' split at h
     all_goals first
       | (cases h; done)
-      | (cases h; first | rfl | assumption)
+      | (rename_i ho; cases h; first | rfl | exact Bool.and_eq_true_iff.1 ho)
       | (obtain ⟨⟨o, t⟩, hr, rfl⟩ := Option.map_eq_some_iff.1 h
          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ho, _⟩ := rvMem_some _ _ hr
          exact ho)
   | .assign op l r, c, h => by
     have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → objTy σ.tags t = true :=
-      fun hl => qty_wf l hl
+      fun hl => (qty_wf l hl).1
     simp only [qty] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; first | rfl | exact wl ‹_›)
   | .prefix _ l, c, h => by
     simp only [qty] at h
     split at h
-    · cases h; rfl
-    · rename_i hl
-      split at h
-      · cases h; exact (qty_wf l hl : objTy _ _ = true)
+    · split at h
+      · cases h; rfl
       · cases h
     · rename_i hl
       split at h
-      · cases h; exact (qty_wf l hl : objTy _ _ = true)
+      · cases h; exact (qty_wf l hl).1
+      · cases h
+    · rename_i hl
+      split at h
+      · cases h; exact (qty_wf l hl).1
       · cases h
     · split at h
       · cases h; rfl
@@ -3335,10 +3414,12 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
   | .postfix _ l, c, h => by
     simp only [qty] at h
     split at h
-    · cases h; rfl
+    · split at h
+      · cases h; rfl
+      · cases h
     · rename_i hl
       split at h
-      · cases h; exact (qty_wf l hl : objTy _ _ = true)
+      · cases h; exact (qty_wf l hl).1
       · cases h
     · split at h
       · cases h; rfl
@@ -3361,14 +3442,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     repeat' split at h
     all_goals first | (cases h; done) | skip
     rename_i ho
-    simp only [Bool.and_eq_true] at ho
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
     cases h
-    exact ho.1
+    exact ⟨ho.1.1, volTy_none ho.1.2⟩
   | .string tk, c, h => by
     obtain ⟨vs, rfl⟩ := qty_string dm σ h
     simp only [qty] at h
     repeat' split at h
-    all_goals first | (cases h; done) | (cases h; assumption)
+    all_goals first | (cases h; done) | (cases h; exact ⟨‹_›, volTy_none rfl⟩)
   | .generic .., _, h
   | .cast tn e, c, h => by
     simp only [qty, castCl] at h
@@ -3476,7 +3557,7 @@ theorem elabTypeName_void {n : Nat} {tn : Ast.TypeName} {s s' : Elab.St} {qt : Q
     rw [elabSpecs] at h1
     simp only [bind, StateT.bind, Except.bind] at h1
     rw [forIn_yield _ _ specStep] at h1
-    · rw [specStep_fold [.prim "void"] (ks := ["void"]) (c := false) _ _ _ rfl] at h1
+    · rw [specStep_fold [.prim "void"] (ks := ["void"]) (c := {}) _ _ _ _ rfl] at h1
       have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
       have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
       simp [ht, hz, pure, StateT.pure, Except.pure] at h1
@@ -3612,7 +3693,7 @@ theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
     (ht : v.t = .pointer r b) (hne : CType.pointer r b ≠ .pointer q a)
     (hv : (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) = true)
     (ha : (a == .void || objTy σ.tags a) = true)
-    (hq : (q.const || !r.const) = true) (hrv : r.volatile = false) {w : String} {s : Elab.St} :
+    (hq : ((q.const || !r.const) && (q.volatile || !r.volatile)) = true) {w : String} {s : Elab.St} :
     convertTo (.pointer q a) v w s =
       .ok (if v.nullVoid then .nullPtr (.pointer q a) else .cast v.t (.pointer q a) v.e, s) := by
   by_cases hn : v.nullVoid = true
@@ -3627,7 +3708,8 @@ theorem convertTo_vptr {v : EV} {q r : Quals} {a b : CType}
         rw [hab', Bool.false_or] at hv
         rw [← e, ← e, Bool.or_assoc, hv, Bool.or_true]
     have hq' : ((r.const && !q.const) || (r.volatile && !q.volatile)) = false := by
-      cases hc' : q.const <;> cases hr' : r.const <;> simp_all
+      revert hq
+      cases q.const <;> cases r.const <;> cases q.volatile <;> cases r.volatile <;> decide
     have hne' : (CType.pointer r b == CType.pointer q a) = false := by simpa using hne
     simp only [convertTo, ht, hn, hc, hq', hne', Bool.not_true, Bool.false_eq_true, ↓reduceIte,
       pure, StateT.pure, Except.pure]
@@ -3638,20 +3720,21 @@ expression that refines the surface semantics (`qrun`). -/
 def QRes (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (s : Elab.St)
     (v : EV) (s' : Elab.St) : Cl → Prop
   | .lv t q => PKeeps s s' ∧ v.fn = false ∧ v.bits = none ∧ v.lv = true ∧ v.t = t ∧
-      v.const = q ∧ v.volatile = false ∧ QL dm ctx env v.e (fun m => qrun dm σ m e)
+      v.const = q.const ∧ v.volatile = q.volatile ∧ QL dm ctx env v.e (fun m => qrun dm σ m e)
   | .rv t => PKeeps s s' ∧ v.fn = false ∧ v.lv = false ∧ NVOk e v = true ∧ v.t = t ∧
       QR dm ctx env v.e t (fun m => qrun dm σ m e)
 
 theorem qval_ok {e : Ast.Expr} {m m' : Mem} {w : SV} {fp : BFoot}
     (h : qval dm σ m e = .ok (w, m', fp)) :
-    ∃ v f, qrun dm σ m e = .ok (v, m', f) ∧ lconv dm σ m' (qty dm σ e) v = .ok w := by
+    ∃ v m1 f, qrun dm σ m e = .ok (v, m1, f) ∧ lconv dm σ m1 (qty dm σ e) v = .ok w ∧
+      m' = vrdMem dm (qty dm σ e) v w m1 := by
   unfold qval at h
   obtain ⟨⟨v, m1, f⟩, h1, h⟩ := qbind_ok.1 h
   unfold qconv at h
   obtain ⟨w', h2, h⟩ := qbind_ok.1 h
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl, -⟩ := h
-  exact ⟨v, f, h1, lift_ok h2⟩
+  exact ⟨v, m1, f, h1, lift_ok h2, rfl⟩
 
 theorem qval_def {e : Ast.Expr} :
     (fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)) = fun m => qval dm σ m e := rfl
@@ -3669,37 +3752,51 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
   | rv t =>
     obtain ⟨-, hf, hl, hn, ht, hr⟩ := h
     refine ⟨v, rval_plain hf hl, hl, hf, hn, ht, hr.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
     simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
     subst h2
-    exact ⟨f, h1⟩
+    exact ⟨f, by simpa [hp, vrdMem] using h1⟩
   | lv t q =>
     obtain ⟨-, hf, hb, hl, ht, hq, hvol, hr⟩ := h
     simp only [Cl.WF] at hw
+    obtain ⟨hw, hvt⟩ := hw
     cases t with
     | int k =>
+      obtain ⟨qc, qv⟩ := q
+      cases qv with
+      | true =>
+        -- a volatile object: one access (§6.7.3p7)
+        refine ⟨{ e := .vload k v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+        · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
+        · refine (QR.vload hs.sane hc hr).mono fun m _ w m' fp hw => ?_
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          simp only [hp, lconv] at h2
+          rw [hp]
+          exact ⟨f, vloadRun_of h1 h2⟩
+      | false =>
       refine ⟨{ e := .load (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (QR.load_int hs.sane hc hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         simp only [hp, lconv] at h2
-        exact ⟨f, qmap_of h1 h2⟩
+        exact ⟨f, by simpa [hp, vrdMem, vkind_none] using qmap_of h1 h2⟩
     | pointer q' u =>
-      simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
+      have hqv : q.volatile = false := by simpa [volTy] using hvt
+      rw [hqv] at hvol
       refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (QR.load_ptr hc hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         simp only [hp, lconv] at h2
-        exact ⟨f, qmap_of h1 h2⟩
+        exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | array u n =>
-      refine ⟨{ e := .decay v.e, t := .pointer { const := q } u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      refine ⟨{ e := .decay v.e, t := .pointer q.quals u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, hq, pure, StateT.pure, Except.pure]
       · refine (QR.decay hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
         subst h2
-        exact ⟨f, h1⟩
+        exact ⟨f, by simpa [hp, vrdMem] using h1⟩
     | composite k tag =>
       simp only [objTy, Option.isSome_iff_exists] at hw
       obtain ⟨ci, hci⟩ := hw
@@ -3711,18 +3808,20 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
       · refine (QR.load_agg (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsa) hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         simp only [hp, lconv, hsa] at h2
-        exact ⟨f, qmap_of h1 h2⟩
+        exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | float k =>
       have hrep : ∃ rk, Elab.Fp.repr k = some rk := by cases k <;> first | exact ⟨_, rfl⟩ | cases hw
       obtain ⟨rk, hrep⟩ := hrep
+      have hqv : q.volatile = false := by simpa [volTy] using hvt
+      rw [hqv] at hvol
       refine ⟨{ e := .load (.float k) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, hrep, pure, StateT.pure, Except.pure]
       · refine (QR.load_flt hs hc hw hr).mono fun m _ w m' fp hw => ?_
-        obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+        obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         simp only [hp, lconv] at h2
-        exact ⟨f, qmap_of h1 h2⟩
+        exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | _ => simp [objTy] at hw
 
 /-- An operand: the elaborator's value of it, converted (`rval`). -/
@@ -3965,7 +4064,7 @@ theorem QR.bfOp (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {cur
 the shape `bfBase` (§6.5.2.3p4): what the core lvalue of the bit-field's
 bytes evaluates to, which the stores of bytes apart from the pointer
 object leave as it was. -/
-theorem pvalA_bytes {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Bool}
+theorem pvalA_bytes {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Qual}
     (hq : qty dm σ e = some (.lv (.pointer q t) c)) {b : BitF} {P0 : Pointer}
     (hap : Apart (bfAddr dm σ e).toPtr dm.sizeofPointer
       ⟨P0.prov, (P0.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩ (bfCount b.bit b.width))
@@ -3992,7 +4091,7 @@ theorem szOf_pointer (E : TypeEnv) (q : Quals) (t : CType) :
 /-- What `qbfStore` asks of the pointer read for `E->f` (§6.5p7): its
 bytes are apart from those of the bit-field and from the
 implementation's object. -/
-theorem bfPtr_rd {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Bool}
+theorem bfPtr_rd {e : Ast.Expr} (hb : bfBase e = true) {q : Quals} {t : CType} {c : Qual}
     (hq : qty dm σ e = some (.lv (.pointer q t) c)) {m m1 : Mem} {p : SV} {f1 : BFoot}
     (h1 : bfPtr dm σ e m = .ok (p, m1, f1)) {b : BitF} {ps : Pointer}
     (hrd : hits [(⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
@@ -4150,7 +4249,7 @@ theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {P : SV} {b : B
 with `post`, which evaluates the lvalue again for each byte): as
 `QR.bfPost`, with the pointer read from `E`. -/
 theorem QR.bfPostA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase e = true)
-    {q : Quals} {t : CType} {c : Bool} (hq : qty dm σ e = some (.lv (.pointer q t) c))
+    {q : Quals} {t : CType} {c : Qual} (hq : qty dm σ e = some (.lv (.pointer q t) c))
     {lv : Expr} {b : BitF}
     (hl : LEv dm ctx env lv (fun m => (pval dm σ m e).bind fun v => .ok (.ptr
       { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
@@ -4203,7 +4302,7 @@ core expression stores the value as the surface semantics does
 (`qbfStoreR`), and gives the value of the bit-field after the store
 (§6.5.16p3). -/
 theorem QR.bfStoreA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase e = true)
-    {q : Quals} {t : CType} {c : Bool} (hq : qty dm σ e = some (.lv (.pointer q t) c))
+    {q : Quals} {t : CType} {c : Qual} (hq : qty dm σ e = some (.lv (.pointer q t) c))
     {lv ve : Expr} {b : BitF}
     (hl : LEv dm ctx env lv (fun m => (pval dm σ m e).bind fun v => .ok (.ptr
       { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
@@ -4310,7 +4409,7 @@ theorem qbfUpdR_ok {b : BitF} {ps : Pointer} {aop : DataModel.ArithOp} {kr : Int
   exact ⟨y, m1, fr, _, z2, h0, lift_eq_ok.1 hw2, lift_eq_ok.1 hz2, h⟩
 
 theorem scratchPtr_ids {σ : PEnv} {ps : Pointer} (h : scratchPtr σ = some ps) :
-    σ.ids scratchId = some (.obj (.int .ullong) false ps) := by
+    σ.ids scratchId = some (.obj (.int .ullong) {} ps) := by
   unfold scratchPtr at h
   split at h
   · rename_i p hp; cases h; exact hp
@@ -4398,7 +4497,7 @@ theorem QR.bfUpd (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {P : SV} {b : Bi
 and evaluates the lvalue again for each byte): the core expression
 stores the value as the surface semantics does (`qbfUpdR`). -/
 theorem QR.bfUpdA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} (hb : bfBase e = true)
-    {q : Quals} {t : CType} {c : Bool} (hq : qty dm σ e = some (.lv (.pointer q t) c))
+    {q : Quals} {t : CType} {c : Qual} (hq : qty dm σ e = some (.lv (.pointer q t) c))
     {lv : Expr} {b : BitF}
     (hl : LEv dm ctx env lv (fun m => (pval dm σ m e).bind fun v => .ok (.ptr
       { v.toPtr with addr := (v.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
@@ -4517,7 +4616,7 @@ theorem bfCur_qr (hs : PSane dm) (hc : ctx.dm = dm) {s s1 : Elab.St} {vb : EV}
   · exact absurd hf (by simp [bitEV])
 
 /-- An lvalue of the fragment is no bit-field. -/
-theorem QResB.lv {e : Ast.Expr} {t : CType} {q : Bool} {s s1 : Elab.St} {v0 : EV}
+theorem QResB.lv {e : Ast.Expr} {t : CType} {q : Qual} {s s1 : Elab.St} {v0 : EV}
     (h : QResB dm σ ctx env e s v0 s1 (.lv t q)) : QRes dm σ ctx env e s v0 s1 (.lv t q) := by
   rcases h with h | ⟨_, _, h, _⟩ | ⟨_, _, h, _⟩
   · exact h
@@ -4536,17 +4635,17 @@ theorem QResB.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s
   · rw [h1] at hr
     cases hr
     refine ⟨hk, h2, h3, h4, h5.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
     simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
     subst h2
-    exact ⟨f, h1⟩
+    exact ⟨f, by simpa [hp, vrdMem] using h1⟩
   · rw [rval_fn hf] at hr
     cases hr
     refine ⟨hk, rfl, rfl, by simp [ht, Cl.vt], h5.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨v, f, h1, h2⟩ := qval_ok hw
+    obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
     simp only [hp, lconv, pure, Except.pure, Except.ok.injEq] at h2
     subst h2
-    exact ⟨f, h1⟩
+    exact ⟨f, by simpa [hp, vrdMem] using h1⟩
 
 theorem QResB.rval_nv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl}
     {s s1 s2 : Elab.St} {v0 v : EV} (ha : PAgrees dm σ s ctx env) (hp : qty dm σ e = some c)
@@ -4620,12 +4719,12 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
       rw [ptrConvRun_ne _ hmap hne]
       exact ⟨rfl, QR.nullVoidConv ev2⟩
     have hok' : ((u == b || (u == .void && !funTy b) || (b == .void && !funTy u)) &&
-        (q.const || !r'.const)) = true := by
+        ((q.const || !r'.const) && (q.volatile || !r'.volatile))) = true := by
       have : nv0 = false := by
         cases e : nv0
         · rfl
         · exact absurd (hnv e) hn
-      simpa [ptrAsg, hne, this] using hok
+      simpa [ptrAsg, hne, this, and_assoc] using hok
     rw [Bool.and_eq_true] at hok'
     -- a pointer to a function is converted only to its own type
     have hfu : funTy u = false := by
@@ -4646,7 +4745,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
         · simp [funTy] at hfu
         · rw [hfu] at h; cases h
       subst hb
-      rcases objTy_ptr.1 hw with ⟨-, h | h⟩ | ⟨rfl, -⟩
+      rcases objTy_ptr.1 hw with (h | h) | ⟨rfl, -⟩
       · subst h; simp [funTy] at hfu
       · rw [fnTy_objTy hfn] at h; cases h
       · exact hne rfl
@@ -4657,7 +4756,7 @@ theorem QR.ptrConvert (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} {s : Elab.St} {
         cases hfu
     have hu' : (u == .void || objTy σ.tags u) = true := by
       rcases hu with rfl | h <;> simp [*]
-    rw [convertTo_vptr t2 hne hok'.1 hu' hok'.2 (objTy_ptr_vol hw)] at h3
+    rw [convertTo_vptr t2 hne hok'.1 hu' hok'.2] at h3
     simp only [Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     rw [ptrConvRun_ne _ hmap hne]
@@ -4842,7 +4941,7 @@ theorem qmap_const {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV
   simp [qmap, h, hg, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 theorem primNames_specs : ∀ {ss : List Ast.Spec} {ks : List String}, primNames ss = some ks →
-    primSpecs ss = some (ks, false)
+    primSpecs ss = some (ks, {})
   | [], ks, h => by cases h; rfl
   | .prim k :: ss, ks, h => by
     simp only [primNames, Option.map_eq_some_iff] at h
@@ -4862,7 +4961,7 @@ theorem lookup_memP {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} :
 
 theorem castPrims_ty : ∀ x ∈ castPrims, primTy x.1 = some x.2 := by decide +kernel
 
-theorem castNum_ty {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
+theorem castNum_ty {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
     {tn : Ast.TypeName} {t : CType} (h : castNum tn = some t) :
     ltyName st td tn = some t ∧ ArithTy t := by
   unfold castNum at h
@@ -4885,7 +4984,7 @@ theorem castNum_ty {st : String → Option (CompositeKind × String)} {td : Stri
 theorem qval_rv {e : Ast.Expr} {t : CType} (hq : qty dm σ e = some (.rv t)) {m : Mem} {v : SV}
     (h : qrun dm σ m e = .ok (v, m, {})) : (qrun dm σ m e >>= qconv dm σ (qty dm σ e)) = .ok (v, m, {}) := by
   rw [h, hq]
-  simp [qconv, lconv, rdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
+  simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 /-- A cast between arithmetic types, one of them a floating type
 (`castRun`). -/
@@ -5460,7 +5559,7 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
   | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hts, hA => by
     obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
     simp only [qtyArgs, Bool.and_eq_true] at hq
-    obtain ⟨hq1, hq2⟩ := hq
+    obtain ⟨⟨hq1, -⟩, hq2⟩ := hq
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
     rw [hqa] at hq1
@@ -5641,12 +5740,12 @@ theorem elab_derefFn (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {ce c : C
     simp only [Option.some.injEq] at hvt
     have hno : objTy σ.tags t = false := by cases t <;> simp_all [funTy, objTy]
     simp only [qty, hq, show ("*" : String) ≠ "&" by decide, ite_false, ite_true, hvt, hno,
-      Bool.false_eq_true, Option.ite_none_right_eq_some, Option.some.injEq] at ht
+      Bool.false_and, Bool.false_eq_true, Option.ite_none_right_eq_some, Option.some.injEq] at ht
     obtain ⟨-, rfl⟩ := ht
     have hw := (qty_wf e hq).vt
     rw [hvt] at t1 ev1 hw
     obtain rfl : q = {} := by
-      rcases objTy_ptr.1 hw with ⟨-, rfl | h⟩ | ⟨h, -⟩
+      rcases objTy_ptr.1 hw with (rfl | h) | ⟨h, -⟩
       · cases hf'
       · rw [hno] at h; cases h
       · exact h

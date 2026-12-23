@@ -215,7 +215,7 @@ def retOk (e : Ast.Expr) : Bool :=
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer q u, .pointer .. =>
       ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
-    | .composite .., .composite .. => σ.ret == cl.vt
+    | .composite .., .composite .. => σ.ret == cl.vt && aggFree σ (some cl)
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
@@ -244,7 +244,7 @@ identifiers, which denote the same but for where the objects are: the
 same, where those of the expressions of its list are. -/
 theorem qty_lit_congr {dm : DataModel} {σ σ' : PEnv}
     (hid : ∀ y, (σ'.ids y).map PDen.erase = (σ.ids y).map PDen.erase) (ht : σ'.tags = σ.tags)
-    (hb : σ'.bits = σ.bits) (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e)
+    (hb : σ'.bits = σ.bits) (hq : σ'.cq = σ.cq) (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e)
     (hv : ∀ e, voidNull dm σ' e = voidNull dm σ e)
     {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
     (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) → qtyTab dm σ' items = qtyTab dm σ items) :
@@ -264,7 +264,7 @@ theorem qty_lit_congr {dm : DataModel} {σ σ' : PEnv}
     repeat' split
     all_goals simp_all
   rw [qty, qty]
-  simp only [linitIOkQ_congr he ht hb hs hn hv, ht]
+  simp only [linitIOkQ_congr he ht hb hq hs hn hv, ht]
   rcases hd : d.name? with _ | y
   · rfl
   · have := hid y
@@ -322,26 +322,26 @@ the value of an integer constant expression with the identifiers `σ` in
 scope (`iceT`, §6.6p6). -/
 def lsizeT (σ : PEnv) (e : Ast.Expr) : Option Int := (litSize e).or ((iceT dm σ e).map (·.2))
 
-/-- The type of a parameter declared with the type `tc.1`, `const`-qualified
-or not (`tc.2`) (§6.7.6.3p7), without its own qualifier, which is not part
+/-- The type of a parameter declared with the type `tc.1` and the
+qualifiers `tc.2` (§6.7.6.3p7), without its own qualifiers, which are not part
 of the type of the function (§6.7.6.3p15; `lqual`): an array type (named by a typedef name,
 §6.7.8p3), of elements of an integer or pointer type, is adjusted to a
-pointer to the element type, whose elements are `const`-qualified if the
-array's are (§6.7.3p9), the pointer itself not `const`-qualified; a
+pointer to the element type, with the qualifiers of the array's elements
+(§6.7.3p9), the pointer itself not qualified; a
 function type (named by a typedef name) is adjusted to a pointer to the
 function type (§6.7.6.3p8);
 another type is the type of the parameter. -/
-def ladjust : CType × Bool → Option CType
-  | (.array e _, c) => if scalarTy e then some (.pointer { const := c } e) else none
-  | (.function r ps v, c) => if c then none else some (.pointer {} (.function r ps v))
+def ladjust : CType × Qual → Option CType
+  | (.array e _, c) => if scalarTy e then some (.pointer c.quals e) else none
+  | (.function r ps v, c) => if c ≠ {} then none else some (.pointer {} (.function r ps v))
   | (t, _) => some t
 
-/-- Whether a parameter declared with the type `tc.1`, `const`-qualified if
-`tc.2`, is `const`-qualified (§6.7.3p6): the pointer to which an array type
-is adjusted is not, as the qualifier is that of the elements (§6.7.3p9,
-§6.7.6.3p7), nor that to which a function type is. -/
-def lqual : CType × Bool → Bool
-  | (.array .., _) | (.function .., _) => false
+/-- The qualifiers of a parameter declared with the type `tc.1` and the
+qualifiers `tc.2` (§6.7.3p6): the pointer to which an array type
+is adjusted has none, as the qualifiers are those of the elements
+(§6.7.3p9, §6.7.6.3p7), nor has that to which a function type is. -/
+def lqual : CType × Qual → Qual
+  | (.array .., _) | (.function .., _) => {}
   | (_, c) => c
 
 /-- Whether a function may return the type `t`: no array or function type
@@ -376,7 +376,7 @@ whose qualifiers are `const` (`ptrDecl`), either
   `const`-qualified (§6.7.6.3p7), so `int []` declares an `int *`.
 The identifier, if any, has function prototype scope (§6.2.1p4) and does
 not matter. -/
-def lprotoParam (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+def lprotoParam (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     Ast.Param → Option CType
   | .mk specs (.mk ptrs d) =>
     match d, lbaseP st td specs ptrs with
@@ -385,7 +385,7 @@ def lprotoParam (st : String → Option (CompositeKind × String)) (td : String 
     | .array (.ident _) [] sz, some tc0 | .array .none [] sz, some tc0 =>
       let tc := ptrDecl tc0 ptrs
       if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && protoSize sz then
-        some (.pointer { const := tc.2 } tc.1)
+        some (.pointer tc.2.quals tc.1)
       else none
     | _, _ => none
 
@@ -399,7 +399,7 @@ def paramIdent : Ast.Param → Option String
 `void`, for no parameters (§6.7.6.3p10), or parameter declarations
 (`lprotoParam`). An empty list declares no prototype (§6.7.6.3p14) and is
 not of the fragment. The types of the parameters. -/
-def lprotoParams (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+def lprotoParams (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     List Ast.Param → Option (List CType)
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
@@ -412,7 +412,7 @@ give for the return type (§6.7.6.3p5), but the
 parameters may be unnamed (`lprotoParams`); those that are named have
 distinct identifiers (§6.7p3). The identifier, the return type and the
 parameter types. -/
-def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) :
     Ast.Declarator → Option (String × CType × List CType)
   | .mk ptrs (.func (.ident x) params false) =>
@@ -432,7 +432,7 @@ def lprotoDecl (st : String → Option (CompositeKind × String)) (td : String �
 declarators `ptrs` and the parameter type list `pps` of a function
 declarator give (§6.7.6.3p5), as those of a function declaration of the
 fragment do (`lprotoDecl`, in which the identifier does not matter). -/
-def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) (ptrs : List (List String)) (pps : List Ast.Param) : Option CType :=
   (lprotoDecl st td specs (.mk ptrs (.func (.ident "") pps false))).map fun r =>
     .function r.2.1 r.2.2 false
@@ -447,15 +447,15 @@ def lfnTy (st : String → Option (CompositeKind × String)) (td : String → Op
   prototype, `T (*x)(params)` or `T (*x[n])(params)`: of the function type
   `lfnTy` (§6.7.6.3p5), so a pointer to such a function, an array of them,
   or a pointer to such a pointer.
-Its identifier, its type, and whether that type is `const`-qualified. -/
+Its identifier, its type, and the qualifiers of that type. -/
 def ldeclr1 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
-    Ast.Declarator → Option (String × CType × Bool)
+    (td : String → Option (CType × Qual)) (specs : List Ast.Spec) :
+    Ast.Declarator → Option (String × CType × Qual)
   | .mk ptrs (.func (.paren (.mk (q :: qs) dd)) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
       if (q :: qs).all (·.all (· == "const")) then
-        let tc := ptrDecl (ft, false) (q :: qs)
+        let tc := ptrDecl (ft, {}) (q :: qs)
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
     | none => none
@@ -487,13 +487,13 @@ def lptrArr (sz : Ast.Expr → Option Int) :
 
 /-- The declaration specifiers `specs`, which name a type, and a declarator
 of a declaration of the fragment (§6.7.6): one that `ldeclr1` reads, or a
-pointer to an array, `T (*x)[n]` (`lptrArr`), whose elements are
-`const`-qualified where the specifiers and the pointer declarators before
-the parentheses say so (§6.7.3p9). Its identifier, its type, and whether
-that type is `const`-qualified. -/
+pointer to an array, `T (*x)[n]` (`lptrArr`), whose elements have the
+qualifiers that the specifiers and the pointer declarators before
+the parentheses give (§6.7.3p9). Its identifier, its type, and the
+qualifiers of that type. -/
 def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) (d : Ast.Declarator) :
-    Option (String × CType × Bool) :=
+    (td : String → Option (CType × Qual)) (specs : List Ast.Spec) (d : Ast.Declarator) :
+    Option (String × CType × Qual) :=
   match ldeclr1 sz st td specs d with
   | some r => some r
   | none =>
@@ -515,8 +515,8 @@ def ldeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind
 
 /-- What a pointer to an array reads (`ldeclr`). -/
 theorem ldeclr_some {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {r : String × CType × Bool} (h : ldeclr sz st td specs d = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Qual} (h : ldeclr sz st td specs d = some r) :
     ldeclr1 sz st td specs d = some r ∨
     ∃ ptrs dd tc0 t q qs d', d = .mk ptrs dd ∧ lbaseP st td specs ptrs = some tc0 ∧
       ptrs.all (·.all (· == "const")) = true ∧
@@ -549,12 +549,12 @@ theorem ldeclr_some {sz : Ast.Expr → Option Int} {st : String → Option (Comp
 declaration of the fragment (§6.7.8): a declarator of a declaration of an
 object (`ldeclr`), or that of a function with a prototype, `T x(params)`,
 which gives a function type (`lfnTy`, §6.7.6.3p5). The identifier, the type
-it names, and whether that type is `const`-qualified. -/
+it names, and the qualifiers of that type. -/
 def ltdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (specs : List Ast.Spec) :
-    Ast.Declarator → Option (String × CType × Bool)
+    (td : String → Option (CType × Qual)) (specs : List Ast.Spec) :
+    Ast.Declarator → Option (String × CType × Qual)
   | .mk ptrs (.func (.ident x) pps false) =>
-    (lfnTy st td specs ptrs pps).map fun t => (x, t, false)
+    (lfnTy st td specs ptrs pps).map fun t => (x, t, {})
   | d => ldeclr sz st td specs d
 
 /-- A declaration of the fragment (§6.7): declaration specifiers that
@@ -563,11 +563,11 @@ the typedef names `td`), an identifier with pointer and array
 declarators, or a pointer to a function, whose array sizes are integer
 constant expressions, whose values `sz` gives (`lsizeT`, §6.6p6).
 Its identifier, type,
-whether it is `const`-qualified, and its initializer, without the braces
+the qualifiers of the type, and its initializer, without the braces
 the initializer of a scalar may be enclosed in (§6.7.9p11, `unbrace`). -/
 def ldecl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) :
-    Ast.Decl → Option (String × CType × Bool × Option Ast.Init)
+    (td : String → Option (CType × Qual)) :
+    Ast.Decl → Option (String × CType × Qual × Option Ast.Init)
   | .decl specs [⟨d, init⟩] =>
     (ldeclr sz st td specs d).map fun (x, t, c) => (x, t, c, init.map (unbraceAt t))
   | _ => none
@@ -576,9 +576,9 @@ def ldecl (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind 
 scope `st`: declaration specifiers that name a type and one
 member declarator without a width (§6.7.2.1p9), as in a declaration of the
 fragment (`ldeclr`), with array sizes that `sz` gives. Its
-identifier, its type, and whether it is `const`-qualified (§6.7.3). -/
-def lmember (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
-    Ast.StructDecl → Option (String × CType × Bool)
+identifier, its type, and its qualifiers (§6.7.3). -/
+def lmember (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
+    Ast.StructDecl → Option (String × CType × Qual)
   | .field specs [.mk d none] => ldeclr sz st td specs d
   | _ => none
 
@@ -587,10 +587,10 @@ declaration of the fragment (§6.7.2.1p1): as in a declaration of the
 fragment (`ldeclr`), so that a member may be a pointer to a function; or
 of the real floating type the specifiers name (`lmbase`), an identifier
 with pointer declarators whose qualifiers are `const` and array
-declarators (`ldirect`, whose sizes `sz` gives). Its identifier, its type, and whether it is
-`const`-qualified (§6.7.3). -/
-def lmdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
-    (specs : List Ast.Spec) (d : Ast.Declarator) : Option (String × CType × Bool) :=
+declarators (`ldirect`, whose sizes `sz` gives). Its identifier, its type, and its
+qualifiers (§6.7.3). -/
+def lmdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
+    (specs : List Ast.Spec) (d : Ast.Declarator) : Option (String × CType × Qual) :=
   match ldeclr sz st td specs d with
   | some r => some r
   | none =>
@@ -611,10 +611,10 @@ psABI's), which needs members (§6.7.2.1p8) of distinct names
 (§6.7.2.1p1, §6.2.3p1), none a name of the implementation, which begin
 with `.` (`isRunMember`, `isAnonMember`), of object types of the
 fragment, which are complete (§6.7.2.1p3), and a type not complete yet, whose core tag is not one the
-implementation gives its own types (`implTag`). A member declared
-`const` is `const`-qualified (§6.7.3). -/
+implementation gives its own types (`implTag`). A member has the
+qualifiers it is declared with (§6.7.3). -/
 def PEnv.defineTag (dm : DataModel) (σ : PEnv) (k : CompositeKind) (c : String)
-    (ms : List (String × CType × Bool)) : Option PEnv :=
+    (ms : List (String × CType × Qual)) : Option PEnv :=
   if !implTag c && ms.all (fun m => objTy σ.tags m.2.1 && !Elab.isRunMember m.1 &&
       !m.1.startsWith ".") then
     (TypeEnv.define dm σ.tags
@@ -622,7 +622,7 @@ def PEnv.defineTag (dm : DataModel) (σ : PEnv) (k : CompositeKind) (c : String)
       fun E => { σ with
         tags := E
         cq := fun k' tg f =>
-          if k' = k ∧ tg = c then ((ms.lookup f).map (·.2)).getD false else σ.cq k' tg f }
+          if k' = k ∧ tg = c then ((ms.lookup f).map (·.2)).getD {} else σ.cq k' tg f }
   else none
 
 /-- The identifiers `σ` in a block after `struct x` or `union x` (`k`) is
@@ -669,26 +669,26 @@ def tagOf : Option String → String
   | none => Elab.anonTag
 
 /-- A member declaration of the fragment (§6.7.2.1p1, p9): an ordinary
-member `x` of type `t`, `const`-qualified or not (§6.7.3); a
+member `x` of type `t` with the qualifiers `c` (§6.7.3); a
 bit-field of the declared type `k` and the width `w`, with a name or
 without (§6.7.2.1p4, p12), `const`-qualified or not; or an anonymous
 structure or union of the
 type `t` (§6.7.2.1p13), whose members are members of the type that
 contains it, `const`-qualified or not (then they are, §6.5.2.3p3); or a flexible array member `x`, an array of unknown size
-of elements of type `t`, `const`-qualified or not (§6.7.2.1p18). But for a
+of elements of type `t` with the qualifiers `c` (§6.7.2.1p18). But for a
 bit-field, which may have none (§6.7.5p2), `a` is the strictest alignment
 of the alignment specifiers of the declaration (§6.7.5p6), or 0 if they
 ask for none. -/
 inductive LMem where
-  | plain (x : String) (t : CType) (c : Bool) (a : Nat)
+  | plain (x : String) (t : CType) (c : Qual) (a : Nat)
   | bits (x : Option String) (k : IntKind) (w : Nat) (c : Bool)
   | anon (t : CType) (c : Bool) (a : Nat)
-  | flex (x : String) (t : CType) (c : Bool) (a : Nat)
+  | flex (x : String) (t : CType) (c : Qual) (a : Nat)
 
-/-- A member declarator `x` of type `t`, `const`-qualified or not, with
+/-- A member declarator `x` of type `t` with the qualifiers `c`, with
 the alignment `a`: a flexible array member if `t` is an array of unknown
 size (§6.7.2.1p18), an ordinary member otherwise. -/
-def flexOr (x : String) (t : CType) (c : Bool) (a : Nat) : LMem :=
+def flexOr (x : String) (t : CType) (c : Qual) (a : Nat) : LMem :=
   match t with
   | .array e 0 => .flex x e c a
   | _ => .plain x t c a
@@ -747,8 +747,8 @@ theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex =
   | .flex .., h => by simp [LMem.inBlock] at h
 
 /-- The ordinary members of the member declarations `ms`: name, type and
-whether `const`-qualified. -/
-def plainsOf (ms : List LMem) : List (String × CType × Bool) :=
+qualifiers. -/
+def plainsOf (ms : List LMem) : List (String × CType × Qual) :=
   ms.filterMap fun
     | .plain x t c _ => some (x, t, c)
     | _ => none
@@ -758,28 +758,29 @@ with the tags in scope `st` (`lmember`, and bit-fields): declaration specifiers 
 `lbase`, or a real floating type) and one
 member declarator. Without a width (§6.7.2.1p9), a declarator as in a
 declaration of the fragment (`lmdeclr`): its
-identifier, its type, and whether it is `const`-qualified (§6.7.3); an
+identifier, its type, and its qualifiers (§6.7.3); an
 array of unknown size is a flexible array member (§6.7.2.1p18,
 `flexOr`). With a width, an integer constant expression (§6.7.2.1p4, `sz`), a bit-field
 of an integer type, `const`-qualified or not, with an identifier
 or without (§6.7.2.1p12). Without a declarator, an anonymous structure
-or union (§6.7.2.1p13), `const`-qualified or not: `lfields` reads the definition of a structure or
+or union (§6.7.2.1p13), `const`-qualified or not (the fragment has no
+`volatile` ones, nor `volatile` bit-fields): `lfields` reads the definition of a structure or
 union type without a tag (`ldefine`) and then the member declaration as
 with the type the name `tagOf none` names, which no tag of the source
 is (§6.4.2.1p1). The alignment specifiers of the declaration, which are not
 among the specifiers here, ask for the alignment `al`, or there are none
 (`lalign`, §6.7.5); a bit-field may have none (§6.7.5p2). -/
-def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     Ast.StructDecl → Option LMem
   | .field specs [.mk d none] =>
     (lmdeclr sz st td specs d).map fun (x, t, c) => flexOr x t c (al.getD 0)
   | .field specs [.mk (.mk [] dd) (some we)] =>
     match lbase st td specs, sz we with
     | some (.int k, q), some w =>
-      if 0 ≤ w ∧ al = none then
+      if 0 ≤ w ∧ al = none ∧ q.volatile = false then
         match dd with
-        | .ident x => some (.bits (some x) k w.toNat q)
-        | .none => some (.bits none k w.toNat q)
+        | .ident x => some (.bits (some x) k w.toNat q.const)
+        | .none => some (.bits none k w.toNat q.const)
         | _ => none
       else none
     | _, _ => none
@@ -788,7 +789,8 @@ def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Opt
     | some (_, y, _) =>
       if y = Elab.anonTag then
         match lbase st td specs with
-        | some (.composite k c, q) => some (.anon (.composite k c) q (al.getD 0))
+        | some (.composite k c, q) =>
+          if q.volatile then none else some (.anon (.composite k c) q.const (al.getD 0))
         | _ => none
       else none
     | none => none
@@ -814,7 +816,7 @@ structure LPack where
   runs : Nat := 0
   bfs : List Elab.BitField := []
   align : Nat := 1
-  flex : Option (String × CType × Bool) := none
+  flex : Option (String × CType × Qual) := none
   falign : Nat := 1
   cqs : List String := []
 
@@ -937,7 +939,7 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
       lpack dm E u { p with flex := some (x, t, c), falign := max a al, align := max (max p.align a) (max a al) } ms
     | none => none
 
-/-- Pointers that are not `volatile` to a structure or union type,
+/-- Pointers to a structure or union type, qualified or not,
 complete or not, or to a function type, and arrays of a known positive
 length of them. A
 pointer to an incomplete type is complete itself (§6.2.5p20), so a
@@ -949,7 +951,7 @@ function may have a parameter or the result of such a pointer type
 type it points to is complete, or the use is not of the fragment
 (`qty`, `laggOk`: `objTy`). -/
 def incPtr : CType → Bool
-  | .pointer q (.composite ..) | .pointer q (.function ..) => !q.volatile
+  | .pointer _ (.composite ..) | .pointer _ (.function ..) => true
   | .array t n => n != 0 && incPtr t
   | _ => false
 
@@ -1060,12 +1062,12 @@ def flexShape (σ : PEnv) (k : CompositeKind) (ms : List LMem) : Bool :=
 the core tag `c` whose layout is `p`, if it has one (`PEnv.flex`,
 §6.7.2.1p18): it is at the first offset after the other members
 (`structOffsets`, with the types `E`) that the alignment of its elements
-allows; it is not `volatile` in the fragment. -/
+allows. -/
 def flexEntry (dm : DataModel) (E : TypeEnv) (k : CompositeKind) (c : String) (p : LPack) :
     List ((CompositeKind × String) × (String × CType × Bool × Bool × Nat)) :=
   match p.flex with
   | some (x, t, q) =>
-    [((k, c), x, t, q, false,
+    [((k, c), x, t, q.const, q.volatile,
       alignUp (((structOffsets dm E p.final 0 1).map (·.2.1)).getD 0) p.falign)]
   | none => []
 
@@ -1081,8 +1083,8 @@ complete (§6.7.2.1p8), with the layout the implementation defines
 (`lpack`; `TypeEnv.define`: the offsets of the members, the size and the
 alignment, §6.7.2.1p11, p15–p17, §6.2.5p25; the psABI's), which needs a
 core tag no type has yet (§6.7.2.3p1): its bit-fields are in the
-members of the core type that hold their runs (`bits`). A member declared
-`const` is `const`-qualified (§6.7.3; `LPack.cqs`). The core tag is not one the
+members of the core type that hold their runs (`bits`). A member has the
+qualifiers it is declared with (§6.7.3; `LPack.cqs`). The core tag is not one the
 implementation gives its own types (`implTag`). -/
 def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
     (ms : List LMem) : Option PEnv :=
@@ -1095,7 +1097,7 @@ def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
           tags := E
           stags := fun z => if z = y then some (k, c) else σ.stags z
           cq := fun k' tg f =>
-            if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
+            if k' = k ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
             else σ.cq k' tg f
           bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
           flex := flexEntry dm σ.tags k c p ++ σ.flex }
@@ -1121,7 +1123,7 @@ expression, one of the alignments the implementation has, the powers of two
 up to 16, the alignment of `max_align_t` (the psABI's, §6.2.8p2, p3); or 0,
 which has no effect (§6.7.5p6). -/
 def lalignOf (dm : DataModel) (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (E : TypeEnv) : Ast.Spec → Option Nat
+    (td : String → Option (CType × Qual)) (E : TypeEnv) : Ast.Spec → Option Nat
   | .alignasT tn =>
     match ltyName st td tn with
     | some t => (sizeAlign dm E t).map (·.2)
@@ -1337,7 +1339,7 @@ constants in scope in the sizes of its arrays (§6.6p6), or, for a type without 
 without a tag declares nothing, which a declaration must (§6.7p2).
 The identifiers after the tag is declared, and the object, if any. -/
 def ltagItem (dm : DataModel) (σ : PEnv) :
-    Ast.Decl → Option (PEnv × Option (String × CType × Bool × Option Ast.Init))
+    Ast.Decl → Option (PEnv × Option (String × CType × Qual × Option Ast.Init))
   | .decl [.suRef u x] [] => some (σ.fwdTag (if u then .union else .struct) x, none)
   | .decl [.su u o members] ds =>
     match σ.defBlock dm u o members, ds with
@@ -1362,8 +1364,8 @@ declaration specifiers and one declarator without an initializer
 (`ltdeclr`), as in a declaration of an object of the fragment or of a
 function, of an object type or a function type
 of the fragment (`tdTy`). The identifier, the type it names (§6.7.8p3)
-and whether that type is `const`-qualified. -/
-def ltdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (String × CType × Bool)
+and the qualifiers of that type. -/
+def ltdef (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (String × CType × Qual)
   | .decl (.storage "typedef" :: specs) [⟨d, none⟩] =>
     match ltdeclr (lsizeT dm σ) σ.stags σ.tds specs d with
     | some (x, t, c) => if tdTy σ.tags t c then some (x, t, c) else none
@@ -1398,16 +1400,16 @@ def lstatTy (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × Ast.Decl
 /-- A declaration of the fragment in a block of an object with static
 storage duration (§6.2.4p3, §6.7.1p3): the identifiers after the type it
 defines, if any (`lstatTy`), and the object, as `ldecl` gives it: its
-identifier, its declared type, whether that is `const`-qualified, and its
+identifier, its declared type, the qualifiers of that, and its
 initializer. A function is not declared so (§6.7.1p7), as `ldecl` reads
 no declarator of a function. -/
 def lstatDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) :
-    Option (PEnv × String × CType × Bool × Option Ast.Init) :=
+    Option (PEnv × String × CType × Qual × Option Ast.Init) :=
   match lstatTy dm σ d with
   | some (σ1, d') => (ldecl (lsizeT dm σ1) σ1.stags σ1.tds d').map fun r => (σ1, r)
   | none => none
 
-theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) :
     ∃ specs dr, d = .decl (.storage "typedef" :: specs) [⟨dr, none⟩] ∧
       ltdeclr (lsizeT dm σ) σ.stags σ.tds specs dr = some (x, t, c) ∧ tdTy σ.tags t c = true := by
@@ -1428,8 +1430,8 @@ theorem ltdef_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {x : String} {t :
 /-- `void` alone, followed by a pointer declarator, names the type
 `void` (§6.7.2p2). -/
 theorem voidSpecs_lbaseP {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} (h : voidSpecs specs = true) :
-    lbaseP st td specs [[]] = some (.void, false) := by
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} (h : voidSpecs specs = true) :
+    lbaseP st td specs [[]] = some (.void, {}) := by
   unfold voidSpecs at h
   split at h
   · have : primTy ["void"] = none := by decide
@@ -1438,7 +1440,7 @@ theorem voidSpecs_lbaseP {st : String → Option (CompositeKind × String)}
 
 /-- The specifiers of a function declaration of the fragment name a type. -/
 theorem lprotoDecl_lbaseP {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {r : String × CType × List CType} (h : lprotoDecl st td specs d = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold lprotoDecl at h
@@ -1456,8 +1458,8 @@ theorem lprotoDecl_lbaseP {st : String → Option (CompositeKind × String)}
   · cases h
 
 theorem ldeclr1_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {r : String × CType × Bool} (h : ldeclr1 sz st td specs d = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Qual} (h : ldeclr1 sz st td specs d = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold ldeclr1 at h
   split at h
@@ -1472,16 +1474,16 @@ theorem ldeclr1_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (C
 
 /-- The specifiers of a declaration of the fragment name a type. -/
 theorem ldeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {r : String × CType × Bool} (h : ldeclr sz st td specs d = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Qual} (h : ldeclr sz st td specs d = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   rcases ldeclr_some h with h | ⟨ptrs, dd, tc0, t, q, qs, d', rfl, hb, -⟩
   · exact ldeclr1_lbaseP h
   · exact ⟨_, _, hb⟩
 
 theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
-    {r : String × CType × Bool} (h : ltdeclr sz st td specs d = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {r : String × CType × Qual} (h : ltdeclr sz st td specs d = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold ltdeclr at h
   split at h
@@ -1491,9 +1493,9 @@ theorem ltdeclr_lbaseP {sz : Ast.Expr → Option Int} {st : String → Option (C
   · exact ldeclr_lbaseP h
 
 theorem ldecl_lbaseP {sz : Ast.Expr → Option Int}
-    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
+    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
     {specs : List Ast.Spec} {ds : List Ast.InitDeclarator}
-    {r : String × CType × Bool × Option Ast.Init} (h : ldecl sz st td (.decl specs ds) = some r) :
+    {r : String × CType × Qual × Option Ast.Init} (h : ldecl sz st td (.decl specs ds) = some r) :
     ∃ ps tc, lbaseP st td specs ps = some tc := by
   unfold ldecl at h
   split at h
@@ -1507,7 +1509,7 @@ theorem ldecl_lbaseP {sz : Ast.Expr → Option Int}
 /-- A declaration with a storage-class specifier first is not one of an
 object of the fragment (`ldecl`). -/
 theorem ldecl_storage (sz : Ast.Expr → Option Int)
-    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (k : String) (specs : List Ast.Spec) (ds : List Ast.InitDeclarator) :
     ldecl sz st td (.decl (.storage k :: specs) ds) = none := by
   rcases h : ldecl sz st td (.decl (.storage k :: specs) ds) with _ | r
@@ -1516,9 +1518,9 @@ theorem ldecl_storage (sz : Ast.Expr → Option Int)
     simp [lbaseP, lbase, primSpecs, suSpecs, tdSpecs, enumSpecs] at hb
 
 /-- A typedef declaration is not a declaration of an object. -/
-theorem ldecl_ltdef {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Bool}
+theorem ldecl_ltdef {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × CType × Qual}
     (h : ltdef dm σ d = some r) (sz : Ast.Expr → Option Int)
-    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     ldecl sz st td d = none := by
   unfold ltdef at h
   split at h
@@ -1528,7 +1530,7 @@ theorem ldecl_ltdef {dm : DataModel} {σ : PEnv} {d : Ast.Decl} {r : String × C
 /-- A type that specifiers and declarators give without typedef names they
 give with them (§6.7.8p3). -/
 theorem lprotoParam_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {p : Ast.Param} {t : CType}
+    {td : String → Option (CType × Qual)} {p : Ast.Param} {t : CType}
     (h : lprotoParam st (fun _ => none) p = some t) : lprotoParam st td p = some t := by
   obtain ⟨specs, ptrs, d⟩ := p
   rcases hb : lbaseP st (fun _ => none) specs ptrs with _ | tc
@@ -1553,7 +1555,7 @@ theorem mapM_mono {α β : Type} {f g : α → Option β} (hm : ∀ a b, f a = s
     exact ⟨b, hm a b hb, L', mapM_mono hm hL, rfl⟩
 
 theorem lprotoParams_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {ps : List Ast.Param} {L : List CType}
+    {td : String → Option (CType × Qual)} {ps : List Ast.Param} {L : List CType}
     (h : lprotoParams st (fun _ => none) ps = some L) : lprotoParams st td ps = some L := by
   unfold lprotoParams at h ⊢
   split at h
@@ -1562,7 +1564,7 @@ theorem lprotoParams_noTd {st : String → Option (CompositeKind × String)}
   · exact mapM_mono (fun _ _ => lprotoParam_noTd) h
 
 theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {r : String × CType × List CType} (h : lprotoDecl st (fun _ => none) specs d = some r) :
     lprotoDecl st td specs d = some r := by
   unfold lprotoDecl at h ⊢
@@ -1594,7 +1596,7 @@ theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
   · cases h
 
 theorem lfnTy_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {ptrs : List (List String)}
     {pps : List Ast.Param} {t : CType} (h : lfnTy st (fun _ => none) specs ptrs pps = some t) :
     lfnTy st td specs ptrs pps = some t := by
   obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.1 h
@@ -1742,7 +1744,7 @@ def PEnv.ecsIn (σ : PEnv) (x : String) : String → Option Int :=
 theorem PEnv.ecsIn_congr {σ τ : PEnv} (h : σ.ecs = τ.ecs) (x : String) : σ.ecsIn x = τ.ecsIn x := by
   unfold PEnv.ecsIn; rw [h]
 
-theorem PEnv.bind_obj_ecs (σ : PEnv) (x : String) (t : CType) (c : Bool) (p : Pointer) :
+theorem PEnv.bind_obj_ecs (σ : PEnv) (x : String) (t : CType) (c : Qual) (p : Pointer) :
     (σ.bind x (.obj t c p)).ecs = σ.ecsIn x := by
   rw [PEnv.bind_ecs]; rfl
 
@@ -1795,7 +1797,7 @@ theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
   · cases h
 
 theorem lstatDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
+    {r : String × CType × Qual × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
     ∃ d', lstatTy dm σ d = some (σ1, d') ∧ ldecl (lsizeT dm σ1) σ1.stags σ1.tds d' = some r := by
   unfold lstatDecl at h
   split at h
@@ -1968,7 +1970,7 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
         tags := E
         stags := fun z => if z = y then some (k, c) else σ.stags z
         cq := fun k' tg f =>
-          if k' = k ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
+          if k' = k ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
           else σ.cq k' tg f
         bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
         flex := flexEntry dm σ.tags k c p ++ σ.flex } := by
@@ -2461,7 +2463,7 @@ theorem PEnv.fwdTag_fresh {σ : PEnv} {k : CompositeKind} {x : String} (h : x �
   simp only [PEnv.fwdTag, h, ite_false]; rfl
 
 theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (c : String)
-    (ms : List (String × CType × Bool)) :
+    (ms : List (String × CType × Qual)) :
     (σ.withTy τ).defineTag dm k c ms = (τ.defineTag dm k c ms).map σ.withTy := by
   unfold PEnv.defineTag
   simp only [PEnv.withTy_tags]
@@ -2670,7 +2672,7 @@ theorem ltagItem_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.S
 
 /-- A declaration of a tag declares no ordinary identifier (§6.2.3p1). -/
 theorem ltagItem_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {o : Option (String × CType × Bool × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
+    {o : Option (String × CType × Qual × Option Ast.Init)} (h : ltagItem dm σ d = some (σ1, o)) :
     σ1.ids = σ.ids := by
   have h2 := ltagItem_withTy dm σ σ d (.refl σ)
   rw [PEnv.withTy_self, h] at h2
@@ -2686,7 +2688,7 @@ theorem lstatTy_eq {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
   · exact PEnv.defBlock_eq hb
 
 theorem lstatDecl_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
+    {r : String × CType × Qual × Option Ast.Init} (h : lstatDecl dm σ d = some (σ1, r)) :
     σ1.ids = σ.ids := by
   obtain ⟨d', h1, -⟩ := lstatDecl_some h
   rw [lstatTy_eq h1]; rfl
@@ -2868,7 +2870,7 @@ theorem tagsS_eq (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt),
   | σ, .expr _ | σ, .goto _ | σ, .continue | σ, .break | σ, .return _ => rfl
 
 theorem PEnv.defineTag_bits {dm : DataModel} {σ σ1 : PEnv} {k : CompositeKind} {c : String}
-    {ms : List (String × CType × Bool)} (h : σ.defineTag dm k c ms = some σ1) : σ1.bits = σ.bits := by
+    {ms : List (String × CType × Qual)} (h : σ.defineTag dm k c ms = some σ1) : σ1.bits = σ.bits := by
   unfold PEnv.defineTag at h
   split at h
   · obtain ⟨E, -, rfl⟩ := Option.map_eq_some_iff.1 h; rfl
@@ -2915,12 +2917,12 @@ theorem tagsS_scope (dm : DataModel) : ∀ (σ : PEnv) (s : Ast.Stmt),
 
 /-! ### What a declaration of each kind declares (`scopeD`) -/
 
-theorem scopeD_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+theorem scopeD_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     {i : Option Ast.Init} (h : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, i)) :
     scopeD dm σ d = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default) := by
   simp only [scopeD, h]
 
-theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.tdef t c) := by
   obtain ⟨specs, dr, rfl, -⟩ := ltdef_some h
   simp only [scopeD, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, h, Option.map_some]
@@ -3089,16 +3091,38 @@ def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except
       lleaves dm σ p ls m
     | none => .ok m
 
+/-- Whether the identifier `x` denotes an object of a volatile type
+(§6.7.3p7). -/
+def PEnv.volId (σ : PEnv) (x : String) : Bool :=
+  match σ.ids x with
+  | some (.obj _ c _) => c.volatile
+  | _ => false
+
+/-- The initialization of the volatile object of the integer type `k` at `p`
+with the expression `e` (§6.7.9p11), as `linit`. An automatic object is
+initialized while the program runs (§6.2.4p6), and the implementation
+performs the initialization of a volatile one as an access to it, which
+§6.7.3p7 leaves to it: a store of its value, as by assignment (`vasgn`). -/
+def linitV (σ : PEnv) (m : Mem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
+  (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
+    (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e)
+    (fun m p v => vasgn dm k m p v) m).map (·.2.1)
+
 /-- What reaching the declaration of the object `x` of type `t` at `p`
 with the initializer `i` does to it (§6.8p3, §6.2.4p6): it initializes
-it, as `linitI` says. The declaration of the object of a compound
+it, as `linitI` says, or `linitV` for a volatile object. The declaration of the object of a compound
 literal (`Ast.litDecl`) does nothing: that object is initialized each
 time the literal is reached, not the declaration (§6.2.4p6: "each time
 the declaration or compound literal is reached"), and keeps its value
 until then. -/
 def linitD (σ : PEnv) (m : Mem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     Except Err Mem :=
-  if Elab.isLitName x then .ok m else linitI dm σ m t p i
+  if Elab.isLitName x then .ok m
+  else if σ.volId x then
+    match t, i with
+    | .int k, .expr e => linitV dm σ m k p e
+    | _, _ => .ok m
+  else linitI dm σ m t p i
 
 /-- Whether the initializer `i` may initialize an object of type `t`: an
 expression as `linitOk` says, or a list for an array, a structure or a
@@ -3111,7 +3135,7 @@ structures and unions as `lwholeOk` says. A leaf of a
 bit-field needs the implementation's own object (`lleaves`); a bit-field
 in an element of an array is not of the fragment (`lmemPath`). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOk dm σ t e
+  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -3123,8 +3147,17 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome && lmemPath l.path
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
+      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
     | none => false
+
+/-- Whether the initializer `i` may initialize the automatic object `x` of
+type `t` (`linitIOk`); a volatile object is of the fragment with an
+initializer only if it is of integer type (`linitV`). -/
+def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
+  linitIOk dm σ t i && (!σ.volId x || match t, i with
+    | .int _, .expr _ => true
+    | _, _ => false)
 
 /-- An initializer of an object with static storage duration of the
 fragment of the type `t`, of the structure and union types `E`: not an
@@ -3202,7 +3235,7 @@ theorem lstatItem_ret {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
 the block allocates (`ldecl`). -/
 theorem ldecl_lstatItem {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : lstatItem dm σ d = some σ1) (sz : Ast.Expr → Option Int)
-    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+    (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     ldecl sz st td d = none := by
   obtain ⟨specs, ds, rfl⟩ := lstatItem_storage h
   exact ldecl_storage sz st td _ _ _
@@ -3338,7 +3371,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
         lstmtOk (σ.enter.bind x (.obj t k default)) b)
     | some (x, t, k, some i) =>
       ldeclOk dm σ.enter x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) &&
-        linitIOk dm (σ.enter.bind x (.obj t k default)) (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
+        linitDOk dm (σ.enter.bind x (.obj t k default)) x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
         (c.all (pcondOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) k default))) &&
           st.all (peffOk dm (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) k default))) &&
           lstmtOk (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) k default)) b)
@@ -3366,7 +3399,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
       ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
       ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) &&
-        linitIOk dm (σ.bind x (.obj t c default)) (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
+        linitDOk dm (σ.bind x (.obj t c default)) x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
         litemsOk (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c default)) rest
     | none =>
       match ltagItem dm σ d with
@@ -3376,7 +3409,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
           litemsOk (σ1.bind x (.obj t c default)) rest
       | some (σ1, some (x, t, c, some i)) =>
         ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) &&
-          linitIOk dm (σ1.bind x (.obj t c default)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) i &&
+          linitDOk dm (σ1.bind x (.obj t c default)) x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) i &&
           litemsOk (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) c default)) rest
       | none =>
         match lenumDecl dm σ d with

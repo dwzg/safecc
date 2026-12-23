@@ -63,12 +63,12 @@ theorem lcconv_ok {c : Option Cl} {v w : LCV} (h : lcconv c v = some w) :
   unfold lcconv at h
   rcases c with _ | ⟨t, q⟩ | t
   · cases h
-    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
+    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
   · cases t <;> simp at h
     cases h
-    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
+    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
   · cases h
-    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
+    exact ⟨rfl, fun m sv => by simp [qconv, lconv, rdOf, vrdOf, vrdMem, lift, Except.mapError, bind, Except.bind, pure, Except.pure]⟩
 
 theorem LMemOk.at {m : Mem} (hm : LMemOk dm ptrs tab fns m) {y : String} {sz al : Nat}
     (h : tab y = some (sz, al)) : ∃ id a, (ptrs y).prov = .alloc id ∧
@@ -958,7 +958,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
     obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .int k) (cmp := false)
       (g := fun m2 p v => do
         let m' ← pstore dm σ m2 (.int k) p (.int (dm.convert k v.toInt))
-        let w ← lconv dm σ m' (some (.lv (.int k) false)) (.ptr p)
+        let w ← lconv dm σ m' (some (.lv (.int k) {})) (.ptr p)
         pure (w, m')) (w := .int n) h1 h2
       (by
         simp only [SV.toPtr_ptr, pstore, SV.toInt_int, lsalign] at hst ⊢
@@ -982,7 +982,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
     obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .pointer q' u) (cmp := false)
       (g := fun m2 p v => do
         let m' ← pstore dm σ m2 (.pointer q' u) p v
-        let w ← lconv dm σ m' (some (.lv (.pointer q' u) false)) (.ptr p)
+        let w ← lconv dm σ m' (some (.lv (.pointer q' u) {})) (.ptr p)
         pure (w, m')) (w := .ptr n) h1 h2
       (by
         simp only [SV.toPtr_ptr, pstore] at ⊢
@@ -1002,7 +1002,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
     obtain ⟨fp, hq'⟩ := qstore_of (dm := dm) (σ := σ) (t := .float k) (cmp := false)
       (g := fun m2 p v => do
         let m' ← pstore dm σ m2 (.float k) p v
-        let w ← lconv dm σ m' (some (.lv (.float k) false)) (.ptr p)
+        let w ← lconv dm σ m' (some (.lv (.float k) {})) (.ptr p)
         pure (w, m')) (w := .flt k (Mem.leValue vs)) h1 h2
       (by
         simp only [SV.toPtr_ptr, pstore] at ⊢
@@ -1349,7 +1349,7 @@ theorem linitObjs_init (hs : PSane dm) {frame : String → Nat} {tu : Ast.TransU
     · cases hu
   simp only [lunitOk, Bool.and_eq_true, List.all_eq_true] at hc
   obtain ⟨m1, h, -⟩ := linitObjs_prog hs os (LMemOk.init hi hz hos hx)
-    (fun o ho x g r ps hx => hfn g (hfs o ho x g r ps hx)) hc.2
+    (fun o ho x g r ps hx => hfn g (hfs o ho x g r ps hx)) hc.1.2
   exact ⟨m1, h⟩
 
 end

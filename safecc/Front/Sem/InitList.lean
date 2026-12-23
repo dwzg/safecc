@@ -91,7 +91,7 @@ def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × 
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)
-      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m')) m).map (·.2.1)
 
 /-- The zero of a scalar type: `0`, the positive zero of a floating type,
@@ -679,7 +679,7 @@ def lokQ (Q : Ast.Expr → Option Cl) (t : CType) (e : Ast.Expr) : Bool :=
 classifications `Q`, may initialize an object of type `t`, as `linitIOk`
 says. -/
 def linitIOkQ (Q : Ast.Expr → Option Cl) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOkQ dm σ Q t e
+  | .expr e => linitOkQ dm σ Q t e && aggFree σ (Q e)
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -691,7 +691,8 @@ def linitIOkQ (Q : Ast.Expr → Option Cl) (t : CType) : Ast.Init → Bool
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome && lmemPath l.path
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
+      ls0.all fun l => l.pk.isSome || aggFree σ (Q l.e)
     | none => false
 
 /-- The store `lstore` makes, with its accesses but the store itself
@@ -705,7 +706,7 @@ def lstoreF (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoo
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)
         | _ => v)
-      let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m')) m).map fun r => (r.2.1, { r.2.2 with pend := r.2.2.pend.drop 1 })
 
 /-- The value a leaf gives its scalar, as `lval`, where `V` gives the
@@ -775,7 +776,7 @@ def linitF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (SV
 enumeration constants, the types and whether the implementation's object
 is in scope. -/
 theorem linitIOkQ_congr {dm : DataModel} {σ σ' : PEnv} (he : σ'.ecs = σ.ecs) (ht : σ'.tags = σ.tags)
-    (hb : σ'.bits = σ.bits) (hs : (scratchPtr σ').isSome = (scratchPtr σ).isSome)
+    (hb : σ'.bits = σ.bits) (hq : σ'.cq = σ.cq) (hs : (scratchPtr σ').isSome = (scratchPtr σ).isSome)
     (hn : ∀ e, nullConst dm σ' e = nullConst dm σ e)
     (hv : ∀ e, voidNull dm σ' e = voidNull dm σ e) (Q : Ast.Expr → Option Cl) (t : CType)
     (i : Ast.Init) : linitIOkQ dm σ' Q t i = linitIOkQ dm σ Q t i := by
@@ -784,7 +785,7 @@ theorem linitIOkQ_congr {dm : DataModel} {σ σ' : PEnv} (he : σ'.ecs = σ.ecs)
   have h2 : lokQ dm σ' Q = lokQ dm σ Q := by
     funext t e; simp only [lokQ, h1]
   cases i with
-  | expr e => simp only [linitIOkQ, h1]
-  | list items b => simp only [linitIOkQ, he, ht, hb, hs, h2]
+  | expr e => simp only [linitIOkQ, h1, aggFree_congr ht hq]
+  | list items b => simp only [linitIOkQ, he, ht, hb, hs, h2, aggFree_congr ht hq]
 
 end safecc.Front.Sem

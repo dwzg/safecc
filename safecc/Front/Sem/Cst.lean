@@ -150,6 +150,21 @@ def cstOp : Ast.BinOp → Option DataModel.ArithOp
   | .bxor => some .bxor | .bor => some .bor
   | _ => none
 
+/-- The expressions whose form shows no side effect but a volatile access
+(§5.1.2.3p2): built from identifiers, integer constants, members,
+subscripts, casts, `*`, `&` and the unary and binary arithmetic operators, with
+no assignment, increment or call. For the right operand of a compound
+assignment to a volatile object the elaborator keeps the value in an
+object unless it is of this form and has no volatile access
+(`Elab.volatileOnce`). -/
+def quietE : Ast.Expr → Bool
+  | .ident _ | .const (.int ..) | .const (.char ..) => true
+  | .paren e | .member e _ _ | .cast _ e => quietE e
+  | .unary op e => (op == "*" || op == "&" || op == "+" || op == "-" || op == "~") && quietE e
+  | .index a b => quietE a && quietE b
+  | .binary op a b => (cstOp op).isSome && quietE a && quietE b
+  | _ => false
+
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/
 def castPrims : List (List String × CType) := [

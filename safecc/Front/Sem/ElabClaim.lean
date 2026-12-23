@@ -197,7 +197,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           split at hp
           · rename_i hany
             obtain ⟨y, hy, hy'⟩ := List.any_eq_true.1 hany
-            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | rfl | ⟨u, tag, rfl⟩ | ⟨y, rfl⟩ | ⟨tag, rfl⟩ <;> simp at hy'
+            rcases lbase_mem hps hy with ⟨k1, rfl⟩ | ⟨q1, rfl⟩ | ⟨u, tag, rfl⟩ | ⟨y, rfl⟩ | ⟨tag, rfl⟩ <;> simp at hy'
           simp only [bind, StateT.bind] at hp
           obtain ⟨⟨out, s3⟩, heq, hp⟩ := bind_ok.1 hp
           obtain ⟨⟨cc, s4⟩, hcc, hp⟩ := bind_ok.1 hp
@@ -483,7 +483,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             exact hN f hf
           · -- a structure or union
             rename_i ck tag ck' tag'
-            simp only [beq_iff_eq] at hok
+            replace hok := (Bool.and_eq_true_iff.1 hok).1
+            rw [beq_iff_eq] at hok
             rw [← hok] at hvt
             rw [hvt] at tv hr
             rw [hrt] at h3

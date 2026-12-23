@@ -136,7 +136,7 @@ alignment they ask for (§6.7.5p6), or none, where in its state the tags,
 the typedef names and the types are those in scope and the values of
 constant expressions are those of `sz`. -/
 theorem elabSpecs_lalign {dm : DataModel} {sz : Ast.Expr → Option Int}
-    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
+    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
     {E : TypeEnv} {s s' : Elab.St} (hsz : SizeOk sz s) (hst : TagsOk st s) (htd : TdOk td s.ids)
     (hdm : s.dm = dm) (hE : s.tenv = E) {n : Nat} {specs ss : List Ast.Spec} {o : Option Nat}
     {info : SpecInfo} (hl : lalign (lalignOf dm sz st td E) specs = some (o, ss))

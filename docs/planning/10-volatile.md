@@ -1,11 +1,63 @@
 # `volatile` in the proved fragment
 
-Status: a design, no code (2026-12-22). The compiler handles `volatile`,
-and the back end is proved for it. The surface semantics
-(`safecc.Front.Sem`) has no `volatile` lvalue, so a program with one is
-outside the end-to-end theorems of `safecc.EndToEnd`. This note says what
-it takes to bring such programs in, in which order, and what has to be
-decided first.
+Status (2026-12-23): steps 1 to 4 are proved, for volatile objects of
+integer type in ordinary memory; the recommendations below were followed.
+Steps 5 to 8 are open. The compiler handles `volatile`, and the back end
+is proved for it. This note says what it takes to bring programs with
+`volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
+order, and what had to be decided first. It was written before the code:
+where it says "today", it means before step 1.
+
+## What is proved (steps 1 to 4)
+
+- **Qualifiers.** `Qual` (`safecc.Front.Sem.Qual`): whether an object, a
+  member or what a pointer points to is `const` and whether it is
+  `volatile`. It takes the place of the one flag for `const` in the
+  declarations, the typedef names, the members and the lvalues.
+- **Accesses.** `vkind` says which lvalues are accessed as volatile
+  objects: those of integer type. Their lvalue conversion (`qconv`) is a
+  read (`vget`), a store in them is `vput`; each adds one event to
+  `Mem.events`. The value of `v = e` is not read back. The bytes of a
+  read count as read *and* written (`vrdOf`), so `v + v` is undefined,
+  and the read is not a pending one, so `v = v + 1` is not.
+- **`op=`, `++`, `--`** (`vupd`, `qvupd`): the right operand, then the
+  lvalue, then one read and one store. The lvalue must have no side
+  effect, a volatile read included (`pureE`, `volIn`): names, members,
+  subscripts, `*`, `&` and casts between pointer types, so the forms of
+  vendor headers, `((T *)block)->CR |= x` and `(&hw)->SR &= ~x`.
+- **Order.** The implementation's: operands from left to right, the right
+  operand of an assignment first. It is one the standard allows (§6.5p3).
+  `run_order` speaks of the integer fragment of `Effect.lean`, which has
+  no volatile objects, and stands as it was.
+- **Where they are**: named objects at file scope, `static` or automatic,
+  members (declared volatile, or of a volatile structure), elements, and
+  through pointers. The initialization of an automatic object is a store
+  (`linitV`); that of the others is before the program starts.
+
+Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
+`volOut`): volatile pointers, floating objects, bit-fields, anonymous
+members and parameters; whole structures and unions that are volatile or
+have a volatile member (`aggFree`); volatile arrays and structures with an
+initializer in a block, and volatile compound literals; `op=`, `++` and
+`--` where the lvalue has a side effect or reads a volatile object
+(`a[i++] += 1`, `a[v]++`), and the postfix operators on a volatile
+`_Bool`, which the compiler does through temporary objects; `sizeof` of a
+volatile object in an integer constant expression; the qualifier before
+the definition of a structure (`volatile struct {...} x;`). An object of
+such a type may be declared; it is an access to it that is not of the
+fragment.
+
+Programs with device registers are outside too. The semantics has no
+devices, so an access there would be undefined, which claims nothing about
+the program but is not its meaning. `lunit` rejects a cast of a constant
+address to a pointer to volatile objects (`ldevCast`). An address that is
+computed in another way (`(volatile int *)(base + 4)`) is not found: there
+the accesses are undefined in the semantics, and the theorems, which are
+about executions without undefined behaviour, say nothing.
+
+`uart_ring.c` is inside. `regs.c` is not, for a reason that has nothing to
+do with `volatile`: `offsetof` in a `_Static_assert`, an integer constant
+expression made from an address (§7.19p3).
 
 ## What is there
 

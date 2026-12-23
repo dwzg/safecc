@@ -210,7 +210,7 @@ theorem objTy_isSome {E : TypeEnv} : ∀ t, objTy E t = true → (sizeAlign dm E
 type of the fragment (§6.2.5p20). -/
 theorem objTy_ptee {E : TypeEnv} {q : Quals} {u : CType} (h : objTy E (.pointer q u) = true)
     (hf : funTy u = false) : u = .void ∨ objTy E u = true :=
-  (objTy_ptr_nfun h hf).2
+  objTy_ptr_nfun h hf
 
 /-- `void` and the object types of the fragment of the structure and
 union types `E` have the size and alignment they have in `E` in any
@@ -227,7 +227,7 @@ type of the fragment, or a function type of the fragment with no
 qualifiers (§6.2.5p20, §6.7.3p9). -/
 theorem objTy_ptee' {E : TypeEnv} {q : Quals} {u : CType} (h : objTy E (.pointer q u) = true) :
     (u = .void ∨ objTy E u = true) ∨ (q = {} ∧ fnTy E u = true) := by
-  rcases objTy_ptr.1 h with ⟨-, rfl | h⟩ | h
+  rcases objTy_ptr.1 h with (rfl | h) | h
   · exact .inl (.inl rfl)
   · exact .inl (.inr h)
   · exact .inr h
@@ -237,7 +237,7 @@ alignment it has in `E` in any extension of `E` (§6.2.1p4); a function
 type has none (§6.5.3.4p1). -/
 theorem sizeAlign_ptee_ext {E E' : TypeEnv} (hx : TExt E E') {q : Quals} {t : CType}
     (h : objTy E (.pointer q t) = true) : sizeAlign dm E' t = sizeAlign dm E t := by
-  rcases objTy_ptr.1 h with ⟨-, h⟩ | ⟨-, h⟩
+  rcases objTy_ptr.1 h with h | ⟨-, h⟩
   · exact sizeAlign_objTy_ext hx h
   · obtain ⟨r, ps, rfl, -⟩ := fnTy_fun h
     rfl
@@ -1004,15 +1004,16 @@ theorem mbind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} 
   cases x <;> simp [bind, Except.bind]
 
 /-- The classification of an expression of the fragment names object
-types of the fragment. -/
+types of the fragment, and a volatile lvalue one that the fragment may
+access (`volTy`, §6.7.3p7). -/
 def Cl.WF (E : TypeEnv) : Cl → Prop
-  | .lv t _ => objTy E t = true
+  | .lv t q => objTy E t = true ∧ volTy t q = true
   | .rv t => objTy E t = true
 
 theorem Cl.WF.vt {E : TypeEnv} {c : Cl} (h : c.WF E) : objTy E c.vt = true := by
   cases c with
   | lv t q =>
-    simp only [Cl.WF] at h
+    replace h := h.1
     cases t with
     | array u n =>
       simp only [objTy, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
@@ -1032,7 +1033,10 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
     · cases h
     split at h
     · split at h
-      · cases h; assumption
+      · rename_i ho
+        cases h
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
+        exact ⟨ho.1, volTy_none ho.2⟩
       · cases h
     · split at h
       · cases h; rfl
@@ -1049,13 +1053,14 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
           cases h
           have := pty_wf e he
           simp only [Cl.WF] at this
-          simp [Cl.WF, objTy, this]
+          simp [Cl.WF, objTy, this.1]
         · cases h
       · split at h
         · split at h
           · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
             obtain ⟨ho, rfl⟩ := h
-            exact ho
+            simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
+            exact ⟨ho.1, volTy_none ho.2⟩
           · cases h
         · split at h
           · split at h
@@ -1070,10 +1075,16 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
     split at h
     · split at h
       · split at h
-        · cases h; assumption
+        · rename_i ho
+          cases h
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
+          exact ⟨ho.1, volTy_none ho.2⟩
         · cases h
       · split at h
-        · cases h; assumption
+        · rename_i ho
+          cases h
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
+          exact ⟨ho.1, volTy_none ho.2⟩
         · cases h
       · cases h
     · cases h
@@ -1129,7 +1140,8 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
       · split at h
         · simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
           obtain ⟨ho, rfl⟩ := h
-          exact ho
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
+          exact ⟨ho.1, volTy_none ho.2⟩
         · cases h
       · cases h
     · cases h
@@ -1138,6 +1150,54 @@ theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.t
   | .sizeofT _, _, h | .alignofT _, _, h | .cast .., _, h | .assign .., _, h
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.float _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [pty] at h
+
+/-- An lvalue of the fragment without side effects is not volatile
+(§5.1.2.3p2). -/
+theorem pty_vol : ∀ (e : Ast.Expr) {t : CType} {q : Qual}, pty dm σ e = some (.lv t q) → q.volatile = false
+  | .const (.int v k), _, _, h | .const (.char v k), _, _, h => by
+    simp only [pty] at h; split at h <;> cases h
+  | .ident x, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (rename_i ho; cases h; simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho; exact ho.2)
+  | .paren e, t, q, h => pty_vol e h
+  | .unary op e, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (rename_i ho; cases h; simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho; exact ho.2)
+  | .index a i, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (rename_i ho; cases h; simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho; exact ho.2)
+  | .binary op a b, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals cases h
+  | .cond c a b, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals cases h
+  | .comma a b, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals cases h
+  | .member e arrow f, t, q, h => by
+    simp only [pty] at h
+    repeat' split at h
+    all_goals first
+      | cases h; done
+      | (rename_i ho; cases h; simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho; exact ho.2)
+  | .string _, _, _, h | .generic .., _, _, h | .call .., _, _, h
+  | .postfix .., _, _, h | .compound .., _, _, h | .prefix .., _, _, h | .sizeofE _, _, _, h
+  | .sizeofT _, _, _, h | .alignofT _, _, _, h | .cast .., _, _, h | .assign .., _, _, h
+  | .const (.kw _), _, _, h | .const (.ident _), _, _, h | .const (.float _), _, _, h
+  | .const (.str ..), _, _, h | .const (.punct _), _, _, h => by simp [pty] at h
 
 /-- What the elaborator has of the program (translation phase 8,
 §5.1.1.2): the objects and functions declared and defined, the
@@ -1163,18 +1223,18 @@ def baseTy : CType → Bool
 
 /-- The shapes of the types of the specifiers and declarators of the
 fragment: those of `baseTy`, an array type, or a function type with a
-prototype, which is not `const`-qualified (§6.7.3p9). -/
-def DeclShape (t : CType) (c : Bool) : Prop :=
-  baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps, t = .function r ps false) ∧ c = false
+prototype, which is not qualified (§6.7.3p9). -/
+def DeclShape (t : CType) (c : Qual) : Prop :=
+  baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps, t = .function r ps false) ∧ c = {}
 
 /-- The typedef names `td` name the same types in the elaborator's
 scopes `ids` (§6.7.8p3), none `long double`, which the fragment does not
 have, each an arithmetic type, a structure or union, a pointer or an array type (an
 object type of the fragment, §6.2.5p1), or a function type without
 qualifiers (`DeclShape`). -/
-def TdOk (td : String → Option (CType × Bool)) (ids : List (List (String × Binding))) : Prop :=
+def TdOk (td : String → Option (CType × Qual)) (ids : List (List (String × Binding))) : Prop :=
   ∀ x t c, td x = some (t, c) →
-    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c }) ∧ (t ≠ .float .longDouble) ∧
+    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c.const, volatile := c.volatile }) ∧ (t ≠ .float .longDouble) ∧
       DeclShape t c
 
 /-- Without typedef names, there is nothing to agree on. -/
@@ -1311,16 +1371,17 @@ and the core program have the structure and union types of the surface
 semantics, with their layout, and the core program has them among its
 types, which may also have the types the unit defines after the point
 (`TExt`, §6.2.1p4); their flexible array members are the elaborator's
-(`FlexAg`, §6.7.2.1p18); none has a `volatile`
-member; their bit-fields are the elaborator's (§6.7.2.1p9, p11); the
+(`FlexAg`, §6.7.2.1p18); their members have the qualifiers of the
+semantics (§6.7.3), and their bit-fields are the elaborator's
+(§6.7.2.1p9, p11); the
 checks of the safe profile are off. -/
 structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env) :
     Prop where
   dm : s.dm = dm
   guard : s.guard = false
   obj : ∀ x t c p, σ.ids x = some (.obj t c p) → ∃ core q st,
-    s.ids.findSome? (·.lookup x) = some (.var core q st) ∧ q.ty = t ∧ q.const = c ∧
-      q.volatile = false ∧ (env.lookup core <|> ctx.globals.lookup core) = some p
+    s.ids.findSome? (·.lookup x) = some (.var core q st) ∧ q.ty = t ∧ q.const = c.const ∧
+      q.volatile = c.volatile ∧ (env.lookup core <|> ctx.globals.lookup core) = some p
   enum : ∀ x v, σ.ids x = some (.enumC v) → s.ids.findSome? (·.lookup x) = some (.enumConst v)
   tenv : s.tenv = σ.tags
   ctenv : TExt σ.tags ctx.tenv
@@ -1333,7 +1394,8 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- The types with bit-fields are types of `σ`. -/
   bitsIn : ∀ k tag, (σ.bits.lookup (k, tag)).isSome = true → (σ.tags.find? k tag).isSome = true
   flex : FlexAg σ s
-  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
+  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) =
+    ((σ.cq k tag f).const, (σ.cq k tag f).volatile)
   ret : s.ret = σ.ret
   /-- The core name of an object in scope is that of an object of the
   function or of the program, which no other object takes. -/
@@ -1365,8 +1427,8 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- The members of the structure and union types have complete types
   (§6.7.2.1p3). -/
   complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign s.dm σ.tags m.ty).isSome = true
-  /-- Only the members of a type that is defined are `const` (§6.7.2.1). -/
-  qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
+  /-- Only the members of a type that is defined are qualified (§6.7.2.1). -/
+  qdef : ∀ k tg f, σ.cq k tg f ≠ {} → (σ.tags.find? k tg).isSome = true
   /-- A typedef name in scope names the same type in the elaborator
   (§6.7.8p3). -/
   tdef : TdOk σ.tds s.ids
@@ -1397,7 +1459,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     PAgrees dm σ s' ctx env :=
   ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; exact h.obj x t c p hx, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
-    hk.tenv.trans h.tenv, h.ctenv, h.pos, 
+    hk.tenv.trans h.tenv, h.ctenv, h.pos,
     (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, hk.ret.trans h.ret,
@@ -1417,8 +1479,8 @@ theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true �
   | .int _, h => h
   | .pointer q t, h => by
     rw [objTy_ptr] at h ⊢
-    rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
-    · exact .inl ⟨h1, h2.imp id (objTy_ext hx t)⟩
+    rcases h with h2 | ⟨h1, h2⟩
+    · exact .inl (h2.imp id (objTy_ext hx t))
     · exact .inr ⟨h1, fnTy_ext hx t h2⟩
   | .array t n, h => by
     simp only [objTy, Bool.and_eq_true] at h ⊢
@@ -1443,7 +1505,7 @@ theorem parTys_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ ts, parTys E ts = tru
     exact ⟨⟨h.1.1, objTy_ext hx t h.1.2⟩, parTys_ext hx ts h.2⟩
 end
 
-theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Bool} (h : tdTy E t c = true) :
+theorem tdTy_ext {E E' : TypeEnv} (hx : TExt E E') {t : CType} {c : Qual} (h : tdTy E t c = true) :
     tdTy E' t c = true := by
   simp only [tdTy, Bool.or_eq_true, Bool.and_eq_true] at h ⊢
   exact h.imp_left fun h => h.imp (objTy_ext hx t) fun h => ⟨fnTy_ext hx t h.1, h.2⟩
@@ -1475,13 +1537,14 @@ structure TyAg (σ : PEnv) (s : Elab.St) : Prop where
   /-- The types with bit-fields are types of `σ`. -/
   bitsIn : ∀ k tag, (σ.bits.lookup (k, tag)).isSome = true → (σ.tags.find? k tag).isSome = true
   flex : FlexAg σ s
-  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
+  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) =
+    ((σ.cq k tag f).const, (σ.cq k tag f).volatile)
   lay : ∀ tag ci, σ.tags.find? .struct tag = some ci → StructLayout s.dm σ.tags ci
   cnt : s.tagCount = σ.ntag
   comps : defineAll s.dm s.composites.toList [] = some σ.tags
   impl : ∀ d ∈ s.composites.toList, implTag d.tag = false
   complete : ∀ ci ∈ σ.tags, ∀ m ∈ ci.decl.members, (sizeAlign s.dm σ.tags m.ty).isSome = true
-  qdef : ∀ k tg f, σ.cq k tg f = true → (σ.tags.find? k tg).isSome = true
+  qdef : ∀ k tg f, σ.cq k tg f ≠ {} → (σ.tags.find? k tg).isSome = true
 
 /-- The elaborator's state after a statement, in which the surface
 semantics continues with `σ'`: as `PKeeps`, but the statement may
@@ -1514,7 +1577,7 @@ theorem PAgrees.tyAg {s : Elab.St} (h : PAgrees dm σ s ctx env) : TyAg σ s :=
     h.complete, h.qdef⟩
 
 theorem TyAg.keep {s s' : Elab.St} (h : TyAg σ s) (hk : PKeeps s s') : TyAg σ s' :=
-  ⟨hk.tenv.trans h.tenv, h.pos, 
+  ⟨hk.tenv.trans h.tenv, h.pos,
     (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, by rw [hk.dm]; exact h.lay,
@@ -1585,7 +1648,7 @@ object, or a value. -/
 def PRes (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (s : Elab.St)
     (v : EV) (s' : Elab.St) : Cl → Prop
   | .lv t q => PKeeps s s' ∧ v.fn = false ∧ v.bits = none ∧ v.lv = true ∧ v.t = t ∧
-      v.const = q ∧ v.volatile = false ∧ LEv dm ctx env v.e (fun m => ev dm σ m e)
+      v.const = q.const ∧ v.volatile = false ∧ LEv dm ctx env v.e (fun m => ev dm σ m e)
   | .rv t => PKeeps s s' ∧ v.fn = false ∧ v.lv = false ∧ v.nullVoid = false ∧ v.t = t ∧
       REv dm ctx env v.e t (fun m => ev dm σ m e)
 
@@ -1609,6 +1672,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
   | lv t q =>
     obtain ⟨-, hf, hb, hl, ht, hq, hvol, hr⟩ := h
     simp only [Cl.WF] at hw
+    replace hw := hw.1
     cases t with
     | int k =>
       refine ⟨{ e := .load (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
@@ -1630,8 +1694,8 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp only [hw', Except.bind]
         exact e'
     | array u n =>
-      refine ⟨{ e := .decay v.e, t := .pointer { const := q } u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
-      · unfold rval; simp [hf, hl, hb, ht, hvol, hq, pure, StateT.pure, Except.pure]
+      refine ⟨{ e := .decay v.e, t := .pointer q.quals u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+      · unfold rval; simp [hf, hl, hb, ht, hvol, hq, pty_vol e hp, pure, StateT.pure, Except.pure]
       · refine (REv.decay hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
         obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
@@ -1755,7 +1819,7 @@ theorem pdKind_eq : ptrdiffKind dm = pdKind dm := rfl
 theorem compatible_refl : ∀ t : CType, objTy σ.tags t = true → compatible t t = true
   | .int _, _ => by simp [compatible]
   | .pointer q t, h => by
-    rcases objTy_ptr.1 h with ⟨-, rfl | h2⟩ | ⟨-, h2⟩
+    rcases objTy_ptr.1 h with (rfl | h2) | ⟨-, h2⟩
     · simp [compatible]
     · simp [compatible, compatible_refl t h2]
     · obtain ⟨r, ps, rfl, -, hr, -⟩ := fnTy_fun h2
@@ -2010,8 +2074,8 @@ def SelStep (σ : PEnv) (s : Elab.St)
   ∀ v k tag g o t, v.t = .composite k tag → memberOffset? σ.tags k tag g = some (o, t) →
     isRunMember g = false →
     B g v s = .ok (.yield { e := .member v.e k tag g, t := t, lv := true,
-                            const := v.const || σ.cq k tag g, volatile := v.volatile,
-                            temp := v.temp }, s)
+                            const := v.const || (σ.cq k tag g).const,
+                            volatile := v.volatile || (σ.cq k tag g).volatile, temp := v.temp }, s)
 
 theorem selForIn_yield {B : String → EV → StateT Elab.St (Except String) (ForInStep EV)} {g : String}
     {path : List String} {v v' : EV} {s : Elab.St} (h : B g v s = .ok (.yield v', s)) :
@@ -2053,10 +2117,10 @@ def pathStep (s : Elab.St) (n : Nat) (f : String) : Field → Option (List Strin
 
 /-- A step of `PEnv.memberOf?` on a member of `PEnv.srcFields`. -/
 def srcStep (σ : PEnv) (n : Nat) (k : CompositeKind) (tag f : String) :
-    String × Option (Nat × CType) → Option (Option (Nat × CType × Bool))
+    String × Option (Nat × CType) → Option (Option (Nat × CType × Qual))
   | (g, some (o, .composite k' tag')) =>
     if isAnonMember g then
-      (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, σ.cq k tag g || r.2.2))
+      (σ.memberOf? n k' tag' f).map (·.map fun r => (o + r.1, r.2.1, (σ.cq k tag g).or r.2.2))
     else none
   | _ => none
 
@@ -2071,8 +2135,8 @@ theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields =
       ∀ o t c, σ.memberOf? n k tag f = some (some (o, t, c)) → ∃ path,
         memberPath s n k tag f = some path ∧ ∀ v : EV, v.t = .composite k tag → ∃ ce,
           MChain σ.tags v.e ce o ∧ ∀ B, SelStep σ s B →
-            forIn path v B s = .ok ({ e := ce, t := t, lv := true, const := v.const || c,
-                                      volatile := v.volatile, temp := v.temp }, s)
+            forIn path v B s = .ok ({ e := ce, t := t, lv := true, const := v.const || c.const,
+                                      volatile := v.volatile || c.volatile, temp := v.temp }, s)
   | 0, k, tag, f => by simp [PEnv.memberOf?, memberPath]
   | n + 1, k, tag, f => by
     have hsf := srcFields_eq hte hb k tag
@@ -2145,7 +2209,7 @@ theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields =
           exact fun x hxL => hA x hxL (h _ (List.mem_map_of_mem hxL))
         · have hB : ∀ x ∈ L, srcStep σ n k tag f x.pair = some (some (o, t, c)) →
               ∃ i o' m k' tag' o'' c' path', x = .plain i o' m ∧ isAnonMember m.name = true ∧
-                m.ty = .composite k' tag' ∧ o = o' + o'' ∧ c = (σ.cq k tag m.name || c') ∧
+                m.ty = .composite k' tag' ∧ o = o' + o'' ∧ c = (σ.cq k tag m.name).or c' ∧
                 σ.memberOf? n k' tag' f = some (some (o'', t, c')) ∧
                 memberPath s n k' tag' f = some path' ∧
                 pathStep s n f x = some (m.name :: path') := by
@@ -2178,7 +2242,8 @@ theorem memberOf_path {s : Elab.St} (hte : s.tenv = σ.tags) (hb : s.bitFields =
           cases hp'
           obtain ⟨ce, hch, hfor⟩ := hw
             { e := .member v.e k tag m.name, t := .composite k' tag', lv := true,
-              const := v.const || σ.cq k tag m.name, volatile := v.volatile, temp := v.temp } rfl
+              const := v.const || (σ.cq k tag m.name).const,
+              volatile := v.volatile || (σ.cq k tag m.name).volatile, temp := v.temp } rfl
           refine ⟨ce, .step hm hch, fun B hB => ?_⟩
           rw [selForIn_yield (hB v k tag m.name _ _ hv hm hrun), hfor B hB]
           simp [Bool.or_assoc]
@@ -2192,7 +2257,8 @@ structure MemAgrees (σ : PEnv) (s : Elab.St) : Prop where
   bitsOk : ∀ k tag ci, σ.tags.find? k tag = some ci → ∀ b ∈ (σ.bits.lookup (k, tag)).getD [],
     ∀ m ∈ ci.decl.members, m.name ≠ b.name
   flex : FlexAg σ s
-  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) = (σ.cq k tag f, false)
+  quals : ∀ k tag f, (s.memberQuals.lookup (k, tag, f)).getD (false, false) =
+    ((σ.cq k tag f).const, (σ.cq k tag f).volatile)
 
 theorem PAgrees.mem {s : Elab.St} (h : PAgrees dm σ s ctx env) : MemAgrees σ s :=
   ⟨h.comps, h.tenv, h.bits, h.bitsOk, h.flex, h.quals⟩
@@ -2200,14 +2266,14 @@ theorem PAgrees.mem {s : Elab.St} (h : PAgrees dm σ s ctx env) : MemAgrees σ s
 /-- The elaborator on `E.f` and `E->f` where the surface semantics has
 the ordinary member `f` (`PEnv.member?`), maybe of an anonymous
 structure or union (§6.7.2.1p13): a chain of core members to it, at its
-offset, `const` where the surface semantics says. -/
+offset, with the qualifiers the surface semantics says. -/
 theorem selectMember_mem {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
-    {o : Nat} {t : CType} {c : Bool} {x : EV × Elab.St}
+    {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : MemAgrees σ s) (hv : v.t = .composite k tag)
     (hm : σ.member? k tag f = some (o, t, c)) (h : selectMember v f s = .ok x) :
     ∃ ce, MChain σ.tags v.e ce o ∧
-      x = (({ e := ce, t := t, lv := true, const := v.const || c,
-              volatile := v.volatile, temp := v.temp } : EV), s) := by
+      x = (({ e := ce, t := t, lv := true, const := v.const || c.const,
+              volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by
   have hnd := defineAll_nodup _ _ _ ha.comps (by simp)
   have hm' : σ.memberOf? fuel k tag f = some (some (o, t, c)) := by
     unfold PEnv.member? at hm
@@ -2239,12 +2305,12 @@ theorem selectMember_mem {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : Str
         Except.bind]
 
 theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
-    {o : Nat} {t : CType} {c : Bool} {x : EV × Elab.St}
+    {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
     (hm : σ.member? k tag f = some (o, t, c)) (h : selectMember v f s = .ok x) :
     ∃ ce, MChain ctx.tenv v.e ce o ∧
-      x = (({ e := ce, t := t, lv := true, const := v.const || c,
-              volatile := v.volatile, temp := v.temp } : EV), s) := by
+      x = (({ e := ce, t := t, lv := true, const := v.const || c.const,
+              volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by
   obtain ⟨ce, hch, hx⟩ := selectMember_mem ha.mem hv hm h
   exact ⟨ce, hch.ext ha.ctenv, hx⟩
 
@@ -2312,10 +2378,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         split at ht
         · rename_i hot
           cases ht
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hot
           obtain ⟨core, qt, st, hf, hq, hcq, hv, hl⟩ := ha.obj x t q p hσ
+          rw [hot.2] at hv
           rw [hf] at he
           have hv0 : (v.e = .var core ∧ v.t = t ∧ v.lv = true ∧ v.volatile = false ∧
-              v.fn = false ∧ v.bits = none ∧ v.const = q) ∧ PKeeps s s' := by
+              v.fn = false ∧ v.bits = none ∧ v.const = q.const) ∧ PKeeps s s' := by
             cases st
             · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
               cases he
@@ -2368,7 +2436,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       · exact absurd he err_bind_ok
       simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
-      refine ⟨k1, rfl, rfl, rfl, by simp [t1, q1, vol1], (REv.addrOf ev1).mono fun m _ w hw => ?_⟩
+      refine ⟨k1, rfl, rfl, rfl, by simp [t1, q1, vol1, pty_vol e hpe], (REv.addrOf ev1).mono fun m _ w hw => ?_⟩
       simpa [ev] using hw
     · -- `*e`
       simp only [show ("*" : String) ≠ "&" by decide, ite_false, ite_true] at ht
@@ -2380,10 +2448,10 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       have hg : s1.guard = false := k1.guard.trans ha.guard
       split at ht
       · rename_i q t hvt
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hot, rfl⟩ := ht
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true,
+          Bool.not_eq_true'] at ht
+        obtain ⟨⟨hot, hqv⟩, rfl⟩ := ht
         rw [hvt] at t1 ev1 hw
-        replace hw := objTy_ptr_old hw (objTy_funTy hot)
         have hnf : isFunc t = false := by cases t <;> simp_all [objTy, isFunc, funTy]
         have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
         unfold derefEV at he
@@ -2392,7 +2460,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         have hl : LEv dm ctx env (.deref v1.e) (fun m => ev dm σ m (.unary "*" e)) :=
           (LEv.deref ev1).mono fun m _ w hw' => by simpa [ev, pval, hpe] using hw'
-        refine ⟨k1, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
+        refine ⟨k1, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
         split <;> exact hl
       · cases ht
     · -- `!e`
@@ -2553,8 +2621,9 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       · rename_i k tag q hb
         split at ht
         · rename_i o t c' hm
-          simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-          obtain ⟨hot, rfl⟩ := ht
+          simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true,
+            Bool.not_eq_true', Qual.or_volatile, Bool.or_eq_false_iff] at ht
+          obtain ⟨⟨hot, hqv⟩, rfl⟩ := ht
           cases arrow with
           | false =>
             cases ce with
@@ -2572,7 +2641,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               simp only [l1, t1, StateT.pure, pure, Except.pure] at he
               obtain ⟨ce1, hch, hx⟩ := selectMember_agree ha1 t1 hm he
               cases hx
-              refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], vol1, ?_⟩
+              refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], by simp [vol1, hqv.2], ?_⟩
               refine (LEv.chain hc hch ev1).mono fun m _ w hw => ?_
               simp only [ev] at hw
               simp only [hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte, hm] at hw
@@ -2596,12 +2665,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               have hab := ha.keep kb
               rw [hvt] at tb evb
               dsimp only at h1
-              rw [derefEV_eq tb (σ := σ) (by simpa using hw.2) sb hab.guard] at h1
+              rw [derefEV_eq tb (σ := σ) (by simpa using hw) sb hab.guard] at h1
               cases h1
               dsimp only at he
               obtain ⟨ce1, hch, hx⟩ := selectMember_agree hab rfl hm he
               cases hx
-              refine ⟨kb, rfl, rfl, rfl, rfl, rfl, hw.1, ?_⟩
+              refine ⟨kb, rfl, rfl, rfl, rfl, rfl, by simpa using hqv, ?_⟩
               refine (LEv.chain hc hch (LEv.deref evb)).mono
                 fun m _ w hw => ?_
               simp only [ev] at hw
@@ -2676,8 +2745,9 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       have hwi := (pty_wf i hpi).vt
       split at ht
       · rename_i q t ki' hva hvi
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hot, rfl⟩ := ht
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true,
+          Bool.not_eq_true'] at ht
+        obtain ⟨⟨hot, hqv⟩, rfl⟩ := ht
         rw [hva] at tA evA
         rw [hvi] at tI evI
         rw [addEV_pi tA tI, ptrPlus_eq hs tA tI hot false si1 (ha.keep hk)] at h6
@@ -2685,17 +2755,16 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false] at he
         rw [derefEV_eq (p := { e := .ptrAdd t a1.e i1.e, t := a1.t }) tA hot si1 hg] at he
         cases he
-        rw [hva] at hwa
-        replace hwa := objTy_ptr_old hwa (objTy_funTy hot)
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
-        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwa.1, ?_⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
         refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evI)).mono fun m _ w hw => ?_
         simp only [ev, pval_def] at hw
         simp only [hpa, Option.map_some, hva] at hw
         exact hw
       · rename_i ki' q t hva hvi
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hot, rfl⟩ := ht
+        simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true,
+          Bool.not_eq_true'] at ht
+        obtain ⟨⟨hot, hqv⟩, rfl⟩ := ht
         rw [hva] at tA evA
         rw [hvi] at tI evI
         rw [addEV_ip tA tI, ptrPlus_eq hs tI tA hot false si1 (ha.keep hk)] at h6
@@ -2703,10 +2772,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false] at he
         rw [derefEV_eq (p := { e := .ptrAdd t i1.e a1.e, t := i1.t }) tI hot si1 hg] at he
         cases he
-        rw [hvi] at hwi
-        replace hwi := objTy_ptr_old hwi (objTy_funTy hot)
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
-        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hwi.1, ?_⟩
+        refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
         refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI evA)).mono fun m _ w hw => ?_
         simp only [ev, pval_def] at hw
         simp only [hpa, hpi, Option.map_some, hva, hvi] at hw
@@ -2888,7 +2955,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             cases ht
             have hf : funTy ta = false := by
               simp only [Bool.and_eq_true, Bool.not_eq_true'] at hop; exact hop.2
-            have hwa2 := (objTy_ptr_old hwa hf).2
+            have hwa2 := objTy_ptr_old hwa hf
             cases op <;> simp [cmpOf] at hop
             all_goals dsimp only at he
             all_goals simp only [arithOp, cmpOp, cmpEV_ptr tA tB hwa2, Except.ok.injEq,

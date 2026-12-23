@@ -52,7 +52,7 @@ theorem IceRun.conv {e : Ast.Expr} (k : IntKind) {x : Int}
   intro m
   obtain ⟨fp, hw, hr⟩ := h m
   refine ⟨{ fp with rd := [] ++ fp.rd }, hw, ?_⟩
-  simp [hr, qconv, lconv, rdOf, bind, Except.bind, pure, Except.pure, lift, Except.mapError]
+  simp [hr, qconv, lconv, rdOf, vrdOf, vrdMem, bind, Except.bind, pure, Except.pure, lift, Except.mapError]
 
 /-- An operator of one operand on a constant (`qmap`). -/
 theorem IceRun.map {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV}
