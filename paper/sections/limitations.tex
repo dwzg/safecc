@@ -38,11 +38,10 @@ and the limits found while writing this paper.
   compute it are proved, \cref{sec:fp}), and floating types in the safe profile
   (item~3).
 \item The preprocessor, against a specification of §6.10 (item~5).
-\item On RV32, volatile 64-bit integers, and the lowering of 64-bit
-  integers with run-time checks, \lean{Front.Wide.Checked} (item~7). The
-  theorem for the lowering without them has a hypothesis on the lowered
-  program, that no run of it ends at a limit (\cref{sec:wide}), where the
-  other theorems have hypotheses on the source only.
+\item On RV32, for programs with 64-bit integers: volatile ones, programs
+  that both convert a pointer to an integer and copy a structure of an
+  alignment below 4, and the lowering with run-time checks,
+  \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).
 \end{itemize}
 
 \paragraph{The machine.}

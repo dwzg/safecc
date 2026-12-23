@@ -12,7 +12,7 @@ worked on in turn; its state is kept here.
 | 4 | **Pointers that are members, and arrays of pointers, in the safe profile** (lists, trees, tables of strings). | open |
 | 5 | **The preprocessor proved** (phase 4): a specification of §6.10 that `expand` meets. | open |
 | 6 | **Pointer arithmetic and relational comparisons in the safe profile**, and counted pointers moved by a variable index. | open |
-| 7 | **The RV32 lowering of 64-bit integers proved** (`safecc.Front.Wide`), and its run-time checks. Done for the compiler without run-time checks (`Wide.forTarget_run`, `driver_compile_exit_wide`, `driver_compile_exit_wide_fp`; docs/planning/11-wide.md), with the hypothesis that no run of the lowered program ends at a limit (memory, or the provenance of a pointer kept in a 64-bit integer). To do: volatile 64-bit objects, a bound on the memory in place of that hypothesis, provenance, and the lowering with run-time checks (`Wide.Checked`). | in progress |
+| 7 | **The RV32 lowering of 64-bit integers proved** (`safecc.Front.Wide`), and its run-time checks. Done for the compiler without run-time checks (`Wide.forTarget_room`, `driver_compile_exit_room`, `driver_compile_exit_room_fp`; docs/planning/11-wide.md), with the memory of the added functions set aside and no hypothesis about the lowered program. To do: volatile 64-bit objects (a proposal is in the note), that `Wide.memNeed` always has a value, and the lowering with run-time checks (`Wide.Checked`). | in progress |
 | 8 | **The Sail bridge on RV32.** | open |
 | 9 | **Functions with a variable number of arguments in the safe profile.** | open |
 | 10 | **Pointers of static storage duration that the program assigns, in the safe profile.** | open |
@@ -211,7 +211,7 @@ the code.
   theorems do not have this dependence.
 - On RV32 the theorems covered the program after `Front.Wide` lowering,
   which was not proved. **Fixed** for the compiler without run-time checks
-  (`driver_compile_exit_wide`, item 7).
+  (`driver_compile_exit_room`, item 7).
 
 **Minor**
 

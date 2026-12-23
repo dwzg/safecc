@@ -61,8 +61,8 @@ The surface semantics & It \emph{is} the specification of C source.
   core, so an error there is invisible to the theorems
   (\cref{sec:looser}).\\
 The lowering of 64-bit integers on RV32 & Proved for the compiler
-  without run-time checks, but for volatile 64-bit integers and under a
-  hypothesis on limits (\cref{sec:wide}). With \lean{--checked} and
+  without run-time checks, but for volatile 64-bit integers and a rare
+  use of pointers (\cref{sec:wide}). With \lean{--checked} and
   \lean{--safe} (\lean{Front.Wide.Checked}) unproved: there the theorems
   start from the program after it. Differential tests only.\\
 \lean{safecc.Rv} on RV32 and in Linux user mode & Tied to the Sail
