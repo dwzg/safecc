@@ -113,9 +113,61 @@ def szShape : Ast.Expr → Bool
   | .index a i => szShape a && (iceVal dm σ i).isSome
   | _ => false
 
+/-- The structure or union type `T` of the expression `((T *)0)`, in which
+the expansion of `offsetof` designates a member (`offLv`, §7.19p3): of an
+integer constant 0 cast to a pointer to it, in parentheses or not. -/
+def offBase : Ast.Expr → Option (CompositeKind × String)
+  | .paren e => offBase e
+  | .cast tn (.const (.int v _)) =>
+    match ltyName σ.stags σ.tds tn with
+    | some (.pointer _ (.composite k tag)) => if v = 0 then some (k, tag) else none
+    | _ => none
+  | _ => none
+
+/-- The type of the subobject that the member designator of an `offsetof`
+designates (§7.19p3), and its offset in bytes from the beginning of the
+structure or union: the operand of `&` in its expansion, a member of
+`((T *)0)` (`offBase`), a member of such a subobject, at its offset in it
+(`PEnv.member?`, §6.5.2.3p3, §6.7.2.1p15, p16), or an element of such an
+array, designated by an integer constant expression (§6.5.2.1p2). A
+bit-field has no offset (§7.19p3), nor has an element the array does not
+have: `&(t.member-designator)` is to be an address constant (§7.19p3,
+§6.6p9). No object is accessed: only the types matter. -/
+def offLv : Ast.Expr → Option (CType × Nat)
+  | .paren e => offLv e
+  | .member e true f =>
+    match offBase σ e with
+    | some (k, tag) => (σ.member? k tag f).map fun r => (r.2.1, r.1)
+    | none => none
+  | .member e false f =>
+    match offLv e with
+    | some (.composite k tag, o) => (σ.member? k tag f).map fun r => (r.2.1, o + r.1)
+    | _ => none
+  | .index a i =>
+    match offLv a, iceVal dm σ i with
+    | some (.array t n, o), some (_, x) =>
+      match sizeAlign dm σ.tags t with
+      | some (s, _) => if 0 ≤ x ∧ x < n then some (t, o + x.toNat * s) else none
+      | none => none
+    | _, _ => none
+  | _ => none
+
+/-- The offset that the address `&((T *)0)->m` is, in an address space of
+pointers of `dm` (`offLv`, §7.19p3), where `size_t` represents it. -/
+def offAddr : Ast.Expr → Option Nat
+  | .paren e => offAddr e
+  | .unary "&" e =>
+    match offLv dm σ e with
+    | some (_, o) =>
+      if o < 2 ^ (8 * dm.sizeofPointer) ∧ dm.inRange (szKind dm) (o : Int) then some o else none
+    | none => none
+  | _ => none
+
 /-- The values of the `sizeof` and `_Alignof` expressions in an integer
-constant expression (§6.6p6, §6.5.3.4p2, p3), with the identifiers, the
-tags and the types in scope `σ`: the size of the type of the object that
+constant expression (§6.6p6, §6.5.3.4p2, p3), and of `offsetof` as
+`<stddef.h>` expands it, an integer constant expression of the type
+`size_t` (`(size_t)&((T *)0)->m`, `offAddr`, §7.19p3), with the
+identifiers, the tags and the types in scope `σ`: the size of the type of the object that
 the operand, an lvalue (`szShape`), designates (`pty`), not converted
 (§6.3.2.1p2, p3), and the size or the alignment of the type a type name
 names (`ltyName`, §6.7.7p2), where the type is complete (`szVal`,
@@ -129,13 +181,14 @@ def szScope : Ast.Expr → Option Nat
     else none
   | .sizeofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags false)
   | .alignofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags true)
+  | .cast tn e => if ltyName σ.stags σ.tds tn = some (.int (szKind dm)) then offAddr dm σ e else none
   | _ => none
 
 /-- The type and the value of an integer constant expression of the
 fragment with the identifiers `σ` in scope (§6.6p6): as `iceVal`, with
 casts to the types typedef names in scope name (§6.7.8p3), and with
 `sizeof` of the objects and `sizeof` and `_Alignof` of the types in scope
-(`szScope`): the values of enumerators (§6.7.2.2p2), the sizes of the
+and `offsetof` (`szScope`): the values of enumerators (§6.7.2.2p2), the sizes of the
 arrays declarators declare (§6.7.6.2p1) and the expressions of static
 assertions (§6.7.10p1). -/
 def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ σ.tds (szScope dm σ) e
@@ -2423,13 +2476,30 @@ theorem szShape_se {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (e : Ast.Expr)
     szShape dm σ e = szShape dm τ e := by
   induction e using szShape.induct <;> simp_all [szShape, iceVal_se h]
 
+theorem offBase_congr {σ τ : PEnv} (hs : σ.stags = τ.stags) (hd : σ.tds = τ.tds) (e : Ast.Expr) :
+    offBase σ e = offBase τ e := by
+  induction e using offBase.induct (σ := τ) <;> simp_all [offBase]
+
+theorem offLv_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    offLv dm σ e = offLv dm τ e := by
+  induction e using offLv.induct (dm := dm) (σ := τ) <;>
+    simp_all [offLv, offBase_congr hs h.tds, iceVal_se h]
+
+theorem offAddr_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    offAddr dm σ e = offAddr dm τ e := by
+  induction e using offAddr.induct (dm := dm) (σ := τ) <;>
+    simp_all [offAddr, offLv_congr h ht hs hm]
+
 /-- The integer constant expressions do not depend on where the objects
 are (§6.6p6). -/
 theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
     (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) : iceT dm σ = iceT dm τ := by
   have hz : szScope dm σ = szScope dm τ := by
     funext e
-    cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds]
+    cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds,
+      offAddr_congr h ht hs hm]
   funext e
   simp only [iceT, hz, h.tds]
   exact iceValS_congrE dm τ _ _ (fun y => congrFun h.ecs y) e
