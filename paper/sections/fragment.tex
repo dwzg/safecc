@@ -37,6 +37,13 @@ Calls & Functions with prototypes returning an integer, a pointer, a
   through a typedef name of an array of arrays or structures;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
   meaning in C17).\\
+Variable arguments & Functions declared with \lean{, ...}, their calls
+  by name with the default argument promotions, and \lean{<stdarg.h>}:
+  \lean{va_list} as a parameter, a member, copied or reached through a
+  pointer. An argument past the last, or of a type whose bytes were not all
+  passed, is undefined; what is not found is in \cref{sec:looser}. Outside:
+  arguments of more than eight bytes, calls through a pointer to such a
+  function, and more than seven named parameters.\\
 Pointers to functions & A function's name and \lean{&} of it as values,
   also in constant initializers; \lean{*} of a pointer to a function;
   objects, arrays, members, parameters and results of such a type, and
@@ -103,7 +110,7 @@ Front-end corners & Alignment specifiers of automatic objects;
   lvalues; bit-fields in unions, in block-scope types and in initializer
   lists of static objects; compound literals at file scope; calls with more than eight
   arguments; block-scope \lean{extern}; access to flexible array members;
-  \lean{_Generic}; old-style definitions; variadic functions; functions
+  \lean{_Generic}; old-style definitions; functions
   declared and not defined in the unit; \lean{main} called by the
   program.\\
 Several units & Programs of several translation units
@@ -210,7 +217,9 @@ and floating point (\lean{paper/data/heldout-first.tsv}). This is the
 number to judge the fragment by. It has limits too: a model of the same
 family wrote the programs, and one of them, \lean{arena.c}, breaks the
 rule on effective types (§6.5p7), as arenas do. Once a program here leads
-to a change, later counts are no longer held out. The same run found a
+to a change, later counts are no longer held out: all \heldAll{} are inside
+now, and that says as little about programs not yet seen as the count of the
+ordinary ones. The same run found a
 miscompilation (\cref{sec:notfound}).
 
 \paragraph{Why programs are outside.} \lean{lake exe paper-fragment
@@ -234,11 +243,10 @@ The categories that block ordinary code are mostly ordinary constructs:
 \item \lean{file:struct-definition}: a structure or union type at file
   scope that it does not read, such as one with a volatile bit-field, or
   with a bit-field it does not lay out;
-\item \lean{fundef:variadic}: a variadic function definition;
 \item \lean{compile}: the back end rejects the program, which then is
   outside every theorem.
 \end{itemize}
-\lean{long double}, variadic functions and the other rows ``compiled, tested,
+\lean{long double} and the other rows ``compiled, tested,
 not proved'' of \cref{tab:fragment-lang} are outside by design until the
 items of the open work that cover them are done (\cref{sec:limitations}).
 

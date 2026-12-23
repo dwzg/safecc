@@ -234,6 +234,12 @@ tests/Run/ub/ptrdiff.c
 tests/Run/ub/shift.c
 tests/Run/ub/shiftneg.c
 tests/Run/ub/uninit.c
+tests/Run/ub/va_arg_end.c
+tests/Run/ub/va_arg_none.c
+tests/Run/ub/va_arg_type.c
+tests/Run/varargs32.c
+tests/Run/variadic_lists.c
+tests/Run/variadic_small.c
 tests/Run/volatile_ops.c
 tests/Run/wide_forms.c
 tests/Run/wide_once.c
