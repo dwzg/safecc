@@ -76,10 +76,9 @@ theorem safecc.Front.Sem.driver_compile_exit_room
 theorem safecc.Front.Sem.driver_compile_exit_room_fp
 theorem safecc.Front.Sem.driver_compile_exit_init_eval
 theorem safecc.Front.Sem.driver_compile_exit_fp_eval
-theorem safecc.Front.Sem.driver_compile_exit_wide_eval
-theorem safecc.Front.Sem.driver_compile_exit_wide_fp_eval
+theorem safecc.Front.Sem.driver_compile_exit_room_eval
+theorem safecc.Front.Sem.driver_compile_exit_room_fp_eval
 theorem safecc.Front.Sem.runSource_exit
-theorem safecc.Front.Sem.runSource_exit_rv64
 theorem safecc.Front.Wide.forTarget_run
 theorem safecc.Front.Wide.forTarget_room
 theorem safecc.Front.Wide.needs_calls

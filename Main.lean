@@ -210,6 +210,8 @@ def runSurface (t : Target) (file : String) : IO UInt32 := do
     | .ok (_, v, _) => return (v.toInt % 256).toNat.toUInt32
     | .error (.reject e) => fail 1 e
     | .error .outside | .error .main => fail 1 "outside the fragment of the surface semantics"
+    | .error .wide =>
+      fail 1 "outside the fragment of the surface semantics on this target: the lowering is not proved for it"
     | .error .start | .error (.why (.err .room)) => fail 125 "out of memory"
     | .error (.why (.err (.ub u))) =>
       fail 125 s!"undefined behaviour: {((reprStr u).splitOn ".").getLastD ""} (C17 {u.clause})"
