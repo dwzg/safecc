@@ -62,14 +62,14 @@ theorem linkName_oldO {x : String} {s s' : Elab.St} {c : Ident} {q : QType} {stg
 give the type of those, with the storage-class specifier `extern`, and
 nothing else (§6.7.1, §6.7.2p2, §6.7.3). -/
 theorem elabSpecs_extern {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Qual} {n : Nat} {s s' : Elab.St}
     {info : SpecInfo} (hb : lbaseP st td specs ptrs = some (t0, c0))
     (hst : ∀ tg k c, st tg = some (k, c) →
       s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
     (htd : TdOk td s.ids)
     (h : elabSpecs n (.storage "extern" :: specs) s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "extern" } :=
+    s' = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "extern" } :=
   elabSpecs_stor (by decide) hb hst htd h
 
 /-- A declaration of an object of the fragment at file scope, without a
@@ -80,31 +80,31 @@ of the types of its declarations (§6.2.7p4); with an initializer, the
 object is in scope in it (§6.2.1p7), and the constant initializer
 (`staticInit`, §6.7.9p4) defines it (§6.9.2p1). -/
 theorem elabDecl_fileObj {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)}
+    {td : String → Option (CType × Qual)}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator}
-    {x : String} {t : CType} {c : Bool} {init : Option Ast.Init} {s0 s s' : Elab.St}
+    {x : String} {t : CType} {c : Qual} {init : Option Ast.Init} {s0 s s' : Elab.St}
     {out : List Stmt} {stg : Option String} {lk : List (String × Ident × Bool)}
     (hia : SizeOk sz s)
     (hd : ldecl sz st td (.decl specs' ds) = some (x, t, c, init))
     (hstg : stg = none ∨ stg = some "extern" ∨ stg = some "static")
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
-        info = { ty := { ty := t0, const := c0 }, storage := stg })
+        info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := stg })
     (ht : TagsOk st s) (htd : TdOk td s.ids)
     (hone0 : s0.ids.length ≤ 1) (hft : isFunc t = false)
     (hln : ∀ cn s1, linkName x stg false s = .ok (cn, s1) → cn = x ∧ s1 = { s with links := lk })
     (h : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
     ∃ th, match init with
-    | none => ∃ T s6, declareObj x x { ty := t, const := c } none (stg != some "extern")
+    | none => ∃ T s6, declareObj x x { ty := t, const := c.const, volatile := c.volatile } none (stg != some "extern")
           { s with links := lk, threads := th } = .ok (T, s6) ∧
         s' = { s6 with ids := bindIds s6.ids x (.var x T true) }
     | some i => ∃ T1 s6 i0 items ty' s9 T2 s10,
-        declareObj x x { ty := t, const := c } none false
+        declareObj x x { ty := t, const := c.const, volatile := c.volatile } none false
           { s with links := lk, threads := th } = .ok (T1, s6) ∧
         unbraceAt t i0 = i ∧
-        staticInit { ty := t, const := c } i0 { s6 with ids := bindIds s6.ids x (.var x T1 true) } =
+        staticInit { ty := t, const := c.const, volatile := c.volatile } i0 { s6 with ids := bindIds s6.ids x (.var x T1 true) } =
           .ok ((items, ty'), s9) ∧
-        declareObj x x { ty := ty', const := c } (some items) false s9 = .ok (T2, s10) ∧
+        declareObj x x { ty := ty', const := c.const, volatile := c.volatile } (some items) false s9 = .ok (T2, s10) ∧
         s' = { s10 with ids := bindIds s10.ids x (.var x T2 true) } := by
   obtain ⟨specs0, dr, i0, he0, hi, hdr⟩ := ldecl_some hd
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ldeclr_elab hdr

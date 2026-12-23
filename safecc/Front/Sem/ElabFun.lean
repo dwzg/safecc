@@ -78,7 +78,7 @@ theorem LFun.env_ret (f : LFun) (sigs : String → Option (CType × List CType))
     (ps : List Pointer) (st : FpStore) : (f.env sigs call ps st).ret = f.ret := by
   unfold LFun.env
   generalize f.params.zip ps = l
-  suffices h : ∀ σ : PEnv, (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 (f.consts.contains xt.1) p)) σ).ret = σ.ret from
+  suffices h : ∀ σ : PEnv, (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := f.consts.contains xt.1 } p)) σ).ret = σ.ret from
     h _
   induction l with
   | nil => intro; rfl

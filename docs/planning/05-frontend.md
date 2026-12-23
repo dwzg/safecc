@@ -270,9 +270,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      becomes; `static` there is a promise of elements, which is not
      checked.
    - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
-     of the core language; `op=`, `++` and `--` read once and write once,
-     through temporaries where the lvalue, the right operand (evaluated
-     before the read, §6.5.16.2p3) or the old value has to be kept. What an access is, is implementation-defined, and the core
+     of the core language; `op=`, `++` and `--` read once and write once.
+     Where the lvalue has neither a side effect nor a volatile access
+     (`effectFree`), it is evaluated for the read and for the write
+     (`volatileOnce`): the right operand is evaluated before the read
+     (§6.5.16.2p3) and kept in the elaborator's object `.scratch` unless
+     it has no effect either, and the value of a postfix operator is
+     computed back from the value stored, but for `_Bool`. Otherwise the
+     lvalue, the right operand and the old value are kept in temporaries.
+     What an access is, is implementation-defined, and the core
      language has volatile accesses of integers only:
      - a `float` or `double` is accessed as the integer of its encoding
        (stage 8), a `long double` as the two halves of its encoding,
@@ -657,7 +663,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      simple, `volatile` bit-fields, and the other temporaries (the
      pointer of `bitAssign` for a non-simple lvalue, `rval`'s for a
      multi-byte bit-field read through an lvalue with side effects,
-     those of `assignEV` and `volatileUpdate` for `volatile` objects,
+     those of `volatileOpEV` and `volatileUpdate` for `volatile` objects
+     but the integers `volatileOnce` takes,
      `fpAssignOp`, calls with more than eight or variadic arguments,
      compound literals). Those whose live range has no evaluation of
      source code in it can share the scratch object in the same way.

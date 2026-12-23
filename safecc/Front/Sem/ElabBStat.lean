@@ -111,8 +111,8 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     (hT : ldim dm σ.ecs σ.tags σ.bits t (some (unbraceAt t i0)) = T)
     (hot : objTy σ.tags T = true) (hio : linitIOk dm σ T (unbraceAt t i0) = true)
     (hst : lstaticOk σ.tags T (unbraceAt t i0) = true)
-    {items : List InitItem} {ty' : CType} {s' : Elab.St} {c : Bool}
-    (h : staticInit { ty := t, const := c } i0 s = .ok ((items, ty'), s')) :
+    {items : List InitItem} {ty' : CType} {s' : Elab.St} {c : Qual}
+    (h : staticInit { ty := t, const := c.const, volatile := c.volatile } i0 s = .ok ((items, ty'), s')) :
     ty' = T ∧ ∃ s1 refs, PKeeps s s1 ∧ s' = { s1 with refs := refs } := by
   unfold staticInit at h
   simp only [bind, StateT.bind, Except.bind] at h
@@ -135,6 +135,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
       · rw [hu] at hio
         cases T <;> simp [scalarTy, linitIOk] at hsc hio
     rw [he] at hio
+    replace hio := (Bool.and_eq_true_iff.1 hio).1
     obtain ⟨n', v0, s2, v, s3, val, h2, h3, h4, hr⟩ := initObject_scalar _ hsc he h1
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr
@@ -147,12 +148,13 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
   · obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt t i0 = .list items b := by
       rcases hu : unbraceAt t i0 with e | ⟨items, b⟩
       · rw [hu] at hio hst hT
-        have hTt : T = t := ldim_expr hT hio
+        have hTt : T = t := ldim_expr hT (Bool.and_eq_true_iff.1 hio).1
         subst hTt
         have ht : (∃ e len, T = .array e len) ∨ (∃ k tag, T = .composite k tag) := by
           cases T <;> simp_all [scalarTy, objTy]
         rcases ht with ⟨elem, len, rfl⟩ | ⟨k, tag, rfl⟩
-        · simp only [linitIOk, linitOk] at hio
+        · replace hio := (Bool.and_eq_true_iff.1 hio).1
+          simp only [linitOk] at hio
           split at hio <;> simp_all
         · simp [lstaticOk] at hst
       · exact ⟨items, b, rfl⟩
@@ -164,11 +166,11 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     rcases hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel _ 0 [] (.list items b) with _ | sls <;>
       rw [hsl] at hls
     · cases hls
-    obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 hls).2 hi h1
+    obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 hls).1).2 hi h1
     simp only [Bool.and_eq_true] at hls
     rw [hi] at hst
     exact ⟨hL.keeps hs hc (elabBelow hs hc _) ha, hL.noBits ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl),
-      ((hL.over hs hc (elabBelow hs hc _) ha σ.tags).pickOk hls.1.1.2).1, hcT⟩
+      ((hL.over hs hc (elabBelow hs hc _) ha σ.tags).pickOk hls.1.1.1.2).1, hcT⟩
 
 /-- The first declaration of an object with static storage duration in
 a translation unit (§6.9.2), as `declareObj` records it. -/
@@ -234,10 +236,10 @@ theorem elabDecl_specs {specs : List Ast.Spec} {d : Ast.InitDeclarator} {ds : Li
 /-- The type that the name of a structure or union type names, after `const`
 or not (`SuPre`, §6.7.3). -/
 theorem lbase_suRefP {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {u : Bool} {x : String} {c : String} {pre : List Ast.Spec}
+    {td : String → Option (CType × Qual)} {u : Bool} {x : String} {c : String} {pre : List Ast.Spec}
     (hp : SuPre pre) (h : st x = some ((if u then .union else .struct), c)) :
-    lbase st td (pre ++ [.suRef u x]) = some (.composite (if u then .union else .struct) c, !pre.isEmpty) := by
-  rcases hp with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, constSpecs, h]
+    lbase st td (pre ++ [.suRef u x]) = some (.composite (if u then .union else .struct) c, { const := !pre.isEmpty }) := by
+  rcases hp with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, qualSpecs, qualOf, h]
 
 /-- A storage-class specifier other than `_Thread_local` and the
 definition of a structure or union type elaborate the definition
@@ -328,12 +330,12 @@ theorem newStat_ok {x : String} {s s' : Elab.St} {c : Ident} (h : newStat x s = 
 object with static storage duration that a block declares with the
 identifier `x` (§6.2.1p7): the object, tentatively defined, is the last
 of the program, and in scope. -/
-def statMid (s : Elab.St) (x : String) (t : CType) (c : Bool) (ib : Option String) : Elab.St :=
+def statMid (s : Elab.St) (x : String) (t : CType) (c : Qual) (ib : Option String) : Elab.St :=
   { s with
     tagCount := s.tagCount + 1
-    objs := s.objs.push (gobj (statName x s.tagCount) ⟨t, c, false⟩ none true s.unit
+    objs := s.objs.push (gobj (statName x s.tagCount) ⟨t, c.const, c.volatile⟩ none true s.unit
       (s.links.any fun l => l.2.1 == statName x s.tagCount && l.2.2))
-    ids := bindIds s.ids x (.var (statName x s.tagCount) ⟨t, c, false⟩ true)
+    ids := bindIds s.ids x (.var (statName x s.tagCount) ⟨t, c.const, c.volatile⟩ true)
     inlBad := ib }
 
 /-- What a declaration without an alignment specifier does to the
@@ -360,14 +362,14 @@ theorem noAlign_ok {n : Ident} {s s' : Elab.St} {u : Unit} (h : noAlign n s = .o
 names, with the items of its constant initializer (`staticInit`,
 §6.7.9p4), if any, in which its identifier is in scope (§6.2.1p7). -/
 theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs specs' : List Ast.Spec}
-    {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Bool} {init : Option Ast.Init}
+    {td : String → Option (CType × Qual)} {specs specs' : List Ast.Spec}
+    {ds : List Ast.InitDeclarator} {x : String} {t : CType} {c : Qual} {init : Option Ast.Init}
     {s0 s s' : Elab.St} {out : List Stmt}
     (hia : SizeOk sz s)
     (hd : ldecl sz st td (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP st td specs' ps = some (t0, c0) →
-        info = { ty := { ty := t0, const := c0 }, storage := some "static" })
+        info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "static" })
     (ht : TagsOk st s) (htd : TdOk td s.ids)
     (hl : 2 ≤ s0.ids.length) (hft : isFunc t = false)
     (h : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
@@ -376,8 +378,8 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
     ∃ ib, match init with
     | none => s' = statMid s x t c ib
     | some i => ∃ i0 items ty' s9 T2 s10, unbraceAt t i0 = i ∧
-        staticInit { ty := t, const := c } i0 (statMid s x t c ib) = .ok ((items, ty'), s9) ∧
-        declareObj x (statName x s.tagCount) { ty := ty', const := c } (some items) false s9 =
+        staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (statMid s x t c ib) = .ok ((items, ty'), s9) ∧
+        declareObj x (statName x s.tagCount) { ty := ty', const := c.const, volatile := c.volatile } (some items) false s9 =
           .ok (T2, s10) ∧
         s' = { s10 with ids := bindIds s10.ids x (.var (statName x s.tagCount) T2 true) } := by
   obtain ⟨specs0, dr, i0, he0, hi, hdr⟩ := ldecl_some hd
@@ -434,8 +436,8 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
   clear hd h1 h3 h5 h6 h7 h8 hsp hdr hb hD hinfo
   -- what an inline definition may not have (§6.7.4p3)
   have hib : ∃ ib, (match i0 with
-      | some i => StateT.bind (staticInit { ty := t, const := c } i) fun r =>
-          StateT.bind (declareObj x (statName x s5.tagCount) { ty := r.2, const := c } (some r.1) false)
+      | some i => StateT.bind (staticInit { ty := t, const := c.const, volatile := c.volatile } i) fun r =>
+          StateT.bind (declareObj x (statName x s5.tagCount) { ty := r.2, const := c.const, volatile := c.volatile } (some r.1) false)
             fun T => StateT.bind (bindId x (.var (statName x s5.tagCount) T true)) fun _ =>
               StateT.bind (noAlign (statName x s5.tagCount)) fun _ => StateT.pure (ForInStep.yield [])
       | none => if isIncompleteArray t = true then
@@ -485,10 +487,10 @@ theorem elabDecl_blockStat {sz : Ast.Expr → Option Int} {st : String → Optio
 storage duration in a block: its identifier denotes the object of the
 program at `p`, as its core name does (§6.2.1p4, §6.2.4p3). -/
 theorem PAgrees.bindStat {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {s : Elab.St}
-    (h : PAgrees dm σ s ctx env) {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
+    (h : PAgrees dm σ s ctx env) {x : String} {t : CType} {c : Qual} {core : Ident} {p : Pointer}
     (hg : s.isGlobalName core = true) (hp : ctx.globals.lookup core = some p) :
     PAgrees dm (σ.bind x (.obj t c p))
-      { s with ids := bindIds s.ids x (.var core ⟨t, c, false⟩ true) } ctx env := by
+      { s with ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ true) } ctx env := by
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
@@ -556,11 +558,11 @@ theorem TyAg.nextStat {s s' : Elab.St} (h : TyAg σ s) (h1 : s'.tenv = s.tenv) (
 /-- The scopes agree where the elaborator elaborates the initializer of
 an object with static storage duration of a block (`statMid`). -/
 theorem PAgrees.statMid {s : Elab.St} (h : PAgrees dm σ s ctx env) {x : String} {t : CType}
-    {c : Bool} {ib : Option String} {p : Pointer}
+    {c : Qual} {ib : Option String} {p : Pointer}
     (hp : ctx.globals.lookup (statName x σ.ntag) = some p) :
     PAgrees dm (σ.nextStat.bind x (.obj t c p)) (Front.Sem.statMid s x t c ib) ctx env := by
   have hgl := fun c' => isGlobalName_push (s := s) (s' := Front.Sem.statMid s x t c ib)
-    (g := gobj (statName x s.tagCount) ⟨t, c, false⟩ none true s.unit
+    (g := gobj (statName x s.tagCount) ⟨t, c.const, c.volatile⟩ none true s.unit
       (s.links.any fun l => l.2.1 == statName x s.tagCount && l.2.2)) rfl rfl (dotted_statName _ _) c'
   have h1 : PAgrees dm σ.nextStat { Front.Sem.statMid s x t c ib with ids := s.ids } ctx env :=
     h.retype rfl rfl rfl rfl (TExt.refl _) h.ctenv rfl rfl rfl rfl rfl hgl h.stag
@@ -599,14 +601,14 @@ theorem ldim_complete {ec : String → Option Int} {E : TypeEnv} {B : LBits} {t 
 specifiers: the types agree after them, and the elaborator has the type
 they give, with `static`. -/
 theorem statSpecs_ok (hs : PSane dm) {d d' : Ast.Decl} {σ2 : PEnv} {s s' : Elab.St}
-    {out : List Stmt} {r : String × CType × Bool × Option Ast.Init}
+    {out : List Stmt} {r : String × CType × Qual × Option Ast.Init}
     (h2 : lstatTy dm σ d = some (σ2, d')) (h3 : ldecl (lsizeT dm σ2) σ2.stags σ2.tds d' = some r)
     (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s) (hl2 : 2 ≤ s.ids.length)
     (hct : TExt σ2.tags ctx.tenv) (heq : elabDecl d s = .ok (out, s')) :
     ∃ specs specs' ds S, d = .decl (.storage "static" :: specs) ds ∧ d' = .decl specs' ds ∧
       (∀ info s1, elabSpecs fuel (.storage "static" :: specs) s = .ok (info, s1) → s1 = S ∧
         ∀ ps t0 c0, lbaseP σ2.stags σ2.tds specs' ps = some (t0, c0) →
-          info = { ty := { ty := t0, const := c0 }, storage := some "static" }) ∧
+          info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "static" }) ∧
       HereAg σ2 S ∧ IKeeps σ σ2 s S ∧ S.ids = s.ids ∧ S.blocks = s.blocks ∧ S.used = s.used ∧
       (∀ c, S.isGlobalName c = s.isGlobalName c) ∧ S.switches = s.switches ∧ S.objs = s.objs ∧
       ∀ env', PAgrees dm σ s ctx env' → PAgrees dm σ2 S ctx env' := by
@@ -643,7 +645,7 @@ static storage duration in a block (`elabDecl_blockStat`): what the
 declaration keeps, the agreement of scopes, and the object it declares,
 which is what the surface semantics gives (`lstatObj`). -/
 theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : Elab.St} {x : String}
-    {t T : CType} {c : Bool} {i : Option Ast.Init} {p : Pointer} {ib : Option String}
+    {t T : CType} {c : Qual} {i : Option Ast.Init} {p : Pointer} {ib : Option String}
     (ha : PAgrees dm σ2 S ctx env) (hT : ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i = T)
     (hsp : σ2.stats (statName x σ2.ntag) = some p) (hot : objTy σ2.tags T = true)
     (hio : ∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) T i' = true ∧
@@ -653,8 +655,8 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
     (hs2 : match i with
       | none => s2 = statMid S x t c ib
       | some i => ∃ i0 items ty' s9 T2 s10, unbraceAt t i0 = i ∧
-          staticInit { ty := t, const := c } i0 (statMid S x t c ib) = .ok ((items, ty'), s9) ∧
-          declareObj x (statName x S.tagCount) { ty := ty', const := c } (some items) false s9 =
+          staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (statMid S x t c ib) = .ok ((items, ty'), s9) ∧
+          declareObj x (statName x S.tagCount) { ty := ty', const := c.const, volatile := c.volatile } (some items) false s9 =
             .ok (T2, s10) ∧
           s2 = { s10 with ids := bindIds s10.ids x (.var (statName x S.tagCount) T2 true) }) :
     IKeeps σ2 (σ2.nextStat.bind x (.obj T c p)) S s2 ∧
@@ -668,7 +670,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
     | nil => exact absurd hi ha.scope
     | cons f fs => exact ⟨f, fs, rfl⟩
   have hgl := fun c' => isGlobalName_push (s := S) (s' := statMid S x t c ib)
-    (g := gobj (statName x S.tagCount) ⟨t, c, false⟩ none true S.unit
+    (g := gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none true S.unit
       (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2)) rfl rfl (dotted_statName _ _) c'
   have hM := fun env' (h : PAgrees dm σ2 S ctx env') =>
     h.statMid (x := x) (t := t) (c := c) (ib := ib) hpg
@@ -714,10 +716,10 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
         have := (Array.any_eq_false.1 hno)
         obtain ⟨i, hi', rfl⟩ := Array.mem_iff_getElem.1 hg
         simp [this i hi']
-    obtain ⟨-, hT2, rfl⟩ := declareObj_gen hfi hoi (o := gobj (statName x S.tagCount) ⟨t, c, false⟩ none
+    obtain ⟨-, hT2, rfl⟩ := declareObj_gen hfi hoi (o := gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none
       true S.unit (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2))
       (by rw [hobj]; simp [statMid]) h10
-    have hT2' : T2 = ⟨ty', c, false⟩ := by
+    have hT2' : T2 = ⟨ty', c.const, c.volatile⟩ := by
       rw [hT2]
       show (if isIncompleteArray t = true then _ else _) = _
       split
@@ -738,26 +740,26 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
       rfl
     have hA : ∀ env', PAgrees dm σ2 S ctx env' → PAgrees dm (σ2.nextStat.bind x (.obj ty' c p))
         { s9 with
-          objs := S.objs.push { gobj (statName x S.tagCount) ⟨t, c, false⟩ none true S.unit
+          objs := S.objs.push { gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none true S.unit
               (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2) with
-            ty := ⟨ty', c, false⟩, init := (some items).or none, tentative := true || false }
-          ids := bindIds s9.ids x (.var (statName x S.tagCount) ⟨ty', c, false⟩ true) } ctx env' := by
+            ty := ⟨ty', c.const, c.volatile⟩, init := (some items).or none, tentative := true || false }
+          ids := bindIds s9.ids x (.var (statName x S.tagCount) ⟨ty', c.const, c.volatile⟩ true) } ctx env' := by
       intro env' h'
       have h2 := ((hM env' h').keep k9).same (s' := { s9 with
-          objs := S.objs.push { gobj (statName x S.tagCount) ⟨t, c, false⟩ none true S.unit
+          objs := S.objs.push { gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none true S.unit
               (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2) with
-            ty := ⟨ty', c, false⟩, init := (some items).or none, tentative := true || false } })
+            ty := ⟨ty', c.const, c.volatile⟩, init := (some items).or none, tentative := true || false } })
         rfl rfl rfl rfl rfl rfl rfl rfl (hgl10 _ rfl) rfl rfl rfl rfl
       have h3 := h2.bindStat (x := x) (t := ty') (c := c) (core := statName x S.tagCount) (p := p)
         (isGlobalName_statName _ _ _) (by rw [hcn]; exact hpg)
       rwa [PEnv.bind_bind] at h3
     have ha3 := hA env ha
-    have hi9 : s9.ids = bindIds S.ids x (.var (statName x S.tagCount) ⟨t, c, false⟩ true) := k9.ids
+    have hi9 : s9.ids = bindIds S.ids x (.var (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ true) := k9.ids
     refine ⟨(kM.trans (k9.ikeeps haM.tyAg)).trans ⟨by simp [bindIds, hi9, hids], by simp [bindIds, hi9, hids],
         rfl, rfl, rfl, rfl, fun _ h => h, fun c' h => (hgl10 _ rfl c').trans h, rfl, rfl, by
-        have := funext (hgl10 { gobj (statName x S.tagCount) ⟨t, c, false⟩ none true S.unit
+        have := funext (hgl10 { gobj (statName x S.tagCount) ⟨t, c.const, c.volatile⟩ none true S.unit
               (S.links.any fun l => l.2.1 == statName x S.tagCount && l.2.2) with
-            ty := ⟨ty', c, false⟩, init := (some items).or none, tentative := true || false } rfl)
+            ty := ⟨ty', c.const, c.volatile⟩, init := (some items).or none, tentative := true || false } rfl)
         simp only [progOf']
         exact congrArg (fun f => (f, _)) this,
         ha3.tyAg, TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩,

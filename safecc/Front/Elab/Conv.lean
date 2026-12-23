@@ -1343,6 +1343,39 @@ def volatileOpEV (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
   let body := if post then Expr.comma read (.comma write cur.e) else .comma read write
   return { e := afterPre pre (afterPre stash body), t := l.t }
 
+/-- `l op= r`, `++` and `--` for a volatile object of integer kind `lk`
+through an lvalue without effects (`effectFree`; §6.5.16.2p3, §6.5.2.4p2,
+§6.5.3.1p2), without a temporary object of the function. The lvalue is
+evaluated once for the store and once for the read, with nothing but that
+between them, so that both designate one object; the object is read once and
+then written once (§6.7.3p7). The right operand is evaluated before: with
+`stash` it is kept in the elaborator's own object (`scratchVar`), and
+otherwise it has no effects either, so that evaluating it after the read is
+the same. With `post` the value is the one the object had: `op` adds or
+subtracts 1, and the opposite operation on the value stored, converted as
+the store converts it, gives the value before (`lk` is not `_Bool`). -/
+def volatileOnce (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV) (stash : Bool) :
+    E EV := do
+  let dm := (← get).dm
+  let rk ← kindOf r "the right operand"
+  let ull : CType := .int .ullong
+  let (pre, r) ← (if stash then do
+      let tmp ← scratchVar
+      let u : Expr := .load ull (.var tmp)
+      pure (some (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e)),
+        { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .int rk })
+    else pure (none, r) : E (Option Expr × EV))
+  let val (op : DataModel.ArithOp) (cur : EV) : EV :=
+    if op.isShift then
+      let k := dm.promote lk
+      { e := .binop op k (toKind k cur) (toKind (dm.promote rk) r), t := .int k }
+    else
+      let k := dm.commonKind lk rk
+      { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
+  let write : EV := { e := .vstore lk l.e (toKind lk (val op { e := .vload lk l.e, t := l.t })), t := l.t }
+  let res := if post then toKind lk (val (if op == .add then .sub else .add) write) else write.e
+  return { e := afterPre pre res, t := l.t }
+
 /-- `l op= r` for a volatile object that is not an integer, and `++` and
 `--`: `l` is evaluated once, then `stash`, which keeps the right operand
 for `new` (`keepRhs`); the object is read once and written once.
@@ -1444,7 +1477,14 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
             let k := dm.commonKind ck rk
             { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
         return toKind lk val) post (again := again) (stash := stash)
-    if l.volatile then return ← volatileOpEV op post lk l r
+    if l.volatile then
+      if effectFree l.e && !(post && lk == .bool) then
+        -- the value of the right operand is kept if it may have effects
+        let quiet := (match r.src with
+          | some e => Sem.quietE e
+          | none => true) && effectFree r.e
+        return ← volatileOnce op post lk l r !quiet
+      return ← volatileOpEV op post lk l r
     let rk ← kindOf r "the right operand"
     if op.isShift then
       return { e := .assignOp lk op (dm.promote lk) post l.e (toKind (dm.promote rk) r), t := l.t }

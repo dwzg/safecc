@@ -2374,7 +2374,7 @@ theorem foldl_cons_if {α β : Type} (p : α → Bool) (f : α → β) : ∀ (l 
 (§6.7.9p10, p17, p19, p21): zero for the bytes that hold bit-fields, and
 for each scalar no leaf initializes, then the leaves in order. -/
 theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat} {t : CType}
-    {c' : Bool} {used : Nat} {leaves : List Leaf} {sls : List LLeaf} {s s' : Elab.St}
+    {c' : Qual} {used : Nat} {leaves : List Leaf} {sls : List LLeaf} {s s' : Elab.St}
     {r : List Expr × CType} {pk : Nat → CType → Nat} {core : Ident} (ha : PAgrees dm σ s ctx env)
     (hag : laggOk dm σ.tags N t = true) (hN : N ≤ fuel)
     (hagg : (∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag))
@@ -2389,8 +2389,8 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
     (hvals3 : (leaves.filter fun l => l.pick.isNone).map (fun l => (l.off, l.ty, l.bits)) =
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty, l.bf))
     (hsa : ∀ l ∈ leaves, l.pick = none → (sizeAlign dm σ.tags l.ty).isSome = true)
-    (hwh : ∀ l ∈ leaves, l.pick = none → l.ty ≠ t)
-    (h : autoStores { ty := t, const := c' } lv0 leaves used s = .ok (r, s')) :
+    (hwh : ∀ l ∈ leaves, l.pick = none → l.ty ≠ t) (hcv : c'.volatile = false)
+    (h : autoStores { ty := t, const := c'.const, volatile := c'.volatile } lv0 leaves used s = .ok (r, s')) :
     s' = s ∧ r.2 = t ∧ ∃ zb zs, SLeaves dm σ ctx env lv0 zb (lruns dm σ.tags lfuel t 0 []) ∧
       SLeaves dm σ ctx env lv0 zs ((lscalars dm σ.tags pk lfuel t 0 []).filter
       fun z => !lcovers dm σ.tags sls z.1 z.2.1) ∧
@@ -2401,7 +2401,7 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
       (sls.filter fun l => l.pk.isNone).map fun l => (l.off, l.ty) := by
     have := congrArg (List.map fun p : Nat × CType × Option (Nat × Nat) => (p.1, p.2.1)) hvals3
     simpa [List.map_map, Function.comp_def] using this
-  simp only [autoStores] at h
+  simp only [autoStores, hcv] at h
   obtain ⟨⟨⟨leaves', picks⟩, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨e1, rfl, hlk⟩ := resolveUnions_ok hcons h1
   have hp : ∀ a, (picks.lookup a).getD 0 = pk a.1 a.2 := by

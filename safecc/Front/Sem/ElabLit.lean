@@ -44,7 +44,7 @@ theorem storeP_of {ce : Expr} {t : CType} {r1 r2 : Mem → Except Err (SV × Mem
         let m' ← pstore dm σ m2 t p (match t with
           | .int k => .int (dm.convert k v.toInt)
           | _ => v)
-        let w ← lconv dm σ m' (some (.lv t false)) (.ptr p)
+        let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
         pure (w, m')))) : EffP dm ctx env ce fun m => lstore dm σ m t r1 r2 := by
   refine fun m hm m' hx => ?_
   unfold lstore at hx
@@ -460,12 +460,13 @@ theorem initObject_lit {x : Ast.Expr} {b : Bool} : ∀ (n : Nat) {t : CType} {lv
 
 /-- The initialization of the object of a compound literal of the
 fragment: the value stored in it, as by assignment (§6.7.9p11). -/
-theorem autoStores_lit {t : CType} {c' : Bool} {core : Ident} {val : Expr} {s s' : Elab.St}
-    {r : List Expr × CType} (ht : LitScalar t)
-    (h : autoStores { ty := t, const := c' } (.var core)
+theorem autoStores_lit {t : CType} {c' : Qual} {core : Ident} {val : Expr} {s s' : Elab.St}
+    {r : List Expr × CType} (ht : LitScalar t) (hcv : c'.volatile = false)
+    (h : autoStores { ty := t, const := c'.const, volatile := c'.volatile } (.var core)
       [{ off := 0, ty := t, lv := .var core, val := val }] 0 s = .ok (r, s')) :
     r = ([.assign t (.var core) val], t) ∧ s' = s := by
   unfold autoStores at h
+  rw [hcv] at h
   revert h
   rcases ht with ⟨k, rfl⟩ | ⟨q, a, rfl⟩ | ⟨k, rfl, -⟩ <;> intro h <;>
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
@@ -490,13 +491,14 @@ initializer list of the fragment initializes (§6.7.9p10, p17–p21): each
 evaluates as its function of the memory says, and one after the other
 they initialize the object at `p` as `linitI` says. -/
 theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K)
-    {t T : CType} {c : Bool} {core : Ident} {p : Pointer} {leaves : List Leaf} {used : Nat}
+    {t T : CType} {c : Qual} {core : Ident} {p : Pointer} {leaves : List Leaf} {used : Nat}
     {sls : List LLeaf} {s0 s1 s2 : Elab.St} {es : List Expr} {items : List Ast.InitItem} {b : Bool}
     (ha : PAgrees dm σ s0 ctx env) (hio : linitIOk dm σ t (.list items b) = true)
     (hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) = some sls)
     (hL : Leaves dm σ ctx env K (.var core) s0 leaves sls s1)
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
-    (hAS : autoStores { ty := t, const := c } (.var core) leaves used s1 = .ok ((es, T), s2)) :
+    (hcv : c.volatile = false)
+    (hAS : autoStores { ty := t, const := c.const, volatile := c.volatile } (.var core) leaves used s1 = .ok ((es, T), s2)) :
     s2 = s1 ∧ T = t ∧ es ≠ [] ∧ ∃ L : List (Expr × (Mem → Except Err Mem)),
       L.map (·.1) = es ∧ (∀ x ∈ L, EffP dm ctx env x.1 x.2) ∧
       ∀ m, L.foldlM (fun m x => x.2 m) m = linitI dm σ m t p (.list items b) := by
@@ -507,7 +509,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     revert hagg; cases t <;> simp
   rw [hsl] at hls
   simp only [Bool.and_eq_true] at hls
-  obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
+  obtain ⟨⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩, -⟩ := hls
   have k1 := hL.keeps hs hc ihE ha
   have ha1 := ha.keep k1
   -- the leaves that are not overridden (§6.7.9p19)
@@ -558,7 +560,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
         have := hwh.1 sl (lover_sub hsl)
         rw [e.2, he] at this
         simp at this hpn
-        simp [hpn] at this) hAS
+        simp [hpn] at this) hcv hAS
   simp only at hT hes
   obtain ⟨ZB, b1, b2, b3⟩ := hZB.effP hs hc hp
   obtain ⟨Z, z1, z2, z3⟩ := hZS.effP hs hc hp
@@ -632,16 +634,17 @@ is in scope, and the list may initialize it. -/
 theorem qty_lit {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
     {c : Cl} (h : qty dm σ (.compound (.mk specs d) items b) = some c) :
     ∃ y t q p, d.name? = some y ∧ σ.ids y = some (.obj t q p) ∧ c = .lv t q ∧
-      objTy σ.tags t = true ∧ linitIOk dm σ t (unbraceAt t (.list items b)) = true := by
+      objTy σ.tags t = true ∧ linitIOk dm σ t (unbraceAt t (.list items b)) = true ∧
+      q.volatile = false := by
   simp only [qty] at h
   split at h
   · rename_i t q p hb
     split at h
     · rename_i ho
-      simp only [Bool.and_eq_true] at ho
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
       cases h
       obtain ⟨y, hy, hid⟩ := Option.bind_eq_some_iff.1 hb
-      refine ⟨y, t, q, p, hy, hid, rfl, ho.1, ?_⟩
+      refine ⟨y, t, q, p, hy, hid, rfl, ho.1.1, ?_, ho.1.2⟩
       rw [← linitIOkQ_eq (Q := tabE none (qtyTab dm σ items))]
       · exact ho.2
       · intro x hx
@@ -653,7 +656,7 @@ theorem qty_lit {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.I
 /-- What a compound literal of the fragment evaluates to: its object,
 initialized as by a declaration (§6.5.2.5p4, `linitI`). -/
 theorem qrun_lit {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem} {b : Bool}
-    {y : String} {t : CType} {q : Bool} {p : Pointer} (hy : d.name? = some y)
+    {y : String} {t : CType} {q : Qual} {p : Pointer} (hy : d.name? = some y)
     (hid : σ.ids y = some (.obj t q p)) {m m' : Mem} {v : SV} {fp : BFoot}
     (h : qrun dm σ m (.compound (.mk specs d) items b) = .ok (v, m', fp)) :
     v = .ptr p ∧ linitI dm σ m t p (unbraceAt t (.list items b)) = .ok m' := by
@@ -675,7 +678,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     (ht : qty dm σ (.compound (.mk specs d) items b) = some c)
     (he : elabExpr (n + 1) (.compound (.mk specs d) items b) s = .ok (v, s')) :
     QRes dm σ ctx env (.compound (.mk specs d) items b) s v s' c := by
-  obtain ⟨y, t, q, p, hy, hid, rfl, hot, hio⟩ := qty_lit ht
+  obtain ⟨y, t, q, p, hy, hid, rfl, hot, hio, hqv⟩ := qty_lit ht
   obtain ⟨core, qt, st, hfind, h1, h2, h3, hcore⟩ := ha.obj _ _ _ _ hid
   have hlook : lookupId y s = .ok (some (.var core qt st), s) := by
     simp [lookupId, hfind, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
@@ -694,7 +697,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
   obtain ⟨⟨⟨es, ty⟩, s2⟩, e2, he⟩ := bind_ok.1 he
   simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
-  have hqt : qt = { ty := t, const := q } := by
+  have hqt : qt = { ty := t, const := q.const, volatile := q.volatile } := by
     obtain ⟨a, b, c⟩ := qt; simp only at h1 h2 h3; subst h1 h2 h3; rfl
   subst hqt
   dsimp only at e1 e2 ⊢
@@ -723,11 +726,12 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
         | list is b2 =>
           rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> simp [linitIOk] at hio
       · rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> simp [linitIOk] at hio
-    have hok : linitOk dm σ t x = true := hio
+    have hok : linitOk dm σ t x = true := by
+      simp only [unbrace, linitIOk, Bool.and_eq_true] at hio; exact hio.1
     obtain ⟨n', v0, s4, v1, s5, val, hn', f1, f2, f3, hr⟩ := initObject_lit n hsc e1
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr
-    obtain ⟨hr, rfl⟩ := autoStores_lit hsc e2
+    obtain ⟨hr, rfl⟩ := autoStores_lit (c' := q) hsc hqv e2
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr
     obtain ⟨hk, hE⟩ := elabStore_ok hs hc ihE ha hok hot (QL.var hcore) hn' f1 f2 f3
@@ -763,7 +767,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     rename_i sls hsl
     have hL := (flat_claims hs hc ihE (.var core) n (Nat.le_refl n)).1 (max n lfuel) (by omega) lfuel t 0
       (.var core) [] _ _ _ _ sls ha hag LvAt.nil (lobj_mono_le (by omega) hsl) e1
-    obtain ⟨rfl, rfl, -, L, l1, l2, l3⟩ := listStores hs hc ihE ha hio hsl hL hcore e2
+    obtain ⟨rfl, rfl, -, L, l1, l2, l3⟩ := listStores (c := q) hs hc ihE ha hio hsl hL hcore hqv e2
     exact ⟨hL.keeps hs hc ihE ha, rfl, L, l1, l2, l3⟩
 
 end safecc.Front.Sem

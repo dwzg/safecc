@@ -194,7 +194,8 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
       | some cl, some cr => ctyStr cl.vt ++ " " ++ op ++ " " ++ ctyStr cr.vt
       | _, _ => ""
     match qty dm σ l with
-    | some (.lv _ true) => ("expr:assign-const", sub)
+    | some (.lv _ ⟨true, _⟩) => ("expr:assign-const", sub)
+    | some (.lv t ⟨_, true⟩) => ("expr:assign-volatile", ctyStr t ++ ", " ++ sub)
     | some (.rv _) => ("expr:assign-rvalue", sub)
     | some (.lv (.array ..) _) => ("expr:assign-array", sub)
     | _ => ((if op = "=" then "expr:assign-types" else "expr:compound-assign-types"), sub)
@@ -305,7 +306,7 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
     | some (x, t, k, some i) =>
       let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)
       if !ldeclOk dm σ.enter x T then some { line, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr T }
-      else if !linitIOk dm (σ.enter.bind x (.obj t k default)) T i then
+      else if !linitDOk dm (σ.enter.bind x (.obj t k default)) x T i then
         match i with
         | .expr e => some (exprWhy dm (σ.enter.bind x (.obj t k default)) line "initializer" e)
         | .list .. => some { line, cat := "init:list", detail := x }
@@ -332,7 +333,7 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
   | .stmt l s :: rest =>
     (stmtWhy dm σ l s).or (itemsWhy dm (tagsS dm σ s) rest)
   | .decl l d :: rest =>
-    let obj (σ0 : PEnv) (x : String) (t : CType) (c : Bool) (i : Option Ast.Init) : Option Reason :=
+    let obj (σ0 : PEnv) (x : String) (t : CType) (c : Qual) (i : Option Ast.Init) : Option Reason :=
       match i with
       | none =>
         if !ldeclOk dm σ0 x t then some { line := l, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr t }
@@ -342,7 +343,7 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
       | some i =>
         let T := ldim dm (σ0.ecsIn x) σ0.tags σ0.bits t (some i)
         if !ldeclOk dm σ0 x T then some { line := l, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr T }
-        else if !linitIOk dm (σ0.bind x (.obj t c default)) T i then
+        else if !linitDOk dm (σ0.bind x (.obj t c default)) x T i then
           let σi := σ0.bind x (.obj t c default)
           match i with
           | .expr e => some (exprWhy dm σi l "initializer" e)
@@ -391,7 +392,7 @@ def funWhy (dm : DataModel) (σ : PEnv) (line : Nat) (ret : CType) (params : Lis
   else match params.find? (fun xt => !(valTy xt.2 && ldeclOk dm σ xt.1 xt.2)) with
     | some (x, t) => some { line, cat := "fun:param-type", detail := x ++ " : " ++ ctyStr t }
     | none =>
-      itemsWhy dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (consts.contains xt.1) default))
+      itemsWhy dm (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := consts.contains xt.1 } default))
         { σ with ret := ret, here := [] }) body
 
 /-- Why the declarator of a function definition is rejected. -/
@@ -437,7 +438,7 @@ def fileDeclCat (d : Ast.Decl) : String × String :=
 /-- Why the declaration of an object at file scope is rejected
 (`lobjDecl`). -/
 def objWhy (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (line : Nat) (x : String) (t : CType)
-    (c : Bool) (init : Option Ast.Init) : Reason :=
+    (c : Qual) (init : Option Ast.Init) : Reason :=
   let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let σ' := σ.bind x (.obj t c (ptrs x))
   match σ.ids x with
@@ -555,7 +556,7 @@ def okWhy (dm : DataModel) (ptrs : String → Pointer) (r : List (String × LFun
   match r.1.find? fun p => !(lbodyOk p.2.ret p.2.params p.2.body) with
   | some p => r0 "unit:body-constraint" p.1
   | none =>
-  match r.1.find? fun p => !(p.2.regs.all fun x => !lampI x p.2.body) with
+  match r.1.find? fun p => !(p.2.regs.all fun x => !lanyI (lampOf x) p.2.body) with
   | some p => r0 "unit:address-of-register-parameter" p.1
   | none =>
   match r.2.find? fun o => !(o.init.all (lconstI dm o.consts)) with
@@ -564,6 +565,12 @@ def okWhy (dm : DataModel) (ptrs : String → Pointer) (r : List (String × LFun
   if !lmainOk r.1 then r0 "unit:main" "" else
   match r.2.find? fun o => !(o.init.all (linitN dm ptrs (ltab dm r.2) o)) with
   | some o => r0 "init:undefined-constant" o.name
+  | none =>
+  match r.1.find? fun p => lanyI (ldevCast dm p.2.σ) p.2.body with
+  | some p => r0 "unit:device-address" p.1
+  | none =>
+  match r.2.find? fun o => !(o.init.all fun i => !lanyIn (ldevCast dm o.σ) i) with
+  | some o => r0 "unit:device-address" o.name
   | none => r0 "unit:twin-accepts" ""
 
 /-- Why `lunit` rejects the unit `tu`; `none` if it accepts it. -/

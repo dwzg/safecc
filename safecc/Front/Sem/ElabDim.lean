@@ -177,10 +177,10 @@ theorem initObject_unknown (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {e : 
 
 /-- The stores of an initializer depend on the declared type only through
 the type it completes (§6.7.9p22). -/
-theorem autoStores_arr {e : CType} {c' : Bool} {lv : Expr} {leaves : List Leaf} {N : Nat}
+theorem autoStores_arr {e : CType} {c' : Qual} {lv : Expr} {leaves : List Leaf} {N : Nat}
     (hN : N ≠ 0) :
-    autoStores { ty := .array e 0, const := c' } lv leaves N =
-      autoStores { ty := .array e N, const := c' } lv leaves N := by
+    autoStores { ty := .array e 0, const := c'.const, volatile := c'.volatile } lv leaves N =
+      autoStores { ty := .array e N, const := c'.const, volatile := c'.volatile } lv leaves N := by
   have : completeArray (.array e N) N = .array e N := by
     unfold completeArray; split
     · rename_i h; cases h; exact absurd rfl hN
@@ -189,15 +189,15 @@ theorem autoStores_arr {e : CType} {c' : Bool} {lv : Expr} {leaves : List Leaf} 
   rw [show completeArray (.array e 0) N = .array e N from rfl, this]
 
 /-- `isFunc` of a declared type of the fragment. -/
-theorem isFunc_ldirect {ec : String → Option Int} {t0 t : CType} {c0 : Bool} {ptrs : List (List String)}
+theorem isFunc_ldirect {ec : String → Option Int} {t0 t : CType} {c0 : Qual} {ptrs : List (List String)}
     {dd : Ast.DirectDecl} {x : String} (h0 : isFunc t0 = false)
     (h : ldirect (lsize dm ec) (ptrDecl (t0, c0) ptrs).1 dd = some (x, t)) : isFunc t = false := by
   rcases ldirect_cases dd h with ⟨-, rfl⟩ | ⟨e, n, rfl⟩
   · cases ptrs with
     | nil => exact h0
     | cons q qs =>
-      have : ∀ (qs : List (List String)) (u : CType) (c b : Bool),
-          isFunc (ptrDecl (.pointer { const := c } u, b) qs).1 = false := by
+      have : ∀ (qs : List (List String)) (u : CType) (c b : Qual),
+          isFunc (ptrDecl (.pointer { const := c.const, volatile := c.volatile } u, b) qs).1 = false := by
         intro qs
         induction qs with
         | nil => intro _ _ _; rfl

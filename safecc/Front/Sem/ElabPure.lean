@@ -17,10 +17,10 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
 
-/-- An expression of the form `pureE` that is no lvalue has no structure
+/-- An expression of the form `quietE` that is no lvalue has no structure
 or union type: those are of objects (§6.5.2.3p3). -/
-theorem pureE_noAgg : ∀ (e : Ast.Expr), pureE e = true → ∀ k tag, qty dm σ e ≠ some (.rv (.composite k tag))
-  | .paren e, h, k, tag, hq => pureE_noAgg e h k tag (by simpa [qty] using hq)
+theorem quietE_noAgg : ∀ (e : Ast.Expr), quietE e = true → ∀ k tag, qty dm σ e ≠ some (.rv (.composite k tag))
+  | .paren e, h, k, tag, hq => quietE_noAgg e h k tag (by simpa [qty] using hq)
   | .ident x, _, k, tag, hq => by
     simp only [qty] at hq
     repeat' split at hq
@@ -40,14 +40,13 @@ theorem pureE_noAgg : ∀ (e : Ast.Expr), pureE e = true → ∀ k tag, qty dm �
         · obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 hq
           obtain ⟨k', tag', -, -, -, -, -, h1, -⟩ := rvMem_some dm σ (o := r.1) (t := r.2) hr
           cases h1
-          exact pureE_noAgg e h k' tag' hc
+          exact quietE_noAgg e h k' tag' hc
     · cases hq
   | .unary op e, h, k, tag, hq => by
-    simp only [pureE, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, -⟩ := h
-    simp only [qty, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at hq
+    simp only [quietE, Bool.and_eq_true] at h
+    simp only [qty] at hq
     repeat' split at hq
-    all_goals cases hq
+    all_goals first | (cases hq; done) | (cases hq; rename_i heq; exact quietE_noAgg e h.2 k tag heq)
   | .index a i, _, k, tag, hq => by
     simp only [qty] at hq
     repeat' split at hq
@@ -59,9 +58,52 @@ theorem pureE_noAgg : ∀ (e : Ast.Expr), pureE e = true → ∀ k tag, qty dm �
   | .string _, h, _, _, _ | .sizeofE _, h, _, _, _ | .sizeofT _, h, _, _, _ | .alignofT _, h, _, _, _
   | .call .., h, _, _, _ | .postfix .., h, _, _, _ | .prefix .., h, _, _, _ | .assign .., h, _, _, _
   | .cond .., h, _, _, _ | .comma .., h, _, _, _ | .compound .., h, _, _, _ | .generic .., h, _, _, _
-  | .cast .., h, _, _, _ | .const (.kw _), h, _, _, _ | .const (.ident _), h, _, _, _
+  | .const (.kw _), h, _, _, _ | .const (.ident _), h, _, _, _
   | .const (.float _), h, _, _, _ | .const (.str ..), h, _, _, _ | .const (.punct _), h, _, _, _ => by
-    simp [pureE] at h
+    simp [quietE] at h
+  | .cast tn e, _, k, tag, hq => by
+    simp only [qty, castCl] at hq
+    repeat' split at hq
+    all_goals cases hq
+
+/-- A pointer is no volatile object of the fragment (`volTy`). -/
+theorem vkind_vt {c : Cl} {q : Quals} {t : CType} (h : c.vt = .pointer q t) : vkind (some c) = none := by
+  cases hk : vkind (some c) with
+  | none => rfl
+  | some k =>
+    obtain ⟨b, e⟩ := vkind_some hk
+    cases e; cases h
+
+/-- The base of a bit-field has no volatile access. -/
+theorem volIn_bfBase : ∀ {e : Ast.Expr}, bfBase e = true → volIn dm σ e = some false
+  | .ident _, _ => by simp [volIn]
+  | .paren e, h => by simp only [volIn]; exact volIn_bfBase (e := e) h
+  | .member e false _, h => by simp only [volIn]; exact volIn_bfBase (e := e) h
+  | .member _ true _, h | .const _, h | .string _, h
+  | .unary .., h | .binary .., h | .cond .., h
+  | .assign .., h | .comma .., h | .call .., h
+  | .index .., h | .postfix .., h | .prefix .., h
+  | .cast .., h | .sizeofE _, h | .sizeofT _, h
+  | .alignofT _, h | .generic .., h | .compound .., h => by simp [bfBase] at h
+
+/-- An expression of the form `pureE` is one of the form `quietE`. -/
+theorem pureE_quietE : ∀ {e : Ast.Expr}, pureE e = true → quietE e = true
+  | .ident _, _ | .const (.int ..), _ | .const (.char ..), _ => rfl
+  | .paren e, h | .member e _ _, h => pureE_quietE (e := e) h
+  | .cast _ e, h => by simpa [quietE] using pureE_quietE (e := e) (by simpa [pureE] using h)
+  | .unary op e, h => by
+    simp only [pureE, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    rcases h.1 with e | e <;> simp [quietE, e, pureE_quietE h.2]
+  | .index a i, h => by
+    simp only [pureE, Bool.and_eq_true] at h
+    simp [quietE, pureE_quietE h.1, pureE_quietE h.2]
+  | .binary op a b, h => by
+    simp only [pureE, Bool.and_eq_true] at h
+    simp [quietE, cstOp_eq, h.1.1, pureE_quietE h.1.2, pureE_quietE h.2]
+  | .string _, h | .cond .., h | .assign .., h | .comma .., h | .call .., h
+  | .postfix .., h | .prefix .., h | .sizeofE _, h | .sizeofT _, h
+  | .alignofT _, h | .generic .., h | .compound .., h | .const (.kw _), h | .const (.ident _), h
+  | .const (.float _), h | .const (.str ..), h | .const (.punct _), h => by simp [pureE] at h
 
 /-- Reading a bit-field through an lvalue without side effects has none. -/
 theorem bitRV_free {lv : Expr} (h : effectFree lv = true) (b : BitF) : effectFree (bitRV dm lv b).e = true := by
@@ -100,66 +142,90 @@ theorem bitRV_free {lv : Expr} (h : effectFree lv = true) (b : BitF) : effectFre
     · exact hto _ _ _ (by simpa [effectFree] using hload)
     · exact hto _ _ _ (by simpa [effectFree] using hload)
 
-/-- The value of an lvalue without side effects has none. -/
-theorem rval_free {v v1 : EV} {s s1 : Elab.St} (h : effectFree v.e = true) (hv : v.volatile = false)
-    (hb : v.bits = none) (hr : rval v s = .ok (v1, s1)) : effectFree v1.e = true := by
+theorem toKind_vol (v : EV) (k : IntKind) : effectFree (toKind k v) = effectFree v.e := by
+  unfold toKind; split <;> simp [effectFree]
+
+/-- What the elaborator gives for an expression of the classification `c`
+whose evaluation has a volatile access if `b` (`volIn`): a core expression
+without effects (`Elab.effectFree`) unless `b`, and so its value (`rval`),
+unless the conversion has an access too (`vkind`). -/
+def VolRes (v : EV) (s : Elab.St) (b : Bool) (c : Cl) : Prop :=
+  effectFree v.e = !b ∧ ∀ v1 s1, rval v s = .ok (v1, s1) →
+    effectFree v1.e = !(b || (vkind (some c)).isSome)
+
+/-- The value of an lvalue of the fragment. -/
+theorem rval_vol {v v1 : EV} {s s1 : Elab.St} {t : CType} {q : Qual} (ht : v.t = t) (hv : v.volatile = q.volatile)
+    (hw : volTy t q = true) (hb : v.bits = none) (hl : v.lv = true) (hf : v.fn = false)
+    (hr : rval v s = .ok (v1, s1)) :
+    effectFree v1.e = (effectFree v.e && !(vkind (some (.lv t q))).isSome) := by
   unfold rval at hr
-  cases hf : v.fn
-  rotate_left
-  · simp only [hf, ↓reduceIte] at hr; cases hr; exact h
-  cases hl : v.lv
-  · simp only [hf, hl, Bool.false_eq_true, ↓reduceIte, Bool.not_false] at hr; cases hr; exact h
-  simp only [hf, hl, hb, hv, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure, StateT.pure,
+  simp only [hf, hl, hb, ht, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure, StateT.pure,
     Except.pure, Except.bind] at hr
-  cases ht : v.t <;> simp only [ht] at hr
-  case array => cases hr; simpa [effectFree] using h
-  case int => cases hr; simpa [effectFree] using h
-  case pointer => cases hr; simpa [effectFree] using h
-  case composite =>
+  have hnv : ∀ {t}, volTy t q = true → (∀ k, t ≠ .int k) → (∀ u n, t ≠ .array u n) → (∀ k g, t ≠ .composite k g) →
+      q.volatile = false := by
+    intro t h h1 h2 h3
+    cases t <;> first | simpa [volTy] using h | exact absurd rfl (h1 _) | exact absurd rfl (h2 _ _) |
+      exact absurd rfl (h3 _ _)
+  cases t with
+  | array => cases hr; simp [effectFree]
+  | int k =>
+    obtain ⟨qc, qv⟩ := q
+    cases hr
+    cases qv with
+    | true => simp [hv, effectFree]
+    | false => simp [hv, effectFree, vkind_none]
+  | pointer =>
+    have := hnv hw (by simp) (by simp) (by simp)
+    rw [this] at hv
+    simp only [hv, Bool.false_eq_true, ↓reduceIte] at hr
+    cases hr; simp [effectFree]
+  | composite =>
     obtain ⟨b, s2, -, hr⟩ := st_bind_ok.1 hr
     split at hr
     · exact absurd hr err_bind_ok
-    · cases hr; simpa [effectFree] using h
-  case float k => cases k <;> (cases hr; simpa [effectFree] using h)
-  all_goals exact absurd hr err_ok
+    · cases hr; simp [effectFree]
+  | float k =>
+    have := hnv hw (by simp) (by simp) (by simp)
+    rw [this] at hv
+    simp only [hv] at hr
+    cases k <;> (cases hr; simp [effectFree])
+  | _ => exact absurd hr err_ok
 
-theorem toKind_free {v : EV} (h : effectFree v.e = true) (k : IntKind) : effectFree (toKind k v) = true := by
-  unfold toKind; split <;> simpa [effectFree] using h
+theorem VolRes.of {v : EV} {s : Elab.St} {b : Bool} {t : CType} {q : Qual} (h : effectFree v.e = !b)
+    (ht : v.t = t) (hv : v.volatile = q.volatile) (hw : volTy t q = true) (hb : v.bits = none)
+    (hl : v.lv = true) (hf : v.fn = false) : VolRes v s b (.lv t q) :=
+  ⟨h, fun _ _ hr => by rw [rval_vol ht hv hw hb hl hf hr, h]; cases b <;> simp⟩
 
-/-- `effectFree` of what the elaborator gives, and of its value (`rval`). -/
-def FreeRes (v : EV) (s : Elab.St) : Prop :=
-  effectFree v.e = true ∧ ∀ v1 s1, rval v s = .ok (v1, s1) → effectFree v1.e = true
+theorem VolRes.fn {v : EV} {s : Elab.St} {b : Bool} {t : CType} (h : effectFree v.e = !b) (hf : v.fn = true) :
+    VolRes v s b (.rv t) :=
+  ⟨h, fun v1 s1 hr => by rw [rval_fn hf] at hr; cases hr; simpa using h⟩
 
-theorem FreeRes.of {v : EV} {s : Elab.St} (h : effectFree v.e = true) (hv : v.volatile = false)
-    (hb : v.bits = none) : FreeRes v s := ⟨h, fun _ _ => rval_free h hv hb⟩
-
-theorem FreeRes.fn {v : EV} {s : Elab.St} (h : effectFree v.e = true) (hf : v.fn = true) : FreeRes v s :=
-  ⟨h, fun v1 s1 hr => by rw [rval_fn hf] at hr; cases hr; exact h⟩
-
-theorem FreeRes.value {v : EV} {s : Elab.St} (h : effectFree v.e = true) (hf : v.fn = false) (hl : v.lv = false) :
-    FreeRes v s := ⟨h, fun v1 s1 hr => by
+theorem VolRes.value {v : EV} {s : Elab.St} {b : Bool} {t : CType} (h : effectFree v.e = !b)
+    (hf : v.fn = false) (hl : v.lv = false) :
+    VolRes v s b (.rv t) := ⟨h, fun v1 s1 hr => by
   unfold rval at hr
   simp only [hf, hl, Bool.false_eq_true, ↓reduceIte, Bool.not_false] at hr
-  cases hr; exact h⟩
+  cases hr; simpa using h⟩
 
-/-- `*p` for a pointer value without side effects. -/
-theorem derefEV_free {p v : EV} {q : Quals} {t : CType} {s s' : Elab.St} (hp : p.t = .pointer q t)
-    (h : effectFree p.e = true) (hg : s.guard = false) (hq : isFunc t = false → q.volatile = false)
-    (he : derefEV p s = .ok (v, s')) : FreeRes v s' := by
+/-- `*p` for a pointer value. -/
+theorem derefEV_vol {p v : EV} {q : Quals} {t : CType} {b : Bool} {s s' : Elab.St} (hp : p.t = .pointer q t)
+    (h : effectFree p.e = !b) (hg : s.guard = false) (hw : isFunc t = false → volTy t (.of q) = true)
+    (he : derefEV p s = .ok (v, s')) :
+    VolRes v s' b (if isFunc t then .rv (.pointer {} t) else .lv t (.of q)) := by
   unfold derefEV at he
   simp only [hp] at he
   cases hf : isFunc t
-  · simp only [hf, Bool.false_eq_true, ↓reduceIte] at he
+  · simp only [hf, Bool.false_eq_true, ↓reduceIte] at he ⊢
     cases hv : t == .void
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, get, getThe, MonadStateOf.get,
         StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
       cases he
-      refine .of ?_ (hq hf) rfl
+      refine .of ?_ rfl rfl (hw hf) rfl rfl rfl
       simp only [effectFree]
       split <;> exact h
     · simp only [hv, ↓reduceIte] at he
       exact absurd he err_bind_ok
-  · simp only [hf, ↓reduceIte] at he
+  · simp only [hf, ↓reduceIte] at he ⊢
     cases he
     exact .fn h rfl
 
@@ -169,23 +235,65 @@ theorem MChain.free {E : TypeEnv} {e0 e : Expr} {o : Nat} (h : MChain E e0 e o) 
   | one => rfl
   | step _ _ ih => exact ih
 
-/-- **The elaborator gives a core expression without side effects for an
-expression without** (`pureE`). -/
-theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm σ ctx env N) :
-    ∀ (e : Ast.Expr) (n : Nat), n < N → pureE e = true → ∀ {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
-      PAgrees dm σ s ctx env → qty dm σ e = some c → (∀ k, c ≠ .rv (.float k)) →
-      elabExpr n e s = .ok (v, s') → FreeRes v s'
-  | e, 0, _, _, s, c, v, s', ha, ht, _, he => by
+/-- What `volConv` says of an operand. -/
+theorem volConv_some {b : Option Bool} {c : Option Cl} {r : Bool} (h : volConv b c = some r) :
+    ∃ b0 c0, b = some b0 ∧ c = some c0 ∧ r = (b0 || (vkind (some c0)).isSome) ∧
+      ((∃ k, c0.vt = .int k) ∨ ∃ q t, c0.vt = .pointer q t) := by
+  unfold volConv at h
+  split at h
+  · rename_i b0 c0
+    split at h
+    · rename_i hv; cases h; exact ⟨b0, c0, rfl, rfl, rfl, .inl ⟨_, hv⟩⟩
+    · rename_i hv; cases h; exact ⟨b0, c0, rfl, rfl, rfl, .inr ⟨_, _, hv⟩⟩
+    · cases h
+  · cases h
+
+theorem volOr_some {a b : Option Bool} {r : Bool} (h : volOr a b = some r) :
+    ∃ x y, a = some x ∧ b = some y ∧ r = (x || y) := by
+  unfold volOr at h
+  split at h
+  · cases h; exact ⟨_, _, rfl, rfl, rfl⟩
+  · cases h
+
+theorem ptrCl_some {c : Cl} (h : ptrCl (some c) = true) : ∃ q t, c.vt = .pointer q t := by
+  unfold ptrCl at h
+  split at h
+  · rename_i q t hv; exact ⟨q, t, by simpa using hv⟩
+  · cases h
+
+theorem intCl_some {c : Cl} (h : intCl (some c) = true) : ∃ k, c.vt = .int k := by
+  unfold intCl at h
+  split at h
+  · rename_i k hv; exact ⟨k, by simpa using hv⟩
+  · cases h
+
+/-- **The elaborator gives a core expression without effects for an
+expression whose form shows none** (`quietE`) **exactly where it has no
+access to a volatile object** (`volIn`, §5.1.2.3p2): so the elaborator and
+the semantics agree on where the value of an operand is kept
+(`Elab.volatileOnce`, `vstash`). -/
+theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm σ ctx env N) :
+    ∀ (e : Ast.Expr) (n : Nat), n < N → quietE e = true → ∀ {s : Elab.St} {c : Cl} {b : Bool} {v : EV}
+      {s' : Elab.St}, PAgrees dm σ s ctx env → qty dm σ e = some c → volIn dm σ e = some b →
+      elabExpr n e s = .ok (v, s') → VolRes v s' b c
+  | e, 0, _, _, s, c, b, v, s', ha, ht, _, he => by
     rw [elabExpr] at he
     exact absurd he err_ok
-  | .const (.int x k), n + 1, _, _, s, c, v, s', ha, ht, hnf, he
-  | .const (.char x k), n + 1, _, _, s, c, v, s', ha, ht, hnf, he => by
+  | .const (.int x k), n + 1, _, _, s, c, b, v, s', ha, ht, hb, he
+  | .const (.char x k), n + 1, _, _, s, c, b, v, s', ha, ht, hb, he => by
     rw [elabExpr] at he
     el_simp at he
     cases he
+    simp only [volIn, Option.some.injEq] at hb
+    subst hb
+    simp only [qty, Option.ite_none_right_eq_some, Option.some.injEq] at ht
+    obtain ⟨-, rfl⟩ := ht
     exact .value rfl rfl rfl
-  | .ident x, n + 1, hn, _, s, c, v, s', ha, ht, hnf, he => by
+  | .ident x, n + 1, hn, _, s, c, b, v, s', ha, ht, hb, he => by
+    simp only [volIn, Option.some.injEq] at hb
+    subst hb
     have hR := ih (.ident x) (n + 1) hn ha ht he
+    have hwf := qty_wf _ ht
     have hsh : effectFree v.e = true := by
       simp only [qty] at ht
       split at ht
@@ -223,19 +331,21 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
             StateT.modifyGet, StateT.pure, pure, Except.pure, bind, Except.bind] at he
           cases he; rfl
         | tdef => simp [hσ] at ht
-    rcases hR with hR | ⟨hb, -⟩ | ⟨-, -, -, -, hf, -⟩
+    rcases hR with hR | ⟨hb, -⟩ | ⟨-, t, rfl, -, hf, -⟩
     · cases c with
-      | lv t q => exact .of hsh hR.2.2.2.2.2.2.1 hR.2.2.1
+      | lv t q => exact .of hsh hR.2.2.2.2.1 hR.2.2.2.2.2.2.1 hwf.2 hR.2.2.1 hR.2.2.2.1 hR.2.1
       | rv t => exact .value hsh hR.2.1 hR.2.2.1
     · cases hb
     · exact .fn hsh hf
-  | .paren e, n + 1, hn, hp, s, c, v, s', ha, ht, hnf, he => by
+  | .paren e, n + 1, hn, hp, s, c, b, v, s', ha, ht, hb, he => by
     rw [elabExpr] at he
     el_simp at he
-    exact elab_free hs hc ih e n (by omega) hp ha (by simpa [qty] using ht) hnf he
-  | .member e arrow f, n + 1, hn, hp, s, c, v, s', ha, ht, hnf, he => by
+    exact elab_vol hs hc ih e n (by omega) hp ha (by simpa [qty] using ht) (by simpa [volIn] using hb) he
+  | .member e arrow f, n + 1, hn, hp, s, c, b, v, s', ha, ht, hvb, he => by
     have hR := ih (.member e arrow f) (n + 1) hn ha ht he
-    simp only [pureE] at hp
+    have hwf := qty_wf _ ht
+    simp only [quietE] at hp
+    simp only [volIn] at hvb
     have ht0 := ht
     simp only [qty] at ht
     split at ht
@@ -253,7 +363,7 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
         rotate_left
         · cases h
         · cases h
-        refine .of ?_ hR.2.2.2.2.2.2.1 hR.2.2.1
+        refine .of ?_ hR.2.2.2.2.1 hR.2.2.2.2.2.2.1 hwf.2 hR.2.2.1 hR.2.2.2.1 hR.2.1
         cases arrow with
         | false =>
           cases ce with
@@ -265,7 +375,7 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
             el_simp at he
             obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
             obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (ih e n (by omega) ha hpe h1).lv
-            have hf0 := (elab_free hs hc ih e n (by omega) hp ha hpe (by simp) h1).1
+            have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h1).1
             dsimp only at he
             simp only [l1, t1] at he
             obtain ⟨ce1, hch, hx⟩ := selectMember_agree (ha.keep k1) t1 hm he
@@ -287,12 +397,12 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
             obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
             obtain ⟨⟨vb, sb⟩, h3, h1⟩ := bind_ok.1 h1
             obtain ⟨kb, lb, fb, tb, evb⟩ := (ih e n (by omega) ha hpe h2).rval hs hc ha hpe h3
-            have hf0 := (elab_free hs hc ih e n (by omega) hp ha hpe
-              (fun k h => by rw [h] at hvt; cases hvt) h2).2 _ _ h3
+            have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h2).2 _ _ h3
+            rw [vkind_vt hvt] at hf0
             have hab := ha.keep kb
             rw [hvt] at tb
             dsimp only at h1
-            rw [derefEV_eq tb (σ := σ) hw.2 sb hab.guard] at h1
+            rw [derefEV_eq tb (σ := σ) (by simpa using hw) sb hab.guard] at h1
             cases h1
             dsimp only at he
             obtain ⟨ce1, hch, hx⟩ := selectMember_agree hab rfl hm he
@@ -303,29 +413,35 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
         split at ht
         rotate_left
         · cases ht
-        rename_i b hbf
+        rename_i bb hbf
         split at ht
         rotate_left
         · cases ht
         rename_i hbb
+        cases ht
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hbb
+        obtain ⟨hbb, hqv⟩ := hbb
         obtain ⟨t0, q0, rfl⟩ := bfBase_lv hbb hpe hb
         have hw0 := bfOf_some hbf
         obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := hw0
         have hkind := bitKind_bfKind hs.sane hk hw0 hwk
-        have key : ∃ vb rn, PKeeps s s' ∧ v = bitEV vb k tag rn (σ.cq k tag f) b ∧ vb.volatile = false ∧
+        have key : ∃ vb rn, PKeeps s s' ∧ v = bitEV vb k tag rn (σ.cq k tag f).const bb ∧ vb.volatile = false ∧
             effectFree vb.e = true := by
-          obtain ⟨hpe', -⟩ := qty_bfBase e hbb hpe
-          obtain ⟨vb, sb, kb, hvb, hsel, -, hvol, hfree⟩ := elab_bfBaseLv hs hc ha hbb hpe' hb he
+          obtain ⟨hpe', -⟩ := qty_bfBase e hbb hpe (bfBase_vol hbb hpe hb hqv)
+          obtain ⟨vb, sb, kb, hvb, hsel, -, hvol, hfree⟩ := elab_bfBaseLv hs hc ha hbb hpe' hb hqv he
           obtain ⟨rn, tr, -, hsel'⟩ := selectMember_bits (ha.keep kb) hvb hbf
           rw [hsel'] at hsel
           simp only [Except.ok.injEq, Prod.mk.injEq] at hsel
           obtain ⟨rfl, rfl⟩ := hsel
           exact ⟨vb, rn, kb, rfl, hvol, hfree⟩
         obtain ⟨vb, rn, k1, rfl, h2, h3⟩ := key
+        obtain rfl : b = false := by
+          have := volIn_bfBase (dm := dm) (σ := σ) hbb
+          rw [this] at hvb; cases hvb; rfl
         refine ⟨by simpa [bitEV, effectFree] using h3, fun v1 s1 hr => ?_⟩
         rw [rval_bitEV (ha.keep k1).dm h3 h2 hkind] at hr
         cases hr
-        exact bitRV_free (by simpa [effectFree] using h3) b
+        simpa using bitRV_free (by simpa [effectFree] using h3) bb
     · -- a member of a value that is no lvalue: not of this form
       exfalso
       split at ht
@@ -333,114 +449,235 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
       · obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 ht
         obtain ⟨k', tag', -, -, -, -, -, h1, -⟩ := rvMem_some dm σ (o := r.1) (t := r.2) hr
         cases h1
-        exact pureE_noAgg e hp k' tag' hpe
-  | .unary op e, n + 1, hn, hp, s, c, v, s', ha, ht, hnf, he => by
-    simp only [pureE, Bool.and_eq_true, beq_iff_eq] at hp
-    obtain ⟨rfl, hp⟩ := hp
-    simp only [qty, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at ht
-    split at ht
-    rotate_left
-    · cases ht
-    rename_i ce hpe
-    rw [elabExpr] at he
-    el_simp at he
-    obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
-    obtain ⟨⟨v1, s1⟩, h2, he⟩ := bind_ok.1 he
-    obtain ⟨k1, l1, f1, t1, ev1⟩ := (ih e n (by omega) ha hpe h1).rval hs hc ha hpe h2
-    have hw := (qty_wf e hpe).vt
-    split at ht
-    rotate_left
-    · cases ht
-    rename_i q t hvt
-    have hf0 := (elab_free hs hc ih e n (by omega) hp ha hpe
-      (fun k h => by rw [h] at hvt; cases hvt) h1).2 _ _ h2
-    rw [hvt] at t1 hw
-    exact derefEV_free t1 hf0 (ha.keep k1).guard (fun hnf => (objTy_ptr_old hw (by
-      cases t <;> first | rfl | simp [isFunc] at hnf)).1) he
-  | .index a i, n + 1, hn, hp, s, c, v, s', ha, ht, hnf, he => by
-    simp only [pureE, Bool.and_eq_true] at hp
-    simp only [qty] at ht
-    split at ht
-    rotate_left
-    · cases ht
-    · rename_i ca ci hpa hpi
+        exact quietE_noAgg e hp k' tag' hpe
+  | .unary op e, n + 1, hn, hp, s, c, b, v, s', ha, ht, hvb, he => by
+    simp only [quietE, Bool.and_eq_true] at hp
+    obtain ⟨-, hp⟩ := hp
+    by_cases hna : op = "&"
+    · subst hna
+      simp only [volIn, ↓reduceIte] at hvb
+      simp only [qty, ↓reduceIte] at ht
       rw [elabExpr] at he
       el_simp at he
-      obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
-      obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
-      obtain ⟨ka, -, -, tA, evA⟩ := (ih a n (by omega) ha hpa h1).rval hs hc ha hpa h2
-      have hna : (∀ k, ca ≠ .rv (.float k)) ∧ ∀ k, ci ≠ .rv (.float k) :=
-        ⟨fun k h => by rw [h] at ht; simp [Cl.vt] at ht, fun k h => by
-          rw [h] at ht; simp only [Cl.vt] at ht; split at ht <;> first | cases ht | contradiction⟩
-      have fA := (elab_free hs hc ih a n (by omega) hp.1 ha hpa hna.1 h1).2 _ _ h2
-      obtain ⟨⟨i0, si0⟩, h3, he⟩ := bind_ok.1 he
-      obtain ⟨⟨i1, si1⟩, h4, he⟩ := bind_ok.1 he
-      obtain ⟨ki, -, -, tI, evI⟩ := (ih i n (by omega) (ha.keep ka) hpi h3).rval hs hc (ha.keep ka) hpi h4
-      have fI := (elab_free hs hc ih i n (by omega) hp.2 (ha.keep ka) hpi hna.2 h3).2 _ _ h4
-      have hk := ka.trans ki
-      have hg : si1.guard = false := hk.guard.trans ha.guard
-      have hd : si1.dm = dm := hk.dm.trans ha.dm
-      obtain ⟨⟨i2, si2⟩, h5, he5⟩ := bind_ok.1 he
-      clear he
-      have hi : i2 = i1 ∧ si2 = si1 := by
-        revert h5
-        dsimp only
-        generalize a0.t = T
-        generalize a1.e = E
-        intro h5
-        split at h5
-        · simp [StateT.get, bind, StateT.bind, hg, pure,
-            StateT.pure, Except.pure, Except.bind] at h5
-          exact ⟨h5.1.symm, h5.2.symm⟩
-        · rename_i p
-          simp only [StateT.get, bind, StateT.bind, pure,
-            Except.pure, Except.bind] at h5
-          cases hL : List.lookup p si1.counts with
-          | none =>
-            simp only [hL, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
-            exact ⟨h5.1.symm, h5.2.symm⟩
-          | some ck =>
-            simp only [hL, hg, Bool.false_eq_true, ite_false, StateT.pure, pure, Except.pure,
-              Except.ok.injEq, Prod.mk.injEq] at h5
-            exact ⟨h5.1.symm, h5.2.symm⟩
-        · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
-          exact ⟨h5.1.symm, h5.2.symm⟩
-      obtain ⟨hi1, hi2⟩ := hi
-      subst i2 si2
-      obtain ⟨⟨p1, sp1⟩, h6, he⟩ := bind_ok.1 he5
-      have hwa := (qty_wf a hpa).vt
-      have hwi := (qty_wf i hpi).vt
+      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+      cases hpe : qty dm σ e with
+      | none => rw [hpe] at ht; cases ht
+      | some ce =>
+      have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h1).1
+      obtain ⟨t0, rfl⟩ : ∃ t0, c = .rv t0 := by
+        rw [hpe] at ht
+        repeat' split at ht
+        all_goals first | (cases ht; exact ⟨_, rfl⟩) | cases ht
+      repeat' split at he
+      all_goals first
+        | (cases he; exact .value hf0 rfl rfl)
+        | exact absurd he err_ok
+        | exact absurd he err_bind_ok
+        | (simp only [StateT.bind, StateT.get, bind, Except.bind, pure, Except.pure] at he
+           split at he
+           · exact absurd he err_bind_ok
+           · cases he; exact .value hf0 rfl rfl)
+    by_cases hst : op = "*"
+    · subst hst
+      simp only [volIn, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at hvb
+      simp only [qty, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at ht
       split at ht
-      · rename_i q t ki' hva hvi
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hot, rfl⟩ := ht
-        rw [hva] at tA
-        rw [hvi] at tI
-        rw [addEV_pi tA tI, ptrPlus_eq hs tA tI hot false si1 (ha.keep hk)] at h6
-        cases h6
-        rw [hva] at hwa
-        exact derefEV_free (p := { e := .ptrAdd t a1.e i1.e, t := a1.t }) tA (by simp [effectFree, fA, fI]) hg
-          (fun _ => (objTy_ptr_old hwa (objTy_funTy hot)).1) he
-      · rename_i ki' q t hva hvi
-        simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨hot, rfl⟩ := ht
-        rw [hva] at tA
-        rw [hvi] at tI
-        rw [addEV_ip tA tI, ptrPlus_eq hs tI tA hot false si1 (ha.keep hk)] at h6
-        cases h6
-        rw [hvi] at hwi
-        exact derefEV_free (p := { e := .ptrAdd t i1.e a1.e, t := i1.t }) tI (by simp [effectFree, fA, fI]) hg
-          (fun _ => (objTy_ptr_old hwi (objTy_funTy hot)).1) he
+      rotate_left
       · cases ht
-  | .binary op a b, n + 1, hn, hp, s, c, v, s', ha, ht, hnf, he => by
-    simp only [pureE, Bool.and_eq_true] at hp
-    obtain ⟨⟨hop, hpa'⟩, hpb'⟩ := hp
-    have hnc : cmpOf op = none := by cases op <;> first | rfl | cases hop
-    simp only [qty] at ht
-    split at ht
+      rename_i ce hpe
+      rw [elabExpr] at he
+      el_simp at he
+      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨v1, s1⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨k1, l1, f1, t1, ev1⟩ := (ih e n (by omega) ha hpe h1).rval hs hc ha hpe h2
+      split at ht
+      rotate_left
+      · cases ht
+      rename_i q t hvt
+      have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h1).2 _ _ h2
+      rw [vkind_vt hvt] at hf0
+      rw [hvt] at t1
+      split at ht
+      · rename_i hot
+        cases ht
+        simp only [Bool.and_eq_true] at hot
+        have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
+        have := derefEV_vol (b := b) t1 (by simpa using hf0) (ha.keep k1).guard (fun _ => hot.2) he
+        simpa [hnf] using this
+      · split at ht
+        · rename_i hft
+          cases ht
+          obtain ⟨r, ps, rfl, -⟩ := fnTy_fun hft
+          exact derefEV_vol (b := b) t1 (by simpa using hf0) (ha.keep k1).guard (fun h => by cases h) he
+        · cases ht
+    · -- `+e`, `-e`, `~e` of an integer
+      simp only [volIn, hna, hst, ↓reduceIte, Option.ite_none_right_eq_some] at hvb
+      obtain ⟨⟨hop, hic⟩, hvb⟩ := hvb
+      obtain ⟨b0, ce, hb0, hpe, rfl, -⟩ := volConv_some hvb
+      rw [hpe] at hic
+      obtain ⟨k, hvt⟩ := intCl_some hic
+      simp only [qty, hpe, hna, hst, ↓reduceIte, hvt, hop, Option.some.injEq] at ht
+      subst ht
+      rw [elabExpr] at he
+      split at he <;> try contradiction
+      all_goals (rename_i hx; cases hx)
+      · exact absurd rfl hna
+      · exact absurd rfl hst
+      · exact absurd hop (by decide)
+      el_simp at he
+      obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨⟨v1, s1⟩, h2, he⟩ := bind_ok.1 he
+      obtain ⟨k1, l1, f1, t1, ev1⟩ := (ih e n (by omega) ha hpe h1).rval hs hc ha hpe h2
+      have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hb0 h1).2 _ _ h2
+      rw [hvt] at t1
+      have hf : isFloat v1.t = false := by rw [t1]; rfl
+      simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte, kindOf_int t1,
+        StateT.bind] at he
+      rcases hop with rfl | rfl | rfl
+      · simp only [↓reduceIte, beq_self_eq_true] at he
+        cases he
+        exact .value (by rw [toKind_vol]; exact hf0) rfl rfl
+      · simp only [↓reduceIte, beq_self_eq_true, show ("-" == "+") = false by decide,
+          Bool.false_eq_true] at he
+        cases he
+        exact .value (by rw [effectFree, toKind_vol]; exact hf0) rfl rfl
+      · simp only [↓reduceIte, beq_self_eq_true, show ("~" == "+") = false by decide,
+          show ("~" == "-") = false by decide, Bool.false_eq_true] at he
+        cases he
+        exact .value (by rw [effectFree, toKind_vol]; exact hf0) rfl rfl
+  | .cast tn e, n + 1, hn, hp, s, c, b, v, s', ha, ht, hvb, he => by
+    simp only [quietE] at hp
+    simp only [volIn] at hvb
+    split at hvb
     rotate_left
+    · -- a pointer to another pointer type
+      rename_i q t hty
+      simp only [Option.ite_none_right_eq_some] at hvb
+      obtain ⟨hic, hvb⟩ := hvb
+      obtain ⟨b0, ce, hb0, hpe, rfl, -⟩ := volConv_some hvb
+      rw [hpe] at hic
+      obtain ⟨qe, te, hvt⟩ := ptrCl_some hic
+      simp only [qty, castCl, hty, hpe, hvt, Option.ite_none_right_eq_some, Option.some.injEq] at ht
+      obtain ⟨-, rfl⟩ := ht
+      rw [elabExpr] at he
+      el_simp at he
+      rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+      obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef hty h0
+      rw [e0] at he
+      rcases h1 : elabExpr n e s with _ | ⟨v0, s1⟩ <;> simp only [h1, reduceCtorEq] at he
+      rcases h2 : rval v0 s1 with _ | ⟨v1, s2⟩ <;> simp only [h2, reduceCtorEq] at he
+      obtain ⟨k1, l1, f1, t1, ev1⟩ := (ih e n (by omega) ha hpe h1).rval hs hc ha hpe h2
+      have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hb0 h1).2 _ _ h2
+      rw [hvt] at t1
+      simp only [hqt, t1] at he
+      cases he
+      exact .value (by split <;> simpa [effectFree] using hf0) rfl rfl
+    · cases hvb
+    rename_i k hty
+    simp only [Option.ite_none_right_eq_some] at hvb
+    obtain ⟨hic, hvb⟩ := hvb
+    obtain ⟨b0, ce, hb0, hpe, rfl, -⟩ := volConv_some hvb
+    rw [hpe] at hic
+    obtain ⟨ke, hvt⟩ := intCl_some hic
+    simp only [qty, castCl, hty, hpe, hvt, Option.some.injEq] at ht
+    subst ht
+    rw [elabExpr] at he
+    el_simp at he
+    rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+    obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef hty h0
+    rw [e0] at he
+    rcases h1 : elabExpr n e s with _ | ⟨v0, s1⟩ <;> simp only [h1, reduceCtorEq] at he
+    rcases h2 : rval v0 s1 with _ | ⟨v1, s2⟩ <;> simp only [h2, reduceCtorEq] at he
+    obtain ⟨k1, l1, f1, t1, ev1⟩ := (ih e n (by omega) ha hpe h1).rval hs hc ha hpe h2
+    have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hb0 h1).2 _ _ h2
+    rw [hvt] at t1
+    simp only [hqt, t1] at he
+    cases he
+    exact .value (by rw [toKind_vol]; exact hf0) rfl rfl
+  | .index a i, n + 1, hn, hp, s, c, b, v, s', ha, ht, hvb, he => by
+    simp only [quietE, Bool.and_eq_true] at hp
+    simp only [volIn] at hvb
+    obtain ⟨xa, xi, hva', hvi', rfl⟩ := volOr_some hvb
+    obtain ⟨ba, ca, hba, hpa, rfl, -⟩ := volConv_some hva'
+    obtain ⟨bi, ci, hbi, hpi, rfl, -⟩ := volConv_some hvi'
+    simp only [qty, hpa, hpi] at ht
+    rw [elabExpr] at he
+    el_simp at he
+    obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
+    obtain ⟨⟨a1, sa1⟩, h2, he⟩ := bind_ok.1 he
+    obtain ⟨ka, -, -, tA, evA⟩ := (ih a n (by omega) ha hpa h1).rval hs hc ha hpa h2
+    have fA := (elab_vol hs hc ih a n (by omega) hp.1 ha hpa hba h1).2 _ _ h2
+    obtain ⟨⟨i0, si0⟩, h3, he⟩ := bind_ok.1 he
+    obtain ⟨⟨i1, si1⟩, h4, he⟩ := bind_ok.1 he
+    obtain ⟨ki, -, -, tI, evI⟩ := (ih i n (by omega) (ha.keep ka) hpi h3).rval hs hc (ha.keep ka) hpi h4
+    have fI := (elab_vol hs hc ih i n (by omega) hp.2 (ha.keep ka) hpi hbi h3).2 _ _ h4
+    have hk := ka.trans ki
+    have hg : si1.guard = false := hk.guard.trans ha.guard
+    have hd : si1.dm = dm := hk.dm.trans ha.dm
+    obtain ⟨⟨i2, si2⟩, h5, he5⟩ := bind_ok.1 he
+    clear he
+    have hi : i2 = i1 ∧ si2 = si1 := by
+      revert h5
+      dsimp only
+      generalize a0.t = T
+      generalize a1.e = E
+      intro h5
+      split at h5
+      · simp [StateT.get, bind, StateT.bind, hg, pure,
+          StateT.pure, Except.pure, Except.bind] at h5
+        exact ⟨h5.1.symm, h5.2.symm⟩
+      · rename_i p
+        simp only [StateT.get, bind, StateT.bind, pure,
+          Except.pure, Except.bind] at h5
+        cases hL : List.lookup p si1.counts with
+        | none =>
+          simp only [hL, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+          exact ⟨h5.1.symm, h5.2.symm⟩
+        | some ck =>
+          simp only [hL, hg, Bool.false_eq_true, ite_false, StateT.pure, pure, Except.pure,
+            Except.ok.injEq, Prod.mk.injEq] at h5
+          exact ⟨h5.1.symm, h5.2.symm⟩
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
+        exact ⟨h5.1.symm, h5.2.symm⟩
+    obtain ⟨hi1, hi2⟩ := hi
+    subst i2 si2
+    obtain ⟨⟨p1, sp1⟩, h6, he⟩ := bind_ok.1 he5
+    split at ht
+    · rename_i q t ki' hva hvi
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at ht
+      obtain ⟨hot, rfl⟩ := ht
+      rw [hva] at tA
+      rw [hvi] at tI
+      rw [addEV_pi tA tI, ptrPlus_eq hs tA tI hot.1 false si1 (ha.keep hk)] at h6
+      cases h6
+      have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
+      have := derefEV_vol (p := { e := .ptrAdd t a1.e i1.e, t := a1.t })
+        (b := ba || (vkind (some ca)).isSome || (bi || (vkind (some ci)).isSome)) tA
+        (by simp only [effectFree, Bool.false_eq_true, ↓reduceIte, fA, fI, Bool.not_or]) hg (fun _ => hot.2) he
+      simpa [hnf] using this
+    · rename_i ki' q t hva hvi
+      simp only [Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true] at ht
+      obtain ⟨hot, rfl⟩ := ht
+      rw [hva] at tA
+      rw [hvi] at tI
+      rw [addEV_ip tA tI, ptrPlus_eq hs tI tA hot.1 false si1 (ha.keep hk)] at h6
+      cases h6
+      have hnf : isFunc t = false := by cases t <;> first | rfl | simp [objTy] at hot
+      have := derefEV_vol (p := { e := .ptrAdd t i1.e a1.e, t := i1.t })
+        (b := ba || (vkind (some ca)).isSome || (bi || (vkind (some ci)).isSome)) tI
+        (by simp only [effectFree, Bool.false_eq_true, ↓reduceIte, fA, fI, Bool.not_or]; rw [Bool.and_comm]) hg
+        (fun _ => hot.2) he
+      simpa [hnf] using this
     · cases ht
-    rename_i ca cb hpa hpb
+  | .binary op a b, n + 1, hn, hp, s, c, bb, v, s', ha, ht, hvb, he => by
+    simp only [quietE, Bool.and_eq_true, cstOp_eq] at hp
+    obtain ⟨⟨hop, hpa'⟩, hpb'⟩ := hp
+    simp only [volIn, Option.ite_none_right_eq_some] at hvb
+    obtain ⟨-, hvb⟩ := hvb
+    obtain ⟨xa, xi, hva', hvi', rfl⟩ := volOr_some hvb
+    obtain ⟨ba, ca, hba, hpa, rfl, hta⟩ := volConv_some hva'
+    obtain ⟨bi, cb, hbi, hpb, rfl, htb⟩ := volConv_some hvi'
+    simp only [qty, hpa, hpb] at ht
     rw [elabExpr] at he
     el_simp at he
     obtain ⟨⟨a0, sa0⟩, h1, he⟩ := bind_ok.1 he
@@ -454,16 +691,14 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
     have hd : sb1.dm = dm := hk.dm.trans ha.dm
     have hnl : ¬ (op = .land ∨ op = .lor) := by rintro (rfl | rfl) <;> cases hop
     simp only [hnl, false_and, ↓reduceIte] at ht
-    -- a floating type would be the type of the result
-    have hfl : ∀ k, fbinCl op k = some c → False := by
-      intro k h
-      cases op <;> first | (cases hop; done) | (cases h; done) | (cases h; exact hnf k rfl)
     have hna : (∀ k, ca.vt ≠ .float k) ∧ ∀ k, cb.vt ≠ .float k := by
-      constructor <;> intro k h <;> rw [h] at ht <;> split at ht <;>
-        first | (exact hfl _ ht) | (cases ht; done) | contradiction
-    have fA := (elab_free hs hc ih a n (by omega) hpa' ha hpa (fun k h => hna.1 k (by rw [h]; rfl)) h1).2 _ _ h2
-    have fB := (elab_free hs hc ih b n (by omega) hpb' (ha.keep ka) hpb
-      (fun k h => hna.2 k (by rw [h]; rfl)) h3).2 _ _ h4
+      constructor <;> intro k h
+      · rcases hta with ⟨_, h'⟩ | ⟨_, _, h'⟩ <;> rw [h] at h' <;> cases h'
+      · rcases htb with ⟨_, h'⟩ | ⟨_, _, h'⟩ <;> rw [h] at h' <;> cases h'
+    have fA := (elab_vol hs hc ih a n (by omega) hpa' ha hpa hba h1).2 _ _ h2
+    have fB := (elab_vol hs hc ih b n (by omega) hpb' (ha.keep ka) hpb hbi h3).2 _ _ h4
+    generalize (ba || (vkind (some ca)).isSome) = xa at *
+    generalize (bi || (vkind (some cb)).isSome) = xb at *
     have hfo : fltOps op a1 b1 = false := by
       have h1 : isFloat a1.t = false := by
         rw [tA]; cases h : ca.vt <;> first | rfl | exact absurd h (hna.1 _)
@@ -499,7 +734,7 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
       all_goals simp only [arithOp, tA, tB, isArith, isInt, isFloat, Bool.true_and, Bool.or_false,
         arithBinop_int tA tB, intBinop_eq tA tB, hd,
         DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte] at he
-      all_goals (cases he; exact .value (by simp [effectFree, toKind_free fA, toKind_free fB]) rfl rfl)
+      all_goals (cases he; cases ht; exact .value (by simp [effectFree, toKind_vol, fA, fB]) rfl rfl)
     · rename_i hva hvb; exact absurd hva (hna.1 _)
     · rename_i hva hvb; exact absurd hva (hna.1 _)
     · rename_i hva hvb; exact absurd hvb (hna.2 _)
@@ -521,7 +756,7 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
       · dsimp only at he
         simp only [tA, tB, ptrPlus_eq hs tA tB hot true sb1 (ha.keep hk), ite_true] at he
         cases he
-        exact .value (by simp [effectFree, fA, toKind_free fB]) rfl rfl
+        exact .value (by simp [effectFree, fA, toKind_vol, fB]) rfl rfl
     · -- an integer and a pointer
       rename_i _ _ ka' q t hva hvb
       rw [hva] at tA
@@ -536,7 +771,7 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
       have he := hadd rfl
       rw [addEV_ip tA tB, ptrPlus_eq hs tB tA hot false sb1 (ha.keep hk)] at he
       cases he
-      exact .value (by simp [effectFree, fA, fB]) rfl rfl
+      exact .value (by simp [effectFree, fA, fB, Bool.and_comm]) rfl rfl
     · -- two pointers
       rename_i _ _ qa ta qb tb hva hvb
       rw [hva] at tA
@@ -558,25 +793,25 @@ theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow d
           elemOf, objTy_isComplete hs hot sb1 (ha.keep hk), bind, StateT.bind, Except.bind, pure,
           StateT.pure, Except.pure] at he
         cases he
-        exact .value (toKind_free (by simp [effectFree, fA, fB]) _) rfl rfl
+        exact .value (by simp [toKind_vol, effectFree, fA, fB]) rfl rfl
       · cases op <;> first | (cases hop; done) | simp_all [cmpOf]
     · cases ht
-  | .string _, _ + 1, _, h, _, _, _, _, _, _, _, _ | .sizeofE _, _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .sizeofT _, _ + 1, _, h, _, _, _, _, _, _, _, _ | .alignofT _, _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .call .., _ + 1, _, h, _, _, _, _, _, _, _, _ | .postfix .., _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .prefix .., _ + 1, _, h, _, _, _, _, _, _, _, _ | .assign .., _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .cond .., _ + 1, _, h, _, _, _, _, _, _, _, _ | .comma .., _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .compound .., _ + 1, _, h, _, _, _, _, _, _, _, _ | .generic .., _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .cast .., _ + 1, _, h, _, _, _, _, _, _, _, _ | .const (.kw _), _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .const (.ident _), _ + 1, _, h, _, _, _, _, _, _, _, _ | .const (.float _), _ + 1, _, h, _, _, _, _, _, _, _, _
-  | .const (.str ..), _ + 1, _, h, _, _, _, _, _, _, _, _ | .const (.punct _), _ + 1, _, h, _, _, _, _, _, _, _, _ => by
-    simp [pureE] at h
+  | .string _, _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .sizeofE _, _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .sizeofT _, _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .alignofT _, _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .call .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .postfix .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .prefix .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .assign .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .cond .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .comma .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .compound .., _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .generic .., _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .const (.kw _), _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .const (.ident _), _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .const (.float _), _ + 1, _, h, _, _, _, _, _, _, _, _, _
+  | .const (.str ..), _ + 1, _, h, _, _, _, _, _, _, _, _, _ | .const (.punct _), _ + 1, _, h, _, _, _, _, _, _, _, _, _ => by
+    simp [quietE] at h
 termination_by _ n => n
 
 /-! ### The compound assignment of a floating type -/
 
 /-- An lvalue is no constant that is computed at translation. -/
-theorem fcVal_lv (hs : PSane dm) {e : Ast.Expr} {t : CType} {q : Bool} (h : qty dm σ e = some (.lv t q)) :
+theorem fcVal_lv (hs : PSane dm) {e : Ast.Expr} {t : CType} {q : Qual} (h : qty dm σ e = some (.lv t q)) :
     fcVal dm e = none := by
   cases hf : fcVal dm e with
   | none => rfl
@@ -593,148 +828,279 @@ theorem qval_rvE {e : Ast.Expr} {t : CType} (h : qty dm σ e = some (.rv t)) (m 
   | error x => rfl
   | ok r =>
     obtain ⟨v, m1, f⟩ := r
-    simp [qconv, lconv, rdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
+    simp [qconv, lconv, rdOf, vrdMem, vrdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
-theorem fasgOk_some {l : Ast.Expr} {aop : DataModel.ArithOp} {t tr : CType} (h : fasgOk l aop t tr = true) :
-    fltConv t tr = true ∧ pureE l = true ∧ ∃ f, FArith.of aop = some f := by
-  simp only [fasgOk, Bool.and_eq_true, Option.isSome_iff_exists] at h
-  exact ⟨h.1.1, h.1.2, h.2⟩
+theorem fasgOk_some {l : Ast.Expr} {vl : Option Bool} {aop : DataModel.ArithOp} {t tr : CType}
+    (h : fasgOk l vl aop t tr = true) :
+    fltConv t tr = true ∧ pureE l = true ∧ vl = some false ∧ ∃ f, FArith.of aop = some f := by
+  simp only [fasgOk, Bool.and_eq_true, Option.isSome_iff_exists, beq_iff_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
-theorem qval_mem {e : Ast.Expr} {m m' : Mem} {v : SV} {fp : BFoot} (h : qval dm σ m e = .ok (v, m', fp)) :
-    ∃ v' fp', qrun dm σ m e = .ok (v', m', fp') := by
-  unfold qval at h
-  obtain ⟨⟨v', m1, f1⟩, h1, h⟩ := qbind_ok'.1 h
-  obtain ⟨w, -, h⟩ := qbind_ok'.1 h
+/-- An evaluation that changes nothing (§5.1.2.3p2): it leaves the memory as
+it is, and does not depend on the accesses recorded in it. -/
+def Quiet (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
+  ∀ m v m' fp, r m = .ok (v, m', fp) → m' = m ∧ ∀ ev, r (emitEv m ev) = .ok (v, emitEv m ev, fp)
+
+theorem Quiet.pure (v : SV) : Quiet fun m => .ok (v, m, {}) := by
+  intro m w m' fp h
   cases h
-  exact ⟨v', f1, h1⟩
+  exact ⟨rfl, fun _ => rfl⟩
 
-/-- **An expression whose form shows that it has no side effect**
-(`pureE`) **leaves the memory as it is** (§5.1.2.3p2), unless it is an
-operation on a floating type, which may leave dead objects of the
-implementation (`FpStore`). -/
-theorem qrun_pure : ∀ (e : Ast.Expr), pureE e = true → ∀ {c : Cl}, qty dm σ e = some c →
-    (∀ k, c ≠ .rv (.float k)) → ∀ {m m' : Mem} {v : SV} {fp : BFoot}, qrun dm σ m e = .ok (v, m', fp) → m' = m
-  | .ident x, _, _, _, _, m, m', v, fp, h => by
-    simp only [qrun] at h
+/-- The lvalue conversion of an object that is not volatile. -/
+theorem Quiet.qconv {r : Mem → Except Err (SV × Mem × BFoot)} (h : Quiet r) {c : Option Cl}
+    (hc : vkind c = none) : Quiet fun m => r m >>= Sem.qconv dm σ c := by
+  intro m w m' fp hw
+  obtain ⟨⟨v, m1, f⟩, h1, hw⟩ := qbind_ok.1 hw
+  rw [qconv_none dm σ hc] at hw
+  obtain ⟨w', h2, hw⟩ := qbind_ok.1 hw
+  cases hw
+  obtain ⟨rfl, h3⟩ := h _ _ _ _ h1
+  refine ⟨rfl, fun ev => ?_⟩
+  show (r (emitEv m1 ev) >>= Sem.qconv dm σ c) = _
+  rw [h3 ev]
+  show Sem.qconv dm σ c (v, emitEv m1 ev, f) = _
+  rw [qconv_none dm σ hc]
+  have : lconv dm σ (emitEv m1 ev) c v = lconv dm σ m1 c v := rfl
+  simp only [this, h2, bind, Except.bind, Pure.pure, Except.pure]
+
+theorem Quiet.qmap {r : Mem → Except Err (SV × Mem × BFoot)} (h : Quiet r) {g : Mem → SV → Except UB SV}
+    (hg : ∀ m ev v, g (emitEv m ev) v = g m v) : Quiet (Sem.qmap r g) := by
+  intro m w m' fp hw
+  obtain ⟨v, h1, h2⟩ := qmap_ok hw
+  obtain ⟨rfl, h3⟩ := h _ _ _ _ h1
+  exact ⟨rfl, fun ev => qmap_of (h3 ev) (by rw [hg]; exact h2)⟩
+
+theorem Quiet.qbin {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : Quiet r1) (h2 : Quiet r2)
+    {g : Mem → SV → SV → Except UB SV} (hg : ∀ m ev v w, g (emitEv m ev) v w = g m v w) :
+    Quiet (Sem.qbin r1 r2 g) := by
+  intro m w m' fp hw
+  obtain ⟨v1, m1, f1, v2, f2, e1, e2, e3, hcl, rfl⟩ := qbin_ok hw
+  obtain ⟨rfl, k1⟩ := h1 _ _ _ _ e1
+  obtain ⟨rfl, k2⟩ := h2 _ _ _ _ e2
+  exact ⟨rfl, fun ev => qbin_of (k1 ev) (k2 ev) (by rw [hg]; exact e3) hcl⟩
+
+/-- What `volConv` says of an operand without a volatile access. -/
+theorem volConv_false {b : Option Bool} {c : Option Cl} (h : volConv b c = some false) :
+    ∃ c0, b = some false ∧ c = some c0 ∧ vkind (some c0) = none := by
+  obtain ⟨b0, c0, rfl, rfl, h, -⟩ := volConv_some h
+  replace h := Bool.or_eq_false_iff.1 h.symm
+  exact ⟨c0, by rw [h.1], rfl, by cases hk : vkind (some c0) <;> simp_all⟩
+
+theorem volOr_false {a b : Option Bool} (h : volOr a b = some false) : a = some false ∧ b = some false := by
+  obtain ⟨x, y, rfl, rfl, h'⟩ := volOr_some h
+  replace h := Bool.or_eq_false_iff.1 h'.symm
+  exact ⟨by rw [h.1], by rw [h.2]⟩
+
+/-- Reading the bytes of a bit-field does not depend on the accesses
+recorded. -/
+theorem bfRaw_emit (m : Mem) (ev : Event) (p : Pointer) (bit : Nat) :
+    ∀ n, bfRaw dm (emitEv m ev) p bit n = bfRaw dm m p bit n
+  | 0 => rfl
+  | n + 1 => by
+    simp only [bfRaw, bfRaw_emit m ev p bit n]
+    rfl
+
+/-- **An expression whose form shows no side effect but a volatile access**
+(`quietE`)**, and which has none of those** (`volIn`)**, changes nothing**
+(§5.1.2.3p2): evaluated again, or after an access to a volatile object, it
+gives the same. -/
+theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty dm σ e = some c →
+    volIn dm σ e = some false → Quiet fun m => qrun dm σ m e
+  | .ident x, _, _, _, _ => by
+    intro m v m' fp h
+    simp only [qrun] at h ⊢
     split at h
-    · cases h; rfl
-    · cases h; rfl
-    · split at h
-      · cases h; rfl
+    · cases h; exact ⟨rfl, fun _ => rfl⟩
+    · cases h; exact ⟨rfl, fun _ => rfl⟩
+    · rename_i g _ _ _
+      split at h
+      · rename_i p hp
+        cases h
+        exact ⟨rfl, fun ev => by rw [show fnAt (emitEv m ev) g = fnAt m g from rfl, hp]; rfl⟩
       · cases h
-    · cases h; rfl
-  | .const (.int ..), _, _, _, _, _, _, _, _, h | .const (.char ..), _, _, _, _, _, _, _, _, h => by
-    simp only [qrun] at h; cases h; rfl
-  | .paren e, hp, _, ht, hnf, _, _, _, _, h =>
-    qrun_pure e hp (by simpa [qty] using ht) hnf (by simpa [qrun] using h)
-  | .member e arrow f, hp, c, ht, hnf, m, m', v, fp, h => by
-    simp only [pureE] at hp
+    · cases h; exact ⟨rfl, fun _ => rfl⟩
+  | .const (.int x k), _, _, _, _ | .const (.char x k), _, _, _, _ => by
+    simp only [qrun]; exact Quiet.pure _
+  | .paren e, hp, _, ht, hv => by
+    simp only [qrun]
+    exact qrun_quiet e hp (by simpa [qty] using ht) (by simpa [volIn] using hv)
+  | .member e arrow f, hp, c, ht, hv => by
+    simp only [quietE] at hp
+    simp only [volIn] at hv
     simp only [qty] at ht
     split at ht
     rotate_left
     · cases ht
     rename_i ce hpe
-    have hne : ∀ k, ce ≠ .rv (.float k) := by
-      rintro k rfl
-      cases arrow <;> simp [Cl.base, Cl.vt, rvMem] at ht
-    have key : ∀ {m1 v1 f1}, (if arrow then fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)
-        else fun m => qrun dm σ m e) m = .ok (v1, m1, f1) → m1 = m := by
-      intro m1 v1 f1 h
+    have hq := qrun_quiet e hp hpe hv
+    have key : Quiet (if arrow then fun m => qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e)
+        else fun m => qrun dm σ m e) := by
       cases arrow
-      · exact qrun_pure e hp hpe hne h
-      · obtain ⟨v', f', h'⟩ := qval_mem (e := e) h
-        exact qrun_pure e hp hpe hne h'
-    simp only [qrun] at h
-    split at h
-    · obtain ⟨⟨r, m1, f1⟩, h1, h⟩ := qbind_ok'.1 h
-      obtain ⟨x, -, h⟩ := qbind_ok'.1 h
+      · exact hq
+      · refine hq.qconv ?_
+        rw [hpe]
+        cases hc : vkind (some ce) with
+        | none => rfl
+        | some k =>
+          obtain ⟨b, e⟩ := vkind_some hc
+          cases e
+          simp [Cl.base, Cl.vt] at ht
+    simp only [qrun]
+    split
+    · intro m v m' fp h
+      obtain ⟨⟨r, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
+      obtain ⟨x, h2, h⟩ := qbind_ok.1 h
       cases h
-      exact key h1
-    · obtain ⟨v1, h1, -⟩ := qmap_ok h
-      exact key h1
-  | .unary op e, hp, c, ht, hnf, m, m', v, fp, h => by
-    simp only [pureE, Bool.and_eq_true, beq_iff_eq] at hp
-    obtain ⟨rfl, hp⟩ := hp
-    simp only [qty, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at ht
-    split at ht
+      obtain ⟨rfl, h3⟩ := key _ _ _ _ h1
+      refine ⟨rfl, fun ev => ?_⟩
+      dsimp only
+      rw [h3 ev]
+      have : ∀ b p, bfRead dm (emitEv m1 ev) p b = bfRead dm m1 p b := fun b p => by
+        simp only [bfRead, bfRaw_emit]
+      simp only [bind, Except.bind, this, h2, Pure.pure, Except.pure]
+    · refine key.qmap fun m ev v => ?_
+      repeat' split
+      all_goals rfl
+  | .unary op e, hp, c, ht, hv => by
+    simp only [quietE, Bool.and_eq_true] at hp
+    obtain ⟨-, hp⟩ := hp
+    by_cases hna : op = "&"
+    · subst hna
+      simp only [volIn, ↓reduceIte] at hv
+      simp only [qty, ↓reduceIte] at ht
+      simp only [qrun, ↓reduceIte]
+      cases hpe : qty dm σ e with
+      | none => rw [hpe] at ht; cases ht
+      | some ce => exact qrun_quiet e hp hpe hv
+    by_cases hst : op = "*"
+    · subst hst
+      simp only [volIn, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at hv
+      simp only [qty, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at ht
+      split at ht
+      rotate_left
+      · cases ht
+      rename_i ce hpe
+      have hk : vkind (some ce) = none := by
+        split at ht
+        · rename_i hvt; exact vkind_vt hvt
+        · cases ht
+      have hq := (qrun_quiet e hp hpe hv).qconv (dm := dm) (σ := σ) hk
+      rw [← hpe] at hq
+      simp only [qrun, show ("*" : String) ≠ "&" by decide, show ("*" : String) ≠ "-" by decide,
+        show ("*" : String) ≠ "+" by decide, show ("*" : String) ≠ "!" by decide, false_and, ↓reduceIte]
+      refine hq.qmap fun m ev v => ?_
+      split <;> rfl
+    · simp only [volIn, hna, hst, ↓reduceIte, Option.ite_none_right_eq_some] at hv
+      obtain ⟨⟨hop, hic⟩, hv⟩ := hv
+      obtain ⟨ce, hb, hpe, hk⟩ := volConv_false hv
+      rw [hpe] at hic
+      obtain ⟨k, hvt⟩ := intCl_some hic
+      have hq := (qrun_quiet e hp hpe hb).qconv (dm := dm) (σ := σ) hk
+      rw [← hpe] at hq
+      have hfl : fltOf (qty dm σ e) = none := by simp [fltOf, hpe, hvt]
+      have hnb : op ≠ "!" := by rintro rfl; exact absurd hop (by decide)
+      simp only [qrun, hna, hnb, hst, hfl, Option.isSome_none, Bool.false_eq_true, and_false, ↓reduceIte]
+      refine hq.qmap fun m ev v => ?_
+      dsimp only
+  | .cast tn e, hp, c, ht, hv => by
+    simp only [quietE] at hp
+    simp only [volIn] at hv
+    split at hv
     rotate_left
-    · cases ht
-    rename_i ce hpe
-    have hne : ∀ k, ce ≠ .rv (.float k) := by rintro k rfl; simp [Cl.vt] at ht
-    simp only [qrun, show ("*" : String) ≠ "&" by decide, show ("*" : String) ≠ "-" by decide,
-      show ("*" : String) ≠ "+" by decide, show ("*" : String) ≠ "!" by decide, false_and, ↓reduceIte] at h
-    obtain ⟨v1, h1, -⟩ := qmap_ok h
-    obtain ⟨v', f', h'⟩ := qval_mem (e := e) h1
-    exact qrun_pure e hp hpe hne h'
-  | .index a i, hp, c, ht, hnf, m, m', v, fp, h => by
-    simp only [pureE, Bool.and_eq_true] at hp
-    simp only [qty] at ht
-    split at ht
-    rotate_left
-    · cases ht
-    rename_i ca ci hpa hpi
-    have hna : (∀ k, ca ≠ .rv (.float k)) ∧ ∀ k, ci ≠ .rv (.float k) :=
-      ⟨fun k h => by rw [h] at ht; simp [Cl.vt] at ht, fun k h => by
-        rw [h] at ht; simp only [Cl.vt] at ht; split at ht <;> first | cases ht | contradiction⟩
-    have ka : ∀ {m m1 v1 f1}, qval dm σ m a = .ok (v1, m1, f1) → m1 = m := fun h => by
-      obtain ⟨v', f', h'⟩ := qval_mem h; exact qrun_pure a hp.1 hpa hna.1 h'
-    have ki : ∀ {m m1 v1 f1}, qval dm σ m i = .ok (v1, m1, f1) → m1 = m := fun h => by
-      obtain ⟨v', f', h'⟩ := qval_mem h; exact qrun_pure i hp.2 hpi hna.2 h'
-    simp only [qrun] at h
-    split at h
-    · obtain ⟨v1, m1, f1, v2, f2, h1, h2, -⟩ := qbin_ok h
-      rw [ki h2, ka h1]
-    · obtain ⟨v1, m1, f1, v2, f2, h1, h2, -⟩ := qbin_ok h
-      rw [ka h2, ki h1]
-    · cases h; rfl
-  | .binary op a b, hp, c, ht, hnf, m, m', v, fp, h => by
-    simp only [pureE, Bool.and_eq_true] at hp
+    · -- a pointer to another pointer type
+      rename_i q t hty
+      simp only [Option.ite_none_right_eq_some] at hv
+      obtain ⟨hic, hv⟩ := hv
+      obtain ⟨ce, hb, hpe, hk⟩ := volConv_false hv
+      rw [hpe] at hic
+      obtain ⟨qe, te, hvt⟩ := ptrCl_some hic
+      have hq := (qrun_quiet e hp hpe hb).qconv (dm := dm) (σ := σ) hk
+      rw [← hpe] at hq
+      have he : (fun m => qrun dm σ m (.cast tn e)) = Sem.qmap (fun m => qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e))
+          (fun m1 v => pconv dm σ.tags t m1 v) := by
+        funext m
+        rw [qrun_cast, castRun_nf hty (vt := .pointer qe te) (by rw [hpe, ← hvt]; rfl) rfl]
+        simp only [castRun, hty, hpe, Option.map_some, hvt]
+      rw [he]
+      exact hq.qmap fun _ _ _ => rfl
+    · cases hv
+    rename_i k hty
+    simp only [Option.ite_none_right_eq_some] at hv
+    obtain ⟨hic, hv⟩ := hv
+    obtain ⟨ce, hb, hpe, hk⟩ := volConv_false hv
+    rw [hpe] at hic
+    obtain ⟨ke, hvt⟩ := intCl_some hic
+    have hq := (qrun_quiet e hp hpe hb).qconv (dm := dm) (σ := σ) hk
+    rw [← hpe] at hq
+    have he : (fun m => qrun dm σ m (.cast tn e)) = Sem.qmap (fun m => qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e))
+        (fun _ v => .ok (.int (dm.convert k v.toInt))) := by
+      funext m
+      rw [qrun_cast, castRun_nf hty (vt := .int ke) (by rw [hpe, ← hvt]; rfl) rfl]
+      simp only [castRun, hty, hpe, Option.map_some, hvt]
+      rfl
+    rw [he]
+    exact hq.qmap fun _ _ _ => rfl
+  | .index a i, hp, c, ht, hv => by
+    simp only [quietE, Bool.and_eq_true] at hp
+    simp only [volIn] at hv
+    obtain ⟨hva, hvi⟩ := volOr_false hv
+    obtain ⟨ca, hba, hpa, hka⟩ := volConv_false hva
+    obtain ⟨ci, hbi, hpi, hki⟩ := volConv_false hvi
+    have qa := (qrun_quiet a hp.1 hpa hba).qconv (dm := dm) (σ := σ) hka
+    have qi := (qrun_quiet i hp.2 hpi hbi).qconv (dm := dm) (σ := σ) hki
+    rw [← hpa] at qa
+    rw [← hpi] at qi
+    simp only [qrun]
+    split
+    · exact qa.qbin qi fun _ _ _ _ => rfl
+    · exact qi.qbin qa fun _ _ _ _ => rfl
+    · exact Quiet.pure _
+  | .binary op a b, hp, c, ht, hv => by
+    simp only [quietE, Bool.and_eq_true, cstOp_eq] at hp
     obtain ⟨⟨hop, hpa'⟩, hpb'⟩ := hp
-    simp only [qty] at ht
-    split at ht
-    rotate_left
-    · cases ht
-    rename_i ca cb hpa hpb
-    have hnl : ¬ (op = .land ∨ op = .lor) := by rintro (rfl | rfl) <;> cases hop
-    simp only [hnl, false_and, ↓reduceIte] at ht
-    have hfl : ∀ k, fbinCl op k = some c → False := by
-      intro k h
-      cases op <;> first | (cases hop; done) | (cases h; done) | (cases h; exact hnf k rfl)
-    have hna : (∀ k, ca.vt ≠ .float k) ∧ ∀ k, cb.vt ≠ .float k := by
-      constructor <;> intro k h <;> rw [h] at ht <;> split at ht <;>
-        first | (exact hfl _ ht) | (cases ht; done) | contradiction
-    have ka : ∀ {m m1 v1 f1}, (qrun dm σ m a >>= qconv dm σ (some ca)) = .ok (v1, m1, f1) → m1 = m := fun h => by
-      obtain ⟨v', f', h'⟩ := qval_mem (by unfold qval; rw [hpa]; exact h)
-      exact qrun_pure a hpa' hpa (fun k h => hna.1 k (by rw [h]; rfl)) h'
-    have kb : ∀ {m m1 v1 f1}, (qrun dm σ m b >>= qconv dm σ (some cb)) = .ok (v1, m1, f1) → m1 = m := fun h => by
-      obtain ⟨v', f', h'⟩ := qval_mem (by unfold qval; rw [hpb]; exact h)
-      exact qrun_pure b hpb' hpb (fun k h => hna.2 k (by rw [h]; rfl)) h'
+    simp only [volIn, Option.ite_none_right_eq_some] at hv
+    obtain ⟨-, hv⟩ := hv
+    obtain ⟨hva, hvi⟩ := volOr_false hv
+    obtain ⟨ca, hba, hpa, hka⟩ := volConv_false hva
+    obtain ⟨cb, hbi, hpb, hki⟩ := volConv_false hvi
+    have hta : ∀ k, ca.vt ≠ .float k := by
+      obtain ⟨_, _, _, h1, -, h⟩ := volConv_some hva
+      intro k h'
+      rw [hpa] at h1; cases h1
+      rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> rw [h'] at h <;> cases h
+    have htb : ∀ k, cb.vt ≠ .float k := by
+      obtain ⟨_, _, _, h1, -, h⟩ := volConv_some hvi
+      intro k h'
+      rw [hpb] at h1; cases h1
+      rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> rw [h'] at h <;> cases h
+    have qa := (qrun_quiet a hpa' hpa hba).qconv (dm := dm) (σ := σ) hka
+    have qb := (qrun_quiet b hpb' hpb hbi).qconv (dm := dm) (σ := σ) hki
     have hfc : fltConv ca.vt cb.vt = false := by
       cases h1 : ca.vt <;> cases h2 : cb.vt <;> first
-        | rfl | exact absurd h1 (hna.1 _) | exact absurd h2 (hna.2 _)
-    have k1 : ∀ {g}, qbin (fun m => qrun dm σ m a >>= qconv dm σ (some ca)) (fun m => qrun dm σ m b >>= qconv dm σ (some cb)) g m = .ok (v, m', fp) → m' = m := by
-      intro g h
-      obtain ⟨v1, m1, f1, v2, f2, h1, h2, -⟩ := qbin_ok h
-      rw [kb h2, ka h1]
-    have k2 : ∀ {g}, qbin (fun m => qrun dm σ m b >>= qconv dm σ (some cb)) (fun m => qrun dm σ m a >>= qconv dm σ (some ca)) g m = .ok (v, m', fp) → m' = m := by
-      intro g h
-      obtain ⟨v1, m1, f1, v2, f2, h1, h2, -⟩ := qbin_ok h
-      rw [ka h2, kb h1]
-    simp only [qrun, hpa, hpb, Option.map_some, Option.getD_some, hfc, Bool.false_eq_true, ↓reduceIte] at h
+        | rfl | exact absurd h1 (hta _) | exact absurd h2 (htb _)
+    simp only [qrun, hpa, hpb, Option.map_some, Option.getD_some, hfc, Bool.false_eq_true, ↓reduceIte]
     cases op <;> first
       | (cases hop; done)
-      | (dsimp only at h
-         split at h
-         · exact k2 h
-         · exact k1 h)
-  | .string _, h, _, _, _, _, _, _, _, _ | .sizeofE _, h, _, _, _, _, _, _, _, _ | .sizeofT _, h, _, _, _, _, _, _, _, _
-  | .alignofT _, h, _, _, _, _, _, _, _, _ | .call .., h, _, _, _, _, _, _, _, _ | .postfix .., h, _, _, _, _, _, _, _, _
-  | .prefix .., h, _, _, _, _, _, _, _, _ | .assign .., h, _, _, _, _, _, _, _, _ | .cond .., h, _, _, _, _, _, _, _, _
-  | .comma .., h, _, _, _, _, _, _, _, _ | .compound .., h, _, _, _, _, _, _, _, _ | .generic .., h, _, _, _, _, _, _, _, _
-  | .cast .., h, _, _, _, _, _, _, _, _ | .const (.kw _), h, _, _, _, _, _, _, _, _
-  | .const (.ident _), h, _, _, _, _, _, _, _, _ | .const (.float _), h, _, _, _, _, _, _, _, _
-  | .const (.str ..), h, _, _, _, _, _, _, _, _ | .const (.punct _), h, _, _, _, _, _, _, _, _ => by
-    simp [pureE] at h
+      | (dsimp only
+         split
+         · exact qb.qbin qa fun _ _ _ _ => rfl
+         · refine qa.qbin qb fun m ev v w => ?_
+           repeat' split
+           all_goals rfl)
+  | .string _, h, _, _, _ | .sizeofE _, h, _, _, _ | .sizeofT _, h, _, _, _
+  | .alignofT _, h, _, _, _ | .call .., h, _, _, _ | .postfix .., h, _, _, _
+  | .prefix .., h, _, _, _ | .assign .., h, _, _, _ | .cond .., h, _, _, _
+  | .comma .., h, _, _, _ | .compound .., h, _, _, _ | .generic .., h, _, _, _
+  | .const (.kw _), h, _, _, _
+  | .const (.ident _), h, _, _, _ | .const (.float _), h, _, _, _
+  | .const (.str ..), h, _, _, _ | .const (.punct _), h, _, _, _ => by
+    simp [quietE] at h
+
+/-- `qrun_quiet` for the value of an expression. -/
+theorem qval_quiet {e : Ast.Expr} (hq : quietE e = true)
+    (hv : volConv (volIn dm σ e) (qty dm σ e) = some false) : Quiet fun m => qval dm σ m e := by
+  obtain ⟨c, h1, h2, h3⟩ := volConv_false hv
+  exact (qrun_quiet e hq h2 h1).qconv (by rw [h2]; exact h3)
 
 /-- The memory after the conversion of an operand reads as the one before,
 at an object that was there: only dead objects are new (`fpRun_mem`). -/
@@ -792,16 +1158,16 @@ Both times `E1` designates the object that `fpAsg` determines once, as it
 leaves the memory as it is (`qrun_pure`). -/
 theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
     {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s s1 s2 s' : Elab.St} (ha : PAgrees dm σ s ctx env) (ha2 : PAgrees dm σ s2 ctx env)
-    (hpl : qty dm σ l = some (.lv t false)) (hl : QRes dm σ ctx env l s l0 s1 (.lv t false))
+    (hpl : qty dm σ l = some (.lv t {})) (hl : QRes dm σ ctx env l s l0 s1 (.lv t {}))
     (hfree : effectFree l0.e = true) (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
     (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : scratchPtr σ = some ps)
-    (hok : fasgOk l aop t cr.vt = true)
+    (hok : fasgOk l (volIn dm σ l) aop t cr.vt = true)
     (he : fpAssignOp aop false l0 { r1 with src := some r } s2 = .ok (v, s')) :
     PKeeps s2 s' ∧ v = { e := v.e, t := t } ∧
       QR dm ctx env v.e t (fpAsg dm σ ps l r (binOf aop) t cr.vt (fun m => qrun dm σ m l)
         (fun m => qval dm σ m r)) := by
-  obtain ⟨hfc, hpu, f, hf⟩ := fasgOk_some hok
-  have hot : objTy σ.tags t = true := qty_wf l hpl
+  obtain ⟨hfc, hpu, hvl, f, hf⟩ := fasgOk_some hok
+  have hot : objTy σ.tags t = true := (qty_wf l hpl).1
   obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := hl
   -- the value of the object
   have hcur : ∀ (x : EV) s, x.e = l0.e → x.t = t → x.lv = true → x.fn = false → x.bits = none →
@@ -817,7 +1183,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   have qv := (QResB.rval hs hc ha hpl (.inl ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩)
     (hcur l0 s1 rfl t1 l1 f1 b1 vol1)).2.2.2.2
   have hfl := fcVal_lv hs hpl
-  have hvt : (Cl.lv t false).vt = t := by cases t <;> first | rfl | cases hfc
+  have hvt : (Cl.lv t {}).vt = t := by cases t <;> first | rfl | cases hfc
   rw [hvt] at qv
   have hfb : fcVal dm (.binary (binOf aop) l r) = none := by
     simp only [fcVal, hfl]
@@ -920,7 +1286,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   replace hw2 := lift_eq_ok.1 hw2
   dsimp only at hw2 h1 h'
   -- `E1` leaves the memory as it is
-  obtain rfl := qrun_pure l hpu hpl (by simp) h1
+  obtain rfl := (qrun_quiet l (pureE_quietE hpu) hpl hvl _ _ _ _ h1).1
   obtain ⟨hfy, hm1, N0, hN0⟩ := qy m hm y m1 fr (fpConv_le (fpAt_le ha2.fst r) h0)
   obtain ⟨b', rfl, hb'⟩ := hfy.flt
   have hz := readInt_kept hs hm1.2.2.1 (hbK hb') hw2
@@ -928,7 +1294,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   -- so what the core evaluates twice is what `fpAsg` evaluates once
   obtain ⟨p', m4, f1', v, m5, f2', e1, e2, e3, e4, -⟩ := qstore_ok h'
   cases e1
-  have hqv : qval dm σ m3 l = qconv dm σ (some (.lv t false)) (p, m3, fl) := by
+  have hqv : qval dm σ m3 l = qconv dm σ (some (.lv t {})) (p, m3, fl) := by
     unfold qval; rw [h1, hpl]; rfl
   have e2' : ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
         (some (.rv (.float K))) (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst
@@ -939,7 +1305,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
     refine fpConv_sub (fun x hx => fpBin_congr hqv (fun v1 m6 f6 hc1 => ?_) hx) e2
     have hr := fpConv_read (p := ps) (k := .ullong) (fun v2 m7 f7 h7 => by
       obtain ⟨_, -, h7⟩ := qbind_ok'.1 (show qconv dm σ _ _ = _ from h7)
-      cases h7; rfl) hc1 (writeInt_alloc hw2)
+      cases h7; simp only [vrdMem, vkind_none]) hc1 (writeInt_alloc hw2)
     simp only [hr, hz, lift, Except.mapError, bind, Except.bind, ↓reduceIte]
   have hq := (hopK fr b' hb').2
   have hQA : ∃ fp', (∃ N, ∀ f, N ≤ f → evalRv ctx env f (.assign t l0.e x) m3 = .ok (toVal t w, m')) ∧
@@ -990,8 +1356,8 @@ has a floating type (§6.5.16.2p2, p3), if it is right for the operands. -/
 theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {op : String} {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType} {cr : Cl} {v : EV} {s s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hop : ¬ op = "=") (haop : compoundOf op = some aop)
-    (hpl : qty dm σ l = some (.lv t false)) (hpr : qty dm σ r = some cr)
-    (hsc : (scratchPtr σ).isSome = true) (hfa : fasgOk l aop t cr.vt = true)
+    (hpl : qty dm σ l = some (.lv t {})) (hpr : qty dm σ r = some cr)
+    (hsc : (scratchPtr σ).isSome = true) (hfa : fasgOk l (volIn dm σ l) aop t cr.vt = true)
     (he : elabExpr (n + 1) (.assign op l r) s = .ok (v, s')) :
     QRes dm σ ctx env (.assign op l r) s v s' (.rv t) := by
   have htc : compTy t = false := by
@@ -1011,7 +1377,8 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := hl'
   have ha1 := ha.keep k1
   obtain ⟨k2, -, -, t2, ev2⟩ := (ih r n (by omega) ha1 hpr h3).rval hs hc ha1 hpr h4
-  have hfree := (elab_free hs hc ih l n (by omega) (fasgOk_some hfa).2.1 ha hpl (by simp) h1).1
+  have hfree : effectFree l1.e = true := (elab_vol hs hc ih l n (by omega)
+    (pureE_quietE (fasgOk_some hfa).2.1) ha hpl (fasgOk_some hfa).2.2.1 h1).1
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
   have he := assignOpEV_flt (r := { r1 with src := some r }) (tr := cr.vt) (by rw [t1]; exact (fasgOk_some hfa).1) t2 he
   simp only [Option.some_or] at he
@@ -1026,8 +1393,8 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
 /-- What it gives for `++E` and `--E` of a floating type (§6.5.3.1p2). -/
 theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {dec : Bool} {l : Ast.Expr} {k : FloatKind} {v : EV} {s s' : Elab.St}
-    (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.float k) false))
-    (hsc : (scratchPtr σ).isSome = true) (hpu : pureE l = true)
+    (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.float k) {}))
+    (hsc : (scratchPtr σ).isSome = true) (hpu : pureE l = true) (hvl : volIn dm σ l = some false)
     (he : elabExpr (n + 1) (.prefix dec l) s = .ok (v, s')) :
     QRes dm σ ctx env (.prefix dec l) s v s' (.rv (.float k)) := by
   rw [elabExpr] at he
@@ -1037,7 +1404,8 @@ theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   have hl' := hl
   obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := hl'
   have ha1 := ha.keep k1
-  have hfree := (elab_free hs hc ih l n (by omega) hpu ha hpl (by simp) h1).1
+  have hfree : effectFree l1.e = true :=
+    (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
   have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
   have hq1 : qty dm σ oneE = some (.rv (.int .int)) := by simp [oneE, qty, h1i]
@@ -1045,8 +1413,8 @@ theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     funext m
     rw [qval_rvE hq1]
     simp [oneE, qrun, pure, Except.pure]
-  have hfa : fasgOk l (if dec then .sub else .add) (.float k) (Cl.rv (.int .int)).vt = true := by
-    cases dec <;> simp [fasgOk, hpu, fltConv, Cl.vt, FArith.of]
+  have hfa : fasgOk l (volIn dm σ l) (if dec then .sub else .add) (.float k) (Cl.rv (.int .int)).vt = true := by
+    cases dec <;> simp [fasgOk, hpu, hvl, fltConv, Cl.vt, FArith.of]
   have he := assignOpEV_flt (r := { e := .intConst .int 1, t := tInt }) (tr := .int .int) (by rw [t1]; rfl) rfl he
   simp only [Option.none_or] at he
   obtain ⟨k3, e3, q3⟩ := fpAssignOp_ok (r1 := { e := .intConst .int 1, t := tInt }) hs hc ha ha1 hpl hl hfree

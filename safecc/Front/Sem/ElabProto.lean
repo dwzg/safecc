@@ -64,11 +64,11 @@ theorem fnPtrElab_ok : FnPtrElab := by
 fragment (`ProtoAs`): the identifier and the function type, from the type
 the specifiers name. -/
 theorem ProtoAs.elab {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {d : Ast.Declarator}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
     {x : String} {r : CType} {tys : List CType} (h : ProtoAs st td specs d x r tys) :
     ∃ ps t0 c0, Sem.lbaseP st td (lnoStatic specs) ps = some (t0, c0) ∧
       ∀ n s di s', TagsOk st s → TdOk td s.ids →
-        elabDeclarator n { ty := t0, const := c0 } d s = .ok (di, s') →
+        elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } d s = .ok (di, s') →
         s' = s ∧ di.name = some x ∧ di.ty = { ty := .function r tys false } ∧ di.counts = [] := by
   rcases h with h | ⟨rfl, hb⟩ | h
   · obtain ⟨ptrs, pps, t0, c0, rfl, hb, hpt, hps, rfl⟩ := lprotoDecl_some h
@@ -90,7 +90,7 @@ of the identifier (`linkName`, §6.2.2p5) and the declaration of the
 function (`declareFun`, as `hln` and `hdf` say), and binds the
 identifier to the function (§6.2.1p4). -/
 theorem elabDecl_proto {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} (hsh : TdShape td) {specs : List Ast.Spec}
+    {td : String → Option (CType × Qual)} (hsh : TdShape td) {specs : List Ast.Spec}
     {d : Ast.Declarator} {x : String} {ret : CType} {tys : List CType} {s s' : Elab.St}
     {out : List Stmt} {lk : List (String × Ident × Bool)} {sigs : Array FunSig}
     (hd : ProtoAs st td specs d x ret tys) (ht : TagsOk st s)

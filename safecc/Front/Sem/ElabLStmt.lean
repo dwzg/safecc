@@ -1078,7 +1078,7 @@ the core makes the object indeterminate (§6.2.4p6), and runs the core
 statement of `rest`, in which the identifier denotes the object
 (§6.2.1p4). -/
 theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind} {cr : Stmt}
-    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
+    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Qual} {core : Ident} {p : Pointer}
     {rest : List Ast.BlockItem} {sz a : Nat} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hs : sizeAlign dm σ.tags t = some (sz, a))
@@ -1133,7 +1133,7 @@ theorem agreeL_items_decl (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k :
 /-- A declaration without an initializer, then block items whose core
 statement is `.skip`. -/
 theorem agreeL_items_decl1 (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {k : IntKind}
-    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
+    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Qual} {core : Ident} {p : Pointer}
     {rest : List Ast.BlockItem}
     {sz a : Nat} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none))
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
@@ -1281,7 +1281,7 @@ theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {o : Option String
 `rest`: the core statement of `rest`, in which the identifier is a
 typedef name (§6.2.1p7). -/
 theorem agreeL_items_tdef {k : IntKind} {cr : Stmt} {l : Nat} {d : Ast.Decl} {x : String}
-    {t : CType} {c : Bool} {rest : List Ast.BlockItem} (htd : ltdef dm σ d = some (x, t, c))
+    {t : CType} {c : Qual} {rest : List Ast.BlockItem} (htd : ltdef dm σ d = some (x, t, c))
     (h : AgreeLI dm (σ.bind x (.tdef t c)) ps k ctx env cr rest) :
     AgreeLI dm σ ps k ctx env cr (.decl l d :: rest) := by
   have H : ∀ {m t' r}, LItems dm σ ps m (.decl l d :: rest) t' r →
@@ -1369,6 +1369,44 @@ theorem EffP.runP {ce : Expr} {F : Mem → Except Err Mem} (h : EffP dm ctx env 
   obtain ⟨x, hx⟩ := hN f hf
   rw [exec_expr']; simp [cstep, effOf, hx]
 
+/-- The core of the initialization of a volatile object of integer type
+that the core lvalue `lv` designates at `p` (§6.7.9p11, §6.7.3p7): one
+store, as `linitV` says. -/
+theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
+    (ihE : ElabBelow dm σ ctx env K) {k : IntKind} {e : Ast.Expr} {lv : Expr} {p : Pointer}
+    {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
+    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.int k) e = true)
+    (hl : QL dm ctx env lv fun m => .ok (.ptr p, m, {}))
+    {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
+    (h3 : convertTo (.int k) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
+    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore k lv val) fun m => linitV dm σ m k p e := by
+  unfold linitOk at hok
+  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
+  · cases hok
+  have ev := ihE e n hn ha hq h1
+  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
+  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
+  have hva : ∀ m p (x : SV), vasgn dm k m p (.int (dm.convert k x.toInt)) = vasgn dm k m p x := by
+    intro m p x
+    simp only [vasgn, SV.toInt, convert_convert hs.sane]
+  by_cases hfl : fltConv (.int k) cl.vt = true
+  · obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl (by rfl) t2 ev2 h3
+    rw [hq] at q5
+    refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl q5)).congr fun m => ?_⟩
+    simp only [linitV, hq]
+  replace hfl : fltConv (.int k) cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
+  rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
+  rw [hvt] at t2 ev2
+  simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+    Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  refine ⟨k2, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl (QR.toKind hs.sane hc t2 ev2))).congr
+    fun m => ?_⟩
+  simp only [linitV, hq]
+  rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp)]
+  simp only [qstore_qmap, hva]
+
 /-- The core statement `cs`, which has no label, does to the object `x`
 of type `t` at `p` what reaching its declaration with the initializer
 `i` does, as `linitD` says. -/
@@ -1379,8 +1417,13 @@ def InitP (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt
 /-- The statement the elaborator gives for a declaration (`litSel`):
 the initialization of the object, or nothing for that of a compound
 literal (§6.2.4p6). -/
-theorem InitP.sel {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.Init}
-    (hl : ∀ l, cs.hasLabel l = false) (h : RunP dm ctx env cs fun m => linitI dm σ m t p i) :
+theorem InitP.selD {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.Init}
+    (hl : ∀ l, cs.hasLabel l = false)
+    (h : RunP dm ctx env cs fun m => if σ.volId x then
+      match t, i with
+      | .int k, .expr e => linitV dm σ m k p e
+      | _, _ => .ok m
+    else linitI dm σ m t p i) :
     InitP dm σ ctx env (litSel x cs .skip) x t p i := by
   unfold InitP litSel
   by_cases hx : isLitName x = true
@@ -1391,6 +1434,16 @@ theorem InitP.sel {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.In
   · simp only [hx, Bool.false_eq_true, ↓reduceIte, linitD]
     exact ⟨hl, h⟩
 
+/-- `InitP.selD` for an object that is not volatile. -/
+theorem InitP.sel {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.Init}
+    (hv : σ.volId x = false) (hl : ∀ l, cs.hasLabel l = false)
+    (h : RunP dm ctx env cs fun m => linitI dm σ m t p i) :
+    InitP dm σ ctx env (litSel x cs .skip) x t p i :=
+  InitP.selD hl (h.congr fun m => by simp [hv])
+
+@[simp] theorem volId_bind {x : String} {t : CType} {c : Qual} {p : Pointer} :
+    (σ.bind x (.obj t c p)).volId x = c.volatile := by simp [PEnv.volId, PEnv.bind]
+
 theorem PKeeps.sel {x : String} {s s' : Elab.St} (h : PKeeps s s') : PKeeps s (litSel x s' s) := by
   unfold litSel; split
   · exact PKeeps.refl _
@@ -1400,7 +1453,7 @@ theorem PKeeps.sel {x : String} {s s' : Elab.St} (h : PKeeps s s') : PKeeps s (l
 core initializes the object (§6.2.4p6, §6.7.9p11), and runs the core
 statement of `rest`. -/
 theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
-    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
+    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Qual} {i : Ast.Init} {p : Pointer}
     {rest : List Ast.BlockItem} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i)
     (h2 : AgreeLI dm (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps k ctx env cr rest) :
@@ -1453,7 +1506,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
 
 /-- A declaration with an initializer, the last block item. -/
 theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
-    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool} {i : Ast.Init} {p : Pointer}
+    {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Qual} {i : Ast.Init} {p : Pointer}
     {rest : List Ast.BlockItem}
     (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i))
     (hi : InitP dm (σ.bind x (.obj t c p)) ctx env cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i)
@@ -2307,11 +2360,11 @@ a state whose scopes agree with the identifiers in scope there
 (§6.2.1p7), in a core environment where no object of the function has
 the name of an object of the program (`PAgrees.envg`). -/
 def StatAt (dm : DataModel) (ctx : Ctx Stmt) (u : Nat) (o : LObj) (g : GlobalObj) : Prop :=
-  g.name = o.name ∧ g.ty = { ty := o.ty, const := o.const } ∧ g.unit = u ∧ g.align = 0 ∧
+  g.name = o.name ∧ g.ty = { ty := o.ty, const := o.const, volatile := o.volatile } ∧ g.unit = u ∧ g.align = 0 ∧
     g.cty = none ∧ g.tentative = true ∧
     ((o.init = none ∧ g.init = none) ∨ ∃ t i i0 s ty' s' env items, g.init = some items ∧
       o.init = some i ∧ unbraceAt t i0 = i ∧ ldim dm o.σ.ecs o.σ.tags o.σ.bits t (some i) = o.ty ∧
-      staticInit { ty := t, const := o.const } i0 s = .ok ((items, ty'), s') ∧
+      staticInit { ty := t, const := o.const, volatile := o.volatile } i0 s = .ok ((items, ty'), s') ∧
       PAgrees dm o.σ s ctx env)
 
 /-- `StatAt` for the objects `os`, in order. -/
@@ -2437,7 +2490,7 @@ theorem inBlockL_ok {σ' : PEnv} {os : (String → Option String) → List LObj}
     {cs : Stmt} (ha : PAgrees dm σ s ctx env)
     (hp : ∀ s1 css s2, PAgrees dm σ s1 ctx env → topK s1 = topK s → p s1 = .ok (css, s2) →
       SKeeps σ σ' s1 s2 ∧ Q css ∧ NewsN dm ctx os s1 s2)
-    (h : inBlock p s = .ok (cs, s')) : 
+    (h : inBlock p s = .ok (cs, s')) :
     SKeeps σ σ' s s' ∧ (∃ css, cs = seqs css ∧ Q css) ∧ NewsN dm ctx os s s' := by
   unfold inBlock inScope at h
   simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
@@ -2591,7 +2644,7 @@ theorem TdOk.bindNon {σ : PEnv} {ids ids' : List (List (String × Binding))} (h
 the innermost scope, which the elaborator binds to `b` (§6.2.1p4). -/
 theorem TdOk.bind {σ : PEnv} {ids : List (List (String × Binding))} (h : TdOk σ.tds ids)
     (hne : ids ≠ []) (x : String) (d : PDen) (b : Binding)
-    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c } ∧ (t ≠ .float .longDouble) ∧
+    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c.const, volatile := c.volatile } ∧ (t ≠ .float .longDouble) ∧
       DeclShape t c) :
     TdOk (σ.bind x d).tds (bindIds ids x b) := by
   intro y t c hy
@@ -2616,14 +2669,14 @@ the elaborator gives it does in the core environment (§6.2.1p4). The
 core environment `env'` may differ from `env` on names no object in
 scope has. -/
 theorem PAgrees.bindObj {s : Elab.St} {env' : C.Env} (h : PAgrees dm σ s ctx env)
-    {x : String} {t : CType} {c : Bool} {core : Ident} {p : Pointer}
+    {x : String} {t : CType} {c : Qual} {core : Ident} {p : Pointer}
     (B' : List (List (Ident × CType)))
     (henv : ∀ c', (c' ∈ s.used ∨ s.isGlobalName c' = true) →
       (env'.lookup c' <|> ctx.globals.lookup c') = (env.lookup c' <|> ctx.globals.lookup c'))
     (hp : (env'.lookup core <|> ctx.globals.lookup core) = some p)
     (hE : ∀ c', s.isGlobalName c' = true → env'.lookup c' = none) :
     PAgrees dm (σ.bind x (.obj t c p))
-      { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false),
+      { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false),
                blocks := B' } ctx env' := by
   have hb : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
@@ -2734,10 +2787,10 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
 /-- The agreement of scopes after a typedef name is declared in a block
 (§6.7.8p3), which the elaborator binds in the innermost scope. -/
 theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (t : CType)
-    (c : Bool) (hf : t ≠ .float .longDouble)
+    (c : Qual) (hf : t ≠ .float .longDouble)
     (hfn : DeclShape t c) :
     PAgrees dm (σ.bind x (.tdef t c))
-      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env := by
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile }) } ctx env := by
   have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
@@ -2774,12 +2827,12 @@ theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
 /-- The agreement of scopes after the identifier of an object is bound
 again to it, with the type its initializer completes (§6.7.9p22): it
 denotes the object at `p`, as the core name does. -/
-theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Bool} {core : Ident}
+theorem PAgrees.rebindObj {s : Elab.St} {x : String} {t T : CType} {c : Qual} {core : Ident}
     {p : Pointer} (h : PAgrees dm (σ.bind x (.obj t c p)) s ctx env)
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p) (hu : core ∈ s.used)
     (B' : List (List (Ident × CType))) :
     PAgrees dm (σ.bind x (.obj T c p))
-      { s with ids := bindIds s.ids x (.var core ⟨T, c, false⟩ false), blocks := B' } ctx env := by
+      { s with ids := bindIds s.ids x (.var core ⟨T, c.const, c.volatile⟩ false), blocks := B' } ctx env := by
   have hb : (σ.bind x (.obj T c p)).ids = fun y => if y = x then some (.obj T c p) else σ.ids y :=
     rfl
   have hb0 : (σ.bind x (.obj t c p)).ids = fun y => if y = x then some (.obj t c p) else σ.ids y :=
@@ -3024,14 +3077,14 @@ theorem seqs_noLabel : ∀ (l : List Stmt), (∀ a ∈ l, ∀ lb, a.hasLabel lb 
     simp only [seqs, Stmt.hasLabel, h a (List.mem_cons_self ..), Bool.false_or]
     exact seqs_noLabel (b :: l) (fun x hx => h x (List.mem_cons_of_mem _ hx)) lb
 
-theorem lok_bind {x : String} {t : CType} {c : Bool} (p : Pointer) :
+theorem lok_bind {x : String} {t : CType} {c : Qual} (p : Pointer) :
     lok dm (σ.bind x (.obj t c p)) = lok dm (σ.bind x (.obj t c default)) := by
   funext t' e
   simp only [lok, linitOk_bind]
 
-theorem autoInit_ty {t : CType} {c' : Bool} {lv : Expr} (hinc : isIncompleteArray t = false)
+theorem autoInit_ty {t : CType} {c' : Qual} {lv : Expr} (hinc : isIncompleteArray t = false)
     {i : Ast.Init} {s s' : Elab.St} {r : List Stmt × CType}
-    (h : autoInit { ty := t, const := c' } lv i s = .ok (r, s')) : r.2 = t := by
+    (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } lv i s = .ok (r, s')) : r.2 = t := by
   unfold autoInit at h
   obtain ⟨⟨⟨leaves, used⟩, s0⟩, -, h⟩ := bind_ok.1 h
   obtain ⟨⟨⟨out, ty⟩, s2⟩, h2, h⟩ := bind_ok.1 h
@@ -3043,7 +3096,7 @@ theorem autoInit_ty {t : CType} {c' : Bool} {lv : Expr} (hinc : isIncompleteArra
   · simp [isIncompleteArray] at hinc
   · rfl
 
-theorem scratchPtr_bind_isSome {x : String} {t : CType} {c : Bool} (p p' : Pointer) :
+theorem scratchPtr_bind_isSome {x : String} {t : CType} {c : Qual} (p p' : Pointer) :
     (scratchPtr (σ.bind x (.obj t c p))).isSome = (scratchPtr (σ.bind x (.obj t c p'))).isSome := by
   unfold scratchPtr PEnv.bind
   by_cases hx : scratchId = x
@@ -3057,27 +3110,37 @@ array, a structure or a union: the core initializes the object as
 the declared type `t` in its initializer (§6.2.1p7), and of the type
 the initializer completes, `ldim`, after it (§6.7.9p22). -/
 theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
-    {t : CType} {c : Bool} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St}
+    {t : CType} {c : Qual} {items : List Ast.InitItem} {b : Bool} {s s' : Elab.St}
     {out : List Stmt} (ha0 : PAgrees dm σ s ctx env)
     (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some (.list items b)))
-    (hio : linitIOk dm (σ.bind x (.obj t c default)) (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b)))
-      (.list items b) = true)
+    (hio : linitDOk dm (σ.bind x (.obj t c default)) x
+      (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) (.list items b) = true)
     (hot : objTy σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ s7 cs, out = [cs] ∧
       s' = { s7 with
-        ids := bindIds s7.ids x (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b)), c, false⟩ false)
+        ids := bindIds s7.ids x (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b)), c.const, c.volatile⟩ false)
         blocks := addBlock s7.blocks core (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) } ∧
       ∀ (p : Pointer) (env' : C.Env),
         PAgrees dm (σ.bind x (.obj t c p)) { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx env' →
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ctx env' →
         (env'.lookup core <|> ctx.globals.lookup core) = some p →
         PKeeps { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } s7 ∧
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } s7 ∧
         InitP dm (σ.bind x (.obj t c p)) ctx env' cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) p
           (.list items b) := by
+  obtain ⟨hio, hcv⟩ : linitIOk dm (σ.bind x (.obj t c default))
+      (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some (.list items b))) (.list items b) = true ∧
+      c.volatile = false := by
+    simp only [linitDOk, volId_bind, Bool.and_eq_true] at hio
+    refine ⟨hio.1, ?_⟩
+    have := hio.2
+    revert this
+    cases c.volatile
+    · intro _; rfl
+    · split <;> simp_all
   -- the list: the leaves of the surface semantics
   have hio' := hio
   simp only [linitIOk, Bool.and_eq_true] at hio'
@@ -3092,7 +3155,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   · rw [hsl] at hls; cases hls
   rw [hsl] at hls
   simp only [Bool.and_eq_true] at hls
-  obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
+  obtain ⟨⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩, -⟩ := hls
   -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
   have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
     by_cases ht : ∀ e, t ≠ .array e 0
@@ -3121,16 +3184,16 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
       exact ⟨_, rfl, hi.symm⟩
   obtain ⟨core, hcu, hcg, stmts, T', s3, hauto, rfl, s4, hs4, rfl⟩ : ∃ core, core ∉ s.used ∧
       s.isGlobalName core = false ∧ ∃ stmts T' s3,
-      autoInit { ty := t, const := c } (.var core)
+      autoInit { ty := t, const := c.const, volatile := c.volatile } (.var core)
         i1 { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } =
+        ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } =
         .ok ((stmts, T'), s3) ∧
       out = [litSel x (seqs stmts) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ∧
       s' = { s4 with
-        ids := bindIds s4.ids x (.var core ⟨T', c, false⟩ false)
+        ids := bindIds s4.ids x (.var core ⟨T', c.const, c.volatile⟩ false)
         blocks := addBlock s4.blocks core T' } := by
     exact elabDecl_baseAuto (fun _ _ _ h1 => elabSpecs_lbaseP hb ha0.stag ha0.tdef h1) hl
       (hD s (sizeOk_lsizeT hs.sane ha0.sz) ha0.stag ha0.tdef)
@@ -3148,11 +3211,11 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   replace hO := initObject_ub hagt hi1 hO
   have hLv : ∀ p env', PAgrees dm (σ.bind x (.obj t c p)) { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx env' →
+        ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ctx env' →
       Leaves dm (σ.bind x (.obj t c p)) ctx env' fuel (.var core)
         { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) }
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) }
         leaves sls s0 ∧ completeArray t used = T := by
     intro p env' ha
     clear hauto hauto'
@@ -3182,7 +3245,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   -- the type the initializer completes, in a core environment with the object
   have ha1 : PAgrees dm (σ.bind x (.obj t c default)) { s with
       used := core :: s.used
-      ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx
+      ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ctx
       ((core, default) :: env) := by
     have := ha0.bindObj (x := x) (t := t) (c := c) (core := core)
       (p := default) (env' := (core, default) :: env) s.blocks (fun c' hc' => by
@@ -3198,7 +3261,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
     exact this
   have hTT : T' = T := hty'.trans (hLv default _ ha1).2
   subst hTT
-  have hAS' : autoStores { ty := T', const := c } (.var core) leaves used
+  have hAS' : autoStores { ty := T', const := c.const, volatile := c.volatile } (.var core) leaves used
       s0 = .ok ((es, T'), s2) := by
     rcases hcase with ⟨rfl, -⟩ | ⟨e, N, rfl, rfl⟩
     · exact hAS
@@ -3213,8 +3276,8 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   have hio2 : linitIOk dm (σ.bind x (.obj t c p)) T' (.list items b) = true := by
     rw [linitIOk_bind, ← hT]; exact hio
   obtain ⟨rfl, -, hne', L, rfl, l2, l3⟩ :=
-    listStores hs hc (elabBelow hs hc fuel) ha hio2 (hsl' p) hL hp hAS'
-  refine ⟨hs4 ▸ (hL.keeps hs hc (elabBelow hs hc fuel) ha).sel, InitP.sel (seqs_noLabel _ fun a ha lb => by
+    listStores hs hc (elabBelow hs hc fuel) ha hio2 (hsl' p) hL hp hcv hAS'
+  refine ⟨hs4 ▸ (hL.keeps hs hc (elabBelow hs hc fuel) ha).sel, InitP.sel (by simpa using hcv) (seqs_noLabel _ fun a ha lb => by
     obtain ⟨_, -, rfl⟩ := List.mem_map.1 ha; rfl) ?_⟩
   have hR := RunP.seqsF (L.map fun x => (Stmt.expr x.1, x.2)) (by
       intro h; exact hne' (by simpa using h)) fun y hy => by
@@ -3240,24 +3303,24 @@ initializer: a core object whose name no object in scope or of the
 program has, and one core statement that initializes it, elaborated in
 the scope of the identifier (§6.2.1p7, §6.7.9). -/
 theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : String}
-    {t : CType} {c : Bool} {i : Ast.Init} {s s' : Elab.St} {out : List Stmt}
+    {t : CType} {c : Qual} {i : Ast.Init} {s s' : Elab.St} {out : List Stmt}
     (ha : PAgrees dm σ s ctx env)
     (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i))
     (hdo : ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) = true)
-    (hio : linitIOk dm (σ.bind x (.obj t c default)) (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i = true)
+    (hio : linitDOk dm (σ.bind x (.obj t c default)) x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i = true)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ s7 cs, out = [cs] ∧
       s' = { s7 with
-        ids := bindIds s7.ids x (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i), c, false⟩ false)
+        ids := bindIds s7.ids x (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i), c.const, c.volatile⟩ false)
         blocks := addBlock s7.blocks core (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) } ∧
       ∀ (p : Pointer) (env' : C.Env),
         PAgrees dm (σ.bind x (.obj t c p)) { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ctx env' →
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ctx env' →
         (env'.lookup core <|> ctx.globals.lookup core) = some p →
         PKeeps { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } s7 ∧
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } s7 ∧
         InitP dm (σ.bind x (.obj t c p)) ctx env' cs x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i := by
   have hot : objTy σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) = true := by
     simp only [ldeclOk, Bool.and_eq_true] at hdo
@@ -3269,7 +3332,8 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       refine ldim_ne _ fun e' he => ?_
       subst he
       have hio' : linitOk dm (σ.bind x (.obj (.array e' 0) c default))
-          (ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e))) e = true := hio
+          (ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e))) e = true := by
+        simp only [linitDOk, linitIOk, Bool.and_eq_true] at hio; exact hio.1.1
       have : ∃ N, ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e)) = .array e' N := by
         simp only [ldim]
         split
@@ -3280,15 +3344,33 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       simp only [linitOk] at hio'
       split at hio' <;> simp_all
     rw [hT] at hot hio ⊢
-    have hio' : linitOk dm (σ.bind x (.obj t c default)) t e = true := hio
+    obtain ⟨hio', hvi⟩ : linitOk dm (σ.bind x (.obj t c default)) t e = true ∧
+        (c.volatile = true → ∃ k, t = .int k) := by
+      simp only [linitDOk, linitIOk, volId_bind, Bool.and_eq_true] at hio
+      refine ⟨hio.1.1, fun hv => ?_⟩
+      have := hio.2
+      simp only [hv, Bool.not_true, Bool.false_or] at this
+      split at this
+      · exact ⟨_, rfl⟩
+      · cases this
     obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, s8, hs8, rfl⟩ :=
-      elabDecl_init hs.sane ha hd (linitOk_cases hio') hl h
+      elabDecl_init hs.sane ha hd (linitOk_cases hio') hvi hl h
     refine ⟨core, hcu, hcg, s8, _, rfl, rfl, fun p env' ha hp => ?_⟩
     have hio'' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
       rw [linitOk_bind]; exact hio'
+    by_cases hv : c.volatile = true
+    · obtain ⟨k, rfl⟩ := hvi hv
+      obtain ⟨k', hE⟩ := elabStoreV_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' (QL.var hp)
+        (Nat.lt_succ_self nf) h5 h6 h7
+      refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
+      simp only [hv, initStore]
+      exact hE.runP.congr fun _ => by simp [hv]
+    simp only [Bool.not_eq_true] at hv
     obtain ⟨k, hE⟩ := elabStore_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
       (Nat.lt_succ_self nf) h5 h6 h7
-    exact ⟨hs8 ▸ k.sel, InitP.sel (fun _ => rfl) (hE.runP.congr fun _ => rfl)⟩
+    refine ⟨hs8 ▸ k.sel, InitP.sel (by simpa using hv) (fun _ => rfl) ?_⟩
+    simp only [hv, initStore_nv]
+    exact hE.runP.congr fun _ => rfl
   | list items b => exact elabDecl_list hs hc ha hd hio hot hl h
 
 /-! ## Structure and union types declared in blocks -/
@@ -3497,11 +3579,11 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
     obtain ⟨sz, al, hsz⟩ := hsz
     -- the state after the declaration
     have hb2 : addBlock s.blocks core t = (B ++ [(core, t)]) :: bs := by simp [addBlock, hB]
-    have hl2' : 2 ≤ (bindIds s.ids x (.var core ⟨t, c, false⟩ false)).length := by
+    have hl2' : 2 ≤ (bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false)).length := by
       simpa [bindIds, hids] using hl2
     have k1 : IKeeps σ σ s { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
+        ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
         blocks := addBlock s.blocks core t } :=
       ⟨by simp [bindIds, hids], by simp [bindIds, hids], rfl, rfl, rfl, rfl,
         fun _ h => List.mem_cons_of_mem _ h, fun _ h => h, rfl, rfl, rfl,
@@ -3587,17 +3669,17 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
       (fun c' hc' => by simp [List.lookup, beq_eq_false_iff_ne.2 (hne c' hc')])
       (by simp [List.lookup]) (fun c' hc' => by simp [List.lookup, beq_eq_false_iff_ne.2 (hne c' (.inr hc')), ha.envg c' hc'])
     obtain ⟨k5, -⟩ := H default _ ha0 (by simp [List.lookup])
-    have hi7 : s7.ids = bindIds s.ids x (.var core ⟨t, c, false⟩ false) := k5.ids
-    have hx7 : s7.ids.findSome? (·.lookup x) = some (.var core ⟨t, c, false⟩ false) := by
+    have hi7 : s7.ids = bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) := k5.ids
+    have hx7 : s7.ids.findSome? (·.lookup x) = some (.var core ⟨t, c.const, c.volatile⟩ false) := by
       rw [hi7, findSome_bindIds ha.scope]; simp
     have hb2 : addBlock s7.blocks core (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) =
         (B ++ [(core, ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i))]) :: bs := by
       simp [addBlock, k5.blocks, hB]
     have hl2' : 2 ≤ (bindIds s7.ids x
-        (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i), c, false⟩ false)).length := by
+        (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i), c.const, c.volatile⟩ false)).length := by
       simpa [bindIds, hi7, hids] using hl2
     have k1 : IKeeps σ σ s { s7 with
-        ids := bindIds s7.ids x (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i), c, false⟩ false)
+        ids := bindIds s7.ids x (.var core ⟨ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i), c.const, c.volatile⟩ false)
         blocks := addBlock s7.blocks core (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) } :=
       ⟨by simp [bindIds, hi7, hids], by simp [bindIds, hi7, hids], k5.dm, k5.guard,
         k5.swk, k5.ret,
@@ -3862,8 +3944,8 @@ theorem elabSpecs_suRef_ok {n : Nat} {u : Bool} {tag : String} {s : Elab.St} {ti
       .ok ({ ty := { ty := .composite ti.kind ti.core, const := false } }, s) := by
   rw [elabSpecs]
   simp only [bind, StateT.bind, Except.bind]
-  rw [suSpecs_loop (q := { ty := .composite ti.kind ti.core }) (fun b => rfl) (fun b hb => ?_)
-    [.suRef u tag] false (by rfl) _ rfl]
+  rw [suSpecs_loop (q := { ty := .composite ti.kind ti.core }) (.of (fun b => rfl) (fun b => rfl)) (fun b hb => ?_)
+    [.suRef u tag] {} (by rfl) _ rfl]
   · simp [pure, StateT.pure, Except.pure, PrimCount.total]
   · simp [hb, lookupTag, ht, he, hk, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
       Except.bind, pure, StateT.pure, Except.pure]
@@ -4040,7 +4122,7 @@ theorem BlockTagsP.openFresh {σb σ : PEnv} {sb s S0 : Elab.St}
       BlockTagsP dm σb sb ((K, c) :: P)
         (({ σ with ntag := σ.ntag + 1, here := x :: σ.here } : PEnv).openTag x K c) S0 ∧
       S0.memberQuals = s.memberQuals ∧
-      (∀ k' f, s.memberQuals.lookup (k', c, f) = none) ∧ (∀ k' f, σ.cq k' c f = false) ∧
+      (∀ k' f, s.memberQuals.lookup (k', c, f) = none) ∧ (∀ k' f, σ.cq k' c f = {}) ∧
       (∀ k', σ.tags.find? k' c = none) := by
   obtain ⟨f, fs, hf⟩ : ∃ f fs, s.tags = f :: fs := by
     cases e : s.tags with
@@ -4055,9 +4137,9 @@ theorem BlockTagsP.openFresh {σb σ : PEnv} {sb s S0 : Elab.St}
     have hcc : c = blockTag x σ.ntag := by rw [hc0, h.cnt]
     have hdc : '.' ∈ c.toList := hcc ▸ blockTag_dot x σ.ntag
     have hfr1' : ∀ k', σ.tags.find? k' c = none := fun k' => by rw [← h.tenv]; exact hfr1 k'
-    have hcq : ∀ k' f, σ.cq k' c f = false := fun k' f => by
-      cases e : σ.cq k' c f
-      · rfl
+    have hcq : ∀ k' f, σ.cq k' c f = {} := fun k' f => by
+      by_cases e : σ.cq k' c f = {}
+      · exact e
       · have := h.qdef k' c f e; rw [hfr1' k'] at this; cases this
     have hcP : ∀ q ∈ P, q.2 ≠ c := fun q hq e => hnin (e ▸ (h.pshape q hq).2)
     refine ⟨hcc, rfl, ?_, rfl, hfr2, hcq, hfr1'⟩
@@ -4113,7 +4195,7 @@ theorem BlockTagsP.openAnon {σb σ : PEnv} {sb s S0 : Elab.St}
       BlockTagsP dm σb sb ((K, c) :: P)
         (({ σ with ntag := σ.ntag + 1, here := anonTag :: σ.here } : PEnv).openTag anonTag K c) S0 ∧
       S0.memberQuals = s.memberQuals ∧
-      (∀ k' f, s.memberQuals.lookup (k', c, f) = none) ∧ (∀ k' f, σ.cq k' c f = false) ∧
+      (∀ k' f, s.memberQuals.lookup (k', c, f) = none) ∧ (∀ k' f, σ.cq k' c f = {}) ∧
       (∀ k', σ.tags.find? k' c = none) := by
   obtain ⟨f, fs, hf⟩ : ∃ f fs, s.tags = f :: fs := by
     cases e : s.tags with
@@ -4128,9 +4210,9 @@ theorem BlockTagsP.openAnon {σb σ : PEnv} {sb s S0 : Elab.St}
   have hcc : c = blockTag anonTag σ.ntag := by rw [hc0, h.cnt]
   have hdc : '.' ∈ c.toList := hcc ▸ blockTag_dot anonTag σ.ntag
   have hfr1' : ∀ k', σ.tags.find? k' c = none := fun k' => by rw [← h.tenv]; exact hfr1 k'
-  have hcq : ∀ k' f, σ.cq k' c f = false := fun k' f => by
-    cases e : σ.cq k' c f
-    · rfl
+  have hcq : ∀ k' f, σ.cq k' c f = {} := fun k' f => by
+    by_cases e : σ.cq k' c f = {}
+    · exact e
     · have := h.qdef k' c f e; rw [hfr1' k'] at this; cases this
   have hcP : ∀ q ∈ P, q.2 ≠ c := fun q hq e => hnin (e ▸ (h.pshape q hq).2)
   refine ⟨hcc, rfl, ?_, rfl, hfr2, hcq, hfr1'⟩
@@ -4185,9 +4267,11 @@ theorem BlockTagsP.close (hs : PSane dm) {σb : PEnv} {sb : Elab.St}
     (h : BlockTagsP dm σb sb ((K, c) :: P) σL sL) (hyh : y ∈ σL.here) (hdc : '.' ∈ c.toList)
     {p : LPack}
     (hq : ∀ k' f, (sL.memberQuals.lookup (k', c, f)).getD (false, false) =
-      (if k' = K then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
-        else false, false))
-    (hcq : ∀ k' f, σL.cq k' c f = false) (hfc : ∀ k', σL.tags.find? k' c = none)
+      if k' = K then
+        ((((plainsOf ms).lookup f).map (·.2.const)).getD false || p.cqs.contains f,
+          (((plainsOf ms).lookup f).map (·.2.volatile)).getD false)
+      else (false, false))
+    (hcq : ∀ k' f, σL.cq k' c f = {}) (hfc : ∀ k', σL.tags.find? k' c = none)
     (himpl : implTag c = false) (hms : ∀ m ∈ ms, lmemOk dm σL.tags m = true)
     (hnd : (ms.filterMap LMem.name?).Nodup)
     (hp : lpack dm σL.tags (K == .union) {} ms = some p) (hpf : p.flex = none)
@@ -4207,7 +4291,7 @@ theorem BlockTagsP.close (hs : PSane dm) {σb : PEnv} {sb : Elab.St}
         tags := E
         stags := fun z => if z = y then some (K, c) else σL.stags z
         cq := fun k' tg f =>
-          if k' = K ∧ tg = c then (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
+          if k' = K ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
           else σL.cq k' tg f
         bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits
         flex := flexEntry dm σL.tags K c p ++ σL.flex } s' := by
@@ -4321,7 +4405,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
       BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σ0 S0 → TagFrame s S0 →
       σ.ntag ≤ σ0.ntag → S0.memberQuals = s.memberQuals →
       σ0.tags = σ.tags → σ0.cq = σ.cq →
-      (∀ k' f, S0.memberQuals.lookup (k', c, f) = none) → (∀ k' f, σ0.cq k' c f = false) →
+      (∀ k' f, S0.memberQuals.lookup (k', c, f) = none) → (∀ k' f, σ0.cq k' c f = {}) →
       (∀ k', σ0.tags.find? k' c = none) →
       ((tag = some y ∧ '.' ∉ y.toList) ∨ (y = anonTag ∧ tag = none)) → '.' ∈ c.toList →
       y ∈ σ0.here → (y ≠ anonTag → σ0.stags y = some ((if u then .union else .struct), c)) →
@@ -4332,6 +4416,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
     have hpc : ∀ q ∈ P, q.2 ≠ c := fun q hq e =>
       (List.nodup_cons.1 h0.nodup).1 (e ▸ List.mem_map_of_mem (f := (·.2)) hq)
     obtain ⟨himpl, hms, hnd, p, E, hp, hE, rfl⟩ := defCore_some hdc
+    have hmsO := hms
     have hku : ((if u then CompositeKind.union else .struct) == .union) = u := by cases u <;> rfl
     rw [hku] at hp
     rw [elabStruct] at he
@@ -4389,7 +4474,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           rw [PEnv.ecs_of_ids hik]
           exact sizeOk_lsize hs.sane (hic0.of_ids hT.ids (by rw [hT.dm, hdm])))
         hF.tagsOk (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) (by rw [hT.dm, hdm]) hF.tenv hmal h5'
-      have U : info = { ty := { ty := t0, const := c0 } } ∧
+      have U : info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } ∧
           BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s5 ∧
           TagFrame sx s5 ∧ TExt σk.tags σk1.tags ∧ σk.ntag ≤ σk1.ntag ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k,
@@ -4417,13 +4502,15 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
               (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm])) hdef h2
           obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpr h2 h5
           have : lbase σk1.stags σk1.tds (pr ++ [.suRef u' (tagOf x')]) =
-              some (.composite (if u' then .union else .struct) c', !pr.isEmpty) := by
-            rcases hpr with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, constSpecs, hsx]
+              some (.composite (if u' then .union else .struct) c', { const := !pr.isEmpty }) := by
+            rcases hpr with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, qualSpecs, qualOf, hsx]
           obtain ⟨rfl, rfl⟩ := hbM.unique (.inr (lmbase_of_lbase this))
           exact ⟨rfl, hF', hfr, hX', hN', fun q hq k => (hP' q hq).1 k,
             fun q hq k f => (hP' q hq).2.1 k f, fun q hq k f => (hP' q hq).2.2 k f⟩
       obtain ⟨rfl, hF5, hT5, hX5, hN5, G1, G2, G4⟩ := U
       dsimp only at hf
+      have hmokP : ∀ m ∈ pms, lmemOk dm σL.tags m = true :=
+        fun m' hm' => hmsO m' (by rw [hms]; exact List.mem_append_left _ hm')
       have hO5 : OwnQ s5.memberQuals (if u then .union else .struct) c pms q.cqs := fun k f => by
         rw [G4 _ List.mem_cons_self k f]; exact OQ k f
       have fin : ∀ (s6 : Elab.St) (m' : LMem) (cs : List String), BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
@@ -4445,6 +4532,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             hO6⟩
       -- a member that is no ordinary one, and the names it declares `const`
       have finN : ∀ (ns : List String) (m' : LMem), plainsOf (pms ++ [m']) = plainsOf pms →
+          (∀ x ∈ ns, ImplMem x ∨ ((pms.filterMap LMem.name?).reverse.contains x) = false) →
           BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1
             { s5 with memberQuals := ns.map (fun x =>
               (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals } ∧
@@ -4456,8 +4544,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           OwnQ (ns.map (fun x =>
               (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals)
             (if u then .union else .struct) c (pms ++ [m']) (ns ++ q.cqs) :=
-        fun ns m' hm' => ⟨hF5.mq (by simp), rfl, fun q hq k f => lookup_names (hpc q hq) f ns,
-          hO5.names hm' ns⟩
+        fun ns m' hm' hns => ⟨hF5.mq (by simp), rfl, fun q hq k f => lookup_names (hpc q hq) f ns,
+          hO5.names hm' ns fun x hx => (hns x hx).elim (plainsOf_impl_none hmokP) plainsOf_lookup_none⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
       have hsz5 : SizeOk (lsize dm σk1.ecs) s5 := by
@@ -4508,31 +4596,36 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             checkAlignas a ty w sx = .ok ((), sx) := fun w sx h1 h2 =>
           checkAlignas_ok (by simp only [lmemOk, Bool.and_eq_true] at hmok; exact hmok.2) hsa h1 h2
         have hlk := plainsOf_lookup_none hny
-        have finT : ∀ s6 : Elab.St, s6 = { s5 with memberQuals :=
-            (((if u then CompositeKind.union else .struct), c, y'), true, false) :: s5.memberQuals } →
+        have hyc := cqs_contains hq hmok hny
+        have finT : (cq.const || cq.volatile) = true → ∀ s6 : Elab.St, s6 = { s5 with memberQuals :=
+            (((if u then CompositeKind.union else .struct), c, y'), cq.const, cq.volatile) :: s5.memberQuals } →
             BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
             TagFrame s5 s6 ∧
             (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty true a]) q.cqs := by
-          rintro s6 rfl
-          refine ⟨hF5.mq (l := [(((if u then CompositeKind.union else .struct), c, y'), true, false)])
-            (by simp), rfl, fun q hq k f => ?_, hO5.plain true a hlk⟩
+            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty cq a]) q.cqs := by
+          rintro hcq s6 rfl
+          refine ⟨hF5.mq (l := [(((if u then CompositeKind.union else .struct), c, y'), cq.const, cq.volatile)])
+            (by simp), rfl, fun q hq k f => ?_, by
+              have := hO5.plain (ty := ty) cq a hlk hyc
+              rwa [if_pos hcq] at this⟩
           have : ((k, q.2, f) == ((if u then CompositeKind.union else .struct), c, y')) = false := by
             simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, not_and]
             exact fun _ e _ => hpc q hq e
           simp only [List.lookup_cons, this]
-        have finF : ∀ s6 : Elab.St, s6 = s5 →
+        have finF : (cq.const || cq.volatile) = false → ∀ s6 : Elab.St, s6 = s5 →
             BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
             TagFrame s5 s6 ∧
             (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
-            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty false a]) q.cqs := by
-          rintro s6 rfl
-          exact ⟨hF5, rfl, fun _ _ _ _ => rfl, hO5.plain false a hlk⟩
-        cases cq
+            OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty cq a]) q.cqs := by
+          rintro hcq s6 rfl
+          refine ⟨hF5, rfl, fun _ _ _ _ => rfl, ?_⟩
+          have := hO5.plain (ty := ty) cq a hlk hyc
+          rwa [if_neg (by simp [hcq])] at this
+        cases hcq : (cq.const || cq.volatile)
         · cases u <;>
           simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
-            StateT.pure, Except.pure, 
-            ← ha, hck, hal, hso, hd5, ht5, Bool.and_false, Bool.or_false,
+            StateT.pure, Except.pure,
+            ← ha, hck, hal, hso, hd5, ht5, Bool.and_false, Bool.or_false, hcq,
             Nat.not_lt_zero, gt_iff_lt, ↓reduceIte, Bool.false_eq_true,
             Bool.not_false, Bool.not_true, Bool.false_and, Bool.true_and] at h7 <;>
           (try (split at h7; exact absurd h7 err_bind_ok)) <;>
@@ -4546,7 +4639,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             obtain ⟨rfl, rfl⟩ := h6
             obtain ⟨rfl, rfl⟩ := hf
             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_,
-              fin _ _ _ (finF _ ?_)⟩
+              fin _ _ _ (finF hcq _ ?_)⟩
             all_goals first
               | rfl
               | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
@@ -4557,7 +4650,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         · cases u <;>
           simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
             StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-            ← ha, hck, hal, hso, hd5, ht5, Bool.and_false, Bool.or_false,
+            ← ha, hck, hal, hso, hd5, ht5, Bool.and_false, Bool.or_false, hcq,
             Nat.not_lt_zero, gt_iff_lt, ↓reduceIte, Bool.false_eq_true,
             Bool.not_false, Bool.not_true, Bool.false_and, Bool.true_and] at h7 <;>
           (try (split at h7; exact absurd h7 err_bind_ok)) <;>
@@ -4571,7 +4664,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             obtain ⟨rfl, rfl⟩ := h6
             obtain ⟨rfl, rfl⟩ := hf
             refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_,
-              fin _ _ _ (finT _ ?_)⟩
+              fin _ _ _ (finT hcq _ ?_)⟩
             all_goals first
               | rfl
               | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
@@ -4594,7 +4687,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
           simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
           obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := c0 } } := by
+          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := cq } } := by
             rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
             · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
               simpa using this
@@ -4625,7 +4718,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
           -- a bit-field of a union: at its first bit, in a member of its own (§6.7.2.1p16)
           simp only [lpack, ↓reduceIte] at hq1
-          cases c0 <;>
+          cases cq <;>
           by_cases hw0 : wv.toNat = 0 <;>
           rcases y' with _ | x <;>
           (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
@@ -4649,8 +4742,13 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
              · first | rfl | (simp; done)
              · first | rfl | (simp; done)
              · first
-               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _))
-               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _)))
+               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
+               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+                 intro z hz
+                 rcases List.mem_cons.1 hz with rfl | hz
+                 · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
+                 · obtain rfl := List.mem_singleton.1 hz
+                   exact .inl (.inl (isRunMember_bf _)))))
         simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
         obtain ⟨hwle, hy⟩ := hmok
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
@@ -4659,7 +4757,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := c0 } } := by
+        have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := cq } } := by
           rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
           · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
             simpa using this
@@ -4689,7 +4787,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           · have := (hy x rfl).1; simp; omega
         simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
         simp only [lpack, Bool.false_eq_true, ↓reduceIte] at hq1
-        cases c0 <;>
+        cases cq <;>
         by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * dm.sizeOf k) =
             ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * dm.sizeOf k) <;>
         by_cases hw0 : wv.toNat = 0 <;>
@@ -4716,8 +4814,13 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
            · first | rfl | (simp; done)
            · first | rfl | (simp; done)
            · first
-             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _))
-             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _)))
+             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
+             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+                 intro z hz
+                 rcases List.mem_cons.1 hz with rfl | hz
+                 · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
+                 · obtain rfl := List.mem_singleton.1 hz
+                   exact .inl (.inl (isRunMember_bf _)))))
       | flex y' k w a =>
         exact absurd (hib rfl) (by simp [LMem.inBlock])
       | anon ta cq a =>
@@ -4734,7 +4837,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
             rw [suSpecs_noSu _ ?_ ?_ hsu] at hf
             rotate_left
             · intros; rfl
-            · rfl
+            · intros; rfl
             simp only [Bool.not_false, ↓reduceIte] at hf
             exact absurd hf err_bind_ok
           · rcases x' with _ | x'
@@ -4782,7 +4885,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         have hsom := fun mq => hso { s7 with memberQuals := mq } hd5 ht5
         simp only [lpack, hsaL] at hq1
         cases hq1
-        cases u <;> cases c0 <;>
+        cases u <;> cases cq <;>
         simp only [StateT.bind, bind, Except.bind, pure, StateT.pure, Except.pure,
           ← ha, hck _ _ hd5 ht5, hckm, Bool.false_eq_true, Bool.or_false, modify, modifyGet,
           MonadStateOf.modifyGet, StateT.modifyGet,
@@ -4793,8 +4896,11 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
           rotate_left 2
           · first
-            | exact fin _ _ _ (finN [] _ (by simp [plainsOf]))
-            | exact fin _ _ _ (finN [_] _ (by simp [plainsOf]))
+            | exact fin _ _ _ (finN [] _ (by simp [plainsOf]) (by simp))
+            | exact fin _ _ _ (finN [_] _ (by simp [plainsOf]) (by
+                intro x hx
+                obtain rfl := List.mem_singleton.1 hx
+                exact .inl (.inr (startsWith_dot _))))
           all_goals first
             | rfl
             | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
@@ -4854,14 +4960,14 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           stags := fun z => if z = y then some ((if u then .union else .struct), c) else σL.stags z
           cq := fun k' tg f =>
             if k' = (if u then .union else .struct) ∧ tg = c then
-              (((plainsOf ms).lookup f).map (·.2)).getD false || p.cqs.contains f
+              Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
             else σL.cq k' tg f
           bits := if p.bfs.isEmpty then σL.bits
             else (((if u then .union else .struct), c), p.bfs) :: σL.bits
           flex := flexEntry dm σL.tags (if u then .union else .struct) c p ++ σL.flex }
           s s2 u tag (.composite (if u then .union else .struct) c) := by
       intro s2 hte hco hbf hmq hfl hct htn hcnt hTf ⟨f1, hf1, hl1y, hl1⟩
-      have hcqL : ∀ k' f, σL.cq k' c f = false := fun k' f => by
+      have hcqL : ∀ k' f, σL.cq k' c f = {} := fun k' f => by
         rw [F2 _ List.mem_cons_self k' f]; exact hcqc k' f
       have hfcL : ∀ k', σL.tags.find? k' c = none := fun k' => by
         rw [F1 _ List.mem_cons_self k']; exact hfc k'
@@ -5305,7 +5411,7 @@ theorem itemsC_enum (hs : PSane dm) {l : Nat} {o : Option String} {items : List 
 `rest`, which the elaborator elaborates with `q`: the elaborator binds
 the typedef name in the innermost scope to the type it names, as the
 surface semantics does (`ltdefDecl`). -/
-theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Bool}
+theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
     {B : List (Ident × CType)} {bs : List (List (Ident × CType))}
     (htd : ltdef dm σ d = some (x, t, c))
@@ -5334,25 +5440,25 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
     (fun _ _ _ h1 => elabSpecs_stor (by decide) hb ha.stag ha.tdef h1)
     (hD s (sizeOk_lsizeT hs.sane ha.sz) ha.stag ha.tdef) heq
   have hA : ∀ env', PAgrees dm σ s ctx env' → PAgrees dm (σ.bind x (.tdef t c))
-      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } ctx env' :=
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile }) } ctx env' :=
     fun env' h' => h'.bindTdef x t c hf (tdTy_shape hot)
   obtain ⟨g, gs, hg⟩ : ∃ g gs, s.ids = g :: gs := by
     cases e : s.ids with
     | nil => exact absurd e ha.scope
     | cons g gs => exact ⟨g, gs, rfl⟩
-  have hI1 : (bindIds s.ids x (.typedef { ty := t, const := c })).drop 1 = s.ids.drop 1 := by
+  have hI1 : (bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile })).drop 1 = s.ids.drop 1 := by
     simp [bindIds, hg]
-  have hI2 : (bindIds s.ids x (.typedef { ty := t, const := c })).length = s.ids.length := by
+  have hI2 : (bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile })).length = s.ids.length := by
     simp [bindIds, hg]
   have ha2 := hA env ha
   have hh2 : HereAg (σ.bind x (.tdef t c))
-      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } := hh.congr rfl rfl rfl
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile }) } := hh.congr rfl rfl rfl
   have htx' : TExt (tagsI dm (σ.bind x (.tdef t c)) rest).tags ctx.tenv := by
     rw [htI] at htx; exact htx
   obtain ⟨k2, hw2, D, hb3, hD, hn, hfr, hu, hag⟩ :=
     hq _ env _ cr s3 B hok' ha2 hh2 htx' hB (by rw [hI2]; exact hl2) heq2
   have k1 : IKeeps σ (σ.bind x (.tdef t c)) s
-      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c }) } :=
+      { s with ids := bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile }) } :=
     ⟨hI1, hI2, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl, rfl, ha2.tyAg,
       TExt.refl _, fun _ _ => ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, Iff.rfl⟩⟩
   refine ⟨?_, (hw2.after rfl rfl).congr fun nm => by

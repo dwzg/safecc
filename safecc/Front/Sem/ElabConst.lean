@@ -109,7 +109,7 @@ theorem okVal_ok {α : Type} {e : Except UB α} {z : α} (h : e = .ok z) : okVal
 
 /-- The value of an integer constant expression is one of its type
 (§6.6p4): an operation whose result is not representable has no value. -/
-theorem iceValS_inRange (hs : Sane dm) {td : String → Option (CType × Bool)}
+theorem iceValS_inRange (hs : Sane dm) {td : String → Option (CType × Qual)}
     {sz : Ast.Expr → Option Nat} (hz : ∀ e z, sz e = some z → dm.inRange (szKind dm) (z : Int)) :
     ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceValS dm σ td sz e = some (k, x) → dm.inRange k x
   | .const (.int v k'), k, x, h | .const (.char v k'), k, x, h => by
@@ -269,7 +269,7 @@ expression is a value of type `k`, not an lvalue nor a function, which
 it folds (`Elab.constVal`) to `x`, an integer constant expression of the
 elaborator too (`iceExpr`) and no null pointer constant of type `void *`
 (`nullVoid`); and its state is unchanged. -/
-theorem elab_iceS (hs : Sane dm) {td : String → Option (CType × Bool)}
+theorem elab_iceS (hs : Sane dm) {td : String → Option (CType × Qual)}
     {sz : Ast.Expr → Option Nat} :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {k : IntKind} {x : Int} {v : EV} {s' : Elab.St},
       IceAgrees dm σ s → TdOk td s.ids → SzAgrees dm sz s → iceValS dm σ td sz e = some (k, x) → elabExpr n e s = .ok (v, s') →
@@ -585,7 +585,7 @@ its value** (§6.6p6, p11), in any scope: the size of an array
 (§6.7.6.2p1), an array designator (§6.7.9p6) or a `case` label
 (§6.8.4.2p3) has the type and the value `iceVal` gives, and the
 elaborator's state is unchanged. -/
-theorem elabICE_iceS (hs : Sane dm) {td : String → Option (CType × Bool)}
+theorem elabICE_iceS (hs : Sane dm) {td : String → Option (CType × Qual)}
     {sz : Ast.Expr → Option Nat} {e : Ast.Expr} {n : Nat} {what : String} {s s' : Elab.St}
     {k k' : IntKind} {x x' : Int} (ha : IceAgrees dm σ s)
     (htd : TdOk td s.ids) (hz : SzAgrees dm sz s) (hi : iceValS dm σ td sz e = some (k, x))

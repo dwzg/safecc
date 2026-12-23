@@ -331,15 +331,15 @@ def sm : Mem × Pointer × Pointer × Pointer × Pointer :=
 
 def σp : PEnv where
   ids y :=
-    if y == "a" then some (.obj (.array (.int .int) 3) false arr.2.1)
-    else if y == "p" then some (.obj (.pointer {} (.int .int)) false arr.2.2)
-    else if y == "s" then some (.obj (.composite .struct "S") false sm.2.1)
-    else if y == "ps" then some (.obj (.pointer {} (.composite .struct "S")) false sm.2.2.1)
-    else if y == "u" then some (.obj (.composite .union "U") false sm.2.2.2.1)
-    else if y == "v" then some (.obj (.composite .union "U") false sm.2.2.2.2)
+    if y == "a" then some (.obj (.array (.int .int) 3) {} arr.2.1)
+    else if y == "p" then some (.obj (.pointer {} (.int .int)) {} arr.2.2)
+    else if y == "s" then some (.obj (.composite .struct "S") {} sm.2.1)
+    else if y == "ps" then some (.obj (.pointer {} (.composite .struct "S")) {} sm.2.2.1)
+    else if y == "u" then some (.obj (.composite .union "U") {} sm.2.2.2.1)
+    else if y == "v" then some (.obj (.composite .union "U") {} sm.2.2.2.2)
     else none
   tags := tagsS
-  cq k tag f := k == .struct && tag == "S" && f == "x"
+  cq k tag f := { const := k == .struct && tag == "S" && f == "x" }
 
 def a : Ast.Expr := .ident "a"
 def p : Ast.Expr := .ident "p"
@@ -397,7 +397,7 @@ def u : Ast.Expr := .ident "u"
 
 -- §6.5.2.3p3: `s.x` designates the member, an lvalue; `x` is declared
 -- `const`, so the lvalue is `const`-qualified
-#guard pty dm σp (mem s' "x") matches some (.lv (.int .int) true)
+#guard pty dm σp (mem s' "x") matches some (.lv (.int .int) ⟨true, false⟩)
 #guard pvalOf (mem s' "x") matches .ok 5
 #guard (pvalOf (addr (mem s' "q"))).toOption == some (sm.2.1.addr + 8)
 #guard pvalOf (deref (mem s' "q")) matches .ok 30
@@ -581,7 +581,7 @@ def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
 not, where `s` is: the declaration of the literal's object, which
 `Ast.nameUnit` puts before the block item, has been reached
 (§6.5.2.5p5). -/
-def σl (t : CType) (q : Bool := false) : PEnv := σp.bind (Elab.litName 0) (.obj t q sm.2.1)
+def σl (t : CType) (q : Qual := {}) : PEnv := σp.bind (Elab.litName 0) (.obj t q sm.2.1)
 
 /-- `(T){ x }`, named, with `T` the type name of the specifiers `specs`
 and `ptrs` pointer declarators. -/
@@ -611,22 +611,22 @@ def tIP : CType := .pointer {} (.int .int)
 
 -- §6.5.2.5p4: `(int){ a[1] + 1 }` is an lvalue of type `int` whose object
 -- holds the value of the initializer (§6.7.9p11), in the object of `s`
-#guard qty dm (σl tI) (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) matches some (.lv (.int .int) false)
+#guard qty dm (σl tI) (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) matches some (.lv (.int .int) ⟨false, false⟩)
 #guard qrunL (σl tI) (lit [.prim "int"] 0 (bin .add (idx a (c 1)) (c 1))) vInt matches some (.ok (21, 21))
 -- converted as for assignment (§6.5.16.1p2): `(unsigned char){ 0x1ff }`
 #guard qrunL (σl (.int .uchar)) (lit [.prim "unsigned", .prim "char"] 0 (c 0x1ff)) (c 0) matches some (.ok (0xff, 0))
 -- `const` is kept (§6.5.2.5p4, §6.7.3), and makes the literal unmodifiable
-#guard qty dm (σl tI true) (lit [.qual "const", .prim "int"] 0 (c 1)) matches some (.lv (.int .int) true)
-#guard qty dm (σl tI true) (asn (lit [.qual "const", .prim "int"] 0 (c 1)) (c 2)) matches none
+#guard qty dm (σl tI { const := true }) (lit [.qual "const", .prim "int"] 0 (c 1)) matches some (.lv (.int .int) ⟨true, false⟩)
+#guard qty dm (σl tI { const := true }) (asn (lit [.qual "const", .prim "int"] 0 (c 1)) (c 2)) matches none
 -- the literal is modifiable, and its initialization is done before (§6.5.16p3)
 #guard qrunL (σl tI) (asn (lit [.prim "int"] 0 (c 1)) (c 2)) vInt matches some (.ok (2, 2))
 -- `&(int){ 3 }` points to the object, and `*&(int){ 3 }` is it (§6.5.3.2p3)
 #guard qrunL (σl tI) (deref (.unary "&" (lit [.prim "int"] 0 (c 3)))) vInt matches some (.ok (3, 3))
 -- `(int *){ a }`: an array converted to a pointer (§6.3.2.1p3)
-#guard qty dm (σl tIP) (lit [.prim "int"] 1 a) matches some (.lv (.pointer _ (.int .int)) false)
+#guard qty dm (σl tIP) (lit [.prim "int"] 1 a) matches some (.lv (.pointer _ (.int .int)) ⟨false, false⟩)
 #guard qrunL (σl tIP) (deref (lit [.prim "int"] 1 (bin .add a (c 2)))) (c 0) matches some (.ok (30, 0))
 -- `(int *){ 0 }`: a null pointer constant (§6.3.2.3p3)
-#guard qty dm (σl tIP) (lit [.prim "int"] 1 (c 0)) matches some (.lv (.pointer _ (.int .int)) false)
+#guard qty dm (σl tIP) (lit [.prim "int"] 1 (c 0)) matches some (.lv (.pointer _ (.int .int)) ⟨false, false⟩)
 -- §6.5p2: the initializer and another operand, unsequenced
 #guard qrunL (σl tI) (bin .add (lit [.prim "int"] 0 (.postfix false (idx a (c 0)))) (idx a (c 0))) (c 0)
   matches none
@@ -837,7 +837,7 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
   == some (.int .ulong)
 #guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "int", .qual "const", .prim "short"] [] "x")).map
   (·.2.2.1)
-  == some true
+  == some { const := true }
 #guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "long", .prim "long", .prim "long"] [] "x") |>.isNone
 #guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.prim "signed", .prim "unsigned"] [] "x") |>.isNone
 -- §6.7.6.1p1: `const int *const *p` is a pointer to a `const` pointer to
@@ -845,7 +845,7 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
 #guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map (·.2.1)
   == some (.pointer { const := true } (.pointer { const := true } (.int .int)))
 #guard (ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none) (dcl [.qual "const", .prim "int"] [["const"], []] "p")).map
-  (·.2.2.1) == some false
+  (·.2.2.1) == some {}
 -- §6.7.2.3p7: `struct S` names the structure type the tag `S` in scope
 -- declares, `const` or not; a tag of a union is not a structure tag
 -- (§6.7.2.3p2), and a tag not in scope is not of the fragment
@@ -862,9 +862,9 @@ def dcl (specs : List Ast.Spec) (ptrs : List (List String)) (x : String) : Ast.D
 -- §6.7.8p3: a typedef name names its type, `const` if it is or if the
 -- specifiers have `const`; an identifier that is no typedef name does not
 #guard (ldecl (lsize dm fun _ => none) (fun _ => none)
-  (fun y => if y = "T" then some (.array (.int .int) 3, false) else none)
+  (fun y => if y = "T" then some (.array (.int .int) 3, {}) else none)
   (dcl [.typedefName "T", .qual "const"] [] "x")).map (fun r => (r.2.1, r.2.2.1))
-  == some (.array (.int .int) 3, true)
+  == some (.array (.int .int) 3, { const := true })
 #guard ldecl (lsize dm fun _ => none) (fun _ => none) (fun _ => none)
   (dcl [.typedefName "T"] [] "x") |>.isNone
 
@@ -2507,13 +2507,13 @@ def surfLayout (ms : List LMem) :
 
 -- the psABI's layout: bit-fields share a storage unit while they fit
 -- in one of their declared type, and the structure is aligned as it
-#guard surfLayout [.bits (some "a") .uint 3 false, .bits (some "b") .uint 5 false, .plain "c" (.int .int) false 0]
+#guard surfLayout [.bits (some "a") .uint 3 false, .bits (some "b") .uint 5 false, .plain "c" (.int .int) {} 0]
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf0", 3, 5)])
 #guard coreLayout "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
   int main(void) { return 0; }" == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4)
 -- a bit-field that would cross a unit starts the next; `: 0` ends the unit
-#guard surfLayout [.plain "x" (.int .char) false 0, .bits (some "a") .uint 30 false, .bits none .int 0 false,
+#guard surfLayout [.plain "x" (.int .char) {} 0, .bits (some "a") .uint 30 false, .bits none .int 0 false,
     .bits (some "f") .bool 1 false, .bits none .uint 3 false, .bits (some "b") .int 31 false]
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4,
     [("a", ".bf0", 24, 30), ("f", ".bf0", 56, 1), ("b", ".bf0", 88, 31)])
@@ -2522,7 +2522,7 @@ def surfLayout (ms : List LMem) :
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
 -- a named bit-field of a union is at its first bit, in a member of the
 -- core type of its own (§6.7.2.1p16); the union is aligned as its type
-#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false, .plain "c" (.int .char) false 0,
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false, .plain "c" (.int .char) {} 0,
     .bits none .int 0 false, .bits (some "b") .int 12 false]).map (fun p =>
       (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width)))
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4,
@@ -2837,9 +2837,9 @@ def bm : Mem × Pointer × Pointer × Pointer :=
 
 def σB (scratch : Bool := true) : PEnv where
   ids y :=
-    if y == "g" then some (.obj (.composite .struct "B") false bm.2.1)
-    else if y == "pg" then some (.obj (.pointer {} (.composite .struct "B")) false bm.2.2.1)
-    else if y == ".scratch" && scratch then some (.obj (.int .ullong) false bm.2.2.2)
+    if y == "g" then some (.obj (.composite .struct "B") {} bm.2.1)
+    else if y == "pg" then some (.obj (.pointer {} (.composite .struct "B")) {} bm.2.2.1)
+    else if y == ".scratch" && scratch then some (.obj (.int .ullong) {} bm.2.2.2)
     else none
   tags := tagsB
   bits := [((.struct, "B"), [⟨"a", ".bf0", 0, 3, .uint⟩, ⟨"b", ".bf0", 3, 4, .int⟩])]
@@ -4694,7 +4694,7 @@ int main(void) { val w = { .i = 3 }; cell a = { RUN, { .num = 7 } }, b; b.tag = 
 -- an enumeration defined in a member list, whose constants have the scope
 -- around it (§6.2.1p4) and may be used after it in the member list
 def enumMembers : String := "struct cfg { char name[4]; enum lvl { LOW, MID = 3, HIGH } level; struct { enum { ON = HIGH + 1, OFF } sw; int n[MID]; } in; enum lvl other; } c0 = { \"ab\", HIGH, { OFF, { 1, 2, 3 } }, MID };
-static const struct { enum { P, Q } k; int v; } tab[] = { { Q, 5 }, { P, 6 } }; extern enum { X9 = 9 } ext; enum { M1 = 2 } m1 = M1; 
+static const struct { enum { P, Q } k; int v; } tab[] = { { Q, 5 }, { P, 6 } }; extern enum { X9 = 9 } ext; enum { M1 = 2 } m1 = M1;
 static int f(enum lvl l) { switch (l) { case LOW: return 1; case HIGH: return 20; default: return 3; } }
 int main(void) { struct { enum { LOW = 7 } a; } b = { LOW }; struct cfg c = c0; c.in.sw = ON; c.level = MID; enum { R = 2, S } r = S, s;
   s = R; return f(c0.level) + f(c.level) + c.in.sw + c0.in.sw + c.in.n[2] + tab[0].k * 10 + tab[1].v + b.a + r + s + m1 + sizeof(c.in.n) / sizeof(int); }"
@@ -5184,10 +5184,10 @@ def md : Mem × Pointer × Pointer :=
     | some (m, i) => (m, pd, ⟨.alloc i, (m.allocs.getD i default).base⟩)
     | none => (m, pd, default)
   | none => (Mem.empty 64, default, default)
-def σd : PEnv := { ((σp.bind "d" (.obj (.float .double) false md.2.1)).bind ".scratch"
-  (.obj (.int .ullong) false md.2.2)) with fst := noSt }
+def σd : PEnv := { ((σp.bind "d" (.obj (.float .double) {} md.2.1)).bind ".scratch"
+  (.obj (.int .ullong) {} md.2.2)) with fst := noSt }
 -- without that object in scope the assignment is outside the fragment
-#guard (qty dm (σp.bind "d" (.obj (.float .double) false md.2.1)) (.assign "+=" (.ident "d") (c 1))).isNone
+#guard (qty dm (σp.bind "d" (.obj (.float .double) {} md.2.1)) (.assign "+=" (.ident "d") (c 1))).isNone
 /-- The encoding of the value of the expression and of `d` after it. -/
 def dval (e : Ast.Expr) : Option (Nat × Nat) :=
   match qval dm σd md.1 e with
@@ -5285,9 +5285,9 @@ def m2 : Mem × Pointer × Pointer × Pointer × Pointer :=
       | none => (m, p1, p2, pp, default)
     | none => (m, p1, p2, default, default)
   | none => (Mem.empty 64, default, default, default, default)
-def σ2 : PEnv := σg { ((((σp.bind "d1" (.obj (.float .double) false m2.2.1)).bind "d2"
-  (.obj (.float .double) false m2.2.2.1)).bind "pd" (.obj (.pointer {} (.float .double)) false m2.2.2.2.1)).bind
-  ".scratch" (.obj (.int .ullong) false m2.2.2.2.2)) with fst := noSt } m2.2.2.2.1 (Mem.encodePtr 8 m2.2.2.1)
+def σ2 : PEnv := σg { ((((σp.bind "d1" (.obj (.float .double) {} m2.2.1)).bind "d2"
+  (.obj (.float .double) {} m2.2.2.1)).bind "pd" (.obj (.pointer {} (.float .double)) {} m2.2.2.2.1)).bind
+  ".scratch" (.obj (.int .ullong) {} m2.2.2.2.2)) with fst := noSt } m2.2.2.2.1 (Mem.encodePtr 8 m2.2.2.1)
 /-- The encodings of the value of `*pd += chg()`, `d1` and `d2` after it:
 exactly one of the two is changed by 1.0. -/
 def once : Option (Nat × Nat × Nat) :=
@@ -5328,5 +5328,282 @@ def unseqAsgs : List String := [
   "int main(int x, char **v) { return x += (x = 2, 3); }",
   "int main(int x, char **v) { return x += x++; }"]
 #guard unseqAsgs.all fun src => (lunitOf src).isSome && mainRet src == none
+
+/-! ## Volatile objects (§6.7.3p7, §5.1.2.3p2)
+
+Each access to a volatile object is an event of the memory (`Mem.events`):
+whether it is a store, the address, the size and the value. The tests
+compare the events themselves: each access once, in the order of the
+implementation, which is one of those the standard allows (§6.5p3). The
+objects are numbered in the order of their first access. -/
+
+/-- The events of an execution, the oldest first, with the address of
+each as the number of the object among those accessed before. -/
+def numbered (evs : List Event) : List (Bool × Nat × Nat × Int) :=
+  let as := evs.map fun e => match e with | .vread a _ _ | .vwrite a _ _ => a
+  let nums := as.foldl (fun l a => if l.contains a then l else l ++ [a]) []
+  evs.map fun e => match e with
+    | .vread a n v => (false, nums.idxOf a, n, v)
+    | .vwrite a n v => (true, nums.idxOf a, n, v)
+
+/-- A read of the object `o` of size `n` with the value `v`. -/
+def rdE (o n : Nat) (v : Int) : Bool × Nat × Nat × Int := (false, o, n, v)
+/-- A store in the object `o` of size `n` of the value `v`. -/
+def wrE (o n : Nat) (v : Int) : Bool × Nat × Nat × Int := (true, o, n, v)
+
+/-- The exit status and the events of the program for `t` that the
+elaborator makes of a source text. -/
+def coreTrace (t : Target) (src : String) : Option (Int × List (Bool × Nat × Nat × Int)) :=
+  match Id.run (safecc.Front.parseFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n")) with
+  | .ok tu => match Elab.elabProgram t [("main.c", tu)] with
+    | .ok p => ((runTrace t p).toOption).map fun r => (r.1, numbered r.2)
+    | .error _ => none
+  | .error _ => none
+
+/-- The value and the events of `return e;`, the only statement of `main`,
+by the surface semantics, where the objects `objs`, each with the bytes
+it holds, are those of the program, and a call returns its first
+argument. -/
+def surfTrace (objs : List (String × List Nat)) (src : String) :
+    Option (Int × List (Bool × Nat × Nat × Int)) :=
+  let (m, ps) := ((".scratch", List.replicate 8 0) :: objs).foldl (fun (m, ps) (x, bs) =>
+    match m.alloc .object bs.length 8 false (bs.map fun b => .byte (UInt8.ofNat b) .empty) with
+    | some (m, i) => (m, ps ++ [(x, (⟨.alloc i, (m.allocs.getD i default).base⟩ : Pointer))])
+    | none => (m, ps)) (Mem.empty 64, ([] : List (String × Pointer)))
+  match (lunitIn (fun x => (ps.lookup x).getD default) src).bind fun r =>
+      (r.1.lookup "main").map ((LProg.ofList r.1 0).sigs, ·) with
+  | some (sigs, f) =>
+    match f.body with
+    | [.stmt _ (.return (some e))] =>
+      match qval dm (f.env sigs (fun _ vs m => .ok (vs.head?, m)) [] fun _ _ => none) m e with
+      | .ok (v, m', _) => some ((retConv dm f.ret v).toInt, numbered m'.events.reverse)
+      | .error _ => none
+    | _ => none
+  | none => none
+def volTraces : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  -- a read and a store; the value stored is the converted one (§6.5.16.1p2)
+  ("static volatile int v = 5; static volatile unsigned char w; int main(void) { w = 300; v = w +
+    v; return v; }",
+    49, [wrE 0 1 44, rdE 0 1 44, rdE 1 4 5, wrE 1 4 49, rdE 1 4 49]),
+  -- `op=` reads the object once and stores it once (§6.5.16.2p3)
+  ("static volatile unsigned char v = 250; int main(void) { v += 10; v <<= 2; v |= 1; return v; }",
+    17, [rdE 0 1 250, wrE 0 1 4, rdE 0 1 4, wrE 0 1 16, rdE 0 1 16, wrE 0 1 17, rdE 0 1 17]),
+  -- `++` and `--`, as prefix and as postfix, read once and store once (§6.5.2.4p2, §6.5.3.1p2)
+  ("static volatile short v = 7; int main(void) { int a = v++, b = ++v, c = v--, d = --v; return
+    a * 1000 + b * 100 + c * 10 + d; }",
+    7997, [rdE 0 2 7, wrE 0 2 8, rdE 0 2 8, wrE 0 2 9, rdE 0 2 9, wrE 0 2 8, rdE 0 2 8, wrE 0 2 7]),
+  -- one object to another
+  ("static volatile int v = 1, w = 2; int main(void) { v = w; return v; }",
+    2, [rdE 0 4 2, wrE 1 4 2, rdE 1 4 2]),
+  -- `E1` is evaluated once: here after `E2`, whose call changes what it designates
+  ("static int i; static volatile int a[3] = {10, 20, 30}; static int f(void) { i++; return i; }
+    int main(void) { a[i] += f(); return a[0] * 100 + a[1]; }",
+    1021, [rdE 0 4 20, wrE 0 4 21, rdE 1 4 10, rdE 0 4 21]),
+  -- a read whose value is not used (§5.1.2.3p2, §6.8.3p2, §6.5.17p2)
+  ("static volatile int v = 3; int main(void) { v; (void)v; v, 1; return 0; }",
+    0, [rdE 0 4 3, rdE 0 4 3, rdE 0 4 3]),
+  -- controlling expressions (§6.8.4.1p2, §6.8.5p4): a read each time
+  ("static volatile int v = 2, w; int main(void) { int n = 0; if (v) n++; while (v) v -= 1; do
+    n++; while (w); for (; w < 2; w++) n++; return n; }",
+    4, [rdE 0 4 2, rdE 0 4 2, rdE 0 4 2, wrE 0 4 1, rdE 0 4 1, rdE 0 4 1, wrE 0 4 0, rdE 0 4 0,
+      rdE 1 4 0, rdE 1 4 0, rdE 1 4 0, wrE 1 4 1, rdE 1 4 1, rdE 1 4 1, wrE 1 4 2, rdE 1 4 2]),
+  -- the operand of `sizeof` is not evaluated (§6.5.3.4p2), and `&v` is no access
+  ("static volatile int v = 3; static volatile int a[4]; int main(void) { volatile int *p = &v;
+    volatile int *q = &a[1]; return sizeof v + sizeof a + sizeof(v++) + (p == &v) + (q == a + 1);
+    }",
+    26, []),
+  -- a volatile member of a structure that is not volatile (§6.7.3p5)
+  ("struct s { int x; volatile unsigned short y; }; static struct s a = {1, 2}; int main(void) {
+    struct s *p = &a; a.x = 5; a.y = a.x; p->y ^= 3; p->x = p->y; return a.x; }",
+    6, [wrE 0 2 5, rdE 0 2 5, wrE 0 2 6, rdE 0 2 6]),
+  -- the members of a volatile structure (§6.7.3p9, §6.5.2.3p3)
+  ("struct s { int x; short y; }; static volatile struct s a = {1, 2}; int main(void) { volatile
+    struct s *p = &a; p->x = p->y; a.y++; return p->x + a.y; }",
+    5, [rdE 0 2 2, wrE 1 4 2, rdE 0 2 2, wrE 0 2 3, rdE 1 4 2, rdE 0 2 3]),
+  -- `&&`, `||`, `?:` and the comma operator: only the operands evaluated
+  ("static volatile int v = 0, w = 1; int main(void) { int r = v && w; r += w || v; r += v ? v :
+    w; return r * 10 + (v, w); }",
+    21, [rdE 0 4 0, rdE 1 4 1, rdE 0 4 0, rdE 1 4 1, rdE 0 4 0, rdE 1 4 1]),
+  -- arguments (§6.5.2.2p10)
+  ("static volatile int v = 4, w = 1; static int g(int a, int b) { return a - b; } int main(void)
+    { return g(v, w); }",
+    3, [rdE 0 4 4, rdE 1 4 1]),
+  -- `return v;`
+  ("static volatile int v = 4; static int g(void) { return v; } int main(void) { return g(); }",
+    4, [rdE 0 4 4]),
+  -- an automatic object, whose initialization is a store, and a `static` one, which is initialized before the program starts (§5.1.2p1)
+  ("int main(void) { volatile int v = 3; volatile unsigned char c; c = v; { static volatile int s
+    = 9; s += c; return s; } }",
+    12, [wrE 0 4 3, rdE 0 4 3, wrE 1 1 3, rdE 1 1 3, rdE 2 4 9, wrE 2 4 12, rdE 2 4 12]),
+  -- accesses through a pointer to a volatile type (§6.7.3p6)
+  ("static int buf[2]; int main(void) { volatile unsigned *p = (volatile unsigned *)buf; p[1] =
+    0x100; *p = p[1] >> 4; return *(volatile unsigned char *)p + buf[1]; }",
+    272, [wrE 0 4 256, rdE 0 4 256, wrE 1 4 16, rdE 1 1 16]),
+  -- `_Bool` (§6.3.1.2p1)
+  ("static volatile _Bool b; int main(void) { b = 7; b ^= 1; ++b; return b; }",
+    1, [wrE 0 1 1, rdE 0 1 1, wrE 0 1 0, rdE 0 1 0, wrE 0 1 1, rdE 0 1 1]),
+  -- a volatile operand of a compound assignment to a volatile object
+  ("static volatile int v = 6, w = 3; int main(void) { v -= w; v += w++; return v * 10 + w; }",
+    64, [rdE 0 4 3, rdE 1 4 6, wrE 1 4 3, rdE 0 4 3, wrE 0 4 4, rdE 1 4 3, wrE 1 4 6, rdE 1 4 6,
+      rdE 0 4 4]),
+  -- the object in the value stored in it: the read is sequenced before the store (§6.5.16p3)
+  ("static volatile int v = 6; int main(void) { v = v + 1; v = v | 1; return v; }",
+    7, [rdE 0 4 6, wrE 0 4 7, rdE 0 4 7, wrE 0 4 7, rdE 0 4 7]),
+  -- the value of an assignment is the one stored, and the object is not read for it (§6.5.16p3, footnote)
+  ("static volatile unsigned char v; int main(void) { int a = v = 257; int b = (v += 3); return a
+    * 10 + b; }",
+    14, [wrE 0 1 1, rdE 0 1 1, wrE 0 1 4]),
+  -- registers in the style of a vendor header
+  ("typedef struct { volatile unsigned MODER; volatile unsigned AFR[2]; } GPIO; static unsigned
+    blk[3]; int main(void) { GPIO *g = (GPIO *)blk; unsigned pin = 9; g->MODER = (g->MODER & ~(3u
+    << 2)) | (1u << 2); g->AFR[pin >> 3] |= 5; return g->MODER + g->AFR[1]; }",
+    9, [rdE 0 4 0, wrE 0 4 4, rdE 1 4 0, wrE 1 4 5, rdE 0 4 4, rdE 1 4 5]),
+  -- an lvalue with a call
+  ("static volatile int a[2] = {1, 2}; static int n; static volatile int *f(void) { n++; return
+    &a[1]; } int main(void) { *f() = 5; return *f() * 10 + n; }",
+    52, [wrE 0 4 5, rdE 0 4 5]),
+  -- a counter that is waited for
+  ("static volatile unsigned t; int main(void) { while (++t < 3) ; return t++ > 2; }",
+    1, [rdE 0 4 0, wrE 0 4 1, rdE 0 4 1, wrE 0 4 2, rdE 0 4 2, wrE 0 4 3, rdE 0 4 3, wrE 0 4 4]),
+  -- the controlling expression of a `switch` (§6.8.4.2p5)
+  ("static volatile int v = 2; int main(void) { switch (v) { case 2: return 7; default: return 1;
+    } }",
+    7, [rdE 0 4 2])]
+#guard volTraces.all fun (src, r, tr) => (lunitOf src).isSome &&
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+
+/-- Expressions over `volatile int v`, `volatile unsigned char w` and `int x`,
+which are 5, 200 and 7, each with its value and its events by the
+surface semantics; the program has the same (`elab_peff`). -/
+def volExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("v", 5, [rdE 0 4 5]),
+  ("(v)", 5, [rdE 0 4 5]),
+  ("w + v", 205, [rdE 0 1 200, rdE 1 4 5]),
+  ("v = w", 200, [rdE 0 1 200, wrE 1 4 200]),
+  ("w = 300", 44, [wrE 0 1 44]),
+  ("v = v + 1", 6, [rdE 0 4 5, wrE 0 4 6]),
+  ("v = (v, v)", 5, [rdE 0 4 5, rdE 0 4 5, wrE 0 4 5]),
+  ("x = v", 5, [rdE 0 4 5]),
+  ("v += 3", 8, [rdE 0 4 5, wrE 0 4 8]),
+  ("v -= w", -195, [rdE 0 1 200, rdE 1 4 5, wrE 1 4 (-195)]),
+  ("w += v", 205, [rdE 0 4 5, rdE 1 1 200, wrE 1 1 205]),
+  ("w <<= 1", 144, [rdE 0 1 200, wrE 0 1 144]),
+  ("v++", 5, [rdE 0 4 5, wrE 0 4 6]),
+  ("--v", 4, [rdE 0 4 5, wrE 0 4 4]),
+  ("w-- + 1000", 1200, [rdE 0 1 200, wrE 0 1 199]),
+  ("v += x++", 12, [rdE 0 4 5, wrE 0 4 12]),
+  ("*&v", 5, [rdE 0 4 5]),
+  ("*(&v + 0) |= 2", 7, [rdE 0 4 5, wrE 0 4 7]),
+  ("(&v)[0]", 5, [rdE 0 4 5]),
+  ("(volatile int *)&x == &x", 1, []),
+  ("*(volatile int *)&x", 7, [rdE 0 4 7]),
+  ("(v, 1)", 1, [rdE 0 4 5]),
+  ("((void)v, 1)", 1, [rdE 0 4 5]),
+  ("((void)&v, 1)", 1, []),
+  ("(int)sizeof v", 4, []),
+  ("(int)sizeof(v = 1)", 4, []),
+  ("&v == &v", 1, []),
+  ("!v", 0, [rdE 0 4 5]),
+  ("-v", -5, [rdE 0 4 5]),
+  ("v && w", 1, [rdE 0 4 5, rdE 1 1 200]),
+  ("!v && w", 0, [rdE 0 4 5]),
+  ("v || w", 1, [rdE 0 4 5]),
+  ("v ? w : x", 200, [rdE 0 4 5, rdE 1 1 200]),
+  ("x ? x : v", 7, []),
+  ("x + (x, v)", 12, [rdE 0 4 5])]
+#guard volExprs.all fun (e, r, tr) =>
+  let objs := "volatile int v = 5; volatile unsigned char w = 200; int x = 7; int main(void) { return "
+  surfTrace [("v", [5, 0, 0, 0]), ("w", [200]), ("x", [7, 0, 0, 0])] (objs ++ e ++ "; }") == some (r, tr) &&
+  coreTrace .rv64 (objs ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (objs ++ e ++ "; }") == some (r, tr)
+
+-- a read of a volatile object is a side effect on it (§5.1.2.3p2), so two
+-- accesses to one that no sequence point separates are undefined (§6.5p2),
+-- also two reads, where at least one is not the operand of the other
+def volUnseq : List String := ["v + v", "v = v++", "v += v", "v + (v = 1)", "v * 0 + v", "v++ + v",
+  "*&v - v", "(v, 1) + v", "x + (x = v)", "v = (x = v, x) + v"]
+#guard volUnseq.all fun e =>
+  let src := "volatile int v = 5; int x = 7; int main(void) { return " ++ e ++ "; }"
+  (lunitOf src).isSome && surfTrace [("v", [5, 0, 0, 0]), ("x", [7, 0, 0, 0])] src == none
+-- also the arguments of a call (§6.5.2.2p10)
+#guard ["v, v", "v, w", "v, v = w", "v, w = 3"].map (fun as =>
+  let src := "volatile int v = 5, w = 6; int g(int a, int b) { return a; } int main(void) { return g(" ++ as ++ "); }"
+  ((lunitOf src).isSome, surfTrace [("v", [5, 0, 0, 0]), ("w", [6, 0, 0, 0])] src)) == [
+  (true, none), (true, some (5, [rdE 0 4 5, rdE 1 4 6])), (true, none), (true, some (5, [rdE 0 4 5, wrE 1 4 3]))]
+
+-- outside the fragment: volatile pointers, floating objects, bit-fields and
+-- parameters
+def volOut : List String := [
+  "int x; int main(void) { int *volatile p = &x; return *p; }",
+  "int x; int *volatile p; int main(void) { return 0; }",
+  "typedef int *ip; volatile ip p; int main(void) { return p == 0; }",
+  "volatile double d; int main(void) { return d; }",
+  "volatile double d; int main(void) { d = 1; return 0; }",
+  "volatile float a[2]; int main(void) { a[1] += 1; return 0; }",
+  "int main(void) { volatile float f = 1; return 0; }",
+  "struct s { volatile float f; int x; }; struct s a; int main(void) { return a.f; }",
+  "struct s { volatile int b : 3; }; int main(void) { return 0; }",
+  "struct s { int b : 3; int c; }; volatile struct s a; int main(void) { return a.b; }",
+  "int f(volatile int x) { return x; } int main(void) { return f(1); }",
+  -- whole structures with a volatile object in them (§6.5.16.1p2)
+  "struct s { volatile int x; }; struct s a, b; int main(void) { a = b; return 0; }",
+  "struct s { int x; }; volatile struct s a; struct s b; int main(void) { b = a; return 0; }",
+  "struct s { int x; }; volatile struct s a; struct s b; int main(void) { a = b; return 0; }",
+  "struct t { int y; struct s { volatile int x; } s; }; struct t a, b; int main(void) { a = b; return 0; }",
+  "struct s { volatile int x[2]; }; struct s a, b; int main(void) { a = b; return 0; }",
+  "struct s { volatile int x; }; struct s a; int main(void) { struct s b = a; return 0; }",
+  "struct s { volatile int x; }; struct s a; int main(void) { struct s b[1] = {a}; return 0; }",
+  "struct s { volatile int x; }; struct s a; void f(struct s b) { } int main(void) { f(a); return 0; }",
+  "struct s { volatile int x; }; struct s a; struct s f(void) { return a; } int main(void) { return 0; }",
+  "struct s { volatile int x; }; struct s a; int main(void) { a; return 0; }",
+  "struct s { volatile int x; }; struct s a; int main(void) { (a, 1); return 0; }",
+  "struct s { volatile int x; }; struct s a, b; int main(void) { (1 ? a : b); return 0; }",
+  -- a volatile aggregate that is initialized while the program runs
+  "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
+  "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
+  "int main(void) { return *(volatile int[1]){3}; }",
+  -- `E1` with a side effect or a volatile access is evaluated through a
+  -- temporary object
+  "int i; volatile int a[2]; int main(void) { a[i++] += 1; return 0; }",
+  "volatile int i, a[2]; int main(void) { a[i]++; return 0; }",
+  -- the value of `b++` for a `_Bool`
+  "volatile _Bool b; int main(void) { b++; return 0; }"]
+#guard volOut.all fun src => lunitOf src == none && elabOk src
+-- but the declarations alone, with no access, and the other members are
+-- of the fragment
+def volIn : List String := [
+  "struct s { volatile int x; int y; }; struct s a; int main(void) { struct s b; b.y = a.x; return b.y; }",
+  "struct s { volatile int x; int y; }; int main(void) { struct s b = {1, 2}; return b.x + b.y; }",
+  "volatile double d; struct s { volatile float f; int y; } a; int main(void) { return a.y; }",
+  "volatile int a[2][3]; int main(void) { a[1][2] = 4; return a[1][2]; }",
+  "volatile _Bool b; int main(void) { b |= 1; --b; return b; }",
+  "typedef volatile int vi; vi a, *p = &a; int main(void) { *p = 3; return a; }",
+  "typedef struct { volatile int x; } T; T a; const volatile int c = 1; int main(void) { return a.x + c; }",
+  "extern volatile int v; volatile int v = 3; int main(void) { return v; }",
+  "volatile int v; int main(void) { for (volatile int i = 0; i < 3; i += 1) v += i; return v; }",
+  "volatile const int *f(const volatile int *p) { return p + 1; } int main(void) { return 0; }",
+  "int main(void) { volatile int a[2]; a[0] = 1; a[1] = a[0]; return a[1]; }"]
+#guard volIn.all fun src => (lunitOf src).isSome && elabOk src
+-- the registers of a device are no objects of the semantics: a cast of a
+-- constant address to a pointer to volatile objects is outside (§6.3.2.3p5)
+def volDevice : List String := [
+  "int main(void) { *(volatile unsigned char *)0x10000000 = 72; return 0; }",
+  "struct uart { unsigned char thr, lsr; };\n#define U ((volatile struct uart *)0x10000000)\nint main(void) { return U->lsr; }",
+  "typedef struct { volatile unsigned cr; int x; } T; int main(void) { T *t = (T *)(0x40000000u + 0x100); t->cr = 1; return 0; }",
+  "typedef struct { volatile unsigned a[2]; } T; int main(void) { return ((T *)(unsigned long)0x1000)->a[1]; }",
+  "enum { BASE = 4096 }; volatile int *const reg = (volatile int *)BASE; int main(void) { return *reg; }",
+  "int main(void) { typedef volatile int reg; struct s { int x; } a; return *(volatile int *)16 + a.x; }"]
+#guard volDevice.all fun src => lunitOf src == none && elabOk src
+-- but not a null pointer, one to other objects, or `offsetof`
+#guard ["int main(void) { volatile int *p = (volatile int *)0; return p == 0; }",
+  "int main(void) { return (int *)16 == 0; }",
+  "struct s { int x; volatile int y; }; int main(void) { return (int)(unsigned long)&((struct s *)0)->y; }"].all
+  fun src => (lunitOf src).isSome
+-- a `const volatile` object is not assigned to (§6.5.16p2)
+#guard bothReject "volatile const int v = 1; int main(void) { v = 2; return v; }"
+#guard bothReject "volatile const int v = 1; int main(void) { v++; return v; }"
+-- a pointer to a volatile type is not assigned to one that is not
+-- (§6.5.16.1p1)
+#guard bothReject "volatile int v; int main(void) { int *p = &v; return *p; }"
+#guard (lunitOf "int v; int main(void) { volatile int *p = &v; return *p; }").isSome
 
 end SemTests

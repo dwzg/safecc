@@ -73,59 +73,147 @@ def kindSpellings : List (List String × IntKind) :=
 def primKind (ks : List String) : Option IntKind :=
   (kindSpellings.find? fun w => ks.isPerm w.1).map (·.2)
 
-/-- The type specifiers of declaration specifiers of the fragment, type
-specifiers and `const`, and whether `const` is among them (§6.7.3p5); or
-`none` for another specifier. -/
-def primSpecs : List Ast.Spec → Option (List String × Bool)
-  | [] => some ([], false)
-  | .prim k :: ss => (primSpecs ss).map fun r => (k :: r.1, r.2)
-  | .qual "const" :: ss => (primSpecs ss).map fun r => (r.1, true)
+/-- The type qualifiers `const` and `volatile` (§6.7.3p1), or `none` for
+another one: `restrict` qualifies pointer types only (§6.7.3p2), and
+`_Atomic` is optional (§6.10.8.3). -/
+def qualOf : String → Option Qual
+  | "const" => some { const := true }
+  | "volatile" => some { volatile := true }
   | _ => none
 
-/-- Specifiers that are all `const` qualifiers (§6.7.3). -/
-def constSpecs : List Ast.Spec → Bool
-  | [] => true
-  | .qual "const" :: ss => constSpecs ss
-  | _ => false
+/-- The type specifiers of declaration specifiers of the fragment, type
+specifiers and the qualifiers `const` and `volatile`, and which of these
+are among them (§6.7.3p5); or `none` for another specifier. -/
+def primSpecs : List Ast.Spec → Option (List String × Qual)
+  | [] => some ([], {})
+  | .prim k :: ss => (primSpecs ss).map fun r => (k :: r.1, r.2)
+  | .qual q :: ss =>
+    match qualOf q with
+    | some c => (primSpecs ss).map fun r => (r.1, c.or r.2)
+    | none => none
+  | _ => none
+
+/-- The qualifiers that specifiers which are all `const` or `volatile`
+give (§6.7.3p5), or `none` for others. -/
+def qualSpecs : List Ast.Spec → Option Qual
+  | [] => some {}
+  | .qual q :: ss =>
+    match qualOf q with
+    | some c => (qualSpecs ss).map c.or
+    | none => none
+  | _ => none
 
 /-- Declaration specifiers that name a structure or union type by its
-tag (§6.7.2.1, §6.7.2.3p7): one `struct tag` or `union tag`, with
-`const` qualifiers before or after it (§6.7.2p2, §6.7.3). Whether it is
-a union, the tag, and whether the type is `const`-qualified. -/
-def suSpecs : List Ast.Spec → Option (Bool × String × Bool)
+tag (§6.7.2.1, §6.7.2.3p7): one `struct tag` or `union tag`, with the
+qualifiers `const` and `volatile` before or after it (§6.7.2p2, §6.7.3).
+Whether it is a union, the tag, and the qualifiers of the type. -/
+def suSpecs : List Ast.Spec → Option (Bool × String × Qual)
   | [] => none
-  | .suRef u tag :: ss => if constSpecs ss then some (u, tag, !ss.isEmpty) else none
-  | .qual "const" :: ss => (suSpecs ss).map fun r => (r.1, r.2.1, true)
+  | .suRef u tag :: ss => (qualSpecs ss).map fun c => (u, tag, c)
+  | .qual q :: ss =>
+    match qualOf q with
+    | some c => (suSpecs ss).map fun r => (r.1, r.2.1, c.or r.2.2)
+    | none => none
   | _ => none
 
 /-- Declaration specifiers that name an enumerated type by its tag
-(§6.7.2.2, §6.7.2.3p7): one `enum tag`, with `const` qualifiers before
-or after it (§6.7.2p2, §6.7.3). The tag, and whether the type is
-`const`-qualified. -/
-def enumSpecs : List Ast.Spec → Option (String × Bool)
+(§6.7.2.2, §6.7.2.3p7): one `enum tag`, with the qualifiers `const` and
+`volatile` before or after it (§6.7.2p2, §6.7.3). The tag, and the
+qualifiers of the type. -/
+def enumSpecs : List Ast.Spec → Option (String × Qual)
   | [] => none
-  | .enumRef tag :: ss => if constSpecs ss then some (tag, !ss.isEmpty) else none
-  | .qual "const" :: ss => (enumSpecs ss).map fun r => (r.1, true)
+  | .enumRef tag :: ss => (qualSpecs ss).map fun c => (tag, c)
+  | .qual q :: ss =>
+    match qualOf q with
+    | some c => (enumSpecs ss).map fun r => (r.1, c.or r.2)
+    | none => none
   | _ => none
 
 /-- The type of the identifier that declaration specifiers of the
-fragment and the pointer declarators `ptrs` declare, and whether it is
-`const`-qualified (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give
-a type (`lbase`), `const` or not; each pointer declarator, from the
-specifiers on, makes the type a pointer to it, qualified with its
-qualifiers. -/
-def ptrDecl : CType × Bool → List (List String) → CType × Bool
+fragment and the pointer declarators `ptrs` declare, and its qualifiers
+(§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give a type (`lbase`),
+qualified or not; each pointer declarator, from the specifiers on, makes
+the type a pointer to it, qualified with its qualifiers. Those of the
+fragment are `const`: it has no `volatile` pointer objects. -/
+def ptrDecl : CType × Qual → List (List String) → CType × Qual
   | tc, [] => tc
-  | (t, c), q :: qs => ptrDecl (.pointer { const := c } t, q.contains "const") qs
+  | (t, c), q :: qs => ptrDecl (.pointer c.quals t, { const := q.contains "const" }) qs
 
 /-- Declaration specifiers that name a type by a typedef name (§6.7.8p3):
-one typedef name, with `const` qualifiers before or after it (§6.7.2p2,
-§6.7.3). The name, and whether `const` is among the specifiers. -/
-def tdSpecs : List Ast.Spec → Option (String × Bool)
+one typedef name, with the qualifiers `const` and `volatile` before or
+after it (§6.7.2p2, §6.7.3). The name, and the qualifiers among the
+specifiers. -/
+def tdSpecs : List Ast.Spec → Option (String × Qual)
   | [] => none
-  | .typedefName x :: ss => if constSpecs ss then some (x, !ss.isEmpty) else none
-  | .qual "const" :: ss => (tdSpecs ss).map fun r => (r.1, true)
+  | .typedefName x :: ss => (qualSpecs ss).map fun c => (x, c)
+  | .qual q :: ss =>
+    match qualOf q with
+    | some c => (tdSpecs ss).map fun r => (r.1, c.or r.2)
+    | none => none
   | _ => none
+
+/-- The qualifiers of the fragment. -/
+theorem qualOf_some {q : String} {c : Qual} (h : qualOf q = some c) :
+    (q = "const" ∧ c = { const := true }) ∨ (q = "volatile" ∧ c = { volatile := true }) := by
+  unfold qualOf at h
+  split at h <;> cases h
+  · exact .inl ⟨rfl, rfl⟩
+  · exact .inr ⟨rfl, rfl⟩
+
+theorem primSpecs_qual {q : String} {ss : List Ast.Spec} {r : List String × Qual} :
+    primSpecs (.qual q :: ss) = some r ↔
+      ∃ c r', qualOf q = some c ∧ primSpecs ss = some r' ∧ r = (r'.1, c.or r'.2) := by
+  simp only [primSpecs]
+  rcases qualOf q with _ | c
+  · simp
+  · rcases primSpecs ss with _ | r'
+    · simp
+    · simp only [Option.map_some, Option.some.injEq]
+      exact ⟨fun h => ⟨c, r', rfl, rfl, h.symm⟩, fun ⟨_, _, h1, h2, h3⟩ => by rw [h1, h2, h3]⟩
+
+theorem qualSpecs_qual {q : String} {ss : List Ast.Spec} {r : Qual} :
+    qualSpecs (.qual q :: ss) = some r ↔
+      ∃ c r', qualOf q = some c ∧ qualSpecs ss = some r' ∧ r = c.or r' := by
+  simp only [qualSpecs]
+  rcases qualOf q with _ | c
+  · simp
+  · rcases qualSpecs ss with _ | r'
+    · simp
+    · simp only [Option.map_some, Option.some.injEq]
+      exact ⟨fun h => ⟨c, r', rfl, rfl, h.symm⟩, fun ⟨_, _, h1, h2, h3⟩ => by rw [h1, h2, h3]⟩
+
+theorem suSpecs_qual {q : String} {ss : List Ast.Spec} {r : Bool × String × Qual} :
+    suSpecs (.qual q :: ss) = some r ↔
+      ∃ c r', qualOf q = some c ∧ suSpecs ss = some r' ∧ r = (r'.1, r'.2.1, c.or r'.2.2) := by
+  simp only [suSpecs]
+  rcases qualOf q with _ | c
+  · simp
+  · rcases suSpecs ss with _ | r'
+    · simp
+    · simp only [Option.map_some, Option.some.injEq]
+      exact ⟨fun h => ⟨c, r', rfl, rfl, h.symm⟩, fun ⟨_, _, h1, h2, h3⟩ => by rw [h1, h2, h3]⟩
+
+theorem enumSpecs_qual {q : String} {ss : List Ast.Spec} {r : String × Qual} :
+    enumSpecs (.qual q :: ss) = some r ↔
+      ∃ c r', qualOf q = some c ∧ enumSpecs ss = some r' ∧ r = (r'.1, c.or r'.2) := by
+  simp only [enumSpecs]
+  rcases qualOf q with _ | c
+  · simp
+  · rcases enumSpecs ss with _ | r'
+    · simp
+    · simp only [Option.map_some, Option.some.injEq]
+      exact ⟨fun h => ⟨c, r', rfl, rfl, h.symm⟩, fun ⟨_, _, h1, h2, h3⟩ => by rw [h1, h2, h3]⟩
+
+theorem tdSpecs_qual {q : String} {ss : List Ast.Spec} {r : String × Qual} :
+    tdSpecs (.qual q :: ss) = some r ↔
+      ∃ c r', qualOf q = some c ∧ tdSpecs ss = some r' ∧ r = (r'.1, c.or r'.2) := by
+  simp only [tdSpecs]
+  rcases qualOf q with _ | c
+  · simp
+  · rcases tdSpecs ss with _ | r'
+    · simp
+    · simp only [Option.map_some, Option.some.injEq]
+      exact ⟨fun h => ⟨c, r', rfl, rfl, h.symm⟩, fun ⟨_, _, h1, h2, h3⟩ => by rw [h1, h2, h3]⟩
 
 /-- The spellings of the real floating types (§6.7.2p2, §6.2.5p10). -/
 def floatSpellings : List (List String × FloatKind) :=
@@ -146,19 +234,19 @@ def primTy (ks : List String) : Option CType :=
     | some k => if fragFlt k then some (.float k) else none
     | none => none
 
-/-- The type that declaration specifiers of the fragment give, and
-whether it is `const`-qualified: an arithmetic type (`primSpecs`,
+/-- The type that declaration specifiers of the fragment give, and its
+qualifiers (§6.7.3): an arithmetic type (`primSpecs`,
 `primTy`, §6.7.2p2), the structure or union type that a tag in scope declares
 (`suSpecs`, `st`, §6.7.2.3p4, p7), or the type a typedef name in scope
-names (`tdSpecs`, `td`, §6.7.8p3), `const`-qualified if it is or if the
-specifiers have `const` (§6.7.3p5; for an array type, its elements are,
+names (`tdSpecs`, `td`, §6.7.8p3), with its qualifiers and those of the
+specifiers (§6.7.3p5; for an array type, they are those of its elements,
 §6.7.3p9; a function type has no qualifiers, §6.7.3p9); or an enumerated type named by its tag (`enumSpecs`), which
 is `int`, the type the implementation makes compatible with each
 enumerated type (§6.7.2.2p4). That the tag is that of an enumeration in
 scope (§6.7.2.3p2, p3) is the elaborator's to check: these semantics are
 those of the programs it accepts. -/
-def lbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
-    (specs : List Ast.Spec) : Option (CType × Bool) :=
+def lbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
+    (specs : List Ast.Spec) : Option (CType × Qual) :=
   match primSpecs specs with
   | some (ks, c) => (primTy ks).map fun t => (t, c)
   | none =>
@@ -171,7 +259,7 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
       match tdSpecs specs with
       | some (x, c) =>
         match td x with
-        | some (t, c') => if c && funTy t then none else some (t, c' || c)
+        | some (t, c') => if c ≠ {} ∧ funTy t then none else some (t, c'.or c)
         | none => none
       | none =>
         match enumSpecs specs with
@@ -179,13 +267,13 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
         | none => none
 
 /-- The type that the declaration specifiers of a member declaration of
-the fragment give, and whether it is `const`-qualified: that of `lbase`,
-or `long double` (§6.7.2p2, §6.2.5p10), `const` or not (§6.7.3).
+the fragment give, and its qualifiers: that of `lbase`,
+or `long double` (§6.7.2p2, §6.2.5p10), qualified or not (§6.7.3).
 The fragment has no value of type `long double`: such a member only gives
 its structure or union its layout (§6.7.2.1p15–p17), and no expression
 of the fragment designates it (`pty`, `objTy`). -/
-def lmbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
-    (specs : List Ast.Spec) : Option (CType × Bool) :=
+def lmbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
+    (specs : List Ast.Spec) : Option (CType × Qual) :=
   match lbase st td specs with
   | some tc => some tc
   | none =>
@@ -194,13 +282,13 @@ def lmbase (st : String → Option (CompositeKind × String)) (td : String → O
     | none => none
 
 /-- The type that declaration specifiers of the fragment give, followed
-by the pointer declarators `ptrs`, and whether it is `const`-qualified:
-that of `lbase`; or `void`, `const` or not (§6.7.2p2, §6.7.3), where
+by the pointer declarators `ptrs`, and its qualifiers:
+that of `lbase`; or `void`, qualified or not (§6.7.2p2, §6.7.3), where
 there is a pointer declarator, which makes of it a pointer to `void`,
 an object type (§6.2.5p19, p28, §6.7.6.1p1). `void` alone is not the
 type of an object (§6.2.5p19). -/
-def lbaseP (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool))
-    (specs : List Ast.Spec) (ptrs : List (List String)) : Option (CType × Bool) :=
+def lbaseP (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
+    (specs : List Ast.Spec) (ptrs : List (List String)) : Option (CType × Qual) :=
   match lbase st td specs with
   | some tc => some tc
   | none =>
@@ -213,7 +301,7 @@ that name a type (`lbaseP`) and an abstract declarator of pointer
 declarators whose qualifiers are `const` (`ptrDecl`, §6.7.6.1p1). The
 qualifiers of the type do not matter to a cast, which converts to the
 unqualified version of the type (§6.5.4p5), so only the type is kept. -/
-def ltyName (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Bool)) :
+def ltyName (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     Ast.TypeName → Option CType
   | .mk specs (.mk ptrs .none) =>
     match lbaseP st td specs ptrs with
@@ -308,7 +396,7 @@ not a constant expression (§6.6p4). A cast may name an integer type by the
 typedef names `td` (§6.7.8p3). `sz` gives the values of other
 `sizeof` and `_Alignof` expressions (§6.6p6). The two operands of `&&`, `||` and
 the three of `?:` must have values. -/
-def iceValS (td : String → Option (CType × Bool)) (sz : Ast.Expr → Option Nat) : Ast.Expr → Option (IntKind × Int)
+def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option Nat) : Ast.Expr → Option (IntKind × Int)
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (k, v) else none
   | .ident x =>
     if reserved x then none
@@ -376,7 +464,7 @@ abbrev iceVal : Ast.Expr → Option (IntKind × Int) := iceValS dm σ (fun _ => 
 /-- The integer constant expressions do not depend on the objects in
 scope, only on the enumeration constants and the tags. -/
 theorem iceValS_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
-    (hst : σ'.stags = σ.stags) (td : String → Option (CType × Bool))
+    (hst : σ'.stags = σ.stags) (td : String → Option (CType × Qual))
     (sz : Ast.Expr → Option Nat) (e : Ast.Expr) :
     iceValS dm σ' td sz e = iceValS dm σ td sz e := by
   induction e using iceValS.induct (dm := dm) (σ := σ) (td := td) (sz := sz) <;>
@@ -389,8 +477,8 @@ theorem iceVal_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.
 /-- Specifiers that give an integer type give it whatever the tags in
 scope (§6.7.2p2): only a structure or union specifier needs them. -/
 theorem lbase_int {st st' : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {k : IntKind} {c : Bool} (h : lbase st td specs = some (.int k, c)) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {k : IntKind} {c : Qual} (h : lbase st td specs = some (.int k, c)) :
     lbase st' td specs = some (.int k, c) := by
   unfold lbase at h ⊢
   rcases hp : primSpecs specs with _ | ⟨ks, c'⟩ <;> simp only [hp] at h ⊢
@@ -401,7 +489,7 @@ theorem lbase_int {st st' : String → Option (CompositeKind × String)}
     · simp only at h; split at h <;> simp at h
   · exact h
 
-theorem ptrDecl_ne_int : ∀ (tc : CType × Bool) (q : List String) (qs : List (List String))
+theorem ptrDecl_ne_int : ∀ (tc : CType × Qual) (q : List String) (qs : List (List String))
     (k : IntKind), (ptrDecl tc (q :: qs)).1 ≠ .int k
   | (t, c), q, [], k => by simp [ptrDecl]
   | (t, c), q, q' :: qs, k => by
@@ -411,7 +499,7 @@ theorem ptrDecl_ne_int : ∀ (tc : CType × Bool) (q : List String) (qs : List (
 /-- A type name that names an integer type names it whatever the tags in
 scope (§6.7.7p2). -/
 theorem ltyName_int {st st' : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {tn : Ast.TypeName}
+    {td : String → Option (CType × Qual)} {tn : Ast.TypeName}
     {k : IntKind} (h : ltyName st td tn = some (.int k)) : ltyName st' td tn = some (.int k) := by
   unfold ltyName at h ⊢
   split at h
@@ -444,7 +532,7 @@ theorem ltyName_int {st st' : String → Option (CompositeKind × String)}
 /-- Specifiers that give a type without typedef names give it whatever
 the typedef names in scope (§6.7.8p3). -/
 theorem lbase_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {r : CType × Bool}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {r : CType × Qual}
     (h : lbase st (fun _ => none) specs = some r) : lbase st td specs = some r := by
   unfold lbase at h ⊢
   rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h ⊢
@@ -456,8 +544,8 @@ theorem lbase_noTd {st : String → Option (CompositeKind × String)}
   · exact h
 
 theorem lbaseP_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
-    {r : CType × Bool} (h : lbaseP st (fun _ => none) specs ptrs = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {r : CType × Qual} (h : lbaseP st (fun _ => none) specs ptrs = some r) :
     lbaseP st td specs ptrs = some r := by
   unfold lbaseP at h ⊢
   rcases hb : lbase st (fun _ => none) specs with _ | r'
@@ -475,7 +563,7 @@ theorem lbaseP_noTd {st : String → Option (CompositeKind × String)}
 /-- A type name without typedef names names its type whatever the
 typedef names in scope (§6.7.8p3). -/
 theorem ltyName_noTd {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {tn : Ast.TypeName} {t : CType}
+    {td : String → Option (CType × Qual)} {tn : Ast.TypeName} {t : CType}
     (h : ltyName st (fun _ => none) tn = some t) : ltyName st td tn = some t := by
   unfold ltyName at h ⊢
   split at h
@@ -487,7 +575,7 @@ theorem ltyName_noTd {st : String → Option (CompositeKind × String)}
 /-- Specifiers that give a type without structure or union tags give it
 whatever the tags in scope (§6.7.2.3p7). -/
 theorem lbase_noSt {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {r : CType × Bool}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {r : CType × Qual}
     (h : lbase (fun _ => none) td specs = some r) : lbase st td specs = some r := by
   unfold lbase at h ⊢
   rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> simp only [hp] at h ⊢
@@ -497,8 +585,8 @@ theorem lbase_noSt {st : String → Option (CompositeKind × String)}
   · exact h
 
 theorem lbaseP_noSt {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec} {ptrs : List (List String)}
-    {r : CType × Bool} (h : lbaseP (fun _ => none) td specs ptrs = some r) :
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {ptrs : List (List String)}
+    {r : CType × Qual} (h : lbaseP (fun _ => none) td specs ptrs = some r) :
     lbaseP st td specs ptrs = some r := by
   unfold lbaseP at h ⊢
   rcases hb : lbase (fun _ => none) td specs with _ | r'
@@ -513,7 +601,7 @@ theorem lbaseP_noSt {st : String → Option (CompositeKind × String)}
 /-- A type name without structure or union tags names its type whatever
 the tags in scope (§6.7.2.3p7, §6.7.7p2). -/
 theorem ltyName_noSt {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {tn : Ast.TypeName} {t : CType}
+    {td : String → Option (CType × Qual)} {tn : Ast.TypeName} {t : CType}
     (h : ltyName (fun _ => none) td tn = some t) : ltyName st td tn = some t := by
   unfold ltyName at h ⊢
   split at h
@@ -523,14 +611,14 @@ theorem ltyName_noSt {st : String → Option (CompositeKind × String)}
   · cases h
 
 theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String))
-    (td : String → Option (CType × Bool)) (tn : Ast.TypeName)
+    (td : String → Option (CType × Qual)) (tn : Ast.TypeName)
     (k : IntKind) : ltyName st td tn = some (.int k) ↔ ltyName st' td tn = some (.int k) :=
   ⟨ltyName_int, ltyName_int⟩
 
 /-- The integer constant expressions do not depend on the objects in
 scope, nor on the tags, only on the enumeration constants (§6.6p6): a
 cast in one is to an integer type (`ltyName_int`). -/
-theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Bool))
+theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Qual))
     (sz : Ast.Expr → Option Nat) (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x)) :
     ∀ (e : Ast.Expr), iceValS dm σ' td sz e = iceValS dm σ td sz e
   | .cast tn e => by
@@ -581,8 +669,8 @@ null pointer constant: a pointer of type `t`; a pointer to a type and
 as `int *` to `const int *`); a pointer to an object type and `t` a
 pointer to `void`, or a pointer to `void` and `t` a pointer to an object
 type (§6.5.16.1p1, third bullet); in both cases `t` points to a type
-with all the qualifiers of the type `vt` points to (the fragment has
-only `const`); or a null pointer constant (§6.5.16.1p1, last but one
+with all the qualifiers of the type `vt` points to, `const` and
+`volatile`; or a null pointer constant (§6.5.16.1p1, last but one
 bullet, §6.3.2.3p3), an integer constant expression with the value 0, or
 such an expression cast to `void *` where `nv` (`voidNull`), which may be
 assigned to a pointer to a function too. -/
@@ -593,7 +681,7 @@ def ptrAsg (t vt : CType) (nz nv : Bool) : Bool :=
       match t with
       | .pointer q a =>
         nv || (a == b || (a == .void && !funTy b) || (b == .void && !funTy a)) &&
-          (q.const || !r.const)
+          (q.const || !r.const) && (q.volatile || !r.volatile)
       | _ => false
     | _ => false
 
@@ -776,13 +864,14 @@ where the type has it (§6.7.2.1p11: the psABI's layout, `PEnv.bits`): its
 bits from bit `bit` of the member of the core type that holds its run,
 at the offset `off` of the structure; or `none` where `f` is a member of
 the core type, or no one bit-field of the fragment (`bfType`) has that
-name, held by a member of the elaborator's (`Elab.isRunMember`). A bit-field of the layout lies inside a unit of its declared type,
+name, held by a member of the elaborator's (`Elab.isRunMember`), nor one
+that is declared `volatile`, which the fragment does not have. A bit-field of the layout lies inside a unit of its declared type,
 whose width it does not exceed (§6.7.2.1p4), and at an offset that
 `ptrdiff_t` represents (`PEnv.defCore` keeps the size of a structure so). -/
 def bfOf (k : CompositeKind) (tag f : String) : Option BitF :=
-  match memberOffset? σ.tags k tag f with
-  | some _ => none
-  | none =>
+  match memberOffset? σ.tags k tag f, (σ.cq k tag f).volatile with
+  | some _, _ | _, true => none
+  | none, false =>
     match ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) with
     | [b] =>
       match memberOffset? σ.tags k tag b.run with
@@ -808,20 +897,20 @@ def bfBase : Ast.Expr → Bool
   | _ => false
 
 /-- The type of the object that an expression of the shape `bfBase`
-designates, an lvalue of the fragment (as `qty` says), and whether it is
-`const`. -/
-def bfTy : Ast.Expr → Option (CType × Bool)
+designates, an lvalue of the fragment (as `qty` says), and its
+qualifiers. -/
+def bfTy : Ast.Expr → Option (CType × Qual)
   | .ident x =>
     if reserved x then none
     else match σ.ids x with
-      | some (.obj t c _) => if objTy σ.tags t then some (t, c) else none
+      | some (.obj t c _) => if objTy σ.tags t && volTy t c then some (t, c) else none
       | _ => none
   | .paren e => bfTy e
   | .member e false f =>
     match bfTy e with
     | some (.composite k tag, q) =>
       match σ.member? k tag f with
-      | some (_, t, c) => if objTy σ.tags t then some (t, q || c) else none
+      | some (_, t, c) => if objTy σ.tags t && volTy t (q.or c) then some (t, q.or c) else none
       | none => none
     | _ => none
   | _ => none
@@ -846,12 +935,13 @@ def bfAddr : Ast.Expr → SV
 
 /-- The bit-field that the left operand of a simple assignment of the
 fragment designates (§6.5.16.1p1): a member (`.`) of a structure or
-union (`bfBase`) that is not `const`, nor the bit-field (§6.5.16p2). -/
+union (`bfBase`) that is not `const`, nor the bit-field (§6.5.16p2). The
+fragment has no `volatile` one. -/
 def qbf : Ast.Expr → Option BitF
   | .member e false f =>
     if bfBase e then
       match bfTy σ e with
-      | some (.composite k tag, q) => if !(q || σ.cq k tag f) then bfOf dm σ k tag f else none
+      | some (.composite k tag, q) => if !(q.const || q.volatile || (σ.cq k tag f).const) then bfOf dm σ k tag f else none
       | _ => none
     else none
   | _ => none
@@ -859,13 +949,13 @@ def qbf : Ast.Expr → Option BitF
 /-- The bit-field that the left operand `E->f` of an assignment of the
 fragment designates (§6.5.2.3p4): a member of the structure that `E`, a
 pointer object of the shape `bfBase`, points to, which is not `const`,
-nor the bit-field (§6.5.16p2). -/
+nor the bit-field (§6.5.16p2). The fragment has no `volatile` one. -/
 def qbfA : Ast.Expr → Option BitF
   | .member e true f =>
     if bfBase e then
       match bfTy σ e with
       | some (.pointer q (.composite k tag), _) =>
-        if !(q.const || σ.cq k tag f) then bfOf dm σ k tag f else none
+        if !(q.const || q.volatile || (σ.cq k tag f).const) then bfOf dm σ k tag f else none
       | _ => none
     else none
   | _ => none
@@ -879,7 +969,7 @@ def scratchId : String := ".scratch"
 elaborator keeps the value that an assignment stores in a bit-field. -/
 def scratchPtr : Option Pointer :=
   match σ.ids scratchId with
-  | some (.obj (.int .ullong) false p) => some p
+  | some (.obj (.int .ullong) ⟨false, false⟩ p) => some p
   | _ => none
 
 /-- The type of a simple assignment of the fragment to a bit-field `E.f`
@@ -968,12 +1058,131 @@ def rdOf (c : Option Cl) (v : SV) : List Span :=
   | some (.lv t _) => [(v.toPtr, szOf dm σ.tags t)]
   | _ => []
 
+/-! ### Accesses to volatile objects
+
+What an access to a volatile object is, is implementation-defined
+(§6.7.3p7). Of the objects of the fragment, those of integer type are
+accessed so: the lvalue conversion of a volatile lvalue of integer type
+(§6.3.2.1p2) is one access that reads all bytes of the object, and a store
+to it one that writes them all. Nothing else is: not `&E`, not the
+conversion of an array to a pointer (§6.3.2.1p3), not the operand of
+`sizeof` (§6.5.3.4p2), and an assignment does not read the object back
+(§6.5.16p3: its value is the value stored).
+
+Each access is a side effect (§5.1.2.3p2) and observable behaviour
+(§5.1.2.3p6). It is recorded where it happens, with its address, size and
+value, in the memory (`Mem.events`, the last first), as the core semantics
+does. Accesses to different volatile objects by operands that are
+unsequenced (§6.5p3), as in `v + w`, happen in an order the standard leaves
+unspecified; the semantics gives the order the implementation uses (from
+left to right, but where the pointer operand comes first), which is one of
+those the standard allows (§5.1.2.3p6 with §6.5p3).
+
+The value of an object that is read is the one last stored: that it may
+change in ways unknown to the implementation (§6.7.3p7) has no source here,
+as the environment of the program is no part of the semantics. -/
+
+/-- The integer type of the volatile object that an lvalue of the
+classification `c` designates, if it does. -/
+def vkind : Option Cl → Option IntKind
+  | some (.lv (.int k) ⟨_, true⟩) => some k
+  | _ => none
+
+/-- The memory `m` with the event `e` after those before it
+(§5.1.2.3p6). -/
+def emitEv (m : Mem) (e : Event) : Mem := { m with events := e :: m.events }
+
+/-- The memory after the lvalue conversion of `v`, of the classification
+`c`, gave `w`: a volatile object was read (§5.1.2.3p2, §6.7.3p7). -/
+def vrdMem (c : Option Cl) (v w : SV) (m : Mem) : Mem :=
+  match vkind c with
+  | some k => emitEv m (.vread v.toPtr.addr (dm.sizeOf k) w.toInt)
+  | none => m
+
+/-- The bytes that the lvalue conversion of `v`, of the classification
+`c`, accesses as a side effect (§5.1.2.3p2: "accessing a volatile object"
+is one): those of a volatile object. As a side effect on a scalar object
+it is undefined where it is unsequenced with another one on the object, or
+with a value computation that uses its value (§6.5p2). So `v + v` is
+undefined for a volatile `v`. It is not among the pending modifications:
+it is the value computation of the operand, after which an assignment
+stores (§6.5.16p3), so `v = v + 1` is defined. -/
+def vrdOf (c : Option Cl) (v : SV) : List Span :=
+  match vkind c with
+  | some k => [(v.toPtr, dm.sizeOf k)]
+  | none => []
+
 /-- Lvalue conversion of a result of the classification `c`, with the
-read it makes. -/
+read it makes, and the access to a volatile object. -/
 def qconv (c : Option Cl) (r : SV × Mem × BFoot) : Except Err (SV × Mem × BFoot) := do
   let (v, m, f) := r
   let w ← lift (lconv dm σ m c v)
-  pure (w, m, { f with rd := rdOf dm σ c v ++ f.rd })
+  pure (w, vrdMem dm c v w m, { f with rd := rdOf dm σ c v ++ f.rd, wr := vrdOf dm c v ++ f.wr })
+
+theorem vkind_none {t : CType} {c : Qual} (h : c.volatile = false) : vkind (some (.lv t c)) = none := by
+  obtain ⟨a, b⟩ := c
+  cases (show b = false from h)
+  unfold vkind
+  split
+  · rename_i heq; cases heq
+  · rfl
+
+@[simp] theorem vkind_noneC : vkind none = none := rfl
+@[simp] theorem vkind_int {k : IntKind} {a : Bool} : vkind (some (.lv (.int k) ⟨a, true⟩)) = some k := rfl
+@[simp] theorem vkind_ptr {q : Quals} {t : CType} {c : Qual} : vkind (some (.lv (.pointer q t) c)) = none := rfl
+@[simp] theorem vkind_arr {t : CType} {n : Nat} {c : Qual} : vkind (some (.lv (.array t n) c)) = none := rfl
+@[simp] theorem vkind_agg {k : CompositeKind} {tag : String} {c : Qual} :
+    vkind (some (.lv (.composite k tag) c)) = none := rfl
+@[simp] theorem vkind_flt {k : FloatKind} {c : Qual} : vkind (some (.lv (.float k) c)) = none := rfl
+@[simp] theorem vkind_nv {t : CType} {a : Bool} : vkind (some (.lv t ⟨a, false⟩)) = none := vkind_none rfl
+@[simp] theorem vkind_rv {t : CType} : vkind (some (.rv t)) = none := rfl
+
+theorem vkind_some {c : Option Cl} {k : IntKind} (h : vkind c = some k) :
+    ∃ b, c = some (.lv (.int k) ⟨b, true⟩) := by
+  unfold vkind at h
+  split at h
+  · cases h; exact ⟨_, rfl⟩
+  · cases h
+
+/-- An lvalue that is not volatile, and a value, are converted without an
+access to a volatile object. -/
+theorem qconv_none {c : Option Cl} (h : vkind c = none) (r : SV × Mem × BFoot) :
+    qconv dm σ c r = (do
+      let w ← lift (lconv dm σ r.2.1 c r.1)
+      pure (w, r.2.1, { r.2.2 with rd := rdOf dm σ c r.1 ++ r.2.2.rd })) := by
+  simp only [qconv, vrdMem, vrdOf, h, List.nil_append]
+
+/-- A read of the volatile object of type `k` at `p` in the memory `m`
+(§6.3.2.1p2, §6.7.3p7): the value, and the memory with the access. -/
+def vget (k : IntKind) (m : Mem) (p : Pointer) : Except UB (Int × Mem) := do
+  let x ← readInt dm m k p
+  pure (x, emitEv m (.vread p.addr (dm.sizeOf k) x))
+
+/-- A store of the value `x` of the type `k` in the volatile object at `p`
+(§6.5.16.1p2, §6.7.3p7), one access: the memory after it. -/
+def vput (k : IntKind) (m : Mem) (p : Pointer) (x : Int) : Except UB Mem := do
+  let m' ← writeInt dm m k p x
+  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) x))
+
+/-- The store of a simple assignment to the volatile object of type `k` at
+`p` (§6.5.16.1p2): the value `v` converted to `k`, in one access; the value
+of the expression is the value stored, which is not read back
+(§6.5.16p3). -/
+def vasgn (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) := do
+  let m' ← vput dm k m p (dm.convert k v.toInt)
+  pure (.int (dm.convert k v.toInt), m')
+
+/-- The update of a compound assignment `E op= y` (`post` false), or of
+`E++` (`post` true, `y` 1), of the volatile object of type `k` at `p`, `y`
+of type `kr` (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2): the object is read in
+one access, and then written in one. -/
+def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : Mem) (p : Pointer)
+    (y : SV) : Except UB (SV × Mem) := do
+  let (old, m1) ← vget dm k m p
+  let res ← arithE dm aop k kr old y.toInt
+  let new := dm.convert k res
+  let m2 ← vput dm k m1 p new
+  pure (.int (if post then old else new), m2)
 
 /-- The integer kind of the value of an expression of the
 classification `c`, or `int`. -/
@@ -1065,6 +1274,60 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     let m' ← pstore dm σ m (.pointer q t') p (.ptr new)
     pure (.ptr (if post then old else new), m')
   | _ => pure (.int 0, m)
+
+/-- The memory after the implementation keeps the integer `x` in its own
+object at `stash`, an `unsigned long long` (`Elab.scratchVar`), if it does. -/
+def keepInt (stash : Option Pointer) (m : Mem) (x : Int) : Except Err Mem :=
+  match stash with
+  | some ps => lift (writeInt dm m .ullong ps (dm.convert .ullong x))
+  | none => .ok m
+
+/-- A compound assignment `E1 op= E2` (or `++` and `--`, with `E2` 1) to a
+volatile object of type `k` (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2), `E1` by
+`r1`, which gives the object, and `E2`, of type `kr`, by `r2`:
+- `E2` is evaluated first (the operands are unsequenced, §6.5.16p3), so that
+  a function it calls does not run between the read and the store
+  (§6.5.16.2p3). The implementation may keep its value (`keepInt`).
+- Then `E1` is evaluated, once, and gives the object, at `p`; it is read
+  once and written once (`vupd`).
+- The accesses of `E1`, the read of the object among them, must not clash
+  with those of `E2` (§6.5p2), nor the store touch a modification that is
+  pending (`qstore`, §6.5.16p3). -/
+def qvupd (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
+    (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (y, m1, fr) ← r2 m
+  let m2 ← keepInt dm stash m1 y.toInt
+  let (p, m3, fl) ← r1 m2
+  qstore dm σ (.int k) true (fun m => pure (p, m, fl)) (fun m => pure (y, m, fr))
+    (fun m p y => vupd dm k aop kr post m p y) m3
+
+/-- Whether an expression of the classification `c`, whose evaluation has
+an access to a volatile object if `b`, has one with its lvalue conversion
+(§5.1.2.3p2); `none` for one of a floating or a structure or union type. -/
+def volConv : Option Bool → Option Cl → Option Bool
+  | some b, some c =>
+    match c.vt with
+    | .int _ | .pointer .. => some (b || (vkind (some c)).isSome)
+    | _ => none
+  | _, _ => none
+
+/-- Whether one of two operands has a volatile access. -/
+def volOr : Option Bool → Option Bool → Option Bool
+  | some a, some b => some (a || b)
+  | _, _ => none
+
+/-- Whether an expression of the classification `c` has an integer type. -/
+def intCl (c : Option Cl) : Bool :=
+  match c.map Cl.vt with
+  | some (.int _) => true
+  | _ => false
+
+/-- Whether an expression of the classification `c` has a pointer type,
+converted from an array or not (§6.3.2.1p3). -/
+def ptrCl (c : Option Cl) : Bool :=
+  match c.map Cl.vt with
+  | some (.pointer ..) => true
+  | _ => false
 
 /-! ### Operations on floating types (§6.3.1.4, §6.3.1.5, §6.5.5, §6.5.6) -/
 

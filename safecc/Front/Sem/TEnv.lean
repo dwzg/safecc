@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.C.Interp
+import safecc.Front.Sem.Qual
 
 /-!
 # Extensions of the structure and union types
@@ -99,20 +100,22 @@ theorem nodup_of_eraseDups {α : Type} [BEq α] [LawfulBEq α] : ∀ (n : Nat) (
 
 /-- The members of the fragment as the core has them: the names and
 types of the members (§6.7.2.1p6, p7). -/
-def coreMembers (ms : List (String × CType × Bool)) : List Member :=
+def coreMembers (ms : List (String × CType × Qual)) : List Member :=
   ms.map fun m => { name := m.1, ty := m.2.1 }
 
 /-- The qualifiers the elaborator records of the members `ms` of the type
-`(k, tag)`, the last first: the `const` members (§6.7.3). -/
-def memberQs (k : CompositeKind) (tag : String) (ms : List (String × CType × Bool)) :
+`(k, tag)`, the last first: the qualified members (§6.7.3). -/
+def memberQs (k : CompositeKind) (tag : String) (ms : List (String × CType × Qual)) :
     List ((CompositeKind × String × String) × Bool × Bool) :=
-  (ms.filterMap fun m => if m.2.2 then some ((k, tag, m.1), true, false) else none).reverse
+  (ms.filterMap fun m => if m.2.2.const || m.2.2.volatile then
+    some ((k, tag, m.1), m.2.2.const, m.2.2.volatile) else none).reverse
 
-theorem memberQs_snoc (k : CompositeKind) (tag : String) (pms : List (String × CType × Bool))
-    (y : String) (ty : CType) (cq : Bool) :
+theorem memberQs_snoc (k : CompositeKind) (tag : String) (pms : List (String × CType × Qual))
+    (y : String) (ty : CType) (cq : Qual) :
     memberQs k tag (pms ++ [(y, ty, cq)]) =
-      (if cq then [((k, tag, y), true, false)] else []) ++ memberQs k tag pms := by
-  cases cq <;> simp [memberQs]
+      (if cq.const || cq.volatile then [((k, tag, y), cq.const, cq.volatile)] else []) ++
+        memberQs k tag pms := by
+  rcases cq with ⟨_ | _, _ | _⟩ <;> simp [memberQs]
 
 theorem define_nodup {dm : DataModel} {env E : TypeEnv} {d : CompositeDef}
     (h : TypeEnv.define dm env d = some E) : (d.members.map (·.name)).Nodup ∧ d.members ≠ [] := by

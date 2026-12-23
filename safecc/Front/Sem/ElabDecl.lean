@@ -203,11 +203,11 @@ theorem elabDirect_ptrArr {s : Elab.St} (hsz : SizeOk sz s) :
 
 /-- The elaborator, in the state `s`, gives the declarator `d` after
 specifiers of the type `base` the identifier `x` and the type `t`,
-`const`-qualified if `c`, and leaves the state as it is (§6.7.6). -/
+with the qualifiers `c`, and leaves the state as it is (§6.7.6). -/
 def DeclrAs (s : Elab.St) (base : QType) (d : Ast.Declarator) (x : String) (t : CType)
-    (c : Bool) : Prop :=
+    (c : Qual) : Prop :=
   ∀ n di s', elabDeclarator n base d s = .ok (di, s') →
-    s' = s ∧ di = { name := some x, ty := { ty := t, const := c } }
+    s' = s ∧ di = { name := some x, ty := { ty := t, const := c.const, volatile := c.volatile } }
 
 /-- Integer and pointer types and arrays of them, those of the objects
 the declarations of the fragment declare. -/
@@ -259,7 +259,7 @@ theorem ldirect_cases : ∀ {t t' : CType} (dd : Ast.DirectDecl) {x : String},
     · exact .inr ⟨_, _, rfl⟩
   | _, _, .none, _, h | _, _, .paren _, _, h | _, _, .func .., _, h => by simp [ldirect] at h
 
-theorem plainTy_ptrDecl : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
+theorem plainTy_ptrDecl : ∀ (ptrs : List (List String)) (t : CType) (c : Qual),
     plainTy t = true → plainTy (ptrDecl (t, c) ptrs).1 = true
   | [], _, _, h => h
   | _ :: qs, _, _, _ => plainTy_ptrDecl qs _ _ rfl
@@ -299,7 +299,7 @@ theorem alignedType_plain {t : CType} (ht : plainTy t = true) (s : Elab.St) :
   simp [alignedType, alignOf, e, get, getThe, MonadStateOf.get,
     StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
-theorem ptrDecl_scalar : ∀ (ptrs : List (List String)) (t : CType) (c : Bool),
+theorem ptrDecl_scalar : ∀ (ptrs : List (List String)) (t : CType) (c : Qual),
     scalarTy t = true → scalarTy (ptrDecl (t, c) ptrs).1 = true
   | [], _, _, h => h
   | _ :: qs, _, _, _ => ptrDecl_scalar qs _ _ rfl
@@ -371,12 +371,23 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
   · subst h; exact .inr ⟨_, rfl⟩
   · exact .inl h
 
-theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
-    {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true) (hi : unbrace i = .expr e)
-    (h : autoInit { ty := t, const := c' } (.var core) i s = .ok (r, s')) :
+/-- The store that initializes the object `core` of type `t` with `val`
+(`autoStores`): an access, if it is volatile, of integer type (§6.7.3p7). -/
+def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
+  match t, vol with
+  | .int k, true => .vstore k (.var core) val
+  | t, _ => .assign t (.var core) val
+
+@[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :
+    initStore t false core val = .assign t (.var core) val := by unfold initStore; split <;> simp_all
+
+theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
+    {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true)
+    (hvi : c'.volatile = true → ∃ k, t = .int k) (hi : unbrace i = .expr e)
+    (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([.expr (.assign t (.var core) val)], t) := by
+      r = ([.expr (initStore t c'.volatile core val)], t) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
@@ -402,10 +413,18 @@ theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i
   clear h1
   unfold autoStores at h
   revert h
+  cases hv : c'.volatile
+  rotate_left
+  · obtain ⟨k, rfl⟩ := hvi hv
+    intro h
+    simp [hv, resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨h4, rfl⟩
   cases t <;> simp only [scalarTy, Bool.false_eq_true] at ht <;> intro h <;>
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
       Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h
-  all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨h4, rfl⟩
+  all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨h4, by simp⟩
 /-! ## Initializer lists of arrays (§6.7.9p17–p21)
 
 The elaborator's leaves of a list of expressions for an array of scalars,
@@ -596,18 +615,18 @@ theorem objTy_isFunc {E : TypeEnv} {t : CType} (h : objTy E t = true) : isFunc t
 give the type `t0` (`hb`), of an object type of the fragment: as
 `elabDecl_prim`, for structure and union types too (§6.2.4p6, §6.7p7). -/
 theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
-    {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    {x : String} {t : CType} {c : Qual} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
+      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hl : 2 ≤ s.ids.length)
-    (hd : DeclrAs s { ty := t0, const := c0 } d x t c)
+    (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c)
     (hot : objTy s.tenv t = true) (hbf : lnoBits s.tenv fuel t = true)
     (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
     ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
       s.isGlobalName core = false ∧
       s' = { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false)
+        ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
         blocks := addBlock s.blocks core t } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
@@ -664,15 +683,15 @@ declaration specifiers of the fragment (`lbaseP`): the type of those,
 with that storage-class specifier, and nothing else (§6.7.1p2, §6.7.2p2,
 §6.7.3, §6.7.8p3). -/
 theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {t0 : CType} {c0 : Bool} {n : Nat} {s s' : Elab.St}
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {t0 : CType} {c0 : Qual} {n : Nat} {s s' : Elab.St}
     {info : SpecInfo} {k : String} (hk : (k == "_Thread_local") = false)
     (hb : lbaseP st td specs ptrs = some (t0, c0))
     (hst : ∀ tg k c, st tg = some (k, c) →
       s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
     (htd : TdOk td s.ids)
     (h : elabSpecs n (.storage k :: specs) s = .ok (info, s')) :
-    s' = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some k } := by
+    s' = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some k } := by
   cases n with
   | zero => rw [elabSpecs] at h; exact absurd h err_ok
   | succ n =>
@@ -690,7 +709,7 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
       · cases h
       rename_i R rs hf
       obtain ⟨r, s1⟩ := rs
-      refine (fun H => ?_) (enumSpecs_loop (q := { ty := tInt }) (fun b => rfl) ?_ specs c0 hen _ r s1
+      refine (fun H => ?_) (enumSpecs_loop (q := { ty := tInt }) (.of (fun b => rfl) (fun b => rfl)) ?_ specs c0 hen _ r s1
         rfl hf)
       · obtain ⟨rfl, rfl⟩ := H
         simp [pure, StateT.pure, Except.pure, PrimCount.total, tInt] at h
@@ -708,14 +727,14 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
           · simp only [hi, Bool.not_false, ↓reduceIte] at hs
             exact absurd hs errBind_ok
     · rw [forIn_yield _ _ specStep] at h
-      · rw [specStep_fold specs _ _ _ hp] at h
+      · rw [specStep_fold specs _ _ _ _ hp] at h
         obtain ⟨ht, hz, -, hl⟩ := primTy_type hk
         simp [ht, hz, hl, pure, StateT.pure, Except.pure] at h
         exact ⟨h.2.symm, h.1.symm⟩
       · intro x hx b s
-        obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+        obtain ⟨k, rfl⟩ | rfl | rfl := primSpecs_mem hp hx <;> rfl
     · have ht := hst _ _ _ htg
-      rw [suSpecs_loop (q := { ty := .composite k core }) (fun b => rfl) (fun b hb' => ?_) specs c0
+      rw [suSpecs_loop (q := { ty := .composite k core }) (.of (fun b => rfl) (fun b => rfl)) (fun b hb' => ?_) specs c0
         hsu _ rfl] at h
       · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
         exact ⟨h.2.symm, h.1.symm⟩
@@ -723,7 +742,7 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
         simp [hb', lookupTag, ht, get, getThe, MonadStateOf.get, StateT.get, bind,
           StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
     · obtain ⟨ht, hf, -⟩ := htd y _ _ hty
-      rw [tdSpecs_loop (q := { ty := t0, const := c' }) (fun b => rfl) (fun b hb' => ?_) specs c hy
+      rw [tdSpecs_loop (q := { ty := t0, const := c'.const, volatile := c'.volatile }) (.of (fun b => rfl) (fun b => rfl)) (fun b hb' => ?_) specs c hy
         _ rfl] at h
       · have hl : (t0 == .float .longDouble) = false := by
           cases t0 <;> simp_all
@@ -732,27 +751,27 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
       · simp [hb', lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
           Except.bind, pure, StateT.pure, Except.pure]
   · rw [forIn_yield _ _ specStep] at h
-    · rw [specStep_fold specs _ _ _ hp] at h
+    · rw [specStep_fold specs _ _ _ _ hp] at h
       have ht : (({} : PrimCount).add "void").type = .ok .void := rfl
       have hz : (({} : PrimCount).add "void").total ≠ 0 := by decide
       simp [ht, hz, pure, StateT.pure, Except.pure] at h
       exact ⟨h.2.symm, h.1.symm⟩
     · intro x hx b s
-      obtain ⟨k, rfl⟩ | rfl := primSpecs_mem hp hx <;> rfl
+      obtain ⟨k, rfl⟩ | rfl | rfl := primSpecs_mem hp hx <;> rfl
 
 /-- A typedef declaration (§6.7.8) of one declarator without an
 initializer, whose other specifiers give the type `t0` and leave the state `s0` (`hb`): the
 elaborator binds its identifier, in the innermost scope, to the type
 the declarator gives (§6.7.8p3), and does nothing else. -/
 theorem elabDecl_tdefAt {specs : List Ast.Spec} {d : Ast.Declarator}
-    {x : String} {t : CType} {c : Bool} {s s0 s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    {x : String} {t : CType} {c : Qual} {s s0 s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
     (hb : ∀ info s1, elabSpecs fuel (.storage "typedef" :: specs) s = .ok (info, s1) →
-      s1 = s0 ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
-    (hd : ∀ n di s2, elabDeclarator n { ty := t0, const := c0 } d s0 = .ok (di, s2) →
-      s2 = s0 ∧ di.name = some x ∧ di.ty = { ty := t, const := c })
+      s1 = s0 ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "typedef" })
+    (hd : ∀ n di s2, elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } d s0 = .ok (di, s2) →
+      s2 = s0 ∧ di.name = some x ∧ di.ty = { ty := t, const := c.const, volatile := c.volatile })
     (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨d, none⟩]) s = .ok (out, s')) :
     out = [] ∧
-      s' = { s0 with ids := bindIds s0.ids x (.typedef ⟨t, c, false⟩) } := by
+      s' = { s0 with ids := bindIds s0.ids x (.typedef ⟨t, c.const, c.volatile⟩) } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get,
     pure, StateT.pure, Except.pure] at h
@@ -786,25 +805,25 @@ theorem elabDecl_tdefAt {specs : List Ast.Spec} {d : Ast.Declarator}
 /-- `elabDecl_tdefAt`, where the declaration specifiers leave the state
 as it is. -/
 theorem elabDecl_tdef {specs : List Ast.Spec} {d : Ast.Declarator}
-    {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    {x : String} {t : CType} {c : Qual} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
     (hb : ∀ n info s1, elabSpecs n (.storage "typedef" :: specs) s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0 }, storage := some "typedef" })
-    (hd : ∀ n di s2, elabDeclarator n { ty := t0, const := c0 } d s = .ok (di, s2) →
-      s2 = s ∧ di.name = some x ∧ di.ty = { ty := t, const := c })
+      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := some "typedef" })
+    (hd : ∀ n di s2, elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } d s = .ok (di, s2) →
+      s2 = s ∧ di.name = some x ∧ di.ty = { ty := t, const := c.const, volatile := c.volatile })
     (h : elabDecl (.decl (.storage "typedef" :: specs) [⟨d, none⟩]) s = .ok (out, s')) :
     out = [] ∧
-      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, c, false⟩) } :=
+      s' = { s with ids := bindIds s.ids x (.typedef ⟨t, c.const, c.volatile⟩) } :=
   elabDecl_tdefAt (fun info s1 h1 => hb fuel info s1 h1) hd h
 
 /-- The initialization of a structure or union object with an expression
 of its type: its value, converted as for assignment, is stored in the
 object (§6.7.9p13). -/
-theorem autoInit_comp {k : CompositeKind} {tag : String} {c' : Bool} {core : Ident} {e : Ast.Expr}
+theorem autoInit_comp {k : CompositeKind} {tag : String} {c' : Qual} {core : Ident} {e : Ast.Expr}
     {s s' : Elab.St} {r : List Stmt × CType}
-    (h : autoInit { ty := .composite k tag, const := c' } (.var core) (.expr e) s = .ok (r, s')) :
+    (h : autoInit { ty := .composite k tag, const := c'.const, volatile := c'.volatile } (.var core) (.expr e) s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo (.composite k tag) { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([.expr (.assign (.composite k tag) (.var core) val)], .composite k tag) := by
+      r = ([.expr (initStore (.composite k tag) c'.volatile core val)], .composite k tag) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s3⟩, h1, h⟩ := bind_ok.1 h
@@ -823,10 +842,10 @@ theorem autoInit_comp {k : CompositeKind} {tag : String} {c' : Bool} {core : Ide
   obtain ⟨⟨⟨leaves', picks⟩, s6⟩, h6, h5⟩ := bind_ok.1 h5
   obtain ⟨h0, rfl⟩ := resolveUnions_none (fun l hl => by simp at hl; subst hl; rfl) h6
   cases h0
-  simp [completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
-      Except.pure, assignEV_plain, List.forIn_cons, List.forIn_nil] at h5
-  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h5
-  exact ⟨h4, rfl⟩
+  cases hv : c'.volatile <;>
+    simp [hv, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h5 <;>
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h5 <;> exact ⟨h4, rfl⟩
 
 /-- The initializer `i` of an object of type `t` is the expression `e`:
 for a scalar, perhaps in braces (§6.7.9p11); for a structure or union,
@@ -843,14 +862,14 @@ theorem ExprInit.not_func {t : CType} {i : Ast.Init} {e : Ast.Expr} (h : ExprIni
 /-- The initialization of a scalar, structure or union object with an
 expression: its value, converted as for assignment, stored in the object
 (§6.7.9p11, p13). -/
-theorem autoInit_expr {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
-    {s s' : Elab.St} {r : List Stmt × CType} (hi : ExprInit t i e)
-    (h : autoInit { ty := t, const := c' } (.var core) i s = .ok (r, s')) :
+theorem autoInit_expr {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
+    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → ∃ k, t = .int k) (hi : ExprInit t i e)
+    (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([.expr (.assign t (.var core) val)], t) := by
+      r = ([.expr (initStore t c'.volatile core val)], t) := by
   rcases hi with ⟨ht, hi⟩ | ⟨⟨k, tag, rfl⟩, rfl⟩
-  · exact autoInit_scalar ht hi h
+  · exact autoInit_scalar ht hvi hi h
   · exact autoInit_comp h
 
 /-- What reaching the declaration of `x` elaborates to (`Elab.declInit`):
@@ -898,23 +917,23 @@ the type `t0`: as `elabDecl_auto`, for structure and union types too, and
 for an array of unknown size, whose type the initializer completes
 (`T`, §6.7.9p22, p23). -/
 theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
-    {x : String} {t : CType} {c : Bool} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+    {x : String} {t : CType} {c : Qual} {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
+      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hl : 2 ≤ s.ids.length)
-    (hd : DeclrAs s { ty := t0, const := c0 } d x t c)
+    (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c)
     (hfn : isFunc t = false) {i : Ast.Init}
     (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧ ∃ stmts T s3,
-      autoInit { ty := t, const := c } (.var core) i { s with
+      autoInit { ty := t, const := c.const, volatile := c.volatile } (.var core) i { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } =
+        ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } =
         .ok ((stmts, T), s3) ∧
       out = [litSel x (seqs stmts) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ∧
       s' = { s4 with
-        ids := bindIds s4.ids x (.var core ⟨T, c, false⟩ false)
+        ids := bindIds s4.ids x (.var core ⟨T, c.const, c.volatile⟩ false)
         blocks := addBlock s4.blocks core T } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
@@ -974,25 +993,25 @@ theorem elabDecl_baseAuto {specs : List Ast.Spec} {d : Ast.Declarator}
 /-- A declaration with an expression as initializer, in a block, whose
 specifiers give the type `t0`: as `elabDecl_primI`, for structure and
 union types too (§6.2.1p7, §6.7.9p11, p13). -/
-theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {t : CType} {c : Bool}
-    {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Bool}
+theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String} {t : CType} {c : Qual}
+    {s s' : Elab.St} {out : List Stmt} {t0 : CType} {c0 : Qual}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
-      s1 = s ∧ info = { ty := { ty := t0, const := c0 } })
-    (hd : DeclrAs s { ty := t0, const := c0 } d x t c) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hi : ExprInit t i e)
+      s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
+    (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c) (hl : 2 ≤ s.ids.length)
+    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → ∃ k, t = .int k) (hi : ExprInit t i e)
     (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,
       elabExpr n e { s with
         used := core :: s.used
-        ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
+        ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s3) ∧
-      out = [litSel x (.expr (.assign t (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
+      out = [litSel x (.expr (initStore t c.volatile core val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
-          ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
+          ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } ∧
       s' = { s4 with
-        ids := bindIds s4.ids x (.var core ⟨t, c, false⟩ false)
+        ids := bindIds s4.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
         blocks := addBlock s4.blocks core t } := by
   unfold elabDecl elabDeclarators at h
   simp only [bind, StateT.bind, Except.bind, atFileScope, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure] at h
@@ -1029,7 +1048,7 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
   obtain ⟨⟨⟨stmts, ty'⟩, s9⟩, h9, h4⟩ := bind_ok.1 h4
   obtain ⟨stmts0, s90, h9, hst9, hs9⟩ := declInit_ok h9
   dsimp only at h9 hst9
-  obtain ⟨N, v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_expr hi h9
+  obtain ⟨N, v0, s10, v, s11, val, h10, h11, h12, he9⟩ := autoInit_expr hvi hi h9
   simp only [Prod.mk.injEq] at he9
   obtain ⟨rfl, hty⟩ := he9
   subst ty'
@@ -1053,85 +1072,68 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
       obtain ⟨rfl, rfl⟩ := h <;>
       exact ⟨by rw [hst9]; rfl, s9, by simpa [bindIds, hids] using hs9, by simp [bindIds, addBlock, hi9, hb9]⟩
 
-theorem constSpecs_mem' : ∀ (ss : List Ast.Spec), constSpecs ss = true → ∀ y ∈ ss, y = .qual "const"
-  | [], _, y, hy => by cases hy
-  | z :: ss, h, y, hy => by
-    have : z = .qual "const" ∧ constSpecs ss = true := by
-      unfold constSpecs at h; split at h <;> simp_all
+theorem qualSpecs_mem' : ∀ (ss : List Ast.Spec) (c : Qual), qualSpecs ss = some c → ∀ y ∈ ss, ∃ q, y = .qual q
+  | [], _, _, y, hy => by cases hy
+  | z :: ss, c, h, y, hy => by
+    obtain ⟨q, _, c2, rfl, -, h', -⟩ := qualSpecs_cons h
     rcases List.mem_cons.1 hy with rfl | hy
-    · exact this.1
-    · exact constSpecs_mem' ss this.2 y hy
+    · exact ⟨q, rfl⟩
+    · exact qualSpecs_mem' ss c2 h' y hy
 
-theorem suSpecs_mem' : ∀ (ss : List Ast.Spec) (r : Bool × String × Bool), suSpecs ss = some r →
-    ∀ y ∈ ss, y = .qual "const" ∨ ∃ u tag, y = .suRef u tag
+theorem suSpecs_mem' : ∀ (ss : List Ast.Spec) (r : Bool × String × Qual), suSpecs ss = some r →
+    ∀ y ∈ ss, (∃ q, y = .qual q) ∨ ∃ u tag, y = .suRef u tag
   | [], _, _, y, hy => by cases hy
   | z :: ss, r, h, y, hy => by
-    have : (∃ u tag, z = .suRef u tag ∧ constSpecs ss = true) ∨
-        (z = .qual "const" ∧ ∃ r', suSpecs ss = some r') := by
-      unfold suSpecs at h
-      split at h
-      · cases h
-      · rename_i u tag ss' heq
-        simp only [List.cons.injEq] at heq
-        obtain ⟨rfl, rfl⟩ := heq
-        split at h
-        · rename_i hc; exact .inl ⟨u, tag, rfl, hc⟩
-        · cases h
-      · rename_i ss' heq
-        simp only [List.cons.injEq] at heq
-        obtain ⟨rfl, rfl⟩ := heq
-        obtain ⟨r', hr', -⟩ := Option.map_eq_some_iff.1 h
-        exact .inr ⟨rfl, r', hr'⟩
-      · cases h
-    rcases List.mem_cons.1 hy with rfl | hy
-    · rcases this with ⟨u, tag, rfl, -⟩ | ⟨rfl, -⟩
-      · exact .inr ⟨u, tag, rfl⟩
-      · exact .inl rfl
-    · rcases this with ⟨u, tag, -, hc⟩ | ⟨-, r', hr⟩
-      · exact .inl (constSpecs_mem' ss hc y hy)
-      · exact suSpecs_mem' ss r' hr y hy
-theorem tdSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Bool), tdSpecs ss = some r →
-    ∀ y ∈ ss, y = .qual "const" ∨ ∃ x, y = .typedefName x
+    rcases suSpecs_cons h with ⟨u, tag, c, rfl, hc, -⟩ | ⟨q, _, r', rfl, -, h', -⟩ <;>
+      rcases List.mem_cons.1 hy with rfl | hy
+    · exact .inr ⟨u, tag, rfl⟩
+    · exact .inl (qualSpecs_mem' ss c hc y hy)
+    · exact .inl ⟨q, rfl⟩
+    · exact suSpecs_mem' ss r' h' y hy
+
+theorem tdSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Qual), tdSpecs ss = some r →
+    ∀ y ∈ ss, (∃ q, y = .qual q) ∨ ∃ x, y = .typedefName x
   | [], _, h, _, _ => by simp [tdSpecs] at h
   | z :: ss, r, h, y, hy => by
-    rcases tdSpecs_cons h with ⟨x, rfl, hc, -⟩ | ⟨r', rfl, hr, -⟩ <;>
+    rcases tdSpecs_cons h with ⟨x, c, rfl, hc, -⟩ | ⟨q, _, r', rfl, -, hr, -⟩ <;>
       rcases List.mem_cons.1 hy with rfl | hy
     · exact .inr ⟨x, rfl⟩
-    · exact .inl (constSpecs_mem' ss hc y hy)
-    · exact .inl rfl
+    · exact .inl (qualSpecs_mem' ss c hc y hy)
+    · exact .inl ⟨q, rfl⟩
     · exact tdSpecs_mem' ss r' hr y hy
 
-theorem enumSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Bool), enumSpecs ss = some r →
-    ∀ y ∈ ss, y = .qual "const" ∨ ∃ tag, y = .enumRef tag
+theorem enumSpecs_mem' : ∀ (ss : List Ast.Spec) (r : String × Qual), enumSpecs ss = some r →
+    ∀ y ∈ ss, (∃ q, y = .qual q) ∨ ∃ tag, y = .enumRef tag
   | [], _, h, _, _ => by simp [enumSpecs] at h
   | z :: ss, r, h, y, hy => by
-    rcases enumSpecs_cons h with ⟨tag, rfl, hc, -⟩ | ⟨r', rfl, h', -⟩
-    · rcases List.mem_cons.1 hy with rfl | hy
-      · exact .inr ⟨tag, rfl⟩
-      · exact .inl (constSpecs_mem' ss hc y hy)
-    · rcases List.mem_cons.1 hy with rfl | hy
-      · exact .inl rfl
-      · exact enumSpecs_mem' ss r' h' y hy
+    rcases enumSpecs_cons h with ⟨x, c, rfl, hc, -⟩ | ⟨q, _, r', rfl, -, hr, -⟩ <;>
+      rcases List.mem_cons.1 hy with rfl | hy
+    · exact .inr ⟨x, rfl⟩
+    · exact .inl (qualSpecs_mem' ss c hc y hy)
+    · exact .inl ⟨q, rfl⟩
+    · exact enumSpecs_mem' ss r' hr y hy
 
 /-- The specifiers of a declaration of the fragment are type specifiers
-and `const`. -/
+and qualifiers. -/
 theorem lbase_mem {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Bool)} {specs : List Ast.Spec}
-    {ptrs : List (List String)} {r : CType × Bool} {x : Ast.Spec} (h : lbaseP st td specs ptrs = some r)
+    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
+    {ptrs : List (List String)} {r : CType × Qual} {x : Ast.Spec} (h : lbaseP st td specs ptrs = some r)
     (hx : x ∈ specs) :
-    (∃ k, x = .prim k) ∨ x = .qual "const" ∨ (∃ u tag, x = .suRef u tag) ∨
+    (∃ k, x = .prim k) ∨ (∃ q, x = .qual q) ∨ (∃ u tag, x = .suRef u tag) ∨
       (∃ y, x = .typedefName y) ∨ ∃ tag, x = .enumRef tag := by
   rcases r with ⟨t0, c0⟩
   rcases lbaseP_cases h with h | ⟨-, hp, -, -⟩
   rotate_left
-  · rcases primSpecs_mem hp hx with h | h
+  · rcases primSpecs_mem hp hx with h | rfl | rfl
     · exact .inl h
-    · exact .inr (.inl h)
+    · exact .inr (.inl ⟨_, rfl⟩)
+    · exact .inr (.inl ⟨_, rfl⟩)
   rcases lbase_cases h with ⟨ks, k, hp, -, -⟩ | ⟨u, tag, k, core, hs, -, -, -⟩ |
     ⟨y, c, c', -, -, hy, -, -⟩ | ⟨tag, -, he, -⟩
-  · rcases primSpecs_mem hp hx with h | h
+  · rcases primSpecs_mem hp hx with h | rfl | rfl
     · exact .inl h
-    · exact .inr (.inl h)
+    · exact .inr (.inl ⟨_, rfl⟩)
+    · exact .inr (.inl ⟨_, rfl⟩)
   · rcases suSpecs_mem' specs _ hs x hx with h | h
     · exact .inr (.inl h)
     · exact .inr (.inr (.inl h))
@@ -1171,6 +1173,8 @@ on where it is. -/
 
 theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFree σ n t := by
   induction n generalizing t <;> simp [constFree, *]
+
+@[simp] theorem aggFree_erase : aggFree σ.erase = aggFree σ := aggFree_congr rfl rfl
 
 theorem castCl_erase : castCl σ.erase = castCl σ := by
   unfold castCl; rw [PEnv.erase_tds]; rfl
@@ -1266,7 +1270,7 @@ theorem qty_lit_erase {specs : List Ast.Spec} {d : Ast.Declarator} {items : List
     (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
       qtyTab dm σ.erase items = qtyTab dm σ items) :
     qty dm σ.erase (.compound (.mk specs d) items b) = qty dm σ (.compound (.mk specs d) items b) := by
-  refine qty_lit_congr (σ := σ) (σ' := σ.erase) (fun y => ?_) rfl rfl nullConst_erase voidNull_erase ih
+  refine qty_lit_congr (σ := σ) (σ' := σ.erase) (fun y => ?_) rfl rfl rfl nullConst_erase voidNull_erase ih
   simp only [PEnv.erase_ids]
   rcases σ.ids y with _ | d
   · rfl
@@ -1278,8 +1282,13 @@ set_option maxHeartbeats 1000000 in
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
-    (motive_3 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_3 := fun e => volIn dm σ.erase e = volIn dm σ e)
+    (motive_4 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
+    | (rw [volIn, volIn]; simp_all; done)
+    | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
+    | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
+    | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
     -- a compound literal
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
@@ -1307,7 +1316,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
 theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, qtyArgs_erase as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, aggFree_erase, qtyArgs_erase as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
@@ -1322,14 +1331,14 @@ theorem pcondOk_erase : pcondOk dm σ.erase = pcondOk dm σ := by
   funext e; simp [pcondOk, qty_erase]
 
 
-theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Bool) :
+theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Qual) :
     (σ.bind x (.obj t c default)).erase = σ.erase.bind x (.obj t c default) := by
   simp only [PEnv.erase, PEnv.bind]
   congr 1
   funext y
   split <;> rfl
 
-theorem PEnv.erase_bind_erase (σ : PEnv) (x : String) (t : CType) (c : Bool) :
+theorem PEnv.erase_bind_erase (σ : PEnv) (x : String) (t : CType) (c : Qual) :
     (σ.erase.bind x (.obj t c default)).erase = (σ.bind x (.obj t c default)).erase := by
   simp only [PEnv.erase, PEnv.bind]
   congr 1
@@ -1338,7 +1347,7 @@ theorem PEnv.erase_bind_erase (σ : PEnv) (x : String) (t : CType) (c : Bool) :
   · rfl
   · simp [Option.map_map, Function.comp_def, PDen.erase_erase]
 
-theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Bool) (p : Pointer) :
+theorem PEnv.erase_bind_obj (σ : PEnv) (x : String) (t : CType) (c : Qual) (p : Pointer) :
     (σ.bind x (.obj t c p)).erase = (σ.bind x (.obj t c default)).erase := by
   simp only [PEnv.erase, PEnv.bind]
   congr 1
@@ -1414,7 +1423,7 @@ theorem tagsS_erase (σ : PEnv) (st : Ast.Stmt) : tagsS dm σ.erase st = (tagsS 
 
 theorem ldeclOk_erase {x : String} {t : CType} : ldeclOk dm σ.erase x t = ldeclOk dm σ x t := rfl
 
-theorem ltagItem_eq {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Bool × Option Ast.Init)}
+theorem ltagItem_eq {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType × Qual × Option Ast.Init)}
     (h : ltagItem dm σ d = some (σ1, o)) : σ1 = σ.withTy σ1 := by
   have h2 := ltagItem_withTy dm σ σ d (.refl σ)
   rw [PEnv.withTy_self, h] at h2
@@ -1435,12 +1444,22 @@ theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = lin
 
 theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = linitIOk dm σ t i := by
   cases i with
-  | expr e => exact linitOk_erase
+  | expr e => simp only [linitIOk, linitOk_erase, qty_erase, aggFree_erase]
   | list items b =>
     have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
-    simp only [linitIOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome]
+    simp only [linitIOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
+      qty_erase, aggFree_erase]
     rw [e]
     rfl
+
+theorem volId_erase (x : String) : σ.erase.volId x = σ.volId x := by
+  unfold PEnv.volId
+  simp only [PEnv.erase_ids]
+  rcases σ.ids x with _ | (_ | _ | _ | _) <;> rfl
+
+theorem linitDOk_erase {x : String} {t : CType} {i : Ast.Init} :
+    linitDOk dm σ.erase x t i = linitDOk dm σ x t i := by
+  simp only [linitDOk, linitIOk_erase, volId_erase]
 
 /-- A declaration of an object with static storage duration does not
 depend on where the objects in scope are, but for its own. -/
@@ -1516,9 +1535,9 @@ theorem lstmtOk_erase : ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm σ.erase st 
       rw [PEnv.erase_tags, PEnv.erase_bits, PEnv.erase_ecsIn, ldeclOk_erase,
         ← pcondOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)),
         ← peffOk_erase (σ := σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)),
-        ← linitIOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
+        ← linitDOk_erase (σ := σ.enter.erase.bind x (.obj t k default)),
         ← lstmtOk_erase (σ.enter.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)) b, e1, e1,
-        pcondOk_erase, peffOk_erase, linitIOk_erase,
+        pcondOk_erase, peffOk_erase, linitDOk_erase,
         lstmtOk_erase (σ.enter.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) k default)) b]
     · rfl
 
@@ -1538,8 +1557,8 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
         ← litemsOk_erase (σ.erase.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default)) rest,
         PEnv.erase_bind_erase,
         litemsOk_erase (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some e)) c default)) rest,
-        ← linitIOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
-        linitIOk_erase]
+        ← linitDOk_erase (σ := σ.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
+        linitDOk_erase]
     · rename_i hn
       rw [ltagItem_erase]
       rcases ltagItem dm σ d with _ | ⟨σ1, _ | ⟨x, t, c, _ | e⟩⟩
@@ -1568,8 +1587,8 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
           ← litemsOk_erase (σ1.erase.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default)) rest,
           PEnv.erase_bind_erase,
           litemsOk_erase (σ1.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some e)) c default)) rest,
-          ← linitIOk_erase (σ := σ1.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
-          linitIOk_erase]
+          ← linitDOk_erase (σ := σ1.erase.bind x (.obj t c default)), PEnv.erase_bind_erase,
+          linitDOk_erase]
 end
 
 /-- A declaration of block items of the fragment that declares an
@@ -1612,7 +1631,7 @@ theorem lstmtOk_forDecl {d : Ast.Decl} {c st : Option Ast.Expr} {b : Ast.Stmt}
 
 /-- The block items after a declaration are of the fragment wherever
 its object is. -/
-theorem litemsOk_bind {x : String} {t : CType} {c : Bool} (p : Pointer)
+theorem litemsOk_bind {x : String} {t : CType} {c : Qual} (p : Pointer)
     {items : List Ast.BlockItem} :
     litemsOk dm (σ.bind x (.obj t c p)) items = litemsOk dm (σ.bind x (.obj t c default)) items := by
   rw [← litemsOk_erase, PEnv.erase_bind_obj, litemsOk_erase]
@@ -1634,11 +1653,11 @@ theorem linitOk_cases {t : CType} {e : Ast.Expr} (h : linitOk dm σ t e = true) 
 
 /-- The initializer of a declaration is of the fragment wherever its
 object is. -/
-theorem linitOk_bind {x : String} {t t' : CType} {c : Bool} (p : Pointer) {e : Ast.Expr} :
+theorem linitOk_bind {x : String} {t t' : CType} {c : Qual} (p : Pointer) {e : Ast.Expr} :
     linitOk dm (σ.bind x (.obj t c p)) t' e = linitOk dm (σ.bind x (.obj t c default)) t' e := by
   rw [← linitOk_erase, PEnv.erase_bind_obj, linitOk_erase]
 
-theorem linitIOk_bind {x : String} {t t' : CType} {c : Bool} (p : Pointer) {i : Ast.Init} :
+theorem linitIOk_bind {x : String} {t t' : CType} {c : Qual} (p : Pointer) {i : Ast.Init} :
     linitIOk dm (σ.bind x (.obj t c p)) t' i = linitIOk dm (σ.bind x (.obj t c default)) t' i := by
   rw [← linitIOk_erase, PEnv.erase_bind_obj, linitIOk_erase]
 

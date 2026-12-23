@@ -614,7 +614,7 @@ theorem elabEffQ (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat}
   rw [peffOk, hu] at hok
   have hok' : (qty dm σ e).isSome = true := by
     rcases Bool.or_eq_true_iff.1 hok with h | h
-    · exact h
+    · exact (Bool.and_eq_true_iff.1 h).1
     · exact absurd (vcallOk_call h) hcl
   obtain ⟨cl, hq⟩ := Option.isSome_iff_exists.1 hok'
   obtain ⟨k, -, -, -, hr⟩ := QResB.rval hs hc ha hq (elab_peff hs hc e _ ha hq h1) h2

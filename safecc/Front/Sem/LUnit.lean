@@ -136,7 +136,7 @@ end
 
 theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
-    {r : Option (String × CType × Bool × Option Ast.Init)}
+    {r : Option (String × CType × Qual × Option Ast.Init)}
     (h : ltagStatic dm σ pre u tag members ds = some (σ1, r)) :
     ldefineT dm σ u tag members = some σ1 ∧ ds ≠ [] ∧ ∃ r', r = some r' ∧
       ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl (pre ++ [.suRef u (tagOf tag)]) ds) = some r' ∧
@@ -203,7 +203,7 @@ theorem fwdFile_ids {σ σ1 : PEnv} {k : CompositeKind} {x : String}
   all_goals first | (cases h; done) | (cases h; exact ⟨rfl, rfl, rfl⟩)
 
 theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
-    {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
+    {r : Option (String × CType × Qual × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     (∃ u x, dcl = .decl [.suRef u x] [] ∧ r = none ∧
       σ.fwdFile (if u then .union else .struct) x = some σ1) ∨
     ∃ u tag members ds pre, SuPre pre ∧ ldefineT dm σ u tag members = some σ1 ∧
@@ -255,14 +255,14 @@ theorem ltagDecl_some {σ σ1 : PEnv} {dcl : Ast.Decl}
   · cases h
 
 theorem ltagDecl_ids {σ σ1 : PEnv} {dcl : Ast.Decl}
-    {r : Option (String × CType × Bool × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
+    {r : Option (String × CType × Qual × Option Ast.Init)} (h : ltagDecl dm σ dcl = some (σ1, r)) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
   rcases ltagDecl_some h with ⟨_, _, _, _, h2⟩ | ⟨u, tag, members, ds, _, _, h2, _⟩
   · exact fwdFile_ids h2
   · exact (ldefineT_ids h2).imp id (.imp id (·.1))
 
 theorem lenumObj_some {σ σ1 : PEnv} {dcl : Ast.Decl}
-    {r : String × CType × Bool × Option Ast.Init} (h : lenumObj dm σ dcl = some (σ1, r)) :
+    {r : String × CType × Qual × Option Ast.Init} (h : lenumObj dm σ dcl = some (σ1, r)) :
     ∃ o items c d, dcl = .decl [.enum o items c] [d] ∧
       lenumDecl dm σ (.decl [.enum o items c] []) = some σ1 ∧
       (lenumDeclIds (.decl [.enum o items c] [])).all (fun y => (σ.ids y).isNone) = true ∧
@@ -282,7 +282,7 @@ theorem lenumObj_some {σ σ1 : PEnv} {dcl : Ast.Decl}
     · cases h
   · cases h
 
-theorem ltdefAgain_eq {σ : PEnv} {x : String} {t : CType} {c : Bool}
+theorem ltdefAgain_eq {σ : PEnv} {x : String} {t : CType} {c : Qual}
     (h : ltdefAgain σ x t c = true) : σ.ids x = some (.tdef t c) := by
   unfold ltdefAgain at h
   split at h
@@ -292,7 +292,7 @@ theorem ltdefAgain_eq {σ : PEnv} {x : String} {t : CType} {c : Bool}
     exact he
   · cases h
 
-theorem ltagTdef_ids {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {c : Bool}
+theorem ltagTdef_ids {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltagTdef dm σ dcl = some (σ1, x, t, c)) :
     σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
   unfold ltagTdef at h
@@ -374,13 +374,13 @@ theorem lupd_names (x : String) (C : CType) (init : Option Ast.Init) (σ' : PEnv
 those of `σ`, or those after the definition of the structure or union
 type the declaration defines (§6.7.2.3p6). -/
 def LObjDecl (dm : DataModel) (σ : PEnv) (dcl : Ast.Decl) (σ1 : PEnv)
-    (r : String × CType × Bool × Option Ast.Init × Bool) : Prop :=
+    (r : String × CType × Qual × Option Ast.Init × Bool) : Prop :=
   lprotoOf σ.stags σ.tds dcl = none ∧
     ((lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl = some r ∧ σ1 = σ) ∨
       (lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl = none ∧ r.2.2.2.2 = false ∧
         ltagDecl dm σ dcl = some (σ1, some (r.1, r.2.1, r.2.2.1, r.2.2.2.1))))
 
-theorem LObjDecl.ids {σ σ1 : PEnv} {dcl : Ast.Decl} {r : String × CType × Bool × Option Ast.Init × Bool}
+theorem LObjDecl.ids {σ σ1 : PEnv} {dcl : Ast.Decl} {r : String × CType × Qual × Option Ast.Init × Bool}
     (h : LObjDecl dm σ dcl σ1 r) : σ1.ids = σ.ids ∧ σ1.ret = σ.ret ∧ σ1.call = σ.call := by
   rcases h.2 with ⟨_, rfl⟩ | ⟨_, _, h⟩
   · exact ⟨rfl, rfl, rfl⟩
@@ -392,7 +392,7 @@ variable {frame : String → Nat} {ptrs : String → Pointer}
 (`lnewObj`), or another declaration of the object it denotes
 (`lredecl`, §6.2.2p2, §6.7p4, §6.2.7p3). -/
 theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String} {t : CType}
-    {c : Bool} {init : Option Ast.Init} {ext : Bool}
+    {c : Qual} {init : Option Ast.Init} {ext : Bool}
     (h : lobjDecl dm ptrs σ os x t c init ext = some (σ1, os1)) :
     (σ.ids x = none ∧
       ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init else lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))
@@ -402,7 +402,7 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
       lknown os x = false ∧
       σ1 = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) c (ptrs x)) ∧
       os1 = os ++ [({ name := x, ty := ldim dm (σ.ecsIn x) σ.tags σ.bits t init, init := init,
-                      σ := σ.bind x (.obj t c (ptrs x)), const := c }, !ext)]) ∨
+                      σ := σ.bind x (.obj t c (ptrs x)), const := c.const, volatile := c.volatile }, !ext)]) ∨
     (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) = true ∧
       ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init
         else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))) = true ∧
@@ -715,7 +715,7 @@ object at its pointer (§6.2.1p7); it is of the fragment once complete
 (§6.7.9p22) and the initializer is of the fragment; and its identifier
 is no name of the implementation. -/
 def AccOk1 (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (p : LObj × Bool) : Prop :=
-  σ.ids p.1.name = some (.obj p.1.ty p.1.const (ptrs p.1.name)) ∧
+  σ.ids p.1.name = some (.obj p.1.ty p.1.qual (ptrs p.1.name)) ∧
     (∃ t c, p.1.σ.ids p.1.name = some (.obj t c (ptrs p.1.name))) ∧
     ldeclOk dm p.1.σ p.1.name (lfill p.1.ty) = true ∧
     (∀ i, p.1.init = some i → lincomplete p.1.ty = false ∧ linitIOk dm p.1.σ p.1.ty i = true ∧
@@ -806,7 +806,7 @@ theorem AccOk.enum {σ σ1 : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs
 /-- A declaration of an object keeps what the objects declared so far
 have (`AccOk`). -/
 theorem AccOk.objDecl {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String} {t : CType}
-    {c : Bool} {init : Option Ast.Init} {ext : Bool} (h : AccOk dm ptrs σ os)
+    {c : Qual} {init : Option Ast.Init} {ext : Bool} (h : AccOk dm ptrs σ os)
     (hd : lobjDecl dm ptrs σ os x t c init ext = some (σ1, os1)) : AccOk dm ptrs σ1 os1 := by
   rcases lobjDecl_some hd with ⟨hx, hok, hio, hst, hi, hk, rfl, rfl⟩ |
     ⟨T0, p0, hx, hcp, hok, hio, hst, -, rfl, rfl⟩
@@ -884,7 +884,7 @@ theorem AccOk.objDecl {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
 /-- An object the translation unit does not define (`lextObj`) keeps what
 the objects declared so far have (`AccOk`). -/
 theorem AccOk.ext {σ : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs σ os) {x : String}
-    {t : CType} {c : Bool} (hx : σ.ids x = none) :
+    {t : CType} {c : Qual} (hx : σ.ids x = none) :
     AccOk dm ptrs σ (os ++ [(lextObj σ x t c, false)]) := fun p hp => by
   rcases List.mem_append.1 hp with hp | hp
   · exact h p hp
@@ -995,7 +995,7 @@ theorem lunitA_objFresh :
       · by_cases e : o.name = x
         · rw [e, bind_ids_self] at h2; cases h2
         · rw [bind_ids_ne e, he] at h2; exact .inr h2
-    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
         {init : Option Ast.Init} {ext : Bool}, lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) →
         (o.name ∈ os2.map (·.1.name) ∨ σ2.ids o.name = none) →
         o.name ∈ os.map (·.1.name) ∨ σ1.ids o.name = none := by
@@ -1092,7 +1092,7 @@ theorem lunitA_objSub :
     rw [List.map_map]
     exact List.mem_map_of_mem (f := fun p => p.1.name) (List.mem_filter.2 ⟨hp, hd⟩)
   | σ, os, .decl _ _ :: _, _, _, h, p, hp, hs => by
-    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
         {init : Option Ast.Init} {ext : Bool} {os'' : List LObj},
         lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → (σ1.ids p.1.name).isSome = true →
         (∀ q ∈ os2, (σ2.ids q.1.name).isSome = true → q.1.name ∈ os''.map (·.name)) →
@@ -1141,7 +1141,7 @@ theorem lunitA_defSub :
     rw [List.map_map]
     exact List.mem_map_of_mem (f := fun p => p.1.name) (List.mem_filter.2 ⟨hp, hs⟩)
   | σ, os, .decl _ _ :: _, _, _, h, p, hp, hs => by
-    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
         {init : Option Ast.Init} {ext : Bool} {os'' : List LObj},
         lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) →
         (∀ q ∈ os2, q.2 = true → q.1.name ∈ os''.map (·.name)) →
@@ -1197,7 +1197,7 @@ theorem lunitA_funFresh :
         · cases h; exact absurd rfl (hd _ _ _)
       · rwa [bind_ids_ne e, he] at h2
     have hobj : ∀ {σ1 σ2 : PEnv} {os1 os2 : List (LObj × Bool)} {x : String} {t : CType}
-        {c : Bool} {init : Option Ast.Init} {ext : Bool},
+        {c : Qual} {init : Option Ast.Init} {ext : Bool},
         lobjDecl dm ptrs σ1 os1 x t c init ext = some (σ2, os2) →
         (σ2.ids y = none ∨ ∃ r ps, σ2.ids y = some (.fn y r ps)) →
         σ1.ids y = none ∨ ∃ r ps, σ1.ids y = some (.fn y r ps) := by
@@ -1272,7 +1272,7 @@ theorem lunitA_distinct :
     rw [List.map_map]
     exact hn.sublist ((List.filter_sublist (p := (·.2)) (l := os)).map _)
   | σ, os, .decl _ _ :: _, _, _, h, ha, hn => by
-    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
         {init : Option Ast.Init} {ext : Bool}, AccOk dm ptrs σ1 os →
         lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → (os2.map (·.1.name)).Nodup := by
       intro σ1 σ2 os2 x t c init ext ha1 hd
@@ -1501,7 +1501,7 @@ end
 
 theorem lfunIn_fnsIn {F : List String} {ret : CType} {cs : List String} :
     ∀ (params : List (String × CType)) {σ : PEnv}, FnsIn F σ →
-      FnsIn F (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 (cs.contains xt.1) default)) σ)
+      FnsIn F (params.foldl (fun σ xt => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } default)) σ)
   | [], _, h => h
   | _ :: ps, _, h => lfunIn_fnsIn (ret := ret) ps (h.bind (fun _ _ _ e => by cases e))
 
@@ -1527,12 +1527,12 @@ theorem lunitA_fnsIn {F : List String} :
     obtain ⟨p, hp, rfl⟩ := ho
     exact hos p (List.mem_filter.1 hp).1
   | σ, os, .decl _ _ :: _, fs, os', h, hF, hσ, hos, o, ho => by
-    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Bool}
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
         {init : Option Ast.Init} {ext : Bool},
         lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → FnsIn F σ1 →
         FnsIn F σ2 ∧ ∀ p ∈ os2, FnsIn F p.1.σ := by
       intro σ1 σ2 os2 x t c init ext hd hs1
-      have hb : ∀ {T : CType} {c : Bool} {p : Pointer}, FnsIn F (σ1.bind x (.obj T c p)) :=
+      have hb : ∀ {T : CType} {c : Qual} {p : Pointer}, FnsIn F (σ1.bind x (.obj T c p)) :=
         hs1.bind (fun _ _ _ e => by cases e)
       rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
         ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
