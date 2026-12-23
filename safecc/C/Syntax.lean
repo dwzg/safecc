@@ -239,6 +239,10 @@ structure GlobalVar where
   ty : CType
   readOnly : Bool := false
   init : List InitItem := []
+  /-- The strictest alignment its declarations ask for (`_Alignas`,
+  §6.7.5p6), or 0 if they ask for none: the object is at an address that is a
+  multiple of it and of the alignment of its type. -/
+  align : Nat := 0
   deriving Inhabited
 
 /-- A complete program: composite definitions in order, objects with static

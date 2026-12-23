@@ -656,14 +656,19 @@ theorem elab_lstmtT (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {st : Ast.Stmt}
     SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs none m = lcoreOut r :=
   ((lstmtClaim hs hc n σ env).1 st s cs s' hok ha htx he).2.1.fwdN hm hr hf
 
+/-- Whether a declaration specifier defines a structure or union type
+(§6.7.2.1p1). -/
+def isSu : Ast.Spec → Bool
+  | .su .. => true
+  | _ => false
+
 /-- Whether a declaration may declare a tag (`ltagItem`):
 `struct S;`, one whose specifier defines a structure or union type,
 with a tag or without, or an enumeration with a tag (§6.7.2.3p6, p7). -/
 def declTag : Ast.Decl → Bool
   | .decl [.suRef ..] [] => true
   | .decl [.su ..] _ => true
-  | .decl [.storage "static", .su ..] _ => true
-  | .decl [.storage "static", .qual "const", .su ..] _ => true
+  | .decl (.storage "static" :: specs) _ => specs.any isSu
   | .decl [.enum (some _) _ _] [] => true
   | _ => false
 
@@ -694,9 +699,14 @@ theorem scopeD_noTag {σ : PEnv} {d : Ast.Decl} (h : declTag d = false) :
       · split
         · rename_i h1
           obtain ⟨d', h2, -⟩ := lstatDecl_some h1
-          obtain ⟨specs, ds, rfl, ⟨rfl, -⟩ | ⟨pre, u, o, members, hpre, rfl, -, -⟩⟩ := lstatTy_some h2
+          obtain ⟨specs, ds, al, ss, rfl, hal, ⟨rfl, -⟩ | ⟨pre, u, o, members, hpre, rfl, -, -⟩⟩ :=
+            lstatTy_some h2
           · rfl
-          · rcases hpre with rfl | rfl <;> simp [declTag] at h
+          · have h3 : specs.any isSu = true := by
+              rw [lalign_any (by intro x hx; cases x <;> first | rfl | cases hx) hal]
+              rcases hpre with rfl | rfl <;> rfl
+            rw [declTag, h3] at h
+            cases h
         · split
           · simp [declTag] at h
           · rfl

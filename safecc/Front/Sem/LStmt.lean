@@ -1444,19 +1444,43 @@ def ltdefDecl (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
 static storage duration in a block (`PEnv.ntag`). -/
 def PEnv.nextStat (σ : PEnv) : PEnv := { σ with ntag := σ.ntag + 1 }
 
-/-- A declaration in a block with the storage-class specifier `static`
-first (§6.7.1p1, p3), with the identifiers `σ`: the identifiers after the
-structure or union type its specifiers define, if they do
+/-- The alignment specifiers among the declaration specifiers of an object
+(`lalign`, §6.7.5), with the identifiers in scope `σ`: the strictest
+alignment they ask for, if there are any (§6.7.5p6), and the other
+specifiers. -/
+def PEnv.oalign (dm : DataModel) (σ : PEnv) : List Ast.Spec → Option (Option Nat × List Ast.Spec) :=
+  lalign (lalignOf dm (lsizeT dm σ) σ.stags σ.tds σ.tags)
+
+/-- The declaration specifiers `specs` of a declaration in a block after
+`static`, with the declarators `ds` and the identifiers `σ`: the
+identifiers after the structure or union type they define, if they do
 (`PEnv.defBlock`, §6.7.2.3p6), perhaps after `const` (§6.7.3p5), and the
 declaration without `static`, with the type the tag, or `tagOf none`, now
 names (§6.7.2.3p9). -/
-def lstatTy (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × Ast.Decl)
-  | .decl [.storage "static", .su u o members] ds =>
+def lstatSpecs (dm : DataModel) (σ : PEnv) (ds : List Ast.InitDeclarator) :
+    List Ast.Spec → Option (PEnv × Ast.Decl)
+  | [.su u o members] =>
     (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl [.suRef u (tagOf o)] ds)
-  | .decl [.storage "static", .qual "const", .su u o members] ds =>
+  | [.qual "const", .su u o members] =>
     (σ.defBlock dm u o members).map fun σ1 => (σ1, .decl [.qual "const", .suRef u (tagOf o)] ds)
-  | .decl (.storage "static" :: specs) ds => some (σ, .decl specs ds)
+  | specs => some (σ, .decl specs ds)
+
+/-- A declaration in a block with the storage-class specifier `static`
+first (§6.7.1p1, p3), with the identifiers `σ`, as `lstatSpecs` reads its
+other specifiers but the alignment specifiers (`PEnv.oalign`), which do not
+matter for the type (§6.7.5p6). -/
+def lstatTy (dm : DataModel) (σ : PEnv) : Ast.Decl → Option (PEnv × Ast.Decl)
+  | .decl (.storage "static" :: specs) ds =>
+    match σ.oalign dm specs with
+    | some (_, ss) => lstatSpecs dm σ ds ss
+    | none => none
   | _ => none
+
+/-- The alignment that the alignment specifiers of a declaration in a block
+with `static` first ask for (§6.7.5p6), or 0 without one. -/
+def lstatAl (dm : DataModel) (σ : PEnv) : Ast.Decl → Nat
+  | .decl (.storage "static" :: specs) _ => ((σ.oalign dm specs).bind (·.1)).getD 0
+  | _ => 0
 
 /-- A declaration of the fragment in a block of an object with static
 storage duration (§6.2.4p3, §6.7.1p3): the identifiers after the type it
@@ -1841,20 +1865,28 @@ def PEnv.enter (σ : PEnv) : PEnv := { σ with here := [] }
 definition of a type in it, if any. -/
 theorem lstatTy_some {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
     (h : lstatTy dm σ d = some (σ1, d')) :
-    ∃ specs ds, d = .decl (.storage "static" :: specs) ds ∧
+    ∃ specs0 ds al specs, d = .decl (.storage "static" :: specs0) ds ∧
+      σ.oalign dm specs0 = some (al, specs) ∧
       ((σ1 = σ ∧ d' = .decl specs ds) ∨
         ∃ pre u o members, (pre = [] ∨ pre = [.qual "const"]) ∧ specs = pre ++ [.su u o members] ∧
           σ.defBlock dm u o members = some σ1 ∧ d' = .decl (pre ++ [.suRef u (tagOf o)]) ds) := by
   unfold lstatTy at h
   split at h
-  · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
-    cases h2
-    exact ⟨_, _, rfl, .inr ⟨[], _, _, _, .inl rfl, rfl, h1, rfl⟩⟩
-  · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
-    cases h2
-    exact ⟨_, _, rfl, .inr ⟨[.qual "const"], _, _, _, .inr rfl, rfl, h1, rfl⟩⟩
-  · cases h
-    exact ⟨_, _, rfl, .inl ⟨rfl, rfl⟩⟩
+  · rename_i specs0 ds
+    split at h
+    · rename_i al ss hal
+      refine ⟨specs0, ds, al, ss, rfl, hal, ?_⟩
+      unfold lstatSpecs at h
+      split at h
+      · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
+        cases h2
+        exact .inr ⟨[], _, _, _, .inl rfl, rfl, h1, rfl⟩
+      · obtain ⟨σ2, h1, h2⟩ := Option.map_eq_some_iff.1 h
+        cases h2
+        exact .inr ⟨[.qual "const"], _, _, _, .inr rfl, rfl, h1, rfl⟩
+      · cases h
+        exact .inl ⟨rfl, rfl⟩
+    · cases h
   · cases h
 
 theorem lstatDecl_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
@@ -2761,7 +2793,7 @@ theorem ltagItem_ids {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
 duration defines, if any, changes only the types and the tags. -/
 theorem lstatTy_eq {dm : DataModel} {σ σ1 : PEnv} {d d' : Ast.Decl}
     (h : lstatTy dm σ d = some (σ1, d')) : σ1 = σ.withTy σ1 := by
-  obtain ⟨specs, ds, -, ⟨rfl, -⟩ | ⟨pre, u, o, members, -, -, hb, -⟩⟩ := lstatTy_some h
+  obtain ⟨_, _, _, _, -, -, ⟨rfl, -⟩ | ⟨pre, u, o, members, -, -, hb, -⟩⟩ := lstatTy_some h
   · rfl
   · exact PEnv.defBlock_eq hb
 
@@ -2775,15 +2807,35 @@ theorem PEnv.enumTag_withTy (σ τ : PEnv) (o : Option String) :
     (σ.withTy τ).enumTag o = σ.withTy (τ.enumTag o) := by
   cases o <;> rfl
 
+/-- The alignment specifiers of an object ask for the same in the same
+scopes. -/
+theorem PEnv.Sim.oalign {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : σ.oalign dm = τ.oalign dm := by
+  unfold PEnv.oalign
+  rw [lsizeT_sim h, h.stags, h.tds, h.tags]
+
+theorem PEnv.oalign_withTy (dm : DataModel) (σ τ : PEnv) (h : σ.SE τ) :
+    (σ.withTy τ).oalign dm = τ.oalign dm := (h.withTy_ids rfl).oalign
+
+theorem lstatAl_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    lstatAl dm σ d = lstatAl dm τ d := by
+  unfold lstatAl; rw [h.oalign]
+
 theorem lstatTy_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
     lstatTy dm (σ.withTy τ) d = (lstatTy dm τ d).map fun r => (σ.withTy r.1, r.2) := by
   unfold lstatTy
+  rw [PEnv.oalign_withTy dm σ τ h]
+  split
+  rotate_left
+  · rfl
+  split
+  rotate_left
+  · rfl
+  unfold lstatSpecs
   split
   · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
     cases τ.defBlock dm _ _ _ <;> rfl
   · rw [PEnv.defBlock_withTy _ _ _ _ _ _ h.ecs h.tds]
     cases τ.defBlock dm _ _ _ <;> rfl
-  · rfl
   · rfl
 
 theorem lstatDecl_withTy (dm : DataModel) (σ τ : PEnv) (d : Ast.Decl) (h : σ.SE τ) :
@@ -3255,7 +3307,8 @@ to the end of the block (§6.2.1p4, p7), an object of the program that
 lives during its whole execution (§6.2.4p3), the one of the name
 `Elab.statName` gives it, at its pointer (`PEnv.stats`), of the declared
 type, which its initializer completes (§6.7.9p22) and which is complete
-(§6.7p7). The initializer is of the fragment (`linitIOk`, `lstaticOk`),
+(§6.7p7). Its alignment specifiers ask for no less than its type needs
+(`lstatAl`, `alOk`, §6.7.5p4). The initializer is of the fragment (`linitIOk`, `lstaticOk`),
 with the identifier in scope in it, of the declared type (§6.2.1p7); it is
 not evaluated here (§5.1.2p1). -/
 def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
@@ -3265,7 +3318,8 @@ def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
     | some p =>
       if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
           i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
-          i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) then
+          i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
+          alOk dm σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) (lstatAl dm σ d) then
         some (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c p))
       else none
     | none => none
@@ -3287,7 +3341,7 @@ theorem lstatItem_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
       split at h
       · rename_i hok
         simp only [Bool.and_eq_true] at hok
-        exact ⟨σ2, x, t, c, i, p, h1, hp, hok.1.1, fun i' hi => by subst hi; exact ⟨hok.1.2, hok.2⟩,
+        exact ⟨σ2, x, t, c, i, p, h1, hp, hok.1.1.1, fun i' hi => by subst hi; exact ⟨hok.1.1.2, hok.1.2⟩,
           (Option.some.inj h).symm⟩
       · cases h
     · cases h
@@ -3300,7 +3354,7 @@ theorem lstatItem_storage {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     ∃ specs ds, d = .decl (.storage "static" :: specs) ds := by
   obtain ⟨σ2, x, t, c, i, p, h1, -⟩ := lstatItem_some h
   obtain ⟨d', h2, -⟩ := lstatDecl_some h1
-  obtain ⟨specs, ds, h3, -⟩ := lstatTy_some h2
+  obtain ⟨specs, ds, _, _, h3, -⟩ := lstatTy_some h2
   exact ⟨specs, ds, h3⟩
 
 theorem lstatItem_ret {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}

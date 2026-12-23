@@ -197,6 +197,8 @@ theorem lstatItem_call (cl : String → List SV → Mem → Except Err (Option S
     (d : Ast.Decl) : lstatItem dm { σ with call := cl, sigs := sg, fst := fst } d =
       (lstatItem dm σ d).map fun r => { r with call := cl, sigs := sg, fst := fst } := by
   unfold lstatItem
+  rw [show lstatAl dm { σ with call := cl, sigs := sg, fst := fst } d = lstatAl dm σ d from
+    lstatAl_sim (call_sim cl σ) d]
   rw [show ({ σ with call := cl, sigs := sg, fst := fst } : PEnv) = ({ σ with call := cl, sigs := sg, fst := fst } : PEnv).withTy σ from rfl,
     lstatDecl_withTy dm { σ with call := cl, sigs := sg, fst := fst } σ d (call_sim cl σ).ids]
   rcases h : lstatDecl dm σ d with _ | ⟨σ1, x, t, c, i⟩
@@ -216,7 +218,8 @@ theorem lstatItem_call (cl : String → List SV → Mem → Except Err (Option S
       show (if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
           i.all (linitIOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
             (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
-          i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) then _ else none) = _
+          i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
+          alOk dm σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) (lstatAl dm σ d) then _ else none) = _
       rw [hli]
       dsimp only
       split <;> rfl

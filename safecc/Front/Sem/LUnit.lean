@@ -392,8 +392,8 @@ variable {frame : String → Nat} {ptrs : String → Pointer}
 (`lnewObj`), or another declaration of the object it denotes
 (`lredecl`, §6.2.2p2, §6.7p4, §6.2.7p3). -/
 theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String} {t : CType}
-    {c : Qual} {init : Option Ast.Init} {ext : Bool}
-    (h : lobjDecl dm ptrs σ os x t c init ext = some (σ1, os1)) :
+    {c : Qual} {init : Option Ast.Init} {ext : Bool} {al : Nat}
+    (h : lobjDecl dm ptrs σ os x t c init ext al = some (σ1, os1)) :
     (σ.ids x = none ∧
       ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init else lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))
         = true ∧
@@ -402,7 +402,8 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
       lknown os x = false ∧
       σ1 = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) c (ptrs x)) ∧
       os1 = os ++ [({ name := x, ty := ldim dm (σ.ecsIn x) σ.tags σ.bits t init, init := init,
-                      σ := σ.bind x (.obj t c (ptrs x)), const := c.const, volatile := c.volatile }, !ext)]) ∨
+                      σ := σ.bind x (.obj t c (ptrs x)), const := c.const, volatile := c.volatile,
+                      align := al }, !ext)]) ∨
     (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) = true ∧
       ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init
         else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))) = true ∧
@@ -438,6 +439,29 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
     simp only [Bool.true_and, List.any_eq_false, Bool.and_eq_true, beq_iff_eq,
       Option.isSome_iff_ne_none, not_and, Decidable.not_not] at h5
     exact h5 p hp hn
+  · cases h
+
+/-- What `lalObj` reads: a declaration of a new object, but for its alignment
+specifiers. -/
+theorem lalObj_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {rest : Ast.TransUnit}
+    {dcl : Ast.Decl} (h : lalObj dm ptrs σ os rest dcl = some (σ1, os1)) :
+    ∃ specs ds al ss x t c init, dcl = .decl specs ds ∧ σ.oalign dm specs = some (some al, ss) ∧
+      lfileDecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) = some (x, t, c, init, false) ∧
+      σ.ids x = none ∧ lobjDecl dm ptrs σ os x t c init false al = some (σ1, os1) := by
+  unfold lalObj at h
+  split at h
+  · rename_i specs ds
+    split at h
+    · rename_i al ss hal
+      split at h
+      · rename_i x t c init hd
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hc
+          exact ⟨specs, ds, al, ss, x, t, c, init, rfl, hal, hd, hc.1.1, h⟩
+        · cases h
+      · cases h
+    · cases h
   · cases h
 
 /-- What `lunitA` reads from a declaration at file scope: a declaration of
@@ -484,7 +508,12 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
       lfileDecl (lsizeT dm σ) σ.stags σ.tds dcl = some (x, t, c, none, true) ∧
       σ.ids x = none ∧ lextKnown os x t c = true ∧
       lunitA dm frame ptrs σ os rest = some (fs, os')) ∨
-    (lassertOk dm σ dcl = true ∧ lunitA dm frame ptrs σ os rest = some (fs, os')) := by
+    (lassertOk dm σ dcl = true ∧ lunitA dm frame ptrs σ os rest = some (fs, os')) ∨
+    (∃ specs ds al ss x t c init σ2 os2, dcl = .decl specs ds ∧
+      σ.oalign dm specs = some (some al, ss) ∧
+      lfileDecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) = some (x, t, c, init, false) ∧
+      σ.ids x = none ∧ lobjDecl dm ptrs σ os x t c init false al = some (σ2, os2) ∧
+      lunitA dm frame ptrs σ2 os2 rest = some (fs, os')) := by
   simp only [lunitA] at h
   split at h
   · rename_i x ret tys hp
@@ -584,8 +613,13 @@ theorem lunitA_decl {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
                 · cases h
               · split at h
                 · rename_i hla
-                  exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨hla, h⟩))))))))
-                · cases h
+                  exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨hla, h⟩)))))))))
+                · split at h
+                  · rename_i hal
+                    obtain ⟨specs, ds, al, ss, x, t, c, init, h1, h2, h3, h4, h5⟩ := lalObj_some hal
+                    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨specs, ds, al, ss,
+                      x, t, c, init, _, _, h1, h2, h3, h4, h5, h⟩)))))))))
+                  · cases h
 
 /-- What `lunitA` reads from a function definition (§6.9.1): a definition
 with a prototype, `static` or not (`lnoStatic`, §6.2.2p3), of a new
@@ -648,7 +682,7 @@ theorem lunitA_rest {σ : PEnv} {os : List (LObj × Bool)} {l : Nat} {dcl : Ast.
     ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, _, h1⟩ |
     ⟨_, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, h1⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, h1⟩ | ⟨_, _, _, _, _, _, _, _, h1⟩ |
-    ⟨_, _, _, _, _, _, _, h1⟩ | ⟨_, h1⟩ <;>
+    ⟨_, _, _, _, _, _, _, h1⟩ | ⟨_, h1⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h1⟩ <;>
   exact ⟨_, _, h1⟩
 
 /-- The function definitions of a translation unit of the fragment have
@@ -806,8 +840,8 @@ theorem AccOk.enum {σ σ1 : PEnv} {os : List (LObj × Bool)} (h : AccOk dm ptrs
 /-- A declaration of an object keeps what the objects declared so far
 have (`AccOk`). -/
 theorem AccOk.objDecl {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String} {t : CType}
-    {c : Qual} {init : Option Ast.Init} {ext : Bool} (h : AccOk dm ptrs σ os)
-    (hd : lobjDecl dm ptrs σ os x t c init ext = some (σ1, os1)) : AccOk dm ptrs σ1 os1 := by
+    {c : Qual} {init : Option Ast.Init} {ext : Bool} {al : Nat} (h : AccOk dm ptrs σ os)
+    (hd : lobjDecl dm ptrs σ os x t c init ext al = some (σ1, os1)) : AccOk dm ptrs σ1 os1 := by
   rcases lobjDecl_some hd with ⟨hx, hok, hio, hst, hi, hk, rfl, rfl⟩ |
     ⟨T0, p0, hx, hcp, hok, hio, hst, -, rfl, rfl⟩
   · intro p hp
@@ -948,7 +982,8 @@ theorem lunitA_objs :
       ⟨σ1, _, _, _, he, hfr, hk, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, hk, hd, h1⟩ | ⟨x, t, c, _, _, hx, hk, _, h1⟩ |
-      ⟨x, t, c, _, _, hx, hk, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, hk, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · exact lunitA_objs h1 (ha.bindNe (by simp [hx]) (.inr hk)) o ho
     · exact lunitA_objs h1 ha o ho
     · exact lunitA_objs h1 ((ha.ids hld.ids.1).objDecl hd) o ho
@@ -962,6 +997,7 @@ theorem lunitA_objs :
     · exact lunitA_objs h1 (ha.ext hx) o ho
     · exact lunitA_objs h1 ha o ho
     · exact lunitA_objs h1 ha o ho
+    · exact lunitA_objs h1 (ha.objDecl hd) o ho
   | σ, _, .fn .. :: _, _, _, h, ha, o, ho => by
     obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl, hB⟩ := lunitA_fn h
     simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none,
@@ -996,10 +1032,10 @@ theorem lunitA_objFresh :
         · rw [e, bind_ids_self] at h2; cases h2
         · rw [bind_ids_ne e, he] at h2; exact .inr h2
     have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
-        {init : Option Ast.Init} {ext : Bool}, lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) →
+        {init : Option Ast.Init} {ext : Bool} {al : Nat}, lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) →
         (o.name ∈ os2.map (·.1.name) ∨ σ2.ids o.name = none) →
         o.name ∈ os.map (·.1.name) ∨ σ1.ids o.name = none := by
-      intro σ1 σ2 os2 x t c init ext hd h2
+      intro σ1 σ2 os2 x t c init ext al hd h2
       rcases h2 with h2 | h2
       · rcases lobjDecl_some hd with ⟨hx, -, -, -, -, -, rfl, rfl⟩ |
           ⟨T0, p0, hx, -, -, -, -, -, rfl, rfl⟩
@@ -1022,7 +1058,8 @@ theorem lunitA_objFresh :
       ⟨σ1, _, _, _, he, hfr, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
-      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · exact hbind rfl (lunitA_objFresh h1 o ho)
     · exact lunitA_objFresh h1 o ho
     · rw [← hld.ids.1]
@@ -1051,6 +1088,7 @@ theorem lunitA_objFresh :
       · exact .inr h2
     · exact lunitA_objFresh h1 o ho
     · exact lunitA_objFresh h1 o ho
+    · exact hobj hd (lunitA_objFresh h1 o ho)
   | σ, _, .fn .. :: _, _, _, h, o, ho => by
     obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl, hB⟩ := lunitA_fn h
     have hbn : ∀ (d : PDen) y, (σ.bind x d).ids y = none → σ.ids y = none := fun d y hy => by
@@ -1093,11 +1131,11 @@ theorem lunitA_objSub :
     exact List.mem_map_of_mem (f := fun p => p.1.name) (List.mem_filter.2 ⟨hp, hd⟩)
   | σ, os, .decl _ _ :: _, _, _, h, p, hp, hs => by
     have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
-        {init : Option Ast.Init} {ext : Bool} {os'' : List LObj},
-        lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → (σ1.ids p.1.name).isSome = true →
+        {init : Option Ast.Init} {ext : Bool} {al : Nat} {os'' : List LObj},
+        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) → (σ1.ids p.1.name).isSome = true →
         (∀ q ∈ os2, (σ2.ids q.1.name).isSome = true → q.1.name ∈ os''.map (·.name)) →
         p.1.name ∈ os''.map (·.name) := by
-      intro σ1 σ2 os2 x t c init ext os'' hd hs1 ih
+      intro σ1 σ2 os2 x t c init ext al os'' hd hs1 ih
       rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
         ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
       · exact ih p (List.mem_append_left _ hp) (bind_isSome_of hs1)
@@ -1110,7 +1148,8 @@ theorem lunitA_objSub :
       ⟨σ1, _, _, _, he, hfr, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
-      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · exact lunitA_objSub h1 p hp (bind_isSome_of hs)
     · exact lunitA_objSub h1 p hp hs
     · exact hobj hd (by rw [hld.ids.1]; exact hs) (fun q hq hq' => lunitA_objSub h1 q hq hq')
@@ -1124,6 +1163,7 @@ theorem lunitA_objSub :
     · exact lunitA_objSub h1 p (List.mem_append_left _ hp) hs
     · exact lunitA_objSub h1 p hp hs
     · exact lunitA_objSub h1 p hp hs
+    · exact hobj hd hs (fun q hq hq' => lunitA_objSub h1 q hq hq')
   | σ, _, .fn .. :: _, _, _, h, p, hp, hs => by
     obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     exact lunitA_objSub h1 p (List.mem_append_left _ hp) (by rw [tagsF_ids]; exact bind_isSome_of hs)
@@ -1142,11 +1182,11 @@ theorem lunitA_defSub :
     exact List.mem_map_of_mem (f := fun p => p.1.name) (List.mem_filter.2 ⟨hp, hs⟩)
   | σ, os, .decl _ _ :: _, _, _, h, p, hp, hs => by
     have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
-        {init : Option Ast.Init} {ext : Bool} {os'' : List LObj},
-        lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) →
+        {init : Option Ast.Init} {ext : Bool} {al : Nat} {os'' : List LObj},
+        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) →
         (∀ q ∈ os2, q.2 = true → q.1.name ∈ os''.map (·.name)) →
         p.1.name ∈ os''.map (·.name) := by
-      intro σ1 σ2 os2 x t c init ext os'' hd ih
+      intro σ1 σ2 os2 x t c init ext al os'' hd ih
       rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
         ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
       · exact ih p (List.mem_append_left _ hp) hs
@@ -1159,7 +1199,8 @@ theorem lunitA_defSub :
       ⟨σ1, _, _, _, he, hfr, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
-      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · exact lunitA_defSub h1 p hp hs
     · exact lunitA_defSub h1 p hp hs
     · exact hobj hd (fun q hq hq' => lunitA_defSub h1 q hq hq')
@@ -1171,6 +1212,7 @@ theorem lunitA_defSub :
     · exact lunitA_defSub h1 p (List.mem_append_left _ hp) hs
     · exact lunitA_defSub h1 p hp hs
     · exact lunitA_defSub h1 p hp hs
+    · exact hobj hd (fun q hq hq' => lunitA_defSub h1 q hq hq')
   | σ, _, .fn .. :: _, _, _, h, p, hp, hs => by
     obtain ⟨_, x, _, _, _, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     exact lunitA_defSub h1 p (List.mem_append_left _ hp) hs
@@ -1197,11 +1239,11 @@ theorem lunitA_funFresh :
         · cases h; exact absurd rfl (hd _ _ _)
       · rwa [bind_ids_ne e, he] at h2
     have hobj : ∀ {σ1 σ2 : PEnv} {os1 os2 : List (LObj × Bool)} {x : String} {t : CType}
-        {c : Qual} {init : Option Ast.Init} {ext : Bool},
-        lobjDecl dm ptrs σ1 os1 x t c init ext = some (σ2, os2) →
+        {c : Qual} {init : Option Ast.Init} {ext : Bool} {al : Nat},
+        lobjDecl dm ptrs σ1 os1 x t c init ext al = some (σ2, os2) →
         (σ2.ids y = none ∨ ∃ r ps, σ2.ids y = some (.fn y r ps)) →
         σ1.ids y = none ∨ ∃ r ps, σ1.ids y = some (.fn y r ps) := by
-      intro σ1 σ2 os1 os2 x t c init ext hd h2
+      intro σ1 σ2 os1 os2 x t c init ext al hd h2
       rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, -⟩ | ⟨T0, p0, -, -, -, -, -, -, rfl, -⟩ <;>
       · by_cases e : y = x
         · subst e; rw [bind_ids_self] at h2
@@ -1212,7 +1254,8 @@ theorem lunitA_funFresh :
       ⟨σ1, _, _, _, he, hfr, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
-      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · have := lunitA_funFresh h1 y hy
       by_cases e : y = x
       · subst e; exact .inl hn
@@ -1236,6 +1279,7 @@ theorem lunitA_funFresh :
     · exact lunitA_funFresh h1 y hy
     · exact lunitA_funFresh h1 y hy
     · exact lunitA_funFresh h1 y hy
+    · exact hobj hd (lunitA_funFresh h1 y hy)
   | σ, _, .fn .. :: _, _, _, h, y, hy => by
     obtain ⟨_, x, ret, params, _, fs', _, hc, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     have hx : σ.ids x = none ∨ ∃ r ps, σ.ids x = some (.fn x r ps) := by
@@ -1273,9 +1317,9 @@ theorem lunitA_distinct :
     exact hn.sublist ((List.filter_sublist (p := (·.2)) (l := os)).map _)
   | σ, os, .decl _ _ :: _, _, _, h, ha, hn => by
     have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
-        {init : Option Ast.Init} {ext : Bool}, AccOk dm ptrs σ1 os →
-        lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → (os2.map (·.1.name)).Nodup := by
-      intro σ1 σ2 os2 x t c init ext ha1 hd
+        {init : Option Ast.Init} {ext : Bool} {al : Nat}, AccOk dm ptrs σ1 os →
+        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) → (os2.map (·.1.name)).Nodup := by
+      intro σ1 σ2 os2 x t c init ext al ha1 hd
       rcases lobjDecl_some hd with ⟨hx, -, -, -, -, hk, -, rfl⟩ |
         ⟨T0, p0, -, -, -, -, -, -, -, rfl⟩
       · simp only [List.map_append, List.map_cons, List.map_nil]
@@ -1291,7 +1335,8 @@ theorem lunitA_distinct :
       ⟨σ1, _, _, _, he, hfr, hk, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, hk, hd, h1⟩ | ⟨x, t, c, _, _, hx, hk, -, h1⟩ |
-      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · exact lunitA_distinct h1 (ha.bindNe (by simp [hx]) (.inr hk)) hn
     · exact lunitA_distinct h1 ha hn
     · have ha1 := ha.ids hld.ids.1
@@ -1318,6 +1363,7 @@ theorem lunitA_distinct :
       simp [hk] at this
     · exact lunitA_distinct h1 ha hn
     · exact lunitA_distinct h1 ha hn
+    · exact lunitA_distinct h1 (ha.objDecl hd) (hobj ha hd)
   | σ, os, .fn .. :: _, _, _, h, ha, hn => by
     obtain ⟨_, x, ret, params, _, _, _, hc, _, _, h1, _, rfl, hB⟩ := lunitA_fn h
     simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isNone_iff_eq_none,
@@ -1528,10 +1574,10 @@ theorem lunitA_fnsIn {F : List String} :
     exact hos p (List.mem_filter.1 hp).1
   | σ, os, .decl _ _ :: _, fs, os', h, hF, hσ, hos, o, ho => by
     have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
-        {init : Option Ast.Init} {ext : Bool},
-        lobjDecl dm ptrs σ1 os x t c init ext = some (σ2, os2) → FnsIn F σ1 →
+        {init : Option Ast.Init} {ext : Bool} {al : Nat},
+        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) → FnsIn F σ1 →
         FnsIn F σ2 ∧ ∀ p ∈ os2, FnsIn F p.1.σ := by
-      intro σ1 σ2 os2 x t c init ext hd hs1
+      intro σ1 σ2 os2 x t c init ext al hd hs1
       have hb : ∀ {T : CType} {c : Qual} {p : Pointer}, FnsIn F (σ1.bind x (.obj T c p)) :=
         hs1.bind (fun _ _ _ e => by cases e)
       rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
@@ -1555,7 +1601,8 @@ theorem lunitA_fnsIn {F : List String} :
       ⟨σ1, _, _, _, he, -, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
-      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · refine lunitA_fnsIn h1 hF (hσ.bind fun g r ps e => ?_) hos o ho
       cases e
       obtain ⟨l1, l2, e, -⟩ := List.lookup_eq_some_iff.1 hl
@@ -1578,6 +1625,8 @@ theorem lunitA_fnsIn {F : List String} :
         subst hp; exact hσ
     · exact lunitA_fnsIn h1 hF hσ hos o ho
     · exact lunitA_fnsIn h1 hF hσ hos o ho
+    · obtain ⟨h2, h3⟩ := hobj hd hσ
+      exact lunitA_fnsIn h1 hF h2 h3 o ho
   | σ, _, .fn .. :: _, _, _, h, hF, hσ, hos, o, ho => by
     obtain ⟨_, x, ret, params, cs, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
     have hb : FnsIn F (σ.bind x (.fn x ret (params.map (·.2)))) := hσ.bind fun g r ps e => by

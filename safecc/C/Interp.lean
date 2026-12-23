@@ -922,8 +922,8 @@ structure Startup where
   mem : Mem
 
 /-- Set up memory for a program with the given composites, objects with
-static storage duration (zero-initialised, then constant initialisers,
-§6.7.9p10) and functions (one allocation each). Function bodies play no
+static storage duration (aligned for their types and as their declarations
+ask, §6.7.5p6; zero-initialised, then constant initialisers, §6.7.9p10) and functions (one allocation each). Function bodies play no
 part. -/
 def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
     (globalVars : List GlobalVar) (funNames : List Ident) (pf : Platform) :
@@ -942,7 +942,7 @@ def startup (dm : DataModel) (xlen : Nat) (composites : List CompositeDef)
   let mut ids : List (Ident × AllocId) := []
   for g in globalVars do
     let some (s, a) := sizeAlign dm tenv g.ty | .error (.stuck s!"global {g.name} has no size")
-    let some (m', id) := m.alloc .object s a false (List.replicate s (.byte 0 .empty))
+    let some (m', id) := m.alloc .object s (Nat.lcm a (max g.align 1)) false (List.replicate s (.byte 0 .empty))
       | .error .outOfMemory
     m := m'
     globals := (g.name, ⟨.alloc id, m.allocs[id]!.base⟩) :: globals

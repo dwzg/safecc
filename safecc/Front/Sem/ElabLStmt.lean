@@ -2353,15 +2353,15 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
 
 /-- What the elaborator has of the object `o` with static storage duration
 that a block declares (`lstatObj`, §6.2.4p3): an object `g` of its name,
-type and qualification, of the unit `u`, that is defined (§6.7p7),
-without an alignment specifier; without an initializer, or with the
+type and qualification, of the unit `u`, that is defined (§6.7p7), of the
+alignment its declaration asks for (§6.7.5p6); without an initializer, or with the
 items of its constant initializer (`staticInit`, §6.7.9p4), elaborated in
 a state whose scopes agree with the identifiers in scope there
 (§6.2.1p7), in a core environment where no object of the function has
 the name of an object of the program (`PAgrees.envg`). -/
 def StatAt (dm : DataModel) (ctx : Ctx Stmt) (u : Nat) (o : LObj) (g : GlobalObj) : Prop :=
-  g.name = o.name ∧ g.ty = { ty := o.ty, const := o.const, volatile := o.volatile } ∧ g.unit = u ∧ g.align = 0 ∧
-    g.cty = none ∧ g.tentative = true ∧
+  g.name = o.name ∧ g.ty = { ty := o.ty, const := o.const, volatile := o.volatile } ∧ g.unit = u ∧
+    g.align = o.align ∧ g.tentative = true ∧
     ((o.init = none ∧ g.init = none) ∨ ∃ t i i0 s ty' s' env items, g.init = some items ∧
       o.init = some i ∧ unbraceAt t i0 = i ∧ ldim dm o.σ.ecs o.σ.tags o.σ.bits t (some i) = o.ty ∧
       staticInit { ty := t, const := o.const, volatile := o.volatile } i0 s = .ok ((items, ty'), s') ∧

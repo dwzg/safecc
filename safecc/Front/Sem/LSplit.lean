@@ -364,12 +364,13 @@ theorem lstatItem_single {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     (h : lstatItem dm σ d = some σ1) : declSingle d = true := by
   obtain ⟨σ2, x, t, c, i, p, h1, -⟩ := lstatItem_some h
   obtain ⟨d', h2, h3⟩ := lstatDecl_some h1
-  obtain ⟨specs, ds, rfl, ⟨-, rfl⟩ | ⟨pre, u, o, members, hpre, rfl, hb, rfl⟩⟩ := lstatTy_some h2
+  obtain ⟨specs, ds, al, ss, rfl, hal, ⟨-, rfl⟩ | ⟨pre, u, o, members, hpre, rfl, hb, rfl⟩⟩ := lstatTy_some h2
   · obtain ⟨hl, hs⟩ := ldecl_specs h3
-    simp [declSingle, specsSingle, specSingle, hl, hs]
+    simp [declSingle, specsSingle, specSingle, hl, lalign_single hal hs]
   · have hl := ldecl_suRef_len hpre h3
-    rcases hpre with rfl | rfl <;>
-      simp [declSingle, specsSingle, specSingle, defBlock_single hb, hl]
+    have hs : specsSingle specs = true := lalign_single hal (by
+      rcases hpre with rfl | rfl <;> simp [specsSingle, specSingle, defBlock_single hb])
+    simp [declSingle, specsSingle, specSingle, hs, hl]
 
 /-- The block items after a declaration of block items of the fragment
 are of the fragment, with some identifiers; and the declaration has at
@@ -510,6 +511,47 @@ theorem lfileDecl_single {sz : Ast.Expr → Option Int} {st : String → Option 
         · cases h
       · cases h
 
+/-- A declaration of an object of the fragment, but for its alignment
+specifiers, has one declarator. -/
+theorem declSingle_oalign {dm : DataModel} {σ : PEnv} {sz : Ast.Expr → Option Int}
+    {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
+    {specs ss : List Ast.Spec} {ds : List Ast.InitDeclarator} {al : Option Nat}
+    {r : String × CType × Qual × Option Ast.Init × Bool} (h1 : σ.oalign dm specs = some (al, ss))
+    (h2 : lfileDecl sz st td (.decl ss ds) = some r) : declSingle (.decl specs ds) = true := by
+  have key : ds.length ≤ 1 ∧ specsSingle ss = true := by
+    unfold lfileDecl at h2
+    split at h2
+    · rename_i hd
+      exact ldecl_specs hd
+    · split at h2
+      · rename_i d he
+        unfold lextern at he
+        split at he
+        · rename_i specs' ds' heq
+          cases heq
+          cases he
+          split at h2
+          · rename_i hd
+            obtain ⟨h3, h4⟩ := ldecl_specs hd
+            exact ⟨h3, by simp [specsSingle, specSingle, h4]⟩
+          · cases h2
+        · cases he
+      · split at h2
+        · rename_i d he
+          unfold lstatic at he
+          split at he
+          · rename_i specs' ds' heq
+            cases heq
+            cases he
+            split at h2
+            · rename_i hd
+              obtain ⟨h3, h4⟩ := ldecl_specs hd
+              exact ⟨h3, by simp [specsSingle, specSingle, h4]⟩
+            · cases h2
+          · cases he
+        · cases h2
+  simp [declSingle, key.1, lalign_single h1 key.2]
+
 /-- **A translation unit of the fragment has declarations with at most
 one declarator each** (§6.7p1, §6.7.2.1p1). -/
 theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String → Pointer} :
@@ -576,7 +618,12 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
                   · rename_i hla
                     obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some hla
                     exact ⟨rfl, lunitA_single _ _ rest r h⟩
-                  · cases h
+                  · split at h
+                    · rename_i hal
+                      obtain ⟨specs, ds, al, ss, x, t, c, init, rfl, h1, h2, -, -⟩ := lalObj_some hal
+                      exact ⟨declSingle_ext (declSingle_oalign h1 h2),
+                        lunitA_single _ _ rest r h⟩
+                    · cases h
   | σ, os, .fn l specs d kr body :: rest, r, h => by
     cases kr with
     | cons _ _ => simp [lunitA] at h

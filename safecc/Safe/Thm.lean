@@ -701,9 +701,13 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       rw [hm'] at hm''
       cases List.append_cancel_left hm''
       have hmax : max S 1 = S := by omega
-      have hmaxA : max A 1 = A := by omega
       rw [hmax] at hs hb
-      rw [hmaxA] at hbase
+      replace hbase : a.base % A = 0 := by
+        have h0 : max (Nat.lcm A (max g.align 1)) 1 = Nat.lcm A (max g.align 1) :=
+          Nat.max_eq_left (Nat.lcm_pos hApos (by omega))
+        rw [h0] at hbase
+        exact Nat.mod_eq_zero_of_dvd
+          (Nat.dvd_trans (Nat.dvd_lcm_left _ _) (Nat.dvd_of_mod_eq_zero hbase))
       have hb' : a.bytes = List.replicate S (.byte 0 .empty) := by
         rw [hb]; exact List.take_left' (by simp)
       have hget : m'.allocs[id]? = some a := by rw [hm', hid]; simp

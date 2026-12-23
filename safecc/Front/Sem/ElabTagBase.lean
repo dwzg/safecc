@@ -869,7 +869,7 @@ theorem ltagItem_ext {σ σ1 : PEnv} {d : Ast.Decl} {o : Option (String × CType
 
 theorem lstatTy_ext {σ σ1 : PEnv} {d d' : Ast.Decl} (h : lstatTy dm σ d = some (σ1, d')) :
     TExt σ.tags σ1.tags := by
-  obtain ⟨specs, ds, -, ⟨rfl, -⟩ | ⟨pre, u, o, members, -, -, hb, -⟩⟩ := lstatTy_some h
+  obtain ⟨_, _, _, _, -, -, ⟨rfl, -⟩ | ⟨pre, u, o, members, -, -, hb, -⟩⟩ := lstatTy_some h
   · exact TExt.refl _
   · exact PEnv.defBlock_ext hb
 
@@ -918,7 +918,7 @@ theorem scopeD_stat {σ σ1 : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c :
     scopeD dm σ d =
       σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c default) := by
   obtain ⟨d', h1, -⟩ := lstatDecl_some h
-  obtain ⟨specs, ds, rfl, -⟩ := lstatTy_some h1
+  obtain ⟨specs, ds, _, _, rfl, -⟩ := lstatTy_some h1
   have h2 : ltdefDecl dm σ (.decl (.storage "static" :: specs) ds) = none := by
     simp [ltdefDecl, ltdef]
   simp only [scopeD, ldecl_storage, ltagItem, lenumDecl, h2, h]

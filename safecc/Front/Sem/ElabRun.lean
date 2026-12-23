@@ -198,22 +198,22 @@ theorem GlobalsR.names :
 
 theorem GlobalsR.mem :
     ∀ {gs : List GlobalVar} {os : List LObj}, GlobalsR dm ptrs FS OS gs os →
-      ∀ g ∈ gs, ∃ o ∈ os, g.name = o.name ∧ g.ty = o.ty ∧ g.readOnly = o.const
+      ∀ g ∈ gs, ∃ o ∈ os, g.name = o.name ∧ g.ty = o.ty ∧ g.readOnly = o.const ∧ g.align = o.align
   | [], [], _, _, h => by cases h
   | g' :: _, o :: _, h, g, hm => by
     rcases List.mem_cons.1 hm with rfl | hm
-    · exact ⟨o, List.mem_cons_self .., h.1.1, h.1.2.1, h.1.2.2.1⟩
+    · exact ⟨o, List.mem_cons_self .., h.1.1, h.1.2.1, h.1.2.2.1, h.1.2.2.2.1⟩
     · obtain ⟨o', h1, h2⟩ := GlobalsR.mem h.2 g hm
       exact ⟨o', List.mem_cons_of_mem _ h1, h2⟩
   | [], _ :: _, h, _, _ | _ :: _, [], h, _, _ => h.elim
 
 theorem GlobalsR.mem' :
     ∀ {gs : List GlobalVar} {os : List LObj}, GlobalsR dm ptrs FS OS gs os →
-      ∀ o ∈ os, ∃ g ∈ gs, g.name = o.name ∧ g.ty = o.ty
+      ∀ o ∈ os, ∃ g ∈ gs, g.name = o.name ∧ g.ty = o.ty ∧ g.align = o.align
   | [], [], _, _, h => by cases h
   | g :: _, o' :: _, h, o, hm => by
     rcases List.mem_cons.1 hm with rfl | hm
-    · exact ⟨g, List.mem_cons_self .., h.1.1, h.1.2.1⟩
+    · exact ⟨g, List.mem_cons_self .., h.1.1, h.1.2.1, h.1.2.2.2.1⟩
     · obtain ⟨g', h1, h2⟩ := GlobalsR.mem' h.2 o hm
       exact ⟨g', List.mem_cons_of_mem _ h1, h2⟩
   | [], _ :: _, h, _, _ | _ :: _, [], h, _, _ => h.elim
@@ -285,7 +285,7 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
   | [], [], m, m1, _, _, _, _, _, _, h => by cases h; rfl
   | [], _ :: _, _, _, hr, _, _, _, _, _, _ | _ :: _, [], _, _, hr, _, _, _, _, _, _ => hr.elim
   | g :: gs, o :: os', m, m1, hr, hsub, hnd, hsm, hx, hz, h => by
-    obtain ⟨⟨hgn, hgt, -, hinit⟩, hr⟩ := hr
+    obtain ⟨⟨hgn, hgt, -, -, hinit⟩, hr⟩ := hr
     have ho : o ∈ os := hsub o List.mem_cons_self
     have hsub' : ∀ o ∈ os', o ∈ os := fun o' h' => hsub o' (List.mem_cons_of_mem _ h')
     have hnd' := (List.nodup_cons.1 hnd).2
@@ -399,8 +399,8 @@ theorem GlobalsR.mono {OS OS' : List LObj} (hs : ∀ o ∈ OS, o ∈ OS') :
       GlobalsR dm ptrs FS OS' gs os
   | [], [], _ => trivial
   | _ :: _, _ :: _, h => by
-    obtain ⟨⟨h1, h2, h3, h4⟩, h⟩ := h
-    refine ⟨⟨h1, h2, h3, ?_⟩, GlobalsR.mono hs h⟩
+    obtain ⟨⟨h1, h2, h3, h5, h4⟩, h⟩ := h
+    refine ⟨⟨h1, h2, h3, h5, ?_⟩, GlobalsR.mono hs h⟩
     rcases h4 with h4 | ⟨hi, hst⟩
     · exact .inl h4
     · exact .inr ⟨hi, fun ctx hc ht hga hfn => hst ctx hc ht (fun o ho => hga o (hs o ho)) hfn⟩
@@ -416,7 +416,7 @@ theorem GlobalsR.append {OS : List LObj} :
 /-- The core object for the arguments of `main` is the object the
 environment provides (§5.1.2.2.1p2). -/
 theorem globalsR_argv {OS : List LObj} : GlobalsR dm ptrs FS OS [argvG] [argvObj] :=
-  ⟨⟨rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩, trivial⟩
+  ⟨⟨rfl, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩, trivial⟩
 
 end
 
@@ -613,12 +613,12 @@ theorem allocGs_objs {ptrs : String → Pointer} {FS : List (String × LFun)} {O
       ∀ m, allocGs dm E gs m = allocObjs dm os m
   | [], [], _, _, _ => rfl
   | g :: gs, o :: os, h, hsa, m => by
-    obtain ⟨⟨-, hty, -⟩, h⟩ := h
-    rw [allocGs, allocObjs, hty, ← hsa o List.mem_cons_self]
+    obtain ⟨⟨-, hty, -, hal, -⟩, h⟩ := h
+    rw [allocGs, allocObjs, hty, hal, ← hsa o List.mem_cons_self]
     rcases sizeAlign dm o.σ.tags o.ty with _ | ⟨sz, al⟩
     · rfl
-    simp only
-    rcases m.alloc .object sz al false (List.replicate sz (.byte 0 .empty)) with _ | ⟨m', i⟩
+    simp only [LObj.al]
+    rcases m.alloc .object sz (Nat.lcm al (max o.align 1)) false (List.replicate sz (.byte 0 .empty)) with _ | ⟨m', i⟩
     · rfl
     exact allocGs_objs h (fun o ho => hsa o (List.mem_cons_of_mem _ ho)) m'
   | [], _ :: _, h, _, _ | _ :: _, [], h, _, _ => h.elim
@@ -669,30 +669,30 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
       obtain ⟨-, ⟨sz, al⟩, h1, h2⟩ := hok
       exact ⟨sz, al, by rw [hty]; exact sizeAlign_ext ht o.ty h1, h2⟩) hst
   -- each object is where the start-up put it
-  have hat : ∀ o ∈ OS, ∃ g ∈ prog.globals, g.name = o.name ∧ g.ty = o.ty ∧
+  have hat : ∀ o ∈ OS, ∃ g ∈ prog.globals, g.name = o.name ∧ g.ty = o.ty ∧ g.align = o.align ∧
       ctx.globals.lookup o.name = some (ptrs o.name) := by
     intro o ho
-    obtain ⟨g, hg, hn, hty⟩ := hgr.mem' o ho
+    obtain ⟨g, hg, hn, hty, hal⟩ := hgr.mem' o ho
     obtain ⟨p, -, -, -, -, h1, -⟩ := hG g hg
-    refine ⟨g, hg, hn, hty, ?_⟩
+    refine ⟨g, hg, hn, hty, hal, ?_⟩
     rw [← hn, h1, hptrs _ _ h1]
   have hga : GlobalsAt ptrs OS ctx := fun o ho => by
-    obtain ⟨-, -, -, -, h⟩ := hat o ho
+    obtain ⟨-, -, -, -, -, h⟩ := hat o ho
     exact h
   have hzero : ZeroObjs t.dataModel OS ptrs m0 := by
     refine ⟨fun o ho => ?_, fun o ho o' ho' he => ?_⟩
-    · obtain ⟨g, hg, hn, hty, hl⟩ := hat o ho
+    · obtain ⟨g, hg, hn, hty, hga', hl⟩ := hat o ho
       obtain ⟨p, id, a, sz, al, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := hG g hg
       rw [hn, hl] at h1
       cases h1
-      refine ⟨id, a, sz, al, h2, h3, h4, ?_, h6, h7, h8, h9, h10, by rw [← h4]; exact h11, h12⟩
+      refine ⟨id, a, sz, al, h2, h3, h4, ?_, h6, h7, h8, h9, h10, by rw [← h4, LObj.al, ← hga']; exact h11, h12⟩
       obtain ⟨ht, hok, -⟩ := hob o ho
       simp only [ldeclOk, Bool.and_eq_true, Option.any_eq_true, decide_eq_true_eq] at hok
       obtain ⟨-, ⟨sz', al'⟩, h1, -⟩ := hok
       have h1' := sizeAlign_ext ht o.ty h1
       rw [← hty, h5] at h1'
       rw [h1, h1']
-    · obtain ⟨g, hg, hn, -, hl⟩ := hat o ho
+    · obtain ⟨g, hg, hn, -, -, hl⟩ := hat o ho
       have hl' := hga o' ho'
       obtain ⟨p, id, -, -, -, hp, hpid, -⟩ := hG g hg
       rw [hn, hl] at hp

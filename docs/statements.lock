@@ -3807,7 +3807,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: 15ca6bcdaa3dd4adcc5ed0a4f96d64b8976782f3eb96830d2fc7e85282c22173
+body-digest: 6bd72356a0e09344a0a67d9faa7ed857504f492617b4a097415f2dc77778c79a
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -3985,7 +3985,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 568e6d056ad89d61cefaa6bf42d56bb1886cbcc9f2ab9836f101164e7150691b
-body-digest: 27dbe0798496c207c933967aaf1632f60e55ec23b3ecb8bd1494715b6610c714
+body-digest: 67724cebe58fe2a52151afe766eee867862befaa18d36108e9752ce45dc68a66
 body-aux: safecc.Front.Sem.lstatItem.match_1
 type:
     safecc.C.DataModel → safecc.Front.Sem.PEnv → safecc.Front.Ast.Decl → Option safecc.Front.Sem.PEnv
@@ -4006,13 +4006,16 @@ body:
             (fun (p : safecc.C.Pointer) =>
               ite
                 (Eq
-                  (((safecc.Front.Sem.ldeclOk dm σ1 x (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)).and
+                  ((((safecc.Front.Sem.ldeclOk dm σ1 x (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)).and
+                            (Option.all
+                              (safecc.Front.Sem.linitIOk dm (σ1.nextStat.bind x (safecc.Front.Sem.PDen.obj t c p))
+                                (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i))
+                              i)).and
                         (Option.all
-                          (safecc.Front.Sem.linitIOk dm (σ1.nextStat.bind x (safecc.Front.Sem.PDen.obj t c p))
-                            (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i))
+                          (safecc.Front.Sem.lstaticOk σ1.tags (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i))
                           i)).and
-                    (Option.all
-                      (safecc.Front.Sem.lstaticOk σ1.tags (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) i))
+                    (safecc.Front.Sem.alOk dm σ1.tags (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)
+                      (safecc.Front.Sem.lstatAl dm σ d)))
                   Bool.true)
                 (Option.some
                   (σ1.nextStat.bind x
@@ -4026,7 +4029,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 35e537da917fbf9c0bf8070c2400cec4cb8eb5eadd513c3408f42e170953d525
-body-digest: 7c19bab68136cf6ec99c4e9ed568c7da9fb5bc7bf9a44ee3fb0ee55720e3de4c
+body-digest: fd2e6f992f9c341ce897a9ccb7e269e061501131f2ba0ae0829afd5318c84a25
 body-aux: safecc.Front.Sem.lfunStats._proof_1
 type:
     safecc.C.DataModel →
@@ -4045,7 +4048,7 @@ body:
               { ids := __src.ids, tags := __src.tags, cq := __src.cq, ret := __src.ret, stags := __src.stags,
                 ntag := __src.ntag, here := __src.here, call := __src.call, bits := __src.bits, flex := __src.flex,
                 sigs := __src.sigs, fst := __src.fst },
-            const := o.const, volatile := o.volatile, nm := o.nm })
+            const := o.const, volatile := o.volatile, align := o.align, nm := o.nm })
         (safecc.Front.Sem.statsI dm
           (safecc.Front.Sem.lfunIn
             { ids := σ.ids, tags := σ.tags, cq := σ.cq, ret := σ.ret, stags := σ.stags, ntag := σ.ntag, here := σ.here,
@@ -4172,7 +4175,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: a1629e79bca5c213a81ab9cbd48232c875e0808e718b5a8764ca12e2c0faf7bf
-body-digest: 3680f9de0339dd69c148618098e8c04fea38be5d40d6e131f8bb3f96351b2927
+body-digest: f0e5764386bc9868742cc1700ab5778ea72e2a416bf4f48e145a26abdfbfd131
 body-aux: safecc.Front.Sem.allocObjs._f, safecc.Front.Sem.allocObjs.match_1, safecc.Front.Sem.allocObjs.match_3
 type:
     safecc.C.DataModel → List safecc.Front.Sem.LObj → safecc.C.Mem → Option safecc.C.Mem
@@ -4215,7 +4218,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 277b454064f90a2dac80a2d0f9f1d30ff884151bc754b22e4619bc9870af7d18
-body-digest: 054fc92bd371240cd93db70b94a7547ea9a9e7682f480bec02fd5823e0328072
+body-digest: 6d4c0754fcdf721a11457ecf929ecf1440eb3e7d0cbc692c56b67db1466ea9d5
 type:
     safecc.C.DataModel → List safecc.Front.Sem.LObj → (String → safecc.C.Pointer) → safecc.C.Mem → Prop
 body:
@@ -4237,7 +4240,7 @@ body:
                                 (And (Eq a.kind safecc.C.AllocKind.object)
                                   (And (Eq a.live Bool.true)
                                     (And (Eq a.readOnly Bool.false)
-                                      (And (Eq (instHMod.hMod (ptrs o.name).addr (Nat.instMax.max al 1)) 0)
+                                      (And (Eq (instHMod.hMod (ptrs o.name).addr (Nat.instMax.max (o.al al) 1)) 0)
                                         (instLTNat.lt (instHAdd.hAdd a.base a.size) m0.limit)))))))))))
         (∀ (o : safecc.Front.Sem.LObj),
           List.instMembership.mem objs o →
