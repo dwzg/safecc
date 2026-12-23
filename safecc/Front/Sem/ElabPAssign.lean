@@ -314,6 +314,13 @@ theorem requireModifiable_st {v : EV} {s s' : Elab.St} {u : Unit}
     · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact h.2.symm
 
+theorem requireModifiableE_st {e : Ast.Expr} {v : EV} {s s' : Elab.St} {u : Unit}
+    (h : requireModifiableE e v s = .ok (u, s')) : s' = s := by
+  unfold requireModifiableE at h
+  split at h
+  · cases h; rfl
+  · exact requireModifiable_st h
+
 theorem assignOpEV_int' {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
     {lk rk : IntKind} (ht : l.t = .int lk) (hb : l.bits = none) (hv : l.volatile = false)
     (hr : r.t = .int rk) (h : assignOpEV op post l r s = .ok (v0, s1)) :
@@ -383,7 +390,7 @@ theorem elab_pasg (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat} {s
       obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
       obtain ⟨⟨x5, s5⟩, h5, he⟩ := bind_ok.1 he
       dsimp only at h2 h3 h4 h5 he
-      have e2 := requireModifiable_st h2
+      have e2 := requireModifiableE_st h2
       subst e2
       have ht0 := ht
       simp only [asgTy, ↓reduceIte] at ht

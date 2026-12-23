@@ -2,7 +2,7 @@
 import safecc.Front.Strings
 
 /-!
-# The objects of the compound literals of a function
+# The unnamed objects of a function: compound literals, values of calls
 
 A compound literal in the body of a function designates an unnamed
 object with automatic storage duration (§6.5.2.5p4, p5): one object for
@@ -57,6 +57,30 @@ each such literal where it meets it, are the literals
   enumeration type (`Tree.defines`), whose tag or constants a literal
   may name.
 The surface semantics gives no meaning to a literal that is not named.
+
+## The values of calls
+
+A member may be selected of the value of a call that returns a structure
+or union, `f(args).m` (§6.5.2.3p3). That value is no lvalue, and it is in
+an object where the member has array type (§6.2.4p8: an object with
+automatic storage duration and temporary lifetime); the implementation
+keeps it in an object in any case. The object gets a name in the same way,
+and is declared in the same place, by `T x = f(args);` (`callDecl`), with
+the type name `T` of the return type of `f` (`Rets`), a declaration that
+initializes nothing, as that of a literal; and the member is selected of
+the value of the assignment `x = f(args)` (§6.5.16p3), which is the value
+of the call: `(x = f(args)).m`. So the call is evaluated where it stands,
+once, and its value is what the assignment stores: `x` has the type of the
+value, without its qualifiers, and no expression of the source names `x`.
+Nothing can modify `x` between the assignment and the selection of the
+member, nor be observed of it.
+
+It is done where the call names a function `f` that a declaration of the
+unit declares with a structure or union type that has a tag, or with a
+typedef name (`retSpecs`), and where neither the identifier `f` nor that
+tag or typedef name is declared again in the function that contains the
+call (`redeclares`, §6.2.1p4), so that `T` names the return type there.
+Other calls are left to the elaborator, as above.
 -/
 
 namespace safecc.Front.Ast
@@ -108,14 +132,117 @@ def litDecl (l : Nat) (x : String) (specs : List Spec) (d : Declarator) (items :
     (c : Bool) : BlockItem :=
   .decl l (.decl specs [⟨d.fill x, some (.list items c)⟩])
 
+/-- The type specifier that names again, in another declaration, the type
+that the declaration specifiers `specs` give, if it is a structure or union
+type with a tag or a type that a typedef name names (§6.7.2.3p9, §6.7.8p3),
+and its identifier; without the qualifiers, which the value of a call does
+not have (§6.7.6.3p5, §6.5.2.2p5), and the other specifiers. -/
+def retSpecs (specs : List Spec) : Option (Spec × String) :=
+  specs.findSome? fun
+    | .su u (some tag) _ | .suRef u tag => some (.suRef u tag, tag)
+    | .typedefName x => some (.typedefName x, x)
+    | _ => none
+
+/-- The function that an external declaration with one declarator declares
+or defines with a return type that `retSpecs` names, not a pointer: its
+identifier, and what `retSpecs` gives. -/
+def ExtDecl.ret : ExtDecl → Option (String × Spec × String)
+  | .fn _ specs (.mk [] (.func (.ident f) _ _)) _ _
+  | .decl _ (.decl specs [⟨.mk [] (.func (.ident f) _ _), none⟩]) =>
+    if specs.any fun s => match s with
+      | .storage k => k == "typedef"
+      | _ => false then none
+    else (retSpecs specs).map fun r => (f, r)
+  | _ => none
+
+/-- Whether the tree `t` declares the tag `x` (`tag` true), as that of a type
+it defines (§6.7.2.1, §6.7.2.2) or by a declaration that is only a specifier
+(§6.7.2.3p7); or the ordinary identifier `x`, which has a name space of its
+own (§6.2.3p1), as that of a declarator (§6.7.6) or an enumerator
+(§6.7.2.2); `true` when the fuel runs out. -/
+def redeclares (tag : Bool) (x : String) : Nat → Tree → Bool
+  | 0, _ => true
+  | _ + 1, .leaf _ => false
+  | n + 1, .node y kids =>
+    let named := kids.any fun
+      | .leaf (.ident z) => z == x
+      | _ => false
+    let braces := kids.any fun
+      | .leaf (.punct "{") => true
+      | _ => false
+    (if tag then named && braces && (y == .structOrUnionSpecifier || y == .enumSpecifier) ||
+        y == .declaration && kids.length == 2 && kids.any (namesTree x n)
+      else named && (y == .directDeclarator || y == .enumerator || y == .enumerationConstant)) ||
+    kids.any (redeclares tag x n)
+
+/-- The type specifiers of the return types of functions, by their
+identifiers: where a call's value is kept in an object (`callDecl`). -/
+abbrev Rets := String → Option Spec
+
+/-- The functions `rs` (`ExtDecl.ret`) whose return types the declarations in
+a function with the parts `ts`, its parameters and its body, can name: they
+declare neither the function's identifier again nor the tag or the typedef
+name of its return type (`redeclares`, §6.2.1p4). -/
+def retsIn (rs : List (String × Spec × String)) (ts : List Tree) : Rets := fun f =>
+  match rs.lookup f with
+  | some (s, x) =>
+    let tag := match s with
+      | .suRef .. => true
+      | _ => false
+    if ts.any fun t => redeclares false f treeFuel t || redeclares tag x treeFuel t then none else some s
+  | none => none
+
+/-- The identifier that an expression is, in parentheses or not (§6.5.1p5). -/
+def Expr.id? : Expr → Option String
+  | .ident x => some x
+  | .paren e => e.id?
+  | _ => none
+
+/-- The type specifier for the object that keeps the value of the
+expression, if it is a call that `rets` has the return type of. -/
+def callRet (rets : Rets) : Expr → Option Spec
+  | .call f _ => f.id?.bind rets
+  | _ => none
+
+/-- The declaration of the object `x` that keeps the value of the call `e`
+(§6.2.4p8), of a type that `s` names, from line `l`: `s x = e;`, which
+initializes nothing (`Elab.isLitName`). -/
+def callDecl (l : Nat) (x : String) (s : Spec) (e : Expr) : BlockItem :=
+  .decl l (.decl [s] [⟨.mk [] (.ident x), some (.expr e)⟩])
+
+/-- The trees of the parameters of the function a definition with the
+declarator declares (§6.9.1p5); of a declarator of another form, its own. -/
+def Declarator.paramTrees : Declarator → List Tree
+  | .mk [] (.func (.ident _) ps _) => Param.trees ps
+  | d => [d.tree]
+
 /-- How many literals are named, and the declarations of the objects of
 those of the block item so far, in the order of the source, that of a
 literal in another before that of the other. -/
 abbrev NameM := StateM (Nat × List BlockItem)
 
+variable (rets : Rets)
+
+/-- The expression `e`, of which a member is selected, with the values of
+the calls that may be its value (§6.5.1p5, §6.5.15p4, §6.5.17p2) assigned to
+objects (`callDecl`): `x = f(args)` for `f(args)` (§6.5.16p3). -/
+def keepCall (l : Nat) : Expr → NameM Expr
+  | .paren e => return .paren (← keepCall l e)
+  | .cond c a b => return .cond c (← keepCall l a) (← keepCall l b)
+  | .comma a b => return .comma a (← keepCall l b)
+  | e =>
+    match callRet rets e with
+    | some s => do
+      let (n, ds) ← get
+      let x := Elab.litName n
+      set (n + 1, ds ++ [callDecl l x s e])
+      return .paren (.assign "=" (.ident x) e)
+    | none => return e
+
 mutual
 /-- The expression with its compound literals named (`Elab.litName`), but
-those in type names, and the declarations of their objects (`litDecl`),
+those in type names, and with the values of the calls of which a member is
+selected kept in objects (`keepCall`), and the declarations of their objects (`litDecl`),
 from line `l`. -/
 def nameE (l : Nat) : Expr → NameM Expr
   | .compound (.mk specs d) items c => do
@@ -126,7 +253,11 @@ def nameE (l : Nat) : Expr → NameM Expr
     return .compound (.mk specs (d.fill x)) items c
   | e@(.ident _) | e@(.const _) | e@(.string _) | e@(.sizeofT _) | e@(.alignofT _) => return e
   | .paren e => return .paren (← nameE l e)
-  | .member e a f => return .member (← nameE l e) a f
+  | .member e a f => do
+    let e ← nameE l e
+    -- the value of a call is no lvalue (§6.5.2.2p5): `->` selects a member
+    -- of an object
+    if a then return .member e a f else return .member (← keepCall rets l e) a f
   | .postfix d e => return .postfix d (← nameE l e)
   | .prefix d e => return .prefix d (← nameE l e)
   | .unary op e => return .unary op (← nameE l e)
@@ -165,12 +296,12 @@ end
 /-- `nameE` on an expression of a statement, if it has a literal to name
 and defines no type. -/
 def nameX (l : Nat) (e : Expr) : NameM Expr := fun s =>
-  let r := nameE l e (s.1, [])
+  let r := nameE rets l e (s.1, [])
   if r.2.2.isEmpty || definesTree treeFuel (e.at 0) then (e, s) else (r.1, (r.2.1, s.2 ++ r.2.2))
 
 /-- `nameX` on an optional expression. -/
 def nameO (l : Nat) : Option Expr → NameM (Option Expr)
-  | some e => return some (← nameX l e)
+  | some e => return some (← nameX rets l e)
   | none => return none
 
 /-- Whether the declaration specifiers are of an object with automatic
@@ -188,7 +319,7 @@ identifier no literal of the initializer names. -/
 def nameD (l : Nat) (d : Decl) : NameM Decl := fun s =>
   match d with
   | .decl specs [⟨dr, some i⟩] =>
-    let r := (nameI l i).run (s.1, [])
+    let r := (nameI rets l i).run (s.1, [])
     match dr.name? with
     | some x =>
       if !r.2.2.isEmpty && autoSpecs specs && !definesTree treeFuel i.tree && r.2.2.all fun
@@ -211,7 +342,7 @@ declaration `d` meets the constraint of §6.8.5p3. -/
 def nameClauses (l : Nat) (d : Decl) (c st : Option Expr) : NameM (Option Expr × Option Expr) :=
   match d with
   | .decl specs _ =>
-    if autoSpecs specs then do return (← nameO l c, ← nameO l st) else return (c, st)
+    if autoSpecs specs then do return (← nameO rets l c, ← nameO rets l st) else return (c, st)
   | .assert .. => return (c, st)
 
 /-- `for ( d c ; st ) s`, with `s` as `p` gives it (§6.8.5.3p1): with a
@@ -220,8 +351,8 @@ objects of those literals are declared after `d`. A declaration that the
 constraint of §6.8.5p3 forbids is left to the elaborator, which rejects
 it. -/
 def nameFor (l : Nat) (d : Decl) (c st : Option Expr) (p : NameM Stmt) : NameM Stmt := fun s0 =>
-  let r1 := nameD l d s0
-  let r2 := nameClauses l d c st (r1.2.1, [])
+  let r1 := nameD rets l d s0
+  let r2 := nameClauses rets l d c st (r1.2.1, [])
   let r3 := p (r2.2.1, [])
   (if r2.2.2.isEmpty then .forDecl r1.1 r2.1.1 r2.1.2 r3.1
     else .compound (.decl l r1.1 :: r2.2.2 ++ [.stmt l (.for none r2.1.1 r2.1.2 r3.1)]),
@@ -235,26 +366,26 @@ def nameS (l : Nat) : Stmt → NameM Stmt
   | .labeled x s => return .labeled x (← nameS l s)
   | .case e s => return .case e (← nameS l s)
   | .default s => return .default (← nameS l s)
-  | .expr e => return .expr (← nameO l e)
-  | .return e => return .return (← nameO l e)
+  | .expr e => return .expr (← nameO rets l e)
+  | .return e => return .return (← nameO rets l e)
   | s@(.goto _) | s@.continue | s@.break => return s
   | .compound items => return .compound (← nameB items)
-  | .ifThen c t => inOwnBlock l do return .ifThen (← nameX l c) (← inOwnBlock l (nameS l t))
+  | .ifThen c t => inOwnBlock l do return .ifThen (← nameX rets l c) (← inOwnBlock l (nameS l t))
   | .ifElse c t e => inOwnBlock l do
-    return .ifElse (← nameX l c) (← inOwnBlock l (nameS l t)) (← inOwnBlock l (nameS l e))
-  | .switch c s => inOwnBlock l do return .switch (← nameX l c) (← inOwnBlock l (nameS l s))
-  | .while c s => inOwnBlock l do return .while (← nameX l c) (← inOwnBlock l (nameS l s))
-  | .doWhile s c => inOwnBlock l do return .doWhile (← inOwnBlock l (nameS l s)) (← nameX l c)
+    return .ifElse (← nameX rets l c) (← inOwnBlock l (nameS l t)) (← inOwnBlock l (nameS l e))
+  | .switch c s => inOwnBlock l do return .switch (← nameX rets l c) (← inOwnBlock l (nameS l s))
+  | .while c s => inOwnBlock l do return .while (← nameX rets l c) (← inOwnBlock l (nameS l s))
+  | .doWhile s c => inOwnBlock l do return .doWhile (← inOwnBlock l (nameS l s)) (← nameX rets l c)
   | .for i c st s => inOwnBlock l do
-    return .for (← nameO l i) (← nameO l c) (← nameO l st) (← inOwnBlock l (nameS l s))
-  | .forDecl d c st s => inOwnBlock l (nameFor l d c st (inOwnBlock l (nameS l s)))
+    return .for (← nameO rets l i) (← nameO rets l c) (← nameO rets l st) (← inOwnBlock l (nameS l s))
+  | .forDecl d c st s => inOwnBlock l (nameFor rets l d c st (inOwnBlock l (nameS l s)))
 
 /-- The block items with their compound literals named, the declarations
 of the objects of those of an item (`litDecl`) before the item. -/
 def nameB : List BlockItem → NameM (List BlockItem)
   | [] => return []
   | .decl l d :: rest => fun s =>
-    let (d, s1) := (nameD l d).run (s.1, [])
+    let (d, s1) := (nameD rets l d).run (s.1, [])
     let (rest, s2) := (nameB rest).run (s1.1, [])
     (s1.2 ++ .decl l d :: rest, (s2.1, s.2))
   | .stmt l st :: rest => fun s =>
@@ -264,13 +395,15 @@ def nameB : List BlockItem → NameM (List BlockItem)
 end
 
 /-- The translation unit with the compound literals of its function
-definitions named (`nameB`), if it has one declarator in each declaration
+definitions, and the values of calls of which a member is selected, named (`nameB`), if it has one declarator in each declaration
 (`extSingle`). The literals outside the body of a function have static
 storage duration (§6.5.2.5p5). -/
 def nameUnit (tu : TransUnit) : TransUnit :=
   if tu.all extSingle then
+    let rs := tu.filterMap ExtDecl.ret
     tu.map fun
-      | .fn l specs d kr body => .fn l specs d kr ((nameB body).run (0, [])).1
+      | .fn l specs d kr body =>
+        .fn l specs d kr ((nameB (retsIn rs (d.paramTrees ++ BlockItem.trees body)) body).run (0, [])).1
       | e => e
   else tu
 

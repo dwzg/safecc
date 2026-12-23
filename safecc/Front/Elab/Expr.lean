@@ -991,10 +991,10 @@ def elabExpr : Nat → Ast.Expr → E EV
         if ta == tb then return { e := .cond c.e a.e b.e, t := ta }
         else err s!"the operands of ?: have the types {ta} and {tb} (C17 6.5.15p3)"
     | .assign "=" l er =>
-      let l ← elabExpr n l
-      requireModifiable l
+      let v ← elabExpr n l
+      requireModifiableE l v
       let r ← rval (← elabExpr n er)
-      assignEV l (← convertTo l.t { r with src := some er } "assignment")
+      assignEV v (← convertTo v.t { r with src := some er } "assignment")
     | .assign op l er =>
       let l ← elabExpr n l
       let r ← rval (← elabExpr n er)

@@ -42,9 +42,11 @@ variable (dm : DataModel) (σ : PEnv)
 
 /-- Whether the value of the expression `e`, of a structure or union type,
 is that of an object `e` designates or assigns to, or that one of its
-operands does: not the value of a call. The elaborator keeps the value of a
-call in an object of its own where a member of it is selected
-(§6.2.4p8), which the fragment does not have. -/
+operands does: not the value of a call. Where a member of the value of a call
+is selected, `Ast.nameUnit` has the value assigned to an object that it
+declares, `(x = f(args)).m` (§6.2.4p8, `Ast.keepCall`), whose member this
+is. A call that is still here is one it leaves alone, whose value the
+elaborator keeps in an object the fragment does not have. -/
 def aggE : Ast.Expr → Bool
   | .call .. => false
   | .paren e => aggE e

@@ -1022,7 +1022,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ :=
             elab_ident_obj ha hres hσ h1
           obtain ⟨⟨u, s2⟩, h2, he⟩ := bind_ok.1 he
-          have := requireModifiable_state lt llv ltmp h2
+          have := requireModifiableE_state lt llv ltmp h2
           subst this
           obtain ⟨⟨r0, sr0⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he

@@ -1275,7 +1275,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
       obtain ⟨⟨x5, s5⟩, h5, he⟩ := bind_ok.1 he
       dsimp only at h2 h3 h4 h5 he
-      have e2 := requireModifiable_st h2
+      have e2 := requireModifiableE_st h2
       subst e2
       simp only [qty, ↓reduceIte] at ht
       split at ht
