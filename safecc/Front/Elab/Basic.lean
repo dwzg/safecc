@@ -218,7 +218,9 @@ structure St where
   gotos : List String := []
   /-- In a function with a variable number of arguments: the parameter
   that points to the block of arguments, its type, and the slot of the
-  first argument after the named ones (`blockPtr`). -/
+  first argument after the named ones (`blockPtr`), where the function has
+  more than seven named ones; with fewer, the parameter is an identifier
+  in scope (`argsName`). -/
   va : Option (Ident × CType × Nat) := none
   /-- The functions for floating arithmetic that the program calls
   (`Fp.helpers`). -/
@@ -388,6 +390,32 @@ def isLitName (x : String) : Bool := x.startsWith litPre
 from (`localName`): its identifier, or `lit` for the object of a compound
 literal, as no object of a function has a name with a `.` (`dotted`). -/
 def autoName (x : String) : String := if isLitName x then "lit" else x
+
+/-- The name of the last parameter that the implementation gives a function
+that takes a variable number of arguments (§6.7.6.3p9): it points to the
+arguments after those for the parameters the function declares
+(`argsTy`). No identifier of the source is that name (§6.4.2.1p1). -/
+def argsName : String := ".args"
+
+/-- The type of that parameter. The function type that a declarator with
+`, ...` gives (§6.7.6.3p5) has it as the type of a last parameter: so it
+differs from every function type with other parameters or without the
+ellipsis (§6.7.6.3p15). It is a pointer to `void` with the qualifier
+`restrict`, which the elaborator gives no type of the source: a program
+cannot name the type. -/
+def argsTy : CType := .pointer { restrict := true } .void
+
+/-- Whether an object of the type `t` fits in one element of the array that
+holds the arguments of a call after the named ones (`Ast.argsDecl`): eight
+bytes, aligned to a multiple of eight. -/
+def oneSlot (dm : DataModel) (E : TypeEnv) (t : CType) : Bool :=
+  match sizeAlign dm E t with
+  | some (n, a) => decide (n ≤ 8 ∧ a ≤ 8)
+  | none => false
+
+/-- What the core name of the parameter `x` of a function is made from
+(`localName`): as `autoName`. -/
+def paramName (x : String) : String := if x == argsName then "args" else x
 
 /-- A core name for an object with static storage duration that the source
 does not name (the array of a string literal, §6.4.5p6, or a compound

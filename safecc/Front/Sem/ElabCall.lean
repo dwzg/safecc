@@ -5,8 +5,9 @@ import safecc.Front.Sem.ElabPtr
 # The elaborator on calls
 
 What the elaborator gives for a call of a function that an identifier
-designates (§6.5.2.2): with a prototype, not variadic, and with
-arguments that the psABI passes in registers (no more than eight), it
+designates (§6.5.2.2): with a prototype, and with arguments that the psABI
+passes in registers (no more than eight), those after the named ones of a
+function that takes a variable number of them as one (`callForm_eq`), it
 elaborates the arguments in order, each converted to the type of its
 parameter as if by assignment (§6.5.2.2p7; `ArgsOf`, `elabArgs_ok`), and
 gives the core call of the address of the function (`elabExpr_call`).
@@ -52,15 +53,49 @@ theorem elabArgs_ok {N : Nat} : ∀ (args : List Ast.Expr) (ps : List CType) (n 
   | _ :: _, [], n + 1, _, _, _, _, _, h => by
     unfold elabArgs at h; exact absurd h err_ok
 
-/-- A call of a function with a prototype, not variadic, whose
-arguments the psABI passes in registers: the elaborator elaborates its
-arguments in order (`ArgsOf`) and gives the core call of the function
+/-- A call that passes one argument for each parameter, and the arguments
+after the named ones as one, where the function has a parameter for them
+and only there, is elaborated as it is (`Elab.callForm`). -/
+theorem callForm_eq : ∀ {as : List Ast.Expr} {ps : List CType},
+    as.length = ps.length → ps.length ≤ 8 →
+    (∀ a t, as.getLast? = some a → ps.getLast? = some t → (isTrailing a = true ↔ t = argsTy)) →
+    callForm as ps false = (as, ps, false) := by
+  intro as ps hl h8 h
+  rcases ha : as.getLast? with _ | a
+  · obtain rfl := List.getLast?_eq_none_iff.1 ha
+    obtain rfl : ps = [] := List.eq_nil_of_length_eq_zero (by simpa using hl.symm)
+    simp [callForm, flatArgs]
+  · rcases hp : ps.getLast? with _ | t
+    · obtain rfl := List.getLast?_eq_none_iff.1 hp
+      obtain rfl : as = [] := List.eq_nil_of_length_eq_zero (by simpa using hl)
+      cases ha
+    have := h a t ha hp
+    by_cases ht : t = argsTy
+    · have h1 : endsTrailing as = true := by
+        have := this.2 ht
+        unfold endsTrailing
+        rw [ha]
+        cases a <;> first | rfl | cases this
+      simp [callForm, hp, ht, h1, hl, h8]
+    · have h1 : flatArgs as = as := by
+        have : isTrailing a = false := by
+          cases e : isTrailing a with
+          | false => rfl
+          | true => exact absurd (this.1 e) ht
+        unfold flatArgs
+        rw [ha]
+        cases a <;> first | rfl | cases this
+      simp [callForm, hp, ht, h1]
+
+/-- A call of a function with a prototype whose
+arguments the psABI passes in registers, those after the named ones as one
+(`callForm`): the elaborator elaborates its arguments in order (`ArgsOf`) and gives the core call of the function
 (§6.5.2.2p1, p7). -/
 theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Ident} {r : CType}
     {ps : List CType} {s s' : Elab.St} {v : EV}
     (hx : s.ids.findSome? (·.lookup f) = some (.func core (.function r ps false)))
     (hr : reserved f = false) (hg : s.guard = false) (hlen : args.length = ps.length)
-    (h8 : ps.length ≤ 8)
+    (h8 : ps.length ≤ 8) (hcf : callForm args ps false = (args, ps, false))
     (he : elabExpr (n + 2) (.call (.ident f) args) s = .ok (v, s')) :
     ∃ named, ArgsOf (n + 2) args ps 1 { s with refs := core :: s.refs } named s' ∧
       v = { e := .call (coreFunType r ps false) (.funcAddr core) named, t := r } := by
@@ -79,9 +114,9 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
       .ok ({ e := .funcAddr core, t := .pointer {} (.function r ps false) },
         { s with refs := core :: s.refs }) := by
     simp only [rval, ↓reduceIte, pure, StateT.pure, Except.pure]
-  have hd : List.drop ps.length args = [] := List.drop_eq_nil_of_le (by omega)
   have ht : List.take ps.length args = args := List.take_of_length_le (by omega)
   have hl : ¬ args.length < ps.length := by omega
+  have hl' : ¬ args.length > ps.length := by omega
   have hb : hasBlock ps false = false := by simp [hasBlock]; omega
   rw [elabExpr] at he
   el_simp at he
@@ -89,11 +124,11 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   dsimp only at he
   rw [hrv] at he
   dsimp only at he
-  simp only [hl, ↓reduceIte, hd, ht] at he
+  simp only [hcf, hl, ↓reduceIte, ht] at he
   generalize hs1 : { s with refs := core :: s.refs } = s1 at he ⊢
   have hg1 : s1.guard = false := by rw [← hs1]; exact hg
-  simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, List.forIn_nil, hg1,
-    Bool.false_and, Bool.and_false, Bool.not_false, Bool.false_eq_true, ↓reduceIte, hb, bind,
+  simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, hg1, hl', decide_false,
+    Bool.false_and, Bool.and_false, Bool.not_false, Bool.and_self, Bool.false_eq_true, ↓reduceIte, hb, bind,
     Except.bind] at he
   obtain ⟨⟨named, s2⟩, h1, he⟩ := bind_ok.1 he
   simp only [Except.ok.injEq, Prod.mk.injEq] at he
@@ -101,8 +136,8 @@ theorem elabExpr_call {n : Nat} {f : String} {args : List Ast.Expr} {core : Iden
   exact ⟨named, elabArgs_ok args ps (n + 1) 1 s1 s2 named (by omega) h1, rfl⟩
 
 /-- A call through a value of a pointer-to-function type, of a function
-with a prototype, not variadic, whose arguments the psABI passes in
-registers: the elaborator elaborates the callee `f`, converts it to its
+with a prototype, whose arguments the psABI passes in registers, those after
+the named ones as one (`callForm`): the elaborator elaborates the callee `f`, converts it to its
 value (§6.3.2.1p2), elaborates the arguments in order (`ArgsOf`) and
 gives the core call of that value (§6.5.2.2p1, p7). -/
 theorem elabExpr_callP {n : Nat} {f : Ast.Expr} {args : List Ast.Expr} {pq : Quals} {r : CType}
@@ -110,12 +145,13 @@ theorem elabExpr_callP {n : Nat} {f : Ast.Expr} {args : List Ast.Expr} {pq : Qua
     (h0 : elabExpr (n + 1) f s = .ok (v0, s1)) (hr : rval v0 s1 = .ok (fv, s2))
     (ht : fv.t = .pointer pq (.function r ps false))
     (hg : s2.guard = false) (hlen : args.length = ps.length) (h8 : ps.length ≤ 8)
+    (hcf : callForm args ps false = (args, ps, false))
     (he : elabExpr (n + 2) (.call f args) s = .ok (v, s')) :
     ∃ named, ArgsOf (n + 2) args ps 1 s2 named s' ∧
       v = { e := .call (coreFunType r ps false) fv.e named, t := r } := by
-  have hd : List.drop ps.length args = [] := List.drop_eq_nil_of_le (by omega)
   have htk : List.take ps.length args = args := List.take_of_length_le (by omega)
   have hl : ¬ args.length < ps.length := by omega
+  have hl' : ¬ args.length > ps.length := by omega
   have hb : hasBlock ps false = false := by simp [hasBlock]; omega
   rw [elabExpr] at he
   el_simp at he
@@ -125,10 +161,10 @@ theorem elabExpr_callP {n : Nat} {f : Ast.Expr} {args : List Ast.Expr} {pq : Qua
   dsimp only at he
   rw [ht] at he
   dsimp only at he
-  simp only [hl, ↓reduceIte, hd, htk] at he
+  simp only [hcf, hl, ↓reduceIte, htk] at he
   cases hfe : fv.e <;> simp only [hfe] at he <;>
-  · simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, List.forIn_nil, hg,
-      Bool.false_and, Bool.and_false, Bool.not_false, Bool.false_eq_true, ↓reduceIte, hb, bind,
+  · simp only [StateT.bind, StateT.get, StateT.pure, pure, Except.pure, hg, hl', decide_false,
+      Bool.false_and, Bool.and_false, Bool.not_false, Bool.and_self, Bool.false_eq_true, ↓reduceIte, hb, bind,
       Except.bind] at he
     obtain ⟨⟨named, s3⟩, h1, he⟩ := bind_ok.1 he
     simp only [Except.ok.injEq, Prod.mk.injEq] at he

@@ -204,7 +204,7 @@ theorem val_inRange (h : Sane dm) (m : Mem) :
     · cases ht
   | .string _, _, _, ht, _ | .generic .., _, _, ht, _ | .index .., _, _, ht, _
   | .call .., _, _, ht, _ | .member .., _, _, ht, _ | .postfix .., _, _, ht, _
-  | .compound .., _, _, ht, _ | .prefix .., _, _, ht, _ | .sizeofE _, _, _, ht, _
+  | .trailing .., _, _, ht, _ | .compound .., _, _, ht, _ | .prefix .., _, _, ht, _ | .sizeofE _, _, _, ht, _
   | .sizeofT _, _, _, ht, _ | .alignofT _, _, _, ht, _ | .cast .., _, _, ht, _
   | .assign .., _, _, ht, _ => by simp [ty] at ht
   | .const (.kw _), _, _, ht, _ | .const (.ident _), _, _, ht, _
@@ -789,7 +789,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
   | .call .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .member .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .postfix .., _ + 1, _, _, _, _, _, _, _, ht, _, _
-  | .compound .., _ + 1, _, _, _, _, _, _, _, ht, _, _
+  | .trailing .., _ + 1, _, _, _, _, _, _, _, ht, _, _ | .compound .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .prefix .., _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .sizeofE _, _ + 1, _, _, _, _, _, _, _, ht, _, _
   | .sizeofT _, _ + 1, _, _, _, _, _, _, _, ht, _, _
