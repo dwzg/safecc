@@ -1,13 +1,15 @@
 # 64-bit integers on RV32: proving the lowering
 
-Status: design (2026-12-23). The last section says what is done.
+Status: proved for programs without volatile 64-bit objects (2026-12-23).
+The last section says what is done and what is not.
 
 On RV32 the core program is lowered before it is compiled
 (`safecc.Front.Wide`): an integer of 64 bits becomes a structure of two
 words, and the operations on it become calls of functions. The end-to-end
-theorem for the driver (`driver_compile_exit_init`) covers only programs
+theorem for the driver, `driver_compile_exit_init`, covers only programs
 the lowering leaves as they are (`Wide.narrowProg`). This note says how the
-lowering is proved, so that the hypothesis can go.
+lowering is proved. The theorem without that hypothesis is
+`driver_compile_exit_wide` (`safecc/EndToEndWide.lean`).
 
 ## The statement
 
@@ -116,27 +118,76 @@ function in every place. No end-to-end theorem uses it.
 
 ## The proof
 
-1. **The functions** (`Front/Wide/Core.lean`) are terms of the core
-   language, written by a script from the C text; a test compares them
-   with what the elaborator gives for the text, as for `Fp`.
-2. **Their execution** (`Front/Wide/Vc.lean`, `Sound.lean`). All of them
-   compute on words and pairs of words in their own objects, without
-   pointers. `wp` gives a condition on such stores; `Sound` proves that
-   the interpreter does what it says, up to `Lim`, and that the memory of
-   the caller is as before, with dead objects added.
-3. **Their values** (`Arith.lean`, `Correct.lean`): each function gives the
-   two words of what the operator gives, `wide_correct`.
-4. **Memory** (`Mem.lean`): the relation above, and each action of the
-   interpreter on related memories.
-5. **Simulation** (`Sim.lean`), by induction on the fuel of `p1`, for
-   lvalues, expressions, arguments, calls and statements.
-6. **Start-up and the program** (`Start.lean`), then the end-to-end
-   theorem beside the existing one.
+All files are in `safecc/Front/Wide`.
+
+1. **The functions** (`Core.lean`) are terms of the core language, written
+   by a script from the C text (`Text.lean`); a test compares them with
+   what the elaborator gives for the text, as for `Fp`.
+2. **Their execution** (`Run.lean`, `Vc.lean`, `Rep.lean`, `Sound.lean`).
+   All of them compute on words and pairs of words in their own objects,
+   without pointers. `wp` gives a condition on such stores; `FnOk.calls`
+   says that the interpreter does what it says, up to `Lim`, and that the
+   memory of the caller is as before, with dead objects added.
+3. **Their values** (`Spec.lean`, `Code.lean`, `Correct.lean`,
+   `Values.lean`): each function returns what its specification says, on
+   all arguments that meet its condition (`needs_calls`), and that is the
+   two words of what the operator gives (`arith_spec`, `cmp_spec`,
+   `neg_spec`, `bnot_spec`).
+4. **Memory** (`Rel.lean`): the relation `MR`; **the actions** of the
+   interpreter on related memories (`Act.lean`, `ActVal.lean`,
+   `ActMem.lean`).
+5. **The functions made for a program** (`Local.lean`, `GenCall.lean`):
+   `upd_call`, `Ev_sel`. While one runs, the lowered program has objects
+   that the core program does not have (`Loc`).
+6. **The simulation** (`Expr.lean`, `Sim.lean`, `Kinds.lean`,
+   `SimExpr.lean`, `SimStmt.lean`): the theorem `sim`, by induction on the
+   fuel of the core program, for lvalues, expressions, arguments, calls
+   and statements.
+7. **Start-up and the program** (`Layout.lean`, `Start.lean`,
+   `Program.lean`): both programs start with the same memory
+   (`start_rel`), and `forTarget_run` is the statement above for what the
+   driver compiles. Then `safecc/EndToEndWide.lean`.
 
 ## The fragment
 
-`Wide.okProg` is computable. It asks for what the elaborator gives anyway
-(the type a conversion names is that of its operand, the two arms of `?:`
-have one type, no floating types, which `Fp.coreProgram` has replaced), and
-excludes volatile objects of 64 bits. A test runs it on the programs of
-`tests/Run`.
+`Wide.okProg` (`Ok.lean`) is computable. It asks for what the elaborator
+gives anyway (the type a conversion names is that of its operand, the two
+arms of `?:` have one type, no floating types, which `Fp.coreProgram` has
+replaced), and excludes volatile objects of 64 bits. The tests of
+`safecc_tests/Wide.lean` compute it for each of their programs.
+
+## The hypotheses of the end-to-end theorem
+
+`driver_compile_exit_wide` has the hypotheses of
+`driver_compile_exit_init`, with these differences.
+
+* `hw`: `okProg` in place of `narrowProg`, and only for a program that the
+  lowering changes (`Wide.changes`). By computation.
+* `hi`: the memory the source defines (`InitMem`) lists the functions of
+  the lowering (`Wide.addedFuns`) before the others. By computation. The
+  theorem says in its conclusion that the initializations succeed from it.
+* For a program that is changed, the statement about the process has the
+  premise that no run of the lowered program ends at a limit, for the
+  answers `I` of the devices it is about. One run that returns is enough
+  (`Wide.no_limit`).
+
+What `lower` checks itself is no hypothesis: that no two functions have one
+name, and that no name of the program is one of the lowering.
+`safecc_tests/EndToEndWide.lean` has a program with all of it discharged by
+the kernel, up to the exit status of the process.
+
+## What is not done
+
+* **Volatile objects of 64 bits** (above): decide how the core semantics
+  counts an access on a target of 32 bits; then `vld` and `vst` are two
+  more made functions, of the kind of `upd`.
+* **Memory.** A bound on what the functions need would give the premise
+  about limits for memory from one on the C program, as `callStore` does
+  for floating-point arithmetic. The functions do not recurse, so the
+  bound is a constant for each.
+* **Provenance.** The second reason for the premise goes away if the
+  proof relates the provenance too, for programs that read no pointer as
+  a 64-bit integer, or if the core semantics reads provenance from the
+  bytes of any integer.
+* **The compiler with run-time checks** has a lowering of its own
+  (`Checked.lean`). It is tested, not proved.
