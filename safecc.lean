@@ -172,7 +172,12 @@ import safecc.Front.Sem.ElabBStat
 import safecc.Front.Sem.ElabClaim
 import safecc.Front.Sem.Fun
 import safecc.Front.Sem.Eval
+import safecc.Front.Sem.EvalComplete
 import safecc.Front.Sem.FpEval
+import safecc.Front.Sem.FastMem
+import safecc.Front.Sem.FastExpr
+import safecc.Front.Sem.FastEval
+import safecc.Front.Sem.FastEq
 import safecc.Front.Sem.LUnit
 import safecc.Front.Sem.LSplit
 import safecc.Front.Sem.ElabTagBase

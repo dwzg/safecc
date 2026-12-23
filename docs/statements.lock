@@ -392,6 +392,27 @@ type:
       {t : Option safecc.Front.Sem.Tgt} {r : safecc.Front.Sem.LRes},
       Eq (safecc.Front.Sem.evalR dm fuel σ m s t) (Except.ok r) → safecc.Front.Sem.LRun dm σ m s t r
 
+## safecc.Front.Sem.evalR_complete
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: ae8ffabdad3a54c2d1a9de05a2525f2943a9ad4d70f2f3003b76a959d16eeacb
+type:
+    ∀ {dm : safecc.C.DataModel} {σ : safecc.Front.Sem.PEnv} {m : safecc.C.Mem} {s : safecc.Front.Ast.Stmt}
+      {t : Option safecc.Front.Sem.Tgt} {r : safecc.Front.Sem.LRes},
+      safecc.Front.Sem.LRun dm σ m s t r →
+        Exists fun (N : Nat) => ∀ (n : Nat), instLENat.le N n → Eq (safecc.Front.Sem.evalR dm n σ m s t) (Except.ok r)
+
+## safecc.Front.Sem.LRun.det
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 07852d4381a6bf509c01e4a305ca5cd72ee8a527767e1214711b1caac0b3d66f
+type:
+    ∀ {dm : safecc.C.DataModel} {σ : safecc.Front.Sem.PEnv} {m : safecc.C.Mem} {s : safecc.Front.Ast.Stmt}
+      {t : Option safecc.Front.Sem.Tgt} {r r' : safecc.Front.Sem.LRes},
+      safecc.Front.Sem.LRun dm σ m s t r → safecc.Front.Sem.LRun dm σ m s t r' → Eq r r'
+
 ## safecc.Front.Sem.evalCall_sound
 kind: theorem
 universes: []
@@ -438,6 +459,27 @@ type:
       {m0 m' : safecc.C.Mem} {v : safecc.Front.Sem.SV},
       Eq (safecc.Front.Sem.evalProg dm P fuel d ptrs m0) (Except.ok { fst := v, snd := m' }) →
         safecc.Front.Sem.LProg.RunsFrom dm P ptrs m0 v m'
+
+## safecc.Front.Sem.Fast.evalProg_eq
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 43de356d02783fcd3834e39520f739d773e14cd733efbefddec687400b21155d
+type:
+    ∀ {dm : safecc.C.DataModel} {P : safecc.Front.Sem.LProg},
+      (∀ (o : safecc.Front.Sem.LObj),
+          List.instMembership.mem P.objs o → safecc.Front.Sem.Fast.CallsEq safecc.Front.Sem.Fast.nocall o.σ.call) →
+        ∀ (fuel d : Nat) (ptrs : String → safecc.C.Pointer) (m : safecc.Front.Sem.FMem),
+          Eq (Except.map safecc.Front.Sem.Fast.c2 (safecc.Front.Sem.Fast.evalProg dm P fuel d ptrs m))
+            (safecc.Front.Sem.evalProg dm P fuel d ptrs m.mem)
+
+## safecc.Front.Sem.runSource_eq_fast
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 810fab7eb2d621f92a89600598ac7d3d268ad58d24941e5f9f0bcd79113f3001
+type:
+    Eq safecc.Front.Sem.runSource safecc.Front.Sem.runSourceFast
 
 ## safecc.Front.Sem.fpStore_ok
 kind: theorem
