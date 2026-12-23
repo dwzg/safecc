@@ -235,9 +235,10 @@ circle, a wrong proof and an axiom, and requires all three to be rejected.
 It took work to get there. \lean{nanoda} stopped with an arithmetic overflow
 on lemmas that ask the checker to compare the semantics of expressions in two
 environments by unfolding both, and ran out of memory on one that evaluates
-the ELF parser on a header with a literal in it. We rewrote five proofs so that
-they do not need such computations, and left their statements as they were;
-\lean{nanoda} accepts all five. And the first success was none: \lean{nanoda} reports that it found no errors in an export that is empty,
+the ELF parser on a header with a literal in it, and later out of stack on one
+about a memory whose limit is $2^{32}$. We rewrote six proofs so that they do
+not need such computations. Five statements are as they were, and the sixth is
+more general; \lean{nanoda} accepts all six. And the first success was none: \lean{nanoda} reports that it found no errors in an export that is empty,
 which a mistake of ours had produced. The script now compares the number of
 declarations checked with the number of theorems. The check says that the
 proofs prove the statements, not that the statements say what they should. It

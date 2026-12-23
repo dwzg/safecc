@@ -219,7 +219,31 @@ family wrote the programs, and one of them, \lean{arena.c}, breaks the
 rule on effective types (§6.5p7), as arenas do. Once a program here leads
 to a change, later counts are no longer held out: all \heldAll{} are inside
 now, and that says as little about programs not yet seen as the count of the
-ordinary ones. The same run found a
+ordinary ones.
+
+So another \heldTwoAll{} programs of 198 to 400 lines (\lean{tests/Heldout2})
+were written in the same way on 2026-12-23, and committed before safecc was run
+on them. \heldTwoFirstInside{} of the \heldTwoAll{} were inside when first
+measured (\lean{paper/data/heldout2-first.tsv}), on RV64 and on RV32. One is rejected by
+the compiler, which did not have the predefined identifier \lean{__func__}
+(§6.4.2.2); the others give the expected status, but for one executable that did
+not end within two minutes on RV32. This corpus was not strictly blind: the
+environment had put the project's instructions and the titles of its last
+commits into the context of the sub-agent, which reported it. The limits
+above hold here too.
+
+\paragraph{Inside is not proved to run.} The last hypothesis of the theorem,
+that \lean{main} returns in the surface semantics, is not among those that the
+count checks. For two of the first \heldAll{} programs it is false.
+\lean{sort.c} exchanges the elements of an array byte by byte, as
+\lean{qsort} does, and \lean{malloc.c} copies a block with padding in it. Both
+are defined C (§6.2.6.1p4, p6), and both are undefined in the surface
+semantics, in which a pointer copied by bytes loses its provenance and a read of
+an indeterminate byte has no value. So the theorem says nothing about them, though
+they count as inside. We found this only when the surface semantics was made
+executable.
+
+The first run of the \heldAll{} programs, before any change, also found a
 miscompilation (\cref{sec:notfound}).
 
 \paragraph{Why programs are outside.} \lean{lake exe paper-fragment

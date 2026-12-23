@@ -200,8 +200,12 @@ theorem says nothing, although the program is valid C.
   §6.6p9 allows it.
 \item Reading an uninitialized byte is undefined even through
   \lean{unsigned char}, which has no trap representation (§6.2.6.1p5,
-  §6.3.2.1p2). A byte-wise copy of a partly initialized array is
-  therefore undefined here.
+  §6.3.2.1p2). A byte-wise copy of a partly initialized array, or of a
+  structure with padding, is therefore undefined here.
+\item A pointer that is copied byte by byte, as \lean{memcpy} written in C
+  does it, loses its provenance, and an access through the copy is undefined.
+  §6.2.6.1p4 makes the copy equal to the original, and TS~6010 gives the
+  provenance back. The core semantics has the same gap.
 \item Unsequenced accesses to \emph{different} bit-fields that share a
   byte are undefined, because footprints are bytes. §6.5p2 speaks of the
   same scalar object.
