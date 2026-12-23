@@ -394,7 +394,8 @@ give it (§6.3.1.1, §6.3.1.8). An expression whose evaluation is
 undefined, as a division by zero or an overflow, has no value: it is
 not a constant expression (§6.6p4). A cast may name an integer type by the
 typedef names `td` (§6.7.8p3). `sz` gives the values of other
-`sizeof` and `_Alignof` expressions (§6.6p6). The two operands of `&&`, `||` and
+`sizeof` and `_Alignof` expressions (§6.6p6), and of the casts that are
+no casts of integers, as `offsetof` expands to (§7.19p3). The two operands of `&&`, `||` and
 the three of `?:` must have values. -/
 def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option Nat) : Ast.Expr → Option (IntKind × Int)
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (k, v) else none
@@ -417,7 +418,7 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
   | .cast tn e =>
     match ltyName σ.stags td tn, iceValS td sz e with
     | some (.int k), some (_, x) => some (k, dm.convert k x)
-    | _, _ => none
+    | _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
   | .binary op a b =>
     match iceValS td sz a, iceValS td sz b with
     | some (ka, x), some (kb, y) =>

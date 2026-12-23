@@ -5606,4 +5606,57 @@ def volDevice : List String := [
 #guard bothReject "volatile int v; int main(void) { int *p = &v; return *p; }"
 #guard (lunitOf "int v; int main(void) { volatile int *p = &v; return *p; }").isSome
 
+/-! ### `offsetof` in integer constant expressions (§7.19p3, §6.6p6) -/
+
+/-- The type and the value of an integer constant expression at the end of
+the declarations `ds`, as the size of an array of `char`. -/
+def offBoth (ds e : String) : Option Int :=
+  let src := "#include <stddef.h>\n" ++ ds ++ " char z[" ++ e ++ "]; int main(void) { return sizeof z; }"
+  if (lunitOf src).isSome then coreRun src else none
+
+#guard offBoth "struct s { char c; int x; };" "offsetof(struct s, x)" == some 4
+#guard offBoth "typedef struct { char c; short v[4]; } T;" "offsetof(T, v[3])" == some 8
+#guard offBoth "enum { I = 1 }; struct p { char t; short v[3]; }; typedef struct { char k; struct p in[2]; } T;"
+  "offsetof(T, in[I].v[I + 1])" == some 16
+#guard offBoth "struct u { char c; union { long l; char b[8]; } v; };" "offsetof(struct u, v.b[7])" == some 15
+#guard offBoth "struct a { char c; struct { short x; struct { char y, z; }; }; };" "offsetof(struct a, z)" == some 5
+#guard offBoth "union w { char c; long l; }; struct s { char c; _Alignas(16) union w w; };" "offsetof(struct s, w) + sizeof(char)"
+  == some 17
+#guard offBoth "struct s { volatile unsigned a; const volatile unsigned b[2]; };" "(offsetof(struct s, b[1]))" == some 8
+-- a member after bit-fields, but no bit-field (§7.19p3)
+#guard offBoth "struct s { char c; unsigned a : 3; int x; };" "offsetof(struct s, x)" == some 4
+-- static assertions (§6.7.10), enumerators, bounds of arrays in blocks and
+-- `static` initializers
+def offIn : List String := [
+  "struct s { char c; int x; }; _Static_assert(offsetof(struct s, x) == 4, \"\"); int main(void) { return 0; }",
+  "struct s { char c; int x; }; _Static_assert(offsetof(struct s, c) == 0 && offsetof(struct s, x) > 0, \"\"); int main(void) { return 0; }",
+  "typedef struct { char c; int x[2]; } T; enum { E = offsetof(T, x[1]), F }; int main(void) { return E + F; }",
+  "struct s { char c; int x; }; int main(void) { char a[offsetof(struct s, x)]; static int n = offsetof(struct s, x); return sizeof a + n; }",
+  "int main(void) { struct s { char c; int x; }; enum { E = offsetof(struct s, x) }; char a[offsetof(struct s, x)]; return sizeof a + E; }",
+  -- the address of a member, written without `offsetof`
+  "struct s { char c; int x; }; char z[(size_t)(&(((struct s *)0)->x))]; int main(void) { return sizeof z; }"]
+#guard offIn.all fun src => (lunitOf ("#include <stddef.h>\n" ++ src)).isSome && elabOk ("#include <stddef.h>\n" ++ src)
+#guard coreRun ("#include <stddef.h>\n" ++ offIn[2]!) == some 17
+#guard coreRun ("#include <stddef.h>\n" ++ offIn[4]!) == some 8
+-- the value is that of `size_t` (§6.6p11): `-1` is no less than it
+#guard offBoth "struct s { char c; int x; };" "(offsetof(struct s, x) - 5 > 0) + 1" == some 2
+-- an assertion that fails, a member that is none, a bit-field and an
+-- element the array does not have
+def offBad : List String := [
+  "struct s { char c; int x; }; _Static_assert(offsetof(struct s, x) == 5, \"\"); int main(void) { return 0; }",
+  "struct s { char c; int x; }; _Static_assert(offsetof(struct s, y) == 4, \"\"); int main(void) { return 0; }",
+  "struct s { char c; unsigned x : 2; }; _Static_assert(offsetof(struct s, x) == 1, \"\"); int main(void) { return 0; }",
+  "struct s; _Static_assert(offsetof(struct s, x) == 4, \"\"); int main(void) { return 0; }"]
+#guard offBad.all fun src => bothReject ("#include <stddef.h>\n" ++ src)
+#guard lunitOf "#include <stddef.h>\nstruct s { char c, x[2]; }; char z[offsetof(struct s, x[3])]; int main(void) { return 0; }" == none
+-- the address of a member of an object is no integer constant (§6.6p6)
+#guard bothReject "struct s { char c; int x; } a; char z[(unsigned long)&a.x]; int main(void) { return 0; }"
+-- not in the constants of `case` labels and of designators, nor for a
+-- flexible array member (§6.7.2.1p18): outside the fragment
+def offOut : List String := [
+  "struct s { char c; int x; }; int main(void) { switch (4) { case offsetof(struct s, x): return 1; } return 0; }",
+  "struct s { char c; int x; }; int main(void) { int a[] = { [offsetof(struct s, x)] = 1 }; return a[4]; }",
+  "struct s { int n; char f[]; }; char z[offsetof(struct s, f)]; int main(void) { return sizeof z; }"]
+#guard offOut.all fun src => lunitOf ("#include <stddef.h>\n" ++ src) == none && elabOk ("#include <stddef.h>\n" ++ src)
+
 end SemTests

@@ -153,7 +153,8 @@ theorem iceValS_inRange (hs : Sane dm) {td : String → Option (CType × Qual)}
     simp only [iceValS] at h
     split at h
     · cases h; exact dm.convert_inRange _ _ (hs.width _)
-    · cases h
+    · obtain ⟨z, h1, h2⟩ := Option.map_eq_some_iff.1 h
+      cases h2; exact hz _ _ h1
   | .binary op a b, k, x, h => by
     simp only [iceValS] at h
     rcases hia : iceValS dm σ td sz a with _ | ⟨ka, xa⟩ <;> rw [hia] at h
@@ -239,8 +240,9 @@ theorem iceExpr_toKind {v : EV} {k0 : IntKind} (k : IntKind) (ht : v.t = .int k0
   · exact hi
   · simpa [iceExpr] using hi
 
-/-- The elaborator folds the `sizeof` and `_Alignof` expressions to which
-`sz` gives a value to that value, of type `size_t` (§6.5.3.4p2, p3, p5),
+/-- The elaborator folds the `sizeof` and `_Alignof` expressions and the
+casts to which `sz` gives a value to that value, of type `size_t`
+(§6.5.3.4p2, p3, p5, §7.19p3),
 in the state `s`, which it leaves unchanged. -/
 structure SzAgrees (dm : DataModel) (sz : Ast.Expr → Option Nat) (s : Elab.St) : Prop where
   inRange : ∀ e z, sz e = some z → dm.inRange (szKind dm) (z : Int)
@@ -408,7 +410,7 @@ theorem elab_iceS (hs : Sane dm) {td : String → Option (CType × Qual)}
       obtain ⟨rfl, rfl⟩ := he
       exact ⟨rfl, rfl, rfl, rfl, fun tenv static => constVal_toKind hs ta r0 (ca _ _),
         rfl, by simp [iceExpr_toKind _ ta ia]⟩
-    · cases hi
+    · exact hz0.res hi he
   | .binary op a b, n + 1, s, k, x, v, s', ha, htd, hz0, hi, he => by
     simp only [iceValS] at hi
     rcases hia : iceValS dm σ td sz a with _ | ⟨ka, xa⟩ <;> rw [hia] at hi
