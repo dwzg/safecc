@@ -183,6 +183,17 @@ m("indepDate", idate)
 m("indepLocked", ilocked)
 m("indepThms", fmt(int(ithms)))
 m("indepVersion", iver)
+surf = [l.rstrip("\n").split("\t") for l in open("paper/data/surface.tsv", encoding="utf-8")
+        if l.startswith("tests/")]
+surf = [r for r in surf if r[1] == "rv64"]
+apart = [r for r in surf if r[0].startswith("tests/Surface/apart/")]
+surf = [r for r in surf if r not in apart]
+if any(r[2] not in ("ok", "known", "slow", "outside") for r in surf + apart):
+    sys.exit("paper-numbers: paper/data/surface.tsv has a difference that is not listed")
+m("surfAll", fmt(len(surf)))
+m("surfApart", fmt(len(apart)))
+for k, n in (("ok", "Agree"), ("known", "Differ"), ("slow", "Slow"), ("outside", "Outside")):
+    m("surf" + n, fmt(sum(1 for r in surf if r[2] == k)))
 hows = [l.split("\t")[1] for l in open("paper/data/faults.tsv", encoding="utf-8") if not l.startswith("#")]
 if set(hows) != {"proof", "planning", "compare", "unknown"}:
     sys.exit(f"paper-numbers: paper/data/faults.tsv has the kinds {sorted(set(hows))}")

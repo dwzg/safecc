@@ -206,6 +206,10 @@ theorem says nothing, although the program is valid C.
   does it, loses its provenance, and an access through the copy is undefined.
   §6.2.6.1p4 makes the copy equal to the original, and TS~6010 gives the
   provenance back. The core semantics has the same gap.
+\item An assignment in the initializer of the object it assigns to, as in
+  \lean{int x = x = 3;}, is unsequenced with the initialization, which the
+  semantics takes for an assignment. The initializer is a full expression
+  (§6.8p4).
 \item Unsequenced accesses to \emph{different} bit-fields that share a
   byte are undefined, because footprints are bytes. §6.5p2 speaks of the
   same scalar object.

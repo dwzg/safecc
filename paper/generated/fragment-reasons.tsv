@@ -27,6 +27,7 @@ tests/Run/conversions.c	inside	inside	0
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
+tests/Run/exit_negative.c	inside	inside	0	
 tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
 tests/Run/float_basic.c	lunit	expr:incdec-types	77	statement: a++
 tests/Run/float_constants.c	lunit	file:object	11	static int arr
