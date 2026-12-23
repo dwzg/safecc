@@ -603,14 +603,14 @@ parameter of the type `t`, as by assignment (§6.5.2.2p7, §6.5.16.1p1),
 an integer to an
 integer, a pointer to a pointer of its type or a null pointer constant
 (`ptrAsg`), a structure or union to one of its type, whose value is a
-copy (§6.5.2.2p4), and a floating value to a floating type that is its own. -/
+copy (§6.5.2.2p4); an integer or a floating value to an integer or a
+floating type. -/
 def argOk : Option Cl → Bool → Bool → CType → Bool
-  | some c, _, _, .int _ => match c.vt with
-    | .int _ => true
+  | some c, _, _, .int _ | some c, _, _, .float _ => match c.vt with
+    | .int _ | .float _ => true
     | _ => false
   | some c, nz, nv, t@(.pointer ..) => ptrAsg t c.vt nz nv
   | some c, _, _, t@(.composite ..) => c.vt == t
-  | some c, _, _, t@(.float _) => c.vt == t
   | _, _, _, _ => false
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the
@@ -621,19 +621,19 @@ def castE : Ast.Expr → Bool
   | .paren e => castE e
   | _ => false
 
-/-- Whether a type is a scalar type of the fragment, an integer or a
-pointer type (§6.2.5p21): the type an operand of `!`, `&&` or `||` and
+/-- Whether a type is a scalar type of the fragment, an integer, a
+floating or a pointer type (§6.2.5p21): the type an operand of `!`, `&&` or `||` and
 the first operand of `?:` must have (§6.5.3.3p1, §6.5.13p2, §6.5.14p2,
 §6.5.15p2). -/
 def testTy : CType → Bool
-  | .int _ | .pointer .. => true
+  | .int _ | .float _ | .pointer .. => true
   | _ => false
 
 /-- The type of an operand that the first operand of `?:` compares with
 0 (§6.5.15p4) is taken to have: an integer type itself, and a pointer
 type `int`, the type of its comparison with 0 (§6.5.9p3, `qtest`). -/
 def condTy : CType → CType
-  | .pointer .. => .int .int
+  | .pointer .. | .float _ => .int .int
   | t => t
 
 /-- Whether an operand of pointer type of a conditional operator is a
@@ -687,12 +687,17 @@ def condPtr (qa : Quals) (ta : CType) (qb : Quals) (tb : CType) (na nb : Option 
 /-- The classification of a cast to the type name `tn` of an operand of
 the classification `c` (§6.5.4p2, p3): of an integer or a pointer to an
 object type to an integer type, or of a pointer to an object type or an
-integer to a pointer to an object type, a value of that type. -/
+integer to a pointer to an object type, a value of that type; or of an
+integer or a floating value to an integer or a floating type. -/
 def castCl (tn : Ast.TypeName) (c : Option Cl) : Option Cl :=
   match ltyName σ.stags σ.tds tn, c with
   | some (.int k), some c =>
     match c.vt with
-    | .int _ | .pointer .. => some (.rv (.int k))
+    | .int _ | .pointer .. | .float _ => some (.rv (.int k))
+    | _ => none
+  | some (.float k), some c =>
+    match c.vt with
+    | .int _ | .float _ => if fragFlt k then some (.rv (.float k)) else none
     | _ => none
   | some (.pointer q t), some c =>
     if objTy σ.tags (.pointer q t) then
@@ -1058,6 +1063,101 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     pure (.ptr (if post then old else new), m')
   | _ => pure (.int 0, m2)
 
+/-! ### Operations on floating types (§6.3.1.4, §6.3.1.5, §6.5.5, §6.5.6) -/
+
+/-- The value of an operation as a value of the fragment. -/
+def FVal.sv : FVal → SV
+  | .int x => .int x
+  | .flt k b => .flt k b
+
+/-- A value of the arithmetic type `t`. -/
+def SV.cst (t : CType) (v : SV) : CstV :=
+  match t with
+  | .float k => .flt k v.toBits
+  | .int k => .int k v.toInt
+  | _ => .int .int v.toInt
+
+/-- An operation in the memory `m`, with the storage `st` (`fpRun`): a
+value, and the memory with the dead objects of the storage. Undefined
+where the operation has no value (§6.3.1.4p1). -/
+def runOp (dm : DataModel) (st : FpStore) (o : FOp) (m : Mem) : Except Err (SV × Mem) :=
+  match fpRun dm st o m with
+  | .ok (v, m') => .ok (v.sv, m')
+  | .error .undef => .error (.ub .floatToInt)
+  | .error .noRoom => .error .room
+
+/-- An evaluation by `r` of an operand of the type `vt`, then its
+conversion to the arithmetic type `t` where one of the two is a floating
+type and they differ (`convOp`, §6.3.1.4, §6.3.1.5); otherwise the value
+as it is. -/
+def fpConv (dm : DataModel) (st : FpStore) (t vt : CType) (r : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  match convOp t (v.cst vt) with
+  | some o =>
+    let (w, m2) ← runOp dm st o m1
+    pure (w, m2, f)
+  | none => pure (v, m1, f)
+
+/-- An operator on two operands of floating type, or on one and an
+integer, by `r1` and `r2` of the types `t1` and `t2` (§6.5.5, §6.5.6,
+§6.5.8, §6.5.9): the operands are unsequenced (§6.5p3), so their accesses
+must not clash (§6.5p2); each is converted to the type `k`, the common
+real type (§6.3.1.8p1), and `op` is the operation on their encodings.
+`st` is the storage of the operation, `s1` and `s2` that of the
+conversions. -/
+def fpBin (dm : DataModel) (st s1 s2 : FpStore) (k : FloatKind) (op : Nat → Nat → FOp) (t1 t2 : CType)
+    (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v1, m1, f1) ← fpConv dm s1 (.float k) t1 r1 m
+  let (v2, m2, f2) ← fpConv dm s2 (.float k) t2 r2 m1
+  if f1.clash f2 then throw .unseq
+  let (w, m3) ← runOp dm st (op v1.toBits v2.toBits) m2
+  pure (w, m3, f1.union f2)
+
+/-- An evaluation by `r` of an operand of the floating type `k`, then the
+operation `op` on its encoding. -/
+def fpUn (dm : DataModel) (st : FpStore) (op : Nat → FOp) (r : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  let (w, m2) ← runOp dm st (op v.toBits) m1
+  pure (w, m2, f)
+
+/-- Whether `t` is a floating type (§6.2.5p10). -/
+def fltTyp : CType → Bool
+  | .float _ => true
+  | _ => false
+
+/-- The common real type of two arithmetic types, one of them a floating
+type (§6.3.1.8p1). -/
+def fcomTy : CType → CType → FloatKind
+  | .float a, .float b => fcommon a b
+  | .float a, _ | _, .float a => a
+  | _, _ => .double
+
+/-- The storage of no operation: of one that is computed at translation
+(`fcVal`). -/
+def noSt : FpStore := fun _ _ => some []
+
+/-- The identifiers in scope for an expression `e` whose value is
+converted: an operation on a value that is computed at translation
+(`fcVal`, §6.6p2, p8) uses no storage. -/
+def PEnv.fpAt (dm : DataModel) (σ : PEnv) (e : Ast.Expr) : PEnv :=
+  { σ with fst := if (fcVal dm e).isSome then noSt else σ.fst }
+
+/-- Whether a value of type `vt` converted to the type `t` is converted
+between two arithmetic types, one of them a floating type (§6.3.1.4,
+§6.3.1.5). -/
+def fltConv : CType → CType → Bool
+  | .float _, .float _ | .float _, .int _ | .int _, .float _ => true
+  | _, _ => false
+
+/-- The floating type of an expression of the classification `c`, if it
+has one. -/
+def fltOf (c : Option Cl) : Option FloatKind :=
+  match c.map Cl.vt with
+  | some (.float k) => some k
+  | _ => none
+
 /-- The value `v` of an argument, converted as if by assignment to the
 type `t` of its parameter (§6.5.2.2p7, §6.5.16.1p2, §6.3.1.3): an integer
 to the kind of an integer parameter; a pointer stays as it is, and a
@@ -1171,12 +1271,16 @@ another type than the pointer type `t`: as a cast converts it (`pconv`,
 §6.3.2.3p1, p7). A pointer to an object type converted to a pointer to
 `void` and back is the same pointer (§6.3.2.3p1); a pointer to `void`
 converted to a pointer to an object type for which it is not correctly
-aligned is undefined (§6.3.2.3p7). -/
+aligned is undefined (§6.3.2.3p7). An operand of an arithmetic type, where
+it or `t` is a floating type, is converted as `fpConv` says (§6.3.1.4,
+§6.3.1.5). -/
 def ptrConvRun (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
   match t, c.map Cl.vt with
   | .pointer q a, some (.pointer r' b) =>
     if CType.pointer r' b = .pointer q a then r else qmap r fun m v => pconv dm σ.tags a m v
+  | .float k, some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt r else r
+  | .int k, some (.float k') => fpConv dm σ.fst (.int k) (.float k') r
   | _, _ => r
 
 /-- An operand by `r`, of the classification `c`, that `!`, `&&`, `||`
@@ -1184,35 +1288,40 @@ or the first operand of `?:` compares with 0 (§6.5.3.3p5, §6.5.13p3,
 §6.5.14p3, §6.5.15p4): an integer itself, and a pointer the integer 1
 if it compares unequal to a null pointer, 0 if it compares equal
 (§6.5.9p6, §6.3.2.3p3), which `Mem.ptrEq` says, with the undefined
-cases it has. -/
-def qtest (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
+cases it has; a value of a floating type the integer 1 if it compares
+unequal to 0, as a NaN does, and 0 if it is a zero (§6.5.9p3, §F.9.3). -/
+def qtest (dm : DataModel) (st : FpStore) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
   match c.map Cl.vt with
   | some (.pointer ..) => qmap r fun m v => do
     let b ← m.ptrEq v.toPtr .null
     pure (.int (bit !b))
+  | some (.float k) => fpUn dm st (.test k) r
   | _ => r
 
 /-- An operand of a conditional operator by `r`, of the classification
-`c`, converted to the pointer type `t` of the result (§6.5.15p5, p6): a
+`c`, converted to the pointer or floating type `t` of the result (§6.5.15p5, p6): a
 null pointer constant the null pointer (§6.3.2.3p3), and a pointer as
 assignment converts it (`ptrConvRun`; §6.5.15p6 gives the result the
 type `t`). -/
 def condArm (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
-  match c.map Cl.vt with
-  | some (.int _) => qmap r fun _ v => .ok (.ptr v.toPtr)
-  | _ => ptrConvRun dm σ t c r
+  match t, c.map Cl.vt with
+  | .pointer .., some (.int _) => qmap r fun _ v => .ok (.ptr v.toPtr)
+  | _, _ => ptrConvRun dm σ t c r
 
 /-- A cast to the type name `tn` of an operand of the classification `c`,
 which `r` evaluates (§6.5.4p5): an integer converted as §6.3.1.3 says,
 with the result the implementation defines where §6.3.1.3p3 leaves it to
-it (`convert`), a pointer to an integer as `pToInt` says, and to a
-pointer as `pconv` says. -/
+it (`convert`), a pointer to an integer as `pToInt` says, to a
+pointer as `pconv` says, and between arithmetic types, one of them a
+floating type, as `fpConv` says (§6.3.1.4, §6.3.1.5). -/
 def castRun (tn : Ast.TypeName) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot))
     (m : Mem) : Except Err (SV × Mem × BFoot) :=
   match ltyName σ.stags σ.tds tn, c.map Cl.vt with
   | some (.int k), some (.pointer ..) => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
+  | some (.float k), some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt r m else r m
+  | some (.int k), some (.float k') => fpConv dm σ.fst (.int k) (.float k') r m
   | _, _ =>
     qmap r (fun m1 v =>
       match ltyName σ.stags σ.tds tn with

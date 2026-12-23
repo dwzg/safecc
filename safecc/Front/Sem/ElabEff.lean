@@ -25,7 +25,7 @@ for unsequenced accesses. -/
 def coreE (k : IntKind) : Except Err (Int × Mem × Foot) → Except Stop (Value × Mem) → Prop
   | .ok (x, m', _), c => c = .ok (.int k x, m')
   | .error (.ub u), c => c = .error (.ub u)
-  | .error .unseq, _ => True
+  | .error .unseq, _ | .error .room, _ => True
 
 /-- The core expression `ce` evaluates, with enough fuel, in every
 memory, as `r` says (`coreE`). -/
@@ -74,13 +74,15 @@ theorem EvE.binop {op : DataModel.ArithOp} {k k2 : IntKind} {e1 e2 : Expr}
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN1 f (by omega) m
-  rcases hr1 : r1 m with (u | _) | ⟨x, m1, fa⟩
+  rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr1] at e1
     have e2 := hN2 f (by omega) m1
-    rcases hr2 : r2 m1 with (u | _) | ⟨y, m2, fb⟩
+    rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.asIntOf]
+    · ee_simp
     · ee_simp
     · rw [hr2] at e2
       cases hcl : fa.clash fb
@@ -120,8 +122,9 @@ theorem EvE.cast (hc : ctx.dm = dm) {ce : Expr} {ka k : IntKind}
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN f (by omega) m
-  rcases hr : r m with (u | _) | ⟨x, m1, fe⟩
+  rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr] at e1; ee_simp [coreE_ok e1, Interp.castVal, hc]
 
@@ -136,8 +139,9 @@ theorem EvE.neg {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem ×
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN f (by omega) m
-  rcases hr : r m with (u | _) | ⟨x, m1, fe⟩
+  rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr] at e1
     cases hx : dm.neg k x <;> ee_simp [coreE_ok e1, Interp.unopVal, Interp.asIntOf, hc]
@@ -152,8 +156,9 @@ theorem EvE.bnot {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem �
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN f (by omega) m
-  rcases hr : r m with (u | _) | ⟨x, m1, fe⟩
+  rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr] at e1; ee_simp [coreE_ok e1, Interp.unopVal, Interp.asIntOf, hc]
 
@@ -167,8 +172,9 @@ theorem EvE.lnot {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem �
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN f (by omega) m
-  rcases hr : r m with (u | _) | ⟨x, m1, fe⟩
+  rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr] at e1
     by_cases hx : x = 0 <;> ee_simp [coreE_ok e1, Interp.lnotVal, Interp.truth, intVal, bit]
@@ -187,13 +193,15 @@ theorem EvE.cmp {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr}
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN1 f (by omega) m
-  rcases hr1 : r1 m with (u | _) | ⟨x, m1, fa⟩
+  rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr1] at e1
     have e2 := hN2 f (by omega) m1
-    rcases hr2 : r2 m1 with (u | _) | ⟨y, m2, fb⟩
+    rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.asIntOf]
+    · ee_simp
     · ee_simp
     · rw [hr2] at e2
       cases hcl : fa.clash fb
@@ -213,15 +221,17 @@ theorem EvE.logAnd {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err 
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN1 f (by omega) m
-  rcases hr1 : r1 m with (u | _) | ⟨x, m1, fa⟩
+  rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr1] at e1
     by_cases hx : x = 0
     · ee_simp [coreE_ok e1, Interp.truth, intVal]
     · have e2 := hN2 f (by omega) m1
-      rcases hr2 : r2 m1 with (u | _) | ⟨y, m2, fb⟩
+      rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
       · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.truth]
+      · ee_simp
       · ee_simp
       · rw [hr2] at e2
         ee_simp [coreE_ok e1, coreE_ok e2, Interp.truth, Interp.truthVal, intVal, bit]
@@ -240,14 +250,16 @@ theorem EvE.logOr {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN1 f (by omega) m
-  rcases hr1 : r1 m with (u | _) | ⟨x, m1, fa⟩
+  rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr1] at e1
     by_cases hx : x = 0
     · have e2 := hN2 f (by omega) m1
-      rcases hr2 : r2 m1 with (u | _) | ⟨y, m2, fb⟩
+      rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
       · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.truth]
+      · ee_simp
       · ee_simp
       · rw [hr2] at e2
         ee_simp [coreE_ok e1, coreE_ok e2, Interp.truth, Interp.truthVal, intVal, bit]
@@ -270,19 +282,22 @@ theorem EvE.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Er
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have ec := hNc f (by omega) m
-  rcases hrc : rc m with (u | _) | ⟨x, m1, fc⟩
+  rcases hrc : rc m with (u | _ | _) | ⟨x, m1, fc⟩
   · rw [hrc] at ec; ee_simp [coreE_ub ec]
+  · ee_simp
   · ee_simp
   · rw [hrc] at ec
     by_cases hx : x = 0
     · have e2 := hN2 f (by omega) m1
-      rcases hr2 : r2 m1 with (u | _) | ⟨y, m2, fb⟩
+      rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
       · rw [hr2] at e2; ee_simp [coreE_ok ec, coreE_ub e2, Interp.truth]
+      · ee_simp
       · ee_simp
       · rw [hr2] at e2; ee_simp [coreE_ok ec, coreE_ok e2, Interp.truth]
     · have e1 := hN1 f (by omega) m1
-      rcases hr1 : r1 m1 with (u | _) | ⟨y, m2, fa⟩
+      rcases hr1 : r1 m1 with (u | _ | _) | ⟨y, m2, fa⟩
       · rw [hr1] at e1; ee_simp [coreE_ok ec, coreE_ub e1, Interp.truth]
+      · ee_simp
       · ee_simp
       · rw [hr1] at e1; ee_simp [coreE_ok ec, coreE_ok e1, Interp.truth]
 
@@ -298,13 +313,15 @@ theorem EvE.comma {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   have e1 := hN1 f (by omega) m
-  rcases hr1 : r1 m with (u | _) | ⟨x, m1, fa⟩
+  rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
+  · ee_simp
   · ee_simp
   · rw [hr1] at e1
     have e2 := hN2 f (by omega) m1
-    rcases hr2 : r2 m1 with (u | _) | ⟨y, m2, fb⟩
+    rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2]
+    · ee_simp
     · ee_simp
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ok e2]
 
@@ -326,8 +343,9 @@ theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {
   simp only [bind, StateT.bind]
   rw [evalLv]
   have cc := convert_convert hs k
-  rcases hr : r m with (u | _) | ⟨y, m1, fr⟩
+  rcases hr : r m with (u | _ | _) | ⟨y, m1, fr⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1, Interp.lookupVar]
+  · ee_simp
   · ee_simp
   · rw [hr] at e1
     cases hp : fr.pend.contains p
@@ -383,10 +401,11 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
       readInt]
   | ok old =>
   have e1 := hN (g + 1) (by omega) m
-  rcases hr : r m with (u | _) | ⟨v, m1, fr⟩
+  rcases hr : r m with (u | _ | _) | ⟨v, m1, fr⟩
   · rw [hr] at e1
     ee_simp [coreE_ub e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
       sizeAlign, readInt, Interp.asInt]
+  · ee_simp [readInt]
   · ee_simp [readInt]
   · rw [hr] at e1
     cases hp : fr.wr.contains p
@@ -805,7 +824,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         rw [rval_plain rfl rfl] at hr
         cases hr
         exact ⟨rfl, rfl, rfl, ia, da, ba, (EvE.lnot eva).congr fun m => by
-          rcases hv : run dm σ m e with (u | _) | ⟨x, m1, fe⟩ <;>
+          rcases hv : run dm σ m e with (u | _ | _) | ⟨x, m1, fe⟩ <;>
             simp [run, hv, bind, Except.bind, pure, Except.pure, lift, Except.mapError]⟩
       · rename_i hn1 hn2 hn3
         have hop : op = "+" ∨ op = "-" ∨ op = "~" := by
@@ -834,7 +853,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           rw [rval_plain rfl rfl] at hr
           cases hr
           exact ⟨rfl, rfl, rfl, ia, da, ba, evk.congr fun m => by
-            rcases hv : run dm σ m e with (u | _) | ⟨x, m1, fe⟩ <;>
+            rcases hv : run dm σ m e with (u | _ | _) | ⟨x, m1, fe⟩ <;>
               simp [run, hv, hte, bind, Except.bind, pure, Except.pure, lift, Except.mapError]⟩
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("-" == "+") = false by decide,
             Bool.false_eq_true] at he
@@ -850,7 +869,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           rw [rval_plain rfl rfl] at hr
           cases hr
           exact ⟨rfl, rfl, rfl, ia, da, ba, (EvE.bnot hc evk).congr fun m => by
-            rcases hv : run dm σ m e with (u | _) | ⟨x, m1, fe⟩ <;>
+            rcases hv : run dm σ m e with (u | _ | _) | ⟨x, m1, fe⟩ <;>
               simp [run, hv, hte, bind, Except.bind, pure, Except.pure, lift, Except.mapError]⟩
     · cases ht
   | .cond c a b, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
@@ -885,13 +904,14 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
       refine (EvE.cond evC (EvE.toKindE hs hc tA evA rA) (EvE.toKindE hs hc tB evB rB)).congr
         fun m => ?_
       simp only [run, hta, htb, Option.getD_some]
-      rcases hC : run dm σ m c with (u | _) | ⟨x, m1, fc⟩
+      rcases hC : run dm σ m c with (u | _ | _) | ⟨x, m1, fc⟩
+      · rfl
       · rfl
       · rfl
       · by_cases hx : x = 0
-        · rcases hB : run dm σ m1 b with (u | _) | ⟨y, m2, fb⟩ <;>
+        · rcases hB : run dm σ m1 b with (u | _ | _) | ⟨y, m2, fb⟩ <;>
             simp [hx, hB, bind, Except.bind, pure, Except.pure]
-        · rcases hA : run dm σ m1 a with (u | _) | ⟨y, m2, fa⟩ <;>
+        · rcases hA : run dm σ m1 a with (u | _ | _) | ⟨y, m2, fa⟩ <;>
             simp [hx, hA, bind, Except.bind, pure, Except.pure]
     · cases ht
   | .binary op a b, n + 1, s, k, v0, v, s1, s', ha, ht, he, hr => by
@@ -914,6 +934,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
       have hids : sb1.ids = s.ids := ib.trans ia
       have hdm : sb1.dm = s.dm := db.trans da
       have hbl : sb1.blocks = s.blocks := bb.trans ba
+      simp only [fltOps_int tA tB, Bool.false_eq_true, ↓reduceIte] at he
       cases op
       all_goals simp only [Option.some.injEq] at ht
       all_goals subst ht
@@ -931,10 +952,11 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             (fun _ => rfl)).congr fun m => by
               simp only [run, hta, htb, Option.getD_some]
               all_goals
-                rcases hA : run dm σ m a with (u | _) | ⟨x, m1, fa⟩
+                rcases hA : run dm σ m a with (u | _ | _) | ⟨x, m1, fa⟩
                 · rfl
                 · rfl
-                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _) | ⟨y, m2, fb⟩ <;>
+                · rfl
+                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _ | _) | ⟨y, m2, fb⟩ <;>
                     simp [hx, hB, bind, Except.bind, pure, Except.pure, arithE, arithOf, cmpOf,
                       DataModel.ArithOp.isShift, lift, Except.mapError, throw, throwThe,
                       MonadExceptOf.throw]
@@ -942,40 +964,44 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             (fun h => by simp [DataModel.ArithOp.isShift] at h)).congr fun m => by
               simp only [run, hta, htb, Option.getD_some]
               all_goals
-                rcases hA : run dm σ m a with (u | _) | ⟨x, m1, fa⟩
+                rcases hA : run dm σ m a with (u | _ | _) | ⟨x, m1, fa⟩
                 · rfl
                 · rfl
-                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _) | ⟨y, m2, fb⟩ <;>
+                · rfl
+                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _ | _) | ⟨y, m2, fb⟩ <;>
                     simp [hx, hB, bind, Except.bind, pure, Except.pure, arithE, arithOf, cmpOf,
                       DataModel.ArithOp.isShift, lift, Except.mapError, throw, throwThe,
                       MonadExceptOf.throw]
         | exact (EvE.cmp (EvE.toKindE hs hc tA evA rA) (EvE.toKindE hs hc tB evB rB)).congr fun m => by
               simp only [run, hta, htb, Option.getD_some]
               all_goals
-                rcases hA : run dm σ m a with (u | _) | ⟨x, m1, fa⟩
+                rcases hA : run dm σ m a with (u | _ | _) | ⟨x, m1, fa⟩
                 · rfl
                 · rfl
-                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _) | ⟨y, m2, fb⟩ <;>
+                · rfl
+                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _ | _) | ⟨y, m2, fb⟩ <;>
                     simp [hx, hB, bind, Except.bind, pure, Except.pure, arithOf, cmpOf,
                       lift, Except.mapError, throw, throwThe,
                       MonadExceptOf.throw]
         | exact (EvE.logAnd evA evB).congr fun m => by
               simp only [run]
               all_goals
-                rcases hA : run dm σ m a with (u | _) | ⟨x, m1, fa⟩
+                rcases hA : run dm σ m a with (u | _ | _) | ⟨x, m1, fa⟩
                 · rfl
                 · rfl
-                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _) | ⟨y, m2, fb⟩ <;>
+                · rfl
+                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _ | _) | ⟨y, m2, fb⟩ <;>
                     simp [hx, hB, bind, Except.bind, pure, Except.pure
                       
                       ]
         | exact (EvE.logOr evA evB).congr fun m => by
               simp only [run]
               all_goals
-                rcases hA : run dm σ m a with (u | _) | ⟨x, m1, fa⟩
+                rcases hA : run dm σ m a with (u | _ | _) | ⟨x, m1, fa⟩
                 · rfl
                 · rfl
-                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _) | ⟨y, m2, fb⟩ <;>
+                · rfl
+                · by_cases hx : x = 0 <;> rcases hB : run dm σ m1 b with (u | _ | _) | ⟨y, m2, fb⟩ <;>
                     simp [hx, hB, bind, Except.bind, pure, Except.pure, arithE, arithOf, cmpOf,
                       DataModel.ArithOp.isShift, lift, Except.mapError, throw, throwThe,
                       MonadExceptOf.throw]
@@ -1002,7 +1028,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           obtain ⟨⟨r0, sr0⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he
           obtain ⟨tr, -, -, ir, dr, br, evr⟩ := elab_eff hs hc r n (ha.of_eq il dl) htr h3 h4
-          simp only [lt, convertTo_int tr, assignEV_plain lbits lvol, le] at he
+          simp only [lt, convertTo_intS tr, assignEV_plain lbits lvol, le] at he
           cases he
           rw [rval_plain rfl rfl] at hr
           cases hr
@@ -1010,7 +1036,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           have rR : ∀ m y m' fp, run dm σ m r = .ok (y, m', fp) → dm.inRange kr y :=
             fun m y m' fp hy => run_inRange hs r m htr hy
           refine (EvE.assign hs hc hl (EvE.toKindE hs hc tr evr rR)).congr fun m => ?_
-          rcases hv : run dm σ m r with (u | _) | ⟨y, m1, fr⟩ <;>
+          rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
             simp [run, target, hres, hσ, hv, bind, Except.bind, pure, Except.pure,
               convert_convert hs]
         · -- `op=`
@@ -1027,7 +1053,9 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he
           obtain ⟨tr, -, -, ir, dr, br, evr⟩ := elab_eff hs hc r n (ha.of_eq il dl) htr h3 h4
           simp only [assignArith_eq, haop] at he
-          obtain ⟨rfl, rfl⟩ := assignOpEV_int lt llv ltmp lbits lvol tr he
+          obtain ⟨rfl, rfl⟩ := assignOpEV_int (r := { r1 with src := some r }) lt llv ltmp lbits lvol tr he
+          rw [show ∀ k, Elab.toKind k { r1 with src := some r } = Elab.toKind k r1 from fun _ => rfl,
+            show ∀ k, Elab.toKind k { r1 with src := some r } = Elab.toKind k r1 from fun _ => rfl] at hr
           have hd := dr.trans (dl.trans ha.dm)
           have rR : ∀ m y m' fp, run dm σ m r = .ok (y, m', fp) → dm.inRange kr y :=
             fun m y m' fp hy => run_inRange hs r m htr hy
@@ -1039,7 +1067,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
             refine (EvE.assignOp hs hc hl (EvE.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
               fun m => ?_
-            cases h1 : readInt dm m k p <;> rcases hv : run dm σ m r with (u | _) | ⟨y, m1, fr⟩ <;>
+            cases h1 : readInt dm m k p <;> rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
               simp [run, target, hres, hσ, hv, h1, hop', haop, htr, arithE, hsh, bind,
                 Except.bind, pure, Except.pure, lift, Except.mapError]
           · simp only [hsh, ↓reduceIte, hd, le] at hr
@@ -1048,7 +1076,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
             refine (EvE.assignOp hs hc hl (EvE.toKindE hs hc tr evr rR)
               (fun h => by rw [hsh] at h; cases h)).congr fun m => ?_
-            cases h1 : readInt dm m k p <;> rcases hv : run dm σ m r with (u | _) | ⟨y, m1, fr⟩ <;>
+            cases h1 : readInt dm m k p <;> rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
               simp [run, target, hres, hσ, hv, h1, hop', haop, htr, arithE, hsh, bind,
                 Except.bind, pure, Except.pure, lift, Except.mapError]
       · cases ht

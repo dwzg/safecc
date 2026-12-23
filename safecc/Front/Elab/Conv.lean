@@ -27,7 +27,9 @@ lvalue (§6.5.2.3p3): the core expression designates it in a temporary
 object (§6.2.4p8), but it is no lvalue for `&` or assignment. For a
 bit-field (§6.7.2.1p10), `bits` has its first bit and its width in the
 array of `unsigned char` that the core expression designates
-(`BitField`), and `t` is its declared type. -/
+(`BitField`), and `t` is its declared type. `src` is the expression, where
+a conversion of its value may be computed at translation (`arithConv`,
+§6.6p2). -/
 structure EV where
   e : Expr
   t : CType
@@ -38,6 +40,7 @@ structure EV where
   nullVoid : Bool := false
   temp : Bool := false
   bits : Option (Nat × Nat) := none
+  src : Option Ast.Expr := none
   deriving Inhabited
 
 /-- Element `i` of the array `lv` with elements of type `elem`. -/
@@ -387,41 +390,73 @@ def fpInfo (fk : FloatKind) : E (String × String × CType) :=
   | .double => pure ("64", "d", .int .ullong)
   | .longDouble => pure ("128", "q", .float .longDouble)
 
+/-- A constant that is computed at translation (`Sem.fcVal`, §6.6p2, p8):
+of a floating type, the integer of its encoding. -/
+def cstE : Sem.CstV → E Expr
+  | .int k x => return .intConst k x
+  | .flt .float b => return .intConst .uint b
+  | .flt .double b => return .intConst .ullong b
+  | .flt .longDouble b => ldConst b
+
+/-- A call of the function `name` for floating arithmetic
+(`safecc.Front.Elab.Fp`), which works on the encodings. -/
+def fpEmit (name : String) (ret : CType) (ps : List CType) (args : List Expr) : E Expr := do
+  modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
+  return .call (.function (Fp.coreTy ret) (ps.map Fp.coreTy) false) (.funcAddr (Fp.pre ++ name)) args
+
 /-- The conversion of the value `v` of an arithmetic type to the
 arithmetic type `dst` (§6.3.1.2–§6.3.1.5). From a floating type to an
 integer type other than `_Bool` the fraction is discarded; the value goes
 through `long long`, or `unsigned long long` for a type that has values
-beyond it. -/
-def arithConv (dst : CType) (v : EV) : E Expr := do
+beyond it. Where `c` is the value of the operand, a constant, the
+conversion is computed here (§6.6p2). -/
+def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
   let dm := (← get).dm
+  if dst == v.t then return v.e
+  match c.bind (·.conv dm dst) with
+  | some c => cstE c
+  | none =>
   match dst, v.t with
   | .int k, .int _ => return toKind k v
   | .float fk, .int k =>
     let (_, c, R) ← fpInfo fk
-    if dm.isSigned k then fpCall ("i2" ++ c) R [.int .llong] [toKind .llong v]
-    else fpCall ("u2" ++ c) R [.int .ullong] [toKind .ullong v]
+    if dm.isSigned k then fpEmit ("i2" ++ c) R [.int .llong] [toKind .llong v]
+    else fpEmit ("u2" ++ c) R [.int .ullong] [toKind .ullong v]
   | .int k, .float fk =>
     let (sz, c, R) ← fpInfo fk
     if k == .bool then
-      return .cast tInt dst (← fpCall ("nz" ++ sz) tInt [R] [v.e])
+      return .cast tInt dst (← fpEmit ("nz" ++ sz) tInt [R] [v.e])
     else if dm.isSigned k || dm.width k < 64 then
-      return toKind k { e := ← fpCall (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
+      return toKind k { e := ← fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
     else
-      return toKind k { e := ← fpCall (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
+      return toKind k { e := ← fpEmit (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
   | .float a, .float b =>
     let (_, ca, Ra) ← fpInfo a
     let (_, cb, Rb) ← fpInfo b
-    if a == b then return v.e else fpCall (cb ++ "2" ++ ca) Ra [Rb] [v.e]
+    fpEmit (cb ++ "2" ++ ca) Ra [Rb] [v.e]
   | _, _ => err s!"a value of type {v.t} is not converted to {dst}"
+
+/-- `arithConvC` for an operand whose expression says whether it is a
+constant (`EV.src`). -/
+def arithConv (dst : CType) (v : EV) : E Expr := do
+  let dm := (← get).dm
+  arithConvC dst v (v.src.bind (Sem.fcVal dm))
+
+/-- Whether the floating value `v` compares unequal to 0 (§6.5.3.3p5,
+§6.5.13p3, §6.5.14p3, §6.5.15p4, §6.8.4.1p2, §6.8.5p4). -/
+def fpTruth (v : EV) : E Expr :=
+  match v.t with
+  | .float fk => do
+    let (sz, _, R) ← fpInfo fk
+    fpEmit ("nz" ++ sz) tInt [R] [v.e]
+  | _ => return v.e
 
 /-- The value of the scalar `v` where it is compared with zero: the
 operand of `!`, `&&`, `||`, the first of `?:`, a controlling expression
 (§6.5.3.3p5, §6.5.13p3, §6.5.14p3, §6.5.15p4, §6.8.4.1p2, §6.8.5p4). -/
 def truth (v : EV) : E Expr := do
   match v.t with
-  | .float fk =>
-    let (sz, _, R) ← fpInfo fk
-    fpCall ("nz" ++ sz) tInt [R] [v.e]
+  | .float _ => fpTruth v
   -- for the safe profile, a pointer is compared with a null pointer, as the
   -- standard says (`safecc.Safe.nullTest`)
   | .pointer .. => if (← get).guard then return .ptrCmp .ne v.e (.nullPtr v.t) else return v.e
@@ -439,13 +474,15 @@ def commonType (a b : CType) : E CType := do
 
 /-- `-v` for a floating `v` (§6.5.3.3p3): the sign bit of the encoding
 changes. -/
-def fpNeg (v : EV) : E EV := do
+def fpNegC (v : EV) (c : Option Sem.CstV) : E EV := do
+  let dm := (← get).dm
+  match c.bind (·.neg dm) with
+  | some c => return { e := ← cstE c, t := v.t }
+  | none =>
   match v.t with
-  | .float .longDouble => return { e := ← fpCall "neg128" v.t [v.t] [v.e], t := v.t }
-  | .float fk =>
-    let (sz, _, _) ← fpInfo fk
-    let k : IntKind := if sz == "32" then .uint else .ullong
-    return { e := .binop .bxor k v.e (.intConst k (if sz == "32" then 2 ^ 31 else 2 ^ 63)), t := v.t }
+  | .float .longDouble => return { e := ← fpEmit "neg128" v.t [v.t] [v.e], t := v.t }
+  | .float .float => return { e := .binop .bxor .uint v.e (.intConst .uint (2 ^ 31)), t := v.t }
+  | .float .double => return { e := .binop .bxor .ullong v.e (.intConst .ullong (2 ^ 63)), t := v.t }
   | _ => err "elaboration: fpNeg"
 
 /-- The type of a function that returns `r` and is declared without a
@@ -952,25 +989,43 @@ def intBinop (op : DataModel.ArithOp) (a b : EV) : E EV := do
     let k := dm.commonKind ka kb
     return { e := .binop op k (toKind k a) (toKind k b), t := .int k }
 
+/-- An operator on two arithmetic operands, one of them of a floating type
+(§6.5.5, §6.5.6): the usual arithmetic conversions (§6.3.1.8), and only
+`+ - * /`, the others take integers (§6.5.5p2, §6.5.7p2, §6.5.10p2). `ca`
+and `cb` are the values of the operands where they are constants. -/
+def fpArith (op : DataModel.ArithOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV := do
+  let dm := (← get).dm
+  let t ← commonType a.t b.t
+  match t, Sem.FArith.of op with
+  | .float fk, some f =>
+    match ca.bind fun x => cb.bind fun y => x.arith dm op y with
+    | some c => return { e := ← cstE c, t := t }
+    | none =>
+      let (sz, _, R) ← fpInfo fk
+      let x ← arithConvC t a ca
+      let y ← arithConvC t b cb
+      return { e := ← fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
+  | _, _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}"
+
+/-- A comparison of two arithmetic operands, one of them of a floating
+type (§6.5.8p3, §6.5.9p4): the usual arithmetic conversions. -/
+def fpCmp (op : DataModel.CmpOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV := do
+  let t ← commonType a.t b.t
+  match t with
+  | .float fk =>
+    let (sz, _, R) ← fpInfo fk
+    let x ← arithConvC t a ca
+    let y ← arithConvC t b cb
+    return { e := ← fpEmit (Sem.cmpName op ++ sz) tInt [R, R] [x, y], t := tInt }
+  | _ => err "elaboration: fpCmp"
+
 /-- An arithmetic operator on two arithmetic operands (§6.5.5, §6.5.6):
 the usual arithmetic conversions (§6.3.1.8); for floating operands only
 `+ - * /`, the others take integers (§6.5.5p2, §6.5.7p2, §6.5.10p2). -/
 def arithBinop (op : DataModel.ArithOp) (a b : EV) : E EV := do
   if !(isFloat a.t || isFloat b.t) || !(isArith a.t && isArith b.t) then return ← intBinop op a b
-  let name ← (match op with
-    | .add => pure "add"
-    | .sub => pure "sub"
-    | .mul => pure "mul"
-    | .div => pure "div"
-    | _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}" : E String)
-  let t ← commonType a.t b.t
-  match t with
-  | .float fk =>
-    let (sz, _, R) ← fpInfo fk
-    let x ← arithConv t a
-    let y ← arithConv t b
-    return { e := ← fpCall (name ++ sz) R [R, R] [x, y], t }
-  | _ => err "elaboration: arithBinop"
+  let dm := (← get).dm
+  fpArith op a b (a.src.bind (Sem.fcVal dm)) (b.src.bind (Sem.fcVal dm))
 
 /-- The element type of a pointer for arithmetic: a complete object type
 (§6.5.6p2–p3). -/
@@ -1053,6 +1108,21 @@ def addEV (a b : EV) : E EV := do
     if isArith ta && isArith tb then arithBinop .add a b
     else err s!"invalid operands of +: {a.t} and {b.t}"
 
+/-- Whether a binary operator converts its operands to a floating type
+(§6.3.1.8p1): not `&&` or `||`, and arithmetic operands, one of them of a
+floating type. -/
+def fltOps (op : Ast.BinOp) (a b : EV) : Bool :=
+  (isFloat a.t || isFloat b.t) && isArith a.t && isArith b.t && op != .land && op != .lor
+
+/-- A binary operator on operands that it converts to a floating type
+(`fltOps`). -/
+def fpBinary (op : Ast.BinOp) (a b : EV) : E EV := do
+  let dm := (← get).dm
+  match arithOp op, cmpOp op with
+  | some aop, _ => fpArith aop a b (a.src.bind (Sem.fcVal dm)) (b.src.bind (Sem.fcVal dm))
+  | _, some cop => fpCmp cop a b (a.src.bind (Sem.fcVal dm)) (b.src.bind (Sem.fcVal dm))
+  | _, _ => err "elaboration: unknown binary operator"
+
 /-- The pointer `p` an object holds, checked not to be a null pointer:
 `(1 / (p != 0), p)`. The division is undefined where `p` is null
 (§6.5.5p5): there the checked semantics ends the program, and `*p` would
@@ -1079,17 +1149,8 @@ def derefEV (p : EV) : E EV := do
 def cmpEV (op : DataModel.CmpOp) (a b : EV) : E EV := do
   let eq := op == .eq || op == .ne
   if (isFloat a.t || isFloat b.t) && isArith a.t && isArith b.t then
-    -- §6.5.8p3, §6.5.9p4: the usual arithmetic conversions
-    let t ← commonType a.t b.t
-    match t with
-    | .float fk =>
-      let (sz, _, R) ← fpInfo fk
-      let name := match op with
-        | .eq => "eq" | .ne => "ne" | .lt => "lt" | .le => "le" | .gt => "gt" | .ge => "ge"
-      let x ← arithConv t a
-      let y ← arithConv t b
-      return { e := ← fpCall (name ++ sz) tInt [R, R] [x, y], t := tInt }
-    | _ => err "elaboration: cmpEV"
+    let dm := (← get).dm
+    return ← fpCmp op a b (a.src.bind (Sem.fcVal dm)) (b.src.bind (Sem.fcVal dm))
   match a.t, b.t with
   | .int ka, .int kb =>
     let k := (← get).dm.commonKind ka kb

@@ -54,6 +54,9 @@ inductive UB where
   /-- Call through a pointer that does not designate a function
   (§6.5.2.2p9, §6.3.2.3p8). -/
   | notAFunction
+  /-- The conversion of a floating value to an integer type that cannot
+  represent its integral part, an infinity or a NaN among them (§6.3.1.4p1). -/
+  | floatToInt
   deriving DecidableEq, Repr, Inhabited
 
 /-- The C17 clause that makes the behaviour undefined. -/
@@ -77,5 +80,6 @@ def UB.clause : UB → String
   | .callMismatch => "6.5.2.2p9"
   | .missingReturn => "6.9.1p12"
   | .notAFunction => "6.5.2.2p9"
+  | .floatToInt => "6.3.1.4p1"
 
 end safecc.C

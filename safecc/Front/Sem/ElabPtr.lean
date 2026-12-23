@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.Ptr
 import safecc.Front.Sem.ElabInt
+import safecc.Front.Sem.FpCall
 import safecc.Front.Sem.TEnv
 
 /-!
@@ -46,18 +47,20 @@ structure PSane (dm : DataModel) : Prop where
   `double`, whose encodings the core has in them (`Elab.Fp.repr`). -/
   i32 : dm.sizeofInt = 4
   i64 : dm.sizeofLongLong = 8
+  /-- No integer type is wider than `long long`. -/
+  wide : ∀ i, dm.width i ≤ 64
 
 theorem psane_lp64 : PSane DataModel.lp64 :=
   ⟨sane_lp64, by decide, fun x h => by
     have e : pdKind DataModel.lp64 = .long := by decide
-    rwa [e] at h, by decide, by decide, rfl, rfl⟩
+    rwa [e] at h, by decide, by decide, rfl, rfl, fun i => by cases i <;> decide⟩
 
 theorem psane_ilp32 : PSane DataModel.ilp32 :=
   ⟨sane_ilp32, by decide, fun x h => by
     have e : pdKind DataModel.ilp32 = .int := by decide
     rw [e] at h
     simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
-      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl⟩
+      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl, fun i => by cases i <;> decide⟩
 
 /-- The functions of the core program are where its pointers to them say:
 each is an allocation of the memory, at the address of the pointer
@@ -280,14 +283,6 @@ theorem ptrAdd_bound {ctx : Ctx Stmt} {m : Mem} {p q : Pointer} {n : Int} {sz : 
 
 /-! ## The core expressions -/
 
-/-- The core value of a value of a floating type with the encoding `b`: an
-integer of the type that holds the encoding (`Elab.Fp.coreTy`), or its
-bytes. -/
-def fltVal : FloatKind → Nat → Value
-  | .float, b => .int .uint b
-  | .double, b => .int .ullong b
-  | .longDouble, b => .agg (Mem.encodeInt 16 b)
-
 /-- The core value of a value of the fragment of type `t`. -/
 def toVal : CType → SV → Value
   | .int k, v => .int k v.toInt
@@ -322,6 +317,11 @@ variable {ctx : Ctx Stmt} {env : C.Env}
 
 theorem SV.toInt_int (x : Int) : (SV.int x).toInt = x := rfl
 theorem SV.toPtr_ptr (p : Pointer) : (SV.ptr p).toPtr = p := rfl
+
+/-- An operand that says what its expression is (`EV.src`): the same value. -/
+theorem REv.src {v : EV} {t : CType} {r : Mem → Except UB SV} (x : Option Ast.Expr) (ht : v.t = t)
+    (h : REv dm ctx env v.e t r) :
+    ∃ v' : EV, v' = { v with src := x } ∧ v'.t = t ∧ REv dm ctx env v'.e t r := ⟨_, rfl, ht, h⟩
 
 theorem REv.mono {ce : Expr} {t : CType} {r r' : Mem → Except UB SV}
     (h : REv dm ctx env ce t r) (hr : ∀ m, Small dm ctx m → ∀ v, r' m = .ok v → r m = .ok v) :
@@ -1382,6 +1382,9 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   /-- The objects with static storage duration of the blocks of the
   function are objects of the program, at their pointers (§6.2.4p3). -/
   stat : ∀ y p, σ.stats y = some p → ctx.globals.lookup y = some p
+  /-- The storage of an operation on floating types is that of the call
+  that computes it (`callStore`), where the semantics has one. -/
+  fst : StoreOk ctx σ.fst
 
 /-- What the elaborator has of the program tells which names are those of
 its objects and functions. -/
@@ -1407,7 +1410,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
     by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef,
-    by rw [hk.dm]; exact h.sigs, fun c hc => h.envg c (by rwa [isGlobalName_prog hk.prog] at hc), h.stat⟩
+    by rw [hk.dm]; exact h.sigs, fun c hc => h.envg c (by rwa [isGlobalName_prog hk.prog] at hc), h.stat, h.fst⟩
 
 mutual
 theorem objTy_ext {E E' : TypeEnv} (hx : TExt E E') : ∀ t, objTy E t = true → objTy E' t = true
@@ -1573,7 +1576,8 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
     by rw [hk.dm, hsg, hc]; exact h.sigs,
     fun c hc => h.envg c (by rwa [show s'.isGlobalName c = s.isGlobalName c from
       congrFun (congrArg (·.1) hk.prog) c] at hc),
-    by rw [show σ'.stats = σ.stats by rw [hk.same]; rfl]; exact h.stat⟩
+    by rw [show σ'.stats = σ.stats by rw [hk.same]; rfl]; exact h.stat,
+    by rw [show σ'.fst = σ.fst by rw [hk.same]; rfl]; exact h.fst⟩
 
 /-- What the elaborator gives for an expression of the fragment of the
 classification `c`: an lvalue that evaluates to the pointer to its
@@ -2730,6 +2734,10 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       have hwa := (pty_wf a hpa).vt
       have hwb := (pty_wf b hpb).vt
       clear h1 h2 h3 h4
+      have hfo : fltOps op a1 b1 = false := by
+        rcases hva : ca.vt <;> rcases hvb : cb.vt <;>
+          simp_all [fltOps, isFloat, isArith, isInt]
+      simp only [hfo, Bool.false_eq_true, ↓reduceIte] at he
       -- `+`: whatever the operands, without the checks of the safe profile, `addEV`
       have hadd : op = .add → addEV a1 b1 sb1 = .ok (v, s') := by
         rintro rfl

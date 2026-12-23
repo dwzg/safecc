@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.Cst
-import safecc.C.Interp
+import safecc.C.InputMono
 import safecc.Front.Headers
 
 /-!
@@ -11,7 +11,7 @@ The function that the elaborator calls for an operation (`FOp.callOf`,
 the objects that the call leaves behind in the memory. That storage is a
 definition, from the program. It is there where the call returns the value
 of the operation; that the functions of a linked program do, unless there
-is no room, is `callStore_none` (`safecc.Front.Sem.ElabFloat`).
+is no room, is `call_fpRun` (`safecc.Front.Sem.ElabFloat`).
 -/
 
 namespace safecc.Front.Sem
@@ -43,12 +43,6 @@ def fltVal : FloatKind → Nat → Value
   | .float, b => .int .uint b
   | .double, b => .int .ullong b
   | .longDouble, b => .agg (Mem.encodeInt 16 b)
-
-def FArith.name : FArith → String
-  | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
-
-def cmpName : DataModel.CmpOp → String
-  | .lt => "lt" | .gt => "gt" | .le => "le" | .ge => "ge" | .eq => "eq" | .ne => "ne"
 
 /-- Whether a conversion to the integer type `i` goes through `long long`
 (`Elab.arithConv`). -/
@@ -102,13 +96,25 @@ open Classical in
 /-- **The storage that a program uses** for the operations: for an
 operation that is a call, the allocations that the call leaves behind, or
 no room, if it does not return the value of the operation
-(`callStore_none`). -/
+(`call_fpRun`). -/
 noncomputable def callStore (ctx : Ctx Stmt) : FpStore := fun o m =>
   match o.callOf ctx.dm, o.val ctx.dm with
   | none, _ => some []
   | some _, none => none
   | some (name, t, ts, args), some v =>
     if h : ∃ as, LeavesDead ctx name t ts args (v.ret t) m as then some h.choose else none
+
+/-- The storage `st'` is that of `st` where there is one. -/
+def StLe (st st' : FpStore) : Prop := ∀ o m as, st o m = some as → st' o m = some as
+
+/-- The storage `st` is that of the program `ctx` (`callStore`), where there
+is one: the semantics of a program without a storage (`none` for each
+operation) has no operations but those computed at translation. -/
+def StoreOk (ctx : Ctx Stmt) (st : FpStore) : Prop := StLe st (callStore ctx)
+
+theorem storeOk_none : StoreOk ctx fun _ _ => none := fun _ _ _ h => by cases h
+
+theorem storeOk_call : StoreOk ctx (callStore ctx) := fun _ _ _ h => h
 
 theorem LeavesDead.unique {name : String} {t : CType} {ts : List CType} {args : List Int} {w w' : Value} {m : Mem}
     {as as' : List Allocation} (h : LeavesDead ctx name t ts args w m as) (h' : LeavesDead ctx name t ts args w' m as') :
@@ -120,6 +126,34 @@ theorem LeavesDead.unique {name : String} {t : CType} {ts : List CType} {args : 
   have e := (h2 (max N N') (Nat.le_max_left ..)).symm.trans (h2' (max N N') (Nat.le_max_right ..))
   simp only [Except.ok.injEq, Prod.mk.injEq, Mem.mk.injEq, and_true] at e
   exact List.append_cancel_left e.2
+
+/-- What a call leaves does not depend on what the devices answer: it has
+no observable event (`callFun_input`). -/
+theorem LeavesDead.withInput {name : String} {t : CType} {ts : List CType} {args : List Int} {w : Value} {m : Mem}
+    {as : List Allocation} (I : List Event → Nat → Nat → Int) (h : LeavesDead ctx name t ts args w m as) :
+    LeavesDead (ctx.withInput I) name t ts args w m as := by
+  obtain ⟨p, N, h1, h2, h3⟩ := h
+  exact ⟨p, N, h1, fun f hf => callFun_input I (h2 f hf) rfl, h3⟩
+
+/-- The storage of a program is its storage whatever the devices answer
+(§6.7.3p7). -/
+theorem storeOk_input (I : List Event → Nat → Nat → Int) : StoreOk (ctx.withInput I) (callStore ctx) := by
+  intro o m as h
+  unfold callStore at h ⊢
+  rw [show (ctx.withInput I).dm = ctx.dm from rfl]
+  split
+  · rename_i hc; rw [hc] at h; exact h
+  · rename_i hc hv; rw [hc, hv] at h; cases h
+  · rename_i name t ts args v hc hv
+    rw [hc, hv] at h
+    dsimp only at h
+    split at h
+    · rename_i he
+      cases h
+      have h1 := he.choose_spec.withInput I
+      have he' : ∃ as, LeavesDead (ctx.withInput I) name t ts args (v.ret t) m as := ⟨_, h1⟩
+      rw [dif_pos he', he'.choose_spec.unique h1]
+    · cases h
 
 theorem leave_dead {m : Mem} {as : List Allocation} (h : ∀ a ∈ as, a.live = false ∧ a.kind = .object) :
     leave m as = { m with allocs := m.allocs ++ as } := by

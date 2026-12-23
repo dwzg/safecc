@@ -40,7 +40,8 @@ def peff (m : Mem) (e : Ast.Expr) : Except Err Mem := (qdisc dm σ m (unvoid e))
 memory after its side effects (§6.8p4). An integer is its own value; a
 pointer compares equal to 0 where it is a null pointer (§6.3.2.3p3,
 §6.5.9p6), which gives 0 here, and otherwise 1; comparing a pointer to
-an object whose lifetime has ended is undefined (§6.2.4p2). -/
+an object whose lifetime has ended is undefined (§6.2.4p2). A floating
+value gives 1 where it compares unequal to 0, as a NaN does (§F.9.3). -/
 def pcval (m : Mem) (c : Ast.Expr) : Except Err (Int × Mem) := do
   let (v, m', _) ← qval dm σ m c
   match v with
@@ -48,12 +49,16 @@ def pcval (m : Mem) (c : Ast.Expr) : Except Err (Int × Mem) := do
     match m'.ptrEq p .null with
     | .ok b => pure (if b then 0 else 1, m')
     | .error u => throw (.ub u)
+  | .flt k b => do
+    let (x, m2) ← runOp dm σ.fst (.test k b) m'
+    pure (x.toInt, m2)
   | v => pure (v.toInt, m')
 
-/-- An integer or a pointer type: the scalar types of the fragment
+/-- An integer, a floating or a pointer type: the scalar types of the fragment
 (§6.2.5p21). -/
 def isIntPtr : CType → Bool
   | .int _ | .pointer .. => true
+  | .float k => fragFlt k
   | _ => false
 
 /-- Whether an expression of the fragment has scalar type, as a

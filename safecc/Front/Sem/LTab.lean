@@ -456,7 +456,7 @@ theorem lleavesF_ok {L : List Ast.Expr} (hQ : ∀ x ∈ L, Q x = qty dm σ x)
         rename_i v2 hv2
         cases h
         exact lleavesF_ok hQ hV hin' hv2
-      · rw [hv] at h
+      · rw [hQ _ hl, hv] at h
         split at h
         · rename_i hk hs
           simp only [bind, Except.bind] at h ⊢

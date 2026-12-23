@@ -127,6 +127,10 @@ structure PEnv where
   every execution of its declaration, as the object lives during the
   whole execution of the program. -/
   stats : String → Option Pointer := fun _ => none
+  /-- The storage the implementation uses for each operation on floating
+  types (`FpStore`): the dead objects it leaves behind. No value depends on
+  it, nor whether the behaviour is defined (`fpRun_indep`, `fpRun_undef`). -/
+  fst : FpStore := fun _ _ => none
 
 /-- The typedef names in scope (§6.7.8p3): for each, the type it names
 and whether that type is `const`-qualified. An identifier that an inner

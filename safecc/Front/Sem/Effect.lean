@@ -46,6 +46,7 @@ to an object (§6.5p2). -/
 inductive Err where
   | ub (u : UB)
   | unseq
+  | room
 
 /-- The objects an evaluation reads, the objects it modifies, and those
 of its modifications that no sequence point inside it orders before its

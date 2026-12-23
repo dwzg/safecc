@@ -297,9 +297,9 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
     {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr} {e : Ast.Expr} {t : CType} {n : Nat}
     (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ t e = true) (hot : objTy σ.tags t = true)
     (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
-    (h3 : convertTo t v "initialization" s3 = .ok (val, s4)) :
+    (h3 : convertTo t { v with src := some e } "initialization" s3 = .ok (val, s4)) :
     PKeeps s1 s4 ∧ (scalarTy t = true →
-      QR dm ctx env val t (qmap (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e)
+      QR dm ctx env val t (qmap (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e)
         fun _ w => .ok (storeV dm t w))) := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
@@ -308,24 +308,21 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have nv := ev.rval_nv hs hc ha hq h2
   have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok <;> (try cases hok)
+  by_cases hfl : fltConv t cl.vt = true
+  · -- a conversion between arithmetic types, one of them a floating type
+    obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
+    rw [hq] at q5
+    exact ⟨k2.trans k5, fun _ => q5.argConv hs⟩
+  replace hfl : fltConv t cl.vt = false := by simpa using hfl
+  rw [convertTo_src (by rw [t2]; exact hfl)] at h3
+  cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
   · rename_i k k'
-    rw [ptrConvRun_nptr _ (by simp)]
+    rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp)]
     rw [hvt] at t2 ev2
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
     exact ⟨k2, fun _ => QR.toKind (k := k) hs.sane hc t2 ev2⟩
-  · -- a floating value of the type of the object
-    rw [ptrConvRun_nptr _ (by simp)]
-    simp only [beq_iff_eq] at hok
-    rw [hok] at hvt
-    rw [hvt] at t2 ev2
-    obtain ⟨rfl, rfl⟩ := convertTo_flt hot t2 h3
-    refine ⟨k2, fun _ => ev2.mono fun m _ w m' fp hw => ?_⟩
-    obtain ⟨w0, hw0, hw⟩ := qmap_ok hw
-    cases hw
-    exact ⟨fp, hw0⟩
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_int _ hmap]
@@ -1005,7 +1002,8 @@ theorem leaves_items {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     obtain ⟨k1, hQ⟩ := elab_leaf hs hc ha e9.2 e10 e1 e2 e3
     have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
       funext m; simp [lval, e11]
-    simp only [lleaves, hv, e12, hbn] at h
+    simp only [lleaves, hv, e12, hbn, lleafRun, e11, Option.isSome_none, Bool.false_eq_true,
+      ↓reduceIte] at h
     obtain ⟨m2, s2', h⟩ := bind_ok.1 h
     obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
     obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0
@@ -1032,7 +1030,7 @@ theorem leaves_items {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     rw [hs0d] at hit
     have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
       funext m; simp [lval, e1]
-    simp only [lleaves, hv, e9, e10, ptrConvRun_nptr _ (t := sl.ty) (by simp [e2])] at h
+    simp only [lleaves, hv, e9, e10, lleafRun, e1, Option.isSome_some, ↓reduceIte] at h
     obtain ⟨m2, s2', h⟩ := bind_ok.1 h
     obtain ⟨pv, m1', f1, -, -, -, el, -, -⟩ := lstore_ok s2'
     obtain ⟨g1, g2, g3⟩ := lat_ok (σ := σ) (p := p) sl.path _ 0

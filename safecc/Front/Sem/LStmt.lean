@@ -82,6 +82,7 @@ inductive LRes where
 def lofErr : Err → LRes
   | .ub u => .ub u
   | .unseq => .unseq
+  | .room => .oom
 
 /-- Whether an execution ended without completing: by a jump, or by a
 failure. The statements around it end with it too. -/
@@ -197,7 +198,8 @@ def retConv (rt : CType) (v : SV) : SV :=
 
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type; of the
-return type, a structure or union or a floating type; a pointer that may be assigned
+return type, a structure or union type; of an integer or a floating type,
+in a function that returns one; a pointer that may be assigned
 to an object of the pointer return type, of that type or, where one of
 the two points to `void`, of another (`ptrAsg`); or a null pointer
 constant in a function that returns a pointer (§6.8.6.4p1, p3,
@@ -209,10 +211,11 @@ def retOk (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match σ.ret, cl.vt with
-    | .int _, .int _ => true
+    | .int _, .int _ | .int _, .float _ => true
+    | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer q u, .pointer .. =>
       ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
-    | .composite .., .composite .. | .float _, .float _ => σ.ret == cl.vt
+    | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
@@ -2994,22 +2997,24 @@ instead (§6.2.4p6). As for an assignment, a side effect of `e` on the
 object is unsequenced with the store (§6.5p2): the semantics leaves it
 undefined. -/
 def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
-  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm σ t (qty dm σ e) fun m => qval dm σ m e)
+  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e)
 
 /-- Whether the expression `e` may initialize an object of type `t`
 (§6.7.9p11, p13, §6.5.16.1p1): an integer an integer object, a pointer
 that may be assigned to it (`ptrAsg`: of its type or, where one of the
 two points to `void`, of another) or a null pointer constant
 (§6.3.2.3p3) a pointer object, a structure or union of the type of a
-structure or union object, a floating value an object of its type. -/
+structure or union object, an integer or a floating value an object of an
+integer or a floating type. -/
 def linitOk (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   match qty dm σ e with
   | some cl =>
     match t, cl.vt with
-    | .int _, .int _ => true
+    | .int _, .int _ | .int _, .float _ => true
+    | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer .., .pointer .. => ptrAsg t cl.vt false (voidNull dm σ e == some true)
     | .pointer .., .int _ => nullConst dm σ e
-    | .composite .., .composite .. | .float _, .float _ => cl.vt == t
+    | .composite .., .composite .. => cl.vt == t
     | _, _ => false
   | none => false
 
@@ -3027,8 +3032,7 @@ def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
 
 /-- Each leaf of `ls` stores the value of its expression in its scalar, or
 its structure or union,
-as by simple assignment (§6.7.9p11, §6.5.16.1p2; `ptrConvRun` for a
-pointer of another type), in order; a mark stores nothing. A leaf of a
+as by simple assignment (§6.7.9p11, §6.5.16.1p2; `lleafRun`), in order; a mark stores nothing. A leaf of a
 bit-field stores as a simple assignment to the bit-field does
 (`qbfStore`, §6.7.2.1p10, §6.3.1.3): the value converted to its declared
 type, its bits in the bytes that hold it, the other bits as they were,
@@ -3042,12 +3046,12 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
     | none =>
       match l.bf with
       | none => do
-        let m ← lstore dm σ m l.ty (lat dm σ p l.path) (ptrConvRun dm σ l.ty (qty dm σ l.e) (lval dm σ l))
+        let m ← lstore dm σ m l.ty (lat dm σ p l.path) (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))
         lleaves σ p ls m
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lval dm σ l) m
+          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l)) m
           lleaves σ p ls m
         | _, _ => .ok m
 
@@ -3479,9 +3483,9 @@ inductive LExec : PEnv → Mem → Ast.Stmt → Option Tgt → LRes → Prop
   | cont {σ m} : LExec σ m .continue none (.ok .cont m)
   | goto {σ m l} : LExec σ m (.goto l) none (.jump (.goto l) m)
   | ret {σ m} : LExec σ m (.return none) none (.jump (.ret none) m)
-  | retv {σ m e v m' fp} : ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .ok (v, m', fp) →
+  | retv {σ m e v m' fp} : ptrConvRun dm (σ.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .ok (v, m', fp) →
       LExec σ m (.return (some e)) none (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
-  | retvErr {σ m e x} : ptrConvRun dm σ σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .error x →
+  | retvErr {σ m e x} : ptrConvRun dm (σ.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ m e) m = .error x →
       LExec σ m (.return (some e)) none (lofErr x)
   | block {σ m items m1 ps r} :
       lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) = some (m1, ps) →

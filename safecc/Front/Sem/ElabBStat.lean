@@ -493,7 +493,7 @@ theorem PAgrees.bindStat {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} {s : Elab.St
   refine ⟨h.dm, h.guard, fun y t' c' p' hy => ?_, fun y v hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t' c' p' hy => ?_, ?_, h.stag, h.lay,
     fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat⟩
+    h.tdef.bind h.scope x _ _ (fun _ _ e => by cases e), h.sigs, h.envg, h.stat, h.fst⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x

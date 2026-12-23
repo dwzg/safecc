@@ -435,6 +435,7 @@ theorem elab_iceS (hs : Sane dm) {td : String → Option (CType × Bool)}
       constVal_toKind (tenv := tenv) (static := static) (k := k) hs tA ra (cA _ _)
     have ckb := fun (k : IntKind) tenv static =>
       constVal_toKind (tenv := tenv) (static := static) (k := k) hs tB rb (cB _ _)
+    simp only [fltOps_int tA tB, Bool.false_eq_true, ↓reduceIte] at he
     cases op
     all_goals simp only [arithOf, cmpOf, Option.some.injEq, Prod.mk.injEq] at hi
     all_goals simp only [arithOp, cmpOp, tA, tB, addEV, isArith, isInt, isFloat, Bool.true_and,

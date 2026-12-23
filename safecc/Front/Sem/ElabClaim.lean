@@ -412,8 +412,28 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           obtain ⟨rfl, rfl⟩ := he
           have hw := (qty_wf e hq).vt
           rw [ha.ret] at h3
-          cases hrt : σ.ret <;> cases hvt : cl.vt <;> simp only [hrt, hvt] at hok <;>
-            try cases hok
+          by_cases hfl : fltConv σ.ret cl.vt = true
+          · -- a conversion between arithmetic types, one of them a floating type
+            have hot : objTy σ.tags σ.ret = true := fltConv_obj hfl fun k' hk => by
+              cases hv : cl.vt <;> rw [hk, hv] at hok hfl <;> first | exact hok | cases hfl
+            obtain ⟨k3, q3⟩ := convertTo_fp hs hc (ha.keep k1) hq hfl hot tv hr h3
+            refine ⟨hσ _ rfl ((k1.trans k3).skeeps ha.tyAg), agreeL_retv ?_,
+              (k1.trans k3).news.congr fun nm => by simp [statsS]⟩
+            intro m hm w m' fp hw'
+            obtain ⟨hfit, hsm, N, hN⟩ := q3 m hm w m' fp hw'
+            refine ⟨hsm, N, fun f hf => ?_⟩
+            have e1 : retConv dm σ.ret w = w := by
+              rcases hrt : σ.ret with _ | ik | fk | _ | _ | _ | _ <;> rw [hrt] at hfl hfit <;> try (cases hfl; done)
+              · obtain ⟨x, rfl, hx⟩ := hfit.int
+                simp [retConv, SV.toInt, inRange_convert hs hx]
+              · obtain ⟨b, rfl, hb⟩ := hfit.flt
+                simp [retConv, SV.toBits, Nat.mod_eq_of_lt hb]
+            rw [e1]
+            exact hN f hf
+          replace hfl : fltConv σ.ret cl.vt = false := by simpa using hfl
+          rw [convertTo_src (by rw [tv]; exact hfl)] at h3
+          cases hrt : σ.ret <;> cases hvt : cl.vt <;> simp only [hrt, hvt] at hok hfl <;>
+            (try cases hok) <;> (try cases hfl)
           · -- an integer
             rename_i k k0
             rw [hrt] at h3
@@ -426,27 +446,13 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             have hq2 := QR.toKind (k := k) hs.sane hc tv hr
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'
+            rw [ptrConvRun_nptr _ (vt := cl.vt) (by rw [hq]; rfl) (by rw [hvt]; rfl) (by simp)] at hw'
             obtain ⟨hfit, -, -⟩ := hr m hm w m' fp hw'
             cases w with
             | int x =>
               obtain ⟨-, hsm, N, hN⟩ := hq2 m hm _ m' fp (qmap_of hw' rfl)
               exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
             | _ => cases hfit
-          · -- a floating value
-            simp only [beq_iff_eq] at hok
-            rw [← hok] at hvt
-            rw [hvt] at tv hr
-            rw [hrt] at h3
-            rw [hvt] at hw
-            obtain ⟨rfl, rfl⟩ := convertTo_flt hw tv h3
-            refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_,
-              k1.news.congr fun nm => by simp [statsS]⟩
-            refine fun m hm w m' fp hw' => ?_
-            rw [hrt] at hw'
-            obtain ⟨hfit, hsm, N, hN⟩ := hr m hm w m' fp hw'
-            obtain ⟨b, rfl, hb⟩ := hfit.flt
-            exact ⟨hsm, N, fun f hf => by
-              rw [hrt]; simpa only [retConv, SV.toBits, Nat.mod_eq_of_lt hb] using hN f hf⟩
           · -- a null pointer constant (§6.3.2.3p3)
             rw [hvt] at tv hr
             rw [hrt] at h3
@@ -456,7 +462,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine fun m hm w m' fp hw' => ?_
             have hmap : (qty dm σ e).map Cl.vt = some cl.vt := by rw [hq]; rfl
             rw [hvt] at hmap
-            rw [ptrConvRun_int _ hmap] at hw'
+            rw [hrt, ptrConvRun_int _ hmap] at hw'
             obtain ⟨-, hsm, N, hN⟩ := ev3 m hm _ m' fp (qmap_of hw' rfl)
             exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
           · -- a pointer, converted as if by assignment (§6.8.6.4p3, §6.5.16.1p1)
@@ -488,6 +494,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               k1.news.congr fun nm => by simp [statsS]⟩
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'
+            rw [ptrConvRun_nptr _ (vt := cl.vt) (by rw [hq]; rfl) (by rw [hvt]; rfl) (by simp)] at hw'
             obtain ⟨hfw, hsm, N, hN⟩ := hr m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
             cases w with

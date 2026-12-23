@@ -24,7 +24,7 @@ def ArgsOf (N : Nat) : List Ast.Expr → List CType → Nat → Elab.St → List
   | [], [], _, s, es, s' => es = [] ∧ s' = s
   | a :: as, p :: ps, i, s, es, s' => ∃ n < N, ∃ v0 s1 v s2 e s3 es',
     elabExpr n a s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-    convertTo p v s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧
+    convertTo p { v with src := some a } s!"argument {i}" s2 = .ok (e, s3) ∧ es = e :: es' ∧
       ArgsOf N as ps (i + 1) s3 es' s'
   | _, _, _, _, _, _ => False
 

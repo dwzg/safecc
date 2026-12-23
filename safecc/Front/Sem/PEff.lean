@@ -127,6 +127,23 @@ theorem rvMem_congr {σ σ' : PEnv} (hm : σ'.member? = σ.member?) (ht : σ'.ta
 theorem aggVal_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) : aggVal dm σ' = aggVal dm σ := by
   funext m o t v; simp only [aggVal, ht]
 
+/-- The classification of a binary operator on operands whose common real
+type is the floating type `k` (§6.3.1.8p1): `+`, `-`, `*` and `/` a value
+of that type (§6.5.5, §6.5.6), a comparison an `int` (§6.5.8p6, §6.5.9p3);
+no other operator takes them (§6.5.5p2, §6.5.7p2, §6.5.10p2). -/
+def fbinCl (op : Ast.BinOp) (k : FloatKind) : Option Cl :=
+  match arithOf op, cmpOf op with
+  | some aop, _ => if (FArith.of aop).isSome then some (.rv (.float k)) else none
+  | _, some _ => some (.rv (.int .int))
+  | _, _ => none
+
+/-- The operation of a binary operator (`fbinCl`) on encodings of the type
+`k`. -/
+def fbinOp (op : Ast.BinOp) (k : FloatKind) : Nat → Nat → FOp :=
+  match cmpOf op with
+  | some c => .cmp c k
+  | none => .arith (((arithOf op).bind FArith.of).getD .add) k
+
 mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
@@ -239,6 +256,10 @@ def qty : Ast.Expr → Option Cl
           if op = "+" ∨ op = "-" ∨ op = "~" then some (.rv (.int (dm.promote k)))
           else if op = "!" then some (.rv (.int .int))
           else none
+        | .float k =>
+          if op = "+" ∨ op = "-" then some (.rv (.float k))
+          else if op = "!" then some (.rv (.int .int))
+          else none
         | .pointer .. => if op = "!" then some (.rv (.int .int)) else none
         | _ => none
     | none => none
@@ -261,6 +282,11 @@ def qty : Ast.Expr → Option Cl
         | .mul | .div | .rem | .add | .sub | .band | .bxor | .bor =>
           some (.rv (.int (dm.commonKind ka kb)))
         | .lt | .gt | .le | .ge | .eq | .ne | .land | .lor => some (.rv (.int .int))
+      -- a floating type: the usual arithmetic conversions (§6.3.1.8p1), and
+      -- `+ - * /` and the comparisons only (§6.5.5p2, §6.5.6p2, §6.5.8p2)
+      | .float ka, .float kb => fbinCl op (fcommon ka kb)
+      | .float ka, .int _ => fbinCl op ka
+      | .int _, .float kb => fbinCl op kb
       | .pointer q t, .int _ =>
         if op = .add ∨ op = .sub then
           if objTy σ.tags t then some (.rv (.pointer q t)) else none
@@ -303,6 +329,10 @@ def qty : Ast.Expr → Option Cl
       -- two structures or two unions of the same type (§6.5.15p3, p5)
       | .int _, .composite ka ta, .composite kb tb =>
         if ka = kb ∧ ta = tb then some (.rv (.composite ka ta)) else none
+      -- a floating type: the usual arithmetic conversions (§6.5.15p3, p5)
+      | .int _, .float ka, .float kb => some (.rv (.float (fcommon ka kb)))
+      | .int _, .float ka, .int _ => some (.rv (.float ka))
+      | .int _, .int _, .float kb => some (.rv (.float kb))
       | _, _, _ => none
     | _, _, _ => none
   | .comma (.cast tn (.call f args)) b =>
@@ -353,7 +383,7 @@ def qty : Ast.Expr → Option Cl
       match qty l, qty r with
       | some (.lv (.int k) false), some cr =>
         match cr.vt with
-        | .int _ => some (.rv (.int k))
+        | .int _ | .float _ => some (.rv (.int k))
         | _ => none
       | some (.lv (.pointer q t) false), some cr =>
         if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) (voidNull dm σ r == some true) then some (.rv (.pointer q t)) else none
@@ -361,7 +391,9 @@ def qty : Ast.Expr → Option Cl
         if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.rv (.composite k tag)) else none
       | some (.lv (.float k) false), some cr =>
-        if cr.vt = .float k then some (.rv (.float k)) else none
+        match cr.vt with
+        | .int _ | .float _ => some (.rv (.float k))
+        | _ => none
       | _, _ => none
     else
       -- a compound assignment to a bit-field that is not `const`, of an
@@ -533,7 +565,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .paren e => qrun m e
   | .unary op e =>
     if op = "&" then qrun m e
-    else qmap (if op = "!" then qtest (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e))
+    else if op = "-" ∧ (fltOf (qty dm σ e)).isSome then
+      -- the sign changes (§6.5.3.3p3)
+      fpUn dm (σ.fpAt dm (.unary op e)).fst (.neg ((fltOf (qty dm σ e)).getD .double)) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
+    else if op = "+" ∧ (fltOf (qty dm σ e)).isSome then qrun m e >>= qconv dm σ (qty dm σ e)
+    else qmap (if op = "!" then qtest dm σ.fst (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e))
       else fun m => qrun m e >>= qconv dm σ (qty dm σ e)) (fun m1 v =>
       if op = "*" then if fnPtrCl (qty dm σ e) then derefFn m1 v else pure v
       else
@@ -543,7 +579,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         else if op = "~" then pure (.int (dm.bnot k (dm.convert k x)))
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))) m
-  | .cast tn e => castRun dm σ tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
+  | .cast tn e => castRun dm (σ.fpAt dm e) tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m
   | .index a i =>
     match (qty dm σ a).map Cl.vt, (qty dm σ i).map Cl.vt with
     | some (.pointer _ t), _ =>
@@ -560,17 +596,23 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     let tb := ((qty dm σ b).map Cl.vt).getD (.int .int)
     match op with
     | .land => do
-      let (va, m1, fa) ← qtest (qty dm σ a) (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m
+      let (va, m1, fa) ← qtest dm σ.fst (qty dm σ a) (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m
       if va.toInt == 0 then pure (.int 0, m1, fa.settle)
-      else qseq fa (qmap (qtest (qty dm σ b) fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+      else qseq fa (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun m b >>= qconv dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
     | .lor => do
-      let (va, m1, fa) ← qtest (qty dm σ a) (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m
+      let (va, m1, fa) ← qtest dm σ.fst (qty dm σ a) (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m
       if va.toInt == 0 then
-        qseq fa (qmap (qtest (qty dm σ b) fun m => qrun m b >>= qconv dm σ (qty dm σ b))
+        qseq fa (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun m b >>= qconv dm σ (qty dm σ b))
           fun _ vb => pure (.int (bit (vb.toInt != 0)))) m1
       else pure (.int 1, m1, fa.settle)
     | op =>
+      if fltConv ta tb then
+        -- the usual arithmetic conversions to a floating type (§6.3.1.8p1)
+        fpBin dm (σ.fpAt dm (.binary op a b)).fst (σ.fpAt dm a).fst (σ.fpAt dm b).fst (fcomTy ta tb)
+          (fbinOp op (fcomTy ta tb)) ta tb (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+          (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m
+      else
       match ta, tb, cmpOf op with
       | .int _, .pointer _ t, none =>
         qbin (fun m => qrun m b >>= qconv dm σ (qty dm σ b))
@@ -607,7 +649,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             | none, none => pure (.int 0)) m
   | .cond c a b => do
     let k := dm.commonKind (kindOfCl (qty dm σ a)) (kindOfCl (qty dm σ b))
-    let (vc, m1, fc) ← qtest (qty dm σ c) (fun m => qrun m c >>= qconv dm σ (qty dm σ c)) m
+    let (vc, m1, fc) ← qtest dm σ.fst (qty dm σ c) (fun m => qrun m c >>= qconv dm σ (qty dm σ c)) m
     match (qty dm σ (.cond c a b)).map Cl.vt with
     | some (.pointer q t) =>
       if vc.toInt != 0 then
@@ -620,6 +662,13 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       -- the value of the structure or union, as it is (§6.5.15p5)
       if vc.toInt != 0 then qseq fc (fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m1
       else qseq fc (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
+    | some (.float k) =>
+      if vc.toInt != 0 then
+        qseq fc (ptrConvRun dm (σ.fpAt dm a) (.float k) (qty dm σ a)
+          fun m => qrun m a >>= qconv dm σ (qty dm σ a)) m1
+      else
+        qseq fc (ptrConvRun dm (σ.fpAt dm b) (.float k) (qty dm σ b)
+          fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
     | _ =>
     if vc.toInt != 0 then
       qseq fc (qmap (fun m => qrun m a >>= qconv dm σ (qty dm σ a))
@@ -632,7 +681,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     let (_, m1, fa) ← if voidName tn then
         callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
           (fun ps m => qrunArgs m args ps) true m
-      else castRun dm σ tn (qty dm σ (.call f args)) (fun m =>
+      else castRun dm (σ.fpAt dm (.call f args)) tn (qty dm σ (.call f args)) (fun m =>
           callRun σ f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m >>=
             qconv dm σ (qty dm σ (.call f args))) m >>=
@@ -640,7 +689,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.cast tn e) b => do
     let (_, m1, fa) ← if voidName tn then qrun m e >>= qconv dm σ (qty dm σ e)
-      else castRun dm σ tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
+      else castRun dm (σ.fpAt dm e) tn (qty dm σ e) (fun m => qrun m e >>= qconv dm σ (qty dm σ e)) m >>=
         qconv dm σ (qty dm σ (.cast tn e))
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .comma (.call f args) b => do
@@ -676,7 +725,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t _) =>
       if op = "=" then
         qstore dm σ t false (fun m => qrun m l)
-          (ptrConvRun dm σ t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
+          (ptrConvRun dm (σ.fpAt dm r) t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
           (fun _ m2 p v => do
             let m' ← pstore dm σ m2 t p (match t with
               | .int k => .int (dm.convert k v.toInt)
@@ -785,7 +834,7 @@ parameter (§6.5.2.2p7, §6.5.16.1p2); the memory after them, and their
 accesses. -/
 def qrunArgs (m : Mem) : List Ast.Expr → List CType → Except Err (List SV × Mem × BFoot)
   | a :: as, t :: ts =>
-    qargsCons (qmap (ptrConvRun dm σ t (qty dm σ a) fun m => qrun m a >>= qconv dm σ (qty dm σ a))
+    qargsCons (qmap (ptrConvRun dm (σ.fpAt dm a) t (qty dm σ a) fun m => qrun m a >>= qconv dm σ (qty dm σ a))
       fun _ w => .ok (argConv dm t w))
       (fun m => qrunArgs m as ts) m
   | _, _ => pure ([], m, {})
@@ -848,7 +897,7 @@ theorem qty_callId (f : Ast.Expr) (args : List Ast.Expr) :
 
 theorem qrun_cast (m : Mem) (tn : Ast.TypeName) (x : Ast.Expr) :
     qrun dm σ m (.cast tn x) =
-      castRun dm σ tn (qty dm σ x) (fun m => qrun dm σ m x >>= qconv dm σ (qty dm σ x)) m := by
+      castRun dm (σ.fpAt dm x) tn (qty dm σ x) (fun m => qrun dm σ m x >>= qconv dm σ (qty dm σ x)) m := by
   rw [qrun]
 
 theorem qrun_callId (m : Mem) (f : Ast.Expr) (args : List Ast.Expr) :

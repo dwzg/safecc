@@ -212,6 +212,7 @@ def runOf (e : Ast.Expr) : String :=
     | .ok y => s!"{v} {y}"
     | .error _ => "?"
   | .error .unseq => "unseq"
+  | .error .room => "room"
   | .error (.ub _) => "ub"
 
 -- §6.5p2: a side effect unsequenced with a value computation of the object
@@ -244,6 +245,7 @@ def runRL (e : Ast.Expr) : String :=
     | .ok y => s!"{v} {y}"
     | .error _ => "?"
   | .error .unseq => "unseq"
+  | .error .room => "room"
   | .error (.ub _) => "ub"
 
 /-- Expressions on which the orders are compared. -/
@@ -534,7 +536,7 @@ the value of `r` in the memory after it; `none` for unsequenced
 accesses, `some (.error _)` for another undefined behaviour. -/
 def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
   match qval dm σp sm.1 e with
-  | .error .unseq => none
+  | .error .unseq | .error .room => none
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
     let x : Int := match w with
@@ -590,7 +592,7 @@ def lit (specs : List Ast.Spec) (ptrs : Nat) (x : Ast.Expr) : Ast.Expr :=
 /-- `qrun1` with `σl`. -/
 def qrunL (σ : PEnv) (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
   match qval dm σ sm.1 e with
-  | .error .unseq => none
+  | .error .unseq | .error .room => none
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
     let x : Int := match w with
@@ -659,7 +661,7 @@ def call (f : String) (args : List Ast.Expr) : Ast.Expr := .call (.ident f) args
 to `a`; `none` for unsequenced accesses. -/
 def qrunF (e : Ast.Expr) : Option (Except UB Int) :=
   match qval dm σf sm.1 e with
-  | .error .unseq => none
+  | .error .unseq | .error .room => none
   | .error (.ub u) => some (.error u)
   | .ok (.int x, _, _) => some (.ok x)
   | .ok (.ptr q, _, _) => some (.ok (q.addr - pbase))
@@ -1282,7 +1284,7 @@ from the call `LProg.Returns` makes: with the object for the arguments
 (`argvObj`, zero bytes, §6.7.9p10) in the memory, `argc` 0 and `argv`
 pointing to it (§5.1.2.2.1p2); without arguments if `main` has no
 parameters. -/
-def mainRet (src : String) : Option Int :=
+def mainRet (src : String) (fst : FpStore := fun _ _ => none) : Option Int :=
   match (Mem.empty 64).alloc .object 8 8 false (List.replicate 8 (.byte 0 .empty)) with
   | some (m, i) =>
     let ap : Pointer := ⟨.alloc i, (m.allocs.getD i default).base⟩
@@ -1293,7 +1295,7 @@ def mainRet (src : String) : Option Int :=
       | some (m1, ps) =>
         match lstores dm f.σ (f.params.map (·.2)) ps args m1, f.body with
         | .ok m2, [.stmt _ (.return (some e))] =>
-          match qval dm (f.env (fun _ => none) (fun _ _ _ => .error .unseq) ps) m2 e with
+          match qval dm (f.env (fun _ => none) (fun _ _ _ => .error .unseq) ps fst) m2 e with
           | .ok (v, _, _) => some (retConv dm f.ret v).toInt
           | .error _ => none
         | _, _ => none
@@ -3675,8 +3677,8 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard coreRun "struct S { int x; double d; }; int main(void) { struct S s; s.x = 3; return s.x; }" == some 3
 #guard lobjsOf "struct S { int x; double d; } g; int main(void) { g.x = 2; return g.x; }" == some [("g", false)]
 #guard coreRun "struct S { int x; double d; } g; int main(void) { g.x = 2; return g.x; }" == some 2
--- an integer is not yet converted to the type of a floating member
-#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.d = 1; return 0; }" == none
+-- an integer is converted to the type of a floating member (§6.3.1.4p2)
+#guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.d = 1; return 0; }" == some ["main"]
 #guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; s.x = (int)sizeof(s.d); return s.x; }" ==
   some ["main"]
 #guard lunitOf "struct S { int x; double d; }; int main(void) { struct S s; double *p = &s.d; return 0; }" == some ["main"]
@@ -5051,5 +5053,112 @@ int main(void) {
 #guard bothReject "int main(void) { double d = 1.0; int *p = (int *)d; return p == 0; }"
 #guard bothReject "int main(void) { double d; int x; d = &x; return 0; }"
 #guard bothReject "int main(void) { float f; double *p = &f; return p == 0; }"
+
+
+/-! ### Floating types: operations and conversions -/
+
+/-- The exit status of the program that the driver compiles, with the
+functions for floating-point arithmetic. -/
+def coreRunF (src : String) : Option Int :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => match Elab.elabProgram Target.rv64 [("main.c", tu)] with
+    | .ok p => (runProgram Target.rv64 p).toOption
+    | .error _ => none
+  | .error _ => none
+
+/-- The value of an expression of type `int`, by the surface semantics with
+operations that leave no object behind, and by the program. -/
+def fltBoth (e : String) : Option Int × Option Int :=
+  let src := "int main(void) { return " ++ e ++ "; }"
+  (mainRet src noSt, coreRunF src)
+
+-- the values are those of gcc and of clang. An operand `(0, c)` is no
+-- constant expression, so that the operation is one of the program
+def fltVals : List (String × Int) := [
+  ("(0, 1.5) + (0, 2.25) == 3.75", 1),
+  ("(0, 0.1) + (0, 0.2) == (0, 0.3)", 0),
+  ("(0, 0.1f) + (0, 0.2f) == (0, 0.3f)", 1),
+  ("(0, 0.1f) == (0, 0.1)", 0),
+  ("(0, 1.0) / (0, 3.0) * 3.0 == 1", 1),
+  ("(int)((0, 7.0) / (0, 2)) * 10 + (int)((0, 7) / (0, 2.0f))", 33),
+  ("(int)(-(0, 2.75)) * -10 + (int)(+(0, 3.99f))", 23),
+  ("(int)(((0, 1e30f) * (0, 1e10f)) / (0, 1e30f) == (0, 1e10f))", 0),
+  ("1 / (0, 0.0) > 1.7976931348623157e308", 1),
+  ("(0, 0.0) == -(0, 0.0)", 1),
+  ("1 / (0, 0.0) == 1 / -(0, 0.0)", 0),
+  ("(0, 0.0) / (0, 0.0) == (0, 0.0) / (0, 0.0)", 0),
+  ("(0, 0.0) / (0, 0.0) != (0, 1.0)", 1),
+  ("((0, 0.0) / (0, 0.0) < 1.0) + ((0, 0.0) / (0, 0.0) >= 1.0) * 2 + ((0, 1.0) <= (0, 0.0) / (0, 0.0)) * 4", 0),
+  ("!(0, 0.0) + !(0, 0.5) * 2 + !-(0, 0.0f) * 4 + !((0, 0.0) / (0, 0.0)) * 8", 5),
+  ("((0, 0.0) || (0, 1e-300)) + ((0, 0.5f) && (0, -0.0)) * 2 + ((0, 1.0) && (0, 2)) * 4", 5),
+  ("((0, 0.0) ? 1 : 2) + ((0, 0.5) ? 10 : 20) + ((0, 0.0) / (0, 0.0) ? 100 : 50)", 112),
+  ("(int)((0, 1) ? (0, 2) : (0, 3.5)) + (int)(((0, 0) ? (0, 2) : (0, 3.5f)) * 2)", 9),
+  ("(_Bool)(0, 0.25) + (_Bool)(0, -0.0) * 2 + (_Bool)((0, 0.0) / (0, 0.0)) * 4", 5),
+  ("(int)(float)(0, 16777217) - 16777210", 6),
+  ("(int)(double)(0, 16777217) - 16777210", 7),
+  ("(0, 9007199254740993L) == (0, 9007199254740992.0)", 1),
+  ("(0, 18446744073709551615UL) == (0, 18446744073709551616.0)", 1),
+  ("(int)((unsigned long)(0, 9223372036854775808.0) >> 60)", 8),
+  ("(int)(unsigned char)(0, 255.9) + (int)(unsigned)(0, -0.9)", 255),
+  ("(int)(signed char)(0, -128.5) + 130", 2),
+  ("(0, 2147483647.5) > (0, 2147483647)", 1),
+  ("(int)(0, 2147483647.5) == 2147483647", 1),
+  ("(0, (float)1e-46) == (0, 0)", 1),
+  ("(0, 'a') * (0, 0.5f) == 48.5", 1),
+  ("(0, 5u) - (0, 5.5) == (0, -.5)", 1),
+  ("(int)sizeof((0, 1.0f) + (0, 1)) + (int)sizeof((0, 1.0f) * (0, 1.0)) * 10", 84),
+  ("(0, 3.0f) < (0, 4) && (0, 4.0) > (0, 3.0f) && (0, 1) <= (0, 1.0)", 1),
+  ("1.5 + 2.5f == 4 && 1 / 4.0 == .25 && (float)0.1 != 0.1 && -(2 * 3.5) == -7.0", 1)]
+#guard fltVals.all fun (e, v) => fltBoth e == (some v, some v)
+-- without storage only constants are computed (§6.6p8)
+#guard mainRet "int main(void) { return 1.5 + 2.5f == 4; }" == none
+#guard mainRet "int main(void) { int x = 3; double d = (1.5 + 'a') / -4; return x; }" == none
+#guard lunitOf "int main(void) { return 1.5 + 2.5f == 4; }" == some ["main"]
+-- undefined: a value out of the range of the integer type (§6.3.1.4p1),
+-- and so an infinity and a NaN
+def fltUndef : List String := [
+  "(int)(0, 2147483648.0)",
+  "(unsigned char)(0, 256.0)",
+  "(int)((0, 0.0) / (0, 0.0))",
+  "(unsigned)(0, -1.0) == 0",
+  "(int)(1 / (0, 0.0f))",
+  "(long)(0, 9223372036854775808.0) == 0"]
+#guard fltUndef.all fun e => (fltBoth e).1 == none
+#guard (qval dm { σp with fst := noSt } (Mem.empty 64) (cast (tn ["int"]) (.const (.float "3e9"))))
+  matches .error (.ub .floatToInt)
+-- constraints: `%`, shifts, the bitwise operators and `~` have integer
+-- operands (§6.5.5p2, §6.5.7p2, §6.5.10p2, §6.5.3.3p1), an index is an
+-- integer (§6.5.2.1p1), a pointer moves by an integer (§6.5.6p2) and is not
+-- compared with a floating value (§6.5.9p2)
+#guard ["5.0 % 2", "1 << 1.0", "1.0f >> 1", "1.0 & 1", "1 | 2.0", "1 ^ 2.0f", "~1.0", "\"ab\"[1.0]", "*(\"ab\" + 1.0)",
+  "\"ab\" == 1.0", "1 ? 1.0 : \"ab\"", "!(\"ab\" - 1.0)"].all fun e => bothReject ("int main(void) { return " ++ e ++ "; }")
+#guard bothReject "int main(void) { switch (1.0) { default: return 0; } }"
+
+-- parameters, results, members, arrays, initializers and conditions of
+-- floating types, with conversions (§6.5.2.2p7, §6.8.6.4p3, §6.7.9p11,
+-- §6.8.4.1p2, §6.8.5p4); gcc and clang give the same value
+def fltOps : String := "typedef double real; struct v { float x, y; }; static double acc[3];
+static real sq(real x) { return x * x; }
+static double root(double a) { double x = a > 1 ? a : 1, y = (x + a / x) / 2; while (y < x) { x = y; y = (x + a / x) / 2; } return x; }
+static float half(int n) { return n / 2.0f; }
+static int sgn(double d) { if (d) { if (d < 0) return -1; return 1; } return 0; }
+static double poly(const float *c, int n, double x) { double r = 0; int i; for (i = n - 1; i >= 0; i--) r = r * x + c[i]; return r; }
+static struct v add(struct v a, struct v b) { struct v r = { a.x + b.x, a.y - b.y }; return r; }
+static _Bool nan(double d) { return d != d; }
+int main(void) {
+  float c[3] = { 1, 2.5, 'a' }; int n = 3, k; unsigned r = 0; double d = n, e; float f = 0.1; unsigned char uc; long l;
+  struct v s = add((struct v){ 1, f }, (struct v){ .y = 3 });
+  r = r * 7 + (int)(root(2) * 1000); r = r * 7 + (int)half(7); r = r * 7 + sgn(-half(n)) + sgn(-0.0) + sgn(1e-300);
+  r = r * 7 + (int)poly(c, n, half(1)); r = r * 7 + (int)(s.x * 10 + s.y); acc[n - 1] = sq(d) + 1; k = acc[2]; r = r * 7 + k;
+  uc = acc[2] * 25; l = -1e15; r = r * 7 + uc + (int)(l % 1000); e = 0; r = r * 7 + nan(e / e) + !nan(1 / e);
+  for (d = 0; d < 1; d = d + f) n = n + 1;
+  do { n = n + 1; e = e + 0.75; } while (e != 3);
+  r = r * 7 + n; k = (e = 2.5, e) ; r = r * 7 + k; return r % 251; }"
+#guard lunitOf fltOps == some ["sq", "root", "half", "sgn", "poly", "add", "nan", "main"]
+#guard coreRunF fltOps == some 187
+-- a static initializer that is an arithmetic constant expression (§6.6p8)
+#guard lunitOf "static double d = -1 / 4.0 + 2, e = 3; static float f = 0.1; static int i = 2.9; int main(void) { return i; }" == some ["main"]
+#guard coreRunF "static double d = -1 / 4.0 + 2, e = 3; static float f = 0.1; static int i = 2.9; int main(void) { return (d == 1.75) + (e == 3) * 2 + (f == 0.1f) * 4 + i * 8; }" == some 23
 
 end SemTests

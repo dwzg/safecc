@@ -1297,7 +1297,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
       elabExpr n e { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
-      rval v0 s1 = .ok (v, s2) ∧ convertTo t v "initialization" s2 = .ok (val, s3) ∧
+      rval v0 s1 = .ok (v, s2) ∧ convertTo t { v with src := some e } "initialization" s2 = .ok (val, s3) ∧
       out = [litSel x (.expr (.assign t (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧

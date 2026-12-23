@@ -478,7 +478,7 @@ def elabStmt : Nat → Ast.Stmt → E Stmt
       if ret == .void then
         err "a return statement with an expression in a function that returns void (C17 6.8.6.4p1)"
       let v ← rval (← elabExpr fuel e)
-      return .return (some (← convertTo ret v "return"))
+      return .return (some (← convertTo ret { v with src := some e } "return"))
 
 /-- The items of a block (§6.8.2). -/
 def elabItems : Nat → List Ast.BlockItem → E (List Stmt)

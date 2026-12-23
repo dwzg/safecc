@@ -99,13 +99,24 @@ of undefined behaviour. The definition is `fpRun`
 change where later objects lie, as any allocation can; addresses are the
 implementation's choice (§6.2.4p2).
 
-In the end-to-end theorem the parameter is a definition, not an
-existential: the objects that the call of the function in the linked
-program leaves (`callStore`). `call_fpRun` (`safecc.Front.Sem.ElabFloat`)
-is the theorem about it: the call of the function for an operation returns
-the value that the semantics gives, and leaves the memory that the
-semantics has after the operation. If a helper finds no room, the surface run does not
-return either, as for the frame of a function today.
+The parameter is a field of the program in the semantics (`LProg.fst`)
+and of the identifiers in scope (`PEnv.fst`). Its default is no storage at
+all: `none` for each operation. A run that reaches an operation then does
+not return (`Err.room`, §5.2.4.1), so the theorems that do not name a
+storage (`elabUnit_*`, `elabProgram_compile_exit_init`) are as true as
+before, and say nothing of such a run. The theorems with the ending `_fp`
+(`elabProgram_compile_exit_fp`, `driver_compile_exit_fp`) say it.
+
+There the parameter is a definition, not a hypothesis: `callStore ctx`,
+the objects that the call of the function in the linked program leaves
+(`safecc.Front.Sem.FpCall`). It gives a storage only where that call
+returns the value that the semantics has for the operation. So the proof
+about the elaborator needs no hypothesis that the functions are linked and
+right. That they are is `call_fpRun` (`safecc.Front.Sem.ElabFloat`):
+with the functions in the program, `callStore` has no storage for an
+operation only where the call runs out of memory. And it does not depend
+on what the devices answer (`storeOk_input`, by `callFun_input` of
+`safecc.C.InputMono`).
 
 The alternative, no trace in the surface memory and a renaming of
 allocations between the two runs, needs a second semantics of the core
@@ -117,11 +128,16 @@ out of memory.
 
 A floating constant is the value `Ieee.ofDecimal` or `Ieee.ofBinary`
 gives (§6.4.4.2). An operation the elaborator computes uses no storage.
-The surface semantics must say which operations those are; the choice is
-the implementation's (§6.6p5). Either the elaborator folds only
-arithmetic constant expressions (§6.6p8), given by a function on the
-source as `iceVal` is, with the agreement proved as in `ElabIce`; or it
-does not fold outside of initializers. The first is the plan.
+The semantics says which operations those are; the choice is the
+implementation's (§6.6p5). They are those of the expressions built from
+constants alone: integer, character and floating constants, parentheses,
+unary `+` and `-`, the binary arithmetic operators, casts to `float` and
+`double`, and a conversion of such an expression as if by assignment
+(`fcVal`, `safecc.Front.Sem.Cst`, a function on the source without a
+scope). The elaborator uses the same function (`EV.src`), and `fcVal_run`
+proves that its value is the one the semantics gives. An operation without
+a value, `(int)3e9` say, is not computed: it is left to the run, where it
+is undefined.
 
 ### The linked program
 
@@ -180,7 +196,8 @@ keeps the value in `.scratch`.
 | The functions in front at start-up (`linkedUnit_runStaticM`) | done |
 | `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
-| The operations in the expressions of the fragment (`qty`, `qrun`) | open |
-| Constants and folding | open |
-| Static initializers | open |
+| The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
+| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators and casts to `float` and `double` |
+| Compound assignment, `++` and `--` | open |
+| Constant expressions with enumeration constants, `sizeof`, comparisons, `?:` or casts to an integer type, and a floating operand | open |
 | `long double` | open |

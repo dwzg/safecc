@@ -82,7 +82,25 @@ theorem StepP.none : StepP dm σ ctx env none none :=
     subst h
     exact ⟨hm, 0, fun _ _ => rfl⟩
 
-theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = true)
+/-- A controlling expression of a floating type (§6.8.4.1p2, §6.8.5p4). -/
+theorem condP_flt {ce ce0 : Expr} {k : FloatKind} {c : Ast.Expr} {cl : Cl} (hq : qty dm σ c = some cl)
+    (hcl : cl.vt = .float k) (h0 : QR dm ctx env ce0 (.float k) (fun m => qval dm σ m c))
+    (h : QT dm ctx env ce (qtest dm σ.fst (qty dm σ c) fun m => qval dm σ m c)) :
+    CondP dm σ ctx env (some ce) (some c) := by
+  refine fun m hm x m' hx => ?_
+  simp only [condv, pcval] at hx
+  obtain ⟨⟨v, m1, fp⟩, hv, hx⟩ := qbind_ok.1 hx
+  obtain ⟨b, rfl, -⟩ := (h0 m hm v m1 fp hv).1.flt
+  obtain ⟨⟨w, m2⟩, hw, hx⟩ := qbind_ok.1 hx
+  cases hx
+  obtain ⟨-, hsm, N, hN⟩ := h m hm w m2 fp (by
+    simp only [qtest, hq, Option.map_some, hcl]
+    exact qbind_ok.2 ⟨_, hv, qbind_ok.2 ⟨_, hw, rfl⟩⟩)
+  refine ⟨hsm, N, fun f hf => ?_⟩
+  obtain ⟨u, h1, h2⟩ := hN f hf
+  simp only [ccond, h1, h2]
+
+theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = true) (htf : ∀ k, t ≠ .float k)
     (h : QR dm ctx env ce t (fun m => qval dm σ m c)) :
     CondP dm σ ctx env (some ce) (some c) := by
   refine fun m hm x m' hx => ?_
@@ -115,6 +133,7 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
           MonadStateOf.get, StateT.get, pure, StateT.pure, Except.bind, Except.pure]
         cases b <;> rfl
     | _ => simp [Fits] at hfit
+  | float k => exact absurd rfl (htf k)
   | _ => simp [isIntPtr] at ht
 
 /-- Only a call is a call of a function that returns `void`. -/
@@ -531,7 +550,7 @@ theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
     rw [hvt] at tv hr
     simp only [requireScalar_int tv, truth_int tv] at he
     cases he
-    exact ⟨k, condP_some (by rfl) hr⟩
+    exact ⟨k, condP_some (by rfl) (by simp) hr⟩
   | pointer q t =>
     rw [hvt] at tv hr
     have hsc : requireScalar v w s2 = .ok ((), s2) := by
@@ -542,7 +561,16 @@ theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
     simp only [hg, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind,
       Bool.false_eq_true, ↓reduceIte, pure, StateT.pure, Except.pure] at he
     cases he
-    exact ⟨k, condP_some (by rfl) hr⟩
+    exact ⟨k, condP_some (by rfl) (by simp) hr⟩
+  | float fk =>
+    have hw := (qty_wf c hq).vt
+    rw [hvt] at tv hr hw
+    have hsc : requireScalar v w s2 = .ok ((), s2) := by
+      unfold requireScalar; rw [tv]; rfl
+    simp only [hsc] at he
+    obtain ⟨k2, q2⟩ := truth_ok hs hc ha.fst tv rfl (fun k' h => by cases h; exact hw) hg
+      (c := qty dm σ c) (by rw [hq, ← hvt]; rfl) hr he
+    exact ⟨k.trans k2, condP_flt hq hvt hr q2⟩
   | _ => rw [hvt] at hip; cases hip
 
 /-- An expression the core evaluates as a void expression as `qdisc`
@@ -666,7 +694,7 @@ theorem PAgrees.push {s s' : Elab.St} (h : PAgrees dm σ s ctx env)
     fun x g r ps hx => by rw [hi, key, hd]; exact h.fn x g r ps hx,
     hcn.trans h.cnt, by rw [hco, hd]; exact h.comps, by rw [hco]; exact h.impl,
     by rw [hd]; exact h.complete, h.qdef, fun x t c hx => by rw [hi, key]; exact h.tdef x t c hx,
-    by rw [hd]; exact h.sigs, fun c hc => h.envg c (by rwa [hgl] at hc), h.stat⟩
+    by rw [hd]; exact h.sigs, fun c hc => h.envg c (by rwa [hgl] at hc), h.stat, h.fst⟩
 
 theorem inBlockP_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}
     (ha : PAgrees dm σ s ctx env)

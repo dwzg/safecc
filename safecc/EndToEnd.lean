@@ -128,11 +128,11 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
-        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d qs hq => (h5 ctx call' a b c d qs hq).ret⟩)
+        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst qs hq => (h5 ctx call' a b c d st hst qs hq).ret⟩)
       (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hga) hdm htenv hga
     obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
-      htenv ⟨f, hfm, hret, hp⟩ hsm hr
+      htenv storeOk_none ⟨f, hfm, hret, hp⟩ hsm hr
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
   · -- `int main(int argc, char **argv)`
@@ -163,7 +163,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
       hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
     obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
-      htenv hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hr
+      htenv storeOk_none hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hr
     have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
     rw [hmn, hsp'] at hmp
     cases hmp
@@ -498,7 +498,7 @@ theorem elabUnit_linitObjs {t : Target} {pf : Platform} {frame : String → Nat}
   obtain ⟨hps, hdm⟩ := psane_target ht
   obtain ⟨m0', hi', hz, -⟩ := elabUnit_runStaticM hps hdm hu hmain he hst hfr
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
-  exact linitObjs_init hu (fun g hg => List.mem_append_left _ hg) hi hz
+  exact linitObjs_init hps hu (fun g hg => List.mem_append_left _ hg) hi hz
     (fun o ho => List.mem_append_left _ ho)
     (Nat.le_of_eq (xlen_target ht))
 

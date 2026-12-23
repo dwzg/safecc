@@ -81,6 +81,59 @@ theorem lfields_stats : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.Str
     exact h2.trans (ldefine_stats h1)
 end
 
+theorem ldefine_fst0 {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefine dm blk σ u tag members = some σ1) :
+    ∃ σ0 y c σ' ms, lfields dm blk σ0 members = some (σ', ms) ∧
+      σ'.defCore dm (if u then .union else .struct) y c ms = some σ1 ∧ σ0.fst = σ.fst := by
+  cases tag with
+  | some x =>
+    cases blk
+    · simp only [ldefine, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+        · cases h
+      · cases h
+    · simp only [ldefine, ↓reduceIte] at h
+      split at h
+      · cases h
+      · split at h
+        · rename_i σ' ms hf
+          exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+        · cases h
+  | none =>
+    unfold ldefine at h
+    split at h
+    · rename_i σ' ms hf
+      exact ⟨_, _, _, σ', ms, hf, h, rfl⟩
+    · cases h
+
+mutual
+/-- A definition of a structure or union type leaves the storage of the
+operations on floating types. -/
+theorem ldefine_fst : ∀ {blk : Bool} {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl}, ldefine dm blk σ u tag members = some σ1 → σ1.fst = σ.fst
+  | blk, σ, σ1, u, tag, members, h => by
+    obtain ⟨σ0, y, c, σ', ms, hf, hd, h1⟩ := ldefine_fst0 h
+    obtain ⟨_, _, _, p, E, _, _, rfl⟩ := defCore_some hd
+    exact (lfields_fst hf).trans h1
+
+theorem lfields_fst : ∀ {blk : Bool} {σ σ2 : PEnv} {members : List Ast.StructDecl}
+    {ms : List LMem}, lfields dm blk σ members = some (σ2, ms) → σ2.fst = σ.fst
+  | blk, σ, σ2, [], ms, h => by
+    simp only [lfields, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | blk, σ, σ2, d :: rest, ms, h => by
+    obtain ⟨σ1, m, ms', hs, hr, -⟩ := lfields_cons h
+    have h2 := lfields_fst hr
+    obtain ⟨d', _, _, _, _, -, -, -, -, -, hd⟩ := lfstep_some hs
+    rcases hd with ⟨rfl, -⟩ | ⟨u, tag, members, pre, -, rfl, h1, -, hlt⟩
+    · exact h2
+    exact h2.trans (ldefine_fst h1)
+end
+
 theorem ltagStatic_some {σ σ1 : PEnv} {pre : List Ast.Spec} {u : Bool} {tag : Option String}
     {members : List Ast.StructDecl} {ds : List Ast.InitDeclarator}
     {r : Option (String × CType × Bool × Option Ast.Init)}
@@ -129,6 +182,17 @@ theorem ldefineT_stats {σ σ1 : PEnv} {u : Bool} {tag : Option String}
     · split <;> rfl
     · rfl
   exact (ldefine_stats h).trans (hr _ _)
+
+theorem ldefineT_fst {σ σ1 : PEnv} {u : Bool} {tag : Option String}
+    {members : List Ast.StructDecl} (h : ldefineT dm σ u tag members = some σ1) :
+    σ1.fst = σ.fst := by
+  have hr : ∀ k o, (σ.reopen k o).fst = σ.fst := by
+    intro k o
+    unfold PEnv.reopen
+    split
+    · split <;> rfl
+    · rfl
+  exact (ldefine_fst h).trans (hr _ _)
 
 /-- Nor does the declaration of a tag (§6.7.2.3p7). -/
 theorem fwdFile_ids {σ σ1 : PEnv} {k : CompositeKind} {x : String}

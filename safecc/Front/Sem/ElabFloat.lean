@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.Float
+import safecc.Front.Sem.ElabPEffBase
 import safecc.Front.Fp.Correct128
 
 /-!
@@ -17,52 +17,6 @@ allocations that the call leaves behind.
 namespace safecc.Front.Sem
 
 open safecc.C safecc.C.Interp safecc.Front
-
-/-- The size, in the names of the functions, and their letter for a type
-(`Elab.fpInfo`). -/
-def fSize : FloatKind → String
-  | .float => "32"
-  | .double => "64"
-  | .longDouble => "128"
-
-def fLetter : FloatKind → String
-  | .float => "f"
-  | .double => "d"
-  | .longDouble => "q"
-
-/-- The type of the values of a floating type in the calls (`Elab.Fp.coreTy`). -/
-def fTy : FloatKind → CType
-  | .float => .int .uint
-  | .double => .int .ullong
-  | .longDouble => Fp.ldTy
-
-def FArith.name : FArith → String
-  | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
-
-def cmpName : DataModel.CmpOp → String
-  | .lt => "lt" | .gt => "gt" | .le => "le" | .ge => "ge" | .eq => "eq" | .ne => "ne"
-
-/-- Whether a conversion to the integer type `i` goes through `long long`
-(`Elab.arithConv`). -/
-def viaSigned (dm : DataModel) (i : IntKind) : Bool := dm.isSigned i || dm.width i < 64
-
-/-- The call that the elaborator makes for an operation: the function, its
-type, and the arguments, integers or encodings; `none` for negation in
-`float` and `double`, which is an operator on the encoding, and for a
-conversion of a type to itself, which is none. -/
-def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType × List Int)
-  | .arith op k a b => some (op.name ++ fSize k, fTy k, [fTy k, fTy k], [a, b])
-  | .cmp op k a b => some (cmpName op ++ fSize k, .int .int, [fTy k, fTy k], [a, b])
-  | .neg .longDouble a => some ("neg128", Fp.ldTy, [Fp.ldTy], [a])
-  | .neg _ _ => none
-  | .test k a | .toInt k .bool a => some ("nz" ++ fSize k, .int .int, [fTy k], [a])
-  | .conv k k' a => if k = k' then none else some (fLetter k ++ "2" ++ fLetter k', fTy k', [fTy k], [a])
-  | .ofInt i k x =>
-    if dm.isSigned i then some ("i2" ++ fLetter k, fTy k, [.int .llong], [x])
-    else some ("u2" ++ fLetter k, fTy k, [.int .ullong], [x])
-  | .toInt k i a =>
-    if viaSigned dm i then some (fLetter k ++ "2i", .int .llong, [fTy k], [a])
-    else some (fLetter k ++ "2u", .int .ullong, [fTy k], [a])
 
 /-- The value `r` that a call returns represents the value `v` of the
 operation: an integer of any type is itself, before its conversion to the
@@ -88,11 +42,6 @@ theorem swap_lt (f : Ieee.Format) (hf : Fp.Shape f) (a b : Nat) :
 theorem swap_le (f : Ieee.Format) (hf : Fp.Shape f) (a b : Nat) :
     Ieee.le f b a = (Ieee.cmp f a b == some .gt || Ieee.cmp f a b == some .eq) := by
   rw [Fp.ord_ge hf]; rcases Ieee.cmp f a b with _ | (_ | _ | _) <;> rfl
-
-theorem fmtOf_shape : ∀ k, Fp.Shape (fmtOf k)
-  | .float => Fp.fits32.shape
-  | .double => Fp.fits64.shape
-  | .longDouble => Fp.shape128
 
 /-- The integer types whose values go through `long long`, and the others
 (§6.3.1.3p1). -/
@@ -173,49 +122,6 @@ theorem callOf_eval {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp}
 /-! ## The calls -/
 
 variable {ctx : Ctx Stmt}
-
-/-- A call of the function `name` in the memory `m` returns, with enough
-fuel, and leaves the allocations `as` behind, dead. -/
-def LeavesDead (ctx : Ctx Stmt) (name : String) (t : CType) (ts : List CType) (args : List Int) (m : Mem)
-    (as : List Allocation) : Prop :=
-  ∃ p r N, ctx.funPtrs.lookup ("__safecc_fp_" ++ name) = some p ∧
-    (∀ f, N ≤ f → callFun ctx f (.function t ts false) (.ptr p) (List.zipWith Fp.argVal ts args) m =
-      .ok (r, { m with allocs := m.allocs ++ as })) ∧
-    ∀ a ∈ as, a.live = false ∧ a.kind = .object
-
-open Classical in
-/-- **The storage that a program uses** for the operations: for an
-operation that is a call, the allocations that the call leaves behind, or
-no room, if it does not return. -/
-noncomputable def callStore (ctx : Ctx Stmt) : FpStore := fun o m =>
-  match o.callOf ctx.dm with
-  | none => some []
-  | some (name, t, ts, args) =>
-    if h : ∃ as, LeavesDead ctx name t ts args m as then some h.choose else none
-
-theorem LeavesDead.unique {name : String} {t : CType} {ts : List CType} {args : List Int} {m : Mem}
-    {as as' : List Allocation} (h : LeavesDead ctx name t ts args m as) (h' : LeavesDead ctx name t ts args m as') :
-    as = as' := by
-  obtain ⟨p, r, N, h1, h2, -⟩ := h
-  obtain ⟨p', r', N', h1', h2', -⟩ := h'
-  rw [h1] at h1'
-  cases h1'
-  have e := (h2 (max N N') (Nat.le_max_left ..)).symm.trans (h2' (max N N') (Nat.le_max_right ..))
-  simp only [Except.ok.injEq, Prod.mk.injEq, Mem.mk.injEq, and_true] at e
-  exact List.append_cancel_left e.2
-
-theorem leave_dead {m : Mem} {as : List Allocation} (h : ∀ a ∈ as, a.live = false ∧ a.kind = .object) :
-    leave m as = { m with allocs := m.allocs ++ as } := by
-  have : as.map (fun a => ({ a with live := false, kind := .object } : Allocation)) = as := by
-    conv => rhs; rw [← List.map_id as]
-    refine List.map_congr_left fun a ha => ?_
-    obtain ⟨h1, h2⟩ := h a ha
-    cases a
-    simp only at h1 h2
-    subst h1 h2
-    rfl
-  unfold leave
-  rw [this]
 
 theorem sigs_eval : ∀ x ∈ Fp.sigs, ∀ args,
     Elab.Fp.eval x.1 args = (Elab.Fp.evalInt x.1 args).map fun (k, v) => .int k v := by
@@ -311,6 +217,64 @@ theorem callOf_sig {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp} 
     split at hc' <;> cases hc' <;>
       exact ⟨rfl, one (hf k a hw'), sg _ _ _ (by cases k <;> decide +kernel)⟩
 
+theorem fTy_ld : fTy .longDouble = Fp.ldTy := rfl
+
+theorem fArg_eq : ∀ {t : CType} {x : Int}, fArg t x = Fp.argVal t x
+  | .int _, _ | .void, _ | .float _, _ | .pointer .., _ | .array .., _ | .function .., _ | .composite .., _ => rfl
+
+theorem fArg_zip (ts : List CType) (args : List Int) : List.zipWith fArg ts args = List.zipWith Fp.argVal ts args := by
+  rw [show fArg = Fp.argVal from funext fun t => funext fun x => fArg_eq]
+
+/-- The value that the call returns (`FRep`), as the semantics has it. -/
+theorem ret_eq {dm : DataModel} {o : FOp} {v : FVal} {r : Elab.Fp.Val} {name : String} {t : CType} {ts : List CType}
+    {args : List Int} (hc : o.callOf dm = some (name, t, ts, args)) (hv : o.val dm = some v)
+    (hr : Elab.Fp.eval name args = some r) (h : FRep r v) : Fp.resVal r = v.ret t := by
+  cases o with
+  | arith op k a b => cases op <;> cases k <;> cases hc <;> cases hv <;> cases hr <;> rfl
+  | cmp op k a b =>
+    cases op <;> cases k <;> cases hc <;> cases hv <;> cases hr <;> exact congrArg (Value.int .int) h
+  | neg k a => cases k <;> cases hc <;> cases hv <;> cases hr <;> rfl
+  | test k a => cases k <;> cases hc <;> cases hv <;> cases hr <;> exact congrArg (Value.int .int) h
+  | conv k k' a => cases k <;> cases k' <;> cases hc <;> cases hv <;> cases hr <;> rfl
+  | ofInt i k x =>
+    simp only [FOp.callOf] at hc
+    split at hc <;> cases k <;> cases hc <;> cases hv <;> cases hr <;> rfl
+  | toInt k i a =>
+    by_cases hb : i = .bool
+    · subst hb
+      cases k <;> cases hc <;> cases hv <;> cases hr <;> exact congrArg (Value.int .int) h
+    have hc' : (if viaSigned dm i then some (fLetter k ++ "2i", CType.int .llong, [fTy k], [(a : Int)])
+        else some (fLetter k ++ "2u", .int .ullong, [fTy k], [(a : Int)])) = some (name, t, ts, args) := by
+      cases i <;> first | exact absurd rfl hb | exact hc
+    have hv' : ∃ y, v = .int y := by
+      have hv' : (match Ieee.toInt (fmtOf k) a with
+          | some x => if dm.inRange i x then some (.int x) else none
+          | none => none) = some v := by
+        cases i <;> first | exact absurd rfl hb | exact hv
+      split at hv'
+      · split at hv' <;> cases hv'; exact ⟨_, rfl⟩
+      · cases hv'
+    obtain ⟨y, rfl⟩ := hv'
+    have key : ∀ (o : Option Int) (P : Int → Prop) [DecidablePred P] (ik : IntKind),
+        ((o.bind fun v => if P v then some (ik, v) else none).map fun (k, v) => Elab.Fp.Val.int k v) = some r →
+        ∃ x, r = .int ik x := by
+      intro o P _ ik h
+      obtain ⟨⟨k', x⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨z, -, h1⟩ := Option.bind_eq_some_iff.1 h1
+      split at h1 <;> cases h1
+      exact ⟨_, h2.symm⟩
+    split at hc' <;> cases k <;> cases hc'
+    · obtain ⟨x, rfl⟩ := key _ _ .llong hr; exact congrArg (Value.int .llong) h
+    · obtain ⟨x, rfl⟩ := key _ _ .llong hr; exact congrArg (Value.int .llong) h
+    · simp only [fLetter, String.reduceAppend, Elab.Fp.eval] at hr
+      obtain ⟨z, -, h1⟩ := Option.bind_eq_some_iff.1 hr
+      split at h1 <;> cases h1; exact congrArg (Value.int .llong) h
+    · obtain ⟨x, rfl⟩ := key _ _ .ullong hr; exact congrArg (Value.int .ullong) h
+    · obtain ⟨x, rfl⟩ := key _ _ .ullong hr; exact congrArg (Value.int .ullong) h
+    · simp only [fLetter, String.reduceAppend, Elab.Fp.eval] at hr
+      obtain ⟨z, -, h1⟩ := Option.bind_eq_some_iff.1 hr
+      split at h1 <;> cases h1; exact congrArg (Value.int .ullong) h
+
 /-- **A call for an operation does what the semantics says**, for the
 storage of the program. Let the program contain the functions `needed
 used` and, if there is one, the structure of a `long double` (`LdOk`).
@@ -362,18 +326,23 @@ theorem call_fpRun (hd : ctx.dm = .lp64 ∨ ctx.dm = .ilp32) (hL : Fp.LdOk ctx) 
   refine ⟨p, hp, fun m hb => ?_⟩
   obtain ⟨N, h | ⟨m', h, haf⟩⟩ := hcall m hb
   · refine ⟨N, .inl ⟨h, ?_⟩⟩
-    have hn : ¬ ∃ as, LeavesDead ctx name t ts args m as := by
-      rintro ⟨as, p', r', N', h1, h2, -⟩
-      rw [hp] at h1
+    have hn : ¬ ∃ as, LeavesDead ctx name t ts args (v.ret t) m as := by
+      rintro ⟨as, p', N', h1, h2, -⟩
+      rw [show ctx.funPtrs.lookup (Elab.Fp.pre ++ name) = some p from hp] at h1
       cases h1
-      have e := (h (max N N') (Nat.le_max_left ..)).symm.trans (h2 (max N N') (Nat.le_max_right ..))
+      have e := h2 (max N N') (Nat.le_max_right ..)
+      rw [fArg_zip, h (max N N') (Nat.le_max_left ..)] at e
       cases e
     simp only [fpRun, hv, callStore, hc, dite_eq_right hn]
   · refine ⟨N, .inr ⟨r, m', h, hrep, ?_, haf⟩⟩
     obtain ⟨dead, rfl, hdead⟩ := haf
-    have hL : LeavesDead ctx name t ts args m dead :=
-      ⟨p, _, N, hp, h, fun a ha => ⟨(hdead a ha).1, (hdead a ha).2.1⟩⟩
-    have he : ∃ as, LeavesDead ctx name t ts args m as := ⟨dead, hL⟩
+    have hb16 : (16 : Int) ≤ ctx.dm.maxValue (Front.ptrKind ctx.dm) := by
+      rcases hd with e | e <;> rw [e] <;> decide
+    have hL : LeavesDead ctx name t ts args (v.ret t) m dead :=
+      ⟨p, N, hp, fun f hf => by rw [fArg_zip, ← ret_eq hc hv hr hrep]; exact h f hf, fun a ha => by
+        obtain ⟨g1, g2, ⟨g3, g4⟩, g5⟩ := hdead a ha
+        exact ⟨g1, g2, by omega, g4, g5⟩⟩
+    have he : ∃ as, LeavesDead ctx name t ts args (v.ret t) m as := ⟨dead, hL⟩
     have e : he.choose = dead := he.choose_spec.unique hL
     simp only [fpRun, hv, callStore, hc, dite_eq_left he, e]
     rw [leave_dead fun a ha => ⟨(hdead a ha).1, (hdead a ha).2.1⟩]

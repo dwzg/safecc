@@ -1573,7 +1573,7 @@ theorem bitKind_ne_ullong {k : IntKind} (hk : bfType k = true) (w : Nat) :
 reads it back from the scratch object `core` (`Elab.bitAssign`). -/
 def postCur (dm : DataModel) (core : Ident) (b : BitF) : EV :=
   ⟨.cast (.int .ullong) (.int (bitKind dm b.kind b.width)) (.load (.int .ullong) (.var core)),
-    .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none⟩
+    .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩
 
 /-- The elaborator on `E++` or `E--` on a bit-field whose lvalue it
 evaluates again for each byte, not volatile (`Elab.bitAssign` with
@@ -1718,7 +1718,7 @@ theorem elab_bfLvA (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {f : String
   cases h1
   dsimp only at he
   obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits (v := ⟨(Expr.load va.t va.e).deref,
-    .composite k tag, true, q.const, q.volatile, false, false, false, none⟩) hac rfl hbf
+    .composite k tag, true, q.const, q.volatile, false, false, false, none, none⟩) hac rfl hbf
   rw [hsel] at he
   simp only [Except.ok.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he

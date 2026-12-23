@@ -375,7 +375,7 @@ theorem autoInit_scalar {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i
     {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true) (hi : unbrace i = .expr e)
     (h : autoInit { ty := t, const := c' } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
       r = ([.expr (.assign t (.var core) val)], t) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
@@ -417,7 +417,7 @@ theorem initObject_scalar {e : Ast.Expr} : ∀ (n : Nat) {t : CType} {off : Nat}
     {i : Ast.Init} {s s' : Elab.St} {r : List Leaf × Nat}, scalarTy t = true →
     unbrace i = .expr e → initObject n t off lv i s = .ok (r, s') →
     ∃ n' v0 s1 v s2 val, elabExpr n' e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
       r = ([{ off := off, ty := t, lv := lv, val := val }], 0)
   | 0, _, _, _, _, _, _, _, _, _, h => by rw [initObject] at h; exact absurd h err_ok
   | n + 1, t, off, lv, i, s, s', r, ht, hi, h => by
@@ -803,7 +803,7 @@ theorem autoInit_comp {k : CompositeKind} {tag : String} {c' : Bool} {core : Ide
     {s s' : Elab.St} {r : List Stmt × CType}
     (h : autoInit { ty := .composite k tag, const := c' } (.var core) (.expr e) s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-      convertTo (.composite k tag) v "initialization" s2 = .ok (val, s') ∧
+      convertTo (.composite k tag) { v with src := some e } "initialization" s2 = .ok (val, s') ∧
       r = ([.expr (.assign (.composite k tag) (.var core) val)], .composite k tag) := by
   unfold autoInit at h
   simp only [bind, StateT.bind, Except.bind] at h
@@ -847,7 +847,7 @@ theorem autoInit_expr {t : CType} {c' : Bool} {core : Ident} {e : Ast.Expr} {i :
     {s s' : Elab.St} {r : List Stmt × CType} (hi : ExprInit t i e)
     (h : autoInit { ty := t, const := c' } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
-      convertTo t v "initialization" s2 = .ok (val, s') ∧
+      convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
       r = ([.expr (.assign t (.var core) val)], t) := by
   rcases hi with ⟨ht, hi⟩ | ⟨⟨k, tag, rfl⟩, rfl⟩
   · exact autoInit_scalar ht hi h
@@ -987,7 +987,7 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } = .ok (v0, s1) ∧
       rval v0 s1 = .ok (v, s2) ∧
-      convertTo t v "initialization" s2 = .ok (val, s3) ∧
+      convertTo t { v with src := some e } "initialization" s2 = .ok (val, s3) ∧
       out = [litSel x (.expr (.assign t (.var core) val)) .skip] ∧ ∃ s4, s4 = litSel x s3 { s with
           used := core :: s.used
           ids := bindIds s.ids x (.var core ⟨t, c, false⟩ false) } ∧
@@ -1625,16 +1625,11 @@ theorem linitOk_cases {t : CType} {e : Ast.Expr} (h : linitOk dm σ t e = true) 
   split at h
   · rename_i cl hq
     split at h
-    · exact .inl rfl
-    · exact .inl rfl
-    · exact .inl rfl
-    · exact .inr ⟨_, _, rfl⟩
-    · rename_i hvt
-      simp only [beq_iff_eq] at h
-      have hw := Cl.WF.vt (qty_wf e hq)
-      rw [h] at hw
-      exact .inl hw
-    · cases h
+    all_goals first
+      | exact .inl rfl
+      | exact .inr ⟨_, _, rfl⟩
+      | exact .inl h
+      | cases h
   · cases h
 
 /-- The initializer of a declaration is of the fragment wherever its
