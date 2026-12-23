@@ -37,9 +37,29 @@ def constE (v : Int) : Expr :=
 section
 variable (dm : DataModel)
 
+/-- The address that the pointer `e'` holds, as an integer (§6.3.2.3p6). -/
+def addrE (e' : Expr) : Expr := .cast (.pointer {} .void) U e'
+
 /-- The translation `e'` of the scalar `e`, where a scalar is tested
-against zero (§6.5.3.3p5, §6.5.13–§6.5.15, §6.8.4.1, §6.8.5). -/
-def scalarE (e e' : Expr) : Expr := if wideE dm e then callF "nz" I [S] [e'] else e'
+against zero (§6.5.3.3p5, §6.5.13–§6.5.15, §6.8.4.1, §6.8.5). Of a pointer
+the address is tested: in the lowered program a pointer may have a
+provenance that it does not have in the core program, if its bytes went
+through a 64-bit integer, and the comparison of a pointer to an object
+whose lifetime has ended is undefined (§6.2.4p2,
+`docs/planning/11-wide.md`). -/
+def scalarE (e e' : Expr) : Expr :=
+  match kindOf e with
+  | some k => if wide dm k then callF "nz" I [S] [e'] else e'
+  | none => addrE e'
+
+/-- The lvalue `l'` for a volatile access (§6.7.3p7), through a pointer
+made from its address: that is the same for an object (TS 6010), and for a
+register of a device a pointer without provenance, as the core semantics
+asks for (`Interp.isDeviceAccess`). -/
+def freshE (l' : Expr) : Expr :=
+  match l' with
+  | .var x => .var x
+  | l' => .deref (.cast U (.pointer {} .void) (addrE (.addrOf l')))
 
 /-- The translation `e'` of the integer `e`, as an integer that fits a
 register: the count of a shift (§6.5.7) or the integer added to a pointer
@@ -66,7 +86,8 @@ def castE (src dst : CType) (e' : Expr) : Expr :=
   | .int ks, .pointer .. =>
     if wide dm ks then .cast U (ty dm dst) (loE e') else .cast src (ty dm dst) e'
   | .pointer .., .int kd =>
-    if wide dm kd then callF "zext" S [U] [.cast (ty dm src) U e'] else .cast (ty dm src) dst e'
+    if kd == .bool then .cast U dst (addrE e')
+    else if wide dm kd then callF "zext" S [U] [.cast (ty dm src) U e'] else .cast (ty dm src) dst e'
   | _, _ => .cast (ty dm src) (ty dm dst) e'
 
 /-- The count `e` of a shift whose left operand is wide, translated to
@@ -255,7 +276,9 @@ def expr : Expr → Expr
   | .cmp op k e1 e2 =>
     if wide dm k then callF (cmpName op (dm.isSigned k)) I [S, S] [expr e1, expr e2]
     else .cmp op k (expr e1) (expr e2)
-  | .ptrCmp op e1 e2 => .ptrCmp op (expr e1) (expr e2)
+  | .ptrCmp op e1 e2 =>
+    if op == .eq || op == .ne then .cmp op .uint (addrE (expr e1)) (addrE (expr e2))
+    else .ptrCmp op (expr e1) (expr e2)
   | .ptrAdd elem p n => .ptrAdd (ty dm elem) (expr p) (narrowE dm n (expr n))
   | .ptrDiff elem p q => .ptrDiff (ty dm elem) (expr p) (expr q)
   | .cast src dst e => castE dm src dst (expr e)
@@ -271,9 +294,9 @@ def expr : Expr → Expr
         (arithE dm op ck (castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))) (expr r) r))
     else (Gen.upd lk op ck post (rkOf r ck)).call dm [.addrOf (expr l), expr r]
   | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty dm elem) post (expr l) (narrowE dm n (expr n))
-  | .vload k e => if wide dm k then Gen.vld.call dm [.addrOf (expr e)] else .vload k (expr e)
+  | .vload k e => if wide dm k then Gen.vld.call dm [.addrOf (expr e)] else .vload k (freshE (expr e))
   | .vstore k l r =>
-    if wide dm k then Gen.vst.call dm [.addrOf (expr l), expr r] else .vstore k (expr l) (expr r)
+    if wide dm k then Gen.vst.call dm [.addrOf (expr l), expr r] else .vstore k (freshE (expr l)) (expr r)
   | .comma e1 e2 => .comma (expr e1) (expr e2)
   | .call fty f args => .call (ty dm fty) (expr f) (exprs args)
 /-- The translations of the arguments of a call. -/

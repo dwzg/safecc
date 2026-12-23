@@ -11,6 +11,8 @@ their labels, and the induction (`sim`).
 namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
+
+variable {md : Bool}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 open Fp (callees calleesL calleesS)
 
@@ -294,22 +296,25 @@ theorem noLab {s : Stmt} : ∀ l, (none : Option Label) = some l → s.hasLabel 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
-local notation "RR" => R (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "RR" => R (st := md) (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PM" => PostM (st := md) (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PQ" => PostQ (st := md) (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PV" => PostV (st := md) (ctx := ctx) (ctx' := ctx') ({} : Loc)
 
 /-! ## Calls -/
 
 /-- The step for calls (§6.5.2.2). -/
-theorem sim_call (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ctx' n) {fty : CType} {fv fw : Value}
-    {vs ws : List Value} {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value} (hty : tyOk fty = true) (hfv : VR fv fw)
-    (hvs : VRs vs ws) (hfit : ∀ r ps va, fty = .function r ps va → Fits ps vs) (hr : RR f m m')
+theorem sim_call (hc : CtxR md used gs ctx ctx') {n : Nat} (ih : Sim md used gs ctx ctx' n) {fty : CType} {fv fw : Value}
+    {vs ws : List Value} {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value} (hty : tyOk fty = true)
+    (hfv : VR md f m.allocs.length fv fw) (hvs : VRs md f m.allocs.length vs ws)
+    (hfit : ∀ r ps va, fty = .function r ps va → Fits ps vs) (hr : RR f m m')
     (h : callFun ctx (n + 1) fty fv vs m = .ok (v, m1)) :
-    Run (fun k => callFun ctx' k (ty .ilp32 fty) fw ws) m' fun w m1' => VR v w ∧ PM f m m1 m1' := by
+    Run (fun k => callFun ctx' k (ty .ilp32 fty) fw ws) m' (PV f m m1 v) := by
   rw [callFun] at h
   obtain ⟨r, m2, h1, h3⟩ := bindM_ok h
   obtain ⟨o, m3, h2, h4⟩ := bindM_ok h3
-  obtain ⟨-, hok, hu, hg, g1⟩ := enterFun_rel hc hty hfv hvs hfit hr (act_ok h1)
-  have hs : okS .ilp32 (r.1.ret != .void) r.1.body = true := by
+  obtain ⟨-, hok, hu, hg, g1⟩ := enterFun_rel hc hty hfit hr hfv hvs (act_ok h1)
+  have hs : okS .ilp32 ctx.tenv md (r.1.ret != .void) r.1.body = true := by
     simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.2
   have hrv : ∀ v, o = .ret (some v) → r.1.ret ≠ .void := fun v hv => by
     simpa using (hc.src n).exec hs h2 v hv
@@ -320,18 +325,18 @@ theorem sim_call (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
   rintro ⟨fd', env', ids'⟩ m2' ⟨hfd, ha⟩
   simp only at hfd
   subst hfd
-  obtain ⟨f1, hr1, hx1, hi1⟩ := ha.pm
-  refine Run.andThen (ih.exec hs hu hg noLab ha.env hr1 h2) ?_
-  rintro o' m3' ⟨ho, hpm⟩
-  exact (leaveFun_rel hc hok ha ho hrv hx1 hi1 hpm (act_ok h4)).2
+  obtain ⟨f1, hr1, hx1, hi1, henv⟩ := ha.pm
+  refine Run.andThen (ih.exec hs hu hg noLab henv hr1 h2) ?_
+  rintro o' m3' ⟨f2, ho, hpm⟩
+  exact (leaveFun_rel hc hok ha hrv hx1 hi1 hpm ho (act_ok h4)).2
 
 /-! ## Statements -/
 
 /-- What follows a statement that may end by a jump. -/
-theorem exec_wrap (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ctx' n) {rv : Bool} {env env' : Env}
-    {s : Stmt} (hok : okS .ilp32 rv s = true) (hu : ∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used)
-    (hg : ∀ g ∈ gensS .ilp32 s, g ∈ gs) (he : EnvR env env') {tgt : Option Label} {f : AllocId → AllocId}
-    {m m' m1 : Mem} {o : Outcome} {d : M Outcome} {d' : Nat → M Outcome}
+theorem exec_wrap (hc : CtxR md used gs ctx ctx') {n : Nat} (ih : Sim md used gs ctx ctx' n) {rv : Bool} {env env' : Env}
+    {s : Stmt} (hok : okS .ilp32 ctx.tenv md rv s = true) (hu : ∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used)
+    (hg : ∀ g ∈ gensS .ilp32 s, g ∈ gs) {tgt : Option Label} {f : AllocId → AllocId}
+    {m m' m1 : Mem} (he : EnvR f m.allocs.length env env') {o : Outcome} {d : M Outcome} {d' : Nat → M Outcome}
     (h : (d >>= fun o =>
       match o with
       | .goto l => if s.catches l then execStmt ctx env n s (some (.named l)) else pure o
@@ -340,15 +345,15 @@ theorem exec_wrap (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx c
       match o with
       | .goto l => if (stmt .ilp32 s).catches l then execStmt ctx' env' k (stmt .ilp32 s) (some (.named l)) else pure o
       | o => pure o)
-    (hd : ∀ {o1 m2}, d m = .ok (o1, m2) → Run d' m' fun o' m1' => OutR o1 o' ∧ PM f m m2 m1') :
-    Run (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' m1' => OutR o o' ∧ PM f m m1 m1' := by
+    (hd : ∀ {o1 m2}, d m = .ok (o1, m2) → Run d' m' fun o' => PQ f m m2 fun f1 => OutR md f1 m2.allocs.length o1 o') :
+    Run (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' => PQ f m m1 fun f1 => OutR md f1 m1.allocs.length o o' := by
   obtain ⟨o1, m2, h1, h2⟩ := bindM_ok h
   refine Run.succ (d := fun k => d' k >>= fun o =>
       match o with
       | .goto l => if (stmt .ilp32 s).catches l then execStmt ctx' env' k (stmt .ilp32 s) (some (.named l)) else pure o
       | o => pure o) hd' ?_
   refine Run.bind (hd h1) ?_
-  rintro o' m1' ⟨ho, f1, k1, k2⟩
+  rintro o' m1' ⟨f1, ho, k1, k2⟩
   cases o1 with
   | goto l =>
     obtain rfl := ho
@@ -356,18 +361,19 @@ theorem exec_wrap (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx c
     simp only at h2
     by_cases hcl : s.catches l = true
     · simp only [hcl, ite_true] at h2 ⊢
-      exact (ih.exec hok hu hg (fun _ e => by cases e; exact catches_hasLabel hcl) he k1 h2).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
+      exact (ih.exec hok hu hg (fun _ e => by cases e; exact catches_hasLabel hcl) (he.at k2) k1 h2).mono
+        fun _ _ h => .trans k2 h
     · simp only [hcl, Bool.false_eq_true, ite_false] at h2 ⊢
       cases h2
-      exact Run.pure ⟨rfl, f1, k1, k2⟩
-  | normal => cases h2; obtain rfl := ho; exact Run.pure ⟨rfl, f1, k1, k2⟩
-  | brk => cases h2; obtain rfl := ho; exact Run.pure ⟨rfl, f1, k1, k2⟩
-  | cont => cases h2; obtain rfl := ho; exact Run.pure ⟨rfl, f1, k1, k2⟩
+      exact Run.pure ⟨f1, rfl, k1, k2⟩
+  | normal => cases h2; obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
+  | brk => cases h2; obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
+  | cont => cases h2; obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
   | ret o1 =>
     cases h2
     cases o1 with
-    | none => obtain rfl := ho; exact Run.pure ⟨rfl, f1, k1, k2⟩
-    | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨⟨w, rfl, hv⟩, f1, k1, k2⟩
+    | none => obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
+    | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨f1, ⟨w, rfl, hv⟩, k1, k2⟩
 
 theorem relabel_caseLabels (cs : List Int) : ∀ s : Stmt,
     (relabel cs s).caseLabels = s.caseLabels.map fun c => ((cs.idxOf c + 1 : Nat) : Int)
@@ -427,16 +433,7 @@ theorem target_relabel (b : Stmt) (x : Int) :
     rw [ite_eq_right hx, relabel_zero, ite_eq_right (by simp), ite_eq_right h1, relabel_default, stmt_hasLabel]
     split <;> rfl
 
-theorem OutR.catch_brk {o o' : Outcome} (h : OutR o o') : OutR (match o with | .brk => .normal | o => o)
-    (match o' with | .brk => .normal | o => o) := by
-  cases o with
-  | brk => obtain rfl := h; rfl
-  | ret v => cases v with
-    | none => obtain rfl := h; rfl
-    | some v => obtain ⟨w, rfl, h⟩ := h; exact ⟨w, rfl, h⟩
-  | _ => obtain rfl := h; rfl
-
-theorem unused_okE {e : Expr} (h : okE .ilp32 e = true) : okE .ilp32 (unused .ilp32 e) = true := by
+theorem unused_okE {e : Expr} (h : okE .ilp32 ctx.tenv md e = true) : okE .ilp32 ctx.tenv md (unused .ilp32 e) = true := by
   unfold unused
   split
   · split <;> simpa [okE] using h
@@ -444,7 +441,7 @@ theorem unused_okE {e : Expr} (h : okE .ilp32 e = true) : okE .ilp32 (unused .il
 
 /-- An expression whose value is not used does the same as `unused`
 (§6.8.3p2). -/
-theorem unused_ok {env : Env} {e : Expr} {n : Nat} {m m1 : Mem} {v : Value} (_ : okE .ilp32 e = true)
+theorem unused_ok {env : Env} {e : Expr} {n : Nat} {m m1 : Mem} {v : Value} (_ : okE .ilp32 ctx.tenv md e = true)
     (h : evalRv ctx env n e m = .ok (v, m1)) : ∃ v', evalRv ctx env n (unused .ilp32 e) m = .ok (v', m1) := by
   cases e with
   | assignOp lk op ck post l r =>
@@ -485,97 +482,99 @@ def forNext (c : Ctx Stmt) (env : Env) (n : Nat) (loop : Stmt) : Option Expr →
   | none => execStmt c env n loop none
 
 /-- The step for statements (§6.8). -/
-theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ctx' n) {rv : Bool} {env env' : Env}
+theorem sim_exec (hc : CtxR md used gs ctx ctx') {n : Nat} (ih : Sim md used gs ctx ctx' n) {rv : Bool} {env env' : Env}
     {s : Stmt} {tgt : Option Label} {f : AllocId → AllocId} {m m' m1 : Mem} {o : Outcome}
-    (hok : okS .ilp32 rv s = true) (hu : ∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used)
-    (hg : ∀ g ∈ gensS .ilp32 s, g ∈ gs) (htl : ∀ l, tgt = some l → s.hasLabel l = true) (he : EnvR env env')
+    (hok : okS .ilp32 ctx.tenv md rv s = true) (hu : ∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used)
+    (hg : ∀ g ∈ gensS .ilp32 s, g ∈ gs) (htl : ∀ l, tgt = some l → s.hasLabel l = true) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : execStmt ctx env (n + 1) s tgt m = .ok (o, m1)) :
-    Run (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' m1' => OutR o o' ∧ PM f m m1 m1' := by
+    Run (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' => PQ f m m1 fun f1 => OutR md f1 m1.allocs.length o o' := by
   have hsrc := hc.src n
   have hok0 := hok
   have hu0 := hu
   have hg0 := hg
   rw [execStmt.eq_def] at h
   -- a controlling expression
-  have htest : ∀ {c : Expr} {f : AllocId → AllocId} {m m' m2 m3 : Mem} {v : Value} {b : Bool}, okE .ilp32 c = true →
-      (∀ g ∈ callees (testE .ilp32 c), g ∈ used) → (∀ g ∈ gensE .ilp32 c, g ∈ gs) → RR f m m' →
+  have htest : ∀ {c : Expr} {f : AllocId → AllocId} {m m' m2 m3 : Mem} {v : Value} {b : Bool}, okE .ilp32 ctx.tenv md c = true →
+      (∀ g ∈ callees (testE .ilp32 c), g ∈ used) → (∀ g ∈ gensE .ilp32 c, g ∈ gs) →
+      EnvR f m.allocs.length env env' → RR f m m' →
       evalRv ctx env n c m = .ok (v, m2) → truth v m2 = .ok (b, m3) →
       m3 = m2 ∧ Run (fun k => evalRv ctx' env' k (testE .ilp32 c) >>= fun w => act (truth w)) m'
-        fun b' m1' => b' = b ∧ PM f m m2 m1' := fun h1 h2 h3 hr h4 h5 =>
+        fun b' m1' => b' = b ∧ PM f m m2 m1' := fun h1 h2 h3 he hr h4 h5 =>
     run_scalar hc (hsrc.rv h1 h4) h5 h2 (ih.rv h1 (callees_scalarE h2) h3 he hr h4)
   -- a loop after its body
   have hafter : ∀ {b : Stmt} {t : Option Label} {f : AllocId → AllocId} {m m' m2 : Mem} {o : Outcome}
-      {k : M Outcome} {k' : Nat → M Outcome}, okS .ilp32 rv b = true → (∀ g ∈ calleesS (stmt .ilp32 b), g ∈ used) →
-      (∀ g ∈ gensS .ilp32 b, g ∈ gs) → (∀ l, t = some l → b.hasLabel l = true) → RR f m m' →
+      {k : M Outcome} {k' : Nat → M Outcome}, okS .ilp32 ctx.tenv md rv b = true → (∀ g ∈ calleesS (stmt .ilp32 b), g ∈ used) →
+      (∀ g ∈ gensS .ilp32 b, g ∈ gs) → (∀ l, t = some l → b.hasLabel l = true) →
+      EnvR f m.allocs.length env env' → RR f m m' →
       (execStmt ctx env n b t >>= fun o =>
         match o with
         | .normal | .cont => k
         | .brk => pure .normal
         | o => pure o) m = .ok (o, m2) →
-      (∀ {f1 m3 m3'}, RR f1 m3 m3' → k m3 = .ok (o, m2) → Run k' m3' fun o' m1' => OutR o o' ∧ PM f1 m3 m2 m1') →
+      (∀ {f1 m3 m3'}, EnvR f1 m3.allocs.length env env' → RR f1 m3 m3' → k m3 = .ok (o, m2) → Run k' m3' fun o' => PQ f1 m3 m2 fun f1 => OutR md f1 m2.allocs.length o o') →
       Run (fun f => execStmt ctx' env' f (stmt .ilp32 b) t >>= fun o =>
         match o with
         | .normal | .cont => k' f
         | .brk => pure .normal
-        | o => pure o) m' fun o' m1' => OutR o o' ∧ PM f m m2 m1' := by
-    intro b t f m m' m2 o k k' h1 h2 h3 hl hr h hk
+        | o => pure o) m' fun o' => PQ f m m2 fun f1 => OutR md f1 m2.allocs.length o o' := by
+    intro b t f m m' m2 o k k' h1 h2 h3 hl he hr h hk
     obtain ⟨o1, m3, h4, h5⟩ := bindM_ok h
     refine Run.bind (ih.exec h1 h2 h3 hl he hr h4) ?_
-    rintro o' m3' ⟨ho, f1, k1, k2⟩
+    rintro o' m3' ⟨f1, ho, k1, k2⟩
     cases o1 with
-    | normal => obtain rfl := ho; exact (hk k1 h5).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-    | cont => obtain rfl := ho; exact (hk k1 h5).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-    | brk => obtain rfl := ho; cases h5; exact Run.pure ⟨rfl, f1, k1, k2⟩
+    | normal => obtain rfl := ho; exact (hk (he.at k2) k1 h5).mono fun _ _ h => .trans k2 h
+    | cont => obtain rfl := ho; exact (hk (he.at k2) k1 h5).mono fun _ _ h => .trans k2 h
+    | brk => obtain rfl := ho; cases h5; exact Run.pure ⟨f1, rfl, k1, k2⟩
     | ret v =>
       cases h5
       cases v with
-      | none => obtain rfl := ho; exact Run.pure ⟨rfl, f1, k1, k2⟩
-      | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨⟨w, rfl, hv⟩, f1, k1, k2⟩
-    | goto l => obtain rfl := ho; cases h5; exact Run.pure ⟨rfl, f1, k1, k2⟩
+      | none => obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
+      | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨f1, ⟨w, rfl, hv⟩, k1, k2⟩
+    | goto l => obtain rfl := ho; cases h5; exact Run.pure ⟨f1, rfl, k1, k2⟩
   -- `for`, after its body: the step, then the loop
   have hstep : ∀ {c st : Option Expr} {b : Stmt} {f : AllocId → AllocId} {m m' m2 : Mem} {o : Outcome},
-      okS .ilp32 rv (.for c st b) = true → (∀ g ∈ calleesS (stmt .ilp32 (.for c st b)), g ∈ used) →
-      (∀ g ∈ gensS .ilp32 (.for c st b), g ∈ gs) → RR f m m' →
+      okS .ilp32 ctx.tenv md rv (.for c st b) = true → (∀ g ∈ calleesS (stmt .ilp32 (.for c st b)), g ∈ used) →
+      (∀ g ∈ gensS .ilp32 (.for c st b), g ∈ gs) → EnvR f m.allocs.length env env' → RR f m m' →
       forNext ctx env n (.for c st b) st m = .ok (o, m2) →
       Run (fun k => forNext ctx' env' k (stmt .ilp32 (.for c st b)) (st.map fun e => expr .ilp32 (unused .ilp32 e))) m'
-        fun o' m1' => OutR o o' ∧ PM f m m2 m1' := by
-    intro c st b f m m' m2 o h1 h2 h3 hr h
+        fun o' => PQ f m m2 fun f1 => OutR md f1 m2.allocs.length o o' := by
+    intro c st b f m m' m2 o h1 h2 h3 he hr h
     cases st with
     | none => exact ih.exec h1 h2 h3 noLab he hr h
     | some e =>
       obtain ⟨v, m3, h4, h5⟩ := bindM_ok h
-      have hoe : okE .ilp32 e = true := by
+      have hoe : okE .ilp32 ctx.tenv md e = true := by
         simp only [okS, Bool.and_eq_true, Option.all_some] at h1; exact h1.1.2
       obtain ⟨v', h4'⟩ := unused_ok hoe h4
       refine Run.bind (ih.rv (unused_okE hoe) (fun g h => h2 g (by simp [stmt, calleesS, h]))
         (fun g h => h3 g (by simp [gensS, h])) he hr h4') ?_
-      rintro w m3' ⟨-, f1, k1, k2⟩
-      exact (ih.exec h1 h2 h3 noLab he k1 h5).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
+      rintro w m3' ⟨f1, -, k1, k2⟩
+      exact (ih.exec h1 h2 h3 noLab (he.at k2) k1 h5).mono fun _ _ h => .trans k2 h
   cases s with
   | skip =>
     cases tgt with
     | none =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun _ => pure .normal) (fun k => by rw [execStmt.eq_def]; rfl) ?_
-      intro o1 m2 h; cases h; exact Run.pure ⟨rfl, .refl hr⟩
+      intro o1 m2 h; cases h; exact Run.pure ⟨f, rfl, hr, .refl f _⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases h
   | «break» =>
     cases tgt with
     | none =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun _ => pure .brk) (fun k => by rw [execStmt.eq_def]; rfl) ?_
-      intro o1 m2 h; cases h; exact Run.pure ⟨rfl, .refl hr⟩
+      intro o1 m2 h; cases h; exact Run.pure ⟨f, rfl, hr, .refl f _⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases h
   | «continue» =>
     cases tgt with
     | none =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun _ => pure .cont) (fun k => by rw [execStmt.eq_def]; rfl) ?_
-      intro o1 m2 h; cases h; exact Run.pure ⟨rfl, .refl hr⟩
+      intro o1 m2 h; cases h; exact Run.pure ⟨f, rfl, hr, .refl f _⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases h
   | goto l =>
     cases tgt with
     | none =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun _ => pure (.goto l))
         (fun k => by rw [execStmt.eq_def]; rfl) ?_
-      intro o1 m2 h; cases h; exact Run.pure ⟨rfl, .refl hr⟩
+      intro o1 m2 h; cases h; exact Run.pure ⟨f, rfl, hr, .refl f _⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases h
   | uninit x t =>
     cases tgt with
@@ -585,7 +584,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       intro o1 m2 h
       obtain ⟨u, m3, h1, h2⟩ := bindM_ok h
       cases h2
-      exact Run.bind (Run.act (uninitVar_rel hc he hok hr (act_ok h1))) fun _ _ h => Run.pure ⟨rfl, h⟩
+      exact Run.bind (Run.act (uninitVar_rel hc hok he hr (act_ok h1))) fun _ _ ⟨f1, k1, k2⟩ => Run.pure ⟨f1, rfl, k1, k2⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases h
   | expr e =>
     cases tgt with
@@ -597,7 +596,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       cases h2
       obtain ⟨v', h1'⟩ := unused_ok hok h1
       exact Run.bind (ih.rv (unused_okE hok) (by simpa only [stmt, calleesS] using hu) hg he hr h1')
-        fun _ _ h => Run.pure ⟨rfl, h.2⟩
+        fun _ _ ⟨f1, _, k1, k2⟩ => Run.pure ⟨f1, rfl, k1, k2⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases h
   | «return» e =>
     cases tgt with
@@ -606,7 +605,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       | none =>
         refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun _ => pure (.ret none))
           (fun k => by rw [execStmt.eq_def]; rfl) ?_
-        intro o1 m2 h; cases h; exact Run.pure ⟨rfl, .refl hr⟩
+        intro o1 m2 h; cases h; exact Run.pure ⟨f, rfl, hr, .refl f _⟩
       | some e =>
         refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k => evalRv ctx' env' k (expr .ilp32 e) >>=
           fun v => pure (.ret (some v))) (fun k => by rw [execStmt.eq_def]; rfl) ?_
@@ -615,7 +614,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         cases h2
         simp only [okS, Bool.and_eq_true] at hok
         exact Run.bind (ih.rv hok.2 (by simpa only [stmt, Option.map_some, calleesS] using hu) hg he hr h1)
-          fun w _ h => Run.pure ⟨⟨w, rfl, h.1⟩, h.2⟩
+          fun w _ ⟨f1, hv, k1, k2⟩ => Run.pure ⟨f1, ⟨w, rfl, hv⟩, k1, k2⟩
     | some l => obtain ⟨_, _, h, -⟩ := bindM_ok h; cases e <;> cases h
   | seq a b =>
     simp only [okS, Bool.and_eq_true] at hok
@@ -628,24 +627,24 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         Run (fun k => execStmt ctx' env' k (stmt .ilp32 a) t >>= fun o =>
           match o with
           | .normal => execStmt ctx' env' k (stmt .ilp32 b) none
-          | o => pure o) m' fun o' m1' => OutR o o' ∧ PM f m m2 m1' := by
+          | o => pure o) m' fun o' => PQ f m m2 fun f1 => OutR md f1 m2.allocs.length o o' := by
       intro t m2 o hl h
       obtain ⟨o1, m3, h4, h5⟩ := bindM_ok h
       refine Run.bind (ih.exec hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) hl he hr h4) ?_
-      rintro o' m3' ⟨ho, f1, k1, k2⟩
+      rintro o' m3' ⟨f1, ho, k1, k2⟩
       cases o1 with
       | normal =>
         obtain rfl := ho
-        exact (ih.exec hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) noLab he k1 h5).mono
-          fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-      | cont => obtain rfl := ho; cases h5; exact Run.pure ⟨rfl, f1, k1, k2⟩
-      | brk => obtain rfl := ho; cases h5; exact Run.pure ⟨rfl, f1, k1, k2⟩
+        exact (ih.exec hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) noLab (he.at k2) k1 h5).mono
+          fun _ _ h => .trans k2 h
+      | cont => obtain rfl := ho; cases h5; exact Run.pure ⟨f1, rfl, k1, k2⟩
+      | brk => obtain rfl := ho; cases h5; exact Run.pure ⟨f1, rfl, k1, k2⟩
       | ret v =>
         cases h5
         cases v with
-        | none => obtain rfl := ho; exact Run.pure ⟨rfl, f1, k1, k2⟩
-        | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨⟨w, rfl, hv⟩, f1, k1, k2⟩
-      | goto l => obtain rfl := ho; cases h5; exact Run.pure ⟨rfl, f1, k1, k2⟩
+        | none => obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
+        | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨f1, ⟨w, rfl, hv⟩, k1, k2⟩
+      | goto l => obtain rfl := ho; cases h5; exact Run.pure ⟨f1, rfl, k1, k2⟩
     cases tgt with
     | none => exact exec_wrap hc ih hok0 hu0 hg0 he h (d' := _) (fun k => by rw [execStmt.eq_def]; rfl) (hseq noLab)
     | some l =>
@@ -669,9 +668,9 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
     simp only [stmt, calleesS, List.mem_append] at hu
     simp only [gensS, List.mem_append] at hg
     have ha := fun {t f m m' m2 o} hl => ih.exec (tgt := t) (f := f) (m := m) (m' := m') (m1 := m2) (o := o)
-      hok.1.2 (fun g h => hu g (.inl (.inr h))) (fun g h => hg g (.inl (.inr h))) hl he
+      (env := env) (env' := env') hok.1.2 (fun g h => hu g (.inl (.inr h))) (fun g h => hg g (.inl (.inr h))) hl
     have hb := fun {t f m m' m2 o} hl => ih.exec (tgt := t) (f := f) (m := m) (m' := m') (m1 := m2) (o := o)
-      hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) hl he
+      (env := env) (env' := env') hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) hl
     cases tgt with
     | none =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k => evalRv ctx' env' k (testE .ilp32 c) >>= fun w =>
@@ -680,15 +679,15 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       intro o1 m2 h
       obtain ⟨v, m3, h1, h2⟩ := bindM_ok h
       obtain ⟨t, m4, h3, h4⟩ := bindM_ok h2
-      obtain ⟨rfl, h5⟩ := htest hok.1.1 (fun g h => hu g (.inl (.inl h))) (fun g h => hg g (.inl (.inl h))) hr h1
+      obtain ⟨rfl, h5⟩ := htest hok.1.1 (fun g h => hu g (.inl (.inl h))) (fun g h => hg g (.inl (.inl h))) he hr h1
         (act_ok h3)
       refine run_assoc (d := fun _ w => act (truth w)) (e := fun k t => execStmt ctx' env' k
         (if t then stmt .ilp32 a else stmt .ilp32 b) none) (Run.bind h5 ?_)
       rintro _ m1' ⟨rfl, f1, k1, k2⟩
       rename_i t
       cases t with
-      | true => exact (ha noLab k1 h4).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-      | false => exact (hb noLab k1 h4).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
+      | true => exact (ha noLab (he.at k2) k1 h4).mono fun _ _ h => .trans k2 h
+      | false => exact (hb noLab (he.at k2) k1 h4).mono fun _ _ h => .trans k2 h
     | some l =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k => execStmt ctx' env' k (if (stmt .ilp32 a).hasLabel l then
         stmt .ilp32 a else stmt .ilp32 b) (some l)) (fun k => by rw [execStmt.eq_def]; rfl) ?_
@@ -696,23 +695,23 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       simp only [stmt_hasLabel]
       simp only at h
       by_cases hl : a.hasLabel l = true
-      · simp only [hl, ite_true] at h ⊢; exact ha (fun _ e => by cases e; exact hl) hr h
+      · simp only [hl, ite_true] at h ⊢; exact ha (fun _ e => by cases e; exact hl) he hr h
       · simp only [hl, Bool.false_eq_true, ite_false] at h ⊢
         have hbl : b.hasLabel l = true := by simpa [Stmt.hasLabel, hl] using htl l rfl
-        exact hb (fun _ e => by cases e; exact hbl) hr h
+        exact hb (fun _ e => by cases e; exact hbl) he hr h
   | «while» c b =>
     simp only [okS, Bool.and_eq_true] at hok
     simp only [stmt, calleesS, List.mem_append] at hu
     simp only [gensS, List.mem_append] at hg
     have hloop := fun {t : Option Label} {o1 : Outcome} {m2 : Mem} {m m' : Mem} {f : AllocId → AllocId}
-      (hl : ∀ l, t = some l → b.hasLabel l = true) (hr : RR f m m')
+      (hl : ∀ l, t = some l → b.hasLabel l = true) (he : EnvR f m.allocs.length env env') (hr : RR f m m')
       (h : (execStmt ctx env n b t >>= fun o =>
         match o with
         | .normal | .cont => execStmt ctx env n (.while c b) none
         | .brk => pure .normal
         | o => pure o) m = .ok (o1, m2)) =>
       hafter (k' := fun k => execStmt ctx' env' k (stmt .ilp32 (.while c b)) none) hok.2 (fun g h => hu g (.inr h))
-        (fun g h => hg g (.inr h)) hl hr h fun hr1 h1 => ih.exec hok0 hu0 hg0 noLab he hr1 h1
+        (fun g h => hg g (.inr h)) hl he hr h fun he1 hr1 h1 => ih.exec hok0 hu0 hg0 noLab he1 hr1 h1
     cases tgt with
     | none =>
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k => evalRv ctx' env' k (testE .ilp32 c) >>= fun w =>
@@ -725,7 +724,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       intro o1 m2 h
       obtain ⟨v, m3, h1, h2⟩ := bindM_ok h
       obtain ⟨t, m4, h3, h4⟩ := bindM_ok h2
-      obtain ⟨rfl, h5⟩ := htest hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) hr h1 (act_ok h3)
+      obtain ⟨rfl, h5⟩ := htest hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1 (act_ok h3)
       refine run_assoc (d := fun _ w => act (truth w)) (e := fun k t => if t then
         execStmt ctx' env' k (stmt .ilp32 b) none >>= fun o =>
           match o with
@@ -736,11 +735,11 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       rintro _ m1' ⟨rfl, f1, k1, k2⟩
       rename_i t
       cases t with
-      | true => exact (hloop noLab k1 h4).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-      | false => cases h4; exact Run.pure ⟨rfl, f1, k1, k2⟩
+      | true => exact (hloop noLab (he.at k2) k1 h4).mono fun _ _ h => .trans k2 h
+      | false => cases h4; exact Run.pure ⟨f1, rfl, k1, k2⟩
     | some l =>
       exact exec_wrap hc ih hok0 hu0 hg0 he h (d' := _) (fun k => by rw [execStmt.eq_def]; rfl) fun h =>
-        hloop (by simpa [Stmt.hasLabel] using htl) hr h
+        hloop (by simpa [Stmt.hasLabel] using htl) he hr h
   | doWhile b c =>
     simp only [okS, Bool.and_eq_true] at hok
     simp only [stmt, calleesS, List.mem_append] at hu
@@ -760,41 +759,41 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       | o => pure o) m = .ok (o1, m2) := by cases tgt <;> exact h
     refine hafter (k' := fun k => evalRv ctx' env' k (testE .ilp32 c) >>= fun w =>
         act (truth w) >>= fun t => if t then execStmt ctx' env' k (stmt .ilp32 (.doWhile b c)) none else pure .normal)
-      hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) (by simpa [Stmt.hasLabel] using htl) hr h ?_
-    intro f1 m3 m3' hr1 h
+      hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) (by simpa [Stmt.hasLabel] using htl) he hr h ?_
+    intro f1 m3 m3' he1 hr1 h
     obtain ⟨v, m4, h1, h2⟩ := bindM_ok h
     obtain ⟨t, m5, h3, h4⟩ := bindM_ok h2
-    obtain ⟨rfl, h5⟩ := htest hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) hr1 h1 (act_ok h3)
+    obtain ⟨rfl, h5⟩ := htest hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he1 hr1 h1 (act_ok h3)
     refine run_assoc (d := fun _ w => act (truth w)) (e := fun k t => if t then
       execStmt ctx' env' k (stmt .ilp32 (.doWhile b c)) none else pure .normal) (Run.bind h5 ?_)
     rintro _ m1' ⟨rfl, f2, k1, k2⟩
     rename_i t
     cases t with
-    | true => exact (ih.exec hok0 hu0 hg0 noLab he k1 h4).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-    | false => cases h4; exact Run.pure ⟨rfl, f2, k1, k2⟩
+    | true => exact (ih.exec hok0 hu0 hg0 noLab (he1.at k2) k1 h4).mono fun _ _ h => .trans k2 h
+    | false => cases h4; exact Run.pure ⟨f2, rfl, k1, k2⟩
   | «for» c st b =>
-    have hokb : okS .ilp32 rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
+    have hokb : okS .ilp32 ctx.tenv md rv b = true := by simp only [okS, Bool.and_eq_true] at hok; exact hok.2
     have hub : ∀ g ∈ calleesS (stmt .ilp32 b), g ∈ used := fun g h => hu g (by simp [stmt, calleesS, h])
     have hgb : ∀ g ∈ gensS .ilp32 b, g ∈ gs := fun g h => hg g (by simp [gensS, h])
     -- the loop after its body
     have hloop := fun {t : Option Label} {o1 : Outcome} {m2 : Mem} {m m' : Mem} {f : AllocId → AllocId}
-      (hl : ∀ l, t = some l → b.hasLabel l = true) (hr : RR f m m')
+      (hl : ∀ l, t = some l → b.hasLabel l = true) (he : EnvR f m.allocs.length env env') (hr : RR f m m')
       (h : (execStmt ctx env n b t >>= fun o =>
         match o with
         | .normal | .cont => forNext ctx env n (.for c st b) st
         | .brk => pure .normal
         | o => pure o) m = .ok (o1, m2)) =>
-      hafter (k' := fun k => forNext ctx' env' k (stmt .ilp32 (.for c st b)) (st.map fun e => expr .ilp32 (unused .ilp32 e))) hokb hub hgb hl hr h
-        fun hr1 h1 => hstep hok0 hu0 hg0 hr1 h1
+      hafter (k' := fun k => forNext ctx' env' k (stmt .ilp32 (.for c st b)) (st.map fun e => expr .ilp32 (unused .ilp32 e))) hokb hub hgb hl he hr h
+        fun he1 hr1 h1 => hstep hok0 hu0 hg0 he1 hr1 h1
     have hjump : ∀ {t : Option Label} {o1 : Outcome} {m2 : Mem}, (c = none ∨ ∃ l, t = some l) → tgt = t →
-        Run (fun k => execStmt ctx' env' k (stmt .ilp32 (.for c st b)) tgt) m' fun o' m1' => OutR o o' ∧ PM f m m1 m1' := by
+        Run (fun k => execStmt ctx' env' k (stmt .ilp32 (.for c st b)) tgt) m' fun o' => PQ f m m1 fun f1 => OutR md f1 m1.allocs.length o o' := by
       intro t o1 m2 hcase htgt
       refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k => execStmt ctx' env' k (stmt .ilp32 b) tgt >>= fun o =>
         match o with
         | .normal | .cont => forNext ctx' env' k (stmt .ilp32 (.for c st b)) (st.map fun e => expr .ilp32 (unused .ilp32 e))
         | .brk => pure .normal
         | o => pure o) (fun k => ?_) fun {o1 m2} h =>
-          hloop (by simpa [Stmt.hasLabel] using htl) hr ?_
+          hloop (by simpa [Stmt.hasLabel] using htl) he hr ?_
       · rw [execStmt.eq_def]
         rcases hcase with rfl | ⟨l, rfl⟩
         · cases st <;> cases tgt <;> rfl
@@ -808,7 +807,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
       cases tgt with
       | some l => exact hjump (t := some l) (o1 := .normal) (m2 := m) (.inr ⟨l, rfl⟩) rfl
       | none =>
-        have hokc : okE .ilp32 c = true := by simp only [okS, Bool.and_eq_true, Option.all_some] at hok; exact hok.1.1
+        have hokc : okE .ilp32 ctx.tenv md c = true := by simp only [okS, Bool.and_eq_true, Option.all_some] at hok; exact hok.1.1
         refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k => evalRv ctx' env' k (testE .ilp32 c) >>= fun w =>
           act (truth w) >>= fun t => if t then execStmt ctx' env' k (stmt .ilp32 b) none >>= fun o =>
             match o with
@@ -821,7 +820,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         obtain ⟨v, m3, h1, h2⟩ := bindM_ok h
         obtain ⟨t, m4, h3, h4⟩ := bindM_ok h2
         obtain ⟨rfl, h5⟩ := htest hokc (fun g h => hu g (by simp [stmt, calleesS, h]))
-          (fun g h => hg g (by simp [gensS, h])) hr h1 (act_ok h3)
+          (fun g h => hg g (by simp [gensS, h])) he hr h1 (act_ok h3)
         refine run_assoc (d := fun _ w => act (truth w)) (e := fun k t => if t then
           execStmt ctx' env' k (stmt .ilp32 b) none >>= fun o =>
             match o with
@@ -833,8 +832,8 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         rintro _ m1' ⟨rfl, f1, k1, k2⟩
         rename_i t
         cases t with
-        | true => exact (hloop noLab k1 (by cases st <;> exact h4)).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
-        | false => cases h4; exact Run.pure ⟨rfl, f1, k1, k2⟩
+        | true => exact (hloop noLab (he.at k2) k1 (by cases st <;> exact h4)).mono fun _ _ h => .trans k2 h
+        | false => cases h4; exact Run.pure ⟨f1, rfl, k1, k2⟩
   | block ds b =>
     simp only [okS, Bool.and_eq_true] at hok
     refine exec_wrap hc ih hok0 hu0 hg0 he h (d' := fun k =>
@@ -853,12 +852,12 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
     have g1 := allocObjects_rel hc ds (env, []) (env', []) hr hok.1 he rfl (by simp) (act_ok h1)
     refine Run.bind (Run.act g1) ?_
     rintro ⟨env1', ids'⟩ m3' ha
-    obtain ⟨f1, k1, k2, k3⟩ := ha.pm
-    refine Run.bind (ih.exec hok.2 hu hg (by simpa [Stmt.hasLabel] using htl) ha.env k1 h3) ?_
-    rintro o' m4' ⟨ho, hpm⟩
+    obtain ⟨f1, k1, k2, k3, k4⟩ := ha.pm
+    refine Run.bind (ih.exec hok.2 hu hg (by simpa [Stmt.hasLabel] using htl) k4 k1 h3) ?_
+    rintro o' m4' ⟨f2, ho, hr2, hx2⟩
     refine Run.bind (P := fun _ m5' => m5' = ids'.foldl Mem.kill m4') (Run.act (.ok (x := killAll ids') (a := ()) rfl rfl)) ?_
     rintro _ _ rfl
-    exact Run.pure ⟨ho, ha.kill k2 k3 hpm⟩
+    exact Run.pure (ha.killO k2 k3 hr2 hx2 ho)
   | labeled l0 s =>
     simp only [okS] at hok
     cases tgt with
@@ -880,7 +879,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
     have hge : ∀ g ∈ gensE .ilp32 e, g ∈ gs := fun g h => hg g (by simp [gensS, h])
     -- the body, from a label: what it does and what the `switch` makes of it
     have hbody : ∀ {l : Label} {o1 : Outcome} {m2 : Mem} {m m' : Mem} {f : AllocId → AllocId}, b.hasLabel l = true →
-        (∀ g ∈ calleesS (stmt .ilp32 b), g ∈ used) → RR f m m' →
+        (∀ g ∈ calleesS (stmt .ilp32 b), g ∈ used) → EnvR f m.allocs.length env env' → RR f m m' →
         (execStmt ctx env n b (some l) >>= fun o =>
           match o with
           | .brk => pure .normal
@@ -888,21 +887,21 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         Run (fun k => execStmt ctx' env' k (stmt .ilp32 b) (some l) >>= fun o =>
           match o with
           | .brk => pure .normal
-          | o => pure o) m' fun o' m1' => OutR o1 o' ∧ PM f m m2 m1' := by
-      intro l o1 m2 m m' f hl hub hr h
+          | o => pure o) m' fun o' => PQ f m m2 fun f1 => OutR md f1 m2.allocs.length o1 o' := by
+      intro l o1 m2 m m' f hl hub he hr h
       obtain ⟨o2, m3, h1, h2⟩ := bindM_ok h
       refine Run.bind (ih.exec hob hub hgb (fun _ e => by cases e; exact hl) he hr h1) ?_
-      rintro o' m3' ⟨ho, hpm⟩
+      rintro o' m3' ⟨f1, ho, k1, k2⟩
       cases o2 with
-      | brk => obtain rfl := ho; cases h2; exact Run.pure ⟨rfl, hpm⟩
-      | normal => obtain rfl := ho; cases h2; exact Run.pure ⟨rfl, hpm⟩
-      | cont => obtain rfl := ho; cases h2; exact Run.pure ⟨rfl, hpm⟩
-      | goto l => obtain rfl := ho; cases h2; exact Run.pure ⟨rfl, hpm⟩
+      | brk => obtain rfl := ho; cases h2; exact Run.pure ⟨f1, rfl, k1, k2⟩
+      | normal => obtain rfl := ho; cases h2; exact Run.pure ⟨f1, rfl, k1, k2⟩
+      | cont => obtain rfl := ho; cases h2; exact Run.pure ⟨f1, rfl, k1, k2⟩
+      | goto l => obtain rfl := ho; cases h2; exact Run.pure ⟨f1, rfl, k1, k2⟩
       | ret v =>
         cases h2
         cases v with
-        | none => obtain rfl := ho; exact Run.pure ⟨rfl, hpm⟩
-        | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨⟨w, rfl, hv⟩, hpm⟩
+        | none => obtain rfl := ho; exact Run.pure ⟨f1, rfl, k1, k2⟩
+        | some v => obtain ⟨w, rfl, hv⟩ := ho; exact Run.pure ⟨f1, ⟨w, rfl, hv⟩, k1, k2⟩
     have hswitch : ∀ {v : Value} {t : Option Label} {m m1 : Mem}, KR e v →
         switchTarget ctx.dm b v m = .ok (t, m1) → m1 = m ∧ ∃ x, v = .int k x ∧ t = target b x ∧
           (b.caseLabels.all fun c => decide (DataModel.ilp32.inRange k c)) = true := by
@@ -942,7 +941,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         obtain ⟨rfl, x, rfl, rfl, hcr⟩ := hswitch (hsrc.rv hoe h1) (act_ok h3)
         have hcr' : ∀ c ∈ b.caseLabels, DataModel.ilp32.inRange k c := fun c hc => by
           simpa using List.all_eq_true.1 hcr c hc
-        refine Run.bind (Ev_sel hc hlen hsel hk hcr' (ih.rv hoe hue hge he hr h1)) ?_
+        refine Run.bind (Ev_sel hc hlen hsel hk hcr' ((ih.rv hoe hue hge he hr h1).mono fun _ _ h => PostV.ir h)) ?_
         rintro _ m1' ⟨rfl, f1, k1, k2⟩
         refine Run.bind (Run.act (P := fun t m2' => t = (target b x).map (reLab b.caseLabels) ∧ m2' = m1')
           (.ok (m' := m1') ?_ ⟨rfl, rfl⟩)) ?_
@@ -956,16 +955,17 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         cases ht : target b x with
         | none =>
           rw [ht] at h4; cases h4
-          exact Run.pure ⟨rfl, f1, k1, k2⟩
+          exact Run.pure ⟨f1, rfl, k1, k2⟩
         | some l =>
           rw [ht] at h4
           obtain ⟨hl1, hl2⟩ := target_mem l ht
+          have he0 := he
           have he : ∀ j, execStmt ctx' env' j (relabel b.caseLabels (stmt .ilp32 b)) (some (reLab b.caseLabels l)) =
               execStmt ctx' env' j (stmt .ilp32 b) (some l) := fun j =>
             exec_relabel ctx' b.caseLabels j env' (stmt .ilp32 b) (some l)
               (fun l' e => by cases e; exact ⟨by rw [stmt_hasLabel]; exact hl1, hl2⟩) hbl
           simp only [Option.map_some, he]
-          exact (hbody hl1 hub k1 h4).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
+          exact (hbody hl1 hub (he0.at k2) k1 h4).mono fun _ _ h => .trans k2 h
       | some l =>
         -- only an ordinary label can be sought from outside (§6.8.4.2p3)
         have hl0 := htl l rfl
@@ -977,12 +977,13 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
               | .brk => pure .normal
               | o => pure o) (fun j => by rw [hst, execStmt.eq_def]; rfl) ?_
         intro o1 m2 h
+        have he0 := he
         have he : ∀ j, execStmt ctx' env' j (relabel b.caseLabels (stmt .ilp32 b)) (some (.named l')) =
             execStmt ctx' env' j (stmt .ilp32 b) (some (.named l')) := fun j =>
           exec_relabel ctx' b.caseLabels j env' (stmt .ilp32 b) (some (.named l'))
             (fun l' e => by cases e; exact ⟨by rw [stmt_hasLabel]; exact hl1, nofun⟩) hbl
         simp only [he]
-        exact hbody hl1 hub hr h
+        exact hbody hl1 hub he0 hr h
     · have hst : stmt .ilp32 (.switch k e b) = .switch k (expr .ilp32 e) (stmt .ilp32 b) := by
         simp only [stmt, hk]; rfl
       have hk : wide .ilp32 k = false := by simpa using hk
@@ -1003,7 +1004,7 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         obtain ⟨t, m4, h3, h4⟩ := bindM_ok h2
         obtain ⟨rfl, x, rfl, rfl, hcr⟩ := hswitch (hsrc.rv hoe h1) (act_ok h3)
         refine Run.bind (ih.rv hoe hue hge he hr h1) ?_
-        rintro w m1' ⟨hw, f1, k1, k2⟩
+        rintro w m1' ⟨f1, hw, k1, k2⟩
         obtain ⟨rfl, -⟩ := hw.slim hk
         have htt : target (stmt .ilp32 b) x = target b x := by unfold target; rw [stmt_hasLabel, stmt_hasLabel]
         refine Run.bind (Run.act (P := fun t m2' => t = target b x ∧ m2' = m1')
@@ -1013,10 +1014,10 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
         cases ht : target b x with
         | none =>
           rw [ht] at h4; cases h4
-          exact Run.pure ⟨rfl, f1, k1, k2⟩
+          exact Run.pure ⟨f1, rfl, k1, k2⟩
         | some l =>
           rw [ht] at h4
-          exact (hbody (target_mem l ht).1 hub k1 h4).mono fun _ _ ⟨l1, l2⟩ => ⟨l1, .trans k2 l2⟩
+          exact (hbody (target_mem l ht).1 hub (he.at k2) k1 h4).mono fun _ _ h => .trans k2 h
       | some l =>
         have hl1 : b.hasLabel l = true := by
           have := htl l rfl
@@ -1025,10 +1026,10 @@ theorem sim_exec (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim used gs ctx ct
           execStmt ctx' env' j (stmt .ilp32 b) (some l) >>= fun o =>
               match o with
               | .brk => pure .normal
-              | o => pure o) (fun j => by rw [hst, execStmt.eq_def]; rfl) fun h => hbody hl1 hub hr h
+              | o => pure o) (fun j => by rw [hst, execStmt.eq_def]; rfl) fun h => hbody hl1 hub he hr h
 
 /-- **The simulation**: for any fuel of the core program. -/
-theorem sim (hc : CtxR used gs ctx ctx') : ∀ n, Sim used gs ctx ctx' n
+theorem sim (hc : CtxR md used gs ctx ctx') : ∀ n, Sim md used gs ctx ctx' n
   | 0 => sim_zero
   | n + 1 =>
     have ih := sim hc n

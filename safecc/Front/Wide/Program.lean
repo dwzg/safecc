@@ -89,7 +89,7 @@ theorem forTarget_run {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h :
     have hok := hw hc
     rw [hd] at hok
     rw [e]
-    obtain ⟨ctx0, h3, h4, -⟩ := start_rel hd hx hp hok h1 h2 hs
+    obtain ⟨_, ctx0, h3, h4, -⟩ := start_rel hd hx hp hok h1 h2 hs
     refine ⟨ctx0, h3, h4.globals.symm, fun hr hl => ?_⟩
     obtain ⟨N, ⟨e, he, h5⟩ | ⟨m2, h5, h6⟩⟩ := runMain_low hd hx hp hok h1 h2 hr hs
     · exact absurd he (hl hc N e (h5 N (Nat.le_refl N)))

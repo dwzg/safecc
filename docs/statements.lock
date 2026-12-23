@@ -3813,77 +3813,82 @@ kind: def
 universes: []
 axioms: propext
 type-digest: e0da39b40d0ad211bb0c36299442f592e47df4701e707c80281062abdb1d1946
-body-digest: f5b3e953fda1824a9cdeadfb459a71192a5aa3c324161906bd2030ca25e72928
-body-aux: safecc.Front.Wide.Lim._sparseCasesOn_1, safecc.Front.Wide.Lim._sparseCasesOn_2, safecc.Front.Wide.Lim.match_1
+body-digest: 3617b6a5665c128287f780add64f793f2afbbe152a3ab8ed68cb3c0e2350fe2b
+body-aux: safecc.Front.Wide.Lim._sparseCasesOn_1, safecc.Front.Wide.Lim.match_1
 type:
     safecc.C.Stop → Prop
 body:
     fun (x : safecc.C.Stop) =>
-      safecc.Front.Wide.Lim.match_1 (fun (x : safecc.C.Stop) => Prop) x (fun (_ : Unit) => True) (fun (_ : Unit) => True)
-        (fun (_ : Unit) => True) (fun (_ : Unit) => True) (fun (_ : Unit) => True) (fun (_ : Unit) => True)
-        (fun (_ : Unit) => True) (fun (_ : Unit) => True) fun (x : safecc.C.Stop) => False
+      safecc.Front.Wide.Lim.match_1 (fun (x : safecc.C.Stop) => Prop) x (fun (_ : Unit) => True) fun (x : safecc.C.Stop) =>
+        False
 
 ## safecc.Front.Wide.okProg
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: cd6b655220c14c4d0ee56f899f60d0f5e94822437950d5a9ab8b2760b1eb5cc0
-body-digest: bb6db638ff000606855ef3b723394d479a76d59ebb5d29de8a5d9046792dab23
+body-digest: 58e679106c6752a1b9f43fcafe6a032409d39bc76608885730dcae4970273c24
 type:
     safecc.C.DataModel → safecc.C.Program → Bool
 body:
     fun (dm : safecc.C.DataModel) (p : safecc.C.Program) =>
+      have E := safecc.Compiler.Select.tenvOf dm p.composites;
       ((p.composites.all fun (d : safecc.C.CompositeDef) =>
                 d.members.all fun (m : safecc.C.Member) => safecc.Front.Wide.tyOk m.ty).and
-            (p.globals.all fun (g : safecc.C.GlobalVar) => safecc.Front.Wide.tyOk g.ty)).and
-        (p.funs.all (safecc.Front.Wide.okFn dm p.main))
+            (p.globals.all fun (g : safecc.C.GlobalVar) =>
+              (safecc.Front.Wide.tyOk g.ty).and (safecc.Front.Wide.objOk dm E g.ty))).and
+        ((p.funs.all (safecc.Front.Wide.okFn dm E Bool.true p.main)).or
+          (p.funs.all (safecc.Front.Wide.okFn dm E Bool.false p.main)))
 
 ## safecc.Front.Wide.okFn
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: aed09b15f118f6a363aece7640393cf0157ab8fe09c3e829b561d3eef858631c
-body-digest: 3680657dc1ff945d1b13e464c1b1bf80db0857f685ec6b6220f6c18391a31e7d
+type-digest: 2c4fa19fbd739b181333df052e8d295f084f46d8ce9b6b7f881b3aa1cf7c82ed
+body-digest: 7d15b2e2e6152607697482ab83f823e1bfd9f6a32672ef4a6bea8f7eaa469079
 type:
-    safecc.C.DataModel → safecc.C.Ident → safecc.C.FunDef → Bool
+    safecc.C.DataModel → safecc.C.TypeEnv → Bool → safecc.C.Ident → safecc.C.FunDef → Bool
 body:
-    fun (dm : safecc.C.DataModel) (main : safecc.C.Ident) (f : safecc.C.FunDef) =>
+    fun (dm : safecc.C.DataModel) (E : safecc.C.TypeEnv) (st : Bool) (main : safecc.C.Ident) (f : safecc.C.FunDef) =>
       ((((safecc.Front.Wide.retOk f.ret).and (safecc.Front.Wide.tyOk f.ret)).and
-                (f.params.all fun (d : Prod safecc.C.Ident safecc.C.CType) => safecc.Front.Wide.tyOk d.snd)).and
-            (safecc.Front.Wide.okS dm (bne f.ret safecc.C.CType.void) f.body)).and
+                (f.params.all fun (d : Prod safecc.C.Ident safecc.C.CType) =>
+                  ((safecc.Front.Wide.tyOk d.snd).and (safecc.Front.Wide.copyOk dm E st d.snd)).and
+                    (safecc.Front.Wide.objOk dm E d.snd))).and
+            (safecc.Front.Wide.okS dm E st (bne f.ret safecc.C.CType.void) f.body)).and
         ((bne f.name main).or (instBEqOfDecidableEq.beq f.ret safecc.Front.Wide.I))
 
 ## safecc.Front.Wide.okS
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 68224bd6116be2e195f6b5c625320058a10b8fbd579f7aed412d829f47737cf9
-body-digest: 6a31a2949a7e6c93f376622e4a301b288708d36012ac4981e69e74184a507720
+type-digest: 27a7fdbfc18d736c21904fa94b6d0dff428788be283e67e223161ccb222f42c1
+body-digest: 10920dd3660d279fc293031b0dad3a6eef4d3833fc57b3a6949e0edbe9320b71
 body-aux: safecc.Front.Wide.okS._f, safecc.Front.Wide.okS.match_1
 type:
-    safecc.C.DataModel → Bool → safecc.C.Stmt → Bool
+    safecc.C.DataModel → safecc.C.TypeEnv → Bool → Bool → safecc.C.Stmt → Bool
 body:
-    fun (dm : safecc.C.DataModel) (rv : Bool) (x : safecc.C.Stmt) => safecc.C.Stmt.brecOn x (safecc.Front.Wide.okS._f dm rv)
+    fun (dm : safecc.C.DataModel) (E : safecc.C.TypeEnv) (st rv : Bool) (x : safecc.C.Stmt) =>
+      safecc.C.Stmt.brecOn x (safecc.Front.Wide.okS._f dm E st rv)
 
 ## safecc.Front.Wide.okE
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: ae4570a7d56b7f3370422c40e9d7c79686e0880b4b01ddbc276a40f9500b7791
-body-digest: 0fd1e655be65eb27525d39577223462519dc19c13c2b721dc26097a653f20d19
+type-digest: 2540f573e84f1208810507916fc6f28135781293fe628b17ed1ec66b6ad24d35
+body-digest: fbd3c7de24e69b6bcec84095a625d60f0bb9ca6cb6c9c30c6d922776bfe11f31
 body-aux: safecc.Front.Wide.okE._f, safecc.Front.Wide.okE._sparseCasesOn_1, safecc.Front.Wide.okE.match_1, safecc.Front.Wide.okE.match_4
 type:
-    safecc.C.DataModel → safecc.C.Expr → Bool
+    safecc.C.DataModel → safecc.C.TypeEnv → Bool → safecc.C.Expr → Bool
 body:
-    fun (dm : safecc.C.DataModel) (x : safecc.C.Expr) =>
-      x.brecOn (safecc.Front.Wide.okE._f dm) (safecc.Front.Wide.okEs._f dm)
+    fun (dm : safecc.C.DataModel) (E : safecc.C.TypeEnv) (st : Bool) (x : safecc.C.Expr) =>
+      x.brecOn (safecc.Front.Wide.okE._f dm E st) (safecc.Front.Wide.okEs._f dm E st)
 
 ## safecc.Front.Wide.srcOk
 kind: def
 universes: []
 axioms: propext
 type-digest: d9d52e84b092bddae9540e058192a7e46b35d7187f918de6cceb6ebcb8ba0c84
-body-digest: cefbb5b0f3d63ec7fee4f8c2a5ae93ec0e0002e8556950f85fb8d2be0a30d7f2
+body-digest: f481f4dad6482891aefaa6db851f8cea8c256e8f9e35619bc2e38a992895ebdc
 body-aux: safecc.Front.Wide.srcOk._sparseCasesOn_1, safecc.Front.Wide.srcOk.match_1
 type:
     safecc.C.CType → safecc.C.CType → safecc.C.Expr → Bool
@@ -3899,8 +3904,8 @@ kind: def
 universes: []
 axioms: propext
 type-digest: e2af6f6879670bec75026c9eeeedbe13f728e4a2b2867be717b0ba1e7c24f4f4
-body-digest: e0e9027e3571281a8654cccf2303a822638350c354e418d754817cbc8edff0db
-body-aux: safecc.Front.Wide.fits._sparseCasesOn_1, safecc.Front.Wide.fits._sparseCasesOn_2, safecc.Front.Wide.fits.match_1
+body-digest: c75cd2c3a9b4f8caaa6433db127a35c32d7d4f0c8809c7915bb18e2481e36ca7
+body-aux: safecc.Front.Wide.fits._sparseCasesOn_1, safecc.Front.Wide.fits.match_1
 type:
     safecc.C.DataModel → safecc.C.CType → safecc.C.Expr → Bool
 body:
