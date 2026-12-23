@@ -142,6 +142,15 @@ theorem requireModifiable_state {l : EV} {k : IntKind} {s s' : Elab.St} {u : Uni
   · simp [hl, htm, hc, err, throw, throwThe, MonadExceptOf.throw, StateT.lift, bind,
       StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h
 
+/-- As `requireModifiable_state`, for the left operand of `=`. -/
+theorem requireModifiableE_state {e : Ast.Expr} {l : EV} {k : IntKind} {s s' : Elab.St} {u : Unit}
+    (ht : l.t = .int k) (hl : l.lv = true) (htm : l.temp = false)
+    (h : requireModifiableE e l s = .ok (u, s')) : s' = s := by
+  unfold requireModifiableE at h
+  split at h
+  · cases h; rfl
+  · exact requireModifiable_state ht hl htm h
+
 theorem assignEV_plain {l : EV} {r : Expr} (hb : l.bits = none) (hv : l.volatile = false)
     (s : Elab.St) : assignEV l r s = .ok ({ e := .assign l.t l.e r, t := l.t }, s) := by
   unfold assignEV
@@ -270,7 +279,7 @@ theorem elab_assign (hs : Sane dm) (hc : ctx.dm = dm) (e : Ast.Expr) (n : Nat) {
           obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ :=
             elab_ident_obj ha hres hσ h1
           obtain ⟨⟨u, s2⟩, h2, he⟩ := bind_ok.1 he
-          have := requireModifiable_state lt llv ltmp h2
+          have := requireModifiableE_state lt llv ltmp h2
           subst this
           obtain ⟨⟨r0, sr0⟩, h3, he⟩ := bind_ok.1 he
           obtain ⟨⟨r1, sr1⟩, h4, he⟩ := bind_ok.1 he

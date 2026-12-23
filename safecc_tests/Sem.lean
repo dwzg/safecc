@@ -3799,11 +3799,11 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
   static int n;
   static struct P f(void) { struct P p; n++; p.x = n; p.y = 0; return p; }
   int main(void) { f(); f(); return n; }" == some 2
--- still outside: a member of the value of a call, which designates a
--- temporary object (§6.5.2.3p3, §6.2.4p8)
+-- a member of the value of a call, which the implementation keeps in an
+-- object (§6.5.2.3p3, §6.2.4p8)
 #guard lunitOf "struct P { int x, y; };
   static struct P mk(void) { struct P p; p.x = 1; p.y = 2; return p; }
-  int main(void) { return mk().y; }" == none
+  int main(void) { return mk().y; }" == some ["mk", "main"]
 #guard coreRun "struct P { int x, y; };
   static struct P mk(void) { struct P p; p.x = 1; p.y = 2; return p; }
   int main(void) { return mk().y; }" == some 2
@@ -4970,9 +4970,8 @@ def asgB : Ast.Expr := setB g' (.unary "*" pg')
 #guard lunitOf "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == some ["main"]
 #guard coreRun "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == none
 #guard coreRun "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).x; }" == some 1
--- the member of the result of a call needs an object of its own (§6.2.4p8),
--- and so does an array member (§6.3.2.1p3): not in the fragment
-#guard lunitOf "struct P { int x; }; static struct P f(void) { struct P a = { 1 }; return a; } int main(void) { return f().x; }" == none
+-- an array member needs an object of its own (§6.2.4p8, §6.3.2.1p3): not in
+-- the fragment
 #guard lunitOf "struct P { char c[3]; }; int main(void) { struct P a = { \"ab\" }, b = a; return (a = b).c[0]; }" == none
 -- nor is the value of an assignment through a pointer: the elaborator
 -- would evaluate the pointer twice
@@ -5658,5 +5657,64 @@ def offOut : List String := [
   "struct s { char c; int x; }; int main(void) { int a[] = { [offsetof(struct s, x)] = 1 }; return a[4]; }",
   "struct s { int n; char f[]; }; char z[offsetof(struct s, f)]; int main(void) { return sizeof z; }"]
 #guard offOut.all fun src => lunitOf ("#include <stddef.h>\n" ++ src) == none && elabOk ("#include <stddef.h>\n" ++ src)
+
+/-! ### Members of the value of a call (§6.5.2.3p3, §6.2.4p8) -/
+
+/-- Declarations for the tests of members of the values of calls. -/
+def callDs : String := "struct in { short h; unsigned char k; }; typedef struct { int x; struct in i; double d; int *p; int a[2]; } T;
+  static int n; static T mk(int k) { T r = { k, { 3, 4 }, 0.5, &n, { 5, 6 } }; n = n * 10 + k; return r; }
+  struct fixed { const int id; }; struct fixed fx(void) { struct fixed f = { 8 }; return f; } const struct in ci(void) { struct in i = { 1, 2 }; return i; }
+  union u { int i; unsigned char b[4]; }; union u un(int k) { union u v; v.i = k; return v; }
+  struct bits { unsigned a : 3; int c; }; struct bits bi(void) { struct bits b = { 5, 6 }; return b; } "
+
+/-- What `lunit` and the interpreter say of a program after `callDs`. -/
+def callBoth (src : String) : Bool × Option Int := ((lunitOf (callDs ++ src)).isSome, coreRun (callDs ++ src))
+
+-- the call is evaluated once, where it stands
+#guard callBoth "int main(void) { int r = mk(2).x; return r * 100 + n; }" == (true, some 202)
+#guard callBoth "int main(void) { return mk(2).i.k + (mk)(3).x; }" == (true, some 7)
+#guard callBoth "int main(void) { return mk(mk(2).x + 1).x + mk(1).i.k; }" == (true, some 7)
+#guard callBoth "int main(void) { *mk(1).p = 7; return n; }" == (true, some 7)
+#guard callBoth "int main(void) { return mk(1).d > 0; }" == (true, none)
+#guard callBoth "int main(void) { return ci().h + un(9).i; }" == (true, some 10)
+-- in a condition, the clauses of `for`, a `switch`, an operand that may not
+-- be evaluated, and one that is not
+#guard callBoth "int main(void) { int i = 0, s = 0; while (mk(i).x < 3) i++; for (int j = mk(1).x; mk(j).x < 3; j += mk(1).x) s++; return i * 10 + s; }"
+  == (true, some 32)
+#guard callBoth "int main(void) { if (mk(1).x) switch (mk(2).x) { case 2: return n; } return 0; }" == (true, some 12)
+#guard callBoth "int main(void) { 0 && mk(1).x; return n + (1 ? mk(2) : mk(3)).x + (mk(4), mk(5)).x; }" == (true, some 7)
+-- the function that contains the call itself
+#guard callBoth "T rec(int k) { T r = mk(0); if (k) r.x = rec(k - 1).x + k; return r; } int main(void) { return rec(4).x; }"
+  == (true, some 10)
+-- a variable of the name of the tag (§6.2.3p1)
+#guard callBoth "static int g(struct in in) { struct in small = in; return ci().h + in.k + small.h; } int main(void) { struct in in = { 4, 5 }; return g(in); }"
+  == (true, some 10)
+-- outside: a function called through a pointer, another meaning of the
+-- function's name or of its type's in the function, a member of array type,
+-- a `const` or `volatile` member, a bit-field
+def callOut : List (String × Int) := [
+  ("int main(void) { T (*f)(int) = mk; return f(3).x; }", 3),
+  ("int main(void) { T (*mk)(int) = 0; return mk ? mk(3).x : 1; }", 1),
+  ("int main(void) { struct in { int a; } b = { 2 }; return ci().h + b.a; }", 3),
+  ("int main(void) { int T = 2; return mk(3).x + T; }", 5),
+  ("int main(void) { enum in { A } in = A; return ci().h + in; }", 1),
+  ("int main(void) { struct in; { int in = 1; return ci().h + in; } }", 2),
+  ("int f(int T) { return mk(3).x + T; } int main(void) { return f(4); }", 7),
+  ("int main(void) { return mk(3).a[1]; }", 6),
+  ("int main(void) { return un(3).b[0]; }", 3),
+  ("int main(void) { return fx().id; }", 8),
+  ("int main(void) { return bi().a; }", 5),
+  -- `sizeof` of a member of a value, which `bfExpr` takes for a bit-field
+  ("int main(void) { return sizeof(mk(1).i) + n; }", 4)]
+#guard callOut.all fun p => callBoth p.1 == (false, some p.2)
+-- no lvalue (§6.5.2.3p3): not assigned to, nor the operand of `&`
+#guard bothReject (callDs ++ "int main(void) { mk(1).x = 2; return 0; }")
+#guard bothReject (callDs ++ "int main(void) { mk(1).x++; return 0; }")
+#guard bothReject (callDs ++ "int main(void) { return &mk(1).x != 0; }")
+#guard bothReject (callDs ++ "int main(void) { return mk(1).y; }")
+#guard bothReject (callDs ++ "int main(void) { return mk(1)->x; }")
+#guard bothReject (callDs ++ "int main(void) { return n().x; }")
+-- a structure that is not complete (§6.5.2.2p1)
+#guard bothReject "struct s; struct s f(void); int main(void) { return f().x; }"
 
 end SemTests

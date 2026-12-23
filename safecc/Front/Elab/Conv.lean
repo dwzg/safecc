@@ -1187,6 +1187,19 @@ def requireModifiable (v : EV) : E Unit := do
   if ← hasConstMember v.t then
     err s!"assignment to an object of type {v.t}, which has a const member (C17 6.5.16p2)"
 
+/-- Whether the expression is the object that keeps the value of a call
+(`Ast.callDecl`), which the elaborator assigns to where the call is
+evaluated: that is its initialization (§6.2.4p8), so that it may be of a
+`const`-qualified type or have a `const` member. -/
+def isCallObj : Ast.Expr → Bool
+  | .ident x => isLitName x
+  | _ => false
+
+/-- `requireModifiable` for the value `v` of the left operand `e` of an
+assignment, but for the object that keeps the value of a call. -/
+def requireModifiableE (e : Ast.Expr) (v : EV) : E Unit :=
+  if isCallObj e then pure () else requireModifiable v
+
 /-- The right operand `r` of a compound assignment, evaluated before the
 object is read (§6.5.16.2p3): kept in a temporary object by the assignment
 that is returned to be evaluated first, unless it is a constant. -/
