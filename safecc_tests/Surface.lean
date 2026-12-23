@@ -1,0 +1,60 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.EndToEndEval
+
+/-!
+# The evaluator of the surface semantics
+
+What `runSource` says of small programs: the value, or the reason why there
+is none, in `main` and in a call, whose meaning has no reason for a lack of
+fuel or depth (`evalProg`). `scripts/difftest-surface.sh` runs it on whole
+programs.
+-/
+
+namespace SurfaceTests
+
+open safecc safecc.Front safecc.Front.Sem
+
+/-- What the program `src` gives with the fuel `fuel` and the depth `d`. -/
+def run (src : String) (t : Target := Target.rv64) (fuel : Nat := 1000) (d : Nat := 20) : String :=
+  match Id.run (safecc.Front.parseFile t (fun _ => (none : Option String)) "t.c" src) with
+  | .error e => s!"syntax: {e}"
+  | .ok tu =>
+    match runSource t "t.c" tu {} fuel d 100000 with
+    | .ok (_, v, _) => toString v.toInt
+    | .error (.reject e) => s!"rejected: {e}"
+    | .error .start => "start"
+    | .error .outside => "outside"
+    | .error .main => "main"
+    | .error (.why (.err (.ub u))) => s!"undefined: {u.clause}"
+    | .error (.why (.err .unseq)) => "undefined: unsequenced"
+    | .error (.why (.err .room)) => "room"
+    | .error (.why (.halt .fuel)) => "fuel"
+    | .error (.why (.halt .stuck)) => "stuck"
+
+def fact : String :=
+  "int f(int n) { return n < 2 ? 1 : n * f(n - 1); } int main(void) { return f(10) - 3628000; }\n"
+
+#guard run fact == "800"
+#guard run fact Target.rv32 == "800"
+-- too little depth, or fuel, for the calls: not a lack of room, nor undefined
+#guard run fact (d := 9) == "fuel"
+#guard run fact (d := 10) == "800"
+#guard run fact (fuel := 3) == "fuel"
+#guard run "int main(void) { for (;;) ; }\n" == "fuel"
+#guard run "int f(void) { return f() + 1; } int main(void) { return f(); }\n" == "fuel"
+-- the frames of the calls do not fit
+#guard run "int f(int n) { int a[1000000]; a[0] = n; return f(n + 1) + a[0]; } int main(void) { return f(0); }\n"
+  == "room"
+-- undefined behaviour, in a call and in main
+#guard run "int f(int x) { return x + 1; } int main(void) { return f(2147483647); }\n" == "undefined: 6.5p5"
+#guard run "int main(void) { int i = 1; return i++ + i; }\n" == "undefined: unsequenced"
+#guard run "int f(int x) { if (x) return 1; } int main(void) { return f(0); }\n" == "undefined: 6.9.1p12"
+-- `main` without a return statement (§5.1.2.2.3p1), and with parameters (§5.1.2.2.1p2)
+#guard run "int main(void) { }\n" == "0"
+#guard run "int main(int argc, char **argv) { return argc + (argv[0] == 0) + 5; }\n" == "6"
+-- floating types: the storage of the operations is computed (`fpStore`)
+#guard run "double d = 0.5; int main(void) { d = d * 3 + 1; return d * 2; }\n" == "5"
+-- outside the fragment
+#guard run "int main(void) { extern int x; return 0; }\n" == "outside"
+
+end SurfaceTests
