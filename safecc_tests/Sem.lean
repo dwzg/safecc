@@ -5968,6 +5968,11 @@ def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF sr
 -- the array of the function's name, with the null character
 #guard inRun "int name(void) { return (int)sizeof __func__ * 10 + (__func__[0] == 'n' && __func__[3] == 'e' && !__func__[4]); } int main(void) { return name(); }" 51
 #guard inRun "int main(void) { return (int)sizeof(__func__) + __func__[1]; }" 102
+-- also where only a type name, a declarator, an assertion or a designator
+-- mentions it
+#guard coreRunF "int main(void) { int a[sizeof __func__]; return (int)sizeof a + (int)sizeof(char[sizeof __func__ * 2]); }" == some 30
+#guard outRun "int main(void) { _Static_assert(sizeof __func__ == 5, \"\"); return 3; }" 3
+#guard coreRunF "int main(void) { int a[8] = { [sizeof __func__] = 6 }; enum { E = sizeof(__func__) }; struct { char c[sizeof __func__]; } s; return a[5] * 100 + E * 10 + (int)sizeof s; }" == some 655
 -- each function has its own; one object for all calls (`static`)
 #guard inRun "const char *f(void) { return __func__; } const char *gg(void) { return __func__; } int main(void) { return (f() == f()) * 100 + (f() != gg()) * 10 + (f()[1] == 0) + gg()[1] - 'g'; }" 111
 -- in a nested block, in an initializer, also of static storage duration, in the
