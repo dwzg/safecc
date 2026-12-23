@@ -94,10 +94,11 @@ def JumpAt (r target : Nat) : Prop :=
   c.code r = some (.jal Emit.zero ((target : Int) - r)) ∨
     ((∀ e ∈ Emit.trampoline r target, c.code e.1 = some e.2) ∧ r + 8 < 2 ^ t.xlen)
 
-/-- Address `r` holds a jump to `target`, where a callee returns. -/
+/-- Address `r`, where a callee returns, holds a jump to `target`, or is
+`target`. -/
 def RetTo (r target : Nat) : Prop :=
-  JumpAt t c r target ∧ c.halt < r ∧ r % 4 = 0 ∧
-    r + 4 < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
+  (JumpAt t c r target ∨ r = target) ∧ c.halt < r ∧ r % 4 = 0 ∧
+    r < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
 
 /-- The suspended activations, whose frames end at `e`, the innermost of
 which resumes at `r`, and the frames the platform charges for them, `q`. -/
@@ -172,6 +173,19 @@ inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
   /-- The program has ended from inside a call (`Stk.Instr.exit`): the
   machine is where it halts, whatever the frames hold. -/
   | halt {R : Raw.Regs} : RG t ctx top R s → s.pc = c.halt → SS M s (.ret R [])
+
+/-- How many steps the source may take while the machine stays: to a call
+state, and from a node without code to the one that lies next, as often as
+nodes are left in the code of the function; and at a return the caller goes
+on at one of its nodes. -/
+def measure (a : Stk.State × Raw.Mem) : Nat :=
+  let left (x : Activation) : Nat :=
+    (Emit.orderOf x.fd.body).ord.size - (Emit.orderOf x.fd.body).posOf x.pc
+  match a.1 with
+  | .call .. => 0
+  | .run x _ _ => 1 + left x
+  | .ret _ (x :: _) => 2 + left x
+  | .ret _ [] => 0
 
 /-- The relation of pass 10, with start-up's slots `slots`. -/
 def Rel (slots : List Slot) (a : Stk.State × Raw.Mem) (s : State) : Prop :=

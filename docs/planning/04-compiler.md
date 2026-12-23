@@ -723,7 +723,9 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     do not matter.
   - *Save and restore.* The prologue's `addi tp, tp, S` is followed by
     `sd ra, R-W(tp)`, and the release before a `ret` is preceded by
-    `ld ra, R-W(tp)` (through `t4` if `R - W` does not fit 12 bits).
+    `ld ra, R-W(tp)`. Where `R - W` does not fit 12 bits, `lui t4` and
+    `add t4, t4, tp` come first and the access has the low 12 bits
+    (`Emit.through`), as for every far offset.
   - *The check.* Pass 10 checks each function, as pass 8 checks layouts.
     - The entry increments `tp` by `S`, at most the frame the platform
       charges the function's calls.
@@ -771,9 +773,14 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     - Loads and stores pick the width and the sign from the type.
   - *Control.*
     - *Fall-through.* A node ends with a jump to its successor, unless
-      the successor lies next. A node without instructions of its own
-      keeps its jump, so every node takes a step of the machine and the
-      simulation needs no stuttering there.
+      the successor lies next. A node that does nothing, such as a move
+      of a register to itself (`Emit.mvTo`) or an addition of 0 to `sp`,
+      has no code there and the address of its successor. The machine
+      stays while the source goes through such nodes, which is at most as
+      often as nodes are left in the order (`EmitProof.measure`,
+      `Follows`).
+    - *After a call.* The callee returns to the caller's next node where
+      that lies next, and to a jump to it otherwise (`RetTo`).
     - *Far jumps.* `jal` reaches ±1 MiB. In a function whose code is
       longer (`Emit.isFar`, measured with short jumps), every jump
       between nodes is `auipc t4` and `jalr x0, t4` instead, which reach

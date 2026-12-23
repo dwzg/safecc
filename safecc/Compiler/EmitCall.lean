@@ -4,10 +4,11 @@ import safecc.Compiler.EmitCopy
 /-!
 # Pass 10, emit: calls and returns
 
-A call (§6.5.2.2) is `jalr ra` through the register that holds the
-function's address, where a trampoline jumps to the function's entry; the
-caller's next node is the jump after the `jalr`, where its callee returns
-(§6.8.6.4p2) with `jalr x0, 0(ra)`.
+A call (§6.5.2.2) of a function by its name jumps to the function's entry
+(`Emit.callTo`); one through a pointer is `jalr ra` through the register
+that holds the function's address, where a trampoline jumps to the entry.
+The callee returns (§6.8.6.4p2) with `jalr x0, 0(ra)` to the caller's next
+node, or to a jump to it.
 -/
 
 namespace safecc.Compiler.EmitProof
@@ -24,13 +25,12 @@ section Resume
 
 variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
 
-/-- The caller resumes (§6.8.6.4p2): the jump where its callee returned
-goes to its node. -/
+/-- The caller resumes (§6.8.6.4p2): its callee returned to its node, or to
+a jump there. -/
 theorem sim_resume (H : Hyp t ctx c) {R : Raw.Regs} {a : Activation} {stk : List Activation}
     {M : Raw.Mem} {s : State} (hrel : Rel t ctx c B FB top S0 (.ret R (a :: stk), M) s)
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.ret R (a :: stk)) M = .ok (st', M')) :
-    ∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧
-      Rel t ctx c B FB top S0 (st', M') s' := by
+    Follows t ctx c V B FB top S0 (.ret R (a :: stk), M) (st', M') s := by
   simp only [Stk.step] at h
   obtain ⟨e1, e2⟩ := rpure_ok h
   subst st' M'
@@ -41,10 +41,16 @@ theorem sim_resume (H : Hyp t ctx c) {R : Raw.Regs} {a : Activation} {stk : List
   | @cons _ e r q _ bf r' hk hg hp hpc' hcl hra hrt =>
   subst hpc
   obtain ⟨hj, hpos, h4, hlt, htg, htg4⟩ := hrt
-  obtain ⟨k, x, hrun⟩ := run_jump (V := V) H.valid s hj hpos htg htg4
-  refine ⟨k, _, hrun, Rel.set_t4 ?_ x⟩
-  exact ⟨hmi, hmr, hev, .run (hk.mem fun _ _ _ => rfl) hg hp hpc' hfr (hrg.with_pc _)
-    rfl (fun h => by rw [hcl] at h; cases h) fun _ => ⟨htp, hra⟩⟩
+  have hrel : Rel t ctx c B FB top S0 (.run a R stk, M)
+      { s with pc := nodeAddr t ctx c a.fd bf a.pc } :=
+    ⟨hmi, hmr, hev, .run (hk.mem fun _ _ _ => rfl) hg hp hpc' hfr (hrg.with_pc _)
+      rfl (fun h => by rw [hcl] at h; cases h) fun _ => ⟨htp, hra⟩⟩
+  rcases hj with hj | hj
+  · obtain ⟨k, x, hrun⟩ := run_jump (V := V) H.valid s hj hpos htg htg4
+    exact .inl ⟨k, _, hrun, Rel.set_t4 hrel x⟩
+  · -- the callee returned to the node itself
+    rw [← hj] at hrel
+    exact .inr ⟨by simp only [measure]; omega, hrel⟩
 
 end Resume
 
@@ -88,30 +94,47 @@ theorem sim_callNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Li
   have h4 := hp.mod a.pc
   -- the call's instructions `is`, and the jump after them
   have key : ∀ (is : List Emit.Item),
-      trI t ctx c a.fd a.pc (.op (.call d fty f args) nx) = is ++ Emit.goto (far t ctx c a.fd) nx →
+      trI t ctx c a.fd a.pc (.op (.call d fty f args) nx) =
+        is ++ Emit.tail (far t ctx c a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) nx →
+      0 < is.length →
       (ItemsAt t ctx c a.fd bf s.pc is →
         CallAt t c fv R ({ a with pc := nx } :: stk) (s.pc + 4 * is.length) s) →
       Rel t ctx c B FB top S0 (.call fty fv R ({ a with pc := nx } :: stk), M1) s := by
-    intro is his hcall
-    have hia : ItemsAt t ctx c a.fd bf (nodeAddr t ctx c a.fd bf a.pc)
-        (is ++ Emit.goto (far t ctx c a.fd) nx) := his ▸ itemsAt_node H hp hc
-    rw [← hspc] at hia
+    intro is his hlen hcall
+    have hia := itemsAt_node H hp hc
+    rw [his, ← hspc] at hia
     have hgo := hia.drop
-    have hb1 := (hgo 0 (by rw [goto_length]; unfold Emit.gotoLen; split <;> decide)).2
+    have hb1 := (hia (is.length - 1) (by rw [List.length_append]; omega)).2
+    -- the callee returns to the next node, or to the jump to it
+    have hret : JumpAt t c (s.pc + 4 * is.length) (nodeAddr t ctx c a.fd bf nx) ∨
+        s.pc + 4 * is.length = nodeAddr t ctx c a.fd bf nx := by
+      cases hft : Emit.fallsTo (Emit.orderOf a.fd.body) a.pc nx with
+      | false =>
+        have hg : Emit.tail (far t ctx c a.fd) (Emit.fallsTo (Emit.orderOf a.fd.body) a.pc) nx =
+            Emit.goto (far t ctx c a.fd) nx := by simp [Emit.tail, hft]
+        rw [hg] at hgo
+        exact .inl (jumpAt_goto (fr := far t ctx c a.fd) hgo)
+      | true =>
+        obtain ⟨hnn, hits⟩ := its_get (t := t) (ctx := ctx) (c := c) hc
+        have hl : ((its t ctx c a.fd).getD a.pc []).length = is.length := by
+          rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hnn, hits, his]
+          simp [Emit.tail, hft]
+        have hfall := nodeAddr_fall (t := t) (ctx := ctx) (c := c) bf hft
+        rw [hl] at hfall
+        exact .inr (by rw [hspc, hfall])
     refine ⟨hmi, hmr, hev, .call (e := e + fsz a.fd) (r := s.pc + 4 * is.length)
       (q := q + ctx.platform.frame a.fd.name) ?_ hfr hrg htp0 (hcall fun j hj => by
         have := hia j (by rw [List.length_append]; omega)
         rwa [List.getElem_append_left hj] at this)⟩
     exact .cons (a := { a with pc := nx }) hk hg hp hnx hclx hra
-      ⟨jumpAt_goto (fr := far t ctx c a.fd) hgo, by omega, by omega, by omega,
-        hp.lt hnx, hp.mod nx⟩
+      ⟨hret, by omega, by omega, by omega, hp.lt hnx, hp.mod nx⟩
   cases f with
   | tmp f =>
     obtain ⟨S, -, -, hok, -⟩ := hg.node hc
     obtain ⟨hf, hfo⟩ := instrOk_regs hok (l := f)
       (by simp [Emit.regs, Allocate.Op.uses, Flat.Callee.temps])
     cases hfv
-    refine key [fixed (.jalr Emit.ra (reg f) 0)] rfl fun hi =>
+    refine key [fixed (.jalr Emit.ra (reg f) 0)] rfl (by simp) fun hi =>
       .inr (.inl ⟨f, hf, hfo, (view_low hf).symm, (hi 0 (by simp)).1, rfl, by omega⟩)
   | fn g =>
     -- the function's address and its entry
@@ -121,7 +144,8 @@ theorem sim_callNode (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : Li
     | some p =>
     simp only [hq] at hfv
     cases hfv
-    refine key (Emit.callTo c.farCall ((c.entries.lookup p.addr).getD 0)) ?_ fun hi =>
+    refine key (Emit.callTo c.farCall ((c.entries.lookup p.addr).getD 0)) ?_
+      (by unfold Emit.callTo; split <;> simp) fun hi =>
       .inr (.inr ⟨?_, by omega⟩)
     · show Emit.callTo c.farCall ((c.entries.lookup (((ctx.funPtrs.lookup g).map (·.addr)).getD 0)).getD 0) ++ _ = _
       rw [hq]; rfl
@@ -171,9 +195,8 @@ theorem retVal_some (ret : safecc.C.CType) {u : Nat} (s : State)
            extend_spec _ ha0 _ _ _ (by rw [hcx]; exact hx)]
          rfl)
   | _ =>
-    simp only [Emit.retVal, retBits, List.foldl_cons, List.foldl_nil, sexec, Rv.IOp.eval,
-      Int.add_zero]
-    rw [hcx, trunc_natCast, Nat.mod_eq_of_lt hx]
+    simp only [Emit.retVal, retBits]
+    exact mvTo_spec _ s ha0 (by rw [hcx]; exact hx)
 
 theorem retVal_none (ret : safecc.C.CType) (s : State) :
     (Emit.retVal t.xlen (Emit.envOf t ctx c) ret none).foldl (sexec (cfgOf t ctx c V)) s =
@@ -282,7 +305,7 @@ theorem retVal_noMem (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Optio
   · split
     · simp [isMem]
     · exact extend_noMem _ _ _ _ _
-    · simp [isMem]
+    · exact mvTo_noMem _ _
   · simp [isMem]
 
 theorem retVal_simple (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
@@ -292,7 +315,7 @@ theorem retVal_simple (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Opti
   · split
     · simp [simple]
     · exact extend_simple _ _ _ _ _
-    · simp [simple]
+    · exact mvTo_simple _ _
   · simp [simple]
 
 theorem instrOk_ret {X : Nat} {dm : safecc.C.DataModel} {B : Nat} {S : Int} {en : Bool}
@@ -349,7 +372,7 @@ theorem sim_retNode (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {a : Activat
   have hspv : s.get (reg Stk.sp) = p := by
     rw [hrg.regs _ sp_lt sp_owned, hsp]; exact bits_int hplt
   obtain ⟨v1, hv1⟩ := aluImm_spec (cfgOf t ctx c V) hx12 .add (d := reg Stk.sp)
-    (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
+    (reg_ne_zero sp_lt sp_owned) (reg_ne_t4 sp_lt sp_owned) (n : Int) s (by rw [hspv, hcx]; omega)
   rw [hspv, hcx, add_val hlt] at hv1
   generalize hs1 : (s.set Emit.t4 v1).set (reg Stk.sp) (p + n) = s1 at hv1
   -- the value
@@ -603,7 +626,7 @@ theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Na
     show (s.set Emit.t4 y).get Emit.ra = c.halt
     rw [St.get_set_ne ra_ne_t4, hra]
   · -- at the caller's `jalr`
-    have hr8 : s.pc + 8 < 2 ^ t.xlen := by
+    have hr8 : s.pc + 4 < 2 ^ t.xlen := by
       rcases hk.bounds.2.2 with ⟨-, -, h0, -⟩ | ⟨-, z, hrt⟩
       · omega
       · have := hrt.2.2.2.1; omega
@@ -631,7 +654,7 @@ theorem sim_callState (H : Hyp t ctx c) (Ly : Lay t ctx c V B FB top) {base : Na
   · -- at a call of the function's entry
     rw [hen, Option.getD_some] at hcs
     have hcs : CallsAt c s.pc (nodeAddr t ctx c fd bf fd.body.entry) r := hcs
-    have hr4 : r + 4 < 2 ^ t.xlen := by
+    have hr4 : r < 2 ^ t.xlen := by
       rcases hk.bounds.2.2 with ⟨-, -, h0, -⟩ | ⟨-, z, hrt⟩
       · rcases hcs with ⟨-, rfl⟩ | ⟨-, -, rfl⟩ <;> omega
       · exact hrt.2.2.2.1

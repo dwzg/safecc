@@ -107,12 +107,6 @@ structure Asm (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (V : Nat �
   link : ∃ CB, Emit.link t ctx (fun id => S0[id]?.map (·.base)) CB c.halt = .ok c
   good : ∀ id f, (id, f) ∈ ctx.funcs → Good t ctx B f
 
-/-- Call states come first: the step to one stutters. -/
-def measure (a : Stk.State × Raw.Mem) : Nat :=
-  match a.1 with
-  | .call .. => 0
-  | _ => 1
-
 theorem of_strict {S : Stk.State} {M : Raw.Mem} {a' : Stk.State × Raw.Mem}
     (h : (Stk.strictLts ctx).step (S, M) = .ok a') : Stk.step ctx S M = .ok a' := by
   simp only [Stk.strictLts] at h
@@ -123,13 +117,12 @@ theorem of_strict {S : Stk.State} {M : Raw.Mem} {a' : Stk.State × Raw.Mem}
     · cases h
   · cases h
 
-/-- One step of the source: the machine follows, or the source moves to a
-call state while the machine stays. -/
+/-- One step of the source: the machine follows, or stays while the source
+stutters. -/
 theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {s : State}
     (hab : Rel t ctx c B FB top S0 (S, M) s) {a' : Stk.State × Raw.Mem}
     (h : Stk.step ctx S M = .ok a') :
-    (∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧ Rel t ctx c B FB top S0 a' s') ∨
-      (measure a' < measure (S, M) ∧ Rel t ctx c B FB top S0 a' s) := by
+    Follows t ctx c V B FB top S0 (S, M) a' s := by
   obtain ⟨S', M'⟩ := a'
   cases S with
   | run act R stk =>
@@ -137,7 +130,7 @@ theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {
     | none => simp only [Stk.step, hc] at h; cases h
     | some i =>
       cases i with
-      | jump n nx => exact .inl (sim_jump A.hyp hab hc h)
+      | jump n nx => exact sim_jump A.hyp hab hc h
       | op o nx =>
         by_cases hcall : ∃ d fty f args, o = .call d fty f args
         · obtain ⟨d, fty, f, args, rfl⟩ := hcall
@@ -145,17 +138,17 @@ theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {
           simp only [Stk.step, hc] at h
           obtain ⟨fv, M1, -, h⟩ := StackProof.rbind_ok h
           obtain ⟨rfl, rfl⟩ := rpure_ok h
-          exact .inr ⟨Nat.zero_lt_one, hr⟩
+          exact .inr ⟨by simp only [measure]; omega, hr⟩
         · have hnc : FrameProof.NotCall o := by
             cases o <;> first | trivial | exact absurd ⟨_, _, _, _, rfl⟩ hcall
-          exact .inl (sim_nc A.hyp A.target A.lay hab hc hnc h)
+          exact sim_nc A.hyp A.target A.lay hab hc hnc h
       | cond u s1 s2 => exact .inl (sim_cond A.hyp hab hc h)
       | jumpTable u cs d => exact .inl (sim_jumpTable A.hyp hab hc h)
-      | alloc n nx => exact .inl (sim_alloc A.hyp hab hc h)
+      | alloc n nx => exact sim_alloc A.hyp hab hc h
       | ret n tr => exact .inl (sim_retNode A.hyp A.lay hab hc h)
-      | copy dst src n nx => exact .inl (sim_copy A.hyp A.lay hab hc h)
-      | ldf d off nx => exact .inl (sim_ldf A.hyp A.target A.lay hab hc h)
-      | stf off x nx => exact .inl (sim_stf A.hyp A.target A.lay hab hc h)
+      | copy dst src n nx => exact sim_copy A.hyp A.lay hab hc h
+      | ldf d off nx => exact sim_ldf A.hyp A.target A.lay hab hc h
+      | stf off x nx => exact sim_stf A.hyp A.target A.lay hab hc h
       | unreachable => simp only [Stk.step, hc] at h; cases h
       | exit =>
         obtain ⟨TB, hl⟩ := A.link
@@ -166,7 +159,7 @@ theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {
   | ret R stk =>
     cases stk with
     | nil => simp only [Stk.step] at h; cases h
-    | cons a stk => exact .inl (sim_resume A.hyp hab h)
+    | cons a stk => exact sim_resume A.hyp hab h
 
 end Steps
 
