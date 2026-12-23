@@ -172,6 +172,14 @@ was written to exercise the compiler's corners, one feature test per
 file, and a single feature outside the fragment puts a whole file
 outside.
 
+On RV32 the hypotheses include that the lowering of 64-bit integers is proved
+for the program (\cref{sec:wide}). There \runDefinedInsideThirtyTwo{} of the
+\runDefined{} programs with defined behaviour are inside, and
+\runOrdinaryInsideThirtyTwo{} of the \runOrdinary{} of
+\lean{tests/Run/ordinary}
+(\lean{paper/generated/fragment-rv32.txt} names those that are inside on one
+target only).
+
 \paragraph{Ordinary programs.} To measure the fragment on code of
 another kind, the directory \lean{tests/Run/ordinary} holds \runOrdinary{} programs of
 the kind textbooks have, written by the agent for this measurement:

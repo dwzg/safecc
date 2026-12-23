@@ -26,6 +26,8 @@ git ls-files 'tests/Run/*.c' 'tests/Run/**/*.c' | sort -u >"$tmp/run.txt"
 echo "paper-numbers: checking $(wc -l <"$tmp/run.txt" | tr -d ' ') programs of tests/Run" >&2
 # shellcheck disable=SC2046
 .lake/build/bin/paper-fragment $(cat "$tmp/run.txt") >"$tmp/fragment.tsv"
+# shellcheck disable=SC2046
+.lake/build/bin/paper-fragment --rv32 $(cat "$tmp/run.txt") >"$tmp/fragment32.tsv"
 # Why each program is outside the fragment: the first hypothesis that
 # fails and, for lunit, the first construct the surface semantics rejects
 # (paper/tools/Why.lean, a diagnostic twin of lunit; not verified).
@@ -245,6 +247,18 @@ m("runDefined", fmt(len(dfn)))
 m("runDefinedInside", fmt(sum(1 for _, b in dfn if inside(b))))
 m("runDefinedCompile", fmt(sum(1 for _, b in dfn if all(b[:4]))))
 m("runDefinedLunit", fmt(sum(1 for _, b in dfn if b[6])))
+# The same on RV32, where the lowering of 64-bit integers has to be proved too.
+in32 = {}
+for l in open(f"{tmp}/fragment32.tsv", encoding="utf-8"):
+    p, *bits = l.rstrip("\n").split("\t")
+    in32[p] = all(int(x) for x in bits[:6])
+m("runDefinedInsideThirtyTwo", fmt(sum(1 for p, _ in dfn if in32[p])))
+m("runOrdinaryInsideThirtyTwo", fmt(sum(1 for p, _ in rows if sub(p) == "ordinary" and in32[p])))
+only = sorted(p for p, b in dfn if inside(b) != in32[p])
+with open("paper/generated/fragment-rv32.txt", "w", encoding="utf-8") as fh:
+    fh.write("# Programs with defined behaviour that are inside the fragment on one target only.\n")
+    for p in only:
+        fh.write(f"{p}\t{'RV32' if in32[p] else 'RV64'}\n")
 m("runTrap", fmt(len(groups.get("trap", []))))
 m("runTrapInside", fmt(sum(1 for b in groups.get("trap", []) if inside(b))))
 rej = [(p, b) for p, b in rows if "/reject" in p and "safe/" not in p]
