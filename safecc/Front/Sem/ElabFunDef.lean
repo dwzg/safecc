@@ -348,7 +348,7 @@ theorem lparam_cases {st : String → Option (CompositeKind × String)}
           ladjust (ptrDecl (t0, c0) ptrs) = some xt.2.1 ∧
           lqual (ptrDecl (t0, c0) ptrs) = ⟨xt.2.2, false⟩) ∨
         ∃ d q sz e len, p = .mk specs (.mk ptrs (.array d q sz)) ∧
-          scalarTy (ptrDecl (t0, c0) ptrs).1 = true ∧
+          parElTy (ptrDecl (t0, c0) ptrs).1 = true ∧
           ldirect (lsize dm ec) (ptrDecl (t0, c0) ptrs).1 (pstatic (.array d q sz)) =
             some (xt.1, .array e len) ∧
           xt.2.1 = .pointer (ptrDecl (t0, c0) ptrs).2.quals e ∧

@@ -378,14 +378,14 @@ def lsizeT (σ : PEnv) (e : Ast.Expr) : Option Int := (litSize e).or ((iceT dm �
 /-- The type of a parameter declared with the type `tc.1` and the
 qualifiers `tc.2` (§6.7.6.3p7), without its own qualifiers, which are not part
 of the type of the function (§6.7.6.3p15; `lqual`): an array type (named by a typedef name,
-§6.7.8p3), of elements of an integer or pointer type, is adjusted to a
+§6.7.8p3), also of arrays, structures or unions, is adjusted to a
 pointer to the element type, with the qualifiers of the array's elements
 (§6.7.3p9), the pointer itself not qualified; a
 function type (named by a typedef name) is adjusted to a pointer to the
 function type (§6.7.6.3p8);
 another type is the type of the parameter. -/
 def ladjust : CType × Qual → Option CType
-  | (.array e _, c) => if scalarTy e then some (.pointer c.quals e) else none
+  | (.array e _, c) => some (.pointer c.quals e)
   | (.function r ps v, c) => if c ≠ {} then none else some (.pointer {} (.function r ps v))
   | (t, _) => some t
 
@@ -409,6 +409,14 @@ def voidSpecs : List Ast.Spec → Bool
   | [.prim "void"] => true
   | _ => false
 
+/-- Whether a parameter of a function may be declared as an array of
+elements of the type `t` in the fragment (§6.7.6.2p1): of a scalar type, or
+of arrays of a known size, as a typedef name may name them (§6.7.8p3). An
+array type of unknown size is incomplete (§6.7.6.2p4). -/
+def parElTy : CType → Bool
+  | .array _ n => n != 0
+  | t => scalarTy t
+
 /-- The size of the array declarator of a parameter of a function
 declarator that is not part of a definition (§6.7.6.2p1): none, or an
 integer constant (`litSize`, §6.4.4.1) greater than zero. -/
@@ -424,8 +432,8 @@ whose qualifiers are `const` (`ptrDecl`), either
   gives; or
 * an array declarator of the identifier, or of none, without
   qualifiers, of a size that is none or an integer constant greater than
-  zero (`protoSize`), whose elements are of an integer or pointer type:
-  the parameter is adjusted to a pointer to the element type, not
+  zero (`protoSize`), whose elements are of a scalar type or arrays
+  (`parElTy`): the parameter is adjusted to a pointer to the element type, not
   `const`-qualified (§6.7.6.3p7), so `int []` declares an `int *`.
 The identifier, if any, has function prototype scope (§6.2.1p4) and does
 not matter. -/
@@ -437,7 +445,7 @@ def lprotoParam (st : String → Option (CompositeKind × String)) (td : String 
       if ptrs.all (·.all (· == "const")) then ladjust (ptrDecl tc0 ptrs) else none
     | .array (.ident _) [] sz, some tc0 | .array .none [] sz, some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && scalarTy tc.1 && protoSize sz then
+      if ptrs.all (·.all (· == "const")) && parElTy tc.1 && protoSize sz then
         some (.pointer tc.2.quals tc.1)
       else none
     | _, _ => none
