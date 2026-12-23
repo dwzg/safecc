@@ -150,16 +150,33 @@ def cstOp : Ast.BinOp → Option DataModel.ArithOp
   | .bxor => some .bxor | .bor => some .bor
   | _ => none
 
-/-- The floating type that a type name of one specifier names. -/
-def castFlt : Ast.TypeName → Option FloatKind
-  | .mk [.prim "float"] (.mk [] .none) => some .float
-  | .mk [.prim "double"] (.mk [] .none) => some .double
+/-- The arithmetic types that `fcVal` converts to, by their type
+specifiers (§6.7.2p2). -/
+def castPrims : List (List String × CType) := [
+  (["float"], .float .float), (["double"], .float .double),
+  (["_Bool"], .int .bool), (["char"], .int .char),
+  (["signed", "char"], .int .schar), (["unsigned", "char"], .int .uchar),
+  (["short"], .int .short), (["unsigned", "short"], .int .ushort),
+  (["int"], .int .int), (["signed"], .int .int), (["unsigned"], .int .uint), (["unsigned", "int"], .int .uint),
+  (["long"], .int .long), (["unsigned", "long"], .int .ulong),
+  (["long", "long"], .int .llong), (["unsigned", "long", "long"], .int .ullong)]
+
+/-- The names of the type specifiers `ss`, if all are keywords of
+arithmetic types. -/
+def primNames : List Ast.Spec → Option (List String)
+  | [] => some []
+  | .prim k :: ss => (primNames ss).map (k :: ·)
+  | _ => none
+
+/-- The arithmetic type that a type name of such specifiers names. -/
+def castNum : Ast.TypeName → Option CType
+  | .mk ss (.mk [] .none) => (primNames ss).bind fun ks => castPrims.lookup ks
   | _ => none
 
 /-- **The value of an expression that is built from constants** (§6.6p8):
 integer, character and floating constants (§6.4.4), in parentheses, with
-unary `+` and `-`, the binary arithmetic operators, and casts to `float`
-and `double`. -/
+unary `+` and `-`, the binary arithmetic operators, and casts to the
+arithmetic types that a list of keywords names (`castPrims`). -/
 def fcVal : Ast.Expr → Option CstV
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (.int k v) else none
   | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
@@ -173,8 +190,8 @@ def fcVal : Ast.Expr → Option CstV
     | some aop, some x, some y => CstV.arith dm aop x y
     | _, _, _ => none
   | .cast tn e =>
-    match castFlt tn with
-    | some k => (fcVal e).bind (·.conv dm (.float k))
+    match castNum tn with
+    | some t => (fcVal e).bind (·.conv dm t)
     | none => none
   | _ => none
 

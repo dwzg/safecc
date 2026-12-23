@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Sem.ElabPEffBase
+import safecc.Front.Sem.ElabPure
 import safecc.Front.Sem.ElabValMem
 import safecc.Front.Sem.ElabLit
 
@@ -1617,15 +1617,32 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl,
               (QR.assignOp (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)
               (fun _ => rfl)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
-            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh,
+            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh, fltConv,
               SV.toInt_int] using hx
           · simp only [↓reduceIte, hd]
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl,
               (QR.assignOp (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)
               (fun h => by rw [hsh] at h; cases h)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
-            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh,
+            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh, fltConv,
               SV.toInt_int] using hx
+        · -- a floating right operand (§6.3.1.4p1, §6.3.1.8)
+          rename_i kr hvt
+          split at ht
+          rotate_left
+          · cases ht
+          rename_i hfa
+          cases ht
+          rw [← hvt] at hfa
+          exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
         · cases ht
+      · -- an object of a floating type (§6.5.16.2p2, p3)
+        rename_i aop k cr haop hpl hpr
+        split at ht
+        rotate_left
+        · cases ht
+        rename_i hfa
+        cases ht
+        exact elab_fltAsg hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hpl hpr hfa he
       · rename_i aop q t' cr haop hpl hpr
         split at ht
         · rename_i has
@@ -1663,11 +1680,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             · simp only [reduceCtorEq, ↓reduceIte]
               refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 ev2).mono
                 fun m _ x m' fp hx => ⟨fp, ?_⟩
-              simpa [qrun, qval, hop, haop, hpl, qupd] using hx
+              simpa [qrun, qval, hop, haop, hpl, hpr, hvt, fltConv, qupd] using hx
             · simp only [↓reduceIte]
               refine (QR.ptrAssignSub (q := q) hs hc hsz' hpos t2 ev1 ev2).mono
                 fun m _ x m' fp hx => ⟨fp, ?_⟩
-              simpa [qrun, qval, hop, haop, hpl, qupd] using hx
+              simpa [qrun, qval, hop, haop, hpl, hpr, hvt, fltConv, qupd] using hx
           · cases ht
         · cases ht
       · cases ht
@@ -1690,8 +1707,16 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
         refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
-        simpa [qrun, qstore_qmap, hpl, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
+        simpa [qrun, qstore_qmap, hpl, fltTyp, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
           using hx
+    · -- an object of a floating type: `E += 1` or `E -= 1` (§6.5.3.1p2)
+      rename_i k hpl
+      split at ht
+      rotate_left
+      · cases ht
+      rename_i hpu
+      cases ht
+      exact elab_fltPre hs hc (fun e n' _ => elab_peff hs hc e n') ha hpl hpu he
     · rename_i q t' hpl
       simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨hot, rfl⟩ := ht
@@ -1713,7 +1738,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [t1]
         simp only [reduceCtorEq, ↓reduceIte]
         refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+        simpa [qrun, hpl, fltTyp, qupd, SV.toInt_int, pure, Except.pure] using hx
       · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inr rfl) he
         refine ⟨k1, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
@@ -1721,7 +1746,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [↓reduceIte]
         refine (QR.ptrAssignSub (q := q) (v2 := { e := .intConst .int 1, t := tInt }) hs hc hsz'
           hpos rfl ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+        simpa [qrun, hpl, fltTyp, qupd, SV.toInt_int, pure, Except.pure] using hx
     · -- a bit-field: `E += 1` or `E -= 1` (§6.5.3.1p2)
       rename_i hnl
       split at ht
@@ -1842,7 +1867,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [t1]
         simp only [reduceCtorEq, ↓reduceIte]
         refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+        simpa [qrun, hpl, fltTyp, qupd, SV.toInt_int, pure, Except.pure] using hx
       · obtain ⟨rfl, rfl⟩ := assignOpEV_ptr (rk := .int) hs (ha.keep k1) t1 hot vol1 rfl
           (Or.inr rfl) he
         refine ⟨k1, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
@@ -1850,7 +1875,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [↓reduceIte]
         refine (QR.ptrAssignSub (q := q) (v2 := { e := .intConst .int 1, t := tInt }) hs hc hsz'
           hpos rfl ev1 evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-        simpa [qrun, hpl, qupd, SV.toInt_int, pure, Except.pure] using hx
+        simpa [qrun, hpl, fltTyp, qupd, SV.toInt_int, pure, Except.pure] using hx
     · -- a bit-field (§6.5.2.4p2)
       split at ht
       · rename_i kq hq

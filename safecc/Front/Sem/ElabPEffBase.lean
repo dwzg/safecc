@@ -3325,6 +3325,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       split at h
       · cases h; exact (qty_wf l hl : objTy _ _ = true)
       · cases h
+    · rename_i hl
+      split at h
+      · cases h; exact (qty_wf l hl : objTy _ _ = true)
+      · cases h
     · split at h
       · cases h; rfl
       · cases h
@@ -4762,19 +4766,77 @@ theorem fpConv_const (hs : PSane dm) {t : CType} {c0 c' : CstV} {r : Mem → Exc
 
 theorem cstOp_eq (op : Ast.BinOp) : cstOp op = arithOf op := by cases op <;> rfl
 
-theorem castFlt_ty {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
-    {tn : Ast.TypeName} {k : FloatKind} (h : castFlt tn = some k) :
-    ltyName st td tn = some (.float k) ∧ fragFlt k = true := by
-  unfold castFlt at h
-  have e1 : primTy ["float"] = some (.float .float) := by decide
-  have e2 : primTy ["double"] = some (.float .double) := by decide
-  split at h <;> cases h <;>
-    simp [ltyName, lbaseP, lbase, primSpecs, e1, e2, ptrDecl, fragFlt]
+theorem qmap_const {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV} {m : Mem} {v w : SV}
+    (h : r m = .ok (v, m, {})) (hg : g m v = .ok w) : qmap r g m = .ok (w, m, {}) := by
+  simp [qmap, h, hg, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
+
+theorem primNames_specs : ∀ {ss : List Ast.Spec} {ks : List String}, primNames ss = some ks →
+    primSpecs ss = some (ks, false)
+  | [], ks, h => by cases h; rfl
+  | .prim k :: ss, ks, h => by
+    simp only [primNames, Option.map_eq_some_iff] at h
+    obtain ⟨ks', h', rfl⟩ := h
+    simp [primSpecs, primNames_specs h']
+  | .storage _ :: _, _, h | .qual _ :: _, _, h | .func _ :: _, _, h | .su .. :: _, _, h | .suRef .. :: _, _, h
+  | .enum .. :: _, _, h | .enumRef _ :: _, _, h | .typedefName _ :: _, _, h | .alignasT _ :: _, _, h
+  | .alignasE _ :: _, _, h => by simp [primNames] at h
+
+theorem lookup_memP {α β : Type} [BEq α] [LawfulBEq α] {a : α} {b : β} :
+    ∀ {l : List (α × β)}, l.lookup a = some b → (a, b) ∈ l
+  | (x, y) :: l, h => by
+    simp only [List.lookup] at h
+    split at h
+    · rename_i he; cases h; rw [eq_of_beq he]; exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (lookup_memP h)
+
+theorem castPrims_ty : ∀ x ∈ castPrims, primTy x.1 = some x.2 := by decide +kernel
+
+theorem castNum_ty {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Bool)}
+    {tn : Ast.TypeName} {t : CType} (h : castNum tn = some t) :
+    ltyName st td tn = some t ∧ ArithTy t := by
+  unfold castNum at h
+  split at h
+  · rename_i ss
+    obtain ⟨ks, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+    have h3 := castPrims_ty _ (lookup_memP h2)
+    refine ⟨by simp [ltyName, lbaseP, lbase, primNames_specs h1, h3, ptrDecl], ?_⟩
+    simp only [primTy] at h3
+    split at h3
+    · cases h3; exact .inl ⟨_, rfl⟩
+    · split at h3
+      · rename_i k _
+        split at h3
+        · rename_i hk; cases h3; exact .inr ⟨_, rfl, hk⟩
+        · cases h3
+      · cases h3
+  · cases h
 
 theorem qval_rv {e : Ast.Expr} {t : CType} (hq : qty dm σ e = some (.rv t)) {m : Mem} {v : SV}
     (h : qrun dm σ m e = .ok (v, m, {})) : (qrun dm σ m e >>= qconv dm σ (qty dm σ e)) = .ok (v, m, {}) := by
   rw [h, hq]
   simp [qconv, lconv, rdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
+
+/-- A cast between arithmetic types, one of them a floating type
+(`castRun`). -/
+theorem castRun_flt {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} {c : Option Cl}
+    {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} (hl : ltyName σ.stags σ.tds tn = some t)
+    (hc : c.map Cl.vt = some vt) (hf : fltConv t vt = true) :
+    castRun dm (σ.fpAt dm e) tn c r m = fpConv dm (σ.fpAt dm e).fst t vt r m := by
+  have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
+  unfold castRun
+  rw [hl', hc]
+  cases t <;> cases vt <;> simp_all [fltConv]
+
+/-- The storage of operations on floating types does not matter to another
+cast. -/
+theorem castRun_nf {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} (hl : ltyName σ.stags σ.tds tn = some t)
+    {c : Option Cl} (hc : c.map Cl.vt = some vt) (hf : fltConv t vt = false)
+    {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} :
+    castRun dm (σ.fpAt dm e) tn c r m = castRun dm σ tn c r m := by
+  have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
+  unfold castRun
+  rw [hl', hl, hc]
+  cases t <;> cases vt <;> first | rfl | cases hf
 
 /-- **A constant that is computed at translation is what the semantics
 gives** (`fcVal`, §6.6p2): the type and the value of the expression, which
@@ -4972,25 +5034,49 @@ theorem fcVal_run (hs : PSane dm) : ∀ (e : Ast.Expr) {c : CstV}, fcVal dm e = 
     split at h
     rotate_left
     · cases h
-    rename_i k hk
+    rename_i t hk
     obtain ⟨c0, hc0, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨h1, h2, h3, h4⟩ := fcVal_run hs e hc0
-    obtain ⟨hl, hkf⟩ := castFlt_ty (st := σ.stags) (td := σ.tds) hk
-    have hfc : fltConv (.float k) c0.ty = true := by
-      rcases h3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> rfl
-    have h6 := fun m => fpConv_const (m := m) (r := fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)) hs hfc (qval_rv h1 (h4 m)) h
-    have hty := (h6 (Mem.empty 64)).2.1
-    refine ⟨?_, (h6 (Mem.empty 64)).2.2 h2, .inr ⟨k, hty, hkf⟩, fun m => ?_⟩
-    · rw [qty_cast, hty]
-      simp only [castCl, hl, h1, Cl.vt]
-      rcases h3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> simp [hkf]
-    · rw [qrun_cast]
-      have hst : (σ.fpAt dm e).fst = noSt := by simp [PEnv.fpAt, hc0]
-      have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some (.float k) := hl
-      simp only [castRun, hl', h1, Option.map_some, Cl.vt, hfc, ↓reduceIte, hst]
-      have := (h6 m).1
-      simp only [h1] at this
-      exact this
+    obtain ⟨hl, hta⟩ := castNum_ty (st := σ.stags) (td := σ.tds) hk
+    have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
+    by_cases hfc : fltConv t c0.ty = true
+    · -- a floating type (§6.3.1.4, §6.3.1.5)
+      have h6 := fun m => fpConv_const (m := m) (r := fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)) hs hfc
+        (qval_rv h1 (h4 m)) h
+      have hty := (h6 (Mem.empty 64)).2.1
+      refine ⟨?_, (h6 (Mem.empty 64)).2.2 h2, by rw [hty]; exact hta, fun m => ?_⟩
+      · rw [qty_cast, hty]
+        simp only [castCl, hl, h1, Cl.vt]
+        rcases hta with ⟨i, rfl⟩ | ⟨i, rfl, hi⟩ <;> rcases h3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] <;> simp [*]
+      · rw [qrun_cast]
+        have hst : (σ.fpAt dm e).fst = noSt := by simp [PEnv.fpAt, hc0]
+        have := (h6 m).1
+        rw [castRun_flt hl (by rw [h1]; rfl) hfc, hst]
+        exact this
+    · -- integer types (§6.3.1.3)
+      replace hfc : fltConv t c0.ty = false := by simpa using hfc
+      obtain ⟨k, rfl⟩ : ∃ k, t = .int k := by
+        rcases hta with h | ⟨i, rfl, -⟩
+        · exact h
+        · rcases h3 with ⟨_, h⟩ | ⟨_, h, -⟩ <;> rw [h] at hfc <;> cases hfc
+      cases c0 with
+      | flt => cases hfc
+      | int k0 x =>
+      have hc : c = .int k (dm.convert k x) := by
+        simp only [CstV.conv, CstV.ty, convOp] at h
+        by_cases hkk : k0 = k
+        · subst hkk
+          simp only [↓reduceIte, Option.some.injEq] at h
+          rw [← h, inRange_convert hs h2]
+        · simp only [CType.int.injEq, hkk, ↓reduceIte, Option.some.injEq] at h
+          exact h.symm
+      subst hc
+      refine ⟨?_, dm.convert_inRange _ _ (hs.sane.width _), .inl ⟨k, rfl⟩, fun m => ?_⟩
+      · rw [qty_cast]; simp [castCl, hl, h1, Cl.vt, CstV.ty]
+      · rw [qrun_cast, castRun_nf hl (by rw [h1]; rfl) hfc]
+        have := qval_rv h1 (h4 m)
+        simp only [castRun, hl, h1, Option.map_some, Cl.vt, CstV.ty] at this ⊢
+        exact qmap_const this rfl
   | .ident _, _, h | .string _, _, h | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h
   | .index .., _, h | .call .., _, h | .member .., _, h | .postfix .., _, h | .prefix .., _, h
   | .assign .., _, h | .cond .., _, h | .comma .., _, h | .compound .., _, h | .generic .., _, h => by
@@ -5021,28 +5107,6 @@ theorem arithTy_obj {E : TypeEnv} {t vt : CType} (hf : fltConv t vt = true) (ht 
 theorem arithTy_flt {t vt : CType} (hf : fltConv t vt = true) (ht : objTy σ.tags t = true)
     (hv : objTy σ.tags vt = true) :
     ArithTy t ∧ ArithTy vt ∧ ((∃ k, t = .float k) ∨ ∃ k, vt = .float k) := arithTy_obj hf ht hv
-
-/-- A cast between arithmetic types, one of them a floating type
-(`castRun`). -/
-theorem castRun_flt {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} {c : Option Cl}
-    {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} (hl : ltyName σ.stags σ.tds tn = some t)
-    (hc : c.map Cl.vt = some vt) (hf : fltConv t vt = true) :
-    castRun dm (σ.fpAt dm e) tn c r m = fpConv dm (σ.fpAt dm e).fst t vt r m := by
-  have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
-  unfold castRun
-  rw [hl', hc]
-  cases t <;> cases vt <;> simp_all [fltConv]
-
-/-- The storage of operations on floating types does not matter to another
-cast. -/
-theorem castRun_nf {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} (hl : ltyName σ.stags σ.tds tn = some t)
-    {c : Option Cl} (hc : c.map Cl.vt = some vt) (hf : fltConv t vt = false)
-    {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} :
-    castRun dm (σ.fpAt dm e) tn c r m = castRun dm σ tn c r m := by
-  have hl' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some t := hl
-  unfold castRun
-  rw [hl', hl, hc]
-  cases t <;> cases vt <;> first | rfl | cases hf
 
 /-- An operator on operands of floating types is `fltOps`, or `&&` or
 `||`. -/

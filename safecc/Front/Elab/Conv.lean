@@ -1358,7 +1358,8 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   let new (cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then return ← bitAssign l new post
   if l.volatile then return ← volatileUpdate post l new
-  let (pre, lv) ← onceLv l
+  -- an lvalue without side effects is evaluated twice (§6.5.16.2p3)
+  let (pre, lv) ← (if effectFree l.e then pure (none, l.e) else onceLv l : E (Option Expr × Expr))
   let cur ← rval { e := lv, t := l.t, lv := true }
   let body ← (if post then do
       let old ← tempVar l.t
@@ -1373,7 +1374,9 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
 def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   requireModifiable l
   let dm := (← get).dm
-  if isFloat l.t || (isInt l.t && isFloat r.t) then return ← fpAssignOp op post l r
+  if isFloat l.t || (isInt l.t && isFloat r.t) then
+    -- the right operand of `++` and `--` is the constant 1 (§6.5.3.1p2)
+    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) }
   match l.t with
   | .int lk =>
     if l.bits.isSome then

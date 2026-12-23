@@ -131,13 +131,27 @@ gives (§6.4.4.2). An operation the elaborator computes uses no storage.
 The semantics says which operations those are; the choice is the
 implementation's (§6.6p5). They are those of the expressions built from
 constants alone: integer, character and floating constants, parentheses,
-unary `+` and `-`, the binary arithmetic operators, casts to `float` and
-`double`, and a conversion of such an expression as if by assignment
+unary `+` and `-`, the binary arithmetic operators, casts to arithmetic
+types named by keywords, and a conversion of such an expression as if by assignment
 (`fcVal`, `safecc.Front.Sem.Cst`, a function on the source without a
 scope). The elaborator uses the same function (`EV.src`), and `fcVal_run`
 proves that its value is the one the semantics gives. An operation without
 a value, `(int)3e9` say, is not computed: it is left to the run, where it
 is undefined.
+
+### Compound assignment
+
+`E1 op= E2` with a floating operand is `E1 = E1 op E2` (§6.5.16.2p3):
+the semantics says it so (`fpAsg`), for an `E1` whose form shows that it
+has no side effect (`pureE`: identifiers, integer constants, members,
+subscripts, `*`, and the binary arithmetic operators). That `E1` is evaluated twice then makes no
+difference. The elaborator evaluates the core lvalue twice too, where it
+has no effect (`effectFree`); before, it kept the address in a temporary
+object, which is an object that the source does not have. `elab_free`
+proves that the elaborator gives an `effectFree` lvalue for a `pureE`
+one. `++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of
+`E++` is the old one, which the elaborator keeps in a temporary object:
+not in the fragment yet; it could use `.scratch`, as for a bit-field.
 
 ### The linked program
 
@@ -179,10 +193,7 @@ In this order, one commit per proved step:
 
 Left out: complex types (`__STDC_NO_COMPLEX__`), `<fenv.h>` and
 floating-point exceptions (not in a freestanding implementation, §4p6),
-`volatile` floating objects, and a compound assignment that needs a
-temporary object (a floating object with an integer on the right that is
-computed in the floating type and converted back), until the elaborator
-keeps the value in `.scratch`.
+and `volatile` floating objects.
 
 ## State
 
@@ -197,7 +208,8 @@ keeps the value in `.scratch`.
 | `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
-| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators and casts to `float` and `double` |
-| Compound assignment, `++` and `--` | open |
-| Constant expressions with enumeration constants, `sizeof`, comparisons, `?:` or casts to an integer type, and a floating operand | open |
+| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators and casts to arithmetic types named by keywords |
+| Compound assignment, prefix `++` and `--` | done, for an lvalue without side effects |
+| Postfix `++` and `--`; a compound assignment to an lvalue with side effects | open |
+| Constant expressions with enumeration constants, `sizeof`, comparisons or `?:`, and a floating operand | open |
 | `long double` | open |

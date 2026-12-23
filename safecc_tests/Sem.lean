@@ -5161,4 +5161,58 @@ int main(void) {
 #guard lunitOf "static double d = -1 / 4.0 + 2, e = 3; static float f = 0.1; static int i = 2.9; int main(void) { return i; }" == some ["main"]
 #guard coreRunF "static double d = -1 / 4.0 + 2, e = 3; static float f = 0.1; static int i = 2.9; int main(void) { return (d == 1.75) + (e == 3) * 2 + (f == 0.1f) * 4 + i * 8; }" == some 23
 
+-- compound assignment with a floating operand (§6.5.16.2p3): to an object
+-- of an integer type, computed in the floating type and converted
+def fltAsgs : List (String × Int) := [
+  ("(argc += 2.7, argc *= 2.6, argc -= 0.5f, argc)", 4),
+  ("(argc += 1.0 / 3, argc += 0.9, argc)", 0),
+  ("(int)3.7 + (int)(-2.5 * 2) + (unsigned char)200.9f / 100", 0)]
+#guard fltAsgs.all fun (e, v) =>
+  let src := "int main(int argc, char **argv) { return " ++ e ++ "; }"
+  mainRet src noSt == some v && coreRunF src == some v
+-- to an object `d` of the type `double`, 1.5 before
+def md : Mem × Pointer :=
+  match (Mem.empty 64).alloc .object 8 8 false (Mem.encodeInt 8 0x3ff8000000000000) with
+  | some (m, i) => (m, ⟨.alloc i, (m.allocs.getD i default).base⟩)
+  | none => (Mem.empty 64, default)
+def σd : PEnv := { (σp.bind "d" (.obj (.float .double) false md.2)) with fst := noSt }
+/-- The encoding of the value of the expression and of `d` after it. -/
+def dval (e : Ast.Expr) : Option (Nat × Nat) :=
+  match qval dm σd md.1 e with
+  | .ok (v, m, _) => match qval dm σd m (.ident "d") with
+    | .ok (w, _, _) => some (v.toBits, w.toBits)
+    | .error _ => none
+  | .error _ => none
+def fl (s : String) : Ast.Expr := .const (.float s)
+#guard dval (.assign "+=" (.ident "d") (c 1)) == some (0x4004000000000000, 0x4004000000000000)
+#guard dval (.assign "*=" (.ident "d") (fl "0.1f")) == some (0x3fc3333338000000, 0x3fc3333338000000)
+#guard dval (.prefix false (.ident "d")) == some (0x4004000000000000, 0x4004000000000000)
+#guard dval (.prefix true (.paren (.ident "d"))) == some (0x3fe0000000000000, 0x3fe0000000000000)
+-- the operands are unsequenced (§6.5.16p3), as those of `d = d + (d = 1.0)`
+#guard qval dm σd md.1 (.assign "+=" (.ident "d") (.assign "=" (.ident "d") (fl "1.0"))) matches .error .unseq
+-- `%=` and the others take integers (§6.5.16.2p2); an lvalue with side
+-- effects is outside, and so is a postfix `++`, which needs an object
+#guard (qty dm σd (.assign "%=" (.ident "d") (c 1))).isNone
+#guard bothReject "int main(void) { double d = 1; d %= 2; return 0; }"
+#guard bothReject "int main(void) { int i = 1; i <<= 1.0; return 0; }"
+#guard bothReject "int main(void) { const double d = 1; d += 2; return 0; }"
+#guard lunitOf "int main(void) { double d[2] = { 1, 2 }; int i = 0; d[i++] += 1; return 0; }" == none
+#guard lunitOf "int main(void) { double d = 1; d++; return 0; }" == none
+#guard coreRunF "int main(void) { double d[2] = { 1, 2 }; int i = 0; d[i++] += 1; d[1]--; return i * 10 + (int)(d[0] + d[1]); }" == some 13
+def fltOps2 : String := "struct q { double v[3]; float w; int n; }; static double tot;
+static double run(struct q *p, int k) { int i; for (i = 0; i < 3; ++i) { p->v[i] += k * 0.5; p->v[(i + 1) - 1] *= 1.5f; p[0].w -= p->v[i]; tot += p->w; } p->n /= 0.3; return p->v[k % 3]; }
+int main(void) {
+  struct q s = { { 1, 2.5, -3 }, 1.5f, 7 }; float m[2][2] = { { 0.1f, 2 }, { 3, 4 } }, *f = m[0]; double d = 10; int i = 5; unsigned char c = 200; unsigned r = 0; long l = 3;
+  r = r * 31 + (unsigned)(long)(run(&s, 4) * 1000); r = r * 31 + (unsigned)(long)(s.w * 100) + s.n; r = r * 31 + (unsigned)(long)(tot * 100);
+  m[i - 4][l % 2] /= 0.7; *f += i; f[1] -= *f; (*(f + 1)) *= 3; r = r * 31 + (int)(m[1][1] * 1e4f); r = r * 31 + (unsigned)(int)(m[0][1] * 100);
+  i *= 1.7; c += 20.9f; l -= 7.5; r = r * 31 + i * c + (int)l; ++d; --m[0][0]; d -= 0.25; ++*f; r = r * 31 + (int)(d * 8) + (int)*f;
+  d /= 3; r = r * 31 + (int)((d *= d) * 1e6); i += d += 1; r = r * 31 + i; return r % 251; }"
+#guard lunitOf fltOps2 == some ["run", "main"]
+#guard coreRunF fltOps2 == some 119
+-- casts to integer types in constant expressions (§6.6p8)
+def fltInit : String := "static int a = (int)2.9, b = (unsigned char)200.7f + (long)-1.5; static double d = (int)(7 / 2.0) / 2, e = (float)16777217; static float t[2] = { (short)1e4, (_Bool)0.1 };
+int main(void) { return a + b % 64 + (d == 1) * 2 + (e == 16777216) + (t[0] == 10000) * 4 + (t[1] == 1) * 8; }"
+#guard lunitOf fltInit == some ["main"]
+#guard coreRunF fltInit == some 24
+
 end SemTests
