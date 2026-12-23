@@ -144,8 +144,8 @@ one file, without \lean{--checked} or \lean{--safe}: on RV64 without a
 further condition, on RV32 for programs whose functions and initializers
 have no 64-bit integer (\lean{Wide.narrowProg}). On RV32 the others are
 lowered to pairs of words first; for them the theorem is
-\lean{driver_compile_exit_wide}, with one hypothesis more
-(\cref{sec:wide}). For programs that compute with
+\lean{driver_compile_exit_room}, where the C program has slightly less
+memory than the executable (\cref{sec:wide}). For programs that compute with
 \lean{float} or \lean{double} the theorem is
 \lean{driver_compile_exit_fp} (\cref{sec:fp}).
 
