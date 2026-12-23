@@ -1,0 +1,1897 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Sem.FastEval
+import safecc.Front.Sem.LUnit
+import safecc.Front.Sem.LStats
+import safecc.C.PlaceKept
+
+/-!
+# The evaluator on a fast memory is the evaluator
+
+Each function of `safecc.Front.Sem.FastExpr` and `safecc.Front.Sem.FastEval`
+gives on an `FMem` what the function of the same name in the semantics gives
+on the memory that it stands for (`FMem.mem`). So `Fast.evalProg` is
+`evalProg` (`Fast.evalProg_eq`).
+-/
+
+namespace safecc.Front.Sem.Fast
+
+open safecc.C
+
+/-! ## What the results stand for -/
+
+abbrev c3 {α β : Type} (r : α × FMem × β) : α × Mem × β := (r.1, r.2.1.mem, r.2.2)
+abbrev c2 {α : Type} (r : α × FMem) : α × Mem := (r.1, r.2.mem)
+abbrev c12 {α : Type} (r : FMem × α) : Mem × α := (r.1.mem, r.2)
+
+theorem bindM {ε α α' β β' : Type} {c1 : α → α'} {c2 : β → β'} {x : Except ε α} {y : Except ε α'}
+    {f : α → Except ε β} {g : α' → Except ε β'} (h : x.map c1 = y) (hf : ∀ a, (f a).map c2 = g (c1 a)) :
+    (x >>= f).map c2 = y >>= g := by
+  subst h; cases x with
+  | error e => rfl
+  | ok a => exact hf a
+
+theorem bind0 {ε α β β' : Type} {c2 : β → β'} {x y : Except ε α}
+    {f : α → Except ε β} {g : α → Except ε β'} (h : x = y) (hf : ∀ a, (f a).map c2 = g a) :
+    (x >>= f).map c2 = y >>= g := by
+  subst h; cases x with
+  | error e => rfl
+  | ok a => exact hf a
+
+theorem liftM {α β : Type} {c : α → β} {x : Except UB α} {y : Except UB β} (h : x.map c = y) :
+    (lift x).map c = lift y := by subst h; cases x <;> rfl
+
+theorem mapM' {ε α β γ : Type} {c : β → γ} {x : Except ε α} {f : α → β} :
+    (Except.map f x).map c = Except.map (fun a => c (f a)) x := by cases x <;> rfl
+
+/-- An evaluation on an `FMem` does what `r` does. -/
+abbrev Sim {α β : Type} (rF : FMem → Except Err (α × FMem × β)) (r : Mem → Except Err (α × Mem × β)) : Prop :=
+  ∀ m, (rF m).map c3 = r m.mem
+
+variable {dm : DataModel} {σ : PEnv} {c : String → List SV → FMem → Except Err (Option SV × FMem)}
+
+/-! ## The accesses -/
+
+theorem readInt_eq (m : FMem) (k : IntKind) (p : Pointer) : readInt dm m k p = Sem.readInt dm m.mem k p := by
+  unfold readInt Sem.readInt; rw [FMem.loadBytes_eq]
+
+theorem writeInt_eq (m : FMem) (k : IntKind) (p : Pointer) (x : Int) :
+    (writeInt dm m k p x).map FMem.mem = Sem.writeInt dm m.mem k p x := FMem.storeBytes_eq _ _ _ _
+
+theorem bfRaw_eq (m : FMem) (q : Pointer) (bit : Nat) : ∀ n, bfRaw dm m q bit n = Sem.bfRaw dm m.mem q bit n
+  | 0 => rfl
+  | n + 1 => by simp only [bfRaw, Sem.bfRaw, bfRaw_eq m q bit n, FMem.ptrAdd_eq, readInt_eq]
+
+theorem bfRead_eq (m : FMem) (p : Pointer) (b : BitF) : bfRead dm m p b = Sem.bfRead dm m.mem p b := by
+  simp only [bfRead, Sem.bfRead, bfRaw_eq]
+
+theorem readFlt_eq (m : FMem) (k : FloatKind) (p : Pointer) : readFlt m k p = Sem.readFlt m.mem k p := by
+  simp only [readFlt, Sem.readFlt, FMem.loadBytes_eq]
+
+theorem readPtr_eq (m : FMem) (p : Pointer) : readPtr dm m p = Sem.readPtr dm m.mem p := by
+  simp only [readPtr, Sem.readPtr, FMem.loadBytes_eq, FMem.decodePtr_eq]
+
+theorem lconv_eq (m : FMem) (k : Option Cl) (v : SV) : lconv dm σ m k v = Sem.lconv dm σ m.mem k v := by
+  unfold lconv Sem.lconv; simp only [readInt_eq, readPtr_eq, readFlt_eq, FMem.loadBytes_eq]; rfl
+
+theorem padd_eq (m : FMem) (t : CType) (p : Pointer) (n : Int) : padd dm σ m t p n = Sem.padd dm σ m.mem t p n := by
+  simp only [padd, Sem.padd, FMem.ptrAdd_eq]
+
+theorem pdiff_eq (m : FMem) (t : CType) (p q : Pointer) : pdiff dm σ m t p q = Sem.pdiff dm σ m.mem t p q := by
+  simp only [pdiff, Sem.pdiff, FMem.ptrDiff_eq]
+
+theorem pcmp_eq (m : FMem) (op : DataModel.CmpOp) (p q : Pointer) : pcmp m op p q = Sem.pcmp m.mem op p q := by
+  unfold pcmp Sem.pcmp; simp only [FMem.ptrEq_eq, FMem.ptrRel_eq]; rfl
+
+theorem pstore_eq (m : FMem) (t : CType) (p : Pointer) (v : SV) :
+    (pstore dm σ m t p v).map FMem.mem = Sem.pstore dm σ m.mem t p v := by
+  cases t with
+  | composite k tag =>
+    cases v with
+    | agg bs =>
+      simp only [pstore, Sem.pstore]
+      cases sizeAlign dm σ.tags (.composite k tag) with
+      | none => rfl
+      | some r =>
+        dsimp only
+        split
+        · exact FMem.storeBytes_eq _ _ _ _
+        · rfl
+    | _ => rfl
+  | _ => cases v <;> first | exact FMem.storeBytes_eq _ _ _ _ | rfl
+
+theorem pconv_eq (E : TypeEnv) (t : CType) (m : FMem) (v : SV) : pconv dm E t m v = Sem.pconv dm E t m.mem v := by
+  unfold pconv Sem.pconv; simp only [FMem.intToPtr_eq]; rfl
+
+theorem pToInt_eq (k : IntKind) (m : FMem) (p : Pointer) :
+    (pToInt dm k m p).map c2 = Sem.pToInt dm k m.mem p := by
+  unfold pToInt Sem.pToInt
+  rw [← FMem.ptrToInt_eq, ← FMem.ptrEq_eq]
+  split
+  · cases m.ptrEq p .null <;> rfl
+  · dsimp only; split <;> rfl
+
+theorem vrdMem_eq (k : Option Cl) (v w : SV) (m : FMem) : (vrdMem dm k v w m).mem = Sem.vrdMem dm k v w m.mem := by
+  unfold vrdMem Sem.vrdMem; cases vkind k <;> rfl
+
+theorem vget_eq (k : IntKind) (m : FMem) (p : Pointer) : (vget dm k m p).map c2 = Sem.vget dm k m.mem p :=
+  bind0 (readInt_eq ..) fun _ => rfl
+
+theorem vput_eq (k : IntKind) (m : FMem) (p : Pointer) (x : Int) :
+    (vput dm k m p x).map FMem.mem = Sem.vput dm k m.mem p x := bindM (writeInt_eq ..) fun _ => rfl
+
+theorem vasgn_eq (k : IntKind) (m : FMem) (p : Pointer) (v : SV) :
+    (vasgn dm k m p v).map c2 = Sem.vasgn dm k m.mem p v := bindM (vput_eq ..) fun _ => rfl
+
+theorem vupd_eq (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
+    (y : SV) : (vupd dm k aop kr post m p y).map c2 = Sem.vupd dm k aop kr post m.mem p y := by
+  refine bindM (vget_eq ..) fun ⟨old, m1⟩ => ?_
+  refine bind0 rfl fun res => ?_
+  exact bindM (vput_eq ..) fun _ => rfl
+
+/-! ## The operators -/
+
+theorem qconv_eq (k : Option Cl) (r : SV × FMem × BFoot) :
+    (qconv dm σ k r).map c3 = Sem.qconv dm σ k (c3 r) := by
+  obtain ⟨v, m, f⟩ := r
+  unfold qconv Sem.qconv
+  refine bind0 (by simp only [lconv_eq]) fun w => ?_
+  simp only [pure, Except.pure, Except.map, c3, vrdMem_eq]
+
+theorem qmap_eq {rF r} {gF : FMem → SV → Except UB SV} {g : Mem → SV → Except UB SV} (h : Sim rF r)
+    (hg : ∀ m v, gF m v = g m.mem v) : Sim (qmap rF gF) (Sem.qmap r g) := fun m =>
+  bindM (h m) fun ⟨v, m1, f⟩ => bind0 (by simp only [hg]) fun _ => rfl
+
+theorem vaStartRun_eq (p : Pointer) : Sim (vaStartRun dm σ p) (Sem.vaStartRun dm σ p) :=
+  qmap_eq (fun _ => qconv_eq ..) fun _ _ => pconv_eq ..
+
+theorem slotRun_eq (t : CType) (p : Pointer) (i : Nat) :
+    Sim (slotRun dm σ t p i) (Sem.slotRun dm σ t p i) := fun m =>
+  bind0 (by simp only [padd_eq]) fun q => bind0 (by simp only [pconv_eq]) fun _ => rfl
+
+theorem qtrailCons_eq {rF RF : FMem → Except Err (FMem × BFoot)} {r R : Mem → Except Err (Mem × BFoot)}
+    (h : ∀ m, (rF m).map c12 = r m.mem) (h' : ∀ m, (RF m).map c12 = R m.mem) (m : FMem) :
+    (qtrailCons rF RF m).map c12 = Sem.qtrailCons r R m.mem := by
+  refine bindM (h m) fun ⟨m1, f1⟩ => bindM (h' m1) fun ⟨m2, f2⟩ => ?_
+  dsimp only
+  split <;> rfl
+
+theorem qmapM_eq {rF r} {gF : FMem → SV → Except UB (SV × FMem)} {g : Mem → SV → Except UB (SV × Mem)}
+    (h : Sim rF r) (hg : ∀ m v, (gF m v).map c2 = g m.mem v) : Sim (qmapM rF gF) (Sem.qmapM r g) := fun m =>
+  bindM (h m) fun ⟨v, m1, _⟩ => bindM (liftM (hg m1 v)) fun _ => rfl
+
+theorem qbin_eq {rF r sF s} {gF : FMem → SV → SV → Except UB SV} {g : Mem → SV → SV → Except UB SV}
+    (h : Sim rF r) (h' : Sim sF s) (hg : ∀ m v w, gF m v w = g m.mem v w) :
+    Sim (qbin rF sF gF) (Sem.qbin r s g) := fun m => by
+  refine bindM (h m) fun ⟨v1, m1, f1⟩ => bindM (h' m1) fun ⟨v2, m2, f2⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  · exact bind0 (by simp only [hg]) fun _ => rfl
+
+theorem qseq_eq {rF r} (f : BFoot) (h : Sim rF r) : Sim (qseq f rF) (Sem.qseq f r) := fun m =>
+  bindM (h m) fun _ => rfl
+
+theorem qstore_eq {rF r sF s} {gF : FMem → Pointer → SV → Except UB (SV × FMem)}
+    {g : Mem → Pointer → SV → Except UB (SV × Mem)} (t : CType) (b : Bool) (h : Sim rF r) (h' : Sim sF s)
+    (hg : ∀ m p v, (gF m p v).map c2 = g m.mem p v) :
+    Sim (qstore dm σ t b rF sF gF) (Sem.qstore dm σ t b r s g) := fun m => by
+  refine bindM (h m) fun ⟨v1, m1, f1⟩ => bindM (h' m1) fun ⟨v2, m2, f2⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  · exact bindM (liftM (hg ..)) fun _ => rfl
+
+theorem qupd_eq (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
+    (y : SV) : (qupd dm σ t aop kr post m p y).map c2 = Sem.qupd dm σ t aop kr post m.mem p y := by
+  cases t with
+  | int k => exact bind0 (readInt_eq ..) fun _ => bind0 rfl fun _ => bindM (writeInt_eq ..) fun _ => rfl
+  | pointer q t' =>
+    exact bind0 (readPtr_eq ..) fun _ => bind0 (FMem.ptrAdd_eq ..) fun _ => bindM (pstore_eq ..) fun _ => rfl
+  | _ => rfl
+
+theorem keepInt_eq (st : Option Pointer) (m : FMem) (x : Int) :
+    (keepInt dm st m x).map FMem.mem = Sem.keepInt dm st m.mem x := by
+  unfold keepInt Sem.keepInt; split
+  · exact liftM (writeInt_eq ..)
+  · rfl
+
+theorem qvupd_eq {rF r sF s} (st : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qvupd dm σ st k aop kr post rF sF) (Sem.qvupd dm σ st k aop kr post r s) := fun m =>
+  bindM (h' m) fun ⟨_, _, _⟩ => bindM (keepInt_eq ..) fun m2 => bindM (h m2) fun ⟨_, m3, _⟩ =>
+    qstore_eq _ _ (fun _ => rfl) (fun _ => rfl) (fun _ _ _ => vupd_eq ..) m3
+
+theorem runOp_eq (st : FpStore) (o : FOp) (m : FMem) : (runOp dm st o m).map c2 = Sem.runOp dm st o m.mem := by
+  unfold runOp Sem.runOp fpRun
+  cases o.val dm with
+  | none => rfl
+  | some v =>
+    dsimp only
+    cases st o m.mem with
+    | none => rfl
+    | some as => simp only [Except.map, c2, FMem.leave_eq]
+
+theorem fpConv_eq {rF r} (st : FpStore) (t vt : CType) (h : Sim rF r) :
+    Sim (fpConv dm st t vt rF) (Sem.fpConv dm st t vt r) := fun m => by
+  refine bindM (h m) fun ⟨v, m1, f⟩ => ?_
+  dsimp only
+  cases convOp t (v.cst vt) with
+  | some o => exact bindM (runOp_eq ..) fun _ => rfl
+  | none => rfl
+
+theorem fpBin_eq {rF r sF s} (st s1 s2 : FpStore) (k : FloatKind) (op : Nat → Nat → FOp) (t1 t2 : CType)
+    (h : Sim rF r) (h' : Sim sF s) :
+    Sim (fpBin dm st s1 s2 k op t1 t2 rF sF) (Sem.fpBin dm st s1 s2 k op t1 t2 r s) := fun m => by
+  refine bindM (fpConv_eq _ _ _ h m) fun ⟨v1, m1, f1⟩ => bindM (fpConv_eq _ _ _ h' m1) fun ⟨v2, m2, f2⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  · exact bindM (runOp_eq ..) fun _ => rfl
+
+theorem fpUn_eq {rF r} (st : FpStore) (op : Nat → FOp) (h : Sim rF r) :
+    Sim (fpUn dm st op rF) (Sem.fpUn dm st op r) := fun m =>
+  bindM (h m) fun _ => bindM (runOp_eq ..) fun _ => rfl
+
+/-! ## Calls -/
+
+/-- The calls mean on an `FMem` what `call` says. -/
+def CallsEq (c : String → List SV → FMem → Except Err (Option SV × FMem))
+    (call : String → List SV → Mem → Except Err (Option SV × Mem)) : Prop :=
+  ∀ g vs m, (c g vs m).map c2 = call g vs m.mem
+
+theorem qargsCons_eq {rF r} {RF : FMem → Except Err (List SV × FMem × BFoot)} {R} (h : Sim rF r) (h' : Sim RF R) :
+    Sim (qargsCons rF RF) (Sem.qargsCons r R) := fun m => by
+  refine bindM (h m) fun ⟨v1, m1, f1⟩ => bindM (h' m1) fun ⟨v2, m2, f2⟩ => ?_
+  dsimp only
+  split <;> rfl
+
+theorem qcall_eq {RF : FMem → Except Err (List SV × FMem × BFoot)} {R} {gF : List SV → FMem → Except Err (Option SV × FMem)}
+    {g} (h : Sim RF R) (hg : ∀ vs m, (gF vs m).map c2 = g vs m.mem) : Sim (qcall RF gF) (Sem.qcall R g) := fun m =>
+  bindM (h m) fun ⟨vs, m1, f⟩ => bindM (hg vs m1) fun ⟨v, m2⟩ => by cases v <;> rfl
+
+theorem qcallD_eq {RF : FMem → Except Err (List SV × FMem × BFoot)} {R} {gF : List SV → FMem → Except Err (Option SV × FMem)}
+    {g} (h : Sim RF R) (hg : ∀ vs m, (gF vs m).map c2 = g vs m.mem) : Sim (qcallD RF gF) (Sem.qcallD R g) := fun m =>
+  bindM (h m) fun ⟨vs, m1, _⟩ => bindM (hg vs m1) fun _ => rfl
+
+theorem callVia_eq (hc : CallsEq c σ.call) (r : CType) (ps : List CType) (vs : List SV) (m : FMem) :
+    (callVia σ c r ps vs m).map c2 = Sem.callVia σ r ps vs m.mem := by
+  cases vs with
+  | nil => rfl
+  | cons fv vs =>
+    simp only [callVia, Sem.callVia, ← FMem.fnOfPtr_eq]
+    cases m.fnOfPtr fv.toPtr with
+    | none => rfl
+    | some g =>
+      dsimp only
+      split
+      · exact hc g vs m
+      · rfl
+
+theorem derefFn_eq (m : FMem) (v : SV) : derefFn m v = Sem.derefFn m.mem v := by
+  simp only [derefFn, Sem.derefFn, FMem.fnOfPtr_eq]
+
+theorem callRun_eq (hc : CallsEq c σ.call) (f : Ast.Expr) (k : Option Cl) {FF F}
+    {RF : List CType → FMem → Except Err (List SV × FMem × BFoot)} {R} (d : Bool) (hF : Sim FF F)
+    (hR : ∀ ps, Sim (RF ps) (R ps)) : Sim (callRun σ c f k FF RF d) (Sem.callRun σ f k F R d) := fun m => by
+  unfold callRun Sem.callRun
+  cases fnId σ f with
+  | some r =>
+    obtain ⟨g, r, ps⟩ := r
+    dsimp only
+    split
+    · exact qcallD_eq (hR ps) (hc g) m
+    · exact qcall_eq (hR ps) (hc g) m
+  | none =>
+    dsimp only
+    split <;> rename_i h <;> simp only [h]
+    · split
+      · exact qcallD_eq (qargsCons_eq hF (hR _)) (callVia_eq hc _ _) m
+      · exact qcall_eq (qargsCons_eq hF (hR _)) (callVia_eq hc _ _) m
+    · rfl
+
+/-! ## Conversions -/
+
+theorem ptrConvRun_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
+    Sim (ptrConvRun dm σ t k rF) (Sem.ptrConvRun dm σ t k r) := by
+  unfold ptrConvRun Sem.ptrConvRun
+  cases t <;> cases k.map Cl.vt <;> try exact h
+  all_goals rename_i a <;> cases a <;> try exact h
+  all_goals dsimp only
+  all_goals first
+    | exact fpConv_eq _ _ _ h
+    | (split
+       · first | exact h | exact fpConv_eq _ _ _ h
+       · first | exact h | exact qmap_eq h fun _ _ => pconv_eq ..)
+
+theorem qtest_eq (st : FpStore) (k : Option Cl) {rF r} (h : Sim rF r) :
+    Sim (qtest dm st k rF) (Sem.qtest dm st k r) := by
+  unfold qtest Sem.qtest
+  cases k.map Cl.vt with
+  | none => exact h
+  | some t =>
+    cases t with
+    | pointer q t => exact qmap_eq h fun m v => by simp only [FMem.ptrEq_eq]
+    | float k => exact fpUn_eq _ _ h
+    | _ => exact h
+
+theorem condArm_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
+    Sim (condArm dm σ t k rF) (Sem.condArm dm σ t k r) := by
+  unfold condArm Sem.condArm
+  split <;> rename_i h1 <;> simp only [h1]
+  · exact qmap_eq h fun _ _ => rfl
+  · exact ptrConvRun_eq _ _ h
+
+theorem castRun_eq (tn : Ast.TypeName) (k : Option Cl) {rF r} (h : Sim rF r) :
+    Sim (castRun dm σ tn k rF) (Sem.castRun dm σ tn k r) := fun m => by
+  unfold castRun Sem.castRun
+  have hq : (qmap rF (fun m1 v =>
+      match ltyName σ.stags σ.tds tn with
+      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.pointer _ t) => pconv dm σ.tags t m1 v
+      | _ => pure v) m).map c3 = Sem.qmap r (fun m1 v =>
+      match ltyName σ.stags σ.tds tn with
+      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.pointer _ t) => Sem.pconv dm σ.tags t m1 v
+      | _ => pure v) m.mem := qmap_eq h (fun _ _ => by
+        cases ltyName σ.stags σ.tds tn with
+        | none => rfl
+        | some t => cases t <;> first | rfl | exact pconv_eq ..) m
+  generalize ltyName σ.stags σ.tds tn = T at hq ⊢
+  generalize k.map Cl.vt = V
+  cases T with
+  | none => exact hq
+  | some T =>
+    cases T <;> cases V <;> try exact hq
+    all_goals rename_i a <;> cases a <;> try exact hq
+    all_goals dsimp only
+    all_goals first
+      | exact fpConv_eq _ _ _ h m
+      | exact qmapM_eq h (fun _ _ => pToInt_eq ..) m
+      | (split
+         · exact fpConv_eq _ _ _ h m
+         · exact h m)
+
+/-! ## Bit-fields -/
+
+theorem bfStoreBytes_eq (q : Pointer) (bit w U : Nat) (m : FMem) : ∀ n,
+    (bfStoreBytes dm q bit w U m n).map FMem.mem = Sem.bfStoreBytes dm q bit w U m.mem n
+  | 0 => rfl
+  | n + 1 => by
+    refine bindM (bfStoreBytes_eq q bit w U m n) fun m' => ?_
+    refine bind0 (FMem.ptrAdd_eq ..) fun p => ?_
+    dsimp only
+    split
+    · exact bind0 rfl fun _ => bindM (writeInt_eq ..) fun m'' => bind0 (readInt_eq ..) fun _ => rfl
+    · exact bind0 (readInt_eq ..) fun _ => bindM (writeInt_eq ..) fun m'' => bind0 (readInt_eq ..) fun _ => rfl
+
+theorem qbfUpd_eq (aop : DataModel.ArithOp) (ck kr : IntKind) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qbfUpd dm aop ck kr rF sF) (Sem.qbfUpd dm aop ck kr r s) :=
+  qbin_eq (qmap_eq h fun _ _ => rfl) (qmap_eq h' fun _ _ => rfl) fun _ _ _ => rfl
+
+theorem qbfStore_eq (b : BitF) (ps : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qbfStore dm b ps rF sF) (Sem.qbfStore dm b ps r s) := fun m => by
+  refine bindM (h m) fun ⟨p, m1, fl⟩ => bindM (h' m1) fun ⟨v, m2, fr⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  split
+  · rfl
+  split
+  · rfl
+  refine bindM (liftM (writeInt_eq ..)) fun m3 => bind0 (by simp only [readInt_eq]) fun x => ?_
+  exact bindM (liftM (bfStoreBytes_eq ..)) fun _ => rfl
+
+theorem qbfStoreR_eq (b : BitF) (ps : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qbfStoreR dm b ps rF sF) (Sem.qbfStoreR dm b ps r s) := fun m =>
+  bindM (h' m) fun ⟨_, m1, _⟩ => qbfStore_eq _ _ h (fun _ => rfl) m1
+
+theorem qstashed_eq (ps : Pointer) (kr : IntKind) (fr : BFoot) :
+    Sim (qstashed dm ps kr fr) (Sem.qstashed dm ps kr fr) := fun m =>
+  bind0 (by simp only [readInt_eq]) fun _ => rfl
+
+theorem qbfUpdR_eq (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) (kr : IntKind) {rF r sF s tF t}
+    (h : Sim rF r) (h' : Sim sF s) (h2 : Sim tF t) :
+    Sim (qbfUpdR dm b ps aop kr rF sF tF) (Sem.qbfUpdR dm b ps aop kr r s t) := fun m =>
+  bindM (h2 m) fun ⟨_, _, _⟩ => bindM (liftM (writeInt_eq ..)) fun m2 =>
+    qbfStore_eq _ _ h (qbfUpd_eq _ _ _ h' (qstashed_eq _ _ _)) m2
+
+theorem qbfPost_eq (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qbfPost dm b ps aop rF sF) (Sem.qbfPost dm b ps aop r s) := fun m => by
+  refine bindM (h m) fun ⟨p, m1, fl⟩ => bindM (h' m1) fun ⟨v, m2, fr⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  refine bindM (liftM (writeInt_eq ..)) fun m3 => bind0 (by simp only [readInt_eq]) fun y => ?_
+  refine bind0 rfl fun nv => ?_
+  exact bindM (liftM (bfStoreBytes_eq ..)) fun _ => rfl
+
+/-! ## Initializer lists -/
+
+/-- What a store through `qstore` does for an assignment and for the leaves
+of an initializer list. -/
+theorem storeAt_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
+    (do
+      let m' ← pstore dm σ m t p (match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v)
+      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
+      pure (w, m') : Except UB (SV × FMem)).map c2 = (do
+      let m' ← Sem.pstore dm σ m.mem t p (match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v)
+      let w ← Sem.lconv dm σ m' (some (.lv t {})) (.ptr p)
+      pure (w, m') : Except UB (SV × Mem)) :=
+  bindM (pstore_eq ..) fun _ => bind0 (lconv_eq ..) fun _ => rfl
+
+theorem lstore_eq (m : FMem) (t : CType) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    (lstore dm σ m t rF sF).map FMem.mem = Sem.lstore dm σ m.mem t r s := by
+  unfold lstore Sem.lstore
+  rw [mapM', ← qstore_eq t false h h' (storeAt_eq t), mapM']
+  rfl
+
+theorem lstep_eq {rF r} (h : Sim rF r) (l : LStep) : Sim (lstep dm σ rF l) (Sem.lstep dm σ r l) := by
+  unfold lstep Sem.lstep
+  cases l with
+  | elem t i => exact qbin_eq h (fun _ => rfl) fun _ _ _ => padd_eq ..
+  | mem o => exact qmap_eq h fun _ _ => rfl
+
+theorem lat_eq (p : Pointer) (path : List LStep) : Sim (lat dm σ p path) (Sem.lat dm σ p path) := by
+  unfold lat Sem.lat
+  have : ∀ {rF r}, Sim rF r → Sim (path.foldl (lstep dm σ) rF) (path.foldl (Sem.lstep dm σ) r) := by
+    induction path with
+    | nil => exact fun h => h
+    | cons l path ih => exact fun h => ih (lstep_eq h l)
+  exact this fun _ => rfl
+
+theorem lzeros_eq (p : Pointer) : ∀ (zs : List (Nat × CType × List LStep)) (m : FMem),
+    (lzeros dm σ p zs m).map FMem.mem = Sem.lzeros dm σ p zs m.mem
+  | [], _ => rfl
+  | (_, t, path) :: zs, m => bindM (lstore_eq m t (lat_eq p path) fun _ => rfl) fun m' => lzeros_eq p zs m'
+
+theorem lstoreF_eq (m : FMem) (t : CType) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    (lstoreF dm σ m t rF sF).map c12 = Sem.lstoreF dm σ m.mem t r s := by
+  unfold lstoreF Sem.lstoreF
+  rw [mapM', ← qstore_eq t false h h' (storeAt_eq t), mapM']
+  rfl
+
+theorem lvalV_eq {VF : Ast.Expr → FMem → Except Err (SV × FMem × BFoot)} {V} (h : ∀ e, Sim (VF e) (V e)) (l : LLeaf) :
+    Sim (lvalV VF l) (Sem.lvalV V l) := fun m => by
+  unfold lvalV Sem.lvalV
+  cases l.cv with
+  | some v => rfl
+  | none => exact h l.e m
+
+theorem lleafRun_eq (k : Option Cl) (l : LLeaf) {rF r} (h : Sim rF r) :
+    Sim (lleafRun dm σ k l rF) (Sem.lleafRun dm σ k l r) := by
+  unfold lleafRun Sem.lleafRun
+  split
+  · exact h
+  · exact ptrConvRun_eq _ _ h
+
+theorem lleavesF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Except Err (SV × FMem × BFoot)} {V}
+    (h : ∀ e, Sim (VF e) (V e)) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
+    (lleavesF dm σ Q VF p ls m).map c12 = Sem.lleavesF dm σ Q V p ls m.mem
+  | [], _ => rfl
+  | l :: ls, m => by
+    unfold lleavesF Sem.lleavesF
+    cases l.pk with
+    | some _ => exact lleavesF_eq Q h p ls m
+    | none =>
+      cases l.bf with
+      | none =>
+        exact bindM (lstoreF_eq m l.ty (lat_eq p l.path) (lleafRun_eq _ _ (lvalV_eq h l))) fun ⟨m1, _⟩ =>
+          bindM (lleavesF_eq Q h p ls m1) fun _ => rfl
+      | some r =>
+        obtain ⟨bit, w⟩ := r
+        dsimp only
+        cases scratchPtr σ with
+        | none => cases l.ty <;> rfl
+        | some ps =>
+          cases l.ty with
+          | int k =>
+            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (lleafRun_eq _ _ (lvalV_eq h l)) m) fun ⟨_, m1, _⟩ =>
+              bindM (lleavesF_eq Q h p ls m1) fun _ => rfl
+          | _ => rfl
+
+theorem linitF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Except Err (SV × FMem × BFoot)} {V}
+    (h : ∀ e, Sim (VF e) (V e)) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
+    (linitF dm σ Q VF m t p i).map c12 = Sem.linitF dm σ Q V m.mem t p i := by
+  cases i with
+  | expr e => exact lstoreF_eq m t (fun _ => rfl) (ptrConvRun_eq _ _ (h e))
+  | list items b =>
+    unfold linitF Sem.linitF
+    dsimp only
+    cases lobj dm σ.ecs σ.tags σ.bits (lokQ dm σ Q) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      exact bindM (lzeros_eq _ _ _) fun m1 => bindM (lzeros_eq _ _ m1) fun m2 =>
+        bindM (lleavesF_eq Q h p _ m2) fun _ => rfl
+    | none => rfl
+
+/-! ## Expressions -/
+
+theorem aggVal_eq (m : FMem) (o : Nat) (t : CType) (v : SV) :
+    aggVal dm σ m o t v = Sem.aggVal dm σ m.mem o t v := by
+  unfold aggVal Sem.aggVal; simp only [FMem.decodePtr_eq]; rfl
+
+theorem fpAsg_eq (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
+    (h : Sim rF r') (h' : Sim sF s) :
+    Sim (fpAsg dm σ ps l r op t tr rF sF) (Sem.fpAsg dm σ ps l r op t tr r' s) := fun m =>
+  bindM (fpConv_eq _ _ _ h' m) fun ⟨_, _, _⟩ => bindM (liftM (writeInt_eq ..)) fun m2 =>
+    bindM (h m2) fun ⟨_, m3, _⟩ => qstore_eq _ _ (fun _ => rfl)
+      (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconv_eq ..) fun _ => rfl)) (storeAt_eq t) m3
+
+theorem bfPtr_eq (e : Ast.Expr) : Sim (bfPtr dm σ e) (Sem.bfPtr dm σ e) := fun _ => qconv_eq ..
+
+theorem tabE_append {α : Type} (d : α) (l' : List (Ast.Expr × α)) (e : Ast.Expr) : ∀ l,
+    tabE d (l ++ l') e = tabE (tabE d l' e) l e
+  | [] => rfl
+  | (x, a) :: l => by simp only [List.cons_append, tabE, tabE_append d l' e l]
+
+theorem val_eq (v : SV) (f : BFoot) : Sim (fun m => pure (v, m, f)) (fun m => pure (v, m, f)) := fun _ => rfl
+
+theorem qmapV_eq {rF r} {g : SV → Except UB SV} (h : Sim rF r) :
+    Sim (qmap rF fun _ v => g v) (Sem.qmap r fun _ v => g v) := qmap_eq h fun _ _ => rfl
+
+/-- The binary operators but `&&`, `||` and the operations on floating types:
+from the operands to the result. -/
+theorem binop_eq (op : Ast.BinOp) (a b : Ast.Expr) (ta tb : CType) (m2 : FMem) (va vb : SV) :
+    (match ta, tb with
+      | .pointer _ t, .int _ =>
+        match cmpOf op with
+        | some cop => pcmp m2 cop va.toPtr vb.toPtr
+        | none =>
+          if op = .add then padd dm σ m2 t va.toPtr vb.toInt
+          else padd dm σ m2 t va.toPtr (-vb.toInt)
+      | .int _, .pointer _ _ => pcmp m2 ((cmpOf op).getD .eq) va.toPtr vb.toPtr
+      | .pointer _ t, .pointer _ _ =>
+        match cmpOf op with
+        | some cop => pcmp m2 cop va.toPtr vb.toPtr
+        | none => pdiff dm σ m2 t va.toPtr vb.toPtr
+      | _, _ =>
+        let ka := kindOfCl (qty dm σ a)
+        let kb := kindOfCl (qty dm σ b)
+        let k := dm.commonKind ka kb
+        let x := va.toInt
+        let y := vb.toInt
+        match arithOf op, cmpOf op with
+        | some aop, _ =>
+          if aop.isShift then
+            .int <$> dm.arith aop (dm.promote ka) (dm.convert (dm.promote ka) x)
+              (dm.convert (dm.promote kb) y)
+          else .int <$> dm.arith aop k (dm.convert k x) (dm.convert k y)
+        | none, some cop => pure (.int (DataModel.cmp cop (dm.convert k x) (dm.convert k y)))
+        | none, none => pure (.int 0) : Except UB SV) =
+    match ta, tb with
+      | .pointer _ t, .int _ =>
+        match cmpOf op with
+        | some cop => Sem.pcmp m2.mem cop va.toPtr vb.toPtr
+        | none =>
+          if op = .add then Sem.padd dm σ m2.mem t va.toPtr vb.toInt
+          else Sem.padd dm σ m2.mem t va.toPtr (-vb.toInt)
+      | .int _, .pointer _ _ => Sem.pcmp m2.mem ((cmpOf op).getD .eq) va.toPtr vb.toPtr
+      | .pointer _ t, .pointer _ _ =>
+        match cmpOf op with
+        | some cop => Sem.pcmp m2.mem cop va.toPtr vb.toPtr
+        | none => Sem.pdiff dm σ m2.mem t va.toPtr vb.toPtr
+      | _, _ =>
+        let ka := kindOfCl (qty dm σ a)
+        let kb := kindOfCl (qty dm σ b)
+        let k := dm.commonKind ka kb
+        let x := va.toInt
+        let y := vb.toInt
+        match arithOf op, cmpOf op with
+        | some aop, _ =>
+          if aop.isShift then
+            .int <$> dm.arith aop (dm.promote ka) (dm.convert (dm.promote ka) x)
+              (dm.convert (dm.promote kb) y)
+          else .int <$> dm.arith aop k (dm.convert k x) (dm.convert k y)
+        | none, some cop => pure (.int (DataModel.cmp cop (dm.convert k x) (dm.convert k y)))
+        | none, none => pure (.int 0) := by
+  simp only [pcmp_eq, padd_eq, pdiff_eq]
+
+theorem sizeOf_voidArg (a : Ast.Expr) : sizeOf (voidArg a) ≤ sizeOf a := by
+  unfold voidArg
+  split
+  · split
+    · simp
+    · exact Nat.le_refl _
+  · exact Nat.le_refl _
+
+/-- `Sem.qdisc_qval`. -/
+theorem qdisc_qval {e : Ast.Expr} (hn : ∀ f args, e ≠ .call f args) (m : FMem) :
+    qdisc dm σ c m e = qval dm σ c m e := by
+  cases e with
+  | call f args => exact absurd rfl (hn f args)
+  | _ => rfl
+
+theorem qrun_cast (m : FMem) (tn : Ast.TypeName) (x : Ast.Expr) :
+    qrun dm σ c m (.cast tn x) =
+      castRun dm (σ.fpAt dm x) tn (qty dm σ x) (fun m => qrun dm σ c m x >>= qconv dm σ (qty dm σ x)) m := by
+  rw [qrun]
+
+theorem qrun_callId (m : FMem) (f : Ast.Expr) (args : List Ast.Expr) :
+    qrun dm σ c m (.call f args) =
+      callRun σ c f (qty dm σ f) (fun m => qrun dm σ c m f >>= qconv dm σ (qty dm σ f))
+        (fun ps m => qrunArgs dm σ c m args ps) false m := by
+  rw [qrun]
+
+/-- `Sem.qrun_comma`. -/
+theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ c m (.comma a b) = (do
+    let (_, m1, fa) ← qdisc dm σ c m (voidArg a)
+    qseq fa (fun m => qrun dm σ c m b >>= qconv dm σ (qty dm σ b)) m1) := by
+  by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
+  · obtain ⟨tn, f, args, rfl⟩ := hx
+    rw [qrun.eq_14]
+    by_cases hv : voidName tn = true
+    · simp only [hv, ↓reduceIte, voidArg, qdisc]
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast, qrun_callId]
+  by_cases hc : ∃ tn e, a = .cast tn e
+  · obtain ⟨tn, e, rfl⟩ := hc
+    have hn : ∀ f args, e ≠ .call f args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
+    rw [qrun.eq_15 _ _ _ _ _ _ _ hn]
+    by_cases hv : voidName tn = true
+    · simp only [hv, ↓reduceIte, voidArg, qdisc_qval hn, qval]
+    · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast]
+  by_cases hk : ∃ f args, a = .call f args
+  · obtain ⟨f, args, rfl⟩ := hk
+    rw [qrun.eq_16]
+    simp only [voidArg, qdisc]
+  have hn : ∀ f args, a ≠ .call f args := fun f args h => hk ⟨f, args, h⟩
+  have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
+  rw [qrun.eq_17 _ _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+    (fun f args h => hk ⟨f, args, h⟩)]
+  simp only [voidArg_not hc', qdisc_qval hn, qval]
+
+set_option hygiene false in
+/-- The value of the expression `e` (`qval`). -/
+local macro "V!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconv_eq _) :
+  Sim (fun m => qrun dm σ c m $e >>= qconv dm σ (qty dm σ $e))
+    (fun m => Sem.qrun dm σ m $e >>= Sem.qconv dm σ (qty dm σ $e))))
+
+set_option hygiene false in
+/-- What the expression `e` evaluates to. -/
+local macro "E!" e:term:max : term => `((fun m => qrun_eq hc $e m :
+  Sim (fun m => qrun dm σ c m $e) (fun m => Sem.qrun dm σ m $e)))
+
+mutual
+/-- `Fast.qrun` does what `qrun` does. -/
+theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
+    (qrun dm σ c m e).map c3 = Sem.qrun dm σ m.mem e
+  | .const t, _ => by
+    cases t with
+    | float sp => simp only [qrun, Sem.qrun]; cases fltConst sp <;> rfl
+    | _ => simp only [qrun, Sem.qrun] <;> rfl
+  | .ident x, m => by
+    simp only [qrun, Sem.qrun, ← FMem.fnAt_eq]
+    split
+    · cases σ.ids Elab.argsName with
+      | none => rfl
+      | some d => cases d <;> first | rfl | exact vaStartRun_eq _ m
+    cases σ.ids x with
+    | none => rfl
+    | some d =>
+      cases d with
+      | fn g r ps => dsimp only; cases m.fnAt g <;> rfl
+      | _ => rfl
+  | .string t, m => by
+    cases t with
+    | str k vs =>
+      cases k with
+      | char =>
+        simp only [qrun, Sem.qrun]
+        cases σ.ids (Elab.strName vs) with
+        | none => rfl
+        | some d => cases d <;> rfl
+      | _ => simp only [qrun, Sem.qrun] <;> rfl
+    | _ => simp only [qrun, Sem.qrun] <;> rfl
+  | .paren e, m => by simp only [qrun, Sem.qrun]; exact qrun_eq hc e m
+  | .unary op e, m => by
+    simp only [qrun, Sem.qrun]
+    split
+    · exact qrun_eq hc e m
+    split
+    · exact fpUn_eq _ _ (V! e) m
+    split
+    · exact bindM (qrun_eq hc e m) (qconv_eq _)
+    refine qmap_eq (rF := _) (r := _) ?_ ?_ m
+    · split
+      · exact qtest_eq _ _ (V! e)
+      · exact V! e
+    · intro m1 v
+      split
+      · split
+        · exact derefFn_eq ..
+        · rfl
+      · rfl
+  | .cast tn e, m => by
+    simp only [qrun, Sem.qrun]
+    exact castRun_eq _ _ (V! e) m
+  | .index a i, m => by
+    simp only [qrun, Sem.qrun]
+    cases (qty dm σ a).map Cl.vt with
+    | none =>
+      try dsimp only
+      cases (qty dm σ i).map Cl.vt with
+      | none => rfl
+      | some t => cases t <;> first | rfl | exact qbin_eq (V! i) (V! a) (fun _ _ _ => padd_eq ..) m
+    | some t =>
+      cases t with
+      | pointer q t => exact qbin_eq (V! a) (V! i) (fun _ _ _ => padd_eq ..) m
+      | _ =>
+        try dsimp only
+        cases (qty dm σ i).map Cl.vt with
+        | none => rfl
+        | some t => cases t <;> first | rfl | exact qbin_eq (V! i) (V! a) (fun _ _ _ => padd_eq ..) m
+  | .binary op a b, m => by
+    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun dm σ c m b >>= qconv dm σ (qty dm σ b))
+        fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1).map c3 =
+        Sem.qseq r.2.2 (Sem.qmap (Sem.qtest dm σ.fst (qty dm σ b) fun m => Sem.qrun dm σ m b >>= Sem.qconv dm σ (qty dm σ b))
+        fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1.mem := fun r =>
+      qseq_eq _ (qmapV_eq (qtest_eq _ _ (V! b))) r.2.1
+    by_cases h1 : op = .land
+    · subst h1
+      simp only [qrun, Sem.qrun]
+      refine bindM (qtest_eq _ _ (V! a) m) fun ⟨va, m1, fa⟩ => ?_
+      dsimp only
+      split
+      · rfl
+      · exact land (va, m1, fa)
+    by_cases h2 : op = .lor
+    · subst h2
+      simp only [qrun, Sem.qrun]
+      refine bindM (qtest_eq _ _ (V! a) m) fun ⟨va, m1, fa⟩ => ?_
+      dsimp only
+      split
+      · exact land (va, m1, fa)
+      · rfl
+    rw [qrun, Sem.qrun]
+    · dsimp only
+      split
+      · exact fpBin_eq _ _ _ _ _ _ _ (V! a) (V! b) m
+      · have ha : Sim (fun m => qrun dm σ c m a >>= qconv dm σ (qty dm σ a))
+            (fun m => Sem.qrun dm σ m a >>= Sem.qconv dm σ (qty dm σ a)) := V! a
+        have hb : Sim (fun m => qrun dm σ c m b >>= qconv dm σ (qty dm σ b))
+            (fun m => Sem.qrun dm σ m b >>= Sem.qconv dm σ (qty dm σ b)) := V! b
+        have hg := fun m2 va vb => binop_eq (dm := dm) (σ := σ) op a b
+          (((qty dm σ a).map Cl.vt).getD (.int .int)) (((qty dm σ b).map Cl.vt).getD (.int .int)) m2 va vb
+        generalize ((qty dm σ a).map Cl.vt).getD (.int .int) = ta at hg ⊢
+        generalize ((qty dm σ b).map Cl.vt).getD (.int .int) = tb at hg ⊢
+        generalize hco : cmpOf op = co at hg ⊢
+        cases ta <;> cases tb <;> try exact qbin_eq ha hb hg m
+        cases co with
+        | none =>
+          refine qbin_eq hb ha ?_ m
+          intro _ _ _; exact padd_eq ..
+        | some _ => exact qbin_eq ha hb hg m
+    all_goals assumption
+  | .cond e a b, m => by
+    simp only [qrun, Sem.qrun]
+    refine bindM (qtest_eq _ _ (V! e) m) fun ⟨va, m1, fa⟩ => ?_
+    dsimp only
+    cases (qty dm σ (.cond e a b)).map Cl.vt with
+    | none =>
+      dsimp only
+      split
+      · exact qseq_eq _ (qmapV_eq (V! a)) m1
+      · exact qseq_eq _ (qmapV_eq (V! b)) m1
+    | some t =>
+      cases t with
+      | pointer q t =>
+        dsimp only
+        split
+        · exact qseq_eq _ (condArm_eq _ _ (V! a)) m1
+        · exact qseq_eq _ (condArm_eq _ _ (V! b)) m1
+      | composite k t =>
+        dsimp only
+        split
+        · exact qseq_eq _ (V! a) m1
+        · exact qseq_eq _ (V! b) m1
+      | float k =>
+        dsimp only
+        split
+        · exact qseq_eq _ (ptrConvRun_eq _ _ (V! a)) m1
+        · exact qseq_eq _ (ptrConvRun_eq _ _ (V! b)) m1
+      | _ =>
+        dsimp only
+        split
+        · exact qseq_eq _ (qmapV_eq (V! a)) m1
+        · exact qseq_eq _ (qmapV_eq (V! b)) m1
+  | .sizeofE e, m => by simp only [qrun, Sem.qrun]; rfl
+  | .sizeofT tn, m => by simp only [qrun, Sem.qrun]; rfl
+  | .alignofT tn, m => by simp only [qrun, Sem.qrun]; rfl
+  | .generic e as, m => by simp only [qrun, Sem.qrun]; rfl
+  | .trailing x as, m => by
+    simp only [qrun, Sem.qrun]
+    split
+    · rfl
+    cases σ.ids x with
+    | none => rfl
+    | some d => cases d <;> first | rfl | exact bindM (qrunTrail_eq hc _ as 0 m) fun _ => rfl
+  | .call f args, m => by
+    simp only [qrun, Sem.qrun]
+    exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc args ps) m
+  | .comma a b, m => by
+    rw [qrun_comma, Sem.qrun_comma]
+    have := sizeOf_voidArg a
+    exact bindM (qdisc_eq hc (voidArg a) m) fun r => qseq_eq _ (V! b) r.2.1
+  | .member e arrow f, m => by
+    simp only [qrun, Sem.qrun]
+    have hr : Sim (if arrow then fun m => qrun dm σ c m e >>= qconv dm σ (qty dm σ e) else fun m => qrun dm σ c m e)
+        (if arrow then fun m => Sem.qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e) else fun m => Sem.qrun dm σ m e) := by
+      split
+      · exact V! e
+      · exact E! e
+    cases bfMem dm σ e arrow f with
+    | some b =>
+      exact bindM (hr m) fun ⟨r, m1, fp⟩ => bind0 (by simp only [bfRead_eq]) fun _ => rfl
+    | none =>
+      refine qmap_eq hr ?_ m
+      intro m1 r
+      simp only [aggVal_eq]
+      rfl
+  | .prefix dec l, m => by
+    simp only [qrun, Sem.qrun]
+    have hbf : (match qbfE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => pure (bfAddr dm σ e, m, {}))
+            (fun m => qrun dm σ c m l) (fun m => pure (.int 1, m, {})) m
+        | _, _ =>
+        match qbfAE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          qbfUpdR dm b ps (if dec then .sub else .add) .int (bfPtr dm σ e) (fun m => qrun dm σ c m l)
+            (fun m => pure (.int 1, m, {})) m
+        | _, _ => pure (.int 0, m, {})).map c3 =
+        (match qbfE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          Sem.qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => pure (bfAddr dm σ e, m, {}))
+            (fun m => Sem.qrun dm σ m l) (fun m => pure (.int 1, m, {})) m.mem
+        | _, _ =>
+        match qbfAE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          Sem.qbfUpdR dm b ps (if dec then .sub else .add) .int (Sem.bfPtr dm σ e) (fun m => Sem.qrun dm σ m l)
+            (fun m => pure (.int 1, m, {})) m.mem
+        | _, _ => pure (.int 0, m.mem, {})) := by
+      cases scratchPtr σ with
+      | none => cases qbfE dm σ l <;> cases qbfAE dm σ l <;> rfl
+      | some ps =>
+        cases qbfE dm σ l with
+        | some r => exact qbfUpdR_eq _ _ _ _ (val_eq _ _) (E! l) (val_eq _ _) m
+        | none =>
+          cases qbfAE dm σ l with
+          | some r => exact qbfUpdR_eq _ _ _ _ (bfPtr_eq _) (E! l) (val_eq _ _) m
+          | none => rfl
+    cases qty dm σ l with
+    | none => exact hbf
+    | some k =>
+      cases k with
+      | rv t => exact hbf
+      | lv t q =>
+        dsimp only
+        cases vkind (some (.lv t q)) with
+        | some k => exact qvupd_eq _ _ _ _ _ (E! l) (val_eq _ _) m
+        | none =>
+          dsimp only
+          split
+          · cases scratchPtr σ with
+            | none => rfl
+            | some ps => exact fpAsg_eq _ _ _ _ _ _ (E! l) (val_eq _ _) m
+          · exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
+  | .postfix dec l, m => by
+    simp only [qrun, Sem.qrun]
+    have hbf : (match qbfE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          qbfPost dm b ps (if dec then .sub else .add) (fun m => pure (bfAddr dm σ e, m, {}))
+            (fun m => qrun dm σ c m l) m
+        | _, _ =>
+        match qbfAE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          qbfPost dm b ps (if dec then .sub else .add) (bfPtr dm σ e) (fun m => qrun dm σ c m l) m
+        | _, _ => pure (.int 0, m, {})).map c3 =
+        (match qbfE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          Sem.qbfPost dm b ps (if dec then .sub else .add) (fun m => pure (bfAddr dm σ e, m, {}))
+            (fun m => Sem.qrun dm σ m l) m.mem
+        | _, _ =>
+        match qbfAE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          Sem.qbfPost dm b ps (if dec then .sub else .add) (Sem.bfPtr dm σ e) (fun m => Sem.qrun dm σ m l) m.mem
+        | _, _ => pure (.int 0, m.mem, {})) := by
+      cases scratchPtr σ with
+      | none => cases qbfE dm σ l <;> cases qbfAE dm σ l <;> rfl
+      | some ps =>
+        cases qbfE dm σ l with
+        | some r => exact qbfPost_eq _ _ _ (val_eq _ _) (E! l) m
+        | none =>
+          cases qbfAE dm σ l with
+          | some r => exact qbfPost_eq _ _ _ (bfPtr_eq _) (E! l) m
+          | none => rfl
+    cases qty dm σ l with
+    | none => exact hbf
+    | some k =>
+      cases k with
+      | rv t => exact hbf
+      | lv t q =>
+        dsimp only
+        cases vkind (some (.lv t q)) with
+        | some k => exact qvupd_eq _ _ _ _ _ (E! l) (val_eq _ _) m
+        | none => exact qstore_eq _ _ (E! l) (val_eq _ _) (fun _ _ _ => qupd_eq ..) m
+  | .compound (.mk _ d) items b, m => by
+    simp only [qrun, Sem.qrun]
+    cases d.name?.bind σ.ids with
+    | none => rfl
+    | some k =>
+      cases k with
+      | obj t _ p => exact bindM (linitF_eq _ (fun e => qrunTab_eq hc e items (val_eq _ _)) m t p _) fun _ => rfl
+      | _ => rfl
+  | .assign op l r, m => by
+    simp only [qrun, Sem.qrun]
+    have hbf : (match qbfE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          if op = "=" then
+            qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
+              (fun m => qrun dm σ c m r >>= qconv dm σ (qty dm σ r)) m
+          else
+            match compoundOf op with
+            | some aop =>
+              qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => pure (bfAddr dm σ e, m, {}))
+                (fun m => qrun dm σ c m l) (fun m => qrun dm σ c m r >>= qconv dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+        | _, _ =>
+        match qbfAE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          if op = "=" then
+            qbfStoreR dm b ps (bfPtr dm σ e) (fun m => qrun dm σ c m r >>= qconv dm σ (qty dm σ r)) m
+          else
+            match compoundOf op with
+            | some aop =>
+              qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (bfPtr dm σ e) (fun m => qrun dm σ c m l)
+                (fun m => qrun dm σ c m r >>= qconv dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+        | _, _ => pure (.int 0, m, {})).map c3 =
+        (match qbfE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          if op = "=" then
+            Sem.qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
+              (fun m => Sem.qrun dm σ m r >>= Sem.qconv dm σ (qty dm σ r)) m.mem
+          else
+            match compoundOf op with
+            | some aop =>
+              Sem.qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => pure (bfAddr dm σ e, m, {}))
+                (fun m => Sem.qrun dm σ m l) (fun m => Sem.qrun dm σ m r >>= Sem.qconv dm σ (qty dm σ r)) m.mem
+            | none => pure (.int 0, m.mem, {})
+        | _, _ =>
+        match qbfAE dm σ l, scratchPtr σ with
+        | some (e, b), some ps =>
+          if op = "=" then
+            Sem.qbfStoreR dm b ps (Sem.bfPtr dm σ e)
+              (fun m => Sem.qrun dm σ m r >>= Sem.qconv dm σ (qty dm σ r)) m.mem
+          else
+            match compoundOf op with
+            | some aop =>
+              Sem.qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (Sem.bfPtr dm σ e) (fun m => Sem.qrun dm σ m l)
+                (fun m => Sem.qrun dm σ m r >>= Sem.qconv dm σ (qty dm σ r)) m.mem
+            | none => pure (.int 0, m.mem, {})
+        | _, _ => pure (.int 0, m.mem, {})) := by
+      cases scratchPtr σ with
+      | none => cases qbfE dm σ l <;> cases qbfAE dm σ l <;> rfl
+      | some ps =>
+        cases qbfE dm σ l with
+        | some b =>
+          dsimp only
+          split
+          · exact qbfStore_eq _ _ (val_eq _ _) (V! r) m
+          · cases compoundOf op with
+            | none => rfl
+            | some aop => exact qbfUpdR_eq _ _ _ _ (val_eq _ _) (E! l) (V! r) m
+        | none =>
+          cases qbfAE dm σ l with
+          | some b =>
+            dsimp only
+            split
+            · exact qbfStoreR_eq _ _ (bfPtr_eq _) (V! r) m
+            · cases compoundOf op with
+              | none => rfl
+              | some aop => exact qbfUpdR_eq _ _ _ _ (bfPtr_eq _) (E! l) (V! r) m
+          | none => rfl
+    cases qty dm σ l with
+    | none => exact hbf
+    | some k =>
+      cases k with
+      | rv t => exact hbf
+      | lv t q =>
+        dsimp only
+        cases vkind (some (.lv t q)) with
+        | some k =>
+          dsimp only
+          split
+          · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (fun _ _ _ => vasgn_eq ..) m
+          · exact qvupd_eq _ _ _ _ _ (E! l) (V! r) m
+        | none =>
+          dsimp only
+          split
+          · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (storeAt_eq t) m
+          split
+          · cases scratchPtr σ with
+            | none => rfl
+            | some ps => exact fpAsg_eq _ _ _ _ _ _ (E! l) (V! r) m
+          · exact qstore_eq _ _ (E! l) (V! r) (fun _ _ _ => qupd_eq ..) m
+termination_by e => (sizeOf e, 0)
+decreasing_by all_goals (simp_wf; first | omega | (apply Prod.Lex.left; omega) | (simp only [Prod.lex_def]; omega))
+
+theorem qrunTab_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : ∀ (items : List Ast.InitItem)
+    {dF : FMem → Except Err (SV × FMem × BFoot)} {d}, Sim dF d →
+    Sim (tabE dF (qrunTab dm σ c items) e) (tabE d (Sem.qrunTab dm σ items) e)
+  | [], _, _, h => by simp only [qrunTab, Sem.qrunTab, tabE]; exact h
+  | .mk _ (.expr x) :: rest, _, _, h => by
+    simp only [qrunTab, Sem.qrunTab, tabE]
+    split
+    · exact V! x
+    · exact qrunTab_eq hc e rest h
+  | .mk _ (.list items _) :: rest, _, _, h => by
+    simp only [qrunTab, Sem.qrunTab, tabE_append]
+    exact qrunTab_eq hc e items (qrunTab_eq hc e rest h)
+termination_by items => (sizeOf items, 0)
+
+theorem qrunArgs_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.Expr) (ps : List CType),
+    Sim (fun m => qrunArgs dm σ c m as ps) (fun m => Sem.qrunArgs dm σ m as ps)
+  | a :: as, t :: ts => by
+    simp only [qrunArgs, Sem.qrunArgs]
+    exact qargsCons_eq (qmap_eq (ptrConvRun_eq _ _ (V! a)) fun _ _ => rfl) (qrunArgs_eq hc as ts)
+  | [], _ => by intro m; cases ‹List CType› <;> simp only [qrunArgs, Sem.qrunArgs] <;> rfl
+  | _ :: _, [] => by intro m; simp only [qrunArgs, Sem.qrunArgs]; rfl
+termination_by as => (sizeOf as, 0)
+
+theorem qrunTrail_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (as : List Ast.Expr) (i : Nat) (m : FMem),
+    (qrunTrail dm σ c m p i as).map c12 = Sem.qrunTrail dm σ m.mem p i as
+  | [], _, _ => by simp only [qrunTrail, Sem.qrunTrail]; rfl
+  | a :: as, i, m => by
+    simp only [qrunTrail, Sem.qrunTrail]
+    exact qtrailCons_eq (fun m => lstoreF_eq m _ (slotRun_eq _ _ _) (ptrConvRun_eq _ _ (V! a)))
+      (qrunTrail_eq hc p as (i + 1)) m
+termination_by as => (sizeOf as, 0)
+
+/-- `Fast.qdisc` does what `qdisc` does. -/
+theorem qdisc_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : Sim (fun m => qdisc dm σ c m e) (fun m => Sem.qdisc dm σ m e) := by
+  by_cases h : ∃ f args, e = .call f args
+  · obtain ⟨f, args, rfl⟩ := h
+    exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc args ps)
+  · have hn : ∀ f args, e ≠ .call f args := fun f args he => h ⟨f, args, he⟩
+    intro m
+    dsimp only
+    rw [qdisc_qval hn, Sem.qdisc_qval dm σ hn]
+    exact bindM (qrun_eq hc e m) (qconv_eq _)
+termination_by (sizeOf e, 1)
+end
+
+theorem qval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
+    (qval dm σ c m e).map c3 = Sem.qval dm σ m.mem e := bindM (qrun_eq hc e m) (qconv_eq _)
+
+/-! ## Statements -/
+
+theorem peff_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
+    (peff dm σ c m e).map FMem.mem = Sem.peff dm σ m.mem e := by
+  unfold peff Sem.peff
+  rw [mapM', ← show _ = Sem.qdisc dm σ m.mem (unvoid e) from qdisc_eq hc (unvoid e) m, mapM']
+
+theorem pcval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
+    (pcval dm σ c m e).map c2 = Sem.pcval dm σ m.mem e := by
+  refine bindM (qval_eq hc m e) fun ⟨v, m1, _⟩ => ?_
+  cases v with
+  | ptr p =>
+    dsimp only
+    rw [← FMem.ptrEq_eq]
+    cases m1.ptrEq p .null <;> rfl
+  | flt k b => exact bindM (runOp_eq ..) fun _ => rfl
+  | _ => rfl
+
+theorem lundef_eq (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) :
+    (lundef dm E m p t).map FMem.mem = Sem.lundef dm E m.mem p t := by
+  unfold lundef Sem.lundef
+  cases sizeAlign dm E t with
+  | none => rfl
+  | some r => exact FMem.storeBytes_eq _ _ _ _
+
+theorem linit_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
+    (linit dm σ c m t p e).map FMem.mem = Sem.linit dm σ m.mem t p e :=
+  lstore_eq m t (fun _ => rfl) (ptrConvRun_eq _ _ fun m => qval_eq hc m e)
+
+theorem lval_eq (hc : CallsEq c σ.call) (l : LLeaf) : Sim (lval dm σ c l) (Sem.lval dm σ l) := fun m => by
+  unfold lval Sem.lval
+  cases l.cv with
+  | some v => rfl
+  | none => exact qval_eq hc m l.e
+
+theorem lleaves_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
+    (lleaves dm σ c p ls m).map FMem.mem = Sem.lleaves dm σ p ls m.mem
+  | [], _ => rfl
+  | l :: ls, m => by
+    unfold lleaves Sem.lleaves
+    cases l.pk with
+    | some _ => exact lleaves_eq hc p ls m
+    | none =>
+      cases l.bf with
+      | none =>
+        exact bindM (lstore_eq m l.ty (lat_eq p l.path) (lleafRun_eq _ _ (lval_eq hc l))) fun m1 =>
+          lleaves_eq hc p ls m1
+      | some r =>
+        obtain ⟨bit, w⟩ := r
+        dsimp only
+        cases scratchPtr σ with
+        | none => cases l.ty <;> rfl
+        | some ps =>
+          cases l.ty with
+          | int k =>
+            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (lleafRun_eq _ _ (lval_eq hc l)) m) fun ⟨_, m1, _⟩ =>
+              lleaves_eq hc p ls m1
+          | _ => rfl
+
+theorem linitI_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
+    (linitI dm σ c m t p i).map FMem.mem = Sem.linitI dm σ m.mem t p i := by
+  cases i with
+  | expr e => exact linit_eq hc m t p e
+  | list items b =>
+    unfold linitI Sem.linitI
+    dsimp only
+    cases lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      exact bindM (lzeros_eq _ _ _) fun m1 => bindM (lzeros_eq _ _ m1) fun m2 => lleaves_eq hc p _ m2
+    | none => rfl
+
+theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) :
+    (linitV dm σ c m k p e).map FMem.mem = Sem.linitV dm σ m.mem k p e := by
+  unfold linitV Sem.linitV
+  rw [mapM', ← qstore_eq (.int k) false (rF := fun m => .ok (.ptr p, m, {})) (r := fun m => .ok (.ptr p, m, {}))
+    (fun _ => rfl) (ptrConvRun_eq _ _ fun m => qval_eq hc m e)
+    (fun m p v => vasgn_eq k m p v), mapM']
+
+theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
+    (linitD dm σ c m x t p i).map FMem.mem = Sem.linitD dm σ m.mem x t p i := by
+  unfold linitD Sem.linitD
+  split
+  · rfl
+  split
+  · cases t with
+    | int k => cases i with
+      | expr e => exact linitV_eq hc m k p e
+      | list _ _ => rfl
+    | _ => rfl
+  · exact linitI_eq hc m t p i
+
+theorem lstores_eq : ∀ (ts : List CType) (ps : List Pointer) (vs : List SV) (m : FMem),
+    (lstores dm σ ts ps vs m).map FMem.mem = Sem.lstores dm σ ts ps vs m.mem
+  | t :: ts, p :: ps, v :: vs, m => bindM (pstore_eq m t p v) fun m1 => lstores_eq ts ps vs m1
+  | [], _, _, _ | _ :: _, [], _, _ | _ :: _, _ :: _, [], _ => by simp only [lstores, Sem.lstores]; rfl
+
+theorem lalloc_eq (E : TypeEnv) : ∀ (ts : List CType) (m : FMem),
+    (lalloc dm E m ts).map (fun r => (r.1.mem, r.2)) = Sem.lalloc dm E m.mem ts
+  | [], _ => rfl
+  | t :: ts, m => by
+    unfold lalloc Sem.lalloc
+    cases sizeAlign dm E t with
+    | none => rfl
+    | some r =>
+      obtain ⟨sz, a⟩ := r
+      dsimp only
+      rw [FMem.alloc_eq]
+      cases h : m.alloc sz a with
+      | none => rfl
+      | some r =>
+        obtain ⟨m', id, base⟩ := r
+        simp only [Option.map_some]
+        rw [← lalloc_eq E ts m', FMem.alloc_base h]
+        cases lalloc dm E m' ts <;> rfl
+
+theorem lkillM_eq (ps : List Pointer) (m : FMem) : (lkillM ps m).mem = Sem.lkillM ps m.mem := by
+  unfold lkillM Sem.lkillM
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.foldr_cons, ← ih]
+    cases p.prov with
+    | empty => rfl
+    | alloc id => exact FMem.kill_eq _ _
+
+theorem protectAt_eq (p : Pointer) (m : FMem) : (protectAt p m).mem = Sem.protectAt p m.mem := by
+  unfold protectAt Sem.protectAt
+  cases p.prov with
+  | empty => rfl
+  | alloc id => exact FMem.protect_eq m id
+
+theorem lprotect_eq (ptrs : String → Pointer) : ∀ (objs : List LObj) (m : FMem),
+    (lprotect ptrs objs m).mem = Sem.lprotect ptrs objs m.mem
+  | [], _ => rfl
+  | o :: objs, m => by
+    have ih := lprotect_eq ptrs objs
+    simp only [lprotect, Sem.lprotect, List.foldl_cons] at ih ⊢
+    rw [ih]
+    split
+    · rw [protectAt_eq]
+    · rfl
+
+theorem linitObjs_eq (ptrs : String → Pointer) : ∀ (objs : List LObj) (m : FMem),
+    (∀ o ∈ objs, CallsEq c o.σ.call) →
+    (linitObjs dm c ptrs objs m).map FMem.mem = Sem.linitObjs dm ptrs objs m.mem
+  | [], _, _ => rfl
+  | o :: objs, m, h => by
+    have ih := fun m => linitObjs_eq ptrs objs m fun o ho => h o (List.mem_cons_of_mem _ ho)
+    unfold linitObjs Sem.linitObjs
+    cases o.init with
+    | none => exact ih m
+    | some i => exact bindM (linitI_eq (h o List.mem_cons_self) m o.ty _ i) fun m1 => ih m1
+
+/-- The end of an execution that `r` stands for. -/
+def Res.res : Res → LRes
+  | .ok o m => .ok o m.mem
+  | .jump j m => .jump j m.mem
+  | .ub u => .ub u
+  | .unseq => .unseq
+  | .oom => .oom
+
+theorem lofErr_eq (e : Err) : (lofErr e).res = Sem.lofErr e := by cases e <;> rfl
+
+theorem brkN_eq (r : Res) : (brkN r).res = Sem.brkN r.res := by
+  cases r with
+  | ok o m => cases o <;> rfl
+  | _ => rfl
+
+theorem lkill_eq (ps : List Pointer) (r : Res) : (lkill ps r).res = Sem.lkill ps r.res := by
+  cases r <;> simp only [lkill, Sem.lkill, Res.res, lkillM_eq]
+
+theorem map_ok {ε α β : Type} (f : α → β) (a : α) : Except.map f (.ok a : Except ε α) = .ok (f a) := rfl
+
+/-- The four functions of the evaluator, with the fuel `n`. -/
+structure EvalEq (dm : DataModel) (c : String → List SV → FMem → Except Err (Option SV × FMem)) (n : Nat) :
+    Prop where
+  x : ∀ {σ}, CallsEq c σ.call → ∀ m s t, (evalX dm c n σ m s t).map Res.res = Sem.evalX dm n σ m.mem s t
+  r : ∀ {σ}, CallsEq c σ.call → ∀ m s t, (evalR dm c n σ m s t).map Res.res = Sem.evalR dm n σ m.mem s t
+  i : ∀ {σ}, CallsEq c σ.call → ∀ ps m s t, (evalI dm c n σ ps m s t).map Res.res = Sem.evalI dm n σ ps m.mem s t
+  ir : ∀ {σ}, CallsEq c σ.call → ∀ ps m s t,
+    (evalIR dm c n σ ps m s t).map Res.res = Sem.evalIR dm n σ ps m.mem s t
+
+theorem CallsEq.tagsS (hc : CallsEq c σ.call) (s : Ast.Stmt) : CallsEq c (tagsS dm σ s).call := by
+  rw [tagsS_call]; exact hc
+
+theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FMem) (s : Ast.Stmt) (t : Option Tgt) :
+    (evalX dm c (n + 1) σ m s t).map Res.res = Sem.evalX dm (n + 1) σ m.mem s t := by
+  have after : ∀ (x : Except Halt Res) (y : Except Halt LRes) (k : FMem → Except Halt Res) (k' : Mem → Except Halt LRes),
+      x.map Res.res = y → (∀ m, (k m).map Res.res = k' m.mem) →
+      (match x with
+        | .error h => .error h
+        | .ok (.ok .brk m') => .ok (.ok .normal m')
+        | .ok (.ok _ m') => k m'
+        | .ok r => .ok r : Except Halt Res).map Res.res =
+      match y with
+        | .error h => .error h
+        | .ok (.ok .brk m') => .ok (.ok .normal m')
+        | .ok (.ok _ m') => k' m'
+        | .ok r => .ok r := by
+    intro x y k k' h hk
+    subst h
+    cases x with
+    | error h => rfl
+    | ok r =>
+      cases r with
+      | ok o m => cases o <;> first | rfl | exact hk m
+      | _ => rfl
+  cases s with
+  | expr e =>
+    cases t <;> cases e <;> simp only [evalX, Sem.evalX] <;> try rfl
+    rename_i e
+    rw [← peff_eq hc]
+    cases peff dm σ c m e with
+    | error x => exact congrArg Except.ok (lofErr_eq x)
+    | ok m' => rfl
+  | «break» | «continue» | goto l => cases t <;> rfl
+  | «return» e =>
+    cases t <;> cases e <;> simp only [evalX, Sem.evalX] <;> try rfl
+    rename_i e
+    rw [← ptrConvRun_eq σ.ret (qty dm σ e) (σ := σ.fpAt dm e) (rF := fun m => qval dm σ c m e)
+      (r := fun m => Sem.qval dm σ m e) (fun m => qval_eq hc m e) m]
+    cases ptrConvRun dm (σ.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ c m e) m with
+    | error x => exact congrArg Except.ok (lofErr_eq x)
+    | ok r => rfl
+  | ifThen e b =>
+    cases t with
+    | some t =>
+      simp only [evalX, Sem.evalX]
+      split
+      · exact ih.r hc m b _
+      · rfl
+    | none =>
+      simp only [evalX, Sem.evalX]
+      rw [← pcval_eq hc]
+      cases pcval dm σ c m e with
+      | error x => exact congrArg Except.ok (lofErr_eq x)
+      | ok r =>
+        obtain ⟨x, m1⟩ := r
+        simp only [map_ok]
+        split
+        · rfl
+        · exact ih.r hc _ b _
+  | ifElse e a b =>
+    cases t with
+    | some t =>
+      simp only [evalX, Sem.evalX]
+      split
+      · exact ih.r hc m a _
+      · exact ih.r (hc.tagsS a) m b _
+    | none =>
+      simp only [evalX, Sem.evalX]
+      rw [← pcval_eq hc]
+      cases pcval dm σ c m e with
+      | error x => exact congrArg Except.ok (lofErr_eq x)
+      | ok r =>
+        obtain ⟨x, m1⟩ := r
+        simp only [map_ok]
+        split
+        · exact ih.r (hc.tagsS a) _ b _
+        · exact ih.r hc _ a _
+  | «while» e b =>
+    cases t with
+    | some t =>
+      simp only [evalX, Sem.evalX]
+      exact after _ _ (fun m => evalX dm c n σ m (.while e b) none) (fun m => Sem.evalX dm n σ m (.while e b) none)
+        (ih.r hc m b _) fun m => ih.x hc m _ _
+    | none =>
+      simp only [evalX, Sem.evalX]
+      rw [← pcval_eq hc]
+      cases pcval dm σ c m e with
+      | error x => exact congrArg Except.ok (lofErr_eq x)
+      | ok r =>
+        obtain ⟨x, m1⟩ := r
+        simp only [map_ok]
+        split
+        · rfl
+        · exact after _ _ (fun m => evalX dm c n σ m (.while e b) none) (fun m => Sem.evalX dm n σ m (.while e b) none)
+            (ih.r hc _ b _) fun m => ih.x hc m _ _
+  | doWhile b e =>
+    simp only [evalX, Sem.evalX]
+    refine after _ _ (fun m' => match pcval dm (tagsS dm σ b) c m' e with
+        | .error x => .ok (lofErr x)
+        | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else evalX dm c n σ m1 (.doWhile b e) none)
+      (fun m' => match Sem.pcval dm (tagsS dm σ b) m' e with
+        | .error x => .ok (Sem.lofErr x)
+        | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else Sem.evalX dm n σ m1 (.doWhile b e) none)
+      (ih.r hc m b _) fun m => ?_
+    rw [← pcval_eq (hc.tagsS b)]
+    cases pcval dm (tagsS dm σ b) c m e with
+    | error x => exact congrArg Except.ok (lofErr_eq x)
+    | ok r =>
+      obtain ⟨x, m1⟩ := r
+      simp only [map_ok]
+      split
+      · rfl
+      · exact ih.x hc _ _ _
+  | «for» i e st b =>
+    cases i with
+    | some i =>
+      cases t with
+      | some t => simp only [evalX, Sem.evalX]; exact ih.x hc m _ _
+      | none =>
+        simp only [evalX, Sem.evalX]
+        rw [← peff_eq hc]
+        cases peff dm σ c m i with
+        | error x => exact congrArg Except.ok (lofErr_eq x)
+        | ok m' => exact ih.x hc m' _ _
+    | none =>
+      have step : ∀ m, (match stepv (peff dm σ c) m st with
+          | .error y => .ok (lofErr y)
+          | .ok m'' => evalX dm c n σ m'' (.for none e st b) none : Except Halt Res).map Res.res =
+          match Sem.stepv (Sem.peff dm σ) m.mem st with
+          | .error y => .ok (Sem.lofErr y)
+          | .ok m'' => Sem.evalX dm n σ m'' (.for none e st b) none := by
+        intro m
+        cases st with
+        | none => exact ih.x hc m _ _
+        | some e' =>
+          simp only [stepv, Sem.stepv]
+          rw [← peff_eq hc]
+          cases peff dm σ c m e' with
+          | error x => exact congrArg Except.ok (lofErr_eq x)
+          | ok m' => exact ih.x hc m' _ _
+      cases t with
+      | some t =>
+        simp only [evalX, Sem.evalX]
+        exact after _ _ (fun m => match stepv (peff dm σ c) m st with
+            | .error y => .ok (lofErr y)
+            | .ok m'' => evalX dm c n σ m'' (.for none e st b) none)
+              (fun m => match Sem.stepv (Sem.peff dm σ) m st with
+            | .error y => .ok (Sem.lofErr y)
+            | .ok m'' => Sem.evalX dm n σ m'' (.for none e st b) none)
+              (ih.r hc m b _) step
+      | none =>
+        simp only [evalX, Sem.evalX]
+        have hcv : (condv (pcval dm σ c) m e).map c2 = Sem.condv (Sem.pcval dm σ) m.mem e := by
+          cases e with
+          | none => rfl
+          | some e => exact pcval_eq hc m e
+        rw [← hcv]
+        cases condv (pcval dm σ c) m e with
+        | error x => exact congrArg Except.ok (lofErr_eq x)
+        | ok r =>
+          obtain ⟨x, m1⟩ := r
+          simp only [map_ok]
+          split
+          · rfl
+          · exact after _ _ (fun m => match stepv (peff dm σ c) m st with
+            | .error y => .ok (lofErr y)
+            | .ok m'' => evalX dm c n σ m'' (.for none e st b) none)
+              (fun m => match Sem.stepv (Sem.peff dm σ) m st with
+            | .error y => .ok (Sem.lofErr y)
+            | .ok m'' => Sem.evalX dm n σ m'' (.for none e st b) none)
+              (ih.r hc _ b _) step
+  | compound items =>
+    simp only [evalX, Sem.evalX]
+    rw [← lalloc_eq]
+    cases lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) with
+    | none => rfl
+    | some r =>
+      obtain ⟨m1, ps⟩ := r
+      simp only [Option.map_some]
+      rw [← ih.ir (σ := σ.enter) hc ps m1 items t]
+      cases evalIR dm c n σ.enter ps m1 items t with
+      | error h => rfl
+      | ok r => exact congrArg Except.ok (lkill_eq ps r)
+  | forDecl d e st b => simp only [evalX, Sem.evalX]; exact ih.x hc m _ _
+  | labeled l b | case e b | default b =>
+    cases t with
+    | none => simp only [evalX, Sem.evalX]; exact ih.r hc m b _
+    | some t => simp only [evalX, Sem.evalX]; split <;> exact ih.r hc m b _
+  | switch e b =>
+    have brk : ∀ m t, (match evalR dm c n σ m b t with
+        | .error h => .error h
+        | .ok r => .ok (brkN r) : Except Halt Res).map Res.res =
+        match Sem.evalR dm n σ m.mem b t with
+        | .error h => .error h
+        | .ok r => .ok (Sem.brkN r) := by
+      intro m t
+      rw [← ih.r hc m b t]
+      cases evalR dm c n σ m b t with
+      | error h => rfl
+      | ok r => exact congrArg Except.ok (brkN_eq r)
+    cases t with
+    | some t =>
+      cases t with
+      | named l => simp only [evalX, Sem.evalX]; exact brk m _
+      | _ => rfl
+    | none =>
+      simp only [evalX, Sem.evalX]
+      rw [← pcval_eq hc]
+      cases pcval dm σ c m e with
+      | error x => exact congrArg Except.ok (lofErr_eq x)
+      | ok r =>
+        obtain ⟨x, m1⟩ := r
+        simp only [map_ok]
+        cases swKind dm σ e with
+        | none => rfl
+        | some k =>
+          dsimp only
+          split
+          · exact brk _ _
+          split
+          · exact brk _ _
+          · rfl
+
+theorem evalR_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FMem) (s : Ast.Stmt) (t : Option Tgt) :
+    (evalR dm c (n + 1) σ m s t).map Res.res = Sem.evalR dm (n + 1) σ m.mem s t := by
+  simp only [evalR, Sem.evalR]
+  rw [← ih.x hc]
+  cases evalX dm c n σ m s t with
+  | error h => rfl
+  | ok r =>
+    cases r with
+    | jump j m =>
+      cases j with
+      | goto l =>
+        simp only [map_ok, Res.res]
+        split
+        · exact ih.r hc m s _
+        · rfl
+      | ret v => rfl
+    | _ => rfl
+
+theorem evalIR_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : List Pointer) (m : FMem)
+    (s : List Ast.BlockItem) (t : Option Tgt) :
+    (evalIR dm c (n + 1) σ ps m s t).map Res.res = Sem.evalIR dm (n + 1) σ ps m.mem s t := by
+  simp only [evalIR, Sem.evalIR]
+  rw [← ih.i hc]
+  cases evalI dm c n σ ps m s t with
+  | error h => rfl
+  | ok r =>
+    cases r with
+    | jump j m =>
+      cases j with
+      | goto l =>
+        simp only [map_ok, Res.res]
+        split
+        · exact ih.ir hc ps m s _
+        · rfl
+      | ret v => rfl
+    | _ => rfl
+
+theorem lenumerators_call {dm : DataModel} : ∀ {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int},
+    lenumerators dm σ items next = some σ1 → σ1.call = σ.call
+  | _, _, [], _, h => by cases h; rfl
+  | σ, σ1, .mk x v :: rest, next, h => by
+    unfold lenumerators at h
+    split at h
+    · split at h
+      · exact (lenumerators_call h).trans rfl
+      · cases h
+    · cases h
+
+theorem lstatItem_call {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lstatItem dm σ d = some σ1) :
+    σ1.call = σ.call := by
+  obtain ⟨σ2, x, t, c, i, p, h1, -, -, -, rfl⟩ := lstatItem_some h
+  obtain ⟨d', h2, -⟩ := lstatDecl_some h1
+  rw [lstatTy_eq h2]; rfl
+
+theorem evalI_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : List Pointer) (m : FMem)
+    (s : List Ast.BlockItem) (t : Option Tgt) :
+    (evalI dm c (n + 1) σ ps m s t).map Res.res = Sem.evalI dm (n + 1) σ ps m.mem s t := by
+  cases s with
+  | nil => cases t <;> cases ps <;> rfl
+  | cons it rest =>
+    cases it with
+    | stmt l s =>
+      have after : ∀ t, (match evalR dm c n σ m s t with
+          | .ok (.ok .normal m') => evalIR dm c n (tagsS dm σ s) ps m' rest none
+          | r => r).map Res.res =
+          match Sem.evalR dm n σ m.mem s t with
+          | .ok (.ok .normal m') => Sem.evalIR dm n (tagsS dm σ s) ps m' rest none
+          | r => r := by
+        intro t
+        rw [← ih.r hc]
+        cases evalR dm c n σ m s t with
+        | error h => rfl
+        | ok r =>
+          cases r with
+          | ok o m => cases o <;> first | rfl | exact ih.ir (hc.tagsS s) ps m rest _
+          | _ => rfl
+      cases t with
+      | none => simp only [evalI, Sem.evalI]; exact after none
+      | some t =>
+        simp only [evalI, Sem.evalI]
+        split
+        · exact after _
+        · exact ih.ir (hc.tagsS s) ps m rest _
+    | decl l d =>
+      simp only [evalI, Sem.evalI]
+      cases ldecl (lsizeT dm σ) σ.stags σ.tds d with
+      | some r =>
+        obtain ⟨x, ty, q, i⟩ := r
+        cases ps with
+        | nil => rfl
+        | cons p ps =>
+          cases t with
+          | some tg => exact ih.ir (σ := σ.bind x _) hc ps m rest _
+          | none =>
+            cases i with
+            | none =>
+              dsimp only
+              rw [← lundef_eq]
+              cases lundef dm σ.tags m p ty with
+              | error u => rfl
+              | ok m1 => exact ih.ir (σ := σ.bind x _) hc ps m1 rest _
+            | some i =>
+              dsimp only
+              rw [← linitD_eq (σ := σ.bind x (.obj ty q p)) hc]
+              cases linitD dm (σ.bind x (.obj ty q p)) c m x
+                  (ldim dm (σ.ecsIn x) σ.tags σ.bits ty (some i)) p i with
+              | error u => exact congrArg Except.ok (lofErr_eq u)
+              | ok m1 => exact ih.ir (σ := σ.bind x _) hc ps m1 rest _
+      | none =>
+        dsimp only
+        split
+        · exact ih.ir (by rw [PEnv.fwdTag_call]; exact hc) ps m rest _
+        · dsimp only
+          split
+          · rename_i σ1 h1
+            simp only [h1]
+            exact ih.i (by rw [PEnv.defBlock_call h1]; exact hc) ps m _ _
+          · rename_i h1; simp only [h1]; rfl
+        · dsimp only
+          split
+          · rename_i σ1 h1
+            simp only [h1]
+            exact ih.ir (by rw [lenumerators_call h1]; cases ‹Option String› <;> exact hc) ps m rest _
+          · rename_i h1; simp only [h1]; rfl
+        · rename_i hn1 hn2 hn3
+          cases h1 : ltdef dm σ d with
+          | some r =>
+            dsimp only
+            split
+            · exact (hn1 _ _ rfl).elim
+            · exact (hn2 _ _ _ _ rfl).elim
+            · exact (hn3 _ _ _ rfl).elim
+            · simp only [h1]; exact ih.ir (σ := σ.bind _ _) hc ps m rest _
+          | none =>
+            dsimp only
+            cases h2 : lstatItem dm σ d with
+            | some σ1 =>
+              dsimp only
+              split
+              · exact (hn1 _ _ rfl).elim
+              · exact (hn2 _ _ _ _ rfl).elim
+              · exact (hn3 _ _ _ rfl).elim
+              · simp only [h1, h2]; exact ih.ir (by rw [lstatItem_call h2]; exact hc) ps m rest _
+            | none =>
+              dsimp only
+              split
+              · exact (hn1 _ _ rfl).elim
+              · exact (hn2 _ _ _ _ rfl).elim
+              · exact (hn3 _ _ _ rfl).elim
+              · simp only [h1, h2]; rfl
+
+theorem evalAll_eq : ∀ n, EvalEq dm c n
+  | 0 => ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩
+  | n + 1 =>
+    have ih := evalAll_eq n
+    ⟨evalX_eq ih, evalR_eq ih, evalI_eq ih, evalIR_eq ih⟩
+
+/-! ## Programs -/
+
+theorem foldl_bind_call (cs : List String) : ∀ (l : List ((String × CType) × Pointer)) (σ : PEnv),
+    (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } p)) σ).call = σ.call
+  | [], _ => rfl
+  | _ :: l, _ => foldl_bind_call cs l _
+
+theorem evalCall_eq {P : LProg} {call : String → List SV → Mem → Except Err (Option SV × Mem)}
+    (hc : CallsEq c call) (fuel : Nat) (g : String) (f : LFun) (vs : List SV) (m : FMem) :
+    (evalCall dm P call c fuel g f vs m).map c2 = Sem.evalCall dm P call fuel g f vs m.mem := by
+  unfold evalCall Sem.evalCall
+  have e : { m.mem with frames := m.mem.frames + f.frame } = (m.withFrames (m.frames + f.frame)).mem := rfl
+  rw [e, show m.mem.frames = m.frames from rfl]
+  split
+  case isFalse => rfl
+  rw [← lalloc_eq]
+  cases lalloc dm f.σ.tags (m.withFrames (m.frames + f.frame)) (f.params.map (·.2)) with
+  | none => rfl
+  | some r =>
+    obtain ⟨m1, ps⟩ := r
+    simp only [Option.map_some]
+    rw [← lstores_eq]
+    cases lstores dm f.σ (f.params.map (·.2)) ps vs m1 with
+    | error u => rfl
+    | ok m2 =>
+      simp only [map_ok]
+      rw [← (evalAll_eq fuel).r (σ := f.env P.sigs call ps P.fst) (by
+        unfold LFun.env; rw [foldl_bind_call]; exact hc)]
+      have hk : ∀ m3 : FMem, (lkillM ps (m3.withFrames (m3.frames - f.frame))).mem =
+          Sem.lkillM ps { m3.mem with frames := m3.mem.frames - f.frame } := fun m3 => lkillM_eq _ _
+      cases evalR dm c fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
+      | error h => rfl
+      | ok r =>
+        simp only [map_ok]
+        cases r with
+        | ok o m3 =>
+          cases o with
+          | normal =>
+            simp only [Res.res]
+            split
+            · split
+              · simp only [map_ok, c2, hk]
+              · rfl
+            · simp only [map_ok, c2, hk]
+          | _ => rfl
+        | jump j m3 =>
+          cases j with
+          | goto l => rfl
+          | ret v =>
+            cases v with
+            | none =>
+              simp only [Res.res]
+              split
+              · simp only [map_ok, c2, hk]
+              · rfl
+            | some tw =>
+              obtain ⟨t, w⟩ := tw
+              simp only [Res.res]
+              split
+              · simp only [map_ok, c2, hk]
+              · rfl
+        | _ => rfl
+
+theorem evalCalls_eq (P : LProg) (bad : Halt → Err) (fuel : Nat) :
+    ∀ d, CallsEq (evalCalls dm P bad fuel d) (Sem.evalCalls dm P bad fuel d)
+  | 0 => fun _ _ _ => rfl
+  | d + 1 => fun g vs m => by
+    simp only [evalCalls, Sem.evalCalls]
+    cases P.funs g with
+    | none => rfl
+    | some f =>
+      dsimp only
+      rw [← evalCall_eq (evalCalls_eq P bad fuel d)]
+      cases evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel g f vs m with
+      | ok r => rfl
+      | error w => cases w <;> rfl
+
+theorem evalMain_eq (P : LProg) (bad : Halt → Err) (fuel d : Nat) (argv : Pointer) (m : FMem) :
+    (evalMain dm P bad fuel d argv m).map c2 = Sem.evalMain dm P bad fuel d argv m.mem := by
+  unfold evalMain Sem.evalMain
+  cases P.funs "main" with
+  | none => rfl
+  | some f =>
+    dsimp only
+    cases f.params with
+    | nil =>
+      dsimp only
+      rw [← evalCall_eq (evalCalls_eq P bad fuel d)]
+      cases evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel "main" f [] m with
+      | error e => rfl
+      | ok r => obtain ⟨v, m1⟩ := r; cases v <;> rfl
+    | cons _ _ =>
+      dsimp only
+      have e : { m.mem with frames := m.mem.frames + P.startFrame } = (m.withFrames (m.frames + P.startFrame)).mem := rfl
+      rw [e, ← evalCall_eq (evalCalls_eq P bad fuel d)]
+      cases evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel "main" f [.int 0, .ptr argv]
+          (m.withFrames (m.frames + P.startFrame)) with
+      | error e => rfl
+      | ok r => obtain ⟨v, m1⟩ := r; cases v <;> rfl
+
+theorem evalFrom_eq {P : LProg} (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call) (bad : Halt → Err) (fuel d : Nat)
+    (ptrs : String → Pointer) (m : FMem) :
+    (evalFrom dm P bad fuel d ptrs m).map c2 = Sem.evalFrom dm P bad fuel d ptrs m.mem := by
+  unfold evalFrom Sem.evalFrom
+  rw [← linitObjs_eq ptrs P.objs m h]
+  cases linitObjs dm nocall ptrs P.objs m with
+  | error e => rfl
+  | ok m1 =>
+    simp only [map_ok]
+    rw [← lprotect_eq]
+    exact evalMain_eq ..
+
+/-- **The evaluator on a fast memory gives what the evaluator gives**: the
+same value, the memory that its memory stands for, and the same reason where
+there is no value. The calls in the initializers of the objects with static
+storage duration, of which there are none (§6.7.9p4), mean nothing. -/
+theorem evalProg_eq {P : LProg} (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call) (fuel d : Nat)
+    (ptrs : String → Pointer) (m : FMem) :
+    (evalProg dm P fuel d ptrs m).map c2 = Sem.evalProg dm P fuel d ptrs m.mem := by
+  have key : ∀ x y z : Except Why (SV × FMem),
+      (match x with
+        | .error (.err .room) =>
+          match y with
+          | .error (.err .unseq) => .error (.halt .fuel)
+          | _ =>
+            match z with
+            | .error (.err .unseq) => .error (.halt .stuck)
+            | _ => .error (.err .room)
+        | r => r : Except Why (SV × FMem)).map c2 =
+      match x.map c2 with
+        | .error (.err .room) =>
+          match y.map c2 with
+          | .error (.err .unseq) => .error (.halt .fuel)
+          | _ =>
+            match z.map c2 with
+            | .error (.err .unseq) => .error (.halt .stuck)
+            | _ => .error (.err .room)
+        | r => r := by
+    intro x y z
+    rcases x with ((_ | _ | _) | _) | _ <;> try rfl
+    rcases y with ((_ | _ | _) | _) | _ <;> try rfl
+    all_goals rcases z with ((_ | _ | _) | _) | _ <;> rfl
+  unfold evalProg Sem.evalProg
+  simp only [← evalFrom_eq h]
+  exact key _ _ _
+
+/-! ## The calls in the initializers of a translation unit -/
+
+variable {frame : String → Nat} {ptrs : String → Pointer}
+
+/-- What the calls mean in the scope of an object with static storage
+duration is what they mean in the scope at file scope at its declaration. -/
+theorem lunitA_call {C : String → List SV → Mem → Except Err (Option SV × Mem)} :
+    ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
+      {os' : List LObj},
+    lunitA dm frame ptrs σ os tu = some (fs, os') → σ.call = C →
+      (∀ p ∈ os, p.1.σ.call = C) → ∀ o ∈ os', o.σ.call = C
+  | σ, _, [], fs, os', h, _, hos, o, ho => by
+    obtain ⟨-, -, rfl⟩ := lunitA_nil h
+    rw [List.mem_map] at ho
+    obtain ⟨p, hp, rfl⟩ := ho
+    exact hos p (List.mem_filter.1 hp).1
+  | σ, os, .decl _ _ :: _, fs, os', h, hσ, hos, o, ho => by
+    have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
+        {init : Option Ast.Init} {ext : Bool} {al : Nat},
+        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) → σ1.call = C →
+        σ2.call = C ∧ ∀ p ∈ os2, p.1.σ.call = C := by
+      intro σ1 σ2 os2 x t c init ext al hd hs1
+      rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
+        ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
+      · refine ⟨hs1, fun p hp => ?_⟩
+        rcases List.mem_append.1 hp with hp | hp
+        · exact hos p hp
+        · simp only [List.mem_singleton] at hp
+          subst hp; exact hs1
+      · refine ⟨hs1, fun p hp => ?_⟩
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+        unfold lupd
+        split
+        · dsimp only
+          split
+          · exact hos q hq
+          · exact hs1
+        · exact hos q hq
+    have hen : ∀ {σ1 : PEnv} {d : Ast.Decl}, lenumDecl dm σ d = some σ1 → σ1.call = C := by
+      intro σ1 d he
+      obtain ⟨o, items, c, -, he⟩ := lenumDecl_some he
+      rw [lenumerators_call he]
+      cases o <;> exact hσ
+    rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, -, h1, f, hl, -⟩ | ⟨_, _, h1⟩⟩ |
+      ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
+      ⟨σ1, _, _, _, he, -, -, h1⟩ | ⟨x, t, c, _, _, _, _, _, hx, h1⟩ |
+      ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
+      ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
+      ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
+      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
+    · exact lunitA_call h1 hσ hos o ho
+    · exact lunitA_call h1 hσ hos o ho
+    · obtain ⟨h2, h3⟩ := hobj hd (hld.ids.2.2.trans hσ)
+      exact lunitA_call h1 h2 h3 o ho
+    · exact lunitA_call h1 ((ltagDecl_ids ht).2.2.trans hσ) hos o ho
+    · exact lunitA_call h1 (hen he) hos o ho
+    · exact lunitA_call h1 hσ hos o ho
+    · exact lunitA_call h1 ((ltagTdef_ids htt).2.2.trans hσ) hos o ho
+    · obtain ⟨o0, it0, c0, d0, -, he, -, -⟩ := lenumObj_some heo
+      obtain ⟨h2, h3⟩ := hobj hd (hen he)
+      exact lunitA_call h1 h2 h3 o ho
+    · refine lunitA_call h1 hσ (fun p hp => ?_) o ho
+      rcases List.mem_append.1 hp with hp | hp
+      · exact hos p hp
+      · simp only [List.mem_singleton] at hp
+        subst hp; exact hσ
+    · exact lunitA_call h1 hσ hos o ho
+    · exact lunitA_call h1 hσ hos o ho
+    · obtain ⟨h2, h3⟩ := hobj hd hσ
+      exact lunitA_call h1 h2 h3 o ho
+  | σ, _, .fn .. :: _, _, _, h, hσ, hos, o, ho => by
+    obtain ⟨_, x, ret, params, cs, _, _, _, _, _, h1, _, rfl, -⟩ := lunitA_fn h
+    refine lunitA_call h1 hσ (fun p hp => ?_) o ho
+    rcases List.mem_append.1 hp with hp | hp
+    · exact hos p hp
+    · obtain ⟨b, hb', rfl⟩ := List.mem_map.1 hp
+      exact (Prod.ext_iff.1 (lfunStats_facts b hb').1).1.trans hσ
+
+/-- No call returns in the initializers of the objects of a translation unit
+(`nocall`), as `lunit` reads it. -/
+theorem lunit_nocall {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
+    (h : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os)) :
+    ∀ o ∈ os, CallsEq nocall o.σ.call := by
+  intro o ho
+  have : o.σ.call = fun _ _ _ => .error .unseq := lunitA_call (lunit_some h).2 rfl (fun p hp => by
+    simp only [List.mem_singleton] at hp
+    subst hp; rfl) o ho
+  rw [this]
+  exact fun _ _ _ => rfl
+
+/-! ## The memory a program starts with -/
+
+theorem allocObjs_place : ∀ (os : List LObj) (m : Mem) {m' : Mem}, allocObjs dm os m = some m' → m'.place = m.place
+  | [], _, _, h => by cases h; rfl
+  | o :: os, m, m', h => by
+    simp only [allocObjs] at h
+    split at h
+    · split at h
+      · rename_i m1 _ ha
+        exact (allocObjs_place os m1 h).trans (C.Interp.alloc_place ha)
+      · cases h
+    · cases h
+
+theorem allocFuns_place : ∀ (fs : List String) (m : Mem) {m' : Mem}, allocFuns fs m = some m' → m'.place = m.place
+  | [], _, _, h => by cases h; rfl
+  | f :: fs, m, m', h => by
+    simp only [allocFuns] at h
+    split at h
+    · rename_i m1 _ ha
+      exact (allocFuns_place fs m1 h).trans (C.Interp.alloc_place ha)
+    · cases h
+
+/-- The memory a program starts with has the oracle of the platform. -/
+theorem initMem_place {xlen : Nat} {pf : Platform} {os : List LObj} {fs : List String} {m0 : Mem}
+    (h : InitMem dm xlen pf os fs m0) : m0.place = pf.place := by
+  unfold InitMem at h
+  obtain ⟨m1, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+  exact (allocFuns_place _ _ h2).trans (allocObjs_place _ _ h1)
+
+end safecc.Front.Sem.Fast

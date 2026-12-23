@@ -44,7 +44,7 @@ int main(void) {
   unsigned char old = tail--;
   sum += 1000 * (head == 5 && old == (unsigned char)400 && tail == (unsigned char)399);
 
-  wide <<= 40; wide += head; wide |= wide >> 38;
+  wide <<= 40; wide += head; { long long high = wide >> 38; wide |= high; }  /* one access a time (6.5p2) */
   sum += 10000 * (wide == ((1ll << 40) | 5));
 
   flag = 4; flag ^= 1; ++flag; flag *= 5;

@@ -9,6 +9,7 @@ import safecc.C.Memory
 import safecc.C.Syntax
 import safecc.C.Interp
 import safecc.C.InterpMono
+import safecc.C.PlaceKept
 import safecc.C.Machine
 import safecc.C.MachineEquiv
 import safecc.C.Events
@@ -171,6 +172,13 @@ import safecc.Front.Sem.ElabLStmt
 import safecc.Front.Sem.ElabBStat
 import safecc.Front.Sem.ElabClaim
 import safecc.Front.Sem.Fun
+import safecc.Front.Sem.Eval
+import safecc.Front.Sem.EvalComplete
+import safecc.Front.Sem.FpEval
+import safecc.Front.Sem.FastMem
+import safecc.Front.Sem.FastExpr
+import safecc.Front.Sem.FastEval
+import safecc.Front.Sem.FastEq
 import safecc.Front.Sem.LUnit
 import safecc.Front.Sem.LSplit
 import safecc.Front.Sem.ElabTagBase
@@ -193,6 +201,7 @@ import safecc.Front.Sem.LitNames
 import safecc.EndToEnd
 import safecc.EndToEndProgram
 import safecc.EndToEndWide
+import safecc.EndToEndEval
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Sem.ElabFloat

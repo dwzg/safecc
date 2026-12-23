@@ -18,6 +18,16 @@ theorem safecc.Front.Sem.elab_peff
 theorem safecc.Front.Sem.elab_lstmt
 theorem safecc.Front.parse_sound
 
+## The evaluator of the surface semantics against its relation
+theorem safecc.Front.Sem.evalR_sound
+theorem safecc.Front.Sem.evalR_complete
+theorem safecc.Front.Sem.LRun.det
+theorem safecc.Front.Sem.evalCall_sound
+theorem safecc.Front.Sem.evalCalls_justified
+theorem safecc.Front.Sem.evalMain_sound
+theorem safecc.Front.Sem.evalProg_sound
+theorem safecc.Front.Sem.fpStore_ok
+
 ## The functions for floating-point arithmetic against the model of IEC 60559
 theorem safecc.Front.Fp.fp_correct
 theorem safecc.Front.Fp.fp_program
@@ -66,6 +76,11 @@ theorem safecc.Front.Sem.driver_compile_exit_wide
 theorem safecc.Front.Sem.driver_compile_exit_wide_fp
 theorem safecc.Front.Sem.driver_compile_exit_room
 theorem safecc.Front.Sem.driver_compile_exit_room_fp
+theorem safecc.Front.Sem.driver_compile_exit_init_eval
+theorem safecc.Front.Sem.driver_compile_exit_fp_eval
+theorem safecc.Front.Sem.driver_compile_exit_room_eval
+theorem safecc.Front.Sem.driver_compile_exit_room_fp_eval
+theorem safecc.Front.Sem.runSource_exit
 theorem safecc.Front.Wide.forTarget_run
 theorem safecc.Front.Wide.forTarget_room
 theorem safecc.Front.Wide.needs_calls
@@ -154,6 +169,14 @@ def safecc.Front.Sem.lprotect
 def safecc.Front.Sem.LProg.Returns
 def safecc.Front.Sem.LProg.RunsFrom
 def safecc.Front.Sem.InitMem
+def safecc.Front.Sem.evalR
+def safecc.Front.Sem.evalCall
+def safecc.Front.Sem.evalCalls
+def safecc.Front.Sem.evalMain
+def safecc.Front.Sem.evalFrom
+def safecc.Front.Sem.evalProg
+def safecc.Front.Sem.fpStore
+def safecc.Front.Sem.runSource
 def safecc.Front.Sem.emptyMem
 def safecc.Front.Sem.allocObjs
 def safecc.Front.Sem.allocFuns

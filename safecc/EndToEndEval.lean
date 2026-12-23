@@ -1,0 +1,440 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.EndToEndWide
+import safecc.Front.Sem.FpEval
+import safecc.Front.Sem.FastEq
+
+/-!
+# The end-to-end theorems, with the run of the source computed
+
+The last hypothesis of the end-to-end theorems is that `main` returns `v` in
+the surface semantics, a relation. Here it is a computation: the evaluator
+(`evalProg`) gives `v`. The storage of the operations on floating types is
+computed too (`fpStore`).
+
+`runSource` computes everything that the theorems suppose of a source file:
+that the front end and the compiler take it, that it is in the proved
+fragment, and what it returns. So there is one theorem about it
+(`runSource_exit`): if `runSource` gives the executable and the value `v`,
+the process exits with `v`. The driver runs it (`safecc --run-surface`).
+-/
+
+namespace safecc.Front.Sem
+
+open safecc.C safecc.C.Interp safecc.Front.Elab safecc.Compiler
+
+/-- **The end-to-end theorem with the run of the source computed**
+(§5.1.2.2.3). As `driver_compile_exit_init`, where the hypothesis on the
+source program is a computation: from the memory the source defines
+(`InitMem`), the evaluator of the surface semantics gives the value `v` for
+some fuel and depth of calls (`evalProg`). Then the process exits with `v`. -/
+theorem driver_compile_exit_init_eval {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {fuel d : Nat} {v : SV} {m' : Mem}
+    (hr : evalProg t.dataModel
+        { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+          startFrame := o.pf.frame ".start" } fuel d (fun x => (ctx.globals.lookup x).getD default) m0 =
+      .ok (v, m')) :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
+  obtain ⟨m1', h1', h⟩ := driver_compile_exit_init ht hu hmain he hf hw h0 hc hst hp hs hi
+  obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
+  exact h v m' h2
+
+/-- The storage of `fpStore`, whatever the devices answer (`storeOk_input`). -/
+theorem StoreOk.input {ctx : Ctx Stmt} {st : FpStore} (h : StoreOk ctx st) (I : List Event → Nat → Nat → Int) :
+    StoreOk (ctx.withInput I) st := fun o m as ha => storeOk_input I o m as (h o m as ha)
+
+/-- **The same with floating types**: as `driver_compile_exit_fp`, where the
+storage of the operations is computed too (`fpStore`). -/
+theorem driver_compile_exit_fp_eval {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} {m2 : Mem} {p2 : Pointer} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
+      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m2, p2))
+    {fuel d fpFuel : Nat} {v : SV} {m' : Mem}
+    (hr : evalProg t.dataModel
+        { funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d (fun x => (ctx.globals.lookup x).getD default) m0 =
+      .ok (v, m')) :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain rfl := Front.forTarget_eq hw hf
+  obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
+  obtain ⟨m1', h1', h⟩ := elabProgram_compile_exit_st (st := fpStore fpFuel ctx0) ht hu hmain he h0 hc hst hp hs hi
+    fun c h I => by rw [hst0] at h; cases h; exact (fpStore_ok fpFuel ctx0).input I
+  obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
+  exact h v m' h2
+
+/-- **The same for every program of the fragment that the driver compiles**,
+64-bit integers on RV32 included: as `driver_compile_exit_room`, with the run
+of the source computed, on the platform that has as much less memory as the
+functions of the lowering may need (`Wide.userPlatform`). Nothing is supposed
+of what the lowered program does. -/
+theorem driver_compile_exit_room_eval {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top))
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {fuel d : Nat} {v : SV} {m' : Mem}
+    (hr : evalProg t.dataModel
+        { funs := fun g => fs.lookup g,
+          room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
+          startFrame := o.pf.frame ".start" } fuel d (fun x => (ctx.globals.lookup x).getD default) m0 =
+      .ok (v, m')) :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
+  obtain ⟨m1', h1', h⟩ := driver_compile_exit_room ht hu hmain he hf hw h0 hc hst hp hs hi
+  obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
+  exact h v m' h2
+
+/-- **The same with floating types**: as `driver_compile_exit_room_fp`, with
+the run of the source and the storage of the operations computed. -/
+theorem driver_compile_exit_room_fp_eval {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top))
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} {m2 : Mem} {p2 : Pointer} (hst0 : startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx0, m2, p2))
+    {fuel d fpFuel : Nat} {v : SV} {m' : Mem}
+    (hr : evalProg t.dataModel
+        { funs := fun g => fs.lookup g,
+          room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d (fun x => (ctx.globals.lookup x).getD default) m0 =
+      .ok (v, m')) :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
+  obtain ⟨m1', h1', h⟩ := driver_compile_exit_room_st (st := fpStore fpFuel ctx0) ht hu hmain he hf hw h0 hc hst hp hs hi
+    fun c h I => by rw [hst0] at h; cases h; exact (fpStore_ok fpFuel ctx0).input I
+  obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
+  exact h v m' h2
+
+/-- The platform for the C program places its objects as that of the
+executable does. -/
+theorem _root_.safecc.Front.Wide.userPlatform_place (t : Target) (p : Program) (pf : Platform) :
+    (Wide.userPlatform t p pf).place = pf.place := by
+  unfold Wide.userPlatform
+  repeat' split
+  all_goals rfl
+
+/-- Why `runSource` gives no value. -/
+inductive SrcFail where
+  /-- The front end or the compiler rejects the program. -/
+  | reject (msg : String)
+  /-- The core start-up fails: no room for the objects (§5.2.4.1). -/
+  | start
+  /-- The surface semantics does not read the program (`lunit`). -/
+  | outside
+  /-- The target has registers of 32 bits, and the program is not one for which
+  the lowering of 64-bit integers is proved (`Wide.okProg`). -/
+  | wide
+  /-- There is no `main`, or it has another type (§5.1.2.2.1p1). -/
+  | main
+  /-- The surface semantics gives no value, or the evaluator stops. -/
+  | why (w : Why)
+
+/-- Whether `main` is defined as §5.1.2.2.1p1 says. -/
+def mainOk (fs : List (String × LFun)) : Bool :=
+  match fs.lookup "main" with
+  | none => false
+  | some f => f.params.isEmpty || decide (f.params.map (·.2) = [.int .int, argvParamTy])
+
+/-- **What the program of a source file does, by the surface semantics**
+(§5.1.2.2.3), computed: the file `path`, whose translation unit is `tu`, is
+compiled for the target `t` with the layout `ly`; the surface semantics
+reads the unit with the frames and the addresses of the executable
+(`lunit`), which the standard leaves to the implementation (§6.2.4p2,
+§5.2.4.1) and the end-to-end theorems take from it; and the evaluator runs
+it from the memory that the source defines (`InitMem`), with the fuel `fuel`,
+the depth of calls `d` and the fuel `fpFuel` for each operation on floating
+types. On RV32 the memory is less than that of the executable by what the
+functions for 64-bit integers may need (`Wide.userPlatform`). The executable, the value that `main` returns and the memory then,
+or why there are none. -/
+def runSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (fuel d fpFuel : Nat) :
+    Except SrcFail (Compiled × SV × Mem) :=
+  match Elab.elabProgram t [(path, tu)] with
+  | .error e => .error (.reject e)
+  | .ok p1 =>
+  match Front.forTarget t p1 with
+  | .error e => .error (.reject e)
+  | .ok prog =>
+  if Wide.changes t p1 && !Wide.okProg t.dataModel p1 then .error .wide else
+  match Elab.elabUnit t.dataModel tu with
+  | .error e => .error (.reject e)
+  | .ok (p0, used) =>
+  match compile t prog ly with
+  | .error e => .error (.reject e)
+  | .ok o =>
+  match startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
+  | .error _ => .error .start
+  | .ok (ctx, _, _) =>
+  match lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) with
+  | none => .error .outside
+  | some (fs, os) =>
+  if mainOk fs then
+    match (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+        (emptyMem t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)))).bind
+        (allocFuns ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
+    | none => .error .start
+    | some m0 =>
+    match startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
+    | .error _ => .error .start
+    | .ok (ctx0, _, _) =>
+    match evalProg t.dataModel
+        { funs := fun g => fs.lookup g,
+          room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+        (fun x => (ctx.globals.lookup x).getD default) m0 with
+    | .error w => .error (.why w)
+    | .ok (v, m') => .ok (o, v, m')
+  else .error .main
+
+/-- `runSource`, with the evaluator on a fast memory
+(`safecc.Front.Sem.FastEval`). -/
+def runSourceFast (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) (fuel d fpFuel : Nat) :
+    Except SrcFail (Compiled × SV × Mem) :=
+  match Elab.elabProgram t [(path, tu)] with
+  | .error e => .error (.reject e)
+  | .ok p1 =>
+  match Front.forTarget t p1 with
+  | .error e => .error (.reject e)
+  | .ok prog =>
+  if Wide.changes t p1 && !Wide.okProg t.dataModel p1 then .error .wide else
+  match Elab.elabUnit t.dataModel tu with
+  | .error e => .error (.reject e)
+  | .ok (p0, used) =>
+  match compile t prog ly with
+  | .error e => .error (.reject e)
+  | .ok o =>
+  match startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
+  | .error _ => .error .start
+  | .ok (ctx, _, _) =>
+  match lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) with
+  | none => .error .outside
+  | some (fs, os) =>
+  if mainOk fs then
+    match (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+        (emptyMem t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)))).bind
+        (allocFuns ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
+    | none => .error .start
+    | some m0 =>
+    match startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
+    | .error _ => .error .start
+    | .ok (ctx0, _, _) =>
+    match Fast.evalProg t.dataModel
+        { funs := fun g => fs.lookup g,
+          room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
+          startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+        (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code) with
+    | .error w => .error (.why w)
+    | .ok (v, m') => .ok (o, v, m'.mem)
+  else .error .main
+
+/-- **The fast evaluator gives what the evaluator gives**, so Lean's compiler
+may take it (`@[csimp]`, which asks for this proof): `safecc --run-surface`
+runs `runSourceFast`. -/
+@[csimp] theorem runSource_eq_fast : @runSource = @runSourceFast := by
+  funext t path tu ly fuel d fpFuel
+  unfold runSource runSourceFast
+  cases Elab.elabProgram t [(path, tu)] with
+  | error e => rfl
+  | ok p1 =>
+  dsimp only
+  cases Front.forTarget t p1 with
+  | error e => rfl
+  | ok prog =>
+  dsimp only
+  split
+  case isTrue => rfl
+  cases Elab.elabUnit t.dataModel tu with
+  | error e => rfl
+  | ok r =>
+  obtain ⟨p0, used⟩ := r
+  dsimp only
+  cases compile t prog ly with
+  | error e => rfl
+  | ok o =>
+  dsimp only
+  cases startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
+  | error e => rfl
+  | ok r =>
+  obtain ⟨ctx, _, _⟩ := r
+  dsimp only
+  cases hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) with
+  | none => rfl
+  | some r =>
+  obtain ⟨fs, os⟩ := r
+  dsimp only
+  split
+  case isFalse => rfl
+  cases hi : (allocObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
+      (emptyMem t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)))).bind
+      (allocFuns ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs)) with
+  | none => rfl
+  | some m0 =>
+  dsimp only
+  cases startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+      (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
+  | error e => rfl
+  | ok r =>
+  obtain ⟨ctx0, _, _⟩ := r
+  dsimp only
+  have hm : (FMem.ofMem m0 o.top o.pf.code).mem = m0 := FMem.ofMem_mem ((Fast.initMem_place hi).trans (Wide.userPlatform_place ..))
+  have key := Fast.evalProg_eq (dm := t.dataModel)
+    (P :=
+      { funs := fun g => fs.lookup g,
+        room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
+        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 }) (Fast.lunit_nocall hu) fuel d
+    (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code)
+  rw [hm] at key
+  rw [← key]
+  cases Fast.evalProg t.dataModel
+      { funs := fun g => fs.lookup g,
+        room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
+        startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
+      (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code) with
+  | error w => rfl
+  | ok r => rfl
+
+/-- **If `runSource` says what a program returns, the executable does it**
+(§5.1.2.2.3), on both targets, 64-bit integers on RV32 and floating types
+included. Let `runSource` give the executable `o`, the value `v` and the
+memory `m'` for a source file. Then `v` is a value of `int`, and whatever the
+devices answer, the process that the executable makes, loaded as `s`, never
+fails, terminates with the exit status `v` and the accesses of `main` to
+devices as its trace, with no other, and does not run forever. Every
+hypothesis but that the machine has loaded the executable is a computation. -/
+theorem runSource_exit {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
+    {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem} (ht : t ∈ Target.all)
+    (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
+    {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img)
+    (hs : EmitProof.Loads img s) :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  unfold runSource at h
+  split at h
+  · cases h
+  rename_i p1 he
+  split at h
+  · cases h
+  rename_i prog hf
+  split at h
+  · cases h
+  rename_i hw
+  split at h
+  · cases h
+  rename_i p0 used h0
+  split at h
+  · cases h
+  rename_i o' hc
+  split at h
+  · cases h
+  rename_i ctx m p hst
+  split at h
+  · cases h
+  rename_i fs os hu
+  split at h
+  case isFalse => cases h
+  rename_i hmn
+  split at h
+  · cases h
+  rename_i m0 hi
+  split at h
+  · cases h
+  rename_i ctx0 _ _ hst0
+  split at h
+  · cases h
+  rename_i v' m2 hr
+  cases h
+  refine driver_compile_exit_room_fp_eval ht hu (fun f hf => ?_) he hf (fun hch => ?_) h0 hc hst hp hs hi hst0 hr
+  · unfold mainOk at hmn
+    rw [hf] at hmn
+    simpa using hmn
+  · simpa [hch] using hw
+
+end safecc.Front.Sem
