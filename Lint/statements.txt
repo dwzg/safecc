@@ -155,3 +155,23 @@ def safecc.Front.Ast.nameE
 def safecc.Front.Ast.litDecl
 def safecc.Compiler.cLTS
 def safecc.Rv.eflts
+
+## The functions the theorems are about: what they do is what the
+## statements say, so their bodies are not part of what the statements mean
+subject safecc.Front.parse
+subject safecc.Front.Elab.elabExpr
+subject safecc.Front.Elab.elabStmt
+subject safecc.Front.Elab.elabUnit
+subject safecc.Front.Elab.elabUnits
+subject safecc.Front.Elab.elabProgram
+subject safecc.Front.Elab.Fp.coreProgram
+subject safecc.Compiler.compile
+subject safecc.Compiler.compileChecked
+subject safecc.Compiler.Agg.trProg
+subject safecc.Compiler.Frame.trProg
+subject safecc.Compiler.Stack.trProg
+subject safecc.Compiler.Pipeline.toAbi
+subject safecc.Compiler.Pipeline.toCfgReg
+subject safecc.Compiler.Emit.linkProgram
+subject safecc.Compiler.Emit.elfFile
+subject safecc.Safe.check

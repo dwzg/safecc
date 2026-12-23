@@ -91,7 +91,16 @@ any of them differs from the lock, and prints the statement diff. A
 deliberate change is accepted with `scripts/check-statements.sh --accept`
 **in the same commit**, whose message says why the statement changed, so
 that review sees the diff of the lock. Add new headline theorems to
-`Lint/statements.txt` (then `--accept`). `scripts/check-statements-fixtures.sh`
+`Lint/statements.txt` (then `--accept`).
+
+Everything those statements rest on, listed or not, is recorded with a
+digest each in `docs/statements-under.lock`: definitions, inductive types
+with their rules, and the statements of theorems used inside them. A change
+there is accepted in the same way, and the commit message says what it means
+for the theorems. The functions the theorems are *about* (the parser, the
+elaborator, the compiler, the check of the safe profile) are marked
+`subject` in the list, and changes to their bodies are not reported: the
+theorems say what they do. `scripts/check-statements-fixtures.sh`
 checks that the check catches planted changes; CI runs both.
 
 ### Mutation check (before a release)

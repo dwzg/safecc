@@ -144,8 +144,10 @@ commit, where the diff shows the change to a reviewer. Since it was
 added, the lock has been rewritten \lockChanges{} times, each with the
 reason in the commit message. \lean{scripts/check-statements-fixtures.sh}
 plants \lockFaults{} faults in a lock (a changed statement, a changed
-axiom set, a changed body, a dropped entry, a missing theorem) and
-requires each to be reported.
+axiom set, a changed body, a dropped entry, a missing theorem, and, under a
+statement that stays the same, a changed rule of an inductive predicate, a
+changed helper and a changed case of a recursion) and requires each to be
+reported.
 
 The lock makes changes visible. It does not judge them: a statement that
 was vacuous when it was locked stays vacuous. That is what the audits are
@@ -173,8 +175,25 @@ digests did not match the lock, so nothing passed wrongly; but the check
 failed there on every push for a day, and the agent, which read only its
 local runs, did not see it (\cref{tab:log}). The digest is now of the
 term itself, and the fixture script requires different definitions to
-have different ones (fa6e400). The lock still covers a definition's body and its generated
-auxiliaries, not, recursively, everything it calls.
+have different ones (fa6e400).
+
+Until 2026-12-23 the lock covered a definition's body and its generated
+auxiliaries, not, recursively, what it calls, and of an inductive type not
+its rules. So a changed rule of \lean{LRun}, the semantics of
+statements, would not have been reported. A sub-agent that extended the
+semantics to floating types pointed this out. A second file now has a
+digest for each of the \lockedUnder{} definitions, inductive types and
+lemma statements that the locked entries rest on, directly or through
+others. The walk stops at the functions the theorems are about (the
+parser, the elaborator, the compiler), whose bodies the
+statements need not fix. The list also answers a question we had only answered by
+reading: which code the specification shares with the compiler it
+judges. The run of a program (\lean{LProg.Returns}) and the program that a
+file denotes (\lean{lunit}) use from the elaborator, besides its data
+types, only the names given to objects that have none in the source (string and
+compound literals, block-scope statics, untagged structures), the
+recognition of unnamed members, and the value of a floating constant.
+A fault there is not visible to the theorems (\cref{sec:notfound}).
 
 \paragraph{Mutants of the elaborator.} Are the theorems strong enough to
 notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one

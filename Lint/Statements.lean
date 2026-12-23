@@ -39,13 +39,16 @@ mean what the entry points of the semantics say (`lunit`,
 are locked; they are short and change rarely, and a change to them is a
 change to what the theorems claim. The definitions under them (the
 statement semantics `LRun`, the interpreter, the RISC-V step function)
-are not: they grow with every extension of the fragment, a lock on them
-would be accepted routinely and so protect nothing, and their contents
-are pinned down by the tests and the differential tests instead.
+grow with every extension of the fragment. Printing them all would bury a
+reviewer, so for those there is one line each, in
+`docs/statements-under.lock` (`--closure`): its name and a digest. A change
+to any of them must be accepted too, and the diff names what changed.
+What it cannot say is whether the new definition is right.
 
-Usage: `lake exe stmtlock LIST` (after `lake build safecc_lib`). Each
-line of `LIST` is `theorem NAME`, `type NAME` (lock the type only) or
-`def NAME` (lock the type and the body); `#` starts a comment. The
+Usage: `lake exe stmtlock [--closure] LIST` (after `lake build safecc_lib`). Each
+line of `LIST` is `theorem NAME`, `type NAME` (lock the type only),
+`def NAME` (lock the type and the body) or `subject NAME` (a function the
+theorems are about, at which `--closure` stops); `#` starts a comment. The
 modules imported are those named on lines `import MODULE` (default
 `safecc`). A name that does not exist is printed as `missing`, so that
 the comparison with the lock fails.
@@ -202,7 +205,7 @@ def termText (e : Expr) : String :=
 def indent (s : String) : String :=
   "\n".intercalate ((s.splitOn "\n").map fun l => if l.isEmpty then l else "    " ++ l)
 
-inductive Kind | thm | type | defn
+inductive Kind | thm | type | defn | subject
 
 /-- The auxiliary definitions Lean generated for the definition `n` and
 that its body uses, transitively: the constants named under `n`
@@ -263,6 +266,103 @@ def entry (kind : Kind) (n : Name) (axs : Array String) : MetaM String := do
   | _, _ => pure ()
   return out
 
+/-! ## The definitions under the statements -/
+
+/-- The constant whose digest stands for `c`: the inductive type, for its
+constructors, its recursors and the eliminators Lean derives from them,
+which it determines; `c` itself otherwise. -/
+def ownerOf (env : Environment) (c : Name) : Name :=
+  match env.find? c with
+  | some (.ctorInfo v) => v.induct
+  | some (.recInfo v) => v.getMajorInduct
+  | _ => if isAuxRecursor env c || isNoConfusion env c then
+      match env.find? c.getPrefix with
+      | some (.inductInfo _) => c.getPrefix
+      | _ => c
+    else c
+
+/-- What the meaning of the constant `c` consists of: its type; the body
+of a definition; the constructors of an inductive type, with their types.
+Of a theorem it is the statement only: its proof has no influence on what
+a term that uses it means. -/
+def meaningOf (env : Environment) (c : Name) : Array Expr × String :=
+  match env.find? c with
+  | some (.inductInfo v) =>
+    let cs := v.ctors.toArray.filterMap fun k => (env.find? k).map fun i => (k, i.type)
+    (#[v.type] ++ cs.map (·.2), s!"inductive {v.numParams} {" ".intercalate (cs.toList.map (nameText ·.1))}")
+  | some (.thmInfo v) => (#[v.type], "theorem")
+  | some (.defnInfo v) => (#[v.type, v.value], "def")
+  | some (.opaqueInfo v) => (#[v.type, v.value], "opaque")
+  | some (.axiomInfo v) => (#[v.type], "axiom")
+  | some i => (#[i.type], "other")
+  | none => (#[], "missing")
+
+/-- The declaration a reader knows an auxiliary of Lean by: the longest
+prefix of its name that is a declaration and is not itself an auxiliary
+(`f` for `f.match_1`, `f._f`, `f._proof_2`); `c` itself otherwise. -/
+def shownAs (env : Environment) (c : Name) : Name := Id.run do
+  let aux (n : Name) : Bool := n.isInternalDetail || isMatcherCore env n
+  let mut p := c
+  -- a component is dropped as long as the name is an auxiliary's
+  while aux p && !p.isAnonymous do p := p.getPrefix
+  return if env.contains p then p else c
+
+/-- One line for each declaration of the project (of a module under one of
+`roots`) that the locked entries mention, directly or through others: its
+kind, its name and the digest of its meaning (`meaningOf`), with that of
+the auxiliaries shown under its name (`shownAs`). An entry starts from its
+type, and, if it is a `def`, from its body. A change to any definition or
+inductive type that a statement rests on so changes a line, whether or not
+the definition is listed.
+- The walk stops at the entries marked `subject`, the functions the
+  theorems are about: the statement says what they do, whatever their
+  bodies are. Their line has the digest of the type.
+- The kind `aux` marks a name of which only auxiliaries are mentioned, not
+  the declaration itself (`evalArgs`, defined by mutual recursion with
+  `evalRv`).
+- Definitions of Lean's own libraries are left out: the pinned toolchain
+  fixes them. -/
+def closure (env : Environment) (roots : Array Name) (items : Array (Kind × Name)) :
+    Array String := Id.run do
+  let ours (c : Name) : Bool :=
+    match env.getModuleIdxFor? c with
+    | some i => roots.contains (env.header.moduleNames[i.toNat]!).getRoot
+    | none => false
+  let subjects : NameSet := items.foldl (init := {}) fun s (k, n) =>
+    if k matches .subject then s.insert n else s
+  let mut todo : Array Name := #[]
+  for (k, n) in items do
+    let some i := env.find? n | continue
+    todo := todo ++ i.type.getUsedConstants
+    unless k matches .thm | .type do todo := todo.push n
+  let mut seen : NameSet := {}
+  let mut lines : Array (String × String × String) := #[]
+  while !todo.isEmpty do
+    let c := ownerOf env todo.back!
+    todo := todo.pop
+    if seen.contains c || !ours c then continue
+    seen := seen.insert c
+    let (es, kind) :=
+      if subjects.contains c then ((meaningOf env c).1.take 1, "subject") else meaningOf env c
+    for e in es do todo := todo ++ e.getUsedConstants
+    let digest := sha256 (kind ++ "\n" ++ "\n".intercalate (es.toList.map termText)).toUTF8
+    lines := lines.push ((shownAs env c).toString, c.toString, s!"{kind} {digest}")
+  lines := lines.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && a.2.1 < b.2.1)
+  -- one line for each name shown, over the declarations under it
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < lines.size do
+    let n := lines[i]!.1
+    let mut kind := "aux"
+    let mut text := ""
+    while i < lines.size && lines[i]!.1 == n do
+      let (_, c, d) := lines[i]!
+      if c == n then kind := (d.splitOn " ").head!
+      text := text ++ s!"{c} {d}\n"
+      i := i + 1
+    out := out.push s!"{kind} {n} {sha256 text.toUTF8}"
+  return out
+
 end stmtlock
 
 open stmtlock in
@@ -271,8 +371,11 @@ def main (args : List String) : IO UInt32 := do
     -- Self-test of the digest, against an independent implementation.
     IO.println (sha256 (← IO.FS.readBinFile file))
     return 0
+  let (under, args) := match args with
+    | "--closure" :: rest => (true, rest)
+    | _ => (false, args)
   let [listFile] := args
-    | IO.eprintln "usage: stmtlock LIST | stmtlock --sha256 FILE"; return 2
+    | IO.eprintln "usage: stmtlock [--closure] LIST | stmtlock --sha256 FILE"; return 2
   let mut mods : Array Name := #[]
   let mut items : Array (Kind × Name) := #[]
   for line in (← IO.FS.lines listFile) do
@@ -283,10 +386,19 @@ def main (args : List String) : IO UInt32 := do
     | ["theorem", n] => items := items.push (.thm, n.toName)
     | ["type", n] => items := items.push (.type, n.toName)
     | ["def", n] => items := items.push (.defn, n.toName)
+    | ["subject", n] => items := items.push (.subject, n.toName)
     | _ => IO.eprintln s!"stmtlock: cannot parse line: {line}"; return 2
   if mods.isEmpty then mods := #[`safecc]
   initSearchPath (← findSysroot)
   let env ← importModules (mods.map fun m => ({ module := m } : Import)) {}
+  if under then
+    for l in closure env (mods.map (·.getRoot)) items do IO.println l
+    return 0
+  -- a subject has no entry of its own
+  let subjects := items.filter (·.1 matches .subject)
+  if let some (_, n) := subjects.find? (!env.contains ·.2) then
+    IO.eprintln s!"stmtlock: the subject {n} does not exist"; return 1
+  items := items.filter (!·.1 matches .subject)
   let ctx : Core.Context :=
     { fileName := "<stmtlock>", fileMap := default, maxHeartbeats := 0 }
   let st : Core.State := { env }
