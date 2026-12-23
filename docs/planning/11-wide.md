@@ -1,0 +1,193 @@
+# 64-bit integers on RV32: proving the lowering
+
+Status: proved for programs without volatile 64-bit objects (2026-12-23).
+The last section says what is done and what is not.
+
+On RV32 the core program is lowered before it is compiled
+(`safecc.Front.Wide`): an integer of 64 bits becomes a structure of two
+words, and the operations on it become calls of functions. The end-to-end
+theorem for the driver, `driver_compile_exit_init`, covers only programs
+the lowering leaves as they are (`Wide.narrowProg`). This note says how the
+lowering is proved. The theorem without that hypothesis is
+`driver_compile_exit_wide` (`safecc/EndToEndWide.lean`).
+
+## The statement
+
+Let `p1` be the core program and `low` its lowering, both started on the
+same platform. If `main` of `p1` returns `v`, with enough fuel, and leaves
+the events `evs`, then the run of `low` with enough fuel
+
+1. returns `v` and leaves the events `evs`, or
+2. stops at a *limit* (`Lim`): it is out of memory, or an operation on a
+   pointer fails because of the pointer's provenance.
+
+The direction is that of all passes: the source is defined, so the target
+does the same. There is nothing to say about a source with undefined
+behaviour (§3.4.3), so the functions need no particular result there:
+signed overflow, a shift by 64, a division by zero, `INT64_MIN / -1`.
+
+### Why there is a second case
+
+* **Memory.** A call of a function takes a frame and room for its objects
+  (`Platform.frameRoom`, `Mem.fits`). The core program has an operator
+  there, which takes none. So `low` may run out of memory where `p1` does
+  not (§5.2.4.1). For floating-point arithmetic the same thing is in the
+  semantics as a storage (`callStore`); here it is a case of the result.
+* **Provenance.** An integer that is read from the bytes of a pointer
+  (through a union, or a pointer to `long long`) has no provenance in the
+  core semantics (`Mem.decodeInt`). In `low` the same read is one of a
+  structure, whose value is its bytes, and they keep the provenance. If
+  they are stored and read as a pointer again, the pointer of `p1` has
+  none and the one of `low` may have that of an object. When the lifetime
+  of that object has ended, a comparison `p == 0` is undefined in `low`
+  (§6.2.4p2) and not in `p1`. The addresses are the same, and so is what
+  the machine does. The proof relates pointers by their address alone, so
+  it says nothing about which provenance `low` has: only that a fault of
+  this kind is the one thing that can differ.
+
+The theorem for the executable has the hypothesis that the run of `low`
+does not stop at a limit. It can be checked by running `low` in the
+interpreter (`safecc --run-lowered`). Arithmetic, conversions, missing
+returns, wrong calls and ill-formed programs are not among the limits: a
+lowering that made undefined arithmetic would make the theorem false.
+
+## What is related to what
+
+* **Addresses.** Every object of `p1` is at the same address in `low`. A
+  program can see addresses (§6.3.2.3p6), so nothing weaker works for all
+  programs. The allocation oracle of the compiler is a stack
+  (`Placement.stack`): the address of a new object depends on the live
+  objects only. So `low` may allocate objects of its own as long as they
+  are dead again before the next object of `p1` is allocated.
+  - The objects of the functions are: they live during the call.
+  - *Temporaries* in the blocks of the program are not. The old lowering
+    had some: the address and the old value of a compound assignment, the
+    value of a `switch`, the address of a volatile object. The new one
+    has none (see below). This is the main change to `lower`.
+* **Allocations.** A map `f` from the allocations of `p1` to those of
+  `low`, injective; the related ones have the same kind, base, size,
+  liveness, read-only flag, and related bytes. The allocations of `low`
+  that are not in the image are dead. The identifiers differ, since
+  the dead objects of the calls take some.
+* **Bytes.** The same value; what is indeterminate in `p1` may have any
+  value in `low`; the provenance may differ.
+* **Values.** An integer of 32 bits or less: itself. A 64-bit integer `x`:
+  8 bytes with the value of `x` modulo `2^64`. A pointer: one with
+  the same address. A structure: related bytes.
+* **Types.** `ty t` has the size and the alignment of `t`: the structure of
+  two words has the alignment 8. So layouts, offsets, array strides and
+  the initial memory are the same.
+* **Static objects and functions.** `low` has more functions, and start-up
+  gives each an address (`startup`). The theorem compares with `p1` with
+  functions of the same names in front, as `linkedUnit_runStaticM` does
+  for floating-point arithmetic: the memory the program starts with
+  (`InitMem`) lists the names.
+* **Events.** An access to a volatile object of 64 bits is two accesses of
+  words in `low`, the low one first. §6.7.3p7 leaves to the
+  implementation what an access is, but the core semantics has made its
+  choice: one event of 8 bytes. The two disagree, so programs with such
+  objects are outside the fragment (`okProg`). Two ways to include them:
+  let the core semantics emit two events on targets of 32 bits (a change
+  of a locked definition, and right for the hardware), or relate the
+  traces by splitting. The first is better. It is left open; a volatile
+  object of up to 32 bits, device registers included, is in.
+
+## The lowering without temporaries
+
+The translation is a pure function on expressions.
+
+* **`l op= r`** where the object or the operation has 64 bits. If the
+  value is the new one and evaluating `l` and `r` changes nothing
+  (`simpleLv`): `l = l op r`, with `l` evaluated twice. Otherwise a call
+  of a function made for the combination of types and operator,
+  `upd(&l, r)`: it reads the object, computes, stores, and returns the old
+  or the new value. That is the order of the core semantics: the address,
+  the right operand, the old value, the store.
+* **`x++;`** as a statement has the value nobody uses: it is `++x`.
+* **`switch`** on 64 bits: `switch (sel(e))`, where the function `sel`, made
+  for the list of the `case` constants, gives the number of the one that
+  its argument equals, or 0.
+* **Volatile accesses** are calls of `vld(&e)` and `vst(&l, r)`.
+* **Division** has no pointer parameter any more: the remainder is
+  `a - a / b * b`.
+
+The lowering for the compiler *with run-time checks* stays as it was,
+with its temporaries: the check of the safe profile follows assignments
+object by object, and does not take the address of an element passed to a
+function in every place. No end-to-end theorem uses it.
+
+## The proof
+
+All files are in `safecc/Front/Wide`.
+
+1. **The functions** (`Core.lean`) are terms of the core language, written
+   by a script from the C text (`Text.lean`); a test compares them with
+   what the elaborator gives for the text, as for `Fp`.
+2. **Their execution** (`Run.lean`, `Vc.lean`, `Rep.lean`, `Sound.lean`).
+   All of them compute on words and pairs of words in their own objects,
+   without pointers. `wp` gives a condition on such stores; `FnOk.calls`
+   says that the interpreter does what it says, up to `Lim`, and that the
+   memory of the caller is as before, with dead objects added.
+3. **Their values** (`Spec.lean`, `Code.lean`, `Correct.lean`,
+   `Values.lean`): each function returns what its specification says, on
+   all arguments that meet its condition (`needs_calls`), and that is the
+   two words of what the operator gives (`arith_spec`, `cmp_spec`,
+   `neg_spec`, `bnot_spec`).
+4. **Memory** (`Rel.lean`): the relation `MR`; **the actions** of the
+   interpreter on related memories (`Act.lean`, `ActVal.lean`,
+   `ActMem.lean`).
+5. **The functions made for a program** (`Local.lean`, `GenCall.lean`):
+   `upd_call`, `Ev_sel`. While one runs, the lowered program has objects
+   that the core program does not have (`Loc`).
+6. **The simulation** (`Expr.lean`, `Sim.lean`, `Kinds.lean`,
+   `SimExpr.lean`, `SimStmt.lean`): the theorem `sim`, by induction on the
+   fuel of the core program, for lvalues, expressions, arguments, calls
+   and statements.
+7. **Start-up and the program** (`Layout.lean`, `Start.lean`,
+   `Program.lean`): both programs start with the same memory
+   (`start_rel`), and `forTarget_run` is the statement above for what the
+   driver compiles. Then `safecc/EndToEndWide.lean`.
+
+## The fragment
+
+`Wide.okProg` (`Ok.lean`) is computable. It asks for what the elaborator
+gives anyway (the type a conversion names is that of its operand, the two
+arms of `?:` have one type, no floating types, which `Fp.coreProgram` has
+replaced), and excludes volatile objects of 64 bits. The tests of
+`safecc_tests/Wide.lean` compute it for each of their programs.
+
+## The hypotheses of the end-to-end theorem
+
+`driver_compile_exit_wide` has the hypotheses of
+`driver_compile_exit_init`, with these differences.
+
+* `hw`: `okProg` in place of `narrowProg`, and only for a program that the
+  lowering changes (`Wide.changes`). By computation.
+* `hi`: the memory the source defines (`InitMem`) lists the functions of
+  the lowering (`Wide.addedFuns`) before the others. By computation. The
+  theorem says in its conclusion that the initializations succeed from it.
+* For a program that is changed, the statement about the process has the
+  premise that no run of the lowered program ends at a limit, for the
+  answers `I` of the devices it is about. One run that returns is enough
+  (`Wide.no_limit`).
+
+What `lower` checks itself is no hypothesis: that no two functions have one
+name, and that no name of the program is one of the lowering.
+`safecc_tests/EndToEndWide.lean` has a program with all of it discharged by
+the kernel, up to the exit status of the process.
+
+## What is not done
+
+* **Volatile objects of 64 bits** (above): decide how the core semantics
+  counts an access on a target of 32 bits; then `vld` and `vst` are two
+  more made functions, of the kind of `upd`.
+* **Memory.** A bound on what the functions need would give the premise
+  about limits for memory from one on the C program, as `callStore` does
+  for floating-point arithmetic. The functions do not recurse, so the
+  bound is a constant for each.
+* **Provenance.** The second reason for the premise goes away if the
+  proof relates the provenance too, for programs that read no pointer as
+  a 64-bit integer, or if the core semantics reads provenance from the
+  bytes of any integer.
+* **The compiler with run-time checks** has a lowering of its own
+  (`Checked.lean`). It is tested, not proved.

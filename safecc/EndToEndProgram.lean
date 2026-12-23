@@ -83,7 +83,7 @@ theorem elabProgram_compile_exit_st {t : Target} {path : String} {tu : Ast.Trans
   rw [hctx] at hu ⊢
   have run := fun (I : Rv.Input) =>
     linkedUnit_runStaticM (pf := (Stk.stackPlatform o.pf o.top).withInput I) (ctx := ctx0.withInput I)
-      hps hdm hu hmain h0 ⟨hn1, hn2⟩ rfl (Pipeline.startProgram_withInput I hst0) rfl (hsto ctx0 hst0 I)
+      hps hdm hu hmain h0 ⟨hn1, fun y h => .inl (hn2 y h)⟩ rfl (Pipeline.startProgram_withInput I hst0) rfl (hsto ctx0 hst0 I)
   obtain ⟨m1, h1⟩ : ∃ m1, linitObjs t.dataModel (fun x => (ctx0.globals.lookup x).getD default) os m0 =
       .ok m1 := by
     obtain ⟨m0', hi', hz, -⟩ := run (o.cfg t).platform.input
@@ -196,8 +196,8 @@ file `path`: the one of `elabProgram` as `forTarget` takes it for the
 target. On RV64 that is the same program, and `hw` holds of every program
 (`t.xlen` is 64). On RV32 the theorem is for the programs whose functions
 and initializers have no integer type and no operator of 64 bits
-(`Wide.narrowProg`), which `Wide.lower` leaves as they are; the lowering of the others is tested,
-not proved. -/
+(`Wide.narrowProg`), which `Wide.lower` leaves as they are; for the others
+there is `driver_compile_exit_wide` (`safecc.EndToEndWide`). -/
 theorem driver_compile_exit_init {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}

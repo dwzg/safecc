@@ -20,12 +20,14 @@ import safecc_tests.Checked
 import safecc_tests.Safe
 import safecc_tests.Bound
 import safecc_tests.Wide
+import safecc_tests.WideHelpers
 import safecc_tests.Link
 import safecc_tests.Ieee
 import safecc_tests.Float
 import safecc_tests.FpHelpers
 import safecc_tests.Sem
 import safecc_tests.EndToEnd
+import safecc_tests.EndToEndWide
 import safecc_tests.Witness
 /-!
 # safecc tests
