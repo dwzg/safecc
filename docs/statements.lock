@@ -3492,7 +3492,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: cd6b655220c14c4d0ee56f899f60d0f5e94822437950d5a9ab8b2760b1eb5cc0
-body-digest: 03b6a12a58f4d83dbb50f7078c8ed1f364ad5499096ec3be1fe1f1754db257af
+body-digest: 2d76caa98784b2d969285deba5ae67976b4b756dfbf066e0996ddcf494b0d2be
 body-aux: safecc.Front.Wide.narrowProg.match_1
 type:
     safecc.C.DataModel → safecc.C.Program → Bool
@@ -3513,7 +3513,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: 02d47579259ee697549158e5743287e7992f031fe7ed2f356cdccd11d6581393
-body-digest: 0ab93be05fceedbb5235fefdefe5ff969faa033038829002054b5c0cdac17fa3
+body-digest: d27fbac04f2adb831243a12793fa6083d5be85efc5336ac47caf3aa87cfad1d7
 body-aux: safecc.Front.Wide.narrowStmt._f, safecc.Front.Wide.narrowStmt.match_1
 type:
     safecc.C.DataModel → safecc.C.Stmt → Bool
@@ -3525,7 +3525,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: ae4570a7d56b7f3370422c40e9d7c79686e0880b4b01ddbc276a40f9500b7791
-body-digest: 6a5f9526786f40536a21b767fbe8a78a3f3b7cc83c4864df57838f5fe6d1004f
+body-digest: b075bab48f31fa3ccb594c04434a87b4c0acebbc6b02e17c7a9e486310d0b7ca
 body-aux: safecc.Front.Wide.narrowExpr._f, safecc.Front.Wide.narrowExpr.match_1
 type:
     safecc.C.DataModel → safecc.C.Expr → Bool
@@ -3538,7 +3538,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: 2fbebfba7ac81a2367fc77a0adc8c867c4027098273adb6d72e4dcac8cb2c491
-body-digest: 616bf53309d6adef9f71631cf61c8e7be5609b74b567bc11486b4dc6fbd3e000
+body-digest: df8b8ae8a1ade7e41d4b79e18681e8266f0ba138bf64b5d98965e26e01d66368
 body-aux: safecc.Front.Wide.narrowTy._f
 type:
     safecc.C.DataModel → safecc.C.CType → Bool

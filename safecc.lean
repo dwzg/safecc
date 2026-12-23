@@ -194,6 +194,11 @@ import safecc.EndToEndProgram
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Sem.ElabFloat
+import safecc.Front.Wide.Types
+import safecc.Front.Wide.Text
+import safecc.Front.Wide.Core
+import safecc.Front.Wide.Trans
+import safecc.Front.Wide.Checked
 import safecc.Front.Wide
 import safecc.Compiler.Registerise
 import safecc.Compiler.RegMem
