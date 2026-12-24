@@ -336,6 +336,23 @@ int main(void) { struct W y = f(f(g)); return (int)(y.a[7] + y.a[0]); }"
   | .ok (v, aligned, bytes) => v == 11 && aligned && bytes == 0
   | .error _ => false
 
+/-- The largest structure has 13 bytes, a size that is no multiple of the
+alignment of the other one: the buffers of structure values, one for each
+register, must still be aligned for it (`Agg.maxSize`). -/
+def oddStructs : String := "
+struct B { char b[13]; }; struct W { long a; };
+struct B gb = {{1, 2, 3}}; struct W gw = {4};
+struct W fw(struct B x, struct W y, struct W z) { y.a += x.b[2] + z.a; return y; }
+int main(void) { struct W w = fw(gb, gw, gw); return (int)w.a; }"
+
+#guard match copies Target.rv64 oddStructs with
+  | .ok (v, aligned, _) => v == 11 && aligned
+  | .error _ => false
+
+#guard match copies Target.rv32 oddStructs with
+  | .ok (v, aligned, _) => v == 11 && aligned
+  | .error _ => false
+
 -- The parts of a copy: the widest first.
 #guard Compiler.Emit.copyParts (Compiler.Emit.copyWidths 64 8) 0 15 == [(0, 8), (8, 4), (12, 2), (14, 1)]
 #guard Compiler.Emit.copyParts (Compiler.Emit.copyWidths 32 8) 0 7 == [(0, 4), (4, 2), (6, 1)]

@@ -14,8 +14,8 @@ The numbers of this draft are from commit \texttt{\commitNumbers} of
   layout and at run time against gcc and clang (QEMU needed), the Sail
   bridge (or skips it with \lean{SAFECC_SKIP_BRIDGE=1}), and builds this
   paper if tectonic is installed.
-\item \lean{scripts/check-mutants.sh}: the mutants of the elaborator; not
-  part of the gate. The results quoted are recorded in
+\item \lean{scripts/check-mutants.sh}: the mutants of the elaborator, the
+  back end and the specification; not part of the gate. The results quoted are recorded in
   \lean{paper/data/mutants.tsv}.
 \item \lean{scripts/check-independent.sh}: the proofs of the locked theorems
   checked again with \lean{nanoda}, which comes with the toolchain; not part of
