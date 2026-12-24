@@ -18,7 +18,9 @@
 # surface semantics must find undefined behaviour too. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
-# the type has another format on each host.
+# the type has another format on each host. Those of gen_decls.py have the
+# declarations that are written in another way before they are compiled or get a
+# meaning (safecc.Front.Rewrite), which no theorem is about.
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
@@ -44,10 +46,10 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
+for gen in ints bits safe safe_floats safe_traps paths bytes floats decls; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
-    ints|paths|bytes) modes=(""); run64=("") run32=("") ;;
+    ints|paths|bytes|decls) modes=(""); run64=("") run32=("") ;;
     bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;

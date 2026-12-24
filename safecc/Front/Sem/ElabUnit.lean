@@ -3045,30 +3045,6 @@ end
 or union type. -/
 theorem fuel_eq : fuel = 99998 + 1 + 1 := rfl
 
-/-- A static assertion of the fragment (`lassertOk`, §6.7.10): the
-elaborator folds its expression to the value `iceT` gives
-(`elabICE_iceT`), and leaves its state as it is. -/
-theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} {k : IntKind} {v : Int}
-    {s s' : Elab.St} {out : List Stmt} (ha : SzScope dm σ s) (hi : iceT dm σ e = some (k, v))
-    (h : elabDecl (.assert e msg) s = .ok (out, s')) : s' = s := by
-  unfold elabDecl at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rcases h0 : elabAssert fuel e msg s with _ | ⟨u, s1⟩ <;> rw [h0] at h
-  · cases h
-  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨-, rfl⟩ := h
-  rw [show fuel = 99999 + 1 from rfl, elabAssert] at h0
-  simp only [bind, StateT.bind, Except.bind] at h0
-  rcases h1 : elabICE 99999 e "the expression of _Static_assert" s with _ | ⟨⟨⟨k', x'⟩, s2⟩⟩ <;>
-    rw [h1] at h0
-  · cases h0
-  obtain ⟨rfl, -, -⟩ := elabICE_iceT hs ha hi h1
-  dsimp only at h0
-  split at h0
-  · exact absurd h0 err_ok
-  · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
-    exact h0.2.symm
-
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
 
@@ -4008,7 +3984,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
     · -- a static assertion that holds (§6.7.10) leaves the state as it is
       obtain ⟨e, msg, k, v, rfl, hi, -⟩ := lassertOk_some hla
       have h4 := h.line l
-      obtain rfl := elabDecl_assert hs.sane h4.toUScope.sz hi h3
+      obtain ⟨rfl, -⟩ := elabDecl_assert hs.sane h4.toUScope.sz hi h3
       exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
     · -- an object with alignment specifiers (§6.7.5)
       have hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name) :=

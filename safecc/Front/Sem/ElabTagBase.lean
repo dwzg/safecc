@@ -1232,7 +1232,12 @@ theorem litemsOk_sizes (hs : PSane dm) :
               have hS := σ2.nextStat.bind_sim x (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p default
               rw [← blockTys_sim hS] at ht'
               exact litemsOk_sizes hs (by rw [(tagsI_sim hS rest).tags]; exact hx) hpos h t' ht'
-            · cases h
+            · simp only [Bool.and_eq_true] at h
+              obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some h.1
+              rw [scopeD_assert] at hx
+              intro t' ht'
+              refine litemsOk_sizes hs hx hpos h.2 t' ?_
+              simpa [lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy] using ht'
 
 /-- **A definition of a structure or union type** (§6.7.2.1, §6.7.2.3p6):
 the types of the elaborator after it, with the qualifiers of the members

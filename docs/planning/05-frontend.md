@@ -334,6 +334,28 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Anonymous structures and unions* (§6.7.2.1p13) are members the
      core type names `.i`; a member name is looked up through them, in
      expressions and in designators.
+   - *Declarations that are written in another way* (`safecc.Front.Rewrite`,
+     steps of `Ast.unitDecls`). The elaborator and the surface semantics
+     both read the unit after these steps, so they need no case of their
+     own, and no theorem says that a step keeps the meaning: like the rest
+     of `unitDecls`, each is part of what the surface semantics says a
+     program means. A step is done only where conditions on the syntax hold
+     that make it safe, of the constraints too; elsewhere the elaborator
+     compiles the declaration as it is, outside the proved fragment.
+     - `hoistUnit`: declarations with `extern` and of functions in a block
+       go to file scope, if the identifier means nothing else in the
+       function (§6.2.2p4, p5).
+     - `storeUnit`: `register` where no `&` names the object, `auto`, and
+       `extern` for a function, say nothing and are left out (§6.7.1); a
+       type that a typedef in a block defines is declared before it.
+     - `packUnit`: the parameters after the seventh of a `static` function
+       that is only called are the members of a structure, the last
+       parameter, and the arguments a compound literal (§6.9.1p9,
+       §6.5.2.2p7). A function that another unit can call, or whose name is
+       used for a pointer, keeps the block of arguments described below.
+     - `protoUnit`: a type of a parameter in a prototype that takes more than
+       pointer declarators or an array gets a typedef name (§6.7.8p3), as
+       `int (*cmp)(const void *, const void *)`.
    - *Declarations in a block with `extern`* (§6.2.2p4) name the object
      of the program; the objects of the function are kept clear of its
      name.

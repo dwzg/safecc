@@ -193,6 +193,31 @@ arrays declarators declare (§6.7.6.2p1) and the expressions of static
 assertions (§6.7.10p1). -/
 def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ σ.tds (szScope dm σ) e
 
+/-- A static assertion of the fragment (§6.7.10), with the identifiers
+`σ`: its constant expression is an integer constant expression
+(§6.7.10p1, §6.6p6) of the fragment (`iceT`), whose value does not
+compare equal to 0 (§6.7.10p2). A static assertion whose value is 0
+violates the constraint (§6.7.10p2), and one whose expression is not an
+integer constant expression the syntax (§6.7.10p1): neither is of the
+fragment. It declares nothing (§6.7p2). -/
+def lassertOk (dm : DataModel) (σ : PEnv) : Ast.Decl → Bool
+  | .assert e _ =>
+    match iceT dm σ e with
+    | some (_, v) => v != 0
+    | none => false
+  | .decl .. => false
+
+theorem lassertOk_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} (h : lassertOk dm σ d = true) :
+    ∃ e msg k v, d = .assert e msg ∧ iceT dm σ e = some (k, v) ∧ v ≠ 0 := by
+  unfold lassertOk at h
+  split at h
+  · rename_i e msg
+    split at h
+    · rename_i k v hv
+      exact ⟨e, msg, k, v, rfl, hv, by simpa using h⟩
+    · cases h
+  · cases h
+
 /-- The identifiers `σ` after the enumerators `items` of an enumeration
 (§6.7.2.2), where an enumerator without a value has the value `next`, or
 `none` if they are not of the fragment. Each enumerator declares its
@@ -2563,6 +2588,11 @@ theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags 
 theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
   iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)
 
+/-- A static assertion does not depend on where the objects are. -/
+theorem lassertOk_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    lassertOk dm σ d = lassertOk dm τ d := by
+  unfold lassertOk; rw [iceT_sim h]
+
 @[simp] theorem iceT_enter (dm : DataModel) (σ : PEnv) : iceT dm σ.enter = iceT dm σ :=
   iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl)
 
@@ -3068,6 +3098,11 @@ theorem scopeD_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qu
     scopeD dm σ d = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default) := by
   simp only [scopeD, h]
 
+/-- A static assertion declares nothing (§6.7p2). -/
+theorem scopeD_assert (dm : DataModel) (σ : PEnv) (e : Ast.Expr) (msg : Token) :
+    scopeD dm σ (.assert e msg) = σ := by
+  simp [scopeD, ldecl, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy]
+
 theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.tdef t c) := by
   obtain ⟨specs, dr, rfl, -⟩ := ltdef_some h
@@ -3559,7 +3594,7 @@ and with the type the initializer completes after it (`ldim`,
 typedef declarations (`ltdefDecl`), whose identifiers are in scope after
 them (§6.2.1p7); and declarations of objects with static storage duration
 (`lstatItem`), whose initializers the program evaluates before it starts
-(§5.1.2p1). -/
+(§5.1.2p1); and static assertions that hold (`lassertOk`). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
@@ -3590,7 +3625,8 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
           | none =>
             match lstatItem dm σ d with
             | some σ1 => litemsOk σ1 rest
-            | none => false
+            -- a static assertion that holds (§6.7.10), which declares nothing
+            | none => lassertOk dm σ d && litemsOk σ rest
 end
 
 /-- The left operand of a conjunction that holds. -/
@@ -3832,6 +3868,8 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | statD {σ ps m l d rest tg σ1 r} : lstatItem dm σ d = some σ1 →
       LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l d :: rest) tg r
+  | assertD {σ ps m l e msg rest tg r} : LItemsRun σ ps m rest tg r →
+      LItems σ ps m (.decl l (.assert e msg) :: rest) tg r
 
 /-- `LRun` for block items. -/
 inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop

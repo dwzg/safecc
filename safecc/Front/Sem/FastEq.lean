@@ -1816,7 +1816,8 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
             haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (by rw [lenumerators_fst h1]; cases ‹Option String› <;> rfl)
             exact ih.ir (by rw [lenumerators_call h1]; cases ‹Option String› <;> exact hc) ps m rest _
           · rename_i h1; simp only [h1]; rfl
-        · rename_i hn1 hn2 hn3
+        · exact ih.ir hc ps m rest _
+        · rename_i hn1 hn2 hn3 hn4
           cases h1 : ltdef dm σ d with
           | some r =>
             dsimp only
@@ -1824,6 +1825,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
             · exact (hn1 _ _ rfl).elim
             · exact (hn2 _ _ _ _ rfl).elim
             · exact (hn3 _ _ _ rfl).elim
+            · exact (hn4 _ _ rfl).elim
             · simp only [h1]; exact ih.ir (σ := σ.bind _ _) hc ps m rest _
           | none =>
             dsimp only
@@ -1834,6 +1836,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
               · exact (hn1 _ _ rfl).elim
               · exact (hn2 _ _ _ _ rfl).elim
               · exact (hn3 _ _ _ rfl).elim
+              · exact (hn4 _ _ rfl).elim
               · simp only [h1, h2]
                 haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (lstatItem_fst h2)
                 exact ih.ir (by rw [lstatItem_call h2]; exact hc) ps m rest _
@@ -1843,6 +1846,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
               · exact (hn1 _ _ rfl).elim
               · exact (hn2 _ _ _ _ rfl).elim
               · exact (hn3 _ _ _ rfl).elim
+              · exact (hn4 _ _ rfl).elim
               · simp only [h1, h2]; rfl
 
 theorem evalAll_eq : ∀ n, EvalEq dm fs c n
