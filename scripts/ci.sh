@@ -32,6 +32,9 @@ scripts/difftest-static.sh
 echo "== run-time differential test against gcc/clang"
 scripts/difftest-run.sh | grep -v "^native  ok"
 
+echo "== random programs against gcc/clang"
+scripts/difftest-random.sh
+
 echo "== held-out programs"
 scripts/difftest-heldout.sh
 

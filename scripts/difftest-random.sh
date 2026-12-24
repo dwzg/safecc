@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# Random programs (tests/Random) against gcc or clang: the interpreter of the
+# core semantics on RV64 and RV32 and, where qemu-riscv64 and qemu-riscv32 are
+# installed, the executables, must return what the host compiler's program
+# does. Where the host compiler has the undefined-behaviour sanitizer, a
+# program that it reports is an error of the generator.
+#
+#   scripts/difftest-random.sh [FROM [COUNT]]
+#
+# The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator. The same
+# seeds give the same programs, so ci.sh runs the same ones each time; try
+# others by hand after a change of the elaborator or the back end. SAFECC is the
+# compiler to test, if not the one of this tree.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+from="${1:-0}"; count="${2:-40}"
+
+[ -n "${SAFECC:-}" ] || lake build safecc >/dev/null
+safecc="${SAFECC:-.lake/build/bin/safecc}"
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+cc=""
+for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && { cc="$c"; break; }; done
+[ -n "$cc" ] || { echo "random  skipped: neither gcc nor clang is installed"; exit 0; }
+san="-fsanitize=undefined -fno-sanitize-recover=undefined"
+echo 'int main(void) { return 0; }' >"$dir/san.c"
+# shellcheck disable=SC2086
+if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
+
+ran=0; elf=0
+for gen in ints bits; do
+  mkdir "$dir/$gen"
+  python3 "tests/Random/gen_$gen.py" "$from" $((from + count)) "$dir/$gen"
+  for f in "$dir/$gen"/*.c; do
+    seed="$gen $(basename "$f" .c)"
+    # shellcheck disable=SC2086
+    $cc -std=c17 -w $san "$f" -o "$dir/host"
+    set +e; "$dir/host" 2>"$dir/err"; want=$?; set -e
+    if [ -s "$dir/err" ]; then
+      echo "random  FAIL $seed: the program has undefined behaviour: $(head -n 1 "$dir/err")"; exit 1
+    fi
+    for t in rv64 rv32; do
+      set +e; "$safecc" --run "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
+      if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
+        echo "random  FAIL $seed ($t): the interpreter gives $got, $cc $want: $(head -n 1 "$dir/err")"
+        cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
+      fi
+      if command -v "qemu-riscv${t#rv}" >/dev/null 2>&1; then
+        "$safecc" "$f" -o "$dir/elf" --target "$t"
+        set +e; "qemu-riscv${t#rv}" "$dir/elf"; got=$?; set -e
+        if [ "$got" -ne "$want" ]; then echo "random  FAIL $seed ($t): the executable gives $got, $cc $want"; exit 1; fi
+        elf=$((elf + 1))
+      fi
+    done
+    ran=$((ran + 1))
+  done
+done
+echo "random  ok   $ran programs agree with $cc in the interpreter on both targets, and $elf executables"
