@@ -469,11 +469,80 @@ def nameB : List BlockItem → NameM (List BlockItem)
     (s1.2 ++ .stmt l st :: rest, (s2.1, s.2))
 end
 
+/-! ## Compound literals outside the bodies of functions
+
+"If the compound literal occurs outside the body of a function, the object has
+static storage duration" (§6.5.2.5p5): it is initialized once, before program
+startup (§5.1.2p1), by constant expressions (§6.5.2.5p3). So it is the object
+that a declaration at file scope declares, `static T x = { items };`, but that
+it has no name in the source: `statUnit` puts that declaration before the one
+the literal is in, with a name that no identifier is (`Elab.statLitName`,
+§6.4.2.1p1), and the name in the place of the literal. A literal in the list of
+another is declared before it. -/
+
+mutual
+/-- The expression with its compound literals replaced by the names of objects
+that are declared for them (`statDecl`), but those of type names and of the
+operands that a constant expression does not have (§6.6p3). -/
+def statE (l : Nat) : Expr → NameM Expr
+  | .compound (.mk specs d) items c => do
+    let items ← statItems l items
+    let (n, ds) ← get
+    let x := Elab.statLitName n
+    set (n + 1, ds ++ [.decl l (.decl (.storage "static" :: specs) [⟨d.fill x, some (.list items c)⟩])])
+    return .ident x
+  | .paren e => return .paren (← statE l e)
+  | .member e a f => return .member (← statE l e) a f
+  | .unary op e => return .unary op (← statE l e)
+  | .cast t e => return .cast t (← statE l e)
+  | .sizeofE e => return .sizeofE (← statE l e)
+  | .index a b => return .index (← statE l a) (← statE l b)
+  | .binary op a b => return .binary op (← statE l a) (← statE l b)
+  | .cond c a b => return .cond (← statE l c) (← statE l a) (← statE l b)
+  | e => return e
+
+/-- `statE` on the expressions of an initializer. -/
+def statI (l : Nat) : Init → NameM Init
+  | .expr e => return .expr (← statE l e)
+  | .list items c => return .list (← statItems l items) c
+
+/-- `statE` on the initializers of a list. -/
+def statItems (l : Nat) : List InitItem → NameM (List InitItem)
+  | [] => return []
+  | .mk ds i :: rest => return .mk ds (← statI l i) :: (← statItems l rest)
+end
+
+/-- The external declarations with the compound literals in the initializers of
+their declarations replaced (`statE`), from the literal number `n` on. Left to
+the elaborator are those of a declaration that defines a structure, union or
+enumeration type, which a literal may name, and of one whose identifier is named
+in a literal, which is not in scope before the declaration (§6.2.1p7). -/
+def statExts : Nat → TransUnit → TransUnit
+  | _, [] => []
+  | n, .decl l (.decl specs [⟨d, some i⟩]) :: rest =>
+    let r := (statI l i).run (n, [])
+    if r.2.2.isEmpty || definesTree treeFuel (Decl.decl specs [⟨d, some i⟩]).tree ||
+        r.2.2.any (fun
+          | .decl _ b => namesTree (d.name?.getD "") treeFuel b.tree
+          | .stmt .. => true) then
+      .decl l (.decl specs [⟨d, some i⟩]) :: statExts n rest
+    else
+      r.2.2.filterMap (fun
+        | .decl l b => some (.decl l b)
+        | .stmt .. => none) ++ .decl l (.decl specs [⟨d, some r.1⟩]) :: statExts r.2.1 rest
+  | n, e :: rest => e :: statExts n rest
+
+/-- The translation unit with the compound literals outside the bodies of its
+functions declared (`statExts`), if it has one declarator in each declaration
+(`extSingle`). -/
+def statUnit (tu : TransUnit) : TransUnit :=
+  if tu.all extSingle then statExts 0 tu else tu
+
 /-- The translation unit with the compound literals of its function
 definitions, the values of calls of which a member is selected and the
 arguments of calls after the named ones, named (`nameB`), if it has one declarator in each declaration
 (`extSingle`). The literals outside the body of a function have static
-storage duration (§6.5.2.5p5). -/
+storage duration (§6.5.2.5p5): `statUnit`. -/
 def nameUnit (tu : TransUnit) : TransUnit :=
   if tu.all extSingle then
     let rs := tu.filterMap ExtDecl.ret
@@ -815,12 +884,13 @@ def isPlace : ExtDecl → Bool
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
-`__func__` declared in the functions that mention it (`funcUnit`) and the
+`__func__` declared in the functions that mention it (`funcUnit`), the objects
+of the compound literals outside them declared before (`statUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`) and of the objects for addresses and for a `long double`,
 if it needs them (`placeDecls`, `wideDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu))))
+  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (funcUnit (fwdUnit [] tu)))))
 
 end safecc.Front.Ast
