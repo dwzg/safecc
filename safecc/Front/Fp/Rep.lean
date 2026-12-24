@@ -90,6 +90,8 @@ structure CellAt (ctx : Ctx Stmt) (ρ : List Pointer) (i : Nat) (c : Cell) (a : 
   live : a.live = true
   kind : a.kind = .object
   rw : a.readOnly = false
+  /-- No object is at the address of a null pointer (§6.3.2.3p3). -/
+  pos : 0 < a.base
   size : ∃ s, sizeAlign ctx.dm ctx.tenv c.ty = some (s, s) ∧ 0 < s ∧ s ≤ 16 ∧ a.size = s ∧
     a.base % s = 0 ∧ a.bytes.length = s ∧ (c.ty = ldTy → s = 16)
   val : ∀ v, c.val = some v → v.hasTy c.ty ∧ v.good i ∧ a.bytes = enc ctx.dm ρ v
@@ -234,7 +236,7 @@ theorem Rep.storeBytes {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cel
         have hjl : j < H.length := (List.getElem?_eq_some_iff.1 hc).1
         rw [List.getElem?_set_self hjl] at hd; cases hd
         refine ⟨p, id, _, h1, h2, h3, hself, h5, h6, ?_⟩
-        exact { live := h7.live, kind := h7.kind, rw := h7.rw
+        exact { live := h7.live, kind := h7.kind, rw := h7.rw, pos := h7.pos
                 size := ⟨s, by rw [hty]; exact hs, e2, e2', e3, e4, hl, by rw [hty]; exact e6⟩
                 val := fun v hv' => by rw [hty]; exact hv v hv' }
       · rw [List.getElem?_set_ne (Ne.symm hj)] at hd
@@ -483,10 +485,10 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
       have hbase : ((m.allocs ++ [a])[m.allocs.length]!).base = b := by
         rw [getElem!_def, hself]
       rw [show ((m.allocs ++ [a])[m.allocs.length]!).base = b from hbase]
-      have hfit : b % s = 0 ∧ b + s + 1 ≤ m.limit := by
+      have hfit : b % s = 0 ∧ b + s + 1 ≤ m.limit ∧ 0 < b := by
         unfold Mem.fits at hf
         simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
-        exact ⟨hf.1.1.1, hf.1.2⟩
+        exact ⟨hf.1.1.1, hf.1.2, by have := hf.1.1.2; omega⟩
       have hlt : ∀ (j : Nat) p, ρ[j]? = some p → ∃ jd : Nat, p.prov = .alloc jd ∧ jd < m.allocs.length := by
         intro j p hp
         have hj : j < H.length := by rw [← h.len]; exact (List.getElem?_eq_some_iff.1 hp).1
@@ -523,7 +525,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
           · rw [← h.len]; simp
           · have := h.base.limit; have := h.limit
             simp only; omega
-          · exact { live := rfl, kind := rfl, rw := rfl
+          · exact { live := rfl, kind := rfl, rw := rfl, pos := hfit.2.2
                     size := ⟨s, hs, h0, h16, rfl, hfit.1, by simp [a], hld⟩
                     val := fun v hv => by cases hv }
       · have key : ∀ (k : Nat) r, (ρ ++ [(⟨.alloc m.allocs.length, b⟩ : Pointer)])[k]? = some r →

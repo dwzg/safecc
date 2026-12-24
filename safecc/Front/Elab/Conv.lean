@@ -1661,7 +1661,11 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool :=
   if step && !post then
     if let some e ← fpStepOp op l r then return e
   -- an lvalue without side effects is evaluated twice, after `r`
-  let (pre, lv) ← (if effectFree l.e then pure (none, l.e) else onceLv l : E (Option Expr × Expr))
+  -- (for the safe profile, also one that only checks a pointer, `nullGuard`)
+  let (pre, lv) ← (if effectFree l.e then pure (none, l.e)
+    else do
+      if (profile% (← get)) && stableLv true l.e then return (none, l.e)
+      onceLv l : E (Option Expr × Expr))
   let cur ← rval { e := lv, t := l.t, lv := true }
   let body ← (if post then do
       let old ← tempVar l.t

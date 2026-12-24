@@ -249,7 +249,10 @@ structure Fns where
 /-! ## Expressions without side effects -/
 
 /-- The object an lvalue designates (§6.3.2.1p1): one with a name, or one
-that a pointer with a name points to (§6.5.3.2p4). -/
+that a pointer with a name points to (§6.5.3.2p4). The pointer may be
+checked first not to be a null pointer, `*(1 / (p != 0), p)`: the form
+that the safe profile asks for (`Elab.nullGuard`). A pointer of these
+functions points to an object, so the check changes nothing. -/
 def lvI (E : Names) (S : St) : Expr → Option Nat
   | .var x => (E.lookup x).map (S.O.length + ·)
   | .deref (.load t (.var x)) =>
@@ -257,6 +260,14 @@ def lvI (E : Names) (S : St) : Expr → Option Nat
     | some i =>
       match S.L[i]? with
       | some ⟨t', some (.ptr j)⟩ => if t' = t then some j else none
+      | _ => none
+    | none => none
+  | .deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load u (.var y)) (.nullPtr _)))
+      (.load t (.var x))) =>
+    match E.lookup x with
+    | some i =>
+      match S.L[i]? with
+      | some ⟨t', some (.ptr j)⟩ => if t' = t ∧ u = t ∧ y = x then some j else none
       | _ => none
     | none => none
   | _ => none

@@ -33,26 +33,34 @@ def unpack : FunDef where
     .seq (.expr (.assign (.int .ullong) (.var "fr") (.binop .band .ullong (.load (.int .ullong)
         (.var "b")) (.binop .sub .ullong (.binop .shl .ullong (.intConst .ullong 1) (.load (.int
         .int) (.var "mb"))) (.cast (.int .int) (.int .ullong) (.intConst .int 1)))))) <|
-    .seq (.expr (.assign (.int .uint) (.deref (.load (.pointer {} (.int .uint)) (.var "neg")))
-        (.binop .band .uint (.cast (.int .ullong) (.int .uint) (.binop .shr .ullong (.load (.int
-        .ullong) (.var "b")) (.binop .add .int (.load (.int .int) (.var "mb")) (.load (.int .int)
-        (.var "eb"))))) (.intConst .uint 1)))) <|
-    .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "m")))
-        (.load (.int .ullong) (.var "fr")))) <|
-    .seq (.expr (.assign (.int .int) (.deref (.load (.pointer {} (.int .int)) (.var "e"))) (.binop
-        .sub .int (.binop .sub .int (.intConst .int 1) (.load (.int .int) (.var "bias"))) (.load
-        (.int .int) (.var "mb"))))) <|
+    .seq (.expr (.assign (.int .uint) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+        .ne (.load (.pointer {} (.int .uint)) (.var "neg")) (.nullPtr (.pointer {} (.int .uint)))))
+        (.load (.pointer {} (.int .uint)) (.var "neg")))) (.binop .band .uint (.cast (.int .ullong)
+        (.int .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "b")) (.binop .add .int
+        (.load (.int .int) (.var "mb")) (.load (.int .int) (.var "eb"))))) (.intConst .uint 1)))) <|
+    .seq (.ite (.logOr (.cmp .eq .int (.load (.int .int) (.var "ex")) (.intConst .int 0)) (.cmp .eq
+        .int (.load (.int .int) (.var "ex")) (.load (.int .int) (.var "emask"))))
+       (.seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+           (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "m")) (.nullPtr (.pointer {}
+           (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "m")))) (.load (.int
+           .ullong) (.var "fr")))) <|
+        .expr (.assign (.int .int) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+            .ne (.load (.pointer {} (.int .int)) (.var "e")) (.nullPtr (.pointer {} (.int .int)))))
+            (.load (.pointer {} (.int .int)) (.var "e")))) (.binop .sub .int (.binop .sub .int
+            (.intConst .int 1) (.load (.int .int) (.var "bias"))) (.load (.int .int) (.var "mb")))))
+       (.seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+           (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "m")) (.nullPtr (.pointer {}
+           (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "m")))) (.binop .bor
+           .ullong (.load (.int .ullong) (.var "fr")) (.binop .shl .ullong (.intConst .ullong 1)
+           (.load (.int .int) (.var "mb")))))) <|
+        .expr (.assign (.int .int) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+            .ne (.load (.pointer {} (.int .int)) (.var "e")) (.nullPtr (.pointer {} (.int .int)))))
+            (.load (.pointer {} (.int .int)) (.var "e")))) (.binop .sub .int (.binop .sub .int
+            (.load (.int .int) (.var "ex")) (.load (.int .int) (.var "bias"))) (.load (.int .int)
+            (.var "mb")))))) <|
     .seq (.ite (.cmp .eq .int (.load (.int .int) (.var "ex")) (.load (.int .int) (.var "emask")))
        (.return (some (.cond (.load (.int .ullong) (.var "fr")) (.intConst .int 2) (.intConst .int
            1))))
-       (.skip)) <|
-    .seq (.ite (.cmp .ne .int (.load (.int .int) (.var "ex")) (.intConst .int 0))
-       (.seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-           "m"))) (.binop .bor .ullong (.load (.int .ullong) (.var "fr")) (.binop .shl .ullong
-           (.intConst .ullong 1) (.load (.int .int) (.var "mb")))))) <|
-        .expr (.assign (.int .int) (.deref (.load (.pointer {} (.int .int)) (.var "e"))) (.binop
-            .sub .int (.binop .sub .int (.load (.int .int) (.var "ex")) (.load (.int .int) (.var
-            "bias"))) (.load (.int .int) (.var "mb")))))
        (.skip)) <|
     .return (some (.intConst .int 0))
 
