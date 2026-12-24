@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#
+# The bridge for RV32: the proofs of bridge/SailBridge, elaborated a second
+# time against the Sail model for RV32. The sources are the same files;
+# what the width decides is in SailWidth.lean, of which this package has its
+# own (bridge/SailWidth.lean is the one for RV64). See bridge/lakefile.toml
+# and docs/planning/13-bridge32.md.
+name = "safecc_bridge32"
+defaultTargets = ["SailBridge"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[require]]
+name = "safecc"
+path = "../.."
+
+[[require]]
+name = "Lean_RV32D"
+path = "../.model/Lean_RV32D"
+
+[[lean_lib]]
+name = "SailWidth"
+moreLeanArgs = ["--tstack=400000"]
+
+[[lean_lib]]
+name = "SailBridge"
+srcDir = ".."
+moreLeanArgs = ["--tstack=400000"]

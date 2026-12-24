@@ -7,9 +7,9 @@ import SailBridge.OpImm
 # Register-register instructions (`RTYPE`)
 
 `add`, `sub`, `sll`, `slt`, `sltu`, `xor`, `srl`, `sra`, `or` and `and`
-(RISC-V Unprivileged ISA, "Integer Register-Register Operations"), at
-`XLEN` 64. The `M` extension's operations are other clauses of the Sail
-decoder; see `SailBridge.Mul`.
+(RISC-V Unprivileged ISA, "Integer Register-Register Operations"). The
+`M` extension's operations are other clauses of the Sail decoder; see
+`SailBridge.Mul`.
 - `run_execute_rtype`: the Sail model's `execute` writes `ropValue`;
   `rtype_value`: that is the value safecc's `ROp.eval` computes.
 - `run_decode_rtype`: Sail's decoder, on a word with the `OP` opcode and
@@ -32,15 +32,15 @@ decoder; see `SailBridge.Mul`.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 
 /-- The value the model's `RTYPE` instruction writes. -/
-def ropValue (op : rop) (a b : BitVec 64) : BitVec 64 :=
+def ropValue (op : rop) (a b : BitVec XLEN) : BitVec XLEN :=
   match op with
   | .ADD => a + b
-  | .SLT => zero_extend (m := 64) (bool_to_bit (zopz0zI_s a b))
-  | .SLTU => zero_extend (m := 64) (bool_to_bit (zopz0zI_u a b))
+  | .SLT => zero_extend (m := XLEN) (bool_to_bit (zopz0zI_s a b))
+  | .SLTU => zero_extend (m := XLEN) (bool_to_bit (zopz0zI_u a b))
   | .AND => a &&& b
   | .OR => a ||| b
   | .XOR => a ^^^ b
@@ -57,8 +57,8 @@ theorem run_execute_rtype (rs2 rs1 rd : BitVec 5) (op : rop) (σ : SState) :
     (simp only [execute, execute_Make_instruction_R, run_bind, run_rX_bits, run_wX_bits, Except.bind]; rfl)
 
 /-- The shift amount: the low six bits of the second operand. -/
-theorem shamt_toNat (b : BitVec 64) :
-    (Sail.BitVec.extractLsb b (Functions.log2_xlen -i 1).toNat 0).toNat = b.toNat % 64 := by
+theorem shamt_toNat (b : BitVec XLEN) :
+    (Sail.BitVec.extractLsb b (Functions.log2_xlen -i 1).toNat 0).toNat = b.toNat % XLEN := by
   rw [sail_extract_toNat]; simp; rfl
 
 /-- The model's operation for safecc's (the `M` operations are other
@@ -72,8 +72,8 @@ def BaseROp (o : safecc.Rv.ROp) : Prop :=
   o ≠ .mul ∧ o ≠ .div ∧ o ≠ .divu ∧ o ≠ .rem ∧ o ≠ .remu
 
 /-- Sail's value is safecc's `ROp.eval`. -/
-theorem rtype_value (o : safecc.Rv.ROp) (hb : BaseROp o) (a b : BitVec 64) :
-    (ropValue (sailROp o) a b).toNat = safecc.Rv.ROp.eval 64 o a.toNat b.toNat := by
+theorem rtype_value (o : safecc.Rv.ROp) (hb : BaseROp o) (a b : BitVec XLEN) :
+    (ropValue (sailROp o) a b).toNat = safecc.Rv.ROp.eval XLEN o a.toNat b.toNat := by
   have ha := a.isLt
   have hb' := b.isLt
   cases o
@@ -88,7 +88,7 @@ theorem rtype_value (o : safecc.Rv.ROp) (hb : BaseROp o) (a b : BitVec 64) :
   case slt =>
     simp only [sailROp, ropValue, safecc.Rv.ROp.eval, zopz0zI_s]
     rw [toInt_asSigned, toInt_asSigned]
-    by_cases h : safecc.Rv.asSigned 64 a.toNat < safecc.Rv.asSigned 64 b.toNat <;>
+    by_cases h : safecc.Rv.asSigned XLEN a.toNat < safecc.Rv.asSigned XLEN b.toNat <;>
       simp only [h, decide_true, decide_false, ↓reduceIte] <;> rfl
   case sltu =>
     simp only [sailROp, ropValue, safecc.Rv.ROp.eval, zopz0zI_u, BitVec.toNatInt, Int.ofNat_eq_natCast,
@@ -132,7 +132,7 @@ theorem run_decode_rtype (w : BitVec 32) (σ : SState) (op : rop) (hop : w.toNat
 the `OP` opcode, its `funct7` and `funct3` name the operation, and Sail's
 fields of it are `rd`, `rs1` and `rs2`. -/
 theorem decode_op {w : BitVec 32} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
-    (h : safecc.Rv.decode 64 w.toNat = some (.op o rd rs1 rs2)) :
+    (h : safecc.Rv.decode XLEN w.toNat = some (.op o rd rs1 rs2)) :
     w.toNat % 128 = 51 ∧
       safecc.Rv.ROp.ofF (w.toNat / 33554432 % 128) (w.toNat / 4096 % 8) = some o ∧
       (Sail.BitVec.extractLsb w 11 7).toNat = rd.val ∧
@@ -179,7 +179,7 @@ theorem ofF_fields {a b : Nat} {o : safecc.Rv.ROp} (h : safecc.Rv.ROp.ofF a b = 
 operations has the `OP` opcode and the operation's `funct7` and `funct3`,
 and Sail's fields of it are `rd`, `rs1` and `rs2`. -/
 theorem decode_rtype {w : BitVec 32} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
-    (h : safecc.Rv.decode 64 w.toNat = some (.op o rd rs1 rs2)) (hb : BaseROp o) :
+    (h : safecc.Rv.decode XLEN w.toNat = some (.op o rd rs1 rs2)) (hb : BaseROp o) :
     w.toNat % 128 = 51 ∧ w.toNat / 33554432 % 128 = (ropFields (sailROp o)).1 ∧
       w.toNat / 4096 % 8 = (ropFields (sailROp o)).2 ∧
       (Sail.BitVec.extractLsb w 11 7).toNat = rd.val ∧
@@ -195,24 +195,24 @@ theorem decode_rtype {w : BitVec 32} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv
 decodes and executes it: if the model's decoder reads the word as `instr`,
 `instr` writes `val` of the two source registers to `rd`, and `val` is
 safecc's `ROp.eval`, the two steps agree (`try_step_setX`). -/
-theorem try_step_op_of {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_op_of {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (instr : instruction) (val : BitVec 64 → BitVec 64 → BitVec 64)
+    (instr : instruction) (val : BitVec XLEN → BitVec XLEN → BitVec XLEN)
     (hdec : ∀ σ0, MConfig σ0 →
       run (ext_decode (σ.readMem (σ.read .PC).toNat 4)) σ0 = .ok (instr, σ0))
     (hexec : ∀ σ0, run (execute instr) σ0 =
       .ok (RETIRE_SUCCESS, σ0.setX rd.val (val (σ0.getX rs1.val) (σ0.getX rs2.val))))
-    (hval : ∀ a b, (val a b).toNat = safecc.Rv.ROp.eval 64 o a.toNat b.toNat) :
+    (hval : ∀ a b, (val a b).toNat = safecc.Rv.ROp.eval XLEN o a.toNat b.toNat) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   refine try_step_setX hX n hag hc hd hs hpma hx hlo instr rd
-    (safecc.Rv.ROp.eval 64 o (s.get rs1) (s.get rs2)) rd.val
+    (safecc.Rv.ROp.eval XLEN o (s.get rs1) (s.get rs2)) rd.val
     (fun σ0 => val (σ0.getX rs1.val) (σ0.getX rs2.val))
     (fun t ht => ?_) hdec hexec (fun σ0 hr _ => ?_)
   · simp only [safecc.Rv.exec, hX, Except.ok.injEq] at ht
@@ -269,13 +269,13 @@ register-register operations, from states that agree, the model's
 `try_step` and safecc's `fstep` reach states that agree, and the model's
 configuration holds again (`try_step_op_of`; for an `NTL` hint,
 `try_step_exec`). -/
-theorem try_step_rtype {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_rtype {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
     (hb : BaseROp o)
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧

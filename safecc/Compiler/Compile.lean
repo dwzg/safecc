@@ -194,6 +194,47 @@ theorem compileCfg_platform {t : safecc.Target} {cp : Cfg.Program} {ly : Layout}
   split at hc <;> try cases hc
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- **What `compile` checks and chooses**: when it gives `o`, the passes
+succeed one after the other, the linked code and the file are those of `o`,
+and the layout has the room that the theorems about the passes ask for
+(`Pipeline.toRv_start_correct`, and the bridge to the Sail model). -/
+theorem compile_passes {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (hc : compile t prog ly = .ok o) :
+    ∃ (prog' : Sel.Program) (prog'' progA progF : Stk.Program),
+      Select.supported t (Pipeline.toCfgReg prog) = true ∧
+      Pipeline.toAbi t prog = .ok prog' ∧ Stack.trProg t prog' = .ok prog'' ∧
+      Agg.trProg t prog'' = .ok progA ∧ Frame.trProg t progA = .ok progF ∧
+      Emit.linkProgram t progF o.top (Frame.bufEnd progF) o.CB o.pf o.pf.halt =
+        .ok (o.ctx, o.mem, o.main, o.code) ∧
+      Emit.elfFile t o.mem o.code o.top o.FB o.main.addr o.lo = .ok o.file ∧
+      o.pf.frame = Frame.sizes t progA ∧
+      o.top + Frame.bufEnd progA ≤ o.FB ∧ o.top + Frame.bufEnd progF ≤ o.FB ∧
+      o.FB + 2 * o.pf.frameRoom < 2 ^ t.xlen ∧ o.FB + 2 * o.pf.frameRoom ≤ o.CB ∧
+      o.pf.floor = o.lo := by
+  unfold compile compileCfg at hc
+  split at hc <;> try cases hc
+  rename_i hsup
+  split at hc <;> try cases hc
+  rename_i ap habi
+  split at hc <;> try cases hc
+  rename_i kp hstk
+  split at hc <;> try cases hc
+  rename_i gp hagg
+  split at hc <;> try cases hc
+  rename_i fp hfr
+  simp only at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i hl
+  split at hc <;> try cases hc
+  rename_i hlay
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i hf
+  obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
+  exact ⟨ap, kp, gp, fp, hsup, habi, hstk, hagg, hfr, hl, hf, rfl, hfb, hbuf, hfit, htb, rfl⟩
+
 /-- As `compileCfg_platform`, for `compile`. -/
 theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     (hc : compile t prog ly = .ok o) :

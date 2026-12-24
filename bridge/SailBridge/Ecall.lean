@@ -14,7 +14,7 @@ Register").
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- Sail's decoder on the word of `ecall` (clause 32). -/
 theorem run_decode_ecall (w : BitVec 32) (σ : SState) (hw : w.toNat = 115) :
@@ -31,7 +31,7 @@ theorem run_decode_ecall (w : BitVec 32) (σ : SState) (hw : w.toNat = 115) :
 def ecallCtx : ExceptionContext :=
   { trap := .E_M_EnvCall ()
     excinfo_is_gva := false
-    excinfo := 0#64
+    excinfo := 0#XLEN
     excinfo2 := none
     excinst := none
     excinst_offset := 0#5
@@ -120,15 +120,15 @@ theorem run_track_trap (i : Bool) (c : BitVec 6) (σ : SState) :
 
 /-- `mcause` after an exception with code 11: the interrupt bit is clear
 and the code is 11, whatever the register held. -/
-theorem mcause_ecall (x : BitVec 64) :
-    Sail.BitVec.updateSubrange (Sail.BitVec.updateSubrange x 63 63 0#1) 62 0
-      (zero_extend (m := 63) 11#6) = 11#64 := by
+theorem mcause_ecall (x : BitVec XLEN) :
+    Sail.BitVec.updateSubrange (Sail.BitVec.updateSubrange x XMSB XMSB 0#1) XMSB_PRED 0
+      (zero_extend (m := XMSB) 11#6) = 11#XLEN := by
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   simp only [Sail.BitVec.updateSubrange]
   rw [getLsbD_updateSubrange' _ _ _ _ _ hi, getLsbD_updateSubrange' _ _ _ _ _ hi]
-  by_cases h : i < 63
-  · have e : (0 ≤ i ∧ i < 0 + (62 - 0 + 1)) := ⟨Nat.zero_le _, by omega⟩
+  by_cases h : i < XMSB
+  · have e : (0 ≤ i ∧ i < 0 + (XMSB_PRED - 0 + 1)) := ⟨Nat.zero_le _, by omega⟩
     simp only [e, and_self, ↓reduceIte]
     by_cases h6 : i < 6
     · have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 := by omega
@@ -137,7 +137,7 @@ theorem mcause_ecall (x : BitVec 64) :
         Nat.testBit_lt_two_pow
           (Nat.lt_of_lt_of_le (by decide : 11 < 2 ^ 6) (Nat.pow_le_pow_right (by decide) (by omega)))
       simp [zero_extend, Sail.BitVec.zeroExtend, BitVec.getLsbD_ofNat, ht]
-  · have e : i = 63 := by omega
+  · have e : i = XMSB := by omega
     subst e
     simp
 
@@ -154,10 +154,10 @@ def trapStatus (m : BitVec 64) : BitVec 64 :=
 /-- The state after the model's trap handler has taken an exception with
 cause `c` at `pc`, from machine mode into machine mode: the trap
 registers are written, and nothing else. -/
-def SState.trap (σ : SState) (c pc : BitVec 64) : SState :=
+def SState.trap (σ : SState) (c pc : BitVec XLEN) : SState :=
   ((((((((((σ.write .mstatus (Sail.BitVec.updateSubrange (σ.read .mstatus) 41 41 0#1)).write .elp 0#1).write
     .mcause c).write .mstatus (trapStatus (σ.read .mstatus))).write
-    .mtval 0#64).write .mtval2 0#64).write .mtinst 0#64).write .mepc pc).write
+    .mtval 0#XLEN).write .mtval2 0#XLEN).write .mtinst 0#XLEN).write .mepc pc).write
     .cur_privilege .Machine).write .tcontrol
       (_update_TControl_mte (_update_TControl_mpte (σ.read .tcontrol)
         (_get_TControl_mte (σ.read .tcontrol))) 0#1))
@@ -175,9 +175,9 @@ theorem SState.write_write (σ : SState) (r : Register) (v w : RegisterType r) (
 the trap vector's mode is not reserved (`htv`), the model's exception
 handler for the environment call at `pc` returns the handler's address
 and leaves the state `σ.trap 11 pc`. -/
-theorem run_exception_handler_ecall (σ : SState) (pc epc : BitVec 64) (hc : MConfig σ)
-    (htv : tvec_addr (σ.read .mtvec) 11#64 = some epc) :
-    run (exception_handler .Machine ecallCtx pc) σ = .ok (epc, σ.trap 11#64 pc) := by
+theorem run_exception_handler_ecall (σ : SState) (pc epc : BitVec XLEN) (hc : MConfig σ)
+    (htv : tvec_addr (σ.read .mtvec) 11#XLEN = some epc) :
+    run (exception_handler .Machine ecallCtx pc) σ = .ok (epc, σ.trap 11#XLEN pc) := by
   obtain ⟨hp, -, hmie, ht, hwti, help, -⟩ := hc
   obtain ⟨b, hb⟩ := run_prevent_reentrance_M
     ((σ.write .mstatus (Sail.BitVec.updateSubrange (σ.read .mstatus) 41 41 0#1)).write .elp 0#1)
@@ -193,19 +193,19 @@ theorem run_exception_handler_ecall (σ : SState) (pc epc : BitVec 64) (hc : MCo
     tcontrol_trap_into_mmode, csr_tcontrol, run_track_trap, prepare_trap_vector, run_match_etrigger,
     hmie, bool_bit_forwards, Int.reduceSub, Int.reduceToNat, mcause_ecall, htv,
     SState.write_write _ .mstatus _ _ rfl, SState.write_write _ .mcause _ _ rfl]
-  show Except.map _ (Except.map _ ((run (match_etrigger_triggers _ _ _) (σ.trap 11#64 pc)).bind _)) = _
-  rw [run_match_etrigger _ _ _ _ (show TriggersOff ((σ.trap 11#64 pc).read .triggers) from ht)]
+  show Except.map _ (Except.map _ ((run (match_etrigger_triggers _ _ _) (σ.trap 11#XLEN pc)).bind _)) = _
+  rw [run_match_etrigger _ _ _ _ (show TriggersOff ((σ.trap 11#XLEN pc).read .triggers) from ht)]
   rfl
 
 /-- The address a trap vector gives an exception: its base. -/
-def trapBase (m : BitVec 64) : BitVec 64 := (_get_Mtvec_Base m) +++ 0b00#2
+def trapBase (m : BitVec XLEN) : BitVec XLEN := (_get_Mtvec_Base m) +++ 0b00#2
 
 /-- An exception goes to the base of the trap vector, in the direct and
 in the vectored mode (RISC-V Privileged ISA, "Machine Trap-Vector
 Base-Address Register"). -/
-theorem tvec_addr_ecall (m : BitVec 64)
+theorem tvec_addr_ecall (m : BitVec XLEN)
     (h : trapVectorMode_forwards (_get_Mtvec_Mode m) ≠ .TV_Reserved) :
-    tvec_addr m 11#64 = some (trapBase m) := by
+    tvec_addr m 11#XLEN = some (trapBase m) := by
   unfold tvec_addr
   cases hm : trapVectorMode_forwards (_get_Mtvec_Mode m) with
   | TV_Direct => rfl
@@ -216,9 +216,9 @@ theorem tvec_addr_ecall (m : BitVec 64)
 
 /-- The core of the step at an `ecall`: the word is fetched and decoded,
 and its execution asks for the trap; the state has only `nextPC` set. -/
-theorem run_hart_active_ecall (n : Nat) (σ : SState) (pc : BitVec 64) (reg : PMA_Region)
+theorem run_hart_active_ecall (n : Nat) (σ : SState) (pc : BitVec XLEN) (reg : PMA_Region)
     (hc : MConfig σ) (hpc : σ.read .PC = pc)
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% pc)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)
     (hlo : 201326624 ≤ pc.toNat)
@@ -242,20 +242,20 @@ trap handler is at `epc`: `try_step` has updated `mip` (to some `v`) and
 decided whether to count an instruction (some `b`); the trap is taken
 (`SState.trap`, with the address of the `ecall` in `mepc`), and `PC` is
 the handler's address. -/
-def SState.ecall (σ : SState) (pc epc : BitVec 64) (v : RegisterType .mip) (b : Bool) : SState :=
-  ((((σ.pre pc v b).trap 11#64 pc).write .nextPC epc).write .PC epc).write .written_event_index none
+def SState.ecall (σ : SState) (pc epc : BitVec XLEN) (v : RegisterType .mip) (b : Bool) : SState :=
+  ((((σ.pre pc v b).trap 11#XLEN pc).write .nextPC epc).write .PC epc).write .written_event_index none
 
 /-- **The whole step at an `ecall`.** In the configuration `MConfig`,
 when the word at `pc` is that of `ecall` and the trap vector's mode is
 not reserved, `try_step` takes the trap "environment call from M-mode". -/
-theorem run_try_step_ecall (n : Nat) (σ : SState) (pc epc : BitVec 64) (reg : PMA_Region)
+theorem run_try_step_ecall (n : Nat) (σ : SState) (pc epc : BitVec XLEN) (reg : PMA_Region)
     (hc : MConfig σ) (hpc : σ.read .PC = pc)
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% pc)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)
     (hlo : 201326624 ≤ pc.toNat)
     (hw : (σ.readMem pc.toNat 4).toNat = 115)
-    (htv : tvec_addr (σ.read .mtvec) 11#64 = some epc) :
+    (htv : tvec_addr (σ.read .mtvec) 11#XLEN = some epc) :
     ∃ v b, run (try_step n false) σ = .ok (false, σ.ecall pc epc v b) := by
   obtain ⟨_, vmip, hmip⟩ := fr_update_mip.single (fun _ _ => rfl) σ
   obtain ⟨bm, hbm⟩ := (show ReadOnly (should_inc_minstret .Machine) by read_only).run_eq (σ.write .mip vmip)
@@ -288,23 +288,23 @@ handler's address `epc`; `mcause` is 11 with the interrupt bit clear,
 machine mode with interrupts disabled, and `mstatus` records machine
 mode as the previous mode (RISC-V Privileged ISA, "Environment Call and
 Breakpoint", "Machine Cause Register"). -/
-structure EnvCall (σ σ' : SState) (epc : BitVec 64) : Prop where
+structure EnvCall (σ σ' : SState) (epc : BitVec XLEN) : Prop where
   x : ∀ i, σ'.getX i = σ.getX i
   mem : σ'.mem = σ.mem
   pma : σ'.read .pma_regions = σ.read .pma_regions
   clint : clintOf σ' = clintOf σ
   tvec : σ'.read .mtvec = σ.read .mtvec
   pc : σ'.read .PC = epc
-  cause : σ'.read .mcause = 11#64
+  cause : σ'.read .mcause = 11#XLEN
   epc : σ'.read .mepc = σ.read .PC
-  tval : σ'.read .mtval = 0#64
+  tval : σ'.read .mtval = 0#XLEN
   priv : σ'.read .cur_privilege = .Machine
   mie : _get_Mstatus_MIE (σ'.read .mstatus) = 0#1
   mpie : _get_Mstatus_MPIE (σ'.read .mstatus) = 0#1
   mpp : _get_Mstatus_MPP (σ'.read .mstatus) = 3#2
 
 /-- The state `SState.ecall` is as `EnvCall` says. -/
-theorem SState.ecall_spec (σ : SState) (epc : BitVec 64) (v : RegisterType .mip) (b : Bool)
+theorem SState.ecall_spec (σ : SState) (epc : BitVec XLEN) (v : RegisterType .mip) (b : Bool)
     (hmie : _get_Mstatus_MIE (σ.read .mstatus) = 0#1) :
     EnvCall σ (σ.ecall (σ.read .PC) epc v b) epc := by
   have hst : (σ.ecall (σ.read .PC) epc v b).read .mstatus = trapStatus (σ.read .mstatus) := by
@@ -343,7 +343,7 @@ theorem SState.ecall_spec (σ : SState) (epc : BitVec 64) (v : RegisterType .mip
       extractLsb_updateSubrange_same _ _ _ _ (by decide) (by decide)]
 
 /-- A word safecc's decoder reads as `ecall` is the word of `ECALL`. -/
-theorem decode_ecall {w : Nat} (h : safecc.Rv.decode 64 w = some .ecall) : w = 115 := by
+theorem decode_ecall {w : Nat} (h : safecc.Rv.decode XLEN w = some .ecall) : w = 115 := by
   simp only [safecc.Rv.decode] at h
   (repeat' split at h) <;> first
     | omega
@@ -360,9 +360,9 @@ registers and the memory still those of safecc's state. The handler's
 address is the base of the trap vector (`trapBase`). -/
 theorem try_step_ecall (n : Nat) {s : safecc.Rv.State} {σ : SState} {reg : PMA_Region}
     (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some .ecall)
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some .ecall)
     (hal : s.pc % 4 = 0)
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ EnvCall σ σ' (trapBase (σ.read .mtvec)) ∧
