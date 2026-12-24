@@ -57,6 +57,28 @@ def redeclares (tag : Bool) (x : String) : Nat → Tree → Bool
       else named && (y == .directDeclarator || y == .enumerator || y == .enumerationConstant)) ||
     kids.any (redeclares tag x n)
 
+/-- The tags that the tree names as those of structure, union or enumeration
+types (§6.7.2.3), with `d` only those of the types that it defines, and with `s`
+not those in a parameter type list, which has a scope of its own (§6.2.1p4). -/
+def tagsTree (d s : Bool) : Nat → Tree → List String
+  | 0, _ => []
+  | _ + 1, .leaf _ => []
+  | n + 1, .node x kids =>
+    let braces := kids.any fun
+      | .leaf (.punct "{") => true
+      | _ => false
+    (if (x == .structOrUnionSpecifier || x == .enumSpecifier) && (braces || !d) then kids.filterMap fun
+      | .leaf (.ident y) => some y
+      | _ => none
+    else []) ++ if s && x == .parameterTypeList then [] else kids.flatMap (tagsTree d s n)
+
+/-- The identifiers that are leaves of a tree, those of members too. -/
+def identsTree : Nat → Tree → List String
+  | 0, _ => []
+  | _ + 1, .leaf (.ident x) => [x]
+  | _ + 1, .leaf _ => []
+  | n + 1, .node _ kids => kids.flatMap (identsTree n)
+
 /-- Whether the keyword `k` is in the tree; `true` when the fuel runs out. -/
 def kwTree (k : String) : Nat → Tree → Bool
   | 0, _ => true

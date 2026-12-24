@@ -10,9 +10,15 @@ Before a translation unit is elaborated, and before the surface semantics gives
 it a meaning, some of its declarations are written in another way that the
 standard gives the same meaning, so that neither has to know the first
 (`Ast.unitDecls`). Each rewriting is done only where conditions on the syntax
-hold, under which it changes neither what the program does nor whether it
-violates a constraint; where they do not hold, the unit stays as it is, and the
-elaborator compiles it as it is written.
+hold, which are there so that it changes neither what the program does nor
+whether it violates a constraint; where they do not hold, the declaration stays
+as it is, and the elaborator compiles it as it is written.
+
+No theorem says that a rewriting is right: like the rest of `unitDecls`, these
+steps are part of what the surface semantics says a unit means. But a unit that
+has none of the constructs is its own rewriting (`hoistUnit_same`,
+`storeUnit_same`, `packUnit_same`, `protoUnit_same`, and all of them together,
+`unitDecls_plain`), so the meaning of such a unit does not depend on them.
 
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
@@ -237,22 +243,50 @@ def BlockItem.dropLinks (xs : List String) : List BlockItem → List BlockItem
   | .stmt l s :: is => .stmt l (s.dropLinks xs) :: BlockItem.dropLinks xs is
 end
 
-/-- The identifiers that are leaves of a tree, those of members too. -/
-def identsTree : Nat → Tree → List String
-  | 0, _ => []
-  | _ + 1, .leaf (.ident x) => [x]
-  | _ + 1, .leaf _ => []
-  | n + 1, .node _ kids => kids.flatMap (identsTree n)
-
 /-- The identifier that an external declaration with one declarator declares
 (§6.7.6), but for the constants of an enumeration. -/
 def ExtDecl.name? : ExtDecl → Option String
   | .fn _ _ d _ _ | .decl _ (.decl _ [⟨d, _⟩]) => d.name?
   | _ => none
 
-/-- Whether nothing in a function with the parameters `ps` and the body `body`
-names `x` before a declaration in its outermost block that declares it with
-linkage. -/
+/-- The declaration specifiers of an external declaration (§6.7). -/
+def ExtDecl.specs : ExtDecl → List Spec
+  | .fn _ ss _ _ _ | .decl _ (.decl ss _) => ss
+  | .decl _ (.assert ..) => []
+
+mutual
+/-- The declarator without the identifiers that it and its parameters declare,
+and without `register`, on which no type depends (§6.7.6.3p15). -/
+def Declarator.unname : Declarator → Declarator
+  | .mk ptrs d => .mk ptrs d.unname
+
+def DirectDecl.unname : DirectDecl → DirectDecl
+  | .none | .ident _ => .none
+  | .paren d => .paren d.unname
+  | .array d q s => .array d.unname q s
+  | .func d ps v => .func d.unname (Param.unnames ps) v
+
+def Param.unnames : List Param → List Param
+  | [] => []
+  | .mk ss d :: ps => .mk (ss.filter fun | .storage k => k != "register" | _ => true) d.unname :: Param.unnames ps
+end
+
+/-- How the source writes the type that the specifiers `ss` and the declarator
+`d` give, without the storage-class specifiers `extern` and `static`: where two
+are the same, and the identifiers in them mean the same, the types are. -/
+def typeText (ss : List Spec) (d : Declarator) : String :=
+  (Spec.list .declarationSpecifiers (ss.filter fun
+    | .storage k => k != "extern" && k != "static"
+    | _ => true)).render ++ d.unname.tree.render
+
+/-- `typeText` of an external declaration with one declarator. -/
+def ExtDecl.typeText : ExtDecl → Option String
+  | .fn _ ss d [] _ | .decl _ (.decl ss [⟨d, _⟩]) => some (Ast.typeText ss d)
+  | _ => none
+
+/-- Whether nothing in a function with the specifiers and parameters `ps` and
+the body `body` names `x` before a declaration in its outermost block that
+declares it with linkage. -/
 def linkFirst (x : String) (ps : List Tree) (body : List BlockItem) : Bool :=
   match body.findIdx? (fun it => match it with
       | .decl _ d => linkDecl d == some x
@@ -260,53 +294,174 @@ def linkFirst (x : String) (ps : List Tree) (body : List BlockItem) : Bool :=
   | some i => !(ps ++ BlockItem.trees (body.take i)).any (namesTree x treeFuel)
   | none => false
 
-/-- The declarations of `ds`, those with linkage in the blocks of the function
-definition with the parameters `ps` and the body `body`, that may be at file
-scope, where the identifiers `seen` are declared before the function, and `rest`
-follows it. -/
-def hoistable (seen : List String) (ps : List Tree) (body : List BlockItem) (rest : TransUnit)
-    (ds : List (Nat × Decl × String)) : List (Nat × Decl × String) :=
-  -- the function without any of them, in which no other declaration declares
-  -- an identifier that one of them names
-  let xs := ds.map (·.2.2)
-  let ts := ps ++ BlockItem.trees (BlockItem.dropLinks xs body)
-  let ok := ds.filter fun (_, d, x) =>
-    (identsTree treeFuel d.tree).all (fun y =>
-      -- a parameter has the scope of the prototype (§6.2.1p4)
-      (y != x && redeclares false y treeFuel d.tree ||
-        !ts.any (redeclares false y treeFuel)) && !ts.any (redeclares true y treeFuel)) &&
-    -- its scope
-    (seen.contains x ||
-      linkFirst x ps body &&
-      (match rest.find? (fun e => namesTree x treeFuel e.tree && (match e with
-          | .fn _ _ d _ body => d.name? == some x || !linkFirst x [d.tree] body
-          | .decl .. => true)) with
-        | some e => e.name? == some x
-        | none => true))
-  -- all declarations of an identifier, or none
-  ok.filter fun (_, _, x) => (ds.filter (·.2.2 == x)).length == (ok.filter (·.2.2 == x)).length
+/-- The declarations with linkage in the blocks of the functions of a unit: the
+number of the function, the line, the declaration and the identifier. -/
+def unitLinks (tu : TransUnit) : List (Nat × Nat × Decl × String) :=
+  tu.zipIdx.flatMap fun
+    | (.fn _ _ _ _ body, i) => (BlockItem.linkDecls body).map (i, ·)
+    | (.decl .., _) => []
 
-/-- The external declarations with those with linkage in the blocks of the
-functions at file scope before the function (`hoistable`), after declarations of
-the identifiers `seen`. -/
-def hoistExts : List String → TransUnit → TransUnit
-  | _, [] => []
-  | seen, .fn l ss d kr body :: rest =>
-    let ps := match d with
-      | .mk _ (.func _ ps _) => Param.trees ps
-      | d => [d.tree]
-    let hs := match BlockItem.linkDecls body with
-      | [] => []
-      | ds => hoistable (d.name?.toList ++ seen) ps body rest ds
-    let xs := hs.map (·.2.2)
-    hs.map (fun (l, d, _) => .decl l d) ++
-      .fn l ss d kr (if xs.isEmpty then body else BlockItem.dropLinks xs body) ::
-        hoistExts (xs ++ d.name?.toList ++ seen) rest
-  | seen, .decl l d :: rest => .decl l d :: hoistExts ((ExtDecl.decl l d).name?.toList ++ seen) rest
+/-- Whether the declarations `ds` of the identifier `x` (`unitLinks`) may go from
+the blocks of the unit `tu`, and which has to be at file scope then, and before
+which external declaration.
+* All declarations of `x` with linkage write the same type (`typeText`), so that
+  none changes the type that another gives it (§6.2.7p4), in whatever scope.
+* The identifiers in it, and `x`, mean the same in the functions as at file
+  scope, and the tags are those of declarations at file scope before
+  (§6.2.1p4, §6.7.2.3p8).
+* The scope of `x` is no larger to any effect: up to the declaration of `x` at
+  file scope, all that names `x` are functions that declare it before
+  (`linkFirst`). -/
+def hoistable (tu : TransUnit) (x : String) (ds : List (Nat × Nat × Decl × String)) :
+    Option (Option (Nat × ExtDecl)) :=
+  match ds with
+  | (i, l, .decl ss [⟨d, none⟩], _) :: _ =>
+    let t := (Decl.decl ss [⟨d, none⟩]).tree
+    let file := tu.zipIdx.filter fun (e, _) => e.name? == some x
+    let p := (file.head?.map (·.2)).getD tu.length
+    let tags := (tu.take i).flatMap fun e => tagsTree false true treeFuel (Spec.list .declarationSpecifiers e.specs)
+    if ds.all (fun
+          | (_, _, .decl ss' [⟨d', none⟩], _) => typeText ss' d' == typeText ss d
+          | _ => false) &&
+        file.all (fun (e, _) => e.typeText == some (typeText ss d)) &&
+        -- no function specifier, whose meaning the scope decides (§6.7.4p7),
+        -- and no alignment specifier
+        ss.all (fun
+          | .func _ | .alignasT _ | .alignasE _ => false
+          | _ => true) &&
+        -- `x` is no constant of an enumeration at file scope
+        tu.all (fun e => e.name? == some x ||
+          !redeclares false x treeFuel (Spec.list .declarationSpecifiers e.specs)) &&
+        (tagsTree false false treeFuel t).all tags.contains &&
+        ds.all (fun (j, _) => match tu[j]? with
+          | some (.fn _ _ fd _ body) =>
+            let ts := fd.paramTrees ++ BlockItem.trees (BlockItem.dropLinks [x] body)
+            (identsTree treeFuel t).all fun y =>
+              -- a parameter has the scope of the prototype (§6.2.1p4)
+              (y != x && (identsTree treeFuel t).count y == 1 && redeclares false y treeFuel d.tree ||
+                !ts.any (redeclares false y treeFuel)) && !ts.any (redeclares true y treeFuel)
+          | _ => false) &&
+        (tu.take p).all (fun
+          | .fn _ fs fd _ body =>
+            let ps := [Spec.list .declarationSpecifiers fs, fd.tree]
+            !(ps ++ BlockItem.trees body).any (namesTree x treeFuel) || linkFirst x ps body
+          | e => !namesTree x treeFuel e.tree) then
+      some (if i < p then some (i, .decl l (.decl ss [⟨d, none⟩])) else none)
+    else none
+  | _ => none
+
+/-- The translation unit with the declarations with linkage in the blocks of its
+functions at file scope (`hoistable`). -/
+def hoistExts (tu : TransUnit) (ls : List (Nat × Nat × Decl × String)) : TransUnit :=
+  let hs := ((ls.map (·.2.2.2)).eraseDups.filterMap fun x =>
+    (hoistable tu x (ls.filter (·.2.2.2 == x))).map (x, ·))
+  let xs := hs.map (·.1)
+  tu.zipIdx.flatMap fun (e, j) =>
+    hs.filterMap (fun (_, h) => h.bind fun (i, d) => if i == j then some d else none) ++ [match e with
+      | .fn l ss d kr body => .fn l ss d kr (BlockItem.dropLinks xs body)
+      | e => e]
 
 /-- The translation unit with its declarations with linkage at file scope
 (`hoistExts`), if it has one declarator in each declaration (`extSingle`). -/
-def hoistUnit (tu : TransUnit) : TransUnit := if tu.all extSingle then hoistExts [] tu else tu
+def hoistUnit (tu : TransUnit) : TransUnit :=
+  match unitLinks tu with
+  | [] => tu
+  | ls => if tu.all extSingle then hoistExts tu ls else tu
+
+/-- A unit without a declaration with linkage in a block is its own
+`hoistUnit`. -/
+theorem hoistUnit_same {tu : TransUnit} (h : unitLinks tu = []) : hoistUnit tu = tu := by
+  rw [hoistUnit, h]
+
+theorem hoistUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : hoistUnit tu = tu := by
+  unfold hoistUnit; split <;> simp [h]
+
+/-! ## What the declarations at file scope say of types -/
+
+/-- What the external declarations up to one say of types. -/
+structure Known where
+  /-- The tags of structures, unions and enumerations (§6.7.2.3). -/
+  tags : List String := []
+  /-- The tags of those that are defined, so complete. -/
+  defs : List String := []
+  /-- The typedef names of scalar types (§6.2.5p21). -/
+  scal : List String := []
+  /-- The typedef names of complete object types (§6.2.5p1). -/
+  compl : List String := []
+
+mutual
+/-- The type derivation next to the identifier of a declarator (§6.7.6p3), or
+`k`: 1 for a pointer, 2 for an array, 3 for a function. -/
+def Declarator.near (k : Nat) : Declarator → Nat
+  | .mk ptrs d => d.near (if ptrs.isEmpty then k else 1)
+
+def DirectDecl.near (k : Nat) : DirectDecl → Nat
+  | .none | .ident _ => k
+  | .paren d => d.near k
+  | .array d _ _ => d.near 2
+  | .func d _ _ => d.near 3
+end
+
+/-- Whether the declaration specifiers `ss` and the declarator, that of a
+parameter with `par`, declare an object of scalar type (§6.2.5p21): a parameter
+of array or function type is a pointer (§6.7.6.3p7, p8). -/
+def Known.scalar (k : Known) (par : Bool) (ss : List Spec) (d : Declarator) : Bool :=
+  ss.all (fun
+    | .func _ | .alignasT _ | .alignasE _ => false
+    | _ => true) &&
+  match d.near 0 with
+  | 0 => ss.all fun
+    | .prim p => p != "void"
+    | .qual _ | .storage _ | .enumRef _ => true
+    | .typedefName x => k.scal.contains x
+    | _ => false
+  | 1 => true
+  | _ => par
+
+/-- Whether the specifiers `ss` name a complete object type (§6.2.5p1). -/
+def Known.base (k : Known) (ss : List Spec) : Bool := ss.all fun
+  | .prim p => p != "void"
+  | .qual _ | .storage _ | .su .. | .enum .. => true
+  | .suRef _ x | .enumRef x => k.defs.contains x
+  | .typedefName x => k.compl.contains x
+  | _ => false
+
+mutual
+/-- Whether the declarator applies its derivations to types that they may be
+applied to, where the type of the specifiers is complete if `c`, a function type
+if `f` and an array type if `a`: an array has elements of a complete object type
+(§6.7.6.2p1), a function returns neither a function nor an array (§6.7.6.3p1),
+and `restrict` is for a pointer to an object type (§6.7.3p2). -/
+def Declarator.wf (c f a : Bool) : Declarator → Bool
+  | .mk [] d => d.wf c f a
+  | .mk (q :: _) d => !(f && q.contains "restrict") && d.wf true false false
+
+def DirectDecl.wf (c f a : Bool) : DirectDecl → Bool
+  | .none | .ident _ => true
+  | .paren d => d.wf c f a
+  | .array d _ s => c && !f && d.wf s.isSome false true
+  | .func d _ _ => !f && !a && d.wf false true false
+end
+
+/-- What is known after the external declaration `e` too. -/
+def Known.add (k : Known) (e : ExtDecl) : Known :=
+  let t := Spec.list .declarationSpecifiers e.specs
+  let k := { k with tags := tagsTree false true treeFuel t ++ k.tags, defs := tagsTree true true treeFuel t ++ k.defs }
+  match e with
+  | .decl _ (.decl ss [⟨d, none⟩]) =>
+    if ss.any (fun | .storage "typedef" => true | _ => false) then
+      let x := d.name?.toList
+      let full := match d with
+        | .mk _ (.ident _) | .mk _ (.array (.ident _) _ (some _)) => true
+        | _ => false
+      { k with
+        scal := if k.scalar false ss d then x ++ k.scal else k.scal
+        compl := if k.scalar false ss d || full && k.base ss && d.near 0 != 1 then x ++ k.compl else k.compl }
+    else k
+  | _ => k
+
+/-- What the declarations `tu` say of types. -/
+def Known.of (tu : TransUnit) : Known := tu.foldl Known.add {}
 
 /-! ## Storage-class specifiers that say nothing
 
@@ -342,38 +497,31 @@ def addrTrees : Nat → Tree → List Tree
         | .node .unaryOperator [.leaf (.punct "&")] => true
         | _ => false) then kids.drop 1 else []) ++ kids.flatMap (addrTrees n)
 
-/-- Whether the declaration specifiers `ss` and the declarator, that of a
-parameter with `par`, declare an object of scalar type (§6.2.5p21), where the
-typedef names `tds` name scalar types; a parameter of array type is a pointer
-(§6.7.6.3p7). -/
-def scalarDecl (tds : List String) (par : Bool) (ss : List Spec) : Declarator → Bool
-  | .mk _ (.func (.paren (.mk (_ :: _) (.ident _))) _ _) | .mk _ (.array (.paren (.mk (_ :: _) (.ident _))) _ _)
-  | .mk (_ :: _) (.ident _) => true
-  | .mk [] (.ident _) => ss.all fun
-    | .prim _ | .qual _ | .storage _ | .enumRef _ => true
-    | .typedefName x => tds.contains x
-    | _ => false
-  | .mk _ (.array (.ident _) _ _) => par
-  | _ => false
+/-- Whether `k` is the only storage-class specifier among the specifiers
+(§6.7.1p2: there is at most one). -/
+def onlyStorage (k : String) (ss : List Spec) : Bool :=
+  (ss.filterMap fun
+    | .storage k => some k
+    | _ => none) == [k]
 
-/-- The typedef names at file scope that name scalar types (`scalarDecl`). -/
-def scalarNames (tu : TransUnit) : List String :=
-  tu.foldl (fun tds e => match e with
-    | .decl _ (.decl (.storage "typedef" :: ss) [⟨d, none⟩]) =>
-      if scalarDecl tds false ss d then d.name?.toList ++ tds else tds
-    | _ => tds) []
+/-- The specifiers without storage-class specifiers. -/
+def noStorage (ss : List Spec) : List Spec := ss.filter fun
+  | .storage _ => false
+  | _ => true
 
 /-- The declaration specifiers `ss` of the declarator `d` without `register`,
 where `p` says that it may be left out. -/
 def dropReg (p : List Spec → Declarator → Bool) (ss : List Spec) (d : Declarator) : List Spec :=
-  if ss.any Spec.isReg && p ss d then ss.filter (!·.isReg) else ss
+  if onlyStorage "register" ss && p ss d then noStorage ss else ss
 
-/-- `dropReg` on a declaration in a block, and without `auto`. -/
-def Decl.dropReg (p : List Spec → Declarator → Bool) : Decl → Decl
+/-- `dropReg` on a declaration in a block, and without `auto` where it declares
+an object: `k` says which types are scalar, and a structure or union is one. -/
+def Decl.dropReg (k : Known) (p : List Spec → Declarator → Bool) : Decl → Decl
   | .decl ss [⟨d, i⟩] =>
-    .decl (Ast.dropReg p (ss.filter fun
-      | .storage k => k != "auto"
-      | _ => true) d) [⟨d, i⟩]
+    let obj := k.scalar false ss d || (d.near 0 == 0 || d.near 0 == 2) && ss.any fun
+      | .prim _ | .su .. | .suRef .. | .enum .. | .enumRef _ => true
+      | _ => false
+    .decl (if onlyStorage "auto" ss && obj then noStorage ss else Ast.dropReg p ss d) [⟨d, i⟩]
   | d => d
 
 /-- The declaration `d` in a block of a typedef name `T` for a structure or union
@@ -393,24 +541,24 @@ def tdefItems (l : Nat) (d : Decl) : List BlockItem :=
 
 mutual
 /-- `dropReg` and `tdefItems` on the declarations of a statement. -/
-def Stmt.dropReg (p : List Spec → Declarator → Bool) : Stmt → Stmt
-  | .labeled l s => .labeled l (s.dropReg p)
-  | .case e s => .case e (s.dropReg p)
-  | .default s => .default (s.dropReg p)
-  | .compound items => .compound (BlockItem.dropReg p items)
-  | .ifThen c t => .ifThen c (t.dropReg p)
-  | .ifElse c t e => .ifElse c (t.dropReg p) (e.dropReg p)
-  | .switch c s => .switch c (s.dropReg p)
-  | .while c s => .while c (s.dropReg p)
-  | .doWhile s c => .doWhile (s.dropReg p) c
-  | .for i c st s => .for i c st (s.dropReg p)
-  | .forDecl d c st s => .forDecl (d.dropReg p) c st (s.dropReg p)
+def Stmt.dropReg (k : Known) (p : List Spec → Declarator → Bool) : Stmt → Stmt
+  | .labeled l s => .labeled l (s.dropReg k p)
+  | .case e s => .case e (s.dropReg k p)
+  | .default s => .default (s.dropReg k p)
+  | .compound items => .compound (BlockItem.dropReg k p items)
+  | .ifThen c t => .ifThen c (t.dropReg k p)
+  | .ifElse c t e => .ifElse c (t.dropReg k p) (e.dropReg k p)
+  | .switch c s => .switch c (s.dropReg k p)
+  | .while c s => .while c (s.dropReg k p)
+  | .doWhile s c => .doWhile (s.dropReg k p) c
+  | .for i c st s => .for i c st (s.dropReg k p)
+  | .forDecl d c st s => .forDecl (d.dropReg k p) c st (s.dropReg k p)
   | s => s
 
-def BlockItem.dropReg (p : List Spec → Declarator → Bool) : List BlockItem → List BlockItem
+def BlockItem.dropReg (k : Known) (p : List Spec → Declarator → Bool) : List BlockItem → List BlockItem
   | [] => []
-  | .decl l d :: is => tdefItems l (d.dropReg p) ++ BlockItem.dropReg p is
-  | .stmt l s :: is => .stmt l (s.dropReg p) :: BlockItem.dropReg p is
+  | .decl l d :: is => tdefItems l (d.dropReg k p) ++ BlockItem.dropReg k p is
+  | .stmt l s :: is => .stmt l (s.dropReg k p) :: BlockItem.dropReg k p is
 end
 
 /-- The declarator of a function with `dropReg` on its parameters
@@ -421,60 +569,85 @@ def Declarator.dropReg (q : List Spec → Declarator → Bool) : Declarator → 
       | .mk ss pd => .mk (Ast.dropReg q ss pd) pd) v)
   | d => d
 
-/-- The declaration `e` at file scope of a function, which no definition is,
-without `extern`, where the unit has no `inline` (`inl`). -/
-def ExtDecl.dropExtern (inl : Bool) : ExtDecl → ExtDecl
-  | .decl l (.decl ss [⟨.mk ptrs (.func (.ident f) ps v), none⟩]) =>
-    .decl l (.decl (if inl then ss else ss.filter fun
-      | .storage k => k != "extern"
-      | _ => true) [⟨.mk ptrs (.func (.ident f) ps v), none⟩])
+/-- Whether an external declaration declares a function that it does not
+define, with `extern`. -/
+def ExtDecl.externFn : ExtDecl → Bool
+  | .decl _ (.decl ss [⟨.mk _ (.func (.ident _) _ _), none⟩]) => onlyStorage "extern" ss
+  | _ => false
+
+/-- The external declaration, of a function that is no definition, without
+`extern`. -/
+def ExtDecl.dropExtern (e : ExtDecl) : ExtDecl :=
+  match e with
+  | .decl l (.decl ss ds) => if e.externFn then .decl l (.decl (noStorage ss) ds) else e
   | e => e
+
+/-- Whether a unit has what `storeUnit` leaves out or writes in another way:
+`register` or `auto` in a function, a typedef in a function that defines a type,
+or a function that is declared with `extern`. -/
+def storeAny (tu : TransUnit) : Bool := tu.any fun
+  | .fn l ss d kr body =>
+    let t := (ExtDecl.fn l ss d kr body).tree
+    kwTree "register" treeFuel t || kwTree "auto" treeFuel t || kwTree "typedef" treeFuel t
+  | e => e.externFn
 
 /-- The translation unit without the storage-class specifiers that say nothing,
 and with the types that a typedef defines in a block declared before it
 (`tdefItems`), if it has one declarator in each declaration (`extSingle`). -/
 def storeUnit (tu : TransUnit) : TransUnit :=
-  if !tu.all extSingle then tu else
-  let inl := tu.any fun e => kwTree "inline" treeFuel e.tree
-  tu.map fun
-  | .fn l ss d kr body =>
-    let ts := d.paramTrees ++ BlockItem.trees body
-    let p : Bool → List Spec → Declarator → Bool :=
-      if ts.any (kwTree "register" treeFuel) then
-        let as := ts.flatMap (addrTrees treeFuel)
-        let tds := (scalarNames tu).filter fun x => !ts.any (redeclares false x treeFuel)
-        fun par ss d => scalarDecl tds par ss d && !as.any (namesTree (d.name?.getD "") treeFuel)
-      else fun _ _ _ => false
-    .fn l ss (d.dropReg (p true)) kr (BlockItem.dropReg (p false) body)
-  | e => e.dropExtern inl
+  if storeAny tu && tu.all extSingle then
+    let inl := tu.any fun e => kwTree "inline" treeFuel e.tree
+    let k := Known.of tu
+    tu.map fun
+    | .fn l ss d kr body =>
+      let ts := d.paramTrees ++ BlockItem.trees body
+      -- the typedef names that the function does not declare again
+      let k := { k with scal := k.scal.filter fun x => !ts.any (redeclares false x treeFuel) }
+      let as := if ts.any (kwTree "register" treeFuel) then ts.flatMap (addrTrees treeFuel) else []
+      let p : Bool → List Spec → Declarator → Bool := fun par ss d =>
+        k.scalar par ss d && !as.any (namesTree (d.name?.getD "") treeFuel)
+      .fn l ss (d.dropReg (p true)) kr (BlockItem.dropReg k (p false) body)
+    | e => if inl then e else e.dropExtern
+  else tu
+
+/-- A unit that has none of that is its own `storeUnit`. -/
+theorem storeUnit_same {tu : TransUnit} (h : storeAny tu = false) : storeUnit tu = tu := by
+  simp [storeUnit, h]
+
+theorem storeUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : storeUnit tu = tu := by
+  simp [storeUnit, h]
 
 /-! ## Functions with more than eight parameters
 
 The core language passes at most eight arguments (`Elab.regParams`). A function
 with internal linkage and more parameters that is only called, by its name, is
-written as one whose last parameter is a structure of the parameters after the
-seventh: for
+written as one whose last parameter is a structure of all parameters but seven,
+the last ones of scalar type: for
 
     static int f(int a, ..., int g, char *h, short i);
 
 the unit has
 
-    struct f:args { char *h.par; short i.par; };
+    struct f:args { char *h:par; short i:par; };
     static int f(int a, ..., int g, struct f:args .rest);
 
 where no name with a `.` or a `:` is one of the source (§6.4.2.1p1), `h` is
-`(.rest).h.par` in the body, and a call `f(a, ..., g, h, i)` is
+`(.rest).h:par` in the body, and a call `f(a, ..., g, h, i)` is
 `f(a, ..., g, (struct f:args){ h, i })`.
 * Each parameter is still an object of its own, which the function can change
   and whose address it can take (§6.9.1p9), and which lives until the call ends
   (§6.2.4p6).
 * The initializer list converts each argument as by assignment to the type of
-  its parameter (§6.7.9p11), as a call does (§6.5.2.2p7). It evaluates them in an
+  its parameter (§6.7.9p11), as a call does (§6.5.2.2p7). A parameter of
+  structure or union type is not in the structure, as the list would take an
+  argument of another type for its first member (§6.7.9p20). The list evaluates them in an
   order (§6.7.9p23) where a call does not (§6.5.2.2p10), so that it is done only
   where none of them has a side effect but by a call. That they are unsequenced
   with the others, and with the pointer to the function, stays.
 * No type of the program has the type of the function: a function whose name is
-  used otherwise is left as it is, as is one that another unit can call. -/
+  used otherwise is left as it is, as is one that another unit can call.
+* All declarations of the function write the types of these parameters in the
+  same way (`paramText`), which so are compatible, as they must be (§6.7p4). -/
 
 mutual
 /-- A declarator without the parentheses around a declarator that has no
@@ -508,6 +681,36 @@ def DirectDecl.toMember (x : String) : DirectDecl → DirectDecl
   | .paren d => .paren (d.toMember x)
 end
 
+mutual
+/-- The declarator without the qualifiers of the outermost pointer or array type
+derivation, the one next to the identifier (§6.7.6p3). -/
+def Declarator.noQuals : Declarator → Declarator
+  | .mk ptrs .none => .mk (ptrs.dropLast ++ (ptrs.drop (ptrs.length - 1)).map fun _ => []) .none
+  | .mk ptrs (.ident x) => .mk (ptrs.dropLast ++ (ptrs.drop (ptrs.length - 1)).map fun _ => []) (.ident x)
+  | .mk ptrs d => .mk ptrs d.noQuals
+
+def DirectDecl.noQuals : DirectDecl → DirectDecl
+  | .none => .none
+  | .ident x => .ident x
+  | .paren d => .paren d.noQuals
+  | .array .none _ s => .array .none [] s
+  | .array (.ident x) _ s => .array (.ident x) [] s
+  | .array d q s => .array d.noQuals q s
+  | .func d ps v => .func d.noQuals ps v
+end
+
+/-- `typeText` of a parameter: with a pointer for an array or a function
+(§6.7.6.3p7, p8) and without the qualifiers of the parameter itself, which the
+type of the function does not have (§6.7.6.3p15). -/
+def paramText : Param → String
+  | .mk ss d =>
+    let ss := if d.near 0 == 0 then ss.filter fun
+      | .qual _ => false
+      | _ => true else ss
+    typeText ss (match d.bare.noQuals.toMember "" with
+      | .mk p (.paren (.mk q (.ident x))) => .mk (p ++ q) (.ident x)
+      | d => d)
+
 /-- The parameters of the function `f` in an external declaration that declares
 it with a prototype. -/
 def ExtDecl.paramsOf (f : String) : ExtDecl → Option (List Param)
@@ -531,27 +734,31 @@ where
 def packTag (f : String) : String := f ++ ":args"
 
 /-- The name of the parameter `x` as a member. -/
-def packName (x : String) : String := x ++ ".par"
+def packName (x : String) : String := x ++ ":par"
 
-/-- The call `e` of `f`, of `k` parameters, with the arguments after the seventh
-in the structure; other expressions as they are. -/
-def packCall (f : String) (k : Nat) : Expr → Expr
+/-- The elements of `l` whose numbers are in `is`, or with `r` the others. -/
+def pickIdx {α : Type} (is : List Nat) (r : Bool) (l : List α) : List α :=
+  l.zipIdx.filterMap fun (a, i) => if is.contains i != r then some a else none
+
+/-- The call `e` of `f`, of `k` parameters, with the arguments for those with
+the numbers `is` in the structure; other expressions as they are. -/
+def packCall (f : String) (k : Nat) (is : List Nat) : Expr → Expr
   | .call (.ident g) as =>
     if g == f && as.length == k then
-      .call (.ident f) (as.take 7 ++ [.compound (.mk [.suRef false (packTag f)] default)
-        ((as.drop 7).map fun a => .mk [] (.expr a)) false])
+      .call (.ident f) (pickIdx is true as ++ [.compound (.mk [.suRef false (packTag f)] default)
+        ((pickIdx is false as).map fun a => .mk [] (.expr a)) false])
     else .call (.ident g) as
   | e => e
 
-/-- The external declaration `e` with the parameters of `f` after the seventh
-in the structure. -/
-def packExt (f : String) (k : Nat) (e : ExtDecl) : ExtDecl :=
+/-- The external declaration `e` with the parameters of `f`, which has `k`, with
+the numbers `is` in the structure. -/
+def packExt (f : String) (k : Nat) (is : List Nat) (e : ExtDecl) : ExtDecl :=
   let pack (ps : List Param) : List Param :=
-    ps.take 7 ++ [.mk [.suRef false (packTag f)] (.mk [] (.ident Elab.packVar))]
-  match e.mapE (packCall f k) with
+    pickIdx is true ps ++ [.mk [.suRef false (packTag f)] (.mk [] (.ident Elab.packVar))]
+  match e.mapE (packCall f k is) with
   | .fn l ss (.mk q (.func (.ident g) ps v)) kr body =>
     if g == f then
-      let xs := (ps.drop 7).filterMap fun
+      let xs := (pickIdx is false ps).filterMap fun
         | .mk _ d => d.name?
       let sub : Expr → Expr
         | .ident x => if xs.contains x then .member (.ident Elab.packVar) false (packName x) else .ident x
@@ -563,39 +770,45 @@ def packExt (f : String) (k : Nat) (e : ExtDecl) : ExtDecl :=
   | e => e
 
 /-- Whether the parameters of the function `f` of the unit `tu` may be put in a
-structure, and those of its definition, where they may. -/
-def packable (tu : TransUnit) (f : String) : Option (List Param) := do
+structure: those of its definition, and the numbers of the ones that are. -/
+def packable (tu : TransUnit) (f : String) : Option (List Param × List Nat) := do
   let ps ← tu.findSome? fun
     | .fn l ss d kr body =>
       -- the function has internal linkage by its definition
       if ss.any (fun | .storage "static" => true | _ => false) then (ExtDecl.fn l ss d kr body).paramsOf f else none
     | .decl .. => none
   let k := ps.length
-  let first ← tu.findSome? (ExtDecl.paramsOf f)
-  let rest := ps.drop 7
-  let names := rest.map fun
+  let known := Known.of (tu.takeWhile fun e => e.name? != some f)
+  let names := ps.map fun
     | .mk _ d => d.name?
-  -- the types of the parameters are those that the first declaration names,
-  -- and are defined before it; no size is one that a parameter has
-  let simple := rest.all fun
+  -- the last `k - 7` parameters of scalar type
+  let scal := (ps.zipIdx.filterMap fun
+    | (.mk ss d, i) => if known.scalar true ss d then some i else none)
+  let is := scal.drop (scal.length - (k - 7))
+  let simple := (pickIdx is false ps).all fun
     | .mk ss d =>
       let t := (Param.mk ss d).tree
       !definesTree treeFuel t &&
       ss.all (fun
-        | .storage _ | .func _ | .alignasT _ | .alignasE _ => false
-        | .typedefName x | .suRef _ x | .enumRef x => (first.drop 7).any fun p => namesTree x treeFuel p.tree
+        | .storage _ => false
         | _ => true) &&
+      d.bare.wf (known.base ss) false false &&
+      (tagsTree false false treeFuel t).all known.tags.contains &&
+      -- no size is one that a parameter has
       names.all (fun x => (identsTree treeFuel t).count (x.getD "") ≤ (if d.name? == x then 1 else 0))
+  let text (qs : List Param) : List String := (pickIdx is false qs).map paramText
   let calls := tu.map (·.mapE fun
     | .call (.ident g) as =>
-      if g == f && as.length == k && !(as.drop 7).any storeTree then .call (.paren (.const (.int 0 .int))) as
+      if g == f && as.length == k && !(pickIdx is false as).any storeTree then .call (.paren (.const (.int 0 .int))) as
       else .call (.ident g) as
     | e => e)
-  if k > 8 && names.all (·.isSome) && names.Nodup && simple &&
+  if k > 8 && is.length == k - 7 && names.all (·.isSome) && names.Nodup && simple &&
       -- `__counted_by` names a parameter of the function (`Elab.stripCount`)
       !tu.any (fun e => e.name? == some f && kwTree "__counted_by" treeFuel e.tree) &&
-      -- each declaration has a prototype with as many parameters
-      tu.all (fun e => if e.name? == some f then (e.paramsOf f).any (·.length == k) else true) &&
+      -- each declaration has a prototype with parameters of the same types
+      tu.all (fun e => if e.name? == some f then
+        (e.paramsOf f).any fun qs => qs.length == k && text qs == text ps && qs.all fun
+          | .mk ss d => d.bare.wf (known.base ss) false false else true) &&
       -- the identifiers mean the same in each function
       tu.all (fun
         | .fn _ _ d _ body =>
@@ -605,7 +818,7 @@ def packable (tu : TransUnit) (f : String) : Option (List Param) := do
         | .decl .. => true) &&
       -- the function is only called
       calls.all (fun e => !(usesOf f e))
-  then some ps else none
+  then some (ps, is) else none
 where
   /-- Whether an expression of the external declaration is the identifier. -/
   usesOf (f : String) (e : ExtDecl) : Bool :=
@@ -615,42 +828,53 @@ where
       | .decl _ d => [d.tree]
     t.any (namesTree f treeFuel)
 
-/-- The translation unit with the parameters after the seventh of the functions
-`fs` in structures, which are defined before the first declaration of each. -/
+/-- The translation unit with the parameters of the functions `fs` in structures
+(`packable`), which are defined before the first declaration of each. -/
 def packFuns : List String → TransUnit → TransUnit
   | [], tu => tu
   | f :: fs, tu =>
     match packable tu f with
     | none => packFuns fs tu
-    | some ps =>
-      let ms := (ps.drop 7).map fun
+    | some (ps, is) =>
+      let ms := (pickIdx is false ps).map fun
         | .mk ss d => StructDecl.field ss [.mk (d.bare.toMember (packName (d.name?.getD ""))) none]
       let i := (tu.findIdx? fun e => e.name? == some f).getD 0
       let l := match tu[i]? with
         | some (.fn l ..) | some (.decl l _) => l
         | none => 0
-      let tu' := tu.map (packExt f ps.length)
+      let tu' := tu.map (packExt f ps.length is)
       packFuns fs (tu'.take i ++ .decl l (.decl [.su false (some (packTag f)) ms] []) :: tu'.drop i)
+
+/-- The functions that the unit defines with more than eight parameters. -/
+def manyParams (tu : TransUnit) : List String := tu.filterMap fun
+  | .fn l ss d kr body =>
+    let e := ExtDecl.fn l ss d kr body
+    if (e.name?.bind e.paramsOf).any (·.length > 8) then e.name? else none
+  | .decl .. => none
 
 /-- The translation unit with the parameters after the seventh of its functions
 in structures (`packFuns`), if it has one declarator in each declaration
 (`extSingle`). -/
 def packUnit (tu : TransUnit) : TransUnit :=
-  if tu.all extSingle then
-    packFuns ((tu.filterMap fun
-      | .fn l ss d kr body =>
-        let e := ExtDecl.fn l ss d kr body
-        if (e.name?.bind e.paramsOf).any (·.length > 8) then e.name? else none
-      | .decl .. => none)) tu
-  else tu
+  match manyParams tu with
+  | [] => tu
+  | fs => if tu.all extSingle then packFuns fs tu else tu
+
+/-- A unit without a function with more than eight parameters is its own
+`packUnit`. -/
+theorem packUnit_same {tu : TransUnit} (h : manyParams tu = []) : packUnit tu = tu := by
+  rw [packUnit, h]
+
+theorem packUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : packUnit tu = tu := by
+  unfold packUnit; split <;> simp [h]
 
 /-! ## The parameters of a prototype
 
 A declaration of a function that is no definition has a parameter of a type that
 takes more than an identifier with pointer declarators or one array declarator,
 as `int (*cmp)(const void *, const void *)`. Its type may have a name
-(§6.7.8p3), so that the declaration is `typedef int (*f:0)(const void *, const
-void *); int f(f:0 cmp);`: a typedef declares no new type. The type that the
+(§6.7.8p3), so that the declaration is `typedef int (*f:0:7)(const void *, const
+void *); int f(f:0:7 cmp);`, for parameter 0 of external declaration 7: a typedef declares no new type. The type that the
 name gets is the one that the parameter has: a pointer where the declarator is
 one of an array or a function (§6.7.6.3p7, p8), without the qualifiers in the
 brackets, which the type of the function does not have (§6.7.6.3p15). -/
@@ -661,67 +885,73 @@ def Declarator.plainPar : Declarator → Bool
   | .mk _ .none | .mk _ (.ident _) | .mk _ (.array .none [] _) | .mk _ (.array (.ident _) [] _) => true
   | _ => false
 
-mutual
-/-- The declarator without the qualifiers of the outermost pointer or array type
-derivation, the one next to the identifier (§6.7.6p3). -/
-def Declarator.noQuals : Declarator → Declarator
-  | .mk ptrs .none => .mk (ptrs.dropLast ++ (ptrs.drop (ptrs.length - 1)).map fun _ => []) .none
-  | .mk ptrs (.ident x) => .mk (ptrs.dropLast ++ (ptrs.drop (ptrs.length - 1)).map fun _ => []) (.ident x)
-  | .mk ptrs d => .mk ptrs d.noQuals
-
-def DirectDecl.noQuals : DirectDecl → DirectDecl
-  | .none => .none
-  | .ident x => .ident x
-  | .paren d => .paren d.noQuals
-  | .array .none _ s => .array .none [] s
-  | .array (.ident x) _ s => .array (.ident x) [] s
-  | .array d q s => .array d.noQuals q s
-  | .func d ps v => .func d.noQuals ps v
-end
-
 /-- The parameter number `i` of a declaration of the function `f` with a name
-for its type, and the declaration of the name, from line `l`; where the
-declarations before it have the tags that it names, whose scope would otherwise
-be the prototype (§6.2.1p4), and no size is that of a parameter. -/
-def nameParam (before : List Tree) (names : List String) (l : Nat) (f : String) (i : Nat) :
+for its type, and the declaration of the name, from line `l`, where the external
+declarations before it, `n` of them, say `k` of types: they declare the tags
+that it names, whose scope would otherwise be the prototype (§6.2.1p4), the
+declarator says nothing that may not be said (`Declarator.wf`) but of a pointer
+instead, and no size is that of a parameter. -/
+def nameParam (k : Known) (n : Nat) (names : List String) (l : Nat) (f : String) (i : Nat) :
     Param → List ExtDecl × Param
   | .mk ss d =>
     let t := (Param.mk ss d).tree
     if d.plainPar || definesTree treeFuel t ||
-        !ss.all (fun
-          | .storage _ | .func _ | .alignasT _ | .alignasE _ => false
-          | .suRef _ x | .enumRef x => before.any (namesTree x treeFuel)
-          | _ => true) ||
+        ss.any (fun
+          | .storage _ | .func _ | .alignasT _ | .alignasE _ => true
+          | _ => false) ||
+        !(tagsTree false false treeFuel t).all k.tags.contains || !d.bare.wf (k.base ss) false false ||
         names.any (fun x => (identsTree treeFuel t).count x > (if d.name? == some x then 1 else 0)) then ([], .mk ss d)
     else
-      let x := f ++ ":" ++ toString i
+      let x := f ++ ":" ++ toString i ++ ":" ++ toString n
       ([.decl l (.decl (.storage "typedef" :: ss) [⟨d.bare.noQuals.toMember x, none⟩])],
         .mk [.typedefName x] (.mk [] (match d.name? with
           | some y => .ident y
           | none => .none)))
 
+/-- The parameters of the function that an external declaration declares and does
+not define, its name, and the declaration with others: of a function, or of one
+that returns a pointer to a function, `int (*f(params))(int)`. -/
+def ExtDecl.proto : ExtDecl → Option (Nat × String × List Param × (List Param → ExtDecl))
+  | .decl l (.decl ss [⟨.mk q (.func (.ident f) ps v), none⟩]) =>
+    some (l, f, ps, fun ps => .decl l (.decl ss [⟨.mk q (.func (.ident f) ps v), none⟩]))
+  | .decl l (.decl ss [⟨.mk q (.func (.paren (.mk q' (.func (.ident f) ps v))) ps' v'), none⟩]) =>
+    some (l, f, ps, fun ps =>
+      .decl l (.decl ss [⟨.mk q (.func (.paren (.mk q' (.func (.ident f) ps v))) ps' v'), none⟩]))
+  | _ => none
+
+/-- Whether a prototype has a parameter that is more than plain
+(`Declarator.plainPar`). -/
+def ExtDecl.richPar (e : ExtDecl) : Bool := e.proto.any fun p => p.2.2.1.any fun | .mk _ d => !d.plainPar
+
 /-- The external declarations with names for the types of parameters
-(`nameParam`), after the declarations with the trees `before`: for those of a
-function, and of one that returns a pointer to a function,
-`int (*f(params))(int)`. -/
-def protoExts : List Tree → TransUnit → TransUnit
-  | _, [] => []
-  | before, e :: rest =>
-    let named (l : Nat) (f : String) (ps : List Param) : List ExtDecl × List Param :=
-      let r := ps.mapIdx fun i p => nameParam before (ps.filterMap fun | .mk _ d => d.name?) l f i p
-      (r.flatMap (·.1), r.map (·.2))
-    (match e with
-      | .decl l (.decl ss [⟨.mk q (.func (.ident f) ps v), none⟩]) =>
-        let r := named l f ps
-        r.1 ++ [.decl l (.decl ss [⟨.mk q (.func (.ident f) r.2 v), none⟩])]
-      | .decl l (.decl ss [⟨.mk q (.func (.paren (.mk q' (.func (.ident f) ps v))) ps' v'), none⟩]) =>
-        let r := named l f ps
-        r.1 ++ [.decl l (.decl ss [⟨.mk q (.func (.paren (.mk q' (.func (.ident f) r.2 v))) ps' v'), none⟩])]
-      | e => [e]) ++ protoExts (e.tree :: before) rest
+(`nameParam`), after `n` declarations that say `k` of types. -/
+def protoExts (k : Known) (n : Nat) : TransUnit → TransUnit
+  | [] => []
+  | e :: rest =>
+    (match e.proto with
+      | some (l, f, ps, g) =>
+        let r := ps.mapIdx fun i p => nameParam k n (ps.filterMap fun | .mk _ d => d.name?) l f i p
+        r.flatMap (·.1) ++ [g (r.map (·.2))]
+      | none => [e]) ++ protoExts (k.add e) (n + 1) rest
 
 /-- The translation unit with names for the types of the parameters of its
 prototypes (`protoExts`), if it has one declarator in each declaration
 (`extSingle`). -/
-def protoUnit (tu : TransUnit) : TransUnit := if tu.all extSingle then protoExts [] tu else tu
+def protoUnit (tu : TransUnit) : TransUnit :=
+  if tu.any ExtDecl.richPar && tu.all extSingle then protoExts {} 0 tu else tu
+
+/-- A unit whose prototypes have plain parameters only is its own
+`protoUnit`. -/
+theorem protoUnit_same {tu : TransUnit} (h : tu.any ExtDecl.richPar = false) : protoUnit tu = tu := by
+  simp [protoUnit, h]
+
+theorem protoUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : protoUnit tu = tu := by
+  simp [protoUnit, h]
+
+/-- A message of the elaborator without the names that are not of the source:
+the tag that a type of a typedef in a block gets (`tdefItems`), and the members
+that are parameters (`packName`). -/
+def plainMsg (m : String) : String :=
+  ((m.replace ":type" "").replace ":par" "").replace ":args" ""
 
 end safecc.Front.Ast

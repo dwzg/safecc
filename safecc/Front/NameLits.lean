@@ -469,11 +469,25 @@ def statExts : Nat → TransUnit → TransUnit
         | .stmt .. => none) ++ .decl l (.decl specs [⟨d, some r.1⟩]) :: statExts r.2.1 rest
   | n, e :: rest => e :: statExts n rest
 
+/-- Whether an initializer at file scope has a compound literal that `statE`
+replaces. -/
+def litAny (tu : TransUnit) : Bool := tu.any fun
+  | .decl l (.decl _ [⟨_, some i⟩]) => !((statI l i).run (0, [])).2.2.isEmpty
+  | _ => false
+
 /-- The translation unit with the compound literals outside the bodies of its
 functions declared (`statExts`), if it has one declarator in each declaration
 (`extSingle`). -/
 def statUnit (tu : TransUnit) : TransUnit :=
-  if tu.all extSingle then statExts 0 tu else tu
+  if litAny tu && tu.all extSingle then statExts 0 tu else tu
+
+/-- A unit without a compound literal at file scope is its own `statUnit`. -/
+theorem statUnit_same {tu : TransUnit} (h : litAny tu = false) : statUnit tu = tu := by
+  simp [statUnit, h]
+
+/-- Nor is a unit with more than one declarator in a declaration changed. -/
+theorem statUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : statUnit tu = tu := by
+  simp [statUnit, h]
 
 /-- The translation unit with the compound literals of its function
 definitions, the values of calls of which a member is selected and the
@@ -831,5 +845,88 @@ literals (`strDecls`) and of the objects for addresses and for a `long double`,
 if it needs them (`placeDecls`, `wideDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
   strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit tu)))))))))
+
+/-! ## Units that the rewritings leave as they are -/
+
+/-- Whether a unit has none of the constructs that `hoistUnit`, `storeUnit`,
+`packUnit`, `protoUnit` and `statUnit` write in another way: no declaration with
+linkage in a block, no `register` or `auto` in a function, no type that a
+function defines in a typedef, no function that is declared with `extern`, none
+that is defined with more than eight parameters, no prototype with a parameter
+that takes more than pointer declarators or one array declarator, and no
+compound literal at file scope. -/
+def plainUnit (tu : TransUnit) : Bool :=
+  (unitLinks tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
+
+theorem funcExt_fn (l : Nat) (ss : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem) :
+    ∃ b, funcExt (.fn l ss d kr body) = .fn l ss d kr b := by
+  simp only [funcExt]
+  split
+  · exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
+theorem funcUnit_any {P : ExtDecl → Bool} (h : ∀ e, P (funcExt e) = P e) (tu : TransUnit) :
+    (funcUnit tu).any P = tu.any P := by
+  rw [funcUnit, List.any_map]
+  exact congrArg (fun f => tu.any f) (funext h)
+
+theorem fwdUnit_any {P : ExtDecl → Bool} (h : ∀ l u x, P (.decl l (.decl [.suRef u x] [])) = false) :
+    ∀ (seen : List String) (tu : TransUnit), (fwdUnit seen tu).any P = tu.any P
+  | _, [] => rfl
+  | seen, e :: tu => by
+    have h1 : ∀ (l : Nat) (r : List (Bool × String)),
+        (r.map fun p => ExtDecl.decl l (.decl [.suRef p.1 p.2] [])).any P = false := by
+      intro l r
+      simp [h]
+    simp only [fwdUnit, List.any_append, fwdUnit_any h _ tu, List.any_cons, fwdExt]
+    split <;> simp [h1]
+
+theorem manyParams_any (tu : TransUnit) : (manyParams tu).isEmpty = !tu.any fun e => (manyParams [e]).isEmpty == false := by
+  induction tu with
+  | nil => rfl
+  | cons e tu ih =>
+    have h : manyParams (e :: tu) = manyParams [e] ++ manyParams tu := by
+      unfold manyParams
+      rw [← List.filterMap_append]; rfl
+    rw [h, List.any_cons, Bool.not_or, ← ih]
+    cases manyParams [e] <;> simp
+
+/-- **A unit without these constructs** (`plainUnit`) is elaborated, and gets its
+meaning, as it is written but for the steps before them: its meaning does not
+depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
+theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
+    unitDecls tu = strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu)))) := by
+  simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by
+    rw [← List.isEmpty_iff, manyParams_any, funcUnit_any, fwdUnit_any, ← manyParams_any, h3]; rfl
+    · intro l u x; rfl
+    · intro e
+      cases e with
+      | decl => rfl
+      | fn l ss d kr body =>
+        obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
+        rw [hb]
+        rcases d with ⟨q, _ | _ | _ | _ | ⟨_ | g | _ | _ | _, ps, _ | _⟩⟩ <;> cases kr <;> rfl
+  have e4 : (funcUnit (fwdUnit [] tu)).any ExtDecl.richPar = false := by
+    rw [funcUnit_any, fwdUnit_any, h4]
+    · intro l u x; rfl
+    · intro e
+      cases e with
+      | decl => rfl
+      | fn l ss d kr body =>
+        obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
+        rw [hb]; rfl
+  have e5 : litAny (funcUnit (fwdUnit [] tu)) = false := by
+    unfold litAny at h5 ⊢
+    rw [funcUnit_any, fwdUnit_any, h5]
+    · intro l u x; rfl
+    · intro e
+      cases e with
+      | decl => rfl
+      | fn l ss d kr body =>
+        obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
+        rw [hb]
+  rw [unitDecls, hoistUnit_same h1, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
 
 end safecc.Front.Ast

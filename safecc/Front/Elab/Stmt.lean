@@ -281,7 +281,13 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           | .var c' _ true => c' == c
           | _ => false
         noteThread c
+        -- the composite type with that of the declaration that is visible, if
+        -- one is (§6.2.7p4), not of those in the scopes of other blocks
+        let vis ← lookupId x
         let ty ← declareObj x c di.ty none false
+        let ty := if isIncompleteArray di.ty.ty then (match vis with
+          | some (.var c' t true) => if c' == c then t else di.ty
+          | _ => di.ty) else ty
         bindId x (.var c ty true)
         setAlign c
       else if info.storage == some "static" then

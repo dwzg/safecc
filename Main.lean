@@ -110,7 +110,7 @@ def elabFiles (t : Target) (files : List String) (guard : Bool := false)
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  return (← Front.elabFiles t readIfExists srcs guard conv, label)
+  return ((← Front.elabFiles t readIfExists srcs guard conv).mapError Front.Ast.plainMsg, label)
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
 def parseNat (s : String) : Option Nat :=
