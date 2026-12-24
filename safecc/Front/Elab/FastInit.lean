@@ -42,14 +42,16 @@ def initObjectR : Nat → CType → Nat → Expr → Ast.Init → E (List Leaf �
     | .array .., .expr _ => err "an array is initialized with an expression (C17 6.7.9p16)"
     | .composite .., .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
+      let val ← convertTo t { v with src := some x } "initialization"
+      return ([{ off := off, ty := t, lv := lv, val := val, src := some x }], 0)
     | .array .., .list items _ | .composite .., .list items _ =>
       let (ls, rest, used) ← initListR n t off lv items true true
       if !rest.isEmpty then err "too many initializers (C17 6.7.9p2)"
       return (ls, used)
     | _, .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
+      let val ← convertTo t { v with src := some x } "initialization"
+      return ([{ off := off, ty := t, lv := lv, val := val, src := some x }], 0)
     | _, .list [.mk [] i'] _ => initObjectR n t off lv i'   -- a scalar in braces (§6.7.9p11)
     | _, .list .. => err "a scalar is initialized with a list of several initializers (C17 6.7.9p11)"
 

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Ast
+import safecc.Front.Headers
 import safecc.Front.Elab.Fp
 import safecc.Front.Sem.Float
 
@@ -15,19 +16,26 @@ them when the program runs. What an expression evaluates to does not
 depend on it: the value here is the one that the semantics gives
 (`fcVal_run`).
 
-Neither an enumeration constant nor `sizeof` is among them, so the
-function needs no scope. An operation without a value, as one whose
-behaviour is undefined, is left to the execution (§6.6p4).
+An operation without a value, as one whose behaviour is undefined, is left
+to the execution (§6.6p4). Enumeration constants are among them only in the
+initializers of objects with static storage duration (`trCst`), and of `sizeof`
+only that of a type that keywords name.
 -/
 
 namespace safecc.Front.Sem
 
 open safecc.C
 
-/-- The floating types of the fragment (§6.2.5p10): `float` and `double`. -/
-def fragFlt : FloatKind → Bool
-  | .float | .double => true
-  | .longDouble => false
+/-- The floating types of the fragment (§6.2.5p10). -/
+def fragFlt : FloatKind → Bool := fun _ => true
+
+/-- The name that `va_start` of `<stdarg.h>` expands to for the value it
+gives its first operand (§7.16.1.4); not an identifier of the program
+(§7.1.3p1). -/
+def reserved (x : String) : Bool := x == "__safecc_va_start"
+
+/-- `0` or `1` for a truth value (§6.5.3.3p5, §6.5.8p6, §6.5.13p3). -/
+def bit (b : Bool) : Int := if b then 1 else 0
 
 /-- The size and the alignment of a floating type (the psABI's). -/
 def fltSize : FloatKind → Nat
@@ -233,6 +241,43 @@ as `*p++` and `a[i++]`. As an lvalue it must not be evaluated twice
 identifiers. -/
 def stepE (e : Ast.Expr) : Bool := stepS e && !pureE e
 
+/-- An expression whose evaluation calls no function and has no side effects
+but those of `x++` and `x--` on identifiers `x`, as its form shows: so it
+leaves the implementation's object for the address of an lvalue
+(`Elab.placeName`) as it is. -/
+def calmE : Ast.Expr → Bool
+  | .ident _ | .const _ | .string _ | .sizeofE _ | .sizeofT _ | .alignofT _ => true
+  | .postfix _ (.ident _) | .prefix _ (.ident _) => true
+  | .paren e | .member e _ _ | .cast _ e | .unary _ e => calmE e
+  | .index a b | .binary _ a b | .comma a b => calmE a && calmE b
+  | .cond a b c => calmE a && calmE b && calmE c
+  | _ => false
+
+/-- How the implementation finds the object of `E1 op= E2`, `++E1`, `--E1`,
+`E1++` or `E1--` where an operand has a floating type (§6.5.16.2p3, §6.5.2.4p2,
+§6.5.3.1p2). The core language has no such operation on floating types: the
+object is read, the operation is a call, and the object is stored, so its
+address is needed twice.
+- `twice`: `E1` has no side effect, and is evaluated for each, after `E2`.
+- `after`: `E1` is evaluated once, after `E2`, and its address kept in the
+  implementation's own object (`Elab.placeName`).
+- `before`: the same, but before `E2`.
+- `none`: no such way. The program is outside the fragment. -/
+inductive LvWay
+  | twice
+  | after
+  | before
+  | none
+deriving DecidableEq, Repr
+
+/-- The way for `E1`, `l`, and `E2`, `r`, by their form (§6.5.16p3: the
+evaluations of the operands are unsequenced). An `E1` with other side effects
+than `x++` may call a function that changes the object where the implementation
+keeps the value of `E2`, so it is evaluated first, if `E2` leaves the object
+for the address as it is (`calmE`). -/
+def formWay (l r : Ast.Expr) : LvWay :=
+  if pureE l then .twice else if stepS l then .after else if calmE r then .before else .none
+
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/
 def castPrims : List (List String × CType) := [
@@ -251,39 +296,93 @@ def primNames : List Ast.Spec → Option (List String)
   | .prim k :: ss => (primNames ss).map (k :: ·)
   | _ => none
 
-/-- The arithmetic type that a type name of such specifiers names. -/
-def castNum : Ast.TypeName → Option CType
-  | .mk ss (.mk [] .none) => (primNames ss).bind fun ks => castPrims.lookup ks
+/-- The arithmetic type that a type name of such specifiers names, with
+`long double` if `ld`. -/
+def castNum (ld : Bool) : Ast.TypeName → Option CType
+  | .mk ss (.mk [] .none) => (primNames ss).bind fun ks =>
+      (if ld then (["long", "double"], .float .longDouble) :: castPrims else castPrims).lookup ks
   | _ => none
 
+/-- The size of an arithmetic type (§6.2.6.1p4), which is its alignment too (the
+psABI's). -/
+def numSize : CType → Nat
+  | .int k => dm.sizeOf k
+  | .float k => fltSize k
+  | _ => 0
+
 /-- **The value of an expression that is built from constants** (§6.6p8):
-integer, character and floating constants (§6.4.4), in parentheses, with
+integer, character and floating constants (§6.4.4) and the enumeration
+constants `ec` (§6.4.4.3p2), in parentheses, with
 unary `+` and `-`, the binary arithmetic operators and the comparisons, casts to the
-arithmetic types that a list of keywords names (`castPrims`), and the
-conditional operator, whose first operand is of integer type, and of whose
-other operands only one is evaluated (§6.5.15p4; both must have a value
-here). -/
-def fcVal : Ast.Expr → Option CstV
+arithmetic types that a list of keywords names (`castPrims`), `sizeof` of such a
+type (§6.5.3.4p2), `~`, `!`, `&&` and `||` on integers, and the
+conditional operator, whose first operand is of integer type. Of the operands of
+`?:`, `&&` and `||` not all are evaluated (§6.5.13p4, §6.5.14p4, §6.5.15p4), but
+all must have a value here. With `ld`, constants of type `long double` and casts to it too: those of
+the initializer of an object with static storage duration (§6.7.9p4), which is
+computed before the program starts. In other expressions they are left to the
+execution, as the implementation makes a value of that type when the program
+runs (`FOp.ldc`). -/
+def fcValG (ld : Bool) (ec : String → Option Int) : Ast.Expr → Option CstV
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (.int k v) else none
-  | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
-  | .paren e => fcVal e
+  | .const (.float sp) => (fltConst sp).bind fun r => if r.1 = .longDouble && !ld then none else some (.flt r.1 r.2)
+  | .ident x => if reserved x then none else (ec x).bind fun v => if dm.inRange .int v then some (.int .int v) else none
+  | .paren e => fcValG ld ec e
   | .unary op e =>
-    if op = "-" then (fcVal e).bind (·.neg dm)
-    else if op = "+" then (fcVal e).map (·.pos dm)
-    else none
+    if op = "-" then (fcValG ld ec e).bind (·.neg dm)
+    else if op = "+" then (fcValG ld ec e).map (·.pos dm)
+    else match fcValG ld ec e with
+      | some (.int k x) =>
+        if op = "~" then some (.int (dm.promote k) (dm.bnot (dm.promote k) (dm.convert (dm.promote k) x)))
+        else if op = "!" then some (.int .int (bit (x == 0)))
+        else none
+      | _ => none
   | .binary op a b =>
-    match cstOp op, fcVal a, fcVal b with
+    match cstOp op, fcValG ld ec a, fcValG ld ec b with
     | some aop, some x, some y => CstV.arith dm aop x y
-    | none, some x, some y => (cstCmp op).bind fun cop => CstV.cmp dm cop x y
+    | none, some x, some y =>
+      match cstCmp op, x, y with
+      | some cop, _, _ => CstV.cmp dm cop x y
+      | none, .int _ x, .int _ y => some (.int .int (bit (if op = .land then x != 0 && y != 0 else x != 0 || y != 0)))
+      | none, _, _ => none
     | _, _, _ => none
   | .cond c a b =>
-    match fcVal c, fcVal a, fcVal b with
+    match fcValG ld ec c, fcValG ld ec a, fcValG ld ec b with
     | some (.int _ x), some y, some z => (if x != 0 then y else z).conv dm (CstV.common dm y z)
     | _, _, _ => none
   | .cast tn e =>
-    match castNum tn with
-    | some t => (fcVal e).bind (·.conv dm t)
+    match castNum ld tn with
+    | some t => (fcValG ld ec e).bind (·.conv dm t)
+    | none => none
+  | .sizeofT tn =>
+    match castNum true tn with
+    | some t =>
+      if dm.inRange (Front.ptrKind dm).toUnsigned (numSize dm t) then
+        some (.int (Front.ptrKind dm).toUnsigned (numSize dm t))
+      else none
     | none => none
   | _ => none
+
+/-- The value of an expression that is built from constants, none of them a
+`long double` nor an enumeration constant (`fcValG`): the function needs no
+scope. An operation on another constant has the same value when the program
+runs. -/
+abbrev fcVal (e : Ast.Expr) : Option CstV := fcValG dm false (fun _ => none) e
+
+/-- The value of a floating constant, in parentheses or not, that is no `long
+double`: the operand that a cast to an integer type may have in an integer
+constant expression (§6.6p6). -/
+def fltImm : Ast.Expr → Option CstV
+  | .const (.float sp) => fcVal dm (.const (.float sp))
+  | .paren e => fltImm e
+  | _ => none
+
+/-- The constant that the expression `e` gives an object of the type `t` with
+static storage duration that it initializes (§6.7.9p4, p11), with the
+enumeration constants `ec` in scope: that of an
+expression built from constants (`fcValG`), converted to the type
+(§6.5.16.1p2). None for another initializer, as an address constant. -/
+def trCst (ec : String → Option Int) (t : CType) (e : Ast.Expr) : Option CstV :=
+  (fcValG dm true ec e).bind (·.conv dm t)
 
 end safecc.Front.Sem

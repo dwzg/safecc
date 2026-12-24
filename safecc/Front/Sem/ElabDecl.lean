@@ -437,7 +437,7 @@ theorem initObject_scalar {e : Ast.Expr} : ∀ (n : Nat) {t : CType} {off : Nat}
     unbrace i = .expr e → initObject n t off lv i s = .ok (r, s') →
     ∃ n' v0 s1 v s2 val, elabExpr n' e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
-      r = ([{ off := off, ty := t, lv := lv, val := val }], 0)
+      r = ([{ off := off, ty := t, lv := lv, val := val, src := some e }], 0)
   | 0, _, _, _, _, _, _, _, _, _, h => by rw [initObject] at h; exact absurd h err_ok
   | n + 1, t, off, lv, i, s, s', r, ht, hi, h => by
     rcases unbrace_expr hi with rfl | ⟨b, rfl⟩
@@ -532,7 +532,8 @@ def zeroE (t : CType) : Expr :=
   match t with
   | .int k => .intConst k 0
   | .float .float => .intConst .uint 0
-  | .float _ => .intConst .ullong 0
+  | .float .double => .intConst .ullong 0
+  | .float .longDouble => ldConst 0
   | _ => .nullPtr t
 
 theorem iteS_ok {α : Type} {c : Prop} [Decidable c] {A B : E α} {s : Elab.St} {x : α × Elab.St}
@@ -728,8 +729,8 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
             exact absurd hs errBind_ok
     · rw [forIn_yield _ _ specStep] at h
       · rw [specStep_fold specs _ _ _ _ hp] at h
-        obtain ⟨ht, hz, -, hl⟩ := primTy_type hk
-        simp [ht, hz, hl, pure, StateT.pure, Except.pure] at h
+        obtain ⟨ht, hz, -⟩ := primTy_type hk
+        simp [ht, hz, pure, StateT.pure, Except.pure] at h
         exact ⟨h.2.symm, h.1.symm⟩
       · intro x hx b s
         obtain ⟨k, rfl⟩ | rfl | rfl := primSpecs_mem hp hx <;> rfl
@@ -741,12 +742,10 @@ theorem elabSpecs_stor {st : String → Option (CompositeKind × String)}
       · subst hk
         simp [hb', lookupTag, ht, get, getThe, MonadStateOf.get, StateT.get, bind,
           StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
-    · obtain ⟨ht, hf, -⟩ := htd y _ _ hty
+    · obtain ⟨ht, -⟩ := htd y _ _ hty
       rw [tdSpecs_loop (q := { ty := t0, const := c'.const, volatile := c'.volatile }) (.of (fun b => rfl) (fun b => rfl)) (fun b hb' => ?_) specs c hy
         _ rfl] at h
-      · have hl : (t0 == .float .longDouble) = false := by
-          cases t0 <;> simp_all
-        simp [pure, StateT.pure, Except.pure, PrimCount.total, hl] at h
+      · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
         exact ⟨h.2.symm, h.1.symm⟩
       · simp [hb', lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind,
           Except.bind, pure, StateT.pure, Except.pure]
@@ -1238,6 +1237,21 @@ theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := by
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
 
+theorem widePtr_erase : (widePtr σ.erase).isSome = (widePtr σ).isSome := by
+  unfold widePtr
+  cases h : σ.ids wideName with
+  | none => simp [PEnv.erase, h]
+  | some d =>
+    cases d with
+    | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
+    | _ => simp [PEnv.erase, h, PDen.erase]
+
+theorem stashPtr_erase (k : FloatKind) : (stashPtr σ.erase k).isSome = (stashPtr σ k).isSome := by
+  unfold stashPtr
+  split
+  · exact widePtr_erase
+  · exact scratchPtr_erase
+
 theorem bfLhs_erase : bfLhs dm σ.erase = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem bfAsg_erase (b : Option BitF) (c : Option Cl) : bfAsg dm σ.erase b c = bfAsg dm σ b c := by
@@ -1288,7 +1302,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
         rvMem_erase, fnDes_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

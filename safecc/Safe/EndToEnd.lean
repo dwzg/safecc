@@ -264,8 +264,11 @@ theorem elabUnit_compileBounded_init {t : Target} {tu : Ast.TransUnit}
 computes with floating types** (§5.1.2.2.3, Annex F). As
 `elabUnit_compileChecked_exit_src`, for the program that `elabProgram` gives
 for the file `path`, which has the functions for the operations in front
-(`Front.Fp.needed`): what `safecc --checked` compiles, on RV32 for a program
-without 64-bit integers (`Wide.narrowProg`), so without floating operations.
+(`Front.Fp.needed`): what `safecc --checked` compiles (`conv := true`), if it
+does not differ from the program without checks. It does for a conversion of a
+`long double` to an integer type only (`Elab.ldChecks`). On RV32 the program has
+to be without 64-bit integers (`Wide.narrowProg`), so without floating
+operations.
 If `main` returns `v` with the memory `m'` in the surface semantics, with the
 storage that the program uses for the operations (`callStore ctx0`), the
 process never fails and terminates with exit status `v` and the accesses of
@@ -278,7 +281,8 @@ theorem driver_compileChecked_src {t : Target} {path : String} {tu : Ast.TransUn
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
-    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (he : Elab.elabProgram t [(path, tu)] (conv := true) = .ok p1 ∧
+      Elab.elabProgram t [(path, tu)] = .ok p1)
     (hf : Front.forTarget t p1 true = .ok prog)
     (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
     (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
@@ -301,7 +305,7 @@ theorem driver_compileChecked_src {t : Target} {path : String} {tu : Ast.TransUn
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
   obtain rfl := Front.forTarget_eq hw hf
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he.2 h0 hst hi
     (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
   refine ⟨m1, h1, fun v m' hr => ?_⟩
   obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input

@@ -39,6 +39,9 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard both "sure" "static int f(const int *p) { if (p && !(p == 0)) return *p; return 0; } int main(void) { int x = 1; return f(&x) + f(0); }"
 #guard both "sure" "int main(void) { double a[2] = {1, 2}; return a[0] < a[1]; }"
 
+-- a header with a member of type `long double`, which the program does not use
+#guard both "sure" "#include <stddef.h>\nint main(void) { int s = 0; for (size_t i = 0; i < 3; i++) s += (int)i; return s; }"
+
 -- checks that can fire in a run with a meaning in the surface semantics: a row
 -- of an array (6.5.6p8), an address, a member array, a counted pointer
 #guard both "checked" "int main(void) { int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; int i = 3; return m[0][i]; }"

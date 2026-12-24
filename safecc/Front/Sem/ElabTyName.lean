@@ -164,13 +164,12 @@ theorem primFloat_type {ks : List String} {k : FloatKind} (h : primFloat ks = so
   exact floatSpellings_type w (List.mem_of_find?_eq_some hf)
 
 /-- The declaration specifiers of a real floating type, `const` or not,
-give the type, and nothing else (§6.7.2p2, §6.7.3); for `long double`
-the elaborator notes that the program names the type (`Fp.ldDef`). -/
+give the type, and nothing else (§6.7.2p2, §6.7.3). -/
 theorem elabSpecs_float {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : SpecInfo}
     {ks : List String} {c : Qual} {k : FloatKind}
     (hp : primSpecs specs = some (ks, c)) (hk : primFloat ks = some k)
     (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := .float k, const := c.const, volatile := c.volatile } } := by
+    s' = s ∧ info = { ty := { ty := .float k, const := c.const, volatile := c.volatile } } := by
   cases n with
   | zero => rw [elabSpecs] at h; exact absurd h err_ok
   | succ n =>
@@ -179,10 +178,8 @@ theorem elabSpecs_float {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info
   rw [forIn_yield _ _ specStep] at h
   · rw [specStep_fold specs _ _ _ _ hp] at h
     obtain ⟨ht, hz⟩ := primFloat_type hk
-    cases k <;>
-      simp [ht, hz, pure, StateT.pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet,
-        StateT.modifyGet, StateT.bind, bind, Except.bind] at h <;>
-      exact ⟨by rw [← h.2], h.1.symm⟩
+    simp [ht, hz, pure, StateT.pure, Except.pure] at h
+    exact ⟨h.2.symm, h.1.symm⟩
   · intro x hx b s
     obtain ⟨k, rfl⟩ | rfl | rfl := primSpecs_mem hp hx <;> rfl
 
@@ -190,18 +187,18 @@ theorem elabSpecs_float {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info
 any order (§6.7.2p2). -/
 theorem primTy_type {ks : List String} {t : CType} (h : primTy ks = some t) :
     (ks.foldl PrimCount.add {}).type = .ok t ∧ (ks.foldl PrimCount.add {}).total ≠ 0 ∧
-      baseTy t = true ∧ t ≠ .float .longDouble := by
+      baseTy t = true := by
   unfold primTy at h
   split at h
   · rename_i k hk
     cases h
-    exact ⟨(primKind_type hk).1, (primKind_type hk).2, rfl, by simp⟩
+    exact ⟨(primKind_type hk).1, (primKind_type hk).2, rfl⟩
   · split at h
     · rename_i k hk
       split at h
       · rename_i hf
         cases h
-        exact ⟨(primFloat_type hk).1, (primFloat_type hk).2, hf, by rintro ⟨⟩; cases hf⟩
+        exact ⟨(primFloat_type hk).1, (primFloat_type hk).2, hf⟩
       · cases h
     · cases h
 
@@ -222,22 +219,7 @@ theorem elabSpecs_primTy {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {inf
       split at hk
       · rename_i hf
         cases hk
-        refine ⟨?_, (elabSpecs_float hp hk' h).2⟩
-        cases n with
-        | zero => rw [elabSpecs] at h; exact absurd h err_ok
-        | succ n =>
-        rw [elabSpecs] at h
-        simp only [bind, StateT.bind, Except.bind] at h
-        rw [forIn_yield _ _ specStep] at h
-        · rw [specStep_fold specs _ _ _ _ hp] at h
-          obtain ⟨ht, hz⟩ := primFloat_type hk'
-          cases k with
-          | longDouble => cases hf
-          | _ =>
-            simp [ht, hz, pure, StateT.pure, Except.pure] at h
-            exact h.2.symm
-        · intro x hx b s
-          obtain ⟨k, rfl⟩ | rfl | rfl := primSpecs_mem hp hx <;> rfl
+        exact elabSpecs_float hp hk' h
       · cases hk
     · cases hk
 
@@ -478,7 +460,6 @@ theorem elabSpecs_td {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : 
     {y : String} {c c' : Qual} {t : CType}
     (hp : tdSpecs specs = some (y, c))
     (ht : s.ids.findSome? (·.lookup y) = some (.typedef { ty := t, const := c'.const, volatile := c'.volatile }))
-    (hf : t ≠ .float .longDouble)
     (h : elabSpecs n specs s = .ok (info, s')) :
     s' = s ∧ info = { ty := { ty := t, const := c'.const || c.const, volatile := c'.volatile || c.volatile } } := by
   cases n with
@@ -487,9 +468,7 @@ theorem elabSpecs_td {n : Nat} {specs : List Ast.Spec} {s s' : Elab.St} {info : 
   rw [elabSpecs] at h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [tdSpecs_loop (q := { ty := t, const := c'.const, volatile := c'.volatile }) (.of (fun b => rfl) (fun b => rfl)) (fun b hb => ?_) specs c hp _ rfl] at h
-  · have hl : (t == .float .longDouble) = false := by
-      simpa using hf
-    simp [pure, StateT.pure, Except.pure, PrimCount.total, hl] at h
+  · simp [pure, StateT.pure, Except.pure, PrimCount.total] at h
     exact ⟨h.2.symm, h.1.symm⟩
   · simp [hb, lookupId, ht, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
 
@@ -643,7 +622,7 @@ theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)}
       ⟨y, c, c', -, -, hy, ht, rfl⟩ | ⟨tag, -, hen, rfl⟩
     · exact elabSpecs_primTy hp hk h
     · exact elabSpecs_su hsu (hst _ _ _ htg) rfl hk h
-    · exact elabSpecs_td hy (htd y _ _ ht).1 (htd y _ _ ht).2.1 h
+    · exact elabSpecs_td hy (htd y _ _ ht).1 h
     · exact elabSpecs_enumRef hen h
   · exact elabSpecs_voidC hp h
 

@@ -169,6 +169,15 @@ def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
     | none => .ok m
   | _, _ => .ok m
 
+/-- The encoding `b` of a value of the floating type `k`, kept in the
+implementation's own object at `p` (`stashPtr`). -/
+def stash (k : FloatKind) (m : Mem) (p : Pointer) (b : Nat) : Except UB Mem :=
+  if k = .longDouble then m.storeBytes p (Mem.encodeInt 16 b) 16 else writeInt dm m .ullong p b
+
+/-- What `stash` kept, read again. -/
+def unstash (k : FloatKind) (m : Mem) (p : Pointer) : Except UB Int :=
+  if k = .longDouble then Int.ofNat <$> readFlt m k p else readInt dm m .ullong p
+
 /-- `E1 += n` on the object of type `q t *` at `p`, `n` given by `y`
 (§6.5.16.2p3): the pointer `E1` holds is moved by `n` elements
 (§6.5.6p8) and stored. The value is the new pointer, or for a postfix

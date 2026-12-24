@@ -57,6 +57,7 @@ theorem aggFree_call : aggFree { σ with call := cl, sigs := sg, fst := fst } = 
 theorem trailOk_call : trailOk dm { σ with call := cl, sigs := sg, fst := fst } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_call : PEnv.tds { σ with call := cl, sigs := sg, fst := fst } = σ.tds := rfl
 theorem placePtr_call : placePtr { σ with call := cl, sigs := sg, fst := fst } = placePtr σ := rfl
+theorem stashPtr_call : stashPtr { σ with call := cl, sigs := sg, fst := fst } = stashPtr σ := rfl
 theorem scratchPtr_call : scratchPtr { σ with call := cl, sigs := sg, fst := fst } = scratchPtr σ := rfl
 
 theorem bfAsg_call : bfAsg dm { σ with call := cl, sigs := sg, fst := fst } = bfAsg dm σ := bfAsg_congr rfl
@@ -91,7 +92,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, bfAsg_call, scratchPtr_call, placePtr_call, member_call, rvMem_call, fnDes_call,
+        voidNull_call, bfOf_call, bfAsg_call, scratchPtr_call, placePtr_call, stashPtr_call, member_call, rvMem_call, fnDes_call,
         aggFree_call, tds_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

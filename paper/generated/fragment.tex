@@ -2,15 +2,15 @@
 % Columns: directory, what it holds, programs, parsed, elaborated,
 % compiled and started, lunit (with the compiled frames and addresses),
 % inside (every computable hypothesis), lunit alone (lunit0).
-\texttt{tests/Run} & feature tests, defined behaviour & 80 & 80 & 80 & 80 & 40 & 40 & 40 \\
+\texttt{tests/Run} & feature tests, defined behaviour & 81 & 81 & 81 & 81 & 42 & 42 & 42 \\
 \texttt{tests/Run/ordinary} & ordinary programs, defined behaviour & 22 & 22 & 22 & 22 & 22 & 22 & 22 \\
 \texttt{tests/Run/reject} & programs the compiler must reject & 174 & 168 & 0 & 0 & 0 & 0 & 3 \\
-\texttt{tests/Run/safe} & safe profile, accepted & 43 & 43 & 43 & 43 & 42 & 42 & 42 \\
+\texttt{tests/Run/safe} & safe profile, accepted & 52 & 52 & 52 & 52 & 50 & 50 & 50 \\
 \texttt{tests/Run/safe/recursive} & safe profile, recursive & 7 & 7 & 7 & 7 & 7 & 7 & 7 \\
-\texttt{tests/Run/safe/reject} & outside the safe profile & 63 & 63 & 63 & 63 & 61 & 61 & 61 \\
+\texttt{tests/Run/safe/reject} & outside the safe profile & 68 & 68 & 68 & 68 & 66 & 66 & 66 \\
 \texttt{tests/Run/safe/rv64} & safe profile, RV64 only & 1 & 1 & 1 & 1 & 1 & 1 & 1 \\
-\texttt{tests/Run/safe/trap} & safe profile, index or arithmetic trap & 27 & 27 & 27 & 27 & 27 & 27 & 27 \\
-\texttt{tests/Run/trap} & arithmetic undefined behaviour, trapped by \texttt{--checked} & 37 & 37 & 37 & 37 & 37 & 37 & 37 \\
+\texttt{tests/Run/safe/trap} & safe profile, index or arithmetic trap & 35 & 35 & 35 & 35 & 35 & 35 & 35 \\
+\texttt{tests/Run/trap} & arithmetic undefined behaviour, trapped by \texttt{--checked} & 41 & 41 & 41 & 41 & 41 & 41 & 41 \\
 \texttt{tests/Run/ub} & other undefined behaviour & 31 & 31 & 31 & 31 & 25 & 25 & 25 \\
 \midrule
-all &  & 485 & 479 & 311 & 311 & 262 & 262 & 265 \\
+all &  & 512 & 506 & 338 & 338 & 289 & 289 & 292 \\

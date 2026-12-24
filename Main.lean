@@ -100,15 +100,18 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
 §5.1.1.1), and what a message about the program starts with: the name of
 the file if it is one. With `guard`, the program is elaborated for the
 safe profile: the indices of arrays and of counted pointers are checked,
-and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`). -/
-def elabFiles (t : Target) (files : List String) (guard : Bool := false) :
-    IO (Except String C.Program × String) := do
+and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`).
+With it or with `conv`, for the run-time checks, conversions from `long double`
+to integer types are checked (`Front.Elab.ldChecks`), as those from `float` and
+`double` always are. -/
+def elabFiles (t : Target) (files : List String) (guard : Bool := false)
+    (conv : Bool := false) : IO (Except String C.Program × String) := do
   let mut srcs : List (String × String) := []
   for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  return (← Front.elabFiles t readIfExists srcs guard, label)
+  return (← Front.elabFiles t readIfExists srcs guard conv, label)
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
 def parseNat (s : String) : Option Nat :=
@@ -168,7 +171,7 @@ number of bytes and the value, in decimal. -/
 def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     (checked : Bool := false) (safe : Bool := false) (pf : C.Platform := {})
     (trace : Bool := false) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files safe
+  let (prog, label) ← elabFiles t files safe checked
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
     if safe then
@@ -268,7 +271,7 @@ accesses to those devices (`inDevice`), which are the devices of the
 executable's platform (`Safe.compileChecked_inDevice`). -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
     (safe : Bool := false) (bounded : Bool := false) (ly : Compiler.Layout := {}) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files safe
+  let (prog, label) ← elabFiles t files safe checked
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
     if safe then

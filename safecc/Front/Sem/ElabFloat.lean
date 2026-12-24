@@ -35,6 +35,7 @@ def FOp.wf (dm : DataModel) : FOp → Prop
   | .arith _ k a b | .cmp _ k a b => a < 2 ^ (fmtOf k).width ∧ b < 2 ^ (fmtOf k).width
   | .neg k a | .test k a | .conv k _ a | .toInt k _ a => a < 2 ^ (fmtOf k).width
   | .ofInt i _ x => dm.inRange i x
+  | .ldc b => b < 2 ^ 128
 
 theorem swap_lt (f : Ieee.Format) (hf : Fp.Shape f) (a b : Nat) :
     Ieee.lt f b a = (Ieee.cmp f a b == some .gt) := by
@@ -70,7 +71,7 @@ def FOp.limited : FOp → Prop
 
 /-- Where an operation has a value, the model of the function that is
 called gives it (`Elab.Fp.eval`). -/
-theorem callOf_eval {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp} (hnl : ¬ o.limited) {v : FVal}
+theorem callOf_eval {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp} (hnl : ¬ o.limited) (hw : o.wf dm) {v : FVal}
     (hv : o.val dm = some v) {name : String} {t : CType} {ts : List CType} {args : List Int}
     (hc : o.callOf dm = some (name, t, ts, args)) :
     ∃ r, Elab.Fp.eval name args = some r ∧ FRep r v := by
@@ -128,6 +129,14 @@ theorem callOf_eval {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp}
       refine ⟨.int .ullong x, ?_, rfl⟩
       · simp only [Elab.Fp.eval, Elab.Fp.evalInt, fLetter, fmtOf, Int.toNat_natCast] at hx ⊢
         simp [hx, this] <;> omega
+  | ldc b =>
+    cases hc
+    cases hv
+    have hw : b < 2 ^ 128 := hw
+    refine ⟨_, rfl, ?_⟩
+    show ((b % 2 ^ 64 : Nat) : Int).toNat % 2 ^ 64 + 2 ^ 64 * (((b / 2 ^ 64 : Nat) : Int).toNat % 2 ^ 64) = b
+    rw [Int.toNat_natCast, Int.toNat_natCast]
+    omega
 
 /-! ## The calls -/
 
@@ -227,6 +236,11 @@ theorem callOf_sig {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp} 
     have hw' : a < 2 ^ (fmtOf .longDouble).width := hw
     split at hc' <;> cases hc' <;>
       exact ⟨rfl, one (hf .longDouble a hw'), sg _ _ _ (by decide +kernel)⟩
+  | ldc b =>
+    have hw : b < 2 ^ 128 := hw
+    cases hc
+    exact ⟨rfl, two ((Fp.inRange_ullong hdm _).2 (by omega)) ((Fp.inRange_ullong hdm _).2 (by omega)),
+      sg _ _ _ (by decide +kernel)⟩
 
 theorem fTy_ld : fTy .longDouble = Fp.ldTy := rfl
 
@@ -274,6 +288,11 @@ theorem ret_eq {dm : DataModel} {o : FOp} (hnl : ¬ o.limited) {v : FVal} {r : E
     · simp only [Elab.Fp.eval] at hr
       obtain ⟨z, -, h1⟩ := Option.bind_eq_some_iff.1 hr
       split at h1 <;> cases h1; exact congrArg (Value.int .ullong) h
+  | ldc b =>
+    cases hc
+    cases hv
+    cases hr
+    exact congrArg (fun n => Fp.ldVal n) h
 
 /-- What the semantics says of an operation whose call is known. -/
 theorem fpRun_of_call (hd : ctx.dm = .lp64 ∨ ctx.dm = .ilp32) {o : FOp} {v : FVal} (hv : o.val ctx.dm = some v)
@@ -385,7 +404,7 @@ theorem call_fpRun (hd : ctx.dm = .lp64 ∨ ctx.dm = .ilp32) (hL : Fp.LdOk ctx) 
           (.inr ⟨m', by rw [hz]; exact h2, h3⟩)⟩
       · exact absurd ⟨x, hx', hr⟩ h
     | _ => exact hnl.elim
-  obtain ⟨r, hr, hrep⟩ := callOf_eval hd hnl hv hc
+  obtain ⟨r, hr, hrep⟩ := callOf_eval hd hnl hw hv hc
   obtain ⟨h1, h2, h3⟩ := callOf_sig hd hnl hw hc
   -- the call, by the theorems about the functions
   have key : ∃ p, ctx.funPtrs.lookup ("__safecc_fp_" ++ name) = some p ∧ ∀ m, Fp.Base ctx m → ∃ N,
