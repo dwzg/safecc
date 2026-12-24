@@ -26,7 +26,8 @@ open Sel (Val Regs Op ofInt)
 
 /-- The register value `w` represents the C value `v` (`docs/planning/
 04-compiler.md`, pass 4): an integer of kind `k` (in range, of a width that
-fits a register) by its value modulo `2^X`, a pointer (whose address is
+fits a register) by its value modulo `2^X`, with the byte it carries if it
+carries one, a pointer (whose address is
 below `2^X`, as every reachable pointer's is) by itself, an
 aggregate by its bytes. `void` is never used, so any register value
 represents it; the missing result of a function is the undefined value, as
@@ -34,6 +35,8 @@ a returned value passes it on (§6.9.1p12). -/
 inductive VM (dm : DataModel) (X : Nat) : Value → Val → Prop
   | int {k : IntKind} {x : Int} : dm.inRange k x → dm.width k ≤ X →
       VM dm X (.int k x) (.int (ofInt X x))
+  | byte {k : IntKind} {x : Int} {t : safecc.C.ByteTag} : k.isChar = true → dm.inRange k x →
+      dm.width k ≤ X → (t = .indet → x = 0) → VM dm X (.byte k x t) (.byte (ofInt X x) t)
   | ptr {p : Pointer} : p.addr < 2 ^ X → VM dm X (.ptr p) (.ptr p)
   | agg (bs : List safecc.C.MemByte) : VM dm X (.agg bs) (.agg bs)
   | void (w : Val) : VM dm X .void w

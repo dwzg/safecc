@@ -50,6 +50,15 @@ structure PSane (dm : DataModel) : Prop where
   /-- No integer type is wider than `long long`. -/
   wide : ∀ i, dm.width i ≤ 64
 
+/-- `ptrdiff_t` is no character type (§7.19p2). -/
+theorem pdKind_notChar (dm : DataModel) : (pdKind dm).isChar = false := by
+  unfold pdKind Front.ptrKind Front.kindOfSize
+  simp only [List.find?]
+  repeat' split
+  all_goals rfl
+
+macro_rules | `(tactic| nchar) => `(tactic| exact pdKind_notChar _)
+
 theorem psane_lp64 : PSane DataModel.lp64 :=
   ⟨sane_lp64, by decide, fun x h => by
     have e : pdKind DataModel.lp64 = .long := by decide
@@ -285,15 +294,17 @@ theorem ptrAdd_bound {ctx : Ctx Stmt} {m : Mem} {p q : Pointer} {n : Int} {sz : 
 
 /-- The core value of a value of the fragment of type `t`. -/
 def toVal : CType → SV → Value
+  | .int k, .byte x t => .byte k x t
   | .int k, v => .int k v.toInt
   | .composite .., .agg bs => .agg bs
   | .float k, v => fltVal k v.toBits
   | _, v => .ptr v.toPtr
 
-/-- A value of type `t`: an integer of its kind, a pointer, or an encoding
-of its floating type. -/
+/-- A value of type `t`: an integer of its kind, which may carry a byte if
+that is a character type, a pointer, or an encoding of its floating type. -/
 def Fits (dm : DataModel) : CType → SV → Prop
   | .int k, .int x => dm.inRange k x
+  | .int k, .byte x _ => k.isChar = true ∧ dm.inRange k x
   | .pointer .., .ptr _ => True
   | .composite .., .agg _ => True
   | .float k, .flt k' b => k' = k ∧ b < 2 ^ (8 * fltSize k)
@@ -317,6 +328,8 @@ variable {ctx : Ctx Stmt} {env : C.Env}
 
 theorem SV.toInt_int (x : Int) : (SV.int x).toInt = x := rfl
 theorem SV.toPtr_ptr (p : Pointer) : (SV.ptr p).toPtr = p := rfl
+theorem toVal_int (k : IntKind) (x : Int) : toVal (.int k) (.int x) = .int k x := rfl
+theorem toVal_ptr (q : Quals) (t : CType) (v : SV) : toVal (.pointer q t) v = .ptr v.toPtr := rfl
 
 /-- An operand that says what its expression is (`EV.src`): the same value. -/
 theorem REv.src {v : EV} {t : CType} {r : Mem → Except UB SV} (x : Option Ast.Expr) (ht : v.t = t)
@@ -335,27 +348,80 @@ theorem LEv.mono {ce : Expr} {r r' : Mem → Except UB SV}
   obtain ⟨N, hN⟩ := h
   exact ⟨N, fun f hf m hm v hv => hN f hf m hm v (hr m hm v hv)⟩
 
-theorem Fits.int {k : IntKind} {v : SV} (h : Fits dm (.int k) v) :
+/-- A value of an integer type that is no character type is a number. -/
+theorem Fits.int {k : IntKind} (hk : k.isChar = false) {v : SV} (h : Fits dm (.int k) v) :
     ∃ x, v = .int x ∧ dm.inRange k x := by
   cases v with
   | int x => exact ⟨x, rfl, h⟩
-  | ptr _ => cases h
-  | agg _ => cases h
-  | flt _ _ => cases h
+  | byte x t => rw [h.1] at hk; cases hk
+  | _ => cases h
+
+/-- An integer used as a number (`SV.num`): the core value has that number,
+and is it if its type is no character type. -/
+theorem Fits.num {k : IntKind} {v w : SV} (h : Fits dm (.int k) v) (hw : v.num = .ok w) :
+    ∃ x, w = .int x ∧ v.toInt = x ∧ dm.inRange k x ∧ (toVal (.int k) v).num? = some x ∧
+      (k.isChar = false → toVal (.int k) v = .int k x) := by
+  cases v with
+  | int x => cases hw; exact ⟨x, rfl, rfl, h, rfl, fun _ => rfl⟩
+  | byte x t =>
+    cases t with
+    | prov i => cases hw; exact ⟨x, rfl, rfl, h.2, rfl, fun hk => by rw [h.1] at hk; cases hk⟩
+    | indet => cases hw
+  | _ => cases h
+
+/-- Of a type that is no character type, a value is what `SV.num` gives. -/
+theorem Fits.num_eq {t : CType} (ht : ∀ k, t = .int k → k.isChar = false) {v w : SV} (h : Fits dm t v)
+    (hw : v.num = .ok w) : w = v := by
+  cases v with
+  | byte x tg =>
+    cases t with
+    | int k => have := ht k rfl; rw [h.1] at this; cases this
+    | _ => cases h
+  | _ => cases hw; rfl
 
 theorem Fits.ptr {q : Quals} {t : CType} {v : SV} (h : Fits dm (.pointer q t) v) :
     ∃ p, v = .ptr p := by
   cases v with
-  | int _ => cases h
   | ptr p => exact ⟨p, rfl⟩
-  | agg _ => cases h
-  | flt _ _ => cases h
+  | _ => cases h
 
 theorem Fits.flt {k : FloatKind} {v : SV} (h : Fits dm (.float k) v) :
     ∃ b, v = .flt k b ∧ b < 2 ^ (8 * fltSize k) := by
   cases v with
   | flt k' b => obtain ⟨rfl, h⟩ := h; exact ⟨b, rfl, h⟩
   | _ => cases h
+
+/-- An operand that is a pointer, or a number already (`SV.num`). -/
+theorem REv.num {ce : Expr} {t : CType} (ht : ∀ k, t = .int k → k.isChar = false) {r : Mem → Except UB SV}
+    (h : REv dm ctx env ce t r) : REv dm ctx env ce t (numR r) := by
+  obtain ⟨N, hN⟩ := h
+  refine ⟨N, fun f hf m hm v hv => ?_⟩
+  obtain ⟨u, hu, hv⟩ := bind_ok.1 hv
+  have := hN f hf m hm u hu
+  rw [this.1.num_eq ht hv]
+  exact this
+
+theorem REv.numP {ce : Expr} {q : Quals} {t : CType} {r : Mem → Except UB SV}
+    (h : REv dm ctx env ce (.pointer q t) r) : REv dm ctx env ce (.pointer q t) (numR r) :=
+  h.num fun k e => by cases e
+
+/-- What lvalue conversion of an integer gives (§6.3.2.1p2): a volatile one has
+a number. -/
+theorem lconv_int {k : IntKind} {q : Qual} {m : Mem} {v w : SV}
+    (h : lconv dm σ m (some (.lv (.int k) q)) v = .ok w) :
+    readSV dm m k v.toPtr = .ok w ∧ (q.volatile = true → ∃ n, w.num = .ok n) := by
+  simp only [lconv] at h
+  cases hr : readSV dm m k v.toPtr with
+  | error u => rw [hr] at h; cases h
+  | ok u =>
+    rw [hr] at h
+    simp only [bind, Except.bind] at h
+    split at h
+    · cases hn : u.num with
+      | error e => rw [hn] at h; cases h
+      | ok n => rw [hn] at h; cases h; exact ⟨rfl, fun _ => ⟨n, hn⟩⟩
+    · rename_i hv
+      cases h; exact ⟨rfl, fun h => absurd h hv⟩
 
 theorem REv.const (hc : ctx.dm = dm) {k : IntKind} {x : Int} (h : dm.inRange k x) :
     REv dm ctx env (.intConst k x) (.int k) (fun _ => .ok (.int x)) := by
@@ -375,30 +441,95 @@ theorem LEv.var {c : Ident} {p : Pointer} (hl : (env.lookup c <|> ctx.globals.lo
   rw [evalLv]
   simp [act, Interp.lookupVar, hl, pure, StateT.pure, Except.pure]
 
+/-- What a load of an integer type gives in the core (§6.3.2.1p2). -/
+theorem loadVal_sv (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {m : Mem} {p : Pointer} {v : SV}
+    (h : readSV dm m k p = .ok v) :
+    Fits dm (.int k) v ∧ loadVal ctx (.int k) p m = .ok (toVal (.int k) v, m) := by
+  unfold readSV at h
+  obtain ⟨bs, h1, h⟩ := bind_ok.1 h
+  have key : Fits dm (.int k) v ∧ decodeIntVal dm k bs = .ok (toVal (.int k) v) := by
+    unfold decodeSV at h
+    unfold decodeIntVal
+    split at h
+    · rename_i x t ht
+      cases h
+      rw [ht]
+      split at ht
+      · rename_i hk
+        refine ⟨⟨hk, ?_⟩, rfl⟩
+        unfold Mem.byteTag at ht
+        split at ht
+        · cases ht; exact dm.convert_inRange _ _ (hs.width _)
+        · cases ht; exact inRange_zero hs k
+        · cases ht
+      · cases ht
+    · rename_i ht
+      rw [ht]
+      cases hx : Mem.decodeInt dm k bs with
+      | error u => rw [hx] at h; cases h
+      | ok x =>
+        rw [hx] at h; cases h
+        refine ⟨readInt_inRange (m := m) (p := p) hs ?_, rfl⟩
+        simp only [readInt, h1, bind, Except.bind, hx]
+  refine ⟨key.1, ?_⟩
+  ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, key.2]
+
+/-- A byte or an integer read as a number (`readInt`): the value that lvalue
+conversion gives has that number. -/
+theorem readSV_num {k : IntKind} {m : Mem} {p : Pointer} {x : Int} (h : readInt dm m k p = .ok x) :
+    ∃ v, readSV dm m k p = .ok v ∧ v.num = .ok (.int x) ∧ v.toInt = x := by
+  unfold readInt at h
+  obtain ⟨bs, h1, h⟩ := bind_ok.1 h
+  unfold readSV
+  simp only [h1, bind, Except.bind]
+  unfold decodeSV
+  split
+  · rename_i y t ht
+    split at ht
+    · rename_i hk
+      obtain ⟨-, hd⟩ | ⟨i, rfl, hd⟩ := Compiler.Kit.decodeInt_tag hk ht
+      · rw [hd] at h; cases h
+      · rw [hd] at h; cases h; exact ⟨_, rfl, rfl, rfl⟩
+    · cases ht
+  · rw [h]; exact ⟨_, rfl, rfl, rfl⟩
+
+@[simp] theorem numR_int (x : Mem → Int) (m : Mem) : numR (fun m => .ok (.int (x m))) m = .ok (.int (x m)) := rfl
+/-- An object of no character type gives a number. -/
+theorem readSV_plain {k : IntKind} (hk : k.isChar = false) (m : Mem) (p : Pointer) :
+    readSV dm m k p = (readInt dm m k p).map .int := by
+  unfold readSV readInt decodeSV
+  rw [hk]
+  cases m.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
+  | error u => rfl
+  | ok bs => rfl
+
+/-- What was stored as a number is read as one: of a character type too. -/
+theorem readSV_stored {k k' : IntKind} {m m' : Mem} {p : Pointer} {x y : Int} (hm : m.WF)
+    (h : writeInt dm m k p x = .ok m') (hr : readInt dm m' k p = .ok y) : readSV dm m' k p = .ok (.int y) := by
+  have hl := Mem.load_store_same hm h
+  have hn : (Mem.encodeInt (dm.sizeOf k) x).length = dm.sizeOf k := by simp [Mem.encodeInt, Mem.leBytes_length]
+  rw [hn] at hl
+  unfold readInt at hr
+  unfold readSV decodeSV
+  simp only [hl, bind, Except.bind, Mem.byteTag_encodeInt, ite_self] at hr ⊢
+  rw [hr]; rfl
+
 theorem REv.load_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
     {r : Mem → Except UB SV} (h : LEv dm ctx env ce r) :
     REv dm ctx env (.load (.int k) ce) (.int k)
-      (fun m => (r m).bind fun v => (readInt dm m k v.toPtr).map .int) := by
+      (fun m => (r m).bind fun v => readSV dm m k v.toPtr) := by
   obtain ⟨N, hN⟩ := h
   refine ⟨N + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
   obtain ⟨p, rfl, hp⟩ := hN (f - 1) (by omega) m hm w hw
-  cases hx : readInt dm m k p with
-  | error u => simp [SV.toPtr, hx, Except.map] at hv
-  | ok x =>
-    simp only [SV.toPtr, hx, Except.map, Except.ok.injEq] at hv
-    subst hv
-    refine ⟨readInt_inRange hs hx, ?_⟩
-    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-    rw [evalRv]
-    simp only [Nat.add_sub_cancel] at hp
-    unfold readInt at hx
-    simp only [bind, StateT.bind, hp]
-    cases h1 : m.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
-    | error u => simp [h1, bind, Except.bind] at hx
-    | ok bs =>
-      simp only [h1, bind, Except.bind] at hx
-      ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal, SV.toInt]
+  obtain ⟨h1, h2⟩ := loadVal_sv (ctx := ctx) hs hc hv
+  refine ⟨h1, ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [evalRv]
+  simp only [Nat.add_sub_cancel] at hp
+  simp only [bind, StateT.bind, hp, Except.bind, act]
+  rw [show (SV.ptr p).toPtr = p from rfl] at h2
+  rw [h2]
 
 theorem REv.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except UB SV} (h : LEv dm ctx env ce r) :
@@ -444,6 +575,7 @@ theorem byteValues_len : ∀ {bs : List MemByte} {vs : List UInt8},
     Mem.byteValues bs = .ok vs → vs.length = bs.length
   | [], vs, h => by cases h; rfl
   | .uninit :: _, _, h => by cases h
+  | .indet :: _, _, h => by cases h
   | .byte v _ :: bs, vs, h => by
     simp only [Mem.byteValues] at h
     obtain ⟨ws, h1, h2⟩ := bind_ok.1 h
@@ -597,27 +729,75 @@ theorem LEv.member {ce : Expr} {r : Mem → Except UB SV} {k : CompositeKind} {t
   simp [bind, StateT.bind, hp, Except.bind, SV.toPtr, act, Interp.memberPtr, hm, hc, pure,
     StateT.pure, Except.pure]
 
+theorem SV.convTo_num {k : IntKind} (hk : k.isChar = false) (v : SV) :
+    v.convTo dm k = v.num.bind fun w => .ok (.int (dm.convert k w.toInt)) := by
+  unfold SV.convTo
+  rw [hk]
+  cases v with
+  | byte x t => cases t <;> rfl
+  | _ => rfl
+
+@[simp] theorem SV.convTo_int (k : IntKind) (x : Int) :
+    (SV.int x).convTo dm k = .ok (.int (dm.convert k x)) := by
+  unfold SV.convTo; split <;> rfl
+
+theorem SV.convTo_ofNum {k : IntKind} (hk : k.isChar = false) {v : SV} {x : Int} (h : v.num = .ok (.int x)) :
+    v.convTo dm k = .ok (.int (dm.convert k x)) := by
+  rw [SV.convTo_num hk, h]; rfl
+
+theorem castVal_sv (hs : Sane dm) (hc : ctx.dm = dm) {ka k : IntKind} {v w : SV} (h : Fits dm (.int ka) v)
+    (hw : v.convTo dm k = .ok w) (m : Mem) :
+    Fits dm (.int k) w ∧ castVal ctx (.int k) (toVal (.int ka) v) m = .ok (toVal (.int k) w, m) := by
+  by_cases hk : k.isChar = true
+  · unfold SV.convTo at hw
+    rw [ite_eq_left hk] at hw
+    cases hw
+    cases v with
+    | int x => exact ⟨dm.convert_inRange _ _ (hs.width _), by cases k <;> first | (cases hk; done) | (cases hc; rfl)⟩
+    | byte x t =>
+      refine ⟨⟨hk, dm.convert_inRange _ _ (hs.width _)⟩, ?_⟩
+      show castVal ctx (.int k) (.byte ka x t) m = _
+      rw [Compiler.Kit.castVal_int_byte, ite_eq_left hk, hc]; rfl
+    | _ => cases h
+  · rw [SV.convTo_num (by simpa using hk)] at hw
+    obtain ⟨w0, h1, h2⟩ := bind_ok.1 hw
+    cases h2
+    obtain ⟨x, rfl, -, -, h3, -⟩ := h.num h1
+    exact ⟨dm.convert_inRange _ _ (hs.width _), by
+      rw [Compiler.Kit.castVal_num (by simpa using hk) h3, hc]; rfl⟩
+
 theorem REv.cast (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {ka k : IntKind}
     {r : Mem → Except UB SV} (h : REv dm ctx env ce (.int ka) r) (src : CType) :
-    REv dm ctx env (.cast src (.int k) ce) (.int k)
-      (fun m => (r m).bind fun v => .ok (.int (dm.convert k v.toInt))) := by
+    REv dm ctx env (.cast src (.int k) ce) (.int k) (fun m => (r m).bind fun v => v.convTo dm k) := by
   obtain ⟨N, hN⟩ := h
   refine ⟨N + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
-  cases hv
   obtain ⟨hfw, hp⟩ := hN (f - 1) (by omega) m hm w hw
-  obtain ⟨x, rfl, -⟩ := hfw.int
+  obtain ⟨h1, h2⟩ := castVal_sv (ctx := ctx) hs hc hfw hv m
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hp
-  refine ⟨dm.convert_inRange _ _ (hs.width _), ?_⟩
+  refine ⟨h1, ?_⟩
   rw [evalRv]
-  ev_simp [hp, toVal, SV.toInt, Interp.castVal, hc]
+  simp only [bind, StateT.bind, hp, Except.bind, act, h2]
+
+/-- A value that has the type already is not changed by the conversion. -/
+theorem Fits.convTo (hs : Sane dm) {k : IntKind} {v w : SV} (h : Fits dm (.int k) v) (hw : v.convTo dm k = .ok w) :
+    w = v := by
+  unfold SV.convTo at hw
+  cases v with
+  | int x =>
+    have hx : dm.convert k x = x := dm.convert_of_inRange _ _ (hs.width _) h
+    split at hw <;> cases hw <;> simp only [SV.conv, SV.toInt, hx]
+  | byte x t =>
+    rw [ite_eq_left h.1] at hw
+    cases hw
+    simp only [SV.conv, dm.convert_of_inRange _ _ (hs.width _) h.2]
+  | _ => cases h
 
 /-- An integer expression converted to kind `k` (`toKind`, §6.3.1.3). -/
-theorem REv.toKind (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
+theorem REv.toKindC (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
     {r : Mem → Except UB SV} (ht : v.t = .int ka) (h : REv dm ctx env v.e (.int ka) r) :
-    REv dm ctx env (Elab.toKind k v) (.int k)
-      (fun m => (r m).bind fun w => .ok (.int (dm.convert k w.toInt))) := by
+    REv dm ctx env (Elab.toKind k v) (.int k) (fun m => (r m).bind fun w => w.convTo dm k) := by
   unfold Elab.toKind
   split
   · rename_i he
@@ -627,22 +807,32 @@ theorem REv.toKind (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
     obtain ⟨N, hN⟩ := h
     refine ⟨N, fun f hf m hm v hv => ?_⟩
     obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
-    cases hv
     obtain ⟨hfw, hp⟩ := hN f hf m hm w hw
-    obtain ⟨x, rfl, hx⟩ := hfw.int
-    simp only [SV.toInt, dm.convert_of_inRange _ _ (hs.width _) hx]
-    exact ⟨hx, hp⟩
+    rw [hfw.convTo hs hv]
+    exact ⟨hfw, hp⟩
   · exact h.cast hs hc _
 
+/-- An integer expression converted to a kind `k` that is no character type:
+an operand after the usual arithmetic conversions (§6.3.1.8). -/
+theorem REv.toKind (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
+    {r : Mem → Except UB SV} (ht : v.t = .int ka) (h : REv dm ctx env v.e (.int ka) r)
+    (hk : k.isChar = false := by nchar) :
+    REv dm ctx env (Elab.toKind k v) (.int k)
+      (fun m => (numR r m).bind fun w => .ok (.int (dm.convert k w.toInt))) :=
+  (h.toKindC hs hc ht).mono fun m _ v hv => by
+    obtain ⟨w, hw, h2⟩ := bind_ok.1 hv
+    obtain ⟨u, hu, hw⟩ := bind_ok.1 hw
+    simp only [hu, Except.bind, SV.convTo_num hk, hw, h2]
+
 theorem REv.neg (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
-    {r : Mem → Except UB SV} (h : REv dm ctx env ce (.int k) r) :
+    {r : Mem → Except UB SV} (h : REv dm ctx env ce (.int k) r) (hk : k.isChar = false := by nchar) :
     REv dm ctx env (.unop .neg k ce) (.int k)
       (fun m => (r m).bind fun w => (dm.neg k w.toInt).map .int) := by
   obtain ⟨N, hN⟩ := h
   refine ⟨N + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
   obtain ⟨hfw, hp⟩ := hN (f - 1) (by omega) m hm w hw
-  obtain ⟨x, rfl, -⟩ := hfw.int
+  obtain ⟨x, rfl, -⟩ := hfw.int hk
   cases hy : dm.neg k x with
   | error u => simp [SV.toInt, hy, Except.map] at hv
   | ok y =>
@@ -655,7 +845,7 @@ theorem REv.neg (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
     ev_simp [hp, toVal, SV.toInt, Interp.unopVal, Interp.asIntOf, hc, hy]
 
 theorem REv.bnot (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
-    {r : Mem → Except UB SV} (h : REv dm ctx env ce (.int k) r) :
+    {r : Mem → Except UB SV} (h : REv dm ctx env ce (.int k) r) (hk : k.isChar = false := by nchar) :
     REv dm ctx env (.unop .bnot k ce) (.int k)
       (fun m => (r m).bind fun w => .ok (.int (dm.bnot k w.toInt))) := by
   obtain ⟨N, hN⟩ := h
@@ -663,7 +853,7 @@ theorem REv.bnot (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
   cases hv
   obtain ⟨hfw, hp⟩ := hN (f - 1) (by omega) m hm w hw
-  obtain ⟨x, rfl, -⟩ := hfw.int
+  obtain ⟨x, rfl, -⟩ := hfw.int hk
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hp
   refine ⟨dm.bnot_inRange _ _ (hs.width _), ?_⟩
@@ -673,23 +863,25 @@ theorem REv.bnot (hs : Sane dm) (hc : ctx.dm = dm) {ce : Expr} {k : IntKind}
 theorem REv.lnot (hs : Sane dm) {ce : Expr} {k : IntKind}
     {r : Mem → Except UB SV} (h : REv dm ctx env ce (.int k) r) :
     REv dm ctx env (.lnot ce) (.int .int)
-      (fun m => (r m).bind fun w => .ok (.int (bit (w.toInt == 0)))) := by
+      (fun m => (numR r m).bind fun w => .ok (.int (bit (w.toInt == 0)))) := by
   obtain ⟨N, hN⟩ := h
   refine ⟨N + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
+  obtain ⟨u, hu, hw⟩ := bind_ok.1 hw
   cases hv
-  obtain ⟨hfw, hp⟩ := hN (f - 1) (by omega) m hm w hw
-  obtain ⟨x, rfl, -⟩ := hfw.int
+  obtain ⟨hfw, hp⟩ := hN (f - 1) (by omega) m hm u hu
+  obtain ⟨x, rfl, -, -, hx, -⟩ := hfw.num hw
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hp
   refine ⟨inRange_bit hs _, ?_⟩
   rw [evalRv]
-  by_cases hx : x = 0 <;> ev_simp [hp, toVal, SV.toInt, Interp.lnotVal, Interp.truth, intVal, bit, hx]
+  by_cases h0 : x = 0 <;>
+    ev_simp [hp, Interp.lnotVal, Compiler.Kit.truth_num hx, intVal, bit, h0, toVal_int, SV.toInt_int]
 
 theorem REv.binop (hs : Sane dm) (hc : ctx.dm = dm) {op : DataModel.ArithOp} {k k2 : IntKind}
     {e1 e2 : Expr} {r1 r2 : Mem → Except UB SV}
     (h1 : REv dm ctx env e1 (.int k) r1) (h2 : REv dm ctx env e2 (.int k2) r2)
-    (hk : op.isShift = false → k2 = k) :
+    (hk : op.isShift = false → k2 = k) (hk1 : k.isChar = false := by nchar) (hk2 : k2.isChar = false := by nchar) :
     REv dm ctx env (.binop op k e1 e2) (.int k)
       (fun m => (r1 m).bind fun v1 => (r2 m).bind fun v2 =>
         (dm.arith op k v1.toInt v2.toInt).map .int) := by
@@ -700,8 +892,8 @@ theorem REv.binop (hs : Sane dm) (hc : ctx.dm = dm) {op : DataModel.ArithOp} {k 
   obtain ⟨w2, hw2, hv⟩ := bind_ok.1 hv
   obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm w1 hw1
   obtain ⟨hf2, hp2⟩ := hN2 (f - 1) (by omega) m hm w2 hw2
-  obtain ⟨x, rfl, hx⟩ := hf1.int
-  obtain ⟨y, rfl, hy⟩ := hf2.int
+  obtain ⟨x, rfl, hx⟩ := hf1.int hk1
+  obtain ⟨y, rfl, hy⟩ := hf2.int hk2
   cases hz : dm.arith op k x y with
   | error u => simp [SV.toInt, hz, Except.map] at hv
   | ok z =>
@@ -720,7 +912,8 @@ theorem REv.binop (hs : Sane dm) (hc : ctx.dm = dm) {op : DataModel.ArithOp} {k 
 
 theorem REv.cmp (hs : Sane dm) {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr}
     {r1 r2 : Mem → Except UB SV}
-    (h1 : REv dm ctx env e1 (.int k) r1) (h2 : REv dm ctx env e2 (.int k) r2) :
+    (h1 : REv dm ctx env e1 (.int k) r1) (h2 : REv dm ctx env e2 (.int k) r2)
+    (hk : k.isChar = false := by nchar) :
     REv dm ctx env (.cmp op k e1 e2) (.int .int)
       (fun m => (r1 m).bind fun v1 => (r2 m).bind fun v2 =>
         .ok (.int (DataModel.cmp op v1.toInt v2.toInt))) := by
@@ -732,8 +925,8 @@ theorem REv.cmp (hs : Sane dm) {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Exp
   cases hv
   obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm w1 hw1
   obtain ⟨hf2, hp2⟩ := hN2 (f - 1) (by omega) m hm w2 hw2
-  obtain ⟨x, rfl, -⟩ := hf1.int
-  obtain ⟨y, rfl, -⟩ := hf2.int
+  obtain ⟨x, rfl, -⟩ := hf1.int hk
+  obtain ⟨y, rfl, -⟩ := hf2.int hk
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hp1 hp2
   refine ⟨inRange_cmp hs _ _ _, ?_⟩
@@ -743,15 +936,16 @@ theorem REv.cmp (hs : Sane dm) {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Exp
 theorem REv.logAnd (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except UB SV}
     (h1 : REv dm ctx env e1 (.int k1) r1) (h2 : REv dm ctx env e2 (.int k2) r2) :
     REv dm ctx env (.logAnd e1 e2) (.int .int)
-      (fun m => (r1 m).bind fun v1 =>
+      (fun m => (numR r1 m).bind fun v1 =>
         if v1.toInt == 0 then .ok (.int 0)
-        else (r2 m).bind fun v2 => .ok (.int (bit (v2.toInt != 0)))) := by
+        else (numR r2 m).bind fun v2 => .ok (.int (bit (v2.toInt != 0)))) := by
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
   refine ⟨max N1 N2 + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w1, hw1, hv⟩ := bind_ok.1 hv
-  obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm w1 hw1
-  obtain ⟨x, rfl, -⟩ := hf1.int
+  obtain ⟨u1, hu1, hw1⟩ := bind_ok.1 hw1
+  obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm u1 hu1
+  obtain ⟨x, rfl, -, -, hx1, -⟩ := hf1.num hw1
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hp1
   rw [evalRv]
@@ -760,27 +954,29 @@ theorem REv.logAnd (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem 
     simp only [SV.toInt, beq_self_eq_true, ite_true, Except.ok.injEq] at hv
     subst hv
     refine ⟨inRange_zero hs _, ?_⟩
-    ev_simp [hp1, toVal, SV.toInt, Interp.truth, intVal]
+    ev_simp [hp1, toVal_int, SV.toInt_int, Compiler.Kit.truth_num hx1, intVal]
   · simp only [SV.toInt, hx, beq_iff_eq, ite_false] at hv
     obtain ⟨w2, hw2, hv⟩ := bind_ok.1 hv
     cases hv
-    obtain ⟨hf2, hp2⟩ := hN2 f (by omega) m hm w2 hw2
-    obtain ⟨y, rfl, -⟩ := hf2.int
+    obtain ⟨u2, hu2, hw2⟩ := bind_ok.1 hw2
+    obtain ⟨hf2, hp2⟩ := hN2 f (by omega) m hm u2 hu2
+    obtain ⟨y, rfl, -, -, hy2, -⟩ := hf2.num hw2
     refine ⟨inRange_bit hs _, ?_⟩
-    ev_simp [hp1, hp2, toVal, SV.toInt, Interp.truth, Interp.truthVal, intVal, bit, hx]
+    ev_simp [hp1, hp2, toVal_int, SV.toInt_int, Compiler.Kit.truth_num hx1, Compiler.Kit.truth_num hy2, Interp.truthVal, intVal, bit, hx]
 
 theorem REv.logOr (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except UB SV}
     (h1 : REv dm ctx env e1 (.int k1) r1) (h2 : REv dm ctx env e2 (.int k2) r2) :
     REv dm ctx env (.logOr e1 e2) (.int .int)
-      (fun m => (r1 m).bind fun v1 =>
-        if v1.toInt == 0 then (r2 m).bind fun v2 => .ok (.int (bit (v2.toInt != 0)))
+      (fun m => (numR r1 m).bind fun v1 =>
+        if v1.toInt == 0 then (numR r2 m).bind fun v2 => .ok (.int (bit (v2.toInt != 0)))
         else .ok (.int 1)) := by
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
   refine ⟨max N1 N2 + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w1, hw1, hv⟩ := bind_ok.1 hv
-  obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm w1 hw1
-  obtain ⟨x, rfl, -⟩ := hf1.int
+  obtain ⟨u1, hu1, hw1⟩ := bind_ok.1 hw1
+  obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm u1 hu1
+  obtain ⟨x, rfl, -, -, hx1, -⟩ := hf1.num hw1
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hp1
   rw [evalRv]
@@ -789,27 +985,29 @@ theorem REv.logOr (hs : Sane dm) {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem �
     simp only [SV.toInt, beq_self_eq_true, ite_true] at hv
     obtain ⟨w2, hw2, hv⟩ := bind_ok.1 hv
     cases hv
-    obtain ⟨hf2, hp2⟩ := hN2 f (by omega) m hm w2 hw2
-    obtain ⟨y, rfl, -⟩ := hf2.int
+    obtain ⟨u2, hu2, hw2⟩ := bind_ok.1 hw2
+    obtain ⟨hf2, hp2⟩ := hN2 f (by omega) m hm u2 hu2
+    obtain ⟨y, rfl, -, -, hy2, -⟩ := hf2.num hw2
     refine ⟨inRange_bit hs _, ?_⟩
-    ev_simp [hp1, hp2, toVal, SV.toInt, Interp.truth, Interp.truthVal, intVal, bit]
+    ev_simp [hp1, hp2, toVal_int, SV.toInt_int, Compiler.Kit.truth_num hx1, Compiler.Kit.truth_num hy2, Interp.truthVal, intVal, bit]
   · simp only [SV.toInt, hx, beq_iff_eq, ite_false, Except.ok.injEq] at hv
     subst hv
     refine ⟨show dm.inRange .int 1 by simpa [bit] using inRange_bit hs true, ?_⟩
-    ev_simp [hp1, toVal, SV.toInt, Interp.truth, intVal, hx]
+    ev_simp [hp1, toVal_int, SV.toInt_int, Compiler.Kit.truth_num hx1, intVal, hx]
 
 theorem REv.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except UB SV}
     (hc : REv dm ctx env c (.int kc) rc) (h1 : REv dm ctx env e1 (.int k) r1)
     (h2 : REv dm ctx env e2 (.int k) r2) :
     REv dm ctx env (.cond c e1 e2) (.int k)
-      (fun m => (rc m).bind fun w => if w.toInt != 0 then r1 m else r2 m) := by
+      (fun m => (numR rc m).bind fun w => if w.toInt != 0 then r1 m else r2 m) := by
   obtain ⟨Nc, hNc⟩ := hc
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
   refine ⟨max Nc (max N1 N2) + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w, hw, hv⟩ := bind_ok.1 hv
-  obtain ⟨hfc, hpc⟩ := hNc (f - 1) (by omega) m hm w hw
-  obtain ⟨x, rfl, -⟩ := hfc.int
+  obtain ⟨u, hu, hw⟩ := bind_ok.1 hw
+  obtain ⟨hfc, hpc⟩ := hNc (f - 1) (by omega) m hm u hu
+  obtain ⟨x, rfl, -, -, hxc, -⟩ := hfc.num hw
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   simp only [Nat.add_sub_cancel] at hpc
   rw [evalRv]
@@ -817,10 +1015,10 @@ theorem REv.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except UB
   · subst hx
     simp only [SV.toInt, bne_self_eq_false, Bool.false_eq_true, ite_false] at hv
     obtain ⟨hf2, hp2⟩ := hN2 f (by omega) m hm v hv
-    exact ⟨hf2, by ev_simp [hpc, hp2, Interp.truth, toVal, SV.toInt]⟩
+    exact ⟨hf2, by ev_simp [hpc, hp2, Compiler.Kit.truth_num hxc]⟩
   · simp only [SV.toInt, bne_iff_ne, ne_eq, hx, not_false_eq_true, ite_true] at hv
     obtain ⟨hf1, hp1⟩ := hN1 f (by omega) m hm v hv
-    exact ⟨hf1, by ev_simp [hpc, hp1, Interp.truth, hx, toVal, SV.toInt]⟩
+    exact ⟨hf1, by ev_simp [hpc, hp1, Compiler.Kit.truth_num hxc, hx]⟩
 
 theorem REv.comma {t1 t2 : CType} {e1 e2 : Expr} {r1 r2 : Mem → Except UB SV}
     (h1 : REv dm ctx env e1 t1 r1) (h2 : REv dm ctx env e2 t2 r2) :
@@ -842,16 +1040,17 @@ theorem REv.ptrAdd {q : Quals} {t : CType} {k : IntKind} {a : Nat}
     {r1 r2 : Mem → Except UB SV}
     (h1 : REv dm ctx env e1 (.pointer q t) r1) (h2 : REv dm ctx env e2 (.int k) r2) :
     REv dm ctx env (.ptrAdd t e1 e2) (.pointer q t)
-      (fun m => (r1 m).bind fun v1 => (r2 m).bind fun v2 => padd dm σ m t v1.toPtr v2.toInt) := by
+      (fun m => (r1 m).bind fun v1 => (numR r2 m).bind fun v2 => padd dm σ m t v1.toPtr v2.toInt) := by
   obtain ⟨N1, hN1⟩ := h1
   obtain ⟨N2, hN2⟩ := h2
   refine ⟨max N1 N2 + 1, fun f hf m hm v hv => ?_⟩
   obtain ⟨w1, hw1, hv⟩ := bind_ok.1 hv
   obtain ⟨w2, hw2, hv⟩ := bind_ok.1 hv
   obtain ⟨hf1, hp1⟩ := hN1 (f - 1) (by omega) m hm w1 hw1
-  obtain ⟨hf2, hp2⟩ := hN2 (f - 1) (by omega) m hm w2 hw2
+  obtain ⟨u2, hu2, hw2⟩ := bind_ok.1 hw2
+  obtain ⟨hf2, hp2⟩ := hN2 (f - 1) (by omega) m hm u2 hu2
   obtain ⟨p, rfl⟩ := hf1.ptr
-  obtain ⟨x, rfl, -⟩ := hf2.int
+  obtain ⟨x, rfl, -, -, hx2, -⟩ := hf2.num hw2
   unfold padd at hv
   cases hq : m.ptrAdd p x (szOf dm σ.tags t) with
   | error u => simp [SV.toInt, SV.toPtr, hq, Functor.map, Except.map] at hv
@@ -862,7 +1061,7 @@ theorem REv.ptrAdd {q : Quals} {t : CType} {k : IntKind} {a : Nat}
     simp only [Nat.add_sub_cancel] at hp1 hp2
     refine ⟨trivial, ?_⟩
     rw [evalRv]
-    ev_simp [hp1, hp2, toVal, SV.toInt, SV.toPtr, Interp.ptrAddVal, Interp.asPtr, Interp.asInt,
+    ev_simp [hp1, hp2, toVal_ptr, SV.toInt_int, SV.toPtr, Interp.ptrAddVal, Interp.asPtr, Compiler.Kit.asInt_num hx2,
       Interp.sizeAlignOf, hsz, hq]
 
 theorem REv.ptrCmp (hs : Sane dm) {op : DataModel.CmpOp} {q q' : Quals} {t t' : CType}
@@ -951,11 +1150,18 @@ theorem REv.ptrDiff (hs : PSane dm) (hc : ctx.dm = dm) {q q' : Quals} {t t' : CT
     have hsz' : sizeAlign dm ctx.tenv t = some (szOf dm σ.tags t, a) := hc ▸ hsz
     ev_simp [hp1, hp2, toVal, SV.toInt, SV.toPtr, Interp.ptrDiffVal, Interp.asPtr,
       Interp.sizeAlignOf, hsz', hq, hc, hb', hs'', hd']
-  refine (hd.toKind hs.sane hc rfl).mono fun m _ v hv => ?_
+  refine (REv.toKind (v := { e := .ptrDiff t e1 e2, t := .int .long }) hs.sane hc rfl hd (pdKind_notChar dm)).mono fun m _ v hv => ?_
   obtain ⟨w1, hw1, hv'⟩ := bind_ok.1 hv
   obtain ⟨w2, hw2, hv'⟩ := bind_ok.1 hv'
   obtain ⟨d, rfl, -, -, -, hd⟩ := pdiff_ok hv'
-  simp only [hw1, hw2, Except.bind, hv', SV.toInt,
+  have hn : numR (fun m => (r1 m).bind fun v1 => (r2 m).bind fun v2 => pdiff dm σ m t v1.toPtr v2.toPtr) m =
+      .ok (.int d) := by
+    unfold numR
+    simp only [hw1, hw2, Except.bind, hv']
+    rfl
+  show (numR _ m).bind _ = _
+  rw [hn]
+  simp only [Except.bind, SV.toInt,
     dm.convert_of_inRange _ _ (hs.sane.width _) hd]
 
 /-- `p - n` as the core program has it: `p + (-n)`, with `-n` in
@@ -967,8 +1173,8 @@ theorem REv.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k
     (h1 : REv dm ctx env e1 (.pointer q t) r1) (h2 : REv dm ctx env v2.e (.int k) r2) :
     REv dm ctx env (.ptrAdd t e1 (.unop .neg (pdKind dm) (Elab.toKind (pdKind dm) v2)))
       (.pointer q t)
-      (fun m => (r1 m).bind fun v1 => (r2 m).bind fun w => padd dm σ m t v1.toPtr (-w.toInt)) := by
-  refine (REv.ptrAdd hsz h1 (REv.neg hs.sane hc (REv.toKind hs.sane hc ht h2))).mono
+      (fun m => (r1 m).bind fun v1 => (numR r2 m).bind fun w => padd dm σ m t v1.toPtr (-w.toInt)) := by
+  refine (REv.ptrAdd hsz h1 (REv.neg hs.sane hc (REv.toKind hs.sane hc ht h2 (pdKind_notChar dm)) (pdKind_notChar dm))).mono
     fun m hm v hv => ?_
   obtain ⟨w1, hw1, hv'⟩ := bind_ok.1 hv
   obtain ⟨w2, hw2, hv'⟩ := bind_ok.1 hv'
@@ -993,8 +1199,16 @@ theorem REv.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k
       omega
     have hn : dm.neg (pdKind dm) w2.toInt = .ok (-w2.toInt) := by
       simp [DataModel.neg, DataModel.wrapOrOverflow, hsg, hr']
-    simp only [hw1, hw2, Except.bind, dm.convert_of_inRange _ _ hw hr, SV.toInt_int, hn,
-      Except.map]
+    have hx : numR (fun m => ((numR r2 m).bind fun w => (.ok (.int (dm.convert (pdKind dm) w.toInt)) : Except UB SV)).bind
+        fun w => (dm.neg (pdKind dm) w.toInt).map .int) m = .ok (.int (-w2.toInt)) := by
+      show (((numR r2 m).bind _).bind _).bind SV.num = _
+      rw [hw2]
+      simp only [Except.bind, dm.convert_of_inRange _ _ hw hr, SV.toInt_int, hn, Except.map]
+      rfl
+    show (r1 m).bind (fun v1 => (numR _ m).bind _) = _
+    rw [hw1]
+    show (numR _ m).bind _ = _
+    rw [hx]
     exact hv'
 
 /-! ## The elaborator -/
@@ -1680,9 +1894,8 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       · refine (REv.load_int hs.sane hc hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
         obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
-        simp only [lconv] at e'
         simp only [hw', Except.bind]
-        exact e'
+        exact (lconv_int e').1
     | pointer q' u =>
       simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
@@ -2314,6 +2527,8 @@ theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : S
   obtain ⟨ce, hch, hx⟩ := selectMember_mem ha.mem hv hm h
   exact ⟨ce, hch.ext ha.ctenv, hx⟩
 
+set_option maxHeartbeats 400000 in
+set_option maxHeartbeats 400000 in
 theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
       PAgrees dm σ s ctx env → pty dm σ e = some c →
@@ -2459,7 +2674,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
         cases he
         have hl : LEv dm ctx env (.deref v1.e) (fun m => ev dm σ m (.unary "*" e)) :=
-          (LEv.deref ev1).mono fun m _ w hw' => by simpa [ev, pval, hpe] using hw'
+          (LEv.deref ev1.numP).mono fun m _ w hw' => by
+            simpa only [ev, String.reduceEq, ite_false, ite_true, pvalN_def, bind_pure] using hw'
         refine ⟨k1, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
         split <;> exact hl
       · cases ht
@@ -2482,7 +2698,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨k1, rfl, rfl, rfl, rfl, (REv.lnot hs.sane ev1).mono fun m _ w hw => ?_⟩
         simp only [ev, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide,
           show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false,
-          ite_true, pval_def] at hw
+          ite_true, pval_def, pvalN_def] at hw
         obtain ⟨a, ha', hb⟩ := mbind_ok.1 hw
         simp only [ha', Except.bind]
         exact hb
@@ -2512,14 +2728,14 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte, kindOf_int t1,
           StateT.bind] at he
         have hd : s.dm = dm := ha.dm
-        have evk := REv.toKind hs.sane hc t1 ev1 (k := dm.promote k)
+        have evk := REv.toKind hs.sane hc t1 ev1 (hk := promote_notChar dm k) (k := dm.promote k)
         rcases hop with rfl | rfl | rfl
         · simp only [↓reduceIte, beq_self_eq_true, hd] at he
           cases he
           refine ⟨k1, rfl, rfl, rfl, rfl, evk.mono fun m _ w hw => ?_⟩
           simp only [ev, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "*" by decide,
             show ("+" : String) ≠ "-" by decide, show ("+" : String) ≠ "~" by decide,
-            show ("+" : String) ≠ "!" by decide, ite_false, pval_def] at hw
+            show ("+" : String) ≠ "!" by decide, ite_false, pval_def, pvalN_def] at hw
           simp only [hpe, Option.map_some, hvt] at hw
           obtain ⟨a, ha', hb⟩ := mbind_ok.1 hw
           simp only [ha', Except.bind]
@@ -2527,9 +2743,9 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("-" == "+") = false by decide,
             Bool.false_eq_true] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, rfl, (REv.neg hs.sane hc evk).mono fun m _ w hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, (REv.neg hs.sane hc evk (promote_notChar dm k)).mono fun m _ w hw => ?_⟩
           simp only [ev, show ("-" : String) ≠ "&" by decide, show ("-" : String) ≠ "*" by decide,
-            ite_false, ite_true, pval_def] at hw
+            ite_false, ite_true, pval_def, pvalN_def] at hw
           simp only [hpe, Option.map_some, hvt] at hw
           obtain ⟨a, ha', hb⟩ := mbind_ok.1 hw
           simp only [ha', Except.bind]
@@ -2537,9 +2753,9 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("~" == "+") = false by decide,
             show ("~" == "-") = false by decide, Bool.false_eq_true] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, rfl, (REv.bnot hs.sane hc evk).mono fun m _ w hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, (REv.bnot hs.sane hc evk (promote_notChar dm k)).mono fun m _ w hw => ?_⟩
           simp only [ev, show ("~" : String) ≠ "&" by decide, show ("~" : String) ≠ "*" by decide,
-            show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pval_def] at hw
+            show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pval_def, pvalN_def] at hw
           simp only [hpe, Option.map_some, hvt] at hw
           obtain ⟨a, ha', hb⟩ := mbind_ok.1 hw
           simp only [ha', Except.bind]
@@ -2560,7 +2776,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨kb, -, -, tb, evb⟩ := (elab_ptr hs hc b n (ha.keep ka) hpb h3).rval hs hc (ha.keep ka) hpb h4
       cases he
       refine ⟨ka.trans kb, rfl, rfl, rfl, tb, (REv.comma eva evb).mono fun m _ w hw => ?_⟩
-      simp only [ev, pval_def] at hw
+      simp only [ev, pval_def, pvalN_def] at hw
       obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
       simp only [hx, Except.bind]
       exact hw
@@ -2594,9 +2810,10 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           ↓reduceIte, ha.dm, StateT.pure, pure, Except.pure] at he
         cases he
         refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
-        refine (REv.cond evc (REv.toKind hs.sane hc tA evA) (REv.toKind hs.sane hc tB evB)).mono
+        refine (REv.cond evc (REv.toKind hs.sane hc tA evA (hk := commonKind_notChar ..))
+          (REv.toKind hs.sane hc tB evB (hk := commonKind_notChar ..))).mono
           fun m _ w hw => ?_
-        simp only [ev, pval_def] at hw
+        simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, hpb, Option.map_some, hva, hvb] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
         simp only [hx, Except.bind]
@@ -2757,8 +2974,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
-        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evI)).mono fun m _ w hw => ?_
-        simp only [ev, pval_def] at hw
+        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w hw => ?_
+        simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, Option.map_some, hva] at hw
         exact hw
       · rename_i ki' q t hva hvi
@@ -2774,8 +2991,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
-        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI evA)).mono fun m _ w hw => ?_
-        simp only [ev, pval_def] at hw
+        refine (LEv.deref (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w hw => ?_
+        simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, hpi, Option.map_some, hva, hvi] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
         obtain ⟨y, hy, hw⟩ := mbind_ok.1 hw
@@ -2840,16 +3057,18 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         all_goals (cases he)
         all_goals refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
         all_goals first
-          | refine (REv.binop hs.sane hc (REv.toKind hs.sane hc tA evA)
-              (REv.toKind hs.sane hc tB evB) (fun _ => rfl)).mono fun m _ w hw => ?_
-          | refine (REv.binop hs.sane hc (REv.toKind hs.sane hc tA evA)
-              (REv.toKind hs.sane hc tB evB)
+          | refine (REv.binop hs.sane hc (hk1 := commonKind_notChar ..) (hk2 := commonKind_notChar ..)
+              (REv.toKind hs.sane hc tA evA (hk := commonKind_notChar ..))
+              (REv.toKind hs.sane hc tB evB (hk := commonKind_notChar ..)) (fun _ => rfl)).mono fun m _ w hw => ?_
+          | refine (REv.binop hs.sane hc (hk1 := promote_notChar ..) (hk2 := promote_notChar ..)
+              (REv.toKind hs.sane hc tA evA (hk := promote_notChar ..))
+              (REv.toKind hs.sane hc tB evB (hk := promote_notChar ..))
               (fun h => by simp [DataModel.ArithOp.isShift] at h)).mono fun m _ w hw => ?_
-          | refine (REv.cmp hs.sane (REv.toKind hs.sane hc tA evA)
-              (REv.toKind hs.sane hc tB evB)).mono fun m _ w hw => ?_
+          | refine (REv.cmp hs.sane (hk := commonKind_notChar ..) (REv.toKind hs.sane hc tA evA (hk := commonKind_notChar ..))
+              (REv.toKind hs.sane hc tB evB (hk := commonKind_notChar ..))).mono fun m _ w hw => ?_
           | refine (REv.logAnd hs.sane evA evB).mono fun m _ w hw => ?_
           | refine (REv.logOr hs.sane evA evB).mono fun m _ w hw => ?_
-        all_goals simp only [ev, pval_def] at hw
+        all_goals simp only [ev, pval_def, pvalN_def] at hw
         all_goals simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, arithOf, cmpOf,
           DataModel.ArithOp.isShift, Bool.false_eq_true, ite_false, ite_true] at hw
         all_goals obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -2883,8 +3102,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, tA,
-            (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w hw => ?_⟩
-          simp only [ev, pval_def] at hw
+            (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB).mono fun m _ w hw => ?_⟩
+          simp only [ev, pval_def, pvalN_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, ite_true] at hw
           obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
           obtain ⟨y, hy, hw⟩ := mbind_ok.1 hw
@@ -2895,8 +3114,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (REv.ptrSub hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) hpos tB evA evB).mono fun m _ w hw => ?_⟩
-          simp only [ev, pval_def] at hw
+            (REv.ptrSub hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) hpos tB evA.numP evB).mono fun m _ w hw => ?_⟩
+          simp only [ev, pval_def, pvalN_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, reduceCtorEq,
             ite_false] at hw
           obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
@@ -2915,8 +3134,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, rfl, tB,
-          (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB evA).mono fun m _ w hw => ?_⟩
-        simp only [ev, pval_def] at hw
+          (REv.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB.numP evA).mono fun m _ w hw => ?_⟩
+        simp only [ev, pval_def, pvalN_def] at hw
         simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb] at hw
         obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
         obtain ⟨y, hy, hw⟩ := mbind_ok.1 hw
@@ -2943,8 +3162,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (REv.ptrDiff hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w hw => ?_⟩
-          simp only [ev, pval_def] at hw
+            (REv.ptrDiff hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB.numP).mono fun m _ w hw => ?_⟩
+          simp only [ev, pval_def, pvalN_def] at hw
           simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb, cmpOf] at hw
           obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw
           obtain ⟨y, hy, hw⟩ := mbind_ok.1 hw
@@ -2962,8 +3181,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               Prod.mk.injEq] at he
             all_goals obtain ⟨rfl, rfl⟩ := he
             all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
-              (REv.ptrCmp hs.sane evA evB).mono fun m _ w hw => ?_⟩
-            all_goals simp only [ev, pval_def] at hw
+              (REv.ptrCmp hs.sane evA.numP evB.numP).mono fun m _ w hw => ?_⟩
+            all_goals simp only [ev, pval_def, pvalN_def] at hw
             all_goals simp only [hpa, hpb, Option.map_some, Option.getD_some, hva, hvb,
               cmpOf] at hw
             all_goals obtain ⟨x, hx, hw⟩ := mbind_ok.1 hw

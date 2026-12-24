@@ -443,6 +443,34 @@ theorem lstoreF_ok {m m' : Mem} {f : BFoot} {t : CType}
   | error _ => intro h; cases h
   | ok r => intro h; cases h; rfl
 
+/-- A sequence point before the store takes nothing from it. -/
+theorem lstore_settled {m m' : Mem} {t : CType} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
+    (h : lstore dm σ m t r1 r2 = .ok m') : lstore dm σ m t r1 (settled r2) = .ok m' := by
+  unfold lstore qstore at h ⊢
+  cases h1 : r1 m with
+  | error e => simp only [h1, bind, Except.bind] at h; cases h
+  | ok x =>
+  obtain ⟨p, m1, f1⟩ := x
+  cases h2 : r2 m1 with
+  | error e => simp only [h1, h2, bind, Except.bind] at h; cases h
+  | ok y =>
+  obtain ⟨v, m2, f2⟩ := y
+  simp only [h1, h2, settled, bind, Except.bind, pure, Except.pure] at h ⊢
+  split at h
+  · cases h
+  rename_i hc
+  have hc' : (f1.clash f2.settle || hits [(p.toPtr, szOf dm σ.tags t)] (f1.pend ++ f2.settle.pend) ||
+      (false && hits [(p.toPtr, szOf dm σ.tags t)] f2.settle.wr)) = false := by
+    simp only [BFoot.clash, BFoot.settle, hits, List.any_cons, List.any_nil, List.any_append, List.append_nil,
+      Bool.false_and, Bool.or_false, Bool.or_eq_true, not_or, Bool.not_eq_true, Bool.or_eq_false_iff] at hc ⊢
+    exact ⟨hc.1, hc.2.1⟩
+  simp only [hc', Bool.false_eq_true, ↓reduceIte]
+  revert h
+  generalize lift _ = o
+  cases o with
+  | error e => intro h; cases h
+  | ok z => intro h; exact h
+
 theorem lleavesF_ok {L : List Ast.Expr} (hQ : ∀ x ∈ L, Q x = qty dm σ x)
     (hV : ∀ x ∈ L, V x = fun m => qval dm σ m x) {p : Pointer} :
     ∀ {ls : List LLeaf} {m m' : Mem} {f : BFoot}, LeavesIn L ls →
@@ -499,7 +527,7 @@ theorem linitF_ok {t : CType} {p : Pointer} {i : Ast.Init} {m m' : Mem} {f : BFo
   | expr e =>
     have he : e ∈ initExprs (.expr e) := by simp [initExprs]
     simp only [linitF, hQ e he, hV e he] at h
-    exact lstoreF_ok h
+    exact lstore_settled (lstoreF_ok h)
   | list items b =>
     simp only [linitF] at h
     rw [(lobj_congr (ok := lok dm σ) lfuel).1 _ _ _ _ fun t x hx => lokQ_eq (hQ x hx)] at h

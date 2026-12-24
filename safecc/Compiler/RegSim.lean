@@ -145,8 +145,12 @@ theorem VG.transfer {R R1 : AllocId → Bool} {m m1 : Mem} {v : Value}
     intro b hb
     have := h b hb
     cases b with
-    | uninit => trivial
+    | uninit | indet => trivial
     | byte _ pr => exact PG.transfer (m := m) this hR1 hl
+  | byte k x t =>
+    cases t with
+    | prov i => exact PG.transfer (m := m) (pr := .alloc i) h hR1 hl
+    | indet => trivial
   | _ => trivial
 
 /-- `Align R ctx m tmp' base own σ env`: the scope `σ` of the translation
@@ -396,7 +400,7 @@ structure LevelOK (R : AllocId → Bool) (ctx : Ctx Stmt) (m : Mem) (fd : Flat.F
   temps : ∀ t, t < fd.body.bound → t ∉ H.map Prod.fst → tmp' t = tmp t
   good : ∀ t, t ∉ H.map Prod.fst → VG R m (tmp t)
   pend : ∀ p ∈ H, (σ.find p.2.1).isSome ∧ (∃ q, env.lookup p.2.1 = some q ∧ tmp p.1 = .ptr q) ∧
-    ∀ o lk, p.2.2 = some (o, lk) → ∃ x, tmp o = .int lk x
+    ∀ o lk, p.2.2 = some (o, lk) → (tmp o).hasKind lk
   align : Align R ctx m tmp' fd.body.bound own σ env
   below : ∀ r ∈ regTemps σ, r < n
   base : fd.body.bound ≤ n

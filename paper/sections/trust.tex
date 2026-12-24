@@ -265,10 +265,10 @@ Of the \surfAll{} programs, \surfAgree{} agree on RV64, \surfOutside{} are outsi
 the fragment and \surfSlow{} did not finish within a minute; the other
 \surfDiffer{} differ. Beside these, \surfApart{} small programs were written to
 differ: each shows a place where the specification is not the standard. We had known most of the places where it gives
-undefined behaviour a meaning. We had not known that it finds no meaning for
-\lean{sort.c} and \lean{malloc.c} (\cref{sec:fragment}), nor for
-\lean{s.a = s.b = 5} on two bit-fields that share a byte, nor for
-\lean{int x = x = 3;}. In the other direction it found that one of our own tests
+undefined behaviour a meaning. We had not known that it found no meaning for
+\lean{sort.c} and \lean{malloc.c}, which it has now (\cref{sec:fragment}), nor for
+\lean{int x = x = 3;}, which it has now too, and it finds none for
+\lean{s.a = s.b = 5} on two bit-fields that share a byte. In the other direction it found that one of our own tests
 for defined behaviour was undefined: \lean{wide |= wide >> 38} reads a volatile
 object twice, unsequenced (§5.1.2.3p2, §6.5p2), which GCC, Clang and their
 sanitizers do not report. \lean{tests/Surface/DIFFERENCES.tsv} lists every

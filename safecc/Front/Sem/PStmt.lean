@@ -31,7 +31,7 @@ pointer compares equal to 0 where it is a null pointer (§6.3.2.3p3,
 an object whose lifetime has ended is undefined (§6.2.4p2). A floating
 value gives 1 where it compares unequal to 0, as a NaN does (§F.9.3). -/
 def pcval (m : Mem) (c : Ast.Expr) : Except Err (Int × Mem) := do
-  let (v, m', _) ← qval dm σ m c
+  let (v, m', _) ← qvalN dm σ m c
   match v with
   | .ptr p =>
     match m'.ptrEq p .null with

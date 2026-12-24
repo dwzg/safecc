@@ -1386,13 +1386,10 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
   have ev := ihE e n hn ha hq h1
   obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
   have hmap : (some cl).map Cl.vt = some cl.vt := rfl
-  have hva : ∀ m p (x : SV), vasgn dm k m p (.int (dm.convert k x.toInt)) = vasgn dm k m p x := by
-    intro m p x
-    simp only [vasgn, SV.toInt, convert_convert hs.sane]
   by_cases hfl : fltConv (.int k) cl.vt = true
   · obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl (by rfl) t2 ev2 h3
     rw [hq] at q5
-    refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl q5)).congr fun m => ?_⟩
+    refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl (q5.same Same.settled))).congr fun m => ?_⟩
     simp only [linitV, hq]
   replace hfl : fltConv (.int k) cl.vt = false := by simpa using hfl
   rw [convertTo_src (by rw [t2]; exact hfl)] at h3
@@ -1401,11 +1398,13 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
   simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
     Prod.mk.injEq] at h3
   obtain ⟨rfl, rfl⟩ := h3
-  refine ⟨k2, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl (QR.toKind hs.sane hc t2 ev2))).congr
-    fun m => ?_⟩
-  simp only [linitV, hq]
-  rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp)]
-  simp only [qstore_qmap, hva]
+  refine ⟨k2, exprP_of ((QR.vstore (σ := σ) hs.sane hc hl ((QR.toKindC hs.sane hc t2 ev2).sameMap Same.settled)).mono
+    (r' := qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
+      (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (some cl) fun m => qval dm σ m e)) (vasgn dm k))
+    fun m _ x m' fp hx => ?_) |>.congr fun m => ?_⟩
+  · rw [ptrConvRun_int _ (by rw [Option.map_some, hvt])] at hx
+    exact vasgn_conv hs.sane hx
+  · simp only [linitV, hq]
 
 /-- The core statement `cs`, which has no label, does to the object `x`
 of type `t` at `p` what reaching its declaration with the initializer
@@ -2253,14 +2252,25 @@ theorem agreeL_for_init {k : IntKind} {ie : Expr} {i : Ast.Expr} {oc cs : Option
 theorem pcval_int {ce : Expr} {k0 : IntKind} {c : Ast.Expr}
     (hq : QR dm ctx env ce (.int k0) (fun m => qval dm σ m c)) {m m1 : Mem} {x : Int}
     (hm : Small dm ctx m) (h : pcval dm σ m c = .ok (x, m1)) :
-    ∃ fp, qval dm σ m c = .ok (.int x, m1, fp) := by
+    ∃ fp, qvalN dm σ m c = .ok (.int x, m1, fp) := by
   unfold pcval at h
   obtain ⟨⟨v, m2, fp⟩, h1, h⟩ := qbind_ok.1 h
-  obtain ⟨hfit, -, -⟩ := hq m hm v m2 fp h1
-  obtain ⟨y, rfl, -⟩ := hfit.int
+  obtain ⟨u, hu, hn⟩ := qnum_ok h1
+  obtain ⟨hfit, -, -⟩ := hq m hm u m2 fp hu
+  obtain ⟨y, rfl, -⟩ := hfit.num hn
   simp only [SV.toInt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨fp, h1⟩
+
+/-- The kind that `switch` converts its `case` constants to is a promoted one
+(§6.8.4.2p5). -/
+theorem swKind_notChar {c : Ast.Expr} {k : IntKind} (h : swKind dm σ c = some k) : k.isChar = false := by
+  unfold swKind at h
+  split at h
+  · split at h
+    · cases h; exact promote_notChar ..
+    · cases h
+  · cases h
 
 theorem switchTarget_eq {k : IntKind} {b : Stmt} (h : ∀ v, b.hasLabel (.caseOf v) = true → dm.inRange k v)
     (x : Int) (m : Mem) :
@@ -2270,7 +2280,7 @@ theorem switchTarget_eq {k : IntKind} {b : Stmt} (h : ∀ v, b.hasLabel (.caseOf
     simp only [List.all_eq_true, decide_eq_true_eq]
     intro c hc
     exact h c ((Stmt.mem_caseLabels c b).1 hc)
-  simp only [switchTarget, asInt, caseCheck, hall, ↓reduceIte, bind, StateT.bind, pure,
+  simp only [switchTarget, asPromInt, caseCheck, hall, ↓reduceIte, bind, StateT.bind, pure,
     StateT.pure, Except.bind, Except.pure]
   split <;> (try split) <;> rfl
 
@@ -2291,7 +2301,7 @@ theorem agreeL_switch (hs : PSane dm) (hsc : ctx.dm = dm) {k k' k0 : IntKind} {v
         simp only [Stmt.hasLabel, hasL, h1]
       | _ => rfl)
     (fun v hv => by cases hv)
-  have hq2 := QR.toKind (k := k') hs.sane hsc ht hq
+  have hq2 := QR.toKind (k := k') hs.sane hsc ht hq (swKind_notChar hk)
   have key : ∀ {x m1}, pcval dm σ m c = .ok (x, m1) → Small dm ctx m1 ∧ ∃ N, ∀ f, N ≤ f →
       evalRv ctx env f (Elab.toKind k' v) m = .ok (.int k' (dm.convert k' x), m1) := by
     intro x m1 hx
@@ -3368,6 +3378,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
     simp only [Bool.not_eq_true] at hv
     obtain ⟨k, hE⟩ := elabStore_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
       (Nat.lt_succ_self nf) h5 h6 h7
+    replace hE := hE Same.settled
     refine ⟨hs8 ▸ k.sel, InitP.sel (by simpa using hv) (fun _ => rfl) ?_⟩
     simp only [hv, initStore_nv]
     exact hE.runP.congr fun _ => rfl

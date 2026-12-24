@@ -27,8 +27,8 @@ SEM = Path(__file__).resolve().parent.parent / "safecc/Front/Sem"
 # after those it uses.
 EXPR = [
     ("Int.lean", "readInt"), ("Assign.lean", "writeInt"), ("BitField.lean", "bfRaw bfRead"),
-    ("Ptr.lean", "readFlt readPtr lconv padd pdiff pcmp"), ("PAssign.lean", "pstore"),
-    ("PBase.lean", "pconv pToInt vrdMem qconv vget vput vasgn vupd qmap vaStartRun qmapM qbin qseq qstore "
+    ("Ptr.lean", "readFlt readPtr readSV lconv padd pdiff pcmp"), ("PAssign.lean", "writeSV pstore"),
+    ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget vput vasgn vupd qmap vaStartRun qmapM qbin qseq settled qstore "
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPostP"),
@@ -37,12 +37,12 @@ EXPR = [
 ]
 # Those that evaluate whole expressions.
 STMT = [
-    ("PEff.lean", "qval qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
+    ("PEff.lean", "qval qvalN qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
     ("LStmt.lean", "lundef linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores linitObjs"),
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qdisc peff pcval linit lval lleaves linitI linitV linitD").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD").split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"
 
@@ -169,7 +169,7 @@ def lalloc (E : TypeEnv) : FMem → List CType → Option (FMem × List Pointer)
   | m, t :: ts =>
     match sizeAlign dm E t with
     | some (sz, a) =>
-      match m.alloc sz a with
+      match m.alloc sz a (Interp.readable t sz) with
       | some (m', id, base) => (lalloc E m' ts).map fun r => (r.1, ⟨.alloc id, base⟩ :: r.2)
       | none => none
     | none => none

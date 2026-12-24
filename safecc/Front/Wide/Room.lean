@@ -19,8 +19,6 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
-
 /-- What the functions that the lowering adds to the program `p` need at
 most, all calls included, as they do not call each other in a cycle: bytes
 of objects and bytes of frames, whose sizes are `frame` (§5.2.4.1). -/

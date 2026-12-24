@@ -242,12 +242,16 @@ type, whose encoding has the bits of the type. So the result is always a value
 of a scalar, structure or union return type. -/
 def retConv (rt : CType) (v : SV) : SV :=
   match rt, v with
-  | .int k, v => .int (dm.convert k v.toInt)
+  | .int k, v => if k.isChar then v.conv dm k else .int (dm.convert k v.toInt)
   | .pointer .., v => .ptr v.toPtr
   | .composite .., .agg bs => .agg bs
   | .composite .., _ => .agg []
   | .float k, v => .flt k (v.toBits % 2 ^ (8 * fltSize k))
   | _, v => v
+
+theorem retConv_int (k : IntKind) (v : SV) :
+    retConv dm (.int k) v = if k.isChar then v.conv dm k else .int (dm.convert k v.toInt) := by
+  cases v <;> rfl
 
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type; of the
@@ -3103,7 +3107,7 @@ def lalloc (E : TypeEnv) : Mem → List CType → Option (Mem × List Pointer)
   | m, t :: ts =>
     match sizeAlign dm E t with
     | some (sz, a) =>
-      match m.alloc .object sz a false with
+      match m.alloc .object sz a false (Interp.freshBytes t sz) with
       | some (m', id) =>
         (lalloc E m' ts).map fun r => (r.1, ⟨.alloc id, m'.allocs[id]!.base⟩ :: r.2)
       | none => none
@@ -3127,7 +3131,7 @@ def lkill (ps : List Pointer) : LRes → LRes
 as its declaration is reached without an initializer (§6.2.4p6). -/
 def lundef (E : TypeEnv) (m : Mem) (p : Pointer) (t : CType) : Except UB Mem :=
   match sizeAlign dm E t with
-  | some (sz, a) => m.storeBytes p (List.replicate sz .uninit) a
+  | some (sz, a) => m.storeBytes p (Interp.staleBytes t sz) a
   | none => .ok m
 
 /-- Whether an object of type `t` has no bit-field (§6.7.2.1p9, p10):
@@ -3158,11 +3162,12 @@ the value of `e`, converted as for simple assignment (§6.7.9p11,
 §6.5.16.1p2; `ptrConvRun` for a pointer of another type), is stored in the object, as by an assignment expression
 (`qrun`). An object with an initializer does not become indeterminate
 where its declaration is reached: the initialization is performed
-instead (§6.2.4p6). As for an assignment, a side effect of `e` on the
-object is unsequenced with the store (§6.5p2): the semantics leaves it
-undefined. -/
+instead (§6.2.4p6). The initializer is a full expression (§6.8p4), so the
+side effects of `e`, on the object too, come before the store (`settled`),
+as in `int x = x = 3;`. -/
 def linit (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
-  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e)
+  lstore dm σ m t (fun m => .ok (.ptr p, m, {}))
+    (settled (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e))
 
 /-- Whether the expression `e` may initialize an object of type `t`
 (§6.7.9p11, p13, §6.5.16.1p1): an integer an integer object, a pointer
@@ -3216,7 +3221,7 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l)) m
+          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))) m
           lleaves σ p ls m
         | _, _ => .ok m
 
@@ -3241,7 +3246,8 @@ that member are left as they are: indeterminate in a block
 (§6.2.6.1p7), zero for an object with static storage duration, which
 starts with zero bytes (§6.7.9p10). The evaluations of the expressions
 of a list are indeterminately sequenced (§6.7.9p23): they are evaluated
-in order. -/
+in order. A side effect of one of them on the scalar that it initializes is
+unsequenced with the store here (`lstore`). -/
 def linitI (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
   | .expr e => linit dm σ m t p e
   | .list items b =>
@@ -3268,7 +3274,7 @@ performs the initialization of a volatile one as an access to it, which
 §6.7.3p7 leaves to it: a store of its value, as by assignment (`vasgn`). -/
 def linitV (σ : PEnv) (m : Mem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
   (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
-    (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e)
+    (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e))
     (fun m p v => vasgn dm k m p v) m).map (·.2.1)
 
 /-- What reaching the declaration of the object `x` of type `t` at `p`
