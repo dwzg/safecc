@@ -1335,6 +1335,113 @@ null pointer (stage 17); the check finds that they are out-parameters
   out-parameters. Both would have to be written, and proved
   (`fp_correct128`), another way.
 
+## From the source to the checked program (stage 32)
+
+The theorems from the C source (`driver_compileBounded_fp`,
+`elabUnit_compileBounded`) are about the program that the elaborator gives
+without the checks of the profile. The driver compiles another one with
+`--safe`: the elaborator has put checks of indices, counts, pointers and
+conversions in it (stages 4, 11, 17, 31). This stage connects the two.
+
+### What is true
+
+The first idea of the theorem was: if `main` returns `v` in the surface
+semantics, the executable of `safecc --safe` exits with `v`. **That is
+false**: a check can fire in a run that has a meaning in the surface
+semantics, and even in one that has a meaning in C. In each of these
+programs `--run-surface` gives a value and `--safe` ends with status 134:
+
+1. `int m[2][3]; m[0][3]`. The surface semantics bounds pointer arithmetic
+   by the whole object, so this is `m[1][0]`. In C it is undefined (§6.5.6p8:
+   the array is `m[0]`; J.2 names this example), and the check knows it.
+2. `f(&a[4])` for `int a[4]`: the address of one past the end is C
+   (§6.5.6p8, §6.5.3.2p3), but the profile does not take it (stage 4).
+3. `f(a, 1)` for `f(const int *__counted_by(n) p, int n)` that reads `p[1]`:
+   the annotation is no part of C and has no meaning in the semantics.
+4. `&p->b` for a null pointer `p`: undefined in C (§6.5.3.2p4), an address
+   in the surface semantics.
+
+So there are two theorems.
+
+* **For every program** whose two elaborations are related: if `main`
+  returns `v` in the surface semantics, the executable ends, with status `v`
+  and the accesses of `main` to devices, or with status 134
+  (`trapStatus`). It gives no other value, does not fail, and does not run
+  forever.
+* **For a program whose checks are all sure**, that is, can only fire where
+  the surface semantics has no meaning either: the executable ends with
+  status `v` and the accesses of `main`, as without the checks. Sure are the
+  checks of a pointer that is then read or written through, and those of a
+  subscript of a declared array of one dimension whose element is then read
+  or written. None of the four programs above has only such checks.
+
+### The way
+
+The proof could be about the elaborator with the checks on. Its
+correctness is proved for `s.guard = false`, by one induction over the
+source for each kind of expression, with that hypothesis in some 27 places
+and in invariants. With checks, the statement for each kind of expression
+would change (a trap is a third result), so all of it would be proved again,
+and every later stage of the profile would have to be proved in it.
+
+Instead the **two core programs are compared** (`Front.Guard`): the
+elaborator is run twice, with and without the checks, and a function
+`relProgram` says whether the first program is the second with checks put
+in. This is translation validation: nothing is proved about the elaborator
+with the checks on, only that the comparison is right, and the comparison
+is a hypothesis that the kernel or the driver can compute. A program that it
+does not accept has no theorem from the source; the core theorems (it never
+fails) hold for it as before.
+
+The comparison follows the structure of the checked program. What it has
+to know of a subexpression depends on where it stands, so it has *modes*
+(`Guard.Mode`):
+
+| mode | the two expressions |
+|---|---|
+| `lv` | designate the same object |
+| `dl` | do so, or the checked one stops and the object of the other cannot be accessed |
+| `rv` | have the same value |
+| `ix` | have the same number, in types that may differ: an index |
+| `cv` | the checked one has the number of the other, or a negative number if the type of the check cannot represent it |
+| `tr` | are both zero or both not (§6.8.4.1p2): a pointer `p` and `p != 0` |
+
+A check has a rule at the mode where it is put: `((i << 0) + c) - c` is
+`i` in `ix`, `1 / (p != 0), p` is `p` below `*` in `dl`, a conversion is
+the expression itself where the number fits. All other rules say that the
+same operator on related operands is related.
+
+**The simulation** is one theorem about the interpreter (`Guard.simAll`),
+by induction on the fuel of the run without checks and, inside, on the
+relation: when an expression gives a value and a memory, the related one
+gives, with enough fuel, the same memory and the value that the mode asks
+for, or it stops with an error that is not lack of fuel. The memories are
+equal, not only related, because checks write nothing and both programs
+declare the same objects. Nothing has to be said about which error it is: the
+check of the profile (`check`) accepts the checked program, so its only
+errors in the checked semantics are the traps (`checked_fault`), and the
+machine then exits with 134. For sure checks the modes `lv`, `rv` and `tr`
+allow no error, and `dl` allows one only together with the fact that the
+object cannot be accessed: the pointer has no object, or lies at or after
+the end of its object, and stays so.
+
+**From the source**, `elabProgram_runMain_st` gives the run of the program
+without checks, from the memory in which the checked one starts too, since
+start-up depends only on the types, the objects of static storage duration
+and the names of the functions. The frames are those of the executable that
+was compiled, that of the checked program.
+
+### What is left out
+
+`relProgram` compares programs that declare the same objects. The profile
+elaborates some constructs with other temporaries: bit-fields assigned
+through an lvalue that is read again (`keepReads`), members of a structure
+value that a function returns (`tempMember`), and places for structure
+values. For a program with one of these the comparison fails, and there is no
+theorem from the source. The conversions from floating to integer types
+call other functions with the checks than without them; they need the
+theorems of the elaborator for the checked conversions alone (`conv`).
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
