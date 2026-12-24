@@ -768,6 +768,12 @@ def placeDecls (tu : TransUnit) : TransUnit :=
     [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
   else []
 
+/-- Whether an external declaration is that of the object for addresses
+(`placeDecls`): no declaration of the source has its name (§6.4.2.1p1). -/
+def isPlace : ExtDecl → Bool
+  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.placeName
+  | _ => false
+
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, after the
