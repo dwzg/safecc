@@ -267,6 +267,65 @@ def fixedLv : Expr → Bool
   | .ptrAdd _ a b => fixedLv a && fixedLv b
   | _ => false
 
+/-- For the safe profile: whether a core expression has no effects (a comma
+operator is one that checks a pointer, `nullGuard`), and, but with `reads`,
+reads only objects of integer or pointer type that have a name. In the profile
+a pointer to a structure points to a structure, and a pointer is part of none,
+so that such an object is never in the bytes of a bit-field, and the
+expression gives the same whatever is stored in one. -/
+def stableLv (reads : Bool) : Expr → Bool
+  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ | .load (.int _) (.var _) | .load (.pointer ..) (.var _) =>
+    true
+  | .load _ e => reads && stableLv reads e
+  | .deref e | .member e _ _ _ | .addrOf e | .decay e | .unop _ _ e | .lnot e | .cast _ _ e => stableLv reads e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
+  | .logAnd a b | .logOr a b | .comma a b => stableLv reads a && stableLv reads b
+  | .cond c a b => stableLv reads c && stableLv reads a && stableLv reads b
+  | _ => false
+
+/-- The kind of the value of a core expression of integer type, as its form
+says it. -/
+def coreKind : Expr → Option IntKind
+  | .intConst k _ | .load (.int k) _ | .unop _ k _ | .cast _ (.int k) _ | .binop _ k _ _ => some k
+  | .lnot _ | .cmp .. | .ptrCmp .. | .logAnd .. | .logOr .. => some .int
+  | .cond _ a _ | .comma _ a => coreKind a
+  | _ => none
+
+/-- For the safe profile: the core lvalue `e` with each integer that it reads
+from a part of an object, as the index in `v[v[0].f].f`, kept in a temporary
+object of its own, and the assignments that do that, to be evaluated first in
+their order. Of `&&`, `||` and `?:`, whose operands are not all evaluated
+(§6.5.13p4, §6.5.14p4, §6.5.15p4), the value is kept, if they have no effects. -/
+def keepReads : Expr → E (List Expr × Expr)
+  | .load (.int k) (.var x) => return ([], .load (.int k) (.var x))
+  | .load (.int k) e => do
+    let (ps, e) ← keepReads e
+    let c ← tempVar (.int k)
+    return (ps ++ [.assign (.int k) (.var c) (.load (.int k) e)], .load (.int k) (.var c))
+  | .deref e => do let (ps, e) ← keepReads e; return (ps, .deref e)
+  | .member e k t f => do let (ps, e) ← keepReads e; return (ps, .member e k t f)
+  | .addrOf e => do let (ps, e) ← keepReads e; return (ps, .addrOf e)
+  | .decay e => do let (ps, e) ← keepReads e; return (ps, .decay e)
+  | .unop o k e => do let (ps, e) ← keepReads e; return (ps, .unop o k e)
+  | .lnot e => do let (ps, e) ← keepReads e; return (ps, .lnot e)
+  | .cast a b e => do let (ps, e) ← keepReads e; return (ps, .cast a b e)
+  | .binop o k a b => do
+    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .binop o k a b)
+  | .cmp o k a b => do
+    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .cmp o k a b)
+  | .ptrCmp o a b => do
+    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .ptrCmp o a b)
+  | .ptrAdd t a b => do
+    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .ptrAdd t a b)
+  | .ptrDiff t a b => do
+    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .ptrDiff t a b)
+  | e => do
+    match stableLv false e, stableLv true e, coreKind e with
+    | false, true, some k =>
+      let c ← tempVar (.int k)
+      return ([.assign (.int k) (.var c) e], .load (.int k) (.var c))
+    | _, _, _ => return ([], e)
+
 /-- The elaborator's object for an address (`placeName`), if the unit has it,
 for an assignment to the bit-field `l` that asks for it (`place`): one whose
 structure or union is found through objects that it may change, without
@@ -344,6 +403,11 @@ def rval (v : EV) : E EV := do
     let uc : CType := .int .uchar
     let rk := bitKind dm k w
     if effectFree v.e || bit % 8 + w ≤ 8 then
+      let byte (i : Nat) : Expr := elemLv dm uc v.e i
+      return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
+               t := .int rk }
+    -- the lvalue has no effects, and nothing is stored between its evaluations
+    else if (← get).guard && stableLv true v.e then
       let byte (i : Nat) : Expr := elemLv dm uc v.e i
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
@@ -1310,7 +1374,10 @@ value the bit-field has. `l` is evaluated once (§6.5.16p3, §6.5.16.2p3): its
 bytes are read and stored one after the other, and a store may change an
 object that `l` reads, as `v[0].f` in `v[v[0].f].f = 257`. The address of its
 bytes is kept in the object `place` of the elaborator (`bitPlace`), or else in
-a temporary object, unless it is fixed (`fixedLv`). `stash` is evaluated
+a temporary object, unless it is fixed (`fixedLv`). The safe profile takes no
+pointer that an expression assigns: for it the integers that `l` reads from
+parts of objects are kept instead (`keepReads`), and `l` is evaluated again
+for each byte, if nothing else it reads can change (`stableLv`). `stash` is evaluated
 before the bit-field is read: the right operand, kept for `new`; with `place`
 it is evaluated before `l` too, as the right operand may have an assignment
 that uses the same object (the operands are unsequenced, §6.5.16p3). The
@@ -1334,8 +1401,13 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
     | none =>
       if fixedLv l.e then pure (stash.toList, l.e)
       else do
-        let c ← tempVar pt
-        pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
+        let whole : E (List Expr × Expr) := do
+          let c ← tempVar pt
+          pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
+        if (← get).guard && !l.volatile then
+          let (ps, lv) ← keepReads l.e
+          if stableLv false lv then pure (ps ++ stash.toList, lv) else whole
+        else whole
     : E (List Expr × Expr))
   let mut pre : List Expr := pre0
   let byte : Nat → Expr := fun i => elemLv dm uc lv i
