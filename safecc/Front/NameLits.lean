@@ -742,10 +742,34 @@ def bitS : Spec → Bool
     | .assert .. => false
   | _ => false
 
-/-- A compound assignment `E1 op= E2` whose left operand has side effects of
-the form `Sem.stepE`. -/
-def stepAsg : Expr → Bool
-  | .assign op l _ => op != "=" && Sem.stepE l
+/-- A constant of type `long double` (§6.4.4.2p4). -/
+def ldE : Expr → Bool
+  | .const (.float sp) => sp.endsWith "l" || sp.endsWith "L"
+  | _ => false
+
+/-- The type specifier `long` (§6.7.2p1), which names of the type `long
+double` have, and others too. -/
+def longS : Spec → Bool
+  | .prim k => k == "long"
+  | _ => false
+
+/-- The qualifier `volatile` (§6.7.3p1). -/
+def volS : Spec → Bool
+  | .qual k => k == "volatile"
+  | _ => false
+
+/-- A compound assignment, `++` or `--` (§6.5.16.2, §6.5.3.1, §6.5.2.4). -/
+def updE : Expr → Bool
+  | .assign op _ _ => op != "="
+  | .prefix .. | .postfix .. => true
+  | _ => false
+
+/-- One whose operand has side effects by its form (`Sem.pureE`), or, with
+`vol`, is not an object that the program names, nor a member of one
+(`Sem.bfBase`). -/
+def stepAsg (vol : Bool) : Expr → Bool
+  | .assign op l _ => op != "=" && (!Sem.pureE l || vol && !Sem.bfBase l)
+  | .prefix _ l | .postfix _ l => !Sem.pureE l || vol && !Sem.bfBase l
   | _ => false
 
 /-- An assignment to a member of a structure or union that is not an object
@@ -760,18 +784,31 @@ def memAsg : Expr → Bool
 an lvalue (`Elab.placeName`), `static void *NAME;`, for a unit that has an
 assignment that may need it: one of the form `stepAsg`, where a floating type
 is mentioned, or of the form `memAsg`, where a bit-field is. The operands
-decide whether it is used (`Elab.fpStepOp`, `Elab.bitPlace`). -/
+decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`). -/
 def placeDecls (tu : TransUnit) : TransUnit :=
   let no : Spec → Bool := fun _ => false
-  if tu.any (someX stepAsg no) && tu.any (someX floatE floatS) ||
+  if tu.any (someX (stepAsg (tu.any (someX (fun _ => false) volS))) no) && tu.any (someX floatE floatS) ||
       tu.any (someX memAsg no) && tu.any (someX (fun _ => false) bitS) then
     [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
   else []
 
+/-- The declaration of the implementation's object for a value of type
+`long double` (`Elab.wideName`), `static long double NAME;`, for a unit that has
+an assignment that may need it (`updE`) and may name the type: it has a constant
+of it, or the type specifiers `long` and `double`. -/
+def wideDecls (tu : TransUnit) : TransUnit :=
+  let no : Spec → Bool := fun _ => false
+  if tu.any (someX updE no) &&
+      (tu.any (someX ldE no) ||
+        tu.any (someX (fun _ => false) longS) && tu.any (someX (fun _ => false) floatS)) then
+    [.decl 0 (.decl [.storage "static", .prim "long", .prim "double"] [⟨.mk [] (.ident Elab.wideName), none⟩])]
+  else []
+
 /-- Whether an external declaration is that of the object for addresses
-(`placeDecls`): no declaration of the source has its name (§6.4.2.1p1). -/
+(`placeDecls`) or for a `long double` (`wideDecls`): no declaration of the source
+has their names (§6.4.2.1p1). -/
 def isPlace : ExtDecl → Bool
-  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.placeName
+  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.placeName || d.name? == some Elab.wideName
   | _ => false
 
 /-- The external declarations the elaborator compiles and the surface
@@ -781,8 +818,9 @@ declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
-literals (`strDecls`) and of the object for addresses, if it needs one
-(`placeDecls`). -/
-def unitDecls (tu : TransUnit) : TransUnit := strDecls tu ++ (placeDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu)))
+literals (`strDecls`) and of the objects for addresses and for a `long double`,
+if it needs them (`placeDecls`, `wideDecls`). -/
+def unitDecls (tu : TransUnit) : TransUnit :=
+  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu))))
 
 end safecc.Front.Ast

@@ -4255,7 +4255,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 0ee54353100f5de14e38c1c51f87b8f3c08dae360953dc4606ba7628a664dd44
-body-digest: 90eaf79a34d7e8c6ffb540eb63219dba97df1bba24995960dc26702098ce7b5d
+body-digest: 5911e5297d1f98b5fb01ce767390f9e26b947280f93d2cd58483beb341d23141
 body-aux: safecc.Front.Sem.fpAsg.match_1
 type:
     safecc.C.DataModel →
@@ -4286,7 +4286,7 @@ body:
           (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
             Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
           __x fun (y : safecc.Front.Sem.SV) (m1 : safecc.C.Mem) (fr : safecc.Front.Sem.BFoot) => do
-          let m2 ← safecc.Front.Sem.lift (safecc.Front.Sem.writeInt dm m1 safecc.C.IntKind.ullong ps y.toBits.cast)
+          let m2 ← safecc.Front.Sem.lift (safecc.Front.Sem.stash dm k m1 ps y.toBits)
           let __x ← r1 m2
           safecc.Front.Sem.fpAsg.match_1
               (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
@@ -5916,14 +5916,15 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 4b60033c14575cb0ec551416662f5fc57b2b6b9d1d5db11b53b6dd4722c2a6b3
+body-digest: 65d03aa9ecef757270bfda5a0537e24f0313966e4f7709a159d399af90a41920
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
-          (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu))))
+          (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
+            (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu)))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

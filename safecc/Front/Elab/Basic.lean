@@ -371,6 +371,14 @@ other. It is a pointer to `void` with static storage duration, which
 with a `.`, so no identifier of the source is that name (§6.4.2.1p1). -/
 def placeName : String := ".place"
 
+/-- The name of the implementation's object that keeps a value of type
+`long double`, which does not fit in the one of `scratchName`, while an
+assignment `E1 op= E2` evaluates `E1` (§6.5.16.2p3), and the old value of `E++`
+(§6.5.2.4p2). `Ast.wideDecls` declares it, with static storage duration, in a
+unit that has such an operator and names the type. No identifier of the source
+is that name (§6.4.2.1p1). -/
+def wideName : String := ".wide"
+
 /-- What the names of the objects of compound literals start with
 (`litName`). -/
 def litPre : String := ".unnamed."
