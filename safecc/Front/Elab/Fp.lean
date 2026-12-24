@@ -169,7 +169,10 @@ high one first, and reach the halves of an encoding through a pointer to
 `unsigned long long`, which is what the object holds in the core
 program.
 
-`f2ic`, `f2uc`, `d2ic` and `d2uc` convert to an integer type as `f2i`, `f2u`, `d2i` and `d2u` do, but apply an operator
+Those for `float` and `double` are in the safe profile
+(`safecc.Safe.check`), so `unpack` checks that its pointers are not null, as
+`Elab.nullGuard` does. `f2ic`, `f2uc`, `d2ic` and `d2uc` convert to an
+integer type as `f2i`, `f2u`, `d2i` and `d2u` do, but apply an operator
 where it is undefined, a division by zero (§6.5.5p5), if the type does not
 have the value, where the conversion is undefined (§6.3.1.4p1): `pos` and
 `neg` are the limits of the type (`limPos`, `limNeg`). -/
@@ -178,10 +181,10 @@ def helpers : List (String × String) := [
        int emask = (1 << eb) - 1, bias = emask >> 1;\n\
        int ex = (int)(b >> mb) & emask;\n\
        U fr = b & ((1ULL << mb) - 1);\n\
-       *neg = (unsigned)(b >> (mb + eb)) & 1u;\n\
-       *m = fr; *e = 1 - bias - mb;\n\
+       *(1 / (neg != 0), neg) = (unsigned)(b >> (mb + eb)) & 1u;\n\
+       if (ex == 0 || ex == emask) { *(1 / (m != 0), m) = fr; *(1 / (e != 0), e) = 1 - bias - mb; }\n\
+       else { *(1 / (m != 0), m) = fr | (1ULL << mb); *(1 / (e != 0), e) = ex - bias - mb; }\n\
        if (ex == emask) return fr ? 2 : 1;\n\
-       if (ex != 0) { *m = fr | (1ULL << mb); *e = ex - bias - mb; }\n\
        return 0;\n\
      }"),
   ("len", "static int __safecc_fp_len(U m) {\n\

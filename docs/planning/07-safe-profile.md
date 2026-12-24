@@ -9,7 +9,8 @@ are in the profile on RV32. Stage 10 is a bound on the memory a program
 takes: with it the theorem has no hypothesis on the execution left.
 Stage 11 is counted pointers: a parameter declared with
 `__counted_by(n)` points to the first of `n` elements, and its
-subscripts are checked against `n`.
+subscripts are checked against `n`. Later stages have a section each;
+stage 31 is floating types.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -146,6 +147,8 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   - Objects of pointer type of a function, declared in a block or
     parameters, assigned by a statement a pointer the function holds or
     a null pointer (stage 19, below).
+  - `float` and `double` wherever an integer type may stand (stage 31,
+    below).
 - **Not in it yet.** Pointers to objects of the function itself
   (`int *p = &x;` with `x` an object of the function), objects of static
   storage duration of pointer type, members that are pointers, pointers
@@ -157,7 +160,7 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   pointer except in a subscript of it or as an argument);
   unions as values (read, assigned, passed or returned as a whole),
   unions whose members overlap in part or have a `_Bool`, structures with
-  members that are pointers, floating types,
+  members that are pointers, `long double`,
   `volatile` objects (device registers are in it: stage 13), labels of a `switch` inside a loop or a
   selection statement of its body, named labels in the body of a
   `switch`, `goto` out of a loop the check follows iteration by
@@ -1478,10 +1481,15 @@ readable with the values they have.
 All of them elaborate the program for the profile: the indices of arrays
 and of counted pointers are checked, and the counts of calls.
 
-Tests: `safecc_tests/Safe.lean` (the check), `safecc_tests/Bound.lean`
-(the bound), `tests/Run/safe` (programs in the profile, compiled with
-`--safe` and `--bounded` and run; programs in the profile without a
-bound, in `recursive`; programs that end with status 134, in `trap`;
+Tests: `safecc_tests/Safe.lean` (the check), `tests/Random/gen_safe.py`,
+`gen_safe_floats.py` and `gen_safe_traps.py` (random programs of the
+profile, the last ones with operators, subscripts and conversions that may
+be undefined, which have to end with status 134 exactly where the
+sanitizers of gcc or clang report them; `scripts/difftest-random.sh`),
+`safecc_tests/Bound.lean` (the bound), `tests/Run/safe` (programs in the
+profile, compiled with `--safe` and `--bounded` and run; programs in the
+profile without a bound, in `recursive`; programs that end with status 134,
+in `trap`;
 programs outside it, in `reject`), `tests/Device` (programs that drive a
 UART, in the profile with the device).
 

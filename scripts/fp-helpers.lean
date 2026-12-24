@@ -45,6 +45,8 @@ partial def ex : Expr → String
   | .cmp op k a b => s!"(.cmp {last (reprStr op)} {kind k} {ex a} {ex b})"
   | .ptrAdd t a b => s!"(.ptrAdd {ty t} {ex a} {ex b})"
   | .cast s t e => s!"(.cast {ty s} {ty t} {ex e})"
+  | .comma a b => s!"(.comma {ex a} {ex b})"
+  | .ptrCmp op a b => s!"(.ptrCmp {last (reprStr op)} {ex a} {ex b})"
   | .logAnd a b => s!"(.logAnd {ex a} {ex b})"
   | .logOr a b => s!"(.logOr {ex a} {ex b})"
   | .cond c a b => s!"(.cond {ex c} {ex a} {ex b})"
