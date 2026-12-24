@@ -1216,6 +1216,107 @@ object of static storage duration; `const` pointers need a read-only
 room for a pointer. Both are not in the profile yet; nor are arrays of
 pointers.
 
+## Floating types (stage 31)
+
+Design, 2026-12-24. Programs of the profile compute with `float` and
+`double`: objects, members, arrays, parameters and results of these types,
+the operators, comparisons, conditions, conversions, compound assignment,
+`++` and `--`, and constants.
+
+**The check stays on the program the compiler takes**, that is, after
+`Elab.Fp.coreProgram` has replaced a value of floating type by the integer
+of its encoding and the functions for the operations (`Front.Fp.needed`)
+have been added; on RV32 also after 64-bit integers have become pairs of
+words. Two ways were weighed.
+
+1. *The added functions are functions of the program, checked like the
+   others*, as those for 64-bit integers on RV32 are. The theorem of the
+   profile does not change at all, and neither does its proof: it is about
+   every program the check accepts. It covers both targets alike, since
+   the lowering for RV32 changes the bodies of these functions, and the
+   check sees what comes out. The bound on memory counts their objects and
+   frames without a new rule. What has to be done is on the side of the
+   functions: they have to be programs of the profile.
+2. *The added functions are known to the check by name and body*, and
+   their safety comes from `fp_correct`. Then the proof of the profile
+   needs a new case for a call (that a memory `After` the call is one the
+   invariants of `safecc.Safe.Inv` allow), a second one for the
+   conversions that trap, and there is no such theorem for the bodies
+   that the lowering for RV32 gives with run-time checks
+   (`Wide.Checked`), so the profile would lose RV32.
+
+The first is less work and claims less without proof. It is what is
+implemented. A first experiment settled that it is possible: of the
+functions for `float` and `double` only `unpack` was outside the profile,
+because it stores through its pointer parameters without the check for a
+null pointer (stage 17); the check finds that they are out-parameters
+(stage 20), and accepts everything else as it is.
+
+- **One set of functions.** `unpack` now has that check itself,
+  `*(1 / (m != 0), m) = ...`, also in a program that is compiled without
+  `--safe`. So there is one set of functions, the one `fp_correct` is
+  proved for, whichever way a program is compiled: a value that a program
+  computes with `--safe` is the value of the model on RV64 by the same
+  theorem. Each operand costs three divisions of 1 by 1, less than it
+  sounds, as `unpack` now stores each result once instead of up to twice:
+  97700 instead of 94700 instructions for 100 additions of `double`. A
+  second version without the checks, for programs compiled without
+  `--safe`, would need `fp_correct` for both.
+- **What is undefined.** The operations themselves are defined on every
+  operand, as Annex F has them (§F.3): an overflow gives an infinity, a
+  division by zero an infinity or a NaN, and a conversion to a narrower
+  floating type out of range (§6.3.1.5p1) an infinity. None of them ends
+  the program. A conversion to an integer type other than `_Bool` is
+  undefined where the integral part has no value in the type
+  (§6.3.1.4p1), and for an infinity and a NaN. (Annex F, §F.4, has an
+  unspecified value there; safecc does not define `__STDC_IEC_559__`.) The
+  core program did not show it: it is a call of a function that returns
+  some integer. For the profile, and for `--checked` without it, the
+  elaborator now calls another function (`f2ic`, `d2ic`, `f2uc`, `d2uc`)
+  with the limits of the type the value is converted to, which divides by
+  zero where the value is outside them, before it converts. So the checked
+  semantics ends the program there with status 134, as for an integer
+  overflow. The limits are encodings: the bits of a value without its sign
+  are in the order of the magnitudes, so the test is one comparison of
+  integers with a constant, and a NaN and an infinity are above every
+  limit. That the functions do this is proved (`fp_checked`).
+- **A constant** operand whose value fits is converted at translation or
+  by the function without the test, like an index that is a constant
+  inside the array.
+- **Sequencing** (stage 26). An operator is a call in the core program,
+  `x++ * y` is `mul64(x++, y)`: the source has no call there and so no
+  sequence point before it (`ownFun`), or `x = x++ * 2` would be accepted.
+  Compound assignment is `(.scratch = E2, E1 = E1 op .scratch)`: a comma,
+  whose sequence point the source does not have either, or `x += x++` would
+  be accepted. And two of them in one expression, `f(x += 1, y += 2)`, both
+  use `.scratch`, which is no object of the source and no reason to reject
+  the program. Bit-fields, and 64-bit integers on RV32, had the same
+  problems before floating types came: such programs were accepted.
+- **Termination and the bound.** The one loop of the functions, in the
+  division, has a constant number of rounds. The theorem needs no more
+  than that a function has a bound on memory, and the functions do not
+  call each other in a cycle (`Front.Fp.ordered`).
+- **RV32.** The theorems of the profile are about the program the compiler
+  takes and hold on both targets as before. What they do not say on RV32 is
+  that the added functions compute the model after their 64-bit integers
+  have become pairs of words with run-time checks (`Wide.Checked`): that is
+  tested, as for every 64-bit integer there.
+- **From the source.** `driver_compileBounded_fp` joins the theorem of the
+  profile with the one for the front end, as
+  `elabUnit_compileBounded_init` does for programs without floating types,
+  and with the same limits: for the program elaborated without the checks
+  of indices, pointers and conversions, and on RV32 without 64-bit
+  integers, so without operations on floating types.
+- **Not in the profile**: an assignment operator with a floating operand
+  whose left side has an effect or calls a function, `a[i++] += 1.5` or
+  `v[(int)x] *= 2`: the elaborator keeps the address of the object, and the
+  profile takes no pointer that an expression assigns.
+- **`long double`** is not in the profile. Its functions reach the halves
+  of a value through a pointer converted to `unsigned long long *`, and
+  they change numbers of two words through pointers that are not
+  out-parameters. Both would have to be written, and proved
+  (`fp_correct128`), another way.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
