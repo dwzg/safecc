@@ -33,7 +33,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 variable {c0 : Clint}
 
@@ -53,7 +53,7 @@ the model's devices, and the word there is in an executable region of the
 PMA regions `R`. -/
 def CodeOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Prop :=
   ∀ a, a % 4 = 0 → cfg.rom a = true → 201326624 ≤ a ∧
-    ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) 4 = some reg ∧
+    ∃ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) 4 = some reg ∧
       reg.attributes.executable = true
 
 /-- The states agree, and the model's CLINT registers are those the
@@ -68,7 +68,7 @@ whose registers are those the machine's events leave from `c0`. -/
 def RunOk (c0 : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) : Nat → safecc.Rv.State → Prop
   | 0, _ => True
   | n + 1, s => s.pc = cfg.halt ∨ ∀ s', safecc.Rv.fstep cfg s = .ok s' →
-      (∀ i, safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i →
+      (∀ i, safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some i →
         DataOk (c0.run s.events.reverse) cfg R s i) ∧
         RunOk c0 cfg R n s'
 
@@ -89,8 +89,8 @@ def InputOk (c0 : Clint) (pf : safecc.C.Platform) : Prop :=
     safecc.C.Interp.deviceBits pf evs a n = (c0.run evs).read a n
 
 /-- The instruction a step of `fstep` decodes is the one it executes. -/
-theorem exec_of_fstep {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {s s' : safecc.Rv.State}
-    {i : safecc.Rv.Instr} (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
+theorem exec_of_fstep {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {s s' : safecc.Rv.State}
+    {i : safecc.Rv.Instr} (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
     (hs : safecc.Rv.fstep cfg s = .ok s') : safecc.Rv.exec cfg s i = .ok s' := by
   unfold safecc.Rv.fstep at hs
   rw [hX, hd] at hs
@@ -106,7 +106,7 @@ safecc's machine faults on a load from or a store to a vacant address, so
 the load or store of an instruction it executes is to a device register
 or to an address that is not vacant: with `MemOk`, and a device read that
 returns the value of the CLINT `c` (`hi`), the step theorems cover it. -/
-theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {R : List PMA_Region}
+theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {R : List PMA_Region}
     (hm : MemOk cfg R) {c : Clint} {s s' : safecc.Rv.State} {i : safecc.Rv.Instr}
     (hi : ∀ a n, safecc.C.Interp.inDevice cfg.platform a n = true → Clint.accepts a n = true →
       safecc.C.Interp.deviceBits cfg.platform s.events.reverse a n = c.read a n)
@@ -117,7 +117,7 @@ theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {R : List 
     split at he
     · cases he
     · rename_i hv
-      rcases (hm (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+      rcases (hm (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes
         (by cases o <;> simp [safecc.Rv.LdOp.bytes]) (by simpa using hv)).1 with h | h
       · exact .inl h
       · exact .inr ⟨h, hi _ _ h.1 h.2.1⟩
@@ -133,7 +133,7 @@ theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {R : List 
 /-- **The run assumptions follow from the memory map.** With `MemOk`, and
 the CLINT's input (`InputOk`), the step theorems cover the loads and
 stores of every step the machine takes (`DataOk.of_memOk`). -/
-theorem RunOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {R : List PMA_Region}
+theorem RunOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {R : List PMA_Region}
     (hm : MemOk cfg R) (hi : InputOk c0 cfg.platform) :
     ∀ (n : Nat) (s : safecc.Rv.State), RunOk c0 cfg R n s
   | 0, _ => trivial
@@ -148,7 +148,7 @@ safecc's `frun` reaches `s'` in at most `n` steps, whose loads and stores
 the step theorems cover (`RunOk`), then the Sail model, stepped the same
 way, reaches a state that agrees with `s'`, in the configuration
 `MConfig` and with the same PMA regions. -/
-theorem frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (R : List PMA_Region)
+theorem frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (R : List PMA_Region)
     (hcode : CodeOk cfg R)
     (n : Nat) : ∀ {s s' : safecc.Rv.State} {σ : SState}, AgreeDev c0 s σ → MConfig σ →
       σ.read .pma_regions = R → RunOk c0 cfg R n s → safecc.Rv.frun cfg n s = .ok s' →
@@ -174,7 +174,7 @@ theorem frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (R : List PMA_R
       split at hrun
       · rename_i s1 hs
         obtain ⟨hdata, hnext⟩ := hok s1 hs
-        have hpc : σ.read .PC = BitVec.ofNat 64 s.pc := by
+        have hpc : σ.read .PC = BitVec.ofNat XLEN s.pc := by
           apply BitVec.eq_of_toNat_eq
           rw [BitVec.toNat_ofNat, hag.agree.pc, Nat.mod_eq_of_lt]
           rw [← hag.agree.pc]; exact (σ.read .PC).isLt
@@ -186,7 +186,7 @@ theorem frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (R : List PMA_R
           · cases hs
         obtain ⟨hlo, reg, hpma, hx⟩ := hcode s.pc hfetch.1 hfetch.2
         -- the instruction safecc decodes
-        have hdec : ∃ i, safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i := by
+        have hdec : ∃ i, safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some i := by
           unfold safecc.Rv.fstep at hs
           rw [hX] at hs
           simp only [hfetch.1, hfetch.2, and_self, ↓reduceIte] at hs

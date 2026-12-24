@@ -33,7 +33,10 @@ Lean's kernel and the axioms \lean{propext}, \lean{Classical.choice},
   with Lean's kernel (\cref{sec:recheck}).\\
 Lean's code generator, its runtime (\lean{lean.h}), and the C
 compiler and linker shipped with Lean & Turn the proved Lean function
-  \lean{compile} into the \lean{safecc} executable. Unverified.\\
+  \lean{compile} into the \lean{safecc} executable. Unverified. For speed
+  it uses a second definition of some functions, each proved equal to the first
+  (\lean{@[csimp]}); \lean{@[implemented_by]}, which needs no proof, is
+  banned.\\
 The constructor-index functions \lean{I.ctorIdx} that Lean generates &
   The one exemption of the trust linter: Lean implements them with
   \lean{unsafe} code it writes itself.\\
@@ -65,10 +68,10 @@ The lowering of 64-bit integers on RV32 & Proved for the compiler
   use of pointers (\cref{sec:wide}). With \lean{--checked} and
   \lean{--safe} (\lean{Front.Wide.Checked}) unproved: there the theorems
   start from the program after it. Differential tests only.\\
-\lean{safecc.Rv} on RV32 and in Linux user mode & Tied to the Sail
-  model only for RV64 on bare metal in machine mode, from reset to the
-  final environment call (\lean{SailBridge.compiled_elf_exit}). For
-  RV32, and for the Linux process the end-to-end theorem speaks of, it is
+\lean{safecc.Rv} in Linux user mode & Tied to the Sail
+  model on bare metal in machine mode, for both targets, from reset to the
+  final environment call (\lean{SailBridge.runSource_sail}). For
+  the Linux process that \lean{runSource_exit} speaks of, it is
   our model, checked by QEMU runs.\\
 The Sail RISC-V model & The reference for the bridge, and the official
   formal model of RISC-V. Assumed to match the hardware.\\
@@ -229,8 +232,10 @@ everything they depend on, Lean's own library included, and has
 \lean{nanoda} check the export: a type checker for Lean written in Rust,
 which shares no code with the kernel. On commit \texttt{\indepCommit}
 (\indepDate), \lean{nanoda}~\indepVersion{} accepted all \indepThms{}
-theorems behind the \indepLocked{} locked ones, and the export had no axioms
-but Lean's three. The export as a whole needed more memory than the machine
+theorems behind the \indepLocked{} locked ones and behind the equations by
+which the code generator replaces definitions, and the export had no axioms
+but Lean's three. The proofs of the Sail bridge, which rest on the generated
+model, are not in the export. The export as a whole needed more memory than the machine
 had (over 26~GB when we stopped it), so it is checked in parts: in each, some
 of the theorems are checked and the others assumed, and each is checked in one
 part. For that to be sound no two theorems may be proved by each other; the
@@ -262,8 +267,8 @@ in it and compares: with the expected status, and, for programs that are
 undefined on purpose, with that.
 
 Of the \surfAll{} programs, \surfAgree{} agree on RV64, \surfOutside{} are outside
-the fragment and \surfSlow{} did not finish within a minute; the other
-\surfDiffer{} differ. Beside these, \surfApart{} small programs were written to
+the fragment and \surfSlow{} did not finish within a minute; \surfDiffer{}
+differ. In the first run, on 2026-12-23, four did. Beside these, \surfApart{} small programs were written to
 differ: each shows a place where the specification is not the standard. We had known most of the places where it gives
 undefined behaviour a meaning. We had not known that it found no meaning for
 \lean{sort.c} and \lean{malloc.c}, which it has now (\cref{sec:fragment}), nor for

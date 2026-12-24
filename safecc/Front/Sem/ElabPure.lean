@@ -1537,7 +1537,7 @@ theorem fpCalc_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
   have hstl := fpAt_le (dm := dm) hc ha5.fst l
   rw [hfb] at hst
   rw [hfl] at hstl
-  obtain ⟨k6, eb, qb⟩ := QR.fpArith (env := env) hs hc ha5.dm (a := { e := ce, t := t })
+  obtain ⟨k6, eb, qb⟩ := QR.fpArith (env := env) hs hc ha5.dm ha5.guard (a := { e := ce, t := t })
     (b := { e := ye, t := .float K }) (ta := t) (tb := .float K) (ca := none) (cb := none)
     rfl rfl a1 (.inr ⟨_, rfl, hkf⟩) (.inr ⟨_, rfl⟩) hf qc qy
     (fun _ h => by cases h) (fun _ h => by cases h) h7
@@ -1545,7 +1545,7 @@ theorem fpCalc_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
   have h8' : arithConvC t b none s7 = .ok (x, s') := by
     rw [eb] at h8 ⊢
     cases t <;> first | exact h8 | cases hfc
-  obtain ⟨k7, q7⟩ := QR.arithConv hs hc (ha5.keep k6).dm (by rw [eb]) (.inr ⟨_, rfl, hkf⟩) a1
+  obtain ⟨k7, q7⟩ := QR.arithConv hs hc (ha5.keep k6).dm (ha5.keep k6).guard (by rw [eb]) (.inr ⟨_, rfl, hkf⟩) a1
     (.inr ⟨_, rfl⟩) (qb.mono (r' := fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
         (fbinOp (binOf aop) K) t (.float K) (qnum rc) (qnum ry)) fun m _ w m' fp hw => ⟨fp, by
       rw [hop] at hw
@@ -1896,6 +1896,9 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   unfold fpAssignOp at he
   simp only [b1, vol1, hfree, t1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
     Bool.and_self] at he
+  obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+  cases hg0
+  simp only [ha2.guard, Bool.not_false, ↓reduceIte] at he
   obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
   cases h3
   simp only [Option.bind_some, ha2.dm] at he
@@ -1907,7 +1910,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   dsimp only at he
   obtain ⟨y0, s5, h5, he⟩ := st_bind_ok.1 he
   -- the right operand, converted (§6.3.1.8p1)
-  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
+  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
     (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
   have ha5 := ha2.keep k5
   obtain ⟨res, s6, h6, he⟩ := st_bind_ok.1 he
@@ -1971,7 +1974,7 @@ theorem fpPlaceOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : 
   rw [h5'.1, h5'.2] at he
   simp only [Bool.or_false] at he
   obtain ⟨y0, s6, h5, he⟩ := st_bind_ok.1 he
-  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
+  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
     (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
   have ha5 := ha2.keep k5
   obtain ⟨res0, s7, h6, he⟩ := st_bind_ok.1 he
@@ -2055,7 +2058,7 @@ theorem one_flt (hs : PSane dm) (hc : ctx.dm = dm) {s s' : Elab.St} (ha : PAgree
     simp [oneE, qrun, pure, Except.pure]
   have hcst := cstOf hs hq1
   rw [hv1] at hcst
-  obtain ⟨k1, q1⟩ := QR.arithConv (env := env) hs hc ha.dm rfl (.inl ⟨_, rfl⟩) (.inr ⟨_, rfl, rfl⟩) (.inl ⟨_, rfl⟩)
+  obtain ⟨k1, q1⟩ := QR.arithConv (env := env) hs hc ha.dm ha.guard rfl (.inl ⟨_, rfl⟩) (.inr ⟨_, rfl, rfl⟩) (.inl ⟨_, rfl⟩)
     (QR.const hc h1i) hcst h
   exact ⟨k1, q1.mono fun m _ w m' fp hw => ⟨fp, fpConv_le (fpAt_le hc ha.fst oneE) hw⟩⟩
 
@@ -2078,6 +2081,9 @@ theorem fpAssignOp_post (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop :
   unfold fpAssignOp at he
   simp only [b1, vol1, hfree, t1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
     Bool.and_self] at he
+  obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+  cases hg0
+  simp only [ha2.guard, Bool.not_false, ↓reduceIte] at he
   obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
   cases h3
   simp only [Option.bind_some, ha2.dm] at he
@@ -2202,6 +2208,9 @@ theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
     unfold fpAssignOp at he
     simp only [b1, vol1, h2, bne_iff_ne, ne_eq, hw, not_false_eq_true, Option.isSome_none, Bool.false_eq_true,
       ↓reduceIte] at he
+    obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+    cases hg0
+    simp only [ha2.guard, Bool.not_false, ↓reduceIte] at he
     obtain ⟨u0, s5, h5, he⟩ := st_bind_ok.1 he
     obtain ⟨k3, E, rfl, q3⟩ := fpPlaceOp_ok hs hc ha2 hpl t1 ev1 hpr t2 ev2 hps hpp hfc hf h5
     cases he
@@ -2321,6 +2330,9 @@ theorem elab_fltPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelo
       unfold fpAssignOp at he
       simp only [b1, vol1, h2, bne_iff_ne, ne_eq, hw, not_false_eq_true, Option.isSome_none, Bool.false_eq_true,
         ↓reduceIte] at he
+      obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+      cases hg0
+      simp only [ha1.guard, Bool.not_false, ↓reduceIte] at he
       obtain ⟨u0, s5, h5, he⟩ := st_bind_ok.1 he
       obtain ⟨k3, E, rfl, q3⟩ := fpPlaceOp_post hs hc ha1 hpl t1 ev1 hps hpp hf hw' h5
       cases he

@@ -9,7 +9,8 @@ are in the profile on RV32. Stage 10 is a bound on the memory a program
 takes: with it the theorem has no hypothesis on the execution left.
 Stage 11 is counted pointers: a parameter declared with
 `__counted_by(n)` points to the first of `n` elements, and its
-subscripts are checked against `n`.
+subscripts are checked against `n`. Later stages have a section each;
+stage 31 is floating types.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -146,6 +147,8 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   - Objects of pointer type of a function, declared in a block or
     parameters, assigned by a statement a pointer the function holds or
     a null pointer (stage 19, below).
+  - `float` and `double` wherever an integer type may stand (stage 31,
+    below).
 - **Not in it yet.** Pointers to objects of the function itself
   (`int *p = &x;` with `x` an object of the function), objects of static
   storage duration of pointer type, members that are pointers, pointers
@@ -157,7 +160,7 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   pointer except in a subscript of it or as an argument);
   unions as values (read, assigned, passed or returned as a whole),
   unions whose members overlap in part or have a `_Bool`, structures with
-  members that are pointers, floating types,
+  members that are pointers, `long double`,
   `volatile` objects (device registers are in it: stage 13), labels of a `switch` inside a loop or a
   selection statement of its body, named labels in the body of a
   `switch`, `goto` out of a loop the check follows iteration by
@@ -1080,6 +1083,21 @@ did not hold against C. The profile now rules them out.
   effect (§5.1.2.3p2), so a register is not accessed twice unsequenced:
   registers at constant addresses 16 bytes apart or more, or members of
   one block, are distinct; `THR = THR | 1` is in the profile.
+- **Assignments in several steps.** The elaborator writes an assignment to
+  a bit-field, and a compound assignment with a floating operand, as a
+  comma: it keeps the value of the right operand in an object of its own
+  (`.scratch`, `__safecc_tmp`), and the steps that follow store it. The
+  sequence point of that comma is not one of the source, so the check
+  takes what is kept as unsequenced with the rest (`keepEff`,
+  `Eff.steps`): `s.f = s.f++`, `v[i].f = i++` and, for a `double`,
+  `x += x++` are out of the profile. The bits that a step stores in a byte
+  count as an object of their own (`Key.bits`), as `s.a = s.b = 0` is
+  defined where the two share a byte. The elaborator's objects are none of
+  the program and conflict with nothing (`ownName`). Until 2026-12-24 the
+  check took that comma for the operator of the source, and accepted such
+  programs with bit-fields; the value of the left operand of a compound
+  assignment did not count as read beside a side effect in an argument
+  (`i += f(i++)`).
 - **The proof.** None is needed: the check only rejects programs, and the
   theorem of the profile is proved from the rest of the check
   (`checkCore`, `check_ok`).
@@ -1215,6 +1233,107 @@ frame (`Frame`) that lets a call change it while it keeps pointing to an
 object of static storage duration; `const` pointers need a read-only
 room for a pointer. Both are not in the profile yet; nor are arrays of
 pointers.
+
+## Floating types (stage 31)
+
+Design, 2026-12-24. Programs of the profile compute with `float` and
+`double`: objects, members, arrays, parameters and results of these types,
+the operators, comparisons, conditions, conversions, compound assignment,
+`++` and `--`, and constants.
+
+**The check stays on the program the compiler takes**, that is, after
+`Elab.Fp.coreProgram` has replaced a value of floating type by the integer
+of its encoding and the functions for the operations (`Front.Fp.needed`)
+have been added; on RV32 also after 64-bit integers have become pairs of
+words. Two ways were weighed.
+
+1. *The added functions are functions of the program, checked like the
+   others*, as those for 64-bit integers on RV32 are. The theorem of the
+   profile does not change at all, and neither does its proof: it is about
+   every program the check accepts. It covers both targets alike, since
+   the lowering for RV32 changes the bodies of these functions, and the
+   check sees what comes out. The bound on memory counts their objects and
+   frames without a new rule. What has to be done is on the side of the
+   functions: they have to be programs of the profile.
+2. *The added functions are known to the check by name and body*, and
+   their safety comes from `fp_correct`. Then the proof of the profile
+   needs a new case for a call (that a memory `After` the call is one the
+   invariants of `safecc.Safe.Inv` allow), a second one for the
+   conversions that trap, and there is no such theorem for the bodies
+   that the lowering for RV32 gives with run-time checks
+   (`Wide.Checked`), so the profile would lose RV32.
+
+The first is less work and claims less without proof. It is what is
+implemented. A first experiment settled that it is possible: of the
+functions for `float` and `double` only `unpack` was outside the profile,
+because it stores through its pointer parameters without the check for a
+null pointer (stage 17); the check finds that they are out-parameters
+(stage 20), and accepts everything else as it is.
+
+- **One set of functions.** `unpack` now has that check itself,
+  `*(1 / (m != 0), m) = ...`, also in a program that is compiled without
+  `--safe`. So there is one set of functions, the one `fp_correct` is
+  proved for, whichever way a program is compiled: a value that a program
+  computes with `--safe` is the value of the model on RV64 by the same
+  theorem. Each operand costs three divisions of 1 by 1, less than it
+  sounds, as `unpack` now stores each result once instead of up to twice:
+  97700 instead of 94700 instructions for 100 additions of `double`. A
+  second version without the checks, for programs compiled without
+  `--safe`, would need `fp_correct` for both.
+- **What is undefined.** The operations themselves are defined on every
+  operand, as Annex F has them (§F.3): an overflow gives an infinity, a
+  division by zero an infinity or a NaN, and a conversion to a narrower
+  floating type out of range (§6.3.1.5p1) an infinity. None of them ends
+  the program. A conversion to an integer type other than `_Bool` is
+  undefined where the integral part has no value in the type
+  (§6.3.1.4p1), and for an infinity and a NaN. (Annex F, §F.4, has an
+  unspecified value there; safecc does not define `__STDC_IEC_559__`.) The
+  core program did not show it: it is a call of a function that returns
+  some integer. For the profile, and for `--checked` without it, the
+  elaborator now calls another function (`f2ic`, `d2ic`, `f2uc`, `d2uc`)
+  with the limits of the type the value is converted to, which divides by
+  zero where the value is outside them, before it converts. So the checked
+  semantics ends the program there with status 134, as for an integer
+  overflow. The limits are encodings: the bits of a value without its sign
+  are in the order of the magnitudes, so the test is one comparison of
+  integers with a constant, and a NaN and an infinity are above every
+  limit. That the functions do this is proved (`fp_checked`).
+- **A constant** operand whose value fits is converted at translation or
+  by the function without the test, like an index that is a constant
+  inside the array.
+- **Sequencing** (stage 26). An operator is a call in the core program,
+  `x++ * y` is `mul64(x++, y)`: the source has no call there and so no
+  sequence point before it (`ownFun`), or `x = x++ * 2` would be accepted.
+  Compound assignment is `(.scratch = E2, E1 = E1 op .scratch)`: a comma,
+  whose sequence point the source does not have either, or `x += x++` would
+  be accepted. And two of them in one expression, `f(x += 1, y += 2)`, both
+  use `.scratch`, which is no object of the source and no reason to reject
+  the program. Bit-fields, and 64-bit integers on RV32, had the same
+  problems before floating types came: such programs were accepted.
+- **Termination and the bound.** The one loop of the functions, in the
+  division, has a constant number of rounds. The theorem needs no more
+  than that a function has a bound on memory, and the functions do not
+  call each other in a cycle (`Front.Fp.ordered`).
+- **RV32.** The theorems of the profile are about the program the compiler
+  takes and hold on both targets as before. What they do not say on RV32 is
+  that the added functions compute the model after their 64-bit integers
+  have become pairs of words with run-time checks (`Wide.Checked`): that is
+  tested, as for every 64-bit integer there.
+- **From the source.** `driver_compileBounded_fp` joins the theorem of the
+  profile with the one for the front end, as
+  `elabUnit_compileBounded_init` does for programs without floating types,
+  and with the same limits: for the program elaborated without the checks
+  of indices, pointers and conversions, and on RV32 without 64-bit
+  integers, so without operations on floating types.
+- **Not in the profile**: an assignment operator with a floating operand
+  whose left side has an effect or calls a function, `a[i++] += 1.5` or
+  `v[(int)x] *= 2`: the elaborator keeps the address of the object, and the
+  profile takes no pointer that an expression assigns.
+- **`long double`** is not in the profile. Its functions reach the halves
+  of a value through a pointer converted to `unsigned long long *`, and
+  they change numbers of two words through pointers that are not
+  out-parameters. Both would have to be written, and proved
+  (`fp_correct128`), another way.
 
 ## The proof
 
@@ -1362,10 +1481,15 @@ readable with the values they have.
 All of them elaborate the program for the profile: the indices of arrays
 and of counted pointers are checked, and the counts of calls.
 
-Tests: `safecc_tests/Safe.lean` (the check), `safecc_tests/Bound.lean`
-(the bound), `tests/Run/safe` (programs in the profile, compiled with
-`--safe` and `--bounded` and run; programs in the profile without a
-bound, in `recursive`; programs that end with status 134, in `trap`;
+Tests: `safecc_tests/Safe.lean` (the check), `tests/Random/gen_safe.py`,
+`gen_safe_floats.py` and `gen_safe_traps.py` (random programs of the
+profile, the last ones with operators, subscripts and conversions that may
+be undefined, which have to end with status 134 exactly where the
+sanitizers of gcc or clang report them; `scripts/difftest-random.sh`),
+`safecc_tests/Bound.lean` (the bound), `tests/Run/safe` (programs in the
+profile, compiled with `--safe` and `--bounded` and run; programs in the
+profile without a bound, in `recursive`; programs that end with status 134,
+in `trap`;
 programs outside it, in `reject`), `tests/Device` (programs that drive a
 UART, in the profile with the device).
 

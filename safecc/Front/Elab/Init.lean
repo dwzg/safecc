@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Conv
+import safecc.Fast
 
 /-!
 # Elaboration of initializers: leaves
@@ -405,6 +406,101 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
         expression (C17 6.7.9p4)"
   for (o, v) in bytes.reverse do items := items ++ [.int o .uchar v]
   return (items, completeArray t.ty used)
+
+/-! For the compiled compiler: `staticItemsC` puts each item at the end of
+the list, which takes time quadratic in the number of items.
+`staticItemsFast` puts it at the front and reverses the list at the end. -/
+
+/-- What a leaf adds in `staticItemsC`, with the items in reverse order. -/
+def staticItem (dm : DataModel) (ec : String → Option Int) (l : Leaf) (s : List InitItem × List (Nat × Nat)) :
+    E (List InitItem × List (Nat × Nat)) := do
+  let c ← cval l.val
+  -- what a leaf that is no bit-field adds
+  let whole : E (List InitItem × List (Nat × Nat)) := do
+    if let some c := l.cst dm ec then return ((cstItems l.off c).reverse ++ s.1, s.2)
+    match l.ty, ← cval l.val with
+    | .int k, some (.int _ v) => return (.int l.off k v :: s.1, s.2)
+    | .float _, some (.int k v) => return (.int l.off k v :: s.1, s.2)
+    | .float .longDouble, some (.quad b) =>
+      return (.int (l.off + 8) .ullong (b / 2 ^ 64 : Nat) :: .int l.off .ullong (b % 2 ^ 64 : Nat) ::
+        s.1, s.2)
+    | .pointer .., some (.addr (some x) d) =>
+      if d < 0 then err "an address constant before the start of its object is not supported"
+      noteRef x
+      return (.addr l.off x d.toNat :: s.1, s.2)
+    | .pointer .., some (.addr none v) => return (.int l.off (sizeKind dm) v :: s.1, s.2)
+    | _, _ =>
+      err "the initializer of an object with static storage duration is not a constant \
+        expression (C17 6.7.9p4)"
+      return s
+  match l.bits, l.ty, c with
+  | some (bit, w), .int _, some (.int _ v) =>
+    let u := (v % 2 ^ w).toNat
+    let mut bytes := s.2
+    for i in List.range ((bit % 8 + w + 7) / 8) do
+      let o := l.off + bit / 8 + i
+      let lo := max bit (8 * (bit / 8 + i)) - 8 * (bit / 8 + i)
+      let hi := min (bit + w) (8 * (bit / 8 + i) + 8) - 8 * (bit / 8 + i)
+      let mask := 2 ^ hi - 2 ^ lo
+      let piece := ((u <<< (bit % 8)) >>> (8 * i)) % 256 &&& mask
+      let old := (bytes.lookup o).getD 0
+      bytes := (o, (old &&& (255 - mask)) ||| piece) :: bytes.filter (·.1 != o)
+    return (s.1, bytes)
+  | some _, _, _ =>
+    err "the initializer of an object with static storage duration is not a constant \
+      expression (C17 6.7.9p4)"
+    whole
+  | none, _, _ => whole
+
+/-- `staticItemsC` with the items in reverse order. -/
+def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
+  let (leaves, _) ← resolveUnions leaves
+  let dm := (← get).dm
+  let ec := (← get).ecs
+  let s ← forIn leaves ([], []) fun l s => return .yield (← staticItem dm ec l s)
+  return ((s.2.reverse.foldl (fun is p => .int p.1 .uchar p.2 :: is) s.1).reverse,
+    completeArray t.ty used)
+
+@[csimp] theorem staticItemsC_eq_fast : @staticItemsC = @staticItemsFast := by
+  funext t leaves used
+  unfold staticItemsC staticItemsFast
+  refine bind_congr fun r => ?_
+  obtain ⟨leaves, picks⟩ := r
+  dsimp only
+  refine bind_congr fun s => bind_congr fun st => ?_
+  refine (congrArg (fun x : E (List InitItem × List (Nat × Nat)) => x >>= _) (forIn_image
+    (g := fun l s' => (do return .yield (← staticItem s.dm st.ecs l s') :
+      E (ForInStep (List InitItem × List (Nat × Nat)))))
+    (fun s : List InitItem × List (Nat × Nat) => (s.1.reverse, s.2)) ?_ leaves ([], []))).trans ?_
+  · intro l s'
+    simp only [staticItem, bind_assoc]
+    refine bind_congr fun c => ?_
+    split
+    · simp only [bind_assoc, pure_bind]
+    · simp only [bind_assoc]
+      refine bind_congr fun _ => ?_
+      rcases l.cst s.dm st.ecs with _ | cst
+      rotate_left
+      · simp
+      · simp only [bind_assoc]
+        refine bind_congr fun c' => ?_
+        split <;> (try split) <;> simp
+    · rcases l.cst s.dm st.ecs with _ | cst
+      rotate_left
+      · simp
+      · simp only [bind_assoc]
+        refine bind_congr fun c' => ?_
+        split <;> (try split) <;> simp
+  · simp only [bind_assoc, pure_bind]
+    refine bind_congr fun s' => ?_
+    rw [List.forIn_pure_yield_eq_foldl, pure_bind]
+    congr 2
+    generalize s'.2.reverse = bs
+    induction bs generalizing s' with
+    | nil => rfl
+    | cons b bs ih =>
+      have := ih (.int b.1 .uchar b.2 :: s'.1, s'.2)
+      simpa using this
 
 /-- The constant initializer of an object with static storage duration
 (§6.7.9p4) from the leaves of its initializer, and the completed type:

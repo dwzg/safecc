@@ -21,7 +21,7 @@ A decoder proof steps through small terms:
 `run_orElseTry_none` skips a clause that fails and `run_orElseTry_some`
 takes the clause that succeeds.
 
-The first 42 clauses cover RV64IM:
+The first 42 clauses cover RV64IM and RV32IM:
 
 | clauses | encodings |
 |---|---|
@@ -45,7 +45,7 @@ The first 42 clauses cover RV64IM:
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- Try a decoder clause, and fall back on the rest. -/
 noncomputable def orElseTry (t : SailM (Option instruction)) (rest : SailM instruction) :

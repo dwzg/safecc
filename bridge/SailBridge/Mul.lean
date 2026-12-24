@@ -8,7 +8,7 @@ import SailBridge.Op
 # The `M` extension's operations, and every register-register step
 
 `mul`, `div`, `divu`, `rem` and `remu` (RISC-V Unprivileged ISA, "M"
-Extension for Integer Multiplication and Division), at `XLEN` 64. They
+Extension for Integer Multiplication and Division). They
 are the five operations of the extension safecc emits; `mulh`, `mulhsu`,
 `mulhu` and the `W` forms are not in safecc's instruction set.
 - `run_decode_mul`, `run_decode_div`, `run_decode_rem`: Sail's decoder on
@@ -21,7 +21,7 @@ are the five operations of the extension safecc emits; `mulh`, `mulhsu`,
   `ROp.eval`. Sail computes on unbounded integers and truncates, so the
   proofs are about integers: the low half of a product is the same for
   signed and unsigned operands, and a signed quotient leaves the range
-  only for `-2^63 / -1` (`tdiv_overflow`).
+  only for `-2 ^ (XLEN - 1) / -1` (`tdiv_overflow`).
 - `try_step_op`: **the step agrees** for every register-register
   instruction safecc decodes, the base ones (`try_step_rtype`) and these
   five.
@@ -31,7 +31,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 
 /-- With `misa.M` set, the `M` extension is enabled. -/
@@ -114,22 +114,22 @@ theorem run_decode_rem (w : BitVec 32) (σ : SState) (u : Bool)
   dec_clause [decTry38, run_ext_M σ hm, bool_bit_matches]
 
 /-- The value the model's `MUL` writes for `mul`: the low half of the product. -/
-def mulValue (a b : BitVec 64) : BitVec 64 :=
-  mult_to_bits_half (l := 64) .Signed .Signed a b .Low
+def mulValue (a b : BitVec XLEN) : BitVec XLEN :=
+  mult_to_bits_half (l := XLEN) .Signed .Signed a b .Low
 
 /-- The value the model's `DIV` instruction writes. -/
-def divValue (u : Bool) (a b : BitVec 64) : BitVec 64 :=
+def divValue (u : Bool) (a b : BitVec XLEN) : BitVec XLEN :=
   let rs1_int := if u then BitVec.toNatInt a else BitVec.toInt a
   let rs2_int := if u then BitVec.toNatInt b else BitVec.toInt b
   let quotient := if rs2_int == 0 then Neg.neg 1 else Int.tdiv rs1_int rs2_int
   let quotient := if (!u) && (quotient ≥b (2 ^i (Functions.xlen -i 1))) then Neg.neg (2 ^i (Functions.xlen -i 1)) else quotient
-  to_bits_truncate (l := 64) quotient
+  to_bits_truncate (l := XLEN) quotient
 
 /-- The value the model's `REM` instruction writes. -/
-def remValue (u : Bool) (a b : BitVec 64) : BitVec 64 :=
+def remValue (u : Bool) (a b : BitVec XLEN) : BitVec XLEN :=
   let rs1_int := if u then BitVec.toNatInt a else BitVec.toInt a
   let rs2_int := if u then BitVec.toNatInt b else BitVec.toInt b
-  to_bits_truncate (l := 64) (if rs2_int == 0 then rs1_int else Int.tmod rs1_int rs2_int)
+  to_bits_truncate (l := XLEN) (if rs2_int == 0 then rs1_int else Int.tmod rs1_int rs2_int)
 
 /-- The model's `MUL` for the low half of the signed product writes
 `mulValue` of the two source registers. -/
@@ -156,35 +156,35 @@ theorem run_execute_rem (rs2 rs1 rd : BitVec 5) (u : Bool) (σ : SState) :
   rfl
 
 open safecc.Rv in
-/-- Sail's truncation of an integer to 64 bits is safecc's `trunc`. -/
-theorem to_bits_truncate_toNat (z : Int) : (to_bits_truncate (l := 64) z).toNat = safecc.Rv.trunc 64 z := by
+/-- Sail's truncation of an integer to `XLEN` bits is safecc's `trunc`. -/
+theorem to_bits_truncate_toNat (z : Int) : (to_bits_truncate (l := XLEN) z).toNat = safecc.Rv.trunc XLEN z := by
   simp only [to_bits_truncate, Sail.get_slice_int, BitVec.extractLsb'_toNat, BitVec.toNat_ofInt, safecc.Rv.trunc]
   omega
 
 open safecc.Rv in
 /-- Truncating a word's signed value gives the word back. -/
-theorem trunc_toInt (x : BitVec 64) : safecc.Rv.trunc 64 x.toInt = x.toNat := by
+theorem trunc_toInt (x : BitVec XLEN) : safecc.Rv.trunc XLEN x.toInt = x.toNat := by
   rw [BitVec.toInt_eq_toNat_cond]; simp only [safecc.Rv.trunc]; split <;> omega
 
 open safecc.Rv in
-/-- Sail's `mul` is safecc's: the low 64 bits of the product do not
+/-- Sail's `mul` is safecc's: the low `XLEN` bits of the product do not
 depend on reading the operands as signed or unsigned. -/
-theorem mul_value (a b : BitVec 64) : (mulValue a b).toNat = ROp.eval 64 .mul a.toNat b.toNat := by
-  have h : ∀ z : Int, (Sail.BitVec.extractLsb (to_bits_truncate (l := 128) z) 63 0).toNat = safecc.Rv.trunc 64 z := by
+theorem mul_value (a b : BitVec XLEN) : (mulValue a b).toNat = ROp.eval XLEN .mul a.toNat b.toNat := by
+  have h : ∀ z : Int, (Sail.BitVec.extractLsb (to_bits_truncate (l := XLEN2) z) XMSB 0).toNat = safecc.Rv.trunc XLEN z := by
     intro z
     simp only [sail_extract_toNat, to_bits_truncate, Sail.get_slice_int, BitVec.extractLsb'_toNat, BitVec.toNat_ofInt, safecc.Rv.trunc]
     omega
-  have hm : ∀ x : BitVec 64, x.toInt % 2 ^ 64 = (x.toNat : Int) % 2 ^ 64 := by
+  have hm : ∀ x : BitVec XLEN, x.toInt % 2 ^ XLEN = (x.toNat : Int) % 2 ^ XLEN := by
     intro x; rw [BitVec.toInt_eq_toNat_cond]; split <;> omega
   refine (h (a.toInt * b.toInt)).trans ?_
   simp only [ROp.eval, safecc.Rv.trunc]
   rw [Int.mul_emod, hm, hm, ← Int.mul_emod]
 
 
-/-- The quotient of two integers in the signed 64-bit range, the divisor
-not zero, leaves the range only for `-2^63 / -1`. -/
-theorem tdiv_overflow (x y : Int) (hx : -2 ^ 63 ≤ x ∧ x < 2 ^ 63) (hy : -2 ^ 63 ≤ y ∧ y < 2 ^ 63)
-    (h0 : y ≠ 0) : 2 ^ 63 ≤ x.tdiv y ↔ x = -2 ^ 63 ∧ y = -1 := by
+/-- The quotient of two integers in the signed `XLEN`-bit range, the divisor
+not zero, leaves the range only for `-2 ^ (XLEN - 1) / -1`. -/
+theorem tdiv_overflow (x y : Int) (hx : -2 ^ XMSB ≤ x ∧ x < 2 ^ XMSB) (hy : -2 ^ XMSB ≤ y ∧ y < 2 ^ XMSB)
+    (h0 : y ≠ 0) : 2 ^ XMSB ≤ x.tdiv y ↔ x = -2 ^ XMSB ∧ y = -1 := by
   by_cases h1 : y = 1
   · subst h1; rw [Int.tdiv_one]; omega
   by_cases h2 : y = -1
@@ -195,24 +195,24 @@ theorem tdiv_overflow (x y : Int) (hx : -2 ^ 63 ≤ x ∧ x < 2 ^ 63) (hy : -2 ^
     omega
 
 /-- A word's signed value is in the signed range. -/
-theorem asSigned_bounds (x : BitVec 64) :
-    -2 ^ 63 ≤ safecc.Rv.asSigned 64 x.toNat ∧ safecc.Rv.asSigned 64 x.toNat < 2 ^ 63 := by
+theorem asSigned_bounds (x : BitVec XLEN) :
+    -2 ^ XMSB ≤ safecc.Rv.asSigned XLEN x.toNat ∧ safecc.Rv.asSigned XLEN x.toNat < 2 ^ XMSB := by
   have := x.isLt
   simp only [safecc.Rv.asSigned]; split <;> omega
 
 /-- A word's signed value is zero exactly when the word is. -/
-theorem asSigned_eq_zero (x : BitVec 64) : safecc.Rv.asSigned 64 x.toNat = 0 ↔ x.toNat = 0 := by
+theorem asSigned_eq_zero (x : BitVec XLEN) : safecc.Rv.asSigned XLEN x.toNat = 0 ↔ x.toNat = 0 := by
   have := x.isLt
   simp only [safecc.Rv.asSigned]; split <;> omega
 
 /-- The model's `2 ^ (xlen - 1)`. -/
-theorem pow_xlen : (2 : Int) ^ ((Functions.xlen : Int) - 1) = 2 ^ 63 := rfl
+theorem pow_xlen : (2 : Int) ^ ((Functions.xlen : Int) - 1) = 2 ^ XMSB := rfl
 
 open safecc.Rv in
 /-- Sail's `div` and `divu` are safecc's (RISC-V Unprivileged ISA, "Division
 Operations": by zero all ones, the signed overflow the dividend). -/
-theorem div_value (u : Bool) (a b : BitVec 64) :
-    (divValue u a b).toNat = ROp.eval 64 (if u then .divu else .div) a.toNat b.toNat := by
+theorem div_value (u : Bool) (a b : BitVec XLEN) :
+    (divValue u a b).toNat = ROp.eval XLEN (if u then .divu else .div) a.toNat b.toNat := by
   cases u
   · simp only [divValue, to_bits_truncate_toNat, ROp.eval, Bool.false_eq_true, ↓reduceIte, toInt_asSigned,
       Bool.not_false, Bool.true_and, beq_iff_eq, asSigned_eq_zero, pow_xlen, decide_eq_true_eq, ge_iff_le]
@@ -240,8 +240,8 @@ theorem div_value (u : Bool) (a b : BitVec 64) :
 open safecc.Rv in
 /-- Sail's `rem` and `remu` are safecc's (by zero the dividend, the signed
 overflow zero). -/
-theorem rem_value (u : Bool) (a b : BitVec 64) :
-    (remValue u a b).toNat = ROp.eval 64 (if u then .remu else .rem) a.toNat b.toNat := by
+theorem rem_value (u : Bool) (a b : BitVec XLEN) :
+    (remValue u a b).toNat = ROp.eval XLEN (if u then .remu else .rem) a.toNat b.toNat := by
   cases u
   · simp only [remValue, to_bits_truncate_toNat, ROp.eval, Bool.false_eq_true, ↓reduceIte, beq_iff_eq,
       toInt_asSigned, asSigned_eq_zero]
@@ -264,12 +264,12 @@ theorem rem_value (u : Bool) (a b : BitVec 64) :
 word safecc decodes as `.op`, from states that agree, the model's
 `try_step` and safecc's `fstep` reach states that agree, and the model's
 configuration holds again. -/
-theorem try_step_op {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_op {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.ROp} {rd rs1 rs2 : safecc.Rv.Reg}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.op o rd rs1 rs2))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧

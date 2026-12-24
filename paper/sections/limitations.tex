@@ -36,7 +36,7 @@ and the limits found while writing this paper.
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
 \item \lean{long double} in the surface semantics (item~2; the functions that
-  compute it are proved, \cref{sec:fp}), and floating types in the safe profile
+  compute it are proved, \cref{sec:fp}), and in the safe profile
   (item~3).
 \item The preprocessor, against a specification of §6.10 (item~5).
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
@@ -46,13 +46,15 @@ and the limits found while writing this paper.
 
 \paragraph{The machine.}
 \begin{itemize}
-\item The Sail bridge on RV32 (item~8), and for Linux user mode.
+\item The Sail bridge for Linux user mode, and for programs that access
+  devices from the source on (now from the core program).
 \item The source-level theorems of the safe profile hold for the
   layout's own device input only; \lean{compileChecked_correct} has no
   version for every input.
 \end{itemize}
 
-\paragraph{The safe profile.} Pointers that are members and arrays of
+\paragraph{The safe profile.} The theorem from the source for what
+\lean{--safe} compiles, with the checks it inserts (\cref{sec:safe}). Pointers that are members and arrays of
 pointers (item~4); pointer arithmetic and relational comparisons, and
 counted pointers moved by a variable index (item~6); variadic functions
 (item~9); pointers of static storage duration that the program assigns

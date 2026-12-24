@@ -533,7 +533,7 @@ def frozen (src : String) : String :=
 #guard prof "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" = "in"
 #guard body "int a[300] = {0}; return a[299];" = "in"
 #guard body "int x = 1; int *p = &x; return *p;" = "in"
-#guard outBody "double d = 1.5; return (int)d;" "__safecc_fp_"
+#guard outBody "long double d = 1.5; return (int)d;" "__safecc_fp_"
 #guard body "int x = 0; l: x++; if (x < 3) goto l; return x;" = "in"
 -- goto (stage 15): a label is checked from what every jump to it brings
 #guard body "int x; if (1) goto l; x = 1; l: x = 2; return x;" = "in"
@@ -653,6 +653,28 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard outBody "int a[2] = {0, 0}; int i = 0; a[i] = i++; return a[0];" "unsequenced"
 #guard outBody "int i = 0, j = 0; j = (i = 1) + (i = 2); return j;" "unsequenced"
 #guard outBody "int i = 0; i = i++; return i;" "unsequenced"
+-- the value of the left operand of a compound assignment is read, also
+-- beside a side effect in an argument
+#guard out "static int f(int x) { return x; } int main(void) { int i = 0; i += f(i++); return i; }" "unsequenced"
+#guard prof "static int f(int x) { return x; } int main(void) { int i = 0; i = f(i++); return i; }" = "in"
+-- the elements at two unknown indices may be one, their members are not
+#guard outBody "struct { int x, y; } a[3] = {0}; int i = 0, j = 1; a[i].x = a[j].x = 1; return a[0].x;" "unsequenced"
+#guard body "struct { int x, y; } a[3] = {0}; int i = 0, j = 1; a[i].x = a[j].y = 1; return a[0].x;" = "in"
+-- an assignment to a bit-field is several in the core program, the first of
+-- which keeps the value of the right operand
+#guard outBody "struct { unsigned f : 11; } v[3] = {0}; int i = 0; v[i].f = i++; return v[0].f;" "unsequenced"
+#guard outBody "struct { unsigned f : 11; int n; } v[3] = {0}; v[v[0].n].f = (v[0].n = 1); return v[1].f;" "unsequenced"
+#guard outBody "struct { unsigned f : 11; } s = {0}; s.f = s.f++ + 1; return s.f;" "unsequenced"
+#guard outBody "struct { unsigned f : 11; } s = {0}; s.f += s.f++; return s.f;" "unsequenced"
+#guard body "struct { unsigned f : 3, g : 11; } s = {0}; s.f = s.g = 5; s.f = s.g++; return s.f;" = "in"
+#guard body "struct { unsigned f : 3, g : 11; } s = {0}; return (s.f = 5) + s.g;" = "in"
+#guard outBody "struct { unsigned f : 3, g : 11; } s = {0}; return (s.f = 5) + s.f;" "unsequenced"
+-- 64-bit operators on RV32 are calls of functions
+#guard [Target.rv64, Target.rv32].all fun t =>
+  out "int main(void) { long long x = 1; x = x++ + 1; return (int)x; }" "unsequenced" t &&
+  out "int main(void) { long long x = 1; x += x++; return (int)x; }" "unsequenced" t &&
+  out "static long long a[3]; int main(void) { int i = 0; a[i] += i++; return (int)a[0]; }" "unsequenced" t &&
+  prof "static long long f(long long x) { return x; } int main(void) { long long x = 1; x = f(x++) + 1; return (int)x; }" t = "in"
 #guard out "static int f(int a, int b) { return a + b; } int main(void) { int i = 0; return f(i++, i); }" "unsequenced"
 #guard out "static int f(int x) { return x; } int main(void) { int i = 0; return f(i++) + i; }" "unsequenced"
 #guard outBody "short v[4] = {0}; int i = 2; return v[2]++ + v[i];" "v is modified"
@@ -756,5 +778,51 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard out "static int g; static int *const gp = &g; int main(void) { return *gp; }" "object gp of type int * is not in the profile"
 #guard out "static int g; static int *gp = &g; static int *f(void) { return gp; } int main(void) { return *f(); }" "the pointer gp is returned"
 #guard out "static int g; static int *gp = &g; int main(void) { return gp[0]; }" "a subscript of the pointer gp"
+
+/-! ## Floating types (stage 31)
+
+`float` and `double` wherever an integer type may stand, on both targets. A
+conversion to an integer type is checked, unless the value is a constant
+that the type has (C17 6.3.1.4p1). -/
+
+/-- In the profile for both targets. -/
+def both (src : String) : Bool := [Target.rv64, Target.rv32].all fun t => prof src t = "in"
+
+#guard both (ElabTests.mainOf "double d = 1.5; return (int)(d * 2);" "")
+#guard both "static float g; static double f(double x, float y) { return x / y; } int main(void) { g += f(g, 2); g++; return g < 3; }"
+#guard both "struct s { float a; double b[2]; }; static void set(struct s *p, int i, double x) { p->b[i] += x; p->a *= x; } int main(void) { struct s v = {1, {2}}; set(&v, 1, 0.5); return !v.b[1]; }"
+#guard both "static double t[3] = {1, 2, 3}; int main(void) { double s = 0; for (int i = 0; i < 3; i++) s += t[i]; return s == 6 ? 1 : 0; }"
+#guard both "static void out(double *p) { *p = 1; } int main(void) { double d; out(&d); return d > 0; }"
+#guard both "#include <safecc.h>\nstatic double sum(const double *__counted_by(n) p, int n) { double s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }\nint main(void) { double a[2] = {1, 2}; return sum(a, 2) > 2; }"
+-- read before it is assigned (C17 6.3.2.1p2)
+#guard outBody "double d; return d > 1;" "d"
+-- no side effects unsequenced with each other or with a read: an operator is
+-- a call in the core program, and a compound assignment is two
+#guard outBody "double x = 1; x += x++; return x > 1;" "unsequenced"
+#guard outBody "double x = 1; x = x++ * 2; return x > 1;" "unsequenced"
+#guard outBody "double x = 1; return x++ < x;" "unsequenced"
+#guard outBody "double a[2] = {1, 2}; int i = 0; a[i] -= i++; return a[0] > 1;" "unsequenced"
+#guard out "static double f(double x) { return x; } int main(void) { double x = 1; x += f(x++); return x > 1; }" "unsequenced"
+#guard both "static double f(double x, double y) { return x + y; } int main(void) { double x = 1, y = 2; x = f(x++, y += 1); x = (y = 2) + 1; return x > y; }"
+-- `long double` is not in the profile
+#guard out "int main(void) { long double d = 1; return d > 0; }" "__safecc_fp_"
+
+-- elaborated without the checks of the profile too, for which
+-- `Safe.driver_compileBounded_fp` is stated
+#guard prof "static double g; static float half(double x) { return x / 2; } int main(void) { double d = 3; g = half(d) + 1; d *= g; return d > 7; }" Target.rv64 false = "in"
+
+/-- The functions for floating-point arithmetic in the program of `main` with
+the body `b`, elaborated for the profile if `guard`. -/
+def fps (b : String) (guard : Bool := true) : List String :=
+  match core (ElabTests.mainOf b "") Target.rv64 guard with
+  | .ok p => (p.funs.map (·.name)).filterMap fun f => (f.dropPrefix? "__safecc_fp_").map (·.toString)
+  | .error _ => []
+
+#guard (fps "double d = 1; return (int)d;").contains "d2ic"
+#guard (fps "float d = 1; unsigned long long u = d; return u != 0;").contains "f2uc"
+#guard !(fps "double d = 1; return (int)d;" false).contains "d2ic"
+#guard (fps "return (int)2147483647.9;").isEmpty
+#guard (fps "return (int)2147483648.0;").contains "d2ic"
+#guard !(fps "double d = 1; _Bool b = d; return b;").contains "d2ic"
 
 end SafeTests

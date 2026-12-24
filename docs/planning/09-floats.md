@@ -299,6 +299,18 @@ there `N * 1.5`, with `N` an enumeration constant, is a call like any other
 operation, on both sides. So `fcVal`, which decides what the elaborator folds,
 needs no scope.
 
+### The safe profile
+
+The functions are in the safe profile, so that the theorem of the profile
+holds for the programs that use them
+(`07-safe-profile.md`, stage 31). `unpack` checks that its pointers are not
+null for that, in every program. For the profile the elaborator checks the
+conversions to integer types (`Elab.fpChecks`, `Front.Fp.fp_checked`). The
+functions for `long double` are not in the profile; its conversions are checked
+with `--checked`, by two comparisons with constants, which are functions that
+are there. That check is tested, not proved, as no theorem is about the program
+that the elaborator gives with it.
+
 ## What the fragment will cover
 
 In this order, one commit per proved step:

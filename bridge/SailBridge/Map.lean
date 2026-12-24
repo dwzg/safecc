@@ -25,7 +25,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 variable {c0 : Clint}
 
@@ -34,15 +34,22 @@ bytes inside it matches a region of `R` that is readable, writable and
 executable and permits misaligned loads and stores. -/
 def MainAt (R : List PMA_Region) (lo hi : Nat) : Prop :=
   ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → lo ≤ a → a + n ≤ hi →
-    ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
+    ∃ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) n = some reg ∧
       reg.attributes.readable = true ∧ reg.attributes.writable = true ∧
       reg.attributes.executable = true ∧ reg.attributes.misaligned_exceptions.load_store = none
 
 /-- The region an access matches: the first that contains it. -/
-theorem matching_cons (r : PMA_Region) (R : List PMA_Region) (x : BitVec 64) (n : Nat) :
-    matching_pma_region (r :: R) (.Physaddr x) n =
-      if range_subset x (to_bits (l := 64) n) r.base r.size then some r
-      else matching_pma_region R (.Physaddr x) n := rfl
+theorem matching_cons (r : PMA_Region) (R : List PMA_Region) (x : BitVec XLEN) (n : Nat) :
+    matching_pma_region (r :: R) (.Physaddr (pbits% x)) n =
+      if range_subset (pma_addr% (pbits% x)) (to_bits (l := 64) n) r.base r.size then some r
+      else matching_pma_region R (.Physaddr (pbits% x)) n := rfl
+
+/-- An address below `2 ^ XLEN`, as the PMA check has it. -/
+theorem pma_addr_toNat {a : Nat} (h : a < 2 ^ XLEN) :
+    (pma_addr% (pbits% (BitVec.ofNat XLEN a))).toNat = a := by
+  first
+    | (rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt h)
+    | (rw [BitVec.toNat_setWidth, BitVec.toNat_setWidth, BitVec.toNat_ofNat]; omega)
 
 /-- The width of an access, as the model passes it. -/
 theorem to_bits_width {n : Nat} (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) :
@@ -72,26 +79,24 @@ theorem range_subset_out {x w b sz : BitVec 64} (h1 : b.toNat + sz.toNat ≤ x.t
 /-- A region that is readable, writable and executable and permits
 misaligned loads and stores is main memory, when it is the first. -/
 theorem MainAt.head {r : PMA_Region} (R : List PMA_Region)
-    (hend : r.base.toNat + r.size.toNat ≤ 2 ^ 64)
+    (hend : r.base.toNat + r.size.toNat ≤ 2 ^ XLEN)
     (hr : r.attributes.readable = true) (hw : r.attributes.writable = true)
     (hx : r.attributes.executable = true)
     (hm : r.attributes.misaligned_exceptions.load_store = none) :
     MainAt (r :: R) r.base.toNat (r.base.toNat + r.size.toNat) := by
   intro a n hn hlo hhi
-  have ha : (BitVec.ofNat 64 a).toNat = a := by
-    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have ha := pma_addr_toNat (a := a) (by omega)
   refine ⟨r, ?_, hr, hw, hx, hm⟩
   rw [matching_cons, range_subset_in (by rw [ha]; exact hlo)
-    (by rw [ha, to_bits_width hn]; exact hhi) hend]
+    (by rw [ha, to_bits_width hn]; exact hhi) (by omega)]
   rfl
 
 /-- Main memory stays main memory behind a region that ends at or below
 it. -/
 theorem MainAt.cons {R : List PMA_Region} {lo hi : Nat} (r : PMA_Region) (h : MainAt R lo hi)
-    (hend : r.base.toNat + r.size.toNat ≤ lo) (hhi : hi ≤ 2 ^ 64) : MainAt (r :: R) lo hi := by
+    (hend : r.base.toNat + r.size.toNat ≤ lo) (hhi : hi ≤ 2 ^ XLEN) : MainAt (r :: R) lo hi := by
   intro a n hn hlo hhi'
-  have ha : (BitVec.ofNat 64 a).toNat = a := by
-    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have ha := pma_addr_toNat (a := a) (by omega)
   obtain ⟨reg, hreg, hattr⟩ := h a n hn hlo hhi'
   refine ⟨reg, ?_, hattr⟩
   rw [matching_cons, range_subset_out (by rw [ha]; omega)
@@ -102,7 +107,7 @@ theorem MainAt.cons {R : List PMA_Region} {lo hi : Nat} (r : PMA_Region) (h : Ma
 CLINT accepts matches a region of `R` that is readable and writable. -/
 def ClintAt (R : List PMA_Region) : Prop :=
   ∀ a n, Clint.accepts a n = true →
-    ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
+    ∃ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) n = some reg ∧
       reg.attributes.readable = true ∧ reg.attributes.writable = true
 
 /-- A readable and writable region that contains the CLINT's, when it is
@@ -113,8 +118,9 @@ theorem ClintAt.head {r : PMA_Region} (R : List PMA_Region)
     (hr : r.attributes.readable = true) (hw : r.attributes.writable = true) : ClintAt (r :: R) := by
   intro a n hacc
   obtain ⟨h1, h2, h3⟩ := Clint.accepts_in hacc
-  have ha : (BitVec.ofNat 64 a).toNat = a := by
-    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have e1 : clintBase = 33554432 := rfl
+  have e2 : clintSize = 49152 := rfl
+  have ha := pma_addr_toNat (a := a) (by omega)
   have hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8 := by omega
   refine ⟨r, ?_, hr, hw⟩
   rw [matching_cons, range_subset_in (by rw [ha]; omega) (by rw [ha, to_bits_width hn]; omega) hend]
@@ -128,8 +134,7 @@ theorem ClintAt.cons {R : List PMA_Region} (r : PMA_Region) (h : ClintAt R)
   obtain ⟨h1, h2, h3⟩ := Clint.accepts_in hacc
   have e1 : clintBase = 33554432 := rfl
   have e2 : clintSize = 49152 := rfl
-  have ha : (BitVec.ofNat 64 a).toNat = a := by
-    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have ha := pma_addr_toNat (a := a) (by omega)
   have hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8 := by omega
   obtain ⟨reg, hreg, hattr⟩ := h a n hacc
   refine ⟨reg, ?_, hattr⟩
@@ -171,7 +176,7 @@ theorem DevicesOk.input {pf : safecc.C.Platform} {R : List PMA_Region} (h : Devi
 model's main memory `[lo, hi)` is vacant and safecc's device regions are
 devices of the model (`DevicesAt`). -/
 theorem memOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : Nat}
-    (hmain : MainAt R lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
+    (hmain : MainAt R lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ XLEN)
     (hdev : DevicesAt cfg.platform R)
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true) : MemOk cfg R := by
   intro a n hn hv
@@ -210,9 +215,9 @@ assumptions on the two memory maps: `[lo, hi)` is main memory of the model,
 above its devices; in safecc's machine every address outside it is vacant,
 the code is inside it, and the devices are devices of the model
 (`DevicesOk`: none, or the CLINT). -/
-theorem frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo hi : Nat} (n : Nat)
+theorem frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {lo hi : Nat} (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hag : AgreeDev c0 s σ) (hc : MConfig σ)
-    (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ XLEN)
     (hdev : DevicesOk c0 cfg.platform (σ.read .pma_regions))
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)

@@ -10,7 +10,8 @@
 #   - an altered axiom set (safecc.C.Machine.runMain_iff);
 #   - an altered body (safecc.Compiler.cLTS);
 #   - a locked theorem dropped from the list (FixtureDropped.thm);
-#   - a locked and listed theorem that no longer exists (FixtureMissing.thm).
+#   - a locked and listed theorem that no longer exists (FixtureMissing.thm);
+#     nor is a lock written with it.
 # safecc.Rv.eflts is left alone and must not be reported.
 # It also checks that the body digest of a definition by structural
 # recursion (safecc.Front.Sem.allocFuns) covers its auxiliary `._f`,
@@ -49,6 +50,9 @@ done
 # Plant the faults.
 cp "$list" "$tmp/list"
 echo "theorem FixtureMissing.thm" >>"$tmp/list"
+if scripts/check-statements.sh --list "$tmp/list" --lock "$tmp/missing" --accept >/dev/null; then
+  echo "FAIL: a theorem that does not exist is accepted into a lock"; exit 1
+fi
 awk '
   /^## /{name=$2}
   name=="safecc.Front.parse_sound" && /^type-digest:/ {print "type-digest: 1111"; next}

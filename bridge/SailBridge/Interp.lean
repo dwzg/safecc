@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import LeanRV64D
+import SailWidth
 import SailBridge.Axioms
 
 /-!
@@ -26,7 +26,7 @@ it uses only the effects handled here.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- The effects of the model's monad `SailM`. -/
 abbrev Eff := (Except (Sail.Error exception) InstructionEffect) ⊕ FinChoice
@@ -42,17 +42,17 @@ inductive Stop where
 never read), every other register of the model, and the physical memory,
 by byte address. -/
 structure SState where
-  x : Nat → BitVec 64
+  x : Nat → BitVec XLEN
   regs : (r : Register) → RegisterType r
   mem : Nat → BitVec 8
 
 namespace SState
 
 /-- Integer register `i`; `x0` reads as zero. -/
-def getX (σ : SState) (i : Nat) : BitVec 64 := if i = 0 then 0 else σ.x i
+def getX (σ : SState) (i : Nat) : BitVec XLEN := if i = 0 then 0 else σ.x i
 
 /-- Write integer register `i`; writes to `x0` are ignored. -/
-def setX (σ : SState) (i : Nat) (v : BitVec 64) : SState :=
+def setX (σ : SState) (i : Nat) (v : BitVec XLEN) : SState :=
   if i = 0 then σ else { σ with x := fun j => if j = i then v else σ.x j }
 
 /-- Write a register other than an integer register. -/
