@@ -299,15 +299,40 @@ def base : Place → Reg × Int
   | .frame off => (reg Stk.tp, off)
   | .slot _ => (zero, 0)
 
-/-- Copy `n` bytes, one at a time through `t4`; `ra` holds an address
-whose offset does not fit. -/
-def copyBytes (dst src : Place) (n : Nat) : List Instr :=
-  (List.range n).flatMap fun (j : Nat) =>
-    let i : Int := j
-    let (bs, os) := base src
-    let (bd, od) := base dst
-    through X ra bs (os + i) (fun r j => .load .lbu t4 r j) ++
-      through X ra bd (od + i) (fun r j => .store .sb r t4 j)
+/-- The widths of the loads and stores of a copy between addresses that
+are multiples of `al`, in decreasing order: at most a word. A copy of
+bytes is always possible. -/
+def copyWidths (al : Nat) : List Nat := [8, 4, 2].filter (fun w => 8 * w ≤ X && al % w == 0) ++ [1]
+
+/-- The parts of the bytes from `j` to `n` of a copy, each with its first
+byte and its width: as many of the first width as fit, then of the next.
+The widths divide each other, so every part starts at a multiple of its
+width. -/
+def copyParts : List Nat → Nat → Nat → List (Nat × Nat)
+  | [], _, _ => []
+  | w :: ws, j, n =>
+    (List.range ((n - j) / w)).map (fun k => (j + k * w, w)) ++ copyParts ws (j + (n - j) / w * w) n
+
+/-- The load of `w` bytes, zero-extended where that makes a difference. -/
+def ldn (w : Nat) : LdOp :=
+  if w = 8 then .ld else if w = 4 then (if X = 32 then .lw else .lwu) else if w = 2 then .lhu
+  else .lbu
+
+/-- The store of `w` bytes. -/
+def stn (w : Nat) : StOp := if w = 8 then .sd else if w = 4 then .sw else if w = 2 then .sh else .sb
+
+/-- Copy the parts `ps` one after another through `t4`; `ra` holds an
+address whose offset does not fit. -/
+def copyList (dst src : Place) (ps : List (Nat × Nat)) : List Instr :=
+  let (bs, os) := base src
+  let (bd, od) := base dst
+  ps.flatMap fun (j, w) =>
+    through X ra bs (os + (j : Int)) (fun r i => .load (ldn X w) t4 r i) ++
+      through X ra bd (od + (j : Int)) (fun r i => .store (stn w) r t4 i)
+
+/-- Copy `n` bytes between addresses that are multiples of `al`. -/
+def copyBytes (dst src : Place) (n al : Nat) : List Instr :=
+  copyList X dst src (copyParts (copyWidths X al) 0 n)
 
 /-- The value a function returns, in `a0` (`Raw.leaveFun`): converted to
 its return type. Without one, `a0` is `0`: that is `main`'s result, and
@@ -353,7 +378,7 @@ def trInstr (W : Nat) (ret : CType) (far : Bool) (ft : Node → Bool) : Stk.Inst
       (li X t4 k).map fixed ++
         fixed (.branch .bne (reg t) t4 (4 + 4 * gotoLen far)) :: goto far s) ++ goto far dflt
   | .ret n t => (addSp X n ++ retVal X E ret t).map fixed ++ [fixed (.jalr zero ra 0)]
-  | .copy dst src n s => seq far ft (copyBytes X dst src n) s
+  | .copy dst src n al s => seq far ft (copyBytes X dst src n al) s
   | .ldf d off s => seq far ft (withOff X (reg Stk.tp) off fun r i => .load (ldw X) (reg d) r i) s
   | .stf off a s => seq far ft (withOff X (reg Stk.tp) off fun r i => .store (stw X) r (reg a) i) s
   -- the status is in `a0` already
@@ -379,7 +404,7 @@ def isRet : Stk.Instr → Bool
 
 /-- The successors of an instruction. -/
 def succs : Stk.Instr → List Node
-  | .jump _ s | .alloc _ s | .op _ s | .copy _ _ _ s | .ldf _ _ s | .stf _ _ s => [s]
+  | .jump _ s | .alloc _ s | .op _ s | .copy _ _ _ _ s | .ldf _ _ s | .stf _ _ s => [s]
   | .cond _ s1 s2 => [s1, s2]
   | .jumpTable _ cases dflt => dflt :: cases.map (·.2)
   | .ret .. | .exit | .unreachable => []
@@ -446,7 +471,7 @@ def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : S
   | .ret _ t => t != some Stk.sp
   | .ldf d off _ => d != Stk.tp && d != Stk.gp && inFrame S off (dm.sizeofPointer)
   | .stf off _ _ => inFrame S off (dm.sizeofPointer)
-  | .copy dst src n _ =>
+  | .copy dst src n _ _ =>
     (match dst, src with
       | .slot _, _ | _, .slot _ | .mem .., .mem .. => false
       | .buf a, .buf b | .frame a, .frame b => apart a b n

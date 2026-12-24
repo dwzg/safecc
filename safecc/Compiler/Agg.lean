@@ -23,8 +23,12 @@ see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
   successors' kinds are at least what it leads to. Only the check matters
   for correctness.
 * **Copies.** Loading a struct into a location, storing one from it, and
-  moving one between a register and another location become `copy`
-  instructions (§6.5.16.1p2); a move of a word stays a move.
+  moving one between locations become `copy` instructions (§6.5.16.1p2); a
+  move of a word stays a move. A `copy` says what its addresses are
+  multiples of: for an object, the alignment of its type, since the C
+  semantics makes a misaligned lvalue undefined (§6.3.2.3p7); the buffers
+  are multiples of 16 apart, and so are frames, whose slots take multiples
+  of 8 bytes (`safecc.Compiler.Frame`).
 * **Calls.** A struct argument or result travels in the buffer of its
   register. A call checks that the function has the call's type
   (§6.5.2.2p9), so the caller knows the kinds of the callee's parameters
@@ -263,7 +267,10 @@ end Analysis
 
 section Translation
 
-variable (sz : CType → Nat) (Z : Nat)
+variable (sz al : CType → Nat) (Z : Nat)
+
+/-- What the buffers and the stack slots are multiples of. -/
+def slotAlign : Nat := 8
 
 /-- Where the struct value in location `l` lives: its register's buffer, or
 the stack slot. -/
@@ -273,27 +280,34 @@ def place (l : Nat) : Place := if l < 32 then .buf (l * Z) else .slot l
 def trInstr (K : KMap) : Instr → Instr
   | .op (.mv d s) nx =>
     match K.get s with
-    | .agg n => .copy (place Z d) (place Z s) n nx
+    | .agg n => .copy (place Z d) (place Z s) n slotAlign nx
     | _ => .op (.mv d s) nx
   | .op (.load d t a off) nx =>
-    if isComposite t then .copy (place Z d) (.mem a off) (sz t) nx else .op (.load d t a off) nx
+    if isComposite t then .copy (place Z d) (.mem a off) (sz t) (min (al t) slotAlign) nx
+    else .op (.load d t a off) nx
   | .op (.store t a off b) nx =>
-    if isComposite t then .copy (.mem a off) (place Z b) (sz t) nx
+    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (min (al t) slotAlign) nx
     else .op (.store t a off b) nx
   | i => i
 
 def trBody (g : Graph) (ks : Array (Option KMap)) : Graph :=
   { g with code := (List.range g.code.size).toArray.map fun n =>
       match ks[n]?.join, g.code[n]? with
-      | some K, some i => trInstr sz Z K i
+      | some K, some i => trInstr sz al Z K i
       | _, some i => i
       | _, none => .unreachable }
 
 end Translation
 
-/-- The size of the largest struct or union type of a program. -/
+/-- The size of the largest struct or union type of a program, rounded up
+to a multiple of 16: the bytes of a buffer. -/
 def maxSize (sz : CType → Nat) (cs : List safecc.C.CompositeDef) : Nat :=
-  cs.foldl (fun n d => max n (sz (.composite d.kind d.tag))) 0
+  (cs.foldl (fun n d => max n (sz (.composite d.kind d.tag))) 0 + 15) / 16 * 16
+
+/-- The alignment of a type on target `t` in a program with composites
+`cs` (§6.2.8); 1 for a type without one. -/
+def alignOf (t : safecc.Target) (cs : List safecc.C.CompositeDef) (ty : CType) : Nat :=
+  ((safecc.C.sizeAlign t.dataModel (Select.tenvOf t.dataModel cs) ty).map (·.2)).getD 1
 
 /-- Whether the function `f` is no `main` that returns a struct value: such
 a `main` would return the integer 0 at its end (§5.1.2.2.3), which is no
@@ -310,6 +324,6 @@ def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program 
   match prog.funs.find? fun f => !(mainOk prog.main f && check sz Z f (kinds sz f)) with
   | some f => .error s!"agg: the struct values of {f.name} do not fit the check"
   | none => .ok { prog with funs := prog.funs.map fun f =>
-      { f with body := trBody sz Z f.body (kinds sz f) } }
+      { f with body := trBody sz (alignOf t prog.composites) Z f.body (kinds sz f) } }
 
 end safecc.Compiler.Agg

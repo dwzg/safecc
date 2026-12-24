@@ -307,11 +307,11 @@ theorem le_width (g : Stk.Graph) : 32 ≤ Agg.width g := by
 
 /-! ## Functions -/
 
-variable (sz : CType → Nat) (Z : Nat)
+variable (sz al : CType → Nat) (Z : Nat)
 
 /-- The translation of a function. -/
 def trFun (f : Stk.FunDef) : Stk.FunDef :=
-  { f with body := Agg.trBody sz Z f.body (Agg.kinds sz f) }
+  { f with body := Agg.trBody sz al Z f.body (Agg.kinds sz f) }
 
 /-- A function whose kinds pass the check, in a program whose `main` is
 `mn`. -/
@@ -320,11 +320,11 @@ def Ok (mn : Ident) (f : Stk.FunDef) : Prop :=
 
 /-- The context of the translated program. -/
 def tctx (ctx : Ctx Stk.Graph) : Ctx Stk.Graph :=
-  { ctx with funcs := ctx.funcs.map fun e => (e.1, trFun sz Z e.2) }
+  { ctx with funcs := ctx.funcs.map fun e => (e.1, trFun sz al Z e.2) }
 
-variable {sz Z} {mn : Ident}
+variable {sz al Z} {mn : Ident}
 
-theorem trFun_type (f : Stk.FunDef) : (trFun sz Z f).type = f.type := rfl
+theorem trFun_type (f : Stk.FunDef) : (trFun sz al Z f).type = f.type := rfl
 
 /-- A function that ends without a value returns none, if its type is a
 struct type (§6.9.1p12). -/
@@ -408,7 +408,7 @@ theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {K : KMap}
 /-- The translated function's instruction at a reached node. -/
 theorem trFun_code {f : Stk.FunDef} {n : Nat} {K : KMap} {i : Stk.Instr}
     (hn : (Agg.kinds sz f)[n]?.join = some K) (hi : f.body.code[n]? = some i) :
-    (trFun sz Z f).body.code[n]? = some (Agg.trInstr sz Z K i) := by
+    (trFun sz al Z f).body.code[n]? = some (Agg.trInstr sz al Z K i) := by
   have hlt := (Array.getElem?_eq_some_iff.1 hi).1
   simp only [trFun, Agg.trBody, Array.getElem?_map, List.getElem?_toArray,
     List.getElem?_range hlt, Option.map_some, hn, hi]

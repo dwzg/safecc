@@ -22,12 +22,12 @@ open StackProof (rbind_def rbind_ok rbind_of rpure_ok)
 
 section States
 
-variable (sz : CType → Nat) (Z : Nat) (mn : Ident) (top : Nat)
+variable (sz al : CType → Nat) (Z : Nat) (mn : Ident) (top : Nat)
 
 /-- A suspended activation `a` of the source and `A` of the target, whose
 call returns a result of kind `rk`. -/
 def FR (a A : Stk.Activation) (rk : Kind) : Prop :=
-  A.fd = trFun sz Z a.fd ∧ A.pc = a.pc ∧ Ok sz Z mn a.fd ∧
+  A.fd = trFun sz al Z a.fd ∧ A.pc = a.pc ∧ Ok sz Z mn a.fd ∧
     ∃ K, (Agg.kinds sz a.fd)[a.pc]?.join = some K ∧
       (∀ l < 32, l ≠ Stk.gp → Kind.le ((retKinds rk).get l) (K.get l) = true) ∧
       SLs K a.slots A.slots
@@ -36,31 +36,31 @@ def FR (a A : Stk.Activation) (rk : Kind) : Prop :=
 inductive SK : Kind → List Stk.Activation → List Stk.Activation → Prop
   | nil : SK .word [] []
   | cons {a A : Stk.Activation} {rk : Kind} {stk STK : List Stk.Activation} :
-      FR sz Z mn a A rk → SK (Agg.kindOf sz a.fd.ret) stk STK → SK rk (a :: stk) (A :: STK)
+      FR sz al Z mn a A rk → SK (Agg.kindOf sz a.fd.ret) stk STK → SK rk (a :: stk) (A :: STK)
 
 /-- The states, with the target memory `MT`. -/
 inductive SS (MT : Raw.Mem) : Stk.State → Stk.State → Prop
   | run {a : Stk.Activation} {K : KMap} {R RT ST : Raw.Regs} {stk STK : List Stk.Activation} :
       Ok sz Z mn a.fd → (Agg.kinds sz a.fd)[a.pc]?.join = some K → RR Z top MT K R RT →
-      SLs K a.slots ST → SK sz Z mn (Agg.kindOf sz a.fd.ret) stk STK →
-      SS MT (.run a R stk) (.run { fd := trFun sz Z a.fd, pc := a.pc, slots := ST } RT STK)
+      SLs K a.slots ST → SK sz al Z mn (Agg.kindOf sz a.fd.ret) stk STK →
+      SS MT (.run a R stk) (.run { fd := trFun sz al Z a.fd, pc := a.pc, slots := ST } RT STK)
   | call {fty r : CType} {ps : List CType} {va : Bool} {fv : Raw.Val} {R RT : Raw.Regs}
       {stk STK : List Stk.Activation} {fv' : Raw.Val} :
       fty = .function r ps va → (fv.isWord = true → fv' = fv) →
       RR Z top MT (Agg.entryKinds sz 32 ps) R RT →
-      SK sz Z mn (Agg.kindOf sz r) stk STK → SS MT (.call fty fv R stk) (.call fty fv' RT STK)
+      SK sz al Z mn (Agg.kindOf sz r) stk STK → SS MT (.call fty fv R stk) (.call fty fv' RT STK)
   | ret {rk : Kind} {R RT : Raw.Regs} {stk STK : List Stk.Activation} :
-      RR Z top MT (retKinds rk) R RT → SK sz Z mn rk stk STK → SS MT (.ret R stk) (.ret RT STK)
+      RR Z top MT (retKinds rk) R RT → SK sz al Z mn rk stk STK → SS MT (.ret R stk) (.ret RT STK)
 
 /-- The states with their memories. -/
 def SR (s : Stk.State × Raw.Mem) (t : Stk.State × Raw.Mem) : Prop :=
-  Fits top s.2 ∧ (∃ B, t.2 = mixB top s.2 B) ∧ SS sz Z mn top t.2 s.1 t.1
+  Fits top s.2 ∧ (∃ B, t.2 = mixB top s.2 B) ∧ SS sz al Z mn top t.2 s.1 t.1
 
 end States
 
 /-! ## Buffers -/
 
-variable {sz : CType → Nat} {Z top : Nat}
+variable {sz al : CType → Nat} {Z top : Nat}
 
 /-- The registers' relation reads the target memory only from `top` up. -/
 theorem RR.high {MT MT' : Raw.Mem} {K : KMap} {R RT : Raw.Regs} (h : RR Z top MT K R RT)

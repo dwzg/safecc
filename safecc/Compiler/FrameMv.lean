@@ -30,8 +30,8 @@ theorem noAgg_get {R : Raw.Regs} (h : Stk.noAgg R = true) {l : Nat} (hl : l < 32
 
 /-- A copy between two places of the frame. -/
 theorem step_copy_frame {c : Ctx Stk.Graph} {A : Stk.Activation} {RT : Raw.Regs}
-    {STK : List Stk.Activation} {MT : Raw.Mem} {od os : Int} {n nx : Nat}
-    (hc : A.fd.body.code[A.pc]? = some (.copy (.frame od) (.frame os) n nx))
+    {STK : List Stk.Activation} {MT : Raw.Mem} {od os : Int} {n al nx : Nat}
+    (hc : A.fd.body.code[A.pc]? = some (.copy (.frame od) (.frame os) n al nx))
     {T ad as : Nat} (hT : RT Stk.tp = .int T) (hTX : T < 2 ^ Raw.xlen c)
     (hd : (T : Int) + od = ad) (hdX : ad < 2 ^ Raw.xlen c)
     (hs : (T : Int) + os = as) (hsX : as < 2 ^ Raw.xlen c) :
@@ -123,7 +123,7 @@ theorem sim_mv (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
       have hinx := slot_in (ctx := ctx) (r := r) (b := b) (show 32 ≤ x by omega) hlx
       have hcode := code_TA' (ctx := ctx) (r := r) (j := 0) hc
         (f := fun _ => .copy (.frame ((lay ctx r a.fd).off d)) (.frame ((lay ctx r a.fd).off x))
-          (lay ctx r a.fd).room (node s)) (by simp [trInstr, hd, hx])
+          (lay ctx r a.fd).room 8 (node s)) (by simp [trInstr, hd, hx])
       have e1 := step_copy_frame (c := fctx ctx r) (STK := STK) (MT := mixB FB M F) hcode
         hT hB (slot_addr b a.fd d) (by show _ < 2 ^ Raw.xlen ctx; omega)
         (slot_addr b a.fd x) (by show _ < 2 ^ Raw.xlen ctx; omega)
