@@ -1042,7 +1042,7 @@ def peff (m : FMem) : Ast.Expr → Except Err FMem
     let m1 ← peff m a
     peff m1 b
   | .cond c a b =>
-    if (qty dm σ (.cond c a b)).isSome then (qdisc dm σ callF m (.cond c a b)).map fun p => p.2.1
+    if condConv dm σ c a b then (qdisc dm σ callF m (.cond c a b)).map fun p => p.2.1
     else do
       let (x, m1) ← pcval dm σ callF m c
       if x != 0 then peff m1 a else peff m1 b

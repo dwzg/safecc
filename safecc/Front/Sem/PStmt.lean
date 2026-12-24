@@ -42,6 +42,15 @@ def pcval (m : Mem) (c : Ast.Expr) : Except Err (Int × Mem) := do
     pure (x.toInt, m2)
   | v => pure (v.toInt, m')
 
+/-- Whether a conditional operator with a value of the fragment converts one
+of its operands to the type of the result (§6.5.15p5, p6): the operand has
+another type (§6.3.2.1p2, for an lvalue). A conversion uses the value of the
+operand (§6.3p1). -/
+def condConv (c a b : Ast.Expr) : Bool :=
+  match (qty dm σ (.cond c a b)).map Cl.vt with
+  | some t => !(decide ((qty dm σ a).map Cl.vt = some t) && decide ((qty dm σ b).map Cl.vt = some t))
+  | none => false
+
 /-- The memory after an expression evaluated as a void expression, for its
 side effects (§6.8.3p2, §6.3.2.2p1), or how its evaluation fails:
 - a cast to `void` evaluates its operand so (§6.5.4p2), and an expression
@@ -49,10 +58,13 @@ side effects (§6.8.3p2, §6.3.2.2p1), or how its evaluation fails:
 - the comma operator evaluates both operands so, the left one first, with a
   sequence point between them (§6.5.17p2): the value of the right one, which
   is that of the operator, is discarded too;
-- a conditional operator that has no value of the fragment, as one with two
-  operands of type `void` (§6.5.15p3, p5), evaluates its first operand and,
-  after a sequence point, one of the others (§6.5.15p4), so: the second if
-  the first compares unequal to 0, the third if it compares equal (`pcval`);
+- a conditional operator evaluates its first operand and, after a sequence
+  point, one of the others (§6.5.15p4), so: the second if the first compares
+  unequal to 0, the third if it compares equal (`pcval`). The value of that
+  operand is the operator's, and is discarded too, so a function that it
+  calls may end without one (§6.9.1p12). But where the operator converts one
+  of the two operands to its type (`condConv`), the conversion uses the
+  value, and it is evaluated as another expression is;
 - another expression as `qdisc` says. -/
 def peff (m : Mem) : Ast.Expr → Except Err Mem
   | .cast tn e =>
@@ -62,7 +74,7 @@ def peff (m : Mem) : Ast.Expr → Except Err Mem
     let m1 ← peff m a
     peff m1 b
   | .cond c a b =>
-    if (qty dm σ (.cond c a b)).isSome then (qdisc dm σ m (.cond c a b)).map fun p => p.2.1
+    if condConv dm σ c a b then (qdisc dm σ m (.cond c a b)).map fun p => p.2.1
     else do
       let (x, m1) ← pcval dm σ m c
       if x != 0 then peff m1 a else peff m1 b
