@@ -18,7 +18,7 @@ open Sel (Op)
 open Agg (Kind KMap)
 open StackProof (rbind_def rbind_ok rbind_of rpure_ok)
 
-variable {sz : CType → Nat} {Z top : Nat} {mn : Ident}
+variable {sz al : CType → Nat} {Z top : Nat} {mn : Ident}
 
 /-! ## The stack pointer -/
 
@@ -75,13 +75,13 @@ theorem ss_next {fd : Stk.FunDef} {nx : Nat} {K' Ks : KMap} {MT : Raw.Mem}
     {R RT sl ST : Raw.Regs} {stk STK : List Stk.Activation} (hok : Ok sz Z mn fd)
     (hn : (Agg.kinds sz fd)[nx]?.join = some Ks) (hle : K'.le Ks = true)
     (hR : RR Z top MT K' R RT) (hS : SLs K' sl ST)
-    (hSK : SK sz Z mn (Agg.kindOf sz fd.ret) stk STK) :
-    SS sz Z mn top MT (.run { fd, pc := nx, slots := sl } R stk)
-      (.run { fd := trFun sz Z fd, pc := nx, slots := ST } RT STK) :=
+    (hSK : SK sz al Z mn (Agg.kindOf sz fd.ret) stk STK) :
+    SS sz al Z mn top MT (.run { fd, pc := nx, slots := sl } R stk)
+      (.run { fd := trFun sz al Z fd, pc := nx, slots := ST } RT STK) :=
   .run (a := { fd, pc := nx, slots := sl }) hok hn
     (hR.mono fun l _ _ => KMap.le_get hle l) (hS.mono fun l _ => KMap.le_get hle l) hSK
 
-theorem xlen_tctx {ctx : Ctx Stk.Graph} : Raw.xlen (tctx sz Z ctx) = Raw.xlen ctx := rfl
+theorem xlen_tctx {ctx : Ctx Stk.Graph} : Raw.xlen (tctx sz al Z ctx) = Raw.xlen ctx := rfl
 
 theorem lookup_mem {cases : List (Nat × Nat)} {x n : Nat} (h : cases.lookup x = some n) :
     n ∈ cases.map (·.2) := by
@@ -143,7 +143,7 @@ theorem leaveV_word {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) {t : Option R
     | undef => rfl
 
 theorem leaveV_tctx (ctx : Ctx Stk.Graph) (fd : Stk.FunDef) (t : Option Raw.Val) :
-    leaveV (tctx sz Z ctx) (trFun sz Z fd) t = leaveV ctx fd t := rfl
+    leaveV (tctx sz al Z ctx) (trFun sz al Z fd) t = leaveV ctx fd t := rfl
 
 theorem succ_ret {ret : CType} {K : KMap} {n x : Nat}
     {ss : List (Cfg.Node × KMap)} (h : Agg.succKinds sz ret K (.ret n (some x)) = some ss) :
@@ -411,7 +411,7 @@ theorem step_eval {fd : Stk.FunDef} {K K' Ks : KMap} {R RT slots ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {B : Nat → UInt8} {s' : Stk.State}
     {o : Op} {nx : Nat}
     (hok : Ok sz Z mn fd) (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K slots ST)
-    (hSK : SK sz Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
+    (hSK : SK sz al Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
     (hKs : (Agg.kinds sz fd)[nx]?.join = some Ks) (hle : K'.le Ks = true)
     (hgp : ∀ l, l ∈ Allocate.Op.uses o ∨ o.dest = some l → l ≠ Stk.gp)
     (hmv : ∀ d s, o ≠ .mv d s)
@@ -421,16 +421,16 @@ theorem step_eval {fd : Stk.FunDef} {K K' Ks : KMap} {R RT slots ST : Raw.Regs}
     (h : (Raw.Op.eval ctx [] (Raw.view R slots) o >>= fun v =>
       pure (Stk.State.run { fd, pc := nx, slots := (Raw.setDest R slots o.dest v).2 }
         (Raw.setDest R slots o.dest v).1 stk)) M = .ok (s', M')) :
-    ∃ S' MT', (Raw.Op.eval (tctx sz Z ctx) [] (Raw.view RT ST) o >>= fun v =>
+    ∃ S' MT', (Raw.Op.eval (tctx sz al Z ctx) [] (Raw.view RT ST) o >>= fun v =>
       pure (Stk.State.run
-        { fd := trFun sz Z fd, pc := nx, slots := (Raw.setDest RT ST o.dest v).2 }
+        { fd := trFun sz al Z fd, pc := nx, slots := (Raw.setDest RT ST o.dest v).2 }
         (Raw.setDest RT ST o.dest v).1 STK)) (mixB top M B) = .ok (S', MT') ∧
-      SR sz Z mn top (s', M') (S', MT') := by
+      SR sz al Z mn top (s', M') (S', MT') := by
   obtain ⟨v, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
-  have e1 : Raw.Op.eval (tctx sz Z ctx) [] (Raw.view RT ST) o =
+  have e1 : Raw.Op.eval (tctx sz al Z ctx) [] (Raw.view RT ST) o =
       Raw.Op.eval ctx [] (Raw.view RT ST) o :=
-    StackProof.eval_ctx ctx (tctx sz Z ctx) rfl rfl rfl rfl rfl [] _ o
+    StackProof.eval_ctx ctx (tctx sz al Z ctx) rfl rfl rfl rfl rfl [] _ o
   have h1' := eval_regs ctx [] h1 hmv hst
     (fun l hl hv => view_eq hR hS (hgp l (.inl hl)) hv)
   have hlow := low_eval (top := top) ctx [] (Raw.view RT ST) o
@@ -459,17 +459,17 @@ theorem step_eval {fd : Stk.FunDef} {K K' Ks : KMap} {R RT slots ST : Raw.Regs}
 theorem step_mv {fd : Stk.FunDef} {K Ks : KMap} {R RT slots ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M : Raw.Mem} {B : Nat → UInt8} {d x nx : Nat}
     (hok : Ok sz Z mn fd) (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K slots ST)
-    (hSK : SK sz Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
+    (hSK : SK sz al Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
     (hKs : (Agg.kinds sz fd)[nx]?.join = some Ks) (hle : (K.set d (K.get x)).le Ks = true)
     (hd : d ≠ Stk.gp)
     (hl : d < 32 → LR Z top (mixB top M B) d (K.get x) (Raw.view R slots x)
       (Raw.view RT ST x))
     (hsl : 32 ≤ d → SL (K.get x) (Raw.view R slots x) (Raw.view RT ST x)) :
-    ∃ S' MT', (Raw.Op.eval (tctx sz Z ctx) [] (Raw.view RT ST) (.mv d x) >>= fun v =>
+    ∃ S' MT', (Raw.Op.eval (tctx sz al Z ctx) [] (Raw.view RT ST) (.mv d x) >>= fun v =>
       pure (Stk.State.run
-        { fd := trFun sz Z fd, pc := nx, slots := (Raw.setDest RT ST (some d) v).2 }
+        { fd := trFun sz al Z fd, pc := nx, slots := (Raw.setDest RT ST (some d) v).2 }
         (Raw.setDest RT ST (some d) v).1 STK)) (mixB top M B) = .ok (S', MT') ∧
-      SR sz Z mn top (Stk.State.run
+      SR sz al Z mn top (Stk.State.run
           ⟨fd, nx, (Raw.setDest R slots (some d) (some (Raw.view R slots x))).2⟩
           (Raw.setDest R slots (some d) (some (Raw.view R slots x))).1 stk, M)
         (S', MT') := by
@@ -489,11 +489,11 @@ section Run
 
 variable {ctx : Ctx Stk.Graph}
 
-variable (sz Z top mn ctx) in
+variable (sz al Z top mn ctx) in
 /-- A step of the target from `S` with memory `MT` to a state related to
 the source's `s'` with memory `M'`. -/
 def Post (s' : Stk.State) (M' : Raw.Mem) (S : Stk.State) (MT : Raw.Mem) : Prop :=
-  ∃ S' MT', Stk.step (tctx sz Z ctx) S MT = .ok (S', MT') ∧ SR sz Z mn top (s', M') (S', MT')
+  ∃ S' MT', Stk.step (tctx sz al Z ctx) S MT = .ok (S', MT') ∧ SR sz al Z mn top (s', M') (S', MT')
 
 /-! ## Calls -/
 
@@ -572,13 +572,13 @@ theorem step_run
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {B : Nat → UInt8} {s' : Stk.State}
     (hok : Ok sz Z ctx.mainName a.fd) (hK : (Agg.kinds sz a.fd)[a.pc]?.join = some K)
     (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K a.slots ST)
-    (hSK : SK sz Z ctx.mainName (Agg.kindOf sz a.fd.ret) stk STK) (hf : Fits top M)
+    (hSK : SK sz al Z ctx.mainName (Agg.kindOf sz a.fd.ret) stk STK) (hf : Fits top M)
     (h : Stk.step ctx (.run a R stk) M = .ok (s', M')) :
-    Post sz Z top ctx.mainName ctx s' M'
-      (.run { fd := trFun sz Z a.fd, pc := a.pc, slots := ST } RT STK) (mixB top M B) := by
+    Post sz al Z top ctx.mainName ctx s' M'
+      (.run { fd := trFun sz al Z a.fd, pc := a.pc, slots := ST } RT STK) (mixB top M B) := by
   obtain ⟨i, hi, hlen, hfit, hkept, ss, hss, hsucc⟩ := hok.node hK
   have hgp := hok.noGp hi
-  have hcode := trFun_code (Z := Z) hK hi
+  have hcode := trFun_code (al := al) (Z := Z) hK hi
   dsimp only [Stk.step] at h
   rw [hi] at h
   dsimp only at h
@@ -599,7 +599,7 @@ theorem step_run
     obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
     obtain ⟨rfl, rfl⟩ := rpure_ok h2
     obtain ⟨p, hp, hpn, rfl, rfl⟩ := free_ok h1
-    rw [rbind_of (StackProof.free_eq (ctx' := tctx sz Z ctx) (hsp.trans hp) hpn _)]
+    rw [rbind_of (StackProof.free_eq (ctx' := tctx sz al Z ctx) (hsp.trans hp) hpn _)]
     refine ⟨_, _, rfl, fits_autoLo hf _, ⟨B, mixB_autoLo _ _ _⟩, ?_⟩
     exact ss_next hok hKs hle ((hR.sp hspw _).high fun _ _ => rfl) hS hSK
   | alloc n nx =>
@@ -720,8 +720,8 @@ theorem step_run
           · exact h.2.2.2
           · rw [h.2.2]; exact h.2.1
       rw [rbind_of (leave_eq _ _ _ _ hsok)] at h2
-      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz Z ctx) (hsp.trans hp) hpn _),
-        rbind_of (leave_eq _ (trFun sz Z a.fd) _ _ fun bs hb => by cases htna _ hb), leaveV_tctx]
+      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz al Z ctx) (hsp.trans hp) hpn _),
+        rbind_of (leave_eq _ (trFun sz al Z a.fd) _ _ fun bs hb => by cases htna _ hb), leaveV_tctx]
       obtain ⟨rfl, rfl⟩ := rpure_ok h2
       refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, .ret (rk := Agg.kindOf sz a.fd.ret)
         ⟨?_, fun l hl hg => ?_⟩ hSK⟩
@@ -798,7 +798,7 @@ theorem step_run
         obtain ⟨fv, M1, h1, h⟩ := rbind_ok h
         obtain ⟨rfl, rfl⟩ := rpure_ok h
         obtain ⟨rfl, hfv⟩ := Raw.callee_ok ctx h1
-        obtain ⟨fv', h1', hfw⟩ : ∃ fv', Raw.callee (tctx sz Z ctx) (Raw.view RT ST) f
+        obtain ⟨fv', h1', hfw⟩ : ∃ fv', Raw.callee (tctx sz al Z ctx) (Raw.view RT ST) f
             (mixB top M' B) = .ok (fv', mixB top M' B) ∧ (fv.isWord = true → fv' = fv) := by
           cases f with
           | tmp u =>
@@ -830,11 +830,11 @@ theorem step_run
         cases ek : K.get x with
         | agg n =>
           simp only [Agg.trInstr, ek]
-          obtain ⟨bs, hv, hbl, hrd⟩ := read_src (tctx sz Z ctx) hR hS hx ek
+          obtain ⟨bs, hv, hbl, hrd⟩ := read_src (tctx sz al Z ctx) hR hS hx ek
           rw [rbind_of hrd]
           rw [ek] at hfit' hle
           obtain ⟨w, MT', hw, hB', hRR, hSL⟩ :=
-            write_dest (tctx sz Z ctx) hR hS hv hd hdl hfit' hbl
+            write_dest (tctx sz al Z ctx) hR hS hv hd hdl hfit' hbl
           rw [rbind_of hw]
           exact ⟨_, _, rfl, hf, hB', ss_next hok hKs hle hRR hSL hSK⟩
         | word =>
@@ -883,21 +883,21 @@ theorem step_run
         have hadd := view_eq hR hS hx hwd
         obtain ⟨w, M2, h3, h4⟩ := rbind_ok h1
         obtain ⟨rfl, rfl⟩ := rpure_ok h4
-        obtain ⟨n, al, hsa, hca, rfl, rfl⟩ := loadVal_agg h3
+        obtain ⟨n, _, hsa, hca, rfl, rfl⟩ := loadVal_agg h3
         have hs := hsz _ _ _ hsa
         have hkd : Agg.kindOf sz (.composite kd tag) = .agg n := by
           simp [Agg.kindOf, hs]
         rw [hkd] at hfit' hle
         rw [hs]
         have hbnd := fits_access hf hca
-        have hma : Stk.memAddr (tctx sz Z ctx) (Raw.view RT ST) ad off =
+        have hma : Stk.memAddr (tctx sz al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
-        rw [rbind_of (readPlace_mem (tctx sz Z ctx) (by rw [hadd]; exact hwd)
+        rw [rbind_of (readPlace_mem (tctx sz al Z ctx) (by rw [hadd]; exact hwd)
             (by rw [mixB_canAccess, hma]; exact hca)),
           hma, mixB_read hbnd]
         obtain ⟨w, MT', hw, hB', hRR, hSL⟩ :=
-          write_dest (tctx sz Z ctx) hR hS (bs := M'.read
+          write_dest (tctx sz al Z ctx) hR hS (bs := M'.read
             (Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off)) n)
             (.inr rfl) hd hdl hfit' (by simp [Raw.Mem.read])
         rw [rbind_of hw]
@@ -935,21 +935,21 @@ theorem step_run
         have hadd := view_eq hR hS hx hwd
         obtain ⟨u, M2, h3, h4⟩ := rbind_ok h1
         obtain ⟨rfl, rfl⟩ := rpure_ok h4
-        obtain ⟨n, al, bs, hsa, hv, hbl, hca, rfl⟩ := storeVal_agg h3
+        obtain ⟨n, _, bs, hsa, hv, hbl, hca, rfl⟩ := storeVal_agg h3
         have hs := hsz _ _ _ hsa
         rw [hs]
         have hbnd := fits_access hf hca
         have hkb : K.get b = .agg n := by
           simp only [hc, Bool.true_and, bne_iff_ne, ne_eq, Decidable.not_not] at hok2
           rw [hok2]; simp [Agg.kindOf, hs]
-        obtain ⟨bs', hv', hbl', hrd⟩ := read_src (tctx sz Z ctx) hR hS hb hkb
+        obtain ⟨bs', hv', hbl', hrd⟩ := read_src (tctx sz al Z ctx) hR hS hb hkb
         rw [hv] at hv'
         rcases hv' with hv' | hv' <;> cases hv'
         rw [rbind_of hrd]
-        have hma : Stk.memAddr (tctx sz Z ctx) (Raw.view RT ST) ad off =
+        have hma : Stk.memAddr (tctx sz al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
-        rw [rbind_of (writePlace_mem (tctx sz Z ctx) (by rw [hadd]; exact hwd)
+        rw [rbind_of (writePlace_mem (tctx sz al Z ctx) (by rw [hadd]; exact hwd)
           (by rw [mixB_canAccess, hma, hbl]; exact hca)), hma, mixB_write (by omega)]
         refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, ?_⟩
         exact ss_next hok hKs hle (hR.high fun x hx => mixB_bytes_high x hx) hS hSK
