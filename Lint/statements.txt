@@ -97,6 +97,7 @@ theorem safecc.Safe.checked_fault
 theorem safecc.Safe.elabUnit_compileChecked_exit_src
 theorem safecc.Safe.elabUnit_compileBounded
 theorem safecc.Safe.elabUnit_compileBounded_init
+theorem safecc.Safe.driver_compileBounded_fp
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Elab.Fp.evalInt
