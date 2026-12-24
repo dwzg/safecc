@@ -188,7 +188,7 @@ theorem convertTo_intS {v : EV} {k kr : IntKind} (ht : v.t = .int kr) (x : Optio
     (s : Elab.St) : convertTo (.int k) { v with src := x } w s = .ok (Elab.toKind k v, s) :=
   convertTo_int (v := { v with src := x }) ht w s
 
-theorem assignOpEV_int {step place : Bool} {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
+theorem assignOpEV_int {step : LvWay} {place : Bool} {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
     {lk rk : IntKind} (ht : l.t = .int lk) (hl : l.lv = true) (htm : l.temp = false)
     (hb : l.bits = none) (hv : l.volatile = false) (hr : r.t = .int rk)
     (h : assignOpEV op post l r step place s = .ok (v0, s1)) :

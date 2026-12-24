@@ -68,6 +68,20 @@ theorem ProgOk.withFuns {ld : Bool} {p : Program} (h : ProgOk ld p) {hs : List F
     rw [List.all_append, h1.2, Bool.and_true, List.all_eq_true]
     exact hh
 
+/-- A program that `elabUnits` gives has the structure that holds a `long
+double` where it needs it. -/
+theorem elabUnits_ldOk {dm : DataModel} {tus : List (String × Ast.TransUnit)} {guard : Bool}
+    {p0 : Program} {used : List String} (h0 : Elab.elabUnits dm tus guard = .ok (p0, used)) :
+    ldOk p0 used = true := by
+  unfold Elab.elabUnits at h0
+  simp only [bind, Except.bind] at h0
+  split at h0
+  · cases h0
+  split at h0
+  · cases h0
+  cases h0
+  exact withLd_ok _ _
+
 /-- **What `elabProgram` gives** is the core program with the functions it
 uses in front, and the floating types replaced. -/
 theorem elabProgram_eq {t : Target} {tus : List (String × Ast.TransUnit)} {guard : Bool}
@@ -76,10 +90,7 @@ theorem elabProgram_eq {t : Target} {tus : List (String × Ast.TransUnit)} {guar
     prog = coreProgram (withFuns (needed used) p0) ∧ ∃ ld, ProgOk ld (withFuns (needed used) p0) := by
   unfold Elab.elabProgram at h
   simp only [h0, bind, Except.bind] at h
-  split at h
-  · cases h
-  rename_i hok
-  obtain ⟨ld, hp⟩ := ldOk_progOk (by simpa using hok)
+  obtain ⟨ld, hp⟩ := ldOk_progOk (elabUnits_ldOk h0)
   refine ⟨?_, ld, hp.withFuns fun f hf => funs_noLd f (needed_sub f hf)⟩
   rw [coreProgram_withFuns fun f hf => coreFun_funs f (needed_sub f hf)]
   split at h

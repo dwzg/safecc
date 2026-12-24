@@ -38,6 +38,24 @@ structure Leaf where
   val : Expr
   pick : Option Nat := none
   bits : Option (Nat × Nat) := none
+  /-- The expression of the source that gives the value, if one does. -/
+  src : Option Ast.Expr := none
+
+/-- The constant that the leaf gives its scalar in an object with static
+storage duration, if its expression is built from constants (`Sem.trCst`,
+§6.6p2, §6.7.9p4). -/
+def Leaf.cst (dm : DataModel) (ec : String → Option Int) (l : Leaf) : Option Sem.CstV :=
+  l.src.bind (Sem.trCst dm ec l.ty)
+
+/-- The items of a constant at the offset `off` (§6.7.9p4): of a floating
+value, the integer of its encoding (`Fp`), and of a `long double` its two
+halves, the low one first (`Fp.ldDef`). -/
+def cstItems (off : Nat) : Sem.CstV → List InitItem
+  | .int k x => [.int off k x]
+  | .flt .float b => [.int off .uint b]
+  | .flt .double b => [.int off .ullong b]
+  | .flt .longDouble b =>
+    [.int off .ullong (b % 2 ^ 64 : Nat), .int (off + 8) .ullong (b / 2 ^ 64 : Nat)]
 
 /-- The bytes of the object that a leaf is for: the offset of the first
 and their number. -/
@@ -198,7 +216,7 @@ def zeroOf (t : CType) : E Expr :=
   -- positive zero: the encoding 0
   | .float .float => pure (.intConst .uint 0)
   | .float .double => pure (.intConst .ullong 0)
-  | .float .longDouble => ldConst 0
+  | .float .longDouble => pure (ldConst 0)
   | _ => err s!"elaboration: the zero of the type {t}"
 
 /-- Whether an object of type `t` has bit-fields, at any depth. -/
@@ -347,6 +365,8 @@ have values (`staticItems`), and the completed type. -/
 def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
   let (leaves, _) ← resolveUnions leaves
   let dm := (← get).dm
+  let s ← get
+  let ec := s.ecs
   let mut items : List InitItem := []
   -- the bytes that hold bit-fields: by offset, their value
   let mut bytes : List (Nat × Nat) := []
@@ -368,6 +388,9 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
       err "the initializer of an object with static storage duration is not a constant \
         expression (C17 6.7.9p4)"
     | none, _, _ => pure ()
+    if let some c := l.cst dm ec then
+      items := items ++ cstItems l.off c
+      continue
     match l.ty, ← cval l.val with
     | .int k, some (.int _ v) => items := items ++ [.int l.off k v]
     -- a floating value is the integer of its encoding (`Fp`)
@@ -389,11 +412,12 @@ the list, which takes time quadratic in the number of items.
 `staticItemsFast` puts it at the front and reverses the list at the end. -/
 
 /-- What a leaf adds in `staticItemsC`, with the items in reverse order. -/
-def staticItem (dm : DataModel) (l : Leaf) (s : List InitItem × List (Nat × Nat)) :
+def staticItem (dm : DataModel) (ec : String → Option Int) (l : Leaf) (s : List InitItem × List (Nat × Nat)) :
     E (List InitItem × List (Nat × Nat)) := do
   let c ← cval l.val
   -- what a leaf that is no bit-field adds
   let whole : E (List InitItem × List (Nat × Nat)) := do
+    if let some c := l.cst dm ec then return ((cstItems l.off c).reverse ++ s.1, s.2)
     match l.ty, ← cval l.val with
     | .int k, some (.int _ v) => return (.int l.off k v :: s.1, s.2)
     | .float _, some (.int k v) => return (.int l.off k v :: s.1, s.2)
@@ -432,7 +456,8 @@ def staticItem (dm : DataModel) (l : Leaf) (s : List InitItem × List (Nat × Na
 def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
   let (leaves, _) ← resolveUnions leaves
   let dm := (← get).dm
-  let s ← forIn leaves ([], []) fun l s => return .yield (← staticItem dm l s)
+  let ec := (← get).ecs
+  let s ← forIn leaves ([], []) fun l s => return .yield (← staticItem dm ec l s)
   return ((s.2.reverse.foldl (fun is p => .int p.1 .uchar p.2 :: is) s.1).reverse,
     completeArray t.ty used)
 
@@ -442,9 +467,9 @@ def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List Init
   refine bind_congr fun r => ?_
   obtain ⟨leaves, picks⟩ := r
   dsimp only
-  refine bind_congr fun s => ?_
+  refine bind_congr fun s => bind_congr fun st => ?_
   refine (congrArg (fun x : E (List InitItem × List (Nat × Nat)) => x >>= _) (forIn_image
-    (g := fun l s' => (do return .yield (← staticItem s.dm l s') :
+    (g := fun l s' => (do return .yield (← staticItem s.dm st.ecs l s') :
       E (ForInStep (List InitItem × List (Nat × Nat)))))
     (fun s : List InitItem × List (Nat × Nat) => (s.1.reverse, s.2)) ?_ leaves ([], []))).trans ?_
   · intro l s'
@@ -453,11 +478,19 @@ def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List Init
     split
     · simp only [bind_assoc, pure_bind]
     · simp only [bind_assoc]
-      refine bind_congr fun _ => bind_congr fun c' => ?_
-      split <;> (try split) <;> simp
-    · simp only [bind_assoc]
-      refine bind_congr fun c' => ?_
-      split <;> (try split) <;> simp
+      refine bind_congr fun _ => ?_
+      rcases l.cst s.dm st.ecs with _ | cst
+      rotate_left
+      · simp
+      · simp only [bind_assoc]
+        refine bind_congr fun c' => ?_
+        split <;> (try split) <;> simp
+    · rcases l.cst s.dm st.ecs with _ | cst
+      rotate_left
+      · simp
+      · simp only [bind_assoc]
+        refine bind_congr fun c' => ?_
+        split <;> (try split) <;> simp
   · simp only [bind_assoc, pure_bind]
     refine bind_congr fun s' => ?_
     rw [List.forIn_pure_yield_eq_foldl, pure_bind]

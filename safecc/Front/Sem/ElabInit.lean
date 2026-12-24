@@ -385,13 +385,13 @@ inductive Leaves (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (K 
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = sl.bf →
       LvAt dm σ ctx env lv0 l.lv sl.path → lok dm σ sl.ty sl.e = true →
       objTy σ.tags sl.ty = true → sl.cv = none → sl.pk = none →
-      BitOk dm sl →
+      BitOk dm sl → l.src = some sl.e →
       Leaves dm σ ctx env K lv0 s3 ls sls s' → Leaves dm σ ctx env K lv0 s (l :: ls) (sl :: sls) s'
   | chr {s s' : Elab.St} {l : Leaf} {ls : List Leaf} {sl : LLeaf} {sls : List LLeaf}
       {k : IntKind} {v : Int} :
       sl.cv = some v → sl.ty = .int k → l.val = .intConst k (dm.convert k v) →
       l.off = sl.off → l.ty = sl.ty → l.pick = none → l.bits = none →
-      LvAt dm σ ctx env lv0 l.lv sl.path → sl.pk = none → sl.bf = none →
+      LvAt dm σ ctx env lv0 l.lv sl.path → sl.pk = none → sl.bf = none → l.src = none →
       Leaves dm σ ctx env K lv0 s ls sls s' → Leaves dm σ ctx env K lv0 s (l :: ls) (sl :: sls) s'
   | skip {s s1 s' : Elab.St} {ls : List Leaf} {sls : List LLeaf} :
       PKeeps s s1 → Leaves dm σ ctx env K lv0 s1 ls sls s' → Leaves dm σ ctx env K lv0 s ls sls s'
@@ -403,9 +403,9 @@ theorem Leaves.append {lv0 : Expr} {s1 s2 s3 : Elab.St} {ls1 ls2 : List Leaf}
   induction h1 with
   | nil => exact h2
   | pick e1 e2 e3 e4 e5 e6 _ ih => exact .pick e1 e2 e3 e4 e5 e6 (ih h2)
-  | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
-    exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 (ih h2)
-  | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih => exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 (ih h2)
+  | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 _ ih =>
+    exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 (ih h2)
+  | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih => exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 (ih h2)
   | skip k _ ih => exact .skip k (ih h2)
 
 /-- What the elaboration of the expressions of leaves keeps. -/
@@ -415,10 +415,10 @@ theorem Leaves.keeps (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
   induction h with
   | nil => exact PKeeps.refl _
   | pick _ _ _ _ _ _ _ ih => exact ih ha
-  | leaf hnK e1 e2 e3 _ _ _ _ _ e9 _ _ _ _ _ ih =>
+  | leaf hnK e1 e2 e3 _ _ _ _ _ e9 _ _ _ _ e14 _ ih =>
     have k := leaf_keeps hs hc ihE ha e9 hnK e1 e2 e3
     exact k.trans (ih (ha.keep k))
-  | chr _ _ _ _ _ _ _ _ _ _ _ ih => exact ih ha
+  | chr _ _ _ _ _ _ _ _ _ _ e11 _ ih => exact ih ha
   | skip k _ ih => exact k.trans (ih (ha.keep k))
 
 /-- The leaves that give values (§6.7.9p17). -/
@@ -429,8 +429,8 @@ theorem Leaves.vals {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   induction h with
   | nil => rfl
   | pick e1 e2 _ _ _ _ _ ih => simpa [e1, e2] using ih
-  | leaf _ _ _ _ e4 e5 e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e12, ih]
-  | chr _ _ _ e4 e5 e6 _ _ e9 _ _ ih => simp [e6, e4, e5, e9, ih]
+  | leaf _ _ _ _ e4 e5 e6 _ _ _ _ _ e12 _ e14 _ ih => simp [e6, e4, e5, e12, ih]
+  | chr _ _ _ e4 e5 e6 _ _ e9 _ e11 _ ih => simp [e6, e4, e5, e9, ih]
   | skip _ _ ih => exact ih
 
 /-- The marks: the unions and the members they are initialized through
@@ -442,8 +442,8 @@ theorem Leaves.picks {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List 
   induction h with
   | nil => rfl
   | pick e1 e2 e3 e4 _ _ _ ih => simp [e1, e2, e3, e4, ih]
-  | leaf _ _ _ _ _ _ e6 _ _ _ _ _ e12 _ _ ih => simp [e6, e12, ih]
-  | chr _ _ _ _ _ e6 _ _ e9 _ _ ih => simp [e6, e9, ih]
+  | leaf _ _ _ _ _ _ e6 _ _ _ _ _ e12 _ e14 _ ih => simp [e6, e12, ih]
+  | chr _ _ _ _ _ e6 _ _ e9 _ e11 _ ih => simp [e6, e9, ih]
   | skip _ _ ih => exact ih
 
 /-- The leaves of bit-fields (§6.7.2.1p9): those of the surface
@@ -455,8 +455,8 @@ theorem Leaves.bits {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   induction h with
   | nil => rfl
   | pick e1 e2 _ _ _ _ _ ih => simpa [e1, e2] using ih
-  | leaf _ _ _ _ e4 e5 e6 e7 _ _ _ _ e12 _ _ ih => simp [e6, e4, e5, e7, e12, ih]
-  | chr _ _ _ e4 e5 e6 e7 _ e9 e10 _ ih => simp [e6, e4, e5, e7, e9, e10, ih]
+  | leaf _ _ _ _ e4 e5 e6 e7 _ _ _ _ e12 _ e14 _ ih => simp [e6, e4, e5, e7, e12, ih]
+  | chr _ _ _ e4 e5 e6 e7 _ e9 e10 e11 _ ih => simp [e6, e4, e5, e7, e9, e10, ih]
   | skip _ _ ih => exact ih
 
 /-- Each leaf that is no mark initializes a subobject of an object type of
@@ -471,12 +471,12 @@ theorem Leaves.objs {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e1] at hn; cases hn
     · exact ih l hl hn
-  | leaf _ _ _ _ _ e5 _ _ _ _ e10 _ _ _ _ ih =>
+  | leaf _ _ _ _ _ e5 _ _ _ _ e10 _ _ _ e14 _ ih =>
     intro l hl hn
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e5]; exact e10
     · exact ih l hl hn
-  | chr _ e2 _ _ e5 _ _ _ _ _ _ ih =>
+  | chr _ e2 _ _ e5 _ _ _ _ _ e11 _ ih =>
     intro l hl hn
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e5, e2]; rfl
@@ -901,14 +901,14 @@ theorem chars_leaves (hs : PSane dm) (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.
     ∀ L : List (Nat × Nat), (∀ q ∈ L, q.1 < len) →
     Leaves dm σ ctx env K lv0 s
       (L.map fun q => (⟨off + q.1 * dm.sizeOf e, .int e,
-        elemLv dm (.int e) lv q.1, .intConst e (dm.convert e q.2), none, none⟩ : Leaf))
+        elemLv dm (.int e) lv q.1, .intConst e (dm.convert e q.2), none, none, none⟩ : Leaf))
       (L.map fun q => (⟨off + q.1 * szOf dm σ.tags (.int e), .int e,
         path ++ [.elem (.int e) q.1], x, some (q.2 : Int), none, none⟩ : LLeaf)) s
   | [], _ => .nil
   | (i, v) :: L, hL => by
     have hi := hL (i, v) (List.mem_cons_self ..)
     refine .chr rfl rfl rfl (by simp [szOf_int]) rfl rfl rfl
-      (LvAt.elem hs hc hct hpos hlv rfl (by simp only at hi; omega)) rfl rfl
+      (LvAt.elem hs hc hct hpos hlv rfl (by simp only at hi; omega)) rfl rfl rfl
       (chars_leaves hs hc hct hpos hlv hlen L fun q hq => hL q (List.mem_cons_of_mem _ hq))
 
 /-- A string literal that initializes an array of characters
@@ -1025,7 +1025,7 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ 
     obtain ⟨val, s3, e3, h⟩ := sbind_ok' h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact .leaf hnK e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
+    exact .leaf hnK e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) rfl .nil
   · rename_i elem len items b _
     simp only [bind, StateT.bind, Except.bind] at h
     split at h
@@ -1063,7 +1063,7 @@ theorem initObjC_succ (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ 
     obtain ⟨val, s3, e3, h⟩ := sbind_ok' h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact .leaf hnK e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) .nil
+    exact .leaf hnK e1 e2 e3 rfl rfl rfl rfl hlv hok (laggOk_obj hag) rfl rfl (fun _ _ h => by cases h) rfl .nil
   · rename_i i' b h0 h1 h2
     have : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) (m + 1) t off path (.list [.mk [] i'] b) =
         lobj dm σ.ecs σ.tags σ.bits (lok dm σ) m t off path i' := by
@@ -1278,11 +1278,11 @@ theorem Leaves.mark {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
   | nil => intro _; exact .nil
   | pick _ e2 _ _ _ _ _ _ =>
     intro hb; exact absurd e2 (by rw [(hb _ (List.mem_cons_self ..)).1]; simp)
-  | leaf hnK e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 e12 _ _ ih =>
+  | leaf hnK e1 e2 e3 e4 e5 e6 _ e8 e9 e10 e11 e12 _ e14 _ ih =>
     intro hb
-    exact .leaf hnK e1 e2 e3 e4 e5 e6 rfl e8 e9 e10 e11 e12 (hb _ (List.mem_cons_self ..)).2.2
+    exact .leaf hnK e1 e2 e3 e4 e5 e6 rfl e8 e9 e10 e11 e12 (hb _ (List.mem_cons_self ..)).2.2 e14
       (ih fun sl hsl => hb sl (List.mem_cons_of_mem _ hsl))
-  | chr e1 _ _ _ _ _ _ _ _ _ _ _ =>
+  | chr e1 _ _ _ _ _ _ _ _ _ e11 _ _ =>
     intro hb; exact absurd e1 (by rw [(hb _ (List.mem_cons_self ..)).2.1]; simp)
   | skip k _ ih => intro hb; exact .skip k (ih hb)
 
@@ -3033,18 +3033,18 @@ theorem Leaves.filter (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ 
     split
     · exact .pick e1 e2 e3 e4 e5 e6 (ih ha)
     · exact ih ha
-  | @leaf s s1 s2 s3 s' l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+  | @leaf s s1 s2 s3 s' l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 _ ih =>
     have k := leaf_keeps hs hc ihE ha e9 hnK e1 e2 e3
     have e := hP (leafKey l) sl e4 e5 (e6.trans e12.symm) e7
     simp only [List.filter_cons, e]
     split
-    · exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 (ih (ha.keep k))
+    · exact .leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 (ih (ha.keep k))
     · exact .skip k (ih (ha.keep k))
-  | @chr s s' l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+  | @chr s s' l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih =>
     have e := hP (leafKey l) sl e4 e5 (e6.trans e9.symm) (e7.trans e10.symm)
     simp only [List.filter_cons, e]
     split
-    · exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 (ih ha)
+    · exact .chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 (ih ha)
     · exact ih ha
   | skip k _ ih => exact .skip k (ih (ha.keep k))
 
@@ -3056,9 +3056,9 @@ theorem Leaves.any {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List LL
   | nil => rfl
   | @pick s s' l ls sl sls j e1 e2 e3 e4 e5 e6 _ ih =>
     simp only [List.any_cons, ih, hP (leafKey l) sl e3 e4 (e1.trans e2.symm) (e5.trans e6.symm)]
-  | @leaf s s1 s2 s3 s' l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+  | @leaf s s1 s2 s3 s' l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 _ ih =>
     simp only [List.any_cons, ih, hP (leafKey l) sl e4 e5 (e6.trans e12.symm) e7]
-  | @chr s s' l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+  | @chr s s' l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih =>
     simp only [List.any_cons, ih, hP (leafKey l) sl e4 e5 (e6.trans e9.symm) (e7.trans e10.symm)]
   | skip _ _ ih => exact ih
 
@@ -3103,13 +3103,13 @@ theorem Leaves.over (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
     | pick e1 e2 e3 e4 e5 e6 _ ih =>
       intro acc sacc h0
       exact ih _ _ (h0.over1 hs hc ihE (.pick e1 e2 e3 e4 e5 e6 .nil) e3 e4 (e1.trans e2.symm) ha E)
-    | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+    | leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 _ ih =>
       intro acc sacc h0
-      exact ih _ _ (h0.over1 hs hc ihE (.leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 .nil) e4 e5
+      exact ih _ _ (h0.over1 hs hc ihE (.leaf hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 .nil) e4 e5
         (e6.trans e12.symm) ha E)
-    | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+    | chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 _ ih =>
       intro acc sacc h0
-      exact ih _ _ (h0.over1 hs hc ihE (.chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 .nil) e4 e5
+      exact ih _ _ (h0.over1 hs hc ihE (.chr e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 .nil) e4 e5
         (e6.trans e9.symm) ha E)
     | skip k _ ih =>
       intro acc sacc h0

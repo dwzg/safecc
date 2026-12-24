@@ -124,15 +124,42 @@ language with floating operations as primitives, a simulation for all of
 the interpreter, and an extra hypothesis that the program does not run
 out of memory.
 
+### The storage, computed
+
+The evaluator of the surface semantics (`safecc --run-surface`,
+[03-semantics.md](03-semantics.md)) needs the storage of each operation. The
+value it has from the model (`Ieee`); but the memories of the two runs are
+equal, to the last byte of the dead objects, and what these hold depends on the
+path through the function. No theorem says it in closed form, so the model is no
+shortcut here: the call has to run.
+
+It ran in the interpreter of the core semantics, whose memory is a list: each
+access took time in proportion to all allocations before it, and an operation
+adds some 65. `safecc.Front.Sem.FpRun` is an interpreter for the part of the
+core language that the functions use, with the memory as a parameter (`MOps`):
+- on the memory of the semantics it is sound: what it gives, the interpreter
+  gives, and it changes no allocation that was there (`sounds` in
+  `safecc.Front.Sem.FpRunOk`, by induction on the fuel);
+- on the fast memory of the evaluator (`FMem`) it gives the same, as the
+  operations of the memory do (`run_hom`, `fast_hom`).
+
+So the evaluator takes the memory after the call from there (`fpFast`,
+`Fast.FStore`), and `fpStore_ok` says that this is `callStore`. Where the
+interpreter does not know a construct it gives nothing, which is safe, and
+`safecc_tests/FpStore.lean` checks that it knows all that the functions have.
+An operation takes a constant time now, some 0.1 to 0.5 ms.
+
 ### Constants
 
 A floating constant is the value `Ieee.ofDecimal` or `Ieee.ofBinary`
-gives (§6.4.4.2). An operation the elaborator computes uses no storage.
+gives (§6.4.4.2). An operation the elaborator computes uses no storage, but
+where its value is a `long double` (below).
 The semantics says which operations those are; the choice is the
 implementation's (§6.6p5). They are those of the expressions built from
 constants alone: integer, character and floating constants, parentheses,
 unary `+` and `-`, the binary arithmetic operators and the comparisons,
-`?:` with a first operand of integer type, casts to arithmetic
+`~`, `!`, `&&` and `||` on integers,
+`?:` with a first operand of integer type, `sizeof` of and casts to arithmetic
 types named by keywords, and a conversion of such an expression as if by assignment
 (`fcVal`, `safecc.Front.Sem.Cst`, a function on the source without a
 scope). The elaborator uses the same function (`EV.src`), and `fcVal_run`
@@ -143,41 +170,54 @@ is undefined.
 ### Compound assignment
 
 `E1 op= E2` with a floating operand is `E1 = E1 op E2`, but that `E1` is
-evaluated once (§6.5.16.2p3). The semantics (`fpAsg`) says it so, for an
-`E1` whose form shows that it has no side effect (`pureE`: identifiers,
-integer constants, members, subscripts, `*`, and the binary arithmetic
-operators):
-1. the value of `E2`, converted to the common real type (§6.3.1.8p1), is
-   kept in the implementation's own object, as for a bit-field;
-2. `E1` gives the object, once;
-3. the old value is read from that object, and the result stored in it.
+evaluated once (§6.5.16.2p3). The core language has no such operation on a
+floating type: the object is read, the operation is a call, and the object is
+stored, so its address is needed twice. The value of `E2`, converted to the
+common real type (§6.3.1.8p1), is kept in an object of the implementation,
+the old value is read from the object that `E1` designates, and the result is
+stored in it (`fpStep`). How the object is found depends on the form of the
+operands (`Sem.LvWay`, `lvWay`):
+
+| `E1`, `E2` | Way | Semantics |
+|---|---|---|
+| `E1` without side effects (`pureE`: identifiers, integer constants, members, subscripts, `*`, the binary arithmetic operators) | after `E2`, evaluated twice by the elaborator | `fpAsg` |
+| the same with a volatile access in `E1`, or with no other side effects than those of `x++` and `x--` on identifiers (`stepS`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
+| any other `E1`, as `*f()`, if `E2` calls nothing and has no side effects but those of `x++` and `++x` (`calmE`) | before `E2`, once; its address is kept | `fpAsgL` |
+| otherwise, as `*f() += g()` | temporary objects of the function | not in the fragment |
 
 So a function that `E2` calls does not run between the read and the store,
 and the object that is read is the one that is stored, also where the
 function changes what `E1` designates (`a[i] += h()`, where `h` changes
-`i`). The operands are unsequenced (§6.5.16p3), so `E2` may come first; the
+`i`). The operands are unsequenced (§6.5.16p3), so either may come first; the
 checks of §6.5p2 are those of unsequenced operands. An earlier version
 evaluated `E1` before `E2` for the store and after it for the read, which
 mixed two objects; the semantics did the same, so no theorem showed it.
 
-The elaborator evaluates the core lvalue twice, both times after `E2`, with
-nothing stored in between, where it has no effect (`effectFree`):
-`qrun_pure` proves that it leaves the memory as it is, so that both times it
-designates the object of step 2. An lvalue whose only side effects are
-those of `x++` and `x--` on identifiers (`stepE`), as in `*y++ += a * *x++`,
-is evaluated once, after `E2`, and its address kept in the
-implementation's object `.place` (`Ast.placeDecls`, which declares it only in
-a unit that needs it); the object is read and stored through that
-(`fpAsgP`, `Elab.fpStepOp`). The value of `E2` stays in `.scratch` meanwhile,
-as the side effects of such an `E1` are on identifiers of the program. An lvalue with
-other effects, a call or an assignment, is evaluated
-once, before `E2`: its address is kept in a temporary object, which is an
-object that the source does not have, so this is not in the fragment.
-`elab_free` proves that the elaborator gives an `effectFree` lvalue for a
-`pureE` one. A `long double` does not fit the implementation's object; `E2`
-is kept in a temporary one (not in the fragment either). `++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of
-`E++` is the old one, which the elaborator keeps in a temporary object:
-not in the fragment yet; it could use `.scratch`, as for a bit-field.
+The implementation's objects have static storage duration, one each for a
+unit:
+- `.scratch` keeps an encoding of up to 64 bits, as for a bit-field;
+- `.wide` keeps a `long double` (`Ast.wideDecls`, in a unit that has such an
+  operator and may name the type);
+- `.place` keeps the address (`Ast.placeDecls`, in a unit that needs it).
+
+`stashPtr`, `stash` and `unstash` say where a value is kept, `addrKept` how the
+address is. A function that is called may use the objects itself, which is why
+the last row is no way: whichever operand comes first, the other's call may
+overwrite what is kept of it. A temporary object of the function would do, but
+it is an object that the source does not have, and the two runs would not have
+the same memory. Where the semantics reads one of the objects, it checks that
+the value is there. The check never fails for the forms in the table; if it
+did, the semantics would define too little, not something wrong.
+
+`++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of `E++` is
+the old one (§6.5.2.4p2). The operand 1 is a constant, so its value needs no
+object: the old value is kept instead, when it is read, and read from there
+after the store (`fpPostStep`, `fpPostBy`). It is kept as it was read, not
+computed back from the new one, which rounding would forbid (`f++` with `f`
+2^24 leaves it 2^24).
+
+Not here: an object of a volatile floating type, and a bit-field with a
+floating `E2`.
 
 ### The linked program
 
@@ -199,12 +239,65 @@ such identifier (`implName`).
 
 ### `ldDef` in the program
 
-`elabProgram` now checks that a program that mentions `long double`, or
-uses one of its functions, defines the structure for it first
-(`Fp.ldOk`), and fails with an internal error otherwise. `link` is
-written to give only such programs, which is not proved; the theorems get
-the fact from the success of `elabProgram` instead of an invariant of the
-elaborator.
+A program that mentions `long double`, or uses one of its functions, needs
+the structure for it, before its other types. `elabUnits` adds it to the
+finished program where it is needed (`Fp.withLd`), so that every program has
+it (`elabUnits_ldOk`). Before, the elaborator noted in its state whether the
+source names the type, `elabProgram` checked the result, and an internal
+error was possible in principle. The functions that a program uses are read
+off the finished program too (`Fp.fpUses`). So neither a type name nor a call
+of a function changes the elaborator's state.
+
+### `long double`
+
+A value of the type in the core is the 16 bytes of its encoding (`Value.agg`):
+the interpreter loads and stores them, also before `coreProgram` replaces the
+type by the structure. So the memories of the two runs are the same here too,
+and the relation of the values is a function (`fltVal`). What is particular:
+
+- *Constants.* The core language has no constant of a structure type. A
+  constant is the call of `mk128`, which leaves dead objects behind like any
+  other operation. So the semantics has a constant as an operation,
+  `FOp.ldc`, with a storage: its value is the encoding, whatever the storage.
+  A zero that an initializer list leaves out is one too (`lzeroRun`). An
+  operation on constants that is computed at translation and has a `long
+  double` as its value, as the conversion of `1` in `x + 1`, uses the storage
+  of the constant (`cstStore`).
+- *What is computed at translation.* Nothing that has an operand of type
+  `long double`: `1.0L / 3` divides when the program runs. The initializers of
+  objects with static storage duration are the exception, below.
+- *Bytes.* A `long double` is copied by its bytes, and these keep what they
+  are of. A `float` or `double` is copied as a number. So reading a `long
+  double` of which a byte is one of a pointer (by a union, or `memcpy`) is
+  undefined in the semantics (`decodeFlt`), though the number is defined for a
+  `double`. C17 makes it so only for a trap representation (§6.2.6.1p5):
+  that defines too little.
+
+Rejected: a constant expression of structure type in the core language. It is
+one more form of expression in the interpreter and every pass of the compiler,
+and in their proofs, for the cost of a call. Also rejected: an object with
+static storage duration for each constant, as for string literals. The
+semantics would have to list the constants that the elaborator makes, the
+converted ones too.
+
+### Initializers of objects with static storage duration
+
+These are computed at translation (§6.6p2, §6.7.9p4), on both sides by one
+function: `trCst` gives the value of an expression that is built from
+constants, of type `long double` too (`fcValG`), converted to the type of the
+object. The elaborator writes the items of that value (`Leaf.cst`,
+`cstItems`; a `long double` is two integers), the semantics evaluates the
+expression in a scope whose operations use no storage (`PEnv.trAt`), and
+`fcValG_run` proves that this gives the same value. Another initializer, as an
+address constant, is folded as before. The enumeration constants in scope are
+the elaborator's on one side (`Elab.St.ecs`) and those of `σ` on the other
+(`PEnv.ecs`); `fcValG_ecs` proves that this makes no difference for an
+expression of the fragment.
+
+An expression that a program evaluates when it runs has no need for them:
+there `N * 1.5`, with `N` an enumeration constant, is a call like any other
+operation, on both sides. So `fcVal`, which decides what the elaborator folds,
+needs no scope.
 
 ### The safe profile
 
@@ -213,7 +306,10 @@ holds for the programs that use them
 (`07-safe-profile.md`, stage 31). `unpack` checks that its pointers are not
 null for that, in every program. For the profile the elaborator checks the
 conversions to integer types (`Elab.fpChecks`, `Front.Fp.fp_checked`). The
-functions for `long double` are not in the profile.
+functions for `long double` are not in the profile; its conversions are checked
+with `--checked`, by two comparisons with constants, which are functions that
+are there. That check is tested, not proved, as no theorem is about the program
+that the elaborator gives with it.
 
 ## What the fragment will cover
 
@@ -236,16 +332,16 @@ and `volatile` floating objects.
 |------|-------|
 | Core interpreter: floating objects | done |
 | `coreProgram` preserves the run (`Fp.Map`) | done |
-| `ldDef` checked by `elabProgram` | done |
+| `ldDef` in every program that needs it (`elabUnits_ldOk`) | done |
 | End-to-end theorem for the program of `elabProgram` | done |
 | The theorem for the program of the driver (`driver_compile_exit_init`) | done |
 | The functions in front at start-up (`linkedUnit_runStaticM`) | done |
 | `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
-| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators, the comparisons, `?:` and casts to arithmetic types named by keywords; the operand of the outermost casts of an initializer may be one, so that these may use typedef names |
-| Compound assignment | done, for an lvalue without side effects but `x++` and `x--` on identifiers |
-| Prefix `++` and `--` | done, for an lvalue without side effects |
-| Postfix `++` and `--`; `++`, `--` and compound assignment on other lvalues with side effects | open |
-| Constant expressions with enumeration constants, `sizeof`, `!`, `&&` or `\|\|`, and a floating operand | open |
-| `long double` | open |
+| Constant expressions computed at translation (`fcVal`, `trCst`), in static initializers too | done for constants with the unary, arithmetic, bitwise and logical operators, the comparisons, `?:`, `sizeof` of and casts to arithmetic types named by keywords; in static initializers also enumeration constants and `long double`, and the operand of the outermost casts may be such an expression, so that these may use typedef names |
+| Compound assignment, `++` and `--`, prefix and postfix, in the three types | done, but where both the lvalue and the right operand have a call or an assignment, for a bit-field, and for a volatile floating object |
+| Floating constants as operands of casts in integer constant expressions (§6.6p6, `fltImm`) | done, but for a `long double` |
+| In a static initializer that has a floating operation: `sizeof` of an expression, and a cast in an operand to a type that a typedef name names | open |
+| `long double`: objects, members, elements, parameters, results, constants, operators, conditions, casts, conversions as if by assignment, initializers, automatic and static | done |
+| Arguments of type `long double` for `...` | open: they are kept in an array with one element of 8 bytes for each argument, which `Ast.nameUnit` declares before the types are known (`Ast.argsDecl`); a `long double` takes two, aligned to 16 bytes, so the array and the place of each argument would depend on the types |

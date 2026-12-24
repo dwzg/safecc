@@ -279,21 +279,6 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
         | some (_, c) => some (.int .int, c)
         | none => none
 
-/-- The type that the declaration specifiers of a member declaration of
-the fragment give, and its qualifiers: that of `lbase`,
-or `long double` (§6.7.2p2, §6.2.5p10), qualified or not (§6.7.3).
-The fragment has no value of type `long double`: such a member only gives
-its structure or union its layout (§6.7.2.1p15–p17), and no expression
-of the fragment designates it (`pty`, `objTy`). -/
-def lmbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
-    (specs : List Ast.Spec) : Option (CType × Qual) :=
-  match lbase st td specs with
-  | some tc => some tc
-  | none =>
-    match primSpecs specs with
-    | some (ks, c) => (primFloat ks).map fun k => (.float k, c)
-    | none => none
-
 /-- The type that declaration specifiers of the fragment give, followed
 by the pointer declarators `ptrs`, and its qualifiers:
 that of `lbase`; or `void`, qualified or not (§6.7.2p2, §6.7.3), where
@@ -397,7 +382,8 @@ def szVal (E : TypeEnv) (al : Bool) (t : CType) : Option Nat :=
 fragment (§6.6p6): integer constants, character constants and
 enumeration constants (§6.4.4.1, §6.4.4.4, §6.4.4.3), and the operators
 of the fragment on them (§6.6p3: not the comma operator, nor an
-assignment, an increment or a call), with casts of them to integer types;
+assignment, an increment or a call), with casts of them, and of floating
+constants (`fltImm`, §6.3.1.4p1), to integer types;
 `sizeof` of such an expression, whose type is an integer type, and
 `sizeof` and `_Alignof` of a type name of the fragment without tags and
 typedef names, values of type `size_t` (§6.5.3.4p2, p3, p5, §6.6p6: the
@@ -429,9 +415,14 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
       else none
     | none => none
   | .cast tn e =>
-    match ltyName σ.stags td tn, iceValS td sz e with
-    | some (.int k), some (_, x) => some (k, dm.convert k x)
-    | _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
+    match ltyName σ.stags td tn, iceValS td sz e, fltImm dm e with
+    | some (.int k), some (_, x), _ => some (k, dm.convert k x)
+    -- a floating constant that is the operand of a cast (§6.3.1.4p1)
+    | some (.int k), none, some c =>
+      match c.conv dm (.int k) with
+      | some (.int _ x) => some (k, x)
+      | _ => none
+    | _, _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
   | .binary op a b =>
     match iceValS td sz a, iceValS td sz b with
     | some (ka, x), some (kb, y) =>
@@ -949,6 +940,20 @@ def placePtr : Option Pointer :=
   | some (.obj (.pointer ⟨false, false, false⟩ .void) ⟨false, false⟩ p) => some p
   | _ => none
 
+/-- The implementation's object for a value of type `long double`
+(`Ast.wideDecls`), if it is in scope. No program can write its name
+(§6.4.2.1), so none designates it. -/
+def widePtr : Option Pointer :=
+  match σ.ids Elab.wideName with
+  | some (.obj (.float .longDouble) ⟨false, false⟩ p) => some p
+  | _ => none
+
+/-- Where the implementation keeps a value of the floating type `k` of an
+assignment: in the object of `scratchPtr` as an integer, where it fits, and
+otherwise in that of `widePtr`. -/
+def stashPtr (k : FloatKind) : Option Pointer :=
+  if k = .longDouble then widePtr σ else scratchPtr σ
+
 /-- The type of an assignment to the bit-field `b` (§6.5.16p3, §6.3.1.1p2),
 if there is one, whose right operand is classified `c`: an integer
 (§6.5.16.1p1), where the implementation's object is in scope. -/
@@ -1416,15 +1421,19 @@ def fcomTy : CType → CType → FloatKind
   | .float a, _ | _, .float a => a
   | _, _ => .double
 
-/-- The storage of no operation: of one that is computed at translation
-(`fcVal`). -/
-def noSt : FpStore := fun _ _ => some []
+/-- The storage of an operation that is computed at translation (`fcVal`),
+where `st` is that of the operations when the program runs: none; but where
+its value is a `long double`, that of the constant (`FOp.ldc`). -/
+def cstStore (dm : DataModel) (st : FpStore) : FpStore := fun o m =>
+  match o.val dm with
+  | some (.flt .longDouble b) => st (.ldc b) m
+  | _ => some []
 
 /-- The identifiers in scope for an expression `e` whose value is
 converted: an operation on a value that is computed at translation
-(`fcVal`, §6.6p2, p8) uses no storage. -/
+(`fcVal`, §6.6p2, p8) uses the storage of a constant at most (`cstStore`). -/
 def PEnv.fpAt (dm : DataModel) (σ : PEnv) (e : Ast.Expr) : PEnv :=
-  { σ with fst := if (fcVal dm e).isSome then noSt else σ.fst }
+  { σ with fst := if (fcVal dm e).isSome then cstStore dm σ.fst else σ.fst }
 
 /-- Whether a value of type `vt` converted to the type `t` is converted
 between two arithmetic types, one of them a floating type (§6.3.1.4,

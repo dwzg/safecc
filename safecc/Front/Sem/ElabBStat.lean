@@ -68,6 +68,10 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
     obtain ⟨-, rfl⟩ := hc
     rw [hl2 l hl'] at h
     dsimp only at h
+    rcases hcst : l.cst s.dm s.ecs with _ | c <;> simp only [hcst] at h
+    rotate_left
+    · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      exact ⟨refs, h.2.symm⟩
     obtain ⟨cv2, S2, hc, h⟩ := stbind_ok h
     simp only [Elab.cval, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure,
       StateT.pure, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
@@ -861,7 +865,7 @@ theorem statDecl_stateA (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : 
   obtain ⟨k3, hA3⟩ := statDecl_al (n := statName x S.tagCount) (a := a) k2 hA2 ha
   refine ⟨k3, hA3, ht2, hbl2, hle2, fun nm => ?_⟩
   obtain ⟨g, hg, hga⟩ := hg2 nm
-  exact ⟨_, statAt_al hg (congrArg (·.2.2.2.2.2.2.1) k2.prog) (by rw [ha.cnt]) hno hga⟩
+  exact ⟨_, statAt_al hg (congrArg (·.2.2.2.2.2.1) k2.prog) (by rw [ha.cnt]) hno hga⟩
 
 /-- A declaration of an object with static storage duration in a block
 (§6.2.4p3), then the block items `rest`, which the elaborator elaborates
@@ -929,8 +933,8 @@ theorem itemsC_stat (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl} 
     fun c' hc' => ?_, hu, fun env' ps ha' hpe => ?_⟩
   · obtain ⟨g, hgo, hga⟩ := hg2 nm
     obtain ⟨gs, e3, r3⟩ := hw3 (nmBind nm x (some (statName x σ2.ntag)))
-    have hu2 : s2.unit = S.unit := congrArg (·.2.2.2.2.2.2.1) k2.prog
-    have hu1' : S.unit = s.unit := congrArg (·.2.2.2.2.2.2.1) k1.prog
+    have hu2 : s2.unit = S.unit := congrArg (·.2.2.2.2.2.1) k2.prog
+    have hu1' : S.unit = s.unit := congrArg (·.2.2.2.2.2.1) k1.prog
     refine ⟨g :: gs, by rw [e3, hgo, hob1]; simp, ?_⟩
     have e : statsI dm σ nm (.decl l (.decl (.storage "static" :: specs) ds) :: rest) =
         lstatObj dm nm σ2 x t c i (lstatAl dm σ (.decl (.storage "static" :: specs) ds)) :: statsI dm (σ2.nextStat.bind x (.obj T c p))

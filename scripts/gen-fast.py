@@ -27,22 +27,27 @@ SEM = Path(__file__).resolve().parent.parent / "safecc/Front/Sem"
 # after those it uses.
 EXPR = [
     ("Int.lean", "readInt"), ("Assign.lean", "writeInt"), ("BitField.lean", "bfRaw bfRead"),
-    ("Ptr.lean", "readFlt readPtr readSV lconv padd pdiff pcmp"), ("PAssign.lean", "writeSV pstore"),
+    ("Ptr.lean", "readFlt readPtr readSV lconv padd pdiff pcmp"), ("PAssign.lean", "writeSV pstore stash unstash"),
     ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget vput vasgn vupd qmap vaStartRun qmapM qbin qseq settled qstore "
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPostP"),
-    ("InitList.lean", "lstore lstep lat lzeros lstoreF lvalV lleafRun lleavesF linitF"),
-    ("PEff.lean", "aggVal fpStep fpAsg fpAsgP QRUN"),
+    ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
+    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [
     ("PEff.lean", "qval qvalN qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
-    ("LStmt.lean", "lundef linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores linitObjs"),
+    ("LStmt.lean", "lundef linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores lleavesS linitS linitObjs"),
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD lleavesS linitS").split()
+
+# The functions that see the storage of the operations on floating types: they
+# take the fast one, `fstF`, after the identifiers in scope (`stored`).
+STORES = ("ptrConvRun castRun condArm lzeros lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
+          "fpPostStep fpPostBy " + " ".join(CALLS)).split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"
 
@@ -55,8 +60,20 @@ def memory(t):
     t = re.sub(r"\bfnAt m ", "m.fnAt ", t)
     t = t.replace("(σ.call g)", "(callF g)").replace("σ.call g ", "callF g ")
     t = re.sub(r"\b(callVia|callRun) σ", r"\1 σ callF", t)
-    t = re.sub(r"\b(" + "|".join(CALLS) + r") dm (" + ATOM + ")", r"\1 dm \2 callF", t)
-    return t
+    t = re.sub(r"(?<![.\w])(" + "|".join(CALLS) + r") dm (" + ATOM + ")", r"\1 dm \2 callF", t)
+    return stored(t)
+
+
+def stored(t):
+    """The text `t` with the fast storage for that of the semantics."""
+    def store(a):
+        m = re.fullmatch(r"\(σ\.(fpAt|trAt) dm (.*)\)", a)
+        if m:
+            return f"(fstF.fpAt dm {m[2]})" if m[1] == "fpAt" else f"(fstF.trAt dm σ {m[2]})"
+        return "FStore.start" if a == "σ.atStart" else "fstF"
+    t = re.sub(r"(?<![.\w])(" + "|".join(STORES) + r") dm (" + ATOM + ")", lambda m: f"{m[1]} dm {m[2]} {store(m[2])}", t)
+    t = re.sub(r"\(σ\.fpAt dm (" + ATOM + r")\)\.fst", r"(fstF.fpAt dm \1)", t)
+    return t.replace("σ.fst", "fstF").replace(": FpStore)", ": FStore)")
 
 
 def definition(name, text):
@@ -80,14 +97,15 @@ def docced(name, t):
     return f"/-- `Sem.{name}`, on an `FMem`. -/\n{t}\n"
 
 
-RUNOP = """/-- `Sem.runOp`, on an `FMem`. The storage sees the memory that it stands for. -/
-def runOp (dm : DataModel) (st : FpStore) (o : FOp) (m : FMem) : Except Err (SV × FMem) :=
+RUNOP = """/-- `Sem.runOp`, on an `FMem`, with a storage that gives the memory after the
+operation. -/
+def runOp (dm : DataModel) (st : FStore) (o : FOp) (m : FMem) : Except Err (SV × FMem) :=
   match o.val dm with
   | none => .error (.ub .floatToInt)
   | some v =>
-    match st o m.mem with
+    match st o m with
     | none => .error .room
-    | some as => .ok (v.sv, m.leave as)
+    | some m' => .ok (v.sv, m')
 """
 
 
@@ -131,7 +149,7 @@ open safecc.C
 
 """
 
-EXPRS = HEAD.format(imports="safecc.Front.Sem.FastMem",
+EXPRS = HEAD.format(imports="safecc.Front.Sem.FastStore",
                     title="The expressions of the surface semantics on a fast memory", doc="""\
 The functions of the surface semantics that see the memory, on an `FMem`:
 each is the one of the same name in `safecc.Front.Sem`, word for word, with
@@ -139,8 +157,10 @@ the operations of `FMem` for those of `Mem`. `safecc.Front.Sem.FastEq` proves
 that they do the same, so they are no second semantics.
 
 The meaning of the calls, `PEnv.call`, is a function of a `Mem`; here it is
-the argument `callF`.""") + """\
-variable (dm : DataModel) (σ : PEnv) (callF : String → List SV → FMem → Except Err (Option SV × FMem))
+the argument `callF`. So is the storage of the operations on floating types,
+`PEnv.fst`, which is here the argument `fstF`, and gives the memory after the
+operation.""") + """\
+variable (dm : DataModel) (σ : PEnv) (fstF : FStore) (callF : String → List SV → FMem → Except Err (Option SV × FMem))
 
 """
 
@@ -217,10 +237,11 @@ def evaluator():
     prog = prog.replace("(call : String → List SV → FMem → Except Err (Option SV × FMem))",
                         "(call : String → List SV → Mem → Except Err (Option SV × Mem))\n"
                         "    (callF : String → List SV → FMem → Except Err (Option SV × FMem))")
-    prog = prog.replace("evalR dm fuel", "evalR dm callF fuel")
+    prog = prog.replace("evalR dm fuel", "evalR dm fstF callF fuel")
     prog = re.sub(r"evalCall dm P \(evalCalls (dm )?P bad fuel d\)",
-                  r"evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls \1P bad fuel d)", prog)
-    prog = prog.replace("linitObjs dm ptrs", "linitObjs dm nocall ptrs")
+                  r"evalCall dm fstF P (Sem.evalCalls dm P bad fuel d) (evalCalls \1P bad fuel d)", prog)
+    prog = re.sub(r"(?<!Sem\.)\b(evalCalls|evalMain|evalFrom) dm P", r"\1 dm fstF P", prog)
+    prog = prog.replace("linitObjs dm ptrs", "linitObjs dm .no nocall ptrs")
     stmts, prog = (re.sub(r"^def (\w+)", r"/-- `Sem.\1`, on an `FMem`. -/\ndef \1", t, flags=re.M)
                    for t in (stmts, prog))
     return stmts, prog
@@ -235,9 +256,9 @@ def files():
 proves that `Fast.evalProg` gives what `evalProg` gives.""")
     evals += "variable (dm : DataModel)\n\n" + FIXED + """
 section
-variable (callF : String → List SV → FMem → Except Err (Option SV × FMem))
+variable (fstF : FStore) (callF : String → List SV → FMem → Except Err (Option SV × FMem))
 
-""" + stmts + "end\n\n" + prog.rstrip() + "\n"
+""" + stmts + "end\n\nvariable (fstF : FStore)\n\n" + prog.rstrip() + "\n"
     return {"FastExpr.lean": EXPRS + pieces(EXPR) + "\n" + pieces(STMT) + end, "FastEval.lean": evals + end}
 
 

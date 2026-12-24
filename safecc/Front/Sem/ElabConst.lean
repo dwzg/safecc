@@ -107,6 +107,64 @@ theorem omap_toOption {α β : Type} {e : Except UB α} {f : α → β} {p : β}
 theorem okVal_ok {α : Type} {e : Except UB α} {z : α} (h : e = .ok z) : okVal e = some z := by
   subst h; rfl
 
+/-- A floating constant (`fltImm`) is a value of a floating type. -/
+theorem fltImm_flt : ∀ {e : Ast.Expr} {c : CstV}, fltImm dm e = some c →
+    ∃ (sp : String) (k : FloatKind) (b : Nat), c = .flt k b ∧ fltConst sp = some (k, b) ∧ k ≠ .longDouble
+  | .const (.float sp), c, h => by
+    simp only [fltImm, fcVal, fcValG] at h
+    obtain ⟨⟨k, b⟩, hf, h⟩ := Option.bind_eq_some_iff.1 h
+    dsimp only at h
+    split at h
+    · cases h
+    rename_i hk
+    cases h
+    exact ⟨sp, k, b, rfl, hf, by simpa using hk⟩
+  | .paren e, c, h => by simp only [fltImm] at h; exact fltImm_flt h
+  | .const (.int ..), _, h | .const (.char ..), _, h | .const (.kw _), _, h | .const (.ident _), _, h
+  | .const (.str ..), _, h | .const (.punct _), _, h
+  | .ident _, _, h | .unary .., _, h | .binary .., _, h | .cond .., _, h | .string _, _, h
+  | .generic .., _, h | .index .., _, h | .call .., _, h | .member .., _, h | .postfix .., _, h
+  | .trailing .., _, h | .compound .., _, h | .prefix .., _, h | .sizeofE _, _, h | .sizeofT _, _, h
+  | .alignofT _, _, h | .assign .., _, h | .comma .., _, h | .cast .., _, h => by simp [fltImm] at h
+
+theorem fltImm_fcVal : ∀ {e : Ast.Expr} {c : CstV}, fltImm dm e = some c → fcVal dm e = some c
+  | .const (.float sp), c, h => h
+  | .paren e, c, h => by simp only [fltImm] at h; simp only [fcVal, fcValG]; exact fltImm_fcVal h
+  | .const (.int ..), _, h | .const (.char ..), _, h | .const (.kw _), _, h | .const (.ident _), _, h
+  | .const (.str ..), _, h | .const (.punct _), _, h
+  | .ident _, _, h | .unary .., _, h | .binary .., _, h | .cond .., _, h | .string _, _, h
+  | .generic .., _, h | .index .., _, h | .call .., _, h | .member .., _, h | .postfix .., _, h
+  | .trailing .., _, h | .compound .., _, h | .prefix .., _, h | .sizeofE _, _, h | .sizeofT _, _, h
+  | .alignofT _, _, h | .assign .., _, h | .comma .., _, h | .cast .., _, h => by simp [fltImm] at h
+
+/-- A floating value converted to an integer type is one of that type
+(§6.3.1.4p1, §6.3.1.2). -/
+theorem conv_flt_int (hs : Sane dm) {k : FloatKind} {b : Nat} {i j : IntKind} {x : Int}
+    (h : (CstV.flt k b).conv dm (.int i) = some (.int j x)) : j = i ∧ dm.inRange i x := by
+  simp only [CstV.conv, CstV.ty, convOp, reduceCtorEq, ↓reduceIte] at h
+  obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.1 h
+  cases v with
+  | flt k' b' => simp only [FVal.cst] at h; split at h <;> cases h
+  | int z =>
+    simp only [FVal.cst, Option.some.injEq, CstV.int.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨rfl, ?_⟩
+    have hb : ∀ b, dm.inRange .bool (bit b) := by
+      intro b
+      have := dm.convert_inRange .bool (bit b) (hs.width _)
+      rwa [show dm.convert .bool (bit b) = bit b by cases b <;> rfl] at this
+    by_cases hi : i = .bool
+    · subst hi
+      simp only [FOp.val, fbit, Option.some.injEq, FVal.int.injEq] at hv
+      subst hv
+      simpa [bit] using hb (Ieee.nonzero (fmtOf k) b)
+    · simp only [FOp.val] at hv
+      split at hv
+      · split at hv
+        · rename_i hr; cases hv; exact hr
+        · cases hv
+      · cases hv
+
 /-- The value of an integer constant expression is one of its type
 (§6.6p4): an operation whose result is not representable has no value. -/
 theorem iceValS_inRange (hs : Sane dm) {td : String → Option (CType × Qual)}
@@ -153,6 +211,13 @@ theorem iceValS_inRange (hs : Sane dm) {td : String → Option (CType × Qual)}
     simp only [iceValS] at h
     split at h
     · cases h; exact dm.convert_inRange _ _ (hs.width _)
+    · rename_i k1 c hi hc
+      split at h
+      · rename_i k2 x1 hcv
+        cases h
+        obtain ⟨sp, k0, b, rfl, -, -⟩ := fltImm_flt hc
+        exact (conv_flt_int hs hcv).2
+      · cases h
     · obtain ⟨z, h1, h2⟩ := Option.map_eq_some_iff.1 h
       cases h2; exact hz _ _ h1
   | .binary op a b, k, x, h => by
@@ -263,6 +328,53 @@ theorem SzAgrees.res {sz : Ast.Expr → Option Nat} {s s' : Elab.St} (hz : SzAgr
   cases h2
   obtain ⟨rfl, rfl⟩ := hz.fold _ _ h1 _ _ _ he
   exact ⟨rfl, rfl, rfl, rfl, fun _ _ => by simp [Elab.constVal, hz.inRange _ _ h1], rfl, rfl⟩
+
+/-- The elaborator on a floating constant (`fltImm`). -/
+theorem elab_fltImm : ∀ {e : Ast.Expr} {k : FloatKind} {b : Nat} (n : Nat) {s s' : Elab.St} {v : EV},
+    fltImm dm e = some (.flt k b) → elabExpr n e s = .ok (v, s') →
+    s' = s ∧ v.t = .float k ∧ v.lv = false ∧ v.fn = false
+  | _, _, _, 0, _, _, _, _, he => by rw [elabExpr] at he; exact absurd he err_ok
+  | .const (.float sp), k, b, n + 1, s, s', v, h, he => by
+    obtain ⟨sp', k', b', hc, -, hk⟩ := fltImm_flt h
+    cases hc
+    simp only [fltImm, fcVal, fcValG] at h
+    obtain ⟨⟨k1, b1⟩, hf, h⟩ := Option.bind_eq_some_iff.1 h
+    dsimp only at h
+    split at h
+    · cases h
+    cases h
+    unfold fltConst at hf
+    split at hf
+    rotate_left
+    · cases hf
+    rename_i k2 b2 hl
+    split at hf
+    rotate_left
+    · cases hf
+    cases hf
+    rw [elabExpr] at he
+    simp only [hl] at he
+    split at he
+    · cases he; exact ⟨rfl, rfl, rfl, rfl⟩
+    · cases he; exact ⟨rfl, rfl, rfl, rfl⟩
+  | .paren e, k, b, n + 1, s, s', v, h, he => by
+    simp only [fltImm] at h
+    rw [elabExpr] at he
+    el_simp at he
+    exact elab_fltImm n h he
+  | .const (.int ..), _, _, _ + 1, _, _, _, h, _ | .const (.char ..), _, _, _ + 1, _, _, _, h, _
+  | .const (.kw _), _, _, _ + 1, _, _, _, h, _ | .const (.ident _), _, _, _ + 1, _, _, _, h, _
+  | .const (.str ..), _, _, _ + 1, _, _, _, h, _ | .const (.punct _), _, _, _ + 1, _, _, _, h, _
+  | .ident _, _, _, _ + 1, _, _, _, h, _ | .unary .., _, _, _ + 1, _, _, _, h, _
+  | .binary .., _, _, _ + 1, _, _, _, h, _ | .cond .., _, _, _ + 1, _, _, _, h, _
+  | .string _, _, _, _ + 1, _, _, _, h, _ | .generic .., _, _, _ + 1, _, _, _, h, _
+  | .index .., _, _, _ + 1, _, _, _, h, _ | .call .., _, _, _ + 1, _, _, _, h, _
+  | .member .., _, _, _ + 1, _, _, _, h, _ | .postfix .., _, _, _ + 1, _, _, _, h, _
+  | .trailing .., _, _, _ + 1, _, _, _, h, _ | .compound .., _, _, _ + 1, _, _, _, h, _
+  | .prefix .., _, _, _ + 1, _, _, _, h, _ | .sizeofE _, _, _, _ + 1, _, _, _, h, _
+  | .sizeofT _, _, _, _ + 1, _, _, _, h, _ | .alignofT _, _, _, _ + 1, _, _, _, h, _
+  | .assign .., _, _, _ + 1, _, _, _, h, _ | .comma .., _, _, _ + 1, _, _, _, h, _
+  | .cast .., _, _, _ + 1, _, _, _, h, _ => by simp [fltImm] at h
 
 /-- **What the elaborator gives for an integer constant expression**
 (§6.6p6, p11), in any scope: for an expression of the fragment whose
@@ -410,6 +522,37 @@ theorem elab_iceS (hs : Sane dm) {td : String → Option (CType × Qual)}
       obtain ⟨rfl, rfl⟩ := he
       exact ⟨rfl, rfl, rfl, rfl, fun tenv static => constVal_toKind hs ta r0 (ca _ _),
         rfl, by simp [iceExpr_toKind _ ta ia]⟩
+    · -- a floating constant
+      rename_i k1 c hlt hie hc
+      split at hi
+      rotate_left
+      · cases hi
+      rename_i k2 x1 hcv
+      cases hi
+      obtain ⟨sp, fk, b, rfl, -, -⟩ := fltImm_flt hc
+      obtain ⟨rfl, hr⟩ := conv_flt_int hs hcv
+      rw [elabExpr] at he
+      el_simp at he
+      rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+      obtain ⟨hs0, hqt⟩ := elabTypeName_ltyName ha.stag htd hlt h0
+      rw [hs0] at he
+      rcases h1 : elabExpr n e s with _ | ⟨a0, sa0⟩ <;> simp only [h1, reduceCtorEq] at he
+      obtain ⟨rfl, ta, la, fa⟩ := elab_fltImm n hc h1
+      rw [rval_plain fa la] at he
+      simp only [hqt, ta] at he
+      obtain ⟨E, s2, h2, he⟩ := st_bind_ok.1 he
+      cases he
+      have h2' : E = .intConst k2 x ∧ s' = sa0 := by
+        unfold arithConv arithConvC at h2
+        obtain ⟨u, s3, h3, h2⟩ := st_bind_ok.1 h2
+        cases h3
+        obtain ⟨u, s3, h3, h2⟩ := st_bind_ok.1 h2
+        cases h3
+        simp only [ta, Option.bind_some, ha.dm, fltImm_fcVal hc, hcv] at h2
+        cases h2
+        exact ⟨rfl, rfl⟩
+      obtain ⟨rfl, rfl⟩ := h2'
+      exact ⟨rfl, rfl, rfl, rfl, fun _ _ => by simp [Elab.constVal, hr], rfl, rfl⟩
     · exact hz0.res hi he
   | .binary op a b, n + 1, s, k, x, v, s', ha, htd, hz0, hi, he => by
     simp only [iceValS] at hi

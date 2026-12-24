@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Ast
+import safecc.Front.Sem.Cst
 import safecc.C.Memory
 
 /-!
@@ -39,11 +40,6 @@ inductive Den where
 
 /-- The identifiers in scope (§6.2.1p4). -/
 abbrev Denv := String → Option Den
-
-/-- The name that `va_start` of `<stdarg.h>` expands to for the value it
-gives its first operand (§7.16.1.4); not an identifier of the program
-(§7.1.3p1). -/
-def reserved (x : String) : Bool := x == "__safecc_va_start"
 
 /-- Whether an expression is the arguments of a call after those for the
 parameters of the function (`Ast.Expr.trailing`, §6.5.2.2p7). -/
@@ -122,9 +118,6 @@ def cmpOf : Ast.BinOp → Option DataModel.CmpOp
   | .lt => some .lt | .gt => some .gt | .le => some .le | .ge => some .ge
   | .eq => some .eq | .ne => some .ne
   | _ => none
-
-/-- `0` or `1` for a truth value (§6.5.3.3p5, §6.5.8p6, §6.5.13p3). -/
-def bit (b : Bool) : Int := if b then 1 else 0
 
 /-- The value of an expression of the fragment in memory `m`, or the
 undefined behaviour of its evaluation. The operands of an operator are
