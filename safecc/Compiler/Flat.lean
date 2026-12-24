@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Behaviour
 import safecc.C.Events
+import safecc.C.FastStart
 
 /-!
 # The flat language

@@ -84,6 +84,198 @@ def elfImage (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo :
               memsz := (c.TB - c.CB) + 4 * c.text.length, flags := 5 }] }
   else .error "elf: the start-up code, the stack, the objects and the code do not lie apart"
 
+/-! ## The same, for the compiled compiler
+
+`elfImage` looks for the object of every byte, and in it for the byte, and
+for the trampoline of every byte: time quadratic in the size of an object
+and in the number of functions. `elfImageFast` paints the objects and the
+trampolines into an array, the first one of a list last, so that it is the
+one that counts, as in `List.find?` and `List.lookup`. -/
+
+/-- The array `arr`, which holds the bytes from address `lo` on, with the
+first `k` bytes of `bs`, and zeros where `bs` is shorter, from address `a`
+on. -/
+def paint (lo : Nat) : Nat → List UInt8 → Nat → Array UInt8 → Array UInt8
+  | _, _, 0, arr => arr
+  | a, [], k + 1, arr => paint lo (a + 1) [] k (if lo ≤ a then arr.setIfInBounds (a - lo) 0 else arr)
+  | a, b :: bs, k + 1, arr =>
+    paint lo (a + 1) bs k (if lo ≤ a then arr.setIfInBounds (a - lo) b else arr)
+
+theorem paint_size (lo : Nat) : ∀ (k a : Nat) (bs : List UInt8) (arr : Array UInt8),
+    (paint lo a bs k arr).size = arr.size
+  | 0, _, bs, _ => by cases bs <;> rfl
+  | k + 1, a, bs, arr => by
+    cases bs <;> simp only [paint] <;> rw [paint_size lo k] <;> split <;> simp
+
+/-- The byte of address `lo + i` after `paint`. -/
+theorem paint_get (lo : Nat) : ∀ (k a : Nat) (bs : List UInt8) (arr : Array UInt8) (i : Nat),
+    i < arr.size → (paint lo a bs k arr)[i]? =
+      if a ≤ lo + i ∧ lo + i < a + k then some (bs[lo + i - a]?.getD 0) else arr[i]?
+  | 0, a, bs, _, i, _ => by
+    rw [ite_eq_right_of_eq_false _ _ (eq_false (by omega))]
+    cases bs <;> rfl
+  | k + 1, a, bs, arr, i, hi => by
+    have key : ∀ (b : UInt8) (cs : List UInt8), (∀ j : Nat, cs[j]?.getD 0 = bs[j + 1]?.getD 0) →
+        bs[0]?.getD 0 = b →
+        (paint lo (a + 1) cs k (if lo ≤ a then arr.setIfInBounds (a - lo) b else arr))[i]? =
+          if a ≤ lo + i ∧ lo + i < a + (k + 1) then some (bs[lo + i - a]?.getD 0) else arr[i]? := by
+      intro b cs hcs hb
+      rw [paint_get lo k (a + 1) cs _ i (by split <;> simpa using hi)]
+      by_cases h1 : a + 1 ≤ lo + i ∧ lo + i < a + 1 + k
+      · rw [ite_eq_left_of_eq_true _ _ (eq_true h1),
+          ite_eq_left_of_eq_true _ _ (eq_true (by omega)), hcs,
+          show lo + i - (a + 1) + 1 = lo + i - a by omega]
+      · rw [ite_eq_right_of_eq_false _ _ (eq_false h1)]
+        by_cases h2 : a = lo + i
+        · subst h2
+          rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega)), Nat.sub_self, hb]
+          simp [hi]
+        · simp only [show ¬ (a ≤ lo + i ∧ lo + i < a + (k + 1)) by omega, ↓reduceIte]
+          split
+          · rw [Array.getElem?_setIfInBounds_ne (by omega)]
+          · rfl
+    cases bs with
+    | nil => exact key 0 [] (fun j => by simp) rfl
+    | cons b bs => exact key b bs (fun j => by simp) rfl
+
+/-- The value of an abstract byte, as `Raw.byteAt` takes it. -/
+def byteVal : safecc.C.MemByte → UInt8
+  | .byte v _ => v
+  | .uninit => 0
+
+/-- The bytes of the objects `as` from address `lo`, `n` of them. -/
+def paintObjs (lo n : Nat) (as : List safecc.C.Allocation) : Array UInt8 :=
+  as.foldr (fun x arr => if x.live && x.kind == .object then
+    paint lo x.base (x.bytes.map byteVal) x.size arr else arr) (Array.replicate n 0)
+
+theorem paintObjs_spec (m : safecc.C.Mem) (lo n : Nat) :
+    (List.range n).map (fun k => Raw.byteAt m (lo + k)) = (paintObjs lo n m.allocs).toList := by
+  have hsize : ∀ as, (paintObjs lo n as).size = n := by
+    intro as
+    induction as with
+    | nil => simp [paintObjs]
+    | cons x as ih =>
+      simp only [paintObjs, List.foldr_cons] at ih ⊢
+      split
+      · rw [paint_size]; exact ih
+      · exact ih
+  suffices ∀ (as : List safecc.C.Allocation) (i : Nat), i < n → (paintObjs lo n as)[i]? =
+      some (match as.find? fun x => x.live && x.kind == .object && x.base ≤ lo + i &&
+          lo + i < x.base + x.size with
+        | some x => match x.bytes[lo + i - x.base]? with
+          | some (.byte v _) => v
+          | _ => 0
+        | none => 0) by
+    refine List.ext_getElem? fun i => ?_
+    rw [show (paintObjs lo n m.allocs).toList[i]? = (paintObjs lo n m.allocs)[i]? from
+      Array.getElem?_toList ..]
+    by_cases hi : i < n
+    · rw [this m.allocs i hi, List.getElem?_map, List.getElem?_range hi]
+      rfl
+    · rw [List.getElem?_eq_none (by simpa using Nat.le_of_not_lt hi),
+        Array.getElem?_eq_none (by rw [hsize]; omega)]
+  intro as i hi
+  induction as with
+  | nil => simp [paintObjs, hi]
+  | cons x as ih =>
+    simp only [paintObjs, List.foldr_cons, List.find?_cons] at ih ⊢
+    by_cases hx : (x.live && x.kind == .object) = true
+    · simp only [hx, ↓reduceIte, Bool.true_and]
+      rw [paint_get _ _ _ _ _ _ (by have := hsize as; unfold paintObjs at this; rw [this]; exact hi)]
+      by_cases hb : x.base ≤ lo + i ∧ lo + i < x.base + x.size
+      · simp only [hb, and_self, ↓reduceIte, decide_true, Bool.and_self, List.getElem?_map]
+        cases x.bytes[lo + i - x.base]? with
+        | none => rfl
+        | some b => cases b <;> rfl
+      · have : (decide (x.base ≤ lo + i) && decide (lo + i < x.base + x.size)) = false := by
+          simpa using hb
+        simp only [hb, ↓reduceIte, this]
+        exact ih
+    · simp only [hx, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+      exact ih
+
+/-- The bytes of the trampolines `ts` from address `lo`, `n` of them. -/
+def paintTramps (lo n : Nat) (ts : List (Nat × Instr)) : Array UInt8 :=
+  ts.foldr (fun p arr => if p.1 % 4 = 0 then paint lo p.1 p.2.bytes 4 arr else arr)
+    (Array.replicate n 0)
+
+theorem paintTramps_spec (c : Linked) :
+    (List.range (c.TB - c.CB)).map (fun k => loadCode c.code (fun _ => 0) (c.CB + k)) =
+      (paintTramps c.CB (c.TB - c.CB) c.tramps).toList := by
+  generalize hn : c.TB - c.CB = n
+  generalize hlo : c.CB = lo at hn
+  have hsize : ∀ ts, (paintTramps lo n ts).size = n := by
+    intro ts
+    induction ts with
+    | nil => simp [paintTramps]
+    | cons x ts ih =>
+      simp only [paintTramps, List.foldr_cons] at ih ⊢
+      split
+      · rw [paint_size]; exact ih
+      · exact ih
+  suffices ∀ (ts : List (Nat × Instr)) (i : Nat), i < n → (paintTramps lo n ts)[i]? =
+      some (match ts.lookup ((lo + i) / 4 * 4) with
+        | some j => j.bytes.getD ((lo + i) % 4) 0
+        | none => 0) by
+    refine List.ext_getElem? fun i => ?_
+    rw [show (paintTramps lo n c.tramps).toList[i]? = (paintTramps lo n c.tramps)[i]? from
+      Array.getElem?_toList ..]
+    by_cases hi : i < n
+    · rw [this c.tramps i hi, List.getElem?_map, List.getElem?_range hi]
+      simp only [Option.map_some, loadCode, Linked.code,
+        show ¬ c.TB ≤ (lo + i) / 4 * 4 by omega, ↓reduceIte]
+      rfl
+    · rw [List.getElem?_eq_none (by simpa using Nat.le_of_not_lt hi),
+        Array.getElem?_eq_none (by rw [hsize]; omega)]
+  intro ts i hi
+  induction ts with
+  | nil => simp [paintTramps, hi]
+  | cons p ts ih =>
+    obtain ⟨a, j⟩ := p
+    simp only [paintTramps, List.foldr_cons, List.lookup_cons] at ih ⊢
+    by_cases ha : (lo + i) / 4 * 4 = a
+    · subst ha
+      simp only [Nat.mul_mod_left, ↓reduceIte, beq_self_eq_true]
+      rw [paint_get _ _ _ _ _ _ (by have := hsize ts; unfold paintTramps at this; rw [this]; exact hi),
+        ite_eq_left_of_eq_true _ _ (eq_true (by omega)),
+        show lo + i - (lo + i) / 4 * 4 = (lo + i) % 4 by omega, List.getD_eq_getElem?_getD]
+    · have hb : ((lo + i) / 4 * 4 == a) = false := by simpa using ha
+      simp only [hb]
+      split
+      · rw [paint_get _ _ _ _ _ _
+            (by have := hsize ts; unfold paintTramps at this; rw [this]; exact hi),
+          ite_eq_right_of_eq_false _ _ (eq_false (by omega))]
+        exact ih
+      · exact ih
+
+/-- `elfImage` with the bytes of the objects and the trampolines painted. -/
+def elfImageFast (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo : Nat) :
+    Except String Elf.Image :=
+  let q := safecc.C.Placement.sp top m.slots
+  let qp := q / Elf.page * Elf.page
+  let is := startOf t m top FB pc
+  if 4 * is.length ≤ c.halt && c.halt + exitCode.length ≤ lo &&
+      is.all (fun i => i.valid t.xlen) &&
+      lo ≤ qp && lo % Elf.page == 0 && qp ≤ top && top ≤ c.CB && c.CB % Elf.page == 0 &&
+      c.CB ≤ c.TB && c.TB % 4 == 0 &&
+      m.allocs.all (fun x => !(x.live && x.kind == .object) || (qp ≤ x.base && x.base + x.size ≤ top)) &&
+      c.tramps.all (fun p => c.CB ≤ p.1 && p.1 + 4 ≤ c.TB) then
+    .ok { xlen := t.xlen, entry := c.halt - 4 * is.length,
+          segs := [
+            { vaddr := c.halt - 4 * is.length, data := is.flatMap Instr.bytes ++ exitCode,
+              memsz := 4 * is.length + exitCode.length, flags := 5 },
+            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
+            { vaddr := qp, data := (paintObjs qp (top - qp) m.allocs).toList,
+              memsz := c.CB - qp, flags := 6 },
+            { vaddr := c.CB,
+              data := (paintTramps c.CB (c.TB - c.CB) c.tramps).toList ++ c.text.flatMap Instr.bytes,
+              memsz := (c.TB - c.CB) + 4 * c.text.length, flags := 5 }] }
+  else .error "elf: the start-up code, the stack, the objects and the code do not lie apart"
+
+@[csimp] theorem elfImage_eq_fast : @elfImage = @elfImageFast := by
+  funext t m c top FB pc lo
+  simp only [elfImage, elfImageFast, paintObjs_spec, paintTramps_spec]
+
 /-- The file of the executable (`elfImage`, `Elf.file`). -/
 def elfFile (t : safecc.Target) (m : safecc.C.Mem) (c : Linked) (top FB pc lo : Nat) :
     Except String (List UInt8) := do

@@ -324,6 +324,43 @@ def trProg (prog : Sel.Program) : Except String Sel.Program :=
   | some f => .error s!"register allocation of {f.name} failed its check"
   | none => .ok (Kit.mapProg trBody prog)
 
+/-- `trProg` on a list of functions, with each allocation made once; `acc`
+holds the functions done, the last one first. -/
+def trFunsFast : List Sel.FunDef → List Sel.FunDef → Except String (List Sel.FunDef)
+  | [], acc => .ok acc.reverse
+  | f :: fs, acc =>
+    let a := allocate f.body
+    if check f.body a then trFunsFast fs ({ f with body := rename (locOf a) f.body } :: acc)
+    else .error s!"register allocation of {f.name} failed its check"
+
+/-- `trProg` for the compiled compiler: `trProg` makes each allocation to
+check it and again to use it. -/
+def trProgFast (prog : Sel.Program) : Except String Sel.Program :=
+  match trFunsFast prog.funs [] with
+  | .ok funs => .ok { prog with funs }
+  | .error e => .error e
+
+theorem trFunsFast_eq : ∀ fs acc : List Sel.FunDef, trFunsFast fs acc =
+    match fs.find? fun f => !check f.body (allocate f.body) with
+    | some f => .error s!"register allocation of {f.name} failed its check"
+    | none => .ok (acc.reverse ++ fs.map (Kit.mapFun trBody))
+  | [], acc => by simp [trFunsFast]
+  | f :: fs, acc => by
+    simp only [trFunsFast, List.find?_cons]
+    cases check f.body (allocate f.body) with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte, Bool.not_true, trFunsFast_eq fs]
+      cases fs.find? fun f => !check f.body (allocate f.body) with
+      | some _ => rfl
+      | none => simp only [List.reverse_cons, List.append_assoc, List.map_cons]; rfl
+
+@[csimp] theorem trProg_eq_fast : @trProg = @trProgFast := by
+  funext prog
+  unfold trProg trProgFast
+  rw [trFunsFast_eq]
+  cases prog.funs.find? fun f => !check f.body (allocate f.body) <;> rfl
+
 /-- The number of temporaries of a function put in stack slots. -/
 def spills (g : Graph) : Nat :=
   let a := allocate g

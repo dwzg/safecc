@@ -203,4 +203,60 @@ def trProg (t : safecc.Target) (prog : Sel.Program) : Except String Stk.Program 
   | some f => .error s!"stack: the scopes of {f.name} do not nest"
   | none => .ok { prog with funs := prog.funs.map (trFun sz) }
 
+/-- `trBody` with the layouts given. -/
+def trBodyWith (sz : CType → Nat) (params : List (Ident × CType)) (g : Graph)
+    (lay : Array (Option Lay)) : Stk.Graph :=
+  let code := (List.range g.code.size).map fun n =>
+    match lay[n]?.join, g.code[n]? with
+    | some L, some i => trInstr sz L i
+    | _, _ => .unreachable
+  { code := (code ++ prologue sz params g.code.size g.entry).toArray, entry := g.code.size }
+
+/-- `trProg` on a list of functions, with the layouts of each found once;
+`acc` holds the functions done, the last one first. -/
+def trFunsFast (sz : CType → Nat) :
+    List Sel.FunDef → List Stk.FunDef → Except String (List Stk.FunDef)
+  | [], acc => .ok acc.reverse
+  | f :: fs, acc =>
+    let lay := layouts sz f.body f.params
+    if check sz f.body f.params lay then
+      trFunsFast sz fs ({ f with body := trBodyWith sz f.params f.body lay } :: acc)
+    else .error s!"stack: the scopes of {f.name} do not nest"
+
+theorem trFunsFast_eq (sz : CType → Nat) : ∀ (fs : List Sel.FunDef) (acc : List Stk.FunDef),
+    trFunsFast sz fs acc =
+    match fs.find? fun f => !funOk sz f with
+    | some f => .error s!"stack: the scopes of {f.name} do not nest"
+    | none => .ok (acc.reverse ++ fs.map (trFun sz))
+  | [], acc => by simp [trFunsFast]
+  | f :: fs, acc => by
+    simp only [trFunsFast, List.find?_cons, funOk]
+    cases check sz f.body f.params (layouts sz f.body f.params) with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte, Bool.not_true, trFunsFast_eq sz fs, funOk]
+      cases fs.find? fun f => !check sz f.body f.params (layouts sz f.body f.params) with
+      | some _ => rfl
+      | none => simp only [List.reverse_cons, List.append_assoc, List.map_cons]; rfl
+
+/-- `trProg` for the compiled compiler: `trProg` finds the layouts of a
+function to check them and again to use them, and lays out the structures
+of the program for every size it needs. -/
+def trProgFast (t : safecc.Target) (prog : Sel.Program) : Except String Stk.Program :=
+  let tenv := Select.tenvOf t.dataModel prog.composites
+  let sz : CType → Nat := fun ty => ((safecc.C.sizeAlign t.dataModel tenv ty).map (·.1)).getD 0
+  match trFunsFast sz prog.funs [] with
+  | .ok funs => .ok { prog with funs }
+  | .error e => .error e
+
+@[csimp] theorem trProg_eq_fast : @trProg = @trProgFast := by
+  funext t prog
+  show _ = (match trFunsFast (sizeOf t prog.composites) prog.funs [] with
+    | .ok funs => .ok { prog with funs }
+    | .error e => .error e : Except String Stk.Program)
+  unfold trProg
+  dsimp only
+  rw [trFunsFast_eq]
+  cases prog.funs.find? fun f => !funOk (sizeOf t prog.composites) f <;> rfl
+
 end safecc.Compiler.Stack
