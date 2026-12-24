@@ -68,7 +68,8 @@ def frame (f : String) : Nat := if f = "main" ∨ f = "step" then 16 else 0
 
 /-- Where the objects with static storage duration are. -/
 def ptrs (x : String) : Pointer :=
-  if x = "d0" then ⟨.alloc 1, 0x7fffffe0⟩ else if x = scratchId then ⟨.alloc 0, 0x7ffffff0⟩ else default
+  if x = "d0" then ⟨.alloc 2, 0x7fffffd0⟩ else if x = Elab.placeName then ⟨.alloc 1, 0x7fffffe0⟩
+  else if x = scratchId then ⟨.alloc 0, 0x7ffffff0⟩ else default
 
 /-- The platform: the objects lie below 2^31, and the code starts at
 `0x82000000`, above the frames. -/
@@ -81,7 +82,7 @@ def pf : Platform := { floor := 2130702336, place := Placement.stack (2 ^ 31) 0x
       o.pf.floor == pf.floor && o.top == 2 ^ 31 && o.pf.code == 0x82000000 && o.pf.frameRoom == 2 ^ 24 &&
       match Elab.elabProgram Target.rv64 [("overview.c", tu)] with
       | .ok p => match startProgram Target.rv64 p (Stk.stackPlatform o.pf o.top) with
-        | .ok (ctx, _, _) => ctx.globals.all (fun g => decide (g.2 = ptrs g.1)) && ctx.globals.length == 2
+        | .ok (ctx, _, _) => ctx.globals.all (fun g => decide (g.2 = ptrs g.1)) && ctx.globals.length == 3
         | .error _ => false
       | .error _ => false
   | .error _ => false
@@ -134,8 +135,41 @@ theorem flat_eq {σ : PEnv} : ∀ {ds : List Ast.StructDecl} {ms : List LMem}, f
     · cases h
   | .assert .. :: _, _, h => by cases h
 
-/-- The identifiers at file scope at the beginning, and after `struct dev`. -/
-def σ0 : PEnv := withScratch { ids := fun _ => none } (ptrs scratchId)
+/-- The identifiers at file scope at the beginning, where the implementation
+has declared its object `.scratch`. -/
+def σs : PEnv := withScratch { ids := fun _ => none } (ptrs scratchId)
+
+/-- The declaration of its object `.place`, for the assignments to the
+bit-fields of `*p` (`Ast.placeDecls`): the first of the unit. -/
+def placeD : Ast.Decl :=
+  match Ast.unitDecls (Ast.splitUnit tu) with
+  | .decl _ d :: _ => d
+  | _ => .decl [] []
+
+/-- The object that it declares. -/
+def placeO : Option (PEnv × List (LObj × Bool)) :=
+  match lfileDecl (lsizeT dm σs) σs.stags σs.tds placeD with
+  | some (x, t, c, init, false) => lobjDecl dm ptrs σs [(scratchObj (ptrs scratchId), true)] x t c init false
+  | _ => none
+
+theorem place_ok : placeO.isSome = true := by decide +kernel
+
+/-- The identifiers after it, and the objects. -/
+def σ0 : PEnv := (placeO.get place_ok).1
+def os0 : List (LObj × Bool) := (placeO.get place_ok).2
+
+/-- The declaration read by `lunitA`. -/
+theorem place_step (l : Nat) (tu' : Ast.TransUnit) :
+    lunitA dm frame ptrs σs [(scratchObj (ptrs scratchId), true)] (.decl l placeD :: tu') =
+      lunitA dm frame ptrs σ0 os0 tu' := by
+  have h : placeO = some (σ0, os0) := (Option.some_get place_ok).symm
+  have h0 : lprotoOf σs.stags σs.tds placeD = none := rfl
+  unfold placeO at h
+  split at h
+  · rename_i x t c init hf
+    rw [lunitA]
+    simp only [h0, hf, Bool.false_and, Bool.false_eq_true, ite_false, h]
+  · cases h
 
 def members : List Ast.StructDecl :=
   match tu with
@@ -165,9 +199,7 @@ theorem define_dev : ldefineT dm σ0 false (some "dev") members = some σ1 := by
 /-! ## The surface semantics reads the unit -/
 
 /-- The declarations after `struct dev`. -/
-def rest : Ast.TransUnit := (Ast.unitDecls (Ast.splitUnit tu)).tail
-
-def os0 : List (LObj × Bool) := [(scratchObj (ptrs scratchId), true)]
+def rest : Ast.TransUnit := (Ast.unitDecls (Ast.splitUnit tu)).tail.tail
 
 theorem read_ok : (lunitA dm frame ptrs σ1 os0 rest).isSome = true := by decide +kernel
 
@@ -181,17 +213,19 @@ theorem scratch_ok : ldeclOk dm (scratchObj (ptrs scratchId)).σ scratchId (.int
 /-- The unit is in the proved fragment. -/
 theorem lunit_ok : lunit dm frame ptrs { ids := fun _ => none } (Ast.splitUnit tu) = some unit := by
   have h : lunitA dm frame ptrs σ1 os0 rest = some unit := (Option.some_get read_ok).symm
-  have hd : lunitA dm frame ptrs σ0 os0 (Ast.unitDecls (Ast.splitUnit tu)) = some unit := by
+  have hd : lunitA dm frame ptrs σs [(scratchObj (ptrs scratchId), true)] (Ast.unitDecls (Ast.splitUnit tu)) =
+      some unit := by
     have ht : ltagDecl dm σ0 (.decl [.su false (some "dev") members] []) = some (σ1, none) := by
       simp only [ltagDecl, define_dev]; rfl
-    show lunitA dm frame ptrs σ0 os0 (.decl 2 (.decl [.su false (some "dev") members] []) :: rest) = _
-    rw [lunitA]
+    show lunitA dm frame ptrs σs [(scratchObj (ptrs scratchId), true)]
+      (.decl 0 placeD :: .decl 2 (.decl [.su false (some "dev") members] []) :: rest) = _
+    rw [place_step, lunitA]
     have hf : lfileDecl (lsizeT dm σ0) σ0.stags σ0.tds (.decl [.su false (some "dev") members] []) = none := rfl
     simp only [lprotoOf, hf, ht]
     exact h
   unfold lunit
   rw [ite_eq_left scratch_ok]
-  show (lunitA dm frame ptrs σ0 os0 (Ast.unitDecls (Ast.splitUnit tu))).bind _ = _
+  show (lunitA dm frame ptrs σs [(scratchObj (ptrs scratchId), true)] (Ast.unitDecls (Ast.splitUnit tu))).bind _ = _
   rw [hd]
   simp only [Option.bind_some, unit_ok, ite_true]
 

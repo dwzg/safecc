@@ -301,6 +301,11 @@ inductive ExtDecl where
 /-- A translation unit (§6.9). -/
 abbrev TransUnit := List ExtDecl
 
+/-- The identifier that each function definition declares as an array of the
+characters of the function's name (§6.4.2.2p1, `funcUnit`). It is reserved
+(§7.1.3p1): the parser rejects a program that declares it. -/
+def funcName : String := "__func__"
+
 /-! ## The derivation a syntax tree stands for -/
 
 /-- The leaf of a keyword. -/

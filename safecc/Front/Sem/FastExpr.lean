@@ -445,6 +445,51 @@ def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
   pure (.int (dm.convert rk y), m4,
     ⟨fl.rd ++ fx.rd, sp :: (fl.wr ++ fx.wr), sp :: (fl.pend ++ fx.pend)⟩)
 
+/-- `Sem.qbfGet`, on an `FMem`. -/
+def qbfGet (b : BitF) (r : FMem → Except Err (SV × FMem × BFoot)) : FMem → Except Err (SV × FMem × BFoot) :=
+  fun m => do
+  let (p, m1, f) ← r m
+  let x ← lift (bfRead dm m1 p.toPtr b)
+  pure (.int x, m1, { f with rd := bfSpan dm b p.toPtr :: f.rd })
+
+/-- `Sem.placed`, on an `FMem`. -/
+def placed (pp q : Pointer) (m : FMem) : Except Err (SV × FMem × BFoot) := do
+  let p ← lift (readPtr dm m pp)
+  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw (.ub .invalidDeref)
+
+/-- `Sem.qbfPlaced`, on an `FMem`. -/
+def qbfPlaced (b : BitF) (pp : Pointer) (r1 : FMem → Except Err (SV × FMem × BFoot)) (fr : BFoot)
+    (K : (FMem → Except Err (SV × FMem × BFoot)) → FMem → Except Err (SV × FMem × BFoot)) :
+    FMem → Except Err (SV × FMem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
+  let _ ← placed dm pp q m2
+  let (v, m3, _) ← K (placed dm pp q) m2
+  pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- `Sem.qbfStoreP`, on an `FMem`. -/
+def qbfStoreP (b : BitF) (ps pp : Pointer) (r1 r2 : FMem → Except Err (SV × FMem × BFoot)) :
+    FMem → Except Err (SV × FMem × BFoot) := fun m => do
+  let (v, m1, fr) ← r2 m
+  let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
+  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})) m2
+
+/-- `Sem.qbfUpdP`, on an `FMem`. -/
+def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
+    (r1 R2 : FMem → Except Err (SV × FMem × BFoot)) : FMem → Except Err (SV × FMem × BFoot) := fun m => do
+  let (y, m1, fr) ← R2 m
+  let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
+  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
+
+/-- `Sem.qbfPostP`, on an `FMem`. -/
+def qbfPostP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp)
+    (r1 : FMem → Except Err (SV × FMem × BFoot)) : FMem → Except Err (SV × FMem × BFoot) :=
+  qbfPlaced dm b pp r1 {} fun r => qbfPost dm { b with off := 0 } ps aop r (qbfGet dm { b with off := 0 } r)
+
 /-- `Sem.lstore`, on an `FMem`. -/
 def lstore (m : FMem) (t : CType) (r1 r2 : FMem → Except Err (SV × FMem × BFoot)) :
     Except Err FMem :=
@@ -543,6 +588,22 @@ def aggVal (m : FMem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
   | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
   | _, _ => .ok (.int 0)
 
+/-- `Sem.fpStep`, on an `FMem`. -/
+def fpStep (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
+    FMem → Except Err (SV × FMem × BFoot) :=
+  let k := fcomTy t tr
+  qstore dm σ t false (fun m => pure (p, m, fl))
+    (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float k)))
+      (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
+        t (.float k)
+        (fun m => qconv dm σ (some (.lv t {})) (p, m, {})) (fun m => pure (y, m, fr))))
+    (fun m2 p v => do
+      let m' ← pstore dm σ m2 t p (match t with
+        | .int k => .int (dm.convert k v.toInt)
+        | _ => v)
+      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
+      pure (w, m'))
+
 /-- `Sem.fpAsg`, on an `FMem`. -/
 def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (r1 rr : FMem → Except Err (SV × FMem × BFoot)) : FMem → Except Err (SV × FMem × BFoot) := fun m => do
@@ -550,21 +611,20 @@ def fpAsg (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
   let m2 ← lift (writeInt dm m1 .ullong ps y.toBits)
   let (p, m3, fl) ← r1 m2
-  qstore dm σ t false (fun m => pure (p, m, fl))
-    (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float k)))
-      (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
-        t (.float k)
-        (fun m => qconv dm σ (some (.lv t {})) (p, m, fl)) (fun m => pure (y, m, fr))))
-    (fun m2 p v => do
-      let m' ← pstore dm σ m2 t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
-        | _ => v)
-      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
-      pure (w, m')) m3
+  fpStep dm σ l r op t tr p fl y fr m3
 
-/-- `Sem.bfPtr`, on an `FMem`. -/
-def bfPtr (e : Ast.Expr) (m : FMem) : Except Err (SV × FMem × BFoot) :=
-  qconv dm σ (qty dm σ e) (bfAddr dm σ e, m, {})
+/-- `Sem.fpAsgP`, on an `FMem`. -/
+def fpAsgP (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
+    (r1 rr : FMem → Except Err (SV × FMem × BFoot)) : FMem → Except Err (SV × FMem × BFoot) := fun m => do
+  let k := fcomTy t tr
+  let (y, m1, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m
+  let m2 ← lift (writeInt dm m1 .ullong ps y.toBits)
+  let (p, m3, fl) ← r1 m2
+  let m4 ← lift (pstore dm σ m3 (.pointer {} t) pp (.ptr p.toPtr))
+  let z ← lift (readInt dm m4 .ullong ps)
+  let q ← lift (readPtr dm m4 pp)
+  if z ≠ (y.toBits : Int) ∨ q ≠ p.toPtr then throw (.ub .invalidDeref)
+  fpStep dm σ l r op t tr p fl y fr m4
 
 mutual
 /-- `Sem.qrun`, on an `FMem`. -/
@@ -772,6 +832,13 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match scratchPtr σ with
         | some ps =>
+          if stepE l then
+            match placePtr σ with
+            | some pp =>
+              fpAsgP dm σ ps pp l r (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
+                (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+          else
           fpAsg dm σ ps l r (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
             (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
         | none => pure (.int 0, m, {})
@@ -780,26 +847,25 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
           (fun m2 p y => qupd dm σ t ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false
             m2 p y) m
     | _ =>
-      match qbfE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
+      match bfL dm σ l, scratchPtr σ with
+      | some b, some ps =>
+        match bfBase l, placePtr σ with
+        | false, some pp =>
+          if op = "=" then
+            qbfStoreP dm b ps pp (fun m => qbase m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+          else
+            match compoundOf op with
+            | some aop =>
+              qbfUpdP dm b ps pp aop (kindOfCl (qty dm σ r)) (fun m => qbase m l)
+                (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+        | _, _ =>
         if op = "=" then
-          qbfStore dm b ps (fun m => pure (bfAddr dm σ e, m, {}))
-            (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
+          qbfStoreR dm b ps (fun m => qbase m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
         else
           match compoundOf op with
           | some aop =>
-            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => pure (bfAddr dm σ e, m, {}))
-              (fun m => qrun m l) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
-          | none => pure (.int 0, m, {})
-      | _, _ =>
-      match qbfAE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        if op = "=" then
-          qbfStoreR dm b ps (bfPtr dm σ e) (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
-        else
-          match compoundOf op with
-          | some aop =>
-            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (bfPtr dm σ e) (fun m => qrun m l)
+            qbfUpdR dm b ps aop (kindOfCl (qty dm σ r)) (fun m => qbase m l) (fun m => qrun m l)
               (fun m => qrun m r >>= qconv dm σ (qty dm σ r)) m
           | none => pure (.int 0, m, {})
       | _, _ => pure (.int 0, m, {})
@@ -821,15 +887,15 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int false m2 p y) m
     | _ =>
-      match qbfE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => pure (bfAddr dm σ e, m, {}))
-          (fun m => qrun m l) (fun m => pure (.int 1, m, {})) m
-      | _, _ =>
-      match qbfAE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfUpdR dm b ps (if dec then .sub else .add) .int (bfPtr dm σ e) (fun m => qrun m l)
-          (fun m => pure (.int 1, m, {})) m
+      match bfL dm σ l, scratchPtr σ with
+      | some b, some ps =>
+        match bfBase l, placePtr σ with
+        | false, some pp =>
+          qbfUpdP dm b ps pp (if dec then .sub else .add) .int (fun m => qbase m l)
+            (fun m => pure (.int 1, m, {})) m
+        | _, _ =>
+          qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => qbase m l) (fun m => qrun m l)
+            (fun m => pure (.int 1, m, {})) m
       | _, _ => pure (.int 0, m, {})
   | .postfix dec l =>
     match qty dm σ l with
@@ -842,14 +908,11 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
       qstore dm σ t true (fun m => qrun m l) (fun m => pure (.int 1, m, {}))
         (fun m2 p y => qupd dm σ t (if dec then .sub else .add) .int true m2 p y) m
     | _ =>
-      match qbfE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfPost dm b ps (if dec then .sub else .add) (fun m => pure (bfAddr dm σ e, m, {}))
-          (fun m => qrun m l) m
-      | _, _ =>
-      match qbfAE dm σ l, scratchPtr σ with
-      | some (e, b), some ps =>
-        qbfPost dm b ps (if dec then .sub else .add) (bfPtr dm σ e) (fun m => qrun m l) m
+      match bfL dm σ l, scratchPtr σ with
+      | some b, some ps =>
+        match bfBase l, placePtr σ with
+        | false, some pp => qbfPostP dm b ps pp (if dec then .sub else .add) (fun m => qbase m l) m
+        | _, _ => qbfPost dm b ps (if dec then .sub else .add) (fun m => qbase m l) (fun m => qrun m l) m
       | _, _ => pure (.int 0, m, {})
   | .call f args => callRun σ callF f (qty dm σ f) (fun m => qrun m f >>= qconv dm σ (qty dm σ f))
             (fun ps m => qrunArgs m args ps) false m
@@ -873,6 +936,11 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         let (m1, f) ← qrunTrail m p 0 as
         pure (.ptr p, m1, f)
       | _ => pure (.int 0, m, {})
+  | _ => pure (.int 0, m, {})
+
+/-- `Sem.qbase`, on an `FMem`. -/
+def qbase (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
+  | .member e arrow _ => if arrow then qrun m e >>= qconv dm σ (qty dm σ e) else qrun m e
   | _ => pure (.int 0, m, {})
 
 /-- `Sem.qrunTab`, on an `FMem`. -/
@@ -909,9 +977,6 @@ def qdisc (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         (fun ps m => qrunArgs dm σ callF m args ps) true m
   | e => qval dm σ callF m e
 
-/-- `Sem.peff`, on an `FMem`. -/
-def peff (m : FMem) (e : Ast.Expr) : Except Err FMem := (qdisc dm σ callF m (unvoid e)).map fun p => p.2.1
-
 /-- `Sem.pcval`, on an `FMem`. -/
 def pcval (m : FMem) (c : Ast.Expr) : Except Err (Int × FMem) := do
   let (v, m', _) ← qval dm σ callF m c
@@ -924,6 +989,21 @@ def pcval (m : FMem) (c : Ast.Expr) : Except Err (Int × FMem) := do
     let (x, m2) ← runOp dm σ.fst (.test k b) m'
     pure (x.toInt, m2)
   | v => pure (v.toInt, m')
+
+/-- `Sem.peff`, on an `FMem`. -/
+def peff (m : FMem) : Ast.Expr → Except Err FMem
+  | .cast tn e =>
+    if voidName tn then peff m e else (qdisc dm σ callF m (.cast tn e)).map fun p => p.2.1
+  | .paren e => peff m e
+  | .comma a b => do
+    let m1 ← peff m a
+    peff m1 b
+  | .cond c a b =>
+    if (qty dm σ (.cond c a b)).isSome then (qdisc dm σ callF m (.cond c a b)).map fun p => p.2.1
+    else do
+      let (x, m1) ← pcval dm σ callF m c
+      if x != 0 then peff m1 a else peff m1 b
+  | e => (qdisc dm σ callF m e).map fun p => p.2.1
 
 /-- `Sem.condv`, on an `FMem`. -/
 def condv (cv : FMem → Ast.Expr → Except Err (Int × FMem)) (m : FMem) :

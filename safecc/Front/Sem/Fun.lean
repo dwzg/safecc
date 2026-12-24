@@ -115,7 +115,7 @@ def isIdent : Ast.DirectDecl → Bool
   | _ => false
 
 /-- The array declarator of a parameter without the keyword `static` and
-the qualifiers `const`
+the qualifiers `const` and `restrict` (`pquOk`)
 where they may stand: in the array declarator of the identifier itself,
 the outermost array type derivation, `static` with a size
 (§6.7.6.2p1, §6.7.6.3p7). The qualifiers are those of the pointer the
@@ -127,7 +127,7 @@ behaviour permits (§3.4.3p2). Other declarators are as they are, and
 `ldirect` rejects the qualifiers that are left. -/
 def pstatic : Ast.DirectDecl → Ast.DirectDecl
   | .array d q sz =>
-    if isIdent d && q.all (fun k => k == "static" || k == "const") &&
+    if isIdent d && q.all (fun k => k == "static" || k == "const" || k == "restrict") &&
         (sz.isSome || !q.contains "static") then .array d [] sz
     else .array (pstatic d) q sz
   | d => d
@@ -169,7 +169,7 @@ def uncount (ptrs : List (List String)) : List (List String) :=
 (§6.7.6.3, §6.9.1p5): declaration specifiers that name a type
 (`lbase`), after `register` or not (`lnoReg`, then the parameter is of a
 scalar type), and a declarator that is an identifier with pointer
-declarators whose qualifiers are `const` (`ptrDecl`), either
+declarators whose qualifiers are `const` or `restrict` (`ptrDecl`), either
 * the identifier itself, the parameter of the type `ladjust` gives,
   `const`-qualified as `lqual` says (an array type named by a typedef name adjusted to a
   pointer), where the pointer the parameter is may also have the
@@ -178,7 +178,7 @@ declarators whose qualifiers are `const` (`ptrDecl`), either
 * array declarators of the identifier, as in a declaration of the
   fragment (`ldirect`: sizes that are integer constant expressions
   greater than zero, none for the identifier's own, which may have the
-  keyword `static` and the qualifier `const`, `pstatic`), of elements of a scalar type or
+  keyword `static` and the qualifiers `const` and `restrict`, `pstatic`), of elements of a scalar type or
   arrays (`parElTy`), or arrays of them: the parameter, of an array type, is adjusted
   to a pointer to the element type, `const`-qualified if its own array
   declarator says so (`pquals`, §6.7.6.3p7), so `char *argv[]` declares `argv` a `char **` and
@@ -196,7 +196,7 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
     let ptrs := uncount ptrs0
     match lbaseP st td (lnoReg specs) ptrs with
     | some tc0 =>
-      if ptrs.all (·.all (· == "const")) then
+      if ptrs.all pquOk then
         match ladjust (ptrDecl tc0 ptrs) with
         | some t =>
           if lisReg specs && !scalarTy t || (lqual (ptrDecl tc0 ptrs)).volatile then none
@@ -208,7 +208,7 @@ def lparam (dm : DataModel) (ec : String → Option Int) (st : String → Option
     match lbaseP st td (lnoReg specs) ptrs with
     | some tc0 =>
       let tc := ptrDecl tc0 ptrs
-      if ptrs.all (·.all (· == "const")) && parElTy tc.1 then
+      if ptrs.all pquOk && parElTy tc.1 then
         match ldirect (lsize dm ec) tc.1 (pstatic (.array d q sz)) with
         | some (x, .array e _) =>
           some (x, .pointer tc.2.quals e, (pquals (.array d q sz)).contains "const")
@@ -264,7 +264,7 @@ def lregs : Ast.Declarator → List String
 
 /-- The declarator of a function definition of the fragment (§6.9.1p2,
 §6.7.6.3): declaration specifiers that name a type (`lbaseP`) and
-pointer declarators whose qualifiers are `const` (`ptrDecl`), of a type that
+pointer declarators whose qualifiers are `const` or `restrict` (`ptrDecl`), of a type that
 is not an array type (`retTy`, §6.7.6.3p1), whose unqualified version the
 function returns (§6.7.6.3p5: `const int f(void)` returns an `int`), and a
 function declarator with a parameter type list, which may end in `, ...`
@@ -282,7 +282,7 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
   | .mk ptrs (.func (.ident x) params va) =>
     match lbaseP st td specs ptrs with
     | some tc0 =>
-      if ptrs.all (·.all (· == "const")) && retTy (ptrDecl tc0 ptrs).1 then
+      if ptrs.all pquOk && retTy (ptrDecl tc0 ptrs).1 then
         (lparamsV dm ec st td va params).map fun ps => (x, (ptrDecl tc0 ptrs).1, lpsplit ps)
       else none
     | none =>
@@ -291,7 +291,7 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all (·.all (· == "const")) then
+      if (q :: qs).all pquOk then
         (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, {}) (q :: qs)).1, lpsplit ps)
       else none
     | none => none
@@ -428,7 +428,7 @@ def lprotoFn (st : String → Option (CompositeKind × String)) (td : String →
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all (·.all (· == "const")) && decide (params.filterMap paramIdent).Nodup then
+      if (q :: qs).all pquOk && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st td params).map fun ts => (x, (ptrDecl (ft, {}) (q :: qs)).1, ts)
       else none
     | none => none
@@ -439,7 +439,7 @@ theorem lprotoFn_some {st : String → Option (CompositeKind × String)}
     {x : String} {r : CType} {tys : List CType} (h : lprotoFn st td specs d = some (x, r, tys)) :
     ∃ ptrs q qs params pps ft,
       d = .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) ∧
-      lfnTy st td specs ptrs pps = some ft ∧ (q :: qs).all (·.all (· == "const")) = true ∧
+      lfnTy st td specs ptrs pps = some ft ∧ (q :: qs).all pquOk = true ∧
       lprotoParams st td params = some tys ∧ r = (ptrDecl (ft, {}) (q :: qs)).1 := by
   unfold lprotoFn at h
   split at h
@@ -1507,6 +1507,11 @@ inductive LCV where
   | fn (g : String)
   | flt (k : FloatKind) (b : Nat)
 
+/-- The value of a constant (`fcVal`). -/
+def CstV.lcv : CstV → LCV
+  | .int _ x => .int x
+  | .flt k b => .flt k b
+
 /-- The size and the alignment of the object with static storage
 duration `y` of the objects `os` (§6.2.8, §6.5.3.4p2). -/
 def ltab (os : List LObj) (y : String) : Option (Nat × Nat) :=
@@ -1603,7 +1608,8 @@ operator only the operand that is evaluated counts (§6.5.15p4). A
 character string literal designates the array of its characters
 (§6.4.5p6), an object of the unit (`Ast.strDecls`). An operator on a
 floating type, a conversion between it and another arithmetic type, and
-its comparison with 0 are not here, but in `fcVal` (§6.6p8). -/
+its comparison with 0 are not here, but in `fcVal` (§6.6p8), but for a cast
+of a constant that `fcVal` gives. -/
 def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) :
     Ast.Expr → Option LCV
   | .const (.int v _) => some (.int v)
@@ -1649,7 +1655,13 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
           | none => none
       | none => none
   | .cast tn e =>
-    if ((ltyName σ.stags σ.tds tn).bind fun t => ((qty dm σ e).map Cl.vt).map (fltConv t)) = some true then none
+    if ((ltyName σ.stags σ.tds tn).bind fun t => ((qty dm σ e).map Cl.vt).map (fltConv t)) = some true then
+      -- a conversion between a floating type and another arithmetic type, of
+      -- constants alone (§6.6p6, p8), also to a type that a typedef name
+      -- names, which `fcVal` does not know
+      match ltyName σ.stags σ.tds tn, fcVal dm e with
+      | some t, some c => (c.conv dm t).map CstV.lcv
+      | _, _ => none
     else
     match ltyName σ.stags σ.tds tn, (qty dm σ e).map Cl.vt with
     -- a pointer into no object converted to an integer is its address
@@ -1782,11 +1794,6 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
 def lcval (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (e : Ast.Expr) :
     Option LCV :=
   (lcrun dm ptrs tab σ e).bind (lcconv (qty dm σ e))
-
-/-- The value of a constant (`fcVal`). -/
-def CstV.lcv : CstV → LCV
-  | .int _ x => .int x
-  | .flt k b => .flt k b
 
 /-- The value a constant expression gives a scalar of type `t` it
 initializes, converted as if by assignment (§6.7.9p11, §6.5.16.1p2,
@@ -2019,7 +2026,12 @@ same array (§6.4.5p7). The object of a compound literal in a function
 block around the literal, under a name that no identifier is, by which
 the literal designates it (`Ast.nameUnit`); reaching that declaration does
 nothing (`linitD`), and the literal initializes the object each time it is
-evaluated (§6.2.4p6). Both make `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
+evaluated (§6.2.4p6). In a function that mentions it, `__func__` is declared
+right after the opening brace, as `static const char __func__[] = "…";`
+(§6.4.2.2p1, `Ast.funcUnit`), and before a declaration at file scope that
+declares a tag by naming it, as a member that points to a structure type
+does, the tag is declared, as by `struct x;` (§6.7.2.3p7, p8,
+`Ast.fwdUnit`). All of them make `Ast.unitDecls`. What `lunitA` reads meets the constraints it does not check as it
 reads (`lunitOk`: §6.8.1, §6.8.4.2, §6.8.6, §6.7p3, §6.7.9p4,
 §5.1.2.2.1p1). -/
 def lunit (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)

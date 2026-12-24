@@ -30,18 +30,19 @@ EXPR = [
     ("Ptr.lean", "readFlt readPtr lconv padd pdiff pcmp"), ("PAssign.lean", "pstore"),
     ("PBase.lean", "pconv pToInt vrdMem qconv vget vput vasgn vupd qmap vaStartRun qmapM qbin qseq qstore "
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
-     "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost"),
+     "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
+     "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPostP"),
     ("InitList.lean", "lstore lstep lat lzeros lstoreF lvalV lleafRun lleavesF linitF"),
-    ("PEff.lean", "aggVal fpAsg bfPtr QRUN"),
+    ("PEff.lean", "aggVal fpStep fpAsg fpAsgP QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [
-    ("PEff.lean", "qval qdisc"), ("PStmt.lean", "peff pcval"), ("Stmt.lean", "condv stepv"),
+    ("PEff.lean", "qval qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
     ("LStmt.lean", "lundef linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores linitObjs"),
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qrunArgs qrunTrail qrunTab qval qdisc peff pcval linit lval lleaves linitI linitV linitD").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qdisc peff pcval linit lval lleaves linitI linitV linitD").split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"
 

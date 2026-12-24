@@ -309,7 +309,7 @@ theorem bfLeafP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p ps : Poi
         2 ^ (8 * dm.sizeofPointer) })) := by
     have : q.addr % 2 ^ (8 * dm.sizeofPointer) = q.addr := Nat.mod_eq_of_lt hlt
     simpa [SV.toPtr_ptr, this] using hl
-  have := exprP_of (QR.bfStore (b := ⟨0, bit, w, k⟩) hs hc hl' hsc hk hw0 hwk hsw hj hv)
+  have := exprP_of (QR.bfStoreC (b := ⟨0, bit, w, k⟩) hs hc hl' hsc hk hw0 hwk hsw hj hv)
   refine this.congr fun m => ?_
   unfold lat
   rw [e1]
@@ -536,7 +536,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
       exact ⟨hmp, Option.isSome_iff_exists.1 hsp⟩
   have hbit : ∀ l ∈ eover dm σ.tags leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
       (∃ k, l.ty = .int k ∧ bfType k = true ∧ bit % 8 + w ≤ dm.width .uint) ∧
-      effectFree l.lv = true ∧
+      fixedLv l.lv = true ∧
       ∃ qt st, s1.ids.findSome? (·.lookup scratchName) = some (.var sc qt st) := by
     intro l hl bit w hb
     obtain ⟨sl, hsl, hbf, hpk', hspk, hty, hbo, hlv⟩ := hL.bitInfo l hl bit w hb
