@@ -215,22 +215,22 @@ def chr : Mem × Pointer :=
   | none => (Mem.empty 64, Pointer.null)
 
 /-- `x`, `RED` and `ch`, the object above. -/
-def σ2 : Denv := fun y => if y == "ch" then some (.obj .uchar chr.2) else σ1 y
+def σch : Denv := fun y => if y == "ch" then some (.obj .uchar chr.2) else σ1 y
 
-def ch : Ast.Expr := .ident "ch"
+def chrE : Ast.Expr := .ident "ch"
 
 /-- `while (ch > 198) { ch = ch - 1; x += ch; }` -/
-def chLoop : Ast.Stmt := .while (bin .gt ch (c 198))
-  (.compound [.stmt 1 (.expr (some (.assign "=" ch (bin .sub ch (c 1))))),
-    .stmt 2 (.expr (some (.assign "+=" x ch)))])
+def chrLoop : Ast.Stmt := .while (bin .gt chrE (c 198))
+  (.compound [.stmt 1 (.expr (some (.assign "=" chrE (bin .sub chrE (c 1))))),
+    .stmt 2 (.expr (some (.assign "+=" x chrE)))])
 
-#guard stmtOk dm σ2 chLoop
+#guard stmtOk dm σch chrLoop
 
 /-- The memory above satisfies the condition of the theorems: `ch` holds a
 number. -/
-example : Plain dm σ2 chr.1 := by
+example : Plain dm σch chr.1 := by
   intro y k p h hk bs hb
-  simp only [σ2, σ1, σ0] at h
+  simp only [σch, σ1, σ0] at h
   split at h
   · cases h
     have e : chr.1.loadBytes chr.2 1 1 = .ok (Mem.encodeInt 1 200) := by rfl
@@ -244,10 +244,10 @@ example : Plain dm σ2 chr.1 := by
 type, in every memory in which it holds a number; and it still holds one
 afterwards. -/
 example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
-    (ha : Agrees dm σ2 s ctx env) (hc : ctx.dm = dm)
-    (he : Elab.elabStmt n chLoop s = .ok (cs, s')) (m m' : Mem) (hm : Plain dm σ2 m)
-    (hr : Exec (eff dm σ2) (cval dm σ2) m chLoop (.ok .normal m')) :
-    (∃ f, Interp.execStmt ctx env f cs none m = .ok (.normal, m')) ∧ Plain dm σ2 m' :=
+    (ha : Agrees dm σch s ctx env) (hc : ctx.dm = dm)
+    (he : Elab.elabStmt n chrLoop s = .ok (cs, s')) (m m' : Mem) (hm : Plain dm σch m)
+    (hr : Exec (eff dm σch) (cval dm σch) m chrLoop (.ok .normal m')) :
+    (∃ f, Interp.execStmt ctx env f cs none m = .ok (.normal, m')) ∧ Plain dm σch m' :=
   ⟨(elab_stmt sane_lp64 hc (by decide) ha he).1 m _ hm hr (by intro h; cases h), hr.plain hm rfl⟩
 
 /-! ## Side effects in operands -/
