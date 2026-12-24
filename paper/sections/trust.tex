@@ -33,7 +33,10 @@ Lean's kernel and the axioms \lean{propext}, \lean{Classical.choice},
   with Lean's kernel (\cref{sec:recheck}).\\
 Lean's code generator, its runtime (\lean{lean.h}), and the C
 compiler and linker shipped with Lean & Turn the proved Lean function
-  \lean{compile} into the \lean{safecc} executable. Unverified.\\
+  \lean{compile} into the \lean{safecc} executable. Unverified. For speed
+  it uses a second definition of some functions, each proved equal to the first
+  (\lean{@[csimp]}); \lean{@[implemented_by]}, which needs no proof, is
+  banned.\\
 The constructor-index functions \lean{I.ctorIdx} that Lean generates &
   The one exemption of the trust linter: Lean implements them with
   \lean{unsafe} code it writes itself.\\
@@ -229,8 +232,10 @@ everything they depend on, Lean's own library included, and has
 \lean{nanoda} check the export: a type checker for Lean written in Rust,
 which shares no code with the kernel. On commit \texttt{\indepCommit}
 (\indepDate), \lean{nanoda}~\indepVersion{} accepted all \indepThms{}
-theorems behind the \indepLocked{} locked ones, and the export had no axioms
-but Lean's three. The export as a whole needed more memory than the machine
+theorems behind the \indepLocked{} locked ones and behind the equations by
+which the code generator replaces definitions, and the export had no axioms
+but Lean's three. The proofs of the Sail bridge, which rest on the generated
+model, are not in the export. The export as a whole needed more memory than the machine
 had (over 26~GB when we stopped it), so it is checked in parts: in each, some
 of the theorems are checked and the others assumed, and each is checked in one
 part. For that to be sound no two theorems may be proved by each other; the

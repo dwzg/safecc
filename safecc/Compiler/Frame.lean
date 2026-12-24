@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Stk
 import safecc.Compiler.Allocate
+import safecc.Fast
 
 /-!
 # Pass 9: frames
@@ -264,6 +265,29 @@ def sizes (t : safecc.Target) (prog : Stk.Program) (name : Ident) : Nat :=
   | some f => frameSize w (room w prog) f.body
   | none => 0
 
+/-- The frame sizes of a program's functions in a hash table, for the
+compiled compiler: `sizes` goes through the program for every name. -/
+def sizeTable (t : safecc.Target) (prog : Stk.Program) : Std.HashMap Ident Nat :=
+  let w := t.dataModel.sizeofPointer
+  let r := room w prog
+  table (prog.funs.map fun f => (f.name, frameSize w r f.body))
+
+/-- The size that a table gives a name. -/
+def sizeIn (tab : Std.HashMap Ident Nat) (name : Ident) : Nat := (tab[name]?).getD 0
+
+theorem sizes_eq_table (t : safecc.Target) (prog : Stk.Program) :
+    sizes t prog = sizeIn (sizeTable t prog) := by
+  funext name
+  simp only [sizes, sizeTable, sizeIn, table_get]
+  induction prog.funs with
+  | nil => rfl
+  | cons f fs ih =>
+    simp only [List.find?_cons, List.map_cons, List.lookup_cons]
+    rw [show (name == f.name) = (f.name == name) from Bool.beq_comm]
+    cases f.name == name with
+    | true => rfl
+    | false => exact ih
+
 /-- Translate a program for target `t`, or say which function the
 translation does not support. The functions must have distinct names, so
 that `sizes` gives each its own frame size (§6.9p5: an external definition
@@ -276,5 +300,19 @@ def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program 
   | some f => .error s!"frame: {f.name} names a reserved register or a frame"
   | none => .ok { prog with funs := prog.funs.map fun f =>
       { f with body := trBody (layOf w r f) f.body } }
+
+/-- `trProg` for the compiled compiler: the names go to a hash set. -/
+def trProgFast (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
+  let w := t.dataModel.sizeofPointer
+  let r := room w prog
+  if !distinct (prog.funs.map (·.name)) then .error "frame: two functions share a name" else
+  match prog.funs.find? fun f => !funOk f.body with
+  | some f => .error s!"frame: {f.name} names a reserved register or a frame"
+  | none => .ok { prog with funs := prog.funs.map fun f =>
+      { f with body := trBody (layOf w r f) f.body } }
+
+@[csimp] theorem trProg_eq_fast : @trProg = @trProgFast := by
+  funext t prog
+  simp only [trProg, trProgFast, distinct_eq]
 
 end safecc.Compiler.Frame

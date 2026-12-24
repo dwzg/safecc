@@ -17,6 +17,7 @@ tests/Run/bitfields_wide.c	lunit	init:static	13	ga
 tests/Run/bitfields.c	lunit	init:static	13	ga
 tests/Run/block_constants.c	inside	inside	0	
 tests/Run/boundaries.c	inside	inside	0	
+tests/Run/byte_copy.c	inside	inside	0	
 tests/Run/call_member.c	lunit	expr:member-base-type	27	statement: mk(1, 1).year [struct date]
 tests/Run/compound_call.c	lunit	file:object	20	static long double ld
 tests/Run/compound_literal_items.c	inside	inside	0	
@@ -28,6 +29,7 @@ tests/Run/control.c	inside	inside	0
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
+tests/Run/discarded_no_value.c	inside	inside	0	
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
 tests/Run/exit_negative.c	inside	inside	0	
 tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
@@ -440,6 +442,7 @@ tests/Run/ub/align.c	inside	inside	0
 tests/Run/ub/beyond.c	inside	inside	0	
 tests/Run/ub/blockend.c	inside	inside	0	
 tests/Run/ub/bounds.c	inside	inside	0	
+tests/Run/ub/char_uninit.c	inside	inside	0	
 tests/Run/ub/compound_literal_lifetime.c	inside	inside	0	
 tests/Run/ub/constobj.c	inside	inside	0	
 tests/Run/ub/dangling.c	inside	inside	0	
@@ -448,6 +451,7 @@ tests/Run/ub/divzero.c	inside	inside	0
 tests/Run/ub/funtype_many.c	lunit	fun:more-than-8-params	3	
 tests/Run/ub/funtype_variadic.c	lunit	decl:object-type	4	p : <type>*
 tests/Run/ub/funtype.c	lunit	expr:cast-type-name	3	initializer: (long)f [long]
+tests/Run/ub/half_pointer.c	inside	inside	0	
 tests/Run/ub/literal.c	inside	inside	0	
 tests/Run/ub/loopuninit.c	inside	inside	0	
 tests/Run/ub/noreturn.c	inside	inside	0	
@@ -460,6 +464,7 @@ tests/Run/ub/ptrcmp.c	inside	inside	0
 tests/Run/ub/ptrdiff.c	inside	inside	0	
 tests/Run/ub/shift.c	inside	inside	0	
 tests/Run/ub/shiftneg.c	inside	inside	0	
+tests/Run/ub/two_pointers.c	inside	inside	0	
 tests/Run/ub/uninit.c	inside	inside	0	
 tests/Run/ub/va_arg_end.c	inside	inside	0	
 tests/Run/ub/va_arg_none.c	inside	inside	0	

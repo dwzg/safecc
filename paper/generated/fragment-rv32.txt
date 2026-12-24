@@ -1,3 +1,2 @@
 # Programs with defined behaviour that are inside the fragment on one target only.
-tests/Run/variadic_small.c	RV64
 tests/Run/volatile_ops.c	RV64

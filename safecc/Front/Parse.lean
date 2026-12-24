@@ -530,7 +530,8 @@ def enumSpec : Nat → P Spec
 
 /-- `enumerator-list`, a comma or none, and the closing brace (§6.7.2.2).
 An enumeration constant is in scope from the end of its enumerator
-(§6.2.1p7). -/
+(§6.2.1p7). The
+last argument holds those read so far, the last one first. -/
 def enumerators : Nat → List Enumerator → P (List Enumerator × Bool)
   | 0, _ => throw "parse: out of fuel"
   | n + 1, acc => do
@@ -538,12 +539,12 @@ def enumerators : Nat → List Enumerator → P (List Enumerator × Bool)
     let v ← (do
       if ← eatP "=" then return some (← cond n) else return none : P (Option Expr))
     declare x false
-    let acc := acc ++ [.mk x v]
+    let acc := .mk x v :: acc
     if ← eatP "," then
-      if ← eatP "}" then return (acc, true) else enumerators n acc
+      if ← eatP "}" then return (acc.reverse, true) else enumerators n acc
     else
       expectP "}"
-      return (acc, false)
+      return (acc.reverse, false)
 
 /-- `declarator` (§6.7.6) or `abstract-declarator` (§6.7.7), by the mode;
 an abstract declarator may be empty. -/
@@ -657,19 +658,20 @@ def initializer : Nat → P Init
       return .list items comma
     else return .expr (← assign n)
 
-/-- `initializer-list`, a comma or none, and the closing brace (§6.7.9). -/
+/-- `initializer-list`, a comma or none, and the closing brace (§6.7.9). The
+last argument holds those read so far, the last one first. -/
 def initItems : Nat → List InitItem → P (List InitItem × Bool)
   | 0, _ => throw "parse: out of fuel"
   | n + 1, acc => do
     let ds ← designators n []
     if !ds.isEmpty then expectP "="
     let i ← initializer n
-    let acc := acc ++ [.mk ds i]
+    let acc := .mk ds i :: acc
     if ← eatP "," then
-      if ← eatP "}" then return (acc, true) else initItems n acc
+      if ← eatP "}" then return (acc.reverse, true) else initItems n acc
     else
       expectP "}"
-      return (acc, false)
+      return (acc.reverse, false)
 
 /-- `designator-list` (§6.7.9), if any. -/
 def designators : Nat → List Designator → P (List Designator)
@@ -829,14 +831,15 @@ def exprStmt : Nat → P Stmt
     expectP ";"
     return .expr (some e)
 
-/-- `block-item-list`, if any, and the closing brace (§6.8.2). -/
+/-- `block-item-list`, if any, and the closing brace (§6.8.2). The
+last argument holds those read so far, the last one first. -/
 def blockItems : Nat → List BlockItem → P (List BlockItem)
   | 0, _ => throw "parse: out of fuel"
   | n + 1, acc => do
-    if ← eatP "}" then return acc
+    if ← eatP "}" then return acc.reverse
     let l ← line
-    if ← declNext then blockItems n (acc ++ [.decl l (← declaration n)])
-    else blockItems n (acc ++ [.stmt l (← stmt n)])
+    if ← declNext then blockItems n (.decl l (← declaration n) :: acc)
+    else blockItems n (.stmt l (← stmt n) :: acc)
 end
 
 /-- `declaration-list` (§6.9.1), if any, up to the brace of the body. -/
@@ -875,14 +878,15 @@ def external (n : Nat) : P ExtDecl := do
   else return .decl l (.decl ss (← initDeclarators n (isTypedefDecl ss) d []))
 
 /-- `translation-unit` (§6.9): external declarations to the end of the
-tokens. -/
+tokens. The
+last argument holds those read so far, the last one first. -/
 def transUnit : Nat → Nat → List ExtDecl → P (List ExtDecl)
   | 0, _, _ => throw "parse: out of fuel"
   | k + 1, n, acc => do
     if (← peek).isNone then
       if acc.isEmpty then fail "a translation unit needs a declaration (C17 6.9)"
-      return acc
-    else transUnit k n (acc ++ [← external n])
+      return acc.reverse
+    else transUnit k n ((← external n) :: acc)
 
 /-- The identifiers declared before the translation unit starts:
 `__builtin_va_list`, the type of `va_list` in `<stdarg.h>` (§7.16). -/

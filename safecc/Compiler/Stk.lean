@@ -331,6 +331,12 @@ oracle. -/
 def stackPlatform (pf : Platform) (top : Nat) : Platform :=
   { pf with place := .stack top pf.code }
 
+/-- Start-up on that platform, as the compiled compiler does it. -/
+theorem startProgram_eq_stack {B : Type} (t : safecc.Target) (prog : Prog B) (pf : Platform)
+    (top : Nat) : startProgram t prog (stackPlatform pf top) =
+      safecc.C.startProgramStack t prog pf top :=
+  safecc.C.startProgram_stack t prog pf top
+
 /-- Run `int main(void)` for at most `steps` transitions, with the stack
 below `top`: its exit status. Start-up places static objects and functions
 with the stack oracle; the stack pointer starts below them, and `gp` holds
