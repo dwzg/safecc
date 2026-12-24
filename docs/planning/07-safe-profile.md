@@ -1489,6 +1489,66 @@ object: a value of a character type can carry a byte of another object, and
 the check takes only the number. And the theorems are about one file: the
 surface semantics is of one translation unit.
 
+## Bit-fields through pointers and subscripts (stage 33)
+
+`p->f = 1` and `a[i].f |= 2` read and store the bytes of the bit-field one
+after the other, and the lvalue is evaluated once (§6.5.16p3): a store may
+change an object that it reads. The plain program keeps the address of the
+bytes in an object of the elaborator:
+
+    (.scratch = v, (.place = &p->[bytes], (.scratch = ..., (.place[0] = ..., value))))
+
+The profile did not take `.place`, a pointer that an expression assigns, so
+with `--safe` the lvalue was evaluated again for each byte, and the integers
+it reads from parts of objects were kept (`keepReads`). The two programs then
+declare different objects and `relProgram` rejects them (stage 32). There were
+three ways to close that:
+
+- **The plain program evaluates the lvalue again too.** Then the two
+  programs have one form. But that it is right rests on §6.5p7: no store to a
+  bit-field of type `int` changes a pointer or an index. The surface semantics
+  has no such rule, so the theorem for the plain program would be false.
+- **A rule of `relProgram`** that relates the two forms. The memories of the
+  two runs then differ in `.place`, so the simulation, which has equal
+  memories, would become one of related ones in every case; and the rule
+  needs that no store to the bit-field changes `p`, which the relation does
+  not know but the soundness proof of `check` does. The two proofs would have to be
+  done together.
+- **The profile takes `.place`.** Both programs then have the same objects,
+  the lvalue is evaluated once in both, and the checks are in it at one
+  place: the rules of `relProgram` that exist relate them. Only `check`
+  and its proof change. This is the way taken. It removes the difference
+  instead of proving it harmless.
+
+**The check.** A static object of type `void *` without an initialiser is an
+*address object* (`Var.adr`). The program has none (a `void *` is not in the
+profile), so it is the elaborator's. An expression may name it in two places only:
+
+- `(P = l, e)`, with `l` an lvalue of an array that the check takes
+  (`chkLv`). In `e` the entry of `P` has the place that `l` designates
+  (`Place`); after `e` it has none;
+- `*P` in `e`: the place the entry has.
+
+The entry for `P` is no other object: no name finds it (`Scope.find`), so no
+rule reads or assigns it otherwise. A call in `e` is rejected, since the
+objects of static storage duration are not as a function has to find them
+(`Scope.globsOk`), and so is another assignment of `P` in `e`.
+
+**The proof.** An expression changes no object of pointer type (`Frame.ptr`),
+which is what keeps the objects that lvalues start from; `P` is the one
+exception. In the ghost typing `P` has a type of another size than its own,
+so that no object of the profile is there and the frame says nothing of what
+it holds, only that it stays an object for a pointer (`Frame.cell`). While `e`
+is evaluated the typing changes, as it does for the counter of a loop that
+the check follows (`Typing.hide`): `P` has type `void`, so nothing changes it,
+and the typing has the address it holds with the place (`Typing.adr`). The
+invariant of a scope says that this address is that place
+(`Good.adr`), which every computation keeps, as `RootPtr` stays true from
+the evaluation of an lvalue to the store through it.
+
+**Sequencing** (`seqProg`) looks at the source's lvalue: `(P = l, e)` is
+`e` with `l` for `*P` there.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
