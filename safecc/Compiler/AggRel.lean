@@ -241,19 +241,19 @@ theorem read_high {M : Raw.Mem} {B : Nat → UInt8} {a n : Nat} (h : top ≤ a) 
 
 /-- The kinds of the registers when a function returns a result of kind
 `rk`: `sp` and the callee-saved registers hold words. -/
-def retKinds (rk : Kind) : KMap :=
-  (List.range 32).map fun l => if l == Abi.argReg 0 then rk else if Agg.kept l then .word else .any
+def retKinds (dk rk : Kind) : KMap :=
+  (List.range 32).map fun l => if l == Abi.argReg 0 then rk else if Agg.kept l then .word else dk
 
-theorem retKinds_get (rk : Kind) {l : Nat} (hl : l < 32) :
-    (retKinds rk).get l =
-      if l == Abi.argReg 0 then rk else if Agg.kept l then .word else .any := by
+theorem retKinds_get (dk rk : Kind) {l : Nat} (hl : l < 32) :
+    (retKinds dk rk).get l =
+      if l == Abi.argReg 0 then rk else if Agg.kept l then .word else dk := by
   rw [KMap.get_of_lt _ (by simp [retKinds, hl])]
   simp [retKinds]
 
 /-- The entry kinds of the registers do not depend on the number of
 locations. -/
-theorem entryKinds_reg (sz : CType → Nat) {N : Nat} (ps : List CType) {l : Nat} (hl : l < 32)
-    (hN : 32 ≤ N) : (Agg.entryKinds sz N ps).get l = (Agg.entryKinds sz 32 ps).get l := by
+theorem entryKinds_reg (sz : CType → Nat) (dk : Kind) {N : Nat} (ps : List CType) {l : Nat} (hl : l < 32)
+    (hN : 32 ≤ N) : (Agg.entryKinds sz dk N ps).get l = (Agg.entryKinds sz dk 32 ps).get l := by
   rw [KMap.get_of_lt _ (by simp [Agg.entryKinds]; omega),
     KMap.get_of_lt _ (by simp [Agg.entryKinds, hl])]
   simp only [Agg.entryKinds, List.getElem_map, List.getElem_range]
@@ -307,48 +307,48 @@ theorem le_width (g : Stk.Graph) : 32 ≤ Agg.width g := by
 
 /-! ## Functions -/
 
-variable (sz al : CType → Nat) (Z : Nat)
+variable (sz : CType → Nat) (dk : Kind) (al : CType → Nat) (Z : Nat)
 
 /-- The translation of a function. -/
 def trFun (f : Stk.FunDef) : Stk.FunDef :=
-  { f with body := Agg.trBody sz al Z f.body (Agg.kinds sz f) }
+  { f with body := Agg.trBody sz al Z f.body (Agg.kinds sz dk f) }
 
 /-- A function whose kinds pass the check, in a program whose `main` is
 `mn`. -/
 def Ok (mn : Ident) (f : Stk.FunDef) : Prop :=
-  Agg.mainOk mn f = true ∧ Agg.check sz Z f (Agg.kinds sz f) = true
+  Agg.mainOk mn f = true ∧ Agg.check sz dk Z f (Agg.kinds sz dk f) = true
 
 /-- The context of the translated program. -/
 def tctx (ctx : Ctx Stk.Graph) : Ctx Stk.Graph :=
-  { ctx with funcs := ctx.funcs.map fun e => (e.1, trFun sz al Z e.2) }
+  { ctx with funcs := ctx.funcs.map fun e => (e.1, trFun sz dk al Z e.2) }
 
-variable {sz al Z} {mn : Ident}
+variable {sz dk al Z} {mn : Ident}
 
-theorem trFun_type (f : Stk.FunDef) : (trFun sz al Z f).type = f.type := rfl
+theorem trFun_type (f : Stk.FunDef) : (trFun sz dk al Z f).type = f.type := rfl
 
 /-- A function that ends without a value returns none, if its type is a
 struct type (§6.9.1p12). -/
-theorem Ok.main {f : Stk.FunDef} (h : Ok sz Z mn f) (hc : Agg.isComposite f.ret = true) :
+theorem Ok.main {f : Stk.FunDef} (h : Ok sz dk Z mn f) (hc : Agg.isComposite f.ret = true) :
     f.name ≠ mn := by
   have := h.1
   unfold Agg.mainOk at this
   simpa [hc] using this
 
 /-- What the check says of a function's entry. -/
-theorem Ok.entry {f : Stk.FunDef} (h : Ok sz Z mn f) :
-    ∃ K, (Agg.kinds sz f)[f.body.entry]?.join = some K ∧
-      (Agg.entryKinds sz (Agg.width f.body) (f.params.map (·.2))).le K = true := by
+theorem Ok.entry {f : Stk.FunDef} (h : Ok sz dk Z mn f) :
+    ∃ K, (Agg.kinds sz dk f)[f.body.entry]?.join = some K ∧
+      (Agg.entryKinds sz dk (Agg.width f.body) (f.params.map (·.2))).le K = true := by
   replace h := h.2
   unfold Agg.check at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨-, -⟩, he⟩, -⟩ := h
   revert he
-  cases (Agg.kinds sz f)[f.body.entry]?.join with
+  cases (Agg.kinds sz dk f)[f.body.entry]?.join with
   | none => intro he; cases he
   | some K => intro he; exact ⟨K, rfl, he⟩
 
 /-- No instruction of a checked function mentions `gp`. -/
-theorem Ok.noGp {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {i : Stk.Instr}
+theorem Ok.noGp {f : Stk.FunDef} (h : Ok sz dk Z mn f) {n : Nat} {i : Stk.Instr}
     (hi : f.body.code[n]? = some i) : Stk.gp ∉ Agg.Instr.temps i := by
   replace h := h.2
   unfold Agg.check at h
@@ -361,13 +361,13 @@ theorem Ok.noGp {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {i : Stk.Instr}
   simpa using this
 
 /-- What the check says of a reached node. -/
-theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {K : KMap}
-    (hn : (Agg.kinds sz f)[n]?.join = some K) :
+theorem Ok.node {f : Stk.FunDef} (h : Ok sz dk Z mn f) {n : Nat} {K : KMap}
+    (hn : (Agg.kinds sz dk f)[n]?.join = some K) :
     ∃ i, f.body.code[n]? = some i ∧ K.length = Agg.width f.body ∧
       K.all (Agg.Kind.fits Z) = true ∧
       (∀ l < 32, Agg.kept l = true → K.get l = .word) ∧
-      ∃ ss, Agg.succKinds sz f.ret K i = some ss ∧
-        ∀ p ∈ ss, ∃ Ks, (Agg.kinds sz f)[p.1]?.join = some Ks ∧ p.2.le Ks = true ∧
+      ∃ ss, Agg.succKinds sz dk f.ret K i = some ss ∧
+        ∀ p ∈ ss, ∃ Ks, (Agg.kinds sz dk f)[p.1]?.join = some Ks ∧ p.2.le Ks = true ∧
           p.2.all (Agg.Kind.fits Z) = true := by
   replace h := h.2
   unfold Agg.check at h
@@ -375,7 +375,7 @@ theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {K : KMap}
   obtain ⟨⟨⟨-, hsz⟩, -⟩, hall⟩ := h
   have hlt : n < f.body.code.size := by
     rw [← hsz]
-    cases e : (Agg.kinds sz f)[n]? with
+    cases e : (Agg.kinds sz dk f)[n]? with
     | none => rw [e] at hn; cases hn
     | some _ => exact (Array.getElem?_eq_some_iff.1 e).1
   have := List.all_eq_true.1 hall n (List.mem_range.2 hlt)
@@ -391,14 +391,14 @@ theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {K : KMap}
     · have := List.all_eq_true.1 hk l (List.mem_range.2 hl1)
       simpa [hl2] using this
     · revert hs
-      cases Agg.succKinds sz f.ret K i with
+      cases Agg.succKinds sz dk f.ret K i with
       | none => intro hs; cases hs
       | some ss =>
         intro hs
         refine ⟨ss, rfl, fun p hp => ?_⟩
         have := List.all_eq_true.1 hs p hp
         revert this
-        cases (Agg.kinds sz f)[p.1]?.join with
+        cases (Agg.kinds sz dk f)[p.1]?.join with
         | none => intro this; cases this
         | some Ks =>
           intro this
@@ -407,8 +407,8 @@ theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {K : KMap}
 
 /-- The translated function's instruction at a reached node. -/
 theorem trFun_code {f : Stk.FunDef} {n : Nat} {K : KMap} {i : Stk.Instr}
-    (hn : (Agg.kinds sz f)[n]?.join = some K) (hi : f.body.code[n]? = some i) :
-    (trFun sz al Z f).body.code[n]? = some (Agg.trInstr sz al Z K i) := by
+    (hn : (Agg.kinds sz dk f)[n]?.join = some K) (hi : f.body.code[n]? = some i) :
+    (trFun sz dk al Z f).body.code[n]? = some (Agg.trInstr sz al Z K i) := by
   have hlt := (Array.getElem?_eq_some_iff.1 hi).1
   simp only [trFun, Agg.trBody, Array.getElem?_map, List.getElem?_toArray,
     List.getElem?_range hlt, Option.map_some, hn, hi]
