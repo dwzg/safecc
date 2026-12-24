@@ -99,6 +99,22 @@ def StOp.bytes : StOp → Nat
 /-- Whether `n` fits a signed immediate of `b` bits. -/
 def fits (b : Nat) (n : Int) : Bool := -(2 : Int) ^ (b - 1) ≤ n && n < (2 : Int) ^ (b - 1)
 
+/-- `fits` with the bounds of the widths of immediates as numbers, for the
+compiled compiler. -/
+def fitsFast (b : Nat) (n : Int) : Bool :=
+  if b = 12 then -2048 ≤ n && n < 2048
+  else if b = 20 then -524288 ≤ n && n < 524288
+  else fits b n
+
+@[csimp] theorem fits_eq_fast : @fits = @fitsFast := by
+  funext b n
+  unfold fitsFast
+  split
+  · rename_i h; subst h; simp [fits]
+  · split
+    · rename_i h; subst h; simp [fits]
+    · rfl
+
 /-- Whether an instruction exists at width `X` and can encode its
 immediates: 20 bits for `lui` and `auipc`, 12 for the others, even
 offsets of 21 bits for `jal` and of 13 bits for branches, shift amounts

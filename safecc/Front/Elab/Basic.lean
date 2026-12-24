@@ -4,6 +4,7 @@ import safecc.Front.Headers
 import safecc.C.Syntax
 import safecc.Front.Elab.Fp
 import safecc.Front.Sem.Cst
+import Std.Data.HashSet.Lemmas
 
 /-!
 # Elaboration: environment, types and constant expressions
@@ -344,6 +345,56 @@ def localName (x : String) : E Ident := do
   if taken c then err s!"no core name for the object '{x}'"
   set { s with used := c :: s.used }
   return c
+
+/-! For the compiled compiler: where the first name is taken, the names that
+are taken go to a hash set, so that the names `localName` tries cost constant
+time each. Blocks that declare the same identifier make it try as many names
+as there are such blocks. -/
+
+/-- The name that `localName` finds for `x`. -/
+def St.freshLocal (s : St) (x : String) : String :=
+  if s.used.contains x || s.isGlobalName x then
+    let names := Std.HashSet.ofList
+      (s.used ++ (s.objs.toList.map (·.name) ++ s.funSigs.toList.map (·.name)))
+    freshName x (fun c => names.contains c || dotted c)
+      (s.used.length + s.objs.size + s.funSigs.size + 1) 0
+  else x
+
+theorem St.freshLocal_eq (s : St) (x : String) : s.freshLocal x =
+    freshName x (fun c => s.used.contains c || s.isGlobalName c)
+      (s.used.length + s.objs.size + s.funSigs.size + 1) 0 := by
+  have h : (fun c => (Std.HashSet.ofList (s.used ++
+      (s.objs.toList.map (·.name) ++ s.funSigs.toList.map (·.name)))).contains c || dotted c) =
+      fun c => s.used.contains c || s.isGlobalName c := by
+    funext c
+    have h1 : (s.funSigs.toList.map (·.name)).contains c = s.funSigs.any (·.name == c) := by
+      rw [List.contains_eq_any_beq, List.any_map, ← Array.any_toList]
+      exact congrArg _ (funext fun y => Bool.beq_comm)
+    have h2 : (s.objs.toList.map (·.name)).contains c = s.objs.any (·.name == c) := by
+      rw [List.contains_eq_any_beq, List.any_map, ← Array.any_toList]
+      exact congrArg _ (funext fun y => Bool.beq_comm)
+    simp only [Std.HashSet.contains_ofList, List.contains_append, h1, h2, St.isGlobalName,
+      Bool.or_assoc]
+  unfold St.freshLocal
+  dsimp only
+  rw [h]
+  split
+  · rfl
+  · rename_i hx
+    simp only [freshName, ↓reduceIte, hx, Bool.false_eq_true]
+
+/-- `localName` with `St.freshLocal`. -/
+def localNameFast (x : String) : E Ident := do
+  let s ← get
+  let c := s.freshLocal x
+  if s.used.contains c || s.isGlobalName c then err s!"no core name for the object '{x}'"
+  set { s with used := c :: s.used }
+  return c
+
+@[csimp] theorem localName_eq_fast : @localName = @localNameFast := by
+  funext x
+  unfold localName localNameFast
+  simp only [St.freshLocal_eq]
 
 /-- The name of the array of the character string literal whose
 characters have the values `vs` (§6.4.5p6): the elaborator declares one
