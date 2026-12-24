@@ -820,7 +820,9 @@ def fps (b : String) (guard : Bool := true) : List String :=
 
 #guard (fps "double d = 1; return (int)d;").contains "d2ic"
 #guard (fps "float d = 1; unsigned long long u = d; return u != 0;").contains "f2uc"
-#guard !(fps "double d = 1; return (int)d;" false).contains "d2ic"
+-- the plain compiler calls the same functions: where they would divide by
+-- zero the behaviour is undefined (6.3.1.4p1)
+#guard fps "double d = 1; return (int)d;" false == fps "double d = 1; return (int)d;"
 #guard (fps "return (int)2147483647.9;").isEmpty
 #guard (fps "return (int)2147483648.0;").contains "d2ic"
 #guard !(fps "double d = 1; _Bool b = d; return b;").contains "d2ic"

@@ -1263,3 +1263,19 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   from general knowledge of their argument; they were not fetched for
   this work.
 - **Added:** 2026-12-22.
+
+## The program with checks compared with the program without (`safecc/Front/Guard/`)
+- **Sources:**
+  - ISO/IEC 9899:2017 (N2176): §6.3.1.3 (conversions between integer
+    types), §6.5p5, §6.5.5p5 and §6.5.7p4 (where the checks are
+    undefined), §6.5.6p8 (pointers into an array), §6.3.2.3p3 (null
+    pointers), §6.8.4.1p2 (conditions), §6.3.1.4p1 (conversions from
+    floating types).
+  - A. Pnueli, M. Siegel and E. Singerman, "Translation Validation",
+    TACAS 1998: the idea of checking each result of a translator instead
+    of proving the translator.
+- **Notes:** The comparison (`relProgram`), its modes, the simulation in
+  the interpreter (`simAll`) and their proofs were written for this
+  project. The paper was cited from general knowledge of its idea; it was
+  not fetched. No other compiler or verifier was consulted.
+- **Added:** 2026-12-24.

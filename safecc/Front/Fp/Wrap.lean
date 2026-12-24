@@ -704,4 +704,29 @@ theorem u2d_ok (h : F.p "__safecc_fp_round" = some roundS) :
 
 end wrap
 
+/-! ## The limits of the checked conversions -/
+
+theorem pow_le {a b : Nat} (h : a ≤ b) : 2 ^ a ≤ 2 ^ b := Nat.pow_le_pow_right (by decide) h
+
+/-- The limits are encodings of the format. -/
+theorem lim_lt {f : Format} (hf : Shape f) (sg : Bool) {w : Nat} (hw : 1 ≤ w) (hb : w ≤ f.bias) :
+    Elab.Fp.limPos f sg w < 2 ^ f.width ∧ Elab.Fp.limNeg f sg w < 2 ^ f.width := by
+  have h1 := hf.top; have h2 := hf.emask
+  have hp := two_pow_pos f.mbits
+  have hle : ∀ j, 2 ^ (f.mbits - j) ≤ 2 ^ f.mbits := fun j => pow_le (by omega)
+  have key : ∀ x, x ≤ 2 * f.bias → x * 2 ^ f.mbits + 2 ^ f.mbits < 2 ^ f.width := by
+    intro x hx
+    have := Nat.mul_le_mul_right (2 ^ f.mbits) (show x + 1 + 1 ≤ f.emask + 1 by omega)
+    rw [h1, Nat.add_mul, Nat.add_mul] at this
+    rw [hf.width, Nat.pow_succ]; omega
+  constructor
+  · unfold Elab.Fp.limPos
+    have := key (f.bias + if sg then w - 1 else w) (by split <;> omega)
+    omega
+  · unfold Elab.Fp.limNeg
+    have h3 := hle (w - 1)
+    split
+    · have := key (f.bias + (w - 1)) (by omega); omega
+    · have := key f.bias (by omega); omega
+
 end safecc.Front.Fp

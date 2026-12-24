@@ -127,6 +127,8 @@ inductive Rel : Mode → Expr → Expr → Prop where
       Rel .dp (checkedPtr q t t' y) (.load (.pointer q t) (.var y))
   | checkIx {k : IntKind} {a b c : Expr} : loose = true → dm.isSigned k = true → pureT c = true →
       Rel (.cv k) a b → Rel .ix (checkedIx k a c) b
+  | checkRv {k : IntKind} {a b c : Expr} : loose = true → dm.isSigned k = true → pureT c = true →
+      kindOf b = some k → k.isChar = false → Rel (.cv k) a b → Rel .rv (checkedIx k a c) b
   | checkSub {t : CType} {x : Ident} {n : Nat} {k : IntKind} {a b : Expr} {c : Int} {z al : Nat} :
       Γ.lookup x = some (.array t n) → sizeAlign dm T (.array t n) = some (z, al) →
       2 * z < 2 ^ (8 * dm.sizeofPointer) → dm.isSigned k = true → 0 ≤ c → 0 < n → c + n = dm.maxValue k + 1 →
@@ -394,7 +396,7 @@ def relE : Expr → Expr → Modes
         decide (k1 = k ∧ k2 = k ∧ dm.isSigned k = true) && sameT c1 c &&
           decide ((relE x e).cv = some k)
       | _, _ => false
-    { Modes.val e same with
+    { Modes.val e (same || loose && check && decide (kindOf e = some k ∧ k.isChar = false)) with
       ix := same || loose && check
       ck := constOf check k c }
   | _, _ => {}
@@ -521,14 +523,23 @@ theorem Sound.sub {a c e : Expr} {o : DataModel.ArithOp} {k : IntKind} {same che
     (hs : same = true → Rel loose dm T Γ .rv (.binop o k a c) e)
     (hc : check = true → dm.isSigned k = true ∧ pureT c = true ∧
       ∃ i, .binop o k a c = checkedIx k i c ∧ Rel loose dm T Γ (.cv k) i e) :
-    Sound loose dm T Γ (.binop o k a c) e { Modes.val e same with
+    Sound loose dm T Γ (.binop o k a c) e
+      { Modes.val e (same || loose && check && decide (kindOf e = some k ∧ k.isChar = false)) with
       ix := same || loose && check
       ck := constOf check k c } := by
-  have h : Sound loose dm T Γ (.binop o k a c) e (.val e same) := .val hs
+  have h : Sound loose dm T Γ (.binop o k a c) e
+      (.val e (same || loose && check && decide (kindOf e = some k ∧ k.isChar = false))) := by
+    refine .val fun e1 => ?_
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at e1
+    rcases e1 with e1 | ⟨⟨h1, h2⟩, h7, h8⟩
+    · exact hs e1
+    · obtain ⟨h3, h4, i, h5, h6⟩ := hc h2
+      rw [h5]
+      exact .checkRv h1 h3 h4 h7 h8 h6
   refine ⟨h.lv, h.dl, h.rv, h.dp, fun e1 => ?_, h.cv, h.tr, fun k1 c1 e1 => ?_⟩
   · simp only [Bool.or_eq_true, Bool.and_eq_true] at e1
     rcases e1 with e1 | ⟨h1, h2⟩
-    · exact h.ix e1
+    · exact .ix_rv (hs e1)
     · obtain ⟨h3, h4, i, h5, h6⟩ := hc h2
       rw [h5]
       exact .checkIx h1 h3 h4 h6

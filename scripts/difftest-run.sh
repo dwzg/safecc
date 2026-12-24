@@ -366,6 +366,18 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
     fi
+    # a check that --profile calls sure fires only where the surface semantics
+    # gives no value either (Safe.driver_compileSafe_src); some of the programs
+    # are outside its fragment (status 1)
+    case "$f" in
+      tests/Run/safe/trap/*)
+        if grep -q "checks: each fires only" "$dir/run.out"; then
+          set +e; .lake/build/bin/safecc --run-surface "$f" --target "$1" >/dev/null 2>&1; status=$?; set -e
+          if [ "$status" -ne 125 ] && [ "$status" -ne 1 ]; then
+            echo "safe    FAIL $name ($1): a sure check fires, but the surface semantics exits $status"; exit 1
+          fi
+        fi ;;
+    esac
     # the conversions from floating types are checked without the profile too
     case "$f" in
       tests/Run/safe/trap/float_*)

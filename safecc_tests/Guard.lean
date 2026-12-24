@@ -47,6 +47,13 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard both "checked" "static int f(const int *__counted_by(n) p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }"
 #guard both "checked" "struct s { int a, b; }; static int g(int *p) { return *p; } static int f(struct s *p) { return g(&p->b); } int main(void) { struct s x = {1, 2}; return f(&x); }"
 
+-- a count that is an object, checked in its own type on RV32
+#guard both "checked" "static int f(const int *__counted_by(n) p, int n) { return n ? p[0] : 0; } int main(void) { int a[2] = {1, 2}; int k = 1; return f(a, k + 1); }"
+
+-- floating types: the conversions to integer types are the same calls
+#guard rel "static double g; int main(void) { double a[2] = {1.5, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; return (int)a[0]; }" == "sure"
+#guard rel "static float f(const float *p) { return *p + 1; } int main(void) { float x = 2.5f; unsigned long u = (unsigned long)f(&x); return (int)u; }" == "sure"
+
 -- other temporaries: a member of a structure value, a bit-field of an element
 #guard both "no" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
 
