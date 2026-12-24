@@ -462,6 +462,13 @@ def litName (n : Nat) : String := litPre ++ toString n
 initialization is performed each time the literal is reached). -/
 def isLitName (x : String) : Bool := x.startsWith litPre
 
+/-- The name of the object number `n` of a translation unit for a compound
+literal outside the body of a function, which has static storage duration
+(§6.5.2.5p5) and is initialized as any such object is, before program startup
+(§5.1.2p1): `Ast.statUnit` declares it, and the literal is replaced by its name,
+which no identifier of the source is (§6.4.2.1p1). -/
+def statLitName (n : Nat) : String := ".static." ++ toString n
+
 /-- What the core name of the automatic object `x` of a function is made
 from (`localName`): its identifier, or `lit` for the object of a compound
 literal, as no object of a function has a name with a `.` (`dotted`). -/
