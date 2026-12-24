@@ -586,9 +586,9 @@ def ExtDecl.dropExtern (e : ExtDecl) : ExtDecl :=
 `register` or `auto` in a function, a typedef in a function that defines a type,
 or a function that is declared with `extern`. -/
 def storeAny (tu : TransUnit) : Bool := tu.any fun
-  | .fn l ss d kr body =>
-    let t := (ExtDecl.fn l ss d kr body).tree
-    kwTree "register" treeFuel t || kwTree "auto" treeFuel t || kwTree "typedef" treeFuel t
+  | .fn l ss d kr body => someX (fun _ => false) (fun
+    | .storage k => k == "register" || k == "auto" || k == "typedef"
+    | _ => false) (.fn l ss d kr body)
   | e => e.externFn
 
 /-- The translation unit without the storage-class specifiers that say nothing,
