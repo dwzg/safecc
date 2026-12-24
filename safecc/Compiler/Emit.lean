@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Frame
+import safecc.Fast
 import safecc.Rv.Fetch
 import safecc.Rv.Start
 import safecc.Rv.Exit
@@ -697,6 +698,25 @@ def envWith (t : safecc.Target) (ctx : Ctx Graph) (entries : List (Nat × Nat)) 
     entry := fun a => (entries.lookup a).getD 0
     farCall }
 
+/-- `envWith` with hash tables, for the compiled compiler: every call and
+every use of a global object looks up an address. -/
+def envWithFast (t : safecc.Target) (ctx : Ctx Graph) (entries : List (Nat × Nat))
+    (farCall : Bool) : Env :=
+  let globs := table ctx.globals
+  let funs := table ctx.funPtrs
+  let ens := table entries
+  { dm := t.dataModel,
+    glob := fun x => ((globs[x]?).map (·.addr)).getD 0,
+    fn := fun f => ((funs[f]?).map (·.addr)).getD 0,
+    room := ctx.platform.frameRoom
+    halt := ctx.platform.halt
+    entry := fun a => (ens[a]?).getD 0
+    farCall }
+
+@[csimp] theorem envWith_eq_fast : @envWith = @envWithFast := by
+  funext t ctx entries farCall
+  simp only [envWith, envWithFast, table_get]
+
 /-- The environment of start-up's context `ctx` for target `t` and the
 linked code `c`. -/
 abbrev envOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Env :=
@@ -746,6 +766,30 @@ def linkWith (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (
       .error "emit: a function is not where its calls go"
     else .ok { TB, text, tramps, halt, CB, entries, farCall }
 
+/-- `linkWith` for the compiled compiler: the addresses go to hash sets. -/
+def linkWithFast (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB halt : Nat)
+    (entries : List (Nat × Nat)) (farCall : Bool) : Except String Linked :=
+  let TB := textBase CB ctx.funcs.length
+  match layout t.xlen t.dataModel.sizeofPointer (envWith t ctx entries farCall) base TB ctx.funcs with
+  | .error e => .error e
+  | .ok (text, tramps, en) =>
+    if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
+      .error "emit: an immediate does not fit its instruction"
+    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && CB ≤ a && a + 4 < TB) ||
+        !distinct (tramps.map (·.1)) then
+      .error "emit: the trampolines overlap or are misaligned"
+    else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
+      .error "emit: the text leaves the address space or is not aligned"
+    else if halt != ctx.platform.halt then
+      .error "emit: main's return address is not the platform's end of the program"
+    else if en != entries || !distinct (entries.map (·.1)) then
+      .error "emit: a function is not where its calls go"
+    else .ok { TB, text, tramps, halt, CB, entries, farCall }
+
+@[csimp] theorem linkWith_eq_fast : @linkWith = @linkWithFast := by
+  funext t ctx base CB halt entries farCall
+  simp only [linkWith, linkWithFast, distinct_eq]
+
 /-- The machine code of a program (`linkWith`), with the functions' entry
 nodes as a first layout gives them (`entriesOf`). -/
 def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat)
@@ -764,6 +808,13 @@ are between `CB`, where the code starts, and the text. -/
 def funsHigh (ctx : Ctx Graph) (CB : Nat) : Bool :=
   ctx.funPtrs.all fun (_, p) =>
     CB ≤ p.addr && p.addr + 8 ≤ textBase CB ctx.funcs.length
+
+/-- `funsHigh` with the end computed once. -/
+def funsHighFast (ctx : Ctx Graph) (CB : Nat) : Bool :=
+  let e := textBase CB ctx.funcs.length
+  ctx.funPtrs.all fun (_, p) => CB ≤ p.addr && p.addr + 8 ≤ e
+
+@[csimp] theorem funsHigh_eq_fast : @funsHigh = @funsHighFast := rfl
 
 /-- Check, start up and link a program the frames pass produced, with the
 stack below `top`, the buffers' first `B` bytes in use and the code from
@@ -791,6 +842,33 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B CB : Nat)
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
   let c ← link t ctx base CB halt
   return (ctx, m, mainPtr, c)
+
+/-- `linkProgram` for the compiled compiler: with start-up as
+`safecc.C.startupStack` does it, and the slots in an array. -/
+def linkProgramFast (t : safecc.Target) (prog : Stk.Program) (top B CB : Nat)
+    (pf : safecc.C.Platform) (halt : Nat := 0) :
+    Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
+  match check t prog B pf.frame with
+  | .error e => throw e
+  | .ok () => pure ()
+  let (ctx, m, mainPtr) ← match safecc.C.startProgramStack t prog pf top with
+    | .ok r => pure r
+    | .error e => throw s!"start-up: {repr e}"
+  if !funsHigh ctx CB then
+    throw "emit: a function's address is not at the start of the code"
+  if safecc.C.Placement.sp top m.slots < max 4096 pf.floor then
+    throw "emit: the stack starts in the first page or below the platform's memory"
+  if halt % 4 != 0 || max 4096 pf.floor ≤ halt then
+    throw "emit: main's return address is misaligned or not below the platform's memory"
+  let slots := m.slots.toArray
+  let base : Nat → Option Nat := fun id => slots[id]?.map (·.base)
+  let c ← link t ctx base CB halt
+  return (ctx, m, mainPtr, c)
+
+@[csimp] theorem linkProgram_eq_fast : @linkProgram = @linkProgramFast := by
+  funext t prog top B CB pf halt
+  simp only [linkProgram, linkProgramFast, Stk.startProgram_eq_stack,
+    List.getElem?_toArray]
 
 /-- The machine at start-up: at `pc`, `main`'s address, with the stack
 pointer, `gp` and `tp` as on the stack-pointer machine (`Stk.runProgram`),
