@@ -21,7 +21,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- `m`, run in `σ`, ends with a result and a state that satisfy `Q`. -/
 def Ends {α : Type} (m : SailM α) (σ : SState) (Q : α → SState → Prop) : Prop :=

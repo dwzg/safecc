@@ -14,8 +14,8 @@ device events so far to the value a read returns (`Platform.accepts`,
 `Platform.input`). This file states the model's CLINT in those terms, for
 hart 0:
 - `Clint` is the state of the three registers, `Clint.accepts` the
-  accesses the model implements (4 or 8 bytes at a register, 4 bytes at
-  the high half of a 64-bit one), `Clint.read` and `Clint.write` what they
+  accesses the model implements (4 or, on RV64, 8 bytes at a register, 4
+  bytes at the high half of a 64-bit one), `Clint.read` and `Clint.write` what they
   do;
 - `Clint.run c0 evs` is the state after the events `evs` from the state
   `c0`, and `Clint.input c0` the read function of a platform whose device
@@ -67,11 +67,13 @@ def mtimecmpAt : Nat := clintBase + 16384
 /-- `mtime` (the model's `MTIME_BASE`). -/
 def mtimeAt : Nat := clintBase + 49144
 
-/-- The accesses the CLINT accepts: 4 or 8 bytes at a register, and 4
-bytes at the high half of `mtimecmp` or `mtime`. The model answers every
-other access to the CLINT's region with an access fault. -/
+/-- The accesses the CLINT accepts: 4 bytes or, on RV64, 8 at a register,
+and 4 bytes at the high half of `mtimecmp` or `mtime`. RV32 has no
+8-byte loads and stores, so there no platform can promise them. The
+model answers every other access to the CLINT's region with an access
+fault. -/
 def accepts (a n : Nat) : Bool :=
-  ((a == msipAt || a == mtimecmpAt || a == mtimeAt) && (n == 4 || n == 8)) ||
+  ((a == msipAt || a == mtimecmpAt || a == mtimeAt) && (clint_width% n)) ||
     ((a == mtimecmpAt + 4 || a == mtimeAt + 4) && n == 4)
 
 /-- What a read of `n` bytes at `a` returns: `msip`, or the low half, the
@@ -125,17 +127,17 @@ theorem put_lo (r : BitVec 64) (v : Nat) : put r 0 4 v = r.extractLsb' 32 32 ++ 
 theorem put_hi (r : BitVec 64) (v : Nat) : put r 4 4 v = BitVec.ofNat 32 v ++ r.extractLsb' 0 32 := rfl
 theorem put_all (r : BitVec 64) (k v : Nat) : put r k 8 v = BitVec.ofNat 64 v := rfl
 
-theorem write_msip (c : Clint) (n v : Nat) (h : n = 4 ∨ n = 8) :
+theorem write_msip (c : Clint) (n v : Nat) (h : clint_width_prop% n) :
     c.write 33554432 n v = { c with msip := c.msip.extractLsb' 1 31 ++ BitVec.ofNat 1 v } := by
-  rcases h with rfl | rfl <;> rfl
-theorem write_mtimecmp (c : Clint) (n v : Nat) (h : n = 4 ∨ n = 8) :
+  cases_clint_width h <;> rfl
+theorem write_mtimecmp (c : Clint) (n v : Nat) (h : clint_width_prop% n) :
     c.write 33570816 n v = { c with mtimecmp := put c.mtimecmp 0 n v } := by
-  rcases h with rfl | rfl <;> rfl
+  cases_clint_width h <;> rfl
 theorem write_mtimecmp_hi (c : Clint) (v : Nat) :
     c.write 33570820 4 v = { c with mtimecmp := put c.mtimecmp 4 4 v } := rfl
-theorem write_mtime (c : Clint) (n v : Nat) (h : n = 4 ∨ n = 8) :
+theorem write_mtime (c : Clint) (n v : Nat) (h : clint_width_prop% n) :
     c.write 33603576 n v = { c with mtime := put c.mtime 0 n v } := by
-  rcases h with rfl | rfl <;> rfl
+  cases_clint_width h <;> rfl
 theorem write_mtime_hi (c : Clint) (v : Nat) :
     c.write 33603580 4 v = { c with mtime := put c.mtime 4 4 v } := rfl
 
@@ -147,12 +149,12 @@ theorem run_append (c : Clint) (evs evs' : List Event) : c.run (evs ++ evs') = (
 
 /-- An accepted access lies in the CLINT's region and has 4 or 8 bytes. -/
 theorem accepts_iff {a n : Nat} : accepts a n = true ↔
-    (((a = msipAt ∨ a = mtimecmpAt) ∨ a = mtimeAt) ∧ (n = 4 ∨ n = 8)) ∨
+    (((a = msipAt ∨ a = mtimecmpAt) ∨ a = mtimeAt) ∧ (clint_width_prop% n)) ∨
       ((a = mtimecmpAt + 4 ∨ a = mtimeAt + 4) ∧ n = 4) := by
   simp only [accepts, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq]
 
 theorem accepts_in {a n : Nat} (h : accepts a n = true) :
-    clintBase ≤ a ∧ a + n ≤ clintBase + clintSize ∧ (n = 4 ∨ n = 8) := by
+    clintBase ≤ a ∧ a + n ≤ clintBase + clintSize ∧ (clint_width_prop% n) := by
   have e1 : msipAt = clintBase := rfl
   have e2 : mtimecmpAt = clintBase + 16384 := rfl
   have e3 : mtimeAt = clintBase + 49144 := rfl

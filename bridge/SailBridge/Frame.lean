@@ -26,7 +26,7 @@ and `v`.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- A program of the model that reads registers at most: it runs to a
 result and leaves the state alone. -/
@@ -44,7 +44,7 @@ theorem pure {α : Type} (a : α) : ReadOnly (Pure.pure a : SailM α) := def_.mp
 
 theorem freePure {α : Type} (a : α) : ReadOnly (FreeM.pure a : SailM α) := def_.mpr fun _ => ⟨a, rfl⟩
 
-theorem readReg (r : Register) : ReadOnly (LeanRV64D.readReg r) := def_.mpr fun σ => ⟨σ.read r, rfl⟩
+theorem readReg (r : Register) : ReadOnly ((model% readReg) r) := def_.mpr fun σ => ⟨σ.read r, rfl⟩
 
 theorem bind {α β : Type} {x : SailM α} {f : α → SailM β} (hx : ReadOnly x) (hf : ∀ a, ReadOnly (f a)) :
     ReadOnly (x >>= f) := by
@@ -140,12 +140,12 @@ theorem pure {α : Type} {ws : List Register} (a : α) : Frame ws (Pure.pure a :
 theorem freePure {α : Type} {ws : List Register} (a : α) : Frame ws (FreeM.pure a : SailM α) :=
   of_readOnly (ReadOnly.freePure a)
 
-theorem readReg {ws : List Register} (r : Register) : Frame ws (LeanRV64D.readReg r) :=
+theorem readReg {ws : List Register} (r : Register) : Frame ws ((model% readReg) r) :=
   of_readOnly (ReadOnly.readReg r)
 
 theorem writeReg {ws : List Register} (r : Register) (v : RegisterType r)
     (hr : ∀ σ : SState, σ.write r v = σ.setReg r v) (hw : r ∈ ws) :
-    Frame ws (LeanRV64D.writeReg r v) := by
+    Frame ws ((model% writeReg) r v) := by
   refine def_.mpr fun σ => ⟨(), σ.setReg r v, ?_, rfl, rfl, fun r' hr' => ?_⟩
   · show Except.ok ((), σ.write r v) = _
     rw [hr]

@@ -24,58 +24,61 @@ address space. The address need not be aligned to the width.
 
 set_option autoImplicit false
 
+-- The hypotheses `on_rv32% ...` are `True`, and unused, on RV64.
+set_option linter.unusedVariables false
+
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 
 /-- The model's `STORE`, given the state `T w` that `vmem_write` of the
 bytes `w` leaves (`hvm`): the low bytes of `rs2` are written. -/
 theorem run_execute_store_of (imm : BitVec 12) (rs1 rs2 : BitVec 5) (n : Nat) (σ : SState)
     (T : BitVec (8 * n) → SState)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
-    (hvm : ∀ w, run (vmem_write (.Regidx rs1) (sign_extend (m := 64) imm) n w (.Store .Data) false false false) σ =
+    (hn : access_width% n)
+    (hvm : ∀ w, run (vmem_write (.Regidx rs1) (sign_extend (m := XLEN) imm) n w (.Store .Data) false false false) σ =
       .ok (.Ok true, T w)) :
     run (execute (.Make_instruction_S (.STORE (imm, .Regidx rs2, .Regidx rs1, (n : Int))))) σ =
       .ok (RETIRE_SUCCESS, T (BitVec.setWidth (8 * n) (σ.getX rs2.toNat))) := by
   have hle : (((n : Nat) : Int) ≤b ((Functions.xlen_bytes : Nat) : Int)) = true := by
-    have : Functions.xlen_bytes = 8 := rfl
+    have : Functions.xlen_bytes = XBYTES := rfl
     simp only [this, decide_eq_true_eq]; omega
   sail_eval [execute, execute_Make_instruction_S, hle, PreSail.sail_assert, run_rX_bits]
   dsimp only [Int.toNat_natCast]
   sail_eval [hvm, RETIRE_SUCCESS]
-  rcases hn with rfl | rfl | rfl | rfl <;> rw [setWidth_extract_low _ _ _ (by decide)] <;> rfl
+  cases_width hn <;> rw [setWidth_extract_low _ _ _ (by decide)] <;> rfl
 
 /-- The model's `STORE`, on an address in writable RAM above the
 devices, aligned or not: the low bytes of `rs2` replace the memory's. -/
 theorem run_execute_store (imm : BitVec 12) (rs1 rs2 : BitVec 5) (n : Nat) (σ : SState)
     (reg : PMA_Region) (hc : MConfig σ)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+    (hn : access_width% n)
     (hpma : matching_pma_region (σ.read .pma_regions)
-      (.Physaddr (σ.getX rs1.toNat + sign_extend (m := 64) imm)) n = some reg)
+      (.Physaddr (pbits% (σ.getX rs1.toNat + sign_extend (m := XLEN) imm))) n = some reg)
     (hr : reg.attributes.writable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat + n ≤ 2 ^ 64)
-    (hlo : 201326624 ≤ (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat) :
+    (hwrap : (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat + n ≤ 2 ^ XLEN)
+    (hlo : 201326624 ≤ (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat) :
     run (execute (.Make_instruction_S (.STORE (imm, .Regidx rs2, .Regidx rs1, (n : Int))))) σ =
-      .ok (RETIRE_SUCCESS, σ.writeMem (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat n
+      .ok (RETIRE_SUCCESS, σ.writeMem (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat n
         (BitVec.setWidth (8 * n) (σ.getX rs2.toNat))) :=
   run_execute_store_of imm rs1 rs2 n σ
-    (fun w => σ.writeMem (σ.getX rs1.toNat + sign_extend (m := 64) imm).toNat n w) hn
-    (fun w => run_vmem_write_store rs1 (sign_extend (m := 64) imm) n w σ reg hn hc.priv hc.mprv hc.pmm
+    (fun w => σ.writeMem (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat n w) hn
+    (fun w => run_vmem_write_store rs1 (sign_extend (m := XLEN) imm) n w σ reg hn hc.priv hc.mprv hc.pmm
       hc.triggers hc.pmp hpma hr hmis hwrap hlo hc.htif)
 
 /-- The `funct3` of safecc's store is the model's width. -/
-theorem st_backwards (o : safecc.Rv.StOp) :
+theorem st_backwards (o : safecc.Rv.StOp) (h32 : on_rv32% (o ≠ .sd)) :
     width_enc_backwards_matches (BitVec.ofNat 2 o.f3) = true ∧
     width_enc_backwards (BitVec.ofNat 2 o.f3) = (o.bytes : Int) ∧
     ((o.bytes : Int) ≤b ((Functions.xlen_bytes : Nat) : Int)) = true := by
-  cases o <;> exact ⟨rfl, rfl, rfl⟩
+  cases o <;> first | exact ⟨rfl, rfl, rfl⟩ | (simp at h32; done)
 
 /-- Sail's decoder on a word with the `STORE` opcode and the `funct3` of a
 store (clause 21). -/
 theorem run_decode_store (w : BitVec 32) (σ : SState) (o : safecc.Rv.StOp) (hop : w.toNat % 128 = 35)
-    (hf3 : w.toNat / 4096 % 8 = o.f3) :
+    (hf3 : w.toNat / 4096 % 8 = o.f3) (h32 : on_rv32% (o ≠ .sd)) :
     run (ext_decode w) σ = .ok (.Make_instruction_S (.STORE (
       Sail.BitVec.extractLsb w 31 25 +++ Sail.BitVec.extractLsb w 11 7,
       .Regidx (Sail.BitVec.extractLsb w 24 20), .Regidx (Sail.BitVec.extractLsb w 19 15),
@@ -89,11 +92,11 @@ theorem run_decode_store (w : BitVec 32) (σ : SState) (o : safecc.Rv.StOp) (hop
   rw [ext_decode_eq]
   repeat dec_skip
   apply run_orElseTry_some
-  obtain ⟨h1, h2, h3⟩ := st_backwards o
+  obtain ⟨h1, h2, h3⟩ := st_backwards o h32
   dec_clause [decTry21, h12, h1, h2, h3]
 
 /-- The `funct3` that names a store is its own. -/
-theorem st_ofF3_f3 {a : Nat} {o : safecc.Rv.StOp} (h : safecc.Rv.StOp.ofF3 64 a = some o) : a = o.f3 := by
+theorem st_ofF3_f3 {a : Nat} {o : safecc.Rv.StOp} (h : safecc.Rv.StOp.ofF3 XLEN a = some o) : a = o.f3 := by
   unfold safecc.Rv.StOp.ofF3 at h
   split at h <;> first | (cases h; rfl) | (simp at h; cases h; rfl) | cases h
 
@@ -101,7 +104,7 @@ theorem st_ofF3_f3 {a : Nat} {o : safecc.Rv.StOp} (h : safecc.Rv.StOp.ofF3 64 a 
 operation's `funct3`, and Sail's fields of it are `rs1`, `rs2` and the
 offset. -/
 theorem decode_store {w : BitVec 32} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
-    (h : safecc.Rv.decode 64 w.toNat = some (.store o rs1 rs2 off)) :
+    (h : safecc.Rv.decode XLEN w.toNat = some (.store o rs1 rs2 off)) :
     w.toNat % 128 = 35 ∧ w.toNat / 4096 % 8 = o.f3 ∧
       (Sail.BitVec.extractLsb w 19 15).toNat = rs1.val ∧
       (Sail.BitVec.extractLsb w 24 20).toNat = rs2.val ∧
@@ -121,43 +124,68 @@ theorem decode_store {w : BitVec 32} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.R
        repeat' split at h
        all_goals simp at h)
 
+/-- RV32 has no `sd`: safecc's decoder does not read a word as one (RISC-V
+Unprivileged ISA, chapter "RV64I"). -/
+theorem decode_store_32 {w : Nat} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
+    (h : safecc.Rv.decode XLEN w = some (.store o rs1 rs2 off)) : on_rv32% (o ≠ .sd) := by
+  first
+    | trivial
+    | (simp only [safecc.Rv.decode] at h
+       (repeat' split at h) <;> first
+         | (simp only [Option.map_eq_some_iff, safecc.Rv.Instr.store.injEq] at h
+            obtain ⟨o', hof, rfl, -⟩ := h
+            unfold safecc.Rv.StOp.ofF3 at hof
+            split at hof <;> first
+              | (cases hof; done)
+              | (simp at hof; done)
+              | (cases hof; decide))
+         | (simp [Option.map_eq_some_iff] at h; done)
+         | (simp only [safecc.Rv.decodeOpImm] at h
+            repeat' split at h
+            all_goals simp at h))
+
+/-- The bytes a store of this width writes. -/
+theorem st_width (o : safecc.Rv.StOp) (h32 : on_rv32% (o ≠ .sd)) : access_width% o.bytes := by
+  cases o <;> first | (simp [safecc.Rv.StOp.bytes]; done) | (simp at h32; done)
+
 /-- **The step agrees** for the stores `sb`, `sh`, `sw` and `sd`
 (`try_step_exec`), aligned or not, when the bytes are in writable RAM
 above the model's devices that permits misaligned stores, outside
 safecc's device regions. safecc's `fstep` succeeds only when no byte is
 read-only. -/
-theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
     {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.store o rs1 rs2 off))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.store o rs1 rs2 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (hdev : safecc.C.Interp.inDevice cfg.platform (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = false)
+    (hdev : safecc.C.Interp.inDevice cfg.platform (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes = false)
     (hdpma : matching_pma_region (σ.read .pma_regions)
-      (.Physaddr (BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)))) o.bytes = some dreg)
+      (.Physaddr (pbits% (BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off))))) o.bytes = some dreg)
     (hr : dreg.attributes.writable = true)
     (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
-    (hdwrap : safecc.Rv.trunc 64 (s.get rs1 + off) + o.bytes ≤ 2 ^ 64)
-    (hdlo : 201326624 ≤ safecc.Rv.trunc 64 (s.get rs1 + off)) :
+    (hdwrap : safecc.Rv.trunc XLEN (s.get rs1 + off) + o.bytes ≤ 2 ^ XLEN)
+    (hdlo : 201326624 ≤ safecc.Rv.trunc XLEN (s.get rs1 + off)) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf3, hrs1, hrs2, himm⟩ := decode_store hd'
+  have h32 := decode_store_32 hd'
   refine try_step_exec hX n hag hc hd hs hpma hx hlo _
-    (fun σ0 => σ0.writeMem (σ0.getX rs1.val + sign_extend (m := 64)
+    (fun σ0 => σ0.writeMem (σ0.getX rs1.val + sign_extend (m := XLEN)
       (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 25 +++
         Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7)).toNat o.bytes
       (BitVec.setWidth (8 * o.bytes) (σ0.getX rs2.val)))
-    (fun σ0 _ => run_decode_store _ σ0 o hop hf3) (fun σ0 hin hex => ?_)
-  have hlt : safecc.Rv.trunc 64 (s.get rs1 + off) < 2 ^ 64 := by
+    (fun σ0 _ => run_decode_store _ σ0 o hop hf3 h32) (fun σ0 hin hex => ?_)
+  have hlt : safecc.Rv.trunc XLEN (s.get rs1 + off) < 2 ^ XLEN := by
     simp only [safecc.Rv.trunc]; omega
-  have ha : σ0.getX rs1.val + sign_extend (m := 64)
+  have ha : σ0.getX rs1.val + sign_extend (m := XLEN)
       (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 25 +++
         Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7) =
-      BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)) := by
+      BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off)) := by
     apply BitVec.eq_of_toNat_eq
     rw [add_signExtend_toNat _ _ (by decide), toInt_sext, himm, hin.regs rs1, BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt hlt]
@@ -165,7 +193,7 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
       Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 24 20) o.bytes σ0 dreg hin.conf
-    (by cases o <;> simp [safecc.Rv.StOp.bytes])
+    (st_width o h32)
     (by rw [hrs1, ha, hin.pma]; exact hdpma) hr hmis
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdwrap)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdlo)
@@ -178,7 +206,7 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   · cases hex
   simp only [Except.ok.injEq] at hex
   subst hex
-  have := ExecOut.store hag hin (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+  have := ExecOut.store hag hin (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes
     (BitVec.setWidth (8 * o.bytes) (σ0.getX rs2.val))
   rw [BitVec.toNat_setWidth, hin.regs rs2] at this
   rw [ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
@@ -189,7 +217,7 @@ the machine records the event, the model changes the register. -/
 theorem ExecOut.store_dev {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s σ) (hin : ExecIn s σ σ0)
     (a n v : Nat) :
     ExecOut s { s with events := .vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int) :: s.events,
-                        pc := safecc.Rv.trunc 64 (s.pc + 4) } σ
+                        pc := safecc.Rv.trunc XLEN (s.pc + 4) } σ
       (σ0.setClint ((clintOf σ0).write a n (v % 2 ^ (8 * n)))) := by
   refine ⟨hin.conf.setClint _, fun i => hin.regs i, ?_, ?_, hin.pma,
     ⟨[.vwrite a n ((v % 2 ^ (8 * n) : Nat) : Int)], rfl, ?_⟩⟩
@@ -209,36 +237,37 @@ theorem ExecOut.store_dev {s : safecc.Rv.State} {σ σ0 : SState} (hag : Agree s
 safecc's platform that the CLINT accepts, in a writable PMA region. safecc's machine records a write event; the model changes the
 register as `Clint.write` says, which is what `Clint.run` does with the
 event. -/
-theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.StOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
     {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.store o rs1 rs2 off))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.store o rs1 rs2 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
-    (hdev : safecc.C.Interp.inDevice cfg.platform (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true)
-    (hacc : Clint.accepts (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes = true)
+    (hdev : safecc.C.Interp.inDevice cfg.platform (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes = true)
+    (hacc : Clint.accepts (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes = true)
     (hdpma : matching_pma_region (σ.read .pma_regions)
-      (.Physaddr (BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)))) o.bytes = some dreg)
+      (.Physaddr (pbits% (BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off))))) o.bytes = some dreg)
     (hr : dreg.attributes.writable = true) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
       σ'.read .pma_regions = σ.read .pma_regions ∧ ClintStep s s' (clintOf σ) (clintOf σ') := by
   have hd' := hd
   rw [← hag.word] at hd'
   obtain ⟨hop, hf3, hrs1, hrs2, himm⟩ := decode_store hd'
-  have hlt : safecc.Rv.trunc 64 (s.get rs1 + off) < 2 ^ 64 := by
+  have h32 := decode_store_32 hd'
+  have hlt : safecc.Rv.trunc XLEN (s.get rs1 + off) < 2 ^ XLEN := by
     simp only [safecc.Rv.trunc]; omega
   refine try_step_exec hX n hag hc hd hs hpma hx hlo _
-    (fun σ0 => σ0.setClint ((clintOf σ0).write (σ0.getX rs1.val + sign_extend (m := 64)
+    (fun σ0 => σ0.setClint ((clintOf σ0).write (σ0.getX rs1.val + sign_extend (m := XLEN)
       (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 25 +++
         Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7)).toNat o.bytes
       (BitVec.setWidth (8 * o.bytes) (σ0.getX rs2.val)).toNat))
-    (fun σ0 _ => run_decode_store _ σ0 o hop hf3) (fun σ0 hin hex => ?_)
-  have ha : σ0.getX rs1.val + sign_extend (m := 64)
+    (fun σ0 _ => run_decode_store _ σ0 o hop hf3 h32) (fun σ0 hin hex => ?_)
+  have ha : σ0.getX rs1.val + sign_extend (m := XLEN)
       (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 25 +++
         Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7) =
-      BitVec.ofNat 64 (safecc.Rv.trunc 64 (s.get rs1 + off)) := by
+      BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off)) := by
     apply BitVec.eq_of_toNat_eq
     rw [add_signExtend_toNat _ _ (by decide), toInt_sext, himm, hin.regs rs1, BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt hlt]
@@ -246,7 +275,7 @@ theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Na
       Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 24 20) o.bytes σ0 _
-    (by cases o <;> simp [safecc.Rv.StOp.bytes])
+    (st_width o h32)
     (fun w => run_vmem_write_clint _ _ o.bytes w σ0 dreg hin.conf
       (by rw [hrs1, ha, hin.pma]; exact hdpma) hr
       (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hacc))
@@ -255,7 +284,7 @@ theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Na
   simp only [safecc.Rv.exec, hX, safecc.Rv.romStore, safecc.Rv.vacantAccess, safecc.Rv.storeBytes, hdev,
     Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
   subst hex
-  have := ExecOut.store_dev hag hin (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes (s.get rs2)
+  have := ExecOut.store_dev hag hin (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes (s.get rs2)
   rw [ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, BitVec.toNat_setWidth, hin.regs rs2]
   exact this
 

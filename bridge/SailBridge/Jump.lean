@@ -8,7 +8,7 @@ import SailBridge.Mul
 # Jumps and branches (`JAL`, `JALR`, `BTYPE`)
 
 `jal`, `jalr`, and `beq`, `bne`, `blt`, `bge`, `bltu`, `bgeu` (RISC-V
-Unprivileged ISA, "Control Transfer Instructions"), at `XLEN` 64. These
+Unprivileged ISA, "Control Transfer Instructions"). These
 write `nextPC`, which the step then moves to `PC`, so they go through
 `try_step_exec` (`SailBridge.Step`).
 - `run_jump_to`: the model's `jump_to` on a 4-aligned target sets
@@ -34,19 +34,11 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
-
-/-- A bit of a word, as arithmetic. -/
-theorem access_eq_zero {w : Nat} (x : BitVec w) (i : Nat) (hi : i < w) (h : x.toNat / 2 ^ i % 2 = 0) :
-    BitVec.access x i = 0#1 := by
-  have : x.getLsbD i = false := by
-    rw [BitVec.getLsbD, Nat.testBit_eq_decide_div_mod_eq]; simp [h]
-  rw [BitVec.getLsbD_eq_getElem hi] at this
-  simp [BitVec.access, hi, this]
 
 /-- A jump to a 4-aligned target sets `nextPC`. -/
-theorem run_jump_to (target : BitVec 64) (σ : SState) (h : target.toNat % 4 = 0) :
+theorem run_jump_to (target : BitVec XLEN) (σ : SState) (h : target.toNat % 4 = 0) :
     run (jump_to target) σ = .ok (RETIRE_SUCCESS, σ.write .nextPC target) := by
   have h0 : BitVec.access target 0 = 0#1 := access_eq_zero _ _ (by decide) (by omega)
   have h1 : BitVec.access target 1 = 0#1 := access_eq_zero _ _ (by decide) (by omega)
@@ -56,9 +48,9 @@ theorem run_jump_to (target : BitVec 64) (σ : SState) (h : target.toNat % 4 = 0
 /-- The model's `JAL`, when the target is 4-aligned: `nextPC` becomes the
 target and `rd` the address of the next instruction. -/
 theorem run_execute_jal (imm : BitVec 21) (rd : BitVec 5) (σ : SState)
-    (h : (σ.read .PC + sign_extend (m := 64) imm).toNat % 4 = 0) :
+    (h : (σ.read .PC + sign_extend (m := XLEN) imm).toNat % 4 = 0) :
     run (execute (.Make_instruction_J (.JAL (imm, .Regidx rd)))) σ =
-      .ok (RETIRE_SUCCESS, (σ.write .nextPC (σ.read .PC + sign_extend (m := 64) imm)).setX rd.toNat
+      .ok (RETIRE_SUCCESS, (σ.write .nextPC (σ.read .PC + sign_extend (m := XLEN) imm)).setX rd.toNat
         (σ.read .nextPC)) := by
   sail_eval [execute, execute_Make_instruction_J, get_next_pc, run_readReg, run_jump_to _ _ h, RETIRE_SUCCESS,
     run_wX_bits]
@@ -79,9 +71,9 @@ theorem toInt_sext {n : Nat} (x : BitVec (n + 1)) : x.toInt = safecc.Rv.sext (n 
 
 /-- Adding a sign-extended offset to the program counter: safecc's
 truncated sum. -/
-theorem add_signExtend_toNat {w : Nat} (pc : BitVec 64) (x : BitVec w) (hw : w ≤ 64) :
-    (pc + sign_extend (m := 64) x).toNat = safecc.Rv.trunc 64 (pc.toNat + x.toInt) := by
-  have h : (sign_extend (m := 64) x).toNat = safecc.Rv.trunc 64 x.toInt := by
+theorem add_signExtend_toNat {w : Nat} (pc : BitVec XLEN) (x : BitVec w) (hw : w ≤ XLEN) :
+    (pc + sign_extend (m := XLEN) x).toNat = safecc.Rv.trunc XLEN (pc.toNat + x.toInt) := by
+  have h : (sign_extend (m := XLEN) x).toNat = safecc.Rv.trunc XLEN x.toInt := by
     rw [← trunc_toInt, sign_extend, Sail.BitVec.signExtend, BitVec.toInt_signExtend_of_le hw]
   have hp := pc.isLt
   rw [BitVec.toNat_add, h]; simp only [safecc.Rv.trunc]; omega
@@ -112,7 +104,7 @@ theorem run_decode_jal (w : BitVec 32) (σ : SState) (hop : w.toNat % 128 = 111)
 /-- A word safecc's decoder reads as `jal` has the `JAL` opcode, and
 Sail's fields of it are `rd` and the offset. -/
 theorem decode_jal {w : BitVec 32} {rd : safecc.Rv.Reg} {off : Int}
-    (h : safecc.Rv.decode 64 w.toNat = some (.jal rd off)) :
+    (h : safecc.Rv.decode XLEN w.toNat = some (.jal rd off)) :
     w.toNat % 128 = 111 ∧ (Sail.BitVec.extractLsb w 11 7).toNat = rd.val ∧
       safecc.Rv.sext 21 (jalImm w).toNat = off := by
   have hw := w.isLt
@@ -130,12 +122,12 @@ theorem decode_jal {w : BitVec 32} {rd : safecc.Rv.Reg} {off : Int}
 
 /-- **The step agrees** for `jal` (`try_step_exec`). safecc's `fstep`
 succeeds only when the target is 4-aligned, so the model does not trap. -/
-theorem try_step_jal {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_jal {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {rd : safecc.Rv.Reg} {off : Int}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.jal rd off))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.jal rd off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
@@ -144,11 +136,11 @@ theorem try_step_jal {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   rw [← hag.word] at hd'
   obtain ⟨hop, hrd, himm⟩ := decode_jal hd'
   refine try_step_exec hX n hag hc hd hs hpma hx hlo _
-    (fun σ0 => (σ0.write .nextPC (σ0.read .PC + sign_extend (m := 64)
+    (fun σ0 => (σ0.write .nextPC (σ0.read .PC + sign_extend (m := XLEN)
       (jalImm (σ.readMem (σ.read .PC).toNat 4)))).setX rd.val (σ0.read .nextPC))
     (fun σ0 _ => run_decode_jal _ σ0 hop) (fun σ0 hin hex => ?_)
-  have ht : (σ0.read .PC + sign_extend (m := 64) (jalImm (σ.readMem (σ.read .PC).toNat 4))).toNat =
-      safecc.Rv.trunc 64 (s.pc + off) := by
+  have ht : (σ0.read .PC + sign_extend (m := XLEN) (jalImm (σ.readMem (σ.read .PC).toNat 4))).toNat =
+      safecc.Rv.trunc XLEN (s.pc + off) := by
     rw [add_signExtend_toNat _ _ (by decide), toInt_sext, himm, hin.pc, hag.pc]
   simp only [safecc.Rv.exec, hX, safecc.Rv.jumpTo] at hex
   split at hex
@@ -157,14 +149,14 @@ theorem try_step_jal {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     subst hex
     rw [← ht] at hal
     refine ⟨by rw [run_execute_jal _ _ _ hal, hrd], ?_⟩
-    have := ExecOut.jump_link hag hin rd (σ0.read .PC + sign_extend (m := 64)
+    have := ExecOut.jump_link hag hin rd (σ0.read .PC + sign_extend (m := XLEN)
       (jalImm (σ.readMem (σ.read .PC).toNat 4)))
     rwa [ht] at this
   · cases hex
 
 /-- Clearing bit 0 of a word. -/
-theorem update_zero_toNat (x : BitVec 64) : (BitVec.update x 0 0#1).toNat = x.toNat / 2 * 2 := by
-  have h0 : BitVec.update x 0 0#1 = (~~~1#64 &&& x) ||| 0#64 := rfl
+theorem update_zero_toNat (x : BitVec XLEN) : (BitVec.update x 0 0#1).toNat = x.toNat / 2 * 2 := by
+  have h0 : BitVec.update x 0 0#1 = (~~~1#XLEN &&& x) ||| 0#XLEN := rfl
   have h : BitVec.update x 0 0#1 = (x >>> 1) <<< 1 := by
     rw [h0]
     apply BitVec.eq_of_getLsbD_eq; intro i hi
@@ -176,8 +168,8 @@ theorem update_zero_toNat (x : BitVec 64) : (BitVec.update x 0 0#1).toNat = x.to
   rw [h]; simp only [BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]; omega
 
 /-- The target of `JALR`: the sum with bit 0 cleared. -/
-def jalrTarget (a : BitVec 64) (imm : BitVec 12) : BitVec 64 :=
-  BitVec.update (a + sign_extend (m := 64) imm) 0 0#1
+def jalrTarget (a : BitVec XLEN) (imm : BitVec 12) : BitVec XLEN :=
+  BitVec.update (a + sign_extend (m := XLEN) imm) 0 0#1
 
 /-- The model's `JALR`, when the target is 4-aligned and landing pads are
 off (so `update_elp_state` does nothing). -/
@@ -206,7 +198,7 @@ theorem run_decode_jalr (w : BitVec 32) (σ : SState) (hop : w.toNat % 128 = 103
 /-- A word safecc's decoder reads as `jalr` has the `JALR` opcode and
 `funct3` 0, and Sail's fields of it are `rd`, `rs1` and the offset. -/
 theorem decode_jalr {w : BitVec 32} {rd rs1 : safecc.Rv.Reg} {off : Int}
-    (h : safecc.Rv.decode 64 w.toNat = some (.jalr rd rs1 off)) :
+    (h : safecc.Rv.decode XLEN w.toNat = some (.jalr rd rs1 off)) :
     w.toNat % 128 = 103 ∧ w.toNat / 4096 % 8 = 0 ∧ (Sail.BitVec.extractLsb w 11 7).toNat = rd.val ∧
       (Sail.BitVec.extractLsb w 19 15).toNat = rs1.val ∧
       safecc.Rv.sext 12 (Sail.BitVec.extractLsb w 31 20).toNat = off := by
@@ -226,12 +218,12 @@ theorem decode_jalr {w : BitVec 32} {rd rs1 : safecc.Rv.Reg} {off : Int}
 
 /-- **The step agrees** for `jalr` (`try_step_exec`). Both models read
 `rs1` before they write `rd`. -/
-theorem try_step_jalr {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_jalr {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {rd rs1 : safecc.Rv.Reg} {off : Int}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.jalr rd rs1 off))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.jalr rd rs1 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
@@ -245,7 +237,7 @@ theorem try_step_jalr {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
     (fun σ0 _ => run_decode_jalr _ σ0 hop hf3) (fun σ0 hin hex => ?_)
   have ht : (jalrTarget (σ0.getX rs1.val)
       (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 31 20)).toNat =
-      safecc.Rv.trunc 64 (s.get rs1 + off) / 2 * 2 := by
+      safecc.Rv.trunc XLEN (s.get rs1 + off) / 2 * 2 := by
     rw [jalrTarget, update_zero_toNat, add_signExtend_toNat _ _ (by decide), toInt_sext, himm, hin.regs rs1]
   simp only [safecc.Rv.exec, hX, safecc.Rv.jumpTo] at hex
   split at hex
@@ -266,7 +258,7 @@ theorem try_step_jalr {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
 /-! ## Branches -/
 
 /-- Whether the model's `BTYPE` instruction branches. -/
-def brTaken (op : bop) (a b : BitVec 64) : Bool :=
+def brTaken (op : bop) (a b : BitVec XLEN) : Bool :=
   match op with
   | .BEQ => a == b
   | .BNE => a != b
@@ -279,10 +271,10 @@ def brTaken (op : bop) (a b : BitVec 64) : Bool :=
 4-aligned), `nextPC` becomes the target; otherwise nothing changes. -/
 theorem run_execute_btype (imm : BitVec 13) (rs2 rs1 : BitVec 5) (op : bop) (σ : SState)
     (h : brTaken op (σ.getX rs1.toNat) (σ.getX rs2.toNat) = true →
-      (σ.read .PC + sign_extend (m := 64) imm).toNat % 4 = 0) :
+      (σ.read .PC + sign_extend (m := XLEN) imm).toNat % 4 = 0) :
     run (execute (.Make_instruction_B (.BTYPE (imm, .Regidx rs2, .Regidx rs1, op)))) σ =
       .ok (RETIRE_SUCCESS, if brTaken op (σ.getX rs1.toNat) (σ.getX rs2.toNat) then
-        σ.write .nextPC (σ.read .PC + sign_extend (m := 64) imm) else σ) := by
+        σ.write .nextPC (σ.read .PC + sign_extend (m := XLEN) imm) else σ) := by
   by_cases ht : brTaken op (σ.getX rs1.toNat) (σ.getX rs2.toNat) = true
   · have h' := run_jump_to _ σ (h ht)
     simp only [ht, ↓reduceIte]
@@ -298,8 +290,8 @@ def sailBop : safecc.Rv.BrOp → bop
   | .beq => .BEQ | .bne => .BNE | .blt => .BLT | .bge => .BGE | .bltu => .BLTU | .bgeu => .BGEU
 
 /-- Sail's branch condition is safecc's. -/
-theorem br_taken (o : safecc.Rv.BrOp) (a b : BitVec 64) :
-    brTaken (sailBop o) a b = safecc.Rv.BrOp.taken 64 o a.toNat b.toNat := by
+theorem br_taken (o : safecc.Rv.BrOp) (a b : BitVec XLEN) :
+    brTaken (sailBop o) a b = safecc.Rv.BrOp.taken XLEN o a.toNat b.toNat := by
   cases o
   case beq =>
     simp only [sailBop, brTaken, safecc.Rv.BrOp.taken]
@@ -364,7 +356,7 @@ theorem ofF3_f3 {a : Nat} {o : safecc.Rv.BrOp} (h : safecc.Rv.BrOp.ofF3 a = some
 the operation's `funct3`, and Sail's fields of it are `rs1`, `rs2` and the
 offset. -/
 theorem decode_branch {w : BitVec 32} {o : safecc.Rv.BrOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
-    (h : safecc.Rv.decode 64 w.toNat = some (.branch o rs1 rs2 off)) :
+    (h : safecc.Rv.decode XLEN w.toNat = some (.branch o rs1 rs2 off)) :
     w.toNat % 128 = 99 ∧ w.toNat / 4096 % 8 = o.f3 ∧
       (Sail.BitVec.extractLsb w 19 15).toNat = rs1.val ∧
       (Sail.BitVec.extractLsb w 24 20).toNat = rs2.val ∧
@@ -386,12 +378,12 @@ theorem decode_branch {w : BitVec 32} {o : safecc.Rv.BrOp} {rs1 rs2 : safecc.Rv.
 
 /-- **The step agrees** for the six branches (`try_step_exec`): taken to a
 4-aligned target, or not taken. -/
-theorem try_step_branch {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_branch {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.BrOp} {rs1 rs2 : safecc.Rv.Reg} {off : Int}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.branch o rs1 rs2 off))
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some (.branch o rs1 rs2 off))
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
@@ -401,18 +393,18 @@ theorem try_step_branch {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
   obtain ⟨hop, hf3, hrs1, hrs2, himm⟩ := decode_branch hd'
   refine try_step_exec hX n hag hc hd hs hpma hx hlo _
     (fun σ0 => if brTaken (sailBop o) (σ0.getX rs1.val) (σ0.getX rs2.val) then
-      σ0.write .nextPC (σ0.read .PC + sign_extend (m := 64) (btypeImm (σ.readMem (σ.read .PC).toNat 4)))
+      σ0.write .nextPC (σ0.read .PC + sign_extend (m := XLEN) (btypeImm (σ.readMem (σ.read .PC).toNat 4)))
       else σ0)
     (fun σ0 _ => run_decode_btype _ σ0 o hop hf3) (fun σ0 hin hex => ?_)
-  have ht : (σ0.read .PC + sign_extend (m := 64) (btypeImm (σ.readMem (σ.read .PC).toNat 4))).toNat =
-      safecc.Rv.trunc 64 (s.pc + off) := by
+  have ht : (σ0.read .PC + sign_extend (m := XLEN) (btypeImm (σ.readMem (σ.read .PC).toNat 4))).toNat =
+      safecc.Rv.trunc XLEN (s.pc + off) := by
     rw [add_signExtend_toNat _ _ (by decide), toInt_sext, himm, hin.pc, hag.pc]
   have hb : brTaken (sailBop o) (σ0.getX rs1.val) (σ0.getX rs2.val) =
-      safecc.Rv.BrOp.taken 64 o (s.get rs1) (s.get rs2) := by
+      safecc.Rv.BrOp.taken XLEN o (s.get rs1) (s.get rs2) := by
     rw [br_taken, hin.regs rs1, hin.regs rs2]
   simp only [safecc.Rv.exec, hX, safecc.Rv.jumpTo] at hex
   rw [← hrs1, ← hrs2] at hb ⊢
-  by_cases htk : safecc.Rv.BrOp.taken 64 o (s.get rs1) (s.get rs2) = true
+  by_cases htk : safecc.Rv.BrOp.taken XLEN o (s.get rs1) (s.get rs2) = true
   · simp only [htk, ↓reduceIte] at hex
     split at hex
     · rename_i hal
@@ -422,7 +414,7 @@ theorem try_step_branch {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
       refine ⟨?_, ?_⟩
       · exact run_execute_btype _ _ _ _ _ (fun _ => hal)
       · simp only [hb, htk, ↓reduceIte]
-        have := ExecOut.jump hag hin (σ0.read .PC + sign_extend (m := 64)
+        have := ExecOut.jump hag hin (σ0.read .PC + sign_extend (m := XLEN)
           (btypeImm (σ.readMem (σ.read .PC).toNat 4)))
         rwa [ht] at this
     · cases hex
