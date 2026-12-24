@@ -5461,47 +5461,13 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: fb4b6f2384436c41f7d4c2da777e265380f82ea5ea9e9df394108902063c2a10
-body-digest: dfd89f4482ed5c48bae2b8aad3699ee0cf79d9709485ca1dd2796dd849103018
-body-aux: safecc.Front.Sem.fpStore.match_1, safecc.Front.Sem.fpStore.match_3, safecc.Front.Sem.fpStore.match_5
+body-digest: 643d5f3614b09929a09e232695d99cbb88f5041f43c30943d0e9d2ca508e3acb
 type:
     Nat → safecc.C.Ctx safecc.C.Stmt → safecc.Front.Sem.FpStore
 body:
     fun (fuel : Nat) (ctx : safecc.C.Ctx safecc.C.Stmt) (o : safecc.Front.Sem.FOp) (m : safecc.C.Mem) =>
-      safecc.Front.Sem.fpStore.match_5
-        (fun (x : Option (Prod String (Prod safecc.C.CType (Prod (List safecc.C.CType) (List Int)))))
-            (x_1 : Option safecc.Front.Sem.FVal) =>
-          Option (List safecc.C.Allocation))
-        (safecc.Front.Sem.FOp.callOf ctx.dm o) (safecc.Front.Sem.FOp.val ctx.dm o)
-        (fun (x : Option safecc.Front.Sem.FVal) => Option.some List.nil)
-        (fun (val : Prod String (Prod safecc.C.CType (Prod (List safecc.C.CType) (List Int)))) => Option.none)
-        fun (name : String) (t : safecc.C.CType) (ts : List safecc.C.CType) (args : List Int) (v : safecc.Front.Sem.FVal) =>
-        safecc.Front.Sem.fpStore.match_3 (fun (x : Option safecc.C.Pointer) => Option (List safecc.C.Allocation))
-          (List.lookup (instHAppendOfAppend.hAppend safecc.Front.Elab.Fp.pre name) ctx.funPtrs)
-          (fun (_ : Unit) => Option.none) fun (p : safecc.C.Pointer) =>
-          safecc.Front.Sem.fpStore.match_1
-            (fun (x : Except safecc.C.Stop (Prod safecc.C.Value safecc.C.Mem)) => Option (List safecc.C.Allocation))
-            (safecc.C.Interp.callFun ctx fuel (t.function ts Bool.false) (safecc.C.Value.ptr p)
-              (List.zipWith safecc.Front.Sem.fArg ts args) m)
-            (fun (a : safecc.C.Stop) => Option.none) fun (w : safecc.C.Value) (m' : safecc.C.Mem) =>
-            have as := List.drop m.allocs.length m'.allocs;
-            ite
-              (And (Eq (safecc.Front.Sem.sameVal w (safecc.Front.Sem.FVal.ret t v)) Bool.true)
-                (And (Eq (List.take m.allocs.length m'.allocs) m.allocs)
-                  (And (Eq m'.limit m.limit)
-                    (And (Eq m'.events m.events)
-                      (And (Eq m'.frames m.frames)
-                        (And (Eq m'.floor m.floor)
-                          (Eq
-                            (as.all fun (a : safecc.C.Allocation) =>
-                              (((a.live.not.and (instBEqOfDecidableEq.beq a.kind safecc.C.AllocKind.object)).and
-                                        ((a.size.cast.decLe (ctx.dm.maxValue (safecc.Front.ptrKind ctx.dm))).decide
-                                          (Int.instLEInt.le a.size.cast
-                                            (ctx.dm.maxValue (safecc.Front.ptrKind ctx.dm))))).and
-                                    (((instHAdd.hAdd a.base a.size).decLe m.limit).decide
-                                      (instLENat.le (instHAdd.hAdd a.base a.size) m.limit))).and
-                                (instBEqOfDecidableEq.beq a.bytes.length a.size))
-                            Bool.true)))))))
-              (Option.some as) Option.none
+      Option.map (fun (m' : safecc.C.Mem) => List.drop m.allocs.length m'.allocs)
+        (safecc.Front.Sem.FpRun.run safecc.Front.Sem.FpRun.memOps fuel ctx o m)
 
 ## safecc.Front.Sem.runSource
 kind: def

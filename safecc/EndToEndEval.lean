@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEndWide
-import safecc.Front.Sem.FpEval
+import safecc.Front.Sem.FpRunOk
 import safecc.Front.Sem.FastEq
 
 /-!
@@ -301,7 +301,8 @@ def runSourceFast (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout
         (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) with
     | .error _ => .error .start
     | .ok (ctx0, _, _) =>
-    match Fast.evalProg t.dataModel
+    let ctx1 := withFrameTab ctx0
+    match Fast.evalProg t.dataModel (fpFast fpFuel ctx1)
         { funs := fun g => fs.lookup g,
           room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
           startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d
@@ -360,8 +361,9 @@ runs `runSourceFast`. -/
   | ok r =>
   obtain ⟨ctx0, _, _⟩ := r
   dsimp only
+  rw [withFrameTab_eq]
   have hm : (FMem.ofMem m0 o.top o.pf.code).mem = m0 := FMem.ofMem_mem ((Fast.initMem_place hi).trans (Wide.userPlatform_place ..))
-  have key := Fast.evalProg_eq (dm := t.dataModel)
+  have key := Fast.evalProg_eq (dm := t.dataModel) (fs := fpFast fpFuel ctx0)
     (P :=
       { funs := fun g => fs.lookup g,
         room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
@@ -369,7 +371,7 @@ runs `runSourceFast`. -/
     (fun x => (ctx.globals.lookup x).getD default) (FMem.ofMem m0 o.top o.pf.code)
   rw [hm] at key
   rw [← key]
-  cases Fast.evalProg t.dataModel
+  cases Fast.evalProg t.dataModel (fpFast fpFuel ctx0)
       { funs := fun g => fs.lookup g,
         room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom, objs := os,
         startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } fuel d

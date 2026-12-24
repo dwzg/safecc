@@ -82,6 +82,17 @@ def FVal.ret (t : CType) : FVal → Value
 
 variable {ctx : Ctx Stmt}
 
+/-- Whether two values of the core semantics are the same integer or the
+same bytes: the values of the functions for floating-point arithmetic. -/
+def sameVal : Value → Value → Bool
+  | .int k v, .int k' v' => k == k' && v == v'
+  | .agg bs, .agg bs' => bs == bs'
+  | _, _ => false
+
+theorem sameVal_eq {v w : Value} (h : sameVal v w = true) : v = w := by
+  unfold sameVal at h
+  split at h <;> simp_all
+
 /-- A call of the function `name` in the memory `m` returns `w`, with
 enough fuel, and leaves the allocations `as` behind, dead: objects of a
 size that `ptrdiff_t` represents, below the end of the addresses. -/

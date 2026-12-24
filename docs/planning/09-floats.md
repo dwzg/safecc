@@ -124,6 +124,31 @@ language with floating operations as primitives, a simulation for all of
 the interpreter, and an extra hypothesis that the program does not run
 out of memory.
 
+### The storage, computed
+
+The evaluator of the surface semantics (`safecc --run-surface`,
+[03-semantics.md](03-semantics.md)) needs the storage of each operation. The
+value it has from the model (`Ieee`); but the memories of the two runs are
+equal, to the last byte of the dead objects, and what these hold depends on the
+path through the function. No theorem says it in closed form, so the model is no
+shortcut here: the call has to run.
+
+It ran in the interpreter of the core semantics, whose memory is a list: each
+access took time in proportion to all allocations before it, and an operation
+adds some 65. `safecc.Front.Sem.FpRun` is an interpreter for the part of the
+core language that the functions use, with the memory as a parameter (`MOps`):
+- on the memory of the semantics it is sound: what it gives, the interpreter
+  gives, and it changes no allocation that was there (`sounds` in
+  `safecc.Front.Sem.FpRunOk`, by induction on the fuel);
+- on the fast memory of the evaluator (`FMem`) it gives the same, as the
+  operations of the memory do (`run_hom`, `fast_hom`).
+
+So the evaluator takes the memory after the call from there (`fpFast`,
+`Fast.FStore`), and `fpStore_ok` says that this is `callStore`. Where the
+interpreter does not know a construct it gives nothing, which is safe, and
+`safecc_tests/FpStore.lean` checks that it knows all that the functions have.
+An operation takes a constant time now, some 0.1 to 0.5 ms.
+
 ### Constants
 
 A floating constant is the value `Ieee.ofDecimal` or `Ieee.ofBinary`
