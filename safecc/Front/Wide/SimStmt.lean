@@ -400,7 +400,7 @@ theorem switchTarget_int (b : Stmt) (k : IntKind) (x : Int) (m : Mem) :
       if (b.caseLabels.all fun c => decide (DataModel.ilp32.inRange k c)) = true then .ok (target b x, m)
       else .error (.stuck "case constant outside the controlling type (§6.8.4.2p5)") := by
   unfold switchTarget caseCheck target
-  simp only [asInt, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+  simp only [asPromInt, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
   by_cases hr : (b.caseLabels.all fun c => decide (DataModel.ilp32.inRange k c)) = true
   · simp only [hr, ite_true, StateT.pure, pure, Except.pure]
     split
@@ -459,11 +459,12 @@ theorem unused_ok {env : Env} {e : Expr} {n : Nat} {m m1 : Mem} {v : Value} (_ :
         have h6 := act_ok h6
         have : ∃ v', assignOpVal ctx lk op ck false p old v2 m4 = .ok (v', m1) := by
           unfold assignOpVal at h6 ⊢
+          obtain ⟨o, m0, g0, h6⟩ := bind_ok h6
           obtain ⟨a, m5, g1, h6⟩ := bind_ok h6
           obtain ⟨b, m6, g2, h6⟩ := bind_ok h6
           obtain ⟨u, m7, g3, h6⟩ := bind_ok h6
           obtain ⟨-, rfl⟩ := pure_ok h6
-          exact ⟨_, Compiler.Kit.bind_ok_of g1 (Compiler.Kit.bind_ok_of g2 (Compiler.Kit.bind_ok_of g3 rfl))⟩
+          exact ⟨_, Compiler.Kit.bind_ok_of g0 (Compiler.Kit.bind_ok_of g1 (Compiler.Kit.bind_ok_of g2 (Compiler.Kit.bind_ok_of g3 rfl)))⟩
         obtain ⟨v', h7⟩ := this
         refine ⟨v', ?_⟩
         simp only [bind, StateT.bind, Except.bind, h1, h3, act_ok h5, act, h7]
@@ -876,7 +877,7 @@ theorem sim_exec (hc : CtxR md used gs ctx ctx') {n : Nat} (ih : Sim L md used g
             subst e; simpa [Stmt.hasLabel, hll] using htl l rfl) he hr h
   | switch k e b =>
     simp only [okS, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hok
-    obtain ⟨⟨⟨hke, hlen⟩, hoe⟩, hob⟩ := hok
+    obtain ⟨⟨⟨⟨hch, hke⟩, hlen⟩, hoe⟩, hob⟩ := hok
     have hgb : ∀ g ∈ gensS .ilp32 b, g ∈ gs := fun g h => hg g (by simp [gensS, h])
     have hge : ∀ g ∈ gensE .ilp32 e, g ∈ gs := fun g h => hg g (by simp [gensS, h])
     -- the body, from a label: what it does and what the `switch` makes of it
@@ -1007,7 +1008,7 @@ theorem sim_exec (hc : CtxR md used gs ctx ctx') {n : Nat} (ih : Sim L md used g
         obtain ⟨rfl, x, rfl, rfl, hcr⟩ := hswitch (hsrc.rv hoe h1) (act_ok h3)
         refine Run.bind (ih.rv hoe hue hge he hr h1) ?_
         rintro w m1' ⟨f1, hw, k1, k2⟩
-        obtain ⟨rfl, -⟩ := hw.slim hk
+        obtain ⟨rfl, -⟩ := hw.slim hk (by simpa using hch)
         have htt : target (stmt .ilp32 b) x = target b x := by unfold target; rw [stmt_hasLabel, stmt_hasLabel]
         refine Run.bind (Run.act (P := fun t m2' => t = target b x ∧ m2' = m1')
           (.ok (m' := m1') (by

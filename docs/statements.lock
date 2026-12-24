@@ -4571,7 +4571,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 27a7fdbfc18d736c21904fa94b6d0dff428788be283e67e223161ccb222f42c1
-body-digest: 10920dd3660d279fc293031b0dad3a6eef4d3833fc57b3a6949e0edbe9320b71
+body-digest: f27f23459028eefa20e363f61e26d4c0d55c5e362ebf8fe929c4717dd14f78a4
 body-aux: safecc.Front.Wide.okS._f, safecc.Front.Wide.okS.match_1
 type:
     safecc.C.DataModel → safecc.C.TypeEnv → Bool → Bool → safecc.C.Stmt → Bool
@@ -4584,7 +4584,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2540f573e84f1208810507916fc6f28135781293fe628b17ed1ec66b6ad24d35
-body-digest: fbd3c7de24e69b6bcec84095a625d60f0bb9ca6cb6c9c30c6d922776bfe11f31
+body-digest: c6afe51a65e6908531e7a500d76365d643de26d90348f72a6d04a905048f1ba5
 body-aux: safecc.Front.Wide.okE._f, safecc.Front.Wide.okE._sparseCasesOn_1, safecc.Front.Wide.okE.match_1, safecc.Front.Wide.okE.match_4
 type:
     safecc.C.DataModel → safecc.C.TypeEnv → Bool → safecc.C.Expr → Bool
@@ -4613,7 +4613,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: e2af6f6879670bec75026c9eeeedbe13f728e4a2b2867be717b0ba1e7c24f4f4
-body-digest: c75cd2c3a9b4f8caaa6433db127a35c32d7d4f0c8809c7915bb18e2481e36ca7
+body-digest: 77451102db6bbd6fee18b78e1ed7db73edf2d43d4025bfe1e5f506d72585f14f
 body-aux: safecc.Front.Wide.fits._sparseCasesOn_1, safecc.Front.Wide.fits.match_1
 type:
     safecc.C.DataModel → safecc.C.CType → safecc.C.Expr → Bool
@@ -4622,7 +4622,8 @@ body:
       safecc.Front.Wide.fits.match_1 (fun (t : safecc.C.CType) (x : Option safecc.C.IntKind) => Bool) t
         (safecc.Front.Wide.kindOf e)
         (fun (k k' : safecc.C.IntKind) =>
-          instBEqOfDecidableEq.beq (safecc.Front.Wide.wide dm k) (safecc.Front.Wide.wide dm k'))
+          (instBEqOfDecidableEq.beq (safecc.Front.Wide.wide dm k) (safecc.Front.Wide.wide dm k')).and
+            (k'.isChar.not.or k.isChar))
         fun (x : safecc.C.CType) (x_1 : Option safecc.C.IntKind) => Bool.true
 
 ## safecc.Front.Wide.tyOk
@@ -6091,7 +6092,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 14c57896698f81946ebf31568e8864e908d416332c29ae089d2a5ccfa774f9d3
-body-digest: e6ebc9dea74cb62e15a0d4565974c44e7f7661676bcbb4028d86d1c8c6a88abc
+body-digest: 01f16087e6c353268b7cb80be22d7b2b68d54727f326f20d4a2ce55800ca6f5c
 body-aux: safecc.Compiler.cLTS._sparseCasesOn_3, safecc.Compiler.cLTS._sparseCasesOn_6, safecc.Compiler.cLTS._sparseCasesOn_7, safecc.Compiler.cLTS.match_1, safecc.Compiler.cLTS.match_3, safecc.Compiler.cLTS.match_6
 type:
     safecc.C.Ctx safecc.C.Stmt → safecc.Compiler.LTS

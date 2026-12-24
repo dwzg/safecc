@@ -17,6 +17,7 @@ open safecc.C (Ident IntKind CType Value Pointer Env Ctx Act AllocId Mem DataMod
 open safecc.C.Interp
 open Flat (Temp Temps)
 open Sel (Val Regs Op ofInt)
+open Kit (castVal_int_byte)
 
 section Cases
 
@@ -147,14 +148,7 @@ theorem sel_loadInt {d a : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
   obtain ⟨hta, hm⟩ := asPtr_ok hp
   subst hm
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
-  obtain ⟨x, m2, hli, h2⟩ := bind_ok h1
-  obtain ⟨rfl, rfl⟩ := pure_ok h2
-  unfold safecc.C.Interp.loadInt at hli
-  obtain ⟨w, m3, hlv, hai⟩ := bind_ok hli
-  obtain ⟨⟨k', rfl⟩, hm⟩ := asInt_ok hai
-  subst hm
-  obtain ⟨x', hx'⟩ := loadVal_int hlv
-  cases hx'
+  have hlv := h1
   obtain ⟨hvm, hmm⟩ := loadVal_vm hdm (t := .int k) (by simpa [Select.fitsTy] using hok) hlv
   subst hmm
   rw [← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at hlv
@@ -203,8 +197,7 @@ theorem sel_vload {d a : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
   obtain ⟨hta, hm⟩ := asPtr_ok hp
   subst hm
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
-  obtain ⟨x, rfl, hr⟩ := volatileLoad_ok hdm hwk h1
-  refine ⟨_, ?_, RM.set hrm (VM.int hr hwk)⟩
+  refine ⟨_, ?_, RM.set hrm (volatileLoad_ok hdm hwk h1)⟩
   simp only [Select.selInstr]
   rw [exec_vload hra h1, hx]; rfl
 
@@ -220,24 +213,42 @@ theorem sel_vstore {d a b : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
   obtain ⟨hta, hm⟩ := asPtr_ok hp
   subst hm
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
-  obtain ⟨k', y, hvb, hv⟩ := volatileStore_ok h1
-  subst hv
-  obtain ⟨hrb, hy, hwy⟩ := VM.int_inv (hvb ▸ hrm b)
-  have hs : volatileStore (Kit.mapCtx g ctx) k p
-      (Sel.toValue (Kit.mapCtx g ctx).dm (.int k) (regs b)) m1 =
-      .ok (.int k (ctx.dm.convert k y), m') := by
-    rw [hrb]
-    simp only [Sel.toValue]
-    have e : ctx.dm.convert k (ctx.dm.convert k (ofInt X y : Int)) = ctx.dm.convert k y := by
-      rw [convert_convert _ (hdm.widths k), convert_ofInt_of hdm hy hwy hwk]
-    change volatileStore ctx k p (.int k (ctx.dm.convert k (ofInt X y : Int))) m1 = _
-    rw [volatileStore_congr (k2 := k') (y2 := y) e, ← hvb]
-    exact h1
-  refine ⟨_, ?_, RM.set hrm (VM.int (ctx.dm.convert_inRange k y (hdm.widths k)) hwk)⟩
-  simp only [Select.selInstr]
-  rw [exec_vstore hra hs, ← List.append_nil (Select.wrap X ctx.dm k d b),
-    exec_wrap hx hdm.pos hwk hrb (ofInt_lt X y), convert_ofInt_of hdm hy hwy hwk]
-  rfl
+  rcases volatileStore_ok h1 with ⟨k', y, hvb, hv⟩ | ⟨k', y, i, hvb, hc, hv⟩
+  · subst hv
+    obtain ⟨hrb, hy, hwy⟩ := VM.int_inv (hvb ▸ hrm b)
+    have hs : volatileStore (Kit.mapCtx g ctx) k p
+        (Sel.toValue (Kit.mapCtx g ctx).dm (.int k) (regs b)) m1 =
+        .ok (.int k (ctx.dm.convert k y), m') := by
+      rw [hrb]
+      simp only [Sel.toValue]
+      have e : ctx.dm.convert k (ctx.dm.convert k (ofInt X y : Int)) = ctx.dm.convert k y := by
+        rw [convert_convert _ (hdm.widths k), convert_ofInt_of hdm hy hwy hwk]
+      change volatileStore ctx k p (.int k (ctx.dm.convert k (ofInt X y : Int))) m1 = _
+      rw [volatileStore_congr (k2 := k') (y2 := y) e, ← hvb]
+      exact h1
+    refine ⟨_, ?_, RM.set hrm (VM.int (ctx.dm.convert_inRange k y (hdm.widths k)) hwk)⟩
+    simp only [Select.selInstr]
+    rw [exec_vstore hra hs, ← List.append_nil (Select.wrap X ctx.dm k d b),
+      exec_wrap hx hdm.pos hwk hrb (ofInt_lt X y), convert_ofInt_of hdm hy hwy hwk]
+    rfl
+  · subst hv
+    obtain ⟨hrb, -, hy, hwy, -⟩ := VM.byte_inv (hvb ▸ hrm b)
+    have e0 : ctx.dm.convert k (ofInt X y : Int) = ctx.dm.convert k y :=
+      convert_ofInt_of hdm hy hwy hwk
+    have hs : volatileStore (Kit.mapCtx g ctx) k p
+        (Sel.toValue (Kit.mapCtx g ctx).dm (.int k) (regs b)) m1 =
+        .ok (.byte k (ctx.dm.convert k y) (.prov i), m') := by
+      rw [hrb]
+      simp only [Sel.toValue, hc, ↓reduceIte]
+      change volatileStore ctx k p (.byte k (ctx.dm.convert k (ofInt X y : Int)) (.prov i)) m1 = _
+      rw [volatileStore_congr' (k2 := k') (y2 := y) hc
+        (by rw [convert_convert _ (hdm.widths k), e0]), ← hvb]
+      exact h1
+    refine ⟨_, ?_, RM.set hrm (VM.byte hc (ctx.dm.convert_inRange k y (hdm.widths k)) hwk nofun)⟩
+    simp only [Select.selInstr]
+    rw [exec_vstore hra hs, ← List.append_nil (Select.wrap X ctx.dm k d b),
+      exec_wrap_byte hx hc hwk hrb (ofInt_lt X y), e0]
+    rfl
 
 theorem sel_store {d a b : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
     (hrm : RM ctx.dm X tmp regs) (hok : Select.fitsTy X ctx.dm t = true)
@@ -273,7 +284,15 @@ theorem sel_norm {d a : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
   cases t with
   | int k =>
     have hwk : ctx.dm.width k ≤ X := by simpa [Select.fitsTy, Select.fits] using hok
-    obtain ⟨k', x, hta, rfl⟩ := hint k rfl
+    rcases hint k rfl with ⟨k', x, hta, rfl⟩ | ⟨k', x, tg, hta, rfl, hc⟩
+    rotate_left
+    · obtain ⟨hra, -, hr, hw, hz⟩ := VM.byte_inv (hta ▸ hrm a)
+      refine ⟨_, ?_, RM.set hrm (VM.byte hc (ctx.dm.convert_inRange k x (hdm.widths k)) hwk
+        fun h => by rw [hz h]; exact ctx.dm.convert_of_inRange k 0 (hdm.widths k) (inRange_zero' _ _))⟩
+      simp only [Select.selInstr]
+      rw [← List.append_nil (Select.wrap X ctx.dm k d a),
+        exec_wrap_byte hx hc hwk hra (ofInt_lt X x), convert_ofInt_of hdm hr hw hwk]
+      rfl
     obtain ⟨hra, hr, hw⟩ := VM.int_inv (hta ▸ hrm a)
     refine ⟨_, ?_, RM.set hrm (VM.int (ctx.dm.convert_inRange k x (hdm.widths k)) hwk)⟩
     simp only [Select.selInstr]
@@ -349,7 +368,7 @@ theorem sel_binop {d a b : Temp} {op : DataModel.ArithOp} {k : IntKind} {s : Tem
       obtain ⟨e, hm⟩ := asIntOf_ok hy1
       exact ⟨k, e, fun _ => rfl, hm⟩
     · simp only [hsh, ↓reduceIte] at hy1
-      obtain ⟨⟨ky, e⟩, hm⟩ := asInt_ok hy1
+      obtain ⟨⟨ky, e⟩, hm⟩ := asPromInt_ok hy1
       exact ⟨ky, e, fun h => (by cases h), hm⟩
   subst hm
   obtain ⟨hrb, hyr, hwy⟩ := VM.int_inv (htb ▸ hrm b)
@@ -571,6 +590,25 @@ theorem sel_cast {d a : Temp} {dst : CType} {s : Temp}
             simp only [h0, hb, ↓reduceIte]
         rw [e]
         exact ⟨_, rfl, RM.set hrm (vm_bool (by omega) _)⟩
+      | byte k' x t =>
+        rw [castVal_int_byte] at h
+        simp only [IntKind.isChar, Bool.false_eq_true, ↓reduceIte] at h
+        cases t with
+        | indet => obtain ⟨_, _, h1, -⟩ := bind_ok h; exact (throw_ok h1).elim
+        | prov i =>
+        obtain ⟨rfl, rfl⟩ := pure_ok (show (pure (Value.int .bool (ctx.dm.convert .bool x)) : Act Value) m = _ from h)
+        obtain ⟨hw, -, hr, hwx, -⟩ := VM.byte_inv hra
+        rw [exec_truthOps hx (by omega) _ _ _ _ (by rw [hw]; rfl), hw,
+          show (Val.byte (ofInt X x) (.prov i)).bits X = ofInt X x % 2 ^ X from rfl, ofInt_mod]
+        have hz := ofInt_eq_zero hdm hr hwx
+        have e : ctx.dm.convert .bool x = if (x != 0) then 1 else 0 := by
+          unfold DataModel.convert; by_cases h0 : x = 0 <;> simp [h0]
+        have e' : (if ofInt X x = 0 then 0 else 1) = if (x != 0) then 1 else 0 := by
+          by_cases h0 : x = 0
+          · simp [h0, ofInt_zero]
+          · simp [h0, hz]
+        rw [e, e']
+        exact ⟨_, rfl, RM.set hrm (vm_bool (by omega) _)⟩
       | missing => exact (throw_ok h).elim
       | _ => simp only [castVal] at h; exact (stuck_ok h).elim
     · rw [selInstr_cast_int hk]
@@ -598,6 +636,26 @@ theorem sel_cast {d a : Temp} {dst : CType} {s : Temp}
             Nat.mod_eq_of_lt hpa, ctx.dm.convert_of_inRange k _ (hdm.widths k) hin']
           exact ⟨_, rfl, RM.set hrm (VM.int hin' hwk)⟩
         · exact (throw_ok h1).elim
+      | byte k' x t =>
+        rw [castVal_int_byte] at h
+        obtain ⟨hw, -, hr, hwx, hz⟩ := VM.byte_inv hra
+        split at h
+        · rename_i hc
+          obtain ⟨rfl, rfl⟩ := pure_ok h
+          rw [hc, exec_toInt_byte hw, ← List.append_nil (Select.wrap X ctx.dm k d d),
+            exec_wrap_byte hx hc hwk (set_same _ _ _) (ofInt_lt X x), set_set,
+            convert_ofInt_of hdm hr hwx hwk]
+          exact ⟨_, rfl, RM.set hrm (VM.byte hc (ctx.dm.convert_inRange k x (hdm.widths k)) hwk
+            fun h => by rw [hz h]; exact ctx.dm.convert_of_inRange k 0 (hdm.widths k) (inRange_zero' _ _))⟩
+        · rename_i hc
+          cases t with
+          | indet => obtain ⟨_, _, h1, -⟩ := bind_ok h; exact (throw_ok h1).elim
+          | prov i =>
+          obtain ⟨rfl, rfl⟩ := pure_ok (show (pure (Value.int k (ctx.dm.convert k x)) : Act Value) m = _ from h)
+          rw [Bool.eq_false_iff.2 hc, exec_toInt_num hw, ← List.append_nil (Select.wrap X ctx.dm k d d),
+            exec_wrap hx hX hwk (set_same _ _ _) (ofInt_lt X x), set_set,
+            convert_ofInt_of hdm hr hwx hwk]
+          exact ⟨_, rfl, RM.set hrm (VM.int (ctx.dm.convert_inRange k x (hdm.widths k)) hwk)⟩
       | _ => cases k <;> first | exact absurd rfl hk | cases h
   | pointer q t =>
     have hsel : Select.selInstr X ctx.dm ctx.tenv s (.cast d (.pointer q t) a) =
@@ -630,6 +688,19 @@ theorem sel_cast {d a : Temp} {dst : CType} {s : Temp}
       have hw := (VM.ptr_inv hra).1
       rw [exec_toPtr_ptr hw]
       exact ⟨_, rfl, RM.set hrm (hw ▸ hra)⟩
+    | byte k' x t =>
+      simp only [castVal] at h
+      cases t with
+      | indet => obtain ⟨_, _, h1, -⟩ := bind_ok h; exact (throw_ok h1).elim
+      | prov i =>
+      obtain ⟨_, _, h0, h⟩ := bind_ok h
+      cases h0
+      obtain ⟨_, m1, hg, h1⟩ := bind_ok h
+      cases hg
+      obtain ⟨rfl, rfl⟩ := pure_ok h1
+      obtain ⟨hw, -⟩ := VM.byte_inv hra
+      rw [exec_toPtr_num hw, hx, ofInt_mod, convert_ulong_toNat hdm]
+      exact ⟨_, rfl, RM.set hrm (VM.ptr (Nat.lt_of_le_of_lt (intToPtr_addr _ _) (ofInt_lt X x)))⟩
     | missing => exact (throw_ok h).elim
     | _ => simp only [castVal] at h; exact (stuck_ok h).elim
   | _ => cases va <;> cases h
@@ -655,9 +726,9 @@ theorem sel_ptrAdd {d a b : Temp} {elem : CType} {s : Temp}
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
   unfold ptrAddVal at h1
   obtain ⟨n, m2, hn1, h2⟩ := bind_ok h1
-  obtain ⟨⟨k', htb⟩, hm⟩ := asInt_ok hn1
+  obtain ⟨htb, hm⟩ := asInt_ok hn1
   subst hm
-  obtain ⟨hrb, -, -⟩ := VM.int_inv (htb ▸ hrm b)
+  obtain ⟨hwb, hrb, -⟩ := VM.num (hrm b) htb
   obtain ⟨sa, m3, hsa1, h3⟩ := bind_ok h2
   obtain ⟨hsa, hm⟩ := sizeAlignOf_ok hsa1
   subst hm
@@ -673,8 +744,8 @@ theorem sel_ptrAdd {d a b : Temp} {elem : CType} {s : Temp}
   have hsz : Select.sizeOf ctx.dm ctx.tenv elem = sz := by
     unfold Select.sizeOf; rw [hsa]; rfl
   unfold SelOk
-  simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hda, hrb, hra,
-    aluVal_int, aluVal_ptr_add, bits_int, ofInt_mod, Sel.AluOp.eval, Nat.mod_mod, isWord_int, isWord_ptr]
+  simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hda, hwb, hra,
+    aluVal_ne_add (show Sel.AluOp.mul ≠ .add by decide), hrb, aluVal_ptr_add, bits_int, Sel.AluOp.eval, Nat.mod_mod, isWord_int, isWord_ptr]
   have hr : (p.addr : Int) + n * sz < (2 : Int) ^ X := by
     have := Int.ofNat_le.mpr hl
     have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
@@ -761,11 +832,24 @@ theorem sel_assignOp {d a old b : Temp} {lk ck : IntKind} {op : DataModel.ArithO
   obtain ⟨hta, hm⟩ := asPtr_ok hp1
   subst hm
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
-  obtain ⟨o, m2, ho1, h2⟩ := bind_ok h1
-  obtain ⟨hto, hm⟩ := asIntOf_ok ho1
+  unfold assignOpVal at h1
+  obtain ⟨o', m2, ho1, h2⟩ := bind_ok h1
+  obtain ⟨hto', hm⟩ := Kit.opLeft_ok ho1
   subst hm
-  obtain ⟨hro, hor, -⟩ := VM.int_inv (hto ▸ hrm old)
-  unfold assignOpVal at h2
+  obtain ⟨o, hto, rfl⟩ : ∃ o, (tmp old).num? = some o ∧ o' = ctx.dm.convert ck o := by
+    cases hv : tmp old with
+    | int k0 y0 => rw [hv] at hto'; cases hto'; exact ⟨_, rfl, rfl⟩
+    | byte k0 y0 tg =>
+      rw [hv] at hto'
+      cases tg with
+      | indet => cases hto'
+      | prov i =>
+        simp only [opLeft?] at hto'
+        split at hto'
+        · cases hto'
+        · cases hto'; exact ⟨_, rfl, rfl⟩
+    | _ => rw [hv] at hto'; cases hto'
+  have hvo := hrm old
   obtain ⟨y, m3, hy1, h3⟩ := bind_ok h2
   obtain ⟨ky, htb, hky, hm⟩ := shiftOperand_ok hy1
   subst hm
@@ -784,7 +868,34 @@ theorem sel_assignOp {d a old b : Temp} {lk ck : IntKind} {op : DataModel.ArithO
     simpa [Select.fitsTy, Select.fits] using hwl) (VM.int hnr hwl) hst
   unfold SelOk
   simp only [Select.selInstr]
-  rw [exec_wrap hx hX hwc hro (ofInt_lt X o), convert_ofInt_of hdm hor hwl hwc, List.append_assoc,
+  -- the operator takes the number of the left operand
+  have hstep : ∀ os M, execOps (Kit.mapCtx g ctx) env (Select.wrap X ctx.dm ck s old ++
+      .alu (Select.aluOf ctx.dm op ck) s s b :: os) regs M =
+      execOps (Kit.mapCtx g ctx) env (.alu (Select.aluOf ctx.dm op ck) s s b :: os)
+        (regs.set s (.int (ofInt X (ctx.dm.convert ck o)))) M := by
+    intro os M
+    have hwb : (regs b).isWord = true := by rw [hrb]; rfl
+    cases hv : tmp old with
+    | int k0 y0 =>
+      rw [hv] at hto hvo; cases hto
+      obtain ⟨hro, hor, hw0⟩ := VM.int_inv hvo
+      rw [exec_wrap hx hX hwc hro (ofInt_lt X o), convert_ofInt_of hdm hor hw0 hwc]
+    | byte k0 y0 tg =>
+      rw [hv] at hto hvo
+      cases tg with
+      | indet => cases hto
+      | prov i =>
+      cases hto
+      obtain ⟨hro, -, hor, hw0, -⟩ := VM.byte_inv hvo
+      obtain ⟨w, hw, hww⟩ := exec_wrap_num (c := Kit.mapCtx g ctx) (env := env) (m := M) (d := s)
+        (os := .alu (Select.aluOf ctx.dm op ck) s s b :: os) hx hX hwc hro (ofInt_lt X o)
+      rw [convert_ofInt_of hdm hor hw0 hwc] at hww
+      rw [hw]
+      rcases hww with rfl | rfl
+      · rfl
+      · exact exec_alu_num hsb hwb
+    | _ => rw [hv] at hto; cases hto
+  rw [hstep, List.append_assoc,
     exec_arith hx hdm hcr hwc hyr hwy hky (set_same _ _ _)
       (by rw [set_ne _ _ hsb]; exact hrb) hres,
     set_set, exec_wrap hx hX hwl (set_same _ _ _) (ofInt_lt X res), set_set,
@@ -796,8 +907,8 @@ theorem sel_assignOp {d a old b : Temp} {lk ck : IntKind} {op : DataModel.ArithO
   cases post
   · simp only [Bool.false_eq_true, ↓reduceIte, set_same]
     exact VM.int hnr hwl
-  · simp only [↓reduceIte, set_ne _ _ hso, hro]
-    exact VM.int hor hwl
+  · simp only [↓reduceIte, set_ne _ _ hso]
+    exact hvo
 
 theorem sel_ptrAssignAdd {d a old b : Temp} {elem : CType} {post : Bool} {s : Temp}
     (hdm : DMOK ctx.dm X) (hrm : RM ctx.dm X tmp regs) (hsv : tmp s = .void)
@@ -817,9 +928,9 @@ theorem sel_ptrAssignAdd {d a old b : Temp} {elem : CType} {post : Bool} {s : Te
   obtain ⟨hro, hpo⟩ := VM.ptr_inv (hto ▸ hrm old)
   unfold ptrAssignAddVal at h2
   obtain ⟨n, m3, hn1, h3⟩ := bind_ok h2
-  obtain ⟨⟨k', htb⟩, hm⟩ := asInt_ok hn1
+  obtain ⟨htb, hm⟩ := asInt_ok hn1
   subst hm
-  obtain ⟨hrb, -, -⟩ := VM.int_inv (htb ▸ hrm b)
+  obtain ⟨hwb, hrb, -⟩ := VM.num (hrm b) htb
   obtain ⟨sa, m4, hsa1, h4⟩ := bind_ok h3
   obtain ⟨hsa', hm⟩ := sizeAlignOf_ok hsa1
   subst hm
@@ -846,8 +957,8 @@ theorem sel_ptrAssignAdd {d a old b : Temp} {elem : CType} {post : Bool} {s : Te
   have hst' := storeVal_vm hdm (show Select.fitsTy X ctx.dm (.pointer {} elem) = true from rfl)
     (VM.ptr hqa) hst
   unfold SelOk
-  simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hso, hrb, hro,
-    aluVal_int, aluVal_ptr_add, bits_int, ofInt_mod, Sel.AluOp.eval, Nat.mod_mod, set_set,
+  simp only [Select.selInstr, hsz, exec_alui, exec_alu, hx, set_same, set_ne _ _ hso, hwb, hro,
+    aluVal_ne_add (show Sel.AluOp.mul ≠ .add by decide), hrb, aluVal_ptr_add, bits_int, Sel.AluOp.eval, Nat.mod_mod, set_set,
     ptrAdd_addr h0 hr, isWord_int, isWord_ptr]
   rw [← set_same regs s (Val.ptr { po with addr := ((po.addr : Int) + n * sz).toNat }),
     ← offset_zero (c := Kit.mapCtx g ctx) (p := p) (by rw [hx]; exact hpa)] at hst'

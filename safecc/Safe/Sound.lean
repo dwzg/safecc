@@ -952,7 +952,7 @@ theorem volatileStore_dev {k : IntKind} {a : Nat}
         { m with events := .vwrite a (ctx.dm.sizeOf k) (ctx.dm.convert k y) :: m.events }) := by
   simp [volatileStore, sizeAlignOf, sizeAlign, isDeviceAccess, hd, hal, bind, StateT.bind,
     Except.bind, pure, StateT.pure, Except.pure, emit, modify, modifyGet, MonadStateOf.modifyGet,
-    StateT.modifyGet, asInt]
+    StateT.modifyGet, asInt, asPromInt, asIntFor, convTag]
 
 /-! ## Expressions -/
 
@@ -2210,12 +2210,12 @@ theorem sound_assignOpVar {fuel : Nat} (ih : SoundAll ctx funs G dev outs fuel) 
           rw [hl] at hl1
           cases hl1
           rw [hi] at hh1
-          obtain ⟨old, hold⟩ := loadInt_r hh1
+          obtain ⟨old, hold⟩ := loadVal_r hh1
           refine OkM.eq_abind hold ?_
           obtain ⟨id, p', hl', hh, hid, hm⟩ := hg1.1.find_scalar hfind hro
           rw [hl] at hl'
           cases hl'
-          exact OkM.act ((assignOpVal_int hh hop).mono fun r m' h => by
+          exact OkM.act ((assignOpVal_int hh rfl hop).mono fun r m' h => by
             obtain ⟨⟨y, rfl⟩, hh2, hu⟩ := h
             obtain ⟨hv2, hfr⟩ := hm m' hu hh2
             exact ⟨.mk_int _ _, hg1.frame hfr hv2, hf1.trans hfr⟩)
@@ -2654,8 +2654,8 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
               rintro u m2 ⟨hu1, hg2, hf2⟩
               obtain ⟨id1, base1, o1, B1, hq1, hs1, hh1, hB1, -⟩ :=
                 hg2.1.find_obj hptr hw hwa (hroot.frame hf2)
-              obtain ⟨old, hold⟩ := loadInt_leaf hh1 (hs1.trans hs).leaf_int (hB1 o hb)
-              have hold' : loadInt ctx lk ⟨q0.prov, q0.addr + o⟩ m2 = .ok (old, m2) := by
+              obtain ⟨old, hold⟩ := loadVal_leaf hh1 (hs1.trans hs).leaf_int (hB1 o hb)
+              have hold' : loadVal ctx (.int lk) ⟨q0.prov, q0.addr + o⟩ m2 = .ok (.int lk old, m2) := by
                 rw [hq1]
                 simpa only [Nat.add_assoc] using hold
               refine OkM.eq_abind hold' ?_
@@ -2667,7 +2667,7 @@ theorem sound_rv (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
                 hg2.1.find_obj hptr hw hwa (hroot.frame hf2)
               rw [hro] at hh
               have hres := assignOpVal_leaf hpos (post := post) (old := old) hh
-                (hs0.trans hs).leaf_int hop
+                (hs0.trans hs).leaf_int rfl hop
               rw [← Nat.add_assoc] at hres
               exact OkM.act (hres.mono fun r m' h => by
                 obtain ⟨⟨y, rfl⟩, hh2, hu, hpr⟩ := h

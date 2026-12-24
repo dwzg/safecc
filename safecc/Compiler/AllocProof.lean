@@ -123,11 +123,18 @@ theorem eval_some {ctx : Ctx Graph} {o : Op} {env : Env} {r : Regs} {m m' : Mem}
   | vstore => cases hd
   | call => exact (stuck_ok h).elim
   | li | mv => obtain ⟨rfl, -⟩ := pure_ok h; rfl
-  | alu | alui | ext =>
+  | alu | alui =>
     simp only [Sel.Op.eval] at h
     split at h
     · obtain ⟨rfl, -⟩ := pure_ok h; rfl
     · exact (stuck_ok h).elim
+  | ext d a s w =>
+    simp only [Sel.Op.eval] at h
+    generalize r a = x at h
+    cases x <;> dsimp only at h <;> repeat' split at h
+    all_goals first
+      | exact (stuck_ok h).elim
+      | (obtain ⟨rfl, -⟩ := pure_ok h; rfl)
   | la | lfun =>
     simp only [Sel.Op.eval] at h
     obtain ⟨_, _, _, h⟩ := bind_ok h
@@ -135,7 +142,8 @@ theorem eval_some {ctx : Ctx Graph} {o : Op} {env : Env} {r : Regs} {m m' : Mem}
   | toInt d a | toPtr d a =>
     simp only [Sel.Op.eval] at h
     generalize r a = x at h
-    cases x <;> first
+    rcases x with _ | ⟨_, _ | _⟩ | _ | _ | _ <;> (try dsimp only at h) <;> repeat' split at h
+    all_goals first
       | exact (stuck_ok h).elim
       | (obtain ⟨rfl, -⟩ := pure_ok h; rfl)
       | (obtain ⟨_, _, _, h⟩ := bind_ok h; obtain ⟨rfl, -⟩ := pure_ok h; rfl)

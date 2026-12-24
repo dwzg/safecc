@@ -173,6 +173,16 @@ section
 variable {B : Type} (ctx : Ctx B)
 
 theorem calm_sizeAlignOf (t : CType) : Calm (sizeAlignOf ctx t) := by unfold sizeAlignOf; calm
+theorem calm_tagInt (x : Int) (t : ByteTag) : Calm (tagInt x t) := by unfold tagInt; calm
+macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_tagInt _ _)
+theorem calm_asPromInt (v : Value) : Calm (asPromInt v) := by unfold asPromInt; calm
+macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_asPromInt _)
+theorem calm_asIntFor (k : IntKind) (v : Value) : Calm (asIntFor k v) := by
+  unfold asIntFor asInt; calm
+macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_asIntFor _ _)
+theorem calm_opLeft (dm : DataModel) (ck : IntKind) (v : Value) : Calm (opLeft dm ck v) := by
+  unfold opLeft; calm
+macro_rules | `(tactic| calm_step) => `(tactic| with_reducible exact calm_opLeft _ _ _)
 theorem calm_asInt (v : Value) : Calm (asInt v) := by unfold asInt; calm
 theorem calm_asIntOf (k : IntKind) (v : Value) : Calm (asIntOf k v) := by unfold asIntOf; calm
 theorem calm_caseCheck (dm : DataModel) (cs : List Int) (v : Value) :
@@ -240,7 +250,7 @@ theorem calm_loadInt (k : IntKind) (p : Pointer) : Calm (loadInt ctx k p) := by
 theorem calm_loadPtr (elem : CType) (p : Pointer) : Calm (loadPtr ctx elem p) := by
   unfold loadPtr; calm
 theorem calm_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
-    (p : Pointer) (old : Int) (v : Value) : Calm (assignOpVal ctx lk op ck post p old v) := by
+    (p : Pointer) (old v : Value) : Calm (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal; calm
 theorem calm_ptrAssignAddVal (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
     Calm (ptrAssignAddVal ctx elem post p old v) := by unfold ptrAssignAddVal; calm
@@ -324,9 +334,9 @@ def objCost (s : Nat) : Nat := max s 1 + 16
 /-- With room for it, the stack oracle's place for an object fits
 (§6.2.4p6). -/
 theorem alloc_room {top R : Nat} {m : Mem} {r : Nat × Nat} {s al : Nat} (h : Room top R m r)
-    (hc : objCost s ≤ r.1) (hal : 16 % max al 1 = 0) :
+    (hc : objCost s ≤ r.1) (hal : 16 % max al 1 = 0) (init : List MemByte) :
     ∃ a : Allocation,
-      m.alloc .object s al false = some ({ m with allocs := m.allocs ++ [a] }, m.allocs.length) ∧
+      m.alloc .object s al false init = some ({ m with allocs := m.allocs ++ [a] }, m.allocs.length) ∧
       Room top R { m with allocs := m.allocs ++ [a] } (r.1 - objCost s, r.2) := by
   have hsp := h.sp
   have htop : Placement.sp top m.slots ≤ top / 16 * 16 := by rw [sp_def]; exact low_le_init _ _
@@ -349,7 +359,7 @@ theorem alloc_room {top R : Nat} {m : Mem} {r : Nat × Nat} {s al : Nat} (h : Ro
       | true => have := hlive a ha hl; exact .inl (.inr (by omega))
   refine ⟨{ kind := .object, base := (P - max s 1 - 1) / 16 * 16, size := max s 1, live := true,
             readOnly := false, exposed := false,
-            bytes := ([] ++ List.replicate (max s 1) MemByte.uninit).take (max s 1) }, ?_, ?_⟩
+            bytes := (init ++ List.replicate (max s 1) MemByte.uninit).take (max s 1) }, ?_, ?_⟩
   · obtain ⟨code, hp⟩ := h.place
     unfold Mem.alloc
     simp only [hp, Placement.stack, hP, hfit, ↓reduceIte]
@@ -418,7 +428,7 @@ theorem allocAt_step {top R : Nat} {m : Mem} {r : Nat × Nat} {c' s : Nat} {ids0
 theorem roomFold {dm : DataModel} {tenv : TypeEnv} {top R : Nat}
     (f : Env × List AllocId → Ident × CType → Act (Env × List AllocId))
     (hf : ∀ env ids x t m s a, sizeAlign dm tenv t = some (s, a) → f (env, ids) (x, t) m =
-      (allocObject s a >>= fun r =>
+      (allocObject s a (freshBytes t s) >>= fun r =>
         pure ((x, ⟨.alloc r.1, r.2⟩) :: env, r.1 :: ids)) m) :
     ∀ (decls : List (Ident × CType)) (env : Env) (ids0 : List AllocId) (m : Mem)
       (r : Nat × Nat) (c : Nat), Room top R m r → declCost dm tenv decls = some c → c ≤ r.1 →
@@ -434,7 +444,7 @@ theorem roomFold {dm : DataModel} {tenv : TypeEnv} {top R : Nat}
       split at hc
       · rename_i hal
         cases hc
-        obtain ⟨al, halloc, hr1⟩ := alloc_room (s := s) hr (by omega) hal
+        obtain ⟨al, halloc, hr1⟩ := alloc_room (s := s) hr (by omega) hal (freshBytes t s)
         rw [List.foldlM_cons, Act_bind_apply, hf _ _ _ _ _ _ _ hS, Act_bind_apply, allocObject_eq,
           halloc]
         exact allocAt_step hle (roomFold f hf ds _ _ _ _ c' hr1 hD (by dsimp only; omega))
@@ -1003,7 +1013,7 @@ theorem fine_rv {fuel : Nat} (ih : FineAll ctx funs top fuel) (k : Nat) (env : E
   | assignOp lk op ck post lhs rhs =>
     simp only [needRv, within_both] at h
     exact (ih.lv k env lhs r h.1).bind fun p => (ih.rv k env rhs r h.2).bind fun v =>
-      (Fine.act (calm_loadInt ctx lk p)).bind fun old => Fine.act (calm_assignOpVal ctx lk op ck post p old v)
+      (Fine.act (calm_loadVal ctx (.int lk) p)).bind fun old => Fine.act (calm_assignOpVal ctx lk op ck post p old v)
   | ptrAssignAdd elem post lhs n =>
     simp only [needRv, within_both] at h
     exact (ih.lv k env lhs r h.1).bind fun p =>

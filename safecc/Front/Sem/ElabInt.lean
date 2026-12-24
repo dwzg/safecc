@@ -2,6 +2,7 @@
 import safecc.Front.Sem.Int
 import safecc.Front.Elab.Expr
 import safecc.C.Interp
+import safecc.Compiler.Kit
 
 /-!
 # The elaborator on integer expressions
@@ -241,12 +242,14 @@ macro "ev_simp!" : tactic => `(tactic| simp [act, coreRes, bind, StateT.bind, Ex
 macro "ev_simp!" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
   `(tactic| simp [act, coreRes, bind, StateT.bind, Except.bind, pure,
   StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-  Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get, $ts,*, *])
+  Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
+  Compiler.Kit.decodeIntVal_off, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, $ts,*, *])
 
 macro "ev_simp" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
   `(tactic| simp [act, coreRes, bind, StateT.bind, Except.bind, pure,
   StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-  Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get, $ts,*])
+  Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
+  Compiler.Kit.decodeIntVal_off, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, $ts,*])
 
 theorem Ev.const (hc : ctx.dm = dm) {k : IntKind} {v : Int} (h : dm.inRange k v) :
     Ev ctx env (.intConst k v) k (fun _ => .ok v) := by
@@ -329,8 +332,8 @@ theorem Ev.binop {op : DataModel.ArithOp} {k k2 : IntKind} {e1 e2 : Expr}
       cases hs : op.isShift
       · have := hk hs
         subst this
-        cases hr : dm.arith op k2 x y <;> ev_simp! [Interp.binopVal, Interp.asIntOf, Interp.asInt, hc, hs, hr]
-      · cases hr : dm.arith op k x y <;> ev_simp! [Interp.binopVal, Interp.asIntOf, Interp.asInt, hc, hs, hr]
+        cases hr : dm.arith op k2 x y <;> ev_simp! [Interp.binopVal, Interp.asIntOf, Interp.asPromInt, hc, hs, hr]
+      · cases hr : dm.arith op k x y <;> ev_simp! [Interp.binopVal, Interp.asIntOf, Interp.asPromInt, hc, hs, hr]
 
 theorem Ev.cmp {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr}
     {r1 r2 : Mem → Except UB Int}

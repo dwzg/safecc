@@ -190,14 +190,15 @@ theorem MEv.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
   | ok bs =>
     simp only [h3, bind, Except.bind] at hold
     unfold writeInt at hm1
-    cases hsh : op.isShift
-    · have := hk hsh; subst this
-      ev_simp [hq, hv', toVal, SV.toInt, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
-        sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
-        Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
-    · ev_simp [hq, hv', toVal, SV.toInt, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
-        sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
-        Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
+    cases post <;>
+    · cases hsh : op.isShift
+      · have := hk hsh; subst this
+        ev_simp [hq, hv', toVal, SV.toInt, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+          sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+          Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
+      · ev_simp [hq, hv', toVal, SV.toInt, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+          sizeAlign, hc, h3, hold, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+          Interp.storeVal, hm1, set, StateT.set, MonadStateOf.set, convert_convert hs]
 
 theorem MEv.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind} {a : Nat}
     {post : Bool} (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a))

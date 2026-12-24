@@ -331,7 +331,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
     (hptr : 0 < dm.sizeofPointer)
     (f : Env × List AllocId → Ident × CType → Act (Env × List AllocId))
     (hf : ∀ env ids x t m s a, sizeAlign dm tenv t = some (s, a) → f (env, ids) (x, t) m =
-      (allocObject s a >>= fun r =>
+      (allocObject s a (freshBytes t s) >>= fun r =>
         pure ((x, ⟨.alloc r.1, r.2⟩) :: env, r.1 :: ids)) m) :
     ∀ (decls : List (Ident × CType)) (Γ : Scope) (env tl : Env)
       (ids0 : List AllocId) (Θ : Typing) (m : Mem),
@@ -364,7 +364,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
           cases hk
         obtain ⟨hnp', hro, hini⟩ := freshVar_obj (x := x) hnp
         rw [hf _ _ _ _ _ _ _ hS]
-        refine OkA.bind (allocObject_agg hpos hk hS m hlim) ?_
+        refine OkA.bind (allocObject_agg hpos hk hS _ m hlim) ?_
         rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres, hl, hhd⟩
         dsimp only at hid hh
         subst hid
@@ -376,7 +376,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
         subst ht
         rw [hf _ _ _ _ _ _ _
           (rfl : sizeAlign dm tenv (.pointer q U) = some (dm.sizeofPointer, dm.sizeofPointer))]
-        refine OkA.bind (allocObject_cell hptr m) ?_
+        refine OkA.bind (allocObject_cell hptr _ m) ?_
         rintro ⟨id, base⟩ m1 ⟨hid, hcell, hlen, hpres, hl, hhd⟩
         dsimp only at hid hcell
         subst hid

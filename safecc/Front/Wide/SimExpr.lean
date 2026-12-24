@@ -203,7 +203,7 @@ theorem volatileLoad_check (hd : ctx.dm = .ilp32) {k : IntKind} {p : Pointer} {r
     rw [hda] at h
     simp only [Bool.false_eq_true, ite_false] at h
     obtain ⟨v, m3, h2, -⟩ := bind_ok h
-    obtain ⟨-, -, -, -, s', al', bs, h4, h5, -⟩ := loadVal_src hd rfl hw h2
+    obtain ⟨-, -, -, s', al', bs, h4, h5, -⟩ := loadVal_src hd rfl hw h2
     have hs : s' = s := by
       rw [h4] at hsz; cases hsz; rfl
     subst hs
@@ -222,7 +222,11 @@ theorem volatileStore_check {k : IntKind} {p : Pointer} {v r : Value} {m m1 : Me
   obtain ⟨rfl, hs⟩ := sizeAlignOf_ok h1
   obtain ⟨x, m3, h2, h⟩ := bind_ok h'
   clear h'
-  obtain ⟨-, rfl⟩ := Compiler.Kit.asInt_ok h2
+  obtain rfl : m2 = m3 := by
+    unfold asIntFor at h2
+    split at h2
+    · exact (Compiler.Kit.asInt_ok h2).2
+    · exact (Compiler.Kit.asPromInt_ok h2).2.symm
   simp only at h
   cases hda : isDeviceAccess ctx p s with
   | true => exact ⟨s, 0, .inl hda⟩
@@ -231,9 +235,21 @@ theorem volatileStore_check {k : IntKind} {p : Pointer} {v r : Value} {m m1 : Me
     simp only [Bool.false_eq_true, ite_false] at h
     obtain ⟨u, m4, h3, -⟩ := bind_ok h
     rw [storeVal_eq] at h3
-    simp only [sizeAlignOf, hs, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, encodeVal, get,
+    have hv : ∃ bs, encodeVal ctx (.int k) s (convTag k (ctx.dm.convert k x) v) m2 = .ok (bs, m2) := by
+      cases he : encodeVal ctx (.int k) s (convTag k (ctx.dm.convert k x) v) m2 with
+      | error e =>
+        simp only [sizeAlignOf, hs, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, he] at h3
+        cases h3
+      | ok r =>
+        cases v with
+        | byte k' y tg =>
+          simp only [convTag, encodeVal] at he
+          split at he <;> cases he
+          exact ⟨_, rfl⟩
+        | _ => cases he; exact ⟨_, rfl⟩
+    obtain ⟨bs, hv⟩ := hv
+    simp only [sizeAlignOf, hs, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hv, get,
       getThe, MonadStateOf.get, StateT.get] at h3
-    generalize hbs : Mem.encodeInt s _ = bs at h3
     cases hb : m2.storeBytes p bs al with
     | error e => rw [hb] at h3; cases h3
     | ok m5 =>
@@ -364,7 +380,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
       (fun f => by rw [evalRv]) ?_
     refine Run.andThen (ih.lv hok.2 hu hg he hr h1) ?_
     rintro q m1' ⟨f1, k1, k2, k3⟩
-    obtain ⟨rfl, -, -, -, k4⟩ := loadVal_rel hc hok.1.1 hok.1.2 k2 k1 (act_ok h2)
+    obtain ⟨rfl, -, -, k4⟩ := loadVal_rel hc hok.1.1 k2 k1 (act_ok h2)
     exact k4.mono fun _ _ ⟨l1, l2⟩ => ⟨f1, l2, l1 ▸ k2, k3⟩
   | addrOf e =>
     rw [evalRv] at h
@@ -388,20 +404,20 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     exact Run.pure ⟨f1, ⟨q, rfl, k1⟩, k3⟩
   | unop op k e =>
     rw [evalRv] at h
-    simp only [expr, okE, gensE] at hu hok hg ⊢
+    simp only [expr, okE, gensE, Bool.and_eq_true, Bool.not_eq_true'] at hu hok hg ⊢
     obtain ⟨v1, m2, h1, h2⟩ := bindM_ok h
     have h2 := act_ok h2
     by_cases hk : wide .ilp32 k = true
     · rw [ite_eq_left hk] at hu ⊢
-      have h3 := ih.rv hok (fun g h => hu g (by simp only [callF, callees, calleesL, List.mem_append]; simp [h])) hg he hr h1
+      have h3 := ih.rv hok.2 (fun g h => hu g (by simp only [callF, callees, calleesL, List.mem_append]; simp [h])) hg he hr h1
       obtain ⟨rfl, -, h4⟩ := ev_unopW hc hk h2 hu h3
       cases op <;> exact h4
     · rw [ite_eq_right hk] at hu ⊢
       refine Run.succ (d := fun f => evalRv ctx' env' f (expr .ilp32 e) >>= fun v => act (unopVal ctx' op k v))
         (fun f => by rw [evalRv]) ?_
-      refine Run.andThen (ih.rv hok (by simpa only [callees] using hu) hg he hr h1) ?_
+      refine Run.andThen (ih.rv hok.2 (by simpa only [callees] using hu) hg he hr h1) ?_
       rintro w m1' ⟨f1, k1, k2⟩
-      obtain ⟨rfl, -, k3, k4⟩ := unopVal_rel hc (by simpa using hk) k1 h2 m1'
+      obtain ⟨rfl, -, k3, k4⟩ := unopVal_rel hc (by simpa using hk) hok.1 k1 h2 m1'
       exact .ok k3 ⟨f1, k4, k2⟩
   | lnot e =>
     rw [evalRv] at h
@@ -428,8 +444,8 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     obtain ⟨rfl, rfl⟩ := asIntOf_ok (act_ok h3)
     obtain ⟨v2, m4, h5, h6⟩ := bindM_ok h4
     obtain ⟨c1, c2⟩ := callees_arithE hu
-    obtain ⟨rfl, -, h7⟩ := ev_arithE hc (hsrc.rv hok.2 h5) (act_ok h6) hu
-      ((ih.rv hok.1 c1 (fun g h => hg g (.inl h)) he hr h1).mono fun _ _ h => PostV.ir h)
+    obtain ⟨rfl, -, h7⟩ := ev_arithE hc (hsrc.rv hok.2 h5) (by simpa using hok.1.1.1) hok.1.1.2 (act_ok h6) hu
+      ((ih.rv hok.1.2 c1 (fun g h => hg g (.inl h)) he hr h1).mono fun _ _ h => PostV.ir h)
       (fun f1 m1' hr1 hx => ih.rv hok.2 c2 (fun g h => hg g (.inr h)) (he.at hx) hr1 h5)
     exact h7
   | cmp op k a b =>
@@ -444,7 +460,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     · rw [ite_eq_left hk] at hu ⊢
       obtain ⟨rfl, y, rfl, rfl⟩ := cmpVal_ok h6
       exact (ev_cmpW hc hk hu
-        ((ih.rv hok.1 (fun g h => hu g (by simp [callF, callees, calleesL, h])) (fun g h => hg g (.inl h)) he hr h1).mono
+        ((ih.rv hok.1.2 (fun g h => hu g (by simp [callF, callees, calleesL, h])) (fun g h => hg g (.inl h)) he hr h1).mono
           fun _ _ h => PostV.ir h)
         (fun f1 m1' hr1 hx => (ih.rv hok.2 (fun g h => hu g (by simp [callF, callees, calleesL, h]))
           (fun g h => hg g (.inr h)) (he.at hx) hr1 h5).mono fun _ _ h => PostV.ir h)).mono fun _ _ ⟨h1, h2⟩ => h2.ir h1
@@ -453,14 +469,15 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
       have hk : wide .ilp32 k = false := by simpa using hk
       refine Run.succ (d := fun f => evalRv ctx' env' f (expr .ilp32 a) >>= fun v1 => act (asIntOf k v1) >>= fun x =>
         evalRv ctx' env' f (expr .ilp32 b) >>= fun v2 => act (cmpVal op k x v2)) (fun f => by rw [evalRv]) ?_
-      refine Run.bind (ih.rv hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1) ?_
+      refine Run.bind (ih.rv hok.1.2 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1) ?_
       rintro w m1' ⟨f1, k1, k2, k3⟩
-      obtain ⟨rfl, -⟩ := k1.slim hk
+      have hch : k.isChar = false := by simpa using hok.1.1
+      obtain ⟨rfl, -⟩ := k1.slim hk hch
       refine Run.bind (Run.act (P := fun y m' => y = x ∧ m' = m1') (.ok (asIntOf_self ..) ⟨rfl, rfl⟩)) ?_
       rintro _ m1' ⟨rfl, rfl⟩
       refine Run.andThen (ih.rv hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) (he.at k3) k2 h5) ?_
       rintro w m2' ⟨f2, k4, k5, k6'⟩
-      obtain ⟨rfl, -, k6, k7⟩ := cmpVal_rel hk k4 h6 m2'
+      obtain ⟨rfl, -, k6, k7⟩ := cmpVal_rel hk hch k4 h6 m2'
       exact .ok k6 ⟨f2, k7, k5, k3.trans k6'⟩
   | ptrCmp op a b =>
     rw [evalRv] at h
@@ -530,11 +547,10 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     obtain ⟨v2, m4, h5, h6⟩ := bindM_ok h4
     have h6 := act_ok h6
     -- the integer
-    obtain ⟨k, y, rfl⟩ : ∃ k y, v2 = .int k y := by
+    obtain ⟨y, hy2⟩ : ∃ y, v2.num? = some y := by
       unfold ptrAddVal at h6
-      obtain ⟨_, _, h7, -⟩ := bind_ok h6
-      obtain ⟨⟨k, e⟩, -⟩ := Compiler.Kit.asInt_ok h7
-      exact ⟨k, _, e⟩
+      obtain ⟨y, _, h7, -⟩ := bind_ok h6
+      exact ⟨y, (Compiler.Kit.asInt_ok h7).1⟩
     refine Run.succ (d := fun f => evalRv ctx' env' f (expr .ilp32 a) >>= fun v1 => act (asPtr v1) >>= fun x =>
       evalRv ctx' env' f (narrowE .ilp32 b (expr .ilp32 b)) >>= fun v2 => act (ptrAddVal ctx' (ty .ilp32 t) x v2))
       (fun f => by rw [evalRv]) ?_
@@ -543,10 +559,10 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     refine Run.bind (Run.act (P := fun y m' => y = q ∧ m' = m1') (.ok rfl ⟨rfl, rfl⟩)) ?_
     rintro _ m1' ⟨rfl, rfl⟩
     have hub : ∀ g ∈ callees (narrowE .ilp32 b (expr .ilp32 b)), g ∈ used := fun g h => hu g (.inr h)
-    refine Run.andThen (ev_narrow hc (hsrc.rv hok.2 h5) hub
-      ((ih.rv hok.2 (callees_narrowE hub) (fun g h => hg g (.inr h)) (he.at k3) k2 h5).mono fun _ _ h => PostV.ir h)) ?_
-    rintro _ m2' ⟨⟨k', y', rfl, hy⟩, f2, k4, k5⟩
-    obtain ⟨rfl, -, k6⟩ := ptrAddVal_rel hc hok.1.1 k4 (hq.at k5) (k' := k') hy (fun _ _ e => by cases e; rfl) h6
+    refine Run.andThen (ev_narrow hc (hsrc.rv hok.2 h5) hy2 hub
+      (ih.rv hok.2 (callees_narrowE hub) (fun g h => hg g (.inr h)) (he.at k3) k2 h5)) ?_
+    rintro w m2' ⟨⟨y', hw, -, hy⟩, f2, k4, k5⟩
+    obtain ⟨rfl, -, k6⟩ := ptrAddVal_rel hc hok.1.1 k4 (hq.at k5) hw hy (fun _ e => by rw [hy2] at e; cases e; rfl) h6
     exact k6.mono fun _ _ ⟨l1, l2⟩ => ⟨f2, l1, l2 ▸ k4, k3.trans k5⟩
   | cast s d e =>
     rw [evalRv] at h
@@ -643,7 +659,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     rintro q m1' ⟨f1, hq, k2, k3⟩
     refine Run.andThen (ih.rv hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) (he.at k3) k2 h3) ?_
     rintro w m2' ⟨f2, k4, k5, k6⟩
-    obtain ⟨-, -, -, k7⟩ := assignVal_rel hc hok.1.1.1.1 hok.1.1.1.2 k5 (hq.at k6) k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2)
+    obtain ⟨-, -, k7⟩ := assignVal_rel hc hok.1.1.1.1 k5 (hq.at k6) k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2)
       (act_ok h4)
     exact k7.mono fun _ _ h => .trans (k3.trans k6) h
   | comma a b =>
@@ -678,27 +694,26 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     obtain ⟨v2, m3, h3, h4⟩ := bindM_ok h2
     obtain ⟨old, m4, h5, h6⟩ := bindM_ok h4
     have h6 := act_ok h6
-    obtain ⟨k, y, rfl⟩ : ∃ k y, v2 = .int k y := by
+    obtain ⟨y, hy2⟩ : ∃ y, v2.num? = some y := by
       unfold ptrAssignAddVal at h6
-      obtain ⟨_, _, h7, -⟩ := bind_ok h6
-      obtain ⟨⟨k, e⟩, -⟩ := Compiler.Kit.asInt_ok h7
-      exact ⟨k, _, e⟩
+      obtain ⟨y, _, h7, -⟩ := bind_ok h6
+      exact ⟨y, (Compiler.Kit.asInt_ok h7).1⟩
     have hub : ∀ g ∈ callees (narrowE .ilp32 r (expr .ilp32 r)), g ∈ used := fun g h => hu g (.inr h)
     refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>= fun p =>
       evalRv ctx' env' f (narrowE .ilp32 r (expr .ilp32 r)) >>= fun v => act (loadPtr ctx' (ty .ilp32 t) p) >>=
         fun old => act (ptrAssignAddVal ctx' (ty .ilp32 t) post p old v)) (fun f => by rw [evalRv]) ?_
     refine Run.bind (ih.lv hok.1.2 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1) ?_
     rintro q m1' ⟨f1, hq, k2, k3⟩
-    refine Run.bind (ev_narrow hc (hsrc.rv hok.2 h3) hub
-      ((ih.rv hok.2 (callees_narrowE hub) (fun g h => hg g (.inr h)) (he.at k3) k2 h3).mono fun _ _ h => PostV.ir h)) ?_
-    rintro _ m2' ⟨⟨k', y', rfl, hy⟩, f2, k4, k5⟩
+    refine Run.bind (ev_narrow hc (hsrc.rv hok.2 h3) hy2 hub
+      (ih.rv hok.2 (callees_narrowE hub) (fun g h => hg g (.inr h)) (he.at k3) k2 h3)) ?_
+    rintro w m2' ⟨⟨y', hw, -, hy⟩, f2, k4, k5⟩
     -- the old pointer
     have h5 := act_ok h5
     unfold loadPtr at h5
     obtain ⟨v3, m5, h7, h8⟩ := bind_ok h5
     obtain ⟨rfl, rfl⟩ := asPtr_ok h8
     have ht' : tyOk (.pointer {} t) = true := by simpa [tyOk] using hok.1.1
-    obtain ⟨rfl, -, -, -, k6⟩ := loadVal_rel hc ht' (copyOk_ptr _ _) k4 (hq.at k5) h7
+    obtain ⟨rfl, -, -, k6⟩ := loadVal_rel hc ht' k4 (hq.at k5) h7
     rw [ty_ptr] at k6
     refine Run.bind (P := fun o m' => PtrR f2 m4.allocs.length old o ∧ m' = m2') (Run.act ?_) ?_
     · unfold loadPtr
@@ -706,7 +721,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
       rintro w _ ⟨rfl, o, rfl, ho⟩
       exact .ok rfl ⟨ho, rfl⟩
     rintro o _ ⟨ho, rfl⟩
-    obtain ⟨-, k7⟩ := ptrAssignAddVal_rel hc hok.1.1 k4 (hq.at k5) ho (k' := k') hy (fun _ _ e => by cases e; rfl) h6
+    obtain ⟨-, k7⟩ := ptrAssignAddVal_rel hc hok.1.1 k4 (hq.at k5) ho hw hy (fun _ e => by rw [hy2] at e; cases e; rfl) h6
     exact Run.act (k7.mono fun _ _ h => .trans (k3.trans k5) h)
   | vload k e =>
     rw [evalRv] at h
@@ -745,21 +760,23 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
       refine ⟨Nat.lt_of_lt_of_le g1 k6.grow.len, ?_⟩
       rw [k6.same i g1]
       exact g2 (k6.grow.liveAt g1 (volatile_live hck i hi))⟩
-    exact (volatileStore_rel hc hok.1.1.1 k5 hq hfr k4 (slim_of (hsrc.rv hok.2 h3) hok.1.1.2) h4).2.mono
+    exact (volatileStore_rel hc hok.1.1.1 k5 hq hfr k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2) h4).2.mono
       fun _ _ h => .trans (k3.trans k6) h
   | assignOp lk op ck post l r =>
     rw [evalRv] at h
-    simp only [okE, Bool.and_eq_true] at hok
+    simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
+    obtain ⟨⟨⟨hch, hpr⟩, hokl⟩, hokr⟩ := hok
     obtain ⟨p, m2, h1, h2⟩ := bindM_ok h
     obtain ⟨v2, m3, h3, h4⟩ := bindM_ok h2
     obtain ⟨old, m4, h5, h6⟩ := bindM_ok h4
     have h5 := act_ok h5
     have h6 := act_ok h6
-    have hkr := hsrc.rv hok.2 h3
+    have hkr := hsrc.rv hokr h3
     -- the right operand
-    obtain ⟨z, hz, -, -⟩ := assignOpVal_ok hc.dm h6
+    obtain ⟨o, z, ho, hz, -, -⟩ := assignOpVal_ok hc.dm h6
     obtain ⟨-, k', y, z', rfl, hkk, har, -⟩ := binopVal_ok hz
     rw [hc.dm] at har
+    have hk'c : k'.isChar = false := by unfold promoted at hpr; rw [hkr.kind] at hpr; simpa using hpr
     by_cases hnn : wide .ilp32 lk = false ∧ wide .ilp32 ck = false
     · -- both kinds fit a register
       obtain ⟨hl, hk⟩ := hnn
@@ -773,19 +790,21 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
         | false => rw [hs] at hu; exact hu g (.inr hg')
       refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>= fun p =>
         evalRv ctx' env' f (if op.isShift then narrowE .ilp32 r (expr .ilp32 r) else expr .ilp32 r) >>= fun v =>
-          act (do let o ← loadInt ctx' lk p; assignOpVal ctx' lk op ck post p o v)) (fun f => by
+          act (do let o ← loadVal ctx' (.int lk) p; assignOpVal ctx' lk op ck post p o v)) (fun f => by
           rw [evalRv]; congr 1; funext p; congr 1; funext v; exact act_bind _ _) ?_
-      refine Run.bind (ih.lv hok.1 (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1) ?_
+      refine Run.bind (ih.lv hokl (fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1) ?_
       rintro q m1' ⟨f1, hq, k2, k3⟩
-      have hrv := (ih.rv hok.2 hur (fun g h => hg g (.inr h)) (he.at k3) k2 h3).mono fun _ _ h => PostV.ir h
+      have hrv0 := ih.rv hokr hur (fun g h => hg g (.inr h)) (he.at k3) k2 h3
+      have hrv := hrv0.mono fun _ _ h => PostV.ir h
       refine Run.andThen (P := fun w m2' => (if op.isShift then ∀ k3 x, Value.int k' y = .int k3 x → ∃ k'', w = .int k'' x
         else IR k' y w) ∧ PM f1 m2 m3 m2') ?_ ?_
       · cases hs : op.isShift with
         | true =>
           rw [hs] at hu
           simp only [ite_true] at hu ⊢
-          refine (ev_narrow hc hkr (fun g h => hu g (.inr h)) hrv).mono ?_
-          rintro w m2' ⟨⟨k2, b', rfl, hb'⟩, h5⟩
+          refine (ev_narrow hc hkr rfl (fun g h => hu g (.inr h)) hrv0).mono ?_
+          rintro w m2' ⟨⟨b', -, hform, hb'⟩, h5⟩
+          obtain ⟨k2, rfl⟩ := hform _ _ rfl hk'c
           refine ⟨?_, h5⟩
           rintro k3 x e
           cases e
@@ -804,7 +823,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
           exact ⟨k2, by rw [hcnt]⟩
         | false => simp only [Bool.false_eq_true, ite_false]; exact hrv
       rintro w m2' ⟨hv, f2, k5, k6⟩
-      exact (assignOpVal_rel hc hl hk k5 (hq.at k6) (by
+      exact (assignOpVal_rel hc hl hk hch k5 (hq.at k6) (by
         cases hs : op.isShift with
         | true => rw [hs] at hv; exact hv
         | false => rw [hs] at hv; exact hv) h5 h6).2.mono fun _ _ h => .trans (k3.trans k6) h
@@ -820,46 +839,47 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
           List.mem_append] at hg
         unfold twice at htw
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at htw
-        obtain ⟨⟨rfl, hsl⟩, hpr⟩ := htw
+        obtain ⟨⟨rfl, hsl⟩, hpu⟩ := htw
         have hul : ∀ g ∈ callees (expr .ilp32 l), g ∈ used := fun g h => hu g (.inl h)
         -- neither operand changes the memory
-        obtain rfl := (pure_mem hc.dm n env l m hr.mr.wf (simple_pure l hsl) hok.1).1 p m2 h1
-        obtain ⟨rfl, -⟩ := (pure_mem hc.dm n env r _ hr.mr.wf hpr hok.2).2 _ m3 h3
-        obtain ⟨hm4, hload⟩ := loadInt_ok hc.dm hr.mr.wf h5
+        obtain rfl := (pure_mem hc.dm n env l m hr.mr.wf (simple_pure l hsl) hokl).1 p m2 h1
+        obtain ⟨rfl, -⟩ := (pure_mem hc.dm n env r _ hr.mr.wf hpu hokr).2 _ m3 h3
+        obtain ⟨hm4, hko, -⟩ := loadVal_src hc.dm rfl hr.mr.wf h5
         obtain rfl := hm4.symm
-        obtain ⟨z, hz, hst, rfl⟩ := assignOpVal_ok hc.dm h6
+        have hload := h5
+        obtain ⟨o, z, ho, hz, hst, rfl⟩ := assignOpVal_ok hc.dm h6
         have hur := fun g h => hu g (.inr h)
         have huc := callees_castE hur
         obtain ⟨hu1, hu2⟩ := callees_arithE huc
         let e0 : Expr := .load (.int lk) l
         let e1 : Expr := .binop op ck (.cast (.int lk) (.int ck) e0) r
-        have hc1 : castVal ctx (.int ck) (.int lk old) m3 = .ok (.int ck (DataModel.ilp32.convert ck old), m3) := by
-          rw [castVal_int, hc.dm]
+        have hc1 : castVal ctx (.int ck) old m3 = .ok (.int ck o, m3) :=
+          Compiler.Kit.castVal_opLeft ctx (by rw [hc.dm]; exact ho) m3
         have hc2 : castVal ctx (.int lk) (.int ck z) m3 = .ok (.int lk (DataModel.ilp32.convert lk z), m3) := by
           rw [castVal_int, hc.dm]
         refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>= fun p => evalRv ctx' env' f
           (castE .ilp32 (.int ck) (.int lk) (arithE .ilp32 op ck (castE .ilp32 (.int lk) (.int ck)
             (.load (ty .ilp32 (.int lk)) (expr .ilp32 l))) (expr .ilp32 r) r)) >>=
           fun v => act (assignVal ctx' (ty .ilp32 (.int lk)) p v)) (fun f => by rw [evalRv]) ?_
-        refine Run.bind (ih.lv hok.1 hul (fun g h => hg g (.inl h)) he hr h1) ?_
+        refine Run.bind (ih.lv hokl hul (fun g h => hg g (.inl h)) he hr h1) ?_
         rintro q m1' ⟨f1, hq, k2, k3⟩
         -- the old value: the left operand once more
-        have hold : Ev L ctx' env' (.load (ty .ilp32 (.int lk)) (expr .ilp32 l)) m1' (PV f1 m3 m3 (.int lk old)) := by
+        have hold : Ev L ctx' env' (.load (ty .ilp32 (.int lk)) (expr .ilp32 l)) m1' (PV f1 m3 m3 old) := by
           refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>=
             fun p => act (loadVal ctx' (ty .ilp32 (.int lk)) p)) (fun f => by rw [evalRv]) ?_
-          refine Run.andThen (ih.lv hok.1 hul (fun g h => hg g (.inl h)) (he.at k3) k2 h1) ?_
+          refine Run.andThen (ih.lv hokl hul (fun g h => hg g (.inl h)) (he.at k3) k2 h1) ?_
           rintro q m2' ⟨f2, hq, l2, l3⟩
-          exact (loadVal_rel hc rfl (copyOk_int _) l2 hq hload).2.2.2.2.mono fun _ _ ⟨n1, n2⟩ => ⟨f2, n2, n1 ▸ l2, l3⟩
+          exact (loadVal_rel hc rfl l2 hq hload).2.2.2.mono fun _ _ ⟨n1, n2⟩ => ⟨f2, n2, n1 ▸ l2, l3⟩
         have g1 := (ev_castE hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl rfl
-          (show KR e0 (.int lk old) from rfl) hc1 hu1 hold).2
-        have g2 := (ev_arithE hc hkr hz huc (g1.mono fun _ _ h => PostV.ir h)
-          (fun f2 m2' hr2 hx => ih.rv hok.2 hu2 (fun g h => hg g (.inr h)) (he.at (k3.trans hx)) hr2 h3)).2.2
+          (kr_of (t := .int lk) rfl hko : KR e0 old) hc1 hu1 hold).2
+        have g2 := (ev_arithE hc hkr hch hpr hz huc (g1.mono fun _ _ h => PostV.ir h)
+          (fun f2 m2' hr2 hx => ih.rv hokr hu2 (fun g h => hg g (.inr h)) (he.at (k3.trans hx)) hr2 h3)).2.2
         have g3 := (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl rfl
           (show KR e1 (.int ck z) from rfl) hc2 hur g2).2
         refine Run.andThen g3 ?_
         rintro w m2' ⟨f2, hv, l2, l3⟩
         have ha := assign_of_store hc.dm (conv_range lk z) l2.mr.wf hst
-        obtain ⟨-, -, -, l4⟩ := assignVal_rel hc rfl (copyOk_int _) l2 (hq.at l3) hv (fun k k' x e1 e2 => by cases e1; cases e2; rfl) ha
+        obtain ⟨-, -, l4⟩ := assignVal_rel hc rfl l2 (hq.at l3) hv (fun k k' x e1 e2 => by cases e1; cases e2; exact ⟨rfl, id⟩) ha
         exact l4.mono fun _ _ h => .trans (k3.trans l3) h
       | false =>
         -- a function gets the address and the right operand
@@ -884,16 +904,16 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
         have hav : Ev L ctx' env' (.addrOf (expr .ilp32 l)) m' (PV f m m2 (.ptr p)) := by
           refine Run.succ (d := fun f => evalLv ctx' env' f (expr .ilp32 l) >>= fun p => pure (.ptr p))
             (fun f => by rw [evalRv]) ?_
-          refine Run.bind (ih.lv hok.1 hul (fun g h => hg g (.inl (.inr h))) he hr h1) ?_
+          refine Run.bind (ih.lv hokl hul (fun g h => hg g (.inl (.inr h))) he hr h1) ?_
           rintro q m1' ⟨f1, k1, k3⟩
           exact Run.pure ⟨f1, ⟨q, rfl, k1⟩, k3⟩
         refine Run.bind (args2 (Q := fun v w => PQ f m m3 fun f2 => VR st f2 m3.allocs.length (.ptr p) v ∧ IR k' y w)
           hav ?_) ?_
         · rintro v m1' ⟨f1, k1, k2, k3⟩
-          exact (ih.rv hok.2 hur (fun g h => hg g (.inr h)) (he.at k3) k2 h3).mono
+          exact (ih.rv hokr hur (fun g h => hg g (.inr h)) (he.at k3) k2 h3).mono
             fun w m2' ⟨f2, l1, l2, l3⟩ => ⟨f2, ⟨k1.at l3, l1⟩, l2, k3.trans l3⟩
         · rintro _ m2' ⟨_, w, rfl, f2, ⟨⟨q, rfl, hq⟩, hw⟩, l2, l3⟩
-          obtain ⟨pf', hpf', -, hrun⟩ := upd_call hc hlink hbody l2 hq hw h5 h6
+          obtain ⟨pf', hpf', -, hrun⟩ := upd_call hc hch hk'c hlink hbody l2 hq hw h5 h6
           have : pf' = pf := by
             have hpf : ctx'.funPtrs.lookup (Gen.upd lk op ck post k').name = some pf := hpf
             rw [hpf] at hpf'; cases hpf'; rfl

@@ -461,7 +461,7 @@ theorem ice_fold (hc : ctx.dm = dm) {tenv : TypeEnv} {static : Ident → Bool} :
       obtain ⟨y, m4, hy, z, m5, ⟨hz, rfl⟩, rfl, rfl⟩ := h3
       have hy' : y = y2 := by
         split at hy
-        · obtain ⟨⟨_, h⟩, -⟩ := asInt_ok hy
+        · obtain ⟨⟨_, h⟩, -⟩ := asPromInt_ok hy
           simp only [Value.int.injEq] at h; exact h.2.symm
         · obtain ⟨h, -⟩ := asIntOf_ok hy
           simp only [Value.int.injEq] at h; exact h.2.symm

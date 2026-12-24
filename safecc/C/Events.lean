@@ -318,7 +318,17 @@ macro "grows" : tactic => `(tactic| repeat' grows_step)
 variable {B : Type} (ctx : Ctx B)
 
 theorem grows_sizeAlignOf (t : CType) : Grows (sizeAlignOf ctx t) := by unfold sizeAlignOf; grows
+theorem grows_tagInt (x : Int) (t : ByteTag) : Grows (tagInt x t) := by unfold tagInt; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_tagInt _ _)
 theorem grows_asInt (v : Value) : Grows (asInt v) := by unfold asInt; grows
+theorem grows_asPromInt (v : Value) : Grows (asPromInt v) := by unfold asPromInt; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asPromInt _)
+theorem grows_asIntFor (k : IntKind) (v : Value) : Grows (asIntFor k v) := by
+  unfold asIntFor asInt; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_asIntFor _ _)
+theorem grows_opLeft (dm : DataModel) (ck : IntKind) (v : Value) : Grows (opLeft dm ck v) := by
+  unfold opLeft; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_opLeft _ _ _)
 theorem grows_asIntOf (k : IntKind) (v : Value) : Grows (asIntOf k v) := by
   unfold asIntOf; grows
 theorem grows_caseCheck (dm : DataModel) (cs : List Int) (v : Value) :
@@ -366,14 +376,14 @@ theorem grows_exposeAddr (p : Pointer) : Grows (exposeAddr p) := by
   · exact Mem.Extends.of_eq rfl rfl (Mem.expose_places _ _) rfl
   · exact Mem.Extends.refl _
 
-theorem grows_allocObject (s a : Nat) : Grows (allocObject s a) := by
+theorem grows_allocObject (s a : Nat) (init : List MemByte) : Grows (allocObject s a init) := by
   constructor
   intro m r m' h
   unfold allocObject at h
   have e : ∀ {β : Type} (f : Mem → Act β), (get >>= f) m = f m m := fun _ => rfl
   rw [e] at h
   revert h
-  cases hm : m.alloc AllocKind.object s a false with
+  cases hm : m.alloc AllocKind.object s a false init with
   | none => intro h; cases h
   | some p =>
     obtain ⟨m2, id⟩ := p
@@ -382,7 +392,7 @@ theorem grows_allocObject (s a : Nat) : Grows (allocObject s a) := by
     exact Mem.alloc_extends hm
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_exposeAddr _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObject _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocObject _ _ _)
 
 theorem grows_castVal (dst : CType) (v : Value) : Grows (castVal ctx dst v) := by
   unfold castVal; grows
@@ -455,7 +465,7 @@ theorem grows_loadInt (k : IntKind) (p : Pointer) : Grows (loadInt ctx k p) := b
 theorem grows_loadPtr (elem : CType) (p : Pointer) : Grows (loadPtr ctx elem p) := by
   unfold loadPtr; grows
 theorem grows_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
-    (p : Pointer) (old : Int) (v : Value) : Grows (assignOpVal ctx lk op ck post p old v) := by
+    (p : Pointer) (old v : Value) : Grows (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal; grows
 theorem grows_ptrAssignAddVal (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
     Grows (ptrAssignAddVal ctx elem post p old v) := by unfold ptrAssignAddVal; grows
@@ -511,7 +521,7 @@ theorem caseCheck_sub {dm : DataModel} {cs cs' : List Int} {v : Value} {m : Mem}
         simp only [List.all_eq_true] at hc ⊢
         exact fun c hm => hc c (hs c hm)
       simp only [hc', ↓reduceIte]; rfl
-  | ptr _ | agg _ | void | missing => rfl
+  | byte _ _ _ | ptr _ | agg _ | void | missing => rfl
 
 theorem grows_switchTarget (dm : DataModel) (body : Stmt) (v : Value) :
     Grows (switchTarget dm body v) := by

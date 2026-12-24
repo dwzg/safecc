@@ -46,7 +46,17 @@ theorem ineg {α : Sort _} {c : Prop} [Decidable c] {t e : α} (h : ¬c) : ite c
 /-- An abstract byte and a raw byte that represents it. -/
 def BR : MemByte → UInt8 → Prop
   | .byte v _, w => w = v
-  | .uninit, _ => True
+  | .uninit, _ | .indet, _ => True
+
+/-- A value that is no pointer and carries no byte. -/
+def _root_.safecc.C.Value.Plain : safecc.C.Value → Prop
+  | .ptr _ | .byte .. => False
+  | _ => True
+
+/-- A register value that is no pointer and carries no byte. -/
+def _root_.safecc.Compiler.Sel.Val.Plain : Sel.Val → Prop
+  | .ptr _ | .byte .. => False
+  | _ => True
 
 /-- Lists of bytes, byte by byte. -/
 def BRs (bs : List MemByte) (cs : List UInt8) : Prop :=
@@ -55,6 +65,10 @@ def BRs (bs : List MemByte) (cs : List UInt8) : Prop :=
 /-- A register value and its erasure. -/
 inductive VR (X : Nat) : Sel.Val → Raw.Val → Prop
   | int (n : Nat) : VR X (.int n) (.int n)
+  /-- What the value carries is erased; its word is the number. -/
+  | byte (n : Nat) (i : AllocId) : VR X (.byte n (.prov i)) (.int n)
+  /-- An indeterminate byte is whatever the machine has (§3.19.2). -/
+  | indet (n N : Nat) : VR X (.byte n .indet) (.int N)
   | ptr (p : Pointer) (h : p.addr < 2 ^ X) : VR X (.ptr p) (.int p.addr)
   | agg {bs : List MemByte} {cs : List UInt8} (h : BRs bs cs) : VR X (.agg bs) (.agg cs)
   | undef : VR X .undef .undef
@@ -349,13 +363,37 @@ theorem write_read (M : Raw.Mem) (a n : Nat) : M.write a (M.read a n) = M := by
     omega
   · rfl
 
-/-- Storing uninitialised bytes relates to the unchanged raw memory: any
-raw byte represents an uninitialised one (§6.2.4p6). -/
+/-- Whether a byte is indeterminate, so that any raw byte represents it. -/
+def Vague (b : MemByte) : Prop := b = .uninit ∨ b = .indet
+
+theorem Vague.br {b : MemByte} (h : Vague b) (w : UInt8) : BR b w := by
+  rcases h with rfl | rfl <;> trivial
+
+/-- The contents of an object that has not been stored to are indeterminate
+(§6.2.4p6). -/
+theorem freshBytes_vague (t : safecc.C.CType) (s : Nat) :
+    ∀ b ∈ safecc.C.Interp.freshBytes t s, Vague b := by
+  intro b hb
+  unfold safecc.C.Interp.freshBytes at hb
+  split at hb
+  · exact .inr (List.mem_replicate.1 hb).2
+  · cases hb
+
+theorem staleBytes_vague (t : safecc.C.CType) (s : Nat) :
+    ∀ b ∈ safecc.C.Interp.staleBytes t s, Vague b := by
+  intro b hb
+  have := (List.mem_replicate.1 hb).2
+  split at this
+  · exact .inr this
+  · exact .inl this
+
+/-- Storing indeterminate bytes relates to the unchanged raw memory: any
+raw byte represents an indeterminate one (§6.2.4p6). -/
 theorem storeBytes_uninit {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C.Mem}
-    {M : Raw.Mem} (hr : MR m M) (hi : MInv X pf fs m) {p : Pointer} {n al : Nat}
-    (h : m.storeBytes p (List.replicate n .uninit) al = .ok m') : MR m' M := by
-  have := storeBytes_rel hr hi (cs := M.read p.addr n) ⟨by simp, fun i h1 _ => by
-    simp only [List.getElem_replicate]; trivial⟩ h
+    {M : Raw.Mem} (hr : MR m M) (hi : MInv X pf fs m) {p : Pointer} {bs : List MemByte} {al : Nat}
+    (hv : ∀ b ∈ bs, Vague b) (h : m.storeBytes p bs al = .ok m') : MR m' M := by
+  have := storeBytes_rel hr hi (cs := M.read p.addr bs.length) ⟨by simp, fun i h1 _ =>
+    (hv _ (List.getElem_mem h1)).br _⟩ h
   rwa [write_read] at this
 
 /-! ## Changes that keep where objects lie and what they hold -/
@@ -446,7 +484,8 @@ theorem fits_eq {m : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) (b s a : Nat) :
 
 /-- Allocation places the object at the same address in both memories. -/
 theorem alloc_rel {m m' : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) {s al : Nat} {id : AllocId}
-    (h : m.alloc .object s al false = some (m', id)) :
+    {init : List MemByte} (hv : ∀ b ∈ init, Vague b)
+    (h : m.alloc .object s al false init = some (m', id)) :
     ∃ M', M.alloc s al = some (M', id, m'.allocs[id]!.base) ∧ MR m' M' := by
   unfold safecc.C.Mem.alloc at h
   dsimp only at h
@@ -473,13 +512,16 @@ theorem alloc_rel {m m' : safecc.C.Mem} {M : Raw.Mem} (hr : MR m M) {s al : Nat}
           simp only [List.getElem?_singleton] at hb
           split at hb
           · cases hb
-            simp only [List.nil_append, List.getElem_take, List.getElem_replicate]
-            trivial
+            refine Vague.br ?_ _
+            rcases List.mem_append.1 (List.mem_of_mem_take (List.getElem_mem hi)) with h | h
+            · exact hv _ h
+            · exact .inl (List.mem_replicate.1 h).2
           · cases hb
   · cases h
 
 theorem alloc_inv {X : Nat} {pf : Platform} {fs : List AllocId} {m m' : safecc.C.Mem}
-    {s al : Nat} {id : AllocId} (hi : MInv X pf fs m) (h : m.alloc .object s al false = some (m', id)) : MInv X pf fs m' :=
+    {s al : Nat} {id : AllocId} {init : List MemByte} (hi : MInv X pf fs m)
+    (h : m.alloc .object s al false init = some (m', id)) : MInv X pf fs m' :=
   hi.of_ext (safecc.C.Mem.alloc_extends h) (safecc.C.Mem.alloc_wf hi.wf h)
     (safecc.C.Mem.alloc_sep hi.sep h)
 

@@ -459,18 +459,18 @@ theorem intToPtr_eq (m : FMem) (v : Nat) : m.intToPtr v = m.mem.intToPtr v := by
   · simp [Mem.intToPtr, *]
   · rfl
 
-def decodePtr (m : FMem) (bs : List MemByte) : Except UB Pointer := do
+def decodePtr (_ : FMem) (bs : List MemByte) : Except UB Pointer := do
   let vs ← Mem.byteValues bs
   let addr := Mem.leValue vs
   match bs with
   | .byte _ p :: rest =>
-    if rest.all (fun b => match b with | .byte _ q => q == p | .uninit => false) then
+    if rest.all (fun b => match b with | .byte _ q => q == p | _ => false) then
       return ⟨p, addr⟩
-    else return m.intToPtr addr
-  | _ => return m.intToPtr addr
+    else return ⟨.empty, addr⟩
+  | _ => return ⟨.empty, addr⟩
 
 theorem decodePtr_eq (m : FMem) (bs : List MemByte) : m.decodePtr bs = m.mem.decodePtr bs := by
-  unfold decodePtr Mem.decodePtr; simp only [intToPtr_eq]; rfl
+  unfold decodePtr Mem.decodePtr; rfl
 
 /-- `Mem.expose` of one allocation. -/
 def expose (m : FMem) (id : Nat) : FMem := m.modify id (fun a => { a with exposed := true }) fun _ h => h

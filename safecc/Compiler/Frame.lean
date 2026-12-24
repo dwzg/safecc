@@ -138,7 +138,7 @@ def Op.map (f g : Nat → Nat) : Op → Op
   | .ext d a s w => .ext (g d) (f a) s w
   | .la d x => .la (g d) x
   | .lfun d x => .lfun (g d) x
-  | .toInt d a => .toInt (g d) (f a)
+  | .toInt d a b => .toInt (g d) (f a) b
   | .toPtr d a => .toPtr (g d) (f a)
   | .load d t a off => .load (g d) t (f a) off
   | .store t a off b => .store t (f a) off (f b)

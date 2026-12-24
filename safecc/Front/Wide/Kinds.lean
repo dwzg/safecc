@@ -25,14 +25,14 @@ theorem KR.fit {t : CType} {e : Expr} {v : Value} (hkr : KR e v) (hf : fits .ilp
   rintro k k' x rfl rfl
   unfold fits at hf
   rw [hkr.kind] at hf
-  simpa using hf
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at hf
+  exact ⟨hf.1, fun h => hf.2.resolve_left (by rw [h]; decide)⟩
 
 section
 variable {ctx : Ctx Stmt}
 
 theorem loadVal_kind {t : CType} (ht : tyOk t = true) {p : Pointer} {m m1 : Mem} {v : Value}
-    (h : loadVal ctx t p m = .ok (v, m1)) : (∀ k, t = .int k → ∃ x, v = .int k x) ∧
-      ((∀ k, t ≠ .int k) → ∀ k x, v ≠ .int k x) ∧ v ≠ .missing := by
+    (h : loadVal ctx t p m = .ok (v, m1)) : KT t v ∧ v ≠ .missing := by
   unfold loadVal at h
   obtain ⟨r, m2, h1, h2⟩ := bind_ok h
   obtain ⟨m3, m4, h3, h4⟩ := bind_ok h2
@@ -40,22 +40,25 @@ theorem loadVal_kind {t : CType} (ht : tyOk t = true) {p : Pointer} {m m1 : Mem}
   obtain ⟨bs, m5, h5, h6⟩ := bind_ok h4
   cases t with
   | int k =>
-    obtain ⟨x, m6, h7, h8⟩ := bind_ok h6
-    cases h8
-    exact ⟨fun k' e => by cases e; exact ⟨x, rfl⟩, fun hn => absurd rfl (hn k), nofun⟩
+    cases hd : decodeIntVal ctx.dm k bs with
+    | error e => simp only [hd] at h6; cases h6
+    | ok w =>
+      simp only [hd] at h6; cases h6
+      rcases Compiler.Kit.decodeIntVal_ok hd with ⟨x, rfl, -⟩ | ⟨x, tg, rfl, hch, -⟩
+      · exact ⟨rfl, nofun⟩
+      · exact ⟨⟨rfl, hch⟩, nofun⟩
   | pointer q t =>
     obtain ⟨x, m6, h7, h8⟩ := bind_ok h6
     cases h8
-    exact ⟨nofun, fun _ => nofun, nofun⟩
-  | composite k tg => cases h6; exact ⟨nofun, fun _ => nofun, nofun⟩
+    exact ⟨nofun, nofun⟩
+  | composite k tg => cases h6; exact ⟨nofun, nofun⟩
   | float k => simp [tyOk] at ht
   | void => cases h6
   | array t n => cases h6
   | function r ps v => cases h6
 
 theorem assignVal_kind {t : CType} (ht : tyOk t = true) {p : Pointer} {m m1 : Mem} {v r : Value}
-    (h : assignVal ctx t p v m = .ok (r, m1)) : (∀ k, t = .int k → ∃ x, r = .int k x) ∧
-      ((∀ k, t ≠ .int k) → ∀ k x, r ≠ .int k x) ∧ r ≠ .missing := by
+    (h : assignVal ctx t p v m = .ok (r, m1)) : KT t r ∧ r ≠ .missing := by
   unfold assignVal at h
   obtain ⟨u, m2, h1, h2⟩ := bind_ok h
   exact loadVal_kind ht h2
@@ -75,12 +78,18 @@ theorem castVal_kind {d : CType} {v r : Value} {m m1 : Mem} (h : castVal ctx d v
         obtain ⟨b, m3, h1, h2⟩ := bind_ok h
         cases h2; rfl
       · rw [(castVal_ptr_int hk h).1]; rfl
+    | byte k' x tg =>
+      rw [Compiler.Kit.castVal_int_byte] at h
+      split at h
+      · rename_i hch; cases h; exact ⟨rfl, hch⟩
+      · cases tg <;> cases h; rfl
     | _ => cases k <;> cases h
   | void => have : r = .void := by cases v <;> (cases h; rfl)
             rw [this]; rfl
   | pointer q t =>
     cases v with
     | int ks x => cases h; rfl
+    | byte ks x tg => cases tg <;> cases h; rfl
     | ptr p =>
       have e : castVal ctx (.pointer q t) (.ptr p) =
         (match sizeAlign ctx.dm ctx.tenv t with
@@ -146,7 +155,7 @@ theorem ptrAssignAddVal_kind {t : CType} {post : Bool} {p old : Pointer} {v r : 
   cases h; exact ⟨_, rfl⟩
 
 theorem volatileLoad_kind {k : IntKind} {p : Pointer} {r : Value} {m m1 : Mem}
-    (h : volatileLoad ctx k p m = .ok (r, m1)) : ∃ x, r = .int k x := by
+    (h : volatileLoad ctx k p m = .ok (r, m1)) : KT (.int k) r := by
   unfold volatileLoad at h
   obtain ⟨y, m2, -, h⟩ := bind_ok h
   simp only at h
@@ -157,38 +166,50 @@ theorem volatileLoad_kind {k : IntKind} {p : Pointer} {r : Value} {m m1 : Mem}
       split at h
       · obtain ⟨x, m4, -, h⟩ := bind_ok h
         obtain ⟨u, m5, -, h⟩ := bind_ok h
-        cases h; exact ⟨_, rfl⟩
+        cases h; rfl
       · obtain ⟨x, m4, -, h⟩ := bind_ok h
         obtain ⟨u, m5, -, h⟩ := bind_ok h
-        cases h; exact ⟨_, rfl⟩
-  · obtain ⟨z, m3, -, h⟩ := bind_ok h
+        cases h; rfl
+  · obtain ⟨z, m3, hl, h⟩ := bind_ok h
     obtain ⟨x, m4, -, h⟩ := bind_ok h
     obtain ⟨u, m5, -, h⟩ := bind_ok h
-    cases h; exact ⟨_, rfl⟩
+    cases h; exact (loadVal_kind rfl hl).1
 
 theorem volatileStore_kind {k : IntKind} {p : Pointer} {v r : Value} {m m1 : Mem}
-    (h : volatileStore ctx k p v m = .ok (r, m1)) : ∃ x, r = .int k x := by
+    (h : volatileStore ctx k p v m = .ok (r, m1)) : KT (.int k) r := by
   unfold volatileStore at h
   obtain ⟨y, m2, -, h⟩ := bind_ok h
-  obtain ⟨z, m3, -, h⟩ := bind_ok h
+  obtain ⟨z, m3, hz, h⟩ := bind_ok h
+  have hc : ∀ x, KT (.int k) (convTag k x v) := fun x => by
+    cases v with
+    | byte k' y t =>
+      unfold asIntFor at hz
+      split at hz
+      · rename_i hk; exact ⟨rfl, hk⟩
+      · cases hz
+    | _ => rfl
   simp only at h
   split at h
   · split at h
     · cases h
     · obtain ⟨u, m5, -, h⟩ := bind_ok h
-      cases h; exact ⟨_, rfl⟩
+      cases h; exact hc _
   · obtain ⟨u, m4, -, h⟩ := bind_ok h
     obtain ⟨u', m5, -, h⟩ := bind_ok h
-    cases h; exact ⟨_, rfl⟩
+    cases h; exact hc _
 
-theorem assignOpVal_kind {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool} {p : Pointer} {old : Int}
-    {v r : Value} {m m1 : Mem} (h : assignOpVal ctx lk op ck post p old v m = .ok (r, m1)) :
-    ∃ x, r = .int lk x := by
+theorem assignOpVal_kind {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool} {p : Pointer} {old : Value}
+    {v r : Value} {m m1 : Mem} (ho : KT (.int lk) old) (h : assignOpVal ctx lk op ck post p old v m = .ok (r, m1)) :
+    KT (.int lk) r := by
   unfold assignOpVal at h
+  obtain ⟨o, m0, -, h⟩ := bind_ok h
   obtain ⟨y, m2, -, h⟩ := bind_ok h
   obtain ⟨z, m3, -, h⟩ := bind_ok h
   obtain ⟨u, m4, -, h⟩ := bind_ok h
-  cases h; exact ⟨_, rfl⟩
+  cases h
+  cases post
+  · rfl
+  · exact ho
 
 /-- The function that is called has the type of the call. -/
 theorem enterFun_type {fty : CType} {fv : Value} {vs : List Value} {m m1 : Mem} {r : FunDef × Env × List AllocId}
@@ -265,6 +286,10 @@ theorem leaveFun_kind {fd : FunDef} (hok : okFn .ilp32 ctx.tenv md ctx.mainName 
           by_cases hk : k' = k
           · subst hk; rfl
           · unfold retCheck at h1; simp only [hk, ite_false] at h1; cases h1
+        | byte k' x tg =>
+          by_cases hk : k' = k ∧ k.isChar = true
+          · obtain ⟨rfl, hch⟩ := hk; exact ⟨rfl, hch⟩
+          · unfold retCheck at h1; simp only [hk, ite_false] at h1; cases h1
         | _ => cases h1
       | pointer q t => intro hro h1 hv; cases w <;> first | (cases h1; done) | exact nofun
       | composite k tg => intro hro h1 hv; cases w <;> first | (cases h1; done) | exact nofun
@@ -285,23 +310,6 @@ structure Src (md : Bool) (ctx : Ctx Stmt) (n : Nat) : Prop where
   exec : ∀ {rv : Bool} {env : Env} {s : Stmt} {tgt : Option Label} {m m1 : Mem} {o : Outcome},
     okS .ilp32 ctx.tenv md rv s = true → execStmt ctx env n s tgt m = .ok (o, m1) → ∀ v, o = .ret (some v) → rv = true
 
-/-- The kind of an lvalue conversion or an assignment. -/
-theorem kr_of {t : CType} {e : Expr} {v : Value} (hk : kindOf e = match t with | .int k => some k | _ => none)
-    (h : (∀ k, t = .int k → ∃ x, v = .int k x) ∧ ((∀ k, t ≠ .int k) → ∀ k x, v ≠ .int k x) ∧ v ≠ .missing) :
-    KR e v := by
-  obtain ⟨h3, h4, h5⟩ := h
-  cases t with
-  | int k => obtain ⟨x, rfl⟩ := h3 k rfl; exact hk
-  | _ =>
-    have h4 := h4 nofun
-    cases v with
-    | int k x => exact absurd rfl (h4 k x)
-    | missing => trivial
-    | _ => exact hk
-
-theorem KR.eq {e e' : Expr} {v : Value} (h : KR e v) (hk : kindOf e' = kindOf e) : KR e' v := by
-  cases v <;> first | trivial | (show kindOf _ = _; rw [hk]; exact h)
-
 theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨ okFn .ilp32 ctx.tenv md ctx.mainName fd = true)
     {n : Nat} (ih : Src md ctx n) : Src md ctx (n + 1) where
   rv := fun {env e m m1 v} hok h => by
@@ -315,7 +323,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       rw [evalRv] at h
       simp only [okE, Bool.and_eq_true] at hok
       obtain ⟨q, m2, -, h2⟩ := bindM_ok h
-      exact kr_of (by cases t <;> rfl) (loadVal_kind hok.1.1 (act_ok h2))
+      exact kr_of (by cases t <;> rfl) (loadVal_kind hok.1.1 (act_ok h2)).1
     | addrOf e | decay e =>
       rw [evalRv] at h; obtain ⟨q, m2, -, h2⟩ := bindM_ok h; cases h2; rfl
     | unop op k e =>
@@ -392,13 +400,13 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       simp only [okE, Bool.and_eq_true] at hok
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
       obtain ⟨c, m3, -, h⟩ := bindM_ok h
-      exact kr_of (by cases t <;> rfl) (assignVal_kind hok.1.1.1.1 (act_ok h))
+      exact kr_of (by cases t <;> rfl) (assignVal_kind hok.1.1.1.1 (act_ok h)).1
     | assignOp lk op ck post l r =>
       rw [evalRv] at h
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
       obtain ⟨c, m3, -, h⟩ := bindM_ok h
-      obtain ⟨o, m4, -, h⟩ := bindM_ok h
-      obtain ⟨x, rfl⟩ := assignOpVal_kind (act_ok h); rfl
+      obtain ⟨o, m4, ho, h⟩ := bindM_ok h
+      exact kr_of (t := .int lk) rfl (assignOpVal_kind (loadVal_kind rfl (act_ok ho)).1 (act_ok h))
     | ptrAssignAdd t post l r =>
       rw [evalRv] at h
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
@@ -408,12 +416,13 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
     | vload k e =>
       rw [evalRv] at h
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
-      obtain ⟨x, rfl⟩ := volatileLoad_kind (act_ok h); rfl
+      exact kr_of (t := .int k) rfl (volatileLoad_kind (act_ok h))
     | vstore k l r =>
       rw [evalRv] at h
+      simp only [okE, Bool.and_eq_true] at hok
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
-      obtain ⟨c, m3, -, h⟩ := bindM_ok h
-      obtain ⟨x, rfl⟩ := volatileStore_kind (act_ok h); rfl
+      obtain ⟨c, m3, h1, h⟩ := bindM_ok h
+      exact kr_of (t := .int k) rfl (volatileStore_kind (act_ok h))
     | comma a b =>
       rw [evalRv] at h
       simp only [okE, Bool.and_eq_true] at hok
@@ -427,6 +436,7 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
       obtain ⟨r, ps, va, rfl, hk⟩ := ih.call hok.1.1.1 h
       cases v with
       | int k x => obtain rfl : r = .int k := hk; rfl
+      | byte k x tg => obtain ⟨rfl, hch⟩ := hk; exact ⟨rfl, hch⟩
       | missing => trivial
       | _ =>
         have hk : ∀ k, r ≠ .int k := hk

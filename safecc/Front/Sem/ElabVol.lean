@@ -188,7 +188,7 @@ theorem volatileStore_ok (hc : ctx.dm = dm) {k k' : IntKind} {m m' : Mem} {p : P
     obtain ⟨-, -, hp, -⟩ := Mem.check_some hck
     simp [isDeviceAccess, hp]
   unfold volatileStore
-  ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, storeVal, h1, asInt, hz, hx, emit, emitEv, modify,
+  ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, storeVal, h1, Compiler.Kit.asIntFor_int, convTag, hz, hx, emit, emitEv, modify,
     modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, set, StateT.set, MonadStateOf.set]
 
 theorem vput_small {k : IntKind} {m m' : Mem} {p : Pointer} {x : Int} (hm : Small dm ctx m)

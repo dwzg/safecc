@@ -567,18 +567,18 @@ theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVa
     (hF : F ≤ pf.floor) : MR st {} id r.mem (withFloor F r.mem) := by
   have h2 := (Compiler.Erase.startup_si h).1
   have h3 := Compiler.StackProof.startup_ai ⟨_, hp⟩ h
-  have hself : ∀ a ∈ r.mem.allocs, BsR st id r.mem.allocs.length a.bytes a.bytes := fun a ha => by
-    have hx : ∀ j : Nat, XO id r.mem.allocs.length a.bytes[j]? a.bytes[j]? := fun j => by
-      cases hj : a.bytes[j]? with
-      | none => trivial
-      | some b =>
-        cases b with
-        | uninit => trivial
-        | byte v p =>
-          cases p with
-          | empty => rfl
-          | alloc i => exact ⟨h1.bytes a ha v i (List.mem_of_getElem? hj), rfl⟩
-    exact ⟨rfl, fun j => (hx j).y, fun _ _ => .inr fun j _ => hx j⟩
+  have hself : ∀ a ∈ r.mem.allocs, BsR id r.mem.allocs.length a.bytes a.bytes := fun a ha => by
+    refine ⟨rfl, fun j => ?_⟩
+    cases hj : a.bytes[j]? with
+    | none => trivial
+    | some b =>
+      cases b with
+      | uninit => trivial
+      | indet => exact nofun
+      | byte v p =>
+        cases p with
+        | empty => exact ⟨_, rfl⟩
+        | alloc i => exact ⟨h1.bytes a ha v i (List.mem_of_getElem? hj), rfl⟩
   exact {
     get := fun i a ha => ⟨a, ha, ⟨rfl, rfl, rfl, rfl, rfl, hself a (List.mem_of_getElem? ha), id⟩⟩
     inj := fun i j _ _ h => h
@@ -588,10 +588,6 @@ theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVa
     floor := by rw [Compiler.StackProof.startup_floor h]; exact hF
     wf := h2.wf, sep := h2.sep, stack := ⟨top, h3.place⟩
     lim32 := by rw [h1.limit]; exact Compiler.SelStart.limit_le _ _
-    words := fun a ha => by
-      have := h3.align a.slot (List.mem_map_of_mem ha)
-      have e : a.slot.base = a.base := rfl
-      omega
     small := h1.small
     unexp := fun _ => h1.unexp
     fit0 := fun {i a} ha _ => by
@@ -876,7 +872,7 @@ theorem runMain_low {L : Prop} {t : Target} {p Q : Program} {pfU pf : Platform} 
   obtain ⟨N, h2 | ⟨w, m1', h2, f1, h3, h4, -⟩⟩ := (sim (L := L) hc n).call (fty := mainType) (fv := .ptr q)
     (fw := .ptr q) (vs := []) (ws := []) rfl ⟨q, rfl, hq⟩ trivial (fun _ _ _ e => by cases e; trivial) hr h
   · exact ⟨N, .inl h2⟩
-  · obtain rfl := (h3.slim rfl).1
+  · obtain rfl := (h3.slim rfl rfl).1
     exact ⟨N, .inr ⟨m1', h2, h4.mr.events⟩⟩
 
 end safecc.Front.Wide
