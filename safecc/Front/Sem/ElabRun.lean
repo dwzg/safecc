@@ -172,20 +172,26 @@ theorem lok_ret : lok dm { σ with ret := r } = lok dm σ := by
 
 theorem trAt_ret (t : CType) (e : Ast.Expr) :
     ({ σ with ret := r } : PEnv).trAt dm t e = { σ.trAt dm t e with ret := r } := by
-  unfold PEnv.trAt; split <;> rfl
+  unfold PEnv.trAt
+  show (if (trCst dm σ.ecs t e).isSome = true then _ else _) = _
+  by_cases h : (trCst dm σ.ecs t e).isSome = true
+  · simp only [if_pos h]; rfl
+  · simp only [if_neg h]
+
+theorem trNone_ret : trNone dm { σ with ret := r } = trNone dm σ := rfl
 
 theorem lleavesS_ret (p : Pointer) : ∀ (ls : List LLeaf) (m : Mem),
     lleavesS dm { σ with ret := r } p ls m = lleavesS dm σ p ls m
   | [], _ => rfl
   | l :: ls, m => by
-    simp only [lleavesS, trAt_ret, lleaves_ret, funext (lleavesS_ret p ls)]
+    simp only [lleavesS, trAt_ret, trNone_ret, lleaves_ret, funext (lleavesS_ret p ls)]
 
 /-- The initialization of an object with static storage duration does not
 depend on the return type of the function it is in (§6.7.9p11, §6.8.6.4p3). -/
 theorem linitS_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
     linitS dm { σ with ret := r } m t p i = linitS dm σ m t p i := by
   cases i with
-  | expr e => simp only [linitS, trAt_ret, linit, lstore_ret, qval_ret, ptrConvRun_at_ret, qty_ret]
+  | expr e => simp only [linitS, trAt_ret, trNone_ret, linit, lstore_ret, qval_ret, ptrConvRun_at_ret, qty_ret]
   | list items b =>
     have h1 := lzeros_ret (dm := dm) σ.atStart r
     simp only [linitS, lok_ret, lleavesS_ret]

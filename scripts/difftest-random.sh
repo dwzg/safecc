@@ -14,7 +14,8 @@
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
-# The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator. The same
+# The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator, a quarter as
+# many of gen_floats.py. The same
 # seeds give the same programs, so ci.sh runs the same ones each time; try
 # others by hand after a change of the elaborator or the back end. SAFECC is the
 # compiler to test, if not the one of this tree.
@@ -35,14 +36,17 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe paths bytes; do
-  case "$gen" in ints|paths|bytes) modes=("") ;; bits) modes=("" --checked) ;; safe) modes=("" --safe) ;; esac
+for gen in ints bits safe paths bytes floats; do
+  case "$gen" in ints|paths|bytes|floats) modes=("") ;; bits) modes=("" --checked) ;; safe) modes=("" --safe) ;; esac
   mkdir "$dir/$gen"
-  python3 "tests/Random/gen_$gen.py" "$from" $((from + count)) "$dir/$gen"
+  # an operation on a floating type is a call that the interpreters run, so
+  # fewer of those programs
+  n="$count"; [ "$gen" != floats ] || n=$(((count + 3) / 4))
+  python3 "tests/Random/gen_$gen.py" "$from" $((from + n)) "$dir/$gen"
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
     # shellcheck disable=SC2086
-    $cc -std=c17 -w -funsigned-char $san "$f" -o "$dir/host"
+    $cc -std=c17 -w -funsigned-char -ffp-contract=off $san "$f" -o "$dir/host"
     set +e; "$dir/host" 2>"$dir/err"; want=$?; set -e
     if [ -s "$dir/err" ]; then
       echo "random  FAIL $seed: the program has undefined behaviour: $(head -n 1 "$dir/err")"; exit 1

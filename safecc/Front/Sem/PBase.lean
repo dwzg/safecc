@@ -382,7 +382,8 @@ def szVal (E : TypeEnv) (al : Bool) (t : CType) : Option Nat :=
 fragment (§6.6p6): integer constants, character constants and
 enumeration constants (§6.4.4.1, §6.4.4.4, §6.4.4.3), and the operators
 of the fragment on them (§6.6p3: not the comma operator, nor an
-assignment, an increment or a call), with casts of them to integer types;
+assignment, an increment or a call), with casts of them, and of floating
+constants (`fltImm`, §6.3.1.4p1), to integer types;
 `sizeof` of such an expression, whose type is an integer type, and
 `sizeof` and `_Alignof` of a type name of the fragment without tags and
 typedef names, values of type `size_t` (§6.5.3.4p2, p3, p5, §6.6p6: the
@@ -414,9 +415,14 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
       else none
     | none => none
   | .cast tn e =>
-    match ltyName σ.stags td tn, iceValS td sz e with
-    | some (.int k), some (_, x) => some (k, dm.convert k x)
-    | _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
+    match ltyName σ.stags td tn, iceValS td sz e, fltImm dm e with
+    | some (.int k), some (_, x), _ => some (k, dm.convert k x)
+    -- a floating constant that is the operand of a cast (§6.3.1.4p1)
+    | some (.int k), none, some c =>
+      match c.conv dm (.int k) with
+      | some (.int _ x) => some (k, x)
+      | _ => none
+    | _, _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
   | .binary op a b =>
     match iceValS td sz a, iceValS td sz b with
     | some (ka, x), some (kb, y) =>

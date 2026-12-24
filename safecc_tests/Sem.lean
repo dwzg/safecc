@@ -6269,6 +6269,10 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 -- other side effects in the lvalue, and a `long double`
 #guard inRun "double a[3]; int f(void) { return 1; } int main(void) { double *p = a; *++p += 1; a[f()] += 2; ++*p++; return (int)a[1] * 10 + (int)(p - a); }" 42
 #guard inRun "long double a[2]; int main(void) { long double *p = a; *p++ += 1.5L; return (int)(a[0] * 2) + (int)(p - a); }" 4
+-- a floating constant that is the operand of a cast, in an integer constant
+-- expression (§6.6p6)
+#guard inRun "enum { E = (int)2.9, F = (unsigned char)(2.5f) + 1 }; int a[(int)3.7]; struct s { int x : (int)3.5; }; int main(void) { switch (E) { case (int)2.1: return E * 10 + F + (int)sizeof a; } return 0; }" 35
+#guard lunitOf "enum { E = (signed char)300.5 }; int main(void) { return 0; }" == none
 -- not of the fragment: a call in both operands
 #guard outRun "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return (int)a[1]; }" 1
 

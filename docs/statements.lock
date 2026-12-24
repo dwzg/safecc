@@ -4097,11 +4097,12 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 42d96e236ef4b3927bdb0237c18cba53c07edd8658f68528a603c4b67c466bf8
-body-digest: 115bb9c4b86dc8bcc1c71da808c16344a52da08c80ffc8fb2c9b14060e725087
+body-digest: 04e72052f0a7c0991f6160e4e65a0c88605ced511164eb879144d5ee7c104875
 type:
     safecc.C.DataModel → safecc.Front.Ast.Expr → Option safecc.Front.Sem.CstV
 body:
-    fun (dm : safecc.C.DataModel) (e : safecc.Front.Ast.Expr) => safecc.Front.Sem.fcValG dm Bool.false e
+    fun (dm : safecc.C.DataModel) (e : safecc.Front.Ast.Expr) =>
+      safecc.Front.Sem.fcValG dm Bool.false (fun (x : String) => Option.none) e
 
 ## safecc.Front.Sem.qstore
 kind: def
