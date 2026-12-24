@@ -399,17 +399,15 @@ theorem storeVal_byte (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {n N : Nat
     simp only [Sel.toValue] at h2
     by_cases hc : k.isChar = true
     · simp only [hc, ↓reduceIte] at h2
-      split at h2
-      · obtain ⟨hr', hi', -, hacc⟩ := store_tail (tagByte_rel hc hv) hr hi h2
-        have h1 : s = 1 := by
-          simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
-          rw [← hs.1, (SelSim.isChar_width hc).2.2]
-        subst h1
-        simp only [List.length_singleton] at hacc
-        refine ⟨(), _, ?_, trivial, hr', hi'⟩
-        simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
-        rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
-      · exact (stuck_bind_ok h2).elim
+      obtain ⟨hr', hi', -, hacc⟩ := store_tail (tagByte_rel hc hv) hr hi h2
+      have h1 : s = 1 := by
+        simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
+        rw [← hs.1, (SelSim.isChar_width hc).2.2]
+      subst h1
+      simp only [List.length_singleton] at hacc
+      refine ⟨(), _, ?_, trivial, hr', hi'⟩
+      simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+      rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
     · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h2
       exact (throw_bind_ok h2).elim
   | float kf => cases kf <;> exact (throw_bind_ok h2).elim
@@ -703,8 +701,8 @@ theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k)
     obtain rfl : s = 1 := by
       simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
       rw [← hs.1, (SelSim.isChar_width hc).2.2]
-    have hkb : (k.isChar && Mem.keepBytes) = true := by
-      cases hk0 : (k.isChar && Mem.keepBytes) with
+    have hkb : k.isChar = true := by
+      cases hk0 : k.isChar with
       | true => rfl
       | false =>
         simp only [hk0, Bool.false_eq_true, ↓reduceIte] at hst

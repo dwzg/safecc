@@ -3882,7 +3882,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 47d5215fb22f9486658f4fc68b32c6833e69cdfd49cc11c277e2ff8edc1d4952
-body-digest: bc438ae14fa098bc5ee7e26b9485db11b55edc4053c213fd845b0d974f34675f
+body-digest: efe6cdf3a4e3b3161e7937645e9955b23909ee38ed38aed31d562f6595bedd6f
 body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal._sparseCasesOn_2, safecc.Front.Sem.aggVal.match_1
 type:
     safecc.C.DataModel →
@@ -3894,7 +3894,7 @@ body:
       safecc.Front.Sem.aggVal.match_1
         (fun (v : safecc.Front.Sem.SV) (t : safecc.C.CType) => Except safecc.C.UB safecc.Front.Sem.SV) v t
         (fun (bs : List safecc.C.MemByte) (k : safecc.C.IntKind) =>
-          Except.map safecc.Front.Sem.SV.int (safecc.C.Mem.decodeInt dm k (List.take (dm.sizeOf k) (List.drop o bs))))
+          safecc.Front.Sem.decodeSV dm k (List.take (dm.sizeOf k) (List.drop o bs)))
         (fun (bs : List safecc.C.MemByte) (q : safecc.C.Quals) (pointee : safecc.C.CType) =>
           Except.map safecc.Front.Sem.SV.ptr (m.decodePtr (List.take dm.sizeofPointer (List.drop o bs))))
         (fun (bs : List safecc.C.MemByte) (k : safecc.C.FloatKind) =>
@@ -4131,7 +4131,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: f32aaf21e46d607bc3d74d536e93e0a9b21f4e5afb660874d066c0b8a1d83326
-body-digest: bdbe211ed15e012668a3df0ef7fc5d6581713f41622dcd46565c4a4845780a03
+body-digest: f3f056d06ee161e723935246ba20dbb6efee5e67d74adaf75abeead6d08831fc
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -4167,7 +4167,7 @@ body:
               have sp := { fst := p.toPtr, snd := safecc.Front.Sem.szOf dm σ.tags t };
               have __do_jp := fun (__r : Unit) => do
                 let __x ← safecc.Front.Sem.lift (g m2 p.toPtr v)
-                safecc.Front.Sem.qmapM.match_1
+                safecc.Front.Sem.vupd.match_1
                     (fun (x : Prod safecc.Front.Sem.SV safecc.C.Mem) =>
                       Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
                     __x fun (w : safecc.Front.Sem.SV) (m3 : safecc.C.Mem) =>
@@ -4202,7 +4202,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: dd0268821158a56b1e6716099b3480950a5de63770d4b11b6c992642709a787c
-body-digest: 4139b1d5f3703268f63260d441476c5bfba54d5de0d76dcbd9f4296e5c3fba9e
+body-digest: 5bf587dfa76542d75aaa750b5e9f2c0cdd0aee9b01b59a2cf229a2d54b638f68
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -4218,11 +4218,12 @@ body:
       safecc.Front.Sem.ptrAsg.match_4
         (fun (t : safecc.C.CType) => Except safecc.C.UB (Prod safecc.Front.Sem.SV safecc.C.Mem)) t
         (fun (k : safecc.C.IntKind) => do
-          let old ← safecc.Front.Sem.readInt dm m k p
-          let res ← safecc.Front.Sem.arithE dm aop k kr old y.toInt
+          let old ← safecc.Front.Sem.readSV dm m k p
+          let _ ← old.num
+          let res ← safecc.Front.Sem.arithE dm aop k kr old.toInt y.toInt
           have new : Int := dm.convert k res
           let m' ← safecc.Front.Sem.writeInt dm m k p new
-          Except.instMonad.pure { fst := safecc.Front.Sem.SV.int (ite (Eq post Bool.true) old new), snd := m' })
+          Except.instMonad.pure { fst := ite (Eq post Bool.true) old (safecc.Front.Sem.SV.int new), snd := m' })
         (fun (q : safecc.C.Quals) (t' : safecc.C.CType) => do
           let old ← safecc.Front.Sem.readPtr dm m p
           let new ←

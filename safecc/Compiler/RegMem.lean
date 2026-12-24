@@ -22,7 +22,7 @@ open safecc.C (Mem Allocation AllocId Pointer Provenance MemByte AllocKind UB)
 
 /-- The byte that an object of a scalar type and `s` bytes starts with
 (`Interp.freshBytes`). -/
-def startByte (s : Nat) : MemByte := if s != 1 && Mem.keepBytes then .indet else .uninit
+def startByte (s : Nat) : MemByte := if s != 1 then .indet else .uninit
 
 /-- Erase the bytes of an allocation if it is in `R`: it is as it started. -/
 def eraseA (R : AllocId → Bool) (i : AllocId) (a : Allocation) : Allocation :=

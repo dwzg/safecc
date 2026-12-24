@@ -172,48 +172,107 @@ theorem post_old (hs : Sane dm) {k : IntKind} (hk : k ≠ .bool) {old res : Int}
 
 /-! ### Volatile stores -/
 
+/-- A value of the type `k` converted to `k` is itself. -/
+theorem Fits.conv (hs : Sane dm) {k : IntKind} {v : SV} (h : Fits dm (.int k) v) : v.conv dm k = v := by
+  cases v with
+  | int x => exact congrArg SV.int (dm.convert_of_inRange _ _ (hs.width _) h)
+  | byte x t => exact congrArg (SV.byte · t) (dm.convert_of_inRange _ _ (hs.width _) h.2)
+  | _ => cases h
+
+/-- The value of a `return` statement (`retConv`) is converted to the return
+type: one of the type is itself. -/
+theorem retConv_fits (hs : PSane dm) {k : IntKind} {w : SV} (h : Fits dm (.int k) w) : retConv dm (.int k) w = w := by
+  rw [retConv_int]
+  split
+  · exact h.conv hs.sane
+  · rename_i hk
+    obtain ⟨x, rfl, hx⟩ := h.int (by simpa using hk)
+    exact congrArg SV.int (inRange_convert hs hx)
+
+/-- And one that `ptrConvRun` gives is converted as an assignment converts
+it. -/
+theorem retConv_numFor {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {w : SV} {fp : BFoot}
+    (h : qnumFor k r m = .ok (w, m', fp)) : retConv dm (.int k) w = w.conv dm k := by
+  unfold qnumFor at h
+  rw [retConv_int]
+  split at h
+  · rename_i hk; simp only [hk, ↓reduceIte]
+  · rename_i hk
+    simp only [hk, Bool.false_eq_true, ↓reduceIte]
+    obtain ⟨v, -, hn⟩ := qnum_ok h
+    cases v with
+    | byte x t => cases t <;> cases hn; rfl
+    | _ => cases hn; rfl
+
 /-- A volatile write of the core language (§6.7.3p7) to an object of the
-memory, of a value `z` that is `x` in the type of the object, is the store
-`vput`, one access. -/
-theorem volatileStore_ok (hc : ctx.dm = dm) {k k' : IntKind} {m m' : Mem} {p : Pointer} {x z : Int}
-    (hz : dm.convert k z = x) (hx : dm.convert k x = x) (h : vput dm k m p x = .ok m') :
-    volatileStore ctx k p (.int k' z) m = .ok (.int k x, m') := by
-  unfold vput at h
-  obtain ⟨m1, h1, h⟩ := mbind_ok.1 h
-  simp only [pure, Except.pure, Except.ok.injEq] at h
-  subst h
-  unfold writeInt at h1
+memory, of a value `v` of the type of the object, is the store `vasgn`, one
+access. -/
+theorem volatileStore_ok (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {m m' : Mem} {p : Pointer} {v w : SV}
+    (hf : Fits dm (.int k) v) (h : vasgn dm k m p v = .ok (w, m')) :
+    w = v ∧ volatileStore ctx k p (toVal (.int k) v) m = .ok (toVal (.int k) v, m') ∧
+      ∃ m1 e, writeSV dm m k p v = .ok m1 ∧ m' = emitEv m1 e := by
+  unfold vasgn vput at h
+  rw [hf.conv hs] at h
+  obtain ⟨n, hn, h⟩ := mbind_ok.1 h
+  obtain ⟨m2, h1, h⟩ := mbind_ok.1 h
+  obtain ⟨m1, hw, h1⟩ := mbind_ok.1 h1
+  cases h
+  cases h1
+  refine ⟨rfl, ?_, m1, _, hw, rfl⟩
+  have hst := storeVal_sv (ctx := ctx) hc hf hw
+  obtain ⟨x, rfl, hx, hr, hnum, hk⟩ := hf.num hn
   have hd : isDeviceAccess ctx p (dm.sizeOf k) = false := by
-    obtain ⟨id, off, a, hck, -⟩ := storeBytes_ok h1
+    have : ∃ bs, m.storeBytes p bs (dm.sizeOf k) = .ok m1 := by
+      cases v with
+      | int x => exact ⟨_, hw⟩
+      | byte x t => exact ⟨_, hw⟩
+      | _ => cases hf
+    obtain ⟨bs, this⟩ := this
+    obtain ⟨id, off, a, hck, -⟩ := storeBytes_ok this
     obtain ⟨-, -, hp, -⟩ := Mem.check_some hck
     simp [isDeviceAccess, hp]
+  have has : asIntFor k (toVal (.int k) v) m = .ok (x, m) := by
+    cases hc : k.isChar with
+    | true => simp only [asIntFor, hc, ↓reduceIte]; exact Compiler.Kit.asInt_num hnum m
+    | false => rw [hk hc, Compiler.Kit.asIntFor_int]; rfl
+  have hcv : dm.convert k x = x := dm.convert_of_inRange _ _ (hs.width _) hr
+  have htag : convTag k x (toVal (.int k) v) = toVal (.int k) v := by
+    cases v with
+    | int y => cases hx; rfl
+    | byte y t => cases hx; rfl
+    | _ => cases hf
   unfold volatileStore
-  ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, storeVal, h1, Compiler.Kit.asIntFor_int, convTag, hz, hx, emit, emitEv, modify,
-    modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, set, StateT.set, MonadStateOf.set]
-
-theorem vput_small {k : IntKind} {m m' : Mem} {p : Pointer} {x : Int} (hm : Small dm ctx m)
-    (h : vput dm k m p x = .ok m') : Small dm ctx m' := by
-  unfold vput at h
-  obtain ⟨m1, h1, h⟩ := mbind_ok.1 h
-  simp only [pure, Except.pure, Except.ok.injEq] at h
-  subst h
-  exact (hm.store h1).emit _
+  ev_simp [Interp.sizeAlignOf, sizeAlign, hc, hd, has, hcv, htag, hst, hx, emit, emitEv, modify,
+    modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 /-- A volatile store of the core language: a simple assignment to a volatile
-object (§6.5.16.1p2, §6.7.3p7), of a value of any integer type. -/
-theorem QR.vstore (hs : Sane dm) (hc : ctx.dm = dm) {k k' : IntKind} {ce1 ce2 : Expr}
+object (§6.5.16.1p2, §6.7.3p7), of a value converted to its type. -/
+theorem QR.vstore (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Expr}
     {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
-    (h2 : QR dm ctx env ce2 (.int k') r2) :
+    (h2 : QR dm ctx env ce2 (.int k) r2) :
     QR dm ctx env (.vstore k ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 (vasgn dm k)) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m2 m3 hm2 hfv hr => ?_
-  obtain ⟨x, rfl, -⟩ := hfv.int
-  unfold vasgn at hr
-  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
-  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
-  obtain ⟨rfl, rfl⟩ := hr
-  refine ⟨vput_small hm2 hm4, dm.convert_inRange _ _ (hs.width k), ?_⟩
-  have := volatileStore_ok (ctx := ctx) (k' := k') hc (z := x) rfl (convert_convert hs k x) hm4
-  simp only [act, toVal, SV.toInt, this]
+  obtain ⟨rfl, h3, m1, e, hw, rfl⟩ := volatileStore_ok (ctx := ctx) hs hc hfv hr
+  refine ⟨?_, hfv, by simp only [act, h3]⟩
+  refine Small.emit ?_ _
+  cases w with
+  | int x => exact hm2.store hw
+  | byte x t => exact hm2.store hw
+  | _ => cases hfv
+
+/-- A simple assignment to a volatile object converts the value first
+(`vasgn`), as the elaborator does. -/
+theorem vasgn_conv (hs : Sane dm) {k : IntKind} {r1 R : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem}
+    {w : SV} {fp : BFoot} (h : qstore dm σ (.int k) false r1 R (vasgn dm k) m = .ok (w, m', fp)) :
+    ∃ fp', qstore dm σ (.int k) false r1 (qmap R fun _ v => .ok (v.conv dm k)) (vasgn dm k) m = .ok (w, m', fp') := by
+  obtain ⟨p, m1, f1, v, m2, f2, h1, h2, hg, hc, -⟩ := qstore_ok h
+  refine qstore_of h1 (qmap_of h2 rfl) ?_ hc
+  unfold vasgn at hg ⊢
+  obtain ⟨n, hn, hg⟩ := mbind_ok.1 hg
+  have hcc : (v.conv dm k).conv dm k = v.conv dm k := by
+    cases v <;> simp only [SV.conv, SV.toInt, convert_convert hs]
+  rw [hcc, (SV.num_conv hn).2]
+  exact hg
 
 /-! ### Compound assignments -/
 
@@ -239,7 +298,7 @@ def volStore (dm : DataModel) (aop : DataModel.ArithOp) (lk kr : IntKind) (l : E
 def volStoreF (dm : DataModel) (σ : PEnv) (aop : DataModel.ArithOp) (lk kr : IntKind)
     (R1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   qstore dm σ (.int lk) false (noF R1)
-    (qmap (qbfUpd dm aop lk kr (vloadRun dm lk (noF R1)) (noF R2)) fun _ w => .ok (.int (dm.convert lk w.toInt)))
+    (qmap (qbfUpd dm aop lk kr (qnum (vloadRun dm lk (noF R1))) (qnum (noF R2))) fun _ w => .ok (.int (dm.convert lk w.toInt)))
     (vasgn dm lk)
 
 theorem bfOpEV_kind {aop : DataModel.ArithOp} {cur r : EV} {ck kr : IntKind} :
@@ -252,18 +311,20 @@ theorem QR.volStore (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} 
     QR dm ctx env (Sem.volStore dm aop lk kr l r).e (.int lk) (volStoreF dm σ aop lk kr R1 R2) := by
   have h1' : QL dm ctx env l (noF R1) := h1.mono fun _ _ _ _ _ h => noF_ok h
   have h2' : QR dm ctx env r.e (.int kr) (noF R2) := h2.mono fun _ _ _ _ _ h => noF_ok h
-  exact QR.vstore hs hc h1' (QR.toKind hs hc bfOpEV_kind (QR.bfOp hs hc rfl tr (QR.vload hs hc h1') h2'))
+  exact QR.vstore hs hc h1' (QR.toKindI hs hc bfOpEV_kind (QR.bfOpN hs hc rfl tr (QR.vload hs hc h1') h2')
+    fun _ _ _ _ h => qbfUpd_int h)
 
 /-- `volStore` gives what `vupd` does: with `R1` and `R2` as the store finds
 them, the object read once and written once. -/
-theorem volStoreF_of (hs : Sane dm) {aop : DataModel.ArithOp} {lk kr : IntKind}
-    {R1 R2 : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {p y : SV} {w : SV} {f1 f2 : BFoot}
-    (e1 : R1 m = .ok (p, m, f1)) (e2 : ∀ ev, R2 (emitEv m ev) = .ok (y, emitEv m ev, f2))
-    (h : vupd dm lk aop kr false m p.toPtr y = .ok (w, m')) :
-    ∃ old res fp, dm.inRange lk old ∧ (∃ m1, vget dm lk m p.toPtr = .ok (old, m1)) ∧ arithE dm aop lk kr old y.toInt = .ok res ∧ w = .int (dm.convert lk res) ∧
+theorem volStoreF_of (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {lk kr : IntKind}
+    {R1 R2 : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {p y yn : SV} {w : SV} {f1 f2 : BFoot}
+    (hy : y.num = .ok yn) (e1 : R1 m = .ok (p, m, f1)) (e2 : ∀ ev, R2 (emitEv m ev) = .ok (y, emitEv m ev, f2))
+    (h : vupd dm lk aop kr false m p.toPtr yn = .ok (w, m')) :
+    ∃ old res fp, dm.inRange lk old ∧ (∃ v m1, vget dm lk m p.toPtr = .ok (v, m1) ∧ v.toInt = old) ∧
+      arithE dm aop lk kr old yn.toInt = .ok res ∧ w = .int (dm.convert lk res) ∧
       volStoreF dm σ aop lk kr R1 R2 m = .ok (w, m', fp) := by
   unfold vupd at h
-  obtain ⟨⟨old, m1⟩, h1, h⟩ := mbind_ok.1 h
+  obtain ⟨⟨v, m1⟩, h1, h⟩ := mbind_ok.1 h
   obtain ⟨res, h2, h⟩ := mbind_ok.1 h
   obtain ⟨m2, h3, h⟩ := mbind_ok.1 h
   simp only [pure, Except.pure, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h
@@ -271,24 +332,26 @@ theorem volStoreF_of (hs : Sane dm) {aop : DataModel.ArithOp} {lk kr : IntKind}
   have h1' := h1
   unfold vget at h1'
   obtain ⟨x, hx, h1'⟩ := mbind_ok.1 h1'
+  obtain ⟨n, hn, h1'⟩ := mbind_ok.1 h1'
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1'
   obtain ⟨rfl, rfl⟩ := h1'
-  have hin := readInt_inRange hs hx
-  have hv : vloadRun dm lk (noF R1) m = .ok (.int x, emitEv m (.vread p.toPtr.addr (dm.sizeOf lk) x), {}) := by
+  obtain ⟨z, rfl, hz, hin, -, -⟩ := (loadVal_sv (ctx := ctx) hs hc hx).1.num hn
+  have hv : vloadRun dm lk (noF R1) m = .ok (x, emitEv m (.vread p.toPtr.addr (dm.sizeOf lk) x.toInt), {}) := by
     simp [vloadRun, qmapM, noF_of e1, h1, lift, Except.mapError, Except.map, bind, Except.bind, pure, Except.pure]
-  have hu : qbfUpd dm aop lk kr (vloadRun dm lk (noF R1)) (noF R2) m =
-      .ok (.int res, emitEv m (.vread p.toPtr.addr (dm.sizeOf lk) x), BFoot.union {} {}) := by
+  have hu : qbfUpd dm aop lk kr (qnum (vloadRun dm lk (noF R1))) (qnum (noF R2)) m =
+      .ok (.int res, emitEv m (.vread p.toPtr.addr (dm.sizeOf lk) x.toInt), BFoot.union {} {}) := by
     unfold qbfUpd
-    refine qbin_of (qmap_of hv rfl) (qmap_of (noF_of (e2 _)) rfl) ?_ rfl
+    refine qbin_of (qmap_of (qnum_of hv hn) rfl) (qmap_of (qnum_of (noF_of (e2 _)) hy) rfl) ?_ rfl
     simp only [SV.toInt_int]
     unfold arithE at h2
+    rw [hz] at h2
     cases hsh : aop.isShift <;> simp only [hsh, Bool.false_eq_true, ↓reduceIte] at h2 ⊢ <;> rw [h2] <;> rfl
   obtain ⟨fp, hq⟩ := qstore_of (σ := σ) (t := .int lk) (cmp := false) (g := vasgn dm lk) (noF_of e1)
     (qmap_of (g := fun _ w => .ok (.int (dm.convert lk w.toInt))) hu rfl)
     (w := .int (dm.convert lk res)) (m3 := m2)
-    (by simp [vasgn, SV.toInt, convert_convert hs, h3, bind, Except.bind, pure, Except.pure])
+    (by simp [vasgn, SV.num, SV.conv, SV.toInt_int, convert_convert hs, h3, bind, Except.bind, pure, Except.pure])
     (by simp [qchk, BFoot.clash, BFoot.union, hits])
-  exact ⟨x, res, fp, hin, ⟨_, h1⟩, h2, rfl, hq⟩
+  exact ⟨_, res, fp, hin, ⟨x, _, h1, hz⟩, by rw [← hz]; exact h2, rfl, hq⟩
 
 /-- The value of the right operand kept in the implementation's object and
 read back (§6.3.1.3): no integer type is wider than `unsigned long long`. -/
@@ -377,7 +440,7 @@ theorem qvupd_ok {stash : Option Pointer} {lk kr : IntKind} {aop : DataModel.Ari
 its value is the old one (§6.5.2.4p2). -/
 theorem vupd_post {k kr : IntKind} {aop : DataModel.ArithOp} {m m' : Mem} {p : Pointer} {y w : SV}
     (h : vupd dm k aop kr true m p y = .ok (w, m')) :
-    ∃ w', vupd dm k aop kr false m p y = .ok (w', m') ∧ ∃ m1 old, vget dm k m p = .ok (old, m1) ∧ w = .int old := by
+    ∃ w', vupd dm k aop kr false m p y = .ok (w', m') ∧ ∃ m1 old, vget dm k m p = .ok (old, m1) ∧ w = .int old.toInt := by
   unfold vupd at h ⊢
   obtain ⟨⟨old, m1⟩, h1, h⟩ := mbind_ok.1 h
   obtain ⟨res, h2, h⟩ := mbind_ok.1 h
@@ -400,7 +463,7 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
       R2 = fun m => .ok (.int 1, m, {}))
     (he : volatileOnce aop post lk l r st s = .ok (v, s')) :
     s' = s ∧ v = { e := v.e, t := .int lk } ∧
-      QR dm ctx env v.e (.int lk) (qvupd dm σ (if st then some ps else none) lk aop kr post R1 R2) := by
+      QR dm ctx env v.e (.int lk) (qvupd dm σ (if st then some ps else none) lk aop kr post R1 (qnum R2)) := by
   obtain ⟨rfl, core, hcore, rfl⟩ := volatileOnce_eq ha tl tr hps he
   refine ⟨rfl, rfl, ?_⟩
   cases st with
@@ -414,8 +477,9 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
       refine hw.mono fun m hm w m' fp h => ?_
       obtain ⟨y, m1, fr, m2, p, fl, e1, -, e2, e3, e4⟩ := qvupd_ok q1 h
       obtain rfl := e2 rfl
-      obtain ⟨rfl, e5⟩ := hq _ _ _ _ e1
-      obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) hs.sane e3 (fun ev => e5 _ (Reads.emit _ ev _)) e4
+      obtain ⟨u, hu, hn⟩ := qnum_ok e1
+      obtain ⟨rfl, e5⟩ := hq _ _ _ _ hu
+      obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) hs.sane hc hn e3 (fun ev => e5 _ (Reads.emit _ ev _)) e4
       exact ⟨fp', e6⟩
     | true =>
       obtain ⟨-, hkb, ⟨add, hadd⟩, rfl, rfl⟩ := hpost rfl
@@ -427,16 +491,30 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
       have hwn : QR dm ctx env (volStore dm aop lk .int l.e r).e (.int lk)
           (noF (volStoreF dm σ aop lk .int R1 fun m => .ok (.int 1, m, {}))) :=
         hw.mono fun _ _ _ _ _ h => noF_ok h
-      have hb := QR.toKind (k := lk) hs.sane hc bfOpEV_kind
-        (QR.bfOp (aop := if add then .sub else .add) hs.sane hc rfl tr hwn hr1)
+      have hi1 : ∀ m v m' f, noF (volStoreF dm σ aop lk .int R1 fun m => .ok (.int 1, m, {})) m = .ok (v, m', f) →
+          ∃ x, v = .int x := by
+        intro m v m' f h
+        obtain ⟨f', h⟩ := noF_ok h
+        obtain ⟨_, _, _, u, _, _, _, h2, h3, -⟩ := qstore_ok h
+        obtain ⟨_, _, h2⟩ := qmap_ok h2
+        cases h2
+        unfold vasgn at h3
+        obtain ⟨_, _, h3⟩ := mbind_ok.1 h3
+        obtain ⟨_, _, h3⟩ := mbind_ok.1 h3
+        cases h3
+        exact ⟨_, rfl⟩
+      have hb := QR.toKindI (k := lk) hs.sane hc bfOpEV_kind
+        (QR.bfOp (aop := if add then .sub else .add) hs.sane hc rfl tr hwn hr1 hi1 (fun m v m' f h => by
+          obtain ⟨f', h⟩ := noF_ok h; cases h; exact ⟨_, rfl⟩)) fun _ _ _ _ h => qbfUpd_int h
       refine hb.mono fun m hm w m' fp h => ?_
       obtain ⟨y, m1, fr, m2, p, fl, e1, -, e2, e3, e4⟩ := qvupd_ok q1 h
       obtain rfl := e2 rfl
-      obtain ⟨rfl, e5⟩ := hq _ _ _ _ e1
+      have e1 : (.ok (.int 1, m, {}) : Except Err (SV × Mem × BFoot)) = .ok (y, m2, fr) := e1
       cases e1
+      have e5 := (hq m (.int 1) m {} rfl).2
       obtain ⟨w', e4', m3, old, eo, rfl⟩ := vupd_post e4
-      obtain ⟨old', res, fp', hin, ⟨_, eo'⟩, har, rfl, e6⟩ := volStoreF_of (σ := σ)
-        (R2 := fun m => .ok (.int 1, m, {})) hs.sane e3 (fun ev => e5 _ (Reads.emit _ ev _)) e4'
+      obtain ⟨old', res, fp', hin, ⟨_, _, eo', rfl⟩, har, rfl, e6⟩ := volStoreF_of (σ := σ)
+        (R2 := fun m => .ok (.int 1, m, {})) hs.sane hc rfl e3 (fun ev => e5 _ (Reads.emit _ ev _)) e4'
       rw [eo] at eo'
       cases eo'
       simp only [SV.toInt_int] at har
@@ -444,7 +522,7 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
       obtain ⟨r1, g1, g2⟩ := post_old hs.sane hkb hin har
       have hu : qbfUpd dm (if add then .sub else .add) lk .int
           (noF (volStoreF dm σ aop lk .int R1 fun m => .ok (.int 1, m, {})))
-          (noF fun m => .ok (.int 1, m, {})) m2 = .ok (.int r1, m', BFoot.union {} {}) := by
+          (noF fun m => .ok (.int 1, m, {})) m = .ok (.int r1, m', BFoot.union {} {}) := by
         unfold qbfUpd
         refine qbin_of (qmap_of (noF_of e6) rfl) (qmap_of (noF_of (r := fun m => .ok (.int 1, m, {})) rfl) rfl) ?_ rfl
         have hns : (if add = true then DataModel.ArithOp.sub else .add).isShift = false := by cases add <;> rfl
@@ -461,8 +539,9 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
     intro m hm w m' fp h
     obtain ⟨y, m1, fr, m2, p, fl, e1, e2, -, e3, e4⟩ := qvupd_ok q1 h
     replace e2 := e2 ps rfl
-    obtain ⟨hfy, hm1, N0, hN0⟩ := h2 m hm _ _ _ e1
-    obtain ⟨y, rfl, hy⟩ := hfy.int
+    obtain ⟨u, hu, hn⟩ := qnum_ok e1
+    obtain ⟨hfy, hm1, N0, hN0⟩ := h2 m hm _ _ _ hu
+    obtain ⟨y, rfl, -, hy, hnum, hnk⟩ := hfy.num hn
     have hm2 := hm1.storeW e2
     have hz : readInt dm m2 .ullong ps = .ok (dm.convert .ullong y) := by
       have hr := dm.convert_inRange .ullong y (hs.sane.width _)
@@ -481,13 +560,13 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
     have hq : QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr {}) :=
       QR.stashed hs.sane hc (hcore rfl) kr {}
     have hw := QR.volStore (σ := σ) (aop := aop) (lk := lk) hs.sane hc h1 (show (stashedEV core kr).t = .int kr from rfl) hq
-    obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) (R2 := qstashed dm ps kr {}) (f2 := {}) hs.sane e3
+    obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) (R2 := qstashed dm ps kr {}) (f2 := {}) (y := .int y) hs.sane hc rfl e3
       (fun ev => by
         have : readInt dm (emitEv m2 ev) .ullong ps = readInt dm m2 .ullong ps := rfl
         simp only [qstashed, this, hz, lift, Except.mapError, bind, Except.bind, pure, Except.pure,
           stashed_back hs hy]) e4
     obtain ⟨g1, g2, N', hN'⟩ := hw m2 hm2 _ _ _ e6
-    exact ⟨g1, g2, evalRv_stash hs.sane hc (hcore rfl) hm (fun f hf => by simpa [toVal, SV.toInt] using hN0 f hf)
+    exact ⟨g1, g2, evalRv_stash hs.sane hc (hcore rfl) hm hm1.2.2.1 hnum hnk hN0
       e2 hz hN'⟩
 
 /-- The elaborator on a compound assignment, `++` or `--` of a volatile
@@ -590,7 +669,7 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
   refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
   rw [← e2]
-  simpa [qrun, qval, hop, haop, hpl, hpr, hvt, kindOfCl] using hx
+  simpa [qrun, qval, qrun_qconvN, hop, haop, hpl, hpr, hvt, kindOfCl] using hx
 
 /-- **`++E`, `--E`, `E++` and `E--` for a volatile object of integer type**
 (§6.5.3.1p2, §6.5.2.4p2, §6.7.3p7), if the elaborator is right for `E`:

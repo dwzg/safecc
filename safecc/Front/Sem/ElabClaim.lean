@@ -424,8 +424,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine ⟨hsm, N, fun f hf => ?_⟩
             have e1 : retConv dm σ.ret w = w := by
               rcases hrt : σ.ret with _ | ik | fk | _ | _ | _ | _ <;> rw [hrt] at hfl hfit <;> try (cases hfl; done)
-              · obtain ⟨x, rfl, hx⟩ := hfit.int
-                simp [retConv, SV.toInt, inRange_convert hs hx]
+              · exact retConv_fits hs hfit
               · obtain ⟨b, rfl, hb⟩ := hfit.flt
                 simp [retConv, SV.toBits, Nat.mod_eq_of_lt hb]
             rw [e1]
@@ -443,16 +442,12 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rw [hvt] at tv hr
             refine ⟨hσ _ rfl (k1.skeeps ha.tyAg), agreeL_retv ?_,
               k1.news.congr fun nm => by simp [statsS]⟩
-            have hq2 := QR.toKind (k := k) hs.sane hc tv hr
+            have hq2 := QR.toKindC (k := k) hs.sane hc tv hr
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'
-            rw [ptrConvRun_nptr _ (vt := cl.vt) (by rw [hq]; rfl) (by rw [hvt]; rfl) (by simp)] at hw'
-            obtain ⟨hfit, -, -⟩ := hr m hm w m' fp hw'
-            cases w with
-            | int x =>
-              obtain ⟨-, hsm, N, hN⟩ := hq2 m hm _ m' fp (qmap_of hw' rfl)
-              exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
-            | _ => cases hfit
+            rw [ptrConvRun_int _ (by rw [hq, Option.map_some, hvt])] at hw'
+            obtain ⟨-, hsm, N, hN⟩ := hq2 m hm _ m' fp (qmap_of hw' rfl)
+            exact ⟨hsm, N, fun f hf => by rw [hrt, retConv_numFor hw']; exact hN f hf⟩
           · -- a null pointer constant (§6.3.2.3p3)
             rw [hvt] at tv hr
             rw [hrt] at h3
@@ -462,7 +457,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             refine fun m hm w m' fp hw' => ?_
             have hmap : (qty dm σ e).map Cl.vt = some cl.vt := by rw [hq]; rfl
             rw [hvt] at hmap
-            rw [hrt, ptrConvRun_int _ hmap] at hw'
+            rw [hrt, ptrConvRun_nullc _ hmap] at hw'
             obtain ⟨-, hsm, N, hN⟩ := ev3 m hm _ m' fp (qmap_of hw' rfl)
             exact ⟨hsm, N, fun f hf => by rw [hrt]; exact hN f hf⟩
           · -- a pointer, converted as if by assignment (§6.8.6.4p3, §6.5.16.1p1)
@@ -495,7 +490,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               k1.news.congr fun nm => by simp [statsS]⟩
             refine fun m hm w m' fp hw' => ?_
             rw [hrt] at hw'
-            rw [ptrConvRun_nptr _ (vt := cl.vt) (by rw [hq]; rfl) (by rw [hvt]; rfl) (by simp)] at hw'
+            rw [ptrConvRun_nptr _ (vt := cl.vt) (by rw [hq]; rfl) (by rw [hvt]; rfl) (by simp) (by simp)] at hw'
             obtain ⟨hfw, hsm, N, hN⟩ := hr m hm w m' fp hw'
             refine ⟨hsm, N, fun f hf => ?_⟩
             cases w with

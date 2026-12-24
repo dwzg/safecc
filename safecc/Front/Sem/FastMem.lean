@@ -324,11 +324,13 @@ theorem apart_eq (m : FMem) (base size : Nat) : apart m.allocs m.live base size 
     | some a =>
       exact h a.a.slot (List.mem_map.2 ⟨a.a, List.mem_iff_getElem?.2 ⟨i, by rw [mem_get, ha]; rfl⟩, rfl⟩)
 
-/-- `Mem.alloc` of an object without contents: the memory then, the
-identity of the allocation and its base. -/
-def alloc (m : FMem) (size align : Nat) : Option (FMem × Nat × Nat) :=
+/-- `Mem.alloc` of an object without contents, whose bytes a character type
+may read if `ind` (`Interp.freshBytes`): the memory then, the identity of the
+allocation and its base. -/
+def alloc (m : FMem) (size align : Nat) (ind : Bool) : Option (FMem × Nat × Nat) :=
   match m with
   | ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ =>
+    let fill : MemByte := if ind && size != 0 then .indet else .uninit
     let size := max size 1
     let align := max align 1
     let base := (low allocs live (top / 16 * 16) - size - 1) / 16 * 16
@@ -336,7 +338,7 @@ def alloc (m : FMem) (size align : Nat) : Option (FMem × Nat × Nat) :=
     then
       let a : FAlloc :=
         { kind := .object, base, size, live := true, readOnly := false, exposed := false,
-          bytes := Array.replicate size .uninit }
+          bytes := Array.replicate size fill }
       -- the size first, so that nothing holds the array when it grows
       let id := allocs.size
       some (⟨allocs.push a, id :: live, limit, events, top, code, frames, floor, fun i b hb hl => by
@@ -349,19 +351,30 @@ def alloc (m : FMem) (size align : Nat) : Option (FMem × Nat × Nat) :=
 theorem map_ite {α β : Type} {c : Prop} [Decidable c] (f : α → β) (a : α) :
     Option.map f (if c then some a else none) = if c then some (f a) else none := by split <;> rfl
 
-theorem alloc_eq (m : FMem) (size align : Nat) :
-    m.mem.alloc .object size align false = (m.alloc size align).map fun r => (r.1.mem, r.2.1) := by
+theorem fill_eq (size : Nat) (ind : Bool) :
+    ((if ind then List.replicate size MemByte.indet else []) ++ List.replicate (max size 1) MemByte.uninit).take (max size 1) =
+      List.replicate (max size 1) (if ind && size != 0 then MemByte.indet else MemByte.uninit) := by
+  cases ind with
+  | false => simp
+  | true =>
+    cases size with
+    | zero => simp
+    | succ n => simp [show max (n + 1) 1 = n + 1 by omega]
+
+theorem alloc_eq (m : FMem) (size align : Nat) (ind : Bool) :
+    m.mem.alloc .object size align false (if ind then List.replicate size .indet else []) =
+      (m.alloc size align ind).map fun r => (r.1.mem, r.2.1) := by
   have h1 := m.low_eq m.top
   have h2 := fun b n => m.apart_eq b n
   obtain ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ := m
   dsimp only at h1 h2
-  simp only [alloc, Mem.alloc, Mem.fits, h1, h2, List.nil_append]
+  simp only [alloc, Mem.alloc, Mem.fits, h1, h2, fill_eq]
   refine Eq.trans ?_ (map_ite _ _).symm
   simp only [mem, Placement.stack, Array.toList_push, List.map_append, List.map_cons, List.map_nil, FAlloc.a,
-    Array.toList_replicate, List.length_map, Array.length_toList, List.take_replicate, Nat.min_self]
+    Array.toList_replicate, List.length_map, Array.length_toList]
   rfl
 
-theorem alloc_base {m m' : FMem} {size align id base : Nat} (h : m.alloc size align = some (m', id, base)) :
+theorem alloc_base {m m' : FMem} {size align id base : Nat} {ind : Bool} (h : m.alloc size align ind = some (m', id, base)) :
     m'.mem.allocs[id]!.base = base := by
   obtain ⟨allocs, live, limit, events, top, code, frames, floor, has⟩ := m
   simp only [alloc] at h

@@ -209,7 +209,7 @@ def Exact : CType → Value → Prop
 /-- An integer that fits a register, with or without a byte, is read as it
 was stored (§6.2.6.1p4). -/
 theorem roundtrip_int {c : Ctx Stmt} (hd : c.dm = .ilp32) {k : IntKind} {w : Value}
-    (hw : (∃ x, w = .int k x ∧ DataModel.ilp32.inRange k x) ∨ (k.isChar && Mem.keepBytes) = true ∧
+    (hw : (∃ x, w = .int k x ∧ DataModel.ilp32.inRange k x) ∨ k.isChar = true ∧
       (w = .byte k 0 .indet ∨ ∃ x i, w = .byte k x (.prov i) ∧ DataModel.ilp32.inRange k x)) :
     ∃ bs, bs.length = DataModel.ilp32.sizeOf k ∧ ∀ m : Mem,
       encodeVal c (.int k) (DataModel.ilp32.sizeOf k) w m = .ok (bs, m) ∧ decodeVal c (.int k) bs m = .ok (w, m) := by
@@ -233,7 +233,7 @@ theorem roundtrip_int {c : Ctx Stmt} (hd : c.dm = .ilp32) {k : IntKind} {w : Val
           rcases this with rfl | rfl <;> rfl
         · exact Mem.decodeInt_encodeInt _ _ _ hb (width_pos k) hr
       rw [Compiler.Kit.decodeIntVal_encodeInt, this]; rfl
-  · have hkc : k.isChar = true := (Bool.and_eq_true _ _ ▸ hkb : _ ∧ _).1
+  · have hkc : k.isChar = true := hkb
     have henc : ∀ x t m, encodeVal c (.int k) (DataModel.ilp32.sizeOf k) (.byte k x t) m =
         .ok ([Mem.tagByte x t], m) := fun x t m => by simp only [encodeVal, hkb, ite_true]; rfl
     have hl : ∀ b : MemByte, [b].length = DataModel.ilp32.sizeOf k := fun b => (isChar_size hkc).symm
@@ -312,11 +312,11 @@ theorem roundtrip' (hc : CtxR used gs ctx ctx') {t : CType} {f : AllocId → All
       cases tg with
       | prov i =>
         obtain ⟨hkb, hr, -, rfl⟩ := hv
-        rw [ite_eq_right (by rw [isChar_wide (Bool.and_eq_true _ _ ▸ hkb : _ ∧ _).1]; decide)]
+        rw [ite_eq_right (by rw [isChar_wide hkb]; decide)]
         exact roundtrip_int hc.tc.dm (.inr ⟨hkb, .inr ⟨x, _, rfl, hr⟩⟩)
       | indet =>
         obtain ⟨hkb, h⟩ := hv
-        rw [ite_eq_right (by rw [isChar_wide (Bool.and_eq_true _ _ ▸ hkb : _ ∧ _).1]; decide)]
+        rw [ite_eq_right (by rw [isChar_wide hkb]; decide)]
         rcases h with rfl | ⟨y, hr, rfl | ⟨i, rfl⟩⟩
         · exact roundtrip_int hc.tc.dm (.inr ⟨hkb, .inl rfl⟩)
         · exact roundtrip_int hc.tc.dm (.inl ⟨y, rfl, hr⟩)

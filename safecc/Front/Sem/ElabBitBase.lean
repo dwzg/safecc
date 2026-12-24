@@ -681,19 +681,21 @@ theorem bfStoreBytes_prov {q p : Pointer} {bit w U : Nat} {k : IntKind} (hne : p
 /-- The core simple assignment of an integer (§6.5.16.1p2): the value
 stored, read again (§6.5.16p3). -/
 theorem evalRv_assign_int (hc : ctx.dm = dm) {k k' : IntKind} {e1 e2 : Expr} {f : Nat}
-    {m m2 m3 : Mem} {p : Pointer} {x y : Int}
+    {m m2 m3 : Mem} {p : Pointer} {x y : Int} (hwf : m2.WF)
     (h1 : evalLv ctx env f e1 m = .ok (p, m)) (h2 : evalRv ctx env f e2 m = .ok (.int k' x, m2))
     (h3 : writeInt dm m2 k p (dm.convert k x) = .ok m3) (h4 : readInt dm m3 k p = .ok y) :
     evalRv ctx env (f + 1) (.assign (.int k) e1 e2) m = .ok (.int k y, m3) := by
   rw [evalRv]
   unfold readInt at h4
   unfold writeInt at h3
-  cases h5 : m3.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
-  | error u => simp [h5, bind, Except.bind] at h4
-  | ok bs =>
-    simp only [h5, bind, Except.bind] at h4
-    ev_simp [h1, h2, assignVal, storeVal, loadVal, Interp.sizeAlignOf, sizeAlign, hc, h3, h5, h4,
-      set, StateT.set, MonadStateOf.set]
+  have h5 := Mem.load_store_same hwf h3
+  rw [show (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)).length = dm.sizeOf k by
+    simp [Mem.encodeInt, Mem.leBytes_length]] at h5
+  simp only [h5, bind, Except.bind] at h4
+  have hd : decodeIntVal dm k (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)) = .ok (.int k y) := by
+    rw [Compiler.Kit.decodeIntVal_encodeInt, h4]; rfl
+  ev_simp [h1, h2, assignVal, storeVal, loadVal, Interp.sizeAlignOf, sizeAlign, hc, h3, h5, hd,
+    set, StateT.set, MonadStateOf.set]
 
 /-- The new value of byte `i` of a bit-field (`Elab.bitStores`), from the
 bits `us` and, where the byte holds other bits, the byte as it is. -/
@@ -833,7 +835,7 @@ theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     rw [convert_uchar]; exact Int.emod_eq_of_lt (by omega) (by omega)
   have hrv' : evalRv ctx env f (bfByteRhs dm lv us bit w i) M =
       .ok (.int .uchar (bfByte bit w i U.toNat old.toNat : Int), M) := hrv
-  exact ⟨_, evalRv_assign_int hc hlv hrv' (by rw [hconv]; exact hw) hz⟩
+  exact ⟨_, evalRv_assign_int hc hM.2.2.1 hlv hrv' (by rw [hconv]; exact hw) hz⟩
 
 theorem evalRv_comma {a b : Expr} {f : Nat} {m m1 m2 : Mem} {v1 v2 : Value}
     (h1 : evalRv ctx env f a m = .ok (v1, m1)) (h2 : evalRv ctx env f b m1 = .ok (v2, m2)) :
@@ -845,6 +847,13 @@ theorem evalRv_castInt (hc : ctx.dm = dm) {ce : Expr} {src : CType} {k k' : IntK
     evalRv ctx env (f + 1) (.cast src (.int k) ce) m = .ok (.int k (dm.convert k x), m2) := by
   rw [evalRv]
   ev_simp [h, Interp.castVal, hc]
+
+/-- `evalRv_castInt`, where the value may carry a byte. -/
+theorem evalRv_castNum (hc : ctx.dm = dm) {ce : Expr} {src : CType} {k : IntKind} (hk : k.isChar = false) {f : Nat}
+    {m m2 : Mem} {w : Value} {x : Int} (hw : w.num? = some x) (h : evalRv ctx env f ce m = .ok (w, m2)) :
+    evalRv ctx env (f + 1) (.cast src (.int k) ce) m = .ok (.int k (dm.convert k x), m2) := by
+  rw [evalRv]
+  simp only [bind, StateT.bind, h, Except.bind, act, Compiler.Kit.castVal_num hk hw, hc]
 
 theorem bfStoreBytes_prefix {q : Pointer} {bit w U : Nat} {m : Mem} :
     ∀ {n : Nat} {m' : Mem}, bfStoreBytes dm q bit w U m n = .ok m' → ∀ i, i ≤ n →
@@ -908,9 +917,9 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
     {bit w : Nat} {k : IntKind} (hk : bfType k = true) (hw0 : 0 < w) (hwk : w ≤ dm.width k)
     (hsw : bit % 8 + w ≤ dm.width .uint)
     (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
-    {ve : Expr} {m m2 m3 m4 : Mem} {k' : IntKind} {x y : Int} (hm : Small dm ctx m)
+    {ve : Expr} {m m2 m3 m4 : Mem} {w0 : Value} {x y : Int} (hw : w0.num? = some x) (hm : Small dm ctx m)
     (hm2 : Small dm ctx m2)
-    (hv : ∃ N, ∀ f, N ≤ f → evalRv ctx env f ve m = .ok (.int k' x, m2))
+    (hv : ∃ N, ∀ f, N ≤ f → evalRv ctx env f ve m = .ok (w0, m2))
     (h3 : writeInt dm m2 .ullong ps (dm.convert .ullong x) = .ok m3)
     (h3r : readInt dm m3 .ullong ps = .ok y)
     (h4 : bfStoreBytes dm Q bit w (bfBits w (dm.convert k y) * 2 ^ (bit % 8)).toNat m3
@@ -935,7 +944,8 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
     | ok z =>
       simp only [h, Except.map, Except.ok.injEq] at hv
       subst hv
-      simp only [Except.bind, SV.toPtr_ptr, h, Except.map, SV.toInt]
+      simp only [Except.bind, SV.toPtr_ptr, readSV_plain (show IntKind.isChar .ullong = false from rfl), h,
+        Except.map, SV.convTo_int]
   have hr0 : ∀ m x, R0 m = .ok x → dm.inRange k x := by
     intro m x h
     simp only [R0] at h
@@ -1029,8 +1039,8 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
   obtain ⟨g, rfl⟩ : ∃ g, f = g + 3 := ⟨f - 3, by omega⟩
   obtain ⟨q, hq, hlv⟩ := hN0 (g + 1) (by omega) m hm _ rfl
   cases hq
-  have hcast := evalRv_castInt (src := .int k) (k := .ullong) hc (hNv g (by omega))
-  have hset := evalRv_assign_int hc hlv hcast (by rw [hcc]; exact h3) h3r
+  have hcast := evalRv_castNum (src := .int k) (k := .ullong) hc rfl hw (hNv g (by omega))
+  have hset := evalRv_assign_int hc hm2.2.2.1 hlv hcast (by rw [hcc]; exact h3) h3r
   exact evalRv_comma hset (by rw [List.range_eq_range']; exact hN3 (g + 2) (by omega))
 
 
@@ -1312,8 +1322,7 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     have hM' := bfStoreBytes_small hm3 hM
     obtain ⟨N, hN⟩ := hve
     have hX := (hN N (Nat.le_refl _) M hM' (.int X) (by simp only [hyM i M hM, hG])).1
-    obtain ⟨z, hz, hin⟩ := hX.int
-    cases hz
+    have hin : dm.inRange b.kind X := hX
     simp [R1, RV, hyM i M hM, hG, hin, Except.bind, Except.map]
   -- the value read, from the scratch object, at the end
   have hlast : REv dm ctx env (.cast (.int .ullong) (.int rk) (.load (.int .ullong) (.var core)))
@@ -1325,7 +1334,8 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     | ok z =>
       simp only [h, Except.map, Except.ok.injEq] at hv
       subst hv
-      simp only [Except.bind, SV.toPtr_ptr, h, Except.map, SV.toInt]
+      simp only [Except.bind, SV.toPtr_ptr, readSV_plain (show IntKind.isChar .ullong = false from rfl), h,
+        Except.map, SV.convTo_int]
   have hy4 : readInt dm m4 .ullong ps = .ok y := hyM _ _ h4
   obtain ⟨NL, hNL⟩ := hlast
   have hlast' : ∃ N, ∀ f, N ≤ f → evalRv ctx env f
@@ -1346,7 +1356,7 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
   obtain ⟨q, hq, hlv⟩ := hN0 (g + 1) (by omega) m hm _ rfl
   cases hq
   have hcast := evalRv_castInt (src := .int rk) (k := .ullong) hc (hNv g (by omega))
-  have hset := evalRv_assign_int hc hlv hcast (by rw [hcc]; exact h3) h3r
+  have hset := evalRv_assign_int hc hm2.2.2.1 hlv hcast (by rw [hcc]; exact h3) h3r
   exact evalRv_comma hset (by
     unfold bfBytesExpr
     rw [List.range_eq_range']
@@ -1569,7 +1579,7 @@ theorem Reads.lconv {m M : Mem} {rd : List Span} {c : Option Cl} {v : SV} (h : R
   | int k =>
     have hl := h.load (v.toPtr, szOf dm σ.tags (.int k)) (hs _ (by simp [rdOf])) v.toPtr (dm.sizeOf k)
       (dm.sizeOf k) rfl (Nat.le_refl _) (by simp [szOf, sizeAlign])
-    simp only [Sem.lconv, readInt, hl]
+    simp only [Sem.lconv, readSV, hl]
   | pointer q' t' =>
     have hl := h.load (v.toPtr, szOf dm σ.tags (.pointer q' t')) (hs _ (by simp [rdOf])) v.toPtr
       dm.sizeofPointer dm.sizeofPointer rfl (Nat.le_refl _) (by simp [szOf, sizeAlign])

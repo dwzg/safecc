@@ -29,13 +29,13 @@ a number there. `f` gives the counterparts of the `n` allocations there
 are. -/
 def VR (f : AllocId → AllocId) (n : Nat) : Value → Value → Prop
   | .int k x, w => DataModel.ilp32.inRange k x ∧ if wide .ilp32 k then HR (pr (rep x)) w else
-      w = .int k x ∨ (k.isChar && Mem.keepBytes) = true ∧ ∃ i, w = .byte k x (.prov i)
+      w = .int k x ∨ k.isChar = true ∧ ∃ i, w = .byte k x (.prov i)
   | .ptr p, w => ∃ q, w = .ptr q ∧ PtrR f n p q
   | .agg bs, w => ∃ cs, w = .agg cs ∧ BsR f n bs cs
   | .void, w => w = .void
   | .missing, w => w = .missing
-  | .byte k x (.prov i), w => (k.isChar && Mem.keepBytes) = true ∧ DataModel.ilp32.inRange k x ∧ i < n ∧ w = .byte k x (.prov (f i))
-  | .byte k _ .indet, w => (k.isChar && Mem.keepBytes) = true ∧
+  | .byte k x (.prov i), w => k.isChar = true ∧ DataModel.ilp32.inRange k x ∧ i < n ∧ w = .byte k x (.prov (f i))
+  | .byte k _ .indet, w => k.isChar = true ∧
       (w = .byte k 0 .indet ∨ ∃ y, DataModel.ilp32.inRange k y ∧ (w = .int k y ∨ ∃ i, w = .byte k y (.prov i)))
 
 /-- The value has the type `t`, if it is an integer type (§6.2.5p17). -/
@@ -472,9 +472,9 @@ theorem decodeIntVal_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {bs c
       obtain ⟨vs, h1, h2, -, h4⟩ := decodeInt_ok hx
       exact ⟨h2, h4 cs (hb.values h1)⟩
   unfold decodeIntVal at h ⊢
-  by_cases hc : (k.isChar && Mem.keepBytes) = true
+  by_cases hc : k.isChar = true
   · rw [ite_eq_left hc] at h ⊢
-    have hch : k.isChar = true := (Bool.and_eq_true _ _ ▸ hc).1
+    have hch : k.isChar = true := hc
     have hnb : k ≠ .bool := by rintro rfl; cases hch
     rw [isChar_size hch] at hl
     have hl' := hb.len.trans hl
@@ -777,23 +777,21 @@ theorem encode_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true)
         rw [ite_eq_right hk]
         rcases hw with rfl | ⟨hk', i, rfl⟩
         · exact ⟨_, rfl, by rw [hd, hd']; exact (Plain.refl_int s _).bsR⟩
-        · obtain ⟨hk1, hk2⟩ := Bool.and_eq_true _ _ ▸ hk'
-          have hkc := hch hk1
+        · have hkc := hch hk'
           have hs1 : s = 1 := by
             simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
             exact hs.1.symm.trans (isChar_size hkc)
           subst hs1
           rw [hd, encodeInt_char hkc]
-          have hkb : (k.isChar && Mem.keepBytes) = true := by rw [hkc, hk2]; rfl
-          refine ⟨[Mem.tagByte x (.prov i)], by simp only [encodeVal, hkb, ite_true]; rfl, rfl, fun j => ?_⟩
+          refine ⟨[Mem.tagByte x (.prov i)], by simp only [encodeVal, hkc, ite_true]; rfl, rfl, fun j => ?_⟩
           cases j with
           | zero => exact ⟨_, rfl⟩
           | succ j => trivial
     | byte k' x tg =>
-      by_cases hkb : (k.isChar && Mem.keepBytes) = true
+      by_cases hkb : k.isChar = true
       · simp only [encodeVal, hkb, ite_true] at h
         cases h
-        have hkc : k.isChar = true := (Bool.and_eq_true _ _ ▸ hkb).1
+        have hkc := hkb
         refine ⟨rfl, ?_⟩
         rw [ty_int, ite_eq_right (by rw [isChar_wide hkc]; decide)]
         have h1 : ∀ {c d : MemByte}, YO f n (some c) (some d) → BsR f n [c] [d] := fun hy => ⟨rfl, fun j => by

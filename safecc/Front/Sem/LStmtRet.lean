@@ -25,11 +25,21 @@ function (§6.2.1p4, §6.8.6.4p3). -/
 
 /-- The value a `return` statement returns, converted to the return type
 `rt` (§6.8.6.4p3, §6.3.1.3): for an integer type, an integer in range of
-it; for a pointer type, a pointer. -/
+it, which carries a byte only for a character type; for a pointer type, a
+pointer. -/
 theorem fits_retConv {rt : CType} {w : SV} :
-    (∀ k, rt = .int k → 0 < dm.width k → ∃ x, retConv dm rt w = .int x ∧ dm.inRange k x) ∧
+    (∀ k, rt = .int k → 0 < dm.width k → ∃ x,
+      (retConv dm rt w = .int x ∨ k.isChar = true ∧ ∃ t, retConv dm rt w = .byte x t) ∧ dm.inRange k x) ∧
     (∀ q t, rt = .pointer q t → ∃ p, retConv dm rt w = .ptr p) :=
-  ⟨fun k hk hw => hk ▸ ⟨_, rfl, dm.convert_inRange k _ hw⟩, fun _ _ ht => ht ▸ ⟨_, rfl⟩⟩
+  ⟨fun k hk hw => by
+    subst hk
+    rw [retConv_int]
+    split
+    · rename_i hc
+      cases w <;> first
+        | exact ⟨_, .inl rfl, dm.convert_inRange k _ hw⟩
+        | exact ⟨_, .inr ⟨hc, _, rfl⟩, dm.convert_inRange k _ hw⟩
+    · exact ⟨_, .inl rfl, dm.convert_inRange k _ hw⟩, fun _ _ ht => ht ▸ ⟨_, rfl⟩⟩
 
 /-- An execution that ends by a `return` with a value gives the value
 converted to the return type `rt` (§6.8.6.4p3). -/
