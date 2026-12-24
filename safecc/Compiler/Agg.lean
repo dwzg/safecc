@@ -15,7 +15,10 @@ see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
   slots keep holding struct values.
 * **Kinds.** For every node, the analysis gives every location a kind
   (`Kind`): `word` (it holds no struct value), `agg n` (a struct value of
-  `n` bytes, or no value) or `any`. The kinds are found by iteration and
+  `n` bytes, or no value) or `any`. A register that some path reads
+  before it writes it has a word from the entry on
+  (`safecc.Compiler.CallConv.unset`), so the kinds of the locations a
+  function still reads are known. The kinds are found by iteration and
   then checked (`check`): each instruction's own conditions hold and its
   successors' kinds are at least what it leads to. Only the check matters
   for correctness.
@@ -30,15 +33,13 @@ see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
   copy; after a call, the registers but these, `sp` and `a0` have kind
   `any`.
 * **Returns.** A function returns a struct value in the buffer of `a0`
-  and anything else in `a0` itself, which then holds a word. For an
-  integer or pointer return type the returned location may be of any
-  kind: a struct value there is not a value of the type (§6.8.6.4p3), and
-  the source stops at it (`Raw.leaveFun`). So an object read only on
-  paths where it has been assigned, in a register that held a value of
-  the caller on the other paths, does not stop the translation.
-* **Addresses.** A register used as an address or a function pointer has
-  kind `word`: the machine reads a struct value there as the address 0,
-  which the target's register would not hold.
+  and anything else in `a0` itself, which then holds a word. A function
+  that ends without a value returns none, also where its type is a struct type (§6.9.1p12):
+  then the buffer of `a0` holds whatever it held, and a caller that does
+  not fail does not use it.
+* **Operands.** An operand of arithmetic, an address and a called function
+  may be of any kind: the source stops where it is no word
+  (`Raw.Op.eval`, `Stk.step`).
 -/
 
 namespace safecc.Compiler.Agg
@@ -147,32 +148,22 @@ def argsOk (K : KMap) (fty : CType) : Bool :=
   | _ => false
 
 /-- A move of kind `k` from `s` to `d` is possible: nothing but a word goes
-to a callee-saved register, and a move between a register and a stack slot
+to a callee-saved register, and a move from a stack slot to a register
 needs to know whether it moves a struct. -/
 def moveOk (K : KMap) (d s : Nat) : Bool :=
   let k := K.get s
-  (!calleeSaved d || k == .word) &&
-    (k != .any || (d < 32 && s < 32) || (32 ≤ d && 32 ≤ s))
-
-/-- A location used as an address or a function pointer holds no struct
-value: a stack slot (which the translation leaves alone) or a register of
-kind `word`. -/
-def addrOk (K : KMap) (a : Nat) : Bool := 32 ≤ a || K.get a == .word
+  (!calleeSaved d || k == .word) && (k != .any || s < 32 || 32 ≤ d)
 
 /-- The kinds after an operation, or `none` if it fails its conditions. -/
 def opKinds (K : KMap) : Op → Option KMap
   | .mv d s => if moveOk K d s then some (K.set d (K.get s)) else none
-  | .load d t a _ =>
-    if !addrOk K a then none
-    else if isComposite t then
+  | .load d t _ _ =>
+    if isComposite t then
       if calleeSaved d then none else some (K.set d (kindOf sz t))
     else some (K.set d .word)
-  | .store t a _ b =>
-    if !addrOk K a || (isComposite t && b < 32 && K.get b != kindOf sz t) then none else some K
-  | .vload d _ a => if addrOk K a then some (K.set d .word) else none
-  | .vstore _ a _ => if addrOk K a then some K else none
-  | .call _ fty f _ =>
-    if f.temps.all (addrOk K) && argsOk sz K fty then some (afterCall sz K fty) else none
+  | .store t _ _ b =>
+    if isComposite t && K.get b != kindOf sz t then none else some K
+  | .call _ fty _ _ => if argsOk sz K fty then some (afterCall sz K fty) else none
   | o => match o.dest with
     | some d => some (K.set d .word)
     | none => some K
@@ -186,11 +177,12 @@ def succKinds (ret : CType) (K : KMap) : Instr → Option (List (Node × KMap))
   | .cond _ s1 s2 => some [(s1, K), (s2, K)]
   | .jumpTable _ cases dflt => some ((dflt, K) :: cases.map fun c => (c.2, K))
   | .ret _ t =>
-    let ok := if isComposite ret then t == some (Abi.argReg 0) &&
-        K.get (Abi.argReg 0) == kindOf sz ret
-      else match t with
-        | some t => K.get t == .word || Raw.scalarRet ret
-        | none => true
+    let ok : Bool := match t with
+      | some t =>
+        if isComposite ret then t == Abi.argReg 0 && K.get t == kindOf sz ret
+        else K.get t == .word
+      -- no value, which nothing uses (§6.9.1p12)
+      | none => true
     if ok then some [] else none
   | .copy .. | .ldf .. | .stf .. => none
   -- the status is a word
@@ -281,7 +273,7 @@ def place (l : Nat) : Place := if l < 32 then .buf (l * Z) else .slot l
 def trInstr (K : KMap) : Instr → Instr
   | .op (.mv d s) nx =>
     match K.get s with
-    | .agg n => if d < 32 || s < 32 then .copy (place Z d) (place Z s) n nx else .op (.mv d s) nx
+    | .agg n => .copy (place Z d) (place Z s) n nx
     | _ => .op (.mv d s) nx
   | .op (.load d t a off) nx =>
     if isComposite t then .copy (place Z d) (.mem a off) (sz t) nx else .op (.load d t a off) nx
@@ -303,12 +295,19 @@ end Translation
 def maxSize (sz : CType → Nat) (cs : List safecc.C.CompositeDef) : Nat :=
   cs.foldl (fun n d => max n (sz (.composite d.kind d.tag))) 0
 
+/-- Whether the function `f` is no `main` that returns a struct value: such
+a `main` would return the integer 0 at its end (§5.1.2.2.3), which is no
+value of its type. No run starts with it: `main` is called as an
+`int main(void)` (§5.1.2.2.1p1). -/
+def mainOk (main : safecc.C.Ident) (f : Stk.FunDef) : Bool :=
+  f.name != main || !isComposite f.ret
+
 /-- Translate a program for target `t`, or say which function fails the
 check. -/
 def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
   let sz := Stack.sizeOf t prog.composites
   let Z := maxSize sz prog.composites
-  match prog.funs.find? fun f => !check sz Z f (kinds sz f) with
+  match prog.funs.find? fun f => !(mainOk prog.main f && check sz Z f (kinds sz f)) with
   | some f => .error s!"agg: the struct values of {f.name} do not fit the check"
   | none => .ok { prog with funs := prog.funs.map fun f =>
       { f with body := trBody sz Z f.body (kinds sz f) } }
