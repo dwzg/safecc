@@ -53,8 +53,9 @@ and the limits found while writing this paper.
   version for every input.
 \end{itemize}
 
-\paragraph{The safe profile.} The theorem from the source for what
-\lean{--safe} compiles, with the checks it inserts (\cref{sec:safe}). Pointers that are members and arrays of
+\paragraph{The safe profile.} The theorem from the source for the programs with
+inserted checks for which the comparison fails, above all those that assign a
+bit-field through a pointer (\cref{sec:safe}). Pointers that are members and arrays of
 pointers (item~4); pointer arithmetic and relational comparisons, and
 counted pointers moved by a variable index (item~6); variadic functions
 (item~9); pointers of static storage duration that the program assigns
@@ -65,6 +66,6 @@ And a meaning for the source of what the executable of the safe
 profile does when the source run does not return (\cref{sec:safe}).
 
 \paragraph{Evidence.} An independent review of the statements by a
-person; mutants for
-the back end and the semantics; the time to build from clean
+person; a theorem that every access of the machine code is aligned, which
+two mutants show to be missing (\cref{sec:trust}); the time to build from clean
 \todo{measure and quote it, through \lean{scripts/paper-numbers.sh}}.

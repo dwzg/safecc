@@ -39,6 +39,24 @@ scripts/check-mutants.sh --list >"$tmp/mutants-list.txt"
 # The program of the overview: the fragment check, what the interpreter
 # returns, and the size of its executable.
 lake build safecc >/dev/null
+
+# The programs of tests/Run/safe that return and those that a check ends
+# (trap), and what `safecc --profile` says of each: the hypothesis of
+# Safe.driver_compileSafe_src on the inserted checks (Front.Guard.relProgram).
+for t in rv64 rv32; do
+  for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c tests/Run/safe/trap/*.c; do
+    git ls-files --error-unmatch "$f" >/dev/null 2>&1 || continue
+    set +e; .lake/build/bin/safecc --profile "$f" --target "$t" >"$tmp/profile.txt" 2>&1; set -e
+    case "$(cat "$tmp/profile.txt")" in
+      *"checks: each fires only"*) v=sure ;;
+      *"checks: one may fire"*) v=loose ;;
+      *"checks: not the program"*) v=unrelated ;;
+      *) v=outside ;;
+    esac
+    printf '%s\t%s\t%s\n' "$t" "$f" "$v"
+  done
+done >"$tmp/guards.tsv"
+
 ex=paper/examples/overview.c
 .lake/build/bin/paper-fragment "$ex" >"$tmp/ex-fragment.tsv"
 set +e; .lake/build/bin/safecc --run "$ex"; echo $? >"$tmp/ex-run.txt"; set -e
@@ -137,6 +155,29 @@ for f in lean:
             guards += sum(1 for l in fh if l.lstrip().startswith("#guard"))
 m("guardsTests", fmt(guards))
 
+# What the inserted checks of the safe profile have to do with the source, per
+# target, for the programs that return (Ret) and those that a check ends (Trap).
+# Covered: related, and in the fragment of the surface semantics.
+in_frag = set()
+for tg, name in (("rv64", "fragment.tsv"), ("rv32", "fragment32.tsv")):
+    with open(os.path.join(tmp, name), encoding="utf-8") as fh:
+        for l in fh:
+            c = l.rstrip("\n").split("\t")
+            if all(int(x) for x in c[1:7]):
+                in_frag.add((tg, c[0]))
+guard = {}
+with open(os.path.join(tmp, "guards.tsv"), encoding="utf-8") as fh:
+    for l in fh:
+        tg, f, v = l.rstrip("\n").split("\t")
+        guard[tg, f] = v
+for tg, tn in (("rv64", ""), ("rv32", "RvThree")):
+    for kn, trap in (("Ret", False), ("Trap", True)):
+        vs = [(f, v) for (g, f), v in guard.items() if g == tg and ("/trap/" in f) == trap and v != "outside"]
+        m(f"guard{kn}All{tn}", str(len(vs)))
+        m(f"guard{kn}Related{tn}", str(sum(v in ("sure", "loose") for _, v in vs)))
+        m(f"guard{kn}Sure{tn}", str(sum(v == "sure" for _, v in vs)))
+        m(f"guard{kn}Covered{tn}", str(sum(v in ("sure", "loose") and (tg, f) in in_frag for f, v in vs)))
+
 # The statement lock.
 kinds = {"theorem": 0, "def": 0, "type": 0}
 with open("docs/statements.lock", encoding="utf-8") as fh:
@@ -167,13 +208,21 @@ for l in open("paper/data/mutants.tsv", encoding="utf-8"):
     if l.startswith("#@"):
         mcommit, mdate = l[2:].split()
     elif l.strip() and not l.startswith("#"):
-        k, v = l.split()
-        res[k] = v
+        # name, kind, proofs, where, seconds, tests, first, seconds, changed
+        r = l.rstrip("\n").split("\t")
+        if len(r) != 9 or r[2] not in ("caught", "survived") or r[5] == "-":
+            sys.exit(f"paper-numbers: paper/data/mutants.tsv: no result in {l!r}")
+        res[r[0]] = r
 if sorted(res) != sorted(names):
     sys.exit(f"paper-numbers: paper/data/mutants.tsv does not match scripts/check-mutants.sh --list: {sorted(res)} vs {sorted(names)}")
-m("mutantsAll", str(len(names)))
-m("mutantsCaught", str(sum(1 for v in res.values() if v == "caught")))
-m("mutantsSurvived", str(sum(1 for v in res.values() if v == "SURVIVED")))
+# of each kind: how many, and how many the proofs and the tests caught
+for pre, kind in (("mutants", "elaborator"), ("mutantsBack", "backend"), ("mutantsSpec", "spec")):
+    of = [r for r in res.values() if r[1] == kind]
+    m(pre + "All", str(len(of)))
+    m(pre + "Caught", str(sum(r[2] == "caught" for r in of)))
+    m(pre + "Survived", str(sum(r[2] == "survived" for r in of)))
+    m(pre + "Tested", str(sum(r[5] != "missed" for r in of)))
+    m(pre + "Neither", str(sum(r[2] == "survived" and r[5] == "missed" for r in of)))
 m("mutantsCommit", mcommit)
 m("mutantsDate", mdate)
 icommit, idate, ilocked, ithms, iver = [l.rstrip("\n").split("\t") for l in
