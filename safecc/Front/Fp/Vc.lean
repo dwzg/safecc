@@ -119,11 +119,12 @@ def shU (w : Nat) (op : DataModel.ArithOp) (a : Nat) (s : Int) : Prop × Nat :=
   | .shr => (0 ≤ s ∧ s < w, a / 2 ^ s.toNat)
   | _ => (False, 0)
 
-/-- Operators on `int` (§6.5p5, §6.5.7p3 to p5). -/
+/-- Operators on `int` (§6.5p5, §6.5.5p5, p6, §6.5.7p3 to p5). -/
 def opI (op : DataModel.ArithOp) (a b : Int) : Prop × Int :=
   match op with
   | .add => (inI32 (a + b), a + b)
   | .sub => (inI32 (a - b), a - b)
+  | .div => (b ≠ 0 ∧ inI32 (a.tdiv b), a.tdiv b)
   | .shl => (0 ≤ b ∧ b < 32 ∧ 0 ≤ a ∧ inI32 (a * 2 ^ b.toNat), a * 2 ^ b.toNat)
   | .shr => (0 ≤ b ∧ b < 32, a / 2 ^ b.toNat)
   | .band => (0 ≤ a ∧ 0 ≤ b, (a.toNat &&& b.toNat : Nat))

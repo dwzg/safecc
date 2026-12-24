@@ -1422,7 +1422,7 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
             let z ← lift (readInt dm m .ullong ps)
             if z = (y : Int) then pure (.flt K y, m, fr) else throw .unseq))) := by
     intro fr y hy
-    obtain ⟨k6, eb, qb⟩ := QR.fpArith (env := env) hs hc ha5.dm (a := { e := .load t lve, t := t })
+    obtain ⟨k6, eb, qb⟩ := QR.fpArith (env := env) hs hc ha5.dm ha5.guard (a := { e := .load t lve, t := t })
       (b := { e := (stashedEV tmp ik).e, t := .float K }) (ta := t) (tb := .float K) (ca := none) (cb := none)
       rfl rfl a1 (.inr ⟨_, rfl, hkf⟩) (.inr ⟨_, rfl⟩) hf qv (QR.stashedF hs hc hcore hik fr hy)
       (fun _ h => by cases h) (fun _ h => by cases h) h7
@@ -1430,7 +1430,7 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
     have h8' : arithConvC t b none s7 = .ok (x, s') := by
       rw [eb] at h8 ⊢
       cases t <;> first | exact h8 | cases hfc
-    obtain ⟨k7, q7⟩ := QR.arithConv hs hc (ha5.keep k6).dm (by rw [eb]) (.inr ⟨_, rfl, hkf⟩) a1
+    obtain ⟨k7, q7⟩ := QR.arithConv hs hc (ha5.keep k6).dm (ha5.keep k6).guard (by rw [eb]) (.inr ⟨_, rfl, hkf⟩) a1
       (.inr ⟨_, rfl⟩) (qb.mono (r' := fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
           (fbinOp (binOf aop) K) t (.float K) (fun m => r0 m >>= qconvN dm σ (some (.lv t {}))) (fun m => do
             let z ← lift (readInt dm m .ullong ps)
@@ -1545,7 +1545,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
   dsimp only at h4
   obtain ⟨y0, s5, h5, h4⟩ := st_bind_ok.1 h4
   -- the right operand, converted (§6.3.1.8p1)
-  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
+  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
     (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
   have ha5 := ha2.keep k5
   obtain ⟨tmp, s6, h6, h9⟩ := st_bind_ok.1 h4
@@ -1637,7 +1637,7 @@ theorem fpStepOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : D
   rw [h5'.1, h5'.2] at he
   simp only [hik] at he
   obtain ⟨y0, s6, h5, he⟩ := st_bind_ok.1 he
-  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
+  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
     (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
   have ha5 := ha2.keep k5
   obtain ⟨tmp, s6', h6, he⟩ := st_bind_ok.1 he

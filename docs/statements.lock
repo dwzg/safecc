@@ -520,7 +520,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: ed0df677ff28e2dec3b4b6e2fa9619083c7c29bf5b09c6dafbf5d06f128ad45c
+type-digest: a0cd8378be28acad1891c2a39651cf645574f575054d74c8613fa1400a631ad1
 type:
     ∀ {t : safecc.Target},
       Or (Eq t safecc.Target.rv64) (Eq t safecc.Target.rv32) →
@@ -624,7 +624,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: a986a0f2953c398e4534f6b4af6abcc2c2f3c7dce9c82c6cc035d2d1cd865c34
+type-digest: fa7faec83ec89b632993b0c727555f746bcba23c36de4fdc09905836b3b53256
 type:
     ∀ {t : safecc.Target},
       Or (Eq t safecc.Target.rv64) (Eq t safecc.Target.rv32) →
@@ -689,6 +689,150 @@ type:
             Exists fun (v : Int) =>
               And (Eq r (safecc.Front.Elab.Fp.Val.int k v))
                 (Eq (safecc.Front.Elab.Fp.evalInt name args) (Option.some { fst := k, snd := v })))
+
+## safecc.Front.Fp.fp_checked
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: cdc87d6e1aaab7e377e18ee5067d870acf8155868171ec448f83707065dd41b7
+type:
+    ∀ {ctx : safecc.C.Ctx safecc.C.Stmt},
+      safecc.Front.Fp.DmOk ctx.dm →
+        ∀ {used : List String},
+          (∀ (fd : safecc.C.FunDef),
+              List.instMembership.mem (safecc.Front.Fp.needed used) fd → safecc.Front.Fp.Linked ctx fd.name fd) →
+            ∀ {fk : safecc.C.FloatKind},
+              Or (Eq fk safecc.C.FloatKind.float) (Eq fk safecc.C.FloatKind.double) →
+                ∀ {k : safecc.C.IntKind},
+                  And (instLENat.le 1 (ctx.dm.width k)) (instLENat.le (ctx.dm.width k) 64) →
+                    List.instMembership.mem used (safecc.Front.Fp.ckName ctx.dm fk k) →
+                      ∀ {a : Nat},
+                        instLTNat.lt a (instHPow.hPow 2 (safecc.Front.Elab.Fp.format fk).width) →
+                          have f := safecc.Front.Elab.Fp.format fk;
+                          have res := safecc.Front.Fp.viaKind ctx.dm k;
+                          have enc := safecc.Front.Fp.encKind fk;
+                          have call := fun (fuel : Nat) (p : safecc.C.Pointer) =>
+                            safecc.C.Interp.callFun ctx fuel
+                              ((safecc.C.CType.int res).function
+                                (List.cons (safecc.C.CType.int enc)
+                                  (List.cons (safecc.C.CType.int enc) (List.cons (safecc.C.CType.int enc) List.nil)))
+                                Bool.false)
+                              (safecc.C.Value.ptr p)
+                              (List.cons (safecc.C.Value.int enc a.cast)
+                                (List.cons
+                                  (safecc.C.Value.int enc
+                                    (safecc.Front.Elab.Fp.limPos f (ctx.dm.isSigned k) (ctx.dm.width k)).cast)
+                                  (List.cons
+                                    (safecc.C.Value.int enc
+                                      (safecc.Front.Elab.Fp.limNeg f (ctx.dm.isSigned k) (ctx.dm.width k)).cast)
+                                    List.nil)));
+                          Exists fun (p : safecc.C.Pointer) =>
+                            And
+                              (Eq
+                                (List.lookup
+                                  (instHAppendOfAppend.hAppend "__safecc_fp_" (safecc.Front.Fp.ckName ctx.dm fk k))
+                                  ctx.funPtrs)
+                                (Option.some p))
+                              (∀ (m : safecc.C.Mem),
+                                safecc.Front.Fp.Base ctx m →
+                                  Exists fun (N : Nat) =>
+                                    Or
+                                      (∀ (fuel : Nat),
+                                        instLENat.le N fuel → Eq (call fuel p m) (Except.error safecc.C.Stop.outOfMemory))
+                                      (Or
+                                        (Exists fun (v : Int) =>
+                                          Exists fun (m' : safecc.C.Mem) =>
+                                            And (Eq (safecc.C.Ieee.toInt f a) (Option.some v))
+                                              (And (ctx.dm.inRange k v)
+                                                (And
+                                                  (∀ (fuel : Nat),
+                                                    instLENat.le N fuel →
+                                                      Eq (call fuel p m)
+                                                        (Except.ok { fst := safecc.C.Value.int res v, snd := m' }))
+                                                  (safecc.Front.Fp.After m m'))))
+                                        (And
+                                          (Not
+                                            (Exists fun (v : Int) =>
+                                              And (Eq (safecc.C.Ieee.toInt f a) (Option.some v)) (ctx.dm.inRange k v)))
+                                          (∀ (fuel : Nat),
+                                            instLENat.le N fuel →
+                                              Eq (call fuel p m) (Except.error (safecc.C.Stop.ub safecc.C.UB.divByZero))))))
+
+## safecc.Front.Fp.fp_program_checked
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 2f1a6dfbf519cfa26788c5556aed1f33479247cd728dbb1d672b7e44faee3ffc
+type:
+    ∀ {t : safecc.Target},
+      Or (Eq t safecc.Target.rv64) (Eq t safecc.Target.rv32) →
+        ∀ {tus : List (Prod String safecc.Front.Ast.TransUnit)} {guard conv : Bool} {p p0 : safecc.C.Program}
+          {used : List String},
+          Eq (safecc.Front.Elab.elabProgram t tus guard conv) (Except.ok p) →
+            Eq (safecc.Front.Elab.elabUnits t.dataModel tus guard conv) (Except.ok { fst := p0, snd := used }) →
+              (List.map (fun (x : safecc.C.Fun safecc.C.Stmt) => x.name) p.funs).Nodup →
+                ∀ {pf : safecc.C.Platform} {ctx : safecc.C.Ctx safecc.C.Stmt} {m0 : safecc.C.Mem}
+                  {mainPtr : safecc.C.Pointer},
+                  Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx, snd := { fst := m0, snd := mainPtr } }) →
+                    ∀ {fk : safecc.C.FloatKind},
+                      Or (Eq fk safecc.C.FloatKind.float) (Eq fk safecc.C.FloatKind.double) →
+                        ∀ {k : safecc.C.IntKind},
+                          List.instMembership.mem used (safecc.Front.Fp.ckName ctx.dm fk k) →
+                            ∀ {a : Nat},
+                              instLTNat.lt a (instHPow.hPow 2 (safecc.Front.Elab.Fp.format fk).width) →
+                                have f := safecc.Front.Elab.Fp.format fk;
+                                have res := safecc.Front.Fp.viaKind ctx.dm k;
+                                have enc := safecc.Front.Fp.encKind fk;
+                                have call := fun (fuel : Nat) (q : safecc.C.Pointer) =>
+                                  safecc.C.Interp.callFun ctx fuel
+                                    ((safecc.C.CType.int res).function
+                                      (List.cons (safecc.C.CType.int enc)
+                                        (List.cons (safecc.C.CType.int enc) (List.cons (safecc.C.CType.int enc) List.nil)))
+                                      Bool.false)
+                                    (safecc.C.Value.ptr q)
+                                    (List.cons (safecc.C.Value.int enc a.cast)
+                                      (List.cons
+                                        (safecc.C.Value.int enc
+                                          (safecc.Front.Elab.Fp.limPos f (ctx.dm.isSigned k) (ctx.dm.width k)).cast)
+                                        (List.cons
+                                          (safecc.C.Value.int enc
+                                            (safecc.Front.Elab.Fp.limNeg f (ctx.dm.isSigned k) (ctx.dm.width k)).cast)
+                                          List.nil)));
+                                And (safecc.Front.Fp.Base ctx m0)
+                                  (Exists fun (q : safecc.C.Pointer) =>
+                                    And
+                                      (Eq
+                                        (List.lookup
+                                          (instHAppendOfAppend.hAppend "__safecc_fp_" (safecc.Front.Fp.ckName ctx.dm fk k))
+                                          ctx.funPtrs)
+                                        (Option.some q))
+                                      (∀ (m : safecc.C.Mem),
+                                        safecc.Front.Fp.Base ctx m →
+                                          Exists fun (N : Nat) =>
+                                            Or
+                                              (∀ (fuel : Nat),
+                                                instLENat.le N fuel →
+                                                  Eq (call fuel q m) (Except.error safecc.C.Stop.outOfMemory))
+                                              (Or
+                                                (Exists fun (v : Int) =>
+                                                  Exists fun (m' : safecc.C.Mem) =>
+                                                    And (Eq (safecc.C.Ieee.toInt f a) (Option.some v))
+                                                      (And (ctx.dm.inRange k v)
+                                                        (And
+                                                          (∀ (fuel : Nat),
+                                                            instLENat.le N fuel →
+                                                              Eq (call fuel q m)
+                                                                (Except.ok { fst := safecc.C.Value.int res v, snd := m' }))
+                                                          (safecc.Front.Fp.After m m'))))
+                                                (And
+                                                  (Not
+                                                    (Exists fun (v : Int) =>
+                                                      And (Eq (safecc.C.Ieee.toInt f a) (Option.some v))
+                                                        (ctx.dm.inRange k v)))
+                                                  (∀ (fuel : Nat),
+                                                    instLENat.le N fuel →
+                                                      Eq (call fuel q m)
+                                                        (Except.error (safecc.C.Stop.ub safecc.C.UB.divByZero)))))))
 
 ## safecc.Front.Sem.fpRun_indep
 kind: theorem
@@ -1814,7 +1958,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 17d9c1abddb4ac366b378c97877948e02a4fc7590c22823120228602dabba1b5
+type-digest: 11b292f2d1609fc4fb7c52c118cd819ca0f389076ad32e60444962403a4248d7
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1881,7 +2025,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 7290de45dfb3df3d80b1fa47d3646777f0761fd9b729494634a2f1761d98d2c6
+type-digest: 27d9f7f396def5370a8644557fe917ede444d455457b8df50933ddb671eab1ba
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -1950,7 +2094,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 47ffc0661fb71cf3c44bcbf2105bb28f73207b2f239764447d2d8e49a58f2b15
+type-digest: 688371f980b8fc6aa5dfb9a4f62df74b3bffc961073dccb60496ef0750920fef
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2023,7 +2167,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 00ee4d2517c4e08aab39d5059a917bd9db17532c09a5059a2600844a7c8cd5ae
+type-digest: 57c91ea9f5f005bbb31ac6c8b473be305327cb42265952a9b6d6bba5f96f1e28
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2108,7 +2252,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: c1a57c90b13cc4bde2eff86e40daae9e04c07b6559e99a281d11b46d0ad7cc13
+type-digest: 811242073f6b058257b0ff1aaa32590348943a622c2e318d4c6a5a5c1ed1eb7a
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2186,7 +2330,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 833342ad12df80108d55bd36e6a1adb58035f01441e16b94f51a246ac2c3e89e
+type-digest: 22c392d6afb531775466aeeddfd32bb38d1f5243506dccf89884ee970de9a373
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2273,7 +2417,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 5989f7297e13a8cbee7dac463688055efc127c773f2de08f561671e805cee407
+type-digest: e57d2b21397f8797ca0285d3121ebfdc949cf79aa872ccfa361331b94f23240a
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2350,7 +2494,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: d3305e3342b3c48d06a5236b8637664bbb394e6a55250e2351c7f8d699dc7be1
+type-digest: c60883278fe2bd37faf64ee2a3633de97175f46fe8db6ae6b7055d371c2090aa
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2437,7 +2581,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 43c98a99ab1909ead7d94e40b9377a6e4e46b41c022e9dc048698329a3a4e2fb
+type-digest: f5dec1133e0bddbd68e08959ccac89cbd02ceab9eb28141bb3e9d21b38c3d794
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2496,7 +2640,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 7be38b022e7899875a1ced8c3b64a77628da8352d93a2a224de877fe76b70d67
+type-digest: f0ae6e44534aa82bfd1434bc849d32ddd958f436a3bd9eb4fa8bb700c2f4d2fb
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2561,7 +2705,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 142ab19ab8fbc993251c32315ef912f1d75b99c896aa9687c1f6e722cb10f8d3
+type-digest: 3fd8c3dd263082a4617bd2a25820dd756af76ad782dc6ed956a66d1320a23c0f
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -2628,7 +2772,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: d109a1716a7d823737c90b25901ac806d16141ee35db0bca3cbb6e49d45c21c2
+type-digest: 4219eb4b997a48c44c9cfc6517b77b7ffb0d687554740cd764b3e2231c7f2e11
 type:
     ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {fs : List (Prod String safecc.Front.Sem.LFun)}
       {os : List safecc.Front.Sem.LObj} {prog p1 p0 : safecc.C.Program} {used : List String} {ly : safecc.Compiler.Layout}
@@ -5530,7 +5674,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e800a19452448f6793cae5cf11bbe081e0410fafa8e47f347fd0bdb42c3e3e28
-body-digest: 06605184547ebf18ca6dad2fb2a45ae7101af76ea32c7fec9902473e6fead4b6
+body-digest: 58f543e6da7b9121d1fffe3f548be11058a83010501f09b4e601a08a49b71333
 body-aux: safecc.Front.Sem.runSource.match_1, safecc.Front.Sem.runSource.match_11, safecc.Front.Sem.runSource.match_13, safecc.Front.Sem.runSource.match_3, safecc.Front.Sem.runSource.match_5, safecc.Front.Sem.runSource.match_7, safecc.Front.Sem.runSource.match_9
 type:
     safecc.Target →

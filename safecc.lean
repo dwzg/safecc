@@ -203,6 +203,7 @@ import safecc.EndToEnd
 import safecc.EndToEndProgram
 import safecc.EndToEndWide
 import safecc.EndToEndEval
+import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Sem.ElabFloat

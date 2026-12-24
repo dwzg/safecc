@@ -948,6 +948,87 @@ def u2d : FunDef where
         .uint) (.intConst .int 0)), (.load (.int .ullong) (.var "v")), (.intConst .int 0),
         (.intConst .int 52), (.intConst .int 11)]))
 
+/-- `__safecc_fp_chk`. -/
+def chk : FunDef where
+  name := "__safecc_fp_chk"
+  ret := (.int .int)
+  params := [("ok", (.int .int))]
+  body := .block [] <|
+    .return (some (.binop .div .int (.intConst .int 1) (.load (.int .int) (.var "ok"))))
+
+/-- `__safecc_fp_in32`. -/
+def in32 : FunDef where
+  name := "__safecc_fp_in32"
+  ret := (.int .int)
+  params := [("a", (.int .uint)), ("pos", (.int .uint)), ("neg", (.int .uint))]
+  body := .block [] <|
+    .return (some (.cmp .lt .uint (.binop .band .uint (.load (.int .uint) (.var "a")) (.intConst
+        .uint 2147483647)) (.cond (.cmp .gt .uint (.load (.int .uint) (.var "a")) (.intConst .uint
+        2147483647)) (.load (.int .uint) (.var "neg")) (.load (.int .uint) (.var "pos")))))
+
+/-- `__safecc_fp_in64`. -/
+def in64 : FunDef where
+  name := "__safecc_fp_in64"
+  ret := (.int .int)
+  params := [("a", (.int .ullong)), ("pos", (.int .ullong)), ("neg", (.int .ullong))]
+  body := .block [] <|
+    .return (some (.cmp .lt .ullong (.binop .band .ullong (.load (.int .ullong) (.var "a"))
+        (.intConst .ullong 9223372036854775807)) (.cond (.cmp .gt .ullong (.load (.int .ullong)
+        (.var "a")) (.intConst .ullong 9223372036854775807)) (.load (.int .ullong) (.var "neg"))
+        (.load (.int .ullong) (.var "pos")))))
+
+/-- `__safecc_fp_f2ic`. -/
+def f2ic : FunDef where
+  name := "__safecc_fp_f2ic"
+  ret := (.int .llong)
+  params := [("a", (.int .uint)), ("pos", (.int .uint)), ("neg", (.int .uint))]
+  body := .block [] <|
+    .seq (.expr (.call (.function (.int .int) [(.int .int)] false) (.funcAddr "__safecc_fp_chk")
+        [(.call (.function (.int .int) [(.int .uint), (.int .uint), (.int .uint)] false) (.funcAddr
+        "__safecc_fp_in32") [(.load (.int .uint) (.var "a")), (.load (.int .uint) (.var "pos")),
+        (.load (.int .uint) (.var "neg"))])])) <|
+    .return (some (.call (.function (.int .llong) [(.int .uint)] false) (.funcAddr
+        "__safecc_fp_f2i") [(.load (.int .uint) (.var "a"))]))
+
+/-- `__safecc_fp_f2uc`. -/
+def f2uc : FunDef where
+  name := "__safecc_fp_f2uc"
+  ret := (.int .ullong)
+  params := [("a", (.int .uint)), ("pos", (.int .uint)), ("neg", (.int .uint))]
+  body := .block [] <|
+    .seq (.expr (.call (.function (.int .int) [(.int .int)] false) (.funcAddr "__safecc_fp_chk")
+        [(.call (.function (.int .int) [(.int .uint), (.int .uint), (.int .uint)] false) (.funcAddr
+        "__safecc_fp_in32") [(.load (.int .uint) (.var "a")), (.load (.int .uint) (.var "pos")),
+        (.load (.int .uint) (.var "neg"))])])) <|
+    .return (some (.call (.function (.int .ullong) [(.int .uint)] false) (.funcAddr
+        "__safecc_fp_f2u") [(.load (.int .uint) (.var "a"))]))
+
+/-- `__safecc_fp_d2ic`. -/
+def d2ic : FunDef where
+  name := "__safecc_fp_d2ic"
+  ret := (.int .llong)
+  params := [("a", (.int .ullong)), ("pos", (.int .ullong)), ("neg", (.int .ullong))]
+  body := .block [] <|
+    .seq (.expr (.call (.function (.int .int) [(.int .int)] false) (.funcAddr "__safecc_fp_chk")
+        [(.call (.function (.int .int) [(.int .ullong), (.int .ullong), (.int .ullong)] false)
+        (.funcAddr "__safecc_fp_in64") [(.load (.int .ullong) (.var "a")), (.load (.int .ullong)
+        (.var "pos")), (.load (.int .ullong) (.var "neg"))])])) <|
+    .return (some (.call (.function (.int .llong) [(.int .ullong)] false) (.funcAddr
+        "__safecc_fp_d2i") [(.load (.int .ullong) (.var "a"))]))
+
+/-- `__safecc_fp_d2uc`. -/
+def d2uc : FunDef where
+  name := "__safecc_fp_d2uc"
+  ret := (.int .ullong)
+  params := [("a", (.int .ullong)), ("pos", (.int .ullong)), ("neg", (.int .ullong))]
+  body := .block [] <|
+    .seq (.expr (.call (.function (.int .int) [(.int .int)] false) (.funcAddr "__safecc_fp_chk")
+        [(.call (.function (.int .int) [(.int .ullong), (.int .ullong), (.int .ullong)] false)
+        (.funcAddr "__safecc_fp_in64") [(.load (.int .ullong) (.var "a")), (.load (.int .ullong)
+        (.var "pos")), (.load (.int .ullong) (.var "neg"))])])) <|
+    .return (some (.call (.function (.int .ullong) [(.int .ullong)] false) (.funcAddr
+        "__safecc_fp_d2u") [(.load (.int .ullong) (.var "a"))]))
+
 /-- `__safecc_fp_mk128`. -/
 def mk128 : FunDef where
   name := "__safecc_fp_mk128"
@@ -1943,8 +2024,8 @@ def i2q : FunDef where
 def funs : List FunDef := [unpack, len, round, add, mul, div, cmp, conv, toint, ofint, add32,
     sub32, mul32, div32, add64, sub64, mul64, div64, eq32, ne32, lt32, le32, gt32, ge32, eq64,
     ne64, lt64, le64, gt64, ge64, nz32, nz64, f2d, d2f, f2i, f2u, d2i, d2u, i2f, u2f, i2d, u2d,
-    mk128, lo128, hi128, unpackq, shlq, shrq, lenq, roundq, neg128, add128, sub128, mulw, mul128,
-    div128, cmp128, eq128, ne128, lt128, le128, gt128, ge128, nz128, widen, narrow, f2q, d2q, q2f,
-    q2d, q2u, q2i, u2q, i2q]
+    chk, in32, in64, f2ic, f2uc, d2ic, d2uc, mk128, lo128, hi128, unpackq, shlq, shrq, lenq,
+    roundq, neg128, add128, sub128, mulw, mul128, div128, cmp128, eq128, ne128, lt128, le128,
+    gt128, ge128, nz128, widen, narrow, f2q, d2q, q2f, q2d, q2u, q2i, u2q, i2q]
 
 end safecc.Front.Fp.Core

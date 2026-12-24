@@ -408,7 +408,7 @@ def rval (v : EV) : E EV := do
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
     -- the lvalue has no effects, and nothing is stored between its evaluations
-    else if (← get).guard && stableLv true v.e then
+    else if (profile% (← get)) && stableLv true v.e then
       let byte (i : Nat) : Expr := elemLv dm uc v.e i
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
@@ -490,11 +490,23 @@ def fpEmit (name : String) (ret : CType) (ps : List CType) (args : List Expr) : 
   modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
   return .call (.function (Fp.coreTy ret) (ps.map Fp.coreTy) false) (.funcAddr (Fp.pre ++ name)) args
 
+/-- Whether the conversion of the value `e` of the type `fk` to the integer
+kind `k` is checked: for the safe profile and for the compiler with run-time
+checks, unless `e` is a constant whose integral part the kind has. Where it has
+not, the behaviour is undefined (§6.3.1.4p1). -/
+def fpChecks (fk : FloatKind) (k : IntKind) (e : Expr) : E Bool := do
+  if !(← get).guard || fk == .longDouble then return false
+  let dm := (← get).dm
+  match ← cval e with
+  | some (.int _ b) => return !Fp.inLim (Fp.format fk) (dm.isSigned k) (dm.width k) b.toNat
+  | _ => return true
+
 /-- The conversion of the value `v` of an arithmetic type to the
 arithmetic type `dst` (§6.3.1.2–§6.3.1.5). From a floating type to an
 integer type other than `_Bool` the fraction is discarded; the value goes
 through `long long`, or `unsigned long long` for a type that has values
-beyond it. Where `c` is the value of the operand, a constant, the
+beyond it. With run-time checks it is checked that the type has the value
+(`fpChecks`). Where `c` is the value of the operand, a constant, the
 conversion is computed here (§6.6p2). -/
 def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
   let dm := (← get).dm
@@ -512,6 +524,15 @@ def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
     let (sz, c, R) ← fpInfo fk
     if k == .bool then
       return .cast tInt dst (← fpEmit ("nz" ++ sz) tInt [R] [v.e])
+    else if (← fpChecks fk k v.e) then
+      let (sg, w) := (dm.isSigned k, dm.width k)
+      let lk : IntKind := if sg || w < 64 then .llong else .ullong
+      let bk : IntKind := if fk == .float then .uint else .ullong
+      let lim (n : Nat) : Expr := .intConst bk n
+      let name := c ++ "2" ++ (if lk == .llong then "ic" else "uc")
+      let args := [v.e, lim (Fp.limPos (Fp.format fk) sg w), lim (Fp.limNeg (Fp.format fk) sg w)]
+      let e ← fpEmit name (.int lk) [R, .int bk, .int bk] args
+      return toKind k { e, t := .int lk }
     else if dm.isSigned k || dm.width k < 64 then
       return toKind k { e := ← fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
     else
@@ -545,7 +566,7 @@ def truth (v : EV) : E Expr := do
   | .float _ => fpTruth v
   -- for the safe profile, a pointer is compared with a null pointer, as the
   -- standard says (`safecc.Safe.nullTest`)
-  | .pointer .. => if (← get).guard then return .ptrCmp .ne v.e (.nullPtr v.t) else return v.e
+  | .pointer .. => if profile% (← get) then return .ptrCmp .ne v.e (.nullPtr v.t) else return v.e
   | _ => return v.e
 
 /-- The common real type of two arithmetic types (§6.3.1.8p1). -/
@@ -915,7 +936,7 @@ def valMember (v : EV) (f : String) : E EV := do
   let a := match v.t with
     | .composite k tag => valAddr k tag v.e
     | _ => none
-  if (← get).guard then return ← tempMember v f
+  if profile% (← get) then return ← tempMember v f
   match a with
   | some a =>
     let m ← selectMember { e := .deref a, t := v.t, lv := true } f
@@ -1295,7 +1316,7 @@ def derefEV (p : EV) : E EV := do
   | .pointer q t =>
     if isFunc t then return { e := p.e, t := t, fn := true }
     if t == .void then err "a pointer to void is dereferenced"
-    let g := (← get).guard
+    let g := profile% (← get)
     let e := match p.e with
       | .load (.pointer _ _) (.var _) => if g then nullGuard p.t p.e else p.e
       | e => e
@@ -1405,7 +1426,7 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
         let whole : E (List Expr × Expr) := do
           let c ← tempVar pt
           pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
-        if (← get).guard && !l.volatile then
+        if (profile% (← get)) && !l.volatile then
           let (ps, lv) ← keepReads l.e
           if stableLv false lv then pure (ps ++ stash.toList, lv) else whole
         else whole

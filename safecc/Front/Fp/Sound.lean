@@ -876,6 +876,61 @@ function that returns `void` and reaches its `}` (§6.9.1p12). -/
 def Ends (fd : FunDef) (e : End) (r : V) : Prop :=
   r.flat ∧ r.hasTy fd.ret ∧ (e = .ret r ∧ fd.ret ≠ .void ∨ e = .norm ∧ r = .void)
 
+/-- A call finds the function, takes its frame and gives its parameters the
+values of the arguments (§6.5.2.2p4, §6.9.1p10), or there is no room. -/
+theorem call_enter {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
+    (hp : ctx.funPtrs.lookup g = some p) (hid : p.prov = .alloc id)
+    (hf : ctx.funcs.lookup id = some fd) (hpars : (fd.params.map (·.1)).Nodup)
+    (hsz : ∀ d ∈ fd.params, Sized ctx d.2)
+    {ρ : List Pointer} {O : List Cell} {m : Mem} (hm : Rep ctx m0 fr ρ O m)
+    {args : List V} (ha : argsOk args (fd.params.map (·.2))) (hg : ∀ v ∈ args, v.good O.length) :
+    enterFun ctx fd.type (.ptr p) (args.map (conc ρ)) m = .error .outOfMemory ∨
+    ∃ env ids ps m3, enterFun ctx fd.type (.ptr p) (args.map (conc ρ)) m = .ok ((fd, env, ids), m3) ∧
+      EnvOk env (ρ ++ ps) (binds 0 fd.params []) O.length ∧
+      Rep ctx m0 (m.frames + ctx.platform.frame fd.name) (ρ ++ ps) (O ++ cells fd.params args) m3 ∧
+      ps.length = fd.params.length ∧ ids.map Provenance.alloc = (ps.map (·.prov)).reverse := by
+  have hal : args.length = fd.params.length := by simpa using argsOk_length ha
+  -- the function is found, and its frame is taken
+  obtain ⟨id', a, e1, e2, e3⟩ := hm.toBase.funs g p hp
+  rw [hid] at e1; cases e1
+  have hlk : lookupFun ctx p m = pushFrame ctx fd m >>= fun x => .ok (fd, x.2) := by
+    simp only [lookupFun, hid, hf, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
+      StateT.get, pure, Except.pure, e2, e3, beq_self_eq_true, ite_true, StateT.pure]
+  by_cases hroom : ctx.platform.frameRoom < m.frames + ctx.platform.frame fd.name
+  · left
+    simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk]
+    simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure, hroom, throw, throwThe, MonadExceptOf.throw, StateT.lift]
+  have hpush : pushFrame ctx fd m = .ok ((), { m with frames := m.frames + ctx.platform.frame fd.name }) := by
+    simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure, hroom, set, StateT.set, MonadStateOf.set]
+  -- the parameters are allocated and get the arguments
+  have hm1 := hm.setFrames (m.frames + ctx.platform.frame fd.name)
+  generalize hm1' : ({ m with frames := m.frames + ctx.platform.frame fd.name } : Mem) = m1 at *
+  have htys' : (fd.type != fd.type ∨ fd.params.length != (args.map (conc ρ)).length) ↔ False := by
+    simp [hal]
+  rcases allocs_sound (nO := O.length) fd.params [] [] [] 0 ρ O m1 hm1 hsz (by intro _ _ h; simp at h) rfl
+    with h' | ⟨env, ids, ps, m2, g1, g2, g3, g4, g5⟩
+  · left
+    have h'' : allocObjects ctx [] fd.params m1 = .error .outOfMemory := h'
+    simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
+      hpush, bindParams, htys', ite_false, h'']
+  have g1' : allocObjects ctx [] fd.params m1 = .ok ((env, ids), m2) := by
+    rw [← List.append_nil ids]; exact g1
+  have hargs : args.map (conc (ρ ++ ps)) = args.map (conc ρ) :=
+    List.map_congr_left fun v hv => conc_append (n := O.length) (by rw [hm.len]; omega) (hg v hv) ps
+  obtain ⟨m3, k1, k2⟩ := args_sound hd (env := env) (O := O) fd.params args [] m2 (by simpa using g2) ha hg
+    (fun j d hj => by
+      obtain ⟨q, q1, q2⟩ := g3 d.1 j (by rw [binds_lookup fd.params 0 [] hpars j d hj]; simp)
+      exact ⟨q, q1, by simpa using q2⟩)
+  rw [hargs] at k1
+  simp only [List.append_nil] at k2
+  refine .inr ⟨env, ids, ps, m3, ?_, g3, k2, g4, g5⟩
+  simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
+    hpush, bindParams, htys', ite_false, g1']
+  simp only [bind, pure] at k1
+  erw [k1]
+
 /-- A call of a function whose body ends as `e` with the value `r` and
 leaves the objects `O'` of its callers. -/
 theorem call_run {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
@@ -896,48 +951,9 @@ theorem call_run {fd : FunDef} {g : Ident} {p : Pointer} {id : AllocId}
   refine Run.succ (d := fun f => act (enterFun ctx fd.type (.ptr p) (args.map (conc ρ))) >>= fun r =>
     execStmt ctx r.2.1 f r.1.body none >>= fun out => act (leaveFun ctx r.1 r.2.2 out))
     (fun f => by rw [callFun]) ?_
-  -- the function is found, and its frame is taken
-  obtain ⟨id', a, e1, e2, e3⟩ := hm.toBase.funs g p hp
-  rw [hid] at e1; cases e1
-  have hlk : lookupFun ctx p m = pushFrame ctx fd m >>= fun x => .ok (fd, x.2) := by
-    simp only [lookupFun, hid, hf, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
-      StateT.get, pure, Except.pure, e2, e3, beq_self_eq_true, ite_true, StateT.pure]
-  by_cases hroom : ctx.platform.frameRoom < m.frames + ctx.platform.frame fd.name
-  · refine Run.bind (P := fun _ _ => False) (Run.actOom ?_) (fun _ _ h => h.elim)
-    simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk]
-    simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-      Except.pure, hroom, throw, throwThe, MonadExceptOf.throw, StateT.lift]
-  have hpush : pushFrame ctx fd m = .ok ((), { m with frames := m.frames + ctx.platform.frame fd.name }) := by
-    simp [pushFrame, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-      Except.pure, hroom, set, StateT.set, MonadStateOf.set]
-  -- the parameters are allocated and get the arguments
-  have hm1 := hm.setFrames (m.frames + ctx.platform.frame fd.name)
-  generalize hm1' : ({ m with frames := m.frames + ctx.platform.frame fd.name } : Mem) = m1 at *
-  have htys : ¬ ((fd.type != fd.type) = true ∨ fd.params.length ≠ (args.map (conc ρ)).length) := by
-    simp [hal]
-  have htys' : (fd.type != fd.type ∨ fd.params.length != (args.map (conc ρ)).length) ↔ False := by
-    simp [hal]
-  rcases allocs_sound (nO := O.length) fd.params [] [] [] 0 ρ O m1 hm1 hsz (by intro _ _ h; simp at h) rfl
-    with h' | ⟨env, ids, ps, m2, g1, g2, g3, g4, g5⟩
-  · refine Run.bind (P := fun _ _ => False) (Run.actOom ?_) (fun _ _ h => h.elim)
-    have h'' : allocObjects ctx [] fd.params m1 = .error .outOfMemory := h'
-    simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
-      hpush, bindParams, htys', ite_false, h'']
-  have g1' : allocObjects ctx [] fd.params m1 = .ok ((env, ids), m2) := by
-    rw [← List.append_nil ids]; exact g1
-  have hargs : args.map (conc (ρ ++ ps)) = args.map (conc ρ) :=
-    List.map_congr_left fun v hv => conc_append (n := O.length) (by rw [hm.len]; omega) (hg v hv) ps
-  obtain ⟨m3, k1, k2⟩ := args_sound hd (env := env) (O := O) fd.params args [] m2 (by simpa using g2) ha hg
-    (fun j d hj => by
-      obtain ⟨q, q1, q2⟩ := g3 d.1 j (by rw [binds_lookup fd.params 0 [] hpars j d hj]; simp)
-      exact ⟨q, q1, by simpa using q2⟩)
-  rw [hargs] at k1
-  simp only [List.append_nil] at k2
-  refine Run.bind (Run.act (P := fun r m' => r = (fd, env, ids) ∧ m' = m3) ?_ ⟨rfl, rfl⟩) ?_
-  · simp only [enterFun, asPtr, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hlk,
-      hpush, bindParams, htys', ite_false, g1']
-    simp only [bind, pure] at k1
-    erw [k1]
+  rcases call_enter hF hd hp hid hf hpars hsz hm ha hg with h' | ⟨env, ids, ps, m3, k1, g3, k2, g4, g5⟩
+  · exact Run.bind (P := fun _ _ => False) (Run.actOom h') (fun _ _ h => h.elim)
+  refine Run.bind (Run.act (P := fun r m' => r = (fd, env, ids) ∧ m' = m3) k1 ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
   -- the body
   refine Run.andThen (hw env (ρ ++ ps) _ _ g3 k2) ?_

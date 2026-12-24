@@ -195,6 +195,9 @@ theorem opI_sound {op : DataModel.ArithOp} {a b : Int} (ha : inI32 a) (hb : inI3
       simp only [DataModel.arith]
   · exact ⟨hwr _ h, h⟩
   · exact ⟨hwr _ h, h⟩
+  · rw [ite_eq_right h.1]
+    simp only [(inRange_int hd _).2 h.2, decide_true, ite_true]
+    exact ⟨trivial, h.2⟩
   · rw [ite_eq_right (by omega)]
     simp only [DataModel.isSigned, ite_true, (inRange_int hd _).2 h.2.2.2, h.2.2.1, decide_true,
       and_self]
