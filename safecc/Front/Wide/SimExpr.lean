@@ -12,61 +12,61 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool} {L : Prop}
+variable {L : Prop}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 open Fp (callees calleesL calleesS)
 
 section
-variable (L : Prop) (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt)
+variable (L : Prop) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt)
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PQ" => PostQ (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PP" => PostP (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PQ" => PostQ (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PV" => PostV (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PP" => PostP (ctx := ctx) (ctx' := ctx') ({} : Loc)
 
 /-- **The simulation** for evaluations of the core program with the fuel
 `n`: where one succeeds, the lowered program does the same, from a related
 memory, or stops at a limit. -/
 structure Sim (n : Nat) : Prop where
   lv : ∀ {env env' : Env} {e : Expr} {f : AllocId → AllocId} {m m' m1 : Mem} {p : Pointer},
-    okE .ilp32 ctx.tenv st e = true → (∀ g ∈ callees (expr .ilp32 e), g ∈ used) → (∀ g ∈ gensE .ilp32 e, g ∈ gs) →
+    okE .ilp32 e = true → (∀ g ∈ callees (expr .ilp32 e), g ∈ used) → (∀ g ∈ gensE .ilp32 e, g ∈ gs) →
     EnvR f m.allocs.length env env' → RR f m m' → evalLv ctx env n e m = .ok (p, m1) →
     Run L (fun k => evalLv ctx' env' k (expr .ilp32 e)) m'
       (PP f m m1 p)
   rv : ∀ {env env' : Env} {e : Expr} {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value},
-    okE .ilp32 ctx.tenv st e = true → (∀ g ∈ callees (expr .ilp32 e), g ∈ used) → (∀ g ∈ gensE .ilp32 e, g ∈ gs) →
+    okE .ilp32 e = true → (∀ g ∈ callees (expr .ilp32 e), g ∈ used) → (∀ g ∈ gensE .ilp32 e, g ∈ gs) →
     EnvR f m.allocs.length env env' → RR f m m' → evalRv ctx env n e m = .ok (v, m1) →
     Ev L ctx' env' (expr .ilp32 e) m' (PV f m m1 v)
   args : ∀ {env env' : Env} {es : List Expr} {f : AllocId → AllocId} {m m' m1 : Mem} {vs : List Value},
-    okEs .ilp32 ctx.tenv st es = true → (∀ g ∈ calleesL (exprs .ilp32 es), g ∈ used) → (∀ g ∈ gensEs .ilp32 es, g ∈ gs) →
+    okEs .ilp32 es = true → (∀ g ∈ calleesL (exprs .ilp32 es), g ∈ used) → (∀ g ∈ gensEs .ilp32 es, g ∈ gs) →
     EnvR f m.allocs.length env env' → RR f m m' → evalArgs ctx env n es m = .ok (vs, m1) →
     Run L (fun k => evalArgs ctx' env' k (exprs .ilp32 es)) m' fun ws =>
-      PQ f m m1 fun f1 => VRs st f1 m1.allocs.length vs ws
+      PQ f m m1 fun f1 => VRs f1 m1.allocs.length vs ws
   call : ∀ {fty : CType} {fv fw : Value} {vs ws : List Value} {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value},
-    tyOk fty = true → VR st f m.allocs.length fv fw → VRs st f m.allocs.length vs ws → (∀ r ps va, fty = .function r ps va → Fits ps vs) → RR f m m' →
+    tyOk fty = true → VR f m.allocs.length fv fw → VRs f m.allocs.length vs ws → (∀ r ps va, fty = .function r ps va → Fits ps vs) → RR f m m' →
     callFun ctx n fty fv vs m = .ok (v, m1) →
     Run L (fun k => callFun ctx' k (ty .ilp32 fty) fw ws) m' (PV f m m1 v)
   exec : ∀ {rv : Bool} {env env' : Env} {s : Stmt} {tgt : Option Label} {f : AllocId → AllocId} {m m' m1 : Mem}
-    {o : Outcome}, okS .ilp32 ctx.tenv st rv s = true → (∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used) →
+    {o : Outcome}, okS .ilp32 ctx.tenv rv s = true → (∀ g ∈ calleesS (stmt .ilp32 s), g ∈ used) →
     (∀ g ∈ gensS .ilp32 s, g ∈ gs) → (∀ l, tgt = some l → s.hasLabel l = true) → EnvR f m.allocs.length env env' → RR f m m' →
     execStmt ctx env n s tgt m = .ok (o, m1) →
     Run L (fun k => execStmt ctx' env' k (stmt .ilp32 s) tgt) m' fun o' =>
-      PQ f m m1 fun f1 => OutR st f1 m1.allocs.length o o'
+      PQ f m m1 fun f1 => OutR f1 m1.allocs.length o o'
 
 end
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} [hL : Spare L {} used gs ctx ctx']
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PQ" => PostQ (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PP" => PostP (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PQ" => PostQ (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PV" => PostV (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PP" => PostP (ctx := ctx) (ctx' := ctx') ({} : Loc)
 
 omit hL in
-theorem sim_zero : Sim L st used gs ctx ctx' 0 where
+theorem sim_zero : Sim L used gs ctx ctx' 0 where
   lv := fun _ _ _ _ _ h => by rw [evalLv] at h; cases h
   rv := fun _ _ _ _ _ h => by rw [evalRv] at h; cases h
   args := fun _ _ _ _ _ h => by rw [evalArgs] at h; cases h
@@ -75,8 +75,8 @@ theorem sim_zero : Sim L st used gs ctx ctx' 0 where
 
 omit hL in
 /-- The step for lvalues (§6.3.2.1p1). -/
-theorem sim_lv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {e : Expr}
-    {f : AllocId → AllocId} {m m' m1 : Mem} {p : Pointer} (hok : okE .ilp32 ctx.tenv st e = true)
+theorem sim_lv (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim L used gs ctx ctx' n) {env env' : Env} {e : Expr}
+    {f : AllocId → AllocId} {m m' m1 : Mem} {p : Pointer} (hok : okE .ilp32 e = true)
     (hu : ∀ g ∈ callees (expr .ilp32 e), g ∈ used) (hg : ∀ g ∈ gensE .ilp32 e, g ∈ gs) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : evalLv ctx env (n + 1) e m = .ok (p, m1)) :
     Run L (fun k => evalLv ctx' env' k (expr .ilp32 e)) m' (PP f m m1 p) := by
@@ -111,12 +111,12 @@ theorem sim_lv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
 
 omit hL in
 /-- The step for arguments (§6.5.2.2p4). -/
-theorem sim_args {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {es : List Expr}
-    {f : AllocId → AllocId} {m m' m1 : Mem} {vs : List Value} (hok : okEs .ilp32 ctx.tenv st es = true)
+theorem sim_args {n : Nat} (ih : Sim L used gs ctx ctx' n) {env env' : Env} {es : List Expr}
+    {f : AllocId → AllocId} {m m' m1 : Mem} {vs : List Value} (hok : okEs .ilp32 es = true)
     (hu : ∀ g ∈ calleesL (exprs .ilp32 es), g ∈ used) (hg : ∀ g ∈ gensEs .ilp32 es, g ∈ gs) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : evalArgs ctx env (n + 1) es m = .ok (vs, m1)) :
     Run L (fun k => evalArgs ctx' env' k (exprs .ilp32 es)) m' fun ws =>
-      PQ f m m1 fun f1 => VRs st f1 m1.allocs.length vs ws := by
+      PQ f m m1 fun f1 => VRs f1 m1.allocs.length vs ws := by
   cases es with
   | nil =>
     rw [evalArgs] at h
@@ -137,7 +137,7 @@ theorem sim_args {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {
     rintro ws m2' ⟨f2, k4, k5, k6⟩
     exact Run.pure ⟨f2, ⟨k1.at k6, k4⟩, k5, k3.trans k6⟩
 
-theorem CtxR.src (hc : CtxR st used gs ctx ctx') (n : Nat) : Src st ctx n :=
+theorem CtxR.src (hc : CtxR used gs ctx ctx') (n : Nat) : Src ctx n :=
   Wide.src (fun id fd h => (hc.funcs id fd h).imp_right (·.1)) n
 
 /-- The conversion of a value to a truth value of type `int`. -/
@@ -260,7 +260,7 @@ theorem volatileStore_check {k : IntKind} {p : Pointer} {v r : Value} {m m1 : Me
       · exact ⟨bs.length, al, .inr ⟨_, by assumption⟩⟩
 
 /-- A named object has a provenance. -/
-theorem var_prov (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {env env' : Env}
+theorem var_prov (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {env env' : Env}
     (he : EnvR f m.allocs.length env env') {e : Expr} (hx : ∃ x, expr .ilp32 e = .var x) {n : Nat} {p : Pointer} {m1 : Mem}
     (h : evalLv ctx env n e m = .ok (p, m1)) : p.prov ≠ .empty := by
   cases n with
@@ -277,7 +277,7 @@ theorem var_prov (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {m m'
 omit hL in
 /-- The lvalue of a volatile access: a pointer made from the address. It
 is the counterpart if the object is there. -/
-theorem lv_fresh (hc : CtxR st used gs ctx ctx') {env' : Env} {l' : Expr} {f : AllocId → AllocId} {ms m m1 : Mem}
+theorem lv_fresh (hc : CtxR used gs ctx ctx') {env' : Env} {l' : Expr} {f : AllocId → AllocId} {ms m m1 : Mem}
     {p : Pointer} (h : Run L (fun k => evalLv ctx' env' k l') m (PP f ms m1 p))
     (hvar : (∃ x, l' = .var x) → p.prov ≠ .empty) :
     Run L (fun k => evalLv ctx' env' k (freshE l')) m fun q =>
@@ -347,8 +347,8 @@ theorem lv_fresh (hc : CtxR st used gs ctx ctx') {env' : Env} {l' : Expr} {f : A
     exact .ok rfl h
 
 /-- The step for values (§6.5). -/
-theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs ctx ctx' n) {env env' : Env} {e : Expr}
-    {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value} (hok : okE .ilp32 ctx.tenv st e = true)
+theorem sim_rv (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim L used gs ctx ctx' n) {env env' : Env} {e : Expr}
+    {f : AllocId → AllocId} {m m' m1 : Mem} {v : Value} (hok : okE .ilp32 e = true)
     (hu : ∀ g ∈ callees (expr .ilp32 e), g ∈ used) (hg : ∀ g ∈ gensE .ilp32 e, g ∈ gs) (he : EnvR f m.allocs.length env env')
     (hr : RR f m m') (h : evalRv ctx env (n + 1) e m = .ok (v, m1)) :
     Ev L ctx' env' (expr .ilp32 e) m' (PV f m m1 v) := by
@@ -380,7 +380,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
       (fun f => by rw [evalRv]) ?_
     refine Run.andThen (ih.lv hok.2 hu hg he hr h1) ?_
     rintro q m1' ⟨f1, k1, k2, k3⟩
-    obtain ⟨rfl, -, -, k4⟩ := loadVal_rel hc hok.1.1 k2 k1 (act_ok h2)
+    obtain ⟨rfl, -, -, k4⟩ := loadVal_rel hc hok.1 k2 k1 (act_ok h2)
     exact k4.mono fun _ _ ⟨l1, l2⟩ => ⟨f1, l2, l1 ▸ k2, k3⟩
   | addrOf e =>
     rw [evalRv] at h
@@ -568,7 +568,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     rw [evalRv] at h
     simp only [expr, okE, gensE, Bool.and_eq_true] at hu hok hg ⊢
     obtain ⟨v1, m2, h1, h2⟩ := bindM_ok h
-    exact (ev_castE hc hok.1.1.1 hok.1.1.2 hok.1.2 (hsrc.rv hok.2 h1) (act_ok h2) hu
+    exact (ev_castE hc hok.1.1 hok.1.2 (hsrc.rv hok.2 h1) (act_ok h2) hu
       (ih.rv hok.2 (callees_castE hu) hg he hr h1)).2
   | logAnd a b =>
     rw [evalRv] at h
@@ -659,7 +659,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
     rintro q m1' ⟨f1, hq, k2, k3⟩
     refine Run.andThen (ih.rv hok.2 (fun g h => hu g (.inr h)) (fun g h => hg g (.inr h)) (he.at k3) k2 h3) ?_
     rintro w m2' ⟨f2, k4, k5, k6⟩
-    obtain ⟨-, -, k7⟩ := assignVal_rel hc hok.1.1.1.1 k5 (hq.at k6) k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2)
+    obtain ⟨-, -, k7⟩ := assignVal_rel hc hok.1.1.1 k5 (hq.at k6) k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2)
       (act_ok h4)
     exact k7.mono fun _ _ h => .trans (k3.trans k6) h
   | comma a b =>
@@ -870,11 +870,11 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
           refine Run.andThen (ih.lv hokl hul (fun g h => hg g (.inl h)) (he.at k3) k2 h1) ?_
           rintro q m2' ⟨f2, hq, l2, l3⟩
           exact (loadVal_rel hc rfl l2 hq hload).2.2.2.mono fun _ _ ⟨n1, n2⟩ => ⟨f2, n2, n1 ▸ l2, l3⟩
-        have g1 := (ev_castE hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl rfl
+        have g1 := (ev_castE hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl
           (kr_of (t := .int lk) rfl hko : KR e0 old) hc1 hu1 hold).2
         have g2 := (ev_arithE hc hkr hch hpr hz huc (g1.mono fun _ _ h => PostV.ir h)
           (fun f2 m2' hr2 hx => ih.rv hokr hu2 (fun g h => hg g (.inr h)) (he.at (k3.trans hx)) hr2 h3)).2.2
-        have g3 := (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl rfl
+        have g3 := (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl
           (show KR e1 (.int ck z) from rfl) hc2 hur g2).2
         refine Run.andThen g3 ?_
         rintro w m2' ⟨f2, hv, l2, l3⟩
@@ -907,7 +907,7 @@ theorem sim_rv (hc : CtxR st used gs ctx ctx') {n : Nat} (ih : Sim L st used gs 
           refine Run.bind (ih.lv hokl hul (fun g h => hg g (.inl (.inr h))) he hr h1) ?_
           rintro q m1' ⟨f1, k1, k3⟩
           exact Run.pure ⟨f1, ⟨q, rfl, k1⟩, k3⟩
-        refine Run.bind (args2 (Q := fun v w => PQ f m m3 fun f2 => VR st f2 m3.allocs.length (.ptr p) v ∧ IR k' y w)
+        refine Run.bind (args2 (Q := fun v w => PQ f m m3 fun f2 => VR f2 m3.allocs.length (.ptr p) v ∧ IR k' y w)
           hav ?_) ?_
         · rintro v m1' ⟨f1, k1, k2, k3⟩
           exact (ih.rv hokr hur (fun g h => hg g (.inr h)) (he.at k3) k2 h3).mono

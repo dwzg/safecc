@@ -16,8 +16,6 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
-
 /-! ## Bytes -/
 
 /-- A byte and its counterpart: the same value, and the provenance of the
@@ -176,7 +174,7 @@ theorem PtrR.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf :
 /-! ## Memories -/
 
 /-- An allocation and its counterpart. -/
-structure AR (st : Bool) (f : AllocId → AllocId) (n : Nat) (a b : Allocation) : Prop where
+structure AR (f : AllocId → AllocId) (n : Nat) (a b : Allocation) : Prop where
   kind : b.kind = a.kind
   base : b.base = a.base
   size : b.size = a.size
@@ -186,7 +184,7 @@ structure AR (st : Bool) (f : AllocId → AllocId) (n : Nat) (a b : Allocation) 
   exp : a.exposed = true → b.exposed = true
 
 theorem AR.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : ∀ i, i < n → f1 i = f i)
-    {a b : Allocation} (h : AR st f n a b) : AR st f1 n1 a b := { h with bytes := h.bytes.ext hn hf }
+    {a b : Allocation} (h : AR f n a b) : AR f1 n1 a b := { h with bytes := h.bytes.ext hn hf }
 
 /-- What a function of the lowering that is running has: its objects, by
 their identifiers, and the bytes of the frames of the calls in progress
@@ -198,8 +196,8 @@ structure Loc where
 /-- The memory of the core program and that of the lowered one; `f` gives
 the counterpart of an allocation, and `X` what the lowered program has
 besides while a function of the lowering runs. -/
-structure MR (st : Bool) (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop where
-  get : ∀ (i : Nat) a, m.allocs[i]? = some a → ∃ b, m'.allocs[f i]? = some b ∧ AR st f m.allocs.length a b
+structure MR (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop where
+  get : ∀ (i : Nat) a, m.allocs[i]? = some a → ∃ b, m'.allocs[f i]? = some b ∧ AR f m.allocs.length a b
   inj : ∀ i j : Nat, i < m.allocs.length → j < m.allocs.length → f i = f j → i = j
   dead : ∀ (j : Nat) b, m'.allocs[j]? = some b → b.live = true →
     (∃ i, i < m.allocs.length ∧ f i = j) ∨ ∃ a, (j, a) ∈ X.objs
@@ -214,12 +212,11 @@ structure MR (st : Bool) (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop
   sep : m'.Sep
   stack : ∃ top code, m.place = .stack top code
   lim32 : m.limit ≤ 4294967296
-  unexp : st = false → ∀ a ∈ m.allocs, a.exposed = false
   small : ∀ a ∈ m.allocs, a.size < 2147483648
   fit0 : ∀ {i : Nat} {a}, m.allocs[i]? = some a → a.live = true → max 4096 m.floor ≤ a.base ∧ a.base + a.size < m.limit
   fit : ∀ (i : Nat) a, m'.allocs[i]? = some a → a.live = true → max 4096 m'.floor ≤ a.base ∧ a.base + a.size < m.limit
 
-theorem MR.deadExt {X : Loc} {f : AllocId → AllocId} {m m' m'' : Mem} (h : MR st X f m m') (hd : Dead m' m'') : MR st X f m m'' := by
+theorem MR.deadExt {X : Loc} {f : AllocId → AllocId} {m m' m'' : Mem} (h : MR X f m m') (hd : Dead m' m'') : MR X f m m'' := by
   obtain ⟨dead, rfl, hd⟩ := hd
   have hget : ∀ {i : Nat} {a : Allocation}, m'.allocs[i]? = some a → (m'.allocs ++ dead)[i]? = some a :=
     fun h => by rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 h).1]; exact h
@@ -242,10 +239,10 @@ theorem MR.deadExt {X : Loc} {f : AllocId → AllocId} {m m' m'' : Mem} (h : MR 
     fit := fun i a ha hl => h.fit i a (hold ha hl) hl }
 
 /-- Two addresses in the same live object: one candidate only. -/
-theorem MR.same {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {i j : Nat} {a b : Allocation}
+theorem MR.same {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {i j : Nat} {a b : Allocation}
     (ha : m.allocs[i]? = some a) (hl : a.live = true) (hb : m'.allocs[j]? = some b) (hl' : b.live = true)
     {x : Nat} (h1 : a.base ≤ x) (h2 : x ≤ a.base + a.size) (h3 : b.base ≤ x) (h4 : x ≤ b.base + b.size) :
-    j = f i ∧ AR st f m.allocs.length a b := by
+    j = f i ∧ AR f m.allocs.length a b := by
   obtain ⟨c, hc, hr⟩ := h.get i a ha
   by_cases hij : f i = j
   · rw [hij, hb] at hc; cases hc
@@ -257,7 +254,7 @@ theorem MR.same {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f 
 
 /-- An access through the counterpart of a pointer is one to the
 counterpart of the object. -/
-theorem MR.check {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p q : Pointer}
+theorem MR.check {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q : Pointer}
     (hq : PtrR f m.allocs.length p q) {n al : Nat} {i : AllocId} {o : Nat} (hc : m.check p n al = .ok (i, o)) :
     m'.check q n al = .ok (f i, o) := by
   obtain ⟨a, ha, hp, hl, hk, hb1, hb2, hal, rfl⟩ := Mem.check_some hc
@@ -268,7 +265,7 @@ theorem MR.check {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f
   rw [ite_eq_right (by simp [hab.live, hl]), ite_eq_right (by simp [hab.kind, hk]), hab.base, hab.size, hq.addr,
     ite_eq_right (by omega), ite_eq_right hal]
 
-theorem MR.loadBytes {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p q : Pointer}
+theorem MR.loadBytes {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q : Pointer}
     (hq : PtrR f m.allocs.length p q) {n al : Nat} {bs : List MemByte} (hc : m.loadBytes p n al = .ok bs) :
     bs.length = n ∧ ∃ cs, m'.loadBytes q n al = .ok cs ∧
       (∀ vs, Mem.byteValues bs = .ok vs → Mem.byteValues cs = .ok vs) ∧
@@ -356,10 +353,10 @@ theorem grow_set {m : Mem} {i : Nat} {a b : Allocation} (ha : m.allocs[i]? = som
   · exact ⟨c, by rw [← hc]; exact List.getElem?_set_ne (Ne.symm hj), rfl, rfl⟩
 
 /-- An allocation and its counterpart are changed in the same way. -/
-theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {i : Nat} {a b a1 b1 : Allocation}
-    (ha : m.allocs[i]? = some a) (hb : m'.allocs[f i]? = some b) (hr : AR st f m.allocs.length a1 b1) (h1 : a1.base = a.base)
+theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {i : Nat} {a b a1 b1 : Allocation}
+    (ha : m.allocs[i]? = some a) (hb : m'.allocs[f i]? = some b) (hr : AR f m.allocs.length a1 b1) (h1 : a1.base = a.base)
     (h2 : a1.size = a.size) (h5 : a1.exposed = a.exposed) (h3 : a1.live = true → a.live = true) (h4 : a1.bytes.length = a.bytes.length) :
-    MR st X f { m with allocs := m.allocs.set i a1 } { m' with allocs := m'.allocs.set (f i) b1 } := by
+    MR X f { m with allocs := m.allocs.set i a1 } { m' with allocs := m'.allocs.set (f i) b1 } := by
   have hi := (List.getElem?_eq_some_iff.1 ha).1
   have hfi := (List.getElem?_eq_some_iff.1 hb).1
   have hget : ∀ {j : Nat} {c : Allocation}, (m.allocs.set i a1)[j]? = some c →
@@ -388,7 +385,6 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     loc := fun x hx => ?_
     wf := fun c hc => ?_
     sep := fun j k c d hjk hc hd hlc hld => ?_
-    unexp := fun hst c hc => ?_
     small := fun c hc => ?_
     fit0 := fun {j c} hc hl => ?_
     fit := fun j c hc hl => ?_ }
@@ -417,10 +413,6 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     · exact h.sep _ _ _ _ hjk hc' hd' hlc hld
   · obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.1 hc
     rcases hget (by rw [List.getElem?_eq_getElem hj, e]) with ⟨-, rfl⟩ | ⟨-, hc⟩
-    · rw [h5]; exact h.unexp hst a (List.mem_of_getElem? ha)
-    · exact h.unexp hst c (List.mem_of_getElem? hc)
-  · obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.1 hc
-    rcases hget (by rw [List.getElem?_eq_getElem hj, e]) with ⟨-, rfl⟩ | ⟨-, hc⟩
     · rw [h2]; exact h.small a (List.mem_of_getElem? ha)
     · exact h.small c (List.mem_of_getElem? hc)
   · rcases hget hc with ⟨rfl, rfl⟩ | ⟨hj, hc'⟩
@@ -430,10 +422,10 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     · rw [e1, e2]; exact h.fit _ _ hb (e3 hl)
     · exact h.fit _ _ hc' hl
 
-theorem MR.storeBytes {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR st X f m m') {p q : Pointer}
+theorem MR.storeBytes {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR X f m m') {p q : Pointer}
     (hq : PtrR f m.allocs.length p q) {al : Nat} {bs cs : List MemByte} (hbs : BsR f m.allocs.length bs cs)
     (hc : m.storeBytes p bs al = .ok m1) :
-    Grow m m1 ∧ ∃ m1', m'.storeBytes q cs al = .ok m1' ∧ MR st X f m1 m1' ∧ Grow m' m1' := by
+    Grow m m1 ∧ ∃ m1', m'.storeBytes q cs al = .ok m1' ∧ MR X f m1 m1' ∧ Grow m' m1' := by
   unfold Mem.storeBytes at hc ⊢
   simp only [bind, Except.bind] at hc ⊢
   split at hc
@@ -470,7 +462,7 @@ theorem foldl_min (g : Slot → Bool) : ∀ (l : List Slot) (b x : Nat),
     · rename_i h; simp [h]
 
 /-- The live objects have the same addresses and sizes. -/
-theorem MR.slots {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (P : Nat → Nat → Prop) :
+theorem MR.slots {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') (hX : X.objs = []) (P : Nat → Nat → Prop) :
     (∀ s ∈ m.slots, s.live = true → P s.base s.size) ↔ ∀ s ∈ m'.slots, s.live = true → P s.base s.size := by
   unfold Mem.slots
   constructor
@@ -491,7 +483,7 @@ theorem MR.slots {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f
     simpa [Allocation.slot, h2.base, h2.size] using this
 
 /-- The stack pointer of the oracle is the same. -/
-theorem MR.sp {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (top : Nat) :
+theorem MR.sp {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') (hX : X.objs = []) (top : Nat) :
     Placement.sp top m'.slots = Placement.sp top m.slots := by
   unfold Placement.sp
   apply Nat.le_antisymm
@@ -502,14 +494,14 @@ theorem MR.sp {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m 
     have := (foldl_min (fun s => s.live) m.slots (top / 16 * 16) _).1 (Nat.le_refl _)
     exact ⟨this.1, (h.slots hX (fun b _ => _ ≤ b)).1 this.2⟩
 
-theorem MR.placed {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) (s al : Nat) :
+theorem MR.placed {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') (hX : X.objs = []) (s al : Nat) :
     m'.place .object m'.slots s al = m.place .object m.slots s al := by
   rw [h.place]
   obtain ⟨top, code, ht⟩ := h.stack
   rw [ht]
   simp only [Placement.stack, h.sp hX top]
 
-theorem MR.fits {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (hX : X.objs = []) {b s al : Nat}
+theorem MR.fits {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') (hX : X.objs = []) {b s al : Nat}
     (hf : m.fits b s al = true) : m'.fits b s al = true := by
   have e := h.slots hX (fun x n => b + s < x ∨ x + n < b)
   have key : ∀ l : List Slot, (l.all fun x => !x.live || decide (b + s < x.base) || decide (x.base + x.size < b)) = true ↔
@@ -532,12 +524,12 @@ theorem allocObject_eq (s al : Nat) (bs : List MemByte) (m : Mem) : Interp.alloc
   rcases m.alloc .object s al false bs with _ | ⟨m', id⟩ <;> rfl
 
 /-- A new object: at the same address in both memories (§6.2.4p6). -/
-theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR st X f m m') (hX : X.objs = []) {s al : Nat} {bs : List MemByte} {id : AllocId}
+theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR X f m m') (hX : X.objs = []) {s al : Nat} {bs : List MemByte} {id : AllocId}
     {b : Nat} (hv : ∀ b ∈ bs, b = .uninit ∨ b = .indet) (hs : s < 2147483648) (ha : Interp.allocObject s al bs m = .ok ((id, b), m1)) :
     id = m.allocs.length ∧ Grow m m1 ∧ m1.allocs.length = m.allocs.length + 1 ∧
       (∃ a, m1.allocs[id]? = some a ∧ a.kind = .object) ∧
       ∃ m1', Interp.allocObject s al bs m' = .ok ((m'.allocs.length, b), m1') ∧ Grow m' m1' ∧
-        MR st X (fun i => if i = m.allocs.length then m'.allocs.length else f i) m1 m1' := by
+        MR X (fun i => if i = m.allocs.length then m'.allocs.length else f i) m1 m1' := by
   rw [allocObject_eq] at ha
   rw [allocObject_eq]
   cases hm : m.alloc .object s al false bs with
@@ -605,7 +597,6 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         loc := fun x hx => ?_
         wf := fun c hc => ?_
         sep := hsep
-        unexp := fun hst c hc => ?_
         small := fun c hc => ?_
         fit0 := fun {i c} hc hl => ?_
         fit := fun i c hc hl => ?_ }
@@ -643,10 +634,6 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         · simp only [List.mem_singleton] at hc
           rw [hc, ← ha]; simp
       · rcases List.mem_append.1 hc with hc | hc
-        · exact h.unexp hst c hc
-        · simp only [List.mem_singleton] at hc
-          rw [hc, ← ha]
-      · rcases List.mem_append.1 hc with hc | hc
         · exact h.small c hc
         · simp only [List.mem_singleton] at hc
           rw [hc, hsz]; omega
@@ -660,8 +647,8 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
           exact ⟨by show max 4096 m'.floor ≤ b; omega, by show _ < m.limit; omega⟩
 
 /-- The end of a lifetime (§6.2.4p2). -/
-theorem MR.kill {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {i : Nat} (hi : i < m.allocs.length) :
-    MR st X f (m.kill i) (m'.kill (f i)) ∧ Grow m (m.kill i) ∧ Grow m' (m'.kill (f i)) := by
+theorem MR.kill {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {i : Nat} (hi : i < m.allocs.length) :
+    MR X f (m.kill i) (m'.kill (f i)) ∧ Grow m (m.kill i) ∧ Grow m' (m'.kill (f i)) := by
   have hk : ∀ (m : Mem) (i : Nat) a, m.allocs[i]? = some a →
       m.kill i = { m with allocs := m.allocs.set i { a with live := false } } := fun m i a ha => by
     unfold Mem.kill
