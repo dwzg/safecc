@@ -964,9 +964,8 @@ theorem encodeVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {sz : Nat} {
       simp only [encodeVal] at h
       split at h
       · rename_i hk
-        have hk' : k.isChar = true := (Bool.and_eq_true _ _ ▸ hk).1
-        have hb : Mem.keepBytes = true := (Bool.and_eq_true _ _ ▸ hk).2
-        simp only [Sel.toValue, hk', encodeVal, hb, Bool.and_self, ↓reduceIte]
+        have hk' : k.isChar = true := hk
+        simp only [Sel.toValue, hk', encodeVal, ↓reduceIte]
         rw [convert_ofInt_of hdm hr hw hwk, tagByte_convert hk']
         exact h
       · cases h
@@ -1024,11 +1023,10 @@ theorem storeVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer}
       dsimp only at h1
       split at h1
       · rename_i hk
-        have hk' : k.isChar = true := (Bool.and_eq_true _ _ ▸ hk).1
-        have hb : Mem.keepBytes = true := (Bool.and_eq_true _ _ ▸ hk).2
+        have hk' : k.isChar = true := hk
         unfold storeVal
         rw [bind_of h0]
-        simp only [Sel.toValue, hk', hb, Bool.and_self, ↓reduceIte]
+        simp only [Sel.toValue, hk', ↓reduceIte]
         rw [convert_ofInt_of hdm hr hw hwk, tagByte_convert hk']
         exact h1
       · exact (stuck_bind_ok h1).elim
@@ -1107,7 +1105,7 @@ theorem regVal_ok {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {v v' : Value} 
       simp only [encodeVal] at he
       split at he
       · rename_i hk
-        have hk' : k.isChar = true := (Bool.and_eq_true _ _ ▸ hk).1
+        have hk' : k.isChar = true := hk
         obtain ⟨rfl, rfl⟩ := pure_ok he
         unfold decodeVal at h2
         obtain ⟨_, _, hg, h3⟩ := bind_ok h2

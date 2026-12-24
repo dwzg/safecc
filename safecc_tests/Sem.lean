@@ -350,7 +350,7 @@ def addr (e : Ast.Expr) : Ast.Expr := .unary "&" e
 /-- The value of an expression of the fragment, as an integer. -/
 def pvalOf (e : Ast.Expr) : Except UB Int := do
   match ← pval dm σp sm.1 e with
-  | .int x => return x
+  | .int x | .byte x _ => return x
   | .ptr q => return q.addr
   | .agg bs => return bs.length
   | .flt _ b => return b
@@ -439,12 +439,12 @@ memory after it. -/
 def asgThen (l r e : Ast.Expr) : Except UB (Int × Int) := do
   let (w, m') ← asg dm σp sm.1 (asn l r)
   let x := match w with
-    | .int x => x
+    | .int x | .byte x _ => x
     | .ptr q => q.addr
     | .agg bs => bs.length
     | .flt _ b => b
   match ← pval dm σp m' e with
-  | .int y => return (x, y)
+  | .int y | .byte y _ => return (x, y)
   | .ptr q => return (x, q.addr)
   | .agg bs => return (x, bs.length)
   | .flt _ b => return (x, b)
@@ -476,7 +476,7 @@ def run1 (e r : Ast.Expr) : Except UB (Int × Int) := do
     | .int x => x
     | _ => 0
   match ← pval dm σp m' r with
-  | .int y => return (x, y)
+  | .int y | .byte y _ => return (x, y)
   | _ => return (x, 0)
 
 -- §6.5.16.2p3: `E1 op= E2` is `E1 = E1 op (E2)` with `E1` evaluated once
@@ -504,7 +504,7 @@ def runP (l e : Ast.Expr) : Except UB (Int × Int) := do
     | _ => -1000
   match ← pval dm σp m' e with
   | .ptr q => return (x, q.addr - pbase)
-  | .int y => return (x, y)
+  | .int y | .byte y _ => return (x, y)
   | _ => return (x, 0)
 
 -- §6.5.16.2p3, §6.5.6p8: `p += n` moves `p` by `n` elements

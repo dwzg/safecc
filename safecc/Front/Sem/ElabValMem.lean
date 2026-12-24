@@ -178,7 +178,7 @@ theorem QR.valMemberAt {k : CompositeKind} {tag : String} {n al : Nat} {ce a ce1
   obtain ⟨v, hr, hv⟩ := qmap_ok hv
   obtain ⟨hf, hm', N, hN⟩ := h m hm _ _ _ hr
   cases v with
-  | int _ | ptr _ | flt _ _ => cases hf
+  | int _ | byte _ _ | ptr _ | flt _ _ => cases hf
   | agg bs =>
   obtain ⟨g0, p, bs', hg0, hb, hv'⟩ := valAddr_eval hsz ha (hN N (Nat.le_refl _))
   simp only [toVal, Value.agg.injEq] at hv'
@@ -268,7 +268,7 @@ theorem QR.valMember (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.
     unfold aggVal at hg
     cases hst
     have := loadBytes_part hok hb ho hs0 hal hd hoa
-    simpa [readInt, this, SV.toPtr, bind, Except.bind] using hg
+    simpa [readSV, this, SV.toPtr, bind, Except.bind] using hg
   | pointer q u =>
     refine QR.valMemberAt hc h ha hsz' hch (fun h => QR.load_ptr hc h) fun {m p bs w} hok hb hg => ?_
     unfold aggVal at hg

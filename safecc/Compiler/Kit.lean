@@ -105,6 +105,26 @@ theorem asInt_num {v : Value} {a : Int} (h : v.num? = some a) (m : Mem) : asInt 
     | indet => cases h
   | _ => cases h
 
+/-- And `truth` its comparison with 0 (§6.8.4.1p2). -/
+theorem truth_num {v : Value} {a : Int} (h : v.num? = some a) (m : Mem) : truth v m = .ok (a != 0, m) := by
+  cases v with
+  | int k x => cases h; rfl
+  | byte k x t =>
+    cases t with
+    | prov id => cases h; rfl
+    | indet => cases h
+  | _ => cases h
+
+theorem castVal_num {B : Type} {ctx : Ctx B} {k : IntKind} (hk : k.isChar = false) {v : Value} {a : Int}
+    (h : v.num? = some a) (m : Mem) : castVal ctx (.int k) v m = .ok (.int k (ctx.dm.convert k a), m) := by
+  cases v with
+  | int ks x => cases h; cases k <;> rfl
+  | byte ks x t =>
+    cases t with
+    | prov id => cases h; cases k <;> first | rfl | cases hk
+    | indet => cases h
+  | _ => cases h
+
 /-! ## Integers read from bytes -/
 
 /-- What an integer read from bytes is: a plain one, or one of character type
@@ -119,11 +139,28 @@ theorem decodeIntVal_ok {dm : DataModel} {k : IntKind} {bs : List MemByte} {v : 
     cases h
     split at ht
     · rename_i hc
-      exact .inr ⟨x, t, rfl, (Bool.and_eq_true _ _ ▸ hc).1, ht⟩
+      exact .inr ⟨x, t, rfl, hc, ht⟩
     · cases ht
   · cases hd : Mem.decodeInt dm k bs with
     | error e => rw [hd] at h; cases h
     | ok x => rw [hd] at h; cases h; exact .inl ⟨x, rfl, rfl⟩
+
+/-- What a character type reads from a byte that a value carries, as a number
+(`Mem.byteTag`, §6.2.6.2). -/
+theorem decodeInt_tag {dm : DataModel} {k : IntKind} (hk : k.isChar = true) {bs : List MemByte} {x : Int}
+    {t : ByteTag} (h : Mem.byteTag dm k bs = some (x, t)) :
+    t = .indet ∧ Mem.decodeInt dm k bs = .error .uninitialized ∨
+      ∃ i, t = .prov i ∧ Mem.decodeInt dm k bs = .ok x := by
+  have hb : k ≠ .bool := by rintro rfl; cases hk
+  unfold Mem.byteTag at h
+  split at h
+  · rename_i v i
+    cases h
+    exact .inr ⟨i, rfl, by
+      simp [Mem.decodeInt, Mem.byteValues, bind, Except.bind, pure, Except.pure, hb, Mem.leValue]⟩
+  · cases h
+    exact .inl ⟨rfl, rfl⟩
+  · cases h
 
 /-- Whether a value is an integer of kind `k`, with or without a byte. -/
 def _root_.safecc.C.Value.hasKind (v : Value) (k : IntKind) : Prop :=
@@ -145,26 +182,9 @@ theorem decodeIntVal_num {dm : DataModel} {k : IntKind} {bs : List MemByte} (h :
   unfold decodeIntVal
   rw [h]; rfl
 
-/-- Without values that carry a byte, an integer is its number. Only for the
-proofs about the surface semantics, until it has such values. -/
-theorem decodeIntVal_off (dm : DataModel) (k : IntKind) (bs : List MemByte) :
-    decodeIntVal dm k bs = .int k <$> Mem.decodeInt dm k bs := by
-  unfold decodeIntVal Mem.keepBytes
-  rw [Bool.and_false]; rfl
-
-/-- Without them, no object starts with bytes that a character type can
-read. -/
-theorem freshBytes_off (t : CType) (s : Nat) : freshBytes t s = [] := by
-  unfold freshBytes Mem.keepBytes
-  rw [Bool.and_false]; rfl
-
-theorem staleBytes_off (t : CType) (s : Nat) : staleBytes t s = List.replicate s .uninit := by
-  unfold staleBytes Mem.keepBytes
-  rw [Bool.and_false]; rfl
-
 /-- A stored byte carries something (`Mem.tagByte`), and a read of character
 type gets it. -/
-theorem decodeIntVal_tagByte {dm : DataModel} {k : IntKind} (hk : (k.isChar && Mem.keepBytes) = true)
+theorem decodeIntVal_tagByte {dm : DataModel} {k : IntKind} (hk : k.isChar = true)
     (x : Int) (t : ByteTag) : ∃ y, decodeIntVal dm k [Mem.tagByte x t] = .ok (.byte k y t) := by
   unfold decodeIntVal
   rw [ite_eq_left hk]

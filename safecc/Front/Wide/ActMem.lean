@@ -149,7 +149,7 @@ theorem uninitVar_rel (hc : CtxR used gs ctx ctx') {env env' : Env} {x : Ident} 
         rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
       have hp : Plain (staleBytes t s) (staleBytes t s) := ⟨rfl, fun j b hb => by
         have := List.eq_of_mem_replicate (List.mem_of_getElem? hb)
-        by_cases hk : (readable t s && Mem.keepBytes) = true
+        by_cases hk : readable t s = true
         · rw [ite_eq_left hk] at this; exact .inr ⟨.inl this, hb⟩
         · rw [ite_eq_right hk] at this; exact .inl this⟩
       obtain ⟨-, m1', k1, k2, k3⟩ := storeBytes_R hr h3 hp.bsR hb
@@ -588,8 +588,7 @@ theorem retCheck_rel {t : CType} (hok : retOk t = true) (hv : t ≠ .void) (ht :
           rw [ite_eq_right hw] at h2
           rcases h2 with rfl | ⟨hkb, i, rfl⟩
           · unfold retCheck; simp only [ite_true]
-          · rw [Bool.and_eq_true] at hkb
-            unfold retCheck; simp only [hkb.1, and_self, ite_true]
+          · unfold retCheck; simp only [hkb, and_self, ite_true]
       · unfold retCheck at hc; simp only [hk, ite_false] at hc; cases hc
     | byte k' x tg =>
       by_cases hk : k' = k ∧ k.isChar = true
@@ -837,11 +836,10 @@ theorem asIntFor_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} (hk : wid
     rw [← hw', hk] at h2
     rcases h2 with rfl | ⟨hkb, i, rfl⟩
     · exact ⟨rfl, hin _ _ _, fun x hx => ⟨rfl, hfit x, .int hk hx⟩⟩
-    · rw [Bool.and_eq_true] at hkb
-      have hkc := hch hkb.1
+    · have hkc := hch hkb
       refine ⟨rfl, ?_, fun x hx => ⟨rfl, hfit x, hx, ?_⟩⟩
       · unfold asIntFor; rw [ite_eq_left hkc]; rfl
-      · rw [hk]; exact .inr ⟨by rw [hkc, hkb.2]; rfl, i, rfl⟩
+      · rw [hk]; exact .inr ⟨hkc, i, rfl⟩
   | byte k' x tg =>
     unfold asIntFor at h
     split at h
@@ -850,9 +848,8 @@ theorem asIntFor_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} (hk : wid
       | indet => cases h
       | prov i =>
         cases h
-        obtain ⟨hkb, -, hi, rfl⟩ := hv
-        rw [Bool.and_eq_true] at hkb
-        refine ⟨rfl, ?_, fun x hx => ⟨⟨rfl, hkc⟩, nofun, by rw [hkc, hkb.2]; rfl, hx, hi, rfl⟩⟩
+        obtain ⟨-, -, hi, rfl⟩ := hv
+        refine ⟨rfl, ?_, fun x hx => ⟨⟨rfl, hkc⟩, nofun, hkc, hx, hi, rfl⟩⟩
         unfold asIntFor; rw [ite_eq_left hkc]; rfl
     · cases h
   | _ => unfold asIntFor at h; split at h <;> cases h

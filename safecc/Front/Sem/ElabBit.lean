@@ -140,7 +140,8 @@ theorem bfRaw_range (hs : Sane dm) {m : Mem} {q : Pointer} {bit : Nat} :
 
 /-- The byte `j` of the bytes the lvalue `lv` designates, read as an `unsigned char`. -/
 theorem REv.byte (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem → Except UB SV}
-    (h : LEv dm ctx env lv r) {j : Nat} (hj : (j : Int) ≤ dm.maxValue (pdKind dm)) (k : IntKind) :
+    (h : LEv dm ctx env lv r) {j : Nat} (hj : (j : Int) ≤ dm.maxValue (pdKind dm)) (k : IntKind)
+    (hk : k.isChar = false := by nchar) :
     REv dm ctx env (.cast (.int .uchar) (.int k) (.load (.int .uchar) (elemLv dm (.int .uchar) lv j)))
       (.int k) (fun m => (r m).bind fun v => (m.ptrAdd v.toPtr j 1).bind fun p =>
         (readInt dm m .uchar p).map fun b => .int (dm.convert k b)) := by
@@ -163,7 +164,10 @@ theorem REv.byte (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem → Exc
     simp only [hb, Except.map, Except.ok.injEq] at hv
     subst hv
     have hsz1 : szOf dm σ0.tags (.int .uchar) = 1 := rfl
-    simp [hw, Except.bind, padd, hsz1, hp, SV.toInt, SV.toPtr_ptr, Functor.map, Except.map, hb]
+    obtain ⟨u, hu, hn, -⟩ := readSV_num hb
+    have hj' : numR (fun _ => .ok (.int (j : Int))) m = .ok (.int j) := rfl
+    simp only [hw, Except.bind, hj', padd, hsz1, hp, SV.toInt_int, SV.toPtr_ptr, Functor.map, Except.map, hu,
+      SV.convTo_ofNum hk hn]
 
 theorem ipow_le {a b : Nat} (h : a ≤ b) : (2:Int)^a ≤ 2^b := by
   have := Nat.pow_le_pow_right (by decide : 0 < 2) h
@@ -525,7 +529,7 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
       | ok u =>
         simp only [hu, Except.map, Except.ok.injEq] at hv
         subst hv
-        simp only [Except.map, Except.bind, SV.toInt, bfValue, hsg, ↓reduceIte,
+        simp only [Except.map, Except.bind, SV.convTo_int, SV.toInt, bfValue, hsg, ↓reduceIte,
           DataModel.convert, show dm.isSigned .int = true from rfl, reduceCtorEq, hweq]
     · -- fewer: the bits with the top one flipped, less the top bit
       simp only [hge, ↓reduceIte]
@@ -580,7 +584,7 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
           simp [this]
         have hpv' : ((2 ^ v : Nat) : Int) = 2 ^ v := by push_cast; rfl
         rw [eu, hpv'] at hxor
-        simp only [Except.map, Except.bind, SV.toInt, hxor, hconv, hsub, ey, bfValue,
+        simp only [Except.map, Except.bind, SV.convTo_int, SV.toInt, hxor, hconv, hsub, ey, bfValue,
           hsg, ↓reduceIte]
   · -- an unsigned type: `int` if its width is less than that of `int`
     rw [hbk]
@@ -595,7 +599,7 @@ theorem REv.bitValue (hs : PSane dm) (hc : ctx.dm = dm) {e : Expr} {R : Mem → 
         simp only [hu, Except.map, Except.ok.injEq] at hv
         subst hv
         obtain ⟨h0, h1⟩ := hr m u hu
-        simp only [Except.map, Except.bind, SV.toInt, bfValue, hsg,
+        simp only [Except.map, Except.bind, SV.convTo_int, SV.toInt, bfValue, hsg,
           Bool.false_eq_true, ↓reduceIte, small u h0 h1 hlt]
     · simp only [hlt, ↓reduceIte]
       refine h.mono fun m _ v hv => ?_
@@ -698,7 +702,7 @@ theorem REv.bitsShifted (hs : PSane dm) (hc : ctx.dm = dm) {v : Expr} {R : Mem �
       | ok x =>
         simp only [hx, Except.map, Except.ok.injEq] at hy
         subst hy
-        simp [Except.map, Except.bind, SV.toInt, DataModel.convert, DataModel.isSigned]
+        simp [Except.map, Except.bind, SV.convTo_int, SV.toInt, DataModel.convert, DataModel.isSigned]
   have hdvd : (2 : Int) ^ w ∣ 2 ^ dm.width .uint := by
     rw [show dm.width .uint = w + (dm.width .uint - w) by omega, Int.pow_add]
     exact Int.dvd_mul_right _ _
@@ -1024,7 +1028,7 @@ theorem REv.bitByte (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem → 
       rw [epart U hU0] at hand2
       have hfin := huc _ (bfByte_lt bit w i U.toNat b.toNat)
       simp only [bfByte] at hfin
-      simp only [hU, hv, hpp, hb, Except.map, Except.bind, SV.toInt, hcu, hand1, hand2, hor, bfByte,
+      simp only [hU, hv, hpp, hb, Except.map, Except.bind, SV.convTo_int, SV.toInt, hcu, hand1, hand2, hor, bfByte,
         hfin]
 
 end safecc.Front.Sem

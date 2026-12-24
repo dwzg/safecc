@@ -242,12 +242,16 @@ type, whose encoding has the bits of the type. So the result is always a value
 of a scalar, structure or union return type. -/
 def retConv (rt : CType) (v : SV) : SV :=
   match rt, v with
-  | .int k, v => .int (dm.convert k v.toInt)
+  | .int k, v => if k.isChar then v.conv dm k else .int (dm.convert k v.toInt)
   | .pointer .., v => .ptr v.toPtr
   | .composite .., .agg bs => .agg bs
   | .composite .., _ => .agg []
   | .float k, v => .flt k (v.toBits % 2 ^ (8 * fltSize k))
   | _, v => v
+
+theorem retConv_int (k : IntKind) (v : SV) :
+    retConv dm (.int k) v = if k.isChar then v.conv dm k else .int (dm.convert k v.toInt) := by
+  cases v <;> rfl
 
 /-- Whether the expression of a `return` statement is of the fragment:
 of integer type, in a function that returns an integer type; of the
@@ -3103,7 +3107,7 @@ def lalloc (E : TypeEnv) : Mem → List CType → Option (Mem × List Pointer)
   | m, t :: ts =>
     match sizeAlign dm E t with
     | some (sz, a) =>
-      match m.alloc .object sz a false with
+      match m.alloc .object sz a false (Interp.freshBytes t sz) with
       | some (m', id) =>
         (lalloc E m' ts).map fun r => (r.1, ⟨.alloc id, m'.allocs[id]!.base⟩ :: r.2)
       | none => none
@@ -3127,7 +3131,7 @@ def lkill (ps : List Pointer) : LRes → LRes
 as its declaration is reached without an initializer (§6.2.4p6). -/
 def lundef (E : TypeEnv) (m : Mem) (p : Pointer) (t : CType) : Except UB Mem :=
   match sizeAlign dm E t with
-  | some (sz, a) => m.storeBytes p (List.replicate sz .uninit) a
+  | some (sz, a) => m.storeBytes p (Interp.staleBytes t sz) a
   | none => .ok m
 
 /-- Whether an object of type `t` has no bit-field (§6.7.2.1p9, p10):
@@ -3216,7 +3220,7 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l)) m
+          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))) m
           lleaves σ p ls m
         | _, _ => .ok m
 

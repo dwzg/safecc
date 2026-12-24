@@ -333,6 +333,24 @@ converted; an access through it is UB. With an indeterminate byte: UB. Half
 a pointer copied over another is therefore not a valid pointer. To make one
 from an address on purpose, convert an integer (§6.3.2.3p5).
 
+**The surface semantics has the same values** (`safecc.Front.Sem`):
+- `SV.byte x t` is the value `x` with what its byte carries, as
+  `Value.byte`.
+- `SV.num` is the number of a value, for every use that takes one, and is
+  UB if the byte is indeterminate. `lconvN` and `qconvN` are an lvalue
+  conversion followed by it.
+- `SV.conv` is the conversion that keeps the byte.
+- One value has less than its object: `c++` and `c--` on a *volatile* object
+  of character type give the number without the byte. The elaborator
+  computes the old value from the new one, as no object keeps it.
+- `elab_peff` relates the two exactly: where the surface semantics gives a
+  value, the core gives the same value with the same byte (`toVal`).
+- The first fragments of integer expressions and statements (`elab_int`,
+  `elab_assign`, `elab_eff`, `elab_stmt`) have no such values. Their
+  theorems now ask that no object in scope has a character type
+  (`Agrees.nochar`). The later fragments, which the end-to-end theorems use,
+  have such objects.
+
 **The compiled code does not change.** What a value carries is a ghost of
 the semantics. Down to pass 7 the languages have provenance in memory, so
 their registers carry the byte too (`Sel.Val.byte`). Pass 7, which replaces

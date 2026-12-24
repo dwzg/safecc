@@ -264,7 +264,7 @@ theorem run_scalar (hc : CtxR used gs ctx ctx') {env : Env} {e e' : Expr} {m : M
     | indet => cases ht
     | prov i =>
       cases ht
-      exact .ok (truth_num (h1.num_eq (x := x) rfl nofun) m1') ⟨rfl, f1, h2, h3⟩
+      exact .ok (Compiler.Kit.truth_num (h1.num_eq (x := x) rfl nofun) m1') ⟨rfl, f1, h2, h3⟩
   | _ => cases ht
 
 /-- An integer that the lowering reduces to a register: the count of a
@@ -383,18 +383,6 @@ theorem castVal_ptr_int {c : Ctx Stmt} {k : IntKind} (hk : k ≠ .bool) {p : Poi
 theorem sext_gives {x : Int} (h : inI32 x) : Gives "sext" S [I] [.i x] (pr (rep x)) := ⟨_, rfl, rfl, h, rfl⟩
 theorem zext_gives {n : Nat} (h : n < 4294967296) : Gives "zext" S [U] [.u n] (pr n) := ⟨_, rfl, rfl, h, rfl⟩
 
-theorem castVal_num {c : Ctx Stmt} {k : IntKind} (hk : k.isChar = false) {w : Value} {x : Int}
-    (h : w.num? = some x) (m : Mem) : castVal c (.int k) w m = .ok (.int k (c.dm.convert k x), m) := by
-  cases w with
-  | int ks y => cases h; exact castVal_int ..
-  | byte ks y tg =>
-    cases tg with
-    | prov i =>
-      cases h
-      rw [Compiler.Kit.castVal_int_byte, ite_eq_right (by rw [hk]; decide)]; rfl
-    | indet => cases h
-  | _ => cases h
-
 /-- An integer that fits a register, converted to a wide kind (§6.3.1.3). -/
 theorem ev_ext (hc : CtxR used gs ctx ctx') {env : Env} {ks kd : IntKind} {e' : Expr} (hks : wide .ilp32 ks = false)
     (hkd : wide .ilp32 kd = true) {m : Mem} {x : Int} {m1 : Mem}
@@ -422,7 +410,7 @@ theorem ev_ext (hc : CtxR used gs ctx ctx') {env : Env} {ks kd : IntKind} {e' : 
         refine Ev.cast he' ?_
         rintro w m1' ⟨⟨h1, h3, -⟩, h2⟩
         have h4 := (inRange_sub hks h3).1 hsg
-        refine .ok (castVal_num rfl h1 m1') ⟨⟨?_, h4⟩, h2⟩
+        refine .ok (Compiler.Kit.castVal_num rfl h1 m1') ⟨⟨?_, h4⟩, h2⟩
         rw [hc.tc.dm, convI, bmod_id h4]
     refine (ev_callF1 hc (hu _ (by simp [callF, callees])) rfl ha (Q := IR kd (DataModel.ilp32.convert kd x))
       fun v ⟨h1, h3⟩ => ?_).mono fun _ _ ⟨h1, h2⟩ => h2.ir h1
@@ -441,7 +429,7 @@ theorem ev_ext (hc : CtxR used gs ctx ctx') {env : Env} {ks kd : IntKind} {e' : 
         refine Ev.cast he' ?_
         rintro w m1' ⟨⟨h1, h3, -⟩, h2⟩
         have h4 := (inRange_sub hks h3).2 hsg
-        refine .ok (castVal_num rfl h1 m1') ⟨⟨?_, h4⟩, h2⟩
+        refine .ok (Compiler.Kit.castVal_num rfl h1 m1') ⟨⟨?_, h4⟩, h2⟩
         rw [hc.tc.dm, convU, Int.emod_eq_of_lt h4.1 h4.2]
     refine (ev_callF1 hc (hu _ (by simp [callF, callees])) rfl ha (Q := IR kd (DataModel.ilp32.convert kd x))
       fun v ⟨h1, h3⟩ => ?_).mono fun _ _ ⟨h1, h2⟩ => h2.ir h1

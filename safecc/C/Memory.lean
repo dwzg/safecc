@@ -311,12 +311,6 @@ def decodeInt (dm : DataModel) (k : IntKind) (bs : List MemByte) : Except UB Int
     if n ≤ 1 then return n else .error .uninitialized
   else return dm.convert k n
 
-/-- Whether values of character type carry the byte they were read from. Not
-yet: the surface semantics does not have such values. The compiler is proved
-correct for both, so no proof but those about the surface semantics may
-unfold it. -/
-@[irreducible] def keepBytes : Bool := false
-
 /-- What a load at the character kind `k` keeps of the byte it reads, and the
 number (0 if there is none). Nothing of a byte that has a value and no
 provenance: the number says it all. -/

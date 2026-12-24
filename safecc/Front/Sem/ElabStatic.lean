@@ -245,7 +245,7 @@ an integer converted to the type of the object (§6.5.16.1p2, §6.3.1.3);
 a pointer, or the null pointer for a null pointer constant (§6.3.2.3p3). -/
 def storeV (dm : DataModel) (t : CType) (v : SV) : SV :=
   match t with
-  | .int k => .int (dm.convert k v.toInt)
+  | .int k => v.conv dm k
   | .pointer .. => .ptr v.toPtr
   | _ => v
 
@@ -278,7 +278,9 @@ theorem lstore_zero {m m' : Mem} {t : CType} {r1 : Mem → Except Err (SV × Mem
   obtain ⟨rfl, rfl, rfl⟩ := h2
   cases t with
   | int k =>
-    simp only [pstore, storeV, lzero, SV.toInt, convert_zero, encodeInt_zero] at h
+    have h : m1.storeBytes pv.toPtr (Mem.encodeInt (dm.sizeOf k) (dm.convert k (dm.convert k 0))) (dm.sizeOf k) =
+      .ok m' := h
+    rw [convert_zero, convert_zero, encodeInt_zero] at h
     exact storeBytes_zero hp ha hz h
   | pointer q u =>
     simp only [pstore, storeV, lzero, SV.toPtr, encodePtr_null] at h
@@ -317,15 +319,15 @@ theorem elab_leaf {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
   rw [convertTo_src (by rw [t2]; exact hfl)] at h3
   cases t <;> rcases hvt : cl.vt <;> simp only [hvt] at hok hfl <;> (try cases hok) <;> (try cases hfl)
   · rename_i k k'
-    rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp)]
-    rw [hvt] at t2 ev2
+    rw [hvt] at t2 ev2 hmap
+    rw [ptrConvRun_int _ hmap]
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
-    exact ⟨k2, fun _ => QR.toKind (k := k) hs.sane hc t2 ev2⟩
+    exact ⟨k2, fun _ => QR.toKindC (k := k) hs.sane hc t2 ev2⟩
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2 hmap
-    rw [ptrConvRun_int _ hmap]
+    rw [ptrConvRun_nullc _ hmap]
     obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
     exact ⟨k2, fun _ => ev3⟩
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
@@ -355,7 +357,9 @@ theorem pstore_base {t : CType} {m m' : Mem} {q : Pointer} {v : SV} (hsc : scala
     ∃ id a, q.prov = .alloc id ∧ m.allocs[id]? = some a ∧ a.base ≤ q.addr ∧
       q.addr ≤ a.base + a.size := by
   have : ∃ bs al, m.storeBytes q bs al = .ok m' := by
-    cases t <;> simp only [scalarTy, Bool.false_eq_true] at hsc <;> exact ⟨_, _, h⟩
+    cases t <;> simp only [scalarTy, Bool.false_eq_true] at hsc <;> first
+      | exact ⟨_, _, h⟩
+      | (cases v <;> exact ⟨_, _, h⟩)
   obtain ⟨bs, al, h⟩ := this
   obtain ⟨id, off, a, hc, -, -, -⟩ := storeBytes_ok h
   obtain ⟨a', ha', hp, -, -, hb1, hb2, -⟩ := Mem.check_some hc
@@ -447,14 +451,25 @@ theorem store_leaf (hs : PSane dm) (hc : ctx.dm = dm)
     rfl
   cases t with
   | int k =>
+    -- a constant carries no byte
+    obtain ⟨z, hz⟩ : ∃ z, storeV dm (.int k) w = .int z := by
+      cases w with
+      | byte z tg =>
+        exfalso
+        cases c with
+        | int k' x => simp [CValIs, toVal, storeV, SV.conv] at hci
+        | addr b d => cases b <;> simp [CValIs, toVal, storeV, SV.conv] at hci
+        | quad _ => simp [leafItem] at hit
+      | _ => exact ⟨_, rfl⟩
+    rw [hz] at hci hce e3
     cases c with
     | int k' x =>
-      simp only [CValIs, toVal, storeV, SV.toInt_int, Value.int.injEq] at hci
+      simp only [CValIs, toVal, SV.toInt_int, Value.int.injEq] at hci
       obtain ⟨rfl, rfl⟩ := hci
       simp only [leafItem, hlt, Option.some.injEq] at hit
       subst hit
-      simp only [pstore, storeV, hpv, SV.toInt_int, convert_convert hs.sane] at e3
-      simp only [storeItem, hqe, convert_convert hs.sane]
+      rw [hpv] at e3
+      simp only [storeItem, hqe]
       exact storeBytes_one e3
     | addr b d => cases b <;> simp [CValIs, toVal] at hci
     | quad _ => simp [leafItem] at hit

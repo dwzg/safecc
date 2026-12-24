@@ -185,22 +185,13 @@ theorem exposeAddr_rel {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') {p
 
 /-! ## Truth and conversions -/
 
-theorem truth_num {w : Value} {x : Int} (h : w.num? = some x) (m : Mem) : truth w m = .ok (x != 0, m) := by
-  cases w with
-  | int k y => cases h; rfl
-  | byte k y tg =>
-    cases tg with
-    | prov i => cases h; rfl
-    | indet => cases h
-  | _ => cases h
-
 /-- Whether an integer that fits a register is not 0 (§6.8.4.1p2). -/
 theorem truth_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {x : Int} {w : Value}
     (hv : VR f n (.int k x) w) (hs : wide .ilp32 k = false) {m m1 : Mem} {b : Bool}
     (h : truth (.int k x) m = .ok (b, m1)) (m' : Mem) :
     m1 = m ∧ Does L (truth w) m' fun b' m1' => b' = b ∧ m1' = m' := by
   cases h
-  exact ⟨rfl, .ok (truth_num (hv.num (by rw [hs]; decide)) m') ⟨rfl, rfl⟩⟩
+  exact ⟨rfl, .ok (Compiler.Kit.truth_num (hv.num (by rw [hs]; decide)) m') ⟨rfl, rfl⟩⟩
 
 /-- Whether a pointer is not null (§6.5.9p6) is so of its address. -/
 theorem truth_ptr {p : Pointer} {m m1 : Mem} {b : Bool} (h : truth (.ptr p) m = .ok (b, m1)) :
@@ -257,14 +248,14 @@ theorem castVal_rel (hc : CtxR used gs ctx ctx') {d : CType} (hd : tyOk d = true
       rw [hs k' x rfl] at hw
       have hin := conv_range k x
       rw [hc.dm]
-      rcases hw with rfl | ⟨hkb, i, rfl⟩
+      rcases hw with rfl | ⟨-, i, rfl⟩
       · refine .ok (a := .int k (ctx'.dm.convert k x)) (m' := m') (by cases k <;> rfl) (same ?_)
         rw [hc.tc.dm]; exact .int hk hin
       · by_cases hch : k.isChar = true
         · refine .ok (a := .byte k (ctx'.dm.convert k x) (.prov i)) (m' := m') ?_ (same ⟨hin, ?_⟩)
           · rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
           · rw [hk, hc.tc.dm]
-            exact .inr ⟨by rw [Bool.and_eq_true] at hkb; rw [hch, hkb.2]; rfl, i, rfl⟩
+            exact .inr ⟨hch, i, rfl⟩
         · refine .ok (a := .int k (ctx'.dm.convert k x)) (m' := m') ?_ (same ?_)
           · rw [Compiler.Kit.castVal_int_byte, ite_eq_right hch]; rfl
           · rw [hc.tc.dm]; exact .int hk hin
@@ -296,17 +287,13 @@ theorem castVal_rel (hc : CtxR used gs ctx ctx') {d : CType} (hd : tyOk d = true
           · cases h
     | byte k' x tg =>
       rw [Compiler.Kit.castVal_int_byte] at h
-      have hflag : k.isChar = true → (k'.isChar && Mem.keepBytes) = true → (k.isChar && Mem.keepBytes) = true :=
-        fun h1 h2 => by rw [Bool.and_eq_true] at h2; rw [h1, h2.2]; rfl
       by_cases hch : k.isChar = true
-      · have hflag := hflag hch
-        rw [ite_eq_left hch] at h; cases h
+      · rw [ite_eq_left hch] at h; cases h
         rw [hc.dm]
         cases tg with
         | prov i =>
-          obtain ⟨hkb, -, hi, rfl⟩ := hv
-          have hkb := hflag hkb
-          refine .ok (a := .byte k (ctx'.dm.convert k x) (.prov (f i))) (m' := m') ?_ (same ⟨hkb, conv_range k x, hi, by rw [hc.tc.dm]⟩)
+          obtain ⟨-, -, hi, rfl⟩ := hv
+          refine .ok (a := .byte k (ctx'.dm.convert k x) (.prov (f i))) (m' := m') ?_ (same ⟨hch, conv_range k x, hi, by rw [hc.tc.dm]⟩)
           rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
         | indet =>
           have hg : ∀ {v w : Value}, castVal ctx' (.int k) v m' = .ok (w, m') →
@@ -314,13 +301,13 @@ theorem castVal_rel (hc : CtxR used gs ctx ctx') {d : CType} (hd : tyOk d = true
               Does L (castVal ctx' (.int k) v) m' (fun r' m1' => PQ f m m
                 (fun f1 => VR f1 m.allocs.length (.byte k (DataModel.ilp32.convert k x) .indet) r') m1') :=
             fun h1 h2 => .ok h1 (same h2)
-          obtain ⟨hkb, rfl | ⟨y, -, rfl | ⟨i, rfl⟩⟩⟩ := hv <;> have hkb := hflag hkb
-          · refine hg (w := .byte k (ctx'.dm.convert k 0) .indet) ?_ ⟨hkb, .inl ?_⟩
+          obtain ⟨-, rfl | ⟨y, -, rfl | ⟨i, rfl⟩⟩⟩ := hv
+          · refine hg (w := .byte k (ctx'.dm.convert k 0) .indet) ?_ ⟨hch, .inl ?_⟩
             · rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
             · rw [hc.tc.dm]; rcases isChar_iff.1 hch with rfl | rfl | rfl <;> rfl
-          · exact hg (w := .int k (ctx'.dm.convert k y)) (castVal_int ..) ⟨hkb, .inr ⟨_, by rw [hc.tc.dm]; exact conv_range k y, .inl rfl⟩⟩
+          · exact hg (w := .int k (ctx'.dm.convert k y)) (castVal_int ..) ⟨hch, .inr ⟨_, by rw [hc.tc.dm]; exact conv_range k y, .inl rfl⟩⟩
           · refine hg (w := .byte k (ctx'.dm.convert k y) (.prov i)) ?_
-              ⟨hkb, .inr ⟨_, by rw [hc.tc.dm]; exact conv_range k y, .inr ⟨i, rfl⟩⟩⟩
+              ⟨hch, .inr ⟨_, by rw [hc.tc.dm]; exact conv_range k y, .inr ⟨i, rfl⟩⟩⟩
             rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
       · rw [ite_eq_right hch] at h
         cases tg with

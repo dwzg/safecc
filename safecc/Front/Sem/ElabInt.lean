@@ -41,6 +41,26 @@ theorem Sane.width (h : Sane dm) (k : IntKind) : 0 < dm.width k := by
   have := h.pos k
   cases k <;> simp only [DataModel.width, DataModel.charBit] <;> omega
 
+/-- The integer promotions and the usual arithmetic conversions leave no
+character type (§6.3.1.1p2, §6.3.1.8). -/
+theorem promote_notChar (dm : DataModel) (k : IntKind) : (dm.promote k).isChar = false := by
+  unfold DataModel.promote
+  split
+  · split <;> rfl
+  · rename_i h; cases k <;> first | rfl | exact absurd (by decide) h
+
+theorem commonKind_notChar (dm : DataModel) (a b : IntKind) : (dm.commonKind a b).isChar = false := by
+  have ha := promote_notChar dm a
+  have hb := promote_notChar dm b
+  have hu : ∀ k : IntKind, k.isChar = false → k.toUnsigned.isChar = false := by intro k; cases k <;> decide
+  simp only [DataModel.commonKind]
+  repeat' split
+  all_goals first | assumption | exact hu _ (by assumption)
+
+/-- An operand of an arithmetic operator has no character type. -/
+macro "nchar" : tactic => `(tactic| first
+  | rfl | assumption | exact promote_notChar _ _ | exact commonKind_notChar _ _ _)
+
 theorem inRange_zero (h : Sane dm) (k : IntKind) : dm.inRange k 0 := by
   have hw := h.width k
   have : (1 : Int) ≤ 2 ^ (dm.width k - 1) := Int.pow_pos (by decide)
@@ -243,13 +263,13 @@ macro "ev_simp!" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
   `(tactic| simp [act, coreRes, bind, StateT.bind, Except.bind, pure,
   StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw, StateT.lift,
   Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
-  Compiler.Kit.decodeIntVal_off, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, $ts,*, *])
+  Interp.asPromInt, Interp.opLeft, Interp.opLeft?, $ts,*, *])
 
 macro "ev_simp" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
   `(tactic| simp [act, coreRes, bind, StateT.bind, Except.bind, pure,
   StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw, StateT.lift,
   Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
-  Compiler.Kit.decodeIntVal_off, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, $ts,*])
+  Interp.asPromInt, Interp.opLeft, Interp.opLeft?, $ts,*])
 
 theorem Ev.const (hc : ctx.dm = dm) {k : IntKind} {v : Int} (h : dm.inRange k v) :
     Ev ctx env (.intConst k v) k (fun _ => .ok v) := by
@@ -258,7 +278,7 @@ theorem Ev.const (hc : ctx.dm = dm) {k : IntKind} {v : Int} (h : dm.inRange k v)
   rw [evalRv]
   simp [act, Interp.constVal, hc, h, coreRes, pure, StateT.pure, Except.pure]
 
-theorem Ev.load (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {p : Pointer}
+theorem Ev.load (hc : ctx.dm = dm) {k : IntKind} (hk : k.isChar = false) {c : Ident} {p : Pointer}
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) :
     Ev ctx env (.load (.int k) (.var c)) k (fun m => readInt dm m k p) := by
   refine ⟨2, fun f hf m => ?_⟩
@@ -267,6 +287,7 @@ theorem Ev.load (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {p : Pointer}
   simp only [act, Interp.lookupVar, hl, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, readInt, bind,
     StateT.bind, Except.bind, pure, StateT.pure, Except.pure, Interp.liftUB, get, getThe,
     MonadStateOf.get, StateT.get]
+  simp only [Compiler.Kit.decodeIntVal_num hk]
   cases h1 : m.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
   | error u => ev_simp [h1]
   | ok bs =>
@@ -448,21 +469,26 @@ theorem bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {
   cases x <;> simp [Except.bind]
 
 /-- The elaborator's scopes agree with the identifiers of the surface
-semantics, and the core environment with the objects. -/
+semantics, and the core environment with the objects. The objects have no
+character type: a value of one may carry the byte it was read from
+(§6.2.6.1p4), and a value of this fragment, and of the next two, is a number.
+From the fifth fragment on (`safecc.Front.Sem.SV`) there are such values, and
+such objects. -/
 structure Agrees (dm : DataModel) (σ : Denv) (s : Elab.St) (ctx : Ctx Stmt) (env : C.Env) : Prop where
   dm : s.dm = dm
   obj : ∀ x k p, σ x = some (.obj k p) → ∃ c q st,
     s.ids.findSome? (·.lookup x) = some (.var c q st) ∧ q.ty = .int k ∧ q.volatile = false ∧
       (env.lookup c <|> ctx.globals.lookup c) = some p
+  nochar : ∀ x k p, σ x = some (.obj k p) → k.isChar = false
   enum : ∀ x v, σ x = some (.enumC v) → s.ids.findSome? (·.lookup x) = some (.enumConst v)
 
 /-- An expression without identifiers needs only the data model. -/
 theorem Agrees.closed {s : Elab.St} (hd : s.dm = dm) : Agrees dm (fun _ => none) s ctx env :=
-  ⟨hd, fun _ _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
+  ⟨hd, fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
 
 theorem Agrees.of_eq {s s' : Elab.St} (h : Agrees dm σ s ctx env) (hi : s'.ids = s.ids)
     (hd : s'.dm = s.dm) : Agrees dm σ s' ctx env :=
-  ⟨hd.trans h.dm, fun x k p hx => by rw [hi]; exact h.obj x k p hx,
+  ⟨hd.trans h.dm, fun x k p hx => by rw [hi]; exact h.obj x k p hx, h.nochar,
     fun x v hx => by rw [hi]; exact h.enum x v hx⟩
 
 theorem rval_plain {v : EV} {s : Elab.St} (hf : v.fn = false) (hl : v.lv = false) :
@@ -618,7 +644,7 @@ theorem elab_int (hs : Sane dm) (hc : ctx.dm = dm) :
         simp [h1, h2, h3, h4, h5, h6, pure, StateT.pure, Except.pure
           ] at hr
         obtain ⟨rfl, rfl⟩ := hr
-        refine ⟨rfl, rfl, rfl, i1, d1, b1, (Ev.load hc hl).congr fun m => by simp [val, hσ]⟩
+        refine ⟨rfl, rfl, rfl, i1, d1, b1, (Ev.load hc (ha.nochar _ _ _ hσ) hl).congr fun m => by simp [val, hσ]⟩
       | enumC w =>
         simp only [hσ] at ht
         split at ht

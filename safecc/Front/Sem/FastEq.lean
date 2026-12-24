@@ -70,8 +70,15 @@ theorem readFlt_eq (m : FMem) (k : FloatKind) (p : Pointer) : readFlt m k p = Se
 theorem readPtr_eq (m : FMem) (p : Pointer) : readPtr dm m p = Sem.readPtr dm m.mem p := by
   simp only [readPtr, Sem.readPtr, FMem.loadBytes_eq, FMem.decodePtr_eq]
 
+theorem readSV_eq (m : FMem) (k : IntKind) (p : Pointer) : readSV dm m k p = Sem.readSV dm m.mem k p := by
+  unfold readSV Sem.readSV; rw [FMem.loadBytes_eq]
+
+theorem writeSV_eq (m : FMem) (k : IntKind) (p : Pointer) (v : SV) :
+    (writeSV dm m k p v).map FMem.mem = Sem.writeSV dm m.mem k p v := by
+  cases v <;> exact FMem.storeBytes_eq _ _ _ _
+
 theorem lconv_eq (m : FMem) (k : Option Cl) (v : SV) : lconv dm σ m k v = Sem.lconv dm σ m.mem k v := by
-  unfold lconv Sem.lconv; simp only [readInt_eq, readPtr_eq, readFlt_eq, FMem.loadBytes_eq]; rfl
+  unfold lconv Sem.lconv; simp only [readSV_eq, readPtr_eq, readFlt_eq, FMem.loadBytes_eq]; rfl
 
 theorem padd_eq (m : FMem) (t : CType) (p : Pointer) (n : Int) : padd dm σ m t p n = Sem.padd dm σ m.mem t p n := by
   simp only [padd, Sem.padd, FMem.ptrAdd_eq]
@@ -114,13 +121,14 @@ theorem vrdMem_eq (k : Option Cl) (v w : SV) (m : FMem) : (vrdMem dm k v w m).me
   unfold vrdMem Sem.vrdMem; cases vkind k <;> rfl
 
 theorem vget_eq (k : IntKind) (m : FMem) (p : Pointer) : (vget dm k m p).map c2 = Sem.vget dm k m.mem p :=
-  bind0 (readInt_eq ..) fun _ => rfl
+  bind0 (readSV_eq ..) fun _ => bind0 rfl fun _ => rfl
 
-theorem vput_eq (k : IntKind) (m : FMem) (p : Pointer) (x : Int) :
-    (vput dm k m p x).map FMem.mem = Sem.vput dm k m.mem p x := bindM (writeInt_eq ..) fun _ => rfl
+theorem vput_eq (k : IntKind) (m : FMem) (p : Pointer) (x : SV) :
+    (vput dm k m p x).map FMem.mem = Sem.vput dm k m.mem p x := bindM (writeSV_eq ..) fun _ => rfl
 
 theorem vasgn_eq (k : IntKind) (m : FMem) (p : Pointer) (v : SV) :
-    (vasgn dm k m p v).map c2 = Sem.vasgn dm k m.mem p v := bindM (vput_eq ..) fun _ => rfl
+    (vasgn dm k m p v).map c2 = Sem.vasgn dm k m.mem p v :=
+  bind0 rfl fun _ => bindM (vput_eq ..) fun _ => rfl
 
 theorem vupd_eq (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
     (y : SV) : (vupd dm k aop kr post m p y).map c2 = Sem.vupd dm k aop kr post m.mem p y := by
@@ -136,6 +144,19 @@ theorem qconv_eq (k : Option Cl) (r : SV × FMem × BFoot) :
   unfold qconv Sem.qconv
   refine bind0 (by simp only [lconv_eq]) fun w => ?_
   simp only [pure, Except.pure, Except.map, c3, vrdMem_eq]
+
+theorem qnum_eq {rF r} (h : Sim rF r) : Sim (qnum rF) (Sem.qnum r) := fun m =>
+  bindM (h m) fun ⟨_, _, _⟩ => bind0 rfl fun _ => rfl
+
+theorem qnumFor_eq (k : IntKind) {rF r} (h : Sim rF r) : Sim (qnumFor k rF) (Sem.qnumFor k r) := by
+  unfold qnumFor Sem.qnumFor
+  split
+  · exact h
+  · exact qnum_eq h
+
+theorem qconvN_eq (k : Option Cl) (r : SV × FMem × BFoot) :
+    (qconvN dm σ k r).map c3 = Sem.qconvN dm σ k (c3 r) :=
+  bindM (qconv_eq k r) fun ⟨_, _, _⟩ => bind0 rfl fun _ => rfl
 
 theorem qmap_eq {rF r} {gF : FMem → SV → Except UB SV} {g : Mem → SV → Except UB SV} (h : Sim rF r)
     (hg : ∀ m v, gF m v = g m.mem v) : Sim (qmap rF gF) (Sem.qmap r g) := fun m =>
@@ -184,7 +205,7 @@ theorem qstore_eq {rF r sF s} {gF : FMem → Pointer → SV → Except UB (SV ×
 theorem qupd_eq (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
     (y : SV) : (qupd dm σ t aop kr post m p y).map c2 = Sem.qupd dm σ t aop kr post m.mem p y := by
   cases t with
-  | int k => exact bind0 (readInt_eq ..) fun _ => bind0 rfl fun _ => bindM (writeInt_eq ..) fun _ => rfl
+  | int k => exact bind0 (readSV_eq ..) fun _ => bind0 rfl fun _ => bind0 rfl fun _ => bindM (writeInt_eq ..) fun _ => rfl
   | pointer q t' =>
     exact bind0 (readPtr_eq ..) fun _ => bind0 (FMem.ptrAdd_eq ..) fun _ => bindM (pstore_eq ..) fun _ => rfl
   | _ => rfl
@@ -294,13 +315,14 @@ theorem callRun_eq (hc : CallsEq c σ.call) (f : Ast.Expr) (k : Option Cl) {FF F
 theorem ptrConvRun_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
     Sim (ptrConvRun dm σ t k rF) (Sem.ptrConvRun dm σ t k r) := by
   unfold ptrConvRun Sem.ptrConvRun
-  cases t <;> cases k.map Cl.vt <;> try exact h
-  all_goals rename_i a <;> cases a <;> try exact h
+  cases t <;> cases k.map Cl.vt <;> try (first | exact h | exact qnumFor_eq _ h)
+  all_goals rename_i a <;> cases a <;> try (first | exact h | exact qnumFor_eq _ h)
   all_goals dsimp only
   all_goals first
-    | exact fpConv_eq _ _ _ h
+    | exact fpConv_eq _ _ _ (qnum_eq h)
+    | exact qnumFor_eq _ h
     | (split
-       · first | exact h | exact fpConv_eq _ _ _ h
+       · first | exact h | exact fpConv_eq _ _ _ (qnum_eq h)
        · first | exact h | exact qmap_eq h fun _ _ => pconv_eq ..)
 
 theorem qtest_eq (st : FpStore) (k : Option Cl) {rF r} (h : Sim rF r) :
@@ -324,15 +346,22 @@ theorem condArm_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
 theorem castRun_eq (tn : Ast.TypeName) (k : Option Cl) {rF r} (h : Sim rF r) :
     Sim (castRun dm σ tn k rF) (Sem.castRun dm σ tn k r) := fun m => by
   unfold castRun Sem.castRun
-  have hq : (qmap rF (fun m1 v =>
+  have hq : (qmap (match ltyName σ.stags σ.tds tn with
+      | some (.int k) => qnumFor k rF
+      | _ => qnum rF) (fun m1 v =>
       match ltyName σ.stags σ.tds tn with
-      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.int k) => pure (v.conv dm k)
       | some (.pointer _ t) => pconv dm σ.tags t m1 v
-      | _ => pure v) m).map c3 = Sem.qmap r (fun m1 v =>
+      | _ => pure v) m).map c3 = Sem.qmap (match ltyName σ.stags σ.tds tn with
+      | some (.int k) => Sem.qnumFor k r
+      | _ => Sem.qnum r) (fun m1 v =>
       match ltyName σ.stags σ.tds tn with
-      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.int k) => pure (v.conv dm k)
       | some (.pointer _ t) => Sem.pconv dm σ.tags t m1 v
-      | _ => pure v) m.mem := qmap_eq h (fun _ _ => by
+      | _ => pure v) m.mem := qmap_eq (by
+        cases ltyName σ.stags σ.tds tn with
+        | none => exact qnum_eq h
+        | some t => cases t <;> first | exact qnumFor_eq _ h | exact qnum_eq h) (fun _ _ => by
         cases ltyName σ.stags σ.tds tn with
         | none => rfl
         | some t => cases t <;> first | rfl | exact pconv_eq ..) m
@@ -345,10 +374,10 @@ theorem castRun_eq (tn : Ast.TypeName) (k : Option Cl) {rF r} (h : Sim rF r) :
     all_goals rename_i a <;> cases a <;> try exact hq
     all_goals dsimp only
     all_goals first
-      | exact fpConv_eq _ _ _ h m
+      | exact fpConv_eq _ _ _ (qnum_eq h) m
       | exact qmapM_eq h (fun _ _ => pToInt_eq ..) m
       | (split
-         · exact fpConv_eq _ _ _ h m
+         · exact fpConv_eq _ _ _ (qnum_eq h) m
          · exact h m)
 
 /-! ## Bit-fields -/
@@ -447,12 +476,12 @@ of an initializer list. -/
 theorem storeAt_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
     (do
       let m' ← pstore dm σ m t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
+        | .int k => v.conv dm k
         | _ => v)
       let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m') : Except UB (SV × FMem)).map c2 = (do
       let m' ← Sem.pstore dm σ m.mem t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
+        | .int k => v.conv dm k
         | _ => v)
       let w ← Sem.lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m') : Except UB (SV × Mem)) :=
@@ -524,7 +553,7 @@ theorem lleavesF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Exc
         | some ps =>
           cases l.ty with
           | int k =>
-            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (lleafRun_eq _ _ (lvalV_eq h l)) m) fun ⟨_, m1, _⟩ =>
+            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (qnum_eq (lleafRun_eq _ _ (lvalV_eq h l))) m) fun ⟨_, m1, _⟩ =>
               bindM (lleavesF_eq Q h p ls m1) fun _ => rfl
           | _ => rfl
 
@@ -552,7 +581,7 @@ theorem fpStep_eq (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl 
     Sim (fpStep dm σ l r op t tr p fl y fr) (Sem.fpStep dm σ l r op t tr p fl y fr) := by
   unfold fpStep Sem.fpStep
   exact qstore_eq _ _ (fun _ => rfl)
-    (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconv_eq ..) fun _ => rfl)) (storeAt_eq t)
+    (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconvN_eq ..) fun _ => rfl)) (storeAt_eq t)
 
 theorem fpAsg_eq (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
@@ -698,6 +727,12 @@ local macro "V!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconv
     (fun m => Sem.qrun dm σ m $e >>= Sem.qconv dm σ (qty dm σ $e))))
 
 set_option hygiene false in
+/-- The value of the expression `e`, as a number (`qvalN`). -/
+local macro "N!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconvN_eq _) :
+  Sim (fun m => qrun dm σ c m $e >>= qconvN dm σ (qty dm σ $e))
+    (fun m => Sem.qrun dm σ m $e >>= Sem.qconvN dm σ (qty dm σ $e))))
+
+set_option hygiene false in
 /-- What the expression `e` evaluates to. -/
 local macro "E!" e:term:max : term => `((fun m => qrun_eq hc $e m :
   Sim (fun m => qrun dm σ c m $e) (fun m => Sem.qrun dm σ m $e)))
@@ -749,13 +784,13 @@ local macro "bfAsg!" : tactic => `(tactic| (
     | some ps =>
       dsimp only
       cases bfBase l <;> cases placePtr σ <;> dsimp only <;> split <;> first
-        | exact qbfStoreP_eq _ _ _ (B! l) (V! r) m
-        | exact qbfStoreR_eq _ _ (B! l) (V! r) m
+        | exact qbfStoreP_eq _ _ _ (B! l) (N! r) m
+        | exact qbfStoreR_eq _ _ (B! l) (N! r) m
         | (cases compoundOf op with
           | none => rfl
           | some aop => first
-            | exact qbfUpdP_eq _ _ _ _ _ (B! l) (V! r) m
-            | exact qbfUpdR_eq _ _ _ _ (B! l) (E! l) (V! r) m)))
+            | exact qbfUpdP_eq _ _ _ _ _ (B! l) (N! r) m
+            | exact qbfUpdR_eq _ _ _ _ (B! l) (E! l) (N! r) m)))
 
 mutual
 /-- `Fast.qrun` does what `qrun` does. -/
@@ -794,13 +829,13 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     split
     · exact qrun_eq hc e m
     split
-    · exact fpUn_eq _ _ (V! e) m
+    · exact fpUn_eq _ _ (N! e) m
     split
-    · exact bindM (qrun_eq hc e m) (qconv_eq _)
+    · exact bindM (qrun_eq hc e m) (qconvN_eq _)
     refine qmap_eq (rF := _) (r := _) ?_ ?_ m
     · split
-      · exact qtest_eq _ _ (V! e)
-      · exact V! e
+      · exact qtest_eq _ _ (N! e)
+      · exact N! e
     · intro m1 v
       split
       · split
@@ -817,25 +852,25 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
       try dsimp only
       cases (qty dm σ i).map Cl.vt with
       | none => rfl
-      | some t => cases t <;> first | rfl | exact qbin_eq (V! i) (V! a) (fun _ _ _ => padd_eq ..) m
+      | some t => cases t <;> first | rfl | exact qbin_eq (N! i) (N! a) (fun _ _ _ => padd_eq ..) m
     | some t =>
       cases t with
-      | pointer q t => exact qbin_eq (V! a) (V! i) (fun _ _ _ => padd_eq ..) m
+      | pointer q t => exact qbin_eq (N! a) (N! i) (fun _ _ _ => padd_eq ..) m
       | _ =>
         try dsimp only
         cases (qty dm σ i).map Cl.vt with
         | none => rfl
-        | some t => cases t <;> first | rfl | exact qbin_eq (V! i) (V! a) (fun _ _ _ => padd_eq ..) m
+        | some t => cases t <;> first | rfl | exact qbin_eq (N! i) (N! a) (fun _ _ _ => padd_eq ..) m
   | .binary op a b, m => by
-    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun dm σ c m b >>= qconv dm σ (qty dm σ b))
+    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun dm σ c m b >>= qconvN dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1).map c3 =
-        Sem.qseq r.2.2 (Sem.qmap (Sem.qtest dm σ.fst (qty dm σ b) fun m => Sem.qrun dm σ m b >>= Sem.qconv dm σ (qty dm σ b))
+        Sem.qseq r.2.2 (Sem.qmap (Sem.qtest dm σ.fst (qty dm σ b) fun m => Sem.qrun dm σ m b >>= Sem.qconvN dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1.mem := fun r =>
-      qseq_eq _ (qmapV_eq (qtest_eq _ _ (V! b))) r.2.1
+      qseq_eq _ (qmapV_eq (qtest_eq _ _ (N! b))) r.2.1
     by_cases h1 : op = .land
     · subst h1
       simp only [qrun, Sem.qrun]
-      refine bindM (qtest_eq _ _ (V! a) m) fun ⟨va, m1, fa⟩ => ?_
+      refine bindM (qtest_eq _ _ (N! a) m) fun ⟨va, m1, fa⟩ => ?_
       dsimp only
       split
       · rfl
@@ -843,7 +878,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     by_cases h2 : op = .lor
     · subst h2
       simp only [qrun, Sem.qrun]
-      refine bindM (qtest_eq _ _ (V! a) m) fun ⟨va, m1, fa⟩ => ?_
+      refine bindM (qtest_eq _ _ (N! a) m) fun ⟨va, m1, fa⟩ => ?_
       dsimp only
       split
       · exact land (va, m1, fa)
@@ -851,11 +886,11 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     rw [qrun, Sem.qrun]
     · dsimp only
       split
-      · exact fpBin_eq _ _ _ _ _ _ _ (V! a) (V! b) m
-      · have ha : Sim (fun m => qrun dm σ c m a >>= qconv dm σ (qty dm σ a))
-            (fun m => Sem.qrun dm σ m a >>= Sem.qconv dm σ (qty dm σ a)) := V! a
-        have hb : Sim (fun m => qrun dm σ c m b >>= qconv dm σ (qty dm σ b))
-            (fun m => Sem.qrun dm σ m b >>= Sem.qconv dm σ (qty dm σ b)) := V! b
+      · exact fpBin_eq _ _ _ _ _ _ _ (N! a) (N! b) m
+      · have ha : Sim (fun m => qrun dm σ c m a >>= qconvN dm σ (qty dm σ a))
+            (fun m => Sem.qrun dm σ m a >>= Sem.qconvN dm σ (qty dm σ a)) := N! a
+        have hb : Sim (fun m => qrun dm σ c m b >>= qconvN dm σ (qty dm σ b))
+            (fun m => Sem.qrun dm σ m b >>= Sem.qconvN dm σ (qty dm σ b)) := N! b
         have hg := fun m2 va vb => binop_eq (dm := dm) (σ := σ) op a b
           (((qty dm σ a).map Cl.vt).getD (.int .int)) (((qty dm σ b).map Cl.vt).getD (.int .int)) m2 va vb
         generalize ((qty dm σ a).map Cl.vt).getD (.int .int) = ta at hg ⊢
@@ -870,36 +905,36 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     all_goals assumption
   | .cond e a b, m => by
     simp only [qrun, Sem.qrun]
-    refine bindM (qtest_eq _ _ (V! e) m) fun ⟨va, m1, fa⟩ => ?_
+    refine bindM (qtest_eq _ _ (N! e) m) fun ⟨va, m1, fa⟩ => ?_
     dsimp only
     cases (qty dm σ (.cond e a b)).map Cl.vt with
     | none =>
       dsimp only
       split
-      · exact qseq_eq _ (qmapV_eq (V! a)) m1
-      · exact qseq_eq _ (qmapV_eq (V! b)) m1
+      · exact qseq_eq _ (qmapV_eq (N! a)) m1
+      · exact qseq_eq _ (qmapV_eq (N! b)) m1
     | some t =>
       cases t with
       | pointer q t =>
         dsimp only
         split
-        · exact qseq_eq _ (condArm_eq _ _ (V! a)) m1
-        · exact qseq_eq _ (condArm_eq _ _ (V! b)) m1
+        · exact qseq_eq _ (condArm_eq _ _ (N! a)) m1
+        · exact qseq_eq _ (condArm_eq _ _ (N! b)) m1
       | composite k t =>
         dsimp only
         split
-        · exact qseq_eq _ (V! a) m1
-        · exact qseq_eq _ (V! b) m1
+        · exact qseq_eq _ (N! a) m1
+        · exact qseq_eq _ (N! b) m1
       | float k =>
         dsimp only
         split
-        · exact qseq_eq _ (ptrConvRun_eq _ _ (V! a)) m1
-        · exact qseq_eq _ (ptrConvRun_eq _ _ (V! b)) m1
+        · exact qseq_eq _ (ptrConvRun_eq _ _ (N! a)) m1
+        · exact qseq_eq _ (ptrConvRun_eq _ _ (N! b)) m1
       | _ =>
         dsimp only
         split
-        · exact qseq_eq _ (qmapV_eq (V! a)) m1
-        · exact qseq_eq _ (qmapV_eq (V! b)) m1
+        · exact qseq_eq _ (qmapV_eq (N! a)) m1
+        · exact qseq_eq _ (qmapV_eq (N! b)) m1
   | .sizeofE e, m => by simp only [qrun, Sem.qrun]; rfl
   | .sizeofT tn, m => by simp only [qrun, Sem.qrun]; rfl
   | .alignofT tn, m => by simp only [qrun, Sem.qrun]; rfl
@@ -985,7 +1020,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
           dsimp only
           split
           · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (fun _ _ _ => vasgn_eq ..) m
-          · exact qvupd_eq _ _ _ _ _ (E! l) (V! r) m
+          · exact qvupd_eq _ _ _ _ _ (E! l) (N! r) m
         | none =>
           dsimp only
           split
@@ -998,9 +1033,9 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
               split
               · cases placePtr σ with
                 | none => rfl
-                | some pp => exact fpAsgP_eq _ _ _ _ _ _ _ (E! l) (V! r) m
-              · exact fpAsg_eq _ _ _ _ _ _ (E! l) (V! r) m
-          · exact qstore_eq _ _ (E! l) (V! r) (fun _ _ _ => qupd_eq ..) m
+                | some pp => exact fpAsgP_eq _ _ _ _ _ _ _ (E! l) (N! r) m
+              · exact fpAsg_eq _ _ _ _ _ _ (E! l) (N! r) m
+          · exact qstore_eq _ _ (E! l) (N! r) (fun _ _ _ => qupd_eq ..) m
 termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf; first | omega | (apply Prod.Lex.left; omega) | (simp only [Prod.lex_def]; omega))
 
@@ -1063,11 +1098,14 @@ end
 theorem qval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
     (qval dm σ c m e).map c3 = Sem.qval dm σ m.mem e := bindM (qrun_eq hc e m) (qconv_eq _)
 
+theorem qvalN_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
+    (qvalN dm σ c m e).map c3 = Sem.qvalN dm σ m.mem e := qnum_eq (fun m => qval_eq hc m e) m
+
 /-! ## Statements -/
 
 theorem pcval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
     (pcval dm σ c m e).map c2 = Sem.pcval dm σ m.mem e := by
-  refine bindM (qval_eq hc m e) fun ⟨v, m1, _⟩ => ?_
+  refine bindM (qvalN_eq hc m e) fun ⟨v, m1, _⟩ => ?_
   cases v with
   | ptr p =>
     dsimp only
@@ -1142,7 +1180,7 @@ theorem lleaves_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf
         | some ps =>
           cases l.ty with
           | int k =>
-            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (lleafRun_eq _ _ (lval_eq hc l)) m) fun ⟨_, m1, _⟩ =>
+            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (qnum_eq (lleafRun_eq _ _ (lval_eq hc l))) m) fun ⟨_, m1, _⟩ =>
               lleaves_eq hc p ls m1
           | _ => rfl
 
@@ -1193,8 +1231,9 @@ theorem lalloc_eq (E : TypeEnv) : ∀ (ts : List CType) (m : FMem),
     | some r =>
       obtain ⟨sz, a⟩ := r
       dsimp only
-      rw [FMem.alloc_eq]
-      cases h : m.alloc sz a with
+      rw [show Interp.freshBytes t sz = if Interp.readable t sz then List.replicate sz .indet else [] from rfl,
+        FMem.alloc_eq]
+      cases h : m.alloc sz a (Interp.readable t sz) with
       | none => rfl
       | some r =>
         obtain ⟨m', id, base⟩ := r

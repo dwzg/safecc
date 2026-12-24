@@ -212,7 +212,7 @@ theorem decode_encode {B : Type} {ctx : Ctx B} {t : CType} {s : Nat} {v : Value}
       · rename_i hc
         cases h
         refine ⟨rfl, ?_, fun _ => by simp only [encodeVal, hc, ↓reduceIte]; rfl, ?_⟩
-        · have hc' : k.isChar = true := (Bool.and_eq_true _ _ ▸ hc).1
+        · have hc' : k.isChar = true := hc
           rw [hk k rfl]
           cases k <;> first | rfl | cases hc'
         · obtain ⟨y, hy⟩ := Kit.decodeIntVal_tagByte (dm := ctx.dm) hc x tg

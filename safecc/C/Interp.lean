@@ -274,7 +274,7 @@ def asPtr (v : Value) : Act Pointer :=
 byte of a pointer or indeterminate: a character type can read any byte
 (§6.2.6.1p5, §6.5p7), and a copy of it has to represent the same. -/
 def decodeIntVal (dm : DataModel) (k : IntKind) (bs : List MemByte) : Except UB Value :=
-  match (if k.isChar && Mem.keepBytes then Mem.byteTag dm k bs else none) with
+  match (if k.isChar then Mem.byteTag dm k bs else none) with
   | some (x, t) => .ok (.byte k x t)
   | none => .int k <$> Mem.decodeInt dm k bs
 
@@ -303,7 +303,7 @@ def storeVal (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Unit := d
   let bs ← match t, v with
     | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
     | .int k, .byte _ x t =>
-      if k.isChar && Mem.keepBytes then pure [Mem.tagByte x t] else stuck "value of the wrong kind"
+      if k.isChar then pure [Mem.tagByte x t] else stuck "value of the wrong kind"
     | .pointer .., .ptr q => pure (Mem.encodePtr s q)
     | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
     | .float .float, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .uint x))
@@ -320,7 +320,7 @@ def encodeVal (ctx : Ctx B) (t : CType) (s : Nat) (v : Value) : Act (List MemByt
   match t, v with
   | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
   | .int k, .byte _ x t =>
-    if k.isChar && Mem.keepBytes then pure [Mem.tagByte x t] else stuck "value of the wrong kind"
+    if k.isChar then pure [Mem.tagByte x t] else stuck "value of the wrong kind"
   | .pointer .., .ptr q => pure (Mem.encodePtr s q)
   | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
   | .float .float, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .uint x))
@@ -409,7 +409,7 @@ def readable (t : CType) (s : Nat) : Bool :=
 anything is stored in it: indeterminate (§6.2.4p6). Missing bytes are
 `uninit` (`Mem.alloc`). -/
 def freshBytes (t : CType) (s : Nat) : List MemByte :=
-  if readable t s && Mem.keepBytes then List.replicate s .indet else []
+  if readable t s then List.replicate s .indet else []
 
 /-- Allocate an object of `s` bytes aligned to `a` (§6.2.4p6) with the
 contents `init`: its ID and base address. Running out of address space is a
@@ -736,7 +736,7 @@ def switchTarget (dm : DataModel) (body : Stmt) (v : Value) : Act (Option Label)
 /-- The contents of an object of type `t` and `s` bytes whose declaration
 without an initializer is reached again (§6.2.4p6): as `freshBytes`. -/
 def staleBytes (t : CType) (s : Nat) : List MemByte :=
-  List.replicate s (if readable t s && Mem.keepBytes then .indet else .uninit)
+  List.replicate s (if readable t s then .indet else .uninit)
 
 /-- Make the object of type `t` at `p` indeterminate (§6.2.4p6). -/
 def uninitAt (ctx : Ctx B) (p : Pointer) (t : CType) : Act Unit := do
