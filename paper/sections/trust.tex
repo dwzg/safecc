@@ -33,7 +33,10 @@ Lean's kernel and the axioms \lean{propext}, \lean{Classical.choice},
   with Lean's kernel (\cref{sec:recheck}).\\
 Lean's code generator, its runtime (\lean{lean.h}), and the C
 compiler and linker shipped with Lean & Turn the proved Lean function
-  \lean{compile} into the \lean{safecc} executable. Unverified.\\
+  \lean{compile} into the \lean{safecc} executable. Unverified. For speed
+  it uses a second definition of some functions, each proved equal to the first
+  (\lean{@[csimp]}); \lean{@[implemented_by]}, which needs no proof, is
+  banned.\\
 The constructor-index functions \lean{I.ctorIdx} that Lean generates &
   The one exemption of the trust linter: Lean implements them with
   \lean{unsafe} code it writes itself.\\

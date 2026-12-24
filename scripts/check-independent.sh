@@ -4,7 +4,8 @@
 # Checks the proofs of the locked theorems again with nanoda, a type
 # checker for Lean written in Rust that shares no code with Lean's kernel.
 # Both are in the pinned toolchain. The theorems (the lines `theorem` of
-# Lint/statements.txt) are exported with all they depend on, Lean's own
+# Lint/statements.txt) and the `@[csimp]` theorems, by which the code generator
+# replaces definitions, are exported with all they depend on, Lean's own
 # library included, and nanoda checks each declaration of the export. The
 # export may have the axioms propext, Classical.choice and Quot.sound and no
 # other.
@@ -99,8 +100,12 @@ echo "independent: self-test OK (a wrong proof, a circular one and an axiom are 
 
 lake build safecc_lib >/dev/null 2>&1 || { echo "FAIL: lake build"; exit 1; }
 theorems="$(awk '$1=="theorem" {print $2}' Lint/statements.txt)"
-echo "independent: exporting $(wc -l <<<"$theorems" | tr -d ' ') theorems and what they depend on"
+# The equations that Lean's code generator uses (`@[csimp]`): the executable
+# rests on them, and no locked theorem does.
+equations="$(lake env lean scripts/csimp-theorems.lean)"
+[ "$(wc -l <<<"$equations" | tr -d ' ')" -ge 20 ] || { echo "FAIL: the @[csimp] theorems are not found"; exit 1; }
+echo "independent: exporting $(wc -l <<<"$theorems" | tr -d ' ') locked theorems, $(wc -l <<<"$equations" | tr -d ' ') equations of the code generator, and what they depend on"
 # shellcheck disable=SC2086
-lake env "$bin/leanexport" safecc -- $theorems >"$dir/safecc.export"
+lake env "$bin/leanexport" safecc -- $theorems $equations >"$dir/safecc.export"
 check "$dir/safecc.export" "${SIZE:-1250}" || { echo "FAIL: nanoda does not accept the export"; exit 1; }
 echo "independent: OK"
