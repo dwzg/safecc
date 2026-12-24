@@ -142,9 +142,10 @@ repository has:
   `--safe` writes exits with it, or a check has ended it with status 134
   (`safecc.Safe.driver_compileSafe_src`); where the inserted checks can
   only fire on undefined behaviour of that semantics, it exits with the
-  value. This holds for the programs for which the comparison of the
-  program with checks and the one without succeeds
-  (`safecc.Front.Guard.relProgram`). `safecc --profile FILE...` says
+  value. This holds for programs of one file for which the comparison of
+  the program with checks and the one without succeeds
+  (`safecc.Front.Guard.relProgram`): it does not where a bit-field is
+  assigned through a pointer or a subscript. `safecc --profile FILE...` says
   whether a program is in the profile, and what the comparison gives;
 - a bound on the memory a program takes (`safecc --bounded FILE... -o
   OUT`, `safecc.Safe.memBound`): the bytes of objects with automatic

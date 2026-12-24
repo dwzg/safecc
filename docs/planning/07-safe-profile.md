@@ -1462,14 +1462,27 @@ and 61 have only sure checks; on RV32 it is 87 and 60 of 94. The two programs of
 ### What is left out
 
 `relProgram` compares programs that declare the same objects. The profile
-elaborates some constructs with other temporaries: bit-fields assigned
-through an lvalue that is read again (`keepReads`), members of a structure
-value that a function returns (`tempMember`), and places for structure
-values. For a program with one of these the comparison fails, and there is no
-theorem from the source. It fails too where a count of a character type is
-passed from an object: a value of a character type can carry a byte of
-another object, and the check takes only the number.
-A file at a time: the surface semantics is of one translation unit.
+elaborates some constructs with other objects, and for a program with one of
+these the comparison fails:
+
+- an assignment to a bit-field that a pointer or a subscript designates,
+  `p->f = 1` or `a[i].f = 1`. The plain program keeps the address of its bytes in
+  an object of the elaborator (`.place`); in the profile the lvalue is
+  evaluated again for each byte, since the check takes no pointer that an
+  expression assigns (`bitAssign`, `keepReads`). That this is the same rests on
+  what the profile knows of pointers (no pointer points to the object that `p`
+  is), so a rule for it needs more than the form of the two expressions, and a
+  relation of memories that differ in that object. A bit-field of a declared
+  object, `x.f = 1`, is stored alike in both, and reading is, too;
+- a member of the structure that a function returns, `f().b` (`tempMember`).
+
+The first is the largest gap: a driver that sets the bits of a structure
+through a pointer to it has no theorem from the source.
+
+The comparison fails too where a count of a character type is passed from an
+object: a value of a character type can carry a byte of another object, and
+the check takes only the number. And the theorems are about one file: the
+surface semantics is of one translation unit.
 
 ## The proof
 

@@ -54,8 +54,13 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard rel "static double g; int main(void) { double a[2] = {1.5, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; return (int)a[0]; }" == "sure"
 #guard rel "static float f(const float *p) { return *p + 1; } int main(void) { float x = 2.5f; unsigned long u = (unsigned long)f(&x); return (int)u; }" == "sure"
 
--- other temporaries: a member of a structure value, a bit-field of an element
+-- other temporaries: a member of a structure value, a bit-field through a pointer
 #guard both "no" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
+
+#guard both "no" "struct s { unsigned a : 3; int b; }; static void f(struct s *p) { p->a = 1; } int main(void) { struct s x = {0}; f(&x); return (int)x.a; }"
+-- a bit-field of a declared object, and one that is read
+#guard both "sure" "struct s { unsigned a : 3; int b; }; int main(void) { struct s x = {0}; x.a = 1; x.a++; return (int)x.a; }"
+#guard both "checked" "struct s { unsigned a : 3; int b; }; static unsigned f(const struct s *p) { return p->a; } int main(void) { struct s x = {1, 2}; return (int)f(&x); }"
 
 -- in the profile, all of these
 #guard SafeTests.prof "int main(void) { int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; int i = 3; return m[0][i]; }" == "in"
