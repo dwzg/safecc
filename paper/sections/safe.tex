@@ -9,7 +9,7 @@ the core program, \lean{safecc.Safe.check} (\klinesSafe{} lines with its
 proofs).
 
 \paragraph{What the check accepts.} Functions and objects of integer
-type; arrays and structures of integers, nested, of automatic and static
+type, \lean{float} and \lean{double}; arrays and structures of integers, nested, of automatic and static
 storage duration, \lean{const} tables and strings among them, with every
 index checked at run time; parameters that point to such objects;
 structures assigned, passed and returned as values; counted pointers
@@ -69,7 +69,16 @@ initialization inside the hypothesis on the source run, and
 \lean{compileChecked} without the profile check.
 \lean{safecc_tests/EndToEnd.lean} has a witness (\lean{exits_3_safe}).
 
-\paragraph{What the guarantee does not say.} The first two points are
+\paragraph{What the guarantee does not say.} The driver's options
+\lean{--safe} and \lean{--bounded} have the elaborator insert the checks of
+indices, counts and pointers. The theorems from the source are about the
+elaboration \emph{without} them: that the elaborator with the checks gives a
+program that returns what the source returns is tested, not proved. The theorems
+about the core program hold for what these options compile: the executable
+never fails, and behaves as the checked core program does. The first version of
+this section did not say so.
+
+The first two points are
 about the core program; only the last speaks of the source run, and only
 of one that returns. The front end is proved in one direction
 (\cref{sec:elaborator}). So when the surface semantics has no returning
@@ -89,6 +98,25 @@ safe theorems are stated for the layout's own device input only:
 ``No reasoning about undefined behaviour is left to the user'' thus
 holds for the core program; for the source it holds only in the
 direction stated above.
+
+\paragraph{Floating types.} The check runs on the program in which the
+operations of \cref{sec:fp} are functions, so these are checked like the
+program's own functions, and counted in the bound. A conversion to an integer type
+that cannot hold the value is undefined (§6.3.1.4p1) and ends the program
+with status 134; overflow and division by zero of the operations are defined
+(Annex~F) and do not. \lean{Safe.driver_compileBounded_fp} is the theorem from
+the source for RV64. \lean{long double} is not in the profile.
+
+\paragraph{A hole in the check.} Until 2026-12-24 the check accepted programs
+with unsequenced side effects (§6.5p2), such as \lean{s.f = s.f++} on a
+bit-field, \lean{i += f(i++)}, and on RV32 \lean{x += x++} with a 64-bit
+\lean{x}. It took the sequence points of the core program, where the elaborator
+keeps operands in objects of its own and calls functions for operators, for
+those of the source. No theorem was false: the executables did not fail and did
+what the core program does. But the profile promises that an accepted program has
+no such undefined behaviour, and nothing in the proofs says so of the source.
+A sub-agent found it when asked to look for programs that the profile
+should not accept.
 
 \paragraph{Tested.} The programs of \lean{tests/Run/safe} run as in the
 checked semantics and have the bound they should; those of
