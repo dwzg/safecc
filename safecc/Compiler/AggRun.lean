@@ -18,7 +18,7 @@ open Sel (Op)
 open Agg (Kind KMap)
 open StackProof (rbind_def rbind_ok rbind_of rpure_ok)
 
-variable {sz al : CType → Nat} {Z top : Nat} {mn : Ident}
+variable {sz : CType → Nat} {dk : Kind} {al : CType → Nat} {Z top : Nat} {mn : Ident}
 
 /-! ## The stack pointer -/
 
@@ -72,16 +72,16 @@ theorem RR.sp {MT : Raw.Mem} {K : KMap} {R RT : Raw.Regs} (h : RR Z top MT K R R
 /-! ## The next node -/
 
 theorem ss_next {fd : Stk.FunDef} {nx : Nat} {K' Ks : KMap} {MT : Raw.Mem}
-    {R RT sl ST : Raw.Regs} {stk STK : List Stk.Activation} (hok : Ok sz Z mn fd)
-    (hn : (Agg.kinds sz fd)[nx]?.join = some Ks) (hle : K'.le Ks = true)
+    {R RT sl ST : Raw.Regs} {stk STK : List Stk.Activation} (hok : Ok sz dk Z mn fd)
+    (hn : (Agg.kinds sz dk fd)[nx]?.join = some Ks) (hle : K'.le Ks = true)
     (hR : RR Z top MT K' R RT) (hS : SLs K' sl ST)
-    (hSK : SK sz al Z mn (Agg.kindOf sz fd.ret) stk STK) :
-    SS sz al Z mn top MT (.run { fd, pc := nx, slots := sl } R stk)
-      (.run { fd := trFun sz al Z fd, pc := nx, slots := ST } RT STK) :=
+    (hSK : SK sz dk al Z mn (Agg.kindOf sz fd.ret) stk STK) :
+    SS sz dk al Z mn top MT (.run { fd, pc := nx, slots := sl } R stk)
+      (.run { fd := trFun sz dk al Z fd, pc := nx, slots := ST } RT STK) :=
   .run (a := { fd, pc := nx, slots := sl }) hok hn
     (hR.mono fun l _ _ => KMap.le_get hle l) (hS.mono fun l _ => KMap.le_get hle l) hSK
 
-theorem xlen_tctx {ctx : Ctx Stk.Graph} : Raw.xlen (tctx sz al Z ctx) = Raw.xlen ctx := rfl
+theorem xlen_tctx {ctx : Ctx Stk.Graph} : Raw.xlen (tctx sz dk al Z ctx) = Raw.xlen ctx := rfl
 
 theorem lookup_mem {cases : List (Nat × Nat)} {x n : Nat} (h : cases.lookup x = some n) :
     n ∈ cases.map (·.2) := by
@@ -143,22 +143,35 @@ theorem leaveV_word {B : Type} (ctx : Ctx B) (fd : safecc.C.Fun B) {t : Option R
     | undef => rfl
 
 theorem leaveV_tctx (ctx : Ctx Stk.Graph) (fd : Stk.FunDef) (t : Option Raw.Val) :
-    leaveV (tctx sz al Z ctx) (trFun sz al Z fd) t = leaveV ctx fd t := rfl
+    leaveV (tctx sz dk al Z ctx) (trFun sz dk al Z fd) t = leaveV ctx fd t := rfl
 
 theorem succ_ret {ret : CType} {K : KMap} {n x : Nat}
-    {ss : List (Cfg.Node × KMap)} (h : Agg.succKinds sz ret K (.ret n (some x)) = some ss) :
+    {ss : List (Cfg.Node × KMap)} (h : Agg.succKinds sz dk ret K (.ret n (some x)) = some ss) :
     (Agg.isComposite ret = true →
         x = Abi.argReg 0 ∧ K.get (Abi.argReg 0) = Agg.kindOf sz ret) ∧
       (Agg.isComposite ret = false → K.get x = .word) := by
-  refine ⟨fun hc => ?_, fun hc => ?_⟩
-  · simp only [Agg.succKinds, hc, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at h
-    split at h
-    · rename_i h'; exact ⟨h'.1, h'.1 ▸ h'.2⟩
-    · cases h
-  · simp only [Agg.succKinds, hc, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at h
-    split at h
-    · assumption
-    · cases h
+  simp only [Agg.succKinds] at h
+  split at h
+  · rename_i h'
+    rw [Bool.and_eq_true] at h'
+    have h' := h'.1
+    unfold Agg.retOk at h'
+    refine ⟨fun hc => ?_, fun hc => ?_⟩
+    · have := h'
+      simp only [hc, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at this
+      exact ⟨this.1, this.1 ▸ this.2⟩
+    · simpa [hc] using h'
+  · cases h
+
+/-- What a return says of the registers a call does not keep. -/
+theorem succ_clob {ret : CType} {K : KMap} {n : Nat} {t : Option Nat}
+    {ss : List (Cfg.Node × KMap)} (h : Agg.succKinds sz dk ret K (.ret n t) = some ss) :
+    Agg.clobOk dk K [Abi.argReg 0] = true := by
+  simp only [Agg.succKinds] at h
+  split at h
+  · rename_i h'
+    exact (Bool.and_eq_true_iff.1 h').2
+  · cases h
 
 /-! ## Operations -/
 
@@ -410,9 +423,9 @@ variable {ctx : Ctx Stk.Graph}
 theorem step_eval {fd : Stk.FunDef} {K K' Ks : KMap} {R RT slots ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {B : Nat → UInt8} {s' : Stk.State}
     {o : Op} {nx : Nat}
-    (hok : Ok sz Z mn fd) (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K slots ST)
-    (hSK : SK sz al Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
-    (hKs : (Agg.kinds sz fd)[nx]?.join = some Ks) (hle : K'.le Ks = true)
+    (hok : Ok sz dk Z mn fd) (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K slots ST)
+    (hSK : SK sz dk al Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
+    (hKs : (Agg.kinds sz dk fd)[nx]?.join = some Ks) (hle : K'.le Ks = true)
     (hgp : ∀ l, l ∈ Allocate.Op.uses o ∨ o.dest = some l → l ≠ Stk.gp)
     (hmv : ∀ d s, o ≠ .mv d s)
     (hst : ∀ t a off b, o = .store t a off b → Agg.isComposite t = false)
@@ -421,16 +434,16 @@ theorem step_eval {fd : Stk.FunDef} {K K' Ks : KMap} {R RT slots ST : Raw.Regs}
     (h : (Raw.Op.eval ctx [] (Raw.view R slots) o >>= fun v =>
       pure (Stk.State.run { fd, pc := nx, slots := (Raw.setDest R slots o.dest v).2 }
         (Raw.setDest R slots o.dest v).1 stk)) M = .ok (s', M')) :
-    ∃ S' MT', (Raw.Op.eval (tctx sz al Z ctx) [] (Raw.view RT ST) o >>= fun v =>
+    ∃ S' MT', (Raw.Op.eval (tctx sz dk al Z ctx) [] (Raw.view RT ST) o >>= fun v =>
       pure (Stk.State.run
-        { fd := trFun sz al Z fd, pc := nx, slots := (Raw.setDest RT ST o.dest v).2 }
+        { fd := trFun sz dk al Z fd, pc := nx, slots := (Raw.setDest RT ST o.dest v).2 }
         (Raw.setDest RT ST o.dest v).1 STK)) (mixB top M B) = .ok (S', MT') ∧
-      SR sz al Z mn top (s', M') (S', MT') := by
+      SR sz dk al Z mn top (s', M') (S', MT') := by
   obtain ⟨v, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
-  have e1 : Raw.Op.eval (tctx sz al Z ctx) [] (Raw.view RT ST) o =
+  have e1 : Raw.Op.eval (tctx sz dk al Z ctx) [] (Raw.view RT ST) o =
       Raw.Op.eval ctx [] (Raw.view RT ST) o :=
-    StackProof.eval_ctx ctx (tctx sz al Z ctx) rfl rfl rfl rfl rfl [] _ o
+    StackProof.eval_ctx ctx (tctx sz dk al Z ctx) rfl rfl rfl rfl rfl [] _ o
   have h1' := eval_regs ctx [] h1 hmv hst
     (fun l hl hv => view_eq hR hS (hgp l (.inl hl)) hv)
   have hlow := low_eval (top := top) ctx [] (Raw.view RT ST) o
@@ -458,18 +471,18 @@ theorem step_eval {fd : Stk.FunDef} {K K' Ks : KMap} {R RT slots ST : Raw.Regs}
 /-- A move the translation leaves alone. -/
 theorem step_mv {fd : Stk.FunDef} {K Ks : KMap} {R RT slots ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M : Raw.Mem} {B : Nat → UInt8} {d x nx : Nat}
-    (hok : Ok sz Z mn fd) (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K slots ST)
-    (hSK : SK sz al Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
-    (hKs : (Agg.kinds sz fd)[nx]?.join = some Ks) (hle : (K.set d (K.get x)).le Ks = true)
+    (hok : Ok sz dk Z mn fd) (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K slots ST)
+    (hSK : SK sz dk al Z mn (Agg.kindOf sz fd.ret) stk STK) (hf : Fits top M)
+    (hKs : (Agg.kinds sz dk fd)[nx]?.join = some Ks) (hle : (K.set d (K.get x)).le Ks = true)
     (hd : d ≠ Stk.gp)
     (hl : d < 32 → LR Z top (mixB top M B) d (K.get x) (Raw.view R slots x)
       (Raw.view RT ST x))
     (hsl : 32 ≤ d → SL (K.get x) (Raw.view R slots x) (Raw.view RT ST x)) :
-    ∃ S' MT', (Raw.Op.eval (tctx sz al Z ctx) [] (Raw.view RT ST) (.mv d x) >>= fun v =>
+    ∃ S' MT', (Raw.Op.eval (tctx sz dk al Z ctx) [] (Raw.view RT ST) (.mv d x) >>= fun v =>
       pure (Stk.State.run
-        { fd := trFun sz al Z fd, pc := nx, slots := (Raw.setDest RT ST (some d) v).2 }
+        { fd := trFun sz dk al Z fd, pc := nx, slots := (Raw.setDest RT ST (some d) v).2 }
         (Raw.setDest RT ST (some d) v).1 STK)) (mixB top M B) = .ok (S', MT') ∧
-      SR sz al Z mn top (Stk.State.run
+      SR sz dk al Z mn top (Stk.State.run
           ⟨fd, nx, (Raw.setDest R slots (some d) (some (Raw.view R slots x))).2⟩
           (Raw.setDest R slots (some d) (some (Raw.view R slots x))).1 stk, M)
         (S', MT') := by
@@ -489,11 +502,11 @@ section Run
 
 variable {ctx : Ctx Stk.Graph}
 
-variable (sz al Z top mn ctx) in
+variable (sz dk al Z top mn ctx) in
 /-- A step of the target from `S` with memory `MT` to a state related to
 the source's `s'` with memory `M'`. -/
 def Post (s' : Stk.State) (M' : Raw.Mem) (S : Stk.State) (MT : Raw.Mem) : Prop :=
-  ∃ S' MT', Stk.step (tctx sz al Z ctx) S MT = .ok (S', MT') ∧ SR sz al Z mn top (s', M') (S', MT')
+  ∃ S' MT', Stk.step (tctx sz dk al Z ctx) S MT = .ok (S', MT') ∧ SR sz dk al Z mn top (s', M') (S', MT')
 
 /-! ## Calls -/
 
@@ -501,19 +514,19 @@ def Post (s' : Stk.State) (M' : Raw.Mem) (S : Stk.State) (MT : Raw.Mem) : Prop :
 registers unknown, the rest unchanged. -/
 theorem afterCall_eq {K : KMap} {r : CType} {ps : List CType} {va : Bool}
     (hkept : ∀ l, l < 32 → Agg.kept l = true → K.get l = .word) (h32 : 32 ≤ K.length) :
-    (∀ l < 32, (retKinds (Agg.kindOf sz r)).get l =
-      (Agg.afterCall sz K (.function r ps va)).get l) ∧
-    ∀ l, 32 ≤ l → K.get l = (Agg.afterCall sz K (.function r ps va)).get l := by
-  have hlen : (Agg.afterCall sz K (.function r ps va)).length = K.length := by
+    (∀ l < 32, (retKinds dk (Agg.kindOf sz r)).get l =
+      (Agg.afterCall sz dk K (.function r ps va)).get l) ∧
+    ∀ l, 32 ≤ l → K.get l = (Agg.afterCall sz dk K (.function r ps va)).get l := by
+  have hlen : (Agg.afterCall sz dk K (.function r ps va)).length = K.length := by
     simp [Agg.afterCall]
-  have hget : ∀ l, l < K.length → (Agg.afterCall sz K (.function r ps va)).get l =
+  have hget : ∀ l, l < K.length → (Agg.afterCall sz dk K (.function r ps va)).get l =
       if l == Abi.argReg 0 then Agg.kindOf sz r
-      else if l < 32 && !Agg.kept l then .any else K.get l := by
+      else if l < 32 && !Agg.kept l then dk else K.get l := by
     intro l hl
     rw [KMap.get_of_lt _ (by rw [hlen]; exact hl)]
     simp only [Agg.afterCall, List.getElem_map, List.getElem_range]
   refine ⟨fun l hl => ?_, fun l hl => ?_⟩
-  · rw [retKinds_get _ hl, hget l (by omega)]
+  · rw [retKinds_get _ _ hl, hget l (by omega)]
     by_cases ha : (l == Abi.argReg 0) = true
     · simp only [ha, ↓reduceIte]
     · simp only [ha, Bool.false_eq_true, ↓reduceIte]
@@ -530,12 +543,22 @@ theorem afterCall_eq {K : KMap} {r : CType} {ps : List CType} {va : Bool}
         Bool.false_and]
     · rw [KMap.get_of_ge _ (by omega), KMap.get_of_ge _ (by rw [hlen]; omega)]
 
+/-- What `clobOk` says of a register a call does not keep. -/
+theorem clobOk_le {K : KMap} {ls : List Nat} (h : Agg.clobOk dk K ls = true) {l : Nat}
+    (hl : l < 32) (hk : Agg.kept l = false) (hn : l ∉ ls) : Kind.le (K.get l) dk = true := by
+  unfold Agg.clobOk at h
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · rw [beq_iff_eq.1 h]
+    exact Kind.le_any _
+  · have := List.all_eq_true.1 h l (List.mem_range.2 hl)
+    simpa [hk, hn] using this
+
 /-- The kinds at a call are at most the callee's entry kinds. -/
 theorem entry_le {K : KMap} {r : CType} {ps : List CType} {va : Bool}
     (hkept : ∀ l, l < 32 → Agg.kept l = true → K.get l = .word)
-    (hargs : Agg.argsOk sz K (.function r ps va) = true) (l : Nat) (hl : l < 32) :
-    Kind.le (K.get l) ((Agg.entryKinds sz 32 ps).get l) = true := by
-  rw [KMap.get_of_lt (Agg.entryKinds sz 32 ps) (by simp [Agg.entryKinds, hl])]
+    (hargs : Agg.argsOk sz dk K (.function r ps va) = true) (l : Nat) (hl : l < 32) :
+    Kind.le (K.get l) ((Agg.entryKinds sz dk 32 ps).get l) = true := by
+  rw [KMap.get_of_lt (Agg.entryKinds sz dk 32 ps) (by simp [Agg.entryKinds, hl])]
   simp only [Agg.entryKinds, List.getElem_map, List.getElem_range]
   by_cases h1 : (decide (32 ≤ l) || Agg.calleeSaved l || l == Stk.sp) = true
   · simp only [h1, ↓reduceIte]
@@ -549,33 +572,58 @@ theorem entry_le {K : KMap} {r : CType} {ps : List CType} {va : Bool}
     rw [hkept l hl hk]
     exact Kind.le_refl _
   · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+    have hk : Agg.kept l = false := by
+      cases hk : Agg.kept l
+      · rfl
+      · exfalso
+        apply h1
+        unfold Agg.kept at hk
+        rcases Bool.or_eq_true_iff.1 hk with h | h <;> simp [h]
+    unfold Agg.argsOk at hargs
+    simp only [Bool.and_eq_true, List.all_eq_true] at hargs
+    obtain ⟨⟨-, hall⟩, hcl⟩ := hargs
+    -- a register without a struct argument
+    have hdk : (10 ≤ l → (ps[l - 10]?.map Agg.isComposite).getD false = false) →
+        Kind.le (K.get l) dk = true := fun hn => by
+      refine clobOk_le hcl hl hk fun hm => ?_
+      obtain ⟨i, -, hi⟩ := List.mem_filterMap.1 hm
+      split at hi
+      · rename_i hc
+        cases hi
+        have := hn (Nat.le_add_right _ _)
+        rw [show Abi.argReg i - 10 = i by unfold Abi.argReg; omega, hc] at this
+        cases this
+      · cases hi
     split
     · rename_i hr
       split
       · rename_i t ht
         split
         · rename_i hc
-          unfold Agg.argsOk at hargs
-          simp only [Bool.and_eq_true, List.all_eq_true] at hargs
-          have := hargs.2 (t, l - 10) (List.mem_zipIdx_iff_getElem?.2 ht)
+          have := hall (t, l - 10) (List.mem_zipIdx_iff_getElem?.2 ht)
           simp only [hc, Bool.not_true, Bool.false_or, beq_iff_eq] at this
           rw [show Abi.argReg (l - 10) = l by unfold Abi.argReg; omega] at this
           rw [this]
           exact Kind.le_refl _
-        · exact Kind.le_any _
-      · exact Kind.le_any _
-    · exact Kind.le_any _
+        · rename_i hc
+          exact hdk fun _ => by rw [ht]; simpa using hc
+      · rename_i ht
+        exact hdk fun _ => by rw [ht]; rfl
+    · rename_i hr
+      refine hdk fun h10 => ?_
+      rw [List.getElem?_eq_none (by omega)]
+      rfl
 
 theorem step_run
     (hsz : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → sz ty = s)
     {a : Stk.Activation} {K : KMap} {R RT ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {B : Nat → UInt8} {s' : Stk.State}
-    (hok : Ok sz Z ctx.mainName a.fd) (hK : (Agg.kinds sz a.fd)[a.pc]?.join = some K)
+    (hok : Ok sz dk Z ctx.mainName a.fd) (hK : (Agg.kinds sz dk a.fd)[a.pc]?.join = some K)
     (hR : RR Z top (mixB top M B) K R RT) (hS : SLs K a.slots ST)
-    (hSK : SK sz al Z ctx.mainName (Agg.kindOf sz a.fd.ret) stk STK) (hf : Fits top M)
+    (hSK : SK sz dk al Z ctx.mainName (Agg.kindOf sz a.fd.ret) stk STK) (hf : Fits top M)
     (h : Stk.step ctx (.run a R stk) M = .ok (s', M')) :
-    Post sz al Z top ctx.mainName ctx s' M'
-      (.run { fd := trFun sz al Z a.fd, pc := a.pc, slots := ST } RT STK) (mixB top M B) := by
+    Post sz dk al Z top ctx.mainName ctx s' M'
+      (.run { fd := trFun sz dk al Z a.fd, pc := a.pc, slots := ST } RT STK) (mixB top M B) := by
   obtain ⟨i, hi, hlen, hfit, hkept, ss, hss, hsucc⟩ := hok.node hK
   have hgp := hok.noGp hi
   have hcode := trFun_code (al := al) (Z := Z) hK hi
@@ -599,7 +647,7 @@ theorem step_run
     obtain ⟨R1, M1, h1, h2⟩ := rbind_ok h
     obtain ⟨rfl, rfl⟩ := rpure_ok h2
     obtain ⟨p, hp, hpn, rfl, rfl⟩ := free_ok h1
-    rw [rbind_of (StackProof.free_eq (ctx' := tctx sz al Z ctx) (hsp.trans hp) hpn _)]
+    rw [rbind_of (StackProof.free_eq (ctx' := tctx sz dk al Z ctx) (hsp.trans hp) hpn _)]
     refine ⟨_, _, rfl, fits_autoLo hf _, ⟨B, mixB_autoLo _ _ _⟩, ?_⟩
     exact ss_next hok hKs hle ((hR.sp hspw _).high fun _ _ => rfl) hS hSK
   | alloc n nx =>
@@ -663,14 +711,15 @@ theorem step_run
     simp only [Agg.succKinds] at hss
     split at hss
     · rename_i hw
+      rw [Bool.and_eq_true] at hw
       dsimp only [Agg.trInstr]
       obtain ⟨rfl, rfl⟩ := rpure_ok h
       refine ⟨_, _, rfl, hf, ⟨B, rfl⟩, .ret (rk := .word) (hR.mono fun l hl _ => ?_) .nil⟩
-      rw [retKinds_get _ hl]
+      rw [retKinds_get _ _ hl]
       by_cases la : l = Abi.argReg 0
       · subst la
         simp only [beq_self_eq_true, ↓reduceIte]
-        rw [beq_iff_eq.1 hw]
+        rw [beq_iff_eq.1 hw.1]
         exact Kind.le_refl _
       · simp only [show (l == Abi.argReg 0) = false from beq_false_of_ne la,
           Bool.false_eq_true, ↓reduceIte]
@@ -679,7 +728,7 @@ theorem step_run
           rw [hkept l hl hk]
           exact Kind.le_refl _
         · simp only [hk, Bool.false_eq_true, ↓reduceIte]
-          exact Kind.le_any _
+          exact clobOk_le hw.2 hl (by simpa using hk) (by simpa using la)
     · cases hss
   | copy => simp only [Agg.succKinds, reduceCtorEq] at hss
   | ldf => simp only [Agg.succKinds, reduceCtorEq] at hss
@@ -720,8 +769,8 @@ theorem step_run
           · exact h.2.2.2
           · rw [h.2.2]; exact h.2.1
       rw [rbind_of (leave_eq _ _ _ _ hsok)] at h2
-      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz al Z ctx) (hsp.trans hp) hpn _),
-        rbind_of (leave_eq _ (trFun sz al Z a.fd) _ _ fun bs hb => by cases htna _ hb), leaveV_tctx]
+      rw [rbind_of (StackProof.free_eq (ctx' := tctx sz dk al Z ctx) (hsp.trans hp) hpn _),
+        rbind_of (leave_eq _ (trFun sz dk al Z a.fd) _ _ fun bs hb => by cases htna _ hb), leaveV_tctx]
       obtain ⟨rfl, rfl⟩ := rpure_ok h2
       refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, .ret (rk := Agg.kindOf sz a.fd.ret)
         ⟨?_, fun l hl hg => ?_⟩ hSK⟩
@@ -730,7 +779,7 @@ theorem step_run
         exact hR.1
       have hR1 := ((hR.sp hspw (p + n)).high (MT' := mixB top { M with autoLo := p + n } B)
         fun _ _ => rfl).2 l hl hg
-      rw [retKinds_get _ hl]
+      rw [retKinds_get _ _ hl]
       by_cases la : l = Abi.argReg 0
       · subst la
         simp only [Raw.Regs.set, ↓reduceIte, beq_self_eq_true]
@@ -778,7 +827,7 @@ theorem step_run
           rw [hkept l hl hk] at hR2
           exact hR2
         · simp only [hk, Bool.false_eq_true, ↓reduceIte]
-          exact hR2.mono (Kind.le_any _)
+          exact hR2.mono (clobOk_le (succ_clob hss) hl (by simpa using hk) (by simpa using la))
   | op o nx =>
     have hg := gp_of hgp
     cases o with
@@ -793,12 +842,12 @@ theorem step_run
         obtain ⟨Ks, hKs, hle, -⟩ := hsucc _ (List.mem_singleton_self _)
         simp only at hle
         have h32 : 32 ≤ K.length := by rw [hlen]; exact le_width _
-        have hac := afterCall_eq (sz := sz) (ps := ps) (va := va) (r := r) hkept h32
+        have hac := afterCall_eq (sz := sz) (dk := dk) (ps := ps) (va := va) (r := r) hkept h32
         dsimp only [Agg.trInstr]
         obtain ⟨fv, M1, h1, h⟩ := rbind_ok h
         obtain ⟨rfl, rfl⟩ := rpure_ok h
         obtain ⟨rfl, hfv⟩ := Raw.callee_ok ctx h1
-        obtain ⟨fv', h1', hfw⟩ : ∃ fv', Raw.callee (tctx sz al Z ctx) (Raw.view RT ST) f
+        obtain ⟨fv', h1', hfw⟩ : ∃ fv', Raw.callee (tctx sz dk al Z ctx) (Raw.view RT ST) f
             (mixB top M' B) = .ok (fv', mixB top M' B) ∧ (fv.isWord = true → fv' = fv) := by
           cases f with
           | tmp u =>
@@ -830,11 +879,11 @@ theorem step_run
         cases ek : K.get x with
         | agg n =>
           simp only [Agg.trInstr, ek]
-          obtain ⟨bs, hv, hbl, hrd⟩ := read_src (tctx sz al Z ctx) hR hS hx ek
+          obtain ⟨bs, hv, hbl, hrd⟩ := read_src (tctx sz dk al Z ctx) hR hS hx ek
           rw [rbind_of hrd]
           rw [ek] at hfit' hle
           obtain ⟨w, MT', hw, hB', hRR, hSL⟩ :=
-            write_dest (tctx sz al Z ctx) hR hS hv hd hdl hfit' hbl
+            write_dest (tctx sz dk al Z ctx) hR hS hv hd hdl hfit' hbl
           rw [rbind_of hw]
           exact ⟨_, _, rfl, hf, hB', ss_next hok hKs hle hRR hSL hSK⟩
         | word =>
@@ -890,14 +939,14 @@ theorem step_run
         rw [hkd] at hfit' hle
         rw [hs]
         have hbnd := fits_access hf hca
-        have hma : Stk.memAddr (tctx sz al Z ctx) (Raw.view RT ST) ad off =
+        have hma : Stk.memAddr (tctx sz dk al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
-        rw [rbind_of (readPlace_mem (tctx sz al Z ctx) (by rw [hadd]; exact hwd)
+        rw [rbind_of (readPlace_mem (tctx sz dk al Z ctx) (by rw [hadd]; exact hwd)
             (by rw [mixB_canAccess, hma]; exact hca)),
           hma, mixB_read hbnd]
         obtain ⟨w, MT', hw, hB', hRR, hSL⟩ :=
-          write_dest (tctx sz al Z ctx) hR hS (bs := M'.read
+          write_dest (tctx sz dk al Z ctx) hR hS (bs := M'.read
             (Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off)) n)
             (.inr rfl) hd hdl hfit' (by simp [Raw.Mem.read])
         rw [rbind_of hw]
@@ -942,14 +991,14 @@ theorem step_run
         have hkb : K.get b = .agg n := by
           simp only [hc, Bool.true_and, bne_iff_ne, ne_eq, Decidable.not_not] at hok2
           rw [hok2]; simp [Agg.kindOf, hs]
-        obtain ⟨bs', hv', hbl', hrd⟩ := read_src (tctx sz al Z ctx) hR hS hb hkb
+        obtain ⟨bs', hv', hbl', hrd⟩ := read_src (tctx sz dk al Z ctx) hR hS hb hkb
         rw [hv] at hv'
         rcases hv' with hv' | hv' <;> cases hv'
         rw [rbind_of hrd]
-        have hma : Stk.memAddr (tctx sz al Z ctx) (Raw.view RT ST) ad off =
+        have hma : Stk.memAddr (tctx sz dk al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
-        rw [rbind_of (writePlace_mem (tctx sz al Z ctx) (by rw [hadd]; exact hwd)
+        rw [rbind_of (writePlace_mem (tctx sz dk al Z ctx) (by rw [hadd]; exact hwd)
           (by rw [mixB_canAccess, hma, hbl]; exact hca)), hma, mixB_write (by omega)]
         refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, ?_⟩
         exact ss_next hok hKs hle (hR.high fun x hx => mixB_bytes_high x hx) hS hSK

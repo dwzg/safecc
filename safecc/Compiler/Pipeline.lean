@@ -364,7 +364,7 @@ theorem toAgg_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
     let sz := Stack.sizeOf t prog''.composites
-    let actx := AggProof.tctx sz (Agg.alignOf t prog''.composites) (Agg.maxSize sz prog''.composites)
+    let actx := AggProof.tctx sz (Agg.dkOf prog'') (Agg.alignOf t prog''.composites) (Agg.maxSize sz prog''.composites)
       (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))
     let s0 : Stk.State × Raw.Mem := (.call mainType (.int p.addr)
       ((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp (.int top)) [],
@@ -404,7 +404,7 @@ theorem toFrame_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Progra
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
     let sz := Stack.sizeOf t prog''.composites
-    let actx := AggProof.tctx sz (Agg.alignOf t prog''.composites) (Agg.maxSize sz prog''.composites)
+    let actx := AggProof.tctx sz (Agg.dkOf prog'') (Agg.alignOf t prog''.composites) (Agg.maxSize sz prog''.composites)
       (StackProof.tctx (Stack.sizeOf t prog'.composites) (abiCtx t ctx))
     let fctx := FrameProof.fctx actx (Frame.room t.dataModel.sizeofPointer progA)
     let s0 : Stk.State × Raw.Mem := (.call mainType (.int p.addr)

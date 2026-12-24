@@ -38,9 +38,9 @@ see `docs/planning/04-compiler.md`, pass 8, "Aggregates".
   `any`.
 * **Returns.** A function returns a struct value in the buffer of `a0`
   and anything else in `a0` itself, which then holds a word. A function
-  that ends without a value returns none, also where its type is a struct type (§6.9.1p12):
-  then the buffer of `a0` holds whatever it held, and a caller that does
-  not fail does not use it.
+  that ends without a value returns none, also where its type is a struct
+  type (§6.9.1p12): then the buffer of `a0` holds whatever it held, and a
+  caller that does not fail does not use it.
 * **Operands.** An operand of arithmetic, an address and a called function
   may be of any kind: the source stops where it is no word
   (`Raw.Op.eval`, `Stk.step`).
@@ -102,7 +102,11 @@ def isComposite : CType → Bool
 
 section Analysis
 
-variable (sz : CType → Nat)
+/-! `dk` is the kind of what a caller-saved register holds at a function's
+entry and after a call, but for the parameters and the result: `any`, or
+`word` in a program that keeps no struct value in a location (`plain`). -/
+
+variable (sz : CType → Nat) (dk : Kind)
 
 /-- The locations an instruction mentions. -/
 def Instr.temps : Instr → List Temp
@@ -123,9 +127,9 @@ def entryKinds (N : Nat) (params : List CType) : KMap :=
     if 32 ≤ l || calleeSaved l || l == Stk.sp then .word
     else if 10 ≤ l ∧ l < 10 + params.length then
       match params[l - 10]? with
-      | some t => if isComposite t then kindOf sz t else .any
-      | none => .any
-    else .any
+      | some t => if isComposite t then kindOf sz t else dk
+      | none => dk
+    else dk
 
 /-- Whether a register keeps its value across a call: the callee-saved
 registers and `sp`. -/
@@ -139,16 +143,24 @@ def afterCall (K : KMap) (fty : CType) : KMap :=
     | _ => .any
   (List.range K.length).map fun l =>
     if l == Abi.argReg 0 then ret
-    else if l < 32 && !kept l then .any
+    else if l < 32 && !kept l then dk
     else K.get l
 
+/-- What a callee or a caller may find in the registers a call does not
+keep, those of `ls` aside, is of the kind they expect. -/
+def clobOk (K : KMap) (ls : List Nat) : Bool :=
+  dk == .any || (List.range 32).all fun l => kept l || ls.contains l || (K.get l).le dk
+
 /-- The arguments of a call of type `fty` are in their registers' buffers
-when they are structs. -/
+when they are structs, and the other registers hold what a callee
+expects. -/
 def argsOk (K : KMap) (fty : CType) : Bool :=
   match fty with
   | .function _ ps _ =>
     ps.length ≤ Abi.nArgRegs &&
-      (ps.zipIdx.all fun (t, i) => !isComposite t || K.get (Abi.argReg i) == kindOf sz t)
+      (ps.zipIdx.all fun (t, i) => !isComposite t || K.get (Abi.argReg i) == kindOf sz t) &&
+      clobOk dk K ((List.range ps.length).filterMap fun i =>
+        if (ps[i]?.map isComposite).getD false then some (Abi.argReg i) else none)
   | _ => false
 
 /-- A move of kind `k` from `s` to `d` is possible: nothing but a word goes
@@ -167,30 +179,33 @@ def opKinds (K : KMap) : Op → Option KMap
     else some (K.set d .word)
   | .store t _ _ b =>
     if isComposite t && K.get b != kindOf sz t then none else some K
-  | .call _ fty _ _ => if argsOk sz K fty then some (afterCall sz K fty) else none
+  | .call _ fty _ _ => if argsOk sz dk K fty then some (afterCall sz dk K fty) else none
   | o => match o.dest with
     | some d => some (K.set d .word)
     | none => some K
+
+/-- A returned struct value is in the buffer of `a0`; another returned value
+is a word. A function that ends without a value may do so whatever its type
+(§6.9.1p12). -/
+def retOk (ret : CType) (K : KMap) : Option Temp → Bool
+  | some t =>
+    if isComposite ret then t == Abi.argReg 0 && K.get t == kindOf sz ret else K.get t == .word
+  | none => true
 
 /-- The successors of an instruction with the kinds they get, or `none` if
 the instruction fails its conditions. `ret` is the function's return
 type. -/
 def succKinds (ret : CType) (K : KMap) : Instr → Option (List (Node × KMap))
   | .jump _ s | .alloc _ s => some [(s, K)]
-  | .op o s => (opKinds sz K o).map fun K' => [(s, K')]
+  | .op o s => (opKinds sz dk K o).map fun K' => [(s, K')]
   | .cond _ s1 s2 => some [(s1, K), (s2, K)]
   | .jumpTable _ cases dflt => some ((dflt, K) :: cases.map fun c => (c.2, K))
   | .ret _ t =>
-    let ok : Bool := match t with
-      | some t =>
-        if isComposite ret then t == Abi.argReg 0 && K.get t == kindOf sz ret
-        else K.get t == .word
-      -- no value, which nothing uses (§6.9.1p12)
-      | none => true
-    if ok then some [] else none
+    if retOk sz ret K t && clobOk dk K [Abi.argReg 0] then some [] else none
   | .copy .. | .ldf .. | .stf .. => none
   -- the status is a word
-  | .exit => if K.get (Abi.argReg 0) == .word then some [] else none
+  | .exit =>
+    if K.get (Abi.argReg 0) == .word && clobOk dk K [Abi.argReg 0] then some [] else none
   | .unreachable => some []
 
 /-- No instruction mentions `gp`, which holds the buffers' address. -/
@@ -207,7 +222,7 @@ def iterate (ret : CType) (g : Graph) :
   | fuel + 1, n :: todo, ks =>
     match ks[n]?.join, g.code[n]? with
     | some K, some i =>
-      match succKinds sz ret K i with
+      match succKinds sz dk ret K i with
       | some ss =>
         match ss.foldl (fun (r : Array (Option KMap) × List Node) (p : Node × KMap) =>
           match r, p with
@@ -223,13 +238,15 @@ def iterate (ret : CType) (g : Graph) :
       | none => iterate ret g fuel todo ks
     | _, _ => iterate ret g fuel todo ks
 
-/-- The kinds of a function. A node is visited again when its kinds have
+/-- The kinds of a function: words only in a program that keeps no struct
+value in a location. Otherwise a node is visited again when its kinds have
 changed, at most twice per location, which bounds the visits. -/
 def kinds (f : Stk.FunDef) : Array (Option KMap) :=
   let N := width f.body
+  if dk = .word then Array.replicate f.body.code.size (some (List.replicate N .word)) else
   let init : Array (Option KMap) := (Array.replicate f.body.code.size none).set!
-    f.body.entry (some (entryKinds sz N (f.params.map (·.2))))
-  iterate sz f.ret f.body ((2 * N + 2) * (f.body.code.size + 1)) [f.body.entry] init
+    f.body.entry (some (entryKinds sz dk N (f.params.map (·.2))))
+  iterate sz dk f.ret f.body ((2 * N + 2) * (f.body.code.size + 1)) [f.body.entry] init
 
 /-- A kind fits the buffers of `Z` bytes. -/
 def Kind.fits (Z : Nat) : Kind → Bool
@@ -245,14 +262,14 @@ def check (Z : Nat) (f : Stk.FunDef) (ks : Array (Option KMap)) : Bool :=
   noGp f.body &&
   ks.size == f.body.code.size &&
   (match ks[f.body.entry]?.join with
-    | some K => (entryKinds sz N (f.params.map (·.2))).le K
+    | some K => (entryKinds sz dk N (f.params.map (·.2))).le K
     | none => false) &&
   (List.range f.body.code.size).all fun n =>
     match ks[n]?.join, f.body.code[n]? with
     | some K, some i =>
       K.length == N && K.all (Kind.fits Z) &&
       (List.range 32).all (fun l => !kept l || K.get l == .word) &&
-      match succKinds sz f.ret K i with
+      match succKinds sz dk f.ret K i with
       | some ss => ss.all fun (s, K') =>
           match ks[s]?.join with
           | some Ks => K'.le Ks && K'.all (Kind.fits Z)
@@ -299,6 +316,29 @@ def trBody (g : Graph) (ks : Array (Option KMap)) : Graph :=
 
 end Translation
 
+/-- Whether an operation puts no struct value in a location: it neither
+loads nor stores one, passes and returns none, and passes at most as many
+arguments as there are registers. -/
+def plainOp : Op → Bool
+  | .load _ t _ _ | .store t _ _ _ => !isComposite t
+  | .call _ (.function r ps _) _ _ =>
+    !isComposite r && ps.all (!isComposite ·) && ps.length ≤ Abi.nArgRegs
+  | .call .. => false
+  | _ => true
+
+/-- `plainOp` for an instruction. -/
+def plainInstr : Instr → Bool
+  | .op o _ => plainOp o
+  | .copy .. | .ldf .. | .stf .. => false
+  | _ => true
+
+/-- Whether a function keeps no struct value in a location. -/
+def plain (f : Stk.FunDef) : Bool :=
+  !isComposite f.ret && f.params.all (!isComposite ·.2) && f.body.code.all plainInstr
+
+/-- The kind of the registers a call does not keep (`Agg.kinds`). -/
+def dkOf (prog : Stk.Program) : Kind := if prog.funs.all plain then .word else .any
+
 /-- The size of the largest struct or union type of a program, rounded up
 to a multiple of 16: the bytes of a buffer. -/
 def maxSize (sz : CType → Nat) (cs : List safecc.C.CompositeDef) : Nat :=
@@ -321,9 +361,10 @@ check. -/
 def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
   let sz := Stack.sizeOf t prog.composites
   let Z := maxSize sz prog.composites
-  match prog.funs.find? fun f => !(mainOk prog.main f && check sz Z f (kinds sz f)) with
+  let dk := dkOf prog
+  match prog.funs.find? fun f => !(mainOk prog.main f && check sz dk Z f (kinds sz dk f)) with
   | some f => .error s!"agg: the struct values of {f.name} do not fit the check"
   | none => .ok { prog with funs := prog.funs.map fun f =>
-      { f with body := trBody sz (alignOf t prog.composites) Z f.body (kinds sz f) } }
+      { f with body := trBody sz (alignOf t prog.composites) Z f.body (kinds sz dk f) } }
 
 end safecc.Compiler.Agg

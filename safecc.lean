@@ -81,6 +81,7 @@ import safecc.Compiler.AggStep
 import safecc.Compiler.AggSim
 import safecc.Compiler.AggRun
 import safecc.Compiler.AggProof
+import safecc.Compiler.AggTotal
 import safecc.Compiler.Frame
 import safecc.Compiler.FrameCode
 import safecc.Compiler.FrameRel

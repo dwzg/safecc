@@ -285,7 +285,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
           closeScopes_good bs k L L' a.env a.scopes M _ c hpop henv hsc hg h1
         obtain ⟨w1, w2⟩ := pop_wf k L L' hwf hpop
         have hl' := hsucc (s, L') (by simp [Stack.succs, hpop])
-        simp only [Option.map_some, Option.getD_some]
+        dsimp only
         rw [rbind_of (free_eq hr.2 (by show _ < 2 ^ Raw.xlen ctx; omega) _)]
         have hv : E - L.depth + (L.depth - L'.depth) = E - L'.depth := by omega
         rw [hv]
