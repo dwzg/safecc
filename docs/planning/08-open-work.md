@@ -13,7 +13,7 @@ worked on in turn; its state is kept here.
 | 5 | **The preprocessor proved** (phase 4): a specification of §6.10 that `expand` meets. | open |
 | 6 | **Pointer arithmetic and relational comparisons in the safe profile**, and counted pointers moved by a variable index. | open |
 | 7 | **The RV32 lowering of 64-bit integers proved** (`safecc.Front.Wide`), and its run-time checks. Done for the compiler without run-time checks (`Wide.forTarget_room`, `driver_compile_exit_room`, `driver_compile_exit_room_fp`; docs/planning/11-wide.md), with the memory of the added functions set aside and no hypothesis about the lowered program. To do: volatile 64-bit objects (a proposal is in the note), that `Wide.memNeed` always has a value, and the lowering with run-time checks (`Wide.Checked`). | in progress |
-| 8 | **The Sail bridge on RV32.** | open |
+| 8 | **The Sail bridge on RV32.** Done (`bridge/rv32`, docs/planning/13-bridge32.md), and joined with the front end for both targets: `SailBridge.runSource_sail`, from the C source to the Sail model. To do: Linux user mode, and device accesses from the source on. | done |
 | 9 | **Functions with a variable number of arguments in the safe profile.** | open |
 | 10 | **Pointers of static storage duration that the program assigns, in the safe profile.** | open |
 | 11 | **Unions as values, and volatile objects that are not device registers, in the safe profile.** | open |

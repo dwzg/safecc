@@ -276,10 +276,44 @@ coordinator had reported it in each check as a known timeout.
 
 The separate Lake package \lean{bridge/} (\klinesBridge{} lines) proves
 that \lean{safecc.Rv} agrees with the Lean output of the Sail model of
-RISC-V \citep{sail-riscv,armstrong2019popl}, for RV64 on bare metal in machine mode:
-\lean{SailBridge.compiled_elf_exit} runs the Sail model from its reset to
-the trap of the exit \lean{ecall}. It assumes a state before reset, that
-an uninterpreted reservation is idle, that main memory lies where the
-image is, and no devices other than the CLINT; and Sail's platform stubs
-are arbitrary values. The decoder and all executed instructions are
-bridged. RV32 and Linux user mode are not.
+RISC-V \citep{sail-riscv,armstrong2019popl}, for RV64 and RV32 on bare metal in
+machine mode. The Sail model has one width, fixed when Sail runs, so there are
+two generated models, and the same proof files are elaborated against each. We
+found no difference between the two machines on an instruction that
+\lean{safecc.Rv} has. The decoder and all executed instructions are
+bridged; Linux user mode is not.
+
+Joined with \lean{runSource_exit} (\cref{sec:headline}) this gives one theorem
+from the C source to the official model:
+\begin{Verbatim}[fontsize=\small]
+theorem SailBridge.runSource_sail
+  (ht : t ∈ Target.all) (hxl : t.xlen = XLEN)           -- 64 or 32, by build
+  (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
+  (himg : Rv.Elf.parse o.file = some img)
+  (hld : Loaded img σ)                                  -- the loader
+  (hin : InMainMemory img (σ.read .pma_regions))
+  (hdevs : BoardDevices ly (σ.read .pma_regions))       -- none, or the CLINT
+  (hcr : ReservationIdle) (hp : PreReset σ) :
+  t.dataModel.inRange .int v.toInt ∧
+  ∃ σ1, run (reset ()) σ = .ok ((), σ1) ∧
+  ∃ k i no σ', sailAt 0 0 σ1 k = some (i, no, σ') ∧
+    ExitCall σ' (o.pf.halt + 4) v.toInt ∧
+    ClintWrites (clintOf σ) (deviceEvents o.pf m'.events.reverse)
+      (clintOf σ')
+\end{Verbatim}
+In words: if running the source in the surface semantics gives \lean{v}, then the
+Sail model with the executable in its memory, reset and run by its own loop with
+its clock ticking, comes to the \lean{ecall} of the exit code with 93 in
+\lean{a7} and \lean{v} in \lean{a0}. All that is about the program or the
+compiler is in \lean{h}. The rest is about the board: the image is loaded and its
+entry point is the reset address; it lies in main memory; the hart is hart~0,
+with what a reset does not set (triggers, the test interface HTIF, pointer
+masking) off; and a function that the model leaves open, which cancels a load
+reservation, does nothing else. For two small programs Lean's kernel evaluates
+\lean{h}, and a state of the model that meets the other hypotheses is built from
+any state; only the open function remains a hypothesis. A program that accesses
+device registers has no value in the surface semantics (\cref{sec:looser}); for
+those the theorem starts from the core program (\lean{compile_sail}). And the
+default layout, made for QEMU's user mode, puts objects below the main memory of
+the Sail model's default board, so an executable for that board is compiled
+with another (\lean{--top}).
