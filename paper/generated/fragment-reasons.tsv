@@ -259,6 +259,7 @@ tests/Run/safe/array_loops.c	inside	inside	0
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
 tests/Run/safe/bit_elements.c	lunit	expr:bit-field-base	35	statement: v[… == … ? ….next : …[…]].next [next]
+tests/Run/safe/bit_sequence.c	inside	inside	0	
 tests/Run/safe/bit_union.c	inside	inside	0	
 tests/Run/safe/call_chain.c	inside	inside	0	
 tests/Run/safe/compound_call.c	inside	inside	0	
@@ -266,6 +267,14 @@ tests/Run/safe/const.c	inside	inside	0
 tests/Run/safe/const64.c	inside	inside	0	
 tests/Run/safe/counted_struct.c	inside	inside	0	
 tests/Run/safe/counted.c	inside	inside	0	
+tests/Run/safe/floats_arrays.c	inside	inside	0	
+tests/Run/safe/floats_assign.c	lunit	expr:incdec-types	9	statement: c++
+tests/Run/safe/floats_convert.c	inside	inside	0	
+tests/Run/safe/floats_first.c	inside	inside	0	
+tests/Run/safe/floats_newton.c	inside	inside	0	
+tests/Run/safe/floats_scopes.c	lunit	expr:incdec-types	23	condition: w[0]++
+tests/Run/safe/floats_special.c	inside	inside	0	
+tests/Run/safe/floats_structs.c	inside	inside	0	
 tests/Run/safe/gcd_fact.c	inside	inside	0	
 tests/Run/safe/global.c	inside	inside	0	
 tests/Run/safe/goto.c	inside	inside	0	
@@ -305,7 +314,6 @@ tests/Run/safe/reject/count_unchecked.c	inside	inside	0
 tests/Run/safe/reject/count_unknown.c	inside	inside	0	
 tests/Run/safe/reject/counted_assign.c	inside	inside	0	
 tests/Run/safe/reject/device_unknown.c	lunit	unit:device-address	0	main
-tests/Run/safe/reject/float.c	inside	inside	0	
 tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
 tests/Run/safe/reject/funptr.c	inside	inside	0	
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
@@ -313,6 +321,7 @@ tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0
 tests/Run/safe/reject/goto_into_block.c	inside	inside	0	
 tests/Run/safe/reject/goto_skip.c	inside	inside	0	
 tests/Run/safe/reject/goto_switch_label.c	inside	inside	0	
+tests/Run/safe/reject/long_double.c	lunit	decl:other	2	long double d
 tests/Run/safe/reject/no_return.c	inside	inside	0	
 tests/Run/safe/reject/null_counted.c	inside	inside	0	
 tests/Run/safe/reject/out_param_part.c	inside	inside	0	
@@ -352,6 +361,11 @@ tests/Run/safe/reject/union_char_array.c	inside	inside	0
 tests/Run/safe/reject/union_partial_overlap.c	inside	inside	0	
 tests/Run/safe/reject/union_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/union_value.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_bits_same.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_bits.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_compound.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_float_index.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_float.c	lunit	expr:incdec-types	6	statement: x++
 tests/Run/safe/reject/unsequenced.c	inside	inside	0	
 tests/Run/safe/reject/volatile.c	inside	inside	0	
 tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
@@ -376,6 +390,14 @@ tests/Run/safe/trap/count_pass.c	inside	inside	0
 tests/Run/safe/trap/count_store.c	inside	inside	0	
 tests/Run/safe/trap/count_wrap.c	inside	inside	0	
 tests/Run/safe/trap/div_zero.c	inside	inside	0	
+tests/Run/safe/trap/float_argument.c	inside	inside	0	
+tests/Run/safe/trap/float_char.c	inside	inside	0	
+tests/Run/safe/trap/float_constant.c	inside	inside	0	
+tests/Run/safe/trap/float_infinity.c	inside	inside	0	
+tests/Run/safe/trap/float_int.c	inside	inside	0	
+tests/Run/safe/trap/float_long.c	inside	inside	0	
+tests/Run/safe/trap/float_nan.c	inside	inside	0	
+tests/Run/safe/trap/float_negative.c	inside	inside	0	
 tests/Run/safe/trap/global_overflow.c	inside	inside	0	
 tests/Run/safe/trap/index_address.c	inside	inside	0	
 tests/Run/safe/trap/index_const.c	inside	inside	0	
