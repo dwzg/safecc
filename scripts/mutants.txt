@@ -357,6 +357,38 @@ edit safecc/Front/Fp/Helpers.lean
 +        (.var "inf"))))
 +       (.return (some (.intConst .int 1)))
 
+mutant fp128-round-tie
+kind backend
+what a long double result halfway between two values is rounded up, not to even
+edit safecc/Front/Fp/Helpers.lean
+-        .ite (.logAnd (.load (.int .int) (.var "g")) (.logOr (.load (.int .int) (.var "st"))
+-            (.binop .band .ullong (.load (.int .ullong) (.var "ml")) (.cast (.int .int) (.int
+-            .ullong) (.intConst .int 1)))))
++        .ite (.logAnd (.load (.int .int) (.var "g")) (.logOr (.load (.int .int) (.var "st"))
++            (.intConst .int 1)))
+
+mutant fp128-add-sticky
+kind backend
+what long double addition drops the digits shifted out of the smaller operand
+edit safecc/Front/Fp/Helpers.lean
+-       (.expr (.assignOp .ullong .bor .ullong false (.var "nl") (.cast (.int .int) (.int .ullong)
+-           (.intConst .int 1))))
+-       (.skip)) <|
+-    .seq (.expr (.assignOp .int .sub .int false (.var "e") (.intConst .int 3))) <|
++       (.expr (.assignOp .ullong .bor .ullong false (.var "nl") (.cast (.int .int) (.int .ullong)
++           (.intConst .int 0))))
++       (.skip)) <|
++    .seq (.expr (.assignOp .int .sub .int false (.var "e") (.intConst .int 3))) <|
+
+mutant fp128-compare-nan
+kind backend
+what a comparison of long double with a NaN takes it for a greater number
+edit safecc/Front/Fp/Helpers.lean
+-        (.load (.int .ullong) (.var "bl")) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))))
+-       (.return (some (.intConst .int 2)))
++        (.load (.int .ullong) (.var "bl")) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))))
++       (.return (some (.intConst .int 1)))
+
 # ---------------------------------------------------------------------- spec
 
 mutant spec-promote
