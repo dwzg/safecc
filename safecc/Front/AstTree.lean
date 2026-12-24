@@ -81,7 +81,7 @@ end
 /-- The trees of the parameters of the function a definition with the
 declarator declares (§6.9.1p5); of a declarator of another form, its own. -/
 def Declarator.paramTrees : Declarator → List Tree
-  | .mk [] (.func (.ident _) ps _) => Param.trees ps
+  | .mk _ (.func (.ident _) ps _) => Param.trees ps
   | d => [d.tree]
 
 end safecc.Front.Ast
