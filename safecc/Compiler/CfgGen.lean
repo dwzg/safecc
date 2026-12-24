@@ -247,6 +247,120 @@ def trStmt (ctx : TCtx) (s : Flat.Stmt) (nxt : Node) : M (Node × List (Label ×
   | .goto l => do return (← jumpTo ctx (ctx.gotos.lookup l), [])
   | .uninit x ty => do return (← emit (.uninit x ty nxt), [])
 
+/-! For the compiled compiler: `trStmt` collects the named labels of a
+statement at every statement that contains it, which takes time quadratic in
+the length of a block. Most functions have none, and `trStmtNL` is for them. -/
+
+/-- `trStmt` for a statement without named labels. -/
+def trStmtNL (ctx : TCtx) (s : Flat.Stmt) (nxt : Node) : M (Node × List (Label × Node)) :=
+  match s with
+  | .skip => pure (nxt, [])
+  | .code c => do return (← trCode c nxt, [])
+  | .seq s1 s2 => do
+    let (n2, k2) ← trStmtNL ctx s2 nxt
+    let (n1, k1) ← trStmtNL ctx s1 n2
+    return (n1, k1 ++ k2)
+  | .ite c t s1 s2 => do
+    let (n1, k1) ← trStmtNL ctx s1 nxt
+    let (n2, k2) ← trStmtNL ctx s2 nxt
+    let e ← trCond c t n1 n2
+    return (e, k1 ++ k2)
+  | .while c t body => do
+    let back ← reserve
+    let (nb, kb) ← trStmtNL (ctx.loop nxt back) body back
+    let e ← trCond c t nb nxt
+    patch back (.jump 0 e)
+    return (e, kb)
+  | .doWhile body c t => do
+    let test ← reserve
+    let ce ← trCode c test
+    let (nb, kb) ← trStmtNL (ctx.loop nxt ce) body ce
+    patch test (.cond t nb nxt)
+    return (nb, kb)
+  | .for cond st body => do
+    let back ← reserve
+    let se ← trOptCode st back
+    let (nb, kb) ← trStmtNL (ctx.loop nxt se) body se
+    let e ← trTest cond nb nxt
+    patch back (.jump 0 e)
+    return (e, kb)
+  | .break => do return (← jumpTo ctx ctx.brk, [])
+  | .continue => do return (← jumpTo ctx ctx.cont, [])
+  | .return none => do
+    let r ← emit (.ret none)
+    return (← chain ctx.depth r, [])
+  | .return (some (c, t)) => do
+    let r ← emit (.ret (some t))
+    return (← trCode c (← chain ctx.depth r), [])
+  | .block decls body => do
+    let out ← emit (.jump 1 nxt)
+    let (nb, kb) ← trStmtNL ctx.deeper body out
+    let e ← emit (.enter decls nb)
+    return (e, ← enterSeeks decls kb)
+  | .labeled l s1 => do
+    let ts ← catchTargets (labelCatch l)
+    let ctx' := ctx.push ts
+    let (n, k) ← trStmtNL ctx' s1 nxt
+    fillTargets ((l, n) :: k) ts
+    return (n, (l, n) :: k)
+  | .switch _ c t body => do
+    -- the body is entered only through its labels
+    let (_, kb) ← trStmtNL (ctx.withBrk nxt) body nxt
+    let dflt := (kb.lookup .defaultCase).getD nxt
+    let e ← trCode c (← emit (.jumpTable t (caseTable kb) dflt))
+    return (e, namedSeeks kb)
+  | .goto l => do return (← jumpTo ctx (ctx.gotos.lookup l), [])
+  | .uninit x ty => do return (← emit (.uninit x ty nxt), [])
+
+theorem catch_nil : catchTargets [] = pure [] := rfl
+
+theorem push_nil (ctx : TCtx) : ctx.push [] = ctx := by
+  simp [TCtx.push]
+
+theorem trStmtNL_eq (s : Flat.Stmt) : ∀ (ctx : TCtx) (nxt : Node), namedLabels s = [] →
+    trStmtNL ctx s nxt = trStmt ctx s nxt := by
+  induction s with
+  | seq s1 s2 ih1 ih2 =>
+    intro ctx nxt h
+    have h' := h
+    simp only [namedLabels, List.append_eq_nil_iff] at h'
+    simp only [trStmtNL, trStmt, h, catch_nil, push_nil, pure_bind, fillTargets, ih1 _ _ h'.1,
+      ih2 _ _ h'.2]
+  | ite c t s1 s2 ih1 ih2 =>
+    intro ctx nxt h
+    have h' := h
+    simp only [namedLabels, List.append_eq_nil_iff] at h'
+    simp only [trStmtNL, trStmt, h, catch_nil, push_nil, pure_bind, fillTargets, ih1 _ _ h'.1,
+      ih2 _ _ h'.2]
+  | labeled l s ih =>
+    intro ctx nxt h
+    cases l with
+    | named x => cases h
+    | _ => simp only [trStmtNL, trStmt, ih _ _ h]
+  | «while» c t b ih => intro ctx nxt h; simp only [trStmtNL, trStmt, ih _ _ h]
+  | doWhile b c t ih => intro ctx nxt h; simp only [trStmtNL, trStmt, ih _ _ h]
+  | «for» c st b ih => intro ctx nxt h; simp only [trStmtNL, trStmt, ih _ _ h]
+  | block d b ih => intro ctx nxt h; simp only [trStmtNL, trStmt, ih _ _ h]
+  | switch k c t b ih => intro ctx nxt h; simp only [trStmtNL, trStmt, ih _ _ h]
+  | «return» e =>
+    intro ctx nxt _
+    cases e with
+    | none => rfl
+    | some e => rfl
+  | _ => intro ctx nxt _; rfl
+
+/-- `trStmt`, with `trStmtNL` where it serves. -/
+def trStmtFast (ctx : TCtx) (s : Flat.Stmt) (nxt : Node) : M (Node × List (Label × Node)) :=
+  if (namedLabels s).isEmpty then trStmtNL ctx s nxt else trStmt ctx s nxt
+
+@[csimp] theorem trStmt_eq_fast : @trStmt = @trStmtFast := by
+  funext ctx s nxt
+  unfold trStmtFast
+  split
+  · rename_i h
+    exact (trStmtNL_eq s ctx nxt (List.isEmpty_iff.1 h)).symm
+  · rfl
+
 /-- Translate a function body. -/
 def trBody (s : Flat.Stmt) : Graph :=
   let (e, code) := (do

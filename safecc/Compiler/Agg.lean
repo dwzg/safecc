@@ -367,4 +367,58 @@ def trProg (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program 
   | none => .ok { prog with funs := prog.funs.map fun f =>
       { f with body := trBody sz (alignOf t prog.composites) Z f.body (kinds sz dk f) } }
 
+/-- `trProg` on a list of functions, with the kinds of each found once;
+`acc` holds the functions done, the last one first. -/
+def trFunsFast (sz al : CType → Nat) (Z : Nat) (dk : Kind) (main : safecc.C.Ident) :
+    List Stk.FunDef → List Stk.FunDef → Except String (List Stk.FunDef)
+  | [], acc => .ok acc.reverse
+  | f :: fs, acc =>
+    let ks := kinds sz dk f
+    if mainOk main f && check sz dk Z f ks then
+      trFunsFast sz al Z dk main fs ({ f with body := trBody sz al Z f.body ks } :: acc)
+    else .error s!"agg: the struct values of {f.name} do not fit the check"
+
+theorem trFunsFast_eq (sz al : CType → Nat) (Z : Nat) (dk : Kind) (main : safecc.C.Ident) :
+    ∀ fs acc : List Stk.FunDef, trFunsFast sz al Z dk main fs acc =
+    match fs.find? fun f => !(mainOk main f && check sz dk Z f (kinds sz dk f)) with
+    | some f => .error s!"agg: the struct values of {f.name} do not fit the check"
+    | none => .ok (acc.reverse ++
+        fs.map fun f => { f with body := trBody sz al Z f.body (kinds sz dk f) })
+  | [], acc => by simp [trFunsFast]
+  | f :: fs, acc => by
+    simp only [trFunsFast, List.find?_cons]
+    cases mainOk main f && check sz dk Z f (kinds sz dk f) with
+    | false => rfl
+    | true =>
+      simp only [↓reduceIte, Bool.not_true, trFunsFast_eq sz al Z dk main fs]
+      cases fs.find? fun f => !(mainOk main f && check sz dk Z f (kinds sz dk f)) with
+      | some _ => rfl
+      | none => simp only [List.reverse_cons, List.append_assoc, List.map_cons]; rfl
+
+/-- `trProg` for the compiled compiler: `trProg` finds the kinds of a
+function to check them and again to use them, and lays out the structures
+of the program for every size it needs. -/
+def trProgFast (t : safecc.Target) (prog : Stk.Program) : Except String Stk.Program :=
+  let tenv := Select.tenvOf t.dataModel prog.composites
+  let sz : CType → Nat := fun ty => ((safecc.C.sizeAlign t.dataModel tenv ty).map (·.1)).getD 0
+  let al : CType → Nat := fun ty => ((safecc.C.sizeAlign t.dataModel tenv ty).map (·.2)).getD 1
+  match trFunsFast sz al (maxSize sz prog.composites) (dkOf prog) prog.main prog.funs [] with
+  | .ok funs => .ok { prog with funs }
+  | .error e => .error e
+
+@[csimp] theorem trProg_eq_fast : @trProg = @trProgFast := by
+  funext t prog
+  show _ = (match trFunsFast (Stack.sizeOf t prog.composites) (alignOf t prog.composites)
+    (maxSize (Stack.sizeOf t prog.composites) prog.composites) (dkOf prog) prog.main prog.funs [] with
+    | .ok funs => .ok { prog with funs }
+    | .error e => .error e : Except String Stk.Program)
+  unfold trProg
+  dsimp only
+  rw [trFunsFast_eq]
+  generalize (prog.funs.find? fun f => !(mainOk prog.main f &&
+    check (Stack.sizeOf t prog.composites) (dkOf prog)
+      (maxSize (Stack.sizeOf t prog.composites) prog.composites) f
+      (kinds (Stack.sizeOf t prog.composites) (dkOf prog) f))) = r
+  cases r <;> rfl
+
 end safecc.Compiler.Agg
