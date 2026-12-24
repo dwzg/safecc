@@ -17,6 +17,7 @@ tests/Run/conversions.c
 tests/Run/core_names.c
 tests/Run/discarded_no_value.c
 tests/Run/exit_negative.c
+tests/Run/float_constants_rounding.c
 tests/Run/float_ops.c
 tests/Run/float_steps.c
 tests/Run/fp_consts.c
@@ -227,6 +228,7 @@ tests/Run/trap/sub_assign.c
 tests/Run/trap/ullong_div_zero.c
 tests/Run/trap/ullong_rem_zero.c
 tests/Run/trap/ullong_shr_count.c
+tests/Run/ub/align_int.c
 tests/Run/ub/align.c
 tests/Run/ub/beyond.c
 tests/Run/ub/blockend.c
@@ -234,6 +236,7 @@ tests/Run/ub/bounds.c
 tests/Run/ub/char_uninit.c
 tests/Run/ub/compound_literal_lifetime.c
 tests/Run/ub/constobj.c
+tests/Run/ub/dangling_compare.c
 tests/Run/ub/dangling.c
 tests/Run/ub/divmin.c
 tests/Run/ub/divzero.c
