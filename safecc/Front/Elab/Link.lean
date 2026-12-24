@@ -319,10 +319,9 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`),
         -- after the arrays of the string literals (§6.4.5p6,
         -- `Ast.strDecls`): `Ast.unitDecls`
-        -- The safe profile has no objects for addresses (`placeName`) and for
-        -- a `long double` (`wideName`); an assignment does without them there
-        -- (`bitAssign`, `fpAssignOp`).
-        for d in (if guard then (Ast.unitDecls (Ast.splitUnit tu)).filter (!Ast.isPlace ·)
+        -- The safe profile has no object for a `long double` (`wideName`); an
+        -- assignment does without it there (`fpAssignOp`).
+        for d in (if guard then (Ast.unitDecls (Ast.splitUnit tu)).filter (!Ast.isWide ·)
             else Ast.unitDecls (Ast.splitUnit tu)) do
           match d with
           | .fn l specs d kr body =>

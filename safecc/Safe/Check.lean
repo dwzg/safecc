@@ -65,7 +65,7 @@ as values.
   (§6.5.3.2p3, §6.3.2.1p3, `chkAddr`); or what a call returns
   (`chkPtrCall`); by an expression statement
   (§6.8.3), and not inside another expression, so no expression changes
-  what a pointer points to. A pointer is not converted or moved
+  what a pointer of the program points to. A pointer is not converted or moved
   otherwise. So a pointer of the function points to an object made
   before the function was called, or is a null pointer:
   it never outlives what it points to (§6.2.4p2) and never leaves it
@@ -153,12 +153,22 @@ as values.
   pointer (§6.5.2.1p2) names an element where its index is checked
   against `n` (`cguard`): it has a value only if the value is from 0 to
   below `n`. An argument for such a parameter is an array, for its first
-  element (§6.3.2.1p3, `decayPlace`), a counted pointer of the calling
+  element (§6.3.2.1p3, `decayPlace`) or for the elements from a constant one
+  on, none of them where the pointer is one past the last (§6.5.6p8,
+  `tailPlace`), a counted pointer of the calling
   function (`passPtr`), or the address of one object, and the argument
   for its count has a bound (`cbound`, `argNeeds`) that the argument for
   the pointer has the elements for (`Bound.fits`, `Bound.pass`). A
   pointer that may be null has no element: it is passed only where the
   count may be 0 (`Bound.zero`).
+* **The address of an lvalue that is evaluated once** (§6.5.16p3, `Var.adr`).
+  Where an assignment of the source reads and stores an object in several
+  steps, a bit-field byte by byte or an object of a floating type, the
+  elaborator keeps its address in an object `P` of its own, a static
+  `void *`: `(P = &l, e)`, with `*P` for `l` in `e`. That is the one
+  pointer an expression assigns (`chkRv`), and in `e` the check takes `*P` as
+  the subobject `l` designates (`Adr.held`, `chkLv`). In `e` only functions are
+  called that leave `P` alone (`Sig.quiet`, `quietOf`).
 * **Subobjects.** An integer object of an aggregate is named by a path
   from the aggregate's name (`chkLv`): a member of a structure
   (§6.5.2.3p3) or an element of an array (§6.5.2.1p2), one after the
@@ -276,7 +286,17 @@ structure Place where
   off : Option Nat
   deriving DecidableEq, Repr, Inhabited
 
-instance : DecidableEq (Bool × Bool × Option (Option Place)) := inferInstance
+/-- What the check knows of the elaborator's object for an address
+(`Var.adr`): nothing (`free`); that it holds the address of the subobject
+`r` (`held`); or that nothing assigns it, where a function is called while it
+holds an address (`lock`). -/
+inductive Adr where
+  | free
+  | held (r : Place)
+  | lock
+  deriving DecidableEq, Repr, Inhabited
+
+instance : DecidableEq (Bool × Bool × Option Adr) := inferInstance
 
 /-- An object in scope: its name; its integer type, or for an aggregate
 its type (`agg`: an array, §6.2.5p20, or a structure, §6.7.2.1); whether
@@ -325,12 +345,11 @@ structure Var where
   tgt : Option (Ident × Nat) := none
   /-- The object is the elaborator's, for the address of an lvalue that is
   evaluated once (§6.5.16p3, `.place`), and no object of the program: a
-  static object of type `void *` that has no initialiser. `some none`: it
-  holds nothing the check knows. `some (some r)`: it holds the address of
-  the subobject `r`, in the rest `e` of the expression `(P = l, e)` that
-  assigned it (`chkRv`). No name finds such an entry (`Scope.find`), so
-  no other rule reads or assigns the object. -/
-  adr : Option (Option Place) := none
+  static object of type `void *` that has no initialiser. It holds the
+  address of a subobject (`Adr.held`) in the rest `e` of the expression
+  `(P = l, e)` that assigned it (`chkRv`). No name finds such an entry
+  (`Scope.find`), so no other rule reads or assigns the object. -/
+  adr : Option Adr := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a scope says of an object besides its type, and what no path
@@ -338,7 +357,7 @@ changes: whether the program may assign it, and what `__counted_by` says
 of it, and the value of a count where the check knows it, and whether it
 is an out-parameter or a pointer to a function, or the elaborator's object
 for an address, with what that holds. -/
-def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool × Option (Option Place) :=
+def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool × Option Adr :=
   (v.ro, v.fix, v.cnt, v.val, v.out, v.fn, v.adr)
 
 /-- Why the program may not assign the object, for a message. -/
@@ -445,13 +464,13 @@ def Scope.find : Scope → Ident → Option Var
 
 /-- What the object the name `x` denotes holds, if it is the elaborator's
 object for an address (`Var.adr`). -/
-def Scope.findAdr : Scope → Ident → Option (Option Place)
+def Scope.findAdr : Scope → Ident → Option Adr
   | [], _ => none
   | v :: Γ, x => if v.name == x then v.adr else Scope.findAdr Γ x
 
-/-- The elaborator's object `x` for an address (`Var.adr`) now holds the
-address of the subobject `h`, or nothing the check knows. -/
-def Scope.setAdr : Scope → Ident → Option Place → Scope
+/-- The scope with `h` for the elaborator's object `x` for an address
+(`Var.adr`). -/
+def Scope.setAdr : Scope → Ident → Adr → Scope
   | [], _, _ => []
   | v :: Γ, x, h => if v.name == x then { v with adr := some h } :: Γ else v :: Scope.setAdr Γ x h
 
@@ -474,8 +493,22 @@ def Scope.point : Scope → Ident → Ident × Nat → Scope
 (`Var.adr`) holds. -/
 def Scope.noAdr (Γ : Scope) : Bool :=
   Γ.all fun v => match v.adr with
-    | some (some _) => false
+    | some (.held _) => false
     | _ => true
+
+/-- The objects of static storage duration for a function that is called
+while an object of the elaborator holds an address: the function does not
+assign it (`Adr.lock`). -/
+def Scope.lock (Γ : Scope) : Scope := Γ.map fun v => { v with adr := v.adr.map fun _ => .lock }
+
+/-- What a function that is called knows of an object that holds an
+address. -/
+def Adr.hush : Adr → Adr
+  | .held _ => .lock
+  | a => a
+
+/-- The scope where such a function is called, as the function sees it. -/
+def Scope.hush (Γ : Scope) : Scope := Γ.map fun v => { v with adr := v.adr.map Adr.hush }
 
 /-- The object the pointer `p` points to (`Var.tgt`), where its name
 still denotes it: `*p` is that object. -/
@@ -495,16 +528,32 @@ def derefOf : Expr → Option Ident
     if x' = x then some x else none
   | _ => none
 
-/-- The object `lv` designates where it is `*p` for a pointer that holds
-the address of an object of the function (`Scope.target`). -/
-def Scope.alias (Γ : Scope) (lv : Expr) : Option Ident := (derefOf lv).bind Γ.target
-
 /-- The integer object the name `x` denotes, if it denotes one and not an
 aggregate. -/
 def Scope.scalar (Γ : Scope) (x : Ident) : Option Var :=
   match Γ.find x with
   | some v => if v.agg = none then some v else none
   | none => none
+
+/-- The integer object `lv` designates where it is `*P` for the elaborator's
+object `P` that holds the address of one (`Adr.held`). -/
+def Scope.heldVar (Γ : Scope) : Expr → Option Ident
+  | .deref (.load (.pointer _ _) (.var x)) =>
+    match Γ.findAdr x with
+    | some (.held r) =>
+      match r.ty, Γ.scalar r.root with
+      | .int _, some v => if v.frozen = false then some r.root else none
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+/-- The object `lv` designates where it is `*p` for a pointer that holds
+the address of an object of the function (`Scope.target`), or for the
+elaborator's object for an address (`Scope.heldVar`). -/
+def Scope.alias (Γ : Scope) (lv : Expr) : Option Ident :=
+  match (derefOf lv).bind Γ.target with
+  | some y => some y
+  | none => Γ.heldVar lv
 
 /-- The bound of a checked index. In the safe profile the elaborator
 writes the index `i` of an array of `n` elements as
@@ -1004,18 +1053,20 @@ def addrPlace (q : Quals) (U : CType) (r : Place) (Γ : Scope) : Except String (
     else .error s!"the address of a part of {r.root} is passed for a pointer to another type"
   | none => .error s!"{r.root} is not an object"
 
-/-- The first element of the array an lvalue of the profile designates
-(`Place`), as an argument for a parameter of the type pointer to `U`
-qualified `q` (§6.3.2.1p3: the array is converted to a pointer to its
-first element). Where the parameter is declared with `__counted_by` and
-the check knows its count as `nd`, the count is a number that is not
-greater than the number of elements of the array. The rest is as for the
-address of a subobject (`addrPlace`). -/
-def decayPlace (q : Quals) (U : CType) (nd : Option Bound) (r : Place) (Γ : Scope) :
+/-- Element `K` of the array an lvalue of the profile designates (`Place`),
+as an argument for a parameter of the type pointer to `U` qualified `q`
+(§6.3.2.1p3: the array is converted to a pointer to its first element;
+§6.5.6p8). Where the parameter is declared with `__counted_by` and the
+check knows its count as `nd`, the count is a number that is not greater
+than the number of elements from there on; then `K` may be the number of
+elements of the array, and the pointer points one past its last element.
+The rest is as for the address of a subobject (`addrPlace`). -/
+def decayPlace (q : Quals) (U : CType) (nd : Option Bound) (K : Nat) (r : Place) (Γ : Scope) :
     Except String (Scope × Roots) :=
   match Γ.find r.root, r.sub with
   | some w, .array te n =>
-    if te = U ∧ w.obj = some r.ty ∧ 0 < n ∧ Bound.fits nd n = true then
+    if te = U ∧ w.obj = some r.ty ∧ 0 < n ∧ K ≤ n ∧ (K < n ∨ nd ≠ none) ∧
+        Bound.fits nd (n - K) = true then
       if isPtr w.ty = true then
         if w.out = true then .error s!"{r.root} is an out-parameter, and an array of what it \
           points to is passed on"
@@ -1023,10 +1074,28 @@ def decayPlace (q : Quals) (U : CType) (nd : Option Bound) (r : Place) (Γ : Sco
         else .error s!"an array of a const object {r.root} points to is passed for a pointer \
           to a type that is not const (C17 6.5.2.2p2, 6.5.16.1p1)"
       else .ok (Γ, [(r.root, q.const)])
-    else .error s!"an array of {r.root} is passed for a pointer to another type, or for more \
-      elements than it has"
+    else .error (if te = U ∧ K = n ∧ nd = none then
+      s!"a pointer one past the last element of an array of {r.root} is passed for a pointer to \
+        an object; only a parameter declared with __counted_by, with the count 0, takes one \
+        (C17 6.5.6p8)"
+      else s!"an array of {r.root} is passed for a pointer to another type, or for more \
+      elements than it has")
   | some _, _ => .error s!"a part of {r.root} that is not an array is passed as one"
   | none, _ => .error s!"{r.root} is not an object"
+
+/-- Element `K` (a constant of the type `k`) of an array with elements of
+type `te`, `a + K` or `&a[K]`, as an argument (`decayPlace`). -/
+def tailPlace (dm : DataModel) (q : Quals) (U : CType) (nd : Option Bound) (te : CType)
+    (k : IntKind) (K : Int) (r : Place) (Γ : Scope) : Except String (Scope × Roots) :=
+  if te = U ∧ 0 ≤ K ∧ dm.inRange k K then decayPlace q U nd K.toNat r Γ
+  else .error s!"a pointer into {r.root} is passed for a pointer to another type, or it points \
+    before the array (C17 6.5.6p8)"
+
+/-- `a[K]` for an array `a` (§6.5.2.1p2) with a constant `K`: `a`, the type
+of the elements, and the constant with its type. -/
+def constElem : Expr → Option (Expr × CType × IntKind × Int)
+  | .deref (.ptrAdd te (.decay lv) (.intConst k K)) => some (lv, te, k, K)
+  | _ => none
 
 /-- The pointer the parameter `x` holds as an argument for a parameter of
 the type pointer to `U` qualified `q`: `x` points to `U`, and the
@@ -1228,10 +1297,21 @@ aligned for the kind (§6.2.8p1). -/
 def devAcc (dm : DataModel) (dev : Nat → Nat → Bool) (k : IntKind) (a : Nat) : Bool :=
   dev a (dm.sizeOf k) && a % dm.sizeOf k == 0
 
+/-- What the check knows of the functions of the program, by name: their
+out-parameters (`Var.out`), and whether a function is *quiet*: it may be
+called while an object of the elaborator holds an address (`Var.adr`), as
+neither it nor a function it calls assigns that object (`quietOf`), and it
+has no parameter of pointer type (`plainParams`). -/
+structure Sig where
+  outs : Ident → List Ident
+  quiet : Ident → Bool := fun _ => false
+
+instance : CoeFun Sig (fun _ => Ident → List Ident) := ⟨Sig.outs⟩
+
 section
 
 variable (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
-  (dev : Nat → Nat → Bool) (outs : Ident → List Ident)
+  (dev : Nat → Nat → Bool) (outs : Sig)
 
 /-- An operand of an equality of pointers (§6.5.9p2) the check takes: the
 pointer an object of the function holds, `some x`, or a null pointer
@@ -1416,6 +1496,20 @@ def assignOpVar (Γ : Scope) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKi
       | none => .error s!"{x} is not an integer object"
     else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
   | none => .error s!"{x} is not an integer object"
+
+/-- The integer object `lv` designates by its name or through a pointer that
+holds its address (`Scope.alias`), as a place. -/
+def Scope.varAdr (Γ : Scope) (lv : Expr) : Option Place :=
+  match (match lv with
+    | .var x => some x
+    | lv => Γ.alias lv) with
+  | some y =>
+    match Γ.scalar y with
+    | some v =>
+      if v.frozen = false then some { root := y, ty := .int v.kind, sub := .int v.kind, off := some 0 }
+      else none
+    | none => none
+  | none => none
 
 /-- The aggregate the name `x` denotes, as an lvalue (§6.5.1p2). -/
 def varPlace (Γ : Scope) (x : Ident) : Except String (Place × Scope) :=
@@ -1628,12 +1722,19 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
   -- the elaborator keeps the address of an lvalue that `e2` uses more than
   -- once (§6.5.16p3), in its own object `x` (`Var.adr`): there `*x` is that
   -- lvalue (`chkLv`)
-  | .comma (.assign (.pointer _ _) (.var x) (.decay lv)) e2 =>
-    if Γ.findAdr x = some none then do
-      let rl ← chkLv Γ lv
-      if rl.2.findAdr x = some none ∧ rl.2.noAdr = true then do
-        let r ← chkRv (rl.2.setAdr x (some rl.1)) e2
-        if r.2.findAdr x = some (some rl.1) ∧ (r.2.setAdr x none).noAdr = true then .ok (r.1, r.2.setAdr x none)
+  | .comma (.assign (.pointer _ _) (.var x) a) e2 =>
+    if Γ.findAdr x = some .free then do
+      let rl ← (match a with
+        | .decay lv => chkLv Γ lv
+        | .addrOf lv =>
+          match Γ.varAdr lv with
+          | some r => .ok (r, Γ)
+          | none => chkLv Γ lv
+        | _ => .error "elaboration: an address that is not one of an lvalue")
+      if rl.2.findAdr x = some .free ∧ rl.2.noAdr = true then do
+        let r ← chkRv (rl.2.setAdr x (.held rl.1)) e2
+        if r.2.findAdr x = some (.held rl.1) ∧ (r.2.setAdr x .free).noAdr = true then
+          .ok (r.1, r.2.setAdr x .free)
         else .error "elaboration: an address is assigned twice"
       else .error "elaboration: an address is assigned twice"
     else .error s!"{x} is a pointer that is assigned inside an expression"
@@ -1649,7 +1750,8 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           match Ty.ofCType fd.ret with
           | some τ => do
             let r ← chkArgs Γ (argNeeds dm fd (outs g) args) args
-            if Scope.globsOk G r.1 then
+            if Scope.globsOk G r.1 = true ∨
+                (outs.quiet g = true ∧ Scope.globsOk G.lock r.1.hush = true) then
               if r.1.rootsOk r.2.1 ∧ r.1.fillsOk r.2.2 then .ok (τ, r.1.fillAll dm tenv r.2.2)
               else .error s!"the address of an object that may be unassigned, or of a const \
                 object for a pointer to a type that is not const, is passed to {g} \
@@ -1735,6 +1837,12 @@ def chkArgs (Γ : Scope) :
             | lv => do
               let r ← chkLv Γ lv
               outPlace q U r.1 r.2
+          else if nd ≠ none ∧ (constElem lv).isSome = true then
+            match lv with
+            | .deref (.ptrAdd te (.decay lv) (.intConst k K)) => do
+              let r ← chkLv Γ lv
+              (tailPlace dm q U nd te k K r.1 r.2).map fun r => (r.1, r.2, [])
+            | _ => .error "an argument for a pointer that is not in the profile"
           else if Bound.one nd = true then
             match lv with
             | .var x => (addrVar Γ q U x).map fun r => (r.1, r.2, [])
@@ -1765,7 +1873,15 @@ the profile designates (§6.5.3.2p3), or the pointer a parameter holds. -/
 def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
     Expr → Except String (Scope × Roots)
   | .addrOf lv =>
-    if Bound.one nd = true then
+    -- `&a[K]` for a parameter declared with `__counted_by`: element `K` of
+    -- the array and those after it, or one past the last (§6.5.6p8)
+    if nd ≠ none ∧ (constElem lv).isSome = true then
+      match lv with
+      | .deref (.ptrAdd te (.decay lv) (.intConst k K)) => do
+        let r ← chkLv Γ lv
+        tailPlace dm q U nd te k K r.1 r.2
+      | _ => .error "an argument for a pointer that is not in the profile"
+    else if Bound.one nd = true then
       match lv with
       | .var x => addrVar Γ q U x
       | lv => do
@@ -1780,7 +1896,11 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
   -- an array, for its first element (§6.3.2.1p3)
   | .decay lv => do
     let r ← chkLv Γ lv
-    decayPlace q U nd r.1 r.2
+    decayPlace q U nd 0 r.1 r.2
+  -- an array moved on by a constant: as `&a[K]`
+  | .ptrAdd te (.decay lv) (.intConst k K) => do
+    let r ← chkLv Γ lv
+    tailPlace dm q U nd te k K r.1 r.2
   | .load t e =>
     match t, e with
     | .pointer _ _, .var x => passPtr dm tenv Γ q U nd x
@@ -1908,14 +2028,16 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     | .array te' n, some ub, some (s, _), some w =>
       if te' = te ∧ ub < n ∧ w.obj = some r.1.ty then
         .ok ({ r.1 with sub := te, off := offElem r.1.off (r.2.index dm g) s }, ri.2)
-      else .error s!"an index of {r.1.root} that may be outside the array"
+      else .error (s!"an index of {r.1.root} that may be outside the array" ++
+        if ub = n then ": it is one past the last element, and only a parameter declared with \
+          __counted_by, with the count 0, takes a pointer there (C17 6.5.6p8)" else "")
     | .array _ _, none, _, _ => .error s!"an index of {r.1.root} that is not checked"
     | _, _, _, _ => .error s!"a subscript of {r.1.root} that is not in the profile"
   -- the subobject whose address the elaborator's object holds (`Var.adr`),
   -- `*x` in the rest of the expression that assigned it
   | .deref (.load (.pointer _ _) (.var x)) =>
     match Γ.findAdr x with
-    | some (some r) =>
+    | some (.held r) =>
       match Γ.find r.root with
       | some w =>
         if w.obj = some r.ty then .ok (r, Γ) else .error s!"{r.root} is not an object of the profile"
@@ -2383,7 +2505,7 @@ def globVar (dm : DataModel) (tenv : TypeEnv) (g : GlobalVar) : Except String Va
   -- object for an address (`Var.adr`), of which the check knows nothing
   | .pointer q U =>
     if q = {} ∧ U = .void ∧ g.readOnly = false ∧ g.init = [] then
-      .ok { name := g.name, kind := .int, init := false, adr := some none }
+      .ok { name := g.name, kind := .int, init := false, adr := some .free }
     else if okType dm tenv depth U = true ∧ g.readOnly = false then
       if ptrInit dm g.init then
         .ok { name := g.name, kind := .int, init := true, agg := some (.pointer q U), ro := q.const }
@@ -2460,12 +2582,12 @@ is dropped, so that a function may pass its out-parameter on to one of
 another function, or of itself. The argument for such a parameter (§6.5.2.2p4) may then be the
 address of an object that is not assigned (§6.3.2.1p2). -/
 def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
-    (dev : Nat → Nat → Bool) (main : Ident) : Ident → List Ident :=
+    (dev : Nat → Nat → Bool) (quiet : Ident → Bool) (main : Ident) : Ident → List Ident :=
   let step (M : List (Ident × List Ident)) : List (Ident × List Ident) :=
     funs.map fun fd =>
       (fd.name, ((M.lookup fd.name).getD []).filter fun x =>
         match chkFun dm tenv funs G dev
-            (fun g => if g == fd.name then [x] else (M.lookup g).getD []) main fd with
+            { outs := fun g => if g == fd.name then [x] else (M.lookup g).getD [], quiet } main fd with
         | .ok () => true
         | .error _ => false)
   let rec iter : Nat → List (Ident × List Ident) → List (Ident × List Ident)
@@ -2476,6 +2598,29 @@ def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
   let M0 := funs.map fun fd => (fd.name, outCands dm tenv fd)
   let M := iter ((M0.map fun r => r.2.length).sum + 1) M0
   fun g => (M.lookup g).getD []
+
+/-- The parameters of `fd` are of integer or structure types. -/
+def plainParams (fd : FunDef) : Bool := fd.params.all fun p => !isPtr p.2
+
+/-- The functions of a program that leave the elaborator's object for an
+address alone, as the check finds them: of those that compute an operator of
+the source (`Safe.ownFun`), the ones that pass the check in a scope where
+nothing may assign that object (`Scope.lock`), with only each other to call.
+None if the program has no such object. -/
+def quietOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
+    (dev : Nat → Nat → Bool) (main : Ident) : List FunDef :=
+  let rec iter : Nat → List FunDef → List FunDef
+    | 0, _ => []
+    | k + 1, fs =>
+      let M := outsOf dm tenv fs G.lock dev (fun _ => false) main
+      let fs' := fs.filter fun fd =>
+        match chkFun dm tenv fs G.lock dev { outs := M } main fd with
+        | .ok () => true
+        | .error _ => false
+      if fs'.length = fs.length then fs else iter k fs'
+  if G.all (·.adr.isNone) then [] else
+    let fs := funs.filter fun fd => ownFun fd.name
+    iter (fs.length + 1) fs
 
 /-- Check a program for target `t`: its objects of static storage
 duration and its functions are in the profile, their names are distinct
@@ -2492,12 +2637,14 @@ def checkCore (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool :
     .error "two objects of static storage duration have one name"
   if !decide (prog.funs.map (·.name)).Nodup then
     .error "two functions have one name"
-  let M := outsOf t.dataModel tenv prog.funs G dev prog.main
-  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev M prog.main) with
+  let Q := quietOf t.dataModel tenv prog.funs G dev prog.main
+  let quiet : Ident → Bool := fun g => Q.any fun fd => fd.name == g && plainParams fd
+  let M := outsOf t.dataModel tenv prog.funs G dev quiet prog.main
+  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := M, quiet } prog.main) with
   | .ok () => pure ()
   | .error e =>
-    (prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev (fun _ => []) prog.main)).mapError
-      fun _ => e
+    (prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := fun _ => [], quiet }
+      prog.main)).mapError fun _ => e
   match prog.funs.find? (fun fd => fd.name == prog.main) with
   | some fd =>
     if fd.type = mainType then .ok () else .error "main is not int main(void) (C17 5.1.2.2.1)"

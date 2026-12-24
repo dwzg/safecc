@@ -92,19 +92,25 @@ theorem holdsG_check1 {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T : CType} {b
   have h1 : ¬ (a.base + a.size < a.base + o + dm.sizeOf k) := by omega
   simp [Mem.check, ha, hlv, hk, h1, Nat.mod_one]
 
-/-- The pointer to element `i` of an array that is a subobject of an
-aggregate (§6.5.6p8, §6.5.2.1p2). -/
-theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+/-- The pointer to an element of an array that is a subobject of an aggregate,
+or one past its last element (§6.5.6p8): it is the value of a pointer, since
+the aggregate ends below the end of the address range. -/
+theorem ptrAddVal_past {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
     {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o n s al : Nat} {te : CType}
     (hs : Sub ctx.dm ctx.tenv T o (.array te n))
-    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i < n) (k' : IntKind) :
+    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i ≤ n) (k' : IntKind) :
     ptrAddVal ctx te ⟨p.prov, p.addr + o⟩ (.int k' (i : Int)) m =
       .ok (.ptr ⟨p.prov, p.addr + (o + i * s)⟩, m) := by
   have hw := h.wf
   obtain ⟨a, S, A, ha, rfl, hl, hk, -, -, hS, hsize, -, -, -, -⟩ := h
-  obtain ⟨-, s', a', hs', hle, -, -⟩ := (Sub.elem hs hsz hi).bounds hw hS
-  rw [hsz] at hs'
-  cases hs'
+  obtain ⟨-, s', a', hs', hle, -, -⟩ := hs.bounds hw hS
+  have hle' : o + i * s ≤ S := by
+    simp only [sizeAlign, hsz] at hs'
+    split at hs'
+    · cases hs'
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hs'
+      have := Nat.mul_le_mul_right s hi
+      omega
   have ho : m.objectOf ⟨.alloc id, a.base + o⟩ = .ok (id, a) := by
     simp [Mem.objectOf, ha, hl, hk]
   have e : (((a.base + o : Nat) : Int) + (i : Int) * (s : Int)).toNat = a.base + (o + i * s) := by
@@ -118,6 +124,16 @@ theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id :
     simp only [Mem.ptrAdd, ho, bind, Except.bind, h0, h1, ↓reduceIte, e, pure, Except.pure]
   simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+/-- The pointer to element `i` of an array that is a subobject of an
+aggregate (§6.5.6p8, §6.5.2.1p2). -/
+theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o n s al : Nat} {te : CType}
+    (hs : Sub ctx.dm ctx.tenv T o (.array te n))
+    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i < n) (k' : IntKind) :
+    ptrAddVal ctx te ⟨p.prov, p.addr + o⟩ (.int k' (i : Int)) m =
+      .ok (.ptr ⟨p.prov, p.addr + (o + i * s)⟩, m) :=
+  ptrAddVal_past h hs hsz (Nat.le_of_lt hi) k'
 
 /-- The pointer to a member of a structure or a union that is a subobject of an
 aggregate (§6.5.2.3p3): it is the value of a pointer, since the aggregate

@@ -157,7 +157,7 @@ elaborator's object for an address (`Var.adr`), of type `void *` and
 without an initialiser, or it is an object of the program. -/
 theorem globVar_split {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
     (h : globVar dm tenv g = .ok v) :
-    (v.adr = some none ∧ v.agg = none ∧ g.ty = .pointer {} .void ∧ g.readOnly = false ∧
+    (v.adr = some .free ∧ v.agg = none ∧ g.ty = .pointer {} .void ∧ g.readOnly = false ∧
       g.init = []) ∨ v.adr = none := by
   unfold globVar at h
   split at h
@@ -727,7 +727,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       · exact hids x id' h
     -- an object of the type of its entry: of the profile, or a pointer; or
     -- the elaborator's object for an address
-    have hnpc : (v.adr = some none ∧ v.agg = none ∧ g.ty = .pointer {} .void) ∨ (v.adr = none ∧ v.ty = g.ty ∧
+    have hnpc : (v.adr = some .free ∧ v.agg = none ∧ g.ty = .pointer {} .void) ∨ (v.adr = none ∧ v.ty = g.ty ∧
         ((okType dm tenv' depth g.ty = true ∧ ∀ q U, v.agg ≠ some (.pointer q U)) ∨
           ∃ q U, g.ty = .pointer q U ∧ v.agg = some (.pointer q U) ∧ v.ro = q.const)) := by
       rcases globVar_split hv with ⟨h1, h2, h3, -⟩ | hadr
@@ -1247,6 +1247,57 @@ theorem forM_ok {α : Type} {f : α → Except String Unit} :
       · exact hb
       · exact forM_ok h a ha
 
+/-- What the check has seen of the functions it takes as quiet
+(`Sig.quiet`): they are among some functions `Q` of the program that call
+only each other and pass the check with the elaborator's object for an
+address out of reach (`Scope.lock`), and their parameters are no pointers. -/
+def QuietChk (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
+    (dev : Nat → Nat → Bool) (outs : Sig) (main : Ident) : Prop :=
+  ∃ (Q : List FunDef) (M : Ident → List Ident), Q.Sublist funs ∧
+    (∀ fd ∈ Q, chkFun dm tenv Q G.lock dev { outs := M } main fd = .ok ()) ∧
+    ∀ g, outs.quiet g = true → ∃ fd ∈ Q, fd.name = g ∧ plainParams fd = true
+
+theorem quietOf_iter {dm : DataModel} {tenv : TypeEnv} {G : Scope} {dev : Nat → Nat → Bool}
+    {main : Ident} : ∀ (k : Nat) (fs : List FunDef),
+    (quietOf.iter dm tenv G dev main k fs).Sublist fs ∧
+      ∃ M, ∀ fd ∈ quietOf.iter dm tenv G dev main k fs,
+        chkFun dm tenv (quietOf.iter dm tenv G dev main k fs) G.lock dev { outs := M } main fd = .ok ()
+  | 0, fs => ⟨List.nil_sublist _, fun _ => [], fun _ h => by cases h⟩
+  | k + 1, fs => by
+    unfold quietOf.iter
+    dsimp only
+    split
+    · rename_i hl
+      refine ⟨List.Sublist.refl _, outsOf dm tenv fs G.lock dev (fun _ => false) main, fun fd hfd => ?_⟩
+      have h := List.length_filter_eq_length_iff.1 hl fd hfd
+      split at h
+      · assumption
+      · cases h
+    · obtain ⟨h1, h2⟩ := quietOf_iter k (fs.filter fun fd =>
+        match chkFun dm tenv fs G.lock dev
+          { outs := outsOf dm tenv fs G.lock dev (fun _ => false) main } main fd with
+        | .ok () => true
+        | .error _ => false)
+      exact ⟨h1.trans List.filter_sublist, h2⟩
+
+theorem quietOf_ok {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {G : Scope}
+    {dev : Nat → Nat → Bool} {main : Ident} {outs : Sig}
+    (h : ∀ g, outs.quiet g =
+      (quietOf dm tenv funs G dev main).any fun fd => fd.name == g && plainParams fd) :
+    QuietChk dm tenv funs G dev outs main := by
+  obtain ⟨h1, M, h2⟩ : (quietOf dm tenv funs G dev main).Sublist funs ∧
+      ∃ M, ∀ fd ∈ quietOf dm tenv funs G dev main,
+        chkFun dm tenv (quietOf dm tenv funs G dev main) G.lock dev { outs := M } main fd = .ok () := by
+    unfold quietOf
+    split
+    · exact ⟨List.nil_sublist _, fun _ => [], fun _ h => by cases h⟩
+    · exact ⟨(quietOf_iter _ _).1.trans List.filter_sublist, (quietOf_iter _ _).2⟩
+  refine ⟨_, M, h1, h2, fun g hg => ?_⟩
+  rw [h, List.any_eq_true] at hg
+  exact hg.imp fun fd h => by
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    exact ⟨h.1, h.2⟩
+
 /-- What the check of a program establishes. -/
 theorem checkCore_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Bool}
     (h : checkCore t prog dev = .ok ()) :
@@ -1254,6 +1305,7 @@ theorem checkCore_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat →
       globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
       (prog.funs.map (·.name)).Nodup ∧
       (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
+      QuietChk t.dataModel tenv prog.funs G dev outs prog.main ∧
       ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
   unfold checkCore at h
   simp only [bind, Except.bind] at h
@@ -1269,8 +1321,9 @@ theorem checkCore_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat →
   split at h
   · cases h
   rename_i hnd
-  have hmain : ∀ (outs : Ident → List Ident),
+  have hmain : ∀ (outs : Sig),
       (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) →
+      QuietChk t.dataModel tenv prog.funs G dev outs prog.main →
       (match prog.funs.find? (fun fd => fd.name == prog.main) with
         | some fd => if fd.type = mainType then Except.ok () else
             .error "main is not int main(void) (C17 5.1.2.2.1)"
@@ -1279,27 +1332,33 @@ theorem checkCore_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat →
         globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
         (prog.funs.map (·.name)).Nodup ∧
         (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
+        QuietChk t.dataModel tenv prog.funs G dev outs prog.main ∧
         ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
-    intro outs hall h
+    intro outs hall hq h
     split at h
     · rename_i fd hfind
       split at h
       · rename_i hty
-        exact ⟨tenv, G, outs, hT, hG, by simpa using hgn, by simpa using hnd, hall, fd, hfind, hty⟩
+        exact ⟨tenv, G, outs, hT, hG, by simpa using hgn, by simpa using hnd, hall, hq, fd, hfind, hty⟩
       · cases h
     · cases h
   split at h
   · rename_i hall
-    exact hmain _ (forM_ok hall) h
+    exact hmain _ (forM_ok hall) (quietOf_ok fun _ => rfl) h
   · split at h
     · cases h
     · rename_i hall
-      have hall' : prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev (fun _ => []) prog.main) =
-          .ok () := by
+      have hall' : prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev
+          { outs := fun _ => [],
+            quiet := fun g => (quietOf t.dataModel tenv prog.funs G dev prog.main).any
+              fun fd => fd.name == g && plainParams fd } prog.main) = .ok () := by
         revert hall
-        cases prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev (fun _ => []) prog.main) <;>
+        cases prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev
+          { outs := fun _ => [],
+            quiet := fun g => (quietOf t.dataModel tenv prog.funs G dev prog.main).any
+              fun fd => fd.name == g && plainParams fd } prog.main) <;>
           simp [Except.mapError]
-      exact hmain _ (forM_ok hall') h
+      exact hmain _ (forM_ok hall') (quietOf_ok fun _ => rfl) h
 
 /-! ## The C machine and its labelled transition system -/
 
@@ -1325,6 +1384,7 @@ theorem check_ok {t : safecc.Target} {prog : Program} {dev : Nat → Nat → Boo
       globScope t.dataModel tenv prog.globals = .ok G ∧ (prog.globals.map (·.name)).Nodup ∧
       (prog.funs.map (·.name)).Nodup ∧
       (∀ fd ∈ prog.funs, chkFun t.dataModel tenv prog.funs G dev outs prog.main fd = .ok ()) ∧
+      QuietChk t.dataModel tenv prog.funs G dev outs prog.main ∧
       ∃ fd, prog.funs.find? (fun fd => fd.name == prog.main) = some fd ∧ fd.type = mainType := by
   unfold check at h
   cases hc : checkCore t prog dev with
@@ -1423,6 +1483,102 @@ theorem start_place {t : safecc.Target} {prog : Program} {pf : Platform} {ctx : 
     · cases hal
   · cases h
 
+/-! ## Quiet functions -/
+
+theorem find?_of_mem {funs : List FunDef} (hnd : (funs.map (·.name)).Nodup) {fd : FunDef}
+    (hm : fd ∈ funs) : funs.find? (fun f => f.name == fd.name) = some fd := by
+  induction funs with
+  | nil => cases hm
+  | cons f funs ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.1 hm with rfl | hm
+    · simp
+    · have hne : (f.name == fd.name) = false :=
+        beq_false_of_ne fun e => hnd.1 ⟨fd, hm, e.symm⟩
+      rw [List.find?_cons, hne]
+      exact ih hnd.2 hm
+
+/-- A value a function returns that is checked with the elaborator's object
+out of reach (`Scope.lock`) is of its type for the other functions too. -/
+theorem HasTy.unlock {ctx : Ctx Stmt} {G : Scope} {τ : Ty} {v : Value} (h : HasTy ctx G.lock τ v) :
+    HasTy ctx G τ v := by
+  cases τ with
+  | ptr q U =>
+    obtain ⟨qv, rfl, h⟩ := h
+    refine ⟨qv, rfl, ?_⟩
+    rcases h with h | ⟨i, w, x, id, base, o, h1, h2, h3, h4, h5, h6, h7⟩
+    · exact .inl h
+    · refine .inr ⟨i, w, x, id, base, o, ?_, h2, h3, h4, h5, h6, h7⟩
+      simp only [Scope.lock, List.getElem?_map, Option.map_eq_some_iff] at h1
+      obtain ⟨v, hv, rfl⟩ := h1
+      have ha : v.adr = none := by
+        dsimp only at h6
+        cases e : v.adr with
+        | none => rfl
+        | some a => rw [e] at h6; cases h6
+      rw [hv]
+      cases v
+      simp only at ha
+      subst ha
+      rfl
+  | _ => exact h
+
+/-- A quiet function (`Sig.quiet`) runs without a failure while the
+elaborator's object holds an address, and leaves it: it was checked so
+(`QuietChk`, `soundAll`). -/
+theorem quietOK_of {ctx : Ctx Stmt} {funs : List FunDef} {G : Scope} {dev : Nat → Nat → Bool}
+    {outs : Sig} (hdev : DevOK ctx dev) (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
+    (hptr : 0 < ctx.dm.sizeofPointer) (hG : G.length = ctx.globals.length) (hplain : NoCounts G)
+    (hnd : (funs.map (·.name)).Nodup)
+    (h : QuietChk ctx.dm ctx.tenv funs G dev outs ctx.mainName) : QuietOK ctx funs G outs := by
+  obtain ⟨Q, M, hsub, hchk, hq⟩ := h
+  have hndQ : (Q.map (·.name)).Nodup := (hsub.map _).nodup hnd
+  have hplain' : NoCounts G.lock := fun v hv => by
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hv
+    obtain ⟨h1, h2, h3, h4, -⟩ := hplain w hw
+    refine ⟨h1, h2, h3, h4, fun r e => ?_⟩
+    dsimp only at e
+    cases ha : w.adr <;> rw [ha] at e <;> cases e
+  intro fuel Θ n g fd p args m hg hfd hp hfm hv hn hlim hlen hargs τ hτ
+  have hsound := soundAll (ctx := ctx) (funs := Q) (G := G.lock) (dev := dev)
+    (outs := { outs := M }) (fun _ _ _ _ _ _ _ _ h => by cases h) hdev hpos hptr
+    (by rw [Scope.lock_length]; exact hG) hplain' hchk fuel
+  have hfdQ : fd ∈ Q ∧ fd.name = g ∧ plainParams fd = true := by
+    obtain ⟨fd', hm, hname, hpl⟩ := hq g hg
+    have := find?_of_mem hnd (hsub.subset hm)
+    rw [hname, hfd] at this
+    cases this
+    exact ⟨hm, hname, hpl⟩
+  have hnp : ∀ x q U, (x, CType.pointer q U) ∉ fd.params := fun x q U hm => by
+    have := List.all_eq_true.1 hfdQ.2.2 _ hm
+    simp [isPtr] at this
+  have hfindQ : Q.find? (fun f => f.name == g) = some fd := by
+    rw [← hfdQ.2.1]; exact find?_of_mem hndQ hfdQ.1
+  have hfmQ : FunMem ctx Q m := by
+    refine ⟨fun g' fd' h' => hfm.1 g' fd' ?_, hfm.2⟩
+    have hname : fd'.name = g' := by simpa using List.find?_some h'
+    rw [← hname]
+    exact find?_of_mem hnd (hsub.subset (List.mem_of_find?_eq_some h'))
+  refine (hsound.call Θ n g fd p args m hfindQ hp hfmQ hv hn hlim hlen (fun e he => ?_)
+    (fun a c q U qv kc k y _ _ hma _ => absurd (List.of_mem_zip hma).1 (hnp a q U))
+    (fun x q U p hm _ => absurd (List.of_mem_zip hm).1 (hnp x q U)) τ hτ).mono
+    fun v m' ⟨h1, h2, _⟩ => ⟨h1.unlock, h2, fun e he hx => ?_⟩
+  · have := hargs e he
+    unfold ParOK at this ⊢
+    split at this
+    · obtain ⟨q, U, qv, ht, -⟩ := this
+      exact absurd (ht ▸ (List.of_mem_zip he).1) (hnp e.1.1 q U)
+    · split
+      · rename_i hx
+        obtain ⟨⟨q, U, ht, -⟩, -⟩ := chkFun_outs (hchk fd hfdQ.1) e.1.1 e.1.2 (List.of_mem_zip he).1 hx
+        exact absurd (ht ▸ (List.of_mem_zip he).1) (hnp e.1.1 q U)
+      · exact this
+  · have := hargs e he
+    unfold ParOK at this
+    rw [ite_eq_left hx] at this
+    obtain ⟨q, U, qv, ht, -⟩ := this
+    exact absurd (ht ▸ (List.of_mem_zip he).1) (hnp e.1.1 q U)
+
 /-! ## The theorem -/
 
 /-- A failure of a program in the safe profile in the checked semantics
@@ -1434,7 +1590,7 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     (h : startProgram t prog pf = .ok (ctx, m, p)) {n : Nat} {f : Fault}
     (hr : (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) = .error f) :
     f = .outOfMemory ∧ ∃ k, callFun ctx k mainType (.ptr p) [] m = .error .outOfMemory := by
-  obtain ⟨tenv, G, outs, hT, hG, hgn, hnd, hall, fd, hfind, hty⟩ := check_ok hc
+  obtain ⟨tenv, G, outs, hT, hG, hgn, hnd, hall, hquiet, fd, hfind, hty⟩ := check_ok hc
   have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
@@ -1476,7 +1632,10 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
       | _ => cases ht) n _ f hr
   have hm := machine_of_lts k _ _ _ _ hk
   have hstep : Machine.step ctx s' m' = .error f := hstep
-  have hsound := (soundAll hdev hpos hptr hvars.length (globVars_noCounts (globScope_ok hG).1) hchk (k + 2)).call Θ m.allocs.length
+  have hplain := globVars_noCounts (globScope_ok hG).1
+  have hQ : QuietOK ctx prog.funs G outs := quietOK_of hdev hpos hptr hvars.length hplain hnd
+    (by rw [hdm, hte, hmain]; exact hquiet)
+  have hsound := (soundAll hQ hdev hpos hptr hvars.length hplain hchk (k + 2)).call Θ m.allocs.length
     prog.main fd p [] m hfind
     hlook hfm hvars (Nat.le_refl _) hlim (by rw [hpar]; rfl)
     (by intro e he; rw [List.zip_nil_right] at he; cases he)
@@ -1658,7 +1817,7 @@ theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top :
     (cChecked ctx).run n (.call mainType (.ptr p) [] [], m) ≠ .error .outOfMemory := by
   intro hr
   obtain ⟨-, k, hcall⟩ := checked_fault_call ht (pf := Stk.stackPlatform pf top) hc hdev h hr
-  obtain ⟨tenv, G, -, hT, hG, hgn, hnd, -, -, -, -⟩ := check_ok hc
+  obtain ⟨tenv, G, -, hT, hG, hgn, hnd, -, -, -, -, -⟩ := check_ok hc
   have hpos' : ∀ k, 0 < t.dataModel.sizeOf k := by
     simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
     rcases ht with rfl | rfl <;> intro k <;> cases k <;> decide
