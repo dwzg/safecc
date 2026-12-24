@@ -1367,7 +1367,8 @@ So there are two theorems.
   returns `v` in the surface semantics, the executable ends, with status `v`
   and the accesses of `main` to devices, or with status 134
   (`trapStatus`). It gives no other value, does not fail, and does not run
-  forever.
+  forever. It needs no bound on memory: the checks take none, so there is
+  room where the run without them had it.
 * **For a program whose checks are all sure**, that is, can only fire where
   the surface semantics has no meaning either: the executable ends with
   status `v` and the accesses of `main`, as without the checks. Sure are the
@@ -1402,6 +1403,7 @@ to know of a subexpression depends on where it stands, so it has *modes*
 | `lv` | designate the same object |
 | `dl` | do so, or the checked one stops and the object of the other cannot be accessed |
 | `rv` | have the same value |
+| `dp` | are the same pointer, or the checked one stops and nothing can be accessed through the other |
 | `ix` | have the same number, in types that may differ: an index |
 | `cv` | the checked one has the number of the other, or a negative number if the type of the check cannot represent it |
 | `tr` | are both zero or both not (§6.8.4.1p2): a pointer `p` and `p != 0` |
@@ -1417,19 +1419,36 @@ relation: when an expression gives a value and a memory, the related one
 gives, with enough fuel, the same memory and the value that the mode asks
 for, or it stops with an error that is not lack of fuel. The memories are
 equal, not only related, because checks write nothing and both programs
-declare the same objects. Nothing has to be said about which error it is: the
+declare the same objects. Nothing has to be said about most errors: the
 check of the profile (`check`) accepts the checked program, so its only
-errors in the checked semantics are the traps (`checked_fault`), and the
-machine then exits with 134. For sure checks the modes `lv`, `rv` and `tr`
-allow no error, and `dl` allows one only together with the fact that the
-object cannot be accessed: the pointer has no object, or lies at or after
-the end of its object, and stays so.
+errors are the traps and lack of memory (`checked_fault_call`), and a check
+takes no memory. A trap is an error of integer arithmetic (`Guard.Arith`),
+and there the machine exits with 134. For sure checks the modes `lv`, `rv`,
+`ix` and `tr` allow no such error, and `dl` and `dp` allow one only together
+with the fact that the object cannot be accessed (`Guard.Dead`): the pointer
+has no object, or lies fewer than 4096 bytes after address 0 or after the end
+of its object, and stays so. The first page has no object (`Mem.fits`), which
+is why the offsets of members are limited to it.
 
 **From the source**, `elabProgram_runMain_st` gives the run of the program
 without checks, from the memory in which the checked one starts too, since
 start-up depends only on the types, the objects of static storage duration
 and the names of the functions. The frames are those of the executable that
 was compiled, that of the checked program.
+
+### The theorems
+
+`Safe.driver_compileSafe_src` is the theorem for `safecc --safe`, with the
+two cases above, and `Safe.driver_compileBounded_src` adds, for `--bounded`,
+what holds for every run. Their hypothesis on the comparison is a
+computation: `safecc --profile FILE` does it and prints which of the
+two theorems the program has, or that it has none. The trace of a run that a
+check ends is not described: that it is a beginning of the accesses of `main`
+would need the memory at the error, which the interpreter does not give.
+
+Of the 95 programs of `tests/Run/safe` in the profile 88 are related, and 61
+have only sure checks; all 7 programs of `tests/Heldout` that are in the
+profile are related, and 5 have only sure checks.
 
 ### What is left out
 
@@ -1438,9 +1457,12 @@ elaborates some constructs with other temporaries: bit-fields assigned
 through an lvalue that is read again (`keepReads`), members of a structure
 value that a function returns (`tempMember`), and places for structure
 values. For a program with one of these the comparison fails, and there is no
-theorem from the source. The conversions from floating to integer types
-call other functions with the checks than without them; they need the
-theorems of the elaborator for the checked conversions alone (`conv`).
+theorem from the source. It fails too where a count of a character type is
+passed from an object: a value of a character type can carry a byte of
+another object, and the check takes only the number. The conversions from
+floating to integer types call other functions with the checks than without
+them; they need the theorems of the elaborator for the checked conversions.
+A file at a time: the surface semantics is of one translation unit.
 
 ## The proof
 
@@ -1574,7 +1596,8 @@ readable with the values they have.
 - `safecc --profile FILE...` says whether the program is in the profile,
   with the reason if not. For a program in the profile it also says
   whether it is bounded: the bytes of automatic objects and of frames it
-  takes at most, or why it has no bound.
+  takes at most, or why it has no bound. And it says what the checks have to
+  do with the source (stage 32).
 - `safecc --safe FILE... -o OUT` compiles with the run-time checks if
   the program is in the profile, and rejects it otherwise.
 - `safecc --bounded FILE... -o OUT` does the same and also rejects a

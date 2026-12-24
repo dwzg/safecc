@@ -226,16 +226,25 @@ def runSurface (t : Target) (file : String) : IO UInt32 := do
 (`Safe.check`, `--profile`), elaborated for the profile and as the
 compiler with run-time checks takes it for the target, for a platform
 with the devices of `ly` (`--device`): status 0 if it is, 1 with the
-reason if not. Then whether it has a bound on its memory that the layout
-`ly` has room for (`--top`). -/
+reason if not. Then what the program with the checks has to do with the one
+without them (`Front.Guard.relProgram`): that is what the theorem from the
+source, `Safe.driver_compileSafe_src`, asks. Then whether it has a bound on
+its memory that the layout `ly` has room for (`--top`). -/
 def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {}) :
     IO UInt32 := do
-  let (prog, label) ← elabFiles t files true
-  match prog >>= (Front.forTarget t · true) with
+  let (checked, label) ← elabFiles t files true
+  let (plain, _) ← elabFiles t files
+  match checked >>= (Front.forTarget t · true) with
   | .ok prog =>
     match Safe.check t prog (C.Interp.inDevice (ly.platform fun _ => 0)) with
     | .ok () =>
       IO.println s!"{label}in the safe profile"
+      let rel (loose : Bool) := match checked, plain with
+        | .ok p, .ok q => Front.Guard.relProgram loose t.dataModel p q
+        | _, _ => false
+      if rel false then IO.println s!"{label}checks: each fires only where the source has no meaning"
+      else if rel true then IO.println s!"{label}checks: one may fire where the source has a meaning"
+      else IO.println s!"{label}checks: not the program without them with checks put in"
       match Compiler.compileChecked t prog ly with
       | .ok o =>
         match Safe.memBound t prog o.pf o.top with

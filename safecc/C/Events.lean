@@ -66,12 +66,13 @@ below the limit in every reachable memory (`Bounded`). -/
 def places (m : Mem) : List (Nat × Nat) := m.allocs.map fun a => (a.base, a.size)
 
 /-- `m'` comes from `m` by actions: more events, the same limit and floor,
-existing allocations in place, new ones between the floor and the limit. -/
+existing allocations in place, new ones above the first page, at or above
+the floor and below the limit. -/
 structure Extends (m m' : Mem) : Prop where
   events : m.events <:+ m'.events
   limit : m'.limit = m.limit
   places : m.places <+: m'.places
-  fresh : ∀ q ∈ m'.places.drop m.places.length, m'.floor ≤ q.1 ∧ q.1 + q.2 < m'.limit
+  fresh : ∀ q ∈ m'.places.drop m.places.length, max 4096 m'.floor ≤ q.1 ∧ q.1 + q.2 < m'.limit
   floor : m'.floor = m.floor
 
 /-- Every allocation starts at or above the floor and ends below the
@@ -100,7 +101,21 @@ theorem Extends.bounded {m m' : Mem} (h : Extends m m') (hb : m.Bounded) : m'.Bo
   rw [← e] at hq
   rcases List.mem_append.1 hq with hq | hq
   · rw [h.limit, h.floor]; exact hb q hq
-  · exact h.fresh q (by rw [← e, List.drop_left]; exact hq)
+  · have := h.fresh q (by rw [← e, List.drop_left]; exact hq)
+    omega
+
+/-- No allocation starts in the first page: the null pointer, and an address
+less than 4096 bytes after it, designates no object (§6.3.2.3p3). -/
+def Paged (m : Mem) : Prop := ∀ q ∈ m.places, 4096 ≤ q.1
+
+theorem Extends.paged {m m' : Mem} (h : Extends m m') (hb : m.Paged) : m'.Paged := by
+  intro q hq
+  obtain ⟨r, e⟩ := h.places
+  rw [← e] at hq
+  rcases List.mem_append.1 hq with hq | hq
+  · exact hb q hq
+  · have := h.fresh q (by rw [← e, List.drop_left]; exact hq)
+    omega
 
 /-- A memory with the same events, limit, floor and places. -/
 theorem Extends.of_eq {m m' : Mem} (he : m'.events = m.events) (hl : m'.limit = m.limit)

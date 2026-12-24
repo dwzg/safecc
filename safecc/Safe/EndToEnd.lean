@@ -276,7 +276,8 @@ that the program uses for the operations on floating types
 values of the operations are those of IEC 60559 (`safecc.C.Ieee`).
 
 As for `elabUnit_compileBounded`, the program is elaborated without the
-checks of indices, pointers and conversions that `--safe` adds. -/
+checks of indices, pointers and conversions that `--safe` adds: the theorem
+about the program with them is `driver_compileBounded_src`. -/
 theorem driver_compileBounded_fp {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
