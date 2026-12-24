@@ -317,8 +317,9 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`),
         -- after the arrays of the string literals (§6.4.5p6,
         -- `Ast.strDecls`): `Ast.unitDecls`
-        -- The safe profile has no object for addresses (`placeName`); an
-        -- assignment does without it there (`bitAssign`).
+        -- The safe profile has no objects for addresses (`placeName`) and for
+        -- a `long double` (`wideName`); an assignment does without them there
+        -- (`bitAssign`, `fpAssignOp`).
         for d in (if guard then (Ast.unitDecls (Ast.splitUnit tu)).filter (!Ast.isPlace ·)
             else Ast.unitDecls (Ast.splitUnit tu)) do
           match d with

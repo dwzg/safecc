@@ -3877,6 +3877,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       split at h
       · cases h; exact (qty_wf l hl).1
       · cases h
+    · rename_i hl
+      split at h
+      · cases h; exact (qty_wf l hl).1
+      · cases h
     · split at h
       · cases h; rfl
       · cases h
@@ -4585,7 +4589,7 @@ fragment, whose lvalue has no effects (`Elab.assignOpEV`, §6.5.16.2p3,
 address of the bit-field in the object `pl`, if there is one, then the
 store `bfStoreExpr` of the value `bfOpEV` computes from the bit-field's
 value and the value kept. -/
-theorem assignOpEV_bit {step place : Bool} {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
+theorem assignOpEV_bit {step : LvWay} {place : Bool} {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
     {b : BitF} {aop : DataModel.ArithOp} {r v : EV} {kr : IntKind} {core : Ident} {qt : QType}
     {st : Bool} {pl : Option Ident} (hd : s.dm = dm) (hfix : pl = none → fixedLv vb.e = true)
     (hvol : vb.volatile = false)
@@ -4732,12 +4736,12 @@ value `bfOpEV` computes from the value kept in the scratch object
 theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
     {b : BitF} {aop : DataModel.ArithOp} {v : EV} {core : Ident} {qt : QType}
     {st : Bool} (hd : s.dm = dm)
-    {place : Bool} {pl : Option Ident} (hfix : pl = none → fixedLv vb.e = true)
+    {way : LvWay} {place : Bool} {pl : Option Ident} (hfix : pl = none → fixedLv vb.e = true)
     (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) {c : Bool}
     (hpl : bitPlace (bitEV vb k tag rn c b) place s = .ok (pl, s))
-    (he : assignOpEV aop true (bitEV vb k tag rn c b) oneEV false place s = .ok (v, s')) :
+    (he : assignOpEV aop true (bitEV vb k tag rn c b) oneEV way place s = .ok (v, s')) :
     s' = s ∧ v = ⟨afterPre (placeExpr pl (.member vb.e k tag rn))
         (bfPostExpr dm (bfVia pl (.member vb.e k tag rn)) core b
           (toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int))),
@@ -4866,6 +4870,30 @@ theorem QR.stashed (hs : Sane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointe
     obtain ⟨rfl, z, hz, rfl⟩ := hR _ _ _ _ h1
     exact ⟨rfl, by simp only [Except.bind, SV.toPtr_ptr, readSV_plain (k := .ullong) rfl, hz, Except.map, SV.convTo_int]⟩
 
+/-- The store of the right operand in the scratch object (`stashExpr`). -/
+theorem evalRv_stashExpr (hs : Sane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
+    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {re : Expr} {kr : IntKind}
+    {y z : Int} {m m1 m2 : Mem} {w0 : Value} {N0 : Nat} (hm : Small dm ctx m) (hm1 : m1.WF)
+    (hw0 : w0.num? = some y) (hk0 : kr.isChar = false → w0 = .int kr y)
+    (hN0 : ∀ f, N0 ≤ f → evalRv ctx env f re m = .ok (w0, m1))
+    (hw : writeInt dm m1 .ullong ps (dm.convert .ullong y) = .ok m2)
+    (hz : readInt dm m2 .ullong ps = .ok z) :
+    ∃ N, ∀ f, N ≤ f → evalRv ctx env f (stashExpr core kr re) m = .ok (.int .ullong z, m2) := by
+  obtain ⟨NV, hNV⟩ := LEv.var (dm := dm) (ctx := ctx) (env := env) hsc
+  have hcc : dm.convert .ullong (dm.convert .ullong y) = dm.convert .ullong y := convert_convert hs _ _
+  refine ⟨max NV N0 + 2, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+  obtain ⟨pv, hpv, hlv⟩ := hNV (g + 1) (by omega) m hm _ rfl
+  cases hpv
+  unfold stashExpr
+  split
+  · rename_i hkr
+    have e : kr = .ullong := by simpa using hkr
+    subst e
+    exact evalRv_assign_int (x := y) hc hm1 hlv (hk0 rfl ▸ hN0 (g + 1) (by omega)) hw hz
+  · exact evalRv_assign_int hc hm1 hlv
+      (evalRv_castNum (src := .int kr) (k := .ullong) hc rfl hw0 (hN0 g (by omega))) (by rw [hcc]; exact hw) hz
+
 /-- The store of the right operand in the scratch object (`stashExpr`),
 before what is evaluated after it. -/
 theorem evalRv_stash (hs : Sane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
@@ -4877,22 +4905,10 @@ theorem evalRv_stash (hs : Sane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Poin
     (hz : readInt dm m2 .ullong ps = .ok z)
     (hN' : ∀ f, N' ≤ f → evalRv ctx env f e m2 = .ok (w, m')) :
     ∃ N, ∀ f, N ≤ f → evalRv ctx env f (.comma (stashExpr core kr re) e) m = .ok (w, m') := by
-  obtain ⟨NV, hNV⟩ := LEv.var (dm := dm) (ctx := ctx) (env := env) hsc
-  have hcc : dm.convert .ullong (dm.convert .ullong y) = dm.convert .ullong y := convert_convert hs _ _
-  refine ⟨max (max NV N0) N' + 3, fun f hf => ?_⟩
-  obtain ⟨g, rfl⟩ : ∃ g, f = g + 3 := ⟨f - 3, by omega⟩
-  obtain ⟨pv, hpv, hlv⟩ := hNV (g + 1) (by omega) m hm _ rfl
-  cases hpv
-  have hset : evalRv ctx env (g + 2) (stashExpr core kr re) m = .ok (.int .ullong z, m2) := by
-    unfold stashExpr
-    split
-    · rename_i hkr
-      have e : kr = .ullong := by simpa using hkr
-      subst e
-      exact evalRv_assign_int (x := y) hc hm1 hlv (hk0 rfl ▸ hN0 (g + 1) (by omega)) hw hz
-    · exact evalRv_assign_int hc hm1 hlv
-        (evalRv_castNum (src := .int kr) (k := .ullong) hc rfl hw0 (hN0 g (by omega))) (by rw [hcc]; exact hw) hz
-  exact evalRv_comma hset (hN' (g + 2) (by omega))
+  obtain ⟨N, hN⟩ := evalRv_stashExpr hs hc hsc hm hm1 hw0 hk0 hN0 hw hz
+  refine ⟨max N N' + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  exact evalRv_comma (hN g (by omega)) (hN' g (by omega))
 
 theorem scratchPtr_ids {σ : PEnv} {ps : Pointer} (h : scratchPtr σ = some ps) :
     σ.ids scratchId = some (.obj (.int .ullong) {} ps) := by

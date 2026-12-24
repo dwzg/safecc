@@ -5298,13 +5298,12 @@ def fl (s : String) : Ast.Expr := .const (.float s)
 #guard dval (.prefix true (.paren (.ident "d"))) == some (0x3fe0000000000000, 0x3fe0000000000000)
 -- the operands are unsequenced (§6.5.16p3), as those of `d = d + (d = 1.0)`
 #guard qval dm σd md.1 (.assign "+=" (.ident "d") (.assign "=" (.ident "d") (fl "1.0"))) matches .error .unseq
--- `%=` and the others take integers (§6.5.16.2p2); a postfix `++`, which needs
--- an object for the old value, is outside
+-- `%=` and the others take integers (§6.5.16.2p2)
 #guard (qty dm σd (.assign "%=" (.ident "d") (c 1))).isNone
 #guard bothReject "int main(void) { double d = 1; d %= 2; return 0; }"
 #guard bothReject "int main(void) { int i = 1; i <<= 1.0; return 0; }"
 #guard bothReject "int main(void) { const double d = 1; d += 2; return 0; }"
-#guard lunitOf "int main(void) { double d = 1; d++; return 0; }" == none
+#guard lunitOf "int main(void) { double d = 1; d++; return 0; }" == some ["main"]
 #guard coreRunF "int main(void) { double d[2] = { 1, 2 }; int i = 0; d[i++] += 1; d[1]--; return i * 10 + (int)(d[0] + d[1]); }" == some 13
 def fltOps2 : String := "struct q { double v[3]; float w; int n; }; static double tot;
 static double run(struct q *p, int k) { int i; for (i = 0; i < 3; ++i) { p->v[i] += k * 0.5; p->v[(i + 1) - 1] *= 1.5f; p[0].w -= p->v[i]; tot += p->w; } p->n /= 0.3; return p->v[k % 3]; }
@@ -6267,9 +6266,10 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 #guard dv "double" 8 "a[i++] += i" == none
 #guard coreRunF "double a[2]; int main(void) { double *p = a + 2; *p++ += 1; return 0; }" == none
 #guard coreRunF "int main(void) { double *p = 0; *p-- += 1; return 0; }" == none
--- not of the fragment: other side effects in the lvalue, a `long double`, and
--- `++` and `--` of a floating type on such an lvalue
-#guard outRun "double a[3]; int f(void) { return 1; } int main(void) { double *p = a; *++p += 1; a[f()] += 2; ++*p++; return (int)a[1] * 10 + (int)(p - a); }" 42
-#guard outRun "long double a[2]; int main(void) { long double *p = a; *p++ += 1.5L; return (int)(a[0] * 2) + (int)(p - a); }" 4
+-- other side effects in the lvalue, and a `long double`
+#guard inRun "double a[3]; int f(void) { return 1; } int main(void) { double *p = a; *++p += 1; a[f()] += 2; ++*p++; return (int)a[1] * 10 + (int)(p - a); }" 42
+#guard inRun "long double a[2]; int main(void) { long double *p = a; *p++ += 1.5L; return (int)(a[0] * 2) + (int)(p - a); }" 4
+-- not of the fragment: a call in both operands
+#guard outRun "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return (int)a[1]; }" 1
 
 end SemTests

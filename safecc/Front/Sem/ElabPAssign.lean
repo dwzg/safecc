@@ -363,7 +363,7 @@ theorem requireModifiableE_st {e : Ast.Expr} {v : EV} {s s' : Elab.St} {u : Unit
   · cases h; rfl
   · exact requireModifiable_st h
 
-theorem assignOpEV_int' {step place : Bool} {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
+theorem assignOpEV_int' {step : LvWay} {place : Bool} {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
     {lk rk : IntKind} (ht : l.t = .int lk) (hb : l.bits = none) (hv : l.volatile = false)
     (hr : r.t = .int rk) (h : assignOpEV op post l r step place s = .ok (v0, s1)) :
     s1 = s ∧ v0 = if op.isShift then
@@ -388,7 +388,7 @@ theorem assignOpEV_int' {step place : Bool} {op : DataModel.ArithOp} {post : Boo
       simp [hs, StateT.bind, Except.bind, kindOf_int hr, StateT.pure, pure, Except.pure, bind] at h <;>
       exact ⟨h.2.symm, h.1.symm⟩
 
-theorem assignOpEV_ptr {step place : Bool} (hs : PSane dm) {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV}
+theorem assignOpEV_ptr {step : LvWay} {place : Bool} (hs : PSane dm) {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV}
     {s s1 : Elab.St} {q : Quals} {t : CType} {rk : IntKind} (ha : PAgrees dm σ s ctx env)
     (ht : l.t = .pointer q t) (hot : objTy σ.tags t = true) (hv : l.volatile = false)
     (hr : r.t = .int rk) (hop : op = .add ∨ op = .sub)

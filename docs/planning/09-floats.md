@@ -144,41 +144,54 @@ is undefined.
 ### Compound assignment
 
 `E1 op= E2` with a floating operand is `E1 = E1 op E2`, but that `E1` is
-evaluated once (§6.5.16.2p3). The semantics (`fpAsg`) says it so, for an
-`E1` whose form shows that it has no side effect (`pureE`: identifiers,
-integer constants, members, subscripts, `*`, and the binary arithmetic
-operators):
-1. the value of `E2`, converted to the common real type (§6.3.1.8p1), is
-   kept in the implementation's own object, as for a bit-field;
-2. `E1` gives the object, once;
-3. the old value is read from that object, and the result stored in it.
+evaluated once (§6.5.16.2p3). The core language has no such operation on a
+floating type: the object is read, the operation is a call, and the object is
+stored, so its address is needed twice. The value of `E2`, converted to the
+common real type (§6.3.1.8p1), is kept in an object of the implementation,
+the old value is read from the object that `E1` designates, and the result is
+stored in it (`fpStep`). How the object is found depends on the form of the
+operands (`Sem.LvWay`, `lvWay`):
+
+| `E1`, `E2` | Way | Semantics |
+|---|---|---|
+| `E1` without side effects (`pureE`: identifiers, integer constants, members, subscripts, `*`, the binary arithmetic operators) | after `E2`, evaluated twice by the elaborator | `fpAsg` |
+| the same with a volatile access in `E1`, or with no other side effects than those of `x++` and `x--` on identifiers (`stepS`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
+| any other `E1`, as `*f()`, if `E2` calls nothing and has no side effects but those of `x++` and `++x` (`calmE`) | before `E2`, once; its address is kept | `fpAsgL` |
+| otherwise, as `*f() += g()` | temporary objects of the function | not in the fragment |
 
 So a function that `E2` calls does not run between the read and the store,
 and the object that is read is the one that is stored, also where the
 function changes what `E1` designates (`a[i] += h()`, where `h` changes
-`i`). The operands are unsequenced (§6.5.16p3), so `E2` may come first; the
+`i`). The operands are unsequenced (§6.5.16p3), so either may come first; the
 checks of §6.5p2 are those of unsequenced operands. An earlier version
 evaluated `E1` before `E2` for the store and after it for the read, which
 mixed two objects; the semantics did the same, so no theorem showed it.
 
-The elaborator evaluates the core lvalue twice, both times after `E2`, with
-nothing stored in between, where it has no effect (`effectFree`):
-`qrun_pure` proves that it leaves the memory as it is, so that both times it
-designates the object of step 2. An lvalue whose only side effects are
-those of `x++` and `x--` on identifiers (`stepE`), as in `*y++ += a * *x++`,
-is evaluated once, after `E2`, and its address kept in the
-implementation's object `.place` (`Ast.placeDecls`, which declares it only in
-a unit that needs it); the object is read and stored through that
-(`fpAsgP`, `Elab.fpStepOp`). The value of `E2` stays in `.scratch` meanwhile,
-as the side effects of such an `E1` are on identifiers of the program. An lvalue with
-other effects, a call or an assignment, is evaluated
-once, before `E2`: its address is kept in a temporary object, which is an
-object that the source does not have, so this is not in the fragment.
-`elab_free` proves that the elaborator gives an `effectFree` lvalue for a
-`pureE` one. A `long double` does not fit the implementation's object; `E2`
-is kept in a temporary one (not in the fragment either). `++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of
-`E++` is the old one, which the elaborator keeps in a temporary object:
-not in the fragment yet; it could use `.scratch`, as for a bit-field.
+The implementation's objects have static storage duration, one each for a
+unit:
+- `.scratch` keeps an encoding of up to 64 bits, as for a bit-field;
+- `.wide` keeps a `long double` (`Ast.wideDecls`, in a unit that has such an
+  operator and may name the type);
+- `.place` keeps the address (`Ast.placeDecls`, in a unit that needs it).
+
+`stashPtr`, `stash` and `unstash` say where a value is kept, `addrKept` how the
+address is. A function that is called may use the objects itself, which is why
+the last row is no way: whichever operand comes first, the other's call may
+overwrite what is kept of it. A temporary object of the function would do, but
+it is an object that the source does not have, and the two runs would not have
+the same memory. Where the semantics reads one of the objects, it checks that
+the value is there. The check never fails for the forms in the table; if it
+did, the semantics would define too little, not something wrong.
+
+`++E` and `--E` are `E += 1` and `E -= 1` (§6.5.3.1p2). The value of `E++` is
+the old one (§6.5.2.4p2). The operand 1 is a constant, so its value needs no
+object: the old value is kept instead, when it is read, and read from there
+after the store (`fpPostStep`, `fpPostBy`). It is kept as it was read, not
+computed back from the new one, which rounding would forbid (`f++` with `f`
+2^24 leaves it 2^24).
+
+Not here: an object of a volatile floating type, and a bit-field with a
+floating `E2`.
 
 ### The linked program
 
@@ -281,9 +294,7 @@ and `volatile` floating objects.
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
 | Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators, the comparisons, `?:` and casts to arithmetic types named by keywords; the operand of the outermost casts of an initializer may be one, so that these may use typedef names |
-| Compound assignment | done, for an lvalue without side effects but `x++` and `x--` on identifiers |
-| Prefix `++` and `--` | done, for an lvalue without side effects |
-| Postfix `++` and `--`; `++`, `--` and compound assignment on other lvalues with side effects | open |
+| Compound assignment, `++` and `--`, prefix and postfix, in the three types | done, but where both the lvalue and the right operand have a call or an assignment, for a bit-field, and for a volatile floating object |
 | Constant expressions with enumeration constants, `sizeof`, `!`, `&&` or `\|\|`, and a floating operand | open |
 | `long double`: objects, members, elements, parameters, results, constants, operators, conditions, casts, conversions as if by assignment, initializers, automatic and static | done |
-| Compound assignment, `++` and `--` in `long double`; its arguments for `...` | open |
+| Arguments of type `long double` for `...` | open |

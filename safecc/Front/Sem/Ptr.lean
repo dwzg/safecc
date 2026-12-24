@@ -573,6 +573,23 @@ def decodeFlt (k : FloatKind) (bs : List MemByte) : Except UB Nat := do
   if k = .longDouble ∧ bs ≠ Mem.encodeInt 16 (Mem.leValue vs) then throw .uninitialized
   return Mem.leValue vs
 
+/-- An encoding is read back from its bytes. -/
+theorem decodeFlt_enc {k : FloatKind} {b : Nat} (hb : b < 2 ^ (8 * fltSize k)) :
+    decodeFlt k (Mem.encodeInt (fltSize k) b) = .ok b := by
+  have h256 : (256 : Nat) ^ fltSize k = 2 ^ (8 * fltSize k) := by rw [Nat.pow_mul]
+  have hn : ((b : Int) % (2 : Int) ^ (8 * fltSize k)).toNat = b := by
+    rw [show (2 : Int) ^ (8 * fltSize k) = ((2 ^ (8 * fltSize k) : Nat) : Int) by push_cast; rfl,
+      ← Int.natCast_emod, Int.toNat_natCast, Nat.mod_eq_of_lt hb]
+  have hv : Mem.byteValues (Mem.encodeInt (fltSize k) b) = .ok (Mem.leBytes (fltSize k) b) := by
+    unfold Mem.encodeInt; rw [hn]; exact Mem.byteValues_map _ _
+  have hl : Mem.leValue (Mem.leBytes (fltSize k) b) = b := by
+    rw [Mem.leValue_leBytes, h256, Nat.mod_eq_of_lt hb]
+  unfold decodeFlt
+  simp only [hv, bind, Except.bind, hl]
+  split
+  · rename_i h; obtain ⟨rfl, h⟩ := h; exact absurd rfl h
+  · rfl
+
 /-- The value of the floating object at `p` (§6.3.2.1p2, `decodeFlt`). -/
 def readFlt (m : Mem) (k : FloatKind) (p : Pointer) : Except UB Nat := do
   let bs ← m.loadBytes p (fltSize k) (fltSize k)

@@ -934,6 +934,20 @@ def placePtr : Option Pointer :=
   | some (.obj (.pointer ⟨false, false, false⟩ .void) ⟨false, false⟩ p) => some p
   | _ => none
 
+/-- The implementation's object for a value of type `long double`
+(`Ast.wideDecls`), if it is in scope. No program can write its name
+(§6.4.2.1), so none designates it. -/
+def widePtr : Option Pointer :=
+  match σ.ids Elab.wideName with
+  | some (.obj (.float .longDouble) ⟨false, false⟩ p) => some p
+  | _ => none
+
+/-- Where the implementation keeps a value of the floating type `k` of an
+assignment: in the object of `scratchPtr` as an integer, where it fits, and
+otherwise in that of `widePtr`. -/
+def stashPtr (k : FloatKind) : Option Pointer :=
+  if k = .longDouble then widePtr σ else scratchPtr σ
+
 /-- The type of an assignment to the bit-field `b` (§6.5.16p3, §6.3.1.1p2),
 if there is one, whose right operand is classified `c`: an integer
 (§6.5.16.1p1), where the implementation's object is in scope. -/

@@ -231,6 +231,43 @@ as `*p++` and `a[i++]`. As an lvalue it must not be evaluated twice
 identifiers. -/
 def stepE (e : Ast.Expr) : Bool := stepS e && !pureE e
 
+/-- An expression whose evaluation calls no function and has no side effects
+but those of `x++` and `x--` on identifiers `x`, as its form shows: so it
+leaves the implementation's object for the address of an lvalue
+(`Elab.placeName`) as it is. -/
+def calmE : Ast.Expr → Bool
+  | .ident _ | .const _ | .string _ | .sizeofE _ | .sizeofT _ | .alignofT _ => true
+  | .postfix _ (.ident _) | .prefix _ (.ident _) => true
+  | .paren e | .member e _ _ | .cast _ e | .unary _ e => calmE e
+  | .index a b | .binary _ a b | .comma a b => calmE a && calmE b
+  | .cond a b c => calmE a && calmE b && calmE c
+  | _ => false
+
+/-- How the implementation finds the object of `E1 op= E2`, `++E1`, `--E1`,
+`E1++` or `E1--` where an operand has a floating type (§6.5.16.2p3, §6.5.2.4p2,
+§6.5.3.1p2). The core language has no such operation on floating types: the
+object is read, the operation is a call, and the object is stored, so its
+address is needed twice.
+- `twice`: `E1` has no side effect, and is evaluated for each, after `E2`.
+- `after`: `E1` is evaluated once, after `E2`, and its address kept in the
+  implementation's own object (`Elab.placeName`).
+- `before`: the same, but before `E2`.
+- `none`: no such way. The program is outside the fragment. -/
+inductive LvWay
+  | twice
+  | after
+  | before
+  | none
+deriving DecidableEq, Repr
+
+/-- The way for `E1`, `l`, and `E2`, `r`, by their form (§6.5.16p3: the
+evaluations of the operands are unsequenced). An `E1` with other side effects
+than `x++` may call a function that changes the object where the implementation
+keeps the value of `E2`, so it is evaluated first, if `E2` leaves the object
+for the address as it is (`calmE`). -/
+def formWay (l r : Ast.Expr) : LvWay :=
+  if pureE l then .twice else if stepS l then .after else if calmE r then .before else .none
+
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/
 def castPrims : List (List String × CType) := [

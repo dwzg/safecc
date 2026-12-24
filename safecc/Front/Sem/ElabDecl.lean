@@ -1237,6 +1237,21 @@ theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := by
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
 
+theorem widePtr_erase : (widePtr σ.erase).isSome = (widePtr σ).isSome := by
+  unfold widePtr
+  cases h : σ.ids wideName with
+  | none => simp [PEnv.erase, h]
+  | some d =>
+    cases d with
+    | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
+    | _ => simp [PEnv.erase, h, PDen.erase]
+
+theorem stashPtr_erase (k : FloatKind) : (stashPtr σ.erase k).isSome = (stashPtr σ k).isSome := by
+  unfold stashPtr
+  split
+  · exact widePtr_erase
+  · exact scratchPtr_erase
+
 theorem bfLhs_erase : bfLhs dm σ.erase = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem bfAsg_erase (b : Option BitF) (c : Option Cl) : bfAsg dm σ.erase b c = bfAsg dm σ b c := by
@@ -1287,7 +1302,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
         rvMem_erase, fnDes_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
