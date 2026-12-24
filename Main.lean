@@ -321,7 +321,9 @@ def parseOpts : List String → Opts → Option Opts
     | none => none
   | "--top" :: a :: rest, o =>
     match parseNat a with
-    | some a => if o.top.isSome then none else parseOpts rest { o with top := some a }
+    -- the objects lie at multiples of 16 below it in any case (`Placement.sp`);
+    -- the buffers of the compiler start there (`Agg`)
+    | some a => if o.top.isSome then none else parseOpts rest { o with top := some (a / 16 * 16) }
     | none => none
   | "--reads" :: v :: rest, o =>
     match parseNat v with

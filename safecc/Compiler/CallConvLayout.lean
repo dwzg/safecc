@@ -8,7 +8,7 @@ Facts about `CallConv.trBody` that the simulation proof of pass 6
 (`safecc.Compiler.CallConvProof`) uses:
 
 * every node keeps its index, and its extra instructions follow one another
-  (`trBody_node`); the entry runs the saves and reaches the original entry
+  (`trBody_node`); the entry runs `entryOps` and reaches the original entry
   (`trBody_entry`);
 * a `Chain` of operations: each one's successor is the node of the next;
 * every location a function mentions lies below `slotBase`, and the
@@ -149,9 +149,10 @@ theorem trBody_node (g : Graph) {i : Nat} {ins : Instr} (h : g.code[i]? = some i
       show g.code.size + 0 + q + j - g.code.size = q + j by omega]
     exact h2 j hj
 
-/-- The entry runs the saves and continues at the original entry. -/
-theorem trBody_entry (g : Graph) : Chain (trBody g).code (trBody g).entry (saveOps g) g.entry := by
-  cases hs : saveOps g with
+/-- The entry runs its operations and continues at the original entry. -/
+theorem trBody_entry (g : Graph) :
+    Chain (trBody g).code (trBody g).entry (entryOps g) g.entry := by
+  cases hs : entryOps g with
   | nil => simp only [trBody, hs]; rfl
   | cons o os =>
     let r := build g g.code.size g.code.toList 0
@@ -260,6 +261,20 @@ theorem calleeRegs_spec : ∀ l : Nat, l ∈ Loc.calleeRegs → l < 32 ∧ Loc.c
 
 theorem saved_spec {g : Graph} {l : Nat} (h : l ∈ saved g) : l < 32 ∧ Loc.callerSaved l = false :=
   calleeRegs_spec l (List.mem_filter.1 h).1
+
+/-- The registers the entry gives a word are caller-saved ones that the
+function mentions. -/
+theorem unset_spec {g : Graph} {l : Nat} (h : l ∈ unset g) :
+    l < 32 ∧ Loc.callerSaved l = true ∧ Mentions g l := by
+  obtain ⟨h1, h2⟩ := List.mem_filter.1 h
+  rw [Bool.and_eq_true] at h2
+  have h3 : ∀ l ∈ Loc.callerRegs, l < 32 ∧ Loc.callerSaved l = true := by decide
+  refine ⟨(h3 l h1).1, (h3 l h1).2, ?_⟩
+  have h4 := h2.2
+  unfold mentions at h4
+  rw [Array.any_eq_true] at h4
+  obtain ⟨n, hn, h5⟩ := h4
+  exact ⟨n, _, Array.getElem?_eq_getElem hn, List.contains_iff_mem.1 h5⟩
 
 theorem saved_length (g : Graph) : (saved g).length ≤ 12 :=
   List.length_filter_le _ _
