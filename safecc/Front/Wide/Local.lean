@@ -13,13 +13,12 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
-local notation "RX" => R (st := st) (ctx := ctx) (ctx' := ctx')
+local notation "RX" => R (ctx := ctx) (ctx' := ctx')
 
 /-- A new object of the lowered program. -/
 theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X f m m') {s : Nat} (h0 : 0 < s)
@@ -259,7 +258,7 @@ theorem roundtrip_int {c : Ctx Stmt} (hd : c.dm = .ilp32) {k : IntKind} {w : Val
       simp only [Mem.tagByte, Mem.byteTag, e]
 
 theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
-    (hv : VR st f n v w) (he : Exact t v) (hb : ∀ k x tg, v ≠ .byte k x tg) :
+    (hv : VR f n v w) (he : Exact t v) (hb : ∀ k x tg, v ≠ .byte k x tg) :
     ∃ s bs, 0 < s ∧ sizeAlign c.dm c.tenv t = some (s, s) ∧ bs.length = s ∧
       ∀ m : Mem, encodeVal c t s v m = .ok (bs, m) ∧ decodeVal c t bs m = .ok (v, m) := by
   cases t with
@@ -284,8 +283,8 @@ theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId �
   | _ => cases v <;> exact he.elim
 
 /-- The same for the counterpart in the lowered program. -/
-theorem roundtrip' (hc : CtxR st used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
-    (hv : VR st f n v w) (he : Exact t v) {s : Nat} (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
+theorem roundtrip' (hc : CtxR used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
+    (hv : VR f n v w) (he : Exact t v) {s : Nat} (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
     ∃ cs, cs.length = s ∧ ∀ m : Mem, encodeVal ctx' (ty .ilp32 t) s w m = .ok (cs, m) ∧
       decodeVal ctx' (ty .ilp32 t) cs m = .ok (w, m) := by
   cases t with
@@ -328,7 +327,7 @@ theorem roundtrip' (hc : CtxR st used gs ctx ctx') {t : CType} {f : AllocId → 
     | ptr p =>
       obtain ⟨p', rfl, hp⟩ := hv
       rw [ty_ptr]
-      obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (st := st) (c := ctx') hc.tc.dm (t := .pointer q (ty .ilp32 t)) (f := f) (n := 0)
+      obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (c := ctx') hc.tc.dm (t := .pointer q (ty .ilp32 t)) (f := f) (n := 0)
         (v := .ptr ⟨.empty, p'.addr⟩) (w := .ptr ⟨.empty, p'.addr⟩) ⟨_, rfl, by rw [hp.addr]; exact hp.lt, rfl, nofun⟩ trivial nofun
       have : s' = s := by
         simp only [sizeAlign, hc.tc.dm, hc.dm, Option.some.injEq, Prod.mk.injEq] at h1 hs; exact h1.1.symm.trans hs.1
@@ -345,9 +344,9 @@ theorem roundtrip' (hc : CtxR st used gs ctx ctx') {t : CType} {f : AllocId → 
 
 /-- A value is stored in an object of the lowered program and can be read
 from it. -/
-theorem storeLoc (hc : CtxR st used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
+theorem storeLoc (hc : CtxR used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
     {m m' : Mem} {id : AllocId} {a : Allocation} (h : RX ⟨(id, a) :: xs, fr⟩ f m m') (hn : ∀ x ∈ xs, x.1 ≠ id)
-    {t : CType} (ht : tyOk t = true) {f0 : AllocId → AllocId} {n0 : Nat} {v w : Value} (hv : VR st f0 n0 v w)
+    {t : CType} (ht : tyOk t = true) {f0 : AllocId → AllocId} {n0 : Nat} {v w : Value} (hv : VR f0 n0 v w)
     (he : Exact t v) {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
     (hro : a.readOnly = false) (hsz : a.size = s) (hal : a.base % s = 0) (hlen : a.bytes.length = s) :
@@ -363,7 +362,7 @@ theorem storeLoc (hc : CtxR st used gs ctx ctx') {fr : Nat} {xs : List (AllocId 
     h.setLoc (e := e) (a1 := { a with bytes := cs }) hn rfl rfl rfl (fun h => h) _ (.inl rfl)⟩
 
 /-- The value is read. -/
-theorem loadLoc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+theorem loadLoc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
     {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs) {t : CType} (ht : tyOk t = true) {w : Value} {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
     (hsz : a.size = s) (hal : a.base % s = 0) (hh : Holds ctx' t w s a.bytes) :

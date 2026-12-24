@@ -20,8 +20,6 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
-
 /-! ## Initializers -/
 
 theorem writeAt_append (l : List MemByte) (off : Nat) (as bs : List MemByte) (h : off + as.length ≤ l.length) :
@@ -564,7 +562,7 @@ below it. -/
 theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVar} {fs : List Ident} {pf : Platform}
     {r : Startup} {top code : Nat} (hp : pf.place = .stack top code)
     (h1 : StartMem pf r.funIds (r.globals ++ r.funPtrs) r.mem) (h : startup dm 32 cs gs fs pf = .ok r) {F : Nat}
-    (hF : F ≤ pf.floor) : MR st {} id r.mem (withFloor F r.mem) := by
+    (hF : F ≤ pf.floor) : MR {} id r.mem (withFloor F r.mem) := by
   have h2 := (Compiler.Erase.startup_si h).1
   have h3 := Compiler.StackProof.startup_ai ⟨_, hp⟩ h
   have hself : ∀ a ∈ r.mem.allocs, BsR id r.mem.allocs.length a.bytes a.bytes := fun a ha => by
@@ -589,7 +587,6 @@ theorem startup_mr {dm : DataModel} {cs : List CompositeDef} {gs : List GlobalVa
     wf := h2.wf, sep := h2.sep, stack := ⟨top, h3.place⟩
     lim32 := by rw [h1.limit]; exact Compiler.SelStart.limit_le _ _
     small := h1.small
-    unexp := fun _ => h1.unexp
     fit0 := fun {i a} ha _ => by
       have hm := List.mem_of_getElem? ha
       exact ⟨h3.low a.slot (List.mem_map_of_mem hm), h1.top a hm⟩
@@ -662,11 +659,11 @@ theorem startProgram_iff {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen 
 
 /-- The contexts of the two programs are related as the simulation asks. -/
 theorem ctx_rel {p : Program} {pfU pf : Platform} {F F' : List FunDef} {r : Startup} (hE : NoTag r.tenv)
-    (hf : p.funs.all (okFn .ilp32 r.tenv st p.main) = true) (e1 : F = (pairs p).map (·.1)) (e2 : F' = (pairs p).map (·.2))
+    (hf : p.funs.all (okFn .ilp32 r.tenv p.main) = true) (e1 : F = (pairs p).map (·.1)) (e2 : F' = (pairs p).map (·.2))
     (hU : ∃ fl fr, pfU = { pf with floor := fl, frameRoom := fr }) (hroom : pfU.frameRoom ≤ pf.frameRoom)
     (hdev : ∀ d ∈ pf.devices, pf.limit (2 ^ 32) ≤ d.1 ∨ d.1 + d.2 ≤ pf.floor)
     (hlk : ∀ fd ∈ F', Linked (ctxOf pf r (envLow r.tenv) F' p.main) fd) :
-    CtxR st (usedBy p) (gens .ilp32 p) (ctxOf pfU r r.tenv F p.main) (ctxOf pf r (envLow r.tenv) F' p.main) := by
+    CtxR (usedBy p) (gens .ilp32 p) (ctxOf pfU r r.tenv F p.main) (ctxOf pf r (envLow r.tenv) F' p.main) := by
   have hT : TC (ctxOf pf r (envLow r.tenv) F' p.main) := tc_low hE rfl rfl
   have l1 : ∀ id, (ctxOf pfU r r.tenv F p.main).funcs.lookup id =
       ((r.funIds.zip (pairs p).reverse).lookup id).map (·.1) := fun id => by
@@ -744,7 +741,7 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
     (hlim : pfU.limit (2 ^ 32) = pf.limit (2 ^ 32))
     (hc : p.composites.all (fun d => d.members.all fun m => tyOk m.ty) = true)
     (hg : p.globals.all (fun g => tyOk g.ty && objOk .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) g.ty) = true)
-    (hf : p.funs.all (okFn .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) st p.main) = true)
+    (hf : p.funs.all (okFn .ilp32 (Compiler.Select.tenvOf .ilp32 p.composites) p.main) = true)
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : (P.funs.map (·.name)).Nodup)
     (p1 : P.composites = sDef .ilp32 :: p.composites.map (defn .ilp32)) (p2 : P.globals = p.globals.map (global .ilp32))
     (p3 : P.main = p.main) (p4 : P.funs = (pairs p).map (·.2))
@@ -757,8 +754,8 @@ theorem start_rel_of {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32
       m.floor = pfU.floor ∧ (∀ a ∈ m.allocs, a.live = true → pfU.floor ≤ a.base) ∧ m.allocs ≠ [] ∧
       (∃ r E, ctx = ctxOf pfU r r.tenv Q.funs p.main ∧ ctx' = ctxOf pf r E P.funs p.main ∧
         E = Compiler.Select.tenvOf .ilp32 P.composites) ∧
-      CtxR st (usedBy p) (gens .ilp32 p) ctx ctx' ∧
-      R (st := st) (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m) := by
+      CtxR (usedBy p) (gens .ilp32 p) ctx ctx' ∧
+      R (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m) := by
   have hnames : P.funs.map (·.name) = Q.funs.map (·.name) := by
     rw [p4, q4, List.map_map, List.map_map]; exact pairs_names p
   have hpU : pfU.place = .stack top code := by obtain ⟨_, _, rfl⟩ := hU; exact hp
@@ -832,15 +829,15 @@ theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {
     (ht : ∀ d ∈ p.composites, d.tag ≠ tag) (hn : ((lowered .ilp32 p).funs.map (·.name)).Nodup)
     {ctxU : Ctx Stmt} {m : Mem} {q : Pointer} (h : startProgram t (lowered .ilp32 p) pfU = .ok (ctxU, m, q))
     (htoo : StartsToo (lowered .ilp32 p) pfU pf) :
-    ∃ st ctx ctx', startProgram t (withDummies p) pfU = .ok (ctx, m, q) ∧
+    ∃ ctx ctx', startProgram t (withDummies p) pfU = .ok (ctx, m, q) ∧
       startProgram t (lowered .ilp32 p) pf = .ok (ctx', withFloor pf.floor m, q) ∧
       ctx.globals = ctxU.globals ∧ PtrR id m.allocs.length q q ∧ (∀ fd ∈ (lowered .ilp32 p).funs, Linked ctx' fd) ∧
       m.floor = pfU.floor ∧ (∀ a ∈ m.allocs, a.live = true → pfU.floor ≤ a.base) ∧ m.allocs ≠ [] ∧
       (∃ r E, ctx = ctxOf pfU r r.tenv (withDummies p).funs p.main ∧
         ctx' = ctxOf pf r E (lowered .ilp32 p).funs p.main ∧
         E = Compiler.Select.tenvOf .ilp32 (lowered .ilp32 p).composites) ∧
-      CtxR st (usedBy p) (gens .ilp32 p) ctx ctx' ∧
-      R (st := st) (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m) := by
+      CtxR (usedBy p) (gens .ilp32 p) ctx ctx' ∧
+      R (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m) := by
   have p1 : (lowered .ilp32 p).composites = sDef .ilp32 :: p.composites.map (defn .ilp32) := by unfold lowered; rfl
   have p2 : (lowered .ilp32 p).globals = p.globals.map (global .ilp32) := by unfold lowered; rfl
   have p3 : (lowered .ilp32 p).main = p.main := by unfold lowered; rfl
@@ -852,9 +849,7 @@ theorem start_rel {t : Target} (hdm : t.dataModel = .ilp32) (hx : t.xlen = 32) {
   simp only [okProg, Bool.and_eq_true] at hok
   generalize lowered .ilp32 p = P at *
   generalize withDummies p = Q at *
-  rcases (by simpa only [Bool.or_eq_true] using hok.2) with hf | hf
-  · exact ⟨true, start_rel_of hdm hx hp hU hfl hroom hlim hok.1.1 hok.1.2 hf ht hn p1 p2 p3 p4 q1 q2 q3 q4 h htoo⟩
-  · exact ⟨false, start_rel_of hdm hx hp hU hfl hroom hlim hok.1.1 hok.1.2 hf ht hn p1 p2 p3 p4 q1 q2 q3 q4 h htoo⟩
+  exact start_rel_of hdm hx hp hU hfl hroom hlim hok.1.1 hok.1.2 hok.2 ht hn p1 p2 p3 p4 q1 q2 q3 q4 h htoo
 
 /-- **The lowered program does what the program does**: when `main` of the
 program, with functions in front that it does not call, returns an
@@ -862,8 +857,8 @@ integer, `main` of the lowered program returns it with the same events, or,
 if `L` allows it, runs out of memory (`Lim`). -/
 theorem runMain_low {L : Prop} {t : Target} {p Q : Program} {pfU pf : Platform} {ctx ctx' : Ctx Stmt} {m : Mem} {q : Pointer}
     (h1 : startProgram t Q pfU = .ok (ctx, m, q)) (hs : startProgram t p pf = .ok (ctx', withFloor pf.floor m, q))
-    {used : List Ident} {gs : List Gen} (hq : PtrR id m.allocs.length q q) (hc : CtxR st used gs ctx ctx')
-    (hr : R (st := st) (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m)) (hL : Spare L {} used gs ctx ctx')
+    {used : List Ident} {gs : List Gen} (hq : PtrR id m.allocs.length q q) (hc : CtxR used gs ctx ctx')
+    (hr : R (ctx := ctx) (ctx' := ctx') {} id m (withFloor pf.floor m)) (hL : Spare L {} used gs ctx ctx')
     {n : Nat} {x : Int} {m1 : Mem} (h : runMain t Q pfU n = .ok (.int .int x, m1)) :
     ∃ N, (L ∧ ∃ e, Lim e ∧ ∀ k, N ≤ k → runMain t p pf k = .error e) ∨
       ∃ m1', (∀ k, N ≤ k → runMain t p pf k = .ok (.int .int x, m1')) ∧ m1'.events = m1.events := by

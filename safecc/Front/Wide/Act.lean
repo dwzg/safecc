@@ -17,7 +17,7 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool} {L : Prop}
+variable {L : Prop}
 
 /-- A value of the core program and its counterpart: a 64-bit integer is a
 pair of words with its representation, a pointer has the same address and
@@ -27,7 +27,7 @@ was read from: that of a pointer is the byte of the counterpart; a number
 may be one in the lowered program (`YO`), and an indeterminate byte may be
 a number there. `f` gives the counterparts of the `n` allocations there
 are. -/
-def VR (st : Bool) (f : AllocId → AllocId) (n : Nat) : Value → Value → Prop
+def VR (f : AllocId → AllocId) (n : Nat) : Value → Value → Prop
   | .int k x, w => DataModel.ilp32.inRange k x ∧ if wide .ilp32 k then HR (pr (rep x)) w else
       w = .int k x ∨ (k.isChar && Mem.keepBytes) = true ∧ ∃ i, w = .byte k x (.prov i)
   | .ptr p, w => ∃ q, w = .ptr q ∧ PtrR f n p q
@@ -54,7 +54,7 @@ def KR (e : Expr) : Value → Prop
 
 /-- More allocations, the counterparts of those there are being the same. -/
 theorem VR.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : ∀ i, i < n → f1 i = f i) {v w : Value}
-    (h : VR st f n v w) : VR st f1 n1 v w := by
+    (h : VR f n v w) : VR f1 n1 v w := by
   cases v with
   | int k x => exact h
   | byte k x t =>
@@ -72,14 +72,14 @@ theorem isChar_wide {k : IntKind} (h : k.isChar = true) : wide .ilp32 k = false 
   rcases isChar_iff.1 h with rfl | rfl | rfl <;> rfl
 
 /-- An integer that is not wide has the same number. -/
-theorem VR.num {f : AllocId → AllocId} {n : Nat} {k : IntKind} {x : Int} {w : Value} (h : VR st f n (.int k x) w)
+theorem VR.num {f : AllocId → AllocId} {n : Nat} {k : IntKind} {x : Int} {w : Value} (h : VR f n (.int k x) w)
     (hk : wide .ilp32 k ≠ true) : w.num? = some x := by
   have := h.2
   rw [ite_eq_right hk] at this
   rcases this with rfl | ⟨-, i, rfl⟩ <;> rfl
 
 /-- The number of a value is that of its counterpart. -/
-theorem VR.num_eq {f : AllocId → AllocId} {n : Nat} {v w : Value} {x : Int} (h : VR st f n v w) (hx : v.num? = some x)
+theorem VR.num_eq {f : AllocId → AllocId} {n : Nat} {v w : Value} {x : Int} (h : VR f n v w) (hx : v.num? = some x)
     (hk : ∀ k y, v = .int k y → wide .ilp32 k ≠ true) : w.num? = some x := by
   cases v with
   | int k y => cases hx; exact h.num (hk k _ rfl)
@@ -123,7 +123,7 @@ def Dummy (fd : FunDef) : Prop := fd.ret = S
 /-- The context of the core program and that of the lowered one. `used` are
 the names of the functions of `Core.funs` that the lowered program calls,
 and `gs` the functions made for it. -/
-structure CtxR (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop where
+structure CtxR (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx Stmt) : Prop where
   dm : ctx.dm = .ilp32
   tc : TC ctx'
   devs : ctx'.platform.devices = ctx.platform.devices
@@ -138,7 +138,7 @@ structure CtxR (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx S
   member : ∀ k tg f, tg ≠ tag → memberOffset? ctx'.tenv k tg f =
     (memberOffset? ctx.tenv k tg f).map fun r => (r.1, ty .ilp32 r.2)
   funcs : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
-    (okFn .ilp32 ctx.tenv st ctx.mainName fd = true ∧ ctx'.funcs.lookup id = some (fn .ilp32 fd) ∧
+    (okFn .ilp32 ctx.tenv ctx.mainName fd = true ∧ ctx'.funcs.lookup id = some (fn .ilp32 fd) ∧
       (∀ g ∈ Fp.calleesS (fn .ilp32 fd).body, g ∈ used) ∧ ∀ g ∈ gensS .ilp32 fd.body, g ∈ gs)
   funcs' : ∀ id g, ctx'.funcs.lookup id = some g → ∃ fd, ctx.funcs.lookup id = some fd
   calls : ∀ g ∈ used, ∀ s, F g = some s → Calls ctx' g s
@@ -147,8 +147,8 @@ structure CtxR (st : Bool) (used : List Ident) (gs : List Gen) (ctx ctx' : Ctx S
     a + s ≤ max 4096 ctx'.platform.floor ∨ ctx'.platform.limit (2 ^ 32) ≤ a
 
 /-- The memories of the two programs between two steps. -/
-structure R {st : Bool} {ctx ctx' : Ctx Stmt} (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop where
-  mr : MR st X f m m'
+structure R {ctx ctx' : Ctx Stmt} (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop where
+  mr : MR X f m m'
   base : Fp.Base ctx' m'
   funs : ∀ id fd, ctx.funcs.lookup id = some fd → f id = id ∧ ∃ a n, m.allocs[id]? = some a ∧ a.kind = .function n
   live : ∀ (id : Nat) a n, m.allocs[id]? = some a → a.kind = .function n → a.live = true
@@ -183,7 +183,7 @@ theorem Ext.trans {f f1 f2 : AllocId → AllocId} {m m1 m2 : Mem} (h : Ext f m f
   ⟨h.grow.trans h'.grow, fun i hi => (h'.same i (Nat.lt_of_lt_of_le hi h.grow.len)).trans (h.same i hi)⟩
 
 theorem VR.at {f f1 : AllocId → AllocId} {m m1 : Mem} (h : Ext f m f1 m1) {v w : Value}
-    (hv : VR st f m.allocs.length v w) : VR st f1 m1.allocs.length v w := hv.ext h.grow.len h.same
+    (hv : VR f m.allocs.length v w) : VR f1 m1.allocs.length v w := hv.ext h.grow.len h.same
 
 theorem EnvR.at {f f1 : AllocId → AllocId} {m m1 : Mem} (h : Ext f m f1 m1) {env env' : Env}
     (hv : EnvR f m.allocs.length env env') : EnvR f1 m1.allocs.length env env' := hv.ext h.grow.len h.same
@@ -203,7 +203,7 @@ instance {X : Loc} {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} : S
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') X
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') X
 
 /-- With room set aside, a call of a function of the lowering does not run
 out of memory. -/
@@ -232,7 +232,7 @@ theorem R.dead {f : AllocId → AllocId} {m m' m'' : Mem} (h : RR f m m') (hd : 
   { h with mr := h.mr.deadExt hd, base := hd.grow.base h.base, floor' := hd.grow.floor.trans h.floor', place := hd.grow.place.trans h.place }
 
 /-- After an action that keeps the allocations of the core program. -/
-theorem R.step {f f1 : AllocId → AllocId} {m m' m1 m1' : Mem} (h : RR f m m') (hr : MR st X f1 m1 m1')
+theorem R.step {f f1 : AllocId → AllocId} {m m' m1 m1' : Mem} (h : RR f m m') (hr : MR X f1 m1 m1')
     (he : Ext f m f1 m1) (hg : Grow m' m1')
     (hl : ∀ (id : Nat) a n, m1.allocs[id]? = some a → a.kind = .function n → a.live = true)
     (hfr : m1.frames = m.frames) : RR f1 m1 m1' where
@@ -253,44 +253,44 @@ theorem R.step {f f1 : AllocId → AllocId} {m m' m1 m1' : Mem} (h : RR f m m') 
 
 /-- The memory of the lowered program after steps that take the core
 program from `m` to `m1`. -/
-def PostM (X : Loc) (f : AllocId → AllocId) (m m1 : Mem) (m1' : Mem) : Prop := ∃ f1, R (st := st) (ctx := ctx) (ctx' := ctx') X f1 m1 m1' ∧ Ext f m f1 m1
+def PostM (X : Loc) (f : AllocId → AllocId) (m m1 : Mem) (m1' : Mem) : Prop := ∃ f1, R (ctx := ctx) (ctx' := ctx') X f1 m1 m1' ∧ Ext f m f1 m1
 
 theorem PostM.refl {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') :
-    PostM (st := st) (ctx := ctx) (ctx' := ctx') X f m m m' := ⟨f, h, .refl f m⟩
+    PostM (ctx := ctx) (ctx' := ctx') X f m m m' := ⟨f, h, .refl f m⟩
 
 theorem PostM.dead {f : AllocId → AllocId} {m m1 m1' m2' : Mem}
-    (h : PostM (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 m1') (hd : Dead m1' m2') :
-    PostM (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 m2' := by
+    (h : PostM (ctx := ctx) (ctx' := ctx') X f m m1 m1') (hd : Dead m1' m2') :
+    PostM (ctx := ctx) (ctx' := ctx') X f m m1 m2' := by
   obtain ⟨f1, h1, h2⟩ := h
   exact ⟨f1, h1.dead hd, h2⟩
 
 /-- The same, with what is known of the counterparts then. -/
 def PostQ (X : Loc) (f : AllocId → AllocId) (m m1 : Mem) (Q : (AllocId → AllocId) → Prop) (m1' : Mem) : Prop :=
-  ∃ f1, Q f1 ∧ R (st := st) (ctx := ctx) (ctx' := ctx') X f1 m1 m1' ∧ Ext f m f1 m1
+  ∃ f1, Q f1 ∧ R (ctx := ctx) (ctx' := ctx') X f1 m1 m1' ∧ Ext f m f1 m1
 
 /-- The same, with the value that the steps give. -/
 def PostV (X : Loc) (f : AllocId → AllocId) (m m1 : Mem) (v w : Value) (m1' : Mem) : Prop :=
-  PostQ (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 (fun f1 => VR st f1 m1.allocs.length v w) m1'
+  PostQ (ctx := ctx) (ctx' := ctx') X f m m1 (fun f1 => VR f1 m1.allocs.length v w) m1'
 
 /-- The same, with the place that they give. -/
 def PostP (X : Loc) (f : AllocId → AllocId) (m m1 : Mem) (p q : Pointer) (m1' : Mem) : Prop :=
-  PostQ (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 (fun f1 => PtrR f1 m1.allocs.length p q) m1'
+  PostQ (ctx := ctx) (ctx' := ctx') X f m m1 (fun f1 => PtrR f1 m1.allocs.length p q) m1'
 
 theorem PostQ.trans {f f1 : AllocId → AllocId} {m m1 m2 m2' : Mem} {Q : (AllocId → AllocId) → Prop}
-    (h : Ext f m f1 m1) (h' : PostQ (st := st) (ctx := ctx) (ctx' := ctx') X f1 m1 m2 Q m2') :
-    PostQ (st := st) (ctx := ctx) (ctx' := ctx') X f m m2 Q m2' := by
+    (h : Ext f m f1 m1) (h' : PostQ (ctx := ctx) (ctx' := ctx') X f1 m1 m2 Q m2') :
+    PostQ (ctx := ctx) (ctx' := ctx') X f m m2 Q m2' := by
   obtain ⟨f2, hq, h1, h2⟩ := h'
   exact ⟨f2, hq, h1, h.trans h2⟩
 
 theorem PostQ.pm {f : AllocId → AllocId} {m m1 m1' : Mem} {Q : (AllocId → AllocId) → Prop}
-    (h : PostQ (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 Q m1') : PostM (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 m1' := by
+    (h : PostQ (ctx := ctx) (ctx' := ctx') X f m m1 Q m1') : PostM (ctx := ctx) (ctx' := ctx') X f m m1 m1' := by
   obtain ⟨f1, -, h1, h2⟩ := h
   exact ⟨f1, h1, h2⟩
 
 /-- An integer that fits a register, as the value. -/
 theorem PostM.int {f : AllocId → AllocId} {m m1 m1' : Mem} {v : Value}
-    (h : PostM (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 m1') (hv : ∀ f n, VR st f n v v) :
-    PostV (st := st) (ctx := ctx) (ctx' := ctx') X f m m1 v v m1' := by
+    (h : PostM (ctx := ctx) (ctx' := ctx') X f m m1 m1') (hv : ∀ f n, VR f n v v) :
+    PostV (ctx := ctx) (ctx' := ctx') X f m m1 v v m1' := by
   obtain ⟨f1, h1, h2⟩ := h
   exact ⟨f1, hv _ _, h1, h2⟩
 
@@ -335,7 +335,7 @@ theorem intToPtr_addr (m : Mem) (v : Nat) : (m.intToPtr v).addr = v := by
   · rfl
 
 /-- A pointer made of an integer (§6.3.2.3p5). -/
-theorem intToPtr_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {v : Nat} (hv : v < 4294967296) :
+theorem intToPtr_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {v : Nat} (hv : v < 4294967296) :
     PtrR f m.allocs.length (m.intToPtr v) (m'.intToPtr v) := by
   refine ⟨by rw [intToPtr_addr]; exact hv, by rw [intToPtr_addr, intToPtr_addr], fun i hi => ?_⟩
   unfold Mem.intToPtr at hi ⊢
@@ -466,7 +466,7 @@ theorem isChar_size {k : IntKind} (h : k.isChar = true) : DataModel.ilp32.sizeOf
 /-- An integer from related bytes, one that is not wide. -/
 theorem decodeIntVal_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {bs cs : List MemByte}
     (hk : wide .ilp32 k ≠ true) (hb : BsR f n bs cs) (hl : bs.length = DataModel.ilp32.sizeOf k) {v : Value}
-    (h : decodeIntVal .ilp32 k bs = .ok v) : ∃ w, decodeIntVal .ilp32 k cs = .ok w ∧ VR st f n v w := by
+    (h : decodeIntVal .ilp32 k bs = .ok v) : ∃ w, decodeIntVal .ilp32 k cs = .ok w ∧ VR f n v w := by
   have key : ∀ x, Mem.decodeInt .ilp32 k bs = .ok x → DataModel.ilp32.inRange k x ∧ Mem.decodeInt .ilp32 k cs = .ok x :=
     fun x hx => by
       obtain ⟨vs, h1, h2, -, h4⟩ := decodeInt_ok hx
@@ -528,11 +528,11 @@ theorem decodeIntVal_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {bs c
       rw [ite_eq_right hk]; exact .inl rfl
 
 /-- The value of an object of type `t` from related bytes. -/
-theorem decode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
+theorem decode_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {n : Nat} {m m1 m' : Mem}
     {bs cs : List MemByte} (hb : BsR f n bs cs) (hl : bs.length = s) {v : Value}
     (h : decodeVal ctx t bs m = .ok (v, m1)) :
-    ∃ w, decodeVal ctx' (ty .ilp32 t) cs m' = .ok (w, m') ∧ VR st f n v w := by
+    ∃ w, decodeVal ctx' (ty .ilp32 t) cs m' = .ok (w, m') ∧ VR f n v w := by
   have hd := hc.dm
   have hd' := hc.tc.dm
   cases t with
@@ -573,7 +573,7 @@ theorem decode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
           show Mem.leValue vs = rep x % 4294967296 + 4294967296 * (rep x / 4294967296)
           rw [hrep]; omega
       · rw [ite_eq_right hk]
-        obtain ⟨w, h1, h2⟩ := decodeIntVal_rel (st := st) hk hb (hl.trans hsz) hv
+        obtain ⟨w, h1, h2⟩ := decodeIntVal_rel hk hb (hl.trans hsz) hv
         refine ⟨w, ?_, h2⟩
         simp only [decodeVal, hd', bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
           Except.pure, h1]
@@ -661,11 +661,11 @@ theorem loadVal_src (hd : ctx.dm = .ilp32) {t : CType} (ht : tyOk t = true) {m m
       exact ⟨rfl, k.1, k.2, s, al, bs, rfl, hb, hl, h⟩
 
 /-- A load (§6.3.2.1p2). -/
-theorem loadVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+theorem loadVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v : Value}
     (h : loadVal ctx t p m = .ok (v, m1)) :
     m1 = m ∧ KT t v ∧ v ≠ .missing ∧
-      Does L (loadVal ctx' (ty .ilp32 t) q) m' fun w m1' => m1' = m' ∧ VR st f m.allocs.length v w := by
+      Does L (loadVal ctx' (ty .ilp32 t) q) m' fun w m1' => m1' = m' ∧ VR f m.allocs.length v w := by
   obtain ⟨g1, g2, g3, s, al, bs, hs, hb, -, hd⟩ := loadVal_src hc.dm ht hr.mr.wf h
   obtain ⟨hl, cs, h1, -, h3⟩ := hr.mr.loadBytes hq hb
   have hs' : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, al) := by
@@ -739,9 +739,9 @@ theorem encodeInt_char {k : IntKind} (hk : k.isChar = true) (x : Int) :
   rw [show (2 : Int) ^ (8 * 1) = 256 from rfl, h, Nat.mod_eq_of_lt (by omega)]
 
 /-- The bytes of related values are related. -/
-theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
+theorem encode_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {n : Nat} {m m1 : Mem} {v w : Value}
-    (hv : VR st f n v w) (hf : Fit t v)
+    (hv : VR f n v w) (hf : Fit t v)
     {bs : List MemByte} (h : encodeVal ctx t s v m = .ok (bs, m1)) (m' : Mem) :
     m1 = m ∧ ∃ cs, encodeVal ctx' (ty .ilp32 t) s w m' = .ok (cs, m') ∧ BsR f n bs cs := by
   have hd := hc.dm
@@ -873,9 +873,9 @@ theorem storeBytes_R {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') 
   exact ⟨m1', h3, hr.step h4 hext h5 hl.2 hl.1, hext⟩
 
 /-- A store (§6.5.16.1p2). -/
-theorem storeVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+theorem storeVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v w : Value}
-    (hv : VR st f m.allocs.length v w) (hf : Fit t v) (h : storeVal ctx t p v m = .ok ((), m1)) :
+    (hv : VR f m.allocs.length v w) (hf : Fit t v) (h : storeVal ctx t p v m = .ok ((), m1)) :
     Does L (storeVal ctx' (ty .ilp32 t) q w) m' (fun _ m1' => RR f m1 m1' ∧ Ext f m f m1) ∧ m1.WF := by
   rw [storeVal_eq] at h
   cases hs : sizeAlign ctx.dm ctx.tenv t with
@@ -915,9 +915,9 @@ theorem objectOf_ok {m : Mem} {p : Pointer} {i : AllocId} {a : Allocation} (ho :
         · cases ho
         · cases ho; exact ⟨by assumption, by assumption, by simp_all, by simp_all⟩
 
-theorem objectOf_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p q : Pointer}
+theorem objectOf_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q : Pointer}
     (hq : PtrR f m.allocs.length p q) {i : AllocId} {a : Allocation} (ho : m.objectOf p = .ok (i, a)) :
-    i < m.allocs.length ∧ ∃ b, m'.objectOf q = .ok (f i, b) ∧ AR st f m.allocs.length a b := by
+    i < m.allocs.length ∧ ∃ b, m'.objectOf q = .ok (f i, b) ∧ AR f m.allocs.length a b := by
   obtain ⟨h1, h2, h3, h4⟩ := objectOf_ok ho
   obtain ⟨b, hb, hab⟩ := h.get i a h2
   refine ⟨(hq.prov i h1).1, b, ?_, hab⟩
@@ -926,7 +926,7 @@ theorem objectOf_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m')
   simp only [hb]
   rw [ite_eq_right (by simp [hab.live, h3]), ite_eq_right (by simp [hab.kind, h4])]
 
-theorem ptrAdd_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p q r : Pointer}
+theorem ptrAdd_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q r : Pointer}
     (hq : PtrR f m.allocs.length p q) {n : Int} {s : Nat} (ho : m.ptrAdd p n s = .ok r) :
     ∃ r', m'.ptrAdd q n s = .ok r' ∧ PtrR f m.allocs.length r r' := by
   unfold Mem.ptrAdd at ho ⊢
@@ -955,7 +955,7 @@ theorem ptrAdd_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {
 
 /-- `p - q` and the comparisons `<` and the like look at the addresses
 only, once both pointers are into one object. -/
-theorem ptrDiff_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p p' q q' : Pointer}
+theorem ptrDiff_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p p' q q' : Pointer}
     (h1 : PtrR f m.allocs.length p p') (h2 : PtrR f m.allocs.length q q') {s : Nat}
     {d : Int} (hd : m.ptrDiff p q s = .ok d) : m'.ptrDiff p' q' s = .ok d := by
   unfold Mem.ptrDiff at hd ⊢
@@ -977,7 +977,7 @@ theorem ptrDiff_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') 
       rw [ite_eq_right (fun hne => hij fun e => hne (by rw [e])), h1.addr, h2.addr]
       exact hd
 
-theorem ptrRel_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p p' q q' : Pointer}
+theorem ptrRel_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p p' q q' : Pointer}
     (h1 : PtrR f m.allocs.length p p') (h2 : PtrR f m.allocs.length q q')
     {r : Nat × Nat} (hd : m.ptrRel p q = .ok r) : m'.ptrRel p' q' = .ok r := by
   unfold Mem.ptrRel at hd ⊢

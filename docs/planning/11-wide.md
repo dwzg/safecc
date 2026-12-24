@@ -112,22 +112,27 @@ nothing to show. Three things remain.
   conversion exposes the object). Both changes cost a register move or
   nothing: the executables of `tests/` for RV32 grow by at most 2 %, and
   most of them not at all.
-* **A pointer whose bytes have different origins** gets a provenance from
-  its address, if the object is exposed (`Mem.decodePtr`). In `low` these
-  bytes might agree, and give another object. Bytes of a pointer and bytes
-  that went through an integer come into one word only when a structure
-  is copied that is not aligned as a word: all else that is copied is
-  whole words, or shorter integers, which have no provenance on either
-  side. So
-  the relation knows for every word which of the two kinds it is
-  (`BsR.word`). `okProg` asks for one of two things: that no structure or
-  union whose alignment is below 4 is copied as a whole, or that no
-  pointer is converted to an integer, so that no object is ever exposed.
-  Of the programs of `tests/` that the lowering changes, one does both,
-  `tests/Run/variadic_small.c`: `va_arg` of `<stdarg.h>` has the conversion
-  `(unsigned long)(ap)`, for types aligned to 16 bytes, and the program reads
-  structures of alignment 2 with it. A macro without the conversion for the
-  other types would bring it in.
+* **A pointer whose bytes have different origins** has no provenance in
+  `p1` (`Mem.decodePtr`), whatever object lies at its address. In `low`
+  these bytes might agree, and give an object. By the rule above that is
+  related, and there is nothing to show.
+
+  Until the rule for such pointers was that, they got a provenance from
+  their address if the object was exposed. The relation then had to know for
+  every word which kind of bytes it holds, and `okProg` excluded programs
+  that both convert a pointer to an integer and copy a structure whose
+  alignment is below that of a word.
+
+### Values that carry a byte
+
+A value of character type may carry the byte it was read from
+([03-semantics.md](03-semantics.md)). In `low` it does so more often: where
+`p1` has the number of a byte of a 64-bit integer, `low` may have that byte
+with a provenance; and where `p1` has an indeterminate byte, `low` may have a
+number. `VR` says so. The two behave the same wherever `p1` is defined, with
+one condition that the integer promotions give: no operand of an arithmetic
+operator, no shift count and no operand of a `switch` has a character type,
+since the interpreter takes none there (`okE`, `promoted`).
 
 ## What is related to what
 
@@ -237,8 +242,7 @@ All files are in `safecc/Front/Wide`.
 gives anyway (the type a conversion names is that of its operand, the two
 arms of `?:` have one type, no floating types, which `Fp.coreProgram` has
 replaced, no object of 2 GB or more), and excludes volatile objects of 64
-bits, and programs that both copy structures of an alignment below 4 and
-convert pointers to integers (above). The tests of
+bits. The tests of
 `safecc_tests/Wide.lean` compute it for each of their programs.
 
 ## The hypotheses of the end-to-end theorem

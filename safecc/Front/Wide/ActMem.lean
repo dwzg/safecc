@@ -11,15 +11,15 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool} {L : Prop}
+variable {L : Prop}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') X
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') X
-local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx') X
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') X
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') X
+local notation "PV" => PostV (ctx := ctx) (ctx' := ctx') X
 
 theorem PostM.trans {f f1 : AllocId → AllocId} {m m1 m2 m2' : Mem} (h : Ext f m f1 m1) (h' : PM f1 m1 m2 m2') :
     PM f m m2 m2' := by
@@ -29,10 +29,10 @@ theorem PostM.trans {f f1 : AllocId → AllocId} {m m1 m2 m2' : Mem} (h : Ext f 
 /-! ## Assignments -/
 
 /-- Simple assignment (§6.5.16.1). -/
-theorem assignVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true)
+theorem assignVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true)
     {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v w r : Value}
-    (hv : VR st f m.allocs.length v w)
+    (hv : VR f m.allocs.length v w)
     (hf : Fit t v) (h : assignVal ctx t p v m = .ok (r, m1)) :
     KT t r ∧ r ≠ .missing ∧
       Does L (assignVal ctx' (ty .ilp32 t) q w) m' (PV f m m1 r) := by
@@ -49,7 +49,7 @@ theorem assignVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t =
   exact ⟨f, hv', hr2, he2⟩
 
 /-- Compound assignment to a pointer (§6.5.16.2, §6.5.6p8). -/
-theorem ptrAssignAddVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+theorem ptrAssignAddVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {post : Bool} {p q old old' : Pointer} (hq : PtrR f m.allocs.length p q)
     (ho : PtrR f m.allocs.length old old') {w : Value} {x x' : Int} (hw : w.num? = some x')
     (hx : x' = x ∨ x' = Int.bmod x 4294967296) {v r : Value} (hv : ∀ y, v.num? = some y → y = x)
@@ -116,7 +116,7 @@ theorem staleBytes_ty {E : TypeEnv} {t : CType} (ht : tyOk t = true) {s al : Nat
   unfold staleBytes; rw [readable_ty ht hs]
 
 /-- An object gets an indeterminate value (§6.2.4p6). -/
-theorem uninitVar_rel (hc : CtxR st used gs ctx ctx') {env env' : Env} {x : Ident} {t : CType}
+theorem uninitVar_rel (hc : CtxR used gs ctx ctx') {env env' : Env} {x : Ident} {t : CType}
     (ht : tyOk t = true) {f : AllocId → AllocId} {m m' m1 : Mem} (he : EnvR f m.allocs.length env env') (hr : RR f m m')
     (h : uninitVar ctx env x t m = .ok ((), m1)) :
     Does L (uninitVar ctx' env' x (ty .ilp32 t)) m' fun _ => PM f m m1 := by
@@ -160,9 +160,9 @@ end
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
-local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') ({} : Loc)
+local notation "PV" => PostV (ctx := ctx) (ctx' := ctx') ({} : Loc)
 
 /-! ## The objects of a block -/
 
@@ -214,13 +214,13 @@ theorem allocObject_R {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m')
           rw [hk] at hk'; cases hk'
   exact ⟨ha, hb.1, _, m1', _, h1, hr.step h3 hext h2 hb.2.2 hb.2.1, hext, by simp only [ite_true]⟩
 
-theorem allocObjects_rel (hc : CtxR st used gs ctx ctx') : ∀ (ds : List (Ident × CType)) (r0 r0' : Env × List AllocId)
+theorem allocObjects_rel (hc : CtxR used gs ctx ctx') : ∀ (ds : List (Ident × CType)) (r0 r0' : Env × List AllocId)
     {f : AllocId → AllocId} {m m' m1 : Mem} {r : Env × List AllocId},
     RR f m m' → ds.all (fun d => tyOk d.2 && objOk .ilp32 ctx.tenv d.2) = true → EnvR f m.allocs.length r0.1 r0'.1 → r0'.2 = r0.2.map f →
     (∀ id ∈ r0.2, ∃ a, m.allocs[id]? = some a ∧ a.kind = .object) →
     ds.foldlM (allocStep ctx) r0 m = .ok (r, m1) →
     Does L ((ds.map fun d => (d.1, ty .ilp32 d.2)).foldlM (allocStep ctx') r0') m'
-      (Allocs (st := st) (ctx := ctx) (ctx' := ctx') f m r m1)
+      (Allocs (ctx := ctx) (ctx' := ctx') f m r m1)
   | [], r0, r0', f, m, m', m1, r, hr, _, he, hi, ho, h => by
     cases h
     exact .ok (a := r0') (m' := m') rfl ⟨⟨f, hr, .refl f m, hi, he⟩, ho⟩
@@ -305,7 +305,7 @@ theorem killAll_rel : ∀ (ids : List AllocId) {f : AllocId → AllocId} {m m' :
 
 /-- The end of a block whose body went from `m1` to `m2`. -/
 theorem Allocs.kill {f f1 : AllocId → AllocId} {m m1 m1' m2 m2' : Mem} {r r' : Env × List AllocId}
-    (h : Allocs (st := st) (ctx := ctx) (ctx' := ctx') f m r m1 r' m1') (h2 : Ext f m f1 m1) (h3 : r'.2 = r.2.map f1)
+    (h : Allocs (ctx := ctx) (ctx' := ctx') f m r m1 r' m1') (h2 : Ext f m f1 m1) (h3 : r'.2 = r.2.map f1)
     (hp : PM f1 m1 m2 m2') : PM f m (r.2.foldl Mem.kill m2) (r'.2.foldl Mem.kill m2') := by
   obtain ⟨f2, k1, k2⟩ := hp
   have ho : ∀ id ∈ r.2, ∃ a, m2.allocs[id]? = some a ∧ a.kind = .object := fun i hi => by
@@ -345,18 +345,18 @@ theorem fn_type (fd : FunDef) : (fn .ilp32 fd).type = ty .ilp32 fd.type := by
   simp [Fun.type, fn, ty_fun, Function.comp_def]
 
 /-- The values of the arguments of a call. -/
-def VRs (st : Bool) (f : AllocId → AllocId) (n : Nat) : List Value → List Value → Prop
+def VRs (f : AllocId → AllocId) (n : Nat) : List Value → List Value → Prop
   | [], [] => True
-  | v :: vs, w :: ws => VR st f n v w ∧ VRs st f n vs ws
+  | v :: vs, w :: ws => VR f n v w ∧ VRs f n vs ws
   | _, _ => False
 
 theorem VRs.at {f f1 : AllocId → AllocId} {m m1 : Mem} (h : Ext f m f1 m1) : ∀ {vs ws : List Value},
-    VRs st f m.allocs.length vs ws → VRs st f1 m1.allocs.length vs ws
+    VRs f m.allocs.length vs ws → VRs f1 m1.allocs.length vs ws
   | [], [], _ => trivial
   | _ :: _, _ :: _, hv => ⟨hv.1.at h, hv.2.at h⟩
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
-theorem VRs.length {f : AllocId → AllocId} {n : Nat} : ∀ {vs ws : List Value}, VRs st f n vs ws → ws.length = vs.length
+theorem VRs.length {f : AllocId → AllocId} {n : Nat} : ∀ {vs ws : List Value}, VRs f n vs ws → ws.length = vs.length
   | [], [], _ => rfl
   | _ :: _, _ :: _, h => by simp [VRs.length h.2]
   | [], _ :: _, h | _ :: _, [], h => h.elim
@@ -367,11 +367,11 @@ def Fits : List CType → List Value → Prop
   | _, _ => True
 
 /-- The arguments are stored in the parameters (§6.9.1p10). -/
-theorem storeArgs_rel (hc : CtxR st used gs ctx ctx') {env env' : Env} :
+theorem storeArgs_rel (hc : CtxR used gs ctx ctx') {env env' : Env} :
     ∀ (ps : List (Ident × CType)) (vs ws : List Value) {f : AllocId → AllocId} {m m' m1 : Mem} {u : PUnit},
     RR f m m' → EnvR f m.allocs.length env env' →
-    ps.all (fun d => tyOk d.2 && copyOk .ilp32 ctx.tenv st d.2 && objOk .ilp32 ctx.tenv d.2) = true →
-    VRs st f m.allocs.length vs ws → Fits (ps.map (·.2)) vs →
+    ps.all (fun d => tyOk d.2 && objOk .ilp32 ctx.tenv d.2) = true →
+    VRs f m.allocs.length vs ws → Fits (ps.map (·.2)) vs →
     forIn (ps.zip vs) PUnit.unit (fun x _ =>
       match x with
       | ((x, t), v) =>
@@ -414,7 +414,7 @@ theorem storeArgs_rel (hc : CtxR st used gs ctx ctx') {env env' : Env} :
       simp only [e2]
       obtain ⟨y, m3, h3, h4⟩ := bind_ok h1
       obtain ⟨rfl, rfl⟩ := pure_ok h4
-      obtain ⟨g1, -⟩ := storeVal_rel hc ht.1.1.1 hr e3 hv.1 hf.1 h3
+      obtain ⟨g1, -⟩ := storeVal_rel hc ht.1.1 hr e3 hv.1 hf.1 h3
       refine Does.bind (Does.bind g1 (Q := fun a m1' => a = ForInStep.yield PUnit.unit ∧ RR f m3 m1' ∧ Ext f m f m3)
         fun _ m1' hp => Does.pure ⟨rfl, hp⟩) ?_
       rintro _ m2' ⟨rfl, hr1, hx1⟩
@@ -423,13 +423,13 @@ theorem storeArgs_rel (hc : CtxR st used gs ctx ctx') {env env' : Env} :
 
 /-- The call of a function: the same one (§6.5.2.2p1), with the arguments
 in its parameters. -/
-theorem enterFun_rel (hc : CtxR st used gs ctx ctx') {fty : CType} (hfty : tyOk fty = true) {fv fw : Value} {vs ws : List Value}
+theorem enterFun_rel (hc : CtxR used gs ctx ctx') {fty : CType} (hfty : tyOk fty = true) {fv fw : Value} {vs ws : List Value}
     (hfit : ∀ r ps v, fty = .function r ps v → Fits ps vs) {f : AllocId → AllocId} {m m' m1 : Mem}
-    (hr : RR f m m') (hfv : VR st f m.allocs.length fv fw) (hvs : VRs st f m.allocs.length vs ws) {r : FunDef × Env × List AllocId} (h : enterFun ctx fty fv vs m = .ok (r, m1)) :
-    fty = r.1.type ∧ okFn .ilp32 ctx.tenv st ctx.mainName r.1 = true ∧
+    (hr : RR f m m') (hfv : VR f m.allocs.length fv fw) (hvs : VRs f m.allocs.length vs ws) {r : FunDef × Env × List AllocId} (h : enterFun ctx fty fv vs m = .ok (r, m1)) :
+    fty = r.1.type ∧ okFn .ilp32 ctx.tenv ctx.mainName r.1 = true ∧
       (∀ g ∈ Fp.calleesS (fn .ilp32 r.1).body, g ∈ used) ∧ (∀ g ∈ gensS .ilp32 r.1.body, g ∈ gs) ∧
       Does L (enterFun ctx' (ty .ilp32 fty) fw ws) m' fun r' m1' => r'.1 = fn .ilp32 r.1 ∧
-        Allocs (st := st) (ctx := ctx) (ctx' := ctx') f m r.2 m1 r'.2 m1' := by
+        Allocs (ctx := ctx) (ctx' := ctx') f m r.2 m1 r'.2 m1' := by
   unfold enterFun at h
   obtain ⟨p, m3, h3, h1⟩ := bind_ok h
   obtain ⟨fd, m2, h4, h2⟩ := bind_ok h1
@@ -481,13 +481,13 @@ theorem enterFun_rel (hc : CtxR st used gs ctx ctx') {fty : CType} (hfty : tyOk 
     rw [hfe, Fun.type, hdum] at hfty
     simp [tyOk, S] at hfty
   refine ⟨hfe, hok, hcal, hgen, ?_⟩
-  have hpar : fd.params.all (fun d => tyOk d.2 && copyOk .ilp32 ctx.tenv st d.2 && objOk .ilp32 ctx.tenv d.2) = true := by
+  have hpar : fd.params.all (fun d => tyOk d.2 && objOk .ilp32 ctx.tenv d.2) = true := by
     simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.1.2
   have hpar' : fd.params.all (fun d => tyOk d.2 && objOk .ilp32 ctx.tenv d.2) = true := by
     refine List.all_eq_true.2 fun d hd => ?_
     have := List.all_eq_true.1 hpar d hd
     simp only [Bool.and_eq_true] at this ⊢
-    exact ⟨this.1.1, this.2⟩
+    exact ⟨this.1, this.2⟩
   rw [ite_eq_right htyp] at hbp
   obtain ⟨y, m6, h7, h8⟩ := bind_ok hbp
   obtain ⟨u, m7, h9, h10⟩ := bind_ok h8
@@ -532,7 +532,7 @@ theorem enterFun_rel (hc : CtxR st used gs ctx ctx') {fty : CType} (hfty : tyOk 
   refine Does.bind (P := fun g m1' => g = fn .ilp32 fd ∧
     m1' = { m' with frames := m'.frames + ctx'.platform.frame (fn .ilp32 fd).name }) (.ok hlook ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
-  refine Does.bind (P := fun r' m1' => Allocs (st := st) (ctx := ctx) (ctx' := ctx') f m3 y m7 r' m1') ?_ ?_
+  refine Does.bind (P := fun r' m1' => Allocs (ctx := ctx) (ctx' := ctx') f m3 y m7 r' m1') ?_ ?_
   · unfold bindParams
     rw [ite_eq_right hbp', e0]
     refine g1.bind ?_
@@ -551,12 +551,12 @@ theorem enterFun_rel (hc : CtxR st used gs ctx ctx') {fty : CType} (hfty : tyOk 
     exact Does.pure ⟨rfl, ha⟩
 
 /-- How a statement ended, in the two programs. -/
-def OutR (st : Bool) (f : AllocId → AllocId) (n : Nat) : Outcome → Outcome → Prop
+def OutR (f : AllocId → AllocId) (n : Nat) : Outcome → Outcome → Prop
   | .normal, o => o = .normal
   | .brk, o => o = .brk
   | .cont, o => o = .cont
   | .ret none, o => o = .ret none
-  | .ret (some v), o => ∃ w, o = .ret (some w) ∧ VR st f n v w
+  | .ret (some v), o => ∃ w, o = .ret (some w) ∧ VR f n v w
   | .goto l, o => o = .goto l
 
 theorem ty_void {t : CType} (ht : tyOk t = true) : ty .ilp32 t = .void ↔ t = .void := by
@@ -567,7 +567,7 @@ theorem ty_void {t : CType} (ht : tyOk t = true) : ty .ilp32 t = .void ↔ t = .
 
 /-- A returned value has the return type of the lowered function. -/
 theorem retCheck_rel {t : CType} (hok : retOk t = true) (hv : t ≠ .void) (ht : tyOk t = true) {v w : Value}
-    {f : AllocId → AllocId} {n : Nat} (h : VR st f n v w) {m m1 : Mem} {u : Unit} (hc : retCheck t v m = .ok (u, m1)) :
+    {f : AllocId → AllocId} {n : Nat} (h : VR f n v w) {m m1 : Mem} {u : Unit} (hc : retCheck t v m = .ok (u, m1)) :
     m1 = m ∧ KT t v ∧ retCheck (ty .ilp32 t) w = pure () := by
   cases t with
   | int k =>
@@ -630,10 +630,10 @@ theorem retCheck_rel {t : CType} (hok : retOk t = true) (hv : t ≠ .void) (ht :
 
 /-- The end of a block whose body ended as `out` says. -/
 theorem Allocs.killO {f f1 f2 : AllocId → AllocId} {m m1 m1' m2 m2' : Mem} {r r' : Env × List AllocId}
-    (h : Allocs (st := st) (ctx := ctx) (ctx' := ctx') f m r m1 r' m1') (h2 : Ext f m f1 m1) (h3 : r'.2 = r.2.map f1)
-    (hr2 : RR f2 m2 m2') (hx : Ext f1 m1 f2 m2) {o o' : Outcome} (ho : OutR st f2 m2.allocs.length o o') :
-    PostQ (st := st) (ctx := ctx) (ctx' := ctx') {} f m (r.2.foldl Mem.kill m2)
-      (fun f3 => OutR st f3 (r.2.foldl Mem.kill m2).allocs.length o o') (r'.2.foldl Mem.kill m2') := by
+    (h : Allocs (ctx := ctx) (ctx' := ctx') f m r m1 r' m1') (h2 : Ext f m f1 m1) (h3 : r'.2 = r.2.map f1)
+    (hr2 : RR f2 m2 m2') (hx : Ext f1 m1 f2 m2) {o o' : Outcome} (ho : OutR f2 m2.allocs.length o o') :
+    PostQ (ctx := ctx) (ctx' := ctx') {} f m (r.2.foldl Mem.kill m2)
+      (fun f3 => OutR f3 (r.2.foldl Mem.kill m2).allocs.length o o') (r'.2.foldl Mem.kill m2') := by
   have hids : ∀ id ∈ r.2, ∃ a, m2.allocs[id]? = some a ∧ a.kind = .object := fun i hi => by
     obtain ⟨a, ha, hk⟩ := h.ids i hi
     obtain ⟨c, hc, -, hkc⟩ := hx.grow.get i a ha
@@ -654,12 +654,12 @@ theorem Allocs.killO {f f1 f2 : AllocId → AllocId} {m m1 m1' m2 m2' : Mem} {r 
   | _ => exact ho
 
 /-- The return from a function (§6.8.6.4). -/
-theorem leaveFun_rel (hc : CtxR st used gs ctx ctx') {fd : FunDef} (hok : okFn .ilp32 ctx.tenv st ctx.mainName fd = true)
+theorem leaveFun_rel (hc : CtxR used gs ctx ctx') {fd : FunDef} (hok : okFn .ilp32 ctx.tenv ctx.mainName fd = true)
     {f : AllocId → AllocId} {m m1 m1' m2 m2' m3 : Mem} {r r' : Env × List AllocId}
-    (ha : Allocs (st := st) (ctx := ctx) (ctx' := ctx') f m r m1 r' m1') {out out' : Outcome}
+    (ha : Allocs (ctx := ctx) (ctx' := ctx') f m r m1 r' m1') {out out' : Outcome}
     (hrv : ∀ v, out = .ret (some v) → fd.ret ≠ .void)
     {f1 : AllocId → AllocId} (hx : Ext f m f1 m1) (hi : r'.2 = r.2.map f1) {f2 : AllocId → AllocId}
-    (hpm : RR f2 m2 m2' ∧ Ext f1 m1 f2 m2) (ho : OutR st f2 m2.allocs.length out out') {v : Value}
+    (hpm : RR f2 m2 m2' ∧ Ext f1 m1 f2 m2) (ho : OutR f2 m2.allocs.length out out') {v : Value}
     (h : leaveFun ctx fd r.2 out m2 = .ok (v, m3)) :
     KT fd.ret v ∧ Does L (leaveFun ctx' (fn .ilp32 fd) r'.2 out') m2' (PV f m m3 v) := by
   simp only [okFn, Bool.and_eq_true] at hok
@@ -689,7 +689,7 @@ theorem leaveFun_rel (hc : CtxR st used gs ctx ctx') {fd : FunDef} (hok : okFn .
   generalize e1 : r.2.foldl Mem.kill { m2 with frames := m2.frames - ctx.platform.frame fd.name } = mk at hk hkx
   generalize e2 : r'.2.foldl Mem.kill { m2' with
     frames := m2'.frames - ctx'.platform.frame (fn .ilp32 fd).name } = mk' at hk
-  have hpv : ∀ {v w : Value}, VR st f2 mk.allocs.length v w → PV f m mk v w mk' := fun h => ⟨f2, h, hk.1, hkx⟩
+  have hpv : ∀ {v w : Value}, VR f2 mk.allocs.length v w → PV f m mk v w mk' := fun h => ⟨f2, h, hk.1, hkx⟩
   have hs : ∀ (o : Outcome), leaveFun ctx fd r.2 o m2 = (match o with
       | .ret (some v) => do retCheck fd.ret v; pure v
       | .ret none | .normal =>
@@ -717,7 +717,7 @@ theorem leaveFun_rel (hc : CtxR st used gs ctx ctx') {fd : FunDef} (hok : okFn .
     by_cases hv : (fd.ret == .void) = true
     · rw [ite_eq_left hv] at h ⊢
       cases h
-      refine ⟨?_, .ok (a := .void) (m' := mk') rfl (hpv (show VR st _ _ .void .void from rfl))⟩
+      refine ⟨?_, .ok (a := .void) (m' := mk') rfl (hpv (show VR _ _ .void .void from rfl))⟩
       have hv : fd.ret = .void := by simpa using hv
       rw [hv]; exact nofun
     · rw [ite_eq_right hv] at h ⊢
@@ -732,7 +732,7 @@ theorem leaveFun_rel (hc : CtxR st used gs ctx ctx') {fd : FunDef} (hok : okFn .
         exact ⟨hri, .ok (a := .int .int 0) (m' := mk') rfl (hpv (.int rfl (by decide)))⟩
       · rw [ite_eq_right hmn] at h ⊢
         cases h
-        exact ⟨trivial, .ok (a := .missing) (m' := mk') rfl (hpv (show VR st _ _ .missing .missing from rfl))⟩
+        exact ⟨trivial, .ok (a := .missing) (m' := mk') rfl (hpv (show VR _ _ .missing .missing from rfl))⟩
   unfold Does
   rw [hs] at h
   rw [ht]
@@ -757,9 +757,9 @@ end
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') X
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') X
-local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx') X
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') X
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') X
+local notation "PV" => PostV (ctx := ctx) (ctx' := ctx') X
 
 /-! ## Volatile objects of 32 bits or less -/
 
@@ -777,19 +777,19 @@ theorem emit_R' {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') (e : Even
   rw [h.mr.events] at this
   exact this
 
-theorem CtxR.inDevice (hc : CtxR st used gs ctx ctx') (a s : Nat) :
+theorem CtxR.inDevice (hc : CtxR used gs ctx ctx') (a s : Nat) :
     inDevice ctx'.platform a s = Interp.inDevice ctx.platform a s := by
   unfold Interp.inDevice; rw [hc.devs, hc.accepts]
 
 /-- The devices answer both programs alike. -/
-theorem CtxR.bits (hc : CtxR st used gs ctx ctx') (evs : List Event) (a s : Nat) :
+theorem CtxR.bits (hc : CtxR used gs ctx ctx') (evs : List Event) (a s : Nat) :
     deviceBits ctx'.platform evs a s = deviceBits ctx.platform evs a s := by
   have : deviceEvents ctx'.platform evs = deviceEvents ctx.platform evs := by
     unfold deviceEvents; simp only [hc.inDevice]
   unfold deviceBits; rw [this, hc.input]
 
 /-- No object is where a device is. -/
-theorem not_device (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m')
+theorem not_device (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m')
     {b z : Nat} (h3 : max 4096 m'.floor ≤ b ∧ b + z < m.limit) {x s : Nat} (hs : 0 < s)
     (h1 : b ≤ x) (h2 : x + s ≤ b + z) : inDevice ctx.platform x s = false := by
   cases hd : inDevice ctx.platform x s with
@@ -806,7 +806,7 @@ to a register of a device has no provenance (`freshE`). -/
 def Fresh (ctx : Ctx Stmt) (p q : Pointer) : Prop :=
   p.prov = .empty → ∀ s, 0 < s → inDevice ctx.platform p.addr s = true → q.prov = .empty
 
-theorem isDevice_eq (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {p q : Pointer}
+theorem isDevice_eq (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {p q : Pointer}
     (hq : PtrR f n p q) (hf : Fresh ctx p q) {s : Nat} (hs : 0 < s) : isDeviceAccess ctx' q s = isDeviceAccess ctx p s := by
   unfold isDeviceAccess
   rw [hc.inDevice, hq.addr]
@@ -823,9 +823,9 @@ theorem convTag_int (k k' : IntKind) (x y : Int) : convTag k x (.int k' y) = .in
 
 /-- An operand of a volatile assignment, and what is written (§6.5.16.1p2). -/
 theorem asIntFor_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} (hk : wide .ilp32 k = false) {v w : Value}
-    (hv : VR st f n v w) (hf : Fit (.int k) v) {y : Int} {m m1 : Mem} (h : asIntFor k v m = .ok (y, m1)) (m' : Mem) :
+    (hv : VR f n v w) (hf : Fit (.int k) v) {y : Int} {m m1 : Mem} (h : asIntFor k v m = .ok (y, m1)) (m' : Mem) :
     m1 = m ∧ asIntFor k w m' = .ok (y, m') ∧ ∀ x, DataModel.ilp32.inRange k x →
-      KT (.int k) (convTag k x v) ∧ Fit (.int k) (convTag k x v) ∧ VR st f n (convTag k x v) (convTag k x w) := by
+      KT (.int k) (convTag k x v) ∧ Fit (.int k) (convTag k x v) ∧ VR f n (convTag k x v) (convTag k x w) := by
   have hfit : ∀ x, Fit (.int k) (.int k x) := fun _ _ _ _ e1 e2 => by cases e1; cases e2; exact ⟨rfl, id⟩
   have hin : ∀ (k' : IntKind) x m, asIntFor k (.int k' x) m = .ok (x, m) := fun k' x m => by
     rw [Compiler.Kit.asIntFor_int]; rfl
@@ -858,7 +858,7 @@ theorem asIntFor_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} (hk : wid
   | _ => unfold asIntFor at h; split at h <;> cases h
 
 /-- A volatile read (§6.7.3p7). -/
-theorem volatileLoad_rel (hc : CtxR st used gs ctx ctx') {k : IntKind} (hk : wide .ilp32 k = false)
+theorem volatileLoad_rel (hc : CtxR used gs ctx ctx') {k : IntKind} (hk : wide .ilp32 k = false)
     {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q)
     (hf : Fresh ctx p q) {r : Value} (h : volatileLoad ctx k p m = .ok (r, m1)) :
     KT (.int k) r ∧ Does L (volatileLoad ctx' k q) m' (PV f m m1 r) := by
@@ -948,9 +948,9 @@ theorem volatileLoad_rel (hc : CtxR st used gs ctx ctx') {k : IntKind} (hk : wid
       exact ⟨f1, hv.at h2, h1, h2⟩
 
 /-- A volatile write (§6.7.3p7). -/
-theorem volatileStore_rel (hc : CtxR st used gs ctx ctx') {k : IntKind} (hk : wide .ilp32 k = false)
+theorem volatileStore_rel (hc : CtxR used gs ctx ctx') {k : IntKind} (hk : wide .ilp32 k = false)
     {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q)
-    (hf : Fresh ctx p q) {v w r : Value} (hv : VR st f m.allocs.length v w) (hs : Fit (.int k) v)
+    (hf : Fresh ctx p q) {v w r : Value} (hv : VR f m.allocs.length v w) (hs : Fit (.int k) v)
     (h : volatileStore ctx k p v m = .ok (r, m1)) :
     KT (.int k) r ∧ Does L (volatileStore ctx' k q w) m' (PV f m m1 r) := by
   have ht : tyOk (.int k) = true := rfl
@@ -1036,10 +1036,10 @@ theorem opLeft_range {ck : IntKind} {v : Value} {o : Int} (h : opLeft? .ilp32 ck
     | indet => cases h
   | _ => cases h
 
-theorem assignOpVal_rel (hc : CtxR st used gs ctx ctx') {lk ck : IntKind} (hl : wide .ilp32 lk = false)
+theorem assignOpVal_rel (hc : CtxR used gs ctx ctx') {lk ck : IntKind} (hl : wide .ilp32 lk = false)
     (hk : wide .ilp32 ck = false) (hch : ck.isChar = false) {op : DataModel.ArithOp} {post : Bool} {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v w : Value}
-    (hv : if op.isShift then ∀ k' x, v = .int k' x → ∃ k'', w = .int k'' x else VR st f m.allocs.length v w) {old : Value} {m0 : Mem}
+    (hv : if op.isShift then ∀ k' x, v = .int k' x → ∃ k'', w = .int k'' x else VR f m.allocs.length v w) {old : Value} {m0 : Mem}
     (h0 : loadVal ctx (.int lk) p m = .ok (old, m0)) {r : Value}
     (h : assignOpVal ctx lk op ck post p old v m0 = .ok (r, m1)) :
     KT (.int lk) r ∧ Does L (do let o ← loadVal ctx' (.int lk) q; assignOpVal ctx' lk op ck post q o w) m' (PV f m m1 r) := by
