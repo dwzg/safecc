@@ -19,12 +19,12 @@ tests/Run/block_constants.c	inside	inside	0
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/byte_copy.c	inside	inside	0	
 tests/Run/call_member.c	lunit	expr:member-base-type	27	statement: mk(1, 1).year [struct date]
-tests/Run/compound_call.c	lunit	file:object	20	static long double ld
+tests/Run/compound_call.c	lunit	file:object	27	static int vp
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
 tests/Run/compound_literal_lists.c	inside	inside	0	
 tests/Run/compound_literals.c	lunit	expr:compound-literal	11	initializer: (int){…} [int]
-tests/Run/compound_once.c	lunit	file:object	13	static long double aq
+tests/Run/compound_once.c	lunit	file:volatile	23	static volatile struct  {..} avb
 tests/Run/control.c	inside	inside	0	
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
@@ -33,8 +33,9 @@ tests/Run/discarded_no_value.c	inside	inside	0
 tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
 tests/Run/exit_negative.c	inside	inside	0	
 tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
-tests/Run/float_basic.c	lunit	expr:incdec-types	77	statement: a++
-tests/Run/float_constants.c	lunit	file:object	11	static int arr
+tests/Run/float_basic.c	inside	inside	0	
+tests/Run/float_constants.c	lunit	init:undefined-constant	0	d4
+tests/Run/float_limits.c	inside	inside	0	
 tests/Run/float_ops.c	inside	inside	0	
 tests/Run/float_steps.c	inside	inside	0	
 tests/Run/fp_consts.c	inside	inside	0	
@@ -46,7 +47,7 @@ tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : stru
 tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
 tests/Run/init_nested.c	inside	inside	0	
 tests/Run/init.c	inside	inside	0	
-tests/Run/long_double.c	lunit	file:object	15	static long double g
+tests/Run/long_double.c	lunit	fun:more-than-8-params	34	
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	lunit	ctx:initializer	55	a : safecc.C.IntKind.int*
@@ -184,12 +185,12 @@ tests/Run/reject/inline_param.c	elab	elab	0	line 2: a function specifier in a pa
 tests/Run/reject/inline_typedef.c	elab	elab	0	line 2: 'T' is declared with a function specifier and is not a function (C17 6.7.4p2) | lunit0: file:prototype line 2
 tests/Run/reject/label_twice.c	elab	elab	0	line 2: in function 'main': the label 'l' is defined twice (C17 6.8.1p3) | lunit0: unit:body-constraint line 0
 tests/Run/reject/ldbl_bitfield.c	elab	elab	0	line 2: a bit-field of type long double, not an integer type (C17 6.7.2.1p5) | lunit0: file:struct-definition line 2
-tests/Run/reject/ldbl_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and long double | lunit0: expr:floating-constant line 2
-tests/Run/reject/ldbl_mod.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types long double and int | lunit0: decl:other line 2
-tests/Run/reject/ldbl_pointer.c	elab	elab	0	line 2: in function 'main': a cast from int * to long double (C17 6.5.4p4) | lunit0: expr:cast-type-name line 2
-tests/Run/reject/ldbl_shift.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types int and long double | lunit0: expr:floating-constant line 2
+tests/Run/reject/ldbl_index.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and long double | lunit0: expr:index-types line 2
+tests/Run/reject/ldbl_mod.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types long double and int | lunit0: expr:binary-operand-types line 2
+tests/Run/reject/ldbl_pointer.c	elab	elab	0	line 2: in function 'main': a cast from int * to long double (C17 6.5.4p4) | lunit0: expr:cast-types line 2
+tests/Run/reject/ldbl_shift.c	elab	elab	0	line 2: in function 'main': an operator on integers has operands of the types int and long double | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/ldbl_specs.c	elab	elab	0	line 2: an invalid combination of type specifiers (C17 6.7.2p2) | lunit0: file:object line 2
-tests/Run/reject/ldbl_switch.c	elab	elab	0	line 2: in function 'main': the expression of a switch statement has type long double, not an integer type | lunit0: decl:other line 2
+tests/Run/reject/ldbl_switch.c	elab	elab	0	line 2: in function 'main': the expression of a switch statement has type long double, not an integer type | lunit0: ctx:switch line 2
 tests/Run/reject/linkage_extern_after.c	elab	elab	0	line 3: 'x' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
 tests/Run/reject/linkage_function.c	elab	elab	0	line 3: 'f' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
 tests/Run/reject/linkage_static_after.c	elab	elab	0	line 3: 'x' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
@@ -268,11 +269,11 @@ tests/Run/safe/const64.c	inside	inside	0
 tests/Run/safe/counted_struct.c	inside	inside	0	
 tests/Run/safe/counted.c	inside	inside	0	
 tests/Run/safe/floats_arrays.c	inside	inside	0	
-tests/Run/safe/floats_assign.c	lunit	expr:incdec-types	9	statement: c++
+tests/Run/safe/floats_assign.c	lunit	expr:assign-rvalue	22	statement: s.n *= <lit> [safecc.C.IntKind.int *= double]
 tests/Run/safe/floats_convert.c	inside	inside	0	
 tests/Run/safe/floats_first.c	inside	inside	0	
 tests/Run/safe/floats_newton.c	inside	inside	0	
-tests/Run/safe/floats_scopes.c	lunit	expr:incdec-types	23	condition: w[0]++
+tests/Run/safe/floats_scopes.c	inside	inside	0	
 tests/Run/safe/floats_special.c	inside	inside	0	
 tests/Run/safe/floats_structs.c	inside	inside	0	
 tests/Run/safe/gcd_fact.c	inside	inside	0	
@@ -321,7 +322,7 @@ tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0
 tests/Run/safe/reject/goto_into_block.c	inside	inside	0	
 tests/Run/safe/reject/goto_skip.c	inside	inside	0	
 tests/Run/safe/reject/goto_switch_label.c	inside	inside	0	
-tests/Run/safe/reject/long_double.c	lunit	decl:other	2	long double d
+tests/Run/safe/reject/long_double.c	inside	inside	0	
 tests/Run/safe/reject/no_return.c	inside	inside	0	
 tests/Run/safe/reject/null_counted.c	inside	inside	0	
 tests/Run/safe/reject/out_param_part.c	inside	inside	0	
@@ -365,7 +366,7 @@ tests/Run/safe/reject/unsequenced_bits_same.c	inside	inside	0
 tests/Run/safe/reject/unsequenced_bits.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_compound.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_float_index.c	inside	inside	0	
-tests/Run/safe/reject/unsequenced_float.c	lunit	expr:incdec-types	6	statement: x++
+tests/Run/safe/reject/unsequenced_float.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced.c	inside	inside	0	
 tests/Run/safe/reject/volatile.c	inside	inside	0	
 tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
@@ -425,6 +426,10 @@ tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.I
 tests/Run/trap/add.c	inside	inside	0	
 tests/Run/trap/div_min.c	inside	inside	0	
 tests/Run/trap/div_zero.c	inside	inside	0	
+tests/Run/trap/float_double_char.c	inside	inside	0	
+tests/Run/trap/float_ldouble_int.c	inside	inside	0	
+tests/Run/trap/float_ldouble_nan.c	inside	inside	0	
+tests/Run/trap/float_ldouble_unsigned.c	inside	inside	0	
 tests/Run/trap/incr.c	inside	inside	0	
 tests/Run/trap/llong_add_assign.c	inside	inside	0	
 tests/Run/trap/llong_add.c	inside	inside	0	

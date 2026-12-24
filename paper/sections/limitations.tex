@@ -35,9 +35,9 @@ and the limits found while writing this paper.
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
-\item \lean{long double} in the surface semantics (item~2; the functions that
-  compute it are proved, \cref{sec:fp}), and in the safe profile
-  (item~3).
+\item A few operations on floating types (item~2, \cref{sec:fp}), and
+  \lean{long double} in the safe profile (item~3). The run-time check of a
+  conversion from \lean{long double} to an integer type is tested only.
 \item The preprocessor, against a specification of §6.10 (item~5).
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
   lowering with run-time checks,
