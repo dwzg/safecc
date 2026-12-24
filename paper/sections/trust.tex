@@ -262,8 +262,8 @@ in it and compares: with the expected status, and, for programs that are
 undefined on purpose, with that.
 
 Of the \surfAll{} programs, \surfAgree{} agree on RV64, \surfOutside{} are outside
-the fragment and \surfSlow{} did not finish within a minute; the other
-\surfDiffer{} differ. Beside these, \surfApart{} small programs were written to
+the fragment and \surfSlow{} did not finish within a minute; \surfDiffer{}
+differ. In the first run, on 2026-12-23, four did. Beside these, \surfApart{} small programs were written to
 differ: each shows a place where the specification is not the standard. We had known most of the places where it gives
 undefined behaviour a meaning. We had not known that it found no meaning for
 \lean{sort.c} and \lean{malloc.c}, which it has now (\cref{sec:fragment}), nor for
