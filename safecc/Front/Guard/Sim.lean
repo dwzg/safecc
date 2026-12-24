@@ -997,6 +997,23 @@ theorem Rel.checkIx_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : M
     · exact .inr ⟨e, h3, h4, fun _ => hl⟩
   · exact .inr ⟨e, h1, goes_binop1 (goes_binop1 (goes_binop1 h2)), fun _ => hl⟩
 
+theorem Rel.checkRv_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {k : IntKind} {a b c : Expr}
+    (hl : loose = true) (hk : ctx.dm.isSigned k = true) (hp : pureT c = true) (hb : kindOf b = some k)
+    (hkc : k.isChar = false) (h : SimE loose ctx F n env m (.cv k) a b) :
+    SimE loose ctx F n env m .rv (checkedIx k a c) b := by
+  intro v m1 hc
+  rcases h v m1 hc with ⟨w, h1, h2⟩ | ⟨e, h1, h2, -⟩
+  · rcases goes_checkedAny H hk hp h1 with ⟨y, rfl, h3, h4⟩ | ⟨e, h3, h4⟩
+    · refine .inl ⟨_, h4, ?_⟩
+      obtain ⟨x, h5, h6⟩ := h2 y rfl
+      obtain rfl : y = x := by omega
+      rcases kindOf_val H.main n env b k hb m v m1 hc with ⟨x, rfl⟩ | ⟨h7, -⟩ | rfl
+      · cases h5; rfl
+      · rw [hkc] at h7; cases h7
+      · cases h5
+    · exact .inr ⟨e, h3, h4, fun _ => hl⟩
+  · exact .inr ⟨e, h1, goes_binop1 (goes_binop1 (goes_binop1 h2)), fun _ => hl⟩
+
 /-- `p != 0` for a pointer `p`. -/
 theorem goes_nonnull {ctx : Ctx Stmt} {env : C.Env} {a : Expr} {t : CType} {m m1 : Mem} {v : Value}
     (h : Goes (fun f => evalRv ctx env f a) m (.ok (v, m1))) :
@@ -1319,6 +1336,7 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     exact ⟨y, rfl, .inl rfl⟩
   | checkPtr => exact Rel.checkPtr_sim H
   | checkIx hl hk hp _ ih => exact Rel.checkIx_sim H hl hk hp ih
+  | checkRv hl hk hp hb hkc _ ih => exact Rel.checkRv_sim H hl hk hp hb hkc ih
   | checkSub hx hz hM hk h0 hN hcN hr => exact Rel.checkSub_sim H IH hg hx hz hM hk h0 hN hcN hr
   | @constIx k k' v hv =>
     apply Sim.succ

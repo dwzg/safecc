@@ -36,6 +36,12 @@ def fTy : FloatKind → CType
   | .double => .int .ullong
   | .longDouble => .composite .struct Elab.Fp.ldTag
 
+/-- The kind of the integers that hold the encodings of `float` and
+`double` (`fTy`). -/
+def fKind : FloatKind → IntKind
+  | .float => .uint
+  | _ => .ullong
+
 /-- The core value of a value of a floating type with the encoding `b`: an
 integer of the type that holds the encoding (`Elab.Fp.coreTy`), or its
 bytes. -/
@@ -48,10 +54,18 @@ def fltVal : FloatKind → Nat → Value
 (`Elab.arithConv`). -/
 def viaSigned (dm : DataModel) (i : IntKind) : Bool := dm.isSigned i || dm.width i < 64
 
+/-- The arguments for the conversion of the encoding `a` to the integer type
+`i`: it, and the limits of the encodings whose integral part the type has,
+without a sign and with one (§6.3.1.4p1). -/
+def limArgs (dm : DataModel) (k : FloatKind) (i : IntKind) (a : Nat) : List Int :=
+  [(a : Int), (Elab.Fp.limPos (fmtOf k) (dm.isSigned i) (dm.width i) : Int),
+    (Elab.Fp.limNeg (fmtOf k) (dm.isSigned i) (dm.width i) : Int)]
+
 /-- The call that the elaborator makes for an operation: the function, its
 type, and the arguments, integers or encodings; `none` for negation in
 `float` and `double`, which is an operator on the encoding, and for a
-conversion of a type to itself, which is none. -/
+conversion of a type to itself, which is none. A conversion of a `float` or a
+`double` to an integer type takes the limits of the type too (`limArgs`). -/
 def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType × List Int)
   | .arith op k a b => some (op.name ++ fSize k, fTy k, [fTy k, fTy k], [a, b])
   | .cmp op k a b => some (cmpName op ++ fSize k, .int .int, [fTy k, fTy k], [a, b])
@@ -62,9 +76,12 @@ def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType 
   | .ofInt i k x =>
     if dm.isSigned i then some ("i2" ++ fLetter k, fTy k, [.int .llong], [x])
     else some ("u2" ++ fLetter k, fTy k, [.int .ullong], [x])
+  | .toInt .longDouble i a =>
+    if viaSigned dm i then some ("q2i", .int .llong, [fTy .longDouble], [a])
+    else some ("q2u", .int .ullong, [fTy .longDouble], [a])
   | .toInt k i a =>
-    if viaSigned dm i then some (fLetter k ++ "2i", .int .llong, [fTy k], [a])
-    else some (fLetter k ++ "2u", .int .ullong, [fTy k], [a])
+    if viaSigned dm i then some (fLetter k ++ "2ic", .int .llong, [fTy k, fTy k, fTy k], limArgs dm k i a)
+    else some (fLetter k ++ "2uc", .int .ullong, [fTy k, fTy k, fTy k], limArgs dm k i a)
 
 /-- The integer `v` as an argument of the type `t`: for a type that is not
 an integer type it is the encoding of a `long double`. -/

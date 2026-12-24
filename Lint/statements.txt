@@ -98,6 +98,7 @@ theorem safecc.Safe.elabUnit_compileChecked_exit_src
 theorem safecc.Safe.elabUnit_compileBounded
 theorem safecc.Safe.elabUnit_compileBounded_init
 theorem safecc.Safe.driver_compileBounded_fp
+theorem safecc.Safe.driver_compileChecked_src
 theorem safecc.Safe.driver_compileSafe_src
 theorem safecc.Safe.driver_compileBounded_src
 theorem safecc.Front.Guard.runMain_rel

@@ -1289,7 +1289,7 @@ null pointer (stage 17); the check finds that they are out-parameters
   (§6.3.1.4p1), and for an infinity and a NaN. (Annex F, §F.4, has an
   unspecified value there; safecc does not define `__STDC_IEC_559__`.) The
   core program did not show it: it is a call of a function that returns
-  some integer. For the profile, and for `--checked` without it, the
+  some integer. The
   elaborator now calls another function (`f2ic`, `d2ic`, `f2uc`, `d2uc`)
   with the limits of the type the value is converted to, which divides by
   zero where the value is outside them, before it converts. So the checked
@@ -1297,10 +1297,9 @@ null pointer (stage 17); the check finds that they are out-parameters
   overflow. The limits are encodings: the bits of a value without its sign
   are in the order of the magnitudes, so the test is one comparison of
   integers with a constant, and a NaN and an infinity are above every
-  limit. That the functions do this is proved (`fp_checked`).
-- **A constant** operand whose value fits is converted at translation or
-  by the function without the test, like an index that is a constant
-  inside the array.
+  limit. That the functions do this is proved (`fp_checked`). The plain
+  compiler calls them too (stage 32): the behaviour is undefined there.
+- **A constant** operand whose value fits is converted at translation.
 - **Sequencing** (stage 26). An operator is a call in the core program,
   `x++ * y` is `mul64(x++, y)`: the source has no call there and so no
   sequence point before it (`ownFun`), or `x = x++ * 2` would be accepted.
@@ -1436,6 +1435,16 @@ start-up depends only on the types, the objects of static storage duration
 and the names of the functions. The frames are those of the executable that
 was compiled, that of the checked program.
 
+**Floating types.** The conversions to integer types were checked with
+`--safe` and `--checked` only, by a call of another function (stage 31), so
+the two programs had different functions, and so other addresses. The
+elaborator now calls that function in every program, where the behaviour is
+undefined anyway if the check fires (§6.3.1.4p1). Its theorems speak of the
+checked function (`Sem.FOp.callOf`, `Sem.call_fpRun`), and the comparison
+finds the same calls on both sides. So the theorem from the source holds for
+`--checked` with these conversions as well
+(`Safe.driver_compileChecked_src`).
+
 ### The theorems
 
 `Safe.driver_compileSafe_src` is the theorem for `safecc --safe`, with the
@@ -1446,9 +1455,9 @@ two theorems the program has, or that it has none. The trace of a run that a
 check ends is not described: that it is a beginning of the accesses of `main`
 would need the memory at the error, which the interpreter does not give.
 
-Of the 95 programs of `tests/Run/safe` in the profile 88 are related, and 61
-have only sure checks; all 7 programs of `tests/Heldout` that are in the
-profile are related, and 5 have only sure checks.
+Of the 95 programs of `tests/Run/safe` in the profile on RV64 88 are related,
+and 61 have only sure checks; on RV32 it is 87 and 60 of 94. The two programs of
+`tests/Heldout` in the profile are related, and have a check that is not sure.
 
 ### What is left out
 
@@ -1459,9 +1468,7 @@ value that a function returns (`tempMember`), and places for structure
 values. For a program with one of these the comparison fails, and there is no
 theorem from the source. It fails too where a count of a character type is
 passed from an object: a value of a character type can carry a byte of
-another object, and the check takes only the number. The conversions from
-floating to integer types call other functions with the checks than without
-them; they need the theorems of the elaborator for the checked conversions.
+another object, and the check takes only the number.
 A file at a time: the surface semantics is of one translation unit.
 
 ## The proof

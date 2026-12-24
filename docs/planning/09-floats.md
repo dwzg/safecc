@@ -211,9 +211,12 @@ elaborator.
 The functions are in the safe profile, so that the theorem of the profile
 holds for the programs that use them
 (`07-safe-profile.md`, stage 31). `unpack` checks that its pointers are not
-null for that, in every program. For the profile the elaborator checks the
-conversions to integer types (`Elab.fpChecks`, `Front.Fp.fp_checked`). The
-functions for `long double` are not in the profile.
+null for that, in every program. The conversions to integer types divide by
+zero where the type does not have the value (`Elab.arithConvC`,
+`Front.Fp.fp_checked`), in every program too: the behaviour is undefined
+there, so the plain compiler is free to, and there is one set of functions
+and one proof. It costs two comparisons and a division in each conversion.
+The functions for `long double` are not in the profile.
 
 ## What the fragment will cover
 
