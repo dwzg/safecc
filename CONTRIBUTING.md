@@ -105,12 +105,19 @@ checks that the check catches planted changes; CI runs both.
 
 ### Mutation check (before a release)
 
-`scripts/check-mutants.sh` copies the repository to a scratch directory,
-plants deliberate bugs in the elaborator one at a time, and requires the
-proofs to fail to build for each. A mutant whose proofs still build is a
-gap in the theorems: report it, never hide it. It takes long, so it is
-not part of `scripts/ci.sh`; run it before publishing results and before
-a release.
+`scripts/check-mutants.sh` plants the bugs of `scripts/mutants.txt`, one
+at a time, in a copy of the repository, and asks of each whether the proofs
+still build and whether the tests notice it (`--help` says how). There are
+mutants of the elaborator, of the back end, and of the specification
+together with the compiler that follows it. A mutant of the elaborator or
+the back end whose proofs still build is a gap in the theorems, and a
+mutant that no test notices is a gap in the tests: report it, never hide
+it. All of them take many hours, so the run is not part of `scripts/ci.sh`;
+run it before publishing results and before a release, with
+`--record paper/data/mutants.tsv`. A run can be cut into parts: name the
+mutants, or give `--kind`, `--proofs` or `--tests`. After a change of a
+line that a mutant changes, `--check` says that it no longer applies:
+update the mutant.
 
 ### Independent check of the proofs (before a release)
 

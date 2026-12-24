@@ -217,10 +217,40 @@ run (a2561af, 2026-12-21): floating types were outside the fragment then,
 the function for the subtraction was proved (\cref{sec:fp}), but no theorem
 said with which operands the elaborator calls it. A caught mutant is weaker
 evidence than a survivor: the proofs also fail to build after many changes
-that would be correct. And the mutants change the elaborator alone; a fault
-that the semantics shares with it (\cref{sec:notfound}) is not among them.
-The check is not part of CI, because each mutant rebuilds the proofs of the
-front end; it is run before publication.
+that would be correct. The check is not part of CI, because a run takes
+hours; it is run before publication.
+
+\paragraph{Mutants of the back end.} The same script plants
+\mutantsBackAll{} bugs in the passes, the instruction encoder, the ELF
+writer, the 64-bit and floating-point functions and the functions that
+replace others in the compiled compiler, and runs the tests on each as well.
+The proofs caught \mutantsBackCaught{}, usually within seconds, in the lemma
+about the function that was changed. \mutantsBackSurvived{} survived. One
+makes the allocator forget which temporaries live across a call: its result
+is checked, so the compiler rejects programs instead of miscompiling them,
+and that a program is accepted is not what the theorems say. The other two
+misalign the copies of structures, which no proof excludes, because the model
+of the machine performs misaligned accesses (\cref{sec:backend}); QEMU does
+too, so only a test that inspects the addresses sees them, and we had to
+extend it for one of the two. The tests caught \mutantsBackTested{}. The
+others, all caught by the proofs, change no executable of our test programs:
+they weaken a check whose input is right, or a case that does not arise.
+
+\paragraph{Mutants of the specification.} What no theorem can say is that
+the specification is the standard (\cref{sec:notfound}). So we also planted
+\mutantsSpecAll{} bugs in the specification, with the same bug in the
+elaborator or the compiler where these have a definition of their own.
+Under \mutantsSpecSurvived{} of them every proof still builds: the wrong
+common type of \lean{long} and \lean{unsigned int}, the use of a dangling
+pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
+decimal constant, a floating constant cut off instead of rounded, and
+\lean{i + i++} without undefined behaviour. The proofs do fail to build for
+the other \mutantsSpecCaught{}, but in a lemma about the changed
+definition, often one that is still true or that merely restates it; that
+is luck, not a guarantee. Here the tests count, and they catch
+\mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
+constant, and only a unit test of the memory model caught an access through
+a misaligned pointer; each now has a program that shows it.
 
 \paragraph{A second checker.}\label{sec:recheck} Lean's kernel is a program,
 and a fault in it could let a wrong proof pass.
