@@ -1186,7 +1186,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      floating operation makes some 65 allocations, and its memory is
      quadratic in their number (stage 6): 400 operations take a minute
      and a half. So the programs of `tests/Run` with floating point are
-     small, and the tables are in `tests/Exec`.
+     small, and the tables are in `tests/Exec`. The evaluator of the
+     surface semantics does not have this problem any more
+     ([09-floats.md](09-floats.md), "The storage, computed").
 
 ## Order of work
 

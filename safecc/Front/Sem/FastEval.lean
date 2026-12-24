@@ -73,7 +73,7 @@ storage duration means (`PEnv.call`), of which there is none (§6.7.9p4). -/
 def nocall : String → List SV → FMem → Except Err (Option SV × FMem) := fun _ _ _ => .error .unseq
 
 section
-variable (callF : String → List SV → FMem → Except Err (Option SV × FMem))
+variable (fstF : FStore) (callF : String → List SV → FMem → Except Err (Option SV × FMem))
 
 mutual
 /-- `Sem.evalX`, on an `FMem`. -/
@@ -86,7 +86,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
       | some _, _ => .error .stuck
       | none, none => .ok (.ok .normal m)
       | none, some e =>
-        match peff dm σ callF m e with
+        match peff dm σ fstF callF m e with
         | .ok m' => .ok (.ok .normal m')
         | .error x => .ok (lofErr x)
     | .break => if t.isSome then .error .stuck else .ok (.ok .brk m)
@@ -97,14 +97,14 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
       | some _, _ => .error .stuck
       | none, none => .ok (.jump (.ret none) m)
       | none, some e =>
-        match ptrConvRun dm (σ.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ callF m e) m with
+        match ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ fstF callF m e) m with
         | .ok (v, m', _) => .ok (.jump (.ret (some (σ.ret, retConv dm σ.ret v))) m')
         | .error x => .ok (lofErr x)
     | .ifThen c b =>
       match t with
       | some t => if hasL dm σ t b then evalR n σ m b (some t) else .error .stuck
       | none =>
-        match pcval dm σ callF m c with
+        match pcval dm σ fstF callF m c with
         | .error x => .ok (lofErr x)
         | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else evalR n σ m1 b none
     | .ifElse c a b =>
@@ -112,7 +112,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
       | some t =>
         if hasL dm σ t a then evalR n σ m a (some t) else evalR n (tagsS dm σ a) m b (some t)
       | none =>
-        match pcval dm σ callF m c with
+        match pcval dm σ fstF callF m c with
         | .error x => .ok (lofErr x)
         | .ok (x, m1) => if x = 0 then evalR n (tagsS dm σ a) m1 b none else evalR n σ m1 a none
     | .while c b =>
@@ -124,7 +124,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
         | .ok (.ok _ m') => evalX n σ m' (.while c b) none
         | .ok r => .ok r
       | none =>
-        match pcval dm σ callF m c with
+        match pcval dm σ fstF callF m c with
         | .error x => .ok (lofErr x)
         | .ok (x, m1) =>
           if x = 0 then .ok (.ok .normal m1)
@@ -139,7 +139,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
       | .error h => .error h
       | .ok (.ok .brk m') => .ok (.ok .normal m')
       | .ok (.ok _ m') =>
-        match pcval dm (tagsS dm σ b) callF m' c with
+        match pcval dm (tagsS dm σ b) fstF callF m' c with
         | .error x => .ok (lofErr x)
         | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else evalX n σ m1 (.doWhile b c) none
       | .ok r => .ok r
@@ -147,7 +147,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
       match t with
       | some t => evalX n σ m (.for none c st b) (some t)
       | none =>
-        match peff dm σ callF m i with
+        match peff dm σ fstF callF m i with
         | .ok m1 => evalX n σ m1 (.for none c st b) none
         | .error x => .ok (lofErr x)
     | .for none c st b =>
@@ -157,12 +157,12 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
         | .error h => .error h
         | .ok (.ok .brk m') => .ok (.ok .normal m')
         | .ok (.ok _ m') =>
-          match stepv (peff dm σ callF) m' st with
+          match stepv (peff dm σ fstF callF) m' st with
           | .error y => .ok (lofErr y)
           | .ok m'' => evalX n σ m'' (.for none c st b) none
         | .ok r => .ok r
       | none =>
-        match condv (pcval dm σ callF) m c with
+        match condv (pcval dm σ fstF callF) m c with
         | .error x => .ok (lofErr x)
         | .ok (x, m1) =>
           if x = 0 then .ok (.ok .normal m1)
@@ -171,7 +171,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
             | .error h => .error h
             | .ok (.ok .brk m') => .ok (.ok .normal m')
             | .ok (.ok _ m') =>
-              match stepv (peff dm σ callF) m' st with
+              match stepv (peff dm σ fstF callF) m' st with
               | .error y => .ok (lofErr y)
               | .ok m'' => evalX n σ m'' (.for none c st b) none
             | .ok r => .ok r
@@ -203,7 +203,7 @@ def evalX : Nat → PEnv → FMem → Ast.Stmt → Option Tgt → Except Halt Re
         | .ok r => .ok (brkN r)
       | some _ => .error .stuck
       | none =>
-        match pcval dm σ callF m c with
+        match pcval dm σ fstF callF m c with
         | .error x => .ok (lofErr x)
         | .ok (x, m1) =>
           match swKind dm σ c with
@@ -265,7 +265,7 @@ def evalI : Nat → PEnv → List Pointer → FMem → List Ast.BlockItem → Op
               | .error u => .ok (.ub u)
               | .ok m1 => evalIR n (σ.bind x (.obj ty c p)) ps m1 rest none
             | some i =>
-              match linitD dm (σ.bind x (.obj ty c p)) callF m x
+              match linitD dm (σ.bind x (.obj ty c p)) fstF callF m x
                   (ldim dm (σ.ecsIn x) σ.tags σ.bits ty (some i)) p i with
               | .error u => .ok (lofErr u)
               | .ok m1 =>
@@ -303,6 +303,8 @@ def evalIR : Nat → PEnv → List Pointer → FMem → List Ast.BlockItem → O
 end
 end
 
+variable (fstF : FStore)
+
 /-- `Sem.evalCall`, on an `FMem`. -/
 def evalCall (P : LProg) (call : String → List SV → Mem → Except Err (Option SV × Mem))
     (callF : String → List SV → FMem → Except Err (Option SV × FMem)) (fuel : Nat)
@@ -314,7 +316,7 @@ def evalCall (P : LProg) (call : String → List SV → Mem → Except Err (Opti
       match lstores dm f.σ (f.params.map (·.2)) ps vs m1 with
       | .error u => .error (.err (.ub u))
       | .ok m2 =>
-        match evalR dm callF fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
+        match evalR dm fstF callF fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
         | .error h => .error (.halt h)
         | .ok (.jump (.ret (some (t, w))) m3) =>
           if f.ret ≠ .void ∧ t = f.ret then
@@ -343,7 +345,7 @@ def evalCalls (P : LProg) (bad : Halt → Err) (fuel : Nat) :
     match P.funs g with
     | none => .error (bad .stuck)
     | some f =>
-      match evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls P bad fuel d) fuel g f vs m with
+      match evalCall dm fstF P (Sem.evalCalls dm P bad fuel d) (evalCalls P bad fuel d) fuel g f vs m with
       | .ok r => .ok r
       | .error (.err e) => .error e
       | .error (.halt h) => .error (bad h)
@@ -356,12 +358,12 @@ def evalMain (P : LProg) (bad : Halt → Err) (fuel d : Nat) (argv : Pointer) (m
   | some f =>
     match f.params with
     | [] =>
-      match evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel "main" f [] m with
+      match evalCall dm fstF P (Sem.evalCalls dm P bad fuel d) (evalCalls dm fstF P bad fuel d) fuel "main" f [] m with
       | .ok (some v, m') => .ok (v, m')
       | .ok (none, _) => .error (.halt .stuck)
       | .error e => .error e
     | _ :: _ =>
-      match evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel "main" f [.int 0, .ptr argv]
+      match evalCall dm fstF P (Sem.evalCalls dm P bad fuel d) (evalCalls dm fstF P bad fuel d) fuel "main" f [.int 0, .ptr argv]
           (m.withFrames (m.frames + P.startFrame)) with
       | .ok (some v, m1) => .ok (v, (m1.withFrames (m1.frames - P.startFrame)))
       | .ok (none, _) => .error (.halt .stuck)
@@ -370,19 +372,19 @@ def evalMain (P : LProg) (bad : Halt → Err) (fuel d : Nat) (argv : Pointer) (m
 /-- `Sem.evalFrom`, on an `FMem`. -/
 def evalFrom (P : LProg) (bad : Halt → Err) (fuel d : Nat) (ptrs : String → Pointer) (m0 : FMem) :
     Except Why (SV × FMem) :=
-  match linitObjs dm nocall ptrs P.objs m0 with
+  match linitObjs dm .no nocall ptrs P.objs m0 with
   | .error e => .error (.err e)
-  | .ok m1 => evalMain dm P bad fuel d (ptrs ".argv") (lprotect ptrs P.objs m1)
+  | .ok m1 => evalMain dm fstF P bad fuel d (ptrs ".argv") (lprotect ptrs P.objs m1)
 
 /-- `Sem.evalProg`, on an `FMem`. -/
 def evalProg (P : LProg) (fuel d : Nat) (ptrs : String → Pointer) (m0 : FMem) :
     Except Why (SV × FMem) :=
-  match evalFrom dm P (fun _ => .room) fuel d ptrs m0 with
+  match evalFrom dm fstF P (fun _ => .room) fuel d ptrs m0 with
   | .error (.err .room) =>
-    match evalFrom dm P (fun h => if h = .fuel then .unseq else .room) fuel d ptrs m0 with
+    match evalFrom dm fstF P (fun h => if h = .fuel then .unseq else .room) fuel d ptrs m0 with
     | .error (.err .unseq) => .error (.halt .fuel)
     | _ =>
-      match evalFrom dm P (fun h => if h = .stuck then .unseq else .room) fuel d ptrs m0 with
+      match evalFrom dm fstF P (fun h => if h = .stuck then .unseq else .room) fuel d ptrs m0 with
       | .error (.err .unseq) => .error (.halt .stuck)
       | _ => .error (.err .room)
   | r => r

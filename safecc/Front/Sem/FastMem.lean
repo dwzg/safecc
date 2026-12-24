@@ -560,29 +560,161 @@ Powers of two of 64 bits and more are no machine integers, so the
 definitions of the conversions compute with large numbers even where the
 value is small. -/
 
-/-- `DataModel.convert`: a value from 0 to 127 is one of every integer type but
-`_Bool`. -/
+/-- `2 ^ n`, computed before for the widths of 64-bit types. -/
+def pow2 (n : Nat) : Int := if n = 64 then 18446744073709551616 else (2 : Int) ^ n
+
+theorem pow2_eq (n : Nat) : pow2 n = (2 : Int) ^ n := by
+  unfold pow2
+  split
+  · rename_i h; subst h; rfl
+  · rfl
+
+/-- `DataModel.minValue`, computed before for the widths of the wide types. -/
+def minValueFast (dm : DataModel) (k : IntKind) : Int :=
+  if dm.isSigned k then
+    if dm.width k = 64 then -9223372036854775808 else if dm.width k = 32 then -2147483648 else -(2 : Int) ^ (dm.width k - 1)
+  else 0
+
+/-- `DataModel.maxValue`, in the same way. -/
+def maxValueFast (dm : DataModel) (k : IntKind) : Int :=
+  if dm.isSigned k then
+    if dm.width k = 64 then 9223372036854775807 else if dm.width k = 32 then 2147483647
+    else (2 : Int) ^ (dm.width k - 1) - 1
+  else if dm.width k = 64 then 18446744073709551615 else if dm.width k = 32 then 4294967295
+  else (2 : Int) ^ dm.width k - 1
+
+@[csimp] theorem minValue_eq_fast : @DataModel.minValue = @minValueFast := by
+  funext dm k
+  unfold DataModel.minValue minValueFast
+  split
+  · split
+    · rename_i h; rw [h]; rfl
+    · split
+      · rename_i h; rw [h]; rfl
+      · rfl
+  · rfl
+
+@[csimp] theorem maxValue_eq_fast : @DataModel.maxValue = @maxValueFast := by
+  funext dm k
+  unfold DataModel.maxValue maxValueFast
+  split
+  all_goals
+    split
+    · rename_i h; rw [h]; rfl
+    · split
+      · rename_i h; rw [h]; rfl
+      · rfl
+
+/-- `DataModel.inRange`: a value from 0 to 2^31 - 1 is one of every type of 32
+bits or more. -/
+def inRangeFast (dm : DataModel) (k : IntKind) (v : Int) : Bool :=
+  (decide (0 ≤ v) && decide (v < 2147483648) && decide (32 ≤ dm.width k)) ||
+    (decide (minValueFast dm k ≤ v) && decide (v ≤ maxValueFast dm k))
+
+theorem inRangeFast_eq (dm : DataModel) (k : IntKind) (v : Int) : (inRangeFast dm k v = true) = dm.inRange k v := by
+  simp only [inRangeFast, DataModel.inRange, minValue_eq_fast, maxValue_eq_fast, Bool.and_eq_true, Bool.or_eq_true,
+    decide_eq_true_eq, eq_iff_iff]
+  refine ⟨fun h => ?_, .inr⟩
+  rcases h with ⟨⟨h0, h1⟩, h2⟩ | h
+  rotate_left
+  · exact h
+  rw [← minValue_eq_fast, ← maxValue_eq_fast]
+  have hp : 2 ^ 31 ≤ 2 ^ (dm.width k - 1) := Nat.pow_le_pow_right (n := 2) (by decide) (by omega)
+  have hq : 2 ^ 31 ≤ 2 ^ dm.width k := Nat.pow_le_pow_right (n := 2) (by decide) (by omega)
+  have hc : ∀ n, (2 : Int) ^ n = ((2 ^ n : Nat) : Int) := fun n => by simp
+  simp only [DataModel.minValue, DataModel.maxValue, hc]
+  generalize 2 ^ (dm.width k - 1) = a at hp ⊢
+  generalize 2 ^ dm.width k = b at hq ⊢
+  split <;> constructor <;> omega
+
+/-- `DataModel.convert`: a value of the type is not changed. -/
 def convertFast (dm : DataModel) (k : IntKind) (v : Int) : Int :=
-  if 0 ≤ v ∧ v < 128 ∧ 8 ≤ dm.width k then v else dm.convert k v
+  if inRangeFast dm k v && decide (0 < dm.width k) then v
+  else if k != .bool && !dm.isSigned k then v % pow2 (dm.width k)
+  else dm.convert k v
 
 theorem convertFast_eq (dm : DataModel) (k : IntKind) (v : Int) : convertFast dm k v = dm.convert k v := by
   unfold convertFast
   split
   · rename_i h
-    obtain ⟨h0, h1, h2⟩ := h
-    have hb : k ≠ .bool := by rintro rfl; exact absurd h2 (by show ¬ 8 ≤ 1; decide)
-    have hp : 256 ≤ 2 ^ dm.width k := Nat.pow_le_pow_right (n := 2) (i := 8) (by decide) h2
-    have hc : (2 : Int) ^ dm.width k = ((2 ^ dm.width k : Nat) : Int) := by simp
-    unfold DataModel.convert
-    simp only [hb, ite_false, hc]
-    generalize 2 ^ dm.width k = w at hp ⊢
-    split
-    · rw [Int.bmod_eq_of_le] <;> omega
-    · rw [Int.emod_eq_of_lt h0 (by omega)]
-  · rfl
+    rw [Bool.and_eq_true, inRangeFast_eq, decide_eq_true_eq] at h
+    exact (dm.convert_of_inRange k v h.2 h.1).symm
+  · split
+    · rename_i h
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true'] at h
+      simp [DataModel.convert, h.1, h.2, pow2_eq]
+    · rfl
 
 @[csimp] theorem convert_eq_fast : @DataModel.convert = @convertFast := by
   funext dm k v; exact (convertFast_eq dm k v).symm
+
+/-- `DataModel.wrapOrOverflow`. -/
+def wrapFast (dm : DataModel) (k : IntKind) (r : Int) : Except UB Int :=
+  if dm.isSigned k then if inRangeFast dm k r then .ok r else .error .signedOverflow
+  else .ok (convertFast dm k r)
+
+theorem wrapFast_eq (dm : DataModel) (k : IntKind) (r : Int) : wrapFast dm k r = dm.wrapOrOverflow k r := by
+  simp only [wrapFast, DataModel.wrapOrOverflow, convertFast_eq, inRangeFast_eq, decide_eq_true_eq]
+
+/-- `DataModel.arith`, for the operators that the functions for floating-point
+arithmetic use most. The bits of two values of an unsigned type are those of the
+numbers. -/
+def arithFast (dm : DataModel) (op : DataModel.ArithOp) (k : IntKind) (a b : Int) : Except UB Int :=
+  match op with
+  | .add => wrapFast dm k (a + b)
+  | .sub => wrapFast dm k (a - b)
+  | .mul => wrapFast dm k (a * b)
+  | .shl =>
+    if b < 0 ∨ dm.width k ≤ b then .error .shiftCount
+    else if dm.isSigned k then
+      if 0 ≤ a ∧ inRangeFast dm k (a * 2 ^ b.toNat) = true then .ok (a * 2 ^ b.toNat) else .error .shiftOverflow
+    else .ok (convertFast dm k (a * 2 ^ b.toNat))
+  | .band =>
+    if !dm.isSigned k && inRangeFast dm k a && inRangeFast dm k b then .ok ((a.toNat &&& b.toNat : Nat) : Int)
+    else dm.arith .band k a b
+  | .bor =>
+    if !dm.isSigned k && inRangeFast dm k a && inRangeFast dm k b then .ok ((a.toNat ||| b.toNat : Nat) : Int)
+    else dm.arith .bor k a b
+  | op => dm.arith op k a b
+
+/-- The bits of a value of an unsigned type. -/
+theorem toBits_nat {dm : DataModel} {k : IntKind} {a : Int} (hs : dm.isSigned k = false) (h : dm.inRange k a) :
+    (dm.toBits k a).toNat = a.toNat := by
+  simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, hs, Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨n, rfl⟩ := Int.eq_ofNat_of_zero_le h.1
+  have hn : n < 2 ^ dm.width k := by
+    have := h.2
+    have hc : (2 : Int) ^ dm.width k = ((2 ^ dm.width k : Nat) : Int) := by simp
+    omega
+  simp [DataModel.toBits, BitVec.toNat_ofInt, Nat.mod_eq_of_lt hn]
+
+theorem arithFast_eq (dm : DataModel) (op : DataModel.ArithOp) (k : IntKind) (a b : Int) :
+    arithFast dm op k a b = dm.arith op k a b := by
+  cases op
+  case add => simp only [arithFast, DataModel.arith, wrapFast_eq]
+  case sub => simp only [arithFast, DataModel.arith, wrapFast_eq]
+  case mul => simp only [arithFast, DataModel.arith, wrapFast_eq]
+  case shl => simp only [arithFast, DataModel.arith, convertFast_eq, inRangeFast_eq, decide_eq_true_eq]
+  case band =>
+    simp only [arithFast]
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, Bool.not_eq_true', inRangeFast_eq] at h
+      simp only [DataModel.arith, DataModel.ofBits, h.1.1, Bool.false_eq_true, ↓reduceIte, BitVec.toNat_and,
+        toBits_nat h.1.1 h.1.2, toBits_nat h.1.1 h.2]
+    · rfl
+  case bor =>
+    simp only [arithFast]
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, Bool.not_eq_true', inRangeFast_eq] at h
+      simp only [DataModel.arith, DataModel.ofBits, h.1.1, Bool.false_eq_true, ↓reduceIte, BitVec.toNat_or,
+        toBits_nat h.1.1 h.1.2, toBits_nat h.1.1 h.2]
+    · rfl
+  all_goals rfl
+
+@[csimp] theorem arith_eq_fast : @DataModel.arith = @arithFast := by
+  funext dm op k a b; exact (arithFast_eq dm op k a b).symm
 
 theorem leBytes_low : ∀ (n v : Nat), Mem.leBytes n (v % 256 ^ n) = Mem.leBytes n v
   | 0, _ => rfl

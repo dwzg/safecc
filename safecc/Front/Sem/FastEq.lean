@@ -51,7 +51,8 @@ theorem mapM' {ε α β γ : Type} {c : β → γ} {x : Except ε α} {f : α �
 abbrev Sim {α β : Type} (rF : FMem → Except Err (α × FMem × β)) (r : Mem → Except Err (α × Mem × β)) : Prop :=
   ∀ m, (rF m).map c3 = r m.mem
 
-variable {dm : DataModel} {σ : PEnv} {c : String → List SV → FMem → Except Err (Option SV × FMem)}
+variable {dm : DataModel} {σ : PEnv} {fs : FStore} [hfs : StEq fs σ.fst]
+  {c : String → List SV → FMem → Except Err (Option SV × FMem)}
 
 /-! ## The accesses -/
 
@@ -229,35 +230,38 @@ theorem qvupd_eq {rF r sF s} (st : Option Pointer) (k : IntKind) (aop : DataMode
   bindM (h' m) fun ⟨_, _, _⟩ => bindM (keepInt_eq ..) fun m2 => bindM (h m2) fun ⟨_, m3, _⟩ =>
     qstore_eq _ _ (fun _ => rfl) (fun _ => rfl) (fun _ _ _ => vupd_eq ..) m3
 
-theorem runOp_eq (st : FpStore) (o : FOp) (m : FMem) : (runOp dm st o m).map c2 = Sem.runOp dm st o m.mem := by
+theorem runOp_eq (f : FStore) {st : FpStore} [h : StEq f st] (o : FOp) (m : FMem) :
+    (runOp dm f o m).map c2 = Sem.runOp dm st o m.mem := by
+  have h := h.eq o m
   unfold runOp Sem.runOp fpRun
   cases o.val dm with
   | none => rfl
   | some v =>
     dsimp only
-    cases st o m.mem with
-    | none => rfl
-    | some as => simp only [Except.map, c2, FMem.leave_eq]
+    rcases hf : f o m with _ | m' <;> rcases hs : st o m.mem with _ | as <;> rw [hf, hs] at h <;>
+      simp only [Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq] at h
+    · rfl
+    · simp only [Except.map, c2, h]
 
-theorem fpConv_eq {rF r} (st : FpStore) (t vt : CType) (h : Sim rF r) :
-    Sim (fpConv dm st t vt rF) (Sem.fpConv dm st t vt r) := fun m => by
+theorem fpConv_eq {rF r} (f : FStore) {st : FpStore} [StEq f st] (t vt : CType) (h : Sim rF r) :
+    Sim (fpConv dm f t vt rF) (Sem.fpConv dm st t vt r) := fun m => by
   refine bindM (h m) fun ⟨v, m1, f⟩ => ?_
   dsimp only
   cases convOp t (v.cst vt) with
   | some o => exact bindM (runOp_eq ..) fun _ => rfl
   | none => rfl
 
-theorem fpBin_eq {rF r sF s} (st s1 s2 : FpStore) (k : FloatKind) (op : Nat → Nat → FOp) (t1 t2 : CType)
+theorem fpBin_eq {rF r sF s} (f f1 f2 : FStore) {st s1 s2 : FpStore} [StEq f st] [StEq f1 s1] [StEq f2 s2] (k : FloatKind) (op : Nat → Nat → FOp) (t1 t2 : CType)
     (h : Sim rF r) (h' : Sim sF s) :
-    Sim (fpBin dm st s1 s2 k op t1 t2 rF sF) (Sem.fpBin dm st s1 s2 k op t1 t2 r s) := fun m => by
+    Sim (fpBin dm f f1 f2 k op t1 t2 rF sF) (Sem.fpBin dm st s1 s2 k op t1 t2 r s) := fun m => by
   refine bindM (fpConv_eq _ _ _ h m) fun ⟨v1, m1, f1⟩ => bindM (fpConv_eq _ _ _ h' m1) fun ⟨v2, m2, f2⟩ => ?_
   dsimp only
   split
   · rfl
   · exact bindM (runOp_eq ..) fun _ => rfl
 
-theorem fpUn_eq {rF r} (st : FpStore) (op : Nat → FOp) (h : Sim rF r) :
-    Sim (fpUn dm st op rF) (Sem.fpUn dm st op r) := fun m =>
+theorem fpUn_eq {rF r} (f : FStore) {st : FpStore} [StEq f st] (op : Nat → FOp) (h : Sim rF r) :
+    Sim (fpUn dm f op rF) (Sem.fpUn dm st op r) := fun m =>
   bindM (h m) fun _ => bindM (runOp_eq ..) fun _ => rfl
 
 /-! ## Calls -/
@@ -320,7 +324,7 @@ theorem callRun_eq (hc : CallsEq c σ.call) (f : Ast.Expr) (k : Option Cl) {FF F
 /-! ## Conversions -/
 
 theorem ptrConvRun_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
-    Sim (ptrConvRun dm σ t k rF) (Sem.ptrConvRun dm σ t k r) := by
+    Sim (ptrConvRun dm σ fs t k rF) (Sem.ptrConvRun dm σ t k r) := by
   unfold ptrConvRun Sem.ptrConvRun
   cases t <;> cases k.map Cl.vt <;> try (first | exact h | exact qnumFor_eq _ h)
   all_goals rename_i a <;> cases a <;> try (first | exact h | exact qnumFor_eq _ h)
@@ -332,8 +336,8 @@ theorem ptrConvRun_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
        · first | exact h | exact fpConv_eq _ _ _ (qnum_eq h)
        · first | exact h | exact qmap_eq h fun _ _ => pconv_eq ..)
 
-theorem qtest_eq (st : FpStore) (k : Option Cl) {rF r} (h : Sim rF r) :
-    Sim (qtest dm st k rF) (Sem.qtest dm st k r) := by
+theorem qtest_eq (f : FStore) {st : FpStore} [StEq f st] (k : Option Cl) {rF r} (h : Sim rF r) :
+    Sim (qtest dm f k rF) (Sem.qtest dm st k r) := by
   unfold qtest Sem.qtest
   cases k.map Cl.vt with
   | none => exact h
@@ -344,14 +348,14 @@ theorem qtest_eq (st : FpStore) (k : Option Cl) {rF r} (h : Sim rF r) :
     | _ => exact h
 
 theorem condArm_eq (t : CType) (k : Option Cl) {rF r} (h : Sim rF r) :
-    Sim (condArm dm σ t k rF) (Sem.condArm dm σ t k r) := by
+    Sim (condArm dm σ fs t k rF) (Sem.condArm dm σ t k r) := by
   unfold condArm Sem.condArm
   split <;> rename_i h1 <;> simp only [h1]
   · exact qmap_eq h fun _ _ => rfl
   · exact ptrConvRun_eq _ _ h
 
 theorem castRun_eq (tn : Ast.TypeName) (k : Option Cl) {rF r} (h : Sim rF r) :
-    Sim (castRun dm σ tn k rF) (Sem.castRun dm σ tn k r) := fun m => by
+    Sim (castRun dm σ fs tn k rF) (Sem.castRun dm σ tn k r) := fun m => by
   unfold castRun Sem.castRun
   have hq : (qmap (match ltyName σ.stags σ.tds tn with
       | some (.int k) => qnumFor k rF
@@ -514,7 +518,7 @@ theorem lat_eq (p : Pointer) (path : List LStep) : Sim (lat dm σ p path) (Sem.l
     | cons l path ih => exact fun h => ih (lstep_eq h l)
   exact this fun _ => rfl
 
-theorem lzeroRun_eq (st : FpStore) (t : CType) : Sim (lzeroRun dm st t) (Sem.lzeroRun dm st t) := by
+theorem lzeroRun_eq (f : FStore) {st : FpStore} [StEq f st] (t : CType) : Sim (lzeroRun dm f t) (Sem.lzeroRun dm st t) := by
   intro m
   cases t with
   | float k =>
@@ -524,7 +528,7 @@ theorem lzeroRun_eq (st : FpStore) (t : CType) : Sim (lzeroRun dm st t) (Sem.lze
   | _ => rfl
 
 theorem lzeros_eq (p : Pointer) : ∀ (zs : List (Nat × CType × List LStep)) (m : FMem),
-    (lzeros dm σ p zs m).map FMem.mem = Sem.lzeros dm σ p zs m.mem
+    (lzeros dm σ fs p zs m).map FMem.mem = Sem.lzeros dm σ p zs m.mem
   | [], _ => rfl
   | (_, t, path) :: zs, m => bindM (lstore_eq m t (lat_eq p path) (lzeroRun_eq _ _)) fun m' => lzeros_eq p zs m'
 
@@ -542,7 +546,7 @@ theorem lvalV_eq {VF : Ast.Expr → FMem → Except Err (SV × FMem × BFoot)} {
   | none => exact h l.e m
 
 theorem lleafRun_eq (k : Option Cl) (l : LLeaf) {rF r} (h : Sim rF r) :
-    Sim (lleafRun dm σ k l rF) (Sem.lleafRun dm σ k l r) := by
+    Sim (lleafRun dm σ fs k l rF) (Sem.lleafRun dm σ k l r) := by
   unfold lleafRun Sem.lleafRun
   split
   · exact h
@@ -550,7 +554,7 @@ theorem lleafRun_eq (k : Option Cl) (l : LLeaf) {rF r} (h : Sim rF r) :
 
 theorem lleavesF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Except Err (SV × FMem × BFoot)} {V}
     (h : ∀ e, Sim (VF e) (V e)) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
-    (lleavesF dm σ Q VF p ls m).map c12 = Sem.lleavesF dm σ Q V p ls m.mem
+    (lleavesF dm σ fs Q VF p ls m).map c12 = Sem.lleavesF dm σ Q V p ls m.mem
   | [], _ => rfl
   | l :: ls, m => by
     unfold lleavesF Sem.lleavesF
@@ -575,7 +579,7 @@ theorem lleavesF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Exc
 
 theorem linitF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Except Err (SV × FMem × BFoot)} {V}
     (h : ∀ e, Sim (VF e) (V e)) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
-    (linitF dm σ Q VF m t p i).map c12 = Sem.linitF dm σ Q V m.mem t p i := by
+    (linitF dm σ fs Q VF m t p i).map c12 = Sem.linitF dm σ Q V m.mem t p i := by
   cases i with
   | expr e => exact lstoreF_eq m t (fun _ => rfl) (ptrConvRun_eq _ _ (h e))
   | list items b =>
@@ -594,7 +598,7 @@ theorem aggVal_eq (m : FMem) (o : Nat) (t : CType) (v : SV) :
   unfold aggVal Sem.aggVal; simp only [FMem.decodePtr_eq]; rfl
 
 theorem fpStep_eq (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
-    Sim (fpStep dm σ l r op t tr p fl y fr) (Sem.fpStep dm σ l r op t tr p fl y fr) := by
+    Sim (fpStep dm σ fs l r op t tr p fl y fr) (Sem.fpStep dm σ l r op t tr p fl y fr) := by
   unfold fpStep Sem.fpStep
   exact qstore_eq _ _ (fun _ => rfl)
     (ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _ (fun _ => qconvN_eq ..) fun _ => rfl)) (storeAt_eq t)
@@ -612,7 +616,7 @@ theorem unstash_eq (k : FloatKind) (m : FMem) (p : Pointer) : unstash dm k m p =
 
 theorem fpAsg_eq (ps : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsg dm σ ps l r op t tr rF sF) (Sem.fpAsg dm σ ps l r op t tr r' s) := fun m =>
+    Sim (fpAsg dm σ fs ps l r op t tr rF sF) (Sem.fpAsg dm σ ps l r op t tr r' s) := fun m =>
   bindM (fpConv_eq _ _ _ h' m) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun m2 =>
     bindM (h m2) fun ⟨_, m3, _⟩ => fpStep_eq _ _ _ _ _ _ _ _ _ m3
 
@@ -625,7 +629,7 @@ theorem addrKept_eq (pp : Pointer) (t : CType) {rF r'} (h : Sim rF r') :
 
 theorem fpAsgP_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsgP dm σ ps pp l r op t tr rF sF) (Sem.fpAsgP dm σ ps pp l r op t tr r' s) := fun m => by
+    Sim (fpAsgP dm σ fs ps pp l r op t tr rF sF) (Sem.fpAsgP dm σ ps pp l r op t tr r' s) := fun m => by
   refine bindM (fpConv_eq _ _ _ h' m) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun m2 =>
     bindM (addrKept_eq pp t h m2) fun ⟨_, m3, _⟩ => bind0 (by simp only [unstash_eq]) fun z => ?_
   dsimp only
@@ -635,7 +639,7 @@ theorem fpAsgP_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CT
 
 theorem fpAsgL_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsgL dm σ ps pp l r op t tr rF sF) (Sem.fpAsgL dm σ ps pp l r op t tr r' s) := fun m => by
+    Sim (fpAsgL dm σ fs ps pp l r op t tr rF sF) (Sem.fpAsgL dm σ ps pp l r op t tr r' s) := fun m => by
   refine bindM (addrKept_eq pp t h m) fun ⟨_, m1, _⟩ => bindM (fpConv_eq _ _ _ h' m1) fun ⟨_, _, _⟩ =>
     bindM (liftM (stash_eq ..)) fun m3 => bind0 (by simp only [readPtr_eq]) fun q => ?_
   dsimp only
@@ -645,7 +649,7 @@ theorem fpAsgL_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CT
 
 theorem fpAsgBy_eq (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     {rF r' sF s} (h : Sim rF r') (h' : Sim sF s) :
-    Sim (fpAsgBy dm σ w ps pp l r op t tr rF sF) (Sem.fpAsgBy dm σ w ps pp l r op t tr r' s) := by
+    Sim (fpAsgBy dm σ fs w ps pp l r op t tr rF sF) (Sem.fpAsgBy dm σ w ps pp l r op t tr r' s) := by
   cases w <;> cases pp <;> first
     | exact fpAsg_eq _ _ _ _ _ _ h h'
     | exact fpAsgP_eq _ _ _ _ _ _ _ h h'
@@ -653,14 +657,14 @@ theorem fpAsgBy_eq (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l r : Ast.E
     | exact fun _ => rfl
 
 theorem fpPostNew_eq (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) :
-    Sim (fpPostNew dm σ ps l op k p) (Sem.fpPostNew dm σ ps l op k p) := by
+    Sim (fpPostNew dm σ fs ps l op k p) (Sem.fpPostNew dm σ ps l op k p) := by
   unfold fpPostNew Sem.fpPostNew
   exact ptrConvRun_eq _ _ (fpBin_eq _ _ _ _ _ _ _
     (fun m => bindM (qconvN_eq ..) fun ⟨_, _, _⟩ => bindM (liftM (stash_eq ..)) fun _ => rfl)
     (fpConv_eq _ _ _ fun _ => rfl))
 
 theorem fpPostStep_eq (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p : SV) (fl : BFoot) :
-    Sim (fpPostStep dm σ ps l op k p fl) (Sem.fpPostStep dm σ ps l op k p fl) := fun m => by
+    Sim (fpPostStep dm σ fs ps l op k p fl) (Sem.fpPostStep dm σ ps l op k p fl) := fun m => by
   have h0 : (qconvN dm σ (some (.lv (.float k) {})) (p, m, {})).map c3 =
       Sem.qconvN dm σ (some (.lv (.float k) {})) (p, m.mem, {}) := qconvN_eq ..
   unfold fpPostStep Sem.fpPostStep
@@ -676,8 +680,8 @@ theorem fpPostStep_eq (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatK
 
 theorem fpPostBy_eq (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind)
     {rF r'} (h : Sim rF r') :
-    Sim (fpPostBy dm σ w ps pp l op k rF) (Sem.fpPostBy dm σ w ps pp l op k r') := fun m => by
-  have h1 : ∀ pp, (addrKept dm σ pp (.float k) rF m >>= fun x => fpPostStep dm σ ps l op k x.1 x.2.2 x.2.1).map c3 =
+    Sim (fpPostBy dm σ fs w ps pp l op k rF) (Sem.fpPostBy dm σ w ps pp l op k r') := fun m => by
+  have h1 : ∀ pp, (addrKept dm σ pp (.float k) rF m >>= fun x => fpPostStep dm σ fs ps l op k x.1 x.2.2 x.2.1).map c3 =
       (Sem.addrKept dm σ pp (.float k) r' m.mem >>= fun x => Sem.fpPostStep dm σ ps l op k x.1 x.2.2 x.2.1) :=
     fun pp => bindM (addrKept_eq pp _ h m) fun ⟨_, m1, _⟩ => fpPostStep_eq _ _ _ _ _ _ m1
   cases w with
@@ -767,26 +771,26 @@ theorem sizeOf_voidArg (a : Ast.Expr) : sizeOf (voidArg a) ≤ sizeOf a := by
 
 /-- `Sem.qdisc_qval`. -/
 theorem qdisc_qval {e : Ast.Expr} (hn : ∀ f args, e ≠ .call f args) (m : FMem) :
-    qdisc dm σ c m e = qval dm σ c m e := by
+    qdisc dm σ fs c m e = qval dm σ fs c m e := by
   cases e with
   | call f args => exact absurd rfl (hn f args)
   | _ => rfl
 
 theorem qrun_cast (m : FMem) (tn : Ast.TypeName) (x : Ast.Expr) :
-    qrun dm σ c m (.cast tn x) =
-      castRun dm (σ.fpAt dm x) tn (qty dm σ x) (fun m => qrun dm σ c m x >>= qconv dm σ (qty dm σ x)) m := by
+    qrun dm σ fs c m (.cast tn x) =
+      castRun dm (σ.fpAt dm x) (fs.fpAt dm x) tn (qty dm σ x) (fun m => qrun dm σ fs c m x >>= qconv dm σ (qty dm σ x)) m := by
   rw [qrun]
 
 theorem qrun_callId (m : FMem) (f : Ast.Expr) (args : List Ast.Expr) :
-    qrun dm σ c m (.call f args) =
-      callRun σ c f (qty dm σ f) (fun m => qrun dm σ c m f >>= qconv dm σ (qty dm σ f))
-        (fun ps m => qrunArgs dm σ c m args ps) false m := by
+    qrun dm σ fs c m (.call f args) =
+      callRun σ c f (qty dm σ f) (fun m => qrun dm σ fs c m f >>= qconv dm σ (qty dm σ f))
+        (fun ps m => qrunArgs dm σ fs c m args ps) false m := by
   rw [qrun]
 
 /-- `Sem.qrun_comma`. -/
-theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ c m (.comma a b) = (do
-    let (_, m1, fa) ← qdisc dm σ c m (voidArg a)
-    qseq fa (fun m => qrun dm σ c m b >>= qconv dm σ (qty dm σ b)) m1) := by
+theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ fs c m (.comma a b) = (do
+    let (_, m1, fa) ← qdisc dm σ fs c m (voidArg a)
+    qseq fa (fun m => qrun dm σ fs c m b >>= qconv dm σ (qty dm σ b)) m1) := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
     rw [qrun.eq_14]
@@ -796,7 +800,7 @@ theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ c m (.comma a b) = (
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call f args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
-    rw [qrun.eq_15 _ _ _ _ _ _ _ hn]
+    rw [qrun.eq_15 _ _ _ _ _ _ _ _ hn]
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, qdisc_qval hn, qval]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, qdisc, qval, qrun_cast]
@@ -806,31 +810,31 @@ theorem qrun_comma (m : FMem) (a b : Ast.Expr) : qrun dm σ c m (.comma a b) = (
     simp only [voidArg, qdisc]
   have hn : ∀ f args, a ≠ .call f args := fun f args h => hk ⟨f, args, h⟩
   have hc' : ∀ tn e, a ≠ .cast tn e := fun tn e h => hc ⟨tn, e, h⟩
-  rw [qrun.eq_17 _ _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
+  rw [qrun.eq_17 _ _ _ _ _ _ _ (fun tn f args h => hx ⟨tn, f, args, h⟩) (fun tn e h => hc ⟨tn, e, h⟩)
     (fun f args h => hk ⟨f, args, h⟩)]
   simp only [voidArg_not hc', qdisc_qval hn, qval]
 
 set_option hygiene false in
 /-- The value of the expression `e` (`qval`). -/
 local macro "V!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconv_eq _) :
-  Sim (fun m => qrun dm σ c m $e >>= qconv dm σ (qty dm σ $e))
+  Sim (fun m => qrun dm σ fs c m $e >>= qconv dm σ (qty dm σ $e))
     (fun m => Sem.qrun dm σ m $e >>= Sem.qconv dm σ (qty dm σ $e))))
 
 set_option hygiene false in
 /-- The value of the expression `e`, as a number (`qvalN`). -/
 local macro "N!" e:term:max : term => `((fun m => bindM (qrun_eq hc $e m) (qconvN_eq _) :
-  Sim (fun m => qrun dm σ c m $e >>= qconvN dm σ (qty dm σ $e))
+  Sim (fun m => qrun dm σ fs c m $e >>= qconvN dm σ (qty dm σ $e))
     (fun m => Sem.qrun dm σ m $e >>= Sem.qconvN dm σ (qty dm σ $e))))
 
 set_option hygiene false in
 /-- What the expression `e` evaluates to. -/
 local macro "E!" e:term:max : term => `((fun m => qrun_eq hc $e m :
-  Sim (fun m => qrun dm σ c m $e) (fun m => Sem.qrun dm σ m $e)))
+  Sim (fun m => qrun dm σ fs c m $e) (fun m => Sem.qrun dm σ m $e)))
 
 set_option hygiene false in
 /-- The structure that the bit-field `e` is a member of. -/
 local macro "B!" e:term:max : term => `((fun m => qbase_eq hc $e m :
-  Sim (fun m => qbase dm σ c m $e) (fun m => Sem.qbase dm σ m $e)))
+  Sim (fun m => qbase dm σ fs c m $e) (fun m => Sem.qbase dm σ m $e)))
 
 set_option hygiene false in
 /-- `++l` and `--l` on a bit-field. -/
@@ -885,7 +889,7 @@ local macro "bfAsg!" : tactic => `(tactic| (
 mutual
 /-- `Fast.qrun` does what `qrun` does. -/
 theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
-    (qrun dm σ c m e).map c3 = Sem.qrun dm σ m.mem e
+    (qrun dm σ fs c m e).map c3 = Sem.qrun dm σ m.mem e
   | .const t, _ => by
     cases t with
     | float sp =>
@@ -958,7 +962,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
         | none => rfl
         | some t => cases t <;> first | rfl | exact qbin_eq (N! i) (N! a) (fun _ _ _ => padd_eq ..) m
   | .binary op a b, m => by
-    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm σ.fst (qty dm σ b) fun m => qrun dm σ c m b >>= qconvN dm σ (qty dm σ b))
+    have land : ∀ (r : SV × FMem × BFoot), (qseq r.2.2 (qmap (qtest dm fs (qty dm σ b) fun m => qrun dm σ fs c m b >>= qconvN dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1).map c3 =
         Sem.qseq r.2.2 (Sem.qmap (Sem.qtest dm σ.fst (qty dm σ b) fun m => Sem.qrun dm σ m b >>= Sem.qconvN dm σ (qty dm σ b))
         fun _ vb => pure (.int (bit (vb.toInt != 0)))) r.2.1.mem := fun r =>
@@ -983,9 +987,9 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     · dsimp only
       split
       · exact fpBin_eq _ _ _ _ _ _ _ (N! a) (N! b) m
-      · have ha : Sim (fun m => qrun dm σ c m a >>= qconvN dm σ (qty dm σ a))
+      · have ha : Sim (fun m => qrun dm σ fs c m a >>= qconvN dm σ (qty dm σ a))
             (fun m => Sem.qrun dm σ m a >>= Sem.qconvN dm σ (qty dm σ a)) := N! a
-        have hb : Sim (fun m => qrun dm σ c m b >>= qconvN dm σ (qty dm σ b))
+        have hb : Sim (fun m => qrun dm σ fs c m b >>= qconvN dm σ (qty dm σ b))
             (fun m => Sem.qrun dm σ m b >>= Sem.qconvN dm σ (qty dm σ b)) := N! b
         have hg := fun m2 va vb => binop_eq (dm := dm) (σ := σ) op a b
           (((qty dm σ a).map Cl.vt).getD (.int .int)) (((qty dm σ b).map Cl.vt).getD (.int .int)) m2 va vb
@@ -1051,7 +1055,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     exact bindM (qdisc_eq hc (voidArg a) m) fun r => qseq_eq _ (V! b) r.2.1
   | .member e arrow f, m => by
     simp only [qrun, Sem.qrun]
-    have hr : Sim (if arrow then fun m => qrun dm σ c m e >>= qconv dm σ (qty dm σ e) else fun m => qrun dm σ c m e)
+    have hr : Sim (if arrow then fun m => qrun dm σ fs c m e >>= qconv dm σ (qty dm σ e) else fun m => qrun dm σ fs c m e)
         (if arrow then fun m => Sem.qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e) else fun m => Sem.qrun dm σ m e) := by
       split
       · exact V! e
@@ -1137,7 +1141,7 @@ termination_by e => (sizeOf e, 0)
 decreasing_by all_goals (simp_wf; first | omega | (apply Prod.Lex.left; omega) | (simp only [Prod.lex_def]; omega))
 
 theorem qbase_eq (hc : CallsEq c σ.call) (e : Ast.Expr) (m : FMem) :
-    (qbase dm σ c m e).map c3 = Sem.qbase dm σ m.mem e := by
+    (qbase dm σ fs c m e).map c3 = Sem.qbase dm σ m.mem e := by
   cases e with
   | member e arrow f =>
     simp only [qbase, Sem.qbase]
@@ -1149,7 +1153,7 @@ termination_by (sizeOf e, 0)
 
 theorem qrunTab_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : ∀ (items : List Ast.InitItem)
     {dF : FMem → Except Err (SV × FMem × BFoot)} {d}, Sim dF d →
-    Sim (tabE dF (qrunTab dm σ c items) e) (tabE d (Sem.qrunTab dm σ items) e)
+    Sim (tabE dF (qrunTab dm σ fs c items) e) (tabE d (Sem.qrunTab dm σ items) e)
   | [], _, _, h => by simp only [qrunTab, Sem.qrunTab, tabE]; exact h
   | .mk _ (.expr x) :: rest, _, _, h => by
     simp only [qrunTab, Sem.qrunTab, tabE]
@@ -1162,7 +1166,7 @@ theorem qrunTab_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : ∀ (items : List A
 termination_by items => (sizeOf items, 0)
 
 theorem qrunArgs_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.Expr) (ps : List CType),
-    Sim (fun m => qrunArgs dm σ c m as ps) (fun m => Sem.qrunArgs dm σ m as ps)
+    Sim (fun m => qrunArgs dm σ fs c m as ps) (fun m => Sem.qrunArgs dm σ m as ps)
   | a :: as, t :: ts => by
     simp only [qrunArgs, Sem.qrunArgs]
     exact qargsCons_eq (qmap_eq (ptrConvRun_eq _ _ (V! a)) fun _ _ => rfl) (qrunArgs_eq hc as ts)
@@ -1171,7 +1175,7 @@ theorem qrunArgs_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.Expr) (ps : Li
 termination_by as => (sizeOf as, 0)
 
 theorem qrunTrail_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (as : List Ast.Expr) (i : Nat) (m : FMem),
-    (qrunTrail dm σ c m p i as).map c12 = Sem.qrunTrail dm σ m.mem p i as
+    (qrunTrail dm σ fs c m p i as).map c12 = Sem.qrunTrail dm σ m.mem p i as
   | [], _, _ => by simp only [qrunTrail, Sem.qrunTrail]; rfl
   | a :: as, i, m => by
     simp only [qrunTrail, Sem.qrunTrail]
@@ -1180,7 +1184,7 @@ theorem qrunTrail_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (as : List Ast
 termination_by as => (sizeOf as, 0)
 
 /-- `Fast.qdisc` does what `qdisc` does. -/
-theorem qdisc_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : Sim (fun m => qdisc dm σ c m e) (fun m => Sem.qdisc dm σ m e) := by
+theorem qdisc_eq (hc : CallsEq c σ.call) (e : Ast.Expr) : Sim (fun m => qdisc dm σ fs c m e) (fun m => Sem.qdisc dm σ m e) := by
   by_cases h : ∃ f args, e = .call f args
   · obtain ⟨f, args, rfl⟩ := h
     exact callRun_eq hc _ _ _ (V! f) (fun ps => qrunArgs_eq hc args ps)
@@ -1193,15 +1197,15 @@ termination_by (sizeOf e, 1)
 end
 
 theorem qval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
-    (qval dm σ c m e).map c3 = Sem.qval dm σ m.mem e := bindM (qrun_eq hc e m) (qconv_eq _)
+    (qval dm σ fs c m e).map c3 = Sem.qval dm σ m.mem e := bindM (qrun_eq hc e m) (qconv_eq _)
 
 theorem qvalN_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
-    (qvalN dm σ c m e).map c3 = Sem.qvalN dm σ m.mem e := qnum_eq (fun m => qval_eq hc m e) m
+    (qvalN dm σ fs c m e).map c3 = Sem.qvalN dm σ m.mem e := qnum_eq (fun m => qval_eq hc m e) m
 
 /-! ## Statements -/
 
 theorem pcval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
-    (pcval dm σ c m e).map c2 = Sem.pcval dm σ m.mem e := by
+    (pcval dm σ fs c m e).map c2 = Sem.pcval dm σ m.mem e := by
   refine bindM (qvalN_eq hc m e) fun ⟨v, m1, _⟩ => ?_
   cases v with
   | ptr p =>
@@ -1212,11 +1216,11 @@ theorem pcval_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
   | _ => rfl
 
 theorem discM_eq (hc : CallsEq c σ.call) (m : FMem) (e : Ast.Expr) :
-    ((qdisc dm σ c m e).map fun p => p.2.1).map FMem.mem = (Sem.qdisc dm σ m.mem e).map fun p => p.2.1 := by
-  rw [mapM', ← show _ = Sem.qdisc dm σ m.mem e from qdisc_eq hc e m, mapM']
+    ((qdisc dm σ fs c m e).map fun p => p.2.1).map FMem.mem = (Sem.qdisc dm σ m.mem e).map fun p => p.2.1 := by
+  rw [mapM', ← show _ = Sem.qdisc dm σ m.mem e from qdisc_eq (fs := fs) hc e m, mapM']
 
 theorem peff_eq (hc : CallsEq c σ.call) : ∀ (m : FMem) (e : Ast.Expr),
-    (peff dm σ c m e).map FMem.mem = Sem.peff dm σ m.mem e
+    (peff dm σ fs c m e).map FMem.mem = Sem.peff dm σ m.mem e
   | m, .cast tn e => by
     simp only [peff, Sem.peff]
     split
@@ -1248,17 +1252,17 @@ theorem lundef_eq (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) :
   | some r => exact FMem.storeBytes_eq _ _ _ _
 
 theorem linit_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
-    (linit dm σ c m t p e).map FMem.mem = Sem.linit dm σ m.mem t p e :=
+    (linit dm σ fs c m t p e).map FMem.mem = Sem.linit dm σ m.mem t p e :=
   lstore_eq m t (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
 
-theorem lval_eq (hc : CallsEq c σ.call) (l : LLeaf) : Sim (lval dm σ c l) (Sem.lval dm σ l) := fun m => by
+theorem lval_eq (hc : CallsEq c σ.call) (l : LLeaf) : Sim (lval dm σ fs c l) (Sem.lval dm σ l) := fun m => by
   unfold lval Sem.lval
   cases l.cv with
   | some v => rfl
   | none => exact qval_eq hc m l.e
 
 theorem lleaves_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
-    (lleaves dm σ c p ls m).map FMem.mem = Sem.lleaves dm σ p ls m.mem
+    (lleaves dm σ fs c p ls m).map FMem.mem = Sem.lleaves dm σ p ls m.mem
   | [], _ => rfl
   | l :: ls, m => by
     unfold lleaves Sem.lleaves
@@ -1282,7 +1286,7 @@ theorem lleaves_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf
           | _ => rfl
 
 theorem linitI_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
-    (linitI dm σ c m t p i).map FMem.mem = Sem.linitI dm σ m.mem t p i := by
+    (linitI dm σ fs c m t p i).map FMem.mem = Sem.linitI dm σ m.mem t p i := by
   cases i with
   | expr e => exact linit_eq hc m t p e
   | list items b =>
@@ -1297,7 +1301,7 @@ theorem trAt_call (t : CType) (e : Ast.Expr) : (σ.trAt dm t e).call = σ.call :
   unfold PEnv.trAt; split <;> rfl
 
 theorem lleavesS_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
-    (lleavesS dm σ c p ls m).map FMem.mem = Sem.lleavesS dm σ p ls m.mem
+    (lleavesS dm σ fs c p ls m).map FMem.mem = Sem.lleavesS dm σ p ls m.mem
   | [], _ => rfl
   | l :: ls, m => by
     unfold lleavesS Sem.lleavesS
@@ -1306,7 +1310,7 @@ theorem lleavesS_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLea
     · exact bindM (lleaves_eq (by rw [trAt_call]; exact hc) p [l] m) fun m1 => lleavesS_eq hc p ls m1
 
 theorem linitS_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
-    (linitS dm σ c m t p i).map FMem.mem = Sem.linitS dm σ m.mem t p i := by
+    (linitS dm σ fs c m t p i).map FMem.mem = Sem.linitS dm σ m.mem t p i := by
   cases i with
   | expr e =>
     unfold linitS Sem.linitS
@@ -1323,14 +1327,14 @@ theorem linitS_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) 
     | none => rfl
 
 theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) :
-    (linitV dm σ c m k p e).map FMem.mem = Sem.linitV dm σ m.mem k p e := by
+    (linitV dm σ fs c m k p e).map FMem.mem = Sem.linitV dm σ m.mem k p e := by
   unfold linitV Sem.linitV
   rw [mapM', ← qstore_eq (.int k) false (rF := fun m => .ok (.ptr p, m, {})) (r := fun m => .ok (.ptr p, m, {}))
-    (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
+    (fun _ => rfl) (settled_eq (ptrConvRun_eq (fs := fs.fpAt dm e) (rF := fun m => qval dm σ fs c m e) _ _ fun m => qval_eq hc m e))
     (fun m p v => vasgn_eq k m p v), mapM']
 
 theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
-    (linitD dm σ c m x t p i).map FMem.mem = Sem.linitD dm σ m.mem x t p i := by
+    (linitD dm σ fs c m x t p i).map FMem.mem = Sem.linitD dm σ m.mem x t p i := by
   unfold linitD Sem.linitD
   split
   · rfl
@@ -1395,15 +1399,17 @@ theorem lprotect_eq (ptrs : String → Pointer) : ∀ (objs : List LObj) (m : FM
     · rfl
 
 theorem linitObjs_eq (ptrs : String → Pointer) : ∀ (objs : List LObj) (m : FMem),
-    (∀ o ∈ objs, CallsEq c o.σ.call) →
-    (linitObjs dm c ptrs objs m).map FMem.mem = Sem.linitObjs dm ptrs objs m.mem
+    (∀ o ∈ objs, CallsEq c o.σ.call ∧ StEq fs o.σ.fst) →
+    (linitObjs dm fs c ptrs objs m).map FMem.mem = Sem.linitObjs dm ptrs objs m.mem
   | [], _, _ => rfl
   | o :: objs, m, h => by
     have ih := fun m => linitObjs_eq ptrs objs m fun o ho => h o (List.mem_cons_of_mem _ ho)
     unfold linitObjs Sem.linitObjs
     cases o.init with
     | none => exact ih m
-    | some i => exact bindM (linitS_eq (h o List.mem_cons_self) m o.ty _ i) fun m1 => ih m1
+    | some i =>
+      haveI := (h o List.mem_cons_self).2
+      exact bindM (linitS_eq (h o List.mem_cons_self).1 m o.ty _ i) fun m1 => ih m1
 
 /-- The end of an execution that `r` stands for. -/
 def Res.res : Res → LRes
@@ -1426,19 +1432,19 @@ theorem lkill_eq (ps : List Pointer) (r : Res) : (lkill ps r).res = Sem.lkill ps
 theorem map_ok {ε α β : Type} (f : α → β) (a : α) : Except.map f (.ok a : Except ε α) = .ok (f a) := rfl
 
 /-- The four functions of the evaluator, with the fuel `n`. -/
-structure EvalEq (dm : DataModel) (c : String → List SV → FMem → Except Err (Option SV × FMem)) (n : Nat) :
+structure EvalEq (dm : DataModel) (fs : FStore) (c : String → List SV → FMem → Except Err (Option SV × FMem)) (n : Nat) :
     Prop where
-  x : ∀ {σ}, CallsEq c σ.call → ∀ m s t, (evalX dm c n σ m s t).map Res.res = Sem.evalX dm n σ m.mem s t
-  r : ∀ {σ}, CallsEq c σ.call → ∀ m s t, (evalR dm c n σ m s t).map Res.res = Sem.evalR dm n σ m.mem s t
-  i : ∀ {σ}, CallsEq c σ.call → ∀ ps m s t, (evalI dm c n σ ps m s t).map Res.res = Sem.evalI dm n σ ps m.mem s t
-  ir : ∀ {σ}, CallsEq c σ.call → ∀ ps m s t,
-    (evalIR dm c n σ ps m s t).map Res.res = Sem.evalIR dm n σ ps m.mem s t
+  x : ∀ {σ} [StEq fs σ.fst], CallsEq c σ.call → ∀ m s t, (evalX dm fs c n σ m s t).map Res.res = Sem.evalX dm n σ m.mem s t
+  r : ∀ {σ} [StEq fs σ.fst], CallsEq c σ.call → ∀ m s t, (evalR dm fs c n σ m s t).map Res.res = Sem.evalR dm n σ m.mem s t
+  i : ∀ {σ} [StEq fs σ.fst], CallsEq c σ.call → ∀ ps m s t, (evalI dm fs c n σ ps m s t).map Res.res = Sem.evalI dm n σ ps m.mem s t
+  ir : ∀ {σ} [StEq fs σ.fst], CallsEq c σ.call → ∀ ps m s t,
+    (evalIR dm fs c n σ ps m s t).map Res.res = Sem.evalIR dm n σ ps m.mem s t
 
 theorem CallsEq.tagsS (hc : CallsEq c σ.call) (s : Ast.Stmt) : CallsEq c (tagsS dm σ s).call := by
   rw [tagsS_call]; exact hc
 
-theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FMem) (s : Ast.Stmt) (t : Option Tgt) :
-    (evalX dm c (n + 1) σ m s t).map Res.res = Sem.evalX dm (n + 1) σ m.mem s t := by
+theorem evalX_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (m : FMem) (s : Ast.Stmt) (t : Option Tgt) :
+    (evalX dm fs c (n + 1) σ m s t).map Res.res = Sem.evalX dm (n + 1) σ m.mem s t := by
   have after : ∀ (x : Except Halt Res) (y : Except Halt LRes) (k : FMem → Except Halt Res) (k' : Mem → Except Halt LRes),
       x.map Res.res = y → (∀ m, (k m).map Res.res = k' m.mem) →
       (match x with
@@ -1463,17 +1469,17 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
   | expr e =>
     cases t <;> cases e <;> simp only [evalX, Sem.evalX] <;> try rfl
     rename_i e
-    rw [← peff_eq hc]
-    cases peff dm σ c m e with
+    rw [← peff_eq (fs := fs) hc]
+    cases peff dm σ fs c m e with
     | error x => exact congrArg Except.ok (lofErr_eq x)
     | ok m' => rfl
   | «break» | «continue» | goto l => cases t <;> rfl
   | «return» e =>
     cases t <;> cases e <;> simp only [evalX, Sem.evalX] <;> try rfl
     rename_i e
-    rw [← ptrConvRun_eq σ.ret (qty dm σ e) (σ := σ.fpAt dm e) (rF := fun m => qval dm σ c m e)
+    rw [← ptrConvRun_eq (fs := fs.fpAt dm e) σ.ret (qty dm σ e) (σ := σ.fpAt dm e) (rF := fun m => qval dm σ fs c m e)
       (r := fun m => Sem.qval dm σ m e) (fun m => qval_eq hc m e) m]
-    cases ptrConvRun dm (σ.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ c m e) m with
+    cases ptrConvRun dm (σ.fpAt dm e) (fs.fpAt dm e) σ.ret (qty dm σ e) (fun m => qval dm σ fs c m e) m with
     | error x => exact congrArg Except.ok (lofErr_eq x)
     | ok r => rfl
   | ifThen e b =>
@@ -1485,8 +1491,8 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
       · rfl
     | none =>
       simp only [evalX, Sem.evalX]
-      rw [← pcval_eq hc]
-      cases pcval dm σ c m e with
+      rw [← pcval_eq (fs := fs) hc]
+      cases pcval dm σ fs c m e with
       | error x => exact congrArg Except.ok (lofErr_eq x)
       | ok r =>
         obtain ⟨x, m1⟩ := r
@@ -1503,8 +1509,8 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
       · exact ih.r (hc.tagsS a) m b _
     | none =>
       simp only [evalX, Sem.evalX]
-      rw [← pcval_eq hc]
-      cases pcval dm σ c m e with
+      rw [← pcval_eq (fs := fs) hc]
+      cases pcval dm σ fs c m e with
       | error x => exact congrArg Except.ok (lofErr_eq x)
       | ok r =>
         obtain ⟨x, m1⟩ := r
@@ -1516,31 +1522,31 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
     cases t with
     | some t =>
       simp only [evalX, Sem.evalX]
-      exact after _ _ (fun m => evalX dm c n σ m (.while e b) none) (fun m => Sem.evalX dm n σ m (.while e b) none)
+      exact after _ _ (fun m => evalX dm fs c n σ m (.while e b) none) (fun m => Sem.evalX dm n σ m (.while e b) none)
         (ih.r hc m b _) fun m => ih.x hc m _ _
     | none =>
       simp only [evalX, Sem.evalX]
-      rw [← pcval_eq hc]
-      cases pcval dm σ c m e with
+      rw [← pcval_eq (fs := fs) hc]
+      cases pcval dm σ fs c m e with
       | error x => exact congrArg Except.ok (lofErr_eq x)
       | ok r =>
         obtain ⟨x, m1⟩ := r
         simp only [map_ok]
         split
         · rfl
-        · exact after _ _ (fun m => evalX dm c n σ m (.while e b) none) (fun m => Sem.evalX dm n σ m (.while e b) none)
+        · exact after _ _ (fun m => evalX dm fs c n σ m (.while e b) none) (fun m => Sem.evalX dm n σ m (.while e b) none)
             (ih.r hc _ b _) fun m => ih.x hc m _ _
   | doWhile b e =>
     simp only [evalX, Sem.evalX]
-    refine after _ _ (fun m' => match pcval dm (tagsS dm σ b) c m' e with
+    refine after _ _ (fun m' => match pcval dm (tagsS dm σ b) fs c m' e with
         | .error x => .ok (lofErr x)
-        | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else evalX dm c n σ m1 (.doWhile b e) none)
+        | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else evalX dm fs c n σ m1 (.doWhile b e) none)
       (fun m' => match Sem.pcval dm (tagsS dm σ b) m' e with
         | .error x => .ok (Sem.lofErr x)
         | .ok (x, m1) => if x = 0 then .ok (.ok .normal m1) else Sem.evalX dm n σ m1 (.doWhile b e) none)
       (ih.r hc m b _) fun m => ?_
-    rw [← pcval_eq (hc.tagsS b)]
-    cases pcval dm (tagsS dm σ b) c m e with
+    rw [← pcval_eq (fs := fs) (hc.tagsS b)]
+    cases pcval dm (tagsS dm σ b) fs c m e with
     | error x => exact congrArg Except.ok (lofErr_eq x)
     | ok r =>
       obtain ⟨x, m1⟩ := r
@@ -1555,14 +1561,14 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
       | some t => simp only [evalX, Sem.evalX]; exact ih.x hc m _ _
       | none =>
         simp only [evalX, Sem.evalX]
-        rw [← peff_eq hc]
-        cases peff dm σ c m i with
+        rw [← peff_eq (fs := fs) hc]
+        cases peff dm σ fs c m i with
         | error x => exact congrArg Except.ok (lofErr_eq x)
         | ok m' => exact ih.x hc m' _ _
     | none =>
-      have step : ∀ m, (match stepv (peff dm σ c) m st with
+      have step : ∀ m, (match stepv (peff dm σ fs c) m st with
           | .error y => .ok (lofErr y)
-          | .ok m'' => evalX dm c n σ m'' (.for none e st b) none : Except Halt Res).map Res.res =
+          | .ok m'' => evalX dm fs c n σ m'' (.for none e st b) none : Except Halt Res).map Res.res =
           match Sem.stepv (Sem.peff dm σ) m.mem st with
           | .error y => .ok (Sem.lofErr y)
           | .ok m'' => Sem.evalX dm n σ m'' (.for none e st b) none := by
@@ -1571,37 +1577,37 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
         | none => exact ih.x hc m _ _
         | some e' =>
           simp only [stepv, Sem.stepv]
-          rw [← peff_eq hc]
-          cases peff dm σ c m e' with
+          rw [← peff_eq (fs := fs) hc]
+          cases peff dm σ fs c m e' with
           | error x => exact congrArg Except.ok (lofErr_eq x)
           | ok m' => exact ih.x hc m' _ _
       cases t with
       | some t =>
         simp only [evalX, Sem.evalX]
-        exact after _ _ (fun m => match stepv (peff dm σ c) m st with
+        exact after _ _ (fun m => match stepv (peff dm σ fs c) m st with
             | .error y => .ok (lofErr y)
-            | .ok m'' => evalX dm c n σ m'' (.for none e st b) none)
+            | .ok m'' => evalX dm fs c n σ m'' (.for none e st b) none)
               (fun m => match Sem.stepv (Sem.peff dm σ) m st with
             | .error y => .ok (Sem.lofErr y)
             | .ok m'' => Sem.evalX dm n σ m'' (.for none e st b) none)
               (ih.r hc m b _) step
       | none =>
         simp only [evalX, Sem.evalX]
-        have hcv : (condv (pcval dm σ c) m e).map c2 = Sem.condv (Sem.pcval dm σ) m.mem e := by
+        have hcv : (condv (pcval dm σ fs c) m e).map c2 = Sem.condv (Sem.pcval dm σ) m.mem e := by
           cases e with
           | none => rfl
           | some e => exact pcval_eq hc m e
         rw [← hcv]
-        cases condv (pcval dm σ c) m e with
+        cases condv (pcval dm σ fs c) m e with
         | error x => exact congrArg Except.ok (lofErr_eq x)
         | ok r =>
           obtain ⟨x, m1⟩ := r
           simp only [map_ok]
           split
           · rfl
-          · exact after _ _ (fun m => match stepv (peff dm σ c) m st with
+          · exact after _ _ (fun m => match stepv (peff dm σ fs c) m st with
             | .error y => .ok (lofErr y)
-            | .ok m'' => evalX dm c n σ m'' (.for none e st b) none)
+            | .ok m'' => evalX dm fs c n σ m'' (.for none e st b) none)
               (fun m => match Sem.stepv (Sem.peff dm σ) m st with
             | .error y => .ok (Sem.lofErr y)
             | .ok m'' => Sem.evalX dm n σ m'' (.for none e st b) none)
@@ -1615,7 +1621,7 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
       obtain ⟨m1, ps⟩ := r
       simp only [Option.map_some]
       rw [← ih.ir (σ := σ.enter) hc ps m1 items t]
-      cases evalIR dm c n σ.enter ps m1 items t with
+      cases evalIR dm fs c n σ.enter ps m1 items t with
       | error h => rfl
       | ok r => exact congrArg Except.ok (lkill_eq ps r)
   | forDecl d e st b => simp only [evalX, Sem.evalX]; exact ih.x hc m _ _
@@ -1624,15 +1630,15 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
     | none => simp only [evalX, Sem.evalX]; exact ih.r hc m b _
     | some t => simp only [evalX, Sem.evalX]; split <;> exact ih.r hc m b _
   | switch e b =>
-    have brk : ∀ m t, (match evalR dm c n σ m b t with
+    have brk : ∀ m t, (match evalR dm fs c n σ m b t with
         | .error h => .error h
         | .ok r => .ok (brkN r) : Except Halt Res).map Res.res =
         match Sem.evalR dm n σ m.mem b t with
         | .error h => .error h
         | .ok r => .ok (Sem.brkN r) := by
       intro m t
-      rw [← ih.r hc m b t]
-      cases evalR dm c n σ m b t with
+      rw [← ih.r (σ := σ) hc m b t]
+      cases evalR dm fs c n σ m b t with
       | error h => rfl
       | ok r => exact congrArg Except.ok (brkN_eq r)
     cases t with
@@ -1642,8 +1648,8 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
       | _ => rfl
     | none =>
       simp only [evalX, Sem.evalX]
-      rw [← pcval_eq hc]
-      cases pcval dm σ c m e with
+      rw [← pcval_eq (fs := fs) hc]
+      cases pcval dm σ fs c m e with
       | error x => exact congrArg Except.ok (lofErr_eq x)
       | ok r =>
         obtain ⟨x, m1⟩ := r
@@ -1658,11 +1664,11 @@ theorem evalX_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
           · exact brk _ _
           · rfl
 
-theorem evalR_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FMem) (s : Ast.Stmt) (t : Option Tgt) :
-    (evalR dm c (n + 1) σ m s t).map Res.res = Sem.evalR dm (n + 1) σ m.mem s t := by
+theorem evalR_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (m : FMem) (s : Ast.Stmt) (t : Option Tgt) :
+    (evalR dm fs c (n + 1) σ m s t).map Res.res = Sem.evalR dm (n + 1) σ m.mem s t := by
   simp only [evalR, Sem.evalR]
-  rw [← ih.x hc]
-  cases evalX dm c n σ m s t with
+  rw [← ih.x (σ := σ) hc]
+  cases evalX dm fs c n σ m s t with
   | error h => rfl
   | ok r =>
     cases r with
@@ -1676,12 +1682,12 @@ theorem evalR_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (m : FM
       | ret v => rfl
     | _ => rfl
 
-theorem evalIR_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : List Pointer) (m : FMem)
+theorem evalIR_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps : List Pointer) (m : FMem)
     (s : List Ast.BlockItem) (t : Option Tgt) :
-    (evalIR dm c (n + 1) σ ps m s t).map Res.res = Sem.evalIR dm (n + 1) σ ps m.mem s t := by
+    (evalIR dm fs c (n + 1) σ ps m s t).map Res.res = Sem.evalIR dm (n + 1) σ ps m.mem s t := by
   simp only [evalIR, Sem.evalIR]
-  rw [← ih.i hc]
-  cases evalI dm c n σ ps m s t with
+  rw [← ih.i (σ := σ) hc]
+  cases evalI dm fs c n σ ps m s t with
   | error h => rfl
   | ok r =>
     cases r with
@@ -1712,23 +1718,40 @@ theorem lstatItem_call {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lsta
   obtain ⟨d', h2, -⟩ := lstatDecl_some h1
   rw [lstatTy_eq h2]; rfl
 
-theorem evalI_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : List Pointer) (m : FMem)
+theorem lenumerators_fst {dm : DataModel} : ∀ {σ σ1 : PEnv} {items : List Ast.Enumerator} {next : Int},
+    lenumerators dm σ items next = some σ1 → σ1.fst = σ.fst
+  | _, _, [], _, h => by cases h; rfl
+  | σ, σ1, .mk x v :: rest, next, h => by
+    unfold lenumerators at h
+    split at h
+    · split at h
+      · exact (lenumerators_fst h).trans rfl
+      · cases h
+    · cases h
+
+theorem lstatItem_fst {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl} (h : lstatItem dm σ d = some σ1) :
+    σ1.fst = σ.fst := by
+  obtain ⟨σ2, x, t, c, i, p, h1, -, -, -, rfl⟩ := lstatItem_some h
+  obtain ⟨d', h2, -⟩ := lstatDecl_some h1
+  rw [lstatTy_eq h2]; rfl
+
+theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps : List Pointer) (m : FMem)
     (s : List Ast.BlockItem) (t : Option Tgt) :
-    (evalI dm c (n + 1) σ ps m s t).map Res.res = Sem.evalI dm (n + 1) σ ps m.mem s t := by
+    (evalI dm fs c (n + 1) σ ps m s t).map Res.res = Sem.evalI dm (n + 1) σ ps m.mem s t := by
   cases s with
   | nil => cases t <;> cases ps <;> rfl
   | cons it rest =>
     cases it with
     | stmt l s =>
-      have after : ∀ t, (match evalR dm c n σ m s t with
-          | .ok (.ok .normal m') => evalIR dm c n (tagsS dm σ s) ps m' rest none
+      have after : ∀ t, (match evalR dm fs c n σ m s t with
+          | .ok (.ok .normal m') => evalIR dm fs c n (tagsS dm σ s) ps m' rest none
           | r => r).map Res.res =
           match Sem.evalR dm n σ m.mem s t with
           | .ok (.ok .normal m') => Sem.evalIR dm n (tagsS dm σ s) ps m' rest none
           | r => r := by
         intro t
-        rw [← ih.r hc]
-        cases evalR dm c n σ m s t with
+        rw [← ih.r (σ := σ) hc]
+        cases evalR dm fs c n σ m s t with
         | error h => rfl
         | ok r =>
           cases r with
@@ -1761,8 +1784,8 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : L
               | ok m1 => exact ih.ir (σ := σ.bind x _) hc ps m1 rest _
             | some i =>
               dsimp only
-              rw [← linitD_eq (σ := σ.bind x (.obj ty q p)) hc]
-              cases linitD dm (σ.bind x (.obj ty q p)) c m x
+              rw [← linitD_eq (fs := fs) (σ := σ.bind x (.obj ty q p)) hc]
+              cases linitD dm (σ.bind x (.obj ty q p)) fs c m x
                   (ldim dm (σ.ecsIn x) σ.tags σ.bits ty (some i)) p i with
               | error u => exact congrArg Except.ok (lofErr_eq u)
               | ok m1 => exact ih.ir (σ := σ.bind x _) hc ps m1 rest _
@@ -1774,12 +1797,14 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : L
           split
           · rename_i σ1 h1
             simp only [h1]
+            haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (by rw [PEnv.defBlock_eq h1]; rfl)
             exact ih.i (by rw [PEnv.defBlock_call h1]; exact hc) ps m _ _
           · rename_i h1; simp only [h1]; rfl
         · dsimp only
           split
           · rename_i σ1 h1
             simp only [h1]
+            haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (by rw [lenumerators_fst h1]; cases ‹Option String› <;> rfl)
             exact ih.ir (by rw [lenumerators_call h1]; cases ‹Option String› <;> exact hc) ps m rest _
           · rename_i h1; simp only [h1]; rfl
         · rename_i hn1 hn2 hn3
@@ -1800,7 +1825,9 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : L
               · exact (hn1 _ _ rfl).elim
               · exact (hn2 _ _ _ _ rfl).elim
               · exact (hn3 _ _ _ rfl).elim
-              · simp only [h1, h2]; exact ih.ir (by rw [lstatItem_call h2]; exact hc) ps m rest _
+              · simp only [h1, h2]
+                haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (lstatItem_fst h2)
+                exact ih.ir (by rw [lstatItem_call h2]; exact hc) ps m rest _
             | none =>
               dsimp only
               split
@@ -1809,7 +1836,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm c n) (hc : CallsEq c σ.call) (ps : L
               · exact (hn3 _ _ _ rfl).elim
               · simp only [h1, h2]; rfl
 
-theorem evalAll_eq : ∀ n, EvalEq dm c n
+theorem evalAll_eq : ∀ n, EvalEq dm fs c n
   | 0 => ⟨fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩
   | n + 1 =>
     have ih := evalAll_eq n
@@ -1822,9 +1849,14 @@ theorem foldl_bind_call (cs : List String) : ∀ (l : List ((String × CType) ×
   | [], _ => rfl
   | _ :: l, _ => foldl_bind_call cs l _
 
-theorem evalCall_eq {P : LProg} {call : String → List SV → Mem → Except Err (Option SV × Mem)}
+theorem foldl_bind_fst (cs : List String) : ∀ (l : List ((String × CType) × Pointer)) (σ : PEnv),
+    (l.foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := cs.contains xt.1 } p)) σ).fst = σ.fst
+  | [], _ => rfl
+  | _ :: l, _ => foldl_bind_fst cs l _
+
+theorem evalCall_eq {P : LProg} [StEq fs P.fst] {call : String → List SV → Mem → Except Err (Option SV × Mem)}
     (hc : CallsEq c call) (fuel : Nat) (g : String) (f : LFun) (vs : List SV) (m : FMem) :
-    (evalCall dm P call c fuel g f vs m).map c2 = Sem.evalCall dm P call fuel g f vs m.mem := by
+    (evalCall dm fs P call c fuel g f vs m).map c2 = Sem.evalCall dm P call fuel g f vs m.mem := by
   unfold evalCall Sem.evalCall
   have e : { m.mem with frames := m.mem.frames + f.frame } = (m.withFrames (m.frames + f.frame)).mem := rfl
   rw [e, show m.mem.frames = m.frames from rfl]
@@ -1841,11 +1873,13 @@ theorem evalCall_eq {P : LProg} {call : String → List SV → Mem → Except Er
     | error u => rfl
     | ok m2 =>
       simp only [map_ok]
-      rw [← (evalAll_eq fuel).r (σ := f.env P.sigs call ps P.fst) (by
+      haveI : StEq fs (f.env P.sigs call ps P.fst).fst := by
+        unfold LFun.env; rw [foldl_bind_fst]; assumption
+      rw [← (evalAll_eq (fs := fs) fuel).r (σ := f.env P.sigs call ps P.fst) (by
         unfold LFun.env; rw [foldl_bind_call]; exact hc)]
       have hk : ∀ m3 : FMem, (lkillM ps (m3.withFrames (m3.frames - f.frame))).mem =
           Sem.lkillM ps { m3.mem with frames := m3.mem.frames - f.frame } := fun m3 => lkillM_eq _ _
-      cases evalR dm c fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
+      cases evalR dm fs c fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
       | error h => rfl
       | ok r =>
         simp only [map_ok]
@@ -1878,8 +1912,8 @@ theorem evalCall_eq {P : LProg} {call : String → List SV → Mem → Except Er
               · rfl
         | _ => rfl
 
-theorem evalCalls_eq (P : LProg) (bad : Halt → Err) (fuel : Nat) :
-    ∀ d, CallsEq (evalCalls dm P bad fuel d) (Sem.evalCalls dm P bad fuel d)
+theorem evalCalls_eq (P : LProg) [StEq fs P.fst] (bad : Halt → Err) (fuel : Nat) :
+    ∀ d, CallsEq (evalCalls dm fs P bad fuel d) (Sem.evalCalls dm P bad fuel d)
   | 0 => fun _ _ _ => rfl
   | d + 1 => fun g vs m => by
     simp only [evalCalls, Sem.evalCalls]
@@ -1887,13 +1921,13 @@ theorem evalCalls_eq (P : LProg) (bad : Halt → Err) (fuel : Nat) :
     | none => rfl
     | some f =>
       dsimp only
-      rw [← evalCall_eq (evalCalls_eq P bad fuel d)]
-      cases evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel g f vs m with
+      rw [← evalCall_eq (fs := fs) (evalCalls_eq P bad fuel d)]
+      cases evalCall dm fs P (Sem.evalCalls dm P bad fuel d) (evalCalls dm fs P bad fuel d) fuel g f vs m with
       | ok r => rfl
       | error w => cases w <;> rfl
 
-theorem evalMain_eq (P : LProg) (bad : Halt → Err) (fuel d : Nat) (argv : Pointer) (m : FMem) :
-    (evalMain dm P bad fuel d argv m).map c2 = Sem.evalMain dm P bad fuel d argv m.mem := by
+theorem evalMain_eq (P : LProg) [StEq fs P.fst] (bad : Halt → Err) (fuel d : Nat) (argv : Pointer) (m : FMem) :
+    (evalMain dm fs P bad fuel d argv m).map c2 = Sem.evalMain dm P bad fuel d argv m.mem := by
   unfold evalMain Sem.evalMain
   cases P.funs "main" with
   | none => rfl
@@ -1902,25 +1936,26 @@ theorem evalMain_eq (P : LProg) (bad : Halt → Err) (fuel d : Nat) (argv : Poin
     cases f.params with
     | nil =>
       dsimp only
-      rw [← evalCall_eq (evalCalls_eq P bad fuel d)]
-      cases evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel "main" f [] m with
+      rw [← evalCall_eq (fs := fs) (evalCalls_eq (fs := fs) P bad fuel d)]
+      cases evalCall dm fs P (Sem.evalCalls dm P bad fuel d) (evalCalls dm fs P bad fuel d) fuel "main" f [] m with
       | error e => rfl
       | ok r => obtain ⟨v, m1⟩ := r; cases v <;> rfl
     | cons _ _ =>
       dsimp only
       have e : { m.mem with frames := m.mem.frames + P.startFrame } = (m.withFrames (m.frames + P.startFrame)).mem := rfl
-      rw [e, ← evalCall_eq (evalCalls_eq P bad fuel d)]
-      cases evalCall dm P (Sem.evalCalls dm P bad fuel d) (evalCalls dm P bad fuel d) fuel "main" f [.int 0, .ptr argv]
+      rw [e, ← evalCall_eq (fs := fs) (evalCalls_eq (fs := fs) P bad fuel d)]
+      cases evalCall dm fs P (Sem.evalCalls dm P bad fuel d) (evalCalls dm fs P bad fuel d) fuel "main" f [.int 0, .ptr argv]
           (m.withFrames (m.frames + P.startFrame)) with
       | error e => rfl
       | ok r => obtain ⟨v, m1⟩ := r; cases v <;> rfl
 
-theorem evalFrom_eq {P : LProg} (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call) (bad : Halt → Err) (fuel d : Nat)
+theorem evalFrom_eq {P : LProg} [StEq fs P.fst]
+    (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call ∧ StEq .no o.σ.fst) (bad : Halt → Err) (fuel d : Nat)
     (ptrs : String → Pointer) (m : FMem) :
-    (evalFrom dm P bad fuel d ptrs m).map c2 = Sem.evalFrom dm P bad fuel d ptrs m.mem := by
+    (evalFrom dm fs P bad fuel d ptrs m).map c2 = Sem.evalFrom dm P bad fuel d ptrs m.mem := by
   unfold evalFrom Sem.evalFrom
   rw [← linitObjs_eq ptrs P.objs m h]
-  cases linitObjs dm nocall ptrs P.objs m with
+  cases linitObjs dm .no nocall ptrs P.objs m with
   | error e => rfl
   | ok m1 =>
     simp only [map_ok]
@@ -1931,9 +1966,10 @@ theorem evalFrom_eq {P : LProg} (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call)
 same value, the memory that its memory stands for, and the same reason where
 there is no value. The calls in the initializers of the objects with static
 storage duration, of which there are none (§6.7.9p4), mean nothing. -/
-theorem evalProg_eq {P : LProg} (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call) (fuel d : Nat)
+theorem evalProg_eq {P : LProg} [StEq fs P.fst]
+    (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call ∧ StEq .no o.σ.fst) (fuel d : Nat)
     (ptrs : String → Pointer) (m : FMem) :
-    (evalProg dm P fuel d ptrs m).map c2 = Sem.evalProg dm P fuel d ptrs m.mem := by
+    (evalProg dm fs P fuel d ptrs m).map c2 = Sem.evalProg dm P fuel d ptrs m.mem := by
   have key : ∀ x y z : Except Why (SV × FMem),
       (match x with
         | .error (.err .room) =>
@@ -1958,20 +1994,62 @@ theorem evalProg_eq {P : LProg} (h : ∀ o ∈ P.objs, CallsEq nocall o.σ.call)
     rcases y with ((_ | _ | _) | _) | _ <;> try rfl
     all_goals rcases z with ((_ | _ | _) | _) | _ <;> rfl
   unfold evalProg Sem.evalProg
-  simp only [← evalFrom_eq h]
+  simp only [← evalFrom_eq (fs := fs) h]
   exact key _ _ _
 
 /-! ## The calls in the initializers of a translation unit -/
 
 variable {frame : String → Nat} {ptrs : String → Pointer}
 
+theorem fwdFile_cf {σ σ1 : PEnv} {k : CompositeKind} {x : String} (h : σ.fwdFile k x = some σ1) :
+    (σ1.call, σ1.fst) = (σ.call, σ.fst) := by
+  unfold PEnv.fwdFile at h
+  repeat' split at h
+  all_goals first | (cases h; done) | (cases h; rfl)
+
+theorem ldefineT_cf {σ σ1 : PEnv} {u : Bool} {tag : Option String} {members : List Ast.StructDecl}
+    (h : ldefineT dm σ u tag members = some σ1) : (σ1.call, σ1.fst) = (σ.call, σ.fst) :=
+  Prod.ext (ldefineT_ids h).2.2.1 (ldefineT_fst h)
+
+theorem ltagDecl_cf {σ σ1 : PEnv} {dcl : Ast.Decl} {r : Option (String × CType × Qual × Option Ast.Init)}
+    (h : ltagDecl dm σ dcl = some (σ1, r)) : (σ1.call, σ1.fst) = (σ.call, σ.fst) := by
+  rcases ltagDecl_some h with ⟨_, _, _, _, h2⟩ | ⟨u, tag, members, ds, _, _, h2, _⟩
+  · exact fwdFile_cf h2
+  · exact ldefineT_cf h2
+
+theorem ltagTdef_cf {σ σ1 : PEnv} {dcl : Ast.Decl} {x : String} {t : CType} {c : Qual}
+    (h : ltagTdef dm σ dcl = some (σ1, x, t, c)) : (σ1.call, σ1.fst) = (σ.call, σ.fst) := by
+  unfold ltagTdef at h
+  split at h
+  · split at h
+    · rename_i σ1' hd
+      obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
+      cases he
+      exact ldefineT_cf hd
+    · cases h
+  · split at h
+    · rename_i hd
+      obtain ⟨r, -, he⟩ := Option.map_eq_some_iff.1 h
+      cases he
+      exact fwdFile_cf hd
+    · cases h
+  · cases h
+
+theorem _root_.safecc.Front.Sem.LObjDecl.cf {σ σ1 : PEnv} {dcl : Ast.Decl}
+    {r : String × CType × Qual × Option Ast.Init × Bool} (h : LObjDecl dm σ dcl σ1 r) :
+    (σ1.call, σ1.fst) = (σ.call, σ.fst) := by
+  rcases h.2 with ⟨_, rfl⟩ | ⟨_, _, h⟩
+  · rfl
+  · exact ltagDecl_cf h
+
 /-- What the calls mean in the scope of an object with static storage
-duration is what they mean in the scope at file scope at its declaration. -/
-theorem lunitA_call {C : String → List SV → Mem → Except Err (Option SV × Mem)} :
+duration, and the storage of the operations on floating types there, are what
+they are at file scope at its declaration. -/
+theorem lunitA_call {C : (String → List SV → Mem → Except Err (Option SV × Mem)) × FpStore} :
     ∀ {σ : PEnv} {os : List (LObj × Bool)} {tu : Ast.TransUnit} {fs : List (String × LFun)}
       {os' : List LObj},
-    lunitA dm frame ptrs σ os tu = some (fs, os') → σ.call = C →
-      (∀ p ∈ os, p.1.σ.call = C) → ∀ o ∈ os', o.σ.call = C
+    lunitA dm frame ptrs σ os tu = some (fs, os') → (σ.call, σ.fst) = C →
+      (∀ p ∈ os, (p.1.σ.call, p.1.σ.fst) = C) → ∀ o ∈ os', (o.σ.call, o.σ.fst) = C
   | σ, _, [], fs, os', h, _, hos, o, ho => by
     obtain ⟨-, -, rfl⟩ := lunitA_nil h
     rw [List.mem_map] at ho
@@ -1980,8 +2058,8 @@ theorem lunitA_call {C : String → List SV → Mem → Except Err (Option SV ×
   | σ, os, .decl _ _ :: _, fs, os', h, hσ, hos, o, ho => by
     have hobj : ∀ {σ1 σ2 : PEnv} {os2 : List (LObj × Bool)} {x : String} {t : CType} {c : Qual}
         {init : Option Ast.Init} {ext : Bool} {al : Nat},
-        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) → σ1.call = C →
-        σ2.call = C ∧ ∀ p ∈ os2, p.1.σ.call = C := by
+        lobjDecl dm ptrs σ1 os x t c init ext al = some (σ2, os2) → (σ1.call, σ1.fst) = C →
+        (σ2.call, σ2.fst) = C ∧ ∀ p ∈ os2, (p.1.σ.call, p.1.σ.fst) = C := by
       intro σ1 σ2 os2 x t c init ext al hd hs1
       rcases lobjDecl_some hd with ⟨-, -, -, -, -, -, rfl, rfl⟩ |
         ⟨T0, p0, -, -, -, -, -, -, rfl, rfl⟩
@@ -1999,10 +2077,10 @@ theorem lunitA_call {C : String → List SV → Mem → Except Err (Option SV ×
           · exact hos q hq
           · exact hs1
         · exact hos q hq
-    have hen : ∀ {σ1 : PEnv} {d : Ast.Decl}, lenumDecl dm σ d = some σ1 → σ1.call = C := by
+    have hen : ∀ {σ1 : PEnv} {d : Ast.Decl}, lenumDecl dm σ d = some σ1 → (σ1.call, σ1.fst) = C := by
       intro σ1 d he
       obtain ⟨o, items, c, -, he⟩ := lenumDecl_some he
-      rw [lenumerators_call he]
+      rw [lenumerators_call he, lenumerators_fst he]
       cases o <;> exact hσ
     rcases lunitA_decl h with ⟨x, _, _, _, ⟨hx, -, h1, f, hl, -⟩ | ⟨_, _, h1⟩⟩ |
       ⟨σ1, x, t, c, init, ext, σ2, os2, hld, hd, h1⟩ | ⟨σ1, _, _, ht, h1⟩ |
@@ -2013,12 +2091,12 @@ theorem lunitA_call {C : String → List SV → Mem → Except Err (Option SV ×
       ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
     · exact lunitA_call h1 hσ hos o ho
     · exact lunitA_call h1 hσ hos o ho
-    · obtain ⟨h2, h3⟩ := hobj hd (hld.ids.2.2.trans hσ)
+    · obtain ⟨h2, h3⟩ := hobj hd (hld.cf.trans hσ)
       exact lunitA_call h1 h2 h3 o ho
-    · exact lunitA_call h1 ((ltagDecl_ids ht).2.2.trans hσ) hos o ho
+    · exact lunitA_call h1 ((ltagDecl_cf ht).trans hσ) hos o ho
     · exact lunitA_call h1 (hen he) hos o ho
     · exact lunitA_call h1 hσ hos o ho
-    · exact lunitA_call h1 ((ltagTdef_ids htt).2.2.trans hσ) hos o ho
+    · exact lunitA_call h1 ((ltagTdef_cf htt).trans hσ) hos o ho
     · obtain ⟨o0, it0, c0, d0, -, he, -, -⟩ := lenumObj_some heo
       obtain ⟨h2, h3⟩ := hobj hd (hen he)
       exact lunitA_call h1 h2 h3 o ho
@@ -2037,19 +2115,22 @@ theorem lunitA_call {C : String → List SV → Mem → Except Err (Option SV ×
     rcases List.mem_append.1 hp with hp | hp
     · exact hos p hp
     · obtain ⟨b, hb', rfl⟩ := List.mem_map.1 hp
-      exact (Prod.ext_iff.1 (lfunStats_facts b hb').1).1.trans hσ
+      exact (lfunStats_facts b hb').1.trans hσ
 
 /-- No call returns in the initializers of the objects of a translation unit
-(`nocall`), as `lunit` reads it. -/
+(`nocall`), as `lunit` reads it, and no operation has a storage. -/
 theorem lunit_nocall {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs { ids := fun _ => none } tu = some (fs, os)) :
-    ∀ o ∈ os, CallsEq nocall o.σ.call := by
+    ∀ o ∈ os, CallsEq nocall o.σ.call ∧ StEq .no o.σ.fst := by
   intro o ho
-  have : o.σ.call = fun _ _ _ => .error .unseq := lunitA_call (lunit_some h).2 rfl (fun p hp => by
-    simp only [List.mem_singleton] at hp
-    subst hp; rfl) o ho
-  rw [this]
-  exact fun _ _ _ => rfl
+  have : (o.σ.call, o.σ.fst) = ((fun _ _ _ => .error .unseq), fun _ _ => none) :=
+    lunitA_call (lunit_some h).2 rfl (fun p hp => by
+      simp only [List.mem_singleton] at hp
+      subst hp; rfl) o ho
+  obtain ⟨h1, h2⟩ := Prod.ext_iff.1 this
+  dsimp only at h1 h2
+  rw [h1, h2]
+  exact ⟨fun _ _ _ => rfl, inferInstance⟩
 
 /-! ## The memory a program starts with -/
 
