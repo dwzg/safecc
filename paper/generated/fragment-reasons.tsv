@@ -256,6 +256,8 @@ tests/Run/safe/array_loop_init.c	inside	inside	0
 tests/Run/safe/array_loops.c	inside	inside	0	
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
+tests/Run/safe/bit_elements.c	lunit	expr:bit-field-base	35	statement: v[… == … ? ….next : …[…]].next [next]
+tests/Run/safe/bit_union.c	inside	inside	0	
 tests/Run/safe/call_chain.c	inside	inside	0	
 tests/Run/safe/compound_call.c	inside	inside	0	
 tests/Run/safe/const.c	inside	inside	0	
@@ -291,6 +293,7 @@ tests/Run/safe/reject/array_loop_counter.c	inside	inside	0
 tests/Run/safe/reject/array_loop_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_pointer.c	inside	inside	0	
+tests/Run/safe/reject/bit_index_effect.c	lunit	expr:bit-field-base	9	statement: v[i++].n [n]
 tests/Run/safe/reject/const_pointer.c	inside	inside	0	
 tests/Run/safe/reject/count_address.c	inside	inside	0	
 tests/Run/safe/reject/count_assigned.c	inside	inside	0	
@@ -329,7 +332,7 @@ tests/Run/safe/reject/pointer_return_local.c	inside	inside	0
 tests/Run/safe/reject/pointer_return.c	inside	inside	0	
 tests/Run/safe/reject/pointer_subscript.c	inside	inside	0	
 tests/Run/safe/reject/pointer_to_pointer.c	inside	inside	0	
-tests/Run/safe/reject/pointer_unassigned.c	compile	compile	0	agg: the struct values of f do not fit the check
+tests/Run/safe/reject/pointer_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/pointer_volatile.c	inside	inside	0	
 tests/Run/safe/reject/string.c	inside	inside	0	
 tests/Run/safe/reject/struct_partial.c	inside	inside	0	
@@ -391,6 +394,8 @@ tests/Run/safe/trap/switch_div.c	inside	inside	0
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/strings.c	inside	inside	0	
+tests/Run/struct_copies.c	lunit	decl:bit-fields-no-initializer	63	k
+tests/Run/struct_no_value.c	inside	inside	0	
 tests/Run/structs.c	inside	inside	0	
 tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
 tests/Run/trap/add.c	inside	inside	0	
@@ -435,7 +440,7 @@ tests/Run/ub/align.c	inside	inside	0
 tests/Run/ub/beyond.c	inside	inside	0	
 tests/Run/ub/blockend.c	inside	inside	0	
 tests/Run/ub/bounds.c	inside	inside	0	
-tests/Run/ub/compound_literal_lifetime.c	compile	compile	0	agg: the struct values of main do not fit the check
+tests/Run/ub/compound_literal_lifetime.c	inside	inside	0	
 tests/Run/ub/constobj.c	inside	inside	0	
 tests/Run/ub/dangling.c	inside	inside	0	
 tests/Run/ub/divmin.c	inside	inside	0	
@@ -459,6 +464,7 @@ tests/Run/ub/uninit.c	inside	inside	0
 tests/Run/ub/va_arg_end.c	inside	inside	0	
 tests/Run/ub/va_arg_none.c	inside	inside	0	
 tests/Run/ub/va_arg_type.c	inside	inside	0	
+tests/Run/unassigned_paths.c	inside	inside	0	
 tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
 tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … : …).i
 tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
