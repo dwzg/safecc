@@ -8,7 +8,8 @@ source defines, and if \texttt{main} then returns $v$ in a semantics of C
 source written from clauses 6.5 to 6.9 of the standard, the process the
 executable makes on a model of RISC-V never fails, exits with status
 $v$, and accesses devices as the program does, whatever the devices
-answer. The proof composes a proved elaborator, ten proved compiler
+answer. The run of the source can be computed by an evaluator that is proved
+sound, so for a program that returns, every hypothesis is a computation. The proof composes a proved elaborator, ten proved compiler
 passes, and an ELF writer whose loaded image is proved to be the
 machine's start state, and rests on Lean's three standard axioms. The
 front end is proved in one direction only: the theorem says nothing of a

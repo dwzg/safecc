@@ -141,9 +141,9 @@ the same ones, apart from \lean{InitMem}, which defines a memory and is
 always met) that can be computed: that it parses, that the elaborator and the back
 end accept it, that the core start-up succeeds, that \lean{lunit} reads
 the split unit with the compiled frames and addresses, and that
-\lean{main} has one of the two signatures. It cannot check the last
-hypothesis, that \lean{main} returns in the surface semantics, because
-that is a relation, not a function. A program for which all the
+\lean{main} has one of the two signatures. It does not check the last
+hypothesis, that \lean{main} returns in the surface semantics, which takes a run
+of the program (\cref{sec:runspec}). A program for which all the
 computable hypotheses hold is \emph{inside} the fragment.
 \Cref{tab:fragment} gives the counts per directory.
 

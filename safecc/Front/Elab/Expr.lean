@@ -746,10 +746,10 @@ def elabExpr : Nat → Ast.Expr → E EV
       | _, _ => selectMember v f
     | .postfix dec e =>
       let l ← elabExpr n e
-      assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
+      assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt } false (!Sem.bfBase e)
     | .prefix dec e =>
       let l ← elabExpr n e
-      assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt }
+      assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt } false (!Sem.bfBase e)
     | .generic c assocs =>
       -- §6.5.1.1p3: the controlling expression is not evaluated, and neither
       -- are the expressions that are not selected: what they would add to the
@@ -1012,12 +1012,12 @@ def elabExpr : Nat → Ast.Expr → E EV
       let v ← elabExpr n l
       requireModifiableE l v
       let r ← rval (← elabExpr n er)
-      assignEV v (← convertTo v.t { r with src := some er } "assignment")
-    | .assign op l er =>
-      let l ← elabExpr n l
+      assignEV v (← convertTo v.t { r with src := some er } "assignment") (!Sem.bfBase l)
+    | .assign op el er =>
+      let l ← elabExpr n el
       let r ← rval (← elabExpr n er)
       match assignArith op with
-      | some aop => assignOpEV aop false l { r with src := some er }
+      | some aop => assignOpEV aop false l { r with src := some er } (Sem.stepE el) (!Sem.bfBase el)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)

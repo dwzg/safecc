@@ -1160,10 +1160,13 @@ theorem aggVal_ret (σ : PEnv) (r : CType) : aggVal dm { σ with ret := r } = ag
 theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = aggFree σ := aggFree_congr rfl rfl
 theorem trailOk_ret (σ : PEnv) (r : CType) : trailOk dm { σ with ret := r } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_ret (σ : PEnv) (r : CType) : PEnv.tds { σ with ret := r } = σ.tds := rfl
+theorem placePtr_withRet (σ : PEnv) (r : CType) : placePtr { σ with ret := r } = placePtr σ := rfl
+
 theorem scratchPtr_withRet (σ : PEnv) (r : CType) : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 
-theorem qbfAsg_ret (σ : PEnv) (r : CType) : qbfAsg dm { σ with ret := r } = qbfAsg dm σ :=
-  qbfAsg_congr rfl rfl rfl rfl rfl
+theorem bfAsg_ret (σ : PEnv) (r : CType) : bfAsg dm { σ with ret := r } = bfAsg dm σ := bfAsg_congr rfl
+
+theorem bfLhs_ret (σ : PEnv) (r : CType) : bfLhs dm { σ with ret := r } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem qty_lit_ret (σ : PEnv) (r : CType) {specs : List Ast.Spec} {d : Ast.Declarator}
     {items : List Ast.InitItem} {b : Bool} (ih : (∃ t c p, d.name?.bind σ.ids = some (.obj t c p)) →
@@ -1181,9 +1184,12 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
   induction e using qty.induct (dm := dm) (σ := σ)
     (motive_2 := fun as => qtyTrail dm { σ with ret := r } as = qtyTrail dm σ as)
     (motive_3 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
-    (motive_4 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
-    (motive_5 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
+    (motive_4 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
+    (motive_5 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
+    (motive_6 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
+    | (rw [bfL, bfL]; simp_all [bfLhs_ret, placePtr_withRet]; done)
+    | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
     | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_ret]; done)
     | (rw [volIn, volIn]; simp_all [tds_ret]; done)
@@ -1194,7 +1200,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, qbfAsg_ret, scratchPtr_withRet, member_ret, rvMem_ret, fnDes_ret,
+        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, member_ret, rvMem_ret, fnDes_ret,
         aggFree_ret, tds_ret]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

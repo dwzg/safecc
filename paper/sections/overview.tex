@@ -35,8 +35,9 @@ proof of its own.
 
 \paragraph{The surface semantics.} \lean{lunit} reads the unit as a list
 of functions, \lean{step} and \lean{main}, and a list of objects of
-static storage duration: \lean{d0}, and the elaborator's own object
-\lean{.scratch}, which every unit has (\cref{sec:semantics}). The
+static storage duration: \lean{d0}, and two objects of the elaborator,
+\lean{.scratch}, which every unit has, and \lean{.place}, which this one
+has for the store through \lean{p} (\cref{sec:semantics}). The
 structure is laid out as the RISC-V psABI says: \lean{mode} and
 \lean{ready} share the first byte, and \lean{count} follows them, aligned as an \lean{int}.
 In the semantics, the call \lean{step(&d0, 0)} evaluates its arguments,
@@ -72,17 +73,44 @@ status in register \lean{a0}.
 \paragraph{The theorem.} For this program, the end-to-end theorem says:
 the initialization of \lean{d0} succeeds, and if \lean{main} then returns
 $v$ in the surface semantics, the process exits with status $v$, never
-fails, and does not run forever. That \lean{main} returns \exStatus{}
-here is shown by the interpreter of the core semantics, not by a proof.
-For a smaller program, \lean{int main(void) { return 3; }}, the test
+fails, and does not run forever. That \lean{main} returns \exStatus{} in the
+surface semantics is checked by Lean's kernel
+(\lean{safecc_tests/Overview.lean}), with the frame sizes and addresses of
+the executable. The kernel does not finish running the back end on this
+program, so that step is evaluated by Lean's compiled code there. For a smaller
+program, \lean{int main(void) { return 3; }}, the test
 \lean{safecc_tests/EndToEnd.lean} discharges every hypothesis of the
-theorem in Lean, including the surface run, and obtains in the kernel
-that the process exits with status 3 and does nothing else
-(\cref{sec:headline}).
-\todo{Instantiate the theorem for the program of
-\cref{fig:example} as well, as a kernel-checked witness.}
+theorem in the kernel, and obtains that the process exits with status 3 and
+does nothing else (\cref{sec:headline}).
 
 \subsection{The end-to-end theorem}\label{sec:headline}
+
+The theorem has a short form, in which all that is supposed of the source is
+one computation. \lean{runSource} takes a target \lean{t} and the syntax tree
+\lean{tu} of a file. It elaborates and compiles the program, checks that it is
+in the proved fragment, runs \lean{main} in the surface semantics from the
+memory the source defines, for a given fuel, and gives the executable \lean{o},
+the value \lean{v} that \lean{main} returns, and the final memory \lean{m'}, or
+the reason why there is none:
+\begin{Verbatim}[fontsize=\small]
+theorem runSource_exit (ht : t ∈ Target.all)                -- RV64 or RV32
+  (h  : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
+  (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :
+  t.dataModel.inRange .int v.toInt ∧
+  ∀ I : Rv.Input,                                           -- any devices
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+    (∀ x tr, L.Terminates s x tr ↔
+       x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+    ¬ L.Diverges s
+\end{Verbatim}
+So for a program that returns, everything can be tried: \lean{safecc
+--run-surface FILE} evaluates \lean{runSource} and exits with \lean{v}. If it
+does, the theorem says what the executable does, as far as one trusts that Lean's
+compiler evaluated \lean{runSource} rightly. The evaluator behind it is proved
+sound against the relation that defines the semantics
+(\lean{evalProg_sound}, \cref{sec:runspec}). The theorem below is the
+general one, with the relation and its hypotheses one by one.
 
 \Cref{fig:headline} shows the statement of
 \lean{elabUnit_compile_exit_init} (\lean{safecc/EndToEnd.lean}), with the

@@ -65,16 +65,27 @@ theorem castRun_at_ret (e : Ast.Expr) : castRun dm (PEnv.fpAt dm { σ with ret :
     castRun dm (PEnv.fpAt dm σ e) := rfl
 theorem fpAt_ret (e : Ast.Expr) : (PEnv.fpAt dm { σ with ret := r } e).fst = (PEnv.fpAt dm σ e).fst := rfl
 theorem fpAsg_ret : fpAsg dm { σ with ret := r } = fpAsg dm σ := rfl
+theorem fpAsgP_ret : fpAsgP dm { σ with ret := r } = fpAsgP dm σ := rfl
+theorem placePtr_ret : placePtr { σ with ret := r } = placePtr σ := rfl
 theorem lleafRun_ret : lleafRun dm { σ with ret := r } = lleafRun dm σ := rfl
 theorem condArm_ret : condArm dm { σ with ret := r } = condArm dm σ := rfl
 
 theorem scratchPtr_ret : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
-theorem qbfE_ret : qbfE dm { σ with ret := r } = qbfE dm σ := qbfE_congr rfl rfl rfl rfl rfl
-theorem bfAddr_ret : bfAddr dm { σ with ret := r } = bfAddr dm σ :=
-  bfAddr_congr rfl rfl rfl rfl rfl
-theorem qbfAE_ret : qbfAE dm { σ with ret := r } = qbfAE dm σ := qbfAE_congr rfl rfl rfl rfl rfl
-theorem bfPtr_ret : bfPtr dm { σ with ret := r } = bfPtr dm σ := by
-  funext e m; simp only [bfPtr, qty_ret, bfAddr_ret, qconv_ret]
+theorem volIn_ret (e : Ast.Expr) : volIn dm { σ with ret := r } e = volIn dm σ e := by
+  induction e using volIn.induct (dm := dm) (σ := σ) (motive_1 := fun _ => True)
+    (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_4 := fun _ => True)
+    (motive_6 := fun _ _ => True) <;>
+    first
+    | trivial
+    | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret]; done)
+    | (rename_i ih; simp only [volIn, ih, qty_ret]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
+    | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2, qty_ret]; simp [h]; done)
+    | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all [qty_ret]; done)
+
+theorem bfL_ret (e : Ast.Expr) : bfL dm { σ with ret := r } e = bfL dm σ e := by
+  cases e with
+  | member e arrow f => simp only [bfL, qty_ret, volIn_ret, bfLhs_ret, placePtr_ret]
+  | _ => simp only [bfL]
 theorem bfMem_ret : bfMem dm { σ with ret := r } = bfMem dm σ := by
   funext e a f; simp only [bfMem, qty_ret, bfOf_congr (σ := σ) (σ' := { σ with ret := r }) rfl rfl]
 
@@ -109,16 +120,6 @@ theorem qrun_lit_ret (m : Mem) {specs : List Ast.Spec} {d : Ast.Declarator}
     | obj t c p => rw [ih ⟨t, c, p, h⟩]
     | _ => rfl
 
-theorem volIn_ret (e : Ast.Expr) : volIn dm { σ with ret := r } e = volIn dm σ e := by
-  induction e using volIn.induct (dm := dm) (σ := σ) (motive_1 := fun _ => True)
-    (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_5 := fun _ _ => True) <;>
-    first
-    | trivial
-    | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret]; done)
-    | (rename_i ih; simp only [volIn, ih, qty_ret]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
-    | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2, qty_ret]; simp [h]; done)
-    | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all [qty_ret]; done)
-
 /-- The evaluation of an expression does not depend on the return type of
 the function it is in: only a `return` statement converts to it
 (§6.8.6.4p3). -/
@@ -126,13 +127,17 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
   induction m, e using qrun.induct (dm := dm) (σ := σ)
     (motive_2 := fun m p i as => qrunTrail dm { σ with ret := r } m p i as = qrunTrail dm σ m p i as)
     (motive_3 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
-    (motive_4 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
+    (motive_4 := fun m e => qbase dm { σ with ret := r } m e = qbase dm σ m e)
+    (motive_5 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
     first
     -- not by `rfl`, which would have to unfold `qrun` in both environments: an
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qrun, qrun]; done)
     | (simp only [qrun, tds_ret]; done)
     | (rw [qrunTab, qrunTab]; done)
+    | (rw [qbase, qbase]; done)
+    | (simp only [qbase, qty_ret, qconv_ret]; simp_all; done)
+    | (rw [qbase.eq_def, qbase.eq_def]; split <;> simp_all; done)
     | (rw [qrunTrail, qrunTrail]; done)
     | (simp only [qrunTrail, qty_ret, qconv_ret, lstoreF_ret, slotRun_ret, ptrConvRun_at_ret]; simp_all; done)
     | (rw [qrunArgs, qrunArgs]; done)
@@ -141,8 +146,8 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     | (simp only [qrunTab, qty_ret, qconv_ret]; simp_all; done)
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, padd_ret, pdiff_ret,
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
-        ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsg_ret,
-        condArm_ret, scratchPtr_ret, qbfE_ret, qbfAE_ret, bfPtr_ret, bfMem_ret, bfAddr_ret,
+        ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsg_ret, fpAsgP_ret, placePtr_ret,
+        condArm_ret, scratchPtr_ret, bfL_ret, bfMem_ret,
         member_ret, rvMem_ret, aggVal_ret, vaStartRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, ptrConvRun_at_ret]; done)
 

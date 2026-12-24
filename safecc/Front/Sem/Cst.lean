@@ -130,6 +130,29 @@ def CstV.arith (op : DataModel.ArithOp) : CstV → CstV → Option CstV
     | some f, some (.flt _ x), some (.flt _ y) => some (.flt k (f.eval (fmtOf k) x y))
     | _, _, _ => none
 
+/-- A comparison of two constants (§6.5.8p6, §6.5.9p3), with the usual
+arithmetic conversions (§6.5.8p3, §6.5.9p4, §6.3.1.8): an `int`, 1 or 0. -/
+def CstV.cmp (op : DataModel.CmpOp) : CstV → CstV → Option CstV
+  | .int ka x, .int kb y =>
+    let k := dm.commonKind ka kb
+    some (.int .int (DataModel.cmp op (dm.convert k x) (dm.convert k y)))
+  | a, b =>
+    let k := match a, b with
+      | .flt ka _, .flt kb _ => fcommon ka kb
+      | .flt k _, _ | _, .flt k _ => k
+      | _, _ => .double
+    match a.conv dm (.float k), b.conv dm (.float k) with
+    | some (.flt _ x), some (.flt _ y) => ((FOp.cmp op k x y).val dm).bind (·.cst (.int .int))
+    | _, _ => none
+
+/-- The type of a conditional operator whose second and third operands are
+the constants `a` and `b` (§6.5.15p5): that of the usual arithmetic
+conversions (§6.3.1.8p1). -/
+def CstV.common : CstV → CstV → CType
+  | .int ka _, .int kb _ => .int (dm.commonKind ka kb)
+  | .flt ka _, .flt kb _ => .float (fcommon ka kb)
+  | .flt k _, .int .. | .int .., .flt k _ => .float k
+
 /-- `-c` (§6.5.3.3p3). -/
 def CstV.neg : CstV → Option CstV
   | .int k x =>
@@ -150,6 +173,12 @@ def cstOp : Ast.BinOp → Option DataModel.ArithOp
   | .bxor => some .bxor | .bor => some .bor
   | _ => none
 
+/-- The comparison of a binary operator, or `none`. -/
+def cstCmp : Ast.BinOp → Option DataModel.CmpOp
+  | .lt => some .lt | .gt => some .gt | .le => some .le | .ge => some .ge
+  | .eq => some .eq | .ne => some .ne
+  | _ => none
+
 /-- The expressions whose form shows no side effect but a volatile access
 (§5.1.2.3p2): built from identifiers, integer constants, members,
 subscripts, casts, `*`, `&` and the unary and binary arithmetic operators, with
@@ -164,6 +193,45 @@ def quietE : Ast.Expr → Bool
   | .index a b => quietE a && quietE b
   | .binary op a b => (cstOp op).isSome && quietE a && quietE b
   | _ => false
+
+/-- An expression whose evaluation has no side effect and calls no
+function, as its form shows (§5.1.2.3p2): of identifiers, integer
+constants, members, subscripts, casts, `*`, `&`, and the binary arithmetic operators. As an
+lvalue it may be evaluated twice (§6.5.16.2p3) where nothing is stored in
+between. -/
+def pureE : Ast.Expr → Bool
+  | .ident _ | .const (.int ..) | .const (.char ..) => true
+  | .paren e | .member e _ _ | .cast _ e => pureE e
+  | .unary op e => (op == "*" || op == "&") && pureE e
+  | .index a i => pureE a && pureE i
+  | .binary op a b => (cstOp op).isSome && pureE a && pureE b
+  | _ => false
+
+/-- An expression that designates the same object however often it is
+evaluated, whatever the memory, with no effect: an identifier, or a
+member (`.`) of such an expression, in parentheses or not. -/
+def bfBase : Ast.Expr → Bool
+  | .ident _ => true
+  | .paren e => bfBase e
+  | .member e false _ => bfBase e
+  | _ => false
+
+/-- As `pureE`, but the expression may also have `x++` and `x--` on
+identifiers `x` in it (§6.5.2.4p2). -/
+def stepS : Ast.Expr → Bool
+  | .ident _ | .const (.int ..) | .const (.char ..) | .postfix _ (.ident _) => true
+  | .paren e | .member e _ _ | .cast _ e => stepS e
+  | .unary op e => (op == "*" || op == "&") && stepS e
+  | .index a i => stepS a && stepS i
+  | .binary op a b => (cstOp op).isSome && stepS a && stepS b
+  | _ => false
+
+/-- An expression whose form shows no side effects but those of `x++` and
+`x--` on identifiers `x` in it, and one of these at least (`stepS`, `pureE`),
+as `*p++` and `a[i++]`. As an lvalue it must not be evaluated twice
+(§6.5.16.2p3); its evaluation calls no function and stores nothing but these
+identifiers. -/
+def stepE (e : Ast.Expr) : Bool := stepS e && !pureE e
 
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/
@@ -190,8 +258,11 @@ def castNum : Ast.TypeName → Option CType
 
 /-- **The value of an expression that is built from constants** (§6.6p8):
 integer, character and floating constants (§6.4.4), in parentheses, with
-unary `+` and `-`, the binary arithmetic operators, and casts to the
-arithmetic types that a list of keywords names (`castPrims`). -/
+unary `+` and `-`, the binary arithmetic operators and the comparisons, casts to the
+arithmetic types that a list of keywords names (`castPrims`), and the
+conditional operator, whose first operand is of integer type, and of whose
+other operands only one is evaluated (§6.5.15p4; both must have a value
+here). -/
 def fcVal : Ast.Expr → Option CstV
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (.int k v) else none
   | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
@@ -203,6 +274,11 @@ def fcVal : Ast.Expr → Option CstV
   | .binary op a b =>
     match cstOp op, fcVal a, fcVal b with
     | some aop, some x, some y => CstV.arith dm aop x y
+    | none, some x, some y => (cstCmp op).bind fun cop => CstV.cmp dm cop x y
+    | _, _, _ => none
+  | .cond c a b =>
+    match fcVal c, fcVal a, fcVal b with
+    | some (.int _ x), some y, some z => (if x != 0 then y else z).conv dm (CstV.common dm y z)
     | _, _, _ => none
   | .cast tn e =>
     match castNum tn with

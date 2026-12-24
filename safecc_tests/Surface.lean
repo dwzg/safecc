@@ -55,6 +55,22 @@ def fact : String :=
 #guard run "int main(int argc, char **argv) { return argc + (argv[0] == 0) + 5; }\n" == "6"
 -- floating types: the storage of the operations is computed (`fpStore`)
 #guard run "double d = 0.5; int main(void) { d = d * 3 + 1; return d * 2; }\n" == "5"
+-- the lvalue of a compound assignment is evaluated once (§6.5.16.2p3), so its
+-- `p++` is no second access to `p`; with the right operand it is unsequenced
+#guard run "double a[2] = {1, 2}; int main(void) { double *p = a; *p++ += 2.5; return a[0] * 10 + (p - a); }\n" == "36"
+#guard run "int a[2] = {3, 4}; int main(void) { int i = 0; a[i++] *= 2.5; a[i--] -= 0.5; return a[0] * 10 + a[1] + i; }\n"
+  == "73"
+#guard run "double y[2] = {1, 2}, x[2] = {3, 4}; int main(void) { double *p = y, *q = x; *p++ += *q++ -= 2; return y[0] * 10 + x[0]; }\n"
+  == "21"
+#guard run "double a[2]; int main(void) { int i = 0; a[i++] += i; return 0; }\n" == "undefined: unsequenced"
+#guard run "double a[2]; int main(void) { double *p = a; *p++ += p - a; return 0; }\n" == "undefined: unsequenced"
+#guard run "double a[2]; int main(void) { double *p = a; *p++ += a[0]++ ? 1 : 2; return 0; }\n" == "outside"
+#guard run "double a[2]; int main(void) { double *p = a; *p++ += a[0] = 1; return 0; }\n" == "undefined: unsequenced"
+-- a bit-field in what its lvalue reads (§6.5.16p3)
+#guard run "struct t { unsigned n : 12; } v[2]; int main(void) { v[v[0].n].n = 257; return v[0].n * 10 + v[1].n; }\n"
+  == "2570"
+#guard run "struct t { unsigned n : 12; } v[2]; int main(void) { v[v[0].n].n = v[0].n++; return 0; }\n"
+  == "undefined: unsequenced"
 -- 64-bit integers on RV32: from less memory than the executable has
 -- (`Wide.userPlatform`); not a volatile one, for which the lowering is not proved
 def square : String := "int main(void) { long long x = 3000000000; return x * x / 1000000000000000000; }\n"
