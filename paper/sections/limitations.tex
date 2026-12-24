@@ -28,8 +28,9 @@ and the limits found while writing this paper.
   without side effects, and the orders considered choose which operand
   goes first, without interleaving the evaluations of two operands.
 \item The surface semantics differs from C17 in the ways listed in
-  \cref{sec:looser}; in particular it is stricter on uninitialized
-  \lean{unsigned char} and on bit-fields that share a byte.
+  \cref{sec:looser}; in particular it is stricter on computing with
+  indeterminate bytes, on pointers whose bytes went through an \lean{int},
+  and on bit-fields that share a byte.
 \end{itemize}
 
 \paragraph{Unproved parts of the compiler.}
@@ -38,9 +39,8 @@ and the limits found while writing this paper.
   compute it are proved, \cref{sec:fp}), and floating types in the safe profile
   (item~3).
 \item The preprocessor, against a specification of §6.10 (item~5).
-\item On RV32, for programs with 64-bit integers: volatile ones, programs
-  that both convert a pointer to an integer and copy a structure of an
-  alignment below 4, and the lowering with run-time checks,
+\item On RV32, for programs with 64-bit integers: volatile ones, and the
+  lowering with run-time checks,
   \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).
 \end{itemize}
 
