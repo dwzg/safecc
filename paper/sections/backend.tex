@@ -243,6 +243,20 @@ and ends at the \lean{ecall} with 93 in \lean{a7}, Linux's \lean{exit}.
 The loader and the \lean{exit} system call are assumed of the
 environment.
 
+\paragraph{Code and data apart.} \lean{compile_wx} says that no page of the
+executable is both writable and executable, that every instruction the machine
+fetches lies in an executable segment and in no writable one, and that a step
+changes memory in writable segments only. It has not always been so. The
+address of a C function holds a jump to its code, and for two weeks these jumps
+lay between the static objects and the stack, in a segment that was writable
+and executable. The theorems were true, since the model of the machine lets
+nothing write there; an audit had noted that the segment is writable in reality
+(2026-12-21). What made us act was speed: an emulator faults on a store to a page
+that holds code it has translated, and here every call stored to such a page.
+One held-out program took 52~seconds, and less than one with the code on pages of
+its own and calls by name that go to the code directly. Until then the
+coordinator had reported it in each check as a known timeout.
+
 \subsection{The Sail bridge}
 
 The separate Lake package \lean{bridge/} (\klinesBridge{} lines) proves

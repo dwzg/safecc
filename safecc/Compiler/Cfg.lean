@@ -120,8 +120,9 @@ def step (ctx : Ctx Graph) : State → Act State
       | .jump k s => do
         let r ← closeScopes k a.env a.scopes
         pure (.run { a with pc := s, env := r.1, scopes := r.2 } stk)
-      | .op (.call d fty f args) s =>
-        pure (.call fty (a.tmp f) (args.map a.tmp) (⟨d, { a with pc := s }⟩ :: stk))
+      | .op (.call d fty f args) s => do
+        let fv ← f.eval ctx a.tmp
+        pure (.call fty fv (args.map a.tmp) (⟨d, { a with pc := s }⟩ :: stk))
       | .op i s => do
         let v ← i.eval ctx a.env a.tmp
         pure (.run { a with pc := s, tmp := a.tmp.set i.dest v } stk)

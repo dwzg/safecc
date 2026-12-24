@@ -301,14 +301,14 @@ the platform's memory and the first page (`Mem.fits`), and for `r.2` more
 bytes of frames, up to `R`: the limits of the implementation
 (§5.2.4.1). -/
 structure Room (top R : Nat) (m : Mem) (r : Nat × Nat) : Prop where
-  place : m.place = Placement.stack top
+  place : ∃ code, m.place = Placement.stack top code
   limit : top ≤ m.limit
   sp : max 4096 m.floor + r.1 ≤ Placement.sp top m.slots
   frames : m.frames + r.2 ≤ R
 
 theorem Room.back {top R : Nat} {m m' : Mem} {r : Nat × Nat} (h : Room top R m r)
     (hb : Back m m') : Room top R m' r :=
-  ⟨hb.place.trans h.place, by rw [hb.limit]; exact h.limit,
+  ⟨by rw [hb.place]; exact h.place, by rw [hb.limit]; exact h.limit,
     by rw [hb.floor]; exact Nat.le_trans h.sp (sp_mono hb.live),
     by rw [hb.frames]; exact h.frames⟩
 
@@ -350,8 +350,9 @@ theorem alloc_room {top R : Nat} {m : Mem} {r : Nat × Nat} {s al : Nat} (h : Ro
   refine ⟨{ kind := .object, base := (P - max s 1 - 1) / 16 * 16, size := max s 1, live := true,
             readOnly := false, exposed := false,
             bytes := ([] ++ List.replicate (max s 1) MemByte.uninit).take (max s 1) }, ?_, ?_⟩
-  · unfold Mem.alloc
-    simp only [h.place, Placement.stack, hP, hfit, ↓reduceIte]
+  · obtain ⟨code, hp⟩ := h.place
+    unfold Mem.alloc
+    simp only [hp, Placement.stack, hP, hfit, ↓reduceIte]
   · refine ⟨h.place, hlim, ?_, h.frames⟩
     have e : ∀ a : Allocation, Placement.sp top (Mem.slots { m with allocs := m.allocs ++ [a] }) =
         lowStep P a.slot := by

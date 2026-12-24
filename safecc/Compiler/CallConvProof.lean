@@ -199,12 +199,12 @@ section Steps
 variable (ctx : Ctx Graph)
 
 theorem step_callop {a : Abi.Activation} {R : Regs} {bstk : List Abi.Activation} {d : Nat}
-    {fty : CType} {f : Nat} {args : List Nat} {p : Nat}
-    (hh : a.fd.body.code[a.pc]? = some (.op (.call d fty f args) p)) (m : Mem) :
-    Abi.step ctx (.run a R bstk) m =
-      .ok (.call fty (Abi.view R a.slots f) R ({ a with pc := p } :: bstk), m) := by
+    {fty : CType} {f : Flat.Callee} {args : List Nat} {p : Nat} {m m1 : Mem} {fv : Sel.Val}
+    (hh : a.fd.body.code[a.pc]? = some (.op (.call d fty f args) p))
+    (hf : Sel.callee ctx (Abi.view R a.slots) f m = .ok (fv, m1)) :
+    Abi.step ctx (.run a R bstk) m = .ok (.call fty fv R ({ a with pc := p } :: bstk), m1) := by
   simp only [Abi.step, hh]
-  rfl
+  exact bind_ok_of hf rfl
 
 theorem step_retop {a : Abi.Activation} {R : Regs} {bstk : List Abi.Activation}
     {t : Option Nat} (hh : a.fd.body.code[a.pc]? = some (.ret t)) (m : Mem) :
@@ -392,50 +392,51 @@ theorem step_run {a : Sel.Activation} {S R E : Regs} {stk : Sel.Stack}
     by_cases hcall : ∃ d fty f args, o = .call d fty f args
     · obtain ⟨d, fty, f, args, rfl⟩ := hcall
       simp only [Sel.step, hi] at hs
+      obtain ⟨fv, m1, hfv, hs⟩ := bind_ok hs
       obtain ⟨rfl, rfl⟩ := pure_ok hs
       have hok := inv.ok
       have hlen := call_args_le hok hi
-      have hm : ∀ u, (u = f ∨ u ∈ args) → u < slotBase a.fd.body := fun u hu =>
+      have hm : ∀ u, (u ∈ f.temps ∨ u ∈ args) → u < slotBase a.fd.body := fun u hu =>
         lt_slotBase (hmen u (by
-          simp only [Allocate.Instr.temps, Allocate.Instr.uses, Allocate.Op.uses, List.mem_append,
-            List.mem_cons]
-          rcases hu with hu | hu
-          · exact .inl (.inl hu)
-          · exact .inl (.inr hu)))
+          simp only [Allocate.Instr.temps, Allocate.Instr.uses, Allocate.Op.uses, List.mem_append]
+          exact .inl hu))
       have hchain : Chain (trBody a.fd.body).code a.pc (callOps a.fd.body d fty f args) s :=
-        expand_chain _ s next a.pc (by simp [callOps]) hn hx
-      rw [callOps_eq] at hchain
+        expand_chain _ s next a.pc (by unfold callOps; split <;> simp) hn hx
+      obtain ⟨ms, f', heq, harg, hcallee, hoth⟩ := callOps_spec a.fd.body d fty f args hlen hm
+      rw [heq] at hchain
       obtain ⟨mid, h1, h2⟩ := Chain.append hchain
       obtain ⟨p, hp, q, hq, hqs⟩ := h2
       have hqs : q = s := hqs
       subst q
-      let ms := stageMs a.fd.body f args ++ argMs a.fd.body args.length
       let W := execMv ms (R, S)
       have hstar := chain_mv (tctx ctx) ms (bact a S) R bstk m mid h1
       let A : Abi.Activation := { bact a S with pc := mid, slots := W.2 }
-      have hstep := step_callop (tctx ctx) (a := A) (R := W.1) (bstk := bstk) hp m
-      have hW : ∀ l, Abi.view W.1 W.2 l = vw (execMv (argMs a.fd.body args.length)
-          (execMv (stageMs a.fd.body f args) (R, S))) l := fun l => by
-        show vw W l = _
-        simp only [W, ms, execMv_append]
-      refine ⟨_, star_plus _ hstar (plus_step _ rfl hstep (star_refl _ _)), .call ?_ ?_ ?_ ?_⟩
-      · show LD (a.regs f) (Abi.view W.1 W.2 (stageSlot a.fd.body args.length))
-        have h32 := le_slotBase a.fd.body
-        rw [hW, arg_other _ _ _ (fun i _ => by simp only [stageSlot, Abi.argReg]; omega),
-          stage_f _ _ _ _ hm]
-        exact inv.ld f
+      -- the called pointer
+      obtain ⟨rfl, fv', hfv', hld⟩ : m1 = m ∧ ∃ fv',
+          Sel.callee (tctx ctx) (Abi.view W.1 W.2) f' m = .ok (fv', m) ∧ LD fv fv' := by
+        have hm1 := Sel.callee_ok hfv
+        subst hm1
+        rcases hcallee with ⟨h, rfl, rfl⟩ | ⟨l, l', rfl, rfl, hl⟩
+        · exact ⟨rfl, fv, hfv, LD.refl _⟩
+        · cases hfv
+          refine ⟨rfl, _, rfl, ?_⟩
+          show LD (a.regs l) (vw W l')
+          rw [show vw W l' = vw (R, S) l from hl _]
+          exact inv.ld l
+      have hstep := step_callop (tctx ctx) (a := A) (R := W.1) (bstk := bstk) hp hfv'
+      refine ⟨_, star_plus _ hstar (plus_step _ rfl hstep (star_refl _ _)), .call hld ?_ ?_ ?_⟩
       · simpa using hlen
       · intro i hi
         simp only [List.length_map] at hi
         simp only [List.getElem_map]
         have h8 : Abi.argReg i < 32 := by simp only [Abi.argReg]; omega
-        rw [← view_lt (R := W.1) (S := W.2) h8, hW, arg_hit _ hlen _ hi, stage_arg _ _ _ _ hm hi]
+        rw [← view_lt (R := W.1) (S := W.2) h8, show Abi.view W.1 W.2 (Abi.argReg i) =
+          vw (R, S) args[i] from harg _ i hi]
         exact inv.ld args[i]
       · refine RS.cons (f := ⟨d, { a with pc := s }⟩) (S := W.2) (p := p) hq
           (hmen d (by simp [Allocate.Instr.temps, Allocate.Instr.dest, Sel.Op.dest]))
           (inv.finv_below fun l hl hb => ?_) hst
-        rw [hW, arg_other _ _ _ (ne_argReg hlen hl), stage_other _ _ _ _ hb]
-        rfl
+        exact hoth _ l (ne_argReg hlen hl) hb
     · have hnc : SelSim.Op.isCall o = false := by
         cases o with
         | call d fty f args => exact (hcall ⟨d, fty, f, args, rfl⟩).elim

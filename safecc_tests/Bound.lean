@@ -59,8 +59,8 @@ def none (src frag : String) (t : Target := Target.rv64) : Bool :=
 
 -- the parameters of a call are objects of the called function (C17
 -- 6.9.1p10), and its frame comes on top of the caller's
-#guard need "static int f(int a, int b) { int c = a + b; return c; } int main(void) { int x = 1; return f(x, 2); }" = some (20 + 3 * 20, 144)
-#guard need "static int f(int a, int b) { int c = a + b; return c; } int main(void) { int x = 1; return f(x, 2); }" Target.rv32 = some (80, 144)
+#guard need "static int f(int a, int b) { int c = a + b; return c; } int main(void) { int x = 1; return f(x, 2); }" = some (20 + 3 * 20, 32)
+#guard need "static int f(int a, int b) { int c = a + b; return c; } int main(void) { int x = 1; return f(x, 2); }" Target.rv32 = some (80, 32)
 -- calls one after the other take the more of them, calls inside calls
 -- take both
 #guard objs "static int f(int n) { int a[10] = {n}; return a[0]; } static int g(int n) { int b[20] = {n}; return b[0]; } int main(void) { return f(1) + g(2); }" = some (20 + (80 + 16))

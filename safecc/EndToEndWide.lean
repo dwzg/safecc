@@ -278,12 +278,14 @@ theorem compile_devices {t : Target} {prog : Program} {ly : Layout} {o : Compile
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
+  rename_i hl
   split at hc <;> try cases hc
   rename_i hlay
   split at hc <;> try cases hc
   rename_i hdev
   split at hc <;> try cases hc
   obtain ⟨h1, -, h2, h3⟩ := hlay
+  have h6 := (EmitProof.linkProgram_bases hl).2.2
   dsimp only [Layout.platform] at h1 h2 h3 hdev ⊢
   refine ⟨by omega, fun d hd => ?_⟩
   obtain ⟨h4, -, h5⟩ := hdev d hd
@@ -292,7 +294,8 @@ theorem compile_devices {t : Target} {prog : Program} {ly : Layout} {o : Compile
 theorem userPlatform_input (t : Target) (p : Program) (pf : Platform) (I : Rv.Input) :
     Wide.userPlatform t p (pf.withInput I) = (Wide.userPlatform t p pf).withInput I := by
   unfold Wide.userPlatform
-  rw [show (pf.withInput I).frame = pf.frame from rfl, show (pf.withInput I).frameRoom = pf.frameRoom from rfl]
+  rw [show (pf.withInput I).frame = pf.frame from rfl, show (pf.withInput I).frameRoom = pf.frameRoom from rfl,
+    show (pf.withInput I).floor = pf.floor from rfl, show (pf.withInput I).place = pf.place from rfl]
   split
   · split
     · split <;> rfl

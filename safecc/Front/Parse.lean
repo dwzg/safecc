@@ -405,12 +405,18 @@ def typeName : Nat → P TypeName
 
 /-- `declaration-specifiers` (§6.7) if `decl`, else
 `specifier-qualifier-list` (§6.7.2.1): `seen` says whether a type
-specifier has been read. -/
+specifier has been read. `restrict` there qualifies the type that the type
+specifiers give, which is no pointer type unless a typedef name names it
+(§6.7.3p2, a constraint). -/
 def specs : Nat → Bool → Bool → List Spec → P (List Spec)
   | 0, _, _, _ => throw "parse: out of fuel"
   | n + 1, decl, seen, acc => do
     let stop : P (List Spec) := do
-      if acc.isEmpty then fail "expected a type" else return acc
+      if acc.isEmpty then fail "expected a type"
+      if acc.any (fun | .qual k => k == "restrict" | _ => false) &&
+          !acc.any (fun | .typedefName _ => true | _ => false) then
+        fail "'restrict' on a type that is no pointer type (C17 6.7.3p2)"
+      return acc
     match ← peek with
     | some (.kw k) =>
       if k ∈ storageKws then

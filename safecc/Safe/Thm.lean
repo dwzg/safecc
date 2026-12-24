@@ -1593,7 +1593,7 @@ theorem checked_room {t : safecc.Target} {prog : Program} {pf : Platform} {top :
     dsimp only at hb
     by_cases hfit : hasRoom top ctx m nd = true
     · simp only [hasRoom, decide_eq_true_eq] at hfit
-      have hroom : Room top ctx.platform.frameRoom m nd := ⟨hplace, hfit.1, hfit.2.1, hfit.2.2⟩
+      have hroom : Room top ctx.platform.frameRoom m nd := ⟨⟨_, hplace⟩, hfit.1, hfit.2.1, hfit.2.2⟩
       have := (fineAll (top := top) htab k).call prog.funs.length prog.main p mainType [] nd hlook
         ⟨nd, hnd', Nat.le_refl _, Nat.le_refl _⟩ m hroom
       rw [hcall] at this

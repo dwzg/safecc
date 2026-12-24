@@ -235,13 +235,40 @@ circle, a wrong proof and an axiom, and requires all three to be rejected.
 It took work to get there. \lean{nanoda} stopped with an arithmetic overflow
 on lemmas that ask the checker to compare the semantics of expressions in two
 environments by unfolding both, and ran out of memory on one that evaluates
-the ELF parser on a header with a literal in it. We rewrote five proofs so that
-they do not need such computations, and left their statements as they were;
-\lean{nanoda} accepts all five. And the first success was none: \lean{nanoda} reports that it found no errors in an export that is empty,
+the ELF parser on a header with a literal in it, and later out of stack on one
+about a memory whose limit is $2^{32}$. We rewrote six proofs so that they do
+not need such computations. Five statements are as they were, and the sixth is
+more general; \lean{nanoda} accepts all six. And the first success was none: \lean{nanoda} reports that it found no errors in an export that is empty,
 which a mistake of ours had produced. The script now compares the number of
 declarations checked with the number of theorems. The check says that the
 proofs prove the statements, not that the statements say what they should. It
 takes half an hour and is not part of CI.
+
+\paragraph{Running the specification.}\label{sec:runspec} What the theorems say
+about C is as good as the surface semantics, and for most of the project nobody
+could run it: its statements are an inductive relation. It was compared with
+other compilers only through the elaborator, with which it can share a mistake,
+as it did twice (\cref{sec:notfound}). Now an evaluator
+(\lean{safecc.Front.Sem.Eval}) computes what the relation says, with fuel. It
+is sound, and for statements complete, so the relation is deterministic
+(\lean{evalProg_sound}, \lean{evalR_complete}, \lean{LRun.det}); the relation did
+not change for it. \lean{scripts/difftest-surface.sh} runs the test programs
+in it and compares: with the expected status, and, for programs that are
+undefined on purpose, with that.
+
+Of the \surfAll{} programs, \surfAgree{} agree on RV64, \surfOutside{} are outside
+the fragment and \surfSlow{} did not finish within a minute; the other
+\surfDiffer{} differ. Beside these, \surfApart{} small programs were written to
+differ: each shows a place where the specification is not the standard. We had known most of the places where it gives
+undefined behaviour a meaning. We had not known that it finds no meaning for
+\lean{sort.c} and \lean{malloc.c} (\cref{sec:fragment}), nor for
+\lean{s.a = s.b = 5} on two bit-fields that share a byte, nor for
+\lean{int x = x = 3;}. In the other direction it found that one of our own tests
+for defined behaviour was undefined: \lean{wide |= wide >> 38} reads a volatile
+object twice, unsequenced (§5.1.2.3p2, §6.5p2), which GCC, Clang and their
+sanitizers do not report. \lean{tests/Surface/DIFFERENCES.tsv} lists every
+difference with the clause that decides it; the script fails on any other one,
+and on one that is gone.
 
 \paragraph{Audits of the statements.}\label{sec:audits} Nothing above
 checks that a statement says what it is meant to say. For that, fresh

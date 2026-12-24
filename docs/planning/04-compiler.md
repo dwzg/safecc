@@ -373,9 +373,11 @@ one per activation; only stack slots belong to an activation.
 
 - **Calls.** A call passes its arguments in `a0`–`a7` and gets its result
   in `a0` (RISC-V ELF psABI, integer calling convention). The translation
-  copies each argument and the function pointer to a fresh *staging* slot,
-  then the staged arguments to `a0`, `a1`, …, so no argument register is
-  overwritten before it is read, whatever locations the arguments are in.
+  copies the arguments to `a0`, `a1`, …. Where one of them, or the function
+  pointer, is in a register this writes, it first copies them all to fresh
+  *staging* slots, so no argument register is overwritten before it is
+  read, whatever locations the arguments are in (`CallConv.direct`,
+  `callOps_spec`).
   The callee reads its parameters from the argument registers at entry.
   More than eight arguments (the psABI passes the rest on the stack) are
   refused; the front end does not produce such calls (it passes the
@@ -681,10 +683,26 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
   - *Who is affected.* Both changes touch the volatile load of the C
     semantics and of `Raw`, and the passes that relate them.
 - **Function addresses.** Start-up gives each function a one-byte
-  allocation. Under the stack oracle the next allocation is at least 16
-  bytes away, so the function's address holds a *trampoline*: `auipc t4`,
-  `jalr x0` to the function's code in the text region. A call is
-  `jalr ra, 0(f)`.
+  allocation. The stack oracle puts these 16 bytes apart where the code
+  starts (`Placement.stack`, `Platform.code`), so the function's address
+  holds a *trampoline*: `auipc t4`, `jalr x0` to the function's code in the
+  text just above. A call through a pointer is `jalr ra, 0(f)`.
+  - *Calls by name.* A call of a function by its name (§6.3.2.1p4) keeps
+    the name through all passes (`Flat.Callee`), and pass 10 jumps to the
+    function's entry node: `jal ra`, or `auipc ra` and `jalr ra` in a
+    program with 1 MiB of code or more (`Emit.callTo`). The entries come
+    from a first layout, since the lengths of the code do not depend on
+    them; `linkWith` checks them against the layout that uses them.
+  - *Why there.* A first layout had the functions between the static
+    objects and the stack, as the oracle puts every other allocation. Then
+    the trampolines shared their pages with data, so the executable had a
+    segment that was writable and executable; and under QEMU, where a
+    store to a page with translated code faults, every call cost several
+    microseconds.
+  - *What it takes.* The oracle sees whether it places an object or a
+    function (`AllocKind`). A function is not an object (§6.2.5p1), so the
+    bounds the passes use, "every object lies below `top`", are about
+    objects only (`AggProof.Fits`, `EmitProof.MI`).
 - **Registers.** Pass 10 needs a scratch register of its own: for a
   trampoline, a large immediate, a far offset, or the bytes of a copy. It
   takes `t4` (`x29`), which the register allocator gives up (`Loc.callerRegs`).
@@ -705,7 +723,9 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     do not matter.
   - *Save and restore.* The prologue's `addi tp, tp, S` is followed by
     `sd ra, R-W(tp)`, and the release before a `ret` is preceded by
-    `ld ra, R-W(tp)` (through `t4` if `R - W` does not fit 12 bits).
+    `ld ra, R-W(tp)`. Where `R - W` does not fit 12 bits, `lui t4` and
+    `add t4, t4, tp` come first and the access has the low 12 bits
+    (`Emit.through`), as for every far offset.
   - *The check.* Pass 10 checks each function, as pass 8 checks layouts.
     - The entry increments `tp` by `S`, at most the frame the platform
       charges the function's calls.
@@ -753,9 +773,14 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     - Loads and stores pick the width and the sign from the type.
   - *Control.*
     - *Fall-through.* A node ends with a jump to its successor, unless
-      the successor lies next. A node without instructions of its own
-      keeps its jump, so every node takes a step of the machine and the
-      simulation needs no stuttering there.
+      the successor lies next. A node that does nothing, such as a move
+      of a register to itself (`Emit.mvTo`) or an addition of 0 to `sp`,
+      has no code there and the address of its successor. The machine
+      stays while the source goes through such nodes, which is at most as
+      often as nodes are left in the order (`EmitProof.measure`,
+      `Follows`).
+    - *After a call.* The callee returns to the caller's next node where
+      that lies next, and to a jump to it otherwise (`RetTo`).
     - *Far jumps.* `jal` reaches ±1 MiB. In a function whose code is
       longer (`Emit.isFar`, measured with short jumps), every jump
       between nodes is `auipc t4` and `jalr x0, t4` instead, which reach
@@ -787,9 +812,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
   region lies above them or below the memory (below the end of the first
   page or the platform's floor). The theorem assumes this of `top`, `B`
   and `FB`.
-  The text from `TB` is in the code map, apart from the data memory;
-  `link` checks that it does not overlap the trampolines or leave the
-  address space.
+  The code from `CB`, the trampolines and above them the text, is in the
+  code map, apart from the data memory and above the return addresses;
+  `link` checks that the trampolines are apart, and that the text does not
+  leave the address space.
 - **Simulation.**
   - *Registers.* A machine register other than `x0`, `ra` and `t4` holds
     the bits of the source's (0 where it holds no word); the source's
@@ -801,8 +827,8 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     is in the region of return addresses; while it is closed (at the
     entry and at a `ret`), it is in `ra`. `main`'s is 0.
   - *Steps.* A source step is matched by its node's instructions, a call
-    by the `jalr` and the trampoline, a return by the restore and the
-    `jalr`.
+    by the `jal ra` or by the `jalr ra` and the trampoline, a return by the
+    restore and the `jalr`.
 - **Open after pass 10.**
   - *Function allocations* (done). `Raw`'s access check allowed the one
     byte of a function's allocation; on a machine whose code shares the
@@ -824,11 +850,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     memory holds the code's encoding, it runs as the first machine
     (`frun_eq`) and has the same behaviours: a store into the code
     faults, so the code's bytes never change. Pass 10 runs its code
-    read-only: every store it makes avoids the code. The source's stores
-    reach objects, which `link` and `linkProgram` check lie apart from
-    the 8 bytes at each function's address that hold its trampoline
-    (`Emit.funsClear`); the frames, buffers and return addresses lie
-    from `top`, above the trampolines and below the text. Its theorem
+    read-only: every store it makes avoids the code, since the objects,
+    the buffers, the frames and the return addresses all lie below it
+    (`EmitProof.Lay`; `linkProgram` checks that the functions' addresses
+    are there, `Emit.funsHigh`). Its theorem
     then holds on the machine that fetches from memory
     (`EmitProof.emit_correct_fetch`).
   - *The program's memory.* The theorem holds on a machine with any
@@ -850,8 +875,20 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     back (`Elf.parse_write`).
     - `Emit.elfImage` builds the executable of a linked program. It has
       four segments: the start-up code with the exit code, the stack,
-      the objects with the trampolines and the frames (writable and
-      executable), and the text.
+      the objects with the buffers and the frames, and the code (the
+      trampolines and the text). The first and the last can be executed,
+      the others written.
+    - No page is both writable and executable (`Emit.elfImage_wx`). The
+      machine fetches its instructions from the executable segments only,
+      and a step changes memory in the writable ones only
+      (`EmitProof.elf_wx`, `compile_wx`): the machine has no data memory
+      where the code is, so a load or store there is a fault, which a
+      program that does not fail never has. `scripts/check-wx.py` reads
+      the program headers of the executables the tests compile.
+    - `const` objects are in the writable segment. A program that writes
+      one is undefined (§6.7.3p6), so the theorems need no protection of
+      it; a segment of their own would need the oracle to know which
+      objects are `const`.
     - From the stack's base to the end of the code, the loaded bytes are
       those of the start state `Emit.initState`, and the entry point
       holds the start-up code (`Emit.elfImage_mem`, `elfImage_start`,

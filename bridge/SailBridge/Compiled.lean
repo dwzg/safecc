@@ -14,7 +14,7 @@ a run of that machine to the Sail model. This file joins the two.
 The machine is the one with memory in `[lo, hi)` only, a range of main
 memory of the model above its devices. The platform's floor
 (`Platform.floor`) puts the program's objects there, and the layout
-(`top`, `FB`, the text from `TB`) the rest: the code is the trampolines,
+(`top`, `FB`, the code from `CB`) the rest: the code is the trampolines,
 at the functions' addresses, and the text (`EmitProof.linkProgram_rom`).
 `compiled_agree` starts the model at `main`, in a state that agrees with
 the machine's (`Emit.initState`) in the configuration `MConfig`.
@@ -99,23 +99,23 @@ without a fault, and the Sail model, stepped the same way from a state
 that agrees with the machine's initial state, reaches a state that agrees
 with the machine's. -/
 theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {lo hi H : Nat} {σ : SState} {c0 : Clint} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
     -- the 64-bit target; no devices, or the CLINT
     (h64 : t.xlen = 64) (hdevs : DevicesOk c0 pf (σ.read .pma_regions))
     -- the program's memory is main memory of the model
     (hlo : 201326624 ≤ lo) (hfl : lo ≤ max 4096 pf.floor) (hhi : FB + 2 * pf.frameRoom ≤ hi)
-    (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model starts as the machine
     (hag : AgreeDev c0 (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
@@ -144,7 +144,8 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
       show outside lo hi a = true
       simp only [outside, Bool.or_eq_true, decide_eq_true_eq]; exact ha)
     (fun a ha hr => by
-      have := EmitProof.linkProgram_rom hl (by omega) ha hr
+      have hma := EmitProof.main_addr hl
+      have := EmitProof.linkProgram_rom hl ha hr
       omega)
     hs'
   exact ⟨s', σ', hs', hH ▸ hσ, hag', hc'⟩
@@ -185,17 +186,17 @@ and the model, reset and then stepped the same way, reaches a state that
 agrees with the machine's. What the machine does is what the C program
 does (`toRv_start_correct`). -/
 theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {lo hi E H : Nat} {is : List safecc.Rv.Instr} {σ : SState}
     (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
     -- the 64-bit target; no devices, or the CLINT
@@ -205,7 +206,7 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hlo : 201326624 ≤ lo) (hsb : lo ≤ H - 4 * is.length)
     -- the program's memory is main memory of the model
-    (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
+    (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : c.TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
     (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the program is loaded
@@ -276,7 +277,8 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
       rcases hr' with h1 | h1
       · have := EmitProof.main_addr hl
         omega
-      · have := EmitProof.linkProgram_rom hl (by omega) ha h1
+      · have hma := EmitProof.main_addr hl
+        have := EmitProof.linkProgram_rom hl ha h1
         omega)
     hs'
   have hhalt : (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).halt = H := hH
@@ -299,17 +301,17 @@ code) without a fault, and the model, reset and then stepped the same
 way, reaches a state that agrees with the machine's. What the machine
 does is what the C program does (`toRv_elf_correct`). -/
 theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {lo hi H sb : Nat} {f : List UInt8}
     {img : safecc.Rv.Elf.Image} {σ : SState} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
     -- the 64-bit target; no devices, or the CLINT
@@ -319,7 +321,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (himg : safecc.Rv.Elf.parse f = some img)
     -- the image is in main memory of the model
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
-    (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
@@ -327,7 +329,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (hld : ∀ a b, img.mem a = some b → σ.mem a = b.toBitVec)
     (n : Nat) :
     ∃ s' σ1 σ', safecc.Rv.frun (c.startCfg t ctx' (Emit.startOf t m' top FB p'.addr)
-        (outside (max 4096 pf.floor) (TB + 4 * c.text.length))) n (ofSail σ) = .ok s' ∧
+        (outside (max 4096 pf.floor) (c.TB + 4 * c.text.length))) n (ofSail σ) = .ok s' ∧
       run (reset ()) σ = .ok ((), σ1) ∧ sailRun H n σ1 = .ok σ' ∧ AgreeDev (clintOf σ) s' σ' ∧
         MConfig σ' := by
   obtain ⟨img', hp', hi'⟩ := Emit.elfFile_spec hf
@@ -335,13 +337,13 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
   cases hp'
   obtain ⟨-, -, -, hlink, -, -, -⟩ := EmitProof.linkProgram_ok hl
   have hH : c.halt = H := EmitProof.linkProgram_halt hl
-  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := EmitProof.link_eq hlink; rfl
+  have hbs := (EmitProof.linkProgram_bases hl).2.2
   obtain ⟨-, hen, hle, hhl, hval⟩ := Emit.elfImage_entry hi'
   rw [hH] at hen hle hhl
   exact compiled_reset_agree ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe h64 hdevs
-    (E := TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
+    (E := c.TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
     (Nat.le_refl _) htext hhi' hmain hcr hp (hentry.trans hen)
-    (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) (by rw [hTB]; exact h2)))
+    (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) h2))
     (fun j k hj hk => hld _ _ (by
       have := Emit.elfImage_start hi' hj hk
       rw [hH] at this

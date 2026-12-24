@@ -11,9 +11,8 @@ of the RISC-V model are related when:
   source's (0 where it holds no word), the source's words are below
   `2 ^ XLEN`, and `gp` holds `top` (`RG`);
 * **memory** below the return addresses, `FB + R`, is the source's
-  (`MR`), but in the 8 bytes from each function's address, which hold
-  its trampoline; the source's objects lie below `top`, and clear of
-  those bytes (`MI`);
+  (`MR`); the source's objects lie below `top` (`MI`), and the code above
+  the return addresses (`Lay`);
 * **events** are the source's device events;
 * **control** (`SS`): a running activation's node is at its address in its
   function's code (`Placed`); its frame is open between the prologue and
@@ -36,19 +35,19 @@ variable (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (B FB top : Nat)
 
 /-- The items of a function's nodes. -/
 abbrev its (f : Stk.FunDef) : Array (List Emit.Item) :=
-  items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
+  items t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx c) f
 
 /-- The address of node `n` of `f`, placed at `bf`. -/
 def nodeAddr (f : Stk.FunDef) (bf n : Nat) : Nat :=
-  bf + nodeOff (Emit.orderOf f.body) (its t ctx f) n
+  bf + nodeOff (Emit.orderOf f.body) (its t ctx c f) n
 
 /-- Function `f` is placed at `bf`: each node's items at its address. -/
 def Placed (f : Stk.FunDef) (bf : Nat) : Prop :=
-  bf % 4 = 0 ∧ c.halt < bf ∧ (∀ n, n ≤ (its t ctx f).size → nodeAddr t ctx f bf n < 2 ^ t.xlen) ∧
-  ∀ n (hn : n < (its t ctx f).size) j (hj : j < (its t ctx f)[n].length),
-    c.code (nodeAddr t ctx f bf n + 4 * j) =
-      some ((its t ctx f)[n][j] (nodeAddr t ctx f bf) (nodeAddr t ctx f bf n + 4 * j)) ∧
-    nodeAddr t ctx f bf n + 4 * j + 4 < 2 ^ t.xlen
+  bf % 4 = 0 ∧ c.halt < bf ∧ (∀ n, n ≤ (its t ctx c f).size → nodeAddr t ctx c f bf n < 2 ^ t.xlen) ∧
+  ∀ n (hn : n < (its t ctx c f).size) j (hj : j < (its t ctx c f)[n].length),
+    c.code (nodeAddr t ctx c f bf n + 4 * j) =
+      some ((its t ctx c f)[n][j] (nodeAddr t ctx c f bf) (nodeAddr t ctx c f bf n + 4 * j)) ∧
+    nodeAddr t ctx c f bf n + 4 * j + 4 < 2 ^ t.xlen
 
 /-- The size of a function's frame, from its prologue. -/
 def fsz (f : Stk.FunDef) : Nat := ((Emit.frameOf f.body).getD 0).toNat
@@ -78,16 +77,16 @@ def RaAt (s : State) (e r : Nat) : Prop :=
 
 /-- Whether `f` jumps with two instructions (`Emit.isFar`). -/
 abbrev far (f : Stk.FunDef) : Bool :=
-  Emit.isFar t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx) f
+  Emit.isFar t.xlen t.dataModel.sizeofPointer (Emit.envOf t ctx c) f
 
 /-- The items of node `n` of `f`, which holds `i`. -/
 abbrev trI (f : Stk.FunDef) (n : Nat) (i : Stk.Instr) : List Emit.Item :=
-  Emit.trInstr t.xlen (Emit.envOf t ctx) (wb t) f.ret (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) i
+  Emit.trInstr t.xlen (Emit.envOf t ctx c) (wb t) f.ret (far t ctx c f) (Emit.fallsTo (Emit.orderOf f.body) n) i
 
 /-- The items of a node `n` of `f` with straight-line instructions `l`
 that continues at `s` (`Emit.seq`). -/
 abbrev sq (f : Stk.FunDef) (n : Nat) (l : List Instr) (s : Nat) : List Emit.Item :=
-  Emit.seq (far t ctx f) (Emit.fallsTo (Emit.orderOf f.body) n) l s
+  Emit.seq (far t ctx c f) (Emit.fallsTo (Emit.orderOf f.body) n) l s
 
 /-- Address `r` holds a jump to `target` (`Emit.goto`): a `jal`, or
 `auipc t4` and `jalr x0`, which are the instructions of a trampoline. -/
@@ -95,10 +94,11 @@ def JumpAt (r target : Nat) : Prop :=
   c.code r = some (.jal Emit.zero ((target : Int) - r)) ∨
     ((∀ e ∈ Emit.trampoline r target, c.code e.1 = some e.2) ∧ r + 8 < 2 ^ t.xlen)
 
-/-- Address `r` holds a jump to `target`, where a callee returns. -/
+/-- Address `r`, where a callee returns, holds a jump to `target`, or is
+`target`. -/
 def RetTo (r target : Nat) : Prop :=
-  JumpAt t c r target ∧ c.halt < r ∧ r % 4 = 0 ∧
-    r + 4 < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
+  (JumpAt t c r target ∨ r = target) ∧ c.halt < r ∧ r % 4 = 0 ∧
+    r < 2 ^ t.xlen ∧ target < 2 ^ t.xlen ∧ target % 4 = 0
 
 /-- The suspended activations, whose frames end at `e`, the innermost of
 which resumes at `r`, and the frames the platform charges for them, `q`. -/
@@ -107,7 +107,7 @@ inductive SK (s : State) : Nat → Nat → Nat → List Activation → Prop
   | cons {a : Activation} {e r q : Nat} {stk : List Activation} {bf r' : Nat} :
       SK s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
       a.pc < a.fd.body.code.size → closed a.fd a.pc = false →
-      RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx a.fd bf a.pc) →
+      RaAt t ctx s (e + fsz a.fd) r → RetTo t c r' (nodeAddr t ctx c a.fd bf a.pc) →
       SK s (e + fsz a.fd) r' (q + ctx.platform.frame a.fd.name) (a :: stk)
 
 /-- The registers. The stack pointer stays above the first page and at or
@@ -119,47 +119,48 @@ structure RG (R : Raw.Regs) (s : State) : Prop where
   gp : R Stk.gp = .int top
   sp : ∀ p, R Stk.sp = .int p → max 4096 ctx.platform.floor ≤ p
 
-/-- Address `y` is not among the 8 bytes from a function's address, which
-hold its trampoline. A function is not an object (§6.2.5p1): the source
-never accesses those bytes. -/
-def Clear (y : Nat) : Prop := ∀ fp ∈ ctx.funPtrs, y < fp.2.addr ∨ fp.2.addr + 8 ≤ y
-
-/-- The memory below the return addresses, but the trampolines. -/
+/-- The memory below the return addresses. -/
 def MR (M : Raw.Mem) (s : State) : Prop :=
-  ∀ y, y < FB + room ctx → Clear ctx y → s.mem y = M.bytes y
+  ∀ y, y < FB + room ctx → s.mem y = M.bytes y
 
-/-- Where the source's objects lie: its slots are those of start-up, below
-`top`, and so is its range of automatic objects; the frames in use fit
-the room. The 8 bytes from each function's address lie below `top`,
-above the automatic objects, and clear of the slots of objects. The
+/-- Where the source's objects lie: its slots are those of start-up, and
+those of objects (not of functions, §6.2.5p1) lie below `top`, and so does
+its range of automatic objects; the frames in use fit the room. The
 slots and the automatic objects lie above the first page and at or above
 the platform's floor (`Mem.fits`, `Stk.alloc`), and so does `top`. -/
 structure MI (S0 : List Slot) (M : Raw.Mem) : Prop where
   slots : M.slots = S0
-  below : ∀ sl ∈ S0, sl.base + sl.size ≤ top
+  below : ∀ (i : Nat) (sl : Slot), S0[i]? = some sl → i ∉ M.funs → sl.base + sl.size ≤ top
   auto : M.autoHi ≤ top
   frames : M.frames ≤ room ctx
-  fns : ∀ fp ∈ ctx.funPtrs, M.autoHi ≤ fp.2.addr ∧ fp.2.addr + 8 ≤ top ∧
-    ∀ i sl, S0[i]? = some sl → i ∉ M.funs → sl.base + sl.size ≤ fp.2.addr ∨ fp.2.addr + 8 ≤ sl.base
   low : ∀ sl ∈ S0, max 4096 ctx.platform.floor ≤ sl.base
   autoLow : max 4096 ctx.platform.floor ≤ M.autoLo
   floor : max 4096 ctx.platform.floor ≤ top
   fl : M.floor = ctx.platform.floor
 
+/-- Address `p` holds a call of the code at `e` (`Emit.callTo`) that
+returns to `r`, just past it: a `jal ra`, or `auipc ra` and `jalr ra`. -/
+def CallsAt (p e r : Nat) : Prop :=
+  (c.code p = some (.jal Emit.ra ((e : Int) - p)) ∧ r = p + 4) ∨
+  (c.code p = some (.auipc Emit.ra (((e : Int) - p - Int.bmod ((e : Int) - p) 4096) / 4096)) ∧
+    c.code (p + 4) = some (.jalr Emit.ra Emit.ra (Int.bmod ((e : Int) - p) 4096)) ∧ r = p + 8)
+
 /-- Where the machine is at a call: at the start, at `main`'s trampoline
-with the return address where the machine stops; otherwise at the caller's `jalr` through the
-register that holds the callee's address, returning just past it. -/
+with the return address where the machine stops; otherwise at the caller's
+`jalr` through the register that holds the callee's address, or at its
+call of the callee's entry node (`CallsAt`), returning just past it. -/
 def CallAt (fv : Raw.Val) (R : Raw.Regs) (stk : List Activation) (r : Nat) (s : State) : Prop :=
   (stk = [] ∧ r = c.halt ∧ s.pc = fv.bits t.xlen ∧ s.get Emit.ra = c.halt) ∨
   (∃ x, x < 32 ∧ owned x = false ∧ R x = fv ∧ c.code s.pc = some (.jalr Emit.ra (reg x) 0) ∧
-    r = s.pc + 4 ∧ c.halt < s.pc)
+    r = s.pc + 4 ∧ c.halt < s.pc) ∨
+  (CallsAt c s.pc ((c.entries.lookup (fv.bits t.xlen)).getD 0) r ∧ c.halt < s.pc)
 
 /-- The states. -/
 inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
   | run {a : Activation} {R : Raw.Regs} {stk : List Activation} {e r q bf : Nat} :
       SK t ctx c B FB s e r q stk → Good t ctx B a.fd → Placed t ctx c a.fd bf →
       a.pc < a.fd.body.code.size → M.frames = q + ctx.platform.frame a.fd.name →
-      RG t ctx top R s → s.pc = nodeAddr t ctx a.fd bf a.pc →
+      RG t ctx top R s → s.pc = nodeAddr t ctx c a.fd bf a.pc →
       (closed a.fd a.pc = true → R Stk.tp = .int e ∧ s.get Emit.ra = r) →
       (closed a.fd a.pc = false → R Stk.tp = .int (e + fsz a.fd) ∧ RaAt t ctx s (e + fsz a.fd) r) →
       SS M s (.run a R stk)
@@ -172,6 +173,19 @@ inductive SS (M : Raw.Mem) (s : State) : Stk.State → Prop
   /-- The program has ended from inside a call (`Stk.Instr.exit`): the
   machine is where it halts, whatever the frames hold. -/
   | halt {R : Raw.Regs} : RG t ctx top R s → s.pc = c.halt → SS M s (.ret R [])
+
+/-- How many steps the source may take while the machine stays: to a call
+state, and from a node without code to the one that lies next, as often as
+nodes are left in the code of the function; and at a return the caller goes
+on at one of its nodes. -/
+def measure (a : Stk.State × Raw.Mem) : Nat :=
+  let left (x : Activation) : Nat :=
+    (Emit.orderOf x.fd.body).ord.size - (Emit.orderOf x.fd.body).posOf x.pc
+  match a.1 with
+  | .call .. => 0
+  | .run x _ _ => 1 + left x
+  | .ret _ (x :: _) => 2 + left x
+  | .ret _ [] => 0
 
 /-- The relation of pass 10, with start-up's slots `slots`. -/
 def Rel (slots : List Slot) (a : Stk.State × Raw.Mem) (s : State) : Prop :=

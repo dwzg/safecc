@@ -7,10 +7,8 @@
 # the programs are only compiled. The interpreter is not run here, as it
 # takes minutes on some of them.
 #
-# life.c and orbit.c take 6 to 8 minutes each for RV32 under qemu, where
-# their 64-bit integers and doubles are computed in software; they are only
-# compiled for it here (their statuses were right when run by hand on
-# 2026-12-22).
+# The program headers of every executable are read (scripts/check-wx.py): no
+# page may be both writable and executable.
 #
 # With --keep DIR, the executables are left in DIR (to run them elsewhere).
 set -euo pipefail
@@ -36,7 +34,6 @@ while IFS=$'\t' read -r f want; do
       if ! .lake/build/bin/safecc "tests/Heldout/$f" -o "$elf" --target "$1" $mode 2>"$dir/err"; then
         echo "heldout FAIL $f ($1 $mode): $(head -n 1 "$dir/err")"; fail=1; continue
       fi
-      case "$1/$f" in rv32/life.c | rv32/orbit.c) continue ;; esac
       if command -v "$2" >/dev/null 2>&1; then
         set +e; timeout 300 "$2" "$elf"; status=$?; set -e
         if [ "$status" -ne "$want" ]; then
@@ -49,6 +46,7 @@ while IFS=$'\t' read -r f want; do
   n=$((n + 1))
 done <tests/Heldout/EXPECTED.tsv
 rm -f "$dir/err"
+scripts/check-wx.py "$dir"/*.elf || fail=1
 [ "$fail" -eq 0 ] || exit 1
 [ "$n" -gt 0 ] || { echo "heldout FAIL no programs"; exit 1; }
 echo "heldout ok   $n programs compile for both targets, with and without checks; $ran executables run, with the expected status"

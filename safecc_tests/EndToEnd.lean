@@ -72,6 +72,12 @@ theorem parse_ok : (Rv.Elf.parse oH.file).isSome = true := by decide +kernel
 
 def imgH : Rv.Elf.Image := Option.get _ parse_ok
 
+/-- No page of the executable is both writable and executable
+(`compile_wx`), and it has segments of both kinds. -/
+theorem wxH : imgH.WX := (compile_wx (eq_getOk _ comp_ok) (Option.some_get parse_ok).symm).1
+
+theorem segsH : imgH.segs.map (·.flags) = [5, 6, 6, 5] := by decide +kernel
+
 /-- A state a loader makes from the image: at the entry point, with the
 image's bytes in memory, zero elsewhere and in every register. -/
 def sH : Rv.State :=

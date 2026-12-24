@@ -112,22 +112,22 @@ theorem RG.word {R : Raw.Regs} {s : State} (h : RG t ctx top R s) {l n : Nat} (h
 
 theorem MR.set {M : Raw.Mem} {s : State} (h : MR ctx FB M s) (r : Reg) (v : Nat) :
     MR ctx FB M (s.set r v) := by
-  intro y hy hc; rw [St.set_mem]; exact h y hy hc
+  intro y hy; rw [St.set_mem]; exact h y hy
 
 theorem MR.write {M : Raw.Mem} {s : State} (h : MR ctx FB M s) (a : Nat) (bs : List UInt8) :
     MR ctx FB (M.write a bs) (s.write a bs) := by
-  intro y hy hc
+  intro y hy
   simp only [State.write, Raw.Mem.write]
   split
   · rfl
-  · exact h y hy hc
+  · exact h y hy
 
 theorem MR.read {M : Raw.Mem} {s : State} (h : MR ctx FB M s) {a n : Nat}
-    (ha : a + n ≤ FB + room ctx) (hc : ∀ k < n, Clear ctx (a + k)) : s.read a n = M.read a n := by
+    (ha : a + n ≤ FB + room ctx) : s.read a n = M.read a n := by
   unfold State.read Raw.Mem.read
   refine List.map_congr_left fun i hi => ?_
   have := List.mem_range.1 hi
-  exact h _ (by omega) (hc i this)
+  exact h _ (by omega)
 
 theorem RaAt.set {s : State} {e r : Nat} (h : RaAt t ctx s e r) (x : Reg) (v : Nat) :
     RaAt t ctx (s.set x v) e r := by
@@ -154,10 +154,11 @@ theorem Rel.set_t4 {S0 : List Slot} {st : Stk.State} {M : Raw.Mem} {s : State}
       (fun h => ⟨(hcl h).1, by rw [hra]; exact (hcl h).2⟩) (fun h => ⟨(hop h).1, (hop h).2.set _ _⟩)
   | call hk hfr hrg htp hca =>
     refine .call (hk.set _ _) hfr (hrg.set_t4 x) htp ?_
-    rcases hca with ⟨h1, h2, h3, h4⟩ | ⟨y, h1, h2, h3, h4, h5, h6⟩
+    rcases hca with ⟨h1, h2, h3, h4⟩ | ⟨y, h1, h2, h3, h4, h5, h6⟩ | ⟨h2, h3⟩
     · exact Or.inl ⟨h1, h2, by rw [St.set_pc]; exact h3, by rw [hra]; exact h4⟩
-    · exact Or.inr ⟨y, h1, h2, h3, by rw [St.set_pc]; exact h4, by rw [St.set_pc]; exact h5,
-        by rw [St.set_pc]; exact h6⟩
+    · exact Or.inr (Or.inl ⟨y, h1, h2, h3, by rw [St.set_pc]; exact h4, by rw [St.set_pc]; exact h5,
+        by rw [St.set_pc]; exact h6⟩)
+    · exact Or.inr (Or.inr ⟨by rw [St.set_pc]; exact h2, by rw [St.set_pc]; exact h3⟩)
   | ret hk hfr hrg htp hpc =>
     exact .ret (hk.set _ _) hfr (hrg.set_t4 x) htp (by rw [St.set_pc]; exact hpc)
   | halt hrg hpc => exact .halt (hrg.set_t4 x) (by rw [St.set_pc]; exact hpc)
@@ -177,7 +178,7 @@ theorem rel_next {S0 : List Slot} {a : Activation} {R : Raw.Regs} {stk : List Ac
     (hcl : closed a.fd nx = false) (hmi : MI ctx top S0 M') (hmr : MR ctx FB M' s')
     (hev : s'.events = safecc.C.Interp.deviceEvents ctx.platform M'.events) (hrg : RG t ctx top R' s')
     (htp' : R' Stk.tp = R Stk.tp) (hfr' : M'.frames = M.frames)
-    (hpc : s'.pc = nodeAddr t ctx a.fd bf nx)
+    (hpc : s'.pc = nodeAddr t ctx c a.fd bf nx)
     (hmem : ∀ y, FB + room ctx ≤ y → y < e + fsz a.fd + room ctx → s'.mem y = s.mem y) :
     Rel t ctx c B FB top S0 (.run { a with pc := nx, slots := sl } R' stk, M') s' := by
   refine ⟨hmi, hmr, hev, .run (hk.mem fun y h1 h2 => hmem y h1 (by omega)) hg hp hnx

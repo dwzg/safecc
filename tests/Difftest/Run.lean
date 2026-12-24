@@ -31,6 +31,10 @@ open safecc safecc.C Difftest
 /-- The top of the stack for pass 8: below every device, on RV32 too. -/
 def stackTop : Nat := 2 ^ 31
 
+/-- The platform of the runs on the stack oracle before frames have a place:
+the functions lie 32 MiB above the objects (`Platform.code`). -/
+def stackPf : Platform := { code := stackTop + 2 ^ 25 }
+
 /-- The frame budget for pass 9: room for deep recursion. -/
 def frameRoom : Nat := 2 ^ 24
 
@@ -39,8 +43,9 @@ def frameRoom : Nat := 2 ^ 24
 buffers of struct values. Also runs `gp` on that platform. -/
 def runFrames (t : Target) (gp fp : Compiler.Stk.Program) :
     Except Stop Int × Except Stop Int :=
-  let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
+  let cb := Compiler.Frame.roundUp 4096 (fb + 2 * frameRoom)
+  let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom, code := cb }
   (Compiler.Stk.runProgram t gp stackTop (pf := pf) (strict := true),
     Compiler.Stk.runProgram t fp stackTop (pf := pf) (strict := true) (frames := some fb))
 
@@ -59,7 +64,7 @@ address is taken, in the executable. -/
 def stackRoom : Nat := 2 ^ 24
 
 /-- Run the RISC-V code of pass 10 (`Compiler.Emit`) for `fp`, the output of
-pass 9 for `gp`, on the platform of `runFrames`, with the text on the first
+pass 9 for `gp`, on the platform of `runFrames`, with the code on the first
 page above the frames and the return addresses, on the machine that fetches
 and decodes the code from memory. Compare with `rf`, the run of `fp` on the
 stack-pointer machine: the result, and whether they agree (a failing `rf`
@@ -67,16 +72,16 @@ puts no obligation on the code). Also gives the listing, the encoded bytes
 and the ELF executable (`Compiler.Emit.elfFile`), or why there is none. -/
 def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
     String × Bool × String × String × Except String ByteArray :=
-  let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (stackTop + Compiler.Frame.bufEnd gp)
-  let tb := Compiler.Frame.roundUp 4096 (fb + 2 * frameRoom)
+  let cb := Compiler.Frame.roundUp 4096 (fb + 2 * frameRoom)
+  let pf : Platform := { frame := Compiler.Frame.sizes t gp, frameRoom := frameRoom, code := cb }
   let be := Compiler.Frame.bufEnd fp
-  let (listing, hex, elf) := match Compiler.Emit.linkProgram t fp stackTop be tb pf with
+  let (listing, hex, elf) := match Compiler.Emit.linkProgram t fp stackTop be cb pf with
     | .ok (_, m, _, c) =>
       -- the executable: the platform's memory from `lo`, with the start-up
       -- code, which ends where `main` returns to, in the page below it
       let lo := Placement.sp stackTop m.slots / 4096 * 4096 - stackRoom
-      let elf := match Compiler.Emit.linkProgram t fp stackTop be tb
+      let elf := match Compiler.Emit.linkProgram t fp stackTop be cb
           { pf with floor := lo, halt := lo - 2048 } (lo - 2048) with
         | .ok (_, m, mainPtr, c) =>
           (Compiler.Emit.elfFile t m c stackTop fb mainPtr.addr lo).map
@@ -84,7 +89,7 @@ def runEmit (t : Target) (gp fp : Compiler.Stk.Program) (rf : Except Stop Int) :
         | .error e => .error e
       (c.listing, hexOf c, elf)
     | .error e => ("", "", .error e)
-  match Compiler.Emit.runProgram t fp stackTop be fb tb 100000000 pf, rf with
+  match Compiler.Emit.runProgram t fp stackTop be fb cb 100000000 pf, rf with
   | .ok (v, _), .ok w => (s!"exit {v}", v == w, listing, hex, elf)
   | .ok (v, _), .error _ => (s!"exit {v}", true, listing, hex, elf)
   | .error e, .ok _ => (e, false, listing, hex, elf)
@@ -204,14 +209,14 @@ def main (args : List String) : IO UInt32 := do
           -- with the stack allocation oracle
           match Compiler.Stack.trProg Target.rv64 ap with
           | .ok kp =>
-            let rsi := runProgram Target.rv64 t.prog (pf := Compiler.Stk.stackPlatform {} stackTop)
-            let rk := Compiler.Stk.runProgram Target.rv64 kp stackTop
+            let rsi := runProgram Target.rv64 t.prog (pf := Compiler.Stk.stackPlatform stackPf stackTop)
+            let rk := Compiler.Stk.runProgram Target.rv64 kp stackTop (pf := stackPf)
             if describe rk == describe rsi && describe rsi == describe r then
               IO.println s!"stack   ok   {t.name}: {describe rk}"
               -- and with struct values out of registers
               match Compiler.Agg.trProg Target.rv64 kp with
               | .ok gp =>
-                let rg := Compiler.Stk.runProgram Target.rv64 gp stackTop (strict := true)
+                let rg := Compiler.Stk.runProgram Target.rv64 gp stackTop (pf := stackPf) (strict := true)
                 if describe rg == describe rk then
                   IO.println s!"agg     ok   {t.name}: {describe rg}"
                 else
@@ -293,13 +298,13 @@ def main (args : List String) : IO UInt32 := do
             match Compiler.Stack.trProg Target.rv32 ap with
             | .ok kp =>
               let rsi32 := runProgram Target.rv32 t.prog
-                (pf := Compiler.Stk.stackPlatform {} stackTop)
-              let rk32 := Compiler.Stk.runProgram Target.rv32 kp stackTop
+                (pf := Compiler.Stk.stackPlatform stackPf stackTop)
+              let rk32 := Compiler.Stk.runProgram Target.rv32 kp stackTop (pf := stackPf)
               if describe rk32 == describe rsi32 && describe rsi32 == describe r32 then
                 IO.println s!"stack32 ok   {t.name}: {describe rk32}"
                 match Compiler.Agg.trProg Target.rv32 kp with
                 | .ok gp =>
-                  let rg32 := Compiler.Stk.runProgram Target.rv32 gp stackTop (strict := true)
+                  let rg32 := Compiler.Stk.runProgram Target.rv32 gp stackTop (pf := stackPf) (strict := true)
                   if describe rg32 == describe rk32 then
                     IO.println s!"agg32   ok   {t.name}: {describe rg32}"
                   else

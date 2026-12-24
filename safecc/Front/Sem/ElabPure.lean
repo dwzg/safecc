@@ -1345,6 +1345,16 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
       fpStep dm σ l r (binOf aop) t tr p fl (.flt K b') fr m3 = .ok (w, m', fp) →
       Fits dm t w ∧ Small dm ctx m' ∧
         ∃ N, ∀ f, N ≤ f → evalRv ctx env f (.assign t lve x) m3 = .ok (toVal t w, m') := by
+  -- the read of the object, with its own access only
+  let r0 : Mem → Except Err (SV × Mem × BFoot) := fun m => (r1' m).map fun x => (x.1, x.2.1, {})
+  replace qv : QR dm ctx env (.load t lve) t fun m => r0 m >>= qconv dm σ (some (.lv t {})) :=
+    qv.mono fun m _ v m' fp hv => by
+      obtain ⟨x, hx, hv⟩ := qbind_ok.1 hv
+      obtain ⟨⟨p, m1, f1⟩, h1, rfl⟩ := map_okE hx
+      unfold qconv at hv
+      obtain ⟨w, hw, hv⟩ := qbind_ok.1 hv
+      cases hv
+      exact ⟨_, qbind_ok.2 ⟨_, h1, qbind_ok.2 ⟨_, hw, rfl⟩⟩⟩
   have hfb : fcVal dm (.binary (binOf aop) l r) = none := by
     simp only [fcVal, hfl]
     split <;> simp_all
@@ -1371,7 +1381,7 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
   have hopK : ∀ (fr : BFoot) (y : Nat), y < 2 ^ (8 * fltSize K) →
       PKeeps s6 s' ∧ QR dm ctx env x t (ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
         (some (.rv (.float K))) (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
-          (fbinOp (binOf aop) K) t (.float K) (fun m => r1' m >>= qconv dm σ (some (.lv t {}))) (fun m => do
+          (fbinOp (binOf aop) K) t (.float K) (fun m => r0 m >>= qconv dm σ (some (.lv t {}))) (fun m => do
             let z ← lift (readInt dm m .ullong ps)
             if z = (y : Int) then pure (.flt K y, m, fr) else throw .unseq))) := by
     intro fr y hy
@@ -1395,11 +1405,11 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
   rw [hKe] at h'
   obtain ⟨p', m4, f1', v, m5, f2', e1, e2, e3, e4, -⟩ := qstore_ok h'
   cases e1
-  have hqv : (r1' m3 >>= qconv dm σ (some (.lv t {}))) = qconv dm σ (some (.lv t {})) (p, m3, fl) := by
-    rw [h1]; rfl
+  have hqv : (r0 m3 >>= qconv dm σ (some (.lv t {}))) = qconv dm σ (some (.lv t {})) (p, m3, {}) := by
+    simp only [r0, h1]; rfl
   have e2' : ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
         (some (.rv (.float K))) (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst
-          (σ.fpAt dm l).fst K (fbinOp (binOf aop) K) t (.float K) (fun m => r1' m >>= qconv dm σ (some (.lv t {})))
+          (σ.fpAt dm l).fst K (fbinOp (binOf aop) K) t (.float K) (fun m => r0 m >>= qconv dm σ (some (.lv t {})))
           (fun m => do
             let z ← lift (readInt dm m .ullong ps)
             if z = (b' : Int) then pure (.flt K b', m, fr) else throw .unseq)) m3 = .ok (v, m5, f2') := by

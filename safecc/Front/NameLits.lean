@@ -484,129 +484,134 @@ def nameUnit (tu : TransUnit) : TransUnit :=
       | e => e
   else tu
 
-/-! ## The expressions in a function -/
+/-! ## The expressions and the specifiers in a function -/
 
 mutual
 /-- Whether `p` holds of an expression or of one of the expressions in it,
-those in type names among them. -/
-def someE (p : Expr → Bool) (e : Expr) : Bool := p e || match e with
+those in type names among them, or `q` of a declaration specifier in it. -/
+def someE (p : Expr → Bool) (q : Spec → Bool) (e : Expr) : Bool := p e || match e with
   | .ident _ | .const _ | .string _ => false
-  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e => someE p e
-  | .index a b | .binary _ a b | .comma a b | .assign _ a b => someE p a || someE p b
-  | .cond c a b => someE p c || someE p a || someE p b
-  | .call f as => someE p f || someL p as
-  | .trailing _ as => someL p as
-  | .generic c as => someE p c || someG p as
-  | .sizeofT t | .alignofT t => someT p t
-  | .cast t e => someT p t || someE p e
-  | .compound t items _ => someT p t || someIs p items
+  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e => someE p q e
+  | .index a b | .binary _ a b | .comma a b | .assign _ a b => someE p q a || someE p q b
+  | .cond c a b => someE p q c || someE p q a || someE p q b
+  | .call f as => someE p q f || someL p q as
+  | .trailing _ as => someL p q as
+  | .generic c as => someE p q c || someG p q as
+  | .sizeofT t | .alignofT t => someT p q t
+  | .cast t e => someT p q t || someE p q e
+  | .compound t items _ => someT p q t || someIs p q items
 
 /-- `someE` for one of the expressions of a list. -/
-def someL (p : Expr → Bool) : List Expr → Bool
+def someL (p : Expr → Bool) (q : Spec → Bool) : List Expr → Bool
   | [] => false
-  | e :: es => someE p e || someL p es
+  | e :: es => someE p q e || someL p q es
 
 /-- `someE` for an expression that may be left out. -/
-def someO (p : Expr → Bool) : Option Expr → Bool
+def someO (p : Expr → Bool) (q : Spec → Bool) : Option Expr → Bool
   | none => false
-  | some e => someE p e
+  | some e => someE p q e
 
 /-- `someE` for one of the expressions of generic associations. -/
-def someG (p : Expr → Bool) : List GenericAssoc → Bool
+def someG (p : Expr → Bool) (q : Spec → Bool) : List GenericAssoc → Bool
   | [] => false
-  | .mk (some t) e :: as => someT p t || someE p e || someG p as
-  | .mk none e :: as => someE p e || someG p as
+  | .mk (some t) e :: as => someT p q t || someE p q e || someG p q as
+  | .mk none e :: as => someE p q e || someG p q as
 
 /-- `someE` for one of the expressions of a type name. -/
-def someT (p : Expr → Bool) : TypeName → Bool
-  | .mk specs d => someSs p specs || someDr p d
+def someT (p : Expr → Bool) (q : Spec → Bool) : TypeName → Bool
+  | .mk specs d => someSs p q specs || someDr p q d
 
 /-- `someE` for one of the expressions of declaration specifiers. -/
-def someSs (p : Expr → Bool) : List Spec → Bool
+def someSs (p : Expr → Bool) (q : Spec → Bool) : List Spec → Bool
   | [] => false
-  | s :: ss => someSp p s || someSs p ss
+  | s :: ss => someSp p q s || someSs p q ss
 
 /-- `someE` for one of the expressions of a declaration specifier. -/
-def someSp (p : Expr → Bool) : Spec → Bool
-  | .su _ _ ms => someMs p ms
-  | .enum _ items _ => someEn p items
-  | .alignasT t => someT p t
-  | .alignasE e => someE p e
+def someSp (p : Expr → Bool) (q : Spec → Bool) (s : Spec) : Bool := q s || match s with
+  | .su _ _ ms => someMs p q ms
+  | .enum _ items _ => someEn p q items
+  | .alignasT t => someT p q t
+  | .alignasE e => someE p q e
   | _ => false
 
 /-- `someE` for one of the expressions of member declarations. -/
-def someMs (p : Expr → Bool) : List StructDecl → Bool
+def someMs (p : Expr → Bool) (q : Spec → Bool) : List StructDecl → Bool
   | [] => false
-  | .field specs ds :: ms => someSs p specs || someW p ds || someMs p ms
-  | .assert e _ :: ms => someE p e || someMs p ms
+  | .field specs ds :: ms => someSs p q specs || someW p q ds || someMs p q ms
+  | .assert e _ :: ms => someE p q e || someMs p q ms
 
 /-- `someE` for one of the expressions of member declarators. -/
-def someW (p : Expr → Bool) : List StructDeclarator → Bool
+def someW (p : Expr → Bool) (q : Spec → Bool) : List StructDeclarator → Bool
   | [] => false
-  | .mk d w :: ds => someDr p d || someO p w || someW p ds
+  | .mk d w :: ds => someDr p q d || someO p q w || someW p q ds
 
 /-- `someE` for one of the values of enumerators. -/
-def someEn (p : Expr → Bool) : List Enumerator → Bool
+def someEn (p : Expr → Bool) (q : Spec → Bool) : List Enumerator → Bool
   | [] => false
-  | .mk _ v :: es => someO p v || someEn p es
+  | .mk _ v :: es => someO p q v || someEn p q es
 
 /-- `someE` for one of the expressions of a declarator. -/
-def someDr (p : Expr → Bool) : Declarator → Bool
-  | .mk _ d => someDd p d
+def someDr (p : Expr → Bool) (q : Spec → Bool) : Declarator → Bool
+  | .mk _ d => someDd p q d
 
 /-- `someE` for one of the expressions of a direct declarator. -/
-def someDd (p : Expr → Bool) : DirectDecl → Bool
+def someDd (p : Expr → Bool) (q : Spec → Bool) : DirectDecl → Bool
   | .none | .ident _ => false
-  | .paren d => someDr p d
-  | .array d _ n => someDd p d || someO p n
-  | .func d ps _ => someDd p d || somePs p ps
+  | .paren d => someDr p q d
+  | .array d _ n => someDd p q d || someO p q n
+  | .func d ps _ => someDd p q d || somePs p q ps
 
 /-- `someE` for one of the expressions of parameters. -/
-def somePs (p : Expr → Bool) : List Param → Bool
+def somePs (p : Expr → Bool) (q : Spec → Bool) : List Param → Bool
   | [] => false
-  | .mk specs d :: ps => someSs p specs || someDr p d || somePs p ps
+  | .mk specs d :: ps => someSs p q specs || someDr p q d || somePs p q ps
 
 /-- `someE` for one of the expressions of an initializer. -/
-def someI (p : Expr → Bool) : Init → Bool
-  | .expr e => someE p e
-  | .list items _ => someIs p items
+def someI (p : Expr → Bool) (q : Spec → Bool) : Init → Bool
+  | .expr e => someE p q e
+  | .list items _ => someIs p q items
 
 /-- `someE` for one of the expressions of the initializers of a list. -/
-def someIs (p : Expr → Bool) : List InitItem → Bool
+def someIs (p : Expr → Bool) (q : Spec → Bool) : List InitItem → Bool
   | [] => false
-  | .mk ds i :: rest => someDs p ds || someI p i || someIs p rest
+  | .mk ds i :: rest => someDs p q ds || someI p q i || someIs p q rest
 
 /-- `someE` for one of the expressions of designators. -/
-def someDs (p : Expr → Bool) : List Designator → Bool
+def someDs (p : Expr → Bool) (q : Spec → Bool) : List Designator → Bool
   | [] => false
-  | .index e :: ds => someE p e || someDs p ds
-  | .field _ :: ds => someDs p ds
+  | .index e :: ds => someE p q e || someDs p q ds
+  | .field _ :: ds => someDs p q ds
 end
 
 /-- `someE` for one of the expressions of a declaration. -/
-def someD (p : Expr → Bool) : Decl → Bool
-  | .decl specs ds => someSs p specs || ds.any fun d => someDr p d.d || d.init.any (someI p)
-  | .assert e _ => someE p e
+def someD (p : Expr → Bool) (q : Spec → Bool) : Decl → Bool
+  | .decl specs ds => someSs p q specs || ds.any fun d => someDr p q d.d || d.init.any (someI p q)
+  | .assert e _ => someE p q e
 
 mutual
 /-- `someE` for one of the expressions of a statement. -/
-def someS (p : Expr → Bool) : Stmt → Bool
-  | .labeled _ s | .default s => someS p s
-  | .case e s => someE p e || someS p s
-  | .compound items => someB p items
-  | .expr e | .return e => e.any (someE p)
-  | .ifThen c s | .switch c s | .while c s | .doWhile s c => someE p c || someS p s
-  | .ifElse c t e => someE p c || someS p t || someS p e
-  | .for i c st s => i.any (someE p) || c.any (someE p) || st.any (someE p) || someS p s
-  | .forDecl d c st s => someD p d || c.any (someE p) || st.any (someE p) || someS p s
+def someS (p : Expr → Bool) (q : Spec → Bool) : Stmt → Bool
+  | .labeled _ s | .default s => someS p q s
+  | .case e s => someE p q e || someS p q s
+  | .compound items => someB p q items
+  | .expr e | .return e => e.any (someE p q)
+  | .ifThen c s | .switch c s | .while c s | .doWhile s c => someE p q c || someS p q s
+  | .ifElse c t e => someE p q c || someS p q t || someS p q e
+  | .for i c st s => i.any (someE p q) || c.any (someE p q) || st.any (someE p q) || someS p q s
+  | .forDecl d c st s => someD p q d || c.any (someE p q) || st.any (someE p q) || someS p q s
   | .goto _ | .continue | .break => false
 
 /-- `someS` for block items. -/
-def someB (p : Expr → Bool) : List BlockItem → Bool
+def someB (p : Expr → Bool) (q : Spec → Bool) : List BlockItem → Bool
   | [] => false
-  | .decl _ d :: rest => someD p d || someB p rest
-  | .stmt _ s :: rest => someS p s || someB p rest
+  | .decl _ d :: rest => someD p q d || someB p q rest
+  | .stmt _ s :: rest => someS p q s || someB p q rest
 end
+
+/-- `someE` for one of the expressions of an external declaration. -/
+def someX (p : Expr → Bool) (q : Spec → Bool) : ExtDecl → Bool
+  | .fn _ specs d kr body => someSs p q specs || someDr p q d || kr.any (someD p q) || someB p q body
+  | .decl _ d => someD p q d
 
 /-! ## The name of a function in it -/
 
@@ -625,7 +630,7 @@ function whose body mentions it. Of one that does not, no expression
 designates the object, so that nothing tells whether there is one. -/
 def funcExt : ExtDecl → ExtDecl
   | .fn l specs d kr body =>
-    if someB (fun | .ident x => x == funcName | _ => false) body then
+    if someB (fun | .ident x => x == funcName | _ => false) (fun _ => false) body then
       .fn l specs d kr (funcDecl l (d.name?.getD "") :: body)
     else .fn l specs d kr body
   | e => e
@@ -719,21 +724,23 @@ theorem fwdUnit_single : ∀ (seen : List String) (tu : TransUnit),
 
 /-! ## The object for the address of an lvalue -/
 
-/-- Whether the tree `t` has the keyword `float` or `double`, or a floating
-constant (§6.4.4.2); `true` when the fuel runs out. -/
-def floatTree : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf (.kw k) => k == "float" || k == "double"
-  | _ + 1, .leaf (.float _) => true
-  | _ + 1, .leaf _ => false
-  | n + 1, .node _ kids => kids.any (floatTree n)
+/-- A floating constant (§6.4.4.2). -/
+def floatE : Expr → Bool
+  | .const (.float _) => true
+  | _ => false
 
-/-- Whether the tree `t` has a bit-field in it: a member declarator with a
-width (§6.7.2.1p1); `true` when the fuel runs out. -/
-def bitTree : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf _ => false
-  | n + 1, .node x kids => (x == .structDeclarator && kids.length > 1) || kids.any (bitTree n)
+/-- The type specifier `float` or `double` (§6.7.2p1). -/
+def floatS : Spec → Bool
+  | .prim k => k == "float" || k == "double"
+  | _ => false
+
+/-- The definition of a structure or union type with a bit-field: a member
+declarator with a width (§6.7.2.1p1). -/
+def bitS : Spec → Bool
+  | .su _ _ ms => ms.any fun
+    | .field _ ds => ds.any fun | .mk _ w => w.isSome
+    | .assert .. => false
+  | _ => false
 
 /-- A compound assignment `E1 op= E2` whose left operand has side effects of
 the form `Sem.stepE`. -/
@@ -749,18 +756,15 @@ def memAsg : Expr → Bool
     !Sem.bfBase (.member e a f)
   | _ => false
 
-/-- Whether `p` holds of one of the expressions of the functions of a unit. -/
-def someU (p : Expr → Bool) (tu : TransUnit) : Bool :=
-  tu.any fun | .fn _ _ _ _ body => someB p body | _ => false
-
 /-- The declaration of the implementation's object that keeps the address of
 an lvalue (`Elab.placeName`), `static void *NAME;`, for a unit that has an
 assignment that may need it: one of the form `stepAsg`, where a floating type
 is mentioned, or of the form `memAsg`, where a bit-field is. The operands
 decide whether it is used (`Elab.fpStepOp`, `Elab.bitPlace`). -/
 def placeDecls (tu : TransUnit) : TransUnit :=
-  if someU stepAsg tu && tu.any (fun e => floatTree treeFuel e.tree) ||
-      someU memAsg tu && tu.any (fun e => bitTree treeFuel e.tree) then
+  let no : Spec → Bool := fun _ => false
+  if tu.any (someX stepAsg no) && tu.any (someX floatE floatS) ||
+      tu.any (someX memAsg no) && tu.any (someX (fun _ => false) bitS) then
     [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
   else []
 

@@ -125,10 +125,10 @@ variable (ctx : Ctx safecc.C.Stmt)
 
 /-- **Pass 1 keeps traps.** -/
 theorem flatten_keep {a : safecc.C.Machine.State × Mem} {b : Flat.State × Mem} {f : Fault}
-    {a' : safecc.C.Machine.State × Mem} (hab : Match a b) (ht : cTrap ctx a f = some a') :
+    {a' : safecc.C.Machine.State × Mem} (hab : Match ctx.funPtrs a b) (ht : cTrap ctx a f = some a') :
     ∃ n b1 f' b', (Flat.lts (mapCtx ctx)).run n b = .ok b1 ∧
       (Flat.lts (mapCtx ctx)).final b1 = none ∧ (Flat.lts (mapCtx ctx)).step b1 = .error f' ∧
-      Flat.trap (mapCtx ctx) b1 f' = some b' ∧ Match a' b' := by
+      Flat.trap (mapCtx ctx) b1 f' = some b' ∧ Match ctx.funPtrs a' b' := by
   obtain ⟨s, m⟩ := a
   cases s with
   | retRv v k =>
@@ -174,6 +174,7 @@ theorem flatten_keep {a : safecc.C.Machine.State × Mem} {b : Flat.State × Mem}
               obtain ⟨hf, f', hs', htp⟩ := flat_traps (ctx := mapCtx ctx) env tmp K m htr
               exact ⟨1, _, f', _, fstep rfl frefl, hf, hs', htp, .final⟩
           | _ => cases hft
+        | addr hk hq => cases hft
       · simp only [hft, Bool.false_eq_true, ↓reduceIte] at ht'
         cases ht'
   | _ => cases ht

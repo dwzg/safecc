@@ -204,9 +204,11 @@ def vstash (r : Ast.Expr) (vr : Option Bool) (ps : Option Pointer) : Option Poin
 type (§6.3.1.8p1), which `E2` gave with the accesses `fr`: the old value is
 read from the object, and the result, converted to the type of `E1`
 (§6.5.16.1p2, §6.3.1.4p1, §6.3.1.5p1), stored in it.
-- The accesses of `E1`, the read of the object among them, must not clash
-  with those of `E2` (`fpBin`, §6.5p2), nor the store touch a modification
-  that is pending (`qstore`, §6.5.16p3). -/
+- The read of the object must not clash with the accesses of `E2` (`fpBin`,
+  §6.5p2), nor those of `E1` with either (`qstore`): `E1` is evaluated once, so
+  its accesses, `fl`, count once, and the `p++` of `*p++ += e` is no second
+  access to `p`. Nor may the store touch a modification that is pending
+  (`qstore`, §6.5.16p3). -/
 def fpStep (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot) (y : SV) (fr : BFoot) :
     Mem → Except Err (SV × Mem × BFoot) :=
   let k := fcomTy t tr
@@ -214,7 +216,7 @@ def fpStep (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) (p : SV) (fl : BFoot
     (ptrConvRun dm (σ.fpAt dm (.binary op l r)) t (some (.rv (.float k)))
       (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
         t (.float k)
-        (fun m => qconv dm σ (some (.lv t {})) (p, m, fl)) (fun m => pure (y, m, fr))))
+        (fun m => qconv dm σ (some (.lv t {})) (p, m, {})) (fun m => pure (y, m, fr))))
     (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
         | .int k => .int (dm.convert k v.toInt)

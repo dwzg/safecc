@@ -309,7 +309,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
     · show Placement.sp top m.slots ≤ top
       rw [sp_def]
       exact Nat.le_trans (low_le_init _ _) (Nat.div_mul_le_self top 16)
-    · exact hai.below
+    · exact fun i s hs hf => hai.objs hs hf
     · simp [Raw.Regs.set]
     · have hv : ((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
           (.int top)) l = (Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))) l := by

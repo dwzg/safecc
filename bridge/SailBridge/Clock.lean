@@ -249,17 +249,17 @@ such that
 - the machine with the input `I` behaves as the C program with the input
   `I` (the conclusions of `toRv_start_correct`). -/
 theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {lo hi E H : Nat} {is : List safecc.Rv.Instr} {σ : SState}
     (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
     -- the 64-bit target; no devices, or the CLINT
@@ -269,7 +269,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hlo : 201326624 ≤ lo) (hsb : lo ≤ H - 4 * is.length)
     -- the program's memory is main memory of the model
-    (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
+    (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : c.TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
     (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the program is loaded
@@ -353,7 +353,8 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
       rcases hr' with h1 | h1
       · have := EmitProof.main_addr hl
         omega
-      · have := EmitProof.linkProgram_rom hl (by omega) ha h1
+      · have hma := EmitProof.main_addr hl
+        have := EmitProof.linkProgram_rom hl ha h1
         omega))
     (memOk_of_main (hR ▸ hmain) hlo hhi'
       (by show DevicesAt ctx'.platform _; rw [hplat, hR]; exact hdevs.stack top)
@@ -371,17 +372,17 @@ linked program (`Emit.elfFile`), under the assumptions of
 `compiled_elf_agree`, with the C program safe for every input of the
 platform. -/
 theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {lo hi H sb : Nat} {f : List UInt8}
     {img : safecc.Rv.Elf.Image} {σ : SState} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
     -- the 64-bit target; no devices, or the CLINT
@@ -391,7 +392,7 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (himg : safecc.Rv.Elf.parse f = some img)
     -- the image is in main memory of the model
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
-    (htext : TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
@@ -400,7 +401,7 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     :
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t m' top FB p'.addr
-      let V := outside (max 4096 pf.floor) (TB + 4 * c.text.length)
+      let V := outside (max 4096 pf.floor) (c.TB + 4 * c.text.length)
       let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
@@ -421,13 +422,13 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
   cases hp'
   obtain ⟨-, -, -, hlink, -, -, -⟩ := EmitProof.linkProgram_ok hl
   have hH : c.halt = H := EmitProof.linkProgram_halt hl
-  have hTB : c.TB = TB := by obtain ⟨_, _, _, rfl, _⟩ := EmitProof.link_eq hlink; rfl
+  have hbs := (EmitProof.linkProgram_bases hl).2.2
   obtain ⟨-, hen, hle, hhl, hval⟩ := Emit.elfImage_entry hi'
   rw [hH] at hen hle hhl
   exact compiled_reset_clock ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe h64 hdevs
-    (E := TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
+    (E := c.TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
     (Nat.le_refl _) htext hhi' hmain hcr hp (hentry.trans hen)
-    (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) (by rw [hTB]; exact h2)))
+    (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) h2))
     (fun j k hj hk => hld _ _ (by
       have := Emit.elfImage_start hi' hj hk
       rw [hH] at this

@@ -144,7 +144,7 @@ def Op.map (f g : Nat → Nat) : Op → Op
   | .store t a off b => .store t (f a) off (f b)
   | .vload d k a => .vload (g d) k (f a)
   | .vstore k a b => .vstore k (f a) (f b)
-  | .call d fty h args => .call (g d) fty (f h) (args.map f)
+  | .call d fty h args => .call (g d) fty (h.map f) (args.map f)
 
 variable (L : Lay)
 
@@ -194,9 +194,11 @@ def trInstr : Instr → Seq
       else [fun (_ : Node) => .ldf d (L.off a) (node s)]
     else if a < 32 then [fun (_ : Node) => .stf (L.off d) a (node s)]
     else [fun (_ : Node) => .copy (.frame (L.off d)) (.frame (L.off a)) L.room (node s)]
-  | .op (.call _ fty f _) s =>
+  | .op (.call _ fty (.tmp f) _) s =>
     let r := readLoc L f t5
-    r.1 ++ [fun (_ : Node) => .op (.call (Abi.argReg 0) fty r.2 []) (node s)]
+    r.1 ++ [fun (_ : Node) => .op (.call (Abi.argReg 0) fty (.tmp r.2) []) (node s)]
+  | .op (.call _ fty (.fn f) _) s =>
+    [fun (_ : Node) => .op (.call (Abi.argReg 0) fty (.fn f) []) (node s)]
   | .op o s => trOp L o s
   | .cond t s1 s2 =>
     let r := readLoc L t t5
