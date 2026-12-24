@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Fp
+import safecc.Front.Fp.Link
 
 /-!
 # A program that has `long double` has the structure for it
@@ -7,8 +8,9 @@ import safecc.Front.Elab.Fp
 `Elab.Fp.coreProgram` replaces `long double` by the structure `.ld`, so a
 program in which the type occurs, or that calls a function that takes or
 returns it, has to define that structure, before the types that have a
-member of it. `Elab.link` gives such programs; `ldOk` checks it, and
-`Elab.elabProgram` gives no program that fails the check.
+member of it (`ldOk`). `Elab.elabUnits` adds the structure to a program
+that needs it (`withLd`), so every program that it gives has it where it does
+(`withLd_ok`).
 -/
 
 namespace safecc.Front.Fp
@@ -80,5 +82,31 @@ def hasLd (p : Program) : Bool := p.composites.head? == some ldDef
 or has no `long double` and uses none of the functions on it. -/
 def ldOk (p : Program) (used : List String) : Bool :=
   hasLd p || typesOk false p && used.all fun f => !ldFuns.contains f
+
+/-- The functions for floating arithmetic (`Elab.Fp.helpers`) that a program
+calls, by their short names. -/
+def fpUses (p : Program) : List String :=
+  let fs := p.funs.flatMap fun f => calleesS f.body
+  (helpers.map (·.1)).filter fun n => fs.contains (pre ++ n)
+
+/-- The program `p`, which uses the functions `used`, with the structure that
+holds a `long double` before its other types, if it needs it. -/
+def withLd (p : Program) (used : List String) : Program :=
+  if ldOk p used then p else { p with composites := ldDef :: p.composites }
+
+theorem withLd_ok (p : Program) (used : List String) : ldOk (withLd p used) used = true := by
+  unfold withLd
+  split
+  · assumption
+  · simp [ldOk, hasLd]
+
+/-- What `withLd` leaves. -/
+theorem withLd_fields (p : Program) (used : List String) :
+    ∃ b : Bool, (withLd p used).composites = (if b then [ldDef] else []) ++ p.composites ∧
+      (withLd p used).globals = p.globals ∧ (withLd p used).main = p.main ∧ (withLd p used).funs = p.funs := by
+  unfold withLd
+  split
+  · exact ⟨false, by simp, rfl, rfl, rfl⟩
+  · exact ⟨true, by simp, rfl, rfl, rfl⟩
 
 end safecc.Front.Fp

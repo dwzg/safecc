@@ -1178,7 +1178,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (§6.3.1.4p1); the functions give some value, and the interpreter
      does not report it (in a constant expression it is an error). A
      program compiled with run-time checks (`--checked`, `--safe`) ends
-     there with status 134, but for `long double`
+     there with status 134. For `float` and `double` the functions check the
+     encoding; a `long double` is compared with the two numbers next to the
+     range of the type, which it represents exactly (`Elab.arithConvC`)
      ([07-safe-profile.md](07-safe-profile.md), stage 31).
      There are no floating-point exceptions and no rounding modes
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
@@ -1193,21 +1195,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      those of their encodings keeps what a program does
      (`safecc.Front.Fp.Map`, `runMain_core`), so the end-to-end theorem
      holds for the program that is compiled (`safecc.EndToEndProgram`).
-     The surface semantics has `float` and `double`, with the model as
+     The surface semantics has the three types, with the model as
      their meaning: the theorems `elabProgram_compile_exit_fp` and
      `driver_compile_exit_fp` are for programs that compute with them
      ([09-floats.md](09-floats.md)). A program gets the functions as terms of the core
      language (`safecc.Front.Fp.Helpers`), which
      `scripts/fp-helpers.lean` writes from the C text and
      `safecc_tests/FpHelpers.lean` compares with its elaboration.
-   - *To prove.* Postfix `++` and `--` on floating types, and
-     `long double`, in the surface semantics
-     ([09-floats.md](09-floats.md)).
+   - *To prove.* What the table at the end of
+     [09-floats.md](09-floats.md) has as open.
    - *Open: speed.* Every operation is a call. In the interpreter a
      floating operation makes some 65 allocations, and its memory is
      quadratic in their number (stage 6): 400 operations take a minute
      and a half. So the programs of `tests/Run` with floating point are
-     small, and the tables are in `tests/Exec`.
+     small, and the tables are in `tests/Exec`. The evaluator of the
+     surface semantics does not have this problem any more
+     ([09-floats.md](09-floats.md), "The storage, computed").
 
 ## Order of work
 

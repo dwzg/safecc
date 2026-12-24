@@ -831,12 +831,11 @@ theorem qval_rvE {e : Ast.Expr} {t : CType} (h : qty dm σ e = some (.rv t)) (m 
     obtain ⟨v, m1, f⟩ := r
     simp [qconv, lconv, rdOf, vrdMem, vrdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
-theorem fasgOk_some {l : Ast.Expr} {vl : Option Bool} {pl : Bool} {aop : DataModel.ArithOp} {t tr : CType}
-    (h : fasgOk l vl pl aop t tr = true) :
-    fltConv t tr = true ∧ (∃ f, FArith.of aop = some f) ∧
-      (pureE l = true ∧ vl = some false ∧ stepE l = false ∨ stepE l = true ∧ pl = true) := by
-  simp only [fasgOk, Bool.and_eq_true, Option.isSome_iff_exists, beq_iff_eq, Bool.or_eq_true] at h
-  exact ⟨h.1.1, h.1.2, h.2.imp (fun h => ⟨h.1, h.2, by simp [stepE, h.1]⟩) id⟩
+theorem fasgOk_some {l r : Ast.Expr} {vl : Option Bool} {pl sc : Bool} {aop : DataModel.ArithOp} {t tr : CType}
+    (h : fasgOk l r vl pl sc aop t tr = true) :
+    fltConv t tr = true ∧ (∃ f, FArith.of aop = some f) ∧ sc = true ∧ lvWay l r vl pl ≠ .none := by
+  simp only [fasgOk, Bool.and_eq_true, Option.isSome_iff_exists, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
 theorem Quiet.pure (v : SV) : Quiet fun m => .ok (v, m, {}) := by
   intro m w m' fp h
@@ -1360,40 +1359,163 @@ theorem readInt_alloc {m : Mem} {k : IntKind} {p : Pointer} {x : Int} (h : readI
   cases hp
   exact (List.getElem?_eq_some_iff.1 ha).1
 
-/-- **The last step of `E1 op= E2` where one operand has a floating type**
-(`fpStep`, §6.5.16.2p3): the core expression that reads the object that the
-lvalue `lve` designates, computes the operation with the value that the
-elaborator's own object at `ps` holds, and stores the result through `lve`.
-`lve` evaluates as `r1'` says, and gives the object that `E1` designates. -/
-theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t tr : CType}
-    {ps : Pointer} {lve : Expr} {K : FloatKind} {ik : IntKind} {f : FArith} {s6 s7 s' : Elab.St} {b : EV} {x : Expr}
-    {tmp : Ident} {r1' : Mem → Except Err (SV × Mem × BFoot)}
-    (ha5 : PAgrees dm σ s6 ctx env) (hot : objTy σ.tags t = true) (hfc : fltConv t tr = true) (a1 : ArithTy t)
-    (hKe : fcomTy t tr = K) (hkf : fragFlt K = true) (hik : Elab.Fp.repr K = some ik) (hf : FArith.of aop = some f)
-    (hfl : fcVal dm l = none) (hcore : (env.lookup tmp <|> ctx.globals.lookup tmp) = some ps)
-    (hql : QL dm ctx env lve r1')
-    (qv : QR dm ctx env (.load t lve) t fun m => r1' m >>= qconv dm σ (some (.lv t {})))
-    (h7 : fpArith aop { e := .load t lve, t := t } { e := (stashedEV tmp ik).e, t := .float K } none none s6 =
-      .ok (b, s7))
-    (h8 : convertTo t b "assignment" s7 = .ok (x, s')) :
-    PKeeps s6 s' ∧ ∀ {m3 m' : Mem} {p w : SV} {fl fr fp : BFoot} {b' : Nat}, Small dm ctx m3 →
-      r1' m3 = .ok (p, m3, fl) → b' < 2 ^ (8 * fltSize K) → readInt dm m3 .ullong ps = .ok (b' : Int) →
-      (∀ id, ps.prov = .alloc id → id < m3.allocs.length) →
-      fpStep dm σ l r (binOf aop) t tr p fl (.flt K b') fr m3 = .ok (w, m', fp) →
-      Fits dm t w ∧ Small dm ctx m' ∧
-        ∃ N, ∀ f, N ≤ f → evalRv ctx env f (.assign t lve x) m3 = .ok (toVal t w, m') := by
-  -- the read of the object, with its own access only
-  let r0 : Mem → Except Err (SV × Mem × BFoot) := fun m => (r1' m).map fun x => (x.1, x.2.1, {})
-  replace qv : QR dm ctx env (.load t lve) t fun m => r0 m >>= qconv dm σ (some (.lv t {})) :=
-    qv.mono fun m _ v m' fp hv => by
-      obtain ⟨x, hx, hv⟩ := qbind_ok.1 hv
-      obtain ⟨⟨p, m1, f1⟩, h1, rfl⟩ := map_okE hx
-      unfold qconv at hv
-      obtain ⟨w, hw, hv⟩ := qbind_ok.1 hv
+theorem widePtr_ids {σ : PEnv} {ps : Pointer} (h : widePtr σ = some ps) :
+    σ.ids wideName = some (.obj (.float .longDouble) {} ps) := by
+  unfold widePtr at h
+  split at h
+  · rename_i p hp; cases h; exact hp
+  · cases h
+
+/-- What `st` stores and `rd` reads is a value of the floating type `k` in the
+elaborator's own object at `ps` (`stash`, `unstash`). -/
+structure Stashes (dm : DataModel) (ctx : Ctx Stmt) (env : C.Env) (k : FloatKind) (ps : Pointer)
+    (st : Expr → Expr) (rd : Expr) : Prop where
+  read : ∀ {b : Nat}, b < 2 ^ (8 * fltSize k) → ∀ fr : BFoot, QR dm ctx env rd (.float k) (fun m => do
+    let z ← lift (unstash dm k m ps)
+    if z = (b : Int) then pure (.flt k b, m, fr) else throw .unseq)
+  keep : ∀ {y : Expr} {b N0 : Nat} {m m1 m2 : Mem}, Small dm ctx m → Small dm ctx m1 → b < 2 ^ (8 * fltSize k) →
+    (∀ f, N0 ≤ f → evalRv ctx env f y m = .ok (fltVal k b, m1)) → stash dm k m1 ps b = .ok m2 →
+    Small dm ctx m2 ∧ unstash dm k m2 ps = .ok (b : Int) ∧
+      ∃ w N, ∀ f, N ≤ f → evalRv ctx env f (st y) m = .ok (w, m2)
+
+/-- The value of a floating type fits in the elaborator's own object. -/
+theorem fltSize_lt {K : FloatKind} {ik : IntKind} (hk : Elab.Fp.repr K = some ik) {b : Nat} (hb : b < 2 ^ (8 * fltSize K)) :
+    b < 2 ^ 64 := by
+  cases K <;> first | (cases hk; done) | (simp only [fltSize] at hb; omega)
+
+/-- The elaborator's own objects for the values of floating types
+(`Elab.stashF`), where they are in scope (`stashPtr`). -/
+theorem stashF_ok (hs : PSane dm) (hc : ctx.dm = dm) {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {k : FloatKind}
+    {ps : Pointer} (hps : stashPtr σ k = some ps) {res : Option ((Expr → Expr) × Expr)}
+    (h : stashF k s = .ok (res, s')) :
+    s' = s ∧ ∃ st rd, res = some (st, rd) ∧ Stashes dm ctx env k ps st rd := by
+  have key : ∀ {ik : IntKind}, Elab.Fp.repr k = some ik → s' = s ∧ ∃ st rd, res = some (st, rd) ∧ Stashes dm ctx env k ps st rd := by
+    intro ik hik
+    have hkl : k ≠ .longDouble := by rintro rfl; cases hik
+    rw [stashPtr, if_neg hkl] at hps
+    unfold stashF at h
+    simp only [hik] at h
+    obtain ⟨tmp, s1, h1, h2⟩ := st_bind_ok.1 h
+    clear h
+    obtain ⟨rfl, hcore⟩ := scratchVar_ok ha hps h1
+    cases h2
+    refine ⟨rfl, _, _, rfl, ?_, ?_⟩
+    · intro b hb fr
+      have := QR.stashedF hs hc hcore hik fr hb
+      simpa only [unstash, if_neg hkl, stashedEV] using this
+    · intro y b N0 m m1 m2 hm hm1 hb hN0 hw
+      simp only [stash, unstash, if_neg hkl] at hw ⊢
+      have hz := readInt_kept hs hm1.2.2.1 (fltSize_lt hik hb) hw
+      have hNy : ∀ f, N0 ≤ f → evalRv ctx env f y m = .ok (.int ik (b : Int), m1) := fun f hf => by
+        rw [hN0 f hf]; cases k <;> cases hik <;> rfl
+      have hwy : writeInt dm m1 .ullong ps (dm.convert .ullong (b : Int)) = .ok m2 := by
+        rw [dm.convert_of_inRange _ _ (hs.sane.width _) (readInt_inRange hs.sane hz)]; exact hw
+      exact ⟨hm1.storeW hw, hz, _, evalRv_stashExpr hs.sane hc hcore hm hm1.2.2.1 rfl (fun _ => rfl) hNy hwy hz⟩
+  cases k with
+  | float => exact key rfl
+  | double => exact key rfl
+  | longDouble =>
+    rw [stashPtr, if_pos rfl] at hps
+    obtain ⟨c, qt, stc, hfind, -, -, -, hcore⟩ := ha.obj _ _ _ _ (widePtr_ids hps)
+    unfold stashF at h
+    simp only [show Elab.Fp.repr .longDouble = none from rfl] at h
+    obtain ⟨o, s1, h1, h⟩ := st_bind_ok.1 h
+    have h1' : o = some (.var c qt stc) ∧ s1 = s := by
+      simp only [lookupId, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+        Except.pure, Except.bind] at h1
+      rw [hfind] at h1
+      cases h1; exact ⟨rfl, rfl⟩
+    rw [h1'.1, h1'.2] at h
+    cases h
+    refine ⟨rfl, _, _, rfl, ?_, ?_⟩
+    · intro b hb fr
+      refine (QR.load_flt hs hc (k := .longDouble) rfl (QL.var hcore)).mono fun m _ v m' fp hv => ?_
+      obtain ⟨z, hz, hv⟩ := qbind_ok'.1 hv
+      split at hv
+      rotate_left
+      · cases hv
+      rename_i hzb
       cases hv
-      exact ⟨_, qbind_ok.2 ⟨_, h1, qbind_ok.2 ⟨_, hw, rfl⟩⟩⟩
+      replace hz := lift_eq_ok.1 hz
+      simp only [unstash, ↓reduceIte] at hz
+      cases hr : readFlt m .longDouble ps with
+      | error _ => rw [hr] at hz; cases hz
+      | ok n =>
+        rw [hr] at hz
+        cases hz
+        obtain rfl : n = b := by exact Int.ofNat.inj hzb
+        exact ⟨{}, qmap_of rfl (by simp only [SV.toPtr, hr]; rfl)⟩
+    · intro y b N0 m m1 m2 hm hm1 hb hN0 hw
+      simp only [stash, unstash, ↓reduceIte] at hw ⊢
+      have hr : readFlt m2 .longDouble ps = .ok b := by
+        unfold readFlt
+        have h1 := Mem.load_store_same hm1.2.2.1 hw
+        rw [encodeInt_length] at h1
+        rw [show fltSize .longDouble = 16 from rfl, h1]
+        exact decodeFlt_enc (k := .longDouble) hb
+      refine ⟨hm1.store hw, by rw [hr]; rfl, fltVal .longDouble b, ?_⟩
+      obtain ⟨NV, hNV⟩ := LEv.var (dm := dm) (ctx := ctx) (env := env) hcore
+      refine ⟨max NV N0 + 1, fun f hf => ?_⟩
+      obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+      obtain ⟨pv, hpv, hlv⟩ := hNV g (by omega) m hm _ rfl
+      cases hpv
+      rw [evalRv]
+      simp only [bind, StateT.bind, hlv, Except.bind, hN0 g (by omega)]
+      unfold Interp.assignVal
+      simp only [bind, StateT.bind, storeVal_flt (ctx := ctx) hs hc (k := .longDouble) rfl hb hw, Except.bind,
+        (loadVal_flt (ctx := ctx) hs hc (k := .longDouble) rfl hr).1]
+      unfold act
+      simp only [StateT.bind, storeVal_flt (ctx := ctx) hs hc (k := .longDouble) rfl hb hw, bind, Except.bind,
+        (loadVal_flt (ctx := ctx) hs hc (k := .longDouble) rfl hr).1]
+
+/-- What is kept is read from an object of the memory. -/
+theorem unstash_alloc {m : Mem} {k : FloatKind} {p : Pointer} {x : Int} (h : unstash dm k m p = .ok x) :
+    ∀ id, p.prov = .alloc id → id < m.allocs.length := by
+  unfold unstash at h
+  split at h
+  · intro id hid
+    cases hr : readFlt m k p with
+    | error _ => rw [hr] at h; cases h
+    | ok n =>
+      unfold readFlt Mem.loadBytes at hr
+      obtain ⟨bs, h1, -⟩ := mbind_ok.1 hr
+      obtain ⟨⟨id', off⟩, h2, -⟩ := mbind_ok.1 h1
+      obtain ⟨a, ha, hp, -⟩ := Mem.check_some h2
+      rw [hid] at hp
+      cases hp
+      exact (List.getElem?_eq_some_iff.1 ha).1
+  · exact readInt_alloc h
+
+/-- As `fpConv_read`, for what is kept in the elaborator's own object. -/
+theorem fpConv_unstash {st : FpStore} {t vt : CType} {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem}
+    {w : SV} {fp : BFoot} (hr : ∀ v m1 f, r m = .ok (v, m1, f) → m1 = m)
+    (h : fpConv dm st t vt r m = .ok (w, m', fp))
+    {p : Pointer} {k : FloatKind} (hp : ∀ id, p.prov = .alloc id → id < m.allocs.length) :
+    unstash dm k m' p = unstash dm k m p := by
+  obtain ⟨v1, m1, h1, h2⟩ := fpConv_ok h
+  obtain rfl := hr _ _ _ h1
+  rcases h2 with ⟨-, -, rfl⟩ | ⟨o, x, -, h2, -⟩
+  · rfl
+  · unfold unstash readFlt readInt; simp only [(fpRun_check h2 hp _ _).2]
+
+/-- **What `E1 op= E2` stores, where one operand has a floating type**
+(§6.5.16.2p3): the operation `op` on the value of the object, which the core
+expression `ce` gives, and the value `ye` of `E2` in the common real type `K`
+(§6.3.1.8p1), converted to the type `t` of the object (§6.5.16.1p2). -/
+theorem fpCalc_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t tr : CType}
+    {K : FloatKind} {f : FArith} {s6 s7 s' : Elab.St} {b : EV} {x ce ye : Expr}
+    {rc ry : Mem → Except Err (SV × Mem × BFoot)}
+    (ha5 : PAgrees dm σ s6 ctx env) (hfc : fltConv t tr = true) (a1 : ArithTy t)
+    (hKe : fcomTy t tr = K) (hkf : fragFlt K = true) (hf : FArith.of aop = some f) (hfl : fcVal dm l = none)
+    (qc : QR dm ctx env ce t rc) (qy : QR dm ctx env ye (.float K) ry)
+    (h7 : fpArith aop { e := ce, t := t } { e := ye, t := .float K } none none s6 = .ok (b, s7))
+    (h8 : convertTo t b "assignment" s7 = .ok (x, s')) :
+    PKeeps s6 s' ∧ QR dm ctx env x t (ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
+        (some (.rv (.float K))) (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
+          (fbinOp (binOf aop) K) t (.float K) (qnum rc) (qnum ry))) := by
   have hfb : fcVal dm (.binary (binOf aop) l r) = none := by
-    simp only [fcVal, hfl]
+    simp only [fcVal, fcValG] at hfl ⊢
+    simp only [hfl]
     split <;> simp_all
   have hK : fltConv t (.float K) = true := by cases t <;> first | rfl | cases hfc
   have hKK : fcomTy t (.float K) = K := by
@@ -1411,63 +1533,84 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
     | _ => cases hfc
   have hop : fbinOp (binOf aop) K = .arith f K := by
     simp [fbinOp, cmpOf_binOf, arithOf_binOf, hf]
-  have hst := fpAt_le (dm := dm) ha5.fst (.binary (binOf aop) l r)
-  have hstl := fpAt_le (dm := dm) ha5.fst l
+  have hst := fpAt_le (dm := dm) hc ha5.fst (.binary (binOf aop) l r)
+  have hstl := fpAt_le (dm := dm) hc ha5.fst l
   rw [hfb] at hst
   rw [hfl] at hstl
-  have hopK : ∀ (fr : BFoot) (y : Nat), y < 2 ^ (8 * fltSize K) →
-      PKeeps s6 s' ∧ QR dm ctx env x t (ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
-        (some (.rv (.float K))) (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
-          (fbinOp (binOf aop) K) t (.float K) (fun m => r0 m >>= qconvN dm σ (some (.lv t {}))) (fun m => do
-            let z ← lift (readInt dm m .ullong ps)
-            if z = (y : Int) then pure (.flt K y, m, fr) else throw .unseq))) := by
-    intro fr y hy
-    obtain ⟨k6, eb, qb⟩ := QR.fpArith (env := env) hs hc ha5.dm ha5.guard (a := { e := .load t lve, t := t })
-      (b := { e := (stashedEV tmp ik).e, t := .float K }) (ta := t) (tb := .float K) (ca := none) (cb := none)
-      rfl rfl a1 (.inr ⟨_, rfl, hkf⟩) (.inr ⟨_, rfl⟩) hf qv (QR.stashedF hs hc hcore hik fr hy)
-      (fun _ h => by cases h) (fun _ h => by cases h) h7
-    rw [hKK] at eb qb
-    have h8' : arithConvC t b none s7 = .ok (x, s') := by
-      rw [eb] at h8 ⊢
-      cases t <;> first | exact h8 | cases hfc
-    obtain ⟨k7, q7⟩ := QR.arithConv hs hc (ha5.keep k6).dm (ha5.keep k6).guard (by rw [eb]) (.inr ⟨_, rfl, hkf⟩) a1
-      (.inr ⟨_, rfl⟩) (qb.mono (r' := fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
-          (fbinOp (binOf aop) K) t (.float K) (fun m => r0 m >>= qconvN dm σ (some (.lv t {}))) (fun m => do
-            let z ← lift (readInt dm m .ullong ps)
-            if z = (y : Int) then pure (.flt K y, m, fr) else throw .unseq)) fun m _ w m' fp hw => ⟨fp, by
-        rw [hop] at hw
-        refine fpBin_le hst hstl hstl (fpBin_congr (bind_qconvN dm σ ..).symm (fun _ m1 _ _ => ?_) hw)
-        unfold qnum
-        cases hz : readInt dm m1 .ullong ps with
-        | error _ => simp only [hz]; rfl
-        | ok z =>
-          by_cases h : z = (y : Int)
-          · simp only [hz, lift, Except.mapError, bind, Except.bind, h, ↓reduceIte]; rfl
-          · simp only [hz, lift, Except.mapError, bind, Except.bind, h, ↓reduceIte]; rfl⟩) (fun _ h => by cases h) h8'
-    exact ⟨k6.trans k7, q7.mono fun m _ w m' fp hw => ⟨fp, by
-      rw [ptrConvRun_flt _ rfl hK] at hw; exact fpConv_le hst hw⟩⟩
-  refine ⟨(hopK {} 0 (Nat.two_pow_pos _)).1, fun {m3 m' p w fl fr fp b'} hm2 h1 hb' hz hal h' => ?_⟩
+  obtain ⟨k6, eb, qb⟩ := QR.fpArith (env := env) hs hc ha5.dm ha5.guard (a := { e := ce, t := t })
+    (b := { e := ye, t := .float K }) (ta := t) (tb := .float K) (ca := none) (cb := none)
+    rfl rfl a1 (.inr ⟨_, rfl, hkf⟩) (.inr ⟨_, rfl⟩) hf qc qy
+    (fun _ h => by cases h) (fun _ h => by cases h) h7
+  rw [hKK] at eb qb
+  have h8' : arithConvC t b none s7 = .ok (x, s') := by
+    rw [eb] at h8 ⊢
+    cases t <;> first | exact h8 | cases hfc
+  obtain ⟨k7, q7⟩ := QR.arithConv hs hc (ha5.keep k6).dm (ha5.keep k6).guard (by rw [eb]) (.inr ⟨_, rfl, hkf⟩) a1
+    (.inr ⟨_, rfl⟩) (qb.mono (r' := fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst K
+        (fbinOp (binOf aop) K) t (.float K) (qnum rc) (qnum ry)) fun m _ w m' fp hw => ⟨fp, by
+      rw [hop] at hw
+      exact fpBin_le hst hstl hstl hw⟩) (fun _ h => by cases h) h8'
+  exact ⟨k6.trans k7, q7.mono fun m _ w m' fp hw => ⟨fp, by
+    rw [ptrConvRun_flt _ rfl hK] at hw; exact fpConv_le hst hw⟩⟩
+
+/-- **The last step of `E1 op= E2` where one operand has a floating type**
+(`fpStep`, §6.5.16.2p3): the core expression that reads the object that the
+lvalue `lve` designates, computes the operation with the value that the
+elaborator's own object at `ps` holds, and stores the result through `lve`.
+`lve` evaluates as `r1'` says, and gives the object that `E1` designates. -/
+theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t tr : CType}
+    {ps : Pointer} {lve : Expr} {K : FloatKind} {f : FArith} {s6 s7 s' : Elab.St} {b : EV} {x : Expr}
+    {st : Expr → Expr} {rd : Expr} {r1' : Mem → Except Err (SV × Mem × BFoot)}
+    (ha5 : PAgrees dm σ s6 ctx env) (hot : objTy σ.tags t = true) (hfc : fltConv t tr = true) (a1 : ArithTy t)
+    (hKe : fcomTy t tr = K) (hkf : fragFlt K = true) (hf : FArith.of aop = some f)
+    (hfl : fcVal dm l = none) (hS : Stashes dm ctx env K ps st rd)
+    (hql : QL dm ctx env lve r1')
+    (h7 : fpArith aop { e := .load t lve, t := t } { e := rd, t := .float K } none none s6 = .ok (b, s7))
+    (h8 : convertTo t b "assignment" s7 = .ok (x, s')) :
+    PKeeps s6 s' ∧ ∀ {m3 m' : Mem} {p w : SV} {fl fr fp : BFoot} {b' : Nat}, Small dm ctx m3 →
+      r1' m3 = .ok (p, m3, fl) → b' < 2 ^ (8 * fltSize K) → unstash dm K m3 ps = .ok (b' : Int) →
+      fpStep dm σ l r (binOf aop) t tr p fl (.flt K b') fr m3 = .ok (w, m', fp) →
+      Fits dm t w ∧ Small dm ctx m' ∧
+        ∃ N, ∀ f, N ≤ f → evalRv ctx env f (.assign t lve x) m3 = .ok (toVal t w, m') := by
+  -- the read of the object, with its own access only
+  let r0 : Mem → Except Err (SV × Mem × BFoot) := fun m => (r1' m).map fun x => (x.1, x.2.1, {})
+  have qv : QR dm ctx env (.load t lve) t fun m => r0 m >>= qconv dm σ (some (.lv t {})) :=
+    (QR.loadLv (σ := σ) hs hc hot a1 hql).mono fun m _ v m' fp hv => by
+      obtain ⟨x, hx, hv⟩ := qbind_ok.1 hv
+      obtain ⟨⟨p, m1, f1⟩, h1, rfl⟩ := map_okE hx
+      unfold qconv at hv
+      obtain ⟨w, hw, hv⟩ := qbind_ok.1 hv
+      cases hv
+      exact ⟨_, qbind_ok.2 ⟨_, h1, qbind_ok.2 ⟨_, hw, rfl⟩⟩⟩
+  have hK : fltConv t (.float K) = true := by cases t <;> first | rfl | cases hfc
+  have hopK : ∀ (fr : BFoot) (y : Nat), y < 2 ^ (8 * fltSize K) → _ := fun fr y hy =>
+    fpCalc_run (r := r) hs hc ha5 hfc a1 hKe hkf hf hfl qv (hS.read hy fr) h7 h8
+  refine ⟨(hopK {} 0 (Nat.two_pow_pos _)).1, fun {m3 m' p w fl fr fp b'} hm2 h1 hb' hz h' => ?_⟩
+  have hal := unstash_alloc hz
   unfold fpStep at h'
   rw [hKe] at h'
   obtain ⟨p', m4, f1', v, m5, f2', e1, e2, e3, e4, -⟩ := qstore_ok h'
   cases e1
-  have hqv : (r0 m3 >>= qconvN dm σ (some (.lv t {}))) = qconvN dm σ (some (.lv t {})) (p, m3, {}) := by
-    simp only [r0, h1]; rfl
+  have hqv : qnum (fun m => r0 m >>= qconv dm σ (some (.lv t {}))) m3 = qconvN dm σ (some (.lv t {})) (p, m3, {}) := by
+    rw [← bind_qconvN]; simp only [r0, h1]; rfl
   have e2' : ptrConvRun dm (σ.fpAt dm (.binary (binOf aop) l r)) t
         (some (.rv (.float K))) (fpBin dm (σ.fpAt dm (.binary (binOf aop) l r)).fst (σ.fpAt dm l).fst
-          (σ.fpAt dm l).fst K (fbinOp (binOf aop) K) t (.float K) (fun m => r0 m >>= qconvN dm σ (some (.lv t {})))
-          (fun m => do
-            let z ← lift (readInt dm m .ullong ps)
+          (σ.fpAt dm l).fst K (fbinOp (binOf aop) K) t (.float K)
+          (qnum fun m => r0 m >>= qconv dm σ (some (.lv t {})))
+          (qnum fun m => do
+            let z ← lift (unstash dm K m ps)
             if z = (b' : Int) then pure (.flt K b', m, fr) else throw .unseq)) m3 = .ok (v, m5, f2') := by
     rw [ptrConvRun_flt _ rfl hK] at e2 ⊢
     refine fpConv_sub (fun x hx => qnum_sub (fun x hx => fpBin_congr hqv (fun v1 m6 f6 hc1 => ?_) hx) hx) e2
-    have hr := fpConv_read (p := ps) (k := .ullong) (fun v2 m7 f7 h7 => by
+    have hr := fpConv_unstash (p := ps) (k := K) (fun v2 m7 f7 h7 => by
       obtain ⟨⟨_, _, _⟩, h7', h7⟩ := qbind_ok'.1 (show qconvN dm σ _ _ = _ from h7)
       obtain ⟨_, -, h7⟩ := qbind_ok'.1 h7
       cases h7
       obtain ⟨_, -, h7⟩ := qbind_ok'.1 (show qconv dm σ _ _ = _ from h7')
       cases h7; simp only [vrdMem, vkind_none]) hc1 hal
+    unfold qnum
     simp only [hr, hz, lift, Except.mapError, bind, Except.bind, ↓reduceIte]
+    rfl
   have hq := (hopK fr b' hb').2
   cases t with
   | int k =>
@@ -1477,106 +1620,106 @@ theorem fpStep_run (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : Da
     exact (QR.assign_flt (σ := σ) hs hc hot hql hq) m3 hm2 w m' _ (qstore_of h1 e2' e3 e4).choose_spec
   | _ => cases hfc
 
-/-- The value of a floating type fits in the elaborator's own object. -/
-theorem fltSize_lt {K : FloatKind} (hkf : fragFlt K = true) {b : Nat} (hb : b < 2 ^ (8 * fltSize K)) :
-    b < 2 ^ 64 := by
-  cases K <;> first | (cases hkf; done) | (simp only [fltSize] at hb; omega)
+/-- The value of `ce`, kept in the elaborator's own object and read again. -/
+theorem Stashes.via {K : FloatKind} {ps : Pointer} {st : Expr → Expr} {rd : Expr}
+    (hS : Stashes dm ctx env K ps st rd) {ce : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce (.float K) r) :
+    QR dm ctx env (.comma (st ce) rd) (.float K) (fun m => do
+      let (y, m1, f) ← r m
+      let m2 ← lift (stash dm K m1 ps y.toBits)
+      pure (y, m2, f)) := by
+  intro m hm v m' fp hv
+  obtain ⟨⟨y, m1, f⟩, h1, hv⟩ := qbind_ok'.1 hv
+  obtain ⟨m2, h2, hv⟩ := qbind_ok'.1 hv
+  cases hv
+  replace h2 := lift_eq_ok.1 h2
+  obtain ⟨hfy, hm1, N0, hN0⟩ := h m hm _ _ _ h1
+  obtain ⟨b, rfl, hb⟩ := hfy.flt
+  obtain ⟨hm2, hz, w, N, hN⟩ := hS.keep hm hm1 hb hN0 h2
+  obtain ⟨-, -, N', hN'⟩ := hS.read hb {} m' hm2 (.flt K b) m' {} (qbind_ok'.2 ⟨_, lift_eq_ok.2 hz, by simp; rfl⟩)
+  refine ⟨hfy, hm2, max N N' + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  exact evalRv_comma (hN g (by omega)) (hN' g (by omega))
 
-/-- **The elaborator on `E1 op= E2` where one operand has a floating type**
-(§6.5.16.2p3), and `E1` has no side effect: the core expression keeps the
-value of `E2` in the elaborator's own object and then evaluates `E1` twice.
-Both times `E1` designates the object that `fpAsg` determines once, as it
-leaves the memory as it is (`qrun_quiet`). -/
-theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
-    {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s s1 s2 s' : Elab.St} (ha : PAgrees dm σ s ctx env) (ha2 : PAgrees dm σ s2 ctx env)
-    (hpl : qty dm σ l = some (.lv t {})) (hl : QRes dm σ ctx env l s l0 s1 (.lv t {}))
-    (hfree : effectFree l0.e = true) (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
-    (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : scratchPtr σ = some ps)
-    (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f) (hpu : pureE l = true)
-    (hvl : volIn dm σ l = some false)
-    (he : fpAssignOp aop false l0 { r1 with src := some r } false s2 = .ok (v, s')) :
-    PKeeps s2 s' ∧ v = { e := v.e, t := t } ∧
-      QR dm ctx env v.e t (fpAsg dm σ ps l r (binOf aop) t cr.vt (fun m => qrun dm σ m l)
-        (fun m => qvalN dm σ m r)) := by
-  obtain ⟨f, hf⟩ := hf
-  have hot : objTy σ.tags t = true := (qty_wf l hpl).1
-  obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := hl
-  -- the value of the object
-  have hcur : ∀ (x : EV) s, x.e = l0.e → x.t = t → x.lv = true → x.fn = false → x.bits = none →
-      x.volatile = false → rval x s = .ok ({ e := .load t l0.e, t := t }, s) := by
-    intro x s h1 h2 h3 h4 h5 h6
-    unfold rval
-    simp only [h1, h2, h3, h4, h5, h6, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure,
-      StateT.pure, Except.pure, Except.bind]
-    cases t with
-    | int k => rfl
-    | float k => cases k <;> first | rfl | (simp [objTy, fragFlt] at hot; done)
-    | _ => cases hfc
-  have qv := (QResB.rval hs hc ha hpl (.inl ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩)
-    (hcur l0 s1 rfl t1 l1 f1 b1 vol1)).2.2.2.2
-  have hfl := fcVal_lv hs hpl
-  have hvt : (Cl.lv t {}).vt = t := by cases t <;> first | rfl | cases hfc
-  rw [hvt] at qv
-  obtain ⟨a1, a2, a3⟩ := arithTy_obj hfc hot (qty_wf r hpr).vt
-  -- the elaborator
-  unfold fpAssignOp at he
-  simp only [b1, vol1, hfree, t1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.false_and, afterPre] at he
-  obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
-  cases h3
-  dsimp only at he
-  obtain ⟨cur, s3, h3, he⟩ := st_bind_ok.1 he
-  rw [hcur { e := l0.e, t := t, lv := true } s2 rfl rfl rfl rfl rfl rfl] at h3
-  cases h3
-  obtain ⟨body, s4, h4, he⟩ := st_bind_ok.1 he
-  cases he
-  obtain ⟨dm', s5, h5, h4⟩ := st_bind_ok.1 h4
-  cases h5
-  simp only [Option.bind_some, ha2.dm] at h4
-  obtain ⟨T, s5, h5, h4⟩ := st_bind_ok.1 h4
-  rw [show r1.t = cr.vt from t2, commonType_flt a1 a2 a3] at h5
-  cases h5
-  have hkf := fcomTy_frag a1 a2 a3
-  unfold fpAsg
-  generalize hKe : fcomTy t cr.vt = K at *
-  obtain ⟨ik, hik⟩ : ∃ ik, Elab.Fp.repr K = some ik := by
-    cases K <;> first | exact ⟨_, rfl⟩ | cases hkf
-  dsimp only at h4
-  rw [hik] at h4
-  dsimp only at h4
-  obtain ⟨y0, s5, h5, h4⟩ := st_bind_ok.1 h4
-  -- the right operand, converted (§6.3.1.8p1)
-  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
-    (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
-  have ha5 := ha2.keep k5
-  obtain ⟨tmp, s6, h6, h9⟩ := st_bind_ok.1 h4
-  clear h4
-  obtain ⟨rfl, hcore⟩ := scratchVar_ok ha5 hps h6
-  obtain ⟨b, s7, h7, h9⟩ := st_bind_ok.1 h9
-  obtain ⟨x, s8, h8, h9⟩ := st_bind_ok.1 h9
-  cases h9
-  obtain ⟨k6, hstep⟩ := fpStep_run (r := r) hs hc ha5 hot hfc a1 hKe hkf hik hf hfl hcore ev1
-    (by simpa only [qval, hpl] using qv) h7 h8
-  refine ⟨k5.trans k6, rfl, ?_⟩
-  intro m hm w m' fp h
-  obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok'.1 h
-  obtain ⟨m2, hw2, h⟩ := qbind_ok'.1 h
-  obtain ⟨⟨p, m3, fl⟩, h1, h'⟩ := qbind_ok'.1 h
-  clear h
-  replace hw2 := lift_eq_ok.1 hw2
-  dsimp only at hw2 h1 h'
-  -- `E1` leaves the memory as it is, so what the core evaluates twice is
-  -- what `fpAsg` evaluates once
-  obtain rfl := (qrun_quiet l (pureE_quietE hpu) hpl hvl _ _ _ _ h1).1
-  obtain ⟨hfy, hm1, N0, hN0⟩ := qy m hm y m1 fr (fpConv_le (fpAt_le ha2.fst r) h0)
-  obtain ⟨b', rfl, hb'⟩ := hfy.flt
-  have hz := readInt_kept hs hm1.2.2.1 (fltSize_lt hkf hb') hw2
-  obtain ⟨hfit, hm', N', hN'⟩ := hstep (hm1.storeW hw2) h1 hb' hz (writeInt_alloc hw2) h'
-  have hNy : ∀ f, N0 ≤ f → evalRv ctx env f y0 m = .ok (.int ik (b' : Int), m1) := fun f hf => by
-    rw [hN0 f hf]; cases K <;> cases hik <;> rfl
-  have hwy : writeInt dm m1 .ullong ps (dm.convert .ullong (b' : Int)) = .ok m3 := by
-    rw [dm.convert_of_inRange _ _ (hs.sane.width _) (readInt_inRange hs.sane hz)]; exact hw2
-  obtain ⟨N, hN⟩ := evalRv_stash hs.sane hc hcore hm hm1.2.2.1 rfl (fun _ => rfl) hNy hwy hz hN'
-  exact ⟨hfit, hm', N, fun f hf => hN f hf⟩
+/-- **`E1++` and `E1--` on an object of a floating type** (`fpPostStep`,
+§6.5.2.4p2), as `fpStep_run`: the old value is kept in the elaborator's own
+object when it is read, and read from there after the store. -/
+theorem fpPost_run (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : DataModel.ArithOp}
+    {ps : Pointer} {lve : Expr} {k : FloatKind} {f : FArith} {s6 s7 s' : Elab.St} {b : EV} {x y0 : Expr}
+    {st : Expr → Expr} {rd : Expr} {r1' : Mem → Except Err (SV × Mem × BFoot)}
+    (ha5 : PAgrees dm σ s6 ctx env) (hot : objTy σ.tags (.float k) = true)
+    (hf : FArith.of aop = some f) (hfl : fcVal dm l = none) (hS : Stashes dm ctx env k ps st rd)
+    (hql : QL dm ctx env lve r1')
+    (hy : QR dm ctx env y0 (.float k)
+      (fpConv dm (σ.fpAt dm oneE).fst (.float k) (.int .int) fun m => pure (.int 1, m, {})))
+    (h7 : fpArith aop { e := .comma (st (.load (.float k) lve)) rd, t := .float k } { e := y0, t := .float k }
+      none none s6 = .ok (b, s7))
+    (h8 : convertTo (.float k) b "assignment" s7 = .ok (x, s')) :
+    PKeeps s6 s' ∧ ∀ {m3 m' : Mem} {p w : SV} {fl fp : BFoot}, Small dm ctx m3 →
+      r1' m3 = .ok (p, m3, fl) → fpPostStep dm σ ps l (binOf aop) k p fl m3 = .ok (w, m', fp) →
+      Fits dm (.float k) w ∧ Small dm ctx m' ∧
+        ∃ N, ∀ f, N ≤ f → evalRv ctx env f (.comma (.assign (.float k) lve x) rd) m3 = .ok (toVal (.float k) w, m') := by
+  let r0 : Mem → Except Err (SV × Mem × BFoot) := fun m => (r1' m).map fun x => (x.1, x.2.1, {})
+  have a1 : ArithTy (.float k) := .inr ⟨_, rfl, hot⟩
+  have qv : QR dm ctx env (.load (.float k) lve) (.float k) fun m => r0 m >>= qconvN dm σ (some (.lv (.float k) {})) :=
+    ((QR.loadLv (σ := σ) hs hc hot a1 hql).num (by simp)).mono fun m _ v m' fp hv => by
+      rw [bind_qconvN] at hv
+      obtain ⟨u, hu, hn⟩ := qnum_ok hv
+      obtain ⟨x, hx, hv⟩ := qbind_ok.1 hu
+      obtain ⟨⟨p, m1, f1⟩, h1, rfl⟩ := map_okE hx
+      unfold qconv at hv
+      obtain ⟨w, hw, hv⟩ := qbind_ok.1 hv
+      cases hv
+      exact ⟨_, qnum_of (qbind_ok.2 ⟨_, h1, qbind_ok.2 ⟨_, hw, rfl⟩⟩) hn⟩
+  have hkk : fcomTy (.float k) (.float k) = k := by cases k <;> rfl
+  obtain ⟨hk, hq⟩ := fpCalc_run (tr := .float k) (r := oneE) hs hc ha5 rfl a1 hkk hot hf hfl (hS.via qv) hy h7 h8
+  refine ⟨hk, fun {m3 m' p w fl fp} hm3 h1 h => ?_⟩
+  unfold fpPostStep at h
+  obtain ⟨⟨y, m4, f4⟩, h2, h⟩ := qbind_ok'.1 h
+  obtain ⟨⟨w1, m5, f5⟩, h3, h⟩ := qbind_ok'.1 h
+  obtain ⟨z, hz, h⟩ := qbind_ok'.1 h
+  split at h
+  · cases h
+  rename_i hne
+  simp only [ne_eq, Decidable.not_not] at hne
+  cases h
+  replace hz := lift_eq_ok.1 hz
+  have hr0 : ∀ g : SV × Mem × BFoot → Except Err (SV × Mem × BFoot), (r0 m3 >>= g) = g (p, m3, {}) := by
+    intro g; simp only [r0, h1]; rfl
+  obtain ⟨hfy, -, -⟩ := qv m3 hm3 y m4 f4 (by show (r0 m3 >>= _) = _; rw [hr0]; exact h2)
+  obtain ⟨b0, rfl, hb0⟩ := hfy.flt
+  obtain ⟨p', m6, f1', v, m7, f2', e1, e2, e3, e4, -⟩ := qstore_ok h3
+  cases e1
+  unfold fpPostNew at e2
+  rw [ptrConvRun_flt _ rfl rfl] at e2 hq
+  have e2' := fpConv_sub (r' := qnum (fpBin dm (σ.fpAt dm (.binary (binOf aop) l oneE)).fst (σ.fpAt dm l).fst
+      (σ.fpAt dm l).fst k (fbinOp (binOf aop) k) (.float k) (.float k)
+      (qnum fun m => do
+        let (y, m1, f) ← (r0 m >>= qconvN dm σ (some (.lv (.float k) {})))
+        let m2 ← lift (stash dm k m1 ps y.toBits)
+        pure (y, m2, f))
+      (qnum (fpConv dm (σ.fpAt dm oneE).fst (.float k) (.int .int) fun m => pure (.int 1, m, {}))))) (fun x hx =>
+    qnum_sub (fun x hx => by
+      refine fpBin_congr ?_ (fun _ m8 _ _ => ?_) hx
+      · unfold qnum
+        simp only [hr0]
+        rcases hu : qconvN dm σ (some (.lv (.float k) {})) (p, m3, {}) with _ | ⟨v1, m1, f1⟩ <;>
+          simp only [hu, bind, Except.bind]
+        rw [h2] at hu
+        cases hu
+        rcases lift (stash dm k m4 ps (SV.flt k b0).toBits) with _ | m2 <;> rfl
+      · unfold qnum
+        rcases hu : fpConv dm (σ.fpAt dm oneE).fst (.float k) (.int .int) (fun m => pure (.int 1, m, {})) m8 with _ | ⟨v1, m1, f1⟩ <;>
+          simp only [hu, bind, Except.bind]
+        obtain ⟨v2, -, -, ⟨hn, -, -⟩ | ⟨o, x, -, -, rfl⟩⟩ := fpConv_ok hu
+        · rename_i h9 _; cases h9; cases hn
+        · cases x <;> rfl) hx) e2
+  obtain ⟨-, hm5, N, hN⟩ := (QR.assign_flt (σ := σ) hs hc hot hql hq) m3 hm3 w1 m' _ (qstore_of h1 e2' e3 e4).choose_spec
+  rw [hne] at hz
+  obtain ⟨hf1, -, N', hN'⟩ := hS.read hb0 {} m' hm5 (.flt k b0) m' {} (qbind_ok'.2 ⟨_, lift_eq_ok.2 hz, by simp [SV.toBits]; rfl⟩)
+  refine ⟨hf1, hm5, max N N' + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  exact evalRv_comma (hN g (by omega)) (hN' g (by omega))
 
 /-- What the elaborator finds for the object that keeps an address. -/
 theorem placePtr_ids {σ : PEnv} {pp : Pointer} (h : placePtr σ = some pp) :
@@ -1596,38 +1739,232 @@ theorem bitPlace_place {s : Elab.St} (ha : PAgrees dm σ s ctx env) (h : (placeP
   obtain ⟨c, qt, st, hfind, -, -, -, hc⟩ := ha.obj _ _ _ _ (placePtr_ids hpp)
   exact ⟨c, pp, hpp, bitPlace_eq hf hv (.inr ⟨rfl, c, qt, st, rfl, hfind⟩), hc⟩
 
-/-- **The elaborator on `E1 op= E2` where one operand has a floating type and
-`E1` has side effects of the form `stepE`** (§6.5.16.2p3): the core expression
-keeps the value of `E2`, evaluates `E1` once and keeps the address it gives
-(`placePtr`), and reads and stores the object through that, as `fpAsgP` says. -/
-theorem fpStepOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
-    {cr : Cl} {ps pp : Pointer} {l0 r1 : EV} {s2 s' : Elab.St} {res : Option EV} (ha2 : PAgrees dm σ s2 ctx env)
-    (hpl : qty dm σ l = some (.lv t {})) (t1 : l0.t = t) (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
-    (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
-    (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : scratchPtr σ = some ps)
-    (hpp : placePtr σ = some pp)
-    (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f)
-    (he : fpStepOp aop l0 { r1 with src := some r } s2 = .ok (res, s')) :
-    PKeeps s2 s' ∧ ∃ E, res = some { e := E, t := t } ∧
-      QR dm ctx env E t (fpAsgP dm σ ps pp l r (binOf aop) t cr.vt (fun m => qrun dm σ m l)
+/-- What `Elab.fpUpdate` gives for `E1 op= E2`: the value of `E2` is kept, and
+the rest does what `fpStep` says (`fpStep_run`). -/
+theorem fpUpdate_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t tr : CType}
+    {ps : Pointer} {lve y0 : Expr} {K : FloatKind} {f : FArith} {s6 s' : Elab.St}
+    {r1' : Mem → Except Err (SV × Mem × BFoot)} {res : Option (Option Expr × Expr)}
+    (ha5 : PAgrees dm σ s6 ctx env) (hot : objTy σ.tags t = true) (hfc : fltConv t tr = true) (a1 : ArithTy t)
+    (hKe : fcomTy t tr = K) (hkf : fragFlt K = true) (hf : FArith.of aop = some f)
+    (hfl : fcVal dm l = none) (hps : stashPtr σ K = some ps) (hql : QL dm ctx env lve r1')
+    (h : fpUpdate aop false K t lve y0 s6 = .ok (res, s')) :
+    PKeeps s6 s' ∧ ∃ st rd body, Stashes dm ctx env K ps st rd ∧ res = some (some (st y0), body) ∧
+      ∀ {m3 m' : Mem} {p w : SV} {fl fr fp : BFoot} {b' : Nat}, Small dm ctx m3 →
+        r1' m3 = .ok (p, m3, fl) → b' < 2 ^ (8 * fltSize K) → unstash dm K m3 ps = .ok (b' : Int) →
+        fpStep dm σ l r (binOf aop) t tr p fl (.flt K b') fr m3 = .ok (w, m', fp) →
+        Fits dm t w ∧ Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → evalRv ctx env f body m3 = .ok (toVal t w, m') := by
+  unfold fpUpdate at h
+  obtain ⟨o, s7, h1, h⟩ := st_bind_ok.1 h
+  obtain ⟨rfl, st, rd, rfl, hS⟩ := stashF_ok hs hc ha5 hps h1
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b, s8, h7, h⟩ := st_bind_ok.1 h
+  obtain ⟨x, s9, h8, h⟩ := st_bind_ok.1 h
+  cases h
+  obtain ⟨hk, hrun⟩ := fpStep_run (r := r) hs hc ha5 hot hfc a1 hKe hkf hf hfl hS hql h7 h8
+  exact ⟨hk, st, rd, _, hS, rfl, hrun⟩
+
+/-- What it gives for `E1++` and `E1--` (`fpPostStep`, `fpPost_run`). -/
+theorem fpUpdate_post (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : DataModel.ArithOp}
+    {ps : Pointer} {lve y0 : Expr} {k : FloatKind} {f : FArith} {s6 s' : Elab.St}
+    {r1' : Mem → Except Err (SV × Mem × BFoot)} {res : Option (Option Expr × Expr)}
+    (ha5 : PAgrees dm σ s6 ctx env) (hot : objTy σ.tags (.float k) = true)
+    (hf : FArith.of aop = some f) (hfl : fcVal dm l = none) (hps : stashPtr σ k = some ps)
+    (hql : QL dm ctx env lve r1')
+    (hy : QR dm ctx env y0 (.float k)
+      (fpConv dm (σ.fpAt dm oneE).fst (.float k) (.int .int) fun m => pure (.int 1, m, {})))
+    (h : fpUpdate aop true k (.float k) lve y0 s6 = .ok (res, s')) :
+    PKeeps s6 s' ∧ ∃ body, res = some (none, body) ∧
+      ∀ {m3 m' : Mem} {p w : SV} {fl fp : BFoot}, Small dm ctx m3 →
+        r1' m3 = .ok (p, m3, fl) → fpPostStep dm σ ps l (binOf aop) k p fl m3 = .ok (w, m', fp) →
+        Fits dm (.float k) w ∧ Small dm ctx m' ∧
+          ∃ N, ∀ f, N ≤ f → evalRv ctx env f body m3 = .ok (toVal (.float k) w, m') := by
+  unfold fpUpdate at h
+  obtain ⟨o, s7, h1, h⟩ := st_bind_ok.1 h
+  obtain ⟨rfl, st, rd, rfl, hS⟩ := stashF_ok hs hc ha5 hps h1
+  simp only [↓reduceIte] at h
+  obtain ⟨b, s8, h7, h⟩ := st_bind_ok.1 h
+  obtain ⟨x, s9, h8, h⟩ := st_bind_ok.1 h
+  cases h
+  obtain ⟨hk, hrun⟩ := fpPost_run hs hc ha5 hot hf hfl hS hql hy h7 h8
+  exact ⟨hk, _, rfl, hrun⟩
+
+/-- `E1`, evaluated once, and its address kept in the elaborator's own object
+(`addrKept`). -/
+theorem addrKept_run (hc : ctx.dm = dm) {place : Ident} {pp : Pointer} {t : CType} {le : Expr}
+    {r1 : Mem → Except Err (SV × Mem × BFoot)}
+    (hplace : (env.lookup place <|> ctx.globals.lookup place) = some pp) (ev1 : QL dm ctx env le r1)
+    {m m1 : Mem} {p : SV} {fl : BFoot} (hm : Small dm ctx m) (h : addrKept dm σ pp t r1 m = .ok (p, m1, fl)) :
+    ∃ P, p = .ptr P ∧ readPtr dm m1 pp = .ok P ∧ Small dm ctx m1 ∧
+      ∃ w N, ∀ f, N ≤ f → evalRv ctx env f (.assign (.pointer {} t) (.var place) (.addrOf le)) m = .ok (w, m1) := by
+  obtain ⟨⟨p0, m0, fl0⟩, h1, h⟩ := qbind_ok'.1 h
+  obtain ⟨m2, h4, h⟩ := qbind_ok'.1 h
+  obtain ⟨q, hq, h⟩ := qbind_ok'.1 h
+  split at h
+  · cases h
+  rename_i hne
+  simp only [ne_eq, Decidable.not_not] at hne
+  cases h
+  replace h4 := lift_eq_ok.1 h4
+  replace hq := lift_eq_ok.1 hq
+  rw [hne] at hq
+  obtain ⟨P, rfl, hm3, -⟩ := ev1 m hm _ _ _ h1
+  rw [SV.toPtr_ptr] at h4 hq
+  have hasg := QR.assign_ptr (σ := σ) hc (QL.var (dm := dm) hplace) ((QR.addrOf (q := {}) (t := t) ev1).mono
+    (r' := fun m => (r1 m).map fun r => (r.1, r.2.1, {})) fun m _ v m' fp hv => by
+      obtain ⟨⟨v1, m1, f1⟩, h1, hv⟩ := map_okE hv
+      cases hv; exact ⟨f1, h1⟩)
+  obtain ⟨-, hm4, N1, hN1⟩ := hasg m hm (.ptr P) m1 _ (qstore_of (cmp := false) (f1 := {}) (f2 := {}) rfl
+    (by rw [h1]; rfl) (show _ = Except.ok (SV.ptr P, m1) from by
+      simp only [h4, bind, Except.bind, lconv, SV.toPtr_ptr, hq, Functor.map, Except.map, pure, Except.pure])
+    (by simp [qchk, BFoot.clash, hits])).choose_spec
+  exact ⟨P, rfl, hq, hm4, _, N1, hN1⟩
+
+/-- The lvalue that reads the address kept at `pp` designates the object
+there. -/
+theorem QL.kept (hc : ctx.dm = dm) {place : Ident} {pp : Pointer} (t : CType)
+    (hplace : (env.lookup place <|> ctx.globals.lookup place) = some pp) (fl : BFoot) :
+    QL dm ctx env (.deref (.load (.pointer {} t) (.var place)))
+      (fun m => (lift (readPtr dm m pp)).bind fun P => .ok (.ptr P, m, fl)) :=
+  QL.deref (QR.load_ptr (q := {}) (t := t) hc (QL.var (dm := dm) hplace)) |>.mono fun m _ v m' fp hv => by
+    obtain ⟨P, hP, hv⟩ := qbind_ok'.1 hv
+    cases hv
+    exact ⟨{}, qmap_of rfl (by rw [SV.toPtr_ptr, lift_eq_ok.1 hP]; rfl)⟩
+
+/-- The ways that find the object (`lvWay`), and what they are for the
+elaborator (`formWay`). -/
+theorem lvWay_cases {l r : Ast.Expr} {vl : Option Bool} {pl : Bool} (h : lvWay l r vl pl ≠ .none) :
+    (formWay l r = .twice ∧ pureE l = true ∧ vl = some false ∧ lvWay l r vl pl = .twice) ∨
+    (pl = true ∧ (formWay l r = .twice ∧ pureE l = true ∧ vl = some true ∨ formWay l r = .after) ∧
+      lvWay l r vl pl = .after) ∨
+    (pl = true ∧ formWay l r = .before ∧ lvWay l r vl pl = .before) := by
+  have hp : formWay l r = .twice → pureE l = true := by
+    unfold formWay
+    intro h
+    by_cases h1 : pureE l = true
+    · exact h1
+    · rw [if_neg h1] at h
+      split at h
+      · cases h
+      · split at h <;> cases h
+  unfold lvWay at h ⊢
+  cases hw : formWay l r with
+  | twice =>
+    rw [hw] at h
+    rcases vl with _ | _ | _
+    · exact absurd rfl h
+    · exact .inl ⟨rfl, hp hw, rfl, rfl⟩
+    · cases pl with
+      | true => exact .inr (.inl ⟨rfl, .inl ⟨rfl, hp hw, rfl⟩, rfl⟩)
+      | false => exact absurd rfl h
+  | after =>
+    rw [hw] at h
+    cases pl with
+    | true => exact .inr (.inl ⟨rfl, .inr rfl, by cases vl <;> rfl⟩)
+    | false => exact absurd (by cases vl <;> rfl) h
+  | before =>
+    rw [hw] at h
+    cases pl with
+    | true => exact .inr (.inr ⟨rfl, rfl, by cases vl <;> rfl⟩)
+    | false => exact absurd (by cases vl <;> rfl) h
+  | none =>
+    rw [hw] at h
+    exact absurd (by cases vl <;> cases pl <;> rfl) h
+
+/-- **The elaborator on `E1 op= E2` where one operand has a floating type**
+(§6.5.16.2p3), and `E1` has no side effect: the core expression keeps the
+value of `E2` in the elaborator's own object and then evaluates `E1` twice.
+Both times `E1` designates the object that `fpAsg` determines once, as it
+leaves the memory as it is (`qrun_quiet`). -/
+theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
+    {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s2 s' : Elab.St} (ha2 : PAgrees dm σ s2 ctx env)
+    (hpl : qty dm σ l = some (.lv t {})) (t1 : l0.t = t) (b1 : l0.bits = none) (vol1 : l0.volatile = false)
+    (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
+    (hfree : effectFree l0.e = true) (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
+    (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
+    (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f) (hpu : pureE l = true)
+    (hvl : volIn dm σ l = some false)
+    (he : fpAssignOp aop false l0 { r1 with src := some r } .twice s2 = .ok (v, s')) :
+    PKeeps s2 s' ∧ v = { e := v.e, t := t } ∧
+      QR dm ctx env v.e t (fpAsg dm σ ps l r (binOf aop) t cr.vt (fun m => qrun dm σ m l)
         (fun m => qvalN dm σ m r)) := by
   obtain ⟨f, hf⟩ := hf
   have hot : objTy σ.tags t = true := (qty_wf l hpl).1
   have hfl := fcVal_lv hs hpl
   obtain ⟨a1, a2, a3⟩ := arithTy_obj hfc hot (qty_wf r hpr).vt
   have hkf := fcomTy_frag a1 a2 a3
+  -- the elaborator
+  unfold fpAssignOp at he
+  simp only [b1, vol1, hfree, t1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+    Bool.and_self] at he
+  obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+  cases hg0
+  simp only [ha2.guard, Bool.not_false, ↓reduceIte] at he
+  obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
+  cases h3
+  simp only [Option.bind_some, ha2.dm] at he
+  obtain ⟨T, s5, h5, he⟩ := st_bind_ok.1 he
+  rw [show r1.t = cr.vt from t2, commonType_flt a1 a2 a3] at h5
+  cases h5
+  unfold fpAsg
+  generalize hKe : fcomTy t cr.vt = K at *
+  dsimp only at he
+  obtain ⟨y0, s5, h5, he⟩ := st_bind_ok.1 he
+  -- the right operand, converted (§6.3.1.8p1)
+  obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
+    (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
+  have ha5 := ha2.keep k5
+  obtain ⟨res, s6, h6, he⟩ := st_bind_ok.1 he
+  obtain ⟨k6, st, rd, body, hS, rfl, hrun⟩ := fpUpdate_ok (r := r) hs hc ha5 hot hfc a1 hKe hkf hf hfl hps ev1 h6
+  cases he
+  refine ⟨k5.trans k6, rfl, ?_⟩
+  intro m hm w m' fp h
+  obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok'.1 h
+  obtain ⟨m2, hw2, h⟩ := qbind_ok'.1 h
+  obtain ⟨⟨p, m3, fl⟩, h1, h'⟩ := qbind_ok'.1 h
+  clear h
+  replace hw2 := lift_eq_ok.1 hw2
+  dsimp only at hw2 h1 h'
+  -- `E1` leaves the memory as it is, so what the core evaluates twice is
+  -- what `fpAsg` evaluates once
+  obtain rfl := (qrun_quiet l (pureE_quietE hpu) hpl hvl _ _ _ _ h1).1
+  obtain ⟨hfy, hm1, N0, hN0⟩ := qy m hm y m1 fr (fpConv_le (fpAt_le hc ha2.fst r) h0)
+  obtain ⟨b', rfl, hb'⟩ := hfy.flt
+  obtain ⟨hm3, hz, w0, N1, hN1⟩ := hS.keep hm hm1 hb' hN0 hw2
+  obtain ⟨hfit, hm', N', hN'⟩ := hrun hm3 h1 hb' hz h'
+  refine ⟨hfit, hm', max N1 N' + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  exact evalRv_comma (hN1 g (by omega)) (hN' g (by omega))
+
+/-- **The elaborator on `E1 op= E2` where one operand has a floating type and
+`E1` must not be evaluated twice** (§6.5.16.2p3): the core expression
+evaluates `E1` once and keeps the address it gives (`placePtr`), after the value
+of `E2` or, with `before`, before it, and reads and stores the object through
+that, as `fpAsgP` and `fpAsgL` say. -/
+theorem fpPlaceOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
+    {cr : Cl} {ps pp : Pointer} {l0 r1 : EV} {s2 s' : Elab.St} {res : Option EV} {before : Bool}
+    (ha2 : PAgrees dm σ s2 ctx env)
+    (hpl : qty dm σ l = some (.lv t {})) (t1 : l0.t = t) (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
+    (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
+    (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
+    (hpp : placePtr σ = some pp)
+    (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f)
+    (he : fpPlaceOp aop false before l0 { r1 with src := some r } s2 = .ok (res, s')) :
+    PKeeps s2 s' ∧ ∃ E, res = some { e := E, t := t } ∧
+      QR dm ctx env E t ((if before then fpAsgL else fpAsgP) dm σ ps pp l r (binOf aop) t cr.vt
+        (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
+  obtain ⟨f, hf⟩ := hf
+  have hot : objTy σ.tags t = true := (qty_wf l hpl).1
+  have hfl := fcVal_lv hs hpl
+  obtain ⟨a1, a2, a3⟩ := arithTy_obj hfc hot (qty_wf r hpr).vt
+  have hkf := fcomTy_frag a1 a2 a3
   obtain ⟨place, qtp, stp, hfindp, -, -, -, hplace⟩ := ha2.obj _ _ _ _ (placePtr_ids hpp)
-  unfold fpStepOp at he
+  unfold fpPlaceOp at he
   obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
   cases h3
   simp only [t1, Option.bind_some, ha2.dm] at he
   obtain ⟨T, s5, h5, he⟩ := st_bind_ok.1 he
   rw [show r1.t = cr.vt from t2, commonType_flt a1 a2 a3] at h5
   cases h5
-  unfold fpAsgP
-  generalize hKe : fcomTy t cr.vt = K at *
-  obtain ⟨ik, hik⟩ : ∃ ik, Elab.Fp.repr K = some ik := by
-    cases K <;> first | exact ⟨_, rfl⟩ | cases hkf
   obtain ⟨o, s5, h5, he⟩ := st_bind_ok.1 he
   have h5' : o = some (.var place qtp stp) ∧ s5 = s2 := by
     simp only [lookupId, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
@@ -1635,77 +1972,197 @@ theorem fpStepOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : D
     rw [hfindp] at h5
     cases h5; exact ⟨rfl, rfl⟩
   rw [h5'.1, h5'.2] at he
-  simp only [hik] at he
+  simp only [Bool.or_false] at he
   obtain ⟨y0, s6, h5, he⟩ := st_bind_ok.1 he
   obtain ⟨k5, qy⟩ := QR.arithConv hs hc ha2.dm ha2.guard (show ({ r1 with src := some r } : EV).t = cr.vt from t2) a2
     (.inr ⟨_, rfl, hkf⟩) (.inl ⟨_, rfl⟩) ev2 (cstOf hs hpr) h5
   have ha5 := ha2.keep k5
-  obtain ⟨tmp, s6', h6, he⟩ := st_bind_ok.1 he
-  obtain ⟨hs6, hcore⟩ := scratchVar_ok ha5 hps h6
-  rw [hs6] at he
-  obtain ⟨b, s7, h7, he⟩ := st_bind_ok.1 he
-  obtain ⟨x, s8, h8, he⟩ := st_bind_ok.1 he
+  obtain ⟨res0, s7, h6, he⟩ := st_bind_ok.1 he
+  have hrun := fun fl : BFoot => fpUpdate_ok (r := r) hs hc ha5 hot hfc a1 rfl hkf hf hfl hps
+    (QL.kept (dm := dm) hc t hplace fl) h6
+  obtain ⟨k6, st, rd, body, hS, rfl, -⟩ := hrun {}
   cases he
-  -- the lvalue that reads the address
-  have hQ := fun fl : BFoot => QL.deref (QR.load_ptr (q := {}) (t := t) hc (QL.var (dm := dm) hplace)) |>.mono
-    (r' := fun m => (lift (readPtr dm m pp)).bind fun P => .ok (.ptr P, m, fl)) fun m _ v m' fp hv => by
-      obtain ⟨P, hP, hv⟩ := qbind_ok'.1 hv
-      cases hv
-      exact ⟨{}, qmap_of rfl (by rw [SV.toPtr_ptr, lift_eq_ok.1 hP]; rfl)⟩
-  have hload := fun fl : BFoot => QR.loadLv (σ := σ) hs hc hot a1 (hQ fl)
-  refine ⟨k5.trans (fpStep_run (r := r) hs hc ha5 hot hfc a1 hKe hkf hik hf hfl hcore (hQ {}) (hload {}) h7 h8).1,
-    _, rfl, ?_⟩
+  refine ⟨k5.trans k6, _, rfl, ?_⟩
+  have hbody : ∀ {m3 m' : Mem} {P : Pointer} {w : SV} {fl fr fp : BFoot} {b' : Nat}, Small dm ctx m3 →
+      readPtr dm m3 pp = .ok P → b' < 2 ^ (8 * fltSize (fcomTy t cr.vt)) →
+      unstash dm (fcomTy t cr.vt) m3 ps = .ok (b' : Int) →
+      fpStep dm σ l r (binOf aop) t cr.vt (.ptr P) fl (.flt (fcomTy t cr.vt) b') fr m3 = .ok (w, m', fp) →
+      Fits dm t w ∧ Small dm ctx m' ∧ ∃ N, ∀ f, N ≤ f → evalRv ctx env f body m3 = .ok (toVal t w, m') := by
+    intro m3 m' P w fl fr fp b' hm3 hq hb hz h
+    obtain ⟨-, st', rd', body', -, hres, hr⟩ := hrun fl
+    simp only [Option.some.injEq, Prod.mk.injEq] at hres
+    obtain ⟨-, rfl⟩ := hres
+    exact hr hm3 (by rw [hq]; rfl) hb hz h
+  cases before with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    intro m hm w m' fp h
+    unfold fpAsgP at h
+    obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok'.1 h
+    obtain ⟨m2, hw2, h⟩ := qbind_ok'.1 h
+    obtain ⟨⟨p, m3, fl⟩, h1, h⟩ := qbind_ok'.1 h
+    obtain ⟨z, hz, h⟩ := qbind_ok'.1 h
+    replace hw2 := lift_eq_ok.1 hw2
+    replace hz := lift_eq_ok.1 hz
+    dsimp only at hw2 h1 hz h
+    obtain ⟨hfy, hm1, N0, hN0⟩ := qy m hm y m1 fr (fpConv_le (fpAt_le hc ha2.fst r) h0)
+    obtain ⟨b', rfl, hb'⟩ := hfy.flt
+    obtain ⟨hm2, -, w0, N1, hN1⟩ := hS.keep hm hm1 hb' hN0 hw2
+    split at h
+    · cases h
+    rename_i hne
+    simp only [ne_eq, Decidable.not_not, SV.toBits] at hne
+    rw [hne] at hz
+    obtain ⟨P, rfl, hq, hm3, w1, N2, hN2⟩ := addrKept_run hc hplace ev1 hm2 h1
+    obtain ⟨hfit, hm', N', hN'⟩ := hbody hm3 hq hb' hz h
+    refine ⟨hfit, hm', max N1 (max N2 N') + 2, fun f hf => ?_⟩
+    obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+    exact evalRv_comma (hN1 (g + 1) (by omega)) (evalRv_comma (hN2 g (by omega)) (hN' g (by omega)))
+  | true =>
+    simp only [↓reduceIte]
+    intro m hm w m' fp h
+    unfold fpAsgL at h
+    obtain ⟨⟨p, m1, fl⟩, h1, h⟩ := qbind_ok'.1 h
+    obtain ⟨⟨y, m2, fr⟩, h0, h⟩ := qbind_ok'.1 h
+    obtain ⟨m3, hw2, h⟩ := qbind_ok'.1 h
+    obtain ⟨q, hq, h⟩ := qbind_ok'.1 h
+    replace hw2 := lift_eq_ok.1 hw2
+    replace hq := lift_eq_ok.1 hq
+    dsimp only at hw2 h1 h0 hq h
+    split at h
+    · cases h
+    rename_i hne
+    simp only [ne_eq, Decidable.not_not] at hne
+    rw [hne] at hq
+    obtain ⟨P, rfl, -, hm1, w1, N1, hN1⟩ := addrKept_run hc hplace ev1 hm h1
+    obtain ⟨hfy, hm2, N0, hN0⟩ := qy m1 hm1 y m2 fr (fpConv_le (fpAt_le hc ha2.fst r) h0)
+    obtain ⟨b', rfl, hb'⟩ := hfy.flt
+    obtain ⟨hm3, hz, w0, N2, hN2⟩ := hS.keep hm1 hm2 hb' hN0 hw2
+    obtain ⟨hfit, hm', N', hN'⟩ := hbody hm3 hq hb' hz h
+    refine ⟨hfit, hm', max N1 (max N2 N') + 2, fun f hf => ?_⟩
+    obtain ⟨g, rfl⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+    exact evalRv_comma (hN1 (g + 1) (by omega)) (evalRv_comma (hN2 g (by omega)) (hN' g (by omega)))
+
+/-- The constant 1 of `E++`, converted to the type of `E` (§6.5.2.4p2,
+§6.3.1.8p1). -/
+theorem one_flt (hs : PSane dm) (hc : ctx.dm = dm) {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {k : FloatKind}
+    {y0 : Expr}
+    (h : arithConvC (.float k) { e := .intConst .int 1, t := tInt, src := some oneE } (fcVal dm oneE) s = .ok (y0, s')) :
+    PKeeps s s' ∧ QR dm ctx env y0 (.float k)
+      (fpConv dm (σ.fpAt dm oneE).fst (.float k) (.int .int) fun m => pure (.int 1, m, {})) := by
+  have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
+  have hq1 : qty dm σ oneE = some (.rv (.int .int)) := by simp [oneE, qty, h1i]
+  have hv1 : (fun m => qval dm σ m oneE) = fun m => .ok (.int 1, m, {}) := by
+    funext m
+    rw [qval_rvE hq1]
+    simp [oneE, qrun, pure, Except.pure]
+  have hcst := cstOf hs hq1
+  rw [hv1] at hcst
+  obtain ⟨k1, q1⟩ := QR.arithConv (env := env) hs hc ha.dm ha.guard rfl (.inl ⟨_, rfl⟩) (.inr ⟨_, rfl, rfl⟩) (.inl ⟨_, rfl⟩)
+    (QR.const hc h1i) hcst h
+  exact ⟨k1, q1.mono fun m _ w m' fp hw => ⟨fp, fpConv_le (fpAt_le hc ha.fst oneE) hw⟩⟩
+
+/-- The elaborator on `E1++` and `E1--` on an object of a floating type
+(§6.5.2.4p2), where `E1` has no side effect (`fpPostStep`, `LvWay.twice`). -/
+theorem fpAssignOp_post (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : DataModel.ArithOp} {k : FloatKind}
+    {ps : Pointer} {l0 v : EV} {s2 s' : Elab.St} (ha2 : PAgrees dm σ s2 ctx env)
+    (hpl : qty dm σ l = some (.lv (.float k) {})) (t1 : l0.t = .float k) (b1 : l0.bits = none) (vol1 : l0.volatile = false)
+    (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l) (hfree : effectFree l0.e = true)
+    (hps : stashPtr σ k = some ps) (hf : ∃ f, FArith.of aop = some f) (hpu : pureE l = true)
+    (hvl : volIn dm σ l = some false)
+    (he : fpAssignOp aop true l0 { e := .intConst .int 1, t := tInt, src := some oneE } .twice s2 = .ok (v, s')) :
+    PKeeps s2 s' ∧ v = { e := v.e, t := .float k } ∧
+      QR dm ctx env v.e (.float k) (fpPostBy dm σ .twice ps (placePtr σ) l (binOf aop) k (fun m => qrun dm σ m l)) := by
+  obtain ⟨f, hf⟩ := hf
+  have hot : objTy σ.tags (.float k) = true := (qty_wf l hpl).1
+  have hfl := fcVal_lv hs hpl
+  have a1 : ArithTy (.float k) := .inr ⟨_, rfl, hot⟩
+  have hkk : fcomTy (.float k) (.int .int) = k := by cases k <;> rfl
+  unfold fpAssignOp at he
+  simp only [b1, vol1, hfree, t1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
+    Bool.and_self] at he
+  obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+  cases hg0
+  simp only [ha2.guard, Bool.not_false, ↓reduceIte] at he
+  obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
+  cases h3
+  simp only [Option.bind_some, ha2.dm] at he
+  obtain ⟨T, s5, h5, he⟩ := st_bind_ok.1 he
+  rw [show tInt = .int .int from rfl, commonType_flt a1 (.inl ⟨_, rfl⟩) (.inl ⟨_, rfl⟩), hkk] at h5
+  cases h5
+  dsimp only at he
+  obtain ⟨y0, s5, h5, he⟩ := st_bind_ok.1 he
+  obtain ⟨k5, qy⟩ := one_flt hs hc ha2 h5
+  obtain ⟨res, s6, h6, he⟩ := st_bind_ok.1 he
+  obtain ⟨k6, body, rfl, hrun⟩ := fpUpdate_post hs hc (ha2.keep k5) hot hf hfl hps ev1 qy h6
+  cases he
+  refine ⟨k5.trans k6, rfl, ?_⟩
   intro m hm w m' fp h
-  obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok'.1 h
-  obtain ⟨m2, hw2, h⟩ := qbind_ok'.1 h
-  obtain ⟨⟨p, m3, fl⟩, h1, h⟩ := qbind_ok'.1 h
-  obtain ⟨m4, h4, h⟩ := qbind_ok'.1 h
-  obtain ⟨z, hz, h⟩ := qbind_ok'.1 h
-  obtain ⟨q, hq, h⟩ := qbind_ok'.1 h
-  replace hw2 := lift_eq_ok.1 hw2
-  replace h4 := lift_eq_ok.1 h4
-  replace hz := lift_eq_ok.1 hz
-  replace hq := lift_eq_ok.1 hq
-  dsimp only at hw2 h1 h4 h
-  obtain ⟨hfy, hm1, N0, hN0⟩ := qy m hm y m1 fr (fpConv_le (fpAt_le ha2.fst r) h0)
-  obtain ⟨b', rfl, hb'⟩ := hfy.flt
-  have hz0 := readInt_kept hs hm1.2.2.1 (fltSize_lt hkf hb') hw2
-  have hm2 := hm1.storeW hw2
-  split at h
-  · cases h
-  rename_i hne
-  simp only [not_or, ne_eq, Decidable.not_not, SV.toBits] at hne
-  have hfin := h
-  rw [hne.1] at hz
-  rw [hne.2] at hq
-  -- `E1`, once, and its address
-  obtain ⟨P, rfl, hm3, -⟩ := ev1 m2 hm2 _ _ _ h1
-  rw [SV.toPtr_ptr] at h4 hq
-  have hasg := QR.assign_ptr (σ := σ) hc (QL.var (dm := dm) hplace) ((QR.addrOf (q := {}) (t := t) ev1).mono
-    (r' := fun m => (qrun dm σ m l).map fun r => (r.1, r.2.1, {})) fun m _ v m' fp hv => by
-      obtain ⟨⟨v1, m1, f1⟩, h1, hv⟩ := map_okE hv
-      cases hv; exact ⟨f1, h1⟩)
-  obtain ⟨-, hm4, N1, hN1⟩ := hasg m2 hm2 (.ptr P) m4 _ (qstore_of (cmp := false) (f1 := {}) (f2 := {}) rfl
-    (by rw [h1]; rfl) (show _ = Except.ok (SV.ptr P, m4) from by
-      simp only [h4, bind, Except.bind, lconv, SV.toPtr_ptr, hq, Functor.map, Except.map, pure, Except.pure])
-    (by simp [qchk, BFoot.clash, hits])).choose_spec
-  obtain ⟨hfit, hm', N', hN'⟩ := (fpStep_run (r := r) hs hc ha5 hot hfc a1 hKe hkf hik hf hfl hcore (hQ fl) (hload fl)
-    h7 h8).2 hm4 (by simp only [hq, lift, Except.mapError, Except.bind, SV.toPtr_ptr]) hb' hz (readInt_alloc hz) hfin
-  have hNy : ∀ f, N0 ≤ f → evalRv ctx env f y0 m = .ok (.int ik (b' : Int), m1) := fun f hf => by
-    rw [hN0 f hf]; cases K <;> cases hik <;> rfl
-  have hwy : writeInt dm m1 .ullong ps (dm.convert .ullong (b' : Int)) = .ok m2 := by
-    rw [dm.convert_of_inRange _ _ (hs.sane.width _) (readInt_inRange hs.sane hz0)]; exact hw2
-  obtain ⟨N, hN⟩ := evalRv_stash hs.sane hc hcore hm hm1.2.2.1 rfl (fun _ => rfl) hNy hwy hz0 (N' := max N1 N' + 1) fun f hf => by
-    obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
-    exact evalRv_comma (hN1 f (by omega)) (hN' f (by omega))
-  exact ⟨hfit, hm', N, fun f hf => hN f hf⟩
+  unfold fpPostBy at h
+  obtain ⟨⟨p, m1, fl⟩, h1, h2⟩ := qbind_ok'.1 h
+  clear h
+  obtain rfl := (qrun_quiet l (pureE_quietE hpu) hpl hvl _ _ _ _ h1).1
+  exact hrun hm h1 h2
+
+/-- The elaborator on `E1++` and `E1--` on an object of a floating type
+(§6.5.2.4p2), where `E1` must not be evaluated twice (`fpPlaceOp_ok`). -/
+theorem fpPlaceOp_post (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : DataModel.ArithOp} {k : FloatKind}
+    {ps pp : Pointer} {l0 : EV} {s2 s' : Elab.St} {res : Option EV} {before : Bool} {way : LvWay}
+    (ha2 : PAgrees dm σ s2 ctx env)
+    (hpl : qty dm σ l = some (.lv (.float k) {})) (t1 : l0.t = .float k) (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
+    (hps : stashPtr σ k = some ps) (hpp : placePtr σ = some pp) (hf : ∃ f, FArith.of aop = some f)
+    (hw : way = .after ∨ way = .before)
+    (he : fpPlaceOp aop true before l0 { e := .intConst .int 1, t := tInt, src := some oneE } s2 = .ok (res, s')) :
+    PKeeps s2 s' ∧ ∃ E, res = some { e := E, t := .float k } ∧
+      QR dm ctx env E (.float k) (fpPostBy dm σ way ps (placePtr σ) l (binOf aop) k (fun m => qrun dm σ m l)) := by
+  obtain ⟨f, hf⟩ := hf
+  have hot : objTy σ.tags (.float k) = true := (qty_wf l hpl).1
+  have hfl := fcVal_lv hs hpl
+  have a1 : ArithTy (.float k) := .inr ⟨_, rfl, hot⟩
+  have hkk : fcomTy (.float k) (.int .int) = k := by cases k <;> rfl
+  obtain ⟨place, qtp, stp, hfindp, -, -, -, hplace⟩ := ha2.obj _ _ _ _ (placePtr_ids hpp)
+  unfold fpPlaceOp at he
+  obtain ⟨u0, s3, h3, he⟩ := st_bind_ok.1 he
+  cases h3
+  simp only [t1, Option.bind_some, ha2.dm] at he
+  obtain ⟨T, s5, h5, he⟩ := st_bind_ok.1 he
+  rw [show tInt = .int .int from rfl, commonType_flt a1 (.inl ⟨_, rfl⟩) (.inl ⟨_, rfl⟩), hkk] at h5
+  cases h5
+  obtain ⟨o, s5, h5, he⟩ := st_bind_ok.1 he
+  have h5' : o = some (.var place qtp stp) ∧ s5 = s2 := by
+    simp only [lookupId, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+      Except.pure, Except.bind] at h5
+    rw [hfindp] at h5
+    cases h5; exact ⟨rfl, rfl⟩
+  rw [h5'.1, h5'.2] at he
+  simp only [Bool.or_true, ↓reduceIte] at he
+  obtain ⟨y0, s6, h5, he⟩ := st_bind_ok.1 he
+  obtain ⟨k5, qy⟩ := one_flt hs hc ha2 h5
+  obtain ⟨res0, s7, h6, he⟩ := st_bind_ok.1 he
+  have hrun := fun fl : BFoot => fpUpdate_post hs hc (ha2.keep k5) hot hf hfl hps
+    (QL.kept (dm := dm) hc (.float k) hplace fl) qy h6
+  obtain ⟨k6, body, rfl, -⟩ := hrun {}
+  cases he
+  refine ⟨k5.trans k6, _, rfl, ?_⟩
+  intro m hm w m' fp h
+  have h : (addrKept dm σ pp (.float k) (fun m => qrun dm σ m l) m >>= fun x =>
+      fpPostStep dm σ ps l (binOf aop) k x.1 x.2.2 x.2.1) = .ok (w, m', fp) := by
+    rcases hw with rfl | rfl <;> (rw [hpp] at h; exact h)
+  obtain ⟨⟨p, m1, fl⟩, h1, h⟩ := qbind_ok'.1 h
+  obtain ⟨P, rfl, hq, hm1, w1, N1, hN1⟩ := addrKept_run hc hplace ev1 hm h1
+  obtain ⟨-, body', hres, hr⟩ := hrun fl
+  cases hres
+  obtain ⟨hfit, hm', N', hN'⟩ := hr hm1 (by rw [hq]; rfl) h
+  refine ⟨hfit, hm', max N1 N' + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  exact evalRv_comma (hN1 g (by omega)) (hN' g (by omega))
 
 /-- The elaborator on a compound assignment, or `++` or `--`, where one
 operand has a floating type: `Elab.fpAssignOp`, with the constant 1 for
 `++` and `--` (§6.5.3.1p2). -/
 theorem assignOpEV_flt {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s' : Elab.St} {tr : CType}
-    {step place : Bool} (hf : fltConv l.t tr = true) (hr : r.t = tr) (he : assignOpEV aop post l r step place s = .ok (v, s')) :
-    fpAssignOp aop post l { r with src := r.src.or (some oneE) } step s = .ok (v, s') := by
+    {way : LvWay} {place : Bool} (hf : fltConv l.t tr = true) (hr : r.t = tr) (he : assignOpEV aop post l r way place s = .ok (v, s')) :
+    fpAssignOp aop post l { r with src := r.src.or (some oneE) } way s = .ok (v, s') := by
   have hc : (isFloat l.t || (isInt l.t && isFloat r.t)) = true := by
     rw [hr]
     cases h : l.t <;> cases h' : tr <;> rw [h, h'] at hf <;> first | (cases hf; done) | rfl
@@ -1719,9 +2176,61 @@ theorem assignOpEV_flt {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s
     subst this
     rw [hR] at he
     simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure, hc, ↓reduceIte] at he
-    cases hx : fpAssignOp aop post l { r with src := r.src.or (some oneE) } step s2 with
+    cases hx : fpAssignOp aop post l { r with src := r.src.or (some oneE) } way s2 with
     | error e => rw [show (some (Ast.Expr.const (.int 1 .int))) = some oneE from rfl, hx] at he; cases he
     | ok x => rw [show (some (Ast.Expr.const (.int 1 .int))) = some oneE from rfl, hx] at he; exact he
+
+/-- `Elab.fpAssignOp` on `E1 op= E2`, by the way in which the implementation
+finds the object (`fpAsgBy`): the elaborator and the semantics take the same
+(`lvWay_cases`, `elab_vol`). -/
+theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
+    {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
+    {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s s1 s2 s' : Elab.St} (ha : PAgrees dm σ s ctx env)
+    (h1 : elabExpr n l s = .ok (l0, s1)) (ha2 : PAgrees dm σ s2 ctx env)
+    (hpl : qty dm σ l = some (.lv t {})) (t1 : l0.t = t) (b1 : l0.bits = none) (vol1 : l0.volatile = false)
+    (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
+    (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
+    (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
+    (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f)
+    (hway : lvWay l r (volIn dm σ l) (placePtr σ).isSome ≠ .none)
+    (he : fpAssignOp aop false l0 { r1 with src := some r } (formWay l r) s2 = .ok (v, s')) :
+    PKeeps s2 s' ∧ ∃ E, v = { e := E, t := t } ∧
+      QR dm ctx env E t (fpAsgBy dm σ (lvWay l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r (binOf aop)
+        t cr.vt (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
+  -- the address is kept
+  have key : ∀ {w : LvWay}, (w == .twice && effectFree l0.e) = false → w ≠ .none → (placePtr σ).isSome = true →
+      fpAssignOp aop false l0 { r1 with src := some r } w s2 = .ok (v, s') →
+      PKeeps s2 s' ∧ ∃ E pp, placePtr σ = some pp ∧ v = { e := E, t := t } ∧
+        QR dm ctx env E t ((if w == .before then fpAsgL else fpAsgP) dm σ ps pp l r (binOf aop) t cr.vt
+          (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
+    intro w h2 hw hpl' he
+    obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hpl'
+    unfold fpAssignOp at he
+    simp only [b1, vol1, h2, bne_iff_ne, ne_eq, hw, not_false_eq_true, Option.isSome_none, Bool.false_eq_true,
+      ↓reduceIte] at he
+    obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+    cases hg0
+    simp only [ha2.guard, Bool.not_false, ↓reduceIte] at he
+    obtain ⟨u0, s5, h5, he⟩ := st_bind_ok.1 he
+    obtain ⟨k3, E, rfl, q3⟩ := fpPlaceOp_ok hs hc ha2 hpl t1 ev1 hpr t2 ev2 hps hpp hfc hf h5
+    cases he
+    exact ⟨k3, E, pp, hpp, rfl, q3⟩
+  rcases lvWay_cases hway with ⟨hw, hpu, hvl, hl⟩ | ⟨hpl', hw, hl⟩ | ⟨hpl', hw, hl⟩
+  · have hfree : effectFree l0.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
+    rw [hw] at he
+    obtain ⟨k3, e3, q3⟩ := fpAssignOp_ok hs hc ha2 hpl t1 b1 vol1 ev1 hfree hpr t2 ev2 hps hfc hf hpu hvl he
+    exact ⟨k3, _, e3, by rw [hl]; exact q3⟩
+  · have h2 : (formWay l r == .twice && effectFree l0.e) = false := by
+      rcases hw with ⟨-, hpu, hvl⟩ | hw
+      · rw [(elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1]; simp
+      · rw [hw]; rfl
+    have h3 : (formWay l r == .before) = false := by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> rfl
+    obtain ⟨k3, E, pp, hpp, e3, q3⟩ := key h2 (by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> decide) hpl' he
+    rw [h3] at q3
+    exact ⟨k3, E, e3, by rw [hl, hpp]; exact q3⟩
+  · obtain ⟨k3, E, pp, hpp, e3, q3⟩ := key (by rw [hw]; rfl) (by rw [hw]; decide) hpl' he
+    rw [hw] at q3
+    exact ⟨k3, E, e3, by rw [hl, hpp]; exact q3⟩
 
 /-- What the elaborator gives for a compound assignment where one operand
 has a floating type (§6.5.16.2p2, p3), if it is right for the operands. -/
@@ -1729,7 +2238,7 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     {op : String} {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType} {cr : Cl} {v : EV} {s s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hop : ¬ op = "=") (haop : compoundOf op = some aop)
     (hpl : qty dm σ l = some (.lv t {})) (hpr : qty dm σ r = some cr)
-    (hsc : (scratchPtr σ).isSome = true) (hfa : fasgOk l (volIn dm σ l) (placePtr σ).isSome aop t cr.vt = true)
+    (hfa : fasgOk l r (volIn dm σ l) (placePtr σ).isSome (stashPtr σ (fcomTy t cr.vt)).isSome aop t cr.vt = true)
     (he : elabExpr (n + 1) (.assign op l r) s = .ok (v, s')) :
     QRes dm σ ctx env (.assign op l r) s v s' (.rv t) := by
   have htc : compTy t = false := by
@@ -1749,49 +2258,29 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := hl'
   have ha1 := ha.keep k1
   obtain ⟨k2, -, -, t2, ev2⟩ := (ih r n (by omega) ha1 hpr h3).rval hs hc ha1 hpr h4
-  obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
   have he := assignOpEV_flt (r := { r1 with src := some r }) (tr := cr.vt) (by rw [t1]; exact (fasgOk_some hfa).1) t2 he
   simp only [Option.some_or] at he
-  obtain ⟨hfc, hf, ⟨hpu, hvl, hns⟩ | ⟨hst, hpl'⟩⟩ := fasgOk_some hfa
-  · -- without side effects
-    have hfree : effectFree l1.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
-    rw [hns] at he
-    obtain ⟨k3, e3, q3⟩ := fpAssignOp_ok hs hc ha (ha1.keep k2) hpl hl hfree hpr t2 ev2 hps hfc hf hpu hvl he
-    obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := t } := ⟨_, e3⟩
-    have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
-    refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩
-    refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-    simpa [qrun, qvalN, qval, qrun_qconvN, hop, haop, hpl, hpr, hfc, hps, hns] using hx
-  · -- with those of `x++` and `x--` on identifiers
-    obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hpl'
-    unfold fpAssignOp at he
-    simp only [b1, vol1, hst, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false, Bool.and_self] at he
-    obtain ⟨u0, s5, h5, he⟩ := st_bind_ok.1 he
-    obtain ⟨k3, E, rfl, q3⟩ := fpStepOp_ok hs hc (ha1.keep k2) hpl t1 ev1 hpr t2 ev2 hps hpp hfc hf h5
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
-    refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩
-    refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-    simpa [qrun, qvalN, qval, qrun_qconvN, hop, haop, hpl, hpr, hfc, hps, hst, hpp] using hx
+  obtain ⟨hfc, hf, hsc, hway⟩ := fasgOk_some hfa
+  obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
+  obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok hs hc ih ha h1 (ha1.keep k2) hpl t1 b1 vol1 ev1 hpr t2 ev2 hps hfc hf hway he
+  have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
+  refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩
+  refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+  simpa [qrun, qvalN, qval, qrun_qconvN, hop, haop, hpl, hpr, hfc, hps] using hx
 
 /-- What it gives for `++E` and `--E` of a floating type (§6.5.3.1p2). -/
 theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {dec : Bool} {l : Ast.Expr} {k : FloatKind} {v : EV} {s s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.float k) {}))
-    (hsc : (scratchPtr σ).isSome = true) (hpu : pureE l = true) (hvl : volIn dm σ l = some false)
+    (hsc : (stashPtr σ k).isSome = true) (hway : lvWay l oneE (volIn dm σ l) (placePtr σ).isSome ≠ .none)
     (he : elabExpr (n + 1) (.prefix dec l) s = .ok (v, s')) :
     QRes dm σ ctx env (.prefix dec l) s v s' (.rv (.float k)) := by
   rw [elabExpr] at he
   el_simp at he
   obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
-  have hl := (ih l n (by omega) ha hpl h1).lv
-  have hl' := hl
-  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := hl'
-  have ha1 := ha.keep k1
-  have hfree : effectFree l1.e = true :=
-    (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
+  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (ih l n (by omega) ha hpl h1).lv
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
+  have hkk : fcomTy (.float k) (.int .int) = k := by cases k <;> rfl
   have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
   have hq1 : qty dm σ oneE = some (.rv (.int .int)) := by simp [oneE, qty, h1i]
   have hv1 : (fun m => qval dm σ m oneE) = fun m => .ok (.int 1, m, {}) := by
@@ -1802,14 +2291,69 @@ theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     unfold qvalN; rw [hv1]; rfl
   have he := assignOpEV_flt (r := { e := .intConst .int 1, t := tInt }) (tr := .int .int) (by rw [t1]; rfl) rfl he
   simp only [Option.none_or] at he
-  obtain ⟨k3, e3, q3⟩ := fpAssignOp_ok (r1 := { e := .intConst .int 1, t := tInt }) hs hc ha ha1 hpl hl hfree
-    hq1 rfl (by rw [hv1]; exact QR.const hc h1i) hps rfl (by cases dec <;> exact ⟨_, rfl⟩) hpu hvl he
-  obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .float k } := ⟨_, e3⟩
+  obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok (r1 := { e := .intConst .int 1, t := tInt }) hs hc ih ha h1 (ha.keep k1)
+    hpl t1 b1 vol1 ev1 hq1 rfl (by rw [hv1]; exact QR.const hc h1i) (show stashPtr σ (fcomTy _ (.int .int)) = _ from by rw [hkk]; exact hps) rfl
+    (by cases dec <;> exact ⟨_, rfl⟩) hway he
   have hnv : NVOk (.prefix dec l) { e := E, t := .float k } = true := NVOk.ofT (t := .float k) rfl rfl rfl
-  have hk := k1.trans k3
-  refine ⟨hk, rfl, rfl, hnv, rfl, ?_⟩
+  refine ⟨k1.trans k3, rfl, rfl, hnv, rfl, ?_⟩
   refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
   rw [hv2]
-  simpa [qrun, qval, hpl, fltTyp, Cl.vt, pure, Except.pure, hps] using hx
+  simpa [qrun, qval, hpl, fltTyp, Cl.vt, pure, Except.pure, hps, hkk] using hx
+
+/-- What it gives for `E++` and `E--` of a floating type (§6.5.2.4p2). -/
+theorem elab_fltPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
+    {dec : Bool} {l : Ast.Expr} {k : FloatKind} {v : EV} {s s' : Elab.St}
+    (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.float k) {}))
+    (hsc : (stashPtr σ k).isSome = true) (hway : lvWay l oneE (volIn dm σ l) (placePtr σ).isSome ≠ .none)
+    (he : elabExpr (n + 1) (.postfix dec l) s = .ok (v, s')) :
+    QRes dm σ ctx env (.postfix dec l) s v s' (.rv (.float k)) := by
+  rw [elabExpr] at he
+  el_simp at he
+  obtain ⟨⟨l1, s1⟩, h1, he⟩ := bind_ok.1 he
+  obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (ih l n (by omega) ha hpl h1).lv
+  obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
+  have ha1 := ha.keep k1
+  have he := assignOpEV_flt (r := { e := .intConst .int 1, t := tInt }) (tr := .int .int) (by rw [t1]; rfl) rfl he
+  simp only [Option.none_or] at he
+  have hf : ∃ f, FArith.of (if dec = true then .sub else .add) = some f := by cases dec <;> exact ⟨_, rfl⟩
+  have fin : PKeeps s1 s' ∧ ∃ E, v = { e := E, t := .float k } ∧
+      QR dm ctx env E (.float k) (fpPostBy dm σ (lvWay l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l
+        (binOf (if dec = true then .sub else .add)) k (fun m => qrun dm σ m l)) := by
+    have key : ∀ {w w' : LvWay}, (w == .twice && effectFree l1.e) = false → w ≠ .none → (placePtr σ).isSome = true →
+        w' = .after ∨ w' = .before →
+        fpAssignOp (if dec = true then .sub else .add) true l1 { e := .intConst .int 1, t := tInt, src := some oneE } w s1 = .ok (v, s') →
+        PKeeps s1 s' ∧ ∃ E, v = { e := E, t := .float k } ∧
+          QR dm ctx env E (.float k) (fpPostBy dm σ w' ps (placePtr σ) l
+            (binOf (if dec = true then .sub else .add)) k (fun m => qrun dm σ m l)) := by
+      intro w w' h2 hw hpl' hw' he
+      obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hpl'
+      unfold fpAssignOp at he
+      simp only [b1, vol1, h2, bne_iff_ne, ne_eq, hw, not_false_eq_true, Option.isSome_none, Bool.false_eq_true,
+        ↓reduceIte] at he
+      obtain ⟨ug, sg, hg0, he⟩ := st_bind_ok.1 he
+      cases hg0
+      simp only [ha1.guard, Bool.not_false, ↓reduceIte] at he
+      obtain ⟨u0, s5, h5, he⟩ := st_bind_ok.1 he
+      obtain ⟨k3, E, rfl, q3⟩ := fpPlaceOp_post hs hc ha1 hpl t1 ev1 hps hpp hf hw' h5
+      cases he
+      exact ⟨k3, E, rfl, q3⟩
+    rcases lvWay_cases hway with ⟨hw, hpu, hvl, hl⟩ | ⟨hpl', hw, hl⟩ | ⟨hpl', hw, hl⟩
+    · have hfree : effectFree l1.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
+      rw [show formWay l (.const (.int 1 .int)) = _ from hw] at he
+      obtain ⟨k3, e3, q3⟩ := fpAssignOp_post hs hc ha1 hpl t1 b1 vol1 ev1 hfree hps hf hpu hvl he
+      exact ⟨k3, _, e3, by rw [hl]; exact q3⟩
+    · have h2 : (formWay l oneE == .twice && effectFree l1.e) = false := by
+        rcases hw with ⟨-, hpu, hvl⟩ | hw
+        · rw [(elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1]; simp
+        · rw [hw]; rfl
+      rw [hl]
+      exact key h2 (by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> decide) hpl' (.inl rfl) he
+    · rw [hl]
+      exact key (w := formWay l oneE) (by rw [hw]; rfl) (by rw [hw]; decide) hpl' (.inr rfl) he
+  obtain ⟨k3, E, rfl, q3⟩ := fin
+  have hnv : NVOk (.postfix dec l) { e := E, t := .float k } = true := NVOk.ofT (t := .float k) rfl rfl rfl
+  refine ⟨k1.trans k3, rfl, rfl, hnv, rfl, ?_⟩
+  refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+  simpa [qrun, hpl, hps] using hx
 
 end safecc.Front.Sem

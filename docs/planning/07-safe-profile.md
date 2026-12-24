@@ -1443,7 +1443,9 @@ undefined anyway if the check fires (§6.3.1.4p1). Its theorems speak of the
 checked function (`Sem.FOp.callOf`, `Sem.call_fpRun`), and the comparison
 finds the same calls on both sides. So the theorem from the source holds for
 `--checked` with these conversions as well
-(`Safe.driver_compileChecked_src`).
+(`Safe.driver_compileChecked_src`), but not with a conversion from `long
+double`, which only `--checked` checks, with a temporary object
+(`Elab.ldChecks`).
 
 ### The theorems
 
@@ -1455,8 +1457,8 @@ two theorems the program has, or that it has none. The trace of a run that a
 check ends is not described: that it is a beginning of the accesses of `main`
 would need the memory at the error, which the interpreter does not give.
 
-Of the 95 programs of `tests/Run/safe` in the profile on RV64 88 are related,
-and 61 have only sure checks; on RV32 it is 87 and 60 of 94. The two programs of
+Of the 95 programs of `tests/Run/safe` in the profile on RV64 86 are related,
+and 59 have only sure checks; on RV32 it is 85 and 58 of 94. The two programs of
 `tests/Heldout` in the profile are related, and have a check that is not sure.
 
 ### What is left out
@@ -1474,7 +1476,10 @@ these the comparison fails:
   is), so a rule for it needs more than the form of the two expressions, and a
   relation of memories that differ in that object. A bit-field of a declared
   object, `x.f = 1`, is stored alike in both, and reading is, too;
-- a member of the structure that a function returns, `f().b` (`tempMember`).
+- a member of the structure that a function returns, `f().b` (`tempMember`);
+- `x++` and `x--` on an object of floating type: the plain program keeps the
+  old value in an object of the elaborator, the one for the profile in a
+  temporary object (`fpAssignOp`).
 
 The first is the largest gap: a driver that sets the bits of a structure
 through a pointer to it has no theorem from the source.

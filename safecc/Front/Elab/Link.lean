@@ -189,9 +189,8 @@ theorem completeTentative_sized {dm : DataModel} {env : TypeEnv} {d : GlobalObj}
   · rfl
 
 /-- The program of the translation units that were elaborated
-(translation phase 8, §5.1.1.2), and the functions for floating
-arithmetic that it calls. -/
-def link (s : St) : Except String (Program × List String) := do
+(translation phase 8, §5.1.1.2). -/
+def link (s : St) : Except String Program := do
   let dm := s.dm
   let merged := if s.multi then mergeTags s else []
   let ren : String → String := renameTag fun t => (merged.lookup t).getD t
@@ -282,14 +281,12 @@ def link (s : St) : Except String (Program × List String) := do
           align := group.foldl (fun a g => max a g.align) 0 }
     | g :: h :: _ =>
       throw s!"the object '{x}' is defined in {file g.unit} and in {file h.unit} (C17 6.9p5)"
-  -- the structure that holds a `long double`, before the types that have
-  -- a member of it; one definition for the types that are one
-  let composites := (if s.ld then [Fp.ldDef] else []) ++
-    s.composites.toList.filter fun d => ren d.tag == d.tag
+  -- one definition for the types that are one
+  let composites := s.composites.toList.filter fun d => ren d.tag == d.tag
   let done (p : Program) : Program := if s.multi then Fp.mapProgram rty ren p else p
   if !withArgs then
-    return (done { composites := composites, globals := globals.toList, funs := funs,
-                   main := "main" }, s.fpUsed)
+    return done { composites := composites, globals := globals.toList, funs := funs,
+                  main := "main" }
   -- The program is started without arguments: `argc` is 0 and `argv[0]` a
   -- null pointer (§5.1.2.2.1p2). The entry point is a function that calls
   -- `main` so; reaching the end of `main` returns 0 (§5.1.2.2.3).
@@ -300,15 +297,19 @@ def link (s : St) : Except String (Program × List String) := do
   let ret0 : Stmt := Stmt.return (some (.intConst .int 0))
   let funs := funs.map fun f =>
     if f.name == "main" then { f with body := .seq f.body ret0 } else f
-  return (done { composites := composites, globals := globals.toList ++ [argv],
-                 funs := funs ++ [entry], main := ".start" }, s.fpUsed)
+  return done { composites := composites, globals := globals.toList ++ [argv],
+                funs := funs ++ [entry], main := ".start" }
 
 /-- The core program of translation units (§6.9), each with the name of
 its file, for the data model `dm`. An error in a unit of several names
 the file. With `guard`, the indices of arrays are checked (`guardIndex`),
-as the safe profile takes them. Each declaration is
-first given one declarator (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1). -/
-def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) : Except String (Program × List String) := do
+as the safe profile takes them, and so are the conversions from `long double` to
+integer types (`ldChecks`); with `conv` only those are. Each declaration is
+first given one declarator (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1). With the
+functions for floating arithmetic that the program calls
+(`Front.Fp.fpUses`). -/
+def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false)
+    (conv : Bool := false) : Except String (Program × List String) := do
   let multi := tus.length > 1
   let run : E Unit := do
     for (file, tu) in tus do
@@ -318,8 +319,9 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`),
         -- after the arrays of the string literals (§6.4.5p6,
         -- `Ast.strDecls`): `Ast.unitDecls`
-        -- The safe profile has no object for addresses (`placeName`); an
-        -- assignment does without it there (`bitAssign`).
+        -- The safe profile has no objects for addresses (`placeName`) and for
+        -- a `long double` (`wideName`); an assignment does without them there
+        -- (`bitAssign`, `fpAssignOp`).
         for d in (if guard then (Ast.unitDecls (Ast.splitUnit tu)).filter (!Ast.isPlace ·)
             else Ast.unitDecls (Ast.splitUnit tu)) do
           match d with
@@ -337,8 +339,10 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
   -- one unit does not depend on the name of its file
   let files := if multi then (tus.map (·.1)).toArray else #[""]
   let ((), s) ← run.run
-    { dm := dm, multi := multi, files := files, guard := guard }
-  link s
+    { dm := dm, multi := multi, files := files, guard := guard || conv, convOnly := !guard && conv }
+  let p ← link s
+  let used := Front.Fp.fpUses p
+  return (Front.Fp.withLd p used, used)
 
 /-- The core program of one translation unit. -/
 def elabUnit (dm : DataModel) (tu : Ast.TransUnit) : Except String (Program × List String) :=
@@ -351,11 +355,11 @@ program calls are part of it, with those they call (`Front.Fp.needed`).
 `safecc.Front.Fp.Correct` and `safecc.Front.Fp.Correct128` prove that
 they compute what the model of `safecc.C.Ieee` says, and
 `safecc.Front.Fp.Map` that replacing the floating types keeps the meaning
-of the program. That a program with a `long double` has the structure for
-it is checked (`Front.Fp.ldOk`); `link` gives no other. -/
-def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) : Except String Program := do
-  let (p, used) ← elabUnits t.dataModel tus guard
-  if !Front.Fp.ldOk p used then throw "internal error: the structure of `long double` is missing"
+of the program. A program with a `long double` has the structure for it
+(`Front.Fp.withLd_ok`). -/
+def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false)
+    (conv : Bool := false) : Except String Program := do
+  let (p, used) ← elabUnits t.dataModel tus guard conv
   let p := Fp.coreProgram p
   if used.isEmpty then return p
   if p.funs.any (·.name.startsWith Fp.pre) then
@@ -370,22 +374,23 @@ namespace safecc.Front
 a translation unit of the program, for target `t`: translation phases 1
 to 7 for each (`parseFile`), then elaboration. An error in a file of
 several names the file. With `guard`, the indices of arrays are checked
-(`Elab.guardIndex`), as the safe profile takes them. -/
+(`Elab.guardIndex`), as the safe profile takes them; with it or with `conv`,
+the conversions from `long double` to integer types are (`Elab.ldChecks`). -/
 def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (files : List (String × String)) (guard : Bool := false) :
+    (files : List (String × String)) (guard : Bool := false) (conv : Bool := false) :
     m (Except String safecc.C.Program) := do
   let mut tus : List (String × Ast.TransUnit) := []
   for (path, src) in files do
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
-  return Elab.elabProgram t tus guard
+  return Elab.elabProgram t tus guard conv
 
 /-- The core program of the file `path` with text `src`, the one
 translation unit of a program. -/
 def elabFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) (guard : Bool := false) :
+    (path src : String) (guard : Bool := false) (conv : Bool := false) :
     m (Except String safecc.C.Program) :=
-  elabFiles t read [(path, src)] guard
+  elabFiles t read [(path, src)] guard conv
 
 end safecc.Front

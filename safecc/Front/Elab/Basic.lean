@@ -182,8 +182,10 @@ structure St where
   `&a[i]` is the address of an element. The pointer one past the last
   element, which `&a[len]` is in C (§6.5.3.2p3, §6.5.6p8), is not a
   pointer of the profile, and the checked semantics ends the program
-  there. -/
+  there. With `convOnly`, only the conversions from `long double` to integer
+  types are checked (`ldChecks`), for the compiler with run-time checks. -/
   guard : Bool := false
+  convOnly : Bool := false
   /-- The parameters of the function being elaborated that are declared
   with `__counted_by`, by their names in the core program: the pointer,
   the parameter that says how many elements it points to, and the type of
@@ -223,12 +225,6 @@ structure St where
   more than seven named ones; with fewer, the parameter is an identifier
   in scope (`argsName`). -/
   va : Option (Ident × CType × Nat) := none
-  /-- The functions for floating arithmetic that the program calls
-  (`Fp.helpers`). -/
-  fpUsed : List String := []
-  /-- Whether the type `long double` occurs: the core program then has
-  the structure that holds its values (`Fp.ldDef`). -/
-  ld : Bool := false
   /-- The objects of the function being elaborated that are declared with
   `register` (§6.7.1p6), by their names in the core program: `&` takes
   no address of them (§6.5.3.2p1). -/
@@ -253,6 +249,11 @@ structure St where
   loops : Nat := 0
   switches : List (IntKind × List Int × Bool × Nat) := []
 
+/-- Whether the program is elaborated for the safe profile in the state `s`:
+`St.guard`, and not only the conversions are checked. -/
+macro "profile% " s:term:max : term =>
+  `(match St.guard $s with | true => !(St.convOnly $s) | false => false)
+
 abbrev E := StateT St (Except String)
 
 /-- Fuel for the recursion on syntax trees: more than their depth. -/
@@ -268,6 +269,12 @@ def err {α : Type} (msg : String) : E α := do
 
 def lookupId (x : String) : E (Option Binding) := do
   return (← get).ids.findSome? (·.lookup x)
+
+/-- The enumeration constants in scope (§6.4.4.3p2), with their values. -/
+def St.ecs (s : St) (x : String) : Option Int :=
+  match (s.ids.findSome? (·.lookup x) : Option Binding) with
+  | some (.enumConst v) => some v
+  | _ => none
 
 def lookupTag (x : String) : E (Option TagInfo) := do
   return (← get).tags.findSome? (·.lookup x)
@@ -427,6 +434,14 @@ other. It is a pointer to `void` with static storage duration, which
 `Ast.placeDecls` declares in a unit that has such an assignment. It starts
 with a `.`, so no identifier of the source is that name (§6.4.2.1p1). -/
 def placeName : String := ".place"
+
+/-- The name of the implementation's object that keeps a value of type
+`long double`, which does not fit in the one of `scratchName`, while an
+assignment `E1 op= E2` evaluates `E1` (§6.5.16.2p3), and the old value of `E++`
+(§6.5.2.4p2). `Ast.wideDecls` declares it, with static storage duration, in a
+unit that has such an operator and names the type. No identifier of the source
+is that name (§6.4.2.1p1). -/
+def wideName : String := ".wide"
 
 /-- What the names of the objects of compound literals start with
 (`litName`). -/

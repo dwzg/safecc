@@ -131,9 +131,8 @@ to an integer type that cannot represent the result is undefined in C
 (§6.3.1.4p1) and is left out. The call terminates, has no undefined
 behaviour and leaves the memory of the program as it was, or it finds no
 room for its frame. \lean{fp_program} and \lean{fp_program128} carry this
-to every program the elaborator gives; the second assumes that the
-program declares the structure that holds a \lean{long double}, which is
-checked on examples and not proved. The heart is one lemma on rounding: two digits beyond
+to every program the elaborator gives, which declares the structure that
+holds a \lean{long double} where it needs one (\lean{elabUnits_ldOk}). The heart is one lemma on rounding: two digits beyond
 the precision and a sticky digit are enough (\lean{round_jam}).
 
 The functions used to be parsed from their C text each time a program
@@ -146,8 +145,8 @@ cases.
 
 The other half of the matter is that the elaborator calls the right
 function with the right operands. The surface semantics has values of the
-types \lean{float} and \lean{double}, whose operations are those of the
-model, and \lean{driver_compile_exit_fp} is the end-to-end theorem for
+types \lean{float}, \lean{double} and \lean{long double}, whose operations are
+those of the model, and \lean{driver_compile_exit_fp} is the end-to-end theorem for
 programs that use them. One detail shows in its statement. A call of such
 a function leaves its own dead objects in the memory, at addresses that no
 later object has, so the semantics must know of them. It takes them from a
@@ -157,8 +156,13 @@ objects: no value and no undefined behaviour depends on it
 definition, what the call in the linked program leaves behind
 (\lean{callStore}), and not a hypothesis. The other end-to-end theorems have
 no storage, and say nothing of a run that computes with floating types.
-\lean{long double}, the postfix operators on floating types, and a compound
-assignment whose left side has side effects are not in the fragment.
+
+Not in the fragment are: a compound assignment with a floating operand where
+both sides call a function, or whose left side is a bit-field; volatile objects of
+floating type; arguments of type \lean{long double} for an ellipsis; and
+\lean{sizeof} of an expression in the static initializer of a floating object. The
+semantics also defines too little in one case: it takes a read of a \lean{long
+double} that contains a byte of a pointer as undefined.
 
 \subsection{64-bit integers on RV32}\label{sec:wide}
 

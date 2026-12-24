@@ -812,8 +812,8 @@ says, or traps**: `fp_checked` for the core program `p` that the elaborator
 gives for some translation units, for either target, in every memory in which
 its functions can be called (`Base`, as that of start-up is). -/
 theorem fp_program_checked {t : Target} (ht : t = .rv64 ∨ t = .rv32) {tus : List (String × Ast.TransUnit)}
-    {guard : Bool} {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard = .ok p)
-    (h0 : Elab.elabUnits t.dataModel tus guard = .ok (p0, used))
+    {guard conv : Bool} {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard conv = .ok p)
+    (h0 : Elab.elabUnits t.dataModel tus guard conv = .ok (p0, used))
     (hn : (p.funs.map (·.name)).Nodup) {pf : Platform} {ctx : Ctx Stmt} {m0 : Mem} {mainPtr : Pointer}
     (hs : startProgram t p pf = .ok (ctx, m0, mainPtr)) {fk : FloatKind} (hfk : fk = .float ∨ fk = .double)
     {k : IntKind} (hu : ckName ctx.dm fk k ∈ used) {a : Nat} (ha : a < 2 ^ (Elab.Fp.format fk).width) :
