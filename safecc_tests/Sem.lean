@@ -81,8 +81,8 @@ example (n : Nat) (e : Ast.Expr) (k : IntKind) (s : Elab.St) (ctx : Ctx Stmt) (e
     (he : Elab.elabExpr n e s = .ok (v0, s1)) (hr : Elab.rval v0 s1 = .ok (v, s')) :
     v.t = .int k ∧ ∃ N, ∀ f, N ≤ f → ∀ m,
       Interp.evalRv ctx env f v.e m = coreRes k m (val dm (fun _ => none) m e) := by
-  obtain ⟨h1, -, -, -, -, -, h6⟩ := elab_int sane_lp64 hc e n (Agrees.closed hd) ht he hr
-  exact ⟨h1, h6⟩
+  obtain ⟨h1, -, -, -, -, -, N, hN⟩ := elab_int sane_lp64 hc e n (Agrees.closed hd) ht he hr
+  exact ⟨h1, N, fun f hf m => hN f hf m (Plain.of (fun _ _ _ h => by cases h) m)⟩
 
 /-! ## Assignments -/
 
@@ -199,7 +199,56 @@ example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
     (he : Elab.elabStmt n loop s = .ok (cs, s')) (m : Mem) (r : SRes)
     (hr : Exec (eff dm σ1) (cval dm σ1) m loop r) (hu : r ≠ .unseq) :
     ∃ f, Interp.execStmt ctx env f cs none m = coreOut r :=
-  (elab_stmt sane_lp64 hc (by decide) ha he).1 m r hr hu
+  (elab_stmt sane_lp64 hc (by decide) ha he).1 m r
+    (Plain.of (fun y k p h => by
+      simp only [σ1, σ0] at h
+      split at h
+      · cases h; rfl
+      · split at h <;> cases h) m) hr hu
+
+/-! ### Objects of character type -/
+
+/-- An `unsigned char` object holding 200, in the memory of `x`. -/
+def chr : Mem × Pointer :=
+  match obj.1.alloc .object 1 1 false (Mem.encodeInt 1 200) with
+  | some (m, id) => (m, ⟨.alloc id, (m.allocs.getD id default).base⟩)
+  | none => (Mem.empty 64, Pointer.null)
+
+/-- `x`, `RED` and `ch`, the object above. -/
+def σ2 : Denv := fun y => if y == "ch" then some (.obj .uchar chr.2) else σ1 y
+
+def ch : Ast.Expr := .ident "ch"
+
+/-- `while (ch > 198) { ch = ch - 1; x += ch; }` -/
+def chLoop : Ast.Stmt := .while (bin .gt ch (c 198))
+  (.compound [.stmt 1 (.expr (some (.assign "=" ch (bin .sub ch (c 1))))),
+    .stmt 2 (.expr (some (.assign "+=" x ch)))])
+
+#guard stmtOk dm σ2 chLoop
+
+/-- The memory above satisfies the condition of the theorems: `ch` holds a
+number. -/
+example : Plain dm σ2 chr.1 := by
+  intro y k p h hk bs hb
+  simp only [σ2, σ1, σ0] at h
+  split at h
+  · cases h
+    have e : chr.1.loadBytes chr.2 1 1 = .ok (Mem.encodeInt 1 200) := by rfl
+    rw [show dm.sizeOf .uchar = 1 from rfl, e] at hb
+    cases hb; exact Mem.byteTag_encodeInt ..
+  · split at h
+    · cases h; cases hk
+    · split at h <;> cases h
+
+/-- The statement theorem applies to a program with an object of character
+type, in every memory in which it holds a number; and it still holds one
+afterwards. -/
+example (n : Nat) (s s' : Elab.St) (ctx : Ctx Stmt) (env : C.Env) (cs : Stmt)
+    (ha : Agrees dm σ2 s ctx env) (hc : ctx.dm = dm)
+    (he : Elab.elabStmt n chLoop s = .ok (cs, s')) (m m' : Mem) (hm : Plain dm σ2 m)
+    (hr : Exec (eff dm σ2) (cval dm σ2) m chLoop (.ok .normal m')) :
+    (∃ f, Interp.execStmt ctx env f cs none m = .ok (.normal, m')) ∧ Plain dm σ2 m' :=
+  ⟨(elab_stmt sane_lp64 hc (by decide) ha he).1 m _ hm hr (by intro h; cases h), hr.plain hm rfl⟩
 
 /-! ## Side effects in operands -/
 
@@ -273,7 +322,7 @@ example (n : Nat) (e : Ast.Expr) (k : IntKind) (s : Elab.St) (ctx : Ctx Stmt) (e
     (ha : Agrees dm σ1 s ctx env) (hc : ctx.dm = dm) (ht : tyE dm σ1 e = some k)
     {v0 v : Elab.EV} {s1 s' : Elab.St}
     (he : Elab.elabExpr n e s = .ok (v0, s1)) (hr : Elab.rval v0 s1 = .ok (v, s')) :
-    v.t = .int k ∧ EvE ctx env v.e k (fun m => run dm σ1 m e) := by
+    v.t = .int k ∧ EvE (Plain dm σ1) ctx env v.e k (fun m => run dm σ1 m e) := by
   obtain ⟨h1, -, -, -, -, -, h7⟩ := elab_eff sane_lp64 hc e n ha ht he hr
   exact ⟨h1, h7⟩
 
