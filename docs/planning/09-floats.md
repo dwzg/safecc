@@ -206,6 +206,15 @@ written to give only such programs, which is not proved; the theorems get
 the fact from the success of `elabProgram` instead of an invariant of the
 elaborator.
 
+### The safe profile
+
+The functions are in the safe profile, so that the theorem of the profile
+holds for the programs that use them
+(`07-safe-profile.md`, stage 31). `unpack` checks that its pointers are not
+null for that, in every program. For the profile the elaborator checks the
+conversions to integer types (`Elab.fpChecks`, `Front.Fp.fp_checked`). The
+functions for `long double` are not in the profile.
+
 ## What the fragment will cover
 
 In this order, one commit per proved step:

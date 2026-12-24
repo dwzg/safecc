@@ -320,7 +320,8 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it, or a pointer declared with __counted_by
 # outside its count, or pass such a pointer for more elements than there
-# are, or apply * to a null pointer: status 134. The host compilers read include/safecc.h, where
+# are, or apply * to a null pointer, or convert a floating value to an integer
+# type that does not have it: status 134. The host compilers read include/safecc.h, where
 # __counted_by is nothing. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
 # must reject them, and `--safe` must write no executable.
@@ -337,7 +338,7 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
         echo "safe    FAIL $name: $(head -n 1 "$dir/run.err")"; exit 1
       fi
       for c in "${hosts[@]}"; do
-        "$c" -std=c17 -funsigned-char -w -O0 -I include "$f" -o "$dir/run.bin"
+        "$c" -std=c17 -funsigned-char -ffp-contract=off -w -O0 -I include "$f" -o "$dir/run.bin"
         set +e; "$dir/run.bin"; status=$?; set -e
         if [ "$status" -ne "$want" ]; then
           echo "safe    FAIL $name ($c): exit $status, the interpreter exits $want"; exit 1
@@ -365,6 +366,14 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
     fi
+    # the conversions from floating types are checked without the profile too
+    case "$f" in
+      tests/Run/safe/trap/float_*)
+        set +e; .lake/build/bin/safecc --run --checked "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
+        if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
+          echo "safe    FAIL $name ($1): --run --checked exits $status, expected $want"; exit 1
+        fi ;;
+    esac
     if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" --safe 2>"$dir/run.err"; then
       echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
     fi

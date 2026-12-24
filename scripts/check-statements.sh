@@ -53,6 +53,13 @@ under="${lock%.lock}-under.lock"
 } >"$tmp/new"
 
 if [ "$accept" -eq 1 ]; then
+  # a name that does not exist (mistyped, or in a module that `safecc` does not
+  # import) must not be locked as missing, which later checks would accept
+  if grep -qx 'missing' "$tmp/new"; then
+    echo "FAIL: in $list but does not exist:"
+    awk '/^## /{n=$2} $0=="missing"{print "  " n}' "$tmp/new"
+    exit 1
+  fi
   if [ -f "$lock" ] && ! cmp -s "$lock" "$tmp/new"; then
     diff -u "$lock" "$tmp/new" || true
   fi
