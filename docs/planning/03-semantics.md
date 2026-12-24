@@ -283,6 +283,11 @@ the number, and is UB if the byte is indeterminate.
 | the value of `c++` and `c--` | `!`, `&&`, `\|\|`, conditions, `switch`, subscripts |
 | volatile accesses to objects in memory, if the byte is not indeterminate | the new value of a compound assignment; accesses to devices |
 
+A `long double` is loaded as its 16 bytes in the core language
+([09-floats.md](09-floats.md)), so a copy of one keeps what they are of. The
+surface semantics has a number for its value, and reading one that has a byte of
+a pointer is undefined there (`Sem.decodeFlt`): that defines too little.
+
 **`int c = *p; *q = c;`** goes through `int`, so it copies the number.
 - For an initialised byte that is of no pointer, nothing is lost: an `int`
   holds every value of a character type.

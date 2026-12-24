@@ -332,4 +332,4 @@ and `volatile` floating objects.
 | Floating constants as operands of casts in integer constant expressions (§6.6p6, `fltImm`) | done, but for a `long double` |
 | In a static initializer that has a floating operation: `sizeof` of an expression, and a cast in an operand to a type that a typedef name names | open |
 | `long double`: objects, members, elements, parameters, results, constants, operators, conditions, casts, conversions as if by assignment, initializers, automatic and static | done |
-| Arguments of type `long double` for `...` | open |
+| Arguments of type `long double` for `...` | open: they are kept in an array with one element of 8 bytes for each argument, which `Ast.nameUnit` declares before the types are known (`Ast.argsDecl`); a `long double` takes two, aligned to 16 bytes, so the array and the place of each argument would depend on the types |
