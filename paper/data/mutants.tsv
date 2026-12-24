@@ -1,14 +1,76 @@
-# Results of scripts/check-mutants.sh, recorded by hand from its output,
-# because a run takes up to 10 minutes a mutant and is not part of CI.
-# Rerun before publication and update this file. Read by
-# scripts/paper-numbers.sh, which checks that the names match the
-# script's current list.
-# commit	date
-#@ 4034d0d	2026-12-23
-# mutant	result
-sub-swap	caught
-conv-drop	caught
-member-offset	caught
-bitfield-width	caught
-land-lor	caught
-float-sub-swap	caught
+# Results of scripts/check-mutants.sh (--record), one line a mutant of
+# scripts/mutants.txt; the script says what the columns mean (--help). Not
+# part of CI: a run takes many hours. Rerun before publication. Read by
+# scripts/paper-numbers.sh, which checks that the names match the list.
+# proofs: caught or survived; where: the first declaration that fails;
+# tests: the suites that fail, or missed; first: the first failure.
+# The rows come from several runs up to the commit below: a mutant that the
+# tests caught already was not always run again with the tests added last.
+#@ aa59ab3	2026-12-24
+# mutant	kind	proofs	where	proof s	tests	first	test s	changed
+sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	33	unit,run,random,heldout,surface	unit: safecc_tests/WideHelpers.lean:30	385	-
+conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	63	unit,run,random,heldout,surface	unit: safecc_tests/WideHelpers.lean:30	160	-
+member-offset	elaborator	caught	safecc/Front/Sem/ElabTagBase.lean:elabStruct_core	385	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	177	-
+bitfield-width	elaborator	caught	safecc/Front/Sem/ElabBitBase.lean:bitStores_eq	86	unit,run,random,heldout,surface	unit: safecc_tests/Elab.lean:324	229	-
+land-lor	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	50	unit,run,random,heldout,surface	unit: safecc_tests/WideHelpers.lean:30	198	-
+float-sub-swap	elaborator	caught	safecc/Front/Sem/ElabPEffBase.lean:QR.fpArith	163	unit,run,heldout,surface	unit: safecc_tests/Elab.lean:511	843	-
+cfg-for-continue	backend	caught	safecc/Compiler/CfgSpec.lean:trStmt_spec	4	run,random,heldout	run: no end after 1501 s	1743	-
+twin-do-continue	backend	caught	safecc/Compiler/CfgGen.lean:trStmtNL_eq	3	run	run: source FAIL compound_literal_jumps (qemu-riscv64 ): exit 231, the interpreter exits 213	880	-
+select-remu	backend	caught	safecc/Compiler/SelArith.lean:arith_word	5	run,random,heldout	run: source FAIL algorithms (qemu-riscv32 ): exit 250, the interpreter exits 241	181	-
+select-ext	backend	caught	safecc/Compiler/SelInstrLemmas.lean:exec_wrap	10	run,random,heldout	run: sel FAIL conversions: got exit -58, interpreter exit 214	80	-
+select-le	backend	caught	safecc/Compiler/SelInstrLemmas.lean:exec_compare	10	unit,run,random,heldout	unit: safecc_tests/Emit.lean:85	18	-
+select-mul-wrap	backend	caught	safecc/Compiler/SelArith.lean:arith_word	5	run,heldout	run: source FAIL boundaries (qemu-riscv64 ): exit 36, the interpreter exits 37	925	-
+select-check-min	backend	caught	safecc/Compiler/SelInstrCases.lean:run_div	33	run	run: trap FAIL tests/Run/trap/div_min.c (qemu-riscv64): exit 0, expected 134	1734	-
+allocate-uses	backend	caught	safecc/Compiler/AllocProof.lean:step_run	5	missed	-	1423	0/366
+allocate-uses-callee	backend	caught	safecc/Compiler/AllocProof.lean:step_run	5	run,heldout	run: source FAIL call_member (qemu-riscv64 ): exit 139, the interpreter exits 73	784	-
+allocate-check-calls	backend	caught	safecc/Compiler/AllocLive.lean:call_ok	3	unit	unit: safecc_tests/Allocate.lean:42	1341	-
+allocate-cross	backend	survived	-	116	unit,run,random,heldout	unit: safecc_tests/Allocate.lean:46	18	-
+callconv-direct	backend	caught	safecc/Compiler/CallConvSim.lean:callOps_spec	5	missed	-	1324	0/366
+callconv-restore	backend	caught	safecc/Compiler/CallConvProof.lean:step_run	8	run,random,heldout	run: source FAIL typedef_params (qemu-riscv64 ): exit 240, the interpreter exits 237	304	-
+callconv-stage	backend	caught	safecc/Compiler/CallConvSim.lean:stage_other	5	run,heldout	run: source FAIL algorithms (qemu-riscv64 ): exit 245, the interpreter exits 241	713	-
+stack-gap	backend	caught	safecc/Compiler/StackMem.lean:stack_base	4	unit	unit: safecc_tests/Placement.lean:77	1467	-
+stack-jump	backend	caught	safecc/Compiler/StackStep.lean:step_run	11	run,random,heldout	run: stack FAIL struct_return: got exit 10, interpreter exit 60 (with the default oracle exit 60)	65	-
+agg-callee-saved	backend	caught	safecc/Compiler/AggRun.lean:step_run	7	missed	-	1548	0/366
+agg-copy-align	backend	survived	-	35	unit	unit: safecc_tests/Emit.lean:317	1321	-
+agg-buffer-size	backend	survived	-	44	unit	unit: safecc_tests/Emit.lean:348	1545	-
+frame-return-address	backend	caught	safecc/Compiler/FrameCode.lean:slots_le_size	4	unit,run,random,heldout	unit: safecc_tests/Emit.lean:32	26	-
+frame-second-slot	backend	caught	safecc/Compiler/FrameRun.lean:ren_slot2	8	run,random,heldout	run: source FAIL algorithms (qemu-riscv64 ): exit 0, the interpreter exits 241	150	-
+emit-extend	backend	caught	safecc/Compiler/EmitOps.lean:extend_spec	7	run,random,heldout	run: emit FAIL conversions: got exit -58, frame exit 214	121	-
+emit-load-half	backend	caught	safecc/Compiler/EmitMem.lean:ld_int	16	run,random,heldout	run: source FAIL conversions (qemu-riscv64 ): exit 233, the interpreter exits 116	227	-
+emit-offset-carry	backend	caught	safecc/Compiler/EmitMem.lean:through_split	20	run,heldout	run: source FAIL struct_copies (qemu-riscv64 ): exit 15, the interpreter exits 0	680	-
+emit-far-branch	backend	caught	safecc/Compiler/EmitCtl.lean:sim_cond	22	run,heldout	run: far FAIL (rv64 ): exit 139, gcc's program exits 97	1042	-
+emit-check-frame	backend	caught	safecc/Compiler/EmitCtl.lean:instrOk_ldf	21	missed	-	1204	0/366
+encode-branch	backend	caught	safecc/Rv/Encode.lean:bImm_bits	4	unit	unit: safecc_tests/Encode.lean:49	1324	-
+encode-srai	backend	caught	safecc/Rv/Encode.lean:decode_encode	4	unit,run,random,heldout	unit: safecc_tests/Encode.lean:83	36	-
+elf-memsz	backend	caught	safecc/Rv/Elf.lean:readPhdr_phdr	9	unit,run,random,heldout	unit: safecc_tests/Elf.lean:38	69	-
+elf-data-exec	backend	caught	safecc/Compiler/EmitElf.lean:elfImage_eq	4	run,heldout	run: wx FAIL array_walk.rv32.elf: the segment at 0x80000000 is writable and executable	742	-
+twin-table	backend	caught	safecc/Fast.lean:table_get	2	missed	-	1400	0/366
+twin-fits	backend	caught	safecc/Rv/Instr.lean:fits_eq_fast	3	run,heldout	run: source FAIL long_double (qemu-riscv64 ): exit 64, the interpreter exits 77	1069	-
+wide-shr-32	backend	caught	safecc/Front/Wide/Code.lean:shr_ok	39	unit,run,random,heldout	unit: safecc_tests/WideHelpers.lean:30	127	-
+wide-mul-carry	backend	caught	safecc/Front/Wide/Code.lean:mul_ok	38	unit,run,random,heldout	unit: safecc_tests/WideHelpers.lean:30	206	-
+fp-round-tie	backend	caught	safecc/Front/Fp/Code.lean:round_ok	8	unit,run	unit: safecc_tests/FpHelpers.lean:39	931	-
+fp-add-sticky	backend	caught	safecc/Front/Fp/Code3.lean:add_ok	20	unit,run	unit: safecc_tests/FpHelpers.lean:39	1427	-
+fp-compare-nan	backend	caught	safecc/Front/Fp/Code2.lean:cmp_ok	12	unit,run	unit: safecc_tests/FpHelpers.lean:39	788	-
+spec-promote	spec	caught	safecc/Front/Sem/ElabVol.lean:commonKind_int	352	unit,static,run,random,surface	unit: safecc_tests/Integers.lean:25	1138	-
+spec-common-type	spec	survived	-	1289	unit,static,run,surface	unit: safecc_tests/Integers.lean:33	1469	-
+spec-shift-negative	spec	caught	safecc/C/Integers.lean:arith_inRange'	4	unit,run,surface	unit: safecc_tests/Integers.lean:48	1522	-
+spec-overflow	spec	caught	safecc/C/Integers.lean:wrapOrOverflow_inRange	4	unit,run,surface	unit: safecc_tests/Integers.lean:39	1038	-
+spec-div-min	spec	caught	safecc/C/Integers.lean:arith_inRange'	4	unit,run,surface	unit: safecc_tests/Integers.lean:43	1123	-
+spec-bool	spec	caught	safecc/C/Integers.lean:convert_inRange	3	unit,static,run,random,heldout,surface	unit: safecc_tests/Integers.lean:20	291	-
+spec-tail-padding	spec	caught	safecc/Front/Fp/Map.lean:fold_all	100	unit,static,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	197	-
+spec-union-size	spec	caught	safecc/Front/Sem/ElabTagBase.lean:define_cons	509	unit,static,run	unit: safecc_tests/Types.lean:29	729	-
+spec-align-llong	spec	caught	safecc/C/Types.lean:sizeAlign_int	3	unit,static,run,random,heldout,surface	unit: safecc_tests/Wide.lean:121	567	-
+spec-align-ldouble	spec	caught	safecc/Front/Sem/Ptr.lean:sizeAlign_flt	15	unit,run,surface	unit: safecc_tests/Elab.lean:488	738	-
+spec-pointer-end	spec	caught	safecc/Safe/Elem.lean:ptrAddVal_sub	47	unit,run,surface	unit: safecc_tests/Memory.lean:53	821	-
+spec-pointer-order	spec	caught	safecc/Front/Wide/Act.lean:ptrRel_rel	179	unit,run,surface	unit: safecc_tests/Memory.lean:57	1382	-
+spec-dead-pointer	spec	survived	-	1258	unit,run,surface	unit: safecc_tests/Memory.lean:62	1114	-
+spec-read-only	spec	caught	safecc/Front/Fp/Rep.lean:Rep.storeBytes	23	unit,run,surface	unit: safecc_tests/Elab.lean:194	1466	-
+spec-misaligned	spec	caught	safecc/C/Memory.lean:check_some	4	unit,run,surface	unit: safecc_tests/Memory.lean:45	1095	-
+spec-bitfield-promotion	spec	caught	safecc/Front/Sem/ElabBit.lean:bfType_kind	123	unit,run,surface	unit: safecc_tests/Elab.lean:330	929	-
+spec-octal	spec	survived	-	1045	unit,run,surface	unit: safecc_tests/Token.lean:71	834	-
+spec-constant-type	spec	survived	-	1192	unit,run,random	unit: safecc_tests/Token.lean:37	505	-
+spec-float-constant	spec	survived	-	1160	run	run: source FAIL float_constants_rounding (gcc -O0): exit 18, the interpreter exits 6	1142	-
+spec-float-common	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:CstV.arith_flt	148	unit,run,surface	unit: safecc_tests/Elab.lean:497	1369	-
+spec-unsequenced-read	spec	survived	-	1254	unit,surface	unit: safecc_tests/Surface.lean:72	1582	-
+spec-unsequenced-store	spec	caught	safecc/Front/Sem/LTab.lean:lstore_settled	73	unit,surface	unit: safecc_tests/Sem.lean:611	1393	-
+spec-enum-next	spec	caught	safecc/Front/Sem/ElabEnum.lean:elabEnumerators_inv	329	unit,run,surface	unit: safecc_tests/Elab.lean:117	842	-
