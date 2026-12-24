@@ -138,8 +138,16 @@ repository has:
   only by running out of memory (`safecc.Safe.checked_fault`), so the
   theorem of the compiler with run-time checks holds for it with that
   one assumption on its execution (`compileSafe_correct`): no reasoning
-  about undefined behaviour is left to the user. `safecc --profile
-  FILE...` says whether a program is in the profile;
+  about undefined behaviour is left to the user. From the C source: if
+  `main` returns a value in the surface semantics, the executable that
+  `--safe` writes exits with it, or a check has ended it with status 134
+  (`safecc.Safe.driver_compileSafe_src`); where the inserted checks can
+  only fire on undefined behaviour of that semantics, it exits with the
+  value. This holds for programs of one file for which the comparison of
+  the program with checks and the one without succeeds
+  (`safecc.Front.Guard.relProgram`): it does not where a bit-field is
+  assigned through a pointer or a subscript. `safecc --profile FILE...` says
+  whether a program is in the profile, and what the comparison gives;
 - a bound on the memory a program takes (`safecc --bounded FILE... -o
   OUT`, `safecc.Safe.memBound`): the bytes of objects with automatic
   storage duration and of frames along the deepest chain of calls and

@@ -7,7 +7,7 @@ import safecc.Front.Fp.Program
 "When a finite value of real floating type is converted to an integer type
 other than `_Bool`, the fractional part is discarded [...]. If the value of
 the integral part cannot be represented by the integer type, the behavior is
-undefined" (C17 §6.3.1.4p1). With run-time checks (`--checked`, `--safe`) the
+undefined" (C17 §6.3.1.4p1). The
 elaborator calls `f2ic`, `f2uc`, `d2ic` or `d2uc` for such a conversion, with
 the limits of the type (`Elab.Fp.limPos`, `Elab.Fp.limNeg`). Such a call
 returns the integer that the model gives (`safecc.C.Ieee.toInt`) where the type has it,
@@ -27,8 +27,6 @@ open safecc.Front.Elab.Fp (limPos limNeg inLim)
 /-- The integral part of the magnitude of a finite number. -/
 def truncF (f : Format) (a : Nat) : Nat :=
   if exF f a ≥ 0 then manF f a * 2 ^ (exF f a).toNat else manF f a / 2 ^ (-exF f a).toNat
-
-theorem pow_le {a b : Nat} (h : a ≤ b) : 2 ^ a ≤ 2 ^ b := Nat.pow_le_pow_right (by decide) h
 
 /-- The integral part of a normalized number is below `2 ^ j` exactly where
 its exponent is. -/
@@ -230,27 +228,6 @@ theorem lim_iff {f : Format} (hf : Shape f) {a w : Nat} (ha : a < 2 ^ f.width) {
       ∃ v, Ieee.toInt f a = some v ∧
         (if sg then -2 ^ (w - 1) ≤ v ∧ v < 2 ^ (w - 1) else 0 ≤ v ∧ v < (2 : Int) ^ w) := by
   rw [inLim_eq hf ha, decide_eq_true_iff, lim_iffF hf hw hb]
-
-/-- The limits are encodings of the format. -/
-theorem lim_lt {f : Format} (hf : Shape f) (sg : Bool) {w : Nat} (hw : 1 ≤ w) (hb : w ≤ f.bias) :
-    limPos f sg w < 2 ^ f.width ∧ limNeg f sg w < 2 ^ f.width := by
-  have h1 := hf.top; have h2 := hf.emask
-  have hp := two_pow_pos f.mbits
-  have hle : ∀ j, 2 ^ (f.mbits - j) ≤ 2 ^ f.mbits := fun j => pow_le (by omega)
-  have key : ∀ x, x ≤ 2 * f.bias → x * 2 ^ f.mbits + 2 ^ f.mbits < 2 ^ f.width := by
-    intro x hx
-    have := Nat.mul_le_mul_right (2 ^ f.mbits) (show x + 1 + 1 ≤ f.emask + 1 by omega)
-    rw [h1, Nat.add_mul, Nat.add_mul] at this
-    rw [hf.width, Nat.pow_succ]; omega
-  constructor
-  · unfold limPos
-    have := key (f.bias + if sg then w - 1 else w) (by split <;> omega)
-    omega
-  · unfold limNeg
-    have h3 := hle (w - 1)
-    split
-    · have := key (f.bias + (w - 1)) (by omega); omega
-    · have := key f.bias (by omega); omega
 
 /-! ## The functions, on operands within the limits -/
 
@@ -735,7 +712,7 @@ theorem inRange_iff (dm : DataModel) (k : IntKind) (v : Int) : dm.inRange k v �
 /-- **The checked conversions to integer types** (§6.3.1.4p1). Let the
 program contain the functions `needed used`, with the one that the elaborator
 calls for the checked conversion from `float` or `double` (`fk`) to the integer
-kind `k` (`Elab.fpChecks`) among those used. A call of it for the encoding `a`
+kind `k` (`Elab.arithConvC`) among those used. A call of it for the encoding `a`
 and the limits of `k` ends, with enough fuel, unless there is no room for an
 object or a frame, in one of two ways:
 

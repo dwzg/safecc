@@ -99,8 +99,9 @@ paper that such checks matter.
   removes the hypothesis that the core program has no undefined
   behaviour (\lean{compileSafe_correct}, \lean{compileBounded_correct}),
   joined with the front end so that the executable of an accepted source
-  program never fails (\lean{Safe.elabUnit_compileBounded_init};
-  \cref{sec:safe}).
+  program never fails (\lean{Safe.elabUnit_compileBounded_init}), and
+  exits with the source's value or is stopped by a check
+  (\lean{Safe.driver_compileSafe_src}; \cref{sec:safe}).
 \item A clean-room method and a trust discipline (\cref{sec:trust}).
 \item An account of how an AI agent built it, including where the agent
   went wrong (\cref{sec:built}).

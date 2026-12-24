@@ -24,6 +24,10 @@ layout has room for (`bounded`):
   `main` to devices as its trace, with no other status or trace, and does
   not run forever (`elabUnit_compileBounded`).
 
+The program here is elaborated without the checks of indices, counts and
+pointers that `--safe` and `--bounded` put in. `safecc.Front.Guard.Checked` has the
+theorems for the program with them (`driver_compileSafe_src`).
+
 ## What this does not say, and why
 
 The front end is proved in one direction only: a run of the surface
@@ -256,6 +260,66 @@ theorem elabUnit_compileBounded_init {t : Target} {tu : Ast.TransUnit}
   obtain ⟨m1, h1⟩ := elabUnit_linitObjs ht hu hmain he hst rfl hi
   exact ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => hR v m' ⟨m1, h1, hr⟩⟩
 
+/-- **The compiler with run-time checks, from the C source, for a program that
+computes with floating types** (§5.1.2.2.3, Annex F). As
+`elabUnit_compileChecked_exit_src`, for the program that `elabProgram` gives
+for the file `path`, which has the functions for the operations in front
+(`Front.Fp.needed`): what `safecc --checked` compiles (`conv := true`), if it
+does not differ from the program without checks. It does for a conversion of a
+`long double` to an integer type only (`Elab.ldChecks`). On RV32 the program has
+to be without 64-bit integers (`Wide.narrowProg`), so without floating
+operations.
+If `main` returns `v` with the memory `m'` in the surface semantics, with the
+storage that the program uses for the operations (`callStore ctx0`), the
+process never fails and terminates with exit status `v` and the accesses of
+`main` to devices as its trace, with no other. -/
+theorem driver_compileChecked_src {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] (conv := true) = .ok p1 ∧
+      Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 true = .ok prog)
+    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compileChecked t prog ly = .ok o)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
+      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p)) :
+    let L := Rv.eflts (o.cfg t)
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start", fst := callStore ctx0 } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+      t.dataModel.inRange .int v.toInt ∧ L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain rfl := Front.forTarget_eq hw hf
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he.2 h0 hst hi
+    (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
+  refine ⟨m1, h1, fun v m' hr => ?_⟩
+  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input
+  obtain ⟨hsafe, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst
+  obtain ⟨hS, hT, hD, -⟩ := compileChecked_correct ht hc hst hsafe hp hs
+  refine ⟨hin, hS, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
+  rw [hT y tr]
+  constructor
+  · rintro ⟨tr0, h1, rfl⟩
+    obtain ⟨rfl, rfl⟩ := (hterm y tr0).mp h1
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨_, (hterm _ _).mpr ⟨rfl, rfl⟩, rfl⟩
+
 /-- **The safe profile, from the C source to the process, for a program that
 computes with floating types** (§5.1.2.2.3, Annex F). As
 `elabUnit_compileBounded_init`, for the program that `elabProgram` gives for
@@ -276,7 +340,8 @@ that the program uses for the operations on floating types
 values of the operations are those of IEC 60559 (`safecc.C.Ieee`).
 
 As for `elabUnit_compileBounded`, the program is elaborated without the
-checks of indices, pointers and conversions that `--safe` adds. -/
+checks of indices, pointers and conversions that `--safe` adds: the theorem
+about the program with them is `driver_compileBounded_src`. -/
 theorem driver_compileBounded_fp {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}

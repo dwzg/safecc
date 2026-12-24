@@ -1,0 +1,296 @@
+-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Guard.Sim
+import safecc.Front.Sem.ElabStart
+import safecc.Compiler.StackStart
+import safecc.Compiler.SelStart
+import safecc.Safe.Thm
+import safecc.EndToEnd
+
+/-!
+# The run of `main` in a program with checks
+
+Two programs that `relProgram` accepts start with the same memory
+(`startProgram_rel`), since start-up (`C.startup`) does not depend on the
+bodies of the functions. So the simulation `simAll` speaks of the call of
+`main`: `runMain_rel`.
+-/
+
+namespace safecc.Front.Guard
+
+open safecc.C safecc.C.Interp safecc.Front.Sem
+
+/-! ## What the comparison says -/
+
+/-- What `relProgram` finds is so. -/
+theorem relProgram_ok {loose : Bool} {dm : DataModel} {p q : Program} (h : relProgram loose dm p q = true) :
+    p.composites = q.composites ∧ p.globals = q.globals ∧ p.main = q.main ∧ p.funs.length = q.funs.length ∧
+      ∃ T, layouts dm q = some T ∧ (∀ c ∈ T, 0 < c.size) ∧
+        ∀ x ∈ p.funs.zip q.funs, RelF loose dm T q.main (globalScope q) x.1 x.2 := by
+  simp only [relProgram, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2, h3⟩, h4⟩, h5⟩ := h
+  refine ⟨h1, sameList_eq sameGlobal_eq h4, h2, h3, ?_⟩
+  split at h5
+  · rename_i T hT
+    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h5
+    refine ⟨T, hT, h5.1, fun x hx => ?_⟩
+    have := h5.2 x hx
+    simp only [relF, Bool.and_eq_true, decide_eq_true_eq] at this
+    obtain ⟨⟨h6, h7, h8, h9⟩, h10⟩ := this
+    exact ⟨h6, h7, h8, h9, relS_sound _ _ _ h10⟩
+  · cases h5
+
+theorem names_rel {loose : Bool} {dm : DataModel} {T : TypeEnv} {main : Ident} {G : Scope} :
+    ∀ {fs gs : List FunDef}, fs.length = gs.length → (∀ x ∈ fs.zip gs, RelF loose dm T main G x.1 x.2) →
+      fs.map (·.name) = gs.map (·.name)
+  | [], [], _, _ => rfl
+  | f :: fs, g :: gs, h, hr => by
+    simp only [List.map_cons]
+    rw [(hr (f, g) (by simp)).1, names_rel (by simpa using h) fun x hx => hr x (by simp [hx])]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp at h
+
+theorem lookup_rel {R : FunDef → FunDef → Prop} : ∀ {ids : List AllocId} {fs gs : List FunDef},
+    fs.length = gs.length → (∀ x ∈ fs.zip gs, R x.1 x.2) → ∀ id,
+      ((ids.zip gs).lookup id = none ∧ (ids.zip fs).lookup id = none) ∨
+        ∃ f g, (ids.zip fs).lookup id = some f ∧ (ids.zip gs).lookup id = some g ∧ R f g
+  | [], _, _, _, _, _ => .inl ⟨rfl, rfl⟩
+  | _ :: _, [], [], _, _, _ => .inl ⟨rfl, rfl⟩
+  | i :: ids, f :: fs, g :: gs, h, hr, id => by
+    simp only [List.zip_cons_cons, List.lookup]
+    split
+    · exact .inr ⟨f, g, rfl, rfl, hr (f, g) (by simp)⟩
+    · exact lookup_rel (by simpa using h) (fun x hx => hr x (by simp [hx])) id
+  | _ :: _, [], _ :: _, h, _, _ | _ :: _, _ :: _, [], h, _, _ => by simp at h
+
+theorem zip_right {fs gs : List FunDef} (h : fs.length = gs.length) {g : FunDef} (hg : g ∈ gs) :
+    ∃ f, (f, g) ∈ fs.zip gs := by
+  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hg
+  refine ⟨fs[i]'(by omega), List.mem_iff_getElem.2 ⟨i, by simp; omega, by simp⟩⟩
+
+/-! ## Start-up -/
+
+/-- The allocations of `m` are the first ones of `m'`. -/
+def Keeps (m m' : Mem) : Prop := m.places <+: m'.places
+
+theorem ObjAt.keeps {ctx : Ctx Stmt} {m m' : Mem} {p : Pointer} {t : CType} (h : ObjAt ctx m p t)
+    (he : Keeps m m') : ObjAt ctx m' p t := by
+  intro z al hz
+  obtain ⟨id, h1, h2⟩ := h z al hz
+  obtain ⟨r, e⟩ := he
+  refine ⟨id, h1, ?_⟩
+  rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2
+
+/-- Start-up allocates the objects of static storage duration, the last one
+first in the list of their pointers, each of the size of its type
+(§5.1.2p1, §6.2.4p3). -/
+theorem startup_objs {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+    {fs : List Ident} {pf : Platform} {r : Startup}
+    (hz : ∀ t s a, sizeAlign dm r.tenv t = some (s, a) → 0 < s) (h : startup dm xlen cs gs fs pf = .ok r) :
+    ∀ x t p, List.lookup x (gs.map fun g => (g.name, g.ty)).reverse = some t → r.globals.lookup x = some p →
+      ∀ z al, sizeAlign dm r.tenv t = some (z, al) → ∃ id, p.prov = .alloc id ∧ r.mem.places[id]? = some (p.addr, z) := by
+  unfold startup at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i E hE
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i v1 hv1
+  split at h
+  · cases h
+  rename_i v2 hv2
+  split at h
+  · cases h
+  rename_i v3 hv3
+  split at h
+  · cases h
+  rename_i v4 hv4
+  cases h
+  dsimp only at hz ⊢
+  -- the objects
+  have g1 := safecc.Safe.forIn_rel (P := fun (done : List GlobalVar) s =>
+      ∀ x t p, List.lookup x (done.map fun g => (g.name, g.ty)) = some t → s.2.1.lookup x = some p →
+        ∀ z al, sizeAlign dm E t = some (z, al) → ∃ id, p.prov = .alloc id ∧ s.1.places[id]? = some (p.addr, z))
+      (Q := fun _ => True) (fun done g s r _ hs hf => ?_) gs (fun _ _ => trivial) [] _ _
+      (fun x t p h => by cases h) hv1
+  rotate_left
+  · split at hf
+    · rename_i s0 a0 hsz
+      split at hf
+      · rename_i m' id hal
+        cases hf
+        refine ⟨_, rfl, fun x t p h1 h2 z al h3 => ?_⟩
+        have hx := Mem.alloc_extends hal
+        have hnew : m'.places[id]? = some (m'.allocs[id]!.base, s0) := by
+          have hp := hz _ _ _ hsz
+          unfold Mem.alloc at hal
+          dsimp only at hal
+          split at hal
+          · cases hal; simp [Mem.places, Nat.max_eq_left (Nat.succ_le_of_lt hp)]
+          · cases hal
+        simp only [List.map_cons, List.lookup] at h1 h2
+        split at h1
+        · rename_i hxg
+          rw [hxg] at h2
+          cases h1; cases h2
+          rw [hsz] at h3; cases h3
+          exact ⟨id, rfl, hnew⟩
+        · rename_i hxg
+          rw [hxg] at h2
+          obtain ⟨id', h4, h5⟩ := hs x t p h1 h2 z al h3
+          obtain ⟨r, e⟩ := hx.places
+          refine ⟨id', h4, ?_⟩
+          show m'.places[id']? = _
+          rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h5).1]; exact h5
+      · cases hf
+    · cases hf
+  -- what follows keeps the allocations
+  have g2 : Keeps v1.1 v2.1 := by
+    refine safecc.Compiler.RegStart.forIn_inv fs (fun s => Keeps v1.1 s.1) ?_ _ _
+      (show Keeps v1.1 v1.1 from List.prefix_refl _) hv2
+    intro f s r hs hf
+    split at hf
+    · rename_i m' id hal
+      cases hf
+      exact List.IsPrefix.trans hs (Mem.alloc_extends hal).places
+    · cases hf
+  have g3 : Keeps v1.1 v3 := by
+    refine safecc.Compiler.RegStart.forIn_inv gs (fun s => Keeps v1.1 s) ?_ _ _ g2 hv3
+    intro g s r hs hf
+    split at hf
+    · split at hf
+      · cases hf
+      · rename_i m' hin
+        cases hf
+        refine safecc.Compiler.RegStart.forIn_inv g.init (fun s => Keeps v1.1 s) ?_ _ _ hs hin
+        intro item s1 r1 hs1 hf1
+        split at hf1
+        · rename_i m2 hm2
+          cases hf1
+          split at hm2
+          · exact List.IsPrefix.trans hs1 (Mem.storeBytes_extends hm2).places
+          · split at hm2
+            · exact List.IsPrefix.trans hs1 (Mem.storeBytes_extends hm2).places
+            · cases hm2
+        · cases hf1
+    · cases hf
+  have g4 : Keeps v1.1 v4 := by
+    refine safecc.Compiler.RegStart.forIn_inv gs (fun s => Keeps v1.1 s) ?_ _ _ g3 hv4
+    intro g s r hs hf
+    split at hf
+    · split at hf
+      · cases hf
+        exact List.IsPrefix.trans hs (by
+          rw [← safecc.Compiler.SelStart.places_readOnly s ‹_›]; exact List.prefix_refl _)
+      · cases hf; exact hs
+    · cases hf; exact hs
+  intro x t p h1 h2 z al h3
+  rw [List.append_nil, List.map_reverse] at g1
+  obtain ⟨id, h4, h5⟩ := g1 x t p h1 h2 z al h3
+  obtain ⟨r, e⟩ := g4
+  refine ⟨id, h4, ?_⟩
+  rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h5).1]; exact h5
+
+theorem startup_layouts {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+    {fs : List Ident} {pf : Platform} {r : Startup} (h : startup dm xlen cs gs fs pf = .ok r) :
+    cs.foldlM (init := []) (TypeEnv.define dm) = some r.tenv := by
+  unfold startup at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i E hE
+  have h1 := safecc.Compiler.SelStart.foldlM_tenv _ (fun e d e' h => by split at h <;> cases h; assumption) cs [] E hE
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  exact h1
+
+theorem startup_paged {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+    {fs : List Ident} {pf : Platform} {r : Startup} (h : startup dm xlen cs gs fs pf = .ok r) : r.mem.Paged :=
+  safecc.Compiler.StackProof.startup_inv Mem.Paged (fun _ => fun _ hq => by simp [Mem.empty, Mem.places] at hq)
+    (fun hm hal => (Mem.alloc_extends hal).paged hm) (fun hm hst => (Mem.storeBytes_extends hst).paged hm)
+    (fun id hm q hq => hm q (by rw [safecc.Compiler.SelStart.places_readOnly] at hq; exact hq)) h
+
+/-- **The two programs start alike** (§5.1.2): with the same memory, and in
+contexts that differ in the functions only, which are related. -/
+theorem startProgram_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
+    (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+    (hst : startProgram t p pf = .ok (ctx', m, mp)) :
+    ∃ ctx, startProgram t q pf = .ok (ctx, m, mp) ∧ ctx' = withFuncs ctx ctx'.funcs ∧
+      Setup loose (globalScope q) ctx ctx'.funcs ∧ Good ctx (globalScope q) (globalScope q) [] m := by
+  obtain ⟨hcs, hgs, hmn, hln, T, hT, hTp, hr⟩ := relProgram_ok h
+  have hnm := names_rel hln hr
+  unfold startProgram initProgram at hst ⊢
+  rw [hcs, hgs, hnm, hmn] at hst
+  cases hsu : startup t.dataModel t.xlen q.composites q.globals (q.funs.map (·.name)) pf with
+  | error e => rw [hsu] at hst; cases hst
+  | ok r =>
+    rw [hsu] at hst
+    simp only [bind, Except.bind, pure, Except.pure] at hst ⊢
+    cases hm : r.funPtrs.lookup q.main with
+    | none => rw [hm] at hst; cases hst
+    | some mp' =>
+      rw [hm] at hst
+      cases hst
+      refine ⟨_, rfl, rfl, ?_, ?_⟩
+      · have hE : r.tenv = T := by
+          have h1 := startup_layouts hsu
+          rw [show q.composites.foldlM (init := []) (TypeEnv.define t.dataModel) = some T from hT] at h1
+          exact (Option.some.inj h1).symm
+        obtain ⟨hps, hdm⟩ := safecc.Front.Sem.psane_target ht
+        refine ⟨hps.sane, ?_, ?_, ?_, ?_⟩
+        · show 8192 ≤ 2 ^ (8 * t.dataModel.sizeofPointer)
+          rcases hdm with e | e <;> rw [e] <;> decide
+        · intro t' s a h1
+          exact sizeAlign_posE hps (by rw [show _ = T from hE]; exact hTp) t' h1
+        · intro x hx hn
+          have h1 := (List.of_mem_zip hx).2
+          obtain ⟨f, hf⟩ := zip_right hln (List.mem_reverse.1 h1)
+          exact (hr _ hf).2.2.2.1 hn
+        · refine lookup_rel (by simp [hln]) fun x hx => ?_
+          have hz : p.funs.reverse.zip q.funs.reverse = (p.funs.zip q.funs).reverse := by
+            simp only [List.zip, List.reverse_zipWith hln]
+          rw [hz, List.mem_reverse] at hx
+          rw [show (_ : TypeEnv) = T from hE]
+          exact hr x hx
+      · have hz : ∀ t' s a, sizeAlign t.dataModel r.tenv t' = some (s, a) → 0 < s := by
+          intro t' s a h1
+          have h2 := startup_layouts hsu
+          rw [show q.composites.foldlM (init := []) (TypeEnv.define t.dataModel) = some T from hT] at h2
+          rw [← Option.some.inj h2] at h1
+          exact sizeAlign_posE (safecc.Front.Sem.psane_target ht).1 hTp t' h1
+        have h1 := startup_objs hz hsu
+        exact ⟨fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3),
+          fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3), startup_paged hsu⟩
+
+/-- **`main` in the program with checks** (§5.1.2.2.3): when `main` returns
+`v` with the memory `m'` in the program `q`, and `p` is `q` with checks put
+in (`relProgram`), then `main` in `p` returns `v` with the memory `m'`, or
+it stops with an error, which is not lack of memory; and with `loose = false`, not with an error of
+arithmetic (`Arith`). -/
+theorem runMain_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
+    (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+    (hst : startProgram t p pf = .ok (ctx', m, mp)) {n : Nat} {v : Value} {m' : Mem}
+    (hr : runMain t q pf n = .ok (v, m')) :
+    (∃ k, runMain t p pf k = .ok (v, m')) ∨
+      ∃ k e, runMain t p pf k = .error e ∧ Halts e ∧ (Arith e = true → loose = true) := by
+  obtain ⟨ctx, h1, h2, h3, h4⟩ := startProgram_rel ht h hst
+  have hr' : callFun ctx n mainType (.ptr mp) [] m = .ok (v, m') := by
+    unfold runMain at hr; rw [h1] at hr; exact hr
+  have hk : ∀ k, runMain t p pf k = callFun ctx' k mainType (.ptr mp) [] m := by
+    intro k; unfold runMain; rw [hst]; rfl
+  rcases (simAll h3 n).call h4 v m' hr' with ⟨w, ⟨N, h5⟩, h6⟩ | ⟨e, h5, ⟨N, h6⟩, h7⟩
+  · cases h6
+    exact .inl ⟨N, by rw [hk, h2]; exact h5 N (Nat.le_refl _)⟩
+  · exact .inr ⟨N, e, by rw [hk, h2]; exact h6 N (Nat.le_refl _), h5, h7⟩
+
+end safecc.Front.Guard

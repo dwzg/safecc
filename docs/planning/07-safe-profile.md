@@ -1289,7 +1289,7 @@ null pointer (stage 17); the check finds that they are out-parameters
   (§6.3.1.4p1), and for an infinity and a NaN. (Annex F, §F.4, has an
   unspecified value there; safecc does not define `__STDC_IEC_559__`.) The
   core program did not show it: it is a call of a function that returns
-  some integer. For the profile, and for `--checked` without it, the
+  some integer. The
   elaborator now calls another function (`f2ic`, `d2ic`, `f2uc`, `d2uc`)
   with the limits of the type the value is converted to, which divides by
   zero where the value is outside them, before it converts. So the checked
@@ -1297,10 +1297,9 @@ null pointer (stage 17); the check finds that they are out-parameters
   overflow. The limits are encodings: the bits of a value without its sign
   are in the order of the magnitudes, so the test is one comparison of
   integers with a constant, and a NaN and an infinity are above every
-  limit. That the functions do this is proved (`fp_checked`).
-- **A constant** operand whose value fits is converted at translation or
-  by the function without the test, like an index that is a constant
-  inside the array.
+  limit. That the functions do this is proved (`fp_checked`). The plain
+  compiler calls them too (stage 32): the behaviour is undefined there.
+- **A constant** operand whose value fits is converted at translation.
 - **Sequencing** (stage 26). An operator is a call in the core program,
   `x++ * y` is `mul64(x++, y)`: the source has no call there and so no
   sequence point before it (`ownFun`), or `x = x++ * 2` would be accepted.
@@ -1323,8 +1322,8 @@ null pointer (stage 17); the check finds that they are out-parameters
   profile with the one for the front end, as
   `elabUnit_compileBounded_init` does for programs without floating types,
   and with the same limits: for the program elaborated without the checks
-  of indices, pointers and conversions, and on RV32 without 64-bit
-  integers, so without operations on floating types.
+  of indices and pointers (stage 32 is about the one with them), and on RV32
+  without 64-bit integers, so without operations on floating types.
 - **Not in the profile**: an assignment operator with a floating operand
   whose left side has an effect or calls a function, `a[i++] += 1.5` or
   `v[(int)x] *= 2`: the elaborator keeps the address of the object, and the
@@ -1334,6 +1333,161 @@ null pointer (stage 17); the check finds that they are out-parameters
   they change numbers of two words through pointers that are not
   out-parameters. Both would have to be written, and proved
   (`fp_correct128`), another way.
+
+## From the source to the checked program (stage 32)
+
+The theorems from the C source (`driver_compileBounded_fp`,
+`elabUnit_compileBounded`) are about the program that the elaborator gives
+without the checks of the profile. The driver compiles another one with
+`--safe`: the elaborator has put checks of indices, counts, pointers and
+conversions in it (stages 4, 11, 17, 31). This stage connects the two.
+
+### What is true
+
+The first idea of the theorem was: if `main` returns `v` in the surface
+semantics, the executable of `safecc --safe` exits with `v`. **That is
+false**: a check can fire in a run that has a meaning in the surface
+semantics, and even in one that has a meaning in C. In each of these
+programs `--run-surface` gives a value and `--safe` ends with status 134:
+
+1. `int m[2][3]; m[0][3]`. The surface semantics bounds pointer arithmetic
+   by the whole object, so this is `m[1][0]`. In C it is undefined (§6.5.6p8:
+   the array is `m[0]`; J.2 names this example), and the check knows it.
+2. `f(&a[4])` for `int a[4]`: the address of one past the end is C
+   (§6.5.6p8, §6.5.3.2p3), but the profile does not take it (stage 4).
+3. `f(a, 1)` for `f(const int *__counted_by(n) p, int n)` that reads `p[1]`:
+   the annotation is no part of C and has no meaning in the semantics.
+4. `&p->b` for a null pointer `p`: undefined in C (§6.5.3.2p4), an address
+   in the surface semantics.
+
+So there are two theorems.
+
+* **For every program** whose two elaborations are related: if `main`
+  returns `v` in the surface semantics, the executable ends, with status `v`
+  and the accesses of `main` to devices, or with status 134
+  (`trapStatus`). It gives no other value, does not fail, and does not run
+  forever. It needs no bound on memory: the checks take none, so there is
+  room where the run without them had it.
+* **For a program whose checks are all sure**, that is, can only fire where
+  the surface semantics has no meaning either: the executable ends with
+  status `v` and the accesses of `main`, as without the checks. Sure are the
+  checks of a pointer that is then read or written through, and those of a
+  subscript of a declared array of one dimension whose element is then read
+  or written. None of the four programs above has only such checks.
+
+### The way
+
+The proof could be about the elaborator with the checks on. Its
+correctness is proved for `s.guard = false`, by one induction over the
+source for each kind of expression, with that hypothesis in some 27 places
+and in invariants. With checks, the statement for each kind of expression
+would change (a trap is a third result), so all of it would be proved again,
+and every later stage of the profile would have to be proved in it.
+
+Instead the **two core programs are compared** (`Front.Guard`): the
+elaborator is run twice, with and without the checks, and a function
+`relProgram` says whether the first program is the second with checks put
+in. This is translation validation: nothing is proved about the elaborator
+with the checks on, only that the comparison is right, and the comparison
+is a hypothesis that the kernel or the driver can compute. A program that it
+does not accept has no theorem from the source; the core theorems (it never
+fails) hold for it as before.
+
+The comparison follows the structure of the checked program. What it has
+to know of a subexpression depends on where it stands, so it has *modes*
+(`Guard.Mode`):
+
+| mode | the two expressions |
+|---|---|
+| `lv` | designate the same object |
+| `dl` | do so, or the checked one stops and the object of the other cannot be accessed |
+| `rv` | have the same value |
+| `dp` | are the same pointer, or the checked one stops and nothing can be accessed through the other |
+| `ix` | have the same number, in types that may differ: an index |
+| `cv` | the checked one has the number of the other, or a negative number if the type of the check cannot represent it |
+| `tr` | are both zero or both not (§6.8.4.1p2): a pointer `p` and `p != 0` |
+
+A check has a rule at the mode where it is put: `((i << 0) + c) - c` is
+`i` in `ix`, `1 / (p != 0), p` is `p` below `*` in `dl`, a conversion is
+the expression itself where the number fits. All other rules say that the
+same operator on related operands is related.
+
+**The simulation** is one theorem about the interpreter (`Guard.simAll`),
+by induction on the fuel of the run without checks and, inside, on the
+relation: when an expression gives a value and a memory, the related one
+gives, with enough fuel, the same memory and the value that the mode asks
+for, or it stops with an error that is not lack of fuel. The memories are
+equal, not only related, because checks write nothing and both programs
+declare the same objects. Nothing has to be said about most errors: the
+check of the profile (`check`) accepts the checked program, so its only
+errors are the traps and lack of memory (`checked_fault_call`), and a check
+takes no memory. A trap is an error of integer arithmetic (`Guard.Arith`),
+and there the machine exits with 134. For sure checks the modes `lv`, `rv`,
+`ix` and `tr` allow no such error, and `dl` and `dp` allow one only together
+with the fact that the object cannot be accessed (`Guard.Dead`): the pointer
+has no object, or lies fewer than 4096 bytes after address 0 or after the end
+of its object, and stays so. The first page has no object (`Mem.fits`), which
+is why the offsets of members are limited to it.
+
+**From the source**, `elabProgram_runMain_st` gives the run of the program
+without checks, from the memory in which the checked one starts too, since
+start-up depends only on the types, the objects of static storage duration
+and the names of the functions. The frames are those of the executable that
+was compiled, that of the checked program.
+
+**Floating types.** The conversions to integer types were checked with
+`--safe` and `--checked` only, by a call of another function (stage 31), so
+the two programs had different functions, and so other addresses. The
+elaborator now calls that function in every program, where the behaviour is
+undefined anyway if the check fires (§6.3.1.4p1). Its theorems speak of the
+checked function (`Sem.FOp.callOf`, `Sem.call_fpRun`), and the comparison
+finds the same calls on both sides. So the theorem from the source holds for
+`--checked` with these conversions as well
+(`Safe.driver_compileChecked_src`), but not with a conversion from `long
+double`, which only `--checked` checks, with a temporary object
+(`Elab.ldChecks`).
+
+### The theorems
+
+`Safe.driver_compileSafe_src` is the theorem for `safecc --safe`, with the
+two cases above, and `Safe.driver_compileBounded_src` adds, for `--bounded`,
+what holds for every run. Their hypothesis on the comparison is a
+computation: `safecc --profile FILE` does it and prints which of the
+two theorems the program has, or that it has none. The trace of a run that a
+check ends is not described: that it is a beginning of the accesses of `main`
+would need the memory at the error, which the interpreter does not give.
+
+Of the 95 programs of `tests/Run/safe` in the profile on RV64 86 are related,
+and 59 have only sure checks; on RV32 it is 85 and 58 of 94. The two programs of
+`tests/Heldout` in the profile are related, and have a check that is not sure.
+
+### What is left out
+
+`relProgram` compares programs that declare the same objects. The profile
+elaborates some constructs with other objects, and for a program with one of
+these the comparison fails:
+
+- an assignment to a bit-field that a pointer or a subscript designates,
+  `p->f = 1` or `a[i].f = 1`. The plain program keeps the address of its bytes in
+  an object of the elaborator (`.place`); in the profile the lvalue is
+  evaluated again for each byte, since the check takes no pointer that an
+  expression assigns (`bitAssign`, `keepReads`). That this is the same rests on
+  what the profile knows of pointers (no pointer points to the object that `p`
+  is), so a rule for it needs more than the form of the two expressions, and a
+  relation of memories that differ in that object. A bit-field of a declared
+  object, `x.f = 1`, is stored alike in both, and reading is, too;
+- a member of the structure that a function returns, `f().b` (`tempMember`);
+- `x++` and `x--` on an object of floating type: the plain program keeps the
+  old value in an object of the elaborator, the one for the profile in a
+  temporary object (`fpAssignOp`).
+
+The first is the largest gap: a driver that sets the bits of a structure
+through a pointer to it has no theorem from the source.
+
+The comparison fails too where a count of a character type is passed from an
+object: a value of a character type can carry a byte of another object, and
+the check takes only the number. And the theorems are about one file: the
+surface semantics is of one translation unit.
 
 ## The proof
 
@@ -1467,7 +1621,8 @@ readable with the values they have.
 - `safecc --profile FILE...` says whether the program is in the profile,
   with the reason if not. For a program in the profile it also says
   whether it is bounded: the bytes of automatic objects and of frames it
-  takes at most, or why it has no bound.
+  takes at most, or why it has no bound. And it says what the checks have to
+  do with the source (stage 32).
 - `safecc --safe FILE... -o OUT` compiles with the run-time checks if
   the program is in the profile, and rejects it otherwise.
 - `safecc --bounded FILE... -o OUT` does the same and also rejects a

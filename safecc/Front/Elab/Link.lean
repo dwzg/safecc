@@ -303,8 +303,8 @@ def link (s : St) : Except String Program := do
 /-- The core program of translation units (§6.9), each with the name of
 its file, for the data model `dm`. An error in a unit of several names
 the file. With `guard`, the indices of arrays are checked (`guardIndex`),
-as the safe profile takes them, and so are the conversions from floating to
-integer types (`fpChecks`); with `conv` only those are. Each declaration is
+as the safe profile takes them, and so are the conversions from `long double` to
+integer types (`ldChecks`); with `conv` only those are. Each declaration is
 first given one declarator (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1). With the
 functions for floating arithmetic that the program calls
 (`Front.Fp.fpUses`). -/
@@ -375,7 +375,7 @@ a translation unit of the program, for target `t`: translation phases 1
 to 7 for each (`parseFile`), then elaboration. An error in a file of
 several names the file. With `guard`, the indices of arrays are checked
 (`Elab.guardIndex`), as the safe profile takes them; with it or with `conv`,
-the conversions from floating to integer types are (`Elab.fpChecks`). -/
+the conversions from `long double` to integer types are (`Elab.ldChecks`). -/
 def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
     (files : List (String × String)) (guard : Bool := false) (conv : Bool := false) :
     m (Except String safecc.C.Program) := do

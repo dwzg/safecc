@@ -267,9 +267,9 @@ echo "source  ok   $n programs of tests/Run/ub: undefined behaviour reported"
 # independent implementation as well. On RV32 the arithmetic on 64-bit
 # integers is checked by the functions it is lowered to (Front.Wide).
 # Those of tests/Run/trap/float_* convert a floating value to an integer type
-# that does not have its integral part (6.3.1.4p1). There the core program has a
-# value, so the surface semantics must report it, and the sanitizer needs
-# -fsanitize=float-cast-overflow.
+# that does not have its integral part (6.3.1.4p1). For a `long double` the core
+# program has a value there, so the surface semantics must report it, and the
+# sanitizer needs -fsanitize=float-cast-overflow.
 san=""
 if command -v gcc >/dev/null 2>&1 && echo 'int main(void) { return 0; }' >"$dir/san.c" &&
     gcc -fsanitize=undefined -fno-sanitize-recover=all "$dir/san.c" -o "$dir/san.bin" 2>/dev/null &&
@@ -372,6 +372,18 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
     fi
+    # a check that --profile calls sure fires only where the surface semantics
+    # gives no value either (Safe.driver_compileSafe_src); some of the programs
+    # are outside its fragment (status 1)
+    case "$f" in
+      tests/Run/safe/trap/*)
+        if grep -q "checks: each fires only" "$dir/run.out"; then
+          set +e; .lake/build/bin/safecc --run-surface "$f" --target "$1" >/dev/null 2>&1; status=$?; set -e
+          if [ "$status" -ne 125 ] && [ "$status" -ne 1 ]; then
+            echo "safe    FAIL $name ($1): a sure check fires, but the surface semantics exits $status"; exit 1
+          fi
+        fi ;;
+    esac
     # the conversions from floating types are checked without the profile too
     case "$f" in
       tests/Run/safe/trap/float_*)
@@ -525,19 +537,24 @@ fi
 
 # A function of more than 1 MiB of code, on both targets: its jumps are out
 # of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":
-# ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The loop's back edge
-# and its exit cross the whole body.
+# ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The back edge of the
+# `for` loop and its exit cross the whole body. That of the `do` loop starts
+# at its condition: a branch whose first successor is laid already, around
+# whose jump it skips two instructions, not one.
 {
   echo 'unsigned f(unsigned s, unsigned n) {'
+  echo '  unsigned k = 0;'
+  echo '  do {'
   echo '  for (unsigned i = 0; i < n; i++) {'
   echo '    if (s & 1) s = s * 3 + 1; else s = s / 2 + 7;'
   for k in $(seq 1 10000); do
     echo "    s = s * 5 + (s >> 3) + $k; if (s % 7 == 3) s ^= $k;"
   done
   echo '  }'
+  echo '  } while (++k < n);'
   echo '  return s;'
   echo '}'
-  echo 'int main(void) { return f(1, 3) % 251; }'
+  echo 'int main(void) { return f(1, 2) % 251; }'
 } >"$dir/far.c"
 if command -v gcc >/dev/null 2>&1; then
   gcc -std=c17 -w -O0 "$dir/far.c" -o "$dir/far.gcc"

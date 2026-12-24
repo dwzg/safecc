@@ -34,6 +34,7 @@ tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (in
 tests/Run/exit_negative.c	inside	inside	0	
 tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
 tests/Run/float_basic.c	inside	inside	0	
+tests/Run/float_constants_rounding.c	inside	inside	0	
 tests/Run/float_constants.c	lunit	init:undefined-constant	0	d4
 tests/Run/float_limits.c	inside	inside	0	
 tests/Run/float_ops.c	inside	inside	0	
@@ -465,6 +466,7 @@ tests/Run/trap/ullong_div_zero.c	inside	inside	0
 tests/Run/trap/ullong_rem_zero.c	inside	inside	0	
 tests/Run/trap/ullong_shr_count.c	inside	inside	0	
 tests/Run/typedef_params.c	lunit	file:typedef	10	typedef char open
+tests/Run/ub/align_int.c	inside	inside	0	
 tests/Run/ub/align.c	inside	inside	0	
 tests/Run/ub/beyond.c	inside	inside	0	
 tests/Run/ub/blockend.c	inside	inside	0	
@@ -472,6 +474,7 @@ tests/Run/ub/bounds.c	inside	inside	0
 tests/Run/ub/char_uninit.c	inside	inside	0	
 tests/Run/ub/compound_literal_lifetime.c	inside	inside	0	
 tests/Run/ub/constobj.c	inside	inside	0	
+tests/Run/ub/dangling_compare.c	inside	inside	0	
 tests/Run/ub/dangling.c	inside	inside	0	
 tests/Run/ub/divmin.c	inside	inside	0	
 tests/Run/ub/divzero.c	inside	inside	0	
