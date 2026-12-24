@@ -28,6 +28,11 @@ def usage : String :=
   "                                                    profile in the checked semantics)\n" ++
   "       safecc --run-lowered FILE... [--target rv64|rv32]   (run the program as the\n" ++
   "                                                    compiler takes it for the target)\n" ++
+  "       safecc --run-surface FILE [--target rv64|rv32]   (run the program in the surface\n" ++
+  "                                                    semantics, the specification of C\n" ++
+  "                                                    in the end-to-end theorems, with\n" ++
+  "                                                    the addresses and the frames of the\n" ++
+  "                                                    executable for the target)\n" ++
   "       safecc --profile FILE... [--target rv64|rv32]   (say whether the program is in\n" ++
   "                                                    the safe profile, and the bound on\n" ++
   "                                                    its memory if it has one)\n" ++
@@ -148,7 +153,8 @@ def showEvent : C.Event → String
   | .vwrite a s v => s!"write {a} {s} {v}"
 
 /-- Run the program of the files in the interpreter of the C semantics
-(`--run`): the exit status is `main`'s result (C17 §5.1.2.2.3). Undefined
+(`--run`): the exit status is the low 8 bits of `main`'s result (C17
+§5.1.2.2.3), as a process that returns it has on Linux. Undefined
 behaviour, and a run that does not finish, are reported with status 125.
 With `lowered`, the program is the one the compiler takes for the target
 (`Front.forTarget`, `--run-lowered`). With `checked`, that program runs in
@@ -174,7 +180,7 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     | .ok (v, evs) =>
       if trace then
         for e in C.Interp.deviceEvents pf evs do IO.println (showEvent e)
-      return v.toNat.toUInt32
+      return (v % 256).toNat.toUInt32
     | .error (.ub u) =>
       let name := ((reprStr u).splitOn ".").getLastD ""
       IO.eprintln s!"{label}undefined behaviour: {name} (C17 {u.clause})"; return 125
@@ -182,6 +188,37 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     | .error .outOfMemory => IO.eprintln s!"{label}out of memory"; return 125
     | .error (.stuck msg) => IO.eprintln s!"{label}stuck: {msg}"; return 125
   | .error e => IO.eprintln s!"{label}{e}"; return 1
+
+/-- Run the program of the file in the surface semantics
+(`Front.Sem.runSource`, `--run-surface`). The exit status is the low 8 bits
+of the value that `main` returns (C17 §5.1.2.2.3), as a host reports them. By
+`Front.Sem.runSource_exit` the executable that `safecc FILE -o OUT` writes
+exits with that value; the run has the addresses and the frames of that
+executable, as the theorem does. A run without a value is reported with
+status 125, as `--run` does, and says why; a program that safecc rejects, or
+that is outside the fragment of the surface semantics, with status 1. The
+fuel is a bound on how deep the evaluation nests, which no run that ends in a
+useful time reaches. -/
+def runSurface (t : Target) (file : String) : IO UInt32 := do
+  let fail (status : UInt32) (msg : String) : IO UInt32 := do
+    IO.eprintln s!"safecc: {file}: {msg}"
+    return status
+  match ← Front.parseFile t readIfExists file (← IO.FS.readFile file) with
+  | .error e => fail 1 e
+  | .ok tu =>
+    let fuel := 1000000000
+    match Front.Sem.runSource t file tu {} fuel fuel fuel with
+    | .ok (_, v, _) => return (v.toInt % 256).toNat.toUInt32
+    | .error (.reject e) => fail 1 e
+    | .error .outside | .error .main => fail 1 "outside the fragment of the surface semantics"
+    | .error .wide =>
+      fail 1 "outside the fragment of the surface semantics on this target: the lowering is not proved for it"
+    | .error .start | .error (.why (.err .room)) => fail 125 "out of memory"
+    | .error (.why (.err (.ub u))) =>
+      fail 125 s!"undefined behaviour: {((reprStr u).splitOn ".").getLastD ""} (C17 {u.clause})"
+    | .error (.why (.err .unseq)) => fail 125 "undefined behaviour: unsequenced (C17 6.5p2)"
+    | .error (.why (.halt .fuel)) => fail 125 "out of fuel"
+    | .error (.why (.halt .stuck)) => fail 125 "stuck: no rule of the surface semantics applies"
 
 /-- Say whether the program of the files is in the safe profile
 (`Safe.check`, `--profile`), elaborated for the profile and as the
@@ -332,6 +369,8 @@ def main (args : List String) : IO UInt32 := do
         withTarget n (runFiles · (f :: fs) false c sf o.platform tr)
       | _ => IO.eprintln usage; return 2
     | _ => IO.eprintln usage; return 2
+  | ["--run-surface", file] => runSurface Target.rv64 file
+  | ["--run-surface", file, "--target", n] => withTarget n (runSurface · file)
   | "--profile" :: rest =>
     match parseOpts rest {} with
     | some o =>

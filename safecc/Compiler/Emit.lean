@@ -30,17 +30,23 @@ RISC-V code for the machine model `safecc.Rv`
   the load.
 * **Function addresses.** A function's address (its one-byte allocation,
   §6.3.2.1p4) holds a *trampoline*, `auipc t4` and `jalr x0`, to its code:
-  a call is `jalr ra, 0(f)`.
+  a call through a pointer is `jalr ra, 0(f)`. A call of a function by its
+  name goes to its code, by `jal ra`, or by `auipc ra` and `jalr ra` in a
+  program whose code is too long for that (`callTo`). The trampolines lie
+  just below the text, away
+  from every object (`Placement.stack`, `Platform.code`), so that no
+  memory the program writes is on a page with code (`safecc.Compiler.EmitElf`).
 * **Control.** A function's nodes lie in the order of a depth-first walk
   from its entry (`orderOf`, `code`), so that most nodes are followed by
   their successor. A node that continues at the node that lies next ends
-  without a jump (`fallsTo`, `seq`); a conditional node skips its one
+  without a jump (`fallsTo`, `seq`), and one that does nothing else, like a
+  move of a register to itself, has no code; a conditional node skips its one
   jump when either successor lies next. The order is not trusted:
   `fallsTo` and `covers` check the places they use. A jump is `jal x0`, which reaches 1 MiB; in a
   function whose code may be longer (`isFar`) every jump is `auipc t4`
   and `jalr x0` (`goto`).
 * **Linking** (`link`) resolves the addresses of objects and functions from
-  start-up, places the code from the text base `TB`, and refuses an
+  start-up, places the code from the text base, and refuses an
   instruction its immediates do not fit (`Rv.Instr.valid`). The proof
   then needs no range argument.
 -/
@@ -102,10 +108,10 @@ def tail (far : Bool) (ft : Node → Bool) (s : Node) : List Item :=
   if ft s then [] else goto far s
 
 /-- The items of a node of straight-line instructions `pre` that
-continues at `s`. A node without instructions keeps its jump, so that
-every node takes a step of the machine. -/
+continues at `s`. A node without instructions whose successor lies next
+has no code: it has the address of its successor. -/
 def seq (far : Bool) (ft : Node → Bool) (pre : List Instr) (s : Node) : List Item :=
-  pre.map fixed ++ if pre.isEmpty then goto far s else tail far ft s
+  pre.map fixed ++ tail far ft s
 
 /-! ## Constants -/
 
@@ -152,9 +158,13 @@ def iop (o : AluOp) (imm : Int) : Option IOp :=
   | .sra => if 0 ≤ imm ∧ imm < X then some .srai else none
   | _ => none
 
+/-- `d := a`: nothing if they are the same register. -/
+def mvTo (d a : Reg) : List Instr := if d = a then [] else [.opimm .addi d a 0]
+
 /-- `d := a o imm`: one instruction when the immediate fits it, else the
-immediate in `t4` first. -/
+immediate in `t4` first; nothing where it adds 0 to a register. -/
 def aluImm (o : AluOp) (d a : Reg) (imm : Int) : List Instr :=
+  if o = .add ∧ d = a ∧ imm = 0 then [] else
   match iop X o imm with
   | some io => if Rv.fits 12 imm || io = .slli || io = .srli || io = .srai
       then [.opimm io d a imm]
@@ -164,14 +174,22 @@ def aluImm (o : AluOp) (d a : Reg) (imm : Int) : List Instr :=
 /-- The low `w` bits of `a`, sign- or zero-extended, in `d`. -/
 def extend (d a : Reg) (signed : Bool) (w : Nat) : List Instr :=
   if w = 0 then [.opimm .addi d zero 0]
-  else if X ≤ w then [.opimm .addi d a 0]
+  else if X ≤ w then mvTo d a
   else [.opimm .slli d a (X - w : Nat), .opimm (if signed then .srai else .srli) d d (X - w : Nat)]
 
-/-- `rd := op(rs + off)`: one instruction when the offset fits, else the
-address in `t4` first. -/
-def withOff (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
+/-- `k` at the address `rs + off`: one instruction when the offset fits.
+Otherwise the address but for the low 12 bits of the offset goes to the
+scratch register `rt` first, by `lui` and `add`, and `k` takes these bits;
+or, for an offset that is too large for a `lui`, all of it. -/
+def through (rt rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
+  let lo := Int.bmod off 4096
+  let hi := (off - lo) / 4096
   if Rv.fits 12 off then [k rs off]
-  else li X t4 (Sel.ofInt X off) ++ [.op .add t4 t4 rs, k t4 0]
+  else if Rv.fits 20 hi then [.lui rt hi, .op .add rt rt rs, k rt lo]
+  else li X rt (Sel.ofInt X off) ++ [.op .add rt rt rs, k rt 0]
+
+/-- `rd := op(rs + off)`, through `t4` when the offset does not fit. -/
+def withOff (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr := through X t4 rs off k
 
 /-- The load of a value of type `t`, as the raw machine reads it
 (`Raw.loadVal`): the width of the type, sign-extended for a signed
@@ -221,13 +239,28 @@ structure Env where
   room : Nat
   /-- The address at which the program ends (`Platform.halt`). -/
   halt : Nat := 0
+  /-- The address of the code of the function at an address (its entry
+  node), where its trampoline goes. -/
+  entry : Nat → Nat := fun _ => 0
+  /-- Whether the code is too long for a `jal` from a call to the called
+  function. -/
+  farCall : Bool := false
+
+/-- A call of the code at `e`: `jal ra`, or at any distance `auipc ra`,
+which puts the address but for its low 12 bits in `ra`, and `jalr ra`
+with them (RISC-V Unprivileged ISA, "Unconditional Jumps"). -/
+def callTo (far : Bool) (e : Nat) : List Item :=
+  if far then
+    [fun _ a => .auipc ra (((e : Int) - a - Int.bmod ((e : Int) - a) 4096) / 4096),
+     fun _ a => .jalr ra ra (Int.bmod ((e : Int) - (a - 4 : Nat)) 4096)]
+  else [fun _ a => .jal ra ((e : Int) - a)]
 
 variable (E : Env)
 
 /-- The instructions of an operation other than a call. -/
 def trOp : Op → List Instr
   | .li d n => li X (reg d) n
-  | .mv d a | .toInt d a | .toPtr d a => [.opimm .addi (reg d) (reg a) 0]
+  | .mv d a | .toInt d a | .toPtr d a => mvTo (reg d) (reg a)
   | .alu o d a b => [.op (rop o) (reg d) (reg a) (reg b)]
   | .alui o d a imm => aluImm X o (reg d) (reg a) imm
   | .ext d a s w => extend X (reg d) (reg a) s w
@@ -273,10 +306,8 @@ def copyBytes (dst src : Place) (n : Nat) : List Instr :=
     let i : Int := j
     let (bs, os) := base src
     let (bd, od) := base dst
-    (if Rv.fits 12 (os + i) then [.load .lbu t4 bs (os + i)]
-      else li X ra (Sel.ofInt X (os + i)) ++ [.op .add ra ra bs, .load .lbu t4 ra 0]) ++
-    (if Rv.fits 12 (od + i) then [.store .sb bd t4 (od + i)]
-      else li X ra (Sel.ofInt X (od + i)) ++ [.op .add ra ra bd, .store .sb ra t4 0])
+    through X ra bs (os + i) (fun r j => .load .lbu t4 r j) ++
+      through X ra bd (od + i) (fun r j => .store .sb r t4 j)
 
 /-- The value a function returns, in `a0` (`Raw.leaveFun`): converted to
 its return type. Without one, `a0` is `0`: that is `main`'s result, and
@@ -286,7 +317,7 @@ def retVal (ret : CType) : Option Nat → List Instr
     match ret with
     | .int .bool => [.op .sltu a0 zero (reg t)]
     | .int k => extend X a0 (reg t) (E.dm.isSigned k) (E.dm.width k)
-    | _ => [.opimm .addi a0 (reg t) 0]
+    | _ => mvTo a0 (reg t)
   | none => [.opimm .addi a0 zero 0]
 
 /-- The offset of the return address from `tp`. -/
@@ -298,12 +329,12 @@ lie next after this one (`tail`).
 
 A conditional node branches over its one jump: to the second successor
 when the first lies next, else to the first, and then to the second
-unless that one lies next. The caller's jump after a call stays: its
-callee returns to it. -/
+unless that one lies next. -/
 def trInstr (W : Nat) (ret : CType) (far : Bool) (ft : Node → Bool) : Stk.Instr → List Item
   | .jump n s => seq far ft (addSp X n) s
   | .alloc n s => seq far ft (addSp X (-(n : Int))) s
-  | .op (.call _ _ f _) s => fixed (.jalr ra (reg f) 0) :: goto far s
+  | .op (.call _ _ (.tmp f) _) s => fixed (.jalr ra (reg f) 0) :: tail far ft s
+  | .op (.call _ _ (.fn f) _) s => callTo E.farCall (E.entry (E.fn f)) ++ tail far ft s
   | .op (.alui .add d a k) s =>
     if d = Stk.tp then
       if 0 ≤ k then
@@ -577,27 +608,42 @@ def trampoline (p c : Nat) : List (Nat × Instr) :=
   [(p, .auipc t4 ((d - lo) / 4096)), (p + 4, .jalr zero t4 lo)]
 
 /-- Lay out functions from address `b`, the function of allocation `id`
-with its trampoline at `base id`: the text and the trampolines. -/
+with its trampoline at `base id`: the text, the trampolines, and for each
+function its address and that of its entry node. -/
 def layout (X W : Nat) (E : Env) (base : Nat → Option Nat) :
-    Nat → List (Nat × Stk.FunDef) → Except String (List Instr × List (Nat × Instr))
-  | _, [] => .ok ([], [])
+    Nat → List (Nat × Stk.FunDef) →
+      Except String (List Instr × List (Nat × Instr) × List (Nat × Nat))
+  | _, [] => .ok ([], [], [])
   | b, (id, f) :: fs => do
     let its := items X W E f
     let o := orderOf f.body
     let some p := base id | .error s!"emit: no address for {f.name}"
     if !covers o its then .error s!"emit: a node of {f.name} has no place"
     else
-      let (text, tr) ← layout X W E base (b + 4 * (code o its b).length) fs
-      return (code o its b ++ text, trampoline p (b + nodeOff o its f.body.entry) ++ tr)
+      let (text, tr, en) ← layout X W E base (b + 4 * (code o its b).length) fs
+      return (code o its b ++ text, trampoline p (b + nodeOff o its f.body.entry) ++ tr,
+        (p, b + nodeOff o its f.body.entry) :: en)
 
-/-- Linked code: the text from `TB`, one instruction every 4 bytes, and the
-trampolines below it. -/
+/-- Linked code: the trampolines from `CB`, and above them the text from
+`TB`, one instruction every 4 bytes. -/
 structure Linked where
   TB : Nat
   text : List Instr
   tramps : List (Nat × Instr)
   /-- The address `main` returns to, where the machine stops. -/
   halt : Nat := 0
+  /-- Where the code starts, with the trampolines. -/
+  CB : Nat := 0
+  /-- For each function its address, where its trampoline lies, and the
+  address of its entry node, where the trampoline and the calls by its
+  name go. -/
+  entries : List (Nat × Nat) := []
+  /-- Whether these calls take two instructions (`callTo`). -/
+  farCall : Bool := false
+
+/-- Where the text starts, above the trampolines of `n` functions, which
+lie from `CB`, 16 bytes apart (`Placement.stack`). -/
+def textBase (CB n : Nat) : Nat := CB + 16 * n
 
 /-- The instruction at address `a`. -/
 def Linked.code (c : Linked) (a : Nat) : Option Instr :=
@@ -614,39 +660,73 @@ def Linked.cfg (t : safecc.Target) (ctx : Ctx Graph) (c : Linked)
     (vacant : Nat → Bool := fun _ => false) : Rv.Config :=
   { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := c.halt, rom := c.rom, vacant }
 
-/-- The environment of start-up's context `ctx` for target `t`. -/
-def envOf (t : safecc.Target) (ctx : Ctx Graph) : Env :=
+/-- The environment of start-up's context `ctx` for target `t`, in a
+program whose functions have the entry nodes `entries`. -/
+def envWith (t : safecc.Target) (ctx : Ctx Graph) (entries : List (Nat × Nat)) (farCall : Bool) :
+    Env :=
   { dm := t.dataModel,
     glob := fun x => ((ctx.globals.lookup x).map (·.addr)).getD 0,
     fn := fun f => ((ctx.funPtrs.lookup f).map (·.addr)).getD 0,
     room := ctx.platform.frameRoom
-    halt := ctx.platform.halt }
+    halt := ctx.platform.halt
+    entry := fun a => (entries.lookup a).getD 0
+    farCall }
+
+/-- The environment of start-up's context `ctx` for target `t` and the
+linked code `c`. -/
+abbrev envOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) : Env :=
+  envWith t ctx c.entries c.farCall
+
+/-- The entry nodes of the functions, and whether the code is too long for
+the calls to reach them with one `jal` (1 MiB, the RISC-V Unprivileged
+specification, "Unconditional Jumps"). The lengths of the code do not
+depend on any address, so a first layout gives them. `linkWith` checks
+that the entries are right. -/
+def entriesOf (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat) :
+    Except String (List (Nat × Nat) × Bool) := do
+  let lay (far : Bool) := layout t.xlen t.dataModel.sizeofPointer (envWith t ctx [] far) base
+    (textBase CB ctx.funcs.length) ctx.funcs
+  let (text, _, en) ← lay false
+  if 4 * text.length < 2 ^ 20 then return (en, false)
+  let (_, _, en) ← lay true
+  return (en, true)
 
 /-- The machine code of a program, given start-up's context `ctx`, the
-base of each function's allocation (`base`), and the text base `TB`: each
-function's body, one after another from `TB`, and its trampoline. Fails if
+base of each function's allocation (`base`), and the base `CB` of the
+code: each function's trampoline at its address, from `CB`, and its body,
+one after another from the text base above them (`textBase`). Fails if
 an instruction cannot be encoded (`Rv.Instr.valid`); if a trampoline is
-not below the text, is at 0, is not at a multiple of 4, shares an
-address with another or is not within 8 bytes of a function's address;
+not between `CB` and the text, is at 0, is not at a multiple of 4 or
+shares an address with another;
 or if the text leaves the address space or does not start at a multiple
 of 4; or if `halt`, the address `main` returns to, is not the platform's
-end of the program (`Platform.halt`), where an `exit` goes. -/
-def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (TB : Nat)
-    (halt : Nat := 0) : Except String Linked :=
-  match layout t.xlen t.dataModel.sizeofPointer (envOf t ctx) base TB ctx.funcs with
+end of the program (`Platform.halt`), where an `exit` goes; or if the
+functions' entry nodes are not where `entries` says. -/
+def linkWith (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB halt : Nat)
+    (entries : List (Nat × Nat)) (farCall : Bool) : Except String Linked :=
+  let TB := textBase CB ctx.funcs.length
+  match layout t.xlen t.dataModel.sizeofPointer (envWith t ctx entries farCall) base TB ctx.funcs with
   | .error e => .error e
-  | .ok (text, tramps) =>
+  | .ok (text, tramps, en) =>
     if text.any (fun i => !i.valid t.xlen) || tramps.any (fun (_, i) => !i.valid t.xlen) then
       .error "emit: an immediate does not fit its instruction"
-    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && a + 4 < TB &&
-          ctx.funPtrs.any fun (_, p) => p.addr ≤ a && a + 4 ≤ p.addr + 8) ||
+    else if !(tramps.all fun (a, _) => 0 < a && a % 4 == 0 && CB ≤ a && a + 4 < TB) ||
         !(tramps.map (·.1)).Nodup then
       .error "emit: the trampolines overlap or are misaligned"
     else if 2 ^ t.xlen ≤ TB + 4 * text.length || TB % 4 != 0 then
       .error "emit: the text leaves the address space or is not aligned"
     else if halt != ctx.platform.halt then
       .error "emit: main's return address is not the platform's end of the program"
-    else .ok { TB, text, tramps, halt }
+    else if en != entries || !(entries.map (·.1)).Nodup then
+      .error "emit: a function is not where its calls go"
+    else .ok { TB, text, tramps, halt, CB, entries, farCall }
+
+/-- The machine code of a program (`linkWith`), with the functions' entry
+nodes as a first layout gives them (`entriesOf`). -/
+def link (t : safecc.Target) (ctx : Ctx Graph) (base : Nat → Option Nat) (CB : Nat)
+    (halt : Nat := 0) : Except String Linked := do
+  let (en, far) ← entriesOf t ctx base CB
+  linkWith t ctx base CB halt en far
 
 /-- The linked code as assembly text: the text from `TB`, then each
 trampoline at its address. -/
@@ -655,22 +735,20 @@ def Linked.listing (c : Linked) : String :=
     String.join (c.tramps.map fun (a, i) => s!"\t# at {a}\n\t{i.toAsm}\n")
 
 /-- Each function's 8 bytes from its address, where its trampoline lies,
-are clear of every object and below `top`, and of the automatic objects,
-which lie below the stack pointer `q` (`Placement.stack`). -/
-def funsClear (ctx : Ctx Graph) (m : safecc.C.Mem) (top q : Nat) : Bool :=
-  ctx.funPtrs.all fun (_, p) => q ≤ p.addr && p.addr + 8 ≤ top &&
-    (Raw.ofMem m).slots.zipIdx.all fun (s, i) =>
-      (Raw.funIds m).contains i || s.base + s.size ≤ p.addr || p.addr + 8 ≤ s.base
+are between `CB`, where the code starts, and the text. -/
+def funsHigh (ctx : Ctx Graph) (CB : Nat) : Bool :=
+  ctx.funPtrs.all fun (_, p) =>
+    CB ≤ p.addr && p.addr + 8 ≤ textBase CB ctx.funcs.length
 
 /-- Check, start up and link a program the frames pass produced, with the
-stack below `top`, the buffers' first `B` bytes in use and the text from
-`TB`: start-up's context, memory and pointer to `main`, and the code.
+stack below `top`, the buffers' first `B` bytes in use and the code from
+`CB`: start-up's context, memory and pointer to `main`, and the code.
 `main` returns to `halt` (by default 0). Fails if a function's trampoline
-would not be clear of the objects (`funsClear`), if the stack pointer
+would not lie at the start of the code (`funsHigh`), if the stack pointer
 starts in the first page or below the platform's floor, where no object
 lies (`Mem.fits`), or if `halt` is not a multiple of 4 below them: the
 proof uses that `main`'s return address lies below all the code. -/
-def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
+def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B CB : Nat)
     (pf : safecc.C.Platform) (halt : Nat := 0) :
     Except String (Ctx Graph × safecc.C.Mem × safecc.C.Pointer × Linked) := do
   match check t prog B pf.frame with
@@ -679,14 +757,14 @@ def linkProgram (t : safecc.Target) (prog : Stk.Program) (top B TB : Nat)
   let (ctx, m, mainPtr) ← match safecc.C.startProgram t prog (Stk.stackPlatform pf top) with
     | .ok r => pure r
     | .error e => throw s!"start-up: {repr e}"
-  if !funsClear ctx m top (safecc.C.Placement.sp top m.slots) then
-    throw "emit: a function's address is not clear of the objects"
+  if !funsHigh ctx CB then
+    throw "emit: a function's address is not at the start of the code"
   if safecc.C.Placement.sp top m.slots < max 4096 pf.floor then
     throw "emit: the stack starts in the first page or below the platform's memory"
   if halt % 4 != 0 || max 4096 pf.floor ≤ halt then
     throw "emit: main's return address is misaligned or not below the platform's memory"
   let base : Nat → Option Nat := fun id => m.slots[id]?.map (·.base)
-  let c ← link t ctx base TB halt
+  let c ← link t ctx base CB halt
   return (ctx, m, mainPtr, c)
 
 /-- The machine at start-up: at `pc`, `main`'s address, with the stack

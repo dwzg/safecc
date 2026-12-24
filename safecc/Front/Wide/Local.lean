@@ -43,7 +43,7 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
     rename_i hf
     simp only [Option.some.injEq, Prod.mk.injEq] at hm
     obtain ⟨rfl, rfl⟩ := hm
-    generalize hb : m'.place m'.slots s s = b at *
+    generalize hb : m'.place .object m'.slots s s = b at *
     generalize haa : (⟨.object, b, s, true, false, false,
       (List.replicate s MemByte.uninit).take s⟩ : Allocation) = a at *
     have hself : (m'.allocs ++ [a])[m'.allocs.length]? = some a := by simp

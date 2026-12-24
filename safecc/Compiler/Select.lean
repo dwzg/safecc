@@ -195,7 +195,7 @@ def instrTemps : Flat.Instr → List Temp
   | .binop d _ _ a b | .cmp d _ _ a b | .ptrCmp d _ a b | .ptrAdd d _ a b | .ptrDiff d _ a b
   | .store d _ a b | .vstore d _ a b | .arithOk d _ _ a b => [d, a, b]
   | .assignOp d _ _ _ _ a old b | .ptrAssignAdd d _ _ a old b => [d, a, old, b]
-  | .call d _ f args => d :: f :: args
+  | .call d _ f args => d :: (f.temps ++ args)
 
 /-- The temporaries a graph instruction mentions. -/
 def temps : Cfg.Instr → List Temp

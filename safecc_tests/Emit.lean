@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Compiler.Pipeline
+import safecc.Compiler.Compile
 import safecc_tests.Volatile
 
 /-!
@@ -24,10 +24,10 @@ on platform `pf`. -/
 def runCode (t : Target) (prog : Program) (pf : Platform) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
-  let pf := { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
-    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
+  let pf := { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, code := cb }
+  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb cb 1000000 pf
 
 #guard match runCode Target.rv64 hello uart with
   | .ok (v, tr) => v == 3 && tr == expectedTrace
@@ -42,7 +42,7 @@ def runCode (t : Target) (prog : Program) (pf : Platform) : Except String (Int �
 def boolFarStore (t : Target) : Option UInt8 :=
   let cfg : Rv.Config :=
     { xlen := t.xlen, code := fun _ => none, platform := { uart with devices := [] }, halt := 0 }
-  let E : Compiler.Emit.Env := ⟨t.dataModel, fun _ => 0, fun _ => 0, 0, 0⟩
+  let E : Compiler.Emit.Env := { dm := t.dataModel, glob := fun _ => 0, fn := fun _ => 0, room := 0 }
   let s0 : Rv.State :=
     ⟨0, fun r => if r.val = 5 then 8192 else if r.val = 6 then 7 else 0, fun _ => 0, []⟩
   match (Compiler.Emit.trOp t.xlen E (.store (.int .bool) 5 4096 6)).foldlM (Rv.exec cfg) s0 with
@@ -69,11 +69,11 @@ def runAt (t : Target) (prog : Program) (top floor : Nat) (vacant : Nat → Bool
     (pf : Platform := {}) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
-  let pf : Platform :=
-    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor }
   let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb
-    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf vacant
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
+  let pf : Platform :=
+    { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor, code := cb }
+  Compiler.Emit.runProgram t fp top (Compiler.Frame.bufEnd fp) fb cb 1000000 pf vacant
 
 def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (hi ≤ a)
 
@@ -120,12 +120,12 @@ def runStartAt (t : Target) (prog : Program) (top floor : Nat) (regs : Rv.Reg �
     (pf : Platform := {}) : Except String (Int × List Event) := do
   let ga ← Compiler.Pipeline.toAgg t prog
   let fp ← Compiler.Frame.trProg t ga
+  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
   let pf : Platform :=
     { pf with frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, floor := floor,
-              halt := floor - 2048 }
-  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
-  Compiler.Emit.runStart t fp top (Compiler.Frame.bufEnd fp) fb
-    (Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)) 1000000 pf (floor - 2048)
+              halt := floor - 2048, code := cb }
+  Compiler.Emit.runStart t fp top (Compiler.Frame.bufEnd fp) fb cb 1000000 pf (floor - 2048)
     (outside floor ramHi) regs
 
 /-- Registers as a reset may leave them. -/
@@ -150,7 +150,7 @@ def garbage : Rv.Reg → Nat := fun r => 0xdeadbeef + 4099 * r.val
 -- `main`'s return address must lie below the platform's memory.
 #guard match Compiler.Pipeline.toAgg Target.rv64 Difftest.gcd.prog >>=
     Compiler.Frame.trProg Target.rv64 with
-  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) { halt := 8192 } 8192 with
+  | .ok fp => match Compiler.Emit.linkProgram Target.rv64 fp top 0 (2 ^ 27) { halt := 8192, code := 2 ^ 27 } 8192 with
     | .ok _ => false
     | .error _ => true
   | .error _ => false
@@ -179,6 +179,64 @@ def farPair (a tgt : Nat) : Option (Int × Int) :=
   match farPair a tgt with
   | some (h, l) => (a : Int) + h * 4096 + l == tgt && decide (-2048 ≤ l) && decide (l < 2048)
   | none => false
+
+/-- The immediates of a call at address `a` of the code at `e` at any
+distance (`Compiler.Emit.callTo`): the return address goes to `ra`. -/
+def farCallPair (a e : Nat) : Option (Int × Int) :=
+  match Compiler.Emit.callTo true e with
+  | [hi, lo] =>
+    match hi (fun _ => 0) a, lo (fun _ => 0) (a + 4) with
+    | .auipc r1 h, .jalr r0 r2 l =>
+      if r1 = Compiler.Emit.ra ∧ r2 = Compiler.Emit.ra ∧ r0 = Compiler.Emit.ra then some (h, l)
+      else none
+    | _, _ => none
+  | _ => none
+
+#guard [(2 ^ 31, 2 ^ 31 + 2 ^ 21 + 2048), (2 ^ 31 + 2 ^ 22, 2 ^ 31 + 4), (2 ^ 31, 2 ^ 31 - 2052)].all
+    fun (a, e) =>
+  match farCallPair a e with
+  | some (h, l) => (a : Int) + h * 4096 + l == e && decide (-2048 ≤ l) && decide (l < 2048)
+  | none => false
+
+/-! ## Calls
+
+A call of a function by its name goes to its code (`jal ra`), one through
+a pointer to the function's address (`jalr ra`, C17 6.5.2.2p1), where its
+trampoline lies: in the code's first bytes, 16 apart, below the text. -/
+
+/-- The calls in the code of a program: those with `jal`, and those with
+`jalr`. -/
+def callsOf (t : Target) (prog : Program) : Option (Nat × Nat) :=
+  match Compiler.compile t prog with
+  | .ok o => some (o.code.text.countP fun i => (match i with | .jal r _ => r == Compiler.Emit.ra | _ => false),
+      o.code.text.countP fun i => (match i with | .jalr r _ _ => r == Compiler.Emit.ra | _ => false))
+  | .error _ => none
+
+open Difftest.DSL in
+/-- `f` calls `g` by its name and through a pointer. -/
+def twoWays : Program := { funs := [
+    fn "g" tInt [("a", tInt)] (ret (add (rd "a" tInt) (i 1))),
+    mainFn [] (ret (add (callF "g" tInt [tInt] [i 1])
+      (.call (.function tInt [tInt] false) (.cond (i 1) (.funcAddr "g") (.funcAddr "g")) [i 2])))] }
+
+#guard callsOf Target.rv64 twoWays == some (1, 1)
+#guard callsOf Target.rv32 twoWays == some (1, 1)
+
+#guard match Compiler.compile Target.rv64 twoWays with
+  | .ok o => o.code.CB == 2 ^ 31 + 2 ^ 25 && o.code.TB == o.code.CB + 32 &&
+      o.code.tramps.map (·.1) == [16, 20, 0, 4].map (o.code.CB + ·)
+  | .error _ => false
+
+/-- Whether the code of a program has an instruction that does nothing: a
+register moved to itself, or a jump to the next instruction. -/
+def idle (t : Target) (prog : Program) : Option Bool :=
+  match Compiler.compile t prog with
+  | .ok o => some (o.code.text.any fun i =>
+      match i with | .opimm .addi d a 0 => d == a | .jal r off => r == Compiler.Emit.zero && off == 4 | _ => false)
+  | .error _ => none
+
+#guard [Difftest.gcd, Difftest.primes, Difftest.gotoLoops].all fun p =>
+  idle Target.rv64 p.prog == some false && idle Target.rv32 p.prog == some false
 
 #guard (Compiler.Emit.goto false 0).length == 1 && Compiler.Emit.gotoLen true == 2
 

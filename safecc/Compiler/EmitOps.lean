@@ -174,10 +174,27 @@ theorem set_get_self (s : State) {r : Reg} (hr : r ≠ 0) : s.set r (s.get r) = 
   funext r'
   by_cases h : r' = r <;> simp [h]
 
+theorem mvTo_simple (d a : Reg) : ∀ i ∈ Emit.mvTo d a, simple i = true := by
+  unfold Emit.mvTo; split <;> simp [simple]
+
+theorem mvTo_noMem (d a : Reg) : ∀ i ∈ Emit.mvTo d a, isMem i = false := by
+  unfold Emit.mvTo; split <;> simp [isMem]
+
+/-- `mvTo` puts `a` in `d`. -/
+theorem mvTo_spec (s : State) {d a : Reg} (hd : d ≠ 0) (ha : s.get a < 2 ^ cfg.xlen) :
+    (Emit.mvTo d a).foldl (sexec cfg) s = s.set d (s.get a) := by
+  unfold Emit.mvTo
+  split
+  · next h => subst h; exact (set_get_self s hd).symm
+  · simp only [List.foldl_cons, List.foldl_nil, sexec, Rv.IOp.eval, Int.add_zero]
+    rw [trunc_natCast, Nat.mod_eq_of_lt ha]
+
 theorem aluImm_simple (X : Nat) (o : AluOp) (d a : Reg) (imm : Int) :
     ∀ i ∈ aluImm X o d a imm, simple i = true := by
   unfold aluImm
   have hl := li_simple X t4 (ofInt X imm)
+  split
+  · simp
   split
   · split
     · simp [simple]
@@ -194,6 +211,8 @@ theorem aluImm_noMem (X : Nat) (o : AluOp) (d a : Reg) (imm : Int) :
     ∀ i ∈ aluImm X o d a imm, isMem i = false := by
   unfold aluImm
   have hl := li_noMem X t4 (ofInt X imm)
+  split
+  · simp
   split
   · split
     · simp [isMem]
@@ -212,7 +231,7 @@ theorem addSp_noMem (X : Nat) (n : Int) : ∀ i ∈ Emit.addSp X n, isMem i = fa
 theorem t4_ne_zero : t4 ≠ 0 := by decide
 
 /-- `alui` puts the operation's result in `d`, and may change `t4`. -/
-theorem aluImm_spec (hX : 12 ≤ cfg.xlen) (o : AluOp) {d a : Reg} (ha : a ≠ t4)
+theorem aluImm_spec (hX : 12 ≤ cfg.xlen) (o : AluOp) {d a : Reg} (hd : d ≠ 0) (ha : a ≠ t4)
     (imm : Int) (s : State) (hav : s.get a < 2 ^ cfg.xlen) :
     ∃ v, (aluImm cfg.xlen o d a imm).foldl (sexec cfg) s =
       (s.set t4 v).set d (o.eval cfg.xlen (s.get a) (ofInt cfg.xlen imm)) := by
@@ -225,6 +244,17 @@ theorem aluImm_spec (hX : 12 ≤ cfg.xlen) (o : AluOp) {d a : Reg} (ha : a ≠ t
     rw [St.get_set_ne ha, St.get_set_same t4_ne_zero, Nat.mod_eq_of_lt (ofInt_lt _ _),
       rop_eval (by omega) hav (ofInt_lt _ _)]
   unfold aluImm
+  split
+  · next h =>
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    refine ⟨s.get t4, ?_⟩
+    rw [set_get_self s t4_ne_zero]
+    have e : AluOp.eval cfg.xlen .add (s.get d) (ofInt cfg.xlen 0) = s.get d := by
+      have h0 : ofInt cfg.xlen 0 = 0 := by simp [ofInt]
+      show (s.get d + ofInt cfg.xlen 0) % 2 ^ cfg.xlen = _
+      rw [h0, Nat.add_zero, Nat.mod_eq_of_lt hav]
+    rw [e]
+    exact (set_get_self s hd).symm
   split
   · next io hio =>
     split
@@ -285,7 +315,7 @@ theorem extend_simple (X : Nat) (d a : Reg) (sg : Bool) (w : Nat) :
   split
   · simp [simple]
   · split
-    · simp [simple]
+    · exact mvTo_simple _ _
     · intro i hi
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
       rcases hi with rfl | rfl <;> rfl
@@ -296,7 +326,7 @@ theorem extend_noMem (X : Nat) (d a : Reg) (sg : Bool) (w : Nat) :
   split
   · simp [isMem]
   · split
-    · simp [isMem]
+    · exact mvTo_noMem _ _
     · intro i hi
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at hi
       rcases hi with rfl | rfl <;> rfl
@@ -315,8 +345,7 @@ theorem extend_spec {d a : Reg} (hd : d ≠ 0) (sg : Bool) (w : Nat) (s : State)
   · next hw0 =>
     split
     · next hwX =>
-      simp only [List.foldl_cons, List.foldl_nil, sexec, Rv.IOp.eval, Int.add_zero]
-      rw [trunc_natCast, Nat.mod_eq_of_lt hav]
+      rw [mvTo_spec cfg s hd hav]
       congr 1
       have hle : 2 ^ cfg.xlen ≤ 2 ^ w := Nat.pow_le_pow_right (by decide) hwX
       cases sg

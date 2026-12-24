@@ -110,8 +110,11 @@ theorem trInstr_length (L : Lay) (i : Instr) : (trInstr L i).length ≤ 4 := by
     cases o with
     | mv d a => simp only [trInstr]; split <;> (try split) <;> simp
     | call d fty f args =>
-      have := readLoc_length L f t5
-      simp only [trInstr, List.length_append, List.length_singleton]; omega
+      cases f with
+      | tmp f =>
+        have := readLoc_length L f t5
+        simp only [trInstr, List.length_append, List.length_singleton]; omega
+      | fn g => simp [trInstr]
     | _ => simp only [trInstr]; exact trOp_length L _ _
   | cond t =>
     have := readLoc_length L t t5

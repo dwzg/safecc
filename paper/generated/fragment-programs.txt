@@ -13,6 +13,7 @@ tests/Run/compound_literal_lists.c
 tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
+tests/Run/exit_negative.c
 tests/Run/float_ops.c
 tests/Run/function_compare.c
 tests/Run/init_nested.c

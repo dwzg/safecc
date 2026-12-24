@@ -426,13 +426,13 @@ pass 9 (as `EmitProof.emit_correct_fetch` and `EmitProof.start_correct`
 show of the RISC-V machines): `L` then behaves as the C program, seen
 through its device events. -/
 theorem toRv_of {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {H : Nat} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
@@ -479,17 +479,17 @@ as its trace, the C program's accesses to devices (§5.1.2.3p6); it runs
 forever exactly when the C program does; and its traces are the prefixes
 of the C program's device events. -/
 theorem toRv_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m)) :
@@ -519,18 +519,18 @@ conclusions of `toRv_correct` hold from that state: the machine reaches
 status in `a0` (§5.1.2.2.3) and its accesses to devices as the trace
 (§5.1.2.3p6). -/
 theorem toRv_start_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} {is : List Rv.Instr}
     (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
@@ -566,21 +566,21 @@ the exit code, where it halts, exactly when the C program terminates,
 with its exit status in `a0` (§5.1.2.2.3) and its accesses to devices as
 the trace (§5.1.2.3p6). -/
 theorem toRv_elf_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
     {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
     (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) :
@@ -609,21 +609,21 @@ accesses to devices as the trace (§5.1.2.3p6); it runs forever exactly
 when the C program does; and its traces are the prefixes of the C
 program's device events. -/
 theorem toRv_elf_exit_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
-    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB TB : Nat}
+    {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
     {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
     {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
     (hagg : Agg.trProg t prog'' = .ok progA) (hfr : Frame.trProg t progA = .ok progF)
-    (hl : Emit.linkProgram t progF top B TB pf H = .ok (ctx', m', p', c))
+    (hl : Emit.linkProgram t progF top B CB pf H = .ok (ctx', m', p', c))
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
-    (htb : FB + 2 * pf.frameRoom ≤ TB)
+    (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
     (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
-    (hV : ∀ a, V a = false → lo ≤ a ∧ a < TB + 4 * c.text.length)
+    (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
     (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) :

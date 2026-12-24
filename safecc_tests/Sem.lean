@@ -6133,6 +6133,14 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 #guard lobjsOf "struct s { int f : 9; } v; int i; int main(void) { v.f = 1; return 0; }" == some [("v", false), ("i", false)]
 #guard lobjsOf "struct s { int f; } v[2]; int i; int main(void) { v[i].f = 1; return 0; }" == some [("v", false), ("i", false)]
 
+-- `restrict` on a type that is no pointer type (§6.7.3p2); on one that a typedef
+-- name names
+#guard bothReject "int main(void) { int restrict x = 1; return x; }"
+#guard bothReject "int f(const char restrict c) { return c; } int main(void) { return f(0); }"
+#guard bothReject "struct s { restrict struct s *p; }; int main(void) { return 0; }"
+#guard bothReject "int main(void) { return (int)(restrict unsigned)1; }"
+#guard coreRunF "typedef int *ip; int f(restrict ip p) { return *p; } int main(void) { int x = 4; ip restrict q = &x; return f(q); }" == some 4
+
 -- `*p++ op= e` and `a[i++] op= e`: the lvalue is evaluated once
 #guard inRun "double y[3] = {1, 2, 3}, x[3] = {10, 20, 30}; int main(void) { double *p = y; const double *q = x; int n = 3; while (n--) *p++ += 0.5 * *q++; return (int)(y[0] + y[1] * 10 + y[2] * 100) + (p == y + 3) + (q == x + 3); }" 1928
 #guard inRun "float a[3] = {1, 2, 3}; int main(void) { int i = 0; a[i++] *= 2.0; a[i++] -= 1; a[i--] /= 2; return i * 1000 + (int)(a[0] * 100 + a[1] * 10 + a[2] * 2); }" 1213

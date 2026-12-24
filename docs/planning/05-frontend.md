@@ -265,6 +265,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      object the structure lies in (a union with room for them, an array
      of characters); the interpreter checks accesses against that
      object. The constraints of §6.7.2.1p3 and p18 are checked.
+   - *`restrict`* (§6.7.3p8) changes nothing: a translator may ignore it
+     (§6.7.3.1p6). On a type that the specifiers give without a typedef
+     name, which is no pointer type, the parser rejects it (§6.7.3p2).
+     Open: a typedef name of a type that is no pointer type, and a pointer
+     to a function, are accepted.
    - *Array parameters* (§6.7.6.3p7). The type qualifiers in the
      outermost array declarator of a parameter qualify the pointer it
      becomes; `static` there is a promise of elements, which is not

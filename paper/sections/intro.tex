@@ -26,8 +26,8 @@ faithful to C is a separate question.
 
 safecc is a compiler for a stated fragment of C17 \citep{std:c17} to
 RV64 and RV32 executables \citep{own:safecc}. It is written in Lean~4,
-and its proofs are checked by Lean. Its theorem from source to binary,
-\lean{elabUnit_compile_exit_init}, says this, informally:
+and its proofs are checked by Lean. Its theorem from source to binary
+(\cref{fig:headline}) says this, informally:
 
 \begin{quote}
 Let a translation unit be in the proved fragment, and let the front end
@@ -41,6 +41,8 @@ makes on the RISC-V machine model never fails, ends by calling
 \lean{exit} with status $v$ and with the program's accesses to devices as
 its trace, has no other behaviour, and does not run forever.
 \end{quote}
+That \lean{main} returns $v$ can be computed, by an evaluator of that semantics
+which is proved sound (\lean{runSource_exit}, \cref{sec:headline}).
 
 \Cref{sec:overview} carries one program through every stage.
 \Cref{fig:headline} gives the Lean statement. The theorem rests on
@@ -113,7 +115,8 @@ paper that such checks matter.
   \runOrdinaryInside{} do; these programs guided the extension of the
   fragment, so that count does not predict others. Of \heldAll{} programs written
   without knowledge of the fragment, \heldFirstInside{} were inside when
-  first measured (\cref{sec:fragment}).
+  first measured, and later, of \heldTwoAll{} others,
+  \heldTwoFirstInside{} (\cref{sec:fragment}).
 \item \emph{Not all executions.} The source-level theorems speak of
   executions in which \lean{main} returns. They say nothing of a source
   program that diverges or has undefined behaviour. The front end is

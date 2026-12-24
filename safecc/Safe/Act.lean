@@ -666,7 +666,7 @@ theorem alloc_limit {m m' : Mem} {kind : AllocKind} {s al : Nat} {ro : Bool} {in
     refine ⟨rfl, _, rfl, ?_⟩
     simp only [Mem.fits, Bool.and_eq_true, decide_eq_true_eq] at hf
     have := hf.1.2
-    show m.place m.slots (max s 1) (max al 1) + max s 1 < m.limit
+    show m.place _ m.slots (max s 1) (max al 1) + max s 1 < m.limit
     omega
   · cases h
 

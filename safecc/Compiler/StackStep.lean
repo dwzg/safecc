@@ -145,22 +145,23 @@ theorem chain_prefix {q : Nat} {bs : List Blk} : ∀ {cs : List Blk}, Chain q (b
 start-up's slots, and the automatic objects between the stack pointer and
 start-up's. -/
 abbrev TM (top : Nat) (S0 : List Slot) (M : Raw.Mem) : Raw.Mem :=
-  withSP M S0 (Placement.stack top) (Placement.sp top M.slots) (Placement.sp top S0)
+  withSP M S0 M.place (Placement.sp top M.slots) (Placement.sp top S0)
 
 /-- The stack-pointer machine's memory after a change of the slots that
 moves the stack pointer to `lo`. -/
 theorem tm_only {top : Nat} {S0 : List Slot} {M M1 : Raw.Mem} (h : Only M M1) {lo : Nat}
     (he : Placement.sp top M1.slots = lo) :
     { TM top S0 M with autoLo := lo } = TM top S0 M1 := by
-  show withSP M S0 (Placement.stack top) lo (Placement.sp top S0) = _
+  show withSP M S0 M.place lo (Placement.sp top S0) = _
   rw [he.symm, h]
 
 theorem tm_slots {top : Nat} {S0 : List Slot} {M M1 : Raw.Mem}
     (h : M1 = withSP M1 M.slots M.place M.autoLo M.autoHi M.funs) :
-    withSP M1 S0 (Placement.stack top) (Placement.sp top M.slots) (Placement.sp top S0) =
+    withSP M1 S0 M.place (Placement.sp top M.slots) (Placement.sp top S0) =
       TM top S0 M1 := by
   have e : M1.slots = M.slots := by rw [h]
-  rw [TM, e]
+  have e' : M1.place = M.place := by rw [h]
+  rw [TM, e, e']
 
 /-! ## Layouts -/
 
@@ -197,7 +198,7 @@ variable {sz} {ctx : Ctx Graph} {top : Nat} {S0 : List Slot}
 /-- What a step leads to: related states and memories. -/
 def Next (top : Nat) (S0 : List Slot) (s' : Raw.State) (M' : Raw.Mem) (S' : Stk.State) : Prop :=
   ∃ bs', SS sz (Placement.sp top S0) s' S' bs' ∧ Good top S0 M' bs' ∧
-    M'.place = Placement.stack top
+    ∃ code, M'.place = Placement.stack top code
 
 /-- An operation other than a call. -/
 theorem step_op {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Activation}
@@ -210,7 +211,7 @@ theorem step_op {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Acti
     (hsc : a.scopes.map (·.2) = L.scopes.map (fun s => emap E s.2))
     (hdep : L.depth ≤ E) (hwf : LW L) (hr : RG R R' (E - L.depth))
     (hg : Good top S0 M (bs ++ frameBlocks E a.params a.scopes L.scopes L.depth))
-    (hp : M.place = Placement.stack top)
+    (hp : ∃ code, M.place = Placement.stack top code)
     (hsp : ∀ t ∈ Allocate.Instr.temps (.op o s), t ≠ Stk.sp)
     (hla : ∀ d x, o = .la d x → a.env.lookup x = none)
     (h : (Raw.Op.eval ctx a.env (Raw.view R a.slots) o >>= fun v =>
@@ -247,7 +248,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
     (hfr : FR sz (Placement.sp top S0) bs stk STK) (hE : topOf (Placement.sp top S0) bs = E)
     (ha : AR sz E a A L) (hr : RG R R' (E - L.depth))
     (hg : Good top S0 M (bs ++ frameBlocks E a.params a.scopes L.scopes L.depth))
-    (hp : M.place = Placement.stack top)
+    (hp : ∃ code, M.place = Placement.stack top code)
     (h : Raw.step ctx (.run a R stk) M = .ok (s', M')) :
     ∃ S', Stk.step (tctx sz ctx) (.run A R' STK) (TM top S0 M) =
       .ok (S', TM top S0 M') ∧ Next (sz := sz) top S0 s' M' S' := by
@@ -295,10 +296,18 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
       cases o with
       | call d fty f args =>
         dsimp only [Stack.trInstr] at h ⊢
+        obtain ⟨fv, M1, h1, h⟩ := rbind_ok h
         obtain ⟨e1, e2⟩ := rpure_ok h
         subst e1 e2
-        rw [view_rg hr _ (hsp f (by simp [Allocate.Instr.temps, Allocate.Instr.uses,
-          Allocate.Op.uses]))]
+        obtain ⟨rfl, hfv⟩ := Raw.callee_ok ctx h1
+        have h1' : Raw.callee (tctx sz ctx) (Raw.view R' a.slots) f (TM top S0 M') =
+            .ok (fv, TM top S0 M') := by
+          have e := Raw.callee_congr ctx (ctx' := tctx sz ctx) rfl (r := Raw.view R a.slots)
+            (r' := Raw.view R' a.slots) (f := f) fun t ht => view_rg hr _ (hsp t (by
+              simp [Allocate.Instr.temps, Allocate.Instr.uses, Allocate.Op.uses, ht]))
+          rw [e]
+          exact hfv _
+        rw [rbind_of h1']
         refine ⟨_, rfl, _, .call (.cons hfr hE ⟨rfl, hok, rfl, hl', rfl, henv, hsc, hdep, hwf⟩)
           ?_, hg, hp⟩
         rw [top_frame]
@@ -406,7 +415,7 @@ theorem step_run {bs : List Blk} {stk : List Raw.Activation} {STK : List Stk.Act
         ⟨rfl, hok, rfl, hl', rfl, i1, by simp [Stack.Lay.enter, hsc, henv], i3, w1⟩
       have hsp' : Placement.sp top M'.slots = E - (L.enter sz decls).depth := by
         rw [good_sp hg2, top_frame]
-      have hp' : M'.place = Placement.stack top := by rw [i6]; exact hp
+      have hp' : ∃ code, M'.place = Placement.stack top code := by rw [i6]; exact hp
       by_cases hn : (L.enter sz decls).depth - L.depth = 0
       · simp only [hn, ↓reduceIte]
         rw [rbind_of (free_eq hr.2 (by show _ < 2 ^ Raw.xlen ctx; omega) _)]

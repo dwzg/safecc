@@ -363,8 +363,13 @@ def restoreMs (g : Graph) : List (Nat × Nat) :=
   (saved g).zipIdx.map fun p => (p.1, saveSlot g p.2)
 
 /-- The arguments and the called function, to their staging slots. -/
-def stageMs (g : Graph) (f : Nat) (args : List Nat) : List (Nat × Nat) :=
-  args.zipIdx.map (fun p => (stageSlot g p.2, p.1)) ++ [(stageSlot g args.length, f)]
+def stageMs (g : Graph) (f : Flat.Callee) (args : List Nat) : List (Nat × Nat) :=
+  args.zipIdx.map (fun p => (stageSlot g p.2, p.1)) ++
+    f.temps.map fun l => (stageSlot g args.length, l)
+
+/-- The arguments, to the argument registers. -/
+def directMs (args : List Nat) : List (Nat × Nat) :=
+  args.zipIdx.map fun p => (Abi.argReg p.2, p.1)
 
 /-- The staged arguments, to the argument registers. -/
 def argMs (g : Graph) (n : Nat) : List (Nat × Nat) :=
@@ -375,11 +380,6 @@ theorem saveOps_eq (g : Graph) : saveOps g = (saveMs g).map mvOp := by
 
 theorem restoreOps_eq (g : Graph) : restoreOps g = (restoreMs g).map mvOp := by
   simp [restoreOps, restoreMs, mvOp, List.map_map, Function.comp_def]
-
-theorem callOps_eq (g : Graph) (d : Nat) (fty : CType) (f : Nat) (args : List Nat) :
-    callOps g d fty f args = (stageMs g f args ++ argMs g args.length).map mvOp ++
-      [.call (Abi.argReg 0) fty (stageSlot g args.length) [], .mv d (Abi.argReg 0)] := by
-  simp [callOps, stageMs, argMs, mvOp, List.map_map, Function.comp_def]
 
 theorem mem_zipIdx_map {α β : Type} {l : List α} {f : α × Nat → β} {q : β}
     (h : q ∈ l.zipIdx.map f) : ∃ j, ∃ hj : j < l.length, q = f (l[j], j) := by
@@ -446,61 +446,66 @@ theorem restore_other (g : Graph) (rs : Regs × Regs) {l : Nat} (hl : l ∉ save
   exact hl (e ▸ List.getElem_mem h1)
 
 section Stage
-variable (g : Graph) (f : Nat) (args : List Nat) (rs : Regs × Regs)
-  (hm : ∀ u, (u = f ∨ u ∈ args) → u < slotBase g)
+variable (g : Graph) (f : Flat.Callee) (args : List Nat) (rs : Regs × Regs)
+  (hm : ∀ u, (u ∈ f.temps ∨ u ∈ args) → u < slotBase g)
+
+theorem mem_stage {q : Nat × Nat} (hq : q ∈ stageMs g f args) :
+    (∃ j, ∃ hj : j < args.length, q = (stageSlot g j, args[j])) ∨
+      ∃ l ∈ f.temps, q = (stageSlot g args.length, l) := by
+  rcases List.mem_append.1 hq with hq | hq
+  · obtain ⟨j, hj, rfl⟩ := mem_zipIdx_map hq
+    exact .inl ⟨j, hj, rfl⟩
+  · obtain ⟨l, hl, rfl⟩ := List.mem_map.1 hq
+    exact .inr ⟨l, hl, rfl⟩
+
+theorem temps_single {f : Flat.Callee} {l l' : Nat} (h : l ∈ f.temps) (h' : l' ∈ f.temps) :
+    l = l' := by
+  cases f with
+  | tmp t => rw [List.mem_singleton.1 h, List.mem_singleton.1 h']
+  | fn g => cases h
+
 include hm
 
 theorem stage_dis : ∀ p ∈ stageMs g f args, ∀ q ∈ stageMs g f args, p.2 ≠ q.1 := by
-  have hs : ∀ q ∈ stageMs g f args, slotBase g ≤ q.1 := by
-    intro q hq
-    rcases List.mem_append.1 hq with hq | hq
-    · obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hq
-      simp only [stageSlot]; omega
-    · rw [List.mem_singleton.1 hq]; simp only [stageSlot]; omega
   intro p hp q hq
-  have := hs q hq
-  rcases List.mem_append.1 hp with hp | hp
-  · obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hp
-    have := hm _ (.inr (List.getElem_mem h1))
-    dsimp only; omega
-  · rw [List.mem_singleton.1 hp]
-    have := hm f (.inl rfl)
-    dsimp only; omega
+  have h1 : slotBase g ≤ q.1 := by
+    rcases mem_stage g f args hq with ⟨j, hj, rfl⟩ | ⟨l, hl, rfl⟩ <;> simp only [stageSlot] <;> omega
+  have h2 : p.2 < slotBase g := by
+    rcases mem_stage g f args hp with ⟨j, hj, rfl⟩ | ⟨l, hl, rfl⟩
+    · exact hm _ (.inr (List.getElem_mem hj))
+    · exact hm _ (.inl hl)
+  omega
 
 theorem stage_arg {i : Nat} (hi : i < args.length) :
     vw (execMv (stageMs g f args) rs) (stageSlot g i) = vw rs args[i] := by
   refine execMv_hit _ rs _ _ (List.mem_append_left _
     (zipIdx_map_mem (fun p => (stageSlot g p.2, p.1)) hi)) (stage_dis g f args hm) ?_
   intro q hq e
-  rcases List.mem_append.1 hq with hq | hq
-  · obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hq
-    simp only [stageSlot] at e
-    have : j1 = i := by omega
+  rcases mem_stage g f args hq with ⟨j, hj, rfl⟩ | ⟨l, hl, rfl⟩
+  · simp only [stageSlot] at e
+    have : j = i := by omega
     subst this
     rfl
-  · rw [List.mem_singleton.1 hq] at e
-    simp only [stageSlot] at e
+  · simp only [stageSlot] at e
     omega
 
-theorem stage_f : vw (execMv (stageMs g f args) rs) (stageSlot g args.length) = vw rs f := by
-  refine execMv_hit _ rs _ _ (List.mem_append_right _ (List.mem_singleton_self _))
+theorem stage_f {l : Nat} (hl : l ∈ f.temps) :
+    vw (execMv (stageMs g f args) rs) (stageSlot g args.length) = vw rs l := by
+  refine execMv_hit _ rs _ _ (List.mem_append_right _ (List.mem_map.2 ⟨l, hl, rfl⟩))
     (stage_dis g f args hm) ?_
   intro q hq e
-  rcases List.mem_append.1 hq with hq | hq
-  · obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hq
-    simp only [stageSlot] at e
+  rcases mem_stage g f args hq with ⟨j, hj, rfl⟩ | ⟨l', hl', rfl⟩
+  · simp only [stageSlot] at e
     omega
-  · rw [List.mem_singleton.1 hq]
+  · rw [temps_single hl hl']
 
 end Stage
 
-theorem stage_other (g : Graph) (f : Nat) (args : List Nat) (rs : Regs × Regs) {l : Nat}
+theorem stage_other (g : Graph) (f : Flat.Callee) (args : List Nat) (rs : Regs × Regs) {l : Nat}
     (hl : l < slotBase g + 12) : vw (execMv (stageMs g f args) rs) l = vw rs l := by
   refine execMv_other _ rs l fun q hq => ?_
-  rcases List.mem_append.1 hq with hq | hq
-  · obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hq
-    simp only [stageSlot, calleeRegs_length]; omega
-  · rw [List.mem_singleton.1 hq]; simp only [stageSlot, calleeRegs_length]; omega
+  rcases mem_stage g f args hq with ⟨j, hj, rfl⟩ | ⟨l', hl', rfl⟩ <;>
+    simp only [stageSlot, calleeRegs_length] <;> omega
 
 theorem arg_hit (g : Graph) {n : Nat} (hn : n ≤ 8) (rs : Regs × Regs) {i : Nat} (hi : i < n) :
     vw (execMv (argMs g n) rs) (Abi.argReg i) = vw rs (stageSlot g i) := by
@@ -524,6 +529,63 @@ theorem arg_other (g : Graph) (n : Nat) (rs : Regs × Regs) {l : Nat}
   refine execMv_other _ rs l fun q hq e => ?_
   obtain ⟨j1, h1, rfl⟩ := List.mem_map.1 hq
   exact hl j1 (List.mem_range.1 h1) e.symm
+
+/-- What the copies of a call do (`callOps`): they put the arguments in the
+argument registers and the called pointer where the call takes it from,
+and leave every location but those registers and the staging slots. -/
+theorem callOps_spec (g : Graph) (d : Nat) (fty : CType) (f : Flat.Callee) (args : List Nat)
+    (hn : args.length ≤ 8) (hm : ∀ u, (u ∈ f.temps ∨ u ∈ args) → u < slotBase g) :
+    ∃ ms f', callOps g d fty f args =
+        ms.map mvOp ++ [.call (Abi.argReg 0) fty f' [], .mv d (Abi.argReg 0)] ∧
+      (∀ rs i (hi : i < args.length), vw (execMv ms rs) (Abi.argReg i) = vw rs args[i]) ∧
+      ((∃ h, f = .fn h ∧ f' = .fn h) ∨
+        ∃ l l', f = .tmp l ∧ f' = .tmp l' ∧ ∀ rs, vw (execMv ms rs) l' = vw rs l) ∧
+      ∀ rs l, (∀ i < args.length, l ≠ Abi.argReg i) → l < slotBase g + 12 →
+        vw (execMv ms rs) l = vw rs l := by
+  have h32 := le_slotBase g
+  by_cases hd : direct f args = true
+  · -- straight to the argument registers
+    have hds : ∀ u, (u ∈ f.temps ∨ u ∈ args) → ∀ i < args.length, u ≠ Abi.argReg i := by
+      intro u hu i hi e
+      have := List.all_eq_true.1 hd u (List.mem_append.2 hu)
+      have e : u = 10 + i := e
+      subst e
+      simp at this
+      omega
+    have hoth : ∀ rs l, (∀ i < args.length, l ≠ Abi.argReg i) →
+        vw (execMv (directMs args) rs) l = vw rs l := fun rs l hl => by
+      refine execMv_other _ rs l fun q hq e => ?_
+      obtain ⟨j, hj, rfl⟩ := mem_zipIdx_map hq
+      exact hl j hj e.symm
+    refine ⟨directMs args, f, ?_, fun rs i hi => ?_, ?_, fun rs l hl _ => hoth rs l hl⟩
+    · simp [callOps, hd, directMs, mvOp, List.map_map, Function.comp_def]
+    · refine execMv_hit _ rs _ _ (zipIdx_map_mem (fun p => (Abi.argReg p.2, p.1)) hi) ?_ ?_
+      · intro p hp q hq
+        obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hp
+        obtain ⟨j2, h2, rfl⟩ := mem_zipIdx_map hq
+        exact hds _ (.inr (List.getElem_mem h1)) j2 h2
+      · intro q hq e
+        obtain ⟨j1, h1, rfl⟩ := mem_zipIdx_map hq
+        simp only [Abi.argReg] at e
+        have : j1 = i := by omega
+        subst this
+        rfl
+    · cases f with
+      | fn h => exact .inl ⟨h, rfl, rfl⟩
+      | tmp l => exact .inr ⟨l, l, rfl, rfl, fun rs =>
+          hoth rs l (hds l (.inl (List.mem_singleton_self l)))⟩
+  · -- through the staging slots
+    refine ⟨stageMs g f args ++ argMs g args.length, f.map fun _ => stageSlot g args.length,
+      ?_, fun rs i hi => ?_, ?_, fun rs l hl hb => ?_⟩
+    · simp [callOps, hd, stageMs, argMs, mvOp, List.map_map, Function.comp_def]
+    · rw [execMv_append, arg_hit _ hn _ hi, stage_arg _ _ _ _ hm hi]
+    · cases f with
+      | fn h => exact .inl ⟨h, rfl, rfl⟩
+      | tmp l =>
+        refine .inr ⟨l, _, rfl, rfl, fun rs => ?_⟩
+        rw [execMv_append, arg_other _ _ _ (fun i _ => by simp only [stageSlot, Abi.argReg]; omega),
+          stage_f _ _ _ _ hm (List.mem_singleton_self l)]
+    · rw [execMv_append, arg_other _ _ _ hl, stage_other _ _ _ _ hb]
 
 /-- A location that a call keeps is no argument register. -/
 theorem ne_argReg {l n : Nat} (hn : n ≤ 8) (hl : l < 32 → Loc.callerSaved l = false) :

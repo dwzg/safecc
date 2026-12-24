@@ -86,7 +86,7 @@ def Op.uses : Op → List Temp
   | .mv _ a | .alui _ _ a _ | .ext _ a .. | .toInt _ a | .toPtr _ a | .load _ _ a _
   | .vload _ _ a => [a]
   | .alu _ _ a b | .store _ a _ b | .vstore _ a b => [a, b]
-  | .call _ _ f args => f :: args
+  | .call _ _ f args => f.temps ++ args
 
 /-- Whether an operation is a move from `u`. -/
 def Op.isMoveFrom (u : Temp) : Op → Bool
@@ -294,7 +294,7 @@ def Op.rename (φ : Temp → Loc) : Op → Op
   | .store t a off b => .store t (φ a) off (φ b)
   | .vload d k a => .vload (φ d) k (φ a)
   | .vstore k a b => .vstore k (φ a) (φ b)
-  | .call d fty f args => .call (φ d) fty (φ f) (args.map φ)
+  | .call d fty f args => .call (φ d) fty (f.map φ) (args.map φ)
 
 def Instr.rename (φ : Temp → Loc) : Instr → Instr
   | .jump k s => .jump k s

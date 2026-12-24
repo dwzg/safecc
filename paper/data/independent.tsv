@@ -4,3 +4,5 @@
 # scripts/paper-numbers.sh.
 # commit	date	locked theorems	theorems checked	checker
 5b34e4d	2026-12-23	57	20157	0.4.17
+0ebe76f	2026-12-23	60	20291	0.4.17
+ac6512e	2026-12-24	75	20618	0.4.17

@@ -128,7 +128,7 @@ for f in cfiles:
     d = f.split("/")[1]
     dirs[d] = dirs.get(d, 0) + 1
 for d, n in sorted(dirs.items()):
-    m(f"tests{d}", fmt(n))
+    m("tests" + d.replace("2", "Two"), fmt(n))  # no digits in a macro
 m("testsAll", fmt(len(cfiles)))
 guards = 0
 for f in lean:
@@ -183,6 +183,17 @@ m("indepDate", idate)
 m("indepLocked", ilocked)
 m("indepThms", fmt(int(ithms)))
 m("indepVersion", iver)
+surf = [l.rstrip("\n").split("\t") for l in open("paper/data/surface.tsv", encoding="utf-8")
+        if l.startswith("tests/")]
+surf = [r for r in surf if r[1] == "rv64"]
+apart = [r for r in surf if r[0].startswith("tests/Surface/apart/")]
+surf = [r for r in surf if r not in apart]
+if any(r[2] not in ("ok", "known", "slow", "outside") for r in surf + apart):
+    sys.exit("paper-numbers: paper/data/surface.tsv has a difference that is not listed")
+m("surfAll", fmt(len(surf)))
+m("surfApart", fmt(len(apart)))
+for k, n in (("ok", "Agree"), ("known", "Differ"), ("slow", "Slow"), ("outside", "Outside")):
+    m("surf" + n, fmt(sum(1 for r in surf if r[2] == k)))
 hows = [l.split("\t")[1] for l in open("paper/data/faults.tsv", encoding="utf-8") if not l.startswith("#")]
 if set(hows) != {"proof", "planning", "compare", "unknown"}:
     sys.exit(f"paper-numbers: paper/data/faults.tsv has the kinds {sorted(set(hows))}")
@@ -288,6 +299,12 @@ if len(held) != len([f for f in cfiles if f.startswith("tests/Heldout/")]):
     sys.exit("paper-numbers: paper/data/heldout-first.tsv does not match tests/Heldout")
 m("heldAll", fmt(len(held)))
 m("heldFirstInside", fmt(sum(1 for r in held if r[2] == "inside")))
+held2 = [l.rstrip("\n").split("\t") for l in open("paper/data/heldout2-first.tsv", encoding="utf-8")
+         if l.startswith("tests/")]
+if len(held2) != len([f for f in cfiles if f.startswith("tests/Heldout2/")]):
+    sys.exit("paper-numbers: paper/data/heldout2-first.tsv does not match tests/Heldout2")
+m("heldTwoAll", fmt(len(held2)))
+m("heldTwoFirstInside", fmt(sum(1 for r in held2 if r[2] == "inside")))
 
 desc = {
     ".": "feature tests, defined behaviour",

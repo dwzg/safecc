@@ -276,7 +276,7 @@ theorem mentions_temp {g : Graph} {n : Nat} {i : Instr} (hi : g.code[n]? = some 
     (hl : l ∈ Allocate.Instr.temps i) : Mentions g l := ⟨n, i, hi, hl⟩
 
 theorem call_args_le {g : Graph} (hok : bodyOk g = true) {n : Nat} {d : Loc} {fty : safecc.C.CType}
-    {f : Loc} {args : List Loc} {s : Nat} (hi : g.code[n]? = some (.op (.call d fty f args) s)) :
+    {f : Flat.Callee} {args : List Loc} {s : Nat} (hi : g.code[n]? = some (.op (.call d fty f args) s)) :
     args.length ≤ 8 := by
   unfold bodyOk at hok
   rw [Array.all_eq_true] at hok
