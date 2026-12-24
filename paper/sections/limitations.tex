@@ -46,7 +46,8 @@ and the limits found while writing this paper.
 
 \paragraph{The machine.}
 \begin{itemize}
-\item The Sail bridge on RV32 (item~8), and for Linux user mode.
+\item The Sail bridge for Linux user mode, and for programs that access
+  devices from the source on (now from the core program).
 \item The source-level theorems of the safe profile hold for the
   layout's own device input only; \lean{compileChecked_correct} has no
   version for every input.

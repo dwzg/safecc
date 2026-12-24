@@ -65,10 +65,10 @@ The lowering of 64-bit integers on RV32 & Proved for the compiler
   use of pointers (\cref{sec:wide}). With \lean{--checked} and
   \lean{--safe} (\lean{Front.Wide.Checked}) unproved: there the theorems
   start from the program after it. Differential tests only.\\
-\lean{safecc.Rv} on RV32 and in Linux user mode & Tied to the Sail
-  model only for RV64 on bare metal in machine mode, from reset to the
-  final environment call (\lean{SailBridge.compiled_elf_exit}). For
-  RV32, and for the Linux process the end-to-end theorem speaks of, it is
+\lean{safecc.Rv} in Linux user mode & Tied to the Sail
+  model on bare metal in machine mode, for both targets, from reset to the
+  final environment call (\lean{SailBridge.runSource_sail}). For
+  the Linux process that \lean{runSource_exit} speaks of, it is
   our model, checked by QEMU runs.\\
 The Sail RISC-V model & The reference for the bridge, and the official
   formal model of RISC-V. Assumed to match the hardware.\\
