@@ -199,9 +199,10 @@ def isNullConst (v : EV) : E Bool := do
   return iceExpr v.e && (← intConstOf v) == some 0
 
 /-- A new object of the current function for a value the elaborator has
-to keep: declared in the innermost block. -/
+to keep: declared in the innermost block. Its name is one that a program may
+not use (§7.1.3p1), so that the safe profile knows it (`Safe.ownName`). -/
 def tempVar (t : CType) : E Ident := do
-  let c ← localName "tmp"
+  let c ← localName "__safecc_tmp"
   let s ← get
   match s.blocks with
   | b :: bs => set { s with blocks := (b ++ [(c, t)]) :: bs }

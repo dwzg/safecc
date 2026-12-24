@@ -55,7 +55,8 @@ static unsigned part(struct dev *p, int i)
 	p->ctrl.next = 300;
 	p->tab[i].next = p->ctrl.next + 1;
 	p->tab[p->at].wide--;
-	p->tab[i].w = p->tab[i + 1].w = 5;
+	p->tab[i + 1].w = 5;
+	p->tab[i].w = p->tab[i + 1].w;
 	return p->tab[i].next + p->tab[p->at].wide;
 }
 
