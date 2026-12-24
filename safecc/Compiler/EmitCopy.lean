@@ -5,9 +5,10 @@ import safecc.Compiler.EmitCtl
 # Pass 10, emit: copies
 
 A `copy` (§6.5.16.1p2: assignment of a structure; §6.7.9p13: its
-initialisation) moves `n` bytes one at a time through `t4`, with `ra`
-holding an address whose offset does not fit an immediate. The places are
-equal or apart, so the bytes the machine reads are the source's.
+initialisation) moves `n` bytes through `t4`, in parts of at most a word
+(`Emit.copyParts`), with `ra` holding an address whose offset does not fit
+an immediate. The places are equal or apart, so the bytes the machine
+reads are the source's.
 -/
 
 namespace safecc.Compiler.EmitProof
@@ -28,16 +29,118 @@ section Bytes
 abbrev viaRa (X : Nat) (rs : Reg) (off : Int) (k : Reg → Int → Instr) : List Instr :=
   Emit.through X Emit.ra rs off k
 
-theorem copyBytes_eq (X : Nat) (dst src : Stk.Place) (n : Nat) :
-    Emit.copyBytes X dst src n = (List.range n).flatMap fun (j : Nat) =>
-      viaRa X (Emit.base src).1 ((Emit.base src).2 + (j : Int))
-          (fun r i => .load .lbu Emit.t4 r i) ++
-        viaRa X (Emit.base dst).1 ((Emit.base dst).2 + (j : Int))
-          (fun r i => .store .sb r Emit.t4 i) := by
-  unfold Emit.copyBytes
-  generalize Emit.base src = p
-  generalize Emit.base dst = q
-  rfl
+/-- The instructions of one part: `w` bytes from `rs + os` to `rd + od`. -/
+abbrev partOf (X : Nat) (bs bd : Reg) (os od : Int) (w : Nat) : List Instr :=
+  viaRa X bs os (fun r i => .load (Emit.ldn X w) Emit.t4 r i) ++
+    viaRa X bd od (fun r i => .store (Emit.stn w) r Emit.t4 i)
+
+theorem copyBytes_eq (X : Nat) (dst src : Stk.Place) (n al : Nat) :
+    Emit.copyBytes X dst src n al =
+      (Emit.copyParts (Emit.copyWidths X al) 0 n).flatMap fun p =>
+        partOf X (Emit.base src).1 (Emit.base dst).1 ((Emit.base src).2 + (p.1 : Int))
+          ((Emit.base dst).2 + (p.1 : Int)) p.2 := rfl
+
+/-- A width of a load and a store on a machine with `X`-bit words. -/
+def Width (X w : Nat) : Prop := (w = 1 ∨ w = 2 ∨ w = 4 ∨ w = 8) ∧ 8 * w ≤ X
+
+theorem ldn_bytes {X w : Nat} (h : Width X w) : (Emit.ldn X w).bytes = w := by
+  rcases h.1 with rfl | rfl | rfl | rfl <;> by_cases hX : X = 32 <;>
+    simp [Emit.ldn, hX, Rv.LdOp.bytes]
+
+theorem stn_bytes {X w : Nat} (h : Width X w) : (Emit.stn w).bytes = w := by
+  rcases h.1 with rfl | rfl | rfl | rfl <;> rfl
+
+/-- The low bytes of what a load puts in the register are those it read. -/
+theorem extend_mod {X : Nat} (o : Rv.LdOp) (hX : 8 * o.bytes ≤ X) {n : Nat}
+    (hn : n < 2 ^ (8 * o.bytes)) : o.extend X n % 2 ^ (8 * o.bytes) = n := by
+  unfold Rv.LdOp.extend
+  split
+  · have hd : (2 : Int) ^ (8 * o.bytes) ∣ (2 : Int) ^ X := by
+      obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le hX
+      exact ⟨2 ^ k, Int.pow_add 2 _ _⟩
+    have hn' : (n : Int) < (2 : Int) ^ (8 * o.bytes) := by exact_mod_cast hn
+    have hp : (0 : Int) < (2 : Int) ^ X := Int.pow_pos (by decide)
+    have key : ((Rv.asSigned (8 * o.bytes) n % (2 : Int) ^ X) % (2 : Int) ^ (8 * o.bytes)) = n := by
+      rw [Int.emod_emod_of_dvd _ hd]
+      unfold Rv.asSigned
+      split
+      · exact Int.emod_eq_of_lt (by omega) hn'
+      · rw [Int.sub_emod_right]
+        exact Int.emod_eq_of_lt (by omega) hn'
+    unfold trunc
+    have h0 := Int.emod_nonneg (Rv.asSigned (8 * o.bytes) n) (Int.ne_of_gt hp)
+    have : ((((Rv.asSigned (8 * o.bytes) n % (2 : Int) ^ X).toNat % 2 ^ (8 * o.bytes) : Nat)) : Int)
+        = n := by
+      rw [Int.natCast_emod, Int.toNat_of_nonneg h0]
+      simpa using key
+    exact_mod_cast this
+  · exact Nat.mod_eq_of_lt hn
+
+theorem leBytes_leValue : ∀ bs : List UInt8,
+    safecc.C.Mem.leBytes bs.length (safecc.C.Mem.leValue bs) = bs
+  | [] => rfl
+  | b :: bs => by
+    have hb := b.toNat_lt
+    simp only [safecc.C.Mem.leValue, List.length_cons, safecc.C.Mem.leBytes]
+    rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega),
+      Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt (by omega), Nat.zero_add,
+      leBytes_leValue bs, UInt8.ofNat_toNat]
+
+/-- What a store of a loaded value writes: the bytes the load read. -/
+theorem stored {X w : Nat} (h : Width X w) {bs : List UInt8} (hl : bs.length = w) :
+    safecc.C.Mem.leBytes w
+      ((Emit.ldn X w).extend X (safecc.C.Mem.leValue bs) % 2 ^ (8 * w)) = bs := by
+  have hb := ldn_bytes h
+  have hlt : safecc.C.Mem.leValue bs < 2 ^ (8 * (Emit.ldn X w).bytes) := by
+    rw [hb, Nat.pow_mul, ← hl]
+    exact FrameProof.leValue_lt bs
+  have := extend_mod (Emit.ldn X w) (by rw [hb]; exact h.2) hlt
+  rw [hb] at this
+  rw [this, ← hl]
+  exact leBytes_leValue bs
+
+/-- The parts `ps` follow one another from byte `j` to byte `n`, each of a
+width the machine has. -/
+def Parts (X : Nat) : List (Nat × Nat) → Nat → Nat → Prop
+  | [], j, n => j = n
+  | (i, w) :: ps, j, n => i = j ∧ Width X w ∧ Parts X ps (j + w) n
+
+theorem parts_le {X : Nat} : ∀ {ps : List (Nat × Nat)} {j n : Nat}, Parts X ps j n → j ≤ n
+  | [], _, _, h => Nat.le_of_eq h
+  | (_, _) :: _, _, _, ⟨_, _, h⟩ => Nat.le_trans (Nat.le_add_right _ _) (parts_le h)
+
+theorem parts_range {X w : Nat} (hw : Width X w) (j n : Nat) : ∀ (k : Nat) (ps : List (Nat × Nat)),
+    Parts X ps (j + k * w) n →
+      Parts X ((List.range k).map (fun i => (j + i * w, w)) ++ ps) j n
+  | 0, ps, h => by simpa using h
+  | k + 1, ps, h => by
+    rw [List.range_succ, List.map_append, List.append_assoc]
+    refine parts_range hw j n k _ ⟨rfl, hw, ?_⟩
+    rw [Nat.add_assoc, ← Nat.succ_mul]
+    exact h
+
+theorem copyParts_parts {X : Nat} : ∀ (ws : List Nat) (j n : Nat), j ≤ n →
+    (∀ w ∈ ws, Width X w) → 8 ≤ X → Parts X (Emit.copyParts (ws ++ [1]) j n) j n
+  | [], j, n, hj, _, hX => by
+    simp only [List.nil_append, Emit.copyParts, Nat.div_one]
+    refine parts_range ⟨.inl rfl, by omega⟩ j n (n - j) [] ?_
+    show j + (n - j) * 1 = n
+    omega
+  | w :: ws, j, n, hj, hw, hX => by
+    simp only [List.cons_append, Emit.copyParts]
+    have := Nat.div_mul_le_self (n - j) w
+    exact parts_range (hw w (List.mem_cons_self ..)) j n _ _
+      (copyParts_parts ws _ n (by omega) (fun w h => hw w (List.mem_cons_of_mem _ h)) hX)
+
+/-- The parts of a copy cover its bytes. -/
+theorem copyParts_ok {X : Nat} (hX : 8 ≤ X) (al n : Nat) :
+    Parts X (Emit.copyParts (Emit.copyWidths X al) 0 n) 0 n := by
+  refine copyParts_parts _ 0 n (Nat.zero_le _) (fun w hw => ?_) hX
+  obtain ⟨h1, h2⟩ := List.mem_filter.1 hw
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+  refine ⟨?_, h2.1⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h1
+  omega
 
 variable (cfg : Config)
 
@@ -58,39 +161,39 @@ theorem viaRa_spec {rs : Reg} (hrs : rs ≠ Emit.ra) (off : Int) (k : Reg → In
       trunc cfg.xlen ((s.set Emit.ra y).get r + i) = trunc cfg.xlen (s.get rs + off) :=
   through_spec cfg ra_ne_zero hrs off k s
 
-theorem leBytes_one (b : UInt8) : safecc.C.Mem.leBytes 1 (b.toNat % 2 ^ (8 * 1)) = [b] := by
-  simp only [safecc.C.Mem.leBytes, List.cons.injEq, and_true]
-  rw [Nat.mod_eq_of_lt (by have := b.toNat_lt; simpa using this),
-    Nat.mod_eq_of_lt (by have := b.toNat_lt; simpa using this)]
-  exact UInt8.ofNat_toNat
-
-/-- One byte: from `bs + os` to `bd + od`, through `t4`; only `t4` and `ra`
-change among the registers. -/
-theorem byte_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbd : bd ≠ Emit.ra)
-    (hbd4 : bd ≠ Emit.t4) (os od : Int)
-    (hs : safecc.C.Interp.inDevice cfg.platform (trunc cfg.xlen (s.get bs + os)) 1 = false)
-    (hd : safecc.C.Interp.inDevice cfg.platform (trunc cfg.xlen (s.get bd + od)) 1 = false)
-    (hl : accessOk cfg false (trunc cfg.xlen (s.get bs + os)) 1)
-    (hr : accessOk cfg true (trunc cfg.xlen (s.get bd + od)) 1) :
-    Clean cfg s (viaRa cfg.xlen bs os (fun r i => .load .lbu Emit.t4 r i) ++
-        viaRa cfg.xlen bd od (fun r i => .store .sb r Emit.t4 i)) ∧
-    ∃ s1 : State, (viaRa cfg.xlen bs os (fun r i => .load .lbu Emit.t4 r i) ++
-        viaRa cfg.xlen bd od (fun r i => .store .sb r Emit.t4 i)).foldl (sexec cfg) s =
-      s1.write (trunc cfg.xlen (s.get bd + od)) [s.mem (trunc cfg.xlen (s.get bs + os))] ∧
+/-- One part: `w` bytes from `bs + os` to `bd + od`, through `t4`; only
+`t4` and `ra` change among the registers. -/
+theorem part_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbd : bd ≠ Emit.ra)
+    (hbd4 : bd ≠ Emit.t4) (os od : Int) {w : Nat} (hw : Width cfg.xlen w)
+    (hs : safecc.C.Interp.inDevice cfg.platform (trunc cfg.xlen (s.get bs + os)) w = false)
+    (hd : safecc.C.Interp.inDevice cfg.platform (trunc cfg.xlen (s.get bd + od)) w = false)
+    (hl : accessOk cfg false (trunc cfg.xlen (s.get bs + os)) w)
+    (hr : accessOk cfg true (trunc cfg.xlen (s.get bd + od)) w) :
+    Clean cfg s (partOf cfg.xlen bs bd os od w) ∧
+    ∃ s1 : State, (partOf cfg.xlen bs bd os od w).foldl (sexec cfg) s =
+      s1.write (trunc cfg.xlen (s.get bd + od)) (s.read (trunc cfg.xlen (s.get bs + os)) w) ∧
       s1.mem = s.mem ∧ s1.events = s.events ∧ s1.pc = s.pc ∧
       ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s1.get r = s.get r := by
-  obtain ⟨y1, r1, i1, hf1, ha1⟩ := viaRa_spec cfg hbs os (fun r i => .load .lbu Emit.t4 r i) s
-  have hcl : Clean cfg s (viaRa cfg.xlen bs os (fun r i => .load .lbu Emit.t4 r i) ++
-      viaRa cfg.xlen bd od (fun r i => .store .sb r Emit.t4 i)) := by
+  have hlb := ldn_bytes hw
+  have hsb := stn_bytes hw
+  have hst : ∀ bs : List UInt8, bs.length = w → safecc.C.Mem.leBytes w
+      ((Emit.ldn cfg.xlen w).extend cfg.xlen (safecc.C.Mem.leValue bs) % 2 ^ (8 * w)) = bs :=
+    fun bs hb => stored hw hb
+  unfold partOf
+  generalize Emit.ldn cfg.xlen w = lo at hlb hst ⊢
+  generalize Emit.stn w = so at hsb ⊢
+  obtain ⟨y1, r1, i1, hf1, ha1⟩ := viaRa_spec cfg hbs os (fun r i => .load lo Emit.t4 r i) s
+  have hcl : Clean cfg s (viaRa cfg.xlen bs os (fun r i => .load lo Emit.t4 r i) ++
+      viaRa cfg.xlen bd od (fun r i => .store so r Emit.t4 i)) := by
     refine (clean_append cfg).2 ⟨?_, ?_⟩
     · refine viaRa_clean cfg hbs _ _ _ fun y r i h => ?_
-      show accessOk cfg false (trunc cfg.xlen (_ + i)) 1
-      rw [h]; exact hl
+      show accessOk cfg false (trunc cfg.xlen (_ + i)) lo.bytes
+      rw [h, hlb]; exact hl
     rw [hf1]
     refine viaRa_clean cfg hbd _ _ _ fun y r i h => ?_
-    show accessOk cfg true (trunc cfg.xlen (_ + i)) 1
-    rw [h]
-    have : (sexec cfg (s.set Emit.ra y1) (.load .lbu Emit.t4 r1 i1)).get bd = s.get bd := by
+    show accessOk cfg true (trunc cfg.xlen (_ + i)) so.bytes
+    rw [h, hsb]
+    have : (sexec cfg (s.set Emit.ra y1) (.load lo Emit.t4 r1 i1)).get bd = s.get bd := by
       simp only [sexec]
       rw [St.get_set_ne hbd4]
       unfold Rv.loadBytes
@@ -99,25 +202,26 @@ theorem byte_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbd : bd ≠
   refine ⟨hcl, ?_⟩
   rw [List.foldl_append, hf1]
   generalize hA : trunc cfg.xlen (s.get bs + os) = A at hs ha1
-  have hv : (sexec cfg (s.set Emit.ra y1) (.load .lbu Emit.t4 r1 i1)) =
-      (s.set Emit.ra y1).set Emit.t4 (s.mem A).toNat := by
+  generalize hV : lo.extend cfg.xlen (safecc.C.Mem.leValue (s.read A w)) = V at *
+  have hv : (sexec cfg (s.set Emit.ra y1) (.load lo Emit.t4 r1 i1)) =
+      (s.set Emit.ra y1).set Emit.t4 V := by
     simp only [sexec]
-    rw [ha1]
+    rw [ha1, hlb]
     unfold Rv.loadBytes
-    rw [show Rv.LdOp.lbu.bytes = 1 from rfl, hs]
-    simp [State.read, safecc.C.Mem.leValue, Rv.LdOp.extend, Rv.LdOp.signed,
-      St.set_mem]
+    rw [hs]
+    simp only [Bool.false_eq_true, ↓reduceIte, read_set, hV]
   rw [hv]
-  generalize hs2 : (s.set Emit.ra y1).set Emit.t4 (s.mem A).toNat = s2
-  obtain ⟨y2, r2, i2, hf2, ha2⟩ := viaRa_spec cfg hbd od (fun r i => .store .sb r Emit.t4 i) s2
+  generalize hs2 : (s.set Emit.ra y1).set Emit.t4 V = s2
+  obtain ⟨y2, r2, i2, hf2, ha2⟩ := viaRa_spec cfg hbd od (fun r i => .store so r Emit.t4 i) s2
   rw [hf2]
   have hbd2 : s2.get bd = s.get bd := by
     rw [← hs2, St.get_set_ne hbd4, St.get_set_ne hbd]
   rw [hbd2] at ha2
   refine ⟨s2.set Emit.ra y2, ?_, ?_, ?_, ?_, ?_⟩
   · simp only [sexec]
-    rw [ha2, show (Rv.StOp.sb).bytes = 1 from rfl, storeBytes_low cfg _ _ hd,
-      St.get_set_ne t4_ne_ra, ← hs2, St.get_set_same t4_ne_zero, leBytes_one]
+    rw [ha2, hsb, storeBytes_low cfg _ _ hd,
+      St.get_set_ne t4_ne_ra, ← hs2, St.get_set_same t4_ne_zero, ← hV,
+      hst _ (by simp [State.read])]
   · rw [St.set_mem, ← hs2, St.set_mem, St.set_mem]
   · rw [St.set_events, ← hs2, St.set_events, St.set_events]
   · rw [St.set_pc, ← hs2, St.set_pc, St.set_pc]
@@ -129,7 +233,7 @@ theorem trunc_add_nat {X : Nat} {z : Int} {A j : Nat} (h : trunc X z = A) (hj : 
   rw [← trunc_add_trunc, h, show ((A : Nat) : Int) + (j : Int) = ((A + j : Nat) : Int) by push_cast; rfl]
   exact trunc_nat hj
 
-/-- The bytes of a copy: what the machine leaves in memory is the bytes at
+/-- The parts of a copy: what the machine leaves in memory is the bytes at
 `As` copied to `Ad`, when the two ranges are equal or apart and hold no
 device. -/
 theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs ≠ Emit.t4)
@@ -137,76 +241,89 @@ theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs �
     (hAs : trunc cfg.xlen (s.get bs + os) = As) (hAd : trunc cfg.xlen (s.get bd + od) = Ad)
     (hs : As + n < 2 ^ cfg.xlen) (hd : Ad + n < 2 ^ cfg.xlen)
     (hov : As = Ad ∨ As + n ≤ Ad ∨ Ad + n ≤ As)
-    (hdev : ∀ j < n, safecc.C.Interp.inDevice cfg.platform (As + j) 1 = false ∧
-      safecc.C.Interp.inDevice cfg.platform (Ad + j) 1 = false)
-    (hrom : ∀ j < n, accessOk cfg false (As + j) 1 ∧ accessOk cfg true (Ad + j) 1) :
-    Clean cfg s ((List.range n).flatMap fun (j : Nat) =>
-        viaRa cfg.xlen bs (os + (j : Int)) (fun r i => .load .lbu Emit.t4 r i) ++
-          viaRa cfg.xlen bd (od + (j : Int)) (fun r i => .store .sb r Emit.t4 i)) ∧
-    ∃ s', ((List.range n).flatMap fun (j : Nat) =>
-        viaRa cfg.xlen bs (os + (j : Int)) (fun r i => .load .lbu Emit.t4 r i) ++
-          viaRa cfg.xlen bd (od + (j : Int)) (fun r i => .store .sb r Emit.t4 i)).foldl
-          (sexec cfg) s = s' ∧
+    (hdev : ∀ j w, 0 < w → j + w ≤ n →
+      safecc.C.Interp.inDevice cfg.platform (As + j) w = false ∧
+      safecc.C.Interp.inDevice cfg.platform (Ad + j) w = false)
+    (hrom : ∀ j w, j + w ≤ n → accessOk cfg false (As + j) w ∧ accessOk cfg true (Ad + j) w)
+    {ps : List (Nat × Nat)} (hps : Parts cfg.xlen ps 0 n) :
+    Clean cfg s (ps.flatMap fun p =>
+        partOf cfg.xlen bs bd (os + (p.1 : Int)) (od + (p.1 : Int)) p.2) ∧
+    ∃ s', (ps.flatMap fun p =>
+        partOf cfg.xlen bs bd (os + (p.1 : Int)) (od + (p.1 : Int)) p.2).foldl (sexec cfg) s = s' ∧
       (∀ y, s'.mem y = if Ad ≤ y ∧ y < Ad + n then s.mem (As + (y - Ad)) else s.mem y) ∧
       s'.events = s.events ∧ s'.pc = s.pc ∧
       ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r := by
-  suffices key : ∀ m ≤ n, Clean cfg s ((List.range m).flatMap fun (j : Nat) =>
-        viaRa cfg.xlen bs (os + (j : Int)) (fun r i => .load .lbu Emit.t4 r i) ++
-          viaRa cfg.xlen bd (od + (j : Int)) (fun r i => .store .sb r Emit.t4 i)) ∧
-      ∃ s', ((List.range m).flatMap fun (j : Nat) =>
-        viaRa cfg.xlen bs (os + (j : Int)) (fun r i => .load .lbu Emit.t4 r i) ++
-          viaRa cfg.xlen bd (od + (j : Int)) (fun r i => .store .sb r Emit.t4 i)).foldl
-          (sexec cfg) s = s' ∧
-      (∀ y, s'.mem y = if Ad ≤ y ∧ y < Ad + m then s.mem (As + (y - Ad)) else s.mem y) ∧
-      s'.events = s.events ∧ s'.pc = s.pc ∧
-      ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r from key n (Nat.le_refl _)
-  intro m
-  induction m with
-  | zero =>
-    intro _
-    refine ⟨clean_nil cfg _, s, rfl, fun y => ?_, rfl, rfl, fun _ _ _ => rfl⟩
-    simp only [Nat.add_zero]
-    split
-    · omega
-    · rfl
-  | succ m ih =>
-    intro hm
-    obtain ⟨hcl1, s1, hf, hmem, hev, hpc, hreg⟩ := ih (by omega)
-    rw [List.range_succ, List.flatMap_append, List.foldl_append, hf, List.flatMap_singleton,
-      clean_append, hf]
+  -- from a state `s1` where the bytes below `j` are copied
+  suffices key : ∀ (ps : List (Nat × Nat)) (j : Nat) (s1 : State), Parts cfg.xlen ps j n →
+      (∀ y, s1.mem y = if Ad ≤ y ∧ y < Ad + j then s.mem (As + (y - Ad)) else s.mem y) →
+      s1.events = s.events → s1.pc = s.pc →
+      (∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s1.get r = s.get r) →
+      Clean cfg s1 (ps.flatMap fun p =>
+        partOf cfg.xlen bs bd (os + (p.1 : Int)) (od + (p.1 : Int)) p.2) ∧
+      ∃ s', (ps.flatMap fun p =>
+          partOf cfg.xlen bs bd (os + (p.1 : Int)) (od + (p.1 : Int)) p.2).foldl (sexec cfg) s1
+            = s' ∧
+        (∀ y, s'.mem y = if Ad ≤ y ∧ y < Ad + n then s.mem (As + (y - Ad)) else s.mem y) ∧
+        s'.events = s.events ∧ s'.pc = s.pc ∧
+        ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r from
+    key ps 0 s hps (fun y => by
+      simp only [Nat.add_zero]
+      split
+      · omega
+      · rfl) rfl rfl fun _ _ _ => rfl
+  intro ps
+  induction ps with
+  | nil =>
+    intro j s1 hp hmem hev hpc hreg
+    cases (hp : j = n)
+    exact ⟨clean_nil cfg _, s1, rfl, hmem, hev, hpc, hreg⟩
+  | cons p ps ih =>
+    obtain ⟨i, w⟩ := p
+    intro j s1 hp hmem hev hpc hreg
+    obtain ⟨rfl, hw, hp⟩ := hp
+    have hle : i + w ≤ n := parts_le hp
+    have hw0 : 0 < w := by have := hw.1; omega
+    rw [List.flatMap_cons, List.foldl_append, clean_append]
     have hgs : s1.get bs = s.get bs := hreg bs hbs hbs4
     have hgd : s1.get bd = s.get bd := hreg bd hbd hbd4
-    have hAs' : trunc cfg.xlen (s1.get bs + (os + (m : Int))) = As + m := by
+    have hAs' : trunc cfg.xlen (s1.get bs + (os + (i : Int))) = As + i := by
       rw [hgs, ← Int.add_assoc]; exact trunc_add_nat hAs (by omega)
-    have hAd' : trunc cfg.xlen (s1.get bd + (od + (m : Int))) = Ad + m := by
+    have hAd' : trunc cfg.xlen (s1.get bd + (od + (i : Int))) = Ad + i := by
       rw [hgd, ← Int.add_assoc]; exact trunc_add_nat hAd (by omega)
-    obtain ⟨hd1, hd2⟩ := hdev m (by omega)
-    obtain ⟨hcl2, s2, hf2, hm2, he2, hp2, hr2⟩ := byte_spec cfg s1 hbs hbd hbd4 (os + (m : Int))
-      (od + (m : Int)) (by rw [hAs']; exact hd1) (by rw [hAd']; exact hd2)
-      (by rw [hAs']; exact (hrom m (by omega)).1) (by rw [hAd']; exact (hrom m (by omega)).2)
-    rw [hf2, hAs', hAd']
-    refine ⟨⟨hcl1, hcl2⟩, _, rfl, fun y => ?_, by show s2.events = _; rw [he2, hev], ?_, ?_⟩
-    · have hsrc : s1.mem (As + m) = s.mem (As + m) := by
-        rw [hmem]
-        split
-        · omega
-        · rfl
-      simp only [State.write, List.length_singleton]
+    obtain ⟨hd1, hd2⟩ := hdev i w hw0 hle
+    obtain ⟨hcl2, s2, hf2, hm2, he2, hp2, hr2⟩ := part_spec cfg s1 hbs hbd hbd4 (os + (i : Int))
+      (od + (i : Int)) hw (by rw [hAs']; exact hd1) (by rw [hAd']; exact hd2)
+      (by rw [hAs']; exact (hrom i w hle).1) (by rw [hAd']; exact (hrom i w hle).2)
+    rw [hAs', hAd'] at hf2
+    have hlen : (s1.read (As + i) w).length = w := by simp [State.read]
+    dsimp only
+    rw [hf2]
+    have hm3 : ∀ y, (s2.write (Ad + i) (s1.read (As + i) w)).mem y =
+        if Ad ≤ y ∧ y < Ad + (i + w) then s.mem (As + (y - Ad)) else s.mem y := by
+      intro y
+      simp only [State.write, hlen]
       split
       · rename_i hy
-        have : y = Ad + m := by omega
-        subst this
-        simp only [Nat.sub_self, List.getD_cons_zero, hsrc]
-        rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega)),
-          show As + (Ad + m - Ad) = As + m by omega]
+        have hsrc : s1.mem (As + (y - Ad)) = s.mem (As + (y - Ad)) := by
+          rw [hmem]
+          split
+          · rcases hov with rfl | h | h
+            · omega
+            · omega
+            · omega
+          · rfl
+        rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega)), ← hsrc]
+        simp only [State.read, List.getD_eq_getElem?_getD]
+        rw [List.getElem?_map, List.getElem?_range (by omega)]
+        show s1.mem (As + i + (y - (Ad + i))) = _
+        rw [show As + i + (y - (Ad + i)) = As + (y - Ad) by omega]
       · rename_i hy
         rw [hm2, hmem]
         split <;> split <;> first | rfl | omega
-    · show s2.pc = s.pc
-      rw [hp2, hpc]
-    · intro r h1 h2
-      show s2.get r = s.get r
-      rw [hr2 r h1 h2, hreg r h1 h2]
+    obtain ⟨hcl3, s3, hf3, h3⟩ := ih (i + w) (s2.write (Ad + i) (s1.read (As + i) w)) hp hm3
+      (by show s2.events = _; rw [he2, hev]) (by show s2.pc = _; rw [hp2, hpc])
+      (fun r h1 h2 => by show s2.get r = _; rw [hr2 r h1 h2, hreg r h1 h2])
+    exact ⟨⟨hcl2, hcl3⟩, s3, hf3, h3⟩
 
 end Bytes
 
@@ -336,8 +453,8 @@ def Apart : Stk.Place → Stk.Place → Nat → Prop
   | _, _, _ => True
 
 theorem instrOk_copy {X : Nat} {dm : safecc.C.DataModel} {B : Nat} {S : Int} {en : Bool}
-    {dst src : Stk.Place} {n nx : Nat}
-    (h : Emit.instrOk X dm B S en (.copy dst src n nx) = true) :
+    {dst src : Stk.Place} {n al nx : Nat}
+    (h : Emit.instrOk X dm B S en (.copy dst src n al nx) = true) :
     PlaceOk S B dst n ∧ PlaceOk S B src n ∧ Apart dst src n := by
   unfold Emit.instrOk at h
   cases dst <;> cases src <;>
@@ -440,11 +557,11 @@ theorem read_getD (M : Raw.Mem) {A n i : Nat} (hi : i < n) :
   simp [Raw.Mem.read, List.getD_eq_getElem?_getD, hi]
 
 /-- `copy` (§6.5.16.1p2, §6.7.9p13): the bytes of one place go to the
-other, one at a time. -/
-theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
+other, in parts. -/
+theorem sim_copy (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
-    (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {dst src : Stk.Place} {n nx : Nat}
-    (hc : a.fd.body.code[a.pc]? = some (.copy dst src n nx))
+    (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {dst src : Stk.Place} {n al nx : Nat}
+    (hc : a.fd.body.code[a.pc]? = some (.copy dst src n al nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
     Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   have hrel' := hrel
@@ -482,23 +599,24 @@ theorem sim_copy (H : Hyp t ctx c) (L : Lay t ctx c V B FB top)
     place_machine H L hmi hrg htpe hef he2 hte hdo hpd
   have hov := zones_apart (top := top) (by have := L.buf; omega) hFe hap hzd hzs
   have hfit := L.fit
+  have hX8 : 8 ≤ t.xlen := by
+    simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+    rcases ht with rfl | rfl <;> decide
   obtain ⟨hcln, s', hf, hm, hev', -, hreg⟩ := copy_spec (cfgOf t ctx c V) s hsr hs4 hdr hd4 _ _
     hAs hAd (by show _ < 2 ^ t.xlen; omega) (by show _ < 2 ^ t.xlen; omega) hov
-    (fun j hj => ⟨L.not_dev' (by omega) Nat.one_pos (by omega),
-      L.not_dev' (by omega) Nat.one_pos (by omega)⟩)
-    (fun j hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
+    (fun j w hw hj => ⟨L.not_dev' (by omega) hw (by omega), L.not_dev' (by omega) hw (by omega)⟩)
+    (fun j w hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
       store_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩⟩)
+    (copyParts_ok (X := t.xlen) hX8 al n)
   rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at hf hcln
-  have he : trI t ctx c a.fd a.pc (.copy dst src n nx) =
-      sq t ctx c a.fd a.pc (Emit.copyBytes t.xlen dst src n) nx := rfl
+  have he : trI t ctx c a.fd a.pc (.copy dst src n al nx) =
+      sq t ctx c a.fd a.pc (Emit.copyBytes t.xlen dst src n al) nx := rfl
   rw [copyBytes_eq] at he
-  have hl : ∀ x ∈ (List.range n).flatMap (fun (j : Nat) =>
-      viaRa t.xlen (Emit.base src).1 ((Emit.base src).2 + (j : Int))
-          (fun r i => .load .lbu Emit.t4 r i) ++
-        viaRa t.xlen (Emit.base dst).1 ((Emit.base dst).2 + (j : Int))
-          (fun r i => .store .sb r Emit.t4 i)), simple x = true := by
+  have hl : ∀ x ∈ (Emit.copyParts (Emit.copyWidths t.xlen al) 0 n).flatMap (fun p =>
+      partOf t.xlen (Emit.base src).1 (Emit.base dst).1 ((Emit.base src).2 + (p.1 : Int))
+        ((Emit.base dst).2 + (p.1 : Int)) p.2), simple x = true := by
     intro x hx
-    obtain ⟨j, -, hx⟩ := List.mem_flatMap.1 hx
+    obtain ⟨p, -, hx⟩ := List.mem_flatMap.1 hx
     rcases List.mem_append.1 hx with hx | hx
     · exact viaRa_simple (cfgOf t ctx c V) _ _ _ (fun _ _ => rfl) x hx
     · exact viaRa_simple (cfgOf t ctx c V) _ _ _ (fun _ _ => rfl) x hx

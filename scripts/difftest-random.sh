@@ -2,10 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #
 # Random programs (tests/Random) against gcc or clang: the interpreter of the
-# core semantics on RV64 and RV32, the surface semantics where the program is in
-# its fragment and, where qemu-riscv64 and qemu-riscv32 are installed, the
-# executables, must return what the host compiler's program does. Where the host compiler has the undefined-behaviour sanitizer, a
-# program that it reports is an error of the generator.
+# core semantics on RV64 and RV32, the surface semantics where the program is
+# in its fragment and, where qemu-riscv64 and qemu-riscv32 are installed, the
+# executables, must return what the host compiler's program does. Where the
+# host compiler has the undefined-behaviour sanitizer, a program that it
+# reports is an error of the generator. The programs of gen_bits.py are
+# compiled with the run-time checks too (`--checked`; the interpreter of the
+# checked semantics is too slow for some), and those of gen_safe.py are also
+# run and compiled as programs of the safe profile (`--safe`), in which all of
+# them must be.
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
@@ -30,23 +35,38 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits bytes; do
+for gen in ints bits safe paths bytes; do
+  case "$gen" in ints|paths|bytes) modes=("") ;; bits) modes=("" --checked) ;; safe) modes=("" --safe) ;; esac
   mkdir "$dir/$gen"
   python3 "tests/Random/gen_$gen.py" "$from" $((from + count)) "$dir/$gen"
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
     # shellcheck disable=SC2086
-    $cc -std=c17 -w $san "$f" -o "$dir/host"
+    $cc -std=c17 -w -funsigned-char $san "$f" -o "$dir/host"
     set +e; "$dir/host" 2>"$dir/err"; want=$?; set -e
     if [ -s "$dir/err" ]; then
       echo "random  FAIL $seed: the program has undefined behaviour: $(head -n 1 "$dir/err")"; exit 1
     fi
     for t in rv64 rv32; do
-      set +e; "$safecc" --run "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
-      if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
-        echo "random  FAIL $seed ($t): the interpreter gives $got, $cc $want: $(head -n 1 "$dir/err")"
-        cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
-      fi
+      for mode in "${modes[@]}"; do
+        if [ "$mode" != --checked ]; then
+          # shellcheck disable=SC2086
+          { set +e; "$safecc" --run $mode "$f" --target "$t" 2>"$dir/err"; got=$?; set -e; }
+          if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
+            echo "random  FAIL $seed ($t $mode): the interpreter gives $got, $cc $want: $(head -n 1 "$dir/err")"
+            cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
+          fi
+        fi
+        # shellcheck disable=SC2086
+        "$safecc" "$f" -o "$dir/elf" --target "$t" $mode
+        if command -v "qemu-riscv${t#rv}" >/dev/null 2>&1; then
+          set +e; "qemu-riscv${t#rv}" "$dir/elf"; got=$?; set -e
+          if [ "$got" -ne "$want" ]; then
+            echo "random  FAIL $seed ($t $mode): the executable gives $got, $cc $want"; exit 1
+          fi
+          elf=$((elf + 1))
+        fi
+      done
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
       if ! grep -q "outside the fragment" "$dir/err"; then
         if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
@@ -54,12 +74,6 @@ for gen in ints bits bytes; do
           cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
         fi
         surface=$((surface + 1))
-      fi
-      if command -v "qemu-riscv${t#rv}" >/dev/null 2>&1; then
-        "$safecc" "$f" -o "$dir/elf" --target "$t"
-        set +e; "qemu-riscv${t#rv}" "$dir/elf"; got=$?; set -e
-        if [ "$got" -ne "$want" ]; then echo "random  FAIL $seed ($t): the executable gives $got, $cc $want"; exit 1; fi
-        elf=$((elf + 1))
       fi
     done
     ran=$((ran + 1))

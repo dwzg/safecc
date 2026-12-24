@@ -5,6 +5,7 @@ tests/Run/alignas_members.c
 tests/Run/alignas_static.c
 tests/Run/arith.c
 tests/Run/assigned_on_path.c
+tests/Run/bit_places.c
 tests/Run/block_constants.c
 tests/Run/boundaries.c
 tests/Run/compound_literal_items.c
@@ -15,10 +16,14 @@ tests/Run/conversions.c
 tests/Run/core_names.c
 tests/Run/exit_negative.c
 tests/Run/float_ops.c
+tests/Run/float_steps.c
+tests/Run/fp_consts.c
 tests/Run/function_compare.c
+tests/Run/fwd_tags.c
 tests/Run/init_nested.c
 tests/Run/init.c
 tests/Run/main_args.c
+tests/Run/mixed.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
 tests/Run/ordinary/bst.c
@@ -47,6 +52,7 @@ tests/Run/safe/array_loop_init.c
 tests/Run/safe/array_loops.c
 tests/Run/safe/arrays.c
 tests/Run/safe/assigned_loop.c
+tests/Run/safe/bit_union.c
 tests/Run/safe/call_chain.c
 tests/Run/safe/compound_call.c
 tests/Run/safe/const.c
@@ -119,6 +125,7 @@ tests/Run/safe/reject/pointer_return_local.c
 tests/Run/safe/reject/pointer_return.c
 tests/Run/safe/reject/pointer_subscript.c
 tests/Run/safe/reject/pointer_to_pointer.c
+tests/Run/safe/reject/pointer_unassigned.c
 tests/Run/safe/reject/pointer_volatile.c
 tests/Run/safe/reject/string.c
 tests/Run/safe/reject/struct_partial.c
@@ -179,6 +186,7 @@ tests/Run/safe/trap/struct_index.c
 tests/Run/safe/trap/switch_div.c
 tests/Run/safe/unions.c
 tests/Run/strings.c
+tests/Run/struct_no_value.c
 tests/Run/structs.c
 tests/Run/trap/add.c
 tests/Run/trap/div_min.c
@@ -221,6 +229,7 @@ tests/Run/ub/align.c
 tests/Run/ub/beyond.c
 tests/Run/ub/blockend.c
 tests/Run/ub/bounds.c
+tests/Run/ub/compound_literal_lifetime.c
 tests/Run/ub/constobj.c
 tests/Run/ub/dangling.c
 tests/Run/ub/divmin.c
@@ -238,9 +247,11 @@ tests/Run/ub/uninit.c
 tests/Run/ub/va_arg_end.c
 tests/Run/ub/va_arg_none.c
 tests/Run/ub/va_arg_type.c
+tests/Run/unassigned_paths.c
 tests/Run/varargs32.c
 tests/Run/variadic_lists.c
 tests/Run/variadic_small.c
+tests/Run/void_expr.c
 tests/Run/volatile_ops.c
 tests/Run/wide_forms.c
 tests/Run/wide_once.c

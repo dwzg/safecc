@@ -383,6 +383,34 @@ check, and leaving it out where the index is known to be in range, are
 optimisations for later; they are the compiler's business and do not
 touch the profile.
 
+### Bit-fields whose structure an index finds
+
+The bytes of a bit-field are stored one after the other, and the first store
+may change what the lvalue reads: in `v[v[0].f].f = 257` the index. The
+structure is determined once (§6.5.16p3, §6.5.16.2p3). Outside the profile the
+elaborator keeps the address of the bit-field in an object of its own; the
+check takes no pointer that an expression assigns, and no object of type
+`void *`. For the profile the elaborator (`bitAssign`, `St.guard`)
+* evaluates the lvalue again for each byte if it reads only objects of integer
+  or pointer type that have a name (`stableLv`): in a program of the profile no
+  bit-field is part of one. A pointer to a structure points to a structure
+  (no other conversion is taken), a union has no pointers, and an integer
+  object with a name is no part of another object;
+* keeps every other integer that the lvalue reads, one from a member, an
+  element or a bit-field, in an integer object of its own first
+  (`keepReads`), so that the first case applies. The checks of indices stay
+  where they are, on the values kept.
+
+An index with a side effect (`v[i++].f = 1`) is not in the profile: the
+elaborator falls back to the address. A bit-field of more than one byte that is
+read through a parameter (`p->f`) is read without an object for the address,
+as the check of the pointer has no effect. The check relies on none of this for
+the absence of undefined behaviour; that the program means what the source
+means is tested (`tests/Run/safe/bit_elements.c`, `bit_union.c`,
+`tests/Random/gen_safe.py`), as for the rest of the elaborator's output for the
+profile. Until 2026-12-24 the lvalue was always evaluated again, which was
+wrong for an index in the bit-field's own bytes.
+
 ## Counted pointers (stage 11)
 
 A pointer of the profile points to one object. A function that works on

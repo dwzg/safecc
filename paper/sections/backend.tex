@@ -70,7 +70,10 @@ project, without reading any verified compiler's code
   \citet{kuznetsov2014osdi}, which keeps return addresses, spilled
   registers and the objects whose accesses are proved safe apart from the
   other objects.
-\item \emph{Emit}: RISC-V instructions, linked.
+\item \emph{Emit}: RISC-V instructions, linked. Structures are copied by the
+  widest loads and stores that the alignment of their type allows. That no
+  access is misaligned is not proved: the model of the machine performs them
+  all.
 \end{enumerate}
 
 Several passes end in a check that fails the compile rather than the
@@ -79,6 +82,22 @@ nesting of scopes, the kinds of structure values, unique names, encodable
 immediates, and the layout. The back-end audit listed them and found none
 that rejects everything; the CI corpus requires them to accept every
 program, so their rejection rate on it is zero by construction.
+It was not zero elsewhere. Until 2026-12-24 the check of \emph{Agg} rejected
+\begin{Verbatim}
+int main(void) {
+  int *p; int i = 0;
+  while (i < 2) { if (i == 5) return *p; p = &i; i++; }
+  return 0;
+}
+\end{Verbatim}
+since the register of \lean{p} may hold a structure value of the caller when the
+function starts, and functions that return a structure and can reach their end
+without a value. A program written to test something else showed it. Of the first
+200 programs of a random generator written then, with variables that only some
+paths assign, 218 of 400 compilations failed; now none does, nor did any of
+2,600 more. For programs without structure values the pass is proved to succeed
+where the ones before it do (\lean{AggTotal.agg_total}); for the other checks we
+have only the tests.
 
 The memory limits of the source semantics are those of the compiled code.
 A call takes the bytes the compiled frame needs, and fails with

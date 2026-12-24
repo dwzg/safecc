@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Compiler.Compile
+import safecc
 import safecc_tests.Volatile
 
 /-!
@@ -260,5 +260,86 @@ def walk : Compiler.Stk.Graph :=
   !Compiler.Emit.fallsTo (Compiler.Emit.orderOf walk) 4 4
 -- An order that does not hold a node at its place gives no fall-through.
 #guard !Compiler.Emit.fallsTo { ord := #[1, 0], pos := #[0, 1] } 0 1
+
+/-! ## Copies of structures
+
+A copy uses the widest loads and stores that the alignments of its places
+allow (`Emit.copyWidths`). No proof says so, as the machine performs
+misaligned accesses too (`Rv.exec`); here every load and store of a run is
+checked to be at a multiple of its width. -/
+
+/-- A run of at most `n` steps: the state at `halt`, whether every load and
+store so far was aligned, and the number of accesses of one byte. -/
+def alignedRun (cfg : Rv.Config) : Nat → Rv.State → Bool → Nat → Except String (Rv.State × Bool × Nat)
+  | 0, _, _, _ => .error "out of fuel"
+  | n + 1, s, ok, bytes =>
+    if s.pc = cfg.halt then .ok (s, ok, bytes) else
+    match cfg.code s.pc with
+    | none => .error "no instruction"
+    | some i =>
+      let (a, w) := match i with
+        | .load op _ r off => (Rv.trunc cfg.xlen (s.get r + off), op.bytes)
+        | .store op r _ off => (Rv.trunc cfg.xlen (s.get r + off), op.bytes)
+        | _ => (0, 0)
+      match Rv.exec cfg s i with
+      | .ok s' => alignedRun cfg n s' (ok && (w = 0 || a % w = 0)) (if w = 1 then bytes + 1 else bytes)
+      | .error e => .error (reprStr e)
+
+/-- Compile a source text and run it with `alignedRun`: the exit status,
+and the rest of its result. -/
+def copies (t : Target) (src : String) : Except String (Int × Bool × Nat) := do
+  let prog ← Id.run (Front.elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n"))
+  let ga ← Compiler.Pipeline.toAgg t prog
+  let fp ← Compiler.Frame.trProg t ga
+  let fb := Compiler.Frame.roundUp 16 (top + Compiler.Frame.bufEnd ga)
+  let cb := Compiler.Frame.roundUp 16 (fb + 2 * frameRoom)
+  let pf : Platform := { frame := Compiler.Frame.sizes t ga, frameRoom := frameRoom, code := cb }
+  let (ctx, m, p, c) ← Compiler.Emit.linkProgram t fp top (Compiler.Frame.bufEnd fp) cb pf
+  let r ← alignedRun (c.cfg t ctx) 20000 (Compiler.Emit.initState m c top fb p.addr) true 0
+  return (Rv.exitStatus r.1, r.2)
+
+/-- Structures of words, of halfwords and of bytes, assigned, passed,
+returned and held in a slot across a call. -/
+def structs : String := "
+struct W { long a; int b, c; }; struct H { short h[5]; }; struct B { char b[7]; };
+struct M { char c; struct H h; struct W w; };
+struct W gw = {1, 2, 3}; struct H gh = {{4, 5, 6, 7, 8}}; struct B gb = {{1, 2, 3, 4, 5, 6, 7}};
+struct W fw(struct W x, struct H y) { x.a += y.h[4]; return x; }
+struct H fh(struct B x, struct H y) { y.h[0] = x.b[6]; return y; }
+struct M fm(struct M m, int n) { if (n) return fm(m, n - 1); m.c = 9; return m; }
+int main(void) {
+  struct M m = {1, fh(gb, gh), fw(gw, gh)};
+  struct M a[2], *p = a + 1;
+  *p = fm(m, 2); a[0] = *p;
+  return a[0].c + a[0].h.h[0] + a[0].h.h[4] + (int)a[0].w.a + a[0].w.c;
+}"
+
+#guard match copies Target.rv64 structs with
+  | .ok (v, aligned, _) => v == 9 + 7 + 8 + 9 + 3 && aligned
+  | .error _ => false
+
+#guard match copies Target.rv32 structs with
+  | .ok (v, aligned, _) => v == 9 + 7 + 8 + 9 + 3 && aligned
+  | .error _ => false
+
+/-- A structure of words is copied by words: no access is to one byte. -/
+def wordStruct : String := "
+struct W { long a[8]; }; struct W g = {{1, 2, 3, 4, 5, 6, 7, 8}};
+struct W f(struct W x) { x.a[7]++; return x; }
+int main(void) { struct W y = f(f(g)); return (int)(y.a[7] + y.a[0]); }"
+
+#guard match copies Target.rv64 wordStruct with
+  | .ok (v, aligned, bytes) => v == 11 && aligned && bytes == 0
+  | .error _ => false
+
+#guard match copies Target.rv32 wordStruct with
+  | .ok (v, aligned, bytes) => v == 11 && aligned && bytes == 0
+  | .error _ => false
+
+-- The parts of a copy: the widest first.
+#guard Compiler.Emit.copyParts (Compiler.Emit.copyWidths 64 8) 0 15 == [(0, 8), (8, 4), (12, 2), (14, 1)]
+#guard Compiler.Emit.copyParts (Compiler.Emit.copyWidths 32 8) 0 7 == [(0, 4), (4, 2), (6, 1)]
+#guard Compiler.Emit.copyParts (Compiler.Emit.copyWidths 64 2) 0 6 == [(0, 2), (2, 2), (4, 2)]
+#guard Compiler.Emit.copyParts (Compiler.Emit.copyWidths 32 1) 0 2 == [(0, 1), (1, 1)]
 
 end EmitTests

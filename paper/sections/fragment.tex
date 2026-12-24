@@ -26,14 +26,16 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   conversions; \lean{sizeof} and \lean{_Alignof}; members of the
   result of an assignment, \lean{?:} or a comma, and scalar and
   structure members of the value of a call, \lean{f(x).y}; compound
-  literals in functions; integer constant
+  literals in functions; \lean{__func__}; bit-fields of any structure that an
+  expression without side effects designates; integer constant
   expressions as the elaborator folds them, with \lean{sizeof} of what is
   in scope and, in static assertions, enumerators and array sizes, with
   \lean{offsetof}.\\
 Calls & Functions with prototypes returning an integer, a pointer, a
   structure or union, or \lean{void}, with arguments in registers and
   structures and unions passed by value; recursion and mutual recursion
-  through declarations; \lean{const} and \lean{register} parameters; parameters declared as arrays, also
+  through declarations; \lean{const} and \lean{register} parameters; \lean{restrict}, which has no meaning here
+  (§6.7.3.1p6); parameters declared as arrays, also
   through a typedef name of an array of arrays or structures;
   \lean{__counted_by} on pointer parameters, read as plain C (it has no
   meaning in C17).\\
@@ -106,8 +108,8 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   of 64-bit integers for the compiler with run-time checks. That of the
   compiler without them is proved (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects;
-  members of the value of a call through a pointer; bit-fields through side-effecting or volatile
-  lvalues; bit-fields in unions, in block-scope types and in initializer
+  members of the value of a call through a pointer; volatile bit-fields;
+  bit-fields in unions, in block-scope types and in initializer
   lists of static objects; compound literals at file scope; calls with more than eight
   arguments; block-scope \lean{extern}; access to flexible array members;
   \lean{_Generic}; old-style definitions; functions

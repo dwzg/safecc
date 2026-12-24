@@ -134,7 +134,11 @@ def check (g : Graph) (params : List (Ident × CType)) (lay : Array (Option Lay)
 
 /-- Translate the instruction at a node with layout `L`. -/
 def trInstr (L : Lay) : Instr → Stk.Instr
-  | .jump k s => .jump (L.depth - ((L.pop k).map (·.depth)).getD L.depth) s
+  | .jump k s =>
+    match L.pop k with
+    | some L' => .jump (L.depth - L'.depth) s
+    -- there are not as many blocks: the source stops here
+    | none => .unreachable
   | .op (.la d x) s =>
     match L.env.lookup x with
     | some off => .op (.alui .add d Stk.sp ((L.depth - off : Nat) : Int)) s

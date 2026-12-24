@@ -5,8 +5,8 @@ import safecc.Compiler.AggRel
 # Pass 8, struct values: operations and states
 
 An operation other than a move, a call and a store of a struct value reads
-its operands as words, as addresses or not at all: where the source does
-not get stuck, the target reads the same values (`eval_regs`). The states
+words only: where the source does not get stuck, the target reads the same
+values (`eval_regs`). The states
 of the source and the target are related by `SS`, with the suspended
 activations related by `SK`.
 -/
@@ -20,11 +20,6 @@ open StackProof (rbind_def rbind_ok rbind_of rpure_ok)
 
 /-! ## Operations -/
 
-/-- The operands an operation uses as addresses. -/
-def addrs : Op → List Nat
-  | .load _ _ a _ | .store _ a _ _ | .vload _ _ a | .vstore _ a _ => [a]
-  | _ => []
-
 theorem isAgg_of_isWord {v : Raw.Val} (h : v.isWord = true) : isAgg v = false := by
   cases v <;> first | rfl | cases h
 
@@ -34,7 +29,7 @@ variable {B : Type} (ctx : Ctx B)
 
 theorem storeVal_word {t : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : Unit}
     (h : Raw.storeVal ctx t a v M = .ok (u, M1)) (ht : Agg.isComposite t = false) :
-    isAgg v = false := by
+    v.isWord = true := by
   unfold Raw.storeVal at h
   obtain ⟨p, M2, -, h2⟩ := rbind_ok h
   rcases p with ⟨s, al⟩
@@ -45,7 +40,7 @@ theorem storeVal_word {t : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : 
     | cases ht
 
 theorem volatileStore_word {k : safecc.C.IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
-    {u : Unit} (h : Raw.volatileStore ctx k a v M = .ok (u, M1)) : isAgg v = false := by
+    {u : Unit} (h : Raw.volatileStore ctx k a v M = .ok (u, M1)) : v.isWord = true := by
   unfold Raw.volatileStore at h
   obtain ⟨p, M2, -, h2⟩ := rbind_ok h
   rcases p with ⟨s, al⟩
@@ -53,17 +48,16 @@ theorem volatileStore_word {k : safecc.C.IntKind} {a : Nat} {v : Raw.Val} {M M1 
   cases v with
   | int n => rfl
   | agg bs => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
-  | undef => rfl
+  | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
 
 /-- An operation other than a move, a call and a store of a struct value
-does the same where the target agrees on the operands the source reads as
-words and on its addresses. -/
+does the same where the target agrees on the operands that hold words in
+the source: it reads no other. -/
 theorem eval_regs (env : Raw.Env) {o : Op} {r rT : Raw.Regs} {M M1 : Raw.Mem}
     {v : Option Raw.Val} (h : Raw.Op.eval ctx env r o M = .ok (v, M1))
     (hmv : ∀ d s, o ≠ .mv d s)
     (hst : ∀ t a off b, o = .store t a off b → Agg.isComposite t = false)
-    (hr : ∀ l ∈ Allocate.Op.uses o, isAgg (r l) = false → rT l = r l)
-    (ha : ∀ l ∈ addrs o, rT l = r l) :
+    (hr : ∀ l ∈ Allocate.Op.uses o, (r l).isWord = true → rT l = r l) :
     Raw.Op.eval ctx env rT o M = .ok (v, M1) := by
   cases o with
   | li => exact h
@@ -72,8 +66,8 @@ theorem eval_regs (env : Raw.Env) {o : Op} {r rT : Raw.Regs} {M M1 : Raw.Mem}
     simp only [Raw.Op.eval] at h ⊢
     by_cases hc : ((r a).isWord && (r b).isWord) = true
     · simp only [Bool.and_eq_true] at hc
-      have ea := hr a (by simp [Allocate.Op.uses]) (isAgg_of_isWord hc.1)
-      have eb := hr b (by simp [Allocate.Op.uses]) (isAgg_of_isWord hc.2)
+      have ea := hr a (by simp [Allocate.Op.uses]) hc.1
+      have eb := hr b (by simp [Allocate.Op.uses]) hc.2
       rw [ea, eb]
       exact h
     · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
@@ -81,14 +75,14 @@ theorem eval_regs (env : Raw.Env) {o : Op} {r rT : Raw.Regs} {M M1 : Raw.Mem}
   | alui op d a imm =>
     simp only [Raw.Op.eval] at h ⊢
     by_cases hc : (r a).isWord = true
-    · rw [hr a (by simp [Allocate.Op.uses]) (isAgg_of_isWord hc)]
+    · rw [hr a (by simp [Allocate.Op.uses]) hc]
       exact h
     · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
       cases h
   | ext d a sg w =>
     simp only [Raw.Op.eval] at h ⊢
     by_cases hc : (r a).isWord = true
-    · rw [hr a (by simp [Allocate.Op.uses]) (isAgg_of_isWord hc)]
+    · rw [hr a (by simp [Allocate.Op.uses]) hc]
       exact h
     · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
       cases h
@@ -114,29 +108,33 @@ theorem eval_regs (env : Raw.Env) {o : Op} {r rT : Raw.Regs} {M M1 : Raw.Mem}
     | undef => rw [e] at h; cases h
   | load d t a off =>
     simp only [Raw.Op.eval] at h ⊢
-    rw [ha a (by simp [addrs])]
-    exact h
+    by_cases hw : (r a).isWord = true
+    · rw [hr a (by simp [Allocate.Op.uses]) hw]
+      exact h
+    · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
   | store t a off b =>
     simp only [Raw.Op.eval] at h ⊢
-    rw [ha a (by simp [addrs])]
     by_cases hw : (r a).isWord = true
-    · simp only [hw, ↓reduceIte] at h ⊢
+    · rw [hr a (by simp [Allocate.Op.uses]) hw]
+      simp only [hw, ↓reduceIte] at h ⊢
       obtain ⟨u, M2, h1, -⟩ := rbind_ok h
-      have eb := hr b (by simp [Allocate.Op.uses])
-        (storeVal_word ctx h1 (hst t a off b rfl))
-      rw [eb]
+      rw [hr b (by simp [Allocate.Op.uses]) (storeVal_word ctx h1 (hst t a off b rfl))]
       exact h
     · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
       cases h
   | vload d k a =>
     simp only [Raw.Op.eval] at h ⊢
-    rw [ha a (by simp [addrs])]
-    exact h
+    by_cases hw : (r a).isWord = true
+    · rw [hr a (by simp [Allocate.Op.uses]) hw]
+      exact h
+    · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+      cases h
   | vstore k a b =>
     simp only [Raw.Op.eval] at h ⊢
-    rw [ha a (by simp [addrs])]
     by_cases hw : (r a).isWord = true
-    · simp only [hw, ↓reduceIte] at h ⊢
+    · rw [hr a (by simp [Allocate.Op.uses]) hw]
+      simp only [hw, ↓reduceIte] at h ⊢
       obtain ⟨u, M2, h1, -⟩ := rbind_ok h
       rw [hr b (by simp [Allocate.Op.uses]) (volatileStore_word ctx h1)]
       exact h

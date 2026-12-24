@@ -60,7 +60,7 @@ def Instr.locs : Instr → List Nat
   | .op o _ => Allocate.Op.uses o ++ o.dest.toList
   | .cond t .. | .jumpTable t .. => [t]
   | .ret _ (some t) => [t]
-  | .copy d s _ _ => Place.locs d ++ Place.locs s
+  | .copy d s _ _ _ => Place.locs d ++ Place.locs s
   | .ldf d _ _ => [d]
   | .stf _ a _ => [a]
   | _ => []
@@ -78,7 +78,7 @@ def Place.isSlot : Place → Bool
 
 /-- The bytes a `copy` puts in or takes from a slot. -/
 def copyRoom : Instr → Nat
-  | .copy d s k _ => if Place.isSlot d || Place.isSlot s then k else 0
+  | .copy d s k _ _ => if Place.isSlot d || Place.isSlot s then k else 0
   | _ => 0
 
 /-- The largest struct value a `copy` puts in or takes from a slot. -/
@@ -103,7 +103,7 @@ def Place.reach (k : Nat) : Place → Nat
 
 /-- How far from `gp` an instruction reaches. -/
 def bufReach : Instr → Nat
-  | .copy d s k _ => max (Place.reach k d) (Place.reach k s)
+  | .copy d s k _ _ => max (Place.reach k d) (Place.reach k s)
   | _ => 0
 
 /-- How far from `gp` a function's copies reach. -/
@@ -193,7 +193,7 @@ def trInstr : Instr → Seq
       if a < 32 then [fun (_ : Node) => .op (.mv d a) (node s)]
       else [fun (_ : Node) => .ldf d (L.off a) (node s)]
     else if a < 32 then [fun (_ : Node) => .stf (L.off d) a (node s)]
-    else [fun (_ : Node) => .copy (.frame (L.off d)) (.frame (L.off a)) L.room (node s)]
+    else [fun (_ : Node) => .copy (.frame (L.off d)) (.frame (L.off a)) L.room 8 (node s)]
   | .op (.call _ fty (.tmp f) _) s =>
     let r := readLoc L f t5
     r.1 ++ [fun (_ : Node) => .op (.call (Abi.argReg 0) fty (.tmp r.2) []) (node s)]
@@ -212,10 +212,10 @@ def trInstr : Instr → Seq
       | none => ([], none)
     r.1 ++ [fun (nx : Node) => .op (.alui .add Stk.tp Stk.tp (-(L.size : Int))) nx,
       fun (_ : Node) => .ret n r.2]
-  | .copy dst src n s =>
+  | .copy dst src n al s =>
     let d := place L dst t5
     let r := place L src t6
-    d.1 ++ r.1 ++ [fun (_ : Node) => .copy d.2 r.2 n (node s)]
+    d.1 ++ r.1 ++ [fun (_ : Node) => .copy d.2 r.2 n al (node s)]
   | .exit => [fun (_ : Node) => .exit]
   | .ldf .. | .stf .. | .unreachable => [fun (_ : Node) => .unreachable]
 
@@ -245,7 +245,7 @@ register and no frame, loads and stores no struct value (`Agg` turned
 those into copies), and expands to at most four instructions. -/
 def instrOk : Instr → Bool
   | .op (.load _ (.composite ..) _ _) _ | .op (.store (.composite ..) _ _ _) _ => false
-  | .copy d s _ _ => placeOk d && placeOk s
+  | .copy d s _ _ _ => placeOk d && placeOk s
   | .ldf .. | .stf .. => false
   | _ => true
 
