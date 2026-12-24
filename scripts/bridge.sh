@@ -5,9 +5,7 @@
 # same proofs against the RV32 model): unpack the Sail model if it is out of
 # date (scripts/sail-model.sh), build the bridge, whose root module checks
 # that every theorem uses only the standard axioms, and check that the
-# axiom check rejects `sorry` and `native_decide`. The memory map the model
-# is configured with is checked to satisfy the theorems' assumptions about it
-# (bridge/tests/DefaultMap.lean).
+# axiom check rejects `sorry` and `native_decide`.
 #
 #   scripts/bridge.sh              both
 #   scripts/bridge.sh rv64|rv32    one
@@ -21,6 +19,15 @@ case "${1:-all}" in
   *) echo "usage: $0 [rv64|rv32]"; exit 2 ;;
 esac
 
+# The output of `lake build` without the modules that built, and without the
+# warnings in the modules of safecc (its own build shows them) and in the
+# model. A module that failed is shown.
+quiet() {
+  awk '/^(✔|⚠|✖|ℹ) \[/ { skip = /^✔/ || (/^⚠/ && / (safecc|LeanRV[0-9]*D)\./) }
+       /^(Some required|error|Build)/ { skip = 0 }
+       !skip'
+}
+
 for t in $targets; do
   scripts/sail-model.sh "$t"
   case "$t" in
@@ -28,7 +35,7 @@ for t in $targets; do
     rv32) dir=bridge/rv32 ;;
   esac
   cd "$root/$dir"
-  lake build 2>&1 | grep -v '^✔\|Vmem.lean:[0-9]*:0: unused `termination_by`\|Replayed LeanRV[0-9]*D.Vmem'
+  lake build 2>&1 | quiet
   out="$(lake env lean "$root/bridge/tests/AxiomCheck.lean" 2>&1 || true)"
   if ! grep -q "uses_sorry depends on axioms outside the standard three: \[sorryAx\]" <<<"$out" ||
      ! grep -q "uses_native_decide depends on axioms outside the standard three" <<<"$out"; then
@@ -36,7 +43,6 @@ for t in $targets; do
     echo "$out"
     exit 1
   fi
-  lake env lean "$root/bridge/tests/DefaultMap.lean"
   echo "bridge  ok   $t: theorems use only the standard axioms; the check rejects sorry and native_decide"
   cd "$root"
 done

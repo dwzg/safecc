@@ -273,6 +273,30 @@ theorem ClintStep.run {s s' : safecc.Rv.State} {c c' c0 : Clint} (h : ClintStep 
   obtain ⟨es, he, hc'⟩ := h
   rw [hc', hc, he, List.reverse_append, Clint.run_append]
 
+/-- The CLINT's registers `c` are those that the device events `evs`,
+oldest first, leave from `c0`, but for `mtime`: the model's clock advances
+it whatever the program does. -/
+structure ClintWrites (c0 : Clint) (evs : List Event) (c : Clint) : Prop where
+  msip : c.msip = (c0.run evs).msip
+  mtimecmp : c.mtimecmp = (c0.run evs).mtimecmp
+
+/-- What events leave in `msip` and `mtimecmp` does not depend on `mtime`. -/
+theorem Clint.run_congr (evs : List Event) : ∀ {c d : Clint}, c.msip = d.msip → c.mtimecmp = d.mtimecmp →
+    (c.run evs).msip = (d.run evs).msip ∧ (c.run evs).mtimecmp = (d.run evs).mtimecmp := by
+  induction evs with
+  | nil => intro c d h1 h2; exact ⟨h1, h2⟩
+  | cons e evs ih =>
+    intro c d h1 h2
+    refine ih ?_ ?_ <;> cases e <;> simp only [Clint.step, h1, h2] <;> unfold Clint.write <;>
+      (repeat' split) <;> simp only [h1, h2]
+
+theorem ClintWrites.refl (c : Clint) : ClintWrites c [] c := ⟨rfl, rfl⟩
+
+theorem ClintWrites.trans {c0 c1 c2 : Clint} {es fs : List Event} (h1 : ClintWrites c0 es c1)
+    (h2 : ClintWrites c1 fs c2) : ClintWrites c0 (es ++ fs) c2 := by
+  obtain ⟨e1, e2⟩ := Clint.run_congr fs h1.msip h1.mtimecmp
+  exact ⟨by rw [Clint.run_append, h2.msip, e1], by rw [Clint.run_append, h2.mtimecmp, e2]⟩
+
 /-- The platform `pf` with the CLINT as its device, its registers `c0` at
 the start. -/
 def Clint.platform (c0 : Clint) (pf : Platform) : Platform :=

@@ -3,7 +3,9 @@
 **RV32 (2026-12-24).** The same proofs hold for RV32: `bridge/rv32` builds
 the sources of `bridge/SailBridge` against the model for RV32. This note
 describes them for RV64, where 64 is `XLEN`;
-[13-bridge32.md](13-bridge32.md) says what differs.
+[13-bridge32.md](13-bridge32.md) says what differs, and describes
+`SailBridge.Source`: the theorem from the C source to the Sail model
+(`runSource_sail`).
 
 Status: started (2026-12-12). The generated model is committed as an
 archive, checked against Sail in CI, and

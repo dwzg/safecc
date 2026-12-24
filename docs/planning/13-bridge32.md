@@ -191,14 +191,77 @@ None of them says that the two machines agree. They can be met: the
 hypotheses that compute were evaluated for two programs of the corpus on
 RV32, placed in `[2^31, 2^32)`, and hold. The memory map the model is
 configured with satisfies `MainAt` and `ClintAt`, with main memory
-`[2^31, 2^32)`: `bridge/tests/DefaultMap.lean`, for both widths.
+`[2^31, 2^32)`: `mainAt_default` and `clintAt_default` in
+`SailBridge.Witness`, for both widths.
 
-What the theorem does not say on RV32:
-- `prog` is the program after `Front.Wide`, which splits 64-bit integers.
-  The theorem for the C program before it is on the compiler's side
-  ([11-wide.md](11-wide.md)); the two are not joined in the bridge.
-- As on RV64: the loader, the handler at `mtvec`, a Linux process, and
-  floating-point instructions are outside.
+In this theorem `prog` is the program after `Front.Wide`, which splits
+64-bit integers. The next one starts from the source. As on RV64, the
+loader, the handler at `mtvec`, a Linux process, and floating-point
+instructions are outside.
+
+### From the C source (`SailBridge.Source`, 2026-12-24)
+
+`runSource_sail` joins the bridge with `safecc.Front.Sem.runSource_exit`, for
+both widths. On RV32 the lowering of 64-bit integers is inside, so nothing is
+left between the syntax tree of the source and the Sail model.
+
+**Statement.** Let `runSource t path tu ly fuel d fpFuel = .ok (o, v, m')`: a
+computation in which the front end and the compiler accept the file and its
+`main` returns `v` by the semantics of C. Then `v` is a value of `int`, the
+Sail model resets, and after some number of iterations of its loop, its clock
+ticking, the hart is in the trap of the executable's call of `exit`
+(`ExitCall`), with 93 in `a7` and `v` in `a0`.
+
+| Hypothesis | Why |
+|---|---|
+| `ht`, `hxl` | `t` is the target of the build's width |
+| `h` | `runSource` gives the executable and the value. All that is assumed about the compiler and the program |
+| `himg` | The file reads as an ELF image |
+| `hld : Loaded img σ` | The loader, which is outside the model: the image's bytes are in memory, and the reset address is its entry point. The rest of the memory and all integer registers are arbitrary |
+| `hin : InMainMemory img R` | The image lies in main memory of the model's PMA regions, above its devices |
+| `hdevs : BoardDevices ly R` | The layout has no devices, or the model's CLINT |
+| `hcr : ReservationIdle` | `cancel_reservation`, which the model leaves open, changes no state |
+| `hp : PreReset σ` | What reset does not set: triggers off, no HTIF, no pointer masking, hart 0 |
+
+- `runSource_sail_run` is the whole run: after every number of steps the
+  model agrees with safecc's machine of the executable on `pc`, registers and
+  memory, and is still in the configuration `MConfig`. That machine never
+  fails, has the one result `v` and the program's trace, and does not run
+  forever.
+- `compile_sail` is the same for a core program and `compile`, with every
+  behaviour of the program: divergence, and traces of device accesses.
+- **Memory.** The default layout puts objects below `2^31`, outside the
+  model's main memory. The layout must ask for another place: `--top
+  0x84000000` on the command line.
+
+**Devices.** The run theorems now also say what the program does to the
+CLINT: `msip` and `mtimecmp` hold what the device accesses of the run leave
+(`ClintWrites`; `mtime` moves with the clock).
+- The surface semantics has no devices. `runSource` gives no value for a
+  program that accesses a device register: `lunit` rejects a constant address
+  cast to a pointer to a volatile type, and an access through another address
+  that belongs to no object is undefined. So `runSource_sail` with the CLINT
+  says of a program that `runSource` accepts that it runs beside the CLINT.
+- That its trace `deviceEvents o.pf m'.events.reverse` is always empty is
+  argued ([10-volatile.md](10-volatile.md)), not proved. The theorem has the
+  trace, so it does not depend on it.
+- A program that does access the CLINT is covered from the core language on,
+  by `compile_sail`.
+
+**It is not vacuous** (`SailBridge.Witness`, both widths): `loop_exits` (a
+loop; 42) and `big_exits` (a 64-bit object converted to `int`, lowered on
+RV32; 3).
+- The kernel runs `runSource`, the ELF reader and the check that the image is
+  in `[2^31, 2^32)` (`decide +kernel`).
+- The state of the model is made from any state by loading the image and
+  setting the registers of `PreReset` (`board`).
+- `ReservationIdle` stays a hypothesis, as the model does not define the
+  function.
+- By evaluation only (`#guard`): that the syntax trees are those of the C
+  texts, and `runSource` for two larger programs. One is a loop over an array
+  through a pointer and a call, for which the kernel takes 8 GB of memory; the
+  other has arithmetic on 64-bit integers, whose helper functions it takes
+  minutes to compile.
 
 ### How the width is handled
 
@@ -242,8 +305,15 @@ result stays that of one width (about 7 minutes for the model on a cache
 miss, then the proofs); the machine time doubles. The weekly regeneration
 generates both models in one job.
 
+Since the theorem from the source (2026-12-24) the bridge imports safecc's
+front end, so the bridge's jobs build most of safecc too; both keep it in
+their caches. The witnesses take about 20 seconds and 4 GB of memory for each
+width.
+
 ### What is left
 
-- The bridge for the C program before `Front.Wide` (above).
+- The parser and the preprocessor, before the syntax tree `runSource` takes.
+- Programs with device registers in the surface semantics (steps 5 to 8 of
+  [10-volatile.md](10-volatile.md)).
 - The open points of [06-sail-bridge.md](06-sail-bridge.md), which are the
   same for both widths.

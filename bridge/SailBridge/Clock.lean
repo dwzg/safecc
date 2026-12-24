@@ -93,6 +93,10 @@ theorem tick_clint (σ : SState) (b : Bool) :
 
 end SState
 
+theorem ClintWrites.tick {c0 : Clint} {evs : List safecc.C.Event} {σ : SState}
+    (h : ClintWrites c0 evs (clintOf σ)) (b : Bool) : ClintWrites c0 evs (clintOf (σ.tick b)) := by
+  rw [SState.tick_clint]; exact ⟨h.msip, h.mtimecmp⟩
+
 theorem MConfig.tick {σ : SState} (h : MConfig σ) (b : Bool) : MConfig (σ.tick b) := by
   unfold SState.tick
   split <;> exact ⟨h.priv, h.hart, h.mie, h.triggers, h.wti, h.elp, h.pmp, h.htif, h.misaM, h.mlpe, h.mprv, h.pmm, h.hartid, h.tvec⟩
@@ -150,20 +154,22 @@ configuration `MConfig`, with the code where the model can fetch it
 safecc's machine, whose device reads return the registers of the model's
 CLINT at the same step (`clockInput`), reaches `s'` in at most `n` steps,
 then the model's loop, with its clock ticking, reaches in as many
-iterations a state that agrees with `s'`. -/
+iterations a state that agrees with `s'`. The device events of the run
+leave the CLINT as the model has it, but for its clock (`ClintWrites`). -/
 theorem trun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (R : List PMA_Region)
     (hcode : CodeOk cfg R) (hmem : MemOk cfg R) (i0 no0 : Nat) (σ0 : SState) (n : Nat) :
     ∀ {k i no : Nat} {s s' : safecc.Rv.State} {σ : SState},
       sailAt i0 no0 σ0 k = some (i, no, σ) → Agree s σ → MConfig σ → σ.read .pma_regions = R →
       safecc.Rv.trun cfg (clockInput i0 no0 σ0) k n s = .ok s' →
       ∃ σ', sailLoop cfg.halt n i no σ = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
-        σ'.read .pma_regions = R := by
+        σ'.read .pma_regions = R ∧
+        ∃ es, s'.events = es ++ s.events ∧ ClintWrites (clintOf σ) es.reverse (clintOf σ') := by
   induction n with
   | zero =>
     intro k i no s s' σ _ hag hc hR hrun
     simp only [safecc.Rv.trun, Except.ok.injEq] at hrun
     subst hrun
-    exact ⟨σ, rfl, hag, hc, hR⟩
+    exact ⟨σ, rfl, hag, hc, hR, [], rfl, .refl _⟩
   | succ n ih =>
     intro k i no s s' σ hat hag hc hR hrun
     simp only [safecc.Rv.trun] at hrun
@@ -172,7 +178,7 @@ theorem trun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (R : List PMA
     · rename_i hh
       simp only [Except.ok.injEq] at hrun
       subst hrun
-      exact ⟨σ, by simp [hh], hag, hc, hR⟩
+      exact ⟨σ, by simp [hh], hag, hc, hR, [], rfl, .refl _⟩
     · rename_i hh
       split at hrun
       · rename_i s1 hs
@@ -207,22 +213,26 @@ theorem trun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (R : List PMA
             have hp : ((2 : Int) ^ (8 * m)) = ((2 ^ (8 * m) : Nat) : Int) := by simp
             rw [hp, Int.emod_eq_of_lt (Int.natCast_nonneg _) (Int.ofNat_lt.mpr hlt)]
             rfl) (exec_of_fstep hX' hd hs)
-        obtain ⟨σ1, hstep, hag1, hc1, hR1, -⟩ := try_step_agree hX' no hag hc hd hs
+        obtain ⟨σ1, hstep, hag1, hc1, hR1, es1, he1, hcl1⟩ := try_step_agree hX' no hag hc hd hs
           (by rw [hR, hpc]; exact hpma) hx hlo (by rw [hR]; exact hdata)
+        have hw1 : ClintWrites (clintOf σ) es1.reverse (clintOf σ1) := by
+          rw [hcl1]; exact ⟨rfl, rfl⟩
         rw [← run_try_step_wait no σ hc true] at hstep
         by_cases hi : i + 1 = plat_insns_per_tick
         · obtain ⟨b, hb⟩ := run_tick_clock σ1
           have hat' : sailAt i0 no0 σ0 (k + 1) = some (0, no, σ1.tick b) := by
             simp [sailAt, hat, sailIter, hstep, hi, hb, Except.toOption]
-          obtain ⟨σ', hrun', hag', hc', hR'⟩ := ih hat' (hag1.tick b) (hc1.tick b)
+          obtain ⟨σ', hrun', hag', hc', hR', es2, he2, hw2⟩ := ih hat' (hag1.tick b) (hc1.tick b)
             ((SState.tick_pma σ1 b).trans (hR1.trans hR)) hrun
-          refine ⟨σ', ?_, hag', hc', hR'⟩
+          refine ⟨σ', ?_, hag', hc', hR', es2 ++ es1, by rw [he2, he1, List.append_assoc], by
+            rw [List.reverse_append]; exact (hw1.tick b).trans hw2⟩
           simp only [hh, ↓reduceIte, sailIter, hstep, hi, hb, Bool.false_eq_true]
           exact hrun'
         · have hat' : sailAt i0 no0 σ0 (k + 1) = some (i + 1, no, σ1) := by
             simp [sailAt, hat, sailIter, hstep, hi, Except.toOption]
-          obtain ⟨σ', hrun', hag', hc', hR'⟩ := ih hat' hag1 hc1 (hR1.trans hR) hrun
-          refine ⟨σ', ?_, hag', hc', hR'⟩
+          obtain ⟨σ', hrun', hag', hc', hR', es2, he2, hw2⟩ := ih hat' hag1 hc1 (hR1.trans hR) hrun
+          refine ⟨σ', ?_, hag', hc', hR', es2 ++ es1, by rw [he2, he1, List.append_assoc], by
+            rw [List.reverse_append]; exact hw1.trans hw2⟩
           simp only [hh, ↓reduceIte, sailIter, hstep, hi, Bool.false_eq_true]
           exact hrun'
       · cases hrun
@@ -245,7 +255,9 @@ such that
 - for every `n`, the model, reset and then run by its loop (`sailLoop`:
   `try_step` and, every `plat_insns_per_tick` iterations, `tick_clock`)
   for as many iterations, reaches a state that agrees with the machine's,
-  in the configuration `MConfig` and with the PMA regions it started with;
+  in the configuration `MConfig` and with the PMA regions it started with,
+  and whose CLINT the machine's device events leave from the one before the
+  reset, but for its clock (`ClintWrites`);
 - the machine with the input `I` behaves as the C program with the input
   `I` (the conclusions of `toRv_start_correct`). -/
 theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
@@ -288,7 +300,8 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
         safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
         safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
         sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
-        σ'.read .pma_regions = σ.read .pma_regions) ∧
+        σ'.read .pma_regions = σ.read .pma_regions ∧
+        ClintWrites (clintOf σ) s'.events.reverse (clintOf σ')) ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -343,7 +356,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
   obtain ⟨s', hs'⟩ := hrun
   rw [hs'] at htr
   -- the model's loop runs alike
-  obtain ⟨σ', hσ, hag', hc', hR'⟩ := trun_agree
+  obtain ⟨σ', hσ, hag', hc', hR', es, hes, hw⟩ := trun_agree
     (cfg := c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) hxl _
     (codeOk_of_main (hR ▸ hmain) hlo (fun a ha hr => by
       have hr' : (decide (c.halt - 4 * is.length ≤ a ∧ a < c.halt - 4 * is.length + 4 * is.length) ||
@@ -364,7 +377,9 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
         omega))
     0 0 σ1 n (k := 0) rfl hag.agree hc rfl htr
   have hhalt : (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).halt = H := hH
-  exact ⟨s', σ', hs', htr, hhalt ▸ hσ, hag', hc', hR'.trans hR⟩
+  have he : s'.events = es := by rw [hes]; exact List.append_nil es
+  have h1 : clintOf σ1 = clintOf σ := hag.clint
+  exact ⟨s', σ', hs', htr, hhalt ▸ hσ, hag', hc', hR'.trans hR, by rw [he, ← h1]; exact hw⟩
 
 /-- **A compiled executable runs on the Sail model from reset, with the
 model's clock ticking.** `compiled_reset_clock` for the executable of the
@@ -408,7 +423,8 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
         safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
         safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
         sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
-        σ'.read .pma_regions = σ.read .pma_regions) ∧
+        σ'.read .pma_regions = σ.read .pma_regions ∧
+        ClintWrites (clintOf σ) s'.events.reverse (clintOf σ')) ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
