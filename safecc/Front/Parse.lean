@@ -102,8 +102,13 @@ def lookupTypedef (scopes : List (List (String × Bool))) (x : String) : Bool :=
   | some b => b
   | none => false
 
-/-- Declare `x` in the innermost scope, as a typedef name or not. -/
-def declare (x : String) (td : Bool) : P Unit :=
+/-- Declare `x` in the innermost scope, as a typedef name or not. A program
+does not declare `__func__`, which the implementation declares in each
+function definition (§6.4.2.2p1) and which is reserved (§7.1.3p1: the
+behaviour of a program that declares it is undefined, p2). -/
+def declare (x : String) (td : Bool) : P Unit := do
+  if x == funcName then
+    fail s!"'{x}' is declared, a reserved identifier (C17 6.4.2.2, 7.1.3p2)"
   modify fun s =>
     match s.scopes with
     | f :: fs => { s with scopes := ((x, td) :: f) :: fs }
@@ -400,12 +405,18 @@ def typeName : Nat → P TypeName
 
 /-- `declaration-specifiers` (§6.7) if `decl`, else
 `specifier-qualifier-list` (§6.7.2.1): `seen` says whether a type
-specifier has been read. -/
+specifier has been read. `restrict` there qualifies the type that the type
+specifiers give, which is no pointer type unless a typedef name names it
+(§6.7.3p2, a constraint). -/
 def specs : Nat → Bool → Bool → List Spec → P (List Spec)
   | 0, _, _, _ => throw "parse: out of fuel"
   | n + 1, decl, seen, acc => do
     let stop : P (List Spec) := do
-      if acc.isEmpty then fail "expected a type" else return acc
+      if acc.isEmpty then fail "expected a type"
+      if acc.any (fun | .qual k => k == "restrict" | _ => false) &&
+          !acc.any (fun | .typedefName _ => true | _ => false) then
+        fail "'restrict' on a type that is no pointer type (C17 6.7.3p2)"
+      return acc
     match ← peek with
     | some (.kw k) =>
       if k ∈ storageKws then

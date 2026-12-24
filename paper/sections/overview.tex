@@ -35,8 +35,9 @@ proof of its own.
 
 \paragraph{The surface semantics.} \lean{lunit} reads the unit as a list
 of functions, \lean{step} and \lean{main}, and a list of objects of
-static storage duration: \lean{d0}, and the elaborator's own object
-\lean{.scratch}, which every unit has (\cref{sec:semantics}). The
+static storage duration: \lean{d0}, and two objects of the elaborator,
+\lean{.scratch}, which every unit has, and \lean{.place}, which this one
+has for the store through \lean{p} (\cref{sec:semantics}). The
 structure is laid out as the RISC-V psABI says: \lean{mode} and
 \lean{ready} share the first byte, and \lean{count} follows them, aligned as an \lean{int}.
 In the semantics, the call \lean{step(&d0, 0)} evaluates its arguments,
