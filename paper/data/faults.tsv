@@ -1,5 +1,5 @@
 # Faults of the compiler that were in a commit and were found later, with how
-# each was found. Collected by hand on 2026-12-23 from the commit messages, the
+# each was found. Collected by hand on 2026-12-23 (28aa17c: 2026-12-24) from the commit messages, the
 # agent log and, for bf97c8c, the session record. Read by
 # scripts/paper-numbers.sh. A fault that was found and mended before its first
 # commit is not in the history and not here.
@@ -23,3 +23,4 @@ aabe468	compare	a compound assignment read its object before the right operand
 a9846b2	unknown	1 ? 0 : z was taken for a null pointer constant
 6754867	unknown	static int a[]; in a block was completed to one element
 214cea5	unknown	struct x; was accepted where x is an enumeration or a union
+28aa17c	compare	the bytes of an assigned bit-field could go to different structures

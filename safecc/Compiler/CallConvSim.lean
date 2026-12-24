@@ -618,6 +618,11 @@ theorem plus_step {x y z : Abi.State × Mem} (hf : (Abi.lts c).final x = none)
   obtain ⟨n, h⟩ := h
   exact ⟨n, by rw [LTS.run_succ (L := Abi.lts c) hf hs]; exact h⟩
 
+theorem star_trans {x y z : Abi.State × Mem} (h1 : Star c x y) (h2 : Star c y z) : Star c x z := by
+  obtain ⟨a, h1⟩ := h1
+  obtain ⟨n, h2⟩ := h2
+  exact ⟨a + n, by rw [LTS.run_add_ok h1]; exact h2⟩
+
 theorem star_plus {x y z : Abi.State × Mem} (h1 : Star c x y) (h2 : Plus c y z) : Plus c x z := by
   obtain ⟨a, h1⟩ := h1
   obtain ⟨n, h2⟩ := h2
@@ -661,6 +666,40 @@ theorem chain_mv : ∀ (ms : List (Nat × Nat)) (a : Abi.Activation) (R : Regs)
     exact star_step c rfl (step_mv c hp m)
       (chain_mv ms { a with pc := p, slots := (Abi.write R a.slots d (Abi.view R a.slots s)).2 }
         _ stk m e h)
+
+/-- The registers and slots after `li l 0` for each `l` of `ls`. -/
+def execLi (ls : List Nat) (rs : Regs × Regs) : Regs × Regs :=
+  ls.foldl (fun rs l => Abi.write rs.1 rs.2 l (.int 0)) rs
+
+/-- A location that is not in `ls` keeps its value. -/
+theorem execLi_other : ∀ (ls : List Nat) (rs : Regs × Regs) (l : Nat), l ∉ ls →
+    vw (execLi ls rs) l = vw rs l
+  | [], _, _, _ => rfl
+  | d :: ls, rs, l, h => by
+    simp only [List.mem_cons, not_or] at h
+    show vw (execLi ls (Abi.write rs.1 rs.2 d (.int 0))) l = _
+    rw [execLi_other ls _ l h.2, vw_write]
+    simp only [h.1, ↓reduceIte]
+
+/-- A chain of `li l 0` runs as one step for each. -/
+theorem chain_li : ∀ (ls : List Nat) (a : Abi.Activation) (R : Regs)
+    (stk : List Abi.Activation) (m : Mem) (e : Nat),
+    Chain a.fd.body.code a.pc (ls.map fun l => .li l 0) e →
+    Star c (.run a R stk, m)
+      (.run { a with pc := e, slots := (execLi ls (R, a.slots)).2 } (execLi ls (R, a.slots)).1 stk, m)
+  | [], a, R, stk, m, e, h => by
+    have he : a.pc = e := h
+    subst he
+    exact star_refl c _
+  | d :: ls, a, R, stk, m, e, h => by
+    obtain ⟨p, hp, h⟩ := h
+    refine star_step c rfl (?_ : Abi.step c (.run a R stk) m =
+      .ok (.run { a with pc := p, slots := (Abi.write R a.slots d (.int 0)).2 }
+        (Abi.write R a.slots d (.int 0)).1 stk, m))
+      (chain_li ls { a with pc := p, slots := (Abi.write R a.slots d (.int 0)).2 } _ stk m e h)
+    rw [step_op c hp rfl]
+    simp only [Sel.Op.eval, Nat.zero_mod]
+    rfl
 
 end Runs
 

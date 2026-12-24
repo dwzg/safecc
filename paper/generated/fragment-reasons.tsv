@@ -11,6 +11,8 @@ tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
 tests/Run/array_param.c	lunit	file:prototype	4	int f
 tests/Run/assigned_on_path.c	inside	inside	0	
+tests/Run/bit_once.c	lunit	file:struct-definition	28	union u {..} 
+tests/Run/bit_places.c	inside	inside	0	
 tests/Run/bitfields_wide.c	lunit	init:static	13	ga
 tests/Run/bitfields.c	lunit	init:static	13	ga
 tests/Run/block_constants.c	inside	inside	0	
@@ -32,7 +34,11 @@ tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
 tests/Run/float_basic.c	lunit	expr:incdec-types	77	statement: a++
 tests/Run/float_constants.c	lunit	file:object	11	static int arr
 tests/Run/float_ops.c	inside	inside	0	
+tests/Run/float_steps.c	inside	inside	0	
+tests/Run/fp_consts.c	inside	inside	0	
+tests/Run/func_name.c	lunit	decl:static-assert	73	
 tests/Run/function_compare.c	inside	inside	0	
+tests/Run/fwd_tags.c	inside	inside	0	
 tests/Run/generic.c	lunit	expr:generic	20	statement: _Generic(…)
 tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : struct shape[0]]
 tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
@@ -42,7 +48,7 @@ tests/Run/long_double.c	lunit	file:object	15	static long double g
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	lunit	ctx:initializer	55	a : safecc.C.IntKind.int*
-tests/Run/mixed.c	lunit	expr:call-void-in-value-context	34	statement: nothing() [nothing]
+tests/Run/mixed.c	inside	inside	0	
 tests/Run/multichar_thread.c	lunit	file:thread-local	7	_Thread_local int t1
 tests/Run/offsetof.c	lunit	init:undefined-constant	0	offsets
 tests/Run/old_style.c	lunit	file:prototype	5	int add
@@ -68,6 +74,7 @@ tests/Run/ordinary/rpn_calc.c	inside	inside	0
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
+tests/Run/place_left.c	lunit	expr:bit-field-base	17	statement: g[(…)].to->n [n]
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	decl:register	8	register int i
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
@@ -249,6 +256,8 @@ tests/Run/safe/array_loop_init.c	inside	inside	0
 tests/Run/safe/array_loops.c	inside	inside	0	
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
+tests/Run/safe/bit_elements.c	lunit	expr:bit-field-base	35	statement: v[… == … ? ….next : …[…]].next [next]
+tests/Run/safe/bit_union.c	inside	inside	0	
 tests/Run/safe/call_chain.c	inside	inside	0	
 tests/Run/safe/compound_call.c	inside	inside	0	
 tests/Run/safe/const.c	inside	inside	0	
@@ -284,6 +293,7 @@ tests/Run/safe/reject/array_loop_counter.c	inside	inside	0
 tests/Run/safe/reject/array_loop_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_pointer.c	inside	inside	0	
+tests/Run/safe/reject/bit_index_effect.c	lunit	expr:bit-field-base	9	statement: v[i++].n [n]
 tests/Run/safe/reject/const_pointer.c	inside	inside	0	
 tests/Run/safe/reject/count_address.c	inside	inside	0	
 tests/Run/safe/reject/count_assigned.c	inside	inside	0	
@@ -322,7 +332,7 @@ tests/Run/safe/reject/pointer_return_local.c	inside	inside	0
 tests/Run/safe/reject/pointer_return.c	inside	inside	0	
 tests/Run/safe/reject/pointer_subscript.c	inside	inside	0	
 tests/Run/safe/reject/pointer_to_pointer.c	inside	inside	0	
-tests/Run/safe/reject/pointer_unassigned.c	compile	compile	0	agg: the struct values of f do not fit the check
+tests/Run/safe/reject/pointer_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/pointer_volatile.c	inside	inside	0	
 tests/Run/safe/reject/string.c	inside	inside	0	
 tests/Run/safe/reject/struct_partial.c	inside	inside	0	
@@ -384,6 +394,8 @@ tests/Run/safe/trap/switch_div.c	inside	inside	0
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/strings.c	inside	inside	0	
+tests/Run/struct_copies.c	lunit	decl:bit-fields-no-initializer	63	k
+tests/Run/struct_no_value.c	inside	inside	0	
 tests/Run/structs.c	inside	inside	0	
 tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
 tests/Run/trap/add.c	inside	inside	0	
@@ -428,7 +440,7 @@ tests/Run/ub/align.c	inside	inside	0
 tests/Run/ub/beyond.c	inside	inside	0	
 tests/Run/ub/blockend.c	inside	inside	0	
 tests/Run/ub/bounds.c	inside	inside	0	
-tests/Run/ub/compound_literal_lifetime.c	compile	compile	0	agg: the struct values of main do not fit the check
+tests/Run/ub/compound_literal_lifetime.c	inside	inside	0	
 tests/Run/ub/constobj.c	inside	inside	0	
 tests/Run/ub/dangling.c	inside	inside	0	
 tests/Run/ub/divmin.c	inside	inside	0	
@@ -452,12 +464,14 @@ tests/Run/ub/uninit.c	inside	inside	0
 tests/Run/ub/va_arg_end.c	inside	inside	0	
 tests/Run/ub/va_arg_none.c	inside	inside	0	
 tests/Run/ub/va_arg_type.c	inside	inside	0	
+tests/Run/unassigned_paths.c	inside	inside	0	
 tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
 tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … : …).i
 tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
 tests/Run/varargs32.c	inside	inside	0	
 tests/Run/variadic_lists.c	inside	inside	0	
 tests/Run/variadic_small.c	inside	inside	0	
+tests/Run/void_expr.c	inside	inside	0	
 tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
 tests/Run/volatile_ops.c	inside	inside	0	
 tests/Run/volatile_pointer.c	lunit	file:object	5	int gp

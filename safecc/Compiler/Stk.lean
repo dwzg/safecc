@@ -88,8 +88,11 @@ inductive Instr where
   /-- Free `n` bytes of the stack and return the value in `t`. -/
   | ret (n : Nat) (t : Option Temp)
   /-- Copy `n` bytes from `src` to `dst` (assignment of a struct value,
-  §6.5.16.1p2) and continue at `s`. -/
-  | copy (dst src : Place) (n : Nat) (s : Node)
+  §6.5.16.1p2) and continue at `s`. Both addresses are multiples of `al`:
+  the emitter (`Emit.copyWidths`) chooses the widths of its loads and
+  stores by it. The semantics does not look at `al`, and no proof relies
+  on it, as the machine performs misaligned accesses too (`Rv.exec`). -/
+  | copy (dst src : Place) (n al : Nat) (s : Node)
   /-- Load the `XLEN`-bit word at `tp` plus `off` into `d` and continue at
   `s`: a stack slot's word in a frame. -/
   | ldf (d : Temp) (off : Int) (s : Node)
@@ -238,7 +241,7 @@ def step : State → Act State
         let regs ← free ctx n regs
         let v ← Raw.leaveFun ctx a.fd [] (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
-      | .copy dst src n s => do
+      | .copy dst src n _ s => do
         let bs ← readPlace ctx r src n
         let w ← writePlace ctx regs a.slots dst bs
         pure (.run { a with pc := s, slots := w.2 } w.1 stk)

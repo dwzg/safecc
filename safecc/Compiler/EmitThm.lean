@@ -146,7 +146,7 @@ theorem sim_step (A : Asm t ctx c V B FB top S0) {S : Stk.State} {M : Raw.Mem} {
       | jumpTable u cs d => exact .inl (sim_jumpTable A.hyp hab hc h)
       | alloc n nx => exact sim_alloc A.hyp hab hc h
       | ret n tr => exact .inl (sim_retNode A.hyp A.lay hab hc h)
-      | copy dst src n nx => exact sim_copy A.hyp A.lay hab hc h
+      | copy dst src n al nx => exact sim_copy A.hyp A.target A.lay hab hc h
       | ldf d off nx => exact sim_ldf A.hyp A.target A.lay hab hc h
       | stf off x nx => exact sim_stf A.hyp A.target A.lay hab hc h
       | unreachable => simp only [Stk.step, hc] at h; cases h

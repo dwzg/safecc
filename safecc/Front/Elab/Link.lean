@@ -319,7 +319,10 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
         -- each declaration with one declarator (§6.7p1, `Ast.splitUnit`),
         -- after the arrays of the string literals (§6.4.5p6,
         -- `Ast.strDecls`): `Ast.unitDecls`
-        for d in Ast.unitDecls (Ast.splitUnit tu) do
+        -- The safe profile has no object for addresses (`placeName`); an
+        -- assignment does without it there (`bitAssign`).
+        for d in (if guard then (Ast.unitDecls (Ast.splitUnit tu)).filter (!Ast.isPlace ·)
+            else Ast.unitDecls (Ast.splitUnit tu)) do
           match d with
           | .fn l specs d kr body =>
             modify fun s => { s with line := l }
