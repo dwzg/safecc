@@ -4146,8 +4146,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 47d5215fb22f9486658f4fc68b32c6833e69cdfd49cc11c277e2ff8edc1d4952
-body-digest: 2111e66390a345cca2b2f7882764f4460ff23a12ae9d12f53547a8494397bbf6
-body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal._sparseCasesOn_2, safecc.Front.Sem.aggVal.match_1
+body-digest: 902df36185d7ce3a9a6fee111301627b0e6dc212a7b0de5b4468c42aaa9a271f
+body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal.match_1
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
