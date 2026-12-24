@@ -41,7 +41,7 @@ Entry format:
     axioms of declarations that refer to each other.
   - R. A. DeMillo, R. J. Lipton, F. G. Sayward, "Hints on test data
     selection: help for the practicing programmer", IEEE Computer 11(4),
-    1978: mutation analysis, applied here to proofs instead of tests.
+    1978: mutation analysis, applied here to proofs and to tests.
   - Lean 4 core API (`Lean.Meta.ppExpr`, `Lean.Expr.getUsedConstants`).
 - **Added:** 2026-12-21.
 

@@ -167,13 +167,21 @@ for l in open("paper/data/mutants.tsv", encoding="utf-8"):
     if l.startswith("#@"):
         mcommit, mdate = l[2:].split()
     elif l.strip() and not l.startswith("#"):
-        k, v = l.split()
-        res[k] = v
+        # name, kind, proofs, where, seconds, tests, first, seconds, changed
+        r = l.rstrip("\n").split("\t")
+        if len(r) != 9 or r[2] not in ("caught", "survived") or r[5] == "-":
+            sys.exit(f"paper-numbers: paper/data/mutants.tsv: no result in {l!r}")
+        res[r[0]] = r
 if sorted(res) != sorted(names):
     sys.exit(f"paper-numbers: paper/data/mutants.tsv does not match scripts/check-mutants.sh --list: {sorted(res)} vs {sorted(names)}")
-m("mutantsAll", str(len(names)))
-m("mutantsCaught", str(sum(1 for v in res.values() if v == "caught")))
-m("mutantsSurvived", str(sum(1 for v in res.values() if v == "SURVIVED")))
+# of each kind: how many, and how many the proofs and the tests caught
+for pre, kind in (("mutants", "elaborator"), ("mutantsBack", "backend"), ("mutantsSpec", "spec")):
+    of = [r for r in res.values() if r[1] == kind]
+    m(pre + "All", str(len(of)))
+    m(pre + "Caught", str(sum(r[2] == "caught" for r in of)))
+    m(pre + "Survived", str(sum(r[2] == "survived" for r in of)))
+    m(pre + "Tested", str(sum(r[5] != "missed" for r in of)))
+    m(pre + "Neither", str(sum(r[2] == "survived" and r[5] == "missed" for r in of)))
 m("mutantsCommit", mcommit)
 m("mutantsDate", mdate)
 icommit, idate, ilocked, ithms, iver = [l.rstrip("\n").split("\t") for l in

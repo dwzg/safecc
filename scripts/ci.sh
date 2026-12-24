@@ -8,6 +8,9 @@ cd "$(dirname "$0")/.."
 echo "== the evaluator's copy of the semantics (scripts/gen-fast.py)"
 python3 scripts/gen-fast.py --check
 
+echo "== the mutants still apply (scripts/check-mutants.sh; running them takes hours)"
+scripts/check-mutants.sh --check
+
 echo "== build"
 lake build
 

@@ -1,0 +1,583 @@
+# The mutants of scripts/check-mutants.sh: one bug each.
+#
+#   mutant NAME      a new mutant
+#   kind KIND        elaborator, backend or spec
+#   what TEXT        what is wrong
+#   follow TEXT      for `spec`: why the compiler follows, or does not
+#   edit FILE        the lines after it that start with `-` are replaced by
+#                    those that start with `+`; the old lines must follow
+#                    each other in FILE and occur there exactly once
+#
+# `backend`: a mistake in the compiler alone, which the proofs must notice.
+# `spec`: a mistake in the specification, and where the elaborator or the
+# compiler has a definition of its own, the same mistake there. No theorem
+# says that the specification is the standard, so here the tests count. The
+# memory of the evaluator that `safecc --run-surface` runs is a copy, proved
+# equal (safecc/Front/Sem/FastMem.lean): it needs the same mistake, or the
+# tests of the semantics would run the right rule.
+
+# ---------------------------------------------------------------- elaborator
+
+mutant sub-swap
+kind elaborator
+what integer a - b elaborated as b - a (§6.5.6p6)
+edit safecc/Front/Elab/Expr.lean
+-        | _, _ => arithBinop .sub a b
++        | _, _ => arithBinop .sub b a
+
+mutant conv-drop
+kind elaborator
+what no conversion of an integer to the type it is assigned to (§6.5.16.1p2)
+edit safecc/Front/Elab/Conv.lean
+-  match dst, v.t with
+-  | .int k, .int _ => return toKind k v
+-  | .int _, .float _ | .float _, .int _ | .float _, .float _ => arithConv dst v
++  match dst, v.t with
++  | .int k, .int _ => return v.e
++  | .int _, .float _ | .float _, .int _ | .float _, .float _ => arithConv dst v
+
+mutant member-offset
+kind elaborator
+what a member of a structure placed after one more byte of padding (§6.7.2.1p15)
+edit safecc/Front/Elab/Expr.lean
+-          let off := if u then 0 else alignUp cur (max al req)
++          let off := if u then 0 else alignUp (cur + 1) (max al req)
+
+mutant bitfield-width
+kind elaborator
+what a bit-field store writes one bit fewer (§6.7.2.1p10)
+edit safecc/Front/Elab/Conv.lean
+-    let hi := min (sh + w) (8 * i + 8) - 8 * i
++    let hi := min (sh + w - 1) (8 * i + 8) - 8 * i
+
+mutant land-lor
+kind elaborator
+what && elaborated as || and the converse (§6.5.13, §6.5.14)
+edit safecc/Front/Elab/Expr.lean
+-        return { e := if op == .land then .logAnd x y else .logOr x y, t := tInt }
++        return { e := if op == .land then .logOr x y else .logAnd x y, t := tInt }
+
+# Survived on 2026-12-21, when floating types were outside the fragment of
+# the surface semantics and no theorem spoke of floating arithmetic.
+mutant float-sub-swap
+kind elaborator
+what floating a - b (and a / b) computed with the operands swapped (§6.5.5, §6.5.6)
+edit safecc/Front/Elab/Conv.lean
+-      return { e := ← fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
++      return { e := ← fpEmit (f.name ++ sz) R [R, R] [y, x], t := t }
+
+# ------------------------------------------------------------------- backend
+
+mutant cfg-for-continue
+kind backend
+what continue in a for loop skips the step expression
+edit safecc/Compiler/CfgGen.lean
+-    let (nb, kb) ← trStmt (ctx.loop nxt se) body se
++    let (nb, kb) ← trStmt (ctx.loop nxt back) body se
+edit safecc/Compiler/CfgGen.lean
+-    let (nb, kb) ← trStmtNL (ctx.loop nxt se) body se
++    let (nb, kb) ← trStmtNL (ctx.loop nxt back) body se
+
+mutant twin-do-continue
+kind backend
+what the @[csimp] twin of trStmt: continue in a do loop tests the condition without computing it
+edit safecc/Compiler/CfgGen.lean
+-    let (nb, kb) ← trStmtNL (ctx.loop nxt ce) body ce
++    let (nb, kb) ← trStmtNL (ctx.loop nxt test) body ce
+
+mutant select-remu
+kind backend
+what the remainder of unsigned operands is computed as a signed one
+edit safecc/Compiler/Select.lean
+-  | .rem => if dm.isSigned k then .rem else .remu
++  | .rem => .rem
+
+mutant select-ext
+kind backend
+what a result of a narrow unsigned type is sign-extended
+edit safecc/Compiler/Select.lean
+-  else [.ext d a (dm.isSigned k) (dm.width k)]
++  else [.ext d a true (dm.width k)]
+
+mutant select-le
+kind backend
+what a <= b is computed as !(a < b)
+edit safecc/Compiler/Select.lean
+-  | .le => [.alu lt d b a, .alui .xor d d 1]
++  | .le => [.alu lt d a b, .alui .xor d d 1]
+
+mutant select-mul-wrap
+kind backend
+what the product of a kind narrower than a register is not reduced to the kind
+edit safecc/Compiler/Select.lean
+-  | .add | .sub | .mul | .shl => true
++  | .add | .sub | .shl => true
+
+mutant select-check-min
+kind backend
+what the run-time check of a division compares with the least value of a register, not of the type
+edit safecc/Compiler/Select.lean
+-      [.li d (ofInt X (-(2 : Int) ^ (dm.width k - 1))), .alu .xor d a d, .alui .add s b 1,
++      [.li d (ofInt X (-(2 : Int) ^ (X - 1))), .alu .xor d a d, .alui .add s b 1,
+
+mutant allocate-uses
+kind backend
+what the liveness analysis forgets that a jump table reads its temporary
+edit safecc/Compiler/Allocate.lean
+-  | .cond t .. | .jumpTable t .. => [t]
++  | .cond t .. => [t]
+
+mutant allocate-uses-callee
+kind backend
+what the liveness analysis forgets that a call through a pointer reads the pointer
+edit safecc/Compiler/Allocate.lean
+-  | .call _ _ f args => f.temps ++ args
++  | .call _ _ _ args => args
+
+mutant allocate-check-calls
+kind backend
+what the check of the allocation no longer asks that a temporary live across a call is in a callee-saved register
+edit safecc/Compiler/Allocate.lean
+-     | .call d .. => out.all fun u => u == d || !Loc.callerSaved (φ u)
++     | .call .. => true
+
+mutant allocate-cross
+kind backend
+what the allocator (not its check) forgets which temporaries live across a call
+edit safecc/Compiler/Allocate.lean
+-        | .call d .. => cross ||| TSet.erase out d
++        | .call .. => cross
+
+mutant callconv-direct
+kind backend
+what the last argument register is not among those that the copies of the arguments overwrite
+edit safecc/Compiler/CallConv.lean
+-  (f.temps ++ args).all fun l => !(10 ≤ l && l < 10 + args.length)
++  (f.temps ++ args).all fun l => !(10 ≤ l && l < 9 + args.length)
+
+mutant callconv-restore
+kind backend
+what a function that returns no value does not restore the callee-saved registers
+edit safecc/Compiler/CallConv.lean
+-  | .ret none => layout (restoreOps g) (.ret none) next
++  | .ret none => layout [] (.ret none) next
+edit safecc/Compiler/CallConv.lean
+-  | .ret none => layout restore (.ret none) next
++  | .ret none => layout [] (.ret none) next
+
+mutant callconv-stage
+kind backend
+what the staging slots of the arguments overlap the slots of the saved registers
+edit safecc/Compiler/CallConv.lean
+-def stageSlot (g : Graph) (i : Nat) : Nat := slotBase g + Loc.calleeRegs.length + i
++def stageSlot (g : Graph) (i : Nat) : Nat := slotBase g + i
+edit safecc/Compiler/CallConv.lean
+-  let stage (i : Nat) : Nat := b + Loc.calleeRegs.length + i
++  let stage (i : Nat) : Nat := b + i
+
+mutant stack-gap
+kind backend
+what no byte is left free between two automatic objects
+edit safecc/Compiler/Stack.lean
+-def room (s : Nat) : Nat := (max s 1 + 16) / 16 * 16
++def room (s : Nat) : Nat := (max s 1 + 15) / 16 * 16
+
+mutant stack-jump
+kind backend
+what a jump out of a block does not give back the stack of the block
+edit safecc/Compiler/Stack.lean
+-    | some L' => .jump (L.depth - L'.depth) s
++    | some _ => .jump 0 s
+
+mutant agg-callee-saved
+kind backend
+what the check of the kinds accepts a structure value in a callee-saved register
+edit safecc/Compiler/Agg.lean
+-      if calleeSaved d then none else some (K.set d (kindOf sz t))
++      some (K.set d (kindOf sz t))
+
+mutant agg-copy-align
+kind backend
+what a structure is stored by double words whatever its alignment
+edit safecc/Compiler/Agg.lean
+-    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (min (al t) slotAlign) nx
++    if isComposite t then .copy (.mem a off) (place Z b) (sz t) slotAlign nx
+
+mutant agg-buffer-size
+kind backend
+what the buffers of structure values are not a multiple of 16 bytes apart
+edit safecc/Compiler/Agg.lean
+-  (cs.foldl (fun n d => max n (sz (.composite d.kind d.tag))) 0 + 15) / 16 * 16
++  cs.foldl (fun n d => max n (sz (.composite d.kind d.tag))) 0
+
+mutant frame-return-address
+kind backend
+what the frame has no room for the return address
+edit safecc/Compiler/Frame.lean
+-def frameSize (w r : Nat) (g : Graph) : Nat := roundUp 16 (nslots g * r + w)
++def frameSize (_ r : Nat) (g : Graph) : Nat := roundUp 16 (nslots g * r)
+
+mutant frame-second-slot
+kind backend
+what the second operand that lives in the frame is read from the register of the first
+edit safecc/Compiler/Frame.lean
+-  if some l = slot1 o then t5 else if some l = slot2 o then t6 else l
++  if some l = slot1 o then t5 else if some l = slot2 o then t5 else l
+
+mutant emit-extend
+kind backend
+what the zero extension uses an arithmetic shift
+edit safecc/Compiler/Emit.lean
+-  else [.opimm .slli d a (X - w : Nat), .opimm (if signed then .srai else .srli) d d (X - w : Nat)]
++  else [.opimm .slli d a (X - w : Nat), .opimm .srai d d (X - w : Nat)]
+
+mutant emit-load-half
+kind backend
+what an unsigned short is loaded with sign extension
+edit safecc/Compiler/Emit.lean
+-    | 2, false => some .lhu
++    | 2, false => some .lh
+
+mutant emit-offset-carry
+kind backend
+what the upper part of a large offset ignores that the lower 12 bits are signed
+edit safecc/Compiler/Emit.lean
+-  let hi := (off - lo) / 4096
++  let hi := off / 4096
+
+mutant emit-far-branch
+kind backend
+what a branch around a jump of two instructions skips only one
+edit safecc/Compiler/Emit.lean
+-    else fixed (.branch .beq (reg t) zero (4 + 4 * gotoLen far)) :: (goto far s1 ++ tail far ft s2)
++    else fixed (.branch .beq (reg t) zero 8) :: (goto far s1 ++ tail far ft s2)
+
+mutant emit-check-frame
+kind backend
+what the check of the last pass accepts an access that starts in the frame and ends beyond it
+edit safecc/Compiler/Emit.lean
+-def inFrame (S off : Int) (n : Nat) : Bool := -S ≤ off && off + n ≤ 0
++def inFrame (S off : Int) (_ : Nat) : Bool := -S ≤ off && off ≤ 0
+
+mutant encode-branch
+kind backend
+what bit 11 of a branch offset is encoded from bit 12
+edit safecc/Rv/Encode.lean
+-def bLo (u : Nat) : Nat := u / 2048 % 2 + 2 * (u / 2 % 16)
++def bLo (u : Nat) : Nat := u / 4096 % 2 + 2 * (u / 2 % 16)
+
+mutant encode-srai
+kind backend
+what srai is encoded as srli
+edit safecc/Rv/Encode.lean
+-  | .srai, n => n.toNat + 1024
++  | .srai, n => n.toNat
+
+mutant elf-memsz
+kind backend
+what a program header for RV32 gives the size in the file as the size in memory
+edit safecc/Rv/Elf.lean
+-      leBytes 4 s.data.length ++ leBytes 4 s.memsz ++ leBytes 4 s.flags ++ leBytes 4 page
++      leBytes 4 s.data.length ++ leBytes 4 s.data.length ++ leBytes 4 s.flags ++ leBytes 4 page
+
+mutant elf-data-exec
+kind backend
+what the segment of the objects is executable
+edit safecc/Compiler/EmitElf.lean
+-            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
+-            { vaddr := qp, data := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k),
+-              memsz := c.CB - qp, flags := 6 },
++            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
++            { vaddr := qp, data := (List.range (top - qp)).map fun k => Raw.byteAt m (qp + k),
++              memsz := c.CB - qp, flags := 7 },
+edit safecc/Compiler/EmitElf.lean
+-            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
+-            { vaddr := qp, data := (paintObjs qp (top - qp) m.allocs).toList,
+-              memsz := c.CB - qp, flags := 6 },
++            { vaddr := lo, data := [], memsz := qp - lo, flags := 6 },
++            { vaddr := qp, data := (paintObjs qp (top - qp) m.allocs).toList,
++              memsz := c.CB - qp, flags := 7 },
+
+mutant twin-table
+kind backend
+what the hash table of the @[csimp] twins keeps the last of two values of a key, not the first
+edit safecc/Fast.lean
+-  l.foldr (fun e h => h.insert e.1 e.2) ∅
++  l.foldl (fun h e => h.insert e.1 e.2) ∅
+
+mutant twin-fits
+kind backend
+what the @[csimp] twin of the check of immediates accepts 2048 in 12 bits
+edit safecc/Rv/Instr.lean
+-  if b = 12 then -2048 ≤ n && n < 2048
++  if b = 12 then -2048 ≤ n && n ≤ 2048
+
+mutant wide-shr-32
+kind backend
+what a right shift of a 64-bit integer by exactly 32 on RV32 takes the branch for less than 32
+edit safecc/Front/Wide/Core.lean
+-    .seq (.ite (.cmp .ge .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
+-        (.intConst .int 32)))
+-       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
++    .seq (.ite (.cmp .gt .uint (.load (.int .uint) (.var "n")) (.cast (.int .int) (.int .uint)
++        (.intConst .int 32)))
++       (.seq (.expr (.assign (.int .uint) (.member (.var "r") .struct "__safecc_ll" "lo") (.binop
+
+mutant wide-mul-carry
+kind backend
+what the product of 64-bit integers on RV32 loses the carry of the middle parts
+edit safecc/Front/Wide/Core.lean
+-        (.binop .shr .uint (.load (.int .uint) (.var "mid")) (.intConst .int 16))) (.binop .mul
++        (.intConst .uint 0)) (.binop .mul
+
+mutant fp-round-tie
+kind backend
+what a floating result halfway between two values is rounded up, not to even
+edit safecc/Front/Fp/Helpers.lean
+-              .ite (.logOr (.cmp .gt .ullong (.load (.int .ullong) (.var "r")) (.load (.int
++              .ite (.logOr (.cmp .ge .ullong (.load (.int .ullong) (.var "r")) (.load (.int
+
+mutant fp-add-sticky
+kind backend
+what floating addition drops the digits shifted out of the smaller operand
+edit safecc/Front/Fp/Helpers.lean
+-              (.load (.int .ullong) (.var "n")) (.load (.int .int) (.var "d"))) (.cast (.int .int)
+-              (.int .ullong) (.cmp .ne .ullong (.binop .band .ullong (.load (.int .ullong) (.var
++              (.load (.int .ullong) (.var "n")) (.load (.int .int) (.var "d"))) (.cast (.int .int)
++              (.int .ullong) (.cmp .lt .ullong (.binop .band .ullong (.load (.int .ullong) (.var
+
+mutant fp-compare-nan
+kind backend
+what a comparison with a NaN takes it for a greater number
+edit safecc/Front/Fp/Helpers.lean
+-        (.var "inf"))) (.cmp .gt .ullong (.load (.int .ullong) (.var "b")) (.load (.int .ullong)
+-        (.var "inf"))))
+-       (.return (some (.intConst .int 2)))
++        (.var "inf"))) (.cmp .gt .ullong (.load (.int .ullong) (.var "b")) (.load (.int .ullong)
++        (.var "inf"))))
++       (.return (some (.intConst .int 1)))
+
+# ---------------------------------------------------------------------- spec
+
+mutant spec-promote
+kind spec
+what an unsigned type narrower than int is promoted to unsigned int (§6.3.1.1p2)
+follow DataModel.promote is shared by the semantics, the elaborator and the core
+edit safecc/C/Integers.lean
+-    if decide (dm.RangeLE k .int) then .int else .uint
++    if dm.isSigned k then .int else .uint
+
+mutant spec-common-type
+kind spec
+what the common type of long and unsigned int is unsigned long where long is wider (§6.3.1.8p1)
+follow DataModel.commonKind is shared
+edit safecc/C/Integers.lean
+-    else if decide (dm.RangeLE u s) then s
+-    else s.toUnsigned
++    else s.toUnsigned
+
+mutant spec-shift-negative
+kind spec
+what the left shift of a negative number is defined (§6.5.7p4)
+follow DataModel.arith is shared, and the compiled shift gives that number
+edit safecc/C/Integers.lean
+-      if 0 ≤ a ∧ decide (dm.inRange k (a * 2 ^ b.toNat)) then .ok (a * 2 ^ b.toNat)
++      if decide (dm.inRange k (a * 2 ^ b.toNat)) then .ok (a * 2 ^ b.toNat)
+
+mutant spec-overflow
+kind spec
+what signed overflow wraps around (§6.5p5)
+follow DataModel.wrapOrOverflow is shared, and the compiled operation wraps
+edit safecc/C/Integers.lean
+-    if decide (dm.inRange k r) then .ok r else .error .signedOverflow
++    .ok (dm.convert k r)
+
+mutant spec-div-min
+kind spec
+what the least int divided by -1 is the least int (§6.5.5p6)
+follow DataModel.arith is shared, and div of RISC-V gives that number
+edit safecc/C/Integers.lean
+-    else if decide (dm.inRange k (a.tdiv b)) then .ok (a.tdiv b)
+-    else .error .divOverflow
+-  | .rem =>
++    else .ok (dm.convert k (a.tdiv b))
++  | .rem =>
+
+mutant spec-bool
+kind spec
+what the conversion to _Bool takes the lowest bit (§6.3.1.2)
+follow DataModel.convert is shared; the selection of the conversion follows it
+edit safecc/C/Integers.lean
+-  if k = .bool then (if v = 0 then 0 else 1)
++  if k = .bool then v % 2
+edit safecc/Compiler/Select.lean
+-  if k = .bool then [.alui .sltu d a 1, .alui .xor d d 1]
++  if k = .bool then [.alui .and d a 1]
+edit safecc/Compiler/Select.lean
+-    | .int .bool => [.alui .sltu d a 1, .alui .xor d d 1]
++    | .int .bool => [.alui .and d a 1]
+
+mutant spec-tail-padding
+kind spec
+what a structure has no padding at its end (§6.7.2.1p17)
+follow TypeEnv.define is shared by the semantics, the elaborator and the compiler
+edit safecc/C/Types.lean
+-        some ({ decl := d, size := alignUp endOff al, align := al, offsets := offs } :: env)
++        some ({ decl := d, size := endOff, align := al, offsets := offs } :: env)
+
+mutant spec-union-size
+kind spec
+what the size of a union is no multiple of its alignment (§6.7.2.1p17)
+follow TypeEnv.define is shared
+edit safecc/C/Types.lean
+-        some ({ decl := d, size := alignUp s al, align := al,
++        some ({ decl := d, size := s, align := al,
+
+mutant spec-align-llong
+kind spec
+what long long is aligned to 4 on RV32, as in the i386 ABI
+follow sizeAlign is shared
+edit safecc/C/Types.lean
+-  | .int k => some (dm.sizeOf k, dm.sizeOf k)
++  | .int k => some (dm.sizeOf k, min (dm.sizeOf k) dm.sizeofPointer)
+
+mutant spec-align-ldouble
+kind spec
+what long double is aligned to 8, not 16 (psABI)
+follow sizeAlign is shared
+edit safecc/C/Types.lean
+-  | .float .longDouble => some (16, 16)
++  | .float .longDouble => some (16, 8)
+
+mutant spec-pointer-end
+kind spec
+what a pointer may point two elements past the end of an array (§6.5.6p8)
+follow Mem.ptrAdd is shared, and compiled code checks no bounds
+edit safecc/C/Memory.lean
+-  else if r < a.base ∨ a.base + a.size < r then .error .outOfBounds
++  else if r < a.base ∨ a.base + a.size + elemSize < r then .error .outOfBounds
+edit safecc/Front/Sem/FastMem.lean
+-  else if r < base ∨ base + size < r then .error .outOfBounds
++  else if r < base ∨ base + size + elemSize < r then .error .outOfBounds
+
+mutant spec-pointer-order
+kind spec
+what pointers to different objects may be compared with < (§6.5.8p5)
+follow Mem.ptrRel is shared, and the compiled comparison is of the addresses
+edit safecc/C/Memory.lean
+-  if i ≠ j then .error .cmpDifferentObjects else return (p.addr, q.addr)
++  if i ≠ j ∧ False then .error .cmpDifferentObjects else return (p.addr, q.addr)
+edit safecc/Front/Sem/FastMem.lean
+-  if i ≠ j then .error .cmpDifferentObjects else return (p.addr, q.addr)
++  if i ≠ j ∧ False then .error .cmpDifferentObjects else return (p.addr, q.addr)
+
+mutant spec-dead-pointer
+kind spec
+what the value of a pointer to an object whose lifetime has ended may be used in == (§6.2.4p2)
+follow Mem.ptrEq is shared, and the compiled comparison is of the addresses
+edit safecc/C/Memory.lean
+-      | some a => if a.live then .ok () else .error .deadObject
++      | some _ => .ok ()
+edit safecc/Front/Sem/FastMem.lean
+-      | some a => if a.live then .ok () else .error .deadObject
++      | some _ => .ok ()
+
+mutant spec-read-only
+kind spec
+what a string literal or an object defined const may be modified (§6.4.5p7, §6.7.3p6)
+follow Mem.storeBytes is shared, and compiled code writes the bytes
+edit safecc/C/Memory.lean
+-    if a.readOnly then .error .writeReadOnly
++    if a.readOnly && false then .error .writeReadOnly
+edit safecc/Front/Sem/FastMem.lean
+-    | some true => .error .writeReadOnly
+-    | some false => .ok (m.modify id (fun a => { a with bytes := write a.bytes off bs }) fun _ h => h)
++    | some _ => .ok (m.modify id (fun a => { a with bytes := write a.bytes off bs }) fun _ h => h)
+
+mutant spec-misaligned
+kind spec
+what an object may be accessed through a misaligned pointer (§6.3.2.3p7)
+follow Mem.check is shared, but the machine model stops at a misaligned access
+edit safecc/C/Memory.lean
+-      else if align ≠ 0 ∧ p.addr % align ≠ 0 then .error .misaligned
+-      else .ok (id, p.addr - a.base)
++      else .ok (id, p.addr - a.base)
+edit safecc/Front/Sem/FastMem.lean
+-      else if align ≠ 0 ∧ p.addr % align ≠ 0 then .error .misaligned
+-      else .ok (id, p.addr - a.base)
++      else .ok (id, p.addr - a.base)
+
+mutant spec-bitfield-promotion
+kind spec
+what a narrow unsigned bit-field is promoted to unsigned int (§6.3.1.1p2)
+follow the semantics (bfKind) and the elaborator (bitKind) have the same mistake
+edit safecc/Front/Sem/BitField.lean
+-  if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
++  if k == .uint then .uint else .int
+edit safecc/Front/Elab/Conv.lean
+-  | .uint => if w < dm.width .int then .int else .uint
++  | .uint => .uint
+
+mutant spec-octal
+kind spec
+what an octal escape sequence has at most two digits (§6.4.4.4p1)
+follow the tokens are the input of both the semantics and the elaborator
+edit safecc/Front/Literal.lean
+-        let ds := (c :: r).take 3 |>.takeWhile fun d => (digitVal 8 d).isSome
++        let ds := (c :: r).take 2 |>.takeWhile fun d => (digitVal 8 d).isSome
+
+mutant spec-constant-type
+kind spec
+what a decimal constant too large for int has the type unsigned int (§6.4.4.1p5)
+follow the type of a constant is part of the token
+edit safecc/Front/Token.lean
+-  | false, 0, true => [.int, .long, .llong]
++  | false, 0, true => [.int, .uint, .long, .llong]
+
+mutant spec-float-constant
+kind spec
+what the last digits of a long decimal floating constant are cut off, not rounded (§6.4.4.2p3, §F.5)
+follow Fp.literal is shared by the semantics and the elaborator
+edit safecc/C/Ieee.lean
+-      round f false (digits * 2 ^ sh / d) (-(sh : Int)) (digits * 2 ^ sh % d != 0)
++      round f false (digits * 2 ^ sh / d) (-(sh : Int))
+
+mutant spec-float-common
+kind spec
+what the usual arithmetic conversions of float and an integer give double (§6.3.1.8p1)
+follow the semantics (fcomTy) and the elaborator (commonType) have the same mistake
+edit safecc/Front/Sem/PBase.lean
+-  | .float a, _ | _, .float a => a
+-  | _, _ => .double
++  | .float a, _ | _, .float a => fcommon a .double
++  | _, _ => .double
+edit safecc/Front/Elab/Conv.lean
+-  | .float x, .int _ | .int _, .float x => return .float x
++  | .float x, .int _ | .int _, .float x => return .float (Sem.fcommon x .double)
+
+mutant spec-unsequenced-read
+kind spec
+what a read may be unsequenced with a later side effect, as in i + i++ (§6.5p2)
+follow the elaborator evaluates from left to right as before; more programs are defined
+edit safecc/Front/Sem/PBase.lean
+-def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr || hits b.wr a.rd
++def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr
+
+mutant spec-unsequenced-store
+kind spec
+what a store may be unsequenced with a side effect of its operands, as in i = i++ (§6.5p2)
+follow the elaborator stores last as before; more programs are defined
+edit safecc/Front/Sem/PBase.lean
+-  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) || (cmp && hits [sp] fr.wr) then throw .unseq
++  if fl.clash fr || (cmp && hits [sp] fr.wr) then throw .unseq
+
+mutant spec-enum-next
+kind spec
+what an enumerator without a value counts from 0 after one with a value (§6.7.2.2p3)
+follow the semantics (lenumerators) and the elaborator (elabEnumerators) have the same mistake
+edit safecc/Front/Elab/Expr.lean
+-    elabEnumerators n rest (val + 1)
++    elabEnumerators n rest (next + 1)
+edit safecc/Front/Sem/LStmt.lean
+-    | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (w + 1) else none
++    | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (next + 1) else none
