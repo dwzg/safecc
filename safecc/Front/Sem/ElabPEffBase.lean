@@ -568,6 +568,23 @@ theorem SV.num_conv {k : IntKind} {v w : SV} (h : v.num = .ok w) :
   | byte x t => cases t <;> cases h; exact ⟨rfl, rfl⟩
   | _ => cases h; exact ⟨rfl, rfl⟩
 
+/-- `W` gives what an evaluation gives, but for its accesses: the elaborator's
+proofs do not depend on them. -/
+def Same (W : (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)) : Prop :=
+  ∀ r m v m' f, W r m = .ok (v, m', f) → ∃ f', r m = .ok (v, m', f')
+
+theorem Same.id : Same fun r => r := fun _ _ _ _ f h => ⟨f, h⟩
+
+theorem Same.settled : Same Sem.settled := by
+  intro r m v m' f h
+  obtain ⟨⟨v1, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
+  cases h
+  exact ⟨f1, h1⟩
+
+theorem QR.same {W} (hW : Same W) {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
+    (h : QR dm ctx env ce t r) : QR dm ctx env ce t (W r) :=
+  h.mono fun m _ v m' f hv => hW r m v m' f hv
+
 theorem QL.var {c : Ident} {p : Pointer} (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) :
     QL dm ctx env (.var c) (fun m => .ok (.ptr p, m, {})) := by
   obtain ⟨N, hN⟩ := LEv.var (dm := dm) (ctx := ctx) hl
@@ -819,6 +836,13 @@ theorem qmap_of {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV �
     {m m1 : Mem} {v w : SV} {f : BFoot} (h : r m = .ok (v, m1, f)) (hg : g m1 v = .ok w) :
     qmap r g m = .ok (w, m1, f) := by
   simp [qmap, h, hg, bind, Except.bind, lift, Except.mapError, pure, Except.pure]
+
+theorem QR.sameMap {W} (hW : Same W) {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)}
+    {g : Mem → SV → Except UB SV} (h : QR dm ctx env ce t (qmap r g)) : QR dm ctx env ce t (qmap (W r) g) :=
+  h.mono fun m _ v m' f hv => by
+    obtain ⟨u, hu, hv⟩ := qmap_ok hv
+    obtain ⟨f', hu⟩ := hW r m _ _ _ hu
+    exact ⟨f', qmap_of hu hv⟩
 
 /-- A core expression that evaluates one operand, then a step that does
 not change the memory, as the surface function `g` on its value. -/

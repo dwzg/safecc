@@ -4,7 +4,7 @@
 tests/Surface/apart/indeterminate.c	undefined behaviour: uninitialized (C17 6.3.2.1p2)	0	6.2.6.1p5, 3.19.3: the value is unspecified, and computing with it is defined. In the semantics an indeterminate byte can only be copied (docs/planning/03-semantics.md, "Values that carry a byte"). It defines too little.
 tests/Surface/apart/pointer_bytes_int.c	undefined behaviour: invalidDeref (C17 6.5.3.2p4)	0	6.2.6.1p4: the bytes go through an int, which does not carry the provenance in the semantics. It defines too little.
 tests/Surface/apart/bitfields_one_byte.c	undefined behaviour: unsequenced (C17 6.5p2)	0	two bit-fields are two objects (6.5p2); the semantics records accesses by bytes. It defines too little.
-tests/Surface/apart/init_assigns.c	undefined behaviour: unsequenced (C17 6.5p2)	0	the initializer is a full expression (6.8p4); the semantics takes the initialization for an assignment. It defines too little.
+tests/Surface/apart/init_list_assigns.c	undefined behaviour: unsequenced (C17 6.5p2)	0	6.7.9p11, 6.8p4: the semantics has the sequence point after the initializer of an object, but takes the initialization by an element of a list for an assignment. It defines too little.
 tests/Surface/apart/row_end.c	0	undefined behaviour	6.5.6p8, J.2: the subscript is out of the range of the row; the semantics bounds a pointer by the whole object. It defines too much.
 tests/Surface/apart/alias_float.c	0	undefined behaviour	6.5p7: no effective types in the semantics. It defines too much.
 tests/Surface/apart/alias_short.c	0	undefined behaviour	6.5p7: no effective types in the semantics. It defines too much.

@@ -1389,7 +1389,7 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
   by_cases hfl : fltConv (.int k) cl.vt = true
   · obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl (by rfl) t2 ev2 h3
     rw [hq] at q5
-    refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl q5)).congr fun m => ?_⟩
+    refine ⟨k2.trans k5, (exprP_of (QR.vstore (σ := σ) hs.sane hc hl (q5.same Same.settled))).congr fun m => ?_⟩
     simp only [linitV, hq]
   replace hfl : fltConv (.int k) cl.vt = false := by simpa using hfl
   rw [convertTo_src (by rw [t2]; exact hfl)] at h3
@@ -1398,9 +1398,9 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
   simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
     Prod.mk.injEq] at h3
   obtain ⟨rfl, rfl⟩ := h3
-  refine ⟨k2, exprP_of ((QR.vstore (σ := σ) hs.sane hc hl (QR.toKindC hs.sane hc t2 ev2)).mono
+  refine ⟨k2, exprP_of ((QR.vstore (σ := σ) hs.sane hc hl ((QR.toKindC hs.sane hc t2 ev2).sameMap Same.settled)).mono
     (r' := qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
-      (ptrConvRun dm (σ.fpAt dm e) (.int k) (some cl) fun m => qval dm σ m e) (vasgn dm k))
+      (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (some cl) fun m => qval dm σ m e)) (vasgn dm k))
     fun m _ x m' fp hx => ?_) |>.congr fun m => ?_⟩
   · rw [ptrConvRun_int _ (by rw [Option.map_some, hvt])] at hx
     exact vasgn_conv hs.sane hx
@@ -3378,6 +3378,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
     simp only [Bool.not_eq_true] at hv
     obtain ⟨k, hE⟩ := elabStore_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
       (Nat.lt_succ_self nf) h5 h6 h7
+    replace hE := hE Same.settled
     refine ⟨hs8 ▸ k.sel, InitP.sel (by simpa using hv) (fun _ => rfl) ?_⟩
     simp only [hv, initStore_nv]
     exact hE.runP.congr fun _ => rfl

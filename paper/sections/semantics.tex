@@ -214,10 +214,11 @@ theorem says nothing, although the program is valid C.
   through arithmetic, loses it, and an access through the pointer is then
   undefined. In TS~6010 reading the bytes exposes the object, and the
   provenance can be found again.
-\item An assignment in the initializer of the object it assigns to, as in
-  \lean{int x = x = 3;}, is unsequenced with the initialization, which the
-  semantics takes for an assignment. The initializer is a full expression
-  (§6.8p4).
+\item An assignment, in an initializer list, to the scalar that the
+  expression initializes, as in \lean{int a[1] = \{a[0] = 3\};}, is
+  unsequenced with the initialization, which the semantics takes for an
+  assignment. For \lean{int x = x = 3;} it has the sequence point after the
+  initializer (§6.8p4).
 \item Unsequenced accesses to \emph{different} bit-fields that share a
   byte are undefined, because footprints are bytes. §6.5p2 speaks of the
   same scalar object.

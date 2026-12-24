@@ -214,6 +214,11 @@ def qseq (f : BFoot) (r : FMem → Except Err (SV × FMem × BFoot)) :
   let (v, m1, f1) ← r m
   pure (v, m1, f.seq f1)
 
+/-- `Sem.settled`, on an `FMem`. -/
+def settled (r : FMem → Except Err (SV × FMem × BFoot)) : FMem → Except Err (SV × FMem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  pure (v, m1, f.settle)
+
 /-- `Sem.qstore`, on an `FMem`. -/
 def qstore (t : CType) (cmp : Bool) (r1 r2 : FMem → Except Err (SV × FMem × BFoot))
     (g : FMem → Pointer → SV → Except UB (SV × FMem)) :
@@ -1062,7 +1067,8 @@ def lundef (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) : Except UB FMem :
 
 /-- `Sem.linit`, on an `FMem`. -/
 def linit (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
-  lstore dm σ m t (fun m => .ok (.ptr p, m, {})) (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ callF m e)
+  lstore dm σ m t (fun m => .ok (.ptr p, m, {}))
+    (settled (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ callF m e))
 
 /-- `Sem.lval`, on an `FMem`. -/
 def lval (l : LLeaf) (m : FMem) : Except Err (SV × FMem × BFoot) :=
@@ -1104,7 +1110,7 @@ def linitI (m : FMem) (t : CType) (p : Pointer) : Ast.Init → Except Err FMem
 /-- `Sem.linitV`, on an `FMem`. -/
 def linitV (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
   (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
-    (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ callF m e)
+    (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ callF m e))
     (fun m p v => vasgn dm k m p v) m).map (·.2.1)
 
 /-- `Sem.linitD`, on an `FMem`. -/

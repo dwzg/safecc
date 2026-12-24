@@ -60,8 +60,8 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     (hl : QL dm ctx env lv r1)
     {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
     {w : String} (h3 : convertTo t { v with src := some e } w s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ EffP dm ctx env (.assign t lv val)
-      fun m => lstore dm σ m t r1 (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e) := by
+    PKeeps s1 s4 ∧ ∀ {W}, Same W → EffP dm ctx env (.assign t lv val)
+      fun m => lstore dm σ m t r1 (W (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e)) := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok
@@ -73,12 +73,12 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
   · -- a conversion between arithmetic types, one of them a floating type
     obtain ⟨k5, q5⟩ := convertTo_fp hs hc (ha.keep k2) hq hfl hot t2 ev2 h3
     rw [hq] at q5
-    refine ⟨k2.trans k5, storeP_of ?_⟩
+    refine ⟨k2.trans k5, fun hW => storeP_of ?_⟩
     cases t with
     | int k =>
-      refine (QR.assign_int (σ := σ) hs.sane hc hl (q5.argConv hs)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+      refine (QR.assign_int (σ := σ) hs.sane hc hl ((q5.argConv hs).sameMap hW)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
       simpa [qstore_qmap, argConv] using hx
-    | float k => exact QR.assign_flt (σ := σ) hs hc hot hl q5
+    | float k => exact QR.assign_flt (σ := σ) hs hc hot hl (q5.same hW)
     | _ => cases hfl
   replace hfl : fltConv t cl.vt = false := by simpa using hfl
   rw [convertTo_src (by rw [t2]; exact hfl)] at h3
@@ -88,15 +88,15 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     simp only [convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
-    refine ⟨k2, storeP_of ?_⟩
-    refine (QR.assign_int (σ := σ) hs.sane hc hl (QR.toKindC hs.sane hc t2 ev2)).mono
+    refine ⟨k2, fun hW => storeP_of ?_⟩
+    refine (QR.assign_int (σ := σ) hs.sane hc hl ((QR.toKindC hs.sane hc t2 ev2).sameMap hW)).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩
     simpa [qstore_qmap] using hx
   · -- a null pointer constant (§6.3.2.3p3)
     rw [hvt] at t2 ev2 hmap
     rw [ptrConvRun_nullc _ hmap]
     obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
-    refine ⟨k2, storeP_of ((QR.assign_ptr (σ := σ) hc hl ev3).mono
+    refine ⟨k2, fun hW => storeP_of ((QR.assign_ptr (σ := σ) hc hl (ev3.sameMap hW)).mono
       fun m _ x m' fp hx => ⟨fp, ?_⟩)⟩
     simpa [qstore_qmap, pstore, SV.toPtr_ptr] using hx
   · -- a pointer, converted as if by assignment (§6.5.16.1p1)
@@ -104,7 +104,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok
       (fun h => nv_voidNull hs.sane ha.ice h1 h2 nv (by simpa using h)) (objTy_ptee' hot) h3
     rw [hq] at ev3
-    exact ⟨k2, storeP_of (QR.assign_ptr (σ := σ) hc hl ev3)⟩
+    exact ⟨k2, fun hW => storeP_of (QR.assign_ptr (σ := σ) hc hl (ev3.same hW))⟩
   · rename_i k tag k' tag'
     rw [ptrConvRun_nptr _ hmap (by rw [hvt]; rfl) (by simp) (by simp)]
     simp only [beq_iff_eq] at hok
@@ -117,7 +117,7 @@ theorem elabStore_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ c
     simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
       pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h3
     obtain ⟨rfl, rfl⟩ := h3
-    exact ⟨k2, storeP_of (QR.assign_agg (σ := σ) hc hsa ha.ctenv hl ev2)⟩
+    exact ⟨k2, fun hW => storeP_of (QR.assign_agg (σ := σ) hc hsa ha.ctenv hl (ev2.same hW))⟩
 
 /-- The core null pointer constant of a pointer type (§6.3.2.3p3). -/
 theorem QR.nullPtr {q : Quals} {t : CType} :
@@ -352,6 +352,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       funext m; simp [lval, e11]
     rcases hbs : sl.bf with _ | ⟨bit, w⟩
     · obtain ⟨k, hr⟩ := elabStore_ok hs hc ihE ha hok e10 (e8.1 _ (QL.var hp)) hnK e1 e2 e3
+      replace hr := hr Same.id
       obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
       refine ⟨((.assign l.ty l.lv l.val),
         fun m => lstore dm σ m sl.ty (lat dm σ p sl.path)
@@ -745,8 +746,9 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr
     obtain ⟨hk, hE⟩ := elabStore_ok hs hc ihE ha hok hot (QL.var hcore) hn' f1 f2 f3
+    replace hE := hE Same.settled
     refine ⟨hk, rfl, [(_, fun m => lstore dm σ m ty (fun m => .ok (.ptr p, m, {}))
-      (ptrConvRun dm (σ.fpAt dm x) ty (qty dm σ x) fun m => qval dm σ m x))], rfl, fun y hy => ?_, fun m => ?_⟩
+      (settled (ptrConvRun dm (σ.fpAt dm x) ty (qty dm σ x) fun m => qval dm σ m x)))], rfl, fun y hy => ?_, fun m => ?_⟩
     · rw [List.mem_singleton.1 hy]; exact hE
     · simp only [List.foldlM_cons, List.foldlM_nil, unbrace, linitI, linit]
       cases lstore dm σ m ty _ _ <;> rfl

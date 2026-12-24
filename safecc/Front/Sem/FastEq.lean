@@ -192,6 +192,9 @@ theorem qbin_eq {rF r sF s} {gF : FMem → SV → SV → Except UB SV} {g : Mem 
 theorem qseq_eq {rF r} (f : BFoot) (h : Sim rF r) : Sim (qseq f rF) (Sem.qseq f r) := fun m =>
   bindM (h m) fun _ => rfl
 
+theorem settled_eq {rF r} (h : Sim rF r) : Sim (settled rF) (Sem.settled r) := fun m =>
+  bindM (h m) fun _ => rfl
+
 theorem qstore_eq {rF r sF s} {gF : FMem → Pointer → SV → Except UB (SV × FMem)}
     {g : Mem → Pointer → SV → Except UB (SV × Mem)} (t : CType) (b : Bool) (h : Sim rF r) (h' : Sim sF s)
     (hg : ∀ m p v, (gF m p v).map c2 = g m.mem p v) :
@@ -1152,7 +1155,7 @@ theorem lundef_eq (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) :
 
 theorem linit_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
     (linit dm σ c m t p e).map FMem.mem = Sem.linit dm σ m.mem t p e :=
-  lstore_eq m t (fun _ => rfl) (ptrConvRun_eq _ _ fun m => qval_eq hc m e)
+  lstore_eq m t (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
 
 theorem lval_eq (hc : CallsEq c σ.call) (l : LLeaf) : Sim (lval dm σ c l) (Sem.lval dm σ l) := fun m => by
   unfold lval Sem.lval
@@ -1200,7 +1203,7 @@ theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (k : IntKind) (p : Pointer
     (linitV dm σ c m k p e).map FMem.mem = Sem.linitV dm σ m.mem k p e := by
   unfold linitV Sem.linitV
   rw [mapM', ← qstore_eq (.int k) false (rF := fun m => .ok (.ptr p, m, {})) (r := fun m => .ok (.ptr p, m, {}))
-    (fun _ => rfl) (ptrConvRun_eq _ _ fun m => qval_eq hc m e)
+    (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
     (fun m p v => vasgn_eq k m p v), mapM']
 
 theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :

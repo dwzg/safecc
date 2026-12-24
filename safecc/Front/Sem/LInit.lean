@@ -1234,7 +1234,7 @@ theorem linitI_prog (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (o
     obtain ⟨hpl, hval⟩ := h
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hval
     obtain ⟨sv', h3, h4⟩ := lcinit_ok hs (hm.nm o.nm) hf hw
-    exact lstoreAt_prog (path := []) hm hy hpl h3 h4.num
+    exact lstoreAt_prog (path := []) hm hy hpl (r2 := settled _) (by simp only [settled, h3]; rfl) h4.num
   | list items b =>
     simp only [linitN, linitC] at h
     simp only [linitI]

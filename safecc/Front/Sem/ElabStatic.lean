@@ -1211,7 +1211,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
       obtain ⟨it, rfl, c, hcv, hit⟩ := AllItems.one (by simpa using hA)
       rw [ha0.dm, ha0.tenv] at hcv
       rw [ha0.dm] at hit
-      have hst := store_leaf hs hc hsz hszp hgf hfp hsc (hQ hsc) ha0.envg hcv ha.ctenv rfl hit hm hx
+      have hst := store_leaf hs hc hsz hszp hgf hfp hsc ((hQ hsc).sameMap Same.settled) ha0.envg hcv ha.ctenv rfl hit hm hx
         (p := p) (q := p) rfl (fun _ => by simp)
         (r1 := fun m => .ok (.ptr p, m, {})) (fun x hx => by cases hx; exact ⟨rfl, rfl⟩) hr
       refine ⟨?_, ?_, s0, rs, k1, rfl⟩
