@@ -1322,8 +1322,8 @@ null pointer (stage 17); the check finds that they are out-parameters
   profile with the one for the front end, as
   `elabUnit_compileBounded_init` does for programs without floating types,
   and with the same limits: for the program elaborated without the checks
-  of indices, pointers and conversions, and on RV32 without 64-bit
-  integers, so without operations on floating types.
+  of indices and pointers (stage 32 is about the one with them), and on RV32
+  without 64-bit integers, so without operations on floating types.
 - **Not in the profile**: an assignment operator with a floating operand
   whose left side has an effect or calls a function, `a[i++] += 1.5` or
   `v[(int)x] *= 2`: the elaborator keeps the address of the object, and the

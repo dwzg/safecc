@@ -24,6 +24,10 @@ layout has room for (`bounded`):
   `main` to devices as its trace, with no other status or trace, and does
   not run forever (`elabUnit_compileBounded`).
 
+The program here is elaborated without the checks of indices, counts and
+pointers that `--safe` and `--bounded` put in. `safecc.Front.Guard.Checked` has the
+theorems for the program with them (`driver_compileSafe_src`).
+
 ## What this does not say, and why
 
 The front end is proved in one direction only: a run of the surface
