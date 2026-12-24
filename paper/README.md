@@ -26,8 +26,8 @@ builds the paper when tectonic is installed. CI builds it in the job
 - `refs.bib`: the bibliography (natbib, `plainnat`).
 - `generated/`: written by `scripts/paper-numbers.sh`; do not edit.
 - `data/mutants.tsv`: the results of the last run of
-  `scripts/check-mutants.sh`, recorded by hand, because a run takes up to
-  ten minutes a mutant.
+  `scripts/check-mutants.sh`, which writes them (`--record`); not part of
+  `scripts/ci.sh`, because a run takes many hours.
 - `tools/Fragment.lean`: `lake exe paper-fragment`, which checks the
   computable hypotheses of the end-to-end theorem on each test program.
 

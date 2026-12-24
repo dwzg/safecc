@@ -44,6 +44,10 @@ line of the source and a detail. For `lunit` the category and line come
 from the diagnostic twin `Why.why` (paper/tools/Why.lean), run with the
 frames and addresses of the compiled program, or of `lunit0` where the
 program does not compile.
+
+With `--steps` first, the output is, per file, `path` and `plain`, or which of
+the steps of `safecc.Front.Rewrite` (`hoist`, `store`, `pack`, `proto`), and
+`literal` for compound literals at file scope, the file has a construct for.
 -/
 
 open safecc safecc.C safecc.Front safecc.Front.Sem safecc.Compiler
@@ -141,7 +145,23 @@ def whyLine (t : Target) (path : String) (rs : Bool := false) (rm : Bool := fals
         | .ok (ctx, _, _) =>
           return lun o.pf.frame (fun x => (ctx.globals.lookup x).getD default) "lunit" "inside"
 
+/-- The rewritings that a unit has a construct for (`Ast.plainUnit`): the
+meaning of any other unit does not depend on them (`Ast.unitDecls_plain`). -/
+def stepsLine (t : Target) (path : String) : IO String := do
+  match ← Front.parseFile t readIfExists path (← IO.FS.readFile path) with
+  | .error _ => return s!"{path}\tparse"
+  | .ok tu =>
+    let tu := Ast.splitUnit tu
+    let steps := [(!(Ast.unitLinks tu).isEmpty, "hoist"), (Ast.storeAny tu, "store"),
+      (!(Ast.manyParams tu).isEmpty, "pack"), (tu.any Ast.ExtDecl.richPar, "proto"), (Ast.litAny tu, "literal")]
+    let ss := steps.filterMap fun (b, s) => if b then some s else none
+    return s!"{path}\t{if ss.isEmpty then "plain" else ",".intercalate ss}"
+
 def main (args : List String) : IO UInt32 := do
+  if args.head? == some "--steps" then
+    for p in args.tail do
+      IO.println (← stepsLine Target.rv64 p)
+    return 0
   if args.head? == some "--why" then
     for p in args.tail do
       IO.println (← whyLine Target.rv64 p)

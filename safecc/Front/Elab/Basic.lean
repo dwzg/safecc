@@ -182,8 +182,8 @@ structure St where
   `&a[i]` is the address of an element. The pointer one past the last
   element, which `&a[len]` is in C (§6.5.3.2p3, §6.5.6p8), is not a
   pointer of the profile, and the checked semantics ends the program
-  there. With `convOnly`, only the conversions from floating to integer
-  types are checked (`fpChecks`), for the compiler with run-time checks. -/
+  there. With `convOnly`, only the conversions from `long double` to integer
+  types are checked (`ldChecks`), for the compiler with run-time checks. -/
   guard : Bool := false
   convOnly : Bool := false
   /-- The parameters of the function being elaborated that are declared

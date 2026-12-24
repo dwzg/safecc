@@ -484,24 +484,26 @@ def cstE : Sem.CstV → E Expr
 def fpEmit (name : String) (ret : CType) (ps : List CType) (args : List Expr) : Expr :=
   .call (.function (Fp.coreTy ret) (ps.map Fp.coreTy) false) (.funcAddr (Fp.pre ++ name)) args
 
-/-- Whether the conversion of the value `e` of the type `fk` to the integer
-kind `k` is checked: for the safe profile and for the compiler with run-time
-checks, unless `e` is a constant whose integral part the kind has. Where it has
-not, the behaviour is undefined (§6.3.1.4p1). -/
-def fpChecks (fk : FloatKind) (k : IntKind) (e : Expr) : E Bool := do
+/-- Whether the conversion of the value `e` of type `long double` to the
+integer kind `k` is checked: for the safe profile and for the compiler with
+run-time checks, unless `e` is a constant whose integral part the kind has.
+Where it has not, the behaviour is undefined (§6.3.1.4p1). -/
+def ldChecks (k : IntKind) (e : Expr) : E Bool := do
   if !(← get).guard then return false
   let dm := (← get).dm
   match ← cval e with
-  | some (.int _ b) => return !Fp.inLim (Fp.format fk) (dm.isSigned k) (dm.width k) b.toNat
-  | some (.quad b) => return !(Ieee.toInt (Fp.format fk) b).any fun x => decide (dm.inRange k x)
+  | some (.quad b) => return !(Ieee.toInt (Fp.format .longDouble) b).any fun x => decide (dm.inRange k x)
   | _ => return true
 
 /-- The conversion of the value `v` of an arithmetic type to the
 arithmetic type `dst` (§6.3.1.2–§6.3.1.5). From a floating type to an
 integer type other than `_Bool` the fraction is discarded; the value goes
 through `long long`, or `unsigned long long` for a type that has values
-beyond it. With run-time checks it is checked that the type has the value
-(`fpChecks`). Where `c` is the value of the operand, a constant, the
+beyond it. Where the type does not have the integral part the behaviour is
+undefined (§6.3.1.4p1), and the function that is called for `float` and
+`double` divides by zero (`Fp.limPos`, `Fp.limNeg`): with run-time checks that
+ends the program. A `long double` is checked only for those (`ldChecks`).
+Where `c` is the value of the operand, a constant, the
 conversion is computed here (§6.6p2). -/
 def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
   let dm := (← get).dm
@@ -519,9 +521,9 @@ def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
     let (sz, c, R) ← fpInfo fk
     if k == .bool then
       return .cast tInt dst (fpEmit ("nz" ++ sz) tInt [R] [v.e])
-    else if (← fpChecks fk k v.e) then
+    else if fk == .longDouble then
       let (sg, w) := (dm.isSigned k, dm.width k)
-      if fk == .longDouble then
+      if (← ldChecks k v.e) then
         -- the value lies between two others that the type has exactly; of a NaN
         -- neither comparison holds (§6.5.8p6)
         let x ← tempVar v.t
@@ -533,16 +535,18 @@ def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
         let e : EV := if sg || w < 64 then { e := fpEmit "q2i" (.int .llong) [R] [a], t := .int .llong }
           else { e := fpEmit "q2u" (.int .ullong) [R] [a], t := .int .ullong }
         return .comma (.assign v.t (.var x) v.e) (.comma ok (toKind k e))
-      let lk : IntKind := if sg || w < 64 then .llong else .ullong
-      let bk : IntKind := if fk == .float then .uint else .ullong
-      let lim (n : Nat) : Expr := .intConst bk n
-      let name := c ++ "2" ++ (if lk == .llong then "ic" else "uc")
-      let args := [v.e, lim (Fp.limPos (Fp.format fk) sg w), lim (Fp.limNeg (Fp.format fk) sg w)]
-      return toKind k { e := fpEmit name (.int lk) [R, .int bk, .int bk] args, t := .int lk }
-    else if dm.isSigned k || dm.width k < 64 then
-      return toKind k { e := fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
+      if sg || w < 64 then
+        return toKind k { e := fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
+      else
+        return toKind k { e := fpEmit (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
     else
-      return toKind k { e := fpEmit (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
+      let bk : IntKind := if fk == .float then .uint else .ullong
+      let args := [v.e, .intConst bk (Fp.limPos (Fp.format fk) (dm.isSigned k) (dm.width k)),
+        .intConst bk (Fp.limNeg (Fp.format fk) (dm.isSigned k) (dm.width k))]
+      if dm.isSigned k || dm.width k < 64 then
+        return toKind k { e := fpEmit (c ++ "2ic") (.int .llong) [R, R, R] args, t := .int .llong }
+      else
+        return toKind k { e := fpEmit (c ++ "2uc") (.int .ullong) [R, R, R] args, t := .int .ullong }
   | .float a, .float b =>
     let (_, ca, Ra) ← fpInfo a
     let (_, cb, Rb) ← fpInfo b

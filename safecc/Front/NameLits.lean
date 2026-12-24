@@ -812,15 +812,31 @@ def placeDecls (tu : TransUnit) : TransUnit :=
     [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
   else []
 
+/-- The typedef name `x` (§6.7.8p3) as a type specifier. -/
+def namedS (x : String) : Spec → Bool
+  | .typedefName y => y == x
+  | _ => false
+
+/-- The declaration of `max_align_t` (§7.19p2) in the header `<stddef.h>`,
+which has a member of type `long double`. -/
+def alignDecl : ExtDecl → Bool
+  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some "max_align_t"
+  | _ => false
+
+/-- Whether the unit may have a value of type `long double`: it has a constant
+of it, or a declaration with the type specifiers `long` and `double`, other
+than that of `max_align_t` if nothing names that type. -/
+def mayWide (tu : TransUnit) : Bool :=
+  let no : Expr → Bool := fun _ => false
+  let align := tu.any (someX no (namedS "max_align_t"))
+  tu.any (someX ldE fun _ => false) ||
+    tu.any fun e => (align || !alignDecl e) && someX no longS e && someX no floatS e
+
 /-- The declaration of the implementation's object for a value of type
 `long double` (`Elab.wideName`), `static long double NAME;`, for a unit that has
-an assignment that may need it (`updE`) and may name the type: it has a constant
-of it, or the type specifiers `long` and `double`. -/
+an assignment that may need it (`updE`) and may have such a value (`mayWide`). -/
 def wideDecls (tu : TransUnit) : TransUnit :=
-  let no : Spec → Bool := fun _ => false
-  if tu.any (someX updE no) &&
-      (tu.any (someX ldE no) ||
-        tu.any (someX (fun _ => false) longS) && tu.any (someX (fun _ => false) floatS)) then
+  if tu.any (someX updE fun _ => false) && mayWide tu then
     [.decl 0 (.decl [.storage "static", .prim "long", .prim "double"] [⟨.mk [] (.ident Elab.wideName), none⟩])]
   else []
 
