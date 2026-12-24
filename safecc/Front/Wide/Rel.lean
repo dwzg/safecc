@@ -20,74 +20,39 @@ variable {st : Bool}
 
 /-! ## Bytes -/
 
-/-- The byte at a place carries no provenance. -/
-def EO (b : Option MemByte) : Prop := ∀ v i, b ≠ some (.byte v (.alloc i))
-
 /-- A byte and its counterpart: the same value, and the provenance of the
 counterpart. A byte without provenance may have one in the lowered
-program, and an indeterminate byte may have a value. -/
+program, whose words keep the provenance of what was read into a 64-bit
+integer. An indeterminate byte may have a value; an object of character
+type that never had a value has none. -/
 def YO (f : AllocId → AllocId) (n : Nat) (b c : Option MemByte) : Prop :=
   match b with
   | some (.byte v (.alloc i)) => i < n ∧ c = some (.byte v (.alloc (f i)))
   | some (.byte v .empty) => ∃ p, c = some (.byte v p)
-  | _ => True
-
-/-- The same, where a byte without provenance has none in the lowered
-program either. -/
-def XO (f : AllocId → AllocId) (n : Nat) (b c : Option MemByte) : Prop :=
-  match b with
-  | some (.byte v (.alloc i)) => i < n ∧ c = some (.byte v (.alloc (f i)))
-  | some (.byte v .empty) => c = some (.byte v .empty)
+  | some .indet => c ≠ some .uninit
   | _ => True
 
 /-- Bytes and their counterparts. `f` gives the counterpart of an
-allocation, of which there are `n`. In each word, counted from the first
-byte, either no byte has a provenance in the core program, or all have the
-counterpart of theirs: the first are the words of 64-bit integers read
-from pointers, which keep the provenance in the lowered program only. A
-pointer is read from one word, so it is known which of the two it is.
-Without the mode `st` the words do not matter: then no object is exposed
-(`MR.unexp`), and a pointer read from bytes of both kinds has no
-provenance. -/
-structure BsR (st : Bool) (f : AllocId → AllocId) (n : Nat) (bs cs : List MemByte) : Prop where
+allocation, of which there are `n`. -/
+structure BsR (f : AllocId → AllocId) (n : Nat) (bs cs : List MemByte) : Prop where
   len : cs.length = bs.length
   byte : ∀ j : Nat, YO f n bs[j]? cs[j]?
-  word : st = true → ∀ w : Nat, (∀ j : Nat, j / 4 = w → EO bs[j]?) ∨ ∀ j : Nat, j / 4 = w → XO f n bs[j]? cs[j]?
-
-theorem XO.y {f : AllocId → AllocId} {n : Nat} {b c : Option MemByte} (h : XO f n b c) : YO f n b c := by
-  unfold XO at h; unfold YO
-  split at h
-  · exact h
-  · exact ⟨_, h⟩
-  · rename_i h1 h2
-    cases b with
-    | none => trivial
-    | some b =>
-      cases b with
-      | uninit => trivial
-      | byte v p =>
-        cases p with
-        | empty => exact (h2 v rfl).elim
-        | alloc i => exact (h1 v i rfl).elim
-
-theorem XO.none (f : AllocId → AllocId) (n : Nat) (c : Option MemByte) : XO f n none c := trivial
 
 /-- The bytes `bs` of the core program are plain ones: indeterminate, or the
 same without provenance in both programs. -/
 def Plain (bs cs : List MemByte) : Prop :=
-  cs.length = bs.length ∧ ∀ (j : Nat) b, bs[j]? = some b → b = .uninit ∨ ∃ v, b = .byte v .empty ∧ cs[j]? = some b
+  cs.length = bs.length ∧ ∀ (j : Nat) b, bs[j]? = some b →
+    b = .uninit ∨ (b = .indet ∨ ∃ v, b = .byte v .empty) ∧ cs[j]? = some b
 
-theorem Plain.xo {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : Plain bs cs) (j : Nat) :
-    XO f n bs[j]? cs[j]? ∧ EO bs[j]? := by
-  cases hb : bs[j]? with
-  | none => exact ⟨trivial, nofun⟩
-  | some b =>
-    rcases h.2 j b hb with rfl | ⟨v, rfl, h2⟩
-    · exact ⟨trivial, nofun⟩
-    · exact ⟨h2, nofun⟩
-
-theorem Plain.bsR {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : Plain bs cs) : BsR st f n bs cs :=
-  ⟨h.1, fun j => (h.xo j).1.y, fun _ _ => .inl fun j _ => (h.xo (f := id) (n := 0) j).2⟩
+theorem Plain.bsR {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : Plain bs cs) : BsR f n bs cs :=
+  ⟨h.1, fun j => by
+    cases hb : bs[j]? with
+    | none => trivial
+    | some b =>
+      rcases h.2 j b hb with rfl | ⟨rfl | ⟨v, rfl⟩, h2⟩
+      · trivial
+      · rw [h2]; exact nofun
+      · exact ⟨_, h2⟩⟩
 
 /-- More allocations, the counterparts of those there are being the same. -/
 theorem YO.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : ∀ i, i < n → f1 i = f i)
@@ -97,38 +62,21 @@ theorem YO.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : �
   · rename_i i; exact ⟨Nat.lt_of_lt_of_le h.1 hn, by rw [hf i h.1]; exact h.2⟩
   · exact h
   · exact h
-
-theorem XO.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : ∀ i, i < n → f1 i = f i)
-    {b c : Option MemByte} (h : XO f n b c) : XO f1 n1 b c := by
-  unfold XO at h ⊢
-  split at h
-  · rename_i i; exact ⟨Nat.lt_of_lt_of_le h.1 hn, by rw [hf i h.1]; exact h.2⟩
-  · exact h
   · exact h
 
 theorem BsR.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : ∀ i, i < n → f1 i = f i)
-    {bs cs : List MemByte} (h : BsR st f n bs cs) : BsR st f1 n1 bs cs :=
-  ⟨h.len, fun j => (h.byte j).ext hn hf, fun hs w => (h.word hs w).imp_right fun h j hj => (h j hj).ext hn hf⟩
+    {bs cs : List MemByte} (h : BsR f n bs cs) : BsR f1 n1 bs cs :=
+  ⟨h.len, fun j => (h.byte j).ext hn hf⟩
 
-/-- A part that begins and ends at words. -/
-theorem BsR.slice {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : BsR st f n bs cs) {o : Nat}
-    (ho : st = true → o % 4 = 0) (s : Nat) : BsR st f n ((bs.drop o).take s) ((cs.drop o).take s) := by
+/-- A part. -/
+theorem BsR.slice {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : BsR f n bs cs) (o s : Nat) :
+    BsR f n ((bs.drop o).take s) ((cs.drop o).take s) := by
   have hg : ∀ (l : List MemByte) (j : Nat), ((l.drop o).take s)[j]? = if j < s then l[o + j]? else none :=
     fun l j => by rw [List.getElem?_take, List.getElem?_drop]
-  refine ⟨by simp [h.len], fun j => ?_, fun hs w => ?_⟩
-  · rw [hg, hg]; split
-    · exact h.byte _
-    · trivial
-  · have ho := ho hs
-    rcases h.word hs (o / 4 + w) with hw | hw
-    · refine .inl fun j hj => ?_
-      rw [hg]; split
-      · exact hw _ (by omega)
-      · exact nofun
-    · refine .inr fun j hj => ?_
-      rw [hg, hg]; split
-      · exact hw _ (by omega)
-      · trivial
+  refine ⟨by simp [h.len], fun j => ?_⟩
+  rw [hg, hg]; split
+  · exact h.byte _
+  · trivial
 
 theorem byteValues_iff : ∀ (bs : List MemByte) (vs : List UInt8), Mem.byteValues bs = .ok vs ↔
     vs.length = bs.length ∧ ∀ (j : Nat) b, bs[j]? = some b → ∃ v p, b = .byte v p ∧ vs[j]? = some v
@@ -144,6 +92,11 @@ theorem byteValues_iff : ∀ (bs : List MemByte) (vs : List UInt8), Mem.byteValu
     constructor
     · intro h; cases h
     · rintro ⟨-, h⟩; obtain ⟨v, p, h, -⟩ := h 0 .uninit rfl; cases h
+  | .indet :: bs, vs => by
+    simp only [Mem.byteValues]
+    constructor
+    · intro h; cases h
+    · rintro ⟨-, h⟩; obtain ⟨v, p, h, -⟩ := h 0 .indet rfl; cases h
   | .byte v p :: bs, vs => by
     simp only [Mem.byteValues, bind, Except.bind]
     constructor
@@ -181,7 +134,7 @@ theorem values_of {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (hl
   | empty => obtain ⟨q, hq⟩ := hy; cases hq; exact ⟨v, q, rfl, h3⟩
   | alloc i => obtain ⟨-, hq⟩ := hy; cases hq; exact ⟨v, _, rfl, h3⟩
 
-theorem BsR.values {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : BsR st f n bs cs) {vs : List UInt8}
+theorem BsR.values {f : AllocId → AllocId} {n : Nat} {bs cs : List MemByte} (h : BsR f n bs cs) {vs : List UInt8}
     (hv : Mem.byteValues bs = .ok vs) : Mem.byteValues cs = .ok vs := values_of h.len h.byte hv
 
 theorem writeAt_get {l bs : List MemByte} {o : Nat} (h : o + bs.length ≤ l.length) (j : Nat) :
@@ -198,44 +151,16 @@ theorem writeAt_get {l bs : List MemByte} {o : Nat} (h : o + bs.length ≤ l.len
       congr 1
       simp only [List.length_append, h1]; omega
 
-/-- Bytes written over others: whole words, or plain bytes anywhere. -/
-theorem writeAt_BsR {f : AllocId → AllocId} {n : Nat} {l l' bs cs : List MemByte} (h : BsR st f n l l')
-    (hb : BsR st f n bs cs) {o : Nat} (hl : o + bs.length ≤ l.length)
-    (ha : st = true → (o % 4 = 0 ∧ bs.length % 4 = 0) ∨ Plain bs cs) :
-    BsR st f n (Mem.writeAt l o bs) (Mem.writeAt l' o cs) := by
+/-- Bytes written over others. -/
+theorem writeAt_BsR {f : AllocId → AllocId} {n : Nat} {l l' bs cs : List MemByte} (h : BsR f n l l')
+    (hb : BsR f n bs cs) {o : Nat} (hl : o + bs.length ≤ l.length) :
+    BsR f n (Mem.writeAt l o bs) (Mem.writeAt l' o cs) := by
   have hl' : o + cs.length ≤ l'.length := by rw [hb.len, h.len]; exact hl
-  refine ⟨by rw [Mem.writeAt_length _ _ _ hl, Mem.writeAt_length _ _ _ hl', h.len], fun j => ?_, fun hs w => ?_⟩
-  · rw [writeAt_get hl, writeAt_get hl', hb.len]
-    split
-    · exact hb.byte _
-    · exact h.byte _
-  · rcases ha hs with ⟨h1, h2⟩ | hp
-    · by_cases hw : o ≤ 4 * w ∧ 4 * w < o + bs.length
-      · rcases hb.word hs (w - o / 4) with h3 | h3
-        · refine .inl fun j hj => ?_
-          rw [writeAt_get hl, ite_eq_left (by omega)]
-          exact h3 _ (by omega)
-        · refine .inr fun j hj => ?_
-          rw [writeAt_get hl, writeAt_get hl', hb.len, ite_eq_left (by omega), ite_eq_left (by omega)]
-          exact h3 _ (by omega)
-      · rcases h.word hs w with h3 | h3
-        · refine .inl fun j hj => ?_
-          rw [writeAt_get hl, ite_eq_right (by omega)]
-          exact h3 _ hj
-        · refine .inr fun j hj => ?_
-          rw [writeAt_get hl, writeAt_get hl', hb.len, ite_eq_right (by omega), ite_eq_right (by omega)]
-          exact h3 _ hj
-    · rcases h.word hs w with h3 | h3
-      · refine .inl fun j hj => ?_
-        rw [writeAt_get hl]
-        split
-        · exact (hp.xo (f := f) (n := n) _).2
-        · exact h3 _ hj
-      · refine .inr fun j hj => ?_
-        rw [writeAt_get hl, writeAt_get hl', hb.len]
-        split
-        · exact (hp.xo _).1
-        · exact h3 _ hj
+  refine ⟨by rw [Mem.writeAt_length _ _ _ hl, Mem.writeAt_length _ _ _ hl', h.len], fun j => ?_⟩
+  rw [writeAt_get hl, writeAt_get hl', hb.len]
+  split
+  · exact hb.byte _
+  · exact h.byte _
 
 /-- A pointer and its counterpart: the same address, and the counterpart of
 its provenance, if it has one. -/
@@ -257,7 +182,7 @@ structure AR (st : Bool) (f : AllocId → AllocId) (n : Nat) (a b : Allocation) 
   size : b.size = a.size
   live : b.live = a.live
   ro : b.readOnly = a.readOnly
-  bytes : BsR st f n a.bytes b.bytes
+  bytes : BsR f n a.bytes b.bytes
   exp : a.exposed = true → b.exposed = true
 
 theorem AR.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : ∀ i, i < n → f1 i = f i)
@@ -289,7 +214,6 @@ structure MR (st : Bool) (X : Loc) (f : AllocId → AllocId) (m m' : Mem) : Prop
   sep : m'.Sep
   stack : ∃ top code, m.place = .stack top code
   lim32 : m.limit ≤ 4294967296
-  words : ∀ a ∈ m.allocs, a.base % 4 = 0
   unexp : st = false → ∀ a ∈ m.allocs, a.exposed = false
   small : ∀ a ∈ m.allocs, a.size < 2147483648
   fit0 : ∀ {i : Nat} {a}, m.allocs[i]? = some a → a.live = true → max 4096 m.floor ≤ a.base ∧ a.base + a.size < m.limit
@@ -344,15 +268,11 @@ theorem MR.check {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f
   rw [ite_eq_right (by simp [hab.live, hl]), ite_eq_right (by simp [hab.kind, hk]), hab.base, hab.size, hq.addr,
     ite_eq_right (by omega), ite_eq_right hal]
 
-theorem mod_of_aligned {a al : Nat} (h : ¬ (al ≠ 0 ∧ a % al ≠ 0)) (h0 : al ≠ 0) (h4 : al % 4 = 0) : a % 4 = 0 := by
-  have : a % al = 0 := Decidable.byContradiction fun e => h ⟨h0, e⟩
-  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h4) (Nat.dvd_of_mod_eq_zero this))
-
 theorem MR.loadBytes {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p q : Pointer}
     (hq : PtrR f m.allocs.length p q) {n al : Nat} {bs : List MemByte} (hc : m.loadBytes p n al = .ok bs) :
     bs.length = n ∧ ∃ cs, m'.loadBytes q n al = .ok cs ∧
       (∀ vs, Mem.byteValues bs = .ok vs → Mem.byteValues cs = .ok vs) ∧
-      ((st = true → al ≠ 0 ∧ al % 4 = 0) → BsR st f m.allocs.length bs cs) := by
+      BsR f m.allocs.length bs cs := by
   unfold Mem.loadBytes at hc ⊢
   simp only [bind, Except.bind] at hc ⊢
   split at hc
@@ -367,15 +287,12 @@ theorem MR.loadBytes {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st
   obtain ⟨b, hb, hab⟩ := h.get i a ha
   rw [h.check hq hr]
   simp only [hb]
-  refine ⟨_, rfl, fun vs => values_of (f := f) (n := m.allocs.length) (by simp [hab.bytes.len]) fun j => ?_, fun h04 => ?_⟩
+  refine ⟨_, rfl, fun vs => values_of (f := f) (n := m.allocs.length) (by simp [hab.bytes.len]) fun j => ?_, ?_⟩
   · rw [List.getElem?_take, List.getElem?_drop, List.getElem?_take, List.getElem?_drop]
     split
     · exact hab.bytes.byte _
     · trivial
-  · refine hab.bytes.slice (fun hst => ?_) n
-    have := mod_of_aligned hal (h04 hst).1 (h04 hst).2
-    have := h.words a (List.mem_of_getElem? ha)
-    omega
+  · exact hab.bytes.slice _ n
 
 /-- How the memory of the core program may change: allocations stay where
 they are (§6.2.4p2). -/
@@ -471,7 +388,6 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     loc := fun x hx => ?_
     wf := fun c hc => ?_
     sep := fun j k c d hjk hc hd hlc hld => ?_
-    words := fun c hc => ?_
     unexp := fun hst c hc => ?_
     small := fun c hc => ?_
     fit0 := fun {j c} hc hl => ?_
@@ -501,10 +417,6 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     · exact h.sep _ _ _ _ hjk hc' hd' hlc hld
   · obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.1 hc
     rcases hget (by rw [List.getElem?_eq_getElem hj, e]) with ⟨-, rfl⟩ | ⟨-, hc⟩
-    · rw [h1]; exact h.words a (List.mem_of_getElem? ha)
-    · exact h.words c (List.mem_of_getElem? hc)
-  · obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.1 hc
-    rcases hget (by rw [List.getElem?_eq_getElem hj, e]) with ⟨-, rfl⟩ | ⟨-, hc⟩
     · rw [h5]; exact h.unexp hst a (List.mem_of_getElem? ha)
     · exact h.unexp hst c (List.mem_of_getElem? hc)
   · obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.1 hc
@@ -519,8 +431,7 @@ theorem MR.set {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m
     · exact h.fit _ _ hc' hl
 
 theorem MR.storeBytes {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR st X f m m') {p q : Pointer}
-    (hq : PtrR f m.allocs.length p q) {al : Nat} {bs cs : List MemByte} (hbs : BsR st f m.allocs.length bs cs)
-    (hw : st = true → (al ≠ 0 ∧ al % 4 = 0 ∧ bs.length % 4 = 0) ∨ Plain bs cs)
+    (hq : PtrR f m.allocs.length p q) {al : Nat} {bs cs : List MemByte} (hbs : BsR f m.allocs.length bs cs)
     (hc : m.storeBytes p bs al = .ok m1) :
     Grow m m1 ∧ ∃ m1', m'.storeBytes q cs al = .ok m1' ∧ MR st X f m1 m1' ∧ Grow m' m1' := by
   unfold Mem.storeBytes at hc ⊢
@@ -542,10 +453,7 @@ theorem MR.storeBytes {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : M
   simp only [hb]
   rw [ite_eq_right (by rw [hab.ro]; exact hro)]
   refine ⟨_, rfl, h.set ha hb ?_ rfl rfl rfl id ?_, grow_set hb rfl rfl rfl id⟩
-  · refine { hab with bytes := writeAt_BsR hab.bytes hbs (by omega) (fun hst => (hw hst).imp_left fun ⟨h0, h4, hs⟩ => ⟨?_, hs⟩) }
-    have := mod_of_aligned hal h0 h4
-    have := h.words a (List.mem_of_getElem? ha)
-    omega
+  · exact { hab with bytes := writeAt_BsR hab.bytes hbs (by omega) }
   · exact Mem.writeAt_length _ _ _ (by omega)
 
 /-! ## Allocation -/
@@ -615,24 +523,24 @@ theorem MR.fits {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f 
   simp only [decide_eq_true_eq] at h2 h3 ⊢
   exact ⟨⟨⟨h1, by omega⟩, by rw [h.limit]; exact h3⟩, (key _).2 (e.1 ((key _).1 h4))⟩
 
-theorem allocObject_eq (s al : Nat) (m : Mem) : Interp.allocObject s al m =
-    match m.alloc .object s al false with
+theorem allocObject_eq (s al : Nat) (bs : List MemByte) (m : Mem) : Interp.allocObject s al bs m =
+    match m.alloc .object s al false bs with
     | some (m', id) => .ok ((id, m'.allocs[id]!.base), m')
     | none => .error .outOfMemory := by
   unfold Interp.allocObject
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure]
-  rcases m.alloc .object s al false with _ | ⟨m', id⟩ <;> rfl
+  rcases m.alloc .object s al false bs with _ | ⟨m', id⟩ <;> rfl
 
 /-- A new object: at the same address in both memories (§6.2.4p6). -/
-theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR st X f m m') (hX : X.objs = []) {s al : Nat} {id : AllocId} {b : Nat}
-    (hs : s < 2147483648) (ha : Interp.allocObject s al m = .ok ((id, b), m1)) :
+theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : MR st X f m m') (hX : X.objs = []) {s al : Nat} {bs : List MemByte} {id : AllocId}
+    {b : Nat} (hv : ∀ b ∈ bs, b = .uninit ∨ b = .indet) (hs : s < 2147483648) (ha : Interp.allocObject s al bs m = .ok ((id, b), m1)) :
     id = m.allocs.length ∧ Grow m m1 ∧ m1.allocs.length = m.allocs.length + 1 ∧
       (∃ a, m1.allocs[id]? = some a ∧ a.kind = .object) ∧
-      ∃ m1', Interp.allocObject s al m' = .ok ((m'.allocs.length, b), m1') ∧ Grow m' m1' ∧
+      ∃ m1', Interp.allocObject s al bs m' = .ok ((m'.allocs.length, b), m1') ∧ Grow m' m1' ∧
         MR st X (fun i => if i = m.allocs.length then m'.allocs.length else f i) m1 m1' := by
   rw [allocObject_eq] at ha
   rw [allocObject_eq]
-  cases hm : m.alloc .object s al false with
+  cases hm : m.alloc .object s al false bs with
   | none => rw [hm] at ha; cases ha
   | some r =>
     obtain ⟨m2, id2⟩ := r
@@ -650,13 +558,13 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
     have hpl := h.placed hX (max s 1) (max al 1)
     generalize hb : m.place .object m.slots (max s 1) (max al 1) = b at *
     generalize ha : (⟨.object, b, max s 1, true, false, false,
-      ([] ++ List.replicate (max s 1) MemByte.uninit).take (max s 1)⟩ : Allocation) = a at *
+      (bs ++ List.replicate (max s 1) MemByte.uninit).take (max s 1)⟩ : Allocation) = a at *
     have hself : (m.allocs ++ [a])[m.allocs.length]? = some a := by simp
     have hself' : (m'.allocs ++ [a])[m'.allocs.length]? = some a := by simp
     have hab : a.base = b := by rw [← ha]
     have hbase : ((m.allocs ++ [a])[m.allocs.length]!).base = b := by rw [getElem!_def, hself]; exact hab
     have hbase' : ((m'.allocs ++ [a])[m'.allocs.length]!).base = b := by rw [getElem!_def, hself']; exact hab
-    have hm' : m'.alloc .object s al false = some ({ m' with allocs := m'.allocs ++ [a] }, m'.allocs.length) := by
+    have hm' : m'.alloc .object s al false bs = some ({ m' with allocs := m'.allocs ++ [a] }, m'.allocs.length) := by
       unfold Mem.alloc
       dsimp only
       rw [hpl, ite_eq_left (h.fits hX hf), ← ha]
@@ -697,7 +605,6 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         loc := fun x hx => ?_
         wf := fun c hc => ?_
         sep := hsep
-        words := fun c hc => ?_
         unexp := fun hst c hc => ?_
         small := fun c hc => ?_
         fit0 := fun {i c} hc hl => ?_
@@ -706,11 +613,11 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         · obtain ⟨d, h1, h2⟩ := h.get i c hc
           exact ⟨d, by simp only [ite_eq_right (Nat.ne_of_lt hi)]; exact hget h1, h2.ext (by simp) hsame⟩
         · refine ⟨c, by simp only [ite_true]; exact hself', ⟨rfl, rfl, rfl, rfl, rfl, Plain.bsR ⟨rfl, fun j b hb => ?_⟩, id⟩⟩
-          left
-          rw [← ha] at hb
-          have := List.mem_of_mem_take (List.mem_of_getElem? hb)
-          simp only [List.nil_append, List.mem_replicate] at this
-          exact this.2
+          have hb' := hb
+          rw [← ha] at hb'
+          rcases List.mem_append.1 (List.mem_of_mem_take (List.mem_of_getElem? hb')) with h1 | h1
+          · exact (hv b h1).imp_right fun h2 => ⟨.inl h2, hb⟩
+          · exact .inl (List.eq_of_mem_replicate h1)
       · simp only [List.length_append, List.length_singleton] at hi hj
         have hlt : ∀ k, k < m.allocs.length → f k < m'.allocs.length := fun k hk => by
           obtain ⟨d, h1, -⟩ := h.get k _ (List.getElem?_eq_getElem hk)
@@ -735,12 +642,6 @@ theorem MR.allocObject {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} (h : 
         · exact h.wf c hc
         · simp only [List.mem_singleton] at hc
           rw [hc, ← ha]; simp
-      · rcases List.mem_append.1 hc with hc | hc
-        · exact h.words c hc
-        · simp only [List.mem_singleton] at hc
-          rw [hc, hab, ← hb]
-          obtain ⟨top, code, ht⟩ := h.stack
-          rw [ht]; simp only [Placement.stack]; omega
       · rcases List.mem_append.1 hc with hc | hc
         · exact h.unexp hst c hc
         · simp only [List.mem_singleton] at hc

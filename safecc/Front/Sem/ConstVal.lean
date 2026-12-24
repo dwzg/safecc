@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Basic
 import safecc.C.Interp
+import safecc.Compiler.Kit
 import safecc.Front.Sem.TEnv
 
 /-!
@@ -75,16 +76,13 @@ theorem asIntOf_ok {k : IntKind} {v : Value} {m m' : Mem} {x : Int}
   · split at h
     · simp only [st_pure_ok] at h; obtain ⟨rfl, rfl⟩ := h; simp_all
     · simp [stuck_ok] at h
+  · simp [stuck_ok] at h
   · simp [throw_ok] at h
   · simp [stuck_ok] at h
 
-theorem asInt_ok {v : Value} {m m' : Mem} {x : Int}
-    (h : asInt v m = .ok (x, m')) : (∃ k, v = .int k x) ∧ m' = m := by
-  unfold asInt at h
-  split at h
-  · simp only [st_pure_ok] at h; obtain ⟨rfl, rfl⟩ := h; simp
-  · simp [throw_ok] at h
-  · simp [stuck_ok] at h
+theorem asPromInt_ok {v : Value} {m m' : Mem} {x : Int}
+    (h : asPromInt v m = .ok (x, m')) : (∃ k, v = .int k x) ∧ m' = m :=
+  Compiler.Kit.asPromInt_ok h
 
 theorem asPtr_ok {v : Value} {m m' : Mem} {p : Pointer}
     (h : asPtr v m = .ok (p, m')) : v = .ptr p ∧ m' = m := by
@@ -229,14 +227,14 @@ theorem sizeAlignOf_ok {B : Type} {ctx : Ctx B} {t : CType} {m m' : Mem} {r : Na
 
 theorem ptrAddVal_ok {B : Type} {ctx : Ctx B} {elem : CType} {p : Pointer} {v w : Value}
     {m m' : Mem} (h : ptrAddVal ctx elem p v m = .ok (w, m')) :
-    ∃ k n s a q, v = .int k n ∧ sizeAlign ctx.dm ctx.tenv elem = some (s, a) ∧
+    ∃ n s a q, v.num? = some n ∧ sizeAlign ctx.dm ctx.tenv elem = some (s, a) ∧
       m.ptrAdd p n s = .ok q ∧ w = .ptr q ∧ m' = m := by
   unfold ptrAddVal at h
   simp only [st_bind_ok, st_pure_ok, liftUB_ok, get_ok] at h
   obtain ⟨n, m1, h1, ⟨s, a⟩, m2, h2, m3, m4, ⟨rfl, rfl⟩, q, m5, ⟨hq, rfl⟩, rfl, rfl⟩ := h
-  obtain ⟨⟨k, rfl⟩, rfl⟩ := asInt_ok h1
+  obtain ⟨hv, rfl⟩ := Compiler.Kit.asInt_ok h1
   obtain ⟨hs, rfl⟩ := sizeAlignOf_ok h2
-  exact ⟨k, n, s, a, q, rfl, hs, hq, rfl, rfl⟩
+  exact ⟨n, s, a, q, hv, hs, hq, rfl, rfl⟩
 
 
 theorem castVal_int_int {B : Type} {ctx : Ctx B} {k k' : IntKind} {x : Int} {m m' : Mem}
@@ -624,7 +622,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
       obtain ⟨y', m4, hy, z, m5, ⟨hz, rfl⟩, rfl, rfl⟩ := h3
       by_cases hs : op.isShift = true
       · simp only [hs, ↓reduceIte] at hy
-        obtain ⟨⟨_, h⟩, rfl⟩ := asInt_ok hy
+        obtain ⟨⟨_, h⟩, rfl⟩ := asPromInt_ok hy
         cases h
         simp only [← hdm, hz, okVal, Option.map_some, Option.some.injEq] at hc
         subst hc
@@ -664,7 +662,7 @@ theorem rv_ok (hdm : ctx.dm = dm) (hte : TExt tenv ctx.tenv)
       obtain ⟨rfl, ih1, hx1⟩ := hR a _ _ m _ ha h1
       obtain ⟨rfl, rfl⟩ := asPtr_ok hq
       obtain ⟨rfl, rfl, -⟩ := hR b _ _ _ _ hb h2
-      obtain ⟨k', n', s', al', r, hv, hs', hr, rfl, rfl⟩ := ptrAddVal_ok h3
+      obtain ⟨n', s', al', r, hv, hs', hr, rfl, rfl⟩ := ptrAddVal_ok h3
       cases hv
       rw [hdm, sizeAlign_ext hte _ hs] at hs'
       cases hs'

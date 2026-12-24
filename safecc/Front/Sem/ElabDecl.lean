@@ -1697,7 +1697,8 @@ def allocStep (ctx : Ctx Stmt) : C.Env × List AllocId → Ident × CType → Ac
     return ((x, ⟨.alloc id, base⟩) :: env, id :: ids)
 
 theorem allocObjects_eq (D : List (Ident × CType)) :
-    allocObjects ctx env D = D.foldlM (allocStep ctx) (env, []) := rfl
+    allocObjects ctx env D = D.foldlM (allocStep ctx) (env, []) := by
+  simp only [allocObjects, Compiler.Kit.freshBytes_off]; rfl
 
 theorem sizeAlignOf_eq (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {t : CType} {sz a : Nat}
     (h : sizeAlign dm σ.tags t = some (sz, a)) (m : Mem) :
@@ -1898,7 +1899,7 @@ theorem exec_uninit (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {f : Nat} 
       | .error u => .error (.ub u) := by
   rw [execStmt]
   simp only [bind, StateT.bind, act, uninitVar, lookupVar, hp, uninitAt, sizeAlignOf, hcd,
-    sizeAlign_ext hct t hs, hs, lundef, pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, set,
+    sizeAlign_ext hct t hs, hs, lundef, Compiler.Kit.staleBytes_off, pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, set,
     MonadStateOf.set, StateT.set]
   rcases h : m.storeBytes p (List.replicate sz .uninit) a with u | m' <;>
     simp [h, Except.bind, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.pure, pure,

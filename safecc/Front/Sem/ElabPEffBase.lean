@@ -3073,17 +3073,18 @@ theorem QR.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
   | error u => simp [h3, bind, Except.bind] at hold
   | ok bs =>
     simp only [h3, bind, Except.bind] at hold
-    refine ⟨old, by ev_simp [Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc,
+    refine ⟨.int lk old, by ev_simp [Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc,
       h3, hold, Interp.asInt], hm2.store hm4, hfit, ?_⟩
     unfold writeInt at hm4
-    cases hsh : op.isShift
-    · have := hk hsh; subst this
-      ev_simp [toVal, SV.toInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
-        Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, hm4, set, StateT.set,
-        MonadStateOf.set, convert_convert hs]
-    · ev_simp [toVal, SV.toInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
-        Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, hm4, set, StateT.set,
-        MonadStateOf.set, convert_convert hs]
+    cases post <;>
+    · cases hsh : op.isShift
+      · have := hk hsh; subst this
+        ev_simp [toVal, SV.toInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+          Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, hm4, set, StateT.set,
+          MonadStateOf.set, convert_convert hs]
+      · ev_simp [toVal, SV.toInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, hsh, hres,
+          Interp.storeVal, Interp.sizeAlignOf, sizeAlign, hc, hm4, set, StateT.set,
+          MonadStateOf.set, convert_convert hs]
 
 theorem QR.ptrAssignAdd (hc : ctx.dm = dm) {q : Quals} {t : CType} {k : IntKind} {a : Nat}
     {post : Bool} (hsz : sizeAlign ctx.dm ctx.tenv t = some (szOf dm σ.tags t, a))

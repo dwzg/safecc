@@ -43,10 +43,142 @@ theorem pure_ok {α : Type} {a b : α} {m m' : Mem} (h : (pure a : Act α) m = .
   cases h; exact ⟨rfl, rfl⟩
 
 theorem asInt_ok {v : Value} {a : Int} {m m' : Mem} (h : asInt v m = .ok (a, m')) :
-    (∃ k, v = .int k a) ∧ m = m' := by
+    v.num? = some a ∧ m = m' := by
+  cases v with
+  | int k x => cases h; exact ⟨rfl, rfl⟩
+  | byte k x t =>
+    cases t with
+    | prov id => cases h; exact ⟨rfl, rfl⟩
+    | indet => cases h
+  | _ => cases h
+
+theorem asPromInt_ok {v : Value} {a : Int} {m m' : Mem} (h : asPromInt v m = .ok (a, m')) :
+    (∃ k, v = .int k a) ∧ m' = m := by
   cases v with
   | int k x => cases h; exact ⟨⟨k, rfl⟩, rfl⟩
   | _ => cases h
+
+theorem asIntFor_int (k k' : IntKind) (x : Int) : asIntFor k (.int k' x) = pure x := by
+  unfold asIntFor; split <;> rfl
+
+theorem opLeft_ok {dm : DataModel} {ck : IntKind} {v : Value} {a : Int} {m m' : Mem}
+    (h : opLeft dm ck v m = .ok (a, m')) : opLeft? dm ck v = some a ∧ m' = m := by
+  unfold opLeft at h
+  cases hx : opLeft? dm ck v with
+  | some x => rw [hx] at h; cases h; exact ⟨rfl, rfl⟩
+  | none =>
+    rw [hx] at h
+    cases v with
+    | byte k x t => cases t <;> cases h
+    | _ => cases h
+
+theorem opLeft_of {dm : DataModel} {ck : IntKind} {v : Value} {a : Int}
+    (h : opLeft? dm ck v = some a) (m : Mem) : opLeft dm ck v m = .ok (a, m) := by
+  unfold opLeft
+  rw [h]; rfl
+
+/-- The operand converted by a cast is the integer that the operation takes. -/
+theorem castVal_opLeft {B : Type} (ctx : Ctx B) {ck : IntKind} {v : Value} {a : Int}
+    (h : opLeft? ctx.dm ck v = some a) (m : Mem) :
+    castVal ctx (.int ck) v m = .ok (.int ck a, m) := by
+  cases v with
+  | int k x => cases h; cases ck <;> rfl
+  | byte k x t =>
+    cases t with
+    | indet => cases h
+    | prov i =>
+      simp only [opLeft?] at h
+      split at h
+      · cases h
+      · rename_i hc
+        cases h
+        cases ck <;> first | rfl | exact absurd rfl hc
+  | _ => cases h
+
+/-- The number of a value, if it has one, is what `asInt` gives. -/
+theorem asInt_num {v : Value} {a : Int} (h : v.num? = some a) (m : Mem) : asInt v m = .ok (a, m) := by
+  cases v with
+  | int k x => cases h; rfl
+  | byte k x t =>
+    cases t with
+    | prov id => cases h; rfl
+    | indet => cases h
+  | _ => cases h
+
+/-! ## Integers read from bytes -/
+
+/-- What an integer read from bytes is: a plain one, or one of character type
+that carries its byte. -/
+theorem decodeIntVal_ok {dm : DataModel} {k : IntKind} {bs : List MemByte} {v : Value}
+    (h : decodeIntVal dm k bs = .ok v) :
+    (∃ x, v = .int k x ∧ Mem.decodeInt dm k bs = .ok x) ∨
+      ∃ x t, v = .byte k x t ∧ k.isChar = true ∧ Mem.byteTag dm k bs = some (x, t) := by
+  unfold decodeIntVal at h
+  split at h
+  · rename_i x t ht
+    cases h
+    split at ht
+    · rename_i hc
+      exact .inr ⟨x, t, rfl, (Bool.and_eq_true _ _ ▸ hc).1, ht⟩
+    · cases ht
+  · cases hd : Mem.decodeInt dm k bs with
+    | error e => rw [hd] at h; cases h
+    | ok x => rw [hd] at h; cases h; exact .inl ⟨x, rfl, rfl⟩
+
+/-- Whether a value is an integer of kind `k`, with or without a byte. -/
+def _root_.safecc.C.Value.hasKind (v : Value) (k : IntKind) : Prop :=
+  (∃ x, v = .int k x) ∨ ∃ x t, v = .byte k x t
+
+theorem castVal_int_byte {B : Type} {ctx : Ctx B} {k k' : IntKind} {x : Int} {t : ByteTag} :
+    castVal ctx (.int k) (.byte k' x t) = (if k.isChar then pure (.byte k (ctx.dm.convert k x) t)
+      else tagInt x t >>= fun x => pure (.int k (ctx.dm.convert k x))) := by
+  cases k <;> rfl
+
+theorem decodeIntVal_encodeInt (dm : DataModel) (k : IntKind) (s : Nat) (x : Int) :
+    decodeIntVal dm k (Mem.encodeInt s x) = .int k <$> Mem.decodeInt dm k (Mem.encodeInt s x) := by
+  unfold decodeIntVal
+  rw [Mem.byteTag_encodeInt, ite_self]
+
+/-- An integer of no character type is its number (`Interp.decodeIntVal`). -/
+theorem decodeIntVal_num {dm : DataModel} {k : IntKind} {bs : List MemByte} (h : k.isChar = false) :
+    decodeIntVal dm k bs = .int k <$> Mem.decodeInt dm k bs := by
+  unfold decodeIntVal
+  rw [h]; rfl
+
+/-- Without values that carry a byte, an integer is its number. Only for the
+proofs about the surface semantics, until it has such values. -/
+theorem decodeIntVal_off (dm : DataModel) (k : IntKind) (bs : List MemByte) :
+    decodeIntVal dm k bs = .int k <$> Mem.decodeInt dm k bs := by
+  unfold decodeIntVal Mem.keepBytes
+  rw [Bool.and_false]; rfl
+
+/-- Without them, no object starts with bytes that a character type can
+read. -/
+theorem freshBytes_off (t : CType) (s : Nat) : freshBytes t s = [] := by
+  unfold freshBytes Mem.keepBytes
+  rw [Bool.and_false]; rfl
+
+theorem staleBytes_off (t : CType) (s : Nat) : staleBytes t s = List.replicate s .uninit := by
+  unfold staleBytes Mem.keepBytes
+  rw [Bool.and_false]; rfl
+
+/-- A stored byte carries something (`Mem.tagByte`), and a read of character
+type gets it. -/
+theorem decodeIntVal_tagByte {dm : DataModel} {k : IntKind} (hk : (k.isChar && Mem.keepBytes) = true)
+    (x : Int) (t : ByteTag) : ∃ y, decodeIntVal dm k [Mem.tagByte x t] = .ok (.byte k y t) := by
+  unfold decodeIntVal
+  rw [ite_eq_left hk]
+  cases t <;> exact ⟨_, rfl⟩
+
+/-- Reading an integer from a byte that has not been stored to is undefined
+(§6.3.2.1p2). -/
+theorem decodeIntVal_uninit (dm : DataModel) (k : IntKind) (rest : List MemByte) :
+    decodeIntVal dm k (.uninit :: rest) = .error .uninitialized := by
+  have h : Mem.byteTag dm k (.uninit :: rest) = none := by
+    unfold Mem.byteTag; split <;> simp_all
+  unfold decodeIntVal
+  rw [h, ite_self]
+  simp [Mem.decodeInt, Mem.byteValues, bind, Except.bind, Functor.map, Except.map]
 
 /-! ## Translated function bodies -/
 

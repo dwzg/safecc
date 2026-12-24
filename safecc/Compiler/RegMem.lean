@@ -20,9 +20,13 @@ namespace safecc.Compiler.RegMem
 
 open safecc.C (Mem Allocation AllocId Pointer Provenance MemByte AllocKind UB)
 
-/-- Erase the bytes of an allocation if it is in `R`. -/
+/-- The byte that an object of a scalar type and `s` bytes starts with
+(`Interp.freshBytes`). -/
+def startByte (s : Nat) : MemByte := if s != 1 && Mem.keepBytes then .indet else .uninit
+
+/-- Erase the bytes of an allocation if it is in `R`: it is as it started. -/
 def eraseA (R : AllocId → Bool) (i : AllocId) (a : Allocation) : Allocation :=
-  if R i then { a with bytes := List.replicate a.size .uninit } else a
+  if R i then { a with bytes := List.replicate a.size (startByte a.size) } else a
 
 /-- Erase the bytes of the allocations in `R`. -/
 def erase (R : AllocId → Bool) (m : Mem) : Mem :=
@@ -168,8 +172,7 @@ theorem intToPtr_erase (R m) (v : Nat) : (erase R m).intToPtr v = m.intToPtr v :
   unfold Mem.intToPtr; rw [recoverProvenance_erase]
 
 theorem decodePtr_erase (R m) (bs : List MemByte) :
-    (erase R m).decodePtr bs = m.decodePtr bs := by
-  unfold Mem.decodePtr; simp only [intToPtr_erase]
+    (erase R m).decodePtr bs = m.decodePtr bs := rfl
 
 /-! ## Operations that change the memory -/
 
@@ -201,9 +204,11 @@ theorem kill_erase (R m) (id : AllocId) : (erase R m).kill id = erase R (m.kill 
     | some a => simp only [Option.map_some, ↓reduceIte]; unfold eraseA; split <;> rfl
   · simp [h]
 
-theorem alloc_erase (R m) (kind : AllocKind) (size align : Nat) (ro : Bool) :
-    (erase R m).alloc kind size align ro =
-      (m.alloc kind size align ro).map fun (m1, id) => (erase R m1, id) := by
+/-- An allocation outside `R`. -/
+theorem alloc_erase (R m) (kind : AllocKind) (size align : Nat) (ro : Bool) (init : List MemByte)
+    (h : R m.allocs.length = false) :
+    (erase R m).alloc kind size align ro init =
+      (m.alloc kind size align ro init).map fun (m1, id) => (erase R m1, id) := by
   unfold Mem.alloc
   simp only [erase_place, erase_slots, erase_fits, erase_length]
   split
@@ -213,11 +218,14 @@ theorem alloc_erase (R m) (kind : AllocKind) (size align : Nat) (ro : Bool) :
     simp only [erase, List.getElem?_mapIdx, List.getElem?_append, List.length_mapIdx]
     split
     · rfl
-    · simp only [List.nil_append, List.getElem?_singleton]
+    · rename_i hi
+      simp only [List.getElem?_singleton]
       split
-      · simp only [Option.map_some]
-        unfold eraseA
-        split <;> simp
+      · rename_i h0
+        obtain rfl : i = m.allocs.length :=
+          Nat.le_antisymm (Nat.le_of_sub_eq_zero h0) (Nat.le_of_not_lt hi)
+        simp only [Option.map_some]
+        rw [eraseA_of_false h]
       · rfl
   · rfl
 

@@ -2270,7 +2270,7 @@ theorem switchTarget_eq {k : IntKind} {b : Stmt} (h : ∀ v, b.hasLabel (.caseOf
     simp only [List.all_eq_true, decide_eq_true_eq]
     intro c hc
     exact h c ((Stmt.mem_caseLabels c b).1 hc)
-  simp only [switchTarget, asInt, caseCheck, hall, ↓reduceIte, bind, StateT.bind, pure,
+  simp only [switchTarget, asPromInt, caseCheck, hall, ↓reduceIte, bind, StateT.bind, pure,
     StateT.pure, Except.bind, Except.pure]
   split <;> (try split) <;> rfl
 

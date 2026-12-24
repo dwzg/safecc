@@ -159,16 +159,8 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         simp only [okE, Bool.and_eq_true] at hok
         obtain ⟨q, m2, h1, h2⟩ := bindM_ok h
         obtain rfl := ihl e (by simpa [pureE] using hp) hok.2 q _ h1
-        obtain ⟨rfl, h3, h4, h5, -⟩ := loadVal_src hd hok.1.1 hwf (act_ok h2)
-        refine ⟨rfl, ?_⟩
-        cases t with
-        | int k => obtain ⟨x, rfl⟩ := h3 k rfl; rfl
-        | _ =>
-          have h4 := h4 nofun
-          cases v with
-          | int k x => exact absurd rfl (h4 k x)
-          | missing => trivial
-          | _ => rfl
+        obtain ⟨rfl, h3, -⟩ := loadVal_src hd hok.1.1 hwf (act_ok h2)
+        exact ⟨rfl, kr_of (by cases t <;> rfl) h3⟩
       | addrOf e | decay e =>
         rw [evalRv] at h
         obtain ⟨q, m2, h1, h2⟩ := bindM_ok h
@@ -177,7 +169,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
       | unop op k e =>
         rw [evalRv] at h
         obtain ⟨v1, m2, h1, h2⟩ := bindM_ok h
-        obtain ⟨rfl, -⟩ := ihr e (by simpa [pureE] using hp) (by simpa [okE] using hok) _ _ h1
+        obtain ⟨rfl, -⟩ := ihr e (by simpa [pureE] using hp) (by simp only [okE, Bool.and_eq_true] at hok; exact hok.2) _ _ h1
         have h2 := act_ok h2
         unfold unopVal at h2
         obtain ⟨x, m3, h3, h4⟩ := bind_ok h2
@@ -203,7 +195,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         obtain ⟨x, m3, h3, h4⟩ := bindM_ok h2
         obtain ⟨-, rfl⟩ := asIntOf_ok (act_ok h3)
         obtain ⟨v2, m4, h5, h6⟩ := bindM_ok h4
-        obtain ⟨rfl, rfl⟩ := two hp.1 hp.2 hok.1 hok.2 h1 h5
+        obtain ⟨rfl, rfl⟩ := two hp.1 hp.2 hok.1.2 hok.2 h1 h5
         obtain ⟨rfl, _, _, _, -, -, -, rfl⟩ := binopVal_ok (act_ok h6)
         exact ⟨rfl, rfl⟩
       | cmp op k a b =>
@@ -213,7 +205,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         obtain ⟨x, m3, h3, h4⟩ := bindM_ok h2
         obtain ⟨-, rfl⟩ := asIntOf_ok (act_ok h3)
         obtain ⟨v2, m4, h5, h6⟩ := bindM_ok h4
-        obtain ⟨rfl, rfl⟩ := two hp.1 hp.2 hok.1 hok.2 h1 h5
+        obtain ⟨rfl, rfl⟩ := two hp.1 hp.2 hok.1.2 hok.2 h1 h5
         obtain ⟨rfl, _, -, rfl⟩ := cmpVal_ok (act_ok h6)
         exact ⟨rfl, rfl⟩
       | ptrCmp op a b =>
@@ -292,6 +284,16 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
             | int kd => cases kd <;> cases h2
             | void => cases h2; exact ⟨rfl, rfl⟩
             | _ => cases h2
+          | byte k x tg =>
+            cases d with
+            | int kd =>
+              rw [Compiler.Kit.castVal_int_byte] at h2
+              split at h2
+              · rename_i hch; cases h2; exact ⟨rfl, rfl, hch⟩
+              · cases tg <;> cases h2; exact ⟨rfl, rfl⟩
+            | void => cases h2; exact ⟨rfl, rfl⟩
+            | pointer q t => cases tg <;> cases h2; exact ⟨rfl, rfl⟩
+            | _ => cases h2
           | _ => have hk : kindOf e = none := hk; rw [hks] at hk; cases hk
         | _ => simp [pureE] at hp
       | logAnd a b =>
@@ -334,11 +336,11 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         | true =>
           obtain ⟨rfl, hk⟩ := ihr a hp.1.2 hok.1.2 _ _ h4
           refine ⟨rfl, ?_⟩
-          cases v <;> first | trivial | (show kindOf _ = _; rw [hkc]; exact hk)
+          exact hk.eq hkc
         | false =>
           obtain ⟨rfl, hk⟩ := ihr b hp.2 hok.2 _ _ h4
           refine ⟨rfl, ?_⟩
-          cases v <;> first | trivial | (show kindOf _ = _; rw [hkc, hok.1.1.1]; exact hk)
+          exact hk.eq (hkc.trans hok.1.1.1)
       | comma a b =>
         rw [evalRv] at h
         simp only [pureE, okE, Bool.and_eq_true] at hp hok
@@ -347,7 +349,7 @@ theorem pure_mem (hd : ctx.dm = .ilp32) : ∀ (n : Nat) (env : Env) (e : Expr) (
         obtain ⟨rfl, hk⟩ := ihr b hp.2 hok.2 _ _ h2
         have hkc : kindOf (.comma a b) = kindOf b := by rw [kindOf]
         refine ⟨rfl, ?_⟩
-        cases v <;> first | trivial | (show kindOf _ = _; rw [hkc]; exact hk)
+        exact hk.eq hkc
       | var x | deref e | member e k tg fd => rw [evalRv] at h; cases h
       | _ => simp [pureE] at hp
 

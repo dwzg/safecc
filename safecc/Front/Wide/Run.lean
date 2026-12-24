@@ -79,6 +79,11 @@ theorem Does.mono {L : Prop} {α : Type} {x : Act α} {m : Mem} {P Q : α → Me
   · exact .inl h
   · exact .inr ⟨a, m', h, hpq a m' hp⟩
 
+theorem Does.congr {L : Prop} {α : Type} {x y : Act α} {m : Mem} {P : α → Mem → Prop} (e : x m = y m)
+    (h : Does L y m P) : Does L x m P := by
+  unfold Does at h ⊢
+  rw [e]; exact h
+
 theorem Does.pure {L : Prop} {α : Type} {a : α} {m : Mem} {P : α → Mem → Prop} (h : P a m) :
     Does L (Pure.pure a) m P := .inr ⟨a, m, rfl, h⟩
 
@@ -152,7 +157,8 @@ theorem byteValues_append : ∀ (as bs : List MemByte), Mem.byteValues (as ++ bs
   | [], bs => by
     simp only [List.nil_append, Mem.byteValues, Except.bind]
     cases Mem.byteValues bs <;> rfl
-  | .uninit :: as, bs => by simp only [List.cons_append, Mem.byteValues, Except.bind]
+  | .uninit :: as, bs | .indet :: as, bs => by
+    simp only [List.cons_append, Mem.byteValues, Except.bind]
   | .byte v _ :: as, bs => by
     simp only [List.cons_append, Mem.byteValues, byteValues_append as bs, bind]
     cases Mem.byteValues as with

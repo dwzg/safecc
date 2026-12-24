@@ -369,7 +369,7 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
     · rename_i i hi
       obtain ⟨rfl, hr, hok, hb, ht, hQ⟩ := h
       refine Run.succ (d := fun f => evalLv ctx env f l >>= fun p => evalRv ctx env f r >>=
-        fun v => act (loadInt ctx lk p) >>= fun o => act (assignOpVal ctx lk op lk post p o v))
+        fun v => act (loadVal ctx (.int lk) p) >>= fun o => act (assignOpVal ctx lk op lk post p o v))
         (fun f => by rw [evalRv]) ?_
       refine Run.bind (lvI_sound hd hE hm hi) ?_
       rintro _ _ ⟨rfl, rfl⟩
@@ -377,17 +377,17 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
       rintro _ m1 ⟨rfl, hg, hm1⟩
       obtain ⟨h1, h2, h3, h4⟩ := readV_sound hd hm1 hr
       generalize hold : (readV S (.int lk) (some i)).2 = old at h1 h2 h3 hb ht hQ
-      have hnum : asInt (conc ρ old) = asIntOf lk (conc ρ old) ∧ conc ρ old = .int lk old.val ∧
+      have hnum : conc ρ old = .int lk old.val ∧
           ctx.dm.convert lk old.val = old.val := by
         cases old <;> cases lk <;> first
           | exact h3.elim
-          | exact ⟨rfl, rfl, conv_int hd h2⟩
-          | exact ⟨rfl, rfl, conv_uint hd h2⟩
-          | exact ⟨rfl, rfl, conv_llong hd h2⟩
-          | exact ⟨rfl, rfl, conv_ullong hd h2⟩
-      obtain ⟨n1, n2, n3⟩ := hnum
-      refine Run.andThen (Run.act (P := fun o m'' => o = old.val ∧ m'' = m1) (m' := m1)
-        (by simp only [loadInt, bind, StateT.bind, Except.bind, h1, n1, bin_left hb m1]) ⟨rfl, rfl⟩) ?_
+          | exact ⟨rfl, conv_int hd h2⟩
+          | exact ⟨rfl, conv_uint hd h2⟩
+          | exact ⟨rfl, conv_llong hd h2⟩
+          | exact ⟨rfl, conv_ullong hd h2⟩
+      obtain ⟨n2, n3⟩ := hnum
+      refine Run.andThen (Run.act (P := fun o m'' => o = conc ρ old ∧ m'' = m1) (m' := m1)
+        h1 ⟨rfl, rfl⟩) ?_
       rintro _ m1 ⟨rfl, rfl⟩
       obtain ⟨b1, b2, b3⟩ := bin_sound hd rfl (ρ := ρ) (h2.mono (Nat.le_of_lt h4)) hg hb m1
       generalize hnew : (V.bin op lk old (ev F E S r)).2 = new at *
@@ -412,7 +412,8 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
       refine ⟨if post then conc ρ old else conc ρ new, m2, ?_, ?_⟩
       · unfold binopVal at b1
         unfold assignOpVal
-        rw [n3]
+        rw [n2, show opLeft ctx.dm lk (.int lk old.val) = pure old.val from by
+          show pure (ctx.dm.convert lk old.val) = _; rw [n3]]
         simp only [bind, StateT.bind, Except.bind] at b1 ⊢
         split at b1
         · cases b1
@@ -422,9 +423,11 @@ theorem wpX_sound : ∀ (e : Expr) {Q : V → St → Prop} {m : Mem}, Rep ctx m0
         rename_i y hy
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, k1,
           Value.int.injEq, true_and] at b1 ⊢
-        rw [b1.1, b1.2, k2, ← k1, e1]
-        simp only [n2, k1]
-        cases post <;> rfl
+        rw [hx]
+        dsimp only
+        rw [hy]
+        simp only [b1.1, b1.2, k2]
+        rw [← k1, e1]
       · refine ⟨if post then old else new, _, by cases post <;> rfl, ?_, by rw [St.set_O],
           by rw [St.set_L], e2, hQ⟩
         cases post
@@ -525,7 +528,7 @@ theorem run_stmt {env : Env} {s : Stmt} {d : Nat → M Outcome} {m m0 : Mem} {fr
 def allocStep' (ctx : Ctx Stmt) : Env × List AllocId → Ident × CType → Act (Env × List AllocId) :=
   fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
-    let (id, base) ← allocObject s a
+    let (id, base) ← allocObject s a (freshBytes t s)
     return ((x, ⟨.alloc id, base⟩) :: env, id :: ids)
 
 /-- The objects of a block are allocated, or there is no room
@@ -545,7 +548,7 @@ theorem allocs_sound {m0 : Mem} {fr nO : Nat} :
     obtain ⟨s, hs, h0, h16, hld⟩ := ht (x, t) List.mem_cons_self
     simp only [List.foldlM_cons, allocStep', bind, StateT.bind, Except.bind, sizeAlignOf, hs, pure,
       StateT.pure, Except.pure]
-    rcases hm.alloc hs h0 h16 hld with h | ⟨id, b, m1, h, hm1⟩
+    rcases hm.alloc hs h0 h16 hld (freshBytes t s) with h | ⟨id, b, m1, h, hm1⟩
     · left; rw [h]
     · rw [h]
       simp only
@@ -705,8 +708,8 @@ theorem wp_sound : ∀ (s : Stmt) {ρ : List Pointer} {env : Env} {E : Names} {S
       obtain ⟨p, hp, hpi⟩ := hE x i hi
       obtain ⟨p', id, a, e1, -, -, -, -, -, e2⟩ := hm.cells _ c hc'
       obtain ⟨s, hs, h0, -⟩ := e2.size
-      obtain ⟨m', g1, g2⟩ := hm.storeBytes (c' := ⟨c.ty, none⟩) (bs := List.replicate s .uninit)
-        hc' rfl hs (by simp) (fun v hv => by cases hv)
+      obtain ⟨m', g1, g2⟩ := hm.storeBytes (c' := ⟨c.ty, none⟩) (bs := staleBytes c.ty s)
+        hc' rfl hs (by simp [staleBytes]) (fun v hv => by cases hv)
       have hpp : ρ.getD (S.O.length + i) .null = p := by rw [List.getD_eq_getElem?_getD, hpi]; rfl
       rw [hpp] at g1
       refine Run.bind (Run.act (P := fun _ m1 => m1 = m') (a := ()) ?_ rfl) ?_

@@ -30,11 +30,13 @@ def PG (R : AllocId → Bool) (m : Mem) : Provenance → Prop
 
 /-- A byte is good: uninitialised, or with a good provenance. -/
 def BG (R : AllocId → Bool) (m : Mem) : MemByte → Prop
-  | .uninit => True
+  | .uninit | .indet => True
   | .byte _ pr => PG R m pr
 
-/-- A value is good: its pointers have good provenances. -/
+/-- A value is good: its pointers have good provenances, and so has a byte of
+one. -/
 def VG (R : AllocId → Bool) (m : Mem) : Value → Prop
+  | .byte _ _ (.prov i) => PG R m (.alloc i)
   | .ptr p => PG R m p.prov
   | .agg bs => ∀ b ∈ bs, BG R m b
   | _ => True
@@ -58,7 +60,7 @@ theorem PG.mono {m m' : Mem} {pr : Provenance} (h : PG R m pr)
 theorem BG.mono {m m' : Mem} {b : MemByte} (h : BG R m b)
     (hl : m.allocs.length ≤ m'.allocs.length) : BG R m' b := by
   cases b with
-  | uninit => trivial
+  | uninit | indet => trivial
   | byte v pr => exact PG.mono (m := m) h hl
 
 theorem VG.mono {m m' : Mem} {v : Value} (h : VG R m v)
@@ -66,6 +68,10 @@ theorem VG.mono {m m' : Mem} {v : Value} (h : VG R m v)
   cases v with
   | ptr p => exact PG.mono (m := m) h hl
   | agg bs => exact fun b hb => BG.mono (h b hb) hl
+  | byte k x t =>
+    cases t with
+    | prov i => exact PG.mono (m := m) (pr := .alloc i) h hl
+    | indet => trivial
   | _ => trivial
 
 /-- A good pointer is outside `R`. -/
@@ -130,8 +136,8 @@ theorem Ok.store {m m' : Mem} {p : Pointer} {bs : List MemByte} {align : Nat} (h
       · cases ha'
     · exact ho.exposed i a' ha' he
 
-theorem Ok.alloc {m m' : Mem} {kind size align ro} {id : AllocId} (ho : Ok R m)
-    (h : m.alloc kind size align ro = some (m', id)) :
+theorem Ok.alloc {m m' : Mem} {kind size align ro init} {id : AllocId} (ho : Ok R m)
+    (hin : ∀ b ∈ init, BG R m b) (h : m.alloc kind size align ro init = some (m', id)) :
     Ok R m' ∧ m.allocs.length ≤ m'.allocs.length ∧ id = m.allocs.length := by
   unfold Mem.alloc at h
   dsimp only at h
@@ -143,10 +149,11 @@ theorem Ok.alloc {m m' : Mem} {kind size align ro} {id : AllocId} (ho : Ok R m)
       simp only [List.mem_append, List.mem_singleton] at ha
       rcases ha with ha | rfl
       · exact BG.mono (ho.bytes a ha b hb) (by simp)
-      · simp only [List.nil_append] at hb
-        have := List.mem_of_mem_take hb
-        rw [List.mem_replicate] at this
-        rw [this.2]; trivial
+      · have := List.mem_of_mem_take hb
+        rcases List.mem_append.1 this with this | this
+        · exact BG.mono (hin b this) (by simp)
+        · rw [List.mem_replicate] at this
+          rw [this.2]; trivial
     · intro i a ha he
       rw [List.getElem?_append] at ha
       split at ha
@@ -462,8 +469,8 @@ theorem decodePtr_good {m : Mem} {bs : List MemByte} {q : Pointer} (ho : Ok R m)
     · split at h
       · cases h
         exact hbs _ List.mem_cons_self
-      · cases h; exact intToPtr_good ho _
-    · cases h; exact intToPtr_good ho _
+      · cases h; trivial
+    · cases h; trivial
 
 theorem loadBytes_good {m : Mem} {p : Pointer} {n align : Nat} {bs : List MemByte}
     (ho : Ok R m) (h : m.loadBytes p n align = .ok bs) : ∀ b ∈ bs, BG R m b := by
@@ -492,14 +499,34 @@ macro_rules | `(tactic| comm_step) => `(tactic| refine commQ_bind (Q := fun _ _ 
 macro_rules | `(tactic| comm_step) => `(tactic| exact commQ_throw _)
 macro_rules | `(tactic| comm_step) => `(tactic| exact commQ_liftUB _ fun _ _ _ _ _ => trivial)
 macro_rules | `(tactic| comm_step) => `(tactic| exact commQ_pure fun _ _ _ => trivial)
+macro_rules | `(tactic| comm_step) => `(tactic| exact commQ_stuck _)
 
 macro "comm" : tactic => `(tactic| repeat' comm_step)
 
 theorem comm_sizeAlignOf (t : CType) : CommQ R P (fun _ _ => True) (sizeAlignOf ctx t) := by
   unfold sizeAlignOf; comm
 
+theorem comm_tagInt (x : Int) (t : safecc.C.ByteTag) :
+    CommQ R P (fun _ _ => True) (tagInt x t) := by
+  unfold tagInt; comm
+
+macro_rules | `(tactic| comm_step) => `(tactic| exact comm_tagInt _ _)
+
 theorem comm_asInt (v : Value) : CommQ R P (fun _ _ => True) (asInt v) := by
   unfold asInt; comm
+
+theorem comm_asPromInt (v : Value) : CommQ R P (fun _ _ => True) (asPromInt v) := by
+  unfold asPromInt; comm
+
+macro_rules | `(tactic| comm_step) => `(tactic| exact comm_asPromInt _)
+
+theorem comm_asIntFor (k : safecc.C.IntKind) (v : Value) :
+    CommQ R P (fun _ _ => True) (asIntFor k v) := by
+  unfold asIntFor asInt; comm
+
+theorem comm_opLeft (dm : safecc.C.DataModel) (ck : safecc.C.IntKind) (v : Value) :
+    CommQ R P (fun _ _ => True) (opLeft dm ck v) := by
+  unfold opLeft; comm
 
 theorem comm_asPtr (v : Value) : CommQ R P (fun _ _ => True) (asPtr v) := by
   unfold asPtr; comm
@@ -521,6 +548,33 @@ theorem commQ_asPtr {v : Value} : CommQ R (fun m => VG R m v) (fun p m => PG R m
   · exact commQ_throw _
   · exact commQ_stuck _
 
+/-- The value of good bytes is good. -/
+theorem decodeIntVal_good {m : Mem} {dm : safecc.C.DataModel} {k : safecc.C.IntKind} {bs : List MemByte}
+    {v : Value} (hbs : ∀ b ∈ bs, BG R m b) (h : decodeIntVal dm k bs = .ok v) : VG R m v := by
+  unfold decodeIntVal at h
+  split at h
+  · rename_i x t ht
+    cases h
+    split at ht
+    · unfold Mem.byteTag at ht
+      split at ht
+      · cases ht; exact hbs _ List.mem_cons_self
+      · cases ht; trivial
+      · cases ht
+    · cases ht
+  · cases hd : Mem.decodeInt dm k bs with
+    | error e => rw [hd] at h; cases h
+    | ok x => rw [hd] at h; cases h; trivial
+
+/-- The byte of a good value is good. -/
+theorem tagByte_good {m : Mem} {k : safecc.C.IntKind} {x : Int} {t : safecc.C.ByteTag}
+    (h : VG R m (.byte k x t)) : ∀ b ∈ [Mem.tagByte x t], BG R m b := by
+  intro b hb
+  rw [List.mem_singleton.1 hb]
+  cases t with
+  | prov i => exact h
+  | indet => trivial
+
 theorem commQ_loadVal (t : CType) {p : Pointer} (hp : Outside R p) :
     CommQ R P (fun v m => VG R m v) (loadVal ctx t p) := by
   unfold loadVal
@@ -532,8 +586,7 @@ theorem commQ_loadVal (t : CType) {p : Pointer} (hp : Outside R p) :
     (commQ_liftUB _ fun bs m ho h hm => ⟨hm.2, by obtain ⟨-, rfl⟩ := hm; exact loadBytes_good ho h⟩)
     fun bs => ?_
   split
-  · refine commQ_bind (commQ_liftUB _ fun _ _ _ _ _ => trivial) fun _ => ?_
-    exact commQ_pure fun _ _ _ => trivial
+  · exact commQ_liftUB _ fun v m _ h hm => decodeIntVal_good hm.2 h
   · refine commQ_bind (Q := fun q m => PG R m q.prov)
       (commQ_liftUB _ fun q m ho h hm => ?_) fun q => commQ_pure fun m _ (h : PG R m q.prov) => h
     obtain ⟨rfl, hbs⟩ := hm
@@ -554,6 +607,9 @@ theorem encodeVal_good {t : CType} {s : Nat} {v : Value} :
     simp only [Mem.encodeInt, List.mem_map] at hb
     obtain ⟨_, _, rfl⟩ := hb
     trivial
+  · split
+    · exact commQ_pure fun m _ hv => tagByte_good hv
+    · exact commQ_stuck _
   · refine commQ_pure fun m _ hv b hb => ?_
     simp only [Mem.encodePtr, List.mem_map] at hb
     obtain ⟨_, _, rfl⟩ := hb
@@ -588,6 +644,10 @@ theorem commQ_storeVal (t : CType) {p : Pointer} (hp : Outside R p) (v : Value) 
     simp only [Mem.encodeInt, List.mem_map] at hb
     obtain ⟨_, _, rfl⟩ := hb
     trivial
+  · split
+    · exact commQ_bind (Q := fun (bs : List MemByte) m => ∀ b ∈ bs, BG R m b)
+        (commQ_pure fun m _ h => tagByte_good h.2) hjp
+    · exact commQ_bind (commQ_stuck _) hjp
   · refine commQ_bind (Q := fun (bs : List MemByte) m => ∀ b ∈ bs, BG R m b)
       (commQ_pure fun m _ h b hb => ?_) hjp
     simp only [Mem.encodePtr, List.mem_map] at hb
@@ -617,6 +677,7 @@ theorem commQ_storeVal (t : CType) {p : Pointer} (hp : Outside R p) (v : Value) 
 theorem commQ_truth {v : Value} : CommQ R P (fun _ _ => True) (truth v) := by
   unfold truth
   split
+  · comm
   · comm
   · refine commQ_get_bind (fun m _ _ => by simp only [ptrEq_erase]) fun m0 => ?_
     comm
@@ -651,9 +712,18 @@ theorem commQ_castVal (dst : CType) (v : Value) :
   · exact commQ_throw _
   · refine commQ_bind commQ_truth fun _ => commQ_pure fun _ _ _ => trivial
   · exact commQ_pure fun _ _ _ => trivial
+  · split
+    · rename_i t _
+      exact commQ_pure fun _ _ h => by cases t <;> exact h
+    · exact commQ_bind (comm_tagInt _ _) fun _ => commQ_pure fun _ _ _ => trivial
   · refine commQ_bind (commQ_exposeAddr) fun _ => ?_
     comm
   · refine commQ_get_bind (fun m _ _ => by simp only [intToPtr_erase]) fun m0 => ?_
+    refine commQ_pure fun m ho h => ?_
+    obtain ⟨-, rfl⟩ := h
+    exact intToPtr_good ho _
+  · refine commQ_bind (comm_tagInt _ _) fun _ => ?_
+    refine commQ_get_bind (fun m _ _ => by simp only [intToPtr_erase]) fun m0 => ?_
     refine commQ_pure fun m ho h => ?_
     obtain ⟨-, rfl⟩ := h
     exact intToPtr_good ho _
@@ -669,36 +739,46 @@ theorem getElem!_erase_base (m : Mem) (i : AllocId) :
   simp only [List.getElem!_eq_getElem?_getD, erase_get]
   cases m.allocs[i]? <;> simp
 
-theorem allocObject_eq (s a : Nat) (m : Mem) :
-    allocObject s a m = match m.alloc .object s a false with
+theorem allocObject_eq (s a : Nat) (init : List MemByte) (m : Mem) :
+    allocObject s a init m = match m.alloc .object s a false init with
       | some (m', id) => .ok ((id, m'.allocs[id]!.base), m')
       | none => .error .outOfMemory := by
-  change (match m.alloc .object s a false with
+  change (match m.alloc .object s a false init with
     | some (m', id) => (set m' >>= fun _ => pure (id, m'.allocs[id]!.base) : Act (AllocId × Nat))
     | none => throw Fault.outOfMemory) m = _
-  cases m.alloc .object s a false with
+  cases m.alloc .object s a false init with
   | none => rfl
   | some r => obtain ⟨m', id⟩ := r; rfl
 
-theorem commQ_allocObject (s a : Nat) :
-    CommQ R P (fun r m => PG R m (.alloc r.1)) (allocObject s a) := by
+/-- What an automatic object holds at first carries no provenance. -/
+theorem freshBytes_good (m : Mem) (t : CType) (s : Nat) : ∀ b ∈ freshBytes t s, BG R m b := by
+  intro b hb
+  unfold freshBytes at hb
+  split at hb
+  · rw [(List.mem_replicate.1 hb).2]; trivial
+  · cases hb
+
+theorem commQ_allocObject (s a : Nat) {init : List MemByte} (hin : ∀ m, ∀ b ∈ init, BG R m b) :
+    CommQ R P (fun r m => PG R m (.alloc r.1)) (allocObject s a init) := by
   intro m ho _
-  rw [allocObject_eq, allocObject_eq, alloc_erase]
-  cases h : m.alloc .object s a false with
+  have hR : R m.allocs.length = false := by
+    cases hR : R m.allocs.length
+    · rfl
+    · exact absurd (ho.bounded _ hR) (Nat.lt_irrefl _)
+  rw [allocObject_eq, allocObject_eq, alloc_erase R m _ _ _ _ _ hR]
+  cases h : m.alloc .object s a false init with
   | none => exact ⟨rfl, fun r m1 e => by cases e⟩
   | some r =>
     obtain ⟨m', id⟩ := r
     refine ⟨?_, fun r m1 e => ?_⟩
     · simp only [Option.map_some, Except.map, getElem!_erase_base]
     · cases e
-      obtain ⟨ho', hl, rfl⟩ := Ok.alloc ho h
+      obtain ⟨ho', hl, rfl⟩ := Ok.alloc ho (hin m) h
       refine ⟨ho', Keep.of_get fun j hj => Mem.alloc_preserves h (ho.bounded j hj), hl, ?_, ?_⟩
       · unfold Mem.alloc at h; dsimp only at h; split at h
         · cases h; simp
         · cases h
-      · cases hR : R m.allocs.length
-        · rfl
-        · exact absurd (ho.bounded _ hR) (Nat.lt_irrefl _)
+      · exact hR
 
 theorem commQ_allocObjects (env : Env) (decls : List (safecc.C.Ident × CType)) :
     CommQ R P (fun r m => (∀ x q, (x, q) ∈ r.1 → (x, q) ∈ env ∨ PG R m q.prov) ∧
@@ -716,7 +796,7 @@ theorem commQ_allocObjects (env : Env) (decls : List (safecc.C.Ident × CType)) 
       fun i hi => PG.mono (h.2 i hi) hl⟩
   refine commQ_bind (commQ_frame' (comm_sizeAlignOf ctx t) hst) fun sa => ?_
   obtain ⟨s, a⟩ := sa
-  refine commQ_bind (commQ_frame (commQ_allocObject (P := fun _ => True) s a) hst) fun ib => ?_
+  refine commQ_bind (commQ_frame (commQ_allocObject (P := fun _ => True) s a (freshBytes_good · t s)) hst) fun ib => ?_
   obtain ⟨id, base⟩ := ib
   refine commQ_pure fun m _ h => ⟨fun y q hq => ?_, fun i hi => ?_⟩
   · simp only [List.mem_cons, Prod.mk.injEq] at hq
@@ -867,15 +947,22 @@ theorem commQ_loadPtr (elem : CType) {p : Pointer} (hp : Outside R p) :
   exact commQ_bind (commQ_loadVal ctx _ hp) fun _ => commQ_asPtr
 
 theorem commQ_assignOpVal (lk : safecc.C.IntKind) (op : safecc.C.DataModel.ArithOp)
-    (ck : safecc.C.IntKind) (post : Bool) {p : Pointer} (hp : Outside R p) (old : Int)
-    (v : Value) : CommQ R P (fun w m => VG R m w) (assignOpVal ctx lk op ck post p old v) := by
+    (ck : safecc.C.IntKind) (post : Bool) {p : Pointer} (hp : Outside R p) (old v : Value) :
+    CommQ R (fun m => VG R m old) (fun w m => VG R m w) (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal
-  refine commQ_bind (Q := fun _ _ => True) ?_ fun r => ?_
-  · split <;> comm
-  refine commQ_bind (commQ_liftUB (Q := fun _ _ => True) _ fun _ _ _ _ _ => trivial) fun res => ?_
-  refine commQ_bind (commQ_mono (commQ_storeVal ctx _ hp _) (fun _ _ => trivial) fun _ _ h => h)
+  refine commQ_bind (commQ_frame' (comm_opLeft _ _ old) (stable_VG old)) fun o => ?_
+  refine commQ_bind (Q := fun _ m => VG R m old) ?_ fun r => ?_
+  · refine commQ_mono (commQ_frame (Q := fun _ _ => True) (P := fun _ => True) ?_ (stable_VG old))
+      (fun _ h => ⟨trivial, h.2⟩) fun _ _ h => h.2
+    split <;> comm
+  refine commQ_bind (commQ_liftUB (Q := fun _ m => VG R m old) _ fun _ _ _ _ h => h) fun res => ?_
+  refine commQ_bind (Q := fun _ m => VG R m old)
+    (commQ_mono (commQ_frame (P := fun _ => True) (commQ_mono (commQ_storeVal ctx _ hp _)
+      (fun _ _ => trivial) fun _ _ h => h) (stable_VG old)) (fun _ h => ⟨trivial, h⟩) fun _ _ h => h.2)
     fun _ => ?_
-  exact commQ_pure fun _ _ _ => trivial
+  cases post
+  · exact commQ_pure fun _ _ _ => trivial
+  · exact commQ_pure fun _ _ h => h
 
 theorem commQ_ptrAssignAddVal (elem : CType) (post : Bool) {p : Pointer} (hp : Outside R p)
     (old : Pointer) (v : Value) :
@@ -906,8 +993,7 @@ theorem commQ_uninitAt {p : Pointer} (hp : Outside R p) (t : CType) :
   refine commQ_bind (comm_sizeAlignOf ctx t) fun sa => ?_
   obtain ⟨s, a⟩ := sa
   refine commQ_mono (commQ_store hp _ a) (fun m _ b hb => ?_) fun _ _ h => h
-  rw [List.mem_replicate] at hb
-  rw [hb.2]; trivial
+  rw [(List.mem_replicate.1 hb).2]; split <;> trivial
 
 theorem commQ_uninitVar (env : Env) (x : safecc.C.Ident) (t : CType)
     (h : ∀ q, (env.lookup x <|> ctx.globals.lookup x) = some q → Outside R q) :
@@ -922,7 +1008,7 @@ theorem commQ_decodeVal (t : CType) (bs : List MemByte) :
   unfold decodeVal
   refine commQ_get_bind (fun m _ _ => by simp only [decodePtr_erase]) fun m0 => ?_
   split
-  · comm
+  · exact commQ_liftUB _ fun v m _ h hm => decodeIntVal_good hm.1 h
   · refine commQ_bind (Q := fun q m => PG R m q.prov)
       (commQ_liftUB _ fun q m ho h hm => ?_) fun q => commQ_pure fun m _ (h : PG R m q.prov) => h
     obtain ⟨hbs, rfl⟩ := hm
@@ -968,27 +1054,39 @@ theorem commQ_volatileLoad (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R 
         · exact commQ_throw _
       · exact commQ_bind (Q := fun _ _ => True) (commQ_pure fun _ _ _ => trivial) fun x =>
           commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
-  · refine commQ_bind (commQ_loadVal ctx _ hp) fun _ => ?_
-    refine commQ_bind (comm_asInt _) fun _ => ?_
-    exact commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
+  · refine commQ_bind (commQ_loadVal ctx _ hp) fun v => ?_
+    refine commQ_bind (commQ_frame' (comm_asInt _) (stable_VG v)) fun _ => ?_
+    exact commQ_bind (commQ_frame (P := fun _ => True) (commQ_emit _) (stable_VG v)) fun _ =>
+      commQ_pure fun _ _ h => h.2
 
 theorem commQ_volatileStore (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R p)
-    (v : Value) : CommQ R P (fun w m => VG R m w) (volatileStore ctx k p v) := by
+    (v : Value) : CommQ R (fun m => VG R m v) (fun w m => VG R m w) (volatileStore ctx k p v) := by
   unfold volatileStore
-  refine commQ_bind (comm_sizeAlignOf ctx _) fun sa => ?_
+  refine commQ_bind (commQ_frame' (comm_sizeAlignOf ctx _) (stable_VG v)) fun sa => ?_
   obtain ⟨s, a⟩ := sa
-  refine commQ_bind (comm_asInt v) fun x => ?_
+  refine commQ_bind (Q := fun _ m => VG R m v)
+    (commQ_mono (commQ_frame (P := fun _ => True) (comm_asIntFor k v) (stable_VG v))
+      (fun _ h => ⟨trivial, h.2⟩) fun _ _ h => h.2) fun x => ?_
   dsimp only
-  have hjp : ∀ u : Unit, CommQ R (fun _ => True) (fun w m => VG R m w)
+  have hg : ∀ m, VG R m v → VG R m (convTag k (ctx.dm.convert k x) v) := by
+    intro m h
+    unfold convTag
+    split
+    · rename_i t
+      cases t <;> exact h
+    · trivial
+  have hjp : ∀ u : Unit, CommQ R (fun m => VG R m v) (fun w m => VG R m w)
       (emit (.vwrite p.addr s (ctx.dm.convert k x)) >>= fun _ =>
-        pure (Value.int k (ctx.dm.convert k x))) :=
-    fun _ => commQ_bind (commQ_emit _) fun _ => commQ_pure fun _ _ _ => trivial
+        pure (convTag k (ctx.dm.convert k x) v)) :=
+    fun _ => commQ_bind (commQ_frame' (commQ_emit _) (stable_VG v)) fun _ =>
+      commQ_pure fun m _ h => hg m h.2
   split
   · split
     · exact commQ_bind (commQ_throw _) hjp
     · exact hjp ()
-  · exact commQ_bind (commQ_mono (commQ_storeVal ctx _ hp _) (fun _ _ => trivial) fun _ _ h => h)
-      hjp
+  · exact commQ_bind (commQ_mono (commQ_frame' (F := fun m => VG R m v)
+      (commQ_mono (commQ_storeVal ctx _ hp _) hg fun _ _ h => h) (stable_VG v)) (fun _ h => h)
+      fun _ _ h => h.2) hjp
 
 theorem ok_frames {m : Mem} (h : Ok R m) (n : Nat) : Ok R { m with frames := n } :=
   ⟨h.bounded, h.bytes, h.exposed⟩

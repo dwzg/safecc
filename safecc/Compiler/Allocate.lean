@@ -83,7 +83,7 @@ end TSet
 /-- The temporaries an operation reads. -/
 def Op.uses : Op → List Temp
   | .li .. | .la .. | .lfun .. => []
-  | .mv _ a | .alui _ _ a _ | .ext _ a .. | .toInt _ a | .toPtr _ a | .load _ _ a _
+  | .mv _ a | .alui _ _ a _ | .ext _ a .. | .toInt _ a _ | .toPtr _ a | .load _ _ a _
   | .vload _ _ a => [a]
   | .alu _ _ a b | .store _ a _ b | .vstore _ a b => [a, b]
   | .call _ _ f args => f.temps ++ args
@@ -288,7 +288,7 @@ def Op.rename (φ : Temp → Loc) : Op → Op
   | .ext d a s w => .ext (φ d) (φ a) s w
   | .la d x => .la (φ d) x
   | .lfun d f => .lfun (φ d) f
-  | .toInt d a => .toInt (φ d) (φ a)
+  | .toInt d a b => .toInt (φ d) (φ a) b
   | .toPtr d a => .toPtr (φ d) (φ a)
   | .load d t a off => .load (φ d) t (φ a) off
   | .store t a off b => .store t (φ a) off (φ b)

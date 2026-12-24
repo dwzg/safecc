@@ -68,15 +68,24 @@ def objOk (t : CType) : Bool :=
   | none => true
 
 /-- The value of `e` fits an object of type `t` as far as the translation
-is concerned: a wide integer in a wide object, and another in another. -/
+is concerned: a wide integer in a wide object, and another in another; and
+one of character type, which may carry a byte (`Interp.decodeIntVal`), in
+one of character type. -/
 def fits (t : CType) (e : Expr) : Bool :=
   match t, kindOf e with
-  | .int k, some k' => wide dm k == wide dm k'
+  | .int k, some k' => wide dm k == wide dm k' && (!k'.isChar || k.isChar)
   | _, _ => true
 
 def fitsAll : List CType → List Expr → Bool
   | t :: ts, e :: es => fits dm t e && fitsAll ts es
   | _, _ => true
+
+/-- The integer promotions were done on `e`: it has no character type
+(§6.3.1.1p2). -/
+def promoted (e : Expr) : Bool :=
+  match kindOf e with
+  | some k => !k.isChar
+  | none => true
 
 /-- The type `s` that a conversion to `d` names is that of its operand: an
 integer type or a pointer type, or any if the value is not used
@@ -91,17 +100,20 @@ mutual
 /-- Whether the lowering of an expression is proved. -/
 def okE : Expr → Bool
   | .intConst .. | .var _ | .funcAddr _ | .nullPtr _ => true
-  | .deref e | .addrOf e | .decay e | .unop _ _ e | .lnot e => okE e
+  | .deref e | .addrOf e | .decay e | .lnot e => okE e
+  | .unop _ k e => !k.isChar && okE e
   | .member e _ tg _ => tg != tag && okE e
   | .load t e => tyOk t && copyOk dm E st t && okE e
-  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .logAnd a b | .logOr a b | .comma a b
-  | .assignOp _ _ _ _ a b => okE a && okE b
+  | .ptrCmp _ a b | .logAnd a b | .logOr a b | .comma a b => okE a && okE b
+  | .binop _ k a b => !k.isChar && promoted b && okE a && okE b
+  | .cmp _ k a b => !k.isChar && okE a && okE b
+  | .assignOp _ _ ck _ l r => !ck.isChar && promoted r && okE l && okE r
   | .ptrAdd t a b | .ptrDiff t a b | .ptrAssignAdd t _ a b => tyOk t && okE a && okE b
   | .cast s d e => srcOk s d e && tyOk d && castOk st s d && okE e
   | .cond c a b => kindOf a == kindOf b && okE c && okE a && okE b
   | .assign t l r => tyOk t && copyOk dm E st t && fits dm t r && okE l && okE r
   | .vload k e => !wide dm k && okE e
-  | .vstore k l r => !wide dm k && !wideE dm r && okE l && okE r
+  | .vstore k l r => !wide dm k && fits dm (.int k) r && okE l && okE r
   | .call t f args => tyOk t && (match t with | .function _ ps _ => fitsAll dm ps args | _ => true) &&
       okE f && okEs args
 def okEs : List Expr → Bool
@@ -121,7 +133,7 @@ def okS (rv : Bool) : Stmt → Bool
   | .for c s b => c.all (okE dm E st) && s.all (okE dm E st) && okS rv b
   | .block ds b => ds.all (fun d => tyOk d.2 && objOk dm E d.2) && okS rv b
   | .labeled _ s => okS rv s
-  | .switch k e b => kindOf e == some k && decide (b.caseLabels.length < 2147483647) && okE dm E st e && okS rv b
+  | .switch k e b => !k.isChar && kindOf e == some k && decide (b.caseLabels.length < 2147483647) && okE dm E st e && okS rv b
   | .uninit _ t => tyOk t
 
 /-- The types that a function returns (§6.7.6.3p1). -/

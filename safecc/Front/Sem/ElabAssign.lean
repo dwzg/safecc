@@ -116,12 +116,10 @@ theorem Ev2.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
         coreRes2, readInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal]
   | ok res =>
   cases hw : m.storeBytes p (Mem.encodeInt (dm.sizeOf lk) (dm.convert lk res)) (dm.sizeOf lk) <;>
-  · cases hsh : op.isShift
-    · have := hk hsh; subst this
+  · cases hsh : op.isShift <;> cases post
+    all_goals try (have := hk hsh; subst this)
+    all_goals
       ev_simp! [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
-        coreRes2, readInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, Interp.storeVal,
-        writeInt, set, StateT.set, MonadStateOf.set]
-    · ev_simp! [Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf, sizeAlign,
         coreRes2, readInt, Interp.asInt, Interp.asIntOf, Interp.assignOpVal, Interp.storeVal,
         writeInt, set, StateT.set, MonadStateOf.set]
 

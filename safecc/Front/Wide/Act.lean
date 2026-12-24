@@ -22,18 +22,33 @@ variable {st : Bool} {L : Prop}
 /-- A value of the core program and its counterpart: a 64-bit integer is a
 pair of words with its representation, a pointer has the same address and
 the counterpart of its provenance (`PtrR`), and the value of a structure
-or union, which consists of words, has related bytes. `f` gives the
-counterparts of the `n` allocations there are. -/
+or union has related bytes. A value of character type may carry the byte it
+was read from: that of a pointer is the byte of the counterpart; a number
+may be one in the lowered program (`YO`), and an indeterminate byte may be
+a number there. `f` gives the counterparts of the `n` allocations there
+are. -/
 def VR (st : Bool) (f : AllocId → AllocId) (n : Nat) : Value → Value → Prop
-  | .int k x, w => DataModel.ilp32.inRange k x ∧ if wide .ilp32 k then HR (pr (rep x)) w else w = .int k x
+  | .int k x, w => DataModel.ilp32.inRange k x ∧ if wide .ilp32 k then HR (pr (rep x)) w else
+      w = .int k x ∨ (k.isChar && Mem.keepBytes) = true ∧ ∃ i, w = .byte k x (.prov i)
   | .ptr p, w => ∃ q, w = .ptr q ∧ PtrR f n p q
-  | .agg bs, w => ∃ cs, w = .agg cs ∧ BsR st f n bs cs ∧ (st = true → bs.length % 4 = 0)
+  | .agg bs, w => ∃ cs, w = .agg cs ∧ BsR f n bs cs
   | .void, w => w = .void
   | .missing, w => w = .missing
+  | .byte k x (.prov i), w => (k.isChar && Mem.keepBytes) = true ∧ DataModel.ilp32.inRange k x ∧ i < n ∧ w = .byte k x (.prov (f i))
+  | .byte k _ .indet, w => (k.isChar && Mem.keepBytes) = true ∧
+      (w = .byte k 0 .indet ∨ ∃ y, DataModel.ilp32.inRange k y ∧ (w = .int k y ∨ ∃ i, w = .byte k y (.prov i)))
+
+/-- The value has the type `t`, if it is an integer type (§6.2.5p17). -/
+def KT (t : CType) : Value → Prop
+  | .int k _ => t = .int k
+  | .byte k _ _ => t = .int k ∧ k.isChar = true
+  | .missing => True
+  | _ => ∀ k, t ≠ .int k
 
 /-- The kind of an expression is that of its value. -/
 def KR (e : Expr) : Value → Prop
   | .int k _ => kindOf e = some k
+  | .byte k _ _ => kindOf e = some k ∧ k.isChar = true
   | .missing => True
   | _ => kindOf e = none
 
@@ -42,10 +57,37 @@ theorem VR.ext {f f1 : AllocId → AllocId} {n n1 : Nat} (hn : n ≤ n1) (hf : �
     (h : VR st f n v w) : VR st f1 n1 v w := by
   cases v with
   | int k x => exact h
+  | byte k x t =>
+    cases t with
+    | prov i => exact ⟨h.1, h.2.1, Nat.lt_of_lt_of_le h.2.2.1 hn, by rw [hf i h.2.2.1]; exact h.2.2.2⟩
+    | indet => exact h
   | ptr p => obtain ⟨q, rfl, h⟩ := h; exact ⟨q, rfl, h.ext hn hf⟩
-  | agg bs => obtain ⟨cs, rfl, h, h4⟩ := h; exact ⟨cs, rfl, h.ext hn hf, h4⟩
+  | agg bs => obtain ⟨cs, rfl, h⟩ := h; exact ⟨cs, rfl, h.ext hn hf⟩
   | void => exact h
   | missing => exact h
+
+theorem isChar_iff {k : IntKind} : k.isChar = true ↔ k = .char ∨ k = .schar ∨ k = .uchar := by cases k <;> decide
+
+theorem isChar_wide {k : IntKind} (h : k.isChar = true) : wide .ilp32 k = false := by
+  rcases isChar_iff.1 h with rfl | rfl | rfl <;> rfl
+
+/-- An integer that is not wide has the same number. -/
+theorem VR.num {f : AllocId → AllocId} {n : Nat} {k : IntKind} {x : Int} {w : Value} (h : VR st f n (.int k x) w)
+    (hk : wide .ilp32 k ≠ true) : w.num? = some x := by
+  have := h.2
+  rw [ite_eq_right hk] at this
+  rcases this with rfl | ⟨-, i, rfl⟩ <;> rfl
+
+/-- The number of a value is that of its counterpart. -/
+theorem VR.num_eq {f : AllocId → AllocId} {n : Nat} {v w : Value} {x : Int} (h : VR st f n v w) (hx : v.num? = some x)
+    (hk : ∀ k y, v = .int k y → wide .ilp32 k ≠ true) : w.num? = some x := by
+  cases v with
+  | int k y => cases hx; exact h.num (hk k _ rfl)
+  | byte k y t =>
+    cases t with
+    | prov i => cases hx; rw [h.2.2.2]; rfl
+    | indet => cases hx
+  | _ => cases hx
 
 /-- Named objects and their counterparts. -/
 def EnvR (f : AllocId → AllocId) (n : Nat) : Env → Env → Prop
@@ -308,17 +350,11 @@ theorem intToPtr_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m')
 
 theorem decodePtr_addr (m : Mem) {bs : List MemByte} {vs : List UInt8} (h : Mem.byteValues bs = .ok vs) :
     ∃ p, m.decodePtr bs = .ok p ∧ p.addr = Mem.leValue vs := by
-  have hi : ∀ v, (m.intToPtr v).addr = v := fun v => by
-    unfold Mem.intToPtr; split
-    · rename_i h; rw [h]; rfl
-    · rfl
   unfold Mem.decodePtr
   simp only [bind, Except.bind, h, pure, Except.pure]
   split
-  · split
-    · exact ⟨_, rfl, rfl⟩
-    · exact ⟨_, rfl, hi _⟩
-  · exact ⟨_, rfl, hi _⟩
+  · split <;> exact ⟨_, rfl, rfl⟩
+  · exact ⟨_, rfl, rfl⟩
 
 theorem decodePtr_ok {m : Mem} {bs : List MemByte} {p : Pointer} (h : m.decodePtr bs = .ok p) :
     ∃ vs, Mem.byteValues bs = .ok vs ∧ p.addr = Mem.leValue vs := by
@@ -329,15 +365,47 @@ theorem decodePtr_ok {m : Mem} {bs : List MemByte} {p : Pointer} (h : m.decodePt
     rw [h] at h1; cases h1
     exact ⟨vs, rfl, h2⟩
 
-/-- The counterpart of a provenance. -/
-def mapP (f : AllocId → AllocId) : Provenance → Provenance
-  | .empty => .empty
-  | .alloc i => .alloc (f i)
+/-- A pointer read from memory has a provenance only if all its bytes do. -/
+theorem decodePtr_prov {m : Mem} {bs : List MemByte} {p : Pointer} (h : m.decodePtr bs = .ok p) {i : AllocId}
+    (hi : p.prov = .alloc i) : bs ≠ [] ∧ ∀ b ∈ bs, ∃ v, b = .byte v (.alloc i) := by
+  obtain ⟨vs, hv, -⟩ := decodePtr_ok h
+  unfold Mem.decodePtr at h
+  simp only [bind, Except.bind, hv, pure, Except.pure] at h
+  split at h
+  · split at h
+    · rename_i v q rest hall
+      cases h
+      simp only at hi
+      subst hi
+      refine ⟨nofun, fun b hb => ?_⟩
+      rcases List.mem_cons.1 hb with rfl | hb
+      · exact ⟨_, rfl⟩
+      · have := List.all_eq_true.1 hall b hb
+        cases b with
+        | byte w q => exact ⟨w, by rw [beq_iff_eq.1 this]⟩
+        | _ => cases this
+    · cases h; cases hi
+  · cases h; cases hi
+
+theorem decodePtr_all {m : Mem} {bs : List MemByte} {vs : List UInt8} {p : Provenance} (hn : bs ≠ [])
+    (h : ∀ b ∈ bs, ∃ v, b = .byte v p) (hv : Mem.byteValues bs = .ok vs) :
+    m.decodePtr bs = .ok ⟨p, Mem.leValue vs⟩ := by
+  unfold Mem.decodePtr
+  simp only [bind, Except.bind, hv, pure, Except.pure]
+  cases bs with
+  | nil => exact absurd rfl hn
+  | cons b rest =>
+    obtain ⟨v, rfl⟩ := h b List.mem_cons_self
+    simp only
+    rw [ite_eq_left]
+    refine List.all_eq_true.2 fun b hb => ?_
+    obtain ⟨w, rfl⟩ := h b (List.mem_cons_of_mem _ hb)
+    simp
 
 /-- A pointer read from memory (§6.2.6.1p4). -/
-theorem decodePtr_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {bs cs : List MemByte}
-    (hb : BsR st f m.allocs.length bs cs) (h4 : bs.length = 4) {p : Pointer} (hp : m.decodePtr bs = .ok p) :
-    ∃ q, m'.decodePtr cs = .ok q ∧ PtrR f m.allocs.length p q := by
+theorem decodePtr_rel {f : AllocId → AllocId} {m m' : Mem} {n : Nat} {bs cs : List MemByte}
+    (hb : BsR f n bs cs) (h4 : bs.length = 4) {p : Pointer} (hp : m.decodePtr bs = .ok p) :
+    ∃ q, m'.decodePtr cs = .ok q ∧ PtrR f n p q := by
   obtain ⟨vs, h1, h2⟩ := decodePtr_ok hp
   obtain ⟨q, h3, h5⟩ := decodePtr_addr m' (hb.values h1)
   have hlt : p.addr < 4294967296 := by
@@ -345,99 +413,20 @@ theorem decodePtr_rel {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m'
     rw [byteValues_len h1, h4] at this
     rw [h2]; exact this
   refine ⟨q, h3, hlt, h5.trans h2.symm, fun i hi => ?_⟩
-  have hv := (byteValues_iff bs vs).1 h1
-  have hv' := (byteValues_iff cs vs).1 (hb.values h1)
-  have hc4 : cs.length = 4 := hb.len.trans h4
-  match bs, cs, h4, hc4 with
-  | [b0, b1, b2, b3], [c0, c1, c2, c3], _, _ =>
-    obtain ⟨v0, p0, rfl, -⟩ := hv.2 0 b0 rfl
-    obtain ⟨v1, p1, rfl, -⟩ := hv.2 1 b1 rfl
-    obtain ⟨v2, p2, rfl, -⟩ := hv.2 2 b2 rfl
-    obtain ⟨v3, p3, rfl, -⟩ := hv.2 3 b3 rfl
-    have hdec : ∀ (m : Mem) (p0 p1 p2 p3 : Provenance),
-        Mem.byteValues [MemByte.byte v0 p0, .byte v1 p1, .byte v2 p2, .byte v3 p3] = .ok vs →
-        m.decodePtr [.byte v0 p0, .byte v1 p1, .byte v2 p2, .byte v3 p3] =
-          if p1 = p0 ∧ p2 = p0 ∧ p3 = p0 then .ok ⟨p0, Mem.leValue vs⟩ else .ok (m.intToPtr (Mem.leValue vs)) := by
-      intro m p0 p1 p2 p3 h
-      unfold Mem.decodePtr
-      simp only [bind, Except.bind, h, pure, Except.pure, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
-        beq_iff_eq]
-    have hmode : st = true ∨ ∃ hst : st = false, True := by cases st <;> simp
-    rcases hmode with hst | ⟨hst, -⟩
-    rotate_left
-    · -- without exposed objects
-      have hrec : ∀ v, (m.intToPtr v).prov = .empty := fun v => by
-        unfold Mem.intToPtr
-        split
-        · rfl
-        · cases hr : m.recoverProvenance v with
-          | empty => rfl
-          | alloc j =>
-            obtain ⟨a, ha, h1, -⟩ := recover_some hr
-            rw [h.unexp hst a (List.mem_of_getElem? ha)] at h1; cases h1
-      rw [hdec m _ _ _ _ h1] at hp
-      split at hp
-      · rename_i hu
-        obtain ⟨rfl, rfl, rfl⟩ := hu
-        cases hp
-        simp only at hi
-        subst hi
-        have e : ∀ {v c}, YO f m.allocs.length (some (MemByte.byte v (.alloc i))) (some c) →
-          i < m.allocs.length ∧ c = .byte v (.alloc (f i)) := fun h => ⟨h.1, by cases h.2; rfl⟩
-        obtain ⟨hlt, rfl⟩ := e (hb.byte 0)
-        obtain ⟨-, rfl⟩ := e (hb.byte 1)
-        obtain ⟨-, rfl⟩ := e (hb.byte 2)
-        obtain ⟨-, rfl⟩ := e (hb.byte 3)
-        rw [hdec m' _ _ _ _ (hb.values h1), ite_eq_left ⟨rfl, rfl, rfl⟩] at h3
-        cases h3
-        exact ⟨hlt, rfl⟩
-      · cases hp; rw [hrec] at hi; cases hi
-    rcases hb.word hst 0 with hw | hw
-    · -- no provenance
-      have e : ∀ {v p}, (∀ (w : UInt8) i, some (MemByte.byte v p) ≠ some (.byte w (.alloc i))) → p = .empty :=
-        fun {v p} h => by cases p with
-          | empty => rfl
-          | alloc i => exact absurd rfl (h v i)
-      obtain rfl := e (hw 0 rfl)
-      obtain rfl := e (hw 1 rfl)
-      obtain rfl := e (hw 2 rfl)
-      obtain rfl := e (hw 3 rfl)
-      rw [hdec m _ _ _ _ h1, ite_eq_left ⟨rfl, rfl, rfl⟩] at hp
-      cases hp; cases hi
-    · have e : ∀ {v p c}, XO f m.allocs.length (some (MemByte.byte v p)) (some c) →
-          c = .byte v (mapP f p) ∧ ∀ i, p = .alloc i → i < m.allocs.length := fun {v p c} h => by
-        cases p with
-        | empty => cases h; exact ⟨rfl, nofun⟩
-        | alloc i => obtain ⟨h1, h2⟩ := h; cases h2; exact ⟨rfl, fun j hj => by cases hj; exact h1⟩
-      obtain ⟨rfl, k0⟩ := e (hw 0 rfl)
-      obtain ⟨rfl, k1⟩ := e (hw 1 rfl)
-      obtain ⟨rfl, k2⟩ := e (hw 2 rfl)
-      obtain ⟨rfl, k3⟩ := e (hw 3 rfl)
-      have hinj : ∀ {p q : Provenance}, (∀ i, p = .alloc i → i < m.allocs.length) →
-          (∀ i, q = .alloc i → i < m.allocs.length) → (mapP f p = mapP f q ↔ p = q) := fun {p q} hp hq => by
-        cases p with
-        | empty => cases q with
-          | empty => simp
-          | alloc j => simp [mapP]
-        | alloc i => cases q with
-          | empty => simp [mapP]
-          | alloc j =>
-            simp only [mapP, Provenance.alloc.injEq]
-            exact ⟨h.inj i j (hp i rfl) (hq j rfl), fun e => by rw [e]⟩
-      rw [hdec m _ _ _ _ h1] at hp
-      rw [hdec m' _ _ _ _ (hb.values h1)] at h3
-      have hu' : (mapP f p1 = mapP f p0 ∧ mapP f p2 = mapP f p0 ∧ mapP f p3 = mapP f p0) ↔
-          (p1 = p0 ∧ p2 = p0 ∧ p3 = p0) := and_congr (hinj k1 k0) (and_congr (hinj k2 k0) (hinj k3 k0))
-      split at hp
-      · rename_i hu
-        rw [ite_eq_left (hu'.2 hu)] at h3
-        cases h3; cases hp
-        simp only at hi
-        exact ⟨k0 i hi, by simp only [hi, mapP]⟩
-      · rename_i hu
-        rw [ite_eq_right (fun h => hu (hu'.1 h))] at h3
-        cases h3; cases hp
-        exact (intToPtr_rel h (by rw [← h2]; exact hlt)).prov i hi
+  obtain ⟨-, hall⟩ := decodePtr_prov hp hi
+  have hget : ∀ j : Nat, j < bs.length → i < n ∧ ∃ v, cs[j]? = some (.byte v (.alloc (f i))) := fun j hj => by
+    have hy := hb.byte j
+    obtain ⟨v, hv⟩ := hall _ (List.getElem_mem hj)
+    rw [List.getElem?_eq_getElem hj, hv] at hy
+    exact ⟨hy.1, v, hy.2⟩
+  have hall' : ∀ c ∈ cs, ∃ v, c = .byte v (.alloc (f i)) := fun c hc => by
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+    obtain ⟨-, v, hv⟩ := hget j (by rw [← hb.len]; exact hj)
+    rw [List.getElem?_eq_getElem hj] at hv
+    exact ⟨v, Option.some.inj hv⟩
+  refine ⟨(hget 0 (by omega)).1, ?_⟩
+  rw [decodePtr_all (by intro e; have := hb.len; rw [e, h4] at this; cases this) hall' (hb.values h1)] at h3
+  cases h3; rfl
 
 theorem ty_int (k : IntKind) : ty .ilp32 (.int k) = if wide .ilp32 k then S else .int k := by rw [ty]
 
@@ -471,51 +460,123 @@ theorem decodeInt_ok {k : IntKind} {bs : List MemByte} {x : Int} (h : Mem.decode
       rw [ite_eq_right hk] at h
       cases h; rfl
 
+theorem isChar_size {k : IntKind} (h : k.isChar = true) : DataModel.ilp32.sizeOf k = 1 := by
+  rcases isChar_iff.1 h with rfl | rfl | rfl <;> rfl
+
+/-- An integer from related bytes, one that is not wide. -/
+theorem decodeIntVal_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {bs cs : List MemByte}
+    (hk : wide .ilp32 k ≠ true) (hb : BsR f n bs cs) (hl : bs.length = DataModel.ilp32.sizeOf k) {v : Value}
+    (h : decodeIntVal .ilp32 k bs = .ok v) : ∃ w, decodeIntVal .ilp32 k cs = .ok w ∧ VR st f n v w := by
+  have key : ∀ x, Mem.decodeInt .ilp32 k bs = .ok x → DataModel.ilp32.inRange k x ∧ Mem.decodeInt .ilp32 k cs = .ok x :=
+    fun x hx => by
+      obtain ⟨vs, h1, h2, -, h4⟩ := decodeInt_ok hx
+      exact ⟨h2, h4 cs (hb.values h1)⟩
+  unfold decodeIntVal at h ⊢
+  by_cases hc : (k.isChar && Mem.keepBytes) = true
+  · rw [ite_eq_left hc] at h ⊢
+    have hch : k.isChar = true := (Bool.and_eq_true _ _ ▸ hc).1
+    have hnb : k ≠ .bool := by rintro rfl; cases hch
+    rw [isChar_size hch] at hl
+    have hl' := hb.len.trans hl
+    have hd : ∀ (v : UInt8) p, Mem.decodeInt .ilp32 k [.byte v p] = .ok (DataModel.ilp32.convert k v.toNat) := fun v p => by
+      simp [Mem.decodeInt, Mem.byteValues, bind, Except.bind, pure, Except.pure, hnb, Mem.leValue]
+    have hr : ∀ v : UInt8, DataModel.ilp32.inRange k (DataModel.ilp32.convert k v.toNat) := fun v =>
+      DataModel.convert_inRange _ _ _ (DataModel.ilp32_positiveWidths k (IntKind.mem_all k))
+    match bs, cs, hl, hl' with
+    | [b], [c], _, _ =>
+      have hy := hb.byte 0
+      cases b with
+      | uninit => cases h
+      | indet =>
+        cases h
+        have hy : some c ≠ some MemByte.uninit := hy
+        cases c with
+        | uninit => exact absurd rfl hy
+        | indet => exact ⟨_, rfl, hc, .inl rfl⟩
+        | byte v p =>
+          cases p with
+          | empty =>
+            refine ⟨.int k (DataModel.ilp32.convert k v.toNat), ?_, hc, .inr ⟨_, hr v, .inl rfl⟩⟩
+            simp only [Mem.byteTag, hd]; rfl
+          | alloc i => exact ⟨_, rfl, hc, .inr ⟨_, hr v, .inr ⟨i, rfl⟩⟩⟩
+      | byte v p =>
+        cases p with
+        | empty =>
+          obtain ⟨q, hq⟩ := hy
+          cases hq
+          simp only [Mem.byteTag, hd] at h
+          cases h
+          cases q with
+          | empty =>
+            refine ⟨.int k (DataModel.ilp32.convert k v.toNat), ?_, hr v, ?_⟩
+            · simp only [Mem.byteTag, hd]; rfl
+            · rw [ite_eq_right hk]; exact .inl rfl
+          | alloc i =>
+            refine ⟨_, rfl, hr v, ?_⟩
+            rw [ite_eq_right hk]; exact .inr ⟨hc, i, rfl⟩
+        | alloc i =>
+          obtain ⟨h1, h2⟩ := hy
+          cases h2; cases h
+          exact ⟨_, rfl, hc, hr v, h1, rfl⟩
+  · rw [ite_eq_right hc] at h ⊢
+    cases hx : Mem.decodeInt .ilp32 k bs with
+    | error e => rw [hx] at h; cases h
+    | ok x =>
+      rw [hx] at h; cases h
+      obtain ⟨h1, h2⟩ := key x hx
+      refine ⟨.int k x, by rw [h2]; rfl, h1, ?_⟩
+      rw [ite_eq_right hk]; exact .inl rfl
+
 /-- The value of an object of type `t` from related bytes. -/
-theorem decode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true)
-    (hvo : copyOk .ilp32 ctx.tenv st t = true) {s al : Nat}
-    (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {m m1 m' : Mem} (hr : MR st X f m m')
-    {bs cs : List MemByte} (hvs : ∀ vs, Mem.byteValues bs = .ok vs → Mem.byteValues cs = .ok vs)
-    (hb : (st = true → al ≠ 0 ∧ al % 4 = 0) → BsR st f m.allocs.length bs cs) (hlc : cs.length = bs.length)
-    (hl : bs.length = s) {v : Value} (h : decodeVal ctx t bs m = .ok (v, m1)) :
-    ∃ w, decodeVal ctx' (ty .ilp32 t) cs m' = .ok (w, m') ∧ VR st f m.allocs.length v w := by
+theorem decode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
+    (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {n : Nat} {m m1 m' : Mem}
+    {bs cs : List MemByte} (hb : BsR f n bs cs) (hl : bs.length = s) {v : Value}
+    (h : decodeVal ctx t bs m = .ok (v, m1)) :
+    ∃ w, decodeVal ctx' (ty .ilp32 t) cs m' = .ok (w, m') ∧ VR st f n v w := by
   have hd := hc.dm
   have hd' := hc.tc.dm
   cases t with
   | int k =>
+    have hsz : s = DataModel.ilp32.sizeOf k := by
+      simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
+      exact hs.1.symm
     simp only [decodeVal, hd, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
       Except.pure] at h
-    cases hx : Mem.decodeInt DataModel.ilp32 k bs with
-    | error e => rw [hx] at h; cases h
-    | ok x =>
-      rw [hx] at h
+    cases hv : decodeIntVal DataModel.ilp32 k bs with
+    | error e => rw [hv] at h; cases h
+    | ok v0 =>
+      rw [hv] at h
       cases h
-      obtain ⟨vs, h1, h2, h3, h4⟩ := decodeInt_ok hx
-      have h1' := hvs vs h1
       rw [ty_int]
       by_cases hk : wide .ilp32 k = true
       · rw [ite_eq_left hk]
-        refine ⟨.agg cs, rfl, h2, ?_⟩
-        rw [ite_eq_left hk]
-        have hs8 : bs.length = 8 := by
-          rw [hl]
-          simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
-          exact hs.1.symm.trans (width_wide hk)
-        have hlt := leValue_lt vs
-        rw [byteValues_len h1, hs8] at hlt
-        have hrep : rep x = Mem.leValue vs := by
-          have hk' := wide_iff.1 hk
-          rw [h3 (by rcases hk' with rfl | rfl <;> decide), rep_convert hk']
-          exact rep_nat hlt
-        show HR (pr (rep x)) _
-        have hrl := rep_lt x
-        refine ⟨cs, rfl, LL_iff.2 ⟨by omega, by omega, by rw [hlc, hs8], vs, h1', ?_⟩⟩
-        show Mem.leValue vs = rep x % 4294967296 + 4294967296 * (rep x / 4294967296)
-        rw [hrep]; omega
+        rw [Compiler.Kit.decodeIntVal_num (by rcases wide_iff.1 hk with rfl | rfl <;> rfl)] at hv
+        cases hx : Mem.decodeInt DataModel.ilp32 k bs with
+        | error e => rw [hx] at hv; cases hv
+        | ok x =>
+          rw [hx] at hv
+          cases hv
+          obtain ⟨vs, h1, h2, h3, h4⟩ := decodeInt_ok hx
+          have h1' := hb.values h1
+          refine ⟨.agg cs, rfl, h2, ?_⟩
+          rw [ite_eq_left hk]
+          have hs8 : bs.length = 8 := by rw [hl, hsz]; exact width_wide hk
+          have hlt := leValue_lt vs
+          rw [byteValues_len h1, hs8] at hlt
+          have hrep : rep x = Mem.leValue vs := by
+            have hk' := wide_iff.1 hk
+            rw [h3 (by rcases hk' with rfl | rfl <;> decide), rep_convert hk']
+            exact rep_nat hlt
+          show HR (pr (rep x)) _
+          have hrl := rep_lt x
+          refine ⟨cs, rfl, LL_iff.2 ⟨by omega, by omega, by rw [hb.len, hs8], vs, h1', ?_⟩⟩
+          show Mem.leValue vs = rep x % 4294967296 + 4294967296 * (rep x / 4294967296)
+          rw [hrep]; omega
       · rw [ite_eq_right hk]
-        refine ⟨.int k x, ?_, h2, by rw [ite_eq_right hk]⟩
+        obtain ⟨w, h1, h2⟩ := decodeIntVal_rel (st := st) hk hb (hl.trans hsz) hv
+        refine ⟨w, ?_, h2⟩
         simp only [decodeVal, hd', bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-          Except.pure, h4 cs h1']
+          Except.pure, h1]
         rfl
   | pointer q t =>
     simp only [decodeVal, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
@@ -528,18 +589,14 @@ theorem decode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
       have hs4 : s = 4 ∧ al = 4 := by
         simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
         exact ⟨hs.1.symm, hs.2.symm⟩
-      obtain ⟨p', h3, h4⟩ := decodePtr_rel hr (hb fun _ => by omega) (by omega) hp
+      obtain ⟨p', h3, h4⟩ := decodePtr_rel (m' := m') hb (by omega) hp
       refine ⟨.ptr p', ?_, p', rfl, h4⟩
       simp only [ty, decodeVal, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
         Except.pure, h3]
       rfl
   | composite k tg =>
     cases h
-    have hvo : st = true → (s % 4 = 0 ∧ al % 4 = 0) ∧ al ≠ 0 := fun hst => by
-      simpa only [copyOk, hst, Bool.not_true, Bool.false_or, valOk, ← hd, hs, Bool.and_eq_true, beq_iff_eq,
-        bne_iff_ne] using hvo
-    exact ⟨.agg cs, by rw [ty_comp]; rfl, cs, rfl, hb fun hst => ⟨(hvo hst).2, (hvo hst).1.2⟩,
-      fun hst => by rw [hl]; exact (hvo hst).1.1⟩
+    exact ⟨.agg cs, by rw [ty_comp]; rfl, cs, rfl, hb⟩
   | float k => simp [tyOk] at ht
   | void => cases h
   | array t n => cases h
@@ -548,7 +605,7 @@ theorem decode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
 /-- What a load gives: a value of the type. -/
 theorem loadVal_src (hd : ctx.dm = .ilp32) {t : CType} (ht : tyOk t = true) {m m1 : Mem} (hwf : m.WF)
     {p : Pointer} {v : Value} (h : loadVal ctx t p m = .ok (v, m1)) :
-    m1 = m ∧ (∀ k, t = .int k → ∃ x, v = .int k x) ∧ ((∀ k, t ≠ .int k) → ∀ k x, v ≠ .int k x) ∧ v ≠ .missing ∧
+    m1 = m ∧ KT t v ∧ v ≠ .missing ∧
       ∃ s al bs, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.loadBytes p s al = .ok bs ∧ bs.length = s ∧
         decodeVal ctx t bs m = .ok (v, m) := by
   cases hs : sizeAlign ctx.dm ctx.tenv t with
@@ -577,125 +634,85 @@ theorem loadVal_src (hd : ctx.dm = .ilp32) {t : CType} (ht : tyOk t = true) {m m
         cases hb
         have := hwf a (List.mem_of_getElem? ha)
         simp; omega
-      have key : m1 = m ∧ (∀ k, t = .int k → ∃ x, v = .int k x) ∧
-          ((∀ k, t ≠ .int k) → ∀ k x, v ≠ .int k x) ∧ v ≠ .missing := by
+      have key : m1 = m ∧ KT t v ∧ v ≠ .missing := by
         cases t with
         | int k =>
           simp only [decodeVal, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
             Except.pure] at h
-          cases hx : Mem.decodeInt ctx.dm k bs with
+          cases hx : decodeIntVal ctx.dm k bs with
           | error e => rw [hx] at h; cases h
-          | ok x =>
+          | ok w =>
             rw [hx] at h; cases h
-            exact ⟨rfl, fun k' e => by cases e; exact ⟨x, rfl⟩, fun hn => absurd rfl (hn k), nofun⟩
+            rcases Compiler.Kit.decodeIntVal_ok hx with ⟨x, rfl, -⟩ | ⟨x, tg, rfl, hch, -⟩
+            · exact ⟨rfl, rfl, nofun⟩
+            · exact ⟨rfl, ⟨rfl, hch⟩, nofun⟩
         | pointer q t =>
           simp only [decodeVal, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
             Except.pure] at h
           cases hp : m.decodePtr bs with
           | error e => rw [hp] at h; cases h
-          | ok p => rw [hp] at h; cases h; exact ⟨rfl, nofun, fun _ => nofun, nofun⟩
-        | composite k tg => cases h; exact ⟨rfl, nofun, fun _ => nofun, nofun⟩
+          | ok p => rw [hp] at h; cases h; exact ⟨rfl, nofun, nofun⟩
+        | composite k tg => cases h; exact ⟨rfl, nofun, nofun⟩
         | float k => simp [tyOk] at ht
         | void => cases h
         | array t n => cases h
         | function r ps v => cases h
       obtain ⟨rfl, k⟩ := key
-      exact ⟨rfl, k.1, k.2.1, k.2.2, s, al, bs, rfl, hb, hl, h⟩
+      exact ⟨rfl, k.1, k.2, s, al, bs, rfl, hb, hl, h⟩
 
 /-- A load (§6.3.2.1p2). -/
-theorem loadVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true)
-    (hvo : copyOk .ilp32 ctx.tenv st t = true) {f : AllocId → AllocId}
+theorem loadVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v : Value}
     (h : loadVal ctx t p m = .ok (v, m1)) :
-    m1 = m ∧ (∀ k, t = .int k → ∃ x, v = .int k x) ∧ ((∀ k, t ≠ .int k) → ∀ k x, v ≠ .int k x) ∧ v ≠ .missing ∧
+    m1 = m ∧ KT t v ∧ v ≠ .missing ∧
       Does L (loadVal ctx' (ty .ilp32 t) q) m' fun w m1' => m1' = m' ∧ VR st f m.allocs.length v w := by
-  obtain ⟨g1, g2, g3, g3', s, al, bs, hs, hb, -, hd⟩ := loadVal_src hc.dm ht hr.mr.wf h
-  obtain ⟨hl, cs, h1, h2, h3⟩ := hr.mr.loadBytes hq hb
+  obtain ⟨g1, g2, g3, s, al, bs, hs, hb, -, hd⟩ := loadVal_src hc.dm ht hr.mr.wf h
+  obtain ⟨hl, cs, h1, -, h3⟩ := hr.mr.loadBytes hq hb
   have hs' : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, al) := by
     rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
-  have hlc : cs.length = bs.length := by
-    have := h1
-    unfold Mem.loadBytes at this
-    simp only [bind, Except.bind] at this
-    split at this
-    · cases this
-    rename_i x hx
-    obtain ⟨a, ha, -, -, -, hb1, hb2, -, ho⟩ := Mem.check_some hx
-    obtain ⟨j, o⟩ := x
-    simp only [ha] at this
-    cases this
-    have hsl : a.bytes.length = a.size := by
-      obtain ⟨i, o', a0, hc0, ha0, -⟩ : ∃ i o' a0, m.check p s al = .ok (i, o') ∧ m.allocs[i]? = some a0 ∧ True := by
-        unfold Mem.loadBytes at hb
-        simp only [bind, Except.bind] at hb
-        split at hb
-        · cases hb
-        rename_i y hy
-        obtain ⟨a0, ha0, -⟩ := Mem.check_some hy
-        exact ⟨y.1, y.2, a0, hy, ha0, trivial⟩
-      have := hr.mr.check hq hc0
-      rw [hx] at this
-      cases this
-      obtain ⟨b, hb', hab⟩ := hr.mr.get i a0 ha0
-      rw [ha] at hb'; cases hb'
-      rw [hab.bytes.len, hab.size]
-      exact hr.mr.wf a0 (List.mem_of_getElem? ha0)
-    simp at hl ⊢; simp at ho; omega
-  obtain ⟨w, g4, g5⟩ := decode_rel hc ht hvo hs hr.mr h2 h3 hlc hl hd
-  exact ⟨g1, g2, g3, g3', .ok ((loadVal_bytes hs' h1).trans g4) ⟨rfl, g5⟩⟩
+  obtain ⟨w, g4, g5⟩ := decode_rel hc ht hs h3 hl hd
+  exact ⟨g1, g2, g3, .ok ((loadVal_bytes hs' h1).trans g4) ⟨rfl, g5⟩⟩
 
 /-- What a value needs to be stored in an object of type `t` by the
-lowered program: a wide integer in a wide object, and another in another. -/
-def Fit (t : CType) (v : Value) : Prop := ∀ k k' x, t = .int k → v = .int k' x → wide .ilp32 k = wide .ilp32 k'
+lowered program: a wide integer in a wide object, and another in another; a
+number of character type, which may carry a byte there, in an object of
+character type. -/
+def Fit (t : CType) (v : Value) : Prop := ∀ k k' x, t = .int k → v = .int k' x →
+  wide .ilp32 k = wide .ilp32 k' ∧ (k'.isChar = true → k.isChar = true)
 
 theorem encodePtr_BsR {f : AllocId → AllocId} {n : Nat} {p q : Pointer} (h : PtrR f n p q) (s : Nat) :
-    BsR st f n (Mem.encodePtr s p) (Mem.encodePtr s q) := by
+    BsR f n (Mem.encodePtr s p) (Mem.encodePtr s q) := by
   have hg : ∀ (r : Pointer) (j : Nat), (Mem.encodePtr s r)[j]? =
       ((Mem.leBytes s r.addr)[j]?).map (MemByte.byte · r.prov) := fun r j => by simp [Mem.encodePtr]
-  refine ⟨by simp [Mem.encodePtr, Mem.leBytes_length], fun j => ?_, fun _ w => ?_⟩
-  · rw [hg, hg, h.addr]
-    cases hj : (Mem.leBytes s p.addr)[j]? with
-    | none => trivial
-    | some v =>
-      simp only [Option.map_some]
-      cases hp : p.prov with
-      | empty => exact ⟨_, rfl⟩
-      | alloc i => obtain ⟨h1, h2⟩ := h.prov i hp; exact ⟨h1, by rw [h2]⟩
-  · cases hp : p.prov with
-    | empty =>
-      refine .inl fun j _ v i => ?_
-      rw [hg, hp]
-      cases (Mem.leBytes s p.addr)[j]? <;> simp
-    | alloc i =>
-      obtain ⟨h1, h2⟩ := h.prov i hp
-      refine .inr fun j _ => ?_
-      rw [hg, hg, h.addr, hp, h2]
-      cases (Mem.leBytes s p.addr)[j]? with
-      | none => trivial
-      | some v => exact ⟨h1, rfl⟩
+  refine ⟨by simp [Mem.encodePtr, Mem.leBytes_length], fun j => ?_⟩
+  rw [hg, hg, h.addr]
+  cases hj : (Mem.leBytes s p.addr)[j]? with
+  | none => trivial
+  | some v =>
+    cases hp : p.prov with
+    | empty => exact ⟨_, rfl⟩
+    | alloc i => obtain ⟨h1, h2⟩ := h.prov i hp; exact ⟨h1, by rw [h2]; rfl⟩
 
 /-- The bytes of a wide integer have no provenance in the core program. -/
 theorem BsR_plain {f : AllocId → AllocId} {n : Nat} {vs : List UInt8} {cs : List MemByte}
-    (h : Mem.byteValues cs = .ok vs) : BsR st f n (vs.map (MemByte.byte · .empty)) cs := by
+    (h : Mem.byteValues cs = .ok vs) : BsR f n (vs.map (MemByte.byte · .empty)) cs := by
   obtain ⟨h1, h2⟩ := (byteValues_iff cs vs).1 h
-  refine ⟨by simp [h1], fun j => ?_, fun _ w => .inl fun j _ v i => ?_⟩
-  · rw [List.getElem?_map]
-    cases hj : cs[j]? with
-    | none =>
-      have : vs[j]? = none := by rw [List.getElem?_eq_none_iff] at hj ⊢; omega
-      rw [this]; trivial
-    | some c =>
-      obtain ⟨v, p, rfl, h3⟩ := h2 j c hj
-      rw [h3]; exact ⟨p, rfl⟩
-  · rw [List.getElem?_map]
-    cases vs[j]? <;> simp
+  refine ⟨by simp [h1], fun j => ?_⟩
+  rw [List.getElem?_map]
+  cases hj : cs[j]? with
+  | none =>
+    have : vs[j]? = none := by rw [List.getElem?_eq_none_iff] at hj ⊢; omega
+    rw [this]; trivial
+  | some c =>
+    obtain ⟨v, p, rfl, h3⟩ := h2 j c hj
+    rw [h3]; exact ⟨p, rfl⟩
 
 theorem Plain.refl_int (s : Nat) (x : Int) : Plain (Mem.encodeInt s x) (Mem.encodeInt s x) := by
   refine ⟨rfl, fun j b hb => .inr ?_⟩
   have hb' := hb
   simp only [Mem.encodeInt, List.getElem?_map] at hb'
   obtain ⟨v, -, rfl⟩ := Option.map_eq_some_iff.1 hb'
-  exact ⟨v, rfl, hb⟩
+  exact ⟨.inr ⟨v, rfl⟩, hb⟩
 
 theorem leBytes_leValue : ∀ (vs : List UInt8), Mem.leBytes vs.length (Mem.leValue vs) = vs
   | [] => rfl
@@ -706,14 +723,27 @@ theorem leBytes_leValue : ∀ (vs : List UInt8), Mem.leBytes vs.length (Mem.leVa
       show (v.toNat + 256 * Mem.leValue vs) / 256 = Mem.leValue vs by omega, leBytes_leValue vs]
     simp
 
+/-- What storing a number of character type writes: one byte. -/
+theorem encodeInt_char {k : IntKind} (hk : k.isChar = true) (x : Int) :
+    Mem.encodeInt 1 (DataModel.ilp32.convert k x) = [.byte (UInt8.ofNat (x % 256).toNat) .empty] := by
+  have h : DataModel.ilp32.convert k x % 256 = x % 256 := by
+    have hw : DataModel.ilp32.width k = 8 := by rcases isChar_iff.1 hk with rfl | rfl | rfl <;> rfl
+    unfold DataModel.convert
+    rw [ite_eq_right (by rintro rfl; cases hk), hw]
+    split
+    · exact Int.bmod_emod
+    · exact Int.emod_emod_of_dvd _ (Int.dvd_refl _)
+  have h0 : 0 ≤ x % 256 := Int.emod_nonneg _ (by decide)
+  have h1 : x % 256 < 256 := Int.emod_lt_of_pos _ (by decide)
+  simp only [Mem.encodeInt, Mem.leBytes, List.map_cons, List.map_nil]
+  rw [show (2 : Int) ^ (8 * 1) = 256 from rfl, h, Nat.mod_eq_of_lt (by omega)]
+
 /-- The bytes of related values are related. -/
 theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {s al : Nat}
-    (hvo : copyOk .ilp32 ctx.tenv st t = true)
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, al)) {f : AllocId → AllocId} {n : Nat} {m m1 : Mem} {v w : Value}
     (hv : VR st f n v w) (hf : Fit t v)
     {bs : List MemByte} (h : encodeVal ctx t s v m = .ok (bs, m1)) (m' : Mem) :
-    m1 = m ∧ ∃ cs, encodeVal ctx' (ty .ilp32 t) s w m' = .ok (cs, m') ∧ BsR st f n bs cs ∧
-      (st = true → (al ≠ 0 ∧ al % 4 = 0 ∧ bs.length % 4 = 0) ∨ Plain bs cs) := by
+    m1 = m ∧ ∃ cs, encodeVal ctx' (ty .ilp32 t) s w m' = .ok (cs, m') ∧ BsR f n bs cs := by
   have hd := hc.dm
   have hd' := hc.tc.dm
   cases t with
@@ -722,7 +752,7 @@ theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
     | int k' x =>
       cases h
       refine ⟨rfl, ?_⟩
-      have hkk := hf k k' x rfl rfl
+      obtain ⟨hkk, hch⟩ := hf k k' x rfl rfl
       obtain ⟨hx, hw⟩ := hv
       rw [ty_int]
       by_cases hk : wide .ilp32 k = true
@@ -733,12 +763,7 @@ theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
           simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
           exact hs.1.symm.trans (width_wide hk)
         rw [ite_eq_left hk]
-        have hal8 : al = 8 := by
-          simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
-          exact hs.2.symm.trans (width_wide hk)
-        refine ⟨cs, by simp only [encodeVal, S, h8, hs8, ite_true]; rfl, ?_, fun _ => .inl ⟨by omega, by omega, ?_⟩⟩
-        rotate_left
-        · simp [Mem.encodeInt, Mem.leBytes_length, hs8]
+        refine ⟨cs, by simp only [encodeVal, S, h8, hs8, ite_true]; rfl, ?_⟩
         rw [hs8, hd]
         have e : Mem.encodeInt 8 (DataModel.ilp32.convert k x) = vs.map (MemByte.byte · .empty) := by
           unfold Mem.encodeInt
@@ -749,23 +774,55 @@ theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
             show rep x = Mem.leValue vs by rw [h2]; have := rep_lt x; omega, leBytes_leValue]
         rw [e]; exact BsR_plain h1
       · rw [ite_eq_right (hkk ▸ hk)] at hw
-        subst hw
         rw [ite_eq_right hk]
-        have hp := Plain.refl_int s (DataModel.ilp32.convert k x)
-        refine ⟨_, rfl, ?_, ?_⟩
-        · rw [hd, hd']; exact hp.bsR
-        · rw [hd, hd']; exact fun _ => .inr hp
+        rcases hw with rfl | ⟨hk', i, rfl⟩
+        · exact ⟨_, rfl, by rw [hd, hd']; exact (Plain.refl_int s _).bsR⟩
+        · obtain ⟨hk1, hk2⟩ := Bool.and_eq_true _ _ ▸ hk'
+          have hkc := hch hk1
+          have hs1 : s = 1 := by
+            simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
+            exact hs.1.symm.trans (isChar_size hkc)
+          subst hs1
+          rw [hd, encodeInt_char hkc]
+          have hkb : (k.isChar && Mem.keepBytes) = true := by rw [hkc, hk2]; rfl
+          refine ⟨[Mem.tagByte x (.prov i)], by simp only [encodeVal, hkb, ite_true]; rfl, rfl, fun j => ?_⟩
+          cases j with
+          | zero => exact ⟨_, rfl⟩
+          | succ j => trivial
+    | byte k' x tg =>
+      by_cases hkb : (k.isChar && Mem.keepBytes) = true
+      · simp only [encodeVal, hkb, ite_true] at h
+        cases h
+        have hkc : k.isChar = true := (Bool.and_eq_true _ _ ▸ hkb).1
+        refine ⟨rfl, ?_⟩
+        rw [ty_int, ite_eq_right (by rw [isChar_wide hkc]; decide)]
+        have h1 : ∀ {c d : MemByte}, YO f n (some c) (some d) → BsR f n [c] [d] := fun hy => ⟨rfl, fun j => by
+          cases j with
+          | zero => exact hy
+          | succ j => trivial⟩
+        have hbyte : ∀ y i, encodeVal ctx' (.int k) s (.byte k' y i) m' = .ok ([Mem.tagByte y i], m') := fun y i => by
+          simp only [encodeVal, hkb, ite_true]; rfl
+        cases tg with
+        | prov i =>
+          obtain ⟨-, -, hi, rfl⟩ := hv
+          exact ⟨_, hbyte _ _, h1 ⟨hi, rfl⟩⟩
+        | indet =>
+          obtain ⟨-, rfl | ⟨y, -, rfl | ⟨i, rfl⟩⟩⟩ := hv
+          · exact ⟨_, hbyte _ _, h1 nofun⟩
+          · have hs1 : s = 1 := by
+              simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
+              exact hs.1.symm.trans (isChar_size hkc)
+            subst hs1
+            exact ⟨_, by rw [encodeVal, hd', encodeInt_char hkc]; rfl, h1 (d := .byte _ _) nofun⟩
+          · exact ⟨_, hbyte _ _, h1 nofun⟩
+      · rw [encodeVal, ite_eq_right hkb] at h; cases h
     | _ => cases h
   | pointer q t =>
     cases v with
     | ptr p =>
       cases h
       obtain ⟨p', rfl, hp⟩ := hv
-      have hs4 : s = 4 ∧ al = 4 := by
-        simp only [sizeAlign, hd, Option.some.injEq, Prod.mk.injEq] at hs
-        exact ⟨hs.1.symm, hs.2.symm⟩
-      refine ⟨rfl, _, by rw [ty]; rfl, encodePtr_BsR hp s, fun _ => .inl ⟨by omega, by omega, ?_⟩⟩
-      simp [Mem.encodePtr, Mem.leBytes_length, hs4.1]
+      exact ⟨rfl, _, by rw [ty]; rfl, encodePtr_BsR hp s⟩
     | _ => cases h
   | composite k tg =>
     cases v with
@@ -774,11 +831,8 @@ theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
       split at h
       · rename_i hl
         cases h
-        obtain ⟨cs, rfl, hcs, h4⟩ := hv
-        have hvo : st = true → (s % 4 = 0 ∧ al % 4 = 0) ∧ al ≠ 0 := fun hst => by
-          simpa only [copyOk, hst, Bool.not_true, Bool.false_or, valOk, ← hd, hs, Bool.and_eq_true, beq_iff_eq,
-            bne_iff_ne] using hvo
-        refine ⟨rfl, cs, ?_, hcs, fun hst => .inl ⟨(hvo hst).2, (hvo hst).1.2, h4 hst⟩⟩
+        obtain ⟨cs, rfl, hcs⟩ := hv
+        refine ⟨rfl, cs, ?_, hcs⟩
         rw [ty_comp]
         simp only [encodeVal, hcs.len, hl, ite_true]; rfl
       · cases h
@@ -790,11 +844,10 @@ theorem encode_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = tr
 
 /-- Bytes stored at the counterpart of a place. -/
 theorem storeBytes_R {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer}
-    (hq : PtrR f m.allocs.length p q) {al : Nat} {bs cs : List MemByte} (hbs : BsR st f m.allocs.length bs cs)
-    (hw : st = true → (al ≠ 0 ∧ al % 4 = 0 ∧ bs.length % 4 = 0) ∨ Plain bs cs)
+    (hq : PtrR f m.allocs.length p q) {al : Nat} {bs cs : List MemByte} (hbs : BsR f m.allocs.length bs cs)
     (hb : m.storeBytes p bs al = .ok m1) : m1.WF ∧
     ∃ m1', m'.storeBytes q cs al = .ok m1' ∧ RR f m1 m1' ∧ Ext f m f m1 := by
-  obtain ⟨hg, m1', h3, h4, h5⟩ := hr.mr.storeBytes hq hbs hw hb
+  obtain ⟨hg, m1', h3, h4, h5⟩ := hr.mr.storeBytes hq hbs hb
   refine ⟨safecc.Compiler.Erase.storeBytes_wf hr.mr.wf hb, ?_⟩
   have hl : m1.frames = m.frames ∧
       ∀ (id : Nat) a n, m1.allocs[id]? = some a → a.kind = .function n → a.live = true := by
@@ -820,8 +873,7 @@ theorem storeBytes_R {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') 
   exact ⟨m1', h3, hr.step h4 hext h5 hl.2 hl.1, hext⟩
 
 /-- A store (§6.5.16.1p2). -/
-theorem storeVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true)
-    (hvo : copyOk .ilp32 ctx.tenv st t = true) {f : AllocId → AllocId}
+theorem storeVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
     {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q) {v w : Value}
     (hv : VR st f m.allocs.length v w) (hf : Fit t v) (h : storeVal ctx t p v m = .ok ((), m1)) :
     Does L (storeVal ctx' (ty .ilp32 t) q w) m' (fun _ m1' => RR f m1 m1' ∧ Ext f m f m1) ∧ m1.WF := by
@@ -835,7 +887,7 @@ theorem storeVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = 
     | error e => rw [he] at h; cases h
     | ok r =>
       obtain ⟨bs, m2⟩ := r
-      obtain ⟨rfl, cs, h1, h2, h2'⟩ := encode_rel hc ht hvo hs hv hf he m'
+      obtain ⟨rfl, cs, h1, h2⟩ := encode_rel hc ht hs hv hf he m'
       rw [he] at h
       simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h
       cases hb : m2.storeBytes p bs al with
@@ -845,7 +897,7 @@ theorem storeVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = 
         cases h
         have hs' : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, al) := by
           rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
-        obtain ⟨hwf, m1', h3, h4⟩ := storeBytes_R hr hq h2 h2' hb
+        obtain ⟨hwf, m1', h3, h4⟩ := storeBytes_R hr hq h2 hb
         exact ⟨.ok (storeVal_bytes hs' h1 h3) h4, hwf⟩
 
 /-! ## Actions that do not change the memory -/

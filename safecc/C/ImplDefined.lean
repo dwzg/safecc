@@ -98,6 +98,12 @@ def sizeOf (dm : DataModel) : IntKind → Nat
   | .long | .ulong => dm.sizeofLong
   | .llong | .ullong => dm.sizeofLongLong
 
+/-- The character types (§6.2.5p15): an object of any type can be read and
+copied through their lvalues (§6.2.6.1p4, §6.5p7). -/
+def _root_.safecc.C.IntKind.isChar : IntKind → Bool
+  | .char | .schar | .uchar => true
+  | _ => false
+
 /-- Whether values of the kind are signed. -/
 def isSigned (dm : DataModel) : IntKind → Bool
   | .char => dm.charIsSigned

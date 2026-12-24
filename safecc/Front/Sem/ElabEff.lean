@@ -48,13 +48,13 @@ theorem coreE_ub {k : IntKind} {u : UB} {c : Except Stop (Value × Mem)}
     (h : coreE k (.error (.ub u)) c) : c = .error (.ub u) := h
 
 /-- The plumbing of the interpreter and of the surface semantics, unfolded. -/
-macro "ee_simp" : tactic => `(tactic| simp [act, coreE, lift, Except.mapError, bind, StateT.bind,
+macro "ee_simp" : tactic => `(tactic| simp [act, coreE, Compiler.Kit.decodeIntVal_off, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, lift, Except.mapError, bind, StateT.bind,
   Except.bind, pure, StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw,
   StateT.lift, Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
   *])
 
 macro "ee_simp" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
-  `(tactic| simp [act, coreE, lift, Except.mapError, bind, StateT.bind,
+  `(tactic| simp [act, coreE, Compiler.Kit.decodeIntVal_off, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, lift, Except.mapError, bind, StateT.bind,
   Except.bind, pure, StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw,
   StateT.lift, Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
   $ts,*, *])
@@ -421,7 +421,7 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
             Interp.assignOpVal]
       | ok res =>
         cases hw : m1.storeBytes p (Mem.encodeInt (dm.sizeOf lk) (dm.convert lk res))
-            (dm.sizeOf lk) <;>
+            (dm.sizeOf lk) <;> cases post <;>
         · cases hsh : op.isShift
           · have := hk hsh; subst this
             ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
