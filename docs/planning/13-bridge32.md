@@ -1,10 +1,10 @@
 # The Sail bridge on RV32: study and plan
 
-Status: study (2026-12-24), written before any proof about RV32. The
-sections "Order of work" and "Progress" are kept up to date.
+Status: done (2026-12-24). The study was written before any proof about
+RV32; "Progress" says what became of it, and is the part to read first.
 
 safecc's theorems speak of its own machine (`safecc.Rv`), for RV64 and
-RV32. The bridge ([06-sail-bridge.md](06-sail-bridge.md)) proves that this
+RV32. The bridge ([06-sail-bridge.md](06-sail-bridge.md)) proved that this
 machine agrees with the official Sail model of RISC-V, for RV64 only. This
 note asks what the same theorem for RV32 needs, and plans it.
 
@@ -31,12 +31,14 @@ note asks what the same theorem for RV32 needs, and plans it.
 | Archive | 830 KB | 824 KB |
 | Unpacked | 52 MB | 52 MB |
 | Generation with Sail on this Mac, other builds running | about 10 min | under 3 min (z3's answers are kept from the first) |
+| Both, from an empty build directory, a heavier load | 18 min together | |
 | Memory of Sail, one sample | 0.65 GB | not measured |
 
 - **`scripts/sail-generate.sh` runs on this Mac**, without docker: opam,
   cmake, z3, gmp and pkg-config are here; make stands in for ninja. The
   model for RV64 it generates has the committed hash (`MODEL_SHA256`), so
   the committed model is reproduced on a second platform (macOS on arm64).
+  So is the committed model for RV32, from an empty build directory.
 - **CI.** Building a model takes about 7 minutes on a cache miss, and the
   proofs about 3 minutes more. One job for both would double that, so RV32
   is a job of its own, with a cache of its own. The weekly job that
@@ -158,4 +160,90 @@ wrong.
 
 ## Progress
 
-Nothing is proved about RV32 yet.
+**The whole bridge is proved for RV32**, up to
+`SailBridge.compiled_elf_exit`, from the same sources as for RV64.
+**No disagreement between `safecc.Rv` and the Sail model was found**, so
+`safecc.Rv` did not change.
+
+### The theorem
+
+`compiled_elf_exit` in `bridge/SailBridge/Exit.lean` is one text with two
+builds. In `bridge/rv32` its `XLEN` is 32 and its model is `LeanRV32D`. If
+the C program with the platform's input terminates with exit status `v`,
+the Sail model, reset and run by its loop with its clock ticking, reaches
+the trap of the exit code's `ecall`, with 93 in `a7` and `v` in `a0`.
+
+Its hypotheses are those for RV64, with 32 for 64:
+
+| Hypothesis | Why |
+|---|---|
+| `ht`, `hsup`, `habi`, `hstk`, `hagg`, `hfr`, `hl`, `hf`, `himg` | The passes of the compiler succeed and write the file, which reads as an image |
+| `hpf`, `hfb`, `hbuf`, `hfit`, `htb`, `hsb` | The layout: frames, buffers and stack have room below `2 ^ 32` |
+| `h`, `hsafe` | The C program starts, and does not fail for any input |
+| `hxl : t.xlen = 32` | The target is RV32 |
+| `hdevs` | The platform has no devices, or the model's CLINT |
+| `hlo`, `hent`, `htext`, `hhi'`, `hmain` | The image is in main memory of the model, above its devices and below `2 ^ 32` |
+| `hcr : ReservationIdle` | `cancel_reservation`, which the model leaves open, leaves the state alone |
+| `hp : PreReset` | What reset does not set: triggers off, no HTIF, `mseccfg.PMM` zero, hart 0 |
+| `hentry`, `hld` | The loader: the reset address is the entry point, and memory holds the image |
+
+None of them says that the two machines agree. They can be met: the
+hypotheses that compute were evaluated for two programs of the corpus on
+RV32, placed in `[2^31, 2^32)`, and hold. The memory map the model is
+configured with satisfies `MainAt` and `ClintAt`, with main memory
+`[2^31, 2^32)`: `bridge/tests/DefaultMap.lean`, for both widths.
+
+What the theorem does not say on RV32:
+- `prog` is the program after `Front.Wide`, which splits 64-bit integers.
+  The theorem for the C program before it is on the compiler's side
+  ([11-wide.md](11-wide.md)); the two are not joined in the bridge.
+- As on RV64: the loader, the handler at `mtvec`, a Linux process, and
+  floating-point instructions are outside.
+
+### How the width is handled
+
+- **Shared sources.** `SailWidth.lean` defines 16 macros and the name of the
+  model's namespace. Everything else is in the shared files.
+- **Physical addresses.** Lemmas about the physical side are about
+  `BitVec PLEN`. `pbits% a` is the physical address of `a`: `a` on RV64, `a`
+  extended to 34 bits on RV32.
+- **Hypotheses only RV32 needs** are written `on_rv32% p`, which is `True`
+  on RV64: that a load is not `ld` or `lwu`, a store not `sd`, a shift
+  amount below 32. safecc's decoder gives them (`decode_load_32`,
+  `decode_store_32`, `decode_shift_amount`), so no step theorem has them.
+- **The CLINT on RV32** accepts accesses of 4 bytes only
+  (`Clint.accepts`), as RV32 has no 8-byte loads and stores.
+- **RV64 has not changed.** The types of the bridge's 918 constants for
+  RV64 were compared by hash before and after. Seven lemmas have a new
+  hypothesis `True` (`ld_backwards`, `st_backwards`, `run_decode_load`,
+  `run_decode_store`, `run_decode_shiftiop`, `shamt6_toNat`,
+  `shift_value`). All others, among them every step theorem and every
+  theorem about runs and programs, are the same.
+
+### What the study got wrong
+
+- The estimate was too high. The proofs that unfold the model (`rfl`,
+  `decide`, `sail_eval`) went through nearly unchanged; so did reset.
+- `Smmpm` (pointer masking) does not exist on RV32, so the hypothesis on
+  `mseccfg.PMM` is not needed there. It stays, to keep one statement.
+
+### Times
+
+Measured on the 8-core Mac of the project, with other builds running:
+
+| | RV64 | RV32 |
+|---|---|---|
+| Building the model | about 7 min | under 12 min (another build of the bridge ran beside it) |
+| Largest process while building it | not measured | 2.0 GB |
+| Proofs of the bridge, all | 3 min 46 s | 3 min 47 s |
+
+In CI each width is a job of its own with its own caches, so the time to a
+result stays that of one width (about 7 minutes for the model on a cache
+miss, then the proofs); the machine time doubles. The weekly regeneration
+generates both models in one job.
+
+### What is left
+
+- The bridge for the C program before `Front.Wide` (above).
+- The open points of [06-sail-bridge.md](06-sail-bridge.md), which are the
+  same for both widths.
