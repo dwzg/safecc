@@ -305,8 +305,16 @@ def unit_modules(tree, scratch):
     log = scratch / "unit.log"
     build(" ".join("safecc_tests." + n for n in names), tree, log, r"(?!)", scratch)
     bad = {Path(e[0]).stem for e in re.findall(ERR, log.read_text(errors="replace"), re.M)}
+    # and those that import one of them
+    uses = {n: set(re.findall(r"^import safecc_tests\.(\w+)", (tree / f"safecc_tests/{n}.lean").read_text(encoding="utf-8"), re.M))
+            for n in names}
+    while more := {n for n in names if n not in bad and uses[n] & bad}:
+        bad |= more
     print(f"mutants: unit tests left out, as they need the proofs: {' '.join(sorted(bad)) or 'none'}", flush=True)
     (tree / "unit.modules").write_text(" ".join("safecc_tests." + n for n in names if n not in bad))
+    # a test that fails without a mutant would seem to catch each of them
+    if build("$(cat unit.modules)", tree, log, r"(?!)", scratch)[0] != 0:
+        sys.exit(f"mutants: the unit tests fail without a mutant: {log}")
 
 
 def plant(m, scratch, base):
