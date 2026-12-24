@@ -160,7 +160,7 @@ theorem plainE_byteValues (bs : List MemByte) : PlainE (Mem.byteValues bs) := by
   | nil => exact plainE_ok _
   | cons b bs ih =>
     cases b with
-    | uninit => exact plainE_error rfl
+    | uninit | indet => exact plainE_error rfl
     | byte v p =>
       unfold Mem.byteValues
       exact plainE_bind ih fun _ => plainE_pure _
@@ -200,12 +200,33 @@ macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptr
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptrRel _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_ptrEq _ _ _)
 
+theorem plainE_decodeIntVal (dm : DataModel) (k : IntKind) (bs : List MemByte) :
+    PlainE (decodeIntVal dm k bs) := by
+  unfold decodeIntVal
+  split
+  · exact plainE_ok _
+  · cases h : Mem.decodeInt dm k bs with
+    | ok x => exact plainE_ok _
+    | error u => exact plainE_error ((plainE_decodeInt dm k bs).ub _ h)
+
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plainE_decodeIntVal _ _ _)
+
 /-! ## Primitive actions -/
 
 variable {B : Type} (ctx : Ctx B)
 
 theorem plain_sizeAlignOf (t : CType) : Plain T (sizeAlignOf ctx t) := by
   unfold sizeAlignOf; plain
+theorem plain_tagInt (x : Int) (t : ByteTag) : Plain T (tagInt x t) := by unfold tagInt; plain
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_tagInt _ _)
+theorem plain_asPromInt (v : Value) : Plain T (asPromInt v) := by unfold asPromInt; plain
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_asPromInt _)
+theorem plain_asIntFor (k : IntKind) (v : Value) : Plain T (asIntFor k v) := by
+  unfold asIntFor asInt; plain
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_asIntFor _ _)
+theorem plain_opLeft (dm : DataModel) (ck : IntKind) (v : Value) : Plain T (opLeft dm ck v) := by
+  unfold opLeft; plain
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_opLeft _ _ _)
 theorem plain_asInt (v : Value) : Plain T (asInt v) := by unfold asInt; plain
 theorem plain_asIntOf (k : IntKind) (v : Value) : Plain T (asIntOf k v) := by
   unfold asIntOf; plain
@@ -228,7 +249,7 @@ theorem plain_truth (v : Value) : Plain T (truth v) := by unfold truth; plain
 theorem plain_exposeAddr (p : Pointer) : Plain T (exposeAddr p) :=
   ⟨fun _ _ h => by cases h⟩
 
-theorem plain_allocObject (s a : Nat) : Plain T (allocObject s a) := by
+theorem plain_allocObject (s a : Nat) (init : List MemByte) : Plain T (allocObject s a init) := by
   unfold allocObject; plain
 
 theorem plain_emit (ev : Event) : Plain T (emit ev) := plain_modify _
@@ -244,7 +265,7 @@ macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_load
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_storeVal _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_truth _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_exposeAddr _)
-macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_allocObject _ _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_allocObject _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_emit _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_killAll _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_pushFrame _ _)
@@ -364,6 +385,7 @@ theorem plain_unopVal (op : UnOp) (k : IntKind) (v : Value) :
           MonadExceptOf.throw, StateT.lift]
       rw [this] at h; cases h
   | missing => cases h; cases ha
+  | byte _ _ _ => cases h
   | ptr _ => cases h
   | agg _ => cases h
   | void => cases h
@@ -389,7 +411,7 @@ theorem plain_liftUB_of {x : Except UB α} (h : ∀ u, x = .error u → T) : Pla
 kind `k`, or of any kind if the operator is a shift (§6.3.1.8,
 §6.5.7p3). -/
 theorem operand_inv {op : DataModel.ArithOp} {k : IntKind} {v : Value} {m m' : Mem} {b : Int}
-    (h : (if op.isShift then asInt v else asIntOf k v) m = .ok (b, m')) :
+    (h : (if op.isShift then asPromInt v else asIntOf k v) m = .ok (b, m')) :
     ∃ kb, v = .int kb b ∧ (op.isShift || decide (kb = k)) = true := by
   cases hs : op.isShift with
   | true =>
@@ -423,15 +445,16 @@ theorem plain_binopVal (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Val
 /-- The operator of a compound assignment is undefined only on the
 operands the checked semantics traps on (§6.5.16.2p3). -/
 theorem plain_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
-    (p : Pointer) (old : Int) (v : Value) :
+    (p : Pointer) (old v : Value) :
     Plain (frameTraps ctx.dm v (.assignOp3F lk op ck post p old) = true)
       (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal
+  refine plain_bind_of (by plain) fun o m0 m1 ho => ?_
+  obtain ⟨ho, -⟩ := Compiler.Kit.opLeft_ok ho
   refine plain_bind_of (by plain) fun b m m' hb => ?_
   obtain ⟨kb, rfl, hok⟩ := operand_inv hb
   refine plain_bind (plain_liftUB_of fun u hu => ?_) fun _ => by plain
-  show ((op.isShift || decide (kb = ck)) &&
-    !(ctx.dm.arith op ck (ctx.dm.convert ck old) b).isOk) = true
+  simp only [frameTraps, ho]
   rw [hok, hu]; rfl
 
 /-! ## The machine -/
@@ -452,7 +475,7 @@ theorem traps_binopVal (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Val
   plain_binopVal ctx op k a v
 
 theorem traps_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
-    (p : Pointer) (old : Int) (v : Value) (c : Machine.Cont) :
+    (p : Pointer) (old v : Value) (c : Machine.Cont) :
     Plain (Traps ctx.dm (.retRv v (.assignOp3F lk op ck post p old :: c)))
       (assignOpVal ctx lk op ck post p old v) :=
   plain_assignOpVal ctx lk op ck post p old v

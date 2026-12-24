@@ -48,13 +48,13 @@ theorem coreE_ub {k : IntKind} {u : UB} {c : Except Stop (Value × Mem)}
     (h : coreE k (.error (.ub u)) c) : c = .error (.ub u) := h
 
 /-- The plumbing of the interpreter and of the surface semantics, unfolded. -/
-macro "ee_simp" : tactic => `(tactic| simp [act, coreE, lift, Except.mapError, bind, StateT.bind,
+macro "ee_simp" : tactic => `(tactic| simp [act, coreE, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, lift, Except.mapError, bind, StateT.bind,
   Except.bind, pure, StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw,
   StateT.lift, Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
   *])
 
 macro "ee_simp" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
-  `(tactic| simp [act, coreE, lift, Except.mapError, bind, StateT.bind,
+  `(tactic| simp [act, coreE, Interp.asPromInt, Interp.opLeft, Interp.opLeft?, lift, Except.mapError, bind, StateT.bind,
   Except.bind, pure, StateT.pure, Except.pure, Interp.liftUB, throw, throwThe, MonadExceptOf.throw,
   StateT.lift, Functor.map, Except.map, Fault.toStop, get, getThe, MonadStateOf.get, StateT.get,
   $ts,*, *])
@@ -102,12 +102,12 @@ theorem EvE.const (hc : ctx.dm = dm) {k : IntKind} {v : Int} (h : dm.inRange k v
   rw [evalRv]
   simp [act, Interp.constVal, hc, h, coreE, pure, StateT.pure, Except.pure]
 
-theorem EvE.load (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {p : Pointer}
+theorem EvE.load (hc : ctx.dm = dm) {k : IntKind} (hck : k.isChar = false) {c : Ident} {p : Pointer}
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) :
     EvE ctx env (.load (.int k) (.var c)) k (fun m => do
       let v ← lift (readInt dm m k p)
       pure (v, m, { rd := [p] })) := by
-  obtain ⟨N, hN⟩ := Ev.load (env := env) hc hl
+  obtain ⟨N, hN⟩ := Ev.load (env := env) hc hck hl
   refine ⟨N, fun f hf m => ?_⟩
   rw [hN f hf m]
   cases h : readInt dm m k p <;> ee_simp [coreRes]
@@ -325,7 +325,7 @@ theorem EvE.comma {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (
     · ee_simp
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ok e2]
 
-theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {p : Pointer}
+theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} (hck : k.isChar = false) {c : Ident} {p : Pointer}
     {rhs : Expr} {r : Mem → Except Err (Int × Mem × Foot)}
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE ctx env rhs k r) :
     EvE ctx env (.assign (.int k) (.var c) rhs) k (fun m => do
@@ -360,17 +360,17 @@ theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {
         cases h1 : m'.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
         | error u =>
           ee_simp [coreE_ok e1, Interp.lookupVar, Interp.assignVal, Interp.storeVal,
-            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal,
+            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
             writeInt, readInt]
         | ok bs =>
           cases h2 : Mem.decodeInt dm k bs <;>
           ee_simp [coreE_ok e1, Interp.lookupVar, Interp.assignVal, Interp.storeVal,
-            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal,
+            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
             writeInt, readInt]
     · have hp' : p ∈ fr.pend := by simpa using hp
       ee_simp
 
-theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
+theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind} (hck : lk.isChar = false)
     {op : DataModel.ArithOp} {post : Bool} {c : Ident} {p : Pointer} {rhs : Expr}
     {r : Mem → Except Err (Int × Mem × Foot)}
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE ctx env rhs kr r)
@@ -401,33 +401,33 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     · have hp' : p ∉ fr.wr := by simpa using hp
       cases h1 : m1.loadBytes p (dm.sizeOf lk) (dm.sizeOf lk) with
       | error u =>
-        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck, Interp.sizeAlignOf,
           sizeAlign, readInt]
       | ok bs =>
       cases h2 : Mem.decodeInt dm lk bs with
       | error u =>
-        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
+        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck, Interp.sizeAlignOf,
           sizeAlign, readInt]
       | ok old =>
       cases ha : dm.arith op ck (dm.convert ck old) v with
       | error u =>
         cases hsh : op.isShift
         · have := hk hsh; subst this
-          ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
+          ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
             Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
             Interp.assignOpVal]
-        · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
+        · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
             Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
             Interp.assignOpVal]
       | ok res =>
         cases hw : m1.storeBytes p (Mem.encodeInt (dm.sizeOf lk) (dm.convert lk res))
-            (dm.sizeOf lk) <;>
+            (dm.sizeOf lk) <;> cases post <;>
         · cases hsh : op.isShift
           · have := hk hsh; subst this
-            ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
+            ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
               Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
               Interp.assignOpVal, Interp.storeVal, writeInt, set, StateT.set, MonadStateOf.set]
-          · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
+          · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
               Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
               Interp.assignOpVal, Interp.storeVal, writeInt, set, StateT.set, MonadStateOf.set]
     · have hp' : p ∈ fr.wr := by simpa using hp
@@ -762,7 +762,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         unfold rval at hr
         simp [le, lt, llv, lvol, lfn, lbits, pure, StateT.pure, Except.pure] at hr
         obtain ⟨rfl, rfl⟩ := hr
-        refine ⟨rfl, rfl, rfl, il, dl, bl, (EvE.load hc hl).congr fun m => by simp [run, hσ]⟩
+        refine ⟨rfl, rfl, rfl, il, dl, bl, (EvE.load hc (ha.nochar _ _ _ hσ) hl).congr fun m => by simp [run, hσ]⟩
       | enumC w =>
         simp only [hσ] at ht
         split at ht
@@ -1034,7 +1034,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
           have rR : ∀ m y m' fp, run dm σ m r = .ok (y, m', fp) → dm.inRange kr y :=
             fun m y m' fp hy => run_inRange hs r m htr hy
-          refine (EvE.assign hs hc hl (EvE.toKindE hs hc tr evr rR)).congr fun m => ?_
+          refine (EvE.assign hs hc (ha.nochar _ _ _ hσ) hl (EvE.toKindE hs hc tr evr rR)).congr fun m => ?_
           rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
             simp [run, target, hres, hσ, hv, bind, Except.bind, pure, Except.pure,
               convert_convert hs]
@@ -1064,7 +1064,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             rw [rval_plain rfl rfl] at hr
             cases hr
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
-            refine (EvE.assignOp hs hc hl (EvE.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
+            refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (EvE.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
               fun m => ?_
             rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
               simp [run, target, hres, hσ, hv, hop', haop, htr, arithE, hsh, bind,
@@ -1073,7 +1073,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             rw [rval_plain rfl rfl] at hr
             cases hr
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
-            refine (EvE.assignOp hs hc hl (EvE.toKindE hs hc tr evr rR)
+            refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (EvE.toKindE hs hc tr evr rR)
               (fun h => by rw [hsh] at h; cases h)).congr fun m => ?_
             rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
               simp [run, target, hres, hσ, hv, hop', haop, htr, arithE, hsh, bind,
@@ -1102,7 +1102,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         rw [rval_plain rfl rfl] at hr
         cases hr
         refine ⟨rfl, rfl, rfl, il, dl, bl, ?_⟩
-        refine (EvE.assignOp hs hc hl (evk _) (fun _ => rfl)).congr fun m => ?_
+        refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (evk _) (fun _ => rfl)).congr fun m => ?_
         cases h1 : readInt dm m k p <;>
           simp [run, target, hres, hσ, h1, arithE, DataModel.ArithOp.isShift, bind,
             Except.bind, pure, Except.pure, lift, Except.mapError]
@@ -1129,7 +1129,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         rw [rval_plain rfl rfl] at hr
         cases hr
         refine ⟨rfl, rfl, rfl, il, dl, bl, ?_⟩
-        refine (EvE.assignOp hs hc hl (evk _) (fun _ => rfl)).congr fun m => ?_
+        refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (evk _) (fun _ => rfl)).congr fun m => ?_
         cases h1 : readInt dm m k p <;>
           simp [run, target, hres, hσ, h1, arithE, DataModel.ArithOp.isShift, bind,
             Except.bind, pure, Except.pure, lift, Except.mapError]

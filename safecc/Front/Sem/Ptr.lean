@@ -55,6 +55,11 @@ inductive SV where
   | ptr (p : Pointer)
   | agg (bs : List MemByte)
   | flt (k : FloatKind) (bits : Nat)
+  /-- A value of character type that carries the byte it was read from, one of
+  a pointer or an indeterminate one (`ByteTag`), with its number `x`, or 0 if
+  it has none (§6.2.6.1p4, p5). Storing it in an object of character type
+  copies the byte; any other use takes the number (`SV.num`). -/
+  | byte (x : Int) (t : ByteTag)
 
 /-- What an identifier denotes in the fifth fragment: an object of type
 `t`, `const`-qualified or not, at `p`, an enumeration constant, a
@@ -508,7 +513,41 @@ def pty : Ast.Expr → Option Cl
 /-- The integer of a value, or `0`. -/
 def SV.toInt : SV → Int
   | .int x => x
+  | .byte x _ => x
   | _ => 0
+
+/-- A value used as a number, by an operator or by a conversion to a type
+that is no character type (§6.3.1.1p2, §6.3.1.3): what it carries is gone.
+The number of an indeterminate byte is unspecified (§6.2.6.1p5, §3.19.3);
+here using it is undefined. -/
+def SV.num : SV → Except UB SV
+  | .byte x (.prov _) => pure (.int x)
+  | .byte _ .indet => throw .uninitialized
+  | v => pure v
+
+/-- The value `v` converted to the integer type `k` (§6.3.1.3), where `v`
+carries a byte only if `k` is a character type: that keeps it. -/
+def SV.conv (dm : DataModel) (k : IntKind) : SV → SV
+  | .byte x t => .byte (dm.convert k x) t
+  | v => .int (dm.convert k v.toInt)
+
+/-- The conversion of a value to the integer type `k` (§6.3.1.3), where a
+character type keeps the byte it may carry. -/
+def SV.convTo (dm : DataModel) (k : IntKind) (v : SV) : Except UB SV :=
+  (if k.isChar then .ok v else v.num).bind fun w => .ok (w.conv dm k)
+
+/-- The value of the integer type `k` that the bytes `bs` represent
+(§6.2.6.1p4, §6.2.6.2): of a character type, it carries the byte, if that is
+one of a pointer or indeterminate (§6.2.6.1p5, §6.5p7). -/
+def decodeSV (dm : DataModel) (k : IntKind) (bs : List MemByte) : Except UB SV :=
+  match (if k.isChar then Mem.byteTag dm k bs else none) with
+  | some (x, t) => pure (.byte x t)
+  | none => .int <$> Mem.decodeInt dm k bs
+
+/-- The value of the object of integer type `k` at `p` (§6.3.2.1p2). -/
+def readSV (m : Mem) (k : IntKind) (p : Pointer) : Except UB SV := do
+  let bs ← m.loadBytes p (dm.sizeOf k) (dm.sizeOf k)
+  decodeSV dm k bs
 
 /-- The pointer of a value, or the null pointer. -/
 def SV.toPtr : SV → Pointer
@@ -540,7 +579,10 @@ def readPtr (m : Mem) (p : Pointer) : Except UB Pointer := do
 /-- Lvalue conversion (§6.3.2.1p2, p3) of what an expression of the
 classification `c` evaluates to. -/
 def lconv (m : Mem) : Option Cl → SV → Except UB SV
-  | some (.lv (.int k) _), v => .int <$> readInt dm m k v.toPtr
+  | some (.lv (.int k) q), v => do
+    let w ← readSV dm m k v.toPtr
+    -- the access to a volatile object is observed with its number (`vrdMem`)
+    if q.volatile then (do let _ ← w.num; pure w) else pure w
   | some (.lv (.pointer ..) _), v => .ptr <$> readPtr dm m v.toPtr
   | some (.lv (.float k) _), v => .flt k <$> readFlt m k v.toPtr
   | some (.lv (.composite k tag) _), v =>
@@ -548,6 +590,10 @@ def lconv (m : Mem) : Option Cl → SV → Except UB SV
     | some (n, a) => .agg <$> m.loadBytes v.toPtr n a
     | none => pure v
   | _, v => pure v
+
+/-- Lvalue conversion of an operand that is used as a number, or that is a
+pointer (`SV.num`). -/
+def lconvN (m : Mem) (c : Option Cl) (v : SV) : Except UB SV := lconv dm σ m c v >>= SV.num
 
 /-- `p + n` for a pointer `p` to objects of type `t` (§6.5.6p8). -/
 def padd (m : Mem) (t : CType) (p : Pointer) (n : Int) : Except UB SV :=
@@ -574,7 +620,8 @@ def pcmp (m : Mem) (op : DataModel.CmpOp) (p q : Pointer) : Except UB SV :=
 /-- What an expression of the fragment evaluates to in memory `m`: the
 pointer to the object an lvalue designates, or a value; or the undefined
 behaviour of its evaluation. The operands of an operator are evaluated
-from left to right, each converted as an lvalue (`lconv`); the integer
+from left to right, each converted as an lvalue (`lconvN`; the last operand
+of a comma keeps the byte it may carry, `lconv`); the integer
 operators are those of `val` (§6.5.3.3, §6.5.5 to §6.5.15, §6.5.17). -/
 def ev (m : Mem) : Ast.Expr → Except UB SV
   | .const (.int v _) => pure (.int v)
@@ -588,7 +635,7 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
   | .unary op e =>
     if op = "&" then ev m e
     else do
-      let v ← (ev m e >>= lconv dm σ m (pty dm σ e))
+      let v ← (ev m e >>= lconvN dm σ m (pty dm σ e))
       if op = "*" then pure v
       else
         let x := v.toInt
@@ -600,8 +647,8 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
         else if op = "!" then pure (.int (bit (x == 0)))
         else pure (.int (dm.convert k x))
   | .index a i => do
-    let va ← (ev m a >>= lconv dm σ m (pty dm σ a))
-    let vi ← (ev m i >>= lconv dm σ m (pty dm σ i))
+    let va ← (ev m a >>= lconvN dm σ m (pty dm σ a))
+    let vi ← (ev m i >>= lconvN dm σ m (pty dm σ i))
     match (pty dm σ a).map Cl.vt with
     | some (.pointer _ t) => padd dm σ m t va.toPtr vi.toInt
     | _ =>
@@ -611,16 +658,16 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
   | .binary op a b => do
     let ta := ((pty dm σ a).map Cl.vt).getD (.int .int)
     let tb := ((pty dm σ b).map Cl.vt).getD (.int .int)
-    let va ← (ev m a >>= lconv dm σ m (pty dm σ a))
+    let va ← (ev m a >>= lconvN dm σ m (pty dm σ a))
     match ta, tb with
     | .pointer _ t, .int _ =>
-      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+      let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
       if op = .add then padd dm σ m t va.toPtr vb.toInt else padd dm σ m t va.toPtr (-vb.toInt)
     | .int _, .pointer _ t =>
-      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+      let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
       padd dm σ m t vb.toPtr va.toInt
     | .pointer _ t, .pointer _ _ =>
-      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+      let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
       match cmpOf op with
       | some cop => pcmp m cop va.toPtr vb.toPtr
       | none => pdiff dm σ m t va.toPtr vb.toPtr
@@ -632,15 +679,15 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
       match op with
       | .land =>
         if x == 0 then pure (.int 0) else do
-          let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+          let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
           pure (.int (bit (vb.toInt != 0)))
       | .lor =>
         if x == 0 then do
-          let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+          let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
           pure (.int (bit (vb.toInt != 0)))
         else pure (.int 1)
       | op => do
-        let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+        let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
         let y := vb.toInt
         match arithOf op, cmpOf op with
         | some aop, _ =>
@@ -654,12 +701,12 @@ def ev (m : Mem) : Ast.Expr → Except UB SV
     let ka := match (pty dm σ a).map Cl.vt with | some (.int k) => k | _ => .int
     let kb := match (pty dm σ b).map Cl.vt with | some (.int k) => k | _ => .int
     let k := dm.commonKind ka kb
-    let vc ← (ev m c >>= lconv dm σ m (pty dm σ c))
+    let vc ← (ev m c >>= lconvN dm σ m (pty dm σ c))
     if vc.toInt != 0 then do
-      let va ← (ev m a >>= lconv dm σ m (pty dm σ a))
+      let va ← (ev m a >>= lconvN dm σ m (pty dm σ a))
       return .int (dm.convert k va.toInt)
     else do
-      let vb ← (ev m b >>= lconv dm σ m (pty dm σ b))
+      let vb ← (ev m b >>= lconvN dm σ m (pty dm σ b))
       return .int (dm.convert k vb.toInt)
   | .comma a b => do
     let _ ← (ev m a >>= lconv dm σ m (pty dm σ a))
@@ -681,6 +728,15 @@ def pval (m : Mem) (e : Ast.Expr) : Except UB SV := ev dm σ m e >>= lconv dm σ
 
 theorem pval_def (m : Mem) (e : Ast.Expr) :
     (ev dm σ m e >>= lconv dm σ m (pty dm σ e)) = pval dm σ m e := rfl
+
+/-- An evaluation by `r` whose value is used as a number, or is a pointer
+(`SV.num`). -/
+def numR (r : Mem → Except UB SV) (m : Mem) : Except UB SV := (r m).bind SV.num
+
+theorem pvalN_def (m : Mem) (e : Ast.Expr) :
+    (ev dm σ m e >>= lconvN dm σ m (pty dm σ e)) = numR (fun m => pval dm σ m e) m := by
+  unfold lconvN
+  cases h : ev dm σ m e <;> simp only [numR, pval, h] <;> rfl
 
 /-- The identifiers, the return type and the calls of `σ`, with the
 structure and union tags and types of `τ`. -/

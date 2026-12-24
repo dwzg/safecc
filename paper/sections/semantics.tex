@@ -204,18 +204,21 @@ theorem says nothing, although the program is valid C.
 \item The address constant \lean{int *p = s.arr;} at file scope, with
   \lean{arr} an array member, is rejected by \lean{lunit}, although
   §6.6p9 allows it.
-\item Reading an uninitialized byte is undefined even through
-  \lean{unsigned char}, which has no trap representation (§6.2.6.1p5,
-  §6.3.2.1p2). A byte-wise copy of a partly initialized array, or of a
-  structure with padding, is therefore undefined here.
-\item A pointer that is copied byte by byte, as \lean{memcpy} written in C
-  does it, loses its provenance, and an access through the copy is undefined.
-  §6.2.6.1p4 makes the copy equal to the original, and TS~6010 gives the
-  provenance back. The core semantics has the same gap.
-\item An assignment in the initializer of the object it assigns to, as in
-  \lean{int x = x = 3;}, is unsequenced with the initialization, which the
-  semantics takes for an assignment. The initializer is a full expression
-  (§6.8p4).
+\item A character type may read an indeterminate byte, and copy it. Any other
+  use of the value is undefined here, as a comparison or an operand of
+  \lean{+}. In C17 the value is unspecified (§6.2.6.1p5, §3.19.3), and using it
+  is defined.
+\item A pointer copied byte by byte keeps its provenance if its bytes go
+  through objects of character type only, as in \lean{memcpy} written in C or
+  the exchange of a \lean{qsort}. A byte that goes through an \lean{int}, or
+  through arithmetic, loses it, and an access through the pointer is then
+  undefined. In TS~6010 reading the bytes exposes the object, and the
+  provenance can be found again.
+\item In an initializer list, an assignment to the scalar that it initializes,
+  as \lean{a[0] = 3} for the first element of an array \lean{a}, is
+  unsequenced with the initialization, which the semantics takes for an
+  assignment. For an initializer that is no list, as in \lean{int x = x = 3;},
+  it has the sequence point after it (§6.8p4).
 \item Unsequenced accesses to \emph{different} bit-fields that share a
   byte are undefined, because footprints are bytes. §6.5p2 speaks of the
   same scalar object.

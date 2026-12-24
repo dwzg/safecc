@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Safe.Inv
 import safecc.C.MachineEquiv
+import safecc.Compiler.Kit
 
 /-!
 # The safe profile: the primitive actions
@@ -194,7 +195,7 @@ theorem switchTarget_int {dm : DataModel} {body : Stmt} {k : IntKind}
       .ok (if body.hasLabel (.caseOf x) then some (.caseOf x)
         else if body.hasLabel .defaultCase then some .defaultCase else none, m) := by
     unfold switchTarget
-    rw [Act_bind_apply, show asInt (.int k x) m = .ok (x, m) from rfl]
+    rw [Act_bind_apply, show asPromInt (.int k x) m = .ok (x, m) from rfl]
     dsimp only
     rw [Act_bind_apply, hc]
     dsimp only
@@ -250,7 +251,7 @@ def Operand (op : DataModel.ArithOp) (k : IntKind) (v : Value) : Prop :=
   (∃ y, v = .int k y) ∨ (op.isShift = true ∧ ∃ k' y, v = .int k' y)
 
 theorem operand_ok {op : DataModel.ArithOp} {k : IntKind} {v : Value} (h : Operand op k v)
-    (m : Mem) : ∃ y, (if op.isShift then asInt v else asIntOf k v) m = .ok (y, m) := by
+    (m : Mem) : ∃ y, (if op.isShift then asPromInt v else asIntOf k v) m = .ok (y, m) := by
   rcases h with ⟨y, rfl⟩ | ⟨hs, k', y, rfl⟩
   · refine ⟨y, ?_⟩
     split
@@ -310,14 +311,14 @@ theorem loadVal_r {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
     simp only [Mem.loadBytes, hc, bind, Except.bind, ha, List.drop_zero]
     rw [← hbl, List.take_length]
   refine ⟨x, ?_⟩
-  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx.read, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 /-- Reading an integer object gives the integer its bytes represent
 (§6.2.6.2). -/
 theorem loadVal_dec {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
     {a : Allocation} {x : Int} (h : HoldsR ctx.dm m k b id p) (ha0 : m.allocs[id]? = some a)
-    (hx : Mem.decodeInt ctx.dm k a.bytes = .ok x) :
+    (hx : Reads ctx.dm k a.bytes x) :
     loadVal ctx (.int k) p m = .ok (.int k x, m) := by
   have hc := holdsR_check h
   obtain ⟨a', ha, rfl, hl, hk, hs, hbl, hal, hi⟩ := h
@@ -326,7 +327,7 @@ theorem loadVal_dec {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Point
   have hlb : m.loadBytes ⟨.alloc id, a.base⟩ (ctx.dm.sizeOf k) (ctx.dm.sizeOf k) = .ok a.bytes := by
     simp only [Mem.loadBytes, hc, bind, Except.bind, ha0, List.drop_zero]
     rw [← hbl, List.take_length]
-  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx.read, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 theorem loadVal_int {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
@@ -342,7 +343,7 @@ theorem loadInt_r {m : Mem} {k : IntKind} {id : AllocId} {p : Pointer}
 theorem holds_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId}
     {p : Pointer} {a : Allocation} {bs : List MemByte} (h : Holds dm m k b id p)
     (ha : m.allocs[id]? = some a) (hbs : bs.length = dm.sizeOf k)
-    (hd : b' = true → ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    (hd : b' = true → ∃ v, Reads dm k bs v) :
     Holds dm { m with allocs := m.allocs.set id { a with bytes := bs } } k b' id p ∧
       Upd id m { m with allocs := m.allocs.set id { a with bytes := bs } } := by
   obtain ⟨a0, ha0, rfl, hl, hk, hro, hs, hbl, hal, -⟩ := h
@@ -355,7 +356,7 @@ theorem holds_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : A
 theorem holdsR_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId}
     {p : Pointer} {a : Allocation} {bs : List MemByte} (h : HoldsR dm m k b id p)
     (ha : m.allocs[id]? = some a) (hbs : bs.length = dm.sizeOf k)
-    (hd : b' = true → ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    (hd : b' = true → ∃ v, Reads dm k bs v) :
     HoldsR dm { m with allocs := m.allocs.set id { a with bytes := bs } } k b' id p ∧
       Upd id m { m with allocs := m.allocs.set id { a with bytes := bs } } := by
   obtain ⟨a0, ha0, rfl, hl, hk, hs, hbl, hal, -⟩ := h
@@ -393,7 +394,7 @@ theorem slot_store {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
     {id : AllocId} {p : Pointer} {bs : List MemByte} {al : Nat} (h : Slot dm tenv Θ n m v id p)
     (hl : v.agg = none) (hfz : v.frozen = false)
     (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m')
-    (hbs : bs.length = dm.sizeOf v.kind) (hdec : ∃ x, Mem.decodeInt dm v.kind bs = .ok x) :
+    (hbs : bs.length = dm.sizeOf v.kind) (hdec : ∃ x, Reads dm v.kind bs x) :
     Slot dm tenv Θ n m' v id p ∧ Upd id m m' := by
   obtain ⟨id', off, a, hc, ha, rfl⟩ := storeBytes_inv hst
   obtain ⟨a', ha', hp, -, -, -, -, -, hoff⟩ := Mem.check_some hc
@@ -449,13 +450,24 @@ theorem storeBytes_holds1 {dm : DataModel} {m : Mem} {k : IntKind} {b : Bool} {i
 /-- An object of static storage duration with no initialiser is zero
 (§6.7.9p10), which every integer type can represent (§6.2.6.2p5). -/
 theorem decode_zero (dm : DataModel) (k : IntKind) (s : Nat) :
-    ∃ v, Mem.decodeInt dm k (List.replicate s (.byte 0 .empty)) = .ok v := by
+    ∃ v, Reads dm k (List.replicate s (.byte 0 .empty)) v := by
   have e : List.replicate s (MemByte.byte 0 .empty) =
       (List.replicate s (0 : UInt8)).map (MemByte.byte · .empty) := by simp
   have hz : Mem.leValue (List.replicate s 0) = 0 := by
     induction s with
     | zero => rfl
     | succ n ih => simp [List.replicate_succ, Mem.leValue, ih]
+  have ht : ∀ k', Mem.byteTag dm k' (List.replicate s (.byte 0 .empty)) = none := by
+    intro k'
+    unfold Mem.byteTag
+    split
+    · rename_i h
+      have := List.eq_of_mem_replicate (h ▸ List.mem_cons_self); cases this
+    · rename_i h
+      have := List.eq_of_mem_replicate (h ▸ List.mem_cons_self); cases this
+    · rfl
+  suffices h : ∃ v, Mem.decodeInt dm k (List.replicate s (.byte 0 .empty)) = .ok v from
+    h.imp fun _ h => ⟨h, ht⟩
   unfold Mem.decodeInt
   rw [e, Mem.byteValues_map]
   simp only [bind, Except.bind, hz]
@@ -468,7 +480,9 @@ theorem decode_zero (dm : DataModel) (k : IntKind) (s : Nat) :
 /-- What a store of an integer leaves in an object can be read as an
 integer of its type: of `_Bool`, 0 or 1 (§6.3.1.2, §6.2.6.1). -/
 theorem decode_encode (dm : DataModel) (k : IntKind) (s : Nat) (x : Int) :
-    ∃ v, Mem.decodeInt dm k (Mem.encodeInt s (dm.convert k x)) = .ok v := by
+    ∃ v, Reads dm k (Mem.encodeInt s (dm.convert k x)) v := by
+  suffices h : ∃ v, Mem.decodeInt dm k (Mem.encodeInt s (dm.convert k x)) = .ok v from
+    h.imp fun _ h => ⟨h, fun k' => Mem.byteTag_encodeInt dm k' s _⟩
   unfold Mem.decodeInt Mem.encodeInt
   rw [Mem.byteValues_map]
   simp only [bind, Except.bind]
@@ -497,7 +511,8 @@ theorem width_pos {dm : DataModel} {k : IntKind} (h : 0 < dm.sizeOf k) : 0 < dm.
 /-- What a store of an integer leaves in an object is read as the integer
 converted to the type of the object (§6.5.16.1p2, §6.3.1.3). -/
 theorem decode_encode_val (dm : DataModel) (k : IntKind) (x : Int) (hw : 0 < dm.width k) :
-    Mem.decodeInt dm k (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)) = .ok (dm.convert k x) := by
+    Reads dm k (Mem.encodeInt (dm.sizeOf k) (dm.convert k x)) (dm.convert k x) := by
+  refine ⟨?_, fun k' => Mem.byteTag_encodeInt dm k' _ _⟩
   by_cases hb : k = .bool
   · subst hb
     have hc : dm.convert .bool x = 0 ∨ dm.convert .bool x = 1 := by
@@ -584,7 +599,7 @@ the object stays an object of its type. -/
 theorem uninitAt_int {m : Mem} {k : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
     (h : Holds ctx.dm m k b id p) :
     ∃ m', uninitAt ctx p (.int k) m = .ok ((), m') ∧ Holds ctx.dm m' k false id p ∧ Upd id m m' := by
-  have hbs : (List.replicate (ctx.dm.sizeOf k) MemByte.uninit).length = ctx.dm.sizeOf k := by simp
+  have hbs : (staleBytes (.int k) (ctx.dm.sizeOf k)).length = ctx.dm.sizeOf k := by simp [staleBytes]
   obtain ⟨a, ha, hst⟩ := storeBytes_holds h hbs
   obtain ⟨h1, h2⟩ := holds_set (b' := false) h ha hbs nofun
   refine ⟨_, ?_, h1, h2⟩
@@ -602,12 +617,13 @@ theorem assignVal_int {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : 
 
 /-- Compound assignment to an integer object (§6.5.16.2p3). -/
 theorem assignOpVal_int {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {post b : Bool}
-    {id : AllocId} {p : Pointer} {old : Int} {v : Value} (h : Holds ctx.dm m lk b id p)
-    (hv : Operand op ck v) :
-    OkA (assignOpVal ctx lk op ck post p old v m) (fun r m' => (∃ y, r = .int lk y) ∧
+    {id : AllocId} {p : Pointer} {k0 : IntKind} {old : Int} {v : Value} (h : Holds ctx.dm m lk b id p)
+    (hk0 : k0 = lk) (hv : Operand op ck v) :
+    OkA (assignOpVal ctx lk op ck post p (.int k0 old) v m) (fun r m' => (∃ y, r = .int lk y) ∧
       Holds ctx.dm m' lk true id p ∧ Upd id m m') := by
   obtain ⟨y, hy⟩ := operand_ok hv m
   unfold assignOpVal
+  refine OkA.eq_bind (a := ctx.dm.convert ck old) (m1 := m) rfl ?_
   refine OkA.eq_bind hy ?_
   cases hn : ctx.dm.arith op ck (ctx.dm.convert ck old) y with
   | error u =>
@@ -617,12 +633,16 @@ theorem assignOpVal_int {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {po
   | ok z =>
     refine OkA.eq_bind (a := z) (m1 := m) rfl ?_
     obtain ⟨m', hs, hh, hu⟩ := storeVal_int (k' := lk) (ctx.dm.convert lk z) h
-    exact OkA.eq_bind hs ⟨⟨_, rfl⟩, hh, hu⟩
+    refine OkA.eq_bind hs ⟨?_, hh, hu⟩
+    subst hk0
+    cases post
+    · exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
 
 /-! ## Declarations -/
 
-theorem alloc_object {m m' : Mem} {s al : Nat} {id : AllocId}
-    (h : m.alloc .object s al false = some (m', id)) :
+theorem alloc_object {m m' : Mem} {s al : Nat} {id : AllocId} {init : List MemByte}
+    (h : m.alloc .object s al false init = some (m', id)) :
     id = m.allocs.length ∧ ∃ a, m'.allocs = m.allocs ++ [a] ∧ a.kind = .object ∧ a.live = true ∧
       a.readOnly = false ∧ a.size = max s 1 ∧ a.bytes.length = max s 1 ∧ a.base % max al 1 = 0 := by
   unfold Mem.alloc at h
@@ -670,14 +690,14 @@ theorem alloc_limit {m m' : Mem} {kind : AllocKind} {s al : Nat} {ro : Bool} {in
     omega
   · cases h
 
-theorem allocObject_eq (s a : Nat) (m : Mem) :
-    allocObject s a m = match m.alloc .object s a false with
+theorem allocObject_eq (s a : Nat) (init : List MemByte) (m : Mem) :
+    allocObject s a init m = match m.alloc .object s a false init with
       | some (m', id) => .ok ((id, m'.allocs[id]!.base), m')
       | none => .error .outOfMemory := by
-  change (match m.alloc .object s a false with
+  change (match m.alloc .object s a false init with
     | some (m', id) => (set m' >>= fun _ => pure (id, m'.allocs[id]!.base) : Act (AllocId × Nat))
     | none => throw Fault.outOfMemory) m = _
-  cases m.alloc .object s a false with
+  cases m.alloc .object s a false init with
   | none => rfl
   | some r => obtain ⟨m', id⟩ := r; rfl
 

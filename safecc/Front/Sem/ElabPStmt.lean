@@ -84,8 +84,8 @@ theorem StepP.none : StepP dm σ ctx env none none :=
 
 /-- A controlling expression of a floating type (§6.8.4.1p2, §6.8.5p4). -/
 theorem condP_flt {ce ce0 : Expr} {k : FloatKind} {c : Ast.Expr} {cl : Cl} (hq : qty dm σ c = some cl)
-    (hcl : cl.vt = .float k) (h0 : QR dm ctx env ce0 (.float k) (fun m => qval dm σ m c))
-    (h : QT dm ctx env ce (qtest dm σ.fst (qty dm σ c) fun m => qval dm σ m c)) :
+    (hcl : cl.vt = .float k) (h0 : QR dm ctx env ce0 (.float k) (fun m => qvalN dm σ m c))
+    (h : QT dm ctx env ce (qtest dm σ.fst (qty dm σ c) fun m => qvalN dm σ m c)) :
     CondP dm σ ctx env (some ce) (some c) := by
   refine fun m hm x m' hx => ?_
   simp only [condv, pcval] at hx
@@ -106,20 +106,20 @@ theorem condP_some {ce : Expr} {t : CType} {c : Ast.Expr} (ht : isIntPtr t = tru
   refine fun m hm x m' hx => ?_
   simp only [condv, pcval] at hx
   obtain ⟨⟨v, m1, fp⟩, hq, hx⟩ := qbind_ok.1 hx
-  obtain ⟨hfit, hsm, N, hN⟩ := h m hm v m1 fp hq
+  obtain ⟨u, hu, hn⟩ := qnum_ok hq
+  obtain ⟨hfit, hsm, N, hN⟩ := h m hm u m1 fp hu
   suffices hs : ∀ f, N ≤ f → Small dm ctx m' ∧ ccond ctx env f (some ce) m = .ok (x != 0, m') from
     ⟨(hs N (Nat.le_refl _)).1, N, fun f hf => (hs f hf).2⟩
   intro f hf
   simp only [ccond, hN f hf]
   cases t with
   | int k =>
-    cases v with
-    | int y =>
-      simp only [SV.toInt, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hx
-      obtain ⟨rfl, rfl⟩ := hx
-      exact ⟨hsm, rfl⟩
-    | _ => simp [Fits] at hfit
+    obtain ⟨y, rfl, -, -, hnum, -⟩ := hfit.num hn
+    simp only [SV.toInt_int, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hx
+    obtain ⟨rfl, rfl⟩ := hx
+    exact ⟨hsm, by simp only [Compiler.Kit.truth_num hnum]⟩
   | pointer q t' =>
+    obtain rfl := hfit.num_eq (fun k e => by cases e) hn
     cases v with
     | ptr p =>
       simp only at hx
@@ -641,7 +641,7 @@ theorem elabTestP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : Stri
     simp only [hsc] at he
     obtain ⟨k2, q2⟩ := truth_ok hs hc ha.fst tv rfl (fun k' h => by cases h; exact hw) hg
       (c := qty dm σ c) (by rw [hq, ← hvt]; rfl) hr he
-    exact ⟨k.trans k2, condP_flt hq hvt hr q2⟩
+    exact ⟨k.trans k2, condP_flt hq hvt hr.numF q2⟩
   | _ => rw [hvt] at hip; cases hip
 
 theorem elabCondP_ok (hs : PSane dm) (hc : ctx.dm = dm) {c : Ast.Expr} {w : String}

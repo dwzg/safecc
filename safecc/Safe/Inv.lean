@@ -255,6 +255,18 @@ theorem fold_join {f : Label → Except String Out} : ∀ (ls : List Label) (o0 
 
 /-! ## Objects -/
 
+/-- The bytes `bs` represent the integer `v` of the type `k` (§6.2.6.2), and
+none of them carries anything else: the profile stores integers only as
+integers, so an lvalue of character type reads the plain number
+(`Interp.decodeIntVal`). -/
+def Reads (dm : DataModel) (k : IntKind) (bs : List MemByte) (v : Int) : Prop :=
+  Mem.decodeInt dm k bs = .ok v ∧ ∀ k', Mem.byteTag dm k' bs = none
+
+theorem Reads.read {dm : DataModel} {k : IntKind} {bs : List MemByte} {v : Int}
+    (h : Reads dm k bs v) : Interp.decodeIntVal dm k bs = .ok (.int k v) := by
+  unfold Interp.decodeIntVal
+  rw [h.2, ite_self, h.1]; rfl
+
 section
 
 variable (dm : DataModel) (tenv : TypeEnv)
@@ -264,7 +276,7 @@ variable (dm : DataModel) (tenv : TypeEnv)
 def Holds (m : Mem) (k : IntKind) (init : Bool) (id : AllocId) (p : Pointer) : Prop :=
   ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
     a.readOnly = false ∧ a.size = dm.sizeOf k ∧ a.bytes.length = dm.sizeOf k ∧
-    a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Mem.decodeInt dm k a.bytes = .ok v)
+    a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Reads dm k a.bytes v)
 
 /-- Allocation `id` of `m` is a live object of the integer type `k`, at
 `p`, which the program does not assign: it may be read-only (§6.7.3p6).
@@ -272,7 +284,7 @@ It holds an integer if `init`. -/
 def HoldsR (m : Mem) (k : IntKind) (init : Bool) (id : AllocId) (p : Pointer) : Prop :=
   ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
     a.size = dm.sizeOf k ∧ a.bytes.length = dm.sizeOf k ∧
-    a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Mem.decodeInt dm k a.bytes = .ok v)
+    a.base % dm.sizeOf k = 0 ∧ (init = true → ∃ v, Reads dm k a.bytes v)
 
 /-- Allocation `id` of `m` is a live object of the aggregate type `T` of
 the profile (`okType`), at `p`: of the size of the type, aligned as the
@@ -287,7 +299,7 @@ def HoldsG (m : Mem) (T : CType) (init : Nat → Bool) (ro : Bool) (id : AllocId
     sizeAlign dm tenv T = some (S, A) ∧ a.size = S ∧ a.bytes.length = S ∧ a.base % A = 0 ∧
     a.base + S < 2 ^ (8 * dm.sizeofPointer) ∧
     ∀ o k, Leaf dm tenv T o k → init o = true →
-      ∃ v, Mem.decodeInt dm k ((a.bytes.drop o).take (dm.sizeOf k)) = .ok v
+      ∃ v, Reads dm k ((a.bytes.drop o).take (dm.sizeOf k)) v
 
 /-- The bytes `bs` are a value of the type `T` of the profile (§6.2.6.1):
 as many as an object of the type has, and where an integer object of the
@@ -296,7 +308,7 @@ padding of a structure, does not matter (§6.2.6.1p6). -/
 def AggVal (T : CType) (bs : List MemByte) : Prop :=
   ∃ S A, sizeAlign dm tenv T = some (S, A) ∧ bs.length = S ∧
     ∀ o k, Leaf dm tenv T o k →
-      ∃ v, Mem.decodeInt dm k ((bs.drop o).take (dm.sizeOf k)) = .ok v
+      ∃ v, Reads dm k ((bs.drop o).take (dm.sizeOf k)) v
 
 /-- The ghost typing of the allocations: the type of the object each was
 allocated for. An object of the profile is accessed with that type only
@@ -410,7 +422,7 @@ def Var.gty (v : Var) : CType := if v.frozen then .void else v.ty
 /-- Allocation `id` of `m` holds the integer `K` as a value of the type
 `k` (§6.2.6.2). -/
 def Fixed (m : Mem) (k : IntKind) (K : Int) (id : AllocId) : Prop :=
-  ∃ a, m.allocs[id]? = some a ∧ Mem.decodeInt dm k a.bytes = .ok K
+  ∃ a, m.allocs[id]? = some a ∧ Reads dm k a.bytes K
 
 /-- Allocation `id` of `m` holds a pointer to the first of `K` objects of
 type `U` that lie one after the other (§6.5.6p8): the pointer `i` elements

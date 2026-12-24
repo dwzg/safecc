@@ -394,7 +394,7 @@ theorem bin_sound (hd : ctx.dm = .ilp32) {op : DataModel.ArithOp} {k : IntKind} 
       simp only [hs, ite_true]
       refine ⟨_, ?_, rfl, h2⟩
       rw [hb.1]
-      simp only [binopVal, hs, ite_true, asInt, hd, HV.int, bind, StateT.bind, Except.bind, pure, StateT.pure,
+      simp only [binopVal, hs, ite_true, asPromInt, hd, HV.int, bind, StateT.bind, Except.bind, pure, StateT.pure,
         Except.pure, h1, liftUB]
     · rename_i hs
       obtain ⟨rfl, h⟩ := h
@@ -410,7 +410,7 @@ theorem bin_sound (hd : ctx.dm = .ilp32) {op : DataModel.ArithOp} {k : IntKind} 
     refine ⟨_, ?_, rfl, h2⟩
     rw [Int.toNat_of_nonneg h0] at h1
     rw [hb.1]
-    simp only [binopVal, h3, ite_true, asInt, hd, HV.int, bind, StateT.bind, Except.bind, pure, StateT.pure,
+    simp only [binopVal, h3, ite_true, asPromInt, hd, HV.int, bind, StateT.bind, Except.bind, pure, StateT.pure,
       Except.pure, h1, liftUB]
   · rename_i x y
     obtain ⟨rfl, rfl, h⟩ := h
@@ -693,7 +693,7 @@ theorem wpX_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem} {Q : Store
     simp only [wpX] at h
     obtain ⟨rfl, h1, h2, h3, h4, hQ⟩ := h
     refine Run.succ (d := fun f => evalLv ctx env f l >>= fun p => evalRv ctx env f r >>= fun v =>
-      act (loadInt ctx lk p) >>= fun o => act (assignOpVal ctx lk op lk post p o v))
+      act (loadVal ctx (.int lk) p) >>= fun o => act (assignOpVal ctx lk op lk post p o v))
       (fun f => by rw [evalRv]) ?_
     refine Run.bind (lv_sound hT hm (lvOk_write h4)) ?_
     rintro _ _ ⟨rfl, rfl⟩
@@ -716,18 +716,18 @@ theorem wpX_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem} {Q : Store
         subst this
         exact ⟨z, rfl, rfl, by rw [hT.dm, convI, bmod_id hn]⟩
     obtain ⟨x, rfl, rfl, hx⟩ := hw
-    refine Run.andThen (P := fun o m' => o = old.int ∧ m' = m1) (Run.act (.ok (m' := m1)
-      (by simp only [loadInt, bind, StateT.bind, Except.bind, e1]; rfl) ⟨rfl, rfl⟩)) ?_
+    refine Run.andThen (P := fun o m' => o = .int lk old.int ∧ m' = m1) (Run.act (.ok (m' := m1)
+      e1 ⟨rfl, rfl⟩)) ?_
     rintro _ m1 ⟨rfl, rfl⟩
     obtain ⟨r', b1, b2⟩ := bin_sound hT.dm e2 hv h3 m1
     generalize hnew : (HV.bin op lk old (ev F σ r)).2 = new at *
     obtain ⟨m2, e4, e5⟩ := write_sound hT hm1 h4 b2.toHA
     -- the value that `assignOpVal` stores is the one of the operator
     have hc : ∃ y, r' = .int lk y ∧ ctx.dm.arith op lk old.int (match v with | .int _ b => b | _ => 0) = .ok y ∧
-        ((op.isShift = true ∧ asInt v m1 = .ok ((match v with | .int _ b => b | _ => 0), m1)) ∨
+        ((op.isShift = true ∧ asPromInt v m1 = .ok ((match v with | .int _ b => b | _ => 0), m1)) ∨
          (op.isShift = false ∧ asIntOf lk v m1 = .ok ((match v with | .int _ b => b | _ => 0), m1))) := by
       cases hs : op.isShift <;> cases v <;>
-        simp only [binopVal, hs, asInt, asIntOf, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+        simp only [binopVal, hs, asPromInt, asIntOf, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
           ite_true, Bool.false_eq_true, ite_false, throw, throwThe, MonadExceptOf.throw, stuck] at b1 ⊢
       all_goals first
         | (cases b1; done)
@@ -757,7 +757,9 @@ theorem wpX_sound : ∀ (e : Expr) {env : Env} {σ : Store} {m : Mem} {Q : Store
       | u n => obtain ⟨h, hn⟩ := b2; cases h; rw [hT.dm, convU]; omega
       | i z => obtain ⟨h, hn⟩ := b2; cases h; rw [hT.dm, convI, bmod_id hn]
     refine .ok (a := .int lk (if post then old.int else y)) (m' := m2) ?_ ⟨_, e5, hQ⟩
-    simp only [assignOpVal, bind, StateT.bind, Except.bind]
+    rw [show (.int lk (if post then old.int else y) : Value) =
+      if post then .int lk old.int else .int lk y from by cases post <;> rfl]
+    simp only [assignOpVal, opLeft, opLeft?, bind, StateT.bind, Except.bind]
     rcases hv' with ⟨hs, hv'⟩ | ⟨hs, hv'⟩ <;>
       simp only [hs, ite_true, Bool.false_eq_true, ite_false, hv', hx, ha, liftUB, pure, StateT.pure, Except.pure,
         hy, e4]
@@ -813,7 +815,7 @@ theorem new_ok {t : CType} (h : okTy t = true) : (Cell.new t).ty = t ∧
 def allocStep (ctx : Ctx Stmt) : Env × List AllocId → Ident × CType → Act (Env × List AllocId) :=
   fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
-    let (id, base) ← allocObject s a
+    let (id, base) ← allocObject s a (freshBytes t s)
     return ((x, ⟨.alloc id, base⟩) :: env, id :: ids)
 
 /-- The objects of a block are allocated, or there is no room
@@ -831,7 +833,7 @@ theorem allocs_sound (hT : TC ctx) : ∀ (ds : List (Ident × CType)) (env : Env
     rw [hty] at hs
     simp only [List.foldlM_cons, allocStep, bind, StateT.bind, Except.bind, sizeAlignOf, hs, pure,
       StateT.pure, Except.pure]
-    rcases hm.alloc hc x with h | ⟨id, b, m1, h, hm1⟩
+    rcases hm.alloc hc x (freshBytes t (Cell.new t).size) with h | ⟨id, b, m1, h, hm1⟩
     · left; rw [h]
     · rw [h]
       simp only
@@ -941,18 +943,19 @@ theorem wp_sound : ∀ (s : Stmt) {env : Env} {σ : Store} {Q : End → Store �
       rw [← hct]; cases c <;> rfl
     have hs := hT.cell_size c
     rw [hct] at hs
-    have hst := store_in (o := 0) (al := c.size) (bs := List.replicate c.size .uninit) k3 k4 k5 k6
-      (by rw [k7, List.length_replicate]; omega) (by simpa using k8)
-    rw [writeAt_all (by rw [k10.length, List.length_replicate])] at hst
+    have hstl : (staleBytes t c.size).length = c.size := by simp [staleBytes]
+    have hst := store_in (o := 0) (al := c.size) (bs := staleBytes t c.size) k3 k4 k5 k6
+      (by rw [k7, hstl]; omega) (by simpa using k8)
+    rw [writeAt_all (by rw [k10.length, hstl])] at hst
     simp only [Nat.add_zero] at hst
     refine Run.bind (Run.act (P := fun _ m' => Rep ctx m0 fr env (σ.set x (Cell.new t)) m')
-      (.ok (a := ()) ?_ (hm.store (bs := List.replicate c.size .uninit) hx hp rfl k2 k3 ?_))) ?_
+      (.ok (a := ()) ?_ (hm.store (bs := staleBytes t c.size) hx hp rfl k2 k3 ?_))) ?_
     · simp only [uninitVar, uninitAt, lookupVar, hp, sizeAlignOf, hs, bind, StateT.bind, Except.bind,
         pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, set,
         StateT.set, MonadStateOf.set, HOrElse.hOrElse, OrElse.orElse, Option.orElse, hst]
-    · refine ⟨id, { a with bytes := List.replicate c.size .uninit }, rfl, k2,
+    · refine ⟨id, { a with bytes := staleBytes t c.size }, rfl, k2,
         List.getElem?_set_self (List.getElem?_eq_some_iff.1 k3).1, k4, k5, k6, k7.trans hnew.2.1.symm,
-        hnew.2.1 ▸ k8, k9, hnew.2.2 _ (by rw [List.length_replicate, hnew.2.1])⟩
+        hnew.2.1 ▸ k8, k9, hnew.2.2 _ (by rw [hstl, hnew.2.1])⟩
     · intro _ m1 hm1
       exact Run.pure ⟨.norm, _, rfl, hm1, hQ⟩
   | .for (some c) (some st) b, env, σ, Q, m, hm, h => by

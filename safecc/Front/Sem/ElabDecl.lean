@@ -1688,7 +1688,7 @@ def KillsAs (ids : List AllocId) (ps : List Pointer) : Prop :=
 def allocStep (ctx : Ctx Stmt) : C.Env × List AllocId → Ident × CType → Act (C.Env × List AllocId) :=
   fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
-    let (id, base) ← allocObject s a
+    let (id, base) ← allocObject s a (freshBytes t s)
     return ((x, ⟨.alloc id, base⟩) :: env, id :: ids)
 
 theorem allocObjects_eq (D : List (Ident × CType)) :
@@ -1715,7 +1715,7 @@ theorem allocFold_some (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) :
     rcases hs : sizeAlign dm σ.tags t with _ | ⟨sz, a⟩ <;> rw [hs] at h
     · cases h
     dsimp only at h
-    rcases ha : m.alloc .object sz a false with _ | ⟨m', id⟩ <;> rw [ha] at h
+    rcases ha : m.alloc .object sz a false (freshBytes t sz) with _ | ⟨m', id⟩ <;> rw [ha] at h
     · cases h
     dsimp only at h
     rcases hr : lalloc dm σ.tags m' (D.map (·.2)) with _ | ⟨m2, ps'⟩ <;> rw [hr] at h
@@ -1822,9 +1822,9 @@ theorem FunsAt.alloc {m m' : Mem} {sz a : Nat} {ro : Bool} {init : List MemByte}
       · cases ha'
   · cases h
 
-theorem Small.alloc {m m' : Mem} {sz a : Nat} {id : AllocId} (hm : Small dm ctx m)
+theorem Small.alloc {m m' : Mem} {sz a : Nat} {init : List MemByte} {id : AllocId} (hm : Small dm ctx m)
     (hs : 0 < sz) (hb : (sz : Int) ≤ dm.maxValue (pdKind dm))
-    (h : m.alloc .object sz a false = some (m', id)) : Small dm ctx m' := by
+    (h : m.alloc .object sz a false init = some (m', id)) : Small dm ctx m' := by
   refine ⟨?_, hm.2.1.alloc h, Mem.alloc_wf hm.2.2.1 h, hm.2.2.2.alloc h⟩
   unfold Mem.alloc at h
   dsimp only at h
@@ -1852,7 +1852,7 @@ theorem Small.ofLalloc {E : TypeEnv} :
     rcases hs : sizeAlign dm E t with _ | ⟨sz, a⟩ <;> rw [hs] at h
     · cases h
     dsimp only at h
-    rcases ha : m.alloc .object sz a false with _ | ⟨m', id⟩ <;> rw [ha] at h
+    rcases ha : m.alloc .object sz a false (freshBytes t sz) with _ | ⟨m', id⟩ <;> rw [ha] at h
     · cases h
     dsimp only at h
     rcases hr : lalloc dm E m' ts with _ | ⟨m2, ps'⟩ <;> rw [hr] at h
@@ -1895,7 +1895,7 @@ theorem exec_uninit (hcd : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {f : Nat} 
   simp only [bind, StateT.bind, act, uninitVar, lookupVar, hp, uninitAt, sizeAlignOf, hcd,
     sizeAlign_ext hct t hs, hs, lundef, pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, set,
     MonadStateOf.set, StateT.set]
-  rcases h : m.storeBytes p (List.replicate sz .uninit) a with u | m' <;>
+  rcases h : m.storeBytes p (staleBytes t sz) a with u | m' <;>
     simp [h, Except.bind, throw, throwThe, MonadExceptOf.throw, StateT.lift, StateT.pure, pure,
       Except.pure, bind, Except.bind] <;> rfl
 

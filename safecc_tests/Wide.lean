@@ -133,6 +133,13 @@ def rejects (src frag : String) : Bool :=
 
 #guard val "volatile long long v = 0x100000002LL; v += 0x300000001LL; return (int)(v >> 32) * 10 + (int)v;" (ok := false) = "exit 43"
 #guard val "volatile unsigned long long v = 5, *p = &v; (*p)++; *p *= 3; return (int)v + (v == 18);" (ok := false) = "exit 19"
+/- A pointer that becomes an integer, and a copy of a structure whose
+alignment is below that of a word: the lowering is proved for both. -/
+#guard val "struct { short a[2]; } s = {{1, 2}}, t; t = s; long long v = (unsigned long)&s != 0; \
+  return (int)v + t.a[1];" = "exit 3"
+/- A left operand of character type (§6.5.16.2p3), whose old value is the
+result of a postfix operator (§6.5.2.4p2). -/
+#guard val "signed char c = 5; int r = c++; c += 0x100000002LL; return r * 10 + c;" = "exit 58"
 
 /-! ## Undefined behaviour stays that of the core program -/
 

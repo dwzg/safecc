@@ -342,6 +342,12 @@ theorem decodeInt_enc {dm : DataModel} {k : IntKind} {x : Int} (hk : k ≠ .bool
     Mem.decodeInt dm k (Mem.encodeInt (dm.sizeOf k) x) = .ok x :=
   Mem.decodeInt_encodeInt dm k x hk hw h
 
+theorem decodeIntVal_enc {dm : DataModel} {k : IntKind} {x : Int} (hk : k ≠ .bool)
+    (hw : 0 < dm.width k) (h : dm.inRange k x) :
+    Interp.decodeIntVal dm k (Mem.encodeInt (dm.sizeOf k) x) = .ok (.int k x) := by
+  unfold Interp.decodeIntVal
+  rw [Mem.byteTag_encodeInt, ite_self, decodeInt_enc hk hw h]; rfl
+
 /-- The bytes of a pointer are read as the pointer (§6.2.6.1p4). -/
 theorem decodePtr_enc (m : Mem) {s : Nat} {q : Pointer} (hs : 0 < s) (h : q.addr < 2 ^ (8 * s)) :
     m.decodePtr (Mem.encodePtr s q) = .ok q := by
@@ -399,19 +405,19 @@ theorem Rep.loadVal (hd : DmOk ctx.dm) {m0 m : Mem} {fr : Nat} {ρ : List Pointe
   unfold V.hasTy at ht
   have w := widths hd
   split at ht
-  · have := decodeInt_enc (dm := ctx.dm) (k := .int) (by decide) (by rw [w.1]; decide)
+  · have := decodeIntVal_enc (dm := ctx.dm) (k := .int) (by decide) (by rw [w.1]; decide)
       ((inRange_int hd _).2 hg)
     simp only [DataModel.sizeOf] at this
     simp only [enc, this, conc, StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure]
-  · have := decodeInt_enc (dm := ctx.dm) (k := .uint) (by decide) (by rw [w.2.1]; decide)
+  · have := decodeIntVal_enc (dm := ctx.dm) (k := .uint) (by decide) (by rw [w.2.1]; decide)
       ((inRange_uint hd _).2 (natR hg))
     simp only [DataModel.sizeOf] at this
     simp only [enc, this, conc, StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure]
-  · have := decodeInt_enc (dm := ctx.dm) (k := .llong) (by decide) (by rw [w.2.2.1]; decide)
+  · have := decodeIntVal_enc (dm := ctx.dm) (k := .llong) (by decide) (by rw [w.2.2.1]; decide)
       ((inRange_llong hd _).2 hg)
     simp only [DataModel.sizeOf] at this
     simp only [enc, this, conc, StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure]
-  · have := decodeInt_enc (dm := ctx.dm) (k := .ullong) (by decide) (by rw [w.2.2.2]; decide)
+  · have := decodeIntVal_enc (dm := ctx.dm) (k := .ullong) (by decide) (by rw [w.2.2.2]; decide)
       ((inRange_ullong hd _).2 (natR hg))
     simp only [DataModel.sizeOf] at this
     simp only [enc, this, conc, StateT.bind, StateT.pure, bind, Except.bind, pure, Except.pure]
@@ -453,16 +459,16 @@ theorem okPar_size (hd : DmOk ctx.dm) {t : CType} (h : okPar t = true)
 theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
     (h : Rep ctx m0 fr ρ H m) {t : CType} {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (h0 : 0 < s) (h16 : s ≤ 16)
-    (hld : t = ldTy → s = 16) :
-    allocObject s s m = .error .outOfMemory ∨ ∃ id b m', allocObject s s m = .ok ((id, b), m') ∧
+    (hld : t = ldTy → s = 16) (init : List MemByte) :
+    allocObject s s init m = .error .outOfMemory ∨ ∃ id b m', allocObject s s init m = .ok ((id, b), m') ∧
       Rep ctx m0 fr (ρ ++ [⟨.alloc id, b⟩]) (H ++ [⟨t, none⟩]) m' := by
   unfold allocObject
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure]
-  rcases hm : m.alloc .object s s false with _ | ⟨m', id⟩
+  rcases hm : m.alloc .object s s false init with _ | ⟨m', id⟩
   · left; rfl
   · unfold Mem.alloc at hm
-    simp only [Nat.max_eq_left (show 1 ≤ s from h0), List.nil_append] at hm
+    simp only [Nat.max_eq_left (show 1 ≤ s from h0)] at hm
     split at hm
     · rename_i hf
       right
@@ -471,7 +477,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}
       simp only [set, MonadStateOf.set]
       generalize hb : m.place .object m.slots s s = b at *
       let a : Allocation := ⟨.object, b, s, true, false, false,
-        (List.replicate s MemByte.uninit).take s⟩
+        (init ++ List.replicate s MemByte.uninit).take s⟩
       have hself : (m.allocs ++ [a])[m.allocs.length]? = some a := by simp
       refine ⟨_, _, _, rfl, ?_⟩
       have hbase : ((m.allocs ++ [a])[m.allocs.length]!).base = b := by

@@ -274,7 +274,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
     rw [show Emit.trOp t.xlen (Emit.envOf t ctx c) (.mv d u) = Emit.mvTo (reg d) (reg u)
       from rfl, mvTo_spec _ _ (reg_ne_zero hd32 hdo) (by rw [hget u (by simp [Allocate.Op.uses])]; exact bits_lt _ _),
       hget u (by simp [Allocate.Op.uses])]
-  | toInt d u =>
+  | toInt d u bt =>
     simp only [Raw.Op.eval] at hv
     obtain ⟨hd32, hdo, -, hdt⟩ := hdst d rfl
     have hu32 := (hu u (by simp [Allocate.Op.uses])).1
@@ -286,7 +286,7 @@ theorem sim_regop (H : Hyp t ctx c) {a : Activation} {R : Raw.Regs} {stk : List 
       simp only [Sel.Op.dest, setDest_low hd32]
       refine sim_reg' H hrel hc rfl hdt he (mvTo_simple _ _)
         (mvTo_noMem _ _) (v := .int m) (by rw [← hR]; exact hrg.bnd u) ?_ _
-      rw [show Emit.trOp t.xlen (Emit.envOf t ctx c) (.toInt d u) = Emit.mvTo (reg d) (reg u)
+      rw [show Emit.trOp t.xlen (Emit.envOf t ctx c) (.toInt d u bt) = Emit.mvTo (reg d) (reg u)
         from rfl, mvTo_spec _ _ (reg_ne_zero hd32 hdo) (by rw [hget u (by simp [Allocate.Op.uses])]; exact bits_lt _ _),
         hget u (by simp [Allocate.Op.uses]), hR]
     | agg => rw [hR] at hv; cases hv

@@ -41,7 +41,7 @@ def lalloc (E : TypeEnv) : FMem → List CType → Option (FMem × List Pointer)
   | m, t :: ts =>
     match sizeAlign dm E t with
     | some (sz, a) =>
-      match m.alloc sz a with
+      match m.alloc sz a (Interp.readable t sz) with
       | some (m', id, base) => (lalloc E m' ts).map fun r => (r.1, ⟨.alloc id, base⟩ :: r.2)
       | none => none
     | none => none
