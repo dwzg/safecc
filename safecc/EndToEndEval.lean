@@ -377,25 +377,26 @@ runs `runSourceFast`. -/
   | error w => rfl
   | ok r => rfl
 
-/-- **If `runSource` says what a program returns, the executable does it**
-(§5.1.2.2.3), on both targets, 64-bit integers on RV32 and floating types
-included. Let `runSource` give the executable `o`, the value `v` and the
-memory `m'` for a source file. Then `v` is a value of `int`, and whatever the
-devices answer, the process that the executable makes, loaded as `s`, never
-fails, terminates with the exit status `v` and the accesses of `main` to
-devices as its trace, with no other, and does not run forever. Every
-hypothesis but that the machine has loaded the executable is a computation. -/
-theorem runSource_exit {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
+/-- **What `runSource` says of the program that is compiled**, the core
+program: the part of `runSource_exit` before the machine, for the theorems
+about other machines (the Sail model, `bridge/`). Let `runSource` give the
+executable `o`, the value `v` and the memory `m'`. Then `o` is what `compile`
+gives for a core program (`Front.forTarget`: on RV32 the one whose 64-bit
+integers are lowered); this program starts on the platform of `o`; and
+whatever the devices answer, it does not fail, terminates with the exit
+status `v` and the accesses of `m'` to volatile objects, with no other, and
+does not run forever. -/
+theorem runSource_core {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
     {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem} (ht : t ∈ Target.all)
-    (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
-    {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img)
-    (hs : EmitProof.Loads img s) :
-    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
-    let L := Rv.eflts ((o.cfg t).withInput I)
-    L.Safe s ∧
-      (∀ x tr, L.Terminates s x tr ↔
-        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
-      ¬ L.Diverges s := by
+    (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) :
+    ∃ (prog : Program) (ctx : Ctx Stmt) (m : Mem) (p : Pointer),
+      compile t prog ly = .ok o ∧
+      startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p) ∧
+      t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+        let L := cLTS (ctx.withInput I)
+        let s := ((.call mainType (.ptr p) [] [], m) : L.S)
+        L.Safe s ∧ (∀ x tr, L.Terminates s x tr ↔ x = v.toInt ∧ tr = m'.events.reverse) ∧
+          ¬ L.Diverges s := by
   unfold runSource at h
   split at h
   · cases h
@@ -431,10 +432,50 @@ theorem runSource_exit {t : Target} {path : String} {tu : Ast.TransUnit} {ly : L
   · cases h
   rename_i v' m2 hr
   cases h
-  refine driver_compile_exit_room_fp_eval ht hu (fun f hf => ?_) he hf (fun hch => ?_) h0 hc hst hp hs hi hst0 hr
-  · unfold mainOk at hmn
-    rw [hf] at hmn
-    simpa using hmn
-  · simpa [hch] using hw
+  obtain ⟨m1, h1, h2⟩ := evalProg_sound hr
+  obtain ⟨m1', h1', ctxR, mR, pR, hstR, hrun⟩ := driver_core_exit_room_st (st := fpStore fpFuel ctx0) ht hu
+    (fun f hf => by
+      unfold mainOk at hmn
+      rw [hf] at hmn
+      simpa using hmn) he hf (fun hch => by simpa [hch] using hw) h0 hc hst hi
+    fun c h I => by rw [hst0] at h; cases h; exact (fpStore_ok fpFuel ctx0).input I
+  obtain rfl : m1 = m1' := Except.ok.inj (h1.symm.trans h1')
+  obtain ⟨hv, hI⟩ := hrun v m' h2
+  refine ⟨_, ctxR, mR, pR, hc, hstR, hv, fun I => ?_⟩
+  obtain ⟨k, m2, hk, hev⟩ := hI I
+  rw [← hev]
+  exact cLTS_safe_of_runMain hk (Pipeline.startProgram_withInput (pf := Stk.stackPlatform o.pf o.top) I hstR)
+
+/-- **If `runSource` says what a program returns, the executable does it**
+(§5.1.2.2.3), on both targets, 64-bit integers on RV32 and floating types
+included. Let `runSource` give the executable `o`, the value `v` and the
+memory `m'` for a source file. Then `v` is a value of `int`, and whatever the
+devices answer, the process that the executable makes, loaded as `s`, never
+fails, terminates with the exit status `v` and the accesses of `main` to
+devices as its trace, with no other, and does not run forever. Every
+hypothesis but that the machine has loaded the executable is a computation. -/
+theorem runSource_exit {t : Target} {path : String} {tu : Ast.TransUnit} {ly : Layout}
+    {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem} (ht : t ∈ Target.all)
+    (h : runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
+    {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img)
+    (hs : EmitProof.Loads img s) :
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨prog, ctx, m, p, hc, hst, hv, hrun⟩ := runSource_core ht h
+  refine ⟨hv, fun I => ?_⟩
+  obtain ⟨hsafe, hterm, hdiv⟩ := hrun I
+  obtain ⟨hS, hT, hD, -⟩ := compile_correct_input ht hc hst hp hs I hsafe
+  refine ⟨hS, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
+  rw [hT y tr]
+  constructor
+  · rintro ⟨tr0, h1, rfl⟩
+    obtain ⟨rfl, rfl⟩ := (hterm y tr0).mp h1
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨_, (hterm _ _).mpr ⟨rfl, rfl⟩, rfl⟩
 
 end safecc.Front.Sem
