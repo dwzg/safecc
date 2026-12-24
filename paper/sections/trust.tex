@@ -97,6 +97,11 @@ script & Meta code, unverified. Each has planted faults that it must
   interpreter and by gcc's sanitizers; constraint violations must be
   rejected by safecc, gcc and clang. The passes are also run, one by
   one, against the interpreter.
+\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): two
+  generators, one for integers of mixed widths and one for assignments to
+  bit-fields, whose programs must agree with GCC or Clang in the interpreter and
+  as executables. The second was written after the fault of
+  \cref{sec:notfound}, which it finds in one program of eight.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
