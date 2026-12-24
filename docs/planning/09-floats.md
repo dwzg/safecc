@@ -215,7 +215,8 @@ null for that, in every program. The conversions to integer types divide by
 zero where the type does not have the value (`Elab.arithConvC`,
 `Front.Fp.fp_checked`), in every program too: the behaviour is undefined
 there, so the plain compiler is free to, and there is one set of functions
-and one proof. It costs two comparisons and a division in each conversion.
+and one proof. It costs a test of the sign, a comparison and a division in
+each conversion, in two more calls.
 The functions for `long double` are not in the profile.
 
 ## What the fragment will cover
