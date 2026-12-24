@@ -35,8 +35,8 @@ theorem relProgram_ok {loose : Bool} {dm : DataModel} {p q : Program} (h : relPr
     refine ⟨T, hT, h5.1, fun x hx => ?_⟩
     have := h5.2 x hx
     simp only [relF, Bool.and_eq_true, decide_eq_true_eq] at this
-    obtain ⟨⟨h6, h7, h8, h9⟩, h10⟩ := this
-    exact ⟨h6, h7, h8, h9, relS_sound _ _ _ h10⟩
+    obtain ⟨⟨⟨h6, h7, h8, h9⟩, h11⟩, h10⟩ := this
+    exact ⟨h6, h7, h8, h9, h11, relS_sound _ _ _ h10⟩
   · cases h5
 
 theorem names_rel {loose : Bool} {dm : DataModel} {T : TypeEnv} {main : Ident} {G : Scope} :
@@ -220,6 +220,72 @@ theorem startup_paged {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs
     (fun hm hal => (Mem.alloc_extends hal).paged hm) (fun hm hst => (Mem.storeBytes_extends hst).paged hm)
     (fun id hm q hq => hm q (by rw [safecc.Compiler.SelStart.places_readOnly] at hq; exact hq)) h
 
+/-- Two objects of static storage duration with different names are two
+allocations (§6.2.4p3). -/
+theorem startup_sep {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs : List GlobalVar}
+    {fs : List Ident} {pf : Platform} {r : Startup} (h : startup dm xlen cs gs fs pf = .ok r) :
+    ∀ x y p q, x ≠ y → r.globals.lookup x = some p → r.globals.lookup y = some q → p.prov ≠ q.prov := by
+  unfold startup at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i E hE
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i v1 hv1
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  dsimp only
+  let P : Mem × List (Ident × Pointer) × List (Ident × AllocId) → Prop := fun s =>
+    (∀ x p, s.2.1.lookup x = some p → ∃ id, p.prov = .alloc id ∧ id < s.1.allocs.length) ∧
+    ∀ x y p q, x ≠ y → s.2.1.lookup x = some p → s.2.1.lookup y = some q → p.prov ≠ q.prov
+  have g1 : P v1 := by
+    refine safecc.Compiler.RegStart.forIn_inv gs P (fun g s r hs hf => ?_) _ _
+      (show P _ from ⟨fun x p h => (by cases h), fun x y p q _ h => (by cases h)⟩) hv1
+    split at hf
+    · split at hf
+      · rename_i m' id hal
+        cases hf
+        obtain ⟨hid, a, hm', -⟩ := safecc.Safe.alloc_last hal
+        obtain ⟨h1, h2⟩ := hs
+        have hl : m'.allocs.length = s.1.allocs.length + 1 := by rw [hm']; simp
+        have hold : ∀ x p, s.2.1.lookup x = some p → p.prov ≠ .alloc id := fun x p h e => by
+          obtain ⟨id', h3, h4⟩ := h1 x p h
+          rw [h3] at e
+          cases e
+          exact absurd h4 (by rw [hid]; exact Nat.lt_irrefl _)
+        refine ⟨fun x p h => ?_, fun x y p q hne hx hy => ?_⟩
+        · have h : List.lookup x ((g.name, _) :: s.2.1) = some p := h
+          simp only [List.lookup] at h
+          split at h
+          · cases h
+            exact ⟨id, rfl, show id < m'.allocs.length by rw [hl, hid]; exact Nat.lt_succ_self _⟩
+          · obtain ⟨id', h3, h4⟩ := h1 x p h
+            exact ⟨id', h3, show id' < m'.allocs.length by rw [hl]; exact Nat.lt_succ_of_lt h4⟩
+        · have hx : List.lookup x ((g.name, _) :: s.2.1) = some p := hx
+          have hy : List.lookup y ((g.name, _) :: s.2.1) = some q := hy
+          simp only [List.lookup] at hx hy
+          split at hx
+          · rename_i hxg
+            cases hx
+            split at hy
+            · rename_i hyg
+              exact absurd ((beq_iff_eq.1 hxg).trans (beq_iff_eq.1 hyg).symm) hne
+            · exact (hold y q hy).symm
+          · split at hy
+            · cases hy; exact hold x p hx
+            · exact h2 x y p q hne hx hy
+      · cases hf
+    · cases hf
+  exact g1.2
+
 /-- **The two programs start alike** (§5.1.2): with the same memory, and in
 contexts that differ in the functions only, which are related. -/
 theorem startProgram_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
@@ -270,7 +336,8 @@ theorem startProgram_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loo
           exact sizeAlign_posE (safecc.Front.Sem.psane_target ht).1 hTp t' h1
         have h1 := startup_objs hz hsu
         exact ⟨fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3),
-          fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3), startup_paged hsu⟩
+          fun x t' p h2 h3 => h1 x t' p h2 (by simpa using h3), startup_paged hsu, ⟨rfl, rfl⟩,
+          fun p' q' h2 h3 => startup_sep hsu _ _ _ _ (by decide) h2 h3⟩
 
 /-- **`main` in the program with checks** (§5.1.2.2.3): when `main` returns
 `v` with the memory `m'` in the program `q`, and `p` is `q` with checks put

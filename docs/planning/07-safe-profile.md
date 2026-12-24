@@ -10,7 +10,9 @@ takes: with it the theorem has no hypothesis on the execution left.
 Stage 11 is counted pointers: a parameter declared with
 `__counted_by(n)` points to the first of `n` elements, and its
 subscripts are checked against `n`. Later stages have a section each;
-stage 31 is floating types.
+stage 31 is floating types. Stage 32 connects the checked program with the C
+source, stage 33 takes the last differences between the two programs out, and
+stage 34 is arrays passed from an element on.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -379,7 +381,9 @@ Since stage 8 the operand of `&` is checked the same way: `&a[i]` is
 elaborated for the profile with a checked index, and the check takes it
 as the address of an element only so. In C `&a[n]` is the pointer one
 past the last element (§6.5.3.2p3, §6.5.6p8); a pointer of the profile
-points to an object, so there the program ends with status 134.
+points to an object. Where `n` is a constant the check rejects the program,
+or takes the pointer where nothing is accessed through it (stage 34);
+otherwise the program ends with status 134.
 
 The cost is three checked operations for each subscript. A cheaper
 check, and leaving it out where the index is known to be in range, are
@@ -390,29 +394,14 @@ touch the profile.
 
 The bytes of a bit-field are stored one after the other, and the first store
 may change what the lvalue reads: in `v[v[0].f].f = 257` the index. The
-structure is determined once (§6.5.16p3, §6.5.16.2p3). Outside the profile the
-elaborator keeps the address of the bit-field in an object of its own; the
-check takes no pointer that an expression assigns, and no object of type
-`void *`. For the profile the elaborator (`bitAssign`, `St.guard`)
-* evaluates the lvalue again for each byte if it reads only objects of integer
-  or pointer type that have a name (`stableLv`): in a program of the profile no
-  bit-field is part of one. A pointer to a structure points to a structure
-  (no other conversion is taken), a union has no pointers, and an integer
-  object with a name is no part of another object;
-* keeps every other integer that the lvalue reads, one from a member, an
-  element or a bit-field, in an integer object of its own first
-  (`keepReads`), so that the first case applies. The checks of indices stay
-  where they are, on the values kept.
-
-An index with a side effect (`v[i++].f = 1`) is not in the profile: the
-elaborator falls back to the address. A bit-field of more than one byte that is
-read through a parameter (`p->f`) is read without an object for the address,
-as the check of the pointer has no effect. The check relies on none of this for
-the absence of undefined behaviour; that the program means what the source
-means is tested (`tests/Run/safe/bit_elements.c`, `bit_union.c`,
-`tests/Random/gen_safe.py`), as for the rest of the elaborator's output for the
-profile. Until 2026-12-24 the lvalue was always evaluated again, which was
-wrong for an index in the bit-field's own bytes.
+structure is determined once (§6.5.16p3, §6.5.16.2p3). Until 2026-12-23 the
+lvalue was evaluated again for each byte, which was wrong for an index in the
+bit-field's own bytes. After that the elaborator kept the integers it reads
+from parts of objects, for the profile only. Since stage 33 the profile does
+as the plain program: the address of the bit-field is kept in an object of the
+elaborator. A bit-field of more than one byte that is read through a parameter
+(`p->f`) is read without an object for the address, as the check of the pointer
+has no effect (`Elab.guardFree`).
 
 ## Counted pointers (stage 11)
 
@@ -1324,10 +1313,10 @@ null pointer (stage 17); the check finds that they are out-parameters
   and with the same limits: for the program elaborated without the checks
   of indices and pointers (stage 32 is about the one with them), and on RV32
   without 64-bit integers, so without operations on floating types.
-- **Not in the profile**: an assignment operator with a floating operand
-  whose left side has an effect or calls a function, `a[i++] += 1.5` or
-  `v[(int)x] *= 2`: the elaborator keeps the address of the object, and the
-  profile takes no pointer that an expression assigns.
+- **An assignment operator** with a floating operand whose left side has an
+  effect or calls a function, `a[i++] += 1.5` or `v[(int)x] *= 2`: the
+  elaborator keeps the address of the object, which the profile takes since
+  stage 33.
 - **`long double`** is not in the profile. Its functions reach the halves
   of a value through a pointer converted to `unsigned long long *`, and
   they change numbers of two words through pointers that are not
@@ -1353,8 +1342,8 @@ programs `--run-surface` gives a value and `--safe` ends with status 134:
 1. `int m[2][3]; m[0][3]`. The surface semantics bounds pointer arithmetic
    by the whole object, so this is `m[1][0]`. In C it is undefined (§6.5.6p8:
    the array is `m[0]`; J.2 names this example), and the check knows it.
-2. `f(&a[4])` for `int a[4]`: the address of one past the end is C
-   (§6.5.6p8, §6.5.3.2p3), but the profile does not take it (stage 4).
+2. `f(&a[i])` for `int a[4]` and `i` equal to 4: the address of one past the
+   end is C (§6.5.6p8, §6.5.3.2p3), but the profile does not take it (stage 4).
 3. `f(a, 1)` for `f(const int *__counted_by(n) p, int n)` that reads `p[1]`:
    the annotation is no part of C and has no meaning in the semantics.
 4. `&p->b` for a null pointer `p`: undefined in C (§6.5.3.2p4), an address
@@ -1405,6 +1394,7 @@ to know of a subexpression depends on where it stands, so it has *modes*
 | `dp` | are the same pointer, or the checked one stops and nothing can be accessed through the other |
 | `ix` | have the same number, in types that may differ: an index |
 | `cv` | the checked one has the number of the other, or a negative number if the type of the check cannot represent it |
+| `pl` | assign the object for an address (stage 33) the same pointer, or the checked one stops and nothing can be accessed through the other's |
 | `tr` | are both zero or both not (§6.8.4.1p2): a pointer `p` and `p != 0` |
 
 A check has a rule at the mode where it is put: `((i << 0) + c) - c` is
@@ -1457,37 +1447,27 @@ two theorems the program has, or that it has none. The trace of a run that a
 check ends is not described: that it is a beginning of the accesses of `main`
 would need the memory at the error, which the interpreter does not give.
 
-Of the 95 programs of `tests/Run/safe` in the profile on RV64 86 are related,
-and 59 have only sure checks; on RV32 it is 85 and 58 of 94. The two programs of
+Of the 97 programs of `tests/Run/safe` in the profile on RV64 94 are related,
+and 62 have only sure checks; on RV32 it is 93 and 61 of 96. (Before stage 33 it
+was 86 and 59 of 95, and 85 and 58 of 94.) The two programs of
 `tests/Heldout` in the profile are related, and have a check that is not sure.
 
 ### What is left out
 
 `relProgram` compares programs that declare the same objects. The profile
-elaborates some constructs with other objects, and for a program with one of
-these the comparison fails:
-
-- an assignment to a bit-field that a pointer or a subscript designates,
-  `p->f = 1` or `a[i].f = 1`. The plain program keeps the address of its bytes in
-  an object of the elaborator (`.place`); in the profile the lvalue is
-  evaluated again for each byte, since the check takes no pointer that an
-  expression assigns (`bitAssign`, `keepReads`). That this is the same rests on
-  what the profile knows of pointers (no pointer points to the object that `p`
-  is), so a rule for it needs more than the form of the two expressions, and a
-  relation of memories that differ in that object. A bit-field of a declared
-  object, `x.f = 1`, is stored alike in both, and reading is, too;
-- a member of the structure that a function returns, `f().b` (`tempMember`);
-- `x++` and `x--` on an object of floating type: the plain program keeps the
-  old value in an object of the elaborator, the one for the profile in a
-  temporary object (`fpAssignOp`).
-
-The first is the largest gap: a driver that sets the bits of a structure
-through a pointer to it has no theorem from the source.
+elaborates one construct with another object, and for a program with it the
+comparison fails: a member of the structure that a function returns, `f().b`
+(`tempMember`). Until stage 33 so it was for bit-fields that a pointer or a
+subscript designates and for some assignments to floating objects.
 
 The comparison fails too where a count of a character type is passed from an
 object: a value of a character type can carry a byte of another object, and
-the check takes only the number. And the theorems are about one file: the
-surface semantics is of one translation unit.
+the check takes only the number. An argument for a count that is an integer
+constant expression (`f(a, sizeof a / sizeof *a)`, §6.6p6) is a constant in the
+program with checks; the comparison evaluates the other one (`constVal?`).
+
+And the theorems are about one file: the surface semantics is of one
+translation unit.
 
 ## Bit-fields through pointers and subscripts (stage 33)
 
@@ -1500,9 +1480,9 @@ bytes in an object of the elaborator:
 
 The profile did not take `.place`, a pointer that an expression assigns, so
 with `--safe` the lvalue was evaluated again for each byte, and the integers
-it reads from parts of objects were kept (`keepReads`). The two programs then
-declare different objects and `relProgram` rejects them (stage 32). There were
-three ways to close that:
+it reads from parts of objects were kept in temporary objects. The two programs
+then declare different objects and `relProgram` rejects them (stage 32). There
+were three ways to close that:
 
 - **The plain program evaluates the lvalue again too.** Then the two
   programs have one form. But that it is right rests on §6.5p7: no store to a
@@ -1521,18 +1501,38 @@ three ways to close that:
   instead of proving it harmless.
 
 **The check.** A static object of type `void *` without an initialiser is an
-*address object* (`Var.adr`). The program has none (a `void *` is not in the
-profile), so it is the elaborator's. An expression may name it in two places only:
+*address object* (`Var.adr`): the elaborator's. (The program may declare one
+too, but no rule lets it use it.) An expression may name it in two places only:
 
-- `(P = l, e)`, with `l` an lvalue of an array that the check takes
-  (`chkLv`). In `e` the entry of `P` has the place that `l` designates
-  (`Place`); after `e` it has none;
+- `(P = &l, e)`, or with an array converted to a pointer (§6.3.2.1p3), with `l`
+  an lvalue that the check takes (`chkLv`) or an integer object
+  (`Scope.varAdr`). In `e` the entry of `P` has the place that `l` designates
+  (`Place`, `Adr.held`); after `e` it has none (`Adr.free`);
 - `*P` in `e`: the place the entry has.
 
+So `l` is evaluated once, also where it has a side effect: `v[i++].f = 300` is in
+the profile now, and in the plain program, which kept such an address in a
+temporary object, it is elaborated the same way (`bitPlace`, `stepFree`). Not
+where `l` has an assignment that needs one of the elaborator's objects itself,
+as `v[w.f = 1].f = 2`: the right operand is kept in `.scratch` while `l` is
+evaluated. There, and where `l` calls a function, the address is in a temporary
+object still, which the profile does not take.
+
 The entry for `P` is no other object: no name finds it (`Scope.find`), so no
-rule reads or assigns it otherwise. A call in `e` is rejected, since the
-objects of static storage duration are not as a function has to find them
-(`Scope.globsOk`), and so is another assignment of `P` in `e`.
+rule reads or assigns it otherwise. Another assignment of `P` in `e` is
+rejected, and so is a call of a function that may assign `P` too.
+
+**Quiet functions.** Some calls in `e` cannot be avoided: the operators on
+floating types are calls (stage 31), and on RV32 those on 64-bit integers
+(`Front.Wide`), also of the elaborator's `unsigned long long` object. So the
+check looks for functions that leave `P` alone (`quietOf`): those that
+compute an operator of the source (`__safecc_...`) and pass the check in a
+scope where `P` is out of reach (`Adr.lock`), with only each other to call. One
+that has no parameter of pointer type may be called in `e` (`Sig.quiet`).
+
+**Floating types.** With that the profile elaborates every assignment to an
+object of floating type as the plain program does, too (`fpAssignOp`): `x++`
+keeps the old value in `.scratch`, and `a[i++] += 1.5` the address in `.place`.
 
 **The proof.** An expression changes no object of pointer type (`Frame.ptr`),
 which is what keeps the objects that lvalues start from; `P` is the one
@@ -1544,10 +1544,62 @@ the check follows (`Typing.hide`): `P` has type `void`, so nothing changes it,
 and the typing has the address it holds with the place (`Typing.adr`). The
 invariant of a scope says that this address is that place
 (`Good.adr`), which every computation keeps, as `RootPtr` stays true from
-the evaluation of an lvalue to the store through it.
+the evaluation of an lvalue to the store through it. A quiet function is
+checked with `void` for `P` as well, so the theorem for it is the one for all
+functions, applied to the program of the quiet functions alone
+(`quietOK_of`): it changes no object that has that type, so it leaves `P`.
 
-**Sequencing** (`seqProg`) looks at the source's lvalue: `(P = l, e)` is
-`e` with `l` for `*P` there.
+**The comparison** relates the two programs with the rules it had, but its
+checks were not sure (stage 32): `p->f` is elaborated as the bytes of an array,
+`decay(p->[bytes]) + i`, and where `p` is a null pointer the plain program goes on
+until it accesses them. So the mode `dp` now has a distance too, as `dl`, which a
+conversion of an array and an addition of a constant that is not negative keep
+(`Dead.ptrAdd`). And in `(P = &l, e)` the check in `l` is sure if `e` cannot be
+evaluated without an access through `P` before anything else but the
+elaborator's `.scratch` is assigned (`usesPl`, `usesPl_ne`), which is so for every
+assignment the elaborator writes. For that the simulation knows that `P` and
+`.scratch` are two objects (`startup_sep`) and that no function has an object
+of these names (`ownFree`). So a driver that sets the bits of a structure through
+a pointer has the second theorem: its executable ends with the value of the
+source.
+
+**Sequencing** (`seqProg`) looks at the source's lvalue: in `(P = &l, e)` the
+steps in `e` read and store the object that `l` designates (`skel`), and the
+value computations and side effects of `l` are those of one operand, unsequenced
+with the right one (`unplace`). So `g[i++].a = i` is rejected (§6.5p2), and
+`g[i++].a = 1` is not.
+
+## Arrays from an element on, and one past the end (stage 34)
+
+`f(&a[4], 0)` for `int a[4]` is C: the pointer one past the last element
+(§6.5.3.2p3, §6.5.6p8), and no element. The profile ended such a program with
+status 134, and did not take `sum(a + 1, 3)` at all, the elements from one on.
+
+- **The check** (`tailPlace`, `decayPlace`) takes `a + K` and `&a[K]`, with an
+  array `a` and a constant `K` from 0 to its number of elements `n`, as the
+  argument for a parameter declared with `__counted_by` whose count is a constant
+  that is at most `n - K`. So `K` may be `n` where the count is 0: the function
+  accesses nothing through the pointer, since every subscript is checked
+  against the count.
+- **The elaborator** leaves the constant `n` in `&a[n]` as it is
+  (`onePast`), as it does a smaller one, and makes a constant of an integer
+  constant expression (§6.6p6) that is an index, a count or `K`
+  (`guardIndex`, `elabCounted`, `constTail`).
+- **What is rejected.** Any other use of a constant pointer one past the end,
+  as an argument for a pointer to one object, to assign it or to compare it,
+  gets a message at compile time instead of status 134 when the program runs.
+  Where the index is not a constant, the program still ends there.
+- **The proof** (`sound_tail`): a counted parameter needs a pointer that is
+  below the end of the address space and aligned for its type, and an object
+  only for the indices below the count (stage 22). The pointer one past the
+  end has the first two, because the array lies in an object that has them and
+  the size of an element is a multiple of its alignment (`Wf.arr`).
+
+**Left out**: a count that is not a constant with such a pointer, `f(a + 1, n)`;
+a pointer held in an object to an array or to its end, so
+`for (; p != end; p++)`: the profile has no pointer that moves. For that the
+state of the check would need a pair of an array and a position, and the loop an
+invariant.
 
 ## The proof
 

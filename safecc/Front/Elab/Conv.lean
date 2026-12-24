@@ -268,71 +268,39 @@ def fixedLv : Expr → Bool
   | .ptrAdd _ a b => fixedLv a && fixedLv b
   | _ => false
 
-/-- For the safe profile: whether a core expression has no effects (a comma
-operator is one that checks a pointer, `nullGuard`), and, but with `reads`,
-reads only objects of integer or pointer type that have a name. In the profile
-a pointer to a structure points to a structure, and a pointer is part of none,
-so that such an object is never in the bytes of a bit-field, and the
-expression gives the same whatever is stored in one. -/
-def stableLv (reads : Bool) : Expr → Bool
-  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ | .load (.int _) (.var _) | .load (.pointer ..) (.var _) =>
-    true
-  | .load _ e => reads && stableLv reads e
-  | .deref e | .member e _ _ _ | .addrOf e | .decay e | .unop _ _ e | .lnot e | .cast _ _ e => stableLv reads e
+/-- For the safe profile: as `effectFree`, but a comma operator may be in the
+expression, that checks a pointer (`nullGuard`). -/
+def guardFree : Expr → Bool
+  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ => true
+  | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e
+  | .cast _ _ e => guardFree e
   | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
-  | .logAnd a b | .logOr a b | .comma a b => stableLv reads a && stableLv reads b
-  | .cond c a b => stableLv reads c && stableLv reads a && stableLv reads b
+  | .logAnd a b | .logOr a b | .comma a b => guardFree a && guardFree b
+  | .cond c a b => guardFree c && guardFree a && guardFree b
   | _ => false
 
-/-- The kind of the value of a core expression of integer type, as its form
-says it. -/
-def coreKind : Expr → Option IntKind
-  | .intConst k _ | .load (.int k) _ | .unop _ k _ | .cast _ (.int k) _ | .binop _ k _ _ => some k
-  | .lnot _ | .cmp .. | .ptrCmp .. | .logAnd .. | .logOr .. => some .int
-  | .cond _ a _ | .comma _ a => coreKind a
-  | _ => none
-
-/-- For the safe profile: the core lvalue `e` with each integer that it reads
-from a part of an object, as the index in `v[v[0].f].f`, kept in a temporary
-object of its own, and the assignments that do that, to be evaluated first in
-their order. Of `&&`, `||` and `?:`, whose operands are not all evaluated
-(§6.5.13p4, §6.5.14p4, §6.5.15p4), the value is kept, if they have no effects. -/
-def keepReads : Expr → E (List Expr × Expr)
-  | .load (.int k) (.var x) => return ([], .load (.int k) (.var x))
-  | .load (.int k) e => do
-    let (ps, e) ← keepReads e
-    let c ← tempVar (.int k)
-    return (ps ++ [.assign (.int k) (.var c) (.load (.int k) e)], .load (.int k) (.var c))
-  | .deref e => do let (ps, e) ← keepReads e; return (ps, .deref e)
-  | .member e k t f => do let (ps, e) ← keepReads e; return (ps, .member e k t f)
-  | .addrOf e => do let (ps, e) ← keepReads e; return (ps, .addrOf e)
-  | .decay e => do let (ps, e) ← keepReads e; return (ps, .decay e)
-  | .unop o k e => do let (ps, e) ← keepReads e; return (ps, .unop o k e)
-  | .lnot e => do let (ps, e) ← keepReads e; return (ps, .lnot e)
-  | .cast a b e => do let (ps, e) ← keepReads e; return (ps, .cast a b e)
-  | .binop o k a b => do
-    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .binop o k a b)
-  | .cmp o k a b => do
-    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .cmp o k a b)
-  | .ptrCmp o a b => do
-    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .ptrCmp o a b)
-  | .ptrAdd t a b => do
-    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .ptrAdd t a b)
-  | .ptrDiff t a b => do
-    let (ps, a) ← keepReads a; let (qs, b) ← keepReads b; return (ps ++ qs, .ptrDiff t a b)
-  | e => do
-    match stableLv false e, stableLv true e, coreKind e with
-    | false, true, some k =>
-      let c ← tempVar (.int k)
-      return ([.assign (.int k) (.var c) e], .load (.int k) (.var c))
-    | _, _, _ => return ([], e)
+/-- As `guardFree`, but there may be `x++`, `x += e` and the like in the
+expression, on objects of integer or pointer type that are no bit-fields. So
+evaluating it calls no function and uses none of the elaborator's objects: an
+assignment to a bit-field may keep the right operand in one of them
+(`scratchVar`) before. -/
+def stepFree : Expr → Bool
+  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ => true
+  | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e
+  | .cast _ _ e => stepFree e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
+  | .logAnd a b | .logOr a b | .comma a b | .assignOp _ _ _ _ a b | .ptrAssignAdd _ _ a b =>
+    stepFree a && stepFree b
+  | .cond c a b => stepFree c && stepFree a && stepFree b
+  | _ => false
 
 /-- The elaborator's object for an address (`placeName`), if the unit has it,
 for an assignment to the bit-field `l` that asks for it (`place`): one whose
 structure or union is found through objects that it may change, without
-effects. -/
-def bitPlace (l : EV) (place : Bool) : E (Option Ident) :=
-  if place && effectFree l.e && !l.volatile then do
+effects, but for the check of a pointer in the safe profile (`guardFree`), or
+with those of `x++` and the like (`stepFree`). -/
+def bitPlace (l : EV) (place : Bool) : E (Option Ident) := do
+  if place && (effectFree l.e || stepFree l.e) && !l.volatile then
     match ← lookupId placeName with
     | some (.var c _ _) => pure (some c)
     | _ => pure none
@@ -404,7 +372,7 @@ def rval (v : EV) : E EV := do
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
     -- the lvalue has no effects, and nothing is stored between its evaluations
-    else if (profile% (← get)) && stableLv true v.e then
+    else if (profile% (← get)) && guardFree v.e then
       let byte (i : Nat) : Expr := elemLv dm uc v.e i
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
@@ -1250,7 +1218,10 @@ def guardIndex (len : Nat) (i : EV) : E EV := do
   match i.t with
   | .int ki =>
     let pd := ptrdiffKind dm
-    -- a constant inside the array needs no check
+    -- a constant (§6.6p6) inside the array needs no check
+    let i ← (match ← intConstOf i with
+      | some v => pure (if dm.inRange ki v then { i with e := .intConst ki v } else i)
+      | none => pure i)
     if let .intConst _ v := i.e then
       if 0 ≤ v ∧ v < len ∧ dm.inRange pd v then return { e := .intConst pd v, t := .int pd }
     let k := if dm.sizeOf ki ≤ dm.sizeOf pd then pd else .llong
@@ -1260,6 +1231,39 @@ def guardIndex (len : Nat) (i : EV) : E EV := do
                (.intConst k c)) (.intConst k c),
              t := .int k }
   | _ => return i
+
+/-- For the safe profile: an argument `a + K` for a parameter declared with
+`__counted_by`, `a` an array and `K` an integer constant expression (§6.6p6,
+§6.5.6p8), with `K` as a constant. -/
+def constTail : Expr → E Expr
+  | .cast s d e => do return .cast s d (← constTail e)
+  | .ptrAdd t (.decay l) n => do
+    let pd := ptrdiffKind (← get).dm
+    match ← cval n with
+    | some (.int _ v) =>
+      return .ptrAdd t (.decay l) (if (← get).dm.inRange pd v then .intConst pd v else n)
+    | _ => return .ptrAdd t (.decay l) n
+  | e => return e
+
+/-- For the safe profile: `a[i]` as the operand of `&` (§6.5.3.2p3), where
+`i` is a constant that is the number of elements of the array `a`: the
+pointer one past the last element (§6.5.6p8) is no index out of range, and
+the constant stays as it is. The check of the profile takes such a pointer
+where nothing is accessed through it (`safecc.Safe.tailPlace`), or rejects the
+program. Any other `e` stays, with the index checked (`guardIndex`). -/
+def onePast (dm : DataModel) (e : Expr) : Expr :=
+  let past (t : CType) (p i : Expr) (v c : Int) : Expr :=
+    if 0 < v ∧ dm.inRange (ptrdiffKind dm) v ∧ v + c = dm.maxValue (ptrdiffKind dm) + 1 then
+      .deref (.ptrAdd t p (.intConst (ptrdiffKind dm) v))
+    else .deref (.ptrAdd t p i)
+  match e with
+  | .deref (.ptrAdd t p (.binop .sub k (.binop .add k1 (.binop .shl k2 (.intConst k3 v) z) c1) (.intConst k4 c))) =>
+    past t p (.binop .sub k (.binop .add k1 (.binop .shl k2 (.intConst k3 v) z) c1) (.intConst k4 c)) v c
+  | .deref (.ptrAdd t p (.binop .sub k (.binop .add k1 (.binop .shl k2 (.cast s d (.intConst k3 v)) z) c1)
+      (.intConst k4 c))) =>
+    past t p (.binop .sub k (.binop .add k1 (.binop .shl k2 (.cast s d (.intConst k3 v)) z) c1)
+      (.intConst k4 c)) v c
+  | e => e
 
 /-- The value `i` checked against the parameter `cn` of type `kn`, which
 says how many elements a parameter declared with `__counted_by` points
@@ -1406,10 +1410,7 @@ value the bit-field has. `l` is evaluated once (§6.5.16p3, §6.5.16.2p3): its
 bytes are read and stored one after the other, and a store may change an
 object that `l` reads, as `v[0].f` in `v[v[0].f].f = 257`. The address of its
 bytes is kept in the object `place` of the elaborator (`bitPlace`), or else in
-a temporary object, unless it is fixed (`fixedLv`). The safe profile takes no
-pointer that an expression assigns: for it the integers that `l` reads from
-parts of objects are kept instead (`keepReads`), and `l` is evaluated again
-for each byte, if nothing else it reads can change (`stableLv`). `stash` is evaluated
+a temporary object, unless it is fixed (`fixedLv`). `stash` is evaluated
 before the bit-field is read: the right operand, kept for `new`; with `place`
 it is evaluated before `l` too, as the right operand may have an assignment
 that uses the same object (the operands are unsequenced, §6.5.16p3). The
@@ -1433,13 +1434,8 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
     | none =>
       if fixedLv l.e then pure (stash.toList, l.e)
       else do
-        let whole : E (List Expr × Expr) := do
-          let c ← tempVar pt
-          pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
-        if (profile% (← get)) && !l.volatile then
-          let (ps, lv) ← keepReads l.e
-          if stableLv false lv then pure (ps ++ stash.toList, lv) else whole
-        else whole
+        let c ← tempVar pt
+        pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
     : E (List Expr × Expr))
   let mut pre : List Expr := pre0
   let byte : Nat → Expr := fun i => elemLv dm uc lv i
@@ -1678,22 +1674,30 @@ def fpPlaceOp (op : DataModel.ArithOp) (post before : Bool) (l r : EV) : E (Opti
 after `r`, with no call of a function of the source in between, so that it
 designates one object; the elaborator does not do so for one with a volatile
 access (`effectFree`). Otherwise the address of `l` is kept in the elaborator's
-object for it (`fpPlaceOp`). Where neither will do, as in the safe profile,
-which does not have these objects, the address and the values are kept in
-temporary ones. -/
-def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWay) : E EV := do
+object for it (`fpPlaceOp`). Where neither will do, as for a `long double` in
+the safe profile, which does not have the object for one, the address and the
+values are kept in temporary ones. `place` is as for `bitPlace`. -/
+def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWay) (place : Bool) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then
     let (stash, r) ← keepRhs r
-    return ← bitAssign l (new r) post (stash := stash)
+    return ← bitAssign l (new r) post (place := ← bitPlace l place) (stash := stash)
   if l.volatile then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
-  -- not for the safe profile, which does not have the elaborator's objects for
-  -- an address and for a `long double`, nor an assignment to one within an
-  -- operand of a call
   if !(profile% (← get)) then
     if way == .twice && effectFree l.e then
+      let dm := (← get).dm
+      let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
+      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
+      if let some (st, body) ← fpUpdate op post fk l.t l.e y then
+        return { e := afterPre st body, t := l.t }
+    else if way != .none then
+      if let some e ← fpPlaceOp op post (way == .before) l r then return e
+  else
+    -- the same for the safe profile, where an lvalue without side effects may
+    -- check a pointer (`nullGuard`)
+    if way == .twice && (effectFree l.e || guardFree l.e) then
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
       let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
@@ -1705,7 +1709,7 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
   -- (for the safe profile, also one that only checks a pointer, `nullGuard`)
   let (pre, lv) ← (if effectFree l.e then pure (none, l.e)
     else do
-      if (profile% (← get)) && stableLv true l.e then return (none, l.e)
+      if (profile% (← get)) && guardFree l.e then return (none, l.e)
       onceLv l : E (Option Expr × Expr))
   let cur ← rval { e := lv, t := l.t, lv := true }
   let body ← (if post then do
@@ -1733,7 +1737,7 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
   let dm := (← get).dm
   if isFloat l.t || (isInt l.t && isFloat r.t) then
     -- the right operand of `++` and `--` is the constant 1 (§6.5.3.1p2)
-    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } way
+    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } way place
   match l.t with
   | .int lk =>
     if l.bits.isSome then

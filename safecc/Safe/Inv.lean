@@ -481,15 +481,16 @@ says nothing of it: an expression may assign it (`Frame`). -/
 def adrTy : CType := .array (.int .uchar) (dm.sizeofPointer + 1)
 
 /-- The elaborator's object for an address (`Var.adr`): it has room for a
-pointer. If the check knows what it holds, the address of the subobject
-`r`, it is the one of the typing (`Typing.adr`), and the typing has `void`
+pointer. If it holds the address of the subobject `r`, that is the one of
+the typing (`Typing.adr`), and the typing has `void`
 for the object, so that nothing changes it (`Frame.ptr`), as for a count
-(`Var.gty`). -/
-def AdrSlot (Θ : Typing) (m : Mem) (h : Option Place) (id : AllocId) (p : Pointer) : Prop :=
+(`Var.gty`); so it has in a function that is called then (`Adr.lock`). -/
+def AdrSlot (Θ : Typing) (m : Mem) (h : Adr) (id : AllocId) (p : Pointer) : Prop :=
   CellP dm m id p ∧
     match h with
-    | none => Θ id = adrTy dm
-    | some r => Θ id = .void ∧ ∃ q, Θ.adr = some (r, q) ∧ HoldsP dm m id q
+    | .free => Θ id = adrTy dm
+    | .held r => Θ id = .void ∧ ∃ q, Θ.adr = some (r, q) ∧ HoldsP dm m id q
+    | .lock => Θ id = .void
 
 /-- The object of an entry of a scope: one of the program (`Slot`), or the
 elaborator's object for an address (`AdrSlot`). -/
@@ -1395,15 +1396,15 @@ theorem Ent.of_slot {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Slot d
     (ha : v.adr = none) : Ent dm tenv Θ n m v id p := by
   unfold Ent; rw [ha]; exact h
 
-theorem Ent.adr {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {r : Option Place}
+theorem Ent.adr {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {r : Adr}
     (h : Ent dm tenv Θ n m v id p) (ha : v.adr = some r) : AdrSlot dm Θ m r id p := by
   unfold Ent at h; rw [ha] at h; exact h.2
 
-theorem Ent.adr_agg {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {r : Option Place}
+theorem Ent.adr_agg {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {r : Adr}
     (h : Ent dm tenv Θ n m v id p) (ha : v.adr = some r) : v.agg = none := by
   unfold Ent at h; rw [ha] at h; exact h.1
 
-theorem Ent.of_adr {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {r : Option Place}
+theorem Ent.of_adr {m : Mem} {v : Var} {id : AllocId} {p : Pointer} {r : Adr}
     (hl : v.agg = none) (h : AdrSlot dm Θ m r id p) (ha : v.adr = some r) :
     Ent dm tenv Θ n m v id p := by
   unfold Ent; rw [ha]; exact ⟨hl, h⟩
@@ -1420,14 +1421,15 @@ theorem Ent.prov {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h : Ent dm te
     p.prov = .alloc id := by
   obtain ⟨a, -, rfl, -⟩ := h.alloc; rfl
 
-theorem AdrSlot.of_eq {m m' : Mem} {r : Option Place} {id : AllocId} {p : Pointer}
+theorem AdrSlot.of_eq {m m' : Mem} {r : Adr} {id : AllocId} {p : Pointer}
     (h : AdrSlot dm Θ m r id p) (he : m'.allocs[id]? = m.allocs[id]?) : AdrSlot dm Θ m' r id p := by
   refine ⟨h.1.of_eq he, ?_⟩
   cases r with
-  | none => exact h.2
-  | some r =>
+  | free => exact h.2
+  | held r =>
     obtain ⟨-, h1, q, h2, h3⟩ := h
     exact ⟨h1, q, h2, h3.of_eq he⟩
+  | lock => exact h.2
 
 /-- The object of an entry when another allocation has changed
 (`Slot.upd`). -/
@@ -1452,8 +1454,9 @@ theorem Ent.pres {m m' : Mem} {v : Var} {id : AllocId} {p : Pointer}
     refine .of_adr (h.adr_agg ha) ?_ ha
     have h' := h.adr ha
     cases r with
-    | none => exact ⟨hcell p h'.1, h'.2⟩
-    | some r => exact h'.of_eq (hptr (by rw [h'.2.1]; exact okType_void))
+    | free => exact ⟨hcell p h'.1, h'.2⟩
+    | held r => exact h'.of_eq (hptr (by rw [h'.2.1]; exact okType_void))
+    | lock => exact ⟨hcell p h'.1, h'.2⟩
 
 /-- Another typing that agrees on the object, on the allocations pointers
 may point to, on the counts, and on the address the elaborator's object
@@ -1468,15 +1471,16 @@ theorem Ent.retype {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     refine .of_adr (h.adr_agg ha) ?_ ha
     have h' := h.adr ha
     cases r with
-    | none => exact ⟨h'.1, he.trans h'.2⟩
-    | some r => exact ⟨h'.1, he.trans h'.2.1, by rw [hadr]; exact h'.2.2⟩
+    | free => exact ⟨h'.1, he.trans h'.2⟩
+    | held r => exact ⟨h'.1, he.trans h'.2.1, by rw [hadr]; exact h'.2.2⟩
+    | lock => exact ⟨h'.1, he.trans h'.2⟩
 
 /-- Another typing for an entry of which `__counted_by` says nothing, and
 that is no out-parameter, no pointer to a function and does not hold an
 address the check knows. -/
 theorem Ent.retype_plain {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     (h : Ent dm tenv Θ n m v id p) (hfx : v.fix = false) (hcn : v.cnt = none)
-    (hout : v.out = false) (hfn : v.fn = false) (hadr : ∀ r, v.adr ≠ some (some r))
+    (hout : v.out = false) (hfn : v.fn = false) (hadr : ∀ r, v.adr ≠ some (.held r))
     (he : Θ' id = Θ id) (hn : ∀ i, i < n → Θ' i = Θ i) : Ent dm tenv Θ' n m v id p := by
   cases ha : v.adr with
   | none => exact .of_slot ((h.slot ha).retype_plain hfx hcn hout hfn he hn) ha
@@ -1484,8 +1488,9 @@ theorem Ent.retype_plain {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     refine .of_adr (h.adr_agg ha) ?_ ha
     have h' := h.adr ha
     cases r with
-    | none => exact ⟨h'.1, he.trans h'.2⟩
-    | some r => exact absurd ha (hadr r)
+    | free => exact ⟨h'.1, he.trans h'.2⟩
+    | held r => exact absurd ha (hadr r)
+    | lock => exact ⟨h'.1, he.trans h'.2⟩
 
 theorem Ent.mono_n {m : Mem} {v : Var} {id : AllocId} {p : Pointer}
     (h : Ent dm tenv Θ n m v id p) (hn : n ≤ n') : Ent dm tenv Θ n' m v id p := by
@@ -1672,7 +1677,7 @@ theorem Vars.retype {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n 
 and no pointer to a function, and where the elaborator's object for an
 address (`Var.adr`) holds nothing the check knows: the objects of static storage duration. -/
 def NoCounts (Γ : Scope) : Prop :=
-  ∀ v ∈ Γ, v.fix = false ∧ v.cnt = none ∧ v.out = false ∧ v.fn = false ∧ ∀ r, v.adr ≠ some (some r)
+  ∀ v ∈ Γ, v.fix = false ∧ v.cnt = none ∧ v.out = false ∧ v.fn = false ∧ ∀ r, v.adr ≠ some (.held r)
 
 /-- Another typing for a scope of which `__counted_by` says nothing: the
 counts of the typing do not matter to it. -/
@@ -3677,7 +3682,7 @@ theorem CellP.no_obj (hptr : 0 < dm.sizeofPointer) {m : Mem} {id : AllocId} {p :
     omega
 
 /-- The elaborator's object for an address a name denotes. -/
-theorem Vars.find_adr {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {r : Option Place},
+theorem Vars.find_adr {m : Mem} : ∀ {Γ : Scope} {env : Env} {x : Ident} {r : Adr},
     Vars dm tenv Θ n m Γ env → Γ.findAdr x = some r →
     ∃ id p, env.lookup x = some p ∧ AdrSlot dm Θ m r id p
   | [], _, _, _, _, hf => by simp [Scope.findAdr] at hf
@@ -3715,7 +3720,7 @@ theorem Slot.ne_adr (hptr : 0 < dm.sizeofPointer) {m : Mem} {v : Var} {id : Allo
       rw [← hs, e] at hh
       exact hc.no_obj hptr _ _ _ hh
 
-theorem Scope.noAdr_mem {Γ : Scope} (h : Γ.noAdr = true) : ∀ v ∈ Γ, ∀ r, v.adr ≠ some (some r) :=
+theorem Scope.noAdr_mem {Γ : Scope} (h : Γ.noAdr = true) : ∀ v ∈ Γ, ∀ r, v.adr ≠ some (.held r) :=
   fun v hv r e => by
     have := List.all_eq_true.1 h v hv
     rw [e] at this
@@ -3723,7 +3728,7 @@ theorem Scope.noAdr_mem {Γ : Scope} (h : Γ.noAdr = true) : ∀ v ∈ Γ, ∀ r
 
 /-- Where the elaborator's object holds nothing the check knows, the scope
 says so already. -/
-theorem Scope.setAdr_none {x : Ident} : ∀ {Γ : Scope}, Γ.findAdr x = some none → Γ.setAdr x none = Γ
+theorem Scope.setAdr_none {x : Ident} : ∀ {Γ : Scope}, Γ.findAdr x = some .free → Γ.setAdr x .free = Γ
   | [], h => by simp [Scope.findAdr] at h
   | v :: Γ, h => by
     simp only [Scope.findAdr] at h
@@ -3741,7 +3746,7 @@ theorem Vars.agree_of {m : Mem} {id : AllocId}
     (hne : ∀ j, j ≠ id → Θ' j = Θ j) (hag : Agree dm tenv Θ Θ' n m)
     (hc : ∀ c, Θ'.cnt c = Θ.cnt c) (hop : Θ'.op = Θ.op) (hfn : Θ'.fn = Θ.fn) :
     ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env → id ∉ ids env →
-      (∀ v ∈ Γ, ∀ r, v.adr ≠ some (some r)) → Vars dm tenv Θ' n m Γ env
+      (∀ v ∈ Γ, ∀ r, v.adr ≠ some (.held r)) → Vars dm tenv Θ' n m Γ env
   | [], [], _, _, _ => trivial
   | [], _ :: _, h, _, _ => h.elim
   | _ :: _, [], h, _, _ => h.elim
@@ -3755,18 +3760,19 @@ theorem Vars.agree_of {m : Mem} {id : AllocId}
     | none => exact .of_slot ((hj.slot ha).agree (hne j hjne) hag hc hop hfn) ha
     | some a =>
       cases a with
-      | none => exact .of_adr (hj.adr_agg ha) ⟨(hj.adr ha).1, (hne j hjne).trans (hj.adr ha).2⟩ ha
-      | some a => exact absurd ha (hu v List.mem_cons_self a)
+      | free => exact .of_adr (hj.adr_agg ha) ⟨(hj.adr ha).1, (hne j hjne).trans (hj.adr ha).2⟩ ha
+      | held a => exact absurd ha (hu v List.mem_cons_self a)
+      | lock => exact .of_adr (hj.adr_agg ha) ⟨(hj.adr ha).1, (hne j hjne).trans (hj.adr ha).2⟩ ha
 
 /-- The scope where the elaborator's object `x` for an address holds
 another thing, `r'`, under another typing that differs from the one before
 in that object only. The check knows of no other address (`Scope.noAdr`). -/
-theorem Vars.set_adr {m : Mem} {x : Ident} {r r' : Option Place} {id : AllocId} {base : Nat}
+theorem Vars.set_adr {m : Mem} {x : Ident} {r r' : Adr} {id : AllocId} {base : Nat}
     (hne : ∀ j, j ≠ id → Θ' j = Θ j) (hag : Agree dm tenv Θ Θ' n m)
     (hc : ∀ c, Θ'.cnt c = Θ.cnt c) (hop : Θ'.op = Θ.op) (hfn : Θ'.fn = Θ.fn)
     (hs : AdrSlot dm Θ' m r' id ⟨.alloc id, base⟩) :
     ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env → Γ.findAdr x = some r →
-      (∀ v ∈ Γ.setAdr x none, ∀ r, v.adr ≠ some (some r)) →
+      (∀ v ∈ Γ.setAdr x .free, ∀ r, v.adr ≠ some (.held r)) →
       env.lookup x = some ⟨.alloc id, base⟩ → Vars dm tenv Θ' n m (Γ.setAdr x r') env
   | [], _, _, hf, _, _ => by simp [Scope.findAdr] at hf
   | _ :: _, [], h, _, _, _ => h.elim
@@ -3801,8 +3807,36 @@ theorem Vars.set_adr {m : Mem} {x : Ident} {r r' : Option Place} {id : AllocId} 
       | none => exact .of_slot ((hh.slot ha).agree (hne id' hne') hag hc hop hfn) ha
       | some a =>
         cases a with
-        | none => exact .of_adr (hh.adr_agg ha) ⟨(hh.adr ha).1, (hne id' hne').trans (hh.adr ha).2⟩ ha
-        | some a => exact absurd ha (hu.1 a)
+        | free => exact .of_adr (hh.adr_agg ha) ⟨(hh.adr ha).1, (hne id' hne').trans (hh.adr ha).2⟩ ha
+        | held a => exact absurd ha (hu.1 a)
+        | lock => exact .of_adr (hh.adr_agg ha) ⟨(hh.adr ha).1, (hne id' hne').trans (hh.adr ha).2⟩ ha
+
+/-- The scope as a function sees it that is called while the elaborator's
+object holds an address (`Scope.hush`): the object has the type `void` in
+the typing. -/
+theorem Vars.hush {m : Mem} : ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env →
+    Vars dm tenv Θ n m Γ.hush env
+  | [], [], _ => trivial
+  | [], _ :: _, h => h.elim
+  | _ :: _, [], h => h.elim
+  | v :: Γ, (x, p) :: env, h => by
+    obtain ⟨hx, ⟨id, hh, hid, hat⟩, ht⟩ := h
+    refine ⟨hx, ⟨id, ?_, hid, hat⟩, Vars.hush ht⟩
+    show Ent dm tenv Θ n m { v with adr := v.adr.map Adr.hush } id p
+    cases ha : v.adr with
+    | none =>
+      have e : ({ v with adr := none } : Var) = v := by
+        cases v
+        simp only at ha
+        subst ha
+        rfl
+      rw [Option.map_none, e]
+      exact hh
+    | some r =>
+      cases r with
+      | free => exact .of_adr (hh.adr_agg ha) (hh.adr ha) rfl
+      | held r => exact .of_adr (r := .lock) (hh.adr_agg ha) ⟨(hh.adr ha).1, (hh.adr ha).2.1⟩ rfl
+      | lock => exact .of_adr (hh.adr_agg ha) (hh.adr ha) rfl
 
 /-- A computation under the typing that has the address the elaborator's
 object holds is one under the typing that does not. -/
