@@ -131,7 +131,8 @@ gives (§6.4.4.2). An operation the elaborator computes uses no storage.
 The semantics says which operations those are; the choice is the
 implementation's (§6.6p5). They are those of the expressions built from
 constants alone: integer, character and floating constants, parentheses,
-unary `+` and `-`, the binary arithmetic operators, casts to arithmetic
+unary `+` and `-`, the binary arithmetic operators and the comparisons,
+`?:` with a first operand of integer type, casts to arithmetic
 types named by keywords, and a conversion of such an expression as if by assignment
 (`fcVal`, `safecc.Front.Sem.Cst`, a function on the source without a
 scope). The elaborator uses the same function (`EV.src`), and `fcVal_run`
@@ -162,7 +163,14 @@ mixed two objects; the semantics did the same, so no theorem showed it.
 The elaborator evaluates the core lvalue twice, both times after `E2`, with
 nothing stored in between, where it has no effect (`effectFree`):
 `qrun_pure` proves that it leaves the memory as it is, so that both times it
-designates the object of step 2. An lvalue with an effect is evaluated
+designates the object of step 2. An lvalue whose only side effects are
+those of `x++` and `x--` on identifiers (`stepE`), as in `*y++ += a * *x++`,
+is evaluated once, after `E2`, and its address kept in the
+implementation's object `.place` (`Ast.placeDecls`, which declares it only in
+a unit that needs it); the object is read and stored through that
+(`fpAsgP`, `Elab.fpStepOp`). The value of `E2` stays in `.scratch` meanwhile,
+as the side effects of such an `E1` are on identifiers of the program. An lvalue with
+other effects, a call or an assignment, is evaluated
 once, before `E2`: its address is kept in a temporary object, which is an
 object that the source does not have, so this is not in the fragment.
 `elab_free` proves that the elaborator gives an `effectFree` lvalue for a
@@ -226,8 +234,9 @@ and `volatile` floating objects.
 | `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
-| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators and casts to arithmetic types named by keywords |
-| Compound assignment, prefix `++` and `--` | done, for an lvalue without side effects |
-| Postfix `++` and `--`; a compound assignment to an lvalue with side effects | open |
-| Constant expressions with enumeration constants, `sizeof`, comparisons or `?:`, and a floating operand | open |
+| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators, the comparisons, `?:` and casts to arithmetic types named by keywords; the operand of the outermost casts of an initializer may be one, so that these may use typedef names |
+| Compound assignment | done, for an lvalue without side effects but `x++` and `x--` on identifiers |
+| Prefix `++` and `--` | done, for an lvalue without side effects |
+| Postfix `++` and `--`; `++`, `--` and compound assignment on other lvalues with side effects | open |
+| Constant expressions with enumeration constants, `sizeof`, `!`, `&&` or `\|\|`, and a floating operand | open |
 | `long double` | open |

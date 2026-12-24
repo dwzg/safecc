@@ -257,6 +257,27 @@ def effectFree : Expr → Bool
   | .cond c a b => effectFree c && effectFree a && effectFree b
   | _ => false
 
+/-- Whether a core expression has no effects and reads no object, so that it
+gives the same however often it is evaluated, whatever is stored in between:
+the address of an object, or of an element or a member of one at a fixed
+place in it. -/
+def fixedLv : Expr → Bool
+  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ => true
+  | .deref e | .member e _ _ _ | .addrOf e | .decay e | .cast _ _ e => fixedLv e
+  | .ptrAdd _ a b => fixedLv a && fixedLv b
+  | _ => false
+
+/-- The elaborator's object for an address (`placeName`), if the unit has it,
+for an assignment to the bit-field `l` that asks for it (`place`): one whose
+structure or union is found through objects that it may change, without
+effects. -/
+def bitPlace (l : EV) (place : Bool) : E (Option Ident) :=
+  if place && effectFree l.e && !l.volatile then do
+    match ← lookupId placeName with
+    | some (.var c _ _) => pure (some c)
+    | _ => pure none
+  else pure none
+
 /-- An lvalue for `l` that may be evaluated more than once: `l.e` if it
 is simple; else the address of `l.e` is kept in a temporary object, by
 the assignment that is returned to be evaluated first. -/
@@ -1074,11 +1095,16 @@ def fpArith (op : DataModel.ArithOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV
   | _, _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}"
 
 /-- A comparison of two arithmetic operands, one of them of a floating
-type (§6.5.8p3, §6.5.9p4): the usual arithmetic conversions. -/
+type (§6.5.8p3, §6.5.9p4): the usual arithmetic conversions. `ca` and `cb`
+are the values of the operands where they are constants. -/
 def fpCmp (op : DataModel.CmpOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV := do
+  let dm := (← get).dm
   let t ← commonType a.t b.t
   match t with
   | .float fk =>
+    -- a comparison of constants is computed here (§6.6p2, `Sem.fcVal`)
+    if let some c := ca.bind fun x => cb.bind fun y => x.cmp dm op y then
+      return { e := ← cstE c, t := tInt }
     let (sz, _, R) ← fpInfo fk
     let x ← arithConvC t a ca
     let y ← arithConvC t b cb
@@ -1280,37 +1306,39 @@ def keepRhs (r : EV) : E (Option Expr × EV) := do
 
 /-- An assignment to the bit-field `l` (§6.5.16, §6.5.2.4, §6.5.3.1):
 `new` gives the value to store, converted to the declared type, from the
-value the bit-field has. `l` is evaluated once: the address of its bytes
-is kept in a temporary object if `l` is not simple. With `again`, the
-caller has evaluated what `new` evaluates that may have effects before
-(`assignOpEV`), so that the lvalue of a bit-field that is not volatile
-and has no effects (`effectFree`) is evaluated again for each byte
-instead: nothing it reads changes in between, as the bytes of the
-bit-field are not those of an object it reads (§6.5p7). The value of
-the expression is that of the bit-field after the assignment
+value the bit-field has. `l` is evaluated once (§6.5.16p3, §6.5.16.2p3): its
+bytes are read and stored one after the other, and a store may change an
+object that `l` reads, as `v[0].f` in `v[v[0].f].f = 257`. The address of its
+bytes is kept in the object `place` of the elaborator (`bitPlace`), or else in
+a temporary object, unless it is fixed (`fixedLv`). `stash` is evaluated
+before the bit-field is read: the right operand, kept for `new`; with `place`
+it is evaluated before `l` too, as the right operand may have an assignment
+that uses the same object (the operands are unsequenced, §6.5.16p3). The
+value of the expression is that of the bit-field after the assignment
 (§6.5.16p3), or with `post` the one before (§6.5.2.4p2), which is kept
 in the elaborator's own object (`scratchVar`) for a bit-field that is
-not volatile, the new value computed from it for each byte. `stash` is
-evaluated after the address and before the bit-field is read: the right
-operand of a compound assignment, kept for `new` (§6.5.16.2p3). `simple`
+not volatile, the new value computed from it for each byte. `simple`
 says that `new` does not use the value the bit-field has: a volatile
 bit-field is then not read, but for the bytes it shares (`Bit-fields`). -/
 def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false)
-    (again : Bool := false) (stash : Option Expr := none) : E EV := do
+    (place : Option Ident := none) (stash : Option Expr := none) : E EV := do
   let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
   let dm := (← get).dm
   let uc : CType := .int .uchar
   let ull : CType := .int .ullong
   let wk := bitWork dm bit w
   let rk := bitKind dm k w
-  let mut pre : List Expr := []
-  let mut byte : Nat → Expr := fun i => elemLv dm uc l.e i
-  if !simpleLv l.e && !(again && effectFree l.e && !l.volatile) then
-    let pt : CType := .pointer {} uc
-    let c ← tempVar pt
-    pre := [.assign pt (.var c) (.decay l.e)]
-    byte := fun i => .deref (.ptrAdd uc (.load pt (.var c)) (.intConst (ptrdiffKind dm) i))
-  pre := pre ++ stash.toList
+  let pt : CType := .pointer {} uc
+  let (pre0, lv) ← (match place with
+    | some c => pure (stash.toList ++ [.assign pt (.var c) (.decay l.e)], .deref (.load pt (.var c)))
+    | none =>
+      if fixedLv l.e then pure (stash.toList, l.e)
+      else do
+        let c ← tempVar pt
+        pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
+    : E (List Expr × Expr))
+  let mut pre : List Expr := pre0
+  let byte : Nat → Expr := fun i => elemLv dm uc lv i
   -- a volatile bit-field: its bytes, read once and put together
   let sh := bit % 8
   let n := bitCount bit w
@@ -1366,9 +1394,19 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   return { e := (pre ++ (if keep then [] else [set]) ++ stores).foldr (fun a acc => Expr.comma a acc)
              result, t := .int rk }
 
-/-- Simple assignment of a converted value (§6.5.16.1). -/
-def assignEV (l : EV) (r : Expr) : E EV := do
-  if l.bits.isSome then return ← bitAssign l (fun _ => pure r) false true true
+/-- Simple assignment of a converted value (§6.5.16.1); `place` as for
+`bitPlace`. -/
+def assignEV (l : EV) (r : Expr) (place : Bool := false) : E EV := do
+  if l.bits.isSome then
+    match ← bitPlace l place, l.t with
+    | some c, .int k =>
+      -- the right operand first, kept in the elaborator's own object
+      let tmp ← scratchVar
+      let ull : CType := .int .ullong
+      let u : Expr := .load ull (.var tmp)
+      return ← bitAssign l (fun _ => pure (if k == .ullong then u else .cast ull (.int k) u)) false true
+        (some c) (some (.assign ull (.var tmp) (if k == .ullong then r else .cast (.int k) ull r)))
+    | _, _ => return ← bitAssign l (fun _ => pure r) false true
   if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with
   | .int k => return { e := .vstore k l.e r, t := l.t }
@@ -1477,6 +1515,34 @@ def volatileUpdate (post : Bool) (l : EV) (stash : Option Expr) (new : EV → E 
         (.comma (← assignEV lv' resV).e resV))) : E Expr)
   return { e := afterPre pre (afterPre stash body), t := l.t }
 
+/-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3), and the
+side effects of `l` are only those of `x++` and `x--` on identifiers
+(`Sem.stepE`), so that its evaluation leaves the elaborator's own objects as
+they are: the value of `r`, converted to the common real type (§6.3.1.8p1),
+is kept in the elaborator's own object (`scratchVar`); then `l` is evaluated,
+once, and its address kept in the object `placeName`, through which the object
+is read and stored, with nothing between the two. Nothing if the value does not
+fit in the elaborator's object, or the unit does not have `placeName`. -/
+def fpStepOp (op : DataModel.ArithOp) (l r : EV) : E (Option EV) := do
+  let dm := (← get).dm
+  match ← commonType l.t r.t, ← lookupId placeName with
+  | .float fk, some (.var place _ _) =>
+    match Fp.repr fk with
+    | some rk =>
+      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
+      let tmp ← scratchVar
+      let ull : CType := .int .ullong
+      let u : Expr := .load ull (.var tmp)
+      let pt : CType := .pointer {} l.t
+      let lv : Expr := .deref (.load pt (.var place))
+      let cur : EV := { e := .load l.t lv, t := l.t }
+      let v ← fpArith op cur { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .float fk } none none
+      let x ← convertTo l.t v "assignment"
+      return some { e := .comma (.assign ull (.var tmp) (if rk == .ullong then y else .cast (.int rk) ull y))
+                      (.comma (.assign pt (.var place) (.addrOf l.e)) (.assign l.t lv x)), t := l.t }
+    | none => return none
+  | _, _ => return none
+
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
 `l = l op r` with `l` evaluated once. The address of `l` is kept in a
 temporary object if `l` has an effect; otherwise `l` is evaluated twice,
@@ -1486,8 +1552,11 @@ real type (§6.3.1.8p1), is kept in the elaborator's own object
 (`scratchVar`), where it fits, or in a temporary one. A function that `r`
 calls does not run between the read and the store. The old value is kept in
 a temporary object for the result of the postfix operators (§6.5.2.4p2),
-whose right operand is a constant. -/
-def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
+whose right operand is a constant. With `step`, the side effects of `l` are
+only those of `x++` and `x--` on identifiers (`Sem.stepE`): then `l` is
+evaluated once after `r`, and its address is kept in the elaborator's object
+for it (`placeName`), if the unit has it. -/
+def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool := false) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then
     let (stash, r) ← keepRhs r
@@ -1495,6 +1564,8 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   if l.volatile then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
+  if step && !post then
+    if let some e ← fpStepOp op l r then return e
   -- an lvalue without side effects is evaluated twice, after `r`
   let (pre, lv) ← (if effectFree l.e then pure (none, l.e) else onceLv l : E (Option Expr × Expr))
   let cur ← rval { e := lv, t := l.t, lv := true }
@@ -1521,23 +1592,23 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
   return { e := afterPre pre body, t := l.t }
 
 /-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,
-§6.5.3.1): `post` gives the value before the assignment. -/
-def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
+§6.5.3.1): `post` gives the value before the assignment; `step` as for
+`fpAssignOp`, `place` as for `bitPlace`. -/
+def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool := false)
+    (place : Bool := false) : E EV := do
   requireModifiable l
   let dm := (← get).dm
   if isFloat l.t || (isInt l.t && isFloat r.t) then
     -- the right operand of `++` and `--` is the constant 1 (§6.5.3.1p2)
-    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) }
+    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } step
   match l.t with
   | .int lk =>
     if l.bits.isSome then
       -- `l = l op r` with `l` evaluated once (§6.5.16.2p3)
       let rk ← kindOf r "the right operand"
       -- the right operand is evaluated before the bit-field is read
-      -- (§6.5.16.2p3), and kept in the elaborator's own object until then;
-      -- before the lvalue too, if `bitAssign` evaluates that again for each
-      -- byte (the operands are unsequenced, §6.5.16p3)
-      let again := !simpleLv l.e && effectFree l.e && !l.volatile
+      -- (§6.5.16.2p3), and kept in the elaborator's own object until then
+      let pl ← bitPlace l place
       let mut stash : Option Expr := none
       let mut r := r
       if !post then
@@ -1555,7 +1626,7 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) : E EV := do
           else
             let k := dm.commonKind ck rk
             { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
-        return toKind lk val) post (again := again) (stash := stash)
+        return toKind lk val) post (place := pl) (stash := stash)
     if l.volatile then
       if effectFree l.e && !(post && lk == .bool) then
         -- the value of the right operand is kept if it may have effects

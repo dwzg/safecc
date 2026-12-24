@@ -267,29 +267,40 @@ def ptrQ (t : QType) (q : List String) : QType :=
   { ty := .pointer { const := t.const, volatile := t.volatile } t.ty, const := q.contains "const",
     volatile := q.contains "volatile" }
 
-theorem allConst_contains {q : List String} (h : q.all (· == "const") = true) {w : String}
-    (hw : w ≠ "const") : q.contains w = false := by
+theorem pquOk_contains {q : List String} (h : pquOk q = true) {w : String}
+    (hw : w ≠ "const") (hw' : w ≠ "restrict") : q.contains w = false := by
   induction q with
   | nil => rfl
   | cons a q ih =>
-    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, h⟩ := h
-    simp only [List.contains_cons, ih h, Bool.or_false, beq_eq_false_iff_ne]
-    exact fun e => hw e
+    simp only [pquOk, List.all_cons, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    simp only [List.contains_cons, ih h.2, Bool.or_false, beq_eq_false_iff_ne]
+    rcases h.1 with rfl | rfl
+    · exact hw
+    · exact hw'
 
-theorem allConst_countOf {q : List String} (h : q.all (· == "const") = true) :
-    Ast.countOf q = none := by
+theorem pquOk_countOf {q : List String} (h : pquOk q = true) : Ast.countOf q = none := by
   induction q with
   | nil => rfl
   | cons a q ih =>
-    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨rfl, h⟩ := h
+    simp only [pquOk, List.all_cons, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
     simp only [Ast.countOf, List.findSome?_cons] at ih ⊢
-    rw [show Ast.countedBy? "const" = none by decide]
-    exact ih h
+    rcases h.1 with rfl | rfl
+    · rw [show Ast.countedBy? "const" = none by decide]
+      exact ih h.2
+    · rw [show Ast.countedBy? "restrict" = none by decide]
+      exact ih h.2
+
+/-- The qualifiers of the fragment are not `__counted_by ( n )`. -/
+theorem pquOk_filter {q : List String} (h : pquOk q = true) :
+    q.filter (fun k => (Ast.countedBy? k).isNone) = q := by
+  rw [List.filter_eq_self]
+  intro a ha
+  have := List.all_eq_true.1 h a ha
+  simp only [Bool.or_eq_true, beq_iff_eq] at this
+  rcases this with rfl | rfl <;> decide
 
 theorem elabDeclarator_ptrs {n : Nat} {base : QType} {ptrs : List (List String)} {x : String}
-    {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all (·.all (· == "const")) = true)
+    {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all pquOk = true)
     (h : elabDeclarator n base (.mk ptrs (.ident x)) s = .ok (di, s')) :
     s' = s ∧ di = { name := some x, ty := ptrs.foldl ptrQ base } := by
   cases n with
@@ -306,13 +317,13 @@ theorem elabDeclarator_ptrs {n : Nat} {base : QType} {ptrs : List (List String)}
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact ⟨h.2.symm, h.1.symm⟩
   · intro q hq' b s
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 /-- The type the declarator gives is that of `ptrDecl` (§6.7.6.1p1). -/
 theorem ptrQ_fold : ∀ (ptrs : List (List String)) (t : CType) (c : Qual),
-    ptrs.all (·.all (· == "const")) = true →
+    ptrs.all pquOk = true →
     ptrs.foldl ptrQ { ty := t, const := c.const, volatile := c.volatile } =
       { ty := (ptrDecl (t, c) ptrs).1, const := (ptrDecl (t, c) ptrs).2.const,
         volatile := (ptrDecl (t, c) ptrs).2.volatile }
@@ -320,7 +331,7 @@ theorem ptrQ_fold : ∀ (ptrs : List (List String)) (t : CType) (c : Qual),
   | q :: qs, t, c, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h
     simp only [List.foldl_cons, ptrDecl]
-    have hv : q.contains "volatile" = false := allConst_contains h.1 (by decide)
+    have hv : q.contains "volatile" = false := pquOk_contains h.1 (by decide) (by decide)
     have e : ptrQ { ty := t, const := c.const, volatile := c.volatile } q =
         { ty := .pointer c.quals t, const := ({ const := q.contains "const" } : Qual).const,
           volatile := ({ const := q.contains "const" } : Qual).volatile } := by
@@ -642,7 +653,7 @@ theorem elabSpecs_lbaseP {st : String → Option (CompositeKind × String)}
 `const` gives the type `ptrQ` gives, and nothing else (§6.7.6.1p1,
 §6.7.7p2). -/
 theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
-    {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all (·.all (· == "const")) = true)
+    {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all pquOk = true)
     (h : elabDeclarator n base (.mk ptrs .none) s = .ok (di, s')) :
     s' = s ∧ di = { name := none, ty := ptrs.foldl ptrQ base } := by
   cases n with
@@ -659,9 +670,9 @@ theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact ⟨h.2.symm, h.1.symm⟩
   · intro q hq' b s
-    have hc : q.all (· == "const") = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := allConst_contains hc (by decide)
-    simp only [ha, Bool.false_eq_true, ↓reduceIte, allConst_countOf hc, Option.isSome_none]
+    have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
 /-- A type name of the fragment (`ltyName`) names the type the semantics
@@ -682,7 +693,7 @@ theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)}
   simp only [ltyName] at ht
   rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
   · cases ht
-  by_cases hq : ptrs.all (·.all (· == "const")) = true
+  by_cases hq : ptrs.all pquOk = true
   · simp only [hq, ↓reduceIte, Option.some.injEq] at ht
     subst ht
     have hs : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →

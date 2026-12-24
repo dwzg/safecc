@@ -74,7 +74,8 @@ def primKind (ks : List String) : Option IntKind :=
   (kindSpellings.find? fun w => ks.isPerm w.1).map (·.2)
 
 /-- The type qualifiers `const` and `volatile` (§6.7.3p1), or `none` for
-another one: `restrict` qualifies pointer types only (§6.7.3p2), and
+another one: `restrict` qualifies pointer types only (§6.7.3p2), and is of
+the fragment in a pointer declarator (`pquOk`), and
 `_Atomic` is optional (§6.10.8.3). -/
 def qualOf : String → Option Qual
   | "const" => some { const := true }
@@ -129,12 +130,24 @@ def enumSpecs : List Ast.Spec → Option (String × Qual)
     | none => none
   | _ => none
 
+/-- Whether the qualifiers of a pointer declarator are of the fragment
+(§6.7.6.1p1, §6.7.3p1): `const` and `restrict`, each as often as it is there
+(§6.7.3p5). `restrict` does not change the type the semantics gives the
+pointer, nor what an access through it means: the promise a
+`restrict`-qualified pointer makes of the accesses to its object
+(§6.7.3.1p4), which "a translator is free to ignore" (§6.7.3.1p6), the
+fragment does not look at. A program that breaks the promise, whose behaviour
+is undefined, has here the meaning it has without `restrict`, so that the
+theorems say something of it too (§3.4.3p2 allows any behaviour); of a
+program that keeps it, `restrict` says nothing that its other parts do not. -/
+def pquOk (q : List String) : Bool := q.all fun k => k == "const" || k == "restrict"
+
 /-- The type of the identifier that declaration specifiers of the
 fragment and the pointer declarators `ptrs` declare, and its qualifiers
 (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give a type (`lbase`),
 qualified or not; each pointer declarator, from the specifiers on, makes
 the type a pointer to it, qualified with its qualifiers. Those of the
-fragment are `const`: it has no `volatile` pointer objects. -/
+fragment are `const` and `restrict` (`pquOk`), of which only `const` is kept: it has no `volatile` pointer objects. -/
 def ptrDecl : CType × Qual → List (List String) → CType × Qual
   | tc, [] => tc
   | (t, c), q :: qs => ptrDecl (.pointer c.quals t, { const := q.contains "const" }) qs
@@ -298,14 +311,14 @@ def lbaseP (st : String → Option (CompositeKind × String)) (td : String → O
 
 /-- The type a type name of the fragment names (§6.7.7p2): specifiers
 that name a type (`lbaseP`) and an abstract declarator of pointer
-declarators whose qualifiers are `const` (`ptrDecl`, §6.7.6.1p1). The
+declarators whose qualifiers are `const` or `restrict` (`ptrDecl`, §6.7.6.1p1). The
 qualifiers of the type do not matter to a cast, which converts to the
 unqualified version of the type (§6.5.4p5), so only the type is kept. -/
 def ltyName (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     Ast.TypeName → Option CType
   | .mk specs (.mk ptrs .none) =>
     match lbaseP st td specs ptrs with
-    | some tc0 => if ptrs.all (·.all (· == "const")) then some (ptrDecl tc0 ptrs).1 else none
+    | some tc0 => if ptrs.all pquOk then some (ptrDecl tc0 ptrs).1 else none
     | none => none
   | _ => none
 
@@ -916,82 +929,6 @@ def bfOf (k : CompositeKind) (tag f : String) : Option BitF :=
       | none => none
     | _ => none
 
-/-- An expression that designates the same object however often it is
-evaluated, whatever the memory, with no effect: an identifier, or a
-member (`.`) of such an expression, in parentheses or not. The
-elaborator evaluates the lvalue of a bit-field of more than one byte
-once for each byte, so the fragment has a bit-field `E.f` or `E->f`
-where `E` is such an expression. -/
-def bfBase : Ast.Expr → Bool
-  | .ident _ => true
-  | .paren e => bfBase e
-  | .member e false _ => bfBase e
-  | _ => false
-
-/-- The type of the object that an expression of the shape `bfBase`
-designates, an lvalue of the fragment (as `qty` says), and its
-qualifiers. -/
-def bfTy : Ast.Expr → Option (CType × Qual)
-  | .ident x =>
-    if reserved x then none
-    else match σ.ids x with
-      | some (.obj t c _) => if objTy σ.tags t && volTy t c then some (t, c) else none
-      | _ => none
-  | .paren e => bfTy e
-  | .member e false f =>
-    match bfTy e with
-    | some (.composite k tag, q) =>
-      match σ.member? k tag f with
-      | some (_, t, c) => if objTy σ.tags t && volTy t (q.or c) then some (t, q.or c) else none
-      | none => none
-    | _ => none
-  | _ => none
-
-/-- Where the object is that an expression of the shape `bfBase`
-designates (§6.5.1p2, §6.5.2.3p3): it does not depend on the memory. -/
-def bfAddr : Ast.Expr → SV
-  | .ident x =>
-    match σ.ids x with
-    | some (.obj _ _ p) => .ptr p
-    | _ => .int 0
-  | .paren e => bfAddr e
-  | .member e false f =>
-    match bfTy σ e with
-    | some (.composite k tag, _) =>
-      match σ.member? k tag f with
-      | some (o, _) =>
-        .ptr { (bfAddr e).toPtr with addr := ((bfAddr e).toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }
-      | none => .int 0
-    | _ => .int 0
-  | _ => .int 0
-
-/-- The bit-field that the left operand of a simple assignment of the
-fragment designates (§6.5.16.1p1): a member (`.`) of a structure or
-union (`bfBase`) that is not `const`, nor the bit-field (§6.5.16p2). The
-fragment has no `volatile` one. -/
-def qbf : Ast.Expr → Option BitF
-  | .member e false f =>
-    if bfBase e then
-      match bfTy σ e with
-      | some (.composite k tag, q) => if !(q.const || q.volatile || (σ.cq k tag f).const) then bfOf dm σ k tag f else none
-      | _ => none
-    else none
-  | _ => none
-
-/-- The bit-field that the left operand `E->f` of an assignment of the
-fragment designates (§6.5.2.3p4): a member of the structure that `E`, a
-pointer object of the shape `bfBase`, points to, which is not `const`,
-nor the bit-field (§6.5.16p2). The fragment has no `volatile` one. -/
-def qbfA : Ast.Expr → Option BitF
-  | .member e true f =>
-    if bfBase e then
-      match bfTy σ e with
-      | some (.pointer q (.composite k tag), _) =>
-        if !(q.const || q.volatile || (σ.cq k tag f).const) then bfOf dm σ k tag f else none
-      | _ => none
-    else none
-  | _ => none
-
 /-- The identifier of the implementation's own object (`Elab.scratchVar`),
 which no program can write (§6.4.2.1): an `unsigned long long` with
 static storage duration where it is in scope. -/
@@ -1004,16 +941,22 @@ def scratchPtr : Option Pointer :=
   | some (.obj (.int .ullong) ⟨false, false⟩ p) => some p
   | _ => none
 
-/-- The type of a simple assignment of the fragment to a bit-field `E.f`
-or `E->f` (§6.5.16p3, §6.3.1.1p2), whose right operand is classified
-`c`: an integer (§6.5.16.1p1), where the implementation's object is in
-scope. -/
-def qbfAsg (l : Ast.Expr) (c : Option Cl) : Option IntKind :=
-  match qbf dm σ l <|> qbfA dm σ l, c.map Cl.vt with
+/-- The implementation's object for the address of an lvalue that an assignment
+must not evaluate twice (`Ast.placeDecls`), if it is in scope. No program can write its name
+(§6.4.2.1), so none designates it. -/
+def placePtr : Option Pointer :=
+  match σ.ids Elab.placeName with
+  | some (.obj (.pointer ⟨false, false, false⟩ .void) ⟨false, false⟩ p) => some p
+  | _ => none
+
+/-- The type of an assignment to the bit-field `b` (§6.5.16p3, §6.3.1.1p2),
+if there is one, whose right operand is classified `c`: an integer
+(§6.5.16.1p1), where the implementation's object is in scope. -/
+def bfAsg (b : Option BitF) (c : Option Cl) : Option IntKind :=
+  match b, c.map Cl.vt with
   | some b, some (.int _) =>
     if (scratchPtr σ).isSome then some (bfKind dm b.kind b.width) else none
   | _, _ => none
-
 
 /-- The function a function designator of the fragment designates
 (§6.3.2.1p4): an identifier that denotes a function (§6.5.1p2), in
@@ -1656,20 +1599,6 @@ def castRun (tn : Ast.TypeName) (c : Option Cl) (r : Mem → Except Err (SV × M
       | some (.pointer _ t) => pconv dm σ.tags t m1 v
       | _ => pure v) m
 
-/-- The bit-field that the left operand `E.f` of a simple assignment of
-the fragment designates (`qbf`), with `E`. -/
-def qbfE (l : Ast.Expr) : Option (Ast.Expr × BitF) :=
-  match l with
-  | .member e _ _ => (qbf dm σ l).map (e, ·)
-  | _ => none
-
-/-- The bit-field that the left operand `E->f` of an assignment of the
-fragment designates (`qbfA`, §6.5.2.3p4), with `E`. -/
-def qbfAE (l : Ast.Expr) : Option (Ast.Expr × BitF) :=
-  match l with
-  | .member e _ _ => (qbfA dm σ l).map (e, ·)
-  | _ => none
-
 /-- The bytes that hold the `w` bits from bit `bit` of the bytes from `q`,
 the first `n` of them, once the bits `U` (at their place, shifted to the
 left by `bit % 8`) are stored there (§6.7.2.1p11), one after the other,
@@ -1721,10 +1650,11 @@ at `ps` (`Elab.scratchVar`), an `unsigned long long`, while it stores the
 bits, and reads it from there, as it reads each object it stores (the
 value of an assignment): the object holds it after the assignment, and
 the program cannot designate it, so an access to it through the lvalue
-is undefined, and so is one that `r1` makes to find the structure. Nor
-may the bit-field be in the bytes `r1` reads (§6.5p7: they are those of
-an object of pointer type, which an lvalue of the type of the bit-field
-may not access). -/
+is undefined, and so is one that `r1` makes to find the structure. The
+implementation evaluates `r1` once for each byte it stores, so the bit-field
+may not be in the bytes that `r1` reads; an lvalue that reads objects is
+evaluated once, and the object that keeps its address is all that `r1` reads
+(`qbfPlaced`). -/
 def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
@@ -1742,8 +1672,9 @@ def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem ×
     ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
 
 /-- A simple assignment to the bit-field `b` of the structure that `r1`
-gives, of the value of `r2`, with `r2` evaluated first (the operands are
-unsequenced, §6.5.16p3): as `qbfStore`. -/
+gives, an object that the program names or a member of one (`bfBase`), of the
+value of `r2`, with `r2` evaluated first (the operands are unsequenced,
+§6.5.16p3): as `qbfStore`. -/
 def qbfStoreR (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (v, m1, fr) ← r2 m
@@ -1808,5 +1739,71 @@ def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
 those that hold it (§3.14). -/
 def bfSpan (b : BitF) (p : Pointer) : Span :=
   (⟨p.prov, (p.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩, bfCount b.bit b.width)
+
+/-- The value of the bit-field `b` of the structure that `r` gives
+(§6.3.2.1p2, §6.3.1.1p2), with the accesses of `r` and that to the bytes that
+hold the bit-field (`bfSpan`). -/
+def qbfGet (b : BitF) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  fun m => do
+  let (p, m1, f) ← r m
+  let x ← lift (bfRead dm m1 p.toPtr b)
+  pure (.int x, m1, { f with rd := bfSpan dm b p.toPtr :: f.rd })
+
+/-- The address `q` that the implementation keeps in its object at `pp`, read
+there. The check that the object holds `q` never fails, as no program
+designates the object. -/
+def placed (pp q : Pointer) (m : Mem) : Except Err (SV × Mem × BFoot) := do
+  let p ← lift (readPtr dm m pp)
+  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw (.ub .invalidDeref)
+
+/-- An assignment to the bit-field `b` of the structure that `r1` gives, once
+its right operand is evaluated, with the accesses `fr`. The structure is
+determined once (§6.5.16p3, §6.5.16.2p3): the implementation keeps the address
+of the first byte that holds bit-fields there in its own object at `pp`
+(`Elab.bitPlace`), and `K` reads and stores the bit-field through that. So
+`r1` may read an object that the assignment changes, as `v[0].f` in
+`v[v[0].f].f = 257`. The accesses of `r1` and those of the right operand must
+not clash (§6.5p2), nor the store touch a modification that is pending, as for
+`qstore`. -/
+def qbfPlaced (b : BitF) (pp : Pointer) (r1 : Mem → Except Err (SV × Mem × BFoot)) (fr : BFoot)
+    (K : (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
+  -- the value of the store, which the implementation reads
+  let _ ← placed dm pp q m2
+  let (v, m3, _) ← K (placed dm pp q) m2
+  pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- A simple assignment to the bit-field `b` of the structure that `r1` gives
+(§6.5.16.1p2) through the implementation's object at `pp` (`qbfPlaced`): the
+value of `r2` is computed first and converted to the declared type of the
+bit-field (§6.3.1.3), and kept in the object at `ps`; then as `qbfStore`. -/
+def qbfStoreP (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, fr) ← r2 m
+  let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
+  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})) m2
+
+/-- A compound assignment `E op= y` to the bit-field `b` of the structure that
+`r1` gives (§6.5.16.2p3) through the implementation's object at `pp`
+(`qbfPlaced`): `y`, of kind `kr`, is evaluated first by `R2` and kept in the
+object at `ps`; then as `qbfUpdR`. -/
+def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
+    (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (y, m1, fr) ← R2 m
+  let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
+  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
+
+/-- `E++` (`aop` the addition) or `E--` (the subtraction) on the bit-field `b`
+of the structure that `r1` gives (§6.5.2.4p2) through the implementation's
+object at `pp` (`qbfPlaced`), as `qbfPost`. -/
+def qbfPostP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp)
+    (r1 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qbfPlaced dm b pp r1 {} fun r => qbfPost dm { b with off := 0 } ps aop r (qbfGet dm { b with off := 0 } r)
 
 end safecc.Front.Sem

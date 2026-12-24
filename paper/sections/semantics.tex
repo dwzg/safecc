@@ -100,9 +100,15 @@ The surface semantics and the core semantics use this same memory model,
 and the source and the core program allocate the same objects in the same
 order. That decision shaped the elaborator. The elaborator was changed to
 avoid block-scope temporaries, so that the core memory stays the surface
-memory: for example, bit-field stores through a pointer now re-evaluate
-the lvalue for each byte and keep operands in the elaborator's one object
-\lean{.scratch} (9cf0ccb).
+memory: a bit-field store keeps its operand in the elaborator's own
+object \lean{.scratch}, which the surface semantics has too (9cf0ccb).
+The first version of that change evaluated the lvalue again for each byte
+stored, which is wrong where the bit-field lies in what the lvalue reads:
+after \lean{v[v[0].f].f = 257} the second byte was in another element.
+The fragment had such an assignment only through a pointer that the
+program names, and the surface semantics called such an overlap undefined, so the proofs did not show the fault; a
+test written when the fragment grew did. The lvalue is now evaluated once,
+and its address kept in a second object, \lean{.place}.
 
 Sharing the model has a cost. An error in the memory model, in the
 integer conversions, or in structure layout is the same on both sides,
@@ -206,6 +212,10 @@ theorem says nothing, although the program is valid C.
   does it, loses its provenance, and an access through the copy is undefined.
   §6.2.6.1p4 makes the copy equal to the original, and TS~6010 gives the
   provenance back. The core semantics has the same gap.
+\item An assignment in the initializer of the object it assigns to, as in
+  \lean{int x = x = 3;}, is unsequenced with the initialization, which the
+  semantics takes for an assignment. The initializer is a full expression
+  (§6.8p4).
 \item Unsequenced accesses to \emph{different} bit-fields that share a
   byte are undefined, because footprints are bytes. §6.5p2 speaks of the
   same scalar object.
@@ -224,9 +234,9 @@ theorem says nothing, although the program is valid C.
 
 \paragraph{Restating the implementation.} In several places the surface
 semantics follows the elaborator's lowering rather than the standard.
-Bit-field stores write through the elaborator's \lean{.scratch} object
-and read back each byte, with conditions of undefinedness that exist
-only because of that object. And the
+Bit-field stores write through the elaborator's objects \lean{.scratch}
+and \lean{.place} and read back each byte, with conditions of
+undefinedness that exist only because of those objects. And the
 meaning of a declaration with several declarators is the rewrite
 \lean{Ast.splitUnit}, that of a string literal the array
 \lean{Ast.strDecls} declares for it, and the object of a compound literal

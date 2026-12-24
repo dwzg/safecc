@@ -24,18 +24,6 @@ open safecc.C
 
 variable (dm : DataModel) (σ : PEnv)
 
-/-- The operand of the casts to `void` that an expression is, if any
-(§6.5.4p2): a cast to `void` evaluates its operand as a void expression,
-for its side effects, and discards the value (§6.3.2.2p1). -/
-def unvoid : Ast.Expr → Ast.Expr
-  | .cast tn e => if voidName tn then unvoid e else .cast tn e
-  | e => e
-
-/-- The memory after an expression evaluated as a void expression, for
-its side effects (§6.8.3p2), or how its evaluation fails (`qdisc`). A
-cast to `void` evaluates its operand so (§6.3.2.2p1, `unvoid`). -/
-def peff (m : Mem) (e : Ast.Expr) : Except Err Mem := (qdisc dm σ m (unvoid e)).map fun p => p.2.1
-
 /-- The value of a controlling expression, compared with 0, and the
 memory after its side effects (§6.8p4). An integer is its own value; a
 pointer compares equal to 0 where it is a null pointer (§6.3.2.3p3,
@@ -54,6 +42,32 @@ def pcval (m : Mem) (c : Ast.Expr) : Except Err (Int × Mem) := do
     pure (x.toInt, m2)
   | v => pure (v.toInt, m')
 
+/-- The memory after an expression evaluated as a void expression, for its
+side effects (§6.8.3p2, §6.3.2.2p1), or how its evaluation fails:
+- a cast to `void` evaluates its operand so (§6.5.4p2), and an expression
+  in parentheses is evaluated as the expression is (§6.5.1p5);
+- the comma operator evaluates both operands so, the left one first, with a
+  sequence point between them (§6.5.17p2): the value of the right one, which
+  is that of the operator, is discarded too;
+- a conditional operator that has no value of the fragment, as one with two
+  operands of type `void` (§6.5.15p3, p5), evaluates its first operand and,
+  after a sequence point, one of the others (§6.5.15p4), so: the second if
+  the first compares unequal to 0, the third if it compares equal (`pcval`);
+- another expression as `qdisc` says. -/
+def peff (m : Mem) : Ast.Expr → Except Err Mem
+  | .cast tn e =>
+    if voidName tn then peff m e else (qdisc dm σ m (.cast tn e)).map fun p => p.2.1
+  | .paren e => peff m e
+  | .comma a b => do
+    let m1 ← peff m a
+    peff m1 b
+  | .cond c a b =>
+    if (qty dm σ (.cond c a b)).isSome then (qdisc dm σ m (.cond c a b)).map fun p => p.2.1
+    else do
+      let (x, m1) ← pcval dm σ m c
+      if x != 0 then peff m1 a else peff m1 b
+  | e => (qdisc dm σ m e).map fun p => p.2.1
+
 /-- An integer, a floating or a pointer type: the scalar types of the fragment
 (§6.2.5p21). -/
 def isIntPtr : CType → Bool
@@ -68,11 +82,33 @@ def pcondOk (e : Ast.Expr) : Bool :=
   | some c => isIntPtr c.vt
   | none => false
 
-/-- Whether an expression of the fragment may be evaluated for its
-side effects: an expression of the fragment, or a call of a function
-that returns `void` (`discOk`), cast to `void` or not (§6.3.2.2p1,
-§6.5.4p2). -/
-def peffOk (e : Ast.Expr) : Bool := discOk dm σ (unvoid e)
+/-- Whether an expression has the type `void`: a cast to `void`
+(§6.5.4p5), a call of a function that returns `void` (`vcallOk`, §6.5.2.2p5),
+the comma operator with such a right operand (§6.5.17p2), the conditional
+operator with two such operands (§6.5.15p5), and one of these in parentheses
+(§6.5.1p5). -/
+def voidE : Ast.Expr → Bool
+  | .cast tn _ => voidName tn
+  | .call f args => vcallOk dm σ (.call f args)
+  | .paren e => voidE e
+  | .comma _ b => voidE b
+  | .cond _ a b => voidE a && voidE b
+  | _ => false
+
+/-- Whether an expression of the fragment may be evaluated for its side
+effects (`peff`): an expression of the fragment, or a call of a function
+that returns `void` (`discOk`); a cast of such an expression to `void`
+(§6.3.2.2p1, §6.5.4p2), or one in parentheses (§6.5.1p5); the comma operator
+on two of them (§6.5.17p2); and the conditional operator on a first operand
+of scalar type (§6.5.15p2) and two others of type `void` (§6.5.15p3). -/
+def peffOk : Ast.Expr → Bool
+  | .cast tn e => if voidName tn then peffOk e else discOk dm σ (.cast tn e)
+  | .paren e => peffOk e
+  | .comma a b => peffOk a && peffOk b
+  | .cond c a b =>
+    discOk dm σ (.cond c a b) ||
+      pcondOk dm σ c && (voidE dm σ a && voidE dm σ b) && (peffOk a && peffOk b)
+  | e => discOk dm σ e
 
 mutual
 /-- Whether a statement is of the fragment. -/
