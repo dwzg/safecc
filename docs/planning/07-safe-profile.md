@@ -1080,6 +1080,21 @@ did not hold against C. The profile now rules them out.
   effect (§5.1.2.3p2), so a register is not accessed twice unsequenced:
   registers at constant addresses 16 bytes apart or more, or members of
   one block, are distinct; `THR = THR | 1` is in the profile.
+- **Assignments in several steps.** The elaborator writes an assignment to
+  a bit-field, and a compound assignment with a floating operand, as a
+  comma: it keeps the value of the right operand in an object of its own
+  (`.scratch`, `__safecc_tmp`), and the steps that follow store it. The
+  sequence point of that comma is not one of the source, so the check
+  takes what is kept as unsequenced with the rest (`keepEff`,
+  `Eff.steps`): `s.f = s.f++`, `v[i].f = i++` and, for a `double`,
+  `x += x++` are out of the profile. The bits that a step stores in a byte
+  count as an object of their own (`Key.bits`), as `s.a = s.b = 0` is
+  defined where the two share a byte. The elaborator's objects are none of
+  the program and conflict with nothing (`ownName`). Until 2026-12-24 the
+  check took that comma for the operator of the source, and accepted such
+  programs with bit-fields; the value of the left operand of a compound
+  assignment did not count as read beside a side effect in an argument
+  (`i += f(i++)`).
 - **The proof.** None is needed: the check only rejects programs, and the
   theorem of the profile is proved from the rest of the check
   (`checkCore`, `check_ok`).

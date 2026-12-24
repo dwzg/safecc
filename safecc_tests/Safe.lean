@@ -653,6 +653,28 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard outBody "int a[2] = {0, 0}; int i = 0; a[i] = i++; return a[0];" "unsequenced"
 #guard outBody "int i = 0, j = 0; j = (i = 1) + (i = 2); return j;" "unsequenced"
 #guard outBody "int i = 0; i = i++; return i;" "unsequenced"
+-- the value of the left operand of a compound assignment is read, also
+-- beside a side effect in an argument
+#guard out "static int f(int x) { return x; } int main(void) { int i = 0; i += f(i++); return i; }" "unsequenced"
+#guard prof "static int f(int x) { return x; } int main(void) { int i = 0; i = f(i++); return i; }" = "in"
+-- the elements at two unknown indices may be one, their members are not
+#guard outBody "struct { int x, y; } a[3] = {0}; int i = 0, j = 1; a[i].x = a[j].x = 1; return a[0].x;" "unsequenced"
+#guard body "struct { int x, y; } a[3] = {0}; int i = 0, j = 1; a[i].x = a[j].y = 1; return a[0].x;" = "in"
+-- an assignment to a bit-field is several in the core program, the first of
+-- which keeps the value of the right operand
+#guard outBody "struct { unsigned f : 11; } v[3] = {0}; int i = 0; v[i].f = i++; return v[0].f;" "unsequenced"
+#guard outBody "struct { unsigned f : 11; int n; } v[3] = {0}; v[v[0].n].f = (v[0].n = 1); return v[1].f;" "unsequenced"
+#guard outBody "struct { unsigned f : 11; } s = {0}; s.f = s.f++ + 1; return s.f;" "unsequenced"
+#guard outBody "struct { unsigned f : 11; } s = {0}; s.f += s.f++; return s.f;" "unsequenced"
+#guard body "struct { unsigned f : 3, g : 11; } s = {0}; s.f = s.g = 5; s.f = s.g++; return s.f;" = "in"
+#guard body "struct { unsigned f : 3, g : 11; } s = {0}; return (s.f = 5) + s.g;" = "in"
+#guard outBody "struct { unsigned f : 3, g : 11; } s = {0}; return (s.f = 5) + s.f;" "unsequenced"
+-- 64-bit operators on RV32 are calls of functions
+#guard [Target.rv64, Target.rv32].all fun t =>
+  out "int main(void) { long long x = 1; x = x++ + 1; return (int)x; }" "unsequenced" t &&
+  out "int main(void) { long long x = 1; x += x++; return (int)x; }" "unsequenced" t &&
+  out "static long long a[3]; int main(void) { int i = 0; a[i] += i++; return (int)a[0]; }" "unsequenced" t &&
+  prof "static long long f(long long x) { return x; } int main(void) { long long x = 1; x = f(x++) + 1; return (int)x; }" t = "in"
 #guard out "static int f(int a, int b) { return a + b; } int main(void) { int i = 0; return f(i++, i); }" "unsequenced"
 #guard out "static int f(int x) { return x; } int main(void) { int i = 0; return f(i++) + i; }" "unsequenced"
 #guard outBody "short v[4] = {0}; int i = 2; return v[2]++ + v[i];" "v is modified"
