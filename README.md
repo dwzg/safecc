@@ -154,7 +154,7 @@ programs of `tests/Run` and, with several translation units, of
 interpreter, gcc, clang and the executables under QEMU have to agree. The machine model
 is our own; `bridge/` proves that it agrees with the Sail model of RISC-V,
 on RV64 and on RV32, from the model's reset to the environment call that
-ends the program (`SailBridge.compiled_elf_exit`). The proof holds for programs
+ends the program (`SailBridge.runSource_sail`, from the C source). The proof holds for programs
 that pass the compiler's checks and the selector's support test.
 
 **Goals:**

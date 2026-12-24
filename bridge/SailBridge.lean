@@ -31,6 +31,8 @@ import SailBridge.Compiled
 import SailBridge.Clock
 import SailBridge.Ecall
 import SailBridge.Exit
+import SailBridge.Source
+import SailBridge.Witness
 
 /-!
 # The Sail bridge
@@ -425,5 +427,24 @@ namespace SailBridge
 #assert_std_axioms ExitCall.tick
 #assert_std_axioms exit_code_trap
 #assert_std_axioms compiled_elf_exit
+#assert_std_axioms Clint.run_congr
+#assert_std_axioms ClintWrites.refl
+#assert_std_axioms ClintWrites.trans
+#assert_std_axioms ClintWrites.tick
+#assert_std_axioms BoardDevices.at_
+#assert_std_axioms compile_sail
+#assert_std_axioms runSource_sail
+#assert_std_axioms runSource_sail_run
+#assert_std_axioms mainAt_default
+#assert_std_axioms clintAt_default
+#assert_std_axioms sState_nonempty
+#assert_std_axioms board_preReset
+#assert_std_axioms board_loaded
+#assert_std_axioms board_ram
+#assert_std_axioms exits_of_gives
+#assert_std_axioms loop_gives
+#assert_std_axioms big_gives
+#assert_std_axioms loop_exits
+#assert_std_axioms big_exits
 
 end SailBridge
