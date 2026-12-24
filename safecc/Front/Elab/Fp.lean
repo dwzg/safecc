@@ -167,16 +167,24 @@ any format of at most 64 bits, given the bits of its fraction and of its
 exponent. Those for `long double` keep a significand in two words, the
 high one first, and reach the halves of an encoding through a pointer to
 `unsigned long long`, which is what the object holds in the core
-program. -/
+program.
+
+Those for `float` and `double` are in the safe profile
+(`safecc.Safe.check`), so `unpack` checks that its pointers are not null, as
+`Elab.nullGuard` does. `f2ic`, `f2uc`, `d2ic` and `d2uc` convert to an
+integer type as `f2i`, `f2u`, `d2i` and `d2u` do, but apply an operator
+where it is undefined, a division by zero (§6.5.5p5), if the type does not
+have the value, where the conversion is undefined (§6.3.1.4p1): `pos` and
+`neg` are the limits of the type (`limPos`, `limNeg`). -/
 def helpers : List (String × String) := [
   ("unpack", "static int __safecc_fp_unpack(U b, int mb, int eb, unsigned *neg, U *m, int *e) {\n\
        int emask = (1 << eb) - 1, bias = emask >> 1;\n\
        int ex = (int)(b >> mb) & emask;\n\
        U fr = b & ((1ULL << mb) - 1);\n\
-       *neg = (unsigned)(b >> (mb + eb)) & 1u;\n\
-       *m = fr; *e = 1 - bias - mb;\n\
+       *(1 / (neg != 0), neg) = (unsigned)(b >> (mb + eb)) & 1u;\n\
+       if (ex == 0 || ex == emask) { *(1 / (m != 0), m) = fr; *(1 / (e != 0), e) = 1 - bias - mb; }\n\
+       else { *(1 / (m != 0), m) = fr | (1ULL << mb); *(1 / (e != 0), e) = ex - bias - mb; }\n\
        if (ex == emask) return fr ? 2 : 1;\n\
-       if (ex != 0) { *m = fr | (1ULL << mb); *e = ex - bias - mb; }\n\
        return 0;\n\
      }"),
   ("len", "static int __safecc_fp_len(U m) {\n\
@@ -332,6 +340,13 @@ def helpers : List (String × String) := [
   ("u2f", "static unsigned __safecc_fp_u2f(U v) { return (unsigned)__safecc_fp_round(0, v, 0, 23, 8); }"),
   ("i2d", "static U __safecc_fp_i2d(long long v) { return __safecc_fp_ofint(v, 52, 11); }"),
   ("u2d", "static U __safecc_fp_u2d(U v) { return __safecc_fp_round(0, v, 0, 52, 11); }"),
+  ("chk", "static int __safecc_fp_chk(int ok) { return 1 / ok; }"),
+  ("in32", "static int __safecc_fp_in32(unsigned a, unsigned pos, unsigned neg) { return (a & 0x7fffffffu) < (a > 0x7fffffffu ? neg : pos); }"),
+  ("in64", "static int __safecc_fp_in64(U a, U pos, U neg) { return (a & 0x7fffffffffffffffULL) < (a > 0x7fffffffffffffffULL ? neg : pos); }"),
+  ("f2ic", "static long long __safecc_fp_f2ic(unsigned a, unsigned pos, unsigned neg) { __safecc_fp_chk(__safecc_fp_in32(a, pos, neg)); return __safecc_fp_f2i(a); }"),
+  ("f2uc", "static U __safecc_fp_f2uc(unsigned a, unsigned pos, unsigned neg) { __safecc_fp_chk(__safecc_fp_in32(a, pos, neg)); return __safecc_fp_f2u(a); }"),
+  ("d2ic", "static long long __safecc_fp_d2ic(U a, U pos, U neg) { __safecc_fp_chk(__safecc_fp_in64(a, pos, neg)); return __safecc_fp_d2i(a); }"),
+  ("d2uc", "static U __safecc_fp_d2uc(U a, U pos, U neg) { __safecc_fp_chk(__safecc_fp_in64(a, pos, neg)); return __safecc_fp_d2u(a); }"),
   ("mk128", "static Q __safecc_fp_mk128(U lo, U hi) { Q r; U *p = (U *)&r; p[0] = lo; p[1] = hi; return r; }"),
   ("lo128", "static U __safecc_fp_lo128(Q a) { return *(U *)&a; }"),
   ("hi128", "static U __safecc_fp_hi128(Q a) { return ((U *)&a)[1]; }"),
@@ -493,6 +508,30 @@ def helpers : List (String × String) := [
   ("q2i", "static long long __safecc_fp_q2i(Q a) { return (long long)__safecc_fp_q2u(a); }"),
   ("u2q", "static Q __safecc_fp_u2q(U v) { return __safecc_fp_roundq(0, 0, v, 0); }"),
   ("i2q", "static Q __safecc_fp_i2q(long long v) { return v < 0 ? __safecc_fp_roundq(1, 0, 0 - (U)v, 0) : __safecc_fp_roundq(0, 0, (U)v, 0); }")]
+
+/-! ## The limits of a conversion to an integer type (§6.3.1.4p1)
+
+The encodings without the sign bit are in the order of the magnitudes, an
+infinity and the NaNs after all numbers. So the integral part of a number
+has a value in an integer type exactly where its encoding, without the sign,
+is below a limit for its sign (`safecc.Front.Fp.lim_iff`). -/
+
+/-- The least encoding of a positive number whose integral part an integer
+type of `w` bits, signed or not, does not have: that of `2 ^ (w - 1)` or
+`2 ^ w` (§6.2.6.2p2). -/
+def limPos (f : Ieee.Format) (signed : Bool) (w : Nat) : Nat :=
+  (f.bias + (if signed then w - 1 else w)) * 2 ^ f.mbits
+
+/-- The same for the magnitude of a negative number: the encoding after those
+of the numbers whose integral part is `2 ^ (w - 1)`; for an unsigned type
+that of 1. -/
+def limNeg (f : Ieee.Format) (signed : Bool) (w : Nat) : Nat :=
+  if signed then (f.bias + (w - 1)) * 2 ^ f.mbits + 2 ^ (f.mbits - (w - 1)) else f.bias * 2 ^ f.mbits
+
+/-- Whether an integer type of `w` bits, signed or not, has the integral part
+of the number with the encoding `a`. -/
+def inLim (f : Ieee.Format) (signed : Bool) (w a : Nat) : Bool :=
+  a % 2 ^ (f.width - 1) < if a / 2 ^ (f.width - 1) == 0 then limPos f signed w else limNeg f signed w
 
 /-- Whether the text `s` contains `sub`. -/
 def mentions (s sub : String) : Bool := (s.splitOn sub).length > 1

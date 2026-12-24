@@ -126,7 +126,10 @@ repository has:
   around it, read, assigned or passed through the pointer), and pointers
   of static storage duration that the program does not assign
   (`static int *gp = &g;`, null or the address of an object of static
-  storage duration of the type, read, compared and passed); without other
+  storage duration of the type, read, compared and passed), and `float`
+  and `double` wherever an integer type may stand (a conversion to an
+  integer type that does not have the value, C17 6.3.1.4p1, ends the
+  program with status 134); without other
   pointers; and no side effects unsequenced with each other or with
   a read of their object (`i = i++`, C17 6.5p2).
   A program the check accepts
@@ -152,9 +155,9 @@ executables of the corpus also run under QEMU's RISC-V emulation. The C
 programs of `tests/Run` and, with several translation units, of
 `tests/Link` go through the whole compiler from source: the
 interpreter, gcc, clang and the executables under QEMU have to agree. The machine model
-is our own; `bridge/` proves that it agrees with the Sail model of RISC-V
-on RV64, from the model's reset to the environment call that ends the
-program (`SailBridge.compiled_elf_exit`). The proof holds for programs
+is our own; `bridge/` proves that it agrees with the Sail model of RISC-V,
+on RV64 and on RV32, from the model's reset to the environment call that
+ends the program (`SailBridge.runSource_sail`, from the C source). The proof holds for programs
 that pass the compiler's checks and the selector's support test.
 
 **Goals:**
@@ -195,6 +198,8 @@ lake exe safecc --target-info rv64 # show the RV64 data model
 - [The Sail bridge](docs/planning/06-sail-bridge.md): the Sail model built
   with our toolchain (`scripts/sail-model.sh`), its trust, and the proofs
   that our machine model agrees with it (`bridge/`).
+- [The Sail bridge on RV32](docs/planning/13-bridge32.md): how the same
+  proofs are built for both widths, and what differs.
 - [The safe profile](docs/planning/07-safe-profile.md): the subset of C
   whose programs need no hypothesis about undefined behaviour, its
   check, the proof, and the stages to come.

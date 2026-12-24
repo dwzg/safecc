@@ -15,7 +15,7 @@ does not depend on it.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 set_option maxRecDepth 100000
 set_option linter.unusedSimpArgs false

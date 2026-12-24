@@ -91,7 +91,10 @@ paper that such checks matter.
   \lean{elabUnit_compile_exit_init}, whose only hypothesis about the
   execution is that \lean{main} returns, for every answer of the
   devices; its variant \lean{elabUnit_compile_exit_src} is instantiated
-  on a concrete program with every hypothesis discharged.
+  on a concrete program with every hypothesis discharged. A short form,
+  \lean{runSource_exit}, supposes of the source only a computation, and
+  \lean{SailBridge.runSource_sail} carries it to the official Sail model of
+  RISC-V, from its reset (\cref{sec:backend}).
 \item A safe profile, decided by a check on the core program, that
   removes the hypothesis that the core program has no undefined
   behaviour (\lean{compileSafe_correct}, \lean{compileBounded_correct}),
@@ -126,7 +129,7 @@ paper that such checks matter.
   read the proofs. The author has not read them either. The audits were
   done by instances of the same agent.
 \item \emph{The machine is a model.} The RISC-V model of the theorems,
-  \lean{safecc.Rv}, is our own. A separate proof ties it to the Sail
-  model of RISC-V for RV64 on bare metal only; RV32 and Linux user mode
-  are not tied (\cref{sec:trust}).
+  \lean{safecc.Rv}, is our own. A separate proof ties it to the official Sail
+  model of RISC-V on bare metal; Linux user mode is not tied
+  (\cref{sec:trust}). Neither model has been compared with hardware by us.
 \end{itemize}

@@ -51,16 +51,16 @@ dsimproc_decl reduceRunReg (run _ _) := fun e => do
     mkApp3 (mkConst ``Except.ok [Level.zero, Level.zero]) (mkConst ``Stop)
       (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) β st)
       (mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) β st v σ)
-  if fn.isConstOf ``LeanRV64D.readReg || fn.isConstOf ``Sail.ArchSem.PreSail.readReg then
+  if fn.isConstOf (modelNs ++ `readReg) || fn.isConstOf ``Sail.ArchSem.PreSail.readReg then
     return .done (mk α (mkApp2 (mkConst ``SState.read) σ m.appArg!))
-  if fn.isConstOf ``LeanRV64D.writeReg || fn.isConstOf ``Sail.ArchSem.PreSail.writeReg then
+  if fn.isConstOf (modelNs ++ `writeReg) || fn.isConstOf ``Sail.ArchSem.PreSail.writeReg then
     let σ' := mkApp3 (mkConst ``SState.write) σ m.appFn!.appArg! m.appArg!
     return .done (mkApp3 (mkConst ``Except.ok [Level.zero, Level.zero]) (mkConst ``Stop)
       (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) α st)
       (mkApp4 (mkConst ``Prod.mk [Level.zero, Level.zero]) α st (mkConst ``PUnit.unit [Level.one]) σ'))
   return .continue
 
-open Sail Sail.ArchSem LeanRV64D
+open_model
 
 theorem run_freeM_pure {α : Type} (a : α) (σ : SState) :
     run (FreeM.pure a : SailM α) σ = .ok (a, σ) := rfl
@@ -152,11 +152,12 @@ theorem run_forIn_yield {β : Type} (r : IntRange) (b : β) (f : Int → β → 
 
 /-- Evaluate a model program symbolically: split it at its effects, and
 reduce what the given lemmas and hypotheses decide. -/
-macro "sail_eval" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
+macro "sail_eval" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => do
+  let notId := Lean.mkIdent (modelNs ++ `not)
   `(tactic| simp (config := {decide := true}) only [runE_bind, runE_lift, runE_pure, runE_throw,
       run_bind, run_pure, run_freeM_pure, run_andM, run_orM, runE_andM, runE_orM, run_SailME_run, except_bind_ok, except_map_ok,
       reduceGroundBEq, reduceRunReg, ↓reduceIte, Bool.false_eq_true, Bool.or_false, Bool.false_or,
       Bool.and_false, Bool.false_and, Bool.and_true, Bool.true_and, Bool.or_true, Bool.true_or,
-      Bool.not_true, Bool.not_false, LeanRV64D.not, $ls,*])
+      Bool.not_true, Bool.not_false, $notId:ident, $ls,*])
 
 end SailBridge

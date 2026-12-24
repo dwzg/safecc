@@ -11,7 +11,9 @@ $v$, and accesses devices as the program does, whatever the devices
 answer. The run of the source can be computed by an evaluator that is proved
 sound, so for a program that returns, every hypothesis is a computation. The proof composes a proved elaborator, ten proved compiler
 passes, and an ELF writer whose loaded image is proved to be the
-machine's start state, and rests on Lean's three standard axioms. The
+machine's start state, and rests on Lean's three standard axioms. On bare metal
+a second theorem carries it to the official Sail model of RISC-V, for both
+targets. The
 front end is proved in one direction only: the theorem says nothing of a
 program that has no returning run. A safe profile, decided by a check on
 the core program, removes the hypothesis that the core program has no

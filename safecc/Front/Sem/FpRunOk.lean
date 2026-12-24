@@ -35,6 +35,7 @@ structure Hom (O : MOps M) (O' : MOps M') (μ : M → M') : Prop where
   frames : ∀ m, O'.frames (μ m) = O.frames m
   setFrames : ∀ m n, O'.setFrames (μ m) n = μ (O.setFrames m n)
   ptrAdd : ∀ m p n s, O'.ptrAdd (μ m) p n s = O.ptrAdd m p n s
+  ptrEq : ∀ m p q, O'.ptrEq (μ m) p q = O.ptrEq m p q
   size : ∀ m, O'.size (μ m) = O.size m
   dead : ∀ m n x, O'.dead (μ m) n x = O.dead m n x
 
@@ -161,7 +162,7 @@ theorem homs (h : Hom O O' μ) : ∀ fuel, Homs O O' μ ctx n0 fuel
         | exact HR.seq (ih.rv _ _) fun _ => HR.lft _
         | exact HR.fail
     · unfold rvF
-      cases e <;> dsimp only
+      cases e <;> try dsimp only
       case intConst => exact HR.lft _
       case load => exact HR.seq (ih.lv _ _) fun _ => loadF_hom h _ _
       case addrOf => exact HR.seq (ih.lv _ _) fun _ => HR.ret _
@@ -175,6 +176,12 @@ theorem homs (h : Hom O O' μ) : ∀ fuel, Homs O O' μ ctx n0 fuel
         refine HR.seq (ih.rv _ _) fun _ => HR.seq (HR.lft _) fun p => HR.seq (ih.rv _ _) fun _ =>
           HR.seq (HR.lft _) fun n => HR.seq (HR.lft _) fun r => fun m => ?_
         rw [h.ptrAdd]; cases O.ptrAdd m p n r.1 <;> rfl
+      case nullPtr => exact HR.ret _
+      case ptrCmp op _ _ =>
+        cases op <;> try exact HR.fail
+        refine HR.seq (ih.rv _ _) fun _ => HR.seq (HR.lft _) fun p => HR.seq (ih.rv _ _) fun _ =>
+          HR.seq (HR.lft _) fun q => fun m => ?_
+        rw [h.ptrEq]; cases O.ptrEq m p q <;> rfl
       case cast => exact HR.seq (ih.rv _ _) fun _ => HR.lft _
       case logAnd =>
         refine HR.seq (ih.rv _ _) fun _ => HR.seq (HR.lft _) fun b => ?_
@@ -282,6 +289,7 @@ theorem fast_hom : Hom fastOps memOps FMem.mem where
   frames _ := rfl
   setFrames _ _ := rfl
   ptrAdd m p n s := by simp only [memOps, fastOps, FMem.ptrAdd_eq]
+  ptrEq m p q := by simp only [memOps, fastOps, FMem.ptrEq_eq]
   size m := by simp [memOps, fastOps, FMem.mem]
   dead m n x := by
     simp only [memOps, fastOps, FMem.mem_get]
@@ -729,7 +737,7 @@ theorem sounds : ∀ fuel, Sounds ctx n0 fuel
         | exact SR.seq (ih.rv _ _) fun v _ => SR.lft fun p h m => ptrOf_ok h m
         | exact SR.fail
     · unfold rvF Interp.evalRv
-      cases e <;> dsimp only
+      cases e <;> try dsimp only
       case intConst k v =>
         refine SR.lft fun a h m => ?_
         split at h
@@ -772,6 +780,20 @@ theorem sounds : ∀ fuel, Sounds ctx n0 fuel
         cases he
         refine ⟨?_, Ext.refl _ _, trivial⟩
         act_simp [act, Interp.ptrAddVal, (anyInt_ok hn m).2, hs, toOption_some hq]
+      case nullPtr => exact SR.ret _ trivial
+      case ptrCmp op _ _ =>
+        cases op <;> try exact SR.fail
+        refine SR.seq (ih.rv _ _) fun _ _ => SR.seq (SR.lft fun _ h m => ptrOf_ok h m) fun p _ => SR.seq (ih.rv _ _) fun v2 _ => ?_
+        intro m a m' _ h
+        unfold seq lft at h
+        cases hq : ptrOf v2 with
+        | none => simp [hq] at h
+        | some q =>
+        simp only [hq] at h
+        obtain ⟨b, hb, he⟩ := Option.map_eq_some_iff.1 h
+        cases he
+        refine ⟨?_, Ext.refl _ _, trivial⟩
+        act_simp [act, Interp.ptrCmpVal, ptrOf_ok hq m, toOption_some hb]
       case cast => exact SR.seq (ih.rv _ _) fun _ _ => SR.lft fun _ h m => castV_ok h m
       case logAnd =>
         refine SR.seq (ih.rv _ _) fun _ _ => SR.seq (SR.lft fun _ h m => truthV_ok h m) fun b _ => ?_

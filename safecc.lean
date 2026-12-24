@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Version
+import safecc.Fast
 import safecc.C.ImplDefined
 import safecc.Target
 import safecc.C.UB
@@ -13,6 +14,7 @@ import safecc.C.PlaceKept
 import safecc.C.Machine
 import safecc.C.MachineEquiv
 import safecc.C.Events
+import safecc.C.FastStart
 import safecc.Compiler.Behaviour
 import safecc.Rv.Instr
 import safecc.Rv.Exec
@@ -133,6 +135,7 @@ import safecc.Front.Elab.Basic
 import safecc.Front.Elab.Conv
 import safecc.Front.Elab.Init
 import safecc.Front.Elab.Expr
+import safecc.Front.Elab.FastInit
 import safecc.Front.Elab.Stmt
 import safecc.Front.Elab.Link
 import safecc.Front.Sem.Int
@@ -205,6 +208,7 @@ import safecc.EndToEnd
 import safecc.EndToEndProgram
 import safecc.EndToEndWide
 import safecc.EndToEndEval
+import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Sem.ElabFloat

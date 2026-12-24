@@ -303,11 +303,13 @@ def link (s : St) : Except String Program := do
 /-- The core program of translation units (§6.9), each with the name of
 its file, for the data model `dm`. An error in a unit of several names
 the file. With `guard`, the indices of arrays are checked (`guardIndex`),
-as the safe profile takes them. Each declaration is first given one
-declarator (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1). With the functions for floating
-arithmetic that the program calls (`Front.Fp.fpUses`). -/
-def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
-    Except String (Program × List String) := do
+as the safe profile takes them, and so are the conversions from floating to
+integer types (`fpChecks`); with `conv` only those are. Each declaration is
+first given one declarator (`Ast.splitUnit`, §6.7p1, §6.7.2.1p1). With the
+functions for floating arithmetic that the program calls
+(`Front.Fp.fpUses`). -/
+def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false)
+    (conv : Bool := false) : Except String (Program × List String) := do
   let multi := tus.length > 1
   let run : E Unit := do
     for (file, tu) in tus do
@@ -336,7 +338,8 @@ def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : B
   -- the names are for the messages about several units: the program of
   -- one unit does not depend on the name of its file
   let files := if multi then (tus.map (·.1)).toArray else #[""]
-  let ((), s) ← run.run { dm := dm, multi := multi, files := files, guard }
+  let ((), s) ← run.run
+    { dm := dm, multi := multi, files := files, guard := guard || conv, convOnly := !guard && conv }
   let p ← link s
   let used := Front.Fp.fpUses p
   return (Front.Fp.withLd p used, used)
@@ -354,9 +357,9 @@ they compute what the model of `safecc.C.Ieee` says, and
 `safecc.Front.Fp.Map` that replacing the floating types keeps the meaning
 of the program. A program with a `long double` has the structure for it
 (`Front.Fp.withLd_ok`). -/
-def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
-    Except String Program := do
-  let (p, used) ← elabUnits t.dataModel tus guard
+def elabProgram (t : Target) (tus : List (String × Ast.TransUnit)) (guard : Bool := false)
+    (conv : Bool := false) : Except String Program := do
+  let (p, used) ← elabUnits t.dataModel tus guard conv
   let p := Fp.coreProgram p
   if used.isEmpty then return p
   if p.funs.any (·.name.startsWith Fp.pre) then
@@ -371,21 +374,23 @@ namespace safecc.Front
 a translation unit of the program, for target `t`: translation phases 1
 to 7 for each (`parseFile`), then elaboration. An error in a file of
 several names the file. With `guard`, the indices of arrays are checked
-(`Elab.guardIndex`), as the safe profile takes them. -/
+(`Elab.guardIndex`), as the safe profile takes them; with it or with `conv`,
+the conversions from floating to integer types are (`Elab.fpChecks`). -/
 def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (files : List (String × String)) (guard : Bool := false) :
+    (files : List (String × String)) (guard : Bool := false) (conv : Bool := false) :
     m (Except String safecc.C.Program) := do
   let mut tus : List (String × Ast.TransUnit) := []
   for (path, src) in files do
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
-  return Elab.elabProgram t tus guard
+  return Elab.elabProgram t tus guard conv
 
 /-- The core program of the file `path` with text `src`, the one
 translation unit of a program. -/
 def elabFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) (guard : Bool := false) : m (Except String safecc.C.Program) :=
-  elabFiles t read [(path, src)] guard
+    (path src : String) (guard : Bool := false) (conv : Bool := false) :
+    m (Except String safecc.C.Program) :=
+  elabFiles t read [(path, src)] guard conv
 
 end safecc.Front

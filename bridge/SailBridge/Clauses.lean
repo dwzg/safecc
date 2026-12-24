@@ -23,7 +23,7 @@ that of the divisions and remainders.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- Evaluate a decoder clause on a word of which fields are known, in the
 context or from the lemmas given: the tests of the fields become

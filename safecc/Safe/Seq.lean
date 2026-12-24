@@ -28,10 +28,10 @@ call are unsequenced with each other and with the function designator; the
 body of the function is indeterminately sequenced with the evaluations of
 the caller (§6.5.2.2p10), so what it does is not counted.
 
-The objects (`Loc`) are those named, with the path of members and
-constant indices that leads to a subobject: `a[0]` and `a[1]` are two,
-`a[i]` may be any element of `a`, a member of a union may be any other
-(§6.7.2.1p16); an object of static storage duration is one a
+The objects (`Loc`) are those named, with the path of members and indices
+that leads to a subobject: `a[0]` and `a[1]` are two, `a[i]` may be any
+element of `a` but `a[i].x` is no part of `a[j].y`, a member of a union may
+be any other (§6.7.2.1p16); an object of static storage duration is one a
 pointer may point to (stage 23), so it may be the object of any access
 through a pointer (`Root.ptr`, `Root.any`). So is an object of the
 function whose address an object of pointer type of the function is
@@ -40,6 +40,17 @@ assigned (`heldStmt`, stage 29); another object of the function is not
 register is a side effect (§5.1.2.3p2): on the register at its constant
 address and the path of members to it (`Root.dev`), which may overlap a
 register reached from another address.
+
+Some assignments of the source are several in the core program: that to a
+bit-field stores its bytes, and `E1 op= E2` with a floating operand is
+`E1 = E1 op E2`. The elaborator first keeps the values of the operands in
+objects of its own (`ownName`), `(.scratch = E2, E1 = E1 op .scratch)`.
+The sequence point of that comma is not one of the source: what such a
+comma evaluates first is taken as unsequenced with the rest (`keepEff`).
+The elaborator's own objects are none of the program, and §6.5p2 does not
+apply to them (`Root.clash`). An operator on floating types is a call in the
+core program, `add64(x++, y)`, and so is one on 64-bit integers on RV32; the
+source has no call there, and no sequence point (`ownFun`).
 -/
 
 namespace safecc.Safe
@@ -47,10 +58,14 @@ namespace safecc.Safe
 open safecc.C
 
 /-- A step from an object to a subobject: an element at a constant index
-(§6.5.2.1p2), or a member of a structure (§6.5.2.3p3). -/
+(§6.5.2.1p2), some element of an array, a member of a structure
+(§6.5.2.3p3), or the bits `m` of a byte that hold a part of a bit-field: two
+bit-fields are two objects, also in one byte (§3.5p1). -/
 inductive Key where
   | idx (i : Int)
+  | elem
   | fld (f : String)
+  | bits (m : Nat)
   deriving DecidableEq, Repr
 
 /-- Where an object of `Loc` starts: an object of the function by its name,
@@ -69,25 +84,49 @@ inductive Root where
 
 /-- An object an expression may read or modify, as the check of sequencing
 sees it: a subobject of a root, at the path `p` of steps from it, and any
-subobject of that one if the path is cut (`cut`: an index that is not a
-constant, a member of a union). -/
+subobject of that one if the path is cut (`cut`: a member of a union). -/
 inductive Loc where
   | obj (r : Root) (p : List Key) (cut : Bool)
   deriving DecidableEq, Repr
 
+/-- The names of the objects that the elaborator keeps a value in while it
+evaluates an expression (`Elab.scratchName`, `Elab.tempVar`, and
+`Front.Wide.Checked.temp` for 64-bit integers on RV32). An identifier that
+begins with two underscores is reserved for the implementation (§7.1.3p1),
+so a program has no such object. -/
+def ownName (x : Ident) : Bool :=
+  x == ".scratch" || x.startsWith "__safecc_tmp" || x.startsWith ".wide."
+
+/-- The names of the functions that compute an operator of the source: on
+floating types (`Front.Fp.Core`), and on 64-bit integers on RV32
+(`Front.Wide`). -/
+def ownFun (f : Ident) : Bool := f.startsWith "__safecc_"
+
 /-- Whether two roots may be one. Two pointers may point to one object,
 or into one, and to one of static storage duration; not to an object of
 the function (`Pointee`) or to a device register. A register block at
-another address may overlap one (the check does not know their sizes). -/
+another address may overlap one (the check does not know their sizes).
+No pointer points to an object of the elaborator (`ownName`), and what is
+kept there is no object of the program. -/
 def Root.clash : Root → Root → Bool
-  | .auto x, .auto y | .stat x, .stat y => decide (x = y)
-  | .ptr _, .ptr _ | .ptr _, .any | .any, .ptr _ | .any, .any
-  | .ptr _, .stat _ | .stat _, .ptr _ | .any, .stat _ | .stat _, .any => true
+  | .auto x, .auto y | .stat x, .stat y => decide (x = y) && !ownName x
+  | .ptr _, .stat x | .stat x, .ptr _ | .any, .stat x | .stat x, .any => !ownName x
+  | .ptr _, .ptr _ | .ptr _, .any | .any, .ptr _ | .any, .any => true
   | .dev _, .devAny | .devAny, .dev _ | .devAny, .devAny | .dev _, .dev _ => true
   | _, _ => false
 
 /-- An object no pointer tracked by name points to. -/
 def Loc.mem : Loc := .obj .any [] true
+
+/-- Whether two paths from one object may lead to subobjects that overlap:
+one leads to a part of what the other designates, or they lead to bits of
+one byte that have a bit in common. An element at an unknown index may be
+any other; two members of elements are two objects whatever the indices. -/
+def overlap : List Key → List Key → Bool
+  | [], _ | _, [] => true
+  | .bits m :: _, .bits n :: _ => m &&& n != 0
+  | .elem :: p, .idx _ :: q | .idx _ :: p, .elem :: q => overlap p q
+  | a :: p, b :: q => decide (a = b) && overlap p q
 
 /-- Whether an access to `a` and one to `b` may be accesses to one
 object (§6.5p2), or to one that overlaps it: one path leads to a part of
@@ -99,7 +138,7 @@ def Loc.clash : Loc → Loc → Bool
   -- 16 bytes), 16 bytes apart or more, do not overlap
   | .obj (.dev a) [] false, .obj (.dev b) [] false => decide ((a - b).natAbs < 16)
   | .obj r p _, .obj r' p' _ =>
-    Root.clash r r' && (decide (r ≠ r') || p.isPrefixOf p' || p'.isPrefixOf p)
+    Root.clash r r' && (decide (r ≠ r') || overlap p p')
 
 /-- The subobject one step on: none further where the path is cut. -/
 def Loc.step (l : Loc) (k : Key) (cut : Bool) : Loc :=
@@ -168,6 +207,21 @@ where that is done before their values are. -/
 def Eff.store (a : Eff) (t : Loc) : Except String Eff :=
   if a.w.any (Loc.clash t) then .error (seqMsg t) else .ok { a with w := t :: a.w }
 
+/-- The effects of an assignment that the elaborator makes in several steps
+(§6.5.16p3): `p` are those of the values it keeps first, the operands, and
+`t` those of the steps that then read the object, where the operator is a
+compound one, and store it. The side effects of the operands are
+unsequenced with that read; the store comes after the value computations of
+the operands, not after their side effects, as in `Eff.store`. What the
+operands read may be the object that is stored. -/
+def Eff.steps (p t : Eff) : Except String Eff :=
+  match clashIn p.all t.r, clashIn t.all p.w with
+  | some l, _ | none, some l => .error (seqMsg l)
+  | none, none => .ok (p.join t)
+
+/-- `Eff.steps` for one operand more, `a`, unsequenced with the others. -/
+def Eff.steps' (p a t : Eff) : Except String Eff := do (← Eff.unseq a p).steps t
+
 section
 
 variable (locals : List Ident)
@@ -194,7 +248,7 @@ def objOf : Expr → Loc
   | .deref (.ptrAdd _ (.decay lv) g) =>
     match constIdx g with
     | some c => (objOf lv).step (.idx c) false
-    | none => (objOf lv).cutHere
+    | none => (objOf lv).step .elem false
   | .deref (.comma _ (.addrOf lv)) => objOf lv
   -- what a pointer of the function points to, `*p` checked not to be null
   -- (`*(1 / (p != 0), p)`), or an element of what a counted pointer points
@@ -204,7 +258,7 @@ def objOf : Expr → Loc
   | .deref (.ptrAdd _ (.load (.pointer _ _) (.var x)) g) =>
     match constIdx g with
     | some c => .obj (.ptr x) [.idx c] false
-    | none => .obj (.ptr x) [] true
+    | none => .obj (.ptr x) [.elem] false
   -- a register of a device, `*(volatile T *)ADDRESS` (§6.3.2.3p5)
   | .deref (.cast _ _ e) =>
     match constIdx e with
@@ -218,6 +272,65 @@ def volOf (lv : Expr) : Loc :=
   match objOf locals lv with
   | .obj (.dev a) p c => .obj (.dev a) p c
   | _ => .obj .devAny [] true
+
+/-- Whether a call is an operator of the source (`ownFun`). -/
+def ownCall : Expr → Bool
+  | .funcAddr f => ownFun f
+  | _ => false
+
+/-- The bytes that `e` loads and puts together with shifts and `|`, each with
+the bits of it that the bits `m` of the value of `e` come from; `none` if `e`
+is anything else. A bit-field is read so (`Elab.bitLoad`), and only its own
+bits count as read: the others are other objects. -/
+def bitReads (m : Nat) : Expr → Option (List (Loc × Loc))
+  | .cast _ _ (.load (.int .uchar) lv) =>
+    let l := objOf locals lv
+    some [(l, l.step (.bits (m % 256)) false)]
+  | .binop .shl _ e (.intConst _ s) => bitReads (m / 2 ^ s.toNat) e
+  | .binop .shr _ e (.intConst _ s) => bitReads (m * 2 ^ s.toNat) e
+  | .binop .bor _ a b => do return (← bitReads m a) ++ (← bitReads m b)
+  | _ => none
+
+/-- The effects `a` of the operator `op` on `e1` and `e2`, where the bits that
+`e2` masks out of the bytes in `e1` do not count as read. -/
+def maskEff (op : DataModel.ArithOp) (e1 e2 : Expr) (a : Eff) : Eff :=
+  match op, e2 with
+  | .band, .intConst _ m =>
+    match bitReads locals m.toNat e1 with
+    | some ls => { a with r := ls.foldl (fun r l => l.2 :: r.erase l.1) a.r }
+    | none => a
+  | _, _ => a
+
+/-- The bits of the byte `lhs` that the assignment to a bit-field stores
+there, if `rhs` is what `Elab.bitStores` gives: the other bits are those
+the byte has, `(lhs & keep) | (new & mask)`; and the bits it keeps, as they
+count as read (`bitReads`). -/
+def bitsOf (lhs rhs : Expr) : Option (Nat × Loc) :=
+  match rhs with
+  | .cast _ _ (.binop .bor _ (.binop .band _ (.cast _ _ (.load _ lv)) (.intConst _ keep))
+      (.binop .band _ _ (.intConst _ mask))) =>
+    if decide (objOf locals lv = objOf locals lhs) && decide (0 ≤ mask) then
+      some (mask.toNat, (objOf locals lv).step (.bits (keep.toNat % 256)) false)
+    else none
+  | _ => none
+
+/-- The assignment of a value with the effects `b` to the object `lhs`, whose
+designation has the effects `a` (§6.5.16p3). A step that stores a bit-field
+from the elaborator's object reads the other bits of the byte only to keep
+them. -/
+def assignEff (a b : Eff) (lhs rhs : Expr) : Except String Eff := do
+  let t := objOf locals lhs
+  let own (l : Loc) : Bool :=
+    match l with
+    | .obj (.stat x) .. | .obj (.auto x) .. => ownName x
+    | _ => false
+  match bitsOf locals lhs rhs with
+  | some (m, kept) =>
+    if b.all.isEmpty && b.r.any own then
+      let a ← Eff.unseq a { b with r := b.r.erase kept }
+      a.store (t.step (.bits m) false)
+    else (← Eff.unseq a b).store t
+  | none => (← Eff.unseq a b).store t
 
 mutual
 
@@ -237,24 +350,65 @@ def rvEff : Expr → Except String Eff
     .ok { a with d := volOf locals lv :: a.d }
   | .addrOf lv | .decay lv => lvEff lv
   | .unop _ _ e | .lnot e | .cast _ _ e => rvEff e
-  | .binop _ _ e1 e2 | .cmp _ _ e1 e2 | .ptrCmp _ e1 e2 | .ptrAdd _ e1 e2 | .ptrDiff _ e1 e2 => do
+  | .binop op _ e1 e2 => do .ok (maskEff locals op e1 e2 (← Eff.unseq (← rvEff e1) (← rvEff e2)))
+  | .cmp _ _ e1 e2 | .ptrCmp _ e1 e2 | .ptrAdd _ e1 e2 | .ptrDiff _ e1 e2 => do
     Eff.unseq (← rvEff e1) (← rvEff e2)
-  | .logAnd e1 e2 | .logOr e1 e2 | .comma e1 e2 => do
+  | .logAnd e1 e2 | .logOr e1 e2 => do
     .ok (Eff.seq (← rvEff e1) (← rvEff e2))
+  -- the elaborator keeps the value of an operand (`keepEff`)
+  | .comma (.assign _ (.var x) rhs) e2 => do
+    let a ← rvEff rhs
+    if ownName x then
+      let s ← keepEff e2
+      s.1.steps' a s.2
+    else .ok (Eff.seq (← a.store (locOf locals x)) (← rvEff e2))
+  | .comma e1 e2 => do .ok (Eff.seq (← rvEff e1) (← rvEff e2))
   | .cond c e1 e2 => do
     .ok (Eff.seq (← rvEff c) (Eff.join (← rvEff e1) (← rvEff e2)))
-  | .assign _ lhs rhs => do
-    let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
-    a.store (objOf locals lhs)
+  | .assign _ lhs rhs => do assignEff locals (← lvEff lhs) (← rvEff rhs) lhs rhs
+  -- the value of the left operand is read, unsequenced with the right one
+  -- (§6.5.16p3, §6.5.16.2p3)
   | .assignOp _ _ _ _ lhs rhs | .ptrAssignAdd _ _ lhs rhs => do
-    let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
-    let a := { a with r := objOf locals lhs :: a.r }
+    let l ← lvEff lhs
+    let a ← Eff.unseq { l with r := objOf locals lhs :: l.r } (← rvEff rhs)
     a.store (objOf locals lhs)
   | .vstore _ lhs rhs => do
     let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
     a.store (volOf locals lhs)
   | .call _ f args => do
-    .ok (← argsEff (← rvEff f) args).done
+    let a ← argsEff (← rvEff f) args
+    .ok (if ownCall f then a else a.done)
+
+/-- The effects of the steps that follow a value the elaborator has kept in
+an object of its own: those of the other values it keeps, operands of the
+same operator of the source, and those of the assignments that store the
+result, which are one side effect of the source, not done before the value
+of the expression is (§6.5.16p3, §6.5.2.4p2). -/
+def keepEff : Expr → Except String (Eff × Eff)
+  | .comma (.assign _ (.var x) rhs) e2 => do
+    let a ← rvEff rhs
+    let s ← keepEff e2
+    if ownName x then .ok (← Eff.unseq a s.1, s.2)
+    else .ok (s.1, (← a.store (locOf locals x)).join s.2)
+  | .comma e1 e2 => do
+    let a ← rvEff e1
+    let s ← keepEff e2
+    .ok (s.1, a.join s.2)
+  | .cast _ _ e | .unop _ _ e | .lnot e | .deref e => do .ok ({}, ← rvEff e)
+  | .load _ lv => do
+    let a ← lvEff lv
+    .ok ({}, { a with r := objOf locals lv :: a.r })
+  | .assign _ lhs rhs => do .ok ({}, ← assignEff locals (← lvEff lhs) (← rvEff rhs) lhs rhs)
+  | .vstore _ lhs rhs => do
+    let a ← Eff.unseq (← lvEff lhs) (← rvEff rhs)
+    .ok ({}, ← a.store (volOf locals lhs))
+  | .member e .. | .addrOf e | .decay e => do .ok ({}, ← lvEff e)
+  | .call _ f args => do
+    let a ← argsEff (← rvEff f) args
+    .ok ({}, if ownCall f then a else a.done)
+  | .binop op _ e1 e2 => do .ok ({}, maskEff locals op e1 e2 (← Eff.unseq (← rvEff e1) (← rvEff e2)))
+  | .intConst .. => .ok ({}, {})
+  | _ => .error "steps the check of sequencing does not know"
 
 /-- The objects the evaluation of the lvalue `e` reads and modifies to
 designate its object, not counting that object (§6.3.2.1p1): the pointer

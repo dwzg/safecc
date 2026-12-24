@@ -160,6 +160,67 @@ def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
           else .error "the layout does not fit the address space"
   else .error "the program uses 64-bit integers in registers, which is not supported on this target"
 
+/-- `compileCfg` for the compiled compiler: with the frame sizes in a hash
+table, and start-up as `startupStack` does it. -/
+def compileCfgFast (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
+    Except String Compiled :=
+  if Select.supported t cp = true then
+    match Back.toAbi t cp with
+    | .error e => .error e
+    | .ok ap =>
+    match Stack.trProg t ap with
+    | .error e => .error e
+    | .ok kp =>
+    match Agg.trProg t kp with
+    | .error e => .error e
+    | .ok gp =>
+    match Frame.trProg t gp with
+    | .error e => .error e
+    | .ok fp =>
+      let B := Frame.bufEnd fp
+      let FB := Frame.roundUp 16 (ly.top + max (Frame.bufEnd gp) B)
+      -- the code starts on a page of its own
+      let CB := Frame.roundUp 4096 (FB + 2 * ly.frameRoom)
+      -- made once, and not for every name
+      let frames := Frame.sizeTable t gp
+      let pf : Platform := { ly.platform (Frame.sizeIn frames) with code := CB }
+      -- the stack pointer starts below the globals: the stack ends
+      -- `stackRoom` below its page
+      -- (the devices do not matter for where it starts: they are checked
+      -- below to lie outside the memory)
+      match startProgramStack t fp { pf with devices := [] } ly.top with
+      | .error e => .error s!"start-up: {repr e}"
+      | .ok (_, m0, _) =>
+        let lo := Placement.sp ly.top m0.slots / 4096 * 4096 - ly.stackRoom
+        -- a device inside the memory would leave start-up no room: say so
+        -- here (the check below is the one the theorem needs)
+        if ly.devices.any fun d => lo < d.1 + d.2 + 4096 && d.1 < CB then
+          .error "a device region overlaps the memory of the executable"
+        else
+        -- `main` returns to the exit code, in the page below the stack
+        match Emit.linkProgram t fp ly.top B CB { pf with floor := lo, halt := lo - 2048 }
+            (lo - 2048) with
+        | .error e => .error e
+        | .ok (ctx, m, mainPtr, c) =>
+          if ly.top + Frame.bufEnd gp ≤ FB ∧ ly.top + B ≤ FB ∧
+              FB + 2 * ly.frameRoom < 2 ^ t.xlen ∧ FB + 2 * ly.frameRoom ≤ CB then
+            if ∀ d ∈ ly.devices, 4096 ≤ d.1 ∧ d.1 + d.2 ≤ 2 ^ t.xlen ∧
+                (c.TB + 4 * c.text.length ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ lo) then
+              match Emit.elfFile t m c ly.top FB mainPtr.addr lo with
+              | .error e => .error e
+              | .ok f =>
+                .ok { file := f, pf := { pf with floor := lo, halt := lo - 2048 }, top := ly.top, FB := FB, CB := CB,
+                      lo := lo, ctx := ctx, mem := m, main := mainPtr, code := c }
+            else .error "a device region overlaps the memory of the executable, or is outside \
+              the address space"
+          else .error "the layout does not fit the address space"
+  else .error "the program uses 64-bit integers in registers, which is not supported on this target"
+
+@[csimp] theorem compileCfg_eq_fast : @compileCfg = @compileCfgFast := by
+  funext t cp ly
+  simp only [compileCfg, compileCfgFast, Frame.sizes_eq_table,
+    Stk.startProgram_eq_stack]
+
 /-- Compile a program to an executable for the target `t`: passes 1, 3
 and 2, then `compileCfg`. -/
 def compile (t : safecc.Target) (prog : Program) (ly : Layout := {}) : Except String Compiled :=
@@ -193,6 +254,47 @@ theorem compileCfg_platform {t : safecc.Target} {cp : Cfg.Program} {ly : Layout}
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **What `compile` checks and chooses**: when it gives `o`, the passes
+succeed one after the other, the linked code and the file are those of `o`,
+and the layout has the room that the theorems about the passes ask for
+(`Pipeline.toRv_start_correct`, and the bridge to the Sail model). -/
+theorem compile_passes {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (hc : compile t prog ly = .ok o) :
+    ∃ (prog' : Sel.Program) (prog'' progA progF : Stk.Program),
+      Select.supported t (Pipeline.toCfgReg prog) = true ∧
+      Pipeline.toAbi t prog = .ok prog' ∧ Stack.trProg t prog' = .ok prog'' ∧
+      Agg.trProg t prog'' = .ok progA ∧ Frame.trProg t progA = .ok progF ∧
+      Emit.linkProgram t progF o.top (Frame.bufEnd progF) o.CB o.pf o.pf.halt =
+        .ok (o.ctx, o.mem, o.main, o.code) ∧
+      Emit.elfFile t o.mem o.code o.top o.FB o.main.addr o.lo = .ok o.file ∧
+      o.pf.frame = Frame.sizes t progA ∧
+      o.top + Frame.bufEnd progA ≤ o.FB ∧ o.top + Frame.bufEnd progF ≤ o.FB ∧
+      o.FB + 2 * o.pf.frameRoom < 2 ^ t.xlen ∧ o.FB + 2 * o.pf.frameRoom ≤ o.CB ∧
+      o.pf.floor = o.lo := by
+  unfold compile compileCfg at hc
+  split at hc <;> try cases hc
+  rename_i hsup
+  split at hc <;> try cases hc
+  rename_i ap habi
+  split at hc <;> try cases hc
+  rename_i kp hstk
+  split at hc <;> try cases hc
+  rename_i gp hagg
+  split at hc <;> try cases hc
+  rename_i fp hfr
+  simp only at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i hl
+  split at hc <;> try cases hc
+  rename_i hlay
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  rename_i hf
+  obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
+  exact ⟨ap, kp, gp, fp, hsup, habi, hstk, hagg, hfr, hl, hf, rfl, hfb, hbuf, hfit, htb, rfl⟩
 
 /-- As `compileCfg_platform`, for `compile`. -/
 theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}

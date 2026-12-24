@@ -10,7 +10,15 @@
 # compiled with the run-time checks too (`--checked`; the interpreter of the
 # checked semantics is too slow for some), and those of gen_safe.py are also
 # run and compiled as programs of the safe profile (`--safe`), in which all of
-# them must be.
+# them must be. So must those of gen_safe_floats.py, which compute with floating
+# types, and of gen_safe_traps.py, which may apply an operator, a subscript or a
+# conversion where it is undefined: they are compiled with a bound on their
+# memory (`--bounded`), and run in the interpreter on RV64. Where the sanitizers
+# report a program of gen_safe_traps.py, it must end with status 134, and the
+# surface semantics must find undefined behaviour too. Those of gen_floats.py
+# compute with `float`, `double` and `long double`, and are compiled with the
+# run-time checks too; what they compute in `long double` is exact in 53 bits, as
+# the type has another format on each host.
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
@@ -30,51 +38,72 @@ trap 'rm -rf "$dir"' EXIT
 cc=""
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && { cc="$c"; break; }; done
 [ -n "$cc" ] || { echo "random  skipped: neither gcc nor clang is installed"; exit 0; }
-san="-fsanitize=undefined -fno-sanitize-recover=undefined"
+san="-fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all"
 echo 'int main(void) { return 0; }' >"$dir/san.c"
 # shellcheck disable=SC2086
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe paths bytes floats; do
-  case "$gen" in ints|paths|bytes|floats) modes=("") ;; bits) modes=("" --checked) ;; safe) modes=("" --safe) ;; esac
+for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
+  # the modes of the executables, and those of the interpreter on RV64 and RV32
+  case "$gen" in
+    ints|paths|bytes) modes=(""); run64=("") run32=("") ;;
+    bits|floats) modes=("" --checked) run64=("") run32=("") ;;
+    safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
+    safe_floats) modes=("" --bounded) run64=("") run32=() ;;
+    safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
+  esac
+  # gcc does not report an overflow in a value that a conversion then cuts off,
+  # so clang is asked for these where it is there
+  hc="$cc"
+  if [ "$gen" = safe_traps ]; then
+    [ -n "$san" ] || continue
+    # shellcheck disable=SC2086
+    if clang $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; then hc=clang; fi
+  fi
   mkdir "$dir/$gen"
-  # an operation on a floating type is a call that the interpreters run, so
+  # an operation on a floating type is a call that the interpreter runs, so
   # fewer of those programs
   n="$count"; [ "$gen" != floats ] || n=$(((count + 3) / 4))
   python3 "tests/Random/gen_$gen.py" "$from" $((from + n)) "$dir/$gen"
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
     # shellcheck disable=SC2086
-    $cc -std=c17 -w -funsigned-char -ffp-contract=off $san "$f" -o "$dir/host"
-    set +e; "$dir/host" 2>"$dir/err"; want=$?; set -e
-    if [ -s "$dir/err" ]; then
+    "$hc" -std=c17 -w -funsigned-char -ffp-contract=off $san "$f" -o "$dir/host"
+    # what the shell says of a program that a sanitizer aborts goes there too
+    set +e; { "$dir/host"; } 2>"$dir/err"; want=$?; set -e
+    if [ "$gen" = safe_traps ] && [ -s "$dir/err" ]; then
+      want=134
+    elif [ -s "$dir/err" ]; then
       echo "random  FAIL $seed: the program has undefined behaviour: $(head -n 1 "$dir/err")"; exit 1
     fi
     for t in rv64 rv32; do
-      for mode in "${modes[@]}"; do
-        if [ "$mode" != --checked ]; then
-          # shellcheck disable=SC2086
-          { set +e; "$safecc" --run $mode "$f" --target "$t" 2>"$dir/err"; got=$?; set -e; }
-          if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
-            echo "random  FAIL $seed ($t $mode): the interpreter gives $got, $cc $want: $(head -n 1 "$dir/err")"
-            cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
-          fi
+      if [ "$t" = rv64 ]; then runs=("${run64[@]}"); else runs=("${run32[@]+"${run32[@]}"}"); fi
+      for mode in "${runs[@]+"${runs[@]}"}"; do
+        # shellcheck disable=SC2086
+        { set +e; "$safecc" --run $mode "$f" --target "$t" 2>"$dir/err"; got=$?; set -e; }
+        if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
+          echo "random  FAIL $seed ($t $mode): the interpreter gives $got, $hc $want: $(head -n 1 "$dir/err")"
+          cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
         fi
+      done
+      for mode in "${modes[@]}"; do
         # shellcheck disable=SC2086
         "$safecc" "$f" -o "$dir/elf" --target "$t" $mode
         if command -v "qemu-riscv${t#rv}" >/dev/null 2>&1; then
           set +e; "qemu-riscv${t#rv}" "$dir/elf"; got=$?; set -e
           if [ "$got" -ne "$want" ]; then
-            echo "random  FAIL $seed ($t $mode): the executable gives $got, $cc $want"; exit 1
+            echo "random  FAIL $seed ($t $mode): the executable gives $got, $hc $want"; exit 1
           fi
           elf=$((elf + 1))
         fi
       done
+      if [ "$t" = rv32 ] && [ ${#run32[@]} -eq 0 ]; then continue; fi
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
+      if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
       if ! grep -q "outside the fragment" "$dir/err"; then
         if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
-          echo "random  FAIL $seed ($t): the surface semantics gives $got, $cc $want: $(head -n 1 "$dir/err")"
+          echo "random  FAIL $seed ($t): the surface semantics gives $got, $hc $want: $(head -n 1 "$dir/err")"
           cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
         fi
         surface=$((surface + 1))
@@ -83,4 +112,4 @@ for gen in ints bits safe paths bytes floats; do
     ran=$((ran + 1))
   done
 done
-echo "random  ok   $ran programs agree with $cc in the interpreter on both targets, $surface runs in the surface semantics, and $elf executables"
+echo "random  ok   $ran programs agree with $cc in the interpreter, $surface runs in the surface semantics, and $elf executables"

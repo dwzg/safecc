@@ -309,6 +309,53 @@ theorem userPlatform_frame (t : Target) (p : Program) (pf : Platform) :
     · rfl
   · rfl
 
+/-- **The C source to the core program that is compiled** (§5.1.2.2.3):
+the part of `driver_compile_exit_room_st` that is about the core program,
+without the machine. The program `prog` that `compile` takes starts on the
+platform of the executable, and when `main` returns `v` in the surface
+semantics, then whatever the devices answer, it does under the interpreter
+of the core language, with the same accesses to volatile objects. -/
+theorem driver_core_exit_room_st {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 = .ok prog)
+    (hw : Wide.changes t p1 = true → Wide.okProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hc : compile t prog ly = .ok o)
+    (hst : startProgram t prog (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx, m, p))
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top))
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Wide.addedFuns t p1 ++ Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {st : FpStore} (hsto : ∀ ctx0, startProgram t (Front.Fp.withFuns ((Wide.addedFuns t p1).map Wide.dummy)
+        (Front.Fp.withFuns (Front.Fp.needed used) p0)) (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) = .ok (ctx0, m, p) →
+      ∀ I, StoreOk (ctx0.withInput I) st) :
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∃ ctxR mR pR, startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctxR, mR, pR) ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).frameRoom,
+               objs := os,
+               startFrame := o.pf.frame ".start", fst := st } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input, ∃ k m2,
+      runMain t prog ((Stk.stackPlatform o.pf o.top).withInput I) k = .ok (.int .int v.toInt, m2) ∧
+      m2.events = m'.events := by
+  obtain ⟨htop, hdev⟩ := compile_devices hc
+  obtain ⟨ctx2, ctx1, m', hst2, hg2, hstR, -⟩ := Wide.forTarget_room ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl
+    htop hdev hst
+  obtain ⟨m1, h1, h⟩ := driver_core_run (U := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) ht hu hmain he hf h0
+    (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top)) hst2 hg2 hi hsto
+  refine ⟨m1, h1, _, _, _, hstR, fun v m' hr => ⟨(h v m' hr).1, fun I => ?_⟩⟩
+  obtain ⟨N, hN⟩ := (h v m' hr).2 I
+  rw [← userPlatform_input] at hN
+  obtain ⟨-, -, -, -, -, -, hsim⟩ := Wide.forTarget_room ht hf hw (pf := (Stk.stackPlatform o.pf o.top).withInput I) rfl
+    htop hdev (by rw [userPlatform_input]; exact Pipeline.startProgram_withInput I hst)
+  exact hsim hN
+
 /-- The theorem with any storage `st` of the operations on floating types
 that is the program's (`elabProgram_compile_exit_st`). -/
 theorem driver_compile_exit_room_st {t : Target} {path : String} {tu : Ast.TransUnit}
@@ -344,17 +391,9 @@ theorem driver_compile_exit_room_st {t : Target} {path : String} {tu : Ast.Trans
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
-  obtain ⟨htop, hdev⟩ := compile_devices hc
-  obtain ⟨ctx2, ctx1, m', hst2, hg2, hstR, -⟩ := Wide.forTarget_room ht hf hw (pf := Stk.stackPlatform o.pf o.top) rfl
-    htop hdev hst
-  obtain ⟨m1, h1, h⟩ := driver_core_run (U := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) ht hu hmain he hf h0
-    (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top)) hst2 hg2 hi hsto
+  obtain ⟨m1, h1, _, _, _, hstR, h⟩ := driver_core_exit_room_st ht hu hmain he hf hw h0 hc hst hi hsto
   refine ⟨m1, h1, fun v m' hr => ⟨(h v m' hr).1, fun I => ?_⟩⟩
-  obtain ⟨N, hN⟩ := (h v m' hr).2 I
-  rw [← userPlatform_input] at hN
-  obtain ⟨-, -, -, -, -, -, hsim⟩ := Wide.forTarget_room ht hf hw (pf := (Stk.stackPlatform o.pf o.top).withInput I) rfl
-    htop hdev (by rw [userPlatform_input]; exact Pipeline.startProgram_withInput I hst)
-  obtain ⟨k, m2, h2, h3⟩ := hsim hN
+  obtain ⟨k, m2, h2, h3⟩ := (h v m' hr).2 I
   rw [← h3]
   exact compile_exit_of_runMain_input ht hc hstR hp hs I h2
 

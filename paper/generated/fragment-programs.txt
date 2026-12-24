@@ -8,12 +8,14 @@ tests/Run/assigned_on_path.c
 tests/Run/bit_places.c
 tests/Run/block_constants.c
 tests/Run/boundaries.c
+tests/Run/byte_copy.c
 tests/Run/compound_literal_items.c
 tests/Run/compound_literal_jumps.c
 tests/Run/compound_literal_lists.c
 tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
+tests/Run/discarded_no_value.c
 tests/Run/exit_negative.c
 tests/Run/float_ops.c
 tests/Run/float_steps.c
@@ -229,11 +231,13 @@ tests/Run/ub/align.c
 tests/Run/ub/beyond.c
 tests/Run/ub/blockend.c
 tests/Run/ub/bounds.c
+tests/Run/ub/char_uninit.c
 tests/Run/ub/compound_literal_lifetime.c
 tests/Run/ub/constobj.c
 tests/Run/ub/dangling.c
 tests/Run/ub/divmin.c
 tests/Run/ub/divzero.c
+tests/Run/ub/half_pointer.c
 tests/Run/ub/literal.c
 tests/Run/ub/loopuninit.c
 tests/Run/ub/noreturn.c
@@ -243,6 +247,7 @@ tests/Run/ub/ptrcmp.c
 tests/Run/ub/ptrdiff.c
 tests/Run/ub/shift.c
 tests/Run/ub/shiftneg.c
+tests/Run/ub/two_pointers.c
 tests/Run/ub/uninit.c
 tests/Run/ub/va_arg_end.c
 tests/Run/ub/va_arg_none.c

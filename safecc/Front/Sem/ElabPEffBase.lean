@@ -1849,12 +1849,19 @@ theorem QR.fltInt (hs : PSane dm) (hc : ctx.dm = dm) {a : Expr} {k : FloatKind} 
     obtain ⟨y, rfl, hy⟩ := hin hb hw
     simp [SV.conv, SV.toInt, inRange_convert hs hy]
 
+/-- Without the checks of the safe profile no conversion is checked. -/
+theorem fpChecks_off {fk : FloatKind} {k : IntKind} {e : Expr} {s : Elab.St} (hg : s.guard = false) :
+    fpChecks fk k e s = .ok (false, s) := by
+  simp [fpChecks, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, hg, pure,
+    StateT.pure, Except.pure]
+
 /-- **A conversion between arithmetic types, one of them a floating type**
 (§6.3.1.2, §6.3.1.4, §6.3.1.5): the elaborator's expression evaluates as
 `fpConv` says, with the storage of the program, or none if the value of
 the operand is known at translation. -/
 theorem QR.arithConv (hs : PSane dm) (hc : ctx.dm = dm) {t vt : CType} {v : EV} {c : Option CstV}
     {r : Mem → Except Err (SV × Mem × BFoot)} {s s' : Elab.St} {e : Expr} (hd : s.dm = dm)
+    (hg : s.guard = false)
     (hv : v.t = vt) (hvt : ArithTy vt) (htt : ArithTy t) (hne : (∃ k, t = .float k) ∨ ∃ k, vt = .float k)
     (ev : QR dm ctx env v.e vt r) (hcst : CstOf dm vt r c) (h : arithConvC t v c s = .ok (e, s')) :
     PKeeps s s' ∧ QR dm ctx env e t (fpConv dm (cstSt ctx c) t vt (qnum r)) := by
@@ -1970,6 +1977,12 @@ theorem QR.arithConv (hs : PSane dm) (hc : ctx.dm = dm) {t vt : CType} {v : EV} 
       cases k' <;> first | exact this | cases hkf
     rename_i hb
     have hb : i ≠ .bool := by simpa using hb
+    obtain ⟨_, _, h0, h⟩ := st_bind_ok.1 h
+    cases h0
+    obtain ⟨_, _, hck, h⟩ := st_bind_ok.1 h
+    rw [fpChecks_off hg] at hck
+    cases hck
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
     split at h
     · rename_i hvi
       cases h
@@ -2166,7 +2179,7 @@ theorem FArith.eval_lt {f : FArith} {k : FloatKind} {x y : Nat} (hx : x < 2 ^ (8
 §6.5.6). -/
 theorem QR.fpArith (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV} {ca cb : Option CstV}
     {ra rb : Mem → Except Err (SV × Mem × BFoot)} {s s' : Elab.St} {op : DataModel.ArithOp} {f : FArith}
-    (hd : s.dm = dm) (hta : a.t = ta) (htb : b.t = tb) (ha : ArithTy ta) (hb : ArithTy tb)
+    (hd : s.dm = dm) (hg : s.guard = false) (hta : a.t = ta) (htb : b.t = tb) (ha : ArithTy ta) (hb : ArithTy tb)
     (hfl : (∃ k, ta = .float k) ∨ ∃ k, tb = .float k) (hf : FArith.of op = some f)
     (eva : QR dm ctx env a.e ta ra) (evb : QR dm ctx env b.e tb rb)
     (hca : CstOf dm ta ra ca) (hcb : CstOf dm tb rb cb) (h : fpArith op a b ca cb s = .ok (v, s')) :
@@ -2236,8 +2249,8 @@ theorem QR.fpArith (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : E
     obtain ⟨x, s2, h1, h⟩ := st_bind_ok.1 h
     obtain ⟨y, s3, h2, h⟩ := st_bind_ok.1 h
     cases h
-    obtain ⟨k1, q1⟩ := QR.arithConv hs hc hd hta ha hat hfa eva hca h1
-    obtain ⟨k2, q2⟩ := QR.arithConv hs hc (k1.dm.trans hd) htb hb hat hfb evb hcb h2
+    obtain ⟨k1, q1⟩ := QR.arithConv hs hc hd hg hta ha hat hfa eva hca h1
+    obtain ⟨k2, q2⟩ := QR.arithConv hs hc (k1.dm.trans hd) (k1.guard.trans hg) htb hb hat hfb evb hcb h2
     refine ⟨k1.trans k2, rfl, ?_⟩
     have := QR.fpCall2 (res := .float (fcomTy ta tb)) (o := .arith f (fcomTy ta tb)) hc q1 q2 (fun x y => rfl)
       (fun x y v hx hy hv => by cases hv; exact ⟨⟨rfl, FArith.eval_lt hx hy⟩, rfl⟩)
@@ -2250,7 +2263,7 @@ theorem QR.fpArith (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : E
 /-- **Comparisons of operands of floating type** (§6.5.8, §6.5.9). -/
 theorem QR.fpCmp (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV} {ca cb : Option CstV}
     {ra rb : Mem → Except Err (SV × Mem × BFoot)} {s s' : Elab.St} {op : DataModel.CmpOp}
-    (hd : s.dm = dm) (hta : a.t = ta) (htb : b.t = tb) (ha : ArithTy ta) (hb : ArithTy tb)
+    (hd : s.dm = dm) (hg : s.guard = false) (hta : a.t = ta) (htb : b.t = tb) (ha : ArithTy ta) (hb : ArithTy tb)
     (hfl : (∃ k, ta = .float k) ∨ ∃ k, tb = .float k)
     (eva : QR dm ctx env a.e ta ra) (evb : QR dm ctx env b.e tb rb)
     (hca : CstOf dm ta ra ca) (hcb : CstOf dm tb rb cb) (h : fpCmp op a b ca cb s = .ok (v, s')) :
@@ -2315,8 +2328,8 @@ theorem QR.fpCmp (hs : PSane dm) (hc : ctx.dm = dm) {ta tb : CType} {a b v : EV}
   obtain ⟨x, s2, h1, h⟩ := st_bind_ok.1 h
   obtain ⟨y, s3, h2, h⟩ := st_bind_ok.1 h
   cases h
-  obtain ⟨k1, q1⟩ := QR.arithConv hs hc hd hta ha hat (.inl ⟨_, rfl⟩) eva hca h1
-  obtain ⟨k2, q2⟩ := QR.arithConv hs hc (k1.dm.trans hd) htb hb hat (.inl ⟨_, rfl⟩) evb hcb h2
+  obtain ⟨k1, q1⟩ := QR.arithConv hs hc hd hg hta ha hat (.inl ⟨_, rfl⟩) eva hca h1
+  obtain ⟨k2, q2⟩ := QR.arithConv hs hc (k1.dm.trans hd) (k1.guard.trans hg) htb hb hat (.inl ⟨_, rfl⟩) evb hcb h2
   refine ⟨k1.trans k2, rfl, ?_⟩
   have := QR.fpCall2 (res := .int .int) (o := .cmp op (fcomTy ta tb)) hc q1 q2 (fun x y => rfl)
     (fun x y v hx hy hv => by cases hv; exact ⟨fbit_range hs _, rfl⟩) (st := cstSt ctx none) rfl
@@ -6534,7 +6547,7 @@ theorem arithConv_ok (hs : PSane dm) (hc : ctx.dm = dm) {a : Ast.Expr} {c : Cl} 
   obtain ⟨s0, s1, h0, h⟩ := st_bind_ok.1 h
   cases h0
   simp only [Option.bind_some, ha.dm] at h
-  obtain ⟨k1, q1⟩ := QR.arithConv (v := { v with src := some a }) hs hc ha.dm ht h2 h1 h3 ev (cstOf hs hq) h
+  obtain ⟨k1, q1⟩ := QR.arithConv (v := { v with src := some a }) hs hc ha.dm ha.guard ht h2 h1 h3 ev (cstOf hs hq) h
   refine ⟨k1, ?_⟩
   rw [ptrConvRun_flt _ (by rw [hq]; rfl) hf]
   exact q1.mono fun m _ w m' fp hw => ⟨fp, fpConv_le (fpAt_le hc ha.fst a) hw⟩
@@ -6645,7 +6658,7 @@ theorem fpBinary_ok (hs : PSane dm) (hc : ctx.dm = dm) {a b : Ast.Expr} {ca cb c
     have hcm : cmpOf op = none := by cases op <;> first | rfl | cases hop
     rcases hfa : FArith.of aop with _ | f
     · simp [fbinCl, hop, hfa] at hq
-    obtain ⟨k1, e1, q1⟩ := QR.fpArith (a := { a1 with src := some a }) (b := { b1 with src := some b }) hs hc ha.dm
+    obtain ⟨k1, e1, q1⟩ := QR.fpArith (a := { a1 with src := some a }) (b := { b1 with src := some b }) hs hc ha.dm ha.guard
       tA tB h1 h2 h3 hfa evA evB (cstOf hs hpa) (cstOf hs hpb) he
     simp only [fbinCl, hop, hfa, Option.isSome_some, ↓reduceIte, Option.some.injEq] at hq
     refine ⟨_, hq.symm, .inr ⟨_, rfl, fcomTy_frag h1 h2 h3⟩, k1, e1, q1.mono fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
@@ -6665,7 +6678,7 @@ theorem fpBinary_ok (hs : PSane dm) (hc : ctx.dm = dm) {a b : Ast.Expr} {ca cb c
   · -- a comparison
     have hcm : cmpOf op = some cop := by rw [← hB]; cases op <;> rfl
     have hop : arithOf op = none := by rw [← hA]; cases op <;> rfl
-    obtain ⟨k1, e1, q1⟩ := QR.fpCmp (a := { a1 with src := some a }) (b := { b1 with src := some b }) hs hc ha.dm
+    obtain ⟨k1, e1, q1⟩ := QR.fpCmp (a := { a1 with src := some a }) (b := { b1 with src := some b }) hs hc ha.dm ha.guard
       tA tB h1 h2 h3 evA evB (cstOf hs hpa) (cstOf hs hpb) he
     simp only [fbinCl, hop, hcm, Option.some.injEq] at hq
     refine ⟨_, hq.symm, .inl ⟨_, rfl⟩, k1, e1, q1.mono fun m _ w m' fp hw => ⟨fp, ?_⟩⟩

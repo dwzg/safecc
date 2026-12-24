@@ -976,6 +976,23 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `@[csimp]`): a generated program of 1300 lines with functions of
      many hundred temporaries compiles in three seconds (2026-12-13;
      minutes before), to the same code.
+     Since 2026-12-24 the time grows about linearly with the size of the
+     program: one of 50000 lines compiles in 15 to 40 seconds, and
+     `tests/Heldout/lisp.c`, which has arrays of 200 KB, in a tenth of a
+     second (a minute before). What was quadratic, or worse, has a second
+     definition for the compiled compiler, proved equal to the one the
+     proofs use (`@[csimp]`): the bytes of the executable's data
+     (`Emit.elfImageFast`), start-up (`safecc.C.startupFast`, and
+     `startupStack` for the addresses of the compiled program), the names of
+     objects in nested blocks (`Elab.localNameFast`), the leaves and items
+     of initialisers (`Elab.initObjectR`, `staticItemsFast`), named labels
+     (`CfgGen.trStmtFast`), the sizes of structures, frames and the
+     addresses of functions and objects, which now come from tables
+     (`safecc/Fast.lean`), and analyses that ran twice, to check a result
+     and to use it. `scripts/compile-time.sh` prints a table of times.
+     Open: the elaborator keeps the names of a scope in a list, so the
+     time is quadratic in their number: twenty thousand objects at file
+     scope take a minute.
    - *Open: speed.* The interpreter's memory keeps every allocation in a
      list, so a run is quadratic in the number of calls (20000 calls
      take most of a minute). A struct value that is live across calls is
@@ -1159,7 +1176,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not reported.* A conversion of a floating value to an integer
      type that cannot represent its integral part is undefined
      (§6.3.1.4p1); the functions give some value, and the interpreter
-     does not report it (in a constant expression it is an error).
+     does not report it (in a constant expression it is an error). A
+     program compiled with run-time checks (`--checked`, `--safe`) ends
+     there with status 134. For `float` and `double` the functions check the
+     encoding; a `long double` is compared with the two numbers next to the
+     range of the type, which it represents exactly (`Elab.arithConvC`)
+     ([07-safe-profile.md](07-safe-profile.md), stage 31).
      There are no floating-point exceptions and no rounding modes
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
      is not defined).

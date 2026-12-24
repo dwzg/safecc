@@ -48,7 +48,7 @@ set_option linter.unusedSimpArgs false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 variable {c0 : Clint}
 
@@ -121,13 +121,13 @@ macro "ro_walk" : tactic =>
 
 theorem ro_legalize_menvcfg (o v : BitVec 64) : ReadOnly (legalize_menvcfg o v) := by
   unfold legalize_menvcfg; ro_walk
-theorem ro_legalize_mideleg (o v : BitVec 64) : ReadOnly (legalize_mideleg o v) := by
+theorem ro_legalize_mideleg (o v : BitVec XLEN) : ReadOnly (legalize_mideleg o v) := by
   unfold legalize_mideleg; ro_walk
 theorem ro_legalize_medeleg (o v : BitVec 64) : ReadOnly (legalize_medeleg o v) := by
   unfold legalize_medeleg; ro_walk
-theorem ro_legalize_mie (o v : BitVec 64) : ReadOnly (legalize_mie o v) := by
+theorem ro_legalize_mie (o v : BitVec XLEN) : ReadOnly (legalize_mie o v) := by
   unfold legalize_mie; ro_walk
-theorem ro_legalize_mip (o v : BitVec 64) : ReadOnly (legalize_mip o v) := by
+theorem ro_legalize_mip (o v : BitVec XLEN) : ReadOnly (legalize_mip o v) := by
   unfold legalize_mip; ro_walk
 theorem ro_legalize_mstateen0 (a b : BitVec 64) : ReadOnly (legalize_mstateen0 a b) := by
   unfold legalize_mstateen0; ro_walk
@@ -247,7 +247,7 @@ theorem pmp_reset_ent (x : BitVec 8) :
 /-- `reset_pmp` turns every PMP entry off, and writes nothing else. -/
 theorem Ends.reset_pmp {σ : SState} {Q : Unit → SState → Prop}
     (h : ∀ v, PmpOff v → Q () (σ.write .pmpcfg_n v)) : Ends (reset_pmp ()) σ Q := by
-  simp only [LeanRV64D.Functions.reset_pmp]
+  simp only [Functions.reset_pmp]
   apply Ends.bind
   apply Ends.forIn_inv (fun i _ σ' => 0 ≤ i ∧ ∃ v, σ' = σ.write .pmpcfg_n v ∧
     ∀ j : Nat, (j : Int) < i → _get_Pmpcfg_ent_A v[j]! = 0#2)
@@ -348,7 +348,7 @@ structure PreReset (σ : SState) : Prop where
   wti : σ.read .written_trigger_index = none
   htif : σ.read .htif_tohost_base = none
   pmm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2
-  hartid : σ.read .mhartid = 0#64
+  hartid : σ.read .mhartid = 0#XLEN
 
 /-- The triggers the model starts with are disabled. -/
 theorem triggersOff_init : TriggersOff (vectorInit trig_reset_val) := by
@@ -370,7 +370,7 @@ written, there is no HTIF, and `mseccfg` is zero legalised, in some state
 `τ`) satisfy `PreReset`, for hart 0. -/
 theorem preReset_init (σ τ τ' : SState) (ht : σ.read .triggers = vectorInit trig_reset_val)
     (hw : σ.read .written_trigger_index = none) (hh : σ.read .htif_tohost_base = none)
-    (hid : σ.read .mhartid = 0#64)
+    (hid : σ.read .mhartid = 0#XLEN)
     (hs : run (legalize_mseccfg (Mk_Seccfg (zeros (n := 64))) (zeros (n := 64))) τ = .ok (σ.read .mseccfg, τ')) :
     PreReset σ := by
   refine ⟨ht ▸ triggersOff_init, hw, hh, ?_, hid⟩
@@ -460,7 +460,7 @@ theorem reset_agree {s : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) 
 safecc's `frun` from a state with the same integer registers and memory
 whose `pc` is the reset address: no assumption on the machine's
 configuration remains but `PreReset` and `ReservationIdle`. -/
-theorem reset_frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem reset_frun_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
     (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
@@ -479,12 +479,12 @@ replaced by assumptions on the two memory maps, as in `frun_agree_main`:
 machine every address outside it is vacant, the code is inside it, and
 the devices are devices of the model (`DevicesOk`: none, or the
 CLINT). -/
-theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) {lo hi : Nat} (n : Nat)
+theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {lo hi : Nat} (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
     (hmem : ∀ a, (σ.mem a).toNat = (s.mem a).toNat)
     (hcl : clintOf σ = c0.run s.events.reverse)
-    (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ 64)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ XLEN)
     (hdev : DevicesOk c0 cfg.platform (σ.read .pma_regions))
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)

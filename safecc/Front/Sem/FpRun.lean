@@ -42,6 +42,7 @@ structure MOps (M : Type) where
   frames : M → Nat
   setFrames : M → Nat → M
   ptrAdd : M → Pointer → Int → Nat → Option Pointer
+  ptrEq : M → Pointer → Pointer → Option Bool
   size : M → Nat
   /-- Whether the allocations from the given one on are objects whose lifetimes
   have ended, of sizes up to the second number. -/
@@ -219,6 +220,7 @@ def rvF (env : Env) (fuel : Nat) (e : Expr) : F M Value :=
   | 0 => fail
   | fuel + 1 =>
     match e with
+    | .nullPtr _ => ret (.ptr .null)
     | .intConst k v => lft (if inRangeFast ctx.dm k v then some (.int k v) else none)
     | .load t e => seq (lvF env fuel e) fun p => loadF O ctx t p
     | .addrOf e | .decay e => seq (lvF env fuel e) fun p => ret (.ptr p)
@@ -235,6 +237,11 @@ def rvF (env : Env) (fuel : Nat) (e : Expr) : F M Value :=
       seq (rvF env fuel e1) fun v1 => seq (lft (ptrOf v1)) fun p =>
         seq (rvF env fuel e2) fun v2 => seq (lft (anyInt v2)) fun n => seq (lft (sizeAlign ctx.dm ctx.tenv t)) fun r => fun m =>
           (O.ptrAdd m p n r.1).map fun q => (.ptr q, m)
+    -- a check that a pointer is not null
+    | .ptrCmp .ne e1 e2 =>
+      seq (rvF env fuel e1) fun v1 => seq (lft (ptrOf v1)) fun p =>
+        seq (rvF env fuel e2) fun v2 => seq (lft (ptrOf v2)) fun q => fun m =>
+          (O.ptrEq m p q).map fun b => (Interp.intVal !b, m)
     | .cast _ t e => seq (rvF env fuel e) fun v => lft (castV ctx t v)
     | .logAnd e1 e2 =>
       seq (rvF env fuel e1) fun v1 => seq (lft (truthV v1)) fun b =>
@@ -353,6 +360,7 @@ def memOps : MOps Mem where
   frames m := m.frames
   setFrames m n := { m with frames := n }
   ptrAdd m p n s := (m.ptrAdd p n s).toOption
+  ptrEq m p q := (m.ptrEq p q).toOption
   size m := m.allocs.length
   dead m n0 mx := (List.range (m.allocs.length - n0)).all fun i => match m.allocs[n0 + i]? with
     | some a => deadOk a.live a.kind a.size a.base a.bytes.length m.limit mx
@@ -368,6 +376,7 @@ def fastOps : MOps FMem where
   frames m := m.frames
   setFrames m n := m.withFrames n
   ptrAdd m p n s := (m.ptrAdd p n s).toOption
+  ptrEq m p q := (m.ptrEq p q).toOption
   size m := m.allocs.size
   dead m n0 mx := (List.range (m.allocs.size - n0)).all fun i => match m.allocs[n0 + i]? with
     | some a => deadOk a.live a.kind a.size a.base a.bytes.size m.limit mx
