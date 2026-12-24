@@ -10,8 +10,8 @@ lies in a device: `mem_read` and `mem_write_value` ask `is_mmio_readable`
 and `is_mmio_writable`, and hand the access to `mmio_read` and
 `mmio_write`, which call `clint_load` and `clint_store`. This file
 follows that path for the accesses the CLINT accepts (`Clint.accepts`):
-a 4- or 8-byte access at `msip`, `mtimecmp` or `mtime`, or a 4-byte
-access at the high half of the last two. Each of them is aligned, so
+a 4-byte (on RV64 also an 8-byte) access at `msip`, `mtimecmp` or
+`mtime`, or a 4-byte access at the high half of the last two. Each of them is aligned, so
 it is never split, and none wraps.
 
 The model's hart is hart 0 (`mhartid`), which places its registers at
@@ -32,10 +32,10 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- An access inside the CLINT's region is a device access of the model. -/
-theorem run_within_clint (a : BitVec 64) (w : Nat) (σ : SState) (hh : σ.read .mhartid = 0#64)
+theorem run_within_clint (a : BitVec PLEN) (w : Nat) (σ : SState) (hh : σ.read .mhartid = 0#XLEN)
     (h1 : clintBase ≤ a.toNat) (h2 : a.toNat + w ≤ clintBase + clintSize) :
     run (within_clint (.Physaddr a) w) σ = .ok (true, σ) := by
   sail_eval [within_clint, plat_have_clint, hh]
@@ -45,24 +45,27 @@ theorem run_within_clint (a : BitVec 64) (w : Nat) (σ : SState) (hh : σ.read .
   simp only [clint_base_int, clint_size_int, e, c1, decide_true, Bool.and_self]
 
 /-- The accesses the CLINT accepts, as addresses of the model. -/
-theorem clint_cases {a : BitVec 64} {n : Nat} (h : Clint.accepts a.toNat n = true) :
-    (a = 33554432#64 ∧ n = 4) ∨ (a = 33554432#64 ∧ n = 8) ∨
-    (a = 33570816#64 ∧ n = 4) ∨ (a = 33570816#64 ∧ n = 8) ∨ (a = 33570820#64 ∧ n = 4) ∨
-    (a = 33603576#64 ∧ n = 4) ∨ (a = 33603576#64 ∧ n = 8) ∨ (a = 33603580#64 ∧ n = 4) := by
+theorem clint_cases {a : BitVec PLEN} {n : Nat} (h : Clint.accepts a.toNat n = true) :
+    (a = 33554432#PLEN ∧ n = 4) ∨ (a = 33554432#PLEN ∧ n = 8) ∨
+    (a = 33570816#PLEN ∧ n = 4) ∨ (a = 33570816#PLEN ∧ n = 8) ∨ (a = 33570820#PLEN ∧ n = 4) ∨
+    (a = 33603576#PLEN ∧ n = 4) ∨ (a = 33603576#PLEN ∧ n = 8) ∨ (a = 33603580#PLEN ∧ n = 4) := by
   have e1 : Clint.msipAt = 33554432 := rfl
   have e2 : Clint.mtimecmpAt = 33570816 := rfl
   have e3 : Clint.mtimeAt = 33603576 := rfl
   rw [Clint.accepts_iff, e1, e2, e3] at h
-  have k : ∀ m : Nat, m < 2 ^ 64 → a.toNat = m → a = BitVec.ofNat 64 m := fun m hm hk =>
+  have k : ∀ m : Nat, m < 2 ^ PLEN → a.toNat = m → a = BitVec.ofNat PLEN m := fun m hm hk =>
     BitVec.eq_of_toNat_eq (by rw [hk, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hm])
   rcases h with ⟨(h | h) | h, rfl | rfl⟩ | ⟨h | h, rfl⟩ <;> have := k _ (by decide) h <;> simp [this]
 
-theorem run_clint_load (acc : MemoryAccessType mem_payload) (a : BitVec 64) (n : Nat) (σ : SState)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+theorem run_clint_load (acc : MemoryAccessType mem_payload) (a : BitVec PLEN) (n : Nat) (σ : SState)
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     ∃ v : BitVec (8 * n), run (clint_load acc (.Physaddr a) n) σ = .ok (.Ok v, σ) ∧
       v.toNat = (clintOf σ).read a.toNat n := by
   rcases clint_cases hacc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals first
+    | exact absurd hacc (by decide)
+    | skip
   all_goals
     have h1 := (σ.read .msip).isLt
     have h2 := (σ.read .mtimecmp).isLt
@@ -130,12 +133,15 @@ theorem fr_clint_store (p : physaddr) (n : Nat) (v : BitVec (8 * n)) :
   frame
 
 set_option linter.unusedSimpArgs false in
-theorem run_clint_store_aux (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+theorem run_clint_store_aux (a : BitVec PLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     ∃ τ, run (clint_store (.Physaddr a) n v) σ = .ok (.Ok true, τ) ∧
       clintOf τ = (clintOf σ).write a.toNat n v.toNat := by
   rcases clint_cases hacc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  all_goals first
+    | exact absurd hacc (by decide)
+    | skip
   all_goals
     sail_eval [clint_store, hh, get_config_print_clint]
     refine ⟨_, rfl, ?_⟩
@@ -170,8 +176,8 @@ theorem run_clint_store_aux (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ :
 
 /-- **A store to the CLINT.** The model writes the register the access
 names, as `Clint.write` says, and nothing else. -/
-theorem run_clint_store (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+theorem run_clint_store (a : BitVec PLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     run (clint_store (.Physaddr a) n v) σ =
       .ok (.Ok true, σ.setClint ((clintOf σ).write a.toNat n v.toNat)) := by
   obtain ⟨τ, h, hc⟩ := run_clint_store_aux a n v σ hh hacc
@@ -189,14 +195,14 @@ it checks the physical memory attributes and the PMP, finds the address
 in the CLINT's region, and calls `clint_load` or `clint_store`. -/
 
 /-- An access the CLINT accepts is aligned. -/
-theorem clint_aligned {a : BitVec 64} {n : Nat} (hacc : Clint.accepts a.toNat n = true) :
+theorem clint_aligned {a : BitVec PLEN} {n : Nat} (hacc : Clint.accepts a.toNat n = true) :
     is_aligned_paddr (.Physaddr a) n = true := by
   rcases clint_cases hacc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
     ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
 
 /-- The physical-memory-attribute check of an aligned load from a readable
 region passes. -/
-theorem run_pmaCheck_load_al (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_pmaCheck_load_al (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.readable = true) (hal : is_aligned_paddr (.Physaddr a) n = true) :
     ∃ info, run (pmaCheck (.Physaddr a) n (.Load .Data) .PBMT_PMA false) σ = .ok (.Ok info, σ) := by
@@ -207,7 +213,7 @@ theorem run_pmaCheck_load_al (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_
 
 /-- The physical-memory-attribute check of an aligned store to a writable
 region passes. -/
-theorem run_pmaCheck_store_al (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_pmaCheck_store_al (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true) (hal : is_aligned_paddr (.Physaddr a) n = true) :
     ∃ info, run (pmaCheck (.Physaddr a) n (.Store .Data) .PBMT_PMA false) σ = .ok (.Ok info, σ) := by
@@ -217,7 +223,7 @@ theorem run_pmaCheck_store_al (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA
   exact ⟨_, rfl⟩
 
 /-- The model does not split an aligned access. -/
-theorem run_split_aligned (a : BitVec 64) (n g : Nat) (sp : Splittability) (σ : SState)
+theorem run_split_aligned (a : BitVec PLEN) (n g : Nat) (sp : Splittability) (σ : SState)
     (hal : is_aligned_paddr (.Physaddr a) n = true) :
     run (split_misaligned (.Physaddr a) n g sp) σ = .ok ((1, (n : Int)), σ) := by
   have h : (Int.tmod (BitVec.toNatInt a) n == 0) = true := hal
@@ -225,13 +231,13 @@ theorem run_split_aligned (a : BitVec 64) (n g : Nat) (sp : Splittability) (σ :
 
 /-- An access the CLINT accepts is a device access of the model, as a
 read and as a write. -/
-theorem run_mmio_readable_clint (a : BitVec 64) (n : Nat) (σ : SState) (hh : σ.read .mhartid = 0#64)
+theorem run_mmio_readable_clint (a : BitVec PLEN) (n : Nat) (σ : SState) (hh : σ.read .mhartid = 0#XLEN)
     (hacc : Clint.accepts a.toNat n = true) :
     run (within_mmio_readable (.Physaddr a) n) σ = .ok (true, σ) := by
   obtain ⟨h1, h2, -⟩ := Clint.accepts_in hacc
   sail_eval [within_mmio_readable, get_config_rvfi, run_within_clint a n σ hh h1 h2]
 
-theorem run_mmio_writable_clint (a : BitVec 64) (n : Nat) (σ : SState) (hh : σ.read .mhartid = 0#64)
+theorem run_mmio_writable_clint (a : BitVec PLEN) (n : Nat) (σ : SState) (hh : σ.read .mhartid = 0#XLEN)
     (hacc : Clint.accepts a.toNat n = true) :
     run (within_mmio_writable (.Physaddr a) n) σ = .ok (true, σ) := by
   obtain ⟨h1, h2, -⟩ := Clint.accepts_in hacc
@@ -280,11 +286,11 @@ macro "dev_read " w:num : tactic => `(tactic| (
 set_option maxHeartbeats 4000000 in
 /-- **A load from the CLINT.** A read the CLINT accepts, from a readable
 region with PMP off, returns the register's value and changes nothing. -/
-theorem run_mem_read_clint (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_mem_read_clint (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.readable = true)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     ∃ d : BitVec (8 * n),
       run (mem_read (.Load .Data) .PBMT_PMA .Machine (.Physaddr a) n false false false) σ = .ok (.Ok d, σ) ∧
         d.toNat = (clintOf σ).read a.toNat n := by
@@ -292,12 +298,13 @@ theorem run_mem_read_clint (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Re
   have hal := clint_aligned hacc
   obtain ⟨info, hinfo⟩ := run_pmaCheck_load_al a n σ reg hpma hr hal
   have hsplit := run_split_aligned a n info.granule_size_exp info.splittable σ hal
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
   refine ⟨d, ?_, hv⟩
-  rcases (Clint.accepts_in hacc).2.2 with rfl | rfl <;>
+  have hw := (Clint.accepts_in hacc).2.2
+  cases_clint_width hw <;>
     simp only [Int.cast_ofNat_Int] at hsplit
   · dev_read 4
-  · dev_read 8
+  all_goals dev_read 8
 
 set_option hygiene false in
 /-- The address announcement of a write of `w` bytes that goes to the
@@ -330,21 +337,22 @@ macro "dev_ea " w:num : tactic => `(tactic| (
     · exact ⟨rfl, rfl⟩))
 
 /-- The address announcement of a store the CLINT accepts. -/
-theorem run_mem_write_ea_clint (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_mem_write_ea_clint (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     run (mem_write_ea (.Physaddr a) n .Machine (.Store .Data) .PBMT_PMA false false false) σ =
       .ok (.Ok (), σ) := by
   have hal := clint_aligned hacc
   obtain ⟨info, hinfo⟩ := run_pmaCheck_store_al a n σ reg hpma hr hal
   have hsplit := run_split_aligned a n info.granule_size_exp info.splittable σ hal
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  rcases (Clint.accepts_in hacc).2.2 with rfl | rfl <;>
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  have hw := (Clint.accepts_in hacc).2.2
+  cases_clint_width hw <;>
     simp only [Int.cast_ofNat_Int] at hsplit
   · dev_ea 4
-  · dev_ea 8
+  all_goals dev_ea 8
 
 set_option hygiene false in
 /-- A write of `w` bytes that goes to the CLINT in one piece. -/
@@ -385,57 +393,60 @@ set_option maxHeartbeats 4000000 in
 /-- **A store to the CLINT.** A write the CLINT accepts, to a writable
 region with PMP off, changes the CLINT's registers as `Clint.write` says
 and nothing else. -/
-theorem run_mem_write_value_clint (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+theorem run_mem_write_value_clint (a : BitVec PLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
     (reg : PMA_Region)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     run (mem_write_value (.Physaddr a) n v .Machine (.Store .Data) .PBMT_PMA false false false) σ =
       .ok (.Ok true, σ.setClint ((clintOf σ).write a.toNat n v.toNat)) := by
   have hal := clint_aligned hacc
   obtain ⟨info, hinfo⟩ := run_pmaCheck_store_al a n σ reg hpma hr hal
   have hsplit := run_split_aligned a n info.granule_size_exp info.splittable σ hal
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  rcases (Clint.accepts_in hacc).2.2 with rfl | rfl <;>
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  have hw := (Clint.accepts_in hacc).2.2
+  cases_clint_width hw <;>
     simp only [Int.cast_ofNat_Int] at hsplit
   · dev_write 4
-  · dev_write 8
+  all_goals dev_write 8
 
 /-- Translating and reading a load from the CLINT in machine mode. -/
-theorem run_translate_and_read_clint (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_translate_and_read_clint (a : BitVec XLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hp : σ.read .cur_privilege = .Machine)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% a)) n = some reg)
     (hr : reg.attributes.readable = true)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     ∃ d : BitVec (8 * n),
       run (translate_and_read_value (.Virtaddr a) n (.Load .Data)
         { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
-        .ok (.Ok (.Physaddr a, d), σ) ∧ d.toNat = (clintOf σ).read a.toNat n := by
-  obtain ⟨d, hd, hv⟩ := run_mem_read_clint a n σ reg hpmp hpma hr hh hacc
+        .ok (.Ok (.Physaddr (pbits% a), d), σ) ∧ d.toNat = (clintOf σ).read a.toNat n := by
+  rw [← pbits_toNat a] at hacc ⊢
+  obtain ⟨d, hd, hv⟩ := run_mem_read_clint (pbits% a) n σ reg hpmp hpma hr hh hacc
   refine ⟨d, ?_, hv⟩
   sail_eval [translate_and_read_value, run_translate_load a σ hp, hd]
 
 /-- Translating and writing a store to the CLINT in machine mode. -/
-theorem run_translate_and_write_clint (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+theorem run_translate_and_write_clint (a : BitVec XLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
     (reg : PMA_Region)
     (hp : σ.read .cur_privilege = .Machine)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% a)) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hh : σ.read .mhartid = 0#64) (hacc : Clint.accepts a.toNat n = true) :
+    (hh : σ.read .mhartid = 0#XLEN) (hacc : Clint.accepts a.toNat n = true) :
     run (translate_and_write_value (.Virtaddr a) n v (.Store .Data)
       { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
       .ok (.Ok true, σ.setClint ((clintOf σ).write a.toNat n v.toNat)) := by
+  rw [← pbits_toNat a] at hacc ⊢
   sail_eval [translate_and_write_value, run_translate_store a σ hp,
-    run_mem_write_ea_clint a n σ reg hpmp hpma hr hh hacc,
-    run_mem_write_value_clint a n v σ reg hpmp hpma hr hh hacc]
+    run_mem_write_ea_clint (pbits% a) n σ reg hpmp hpma hr hh hacc,
+    run_mem_write_value_clint (pbits% a) n v σ reg hpmp hpma hr hh hacc]
 
 /-- The widths the CLINT accepts are widths of a load or store, and its
 accesses do not wrap. -/
-theorem clint_width {a : BitVec 64} {n : Nat} (h : Clint.accepts a.toNat n = true) :
-    (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) ∧ a.toNat + n ≤ 2 ^ 64 := by
+theorem clint_width {a : BitVec XLEN} {n : Nat} (h : Clint.accepts a.toNat n = true) :
+    (access_width% n) ∧ a.toNat + n ≤ 2 ^ XLEN := by
   obtain ⟨-, h2, h3⟩ := Clint.accepts_in h
   have e1 : clintBase = 33554432 := rfl
   have e2 : clintSize = 49152 := rfl
@@ -443,9 +454,9 @@ theorem clint_width {a : BitVec 64} {n : Nat} (h : Clint.accepts a.toNat n = tru
 
 /-- **A load from the CLINT**, from the register and the offset:
 `vmem_read` returns the register's value and changes nothing. -/
-theorem run_vmem_read_clint (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_vmem_read_clint (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hc : MConfig σ)
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.getX rs1.toNat + off)) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = some reg)
     (hr : reg.attributes.readable = true)
     (hacc : Clint.accepts (σ.getX rs1.toNat + off).toNat n = true) :
     ∃ d : BitVec (8 * n),
@@ -457,9 +468,9 @@ theorem run_vmem_read_clint (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : S
 
 /-- **A store to the CLINT**, from the register and the offset:
 `vmem_write` changes the CLINT's registers as `Clint.write` says. -/
-theorem run_vmem_write_clint (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+theorem run_vmem_write_clint (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
     (reg : PMA_Region) (hc : MConfig σ)
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.getX rs1.toNat + off)) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = some reg)
     (hr : reg.attributes.writable = true)
     (hacc : Clint.accepts (σ.getX rs1.toNat + off).toNat n = true) :
     run (vmem_write (.Regidx rs1) off n v (.Store .Data) false false false) σ =

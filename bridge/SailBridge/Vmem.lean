@@ -4,8 +4,8 @@ import SailBridge.Step
 /-!
 # Data memory: a load's read and a store's write
 
-The model's `vmem_read` and `vmem_write` on a 1-, 2-, 4- or 8-byte access
-to RAM above the devices, aligned or not, in the configuration `MConfig`.
+The model's `vmem_read` and `vmem_write` on an access of 1, 2, 4 or, on
+RV64, 8 bytes to RAM above the devices, aligned or not, in the configuration `MConfig`.
 A load from a readable region returns the bridge memory's bytes and
 changes no state; a store to a writable region replaces them
 (`SState.writeMem`).
@@ -41,7 +41,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 set_option linter.unusedSimpArgs false
 
@@ -107,7 +107,7 @@ theorem from_bytes_le_8 (v : BitVec 64) : from_bytes_le (bitvec_to_vecbytes (n :
 
 
 /-- A RAM read is the bridge memory's bytes, for any plain access. -/
-theorem run_read_ram_plain (acc : MemoryAccessType mem_payload) (a : BitVec 64) (n : Nat) (σ : SState) :
+theorem run_read_ram_plain (acc : MemoryAccessType mem_payload) (a : BitVec PLEN) (n : Nat) (σ : SState) :
     run (read_ram .Read_plain acc (.Physaddr a) n false) σ =
       .ok ((from_bytes_le (bitvec_to_vecbytes (σ.readMem a.toNat n)), ()), σ) := by
   sail_eval [read_ram, ArchSem.sail_mem_read]
@@ -132,7 +132,7 @@ plain reads and writes of the same bytes. -/
 
 /-- How the model splits an access of 1, 2, 4 or 8 bytes: not at all, or
 into equal parts. -/
-theorem run_split_misaligned (a : BitVec 64) (n g : Nat) (sp : Splittability) (σ : SState)
+theorem run_split_misaligned (a : BitVec PLEN) (n g : Nat) (sp : Splittability) (σ : SState)
     (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) :
     run (split_misaligned (.Physaddr a) n g sp) σ = .ok ((1, (n : Int)), σ) ∨
     (n = 2 ∧ run (split_misaligned (.Physaddr a) n g sp) σ = .ok ((2, 1), σ)) ∨
@@ -174,6 +174,9 @@ theorem run_split_misaligned (a : BitVec 64) (n g : Nat) (sp : Splittability) (�
       · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩)))))
       · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, rfl⟩)))))
       · exact .inl rfl
+
+/-- An access has 1, 2, 4 or 8 bytes. -/
+theorem width_or {n : Nat} (hn : access_width% n) : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8 := by omega
 
 /-- `untilFuelM` with a pure condition, as a function: each iteration is
 `step`, on the loop's variables and the state. -/
@@ -282,7 +285,7 @@ theorem MemBits.eq {σ : SState} {a n : Nat} {x : BitVec (8 * n)} (h : MemBits �
   simp [hj]
 
 /-- The address of a part of an access that does not wrap. -/
-theorem addInt_toNat (a : BitVec 64) (k : Nat) (h : a.toNat + k < 2 ^ 64) :
+theorem addInt_toNat (a : BitVec PLEN) (k : Nat) (h : a.toNat + k < 2 ^ PLEN) :
     (BitVec.addInt a (k : Int)).toNat = a.toNat + k := by
   simp only [BitVec.addInt, BitVec.toNat_add, BitVec.toNat_ofInt]
   omega
@@ -290,7 +293,7 @@ theorem addInt_toNat (a : BitVec 64) (k : Nat) (h : a.toNat + k < 2 ^ 64) :
 /-- The physical-memory-attribute check of a load from a readable region
 that permits misaligned loads passes. Whether the access may be split
 depends on its alignment and on the region. -/
-theorem run_pmaCheck_load (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_pmaCheck_load (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.readable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none) :
@@ -304,9 +307,9 @@ theorem run_pmaCheck_load (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Reg
     split <;> exact ⟨_, rfl⟩
 
 /-- In machine mode, a load's virtual address is its physical address. -/
-theorem run_translate_load (va : BitVec 64) (σ : SState) (hp : σ.read .cur_privilege = .Machine) :
+theorem run_translate_load (va : BitVec XLEN) (σ : SState) (hp : σ.read .cur_privilege = .Machine) :
     run (translateAddr (.Virtaddr va) (.Load .Data) .Machine) σ =
-      .ok (.Ok (.Physaddr va, .PBMT_PMA, ()), σ) := by
+      .ok (.Ok (.Physaddr (pbits% va), .PBMT_PMA, ()), σ) := by
   simp only [translateAddr, run_SailME_run]
   sail_eval [run_satp_mode_M, is_shadow_stack_access, is_svukte_qualified, translate_vs_stage, read_senvcfg, inVirtualPrivilege, privLevel_is_virtual, hp]
   simp [merge, zero_extend, bits_of_virtaddr, init_ext_ptw, Sail.BitVec.zeroExtend]
@@ -365,32 +368,33 @@ macro "split_read " N:num w:num n:num : tactic => `(tactic| (
 set_option maxHeartbeats 4000000 in
 /-- A read of 1, 2, 4 or 8 bytes of readable RAM above the devices, with
 PMP off, aligned or not: the bridge memory's bytes. -/
-theorem run_mem_read_data (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+theorem run_mem_read_data (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
+    (hn : access_width% n)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.readable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : a.toNat + n ≤ 2 ^ 64)
+    (hwrap : a.toNat + n ≤ 2 ^ PLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (mem_read (.Load .Data) .PBMT_PMA .Machine (.Physaddr a) n false false false) σ =
       .ok (.Ok (σ.readMem a.toNat n), σ) := by
   obtain ⟨info, hinfo⟩ := run_pmaCheck_load a n σ reg hpma hr hmis
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  rcases run_split_misaligned a n info.granule_size_exp info.splittable σ hn with
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  rcases run_split_misaligned a n info.granule_size_exp info.splittable σ (width_or hn) with
     hsplit | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩
-  · rcases hn with rfl | rfl | rfl | rfl <;> simp only [Int.cast_ofNat_Int, Int.natCast_one] at hsplit
+  · rcases width_or hn with rfl | rfl | rfl | rfl <;> simp only [Int.cast_ofNat_Int, Int.natCast_one] at hsplit
     · split_read 1 1 1
     · split_read 1 2 2
     · split_read 1 4 4
-    · split_read 1 8 8
+    · first | exact absurd hn (by decide) | split_read 1 8 8
   · split_read 2 1 2
   · split_read 4 1 4
   · split_read 2 2 4
-  · split_read 8 1 8
-  · split_read 4 2 8
-  · split_read 2 4 8
+  · first | exact absurd hn (by decide) | split_read 8 1 8
+  · first | exact absurd hn (by decide) | split_read 4 2 8
+  · first | exact absurd hn (by decide) | split_read 2 4 8
+set_option linter.unusedVariables false in -- `hpm`: RV32 has no pointer masking
 /-- A load's access information in machine mode: no `MPRV` redirection and
 no pointer masking. -/
 theorem run_default_access_info_load (σ : SState) (hp : σ.read .cur_privilege = .Machine)
@@ -400,11 +404,11 @@ theorem run_default_access_info_load (σ : SState) (hp : σ.read .cur_privilege 
       .ok ({ eff_privilege := .Machine, pmlen := 0, as_guest := false }, σ) := by
   sail_eval [default_access_info, effectivePrivilege, is_implicit_access, hp, hm, get_pmlen, is_pmm_applicable,
     get_pmm, hpm, pmlen_of_mode]
-  rfl
+  try rfl
 
 /-- With pointer masking off in machine mode, an effective address is
 used as it is. -/
-theorem run_transform_ea (a : BitVec 64) (σ : SState) :
+theorem run_transform_ea (a : BitVec XLEN) (σ : SState) :
     run (transform_effective_address (.Virtaddr a)
       { eff_privilege := .Machine, pmlen := 0, as_guest := false }) σ = .ok (.Virtaddr a, σ) := by
   sail_eval [transform_effective_address, run_satp_mode_M, pm_transform_PA]
@@ -413,19 +417,19 @@ theorem run_transform_ea (a : BitVec 64) (σ : SState) :
   intro i hi
   simp [zero_extend, Sail.BitVec.zeroExtend, Sail.BitVec.extractLsb, hi]
   intro _
-  have : Functions.xlen = 64 := rfl
+  have : Functions.xlen = XLEN := rfl
   omega
 
 /-- Masking a word with the page mask clears its low 12 bits. -/
-theorem and_page_mask (x : BitVec 64) :
-    x &&& Sail.BitVec.updateSubrange (ones (n := 64)) 11 0 (zeros (n := 12)) = (x >>> 12) <<< 12 := by
+theorem and_page_mask (x : BitVec XLEN) :
+    x &&& Sail.BitVec.updateSubrange (ones (n := XLEN)) 11 0 (zeros (n := 12)) = (x >>> 12) <<< 12 := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   by_cases h12 : i < 12
   · simp [Sail.BitVec.updateSubrange, Sail.BitVec.updateSubrange', ones, zeros, hi, h12, -BitVec.reduceNot, -BitVec.reduceAllOnes]
   · have h1 : 12 + (i - 12) = i := by omega
     simp [Sail.BitVec.updateSubrange, Sail.BitVec.updateSubrange', ones, zeros, sail_ones, hi, h12, h1, -BitVec.reduceNot, -BitVec.reduceAllOnes]
 
-theorem subInt_addInt_toNat (a : BitVec 64) (n : Nat) (h : 0 < n) (hlt : a.toNat + n ≤ 2 ^ 64) :
+theorem subInt_addInt_toNat (a : BitVec XLEN) (n : Nat) (h : 0 < n) (hlt : a.toNat + n ≤ 2 ^ XLEN) :
     (BitVec.subInt (BitVec.addInt a ↑n) 1).toNat = a.toNat + n - 1 := by
   simp only [BitVec.subInt, BitVec.addInt, BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_ofInt]
   omega
@@ -433,8 +437,8 @@ theorem subInt_addInt_toNat (a : BitVec 64) (n : Nat) (h : 0 < n) (hlt : a.toNat
 /-- The model's page split of an access of 1, 2, 4 or 8 bytes that does
 not wrap: some two lengths. (With address translation off they are not
 used: the access is made in one piece.) -/
-theorem run_split_page (a : BitVec 64) (n : Nat) (σ : SState) (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
-    (hwrap : a.toNat + n ≤ 2 ^ 64) :
+theorem run_split_page (a : BitVec XLEN) (n : Nat) (σ : SState) (hn : access_width% n)
+    (hwrap : a.toNat + n ≤ 2 ^ XLEN) :
     ∃ p q : Int, run (split_on_page_boundary a n) σ = .ok ((p, q), σ) := by
   have ha := a.isLt
   have hs : (BitVec.subInt (BitVec.addInt a ↑n) 1).toNat = a.toNat + n - 1 :=
@@ -443,9 +447,9 @@ theorem run_split_page (a : BitVec 64) (n : Nat) (σ : SState) (hn : n = 1 ∨ n
   split
   · exact ⟨_, _, rfl⟩
   · rename_i hc
-    have hc' : ¬ (a &&& Sail.BitVec.updateSubrange (ones (n := 64)) 11 0 (zeros (n := 12)) ==
+    have hc' : ¬ (a &&& Sail.BitVec.updateSubrange (ones (n := XLEN)) 11 0 (zeros (n := 12)) ==
         BitVec.subInt (BitVec.addInt a ↑n) 1 &&&
-          Sail.BitVec.updateSubrange (ones (n := 64)) 11 0 (zeros (n := 12))) = true := hc
+          Sail.BitVec.updateSubrange (ones (n := XLEN)) 11 0 (zeros (n := 12))) = true := hc
     rw [and_page_mask, and_page_mask] at hc'
     have hne : a.toNat / 4096 ≠ (a.toNat + n - 1) / 4096 := by
       intro he
@@ -502,21 +506,23 @@ theorem run_match_mem_trigger_after (p : Privilege) (pl : MemoryTriggerPayload) 
   sail_eval [hd]
 
 /-- Translating and reading a load of RAM in machine mode. -/
-theorem run_translate_and_read_load (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+theorem run_translate_and_read_load (a : BitVec XLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
+    (hn : access_width% n)
     (hp : σ.read .cur_privilege = .Machine)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% a)) n = some reg)
     (hr : reg.attributes.readable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : a.toNat + n ≤ 2 ^ 64)
+    (hwrap : a.toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (translate_and_read_value (.Virtaddr a) n (.Load .Data)
       { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
-      .ok (.Ok (.Physaddr a, σ.readMem a.toNat n), σ) := by
+      .ok (.Ok (.Physaddr (pbits% a), σ.readMem a.toNat n), σ) := by
+  have hw : (pbits% a).toNat + n ≤ 2 ^ PLEN := by rw [pbits_toNat]; omega
+  rw [← pbits_toNat a] at hlo ⊢
   sail_eval [translate_and_read_value, run_translate_load a σ hp,
-    run_mem_read_data a n σ reg hn hpmp hpma hr hmis hwrap hlo hhtif]
+    run_mem_read_data (pbits% a) n σ reg hn hpmp hpma hr hmis hw hlo hhtif]
 
 theorem updateSubrange_full (k : Nat) (v : BitVec (k+1)) :
     BitVec.updateSubrange (0#(k+1)) k 0 (BitVec.setWidth (k - 0 + 1) v) = v := by
@@ -531,19 +537,19 @@ theorem updateSubrange_full' (hi w : Nat) (h : hi + 1 = w) (v : BitVec w) :
 /-- The model's `vmem_read` on a load in machine mode, given what the
 translation and the read of its bytes return (`hrd`): RAM
 (`run_translate_and_read_load`) or a device. -/
-theorem run_vmem_read_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SState) (d : BitVec (8 * n))
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+theorem run_vmem_read_of (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (σ : SState) (d : BitVec (8 * n))
+    (hn : access_width% n)
     (hp : σ.read .cur_privilege = .Machine)
     (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
     (hpm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2)
     (ht : TriggersOff (σ.read .triggers))
-    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ 64)
+    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ XLEN)
     (hrd : run (translate_and_read_value (.Virtaddr (σ.getX rs1.toNat + off)) n (.Load .Data)
       { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
-      .ok (.Ok (.Physaddr (σ.getX rs1.toNat + off), d), σ)) :
+      .ok (.Ok (.Physaddr (pbits% (σ.getX rs1.toNat + off)), d), σ)) :
     run (vmem_read (.Regidx rs1) off n (.Load .Data) false false false) σ = .ok (.Ok d, σ) := by
   have hmisp : plat_misaligned_exception (.Load .Data) false = none := rfl
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  have ha : ∀ x : BitVec XLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
   obtain ⟨p, q, hsp⟩ := run_split_page (σ.getX rs1.toNat + off) n σ hn hwrap
   sail_eval [vmem_read, run_default_access_info_load σ hp hm hpm, vmem_read_explicit, get_transformed_data_addr,
     ext_data_get_addr, run_rX_bits, run_transform_ea, vmem_read_addr, PreSail.sail_assert, is_load_reserved,
@@ -551,7 +557,7 @@ theorem run_vmem_read_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SSta
     Bool.false_and, Bool.false_eq_true]
   generalize hb : (false && decide (q > 0)) = b
   obtain rfl : b = false := hb.symm
-  rcases hn with rfl | rfl | rfl | rfl <;>
+  cases_width hn <;>
   · rw [runE_forIn_01 (σ1 := σ) (b1 := d)]
     · sail_eval [hp, run_match_mem_trigger_after _ _ _ σ ht]
       rfl
@@ -564,17 +570,17 @@ theorem run_vmem_read_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SSta
 
 /-- The model's `vmem_read` on a load of readable RAM above the devices,
 aligned or not: the bridge memory's bytes. -/
-theorem run_vmem_read_load (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+theorem run_vmem_read_load (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
+    (hn : access_width% n)
     (hp : σ.read .cur_privilege = .Machine)
     (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
     (hpm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2)
     (ht : TriggersOff (σ.read .triggers))
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.getX rs1.toNat + off)) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = some reg)
     (hr : reg.attributes.readable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ 64)
+    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + off).toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (vmem_read (.Regidx rs1) off n (.Load .Data) false false false) σ =
@@ -670,21 +676,21 @@ theorem setWidth_extract_low {m : Nat} (x : BitVec m) (hi w : Nat) (h : w ≤ hi
   intro _; omega
 
 /-- A RAM write replaces the bridge memory's bytes. -/
-theorem run_write_ram (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (m : Unit) (σ : SState) :
+theorem run_write_ram (a : BitVec PLEN) (n : Nat) (v : BitVec (8 * n)) (m : Unit) (σ : SState) :
     run (write_ram .Write_plain (.Store .Data) (.Physaddr a) n v m) σ =
       .ok (true, σ.writeMem a.toNat n (vecbytes_to_bitvec (to_bytes_le v))) := by
   sail_eval [write_ram, ArchSem.sail_mem_write]
   rfl
 
 /-- Announcing a write's address changes nothing. -/
-theorem run_write_ram_ea (a : BitVec 64) (n : Nat) (σ : SState) :
+theorem run_write_ram_ea (a : BitVec PLEN) (n : Nat) (σ : SState) :
     run (write_ram_ea .Write_plain (.Store .Data) (.Physaddr a) n) σ = .ok ((), σ) := by
   sail_eval [write_ram_ea, ArchSem.sail_mem_address_announce]
   rfl
 
 /-- The physical-memory-attribute check of a store to a writable region
 that permits misaligned stores passes. -/
-theorem run_pmaCheck_store (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
+theorem run_pmaCheck_store (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none) :
@@ -698,16 +704,16 @@ theorem run_pmaCheck_store (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Re
     split <;> exact ⟨_, rfl⟩
 
 /-- In machine mode, a store's virtual address is its physical address. -/
-theorem run_translate_store (va : BitVec 64) (σ : SState) (hp : σ.read .cur_privilege = .Machine) :
+theorem run_translate_store (va : BitVec XLEN) (σ : SState) (hp : σ.read .cur_privilege = .Machine) :
     run (translateAddr (.Virtaddr va) (.Store .Data) .Machine) σ =
-      .ok (.Ok (.Physaddr va, .PBMT_PMA, ()), σ) := by
+      .ok (.Ok (.Physaddr (pbits% va), .PBMT_PMA, ()), σ) := by
   simp only [translateAddr, run_SailME_run]
   sail_eval [run_satp_mode_M, is_shadow_stack_access, is_svukte_qualified, translate_vs_stage, read_senvcfg, inVirtualPrivilege, privLevel_is_virtual, hp]
   simp [merge, zero_extend, bits_of_virtaddr, init_ext_ptw, Sail.BitVec.zeroExtend]
 
 /-- A write above the model's devices, with HTIF not configured, goes to
 memory, not to a device. -/
-theorem run_mmio_writable (a : BitVec 64) (w : Nat) (σ : SState)
+theorem run_mmio_writable (a : BitVec PLEN) (w : Nat) (σ : SState)
     (hlo : 201326624 ≤ a.toNat) (hw : 0 < w) (hhtif : σ.read .htif_tohost_base = none) :
     run (within_mmio_writable (.Physaddr a) w) σ = .ok (false, σ) := by
   sail_eval [within_mmio_writable, get_config_rvfi, within_clint, within_sig,
@@ -818,32 +824,32 @@ macro "split_ea " N:num w:num : tactic => `(tactic| (
     · exact ⟨rfl, by show (0 : Nat) < _; decide⟩))
 
 /-- The address announcement of a store to writable RAM. -/
-theorem run_mem_write_ea (a : BitVec 64) (n : Nat) (σ : SState) (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+theorem run_mem_write_ea (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
+    (hn : access_width% n)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : a.toNat + n ≤ 2 ^ 64)
+    (hwrap : a.toNat + n ≤ 2 ^ PLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (mem_write_ea (.Physaddr a) n .Machine (.Store .Data) .PBMT_PMA false false false) σ =
       .ok (.Ok (), σ) := by
   obtain ⟨info, hinfo⟩ := run_pmaCheck_store a n σ reg hpma hr hmis
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  rcases run_split_misaligned a n info.granule_size_exp info.splittable σ hn with
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  rcases run_split_misaligned a n info.granule_size_exp info.splittable σ (width_or hn) with
     hsplit | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩
-  · rcases hn with rfl | rfl | rfl | rfl <;> simp only [Int.cast_ofNat_Int, Int.natCast_one] at hsplit
+  · rcases width_or hn with rfl | rfl | rfl | rfl <;> simp only [Int.cast_ofNat_Int, Int.natCast_one] at hsplit
     · split_ea 1 1
     · split_ea 1 2
     · split_ea 1 4
-    · split_ea 1 8
+    · first | exact absurd hn (by decide) | split_ea 1 8
   · split_ea 2 1
   · split_ea 4 1
   · split_ea 2 2
-  · split_ea 8 1
-  · split_ea 4 2
-  · split_ea 2 4
+  · first | exact absurd hn (by decide) | split_ea 8 1
+  · first | exact absurd hn (by decide) | split_ea 4 2
+  · first | exact absurd hn (by decide) | split_ea 2 4
 
 set_option hygiene false in
 /-- A write the model splits into `N` parts of `w` bytes, `n` in all. -/
@@ -897,52 +903,55 @@ macro "split_write " N:num w:num n:num : tactic => `(tactic| (
 set_option maxHeartbeats 4000000 in
 /-- A write of 1, 2, 4 or 8 bytes to writable RAM above the devices, with
 PMP off, aligned or not: the bridge memory's bytes are replaced. -/
-theorem run_mem_write_value (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState) (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+theorem run_mem_write_value (a : BitVec PLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState) (reg : PMA_Region)
+    (hn : access_width% n)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : a.toNat + n ≤ 2 ^ 64)
+    (hwrap : a.toNat + n ≤ 2 ^ PLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (mem_write_value (.Physaddr a) n v .Machine (.Store .Data) .PBMT_PMA false false false) σ =
       .ok (.Ok true, σ.writeMem a.toNat n v) := by
   obtain ⟨info, hinfo⟩ := run_pmaCheck_store a n σ reg hpma hr hmis
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
-  rcases run_split_misaligned a n info.granule_size_exp info.splittable σ hn with
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  rcases run_split_misaligned a n info.granule_size_exp info.splittable σ (width_or hn) with
     hsplit | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩ | ⟨rfl, hsplit⟩
-  · rcases hn with rfl | rfl | rfl | rfl <;> simp only [Int.cast_ofNat_Int, Int.natCast_one] at hsplit
+  · rcases width_or hn with rfl | rfl | rfl | rfl <;> simp only [Int.cast_ofNat_Int, Int.natCast_one] at hsplit
     · split_write 1 1 1
     · split_write 1 2 2
     · split_write 1 4 4
-    · split_write 1 8 8
+    · first | exact absurd hn (by decide) | split_write 1 8 8
   · split_write 2 1 2
   · split_write 4 1 4
   · split_write 2 2 4
-  · split_write 8 1 8
-  · split_write 4 2 8
-  · split_write 2 4 8
+  · first | exact absurd hn (by decide) | split_write 8 1 8
+  · first | exact absurd hn (by decide) | split_write 4 2 8
+  · first | exact absurd hn (by decide) | split_write 2 4 8
 
 /-- Translating and writing a store to RAM in machine mode. -/
-theorem run_translate_and_write_store (a : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+theorem run_translate_and_write_store (a : BitVec XLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
     (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+    (hn : access_width% n)
     (hp : σ.read .cur_privilege = .Machine)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% a)) n = some reg)
     (hr : reg.attributes.writable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : a.toNat + n ≤ 2 ^ 64)
+    (hwrap : a.toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (translate_and_write_value (.Virtaddr a) n v (.Store .Data)
       { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
       .ok (.Ok true, σ.writeMem a.toNat n v) := by
+  have hw : (pbits% a).toNat + n ≤ 2 ^ PLEN := by rw [pbits_toNat]; omega
+  rw [← pbits_toNat a] at hlo ⊢
   sail_eval [translate_and_write_value, run_translate_store a σ hp,
-    run_mem_write_ea a n σ reg hn hpmp hpma hr hmis hwrap hlo hhtif,
-    run_mem_write_value a n v σ reg hn hpmp hpma hr hmis hwrap hlo hhtif]
+    run_mem_write_ea (pbits% a) n σ reg hn hpmp hpma hr hmis hw hlo hhtif,
+    run_mem_write_value (pbits% a) n v σ reg hn hpmp hpma hr hmis hw hlo hhtif]
 
+set_option linter.unusedVariables false in -- `hpm`: RV32 has no pointer masking
 /-- A store's access information in machine mode: no `MPRV` redirection
 and no pointer masking. -/
 theorem run_default_access_info_store (σ : SState) (hp : σ.read .cur_privilege = .Machine)
@@ -952,25 +961,25 @@ theorem run_default_access_info_store (σ : SState) (hp : σ.read .cur_privilege
       .ok ({ eff_privilege := .Machine, pmlen := 0, as_guest := false }, σ) := by
   sail_eval [default_access_info, effectivePrivilege, is_implicit_access, hp, hm, get_pmlen, is_pmm_applicable,
     get_pmm, hpm, pmlen_of_mode]
-  rfl
+  try rfl
 
 /-- The model's `vmem_write` on a store in machine mode, given the state
 `T w` that translating and writing the bytes `w` leaves (`hwr`): RAM
 (`run_translate_and_write_store`) or a device. -/
-theorem run_vmem_write_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+theorem run_vmem_write_of (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
     (T : BitVec (8 * n) → SState)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+    (hn : access_width% n)
     (hp : σ.read .cur_privilege = .Machine)
     (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
     (hpm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2)
     (ht : TriggersOff (σ.read .triggers))
-    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ 64)
+    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ XLEN)
     (hwr : ∀ w, run (translate_and_write_value (.Virtaddr (σ.getX rs1.toNat + off)) n w (.Store .Data)
       { eff_privilege := .Machine, pmlen := 0, as_guest := false } false false false) σ =
       .ok (.Ok true, T w)) :
     run (vmem_write (.Regidx rs1) off n v (.Store .Data) false false false) σ = .ok (.Ok true, T v) := by
   have hmisp : plat_misaligned_exception (.Store .Data) false = none := rfl
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  have ha : ∀ x : BitVec XLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
   obtain ⟨p, q, hsp⟩ := run_split_page (σ.getX rs1.toNat + off) n σ hn hwrap
   sail_eval [vmem_write, run_default_access_info_store σ hp hm hpm, vmem_write_explicit, get_transformed_data_addr,
     ext_data_get_addr, run_rX_bits, run_transform_ea, vmem_write_addr, PreSail.sail_assert, is_store_conditional,
@@ -978,7 +987,7 @@ theorem run_vmem_write_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitV
     Bool.false_and, Bool.false_eq_true]
   generalize hb : (false && decide (q > 0)) = b
   obtain rfl : b = false := hb.symm
-  rcases hn with rfl | rfl | rfl | rfl <;>
+  cases_width hn <;>
   · rw [runE_forIn_01 (σ1 := T v) (b1 := true)]
     · rfl
     · dsimp only [reduceIteClosed, Bool.false_and, Int.toNat_natCast]
@@ -990,18 +999,18 @@ theorem run_vmem_write_of (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitV
 
 /-- The model's `vmem_write` on a store to writable RAM above the devices,
 aligned or not: the bridge memory's bytes are replaced. -/
-theorem run_vmem_write_store (rs1 : BitVec 5) (off : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
+theorem run_vmem_write_store (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (v : BitVec (8 * n)) (σ : SState)
     (reg : PMA_Region)
-    (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8)
+    (hn : access_width% n)
     (hp : σ.read .cur_privilege = .Machine)
     (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
     (hpm : _get_Seccfg_PMM (σ.read .mseccfg) = 0#2)
     (ht : TriggersOff (σ.read .triggers))
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.getX rs1.toNat + off)) n = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = some reg)
     (hr : reg.attributes.writable = true)
     (hmis : reg.attributes.misaligned_exceptions.load_store = none)
-    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ 64)
+    (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + off).toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (vmem_write (.Regidx rs1) off n v (.Store .Data) false false false) σ =

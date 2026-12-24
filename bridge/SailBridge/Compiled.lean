@@ -46,7 +46,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 open safecc safecc.C safecc.C.Interp safecc.Compiler safecc.Compiler.Pipeline
 
 /-- The devices of the platform with the stack placement are the
@@ -91,7 +91,7 @@ def outside (lo hi : Nat) : Nat → Bool := fun a => decide (a < lo) || decide (
 
 /-- **A compiled program runs on the Sail model as on safecc's machine.**
 Under the assumptions of the compiler's theorem (`toRv_correct`), for the
-64-bit target and a platform whose devices are devices of the model
+target of the width `XLEN` and a platform whose devices are devices of the model
 (`DevicesOk`: none, or the CLINT) and whose memory `[lo, hi)` is main
 memory of the model: if the C program does not fail,
 then for every `n` safecc's machine takes `n` steps (or halts earlier)
@@ -111,11 +111,11 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target; no devices, or the CLINT
-    (h64 : t.xlen = 64) (hdevs : DevicesOk c0 pf (σ.read .pma_regions))
+    -- the target of this width; no devices, or the CLINT
+    (hxl : t.xlen = XLEN) (hdevs : DevicesOk c0 pf (σ.read .pma_regions))
     -- the program's memory is main memory of the model
     (hlo : 201326624 ≤ lo) (hfl : lo ≤ max 4096 pf.floor) (hhi : FB + 2 * pf.frameRoom ≤ hi)
-    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model starts as the machine
     (hag : AgreeDev c0 (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
@@ -138,7 +138,7 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     | ok s' => exact ⟨s', rfl⟩
     | error f => exact absurd e (hs n f)
   obtain ⟨s', hs'⟩ := hrun
-  obtain ⟨σ', hσ, hag', hc'⟩ := frun_agree_main (cfg := c.cfg t ctx' (outside lo hi)) h64 n hag hc
+  obtain ⟨σ', hσ, hag', hc'⟩ := frun_agree_main (cfg := c.cfg t ctx' (outside lo hi)) hxl n hag hc
     hmain hlo hhi' (by show DevicesOk c0 ctx'.platform _; rw [hplat]; exact hdevs.stack top)
     (fun a ha => by
       show outside lo hi a = true
@@ -170,7 +170,7 @@ theorem ofSail_regs (σ : SState) : RegsAgree (ofSail σ) σ := by
 
 /-- **A compiled program runs on the Sail model from reset.** Under the
 assumptions of the compiler's theorem with the start-up code
-(`toRv_start_correct`), for the 64-bit target and a platform whose
+(`toRv_start_correct`), for the target of the width `XLEN` and a platform whose
 devices are devices of the model (`DevicesOk`: none, or the CLINT with
 its registers as they are before the reset): let `[lo, hi)` be main
 memory of the model that holds the
@@ -199,15 +199,15 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target; no devices, or the CLINT
-    (h64 : t.xlen = 64) (hdevs : DevicesOk (clintOf σ) pf (σ.read .pma_regions))
+    -- the target of this width; no devices, or the CLINT
+    (hxl : t.xlen = XLEN) (hdevs : DevicesOk (clintOf σ) pf (σ.read .pma_regions))
     -- the start-up code, in main memory of the model
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hlo : 201326624 ≤ lo) (hsb : lo ≤ H - 4 * is.length)
     -- the program's memory is main memory of the model
     (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : c.TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
-    (hhi' : hi ≤ 2 ^ 64)
+    (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the program is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
@@ -263,7 +263,7 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
   obtain ⟨σ1, hr, hc, hag, hR⟩ := reset_agree (c0 := clintOf σ) hcr hp (ofSail_regs σ) rfl
     (fun a => rfl) rfl
   obtain ⟨σ', hσ, hag', hc'⟩ := frun_agree_main
-    (cfg := c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) h64 n hag hc
+    (cfg := c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) hxl n hag hc
     (hR ▸ hmain) hlo hhi' (by show DevicesOk _ ctx'.platform _; rw [hplat, hR]; exact hdevs.stack top)
     (fun a ha => by
       show outside (max 4096 pf.floor) E a = true
@@ -285,8 +285,8 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
   exact ⟨s', σ1, σ', hs', hr, hhalt ▸ hσ, hag', hc'⟩
 
 /-- **A compiled executable runs on the Sail model from reset.** Under the
-assumptions of the compiler's theorem (`toRv_correct`), for the 64-bit
-target and a platform whose devices are devices of the model
+assumptions of the compiler's theorem (`toRv_correct`), for the
+target of the width `XLEN` and a platform whose devices are devices of the model
 (`DevicesOk`: none, or the CLINT with its registers as they are before
 the reset): let `f` be the executable
 of the linked program (`Emit.elfFile`), with its stack from `sb`, at or
@@ -314,14 +314,14 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : (cLTS ctx).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target; no devices, or the CLINT
-    (h64 : t.xlen = 64) (hdevs : DevicesOk (clintOf σ) pf (σ.read .pma_regions))
+    -- the target of this width; no devices, or the CLINT
+    (hxl : t.xlen = XLEN) (hdevs : DevicesOk (clintOf σ) pf (σ.read .pma_regions))
     -- the executable
     (hf : Emit.elfFile t m' c top FB p'.addr sb = .ok f) (hsb : sb ≤ max 4096 pf.floor)
     (himg : safecc.Rv.Elf.parse f = some img)
     -- the image is in main memory of the model
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
-    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
@@ -340,7 +340,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
   have hbs := (EmitProof.linkProgram_bases hl).2.2
   obtain ⟨-, hen, hle, hhl, hval⟩ := Emit.elfImage_entry hi'
   rw [hH] at hen hle hhl
-  exact compiled_reset_agree ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe h64 hdevs
+  exact compiled_reset_agree ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe hxl hdevs
     (E := c.TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
     (Nat.le_refl _) htext hhi' hmain hcr hp (hentry.trans hen)
     (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) h2))

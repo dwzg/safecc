@@ -37,7 +37,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 
 /-- An access of `n` bytes at `a` that the step theorems cover: outside
@@ -47,9 +47,9 @@ attribute `attr` and permits misaligned loads and stores. The address
 need not be aligned. -/
 def AccessOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool) (a n : Nat) : Prop :=
   safecc.C.Interp.inDevice cfg.platform a n = false ∧
-    (∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧
+    (∃ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) n = some reg ∧
       attr reg.attributes = true ∧ reg.attributes.misaligned_exceptions.load_store = none) ∧
-    a + n ≤ 2 ^ 64 ∧ 201326624 ≤ a
+    a + n ≤ 2 ^ XLEN ∧ 201326624 ≤ a
 
 /-- An access of `n` bytes at `a` to the CLINT that the step theorems
 cover: it is a device access of safecc's platform, one the CLINT accepts,
@@ -57,7 +57,7 @@ and it lies in a region of the PMA regions `R` that has the attribute
 `attr`. -/
 def DevOk (cfg : safecc.Rv.Config) (R : List PMA_Region) (attr : PMA → Bool) (a n : Nat) : Prop :=
   safecc.C.Interp.inDevice cfg.platform a n = true ∧ Clint.accepts a n = true ∧
-    ∃ reg, matching_pma_region R (.Physaddr (BitVec.ofNat 64 a)) n = some reg ∧ attr reg.attributes = true
+    ∃ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) n = some reg ∧ attr reg.attributes = true
 
 /-- What the step theorems assume of the address of a load or a store:
 memory (`AccessOk`) or the CLINT (`DevOk`); nothing for another
@@ -66,13 +66,13 @@ platform's input answers the read with the register's value. -/
 def DataOk (c : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) (s : safecc.Rv.State) :
     safecc.Rv.Instr → Prop
   | .load o _ rs1 off =>
-    AccessOk cfg R (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes ∨
-      (DevOk cfg R (·.readable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes ∧
-        safecc.C.Interp.deviceBits cfg.platform s.events.reverse (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes =
-          c.read (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes)
+    AccessOk cfg R (·.readable) (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes ∨
+      (DevOk cfg R (·.readable) (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes ∧
+        safecc.C.Interp.deviceBits cfg.platform s.events.reverse (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes =
+          c.read (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes)
   | .store o rs1 _ off =>
-    AccessOk cfg R (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes ∨
-      DevOk cfg R (·.writable) (safecc.Rv.trunc 64 (s.get rs1 + off)) o.bytes
+    AccessOk cfg R (·.writable) (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes ∨
+      DevOk cfg R (·.writable) (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes
   | _ => True
 
 /-- **The step agrees, for every instruction.** From states that agree
@@ -85,12 +85,12 @@ returns `false` (the hart is not waiting) in a state that agrees with
 `s'`, the configuration holds again, the PMA regions are unchanged, and
 the CLINT's registers are those before the step after the device events
 the step added (`ClintStep`). -/
-theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = 64) (n : Nat)
+theorem try_step_agree {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {i : safecc.Rv.Instr}
     {reg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
-    (hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
+    (hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) = some i)
     (hs : safecc.Rv.fstep cfg s = .ok s')
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (σ.read .PC)) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.read .PC))) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hlo : 201326624 ≤ s.pc)
     (hdata : DataOk (clintOf σ) cfg (σ.read .pma_regions) s i) :

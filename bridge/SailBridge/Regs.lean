@@ -14,7 +14,7 @@ safecc state to those of a Sail state.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 theorem run_rX_bits (i : BitVec 5) (σ : SState) :
     run (rX_bits (.Regidx i)) σ = .ok (σ.getX i.toNat, σ) := by
@@ -54,7 +54,7 @@ theorem run_rX_bits (i : BitVec 5) (σ : SState) :
   | 31, _ => rfl
   | n + 32, h => exact absurd h (by omega)
 
-theorem run_wX_bits (i : BitVec 5) (v : BitVec 64) (σ : SState) :
+theorem run_wX_bits (i : BitVec 5) (v : BitVec XLEN) (σ : SState) :
     run (wX_bits (.Regidx i) v) σ = .ok ((), σ.setX i.toNat v) := by
   obtain ⟨⟨n, hn⟩⟩ := i
   match n, hn with
@@ -92,7 +92,7 @@ theorem run_wX_bits (i : BitVec 5) (v : BitVec 64) (σ : SState) :
   | 31, _ => rfl
   | n + 32, h => exact absurd h (by omega)
 
-/-- The integer registers of a safecc state (at `XLEN` 64) are those of a
+/-- The integer registers of a safecc state are those of a
 Sail state. -/
 def RegsAgree (s : safecc.Rv.State) (σ : SState) : Prop :=
   ∀ i : safecc.Rv.Reg, (σ.getX i.val).toNat = s.get i
@@ -100,7 +100,7 @@ def RegsAgree (s : safecc.Rv.State) (σ : SState) : Prop :=
 /-- Writing the same value to the same register keeps the registers in
 agreement. -/
 theorem RegsAgree.set {s : safecc.Rv.State} {σ : SState} (h : RegsAgree s σ)
-    (rd : safecc.Rv.Reg) (v : BitVec 64) :
+    (rd : safecc.Rv.Reg) (v : BitVec XLEN) :
     RegsAgree (s.set rd v.toNat) (σ.setX rd.val v) := by
   intro i
   have hi := h i

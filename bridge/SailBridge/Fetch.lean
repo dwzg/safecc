@@ -16,7 +16,7 @@ are its steps.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 set_option linter.unusedSimpArgs false
 
@@ -34,18 +34,23 @@ theorem run_effPriv_fetch (m : BitVec 64) (p : Privilege) (σ : SState) :
   simp only [effectivePrivilege, is_implicit_access]
   rfl
 
+/-- The physical address of an untranslated virtual address is the same
+number. -/
+theorem pbits_toNat (a : BitVec XLEN) : (pbits% a).toNat = a.toNat := by
+  first | rfl | (rw [BitVec.toNat_setWidth]; have := a.isLt; omega)
+
 /-- In machine mode, an instruction fetch's virtual address is its physical
 address. -/
-theorem run_translate_M (va : BitVec 64) (σ : SState) (hp : σ.read .cur_privilege = .Machine) :
+theorem run_translate_M (va : BitVec XLEN) (σ : SState) (hp : σ.read .cur_privilege = .Machine) :
     run (translateAddr (.Virtaddr va) (.InstructionFetch ()) .Machine) σ =
-      .ok (.Ok (.Physaddr va, .PBMT_PMA, ()), σ) := by
+      .ok (.Ok (.Physaddr (pbits% va), .PBMT_PMA, ()), σ) := by
   simp only [translateAddr, run_SailME_run]
   sail_eval [run_satp_mode_M, is_shadow_stack_access, is_svukte_qualified, translate_vs_stage, read_senvcfg, inVirtualPrivilege, privLevel_is_virtual, hp]
   simp [merge, zero_extend, bits_of_virtaddr, init_ext_ptw, Sail.BitVec.zeroExtend]
 
 /-- The physical-memory-attribute check of an aligned 4-byte fetch from an
 executable region passes, with no split. -/
-theorem run_pmaCheck_fetch (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
+theorem run_pmaCheck_fetch (pc : BitVec PLEN) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0) :
@@ -74,7 +79,7 @@ theorem pmp_off : pmpAddrMatchType_encdec_backwards 0#2 = .OFF := rfl
 /-- With every PMP entry off, a machine-mode access passes the PMP check
 (Privileged ISA, "Physical Memory Protection": with no matching entry,
 an M-mode access succeeds). -/
-theorem run_pmpCheck_M (a : BitVec 64) (w : Nat) (acc : MemoryAccessType mem_payload) (σ : SState)
+theorem run_pmpCheck_M (a : BitVec PLEN) (w : Nat) (acc : MemoryAccessType mem_payload) (σ : SState)
     (hpmp : PmpOff (σ.read .pmpcfg_n)) :
     run (pmpCheck (.Physaddr a) w acc .Machine) σ = .ok (none, σ) := by
   simp only [pmpCheck, run_SailME_run]
@@ -95,7 +100,7 @@ theorem sig_size_int : BitVec.toNatInt plat_sig_size = 32 := by decide
 
 /-- An access above the model's devices, with HTIF not configured, goes to
 memory, not to a device. -/
-theorem run_mmio_readable (a : BitVec 64) (w : Nat) (σ : SState)
+theorem run_mmio_readable (a : BitVec PLEN) (w : Nat) (σ : SState)
     (hlo : 201326624 ≤ a.toNat) (hw : 0 < w) (hhtif : σ.read .htif_tohost_base = none) :
     run (within_mmio_readable (.Physaddr a) w) σ = .ok (false, σ) := by
   sail_eval [within_mmio_readable, get_config_rvfi, within_clint, within_sig, within_htif_readable,
@@ -108,7 +113,7 @@ theorem run_mmio_readable (a : BitVec 64) (w : Nat) (σ : SState)
     c1, c2, hhtif, Bool.false_and]
 
 /-- A RAM read is the bridge memory's bytes. -/
-theorem run_read_ram (a : BitVec 64) (n : Nat) (σ : SState) :
+theorem run_read_ram (a : BitVec PLEN) (n : Nat) (σ : SState) :
     run (read_ram .Read_plain (.InstructionFetch ()) (.Physaddr a) n false) σ =
       .ok ((from_bytes_le (bitvec_to_vecbytes (σ.readMem a.toNat n)), ()), σ) := by
   sail_eval [read_ram, ArchSem.sail_mem_read]
@@ -169,25 +174,26 @@ theorem from_bytes_le_4 (v : BitVec 32) : from_bytes_le (bitvec_to_vecbytes (n :
 /-- Fetching 4 bytes at a 4-aligned address in executable RAM, in machine
 mode with PMP off, reads them from the bridge memory and changes
 nothing. -/
-theorem run_fetch_bytes (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
+theorem run_fetch_bytes (pc : BitVec XLEN) (σ : SState) (reg : PMA_Region)
     (hp : σ.read .cur_privilege = .Machine)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% pc)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)
     (hlo : 201326624 ≤ pc.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
     run (fetch_bytes pc pc 4) σ = .ok (.FetchBytes_Success (σ.readMem pc.toNat 4), σ) := by
+  rw [← pbits_toNat pc] at hal hlo ⊢
   simp only [fetch_bytes, run_SailME_run]
   sail_eval [ext_fetch_check_pc, run_effPriv_fetch, run_translate_M _ _ hp, mem_read, mem_read_priv_meta,
-    checked_mem_read, check_pma_with_pmp_priority, run_pmaCheck_fetch pc σ reg hpma hx hal, hp,
+    checked_mem_read, check_pma_with_pmp_priority, run_pmaCheck_fetch (pbits% pc) σ reg hpma hx hal, hp,
     split_misaligned, read_kind_of_flags, misaligned_order, sys_misaligned_order_decreasing]
-  have ha : ∀ x : BitVec 64, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
+  have ha : ∀ x : BitVec PLEN, BitVec.addInt x 0 = x := by simp [BitVec.addInt]
   sail_eval [untilFuelM, untilFuelM.go, Int.reduceToNat, ha, bits_of_physaddr, Int.natCast_zero, Int.zero_mul,
     Int.toNat_natCast, PreSail.sail_assert, run_pmpCheck_M _ _ _ σ hpmp,
-    run_mmio_readable pc 4 σ hlo (by decide) hhtif, run_read_ram, sail_assert]
+    run_mmio_readable (pbits% pc) 4 σ hlo (by decide) hhtif, run_read_ram, sail_assert]
   simp only [MemoryOpResult_drop_meta, merge, runE_pure, except_map_ok]
-  have e := from_bytes_le_4 (σ.readMem pc.toNat 4)
+  have e := from_bytes_le_4 (σ.readMem (pbits% pc).toNat 4)
   simp only [Int.reduceToNat, Int.reduceMul, Int.reduceAdd, Int.reduceSub, Nat.reduceMul, Nat.reduceAdd] at *
   rw [e]
   congr 1
@@ -201,11 +207,11 @@ theorem run_fetch_bytes (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
 executable RAM above the devices, whose word is not compressed (its low
 two bits are `11`, RISC-V Unprivileged ISA, "Base Instruction-Length
 Encoding"), the model fetches that word and changes nothing. -/
-theorem run_fetch (pc : BitVec 64) (σ : SState) (reg : PMA_Region)
+theorem run_fetch (pc : BitVec XLEN) (σ : SState) (reg : PMA_Region)
     (hpc : σ.read .PC = pc)
     (hp : σ.read .cur_privilege = .Machine)
     (hpmp : PmpOff (σ.read .pmpcfg_n))
-    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr pc) 4 = some reg)
+    (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% pc)) 4 = some reg)
     (hx : reg.attributes.executable = true)
     (hal : pc.toNat % 4 = 0)
     (hlo : 201326624 ≤ pc.toNat)

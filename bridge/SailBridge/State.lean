@@ -25,7 +25,7 @@ same as rewriting lemmas, for states that are long chains of writes;
 
 namespace SailBridge
 
-open LeanRV64D
+open_model
 
 /-- Whether a constructor name of `Register` is one of the integer
 registers `x1` to `x31`. -/
@@ -52,7 +52,7 @@ dsimproc_decl reduceReadWrite (SState.read (SState.write _ _ _) _) := fun e => d
 
 /-- Writing an integer register does not change a register `r` that is
 read from `SState.regs`. -/
-theorem read_setX (σ : SState) (i : Nat) (v : BitVec 64) (r : Register)
+theorem read_setX (σ : SState) (i : Nat) (v : BitVec XLEN) (r : Register)
     (hr : ∀ σ' : SState, σ'.read r = σ'.regs r) : (σ.setX i v).read r = σ.read r := by
   rw [hr, hr]; unfold SState.setX; split <;> rfl
 
@@ -113,16 +113,16 @@ dsimproc_decl reduceMemWrite (SState.mem (SState.write _ _ _)) := fun e => do
   let some σ ← nonXWrite? e.appArg! | return .continue
   return .done (mkApp (mkConst ``SState.mem) σ)
 
-theorem readMem_setX (σ : SState) (i : Nat) (v : BitVec 64) (a n : Nat) :
+theorem readMem_setX (σ : SState) (i : Nat) (v : BitVec XLEN) (a n : Nat) :
     (σ.setX i v).readMem a n = σ.readMem a n := by
   unfold SState.setX; split <;> rfl
 
-theorem getX_setX (σ : SState) (j : Nat) (v : BitVec 64) (i : Nat) :
+theorem getX_setX (σ : SState) (j : Nat) (v : BitVec XLEN) (i : Nat) :
     (σ.setX j v).getX i = if i = 0 then 0 else if i = j then v else σ.getX i := by
   unfold SState.setX SState.getX
   by_cases hj : j = 0 <;> by_cases hi : i = 0 <;> by_cases hij : i = j <;> simp_all
 
-theorem mem_setX (σ : SState) (j : Nat) (v : BitVec 64) : (σ.setX j v).mem = σ.mem := by
+theorem mem_setX (σ : SState) (j : Nat) (v : BitVec XLEN) : (σ.setX j v).mem = σ.mem := by
   unfold SState.setX; split <;> rfl
 
 /-- The value of `n` bytes is below `256 ^ n`. -/
