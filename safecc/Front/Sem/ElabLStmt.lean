@@ -1002,6 +1002,8 @@ theorem LItems.hasTgt : ∀ {σ ps m items t r}, LItems dm σ ps m items t r →
     simp only [hasLI]; rw [scopeD_enum dm he]; exact LItemsRun.hasTgt h _ e
   | _, _, _, _, _, _, .tdefD hd h, _, e => by
     simp only [hasLI]; rw [scopeD_tdef dm hd]; exact LItemsRun.hasTgt h _ e
+  | _, _, _, _, _, _, .assertD h, _, e => by
+    simp only [hasLI]; rw [scopeD_assert]; exact LItemsRun.hasTgt h _ e
   | _, _, _, _, _, _, .statD hd h, _, e => by
     simp only [hasLI]; rw [hasLI_sim _ (scopeD_stat_sim hd)]; exact LItemsRun.hasTgt h _ e
 
@@ -1181,6 +1183,22 @@ theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {o : Option String
     fun t hk => by
       rw [h.lab t hk]; simp only [hasLI]; rw [scopeD_enum dm he], h.caseIn⟩
 
+/-- A static assertion in a block (§6.7.10), then the block items `rest`: the
+core statement of `rest`, as nothing is done where it is reached. -/
+theorem agreeL_items_assert {k : IntKind} {cr : Stmt} {l : Nat} {e : Ast.Expr} {msg : Token}
+    {rest : List Ast.BlockItem} (h : AgreeLI dm σ ps k ctx env cr rest) :
+    AgreeLI dm σ ps k ctx env cr (.decl l (.assert e msg) :: rest) := by
+  have H : ∀ {m t' r}, LItems dm σ ps m (.decl l (.assert e msg) :: rest) t' r →
+      LItemsRun dm σ ps m rest t' r := by
+    intro m t' r h0
+    cases h0 with
+    | assertD h1 => exact h1
+    | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ => simp [ldecl] at hd
+    | tdefD ht _ => simp [ltdef] at ht
+    | statD ht _ => simpa using lstatItem_storage ht
+  exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_assert], h.caseIn⟩
+
 /-- A typedef declaration in a block (§6.7.8), then the block items
 `rest`: the core statement of `rest`, in which the identifier is a
 typedef name (§6.2.1p7). -/
@@ -1195,7 +1213,7 @@ theorem agreeL_items_tdef {k : IntKind} {cr : Stmt} {l : Nat} {d : Ast.Decl} {x 
     | tdefD ht h1 => rw [htd] at ht; cases ht; exact h1
     | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
       simp [ldecl_ltdef htd] at hd
-    | fwd _ | tagDef _ _ | enumD _ _ => simp [ltdef] at htd
+    | fwd _ | tagDef _ _ | enumD _ _ | assertD _ => simp [ltdef] at htd
     | statD ht _ =>
       obtain ⟨specs, ds, rfl⟩ := lstatItem_storage ht
       obtain ⟨_, _, e, -⟩ := ltdef_some htd
@@ -1218,7 +1236,7 @@ theorem agreeL_items_stat {k : IntKind} {cr : Stmt} {l : Nat} {d : Ast.Decl} {σ
     | statD ht h1 => rw [htd] at ht; cases ht; exact h1
     | decl hd _ _ | declErr hd _ | declI hd _ _ | declIErr hd _ | declL hd _ =>
       simp [ldecl_lstatItem htd] at hd
-    | fwd _ | tagDef _ _ | enumD _ _ => simpa using lstatItem_storage htd
+    | fwd _ | tagDef _ _ | enumD _ _ | assertD _ => simpa using lstatItem_storage htd
     | tdefD ht _ =>
       obtain ⟨specs, ds, rfl⟩ := lstatItem_storage htd
       obtain ⟨_, _, e, -⟩ := ltdef_some ht
@@ -1374,6 +1392,7 @@ theorem agreeL_items_decl {k : IntKind} {cu cr : Stmt} {l : Nat} {d : Ast.Decl} 
         (Stmt.seq cu cr).catches l' = true := fun l' _ _ h => (hcat l').trans h
     cases hr with
     | fwd _ => simp [ldecl_nil] at hd
+    | assertD _ => simp [ldecl] at hd
     | tagDef _ _ => simp [ldecl_su] at hd
     | enumD _ _ => simp [ldecl_nil] at hd
     | tdefD ht _ => simp [ldecl_ltdef ht] at hd
@@ -1421,6 +1440,7 @@ theorem agreeL_items_decl1 {k : IntKind} {cu : Stmt} {l : Nat} {d : Ast.Decl} {x
     (fun _ h => by simp [hnl] at h)
   cases hr with
   | fwd _ => simp [ldecl_nil] at hd
+  | assertD _ => simp [ldecl] at hd
   | tagDef _ _ => simp [ldecl_su] at hd
   | enumD _ _ => simp [ldecl_nil] at hd
   | tdefD ht _ => simp [ldecl_ltdef ht] at hd
@@ -1463,6 +1483,7 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
         (Stmt.seq cs cr).catches l' = true := fun l' _ _ h => (hcat l').trans h
     cases hr with
     | fwd _ => simp [ldecl_nil] at hd
+    | assertD _ => simp [ldecl] at hd
     | tagDef _ _ => simp [ldecl_su] at hd
     | enumD _ _ => simp [ldecl_nil] at hd
     | tdefD ht _ => simp [ldecl_ltdef ht] at hd
@@ -1511,6 +1532,7 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     (fun _ h => by simp [hnl] at h)
   cases hr with
   | fwd _ => simp [ldecl_nil] at hd
+  | assertD _ => simp [ldecl] at hd
   | tagDef _ _ => simp [ldecl_su] at hd
   | enumD _ _ => simp [ldecl_nil] at hd
   | tdefD ht _ => simp [ldecl_ltdef ht] at hd
@@ -5331,14 +5353,14 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
     ItemsC dm ctx σ (.decl l (.decl [.su u x members] ds) :: rest) s (out ++ cr) s3 B bs := by
   rcases hdb : σ.defBlock dm u x members with _ | σ1
-  · simp [litemsOk, lenumDecl, ltdefDecl, ltdef, lstatItem, lstatDecl, lstatTy, ldecl_su, ltagItem, hdb] at hok
+  · simp [litemsOk, lassertOk, lenumDecl, ltdefDecl, ltdef, lstatItem, lstatDecl, lstatTy, ldecl_su, ltagItem, hdb] at hok
   have hxs : x.isSome = true ∨ ds ≠ [] := by
     cases ds with
     | cons _ _ => exact .inr (List.cons_ne_nil _ _)
     | nil =>
       cases x with
       | some _ => exact .inl rfl
-      | none => simp [litemsOk, lenumDecl, ltdefDecl, ltdef, lstatItem, lstatDecl, lstatTy, ldecl_su, ltagItem, hdb] at hok
+      | none => simp [litemsOk, lassertOk, lenumDecl, ltdefDecl, ltdef, lstatItem, lstatDecl, lstatTy, ldecl_su, ltagItem, hdb] at hok
   have htI : tagsI dm σ (.decl l (.decl [.su u x members] ds) :: rest) =
       tagsI dm σ1 (.decl l (.decl [.suRef u (tagOf x)] ds) :: rest) := by
     simp only [tagsI, scopeD_su hdb]
@@ -5385,7 +5407,7 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
       simp [ltagItem, hdb]
     rcases hd0 : ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf x)] (d :: ds')) with
       _ | ⟨x', t, c', i⟩
-    · simp [litemsOk, lenumDecl, ltdefDecl, ltdef, lstatItem, lstatDecl, lstatTy, ldecl_su, e, hd0] at hok
+    · simp [litemsOk, lassertOk, lenumDecl, ltdefDecl, ltdef, lstatItem, lstatDecl, lstatTy, ldecl_su, e, hd0] at hok
     have hd : ldecl (lsizeT dm σ1) σ1.stags σ1.tds (.decl [.suRef u (tagOf x)] (d :: ds')) = some (x', t, c', i) := hd0
     have hok' : litemsOk dm σ1 (.decl l (.decl [.suRef u (tagOf x)] (d :: ds')) :: rest) = true := by
       simp only [litemsOk, ldecl_su, e, hd0, Option.map_some] at hok
@@ -5485,6 +5507,59 @@ theorem itemsC_enum (hs : PSane dm) {l : Nat} {o : Option String} {items : List 
   · simp only [List.nil_append]
     have := agreeL_items_enum (l := l) (c := c) hen (hag env' ps (hA env' ha') hpe)
     cases o <;> exact this
+
+/-- A static assertion of the fragment (`lassertOk`, §6.7.10): the
+elaborator folds its expression to the value `iceT` gives
+(`elabICE_iceT`), and leaves its state as it is. -/
+theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} {k : IntKind} {v : Int}
+    {s s' : Elab.St} {out : List Stmt} (ha : SzScope dm σ s) (hi : iceT dm σ e = some (k, v))
+    (h : elabDecl (.assert e msg) s = .ok (out, s')) : s' = s ∧ out = [] := by
+  unfold elabDecl at h
+  simp only [bind, StateT.bind, Except.bind] at h
+  rcases h0 : elabAssert fuel e msg s with _ | ⟨u, s1⟩ <;> rw [h0] at h
+  · cases h
+  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rw [show fuel = 99999 + 1 from rfl, elabAssert] at h0
+  simp only [bind, StateT.bind, Except.bind] at h0
+  rcases h1 : elabICE 99999 e "the expression of _Static_assert" s with _ | ⟨⟨⟨k', x'⟩, s2⟩⟩ <;>
+    rw [h1] at h0
+  · cases h0
+  obtain ⟨rfl, -, -⟩ := elabICE_iceT hs ha hi h1
+  dsimp only at h0
+  split at h0
+  · exact absurd h0 err_ok
+  · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
+    exact ⟨h0.2.symm, rfl⟩
+
+/-- A static assertion in a block (§6.7.10), then the block items `rest`, which
+the elaborator elaborates with `q`: the elaborator checks it, and keeps its
+state. -/
+theorem itemsC_assert (hs : PSane dm) {l : Nat} {e : Ast.Expr} {msg : Token}
+    {rest : List Ast.BlockItem} {s s2 s3 : Elab.St} {out cr : List Stmt}
+    {B : List (Ident × CType)} {bs : List (List (Ident × CType))}
+    (hla : lassertOk dm σ (.assert e msg) = true)
+    (hok : litemsOk dm σ rest = true)
+    (ha : PAgrees dm σ s ctx env) (hh : HereAg σ s)
+    (htx : TExt (tagsI dm σ (.decl l (.assert e msg) :: rest)).tags ctx.tenv)
+    (hB : s.blocks = B :: bs) (hl2 : 2 ≤ s.ids.length)
+    (heq : elabDecl (.assert e msg) s = .ok (out, s2)) {q : E (List Stmt)}
+    (hq : ItemsH dm ctx rest q bs) (heq2 : q s2 = .ok (cr, s3)) :
+    ItemsC dm ctx σ (.decl l (.assert e msg) :: rest) s (out ++ cr) s3 B bs := by
+  have htI : tagsI dm σ (.decl l (.assert e msg) :: rest) = tagsI dm σ rest := by
+    simp only [tagsI, scopeD_assert]
+  have hbT : blockTys dm σ (.decl l (.assert e msg) :: rest) = blockTys dm σ rest := by
+    simp [blockTys, ldecl, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy]
+  obtain ⟨e', msg', k, v, he, hi, -⟩ := lassertOk_some hla
+  cases he
+  obtain ⟨rfl, rfl⟩ := elabDecl_assert hs.sane ha.sz hi heq
+  rw [htI] at htx
+  obtain ⟨k2, hw2, D, hb3, hD, hn, hfr, hu, hag⟩ := hq _ env _ cr s3 B hok ha hh htx hB hl2 heq2
+  refine ⟨by rw [htI]; exact k2, hw2.congr fun nm => by
+    simp [statsI, ldecl, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy], D, hb3, by rw [hbT]; exact hD,
+    hn, hfr, hu, fun env' ps ha' hpe => ?_⟩
+  simp only [List.nil_append]
+  exact agreeL_items_assert (hag env' ps ha' hpe)
 
 /-- A typedef declaration in a block (§6.7.8), then the block items
 `rest`, which the elaborator elaborates with `q`: the elaborator binds

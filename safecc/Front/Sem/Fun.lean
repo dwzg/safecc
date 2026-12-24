@@ -642,31 +642,6 @@ def ltdefAgain (σ : PEnv) (x : String) (t : CType) (c : Qual) : Bool :=
   | some (.tdef t' c') => decide (t' = t ∧ c' = c)
   | _ => false
 
-/-- A static assertion of the fragment (§6.7.10), with the identifiers
-`σ`: its constant expression is an integer constant expression
-(§6.7.10p1, §6.6p6) of the fragment (`iceT`), whose value does not
-compare equal to 0 (§6.7.10p2). A static assertion whose value is 0
-violates the constraint (§6.7.10p2), and one whose expression is not an
-integer constant expression the syntax (§6.7.10p1): neither is of the
-fragment. It declares nothing (§6.7p2). -/
-def lassertOk (dm : DataModel) (σ : PEnv) : Ast.Decl → Bool
-  | .assert e _ =>
-    match iceT dm σ e with
-    | some (_, v) => v != 0
-    | none => false
-  | .decl .. => false
-
-theorem lassertOk_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} (h : lassertOk dm σ d = true) :
-    ∃ e msg k v, d = .assert e msg ∧ iceT dm σ e = some (k, v) ∧ v ≠ 0 := by
-  unfold lassertOk at h
-  split at h
-  · rename_i e msg
-    split at h
-    · rename_i k v hv
-      exact ⟨e, msg, k, v, rfl, hv, by simpa using h⟩
-    · cases h
-  · cases h
-
 /-- A typedef declaration at file scope whose specifiers define a
 structure or union type (§6.7.8, §6.7.2.1, §6.7.2.3p6): the storage-class
 specifier `typedef` first (§6.7.1p5), then the definition of the type
@@ -955,7 +930,10 @@ def statsI (dm : DataModel) (σ : PEnv) (nm : String → Option String) :
                 statsI dm (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c
                   ((σ1.stats (Elab.statName x σ1.ntag)).getD default)))
                   (nmBind nm x (some (Elab.statName x σ1.ntag))) rest
-            | none => []
+            | none =>
+              match d with
+              | .assert .. => statsI dm σ nm rest
+              | .decl .. => []
 end
 
 /-- The identifiers in the body of a function as `lfunOk` reads it: those

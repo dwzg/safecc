@@ -185,6 +185,7 @@ theorem completeI : ∀ {σ : PEnv} {ps : List Pointer} {m : Mem} {items : List 
   | _, _, _, _, _, _, .fwd h0 => .one (completeIR h0) fun k e1 => by simp [evalI, ldecl, e1]
   | _, _, _, _, _, _, .tagDef h0 h1 => .one (completeI h1) fun k e1 => by simp [evalI, ldecl_su, h0, e1]
   | _, _, _, _, _, _, .enumD h0 h1 => .one (completeIR h1) fun k e1 => by simp [evalI, ldecl, h0, e1]
+  | _, _, _, _, _, _, .assertD h0 => .one (completeIR h0) fun k e1 => by simp [evalI, ldecl, e1]
   | _, _, _, _, _, _, .tdefD h0 h1 =>
     .one (completeIR h1) fun k e1 => by
       have hl := ldecl_ltdef h0

@@ -496,9 +496,14 @@ def oneSlot (dm : DataModel) (E : TypeEnv) (t : CType) : Bool :=
   | some (n, a) => decide (n ≤ 8 ∧ a ≤ 8)
   | none => false
 
+/-- The parameter of a function that is a structure of its parameters after the
+seventh (`Ast.packUnit`): no identifier of the source has this name
+(§6.4.2.1). -/
+def packVar : String := ".rest"
+
 /-- What the core name of the parameter `x` of a function is made from
 (`localName`): as `autoName`. -/
-def paramName (x : String) : String := if x == argsName then "args" else x
+def paramName (x : String) : String := if x == argsName then "args" else if x == packVar then "rest" else x
 
 /-- A core name for an object with static storage duration that the source
 does not name (the array of a string literal, §6.4.5p6, or a compound

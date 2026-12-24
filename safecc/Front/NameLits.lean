@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Strings
+import safecc.Front.Rewrite
 import safecc.Front.Sem.Cst
 
 /-!
@@ -106,44 +107,6 @@ object of the size that is needed.
 
 namespace safecc.Front.Ast
 
-/-- Fuel for the depth of the derivation trees that `namesTree` and
-`definesTree` walk: more than their depth. -/
-def treeFuel : Nat := 100000
-
-/-- Whether an identifier of the tree `t`, not the name of a member after
-`.` or `->` (§6.5.2.3, §6.7.9), is `x`; `true` when the fuel runs out. -/
-def namesTree (x : String) : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf (.ident y) => y == x
-  | _ + 1, .leaf _ => false
-  | n + 1, .node _ kids =>
-    ((none :: kids.map some).zip kids).any fun (prev, k) =>
-      !(match prev with
-        | some (.leaf (.punct ".")) | some (.leaf (.punct "->")) => true
-        | _ => false) && namesTree x n k
-
-/-- Whether the tree `t` defines a structure, union or enumeration type
-(§6.7.2.1, §6.7.2.2); `true` when the fuel runs out. -/
-def definesTree : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf _ => false
-  | n + 1, .node x kids =>
-    x == .structDeclarationList || x == .enumeratorList || kids.any (definesTree n)
-
-mutual
-/-- The abstract declarator `d` with the identifier `x` where a
-declarator has one (§6.7.7p2: the type name names the type of `x` in the
-declaration that is the type name with `x` there). -/
-def Declarator.fill (x : String) : Declarator → Declarator
-  | .mk ptrs d => .mk ptrs (d.fill x)
-
-def DirectDecl.fill (x : String) : DirectDecl → DirectDecl
-  | .none | .ident _ => .ident x
-  | .paren d => .paren (d.fill x)
-  | .array d q s => .array (d.fill x) q s
-  | .func d ps v => .func (d.fill x) ps v
-end
-
 /-- The declaration of the object of the compound literal
 `( specs d ) { items }` with the name `x` (§6.5.2.5p4, p5), from line `l`:
 the type name with `x` as the identifier, and the initializer list, which
@@ -175,26 +138,6 @@ def ExtDecl.ret : ExtDecl → Option (String × Spec × String)
       | _ => false then none
     else (retSpecs specs).map fun r => (f, r)
   | _ => none
-
-/-- Whether the tree `t` declares the tag `x` (`tag` true), as that of a type
-it defines (§6.7.2.1, §6.7.2.2) or by a declaration that is only a specifier
-(§6.7.2.3p7); or the ordinary identifier `x`, which has a name space of its
-own (§6.2.3p1), as that of a declarator (§6.7.6) or an enumerator
-(§6.7.2.2); `true` when the fuel runs out. -/
-def redeclares (tag : Bool) (x : String) : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf _ => false
-  | n + 1, .node y kids =>
-    let named := kids.any fun
-      | .leaf (.ident z) => z == x
-      | _ => false
-    let braces := kids.any fun
-      | .leaf (.punct "{") => true
-      | _ => false
-    (if tag then named && braces && (y == .structOrUnionSpecifier || y == .enumSpecifier) ||
-        y == .declaration && kids.length == 2 && kids.any (namesTree x n)
-      else named && (y == .directDeclarator || y == .enumerator || y == .enumerationConstant)) ||
-    kids.any (redeclares tag x n)
 
 /-- What the declarations of the unit say of the functions, by their
 identifiers. -/
@@ -262,12 +205,6 @@ from line `l`: `unsigned long long x[k];`. -/
 def argsDecl (l : Nat) (x : String) (k : Nat) : BlockItem :=
   .decl l (.decl [.prim "unsigned", .prim "long", .prim "long"]
     [⟨.mk [] (.array (.ident x) [] (some (.const (.int k .int)))), none⟩])
-
-/-- The trees of the parameters of the function a definition with the
-declarator declares (§6.9.1p5); of a declarator of another form, its own. -/
-def Declarator.paramTrees : Declarator → List Tree
-  | .mk [] (.func (.ident _) ps _) => Param.trees ps
-  | d => [d.tree]
 
 /-- How many literals are named, and the declarations of the objects of
 those of the block item so far, in the order of the source, that of a
@@ -882,7 +819,9 @@ def isPlace : ExtDecl → Bool
 
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
-have one declarator each (`Ast.splitUnit`): those of the unit, after the
+have one declarator each (`Ast.splitUnit`): those of the unit, some of them
+written in another way (`hoistUnit`, `storeUnit`, `packUnit`,
+`protoUnit`), after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`), the objects
 of the compound literals outside them declared before (`statUnit`) and the
@@ -891,6 +830,6 @@ blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`) and of the objects for addresses and for a `long double`,
 if it needs them (`placeDecls`, `wideDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (funcUnit (fwdUnit [] tu)))))
+  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit tu)))))))))
 
 end safecc.Front.Ast

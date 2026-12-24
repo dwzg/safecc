@@ -1608,6 +1608,7 @@ theorem litemsOk_erase : ∀ (σ : PEnv) (items : List Ast.BlockItem),
             rcases h5 : lstatItem dm σ.erase d with _ | σ3' <;>
               rcases h6 : lstatItem dm σ d with _ | σ3 <;> simp only [h5, h6, Option.map_none,
                 Option.map_some, reduceCtorEq, Option.some.injEq] at e2 ⊢
+            · rw [lassertOk_sim σ.erase_sim, litemsOk_erase σ rest]
             rw [← litemsOk_erase σ3' rest, e2, litemsOk_erase σ3 rest]
           · rw [← litemsOk_erase σ2' rest, e', litemsOk_erase σ2 rest]
         · rw [← litemsOk_erase σ1' rest, e, litemsOk_erase σ1 rest]

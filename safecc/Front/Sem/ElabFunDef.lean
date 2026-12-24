@@ -339,7 +339,8 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
           · simp only [Option.map_none]
             rw [lstatItem_call]
             rcases lstatItem dm σ d with _ | σ3
-            · rfl
+            · simp only [Option.map_none]
+              rw [lassertOk_sim (call_sim cl σ), litemsOk_call cl σ rest]
             · exact litemsOk_call cl σ3 rest
           · exact litemsOk_call cl σ2 rest
         · exact litemsOk_call cl σ1 rest

@@ -283,6 +283,7 @@ def evalI : Nat → PEnv → List Pointer → FMem → List Ast.BlockItem → Op
           match lenumerators dm (σ.enumTag o) es 0 with
           | some σ1 => evalIR n σ1 ps m rest t
           | none => .error .stuck
+        | .assert _ _ => evalIR n σ ps m rest t
         | d =>
           match ltdef dm σ d with
           | some (x, ty, c) => evalIR n (σ.bind x (.tdef ty c)) ps m rest t
