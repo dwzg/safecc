@@ -17,6 +17,8 @@ tests/Run/conversions.c
 tests/Run/core_names.c
 tests/Run/discarded_no_value.c
 tests/Run/exit_negative.c
+tests/Run/float_basic.c
+tests/Run/float_limits.c
 tests/Run/float_ops.c
 tests/Run/float_steps.c
 tests/Run/fp_consts.c
@@ -66,6 +68,7 @@ tests/Run/safe/floats_arrays.c
 tests/Run/safe/floats_convert.c
 tests/Run/safe/floats_first.c
 tests/Run/safe/floats_newton.c
+tests/Run/safe/floats_scopes.c
 tests/Run/safe/floats_special.c
 tests/Run/safe/floats_structs.c
 tests/Run/safe/gcd_fact.c
@@ -112,6 +115,7 @@ tests/Run/safe/reject/goto_followed_loop.c
 tests/Run/safe/reject/goto_into_block.c
 tests/Run/safe/reject/goto_skip.c
 tests/Run/safe/reject/goto_switch_label.c
+tests/Run/safe/reject/long_double.c
 tests/Run/safe/reject/no_return.c
 tests/Run/safe/reject/null_counted.c
 tests/Run/safe/reject/out_param_part.c
@@ -155,6 +159,7 @@ tests/Run/safe/reject/unsequenced_bits_same.c
 tests/Run/safe/reject/unsequenced_bits.c
 tests/Run/safe/reject/unsequenced_compound.c
 tests/Run/safe/reject/unsequenced_float_index.c
+tests/Run/safe/reject/unsequenced_float.c
 tests/Run/safe/reject/unsequenced.c
 tests/Run/safe/reject/volatile.c
 tests/Run/safe/returned_pointers_passed.c
@@ -211,6 +216,10 @@ tests/Run/structs.c
 tests/Run/trap/add.c
 tests/Run/trap/div_min.c
 tests/Run/trap/div_zero.c
+tests/Run/trap/float_double_char.c
+tests/Run/trap/float_ldouble_int.c
+tests/Run/trap/float_ldouble_nan.c
+tests/Run/trap/float_ldouble_unsigned.c
 tests/Run/trap/incr.c
 tests/Run/trap/llong_add_assign.c
 tests/Run/trap/llong_add.c
