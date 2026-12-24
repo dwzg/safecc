@@ -32,7 +32,8 @@ standard and published papers. We describe where the agent went wrong.
 The most serious case was a main theorem that had been vacuous for days,
 found by an audit of the statements. We describe the checks that do not
 depend on the agent's good behaviour: a lock on theorem statements,
-planted faults in every check, mutants of the elaborator (\mutantsCaught{}
-of \mutantsAll{} caught), audits, and differential testing against gcc
-and clang.
+planted faults in every check, mutants of the elaborator and the back end
+(the proofs catch \mutantsCaught{} of \mutantsAll{} and \mutantsBackCaught{}
+of \mutantsBackAll{}) and of the specification, which mostly tests must
+catch, audits, and differential testing against gcc and clang.
 \end{abstract}
