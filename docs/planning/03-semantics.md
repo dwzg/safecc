@@ -345,11 +345,15 @@ from an address on purpose, convert an integer (§6.3.2.3p5).
   computes the old value from the new one, as no object keeps it.
 - `elab_peff` relates the two exactly: where the surface semantics gives a
   value, the core gives the same value with the same byte (`toVal`).
-- The first fragments of integer expressions and statements (`elab_int`,
-  `elab_assign`, `elab_eff`, `elab_stmt`) have no such values. Their
-  theorems now ask that no object in scope has a character type
-  (`Agrees.nochar`). The later fragments, which the end-to-end theorems use,
-  have such objects.
+- In the first fragments of integer expressions and statements (`elab_int`,
+  `elab_assign`, `elab_eff`, `elab_stmt`) a value is a number. They have
+  objects of character type, and their theorems speak of the memories in
+  which these hold numbers (`Plain`): no byte of a pointer and no copy of an
+  indeterminate byte. Without pointers nothing puts one there, so every
+  evaluation and execution keeps it so (`run_plain`, `Exec.plain`), and it
+  holds in every memory if no object in scope has a character type
+  (`Plain.of`). An object that has not been stored to does not matter: its
+  byte is `uninit`.
 
 **The compiled code does not change.** What a value carries is a ghost of
 the semantics. Down to pass 7 the languages have provenance in memory, so
