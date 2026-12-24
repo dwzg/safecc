@@ -391,8 +391,8 @@ tests/Run/ub/blockend.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	
 tests/Run/ub/blockend.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/bounds.c	rv32	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
 tests/Run/ub/bounds.c	rv64	ok	0	undefined behaviour: outOfBounds (C17 6.5.6p8)	undefined behaviour
-tests/Run/ub/compound_literal_lifetime.c	rv32	known	0	agg: the struct values of main do not fit the check	undefined behaviour
-tests/Run/ub/compound_literal_lifetime.c	rv64	known	0	agg: the struct values of main do not fit the check	undefined behaviour
+tests/Run/ub/compound_literal_lifetime.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
+tests/Run/ub/compound_literal_lifetime.c	rv64	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour
 tests/Run/ub/constobj.c	rv32	ok	0	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
 tests/Run/ub/constobj.c	rv64	ok	0	undefined behaviour: writeReadOnly (C17 6.7.3p6)	undefined behaviour
 tests/Run/ub/dangling.c	rv32	ok	0	undefined behaviour: deadObject (C17 6.2.4p2)	undefined behaviour

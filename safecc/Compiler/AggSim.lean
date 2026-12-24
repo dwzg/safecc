@@ -5,8 +5,7 @@ import safecc.Compiler.AggStep
 # Pass 8, struct values: related states
 
 The states of the source and the target are related by `SS`: at a node
-with kinds `K`, the registers by `RR` and the stack slots, which are the
-same, by `SLs`. A suspended activation knows what its call expects of the
+with kinds `K`, the registers by `RR` and the stack slots by `SLs`. A suspended activation knows what its call expects of the
 registers at the return (`FR`); the stack of activations relates them all
 (`SK`). This file has the lemmas for updating registers, slots and
 buffers.
@@ -23,38 +22,39 @@ open StackProof (rbind_def rbind_ok rbind_of rpure_ok)
 
 section States
 
-variable (sz : CType → Nat) (Z top : Nat)
+variable (sz : CType → Nat) (Z : Nat) (mn : Ident) (top : Nat)
 
 /-- A suspended activation `a` of the source and `A` of the target, whose
 call returns a result of kind `rk`. -/
 def FR (a A : Stk.Activation) (rk : Kind) : Prop :=
-  A = { a with fd := trFun sz Z a.fd } ∧ Ok sz Z a.fd ∧
+  A.fd = trFun sz Z a.fd ∧ A.pc = a.pc ∧ Ok sz Z mn a.fd ∧
     ∃ K, (Agg.kinds sz a.fd)[a.pc]?.join = some K ∧
       (∀ l < 32, l ≠ Stk.gp → Kind.le ((retKinds rk).get l) (K.get l) = true) ∧
-      SLs K a.slots
+      SLs K a.slots A.slots
 
 /-- The suspended activations; the first expects a result of kind `rk`. -/
 inductive SK : Kind → List Stk.Activation → List Stk.Activation → Prop
   | nil : SK .word [] []
   | cons {a A : Stk.Activation} {rk : Kind} {stk STK : List Stk.Activation} :
-      FR sz Z a A rk → SK (Agg.kindOf sz a.fd.ret) stk STK → SK rk (a :: stk) (A :: STK)
+      FR sz Z mn a A rk → SK (Agg.kindOf sz a.fd.ret) stk STK → SK rk (a :: stk) (A :: STK)
 
 /-- The states, with the target memory `MT`. -/
 inductive SS (MT : Raw.Mem) : Stk.State → Stk.State → Prop
-  | run {a : Stk.Activation} {K : KMap} {R RT : Raw.Regs} {stk STK : List Stk.Activation} :
-      Ok sz Z a.fd → (Agg.kinds sz a.fd)[a.pc]?.join = some K → RR Z top MT K R RT →
-      SLs K a.slots → SK sz Z (Agg.kindOf sz a.fd.ret) stk STK →
-      SS MT (.run a R stk) (.run { a with fd := trFun sz Z a.fd } RT STK)
+  | run {a : Stk.Activation} {K : KMap} {R RT ST : Raw.Regs} {stk STK : List Stk.Activation} :
+      Ok sz Z mn a.fd → (Agg.kinds sz a.fd)[a.pc]?.join = some K → RR Z top MT K R RT →
+      SLs K a.slots ST → SK sz Z mn (Agg.kindOf sz a.fd.ret) stk STK →
+      SS MT (.run a R stk) (.run { fd := trFun sz Z a.fd, pc := a.pc, slots := ST } RT STK)
   | call {fty r : CType} {ps : List CType} {va : Bool} {fv : Raw.Val} {R RT : Raw.Regs}
-      {stk STK : List Stk.Activation} :
-      fty = .function r ps va → RR Z top MT (Agg.entryKinds sz 32 ps) R RT →
-      SK sz Z (Agg.kindOf sz r) stk STK → SS MT (.call fty fv R stk) (.call fty fv RT STK)
+      {stk STK : List Stk.Activation} {fv' : Raw.Val} :
+      fty = .function r ps va → (fv.isWord = true → fv' = fv) →
+      RR Z top MT (Agg.entryKinds sz 32 ps) R RT →
+      SK sz Z mn (Agg.kindOf sz r) stk STK → SS MT (.call fty fv R stk) (.call fty fv' RT STK)
   | ret {rk : Kind} {R RT : Raw.Regs} {stk STK : List Stk.Activation} :
-      RR Z top MT (retKinds rk) R RT → SK sz Z rk stk STK → SS MT (.ret R stk) (.ret RT STK)
+      RR Z top MT (retKinds rk) R RT → SK sz Z mn rk stk STK → SS MT (.ret R stk) (.ret RT STK)
 
 /-- The states with their memories. -/
 def SR (s : Stk.State × Raw.Mem) (t : Stk.State × Raw.Mem) : Prop :=
-  Fits top s.2 ∧ (∃ B, t.2 = mixB top s.2 B) ∧ SS sz Z top t.2 s.1 t.1
+  Fits top s.2 ∧ (∃ B, t.2 = mixB top s.2 B) ∧ SS sz Z mn top t.2 s.1 t.1
 
 end States
 
@@ -70,8 +70,7 @@ theorem RR.high {MT MT' : Raw.Mem} {K : KMap} {R RT : Raw.Regs} (h : RR Z top MT
   cases e : K.get l with
   | agg n =>
     rw [e] at this
-    obtain ⟨bs, h1, h2, h3, h4⟩ := this
-    refine ⟨bs, h1, h2, ?_, h4⟩
+    refine ⟨this.1, this.2.imp_right fun ⟨bs, h1, h2, h3⟩ => ⟨bs, h1, h2, ?_⟩⟩
     rw [← h3]
     unfold Raw.Mem.read
     refine List.map_congr_left fun i _ => ?_
@@ -125,10 +124,11 @@ theorem RR.write {MT : Raw.Mem} {K K' : KMap} {R RT slots slots' : Raw.Regs} {d 
     rw [hK l (by omega)]
     exact h.2 l hl hg
 
-/-- Writing location `d` keeps the slots' kinds. -/
-theorem SLs.write {K K' : KMap} {R slots : Raw.Regs} {d : Nat} {v : Raw.Val}
-    (h : SLs K slots) (hK : ∀ l, l ≠ d → K'.get l = K.get l) (hl : 32 ≤ d → SL (K'.get d) v) :
-    SLs K' (Raw.write R slots d v).2 := by
+/-- Writing location `d` in the slots of the source and the target. -/
+theorem SLs.write {K K' : KMap} {R RT slots ST : Raw.Regs} {d : Nat} {v v' : Raw.Val}
+    (h : SLs K slots ST) (hK : ∀ l, l ≠ d → K'.get l = K.get l)
+    (hl : 32 ≤ d → SL (K'.get d) v v') :
+    SLs K' (Raw.write R slots d v).2 (Raw.write RT ST d v').2 := by
   intro l hl32
   unfold Raw.write
   by_cases hd32 : d < 32
@@ -144,26 +144,20 @@ theorem SLs.write {K K' : KMap} {R slots : Raw.Regs} {d : Nat} {v : Raw.Val}
       simp only [this, ↓reduceIte, hK l e]
       exact h l hl32
 
-/-- The slots are those of the source when the values agree. -/
-theorem write_slots (R RT slots : Raw.Regs) (d : Nat) {v v' : Raw.Val}
-    (h : 32 ≤ d → v' = v) : (Raw.write RT slots d v').2 = (Raw.write R slots d v).2 := by
-  unfold Raw.write
-  by_cases hd32 : d < 32
-  · simp [hd32]
-  · simp only [hd32, ↓reduceIte, h (by omega)]
-
-/-- A struct value written to the buffer of `d`. -/
+/-- A struct value written to the buffer of `d`; the source may have no
+value. -/
 theorem RR.buf {M : Raw.Mem} {B : Nat → UInt8} {K K' : KMap} {R RT : Raw.Regs} {d n : Nat}
-    {bs : List UInt8} (h : RR Z top (mixB top M B) K R RT) (hd : d < 32) (hg : d ≠ Stk.gp)
+    {bs : List UInt8} {v : Raw.Val} (hv : v = .undef ∨ v = .agg bs)
+    (h : RR Z top (mixB top M B) K R RT) (hd : d < 32) (hg : d ≠ Stk.gp)
     (hbs : bs.length = n) (hK : ∀ l, l ≠ d → K'.get l = K.get l)
     (hkd : Kind.le (.agg n) (K'.get d) = true) (hfit : K'.all (Agg.Kind.fits Z) = true)
     (hn : n ≤ Z) :
-    RR Z top ((mixB top M B).write (top + d * Z) bs) K' (R.set d (.agg bs)) RT := by
+    RR Z top ((mixB top M B).write (top + d * Z) bs) K' (R.set d v) RT := by
   refine ⟨h.1, fun l hl hgl => ?_⟩
   by_cases e : l = d
   · subst e
     simp only [Raw.Regs.set, ↓reduceIte]
-    refine LR.mono (k := .agg n) ⟨bs, rfl, hbs, ?_, (h.2 l hl hgl).tgt⟩ hkd
+    refine LR.mono (k := .agg n) ⟨(h.2 l hl hgl).tgt, hv.imp_right fun e => ⟨bs, e, hbs, ?_⟩⟩ hkd
     rw [← hbs]
     exact read_write_same _ _ _
   · simp only [Raw.Regs.set, e, ↓reduceIte, hK l e]
@@ -171,8 +165,7 @@ theorem RR.buf {M : Raw.Mem} {B : Nat → UInt8} {K K' : KMap} {R RT : Raw.Regs}
     cases ek : K.get l with
     | agg n' =>
       rw [ek] at this
-      obtain ⟨cs, h1, h2, h3, h4⟩ := this
-      refine ⟨cs, h1, h2, ?_, h4⟩
+      refine ⟨this.1, this.2.imp_right fun ⟨cs, h1, h2, h3⟩ => ⟨cs, h1, h2, ?_⟩⟩
       have hn' : n' ≤ Z := by
         by_cases hlt : l < K'.length
         · have hm : K'[l] ∈ K' := List.getElem_mem hlt

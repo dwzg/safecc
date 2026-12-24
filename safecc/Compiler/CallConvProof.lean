@@ -12,7 +12,7 @@ step of the location machine is matched by one or more steps of the
 calling-convention machine: an instruction other than a call or a return by
 itself, a call by the moves that put its arguments in place and the call, a
 return by the restores and the return, the start of a function by the
-saves, and the return to a caller by the move of the result.
+saves and the words for registers read before they are written, and the return to a caller by the move of the result.
 
 The matching relation keeps memory, scopes, environments and program
 counters equal. A location of the location machine holds the same value as
@@ -493,22 +493,35 @@ theorem step_call (hc : CtxOK ctx) {fty : CType} {fv fv' : Val} {vs : List Val} 
     rw [hvs, SelCorrect.bindParams_map]
     exact bind_ok_of h3 rfl
   have hchain := trBody_entry fd.body
+  unfold entryOps at hchain
   rw [saveOps_eq] at hchain
-  have hstar := chain_mv (tctx ctx) (saveMs fd.body) A R bstk m3 fd.body.entry hchain
-  let W := execMv (saveMs fd.body) (R, Sel.Regs.init)
+  obtain ⟨mid, hch1, hch2⟩ := Chain.append hchain
+  have hstar1 := chain_mv (tctx ctx) (saveMs fd.body) A R bstk m3 mid hch1
+  let W0 := execMv (saveMs fd.body) (R, Sel.Regs.init)
+  have hstar2 := chain_li (tctx ctx) (unset fd.body) { A with pc := mid, slots := W0.2 } W0.1 bstk
+    m3 fd.body.entry hch2
+  let W := execLi (unset fd.body) W0
   let a0 : Sel.Activation :=
     { fd, params := br.2, pc := fd.body.entry, env := br.1, scopes := [], regs := Sel.Regs.init }
-  refine ⟨.run (bact a0 W.2) W.1 bstk, plus_step _ rfl hstep hstar, .run (E := R) ?_ hst⟩
+  refine ⟨.run (bact a0 W.2) W.1 bstk, plus_step _ rfl hstep (star_trans _ hstar1 hstar2),
+    .run (E := R) ?_ hst⟩
   have hW : ∀ l, Abi.view W.1 W.2 l = vw W l := fun _ => rfl
   exact {
     ok := hok
     ld := fun _ => LD.undef _
     fresh := fun _ _ => rfl
     save := fun j hj => by
-      rw [hW, save_hit _ _ hj]
+      have h32 := le_slotBase fd.body
+      rw [hW, execLi_other _ _ _ fun h => by
+        have := (unset_spec h).1
+        simp only [saveSlot] at this
+        omega, save_hit _ _ hj]
       exact view_lt (saved_lt (List.getElem_mem hj))
-    keep := fun s hs _ _ => by
-      rw [hW, save_other _ _ hs]
+    keep := fun s hs hcs _ => by
+      have hn : s ∉ unset fd.body := fun h => by
+        rw [(unset_spec h).2.1] at hcs
+        cases hcs
+      rw [hW, execLi_other _ _ _ hn, save_other _ _ hs]
       exact view_lt hs }
 
 theorem step_ret {v : Val} {R : Regs} {stk : Sel.Stack} {bstk : List Abi.Activation}

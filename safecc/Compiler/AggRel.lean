@@ -11,12 +11,16 @@ stack-pointer machine. At a node with kinds `K` (`Agg.kinds`, checked by
 
 * a register of kind `word` holds no struct value, and the same value in
   both (`LR`);
-* a register of kind `agg n` holds a struct value of `n` bytes in the
-  source, and its buffer at `gp + r * Z` holds its bytes in the target;
-* a register of kind `any` holds the same value in both unless the source
-  holds a struct value;
+* a register of kind `agg n` holds no value in the source, or a struct
+  value of `n` bytes, which its buffer at `gp + r * Z` holds in the
+  target;
+* a register of kind `any` holds the same word in both if the source holds
+  a word;
 * `gp` holds `top` in the target;
-* the stack slots are the same, and hold what their kinds say (`SL`);
+* the stack slots hold what their kinds say (`SL`): the same in both, but
+  that a slot of kind `agg n` always holds `n` bytes in the target, also
+  where the source has no value: the result of a function that ended
+  without one (§6.9.1p12);
 * the target memory is the source memory with other bytes from `top` up
   (`AggMem.mixB`).
 
@@ -90,22 +94,25 @@ variable (Z top : Nat)
 whose memory is `MT`. The target's register never holds a struct value. -/
 def LR (MT : Raw.Mem) (l : Nat) : Kind → Raw.Val → Raw.Val → Prop
   | .word, v, v' => isAgg v = false ∧ v' = v
-  | .agg n, v, v' =>
-    ∃ bs, v = .agg bs ∧ bs.length = n ∧ MT.read (top + l * Z) n = bs ∧ isAgg v' = false
-  | .any, v, v' => isAgg v' = false ∧ (isAgg v = false → v' = v)
+  | .agg n, v, v' => isAgg v' = false ∧
+    (v = .undef ∨ ∃ bs, v = .agg bs ∧ bs.length = n ∧ MT.read (top + l * Z) n = bs)
+  | .any, v, v' => isAgg v' = false ∧ (v.isWord = true → v' = v)
 
-/-- A stack slot of kind `k` holds `v`. -/
-def SL : Kind → Raw.Val → Prop
-  | .word, v => isAgg v = false
-  | .agg n, v => ∃ bs, v = .agg bs ∧ bs.length = n
-  | .any, _ => True
+/-- A stack slot of kind `k` holds `v` in the source and `v'` in the
+target. -/
+def SL : Kind → Raw.Val → Raw.Val → Prop
+  | .word, v, v' => isAgg v = false ∧ v' = v
+  | .agg n, v, v' => ∃ bs, v' = .agg bs ∧ bs.length = n ∧ (v = .undef ∨ v = .agg bs)
+  | .any, v, v' => v.isWord = true → v' = v
 
 /-- The registers: `R` in the source, `RT` in the target with memory `MT`. -/
 def RR (MT : Raw.Mem) (K : KMap) (R RT : Raw.Regs) : Prop :=
   RT Stk.gp = .int top ∧ ∀ l < 32, l ≠ Stk.gp → LR Z top MT l (K.get l) (R l) (RT l)
 
-/-- The stack slots `slots` of an activation with kinds `K`. -/
-def SLs (K : KMap) (slots : Raw.Regs) : Prop := ∀ l, 32 ≤ l → SL (K.get l) (slots (l - 32))
+/-- The stack slots of an activation with kinds `K`: `slots` in the source,
+`ST` in the target. -/
+def SLs (K : KMap) (slots ST : Raw.Regs) : Prop :=
+  ∀ l, 32 ≤ l → SL (K.get l) (slots (l - 32)) (ST (l - 32))
 
 variable {Z top}
 
@@ -115,32 +122,36 @@ theorem LR.mono {MT : Raw.Mem} {l : Nat} {k k' : Kind} {v v' : Raw.Val}
   · cases k with
     | word => exact ⟨by rw [h.2]; exact h.1, fun _ => h.2⟩
     | agg n =>
-      obtain ⟨bs, rfl, -, -, h4⟩ := h
-      exact ⟨h4, fun h' => by cases h'⟩
+      refine ⟨h.1, fun h' => ?_⟩
+      rcases h.2 with rfl | ⟨bs, rfl, -⟩ <;> cases h'
     | any => exact h
   · exact h
 
-theorem SL.mono {k k' : Kind} {v : Raw.Val} (h : SL k v) (hk : Kind.le k k' = true) :
-    SL k' v := by
+theorem SL.mono {k k' : Kind} {v v' : Raw.Val} (h : SL k v v') (hk : Kind.le k k' = true) :
+    SL k' v v' := by
   rcases Kind.le_cases hk with rfl | rfl
-  · trivial
+  · cases k with
+    | word => exact fun _ => h.2
+    | agg n =>
+      obtain ⟨bs, -, -, rfl | rfl⟩ := h <;> intro h' <;> cases h'
+    | any => exact h
   · exact h
 
+/-- A register that holds a word in the source holds it in the target. -/
 theorem LR.eq {MT : Raw.Mem} {l : Nat} {k : Kind} {v v' : Raw.Val} (h : LR Z top MT l k v v')
-    (hv : isAgg v = false) : v' = v := by
-  cases k with
-  | word => exact h.2
-  | agg n =>
-    obtain ⟨bs, rfl, -, -⟩ := h
-    cases hv
-  | any => exact h.2 hv
+    (hv : v.isWord = true) : v' = v :=
+  (h.mono (Kind.le_any k)).2 hv
+
+/-- A slot that holds a word in the source holds it in the target. -/
+theorem SL.eq {k : Kind} {v v' : Raw.Val} (h : SL k v v') (hv : v.isWord = true) : v' = v :=
+  h.mono (Kind.le_any k) hv
 
 /-- The target's register holds no struct value. -/
 theorem LR.tgt {MT : Raw.Mem} {l : Nat} {k : Kind} {v v' : Raw.Val} (h : LR Z top MT l k v v') :
     isAgg v' = false := by
   cases k with
   | word => rw [h.2]; exact h.1
-  | agg n => obtain ⟨_, _, _, _, h4⟩ := h; exact h4
+  | agg n => exact h.1
   | any => exact h.1
 
 theorem RR.mono {MT : Raw.Mem} {K K' : KMap} {R RT : Raw.Regs} (h : RR Z top MT K R RT)
@@ -148,45 +159,39 @@ theorem RR.mono {MT : Raw.Mem} {K K' : KMap} {R RT : Raw.Regs} (h : RR Z top MT 
     RR Z top MT K' R RT :=
   ⟨h.1, fun l hl hg => (h.2 l hl hg).mono (hk l hl hg)⟩
 
-theorem SLs.mono {K K' : KMap} {slots : Raw.Regs} (h : SLs K slots)
-    (hk : ∀ l, 32 ≤ l → Kind.le (K.get l) (K'.get l) = true) : SLs K' slots :=
+theorem SLs.mono {K K' : KMap} {slots ST : Raw.Regs} (h : SLs K slots ST)
+    (hk : ∀ l, 32 ≤ l → Kind.le (K.get l) (K'.get l) = true) : SLs K' slots ST :=
   fun l hl => (h l hl).mono (hk l hl)
 
-/-- A location other than `gp` that holds no struct value in the source
-holds the same value in the target. -/
-theorem view_eq {MT : Raw.Mem} {K : KMap} {R RT slots : Raw.Regs} (h : RR Z top MT K R RT)
-    {l : Nat} (hg : l ≠ Stk.gp) (hv : isAgg (Raw.view R slots l) = false) :
-    Raw.view RT slots l = Raw.view R slots l := by
+/-- A location other than `gp` that holds a word in the source holds it in
+the target. -/
+theorem view_eq {MT : Raw.Mem} {K : KMap} {R RT slots ST : Raw.Regs} (h : RR Z top MT K R RT)
+    (hs : SLs K slots ST) {l : Nat} (hg : l ≠ Stk.gp)
+    (hv : (Raw.view R slots l).isWord = true) :
+    Raw.view RT ST l = Raw.view R slots l := by
   unfold Raw.view at hv ⊢
   split
   · rename_i hl
     simp only [hl, ↓reduceIte] at hv
     exact (h.2 l hl hg).eq hv
-  · rfl
+  · rename_i hl
+    simp only [hl, ↓reduceIte] at hv
+    exact (hs l (by omega)).eq hv
 
-/-- A location of kind `word` holds the same value in the target. -/
-theorem view_word {MT : Raw.Mem} {K : KMap} {R RT slots : Raw.Regs} (h : RR Z top MT K R RT)
-    {l : Nat} (hg : l ≠ Stk.gp) (hw : l < 32 → K.get l = .word) :
-    Raw.view RT slots l = Raw.view R slots l := by
+/-- A location of kind `word` holds the same value in the target, and no
+struct value. -/
+theorem view_word {MT : Raw.Mem} {K : KMap} {R RT slots ST : Raw.Regs} (h : RR Z top MT K R RT)
+    (hs : SLs K slots ST) {l : Nat} (hg : l ≠ Stk.gp) (hw : K.get l = .word) :
+    isAgg (Raw.view R slots l) = false ∧ Raw.view RT ST l = Raw.view R slots l := by
   unfold Raw.view
   split
   · rename_i hl
     have := h.2 l hl hg
-    rw [hw hl] at this
-    exact this.2
-  · rfl
-
-/-- A location whose source value is no struct value holds the same value
-in the target, whatever its kind. -/
-theorem view_nonagg_eq {MT : Raw.Mem} {K : KMap} {R RT slots : Raw.Regs}
-    (h : RR Z top MT K R RT) {l : Nat} (hg : l ≠ Stk.gp) (hv : isAgg (Raw.view R slots l) = false) :
-    Raw.view RT slots l = Raw.view R slots l := by
-  unfold Raw.view at hv ⊢
-  split
-  · rename_i hl
-    simp only [hl, ↓reduceIte] at hv
-    exact (h.2 l hl hg).eq hv
-  · rfl
+    rw [hw] at this
+    exact this
+  · have := hs l (by omega)
+    rw [hw] at this
+    exact this
 
 /-! ## Buffers -/
 
@@ -308,22 +313,33 @@ variable (sz : CType → Nat) (Z : Nat)
 def trFun (f : Stk.FunDef) : Stk.FunDef :=
   { f with body := Agg.trBody sz Z f.body (Agg.kinds sz f) }
 
-/-- A function whose kinds pass the check. -/
-def Ok (f : Stk.FunDef) : Prop := Agg.check sz Z f (Agg.kinds sz f) = true
+/-- A function whose kinds pass the check, in a program whose `main` is
+`mn`. -/
+def Ok (mn : Ident) (f : Stk.FunDef) : Prop :=
+  Agg.mainOk mn f = true ∧ Agg.check sz Z f (Agg.kinds sz f) = true
 
 /-- The context of the translated program. -/
 def tctx (ctx : Ctx Stk.Graph) : Ctx Stk.Graph :=
   { ctx with funcs := ctx.funcs.map fun e => (e.1, trFun sz Z e.2) }
 
-variable {sz Z}
+variable {sz Z} {mn : Ident}
 
 theorem trFun_type (f : Stk.FunDef) : (trFun sz Z f).type = f.type := rfl
 
+/-- A function that ends without a value returns none, if its type is a
+struct type (§6.9.1p12). -/
+theorem Ok.main {f : Stk.FunDef} (h : Ok sz Z mn f) (hc : Agg.isComposite f.ret = true) :
+    f.name ≠ mn := by
+  have := h.1
+  unfold Agg.mainOk at this
+  simpa [hc] using this
+
 /-- What the check says of a function's entry. -/
-theorem Ok.entry {f : Stk.FunDef} (h : Ok sz Z f) :
+theorem Ok.entry {f : Stk.FunDef} (h : Ok sz Z mn f) :
     ∃ K, (Agg.kinds sz f)[f.body.entry]?.join = some K ∧
       (Agg.entryKinds sz (Agg.width f.body) (f.params.map (·.2))).le K = true := by
-  unfold Ok Agg.check at h
+  replace h := h.2
+  unfold Agg.check at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨-, -⟩, he⟩, -⟩ := h
   revert he
@@ -332,9 +348,10 @@ theorem Ok.entry {f : Stk.FunDef} (h : Ok sz Z f) :
   | some K => intro he; exact ⟨K, rfl, he⟩
 
 /-- No instruction of a checked function mentions `gp`. -/
-theorem Ok.noGp {f : Stk.FunDef} (h : Ok sz Z f) {n : Nat} {i : Stk.Instr}
+theorem Ok.noGp {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {i : Stk.Instr}
     (hi : f.body.code[n]? = some i) : Stk.gp ∉ Agg.Instr.temps i := by
-  unfold Ok Agg.check at h
+  replace h := h.2
+  unfold Agg.check at h
   simp only [Bool.and_eq_true] at h
   have h1 := h.1.1.1
   unfold Agg.noGp at h1
@@ -344,7 +361,7 @@ theorem Ok.noGp {f : Stk.FunDef} (h : Ok sz Z f) {n : Nat} {i : Stk.Instr}
   simpa using this
 
 /-- What the check says of a reached node. -/
-theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z f) {n : Nat} {K : KMap}
+theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z mn f) {n : Nat} {K : KMap}
     (hn : (Agg.kinds sz f)[n]?.join = some K) :
     ∃ i, f.body.code[n]? = some i ∧ K.length = Agg.width f.body ∧
       K.all (Agg.Kind.fits Z) = true ∧
@@ -352,7 +369,8 @@ theorem Ok.node {f : Stk.FunDef} (h : Ok sz Z f) {n : Nat} {K : KMap}
       ∃ ss, Agg.succKinds sz f.ret K i = some ss ∧
         ∀ p ∈ ss, ∃ Ks, (Agg.kinds sz f)[p.1]?.join = some Ks ∧ p.2.le Ks = true ∧
           p.2.all (Agg.Kind.fits Z) = true := by
-  unfold Ok Agg.check at h
+  replace h := h.2
+  unfold Agg.check at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨⟨-, hsz⟩, -⟩, hall⟩ := h
   have hlt : n < f.body.code.size := by

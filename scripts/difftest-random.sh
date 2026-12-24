@@ -30,7 +30,7 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0
-for gen in ints bits; do
+for gen in ints bits paths; do
   mkdir "$dir/$gen"
   python3 "tests/Random/gen_$gen.py" "$from" $((from + count)) "$dir/$gen"
   for f in "$dir/$gen"/*.c; do
