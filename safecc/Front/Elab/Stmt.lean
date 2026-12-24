@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Elab.Expr
+import safecc.Front.Elab.FastInit
 
 /-!
 # Elaboration of declarations, statements and programs
