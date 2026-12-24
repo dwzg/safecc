@@ -1219,6 +1219,8 @@ theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl
 
 theorem rvMem_erase : rvMem dm σ.erase = rvMem dm σ := rvMem_congr dm member_erase rfl
 
+theorem rvCl_erase : rvCl dm σ.erase = rvCl dm σ := rvCl_congr dm member_erase rfl (bfOf_congr rfl rfl rfl)
+
 theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome := by
   unfold scratchPtr
   cases h : σ.ids scratchId with
@@ -1303,7 +1305,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
         callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
-        rvMem_erase, fnDes_erase]; done)
+        rvMem_erase, rvCl_erase, fnDes_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)

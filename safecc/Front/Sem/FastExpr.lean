@@ -929,7 +929,10 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         | _ =>
           match rvMem dm σ e (qty dm σ e) f with
           | some (o, t) => aggVal dm σ m1 o t r
-          | none => pure (.int 0)) m
+          | none =>
+            match rvBit dm σ e (qty dm σ e) f with
+            | some b => bitVal dm b r
+            | none => pure (.int 0)) m
   | .assign op l r =>
     match qty dm σ l with
     | some (.lv t q) =>

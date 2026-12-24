@@ -1155,6 +1155,10 @@ theorem member_ret (σ : PEnv) (r : CType) : ({ σ with ret := r } : PEnv).membe
   member_congr rfl rfl rfl rfl
 theorem rvMem_ret (σ : PEnv) (r : CType) : rvMem dm { σ with ret := r } = rvMem dm σ :=
   rvMem_congr dm (member_ret σ r) rfl
+theorem rvCl_ret (σ : PEnv) (r : CType) : rvCl dm { σ with ret := r } = rvCl dm σ :=
+  rvCl_congr dm (member_ret σ r) rfl (bfOf_congr rfl rfl rfl)
+theorem rvBit_ret (σ : PEnv) (r : CType) : rvBit dm { σ with ret := r } = rvBit dm σ :=
+  rvBit_congr dm rfl (bfOf_congr rfl rfl rfl)
 theorem aggVal_ret (σ : PEnv) (r : CType) : aggVal dm { σ with ret := r } = aggVal dm σ :=
   aggVal_congr dm rfl
 theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = aggFree σ := aggFree_congr rfl rfl
@@ -1202,7 +1206,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, fnDes_ret,
+        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
         aggFree_ret, tds_ret]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
