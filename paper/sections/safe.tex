@@ -69,15 +69,60 @@ initialization inside the hypothesis on the source run, and
 \lean{compileChecked} without the profile check.
 \lean{safecc_tests/EndToEnd.lean} has a witness (\lean{exits_3_safe}).
 
-\paragraph{What the guarantee does not say.} The driver's options
-\lean{--safe} and \lean{--bounded} have the elaborator insert the checks of
-indices, counts and pointers. The theorems from the source are about the
-elaboration \emph{without} them: that the elaborator with the checks gives a
-program that returns what the source returns is tested, not proved. The theorems
-about the core program hold for what these options compile: the executable
-never fails, and behaves as the checked core program does. The first version of
-this section did not say so.
+\paragraph{With the checks inserted.} The driver's options \lean{--safe} and
+\lean{--bounded} have the elaborator insert the checks of indices, counts and
+pointers. The theorems from the source above are about the elaboration
+\emph{without} them. What one would like to have for the program with them is: if
+\lean{main} returns $v$ in the surface semantics, the executable exits with $v$.
+This is false, for three reasons:
+\begin{itemize}
+\item The profile does not take a pointer one past the end of an array as an
+  argument, and checks that: \lean{f(&a[4])} for \lean{int a[4]} is valid C
+  (§6.5.6p8), and its executable ends with status 134.
+\item The surface semantics gives a meaning to some programs that C does not: it
+  bounds a pointer by the whole object, so it reads \lean{m[0][3]} of
+  \lean{int m[2][3]}, and it computes \lean{&p->b} for a null \lean{p}.
+\item \lean{__counted_by(n)} is no part of C, and the semantics ignores it, so
+  that the check of an \lean{n} that is too small can stop a valid program.
+\end{itemize}
+\lean{Safe.driver_compileSafe_src} says what holds: if \lean{main} returns $v$ in
+the surface semantics, then the process does not fail and does not run forever,
+and it either exits with $v$ and the program's accesses to devices, or a check has
+ended it with status 134. If every inserted check is one that can only fire where
+the surface semantics has no meaning, the second case does not occur.
+\lean{Safe.driver_compileBounded_src} is the same for \lean{--bounded}.
 
+Nothing is proved about the elaborator that inserts the checks. Instead, the
+file is elaborated twice, with and without them, and a function,
+\lean{Guard.relProgram}, decides whether the first program is the second with
+checks put in, and whether all of them are of the harmless kind. One simulation
+(\lean{Guard.simAll}) shows what that means for the runs. The result of the
+comparison is a hypothesis that computes, and \lean{safecc --profile} prints it.
+\Cref{tab:guards} has what it says of the test programs. The largest gap are
+assignments to a bit-field through a pointer or a subscript, \lean{p->f = 1}, for
+which the two programs use different temporary objects: such a program has the
+theorems from the core program on, but none from the source.
+
+\begin{table}[t]
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{RV64} & \multicolumn{2}{c}{RV32}\\
+Programs of \lean{tests/Run/safe} in the profile & return & are stopped & return & are stopped\\
+\midrule
+all & \guardRetAll & \guardTrapAll & \guardRetAllRvThree & \guardTrapAllRvThree\\
+comparison succeeds & \guardRetRelated & \guardTrapRelated & \guardRetRelatedRvThree & \guardTrapRelatedRvThree\\
+\quad and the source is in the proved fragment & \guardRetCovered & \guardTrapCovered & \guardRetCoveredRvThree & \guardTrapCoveredRvThree\\
+\quad and every check is harmless & \guardRetSure & \guardTrapSure & \guardRetSureRvThree & \guardTrapSureRvThree\\
+\bottomrule
+\end{tabular}
+\caption{The comparison of the programs with and without inserted checks. The
+last two rows are independent of each other. The programs that are stopped have no
+returning run in the source, so \lean{driver_compileSafe_src} says nothing of
+them.}\label{tab:guards}
+\end{table}
+
+\paragraph{What the guarantee does not say.}
 The first two points are
 about the core program; only the last speaks of the source run, and only
 of one that returns. The front end is proved in one direction
@@ -86,7 +131,9 @@ run of \lean{main}, because it is undefined or runs forever, nothing ties
 the executable's behaviour to the source. In particular, it is not
 proved that an exit with status 134 comes from a run on which the
 surface semantics finds an operator undefined, nor that every exit of
-the process is one the source allows. The index checks are inserted by
+the process is one the source allows. (Where the comparison finds every check
+harmless, a run that a check stops shows that the source has no returning run
+with another status.) The index checks are inserted by
 the elaborator in a shape that \lean{check} recognizes, so the check does
 not trust the elaborator for the absence of faults; but what the checked
 core program means for the C source is the elaborator's word wherever
