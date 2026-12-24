@@ -134,11 +134,11 @@ theorem convert_zero (k : IntKind) : dm.convert k 0 = 0 := by
   unfold DataModel.convert; split <;> simp
 
 /-- The zero store of an element the list leaves out (§6.7.9p10, p21). -/
-theorem zeroP (hs : PSane dm) (hc : ctx.dm = dm) {elem : CType} {lv : Expr}
+theorem zeroP (hs : PSane dm) (hc : ctx.dm = dm) {st : FpStore} (hst : StoreOk ctx st) {elem : CType} {lv : Expr}
     {r1 : Mem → Except Err (SV × Mem × BFoot)} (hsc : scalarTy elem = true)
     (hl : QL dm ctx env lv r1) :
     EffP dm ctx env (.assign elem lv (zeroE elem))
-      fun m => lstore dm σ m elem r1 fun m => .ok (lzero elem, m, {}) := by
+      fun m => lstore dm σ m elem r1 (lzeroRun dm st elem) := by
   cases elem with
   | int k =>
     refine storeP_of ((QR.assign_int (σ := σ) hs.sane hc hl
@@ -153,18 +153,28 @@ theorem zeroP (hs : PSane dm) (hc : ctx.dm = dm) {elem : CType} {lv : Expr}
           qmap (fun m => .ok (.int 0, m, {})) fun _ v => .ok (v.conv dm k) := by
         funext m; simp [qmap, SV.conv, convert_zero, SV.toInt_int]; rfl
       rw [e, qstore_qmap]
+      rw [lzeroRun_nld dm (by simp)] at hx
       simpa [lzero] using hx
   | pointer q t =>
     exact storeP_of ((QR.assign_ptr (σ := σ) hc hl QR.nullPtr).mono
-      fun m _ x m' fp hx => ⟨fp, by simpa [lzero] using hx⟩)
+      fun m _ x m' fp hx => ⟨fp, by rw [lzeroRun_nld dm (by simp)] at hx; simpa [lzero] using hx⟩)
   | float k =>
     have hk : fragFlt k = true := hsc
+    by_cases hkl : k = .longDouble
+    · subst hkl
+      have h0 := (QR.ldConst (env := env) (ctx := ctx) hs hc (b := 0) (by decide)).mono
+        (r' := lzeroRun dm st (.float .longDouble)) fun m _ w m' fp hw => ⟨fp, by
+          obtain ⟨⟨w', m1⟩, h2, hw⟩ := qbind_ok.1 hw
+          exact qbind_ok.2 ⟨_, runOp_le hst h2, hw⟩⟩
+      exact storeP_of (QR.assign_flt (σ := σ) hs hc hk hl h0)
     have hrep : ∃ rk, zeroE (.float k) = .intConst rk (0 : Nat) ∧ Elab.Fp.repr k = some rk := by
-      cases k <;> first | exact ⟨_, rfl, rfl⟩ | cases hk
+      cases k <;> first | exact ⟨_, rfl, rfl⟩ | exact absurd rfl hkl
     obtain ⟨rk, hz, hrep⟩ := hrep
     rw [hz]
     exact storeP_of ((QR.assign_flt (σ := σ) hs hc hk hl (QR.fltConst hs hc hrep (Nat.two_pow_pos _))).mono
-      fun m _ x m' fp hx => ⟨fp, by simpa [lzero] using hx⟩)
+      fun m _ x m' fp hx => ⟨fp, by
+        rw [lzeroRun_nld dm (fun h => hkl (CType.float.inj h))] at hx
+        simpa [lzero] using hx⟩)
   | _ => simp [scalarTy] at hsc
 
 /-- The store of a character of a string literal that initializes an
@@ -186,7 +196,7 @@ theorem chrP (hs : PSane dm) (hc : ctx.dm = dm) {k : IntKind} {lv : Expr}
 
 /-- The zero stores of the scalars a list leaves out (§6.7.9p10, p21):
 each runs as `lzeros` says. -/
-theorem SLeaves.effP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Pointer}
+theorem SLeaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (hst : StoreOk ctx σ.fst) {core : Ident} {p : Pointer}
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p) {zs ws}
     (h : SLeaves dm σ ctx env (.var core) zs ws) :
     ∃ Z : List (Expr × (Mem → Except Err Mem)),
@@ -198,17 +208,17 @@ theorem SLeaves.effP (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {p : Poin
   | @cons z w zs ws e1 e2 e3 e4 _ ih =>
     obtain ⟨Z, f1, f2, f3⟩ := ih
     refine ⟨((.assign z.2.1 z.2.2 (zeroE z.2.1)),
-      fun m => lstore dm σ m w.2.1 (lat dm σ p w.2.2) fun m => .ok (lzero w.2.1, m, {})) :: Z,
+      fun m => lstore dm σ m w.2.1 (lat dm σ p w.2.2) (lzeroRun dm σ.fst w.2.1)) :: Z,
       by simp [f1], ?_, ?_⟩
     · intro x hx
       rcases List.mem_cons.1 hx with rfl | hx
       · rw [e2]
-        exact zeroP hs hc e4 (e3.1 _ (QL.var hp))
+        exact zeroP hs hc hst e4 (e3.1 _ (QL.var hp))
       · exact f2 x hx
     · intro m
       obtain ⟨o, u, path⟩ := w
       simp only [List.foldlM_cons, lzeros]
-      cases lstore dm σ m u (lat dm σ p path) (fun m => .ok (lzero u, m, {})) with
+      cases lstore dm σ m u (lat dm σ p path) (lzeroRun dm σ.fst u) with
       | error _ => rfl
       | ok m1 => exact f3 m1
 
@@ -345,7 +355,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
   | pick hp' e2 _ _ _ _ _ ih =>
     obtain ⟨L, f1, f2, f3⟩ := ih ha fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
     exact ⟨L, by simp [hp', f1], f2, fun m => by simp only [lleaves, e2]; exact f3 m⟩
-  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ ih =>
+  | @leaf S1 S2 S3 S4 S5 l ls sl sls n v0 v hnK e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 _ _ ih =>
     have hok : linitOk dm σ sl.ty sl.e = true := by
       simp only [lok, Bool.and_eq_true] at e9; exact e9.2
     have hv : lval dm σ sl = fun m => qval dm σ m sl.e := by
@@ -390,7 +400,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
           (qnum (ptrConvRun dm (σ.fpAt dm sl.e) (.int kk) (qty dm σ sl.e) fun m => qval dm σ m sl.e)) m with
         | error _ => rfl
         | ok x => exact f3 x.2.1
-  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ ih =>
+  | @chr S1 S2 l ls sl sls k v e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 _ _ ih =>
     obtain ⟨L, f1, f2, f3⟩ := ih ha fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
     have hv : lval dm σ sl = fun m => .ok (.int v, m, {}) := by
       funext m; simp [lval, e1]
@@ -421,13 +431,13 @@ theorem Leaves.bitInfo {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : Lis
     · rw [e5] at hb; cases hb
     · obtain ⟨sl, hsl, r⟩ := ih l hl bit w hb
       exact ⟨sl, List.mem_cons_of_mem _ hsl, r⟩
-  | leaf _ _ _ _ _ e5 e6 e7 e8 _ _ _ e12 e13 _ ih =>
+  | leaf _ _ _ _ _ e5 e6 e7 e8 _ _ _ e12 e13 _ _ ih =>
     intro l hl bit w hb
     rcases List.mem_cons.1 hl with rfl | hl
     · exact ⟨_, List.mem_cons_self .., e7 ▸ hb, e6, e12, e5, e13, e8⟩
     · obtain ⟨sl, hsl, r⟩ := ih l hl bit w hb
       exact ⟨sl, List.mem_cons_of_mem _ hsl, r⟩
-  | chr _ _ _ _ _ _ e7 _ _ _ _ ih =>
+  | chr _ _ _ _ _ _ e7 _ _ _ _ _ ih =>
     intro l hl bit w hb
     rcases List.mem_cons.1 hl with rfl | hl
     · rw [e7] at hb; cases hb
@@ -446,7 +456,7 @@ theorem initObject_lit {x : Ast.Expr} {b : Bool} : ∀ (n : Nat) {t : CType} {lv
     initObject n t 0 lv (.list [.mk [] (.expr x)] b) s = .ok (r, s') →
     ∃ n' v0 s1 v s2 val, n' < n ∧ elabExpr n' x s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some x } "initialization" s2 = .ok (val, s') ∧
-      r = ([{ off := 0, ty := t, lv := lv, val := val }], 0)
+      r = ([{ off := 0, ty := t, lv := lv, val := val, src := some x }], 0)
   | 0, _, _, _, _, _, _, h => by rw [initObject] at h; exact absurd h err_ok
   | 1, _, _, _, _, _, _, h => by
     rw [initObject] at h
@@ -471,10 +481,10 @@ theorem initObject_lit {x : Ast.Expr} {b : Bool} : ∀ (n : Nat) {t : CType} {lv
 
 /-- The initialization of the object of a compound literal of the
 fragment: the value stored in it, as by assignment (§6.7.9p11). -/
-theorem autoStores_lit {t : CType} {c' : Qual} {core : Ident} {val : Expr} {s s' : Elab.St}
+theorem autoStores_lit {x : Ast.Expr} {t : CType} {c' : Qual} {core : Ident} {val : Expr} {s s' : Elab.St}
     {r : List Expr × CType} (ht : LitScalar t) (hcv : c'.volatile = false)
     (h : autoStores { ty := t, const := c'.const, volatile := c'.volatile } (.var core)
-      [{ off := 0, ty := t, lv := .var core, val := val }] 0 s = .ok (r, s')) :
+      [{ off := 0, ty := t, lv := .var core, val := val, src := some x }] 0 s = .ok (r, s')) :
     r = ([.assign t (.var core) val], t) ∧ s' = s := by
   unfold autoStores at h
   rw [hcv] at h
@@ -573,8 +583,8 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
         simp at this hpn
         simp [hpn] at this) hcv hAS
   simp only at hT hes
-  obtain ⟨ZB, b1, b2, b3⟩ := hZB.effP hs hc hp
-  obtain ⟨Z, z1, z2, z3⟩ := hZS.effP hs hc hp
+  obtain ⟨ZB, b1, b2, b3⟩ := hZB.effP hs hc ha.fst hp
+  obtain ⟨Z, z1, z2, z3⟩ := hZS.effP hs hc ha.fst hp
   obtain ⟨L, l1, l2, l3⟩ := hL.effP (sc := sc) hs hc ihE hp ha fun sl hsl h1 h2 => by
     obtain ⟨hm, ps, hps⟩ := hsome sl hsl h1 h2
     exact ⟨hm, ps, hps, (hscp ps hps).2⟩

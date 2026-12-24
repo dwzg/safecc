@@ -134,7 +134,7 @@ def aggVal (m : Mem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
   | .agg bs, .int k => decodeSV dm k ((bs.drop o).take (dm.sizeOf k))
   | .agg bs, .pointer .. => (m.decodePtr ((bs.drop o).take dm.sizeofPointer)).map .ptr
   | .agg bs, .float k =>
-    (Mem.byteValues ((bs.drop o).take (fltSize k))).map fun vs => .flt k (Mem.leValue vs)
+    (decodeFlt k ((bs.drop o).take (fltSize k))).map (.flt k)
   | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
   | _, _ => .ok (.int 0)
 
@@ -173,13 +173,15 @@ theorem cmpOf_binOf (aop : DataModel.ArithOp) : cmpOf (binOf aop) = none := by c
 
 /-- Whether `E1 op= E2`, of operands of the arithmetic types `t` and `tr`,
 one of them a floating type, is of the fragment (§6.5.16.2p2): `op` is
-one of `+ - * /` (§6.5.5p2, §6.5.6p2), and either `E1` has no side effect:
+one of `+ - * /` (§6.5.5p2, §6.5.6p2), a value of the common real type fits in
+the implementation's own object (`Elab.Fp.repr`, no `long double`), and either `E1` has no side effect:
 its form shows none but a volatile access (`pureE`), and `vl` says that it
 has none of those (`volIn`, §5.1.2.3p2); or its side effects are only those of
 `x++` and `x--` on identifiers (`stepE`), and the implementation's object for
 its address is in scope, as `pl` says (`placePtr`). -/
 def fasgOk (l : Ast.Expr) (vl : Option Bool) (pl : Bool) (aop : DataModel.ArithOp) (t tr : CType) : Bool :=
-  fltConv t tr && (FArith.of aop).isSome && (pureE l && vl == some false || stepE l && pl)
+  fltConv t tr && (FArith.of aop).isSome && (Elab.Fp.repr (fcomTy t tr)).isSome &&
+    (pureE l && vl == some false || stepE l && pl)
 
 /-- Whether the compound assignment `E1 op= E2` to a volatile object of
 integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): the
@@ -575,7 +577,8 @@ def qty : Ast.Expr → Option Cl
       if !vq || pureE l && volIn l == some false then some (.rv (.int k)) else none
     -- `E += 1` and `E -= 1` (§6.5.3.1p2)
     | some (.lv (.float k) ⟨false, false⟩) =>
-      if (scratchPtr σ).isSome && pureE l && volIn l == some false then some (.rv (.float k)) else none
+      if (scratchPtr σ).isSome && (Elab.Fp.repr k).isSome && pureE l && volIn l == some false then
+        some (.rv (.float k)) else none
     | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
     | _ =>
       -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
@@ -785,6 +788,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.char v _) => pure (.int v, m, {})
   | .const (.float sp) =>
     match fltConst sp with
+    | some (.longDouble, b) => do
+      -- the implementation may use storage for a constant of this type
+      let (w, m1) ← runOp dm σ.fst (.ldc b) m
+      pure (w, m1, {})
     | some (k, b) => pure (.flt k b, m, {})
     | none => pure (.int 0, m, {})
   | .ident x =>

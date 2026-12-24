@@ -376,13 +376,9 @@ theorem elabSpecs_lalign {dm : DataModel} {sz : Ast.Expr → Option Int}
   obtain ⟨prim, ty, info0, c0, v0⟩ := r'
   simp only [putAl] at h
   obtain ⟨base, s2, hb, h⟩ := stbind_ok h
-  by_cases hl : (base.ty == CType.float .longDouble) = true <;>
-  · simp only [hl, Bool.false_eq_true, ↓reduceIte] at h
-    cases h
-    refine ⟨{ info0 with ty := { ty := base.ty, const := base.const || c0, volatile := base.volatile || v0 } },
-      stbind_of h2 (stbind_of hb ?_), rfl⟩
-    simp only [hl, Bool.false_eq_true, ↓reduceIte]
-    rfl
+  cases h
+  exact ⟨{ info0 with ty := { ty := base.ty, const := base.const || c0, volatile := base.volatile || v0 } },
+    stbind_of h2 (stbind_of hb rfl), rfl⟩
 
 /-- What holds of some specifier other than an alignment specifier holds
 without the alignment specifiers. -/

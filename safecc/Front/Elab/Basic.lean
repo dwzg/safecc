@@ -222,12 +222,6 @@ structure St where
   more than seven named ones; with fewer, the parameter is an identifier
   in scope (`argsName`). -/
   va : Option (Ident × CType × Nat) := none
-  /-- The functions for floating arithmetic that the program calls
-  (`Fp.helpers`). -/
-  fpUsed : List String := []
-  /-- Whether the type `long double` occurs: the core program then has
-  the structure that holds its values (`Fp.ldDef`). -/
-  ld : Bool := false
   /-- The objects of the function being elaborated that are declared with
   `register` (§6.7.1p6), by their names in the core program: `&` takes
   no address of them (§6.5.3.2p1). -/

@@ -24,8 +24,6 @@ theorem elabProgram_needed {t : Target} {tus : List (String × Ast.TransUnit)} {
   unfold Elab.elabProgram at h
   simp only [h0, bind, Except.bind] at h
   split at h
-  · cases h
-  split at h
   · rename_i hu
     have : used = [] := by simpa using hu
     subst this

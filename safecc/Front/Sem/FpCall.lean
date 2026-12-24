@@ -65,6 +65,7 @@ def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType 
   | .toInt k i a =>
     if viaSigned dm i then some (fLetter k ++ "2i", .int .llong, [fTy k], [a])
     else some (fLetter k ++ "2u", .int .ullong, [fTy k], [a])
+  | .ldc b => some ("mk128", fTy .longDouble, [.int .ullong, .int .ullong], [(b % 2 ^ 64 : Nat), (b / 2 ^ 64 : Nat)])
 
 /-- The integer `v` as an argument of the type `t`: for a type that is not
 an integer type it is the encoding of a `long double`. -/

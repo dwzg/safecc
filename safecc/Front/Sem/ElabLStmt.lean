@@ -2433,10 +2433,10 @@ theorem NewsN.before {os : (String → Option String) → List LObj} {s1 s2 s3 :
 theorem PKeeps.objs {s s' : Elab.St} (h : PKeeps s s') : s'.objs = s.objs := congrArg (·.1) h.prog
 
 theorem PKeeps.unit {s s' : Elab.St} (h : PKeeps s s') : s'.unit = s.unit :=
-  congrArg (·.2.2.2.2.2.2.2.1) h.prog
+  congrArg (·.2.2.2.2.2.2.1) h.prog
 
 theorem SKeeps.unit {σ' : PEnv} {s s' : Elab.St} (h : SKeeps σ σ' s s') : s'.unit = s.unit :=
-  congrArg (·.2.2.2.2.2.2.1) h.prog
+  congrArg (·.2.2.2.2.2.1) h.prog
 
 theorem PKeeps.news {s s' : Elab.St} (h : PKeeps s s') : NewsN dm ctx (fun _ => []) s s' :=
   NewsN.nil h.objs
@@ -2654,7 +2654,7 @@ theorem TdOk.bindNon {σ : PEnv} {ids ids' : List (List (String × Binding))} (h
 the innermost scope, which the elaborator binds to `b` (§6.2.1p4). -/
 theorem TdOk.bind {σ : PEnv} {ids : List (List (String × Binding))} (h : TdOk σ.tds ids)
     (hne : ids ≠ []) (x : String) (d : PDen) (b : Binding)
-    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c.const, volatile := c.volatile } ∧ (t ≠ .float .longDouble) ∧
+    (hb : ∀ t c, d = .tdef t c → b = .typedef { ty := t, const := c.const, volatile := c.volatile } ∧
       DeclShape t c) :
     TdOk (σ.bind x d).tds (bindIds ids x b) := by
   intro y t c hy
@@ -2797,15 +2797,14 @@ theorem PAgrees.bindEnum {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String
 /-- The agreement of scopes after a typedef name is declared in a block
 (§6.7.8p3), which the elaborator binds in the innermost scope. -/
 theorem PAgrees.bindTdef {s : Elab.St} (h : PAgrees dm σ s ctx env) (x : String) (t : CType)
-    (c : Qual) (hf : t ≠ .float .longDouble)
-    (hfn : DeclShape t c) :
+    (c : Qual) (hfn : DeclShape t c) :
     PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile }) } ctx env := by
   have hb : (σ.bind x (.tdef t c)).ids = fun y => if y = x then some (.tdef t c) else σ.ids y := rfl
   refine ⟨h.dm, h.guard, fun y t c p hy => ?_, fun y w hy => ?_, h.tenv, h.ctenv, h.pos,
     h.bits, h.bitsOk, h.bitsIn, h.flex, h.quals, h.ret, fun y t c p hy => ?_, ?_, h.stag,
     h.lay, fun y g r ps hy => ?_, h.cnt, h.comps, h.impl, h.complete, h.qdef,
-    h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hf, hfn⟩), h.sigs, h.envg, h.stat, h.fst⟩
+    h.tdef.bind h.scope x _ _ (fun t' c' e => by cases e; exact ⟨rfl, hfn⟩), h.sigs, h.envg, h.stat, h.fst⟩
   · simp only [findSome_bindIds h.scope]
     rw [hb] at hy
     by_cases hyx : y = x
@@ -3699,7 +3698,7 @@ theorem itemsC_decl (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {d : Ast.Decl}
         ((ha0.tyAg.keep k5).peq (τ := σ) rfl rfl rfl rfl).of rfl rfl rfl rfl rfl rfl rfl, TExt.refl _, fun _ _ =>
           ⟨fun _ => rfl, fun _ _ => by simp [k5.memberQuals], fun _ _ => rfl, by
             simp [show s7.coreTags = s.coreTags from
-              congrArg (·.2.2.2.2.2.2.2.2.2.1.1) k5.prog]⟩⟩
+              congrArg (·.2.2.2.2.2.2.2.2.1.1) k5.prog]⟩⟩
     have hcore : core ∈ s7.used := k5.used _ (List.mem_cons_self ..)
     have ha0' := (ha0.keep k5).rebindObj (T := ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) (by simp [List.lookup])
       hcore (addBlock s7.blocks core (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)))
@@ -4515,7 +4514,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           have : lbase σk1.stags σk1.tds (pr ++ [.suRef u' (tagOf x')]) =
               some (.composite (if u' then .union else .struct) c', { const := !pr.isEmpty }) := by
             rcases hpr with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, qualSpecs, qualOf, hsx]
-          obtain ⟨rfl, rfl⟩ := hbM.unique (.inr (lmbase_of_lbase this))
+          obtain ⟨rfl, rfl⟩ := hbM.unique (.inr this)
           exact ⟨rfl, hF', hfr, hX', hN', fun q hq k => (hP' q hq).1 k,
             fun q hq k f => (hP' q hq).2.1 k f, fun q hq k f => (hP' q hq).2.2 k f⟩
       obtain ⟨rfl, hF5, hT5, hX5, hN5, G1, G2, G4⟩ := U
@@ -4590,7 +4589,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨al, hsa, hsz⟩ := memTy_size hs _ hF5.pos ty hot
         have hsaL := sizeAlign_ext hXL _ hsa
         split at h7
-        · simp [memTy, objTy, fltTy, incPtr] at hot
+        · simp [memTy, objTy, incPtr] at hot
         obtain ⟨b4, s9, h9, h7⟩ := stbind_ok h7
         rw [isComplete_eq] at h9
         simp only [Except.ok.injEq, Prod.mk.injEq] at h9
@@ -4687,7 +4686,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        obtain ⟨rfl, rfl⟩ := hbM.unique (.inr (lmbase_of_lbase hb'))
+        obtain ⟨rfl, rfl⟩ := hbM.unique (.inr hb')
         cases u
         case true =>
           simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
@@ -4838,7 +4837,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨sa, ra, ka, ca, e, hsu, hra, hba, rfl, ha⟩ := lfield_anon hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        obtain ⟨rfl, rfl⟩ := hbM.unique (.inr (lmbase_of_lbase hba))
+        obtain ⟨rfl, rfl⟩ := hbM.unique (.inr hba)
         simp only [List.isEmpty_nil, ↓reduceIte] at hf
         rw [lalign_any (by intro x hx; cases x <;> first | rfl | cases hx) hmal] at hf
         have hss : ∃ pr u' mem', SuPre pr ∧ ss = pr ++ [.su u' none mem'] := by
@@ -5305,7 +5304,7 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
     obtain ⟨k2, hw2, D, hb3, hD, hn, hf, hu, hag⟩ :=
       hq σ1 env S1 cr s3 B hok' (hA env ha) hh1 htx (by rw [hb1]; exact hB) (by rw [hi1]; exact hl2)
         heq2
-    refine ⟨by rw [htI]; exact k1.trans k2, (hw2.after hob1 (congrArg (·.2.2.2.2.2.2.1) k1.prog)).congr fun nm => by
+    refine ⟨by rw [htI]; exact k1.trans k2, (hw2.after hob1 (congrArg (·.2.2.2.2.2.1) k1.prog)).congr fun nm => by
       simp [statsI, ldecl_su, ltagItem, hdb, hxs'], D, hb3, by rw [hbT]; exact hD, hn, hfr D hf, hu,
       fun env' ps ha' hpe => agreeL_items_tagDef hdb (agreeL_items_fwd ?_)⟩
     rw [hfw]
@@ -5338,7 +5337,7 @@ theorem itemsC_tagDef (hs : PSane dm) (hc : ctx.dm = dm) {l : Nat} {u : Bool} {x
       itemsC_decl hs hc (by simp [hd]) hok' (hA env ha) hh1 htx' (by rw [hb1]; exact hB)
         (by rw [hi1]; exact hl2) heq' hq heq2
     refine ⟨by rw [htI]; exact k1.trans k2,
-      (hw2.after hob1 (congrArg (·.2.2.2.2.2.2.1) k1.prog)).congr fun nm => by
+      (hw2.after hob1 (congrArg (·.2.2.2.2.2.1) k1.prog)).congr fun nm => by
         simp [statsI, ldecl_su, e, hd0, hd], D, hb3,
       by rw [hbT]; exact hD, hn, hfr D hf, hu,
       fun env' ps ha' hpe => agreeL_items_tagDef hdb ?_⟩
@@ -5444,7 +5443,6 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
   have hbT : blockTys dm σ (.decl l (.decl (.storage "typedef" :: specs) [⟨dr, none⟩]) :: rest) =
       blockTys dm (σ.bind x (.tdef t c)) rest := by
     simp [blockTys, ldecl_storage, ltagItem, lenumDecl, ltdefDecl, htd]
-  have hf : t ≠ .float .longDouble := fun e => by subst e; simp [tdTy, objTy, fragFlt, fnTy, incTd] at hot
   -- the elaborator binds the typedef name in the innermost scope
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
   obtain ⟨rfl, rfl⟩ := elabDecl_tdef
@@ -5452,7 +5450,7 @@ theorem itemsC_tdef (hs : PSane dm) {l : Nat} {d : Ast.Decl} {x : String} {t : C
     (hD s (sizeOk_lsizeT hs.sane ha.sz) ha.stag ha.tdef) heq
   have hA : ∀ env', PAgrees dm σ s ctx env' → PAgrees dm (σ.bind x (.tdef t c))
       { s with ids := bindIds s.ids x (.typedef { ty := t, const := c.const, volatile := c.volatile }) } ctx env' :=
-    fun env' h' => h'.bindTdef x t c hf (tdTy_shape hot)
+    fun env' h' => h'.bindTdef x t c (tdTy_shape hot)
   obtain ⟨g, gs, hg⟩ : ∃ g gs, s.ids = g :: gs := by
     cases e : s.ids with
     | nil => exact absurd e ha.scope
@@ -5638,12 +5636,12 @@ theorem Leaves.noBits {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
     rcases List.mem_cons.1 hl with rfl | hl
     · exact e5
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l hl
-  | leaf _ _ _ _ _ _ _ e7 _ _ _ _ _ _ _ ih =>
+  | leaf _ _ _ _ _ _ _ e7 _ _ _ _ _ _ _ _ ih =>
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
     · exact e7.trans (hnb _ (List.mem_cons_self ..))
     · exact ih (fun sl h => hnb sl (List.mem_cons_of_mem _ h)) l hl
-  | chr _ _ _ _ _ _ e7 _ _ _ _ ih =>
+  | chr _ _ _ _ _ _ e7 _ _ _ _ _ ih =>
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
     · exact e7

@@ -3753,9 +3753,9 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "struct S { double *p; }; int main(void) { return 0; }" == some ["main"]
 #guard lunitOf "double d; int main(void) { return 0; }" == some ["main"]
 #guard lunitOf "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == some ["main"]
--- but not an object of type `long double`, nor such a member of a type in a block
-#guard lunitOf "long double d; int main(void) { return 0; }" == none
-#guard lunitOf "int main(void) { struct S { int x; long double d; } s; s.x = 1; return s.x; }" == none
+-- the same with `long double`
+#guard lunitOf "long double d; int main(void) { return 0; }" != none
+#guard lunitOf "int main(void) { struct S { int x; long double d; } s; s.x = 1; return s.x; }" != none
 #guard coreRun "int main(void) { struct S { int x; double d; } s; s.x = 1; return s.x; }" == some 1
 
 /-! ## Members that point to structures not complete yet (§6.7.2.1p3, §6.2.5p20) -/
@@ -5131,6 +5131,9 @@ def coreRunF (src : String) : Option Int :=
     | .error _ => none
   | .error _ => none
 
+/-- The storage of an implementation that needs none for its operations. -/
+def noSt : FpStore := fun _ _ => some []
+
 /-- The value of an expression of type `int`, by the surface semantics with
 operations that leave no object behind, and by the program. -/
 def fltBoth (e : String) : Option Int × Option Int :=
@@ -5175,10 +5178,40 @@ def fltVals : List (String × Int) := [
   ("(0, 3.0f) < (0, 4) && (0, 4.0) > (0, 3.0f) && (0, 1) <= (0, 1.0)", 1),
   ("1.5 + 2.5f == 4 && 1 / 4.0 == .25 && (float)0.1 != 0.1 && -(2 * 3.5) == -7.0", 1)]
 #guard fltVals.all fun (e, v) => fltBoth e == (some v, some v)
+-- the same for `long double`; the values are those of gcc for aarch64, whose
+-- `long double` is binary128 too
+def ldVals : List (String × Int) := [
+  ("(0, 1.0L) + (0, 2) == 3", 1),
+  ("(0, 1.0L) / (0, 3) * 3 == 1", 1),
+  ("(0, 1.0L) / (0, 3) == 1.0L / 3", 1),
+  ("(0, 1.0L) / (0, 3) != 1.0 / 3", 1),
+  ("(int)((0, 7.75L) - (0, 2.5f))", 5),
+  ("(int)(0, -2.9L)", -2),
+  ("(unsigned char)(0, 255.99L)", 255),
+  ("(long long)(0, 9223372036854775807LL) == (long long)(long double)(0, 9223372036854775807LL)", 1),
+  ("(long double)(0, 18446744073709551615ULL) == 18446744073709551615.0L", 1),
+  ("(long double)(0, 9007199254740993LL) != (double)(0, 9007199254740993LL)", 1),
+  ("(float)(0, 0.1L) == 0.1f", 1),
+  ("(double)(0, 0.1L) == 0.1", 1),
+  ("(0, 0.1L) != 0.1", 1),
+  ("-(0, 1.5L) == -1.5L && !(0, 0.0L) && !!(0, 1e-4940L)", 1),
+  ("(_Bool)(0, 1e-4940L) + !(0, -0.0L)", 2),
+  ("(0, 1e4932L) * 10 > (0, 1e4932L) && (0, 1e4932L) * 10 == (0, 1e4932L) * 100", 1),
+  ("(0, 0.0L) / (0, 0) != (0, 0.0L) / (0, 0)", 1),
+  ("(0, 1) ? (int)(0, 2.0L) : 3", 2),
+  ("((0, 0) ? 1 : (0, 2.5L)) * 2 == 5", 1),
+  ("(0, 2.0L) < (0, 3) && (0, 3) >= (0, 3.0L) && (0, 2.0L) <= (0, 2.0f) && (0, 3.0L) > (0, 2.0)", 1),
+  ("(int)sizeof(long double) + (int)_Alignof(long double) + (int)sizeof((0, 1.0L) + (0, 1.0))", 48),
+  ("1.5L + 2.5f == 4 && 1 / 4.0L == .25", 1)]
+#guard ldVals.all fun (e, v) => fltBoth e == (some v, some v)
 -- without storage only constants are computed (§6.6p8)
 #guard mainRet "int main(void) { return 1.5 + 2.5f == 4; }" == some 1
 #guard mainRet "int main(void) { double d = 1.5; return d + 2.5f == 4; }" == none
 #guard mainRet "int main(void) { int x = 3; double d = (1.5 + 'a') / -4; return x; }" == none
+-- a constant of type `long double` needs storage when the program runs; in the
+-- initializer of an object with static storage duration it needs none
+-- (tests/Surface/long_double.c)
+#guard mainRet "int main(void) { return 1.5L == 1.5; }" == none
 #guard lunitOf "int main(void) { return 1.5 + 2.5f == 4; }" == some ["main"]
 -- undefined: a value out of the range of the integer type (§6.3.1.4p1),
 -- and so an infinity and a NaN
@@ -5186,6 +5219,8 @@ def fltUndef : List String := [
   "(int)(0, 2147483648.0)",
   "(unsigned char)(0, 256.0)",
   "(int)((0, 0.0) / (0, 0.0))",
+  "(int)(0, 2147483648.0L)",
+  "(unsigned long long)(0, 1e30L) == 0",
   "(unsigned)(0, -1.0) == 0",
   "(int)(1 / (0, 0.0f))",
   "(long)(0, 9223372036854775808.0) == 0"]

@@ -196,9 +196,7 @@ theorem objTy_size (hs : PSane dm) (E : TypeEnv) (hpos : ∀ ci ∈ E, 0 < ci.si
     · simp only [szOf, e, Option.map_some, Option.getD_some]
       exact hpos ci (List.mem_of_find?_eq_some hci)
   | .float k, h => by
-    cases k with
-    | longDouble => simp [objTy, fragFlt] at h
-    | _ => exact ⟨_, rfl, by simp [szOf, sizeAlign]⟩
+    cases k <;> exact ⟨_, rfl, by simp [szOf, sizeAlign]⟩
   | .void, h | .function .., h => by simp [objTy] at h
 
 /-- An object type of the fragment is complete (§6.2.5p1). -/
@@ -593,14 +591,24 @@ theorem loadBytes_len {m : Mem} {p : Pointer} {n al : Nat} {bs : List MemByte}
     simp only [List.length_take]
     omega
 
+theorem decodeFlt_ok {k : FloatKind} {bs : List MemByte} {b : Nat} (h : decodeFlt k bs = .ok b) :
+    ∃ vs, Mem.byteValues bs = .ok vs ∧ Mem.leValue vs = b ∧ (k = .longDouble → bs = Mem.encodeInt 16 b) := by
+  unfold decodeFlt at h
+  obtain ⟨vs, h1, h⟩ := bind_ok.1 h
+  dsimp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i hn
+    cases h
+    exact ⟨vs, h1, rfl, fun hk => Classical.byContradiction fun hb => hn ⟨hk, hb⟩⟩
+
 /-- The core loads the value of a floating object (`readFlt`). -/
 theorem loadVal_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fragFlt k = true) {m : Mem}
     {p : Pointer} {b : Nat} (h : readFlt m k p = .ok b) :
     loadVal ctx (.float k) p m = .ok (fltVal k b, m) ∧ b < 2 ^ (8 * fltSize k) := by
   unfold readFlt at h
   obtain ⟨bs, h1, h⟩ := bind_ok.1 h
-  obtain ⟨vs, h2, h⟩ := bind_ok.1 h
-  cases h
+  obtain ⟨vs, h2, rfl, hld⟩ := decodeFlt_ok h
   have hl := loadBytes_len h1
   have hb : Mem.leValue vs < 2 ^ (8 * fltSize k) := by
     have := leValue_bound vs
@@ -609,7 +617,9 @@ theorem loadVal_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fra
   obtain ⟨c1, c2⟩ := convert_enc hs hb
   refine ⟨?_, hb⟩
   cases k with
-  | longDouble => cases hk
+  | longDouble =>
+    have h1 : m.loadBytes p 16 16 = .ok bs := h1
+    ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, h1, hc, fltVal, ← hld rfl]
   | float =>
     have h1 : m.loadBytes p 4 4 = .ok bs := h1
     ev_simp [Interp.loadVal, Interp.sizeAlignOf, sizeAlign, h1, Mem.decodeInt, h2, hc, c1 rfl, fltVal]
@@ -625,7 +635,11 @@ theorem storeVal_flt (hs : PSane dm) (hc : ctx.dm = dm) {k : FloatKind} (hk : fr
     storeVal ctx (.float k) p (fltVal k b) m = .ok ((), m') := by
   obtain ⟨c1, c2⟩ := convert_enc hs hb
   cases k with
-  | longDouble => cases hk
+  | longDouble =>
+    have h : m.storeBytes p (Mem.encodeInt 16 b) 16 = .ok m' := h
+    have hl : (Mem.encodeInt 16 (b : Int)).length = 16 := by simp [Mem.encodeInt, Mem.leBytes_length]
+    ev_simp [Interp.storeVal, Interp.sizeAlignOf, sizeAlign, h, hc, fltVal, hl, set, StateT.set,
+      MonadStateOf.set]
   | float =>
     have h : m.storeBytes p (Mem.encodeInt 4 b) 4 = .ok m' := h
     ev_simp [Interp.storeVal, Interp.sizeAlignOf, sizeAlign, h, hc, c1 rfl, fltVal, set, StateT.set,
@@ -1420,9 +1434,9 @@ translation unit, and the core tags the structure and union types take
 (§6.7.2.3p5). -/
 def progOf (s : Elab.St) :
     Array GlobalObj × Array FunSig × Array FunDef × Array Nat × List (String × Ident × Bool) ×
-      Array CompositeDef × Bool × Nat × Bool × (List String × List (String × Nat)) × Nat ×
+      Array CompositeDef × Nat × Bool × (List String × List (String × Nat)) × Nat ×
       List ((CompositeKind × String) × List BitField) :=
-  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.ld, s.unit, s.multi,
+  (s.objs, s.funSigs, s.funs, s.funUnits, s.links, s.composites, s.unit, s.multi,
     (s.coreTags, s.tagNext), s.tagCount, s.bitFields)
 
 theorem PEnv.tds_of_ids {σ σ' : PEnv} (h : σ'.ids = σ.ids) : σ'.tds = σ.tds := by
@@ -1442,13 +1456,12 @@ def DeclShape (t : CType) (c : Qual) : Prop :=
   baseTy t = true ∨ (∃ e n, t = .array e n) ∨ (∃ r ps, t = .function r ps false) ∧ c = {}
 
 /-- The typedef names `td` name the same types in the elaborator's
-scopes `ids` (§6.7.8p3), none `long double`, which the fragment does not
-have, each an arithmetic type, a structure or union, a pointer or an array type (an
+scopes `ids` (§6.7.8p3), each an arithmetic type, a structure or union, a pointer or an array type (an
 object type of the fragment, §6.2.5p1), or a function type without
 qualifiers (`DeclShape`). -/
 def TdOk (td : String → Option (CType × Qual)) (ids : List (List (String × Binding))) : Prop :=
   ∀ x t c, td x = some (t, c) →
-    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c.const, volatile := c.volatile }) ∧ (t ≠ .float .longDouble) ∧
+    ids.findSome? (·.lookup x) = some (.typedef { ty := t, const := c.const, volatile := c.volatile }) ∧
       DeclShape t c
 
 /-- Without typedef names, there is nothing to agree on. -/
@@ -1674,7 +1687,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
   ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; exact h.obj x t c p hx, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
     hk.tenv.trans h.tenv, h.ctenv, h.pos,
-    (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
+    (congrArg (·.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, hk.ret.trans h.ret,
     fun x t c p hx => by
@@ -1682,7 +1695,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
       exact ⟨core, q, st, by rw [hk.ids]; exact h1, h2.imp (hk.used core) (hk.glob core)⟩,
     by rw [hk.ids]; exact h.scope, fun tg k c h' => by rw [hk.tags]; exact h.stag tg k c h',
     by rw [hk.dm]; exact h.lay, fun x g r ps hx => by rw [hk.ids, hk.dm]; exact h.fn x g r ps hx,
-    by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
+    by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
     by rw [hk.dm]; exact h.complete, h.qdef, by rw [hk.ids]; exact h.tdef,
@@ -1730,8 +1743,8 @@ union types, and for its objects only which names they may have
 storage duration in its blocks (§6.2.4p3), which have names that no
 object of a function has (`Elab.statName`). -/
 def progOf' (s : Elab.St) : (Ident → Bool) × Array FunSig × Array FunDef × Array Nat ×
-    List (String × Ident × Bool) × Bool × Nat × Bool × List (String × Nat) :=
-  (s.isGlobalName, s.funSigs, s.funs, s.funUnits, s.links, s.ld, s.unit, s.multi, s.tagNext)
+    List (String × Ident × Bool) × Nat × Bool × List (String × Nat) :=
+  (s.isGlobalName, s.funSigs, s.funs, s.funUnits, s.links, s.unit, s.multi, s.tagNext)
 
 theorem progOf'_eq {s s' : Elab.St} (h : progOf s' = progOf s) : progOf' s' = progOf' s := by
   have hg : s'.isGlobalName = s.isGlobalName := funext (isGlobalName_prog h)
@@ -1792,10 +1805,10 @@ theorem PAgrees.tyAg {s : Elab.St} (h : PAgrees dm σ s ctx env) : TyAg σ s :=
 
 theorem TyAg.keep {s s' : Elab.St} (h : TyAg σ s) (hk : PKeeps s s') : TyAg σ s' :=
   ⟨hk.tenv.trans h.tenv, h.pos,
-    (congrArg (·.2.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
+    (congrArg (·.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, by rw [hk.dm]; exact h.lay,
-    by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.2.1) hk.prog,
+    by rw [← h.cnt]; exact congrArg (·.2.2.2.2.2.2.2.2.2.1) hk.prog,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog, hk.dm]; exact h.comps,
     by rw [show s'.composites = s.composites from congrArg (·.2.2.2.2.2.1) hk.prog]; exact h.impl,
     by rw [hk.dm]; exact h.complete, h.qdef⟩
@@ -1804,7 +1817,7 @@ theorem PKeeps.skeeps {s s' : Elab.St} (hk : PKeeps s s') (h : TyAg σ s) : SKee
   ⟨hk.ids, hk.dm, hk.blocks, hk.guard, hk.swk, hk.ret, hk.used, hk.glob, hk.tags,
     progOf'_eq hk.prog, h.keep hk, TExt.refl _, rfl, rfl, rfl, fun y _ =>
     ⟨fun _ => rfl, fun k f => by rw [hk.memberQuals], fun _ _ => rfl, by
-      rw [show s'.coreTags = s.coreTags from congrArg (·.2.2.2.2.2.2.2.2.2.1.1) hk.prog]⟩⟩
+      rw [show s'.coreTags = s.coreTags from congrArg (·.2.2.2.2.2.2.2.2.1.1) hk.prog]⟩⟩
 
 theorem SKeeps.trans {σ1 σ2 σ3 : PEnv} {s1 s2 s3 : Elab.St} (h1 : SKeeps σ1 σ2 s1 s2)
     (h2 : SKeeps σ2 σ3 s2 s3) : SKeeps σ1 σ3 s1 s3 :=
@@ -1931,10 +1944,8 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp only [hw', Except.bind]
         exact e'
     | float k =>
-      have hrep : ∃ rk, Elab.Fp.repr k = some rk := by cases k <;> first | exact ⟨_, rfl⟩ | cases hw
-      obtain ⟨rk, hrep⟩ := hrep
       refine ⟨{ e := .load (.float k) v.e, t := .float k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
-      · unfold rval; simp [hf, hl, hb, ht, hvol, hrep, pure, StateT.pure, Except.pure]
+      · unfold rval; cases k <;> simp [hf, hl, hb, ht, hvol, Elab.Fp.repr, pure, StateT.pure, Except.pure]
       · refine (REv.load_flt hs hc hw hr).mono fun m _ w hw => ?_
         simp only [pval, hp] at hw
         obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
