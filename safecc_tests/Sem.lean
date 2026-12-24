@@ -2659,9 +2659,9 @@ def surfLayout (ms : List LMem) :
   int f(struct S *p, int v) { p->a *= v; return p->a; }
   int main(void) { t.q = &g; g.a = 3; t.q->a |= 8; int r = f(&g, 2); return r * 10 + t.q->a; }"
   == some 66
--- not yet of the fragment: an automatic object without an initializer
--- (the elaborator zeroes its bit-fields), initializer lists
-#guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == none
+-- an automatic object without an initializer (its bit-fields are zero,
+-- `lundefB`)
+#guard lunitOf "struct S { unsigned a : 3; }; int main(void) { struct S s; return 0; }" == some ["main"]
 -- structure and union types with bit-fields defined in a block
 -- (§6.2.1p4), laid out as at file scope
 #guard lunitOf "int main(void) { struct S { unsigned a : 3; int c; }; return 0; }" == some ["main"]
@@ -3454,9 +3454,9 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 #guard lunitOf "int main(void) { struct S { struct T { int a; } t; } s; struct T { int b; } v;
   return 0; }" == none
 #guard lunitOf "int main(void) { struct S { struct S { int a; } t; } s; return 0; }" == none
--- not yet of the fragment: a bit-field in a block, and a definition in a
--- member list of a tag the block declares before
-#guard lunitOf "int main(void) { struct S { unsigned f : 3; } s; s.f = 1; return s.f; }" == none
+#guard lunitOf "int main(void) { struct S { unsigned f : 3; } s; s.f = 1; return s.f; }" == some ["main"]
+-- not yet of the fragment: a definition in a member list of a tag the block
+-- declares before
 #guard lunitOf "int main(void) { struct T; struct S { struct T { int a; } t; } s; return 0; }" == none
 -- `sizeof` and `_Alignof` (§6.5.3.4): of type names and of expressions,
 -- values of type `size_t`; the operand of `sizeof` is not evaluated
@@ -4399,9 +4399,9 @@ void (*act(void))(struct s *) { return bump; }"
 #guard bothReject "int f(void) { return 1; } int (*g(void))(int) { return f; } int main(void) { return 0; }"
 #guard bothReject "int (g(void))(int) { return 0; } int main(void) { return 0; }"
 #guard bothReject "int (*g(void))(int); int (*g(void))(void) { return 0; } int main(void) { return 0; }"
--- a parameter `T (*f)(params)` of a declaration that is no definition is
--- outside, but by a typedef name
-#guard lunitOf "int g(int (*f)(int)); int g(int (*f)(int)) { return f(1); } int main(void) { return 0; }" == none
+-- a parameter `T (*f)(params)` of a declaration that is no definition gets a
+-- typedef name (`Ast.protoUnit`)
+#guard lunitOf "int g(int (*f)(int)); int g(int (*f)(int)) { return f(1); } int main(void) { return 0; }" == some ["g", "main"]
 #guard lunitOf "typedef int op(int); int g(op *f); int g(int (*f)(int)) { return f(1); } int main(void) { return 0; }" ==
   some ["g", "main"]
 -- a null pointer returned and called: undefined (§6.5.2.2p1)
@@ -5021,14 +5021,14 @@ int main(void) { struct P t, u, *p = &t; union U v = { 5 }, w = { 9 }; int n = 0
 #guard bothReject "struct P { int x; } a, b; int main(void) { return *&(1 ? a : b).x; }"
 -- the surface value, a value of the member's type; the assignment and
 -- another modification of the object are unsequenced (§6.5p2); a bit-field
--- of a value is outside
+-- of a value is promoted (§6.3.1.1p2)
 def asgB : Ast.Expr := setB g' (.unary "*" pg')
 #guard qty dm σB (mem asgB "c") matches some (.rv (.int .int))
 #guard bval (mem asgB "c") (mem g' "c") == some (7, 7)
 #guard bval (mem (.comma (setB (mem g' "c") (c 9)) g') "c") (mem g' "c") == some (9, 9)
 #guard bval (mem (.cond (c 0) g' (.unary "*" pg')) "c") (c 1) == some (7, 1)
 #guard bunseq (bin .add (mem asgB "c") (setB (mem g' "c") (c 1)))
-#guard (qty dm σB (mem asgB "a")).isNone
+#guard qty dm σB (mem asgB "a") matches some (.rv (.int .int))
 -- an object must be initialized to have a member's value (§6.3.2.1p2)
 #guard lunitOf "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == some ["main"]
 #guard coreRun "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == none
@@ -5786,7 +5786,7 @@ def callBoth (src : String) : Bool × Option Int := ((lunitOf (callDs ++ src)).i
   == (true, some 10)
 -- outside: a function called through a pointer, another meaning of the
 -- function's name or of its type's in the function, a member of array type,
--- a `const` or `volatile` member, a bit-field
+-- a `const` or `volatile` member
 def callOut : List (String × Int) := [
   ("int main(void) { T (*f)(int) = mk; return f(3).x; }", 3),
   ("int main(void) { T (*mk)(int) = 0; return mk ? mk(3).x : 1; }", 1),
@@ -5798,10 +5798,12 @@ def callOut : List (String × Int) := [
   ("int main(void) { return mk(3).a[1]; }", 6),
   ("int main(void) { return un(3).b[0]; }", 3),
   ("int main(void) { return fx().id; }", 8),
-  ("int main(void) { return bi().a; }", 5),
-  -- `sizeof` of a member of a value, which `bfExpr` takes for a bit-field
-  ("int main(void) { return sizeof(mk(1).i) + n; }", 4)]
+  -- `sizeof` of a member of a value of an integer type, which `bfExpr` takes
+  -- for a bit-field
+  ("int main(void) { return sizeof(mk(1).x) + n; }", 4)]
 #guard callOut.all fun p => callBoth p.1 == (false, some p.2)
+#guard callBoth "int main(void) { return bi().a; }" == (true, some 5)
+#guard callBoth "int main(void) { return sizeof(mk(1).i) + n; }" == (true, some 4)
 -- no lvalue (§6.5.2.3p3): not assigned to, nor the operand of `&`
 #guard bothReject (callDs ++ "int main(void) { mk(1).x = 2; return 0; }")
 #guard bothReject (callDs ++ "int main(void) { mk(1).x++; return 0; }")
@@ -6009,17 +6011,19 @@ def vaUb : List (String × Option Int) := [
   | _ => false
 
 -- outside: arguments that take more than eight bytes, a call through a
--- pointer to a function with an ellipsis and a declarator of one, a function
--- whose name is declared again where it is called, more than seven parameters
+-- pointer to a function with an ellipsis and a declarator of one, more than
+-- seven parameters
 def vaOut : List (String × Int) := [
   ("struct s { int a[3]; }; int f(int n, ...) { va_list ap; va_start(ap, n); return va_arg(ap, struct s).a[2]; } int main(void) { struct s x = {{1, 2, 3}}; return f(0, x); }", 3),
   ("int f(int n, ...) { return n; } int main(void) { return f(4, 1.0L); }", 4),
   ("int f(int n, ...) { return n; } int main(void) { return (&f)(4, 1); }", 4),
   ("int f(int n, ...) { return n; } int main(void) { int (*p)(int, ...) = f; return p(4, 1); }", 4),
-  ("int f(int n, ...) { return n; } int main(void) { int f(int, ...); return f(4, 1); }", 4),
   ("int f(int a, int b, int c, int d, int e, int g, int h, int i, ...) { va_list ap; va_start(ap, i); return va_arg(ap, int) + i; } int main(void) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }", 17)]
 #guard vaOut.all fun p => lunitOf ("#include <stdarg.h>\n" ++ p.1) == none &&
   coreRunF ("#include <stdarg.h>\n" ++ p.1) == some p.2
+-- a function that is declared again where it is called (`Ast.hoistUnit`)
+#guard let src := "int f(int n, ...) { return n; } int main(void) { int f(int, ...); return f(4, 1); }"
+  (lunitOf src).isSome && coreRunF src == some 4
 -- arguments of eight bytes that are no integers or pointers
 #guard (lunitOf "union u { int i; }; struct s { short a; char b; }; int f(int n, ...); int main(void) { struct s x = {1, 2}; union u y = {3}; return f(1, x, y, 1.0f, 2.0); } int f(int n, ...) { return n; }").isSome
 #guard lunitOf "int f(int a, char *b, ...); int f(int a, char *b, ...) { return a; } int main(void) { return f(1, 0) + f(1, 0, 0); }" == some ["f", "main"]
@@ -6054,7 +6058,7 @@ def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF sr
 -- also where only a type name, a declarator, an assertion or a designator
 -- mentions it
 #guard coreRunF "int main(void) { int a[sizeof __func__]; return (int)sizeof a + (int)sizeof(char[sizeof __func__ * 2]); }" == some 30
-#guard outRun "int main(void) { _Static_assert(sizeof __func__ == 5, \"\"); return 3; }" 3
+#guard inRun "int main(void) { _Static_assert(sizeof __func__ == 5, \"\"); return 3; }" 3
 #guard coreRunF "int main(void) { int a[8] = { [sizeof __func__] = 6 }; enum { E = sizeof(__func__) }; struct { char c[sizeof __func__]; } s; return a[5] * 100 + E * 10 + (int)sizeof s; }" == some 655
 -- each function has its own; one object for all calls (`static`)
 #guard inRun "const char *f(void) { return __func__; } const char *gg(void) { return __func__; } int main(void) { return (f() == f()) * 100 + (f() != gg()) * 10 + (f()[1] == 0) + gg()[1] - 'g'; }" 111

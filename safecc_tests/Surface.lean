@@ -82,6 +82,6 @@ def square : String := "int main(void) { long long x = 3000000000; return x * x 
 #guard run "volatile long long x = 7; int main(void) { return x; }\n" == "7"
 #guard run "volatile long long x = 7; int main(void) { return x; }\n" Target.rv32 == "wide"
 -- outside the fragment
-#guard run "int main(void) { extern int x; return 0; }\n" == "outside"
+#guard run "int main(void) { register int a[2]; return 0; }\n" == "outside"
 
 end SurfaceTests

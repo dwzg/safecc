@@ -592,6 +592,8 @@ def packable (tu : TransUnit) (f : String) : Option (List Param) := do
       else .call (.ident g) as
     | e => e)
   if k > 8 && names.all (·.isSome) && names.Nodup && simple &&
+      -- `__counted_by` names a parameter of the function (`Elab.stripCount`)
+      !tu.any (fun e => e.name? == some f && kwTree "__counted_by" treeFuel e.tree) &&
       -- each declaration has a prototype with as many parameters
       tu.all (fun e => if e.name? == some f then (e.paramsOf f).any (·.length == k) else true) &&
       -- the identifiers mean the same in each function
