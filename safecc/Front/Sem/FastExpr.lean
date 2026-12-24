@@ -1217,13 +1217,13 @@ def lstores : List CType → List Pointer → List SV → FMem → Except UB FMe
 def lleavesS (p : Pointer) : List LLeaf → FMem → Except Err FMem
   | [], m => .ok m
   | l :: ls, m => do
-    if l.pk.isNone && l.cv.isNone && trNone dm l.ty l.e then throw .room
+    if l.pk.isNone && l.cv.isNone && trNone dm σ l.ty l.e then throw .room
     let m ← lleaves dm (σ.trAt dm l.ty l.e) callF p [l] m
     lleavesS p ls m
 
 /-- `Sem.linitS`, on an `FMem`. -/
 def linitS (m : FMem) (t : CType) (p : Pointer) : Ast.Init → Except Err FMem
-  | .expr e => if trNone dm t e then throw .room else linit dm (σ.trAt dm t e) callF m t p e
+  | .expr e => if trNone dm σ t e then throw .room else linit dm (σ.trAt dm t e) callF m t p e
   | .list items b =>
     match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
     | some ls0 => do

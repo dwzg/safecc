@@ -1802,7 +1802,7 @@ integer type, for one, as it is: the store converts it (§6.3.1.3). Another
 gives no `long double` here. -/
 def lcinit (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (t : CType)
     (e : Ast.Expr) : Option LCV :=
-  match trCst dm t e, fcValG dm true e with
+  match trCst dm σ.ecs t e, fcValG dm true σ.ecs e with
   | some c', some c => some (if fltConv t c.ty then c'.lcv else c.lcv)
   | _, _ =>
     if t = .float .longDouble then none
@@ -2171,19 +2171,20 @@ object of type `t` with static storage duration (§6.7.9p4): one that is built
 from constants is computed at translation (`trCst`). Another, an address
 constant (§6.6p9), has no operation on a floating type but on such constants
 (`lcrun`). -/
-def PEnv.trAt (σ : PEnv) (t : CType) (e : Ast.Expr) : PEnv := if (trCst dm t e).isSome then σ.atStart else σ
+def PEnv.trAt (σ : PEnv) (t : CType) (e : Ast.Expr) : PEnv := if (trCst dm σ.ecs t e).isSome then σ.atStart else σ
 
 /-- An initializer `e` of an object of type `t` with static storage duration to
 which the semantics gives no value: one of type `long double` that is not built
 from the constants of `trCst`. No unit of the fragment has one (`lcinit`). -/
-def trNone (t : CType) (e : Ast.Expr) : Bool := decide (t = .float .longDouble) && (trCst dm t e).isNone
+def trNone (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
+  decide (t = .float .longDouble) && (trCst dm σ.ecs t e).isNone
 
 /-- `lleaves` for an object with static storage duration: each expression in
 the scope `PEnv.trAt`. -/
 def lleavesS (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
   | [], m => .ok m
   | l :: ls, m => do
-    if l.pk.isNone && l.cv.isNone && trNone dm l.ty l.e then throw .room
+    if l.pk.isNone && l.cv.isNone && trNone dm σ l.ty l.e then throw .room
     let m ← lleaves dm (σ.trAt dm l.ty l.e) p [l] m
     lleavesS σ p ls m
 
@@ -2192,7 +2193,7 @@ at `p` with the initializer `i`, before the program starts (§5.1.2p1): as
 `linitI`, but that its expressions are constant expressions (§6.7.9p4), computed
 at translation (`PEnv.trAt`). -/
 def linitS (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
-  | .expr e => if trNone dm t e then throw .room else linit dm (σ.trAt dm t e) m t p e
+  | .expr e => if trNone dm σ t e then throw .room else linit dm (σ.trAt dm t e) m t p e
   | .list items b =>
     match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
     | some ls0 => do

@@ -262,6 +262,12 @@ def err {α : Type} (msg : String) : E α := do
 def lookupId (x : String) : E (Option Binding) := do
   return (← get).ids.findSome? (·.lookup x)
 
+/-- The enumeration constants in scope (§6.4.4.3p2), with their values. -/
+def St.ecs (s : St) (x : String) : Option Int :=
+  match (s.ids.findSome? (·.lookup x) : Option Binding) with
+  | some (.enumConst v) => some v
+  | _ => none
+
 def lookupTag (x : String) : E (Option TagInfo) := do
   return (← get).tags.findSome? (·.lookup x)
 

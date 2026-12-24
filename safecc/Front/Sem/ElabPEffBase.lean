@@ -5765,12 +5765,24 @@ def NoStore (dm : DataModel) (ld : Bool) (st : FpStore) : Prop :=
 theorem noStore_cst (st : FpStore) : NoStore dm false (cstStore dm st) :=
   fun m h hx => cstStore_nld h (hx rfl) m
 
+/-- The scope `σ` is one where `fcValG dm ld ec` gives the values of
+expressions: that of an expression in a program that runs, without an
+enumeration constant (`fcVal`), or that of an initializer that is computed
+before the program starts, whose operations use no storage (`PEnv.atStart`). -/
+structure CstAt (σ : PEnv) (ld : Bool) (ec : String → Option Int) : Prop where
+  enum : ∀ x v, ec x = some v → σ.ids x = some (.enumC v)
+  start : ld = true → ∀ o m, σ.fst o m = some []
+  run : ld = false → ec = fun _ => none
+
+theorem CstAt.ofRun (σ : PEnv) : CstAt σ false (fun _ => none) := ⟨nofun, nofun, fun _ => rfl⟩
+
 /-- The storage of the operations on an expression built from constants, where
 those of type `long double` count only if none is used (`PEnv.atStart`). -/
-theorem noStore_fpAt {ld : Bool} (hσ : ld = true → ∀ o m, σ.fst o m = some []) {e : Ast.Expr} {c : CstV}
-    (h : fcValG dm ld e = some c) : NoStore dm ld (σ.fpAt dm e).fst := by
+theorem noStore_fpAt {ld : Bool} {ec : String → Option Int} (hσ : CstAt σ ld ec) {e : Ast.Expr} {c : CstV}
+    (h : fcValG dm ld ec e = some c) : NoStore dm ld (σ.fpAt dm e).fst := by
   cases ld with
   | false =>
+    rw [hσ.run rfl] at h
     rw [show (σ.fpAt dm e).fst = cstStore dm σ.fst by simp [PEnv.fpAt, fcVal, h]]
     exact noStore_cst _
   | true =>
@@ -5780,9 +5792,9 @@ theorem noStore_fpAt {ld : Bool} (hσ : ld = true → ∀ o m, σ.fst o m = some
       split
       · unfold cstStore
         split
-        · exact hσ rfl _ _
+        · exact hσ.start rfl _ _
         · rfl
-      · exact hσ rfl _ _
+      · exact hσ.start rfl _ _
     simp only [fpRun, hv, this, leave_nil]
 
 /-- The conversion of a constant. -/
@@ -5948,8 +5960,9 @@ theorem castRun_nf {tn : Ast.TypeName} {e : Ast.Expr} {t vt : CType} (hl : ltyNa
 gives** (`fcValG`, §6.6p2): the type and the value of the expression, which
 changes nothing. With constants of type `long double` (`ld`) this is so where
 the operations use no storage. -/
-theorem fcValG_run (hs : PSane dm) {ld : Bool} (hσ : ld = true → ∀ o m, σ.fst o m = some []) :
-    ∀ (e : Ast.Expr) {c : CstV}, fcValG dm ld e = some c →
+theorem fcValG_run (hs : PSane dm) {ld : Bool} {ec : String → Option Int}
+    (hσ : CstAt σ ld ec) :
+    ∀ (e : Ast.Expr) {c : CstV}, fcValG dm ld ec e = some c →
     qty dm σ e = some (.rv c.ty) ∧ c.ok dm ∧ ArithTy c.ty ∧ (∀ m, qrun dm σ m e = .ok (c.sv, m, {})) ∧
       (ld = false → c.ty ≠ .float .longDouble)
   | .const (.int v k), c, h | .const (.char v k), c, h => by
@@ -5972,7 +5985,7 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} (hσ : ld = true → ∀ o m, σ.
     | longDouble =>
       have hl : ld = true := by cases ld <;> simp_all
       exact qbind_ok.2 ⟨(.flt .longDouble b, m), runOp_ok.2 ⟨.flt .longDouble b, by
-        simp only [fpRun, FOp.val, hσ hl, leave_nil], rfl⟩, rfl⟩
+        simp only [fpRun, FOp.val, hσ.start hl, leave_nil], rfl⟩, rfl⟩
     | _ => rfl
   | .const (.kw _), _, h | .const (.ident _), _, h | .const (.str ..), _, h | .const (.punct _), _, h => by
     simp [fcValG] at h
@@ -6035,7 +6048,36 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} (hσ : ld = true → ∀ o m, σ.
           simp only [qrun, show ("+" : String) ≠ "&" by decide, h1, fltOf, CstV.ty, Cl.vt, Option.map_some,
             ↓reduceIte, Option.isSome_some, and_self, show ("+" : String) ≠ "-" by decide, false_and]
           exact h1 ▸ h5 m
-      · cases h
+      · -- `~` and `!` on an integer (§6.5.3.3p4, p5)
+        rename_i hm hp
+        split at h
+        rotate_left
+        · cases h
+        rename_i k x hc0
+        obtain ⟨h1, h2, h3, h4, hn⟩ := fcValG_run hs hσ e hc0
+        have h5 := fun m => qval_rvN h1 (h4 m)
+        split at h
+        · rename_i hop
+          subst hop
+          cases h
+          refine ⟨by simp [qty, h1, CstV.ty, Cl.vt], dm.bnot_inRange _ _ (hs.sane.width _), .inl ⟨_, rfl⟩,
+            fun m => ?_, fun _ => by simp [CstV.ty]⟩
+          simp only [qrun, show ("~" : String) ≠ "&" by decide, h1, fltOf, CstV.ty, Cl.vt, Option.map_some,
+              ↓reduceIte, Option.isSome_none, Bool.false_eq_true, and_false, show ("~" : String) ≠ "!" by decide]
+          refine qmap_of (h1 ▸ h5 m) ?_
+          simp [show ("~" : String) ≠ "*" by decide, show ("~" : String) ≠ "-" by decide, CstV.sv, SV.toInt,
+            kindOfCl, CstV.ty, Cl.vt, pure, Except.pure]
+        · split at h
+          · rename_i hop
+            subst hop
+            cases h
+            refine ⟨by simp [qty, h1, CstV.ty, Cl.vt], inRange_bit hs.sane _, .inl ⟨_, rfl⟩,
+              fun m => ?_, fun _ => by simp [CstV.ty]⟩
+            simp only [qrun, show ("!" : String) ≠ "&" by decide, h1, fltOf, CstV.ty, Cl.vt, Option.map_some,
+                ↓reduceIte, Option.isSome_none, Bool.false_eq_true, and_false, qtest]
+            refine qmap_of (h1 ▸ h5 m) ?_
+            simp [CstV.sv, SV.toInt, pure, Except.pure]
+          · cases h
   | .binary op a b, c, h => by
     have h0 := h
     simp only [fcValG] at h
@@ -6045,7 +6087,42 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} (hσ : ld = true → ∀ o m, σ.
     rotate_left
     · -- a comparison (§6.5.8, §6.5.9)
       rename_i x y hop hx hy
-      obtain ⟨cop, hcop, h⟩ := Option.bind_eq_some_iff.1 h
+      rcases hcop : cstCmp op with _ | cop <;> simp only [hcop] at h
+      · -- `&&` and `||` on integers (§6.5.13, §6.5.14)
+        obtain ⟨a1, a2, a3, a4, an⟩ := fcValG_run hs hσ a hx
+        obtain ⟨b1, b2, b3, b4, bn⟩ := fcValG_run hs hσ b hy
+        have a5 := fun m => qval_rvN a1 (a4 m)
+        have b5 := fun m => qval_rvN b1 (b4 m)
+        cases x with
+        | flt => cases h
+        | int ka xa =>
+        cases y with
+        | flt => cases h
+        | int kb xb =>
+        cases h
+        simp only [a1, b1, CstV.ty, CstV.sv] at a5 b5
+        have hl : op = .land ∨ op = .lor := by cases op <;> simp_all [cstOp, cstCmp]
+        refine ⟨?_, inRange_bit hs.sane _, .inl ⟨_, rfl⟩, fun m => ?_, fun _ => by simp [CstV.ty]⟩
+        · rcases hl with rfl | rfl <;> simp [qty, a1, b1, CstV.ty, Cl.vt, testTy]
+        · have hb : ∀ {w : SV}, .int (bit (xb != 0)) = w →
+              qseq {} (qmap (qtest dm σ.fst (some (.rv (.int kb))) fun m => qrun dm σ m b >>= qconvN dm σ (some (.rv (.int kb))))
+                fun _ vb => pure (.int (bit (vb.toInt != 0)))) m = .ok (w, m, {}) := by
+            rintro w rfl
+            exact qseq_const (qmap_const (v := .int xb)
+              (by simpa only [qtest, Option.map_some, Cl.vt] using b5 m) (by simp [SV.toInt, pure, Except.pure]))
+          rcases hl with rfl | rfl
+          · simp only [qrun, a1, b1, CstV.ty, CstV.sv, ↓reduceIte]
+            refine qbind_ok.2 ⟨(.int xa, m, {}), by simpa only [qtest, Option.map_some, Cl.vt] using a5 m, ?_⟩
+            by_cases hx0 : xa = 0
+            · simp [hx0, SV.toInt, bit, BFoot.settle, pure, Except.pure]
+            · simp only [SV.toInt, beq_iff_eq, hx0, ↓reduceIte]
+              exact hb (by rw [show (xa != 0) = true by simpa using hx0, Bool.true_and])
+          · simp only [qrun, a1, b1, CstV.ty, CstV.sv, reduceCtorEq, ↓reduceIte]
+            refine qbind_ok.2 ⟨(.int xa, m, {}), by simpa only [qtest, Option.map_some, Cl.vt] using a5 m, ?_⟩
+            by_cases hx0 : xa = 0
+            · simp only [SV.toInt, beq_iff_eq, hx0, ↓reduceIte]
+              exact hb (by simp)
+            · simp [hx0, SV.toInt, bit, BFoot.settle, pure, Except.pure]
       rw [cstOp_eq] at hop
       rw [cstCmp_eq] at hcop
       obtain ⟨a1, a2, a3, a4, an⟩ := fcValG_run hs hσ a hx
@@ -6369,7 +6446,35 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} (hσ : ld = true → ∀ o m, σ.
       · simp only [hx, Bool.false_eq_true, ↓reduceIte]
         refine qseq_const (qmap_const (b5 m) ?_)
         simp [kindOfCl, a1, b1, Cl.vt, CstV.ty, CstV.sv, SV.toInt, pure, Except.pure]
-  | .ident _, _, h | .string _, _, h | .sizeofE _, _, h | .sizeofT _, _, h | .alignofT _, _, h
+  | .ident x, c, h => by
+    simp only [fcValG] at h
+    split at h
+    · cases h
+    rename_i hres
+    obtain ⟨v, hv, h⟩ := Option.bind_eq_some_iff.1 h
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨hr, rfl⟩ := h
+    exact ⟨by simp [qty, hres, hσ.enum x v hv, hr, CstV.ty], hr, .inl ⟨_, rfl⟩,
+      fun m => by simp only [qrun, hres, hσ.enum x v hv]; rfl, fun _ => by simp [CstV.ty]⟩
+  | .sizeofT tn, c, h => by
+    simp only [fcValG] at h
+    split at h
+    rotate_left
+    · cases h
+    rename_i t hk
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨hr, rfl⟩ := h
+    obtain ⟨hl, hta⟩ := castNum_ty (st := σ.stags) (td := σ.tds) hk
+    have hz : szVal dm σ.tags false t = some (numSize dm t) := by
+      have : sizeAlign dm σ.tags t = some (numSize dm t, numSize dm t) := by
+        rcases hta with ⟨k, rfl⟩ | ⟨k, rfl, -⟩
+        · rfl
+        · exact sizeAlign_flt dm σ.tags k
+      simp only [szVal, this, Option.bind_some, Bool.false_eq_true, ↓reduceIte]
+      exact if_pos hr
+    exact ⟨by simp only [qty, hl, szCl, hz]; rfl, hr, .inl ⟨_, rfl⟩,
+      fun m => by simp only [qrun, hl, Option.map_some, szNum, hz]; rfl, fun _ => by simp [CstV.ty]⟩
+  | .string _, _, h | .sizeofE _, _, h | .alignofT _, _, h
   | .index .., _, h | .call .., _, h | .member .., _, h | .postfix .., _, h | .prefix .., _, h
   | .assign .., _, h | .comma .., _, h | .trailing .., _, h | .compound .., _, h | .generic .., _, h => by
     simp [fcValG] at h
@@ -6377,7 +6482,7 @@ theorem fcValG_run (hs : PSane dm) {ld : Bool} (hσ : ld = true → ∀ o m, σ.
 theorem fcVal_run (hs : PSane dm) (e : Ast.Expr) {c : CstV} (h : fcVal dm e = some c) :
     qty dm σ e = some (.rv c.ty) ∧ c.ok dm ∧ ArithTy c.ty ∧ (∀ m, qrun dm σ m e = .ok (c.sv, m, {})) ∧
       c.ty ≠ .float .longDouble :=
-  let ⟨h1, h2, h3, h4, h5⟩ := fcValG_run hs (fun h => by cases h) e h
+  let ⟨h1, h2, h3, h4, h5⟩ := fcValG_run hs (.ofRun σ) e h
   ⟨h1, h2, h3, h4, h5 rfl⟩
 
 /-- The value of an operand that is a constant (`CstOf`). -/
@@ -6553,7 +6658,7 @@ theorem fpBinary_ok (hs : PSane dm) (hc : ctx.dm = dm) {a b : Ast.Expr} {ca cb c
     have e : fcVal dm (.binary op a b) =
         (fcVal dm a).bind fun x => (fcVal dm b).bind fun y => x.arith dm aop y := by
       simp only [fcVal, fcValG, cstOp_eq, hop]
-      cases fcValG dm false a <;> cases fcValG dm false b <;> rfl
+      cases fcValG dm false (fun _ => none) a <;> cases fcValG dm false (fun _ => none) b <;> rfl
     rwa [e] at this
   rcases hB : Elab.cmpOp op with _ | cop <;> simp only [hB] at he
   rotate_left
@@ -6573,7 +6678,7 @@ theorem fpBinary_ok (hs : PSane dm) (hc : ctx.dm = dm) {a b : Ast.Expr} {ca cb c
     have e : fcVal dm (.binary op a b) =
         (fcVal dm a).bind fun x => (fcVal dm b).bind fun y => x.cmp dm cop y := by
       simp only [fcVal, fcValG, cstOp_eq, hop, cstCmp_eq, hcm]
-      cases fcValG dm false a <;> cases fcValG dm false b <;> rfl
+      cases fcValG dm false (fun _ => none) a <;> cases fcValG dm false (fun _ => none) b <;> rfl
     rwa [e] at this
   · exact absurd he err_ok
 

@@ -133,7 +133,8 @@ The semantics says which operations those are; the choice is the
 implementation's (§6.6p5). They are those of the expressions built from
 constants alone: integer, character and floating constants, parentheses,
 unary `+` and `-`, the binary arithmetic operators and the comparisons,
-`?:` with a first operand of integer type, casts to arithmetic
+`~`, `!`, `&&` and `||` on integers,
+`?:` with a first operand of integer type, `sizeof` of and casts to arithmetic
 types named by keywords, and a conversion of such an expression as if by assignment
 (`fcVal`, `safecc.Front.Sem.Cst`, a function on the source without a
 scope). The elaborator uses the same function (`EV.src`), and `fcVal_run`
@@ -263,7 +264,15 @@ object. The elaborator writes the items of that value (`Leaf.cst`,
 `cstItems`; a `long double` is two integers), the semantics evaluates the
 expression in a scope whose operations use no storage (`PEnv.trAt`), and
 `fcValG_run` proves that this gives the same value. Another initializer, as an
-address constant, is folded as before.
+address constant, is folded as before. The enumeration constants in scope are
+the elaborator's on one side (`Elab.St.ecs`) and those of `σ` on the other
+(`PEnv.ecs`); `fcValG_ecs` proves that this makes no difference for an
+expression of the fragment.
+
+An expression that a program evaluates when it runs has no need for them:
+there `N * 1.5`, with `N` an enumeration constant, is a call like any other
+operation, on both sides. So `fcVal`, which decides what the elaborator folds,
+needs no scope.
 
 ## What the fragment will cover
 
@@ -293,8 +302,9 @@ and `volatile` floating objects.
 | `SV.flt`: objects, constants, loads, stores, assignment, parameters, results, initializers, where no conversion is needed | done |
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
-| Constant expressions computed at translation (`fcVal`), in static initializers too | done for constants with the arithmetic operators, the comparisons, `?:` and casts to arithmetic types named by keywords; the operand of the outermost casts of an initializer may be one, so that these may use typedef names |
+| Constant expressions computed at translation (`fcVal`, `trCst`), in static initializers too | done for constants with the unary, arithmetic, bitwise and logical operators, the comparisons, `?:`, `sizeof` of and casts to arithmetic types named by keywords; in static initializers also enumeration constants and `long double`, and the operand of the outermost casts may be such an expression, so that these may use typedef names |
 | Compound assignment, `++` and `--`, prefix and postfix, in the three types | done, but where both the lvalue and the right operand have a call or an assignment, for a bit-field, and for a volatile floating object |
-| Constant expressions with enumeration constants, `sizeof`, `!`, `&&` or `\|\|`, and a floating operand | open |
+| Floating constants as operands of casts in integer constant expressions (§6.6p6, `fltImm`) | done, but for a `long double` |
+| In a static initializer that has a floating operation: `sizeof` of an expression, and a cast in an operand to a type that a typedef name names | open |
 | `long double`: objects, members, elements, parameters, results, constants, operators, conditions, casts, conversions as if by assignment, initializers, automatic and static | done |
 | Arguments of type `long double` for `...` | open |

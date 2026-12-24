@@ -43,7 +43,8 @@ structure Leaf where
 /-- The constant that the leaf gives its scalar in an object with static
 storage duration, if its expression is built from constants (`Sem.trCst`,
 §6.6p2, §6.7.9p4). -/
-def Leaf.cst (dm : DataModel) (l : Leaf) : Option Sem.CstV := l.src.bind (Sem.trCst dm l.ty)
+def Leaf.cst (dm : DataModel) (ec : String → Option Int) (l : Leaf) : Option Sem.CstV :=
+  l.src.bind (Sem.trCst dm ec l.ty)
 
 /-- The items of a constant at the offset `off` (§6.7.9p4): of a floating
 value, the integer of its encoding (`Fp`), and of a `long double` its two
@@ -363,6 +364,8 @@ have values (`staticItems`), and the completed type. -/
 def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitItem × CType) := do
   let (leaves, _) ← resolveUnions leaves
   let dm := (← get).dm
+  let s ← get
+  let ec := s.ecs
   let mut items : List InitItem := []
   -- the bytes that hold bit-fields: by offset, their value
   let mut bytes : List (Nat × Nat) := []
@@ -384,7 +387,7 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
       err "the initializer of an object with static storage duration is not a constant \
         expression (C17 6.7.9p4)"
     | none, _, _ => pure ()
-    if let some c := l.cst dm then
+    if let some c := l.cst dm ec then
       items := items ++ cstItems l.off c
       continue
     match l.ty, ← cval l.val with

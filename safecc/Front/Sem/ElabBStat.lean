@@ -68,7 +68,7 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
     obtain ⟨-, rfl⟩ := hc
     rw [hl2 l hl'] at h
     dsimp only at h
-    rcases hcst : l.cst s.dm with _ | c <;> simp only [hcst] at h
+    rcases hcst : l.cst s.dm s.ecs with _ | c <;> simp only [hcst] at h
     rotate_left
     · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       exact ⟨refs, h.2.symm⟩

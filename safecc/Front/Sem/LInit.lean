@@ -590,7 +590,7 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
       rename_i hnt
       refine ⟨c'.sv, ?_, by cases c' <;> rfl⟩
       rw [qrun_cast, castRun_flt hl (by rw [h1]; rfl) hft]
-      exact (fpConv_const hs (noStore_fpAt (ld := false) (fun h => by cases h) hc) (fun _ => hnt) hft (qnum_of (qval_rv h1 (h4 m)) c.sv_num) hc').1
+      exact (fpConv_const hs (noStore_fpAt (.ofRun σ) hc) (fun _ => hnt) hft (qnum_of (qval_rv h1 (h4 m)) c.sv_num) hc').1
     rename_i hfc
     have hrun : qrun dm σ m (.cast tn e) = castRun dm σ tn (qty dm σ e)
         (fun m => qrun dm σ m e >>= qconv dm σ (qty dm σ e)) m := by
@@ -1186,8 +1186,8 @@ theorem lcinit_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf 
   · rename_i hn
     split at h
     · cases h
-    have hcn : trCst dm t e = none := by
-      rcases h1 : trCst dm t e with _ | c'
+    have hcn : trCst dm σ.ecs t e = none := by
+      rcases h1 : trCst dm σ.ecs t e with _ | c'
       · rfl
       · obtain ⟨c0, h0, -⟩ := Option.bind_eq_some_iff.1 h1
         exact (hn _ _ h1 h0).elim
@@ -1196,7 +1196,7 @@ theorem lcinit_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf 
 
 /-- `linitN` accepts no initializer that has no value (`trNone`). -/
 theorem lcinit_trNone {t : CType} {e : Ast.Expr} {w : LCV} (h : lcinit dm ptrs tab σ t e = some w) :
-    trNone dm t e = false := by
+    trNone dm σ t e = false := by
   unfold trNone
   by_cases ht : t = .float .longDouble
   · subst ht
@@ -1246,7 +1246,7 @@ theorem lleavesS_prog (hs : PSane dm) (hf : FnsIn fns σ) (nm : String → Optio
     · simp only [hpk, Option.isSome_none, Bool.false_or, Bool.and_eq_true] at hl
       obtain ⟨⟨hbf, hpl⟩, hval⟩ := hl
       rcases hb : l.bf with _ | bf
-      · have hno : (l.cv.isNone && trNone dm l.ty l.e) = false := by
+      · have hno : (l.cv.isNone && trNone dm σ l.ty l.e) = false := by
           rcases hc : l.cv with _ | x
           · simp only [hc, Option.isSome_none, Bool.false_or] at hval
             obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hval
