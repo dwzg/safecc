@@ -320,8 +320,9 @@ makes a difference only for one that a declaration has `inline` for
 register suggests that access to the object be as fast as possible. The extent
 to which such suggestions are effective is implementation-defined" (§6.7.1p6):
 safecc takes no notice of them. All that is left is a constraint: the address of
-such an object is not taken by `&` (§6.5.3.2p1, footnote 124 of §6.7.1). So in a
-function in which no operand of `&` names the object, the specifier says
+such an object is not taken by `&` (§6.5.3.2p1, footnote 124 of §6.7.1), nor by
+the conversion of an array, which is undefined (§6.3.2.1p3). So for an object of
+scalar type in a function in which no operand of `&` names it, the specifier says
 nothing; elsewhere the elaborator checks the
 constraint.
 
@@ -341,20 +342,38 @@ def addrTrees : Nat → Tree → List Tree
         | .node .unaryOperator [.leaf (.punct "&")] => true
         | _ => false) then kids.drop 1 else []) ++ kids.flatMap (addrTrees n)
 
-/-- The declaration specifiers `ss` of the object `x` without `register`,
-where no tree of `ts`, the operands of `&` in the function, names it; those of
-several objects are left as they are. -/
-def dropReg (ts : List Tree) (x : Option String) (ss : List Spec) : List Spec :=
-  match x with
-  | some x => if ss.any Spec.isReg && !ts.any (namesTree x treeFuel) then ss.filter (!·.isReg) else ss
-  | none => ss
+/-- Whether the declaration specifiers `ss` and the declarator, that of a
+parameter with `par`, declare an object of scalar type (§6.2.5p21), where the
+typedef names `tds` name scalar types; a parameter of array type is a pointer
+(§6.7.6.3p7). -/
+def scalarDecl (tds : List String) (par : Bool) (ss : List Spec) : Declarator → Bool
+  | .mk _ (.func (.paren (.mk (_ :: _) (.ident _))) _ _) | .mk _ (.array (.paren (.mk (_ :: _) (.ident _))) _ _)
+  | .mk (_ :: _) (.ident _) => true
+  | .mk [] (.ident _) => ss.all fun
+    | .prim _ | .qual _ | .storage _ | .enumRef _ => true
+    | .typedefName x => tds.contains x
+    | _ => false
+  | .mk _ (.array (.ident _) _ _) => par
+  | _ => false
+
+/-- The typedef names at file scope that name scalar types (`scalarDecl`). -/
+def scalarNames (tu : TransUnit) : List String :=
+  tu.foldl (fun tds e => match e with
+    | .decl _ (.decl (.storage "typedef" :: ss) [⟨d, none⟩]) =>
+      if scalarDecl tds false ss d then d.name?.toList ++ tds else tds
+    | _ => tds) []
+
+/-- The declaration specifiers `ss` of the declarator `d` without `register`,
+where `p` says that it may be left out. -/
+def dropReg (p : List Spec → Declarator → Bool) (ss : List Spec) (d : Declarator) : List Spec :=
+  if ss.any Spec.isReg && p ss d then ss.filter (!·.isReg) else ss
 
 /-- `dropReg` on a declaration in a block, and without `auto`. -/
-def Decl.dropReg (ts : List Tree) : Decl → Decl
+def Decl.dropReg (p : List Spec → Declarator → Bool) : Decl → Decl
   | .decl ss [⟨d, i⟩] =>
-    .decl (Ast.dropReg ts d.name? (ss.filter fun
+    .decl (Ast.dropReg p (ss.filter fun
       | .storage k => k != "auto"
-      | _ => true)) [⟨d, i⟩]
+      | _ => true) d) [⟨d, i⟩]
   | d => d
 
 /-- The declaration `d` in a block of a typedef name `T` for a structure or union
@@ -374,32 +393,32 @@ def tdefItems (l : Nat) (d : Decl) : List BlockItem :=
 
 mutual
 /-- `dropReg` and `tdefItems` on the declarations of a statement. -/
-def Stmt.dropReg (ts : List Tree) : Stmt → Stmt
-  | .labeled l s => .labeled l (s.dropReg ts)
-  | .case e s => .case e (s.dropReg ts)
-  | .default s => .default (s.dropReg ts)
-  | .compound items => .compound (BlockItem.dropReg ts items)
-  | .ifThen c t => .ifThen c (t.dropReg ts)
-  | .ifElse c t e => .ifElse c (t.dropReg ts) (e.dropReg ts)
-  | .switch c s => .switch c (s.dropReg ts)
-  | .while c s => .while c (s.dropReg ts)
-  | .doWhile s c => .doWhile (s.dropReg ts) c
-  | .for i c st s => .for i c st (s.dropReg ts)
-  | .forDecl d c st s => .forDecl (d.dropReg ts) c st (s.dropReg ts)
+def Stmt.dropReg (p : List Spec → Declarator → Bool) : Stmt → Stmt
+  | .labeled l s => .labeled l (s.dropReg p)
+  | .case e s => .case e (s.dropReg p)
+  | .default s => .default (s.dropReg p)
+  | .compound items => .compound (BlockItem.dropReg p items)
+  | .ifThen c t => .ifThen c (t.dropReg p)
+  | .ifElse c t e => .ifElse c (t.dropReg p) (e.dropReg p)
+  | .switch c s => .switch c (s.dropReg p)
+  | .while c s => .while c (s.dropReg p)
+  | .doWhile s c => .doWhile (s.dropReg p) c
+  | .for i c st s => .for i c st (s.dropReg p)
+  | .forDecl d c st s => .forDecl (d.dropReg p) c st (s.dropReg p)
   | s => s
 
-def BlockItem.dropReg (ts : List Tree) : List BlockItem → List BlockItem
+def BlockItem.dropReg (p : List Spec → Declarator → Bool) : List BlockItem → List BlockItem
   | [] => []
-  | .decl l d :: is => tdefItems l (d.dropReg ts) ++ BlockItem.dropReg ts is
-  | .stmt l s :: is => .stmt l (s.dropReg ts) :: BlockItem.dropReg ts is
+  | .decl l d :: is => tdefItems l (d.dropReg p) ++ BlockItem.dropReg p is
+  | .stmt l s :: is => .stmt l (s.dropReg p) :: BlockItem.dropReg p is
 end
 
 /-- The declarator of a function with `dropReg` on its parameters
 (§6.7.6.3p2). -/
-def Declarator.dropReg (ts : List Tree) : Declarator → Declarator
+def Declarator.dropReg (q : List Spec → Declarator → Bool) : Declarator → Declarator
   | .mk ptrs (.func d ps v) =>
     .mk ptrs (.func d (ps.map fun
-      | .mk ss pd => .mk (Ast.dropReg ts pd.name? ss) pd) v)
+      | .mk ss pd => .mk (Ast.dropReg q ss pd) pd) v)
   | d => d
 
 /-- The declaration `e` at file scope of a function, which no definition is,
@@ -419,9 +438,14 @@ def storeUnit (tu : TransUnit) : TransUnit :=
   let inl := tu.any fun e => kwTree "inline" treeFuel e.tree
   tu.map fun
   | .fn l ss d kr body =>
-    let ts := if kwTree "register" treeFuel (ExtDecl.fn l ss d kr body).tree then
-      (BlockItem.trees body).flatMap (addrTrees treeFuel) else []
-    .fn l ss (d.dropReg ts) kr (BlockItem.dropReg ts body)
+    let ts := d.paramTrees ++ BlockItem.trees body
+    let p : Bool → List Spec → Declarator → Bool :=
+      if ts.any (kwTree "register" treeFuel) then
+        let as := ts.flatMap (addrTrees treeFuel)
+        let tds := (scalarNames tu).filter fun x => !ts.any (redeclares false x treeFuel)
+        fun par ss d => scalarDecl tds par ss d && !as.any (namesTree (d.name?.getD "") treeFuel)
+      else fun _ _ _ => false
+    .fn l ss (d.dropReg (p true)) kr (BlockItem.dropReg (p false) body)
   | e => e.dropExtern inl
 
 /-! ## Functions with more than eight parameters

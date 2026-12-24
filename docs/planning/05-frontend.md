@@ -345,7 +345,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - `hoistUnit`: declarations with `extern` and of functions in a block
        go to file scope, if the identifier means nothing else in the
        function (§6.2.2p4, p5).
-     - `storeUnit`: `register` where no `&` names the object, `auto`, and
+     - `storeUnit`: `register` of a scalar object that no `&` names, `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
        type that a typedef in a block defines is declared before it.
      - `packUnit`: the parameters after the seventh of a `static` function
