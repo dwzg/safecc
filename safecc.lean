@@ -135,6 +135,7 @@ import safecc.Front.Elab.Basic
 import safecc.Front.Elab.Conv
 import safecc.Front.Elab.Init
 import safecc.Front.Elab.Expr
+import safecc.Front.Elab.FastInit
 import safecc.Front.Elab.Stmt
 import safecc.Front.Elab.Link
 import safecc.Front.Sem.Int
