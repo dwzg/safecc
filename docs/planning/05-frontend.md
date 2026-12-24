@@ -452,12 +452,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      scopes are unchanged. It holds for any data model whose types have
      a byte at least and whose promotions keep values (`Sane`), which
      both targets' have (`sane_lp64`, `sane_ilp32`).
-     It asks that no object in scope has a character type
-     (`Agrees.nochar`), as do the second, third and fourth fragments: such
-     an object may hold a byte of a pointer or an indeterminate one, which
-     its value carries (`03-semantics.md`, "Values that carry a byte"), and
-     a value of these fragments is a number. The fragments from pointers on
-     have such objects and such values.
+     The memory is any in which the objects of character type in scope
+     hold numbers (`Plain`), and no byte of a pointer or copy of an
+     indeterminate byte, which a value would carry (`03-semantics.md`,
+     "Values that carry a byte"). It is so for the second, third and fourth
+     fragments too, whose evaluations and executions keep it (`run_plain`,
+     `Exec.plain`). From pointers on there are such values.
      The second fragment is the assignments to an object of integer type
      that is named by an identifier, `=` and the compound assignments,
      whose right operand is of the first fragment, and `++` and `--` on

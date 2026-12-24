@@ -248,7 +248,7 @@ theorem stepP_cond {cc ca cb : Expr} {c a b : Ast.Expr} (hq : (qty dm σ (.cond 
 
 theorem agreeP_null : AgreeP dm ctx env .skip (PExec dm σ · (.expr none)) where
   fwd m r hm hr _ := by cases hr; exact ⟨hm, 1, exec_skip 0 m⟩
-  tame := (agree_skip (ctx := ctx) (env := env)).tame
+  tame := tame_skip
 
 theorem agreeP_break : AgreeP dm ctx env .break (PExec dm σ · .break) where
   fwd m r hm hr _ := by cases hr; exact ⟨hm, 1, exec_break 0 m⟩
@@ -325,13 +325,13 @@ theorem agreeP_ifThen {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : Ast.Stmt}
       obtain ⟨hr, g, hg⟩ := ht.fwd _ r hsm h hf
       have hcc := hN (max N g) (Nat.le_max_left _ _)
       refine ⟨hr, max N g + 1, ?_⟩
-      rw [exec_ite' _ _ _ _ _ (ht.tame _) ((agree_skip (ctx := ctx) (env := env)).tame _), hcc]
+      rw [exec_ite' _ _ _ _ _ (ht.tame _) (tame_skip _), hcc]
       simp only [show (_ != (0 : Int)) = true by simpa using hx, ↓reduceIte]
       exact exec_up hg (ne_unseq hf) (Nat.le_max_right _ _)
     | ifThenF hv =>
       obtain ⟨hsm, N, hN⟩ := hc m hm _ _ hv
       refine ⟨hsm, N + 1 + 1, ?_⟩
-      rw [exec_ite' _ _ _ _ _ (ht.tame _) ((agree_skip (ctx := ctx) (env := env)).tame _),
+      rw [exec_ite' _ _ _ _ _ (ht.tame _) (tame_skip _),
         hN (N + 1) (by omega)]
       exact exec_skip _ _
     | ifThenErr hv => rw [ofErr_failed] at hf; cases hf
@@ -339,11 +339,11 @@ theorem agreeP_ifThen {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : Ast.Stmt}
     cases f with
     | zero => exact tame_zero _ _
     | succ g =>
-      rw [exec_ite' _ _ _ _ _ (ht.tame _) ((agree_skip (ctx := ctx) (env := env)).tame _)]
+      rw [exec_ite' _ _ _ _ _ (ht.tame _) (tame_skip _)]
       rcases ccond ctx env g (some ce) m with x | ⟨b, m1⟩
       · exact tame_error _
       · cases b
-        · exact (agree_skip (ctx := ctx) (env := env)).tame g m1
+        · exact tame_skip g m1
         · exact ht.tame g m1
 
 theorem agreeP_block {cs : Stmt} {items : List Ast.BlockItem}
@@ -354,7 +354,7 @@ theorem agreeP_block {cs : Stmt} {items : List Ast.BlockItem}
 
 theorem agreeP_items_nil : AgreeP dm ctx env .skip (PExecItems dm σ · []) where
   fwd m r hm hr _ := by cases hr; exact ⟨hm, 1, exec_skip 0 m⟩
-  tame := (agree_skip (ctx := ctx) (env := env)).tame
+  tame := tame_skip
 
 theorem agreeP_items_one {cs : Stmt} {l : Nat} {st : Ast.Stmt}
     (h : AgreeP dm ctx env cs (PExec dm σ · st)) :

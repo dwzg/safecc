@@ -7,7 +7,8 @@ import safecc.Front.Sem.ElabAssign
 
 The theorem (`elab_eff`): for an expression of the fourth fragment
 (`safecc.Front.Sem.Effect`), the core expression the elaborator gives
-evaluates, in the core interpreter, in any memory, to the value and the
+evaluates, in the core interpreter, in any memory whose objects of character
+type in scope hold numbers (`Plain`), which it keeps so, to the value and the
 memory `run` gives, or stops with the same undefined behaviour, wherever
 `run` does not find unsequenced accesses. Where it does, the behaviour
 is undefined (§6.5p2), and nothing is claimed.
@@ -17,7 +18,7 @@ namespace safecc.Front.Sem
 
 open safecc.C safecc.C.Interp safecc.Front.Elab
 
-variable {dm : DataModel} {σ : Denv}
+variable {dm : DataModel} {σ : Denv} {P : Mem → Prop}
 
 /-- The core result `c` is what the surface result `r` says: the value
 at kind `k` and the memory, or the same undefined behaviour; anything
@@ -28,17 +29,30 @@ def coreE (k : IntKind) : Except Err (Int × Mem × Foot) → Except Stop (Value
   | .error .unseq, _ | .error .room, _ => True
 
 /-- The core expression `ce` evaluates, with enough fuel, in every
-memory, as `r` says (`coreE`). -/
-def EvE (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (k : IntKind)
+memory of which `P` holds, as `r` says (`coreE`), and keeps `P`. -/
+def EvE (P : Mem → Prop) (ctx : Ctx Stmt) (env : C.Env) (ce : Expr) (k : IntKind)
     (r : Mem → Except Err (Int × Mem × Foot)) : Prop :=
-  ∃ N, ∀ f, N ≤ f → ∀ m, coreE k (r m) (evalRv ctx env f ce m)
+  (∃ N, ∀ f, N ≤ f → ∀ m, P m → coreE k (r m) (evalRv ctx env f ce m)) ∧
+    ∀ m, P m → ∀ x m' fp, r m = .ok (x, m', fp) → P m'
 
 variable {ctx : Ctx Stmt} {env : C.Env}
 
+theorem lift_ok {α : Type} {x : Except UB α} {a : α} (h : lift x = .ok a) : x = .ok a := by
+  cases x <;> simp_all [lift, Except.mapError]
+
 theorem EvE.congr {ce : Expr} {k : IntKind} {r r' : Mem → Except Err (Int × Mem × Foot)}
-    (h : EvE ctx env ce k r) (he : ∀ m, r m = r' m) : EvE ctx env ce k r' := by
-  obtain ⟨N, hN⟩ := h
-  exact ⟨N, fun f hf m => by rw [← he m]; exact hN f hf m⟩
+    (h : EvE P ctx env ce k r) (he : ∀ m, r m = r' m) : EvE P ctx env ce k r' := by
+  obtain ⟨⟨N, hN⟩, hk⟩ := h
+  exact ⟨⟨N, fun f hf m pm => by rw [← he m]; exact hN f hf m pm⟩,
+    fun m pm x m' fp hr => hk m pm x m' fp (by rw [he m]; exact hr)⟩
+
+/-- What a composite evaluation leaves is what its last part leaves. -/
+macro "keep!" h:ident : tactic => `(tactic| (
+  try simp only [pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at $h:ident
+  repeat' split at $h:ident
+  all_goals first
+    | (cases $h:ident; assumption)
+    | (cases $h:ident; done)))
 
 /-- What `coreE` says of a core result, by the surface result. -/
 theorem coreE_ok {k : IntKind} {x : Int} {m' : Mem} {fp : Foot} {c : Except Stop (Value × Mem)}
@@ -61,25 +75,36 @@ macro "ee_simp" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
 
 theorem EvE.binop {op : DataModel.ArithOp} {k k2 : IntKind} {e1 e2 : Expr}
     {r1 r2 : Mem → Except Err (Int × Mem × Foot)} (hc : ctx.dm = dm)
-    (h1 : EvE ctx env e1 k r1) (h2 : EvE ctx env e2 k2 r2) (hk : op.isShift = false → k2 = k) :
-    EvE ctx env (.binop op k e1 e2) k (fun m => do
+    (h1 : EvE P ctx env e1 k r1) (h2 : EvE P ctx env e2 k2 r2) (hk : op.isShift = false → k2 = k) :
+    EvE P ctx env (.binop op k e1 e2) k (fun m => do
       let (x, m1, fa) ← r1 m
       let (y, m2, fb) ← r2 m1
       if fa.clash fb then throw .unseq
       let v ← lift (dm.arith op k x y)
       pure (v, m2, fa.union fb)) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N1, hN1⟩, q1⟩ := h1
+  obtain ⟨⟨N2, hN2⟩, q2⟩ := h2
+  refine ⟨⟨max N1 N2 + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r1 m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    have p2 := q2 m1 p1
+    simp only [hr1] at hx
+    rcases hr2 : r2 m1 with e | ⟨z, m2, fb⟩
+    · simp only [hr2] at hx; keep! hx
+    have p2 := p2 _ _ _ hr2
+    simp only [hr2] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN1 f (by omega) m
+  have e1 := hN1 f (by omega) m pm
   rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
   · ee_simp
   · ee_simp
   · rw [hr1] at e1
-    have e2 := hN2 f (by omega) m1
+    have e2 := hN2 f (by omega) m1 (q1 m pm _ _ _ hr1)
     rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.asIntOf]
     · ee_simp
@@ -96,32 +121,42 @@ theorem EvE.binop {op : DataModel.ArithOp} {k k2 : IntKind} {e1 e2 : Expr}
       · ee_simp
 
 theorem EvE.const (hc : ctx.dm = dm) {k : IntKind} {v : Int} (h : dm.inRange k v) :
-    EvE ctx env (.intConst k v) k (fun m => .ok (v, m, {})) := by
-  refine ⟨1, fun f hf m => ?_⟩
+    EvE P ctx env (.intConst k v) k (fun m => .ok (v, m, {})) := by
+  refine ⟨⟨1, fun f hf m _ => ?_⟩, fun m pm x m' fp hx => by cases hx; exact pm⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   simp [act, Interp.constVal, hc, h, coreE, pure, StateT.pure, Except.pure]
 
-theorem EvE.load (hc : ctx.dm = dm) {k : IntKind} (hck : k.isChar = false) {c : Ident} {p : Pointer}
+theorem EvE.load (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {p : Pointer}
+    (hP : ∀ m, P m → ∀ bs, m.loadBytes p (dm.sizeOf k) (dm.sizeOf k) = .ok bs →
+      decodeIntVal dm k bs = .int k <$> Mem.decodeInt dm k bs)
     (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) :
-    EvE ctx env (.load (.int k) (.var c)) k (fun m => do
+    EvE P ctx env (.load (.int k) (.var c)) k (fun m => do
       let v ← lift (readInt dm m k p)
       pure (v, m, { rd := [p] })) := by
-  obtain ⟨N, hN⟩ := Ev.load (env := env) hc hck hl
-  refine ⟨N, fun f hf m => ?_⟩
-  rw [hN f hf m]
+  obtain ⟨N, hN⟩ := Ev.load (env := env) hc hP hl
+  refine ⟨⟨N, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    obtain ⟨_, -, hx⟩ := bind_ok.1 hx
+    cases hx; exact pm⟩
+  rw [hN f hf m pm]
   cases h : readInt dm m k p <;> ee_simp [coreRes]
 
 theorem EvE.cast (hc : ctx.dm = dm) {ce : Expr} {ka k : IntKind}
-    {r : Mem → Except Err (Int × Mem × Foot)} (h : EvE ctx env ce ka r) (src : CType) :
-    EvE ctx env (.cast src (.int k) ce) k (fun m => do
+    {r : Mem → Except Err (Int × Mem × Foot)} (h : EvE P ctx env ce ka r) (src : CType) :
+    EvE P ctx env (.cast src (.int k) ce) k (fun m => do
       let (x, m1, fe) ← r m
       pure (dm.convert k x, m1, fe)) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N, hN⟩, q1⟩ := h
+  refine ⟨⟨N + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    simp only [hr1] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN f (by omega) m
+  have e1 := hN f (by omega) m pm
   rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
   · ee_simp
@@ -129,16 +164,22 @@ theorem EvE.cast (hc : ctx.dm = dm) {ce : Expr} {ka k : IntKind}
   · rw [hr] at e1; ee_simp [coreE_ok e1, Interp.castVal, hc]
 
 theorem EvE.neg {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem × Foot)}
-    (hc : ctx.dm = dm) (h : EvE ctx env ce k r) :
-    EvE ctx env (.unop .neg k ce) k (fun m => do
+    (hc : ctx.dm = dm) (h : EvE P ctx env ce k r) :
+    EvE P ctx env (.unop .neg k ce) k (fun m => do
       let (x, m1, fe) ← r m
       let v ← lift (dm.neg k x)
       pure (v, m1, fe)) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N, hN⟩, q1⟩ := h
+  refine ⟨⟨N + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    simp only [hr1] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN f (by omega) m
+  have e1 := hN f (by omega) m pm
   rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
   · ee_simp
@@ -147,15 +188,21 @@ theorem EvE.neg {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem ×
     cases hx : dm.neg k x <;> ee_simp [coreE_ok e1, Interp.unopVal, Interp.asIntOf, hc]
 
 theorem EvE.bnot {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem × Foot)}
-    (hc : ctx.dm = dm) (h : EvE ctx env ce k r) :
-    EvE ctx env (.unop .bnot k ce) k (fun m => do
+    (hc : ctx.dm = dm) (h : EvE P ctx env ce k r) :
+    EvE P ctx env (.unop .bnot k ce) k (fun m => do
       let (x, m1, fe) ← r m
       pure (dm.bnot k x, m1, fe)) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N, hN⟩, q1⟩ := h
+  refine ⟨⟨N + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    simp only [hr1] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN f (by omega) m
+  have e1 := hN f (by omega) m pm
   rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
   · ee_simp
@@ -163,15 +210,21 @@ theorem EvE.bnot {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem �
   · rw [hr] at e1; ee_simp [coreE_ok e1, Interp.unopVal, Interp.asIntOf, hc]
 
 theorem EvE.lnot {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem × Foot)}
-    (h : EvE ctx env ce k r) :
-    EvE ctx env (.lnot ce) .int (fun m => do
+    (h : EvE P ctx env ce k r) :
+    EvE P ctx env (.lnot ce) .int (fun m => do
       let (x, m1, fe) ← r m
       pure (bit (x == 0), m1, fe)) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N, hN⟩, q1⟩ := h
+  refine ⟨⟨N + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    simp only [hr1] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN f (by omega) m
+  have e1 := hN f (by omega) m pm
   rcases hr : r m with (u | _ | _) | ⟨x, m1, fe⟩
   · rw [hr] at e1; ee_simp [coreE_ub e1]
   · ee_simp
@@ -181,24 +234,35 @@ theorem EvE.lnot {ce : Expr} {k : IntKind} {r : Mem → Except Err (Int × Mem �
 
 theorem EvE.cmp {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr}
     {r1 r2 : Mem → Except Err (Int × Mem × Foot)}
-    (h1 : EvE ctx env e1 k r1) (h2 : EvE ctx env e2 k r2) :
-    EvE ctx env (.cmp op k e1 e2) .int (fun m => do
+    (h1 : EvE P ctx env e1 k r1) (h2 : EvE P ctx env e2 k r2) :
+    EvE P ctx env (.cmp op k e1 e2) .int (fun m => do
       let (x, m1, fa) ← r1 m
       let (y, m2, fb) ← r2 m1
       if fa.clash fb then throw .unseq
       pure (DataModel.cmp op x y, m2, fa.union fb)) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N1, hN1⟩, q1⟩ := h1
+  obtain ⟨⟨N2, hN2⟩, q2⟩ := h2
+  refine ⟨⟨max N1 N2 + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r1 m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    have p2 := q2 m1 p1
+    simp only [hr1] at hx
+    rcases hr2 : r2 m1 with e | ⟨z, m2, fb⟩
+    · simp only [hr2] at hx; keep! hx
+    have p2 := p2 _ _ _ hr2
+    simp only [hr2] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN1 f (by omega) m
+  have e1 := hN1 f (by omega) m pm
   rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
   · ee_simp
   · ee_simp
   · rw [hr1] at e1
-    have e2 := hN2 f (by omega) m1
+    have e2 := hN2 f (by omega) m1 (q1 m pm _ _ _ hr1)
     rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.asIntOf]
     · ee_simp
@@ -209,18 +273,29 @@ theorem EvE.cmp {op : DataModel.CmpOp} {k : IntKind} {e1 e2 : Expr}
       · ee_simp
 
 theorem EvE.logAnd {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (Int × Mem × Foot)}
-    (h1 : EvE ctx env e1 k1 r1) (h2 : EvE ctx env e2 k2 r2) :
-    EvE ctx env (.logAnd e1 e2) .int (fun m => do
+    (h1 : EvE P ctx env e1 k1 r1) (h2 : EvE P ctx env e2 k2 r2) :
+    EvE P ctx env (.logAnd e1 e2) .int (fun m => do
       let (x, m1, fa) ← r1 m
       if x == 0 then pure (0, m1, fa.settle) else do
         let (y, m2, fb) ← r2 m1
         pure (bit (y != 0), m2, fa.seq fb)) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N1, hN1⟩, q1⟩ := h1
+  obtain ⟨⟨N2, hN2⟩, q2⟩ := h2
+  refine ⟨⟨max N1 N2 + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r1 m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    have p2 := q2 m1 p1
+    simp only [hr1] at hx
+    rcases hr2 : r2 m1 with e | ⟨z, m2, fb⟩
+    · simp only [hr2] at hx; keep! hx
+    have p2 := p2 _ _ _ hr2
+    simp only [hr2] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN1 f (by omega) m
+  have e1 := hN1 f (by omega) m pm
   rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
   · ee_simp
@@ -228,7 +303,7 @@ theorem EvE.logAnd {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err 
   · rw [hr1] at e1
     by_cases hx : x = 0
     · ee_simp [coreE_ok e1, Interp.truth, intVal]
-    · have e2 := hN2 f (by omega) m1
+    · have e2 := hN2 f (by omega) m1 (q1 m pm _ _ _ hr1)
       rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
       · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.truth]
       · ee_simp
@@ -237,26 +312,37 @@ theorem EvE.logAnd {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err 
         ee_simp [coreE_ok e1, coreE_ok e2, Interp.truth, Interp.truthVal, intVal, bit]
 
 theorem EvE.logOr {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (Int × Mem × Foot)}
-    (h1 : EvE ctx env e1 k1 r1) (h2 : EvE ctx env e2 k2 r2) :
-    EvE ctx env (.logOr e1 e2) .int (fun m => do
+    (h1 : EvE P ctx env e1 k1 r1) (h2 : EvE P ctx env e2 k2 r2) :
+    EvE P ctx env (.logOr e1 e2) .int (fun m => do
       let (x, m1, fa) ← r1 m
       if x == 0 then do
         let (y, m2, fb) ← r2 m1
         pure (bit (y != 0), m2, fa.seq fb)
       else pure (1, m1, fa.settle)) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N1, hN1⟩, q1⟩ := h1
+  obtain ⟨⟨N2, hN2⟩, q2⟩ := h2
+  refine ⟨⟨max N1 N2 + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r1 m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    have p2 := q2 m1 p1
+    simp only [hr1] at hx
+    rcases hr2 : r2 m1 with e | ⟨z, m2, fb⟩
+    · simp only [hr2] at hx; keep! hx
+    have p2 := p2 _ _ _ hr2
+    simp only [hr2] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN1 f (by omega) m
+  have e1 := hN1 f (by omega) m pm
   rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
   · ee_simp
   · ee_simp
   · rw [hr1] at e1
     by_cases hx : x = 0
-    · have e2 := hN2 f (by omega) m1
+    · have e2 := hN2 f (by omega) m1 (q1 m pm _ _ _ hr1)
       rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
       · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2, Interp.truth]
       · ee_simp
@@ -266,8 +352,8 @@ theorem EvE.logOr {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (
     · ee_simp [coreE_ok e1, Interp.truth, intVal]
 
 theorem EvE.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Err (Int × Mem × Foot)}
-    (hc : EvE ctx env c kc rc) (h1 : EvE ctx env e1 k r1) (h2 : EvE ctx env e2 k r2) :
-    EvE ctx env (.cond c e1 e2) k (fun m => do
+    (hc : EvE P ctx env c kc rc) (h1 : EvE P ctx env e1 k r1) (h2 : EvE P ctx env e2 k r2) :
+    EvE P ctx env (.cond c e1 e2) k (fun m => do
       let (x, m1, fc) ← rc m
       if x != 0 then do
         let (y, m2, fa) ← r1 m1
@@ -275,26 +361,37 @@ theorem EvE.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Er
       else do
         let (y, m2, fb) ← r2 m1
         pure (y, m2, fc.seq fb)) := by
-  obtain ⟨Nc, hNc⟩ := hc
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max Nc (max N1 N2) + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨Nc, hNc⟩, kc'⟩ := hc
+  obtain ⟨⟨N1, hN1⟩, q1⟩ := h1
+  obtain ⟨⟨N2, hN2⟩, q2⟩ := h2
+  refine ⟨⟨max Nc (max N1 N2) + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hrc : rc m with e | ⟨y, m1, fc⟩
+    · simp only [hrc] at hx; cases hx
+    have p1 := kc' m pm _ _ _ hrc
+    simp only [hrc] at hx
+    rcases hr1 : r1 m1 with e | ⟨z, m2, fa⟩ <;> rcases hr2 : r2 m1 with e' | ⟨z', m2', fb⟩ <;>
+      simp only [hr1, hr2] at hx
+    · keep! hx
+    · have := q2 m1 p1 _ _ _ hr2; keep! hx
+    · have := q1 m1 p1 _ _ _ hr1; keep! hx
+    · have := q1 m1 p1 _ _ _ hr1; have := q2 m1 p1 _ _ _ hr2; keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have ec := hNc f (by omega) m
+  have ec := hNc f (by omega) m pm
   rcases hrc : rc m with (u | _ | _) | ⟨x, m1, fc⟩
   · rw [hrc] at ec; ee_simp [coreE_ub ec]
   · ee_simp
   · ee_simp
   · rw [hrc] at ec
     by_cases hx : x = 0
-    · have e2 := hN2 f (by omega) m1
+    · have e2 := hN2 f (by omega) m1 (kc' m pm _ _ _ hrc)
       rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
       · rw [hr2] at e2; ee_simp [coreE_ok ec, coreE_ub e2, Interp.truth]
       · ee_simp
       · ee_simp
       · rw [hr2] at e2; ee_simp [coreE_ok ec, coreE_ok e2, Interp.truth]
-    · have e1 := hN1 f (by omega) m1
+    · have e1 := hN1 f (by omega) m1 (kc' m pm _ _ _ hrc)
       rcases hr1 : r1 m1 with (u | _ | _) | ⟨y, m2, fa⟩
       · rw [hr1] at e1; ee_simp [coreE_ok ec, coreE_ub e1, Interp.truth]
       · ee_simp
@@ -302,44 +399,67 @@ theorem EvE.cond {kc k : IntKind} {c e1 e2 : Expr} {rc r1 r2 : Mem → Except Er
       · rw [hr1] at e1; ee_simp [coreE_ok ec, coreE_ok e1, Interp.truth]
 
 theorem EvE.comma {k1 k2 : IntKind} {e1 e2 : Expr} {r1 r2 : Mem → Except Err (Int × Mem × Foot)}
-    (h1 : EvE ctx env e1 k1 r1) (h2 : EvE ctx env e2 k2 r2) :
-    EvE ctx env (.comma e1 e2) k2 (fun m => do
+    (h1 : EvE P ctx env e1 k1 r1) (h2 : EvE P ctx env e2 k2 r2) :
+    EvE P ctx env (.comma e1 e2) k2 (fun m => do
       let (_, m1, fa) ← r1 m
       let (y, m2, fb) ← r2 m1
       pure (y, m2, fa.seq fb)) := by
-  obtain ⟨N1, hN1⟩ := h1
-  obtain ⟨N2, hN2⟩ := h2
-  refine ⟨max N1 N2 + 1, fun f hf m => ?_⟩
+  obtain ⟨⟨N1, hN1⟩, q1⟩ := h1
+  obtain ⟨⟨N2, hN2⟩, q2⟩ := h2
+  refine ⟨⟨max N1 N2 + 1, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    dsimp only [bind, Except.bind] at hx
+    rcases hr1 : r1 m with e | ⟨y, m1, fa⟩
+    · simp only [hr1] at hx; cases hx
+    have p1 := q1 m pm _ _ _ hr1
+    have p2 := q2 m1 p1
+    simp only [hr1] at hx
+    rcases hr2 : r2 m1 with e | ⟨z, m2, fb⟩
+    · simp only [hr2] at hx; keep! hx
+    have p2 := p2 _ _ _ hr2
+    simp only [hr2] at hx
+    keep! hx⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN1 f (by omega) m
+  have e1 := hN1 f (by omega) m pm
   rcases hr1 : r1 m with (u | _ | _) | ⟨x, m1, fa⟩
   · rw [hr1] at e1; ee_simp [coreE_ub e1]
   · ee_simp
   · ee_simp
   · rw [hr1] at e1
-    have e2 := hN2 f (by omega) m1
+    have e2 := hN2 f (by omega) m1 (q1 m pm _ _ _ hr1)
     rcases hr2 : r2 m1 with (u | _ | _) | ⟨y, m2, fb⟩
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ub e2]
     · ee_simp
     · ee_simp
     · rw [hr2] at e2; ee_simp [coreE_ok e1, coreE_ok e2]
 
-theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} (hck : k.isChar = false) {c : Ident} {p : Pointer}
+theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {c : Ident} {p : Pointer}
     {rhs : Expr} {r : Mem → Except Err (Int × Mem × Foot)}
-    (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE ctx env rhs k r) :
-    EvE ctx env (.assign (.int k) (.var c) rhs) k (fun m => do
+    (hP : ∀ m, P m → ∀ bs, m.loadBytes p (dm.sizeOf k) (dm.sizeOf k) = .ok bs →
+      decodeIntVal dm k bs = .int k <$> Mem.decodeInt dm k bs)
+    (hst : ∀ m m' z, P m → writeInt dm m k p z = .ok m' → P m')
+    (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE P ctx env rhs k r) :
+    EvE P ctx env (.assign (.int k) (.var c) rhs) k (fun m => do
       let (y, m1, fr) ← r m
       if fr.pend.contains p then throw .unseq
       let m' ← lift (writeInt dm m1 k p (dm.convert k y))
       let z ← lift (readInt dm m' k p)
       pure (z, m', ⟨fr.rd, p :: fr.wr, p :: fr.pend⟩)) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 2, fun f hf m => ?_⟩
+  obtain ⟨⟨N, hN⟩, q1⟩ := h
+  refine ⟨⟨N + 2, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    obtain ⟨⟨y, m1, fr⟩, h1, hx⟩ := bind_ok.1 hx
+    have p1 := q1 m pm _ _ _ h1
+    dsimp only at hx
+    split at hx
+    · cases hx
+    obtain ⟨m2, h2, hx⟩ := bind_ok.1 hx
+    obtain ⟨z, -, hx⟩ := bind_ok.1 hx
+    cases hx
+    exact hst _ _ _ p1 (lift_ok h2)⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   obtain ⟨g, rfl⟩ : ∃ g', f = g' + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
-  have e1 := hN (g + 1) (by omega) m
+  have e1 := hN (g + 1) (by omega) m pm
   simp only [bind, StateT.bind]
   rw [evalLv]
   have cc := convert_convert hs k
@@ -356,41 +476,56 @@ theorem EvE.assign (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} (hck : k.isCh
         ee_simp [coreE_ok e1, Interp.lookupVar, Interp.assignVal, Interp.storeVal,
           Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, writeInt]
       | ok m' =>
+        have hP := hP m' (hst _ _ _ (q1 m pm _ _ _ hr) hw)
         unfold writeInt at hw
         cases h1 : m'.loadBytes p (dm.sizeOf k) (dm.sizeOf k) with
         | error u =>
           ee_simp [coreE_ok e1, Interp.lookupVar, Interp.assignVal, Interp.storeVal,
-            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
+            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal,
             writeInt, readInt]
         | ok bs =>
+          have hP := hP bs h1
           cases h2 : Mem.decodeInt dm k bs <;>
           ee_simp [coreE_ok e1, Interp.lookupVar, Interp.assignVal, Interp.storeVal,
-            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
+            Interp.sizeAlignOf, sizeAlign, set, StateT.set, MonadStateOf.set, Interp.loadVal,
             writeInt, readInt]
     · have hp' : p ∈ fr.pend := by simpa using hp
       ee_simp
 
-theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind} (hck : lk.isChar = false)
+theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind}
     {op : DataModel.ArithOp} {post : Bool} {c : Ident} {p : Pointer} {rhs : Expr}
     {r : Mem → Except Err (Int × Mem × Foot)}
-    (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE ctx env rhs kr r)
+    (hP : ∀ m, P m → ∀ bs, m.loadBytes p (dm.sizeOf lk) (dm.sizeOf lk) = .ok bs →
+      decodeIntVal dm lk bs = .int lk <$> Mem.decodeInt dm lk bs)
+    (hst : ∀ m m' z, P m → writeInt dm m lk p z = .ok m' → P m')
+    (hl : (env.lookup c <|> ctx.globals.lookup c) = some p) (h : EvE P ctx env rhs kr r)
     (hk : op.isShift = false → kr = ck) :
-    EvE ctx env (.assignOp lk op ck post (.var c) rhs) lk (fun m => do
+    EvE P ctx env (.assignOp lk op ck post (.var c) rhs) lk (fun m => do
       let (v, m1, fr) ← r m
       if fr.wr.contains p then throw .unseq
       let old ← lift (readInt dm m1 lk p)
       let res ← lift (dm.arith op ck (dm.convert ck old) v)
       let m' ← lift (writeInt dm m1 lk p (dm.convert lk res))
       pure (if post then old else dm.convert lk res, m', ⟨p :: fr.rd, p :: fr.wr, p :: fr.pend⟩)) := by
-  obtain ⟨N, hN⟩ := h
-  refine ⟨N + 2, fun f hf m => ?_⟩
+  obtain ⟨⟨N, hN⟩, q1⟩ := h
+  refine ⟨⟨N + 2, fun f hf m pm => ?_⟩, fun m pm x m' fp hx => by
+    obtain ⟨⟨y, m1, fr⟩, h1, hx⟩ := bind_ok.1 hx
+    have p1 := q1 m pm _ _ _ h1
+    dsimp only at hx
+    split at hx
+    · cases hx
+    obtain ⟨old, -, hx⟩ := bind_ok.1 hx
+    obtain ⟨res, -, hx⟩ := bind_ok.1 hx
+    obtain ⟨m2, h2, hx⟩ := bind_ok.1 hx
+    cases hx
+    exact hst _ _ _ p1 (lift_ok h2)⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   obtain ⟨g, rfl⟩ : ∃ g', f = g' + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   simp only [bind, StateT.bind]
   rw [evalLv]
   have cc := convert_convert hs lk
-  have e1 := hN (g + 1) (by omega) m
+  have e1 := hN (g + 1) (by omega) m pm
   rcases hr : r m with (u | _ | _) | ⟨v, m1, fr⟩
   · rw [hr] at e1
     ee_simp [coreE_ub e1, Interp.lookupVar]
@@ -401,22 +536,23 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind} (hck
     · have hp' : p ∉ fr.wr := by simpa using hp
       cases h1 : m1.loadBytes p (dm.sizeOf lk) (dm.sizeOf lk) with
       | error u =>
-        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck, Interp.sizeAlignOf,
+        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
           sizeAlign, readInt]
       | ok bs =>
+      have hP := hP m1 (q1 m pm _ _ _ hr) bs h1
       cases h2 : Mem.decodeInt dm lk bs with
       | error u =>
-        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck, Interp.sizeAlignOf,
+        ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Interp.sizeAlignOf,
           sizeAlign, readInt]
       | ok old =>
       cases ha : dm.arith op ck (dm.convert ck old) v with
       | error u =>
         cases hsh : op.isShift
         · have := hk hsh; subst this
-          ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
+          ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
             Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
             Interp.assignOpVal]
-        · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
+        · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
             Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
             Interp.assignOpVal]
       | ok res =>
@@ -424,10 +560,10 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind} (hck
             (dm.sizeOf lk) <;> cases post <;>
         · cases hsh : op.isShift
           · have := hk hsh; subst this
-            ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
+            ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
               Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
               Interp.assignOpVal, Interp.storeVal, writeInt, set, StateT.set, MonadStateOf.set]
-          · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal, Compiler.Kit.decodeIntVal_num hck,
+          · ee_simp [coreE_ok e1, Interp.lookupVar, Interp.loadInt, Interp.loadVal,
               Interp.sizeAlignOf, sizeAlign, readInt, Interp.asInt, Interp.asIntOf,
               Interp.assignOpVal, Interp.storeVal, writeInt, set, StateT.set, MonadStateOf.set]
     · have hp' : p ∈ fr.wr := by simpa using hp
@@ -435,9 +571,9 @@ theorem EvE.assignOp (hs : Sane dm) (hc : ctx.dm = dm) {lk ck kr : IntKind} (hck
 
 /-- An integer expression converted to kind `k` (`toKind`, §6.3.1.3). -/
 theorem EvE.toKindE (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
-    {r : Mem → Except Err (Int × Mem × Foot)} (ht : v.t = .int ka) (h : EvE ctx env v.e ka r)
+    {r : Mem → Except Err (Int × Mem × Foot)} (ht : v.t = .int ka) (h : EvE P ctx env v.e ka r)
     (hr : ∀ m x m' fp, r m = .ok (x, m', fp) → dm.inRange ka x) :
-    EvE ctx env (Elab.toKind k v) k (fun m => do
+    EvE P ctx env (Elab.toKind k v) k (fun m => do
       let (x, m1, fe) ← r m
       pure (dm.convert k x, m1, fe)) := by
   unfold Elab.toKind
@@ -454,9 +590,6 @@ theorem EvE.toKindE (hs : Sane dm) (hc : ctx.dm = dm) {v : EV} {ka k : IntKind}
   · exact h.cast hc _
 
 /-! ## The values of the fragment -/
-
-theorem lift_ok {α : Type} {x : Except UB α} {a : α} (h : lift x = .ok a) : x = .ok a := by
-  cases x <;> simp_all [lift, Except.mapError]
 
 theorem readInt_ok_inRange (h : Sane dm) {m : Mem} {k : IntKind} {p : Pointer} {x : Int}
     (hx : lift (readInt dm m k p) = .ok x) : dm.inRange k x :=
@@ -693,13 +826,115 @@ theorem run_inRange (h : Sane dm) :
   | .const (.float _), _, _, _, _, _, ht, _ | .const (.str ..), _, _, _, _, _, ht, _
   | .const (.punct _), _, _, _, _, _, ht, _ => by simp [tyE] at ht
 
+/-! ## What the fragment leaves in memory -/
+
+/-- An evaluation of the fragment keeps the objects of character type in scope
+as numbers. -/
+theorem run_plain : ∀ (e : Ast.Expr) {m m' : Mem} {x : Int} {fp : Foot},
+    Plain dm σ m → run dm σ m e = .ok (x, m', fp) → Plain dm σ m'
+  | .const (.int ..), m, m', x, fp, pm, h | .const (.char ..), m, m', x, fp, pm, h => by
+    simp only [run] at h; cases h; exact pm
+  | .const (.kw _), m, m', x, fp, pm, h | .const (.ident _), m, m', x, fp, pm, h
+  | .const (.float _), m, m', x, fp, pm, h | .const (.str ..), m, m', x, fp, pm, h
+  | .const (.punct _), m, m', x, fp, pm, h => by simp only [run] at h; cases h; exact pm
+  | .ident y, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_ok.1 h; cases h; exact pm
+    · cases h; exact pm
+    · cases h; exact pm
+  | .paren e, m, m', x, fp, pm, h => by simp only [run] at h; exact run_plain e pm h
+  | .unary op e, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    obtain ⟨⟨_, _, _⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨_, _, h⟩ := bind_ok.1 h
+    cases h; exact run_plain e pm h1
+  | .binary op a b, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    obtain ⟨⟨x1, m1, fa⟩, h1, h⟩ := bind_ok.1 h
+    have p1 := run_plain a pm h1
+    dsimp only at h
+    rcases h2 : run dm σ m1 b with e | ⟨y, m2, fb⟩
+    · simp only [h2] at h
+      cases op <;> keep! h
+    · have p2 := run_plain b p1 h2
+      simp only [h2] at h
+      by_cases hl : op = .land ∨ op = .lor
+      · rcases hl with rfl | rfl <;> dsimp only at h <;> split at h <;> cases h <;> assumption
+      · have h : (do
+            if fa.clash fb then throw .unseq
+            let v ← lift (match arithOf op, cmpOf op with
+              | some aop, _ => arithE dm aop ((tyE dm σ a).getD .int) ((tyE dm σ b).getD .int) x1 y
+              | none, some cop =>
+                pure (DataModel.cmp cop (dm.convert (dm.commonKind ((tyE dm σ a).getD .int) ((tyE dm σ b).getD .int)) x1)
+                  (dm.convert (dm.commonKind ((tyE dm σ a).getD .int) ((tyE dm σ b).getD .int)) y))
+              | none, none => pure 0)
+            pure (v, m2, fa.union fb) : Except Err (Int × Mem × Foot)) = .ok (x, m', fp) := by
+          cases op <;> first | exact absurd (.inl rfl) hl | exact absurd (.inr rfl) hl | exact h
+        cases hc : fa.clash fb <;> simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+        · obtain ⟨_, _, h⟩ := bind_ok.1 h
+          cases h; exact p2
+        · cases h
+  | .cond c a b, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    obtain ⟨⟨x1, m1, fa⟩, h1, h⟩ := bind_ok.1 h
+    have p1 := run_plain c pm h1
+    dsimp only at h
+    split at h
+    · obtain ⟨⟨_, _, _⟩, h2, h⟩ := bind_ok.1 h; cases h; exact run_plain a p1 h2
+    · obtain ⟨⟨_, _, _⟩, h2, h⟩ := bind_ok.1 h; cases h; exact run_plain b p1 h2
+  | .comma a b, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    obtain ⟨⟨x1, m1, fa⟩, h1, h⟩ := bind_ok.1 h
+    obtain ⟨⟨_, _, _⟩, h2, h⟩ := bind_ok.1 h
+    cases h; exact run_plain b (run_plain a pm h1) h2
+  | .assign op l r, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    split at h
+    rotate_left
+    · cases h; exact pm
+    split at h
+    · obtain ⟨⟨y, m1, fr⟩, h1, h⟩ := bind_ok.1 h
+      have p1 := run_plain r pm h1
+      dsimp only at h
+      split at h
+      · cases h
+      obtain ⟨m2, h2, h⟩ := bind_ok.1 h
+      obtain ⟨_, _, h⟩ := bind_ok.1 h
+      cases h; exact p1.store (lift_ok h2)
+    · split at h
+      rotate_left
+      · cases h; exact pm
+      obtain ⟨⟨y, m1, fr⟩, h1, h⟩ := bind_ok.1 h
+      have p1 := run_plain r pm h1
+      dsimp only at h
+      split at h
+      · cases h
+      obtain ⟨_, _, h⟩ := bind_ok.1 h
+      obtain ⟨_, _, h⟩ := bind_ok.1 h
+      obtain ⟨m2, h2, h⟩ := bind_ok.1 h
+      cases h; exact p1.store (lift_ok h2)
+  | .prefix dec l, m, m', x, fp, pm, h | .postfix dec l, m, m', x, fp, pm, h => by
+    simp only [run] at h
+    split at h
+    · obtain ⟨_, _, h⟩ := bind_ok.1 h
+      obtain ⟨_, _, h⟩ := bind_ok.1 h
+      obtain ⟨m2, h2, h⟩ := bind_ok.1 h
+      cases h; exact pm.store (lift_ok h2)
+    · cases h; exact pm
+  | .string _, m, m', x, fp, pm, h | .generic .., m, m', x, fp, pm, h | .index .., m, m', x, fp, pm, h
+  | .call .., m, m', x, fp, pm, h | .member .., m, m', x, fp, pm, h | .trailing .., m, m', x, fp, pm, h
+  | .compound .., m, m', x, fp, pm, h | .sizeofE _, m, m', x, fp, pm, h | .sizeofT _, m, m', x, fp, pm, h
+  | .alignofT _, m, m', x, fp, pm, h | .cast .., m, m', x, fp, pm, h => by
+    simp only [run] at h; cases h; exact pm
+
 /-! ## The elaborator -/
 
 /-- What the elaborator gives for an expression of the fragment. -/
 def ResE (dm : DataModel) (σ : Denv) (ctx : Ctx Stmt) (env : C.Env) (e : Ast.Expr) (k : IntKind)
     (s : Elab.St) (v : EV) (s' : Elab.St) : Prop :=
   v.t = .int k ∧ v.lv = false ∧ v.fn = false ∧ s'.ids = s.ids ∧ s'.dm = s.dm ∧
-    s'.blocks = s.blocks ∧ EvE ctx env v.e k (fun m => run dm σ m e)
+    s'.blocks = s.blocks ∧ EvE (Plain dm σ) ctx env v.e k (fun m => run dm σ m e)
 
 theorem run_paren (m : Mem) (e : Ast.Expr) : run dm σ m (.paren e) = run dm σ m e := by
   simp [run]
@@ -707,8 +942,9 @@ theorem run_paren (m : Mem) (e : Ast.Expr) : run dm σ m (.paren e) = run dm σ 
 /-- The elaborator on the fourth fragment: the core expression it gives
 for an integer expression whose operands may have side effects has the
 expression's type, and evaluates, in the interpreter of the core
-semantics, in any memory, to the value and the memory `run` gives, or
-stops with the same undefined behaviour, wherever `run` finds no
+semantics, in any memory whose objects of character type in scope hold
+numbers (`Plain`), to the value and the memory `run` gives, in which they
+still do, or stops with the same undefined behaviour, wherever `run` finds no
 unsequenced accesses to an object (§6.5p2); the scopes are unchanged. -/
 theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
     ∀ (e : Ast.Expr) (n : Nat) {s : Elab.St} {k : IntKind} {v0 v : EV} {s1 s' : Elab.St},
@@ -762,7 +998,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         unfold rval at hr
         simp [le, lt, llv, lvol, lfn, lbits, pure, StateT.pure, Except.pure] at hr
         obtain ⟨rfl, rfl⟩ := hr
-        refine ⟨rfl, rfl, rfl, il, dl, bl, (EvE.load hc (ha.nochar _ _ _ hσ) hl).congr fun m => by simp [run, hσ]⟩
+        refine ⟨rfl, rfl, rfl, il, dl, bl, (EvE.load hc (fun _ hm _ hb => hm.decode hσ hb) hl).congr fun m => by simp [run, hσ]⟩
       | enumC w =>
         simp only [hσ] at ht
         split at ht
@@ -1034,7 +1270,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
           refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
           have rR : ∀ m y m' fp, run dm σ m r = .ok (y, m', fp) → dm.inRange kr y :=
             fun m y m' fp hy => run_inRange hs r m htr hy
-          refine (EvE.assign hs hc (ha.nochar _ _ _ hσ) hl (EvE.toKindE hs hc tr evr rR)).congr fun m => ?_
+          refine (EvE.assign hs hc (fun _ hm _ hb => hm.decode hσ hb) (fun _ _ _ hm hw => hm.store hw) hl (EvE.toKindE hs hc tr evr rR)).congr fun m => ?_
           rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
             simp [run, target, hres, hσ, hv, bind, Except.bind, pure, Except.pure,
               convert_convert hs]
@@ -1064,7 +1300,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             rw [rval_plain rfl rfl] at hr
             cases hr
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
-            refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (EvE.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
+            refine (EvE.assignOp hs hc (fun _ hm _ hb => hm.decode hσ hb) (fun _ _ _ hm hw => hm.store hw) hl (EvE.toKindE hs hc tr evr rR) (fun _ => rfl)).congr
               fun m => ?_
             rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
               simp [run, target, hres, hσ, hv, hop', haop, htr, arithE, hsh, bind,
@@ -1073,7 +1309,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
             rw [rval_plain rfl rfl] at hr
             cases hr
             refine ⟨rfl, rfl, rfl, ir.trans il, dr.trans dl, br.trans bl, ?_⟩
-            refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (EvE.toKindE hs hc tr evr rR)
+            refine (EvE.assignOp hs hc (fun _ hm _ hb => hm.decode hσ hb) (fun _ _ _ hm hw => hm.store hw) hl (EvE.toKindE hs hc tr evr rR)
               (fun h => by rw [hsh] at h; cases h)).congr fun m => ?_
             rcases hv : run dm σ m r with (u | _ | _) | ⟨y, m1, fr⟩ <;>
               simp [run, target, hres, hσ, hv, hop', haop, htr, arithE, hsh, bind,
@@ -1091,7 +1327,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
       obtain ⟨⟨l0, sl⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ := elab_ident_obj ha hres hσ h1
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs true
-      have evc : EvE ctx env (Expr.intConst .int 1) .int (fun m => .ok (1, m, {})) :=
+      have evc : EvE (Plain dm σ) ctx env (Expr.intConst .int 1) .int (fun m => .ok (1, m, {})) :=
         EvE.const hc h1i
       have evk := fun K => EvE.toKindE (v := { e := .intConst .int 1, t := tInt }) (k := K) hs hc
         rfl evc (fun _ y _ _ hy => by cases hy; exact h1i)
@@ -1102,7 +1338,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         rw [rval_plain rfl rfl] at hr
         cases hr
         refine ⟨rfl, rfl, rfl, il, dl, bl, ?_⟩
-        refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (evk _) (fun _ => rfl)).congr fun m => ?_
+        refine (EvE.assignOp hs hc (fun _ hm _ hb => hm.decode hσ hb) (fun _ _ _ hm hw => hm.store hw) hl (evk _) (fun _ => rfl)).congr fun m => ?_
         cases h1 : readInt dm m k p <;>
           simp [run, target, hres, hσ, h1, arithE, DataModel.ArithOp.isShift, bind,
             Except.bind, pure, Except.pure, lift, Except.mapError]
@@ -1118,7 +1354,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
       obtain ⟨⟨l0, sl⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨c, le, lt, llv, lvol, lfn, lbits, ltmp, il, dl, bl, hl⟩ := elab_ident_obj ha hres hσ h1
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs true
-      have evc : EvE ctx env (Expr.intConst .int 1) .int (fun m => .ok (1, m, {})) :=
+      have evc : EvE (Plain dm σ) ctx env (Expr.intConst .int 1) .int (fun m => .ok (1, m, {})) :=
         EvE.const hc h1i
       have evk := fun K => EvE.toKindE (v := { e := .intConst .int 1, t := tInt }) (k := K) hs hc
         rfl evc (fun _ y _ _ hy => by cases hy; exact h1i)
@@ -1129,7 +1365,7 @@ theorem elab_eff (hs : Sane dm) (hc : ctx.dm = dm) :
         rw [rval_plain rfl rfl] at hr
         cases hr
         refine ⟨rfl, rfl, rfl, il, dl, bl, ?_⟩
-        refine (EvE.assignOp hs hc (ha.nochar _ _ _ hσ) hl (evk _) (fun _ => rfl)).congr fun m => ?_
+        refine (EvE.assignOp hs hc (fun _ hm _ hb => hm.decode hσ hb) (fun _ _ _ hm hw => hm.store hw) hl (evk _) (fun _ => rfl)).congr fun m => ?_
         cases h1 : readInt dm m k p <;>
           simp [run, target, hres, hσ, h1, arithE, DataModel.ArithOp.isShift, bind,
             Except.bind, pure, Except.pure, lift, Except.mapError]
