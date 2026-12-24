@@ -1237,6 +1237,12 @@ def qseq (f : BFoot) (r : Mem → Except Err (SV × Mem × BFoot)) :
   let (v, m1, f1) ← r m
   pure (v, m1, f.seq f1)
 
+/-- An evaluation by `r` and the sequence point after a full expression
+(§6.8p4, §5.1.2.3p3). -/
+def settled (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  pure (v, m1, f.settle)
+
 /-- An update of the object of type `t` an lvalue designates: the lvalue
 by `r1` and the right operand by `r2`, unsequenced (§6.5.16p3), then the
 update `g`, given the memory after both, which it changes, and in which a

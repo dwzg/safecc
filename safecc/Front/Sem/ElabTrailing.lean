@@ -150,7 +150,7 @@ theorem elabTrailing_ok (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm �
       · exact hone b hb
     · simp only [List.length_cons] at hi
       rw [argStores, List.foldr_cons]
-      refine (QR.comma (hst i (by omega)).2.qd (hrec (i + 1) (by omega))).mono fun m _ v m' fp hv => ?_
+      refine (QR.comma ((hst i (by omega)).2 Same.id).qd (hrec (i + 1) (by omega))).mono fun m _ v m' fp hv => ?_
       obtain ⟨⟨m1, f⟩, h1, h2⟩ := map_ok hv
       simp only [Prod.mk.injEq] at h2
       obtain ⟨rfl, rfl, rfl⟩ := h2
