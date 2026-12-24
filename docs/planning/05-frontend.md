@@ -792,6 +792,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      conditional operator whose second and third operands have the type
      `void` (`voidE`), as `assert` is written. Where a value is used, the
      right operand of a comma and the operands of `?:` still need one.
+     In an expression evaluated for its side effects the value of either
+     operand of the comma, and of the second and third of `?:`, is
+     discarded, so a function called there may end without one
+     (§6.9.1p12). But where `?:` converts one of these two operands to the
+     type of the result (`condConv`), as it does for a function that
+     returns `char`, the conversion uses the value, in the semantics and in
+     the core. And in a comma whose value is used, as `x = (c ? f() : g(),
+     1)`, only a call that is the left operand itself has its value
+     discarded; a `?:` there still needs one. That defines too little.
      The ninth fragment (`safecc.Front.Sem.LStmt`) adds `switch`, its
      `case` and `default` labels, and ordinary labels. Its semantics
      (`LExec`) relates a statement and where its execution starts, at
