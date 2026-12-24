@@ -234,14 +234,17 @@ above hold here too.
 
 \paragraph{Inside is not proved to run.} The last hypothesis of the theorem,
 that \lean{main} returns in the surface semantics, is not among those that the
-count checks. For two of the first \heldAll{} programs it is false.
+count checks. For two of the first \heldAll{} programs it was false.
 \lean{sort.c} exchanges the elements of an array byte by byte, as
 \lean{qsort} does, and \lean{malloc.c} copies a block with padding in it. Both
-are defined C (§6.2.6.1p4, p6), and both are undefined in the surface
-semantics, in which a pointer copied by bytes loses its provenance and a read of
-an indeterminate byte has no value. So the theorem says nothing about them, though
-they count as inside. We found this only when the surface semantics was made
-executable.
+are defined C (§6.2.6.1p4, p6), and both were undefined in the surface
+semantics: a pointer copied by bytes lost its provenance, and a read of an
+indeterminate byte had no value. So the theorem said nothing about them, though
+they counted as inside. We found this only when the surface semantics was made
+executable. Since then a value of character type carries the byte that it was
+read from, in both semantics and down to the pass that erases provenance, and
+the two programs run in the surface semantics to the status that the standard
+gives.
 
 The first run of the \heldAll{} programs, before any change, also found a
 miscompilation (\cref{sec:notfound}).
