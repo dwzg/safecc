@@ -340,18 +340,25 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      own, and no theorem says that a step keeps the meaning: like the rest
      of `unitDecls`, each is part of what the surface semantics says a
      program means. A step is done only where conditions on the syntax hold
-     that make it safe, of the constraints too; elsewhere the elaborator
-     compiles the declaration as it is, outside the proved fragment.
+     that are there to make it safe, of the constraints too; elsewhere the
+     elaborator compiles the declaration as it is, outside the proved fragment.
+     What is proved is on which programs they matter: a unit without any of
+     these constructs, nor a compound literal at file scope (`Ast.plainUnit`),
+     has the declarations that the older steps give (`Ast.unitDecls_plain`).
+     The tests are `tests/Random/gen_decls.py`, for valid programs,
+     `tests/Run/rewrite_*.c`, and `tests/Run/reject/rewrite_*.c`, invalid
+     programs that a step would make valid but for a condition.
      - `hoistUnit`: declarations with `extern` and of functions in a block
-       go to file scope, if the identifier means nothing else in the
-       function (§6.2.2p4, p5).
+       go to file scope (§6.2.2p4, p5), if all declarations of the identifier
+       write the same type, so that none completes the type of another
+       (§6.2.7p4), and all identifiers and tags in it mean the same there.
      - `storeUnit`: `register` of a scalar object that no `&` names, `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
        type that a typedef in a block defines is declared before it.
-     - `packUnit`: the parameters after the seventh of a `static` function
+     - `packUnit`: the last parameters of scalar type of a `static` function
        that is only called are the members of a structure, the last
        parameter, and the arguments a compound literal (§6.9.1p9,
-       §6.5.2.2p7). A function that another unit can call, or whose name is
+       §6.5.2.2p7), so that eight are left. A function that another unit can call, or whose name is
        used for a pointer, keeps the block of arguments described below.
      - `protoUnit`: a type of a parameter in a prototype that takes more than
        pointer declarators or an array gets a typedef name (§6.7.8p3), as
