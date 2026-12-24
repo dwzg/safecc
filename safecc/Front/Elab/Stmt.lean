@@ -318,8 +318,9 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           bindId x (.var c { di.ty with ty := ty' } false)
           ty := ty'
         | none =>
-          out := out ++ [.uninit c di.ty.ty] ++
-            (← bitZero fuel di.ty.ty (.var c)).map fun e => Stmt.expr e
+          -- one statement: the object is indeterminate (§6.2.4p6)
+          let zeros ← bitZero fuel di.ty.ty (.var c)
+          out := out ++ [seqs (.uninit c di.ty.ty :: zeros.map fun e => Stmt.expr e)]
         if !(← isComplete ty) then
           err s!"the object '{x}' has the incomplete type {ty} (C17 6.7p7)"
         let cty ← alignedType ty info.align

@@ -621,10 +621,17 @@ theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
       s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hl : 2 ≤ s.ids.length)
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c)
-    (hot : objTy s.tenv t = true) (hbf : lnoBits s.tenv fuel t = true)
+    (hot : objTy s.tenv t = true)
+    (hbz : ∀ core r s2, core ∉ s.used → s.isGlobalName core = false →
+      bitZero fuel t (.var core)
+        { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (r, s2) →
+      s2 =
+        { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) })
     (h : elabDecl (.decl specs [⟨d, none⟩]) s = .ok (out, s')) :
-    ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧
+    ∃ core zs, out = [seqs (.uninit core t :: zs.map Stmt.expr)] ∧ core ∉ s.used ∧
       s.isGlobalName core = false ∧
+      (∃ s2, bitZero fuel t (.var core)
+        { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (zs, s2)) ∧
       s' = { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
@@ -660,7 +667,12 @@ theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
   simp only [bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure,
     Except.ok.injEq, Prod.mk.injEq, hids] at h8
   obtain ⟨-, rfl⟩ := h8
-  simp only [bitZero_lnoBits hbf] at h4
+  obtain ⟨⟨zs, s9⟩, hz, h4⟩ := bind_ok.1 h4
+  simp only [Bool.or_eq_false_iff] at hfr
+  replace hz : bitZero fuel t (.var core)
+        { s5 with used := core :: s5.used, ids := bindIds s5.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (zs, s9) := by
+    simpa [bindIds, hids] using hz
+  obtain rfl := hbz _ _ _ (by simpa using hfr.1) hfr.2 hz
   simp only [bind, Except.bind] at h4
   rw [isComplete_eq] at h4
   cases hsa : (sizeAlign s5.dm s5.tenv t).isSome
@@ -672,12 +684,11 @@ theorem elabDecl_base {specs : List Ast.Spec} {d : Ast.Declarator}
     pure, Except.pure] at h4
   obtain ⟨rfl, rfl⟩ := h4
   clear h1 h3 h5 h6 h7
-  simp only [Bool.or_eq_false_iff] at hfr
-  simp only [List.nil_append, List.map_nil, List.append_nil] at h
+  simp only [List.nil_append] at h
   rcases hb : s5.blocks with _ | ⟨b, bs⟩ <;> simp only [hb] at h <;>
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;>
-    exact ⟨core, rfl, by simpa using hfr.1, hfr.2, by simp [bindIds, addBlock, hids]⟩
+    exact ⟨core, zs, rfl, by simpa using hfr.1, hfr.2, ⟨_, by simpa only [hb] using hz⟩, by simp [bindIds, addBlock, hids]⟩
 
 /-- A storage-class specifier other than `_Thread_local` (§6.7.1), then
 declaration specifiers of the fragment (`lbaseP`): the type of those,

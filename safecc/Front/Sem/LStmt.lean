@@ -3115,10 +3115,7 @@ def lundef (E : TypeEnv) (m : Mem) (p : Pointer) (t : CType) : Except UB Mem :=
 
 /-- Whether an object of type `t` has no bit-field (§6.7.2.1p9, p10):
 none of its structures and unions has a member the implementation
-gives the bit-fields (`Elab.isRunMember`). An automatic object
-without an initializer is of the fragment if it has none: the
-elaborator gives the bytes of the bit-fields of one the value zero, of
-which §6.7.9p10 says nothing. -/
+gives the bit-fields (`Elab.isRunMember`). -/
 def lnoBits (E : TypeEnv) : Nat → CType → Bool
   | n + 1, .array t _ => lnoBits E n t
   | n + 1, .composite k tag =>
@@ -3126,6 +3123,29 @@ def lnoBits (E : TypeEnv) : Nat → CType → Bool
     | some ci => ci.decl.members.all fun m => !Elab.isRunMember m.name && lnoBits E n m.ty
     | none => true
   | _, _ => true
+
+/-- The bytes that hold the bit-fields of an object of type `t` (`lruns`). -/
+def lbitRuns (E : TypeEnv) (t : CType) : List (Nat × CType × List LStep) :=
+  if lnoBits E Elab.fuel t then [] else lruns dm E lfuel t 0 []
+
+/-- Whether an automatic object of type `t` may be declared without an
+initializer in the fragment: one without bit-fields, or one of the types that
+an initializer list may initialize (`laggOk`), as the implementation initializes
+the bytes that hold bit-fields (`lundefB`). -/
+def lnewOk (E : TypeEnv) (t : CType) : Bool := lnoBits E Elab.fuel t || laggOk dm E lfuel t
+
+/-- The memory after the declaration of the object of type `t` at `p` is
+reached without an initializer (§6.2.4p6): the object is indeterminate
+(`lundef`), but the bytes that hold bit-fields are zero. The value of a
+bit-field is then as indeterminate as before (§6.7.9p10, §3.19.2): zero is what
+the implementation gives it. A program that uses it although its behaviour is
+then undefined (§6.3.2.1p2: an object whose address is not taken) is given this
+value here, as the memory has no byte of which some bits only are indeterminate,
+and a store to a bit-field keeps the other bits of its bytes (`bfByte`,
+§6.7.2.1p11). -/
+def lundefB (m : Mem) (p : Pointer) (t : CType) : Except Err Mem := do
+  let m ← lift (lundef dm σ.tags m p t)
+  lzeros dm σ p (lbitRuns dm σ.tags t) m
 
 /-- Whether the declaration of an object `x` of type `t` is of the
 fragment: `x` may be used in an expression, `t` is an object type of
@@ -3515,7 +3535,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
     match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, k, none) =>
-      ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
+      ldeclOk dm σ.enter x t && lnewOk dm σ.tags t &&
         (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
         st.all (peffOk dm (σ.enter.bind x (.obj t k default))) &&
         lstmtOk (σ.enter.bind x (.obj t k default)) b)
@@ -3546,7 +3566,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | .decl _ d :: rest =>
     match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, none) =>
-      ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
+      ldeclOk dm σ x t && lnewOk dm σ.tags t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
       ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) &&
         linitDOk dm (σ.bind x (.obj t c default)) x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
@@ -3555,7 +3575,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
       match ltagItem dm σ d with
       | some (σ1, none) => litemsOk σ1 rest
       | some (σ1, some (x, t, c, none)) =>
-        ldeclOk dm σ1 x t && lnoBits σ1.tags Elab.fuel t &&
+        ldeclOk dm σ1 x t && lnewOk dm σ1.tags t &&
           litemsOk (σ1.bind x (.obj t c default)) rest
       | some (σ1, some (x, t, c, some i)) =>
         ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) &&
@@ -3782,10 +3802,10 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | skipL {σ ps m l s rest t r} : hasL dm σ t s = false → LItemsRun (tagsS dm σ s) ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
   | decl {σ p ps m l d rest x t c m1 r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none) →
-      lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
+      lundefB dm (σ.bind x (.obj t c p)) m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declErr {σ p ps m l d rest x t c u} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none) →
-      lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
+      lundefB dm (σ.bind x (.obj t c p)) m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declI {σ p ps m l d rest x t c i m1 r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i) →
       linitD dm (σ.bind x (.obj t c p)) m x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .ok m1 →
       LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps m1 rest none r →

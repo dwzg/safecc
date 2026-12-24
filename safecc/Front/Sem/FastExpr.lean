@@ -1154,6 +1154,11 @@ def lundef (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) : Except UB FMem :
   | some (sz, a) => m.storeBytes p (Interp.staleBytes t sz) a
   | none => .ok m
 
+/-- `Sem.lundefB`, on an `FMem`. -/
+def lundefB (m : FMem) (p : Pointer) (t : CType) : Except Err FMem := do
+  let m ← lift (lundef dm σ.tags m p t)
+  lzeros dm σ fstF p (lbitRuns dm σ.tags t) m
+
 /-- `Sem.linit`, on an `FMem`. -/
 def linit (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
   lstore dm σ m t (fun m => .ok (.ptr p, m, {}))
