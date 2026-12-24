@@ -104,7 +104,7 @@ theorem forTarget_run {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h :
     have hok := hw hc
     rw [hd] at hok
     rw [e]
-    obtain ⟨st, ctx0, ctx1, h3, h3', hgl, hq, -, -, -, -, -, h4, h5⟩ := start_rel hd hx hp ⟨pf.floor, pf.frameRoom, rfl⟩
+    obtain ⟨ctx0, ctx1, h3, h3', hgl, hq, -, -, -, -, -, h4, h5⟩ := start_rel hd hx hp ⟨pf.floor, pf.frameRoom, rfl⟩
       (Nat.le_refl _) (Nat.le_refl _) rfl hok h1 h2 hs (startsToo_self _ _)
     refine ⟨ctx0, h3, hgl, fun hr hl => ?_⟩
     obtain ⟨N, ⟨-, e, he, h5⟩ | ⟨m2, h5, h6⟩⟩ := runMain_low (L := True) h3 h3' hq h4 h5 inferInstance hr
@@ -181,7 +181,7 @@ theorem forTarget_room {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h 
         have := hdev d hd
         omega
       rw [e]
-      obtain ⟨st, ctx0, ctx1, h3, h3', hgl, hq, hlk, -, -, -, ⟨r, E, rfl, rfl, rfl⟩, h4, h5⟩ :=
+      obtain ⟨ctx0, ctx1, h3, h3', hgl, hq, hlk, -, -, -, ⟨r, E, rfl, rfl, rfl⟩, h4, h5⟩ :=
         start_rel hd hx hp ⟨_, _, rfl⟩ (pfU := aside n pf) (by show pf.floor ≤ max 4096 pf.floor + n.1; omega)
           (Nat.sub_le _ _) hlim hok h1 h2 hs (fun r hr => startup_lower (by omega) (fun d hd => by
             have := hdev d hd

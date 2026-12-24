@@ -77,7 +77,7 @@ def Bot : Abi.State → Prop
   | .run a _ stk => lastRet a stk = .int .int
   | .call fty _ _ [] => fty = mainType
   | .call _ _ _ (b :: s) => lastRet b s = .int .int
-  | .ret regs [] => ∀ p, regs (Abi.argReg 0) ≠ .ptr p
+  | .ret regs [] => Sel.Val.Plain (regs (Abi.argReg 0))
   | .ret _ (b :: s) => lastRet b s = .int .int
 
 /-- What the proof needs of the context: the width of registers, a data
@@ -155,33 +155,36 @@ theorem Sim.post {α β : Type} {pf : Platform} {fs : List AllocId} {r : α → 
   obtain ⟨b, M', e, hab, h3, h4⟩ := h hr hi hx
   exact ⟨b, M', e, ⟨hab, hp _ _ _ hx⟩, h3, h4⟩
 
-/-- `main` returns an `int`, never a pointer. -/
+/-- `main` returns an `int`: no pointer, and nothing that carries a byte. -/
 theorem leaveFun_int {B : Type} {ctx : Ctx B} {fd : safecc.C.Fun B} {ids : List AllocId}
     {out : safecc.C.Outcome} {m m' : Mem} {v : Value} (h : leaveFun ctx fd ids out m = .ok (v, m'))
-    (hr : fd.ret = .int .int) (p : Pointer) : v ≠ .ptr p := by
+    (hr : fd.ret = .int .int) : v.Plain := by
   unfold leaveFun at h
   obtain ⟨_, _, _, h⟩ := bind_ok h
   obtain ⟨_, _, _, h2⟩ := bind_ok h
-  intro e
-  subst e
   cases out with
   | ret o =>
     cases o with
     | some w =>
       obtain ⟨_, _, h3, h4⟩ := bind_ok h2
       obtain ⟨rfl, -⟩ := pure_ok h4
-      simp only [hr, retCheck] at h3
-      cases h3
+      cases v with
+      | ptr p => simp only [hr, retCheck] at h3; cases h3
+      | byte k x t =>
+        simp only [hr, retCheck, safecc.C.IntKind.isChar, Bool.false_eq_true, and_false,
+          ↓reduceIte] at h3
+        cases h3
+      | _ => trivial
     | none =>
       simp only at h2
       split at h2
-      · cases h2
-      · split at h2 <;> cases h2
+      · cases h2; trivial
+      · split at h2 <;> cases h2 <;> trivial
   | normal =>
     simp only at h2
     split at h2
-    · cases h2
-    · split at h2 <;> cases h2
+    · cases h2; trivial
+    · split at h2 <;> cases h2 <;> trivial
   | brk => cases h2
   | cont => cases h2
   | goto l => cases h2
@@ -198,12 +201,8 @@ theorem bindParams_type {B : Type} {ctx : Ctx B} {fty fdty : CType}
     simp only [ne_eq, bne_iff_ne, not_or, Decidable.not_not] at hc
     exact hc.1
 
-theorem ofValue_ptr {v : Value} (h : ∀ p, v ≠ .ptr p) (p : Pointer) :
-    Sel.ofValue X v ≠ .ptr p := by
-  cases v with
-  | ptr q => exact absurd rfl (h q)
-  | int _ _ => simp [Sel.ofValue]
-  | _ => simp [Sel.ofValue]
+theorem ofValue_plain {v : Value} (h : v.Plain) : (Sel.ofValue X v).Plain := by
+  cases v <;> first | trivial | exact h.elim
 
 /-! ## Steps -/
 
@@ -269,15 +268,19 @@ theorem step_run {a : Abi.Activation} {A : Raw.Activation} {regs : Sel.Regs} {R 
           exact Sim.bind (funcVal_sim ctx hc.funPtrs g) fun v a h => Sim.pure h
       | _ => exact step_op hc hr hs hsl heo hso hb _ s
     | cond t s1 s2 =>
-      simp only [(hv t).isWord, hX', (hv t).bits, hc.xlen]
+      simp only [hX', hc.xlen]
       split
-      · exact Sim.pure ⟨.run ⟨rfl, rfl, rfl, rfl, rfl, hsl, heo, hso⟩ hr hs,
+      · rename_i hw
+        simp only [((hv t).word hw).1, ((hv t).word hw).2, ↓reduceIte]
+        exact Sim.pure ⟨.run ⟨rfl, rfl, rfl, rfl, rfl, hsl, heo, hso⟩ hr hs,
           bot_run hb (by rfl)⟩
       · exact Sim.stuck
     | jumpTable t cases dflt =>
-      simp only [(hv t).isWord, hX', (hv t).bits, hc.xlen]
+      simp only [hX', hc.xlen]
       split
-      · exact Sim.pure ⟨.run ⟨rfl, rfl, rfl, rfl, rfl, hsl, heo, hso⟩ hr hs,
+      · rename_i hw
+        simp only [((hv t).word hw).1, ((hv t).word hw).2, ↓reduceIte]
+        exact Sim.pure ⟨.run ⟨rfl, rfl, rfl, rfl, rfl, hsl, heo, hso⟩ hr hs,
           bot_run hb (by rfl)⟩
       · exact Sim.stuck
     | enter decls s =>
@@ -302,15 +305,15 @@ theorem step_run {a : Abi.Activation} {A : Raw.Activation} {regs : Sel.Regs} {R 
       simp only [eraseScopes_length]
       refine Sim.bind (closeScopes_sim a.scopes.length heo hso) fun _ _ _ => ?_
       refine Sim.bind (Sim.post (leaveFun_sim ctx hc.xlen a.fd a.params hv t)
-        (P := fun v => a.fd.ret = .int .int → ∀ p, v ≠ .ptr p)
-        (fun _ _ _ hx hr' p => leaveFun_int hx hr' p)) fun v V hvV => ?_
+        (P := fun v => a.fd.ret = .int .int → v.Plain)
+        (fun _ _ _ hx hr' => leaveFun_int hx hr')) fun v V hvV => ?_
       obtain ⟨hvV, hnp⟩ := hvV
       refine Sim.pure ⟨.ret (hr.set _ (by rw [hc.xlen]; exact hvV)) hs, ?_⟩
       cases stk with
       | nil =>
-        intro p
+        show Sel.Val.Plain _
         simp only [Sel.Regs.set, ↓reduceIte]
-        exact ofValue_ptr (hnp hb) p
+        exact ofValue_plain (hnp hb)
       | cons b s' => exact hb
     | unreachable => exact Sim.stuck
     | exit t =>
@@ -320,7 +323,10 @@ theorem step_run {a : Abi.Activation} {A : Raw.Activation} {regs : Sel.Regs} {R 
       generalize Raw.view R slots t = y at hvt ⊢
       cases hvt with
       | int n =>
-        exact Sim.pure ⟨.ret (hr.set _ (.int n)) .nil, fun p => by simp [Sel.Regs.set]⟩
+        exact Sim.pure ⟨.ret (hr.set _ (.int n)) .nil, by
+          simp only [Bot, Sel.Regs.set, ↓reduceIte]; trivial⟩
+      | byte => exact Sim.stuck
+      | indet => exact Sim.stuck
       | ptr p h => exact Sim.stuck
       | agg h => exact Sim.stuck
       | undef => exact Sim.stuck
@@ -401,7 +407,7 @@ theorem final_eq {s : Abi.State} {S : Raw.State} (h : SS X s S) (hb : Bot s) (m 
       generalize R (Abi.argReg 0) = V
       intro hb h0
       cases h0 with
-      | ptr p _ => exact absurd rfl (hb p)
+      | ptr | byte | indet => exact hb.elim
       | _ => rfl
     | cons => rfl
 

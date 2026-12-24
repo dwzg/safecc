@@ -14,7 +14,7 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool} {L : Prop}
+variable {L : Prop}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 open Fp (callees calleesL calleesS)
 
@@ -70,9 +70,9 @@ end
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
-local notation "RX" => R (st := st) (ctx := ctx) (ctx' := ctx')
-local notation "PX" => PostM (st := st) (ctx := ctx) (ctx' := ctx')
-local notation "PV" => PostV (st := st) (ctx := ctx) (ctx' := ctx')
+local notation "RX" => R (ctx := ctx) (ctx' := ctx')
+local notation "PX" => PostM (ctx := ctx) (ctx' := ctx')
+local notation "PV" => PostV (ctx := ctx) (ctx' := ctx')
 
 /-- Only the counterparts of allocations that there are matter. -/
 theorem R.congr {X : Loc} {f f1 : AllocId → AllocId} {m m' : Mem} (h : RX X f1 m m')
@@ -102,7 +102,7 @@ structure IsLoc (s : Nat) (a : Allocation) : Prop where
   len : a.bytes.length = s
 
 /-- A new object with a name. -/
-theorem allocStep_loc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+theorem allocStep_loc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
     {env : Env} {ids : List AllocId} {x : Ident} {t : CType} (ht : tyOk t = true) {s : Nat} (h0 : 0 < s)
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
     Does True (allocStep ctx' (env, ids) (x, ty .ilp32 t)) m' fun r m1' => ∃ id a, IsLoc s a ∧
@@ -110,14 +110,15 @@ theorem allocStep_loc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId →
       RX { X with objs := (id, a) :: X.objs } f m m1' := by
   have hs2 : sizeAlign ctx'.dm ctx'.tenv (ty .ilp32 t) = some (s, s) := by
     rw [hc.tc.dm, hc.size t ht, ← hc.dm]; exact hs
-  simp only [allocStep]
+  unfold allocStep
+  simp only
   refine Does.bind (P := fun a m1' => a = (s, s) ∧ m1' = m') (.ok (by simp only [sizeAlignOf, hs2]; rfl) ⟨rfl, rfl⟩) ?_
   rintro _ m' ⟨rfl, rfl⟩
-  cases ha : allocObject s s m' with
+  cases ha : allocObject s s (freshBytes (ty .ilp32 t) s) m' with
   | error e =>
     have he : e = .outOfMemory := by
       rw [allocObject_eq] at ha
-      cases hm : m'.alloc .object s s false with
+      cases hm : m'.alloc .object s s false (freshBytes (ty .ilp32 t) s) with
       | none => rw [hm] at ha; cases ha; rfl
       | some r => rw [hm] at ha; cases ha
     subst he
@@ -130,7 +131,7 @@ theorem allocStep_loc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId →
       ⟨id, a, ⟨e2, e3, e4, e5, by rw [e1]; exact e6, e7⟩, e8, by rw [e1], e9⟩
 
 /-- The value of a named object of the lowered program. -/
-theorem ev_loc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+theorem ev_loc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
     {env : Env} {x : Ident} {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs)
     (he : env.lookup x = some ⟨.alloc id, a.base⟩) {t : CType} (ht : tyOk t = true) {w : Value} {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : IsLoc s a) (hh : Holds ctx' t w s a.bytes) :
@@ -145,33 +146,32 @@ theorem ev_loc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId → AllocI
 
 /-! ## What a compound assignment is -/
 
-theorem loadInt_ok (hd : ctx.dm = .ilp32) {k : IntKind} {p : Pointer} {m m1 : Mem} (hwf : m.WF) {x : Int}
-    (h : loadInt ctx k p m = .ok (x, m1)) : m1 = m ∧ loadVal ctx (.int k) p m = .ok (.int k x, m) := by
-  unfold loadInt at h
-  obtain ⟨v, m2, h1, h2⟩ := bind_ok h
-  obtain ⟨rfl, h3, -⟩ := loadVal_src hd rfl hwf h1
-  obtain ⟨y, rfl⟩ := h3 k rfl
-  cases h2
-  exact ⟨rfl, h1⟩
-
+/-- The old value has a number, converted to the kind of the operation
+(§6.5.16.2p3); what is stored is a number, and the result that or the old
+value (§6.5.2.4p2). -/
 theorem assignOpVal_ok (hd : ctx.dm = .ilp32) {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool} {p : Pointer}
-    {old : Int} {v r : Value} {m m1 : Mem} (h : assignOpVal ctx lk op ck post p old v m = .ok (r, m1)) :
-    ∃ z, binopVal ctx op ck (DataModel.ilp32.convert ck old) v m = .ok (.int ck z, m) ∧
+    {old v r : Value} {m m1 : Mem} (h : assignOpVal ctx lk op ck post p old v m = .ok (r, m1)) :
+    ∃ o z, opLeft? .ilp32 ck old = some o ∧ binopVal ctx op ck o v m = .ok (.int ck z, m) ∧
       storeVal ctx (.int lk) p (.int lk (DataModel.ilp32.convert lk z)) m = .ok ((), m1) ∧
-      r = .int lk (if post then old else DataModel.ilp32.convert lk z) := by
+      r = if post then old else .int lk (DataModel.ilp32.convert lk z) := by
+  obtain ⟨o, ho⟩ : ∃ o, opLeft? .ilp32 ck old = some o := by
+    unfold assignOpVal at h
+    obtain ⟨o, m2, h2, -⟩ := bind_ok h
+    rw [hd] at h2
+    exact ⟨o, (Compiler.Kit.opLeft_ok h2).1⟩
   have e : assignOpVal ctx lk op ck post p old v =
-      (do let r ← binopVal ctx op ck (DataModel.ilp32.convert ck old) v
-          let res ← asInt r
+      (do let r ← binopVal ctx op ck o v
+          let res ← asPromInt r
           storeVal ctx (.int lk) p (.int lk (DataModel.ilp32.convert lk res))
-          return .int lk (if post then old else DataModel.ilp32.convert lk res) : Act Value) := by
+          return (if post then old else .int lk (DataModel.ilp32.convert lk res)) : Act Value) := by
     unfold assignOpVal binopVal
     funext m
-    simp only [bind, StateT.bind, Except.bind, hd, pure, StateT.pure, Except.pure]
-    cases (if op.isShift = true then asInt v else asIntOf ck v : Act Int) m with
+    simp only [hd, bind, StateT.bind, Except.bind, Compiler.Kit.opLeft_of ho, pure, StateT.pure, Except.pure]
+    cases (if op.isShift = true then asPromInt v else asIntOf ck v : Act Int) m with
     | error e => rfl
     | ok z =>
       simp only
-      cases liftUB (DataModel.ilp32.arith op ck (DataModel.ilp32.convert ck old) z.1) z.2 <;> rfl
+      cases liftUB (DataModel.ilp32.arith op ck o z.1) z.2 <;> rfl
   rw [e] at h
   obtain ⟨r1, m3, h3, h4⟩ := bind_ok h
   obtain ⟨res, m4, h5, h6⟩ := bind_ok h4
@@ -179,7 +179,7 @@ theorem assignOpVal_ok (hd : ctx.dm = .ilp32) {lk ck : IntKind} {op : DataModel.
   obtain ⟨rfl, rfl⟩ := pure_ok h8
   obtain ⟨rfl, _, _, z, -, -, -, rfl⟩ := binopVal_ok h3
   cases h5
-  exact ⟨res, h3, h7, rfl⟩
+  exact ⟨o, res, ho, h3, h7, rfl⟩
 
 /-- What is stored is read: a store as the assignment (§6.5.16p3). -/
 theorem assign_of_store (hd : ctx.dm = .ilp32) {k : IntKind} {x : Int} (hx : DataModel.ilp32.inRange k x)
@@ -187,7 +187,7 @@ theorem assign_of_store (hd : ctx.dm = .ilp32) {k : IntKind} {x : Int} (hx : Dat
     assignVal ctx (.int k) p (.int k x) m = .ok (.int k x, m1) := by
   by_cases hk : ∃ w, IR k x w
   · obtain ⟨w, hw⟩ := hk
-    obtain ⟨s, bs, -, hs, hl, hed⟩ := roundtrip (c := ctx) hd (t := .int k) hw rfl
+    obtain ⟨s, bs, -, hs, hl, hed⟩ := roundtrip (c := ctx) hd (t := .int k) hw rfl nofun
     unfold assignVal
     simp only [bind, StateT.bind, Except.bind, h]
     rw [storeVal_eq] at h
@@ -208,7 +208,7 @@ theorem assign_of_store (hd : ctx.dm = .ilp32) {k : IntKind} {x : Int} (hx : Dat
 /-! ## The body of `Gen.upd` -/
 
 section
-variable (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp}
+variable (hc : CtxR used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp}
 include hc
 
 /-- The object that the parameter `p` points to. -/
@@ -227,38 +227,41 @@ theorem lv_obj {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m'
   exact .ok rfl ⟨rfl, rfl⟩
 
 /-- The new value. -/
-theorem ev_updNew {X : Loc} {f : AllocId → AllocId} {m m' : Mem} {env : Env} {old y z : Int} {oldE : Expr}
-    (hold : Ev True ctx' env oldE m' (PV X f m m (.int lk old)))
+theorem ev_updNew {X : Loc} {f : AllocId → AllocId} {m m' : Mem} {env : Env} {old : Value} {o y z : Int} {oldE : Expr}
+    (hko : KT (.int lk) old) (hch : ck.isChar = false) (hrk : rk.isChar = false) (ho : opLeft? .ilp32 ck old = some o)
+    (hold : Ev True ctx' env oldE m' (PV X f m m old))
     (hr : ∀ f1 m1', RX X f1 m m1' → Ev True ctx' env (.load (ty .ilp32 (.int rk)) (.var "r")) m1'
       (PV X f1 m m (.int rk y)))
-    (hz : binopVal ctx op ck (DataModel.ilp32.convert ck old) (.int rk y) m = .ok (.int ck z, m))
+    (hz : binopVal ctx op ck o (.int rk y) m = .ok (.int ck z, m))
     (hu : ∀ g ∈ callees (updNew .ilp32 lk op ck rk oldE), g ∈ used) :
     Ev True ctx' env (updNew .ilp32 lk op ck rk oldE) m' (PV X f m m (.int lk (DataModel.ilp32.convert lk z))) := by
   unfold updNew at hu ⊢
   let e0 : Expr := .load (.int lk) (.var "p")
   let er : Expr := .load (.int rk) (.var "r")
   let e1 : Expr := .binop op ck (.cast (.int lk) (.int ck) e0) er
-  have hc1 : castVal ctx (.int ck) (.int lk old) m = .ok (.int ck (DataModel.ilp32.convert ck old), m) := by
-    rw [castVal_int, hc.dm]
+  have hc1 : castVal ctx (.int ck) old m = .ok (.int ck o, m) :=
+    Compiler.Kit.castVal_opLeft ctx (by rw [hc.dm]; exact ho) m
   have hc2 : castVal ctx (.int lk) (.int ck z) m = .ok (.int lk (DataModel.ilp32.convert lk z), m) := by
     rw [castVal_int, hc.dm]
   have hu1 := callees_castE (s := .int ck) (d := .int lk) hu
-  have g1 := (ev_castE (L := True) hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl rfl
-    (show KR e0 (.int lk old) from rfl) hc1
+  have g1 := (ev_castE (L := True) hc (e := e0) (s := .int lk) (d := .int ck) (by simp [srcOk, e0, kindOf]) rfl
+    (kr_of (t := .int lk) rfl hko : KR e0 old) hc1
     (callees_arithE hu1).1 hold).2
-  have g2 := (ev_arithE (L := True) hc (e2 := er) (v := .int rk y) (show KR er (.int rk y) from rfl) hz hu1 (g1.mono fun _ _ h => PostV.ir h) (fun f1 m1' h _ => hr f1 m1' h)).2.2
-  exact (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl rfl
+  have g2 := (ev_arithE (L := True) hc (e2 := er) (v := .int rk y) (show KR er (.int rk y) from rfl) hch (by simp [promoted, er, kindOf, hrk]) hz hu1 (g1.mono fun _ _ h => PostV.ir h) (fun f1 m1' h _ => hr f1 m1' h)).2.2
+  exact (ev_castE hc (e := e1) (s := .int ck) (d := .int lk) (by simp [srcOk, e1, kindOf]) rfl
     (show KR e1 (.int ck z) from rfl) hc2 hu g2).2
 
 /-- The assignment of the new value to the object. -/
-theorem ev_updAssign {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} {env : Env} {old y z : Int} {oldE : Expr}
+theorem ev_updAssign {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} {env : Env} {old : Value} {o y z : Int}
+    {oldE : Expr} (hko : KT (.int lk) old) (hch : ck.isChar = false) (hrk : rk.isChar = false)
+    (ho : opLeft? .ilp32 ck old = some o)
     (hr0 : RX X f m m') {ip : AllocId} {ap : Allocation} (hx : (ip, ap) ∈ X.objs)
     (he : env.lookup "p" = some ⟨.alloc ip, ap.base⟩) (hl : IsLoc 4 ap) {p q : Pointer} (hq : PtrR f m.allocs.length p q)
     (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr q) 4 ap.bytes)
-    (hold : Ev True ctx' env oldE m' (PV X f m m (.int lk old)))
+    (hold : Ev True ctx' env oldE m' (PV X f m m old))
     (hr : ∀ f1 m1', RX X f1 m m1' → Ev True ctx' env (.load (ty .ilp32 (.int rk)) (.var "r")) m1'
       (PV X f1 m m (.int rk y)))
-    (hz : binopVal ctx op ck (DataModel.ilp32.convert ck old) (.int rk y) m = .ok (.int ck z, m))
+    (hz : binopVal ctx op ck o (.int rk y) m = .ok (.int ck z, m))
     (hs : storeVal ctx (.int lk) p (.int lk (DataModel.ilp32.convert lk z)) m = .ok ((), m1))
     (hu : ∀ g ∈ callees (updNew .ilp32 lk op ck rk oldE), g ∈ used) :
     Ev True ctx' env (.assign (ty .ilp32 (.int lk)) (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p")))
@@ -268,55 +271,65 @@ theorem ev_updAssign {X : Loc} {f : AllocId → AllocId} {m m' m1 : Mem} {env : 
       act (assignVal ctx' (ty .ilp32 (.int lk)) p v)) (fun f => by rw [evalRv]) ?_
   refine Run.bind (lv_obj hc hr0 hx he hl hh) ?_
   rintro q m' ⟨rfl, rfl⟩
-  refine Run.andThen (ev_updNew hc hold hr hz hu) ?_
+  refine Run.andThen (ev_updNew hc hko hch hrk ho hold hr hz hu) ?_
   rintro w m2' ⟨f1, hv, h1, h2⟩
   have ha := assign_of_store hc.dm (conv_range lk z) hr0.mr.wf hs
-  obtain ⟨-, -, -, h3⟩ := assignVal_rel hc rfl (copyOk_int _) h1 (hq.at h2) hv (fun k k' x e1 e2 => by cases e1; cases e2; rfl) ha
+  obtain ⟨-, -, h3⟩ := assignVal_rel hc rfl h1 (hq.at h2) hv
+    (fun k k' x e1 e2 => by cases e1; cases e2; exact ⟨rfl, id⟩) ha
   exact h3.mono fun _ _ h => .trans h2 h
 
 end
 
 /-- The old value. -/
-theorem ev_loadObj (hc : CtxR st used gs ctx ctx') {lk : IntKind} {X : Loc} {f : AllocId → AllocId} {m m' : Mem}
-    {env : Env} {old : Int} (hr : RX X f m m') {ip : AllocId} {ap : Allocation} (hx : (ip, ap) ∈ X.objs)
+theorem ev_loadObj (hc : CtxR used gs ctx ctx') {lk : IntKind} {X : Loc} {f : AllocId → AllocId} {m m' : Mem}
+    {env : Env} {old : Value} (hr : RX X f m m') {ip : AllocId} {ap : Allocation} (hx : (ip, ap) ∈ X.objs)
     (he : env.lookup "p" = some ⟨.alloc ip, ap.base⟩) (hl : IsLoc 4 ap) {p q : Pointer} (hq : PtrR f m.allocs.length p q)
     (hh : Holds ctx' (.pointer {} (.int lk)) (.ptr q) 4 ap.bytes)
-    (h : loadVal ctx (.int lk) p m = .ok (.int lk old, m)) :
+    (h : loadVal ctx (.int lk) p m = .ok (old, m)) :
     Ev True ctx' env (.load (ty .ilp32 (.int lk)) (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p")))) m'
-      (PV X f m m (.int lk old)) := by
+      (PV X f m m old) := by
   refine Run.succ (d := fun f => evalLv ctx' env f (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))) >>=
     fun p => act (loadVal ctx' (ty .ilp32 (.int lk)) p)) (fun f => by rw [evalRv]) ?_
   refine Run.andThen (lv_obj hc hr hx he hl hh) ?_
   rintro q m' ⟨rfl, rfl⟩
-  exact (loadVal_rel hc rfl (copyOk_int _) hr hq h).2.2.2.2.mono fun w _ ⟨h1, h2⟩ => ⟨f, h2, h1 ▸ hr, .refl f m⟩
+  exact (loadVal_rel hc rfl hr hq h).2.2.2.mono fun w _ ⟨h1, h2⟩ => ⟨f, h2, h1 ▸ hr, .refl f m⟩
 
-theorem retCheck_int {lk : IntKind} {x : Int} {w : Value} (h : IR lk x w) :
-    retCheck (ty .ilp32 (.int lk)) w = pure () := by
-  rw [ty_int]
-  by_cases hw : wide .ilp32 lk = true
-  · obtain ⟨⟨bs, rfl, -⟩, -⟩ := h.wide hw
-    rw [ite_eq_left hw]; rfl
-  · obtain ⟨rfl, -⟩ := h.slim (by simpa using hw)
-    rw [ite_eq_right hw]
-    unfold retCheck; simp only [ite_true]
+theorem retCheck_int {lk : IntKind} {f : AllocId → AllocId} {n : Nat} {v w : Value} (hk : KT (.int lk) v)
+    (hm : v ≠ .missing) (h : VR f n v w) : retCheck (ty .ilp32 (.int lk)) w = pure () := by
+  have hr : ∀ m : Mem, retCheck (.int lk) v m = .ok ((), m) := fun m => by
+    cases v with
+    | int k x => cases hk; unfold retCheck; simp only [ite_true]; rfl
+    | byte k x tg => obtain ⟨e, hch⟩ := hk; cases e; unfold retCheck; simp only [hch, and_self, ite_true]; rfl
+    | missing => exact absurd rfl hm
+    | ptr | agg | void => exact absurd rfl ((show ∀ k, CType.int lk ≠ .int k from hk) lk)
+  exact (retCheck_rel (t := .int lk) (m := { allocs := [], limit := 0 }) rfl nofun rfl h (hr _)).2.2
 
 /-- **A compound assignment** (§6.5.16.2) as a call: the function gets the
 address of the object and the right operand, reads the object, stores the
 new value, and returns that or, with `post`, the old one. -/
-theorem upd_call (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp} {post : Bool}
-    (hg : Linked ctx' ((Gen.upd lk op ck post rk).fn .ilp32))
+theorem upd_call (hc : CtxR used gs ctx ctx') {lk ck rk : IntKind} {op : DataModel.ArithOp} {post : Bool}
+    (hch : ck.isChar = false) (hrk : rk.isChar = false) (hg : Linked ctx' ((Gen.upd lk op ck post rk).fn .ilp32))
     (hu : ∀ h ∈ calleesS ((Gen.upd lk op ck post rk).fn .ilp32).body, h ∈ used)
     {f : AllocId → AllocId} {m m' m0 m1 : Mem} (hr : RX {} f m m') {p q : Pointer}
-    (hq : PtrR f m.allocs.length p q) {y old : Int} {w r : Value} (hw : IR rk y w)
-    (h0 : loadInt ctx lk p m = .ok (old, m0)) (h : assignOpVal ctx lk op ck post p old (.int rk y) m0 = .ok (r, m1)) :
-    ∃ pf, ctx'.funPtrs.lookup (Gen.upd lk op ck post rk).name = some pf ∧ (∃ x, r = .int lk x) ∧
+    (hq : PtrR f m.allocs.length p q) {y : Int} {old w r : Value} (hw : IR rk y w)
+    (h0 : loadVal ctx (.int lk) p m = .ok (old, m0)) (h : assignOpVal ctx lk op ck post p old (.int rk y) m0 = .ok (r, m1)) :
+    ∃ pf, ctx'.funPtrs.lookup (Gen.upd lk op ck post rk).name = some pf ∧ KT (.int lk) r ∧
       Run True (fun k => callFun ctx' k ((Gen.upd lk op ck post rk).ty .ilp32) (.ptr pf) [.ptr q, w]) m'
         (PV {} f m m1 r) := by
-  obtain ⟨hm0, hload⟩ := loadInt_ok hc.dm hr.mr.wf h0
+  obtain ⟨hm0, hko, hmo, -⟩ := loadVal_src hc.dm rfl hr.mr.wf h0
   obtain rfl := hm0.symm
-  obtain ⟨z, hz, hst, rfl⟩ := assignOpVal_ok hc.dm h
+  have hload := h0
+  obtain ⟨o, z, ho, hz, hst, hrr⟩ := assignOpVal_ok hc.dm h
+  have hxo : Exact (.int lk) old := by
+    cases old with
+    | int k x => cases hko; rfl
+    | byte k x tg => cases hko.1; rfl
+    | missing => exact absurd rfl hmo
+    | ptr | agg | void => exact absurd rfl ((show ∀ k, CType.int lk ≠ .int k from hko) lk)
+  have hkr : KT (.int lk) r := by rw [hrr]; cases post <;> first | rfl | exact hko
+  have hmr : r ≠ .missing := by rw [hrr]; cases post <;> first | exact hmo | (intro h; cases h)
   obtain ⟨pf, idf, hpf, hidf, hfn⟩ := hg.ptr
-  refine ⟨pf, hpf, ⟨_, rfl⟩, ?_⟩
+  refine ⟨pf, hpf, hkr, ?_⟩
   generalize hfd : (Gen.upd lk op ck post rk).fn .ilp32 = fd at *
   have htyp : (Gen.upd lk op ck post rk).ty .ilp32 = fd.type := by rw [← hfd]; rfl
   have hpar : fd.params = [("p", ty .ilp32 (.pointer {} (.int lk))), ("r", ty .ilp32 (.int rk))] := by
@@ -348,7 +361,7 @@ theorem upd_call (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : Data
   have hsr : sizeAlign ctx.dm ctx.tenv (.int rk) = some (sr, sr) := by rw [hc.dm, ← hsz]; rfl
   generalize hslk : DataModel.ilp32.sizeOf lk = sl
   have hsl : sizeAlign ctx.dm ctx.tenv (.int lk) = some (sl, sl) := by rw [hc.dm, ← hslk]; rfl
-  have hvp : VR st f m.allocs.length (.ptr p) (.ptr q) := ⟨q, rfl, hq⟩
+  have hvp : VR f m.allocs.length (.ptr p) (.ptr q) := ⟨q, rfl, hq⟩
   -- the parameters
   refine Run.bind (P := fun r m1' => ∃ ip ap ir ar, IsLoc 4 ap ∧ IsLoc sr ar ∧ ip ≠ ir ∧
       Holds ctx' (.pointer {} (.int lk)) (.ptr q) 4 ap.bytes ∧ Holds ctx' (.int rk) w sr ar.bytes ∧
@@ -415,15 +428,15 @@ theorem upd_call (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : Data
   have hmem : (ip, ap) ∈ (⟨[(ir, ar), (ip, ap)], nf⟩ : Loc).objs := by simp
   -- the body
   have hbody : Run True (fun k => execStmt ctx' [("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)] k fd.body none) m2
-      (Rets (PV ⟨[(ir, ar), (ip, ap)], nf⟩ f m m1
-        (.int lk (if post then old else DataModel.ilp32.convert lk z)))) := by
+      (Rets (PV ⟨[(ir, ar), (ip, ap)], nf⟩ f m m1 r)) := by
+    subst hrr
     cases post with
     | false =>
       have hb : fd.body = .return (some (.assign (ty .ilp32 (.int lk)) (.deref (.load (.pointer {}
           (ty .ilp32 (.int lk))) (.var "p"))) (updNew .ilp32 lk op ck rk (.load (ty .ilp32 (.int lk))
           (.deref (.load (.pointer {} (ty .ilp32 (.int lk))) (.var "p"))))))) := by rw [← hfd]; rfl
       rw [hb] at hu ⊢
-      refine exec_ret (ev_updAssign hc k6 hmem rfl k1 hq k4 (ev_loadObj hc k6 hmem rfl k1 hq k4 hload) ?_ hz hst
+      refine exec_ret (ev_updAssign hc hko hch hrk ho k6 hmem rfl k1 hq k4 (ev_loadObj hc k6 hmem rfl k1 hq k4 hload) ?_ hz hst
         fun g hg => hu g (by simp [calleesS, callees, hg]))
       intro f1 m1' h1
       exact (ev_loc hc h1 (id := ir) (a := ar) (by simp) rfl (t := .int rk) rfl hsr k2 k5).mono
@@ -444,10 +457,10 @@ theorem upd_call (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : Data
         simp only [List.foldlM_cons, List.foldlM_nil, bind_pure]
       refine Run.bind (Run.act (by rw [e0]; exact allocStep_loc hc k6 rfl (hslk ▸ sizeOf_pos lk) hsl)) ?_
       rintro _ m3 ⟨io, ao, l1, l2, rfl, l3⟩
-      refine Run.bind (P := Rets fun v m1' => IR lk old v ∧ ∃ ao', PX ⟨[(io, ao'), (ir, ar), (ip, ap)], nf⟩ f
-        m m1 m1') ?_ ?_
+      refine Run.bind (P := Rets fun v m1' => ∃ ao', PV ⟨[(io, ao'), (ir, ar), (ip, ap)], nf⟩ f
+        m m1 old v m1') ?_ ?_
       · -- the old value is kept
-        refine exec_expr_seq (P := fun _ m4 => ∃ co v, IR lk old v ∧ IsLoc sl { ao with bytes := co } ∧
+        refine exec_expr_seq (P := fun _ m4 => ∃ co v, VR f m.allocs.length old v ∧ IsLoc sl { ao with bytes := co } ∧
           Holds ctx' (.int lk) v sl co ∧
           RX ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f m m4) ?_ ?_
         · refine Run.succ (d := fun f => evalLv ctx' _ f (.var "o") >>= fun p => evalRv ctx' _ f (.load _ _) >>= fun v =>
@@ -458,29 +471,29 @@ theorem upd_call (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : Data
           rintro _ m3 ⟨rfl, rfl⟩
           refine Run.andThen (ev_loadObj hc l3 (ip := ip) (ap := ap) (by simp) rfl k1 hq k4 hload) ?_
           rintro v m4 ⟨f1, n1, n2, n3⟩
-          obtain ⟨co, m5, n4, n5, n6⟩ := storeLoc hc n2 l2 (t := .int lk) rfl n1 (show lk = lk from rfl) hsl
+          obtain ⟨co, m5, n4, n5, n6⟩ := storeLoc hc n2 l2 (t := .int lk) rfl n1 hxo hsl
             l1.live l1.kind l1.ro l1.size l1.al l1.len
           have hl' : IsLoc sl { ao with bytes := co } := ⟨l1.live, l1.kind, l1.ro, l1.size, l1.al, n5.1⟩
           have n7 := loadLoc hc n6 (id := io) (a := { ao with bytes := co }) (by simp) (t := .int lk) rfl hsl hl'.live hl'.kind hl'.size hl'.al n5
           refine .ok (a := v) (m' := m5) (by simp only [assignVal, bind, StateT.bind, Except.bind, n4]; exact n7)
-            ⟨co, v, n1, hl', n5, ?_⟩
+            ⟨co, v, n1.ext (Nat.le_refl _) fun i hi => (n3.same i hi).symm, hl', n5, ?_⟩
           -- the memory of the core program has not changed
           exact n6.congr fun i hi => (n3.same i hi).symm
         · rintro _ m4 ⟨co, vo, n0, n1, n2, n3⟩
           have hold : ∀ {f1 m1 m1'}, RX ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f1 m1 m1' →
-              Ev True ctx' _ (.load (ty .ilp32 (.int lk)) (.var "o")) m1'
-                (PV ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f1 m1 m1 (.int lk old)) := fun {f1 m1 m1'} h1 =>
+              Ext f m f1 m1 → Ev True ctx' _ (.load (ty .ilp32 (.int lk)) (.var "o")) m1'
+                (PV ⟨[(io, { ao with bytes := co }), (ir, ar), (ip, ap)], nf⟩ f1 m1 m1 old) := fun {f1 m1 m1'} h1 hx1 =>
             (ev_loc hc h1 (id := io) (a := { ao with bytes := co }) (by simp) (env :=
               ("o", ⟨.alloc io, ao.base⟩) :: [("r", ⟨.alloc ir, ar.base⟩), ("p", ⟨.alloc ip, ap.base⟩)]) rfl
-              (t := .int lk) rfl hsl n1 n2).mono fun _ _ ⟨g1, g2⟩ => ⟨f1, g1 ▸ n0, g2 ▸ h1, .refl f1 m1⟩
-          refine exec_expr_seq (ev_updAssign hc n3 (ip := ip) (ap := ap) (by simp) rfl k1 hq k4 (hold n3) ?_ hz hst
+              (t := .int lk) rfl hsl n1 n2).mono fun _ _ ⟨g1, g2⟩ => ⟨f1, g1 ▸ n0.at hx1, g2 ▸ h1, .refl f1 m1⟩
+          refine exec_expr_seq (ev_updAssign hc hko hch hrk ho n3 (ip := ip) (ap := ap) (by simp) rfl k1 hq k4 (hold n3 (.refl f m)) ?_ hz hst
             fun g hg => hu g (by simp [calleesS, callees, hg])) ?_
           · intro f1 m1' h1
             exact (ev_loc hc h1 (id := ir) (a := ar) (by simp) rfl (t := .int rk) rfl hsr k2 k5).mono
               fun _ _ ⟨g1, g2⟩ => ⟨f1, g1 ▸ hw, g2 ▸ h1, .refl f1 _⟩
           · rintro _ m5 ⟨f1, -, o1, o2⟩
-            refine exec_ret ((hold o1).mono fun w m6 h => ⟨(PostV.ir h).1, _, .trans o2 (PostV.ir h).2⟩)
-      · rintro _ m4 ⟨v, rfl, n1, ao', f1, n2, n3⟩
+            refine exec_ret ((hold o1 o2).mono fun w m6 h => ⟨_, .trans o2 h⟩)
+      · rintro _ m4 ⟨v, rfl, ao', f1, n1, n2, n3⟩
         refine Run.bind (P := fun _ m1' => m1' = [io].foldl Mem.kill m4)
           (Run.act (.ok (x := killAll [io]) (a := ()) rfl rfl)) ?_
         rintro _ _ rfl
@@ -495,7 +508,7 @@ theorem upd_call (hc : CtxR st used gs ctx ctx') {lk ck rk : IntKind} {op : Data
   have l5 := (l4.killLoc (by simp; exact k3)).killLoc (by simp)
   refine .ok (a := v) (m' := [ir, ip].foldl Mem.kill { m3 with frames := m3.frames - nf }) ?_ ⟨f1, l1, l5, l3⟩
   simp only [leaveFun, popFrame, killAll, modify, modifyGet, MonadStateOf.modifyGet, bind, StateT.bind, Except.bind,
-    StateT.modifyGet, pure, Except.pure, StateT.pure, hfr, hret, retCheck_int l1]
+    StateT.modifyGet, pure, Except.pure, StateT.pure, hfr, hret, retCheck_int hkr hmr l1]
 
 end
 
@@ -605,9 +618,9 @@ theorem selIdx_mem {k : IntKind} (hk : wide .ilp32 k = true) {x : Int} (hx : Dat
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc} [hL : Spare L X used gs ctx ctx']
 
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') X
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') X
 
-theorem Ev_sel (hc : CtxR st used gs ctx ctx') {cs : List Int} (hl : cs.length < 2147483647) (hg : Gen.sel cs ∈ gs)
+theorem Ev_sel (hc : CtxR used gs ctx ctx') {cs : List Int} (hl : cs.length < 2147483647) (hg : Gen.sel cs ∈ gs)
     {k : IntKind} (hk : wide .ilp32 k = true) {x : Int} (hcs : ∀ c ∈ cs, DataModel.ilp32.inRange k c) {env : Env}
     {e' : Expr} {m : Mem} {f : AllocId → AllocId} {ms m1 : Mem}
     (he : Ev L ctx' env e' m fun w m1' => IR k x w ∧ PM f ms m1 m1') :

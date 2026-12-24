@@ -90,6 +90,10 @@ theorem Stop.eq_toStop (e : Stop) (h : e ≠ .outOfFuel) : ∃ f : Fault, e = f.
 /-- Runtime values. -/
 inductive Value where
   | int (k : IntKind) (v : Int)
+  /-- A value of the character type `k` that carries the byte it was read from
+  (§6.2.6.1p4): the number `v`, or 0 if the byte is indeterminate, and what
+  the byte has besides. -/
+  | byte (k : IntKind) (v : Int) (tag : ByteTag)
   | ptr (p : Pointer)
   /-- A struct or union value: its object representation. -/
   | agg (bytes : List MemByte)
@@ -217,9 +221,33 @@ def sizeAlignOf (ctx : Ctx B) (t : CType) : Act (Nat × Nat) :=
   | some p => pure p
   | none => stuck s!"type {t} has no size"
 
+/-- The number of a value that carries a byte. There is none if the byte is
+indeterminate, and using it is undefined here (stricter than §6.3.2.1p2 and
+§3.19.2, which make the value unspecified). -/
+def tagInt (x : Int) : ByteTag → Act Int
+  | .prov _ => pure x
+  | .indet => throw (.ub .uninitialized)
+
+/-- The number an integer value has, if it has one. -/
+def _root_.safecc.C.Value.num? : Value → Option Int
+  | .int _ x | .byte _ x (.prov _) => some x
+  | _ => none
+
 def asInt (v : Value) : Act Int :=
   match v with
   | .int _ x => pure x
+  | .byte _ x t => tagInt x t
+  | .missing => throw (.ub .missingReturn)
+  | _ => stuck "expected an integer value"
+
+/-- An integer operand after the integer promotions (§6.3.1.1p2), which the
+elaborator makes explicit: the count of a shift (§6.5.7p3), the controlling
+expression of a `switch` (§6.8.4.2p5). It has no character type, so it
+carries no byte. -/
+def asPromInt (v : Value) : Act Int :=
+  match v with
+  | .int _ x => pure x
+  | .byte .. => stuck "operand of character type (§6.3.1.1p2)"
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected an integer value"
 
@@ -230,6 +258,8 @@ elaborator bug. -/
 def asIntOf (k : IntKind) (v : Value) : Act Int :=
   match v with
   | .int k' x => if k' = k then pure x else stuck "operand of the wrong kind (§6.3.1.8)"
+  -- the integer promotions leave no operand of character type (§6.3.1.1p2)
+  | .byte .. => stuck "operand of character type (§6.3.1.1p2)"
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected an integer value"
 
@@ -238,6 +268,15 @@ def asPtr (v : Value) : Act Pointer :=
   | .ptr p => pure p
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected a pointer value"
+
+/-- The value of the integer kind `k` that the bytes `bs` represent
+(§6.2.6.1p4, §6.2.6.2). One of character type carries the byte, if it is a
+byte of a pointer or indeterminate: a character type can read any byte
+(§6.2.6.1p5, §6.5p7), and a copy of it has to represent the same. -/
+def decodeIntVal (dm : DataModel) (k : IntKind) (bs : List MemByte) : Except UB Value :=
+  match (if k.isChar then Mem.byteTag dm k bs else none) with
+  | some (x, t) => .ok (.byte k x t)
+  | none => .int k <$> Mem.decodeInt dm k bs
 
 /-- Lvalue conversion: read a value of type `t` at `p` (§6.3.2.1p2). The
 value of an object of floating type is the encoding that represents it
@@ -249,7 +288,7 @@ def loadVal (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value := do
   let m ← get
   let bs ← liftUB (m.loadBytes p s a)
   match t with
-  | .int k => return .int k (← liftUB (Mem.decodeInt ctx.dm k bs))
+  | .int k => liftUB (decodeIntVal ctx.dm k bs)
   | .pointer .. => return .ptr (← liftUB (m.decodePtr bs))
   | .composite .. => return .agg bs
   | .float .float => return .int .uint (← liftUB (Mem.decodeInt ctx.dm .uint bs))
@@ -263,6 +302,8 @@ def storeVal (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Unit := d
   let (s, a) ← sizeAlignOf ctx t
   let bs ← match t, v with
     | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
+    | .int k, .byte _ x t =>
+      if k.isChar then pure [Mem.tagByte x t] else stuck "value of the wrong kind"
     | .pointer .., .ptr q => pure (Mem.encodePtr s q)
     | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
     | .float .float, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .uint x))
@@ -278,6 +319,8 @@ long (§6.2.6.1, §6.2.6.2). -/
 def encodeVal (ctx : Ctx B) (t : CType) (s : Nat) (v : Value) : Act (List MemByte) :=
   match t, v with
   | .int k, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert k x))
+  | .int k, .byte _ x t =>
+    if k.isChar then pure [Mem.tagByte x t] else stuck "value of the wrong kind"
   | .pointer .., .ptr q => pure (Mem.encodePtr s q)
   | .composite .., .agg bs => if bs.length = s then pure bs else stuck "aggregate size"
   | .float .float, .int _ x => pure (Mem.encodeInt s (ctx.dm.convert .uint x))
@@ -291,7 +334,7 @@ def encodeVal (ctx : Ctx B) (t : CType) (s : Nat) (v : Value) : Act (List MemByt
 def decodeVal (ctx : Ctx B) (t : CType) (bs : List MemByte) : Act Value := do
   let m ← get
   match t with
-  | .int k => return .int k (← liftUB (Mem.decodeInt ctx.dm k bs))
+  | .int k => liftUB (decodeIntVal ctx.dm k bs)
   | .pointer .. => return .ptr (← liftUB (m.decodePtr bs))
   | .composite .. => return .agg bs
   | .float .float => return .int .uint (← liftUB (Mem.decodeInt ctx.dm .uint bs))
@@ -311,6 +354,7 @@ def regVal (ctx : Ctx B) (t : CType) (v : Value) : Act Value := do
 def truth (v : Value) : Act Bool := do
   match v with
   | .int _ x => return x != 0
+  | .byte _ x t => return (← tagInt x t) != 0
   | .ptr p => return !(← liftUB ((← get).ptrEq p .null))
   | .missing => throw (.ub .missingReturn)
   | _ => stuck "expected a scalar value"
@@ -328,11 +372,18 @@ def castVal (ctx : Ctx B) (dst : CType) (v : Value) : Act Value := do
   | _, .missing => throw (.ub .missingReturn)
   | .int .bool, .ptr _ => return .int .bool (if ← truth v then 1 else 0)
   | .int k, .int _ x => return .int k (ctx.dm.convert k x)
+  | .int k, .byte _ x t =>
+    -- §6.2.6.1p4: a character type keeps the byte; any other takes the number
+    if k.isChar then return .byte k (ctx.dm.convert k x) t
+    else return .int k (ctx.dm.convert k (← tagInt x t))
   | .int k, .ptr p =>
     let a ← exposeAddr p
     if decide (ctx.dm.inRange k a) then return .int k a else throw (.ub .ptrToIntRange)
   | .pointer .., .int _ x =>
     -- implementation-defined: the value is taken modulo the address space
+    return .ptr ((← get).intToPtr (ctx.dm.convert .ulong x).toNat)
+  | .pointer .., .byte _ x t => do
+    let x ← tagInt x t
     return .ptr ((← get).intToPtr (ctx.dm.convert .ulong x).toNat)
   | .pointer _ t', .ptr p =>
     -- §6.3.2.3p7: the result must be correctly aligned for the pointee
@@ -344,10 +395,27 @@ def castVal (ctx : Ctx B) (dst : CType) (v : Value) : Act Value := do
 
 def intVal (b : Bool) : Value := .int .int (if b then 1 else 0)
 
-/-- Allocate an object of `s` bytes aligned to `a` (§6.2.4p6): its ID and
-base address. Running out of address space is a resource limit. -/
-def allocObject (s a : Nat) : Act (AllocId × Nat) := do
-  match (← get).alloc .object s a false with
+/-- Whether a character type may read the bytes of an object of type `t` and
+`s` bytes before anything is stored in it (§6.2.6.1p5): of any object but a
+scalar one of one byte, that is, of a character type or `_Bool`. That one can
+be read by its name, and is undefined then if its address is not taken
+(§6.3.2.1p2); a character type reads any other object through its address. -/
+def readable (t : CType) (s : Nat) : Bool :=
+  match t with
+  | .composite .. | .array .. | .float .longDouble => true
+  | _ => s != 1
+
+/-- The contents of an automatic object of type `t` and `s` bytes before
+anything is stored in it: indeterminate (§6.2.4p6). Missing bytes are
+`uninit` (`Mem.alloc`). -/
+def freshBytes (t : CType) (s : Nat) : List MemByte :=
+  if readable t s then List.replicate s .indet else []
+
+/-- Allocate an object of `s` bytes aligned to `a` (§6.2.4p6) with the
+contents `init`: its ID and base address. Running out of address space is a
+resource limit. -/
+def allocObject (s a : Nat) (init : List MemByte := []) : Act (AllocId × Nat) := do
+  match (← get).alloc .object s a false init with
   | some (m', id) =>
     set m'
     return (id, m'.allocs[id]!.base)
@@ -358,7 +426,7 @@ def allocObjects (ctx : Ctx B) (env : Env) (decls : List (Ident × CType)) :
     Act (Env × List AllocId) :=
   decls.foldlM (init := (env, [])) fun (env, ids) (x, t) => do
     let (s, a) ← sizeAlignOf ctx t
-    let (id, base) ← allocObject s a
+    let (id, base) ← allocObject s a (freshBytes t s)
     return ((x, ⟨.alloc id, base⟩) :: env, id :: ids)
 
 def killAll (ids : List AllocId) : Act Unit :=
@@ -428,7 +496,7 @@ def truthVal (v : Value) : Act Value := do return intVal (← truth v)
 unless the operator is a shift (§6.3.1.8, §6.5.7p3). -/
 def binopVal (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind) (a : Int) (v : Value) :
     Act Value := do
-  let b ← (if op.isShift then asInt v else asIntOf k v)
+  let b ← (if op.isShift then asPromInt v else asIntOf k v)
   return .int k (← liftUB (ctx.dm.arith op k a b))
 
 /-- A comparison of integers of kind `k`: the left operand `a` (of kind
@@ -475,17 +543,35 @@ def loadInt (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Int := do
 def loadPtr (ctx : Ctx B) (elem : CType) (p : Pointer) : Act Pointer := do
   asPtr (← loadVal ctx (.pointer {} elem) p)
 
+/-- The number of the left operand `v` of a compound assignment, converted to
+the kind `ck` of the operation (§6.5.16.2p3, §6.3.1.8), if it has one. That
+kind is no character type (§6.3.1.1p2), so what `v` carries is gone. -/
+def opLeft? (dm : DataModel) (ck : IntKind) : Value → Option Int
+  | .int _ x => some (dm.convert ck x)
+  | .byte _ x (.prov _) => if ck.isChar then none else some (dm.convert ck x)
+  | _ => none
+
+/-- `opLeft?`, where using an operand without a number is undefined. -/
+def opLeft (dm : DataModel) (ck : IntKind) (v : Value) : Act Int :=
+  match opLeft? dm ck v, v with
+  | some x, _ => pure x
+  | none, .byte _ _ .indet => throw (.ub .uninitialized)
+  | none, .missing => throw (.ub .missingReturn)
+  | none, _ => stuck "expected an integer value"
+
 /-- The rest of a compound assignment once the right operand is known
-(§6.5.16.2p3). -/
+(§6.5.16.2p3). `old` is the value of the left operand; it is that of a
+postfix operator too (§6.5.2.4p2). -/
 def assignOpVal (ctx : Ctx B) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind)
-    (post : Bool) (p : Pointer) (old : Int) (v : Value) : Act Value := do
+    (post : Bool) (p : Pointer) (old : Value) (v : Value) : Act Value := do
+  let o ← opLeft ctx.dm ck old
   -- §6.5.16.2p3: the right operand has the computation kind, unless the
   -- operator is a shift (§6.5.7p3)
-  let r ← (if op.isShift then asInt v else asIntOf ck v)
-  let res ← liftUB (ctx.dm.arith op ck (ctx.dm.convert ck old) r)
+  let r ← (if op.isShift then asPromInt v else asIntOf ck v)
+  let res ← liftUB (ctx.dm.arith op ck o r)
   let new := ctx.dm.convert lk res
   storeVal ctx (.int lk) p (.int lk new)
-  return .int lk (if post then old else new)
+  return if post then old else .int lk new
 
 def ptrAssignAddVal (ctx : Ctx B) (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
     Act Value := do
@@ -529,6 +615,8 @@ def retCheck (t : CType) (v : Value) : Act Unit :=
   | _, .missing => throw (.ub .missingReturn)
   | _, .void => stuck "returned a void value (§6.8.6.4p1)"
   | .int k, .int k' _ => if k' = k then pure () else stuck "returned value of the wrong kind (§6.8.6.4p3)"
+  | .int k, .byte k' _ _ =>
+    if k' = k ∧ k.isChar = true then pure () else stuck "returned value of the wrong kind (§6.8.6.4p3)"
   | .int _, _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
   | .pointer .., .ptr _ => pure ()
   | .pointer .., _ => stuck "returned value of the wrong type (§6.8.6.4p3)"
@@ -598,21 +686,33 @@ def volatileLoad (ctx : Ctx B) (k : IntKind) (p : Pointer) : Act Value := do
     emit (.vread p.addr s x)
     return .int k x
   else
-    let x ← asInt (← loadVal ctx (.int k) p)
-    emit (.vread p.addr s x)
-    return .int k x
+    let v ← loadVal ctx (.int k) p
+    emit (.vread p.addr s (← asInt v))
+    return v
+
+/-- The number of `v`, which has been converted to kind `k` (§6.5.16.1p2), so
+that it carries a byte only if `k` is a character type. -/
+def asIntFor (k : IntKind) (v : Value) : Act Int :=
+  if k.isChar then asInt v else asPromInt v
+
+/-- `v`, an integer, converted to kind `k` (§6.3.1.3), where `x` is its number
+converted: it keeps the byte that `v` carries, if it does (`k` is then a
+character type). -/
+def convTag (k : IntKind) (x : Int) : Value → Value
+  | .byte _ _ t => .byte k x t
+  | _ => .int k x
 
 /-- A volatile write of `v`, converted to kind `k`, at `p`. The value of the
 assignment is the value written (§6.5.16p3). -/
 def volatileStore (ctx : Ctx B) (k : IntKind) (p : Pointer) (v : Value) : Act Value := do
   let (s, a) ← sizeAlignOf ctx (.int k)
-  let x := ctx.dm.convert k (← asInt v)
+  let x := ctx.dm.convert k (← asIntFor k v)
   if isDeviceAccess ctx p s then
     if a ≠ 0 ∧ p.addr % a ≠ 0 then throw (.ub .misaligned)
   else
-    storeVal ctx (.int k) p (.int k x)
+    storeVal ctx (.int k) p (convTag k x v)
   emit (.vwrite p.addr s x)
-  return .int k x
+  return convTag k x v
 
 /-- The `case` constants `cs` of a `switch` on `v` are in range of the kind
 of `v`: they have been converted to the promoted type of the controlling
@@ -627,16 +727,21 @@ def caseCheck (dm : DataModel) (cs : List Int) (v : Value) : Act Unit :=
 /-- The label a `switch` jumps to (§6.8.4.2p5): the matching `case`, else
 `default`, else none (the body is skipped). -/
 def switchTarget (dm : DataModel) (body : Stmt) (v : Value) : Act (Option Label) := do
-  let x ← asInt v
+  let x ← asPromInt v
   caseCheck dm body.caseLabels v
   if body.hasLabel (.caseOf x) then return some (.caseOf x)
   else if body.hasLabel .defaultCase then return some .defaultCase
   else return none
 
+/-- The contents of an object of type `t` and `s` bytes whose declaration
+without an initializer is reached again (§6.2.4p6): as `freshBytes`. -/
+def staleBytes (t : CType) (s : Nat) : List MemByte :=
+  List.replicate s (if readable t s then .indet else .uninit)
+
 /-- Make the object of type `t` at `p` indeterminate (§6.2.4p6). -/
 def uninitAt (ctx : Ctx B) (p : Pointer) (t : CType) : Act Unit := do
   let (s, a) ← sizeAlignOf ctx t
-  set (← liftUB ((← get).storeBytes p (List.replicate s .uninit) a))
+  set (← liftUB ((← get).storeBytes p (staleBytes t s) a))
 
 /-- Make the object `x` indeterminate (§6.2.4p6). -/
 def uninitVar (ctx : Ctx B) (env : Env) (x : Ident) (t : CType) : Act Unit := do
@@ -739,7 +844,7 @@ def evalRv (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
       -- (§6.5.16.2p3)
       let p ← evalLv ctx env fuel lhs
       let v ← evalRv ctx env fuel rhs
-      let old ← act (loadInt ctx lk p)
+      let old ← act (loadVal ctx (.int lk) p)
       act (assignOpVal ctx lk op ck post p old v)
     | .ptrAssignAdd elem post lhs n => do
       let p ← evalLv ctx env fuel lhs

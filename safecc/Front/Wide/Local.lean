@@ -13,21 +13,20 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool}
 open safecc.Compiler.Kit (bind_ok pure_ok)
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
-local notation "RX" => R (st := st) (ctx := ctx) (ctx' := ctx')
+local notation "RX" => R (ctx := ctx) (ctx' := ctx')
 
 /-- A new object of the lowered program. -/
 theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X f m m') {s : Nat} (h0 : 0 < s)
-    {id : AllocId} {b : Nat} (ha : allocObject s s m' = .ok ((id, b), m1')) :
+    {bs : List MemByte} {id : AllocId} {b : Nat} (ha : allocObject s s bs m' = .ok ((id, b), m1')) :
     ∃ a : Allocation, a.base = b ∧ a.live = true ∧ a.kind = .object ∧ a.readOnly = false ∧ a.size = s ∧ b % s = 0 ∧
       a.bytes.length = s ∧ (∀ x ∈ X.objs, x.1 ≠ id) ∧ RX { X with objs := (id, a) :: X.objs } f m m1' := by
   rw [allocObject_eq] at ha
-  cases hm : m'.alloc .object s s false with
+  cases hm : m'.alloc .object s s false bs with
   | none => rw [hm] at ha; cases ha
   | some r =>
     obtain ⟨m2, id2⟩ := r
@@ -36,7 +35,7 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ha
     have hsep := Mem.alloc_sep h.mr.sep hm
     unfold Mem.alloc at hm
-    simp only [Nat.max_eq_left (show 1 ≤ s from h0), List.nil_append] at hm
+    simp only [Nat.max_eq_left (show 1 ≤ s from h0)] at hm
     split at hm
     rotate_left
     · cases hm
@@ -45,7 +44,7 @@ theorem R.newLoc {X : Loc} {f : AllocId → AllocId} {m m' m1' : Mem} (h : RX X 
     obtain ⟨rfl, rfl⟩ := hm
     generalize hb : m'.place .object m'.slots s s = b at *
     generalize haa : (⟨.object, b, s, true, false, false,
-      (List.replicate s MemByte.uninit).take s⟩ : Allocation) = a at *
+      (bs ++ List.replicate s MemByte.uninit).take s⟩ : Allocation) = a at *
     have hself : (m'.allocs ++ [a])[m'.allocs.length]? = some a := by simp
     have hab : a.base = b := by rw [← haa]
     have hbase : ((m'.allocs ++ [a])[m'.allocs.length]!).base = b := by rw [getElem!_def, hself]; exact hab
@@ -203,12 +202,63 @@ def Holds (ctx' : Ctx Stmt) (t : CType) (w : Value) (s : Nat) (cs : List MemByte
 
 /-- A value of the type itself. -/
 def Exact : CType → Value → Prop
-  | .int k, .int k' _ => k' = k
+  | .int k, .int k' _ | .int k, .byte k' _ _ => k' = k
   | .pointer .., .ptr _ => True
   | _, _ => False
 
+/-- An integer that fits a register, with or without a byte, is read as it
+was stored (§6.2.6.1p4). -/
+theorem roundtrip_int {c : Ctx Stmt} (hd : c.dm = .ilp32) {k : IntKind} {w : Value}
+    (hw : (∃ x, w = .int k x ∧ DataModel.ilp32.inRange k x) ∨ k.isChar = true ∧
+      (w = .byte k 0 .indet ∨ ∃ x i, w = .byte k x (.prov i) ∧ DataModel.ilp32.inRange k x)) :
+    ∃ bs, bs.length = DataModel.ilp32.sizeOf k ∧ ∀ m : Mem,
+      encodeVal c (.int k) (DataModel.ilp32.sizeOf k) w m = .ok (bs, m) ∧ decodeVal c (.int k) bs m = .ok (w, m) := by
+  have hdec : ∀ bs v m, decodeIntVal .ilp32 k bs = .ok v → decodeVal c (.int k) bs m = .ok (v, m) := fun bs v m h => by
+    simp only [decodeVal, hd, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+      Except.pure, h]
+    rfl
+  rcases hw with ⟨x, rfl, hr⟩ | ⟨hkb, hw⟩
+  · refine ⟨Mem.encodeInt (DataModel.ilp32.sizeOf k) x, by simp [Mem.encodeInt, Mem.leBytes_length],
+      fun m => ⟨?_, hdec _ _ _ ?_⟩⟩
+    · show Except.ok (Mem.encodeInt _ (c.dm.convert k x), m) = _
+      rw [hd, DataModel.convert_of_inRange _ _ _ (width_pos k) hr]
+    · have : Mem.decodeInt .ilp32 k (Mem.encodeInt (DataModel.ilp32.sizeOf k) x) = .ok x := by
+        by_cases hb : k = .bool
+        · subst hb
+          have : x = 0 ∨ x = 1 := by
+            have hr : 0 ≤ x ∧ x ≤ 1 := by
+              simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
+                DataModel.width] using hr
+            omega
+          rcases this with rfl | rfl <;> rfl
+        · exact Mem.decodeInt_encodeInt _ _ _ hb (width_pos k) hr
+      rw [Compiler.Kit.decodeIntVal_encodeInt, this]; rfl
+  · have hkc : k.isChar = true := hkb
+    have henc : ∀ x t m, encodeVal c (.int k) (DataModel.ilp32.sizeOf k) (.byte k x t) m =
+        .ok ([Mem.tagByte x t], m) := fun x t m => by simp only [encodeVal, hkb, ite_true]; rfl
+    have hl : ∀ b : MemByte, [b].length = DataModel.ilp32.sizeOf k := fun b => (isChar_size hkc).symm
+    rcases hw with rfl | ⟨x, i, rfl, hr⟩
+    · refine ⟨_, hl _, fun m => ⟨henc _ _ m, hdec _ _ _ ?_⟩⟩
+      unfold decodeIntVal; rw [ite_eq_left hkb]; rfl
+    · refine ⟨_, hl _, fun m => ⟨henc _ _ m, hdec _ _ _ ?_⟩⟩
+      have h0 : 0 ≤ x % 256 := Int.emod_nonneg _ (by decide)
+      have h1 : x % 256 < 256 := Int.emod_lt_of_pos _ (by decide)
+      have e : DataModel.ilp32.convert k ((UInt8.ofNat (x % 256).toNat).toNat : Int) = x := by
+        rw [show ((UInt8.ofNat (x % 256).toNat).toNat : Int) = x % 256 by
+          simp only [UInt8.toNat_ofNat']; omega]
+        refine Eq.trans ?_ (DataModel.convert_of_inRange DataModel.ilp32 k x (width_pos k) hr)
+        have hw8 : DataModel.ilp32.width k = 8 := by rcases isChar_iff.1 hkc with rfl | rfl | rfl <;> rfl
+        have hnb : k ≠ .bool := fun h => by rw [h] at hkc; cases hkc
+        unfold DataModel.convert
+        rw [ite_eq_right hnb, ite_eq_right hnb, hw8]
+        split
+        · exact Int.emod_bmod ..
+        · exact Int.emod_emod_of_dvd _ (Int.dvd_refl _)
+      unfold decodeIntVal; rw [ite_eq_left hkb]
+      simp only [Mem.tagByte, Mem.byteTag, e]
+
 theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
-    (hv : VR st f n v w) (he : Exact t v) :
+    (hv : VR f n v w) (he : Exact t v) (hb : ∀ k x tg, v ≠ .byte k x tg) :
     ∃ s bs, 0 < s ∧ sizeAlign c.dm c.tenv t = some (s, s) ∧ bs.length = s ∧
       ∀ m : Mem, encodeVal c t s v m = .ok (bs, m) ∧ decodeVal c t bs m = .ok (v, m) := by
   cases t with
@@ -216,24 +266,9 @@ theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId �
     cases v with
     | int k' x =>
       obtain rfl : k' = k := he
-      have hr := hv.1
-      refine ⟨DataModel.ilp32.sizeOf k', Mem.encodeInt (DataModel.ilp32.sizeOf k') x, sizeOf_pos k',
-        by rw [hd]; rfl, by simp [Mem.encodeInt, Mem.leBytes_length], fun m => ⟨?_, ?_⟩⟩
-      · show Except.ok (Mem.encodeInt _ (c.dm.convert k' x), m) = _
-        rw [hd, DataModel.convert_of_inRange _ _ _ (width_pos k') hr]
-      · have : Mem.decodeInt .ilp32 k' (Mem.encodeInt (DataModel.ilp32.sizeOf k') x) = .ok x := by
-          by_cases hb : k' = .bool
-          · subst hb
-            have : x = 0 ∨ x = 1 := by
-              have hr : 0 ≤ x ∧ x ≤ 1 := by
-                simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
-                  DataModel.width] using hr
-              omega
-            rcases this with rfl | rfl <;> rfl
-          · exact Mem.decodeInt_encodeInt _ _ _ hb (width_pos k') hr
-        simp only [decodeVal, hd, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
-          Except.pure, this]
-        rfl
+      obtain ⟨bs, h1, h2⟩ := roundtrip_int hd (.inl ⟨x, rfl, hv.1⟩)
+      exact ⟨_, bs, sizeOf_pos k', by rw [hd]; rfl, h1, h2⟩
+    | byte k x tg => exact absurd rfl (hb k x tg)
     | _ => exact he.elim
   | pointer q t =>
     cases v with
@@ -248,39 +283,52 @@ theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId �
   | _ => cases v <;> exact he.elim
 
 /-- The same for the counterpart in the lowered program. -/
-theorem roundtrip' (hc : CtxR st used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
-    (hv : VR st f n v w) (he : Exact t v) {s : Nat} (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
+theorem roundtrip' (hc : CtxR used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
+    (hv : VR f n v w) (he : Exact t v) {s : Nat} (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
     ∃ cs, cs.length = s ∧ ∀ m : Mem, encodeVal ctx' (ty .ilp32 t) s w m = .ok (cs, m) ∧
       decodeVal ctx' (ty .ilp32 t) cs m = .ok (w, m) := by
   cases t with
   | int k =>
+    have hsz : s = DataModel.ilp32.sizeOf k := by
+      simp only [sizeAlign, hc.dm, Option.some.injEq, Prod.mk.injEq] at hs; exact hs.1.symm
+    rw [ty_int, hsz]
     cases v with
     | int k' x =>
       obtain rfl : k' = k := he
-      have hsz : s = DataModel.ilp32.sizeOf k' := by
-        simp only [sizeAlign, hc.dm, Option.some.injEq, Prod.mk.injEq] at hs; exact hs.1.symm
-      rw [ty_int]
       by_cases hk : wide .ilp32 k' = true
       · obtain ⟨⟨cs, rfl, hcs⟩, -⟩ := hv.wide hk
         rw [ite_eq_left hk]
         have h8 := hcs.length
-        rw [width_wide hk] at hsz
-        exact ⟨cs, h8.trans hsz.symm, fun m => ⟨by simp only [encodeVal, S, h8, hsz, ite_true]; rfl, rfl⟩⟩
-      · obtain ⟨rfl, -⟩ := hv.slim (by simpa using hk)
-        rw [ite_eq_right hk]
-        obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (c := ctx') hc.tc.dm (t := .int k') hv rfl
-        have : s' = s := by
-          simp only [sizeAlign, hc.tc.dm, Option.some.injEq, Prod.mk.injEq] at h1; rw [hsz]; exact h1.1.symm
-        subst this
-        exact ⟨bs, h2, h3⟩
+        rw [width_wide hk]
+        exact ⟨cs, h8, fun m => ⟨by simp only [encodeVal, S, h8, ite_true]; rfl, rfl⟩⟩
+      · rw [ite_eq_right hk]
+        obtain ⟨hr, h2⟩ := hv
+        rw [ite_eq_right hk] at h2
+        rcases h2 with rfl | ⟨hkb, i, rfl⟩
+        · exact roundtrip_int hc.tc.dm (.inl ⟨x, rfl, hr⟩)
+        · exact roundtrip_int hc.tc.dm (.inr ⟨hkb, .inr ⟨x, i, rfl, hr⟩⟩)
+    | byte k' x tg =>
+      obtain rfl : k' = k := he
+      cases tg with
+      | prov i =>
+        obtain ⟨hkb, hr, -, rfl⟩ := hv
+        rw [ite_eq_right (by rw [isChar_wide hkb]; decide)]
+        exact roundtrip_int hc.tc.dm (.inr ⟨hkb, .inr ⟨x, _, rfl, hr⟩⟩)
+      | indet =>
+        obtain ⟨hkb, h⟩ := hv
+        rw [ite_eq_right (by rw [isChar_wide hkb]; decide)]
+        rcases h with rfl | ⟨y, hr, rfl | ⟨i, rfl⟩⟩
+        · exact roundtrip_int hc.tc.dm (.inr ⟨hkb, .inl rfl⟩)
+        · exact roundtrip_int hc.tc.dm (.inl ⟨y, rfl, hr⟩)
+        · exact roundtrip_int hc.tc.dm (.inr ⟨hkb, .inr ⟨y, i, rfl, hr⟩⟩)
     | _ => exact he.elim
   | pointer q t =>
     cases v with
     | ptr p =>
       obtain ⟨p', rfl, hp⟩ := hv
       rw [ty_ptr]
-      obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (st := st) (c := ctx') hc.tc.dm (t := .pointer q (ty .ilp32 t)) (f := f) (n := 0)
-        (v := .ptr ⟨.empty, p'.addr⟩) (w := .ptr ⟨.empty, p'.addr⟩) ⟨_, rfl, by rw [hp.addr]; exact hp.lt, rfl, nofun⟩ trivial
+      obtain ⟨s', bs, -, h1, h2, h3⟩ := roundtrip (c := ctx') hc.tc.dm (t := .pointer q (ty .ilp32 t)) (f := f) (n := 0)
+        (v := .ptr ⟨.empty, p'.addr⟩) (w := .ptr ⟨.empty, p'.addr⟩) ⟨_, rfl, by rw [hp.addr]; exact hp.lt, rfl, nofun⟩ trivial nofun
       have : s' = s := by
         simp only [sizeAlign, hc.tc.dm, hc.dm, Option.some.injEq, Prod.mk.injEq] at h1 hs; exact h1.1.symm.trans hs.1
       subst this
@@ -296,9 +344,9 @@ theorem roundtrip' (hc : CtxR st used gs ctx ctx') {t : CType} {f : AllocId → 
 
 /-- A value is stored in an object of the lowered program and can be read
 from it. -/
-theorem storeLoc (hc : CtxR st used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
+theorem storeLoc (hc : CtxR used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
     {m m' : Mem} {id : AllocId} {a : Allocation} (h : RX ⟨(id, a) :: xs, fr⟩ f m m') (hn : ∀ x ∈ xs, x.1 ≠ id)
-    {t : CType} (ht : tyOk t = true) {f0 : AllocId → AllocId} {n0 : Nat} {v w : Value} (hv : VR st f0 n0 v w)
+    {t : CType} (ht : tyOk t = true) {f0 : AllocId → AllocId} {n0 : Nat} {v w : Value} (hv : VR f0 n0 v w)
     (he : Exact t v) {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
     (hro : a.readOnly = false) (hsz : a.size = s) (hal : a.base % s = 0) (hlen : a.bytes.length = s) :
@@ -314,7 +362,7 @@ theorem storeLoc (hc : CtxR st used gs ctx ctx') {fr : Nat} {xs : List (AllocId 
     h.setLoc (e := e) (a1 := { a with bytes := cs }) hn rfl rfl rfl (fun h => h) _ (.inl rfl)⟩
 
 /-- The value is read. -/
-theorem loadLoc (hc : CtxR st used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+theorem loadLoc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
     {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs) {t : CType} (ht : tyOk t = true) {w : Value} {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
     (hsz : a.size = s) (hal : a.base % s = 0) (hh : Holds ctx' t w s a.bytes) :

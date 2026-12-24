@@ -32,7 +32,7 @@ values converted to and from words at their C type.
 
 namespace safecc.Compiler.Sel
 
-open safecc.C (Ident Label IntKind CType Value Pointer Provenance Env Ctx Act Outcome AllocId
+open safecc.C (Ident Label IntKind CType Value Pointer Provenance ByteTag Env Ctx Act Outcome AllocId
   Fun Prog Mem MemByte Platform Stop Fault Event DataModel startProgram mainType exitStatus)
 open safecc.C.Interp
 open Flat (Temp)
@@ -44,6 +44,9 @@ open Cfg (Node Scope)
 inductive Val where
   /-- An integer word, below `2^XLEN`. -/
   | int (n : Nat)
+  /-- An integer word that carries the byte it was read from
+  (`safecc.C.Value.byte`). Pass 7 erases what it carries. -/
+  | byte (n : Nat) (tag : ByteTag)
   /-- A pointer word: its address and provenance. -/
   | ptr (p : Pointer)
   /-- The bytes of a struct or union value. -/
@@ -69,22 +72,24 @@ def sgn (X n : Nat) : Int := Int.bmod n (2 ^ X)
 for anything else. Addresses lie below `2^X` in every reachable memory
 (`Mem.Bounded`), so a pointer's address is its word. -/
 def Val.bits (X : Nat) : Val → Nat
-  | .int n => n % 2 ^ X
+  | .int n | .byte n _ => n % 2 ^ X
   | .ptr p => p.addr
   | _ => 0
 
-/-- Whether a value is a word: an integer or a pointer. Arithmetic,
+/-- Whether a value is a word: an integer or a pointer, and not one whose byte
+is indeterminate, which the machine has no value for. Arithmetic,
 conversions between integers and pointers, conditions and `switch` need
 one; a temporary with no value (`undef`, the
 C `missing` value, whose use is undefined, §6.9.1p12) or with the bytes of
 a struct is never an operand of a C operation that succeeds. -/
 def Val.isWord : Val → Bool
-  | .int _ | .ptr _ => true
+  | .int _ | .ptr _ | .byte _ (.prov _) => true
   | _ => false
 
 /-- The register value of a C value. -/
 def ofValue (X : Nat) : Value → Val
   | .int _ x => .int (ofInt X x)
+  | .byte _ x t => .byte (ofInt X x) t
   | .ptr p => .ptr p
   | .agg bs => .agg bs
   | .void | .missing => .undef
@@ -96,6 +101,10 @@ def toValue (dm : DataModel) (t : CType) : Val → Value
     | .int k => .int k (dm.convert k n)
     | .float _ => .missing
     | _ => .int .long n
+  | .byte n tag => match t with
+    | .int k => if k.isChar then .byte k (dm.convert k n) tag else .missing
+    | .float _ => .missing
+    | _ => .byte .uchar n tag
   | .ptr p => .ptr p
   | .agg bs => match t with
     | .float _ => .missing
@@ -161,8 +170,10 @@ inductive Op where
   /-- The address of the function `f` (§6.3.2.1p4). -/
   | lfun (d : Temp) (f : Ident)
   /-- The integer of a pointer's address, exposing its allocation
-  (§6.3.2.3p6); an integer stays as it is. -/
-  | toInt (d a : Temp)
+  (§6.3.2.3p6); an integer stays as it is. A value that carries a byte
+  keeps it if `byte` is set, as in a conversion to a character type
+  (§6.2.6.1p4), and is its number if not. -/
+  | toInt (d a : Temp) (byte : Bool)
   /-- The pointer for an integer, with provenance recovered from the exposed
   allocations (§6.3.2.3p5); a pointer stays as it is. -/
   | toPtr (d a : Temp)
@@ -256,19 +267,26 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
     else stuck "sel: operand is not a word"
   | .ext _ a s w =>
     let n := (r a).bits (xlen ctx)
-    if (r a).isWord then
-      pure (some (.int (if s then ofInt (xlen ctx) (Int.bmod n (2 ^ w)) else n % 2 ^ w)))
-    else stuck "sel: operand is not a word"
+    let x := if s then ofInt (xlen ctx) (Int.bmod n (2 ^ w)) else n % 2 ^ w
+    match r a with
+    | .byte _ t =>
+      -- the low 8 bits are the byte: it is still the one that was read
+      if w = 8 then pure (some (.byte x t))
+      else if (r a).isWord then pure (some (.int x)) else stuck "sel: operand is not a word"
+    | v => if v.isWord then pure (some (.int x)) else stuck "sel: operand is not a word"
   | .la _ x => do return some (.ptr (← lookupVar ctx env x))
   | .lfun _ f => do return some (ofValue (xlen ctx) (← funcVal ctx f))
-  | .toInt _ a =>
+  | .toInt _ a byte =>
     match r a with
+    | .byte n t =>
+      if byte then pure (some (.byte n t))
+      else if (r a).isWord then pure (some (.int n)) else stuck "sel: operand is not a word"
     | .ptr p => do return some (.int ((← exposeAddr p) % 2 ^ xlen ctx))
     | .int n => pure (some (.int n))
     | _ => stuck "sel: operand is not a word"
   | .toPtr _ a =>
     match r a with
-    | .int n => do return some (.ptr ((← get).intToPtr (n % 2 ^ xlen ctx)))
+    | .int n | .byte n (.prov _) => do return some (.ptr ((← get).intToPtr (n % 2 ^ xlen ctx)))
     | .ptr p => pure (some (.ptr p))
     | _ => stuck "sel: operand is not a word"
   | .load _ t a off => do
@@ -314,7 +332,7 @@ theorem callee_map {ctx ctx' : Ctx Graph} (hp : ctx'.funPtrs = ctx.funPtrs)
 /-- The destination of an operation. -/
 def Op.dest : Op → Option Temp
   | .li d _ | .mv d _ | .alu _ d .. | .alui _ d .. | .ext d .. | .la d _ | .lfun d _
-  | .toInt d _ | .toPtr d _ | .load d .. | .vload d .. | .call d .. => some d
+  | .toInt d .. | .toPtr d _ | .load d .. | .vload d .. | .call d .. => some d
   | .store .. | .vstore .. => none
 
 def setDest (r : Regs) : Option Temp → Option Val → Regs

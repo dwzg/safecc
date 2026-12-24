@@ -295,8 +295,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
         cases he
         have hl : QL dm ctx env (.deref v1.e) (fun m => qrun dm σ m (.unary "*" e)) :=
-          (QL.deref ev1).mono fun m _ w m' fp hw' =>
-            ⟨fp, by simpa [qrun, qval, qmap_pure, hpe, hnd] using hw'⟩
+          (QL.deref ev1.numP).mono fun m _ w m' fp hw' =>
+            ⟨fp, by simpa [qrun, qval, qrun_qconvN, qmap_pure, hpe, hnd] using hw'⟩
         refine ⟨k1, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
         split <;> exact hl
       · cases ht
@@ -320,7 +320,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨k1, rfl, rfl, rfl, rfl, (QR.lnot hs.sane (QR.test_int ev1)).mono
           fun m _ w m' fp hw => ?_⟩
         refine ⟨fp, ?_⟩
-        simpa [qrun, qval, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, qtest, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
+        simpa [qrun, qval, qrun_qconvN, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, qtest, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
       · -- `!` of a floating value, compared with 0 (§6.5.3.3p5)
         rename_i k hvt
         simp only [show ("!" : String) ≠ "+" by decide, show ("!" : String) ≠ "-" by decide,
@@ -340,7 +340,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         obtain ⟨k2, q2⟩ := truth_ok hs hc ha.fst t1 rfl (fun k' h => by cases h; exact hw) hg hmap ev1 h3
         refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, (QR.lnot hs.sane q2).mono
           fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
-        simpa [qrun, qval, qmap_qmap, kindOfCl, fltOf, hpe, hvt, Functor.map, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "+" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
+        simpa [qrun, qval, qrun_qconvN, qmap_qmap, kindOfCl, fltOf, hpe, hvt, Functor.map, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "+" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
       · -- `!` of a pointer, compared with a null pointer (§6.5.3.3p5)
         rename_i q t hvt
         simp only [ite_true, Option.some.injEq] at ht
@@ -357,7 +357,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨k1, rfl, rfl, rfl, rfl, (QR.lnot hs.sane (QR.test (st := σ.fst) hmap rfl (by simp) ev1)).mono
           fun m _ w m' fp hw => ?_⟩
         refine ⟨fp, ?_⟩
-        simpa [qrun, qval, qmap_qmap, kindOfCl, fltOf, hpe, hvt, Functor.map, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
+        simpa [qrun, qval, qrun_qconvN, qmap_qmap, kindOfCl, fltOf, hpe, hvt, Functor.map, show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide, show ("!" : String) ≠ "-" by decide, show ("!" : String) ≠ "~" by decide, ite_false, ite_true, pure, Except.pure] using hw
       · cases ht
     · -- `+e`, `-e`, `~e`
       rename_i hn1 hn2 hn3
@@ -384,25 +384,25 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte, kindOf_int t1,
           StateT.bind] at he
         have hd : s.dm = dm := ha.dm
-        have evk := QR.toKind hs.sane hc t1 ev1 (k := dm.promote k)
+        have evk := QR.toKind hs.sane hc t1 ev1 (k := dm.promote k) (promote_notChar ..)
         rcases hop with rfl | rfl | rfl
         · simp only [↓reduceIte, beq_self_eq_true, hd] at he
           cases he
           refine ⟨k1, rfl, rfl, rfl, rfl, evk.mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
-          simpa [qrun, qval, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "*" by decide, show ("+" : String) ≠ "-" by decide, show ("+" : String) ≠ "~" by decide, show ("+" : String) ≠ "!" by decide, ite_false, pure, Except.pure] using hw
+          simpa [qrun, qval, qrun_qconvN, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "*" by decide, show ("+" : String) ≠ "-" by decide, show ("+" : String) ≠ "~" by decide, show ("+" : String) ≠ "!" by decide, ite_false, pure, Except.pure] using hw
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("-" == "+") = false by decide,
             Bool.false_eq_true] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, rfl, (QR.neg hs.sane hc evk).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, (QR.neg hs.sane hc evk (promote_notChar ..)).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
-          simpa [qrun, qval, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, show ("-" : String) ≠ "&" by decide, show ("-" : String) ≠ "*" by decide, ite_false, ite_true, pure, Except.pure] using hw
+          simpa [qrun, qval, qrun_qconvN, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, show ("-" : String) ≠ "&" by decide, show ("-" : String) ≠ "*" by decide, ite_false, ite_true, pure, Except.pure] using hw
         · simp only [↓reduceIte, beq_self_eq_true, hd, show ("~" == "+") = false by decide,
             show ("~" == "-") = false by decide, Bool.false_eq_true] at he
           cases he
-          refine ⟨k1, rfl, rfl, rfl, rfl, (QR.bnot hs.sane hc evk).mono fun m _ w m' fp hw => ?_⟩
+          refine ⟨k1, rfl, rfl, rfl, rfl, (QR.bnot hs.sane hc evk (promote_notChar ..)).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
-          simpa [qrun, qval, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, show ("~" : String) ≠ "&" by decide, show ("~" : String) ≠ "*" by decide, show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pure, Except.pure] using hw
+          simpa [qrun, qval, qrun_qconvN, qmap_qmap, kindOfCl, fltOf, hpe, hvt, SV.toInt_int, Functor.map, show ("~" : String) ≠ "&" by decide, show ("~" : String) ≠ "*" by decide, show ("~" : String) ≠ "-" by decide, ite_false, ite_true, pure, Except.pure] using hw
       · -- `+e` and `-e` of a floating type (§6.5.3.3p2, p3)
         rename_i k hvt
         have hop : op = "+" ∨ op = "-" := by
@@ -430,8 +430,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             · have := (NVOk.null (hq1.rval_nv hs hc ha hpe h2) h).1
               rw [t1] at this; cases this
           cases he
-          refine ⟨k1, f1, l1, NVOk.ofT hnv t1 rfl, t1, ev1.mono fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
-          simpa [qrun, qval, hfl, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "-" by decide] using hw
+          refine ⟨k1, f1, l1, NVOk.ofT hnv t1 rfl, t1, ev1.numF.mono fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
+          simpa [qrun, qval, qrun_qconvN, hfl, show ("+" : String) ≠ "&" by decide, show ("+" : String) ≠ "-" by decide] using hw
         · simp only [hf, Bool.true_and, beq_self_eq_true, show ("-" == "+") = false by decide,
             Bool.false_eq_true, ↓reduceIte] at he
           have he : fpNegC v1 (fcVal dm e) s1 = .ok (v, s') := by rw [← ha.dm]; exact he
@@ -574,11 +574,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           ↓reduceIte, ha.dm, StateT.pure, pure, Except.pure] at he
         cases he
         refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
-        refine (QR.cond evc (QR.toKind hs.sane hc tA evA) (QR.toKind hs.sane hc tB evB)).mono
+        refine (QR.cond evc (QR.toKind hs.sane hc tA evA (commonKind_notChar ..)) (QR.toKind hs.sane hc tB evB (commonKind_notChar ..))).mono
           fun m _ w m' fp hw => ?_
         have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.int (dm.commonKind ka kb)) := by
           rw [ht0]; rfl
-        exact ⟨fp, by simpa [qrun, qval, kindOfCl, hpa, hpb, hva, hvb, hq, pure, Except.pure]
+        exact ⟨fp, by simpa [qrun, qval, qrun_qconvN, kindOfCl, hpa, hpb, hva, hvb, hq, pure, Except.pure]
           using hw⟩
       · -- two pointers (§6.5.15p3, p6)
         rename_i qa ta qb tb _ hva hvb
@@ -614,7 +614,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             have h2 := QR.condPtrArm hc hpb ha nvB hvb tB evB (.inr (.inl rfl))
             simp only [na, ↓reduceIte] at h1
             exact (QR.cond evc h1 h2).mono fun m _ w m' fp hw =>
-              ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+              ⟨fp, by simpa [qrun, qvalN, qval, qrun_qconvN, qnum_idem, hq] using hw⟩
           · split at ht
             · rename_i hff hna hnb
               cases ht
@@ -641,7 +641,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
               simp only [na, Bool.false_eq_true, ↓reduceIte] at h1
               simp only [nb, ↓reduceIte] at h2
               exact (QR.cond evc h1 h2).mono fun m _ w m' fp hw =>
-                ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+                ⟨fp, by simpa [qrun, qvalN, qval, qrun_qconvN, qnum_idem, hq] using hw⟩
             · cases ht
         rename_i hff
         by_cases hfn : funTy ta = true ∧ ta = tb
@@ -672,8 +672,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             ↓reduceIte, compatible_ptr wa, hnv nvA tA, hnv nvB tB, StateT.bind, StateT.pure, bind, Except.bind,
             pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, beq_self_eq_true] at he
           obtain ⟨rfl, rfl⟩ := he
-          refine ⟨hk, rfl, rfl, rfl, rfl, (QR.cond evc evA evB).mono fun m _ w m' fp hw => ?_⟩
-          exact ⟨fp, by simpa [qrun, qval, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
+          refine ⟨hk, rfl, rfl, rfl, rfl, (QR.cond evc evA.numP evB.numP).mono fun m _ w m' fp hw => ?_⟩
+          exact ⟨fp, by simpa [qrun, qval, qrun_qconvN, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
         replace hff : funTy ta = false ∧ funTy tb = false := by
           simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hff
           rcases hff with h | rfl
@@ -711,7 +711,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           exact this) hfu
         refine (QR.cond evc (QR.condPtrArm hc hpa ha nvA hva tA evA (.inr (.inr hu)))
           (QR.condPtrArm hc hpb ha nvB hvb tB evB (.inr (.inr hu)))).mono fun m _ w m' fp hw => ?_
-        exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+        exact ⟨fp, by simpa [qrun, qvalN, qval, qrun_qconvN, qnum_idem, hq] using hw⟩
       · -- a pointer and a null pointer constant (§6.5.15p3, p6)
         rename_i qa ta kb _ hva hvb
         split at ht
@@ -734,9 +734,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
           have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer qa ta) := by
             rw [ht0]; rfl
-          refine (QR.cond evc evA (QR.nullConv hs hc ha.ctenv evB (iceExpr_closed _ hice)
+          refine (QR.cond evc evA.numP (QR.nullConvN hs hc ha.ctenv evB (iceExpr_closed _ hice)
             hcv)).mono fun m _ w m' fp hw => ?_
-          exact ⟨fp, by simpa [qrun, qval, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
+          exact ⟨fp, by simpa [qrun, qval, qrun_qconvN, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
         · cases ht
       · -- a null pointer constant and a pointer (§6.5.15p3, p6)
         rename_i ka qb tb _ hva hvb
@@ -760,9 +760,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
           have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.pointer qb tb) := by
             rw [ht0]; rfl
-          refine (QR.cond evc (QR.nullConv hs hc ha.ctenv evA (iceExpr_closed _ hice) hcv)
-            evB).mono fun m _ w m' fp hw => ?_
-          exact ⟨fp, by simpa [qrun, qval, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
+          refine (QR.cond evc (QR.nullConvN hs hc ha.ctenv evA (iceExpr_closed _ hice) hcv)
+            evB.numP).mono fun m _ w m' fp hw => ?_
+          exact ⟨fp, by simpa [qrun, qval, qrun_qconvN, hq, condArm, ptrConvRun, hpa, hpb, hva, hvb] using hw⟩
         · cases ht
       · -- two structures or two unions of the same type (§6.5.15p3, p5)
         rename_i ka ta kb tb _ hva hvb
@@ -779,8 +779,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           have hq : (qty dm σ (.cond c0 a b)).map Cl.vt = some (.composite ka ta) := by
             rw [ht0]; rfl
           refine ⟨hk, rfl, rfl, NVOk.of rfl (aggOk_cond nvA tA nvB tB), rfl,
-            (QR.cond evc evA evB).mono fun m _ w m' fp hw => ?_⟩
-          exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+            (QR.cond evc (evA.num fun k e => by cases e) (evB.num fun k e => by cases e)).mono fun m _ w m' fp hw => ?_⟩
+          exact ⟨fp, by simpa [qrun, qvalN, qval, qrun_qconvN, qnum_idem, hq] using hw⟩
         · cases ht
       all_goals try (cases ht; done)
       -- arithmetic operands, one of them of a floating type (§6.5.15p3, p5)
@@ -805,9 +805,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have hoK : objTy σ.tags (.float K) = true := by rw [hK]; exact fcomTy_frag z1 z2 z3
         obtain ⟨k8, q8⟩ := arithConv_ok hs hc (ha.keep hk) hpa hfa hoK tA evA h8
         obtain ⟨k9, q9⟩ := arithConv_ok hs hc (ha.keep (hk.trans k8)) hpb hfb hoK tB evB h9
+        rw [← ptrConvRun_fltN _ (by rw [hpa]; rfl) hfa] at q8
+        rw [← ptrConvRun_fltN _ (by rw [hpb]; rfl) hfb] at q9
         rw [← hK]
         refine ⟨(hk.trans k8).trans k9, rfl, rfl, rfl, rfl, (QR.cond evc q8 q9).mono fun m _ w m' fp hw => ?_⟩
-        exact ⟨fp, by simpa [qrun, qval, hq] using hw⟩
+        exact ⟨fp, by simpa [qrun, qvalN, qval, qrun_qconvN, qnum_idem, hq] using hw⟩
     · cases ht
   | .member e arrow f, n + 1, s, c, v, s', ha, ht, he => by
     simp only [qty] at ht
@@ -1032,7 +1034,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [hvt] at t1 ev1
         simp only [t1, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
-        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.toKind hs.sane hc t1 ev1).mono fun m _ w m' fp hw => ?_⟩
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.toKindC hs.sane hc t1 ev1).mono fun m _ w m' fp hw => ?_⟩
         rw [qrun_cast, castRun_nf htn (vt := .int ka) (by rw [hpe, ← hvt]; rfl) rfl] at hw
         simp only [castRun, htn, qval_def] at hw
         exact ⟨fp, by simpa [hpe, hvt, pure, Except.pure] using hw⟩
@@ -1113,7 +1115,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       by_cases hot : objTy σ.tags (.pointer q u) = true
       · simp only [hot, ↓reduceIte] at ht
         have hr : ∀ m w m' fp, qrun dm σ m (.cast tn e) = .ok (w, m', fp) →
-            qmap (fun m => qval dm σ m e) (fun m1 v => pconv dm σ.tags u m1 v) m =
+            qmap (qnum fun m => qval dm σ m e) (fun m1 v => pconv dm σ.tags u m1 v) m =
               .ok (w, m', fp) := by
           intro m w m' fp hw
           rw [qrun_cast, castRun_nf htn (vt := ce.vt) (by rw [hpe]; rfl) rfl] at hw
@@ -1133,12 +1135,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             rw [heq] at ev1
             refine fun m hm w m' fp hw => ?_
             obtain ⟨x, hx, hpc⟩ := qmap_ok (hr m w m' fp hw)
-            obtain ⟨hf, hm', hN⟩ := ev1 m hm x m' fp hx
+            obtain ⟨hf, hm', hN⟩ := ev1.numP m hm x m' fp hx
             obtain ⟨p, rfl⟩ := hf.ptr
             rw [pconv_ptr hpc]
             exact ⟨hf, hm', hN⟩
           · simp only [heq, beq_iff_eq, ↓reduceIte]
-            exact (QR.ptrCast hc (sizeAlign_ptee_ext ha.ctenv hot) ev1 _).mono
+            exact (QR.ptrCast hc (sizeAlign_ptee_ext ha.ctenv hot) ev1.numP _).mono
               fun m _ w m' fp hw => ⟨fp, hr m w m' fp hw⟩
         · simp only [Option.some.injEq] at ht
           subst ht
@@ -1304,7 +1306,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have ha2 := ha1.keep k2
         obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha2.obj _ _ _ _ hσs
         have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
-        have hv := QR.toKind (k := b.kind) hs.sane hc t2 ev2
+        have hv := QR.toKindN (k := b.kind) hs.sane hc t2 ev2
         cases hbb : bfBase l with
         | true =>
           rw [hbb, Bool.not_true, assignEV_fixed ha2.dm (hfix hbb) volb hk hsw hfind] at he
@@ -1313,7 +1315,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
           rw [← hkind]
           refine (QR.bfStore hs hc qu evb hcore hk hw0 hwk hsw hj hv).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, hqty, hbl, hbb, hpsσ, qval] using hx
+          simpa [qrun, hqty, hbl, hbb, hpsσ, qval, qrun_qconvN] using hx
         | false =>
           obtain ⟨c1, pp, hpp, hbp, hplace⟩ := bitPlace_place ha2 (hpl.resolve_left (by simp [hbb]))
             (l := bitEV vb k tag rn c0 b) (by simpa [bitEV, effectFree] using freeb) volb
@@ -1323,7 +1325,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
           rw [← hkind]
           refine (QR.bfStoreP hs hc hplace hcore evb hk hw0 hwk hsw hj hv).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, hqty, hbl, hbb, hpsσ, hpp, qval] using hx
+          simpa [qrun, hqty, hbl, hbb, hpsσ, hpp, qval, qrun_qconvN] using hx
       split at ht
       · rename_i k vq cr hpl hpr
         split at ht
@@ -1343,11 +1345,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             -- a volatile object: one access (§6.7.3p7)
             obtain ⟨rfl, rfl⟩ := assignEV_vol t1 b1 vol1 he
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, ?_⟩
-            refine (QR.vstore (σ := σ) hs.sane hc ev1 (QR.toKind (k := k) hs.sane hc t2 ev2)).mono
-              fun m _ x m' fp hx => ⟨fp, ?_⟩
-            have hva : ∀ m p w, vasgn dm k m p (.int (dm.convert k (SV.toInt w))) = vasgn dm k m p w := by
-              intro m p w; simp only [vasgn, SV.toInt_int, convert_convert hs.sane]
-            simpa [qrun, qval, qstore_qmap, hpl, hva, ptrConvRun, hpr, hvt] using hx
+            refine (QR.vstore (σ := σ) hs.sane hc ev1 (QR.toKindC (k := k) hs.sane hc t2 ev2)).mono
+              fun m _ x m' fp hx => ?_
+            obtain ⟨fp', hx⟩ := vasgn_conv (R := qnumFor k fun m => qval dm σ m r) hs.sane
+              (by simpa [qrun, qval, hpl, ptrConvRun, hpr, hvt] using hx)
+            exact ⟨fp', hx⟩
           | false =>
           unfold assignEV at he
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
@@ -1355,9 +1357,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨k1.trans k2, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
           rw [t1]
-          refine (QR.assign_int (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)).mono
+          refine (QR.assign_int (σ := σ) hs.sane hc ev1 (QR.toKindC hs.sane hc t2 ev2)).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, qval, qstore_qmap, hpl, SV.toInt_int, ptrConvRun, hpr, hvt] using hx
+          simpa [qrun, qval, qrun_qconvN, qstore_qmap, hpl, SV.toInt_int, ptrConvRun, hpr, hvt] using hx
         · -- a floating value (§6.3.1.4p1, §6.3.1.2)
           rename_i kr hvt
           cases ht
@@ -1373,7 +1375,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             obtain ⟨rfl, rfl⟩ := assignEV_vol t1 b1 vol1 hae
             refine ⟨(k1.trans k2).trans k5, rfl, rfl, rfl, rfl, ?_⟩
             refine (QR.vstore (σ := σ) (k := k) hs.sane hc ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-            simpa [qrun, qval, hpl] using hx
+            simpa [qrun, qval, qrun_qconvN, hpl] using hx
           | false =>
           unfold assignEV at hae
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
@@ -1383,7 +1385,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [t1]
           refine (QR.assign_int (σ := σ) hs.sane hc ev1 (q5.argConv hs)).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, qval, qstore_qmap, hpl, argConv, SV.toInt_int] using hx
+          simpa [qrun, qval, qrun_qconvN, qstore_qmap, hpl, argConv, SV.toInt_int] using hx
         · cases ht
       · rename_i q t' cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
@@ -1411,7 +1413,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨k1.trans k2, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
           rw [t1]
           refine (QR.assign_ptr (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, qval, hpl] using hx
+          simpa [qrun, qval, qrun_qconvN, hpl] using hx
         case int =>
           -- a null pointer constant (§6.3.2.3p3)
           simp only [ptrAsg, Bool.or_eq_true, beq_iff_eq, reduceCtorEq, false_or] at hvt
@@ -1427,7 +1429,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine ⟨k1.trans k2, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
           rw [t1]
           refine (QR.assign_ptr (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-          simpa [qrun, qval, hpl, qstore_qmap, pstore, SV.toPtr, ptrConvRun_int (t := .pointer q t') _ hmapR (by simp)] using hx
+          simpa [qrun, qval, qrun_qconvN, hpl, qstore_qmap, pstore, SV.toPtr, ptrConvRun_nullc _ hmapR] using hx
         all_goals simp [ptrAsg] at hvt
       · rename_i k tag cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
@@ -1455,7 +1457,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [t1]
         refine (QR.assign_agg (σ := σ) hc hsa ha.ctenv ev1 ev2).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩
-        simpa [qrun, qval, hpl, ptrConvRun] using hx
+        simpa [qrun, qval, qrun_qconvN, hpl, ptrConvRun] using hx
       · -- a floating object, assigned an integer or a floating value
         rename_i k cr hpl hpr
         have hw : fragFlt k = true := (qty_wf l hpl).1
@@ -1478,7 +1480,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         refine ⟨(k1.trans k2).trans k5, rfl, rfl, NVOk.ofT rfl t1 rfl, t1, ?_⟩
         rw [t1]
         refine (QR.assign_flt (σ := σ) hs hc hw ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-        simpa [qrun, qval, hpl] using hx
+        simpa [qrun, qval, qrun_qconvN, hpl] using hx
       · cases ht
     · -- `op=`
       simp only [qty, hop, ↓reduceIte] at ht
@@ -1519,11 +1521,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           have hcur := bfCur_qr hs hc ha freeb volb hkind (elab_peff hs hc _ n ha hqty h1)
           refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
           rw [← hkind]
-          refine (QR.bfUpd hs hc qu evb hcore hk hw0 hwk hsw hj hR1 hcur ev2).mono
+          refine (QR.bfUpd hs hc qu evb hcore hk hw0 hwk hsw hj hR1 hcur (bfL_int hbl) ev2.toQN).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩
           unfold qrun at hx
           simp only [hqty, hbl, hbb, hpsσ, haop, hop, ↓reduceIte] at hx
-          simpa [hpr, hcr, kindOfCl, qval] using hx
+          simpa [hpr, hcr, kindOfCl, qval, qrun_qconvN] using hx
         | false =>
           obtain ⟨c1, pp, hpp, hbp, hplace⟩ := bitPlace_place ha2 (hpl.resolve_left (by simp [hbb]))
             (l := bitEV vb k tag rn c0 b) (by simpa [bitEV, effectFree] using freeb) volb
@@ -1531,10 +1533,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           obtain ⟨rfl, rfl⟩ := assignOpEV_bit (pl := some c1) ha2.dm nofun volb hk hsw hfind t2 hbp he
           refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
           rw [← hkind]
-          refine (QR.bfUpdP hs hc hplace hcore evb hk hw0 hwk hsw hj ev2).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+          refine (QR.bfUpdP hs hc hplace hcore evb hk hw0 hwk hsw hj ev2.toQN).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
           unfold qrun at hx
           simp only [hqty, hbl, hbb, hpsσ, hpp, haop, hop, ↓reduceIte] at hx
-          simpa [hpr, hcr, kindOfCl, qval] using hx
+          simpa [hpr, hcr, kindOfCl, qval, qrun_qconvN] using hx
       rename_i hnb
       split at ht
       · rename_i aop k vq cr haop hpl hpr
@@ -1572,13 +1574,13 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl,
               (QR.assignOp (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)
               (fun _ => rfl)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
-            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh, fltConv,
+            simpa [qrun, qval, qrun_qconvN, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh, fltConv,
               SV.toInt_int] using hx
           · simp only [↓reduceIte, hd]
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl,
               (QR.assignOp (σ := σ) hs.sane hc ev1 (QR.toKind hs.sane hc t2 ev2)
               (fun h => by rw [hsh] at h; cases h)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
-            simpa [qrun, qval, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh, fltConv,
+            simpa [qrun, qval, qrun_qconvN, qstore_qmap, hop, haop, hpl, hpr, hvt, kindOfCl, qupd, arithE, hsh, fltConv,
               SV.toInt_int] using hx
         · -- a floating right operand (§6.3.1.4p1, §6.3.1.8)
           rename_i kr hvt
@@ -1639,11 +1641,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             · simp only [reduceCtorEq, ↓reduceIte]
               refine (QR.ptrAssignAdd (q := q) hc hsz' ev1 ev2).mono
                 fun m _ x m' fp hx => ⟨fp, ?_⟩
-              simpa [qrun, qval, hop, haop, hpl, hpr, hvt, fltConv, qupd] using hx
+              simpa [qrun, qval, qrun_qconvN, hop, haop, hpl, hpr, hvt, fltConv, qupd] using hx
             · simp only [↓reduceIte]
               refine (QR.ptrAssignSub (q := q) hs hc hsz' hpos t2 ev1 ev2).mono
                 fun m _ x m' fp hx => ⟨fp, ?_⟩
-              simpa [qrun, qval, hop, haop, hpl, hpr, hvt, fltConv, qupd] using hx
+              simpa [qrun, qval, qrun_qconvN, hop, haop, hpl, hpr, hvt, fltConv, qupd] using hx
           · cases ht
         · cases ht
       · cases ht
@@ -1674,11 +1676,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
       have hd : s'.dm = dm := (ha.keep k1).dm
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
-      have evk := fun K => QR.toKind (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
+      have evk := fun K hK => QR.toKind (hk := hK) (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
         rfl (QR.const (env := env) hc h1i)
       cases dec <;>
       · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
-        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _ (commonKind_notChar ..)) (fun _ => rfl) (commonKind_notChar ..) (commonKind_notChar ..)).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, qstore_qmap, hpl, fltTyp, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
           using hx
@@ -1750,7 +1752,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           have hcur := bfCur_qr hs hc ha freeb volb hkind (elab_peff hs hc _ n ha hqty h1)
           refine ⟨k1, rfl, rfl, rfl, by rw [hkind], ?_⟩
           rw [← hkind]
-          refine (QR.bfUpd hs hc qu evb hcore hk hw0 hwk hsw hj hR1 hcur evc).mono
+          refine (QR.bfUpd hs hc qu evb hcore hk hw0 hwk hsw hj hR1 hcur (bfL_int hbl) evc.toQN).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩
           unfold qrun at hx
           simp only [hqty, hbl, hbb, hpsσ] at hx
@@ -1763,7 +1765,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             (pl := some c1) ha1.dm nofun volb hk hsw hfind rfl hbp he
           refine ⟨k1, rfl, rfl, rfl, by rw [hkind], ?_⟩
           rw [← hkind]
-          refine (QR.bfUpdP hs hc hplace hcore evb hk hw0 hwk hsw hj evc).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+          refine (QR.bfUpdP hs hc hplace hcore evb hk hw0 hwk hsw hj evc.toQN).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
           unfold qrun at hx
           simp only [hqty, hbl, hbb, hpsσ, hpp] at hx
           exact hx
@@ -1795,11 +1797,11 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       obtain ⟨rfl, rfl⟩ := assignOpEV_int' (rk := .int) t1 b1 vol1 rfl he
       have hd : s'.dm = dm := (ha.keep k1).dm
       have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
-      have evk := fun K => QR.toKind (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
+      have evk := fun K hK => QR.toKind (hk := hK) (v := { e := .intConst .int 1, t := tInt }) (k := K) hs.sane hc
         rfl (QR.const (env := env) hc h1i)
       cases dec <;>
       · simp only [DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, hd]
-        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _) (fun _ => rfl)).mono
+        refine ⟨k1, rfl, rfl, rfl, rfl, (QR.assignOp (σ := σ) hs.sane hc ev1 (evk _ (commonKind_notChar ..)) (fun _ => rfl) (commonKind_notChar ..) (commonKind_notChar ..)).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
         simpa [qrun, qstore_qmap, hpl, qupd, arithE, DataModel.ArithOp.isShift, SV.toInt_int, pure, Except.pure]
           using hx
@@ -1935,9 +1937,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
-        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evI)).mono fun m _ w m' fp hw => ?_
+        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evI)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
-        simpa [qrun, qval, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
+        simpa [qrun, qval, qrun_qconvN, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
       · rename_i ki' q t hva hvi
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
@@ -1952,9 +1954,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases he
         obtain ⟨sz, hsz, -⟩ := objTy_size hs σ.tags ha.pos t hot
         refine ⟨hk, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
-        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI evA)).mono fun m _ w m' fp hw => ?_
+        refine (QL.deref (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evI.numP evA)).mono fun m _ w m' fp hw => ?_
         refine ⟨fp, ?_⟩
-        simpa [qrun, qval, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
+        simpa [qrun, qval, qrun_qconvN, hpa, hpi, hva, hvi, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
       · cases ht
     · cases ht
@@ -2032,10 +2034,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rcases hop with rfl | rfl
         · refine ⟨hk, rfl, rfl, rfl, rfl, (QR.logAnd hs.sane qa qb).mono
             fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
-          simpa [qrun, qval] using hw
+          simpa [qrun, qval, qrun_qconvN] using hw
         · refine ⟨hk, rfl, rfl, rfl, rfl, (QR.logOr hs.sane qa qb).mono
             fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
-          simpa [qrun, qval] using hw
+          simpa [qrun, qval, qrun_qconvN] using hw
       split at ht
       · -- two integers
         rename_i _ _ ka kb hva hvb
@@ -2054,19 +2056,19 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         all_goals (cases he)
         all_goals refine ⟨hk, rfl, rfl, rfl, rfl, ?_⟩
         all_goals first
-          | refine (QR.binop hs.sane hc (QR.toKind hs.sane hc tA evA)
-              (QR.toKind hs.sane hc tB evB) (fun _ => rfl)).mono fun m _ w m' fp hw => ?_
-          | refine (QR.binop hs.sane hc (QR.toKind hs.sane hc tA evA)
-              (QR.toKind hs.sane hc tB evB)
-              (fun h => by simp [DataModel.ArithOp.isShift] at h)).mono fun m _ w m' fp hw => ?_
-          | refine (QR.cmp hs.sane (QR.toKind hs.sane hc tA evA)
-              (QR.toKind hs.sane hc tB evB)).mono fun m _ w m' fp hw => ?_
+          | refine (QR.binop hs.sane hc (QR.toKind hs.sane hc tA evA (commonKind_notChar ..))
+              (QR.toKind hs.sane hc tB evB (commonKind_notChar ..)) (fun _ => rfl) (commonKind_notChar ..) (commonKind_notChar ..)).mono fun m _ w m' fp hw => ?_
+          | refine (QR.binop hs.sane hc (QR.toKind hs.sane hc tA evA (promote_notChar ..))
+              (QR.toKind hs.sane hc tB evB (promote_notChar ..))
+              (fun h => by simp [DataModel.ArithOp.isShift] at h) (promote_notChar ..) (promote_notChar ..)).mono fun m _ w m' fp hw => ?_
+          | refine (QR.cmp hs.sane (QR.toKind hs.sane hc tA evA (commonKind_notChar ..))
+              (QR.toKind hs.sane hc tB evB (commonKind_notChar ..)) (commonKind_notChar ..)).mono fun m _ w m' fp hw => ?_
           | refine (QR.logAnd hs.sane (QR.test_int evA) (QR.test_int evB)).mono
               fun m _ w m' fp hw => ?_
           | refine (QR.logOr hs.sane (QR.test_int evA) (QR.test_int evB)).mono
               fun m _ w m' fp hw => ?_
         all_goals refine ⟨fp, ?_⟩
-        all_goals simpa [qrun, qval, qbin_qmap, hpa, hpb, hva, hvb, kindOfCl, fltConv, arithOf, cmpOf, qtest,
+        all_goals simpa [qrun, qval, qrun_qconvN, qbin_qmap, hpa, hpb, hva, hvb, kindOfCl, fltConv, arithOf, cmpOf, qtest,
           DataModel.ArithOp.isShift, Functor.map, SV.toInt_int, pure, Except.pure] using hw
       -- a floating type: not here (`fltOps`)
       iterate 3
@@ -2089,10 +2091,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             all_goals simp only [arithOp, cmpOp] at he
             all_goals obtain ⟨rfl, rfl, hice, k0, hcv⟩ := cmpEV_pnull tA tB lB fB (NVOk.int nvB tB) he
             all_goals rw [hd, (ha.keep hk).tenv] at hcv
-            all_goals refine ⟨hk, rfl, rfl, rfl, rfl, (QR.ptrCmp hs.sane evA
-              (QR.nullConv (q := q) (t := t) hs hc ha.ctenv evB (iceExpr_closed _ hice) hcv)).mono
+            all_goals refine ⟨hk, rfl, rfl, rfl, rfl, (QR.ptrCmp hs.sane evA.numP
+              (QR.nullConvN (q := q) (t := t) hs hc ha.ctenv evB (iceExpr_closed _ hice) hcv)).mono
                 fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
-            all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, qbin_qmap2, SV.toPtr_ptr]
+            all_goals simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, qbin_qmap2, SV.toPtr_ptr]
               using hw
           · cases ht
         rename_i hop
@@ -2105,18 +2107,18 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, NVOk.ofT rfl tA rfl, tA,
-            (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
-          simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
+          simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
         · dsimp only at he
           simp only [tA, tB, ptrPlus_eq hs tA tB hot true sb1 (ha.keep hk), ite_true,
             Except.ok.injEq, Prod.mk.injEq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (QR.ptrSub hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) hpos tB evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrSub hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) hpos tB evA.numP evB).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
-          simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
+          simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
       · -- an integer and a pointer
         rename_i _ _ ka' q t hva hvb
@@ -2135,9 +2137,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             all_goals obtain ⟨rfl, rfl, hice, k0, hcv⟩ := cmpEV_nullp tA tB lA fA (NVOk.int nvA tA) he
             all_goals rw [hd, (ha.keep hk).tenv] at hcv
             all_goals refine ⟨hk, rfl, rfl, rfl, rfl, (QR.ptrCmp hs.sane
-              (QR.nullConv (q := q) (t := t) hs hc ha.ctenv evA (iceExpr_closed _ hice) hcv) evB).mono
+              (QR.nullConvN (q := q) (t := t) hs hc ha.ctenv evA (iceExpr_closed _ hice) hcv) evB.numP).mono
                 fun m _ w m' fp hw => ⟨fp, ?_⟩⟩
-            all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, qbin_qmap1, SV.toPtr_ptr]
+            all_goals simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, qbin_qmap1, SV.toPtr_ptr]
               using hw
           · cases ht
         rename_i hop
@@ -2150,9 +2152,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [Bool.false_eq_true, ite_false, Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨hk, rfl, rfl, NVOk.ofT rfl tB rfl, tB,
-          (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB evA).mono fun m _ w m' fp hw => ?_⟩
+          (QR.ptrAdd (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evB.numP evA).mono fun m _ w m' fp hw => ?_⟩
         refine ⟨fp, ?_⟩
-        simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
+        simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
           pure, Except.pure] using hw
       · -- two pointers
         rename_i _ _ qa ta qb tb hva hvb
@@ -2167,9 +2169,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           all_goals simp only [arithOp, cmpOp] at he
           all_goals obtain ⟨rfl, rfl⟩ := cmpEV_ptrs tA tB he
           all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
-            (QR.ptrCmp hs.sane evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrCmp hs.sane evA.numP evB.numP).mono fun m _ w m' fp hw => ?_⟩
           all_goals refine ⟨fp, ?_⟩
-          all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
+          all_goals simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
         rename_i hne
         have hte : ta = tb := Decidable.not_not.1 hne
@@ -2186,9 +2188,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq, ha.dm, pdKind_eq] at he
           obtain ⟨rfl, rfl⟩ := he
           refine ⟨hk, rfl, rfl, rfl, rfl,
-            (QR.ptrDiff hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA evB).mono fun m _ w m' fp hw => ?_⟩
+            (QR.ptrDiff hs hc (by rw [hc]; exact sizeAlign_ext ha.ctenv _ hsz) evA.numP evB.numP).mono fun m _ w m' fp hw => ?_⟩
           refine ⟨fp, ?_⟩
-          simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
+          simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
             pure, Except.pure] using hw
         · split at ht
           · rename_i hop' hop
@@ -2198,9 +2200,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             all_goals simp only [arithOp, cmpOp] at he
             all_goals obtain ⟨rfl, rfl⟩ := cmpEV_ptrs tA tB he
             all_goals refine ⟨hk, rfl, rfl, rfl, rfl,
-              (QR.ptrCmp hs.sane evA evB).mono fun m _ w m' fp hw => ?_⟩
+              (QR.ptrCmp hs.sane evA.numP evB.numP).mono fun m _ w m' fp hw => ?_⟩
             all_goals refine ⟨fp, ?_⟩
-            all_goals simpa [qrun, qval, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
+            all_goals simpa [qrun, qval, qrun_qconvN, hpa, hpb, hva, hvb, fltConv, cmpOf, Functor.map, SV.toInt_int,
               pure, Except.pure] using hw
           · cases ht
       · cases ht

@@ -1269,7 +1269,7 @@ theorem Agrees.push {s s' : Elab.St} (h : Agrees dm σ s ctx env) (hi : s'.ids =
     (hd : s'.dm = s.dm) : Agrees dm σ s' ctx env :=
   have key : ∀ x, ([] :: s.ids).findSome? (·.lookup x) = s.ids.findSome? (·.lookup x) :=
     fun _ => rfl
-  ⟨hd.trans h.dm, fun x k p hx => by rw [hi, key]; exact h.obj x k p hx,
+  ⟨hd.trans h.dm, fun x k p hx => by rw [hi, key]; exact h.obj x k p hx, h.nochar,
     fun x v hx => by rw [hi, key]; exact h.enum x v hx⟩
 
 theorem inBlock_ok {p : E (List Stmt)} {Q : List Stmt → Prop} {s s' : Elab.St} {cs : Stmt}

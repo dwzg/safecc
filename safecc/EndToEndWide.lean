@@ -184,9 +184,7 @@ theorem driver_compile_exit_wide_st {t : Target} {path : String} {tu : Ast.Trans
 to the compiler, 64-bit integers on RV32 included** (§5.1.2.2.3). As
 `driver_compile_exit_init`, where on a target with registers of 32 bits
 the program may have integers of 64 bits and arithmetic on them (`hw`;
-`Wide.okProg` leaves out volatile objects of that size, and programs that
-both convert pointers to integers and copy structures whose alignment is
-below 4). The functions of the lowering (`Wide.addedFuns`) are in the
+`Wide.okProg` leaves out volatile objects of that size). The functions of the lowering (`Wide.addedFuns`) are in the
 memory the program starts with. For a program that the lowering changes
 (`Wide.changes`) the statement about the process has one hypothesis more:
 no run of the lowered program runs out of memory (`Wide.Lim`), of which it

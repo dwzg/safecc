@@ -341,7 +341,7 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
     else stuck "raw: operand is not a word"
   | .la _ x => do return some (.int (← lookupVar ctx env x))
   | .lfun _ f => do return some (.int (← funcVal ctx f))
-  | .toInt _ a =>
+  | .toInt _ a _ =>
     match r a with
     | .int n => pure (some (.int n))
     | _ => stuck "raw: operand is not a word"

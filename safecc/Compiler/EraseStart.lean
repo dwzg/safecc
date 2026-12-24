@@ -242,7 +242,7 @@ theorem ofMem_rel {m : Mem} (hw : m.WF) (hs : m.Sep) : MR m (Raw.ofMem m) := by
       simp only [Nat.add_sub_cancel_left, List.getElem?_eq_getElem hi]
       generalize m.allocs[j].bytes[i] = b
       cases b with
-      | uninit => trivial
+      | uninit | indet => trivial
       | byte v pr => rfl
     · rcases hs j id _ a e hja ha hxl hl with h3 | h3 <;> omega
 

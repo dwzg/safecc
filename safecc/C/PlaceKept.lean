@@ -129,7 +129,17 @@ section
 variable {B : Type} (ctx : Ctx B)
 
 theorem fixes_sizeAlignOf (t : CType) : Fixes (sizeAlignOf ctx t) := by unfold sizeAlignOf; fixes
+theorem fixes_tagInt (x : Int) (t : ByteTag) : Fixes (tagInt x t) := by unfold tagInt; fixes
+macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_tagInt _ _)
 theorem fixes_asInt (v : Value) : Fixes (asInt v) := by unfold asInt; fixes
+theorem fixes_asPromInt (v : Value) : Fixes (asPromInt v) := by unfold asPromInt; fixes
+macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_asPromInt _)
+theorem fixes_asIntFor (k : IntKind) (v : Value) : Fixes (asIntFor k v) := by
+  unfold asIntFor asInt; fixes
+macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_asIntFor _ _)
+theorem fixes_opLeft (dm : DataModel) (ck : IntKind) (v : Value) : Fixes (opLeft dm ck v) := by
+  unfold opLeft; fixes
+macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_opLeft _ _ _)
 theorem fixes_asIntOf (k : IntKind) (v : Value) : Fixes (asIntOf k v) := by
   unfold asIntOf; fixes
 theorem fixes_caseCheck (dm : DataModel) (cs : List Int) (v : Value) :
@@ -177,14 +187,14 @@ theorem fixes_exposeAddr (p : Pointer) : Fixes (exposeAddr p) := by
   · exact rfl
   · exact rfl
 
-theorem fixes_allocObject (s a : Nat) : Fixes (allocObject s a) := by
+theorem fixes_allocObject (s a : Nat) (init : List MemByte) : Fixes (allocObject s a init) := by
   constructor
   intro m r m' h
   unfold allocObject at h
   have e : ∀ {β : Type} (f : Mem → Act β), (get >>= f) m = f m m := fun _ => rfl
   rw [e] at h
   revert h
-  cases hm : m.alloc AllocKind.object s a false with
+  cases hm : m.alloc AllocKind.object s a false init with
   | none => intro h; cases h
   | some p =>
     obtain ⟨m2, id⟩ := p
@@ -193,7 +203,7 @@ theorem fixes_allocObject (s a : Nat) : Fixes (allocObject s a) := by
     exact alloc_place hm
 
 macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_exposeAddr _)
-macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_allocObject _ _)
+macro_rules | `(tactic| fixes_step) => `(tactic| with_reducible exact fixes_allocObject _ _ _)
 
 theorem fixes_castVal (dst : CType) (v : Value) : Fixes (castVal ctx dst v) := by
   unfold castVal; fixes
@@ -264,7 +274,7 @@ theorem fixes_loadInt (k : IntKind) (p : Pointer) : Fixes (loadInt ctx k p) := b
 theorem fixes_loadPtr (elem : CType) (p : Pointer) : Fixes (loadPtr ctx elem p) := by
   unfold loadPtr; fixes
 theorem fixes_assignOpVal (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
-    (p : Pointer) (old : Int) (v : Value) : Fixes (assignOpVal ctx lk op ck post p old v) := by
+    (p : Pointer) (old v : Value) : Fixes (assignOpVal ctx lk op ck post p old v) := by
   unfold assignOpVal; fixes
 theorem fixes_ptrAssignAddVal (elem : CType) (post : Bool) (p old : Pointer) (v : Value) :
     Fixes (ptrAssignAddVal ctx elem post p old v) := by unfold ptrAssignAddVal; fixes

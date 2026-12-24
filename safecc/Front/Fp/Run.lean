@@ -238,7 +238,7 @@ theorem bin_sound (hc : ctx.dm = dm) {ρ : List Pointer} {n : Nat} {op : DataMod
     simp only [V.good] at ha hb
     obtain ⟨h1, h2, h3⟩ := shU_sound (k := .ullong) (w := 64) rfl (by decide) w.2.2.2 ha h
     refine ⟨?_, h2, trivial⟩
-    simp [V.val, binopVal, h3, conc, asInt, h1, liftUB, bind, StateT.bind, Except.bind, pure,
+    simp [V.val, binopVal, h3, conc, asPromInt, h1, liftUB, bind, StateT.bind, Except.bind, pure,
       StateT.pure, Except.pure]
   · obtain ⟨rfl, h⟩ := h
     simp only [V.good] at ha hb
@@ -251,7 +251,7 @@ theorem bin_sound (hc : ctx.dm = dm) {ρ : List Pointer} {n : Nat} {op : DataMod
     obtain ⟨h1, h2⟩ := opI_sound hd ha hb h
     refine ⟨?_, h2, trivial⟩
     cases hs : op.isShift <;>
-      simp [V.val, binopVal, conc, asInt, asIntOf, hs, h1, liftUB, bind, StateT.bind, Except.bind, pure,
+      simp [V.val, binopVal, conc, asPromInt, asIntOf, hs, h1, liftUB, bind, StateT.bind, Except.bind, pure,
         StateT.pure, Except.pure]
   · exact h.elim
 

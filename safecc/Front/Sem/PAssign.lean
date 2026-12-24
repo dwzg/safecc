@@ -146,13 +146,21 @@ def asgTy : Ast.Expr → Option CType
     | _ => none
   | _ => none
 
+/-- Store the value `v` in the object of integer type `k` at `p`: the bytes of
+its representation (§6.2.6.1p2), converted to `k` first (§6.3.1.3), or the
+byte that a value of character type carries (§6.2.6.1p4). -/
+def writeSV (m : Mem) (k : IntKind) (p : Pointer) (v : SV) : Except UB Mem :=
+  match v with
+  | .byte x t => m.storeBytes p [Mem.tagByte x t] (dm.sizeOf k)
+  | v => writeInt dm m k p (dm.convert k v.toInt)
+
 /-- Store the value `v` of type `t` into the object at `p`: the bytes of
 its representation (§6.2.6.1p2), an integer converted to `t` first
-(§6.3.1.3), a floating value its encoding (§F.2); a structure or union is
+(`writeSV`, §6.3.1.3), a floating value its encoding (§F.2); a structure or union is
 its bytes (§6.2.6.1p4). -/
 def pstore (m : Mem) (t : CType) (p : Pointer) (v : SV) : Except UB Mem :=
   match t, v with
-  | .int k, v => m.storeBytes p (Mem.encodeInt (dm.sizeOf k) (dm.convert k v.toInt)) (dm.sizeOf k)
+  | .int k, v => writeSV dm m k p v
   | .pointer .., v => m.storeBytes p (Mem.encodePtr dm.sizeofPointer v.toPtr) dm.sizeofPointer
   | .float k, v => m.storeBytes p (Mem.encodeInt (fltSize k) v.toBits) (fltSize k)
   | .composite k tag, .agg bs =>
@@ -183,9 +191,9 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
     if op = "=" then do
       let p ← ev dm σ m l
       let v ← pval dm σ m r
-      let v : SV := match t with
-        | .int k => .int (dm.convert k v.toInt)
-        | _ => v
+      let v ← match t with
+        | .int k => v.convTo dm k
+        | _ => pure v
       let m' ← pstore dm σ m t p.toPtr v
       let w ← lconv dm σ m' (some (.lv t {})) p
       pure (w, m')
@@ -193,12 +201,12 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
       match t, compoundOf op, (pty dm σ r).map Cl.vt with
       | .int k, some aop, some (.int kr) => do
         let p ← ev dm σ m l
-        let (x, m') ← update dm m k p.toPtr aop false kr (fun m => SV.toInt <$> pval dm σ m r)
+        let (x, m') ← update dm m k p.toPtr aop false kr (fun m => SV.toInt <$> numR (fun m => pval dm σ m r) m)
         pure (.int x, m')
       | .pointer q t', some aop, some (.int _) => do
         let p ← ev dm σ m l
         pupdate dm σ m q t' p.toPtr false fun m =>
-          (fun x => if aop = .sub then -x else x) <$> SV.toInt <$> pval dm σ m r
+          (fun x => if aop = .sub then -x else x) <$> SV.toInt <$> numR (fun m => pval dm σ m r) m
       | _, _, _ => .error .outOfBounds
   | .prefix dec l, some (.int k) => do
     let p ← ev dm σ m l
@@ -206,8 +214,10 @@ def asg (m : Mem) (e : Ast.Expr) : Except UB (SV × Mem) :=
     pure (.int x, m')
   | .postfix dec l, some (.int k) => do
     let p ← ev dm σ m l
-    let (x, m') ← update dm m k p.toPtr (if dec then .sub else .add) true .int (fun _ => pure 1)
-    pure (.int x, m')
+    let (_, m') ← update dm m k p.toPtr (if dec then .sub else .add) true .int (fun _ => pure 1)
+    -- the old value (§6.5.2.4p2), with the byte it may carry
+    let old ← readSV dm m k p.toPtr
+    pure (old, m')
   | .prefix dec l, some (.pointer q t) => do
     let p ← ev dm σ m l
     pupdate dm σ m q t p.toPtr false fun _ => pure (if dec then -1 else 1)

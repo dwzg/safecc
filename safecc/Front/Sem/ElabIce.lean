@@ -54,6 +54,24 @@ theorem IceRun.conv {e : Ast.Expr} (k : IntKind) {x : Int}
   refine ⟨{ fp with rd := [] ++ fp.rd }, hw, ?_⟩
   simp [hr, qconv, lconv, rdOf, vrdOf, vrdMem, bind, Except.bind, pure, Except.pure, lift, Except.mapError]
 
+/-- Nor does its use as a number change it. -/
+theorem IceRun.num {r : Mem → Except Err (SV × Mem × BFoot)} {x : Int} (h : IceRun r x) : IceRun (qnum r) x := by
+  intro m
+  obtain ⟨fp, hw, hr⟩ := h m
+  exact ⟨fp, hw, qnum_of hr rfl⟩
+
+theorem IceRun.numFor {r : Mem → Except Err (SV × Mem × BFoot)} {x : Int} (h : IceRun r x) (k : IntKind) :
+    IceRun (qnumFor k r) x := by
+  unfold qnumFor
+  split
+  · exact h
+  · exact h.num
+
+theorem IceRun.convN {e : Ast.Expr} (k : IntKind) {x : Int}
+    (h : IceRun (fun m => qrun dm σ m e) x) :
+    IceRun (fun m => qrun dm σ m e >>= qconvN dm σ (some (.rv (.int k)))) x := by
+  simpa only [qrun_qconvN] using (IceRun.conv k h).num
+
 /-- An operator of one operand on a constant (`qmap`). -/
 theorem IceRun.map {r : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → Except UB SV}
     {x y : Int} (h : IceRun r x) (hg : ∀ m, g m (.int x) = .ok (.int y)) :
@@ -122,7 +140,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     rcases he : iceValS dm σ (fun _ => none) (fun _ => none) e with _ | ⟨k0, x0⟩ <;> rw [he] at h
     · cases h
     obtain ⟨q1, r1⟩ := iceVal_run e he
-    have r1' := IceRun.conv k0 r1
+    have r1' := IceRun.convN k0 r1
     have hamp : op ≠ "&" := by rintro rfl; simp at h
     have hst : op ≠ "*" := by rintro rfl; simp at h
     by_cases h1 : op = "+"
@@ -173,15 +191,15 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     refine ⟨by simp [qty, castCl, ht, q1, Cl.vt], ?_⟩
     have ht' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some (.int k1) := ht
     simp only [qrun, castRun, ht', q1, Option.map_some, Cl.vt]
-    exact (IceRun.conv k0 r1).map (fun m => by simp [SV.toInt, pure, Except.pure])
+    exact ((IceRun.conv k0 r1).numFor k1).map (fun m => by simp [SV.conv, SV.toInt, pure, Except.pure])
   | .binary op a b, k, x, h => by
     simp only [iceVal, iceValS] at h
     rcases hea : iceValS dm σ (fun _ => none) (fun _ => none) a with _ | ⟨ka, xa⟩ <;> rcases heb : iceValS dm σ (fun _ => none) (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
       rw [hea, heb] at h <;> simp only [reduceCtorEq] at h
     obtain ⟨qa, ra⟩ := iceVal_run a hea
     obtain ⟨qb, rb⟩ := iceVal_run b heb
-    have ra' := IceRun.conv ka ra
-    have rb' := IceRun.conv kb rb
+    have ra' := IceRun.convN ka ra
+    have rb' := IceRun.convN kb rb
     cases op
     case land =>
       simp only [Option.some.injEq, Prod.mk.injEq] at h
@@ -198,7 +216,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       · obtain ⟨fb, hwb, hrb⟩ := (rb'.map (g := fun _ vb => pure (.int (bit (vb.toInt != 0))))
           (y := bit (xb != 0)) (fun m => rfl)) m
         refine ⟨fa.seq fb, by simp [BFoot.seq, hwa, hwb], ?_⟩
-        have hq : qseq fa (qmap (fun m => qrun dm σ m b >>= qconv dm σ (some (Cl.rv (CType.int kb))))
+        have hq : qseq fa (qmap (fun m => qrun dm σ m b >>= qconvN dm σ (some (Cl.rv (CType.int kb))))
             (fun _ vb => pure (.int (bit (vb.toInt != 0))))) m =
             .ok (.int (bit (xb != 0)), m, fa.seq fb) := by
           unfold qseq; rw [hrb]; rfl
@@ -217,7 +235,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
         obtain ⟨fb, hwb, hrb⟩ := (rb'.map (g := fun _ vb => pure (.int (bit (vb.toInt != 0))))
           (y := bit (xb != 0)) (fun m => rfl)) m
         refine ⟨fa.seq fb, by simp [BFoot.seq, hwa, hwb], ?_⟩
-        have hq : qseq fa (qmap (fun m => qrun dm σ m b >>= qconv dm σ (some (Cl.rv (CType.int kb))))
+        have hq : qseq fa (qmap (fun m => qrun dm σ m b >>= qconvN dm σ (some (Cl.rv (CType.int kb))))
             (fun _ vb => pure (.int (bit (vb.toInt != 0))))) m =
             .ok (.int (bit (xb != 0)), m, fa.seq fb) := by
           unfold qseq; rw [hrb]; rfl
@@ -252,24 +270,24 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     have hq : qty dm σ (.cond c a b) = some (.rv (.int (dm.commonKind ka kb))) := by
       simp [qty, qa, qb, qc, Cl.vt, condTy]
     refine ⟨hq, fun m => ?_⟩
-    obtain ⟨fc, hwc, hrc⟩ := IceRun.conv kc rc m
+    obtain ⟨fc, hwc, hrc⟩ := IceRun.convN kc rc m
     simp only at hrc
     simp only [qrun, qa, qb, qc, hq, qtest, Option.map_some, Cl.vt, kindOfCl]
     rw [hrc]
     by_cases hx : xc = 0
     · subst hx
-      obtain ⟨fb, hwb, hrb⟩ := ((IceRun.conv kb rb).map
+      obtain ⟨fb, hwb, hrb⟩ := ((IceRun.convN kb rb).map
         (g := fun _ vb => pure (.int (dm.convert (dm.commonKind ka kb) vb.toInt)))
         (y := dm.convert (dm.commonKind ka kb) xb) (fun m => rfl)) m
-      have hs : qseq fc (qmap (fun m => qrun dm σ m b >>= qconv dm σ (some (Cl.rv (CType.int kb))))
+      have hs : qseq fc (qmap (fun m => qrun dm σ m b >>= qconvN dm σ (some (Cl.rv (CType.int kb))))
           (fun _ vb => pure (.int (dm.convert (dm.commonKind ka kb) vb.toInt)))) m =
           .ok (.int (dm.convert (dm.commonKind ka kb) xb), m, fc.seq fb) := by
         unfold qseq; rw [hrb]; rfl
       exact ⟨fc.seq fb, by simp [BFoot.seq, hwc, hwb], by simp [↓hs, SV.toInt, bind, Except.bind]⟩
-    · obtain ⟨fa, hwa, hra⟩ := ((IceRun.conv ka ra).map
+    · obtain ⟨fa, hwa, hra⟩ := ((IceRun.convN ka ra).map
         (g := fun _ va => pure (.int (dm.convert (dm.commonKind ka kb) va.toInt)))
         (y := dm.convert (dm.commonKind ka kb) xa) (fun m => rfl)) m
-      have hs : qseq fc (qmap (fun m => qrun dm σ m a >>= qconv dm σ (some (Cl.rv (CType.int ka))))
+      have hs : qseq fc (qmap (fun m => qrun dm σ m a >>= qconvN dm σ (some (Cl.rv (CType.int ka))))
           (fun _ va => pure (.int (dm.convert (dm.commonKind ka kb) va.toInt)))) m =
           .ok (.int (dm.convert (dm.commonKind ka kb) xa), m, fc.seq fa) := by
         unfold qseq; rw [hra]; rfl
@@ -461,7 +479,7 @@ theorem ice_fold (hc : ctx.dm = dm) {tenv : TypeEnv} {static : Ident → Bool} :
       obtain ⟨y, m4, hy, z, m5, ⟨hz, rfl⟩, rfl, rfl⟩ := h3
       have hy' : y = y2 := by
         split at hy
-        · obtain ⟨⟨_, h⟩, -⟩ := asInt_ok hy
+        · obtain ⟨⟨_, h⟩, -⟩ := asPromInt_ok hy
           simp only [Value.int.injEq] at h; exact h.2.symm
         · obtain ⟨h, -⟩ := asIntOf_ok hy
           simp only [Value.int.injEq] at h; exact h.2.symm

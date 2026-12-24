@@ -59,9 +59,26 @@ def Pointer.null : Pointer := ⟨.empty, 0⟩
 
 /-- An abstract byte. -/
 inductive MemByte where
+  /-- A byte of an object that has not been stored to. Reading it is undefined
+  at every type, as for an automatic object of character type that is
+  uninitialised and whose address is not taken (§6.3.2.1p2). -/
   | uninit
+  /-- An indeterminate byte that a character type can read, which gives an
+  unspecified value (§6.2.6.1p5, §3.19.2): a byte of any other object that has
+  not been stored to (padding too, §6.2.6.1p6), or a copy of one. -/
+  | indet
   /-- A byte value. A byte of a stored pointer carries its provenance. -/
   | byte (v : UInt8) (prov : Provenance)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What a value of character type carries of the byte it was read from,
+besides its number (`docs/planning/03-semantics.md`, "Values that carry a
+byte"). -/
+inductive ByteTag where
+  /-- The byte is one of a pointer with the provenance `id`. -/
+  | prov (id : AllocId)
+  /-- The byte is indeterminate: the value has no number. -/
+  | indet
   deriving DecidableEq, Repr, Inhabited
 
 /-- What an allocation holds. -/
@@ -269,7 +286,7 @@ def encodePtr (size : Nat) (p : Pointer) : List MemByte :=
 (conservative, see `UB.uninitialized`). -/
 def byteValues : List MemByte → Except UB (List UInt8)
   | [] => .ok []
-  | .uninit :: _ => .error .uninitialized
+  | .uninit :: _ | .indet :: _ => .error .uninitialized
   | .byte v _ :: bs => do return v :: (← byteValues bs)
 
 /-- The allocations whose provenance appears in the bytes. Reading them as
@@ -294,6 +311,20 @@ def decodeInt (dm : DataModel) (k : IntKind) (bs : List MemByte) : Except UB Int
     if n ≤ 1 then return n else .error .uninitialized
   else return dm.convert k n
 
+/-- What a load at the character kind `k` keeps of the byte it reads, and the
+number (0 if there is none). Nothing of a byte that has a value and no
+provenance: the number says it all. -/
+def byteTag (dm : DataModel) (k : IntKind) : List MemByte → Option (Int × ByteTag)
+  | [.byte v (.alloc id)] => some (dm.convert k v.toNat, .prov id)
+  | [.indet] => some (0, .indet)
+  | _ => none
+
+/-- The byte that storing a value of character type with the number `x` and
+the tag `t` writes: what was read (§6.2.6.1p4). -/
+def tagByte (x : Int) : ByteTag → MemByte
+  | .prov id => .byte (UInt8.ofNat (x % 256).toNat) (.alloc id)
+  | .indet => .indet
+
 /-- Recover provenance for an integer-to-pointer conversion (PNVI-ae): the
 exposed, live object allocation whose footprint, including one past the
 end, contains the address. -/
@@ -308,17 +339,19 @@ TS 6010 semantics). The integer 0 gives the null pointer. -/
 def intToPtr (m : Mem) (v : Nat) : Pointer :=
   if v = 0 then .null else ⟨m.recoverProvenance v, v⟩
 
-/-- Decode a pointer. If all bytes carry the same provenance, the pointer
-keeps it. Otherwise the address is converted as an integer would be. -/
-def decodePtr (m : Mem) (bs : List MemByte) : Except UB Pointer := do
+/-- Decode a pointer (§6.2.6.1p4). If all bytes carry the same provenance,
+the pointer keeps it. Bytes of several pointers, or of a pointer and of an
+integer, give a pointer without provenance: it may be compared and
+converted, but nothing is accessed through it. -/
+def decodePtr (_ : Mem) (bs : List MemByte) : Except UB Pointer := do
   let vs ← byteValues bs
   let addr := leValue vs
   match bs with
   | .byte _ p :: rest =>
-    if rest.all (fun b => match b with | .byte _ q => q == p | .uninit => false) then
+    if rest.all (fun b => match b with | .byte _ q => q == p | _ => false) then
       return ⟨p, addr⟩
-    else return m.intToPtr addr
-  | _ => return m.intToPtr addr
+    else return ⟨.empty, addr⟩
+  | _ => return ⟨.empty, addr⟩
 
 /-! ## Pointer operations -/
 
@@ -673,6 +706,21 @@ theorem decodeInt_encodeInt (dm : DataModel) (k : IntKind) (v : Int) (hb : k ≠
       rw [← this, Int.emod_bmod]
     · exact Int.emod_emod_of_dvd v (Int.dvd_refl _)
   rw [hc, DataModel.convert_of_inRange dm k v hw hv]
+
+/-- The bytes of an integer carry nothing. -/
+theorem byteTag_encodeInt (dm : DataModel) (k : IntKind) (s : Nat) (x : Int) :
+    byteTag dm k (encodeInt s x) = none := by
+  unfold byteTag
+  split
+  · rename_i v i h
+    have : MemByte.byte v (.alloc i) ∈ encodeInt s x := by rw [h]; exact List.mem_cons_self
+    simp only [encodeInt, List.mem_map] at this
+    obtain ⟨_, _, h⟩ := this; cases h
+  · rename_i h
+    have : MemByte.indet ∈ encodeInt s x := by rw [h]; exact List.mem_cons_self
+    simp only [encodeInt, List.mem_map] at this
+    obtain ⟨_, _, h⟩ := this; cases h
+  · rfl
 
 end Mem
 end safecc.C

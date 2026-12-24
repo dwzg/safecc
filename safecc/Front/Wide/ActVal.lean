@@ -12,14 +12,14 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
-variable {st : Bool} {L : Prop}
+variable {L : Prop}
 
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt} {X : Loc}
 
-local notation "RR" => R (st := st) (ctx := ctx) (ctx' := ctx') X
-local notation "PM" => PostM (st := st) (ctx := ctx) (ctx' := ctx') X
-local notation "PQ" => PostQ (st := st) (ctx := ctx) (ctx' := ctx') X
+local notation "RR" => R (ctx := ctx) (ctx' := ctx') X
+local notation "PM" => PostM (ctx := ctx) (ctx' := ctx') X
+local notation "PQ" => PostQ (ctx := ctx) (ctx' := ctx') X
 
 /-- A value that the lowering leaves as it is, up to the provenance of a
 pointer: not a wide integer. -/
@@ -28,23 +28,24 @@ def Slim (v : Value) : Prop := ∀ k x, v = .int k x → wide .ilp32 k = false
 section
 variable {f : AllocId → AllocId} {n : Nat}
 
-theorem VR.slim {k : IntKind} {x : Int} {w : Value} (h : VR st f n (.int k x) w) (hk : wide .ilp32 k = false) :
-    w = .int k x ∧ DataModel.ilp32.inRange k x := by
+theorem VR.slim {k : IntKind} {x : Int} {w : Value} (h : VR f n (.int k x) w) (hk : wide .ilp32 k = false)
+    (hc : k.isChar = false) : w = .int k x ∧ DataModel.ilp32.inRange k x := by
   obtain ⟨h1, h2⟩ := h
   rw [hk] at h2
-  exact ⟨h2, h1⟩
+  refine ⟨h2.resolve_right fun h => ?_, h1⟩
+  rw [hc] at h; cases h.1
 
-theorem VR.wide {k : IntKind} {x : Int} {w : Value} (h : VR st f n (.int k x) w) (hk : wide .ilp32 k = true) :
+theorem VR.wide {k : IntKind} {x : Int} {w : Value} (h : VR f n (.int k x) w) (hk : wide .ilp32 k = true) :
     HR (pr (rep x)) w ∧ DataModel.ilp32.inRange k x := by
   obtain ⟨h1, h2⟩ := h
   rw [hk] at h2
   exact ⟨h2, h1⟩
 
 theorem VR.int {k : IntKind} {x : Int} (hk : Wide.wide .ilp32 k = false) (h : DataModel.ilp32.inRange k x) :
-    VR st f n (.int k x) (.int k x) := ⟨h, by rw [hk]; rfl⟩
+    VR f n (.int k x) (.int k x) := ⟨h, by rw [hk]; exact .inl rfl⟩
 
 theorem VR.ofWide {k : IntKind} {x : Int} {w : Value} (hk : Wide.wide .ilp32 k = true)
-    (h : DataModel.ilp32.inRange k x) (hw : HR (pr (rep x)) w) : VR st f n (.int k x) w := ⟨h, by rw [hk]; exact hw⟩
+    (h : DataModel.ilp32.inRange k x) (hw : HR (pr (rep x)) w) : VR f n (.int k x) w := ⟨h, by rw [hk]; exact hw⟩
 
 end
 
@@ -96,9 +97,9 @@ theorem expose_nil (m : Mem) : m.expose [] = m := by
   rw [this]
 
 /-- Exposing objects, in the lowered program at least the counterparts. -/
-theorem MR.expose {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (ids ids' : List AllocId)
-    (hids : ∀ i ∈ ids, f i ∈ ids') (hst : st = false → ids = []) :
-    MR st X f (m.expose ids) (m'.expose ids') :=
+theorem MR.expose {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') (ids ids' : List AllocId)
+    (hids : ∀ i ∈ ids, f i ∈ ids') :
+    MR X f (m.expose ids) (m'.expose ids') :=
   { h with
     get := fun i a ha => by
       obtain ⟨b, -, hb, -⟩ := expose_inv ha
@@ -108,7 +109,7 @@ theorem MR.expose {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (i
       obtain ⟨c', h4, h5, h6⟩ := expose_exp (ids := ids') hc
       refine ⟨c', h4, ?_⟩
       rw [expose_len]
-      have hr' : AR st f m.allocs.length { b with exposed := a.exposed } { c with exposed := c'.exposed } :=
+      have hr' : AR f m.allocs.length { b with exposed := a.exposed } { c with exposed := c'.exposed } :=
         { hr with exp := fun he => h6.2 ((h3.1 he).imp hr.exp fun hi => hids i hi) }
       rw [h2, h5]; exact hr'
     inj := by simpa only [expose_len] using h.inj
@@ -121,14 +122,6 @@ theorem MR.expose {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') (i
       obtain ⟨b, e', hb, rfl⟩ := expose_inv (show (m.expose ids).allocs[i]? = some a by
         rw [List.getElem?_eq_getElem hi, e])
       exact h.wf b (List.mem_of_getElem? hb)
-    words := fun a ha => by
-      obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.1 ha
-      obtain ⟨b, e', hb, rfl⟩ := expose_inv (show (m.expose ids).allocs[i]? = some a by
-        rw [List.getElem?_eq_getElem hi, e])
-      exact h.words b (List.mem_of_getElem? hb)
-    unexp := fun hs a ha => by
-      rw [hst hs, expose_nil] at ha
-      exact h.unexp hs a ha
     small := fun a ha => by
       obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.1 ha
       obtain ⟨b, e', hb, rfl⟩ := expose_inv (show (m.expose ids).allocs[i]? = some a by
@@ -167,18 +160,18 @@ theorem exposeAddr_eq (p : Pointer) (m : Mem) : exposeAddr p m = .ok (p.addr, m.
 /-- Exposing more in the lowered program only. -/
 theorem R.exposeR {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') (ids : List AllocId) :
     RR f m (m'.expose ids) := by
-  have h1 := h.mr.expose [] ids (by simp) (fun _ => rfl)
+  have h1 := h.mr.expose [] ids (by simp)
   rw [expose_nil] at h1
   exact { h with mr := h1, base := (expose_grow m' ids).base h.base }
 
 theorem exposeAddr_rel {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') {p q : Pointer}
-    (hq : PtrR f m.allocs.length p q) (hst : st = true) {a : Nat} {m1 : Mem} (he : exposeAddr p m = .ok (a, m1)) :
+    (hq : PtrR f m.allocs.length p q) {a : Nat} {m1 : Mem} (he : exposeAddr p m = .ok (a, m1)) :
     a = p.addr ∧ m1.allocs.length = m.allocs.length ∧
       ∃ m1', exposeAddr q m' = .ok (p.addr, m1') ∧ RR f m1 m1' ∧ Ext f m f m1 := by
   rw [exposeAddr_eq] at he; cases he
   have hext : Ext f m f (m.expose (provIds p.prov)) := ⟨expose_grow m _, fun _ _ => rfl⟩
   refine ⟨rfl, expose_len _ _, _, by rw [exposeAddr_eq, hq.addr],
-    h.step (h.mr.expose _ (provIds q.prov) (fun i hi => ?_) fun h => by rw [hst] at h; cases h) hext (expose_grow m' _) ?_ rfl, hext⟩
+    h.step (h.mr.expose _ (provIds q.prov) (fun i hi => ?_)) hext (expose_grow m' _) ?_ rfl, hext⟩
   · cases hp : p.prov with
     | empty => rw [hp] at hi; cases hi
     | alloc j =>
@@ -194,12 +187,11 @@ theorem exposeAddr_rel {f : AllocId → AllocId} {m m' : Mem} (h : RR f m m') {p
 
 /-- Whether an integer that fits a register is not 0 (§6.8.4.1p2). -/
 theorem truth_rel {f : AllocId → AllocId} {n : Nat} {k : IntKind} {x : Int} {w : Value}
-    (hv : VR st f n (.int k x) w) (hs : wide .ilp32 k = false) {m m1 : Mem} {b : Bool}
+    (hv : VR f n (.int k x) w) (hs : wide .ilp32 k = false) {m m1 : Mem} {b : Bool}
     (h : truth (.int k x) m = .ok (b, m1)) (m' : Mem) :
     m1 = m ∧ Does L (truth w) m' fun b' m1' => b' = b ∧ m1' = m' := by
-  obtain ⟨rfl, -⟩ := hv.slim hs
   cases h
-  exact ⟨rfl, .ok rfl ⟨rfl, rfl⟩⟩
+  exact ⟨rfl, .ok (Compiler.Kit.truth_num (hv.num (by rw [hs]; decide)) m') ⟨rfl, rfl⟩⟩
 
 /-- Whether a pointer is not null (§6.5.9p6) is so of its address. -/
 theorem truth_ptr {p : Pointer} {m m1 : Mem} {b : Bool} (h : truth (.ptr p) m = .ok (b, m1)) :
@@ -223,21 +215,24 @@ theorem convUlong (x : Int) : DataModel.ilp32.convert .ulong x = x % 4294967296 
 
 theorem ty_ptr (q : Quals) (t : CType) : ty .ilp32 (.pointer q t) = .pointer q (ty .ilp32 t) := by rw [ty]
 
+theorem castVal_int (c : Ctx Stmt) (k ks : IntKind) (x : Int) (m : Mem) :
+    castVal c (.int k) (.int ks x) m = .ok (.int k (c.dm.convert k x), m) := by cases k <;> rfl
+
 /-- A conversion that the lowering leaves as it is (§6.3.1.2, §6.3.1.3,
 §6.3.2.2, §6.3.2.3). -/
-theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = true)
+theorem castVal_rel (hc : CtxR used gs ctx ctx') {d : CType} (hd : tyOk d = true)
     (hdw : ∀ k, d = .int k → wide .ilp32 k = false) {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m')
-    {v w : Value} (hv : VR st f m.allocs.length v w) (hs : d ≠ .void → Slim v)
-    (hb : d = .int .bool → ∀ p, v ≠ .ptr p) (hca : (∃ p, v = .ptr p) → (∃ k, d = .int k) → st = true) {r : Value} (h : castVal ctx d v m = .ok (r, m1)) :
+    {v w : Value} (hv : VR f m.allocs.length v w) (hs : d ≠ .void → Slim v)
+    (hb : d = .int .bool → ∀ p, v ≠ .ptr p) {r : Value} (h : castVal ctx d v m = .ok (r, m1)) :
     Does L (castVal ctx' (ty .ilp32 d) w) m' fun r' m1' =>
-      PQ f m m1 (fun f1 => VR st f1 m1.allocs.length r r') m1' := by
-  have same : ∀ {r r' : Value}, VR st f m.allocs.length r r' → PQ f m m (fun f1 => VR st f1 m.allocs.length r r') m' :=
+      PQ f m m1 (fun f1 => VR f1 m1.allocs.length r r') m1' := by
+  have same : ∀ {r r' : Value}, VR f m.allocs.length r r' → PQ f m m (fun f1 => VR f1 m.allocs.length r r') m' :=
     fun h => ⟨f, h, hr, .refl f m⟩
   cases d with
   | void =>
     have : castVal ctx .void v m = .ok (.void, m) := by cases v <;> rfl
     rw [this] at h; cases h
-    refine .ok (a := .void) (m' := m') ?_ (same (show VR st _ _ .void .void from rfl))
+    refine .ok (a := .void) (m' := m') ?_ (same (show VR _ _ .void .void from rfl))
     rw [show ty .ilp32 .void = .void by simp [ty]]
     cases w <;> rfl
   | int k =>
@@ -247,12 +242,23 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
     simp only [Bool.false_eq_true, ite_false]
     cases v with
     | int k' x =>
-      obtain ⟨rfl, -⟩ := hv.slim (hs k' x rfl)
       have : castVal ctx (.int k) (.int k' x) m = .ok (.int k (ctx.dm.convert k x), m) := by cases k <;> rfl
       rw [this] at h; cases h
-      refine .ok (a := .int k (ctx'.dm.convert k x)) (m' := m') (by cases k <;> rfl) (same ?_)
-      rw [hc.dm, hc.tc.dm]
-      exact .int hk (conv_range k x)
+      have hw := hv.2
+      rw [hs k' x rfl] at hw
+      have hin := conv_range k x
+      rw [hc.dm]
+      rcases hw with rfl | ⟨-, i, rfl⟩
+      · refine .ok (a := .int k (ctx'.dm.convert k x)) (m' := m') (by cases k <;> rfl) (same ?_)
+        rw [hc.tc.dm]; exact .int hk hin
+      · by_cases hch : k.isChar = true
+        · refine .ok (a := .byte k (ctx'.dm.convert k x) (.prov i)) (m' := m') ?_ (same ⟨hin, ?_⟩)
+          · rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
+          · rw [hk, hc.tc.dm]
+            exact .inr ⟨hch, i, rfl⟩
+        · refine .ok (a := .int k (ctx'.dm.convert k x)) (m' := m') ?_ (same ?_)
+          · rw [Compiler.Kit.castVal_int_byte, ite_eq_right hch]; rfl
+          · rw [hc.tc.dm]; exact .int hk hin
     | ptr p =>
       obtain ⟨q, rfl, hq⟩ := hv
       by_cases hkb : k = .bool
@@ -267,7 +273,7 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
         | error e => rw [he] at h; cases h
         | ok x =>
           obtain ⟨a, m2⟩ := x
-          obtain ⟨rfl, -, m2', h1, h2⟩ := exposeAddr_rel hr hq (hca ⟨_, rfl⟩ ⟨_, rfl⟩) he
+          obtain ⟨rfl, -, m2', h1, h2⟩ := exposeAddr_rel hr hq he
           rw [he] at h
           simp only at h
           split at h
@@ -279,6 +285,39 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
               rw [hc.tc.dm, ← hc.dm, ite_eq_left hin]; rfl
             · rw [← hc.dm]; exact of_decide_eq_true hin
           · cases h
+    | byte k' x tg =>
+      rw [Compiler.Kit.castVal_int_byte] at h
+      by_cases hch : k.isChar = true
+      · rw [ite_eq_left hch] at h; cases h
+        rw [hc.dm]
+        cases tg with
+        | prov i =>
+          obtain ⟨-, -, hi, rfl⟩ := hv
+          refine .ok (a := .byte k (ctx'.dm.convert k x) (.prov (f i))) (m' := m') ?_ (same ⟨hch, conv_range k x, hi, by rw [hc.tc.dm]⟩)
+          rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
+        | indet =>
+          have hg : ∀ {v w : Value}, castVal ctx' (.int k) v m' = .ok (w, m') →
+              VR f m.allocs.length (.byte k (DataModel.ilp32.convert k x) .indet) w →
+              Does L (castVal ctx' (.int k) v) m' (fun r' m1' => PQ f m m
+                (fun f1 => VR f1 m.allocs.length (.byte k (DataModel.ilp32.convert k x) .indet) r') m1') :=
+            fun h1 h2 => .ok h1 (same h2)
+          obtain ⟨-, rfl | ⟨y, -, rfl | ⟨i, rfl⟩⟩⟩ := hv
+          · refine hg (w := .byte k (ctx'.dm.convert k 0) .indet) ?_ ⟨hch, .inl ?_⟩
+            · rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
+            · rw [hc.tc.dm]; rcases isChar_iff.1 hch with rfl | rfl | rfl <;> rfl
+          · exact hg (w := .int k (ctx'.dm.convert k y)) (castVal_int ..) ⟨hch, .inr ⟨_, by rw [hc.tc.dm]; exact conv_range k y, .inl rfl⟩⟩
+          · refine hg (w := .byte k (ctx'.dm.convert k y) (.prov i)) ?_
+              ⟨hch, .inr ⟨_, by rw [hc.tc.dm]; exact conv_range k y, .inr ⟨i, rfl⟩⟩⟩
+            rw [Compiler.Kit.castVal_int_byte, ite_eq_left hch]; rfl
+      · rw [ite_eq_right hch] at h
+        cases tg with
+        | indet => cases h
+        | prov i =>
+          cases h
+          obtain ⟨-, -, hi, rfl⟩ := hv
+          refine .ok (a := .int k (ctx'.dm.convert k x)) (m' := m') ?_ (same ?_)
+          · rw [Compiler.Kit.castVal_int_byte, ite_eq_right hch]; rfl
+          · rw [hc.dm, hc.tc.dm]; exact .int hk (conv_range k x)
     | agg bs => cases k <;> cases h
     | void => cases k <;> cases h
     | missing => cases k <;> cases h
@@ -286,13 +325,24 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
     have hs := hs nofun
     have ht : tyOk t = true := by simpa [tyOk] using hd
     rw [ty_ptr]
-    cases v with
-    | int k' x =>
-      obtain ⟨rfl, -⟩ := hv.slim (hs k' x rfl)
-      cases h
-      refine .ok (a := .ptr (m'.intToPtr (ctx'.dm.convert .ulong x).toNat)) (m' := m') rfl (same ⟨_, rfl, ?_⟩)
+    have hptr : ∀ {x : Int}, w.num? = some x → Does L (castVal ctx' (.pointer q (ty .ilp32 t)) w) m'
+        (fun r' m1' => PQ f m m (fun f1 => VR f1 m.allocs.length (.ptr (m.intToPtr (ctx.dm.convert .ulong x).toNat)) r') m1') := fun {x} hx => by
+      have e : castVal ctx' (.pointer q (ty .ilp32 t)) w m' =
+          .ok (.ptr (m'.intToPtr (ctx'.dm.convert .ulong x).toNat), m') := by
+        cases w with
+        | int k y => cases hx; rfl
+        | byte k y tg =>
+          cases tg with
+          | prov i => cases hx; rfl
+          | indet => cases hx
+        | _ => cases hx
+      refine .ok e (same ⟨_, rfl, ?_⟩)
       rw [hc.dm, hc.tc.dm]
       exact intToPtr_rel hr.mr (by rw [convUlong]; omega)
+    cases v with
+    | int k' x =>
+      cases h
+      exact hptr (hv.num (by rw [hs k' x rfl]; decide))
     | ptr p =>
       obtain ⟨p', rfl, hp⟩ := hv
       have e : ∀ (c : Ctx Stmt) (t : CType) (p : Pointer) (m : Mem), castVal c (.pointer q t) (.ptr p) m =
@@ -326,6 +376,13 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
           refine hal ⟨?_, h2, h3⟩
           have : p ≠ .null := by rintro rfl; exact h3 (Nat.zero_mod _)
           simpa using this
+    | byte k' x tg =>
+      cases tg with
+      | indet => cases h
+      | prov i =>
+        cases h
+        obtain ⟨-, -, -, rfl⟩ := hv
+        exact hptr rfl
     | agg bs => cases h
     | void => cases h
     | missing => cases h
@@ -336,7 +393,7 @@ theorem castVal_rel (hc : CtxR st used gs ctx ctx') {d : CType} (hd : tyOk d = t
 
 /-! ## Names, members, constants -/
 
-theorem lookupVar_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m')
+theorem lookupVar_rel (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m')
     {env env' : Env} (he : EnvR f m.allocs.length env env') {x : Ident}
     {p : Pointer} (h : lookupVar ctx env x m = .ok (p, m1)) :
     m1 = m ∧ p.prov ≠ .empty ∧ ∃ q, lookupVar ctx' env' x m' = .ok (q, m') ∧ PtrR f m.allocs.length p q := by
@@ -354,7 +411,7 @@ theorem lookupVar_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} 
     cases h
     exact ⟨rfl, e0, q, rfl, e3⟩
 
-theorem memberPtr_rel (hc : CtxR st used gs ctx ctx') {k : CompositeKind} {tg fd : String} (ht : tg ≠ tag)
+theorem memberPtr_rel (hc : CtxR used gs ctx ctx') {k : CompositeKind} {tg fd : String} (ht : tg ≠ tag)
     {f : AllocId → AllocId} {n : Nat} {p q r : Pointer} (hq : PtrR f n p q) {m m1 : Mem}
     (h : memberPtr ctx p k tg fd m = .ok (r, m1)) (m' : Mem) :
     m1 = m ∧ ∃ r', memberPtr ctx' q k tg fd m' = .ok (r', m') ∧ PtrR f n r r' := by
@@ -369,9 +426,9 @@ theorem memberPtr_rel (hc : CtxR st used gs ctx ctx') {k : CompositeKind} {tg fd
     cases h
     exact ⟨rfl, _, rfl, Nat.mod_lt _ (by decide), by simp only [hq.addr], hq.prov⟩
 
-theorem funcVal_rel (hc : CtxR st used gs ctx ctx') {g : Ident} {f : AllocId → AllocId} {m m' m1 : Mem}
+theorem funcVal_rel (hc : CtxR used gs ctx ctx') {g : Ident} {f : AllocId → AllocId} {m m' m1 : Mem}
     (hr : RR f m m') {v : Value} (h : funcVal ctx g m = .ok (v, m1)) :
-    m1 = m ∧ KR (.funcAddr g) v ∧ ∃ w, funcVal ctx' g m' = .ok (w, m') ∧ VR st f m.allocs.length v w := by
+    m1 = m ∧ KR (.funcAddr g) v ∧ ∃ w, funcVal ctx' g m' = .ok (w, m') ∧ VR f m.allocs.length v w := by
   unfold funcVal at h ⊢
   rw [hc.funPtrs]
   cases hg : ctx.funPtrs.lookup g with
@@ -393,7 +450,7 @@ theorem asIntOf_ok {k : IntKind} {v : Value} {x : Int} {m m1 : Mem} (h : asIntOf
     · unfold asIntOf at h; simp only [hk, ite_false] at h; cases h
   | _ => cases h
 
-theorem asPtr_rel {f : AllocId → AllocId} {n : Nat} {v w : Value} (hv : VR st f n v w) {p : Pointer} {m m1 : Mem}
+theorem asPtr_rel {f : AllocId → AllocId} {n : Nat} {v w : Value} (hv : VR f n v w) {p : Pointer} {m m1 : Mem}
     (h : asPtr v m = .ok (p, m1)) (m' : Mem) :
     m1 = m ∧ ∃ q, asPtr w m' = .ok (q, m') ∧ PtrR f n p q := by
   obtain ⟨rfl, rfl⟩ := asPtr_ok h
@@ -404,9 +461,9 @@ theorem asPtr_rel {f : AllocId → AllocId} {n : Nat} {v w : Value} (hv : VR st 
 
 theorem width_pos (k : IntKind) : 0 < DataModel.ilp32.width k := DataModel.ilp32_positiveWidths k (IntKind.mem_all k)
 
-theorem unopVal_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {op : UnOp} {k : IntKind} (hk : wide .ilp32 k = false)
-    {v w : Value} (hv : VR st f n v w) {m m1 : Mem} {r : Value} (h : unopVal ctx op k v m = .ok (r, m1)) (m' : Mem) :
-    m1 = m ∧ (∃ x, r = .int k x) ∧ unopVal ctx' op k w m' = .ok (r, m') ∧ VR st f n r r := by
+theorem unopVal_rel (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {op : UnOp} {k : IntKind} (hk : wide .ilp32 k = false)
+    (hch : k.isChar = false) {v w : Value} (hv : VR f n v w) {m m1 : Mem} {r : Value} (h : unopVal ctx op k v m = .ok (r, m1)) (m' : Mem) :
+    m1 = m ∧ (∃ x, r = .int k x) ∧ unopVal ctx' op k w m' = .ok (r, m') ∧ VR f n r r := by
   unfold unopVal at h ⊢
   simp only [bind, StateT.bind, Except.bind] at h ⊢
   cases ha : asIntOf k v m with
@@ -414,7 +471,7 @@ theorem unopVal_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {n
   | ok x =>
     obtain ⟨x, m2⟩ := x
     obtain ⟨rfl, rfl⟩ := asIntOf_ok ha
-    obtain ⟨rfl, hx⟩ := hv.slim hk
+    obtain ⟨rfl, hx⟩ := hv.slim hk hch
     rw [ha] at h
     rw [asIntOf_self, hc.tc.dm]
     rw [hc.dm] at h
@@ -428,13 +485,13 @@ theorem unopVal_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {n
         exact ⟨rfl, ⟨z, rfl⟩, rfl, .int hk (DataModel.wrapOrOverflow_inRange _ _ _ _ (width_pos k) hn)⟩
     | bnot => cases h; exact ⟨rfl, ⟨_, rfl⟩, rfl, .int hk (DataModel.ofBits_inRange _ _ _ (width_pos k))⟩
 
-theorem binopVal_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {op : DataModel.ArithOp} {k : IntKind}
-    (hk : wide .ilp32 k = false) {a : Int} (ha : DataModel.ilp32.inRange k a) {v w : Value}
-    (hv : if op.isShift then ∀ k' x, v = .int k' x → ∃ k'', w = .int k'' x else VR st f n v w)
+theorem binopVal_rel (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {n : Nat} {op : DataModel.ArithOp} {k : IntKind}
+    (hk : wide .ilp32 k = false) (hch : k.isChar = false) {a : Int} (ha : DataModel.ilp32.inRange k a) {v w : Value}
+    (hv : if op.isShift then ∀ k' x, v = .int k' x → ∃ k'', w = .int k'' x else VR f n v w)
     {m m1 : Mem} {r : Value} (h : binopVal ctx op k a v m = .ok (r, m1)) (m' : Mem) :
-    m1 = m ∧ (∃ x, r = .int k x) ∧ binopVal ctx' op k a w m' = .ok (r, m') ∧ VR st f n r r := by
+    m1 = m ∧ (∃ x, r = .int k x) ∧ binopVal ctx' op k a w m' = .ok (r, m') ∧ VR f n r r := by
   have e : ∀ (c : Ctx Stmt) (v : Value) (b : Int) (m : Mem),
-      (if op.isShift then asInt v else asIntOf k v : Act Int) m = .ok (b, m) →
+      (if op.isShift then asPromInt v else asIntOf k v : Act Int) m = .ok (b, m) →
       binopVal c op k a v m = match c.dm.arith op k a b with
         | .ok z => .ok (.int k z, m)
         | .error u => .error (.ub u) := fun c v b m hb => by
@@ -442,9 +499,9 @@ theorem binopVal_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {
     simp only [bind, StateT.bind, Except.bind, hb]
     cases c.dm.arith op k a b <;> rfl
   have key : ∀ (b : Int), (op.isShift = false → DataModel.ilp32.inRange k b) →
-      (if op.isShift then asInt v else asIntOf k v : Act Int) m = .ok (b, m) →
-      (if op.isShift then asInt w else asIntOf k w : Act Int) m' = .ok (b, m') →
-      m1 = m ∧ (∃ x, r = .int k x) ∧ binopVal ctx' op k a w m' = .ok (r, m') ∧ VR st f n r r := by
+      (if op.isShift then asPromInt v else asIntOf k v : Act Int) m = .ok (b, m) →
+      (if op.isShift then asPromInt w else asIntOf k w : Act Int) m' = .ok (b, m') →
+      m1 = m ∧ (∃ x, r = .int k x) ∧ binopVal ctx' op k a w m' = .ok (r, m') ∧ VR f n r r := by
     intro b hb h1 h2
     rw [e ctx v b m h1, hc.dm] at h
     rw [e ctx' w b m' h2, hc.tc.dm]
@@ -472,15 +529,16 @@ theorem binopVal_rel (hc : CtxR st used gs ctx ctx') {f : AllocId → AllocId} {
     | ok x =>
       obtain ⟨x, m2⟩ := x
       obtain ⟨rfl, rfl⟩ := asIntOf_ok ha'
-      obtain ⟨rfl, hx⟩ := hv.slim hk
+      obtain ⟨rfl, hx⟩ := hv.slim hk hch
       exact key x (fun _ => hx) (asIntOf_self ..) (asIntOf_self ..)
 
 theorem cmp_range (op : DataModel.CmpOp) (a b : Int) : DataModel.ilp32.inRange .int (DataModel.cmp op a b) := by
   unfold DataModel.cmp; split <;> decide
 
-theorem cmpVal_rel {f : AllocId → AllocId} {n : Nat} {op : DataModel.CmpOp} {k : IntKind} (hk : wide .ilp32 k = false) {a : Int} {v w : Value}
-    (hv : VR st f n v w) {m m1 : Mem} {r : Value} (h : cmpVal op k a v m = .ok (r, m1)) (m' : Mem) :
-    m1 = m ∧ (∃ x, r = .int .int x) ∧ cmpVal op k a w m' = .ok (r, m') ∧ VR st f n r r := by
+theorem cmpVal_rel {f : AllocId → AllocId} {n : Nat} {op : DataModel.CmpOp} {k : IntKind} (hk : wide .ilp32 k = false)
+    (hch : k.isChar = false) {a : Int} {v w : Value}
+    (hv : VR f n v w) {m m1 : Mem} {r : Value} (h : cmpVal op k a v m = .ok (r, m1)) (m' : Mem) :
+    m1 = m ∧ (∃ x, r = .int .int x) ∧ cmpVal op k a w m' = .ok (r, m') ∧ VR f n r r := by
   unfold cmpVal at h ⊢
   simp only [bind, StateT.bind, Except.bind] at h ⊢
   cases ha : asIntOf k v m with
@@ -488,12 +546,12 @@ theorem cmpVal_rel {f : AllocId → AllocId} {n : Nat} {op : DataModel.CmpOp} {k
   | ok x =>
     obtain ⟨x, m2⟩ := x
     obtain ⟨rfl, rfl⟩ := asIntOf_ok ha
-    obtain ⟨rfl, hx⟩ := hv.slim hk
+    obtain ⟨rfl, hx⟩ := hv.slim hk hch
     rw [ha] at h; cases h
     rw [asIntOf_self]
     exact ⟨rfl, ⟨_, rfl⟩, rfl, .int rfl (cmp_range op a x)⟩
 
-theorem intVal_VR {f : AllocId → AllocId} {n : Nat} (b : Bool) : VR st f n (intVal b) (intVal b) := by
+theorem intVal_VR {f : AllocId → AllocId} {n : Nat} (b : Bool) : VR f n (intVal b) (intVal b) := by
   cases b <;> exact .int rfl (by decide)
 
 /-! ## Operators on pointers -/
@@ -531,8 +589,8 @@ theorem ptrCmpVal_eq {op : DataModel.CmpOp} (ho : (op == .eq || op == .ne) = tru
     | _ => cases ho
 
 theorem ptrCmpVal_rel {op : DataModel.CmpOp} (ho : (op == .eq || op == .ne) = false) {f : AllocId → AllocId}
-    {m m' m1 : Mem} (hr : MR st X f m m') {p p' : Pointer} (hp : PtrR f m.allocs.length p p') {v w : Value}
-    (hv : VR st f m.allocs.length v w) {r : Value} (h : ptrCmpVal op p v m = .ok (r, m1)) :
+    {m m' m1 : Mem} (hr : MR X f m m') {p p' : Pointer} (hp : PtrR f m.allocs.length p p') {v w : Value}
+    (hv : VR f m.allocs.length v w) {r : Value} (h : ptrCmpVal op p v m = .ok (r, m1)) :
     m1 = m ∧ (∃ x, r = .int .int x ∧ DataModel.ilp32.inRange .int x) ∧ ptrCmpVal op p' w m' = .ok (r, m') := by
   unfold ptrCmpVal at h ⊢
   cases ha : asPtr v m with
@@ -569,9 +627,9 @@ theorem ptrCmpVal_rel {op : DataModel.CmpOp} (ho : (op == .eq || op == .ne) = fa
     | gt => exact hrel .gt h
     | ge => exact hrel .ge h
 
-theorem ptrDiffVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
-    {m m' m1 : Mem} (hr : MR st X f m m') {p p' : Pointer}
-    (hp : PtrR f m.allocs.length p p') {v w : Value} (hv : VR st f m.allocs.length v w)
+theorem ptrDiffVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+    {m m' m1 : Mem} (hr : MR X f m m') {p p' : Pointer}
+    (hp : PtrR f m.allocs.length p p') {v w : Value} (hv : VR f m.allocs.length v w)
     {r : Value} (h : ptrDiffVal ctx t p v m = .ok (r, m1)) :
     m1 = m ∧ (∃ x, r = .int .long x ∧ DataModel.ilp32.inRange .long x) ∧
       ptrDiffVal ctx' (ty .ilp32 t) p' w m' = .ok (r, m') := by
@@ -616,7 +674,7 @@ theorem ptrDiffVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t 
 
 /-- The integer added to a pointer, which the lowering reduces to an
 `int`: it is one, since the object is smaller than 2 GB (§6.5.6p8). -/
-theorem ptrAdd_narrow {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m') {p q r : Pointer}
+theorem ptrAdd_narrow {f : AllocId → AllocId} {m m' : Mem} (h : MR X f m m') {p q r : Pointer}
     (hq : PtrR f m.allocs.length p q) {n n' : Int} (hn : n' = n ∨ n' = Int.bmod n 4294967296) {s : Nat}
     (ho : m.ptrAdd p n s = .ok r) : ∃ r', m'.ptrAdd q n' s = .ok r' ∧ PtrR f m.allocs.length r r' := by
   rcases hn with rfl | rfl
@@ -650,18 +708,23 @@ theorem ptrAdd_narrow {f : AllocId → AllocId} {m m' : Mem} (h : MR st X f m m'
       omega
   rw [he]; exact ptrAdd_rel h hq ho
 
-theorem ptrAddVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
-    {m m1 m' : Mem} (hr : RR f m m') {p p' : Pointer} (hp : PtrR f m.allocs.length p p') {k' : IntKind} {x x' : Int}
+theorem ptrAddVal_rel (hc : CtxR used gs ctx ctx') {t : CType} (ht : tyOk t = true) {f : AllocId → AllocId}
+    {m m1 m' : Mem} (hr : RR f m m') {p p' : Pointer} (hp : PtrR f m.allocs.length p p') {w : Value} {x x' : Int}
+    (hw : w.num? = some x')
     (hx : x' = x ∨ x' = Int.bmod x 4294967296) {v r : Value}
-    (hv : ∀ k y, v = .int k y → y = x) (h : ptrAddVal ctx t p v m = .ok (r, m1)) :
+    (hv : ∀ y, v.num? = some y → y = x) (h : ptrAddVal ctx t p v m = .ok (r, m1)) :
     m1 = m ∧ (∃ p, r = .ptr p) ∧
-      Does L (ptrAddVal ctx' (ty .ilp32 t) p' (.int k' x')) m' fun r' m1' => VR st f m.allocs.length r r' ∧ m1' = m' := by
+      Does L (ptrAddVal ctx' (ty .ilp32 t) p' w) m' fun r' m1' => VR f m.allocs.length r r' ∧ m1' = m' := by
   unfold ptrAddVal at h ⊢
   simp only [bind, StateT.bind, Except.bind] at h
-  cases v with
-  | int k y =>
-    obtain rfl := hv k y rfl
-    simp only [asInt, pure, StateT.pure, Except.pure] at h
+  cases hn : asInt v m with
+  | error e => rw [hn] at h; cases h
+  | ok z =>
+    obtain ⟨y, m2⟩ := z
+    obtain ⟨hy, rfl⟩ := Compiler.Kit.asInt_ok hn
+    obtain rfl := hv y hy
+    rw [hn] at h
+    simp only at h
     cases hs : sizeAlign ctx.dm ctx.tenv t with
     | none => simp only [sizeAlignOf, hs] at h; cases h
     | some z =>
@@ -675,10 +738,9 @@ theorem ptrAddVal_rel (hc : CtxR st used gs ctx ctx') {t : CType} (ht : tyOk t =
         rw [ho] at h; cases h
         obtain ⟨r', e, he⟩ := ptrAdd_narrow hr.mr hp hx ho
         refine ⟨rfl, ⟨q, rfl⟩, .ok (a := .ptr r') (m' := m') ?_ ⟨⟨r', rfl, he⟩, rfl⟩⟩
-        simp only [bind, StateT.bind, Except.bind, asInt, sizeAlignOf, hs2, pure, StateT.pure, Except.pure, get,
+        simp only [bind, StateT.bind, Except.bind, Compiler.Kit.asInt_num hw, sizeAlignOf, hs2, pure, StateT.pure, Except.pure, get,
           getThe, MonadStateOf.get, StateT.get, e]
         rfl
-  | _ => cases h
 
 end
 

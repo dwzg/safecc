@@ -106,7 +106,7 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
   | loadInt d k a =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
     refine commQ_outside fun hp => ?_
-    exact commQ_bind (commQ_loadInt ctx k hp) fun _ => commQ_pure fun _ _ _ => trivial
+    exact commQ_loadVal ctx (.int k) hp
   | loadPtr d elem a =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
     refine commQ_outside fun hp => ?_
@@ -114,7 +114,8 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
   | assignOp d lk op ck post a old b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
     refine commQ_outside fun hp => ?_
-    exact commQ_bind (comm_asIntOf lk _) fun o => commQ_assignOpVal ctx lk op ck post hp o _
+    exact commQ_mono (commQ_assignOpVal ctx lk op ck post hp _ _)
+      (fun m h => ht old (by simp [Instr.temps]) m h.2) fun _ _ h => h
   | ptrAssignAdd d elem post a old b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
     refine commQ_outside fun hp => ?_
@@ -126,7 +127,8 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
     exact commQ_outside fun hp => commQ_volatileLoad ctx k hp
   | vstore d k a b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
-    exact commQ_outside fun hp => commQ_volatileStore ctx k hp _
+    exact commQ_outside fun hp => commQ_mono (commQ_volatileStore ctx k hp _)
+      (fun m h => ht b (by simp [Instr.temps]) m h.2) fun _ _ h => h
   | copy d a => exact commQ_pure fun m _ h => ht a (by simp [Instr.temps]) m h
   | norm d t a =>
     exact commQ_mono (commQ_regVal ctx t _) (ht a (by simp [Instr.temps])) fun _ _ h => h
@@ -189,6 +191,7 @@ theorem decodeInt_encodeInt_ok (dm : DataModel) (k : IntKind) (s : Nat) (x : Int
 value that does not depend on the rest of memory. -/
 theorem decode_encode {B : Type} {ctx : Ctx B} {t : CType} {s : Nat} {v : Value}
     {bs : List MemByte} {m m' : Mem} (hs : 0 < s) (ht : Registerise.regType t = true)
+    (hk : ∀ k, t = .int k → s = ctx.dm.sizeOf k)
     (h : encodeVal ctx t s v m = .ok (bs, m')) :
     m' = m ∧ bs.length = s ∧ (∀ m0, encodeVal ctx t s v m0 = .ok (bs, m0)) ∧
       ∃ w, ∀ m0, decodeVal ctx t bs m0 = .ok (w, m0) := by
@@ -200,8 +203,23 @@ theorem decode_encode {B : Type} {ctx : Ctx B} {t : CType} {s : Nat} {v : Value}
       cases h
       refine ⟨rfl, by simp [Mem.encodeInt, Mem.leBytes_length], fun _ => rfl, ?_⟩
       obtain ⟨n, hn⟩ := decodeInt_encodeInt_ok ctx.dm k s x hs
-      exact ⟨.int k n, fun m0 => by simp [decodeVal, hn, bind, StateT.bind, get, getThe,
-        MonadStateOf.get, StateT.get, liftUB, pure, StateT.pure, Except.pure, Except.bind]⟩
+      refine ⟨.int k n, fun m0 => Kit.bind_ok_of (m1 := m0) rfl ?_⟩
+      show liftUB (decodeIntVal ctx.dm k _) m0 = _
+      rw [Kit.decodeIntVal_encodeInt, hn]; rfl
+    | byte k' x tg =>
+      simp only [encodeVal] at h
+      split at h
+      · rename_i hc
+        cases h
+        refine ⟨rfl, ?_, fun _ => by simp only [encodeVal, hc, ↓reduceIte]; rfl, ?_⟩
+        · have hc' : k.isChar = true := hc
+          rw [hk k rfl]
+          cases k <;> first | rfl | cases hc'
+        · obtain ⟨y, hy⟩ := Kit.decodeIntVal_tagByte (dm := ctx.dm) hc x tg
+          refine ⟨.byte k y tg, fun m0 => Kit.bind_ok_of (m1 := m0) rfl ?_⟩
+          show liftUB (decodeIntVal ctx.dm k _) m0 = _
+          rw [hy]; rfl
+      · cases h
     | _ => simp [encodeVal, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h <;> cases h
   | pointer q t' =>
     cases v with
@@ -246,10 +264,7 @@ theorem decodeVal_state {B : Type} {ctx : Ctx B} {t : CType} {bs : List MemByte}
   obtain ⟨m1, m2, hg, h0⟩ := Kit.bind_ok h
   obtain ⟨rfl, rfl⟩ := get_ok hg
   cases t with
-  | int k =>
-    obtain ⟨x, m3, h1, h2⟩ := Kit.bind_ok h0
-    obtain ⟨-, rfl⟩ := liftUB_ok h1
-    cases h2; rfl
+  | int k => exact (liftUB_ok h0).2
   | pointer q t' =>
     obtain ⟨x, m3, h1, h2⟩ := Kit.bind_ok h0
     obtain ⟨-, rfl⟩ := liftUB_ok h1
@@ -346,14 +361,15 @@ theorem loadVal_reg_good {B : Type} {ctx : Ctx B} {t : CType} {v : Value} {m m' 
   exact this.2.2.2
 
 theorem loadVal_int {B : Type} {ctx : Ctx B} {k : safecc.C.IntKind} {p : Pointer} {v : Value}
-    {m m' : Mem} (h : loadVal ctx (.int k) p m = .ok (v, m')) : ∃ n, v = .int k n := by
+    {m m' : Mem} (h : loadVal ctx (.int k) p m = .ok (v, m')) :
+    (∃ n, v = .int k n) ∨ ∃ n t, v = .byte k n t := by
   unfold loadVal at h
   obtain ⟨_, _, _, h2⟩ := Kit.bind_ok h
   obtain ⟨_, _, _, h3⟩ := Kit.bind_ok h2
   obtain ⟨_, _, _, h4⟩ := Kit.bind_ok h3
-  obtain ⟨n, _, _, h5⟩ := Kit.bind_ok h4
-  cases h5
-  exact ⟨n, rfl⟩
+  rcases Kit.decodeIntVal_ok (liftUB_ok h4).1 with ⟨n, h, -⟩ | ⟨n, t, h, -⟩
+  · exact .inl ⟨n, h⟩
+  · exact .inr ⟨n, t, h⟩
 
 theorem loadVal_ptr {B : Type} {ctx : Ctx B} {q : safecc.C.Quals} {t : CType} {p : Pointer}
     {v : Value} {m m' : Mem} (h : loadVal ctx (.pointer q t) p m = .ok (v, m')) :
@@ -415,7 +431,8 @@ theorem storeVal_reg {B : Type} {ctx : Ctx B} {t : CType} {v : Value} {m m' : Me
   subst m1
   have hs := regType_size hdm ht hsa
   obtain ⟨bs, m2, h3, h4⟩ := Kit.bind_ok h2
-  obtain ⟨e2, hlen, henc, w, hw⟩ := decode_encode hs ht h3
+  obtain ⟨e2, hlen, henc, w, hw⟩ := decode_encode hs ht (fun k hk => by
+    subst hk; simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hsa; exact hsa.1.symm) h3
   subst m2
   have hgood : ∀ b ∈ bs, BG R m b :=
     ((encodeVal_good (R := R) ctx (t := t) (s := s) (v := v)) m ho hv).2 bs m h3 |>.2.2.2
@@ -444,33 +461,62 @@ theorem storeVal_reg {B : Type} {ctx : Ctx B} {t : CType} {v : Value} {m m' : Me
     rw [hw m0] at hd
     cases hd; rfl
 
-/-- Bytes that start uninitialised hold every value. -/
+/-- A scalar object that has not been stored to holds every value: it cannot be
+read (§6.3.2.1p2, §6.2.6.1p5). -/
 theorem regObj_uninit {B : Type} {ctx : Ctx B} {t : CType} {a : Allocation} (T : Value)
     (hdm : DMPos ctx.dm) (ht : Registerise.regType t = true)
-    (hb : ∀ s, 0 < s → ∃ rest, a.bytes.take s = .uninit :: rest) : RegObj ctx t T a := by
+    (hb : ∀ s al, safecc.C.sizeAlign ctx.dm ctx.tenv t = some (s, al) →
+      ∃ rest, a.bytes.take s = startByte s :: rest) : RegObj ctx t T a := by
   intro s al hsa v m0 m1 hd
-  obtain ⟨rest, hr⟩ := hb s (regType_size hdm ht hsa)
+  obtain ⟨rest, hr⟩ := hb s al hsa
   rw [hr] at hd
+  have hbv : ∀ rest, Mem.byteValues (startByte s :: rest) = .error .uninitialized := by
+    intro rest; unfold startByte; split <;> rfl
   unfold decodeVal at hd
   obtain ⟨m2, m3, hg, h0⟩ := Kit.bind_ok hd
   obtain ⟨e1, e2⟩ := get_ok hg
   subst m2 m3
   cases t with
   | int k =>
-    obtain ⟨x, m4, h1, -⟩ := Kit.bind_ok h0
-    obtain ⟨h1, -⟩ := liftUB_ok h1
-    simp [Mem.decodeInt, Mem.byteValues, bind, Except.bind] at h1
+    exfalso
+    obtain ⟨h1, -⟩ := liftUB_ok h0
+    rcases Kit.decodeIntVal_ok h1 with ⟨x, -, h1⟩ | ⟨x, t, -, hc, h1⟩
+    · simp [Mem.decodeInt, hbv, bind, Except.bind] at h1
+    · have hs1 : s = 1 := by
+        simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hsa
+        rw [← hsa.1]
+        cases k <;> first | rfl | cases hc
+      subst hs1
+      have : startByte 1 = .uninit := rfl
+      rw [this] at h1
+      unfold Mem.byteTag at h1
+      split at h1 <;> simp_all
   | pointer q t' =>
     obtain ⟨x, m4, h1, -⟩ := Kit.bind_ok h0
     obtain ⟨h1, -⟩ := liftUB_ok h1
-    simp [Mem.decodePtr, Mem.byteValues, bind, Except.bind] at h1
+    simp [Mem.decodePtr, hbv, bind, Except.bind] at h1
   | _ => simp [Registerise.regType] at ht
+
+theorem staleBytes_scalar {t : CType} (ht : Registerise.regType t = true) (s : Nat) :
+    staleBytes t s = List.replicate s (startByte s) := by
+  cases t <;> first | rfl | cases ht
+
+/-- What a scalar object starts with (`Mem.alloc`). -/
+theorem freshBytes_scalar {t : CType} (ht : Registerise.regType t = true) {s : Nat} (hs : 0 < s) :
+    (freshBytes t s ++ List.replicate (max s 1) MemByte.uninit).take (max s 1) =
+      List.replicate (max s 1) (startByte (max s 1)) := by
+  have h1 : max s 1 = s := by omega
+  have hr : readable t s = (s != 1) := by cases t <;> first | rfl | cases ht
+  rw [h1]
+  unfold freshBytes startByte
+  rw [hr]
+  split <;> simp
 
 theorem uninitAt_eq {B : Type} (ctx : Ctx B) (p : Pointer) (t : CType) :
     uninitAt ctx p t = (do
       let (s, a) ← sizeAlignOf ctx t
       let m ← get
-      set (← liftUB (m.storeBytes p (List.replicate s .uninit) a))) := rfl
+      set (← liftUB (m.storeBytes p (staleBytes t s) a))) := rfl
 
 /-- Making a registerised object indeterminate: the erased memory does not
 change, and the object holds every value. -/
@@ -487,6 +533,8 @@ theorem uninitAt_reg {B : Type} {ctx : Ctx B} {t : CType} {m m' : Mem} {i : Allo
   obtain ⟨hsa, e1⟩ := sizeAlignOf_ok h1
   subst m1
   have hs := regType_size hdm ht hsa
+  dsimp only at h2
+  rw [staleBytes_scalar ht] at h2
   obtain ⟨m3, m4, hg, h5⟩ := Kit.bind_ok h2
   obtain ⟨e3, e4⟩ := get_ok hg
   subst m3 m4
@@ -497,28 +545,29 @@ theorem uninitAt_reg {B : Type} {ctx : Ctx B} {t : CType} {m m' : Mem} {i : Allo
   subst m'
   have e8 := storeBytes_base ha hst
   subst m5
-  have hgood : ∀ b ∈ List.replicate s MemByte.uninit, BG R m b := by
-    intro b hb; rw [List.mem_replicate] at hb; rw [hb.2]; trivial
+  have hgood : ∀ b ∈ List.replicate s (startByte s), BG R m b := by
+    intro b hb; rw [(List.mem_replicate.1 hb).2]; unfold startByte; split <;> trivial
   refine ⟨erase_set_reg hi ha _, (Ok.store ho hgood hst).1, by simp,
     fun j hj => get_set_ne hj,
-    List.replicate s .uninit ++ a.bytes.drop (List.replicate s MemByte.uninit).length,
+    List.replicate s (startByte s) ++ a.bytes.drop (List.replicate s (startByte s)).length,
     by simp [(List.getElem?_eq_some_iff.mp ha).1], fun T => ?_⟩
-  refine regObj_uninit T hdm ht fun s' hs' => ?_
+  refine regObj_uninit T hdm ht fun s' al' hs' => ?_
+  rw [hsa] at hs'
+  cases hs'
   obtain ⟨s0, rfl⟩ : ∃ s0, s = s0 + 1 := ⟨s - 1, by omega⟩
-  obtain ⟨s1, rfl⟩ : ∃ s1, s' = s1 + 1 := ⟨s' - 1, by omega⟩
   exact ⟨_, by rw [List.replicate_succ, List.cons_append, List.take_succ_cons]⟩
 
 /-! ## Allocating registerised objects -/
 
-/-- The result of `allocObject`: a fresh, uninitialised allocation at the
-end of the list. -/
-theorem allocObject_shape {s al : Nat} {m m1 : Mem} {id : AllocId} {base : Nat}
-    (h : allocObject s al m = .ok ((id, base), m1)) :
+/-- The result of `allocObject`: a fresh allocation at the end of the list. -/
+theorem allocObject_shape {s al : Nat} {init : List MemByte} {m m1 : Mem} {id : AllocId} {base : Nat}
+    (h : allocObject s al init m = .ok ((id, base), m1)) :
     id = m.allocs.length ∧ ∃ a : Allocation, m1.allocs = m.allocs ++ [a] ∧ a.base = base ∧
-      a.size = max s 1 ∧ a.bytes = List.replicate a.size .uninit ∧ a.exposed = false := by
+      a.size = max s 1 ∧ a.bytes = (init ++ List.replicate (max s 1) MemByte.uninit).take (max s 1) ∧
+      a.exposed = false := by
   rw [allocObject_eq] at h
   revert h
-  cases ha : m.alloc .object s al false with
+  cases ha : m.alloc .object s al false init with
   | none => intro h; cases h
   | some r =>
     obtain ⟨m', id'⟩ := r
@@ -528,13 +577,13 @@ theorem allocObject_shape {s al : Nat} {m m1 : Mem} {id : AllocId} {base : Nat}
     dsimp only at ha
     split at ha
     · cases ha
-      refine ⟨rfl, _, rfl, by simp, rfl, by simp, rfl⟩
+      refine ⟨rfl, _, rfl, by simp, rfl, rfl, rfl⟩
     · cases ha
 
-/-- Adding a fresh uninitialised allocation to `R` keeps the invariant and
+/-- Adding an allocation as it started to `R` keeps the invariant and
 the erased memory. -/
 theorem Ok.add {m m1 : Mem} {a : Allocation} (ho : Ok R m)
-    (h1 : m1.allocs = m.allocs ++ [a]) (hb : a.bytes = List.replicate a.size .uninit)
+    (h1 : m1.allocs = m.allocs ++ [a]) (hb : a.bytes = List.replicate a.size (startByte a.size))
     (he : a.exposed = false) :
     Ok (fun j => R j || j == m.allocs.length) m1 ∧
       erase (fun j => R j || j == m.allocs.length) m1 = erase R m1 := by
@@ -552,7 +601,7 @@ theorem Ok.add {m m1 : Mem} {a : Allocation} (ho : Ok R m)
     rcases ha' with ha' | rfl
     · have := ho.bytes a' ha' b hb'
       cases b with
-      | uninit => trivial
+      | uninit | indet => trivial
       | byte v pr =>
         cases pr with
         | empty => trivial
@@ -561,7 +610,7 @@ theorem Ok.add {m m1 : Mem} {a : Allocation} (ho : Ok R m)
           have hne : (j == m.allocs.length) = false := beq_eq_false_iff_ne.mpr (Nat.ne_of_lt hj)
           exact ⟨by rw [hl]; exact Nat.lt_succ_of_lt hj, by simp only [hRj, hne, Bool.false_or]⟩
     · rw [hb, List.mem_replicate] at hb'
-      rw [hb'.2]; trivial
+      rw [hb'.2]; unfold startByte; split <;> trivial
   · rw [h1, List.getElem?_append] at ha'
     split at ha'
     · rename_i hj

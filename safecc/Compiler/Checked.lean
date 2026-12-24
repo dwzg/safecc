@@ -43,9 +43,9 @@ def frameTraps (dm : DataModel) (v : Value) : safecc.C.Machine.Frame → Bool
     | .int kb y => (op.isShift || decide (kb = k)) && !(dm.arith op k a y).isOk
     | _ => false
   | .assignOp3F _ op ck _ _ old =>
-    match v with
-    | .int kb y => (op.isShift || decide (kb = ck)) && !(dm.arith op ck (dm.convert ck old) y).isOk
-    | _ => false
+    match safecc.C.Interp.opLeft? dm ck old, v with
+    | some o, .int kb y => (op.isShift || decide (kb = ck)) && !(dm.arith op ck o y).isOk
+    | _, _ => false
   | _ => false
 
 /-- The state a trap of the C machine leads to: `main` has returned
@@ -108,11 +108,10 @@ def Instr.traps (dm : DataModel) (tmp : Temps) : Instr → Bool
     | .int ka x, .int kb y =>
       decide (ka = k) && (op.isShift || decide (kb = k)) && !(dm.arith op k x y).isOk
     | _, _ => false
-  | .assignOp _ lk op ck _ _ old b =>
-    match tmp old, tmp b with
-    | .int ko o, .int kb y =>
-      decide (ko = lk) && (op.isShift || decide (kb = ck)) &&
-        !(dm.arith op ck (dm.convert ck o) y).isOk
+  | .assignOp _ _ op ck _ _ old b =>
+    match safecc.C.Interp.opLeft? dm ck (tmp old), tmp b with
+    | some o, .int kb y =>
+      (op.isShift || decide (kb = ck)) && !(dm.arith op ck o y).isOk
     | _, _ => false
   | _ => false
 

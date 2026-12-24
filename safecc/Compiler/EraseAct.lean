@@ -119,7 +119,7 @@ theorem byteValues_rel : ∀ {bs : List MemByte} {vs cs : List UInt8},
     cases cs with
     | nil => rfl
     | cons _ _ => exact absurd hb.1 (by simp)
-  | .uninit :: _, _, _, h, _ => by simp [Mem.byteValues] at h
+  | .uninit :: _, _, _, h, _ | .indet :: _, _, _, h, _ => by simp [Mem.byteValues] at h
   | .byte b _ :: bs, vs, cs, h, hb => by
     simp only [Mem.byteValues, bind, Except.bind] at h
     split at h
@@ -169,6 +169,48 @@ theorem decodeInt_rel {dm : DataModel} {k : IntKind} {bs : List MemByte} {cs : L
     cases h
     simp [hk]
 
+/-- What a load at an integer type reads is represented by the word of the raw
+bytes (§6.2.6.1p4). -/
+theorem decodeIntVal_rel {dm : DataModel} {k : IntKind} {bs : List MemByte} {cs : List UInt8}
+    {v : Value} (h : decodeIntVal dm k bs = .ok v) (hb : BRs bs cs) :
+    VR X (Sel.ofValue X v) (.int (ofInt X (if k = .bool then (Mem.leValue cs : Int)
+      else dm.convert k (Mem.leValue cs)))) := by
+  rcases Kit.decodeIntVal_ok h with ⟨x, rfl, hx⟩ | ⟨x, t, rfl, hc, hx⟩
+  · rw [decodeInt_rel hx hb]; exact .int _
+  · have hk : k ≠ .bool := by rintro rfl; cases hc
+    unfold Mem.byteTag at hx
+    split at hx
+    · rename_i v i
+      cases hx
+      have hl := hb.1
+      match cs, hl with
+      | [c], _ =>
+      have h0 := hb.2 0 (by simp) (by simp)
+      simp only [List.getElem_cons_zero, BR] at h0
+      subst h0
+      simp only [hk, ↓reduceIte, Mem.leValue, Nat.mul_zero, Nat.add_zero]
+      exact .byte _ _
+    · cases hx; exact .indet _ _
+    · cases hx
+
+/-- The byte stored from a value of character type is represented by the low
+8 bits of its word (§6.3.1.3). -/
+theorem tagByte_rel {dm : DataModel} {k : IntKind} (hc : k.isChar = true)
+    {t : safecc.C.ByteTag} {n N : Nat} (h : VR X (.byte n t) (.int N)) :
+    BRs [Mem.tagByte (dm.convert k n) t]
+      (Mem.leBytes 1 ((dm.convert k (dm.convert k N)) % (2 : Int) ^ (8 * 1)).toNat) := by
+  refine ⟨by simp [Mem.leBytes_length], fun i h1 _ => ?_⟩
+  obtain rfl : i = 0 := by simpa using h1
+  cases h with
+  | indet => trivial
+  | byte _ i =>
+    have hw : 0 < dm.width k := by rw [(SelSim.isChar_width hc).2.1]; decide
+    rw [SelSim.convert_convert _ hw]
+    simp only [Mem.tagByte, Mem.leBytes, List.getElem_cons_zero, BR]
+    have h0 : 0 ≤ dm.convert k n % 256 := Int.emod_nonneg _ (by decide)
+    have h1 : dm.convert k n % 256 < 256 := Int.emod_lt_of_pos _ (by decide)
+    rw [show ((2 : Int) ^ (8 * 1)) = 256 from rfl, Nat.mod_eq_of_lt (by omega)]
+
 theorem decodePtr_rel {m : Mem} {bs : List MemByte} {cs : List UInt8} {q : Pointer}
     (h : m.decodePtr bs = .ok q) (hb : BRs bs cs) : q.addr = Mem.leValue cs := by
   unfold Mem.decodePtr at h
@@ -177,13 +219,9 @@ theorem decodePtr_rel {m : Mem} {bs : List MemByte} {cs : List UInt8} {q : Point
   · cases h
   rename_i vs hv
   rw [← byteValues_rel hv hb]
-  have hi : ∀ n, (m.intToPtr n).addr = n := by
-    intro n; unfold Mem.intToPtr; split <;> simp_all [Pointer.null]
   split at h
-  · split at h
-    · cases h; rfl
-    · cases h; exact hi _
-  · cases h; exact hi _
+  · split at h <;> cases h <;> rfl
+  · cases h; rfl
 
 /-- An access the C memory allows is allowed by the raw memory: it lies
 inside a live allocation (§6.2.4p2). -/
@@ -255,15 +293,13 @@ theorem loadVal_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (t : CType) (p
   cases t with
   | int k =>
     dsimp only at h
-    obtain ⟨x, m5, h4, h5⟩ := bind_ok h
-    obtain ⟨hx, rfl⟩ := liftUB_ok h4
-    obtain ⟨rfl, rfl⟩ := pure_ok h5
+    obtain ⟨hx, rfl⟩ := liftUB_ok h
     refine ⟨.int (ofInt (Raw.xlen ctx) (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
       else ctx.dm.convert k (Mem.leValue (M.read p.addr s)))), M, ?_, ?_, hr, hi⟩
     · simp only [Raw.loadVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
       rw [rbind_of (raccess_eq hacc)]; rfl
-    rw [decodeInt_rel hx hbc, raw_xlen, hX]
-    exact .int _
+    rw [raw_xlen, hX]
+    exact decodeIntVal_rel hx hbc
   | pointer q t' =>
     dsimp only at h
     obtain ⟨x, m5, h4, h5⟩ := bind_ok h
@@ -347,11 +383,42 @@ theorem store_tail {p : Pointer} {al : Nat} {bs : List MemByte} {cs : List UInt8
   exact ⟨storeBytes_rel hr hi hbc hst, storeBytes_inv hi hst, storeBytes_lt hi.bounded hst,
     storeBytes_access hr hst⟩
 
+/-- The end of a store of a value that carries a byte. -/
+theorem storeVal_byte (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {n N : Nat}
+    {tg : safecc.C.ByteTag} (hv : VR X (.byte n tg) (.int N)) {m m' : Mem} {M : Raw.Mem} {u : Unit}
+    (hr : MR m M) (hi : MInv X pf fs m)
+    (h : storeVal ctx t p (Sel.toValue ctx.dm t (.byte n tg)) m = .ok (u, m')) :
+    ∃ b M', Raw.storeVal ctx t p.addr (.int N) M = .ok (b, M') ∧ True ∧ MR m' M' ∧
+      MInv X pf fs m' := by
+  unfold storeVal at h
+  obtain ⟨⟨s, al⟩, m1, h1, h2⟩ := bind_ok h
+  clear h
+  obtain ⟨hs, rfl⟩ := sizeAlignOf_ok h1
+  cases t with
+  | int k =>
+    simp only [Sel.toValue] at h2
+    by_cases hc : k.isChar = true
+    · simp only [hc, ↓reduceIte] at h2
+      obtain ⟨hr', hi', -, hacc⟩ := store_tail (tagByte_rel hc hv) hr hi h2
+      have h1 : s = 1 := by
+        simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
+        rw [← hs.1, (SelSim.isChar_width hc).2.2]
+      subst h1
+      simp only [List.length_singleton] at hacc
+      refine ⟨(), _, ?_, trivial, hr', hi'⟩
+      simp only [Raw.storeVal, Raw.sizeAlignOf, hs]; rw [rbind_of (rpure_eq _ _)]; dsimp only
+      rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h2
+      exact (throw_bind_ok h2).elim
+  | float kf => cases kf <;> exact (throw_bind_ok h2).elim
+  | _ => exact (stuck_bind_ok h2).elim
+
 theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Val}
     {V : Raw.Val} (hv : VR X v V) :
     Sim X pf fs (fun _ _ => True) (storeVal ctx t p (Sel.toValue ctx.dm t v))
       (Raw.storeVal ctx t p.addr V) := by
   intro m M u m' hr hi h
+  have h0 := h
   unfold storeVal at h
   obtain ⟨⟨s, al⟩, m1, h1, h2⟩ := bind_ok h
   clear h
@@ -367,6 +434,8 @@ theorem storeVal_sim (ctx : Ctx Sel.Graph) (t : CType) (p : Pointer) {v : Sel.Va
       rw [rbind_of (rpure_eq _ _), rbind_of (raccess_eq hacc)]; rfl
     | float kf => cases kf <;> exact (throw_bind_ok h2).elim
     | _ => exact (stuck_bind_ok h2).elim
+  | byte n i => exact storeVal_byte ctx t p (.byte n i) hr hi h0
+  | indet n N => exact storeVal_byte ctx t p (.indet n N) hr hi h0
   | ptr q hq =>
     cases t with
     | pointer _ _ =>
@@ -447,7 +516,9 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
     (h : loadVal ctx (.int k) p m = .ok (v, m')) :
     m' = m ∧ ∃ s al, safecc.C.sizeAlign ctx.dm ctx.tenv (.int k) = some (s, al) ∧
       (m.floor ≤ p.addr ∧ p.addr + s < m.limit) ∧ M.canAccess p.addr s = true ∧
-      v = .int k (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
+      VR X (Sel.ofValue X v) (.int (ofInt X (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
+        else ctx.dm.convert k (Mem.leValue (M.read p.addr s))))) ∧
+      ∀ x, v.num? = some x → x = (if k = .bool then (Mem.leValue (M.read p.addr s) : Int)
         else ctx.dm.convert k (Mem.leValue (M.read p.addr s))) := by
   unfold loadVal at h
   obtain ⟨⟨s, al⟩, m1, h1, hc⟩ := bind_ok h
@@ -461,11 +532,26 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
   clear hd
   obtain ⟨hb, rfl⟩ := liftUB_ok h3
   have hbc := loadBytes_rel hr hi.wf hb
-  obtain ⟨x, m5, h4, h5⟩ := bind_ok h
-  obtain ⟨hx, rfl⟩ := liftUB_ok h4
-  obtain ⟨rfl, rfl⟩ := pure_ok h5
-  exact ⟨rfl, s, al, hs, loadBytes_lt hi.bounded hb, loadBytes_access hr hb,
-    by rw [decodeInt_rel hx hbc]⟩
+  obtain ⟨hx, rfl⟩ := liftUB_ok h
+  refine ⟨rfl, s, al, hs, loadBytes_lt hi.bounded hb, loadBytes_access hr hb,
+    decodeIntVal_rel hx hbc, fun x hv => ?_⟩
+  rcases Kit.decodeIntVal_ok hx with ⟨y, rfl, hy⟩ | ⟨y, t, rfl, hc, hy⟩
+  · cases hv; exact decodeInt_rel hy hbc
+  · have hk : k ≠ .bool := by rintro rfl; cases hc
+    unfold Mem.byteTag at hy
+    split at hy
+    · rename_i v i
+      cases hy; cases hv
+      have hl := hbc.1
+      generalize M.read p.addr s = cs at hbc hl
+      match cs, hl with
+      | [c], _ =>
+      have h0 := hbc.2 0 (by simp) (by simp)
+      simp only [List.getElem_cons_zero, BR] at h0
+      subst h0
+      simp only [hk, ↓reduceIte, Mem.leValue, Nat.mul_zero, Nat.add_zero]
+    · cases hy; cases hv
+    · cases hy
 
 theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
     (hw : ∀ k, 0 < ctx.dm.width k) (k : IntKind) (p : Pointer) :
@@ -534,13 +620,13 @@ theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
   · rename_i hdev
     obtain ⟨w, m2, h2, hd⟩ := bind_ok hc
     clear hc
-    obtain ⟨rfl, ⟨s', al', hs', hlt, hacc, rfl⟩⟩ := loadVal_int_rel ctx hr hi h2
+    obtain ⟨rfl, ⟨s', al', hs', hlt, hacc, hvr, hnum⟩⟩ := loadVal_int_rel ctx hr hi h2
     rw [hs] at hs'
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs')
     obtain ⟨x, m3, h3, hd'⟩ := bind_ok hd
     clear hd
-    obtain ⟨⟨k', hk⟩, rfl⟩ := asInt_ok h3
-    cases hk
+    obtain ⟨hk, rfl⟩ := asInt_ok h3
+    obtain rfl := hnum x hk
     obtain ⟨u, m4, h4, he⟩ := bind_ok hd'
     clear hd'
     have := emit_ok h4
@@ -555,8 +641,8 @@ theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
       simp only [hin, Bool.false_eq_true, ↓reduceIte]
       rw [rbind_of (raccess_eq hacc)]
       rfl
-    · simp only [Sel.ofValue, raw_xlen, hX]
-      exact .int _
+    · rw [raw_xlen, hX]
+      exact hvr
 
 theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k) (k : IntKind)
     (p : Pointer) {v : Sel.Val} {V : Raw.Val} (hv : VR X v V) :
@@ -572,15 +658,79 @@ theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k)
   dsimp only at hc
   obtain ⟨x0, m2, h2, hd⟩ := bind_ok hc
   clear hc
-  obtain ⟨⟨k', hk⟩, e2⟩ := asInt_ok h2
-  subst m2
   cases hv with
-  | ptr _ _ => cases hk
-  | agg _ => cases hk
-  | undef => cases hk
+  | ptr _ _ => simp only [Sel.toValue, asIntFor] at h2; split at h2 <;> cases h2
+  | agg _ => simp only [Sel.toValue, asIntFor] at h2; split at h2 <;> cases h2
+  | undef => simp only [Sel.toValue, asIntFor] at h2; split at h2 <;> cases h2
+  | indet n N => simp only [Sel.toValue, asIntFor] at h2; split at h2 <;> cases h2
+  | byte n i =>
+  simp only [Sel.toValue, asIntFor] at h2 hd
+  by_cases hc : k.isChar = true
+  rotate_left
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h2; cases h2
+  simp only [hc, ↓reduceIte, convTag] at h2 hd
+  obtain ⟨rfl, rfl⟩ := pure_ok (show (Pure.pure (ctx.dm.convert k (n : Int)) : Act Int) m = _ from h2)
+  split at hd
+  · rename_i hdev
+    have hin : inDevice ctx.platform p.addr s = true := by
+      simp only [isDeviceAccess, Bool.and_eq_true] at hdev
+      exact hdev.2
+    split at hd
+    · obtain ⟨_, _, h3, _⟩ := bind_ok hd
+      exact (throw_ok h3).elim
+    obtain ⟨u', m5, h5, he'⟩ := bind_ok hd
+    clear hd
+    have := emit_ok h5
+    subst this
+    obtain ⟨-, rfl⟩ := pure_ok he'
+    refine ⟨(), _, ?_, trivial, emit_rel hr _, emit_inv hi _⟩
+    simp only [Raw.volatileStore, Raw.sizeAlignOf, hs]
+    rw [rbind_of (rpure_eq _ _)]
+    simp only [hin, ↓reduceIte, rbind_of (rpure_eq _ _)]
+    rfl
+  · obtain ⟨u, m4, h4, he⟩ := bind_ok hd
+    clear hd
+    -- the store
+    unfold storeVal at h4
+    obtain ⟨⟨s2, al2⟩, m5, h5, hst⟩ := bind_ok h4
+    clear h4
+    obtain ⟨hs2, e5⟩ := sizeAlignOf_ok h5
+    subst m5
+    rw [hs] at hs2
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs2)
+    obtain rfl : s = 1 := by
+      simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
+      rw [← hs.1, (SelSim.isChar_width hc).2.2]
+    have hkb : k.isChar = true := by
+      cases hk0 : k.isChar with
+      | true => rfl
+      | false =>
+        simp only [hk0, Bool.false_eq_true, ↓reduceIte] at hst
+        exact (stuck_bind_ok hst).elim
+    simp only [hkb, ↓reduceIte] at hst
+    have cc : ∀ y, ctx.dm.convert k (ctx.dm.convert k y) = ctx.dm.convert k y :=
+      fun y => SelSim.convert_convert y (hw k)
+    have hbc : BRs [Mem.tagByte (ctx.dm.convert k (ctx.dm.convert k (n : Int))) (.prov i)]
+        (Mem.leBytes 1 (ctx.dm.convert k (ctx.dm.convert k (n : Int)) % (2 : Int) ^ (8 * 1)).toNat) := by
+      have h := tagByte_rel (X := X) (dm := ctx.dm) hc (VR.byte n i)
+      rw [cc] at h ⊢
+      exact h
+    obtain ⟨hr', hi', hlt, hacc⟩ := store_tail hbc hr hi hst
+    rw [List.length_singleton] at hlt hacc
+    have hin := not_inDevice hi hlt (int_size_pos hw hs)
+    obtain ⟨u', m6, h6, he'⟩ := bind_ok he
+    have := emit_ok h6
+    subst this
+    obtain ⟨-, rfl⟩ := pure_ok he'
+    refine ⟨(), _, ?_, trivial, emit_rel hr' _, emit_inv hi' _⟩
+    simp only [Raw.volatileStore, Raw.sizeAlignOf, hs]
+    rw [rbind_of (rpure_eq _ _)]
+    simp only [hin, Bool.false_eq_true, ↓reduceIte, rbind_of (rpure_eq _ _)]
+    rw [rbind_def, raccess_eq hacc]
+    rfl
   | int n =>
-  simp only [Sel.toValue, Value.int.injEq] at hk
-  obtain ⟨rfl, rfl⟩ := hk
+  simp only [Sel.toValue, asIntFor, asInt, asPromInt, ite_self, convTag] at h2 hd
+  obtain ⟨rfl, rfl⟩ := pure_ok h2
   split at hd
   · rename_i hdev
     have hin : inDevice ctx.platform p.addr s = true := by
@@ -658,8 +808,8 @@ theorem lookup_erase (env : Env) (x : Ident) :
 
 /-! ## Allocation -/
 
-theorem allocObject_sim (s a : Nat) :
-    Sim X pf fs (fun r R => R = r ∧ r.2 < 2 ^ X) (allocObject s a) (Raw.allocObject s a) := by
+theorem allocObject_sim (s a : Nat) {init : List MemByte} (hv : ∀ b ∈ init, Vague b) :
+    Sim X pf fs (fun r R => R = r ∧ r.2 < 2 ^ X) (allocObject s a init) (Raw.allocObject s a) := by
   intro m M r m' hr hi h
   unfold allocObject at h
   obtain ⟨m1, m2, h1, hc⟩ := bind_ok h
@@ -667,7 +817,7 @@ theorem allocObject_sim (s a : Nat) :
   obtain ⟨e1, e2⟩ := get_ok h1
   subst m1 m2
   revert hc
-  cases hal : m.alloc .object s a false with
+  cases hal : m.alloc .object s a false init with
   | none => intro hc; exact (throw_ok hc).elim
   | some r0 =>
     obtain ⟨m3, id⟩ := r0
@@ -677,7 +827,7 @@ theorem allocObject_sim (s a : Nat) :
     have := set_ok h3
     subst this
     obtain ⟨rfl, rfl⟩ := pure_ok h4
-    obtain ⟨M', hM, hr'⟩ := alloc_rel hr hal
+    obtain ⟨M', hM, hr'⟩ := alloc_rel hr hv hal
     have hi' := alloc_inv hi hal
     refine ⟨_, M', ?_, ⟨rfl, ?_⟩, hr', hi'⟩
     · unfold Raw.allocObject
@@ -702,7 +852,7 @@ theorem allocObjects_sim (ctx : Ctx Sel.Graph) (decls : List (Ident × CType)) {
   subst h1 h2
   refine Sim.bind (sizeAlignOf_sim ctx t) fun sa SA hsa => ?_
   subst hsa
-  refine Sim.bind (allocObject_sim sa.1 sa.2) fun r R hr => ?_
+  refine Sim.bind (allocObject_sim sa.1 sa.2 (freshBytes_vague t sa.1)) fun r R hr => ?_
   obtain ⟨rfl, hlt⟩ := hr
   refine Sim.pure ⟨rfl, rfl, ?_⟩
   intro q hq
@@ -840,7 +990,7 @@ theorem uninitVar_sim (ctx : Ctx Sel.Graph) (env : Env) (x : Ident) (t : CType) 
   subst m6
   have := set_ok hf
   subst this
-  exact ⟨(), M, rfl, trivial, storeBytes_uninit hr hi hst, storeBytes_inv hi hst⟩
+  exact ⟨(), M, rfl, trivial, storeBytes_uninit hr hi (staleBytes_vague t s) hst, storeBytes_inv hi hst⟩
 
 /-! ## Functions -/
 
@@ -945,13 +1095,13 @@ theorem Sim.stuck_bind {α β γ : Type} {r : β → γ → Prop} {msg : String}
   intro m M c m' _ _ hx
   exact (stuck_bind_ok hx).elim
 
-theorem VR.isWord {v : Sel.Val} {V : Raw.Val} (h : VR X v V) : V.isWord = v.isWord := by
-  cases h <;> rfl
-
-theorem VR.bits {v : Sel.Val} {V : Raw.Val} (h : VR X v V) : V.bits X = v.bits X := by
+/-- A word is represented by a raw word with the same bits. -/
+theorem VR.word {v : Sel.Val} {V : Raw.Val} (h : VR X v V) (hw : v.isWord = true) :
+    V.isWord = true ∧ V.bits X = v.bits X := by
   cases h with
-  | ptr p hlt => exact Nat.mod_eq_of_lt hlt
-  | _ => rfl
+  | ptr p hlt => exact ⟨rfl, Nat.mod_eq_of_lt hlt⟩
+  | int | byte => exact ⟨rfl, rfl⟩
+  | _ => cases hw
 
 /-- The values an operation writes, if any. -/
 def OR (X : Nat) : Option Sel.Val → Option Raw.Val → Prop
@@ -959,9 +1109,10 @@ def OR (X : Nat) : Option Sel.Val → Option Raw.Val → Prop
   | some v, some V => VR X v V
   | _, _ => False
 
-theorem aluVal_rel {v : Sel.Val} {V : Raw.Val} (h : VR X v V) (o : Sel.AluOp) (b : Nat) :
+theorem aluVal_rel {v : Sel.Val} {V : Raw.Val} (h : VR X v V) (hw : v.isWord = true)
+    (o : Sel.AluOp) (b : Nat) :
     VR X (Sel.aluVal X o v b) (.int (o.eval X (V.bits X) b)) := by
-  rw [h.bits]
+  rw [(h.word hw).2]
   cases h with
   | ptr p hlt =>
     cases o with
@@ -990,22 +1141,46 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
     exact Sim.pure (VR.int _)
   | mv d a => exact Sim.pure (hR a)
   | alu o d a b =>
-    simp only [Sel.Op.eval, Raw.Op.eval, (hR a).isWord, (hR b).isWord, hX, hX']
+    simp only [Sel.Op.eval, Raw.Op.eval, hX, hX']
     split
-    · rw [← (hR b).bits]
-      exact Sim.pure (aluVal_rel (hR a) o _)
+    · rename_i hw
+      simp only [Bool.and_eq_true] at hw
+      simp only [((hR a).word hw.1).1, ((hR b).word hw.2).1, Bool.and_self, ↓reduceIte]
+      rw [← ((hR b).word hw.2).2]
+      exact Sim.pure (aluVal_rel (hR a) hw.1 o _)
     · exact Sim.stuck
   | alui o d a imm =>
-    simp only [Sel.Op.eval, Raw.Op.eval, (hR a).isWord, hX, hX']
+    simp only [Sel.Op.eval, Raw.Op.eval, hX, hX']
     split
-    · exact Sim.pure (aluVal_rel (hR a) o _)
+    · rename_i hw
+      simp only [((hR a).word hw).1, ↓reduceIte]
+      exact Sim.pure (aluVal_rel (hR a) hw o _)
     · exact Sim.stuck
   | ext d a sg w =>
-    simp only [Sel.Op.eval, Raw.Op.eval, (hR a).isWord, hX, hX']
-    split
-    · rw [(hR a).bits]
+    simp only [Sel.Op.eval, Raw.Op.eval, hX, hX']
+    have h := hR a
+    revert h
+    generalize r a = va
+    generalize R a = Va
+    intro h
+    cases h with
+    | byte n i =>
+      dsimp only
+      split
+      · exact Sim.pure (VR.byte _ _)
+      · exact Sim.pure (VR.int _)
+    | indet n N =>
+      dsimp only
+      split
+      · exact Sim.pure (VR.indet _ _)
+      · exact Sim.stuck
+    | int n => exact Sim.pure (VR.int _)
+    | ptr q hlt =>
+      simp only [Sel.Val.isWord, Raw.Val.isWord, ↓reduceIte,
+        ((VR.ptr q hlt : VR X _ _).word rfl).2]
       exact Sim.pure (VR.int _)
-    · exact Sim.stuck
+    | agg _ => exact Sim.stuck
+    | undef => exact Sim.stuck
   | la d x =>
     exact Sim.bind (lookupVar_sim ctx he hg x) fun q a h => by
       obtain ⟨rfl, hlt⟩ := h
@@ -1013,7 +1188,7 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
   | lfun d f =>
     simp only [Sel.Op.eval, Raw.Op.eval, hX]
     exact Sim.bind (funcVal_sim ctx hp f) fun v a h => Sim.pure h
-  | toInt d a =>
+  | toInt d a bt =>
     simp only [Sel.Op.eval, Raw.Op.eval, hX]
     have h := hR a
     revert h
@@ -1021,6 +1196,8 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
     generalize R a = Va
     intro h
     cases h with
+    | byte n i => cases bt <;> first | exact Sim.pure (VR.int _) | exact Sim.pure (VR.byte _ _)
+    | indet n N => cases bt <;> first | exact Sim.pure (VR.indet _ _) | exact Sim.stuck
     | int n => exact Sim.pure (VR.int _)
     | ptr q hlt =>
       simp only
@@ -1039,7 +1216,8 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
     generalize R a = Va
     intro h
     cases h with
-    | int n =>
+    | indet => exact Sim.stuck
+    | int n | byte n =>
       intro m M w m' hr hi hx
       obtain ⟨m1, m2, h1, h2⟩ := bind_ok hx
       obtain ⟨e1, e2⟩ := get_ok h1
@@ -1209,6 +1387,44 @@ theorem bindParams_sim (ctx : Ctx Sel.Graph) (fty fdty : CType) (ps : List (Iden
     simp only [List.getElem_zip]
     rw [argValues_getElem ctx.dm ps vs i (by simp at h1; omega) hp]
 
+/-- Returning a value that carries a byte (§6.8.6.4p3). -/
+theorem leaveFun_byte (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.FunDef) {n N : Nat}
+    {tg : safecc.C.ByteTag} (hv : VR X (.byte n tg) (.int N)) :
+    Sim X pf fs (fun v V => VR X (Sel.ofValue X v) V)
+      (do retCheck fd.ret (Sel.toValue ctx.dm fd.ret (.byte n tg))
+          Pure.pure (Sel.toValue ctx.dm fd.ret (.byte n tg)))
+      (match fd.ret with
+        | .int k => Pure.pure (.int (ofInt (Raw.xlen ctx) (ctx.dm.convert k N)))
+        | _ => Pure.pure (.int (ofInt (Raw.xlen ctx) N))) := by
+  have hX' : Raw.xlen ctx = X := hX
+  cases hrt : fd.ret with
+  | int k =>
+    simp only [Sel.toValue]
+    by_cases hc : k.isChar = true
+    · simp only [hc, ↓reduceIte, retCheck, and_self, cpure_bind_eq, Sel.ofValue, hX']
+      refine Sim.pure ?_
+      cases hv with
+      | byte => exact .byte _ _
+      | indet => exact .indet _ _
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte, retCheck]
+      intro m M v m' _ _ hx
+      obtain ⟨_, _, h1, _⟩ := bind_ok hx
+      exact (throw_ok h1).elim
+  | pointer | composite =>
+    simp only [Sel.toValue, retCheck]
+    exact Sim.stuck_bind
+  | float kf =>
+    simp only [Sel.toValue, retCheck]
+    intro m M v m' _ _ hx
+    obtain ⟨_, _, h1, _⟩ := bind_ok hx
+    exact (throw_ok h1).elim
+  | _ =>
+    simp only [Sel.toValue, retCheck, cpure_bind_eq, Sel.ofValue, hX']
+    refine Sim.pure ?_
+    cases hv with
+    | byte => exact .byte _ _
+    | indet => exact .indet _ _
+
 theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.FunDef)
     (ids : List AllocId) {r : Sel.Regs} {R : Raw.Regs} (hR : ∀ t, VR X (r t) (R t))
     (t : Option Nat) :
@@ -1295,6 +1511,8 @@ theorem leaveFun_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (fd : Sel.Fun
         simp only [Sel.toValue, retCheck, cpure_bind_eq, Raw.scalarRet, Bool.false_eq_true,
           ↓reduceIte]
         exact Sim.pure (VR.agg hb)
+    | byte n i => exact leaveFun_byte ctx hX fd (.byte n i)
+    | indet n N => exact leaveFun_byte ctx hX fd (.indet n N)
     | undef =>
       simp only [Sel.toValue, retCheck]
       intro m M v m' _ _ hx
