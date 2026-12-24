@@ -26,10 +26,11 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 set_option linter.unusedSimpArgs false
 
+set_option linter.unusedVariables false in -- `hpm`: RV32 has no pointer masking
 /-- A prefetch's access information in machine mode. -/
 theorem run_default_access_info_prefetch (p : cbop_zicbop) (σ : SState) (hp : σ.read .cur_privilege = .Machine)
     (hm : _get_Mstatus_MPRV (σ.read .mstatus) = 0#1)
@@ -39,20 +40,20 @@ theorem run_default_access_info_prefetch (p : cbop_zicbop) (σ : SState) (hp : �
   cases p <;>
   · sail_eval [default_access_info, effectivePrivilege, is_implicit_access, hp, hm, get_pmlen, is_pmm_applicable,
       get_pmm, hpm, pmlen_of_mode]
-    rfl
+    try rfl
 
 /-- In machine mode, a prefetch's virtual address is its physical address. -/
-theorem run_translate_prefetch (p : cbop_zicbop) (va : BitVec 64) (σ : SState)
+theorem run_translate_prefetch (p : cbop_zicbop) (va : BitVec XLEN) (σ : SState)
     (hp : σ.read .cur_privilege = .Machine) :
     run (translateAddr (.Virtaddr va) (.CacheAccess (.CB_prefetch p)) .Machine) σ =
-      .ok (.Ok (.Physaddr va, .PBMT_PMA, ()), σ) := by
+      .ok (.Ok (.Physaddr (pbits% va), .PBMT_PMA, ()), σ) := by
   simp only [translateAddr, run_SailME_run]
   sail_eval [run_satp_mode_M, is_shadow_stack_access, is_svukte_qualified, translate_vs_stage, read_senvcfg, inVirtualPrivilege, privLevel_is_virtual, hp]
   simp [merge, zero_extend, bits_of_virtaddr, init_ext_ptw, Sail.BitVec.zeroExtend]
 
 /-- The physical-memory-attribute check of a prefetch runs to some result
 and changes no state. -/
-theorem run_pmaCheck_prefetch (p : cbop_zicbop) (a : BitVec 64) (n : Nat) (σ : SState)
+theorem run_pmaCheck_prefetch (p : cbop_zicbop) (a : BitVec PLEN) (n : Nat) (σ : SState)
     (hal : a.toNat % n = 0) :
     ∃ r, run (pmaCheck (.Physaddr a) n (.CacheAccess (.CB_prefetch p)) .PBMT_PMA false) σ = .ok (r, σ) := by
   have h4 : ((BitVec.toNatInt a).tmod ↑n == 0) = true := by
@@ -65,8 +66,8 @@ theorem run_pmaCheck_prefetch (p : cbop_zicbop) (a : BitVec 64) (n : Nat) (σ : 
   all_goals first | exact ⟨_, rfl⟩ | (split <;> exact ⟨_, rfl⟩)
 
 /-- Masking a word with the cache-block mask clears its low 6 bits. -/
-theorem and_block_mask (y : BitVec 64) :
-    y &&& ~~~(zero_extend (m := 64) (ones (n := plat_cache_block_size_exp))) = (y >>> 6) <<< 6 := by
+theorem and_block_mask (y : BitVec XLEN) :
+    y &&& ~~~(zero_extend (m := XLEN) (ones (n := plat_cache_block_size_exp))) = (y >>> 6) <<< 6 := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   by_cases h6 : i < 6
   · simp [zero_extend, Sail.BitVec.zeroExtend, ones, sail_ones, plat_cache_block_size_exp, hi, h6,
@@ -88,14 +89,14 @@ theorem run_execute_zicbop (p : cbop_zicbop) (rs1 : BitVec 5) (off : BitVec 12) 
   sail_eval [execute, execute_Make_instruction_Z, run_rX_bits,
     run_default_access_info_prefetch p σ hc.priv hc.mprv hc.pmm, get_transformed_data_addr, ext_data_get_addr,
     run_transform_ea, run_translate_prefetch p _ σ hc.priv, phys_access_check, run_pmpCheck_M _ _ _ σ hc.pmp]
-  have hal : (σ.getX rs1.toNat + ((σ.getX rs1.toNat + sign_extend (m := 64) off &&&
-      ~~~(zero_extend (m := 64) (ones (n := plat_cache_block_size_exp)))) - σ.getX rs1.toNat)).toNat % 64 = 0 := by
-    have e : ∀ x m : BitVec 64, x + (m - x) = m := by
+  have hal : (σ.getX rs1.toNat + ((σ.getX rs1.toNat + sign_extend (m := XLEN) off &&&
+      ~~~(zero_extend (m := XLEN) (ones (n := plat_cache_block_size_exp)))) - σ.getX rs1.toNat)).toNat % 64 = 0 := by
+    have e : ∀ x m : BitVec XLEN, x + (m - x) = m := by
       intro x m; apply BitVec.eq_of_toNat_eq; simp only [BitVec.toNat_add, BitVec.toNat_sub]; omega
     rw [e, and_block_mask]
     simp only [BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
     omega
-  obtain ⟨r, hr⟩ := run_pmaCheck_prefetch p _ 64 σ hal
+  obtain ⟨r, hr⟩ := run_pmaCheck_prefetch p _ 64 σ (by rw [pbits_toNat]; exact hal)
   have h64 : ((2 : Int) ^ ((plat_cache_block_size_exp : Nat) : Int)).toNat = 64 := rfl
   rw [h64, hr]
   cases r <;> rfl

@@ -39,8 +39,8 @@ echo "== held-out programs"
 scripts/difftest-heldout.sh
 
 echo "== Sail bridge"
-# The first run unpacks and builds the committed Sail model (about 7
-# minutes); later runs reuse it. CI runs this step in a job of its own and
+# The first run unpacks and builds the committed Sail models (about 7
+# minutes each); later runs reuse it. CI runs this step in a job of its own and
 # skips it here with SAFECC_SKIP_BRIDGE=1.
 if [ "${SAFECC_SKIP_BRIDGE:-}" = 1 ]; then
   echo "bridge  skip SAFECC_SKIP_BRIDGE=1 (CI builds the bridge in its own job)"

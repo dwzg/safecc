@@ -14,7 +14,7 @@ decoders of the fields.
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 theorem beq_toNat {n : Nat} (a b : BitVec n) : (a == b) = decide (a.toNat = b.toNat) := by
   by_cases h : a = b
@@ -70,5 +70,13 @@ theorem run_reg_backwards (x : BitVec 5) (σ : SState) :
   | 30, _ => rfl
   | 31, _ => rfl
   | n + 32, h => exact absurd h (by omega)
+
+/-- A bit of a word, as arithmetic. -/
+theorem access_eq_zero {w : Nat} (x : BitVec w) (i : Nat) (hi : i < w) (h : x.toNat / 2 ^ i % 2 = 0) :
+    BitVec.access x i = 0#1 := by
+  have : x.getLsbD i = false := by
+    rw [BitVec.getLsbD, Nat.testBit_eq_decide_div_mod_eq]; simp [h]
+  rw [BitVec.getLsbD_eq_getElem hi] at this
+  simp [BitVec.access, hi, this]
 
 end SailBridge

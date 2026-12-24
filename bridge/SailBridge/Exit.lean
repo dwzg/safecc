@@ -26,7 +26,7 @@ set_option autoImplicit false
 
 namespace SailBridge
 
-open Sail Sail.ArchSem LeanRV64D LeanRV64D.Functions
+open_model
 
 /-- The state the model's loop reaches (`sailLoop`) is its state after
 some number of iterations (`sailAt`). -/
@@ -70,7 +70,7 @@ end SState
 `a7` holds the number of Linux's `exit`, and the low 32 bits of `a0`,
 signed, are `v`. -/
 structure ExitCall (σ : SState) (pc : Nat) (v : Int) : Prop where
-  cause : σ.read .mcause = 11#64
+  cause : σ.read .mcause = 11#XLEN
   epc : (σ.read .mepc).toNat = pc
   priv : σ.read .cur_privilege = .Machine
   pc : σ.read .PC = trapBase (σ.read .mtvec)
@@ -87,55 +87,60 @@ theorem ExitCall.tick {σ : SState} {pc : Nat} {v : Int} (h : ExitCall σ pc v) 
 configuration `MConfig`, after `k` iterations of the model's loop: if
 the bytes at safecc's `pc` are those of the exit code, in main memory of
 the model, then after two more iterations the model has taken the trap of
-the `ecall` (`ExitCall`), with the exit status of safecc's state. -/
+the `ecall` (`ExitCall`), with the exit status of safecc's state. Only the
+clock has changed the CLINT. -/
 theorem exit_code_trap (i0 no0 : Nat) (σ0 : SState) {k i no lo hi : Nat}
     {s : safecc.Rv.State} {σ : SState}
     (hat : sailAt i0 no0 σ0 k = some (i, no, σ)) (hag : Agree s σ) (hc : MConfig σ)
     (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hpc : lo ≤ s.pc)
-    (hhi : s.pc + 8 ≤ hi) (hhi' : hi ≤ 2 ^ 64) (hal : s.pc % 4 = 0)
+    (hhi : s.pc + 8 ≤ hi) (hhi' : hi ≤ 2 ^ XLEN) (hal : s.pc % 4 = 0)
     (hset : s.read s.pc 4 =
       (safecc.Rv.Instr.opimm .addi safecc.Rv.sysReg 0 safecc.Rv.sysExit).bytes)
     (hcall : s.read (s.pc + 4) 4 = safecc.Rv.Instr.ecall.bytes) :
     ∃ i' no' σ', sailAt i0 no0 σ0 (k + 2) = some (i', no', σ') ∧
-      ExitCall σ' (s.pc + 4) (safecc.Rv.exitStatus s) := by
+      ExitCall σ' (s.pc + 4) (safecc.Rv.exitStatus s) ∧
+      ClintWrites (clintOf σ) [] (clintOf σ') := by
   -- a machine that fetches the two instructions
   let cfg : safecc.Rv.Config :=
-    { xlen := 64, code := fun _ => none, platform := {}, halt := 0, rom := fun _ => true }
-  have hX : cfg.xlen = 64 := rfl
+    { xlen := XLEN, code := fun _ => none, platform := {}, halt := 0, rom := fun _ => true }
+  have hX : cfg.xlen = XLEN := rfl
   have hv : (safecc.Rv.Instr.opimm .addi safecc.Rv.sysReg 0 safecc.Rv.sysExit).valid cfg.xlen = true := by
     show safecc.Rv.fits 12 ((93 : Nat) : Int) = true
     decide
-  obtain ⟨s1, he, hpc1, h17, hreg, hmem1, -⟩ :=
-    safecc.Rv.exec_exit_set (cfg := cfg) (.inr hX) s (by show s.pc + 4 < 2 ^ 64; omega)
+  obtain ⟨s1, he, hpc1, h17, hreg, hmem1, hev1⟩ :=
+    safecc.Rv.exec_exit_set (cfg := cfg) (by first | exact .inr hX | exact .inl hX) s (by show s.pc + 4 < 2 ^ XLEN; omega)
   have hs : safecc.Rv.fstep cfg s = .ok s1 := by
-    rw [safecc.Rv.fstep_bytes (.inr hX) hal rfl hset hv]; exact he
-  have hd : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s.read s.pc 4)) =
+    rw [safecc.Rv.fstep_bytes (by first | exact .inr hX | exact .inl hX) hal rfl hset hv]; exact he
+  have hd : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s.read s.pc 4)) =
       some (.opimm .addi safecc.Rv.sysReg 0 safecc.Rv.sysExit) := by
-    rw [hset]; exact safecc.Rv.decode_instr_bytes (.inr rfl) hv
-  have hPC : ∀ {s : safecc.Rv.State} {σ : SState}, Agree s σ → σ.read .PC = BitVec.ofNat 64 s.pc := by
+    rw [hset]; exact safecc.Rv.decode_instr_bytes (by decide) hv
+  have hPC : ∀ {s : safecc.Rv.State} {σ : SState}, Agree s σ → σ.read .PC = BitVec.ofNat XLEN s.pc := by
     intro s σ hag
     apply BitVec.eq_of_toNat_eq
     rw [BitVec.toNat_ofNat, hag.pc, Nat.mod_eq_of_lt]
     rw [← hag.pc]; exact (σ.read .PC).isLt
   -- the first instruction
   obtain ⟨reg, hpma, -, -, hx, -⟩ := hmain s.pc 4 (by omega) hpc (by omega)
-  obtain ⟨σ1, hstep, hag1, hc1, hR1, -⟩ := try_step_agree hX no hag hc hd hs
+  obtain ⟨σ1, hstep, hag1, hc1, hR1, es, hes, hcl⟩ := try_step_agree hX no hag hc hd hs
     (by rw [hPC hag]; exact hpma) hx (by omega) trivial
+  have hw1 : ClintWrites (clintOf σ) [] (clintOf σ1) := by
+    obtain rfl : es = [] := by rw [hev1] at hes; simpa using hes
+    rw [hcl]; exact .refl _
   rw [← run_try_step_wait no σ hc true] at hstep
   have h1 : ∃ i1 σ1', sailAt i0 no0 σ0 (k + 1) = some (i1, no, σ1') ∧ Agree s1 σ1' ∧ MConfig σ1' ∧
-      σ1'.read .pma_regions = σ.read .pma_regions := by
+      σ1'.read .pma_regions = σ.read .pma_regions ∧ ClintWrites (clintOf σ) [] (clintOf σ1') := by
     by_cases hi : i + 1 = plat_insns_per_tick
     · obtain ⟨b, hb⟩ := run_tick_clock σ1
       exact ⟨0, σ1.tick b, by simp [sailAt, hat, sailIter, hstep, hi, hb, Except.toOption],
-        hag1.tick b, hc1.tick b, (SState.tick_pma σ1 b).trans hR1⟩
-    · exact ⟨i + 1, σ1, by simp [sailAt, hat, sailIter, hstep, hi, Except.toOption], hag1, hc1, hR1⟩
-  obtain ⟨i1, σ1', hat1, hag1', hc1', hR1'⟩ := h1
+        hag1.tick b, hc1.tick b, (SState.tick_pma σ1 b).trans hR1, hw1.tick b⟩
+    · exact ⟨i + 1, σ1, by simp [sailAt, hat, sailIter, hstep, hi, Except.toOption], hag1, hc1, hR1, hw1⟩
+  obtain ⟨i1, σ1', hat1, hag1', hc1', hR1', hw1'⟩ := h1
   -- the `ecall`
-  have hd2 : safecc.Rv.decode 64 (safecc.C.Mem.leValue (s1.read s1.pc 4)) = some .ecall := by
+  have hd2 : safecc.Rv.decode XLEN (safecc.C.Mem.leValue (s1.read s1.pc 4)) = some .ecall := by
     have e : s1.read s1.pc 4 = s.read (s.pc + 4) 4 := by
       rw [hpc1]; simp only [safecc.Rv.State.read, hmem1]
     rw [e, hcall]
-    exact safecc.Rv.decode_instr_bytes (.inr rfl) rfl
+    exact safecc.Rv.decode_instr_bytes (by decide) rfl
   obtain ⟨reg2, hpma2, -, -, hx2, -⟩ := hmain (s.pc + 4) 4 (by omega) (by omega) (by omega)
   obtain ⟨σ2, hstep2, hen, hregs2, -, hepc⟩ := try_step_ecall no hag1' hc1' hd2 (by rw [hpc1]; omega)
     (by rw [hR1', hPC hag1', hpc1]; exact hpma2) hx2 (by rw [hpc1]; omega)
@@ -146,15 +151,16 @@ theorem exit_code_trap (i0 no0 : Nat) (σ0 : SState) {k i no lo hi : Nat}
     · have e : (σ2.getX 10).toNat = s.get 10 := (hregs2 10).trans (hreg 10 (by decide))
       rw [e]
       rfl
+  have hw2 : ClintWrites (clintOf σ) [] (clintOf σ2) := by rw [hen.clint]; exact hw1'
   by_cases hi : i1 + 1 = plat_insns_per_tick
   · obtain ⟨b, hb⟩ := run_tick_clock σ2
-    refine ⟨0, no, σ2.tick b, ?_, hex.tick b⟩
+    refine ⟨0, no, σ2.tick b, ?_, hex.tick b, hw2.tick b⟩
     show (match sailAt i0 no0 σ0 (k + 1) with
       | some (i', no', σ') => (sailIter i' no' σ').toOption
       | none => none) = _
     rw [hat1]
     simp [sailIter, hstep2, hi, hb, Except.toOption]
-  · refine ⟨i1 + 1, no, σ2, ?_, hex⟩
+  · refine ⟨i1 + 1, no, σ2, ?_, hex, hw2⟩
     show (match sailAt i0 no0 σ0 (k + 1) with
       | some (i', no', σ') => (sailIter i' no' σ').toOption
       | none => none) = _
@@ -173,7 +179,8 @@ run by its loop with its clock ticking, is after some number of
 iterations in the trap of the exit code's `ecall` (`ExitCall`): in machine
 mode at the base of the trap vector, with `mcause` "environment call
 from M-mode", `mepc` the address of the `ecall`, 93 (Linux's `exit`) in
-`a7`, and `v` in `a0` (C17 §5.1.2.2.3). -/
+`a7`, and `v` in `a0` (C17 §5.1.2.2.3); and `msip` and `mtimecmp` of the
+CLINT hold what the program's accesses to devices leave (`ClintWrites`). -/
 theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
@@ -188,14 +195,14 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
-    -- the 64-bit target; no devices, or the CLINT
-    (h64 : t.xlen = 64) (hdevs : DevicesAt pf (σ.read .pma_regions))
+    -- the target of this width; no devices, or the CLINT
+    (hxl : t.xlen = XLEN) (hdevs : DevicesAt pf (σ.read .pma_regions))
     -- the executable
     (hf : Emit.elfFile t m' c top FB p'.addr sb = .ok f) (hsb : sb ≤ max 4096 pf.floor)
     (himg : safecc.Rv.Elf.parse f = some img)
     -- the image is in main memory of the model
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
-    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ 64)
+    (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
@@ -211,7 +218,8 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
         safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
         safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
         sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
-        σ'.read .pma_regions = σ.read .pma_regions) ∧
+        σ'.read .pma_regions = σ.read .pma_regions ∧
+        ClintWrites (clintOf σ) s'.events.reverse (clintOf σ')) ∧
       L.Safe (ofSail σ) ∧
       (∀ v tr, L.Terminates (ofSail σ) v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -221,13 +229,14 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
         ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
           tr <+: deviceEvents pf tr0) ∧
       (∀ v tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 →
-        ∃ k i no σ', sailAt 0 0 σ1 k = some (i, no, σ') ∧ ExitCall σ' (H + 4) v) := by
+        ∃ k i no σ', sailAt 0 0 σ1 k = some (i, no, σ') ∧ ExitCall σ' (H + 4) v ∧
+          ClintWrites (clintOf σ) (deviceEvents pf tr0) (clintOf σ')) := by
   obtain ⟨σ1, I, hr, hn, hsf, hterm, hdiv, hobs⟩ := compiled_elf_clock ht hsup habi hstk hagg hfr hl
-    hpf hfb hbuf hfit htb h hsafe h64 hdevs hf hsb himg hlo hent htext hhi' hmain hcr hp hentry hld
+    hpf hfb hbuf hfit htb h hsafe hxl hdevs hf hsb himg hlo hent htext hhi' hmain hcr hp hentry hld
   refine ⟨σ1, I, hr, hn, hsf, hterm, hdiv, hobs, fun v tr0 hT => ?_⟩
   -- the machine halts, where `main` returns to
-  obtain ⟨n, s', hrun, hfin, -⟩ := (hterm v _).2 ⟨tr0, hT, rfl⟩
-  obtain ⟨s'', σ', hfr', -, hloop, hag, hc, hR⟩ := hn n
+  obtain ⟨n, s', hrun, hfin, htr⟩ := (hterm v _).2 ⟨tr0, hT, rfl⟩
+  obtain ⟨s'', σ', hfr', -, hloop, hag, hc, hR, hw⟩ := hn n
   rw [safecc.Rv.frun_flts, hrun] at hfr'
   have es : s' = s'' := Except.ok.inj hfr'
   subst es
@@ -262,7 +271,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     rw [hld _ _ (hH ▸ hex2 hj hk)]
   have hma := EmitProof.main_addr hl
   have hlen : 4 * Emit.exitInstrs.length = 8 := rfl
-  obtain ⟨i', no', σ'', hat', hex⟩ := exit_code_trap 0 0 σ1 hat hag hc (hR ▸ hmain) hlo
+  obtain ⟨i', no', σ'', hat', hex, hw'⟩ := exit_code_trap 0 0 σ1 hat hag hc (hR ▸ hmain) hlo
     (by omega) (by omega) hhi' (by rw [hpc]; exact hH4)
     (safecc.Rv.read_bytes fun k' hk => by
       rw [hpc]
@@ -270,6 +279,8 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     (safecc.Rv.read_bytes fun k' hk => by
       rw [hpc]
       exact hmx (j := 1) (by decide) hk)
-  exact ⟨k + 2, i', no', σ'', hat', hpc ▸ hv ▸ hex⟩
+  have htr' : s'.events.reverse = deviceEvents pf tr0 := htr
+  exact ⟨k + 2, i', no', σ'', hat', hpc ▸ hv ▸ hex, by
+    have := hw.trans hw'; rwa [List.append_nil, htr'] at this⟩
 
 end SailBridge
