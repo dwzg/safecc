@@ -227,8 +227,8 @@ def evalI : Nat → PEnv → List Pointer → Mem → List Ast.BlockItem → Opt
           | none =>
             match i with
             | none =>
-              match lundef dm σ.tags m p ty with
-              | .error u => .ok (.ub u)
+              match lundefB dm (σ.bind x (.obj ty c p)) m p ty with
+              | .error u => .ok (lofErr u)
               | .ok m1 => evalIR n (σ.bind x (.obj ty c p)) ps m1 rest none
             | some i =>
               match linitD dm (σ.bind x (.obj ty c p)) m x

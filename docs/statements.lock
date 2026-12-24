@@ -5476,7 +5476,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: b6bfdb2fc2b2622cd6ea476710b2465475a0bdcf3fda5754377e170bedf02c87
-body-digest: 10afa09190ec8614e9e824a621e75531c174967555c06e23f91affd8996fcba4
+body-digest: efbcf33b0f1aa932c8d9ac729a8086158fd4396182edbcbaad1d4b0a2caf3e17
 body-aux: safecc.Front.Sem.evalR._f, safecc.Front.Sem.evalR._sparseCasesOn_1, safecc.Front.Sem.evalR._sparseCasesOn_2, safecc.Front.Sem.evalR._sparseCasesOn_3, safecc.Front.Sem.evalR.match_1
 type:
     safecc.C.DataModel →
@@ -5497,8 +5497,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2d4b57347786d10bb02404439ca0864d243ea1f3cd588344d9fb85fe64ce706b
-body-digest: 8a788292fba8e1de832b9f0ac4c114d25b20271571ea3cf7b2bbbc9508a5fb54
-body-aux: safecc.Front.Sem.evalCall.match_1
+body-digest: b7c28c9d8f9c76d4a9f638a7192fa1ca4aa5a3ef70dcf77d1642555f23e6fe70
+body-aux: safecc.Front.Sem.evalCall.match_1, safecc.Front.Sem.evalCall.match_3
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.LProg →
@@ -5527,7 +5527,7 @@ body:
             (List.map (fun (x : Prod String safecc.C.CType) => x.snd) f.params))
           (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.room))
           fun (m1 : safecc.C.Mem) (ps : List safecc.C.Pointer) =>
-          safecc.Front.Sem.evalI.match_8
+          safecc.Front.Sem.evalCall.match_3
             (fun (x : Except safecc.C.UB safecc.C.Mem) =>
               Except safecc.Front.Sem.Why (Prod (Option safecc.Front.Sem.SV) safecc.C.Mem))
             (safecc.Front.Sem.lstores dm f.σ (List.map (fun (x : Prod String safecc.C.CType) => x.snd) f.params) ps vs m1)
@@ -6147,7 +6147,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 65d03aa9ecef757270bfda5a0537e24f0313966e4f7709a159d399af90a41920
+body-digest: ad87deafbd2b217b011893d3d4ba63ba43bc514e086fe9a2f4d1484238ba1140
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
@@ -6155,7 +6155,8 @@ body:
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
           (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
-            (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu)))))
+            (safecc.Front.Ast.nameUnit
+              (safecc.Front.Ast.statUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

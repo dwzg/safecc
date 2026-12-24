@@ -1251,6 +1251,15 @@ theorem lundef_eq (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) :
   | none => rfl
   | some r => exact FMem.storeBytes_eq _ _ _ _
 
+theorem lundefB_eq (m : FMem) (p : Pointer) (t : CType) :
+    (lundefB dm σ fs m p t).map FMem.mem = Sem.lundefB dm σ m.mem p t := by
+  unfold lundefB Sem.lundefB
+  have h := lundef_eq (dm := dm) σ.tags m p t
+  revert h
+  cases lundef dm σ.tags m p t with
+  | error u => intro h; rw [← h]; rfl
+  | ok m1 => intro h; rw [← h]; exact lzeros_eq p _ m1
+
 theorem linit_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
     (linit dm σ fs c m t p e).map FMem.mem = Sem.linit dm σ m.mem t p e :=
   lstore_eq m t (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
@@ -1778,9 +1787,9 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
             cases i with
             | none =>
               dsimp only
-              rw [← lundef_eq]
-              cases lundef dm σ.tags m p ty with
-              | error u => rfl
+              rw [← lundefB_eq (fs := fs) (σ := σ.bind x (.obj ty q p))]
+              cases lundefB dm (σ.bind x (.obj ty q p)) fs m p ty with
+              | error u => exact congrArg Except.ok (lofErr_eq u)
               | ok m1 => exact ih.ir (σ := σ.bind x _) hc ps m1 rest _
             | some i =>
               dsimp only

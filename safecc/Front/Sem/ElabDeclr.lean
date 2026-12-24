@@ -1243,8 +1243,15 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     {t : CType}
     {c : Qual}
     {out : List Stmt} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none)) (hot : objTy σ.tags t = true)
-    (hnb : lnoBits σ.tags fuel t = true) (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
-    ∃ core, out = [.uninit core t] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
+    (hbz : ∀ core r s2, core ∉ s.used → s.isGlobalName core = false →
+      bitZero fuel t (.var core)
+        { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (r, s2) →
+      s2 =
+        { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) })
+    (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
+    ∃ core zs, out = [seqs (.uninit core t :: zs.map Stmt.expr)] ∧ core ∉ s.used ∧ s.isGlobalName core = false ∧
+      (∃ s2, bitZero fuel t (.var core)
+        { s with used := core :: s.used, ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false) } = .ok (zs, s2)) ∧
       s' = { s with
         used := core :: s.used
         ids := bindIds s.ids x (.var core ⟨t, c.const, c.volatile⟩ false)
@@ -1256,7 +1263,7 @@ theorem elabDecl_obj {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
     obtain ⟨ps, t0, c0, hb, hD⟩ := ldeclr_elab hdr
     exact elabDecl_base (fun _ _ _ h1 => elabSpecs_lbaseP hb ha.stag ha.tdef h1) hl
       (hD s (sizeOk_lsizeT hs ha.sz) ha.stag ha.tdef) (by rw [ha.tenv]; exact hot)
-      (by rw [ha.tenv]; exact hnb) h
+      hbz h
 
 theorem unbraceAt_scalar {t : CType} {i : Ast.Init} (ht : scalarTy t = true) :
     unbraceAt t i = unbrace i := by

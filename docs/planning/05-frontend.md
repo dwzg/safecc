@@ -314,7 +314,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      expression. Nor has it one for the value of an assignment to an lvalue
      such as `*p`, whose member the elaborator reads from an object of its own.
    - *Compound literals* (§6.5.2.5). Outside a function the literal is
-     an object of the program with a constant initializer. In a function
+     an object of the program with a constant initializer: `Ast.statUnit`
+     declares it at file scope before the declaration that has the
+     literal, `static T x = { ... };`, and puts its name
+     (`Elab.statLitName`) in the place of the literal, so that the surface
+     semantics needs no more to give it a meaning. Left to the elaborator is
+     the literal of a declaration that defines a type. In a function
      it is an object of the innermost enclosing block that the
      initializer's assignments fill each time the literal is evaluated.
      `Ast.nameUnit` (`safecc.Front.NameLits`) declares that object in the
@@ -615,10 +620,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      Not yet of the fragments: structure types with
      bit-fields defined in a block (`lmember` of `ltagItem` takes no
      width; block-scope types have no `PEnv.bits`); unions with bit-fields;
-     initializer lists for them (`laggOk`); automatic objects of them
-     without an initializer (`lnoBits`: the elaborator zeroes the bytes
-     of their bit-fields, of which the surface semantics says nothing);
+     initializer lists for them (`laggOk`);
      and bit-fields in expressions other than those below.
+     An automatic object of them without an initializer has zeros in the
+     bytes of its bit-fields in the surface semantics too (`lundefB`,
+     `bitZero_run`): so a bit-field that never got a value is not reported
+     there either (`tests/Surface/apart/bitfields_unset.c`).
      Bit-fields in expressions (`elab_peff`, ElabBitBase.lean), first a
      read `E.f` or `E->f` where `E` is an identifier, a parenthesized
      one or a `.` member chain of one (`bfBase`), and a simple
