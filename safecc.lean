@@ -264,6 +264,11 @@ import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
+import safecc.Front.Guard.Rel
+import safecc.Front.Guard.Value
+import safecc.Front.Guard.Sim
+import safecc.Front.Guard.Program
+import safecc.Front.Guard.Checked
 /-!
 # safecc
 
