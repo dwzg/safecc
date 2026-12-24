@@ -24,10 +24,8 @@ namespace safecc.Front.Sem
 
 open safecc.C
 
-/-- The floating types of the fragment (§6.2.5p10): `float` and `double`. -/
-def fragFlt : FloatKind → Bool
-  | .float | .double => true
-  | .longDouble => false
+/-- The floating types of the fragment (§6.2.5p10). -/
+def fragFlt : FloatKind → Bool := fun _ => true
 
 /-- The size and the alignment of a floating type (the psABI's). -/
 def fltSize : FloatKind → Nat
@@ -251,9 +249,11 @@ def primNames : List Ast.Spec → Option (List String)
   | .prim k :: ss => (primNames ss).map (k :: ·)
   | _ => none
 
-/-- The arithmetic type that a type name of such specifiers names. -/
-def castNum : Ast.TypeName → Option CType
-  | .mk ss (.mk [] .none) => (primNames ss).bind fun ks => castPrims.lookup ks
+/-- The arithmetic type that a type name of such specifiers names, with
+`long double` if `ld`. -/
+def castNum (ld : Bool) : Ast.TypeName → Option CType
+  | .mk ss (.mk [] .none) => (primNames ss).bind fun ks =>
+      (if ld then (["long", "double"], .float .longDouble) :: castPrims else castPrims).lookup ks
   | _ => none
 
 /-- **The value of an expression that is built from constants** (§6.6p8):
@@ -262,28 +262,42 @@ unary `+` and `-`, the binary arithmetic operators and the comparisons, casts to
 arithmetic types that a list of keywords names (`castPrims`), and the
 conditional operator, whose first operand is of integer type, and of whose
 other operands only one is evaluated (§6.5.15p4; both must have a value
-here). -/
-def fcVal : Ast.Expr → Option CstV
+here). With `ld`, constants of type `long double` and casts to it too: those of
+the initializer of an object with static storage duration (§6.7.9p4), which is
+computed before the program starts. In other expressions they are left to the
+execution, as the implementation makes a value of that type when the program
+runs (`FOp.ldc`). -/
+def fcValG (ld : Bool) : Ast.Expr → Option CstV
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (.int k v) else none
-  | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
-  | .paren e => fcVal e
+  | .const (.float sp) => (fltConst sp).bind fun r => if r.1 = .longDouble && !ld then none else some (.flt r.1 r.2)
+  | .paren e => fcValG ld e
   | .unary op e =>
-    if op = "-" then (fcVal e).bind (·.neg dm)
-    else if op = "+" then (fcVal e).map (·.pos dm)
+    if op = "-" then (fcValG ld e).bind (·.neg dm)
+    else if op = "+" then (fcValG ld e).map (·.pos dm)
     else none
   | .binary op a b =>
-    match cstOp op, fcVal a, fcVal b with
+    match cstOp op, fcValG ld a, fcValG ld b with
     | some aop, some x, some y => CstV.arith dm aop x y
     | none, some x, some y => (cstCmp op).bind fun cop => CstV.cmp dm cop x y
     | _, _, _ => none
   | .cond c a b =>
-    match fcVal c, fcVal a, fcVal b with
+    match fcValG ld c, fcValG ld a, fcValG ld b with
     | some (.int _ x), some y, some z => (if x != 0 then y else z).conv dm (CstV.common dm y z)
     | _, _, _ => none
   | .cast tn e =>
-    match castNum tn with
-    | some t => (fcVal e).bind (·.conv dm t)
+    match castNum ld tn with
+    | some t => (fcValG ld e).bind (·.conv dm t)
     | none => none
   | _ => none
+
+/-- The value of an expression that is built from constants, none of them a
+`long double` (`fcValG`). -/
+abbrev fcVal (e : Ast.Expr) : Option CstV := fcValG dm false e
+
+/-- The constant that the expression `e` gives an object of the type `t` with
+static storage duration that it initializes (§6.7.9p4, p11): that of an
+expression built from constants (`fcValG`), converted to the type
+(§6.5.16.1p2). None for another initializer, as an address constant. -/
+def trCst (t : CType) (e : Ast.Expr) : Option CstV := (fcValG dm true e).bind (·.conv dm t)
 
 end safecc.Front.Sem

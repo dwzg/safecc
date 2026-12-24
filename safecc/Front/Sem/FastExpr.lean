@@ -47,8 +47,7 @@ def bfRead (m : FMem) (p : Pointer) (b : BitF) : Except UB Int := do
 /-- `Sem.readFlt`, on an `FMem`. -/
 def readFlt (m : FMem) (k : FloatKind) (p : Pointer) : Except UB Nat := do
   let bs ← m.loadBytes p (fltSize k) (fltSize k)
-  let vs ← Mem.byteValues bs
-  return Mem.leValue vs
+  decodeFlt k bs
 
 /-- `Sem.readPtr`, on an `FMem`. -/
 def readPtr (m : FMem) (p : Pointer) : Except UB Pointer := do
@@ -551,11 +550,19 @@ def lstep (r : FMem → Except Err (SV × FMem × BFoot)) : LStep → FMem → E
 def lat (p : Pointer) (path : List LStep) : FMem → Except Err (SV × FMem × BFoot) :=
   path.foldl (lstep dm σ) fun m => .ok (.ptr p, m, {})
 
+/-- `Sem.lzeroRun`, on an `FMem`. -/
+def lzeroRun (st : FpStore) (t : CType) (m : FMem) : Except Err (SV × FMem × BFoot) :=
+  match t with
+  | .float .longDouble => do
+    let (w, m1) ← runOp dm st (.ldc 0) m
+    pure (w, m1, {})
+  | t => .ok (lzero t, m, {})
+
 /-- `Sem.lzeros`, on an `FMem`. -/
 def lzeros (p : Pointer) : List (Nat × CType × List LStep) → FMem → Except Err FMem
   | [], m => .ok m
   | (_, t, path) :: zs, m => do
-    let m ← lstore dm σ m t (lat dm σ p path) fun m => .ok (lzero t, m, {})
+    let m ← lstore dm σ m t (lat dm σ p path) (lzeroRun dm σ.fst t)
     lzeros p zs m
 
 /-- `Sem.lstoreF`, on an `FMem`. -/
@@ -624,7 +631,7 @@ def aggVal (m : FMem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
   | .agg bs, .int k => decodeSV dm k ((bs.drop o).take (dm.sizeOf k))
   | .agg bs, .pointer .. => (m.decodePtr ((bs.drop o).take dm.sizeofPointer)).map .ptr
   | .agg bs, .float k =>
-    (Mem.byteValues ((bs.drop o).take (fltSize k))).map fun vs => .flt k (Mem.leValue vs)
+    (decodeFlt k ((bs.drop o).take (fltSize k))).map (.flt k)
   | .agg bs, t => .ok (.agg ((bs.drop o).take (szOf dm σ.tags t)))
   | _, _ => .ok (.int 0)
 
@@ -673,6 +680,9 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
   | .const (.char v _) => pure (.int v, m, {})
   | .const (.float sp) =>
     match fltConst sp with
+    | some (.longDouble, b) => do
+      let (w, m1) ← runOp dm σ.fst (.ldc b) m
+      pure (w, m1, {})
     | some (k, b) => pure (.flt k b, m, {})
     | none => pure (.int 0, m, {})
   | .ident x =>
@@ -1130,12 +1140,33 @@ def lstores : List CType → List Pointer → List SV → FMem → Except UB FMe
     lstores ts ps vs m1
   | _, _, _, m => .ok m
 
+/-- `Sem.lleavesS`, on an `FMem`. -/
+def lleavesS (p : Pointer) : List LLeaf → FMem → Except Err FMem
+  | [], m => .ok m
+  | l :: ls, m => do
+    if l.pk.isNone && l.cv.isNone && trNone dm l.ty l.e then throw .room
+    let m ← lleaves dm (σ.trAt dm l.ty l.e) callF p [l] m
+    lleavesS p ls m
+
+/-- `Sem.linitS`, on an `FMem`. -/
+def linitS (m : FMem) (t : CType) (p : Pointer) : Ast.Init → Except Err FMem
+  | .expr e => if trNone dm t e then throw .room else linit dm (σ.trAt dm t e) callF m t p e
+  | .list items b =>
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 => do
+      let ls := lover dm σ.tags ls0
+      let m ← lzeros dm σ.atStart p (lruns dm σ.tags lfuel t 0 []) m
+      let m ← lzeros dm σ.atStart p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
+        fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
+      lleavesS dm σ callF p ls m
+    | none => .ok m
+
 /-- `Sem.linitObjs`, on an `FMem`. -/
 def linitObjs (ptrs : String → Pointer) : List LObj → FMem → Except Err FMem
   | [], m => .ok m
   | o :: os, m => do
     let m ← match o.init with
-      | some i => linitI dm o.σ callF m o.ty (ptrs o.name) i
+      | some i => linitS dm o.σ callF m o.ty (ptrs o.name) i
       | none => .ok m
     linitObjs ptrs os m
 

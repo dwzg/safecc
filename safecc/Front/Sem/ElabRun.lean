@@ -155,20 +155,40 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
 theorem qval_ret : qval dm { σ with ret := r } = qval dm σ := by
   funext m e; simp only [qval, qrun_ret, qty_ret, qconv_ret]
 
-/-- The initialization of an object does not depend on the return type of
-the function it is in (§6.7.9p11, §6.8.6.4p3). -/
-theorem linitI_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
-    linitI dm { σ with ret := r } m t p i = linitI dm σ m t p i := by
-  have h1 : lzeros dm { σ with ret := r } = lzeros dm σ := by
-    funext p zs; induction zs <;> funext m <;> simp_all [lzeros, lstore_ret, lat_ret]
-  have hv : lval dm { σ with ret := r } = lval dm σ := by
-    funext l m; simp only [lval, qval_ret]
-  have h2 : lleaves dm { σ with ret := r } = lleaves dm σ := by
-    funext p ls; induction ls <;> funext m <;>
-      simp_all [lleaves, lstore_ret, lat_ret, lleafRun_ret, qty_ret, scratchPtr_ret]
-  have h3 : lok dm { σ with ret := r } = lok dm σ := by
-    funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret, voidNull_ret]
-  cases i <;> simp only [linitI, linit, lstore_ret, qval_ret, h1, h2, h3, ptrConvRun_at_ret, qty_ret] <;>
+theorem lzeros_ret : lzeros dm { σ with ret := r } = lzeros dm σ := by
+  funext p zs; induction zs <;> funext m <;> simp_all [lzeros, lstore_ret, lat_ret]
+
+theorem lval_ret : lval dm { σ with ret := r } = lval dm σ := by
+  funext l m; simp only [lval, qval_ret]
+
+theorem lleaves_ret : lleaves dm { σ with ret := r } = lleaves dm σ := by
+  have hv := lval_ret (dm := dm) σ r
+  funext p ls; induction ls <;> funext m <;>
+    simp_all [lleaves, lstore_ret, lat_ret, lleafRun_ret, qty_ret, scratchPtr_ret]
+
+theorem lok_ret : lok dm { σ with ret := r } = lok dm σ := by
+  funext t e; simp only [lok, linitOk, qty_ret, nullConst_ret, voidNull_ret]
+
+theorem trAt_ret (t : CType) (e : Ast.Expr) :
+    ({ σ with ret := r } : PEnv).trAt dm t e = { σ.trAt dm t e with ret := r } := by
+  unfold PEnv.trAt; split <;> rfl
+
+theorem lleavesS_ret (p : Pointer) : ∀ (ls : List LLeaf) (m : Mem),
+    lleavesS dm { σ with ret := r } p ls m = lleavesS dm σ p ls m
+  | [], _ => rfl
+  | l :: ls, m => by
+    simp only [lleavesS, trAt_ret, lleaves_ret, funext (lleavesS_ret p ls)]
+
+/-- The initialization of an object with static storage duration does not
+depend on the return type of the function it is in (§6.7.9p11, §6.8.6.4p3). -/
+theorem linitS_ret (m : Mem) (t : CType) (p : Pointer) (i : Ast.Init) :
+    linitS dm { σ with ret := r } m t p i = linitS dm σ m t p i := by
+  cases i with
+  | expr e => simp only [linitS, trAt_ret, linit, lstore_ret, qval_ret, ptrConvRun_at_ret, qty_ret]
+  | list items b =>
+    have h1 := lzeros_ret (dm := dm) σ.atStart r
+    simp only [linitS, lok_ret, lleavesS_ret]
+    rw [show ({ σ with ret := r } : PEnv).atStart = { σ.atStart with ret := r } from rfl, h1]
     rfl
 
 end
@@ -320,8 +340,8 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
       · cases h
       rename_i m2 h2
       obtain ⟨hok, hio⟩ := hob o ho
-      have h2' : linitI dm { o.σ with ret := s.ret } m o.ty (ptrs o.name) i = .ok m2 := by
-        rw [linitI_ret]; exact h2
+      have h2' : linitS dm { o.σ with ret := s.ret } m o.ty (ptrs o.name) i = .ok m2 := by
+        rw [linitS_ret]; exact h2
       obtain ⟨hsz, hszp⟩ := hszs o ho (by simp [hi])
       obtain ⟨-, hsi, -⟩ := staticInit_stores (ctx := ctx') (σ := { o.σ with ret := s.ret })
         (x := o.name) (qt := { ty := t, const := o.const, volatile := o.volatile }) hs hc hsz hszp hgf

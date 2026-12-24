@@ -152,7 +152,6 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
         else match prim.type with
           | .ok t => pure { ty := t }
           | .error e => err e : E QType)
-    if base.ty == .float .longDouble then modify fun s => { s with ld := true }
     return { info with ty := { ty := base.ty, const := base.const || const,
                                volatile := base.volatile || volatile } }
 
@@ -638,9 +637,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       | .ok (fk, bits) =>
         match Fp.repr fk with
         | some k => return { e := .intConst k bits, t := .float fk }
-        | none =>
-          modify fun s => { s with ld := true }
-          return { e := ← ldConst bits, t := .float fk }
+        | none => return { e := ldConst bits, t := .float fk }
       | .error e => err e
     | .const _ => err "elaboration: unknown constant"
     | .string (.str k vals) =>
@@ -1048,14 +1045,16 @@ def initObject : Nat → CType → Nat → Expr → Ast.Init → E (List Leaf ×
     | .array .., .expr _ => err "an array is initialized with an expression (C17 6.7.9p16)"
     | .composite .., .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
+      let val ← convertTo t { v with src := some x } "initialization"
+      return ([{ off := off, ty := t, lv := lv, val := val, src := some x }], 0)
     | .array .., .list items _ | .composite .., .list items _ =>
       let (ls, rest, used) ← initList n t off lv items true true
       if !rest.isEmpty then err "too many initializers (C17 6.7.9p2)"
       return (ls, used)
     | _, .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
+      let val ← convertTo t { v with src := some x } "initialization"
+      return ([{ off := off, ty := t, lv := lv, val := val, src := some x }], 0)
     | _, .list [.mk [] i'] _ => initObject n t off lv i'   -- a scalar in braces (§6.7.9p11)
     | _, .list .. => err "a scalar is initialized with a list of several initializers (C17 6.7.9p11)"
 

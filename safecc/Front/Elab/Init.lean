@@ -37,6 +37,23 @@ structure Leaf where
   val : Expr
   pick : Option Nat := none
   bits : Option (Nat × Nat) := none
+  /-- The expression of the source that gives the value, if one does. -/
+  src : Option Ast.Expr := none
+
+/-- The constant that the leaf gives its scalar in an object with static
+storage duration, if its expression is built from constants (`Sem.trCst`,
+§6.6p2, §6.7.9p4). -/
+def Leaf.cst (dm : DataModel) (l : Leaf) : Option Sem.CstV := l.src.bind (Sem.trCst dm l.ty)
+
+/-- The items of a constant at the offset `off` (§6.7.9p4): of a floating
+value, the integer of its encoding (`Fp`), and of a `long double` its two
+halves, the low one first (`Fp.ldDef`). -/
+def cstItems (off : Nat) : Sem.CstV → List InitItem
+  | .int k x => [.int off k x]
+  | .flt .float b => [.int off .uint b]
+  | .flt .double b => [.int off .ullong b]
+  | .flt .longDouble b =>
+    [.int off .ullong (b % 2 ^ 64 : Nat), .int (off + 8) .ullong (b / 2 ^ 64 : Nat)]
 
 /-- The bytes of the object that a leaf is for: the offset of the first
 and their number. -/
@@ -197,7 +214,7 @@ def zeroOf (t : CType) : E Expr :=
   -- positive zero: the encoding 0
   | .float .float => pure (.intConst .uint 0)
   | .float .double => pure (.intConst .ullong 0)
-  | .float .longDouble => ldConst 0
+  | .float .longDouble => pure (ldConst 0)
   | _ => err s!"elaboration: the zero of the type {t}"
 
 /-- Whether an object of type `t` has bit-fields, at any depth. -/
@@ -367,6 +384,9 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
       err "the initializer of an object with static storage duration is not a constant \
         expression (C17 6.7.9p4)"
     | none, _, _ => pure ()
+    if let some c := l.cst dm then
+      items := items ++ cstItems l.off c
+      continue
     match l.ty, ← cval l.val with
     | .int k, some (.int _ v) => items := items ++ [.int l.off k v]
     -- a floating value is the integer of its encoding (`Fp`)

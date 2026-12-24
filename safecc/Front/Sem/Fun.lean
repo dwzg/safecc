@@ -1614,7 +1614,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
     Ast.Expr → Option LCV
   | .const (.int v _) => some (.int v)
   | .const (.char v _) => some (.int v)
-  | .const (.float sp) => (fltConst sp).map fun r => .flt r.1 r.2
+  | .const (.float sp) => (fcVal dm (.const (.float sp))).map CstV.lcv
   | .ident x =>
     -- the value of `va_start` is no constant
     if reserved x then none
@@ -1660,7 +1660,7 @@ def lcrun (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
       -- constants alone (§6.6p6, p8), also to a type that a typedef name
       -- names, which `fcVal` does not know
       match ltyName σ.stags σ.tds tn, fcVal dm e with
-      | some t, some c => (c.conv dm t).map CstV.lcv
+      | some t, some c => (if t = .float .longDouble then none else c.conv dm t).map CstV.lcv
       | _, _ => none
     else
     match ltyName σ.stags σ.tds tn, (qty dm σ e).map Cl.vt with
@@ -1797,17 +1797,16 @@ def lcval (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ
 
 /-- The value a constant expression gives a scalar of type `t` it
 initializes, converted as if by assignment (§6.7.9p11, §6.5.16.1p2,
-`linit`); a constant of a floating type, or for one, as `CstV.conv` says
-(§6.6p8), and one of an integer type, for one, as it is: the store
-converts it (§6.3.1.3). -/
+`linit`); that of an expression built from constants (`trCst`), and one of an
+integer type, for one, as it is: the store converts it (§6.3.1.3). Another
+gives no `long double` here. -/
 def lcinit (ptrs : String → Pointer) (tab : String → Option (Nat × Nat)) (σ : PEnv) (t : CType)
     (e : Ast.Expr) : Option LCV :=
-  match fcVal dm e with
-  | some c =>
-    if fltConv t c.ty then (c.conv dm t).map CstV.lcv
-    else if (match t with | .int _ => true | _ => false) then some c.lcv
+  match trCst dm t e, fcValG dm true e with
+  | some c', some c => some (if fltConv t c.ty then c'.lcv else c.lcv)
+  | _, _ =>
+    if t = .float .longDouble then none
     else lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
-  | none => lcptr dm σ.tags tab t (qty dm σ e) (lcval dm ptrs tab σ e)
 
 /-- The bytes, and the alignment, of a store of a scalar of type `t`
 (`pstore`, §6.2.6.1p2): those of an integer of its kind, of a floating
@@ -1833,7 +1832,7 @@ def lplaced (E : TypeEnv) (sz al : Nat) (t : CType) (path : List LStep) : Bool :
 
 /-- Whether the initializer `i` of the object `o` with static storage
 duration, of the size and alignment `own`, where the identifiers denote
-objects at the pointers `ptrs` with the sizes and alignments `tab`, is evaluated as `linitI` evaluates it without an undefined
+objects at the pointers `ptrs` with the sizes and alignments `tab`, is evaluated as `linitS` evaluates it without an undefined
 behaviour (§5.1.2p1, §6.7.9p4): each scalar it stores, of the leaves of a
 list, of those the list zeroes and of the bytes that hold bit-fields, lies
 in the object, aligned (`lplaced`), and each expression has a value
@@ -2162,9 +2161,51 @@ def InitMem (xlen : Nat) (pf : Platform) (objs : List LObj) (fns : List String) 
     Prop :=
   (allocObjs dm objs (emptyMem xlen pf)).bind (allocFuns fns) = some m0
 
+/-- The identifiers in scope for an expression that is computed before the
+program starts, at translation (§5.1.2p1, §6.6p2): the operations on floating
+types in it use no storage. -/
+def PEnv.atStart (σ : PEnv) : PEnv := { σ with fst := fun _ _ => some [] }
+
+/-- The identifiers in scope for the expression `e` of an initializer of an
+object of type `t` with static storage duration (§6.7.9p4): one that is built
+from constants is computed at translation (`trCst`). Another, an address
+constant (§6.6p9), has no operation on a floating type but on such constants
+(`lcrun`). -/
+def PEnv.trAt (σ : PEnv) (t : CType) (e : Ast.Expr) : PEnv := if (trCst dm t e).isSome then σ.atStart else σ
+
+/-- An initializer `e` of an object of type `t` with static storage duration to
+which the semantics gives no value: one of type `long double` that is not built
+from the constants of `trCst`. No unit of the fragment has one (`lcinit`). -/
+def trNone (t : CType) (e : Ast.Expr) : Bool := decide (t = .float .longDouble) && (trCst dm t e).isNone
+
+/-- `lleaves` for an object with static storage duration: each expression in
+the scope `PEnv.trAt`. -/
+def lleavesS (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
+  | [], m => .ok m
+  | l :: ls, m => do
+    if l.pk.isNone && l.cv.isNone && trNone dm l.ty l.e then throw .room
+    let m ← lleaves dm (σ.trAt dm l.ty l.e) p [l] m
+    lleavesS σ p ls m
+
+/-- The initialization of the object with static storage duration of type `t`
+at `p` with the initializer `i`, before the program starts (§5.1.2p1): as
+`linitI`, but that its expressions are constant expressions (§6.7.9p4), computed
+at translation (`PEnv.trAt`). -/
+def linitS (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) : Ast.Init → Except Err Mem
+  | .expr e => if trNone dm t e then throw .room else linit dm (σ.trAt dm t e) m t p e
+  | .list items b =>
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 => do
+      let ls := lover dm σ.tags ls0
+      let m ← lzeros dm σ.atStart p (lruns dm σ.tags lfuel t 0 []) m
+      let m ← lzeros dm σ.atStart p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
+        fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
+      lleavesS dm σ p ls m
+    | none => .ok m
+
 /-- The initializations of the objects `objs` with static storage
 duration at the pointers `ptrs`, before the program starts (§5.1.2p1):
-each object with an initializer is initialized as `linitI` says
+each object with an initializer is initialized as `linitS` says
 (§6.7.9p8, p11, p17, p19); an object without one keeps its zero bytes
 (§6.7.9p10). The initializers are constant expressions (§6.7.9p4, which
 `lunit` checks: `lconstI`), whose values do not depend on the order. -/
@@ -2172,7 +2213,7 @@ def linitObjs (ptrs : String → Pointer) : List LObj → Mem → Except Err Mem
   | [], m => .ok m
   | o :: os, m => do
     let m ← match o.init with
-      | some i => linitI dm o.σ m o.ty (ptrs o.name) i
+      | some i => linitS dm o.σ m o.ty (ptrs o.name) i
       | none => .ok m
     linitObjs ptrs os m
 

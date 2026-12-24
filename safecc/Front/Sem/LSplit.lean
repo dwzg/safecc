@@ -163,16 +163,6 @@ theorem lmember_single {sz : Ast.Expr → Option Int} {st : String → Option (C
     simp [fieldsSingle, lbaseP_single hb]
   · cases h
 
-theorem lmbase_single {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
-    {r : CType × Qual} (h : lmbase st td specs = some r) : specsSingle specs = true := by
-  unfold lmbase at h
-  rcases hb : lbase st td specs with _ | r1
-  · rcases hp : primSpecs specs with _ | r2
-    · simp [hb, hp] at h
-    · exact primSpecs_single _ _ hp
-  · exact lbase_single hb
-
 theorem lfield_single {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {al : Option Nat} {m : Ast.StructDecl}
     {r : LMem} (h : lfield al sz st td m = some r) : fieldsSingle [m] = true := by
@@ -186,7 +176,7 @@ theorem lfield_single {sz : Ast.Expr → Option Int} {st : String → Option (Co
       simp [fieldsSingle, lbaseP_single hb]
     · split at h1
       · rename_i hb _
-        simp [fieldsSingle, lmbase_single hb]
+        simp [fieldsSingle, lbase_single hb]
       · cases h1
   · rename_i specs dd we
     split at h

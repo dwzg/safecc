@@ -170,12 +170,9 @@ theorem Shaped.rval {v v' : EV} {t : CType} {c : Qual} {s s' : Elab.St} {E : Typ
     · cases he
       exact ⟨rfl, rfl⟩
   | float k =>
-    cases k with
-    | longDouble => cases hq
-    | _ =>
-      have hv : c.volatile = false := by simpa [volTy] using hw.2
-      simp only [hv] at he
-      cases he; exact ⟨rfl, rfl⟩
+    have hv : c.volatile = false := by simpa [volTy] using hw.2
+    simp only [hv] at he
+    cases k <;> (cases he; exact ⟨rfl, rfl⟩)
   | _ => simp [objTy] at hq
 
 theorem ptrPlus_t {p i v : EV} {neg : Bool} {s s' : Elab.St}

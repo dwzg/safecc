@@ -279,21 +279,6 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
         | some (_, c) => some (.int .int, c)
         | none => none
 
-/-- The type that the declaration specifiers of a member declaration of
-the fragment give, and its qualifiers: that of `lbase`,
-or `long double` (§6.7.2p2, §6.2.5p10), qualified or not (§6.7.3).
-The fragment has no value of type `long double`: such a member only gives
-its structure or union its layout (§6.7.2.1p15–p17), and no expression
-of the fragment designates it (`pty`, `objTy`). -/
-def lmbase (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
-    (specs : List Ast.Spec) : Option (CType × Qual) :=
-  match lbase st td specs with
-  | some tc => some tc
-  | none =>
-    match primSpecs specs with
-    | some (ks, c) => (primFloat ks).map fun k => (.float k, c)
-    | none => none
-
 /-- The type that declaration specifiers of the fragment give, followed
 by the pointer declarators `ptrs`, and its qualifiers:
 that of `lbase`; or `void`, qualified or not (§6.7.2p2, §6.7.3), where
@@ -1416,15 +1401,19 @@ def fcomTy : CType → CType → FloatKind
   | .float a, _ | _, .float a => a
   | _, _ => .double
 
-/-- The storage of no operation: of one that is computed at translation
-(`fcVal`). -/
-def noSt : FpStore := fun _ _ => some []
+/-- The storage of an operation that is computed at translation (`fcVal`),
+where `st` is that of the operations when the program runs: none; but where
+its value is a `long double`, that of the constant (`FOp.ldc`). -/
+def cstStore (dm : DataModel) (st : FpStore) : FpStore := fun o m =>
+  match o.val dm with
+  | some (.flt .longDouble b) => st (.ldc b) m
+  | _ => some []
 
 /-- The identifiers in scope for an expression `e` whose value is
 converted: an operation on a value that is computed at translation
-(`fcVal`, §6.6p2, p8) uses no storage. -/
+(`fcVal`, §6.6p2, p8) uses the storage of a constant at most (`cstStore`). -/
 def PEnv.fpAt (dm : DataModel) (σ : PEnv) (e : Ast.Expr) : PEnv :=
-  { σ with fst := if (fcVal dm e).isSome then noSt else σ.fst }
+  { σ with fst := if (fcVal dm e).isSome then cstStore dm σ.fst else σ.fst }
 
 /-- Whether a value of type `vt` converted to the type `t` is converted
 between two arithmetic types, one of them a floating type (§6.3.1.4,

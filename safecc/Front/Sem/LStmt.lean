@@ -681,7 +681,7 @@ def lmember (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
 /-- The declaration specifiers `specs` and a member declarator of a member
 declaration of the fragment (§6.7.2.1p1): as in a declaration of the
 fragment (`ldeclr`), so that a member may be a pointer to a function; or
-of the real floating type the specifiers name (`lmbase`), an identifier
+of the type the specifiers name (`lbase`), an identifier
 with pointer declarators whose qualifiers are `const` or `restrict` and array
 declarators (`ldirect`, whose sizes `sz` gives). Its identifier, its type, and its
 qualifiers (§6.7.3). -/
@@ -690,7 +690,7 @@ def lmdeclr (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
   match ldeclr sz st td specs d with
   | some r => some r
   | none =>
-    match lmbase st td specs, d with
+    match lbase st td specs, d with
     | some tc0, .mk ptrs dd =>
       if ptrs.all pquOk then
         let tc := ptrDecl tc0 ptrs
@@ -816,26 +816,10 @@ def LMem.names (σ : PEnv) : LMem → List String
   | .anon t .. => σ.srcNames Elab.fuel t
   | .flex x .. => [x]
 
-/-- Whether `t` is a real floating type (§6.2.5p10) or an array of a
-known positive length of such a type (§6.7.6.2p1). -/
-def fltTy : CType → Bool
-  | .float _ => true
-  | .array t n => n != 0 && fltTy t
-  | _ => false
-
-/-- Whether `t` is `long double` or an array of a known positive length of
-it, of which the fragment has no values. -/
-def ldTy : CType → Bool
-  | .float .longDouble => true
-  | .array t n => n != 0 && ldTy t
-  | _ => false
-
 /-- A member declaration of the fragment in a block: not a flexible
-array member, nor a member of type `long double` or an array of it
-(`ldTy`), which the fragment has only in the types of file scope. -/
+array member. -/
 def LMem.inBlock : LMem → Bool
   | .flex .. => false
-  | .plain _ t .. => !ldTy t
   | _ => true
 
 theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex = false
@@ -1053,14 +1037,9 @@ def incPtr : CType → Bool
 
 /-- The types of the ordinary members of the fragment, with the
 structure and union types `E`: the object types of the fragment
-(`objTy`); the real floating types and the arrays of them (`fltTy`),
-complete object types (§6.2.5p10, §6.7.2.1p3) whose sizes and
-alignments the implementation defines (the psABI's: `sizeAlign`), which
-the fragment lays out (§6.7.2.1p15–p17) but of which it has no value: no
-expression of the fragment designates such a member (`pty`); and
-pointers to structure or union types that need not be complete yet, or
-to functions (`incPtr`, §6.2.5p20, §6.7.2.1p3). -/
-def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || fltTy t || incPtr t
+(`objTy`); and pointers to structure or union types that need not be
+complete yet, or to functions (`incPtr`, §6.2.5p20, §6.7.2.1p3). -/
+def memTy (E : TypeEnv) (t : CType) : Bool := objTy E t || incPtr t
 
 /-- Alignment specifiers that ask for the alignment `a`, or 0, may stand in
 the declaration of a member or an object of type `t` (§6.7.5p4): they do

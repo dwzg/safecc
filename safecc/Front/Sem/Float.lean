@@ -78,6 +78,10 @@ inductive FOp where
   /-- The conversion of `a` to the integer type `i` (§6.3.1.4p1; to
   `_Bool`, §6.3.1.2). -/
   | toInt (k : FloatKind) (i : IntKind) (a : Nat)
+  /-- The constant of type `long double` with the encoding `b` (§6.4.4.2).
+  It is an operation as the implementation may use storage for it: the
+  type is wider than the words that it computes with. -/
+  | ldc (b : Nat)
   deriving Repr, Inhabited
 
 /-- The result of an arithmetic operator (§6.5.5p4, p5, §6.5.6p5, p6). -/
@@ -118,6 +122,7 @@ def FOp.val (dm : DataModel) : FOp → Option FVal
     match Ieee.toInt (fmtOf k) a with
     | some x => if dm.inRange i x then some (.int x) else none
     | none => none
+  | .ldc b => some (.flt .longDouble b)
 
 /-! ## Storage -/
 

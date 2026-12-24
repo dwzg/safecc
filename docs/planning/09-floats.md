@@ -127,7 +127,8 @@ out of memory.
 ### Constants
 
 A floating constant is the value `Ieee.ofDecimal` or `Ieee.ofBinary`
-gives (§6.4.4.2). An operation the elaborator computes uses no storage.
+gives (§6.4.4.2). An operation the elaborator computes uses no storage, but
+where its value is a `long double` (below).
 The semantics says which operations those are; the choice is the
 implementation's (§6.6p5). They are those of the expressions built from
 constants alone: integer, character and floating constants, parentheses,
@@ -199,12 +200,57 @@ such identifier (`implName`).
 
 ### `ldDef` in the program
 
-`elabProgram` now checks that a program that mentions `long double`, or
-uses one of its functions, defines the structure for it first
-(`Fp.ldOk`), and fails with an internal error otherwise. `link` is
-written to give only such programs, which is not proved; the theorems get
-the fact from the success of `elabProgram` instead of an invariant of the
-elaborator.
+A program that mentions `long double`, or uses one of its functions, needs
+the structure for it, before its other types. `elabUnits` adds it to the
+finished program where it is needed (`Fp.withLd`), so that every program has
+it (`elabUnits_ldOk`). Before, the elaborator noted in its state whether the
+source names the type, `elabProgram` checked the result, and an internal
+error was possible in principle. The functions that a program uses are read
+off the finished program too (`Fp.fpUses`). So neither a type name nor a call
+of a function changes the elaborator's state.
+
+### `long double`
+
+A value of the type in the core is the 16 bytes of its encoding (`Value.agg`):
+the interpreter loads and stores them, also before `coreProgram` replaces the
+type by the structure. So the memories of the two runs are the same here too,
+and the relation of the values is a function (`fltVal`). What is particular:
+
+- *Constants.* The core language has no constant of a structure type. A
+  constant is the call of `mk128`, which leaves dead objects behind like any
+  other operation. So the semantics has a constant as an operation,
+  `FOp.ldc`, with a storage: its value is the encoding, whatever the storage.
+  A zero that an initializer list leaves out is one too (`lzeroRun`). An
+  operation on constants that is computed at translation and has a `long
+  double` as its value, as the conversion of `1` in `x + 1`, uses the storage
+  of the constant (`cstStore`).
+- *What is computed at translation.* Nothing that has an operand of type
+  `long double`: `1.0L / 3` divides when the program runs. The initializers of
+  objects with static storage duration are the exception, below.
+- *Bytes.* A `long double` is copied by its bytes, and these keep what they
+  are of. A `float` or `double` is copied as a number. So reading a `long
+  double` of which a byte is one of a pointer (by a union, or `memcpy`) is
+  undefined in the semantics (`decodeFlt`), though the number is defined for a
+  `double`. C17 makes it so only for a trap representation (§6.2.6.1p5):
+  that defines too little.
+
+Rejected: a constant expression of structure type in the core language. It is
+one more form of expression in the interpreter and every pass of the compiler,
+and in their proofs, for the cost of a call. Also rejected: an object with
+static storage duration for each constant, as for string literals. The
+semantics would have to list the constants that the elaborator makes, the
+converted ones too.
+
+### Initializers of objects with static storage duration
+
+These are computed at translation (§6.6p2, §6.7.9p4), on both sides by one
+function: `trCst` gives the value of an expression that is built from
+constants, of type `long double` too (`fcValG`), converted to the type of the
+object. The elaborator writes the items of that value (`Leaf.cst`,
+`cstItems`; a `long double` is two integers), the semantics evaluates the
+expression in a scope whose operations use no storage (`PEnv.trAt`), and
+`fcValG_run` proves that this gives the same value. Another initializer, as an
+address constant, is folded as before.
 
 ## What the fragment will cover
 
@@ -227,7 +273,7 @@ and `volatile` floating objects.
 |------|-------|
 | Core interpreter: floating objects | done |
 | `coreProgram` preserves the run (`Fp.Map`) | done |
-| `ldDef` checked by `elabProgram` | done |
+| `ldDef` in every program that needs it (`elabUnits_ldOk`) | done |
 | End-to-end theorem for the program of `elabProgram` | done |
 | The theorem for the program of the driver (`driver_compile_exit_init`) | done |
 | The functions in front at start-up (`linkedUnit_runStaticM`) | done |
@@ -239,4 +285,5 @@ and `volatile` floating objects.
 | Prefix `++` and `--` | done, for an lvalue without side effects |
 | Postfix `++` and `--`; `++`, `--` and compound assignment on other lvalues with side effects | open |
 | Constant expressions with enumeration constants, `sizeof`, `!`, `&&` or `\|\|`, and a floating operand | open |
-| `long double` | open |
+| `long double`: objects, members, elements, parameters, results, constants, operators, conditions, casts, conversions as if by assignment, initializers, automatic and static | done |
+| Compound assignment, `++` and `--` in `long double`; its arguments for `...` | open |

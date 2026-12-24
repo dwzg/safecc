@@ -510,10 +510,19 @@ theorem lat_eq (p : Pointer) (path : List LStep) : Sim (lat dm σ p path) (Sem.l
     | cons l path ih => exact fun h => ih (lstep_eq h l)
   exact this fun _ => rfl
 
+theorem lzeroRun_eq (st : FpStore) (t : CType) : Sim (lzeroRun dm st t) (Sem.lzeroRun dm st t) := by
+  intro m
+  cases t with
+  | float k =>
+    cases k with
+    | longDouble => exact bindM (runOp_eq ..) fun _ => rfl
+    | _ => rfl
+  | _ => rfl
+
 theorem lzeros_eq (p : Pointer) : ∀ (zs : List (Nat × CType × List LStep)) (m : FMem),
     (lzeros dm σ p zs m).map FMem.mem = Sem.lzeros dm σ p zs m.mem
   | [], _ => rfl
-  | (_, t, path) :: zs, m => bindM (lstore_eq m t (lat_eq p path) fun _ => rfl) fun m' => lzeros_eq p zs m'
+  | (_, t, path) :: zs, m => bindM (lstore_eq m t (lat_eq p path) (lzeroRun_eq _ _)) fun m' => lzeros_eq p zs m'
 
 theorem lstoreF_eq (m : FMem) (t : CType) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     (lstoreF dm σ m t rF sF).map c12 = Sem.lstoreF dm σ m.mem t r s := by
@@ -801,7 +810,13 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     (qrun dm σ c m e).map c3 = Sem.qrun dm σ m.mem e
   | .const t, _ => by
     cases t with
-    | float sp => simp only [qrun, Sem.qrun]; cases fltConst sp <;> rfl
+    | float sp =>
+      simp only [qrun, Sem.qrun]
+      rcases fltConst sp with _ | ⟨k, b⟩
+      · rfl
+      · cases k with
+        | longDouble => exact bindM (runOp_eq ..) fun _ => rfl
+        | _ => rfl
     | _ => simp only [qrun, Sem.qrun] <;> rfl
   | .ident x, m => by
     simp only [qrun, Sem.qrun, ← FMem.fnAt_eq]
@@ -1199,6 +1214,35 @@ theorem linitI_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) 
       exact bindM (lzeros_eq _ _ _) fun m1 => bindM (lzeros_eq _ _ m1) fun m2 => lleaves_eq hc p _ m2
     | none => rfl
 
+theorem trAt_call (t : CType) (e : Ast.Expr) : (σ.trAt dm t e).call = σ.call := by
+  unfold PEnv.trAt; split <;> rfl
+
+theorem lleavesS_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
+    (lleavesS dm σ c p ls m).map FMem.mem = Sem.lleavesS dm σ p ls m.mem
+  | [], _ => rfl
+  | l :: ls, m => by
+    unfold lleavesS Sem.lleavesS
+    split
+    · rfl
+    · exact bindM (lleaves_eq (by rw [trAt_call]; exact hc) p [l] m) fun m1 => lleavesS_eq hc p ls m1
+
+theorem linitS_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
+    (linitS dm σ c m t p i).map FMem.mem = Sem.linitS dm σ m.mem t p i := by
+  cases i with
+  | expr e =>
+    unfold linitS Sem.linitS
+    dsimp only
+    split
+    · rfl
+    · exact linit_eq (by rw [trAt_call]; exact hc) m t p e
+  | list items b =>
+    unfold linitS Sem.linitS
+    dsimp only
+    cases lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      exact bindM (lzeros_eq _ _ _) fun m1 => bindM (lzeros_eq _ _ m1) fun m2 => lleavesS_eq hc p _ m2
+    | none => rfl
+
 theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) :
     (linitV dm σ c m k p e).map FMem.mem = Sem.linitV dm σ m.mem k p e := by
   unfold linitV Sem.linitV
@@ -1280,7 +1324,7 @@ theorem linitObjs_eq (ptrs : String → Pointer) : ∀ (objs : List LObj) (m : F
     unfold linitObjs Sem.linitObjs
     cases o.init with
     | none => exact ih m
-    | some i => exact bindM (linitI_eq (h o List.mem_cons_self) m o.ty _ i) fun m1 => ih m1
+    | some i => exact bindM (linitS_eq (h o List.mem_cons_self) m o.ty _ i) fun m1 => ih m1
 
 /-- The end of an execution that `r` stands for. -/
 def Res.res : Res → LRes

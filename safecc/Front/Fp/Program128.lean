@@ -1,14 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Fp.Correct128
 import safecc.Front.Fp.Program
-import safecc.Front.Fp.LdOk
+import safecc.Front.Fp.Front
 
 /-!
 # The functions for `long double` in the programs that the elaborator gives
 
 `fp_correct128` for the core program that `elabProgram` gives. A program
 that uses one of the functions has the structure that holds a `long
-double` (`Elab.Fp.ldDef`, `elabProgram_ld`): `elabProgram` checks it.
+double` (`Elab.Fp.ldDef`, `elabProgram_ld`), as `elabUnits` adds it
+(`Elab.elabUnits`, `withLd`).
 -/
 
 namespace safecc.Front.Fp
@@ -145,11 +146,9 @@ theorem elabProgram_ld {t : Target} {tus : List (String × Ast.TransUnit)} {guar
     (hn : name ∈ ldFuns) : Elab.Fp.ldDef ∈ p.composites := by
   unfold Elab.elabProgram at h
   simp only [h0, bind, Except.bind] at h
-  split at h
-  · cases h
-  rename_i hok
+  have hok := elabUnits_ldOk h0
   have hc : Elab.Fp.ldDef ∈ (Elab.Fp.coreProgram p0).composites := by
-    simp only [ldOk, Bool.not_eq_true, Bool.not_eq_false', Bool.or_eq_true, Bool.and_eq_true,
+    simp only [ldOk, Bool.or_eq_true, Bool.and_eq_true,
       List.all_eq_true] at hok
     rcases hok with h1 | ⟨-, h2⟩
     · simp only [hasLd, beq_iff_eq] at h1

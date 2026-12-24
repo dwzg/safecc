@@ -562,13 +562,21 @@ def SV.toBits : SV → Nat
   | .flt _ b => b
   | _ => 0
 
-/-- The value of the floating object at `p` (§6.3.2.1p2): the encoding its
-bytes are, the lowest first (§6.2.6.1p4, §F.2). Reading a byte that is
-indeterminate is undefined, as for an integer. -/
+/-- The encoding that the bytes `bs` of an object of the floating type `k` are,
+the lowest first (§6.2.6.1p4, §F.2). Reading a byte that is indeterminate is
+undefined, as for an integer. A `long double` is copied by its bytes, which
+keep what they are of (`docs/planning/03-semantics.md`, "Values that carry a
+byte"), so reading one that has a byte of a pointer is undefined here: C17
+makes it so only where the bytes are a trap representation (§6.2.6.1p5). -/
+def decodeFlt (k : FloatKind) (bs : List MemByte) : Except UB Nat := do
+  let vs ← Mem.byteValues bs
+  if k = .longDouble ∧ bs ≠ Mem.encodeInt 16 (Mem.leValue vs) then throw .uninitialized
+  return Mem.leValue vs
+
+/-- The value of the floating object at `p` (§6.3.2.1p2, `decodeFlt`). -/
 def readFlt (m : Mem) (k : FloatKind) (p : Pointer) : Except UB Nat := do
   let bs ← m.loadBytes p (fltSize k) (fltSize k)
-  let vs ← Mem.byteValues bs
-  return Mem.leValue vs
+  decodeFlt k bs
 
 /-- The value of the pointer object at `p` (§6.3.2.1p2): its bytes, read
 as a pointer (§6.2.6.1p5). -/
