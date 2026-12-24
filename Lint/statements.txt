@@ -34,6 +34,8 @@ theorem safecc.Front.Fp.fp_program
 theorem safecc.Front.Fp.fp_correct128
 theorem safecc.Front.Fp.fp_program128
 theorem safecc.Front.Fp.eval_sig
+theorem safecc.Front.Fp.fp_checked
+theorem safecc.Front.Fp.fp_program_checked
 theorem safecc.Front.Sem.fpRun_indep
 theorem safecc.Front.Sem.fpRun_undef
 theorem safecc.Front.Sem.fpRun_mem
@@ -95,6 +97,7 @@ theorem safecc.Safe.checked_fault
 theorem safecc.Safe.elabUnit_compileChecked_exit_src
 theorem safecc.Safe.elabUnit_compileBounded
 theorem safecc.Safe.elabUnit_compileBounded_init
+theorem safecc.Safe.driver_compileBounded_fp
 
 ## Definitions that give the statements their meaning
 def safecc.Front.Elab.Fp.evalInt

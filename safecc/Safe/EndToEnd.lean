@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Safe.Thm
-import safecc.EndToEnd
+import safecc.EndToEndProgram
 
 /-!
 # The safe profile from the C source
@@ -255,5 +255,83 @@ theorem elabUnit_compileBounded_init {t : Target} {tu : Ast.TransUnit}
     elabUnit_compileBounded ht hu hmain he hchk hdev hc hb hst hp hs hi
   obtain ⟨m1, h1⟩ := elabUnit_linitObjs ht hu hmain he hst rfl hi
   exact ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => hR v m' ⟨m1, h1, hr⟩⟩
+
+/-- **The safe profile, from the C source to the process, for a program that
+computes with floating types** (§5.1.2.2.3, Annex F). As
+`elabUnit_compileBounded_init`, for the program that `elabProgram` gives for
+the file `path`, which has the floating types replaced by the integers of
+their encodings and the functions for the operations in front
+(`Front.Fp.needed`), and that `forTarget` takes as it is for the target (on
+RV32 for a program without 64-bit integers, `Wide.narrowProg`, so without
+floating operations): let the check of the safe profile accept that program,
+with those functions, and let the layout have room for its bound on memory,
+which counts them.
+
+Then the process never fails, whatever the program does, ends or runs
+forever as the core program does in the checked semantics, and, if `main`
+returns `v` with the memory `m'` in the surface semantics, with the storage
+that the program uses for the operations on floating types
+(`callStore ctx0`), it terminates with exit status `v` and the accesses of
+`main` to devices as its trace, with no other, and does not run forever. The
+values of the operations are those of IEC 60559 (`safecc.C.Ieee`).
+
+As for `elabUnit_compileBounded`, the program is elaborated without the
+checks of indices, pointers and conversions that `--safe` adds. -/
+theorem driver_compileBounded_fp {t : Target} {path : String} {tu : Ast.TransUnit}
+    {fs : List (String × LFun)} {os : List LObj} {prog p1 p0 : Program} {used : List String}
+    {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
+    {s : Rv.State} {dev : Nat → Nat → Bool} (ht : t ∈ Target.all)
+    (hu : lunit t.dataModel o.pf.frame (fun x => (ctx.globals.lookup x).getD default)
+      { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
+    (hmain : ∀ f, fs.lookup "main" = some f →
+      f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
+    (he : Elab.elabProgram t [(path, tu)] = .ok p1)
+    (hf : Front.forTarget t p1 true = .ok prog)
+    (hw : t.xlen < 64 → Wide.narrowProg t.dataModel p1 = true)
+    (h0 : Elab.elabUnit t.dataModel tu = .ok (p0, used))
+    (hchk : check t prog dev = .ok ())
+    (hdev : ∀ a s, dev a s = true → inDevice o.pf a s = true)
+    (hc : compileChecked t prog ly = .ok o)
+    (hb : bounded t prog o.pf o.top = true)
+    (hst : startProgram t prog (Stk.stackPlatform o.pf o.top) = .ok (ctx, m, p))
+    (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s)
+    {m0 : Mem} (hi : InitMem t.dataModel t.xlen (Stk.stackPlatform o.pf o.top)
+      (os ++ argvObjs (fs.lookup "main"))
+      ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
+    {ctx0 : Ctx Stmt} (hst0 : startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
+      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p)) :
+    let L := Rv.eflts (o.cfg t)
+    L.Safe s ∧
+    (∀ x tr, L.Terminates s x tr ↔
+      ∃ tr0, (cChecked ctx).Terminates (.call mainType (.ptr p) [] [], m) x tr0 ∧
+        deviceEvents o.pf tr0 = tr) ∧
+    ((cChecked ctx).Diverges (.call mainType (.ptr p) [] [], m) ↔ L.Diverges s) ∧
+    (∀ tr, L.Observes s tr ↔
+      ∃ tr0, (cChecked ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
+        tr <+: deviceEvents o.pf tr0) ∧
+    ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
+    ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
+               startFrame := o.pf.frame ".start", fst := callStore ctx0 } : LProg).Returns t.dataModel
+            ((fun x => (ctx.globals.lookup x).getD default) ".argv")
+            (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
+      t.dataModel.inRange .int v.toInt ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain rfl := Front.forTarget_eq hw hf
+  obtain ⟨hS, hT, hD, hO⟩ := compileBounded_correct ht hchk hdev hc hb hst hp hs
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi
+    (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
+  refine ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => ?_⟩
+  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input
+  obtain ⟨-, hterm, hdiv⟩ := cChecked_safe_of_runMain hn hst
+  refine ⟨hin, fun y tr => ?_, fun h => hdiv (hD.mpr h)⟩
+  rw [hT y tr]
+  constructor
+  · rintro ⟨tr0, g1, rfl⟩
+    obtain ⟨rfl, rfl⟩ := (hterm y tr0).mp g1
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨_, (hterm _ _).mpr ⟨rfl, rfl⟩, rfl⟩
 
 end safecc.Safe

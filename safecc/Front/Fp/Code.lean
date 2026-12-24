@@ -148,31 +148,31 @@ theorem unpack_ok {F : Fns} (hF : F.Sep) :
     vc
     refine wp_let hF i (.u32 (signF f b)) (by vc [hi]; exact ⟨by omega, rfl, ti'⟩) ?_
     vc [hi]
-    refine wp_let hF j (.u64 (fracF f b)) (by vc [hj, hij]; exact tj') ?_
-    vc [hj]
-    refine wp_let hF l (.i32 (1 - f.bias - f.mbits)) (by vc [hl, hil, hjl]; exact ⟨by omega, tl'⟩) ?_
-    vc [hl]
+    refine wp_seq (fun S' => S' = ⟨((O.set i ⟨.int .uint, some (.u32 (signF f b))⟩).set j
+        ⟨.int .ullong, some (.u64 (manF f b))⟩).set l ⟨.int .int, some (.i32 (exF f b))⟩,
+        [⟨.int .ullong, some (.u64 b)⟩, ⟨.int .int, some (.i32 f.mbits)⟩, ⟨.int .int, some (.i32 f.ebits)⟩,
+         ⟨.pointer {} (.int .uint), some (.ptr i)⟩, ⟨.pointer {} (.int .ullong), some (.ptr j)⟩,
+         ⟨.pointer {} (.int .int), some (.ptr l)⟩, ⟨.int .int, some (.i32 f.emask)⟩,
+         ⟨.int .int, some (.i32 f.bias)⟩, ⟨.int .int, some (.i32 (expF f b))⟩,
+         ⟨.int .ullong, some (.u64 (fracF f b))⟩]⟩) ?_ ?_
+    · refine wp_ite hF (expF f b = 0 ∨ expF f b = f.emask) (by vc; omega) (fun h => ?_) (fun h => ?_)
+      · refine wp_let hF j (.u64 (fracF f b)) (by vc [hj, hij]; exact tj') ?_
+        vc [hj]
+        refine wp_set hF l (.i32 (1 - f.bias - f.mbits)) (by vc [hl, hil, hjl]; exact ⟨by omega, tl'⟩) ?_
+        vc [hl, manF, exF, h.symm]
+      · refine wp_let hF j (.u64 (fracF f b + 2 ^ f.mbits)) (by
+          vc [hj, hij, pow_mod64 (show f.mbits < 64 by omega), or_disj hfr]
+          exact ⟨by omega, tj'⟩) ?_
+        vc [hj]
+        refine wp_set hF l (.i32 (expF f b - f.bias - f.mbits)) (by
+          vc [hl, hil, hjl]; exact ⟨by omega, tl'⟩) ?_
+        vc [hl, manF, exF, show ¬ (expF f b = f.emask ∨ expF f b = 0) from fun h' => h h'.symm]
+    rintro _ rfl
     refine wp_ifret hF (expF f b = f.emask) (.i32 (if fracF f b = 0 then 1 else 2))
-      (by vc; omega) (fun h => ⟨by vc, ?_, ?_⟩) (fun h => ?_)
+      (by vc; omega) (fun h => ⟨by vc, ?_, rfl⟩) (fun h => ?_)
     · simp only [clsF, h, ite_true]; split <;> rfl
-    · simp only [manF, exF, h, true_or, ite_true]
-    have hcl : clsF f b = 0 := by simp only [clsF, h, ite_false]
-    refine wp_iteseq hF (expF f b ≠ 0) (by vc) (fun h0 => ?_) (fun h0 => ?_)
-    · refine wp_assoc ?_
-      refine wp_let hF j (.u64 (fracF f b + 2 ^ f.mbits)) (by
-        vc [hj, hij, hjl, pow_mod64 (show f.mbits < 64 by omega), or_disj hfr]
-        exact ⟨by omega, by simp [Ne.symm hjl]⟩) ?_
-      vc [hj]
-      refine wp_let hF l (.i32 (expF f b - f.bias - f.mbits)) (by
-        vc [hl, hil, hjl]; (repeat' apply And.intro) <;> first | omega | exact tl') ?_
-      vc [hl]
-      refine wp_ret hF (.i32 0) (by vc) ⟨by rw [hcl]; rfl, ?_⟩
-      simp only [manF, exF, h, h0, or_self, ite_false]
-      rw [set_twice _ hjl]
-    · refine wp_skipseq ?_
-      refine wp_ret hF (.i32 0) (by vc) ⟨by rw [hcl]; rfl, ?_⟩
-      have h0 : expF f b = 0 := by omega
-      simp only [manF, exF, h0, or_true, ite_true]
+    · refine wp_ret hF (.i32 0) (by vc) ⟨?_, rfl⟩
+      simp only [clsF, h, ite_false]; rfl
   · exact hpre.elim
 
 /-! ## `round` -/
