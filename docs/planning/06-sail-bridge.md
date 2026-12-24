@@ -1,5 +1,10 @@
 # The Sail bridge: experiment and plan
 
+**RV32 (2026-12-24).** The same proofs hold for RV32: `bridge/rv32` builds
+the sources of `bridge/SailBridge` against the model for RV32. This note
+describes them for RV64, where 64 is `XLEN`;
+[13-bridge32.md](13-bridge32.md) says what differs.
+
 Status: started (2026-12-12). The generated model is committed as an
 archive, checked against Sail in CI, and
 the bridge package has its first instruction at the level of `execute`.
@@ -122,7 +127,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   lean-sail, the OCaml version, and `MODEL_SHA256`, the hash of the
   committed model's files.
 - **`bridge/model/Lean_RV64D.tar.gz`** (830 KB; 52 MB unpacked) is the
-  model exactly as Sail writes it, with the licences of sail-riscv and
+  model for RV64 exactly as Sail writes it (`Lean_RV32D.tar.gz` is the one
+  for RV32), with the licences of sail-riscv and
   Sail. lean-sail has no licence file, so it is fetched, not stored.
 - **`scripts/sail-generate.sh`** builds Sail with opam unless the pinned
   Sail is on `PATH`, and generates the model. `--check` fails unless the
@@ -510,7 +516,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     built.
   - `SailBridge`: `#assert_std_axioms` on every theorem.
 - **CI.**
-  - The `bridge` job of `.github/workflows/ci.yml` restores the unpacked
+  - The `bridge` job of `.github/workflows/ci.yml`, one for each width,
+    restores the unpacked
     and built model from a cache keyed by the archive, `bridge/sail.env`,
     `scripts/sail-model.sh` and `lean-toolchain`. On a miss it unpacks and
     builds the model, and saves the cache before it builds the bridge, so
@@ -530,7 +537,7 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
    GitHub's 50 MB warning, and its diffs are unreadable. Generating on
    every cache miss was rejected because opam resolves Sail's own
    dependencies afresh, so the output the proofs are about would not be
-   recorded. RV32 is added when the bridge reaches RV32.
+   recorded. The model for RV32 was added in the same way (2026-12-24).
 2. **Configuration.**
    - The bridge theorem holds for one machine configuration: memory as
      main memory, no address translation, PMP allowing every access, no
