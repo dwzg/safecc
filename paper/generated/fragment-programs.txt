@@ -54,6 +54,7 @@ tests/Run/safe/array_loop_init.c
 tests/Run/safe/array_loops.c
 tests/Run/safe/arrays.c
 tests/Run/safe/assigned_loop.c
+tests/Run/safe/bit_sequence.c
 tests/Run/safe/bit_union.c
 tests/Run/safe/call_chain.c
 tests/Run/safe/compound_call.c
@@ -61,6 +62,12 @@ tests/Run/safe/const.c
 tests/Run/safe/const64.c
 tests/Run/safe/counted_struct.c
 tests/Run/safe/counted.c
+tests/Run/safe/floats_arrays.c
+tests/Run/safe/floats_convert.c
+tests/Run/safe/floats_first.c
+tests/Run/safe/floats_newton.c
+tests/Run/safe/floats_special.c
+tests/Run/safe/floats_structs.c
 tests/Run/safe/gcd_fact.c
 tests/Run/safe/global.c
 tests/Run/safe/goto.c
@@ -98,7 +105,6 @@ tests/Run/safe/reject/count_one_object.c
 tests/Run/safe/reject/count_unchecked.c
 tests/Run/safe/reject/count_unknown.c
 tests/Run/safe/reject/counted_assign.c
-tests/Run/safe/reject/float.c
 tests/Run/safe/reject/function_pointer_assigned.c
 tests/Run/safe/reject/funptr.c
 tests/Run/safe/reject/global_pointer.c
@@ -145,6 +151,10 @@ tests/Run/safe/reject/union_char_array.c
 tests/Run/safe/reject/union_partial_overlap.c
 tests/Run/safe/reject/union_unassigned.c
 tests/Run/safe/reject/union_value.c
+tests/Run/safe/reject/unsequenced_bits_same.c
+tests/Run/safe/reject/unsequenced_bits.c
+tests/Run/safe/reject/unsequenced_compound.c
+tests/Run/safe/reject/unsequenced_float_index.c
 tests/Run/safe/reject/unsequenced.c
 tests/Run/safe/reject/volatile.c
 tests/Run/safe/returned_pointers_passed.c
@@ -169,6 +179,14 @@ tests/Run/safe/trap/count_pass.c
 tests/Run/safe/trap/count_store.c
 tests/Run/safe/trap/count_wrap.c
 tests/Run/safe/trap/div_zero.c
+tests/Run/safe/trap/float_argument.c
+tests/Run/safe/trap/float_char.c
+tests/Run/safe/trap/float_constant.c
+tests/Run/safe/trap/float_infinity.c
+tests/Run/safe/trap/float_int.c
+tests/Run/safe/trap/float_long.c
+tests/Run/safe/trap/float_nan.c
+tests/Run/safe/trap/float_negative.c
 tests/Run/safe/trap/global_overflow.c
 tests/Run/safe/trap/index_address.c
 tests/Run/safe/trap/index_const.c
