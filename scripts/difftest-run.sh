@@ -266,6 +266,10 @@ echo "source  ok   $n programs of tests/Run/ub: undefined behaviour reported"
 # -fsanitize=undefined must fail, so that the behaviour is undefined for an
 # independent implementation as well. On RV32 the arithmetic on 64-bit
 # integers is checked by the functions it is lowered to (Front.Wide).
+# Those of tests/Run/trap/float_* convert a floating value to an integer type
+# that does not have its integral part (6.3.1.4p1). There the core program has a
+# value, so the surface semantics must report it, and the sanitizer needs
+# -fsanitize=float-cast-overflow.
 san=""
 if command -v gcc >/dev/null 2>&1 && echo 'int main(void) { return 0; }' >"$dir/san.c" &&
     gcc -fsanitize=undefined -fno-sanitize-recover=all "$dir/san.c" -o "$dir/san.bin" 2>/dev/null &&
@@ -274,9 +278,11 @@ if command -v gcc >/dev/null 2>&1 && echo 'int main(void) { return 0; }' >"$dir/
 fi
 n=0
 for f in tests/Run/trap/*.c; do
-  set +e; .lake/build/bin/safecc --run "$f" 2>"$dir/run.err"; status=$?; set -e
+  run=--run; sans=undefined
+  case "$f" in */float_*) run=--run-surface; sans=undefined,float-cast-overflow ;; esac
+  set +e; .lake/build/bin/safecc $run "$f" 2>"$dir/run.err"; status=$?; set -e
   if [ "$status" -ne 125 ] || ! grep -q "undefined behaviour" "$dir/run.err"; then
-    echo "trap    FAIL $f: the interpreter reports no undefined behaviour (exit $status)"; exit 1
+    echo "trap    FAIL $f: the interpreter ($run) reports no undefined behaviour (exit $status)"; exit 1
   fi
   for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
     set -- $pair
@@ -295,7 +301,7 @@ for f in tests/Run/trap/*.c; do
     fi
   done
   if [ -n "$san" ]; then
-    gcc -std=c17 -funsigned-char -w -fsanitize=undefined -fno-sanitize-recover=all "$f" -o "$dir/run.bin"
+    gcc -std=c17 -funsigned-char -w -fsanitize="$sans" -fno-sanitize-recover=all "$f" -o "$dir/run.bin"
     if "$dir/run.bin" 2>/dev/null; then
       echo "trap    FAIL $f: gcc's sanitizer sees no undefined behaviour"; exit 1
     fi

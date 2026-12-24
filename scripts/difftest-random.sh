@@ -15,11 +15,15 @@
 # conversion where it is undefined: they are compiled with a bound on their
 # memory (`--bounded`), and run in the interpreter on RV64. Where the sanitizers
 # report a program of gen_safe_traps.py, it must end with status 134, and the
-# surface semantics must find undefined behaviour too.
+# surface semantics must find undefined behaviour too. Those of gen_floats.py
+# compute with `float`, `double` and `long double`, and are compiled with the
+# run-time checks too; what they compute in `long double` is exact in 53 bits, as
+# the type has another format on each host.
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
-# The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator. The same
+# The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator, a quarter as
+# many of gen_floats.py. The same
 # seeds give the same programs, so ci.sh runs the same ones each time; try
 # others by hand after a change of the elaborator or the back end. SAFECC is the
 # compiler to test, if not the one of this tree.
@@ -40,11 +44,11 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps paths bytes; do
+for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
     ints|paths|bytes) modes=(""); run64=("") run32=("") ;;
-    bits) modes=("" --checked) run64=("") run32=("") ;;
+    bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;
     safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
@@ -58,7 +62,10 @@ for gen in ints bits safe safe_floats safe_traps paths bytes; do
     if clang $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; then hc=clang; fi
   fi
   mkdir "$dir/$gen"
-  python3 "tests/Random/gen_$gen.py" "$from" $((from + count)) "$dir/$gen"
+  # an operation on a floating type is a call that the interpreter runs, so
+  # fewer of those programs
+  n="$count"; [ "$gen" != floats ] || n=$(((count + 3) / 4))
+  python3 "tests/Random/gen_$gen.py" "$from" $((from + n)) "$dir/$gen"
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
     # shellcheck disable=SC2086

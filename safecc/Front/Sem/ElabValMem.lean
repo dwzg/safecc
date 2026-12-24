@@ -289,11 +289,7 @@ theorem QR.valMember (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.
     cases hst
     have := loadBytes_part hok hb ho hs0 hal hd hoa
     simp only at hg
-    cases hx : Mem.byteValues ((bs.drop o).take (fltSize k0)) with
-    | error u => simp [hx, Except.map] at hg
-    | ok vs =>
-      simp only [hx, Except.map, Except.ok.injEq] at hg
-      simp [readFlt, this, hx, SV.toPtr, bind, Except.bind, pure, Except.pure, Functor.map, Except.map, hg]
+    simpa [readFlt, this, SV.toPtr, bind, Except.bind, Functor.map] using hg
   | _ => simp [scalarTy, compTy] at ht
 
 end safecc.Front.Sem

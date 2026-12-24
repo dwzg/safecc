@@ -4146,7 +4146,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 47d5215fb22f9486658f4fc68b32c6833e69cdfd49cc11c277e2ff8edc1d4952
-body-digest: efe6cdf3a4e3b3161e7937645e9955b23909ee38ed38aed31d562f6595bedd6f
+body-digest: 2111e66390a345cca2b2f7882764f4460ff23a12ae9d12f53547a8494397bbf6
 body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal._sparseCasesOn_2, safecc.Front.Sem.aggVal.match_1
 type:
     safecc.C.DataModel →
@@ -4162,8 +4162,8 @@ body:
         (fun (bs : List safecc.C.MemByte) (q : safecc.C.Quals) (pointee : safecc.C.CType) =>
           Except.map safecc.Front.Sem.SV.ptr (m.decodePtr (List.take dm.sizeofPointer (List.drop o bs))))
         (fun (bs : List safecc.C.MemByte) (k : safecc.C.FloatKind) =>
-          Except.map (fun (vs : List UInt8) => safecc.Front.Sem.SV.flt k (safecc.C.Mem.leValue vs))
-            (safecc.C.Mem.byteValues (List.take (safecc.Front.Sem.fltSize k) (List.drop o bs))))
+          Except.map (safecc.Front.Sem.SV.flt k)
+            (safecc.Front.Sem.decodeFlt k (List.take (safecc.Front.Sem.fltSize k) (List.drop o bs))))
         (fun (bs : List safecc.C.MemByte) (t : safecc.C.CType) =>
           Except.ok (safecc.Front.Sem.SV.agg (List.take (safecc.Front.Sem.szOf dm σ.tags t) (List.drop o bs))))
         fun (x : safecc.Front.Sem.SV) (x_1 : safecc.C.CType) => Except.ok (safecc.Front.Sem.SV.int 0)
@@ -4225,7 +4225,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: de3709dc8bd8e784ae621bf1347df86712862105e59b613643b638844ddf4cd1
-body-digest: e732cd16446e2e9848066750909643b0ec4704e9b90ab751c91c77dfd43f6633
+body-digest: b8c87b03af1e7e9c35964facd6fc67536b0724b8ac5687d2f42c2a1629a31d3d
 body-aux: safecc.Front.Sem.FOp.val._sparseCasesOn_3, safecc.Front.Sem.FOp.val.match_1, safecc.Front.Sem.FOp.val.match_3
 type:
     safecc.C.DataModel → safecc.Front.Sem.FOp → Option safecc.Front.Sem.FVal
@@ -4247,11 +4247,12 @@ body:
           Option.some (safecc.Front.Sem.FVal.flt k (safecc.C.Ieee.ofInt (safecc.Front.Sem.fmtOf k) x)))
         (fun (k : safecc.C.FloatKind) (a : Nat) =>
           Option.some (safecc.Front.Sem.fbit (safecc.C.Ieee.nonzero (safecc.Front.Sem.fmtOf k) a)))
-        fun (k : safecc.C.FloatKind) (i : safecc.C.IntKind) (a : Nat) =>
-        safecc.Front.Sem.FOp.val.match_1 (fun (x : Option Int) => Option safecc.Front.Sem.FVal)
-          (safecc.C.Ieee.toInt (safecc.Front.Sem.fmtOf k) a)
-          (fun (x : Int) => ite (dm.inRange i x) (Option.some (safecc.Front.Sem.FVal.int x)) Option.none) fun (_ : Unit) =>
-          Option.none
+        (fun (k : safecc.C.FloatKind) (i : safecc.C.IntKind) (a : Nat) =>
+          safecc.Front.Sem.FOp.val.match_1 (fun (x : Option Int) => Option safecc.Front.Sem.FVal)
+            (safecc.C.Ieee.toInt (safecc.Front.Sem.fmtOf k) a)
+            (fun (x : Int) => ite (dm.inRange i x) (Option.some (safecc.Front.Sem.FVal.int x)) Option.none)
+            fun (_ : Unit) => Option.none)
+        fun (b : Nat) => Option.some (safecc.Front.Sem.FVal.flt safecc.C.FloatKind.longDouble b)
 
 ## safecc.Front.Sem.leave
 kind: def
@@ -4359,36 +4360,13 @@ body:
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: a87d630d8e20a072e78b1e9a59f0008da4e9786d97c987c71a26ffcd44308f68
-body-digest: 6abb4fd33c103b0be20e563742733ed6cd22a5f67a7b0df1b98e026a4913e429
-body-aux: safecc.Front.Sem.fcVal._f, safecc.Front.Sem.fcVal._sparseCasesOn_7, safecc.Front.Sem.fcVal._sparseCasesOn_8, safecc.Front.Sem.fcVal.match_1, safecc.Front.Sem.fcVal.match_3, safecc.Front.Sem.fcVal.match_5, safecc.Front.Sem.fcVal.match_7
+type-digest: 42d96e236ef4b3927bdb0237c18cba53c07edd8658f68528a603c4b67c466bf8
+body-digest: 04e72052f0a7c0991f6160e4e65a0c88605ced511164eb879144d5ee7c104875
 type:
     safecc.C.DataModel → safecc.Front.Ast.Expr → Option safecc.Front.Sem.CstV
 body:
-    fun (dm : safecc.C.DataModel) (x : safecc.Front.Ast.Expr) =>
-      x.brecOn (safecc.Front.Sem.fcVal._f dm) (fun (t : safecc.Front.Ast.GenericAssoc) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.TypeName) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.Spec) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.StructDecl) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.StructDeclarator) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.Enumerator) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.Declarator) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.DirectDecl) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.Param) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.Init) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.InitItem) (f : t.below) => PUnit.unit)
-        (fun (t : safecc.Front.Ast.Designator) (f : t.below) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.GenericAssoc) (f : safecc.Front.Ast.Expr.below_1 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.Expr) (f : safecc.Front.Ast.Expr.below_2 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.InitItem) (f : safecc.Front.Ast.Expr.below_3 t) => PUnit.unit)
-        (fun (t : Option safecc.Front.Ast.TypeName) (f : safecc.Front.Ast.Expr.below_4 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.Spec) (f : safecc.Front.Ast.Expr.below_5 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.StructDecl) (f : safecc.Front.Ast.Expr.below_6 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.Enumerator) (f : safecc.Front.Ast.Expr.below_7 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.StructDeclarator) (f : safecc.Front.Ast.Expr.below_8 t) => PUnit.unit)
-        (fun (t : Option safecc.Front.Ast.Expr) (f : safecc.Front.Ast.Expr.below_9 t) => PUnit.unit)
-        (fun (t : List safecc.Front.Ast.Param) (f : safecc.Front.Ast.Expr.below_10 t) => PUnit.unit)
-        fun (t : List safecc.Front.Ast.Designator) (f : safecc.Front.Ast.Expr.below_11 t) => PUnit.unit
+    fun (dm : safecc.C.DataModel) (e : safecc.Front.Ast.Expr) =>
+      safecc.Front.Sem.fcValG dm Bool.false (fun (x : String) => Option.none) e
 
 ## safecc.Front.Sem.qstore
 kind: def
@@ -4542,7 +4520,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 0ee54353100f5de14e38c1c51f87b8f3c08dae360953dc4606ba7628a664dd44
-body-digest: 90eaf79a34d7e8c6ffb540eb63219dba97df1bba24995960dc26702098ce7b5d
+body-digest: 5911e5297d1f98b5fb01ce767390f9e26b947280f93d2cd58483beb341d23141
 body-aux: safecc.Front.Sem.fpAsg.match_1
 type:
     safecc.C.DataModel →
@@ -4573,7 +4551,7 @@ body:
           (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
             Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
           __x fun (y : safecc.Front.Sem.SV) (m1 : safecc.C.Mem) (fr : safecc.Front.Sem.BFoot) => do
-          let m2 ← safecc.Front.Sem.lift (safecc.Front.Sem.writeInt dm m1 safecc.C.IntKind.ullong ps y.toBits.cast)
+          let m2 ← safecc.Front.Sem.lift (safecc.Front.Sem.stash dm k m1 ps y.toBits)
           let __x ← r1 m2
           safecc.Front.Sem.fpAsg.match_1
               (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
@@ -5400,7 +5378,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 9d893e1ddd1f585aeb15c83c707fc701f3be596e981167e069cb02fc5077482c
-body-digest: 3853425655be598e381ee5cd7afb6c0c5ccac9dae623a54a93e328c7e3e8c7b0
+body-digest: a8f7c7ab527b04dee976d51cde48983e0f29dd7a893cabfe0e3017cda44f66aa
 body-aux: safecc.Front.Sem.linitObjs._f, safecc.Front.Sem.linitObjs.match_1
 type:
     safecc.C.DataModel →
@@ -5747,47 +5725,13 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: fb4b6f2384436c41f7d4c2da777e265380f82ea5ea9e9df394108902063c2a10
-body-digest: dfd89f4482ed5c48bae2b8aad3699ee0cf79d9709485ca1dd2796dd849103018
-body-aux: safecc.Front.Sem.fpStore.match_1, safecc.Front.Sem.fpStore.match_3, safecc.Front.Sem.fpStore.match_5
+body-digest: 643d5f3614b09929a09e232695d99cbb88f5041f43c30943d0e9d2ca508e3acb
 type:
     Nat → safecc.C.Ctx safecc.C.Stmt → safecc.Front.Sem.FpStore
 body:
     fun (fuel : Nat) (ctx : safecc.C.Ctx safecc.C.Stmt) (o : safecc.Front.Sem.FOp) (m : safecc.C.Mem) =>
-      safecc.Front.Sem.fpStore.match_5
-        (fun (x : Option (Prod String (Prod safecc.C.CType (Prod (List safecc.C.CType) (List Int)))))
-            (x_1 : Option safecc.Front.Sem.FVal) =>
-          Option (List safecc.C.Allocation))
-        (safecc.Front.Sem.FOp.callOf ctx.dm o) (safecc.Front.Sem.FOp.val ctx.dm o)
-        (fun (x : Option safecc.Front.Sem.FVal) => Option.some List.nil)
-        (fun (val : Prod String (Prod safecc.C.CType (Prod (List safecc.C.CType) (List Int)))) => Option.none)
-        fun (name : String) (t : safecc.C.CType) (ts : List safecc.C.CType) (args : List Int) (v : safecc.Front.Sem.FVal) =>
-        safecc.Front.Sem.fpStore.match_3 (fun (x : Option safecc.C.Pointer) => Option (List safecc.C.Allocation))
-          (List.lookup (instHAppendOfAppend.hAppend safecc.Front.Elab.Fp.pre name) ctx.funPtrs)
-          (fun (_ : Unit) => Option.none) fun (p : safecc.C.Pointer) =>
-          safecc.Front.Sem.fpStore.match_1
-            (fun (x : Except safecc.C.Stop (Prod safecc.C.Value safecc.C.Mem)) => Option (List safecc.C.Allocation))
-            (safecc.C.Interp.callFun ctx fuel (t.function ts Bool.false) (safecc.C.Value.ptr p)
-              (List.zipWith safecc.Front.Sem.fArg ts args) m)
-            (fun (a : safecc.C.Stop) => Option.none) fun (w : safecc.C.Value) (m' : safecc.C.Mem) =>
-            have as := List.drop m.allocs.length m'.allocs;
-            ite
-              (And (Eq (safecc.Front.Sem.sameVal w (safecc.Front.Sem.FVal.ret t v)) Bool.true)
-                (And (Eq (List.take m.allocs.length m'.allocs) m.allocs)
-                  (And (Eq m'.limit m.limit)
-                    (And (Eq m'.events m.events)
-                      (And (Eq m'.frames m.frames)
-                        (And (Eq m'.floor m.floor)
-                          (Eq
-                            (as.all fun (a : safecc.C.Allocation) =>
-                              (((a.live.not.and (instBEqOfDecidableEq.beq a.kind safecc.C.AllocKind.object)).and
-                                        ((a.size.cast.decLe (ctx.dm.maxValue (safecc.Front.ptrKind ctx.dm))).decide
-                                          (Int.instLEInt.le a.size.cast
-                                            (ctx.dm.maxValue (safecc.Front.ptrKind ctx.dm))))).and
-                                    (((instHAdd.hAdd a.base a.size).decLe m.limit).decide
-                                      (instLENat.le (instHAdd.hAdd a.base a.size) m.limit))).and
-                                (instBEqOfDecidableEq.beq a.bytes.length a.size))
-                            Bool.true)))))))
-              (Option.some as) Option.none
+      Option.map (fun (m' : safecc.C.Mem) => List.drop m.allocs.length m'.allocs)
+        (safecc.Front.Sem.FpRun.run safecc.Front.Sem.FpRun.memOps fuel ctx o m)
 
 ## safecc.Front.Sem.runSource
 kind: def
@@ -6203,14 +6147,15 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 4b60033c14575cb0ec551416662f5fc57b2b6b9d1d5db11b53b6dd4722c2a6b3
+body-digest: 65d03aa9ecef757270bfda5a0537e24f0313966e4f7709a159d399af90a41920
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
-          (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu))))
+          (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
+            (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu)))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

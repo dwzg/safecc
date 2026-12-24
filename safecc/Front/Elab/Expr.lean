@@ -152,7 +152,6 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
         else match prim.type with
           | .ok t => pure { ty := t }
           | .error e => err e : E QType)
-    if base.ty == .float .longDouble then modify fun s => { s with ld := true }
     return { info with ty := { ty := base.ty, const := base.const || const,
                                volatile := base.volatile || volatile } }
 
@@ -638,9 +637,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       | .ok (fk, bits) =>
         match Fp.repr fk with
         | some k => return { e := .intConst k bits, t := .float fk }
-        | none =>
-          modify fun s => { s with ld := true }
-          return { e := ← ldConst bits, t := .float fk }
+        | none => return { e := ldConst bits, t := .float fk }
       | .error e => err e
     | .const _ => err "elaboration: unknown constant"
     | .string (.str k vals) =>
@@ -746,10 +743,12 @@ def elabExpr : Nat → Ast.Expr → E EV
       | _, _ => selectMember v f
     | .postfix dec e =>
       let l ← elabExpr n e
-      assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt } false (!Sem.bfBase e)
+      assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
+        (Sem.formWay e (.const (.int 1 .int))) (!Sem.bfBase e)
     | .prefix dec e =>
       let l ← elabExpr n e
-      assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt } false (!Sem.bfBase e)
+      assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt }
+        (Sem.formWay e (.const (.int 1 .int))) (!Sem.bfBase e)
     | .generic c assocs =>
       -- §6.5.1.1p3: the controlling expression is not evaluated, and neither
       -- are the expressions that are not selected: what they would add to the
@@ -1017,7 +1016,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       let l ← elabExpr n el
       let r ← rval (← elabExpr n er)
       match assignArith op with
-      | some aop => assignOpEV aop false l { r with src := some er } (Sem.stepE el) (!Sem.bfBase el)
+      | some aop => assignOpEV aop false l { r with src := some er } (Sem.formWay el er) (!Sem.bfBase el)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)
@@ -1048,14 +1047,16 @@ def initObject : Nat → CType → Nat → Expr → Ast.Init → E (List Leaf ×
     | .array .., .expr _ => err "an array is initialized with an expression (C17 6.7.9p16)"
     | .composite .., .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
+      let val ← convertTo t { v with src := some x } "initialization"
+      return ([{ off := off, ty := t, lv := lv, val := val, src := some x }], 0)
     | .array .., .list items _ | .composite .., .list items _ =>
       let (ls, rest, used) ← initList n t off lv items true true
       if !rest.isEmpty then err "too many initializers (C17 6.7.9p2)"
       return (ls, used)
     | _, .expr x =>
       let v ← rval (← elabExpr n x)
-      return ([{ off := off, ty := t, lv := lv, val := ← convertTo t { v with src := some x } "initialization" }], 0)
+      let val ← convertTo t { v with src := some x } "initialization"
+      return ([{ off := off, ty := t, lv := lv, val := val, src := some x }], 0)
     | _, .list [.mk [] i'] _ => initObject n t off lv i'   -- a scalar in braces (§6.7.9p11)
     | _, .list .. => err "a scalar is initialized with a list of several initializers (C17 6.7.9p11)"
 

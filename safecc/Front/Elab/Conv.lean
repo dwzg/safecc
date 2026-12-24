@@ -367,23 +367,19 @@ def volPtrLoad (dm : DataModel) (t : CType) (lv : Expr) : Expr :=
 (§6.6p5). A constant of type `long double` is the call that makes it
 from the halves of its encoding (`ldConst`). -/
 def fpCall (name : String) (ret : CType) (ps : List CType) (args : List Expr) : E Expr := do
-  let use (name : String) : E Unit :=
-    modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
   let e : Expr := .call (.function ret ps false) (.funcAddr (Fp.pre ++ name)) args
   match ← cval e with
   | some (.int k v) => return .intConst k v
   | some (.quad b) =>
-    use "mk128"
     return .call (.function (.float .longDouble) [.int .ullong, .int .ullong] false)
       (.funcAddr (Fp.pre ++ "mk128"))
       [.intConst .ullong (b % 2 ^ 64 : Nat), .intConst .ullong (b / 2 ^ 64 : Nat)]
-  | _ =>
-    use name
-    return e
+  | _ => return e
 
 /-- The constant of type `long double` with the encoding `bits`. -/
-def ldConst (bits : Nat) : E Expr :=
-  fpCall "mk128" (.float .longDouble) [.int .ullong, .int .ullong]
+def ldConst (bits : Nat) : Expr :=
+  .call (.function (Fp.coreTy (.float .longDouble)) [.int .ullong, .int .ullong] false)
+    (.funcAddr (Fp.pre ++ "mk128"))
     [.intConst .ullong (bits % 2 ^ 64 : Nat), .intConst .ullong (bits / 2 ^ 64 : Nat)]
 
 /-- Half `i` (0 the low one, 1 the high one) of the encoding of the
@@ -467,14 +463,13 @@ A value of a floating type is, in the core program, the integer of its
 encoding, and an operation on it is a call (`safecc.Front.Elab.Fp`). -/
 
 /-- For a floating type: the size in the names of its functions, its
-letter there, and the type of its values in the calls: the integer type
-of the encoding, or `long double` itself, which the core program has as
-a structure (`Fp.coreTy`). -/
+letter there, and the type of its values in the calls: the type of the core
+program that holds the encoding (`Fp.coreTy`). -/
 def fpInfo (fk : FloatKind) : E (String × String × CType) :=
   match fk with
   | .float => pure ("32", "f", .int .uint)
   | .double => pure ("64", "d", .int .ullong)
-  | .longDouble => pure ("128", "q", .float .longDouble)
+  | .longDouble => pure ("128", "q", Fp.coreTy (.float .longDouble))
 
 /-- A constant that is computed at translation (`Sem.fcVal`, §6.6p2, p8):
 of a floating type, the integer of its encoding. -/
@@ -482,23 +477,23 @@ def cstE : Sem.CstV → E Expr
   | .int k x => return .intConst k x
   | .flt .float b => return .intConst .uint b
   | .flt .double b => return .intConst .ullong b
-  | .flt .longDouble b => ldConst b
+  | .flt .longDouble b => return ldConst b
 
 /-- A call of the function `name` for floating arithmetic
 (`safecc.Front.Elab.Fp`), which works on the encodings. -/
-def fpEmit (name : String) (ret : CType) (ps : List CType) (args : List Expr) : E Expr := do
-  modify fun s => if s.fpUsed.contains name then s else { s with fpUsed := name :: s.fpUsed }
-  return .call (.function (Fp.coreTy ret) (ps.map Fp.coreTy) false) (.funcAddr (Fp.pre ++ name)) args
+def fpEmit (name : String) (ret : CType) (ps : List CType) (args : List Expr) : Expr :=
+  .call (.function (Fp.coreTy ret) (ps.map Fp.coreTy) false) (.funcAddr (Fp.pre ++ name)) args
 
 /-- Whether the conversion of the value `e` of the type `fk` to the integer
 kind `k` is checked: for the safe profile and for the compiler with run-time
 checks, unless `e` is a constant whose integral part the kind has. Where it has
 not, the behaviour is undefined (§6.3.1.4p1). -/
 def fpChecks (fk : FloatKind) (k : IntKind) (e : Expr) : E Bool := do
-  if !(← get).guard || fk == .longDouble then return false
+  if !(← get).guard then return false
   let dm := (← get).dm
   match ← cval e with
   | some (.int _ b) => return !Fp.inLim (Fp.format fk) (dm.isSigned k) (dm.width k) b.toNat
+  | some (.quad b) => return !(Ieee.toInt (Fp.format fk) b).any fun x => decide (dm.inRange k x)
   | _ => return true
 
 /-- The conversion of the value `v` of an arithmetic type to the
@@ -518,29 +513,40 @@ def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
   | .int k, .int _ => return toKind k v
   | .float fk, .int k =>
     let (_, c, R) ← fpInfo fk
-    if dm.isSigned k then fpEmit ("i2" ++ c) R [.int .llong] [toKind .llong v]
-    else fpEmit ("u2" ++ c) R [.int .ullong] [toKind .ullong v]
+    if dm.isSigned k then return fpEmit ("i2" ++ c) R [.int .llong] [toKind .llong v]
+    else return fpEmit ("u2" ++ c) R [.int .ullong] [toKind .ullong v]
   | .int k, .float fk =>
     let (sz, c, R) ← fpInfo fk
     if k == .bool then
-      return .cast tInt dst (← fpEmit ("nz" ++ sz) tInt [R] [v.e])
+      return .cast tInt dst (fpEmit ("nz" ++ sz) tInt [R] [v.e])
     else if (← fpChecks fk k v.e) then
       let (sg, w) := (dm.isSigned k, dm.width k)
+      if fk == .longDouble then
+        -- the value lies between two others that the type has exactly; of a NaN
+        -- neither comparison holds (§6.5.8p6)
+        let x ← tempVar v.t
+        let a : Expr := .load v.t (.var x)
+        let lim (z : Int) : Expr := ldConst (Ieee.ofInt (Fp.format .longDouble) z)
+        let hi := fpEmit "lt128" tInt [R, R] [a, lim (dm.maxValue k + 1)]
+        let lo := fpEmit "gt128" tInt [R, R] [a, lim (dm.minValue k - 1)]
+        let ok : Expr := .binop .div .int (.intConst .int 1) (.logAnd lo hi)
+        let e : EV := if sg || w < 64 then { e := fpEmit "q2i" (.int .llong) [R] [a], t := .int .llong }
+          else { e := fpEmit "q2u" (.int .ullong) [R] [a], t := .int .ullong }
+        return .comma (.assign v.t (.var x) v.e) (.comma ok (toKind k e))
       let lk : IntKind := if sg || w < 64 then .llong else .ullong
       let bk : IntKind := if fk == .float then .uint else .ullong
       let lim (n : Nat) : Expr := .intConst bk n
       let name := c ++ "2" ++ (if lk == .llong then "ic" else "uc")
       let args := [v.e, lim (Fp.limPos (Fp.format fk) sg w), lim (Fp.limNeg (Fp.format fk) sg w)]
-      let e ← fpEmit name (.int lk) [R, .int bk, .int bk] args
-      return toKind k { e, t := .int lk }
+      return toKind k { e := fpEmit name (.int lk) [R, .int bk, .int bk] args, t := .int lk }
     else if dm.isSigned k || dm.width k < 64 then
-      return toKind k { e := ← fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
+      return toKind k { e := fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
     else
-      return toKind k { e := ← fpEmit (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
+      return toKind k { e := fpEmit (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
   | .float a, .float b =>
     let (_, ca, Ra) ← fpInfo a
     let (_, cb, Rb) ← fpInfo b
-    fpEmit (cb ++ "2" ++ ca) Ra [Rb] [v.e]
+    return fpEmit (cb ++ "2" ++ ca) Ra [Rb] [v.e]
   | _, _ => err s!"a value of type {v.t} is not converted to {dst}"
 
 /-- `arithConvC` for an operand whose expression says whether it is a
@@ -555,7 +561,7 @@ def fpTruth (v : EV) : E Expr :=
   match v.t with
   | .float fk => do
     let (sz, _, R) ← fpInfo fk
-    fpEmit ("nz" ++ sz) tInt [R] [v.e]
+    return fpEmit ("nz" ++ sz) tInt [R] [v.e]
   | _ => return v.e
 
 /-- The value of the scalar `v` where it is compared with zero: the
@@ -587,7 +593,7 @@ def fpNegC (v : EV) (c : Option Sem.CstV) : E EV := do
   | some c => return { e := ← cstE c, t := v.t }
   | none =>
   match v.t with
-  | .float .longDouble => return { e := ← fpEmit "neg128" v.t [v.t] [v.e], t := v.t }
+  | .float .longDouble => return { e := fpEmit "neg128" v.t [v.t] [v.e], t := v.t }
   | .float .float => return { e := .binop .bxor .uint v.e (.intConst .uint (2 ^ 31)), t := v.t }
   | .float .double => return { e := .binop .bxor .ullong v.e (.intConst .ullong (2 ^ 63)), t := v.t }
   | _ => err "elaboration: fpNeg"
@@ -929,9 +935,9 @@ def tempMember (v : EV) (f : String) : E EV := do
 (§6.5.2.3p3), as of the result of an assignment, `?:` or a comma: a value,
 read from the object `v` is the value of (`valAddr`) at once, so before
 anything can modify that object. An array member, which is converted to a
-pointer into the value (§6.3.2.1p3), a bit-field, a `volatile` member, one of type
-`long double` and the member of the result of a call are those of a temporary object (`tempMember`), as in the safe
-profile. -/
+pointer into the value (§6.3.2.1p3), a bit-field, a `volatile` member and the
+member of the result of a call are those of a temporary object (`tempMember`),
+as in the safe profile. -/
 def valMember (v : EV) (f : String) : E EV := do
   let a := match v.t with
     | .composite k tag => valAddr k tag v.e
@@ -942,7 +948,7 @@ def valMember (v : EV) (f : String) : E EV := do
     let m ← selectMember { e := .deref a, t := v.t, lv := true } f
     match m.t, m.bits, m.volatile with
     | .int _, none, false | .pointer .., none, false | .composite .., none, false
-    | .float .float, none, false | .float .double, none, false => rval m
+    | .float _, none, false => rval m
     | _, _, _ => tempMember v f
   | none => tempMember v f
 
@@ -1177,7 +1183,7 @@ def fpArith (op : DataModel.ArithOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV
       let (sz, _, R) ← fpInfo fk
       let x ← arithConvC t a ca
       let y ← arithConvC t b cb
-      return { e := ← fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
+      return { e := fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
   | _, _ => err s!"an operator on integers has operands of the types {a.t} and {b.t}"
 
 /-- A comparison of two arithmetic operands, one of them of a floating
@@ -1194,7 +1200,7 @@ def fpCmp (op : DataModel.CmpOp) (a b : EV) (ca cb : Option Sem.CstV) : E EV := 
     let (sz, _, R) ← fpInfo fk
     let x ← arithConvC t a ca
     let y ← arithConvC t b cb
-    return { e := ← fpEmit (Sem.cmpName op ++ sz) tInt [R, R] [x, y], t := tInt }
+    return { e := fpEmit (Sem.cmpName op ++ sz) tInt [R, R] [x, y], t := tInt }
   | _ => err "elaboration: fpCmp"
 
 /-- An arithmetic operator on two arithmetic operands (§6.5.5, §6.5.6):
@@ -1609,48 +1615,69 @@ def volatileUpdate (post : Bool) (l : EV) (stash : Option Expr) (new : EV → E 
         (.comma (← assignEV lv' resV).e resV))) : E Expr)
   return { e := afterPre pre (afterPre stash body), t := l.t }
 
-/-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3), and the
-side effects of `l` are only those of `x++` and `x--` on identifiers
-(`Sem.stepE`), so that its evaluation leaves the elaborator's own objects as
-they are: the value of `r`, converted to the common real type (§6.3.1.8p1),
-is kept in the elaborator's own object (`scratchVar`); then `l` is evaluated,
-once, and its address kept in the object `placeName`, through which the object
-is read and stored, with nothing between the two. Nothing if the value does not
-fit in the elaborator's object, or the unit does not have `placeName`. -/
-def fpStepOp (op : DataModel.ArithOp) (l r : EV) : E (Option EV) := do
+/-- How a value of the floating type `k` is kept in the elaborator's own object
+for it: the expression that stores one, and the one that reads it again. It is
+kept as an integer in `scratchVar` where it fits, and a `long double` in the
+object `wideName`; nothing if the unit does not have that. -/
+def stashF (k : FloatKind) : E (Option ((Expr → Expr) × Expr)) := do
+  match Fp.repr k with
+  | some rk =>
+    let tmp ← scratchVar
+    let ull : CType := .int .ullong
+    let u : Expr := .load ull (.var tmp)
+    return some (fun y => .assign ull (.var tmp) (if rk == .ullong then y else .cast (.int rk) ull y),
+      if rk == .ullong then u else .cast ull (.int rk) u)
+  | none =>
+    match ← lookupId wideName with
+    | some (.var c _ _) => return some (fun y => .assign (.float k) (.var c) y, .load (.float k) (.var c))
+    | _ => return none
+
+/-- The update of the object of type `t` that the core lvalue `lv` designates,
+for `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3): `fk` is the
+common real type (§6.3.1.8p1), and `y` the value of `r` in it. The first
+expression, if any, keeps `y` in the elaborator's own object (`stashF`), and is
+evaluated first; the second reads the object, computes and stores, with no call
+of a function of the source. With `post`, for `++` and `--`, the value is the
+old one (§6.5.2.4p2), which is kept instead when it is read; `y` is then a
+constant. `lv` is evaluated twice. Nothing if the unit has no object for the
+value. -/
+def fpUpdate (op : DataModel.ArithOp) (post : Bool) (fk : FloatKind) (t : CType) (lv y : Expr) :
+    E (Option (Option Expr × Expr)) := do
+  let some (st, rd) ← stashF fk | return none
+  let cur : Expr := .load t lv
+  let v ← (if post then fpArith op { e := .comma (st cur) rd, t := t } { e := y, t := .float fk } none none
+    else fpArith op { e := cur, t := t } { e := rd, t := .float fk } none none : E EV)
+  let x ← convertTo t v "assignment"
+  return some (if post then (none, .comma (.assign t lv x) rd) else (some (st y), .assign t lv x))
+
+/-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3), or `l++` or
+`l--` (`post`), with `l` evaluated once: its address is kept in the object
+`placeName`, through which the object is read and stored (`fpUpdate`). With
+`before`, and for `post`, `l` is evaluated before `r`, and otherwise after its
+value is kept (`Sem.LvWay`). Nothing if the unit does not have the objects. -/
+def fpPlaceOp (op : DataModel.ArithOp) (post before : Bool) (l r : EV) : E (Option EV) := do
   let dm := (← get).dm
   match ← commonType l.t r.t, ← lookupId placeName with
   | .float fk, some (.var place _ _) =>
-    match Fp.repr fk with
-    | some rk =>
-      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
-      let tmp ← scratchVar
-      let ull : CType := .int .ullong
-      let u : Expr := .load ull (.var tmp)
-      let pt : CType := .pointer {} l.t
-      let lv : Expr := .deref (.load pt (.var place))
-      let cur : EV := { e := .load l.t lv, t := l.t }
-      let v ← fpArith op cur { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .float fk } none none
-      let x ← convertTo l.t v "assignment"
-      return some { e := .comma (.assign ull (.var tmp) (if rk == .ullong then y else .cast (.int rk) ull y))
-                      (.comma (.assign pt (.var place) (.addrOf l.e)) (.assign l.t lv x)), t := l.t }
-    | none => return none
+    let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
+    let pt : CType := .pointer {} l.t
+    let some (st, body) ← fpUpdate op post fk l.t (.deref (.load pt (.var place))) y | return none
+    let put : Expr := .assign pt (.var place) (.addrOf l.e)
+    return some { e := if before || post then .comma put (afterPre st body) else afterPre st (.comma put body),
+                  t := l.t }
   | _, _ => return none
 
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
-`l = l op r` with `l` evaluated once. The address of `l` is kept in a
-temporary object if `l` has an effect; otherwise `l` is evaluated twice,
-both times after `r`, with no call of a function of the source in between,
-so that it designates one object. The value of `r`, converted to the common
-real type (§6.3.1.8p1), is kept in the elaborator's own object
-(`scratchVar`), where it fits, or in a temporary one. A function that `r`
-calls does not run between the read and the store. The old value is kept in
-a temporary object for the result of the postfix operators (§6.5.2.4p2),
-whose right operand is a constant. With `step`, the side effects of `l` are
-only those of `x++` and `x--` on identifiers (`Sem.stepE`): then `l` is
-evaluated once after `r`, and its address is kept in the elaborator's object
-for it (`placeName`), if the unit has it. -/
-def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool := false) : E EV := do
+`l = l op r` with `l` evaluated once, and with `post` its old value
+(§6.5.2.4p2), for `l++` and `l--`. `way` says how, by the form of the operands
+(`Sem.formWay`): an `l` without side effects is evaluated twice, both times
+after `r`, with no call of a function of the source in between, so that it
+designates one object; the elaborator does not do so for one with a volatile
+access (`effectFree`). Otherwise the address of `l` is kept in the elaborator's
+object for it (`fpPlaceOp`). Where neither will do, as in the safe profile,
+which does not have these objects, the address and the values are kept in
+temporary ones. -/
+def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWay) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then
     let (stash, r) ← keepRhs r
@@ -1658,8 +1685,18 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool :=
   if l.volatile then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
-  if step && !post then
-    if let some e ← fpStepOp op l r then return e
+  -- not for the safe profile, which does not have the elaborator's objects for
+  -- an address and for a `long double`, nor an assignment to one within an
+  -- operand of a call
+  if !(profile% (← get)) then
+    if way == .twice && effectFree l.e then
+      let dm := (← get).dm
+      let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
+      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
+      if let some (st, body) ← fpUpdate op post fk l.t l.e y then
+        return { e := afterPre st body, t := l.t }
+    else if way != .none then
+      if let some e ← fpPlaceOp op post (way == .before) l r then return e
   -- an lvalue without side effects is evaluated twice, after `r`
   -- (for the safe profile, also one that only checks a pointer, `nullGuard`)
   let (pre, lv) ← (if effectFree l.e then pure (none, l.e)
@@ -1675,30 +1712,24 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool :=
     else do
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
-      match Fp.repr fk with
-      | some rk =>
-        let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
-        let tmp ← scratchVar
-        let ull : CType := .int .ullong
-        let u : Expr := .load ull (.var tmp)
-        let v ← fpArith op cur { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .float fk } none none
-        pure (.comma (.assign ull (.var tmp) (if rk == .ullong then y else .cast (.int rk) ull y))
-          (.assign l.t lv (← convertTo l.t v "assignment")))
+      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal dm))
+      match ← fpUpdate op false fk l.t lv y with
+      | some (st, body) => pure (afterPre st body)
       | none =>
         let (stash, r) ← keepRhs r
         pure (afterPre stash (.assign l.t lv (← new r cur))) : E Expr)
   return { e := afterPre pre body, t := l.t }
 
 /-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,
-§6.5.3.1): `post` gives the value before the assignment; `step` as for
+§6.5.3.1): `post` gives the value before the assignment; `way` as for
 `fpAssignOp`, `place` as for `bitPlace`. -/
-def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (step : Bool := false)
+def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWay := .none)
     (place : Bool := false) : E EV := do
   requireModifiable l
   let dm := (← get).dm
   if isFloat l.t || (isInt l.t && isFloat r.t) then
     -- the right operand of `++` and `--` is the constant 1 (§6.5.3.1p2)
-    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } step
+    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } way
   match l.t with
   | .int lk =>
     if l.bits.isSome then

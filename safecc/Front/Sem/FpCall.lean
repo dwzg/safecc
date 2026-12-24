@@ -65,6 +65,7 @@ def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType 
   | .toInt k i a =>
     if viaSigned dm i then some (fLetter k ++ "2i", .int .llong, [fTy k], [a])
     else some (fLetter k ++ "2u", .int .ullong, [fTy k], [a])
+  | .ldc b => some ("mk128", fTy .longDouble, [.int .ullong, .int .ullong], [(b % 2 ^ 64 : Nat), (b / 2 ^ 64 : Nat)])
 
 /-- The integer `v` as an argument of the type `t`: for a type that is not
 an integer type it is the encoding of a `long double`. -/
@@ -80,6 +81,17 @@ def FVal.ret (t : CType) : FVal → Value
   | .flt k b => fltVal k b
 
 variable {ctx : Ctx Stmt}
+
+/-- Whether two values of the core semantics are the same integer or the
+same bytes: the values of the functions for floating-point arithmetic. -/
+def sameVal : Value → Value → Bool
+  | .int k v, .int k' v' => k == k' && v == v'
+  | .agg bs, .agg bs' => bs == bs'
+  | _, _ => false
+
+theorem sameVal_eq {v w : Value} (h : sameVal v w = true) : v = w := by
+  unfold sameVal at h
+  split at h <;> simp_all
 
 /-- A call of the function `name` in the memory `m` returns `w`, with
 enough fuel, and leaves the allocations `as` behind, dead: objects of a

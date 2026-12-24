@@ -43,30 +43,8 @@ theorem elabSpecs_lbase {st : String → Option (CompositeKind × String)}
     ⟨y, c, c', -, -, hy, hty, rfl⟩ | ⟨tag, -, hen, rfl⟩
   · exact elabSpecs_primTy hp hk h
   · exact elabSpecs_su hsu (ht _ _ _ htg) rfl hk h
-  · exact elabSpecs_td hy (htd _ _ _ hty).1 (htd _ _ _ hty).2.1 h
+  · exact elabSpecs_td hy (htd _ _ _ hty).1 h
   · exact elabSpecs_enumRef hen h
-
-/-- The declaration specifiers of a member declaration of the fragment
-give the type `lmbase` gives, and nothing else (§6.7.2p2, §6.7.2.3p7,
-§6.7.3); of the state, only whether the program names `long double`
-may change (`elabSpecs_float`). -/
-theorem elabSpecs_lmbase {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
-    {t0 : CType} {c0 : Qual} {n : Nat} {s s' : Elab.St} {info : SpecInfo}
-    (hb : lmbase st td specs = some (t0, c0)) (ht : TagsOk st s) (htd : TdOk td s.ids)
-    (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } := by
-  unfold lmbase at hb
-  rcases hl : lbase st td specs with _ | ⟨t1, c1⟩ <;> rw [hl] at hb
-  · simp only at hb
-    rcases hp : primSpecs specs with _ | ⟨ks, c⟩ <;> rw [hp] at hb
-    · cases hb
-    obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.1 hb
-    cases e
-    exact elabSpecs_float hp hk h
-  · cases hb
-    obtain ⟨rfl, rfl⟩ := elabSpecs_lbase hl ht htd h
-    exact ⟨rfl, rfl⟩
 
 theorem stbind_ok {α β : Type} {x : E α} {f : α → E β} {s : Elab.St} {r : β × Elab.St}
     (h : StateT.bind x f s = .ok r) : ∃ a s1, x s = .ok (a, s1) ∧ f a s1 = .ok r := by
@@ -92,7 +70,7 @@ def TdShape (td : String → Option (CType × Qual)) : Prop :=
 /-- The typedef names of the fragment name types of the shape the
 declarators need (§6.7.8p3). -/
 theorem TdOk.shape {td : String → Option (CType × Qual)} {ids : List (List (String × Binding))}
-    (h : TdOk td ids) : TdShape td := fun x t c hx => (h x t c hx).2.2
+    (h : TdOk td ids) : TdShape td := fun x t c hx => (h x t c hx).2
 
 theorem TdShape.none : TdShape (fun _ => none) := fun _ _ _ h => by cases h
 
@@ -136,7 +114,7 @@ theorem lbase_ty {st : String → Option (CompositeKind × String)}
   have hb0 := hb
   rcases lbase_cases hb with ⟨ks, k, -, hk, rfl⟩ | ⟨u, tag, k, core, -, -, -, rfl⟩ |
     ⟨y, c, c', hp, hs, ht, h, rfl⟩ | ⟨tag, -, -, rfl⟩
-  · exact .inl (primTy_type hk).2.2.1
+  · exact .inl (primTy_type hk).2.2
   · exact .inl rfl
   · rcases htd _ _ _ h with h' | h' | ⟨⟨r, ps, rfl⟩, rfl⟩
     · exact .inl h'
@@ -1095,37 +1073,32 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
       rfl
 
 /-- The declaration specifiers of a member declaration name the type `t0`,
-with the qualifiers `c0`: a type of `lbaseP`, or a real floating type
-(`lmbase`, §6.7.2p2). -/
+with the qualifiers `c0`: a type of `lbaseP` or `lbase` (§6.7.2p2). -/
 def MemSpecs (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) (t0 : CType) (c0 : Qual) : Prop :=
-  (∃ ps, lbaseP st td specs ps = some (t0, c0)) ∨ lmbase st td specs = some (t0, c0)
+  (∃ ps, lbaseP st td specs ps = some (t0, c0)) ∨ lbase st td specs = some (t0, c0)
 
 /-- The elaborator on the specifiers of a member declaration: the type they
-name; of the state, only whether the program names `long double` may
-change (`elabSpecs_lmbase`). -/
+name (`elabSpecs_lbase`). -/
 theorem MemSpecs.elab {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {t0 : CType} {c0 : Qual}
     {n : Nat} {s s' : Elab.St} {info : SpecInfo} (hb : MemSpecs st td specs t0 c0)
     (ht : TagsOk st s) (htd : TdOk td s.ids) (h : elabSpecs n specs s = .ok (info, s')) :
-    s' = { s with ld := s'.ld } ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } := by
+    s' = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } := by
   rcases hb with ⟨ps, hb⟩ | hb
   · obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb ht htd h
     exact ⟨rfl, rfl⟩
-  · exact elabSpecs_lmbase hb ht htd h
+  · exact elabSpecs_lbase hb ht htd h
 
 /-- Specifiers name one type. -/
 theorem MemSpecs.unique {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {t0 t1 : CType} {c0 c1 : Qual}
     (h0 : MemSpecs st td specs t0 c0) (h1 : MemSpecs st td specs t1 c1) : t0 = t1 ∧ c0 = c1 := by
   have key : ∀ {t c t' c'}, (∃ ps, lbaseP st td specs ps = some (t, c)) →
-      lmbase st td specs = some (t', c') → t = t' ∧ c = c' := by
+      lbase st td specs = some (t', c') → t = t' ∧ c = c' := by
     rintro t c t' c' ⟨ps, h⟩ h'
-    unfold lmbase at h'
-    rcases lbaseP_cases h with h | ⟨h, hp, -, -⟩ <;> rw [h] at h'
-    · cases h'; exact ⟨rfl, rfl⟩
-    · have : primFloat ["void"] = none := by decide
-      simp [hp, this] at h'
+    rcases lbaseP_cases h with h | ⟨h, -, -, -⟩ <;> rw [h] at h' <;> cases h'
+    exact ⟨rfl, rfl⟩
   rcases h0 with h0 | h0 <;> rcases h1 with h1 | h1
   · obtain ⟨p0, h0⟩ := h0
     obtain ⟨p1, h1⟩ := h1

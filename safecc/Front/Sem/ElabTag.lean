@@ -200,13 +200,6 @@ structure FileTagsP (dm : DataModel) (P : List (CompositeKind × String)) (σ : 
     ∃ j, j < σ.ntag ∧ p.2 = blockTag anonTag j
   nodup : (P.map (·.2)).Nodup
 
-/-- `FileTagsP` does not depend on whether the program names
-`long double` (`Fp.ldDef`). -/
-theorem FileTagsP.withLd {dm : DataModel} {P : List (CompositeKind × String)} {σ : PEnv}
-    {s : Elab.St} (h : FileTagsP dm P σ s) (b : Bool) : FileTagsP dm P σ { s with ld := b } :=
-  ⟨h.tenv, h.flex, h.pos, h.bits, h.bitsOk, h.bitsIn, h.quals, h.scope, h.undef, h.lay,
-    h.complete, h.comps, h.impl, h.stagsIn, h.cnt, h.qdef, h.pshape, h.nodup⟩
-
 theorem FileTags.toP {dm : DataModel} {σ : PEnv} {s : Elab.St} (h : FileTags dm σ s) :
     FileTagsP dm [] σ s :=
   ⟨h.tenv, h.flex, h.pos, h.bits, h.bitsOk, h.bitsIn,
@@ -307,7 +300,7 @@ theorem FileTagsP.openTag {dm : DataModel} {P : List (CompositeKind × String)} 
     {s S0 : Elab.St} {K : CompositeKind} {x c : String} (h : FileTagsP dm P σ s)
     (hfile : s.ids.length ≤ 1) (hx : σ.stags x = none) (hdot : '.' ∉ x.toList)
     (hc : structCore K (some x) s = .ok (c, S0)) :
-    c = x ∧ TagFrameF s S0 ∧ FileTagsP dm ((K, x) :: P) (σ.openTag x K x) S0 ∧
+    c = x ∧ TagFrame s S0 ∧ FileTagsP dm ((K, x) :: P) (σ.openTag x K x) S0 ∧
       S0.memberQuals = s.memberQuals ∧
       (∀ k' f, s.memberQuals.lookup (k', x, f) = none) ∧ (∀ k' f, σ.cq k' x f = {}) ∧
       (∀ k', σ.tags.find? k' x = none) := by
@@ -380,7 +373,7 @@ theorem FileTagsP.openTag {dm : DataModel} {P : List (CompositeKind × String)} 
 theorem FileTagsP.openAnon {dm : DataModel} {P : List (CompositeKind × String)} {σ : PEnv}
     {s S0 : Elab.St} {K : CompositeKind} {c : String} (h : FileTagsP dm P σ s)
     (hc : structCore K none s = .ok (c, S0)) :
-    c = blockTag anonTag σ.ntag ∧ TagFrameF s S0 ∧
+    c = blockTag anonTag σ.ntag ∧ TagFrame s S0 ∧
       FileTagsP dm ((K, c) :: P) ({ σ with ntag := σ.ntag + 1 }.openTag anonTag K c) S0 ∧
       S0.memberQuals = s.memberQuals ∧
       (∀ k' f, s.memberQuals.lookup (k', c, f) = none) ∧ (∀ k' f, σ.cq k' c f = {}) ∧
@@ -770,7 +763,7 @@ def NestOk (dm : DataModel) (P : List (CompositeKind × String)) (σ σ1 : PEnv)
     (s s' : Elab.St) (u : Bool) (tag : Option String) (t : CType) : Prop :=
   ∃ c, t = .composite (if u then .union else .struct) c ∧
     σ1.stags (tagOf tag) = some ((if u then .union else .struct), c) ∧
-    FileTagsP dm P σ1 s' ∧ TagFrameF s s' ∧ TExt σ.tags σ1.tags ∧ σ.ntag ≤ σ1.ntag ∧
+    FileTagsP dm P σ1 s' ∧ TagFrame s s' ∧ TExt σ.tags σ1.tags ∧ σ.ntag ≤ σ1.ntag ∧
     ∀ q ∈ P, (∀ k, σ1.tags.find? k q.2 = σ.tags.find? k q.2) ∧
       (∀ k f, σ1.cq k q.2 f = σ.cq k q.2 f) ∧
       (∀ k f, s'.memberQuals.lookup (k, q.2, f) = s.memberQuals.lookup (k, q.2, f))
@@ -797,7 +790,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
   intro P σ σ1 s s' u tag members t h hdm hfile htd0 hic0 hd he
   have key : ∀ (y c : String) (σ0 : PEnv) (S0 : Elab.St) (σL : PEnv) (ms : List LMem),
       structCore (if u then .union else .struct) tag s = .ok (c, S0) →
-      FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σ0 S0 → TagFrameF s S0 →
+      FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σ0 S0 → TagFrame s S0 →
       σ.ntag ≤ σ0.ntag → S0.memberQuals = s.memberQuals →
       σ0.tags = σ.tags → σ0.cq = σ.cq →
       (∀ k' f, S0.memberQuals.lookup (k', c, f) = none) → (∀ k' f, σ0.cq k' c f = {}) →
@@ -827,7 +820,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           lpack dm σL.tags u {} pms = some q ∧
           b = (q.ms, L, q.cur, q.bitpos, q.start, q.runs, q.bfs, [], q.align,
             q.flex.map (fun (x, t, c) => (x, t, c.const, c.volatile)), if q.flex.isSome then q.falign else 1) ∧
-          FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk sx ∧ TagFrameF s sx ∧
+          FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk sx ∧ TagFrame s sx ∧
           TExt σ0.tags σk.tags ∧ σ0.ntag ≤ σk.ntag ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k,
             σk.tags.find? k q.2 = σ0.tags.find? k q.2) ∧
@@ -886,7 +879,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         hF.tagsOk (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) (by rw [hT.dm, hdm]) hF.tenv hmal h5'
       have U : info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } ∧
           FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s5 ∧
-          TagFrameF sx s5 ∧ TExt σk.tags σk1.tags ∧ σk.ntag ≤ σk1.ntag ∧
+          TagFrame sx s5 ∧ TExt σk.tags σk1.tags ∧ σk.ntag ≤ σk1.ntag ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k,
             σk1.tags.find? k q.2 = σk.tags.find? k q.2) ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k f,
@@ -898,7 +891,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           obtain ⟨rfl, -⟩ := e
           obtain ⟨hs5, rfl⟩ := hb.elab hF.tagsOk htdk h5
           rw [hs5]
-          exact ⟨rfl, hF.withLd _, rfl, TExt.refl _, Nat.le_refl _, fun _ _ _ => rfl,
+          exact ⟨rfl, hF, rfl, TExt.refl _, Nat.le_refl _, fun _ _ _ => rfl,
             fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩
         · simp only [Ast.StructDecl.field.injEq] at e'
           obtain ⟨rfl, -⟩ := e'
@@ -915,7 +908,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           have : lbase σk1.stags σk1.tds (pr ++ [.suRef u' (tagOf x')]) =
               some (.composite (if u' then .union else .struct) c', { const := !pr.isEmpty }) := by
             rcases hpr with rfl | rfl <;> simp [lbase, primSpecs, suSpecs, qualSpecs, qualOf, hsx]
-          obtain ⟨rfl, rfl⟩ := hb.unique (.inr (lmbase_of_lbase this))
+          obtain ⟨rfl, rfl⟩ := hb.unique (.inr this)
           exact ⟨rfl, hF', hfr, hX', hN', fun q hq k => (hP' q hq).1 k,
             fun q hq k f => (hP' q hq).2.1 k f, fun q hq k f => (hP' q hq).2.2 k f⟩
       obtain ⟨rfl, hF5, hT5, hX5, hN5, G1, G2, G4⟩ := U
@@ -925,11 +918,11 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       have hO5 : OwnQ s5.memberQuals (if u then .union else .struct) c pms q.cqs := fun k f => by
         rw [G4 _ List.mem_cons_self k f]; exact OQ k f
       have fin : ∀ (s6 : Elab.St) (m' : LMem) (cs : List String), FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
-          TagFrameF s5 s6 ∧
+          TagFrame s5 s6 ∧
           (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
           OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [m']) cs →
           FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
-          TagFrameF s s6 ∧ TExt σ0.tags σk1.tags ∧ σ0.ntag ≤ σk1.ntag ∧
+          TagFrame s s6 ∧ TExt σ0.tags σk1.tags ∧ σ0.ntag ≤ σk1.ntag ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k,
             σk1.tags.find? k q.2 = σ0.tags.find? k q.2) ∧
           (∀ q ∈ ((if u then CompositeKind.union else .struct), c) :: P, ∀ k f,
@@ -947,7 +940,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1
             { s5 with memberQuals := ns.map (fun x =>
               (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals } ∧
-          TagFrameF s5 { s5 with memberQuals := ns.map (fun x =>
+          TagFrame s5 { s5 with memberQuals := ns.map (fun x =>
               (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals } ∧
           (∀ q ∈ P, ∀ k f, (ns.map (fun x =>
               (((if u then CompositeKind.union else .struct), c, x), true, false)) ++
@@ -989,7 +982,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨al, hsa, hsz⟩ := memTy_size hs _ hF5.pos ty hot
         have hsaL := sizeAlign_ext hXL _ hsa
         split at h7
-        · simp [memTy, objTy, fltTy, incPtr] at hot
+        · simp [memTy, objTy, incPtr] at hot
         obtain ⟨b4, s9, h9, h7⟩ := stbind_ok h7
         rw [isComplete_eq] at h9
         simp only [Except.ok.injEq, Prod.mk.injEq] at h9
@@ -1010,7 +1003,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         have finT : (cq.const || cq.volatile) = true → ∀ s6 : Elab.St, s6 = { s5 with memberQuals :=
             (((if u then CompositeKind.union else .struct), c, y'), cq.const, cq.volatile) :: s5.memberQuals } →
             FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
-            TagFrameF s5 s6 ∧
+            TagFrame s5 s6 ∧
             (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
             OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty cq a]) q.cqs := by
           rintro hcq s6 rfl
@@ -1024,7 +1017,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           simp only [List.lookup_cons, this]
         have finF : (cq.const || cq.volatile) = false → ∀ s6 : Elab.St, s6 = s5 →
             FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
-            TagFrameF s5 s6 ∧
+            TagFrame s5 s6 ∧
             (∀ q ∈ P, ∀ k f, s6.memberQuals.lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
             OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty cq a]) q.cqs := by
           rintro hcq s6 rfl
@@ -1144,7 +1137,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        obtain ⟨rfl, rfl⟩ := hb.unique (.inr (lmbase_of_lbase hb'))
+        obtain ⟨rfl, rfl⟩ := hb.unique (.inr hb')
         cases u
         case true =>
           simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
@@ -1293,7 +1286,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨sa, ra, ka, ca, e, hsu, hra, hba, rfl, ha⟩ := lfield_anon hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
-        obtain ⟨rfl, rfl⟩ := hb.unique (.inr (lmbase_of_lbase hba))
+        obtain ⟨rfl, rfl⟩ := hb.unique (.inr hba)
         simp only [List.isEmpty_nil, ↓reduceIte] at hf
         rw [lalign_any (by intro x hx; cases x <;> first | rfl | cases hx) hmal] at hf
         have hss : ∃ pr u' mem', SuPre pr ∧ ss = pr ++ [.su u' none mem'] := by
@@ -1412,7 +1405,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         s2.memberQuals = sL.memberQuals →
         s2.flex = flexEntry dm σL.tags (if u then .union else .struct) c p ++ sL.flex →
         s2.coreTags = sL.coreTags →
-        s2.tagNext = sL.tagNext → s2.tagCount = sL.tagCount → TagFrameF sL s2 →
+        s2.tagNext = sL.tagNext → s2.tagCount = sL.tagCount → TagFrame sL s2 →
         (∃ f1, s2.tags = [f1] ∧ f1.lookup y = some (tagInfoOf ((if u then .union else .struct), c)) ∧
           ∀ z, z ≠ y → f1.lookup z = f0.lookup z) →
         NestOk dm P σ { σL with
@@ -1574,7 +1567,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         h.scope, h.undef, h.lay, h.complete, h.comps, h.impl, fun y k c' hy => (h.stagsIn y k c' hy).imp_right
           fun h => .inr (h.resolve_left (by simp)), h.cnt, h.qdef,
         fun p hp => by rw [List.mem_singleton.1 hp]; exact .inl ⟨hdot, hstx⟩, by simp⟩
-      (TagFrameF.refl _) (Nat.le_refl _) rfl rfl rfl (fun k' f => (hq0 k' f).1)
+      (TagFrame.refl _) (Nat.le_refl _) rfl rfl rfl (fun k' f => (hq0 k' f).1)
       (fun k' f => (hq0 k' f).2) hn (.inl ⟨rfl, hdot, rfl⟩) hf hdc rfl
   cases tag with
   | some x =>

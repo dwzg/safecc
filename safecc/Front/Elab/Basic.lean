@@ -225,12 +225,6 @@ structure St where
   more than seven named ones; with fewer, the parameter is an identifier
   in scope (`argsName`). -/
   va : Option (Ident × CType × Nat) := none
-  /-- The functions for floating arithmetic that the program calls
-  (`Fp.helpers`). -/
-  fpUsed : List String := []
-  /-- Whether the type `long double` occurs: the core program then has
-  the structure that holds its values (`Fp.ldDef`). -/
-  ld : Bool := false
   /-- The objects of the function being elaborated that are declared with
   `register` (§6.7.1p6), by their names in the core program: `&` takes
   no address of them (§6.5.3.2p1). -/
@@ -275,6 +269,12 @@ def err {α : Type} (msg : String) : E α := do
 
 def lookupId (x : String) : E (Option Binding) := do
   return (← get).ids.findSome? (·.lookup x)
+
+/-- The enumeration constants in scope (§6.4.4.3p2), with their values. -/
+def St.ecs (s : St) (x : String) : Option Int :=
+  match (s.ids.findSome? (·.lookup x) : Option Binding) with
+  | some (.enumConst v) => some v
+  | _ => none
 
 def lookupTag (x : String) : E (Option TagInfo) := do
   return (← get).tags.findSome? (·.lookup x)
@@ -434,6 +434,14 @@ other. It is a pointer to `void` with static storage duration, which
 `Ast.placeDecls` declares in a unit that has such an assignment. It starts
 with a `.`, so no identifier of the source is that name (§6.4.2.1p1). -/
 def placeName : String := ".place"
+
+/-- The name of the implementation's object that keeps a value of type
+`long double`, which does not fit in the one of `scratchName`, while an
+assignment `E1 op= E2` evaluates `E1` (§6.5.16.2p3), and the old value of `E++`
+(§6.5.2.4p2). `Ast.wideDecls` declares it, with static storage duration, in a
+unit that has such an operator and names the type. No identifier of the source
+is that name (§6.4.2.1p1). -/
+def wideName : String := ".wide"
 
 /-- What the names of the objects of compound literals start with
 (`litName`). -/

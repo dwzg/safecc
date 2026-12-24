@@ -106,7 +106,7 @@ theorem toOption_map_some {α β : Type} {e : Except UB α} {f : α → β} {p :
 value `x` is a value of type `k` (`qty`) that evaluates (`qrun`), in every
 memory, to `x`, without changing the memory or modifying an object
 (§6.6p2). -/
-theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e = some (k, x) →
+theorem iceVal_run (hs : PSane dm) : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e = some (k, x) →
     qty dm σ e = some (.rv (.int k)) ∧ IceRun (fun m => qrun dm σ m e) x
   | .const (.int v k'), k, x, h => by
     simp only [iceVal, iceValS] at h
@@ -133,13 +133,13 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       refine ⟨by simp [qty, *], fun m => ⟨{}, rfl, by simp [qrun, hr, hσ, pure, Except.pure]⟩⟩
   | .paren e, k, x, h => by
     simp only [iceVal, iceValS] at h
-    obtain ⟨h1, h2⟩ := iceVal_run e h
+    obtain ⟨h1, h2⟩ := iceVal_run hs e h
     exact ⟨by simp [qty, h1], fun m => by simpa [qrun] using h2 m⟩
   | .unary op e, k, x, h => by
     simp only [iceVal, iceValS] at h
     rcases he : iceValS dm σ (fun _ => none) (fun _ => none) e with _ | ⟨k0, x0⟩ <;> rw [he] at h
     · cases h
-    obtain ⟨q1, r1⟩ := iceVal_run e he
+    obtain ⟨q1, r1⟩ := iceVal_run hs e he
     have r1' := IceRun.convN k0 r1
     have hamp : op ≠ "&" := by rintro rfl; simp at h
     have hst : op ≠ "*" := by rintro rfl; simp at h
@@ -180,14 +180,44 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     simp [h1, h2, h3, h4] at h
   | .cast tn e, k, x, h => by
     simp only [iceVal, iceValS] at h
+    by_cases hfi : iceValS dm σ (fun _ => none) (fun _ => none) e = none ∧ (fltImm dm e).isSome
+    · -- a floating constant
+      obtain ⟨hie, hc⟩ := hfi
+      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.1 hc
+      rcases ht0 : ltyName σ.stags (fun _ => none) tn with _ | t <;> rw [hie, ht0, hc] at h
+      · simp at h
+      cases t <;> simp only [Option.map_none, reduceCtorEq] at h
+      rename_i k1
+      split at h
+      rotate_left
+      · cases h
+      rename_i k2 x1 hcv
+      cases h
+      obtain ⟨sp, fk, b, rfl, -, hnl⟩ := fltImm_flt hc
+      obtain ⟨rfl, hr⟩ := conv_flt_int hs.sane hcv
+      have hf := fltImm_fcVal hc
+      have ht : ltyName σ.stags σ.tds tn = some (.int k2) := ltyName_noTd ht0
+      obtain ⟨h1, -, -, h4, -⟩ := fcVal_run (σ := σ) hs e hf
+      refine ⟨by simp [qty, castCl, ht, h1, Cl.vt, CstV.ty], ?_⟩
+      intro m
+      refine ⟨{}, rfl, ?_⟩
+      show qrun dm σ m (.cast tn e) = _
+      rw [qrun_cast, castRun_flt ht (by rw [h1]; rfl) rfl]
+      exact (fpConv_const hs (noStore_fpAt (.ofRun σ) hf) (fun _ => by simp) rfl
+        (qnum_of (qval_rv h1 (h4 m)) (CstV.sv_num _)) hcv).1
+    replace hfi : iceValS dm σ (fun _ => none) (fun _ => none) e = none → fltImm dm e = none := by
+      intro hn
+      cases hc : fltImm dm e with
+      | none => rfl
+      | some c => exact absurd ⟨hn, by rw [hc]; rfl⟩ hfi
     rcases he : iceValS dm σ (fun _ => none) (fun _ => none) e with _ | ⟨k0, x0⟩ <;>
       rcases ht0 : ltyName σ.stags (fun _ => none) tn with _ | t <;>
-      rw [he, ht0] at h <;> try simp at h
+      (try rw [hfi he] at h) <;> rw [he, ht0] at h <;> try simp at h
     cases t <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
     rename_i k1
     obtain ⟨rfl, rfl⟩ := h
     have ht : ltyName σ.stags σ.tds tn = some (.int k1) := ltyName_noTd ht0
-    obtain ⟨q1, r1⟩ := iceVal_run e he
+    obtain ⟨q1, r1⟩ := iceVal_run hs e he
     refine ⟨by simp [qty, castCl, ht, q1, Cl.vt], ?_⟩
     have ht' : ltyName (σ.fpAt dm e).stags (σ.fpAt dm e).tds tn = some (.int k1) := ht
     simp only [qrun, castRun, ht', q1, Option.map_some, Cl.vt]
@@ -196,8 +226,8 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     simp only [iceVal, iceValS] at h
     rcases hea : iceValS dm σ (fun _ => none) (fun _ => none) a with _ | ⟨ka, xa⟩ <;> rcases heb : iceValS dm σ (fun _ => none) (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
       rw [hea, heb] at h <;> simp only [reduceCtorEq] at h
-    obtain ⟨qa, ra⟩ := iceVal_run a hea
-    obtain ⟨qb, rb⟩ := iceVal_run b heb
+    obtain ⟨qa, ra⟩ := iceVal_run hs a hea
+    obtain ⟨qb, rb⟩ := iceVal_run hs b heb
     have ra' := IceRun.convN ka ra
     have rb' := IceRun.convN kb rb
     cases op
@@ -264,9 +294,9 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
       rcases heb : iceValS dm σ (fun _ => none) (fun _ => none) b with _ | ⟨kb, xb⟩ <;>
       rw [hec, hea, heb] at h <;> simp only [reduceCtorEq, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨qc, rc⟩ := iceVal_run c hec
-    obtain ⟨qa, ra⟩ := iceVal_run a hea
-    obtain ⟨qb, rb⟩ := iceVal_run b heb
+    obtain ⟨qc, rc⟩ := iceVal_run hs c hec
+    obtain ⟨qa, ra⟩ := iceVal_run hs a hea
+    obtain ⟨qb, rb⟩ := iceVal_run hs b heb
     have hq : qty dm σ (.cond c a b) = some (.rv (.int (dm.commonKind ka kb))) := by
       simp [qty, qa, qb, qc, Cl.vt, condTy]
     refine ⟨hq, fun m => ?_⟩
@@ -307,7 +337,7 @@ theorem iceVal_run : ∀ (e : Ast.Expr) {k : IntKind} {x : Int}, iceVal dm σ e 
     obtain ⟨z, hz, hz'⟩ := Option.map_eq_some_iff.1 h
     simp only [Prod.mk.injEq] at hz'
     obtain ⟨rfl, rfl⟩ := hz'
-    obtain ⟨q1, -⟩ := iceVal_run e he
+    obtain ⟨q1, -⟩ := iceVal_run hs e he
     have hz2 : szVal dm σ.tags false (.int k0) = some z := szVal_ext (TExt.nil _) hz
     have hb : bfExpr e = false := by
       cases hb : bfExpr e
@@ -370,7 +400,7 @@ theorem elab_iceVal (hs : PSane dm) (hc : ctx.dm = dm) {m0 : Mem} (hm : Small dm
     (he : elabExpr n e s = .ok (v, s')) :
     PKeeps s s' ∧ v.t = .int k ∧ v.lv = false ∧ v.fn = false ∧ v.nullVoid = false ∧
       ∃ N, ∀ f, N ≤ f → evalRv ctx env f v.e m0 = .ok (.int k x, m0) := by
-  obtain ⟨hq, hr⟩ := iceVal_run e hi
+  obtain ⟨hq, hr⟩ := iceVal_run hs e hi
   obtain ⟨hk, hf, hl, hnv, ht, hQ⟩ := (elab_peff hs hc e n ha hq he).resolve_right
     fun h => by
       rcases h with h | h

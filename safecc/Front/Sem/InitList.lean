@@ -101,6 +101,24 @@ def lzero : CType → SV
   | .float k => .flt k 0
   | _ => .int 0
 
+/-- The evaluation of the zero of a scalar type (`lzero`), where `st` is the
+storage of the operations: the implementation may use some for a constant of
+type `long double` (`FOp.ldc`). -/
+def lzeroRun (st : FpStore) (t : CType) (m : Mem) : Except Err (SV × Mem × BFoot) :=
+  match t with
+  | .float .longDouble => do
+    let (w, m1) ← runOp dm st (.ldc 0) m
+    pure (w, m1, {})
+  | t => .ok (lzero t, m, {})
+
+theorem lzeroRun_nld {st : FpStore} {t : CType} (h : t ≠ .float .longDouble) :
+    lzeroRun dm st t = fun m => .ok (lzero t, m, {}) := by
+  funext m
+  unfold lzeroRun
+  split
+  · exact absurd rfl h
+  · rfl
+
 /-! ### Initializer lists (§6.7.9p17–p21) -/
 
 /-- A step from an object to one of its subobjects: element `i` of an
@@ -600,7 +618,7 @@ def compTy : CType → Bool
 def lzeros (σ : PEnv) (p : Pointer) : List (Nat × CType × List LStep) → Mem → Except Err Mem
   | [], m => .ok m
   | (_, t, path) :: zs, m => do
-    let m ← lstore dm σ m t (lat dm σ p path) fun m => .ok (lzero t, m, {})
+    let m ← lstore dm σ m t (lat dm σ p path) (lzeroRun dm σ.fst t)
     lzeros σ p zs m
 
 /-- How deep an initializer may nest: a limit of the implementation
