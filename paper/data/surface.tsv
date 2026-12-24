@@ -303,6 +303,10 @@ tests/Run/scopes.c	rv32	outside	0	-	-
 tests/Run/scopes.c	rv64	outside	0	-	-
 tests/Run/strings.c	rv32	ok	1	176	176
 tests/Run/strings.c	rv64	ok	0	176	176
+tests/Run/struct_copies.c	rv32	outside	3	-	-
+tests/Run/struct_copies.c	rv64	outside	3	-	-
+tests/Run/struct_no_value.c	rv32	ok	0	0	0
+tests/Run/struct_no_value.c	rv64	ok	0	0	0
 tests/Run/structs.c	rv32	ok	0	182	182
 tests/Run/structs.c	rv64	ok	0	182	182
 tests/Run/tentative.c	rv32	outside	0	-	-
@@ -439,6 +443,8 @@ tests/Run/ub/va_arg_none.c	rv32	ok	0	undefined behaviour: arithNoObject (C17 6.5
 tests/Run/ub/va_arg_none.c	rv64	ok	0	undefined behaviour: arithNoObject (C17 6.5.6p8)	undefined behaviour
 tests/Run/ub/va_arg_type.c	rv32	known	0	5	undefined behaviour
 tests/Run/ub/va_arg_type.c	rv64	ok	0	undefined behaviour: uninitialized (C17 6.3.2.1p2)	undefined behaviour
+tests/Run/unassigned_paths.c	rv32	ok	0	0	0
+tests/Run/unassigned_paths.c	rv64	ok	0	0	0
 tests/Run/value_member.c	rv32	outside	0	-	-
 tests/Run/value_member.c	rv64	outside	0	-	-
 tests/Run/value_member_order.c	rv32	outside	0	-	-
@@ -477,6 +483,8 @@ tests/Surface/apart/alias_short.c	rv32	known	0	0	undefined behaviour
 tests/Surface/apart/alias_short.c	rv64	known	0	0	undefined behaviour
 tests/Surface/apart/bitfields_one_byte.c	rv32	known	0	undefined behaviour: unsequenced (C17 6.5p2)	0
 tests/Surface/apart/bitfields_one_byte.c	rv64	known	0	undefined behaviour: unsequenced (C17 6.5p2)	0
+tests/Surface/apart/cond_no_value.c	rv32	known	1	undefined behaviour: missingReturn (C17 6.9.1p12)	0
+tests/Surface/apart/cond_no_value.c	rv64	known	0	undefined behaviour: missingReturn (C17 6.9.1p12)	0
 tests/Surface/apart/const_auto.c	rv32	known	0	0	undefined behaviour
 tests/Surface/apart/const_auto.c	rv64	known	0	0	undefined behaviour
 tests/Surface/apart/init_assigns.c	rv32	known	0	undefined behaviour: unsequenced (C17 6.5p2)	0
