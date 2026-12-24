@@ -351,7 +351,7 @@ theorem holds_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : A
   cases ha0
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
   exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal, hd⟩,
-    Upd.set ha bs⟩
+    Upd.set ha bs (hbs.trans hbl.symm)⟩
 
 theorem holdsR_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : AllocId}
     {p : Pointer} {a : Allocation} {bs : List MemByte} (h : HoldsR dm m k b id p)
@@ -364,7 +364,7 @@ theorem holdsR_set {dm : DataModel} {m : Mem} {k : IntKind} {b b' : Bool} {id : 
   cases ha0
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
   exact ⟨⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hs, hbs, hal, hd⟩,
-    Upd.set ha bs⟩
+    Upd.set ha bs (hbs.trans hbl.symm)⟩
 
 /-- What a store that succeeded did (`Mem.storeBytes`). -/
 theorem storeBytes_inv {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}

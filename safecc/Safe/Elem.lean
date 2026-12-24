@@ -192,7 +192,7 @@ theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.s
   cases ha0
   obtain ⟨b1, -, -⟩ := hl.bounds hw hS
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, Upd.set ha _⟩
+  refine ⟨?_, Upd.set ha _ (Mem.writeAt_length _ _ _ (by omega))⟩
   refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
@@ -390,7 +390,7 @@ theorem uninitAt_agg {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p 
         { m with allocs := m.allocs.set id { a with bytes := staleBytes T S } } :=
     ⟨⟨_, S, A, List.getElem?_set_self hid, rfl, hl, hk, fun _ => hro, hok, hS, hs,
         hsl, hal, hlim, nofun⟩,
-      Upd.set ha _⟩
+      Upd.set ha _ (hsl.trans hbl.symm)⟩
   refine ⟨_, ?_, key.1, key.2⟩
   simp [uninitAt, sizeAlignOf, hS, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
@@ -613,7 +613,7 @@ theorem storeVal_ptr {m : Mem} {id : AllocId} {p qv : Pointer} (q : Quals) (U : 
   refine ⟨{ m with allocs := m.allocs.set id { a with bytes := bs } }, ?_,
     ⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
     ⟨{ a with bytes := bs }, by simp [hid], hbse, hlt⟩,
-    Upd.set ha bs⟩
+    Upd.set ha bs (hbs.trans hbl.symm)⟩
   simp [storeVal, sizeAlignOf, sizeAlign, ← hbse, hst, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
@@ -636,7 +636,7 @@ theorem uninitAt_ptr {m : Mem} {id : AllocId} {p : Pointer} (q : Quals) (U : CTy
     rfl
   refine ⟨_, ?_, ⟨{ a with bytes := staleBytes (.pointer q U) ctx.dm.sizeofPointer },
     by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
-    Upd.set ha (staleBytes (.pointer q U) ctx.dm.sizeofPointer)⟩
+    Upd.set ha _ (hbs.trans hbl.symm)⟩
   simp [uninitAt, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
@@ -828,7 +828,7 @@ theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.si
   obtain ⟨hwU, s', al', hU', hle, -, -⟩ := hs.bounds hw hS
   have hss : s = s' := congrArg Prod.fst (Option.some.inj (hU.symm.trans hU'))
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, Upd.set ha _⟩
+  refine ⟨?_, Upd.set ha _ (Mem.writeAt_length _ _ _ (by omega))⟩
   refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
@@ -1314,9 +1314,7 @@ theorem frozen_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {
     cases h
   obtain ⟨⟨-, hh⟩, hx⟩ := (Slot.obj_iffx hnp).1 h2
   obtain ⟨a, ha, hd⟩ := hx.1 hfz
-  have hname : w.name = c := by
-    have := List.find?_some hf
-    simpa using this
+  have hname : w.name = c := Scope.find_name hf
   rw [hname] at hd
   have hty : w.ty = .int w.kind := by simp only [Var.ty, hagg]
   rw [hty] at hh

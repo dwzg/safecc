@@ -266,6 +266,18 @@ def Ty.isInt : Ty → Bool
   | .int _ => true
   | _ => false
 
+/-- A subobject an lvalue of the profile designates (§6.5.2.1p2,
+§6.5.2.3p3): the name of the object it is in and the type of that object,
+its own type, and its offset in the object where the check knows it. -/
+structure Place where
+  root : Ident
+  ty : CType
+  sub : CType
+  off : Option Nat
+  deriving DecidableEq, Repr, Inhabited
+
+instance : DecidableEq (Bool × Bool × Option (Option Place)) := inferInstance
+
 /-- An object in scope: its name; its integer type, or for an aggregate
 its type (`agg`: an array, §6.2.5p20, or a structure, §6.7.2.1); whether
 it has been assigned on every path to this point (§6.3.2.1p2); whether it
@@ -311,14 +323,23 @@ structure Var where
   that object (§6.5.3.2p4), and the check takes it as that object by its
   name (`Scope.target`). -/
   tgt : Option (Ident × Nat) := none
+  /-- The object is the elaborator's, for the address of an lvalue that is
+  evaluated once (§6.5.16p3, `.place`), and no object of the program: a
+  static object of type `void *` that has no initialiser. `some none`: it
+  holds nothing the check knows. `some (some r)`: it holds the address of
+  the subobject `r`, in the rest `e` of the expression `(P = l, e)` that
+  assigned it (`chkRv`). No name finds such an entry (`Scope.find`), so
+  no other rule reads or assigns the object. -/
+  adr : Option (Option Place) := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a scope says of an object besides its type, and what no path
 changes: whether the program may assign it, and what `__counted_by` says
 of it, and the value of a count where the check knows it, and whether it
-is an out-parameter or a pointer to a function. -/
-def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool :=
-  (v.ro, v.fix, v.cnt, v.val, v.out, v.fn)
+is an out-parameter or a pointer to a function, or the elaborator's object
+for an address, with what that holds. -/
+def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool × Option (Option Place) :=
+  (v.ro, v.fix, v.cnt, v.val, v.out, v.fn, v.adr)
 
 /-- Why the program may not assign the object, for a message. -/
 def Var.roWhy (v : Var) : String :=
@@ -416,15 +437,31 @@ def isStruct : CType → Bool
   | _ => false
 
 /-- The object the name `x` denotes (§6.2.1p4: the innermost
-declaration). -/
-def Scope.find (Γ : Scope) (x : Ident) : Option Var := List.find? (fun v => v.name == x) Γ
+declaration), but for the elaborator's object for an address (`Var.adr`),
+which is no object of the program. -/
+def Scope.find : Scope → Ident → Option Var
+  | [], _ => none
+  | v :: Γ, x => if v.name == x then (if v.adr.isNone then some v else none) else Scope.find Γ x
+
+/-- What the object the name `x` denotes holds, if it is the elaborator's
+object for an address (`Var.adr`). -/
+def Scope.findAdr : Scope → Ident → Option (Option Place)
+  | [], _ => none
+  | v :: Γ, x => if v.name == x then v.adr else Scope.findAdr Γ x
+
+/-- The elaborator's object `x` for an address (`Var.adr`) now holds the
+address of the subobject `h`, or nothing the check knows. -/
+def Scope.setAdr : Scope → Ident → Option Place → Scope
+  | [], _, _ => []
+  | v :: Γ, x, h => if v.name == x then { v with adr := some h } :: Γ else v :: Scope.setAdr Γ x h
 
 /-- The position of the entry `x` denotes, counted from the outermost
 entry of the scope: it stays while the entry is in scope, whatever is
 declared inside it. -/
 def Scope.pos : Scope → Ident → Option Nat
   | [], _ => none
-  | v :: Γ, x => if v.name == x then some Γ.length else Scope.pos Γ x
+  | v :: Γ, x =>
+    if v.name == x then (if v.adr.isNone then some Γ.length else none) else Scope.pos Γ x
 
 /-- The object of pointer type `p` now holds the address of the object at
 `a` (`Var.tgt`), and nothing else reads it. -/
@@ -432,6 +469,13 @@ def Scope.point : Scope → Ident → Ident × Nat → Scope
   | [], _, _ => []
   | v :: Γ, p, a => if v.name == p then { v with init := false, tgt := some a } :: Γ
     else v :: Scope.point Γ p a
+
+/-- Whether the check knows of no address that an object of the elaborator
+(`Var.adr`) holds. -/
+def Scope.noAdr (Γ : Scope) : Bool :=
+  Γ.all fun v => match v.adr with
+    | some (some _) => false
+    | _ => true
 
 /-- The object the pointer `p` points to (`Var.tgt`), where its name
 still denotes it: `*p` is that object. -/
@@ -779,16 +823,6 @@ def namedFree : Stmt → Bool
 `case` labels and its `default` label. -/
 def switchLabels (s : Stmt) : List Label :=
   s.caseLabels.map .caseOf ++ (if s.hasLabel .defaultCase then [.defaultCase] else [])
-
-/-- A subobject an lvalue of the profile designates (§6.5.2.1p2,
-§6.5.2.3p3): the name of the object it is in and the type of that object,
-its own type, and its offset in the object where the check knows it. -/
-structure Place where
-  root : Ident
-  ty : CType
-  sub : CType
-  off : Option Nat
-  deriving Inhabited
 
 /-- The offset of element `c` of `s` bytes of an array at offset `o`,
 where the check knows both. -/
@@ -1312,7 +1346,7 @@ def ptrRet (r : Ty × Scope) (q : Quals) (U : CType) (nd : Option Bound) :
 in the scope `Γ`: no object of the function hides it (§6.2.1p4). Its
 lifetime is the whole execution, so a pointer to it never dangles. -/
 def Scope.isStatic (Γ : Scope) (x : Ident) : Bool :=
-  (Scope.find (Γ.take (Γ.length - G.length)) x).isNone
+  (List.find? (fun v => v.name == x) (Γ.take (Γ.length - G.length))).isNone
 
 /-- Whether an object of pointer type of the function may hold the address
 of the subobject an lvalue designates (`Place`, `chkLv`), as a pointer to
@@ -1591,6 +1625,18 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
           else .error s!"an element or a member of {rl.1.root} may be read before it is \
             assigned (C17 6.3.2.1p2), or it is read with another type"
         | none => .error s!"{rl.1.root} is not an object"
+  -- the elaborator keeps the address of an lvalue that `e2` uses more than
+  -- once (§6.5.16p3), in its own object `x` (`Var.adr`): there `*x` is that
+  -- lvalue (`chkLv`)
+  | .comma (.assign (.pointer _ _) (.var x) (.decay lv)) e2 =>
+    if Γ.findAdr x = some none then do
+      let rl ← chkLv Γ lv
+      if rl.2.findAdr x = some none ∧ rl.2.noAdr = true then do
+        let r ← chkRv (rl.2.setAdr x (some rl.1)) e2
+        if r.2.findAdr x = some (some rl.1) ∧ (r.2.setAdr x none).noAdr = true then .ok (r.1, r.2.setAdr x none)
+        else .error "elaboration: an address is assigned twice"
+      else .error "elaboration: an address is assigned twice"
+    else .error s!"{x} is a pointer that is assigned inside an expression"
   | .comma e1 e2 => do
     let r1 ← chkRv Γ e1
     chkRv r1.2 e2
@@ -1865,6 +1911,16 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
       else .error s!"an index of {r.1.root} that may be outside the array"
     | .array _ _, none, _, _ => .error s!"an index of {r.1.root} that is not checked"
     | _, _, _, _ => .error s!"a subscript of {r.1.root} that is not in the profile"
+  -- the subobject whose address the elaborator's object holds (`Var.adr`),
+  -- `*x` in the rest of the expression that assigned it
+  | .deref (.load (.pointer _ _) (.var x)) =>
+    match Γ.findAdr x with
+    | some (some r) =>
+      match Γ.find r.root with
+      | some w =>
+        if w.obj = some r.ty then .ok (r, Γ) else .error s!"{r.root} is not an object of the profile"
+      | none => .error s!"{r.root} is not an object"
+    | _ => .error s!"{x} is not checked not to be a null pointer"
   -- an object the expression before the comma has assigned (§6.5.17p2):
   -- so the elaborator designates a member of the value of a call
   -- (§6.5.2.3p3), which it has stored in an object of its own
@@ -2323,8 +2379,12 @@ def globVar (dm : DataModel) (tenv : TypeEnv) (g : GlobalVar) : Except String Va
   -- the address of an object of static storage duration (§6.6p9), which
   -- the program does not assign: it is not `const` itself, and no rule
   -- assigns an object of static storage duration of pointer type
+  -- or, of type `void *` and without an initialiser, the elaborator's
+  -- object for an address (`Var.adr`), of which the check knows nothing
   | .pointer q U =>
-    if okType dm tenv depth U = true ∧ g.readOnly = false then
+    if q = {} ∧ U = .void ∧ g.readOnly = false ∧ g.init = [] then
+      .ok { name := g.name, kind := .int, init := false, adr := some none }
+    else if okType dm tenv depth U = true ∧ g.readOnly = false then
       if ptrInit dm g.init then
         .ok { name := g.name, kind := .int, init := true, agg := some (.pointer q U), ro := q.const }
       else .error s!"{g.name}: an initialiser that is not in the profile"
