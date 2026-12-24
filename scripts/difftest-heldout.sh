@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #
-# The held-out programs (tests/Heldout/README.md): safecc's executables must
+# The held-out programs (tests/Heldout and tests/Heldout2, see the README.md of
+# each): safecc's executables must
 # exit with the status of EXPECTED.tsv, for both targets, with and without
 # run-time checks. They run under qemu-user where it is present; without it
 # the programs are only compiled. The interpreter is not run here, as it
@@ -25,13 +26,14 @@ fi
 n=0
 ran=0
 fail=0
+for corpus in tests/Heldout tests/Heldout2; do
 while IFS=$'\t' read -r f want; do
   case "$f" in *.c) ;; *) continue ;; esac
   for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
     set -- $pair
     for mode in "" --checked; do
       elf="$dir/${f%.c}.$1${mode:+.checked}.elf"
-      if ! .lake/build/bin/safecc "tests/Heldout/$f" -o "$elf" --target "$1" $mode 2>"$dir/err"; then
+      if ! .lake/build/bin/safecc "$corpus/$f" -o "$elf" --target "$1" $mode 2>"$dir/err"; then
         echo "heldout FAIL $f ($1 $mode): $(head -n 1 "$dir/err")"; fail=1; continue
       fi
       if command -v "$2" >/dev/null 2>&1; then
@@ -44,7 +46,8 @@ while IFS=$'\t' read -r f want; do
     done
   done
   n=$((n + 1))
-done <tests/Heldout/EXPECTED.tsv
+done <"$corpus/EXPECTED.tsv"
+done
 rm -f "$dir/err"
 scripts/check-wx.py "$dir"/*.elf || fail=1
 [ "$fail" -eq 0 ] || exit 1

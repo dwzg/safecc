@@ -253,3 +253,20 @@ prove that both evaluations give that object. The lesson is to
 state the rule of the standard in the semantics directly, not the way in
 which the compiler meets it.
 
+The lesson came too late for a third fault, which was on the main branch for
+five days, until 2026-12-24. For
+\begin{Verbatim}
+struct t { unsigned next : 12, w : 4; } v[300];
+v[v[0].next].next = 257;
+\end{Verbatim}
+with \lean{v[0].next} equal to 0, the compiler stored the first byte of the
+bit-field in \lean{v[0]} and the second in \lean{v[1]}: it evaluated the lvalue
+again for each byte, and the first store had changed what the lvalue reads. A
+comment in the compiler claimed that §6.5p7 excludes this. The surface semantics
+had the same claim built in, as a condition under which the store is
+undefined, so again no theorem was false and no theorem spoke of the program. A
+random generator of such assignments, written the same day, finds the fault
+in one program of eight; the \testsRun{} hand-written test programs and the
+held-out ones had not. The structure is now determined once, in the semantics
+and in the compiler.
+

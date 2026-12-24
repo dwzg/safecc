@@ -5,6 +5,7 @@ tests/Run/alignas_members.c
 tests/Run/alignas_static.c
 tests/Run/arith.c
 tests/Run/assigned_on_path.c
+tests/Run/bit_places.c
 tests/Run/block_constants.c
 tests/Run/boundaries.c
 tests/Run/compound_literal_items.c
@@ -15,10 +16,14 @@ tests/Run/conversions.c
 tests/Run/core_names.c
 tests/Run/exit_negative.c
 tests/Run/float_ops.c
+tests/Run/float_steps.c
+tests/Run/fp_consts.c
 tests/Run/function_compare.c
+tests/Run/fwd_tags.c
 tests/Run/init_nested.c
 tests/Run/init.c
 tests/Run/main_args.c
+tests/Run/mixed.c
 tests/Run/ordinary/base64.c
 tests/Run/ordinary/bits.c
 tests/Run/ordinary/bst.c
@@ -241,6 +246,7 @@ tests/Run/ub/va_arg_type.c
 tests/Run/varargs32.c
 tests/Run/variadic_lists.c
 tests/Run/variadic_small.c
+tests/Run/void_expr.c
 tests/Run/volatile_ops.c
 tests/Run/wide_forms.c
 tests/Run/wide_once.c
