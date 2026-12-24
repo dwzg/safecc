@@ -510,19 +510,24 @@ fi
 
 # A function of more than 1 MiB of code, on both targets: its jumps are out
 # of the reach of `jal` (RISC-V Unprivileged ISA, "Unconditional Jumps":
-# ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The loop's back edge
-# and its exit cross the whole body.
+# ±1 MiB), so pass 10 jumps with `auipc` and `jalr`. The back edge of the
+# `for` loop and its exit cross the whole body. That of the `do` loop starts
+# at its condition: a branch whose first successor is laid already, around
+# whose jump it skips two instructions, not one.
 {
   echo 'unsigned f(unsigned s, unsigned n) {'
+  echo '  unsigned k = 0;'
+  echo '  do {'
   echo '  for (unsigned i = 0; i < n; i++) {'
   echo '    if (s & 1) s = s * 3 + 1; else s = s / 2 + 7;'
   for k in $(seq 1 10000); do
     echo "    s = s * 5 + (s >> 3) + $k; if (s % 7 == 3) s ^= $k;"
   done
   echo '  }'
+  echo '  } while (++k < n);'
   echo '  return s;'
   echo '}'
-  echo 'int main(void) { return f(1, 3) % 251; }'
+  echo 'int main(void) { return f(1, 2) % 251; }'
 } >"$dir/far.c"
 if command -v gcc >/dev/null 2>&1; then
   gcc -std=c17 -w -O0 "$dir/far.c" -o "$dir/far.gcc"
