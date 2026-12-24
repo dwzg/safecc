@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Wide.Vc
 import safecc.Front.Fp.Rep
+import safecc.Compiler.Kit
 
 /-!
 # The memory of the functions on 64-bit integers
@@ -138,12 +139,12 @@ theorem loadVal_bytes {t : CType} {p : Pointer} {m : Mem} {s al : Nat} {bs : Lis
 
 theorem decodeVal_uint (hd : ctx.dm = .ilp32) {n : Nat} {bs : List MemByte} (h : W n bs) (m : Mem) :
     decodeVal ctx U bs m = .ok (.int .uint n, m) := by
-  simp only [decodeVal, U, hd, h.decode_uint, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
+  simp only [decodeVal, U, hd, Compiler.Kit.decodeIntVal_num (k := .uint) rfl, h.decode_uint, Functor.map, Except.map, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure,
     get, getThe, MonadStateOf.get, StateT.get, liftUB]
 
 theorem decodeVal_int (hd : ctx.dm = .ilp32) {z : Int} {bs : List MemByte} (hz : inI32 z)
     (h : W (z % 4294967296).toNat bs) (m : Mem) : decodeVal ctx I bs m = .ok (.int .int z, m) := by
-  simp only [decodeVal, I, hd, h.decode_int hz, bind, StateT.bind, Except.bind, pure, StateT.pure,
+  simp only [decodeVal, I, hd, Compiler.Kit.decodeIntVal_num (k := .int) rfl, h.decode_int hz, Functor.map, Except.map, bind, StateT.bind, Except.bind, pure, StateT.pure,
     Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB]
 
 theorem decodeVal_S (bs : List MemByte) (m : Mem) : decodeVal ctx S bs m = .ok (.agg bs, m) := rfl
@@ -389,18 +390,19 @@ theorem Rep.store {m0 m : Mem} {fr : Nat} {env : Env} {σ : Store} (h : Rep ctx 
 /-- Objects of the functions' types are allocated, if there is room
 (§6.2.4p6). -/
 theorem Rep.alloc {m0 m : Mem} {fr : Nat} {env : Env} {σ : Store} (h : Rep ctx m0 fr env σ m) {c : Cell}
-    (hc : ∀ bs, bs.length = c.size → CellR c bs) (x : Ident) :
-    allocObject c.size c.size m = .error .outOfMemory ∨ ∃ id b m', allocObject c.size c.size m = .ok ((id, b), m') ∧
+    (hc : ∀ bs, bs.length = c.size → CellR c bs) (x : Ident) (init : List MemByte) :
+    allocObject c.size c.size init m = .error .outOfMemory ∨
+      ∃ id b m', allocObject c.size c.size init m = .ok ((id, b), m') ∧
       Rep ctx m0 fr ((x, ⟨.alloc id, b⟩) :: env) ((x, c) :: σ) m' := by
   have h0 : 0 < c.size := by cases c <;> simp [Cell.size]
   generalize hs : c.size = s at *
   unfold allocObject
   simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
     Except.pure]
-  rcases hm : m.alloc .object s s false with _ | ⟨m', id⟩
+  rcases hm : m.alloc .object s s false init with _ | ⟨m', id⟩
   · left; rfl
   · unfold Mem.alloc at hm
-    simp only [Nat.max_eq_left (show 1 ≤ s from h0), List.nil_append] at hm
+    simp only [Nat.max_eq_left (show 1 ≤ s from h0)] at hm
     split at hm
     · rename_i hf
       right
@@ -409,7 +411,7 @@ theorem Rep.alloc {m0 m : Mem} {fr : Nat} {env : Env} {σ : Store} (h : Rep ctx 
       simp only [set, MonadStateOf.set]
       generalize hb : m.place .object m.slots s s = b at *
       let a : Allocation := ⟨.object, b, s, true, false, false,
-        (List.replicate s MemByte.uninit).take s⟩
+        (init ++ List.replicate s MemByte.uninit).take s⟩
       have hself : (m.allocs ++ [a])[m.allocs.length]? = some a := by simp
       refine ⟨_, _, _, rfl, ?_⟩
       have hbase : ((m.allocs ++ [a])[m.allocs.length]!).base = b := by rw [getElem!_def, hself]

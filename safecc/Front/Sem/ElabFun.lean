@@ -93,7 +93,8 @@ theorem Small.ofPstore {σ : PEnv} {m m' : Mem} {t : CType} {p : Pointer} {v : S
     (hm : Small dm ctx m) (h : pstore dm σ m t p v = .ok m') : Small dm ctx m' := by
   unfold pstore at h
   split at h
-  · exact hm.store h
+  · unfold writeSV at h
+    split at h <;> exact hm.store h
   · exact hm.store h
   · exact hm.store h
   · split at h
@@ -122,14 +123,13 @@ theorem storeVal_pstore (hs : PSane dm) (hc : ctx.dm = dm) {σ : PEnv} {m m' : M
     storeVal ctx t p (toVal t v) m = .ok ((), m') := by
   cases t with
   | int k =>
-    simp only [pstore] at h
-    ev_simp [storeVal, toVal, Interp.sizeAlignOf, sizeAlign, hc, h, set, StateT.set, MonadStateOf.set]
+    exact storeVal_sv hc hf h
   | pointer q t =>
     simp only [pstore] at h
     ev_simp [storeVal, toVal, Interp.sizeAlignOf, sizeAlign, hc, h, set, StateT.set, MonadStateOf.set]
   | composite k tag =>
     cases v with
-    | int _ | ptr _ | flt _ _ => cases hf
+    | int _ | byte _ _ | ptr _ | flt _ _ => cases hf
     | agg bs =>
     rcases hsa : sizeAlign dm σ.tags (.composite k tag) with _ | ⟨n, a⟩
     · rw [hsa] at hsz; cases hsz
@@ -150,7 +150,12 @@ to it (§6.8.6.4p3): a scalar, or the bytes of a structure or union. -/
 theorem retCheck_retConv {t : CType} (ht : valTy t = true) (v : SV) (m : Mem) :
     retCheck t (toVal t (retConv dm t v)) m = .ok ((), m) := by
   cases t <;> simp [valTy] at ht
-  · simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
+  · rename_i k
+    rw [retConv_int]
+    split
+    · rename_i hc
+      cases v <;> simp only [SV.conv, toVal, retCheck, hc, and_self, ↓reduceIte] <;> rfl
+    · simp only [toVal, retCheck, ↓reduceIte]; rfl
   · rename_i k
     cases k <;> first | rfl | cases ht
   · simp [retCheck, retConv, toVal, pure, StateT.pure, Except.pure]
@@ -214,7 +219,13 @@ theorem FitsAll.length : ∀ {ts : List CType} {vs : List SV}, FitsAll dm ts vs 
 theorem fits_retConv_val (hs : Sane dm) {rt : CType} (h : valTy rt = true) (w : SV) :
     Fits dm rt (retConv dm rt w) := by
   cases rt <;> simp [valTy] at h
-  · exact dm.convert_inRange _ _ (hs.width _)
+  · rw [retConv_int]
+    split
+    · rename_i hc
+      cases w <;> first
+        | exact dm.convert_inRange _ _ (hs.width _)
+        | exact ⟨hc, dm.convert_inRange _ _ (hs.width _)⟩
+    · exact dm.convert_inRange _ _ (hs.width _)
   · exact ⟨rfl, Nat.mod_lt _ (Nat.two_pow_pos _)⟩
   · trivial
   · cases w <;> trivial

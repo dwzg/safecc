@@ -130,7 +130,7 @@ def step (ctx : Ctx Graph) : State → Act State
         let b ← truth (a.tmp t)
         pure (.run { a with pc := if b then s1 else s2 } stk)
       | .jumpTable t cases dflt => do
-        let x ← asInt (a.tmp t)
+        let x ← asPromInt (a.tmp t)
         caseCheck ctx.dm (cases.map (·.1)) (a.tmp t)
         pure (.run { a with pc := (cases.lookup x).getD dflt } stk)
       | .enter decls s => do

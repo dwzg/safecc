@@ -80,10 +80,12 @@ stated against the semantics defined here.
      address.
    - Accesses check that the provenance's allocation is alive and that the
      access lies inside it (§6.5.3.2, §6.5.6p8, §6.2.4p2).
-   - Pointer bytes stored in memory carry their provenance. Reading pointer
-     bytes back as an integer *exposes* the allocation. An integer-to-pointer
-     cast recovers provenance from the exposed, live allocation whose
-     footprint (including one-past-the-end) contains the address.
+   - Pointer bytes stored in memory carry their provenance. An
+     integer-to-pointer cast recovers provenance from the exposed, live
+     allocation whose footprint (including one-past-the-end) contains the
+     address; a pointer-to-integer cast exposes.
+   - **A value of character type carries the byte it was read from.** See
+     "Values that carry a byte" below. Loads leave the memory alone.
    - **Addresses come from an allocation oracle** (`Placement`, a field
      of `Platform`). It sees where the existing allocations lie (base,
      size, liveness; not their contents) and the size and alignment of
@@ -128,16 +130,19 @@ stated against the semantics defined here.
      than `PTRDIFF_MAX`, and they compute the difference as a byte
      distance divided by the element size, as pass 4 does.
 
-5. **Reading uninitialised memory is treated as UB, which is conservative.**
-   - Decoding a value from any uninitialised byte is reported as UB.
-   - This is *stricter* than C17, where for types without trap
-     representations an indeterminate value is merely unspecified
-     (§6.2.6.1p5, §6.3.2.1p2).
+5. **Using an indeterminate value is treated as UB; copying it as
+   characters is not.**
+   - Decoding a value of any type but a character type from an
+     indeterminate byte is reported as UB. This is *stricter* than C17,
+     where for types without trap representations an indeterminate value is
+     merely unspecified (§6.2.6.1p5, §6.3.2.1p2).
+   - Reading one through an lvalue of character type gives a value that
+     carries the indeterminate byte: it can be stored, passed and returned,
+     and computing with it is UB. See "Values that carry a byte".
    - Copying an object (struct assignment, `memcpy` through the core's
      byte-copy primitive) copies abstract bytes and is unaffected.
-   - Byte-wise copies through `unsigned char` lvalues would be flagged.
-   - Modelling indeterminate values symbolically is future work. The safe
-     profile (MISRA Rule 9.1) forbids such reads anyway.
+   - Modelling indeterminate values symbolically in arithmetic is future
+     work. The safe profile (MISRA Rule 9.1) forbids such reads anyway.
 
 6. **Executable, structurally recursive definitions with fuel.**
    - The interpreter uses mutual structural recursion on a fuel argument.
@@ -240,6 +245,117 @@ stated against the semantics defined here.
      (`Machine.eventsAfter`). `Machine.runTrace_iff` proves that the
      interpreter and the machine agree on terminating programs, traces
      included.
+
+
+## Values that carry a byte
+
+Byte-wise copies of pointers and of structures with padding are ordinary C:
+`memcpy` and `memmove` written in C, the exchange in a `qsort`, serializers.
+
+**What the standard says.**
+- Any object may be copied through lvalues of character type (§6.2.6.1p4,
+  §6.5p7), and the bytes copied represent the same value.
+- An indeterminate byte is no trap representation when a character type
+  reads it (§6.2.6.1p5): the read gives an unspecified value (§3.19.2,
+  §3.19.3). So does a padding byte (§6.2.6.1p6).
+- One exception: using an automatic object that is uninitialised and whose
+  address is never taken is undefined, whatever its type (§6.3.2.1p2).
+- TS 6010 (draft N3005, 1.4.1 and 1.4.2): reading a byte of a pointer at a
+  character type *exposes* the object pointed to. The byte written has no
+  provenance, and reading the copy as a pointer finds the exposed object
+  again, as an integer-to-pointer cast does. N3005 also describes the
+  alternative taken here: bytes that carry what pointer they are of, "with
+  all integer operations except character-type stores clearing that info".
+
+**What this model gives.** A load at `char`, `signed char` or `unsigned
+char` of a byte with a provenance, or of an indeterminate byte, gives a
+value that carries that byte (`Value.byte`), besides its number. Of any
+other byte it gives the plain integer. A store of such a value at a
+character type writes the byte with what it carries. Any other use takes
+the number, and is UB if the byte is indeterminate.
+
+| Keeps the byte | Takes the number |
+|---|---|
+| lvalue conversion, assignment and its value, initialisation | the integer promotions, so every arithmetic, bitwise, shift, relational and equality operator |
+| conversion from one character type to another, implicit or by a cast | conversion to any other type, `_Bool` included |
+| parameters and results of character type | arguments for no parameter (promoted, §6.5.2.2p7) |
+| the second operand of the comma | `?:` with character operands: its type is `int` (§6.5.15p5) |
+| the value of `c++` and `c--` | `!`, `&&`, `\|\|`, conditions, `switch`, subscripts |
+| volatile accesses to objects in memory, if the byte is not indeterminate | the new value of a compound assignment; accesses to devices |
+
+**`int c = *p; *q = c;`** goes through `int`, so it copies the number.
+- For an initialised byte that is of no pointer, nothing is lost: an `int`
+  holds every value of a character type.
+- For a byte of a pointer, C17 lets the copy represent the same pointer, and
+  TS 6010 does so by exposure. Here the provenance is lost: the copy holds
+  the right address, and accessing memory through it is UB.
+- For an indeterminate byte the conversion to `int` is UB here. In C17 it
+  gives an unspecified value.
+
+Both are too little, not wrong: no program gets a meaning that the standard
+does not give it. The way to more is a tag on `int` values too, which then
+has to survive the four bytes of an `int` object.
+
+**Uninitialised automatic objects.** There are two indeterminate bytes:
+- `uninit`: the byte of an automatic object of a scalar type of one byte (a
+  character type or `_Bool`) that has not been stored to. Reading it is UB
+  at every type, as §6.3.2.1p2 says.
+- `indet`: a byte of any other automatic object that has not been stored
+  to, or a copy of such a byte. A character type may read it: that takes
+  the address of the object, so §6.3.2.1p2 does not apply. Any other type
+  may not.
+
+So `char c; char d = c;` is UB, and `char t = *p;` is not when `*p` is
+padding, nor is a later `*q = t`: `t` has been assigned to.
+
+**Where it defines too little:**
+- bytes of a pointer that went through arithmetic or a wider type: an
+  exchange by `^=`, `int c`, `?:`, a compressor or a cipher;
+- a pointer made from an integer after its bytes were read: reading does
+  not expose here;
+- computing with an indeterminate byte, also with no effect (`c ^ c`);
+- an uninitialised object of character type or `_Bool` whose address is
+  taken: its byte is `uninit`, though C17 makes it unspecified. The core
+  language does not record which addresses are taken.
+
+**Where it defines too much:**
+- a member of character type of an uninitialised structure whose address is
+  never taken. §6.3.2.1p2 speaks of an object that could have been declared
+  `register`. Whether that is the member or the structure is not clear, and
+  the member is read as unspecified here.
+
+**Pointers put together from bytes.** All bytes with one provenance: the
+pointer has it, and every access is checked against that object's bounds,
+whatever order the bytes are in. Bytes of pointers to different objects, or
+some with none: the pointer has the address and no provenance, also if the
+object at that address is exposed (`Mem.decodePtr`). It may be compared and
+converted; an access through it is UB. With an indeterminate byte: UB. Half
+a pointer copied over another is therefore not a valid pointer. To make one
+from an address on purpose, convert an integer (§6.3.2.3p5).
+
+**The surface semantics has the same values** (`safecc.Front.Sem`):
+- `SV.byte x t` is the value `x` with what its byte carries, as
+  `Value.byte`.
+- `SV.num` is the number of a value, for every use that takes one, and is
+  UB if the byte is indeterminate. `lconvN` and `qconvN` are an lvalue
+  conversion followed by it.
+- `SV.conv` is the conversion that keeps the byte.
+- One value has less than its object: `c++` and `c--` on a *volatile* object
+  of character type give the number without the byte. The elaborator
+  computes the old value from the new one, as no object keeps it.
+- `elab_peff` relates the two exactly: where the surface semantics gives a
+  value, the core gives the same value with the same byte (`toVal`).
+- The first fragments of integer expressions and statements (`elab_int`,
+  `elab_assign`, `elab_eff`, `elab_stmt`) have no such values. Their
+  theorems now ask that no object in scope has a character type
+  (`Agrees.nochar`). The later fragments, which the end-to-end theorems use,
+  have such objects.
+
+**The compiled code does not change.** What a value carries is a ghost of
+the semantics. Down to pass 7 the languages have provenance in memory, so
+their registers carry the byte too (`Sel.Val.byte`). Pass 7, which replaces
+memory by bytes and pointers by addresses, erases it: an indeterminate byte
+is then whatever the memory holds. No pass emits an instruction for it.
 
 ## Deliberately deferred (tracked)
 

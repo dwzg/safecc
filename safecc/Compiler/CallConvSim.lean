@@ -147,7 +147,8 @@ theorem volatileStore_missing {B : Type} {ctx : Ctx B} {k : safecc.C.IntKind} {p
   unfold volatileStore at h
   obtain ⟨_, m1, _, h⟩ := bind_ok h
   obtain ⟨_, m2, h2, _⟩ := bind_ok h
-  cases h2
+  unfold asIntFor at h2
+  split at h2 <;> cases h2
 
 theorem leaveFun_missing {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List AllocId} {m : Mem}
     {r : Value × Mem} (h : leaveFun ctx fd ids (.ret (some .missing)) m = .ok r) : False := by
@@ -264,12 +265,10 @@ theorem eval_defined {ctx : Ctx Graph} {o : Op} {env : Env} {r : Regs} {m m' : M
       subst hu; rw [hund] at hw; cases hw
     · exact stuck_ok h
   | ext d a sg w =>
-    simp only [Sel.Op.eval] at h
-    split at h
-    · rename_i hw
-      simp only [Allocate.Op.uses, List.mem_cons, List.not_mem_nil, or_false] at hu
-      subst hu; rw [hund] at hw; cases hw
-    · exact stuck_ok h
+    simp only [Allocate.Op.uses, List.mem_cons, List.not_mem_nil, or_false] at hu
+    subst hu
+    simp only [Sel.Op.eval, hund] at h
+    exact stuck_ok h
   | toInt d a =>
     simp only [Allocate.Op.uses, List.mem_cons, List.not_mem_nil, or_false] at hu
     subst hu

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Fp.LdOk
 import safecc.C.Interp
+import safecc.Compiler.Kit
 
 /-!
 # Replacing the floating types keeps the meaning of a core program
@@ -175,7 +176,17 @@ theorem loadVal_core {t : CType} (h : tyOk ld t = true) (p : Pointer) :
   unfold loadVal
   refine .bind (sizeAlignOf_core C h) fun sa => .same fun m => .same fun bs => ?_
   cases t with
-  | float k => cases k <;> exact .refl _
+  | float k =>
+    cases k with
+    | longDouble => exact .refl _
+    | float =>
+      show Le (_ : Act Value) (liftUB (decodeIntVal ctx.dm .uint bs))
+      rw [Compiler.Kit.decodeIntVal_num (by rfl)]
+      cases Mem.decodeInt ctx.dm .uint bs <;> exact .refl _
+    | double =>
+      show Le (_ : Act Value) (liftUB (decodeIntVal ctx.dm .ullong bs))
+      rw [Compiler.Kit.decodeIntVal_num (by rfl)]
+      cases Mem.decodeInt ctx.dm .ullong bs <;> exact .refl _
   | int | pointer | composite => exact .refl _
   | _ => exact .stuck _ _
 
@@ -220,7 +231,12 @@ theorem allocObjects_core (env : Env) (ds : List (Ident × CType)) (h : ds.all (
     simp only [List.map_cons, List.foldlM_cons]
     refine .bind ?_ fun b => ih h.2 b
     obtain ⟨env, ids⟩ := a
-    exact .bind (sizeAlignOf_core C h.1) fun sa => .refl _
+    refine .bind (sizeAlignOf_core C h.1) fun sa => ?_
+    rw [show freshBytes (coreTy d.2) sa.1 = freshBytes d.2 sa.1 from by
+      cases d.2 with
+      | float k => cases k <;> rfl
+      | _ => rfl]
+    exact .refl _
 
 theorem ptrAddVal_core {t : CType} (h : tyOk ld t = true) (p : Pointer) (v : Value) :
     Le (ptrAddVal ctx t p v) (ptrAddVal (coreCtx ctx) (coreTy t) p v) :=
@@ -236,7 +252,13 @@ theorem assignVal_core {t : CType} (h : tyOk ld t = true) (p : Pointer) (v : Val
 
 theorem uninitVar_core {t : CType} (h : tyOk ld t = true) (env : Env) (x : Ident) :
     Le (uninitVar ctx env x t) (uninitVar (coreCtx ctx) env x (coreTy t)) :=
-  .same fun _ => .bind (sizeAlignOf_core C h) fun _ => .refl _
+  .same fun _ => .bind (sizeAlignOf_core C h) fun sa => by
+    dsimp only
+    rw [show staleBytes (coreTy t) sa.1 = staleBytes t sa.1 from by
+      cases t with
+      | float k => cases k <;> rfl
+      | _ => rfl]
+    exact .refl _
 
 theorem ptrAssignAddVal_core {t : CType} (h : tyOk ld t = true) (post : Bool) (p old : Pointer) (v : Value) :
     Le (ptrAssignAddVal ctx t post p old v) (ptrAssignAddVal (coreCtx ctx) (coreTy t) post p old v) :=

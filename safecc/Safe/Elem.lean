@@ -66,7 +66,7 @@ theorem HoldsG.leaf {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T : CType} {b :
     ∃ a, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
       (ro = false → a.readOnly = false) ∧ o + dm.sizeOf k ≤ a.size ∧ a.bytes.length = a.size ∧
       (a.base + o) % dm.sizeOf k = 0 ∧
-      (b o = true → ∃ v, Mem.decodeInt dm k ((a.bytes.drop o).take (dm.sizeOf k)) = .ok v) := by
+      (b o = true → ∃ v, Reads dm k ((a.bytes.drop o).take (dm.sizeOf k)) v) := by
   have hw := h.wf
   obtain ⟨a, S, A, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ := h
   obtain ⟨b1, b2, b3⟩ := hl.bounds hw h7
@@ -147,7 +147,7 @@ theorem loadVal_leaf {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : 
       .ok ((a.bytes.drop o).take (ctx.dm.sizeOf k)) := by
     simp only [Mem.loadBytes, hc, bind, Except.bind, ha]
   refine ⟨x, ?_⟩
-  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+  simp [loadVal, sizeAlignOf, sizeAlign, hlb, hx.read, liftUB, bind, StateT.bind, Except.bind, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 theorem loadInt_leaf {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
@@ -162,11 +162,12 @@ object of the profile may be read as (`KSame`): every byte pattern of
 the size is a value of a type other than `_Bool` (§6.2.6.2,
 §6.5.2.3p3 footnote 95). -/
 theorem decodeInt_ksame {dm : DataModel} {k k' : IntKind} {bs : List MemByte}
-    (hks : KSame dm k k') (h : ∃ v, Mem.decodeInt dm k bs = .ok v) :
-    ∃ v, Mem.decodeInt dm k' bs = .ok v := by
+    (hks : KSame dm k k') (h : ∃ v, Reads dm k bs v) :
+    ∃ v, Reads dm k' bs v := by
   rcases hks.2 with rfl | ⟨-, h2⟩
   · exact h
-  · obtain ⟨v, hv⟩ := h
+  · obtain ⟨v, hv, ht⟩ := h
+    suffices h : ∃ v, Mem.decodeInt dm k' bs = .ok v from h.imp fun _ h => ⟨h, ht⟩
     unfold Mem.decodeInt at hv ⊢
     cases hb : Mem.byteValues bs with
     | error e => rw [hb] at hv; cases hv
@@ -178,7 +179,7 @@ assigned, and no other allocation has changed. -/
 theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
     {T : CType} {b b' : Nat → Bool} {ro : Bool} {id : AllocId} {p : Pointer} {a : Allocation} (h : HoldsG dm tenv m T b ro id p)
     (ha : m.allocs[id]? = some a) {o : Nat} {k : IntKind} (hl : Leaf dm tenv T o k)
-    {bs : List MemByte} (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v)
+    {bs : List MemByte} (hbs : bs.length = dm.sizeOf k) (hdec : ∃ v, Reads dm k bs v)
     (hb' : ∀ j kj, Leaf dm tenv T j kj → b' j = true → j = o ∨ b j = true) :
     HoldsG dm tenv
         { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } }
@@ -196,7 +197,7 @@ theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.s
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
     rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
-  · show ∃ v, Mem.decodeInt dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) = .ok v
+  · show ∃ v, Reads dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) v
     obtain ⟨b2, -, -⟩ := hlj.bounds hw hS
     rcases hlj.apart hw hl with ⟨rfl, hks⟩ | hlt | hgt
     · have := Mem.readAt_writeAt a.bytes bs j (by omega)
@@ -219,7 +220,7 @@ are written to an integer object of it. -/
 theorem pres_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k) {m : Mem}
     {T : CType} {id : AllocId} {a : Allocation} (ha : m.allocs[id]? = some a) {o : Nat}
     {k : IntKind} (hl : Leaf dm tenv T o k) {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
-    (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    (hdec : ∃ v, Reads dm k bs v) :
     Pres dm tenv T id m
       { m with allocs := m.allocs.set id { a with bytes := Mem.writeAt a.bytes o bs } } :=
   fun b _ _ h => (holdsG_setLeaf hpos (b' := b) h ha hl hbs hdec (fun _ _ _ e => .inr e)).1
@@ -232,7 +233,7 @@ theorem storeBytes_leaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.
     (hl : Leaf dm tenv T o k) {al : Nat}
     (hc : m.check ⟨p.prov, p.addr + o⟩ (dm.sizeOf k) al = .ok (id, o))
     {bs : List MemByte} (hbs : bs.length = dm.sizeOf k)
-    (hdec : ∃ v, Mem.decodeInt dm k bs = .ok v) :
+    (hdec : ∃ v, Reads dm k bs v) :
     ∃ m', m.storeBytes ⟨p.prov, p.addr + o⟩ bs al = .ok m' ∧
       HoldsG dm tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' ∧
       Pres dm tenv T id m m' := by
@@ -255,7 +256,7 @@ theorem slot_storeG {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.size
     {p : Pointer} {bs : List MemByte} {al o : Nat} {T : CType} {k : IntKind}
     (h : Slot dm tenv Θ n m v id p) (hl : v.agg = some T) (hlf : Leaf dm tenv T o k)
     (hst : m.storeBytes ⟨p.prov, p.addr + o⟩ bs al = .ok m')
-    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ x, Mem.decodeInt dm k bs = .ok x) :
+    (hbs : bs.length = dm.sizeOf k) (hdec : ∃ x, Reads dm k bs x) :
     Slot dm tenv Θ n m' v id p ∧ Upd id m m' := by
   have hnp : ∀ q U, T ≠ .pointer q U := fun q U e => by subst e; cases hlf
   obtain ⟨hs, hG⟩ := h.toG hl hnp
@@ -303,15 +304,16 @@ theorem assignVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {T : CType}
 /-- Compound assignment to an integer object of an aggregate
 (§6.5.16.2p3). -/
 theorem assignOpVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool}
-    {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer} {old : Int} {v : Value}
+    {T : CType} {b : Nat → Bool} {id : AllocId} {p : Pointer} {k0 : IntKind} {old : Int} {v : Value}
     (h : HoldsG ctx.dm ctx.tenv m T b false id p) {o : Nat} (hl : Leaf ctx.dm ctx.tenv T o lk)
-    (hv : Operand op ck v) :
-    OkA (assignOpVal ctx lk op ck post ⟨p.prov, p.addr + o⟩ old v m)
+    (hk0 : k0 = lk) (hv : Operand op ck v) :
+    OkA (assignOpVal ctx lk op ck post ⟨p.prov, p.addr + o⟩ (.int k0 old) v m)
       (fun r m' => (∃ y, r = .int lk y) ∧
         HoldsG ctx.dm ctx.tenv m' T (fun j => decide (j = o) || b j) false id p ∧ Upd id m m' ∧
           Pres ctx.dm ctx.tenv T id m m') := by
   obtain ⟨y, hy⟩ := operand_ok hv m
   unfold assignOpVal
+  refine OkA.eq_bind (a := ctx.dm.convert ck old) (m1 := m) rfl ?_
   refine OkA.eq_bind hy ?_
   cases hn : ctx.dm.arith op ck (ctx.dm.convert ck old) y with
   | error u =>
@@ -321,7 +323,11 @@ theorem assignOpVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {lk ck : 
   | ok z =>
     refine OkA.eq_bind (a := z) (m1 := m) rfl ?_
     obtain ⟨m', hs, hh, hu⟩ := storeVal_leaf hpos (k' := lk) (ctx.dm.convert lk z) h hl
-    exact OkA.eq_bind hs ⟨⟨_, rfl⟩, hh, hu⟩
+    refine OkA.eq_bind hs ⟨?_, hh, hu⟩
+    subst hk0
+    cases post
+    · exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
 
 /-! ## Aggregates of automatic storage duration -/
 
@@ -330,15 +336,15 @@ assigned (§6.2.4p6), beyond every existing one and below the end of the
 address range. -/
 theorem allocObject_agg {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k)
     {T : CType} {S A : Nat} (hok : okType dm tenv depth T = true)
-    (hS : sizeAlign dm tenv T = some (S, A)) (m : Mem)
+    (hS : sizeAlign dm tenv T = some (S, A)) (init : List MemByte) (m : Mem)
     (hlim : m.limit ≤ 2 ^ (8 * dm.sizeofPointer)) :
-    OkA (allocObject S A m) (fun r m' => r.1 = m.allocs.length ∧
+    OkA (allocObject S A init m) (fun r m' => r.1 = m.allocs.length ∧
       HoldsG dm tenv m' T (fun _ => false) false r.1 ⟨.alloc r.1, r.2⟩ ∧
       m'.allocs.length = m.allocs.length + 1 ∧
       (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (Hid m → Hid m')) := by
   rw [allocObject_eq]
-  cases hal : m.alloc .object S A false with
+  cases hal : m.alloc .object S A false init with
   | none => trivial
   | some r =>
     obtain ⟨m', id⟩ := r
@@ -369,19 +375,21 @@ theorem uninitAt_agg {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p 
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
   have hc : m.check ⟨.alloc id, a.base⟩ S A = .ok (id, 0) := by
     simp [Mem.check, ha, hl, hk, hs, hal]
-  have hw : Mem.writeAt a.bytes 0 (List.replicate S MemByte.uninit) =
-      List.replicate S MemByte.uninit := by simp [Mem.writeAt, hbl]
-  have hst : m.storeBytes ⟨.alloc id, a.base⟩ (List.replicate S MemByte.uninit) A =
-      .ok { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } } := by
-    simp only [Mem.storeBytes, List.length_replicate, hc, bind, Except.bind, ha, hro, hw]
+  have hsl : (staleBytes T S).length = S := by
+    simp [staleBytes]
+  have hw : Mem.writeAt a.bytes 0 (staleBytes T S) =
+      staleBytes T S := by simp [Mem.writeAt, hbl, hsl]
+  have hst : m.storeBytes ⟨.alloc id, a.base⟩ (staleBytes T S) A =
+      .ok { m with allocs := m.allocs.set id { a with bytes := staleBytes T S } } := by
+    simp only [Mem.storeBytes, hsl, hc, bind, Except.bind, ha, hro, hw]
     rfl
   have key : HoldsG ctx.dm ctx.tenv
-        { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } }
+        { m with allocs := m.allocs.set id { a with bytes := staleBytes T S } }
         T (fun _ => false) false id ⟨.alloc id, a.base⟩ ∧
       Upd id m
-        { m with allocs := m.allocs.set id { a with bytes := List.replicate S MemByte.uninit } } :=
+        { m with allocs := m.allocs.set id { a with bytes := staleBytes T S } } :=
     ⟨⟨_, S, A, List.getElem?_set_self hid, rfl, hl, hk, fun _ => hro, hok, hS, hs,
-        List.length_replicate, hal, hlim, nofun⟩,
+        hsl, hal, hlim, nofun⟩,
       Upd.set ha _⟩
   refine ⟨_, ?_, key.1, key.2⟩
   simp [uninitAt, sizeAlignOf, hS, hst, liftUB, bind, StateT.bind, Except.bind,
@@ -447,12 +455,14 @@ theorem asIntOf_inv {k : IntKind} {v : Value} {m m' : Mem} {a : Int}
     · cases h
   · cases h
   · cases h
+  · cases h
 
 theorem asInt_inv {v : Value} {m m' : Mem} {a : Int}
-    (h : asInt v m = .ok (a, m')) : (∃ k, v = .int k a) ∧ m' = m := by
-  unfold asInt at h
+    (h : asPromInt v m = .ok (a, m')) : (∃ k, v = .int k a) ∧ m' = m := by
+  unfold asPromInt at h
   split at h
   · cases h; exact ⟨⟨_, rfl⟩, rfl⟩
+  · cases h
   · cases h
   · cases h
 
@@ -614,19 +624,19 @@ theorem uninitAt_ptr {m : Mem} {id : AllocId} {p : Pointer} (q : Quals) (U : CTy
     ∃ m', uninitAt ctx p (.pointer q U) m = .ok ((), m') ∧ CellP ctx.dm m' id p ∧ Upd id m m' := by
   have hck := cellP_check hc
   obtain ⟨a, ha, rfl, hl, hk, hro, hs, hbl, hal⟩ := hc
-  have hbs : (List.replicate ctx.dm.sizeofPointer MemByte.uninit).length = ctx.dm.sizeofPointer :=
+  have hbs : (staleBytes (.pointer q U) ctx.dm.sizeofPointer).length = ctx.dm.sizeofPointer :=
     List.length_replicate
-  have hw : Mem.writeAt a.bytes 0 (List.replicate ctx.dm.sizeofPointer MemByte.uninit) =
-      List.replicate ctx.dm.sizeofPointer MemByte.uninit := by simp [Mem.writeAt, hbl]
+  have hw : Mem.writeAt a.bytes 0 (staleBytes (.pointer q U) ctx.dm.sizeofPointer) =
+      staleBytes (.pointer q U) ctx.dm.sizeofPointer := by simp [Mem.writeAt, hbl, hbs]
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  have hst : m.storeBytes ⟨.alloc id, a.base⟩ (List.replicate ctx.dm.sizeofPointer MemByte.uninit)
+  have hst : m.storeBytes ⟨.alloc id, a.base⟩ (staleBytes (.pointer q U) ctx.dm.sizeofPointer)
       ctx.dm.sizeofPointer =
-        .ok { m with allocs := m.allocs.set id { a with bytes := List.replicate ctx.dm.sizeofPointer MemByte.uninit } } := by
+        .ok { m with allocs := m.allocs.set id { a with bytes := staleBytes (.pointer q U) ctx.dm.sizeofPointer } } := by
     simp only [Mem.storeBytes, hbs, hck, bind, Except.bind, ha, hro, hw]
     rfl
-  refine ⟨_, ?_, ⟨{ a with bytes := List.replicate ctx.dm.sizeofPointer MemByte.uninit },
+  refine ⟨_, ?_, ⟨{ a with bytes := staleBytes (.pointer q U) ctx.dm.sizeofPointer },
     by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
-    Upd.set ha (List.replicate ctx.dm.sizeofPointer MemByte.uninit)⟩
+    Upd.set ha (staleBytes (.pointer q U) ctx.dm.sizeofPointer)⟩
   simp [uninitAt, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
@@ -645,13 +655,13 @@ theorem assignVal_ptr (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {id : AllocId}
 
 /-- A new object of pointer type: an allocation of its own with room for a
 pointer (§6.2.4p6), beyond every existing one. -/
-theorem allocObject_cell {dm : DataModel} (hptr : 0 < dm.sizeofPointer) (m : Mem) :
-    OkA (allocObject dm.sizeofPointer dm.sizeofPointer m) (fun r m' => r.1 = m.allocs.length ∧
+theorem allocObject_cell {dm : DataModel} (hptr : 0 < dm.sizeofPointer) (init : List MemByte) (m : Mem) :
+    OkA (allocObject dm.sizeofPointer dm.sizeofPointer init m) (fun r m' => r.1 = m.allocs.length ∧
       CellP dm m' r.1 ⟨.alloc r.1, r.2⟩ ∧ m'.allocs.length = m.allocs.length + 1 ∧
       (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (Hid m → Hid m')) := by
   rw [allocObject_eq]
-  cases hal : m.alloc .object dm.sizeofPointer dm.sizeofPointer false with
+  cases hal : m.alloc .object dm.sizeofPointer dm.sizeofPointer false init with
   | none => trivial
   | some r =>
     obtain ⟨m', id⟩ := r
@@ -823,7 +833,7 @@ theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.si
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
     rw [Mem.writeAt_length _ _ _ (by omega)]; exact hbl
-  · show ∃ v, Mem.decodeInt dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) = .ok v
+  · show ∃ v, Reads dm kj (((Mem.writeAt a.bytes o bs).drop j).take (dm.sizeOf kj)) v
     obtain ⟨b2, -, -⟩ := hlj.bounds hw hS
     rcases hs.leaf_cases hw hS hU hlj with ⟨j', k', rfl, hl', hks⟩ | hlt | hgt
     · obtain ⟨b3, -, -⟩ := hl'.bounds hwU hU
@@ -1025,10 +1035,10 @@ theorem evalRv_const_mem {env : Env} {fuel : Nat} {k : IntKind} {c : Int} {m m' 
     · cases h; rfl
     · cases h
 
-/-- Reading an integer object gives an integer and leaves the memory as
-it is (§6.3.2.1p2). -/
+/-- Reading an integer object leaves the memory as it is, and an integer it
+gives has the type of the object (§6.3.2.1p2). -/
 theorem loadVal_int_inv {k : IntKind} {p : Pointer} {m m' : Mem} {v : Value}
-    (h : loadVal ctx (.int k) p m = .ok (v, m')) : (∃ x, v = .int k x) ∧ m' = m := by
+    (h : loadVal ctx (.int k) p m = .ok (v, m')) : v.hasKind k ∧ m' = m := by
   unfold loadVal at h
   obtain ⟨⟨s, a⟩, m1, h1, h2⟩ := Act_bind_ok h
   have e1 : m1 = m := by
@@ -1042,18 +1052,18 @@ theorem loadVal_int_inv {k : IntKind} {p : Pointer} {m m' : Mem} {v : Value}
   obtain ⟨rfl, rfl⟩ := e2
   obtain ⟨bs, m3, h4, h5⟩ := Act_bind_ok h3
   obtain ⟨-, rfl⟩ := liftUB_inv h4
-  obtain ⟨x, m4, h6, h7⟩ := Act_bind_ok h5
-  obtain ⟨-, rfl⟩ := liftUB_inv h6
-  cases h7
-  exact ⟨⟨x, rfl⟩, rfl⟩
+  obtain ⟨h6, rfl⟩ := liftUB_inv h5
+  rcases Compiler.Kit.decodeIntVal_ok h6 with ⟨y, e, -⟩ | ⟨y, t, e, -⟩
+  · exact ⟨.inl ⟨y, e⟩, rfl⟩
+  · exact ⟨.inr ⟨y, t, e⟩, rfl⟩
 
 /-- The value of an integer object named in the scope (§6.5.1p2,
 §6.3.2.1p2): what is read from where the name is, in a memory the read
 leaves as it is. -/
 theorem evalRv_loadVar_inv {env : Env} {fuel : Nat} {k : IntKind} {c : Ident} {m m' : Mem}
     {v : Value} (h : evalRv ctx env fuel (.load (.int k) (.var c)) m = .ok (v, m')) :
-    ∃ pc K, lookupVar ctx env c m = .ok (pc, m) ∧
-      loadVal ctx (.int k) pc m = .ok (.int k K, m) ∧ v = .int k K ∧ m' = m := by
+    ∃ pc, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int k) pc m = .ok (v, m) ∧ v.hasKind k ∧ m' = m := by
   cases fuel with
   | zero => cases h
   | succ f =>
@@ -1071,8 +1081,8 @@ theorem evalRv_loadVar_inv {env : Env} {fuel : Nat} {k : IntKind} {c : Ident} {m
         | some p => rw [hs] at h1'; cases h1'; rfl
       subst e
       have h2' := act_ok h2
-      obtain ⟨⟨K, rfl⟩, rfl⟩ := loadVal_int_inv h2'
-      exact ⟨pc, K, h1', h2', rfl, rfl⟩
+      obtain ⟨hk, rfl⟩ := loadVal_int_inv h2'
+      exact ⟨pc, h1', h2', hk, rfl⟩
 
 theorem evalRv_cast_inv {env : Env} {fuel : Nat} {t t' : CType} {e : Expr} {m m' : Mem}
     {v : Value} (h : evalRv ctx env fuel (.cast t t' e) m = .ok (v, m')) :
@@ -1089,12 +1099,12 @@ theorem evalRv_cast_inv {env : Env} {fuel : Nat} {t t' : CType} {e : Expr} {m m'
 converted where the expression converts it, in a memory the read leaves
 as it is. -/
 theorem cntRead_inv {env : Env} {k : IntKind} {e : Expr} {c : Ident} {kc : IntKind} {cast : Bool}
-    (hr : cntRead ctx.dm k e = some (c, kc, cast)) {fuel : Nat} {m m' : Mem} {v : Value}
-    (h : evalRv ctx env fuel e m = .ok (v, m')) :
-    m' = m ∧ ∃ pc K, lookupVar ctx env c m = .ok (pc, m) ∧
-      loadVal ctx (.int kc) pc m = .ok (.int kc K, m) ∧
+    (hr : cntRead ctx.dm k e = some (c, kc, cast)) {fuel : Nat} {m m' : Mem} {k0 : IntKind} {y : Int}
+    (h : evalRv ctx env fuel e m = .ok (.int k0 y, m')) :
+    m' = m ∧ ∃ pc V K, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int kc) pc m = .ok (V, m) ∧ V.num? = some K ∧
       (cast = true → ctx.dm.minValue k ≤ ctx.dm.minValue kc) ∧
-      v = .int k (if cast = true then ctx.dm.convert k K else K) := by
+      Value.int k0 y = .int k (if cast = true then ctx.dm.convert k K else K) := by
   unfold cntRead at hr
   split at hr
   · rename_i kc' c'
@@ -1102,8 +1112,9 @@ theorem cntRead_inv {env : Env} {k : IntKind} {e : Expr} {c : Ident} {kc : IntKi
     · rename_i hk
       cases hr
       subst hk
-      obtain ⟨pc, K, hl, hv, rfl, rfl⟩ := evalRv_loadVar_inv h
-      exact ⟨rfl, pc, K, hl, hv, fun h => (by cases h), rfl⟩
+      obtain ⟨pc, hl, hv, hk, rfl⟩ := evalRv_loadVar_inv h
+      rcases hk with ⟨x, e⟩ | ⟨x, t, e⟩ <;> cases e
+      exact ⟨rfl, pc, _, _, hl, hv, rfl, fun h => (by cases h), rfl⟩
     · cases hr
   · rename_i kc0 k' kc' c'
     split at hr
@@ -1111,9 +1122,16 @@ theorem cntRead_inv {env : Env} {k : IntKind} {e : Expr} {c : Ident} {kc : IntKi
       obtain ⟨rfl, rfl, hmin⟩ := hcond
       cases hr
       obtain ⟨f, v1, m1, rfl, h1, h2⟩ := evalRv_cast_inv h
-      obtain ⟨pc, K, hl, hv, rfl, rfl⟩ := evalRv_loadVar_inv h1
-      cases (castVal_int (ctx := ctx) _ _ _ _).symm.trans h2
-      exact ⟨rfl, pc, K, hl, hv, fun _ => hmin, rfl⟩
+      obtain ⟨pc, hl, hv, hk, rfl⟩ := evalRv_loadVar_inv h1
+      rcases hk with ⟨K, rfl⟩ | ⟨K, t, rfl⟩
+      · cases (castVal_int (ctx := ctx) _ _ _ _).symm.trans h2
+        exact ⟨rfl, pc, _, K, hl, hv, rfl, fun _ => hmin, rfl⟩
+      · rw [Compiler.Kit.castVal_int_byte] at h2
+        split at h2
+        · cases h2
+        · cases t with
+          | indet => cases h2
+          | prov i => cases h2; exact ⟨rfl, pc, _, K, hl, hv, rfl, fun _ => hmin, rfl⟩
     · cases hr
   · cases hr
 
@@ -1124,8 +1142,8 @@ theorem cntTop_inv {env : Env} {k : IntKind} {t : Expr} {c : Ident} {kc : IntKin
     {cast strict : Bool} (ht : cntTop ctx.dm k t = some ((c, kc, cast), strict))
     (hsg : ctx.dm.isSigned k = true) {fuel : Nat} {m m' : Mem} {v : Value}
     (h : evalRv ctx env fuel t m = .ok (v, m')) :
-    m' = m ∧ ∃ pc K, lookupVar ctx env c m = .ok (pc, m) ∧
-      loadVal ctx (.int kc) pc m = .ok (.int kc K, m) ∧
+    m' = m ∧ ∃ pc V K, lookupVar ctx env c m = .ok (pc, m) ∧
+      loadVal ctx (.int kc) pc m = .ok (V, m) ∧ V.num? = some K ∧
       (cast = true → ctx.dm.minValue k ≤ ctx.dm.minValue kc) ∧
       v = .int k (ctx.dm.maxValue k - ((if cast = true then ctx.dm.convert k K else K) -
         (if strict = true then 1 else 0))) := by
@@ -1149,18 +1167,18 @@ theorem cntTop_inv {env : Env} {k : IntKind} {t : Expr} {c : Ident} {kc : IntKin
           cases e
           cases evalRv_const_inv h4
           cases evalRv_const_mem h4
-          obtain ⟨rfl, pc, K, hl, hv, hmin, e⟩ := cntRead_inv hp h3
+          obtain ⟨rfl, pc, V, K, hl, hv, hn, hmin, e⟩ := cntRead_inv hp h3
           cases e
-          refine ⟨rfl, pc, K, hl, hv, hmin, ?_⟩
+          refine ⟨rfl, pc, V, K, hl, hv, hn, hmin, ?_⟩
           obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr2
           obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
           rfl
         · cases ht
       · obtain ⟨p, hp, e⟩ := Option.map_eq_some_iff.1 ht
         cases e
-        obtain ⟨rfl, pc, K, hl, hv, hmin, e⟩ := cntRead_inv hp h2
+        obtain ⟨rfl, pc, V, K, hl, hv, hn, hmin, e⟩ := cntRead_inv hp h2
         cases e
-        refine ⟨rfl, pc, K, hl, hv, hmin, ?_⟩
+        refine ⟨rfl, pc, V, K, hl, hv, hn, hmin, ?_⟩
         obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
         simp
     · cases ht
@@ -1196,12 +1214,13 @@ theorem cguard_inv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {g : Expr} {c
           cases ha
           cases ha1
           cases evalRv_const_inv h6
-          obtain ⟨rfl, pc1, K1, hl1, hv1, hmin1, e1⟩ := cntTop_inv ht hsg h4
-          obtain ⟨rfl, pc2, K2, hl2, hv2, hmin2, e2⟩ := cntTop_inv ht' hsg h2
+          obtain ⟨rfl, pc1, V1, K1, hl1, hv1, hn1, hmin1, e1⟩ := cntTop_inv ht hsg h4
+          obtain ⟨rfl, pc2, V2, K2, hl2, hv2, hn2, hmin2, e2⟩ := cntTop_inv ht' hsg h2
           cases e1
           cases e2
           cases hl1.symm.trans hl2
           cases hv1.symm.trans hv2
+          cases hn1.symm.trans hn2
           have hN : ctx.dm.inRange kc0 K1 →
               (if cast = true then ctx.dm.convert k2 K1 else K1) ≤ K1 := by
             intro hrange
@@ -1219,6 +1238,7 @@ theorem cguard_inv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {g : Expr} {c
           refine ⟨_, _, rfl, by omega, fun pc K hl hv hrange => ?_⟩
           cases hl1.symm.trans hl
           cases hv1.symm.trans hv
+          cases hn1
           have := hN hrange
           omega
         · cases hg
@@ -1255,12 +1275,13 @@ theorem cguard_const {env : Env} {g : Expr} {c : Ident} {kc : IntKind} {strict :
           cases ha1
           cases evalRv_const_inv h5
           cases evalRv_const_inv h6
-          obtain ⟨rfl, pc1, K1, hl1, hv1, hmin1, e1⟩ := cntTop_inv ht hsg h4
-          obtain ⟨rfl, pc2, K2, hl2, hv2, hmin2, e2⟩ := cntTop_inv ht' hsg h2
+          obtain ⟨rfl, pc1, V1, K1, hl1, hv1, hn1, hmin1, e1⟩ := cntTop_inv ht hsg h4
+          obtain ⟨rfl, pc2, V2, K2, hl2, hv2, hn2, hmin2, e2⟩ := cntTop_inv ht' hsg h2
           cases e1
           cases e2
           cases hl1.symm.trans hl2
           cases hv1.symm.trans hv2
+          cases hn1.symm.trans hn2
           obtain ⟨rfl, -⟩ := arith_shl0_signed hsg hr2
           obtain ⟨rfl, -⟩ := arith_add_signed hsg hr1
           obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
@@ -1300,7 +1321,7 @@ theorem frozen_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {
   have hty : w.ty = .int w.kind := by simp only [Var.ty, hagg]
   rw [hty] at hh
   exact ⟨p, lookupVar_ok h1 m, loadVal_dec hh.toHoldsR ha hd,
-    decodeInt_inRange (width_pos (hpos w.kind)) hd⟩
+    decodeInt_inRange (width_pos (hpos w.kind)) hd.1⟩
 
 /-- A count of the running function that is a parameter: reading it gives
 the value the call gave it (`Typing.cnt`), a value of its type. -/
@@ -1361,7 +1382,7 @@ theorem eval_val (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {env
     | some K0 =>
       rw [hw] at he
       cases he
-      obtain ⟨pc, K1, hl, hld, rfl, rfl⟩ := evalRv_loadVar_inv h
+      obtain ⟨pc, hl, hld, -, rfl⟩ := evalRv_loadVar_inv h
       obtain ⟨pc', hl', hld', -⟩ := frozen_load hpos hv hf hfz
       rw [hl] at hl'
       cases hl'
@@ -1479,7 +1500,7 @@ theorem step_fixed (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {env : Env} {x 
         | zero => cases h
         | succ f =>
           have h0 : (evalLv ctx env f (.var y) >>= fun p =>
-              evalRv ctx env f (.intConst c' d) >>= fun v => act (loadInt ctx lk p) >>= fun old =>
+              evalRv ctx env f (.intConst c' d) >>= fun v => act (loadVal ctx (.int lk) p) >>= fun old =>
               act (assignOpVal ctx lk op ck post p old v)) m = .ok (v, m') := h
           obtain ⟨p1, m1, h1, hA⟩ := M_bind_ok h0
           cases f with
@@ -1494,11 +1515,12 @@ theorem step_fixed (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {env : Env} {x 
             have h2' := act_ok h2
             obtain ⟨a, ha, hd⟩ := hK
             have hld := loadVal_dec hh.toR ha hd
-            unfold loadInt at h2'
-            rw [Act_bind_apply, hld] at h2'
+            rw [hld] at h2'
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h2')
             have hD := act_ok hC
             unfold assignOpVal at hD
+            obtain ⟨o1, m0, h0', hD⟩ := Act_bind_ok hD
+            obtain ⟨rfl, rfl⟩ : ctx.dm.convert ck K = o1 ∧ m = m0 := by cases h0'; exact ⟨rfl, rfl⟩
             obtain ⟨r1, m4, h4, hE⟩ := Act_bind_ok hD
             have hr1 : r1 = d ∧ m4 = m := by
               split at h4
@@ -1581,8 +1603,7 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
     · rename_i hk
       subst hk
       simp only [↓reduceIte]
-      obtain ⟨pc, K, hl, hld, e, rfl⟩ := evalRv_loadVar_inv h
-      cases e
+      obtain ⟨pc, hl, hld, -, rfl⟩ := evalRv_loadVar_inv h
       obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_cnt hok
       obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz hvn
       cases hl.symm.trans hl'
@@ -1601,8 +1622,7 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
       simp only [hsg, and_self, ↓reduceIte]
       obtain ⟨f, a, m1, kb, b, r, rfl, h1, h2, hr, e⟩ := evalRv_binop_inv h
       cases e
-      obtain ⟨pc, K, hl, hld, e, rfl⟩ := evalRv_loadVar_inv h1
-      cases e
+      obtain ⟨pc, hl, hld, -, rfl⟩ := evalRv_loadVar_inv h1
       cases evalRv_const_inv h2
       cases evalRv_const_mem h2
       obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_sub hok

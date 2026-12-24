@@ -32,9 +32,11 @@ theorem stuck_ok {α : Type} {msg : String} {m : Mem} {r : α × Mem}
 /-- A C value whose integers fit registers is represented by its word. -/
 theorem vm_ofValue {dm : DataModel} {X : Nat} {v : Value}
     (h : ∀ k x, v = .int k x → dm.inRange k x ∧ dm.width k ≤ X)
-    (hp : ∀ p, v = .ptr p → p.addr < 2 ^ X) : VM dm X v (ofValue X v) := by
+    (hp : ∀ p, v = .ptr p → p.addr < 2 ^ X) (hb : ∀ k x t, v ≠ .byte k x t) :
+    VM dm X v (ofValue X v) := by
   cases v with
   | int k x => exact .int (h k x rfl).1 (h k x rfl).2
+  | byte k x t => exact absurd rfl (hb k x t)
   | ptr p => exact .ptr (hp p rfl)
   | agg bs => exact .agg bs
   | void => exact .void _
@@ -45,27 +47,8 @@ for. -/
 theorem encode_toValue {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {s : Nat} {v : Value}
     {w : Val} {m : Mem} {r : List safecc.C.MemByte × Mem} (hd : DMOK ctx.dm X)
     (hv : VM ctx.dm X v w) (ht : Select.fitsTy X ctx.dm t = true)
-    (h : encodeVal ctx t s v m = .ok r) : encodeVal ctx t s (toValue ctx.dm t w) m = .ok r := by
-  cases hv with
-  | @int k' x hr hw =>
-    cases t with
-    | int k =>
-      simp only [Select.fitsTy, Select.fits, decide_eq_true_eq] at ht
-      simp only [toValue, encodeVal] at h ⊢
-      rw [convert_convert _ (hd.widths k), convert_ofInt_of hd hr hw ht]
-      exact h
-    | float _ => simp [Select.fitsTy] at ht
-    | _ => exact (stuck_ok h).elim
-  | ptr _ => exact h
-  | agg bs =>
-    cases t with
-    | float _ => simp [Select.fitsTy] at ht
-    | _ => exact h
-  | void w =>
-    cases t with
-    | float _ => simp [Select.fitsTy] at ht
-    | _ => exact (stuck_ok h).elim
-  | missing => exact h
+    (h : encodeVal ctx t s v m = .ok r) : encodeVal ctx t s (toValue ctx.dm t w) m = .ok r :=
+  SelSim.encodeVal_vm hd ht hv h
 
 theorem storeVal_toValue {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer}
     {v : Value} {w : Val} {m : Mem} {r : Unit × Mem} (hd : DMOK ctx.dm X)
@@ -188,6 +171,24 @@ theorem retCheck_sel {dm : DataModel} {X : Nat} {t : CType} {v : Value} {w : Val
       refine ⟨h, ?_⟩
       simp only [toValue, ofValue]
       rw [ofInt_ofInt]; exact .int hr hw
+  | @byte k' x tg hc hr hw hz =>
+    cases t with
+    | int k =>
+      simp only [retCheck] at h
+      split at h
+      · rename_i hk
+        obtain ⟨rfl, -⟩ := hk
+        simp only [toValue, hc, convert_ofInt_eq hd hr hw, ↓reduceIte]
+        exact ⟨by simp only [retCheck, hc, and_self, ↓reduceIte]; exact h, by
+          simp only [ofValue]; exact .byte hc hr hw hz⟩
+      · exact (stuck_ok h).elim
+    | pointer => exact (stuck_ok h).elim
+    | composite => exact (stuck_ok h).elim
+    | float kf => cases ht
+    | _ =>
+      refine ⟨h, ?_⟩
+      simp only [toValue, ofValue]
+      rw [ofInt_ofInt]; exact .byte hc hr hw hz
   | ptr hp => exact ⟨h, .ptr hp⟩
   | agg bs =>
     cases t with
@@ -218,7 +219,7 @@ theorem leaveFun_sel {B : Type} {ctx : Ctx B} {X : Nat} {fd : Fun B} {ids : List
     exact ⟨_, bind_ok_of hpf (bind_ok_of hk (bind_ok_of hc' rfl)), hv⟩
   | none =>
     simp only [Option.map_none] at h ⊢
-    refine ⟨v, bind_ok_of hpf (bind_ok_of hk h), vm_ofValue ?_ ?_⟩
+    refine ⟨v, bind_ok_of hpf (bind_ok_of hk h), vm_ofValue ?_ ?_ ?_⟩
     · intro k x hx
       split at h
       · obtain ⟨rfl, -⟩ := pure_ok h; cases hx
@@ -231,6 +232,10 @@ theorem leaveFun_sel {B : Type} {ctx : Ctx B} {X : Nat} {fd : Fun B} {ids : List
           simp [DataModel.isSigned]; omega
         · obtain ⟨rfl, -⟩ := pure_ok h; cases hx
     · intro p hx
+      split at h
+      · obtain ⟨rfl, -⟩ := pure_ok h; cases hx
+      · split at h <;> (obtain ⟨rfl, -⟩ := pure_ok h; cases hx)
+    · intro k x tg hx
       split at h
       · obtain ⟨rfl, -⟩ := pure_ok h; cases hx
       · split at h <;> (obtain ⟨rfl, -⟩ := pure_ok h; cases hx)
@@ -256,6 +261,15 @@ theorem truth_sel {dm : DataModel} {X : Nat} {v : Value} {w : Val} {m m' : Mem} 
     (hd : DMOK dm X) (hv : VM dm X v w) (h : truth v m = .ok (b, m')) :
     (w.bits X != 0) = b ∧ m' = m := by
   cases hv with
+  | @byte k x t hc hr hw =>
+    cases t with
+    | indet => obtain ⟨_, _, h1, -⟩ := bind_ok h; cases h1
+    | prov i =>
+      obtain ⟨rfl, rfl⟩ := pure_ok (show (pure (x != 0) : Act Bool) m = _ from h)
+      refine ⟨?_, rfl⟩
+      rw [show (Val.byte (ofInt X x) (.prov i)).bits X = (Val.int (ofInt X x)).bits X from rfl,
+        bits_int, Bool.eq_iff_iff, bne_iff_ne, bne_iff_ne]
+      exact not_congr (ofInt_eq_zero hd hr hw)
   | @int k x hr hw =>
     simp only [truth] at h
     cases h
@@ -377,14 +391,14 @@ theorem lookupFun_mem {B : Type} {ctx : Ctx B} {p : Pointer} {m m' : Mem} {fd : 
 
 /-! ## Addresses of objects -/
 
-theorem allocObject_addr {s a : Nat} {m m' : Mem} {r : AllocId × Nat} (hb : m.Bounded)
-    (h : allocObject s a m = .ok (r, m')) : r.2 < m'.limit := by
-  have hx := (grows_allocObject s a).ext m r m' h
+theorem allocObject_addr {s a : Nat} {init : List safecc.C.MemByte} {m m' : Mem}
+    {r : AllocId × Nat} (hb : m.Bounded) (h : allocObject s a init m = .ok (r, m')) : r.2 < m'.limit := by
+  have hx := (grows_allocObject s a init).ext m r m' h
   unfold allocObject at h
   have e : ∀ {β : Type} (f : Mem → Act β), (get >>= f) m = f m m := fun _ => rfl
   rw [e] at h
   revert h
-  cases hm : m.alloc safecc.C.AllocKind.object s a false with
+  cases hm : m.alloc safecc.C.AllocKind.object s a false init with
   | none => intro h; cases h
   | some p =>
     obtain ⟨m2, id⟩ := p
@@ -427,7 +441,7 @@ theorem allocObjects_addrs {B : Type} {ctx : Ctx B} {X : Nat} {env : Env}
   obtain ⟨ib, m3, h3, h1⟩ := bind_ok h1
   obtain ⟨rfl, rfl⟩ := pure_ok h1
   have hx2 := (grows_sizeAlignOf ctx t).ext m _ m2 h2
-  have hx3 := (grows_allocObject _ _).ext m2 _ m3 h3
+  have hx3 := (grows_allocObject _ _ _).ext m2 _ m3 h3
   have hlt := allocObject_addr (hx2.bounded hb) h3
   refine ⟨?_, hx2.trans hx3⟩
   intro e he'
@@ -589,6 +603,11 @@ theorem leaveFun_int {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List AllocId}
       split at hc
       · subst k; exact .inr ⟨x, rfl⟩
       · exact (stuck_ok hc).elim
+    | byte k x t =>
+      simp only [retCheck] at hc
+      split at hc
+      · rename_i hk; cases hk.2
+      · exact (stuck_ok hc).elim
     | missing => exact .inl rfl
     | _ => exact (stuck_ok hc).elim
   | none =>
@@ -651,7 +670,7 @@ theorem step_run (hc : CtxOK ctx X) {a : Cfg.Activation} {r : Regs} {stk : Cfg.S
   | jumpTable t cases dflt =>
     simp only [Cfg.step, hi] at hs
     obtain ⟨x, m1, h1, h⟩ := bind_ok hs
-    obtain ⟨⟨k, hk⟩, rfl⟩ := Kit.asInt_ok h1
+    obtain ⟨⟨k, hk⟩, rfl⟩ := Kit.asPromInt_ok h1
     obtain ⟨u, m2, h2, h⟩ := bind_ok h
     obtain ⟨rfl, rfl⟩ := pure_ok h
     have hv := ha.regs t
@@ -803,6 +822,7 @@ theorem step_call (hc : CtxOK ctx X) {fty : CType} {fv : Value} {w : Val} {vs : 
   obtain ⟨rfl, rfl⟩ := pure_ok h1
   cases hv with
   | int _ _ => exact (stuck_ok h2).elim
+  | byte => exact (stuck_ok h2).elim
   | agg => exact (stuck_ok h2).elim
   | void => exact (stuck_ok h2).elim
   | missing => cases h2

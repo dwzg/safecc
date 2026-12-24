@@ -149,7 +149,7 @@ def selInstr (s : Temp) : Flat.Instr → List Op
   | .cast d dst a =>
     match dst with
     | .int .bool => [.alui .sltu d a 1, .alui .xor d d 1]
-    | .int k => .toInt d a :: wrap X dm k d d
+    | .int k => .toInt d a k.isChar :: wrap X dm k d d
     | .pointer .. => [.toPtr d a]
     | _ => [.li d 0]
   | .binop d op k a b =>

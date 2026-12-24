@@ -260,7 +260,7 @@ variable (E : Env)
 /-- The instructions of an operation other than a call. -/
 def trOp : Op → List Instr
   | .li d n => li X (reg d) n
-  | .mv d a | .toInt d a | .toPtr d a => mvTo (reg d) (reg a)
+  | .mv d a | .toInt d a _ | .toPtr d a => mvTo (reg d) (reg a)
   | .alu o d a b => [.op (rop o) (reg d) (reg a) (reg b)]
   | .alui o d a imm => aluImm X o (reg d) (reg a) imm
   | .ext d a s w => extend X (reg d) (reg a) s w

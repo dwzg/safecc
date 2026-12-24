@@ -1094,6 +1094,26 @@ def qconv (c : Option Cl) (r : SV × Mem × BFoot) : Except Err (SV × Mem × BF
   let w ← lift (lconv dm σ m c v)
   pure (w, vrdMem dm c v w m, { f with rd := rdOf dm σ c v ++ f.rd, wr := vrdOf dm c v ++ f.wr })
 
+/-- An evaluation by `r` whose value is used as a number (`SV.num`), or is a
+pointer. -/
+def qnum (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  let w ← lift v.num
+  pure (w, m1, f)
+
+/-- An evaluation by `r` whose value is converted to the integer type `k`: a
+character type keeps the byte that the value may carry (§6.2.6.1p4), any other
+takes the number. -/
+def qnumFor (k : IntKind) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  if k.isChar then r else qnum r
+
+/-- Lvalue conversion of an operand that is used as a number, or that is a
+pointer (`qconv`, `SV.num`). -/
+def qconvN (c : Option Cl) (r : SV × Mem × BFoot) : Except Err (SV × Mem × BFoot) := do
+  let (v, m, f) ← qconv dm σ c r
+  let w ← lift v.num
+  pure (w, m, f)
+
 theorem vkind_none {t : CType} {c : Qual} (h : c.volatile = false) : vkind (some (.lv t c)) = none := by
   obtain ⟨a, b⟩ := c
   cases (show b = false from h)
@@ -1128,36 +1148,41 @@ theorem qconv_none {c : Option Cl} (h : vkind c = none) (r : SV × Mem × BFoot)
   simp only [qconv, vrdMem, vrdOf, h, List.nil_append]
 
 /-- A read of the volatile object of type `k` at `p` in the memory `m`
-(§6.3.2.1p2, §6.7.3p7): the value, and the memory with the access. -/
-def vget (k : IntKind) (m : Mem) (p : Pointer) : Except UB (Int × Mem) := do
-  let x ← readInt dm m k p
-  pure (x, emitEv m (.vread p.addr (dm.sizeOf k) x))
+(§6.3.2.1p2, §6.7.3p7): the value, and the memory with the access. The access
+is observed with a number, so there must be one. -/
+def vget (k : IntKind) (m : Mem) (p : Pointer) : Except UB (SV × Mem) := do
+  let v ← readSV dm m k p
+  let _ ← v.num
+  pure (v, emitEv m (.vread p.addr (dm.sizeOf k) v.toInt))
 
 /-- A store of the value `x` of the type `k` in the volatile object at `p`
 (§6.5.16.1p2, §6.7.3p7), one access: the memory after it. -/
-def vput (k : IntKind) (m : Mem) (p : Pointer) (x : Int) : Except UB Mem := do
-  let m' ← writeInt dm m k p x
-  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) x))
+def vput (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB Mem := do
+  let m' ← writeSV dm m k p v
+  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
 
 /-- The store of a simple assignment to the volatile object of type `k` at
 `p` (§6.5.16.1p2): the value `v` converted to `k`, in one access; the value
 of the expression is the value stored, which is not read back
 (§6.5.16p3). -/
 def vasgn (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) := do
-  let m' ← vput dm k m p (dm.convert k v.toInt)
-  pure (.int (dm.convert k v.toInt), m')
+  let _ ← v.num
+  let m' ← vput dm k m p (v.conv dm k)
+  pure (v.conv dm k, m')
 
 /-- The update of a compound assignment `E op= y` (`post` false), or of
 `E++` (`post` true, `y` 1), of the volatile object of type `k` at `p`, `y`
 of type `kr` (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2): the object is read in
-one access, and then written in one. -/
+one access, and then written in one. The value of `E++` is the number that
+was read, without the byte (`SV.byte`): the implementation computes it from
+the new value. -/
 def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : Mem) (p : Pointer)
     (y : SV) : Except UB (SV × Mem) := do
   let (old, m1) ← vget dm k m p
-  let res ← arithE dm aop k kr old y.toInt
+  let res ← arithE dm aop k kr old.toInt y.toInt
   let new := dm.convert k res
-  let m2 ← vput dm k m1 p new
-  pure (.int (if post then old else new), m2)
+  let m2 ← vput dm k m1 p (.int new)
+  pure (.int (if post then old.toInt else new), m2)
 
 /-- The integer kind of the value of an expression of the
 classification `c`, or `int`. -/
@@ -1212,6 +1237,12 @@ def qseq (f : BFoot) (r : Mem → Except Err (SV × Mem × BFoot)) :
   let (v, m1, f1) ← r m
   pure (v, m1, f.seq f1)
 
+/-- An evaluation by `r` and the sequence point after a full expression
+(§6.8p4, §5.1.2.3p3). -/
+def settled (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (v, m1, f) ← r m
+  pure (v, m1, f.settle)
+
 /-- An update of the object of type `t` an lvalue designates: the lvalue
 by `r1` and the right operand by `r2`, unsequenced (§6.5.16p3), then the
 update `g`, given the memory after both, which it changes, and in which a
@@ -1247,11 +1278,12 @@ def qupd (t : CType) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool)
     (m : Mem) (p : Pointer) (y : SV) : Except UB (SV × Mem) :=
   match t with
   | .int k => do
-    let old ← readInt dm m k p
-    let res ← arithE dm aop k kr old y.toInt
+    let old ← readSV dm m k p
+    let _ ← old.num
+    let res ← arithE dm aop k kr old.toInt y.toInt
     let new := dm.convert k res
     let m' ← writeInt dm m k p new
-    pure (.int (if post then old else new), m')
+    pure (if post then old else .int new, m')
   | .pointer q t' => do
     let old ← readPtr dm m p
     let new ← m.ptrAdd old (if aop = .sub then -y.toInt else y.toInt) (szOf dm σ.tags t')
@@ -1414,7 +1446,7 @@ to the kind of an integer parameter; a pointer stays as it is, and a
 null pointer constant becomes the null pointer (§6.3.2.3p3). -/
 def argConv (t : CType) (v : SV) : SV :=
   match t with
-  | .int k => .int (dm.convert k v.toInt)
+  | .int k => v.conv dm k
   | .pointer .. => .ptr v.toPtr
   | _ => v
 
@@ -1543,14 +1575,16 @@ another type than the pointer type `t`: as a cast converts it (`pconv`,
 converted to a pointer to an object type for which it is not correctly
 aligned is undefined (§6.3.2.3p7). An operand of an arithmetic type, where
 it or `t` is a floating type, is converted as `fpConv` says (§6.3.1.4,
-§6.3.1.5). -/
+§6.3.1.5). An integer converted to a type that is no character type is a
+number (`qnumFor`). -/
 def ptrConvRun (t : CType) (c : Option Cl) (r : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
   match t, c.map Cl.vt with
   | .pointer q a, some (.pointer r' b) =>
     if CType.pointer r' b = .pointer q a then r else qmap r fun m v => pconv dm σ.tags a m v
-  | .float k, some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt r else r
-  | .int k, some (.float k') => fpConv dm σ.fst (.int k) (.float k') r
+  | .float k, some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt (qnum r) else r
+  | .int k, some (.float k') => fpConv dm σ.fst (.int k) (.float k') (qnum r)
+  | .int k, _ => qnumFor k r
   | _, _ => r
 
 /-- An operand by `r`, of the classification `c`, that `!`, `&&`, `||`
@@ -1590,12 +1624,14 @@ def castRun (tn : Ast.TypeName) (c : Option Cl) (r : Mem → Except Err (SV × M
     (m : Mem) : Except Err (SV × Mem × BFoot) :=
   match ltyName σ.stags σ.tds tn, c.map Cl.vt with
   | some (.int k), some (.pointer ..) => qmapM r (fun m1 v => pToInt dm k m1 v.toPtr) m
-  | some (.float k), some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt r m else r m
-  | some (.int k), some (.float k') => fpConv dm σ.fst (.int k) (.float k') r m
+  | some (.float k), some vt => if fltConv (.float k) vt then fpConv dm σ.fst (.float k) vt (qnum r) m else r m
+  | some (.int k), some (.float k') => fpConv dm σ.fst (.int k) (.float k') (qnum r) m
   | _, _ =>
-    qmap r (fun m1 v =>
+    qmap (match ltyName σ.stags σ.tds tn with
+      | some (.int k) => qnumFor k r
+      | _ => qnum r) (fun m1 v =>
       match ltyName σ.stags σ.tds tn with
-      | some (.int k) => pure (.int (dm.convert k v.toInt))
+      | some (.int k) => pure (v.conv dm k)
       | some (.pointer _ t) => pconv dm σ.tags t m1 v
       | _ => pure v) m
 

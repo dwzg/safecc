@@ -18,6 +18,7 @@ open safecc.C (Ident IntKind CType Value Pointer Env Ctx Act AllocId Mem DataMod
 open safecc.C.Interp
 open Flat (Temp Temps)
 open Sel (Val Regs Op ofInt)
+open Kit (decodeIntVal_ok decodeIntVal_encodeInt castVal_int_byte)
 
 /-! ## Actions -/
 
@@ -68,11 +69,12 @@ theorem asPtr_ok {v : Value} {m m' : Mem} {p : Pointer} (h : asPtr v m = .ok (p,
   all_goals cases h
 
 theorem asInt_ok {v : Value} {m m' : Mem} {x : Int} (h : asInt v m = .ok (x, m')) :
-    (∃ k, v = .int k x) ∧ m' = m := by
-  unfold asInt at h
-  split at h
-  · cases h; exact ⟨⟨_, rfl⟩, rfl⟩
-  all_goals cases h
+    v.num? = some x ∧ m' = m :=
+  let ⟨h1, h2⟩ := Kit.asInt_ok h
+  ⟨h1, h2.symm⟩
+
+theorem asPromInt_ok {v : Value} {m m' : Mem} {x : Int} (h : asPromInt v m = .ok (x, m')) :
+    (∃ k, v = .int k x) ∧ m' = m := Kit.asPromInt_ok h
 
 theorem asIntOf_ok {k : IntKind} {v : Value} {m m' : Mem} {x : Int}
     (h : asIntOf k v m = .ok (x, m')) : v = .int k x ∧ m' = m := by
@@ -183,10 +185,8 @@ theorem decodePtr_addr {m : Mem} {bs : List safecc.C.MemByte} {q : Pointer} {X :
       exact Nat.pow_le_pow_right (by decide) (by omega)
     have hlv : Mem.leValue vs < 2 ^ X := by omega
     split at h
-    · split at h
-      · cases h; exact hlv
-      · cases h; exact Nat.lt_of_le_of_lt (intToPtr_addr _ _) hlv
-    · cases h; exact Nat.lt_of_le_of_lt (intToPtr_addr _ _) hlv
+    · split at h <;> cases h <;> exact hlv
+    · cases h; exact hlv
 
 theorem decodeInt_inRange {dm : DataModel} {k : IntKind} {bs : List safecc.C.MemByte} {x : Int}
     (hw : 0 < dm.width k) (h : Mem.decodeInt dm k bs = .ok x) : dm.inRange k x := by
@@ -210,8 +210,71 @@ theorem liftUB_bind_ok {α β : Type} {x : Except safecc.C.UB α} {f : α → Ac
   obtain ⟨rfl, rfl⟩ := liftUB_ok h1
   exact ⟨a, rfl, h2⟩
 
+theorem inRange_zero' (dm : DataModel) (k : IntKind) : dm.inRange k 0 := by
+  unfold DataModel.inRange DataModel.minValue DataModel.maxValue
+  have h1 : (0 : Int) < (2 : Int) ^ (dm.width k - 1) := Int.pow_pos (by decide)
+  have h2 : (0 : Int) < (2 : Int) ^ dm.width k := Int.pow_pos (by decide)
+  split <;> omega
+
+theorem byteTag_zero {dm : DataModel} {k : IntKind} {bs : List safecc.C.MemByte} {x : Int}
+    (h : Mem.byteTag dm k bs = some (x, .indet)) : x = 0 := by
+  unfold Mem.byteTag at h
+  split at h <;> cases h
+  rfl
+
+theorem isChar_width {dm : DataModel} {k : IntKind} (hc : k.isChar = true) :
+    k ≠ .bool ∧ dm.width k = 8 ∧ dm.sizeOf k = 1 := by
+  cases k <;> first | exact ⟨nofun, rfl, rfl⟩ | cases hc
+
+/-- The byte of a value is that of its number converted to a character type
+(§6.3.1.3). -/
+theorem tagByte_convert {dm : DataModel} {k : IntKind} (hc : k.isChar = true) (x : Int)
+    (t : safecc.C.ByteTag) : Mem.tagByte (dm.convert k x) t = Mem.tagByte x t := by
+  obtain ⟨hb, hw, -⟩ := isChar_width (dm := dm) hc
+  have h : dm.convert k x % 256 = x % 256 := cong_convert x hb hw
+  cases t with
+  | indet => rfl
+  | prov i => simp only [Mem.tagByte, h]
+
+/-- Reading a byte back gives what it was stored from, as a value of the
+character type that reads it (§6.2.6.1p4). -/
+theorem byteTag_tagByte {dm : DataModel} {k : IntKind} (hc : k.isChar = true) {x : Int}
+    {t : safecc.C.ByteTag} (hx : t = .indet → x = 0) :
+    Mem.byteTag dm k [Mem.tagByte x t] = some (dm.convert k x, t) := by
+  obtain ⟨hb, hw, -⟩ := isChar_width (dm := dm) hc
+  cases t with
+  | indet =>
+    rw [hx rfl, dm.convert_of_inRange k 0 (by omega) (inRange_zero' dm k)]; rfl
+  | prov i =>
+    have h0 : 0 ≤ x % 256 := Int.emod_nonneg _ (by decide)
+    have h1 : x % 256 < 256 := Int.emod_lt_of_pos _ (by decide)
+    have e : ((UInt8.ofNat (x % 256).toNat).toNat : Int) = x % 256 := by
+      rw [UInt8.toNat_ofNat_of_lt' (by show (x % 256).toNat < 256; omega)]; omega
+    have hc' : Cong 8 (x % 256) x := Int.emod_emod_of_dvd x (Int.dvd_refl _)
+    have hcv : dm.convert k (x % 256) = dm.convert k x :=
+      convert_cong (X := 8) hb (Nat.le_of_eq hw) hc'
+    simp only [Mem.tagByte, Mem.byteTag, e, hcv]
+
+theorem byteTag_inRange {dm : DataModel} {k : IntKind} (hw : 0 < dm.width k)
+    {bs : List safecc.C.MemByte} {x : Int} {t : safecc.C.ByteTag}
+    (h : Mem.byteTag dm k bs = some (x, t)) : dm.inRange k x := by
+  unfold Mem.byteTag at h
+  split at h
+  · cases h; exact dm.convert_inRange k _ hw
+  · cases h; exact inRange_zero' dm k
+  · cases h
+
+/-- An integer read from bytes is represented by its register value. -/
+theorem decodeIntVal_vm {dm : DataModel} {X : Nat} (hdm : DMOK dm X) {k : IntKind} (hw : dm.width k ≤ X)
+    {bs : List safecc.C.MemByte} {v : Value} (h : decodeIntVal dm k bs = .ok v) :
+    VM dm X v (Sel.ofValue X v) := by
+  rcases decodeIntVal_ok h with ⟨x, rfl, hx⟩ | ⟨x, t, rfl, hc, hx⟩
+  · exact .int (decodeInt_inRange (hdm.widths _) hx) hw
+  · exact .byte hc (byteTag_inRange (hdm.widths _) hx) hw (by rintro rfl; exact byteTag_zero hx)
+
 theorem loadVal_int {B : Type} {ctx : Ctx B} {k : IntKind} {p : Pointer} {m m1 : Mem}
-    {v : Value} (h : loadVal ctx (.int k) p m = .ok (v, m1)) : ∃ x, v = .int k x := by
+    {v : Value} (h : loadVal ctx (.int k) p m = .ok (v, m1)) :
+    (∃ x, v = .int k x) ∨ ∃ x t, v = .byte k x t := by
   unfold loadVal at h
   obtain ⟨sa, m2, hsa, h⟩ := bind_ok h
   obtain ⟨hsz, rfl⟩ := sizeAlignOf_ok hsa
@@ -220,8 +283,10 @@ theorem loadVal_int {B : Type} {ctx : Ctx B} {k : IntKind} {p : Pointer} {m m1 :
   obtain ⟨_, m3, hg, h⟩ := bind_ok h
   cases hg
   obtain ⟨bs, hbs, h⟩ := liftUB_bind_ok h
-  obtain ⟨x, hx, h⟩ := liftUB_bind_ok h
-  cases h; exact ⟨x, rfl⟩
+  obtain ⟨h, -⟩ := liftUB_ok h
+  rcases decodeIntVal_ok h with ⟨x, rfl, -⟩ | ⟨x, t, rfl, -, -⟩
+  · exact .inl ⟨x, rfl⟩
+  · exact .inr ⟨x, t, rfl⟩
 
 /-- A value `loadVal` reads is represented by its register value. -/
 theorem loadVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer} {m m1 : Mem}
@@ -236,10 +301,8 @@ theorem loadVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer} 
   cases hg
   obtain ⟨bs, hbs, h⟩ := liftUB_bind_ok h
   split at h
-  · obtain ⟨x, hx, h⟩ := liftUB_bind_ok h
-    cases h
-    exact ⟨.int (decodeInt_inRange (hdm.widths _) hx) (by simpa [Select.fitsTy, Select.fits] using hfit),
-      rfl⟩
+  · obtain ⟨h, hm⟩ := liftUB_ok h
+    exact ⟨decodeIntVal_vm hdm (by simpa [Select.fitsTy, Select.fits] using hfit) h, hm⟩
   · obtain ⟨q, hq, h⟩ := liftUB_bind_ok h
     cases h
     refine ⟨.ptr ?_, rfl⟩
@@ -258,6 +321,32 @@ theorem loadVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer} 
 theorem VM.int_inv {dm : DataModel} {X : Nat} {k : IntKind} {x : Int} {w : Val}
     (h : VM dm X (.int k x) w) : w = .int (ofInt X x) ∧ dm.inRange k x ∧ dm.width k ≤ X := by
   cases h; exact ⟨rfl, by assumption, by assumption⟩
+
+theorem VM.byte_inv {dm : DataModel} {X : Nat} {k : IntKind} {x : Int} {t : safecc.C.ByteTag} {w : Val}
+    (h : VM dm X (.byte k x t) w) :
+    w = .byte (ofInt X x) t ∧ k.isChar = true ∧ dm.inRange k x ∧ dm.width k ≤ X ∧
+      (t = .indet → x = 0) := by
+  cases h; exact ⟨rfl, by assumption, by assumption, by assumption, by assumption⟩
+
+/-- A value that has a number is a word with that number. -/
+theorem VM.num {dm : DataModel} {X : Nat} {v : Value} {x : Int} {w : Val} (h : VM dm X v w)
+    (hx : v.num? = some x) : w.isWord = true ∧ w.bits X = ofInt X x ∧
+      ∃ k, dm.inRange k x ∧ dm.width k ≤ X := by
+  have hm : ∀ z : Int, ofInt X z % 2 ^ X = ofInt X z := fun z => by
+    unfold ofInt
+    have h1 : (0 : Int) < (2 : Int) ^ X := Int.pow_pos (by decide)
+    have h2 := Int.emod_lt_of_pos z h1
+    have h3 := Int.emod_nonneg z (Int.ne_of_gt h1)
+    refine Nat.mod_eq_of_lt ?_
+    have e : ((2 ^ X : Nat) : Int) = (2 : Int) ^ X := by simp
+    omega
+  cases h with
+  | @int k x' hr hw => cases hx; exact ⟨rfl, hm _, k, hr, hw⟩
+  | @byte k x' t hc hr hw _ =>
+    cases t with
+    | prov i => cases hx; exact ⟨rfl, hm _, k, hr, hw⟩
+    | indet => cases hx
+  | _ => cases hx
 
 theorem VM.ptr_inv {dm : DataModel} {X : Nat} {p : Pointer} {w : Val}
     (h : VM dm X (.ptr p) w) : w = .ptr p ∧ p.addr < 2 ^ X := by
@@ -359,11 +448,32 @@ theorem exec_alui (o : Sel.AluOp) (d a : Temp) (imm : Int) (os : List Op) (r : R
   simp only [execOps, Sel.Op.eval, ha, ↓reduceIte]; rfl
 
 theorem exec_ext (d a : Temp) (sg : Bool) (w : Nat) (os : List Op) (r : Regs) (m : Mem)
-    (ha : (r a).isWord = true) :
+    (ha : (r a).isWord = true) (hb : ∀ n t, r a ≠ .byte n t) :
     execOps c env (.ext d a sg w :: os) r m =
       execOps c env os (r.set d (.int (if sg then ofInt (Sel.xlen c)
         (Int.bmod ((r a).bits (Sel.xlen c)) (2 ^ w)) else (r a).bits (Sel.xlen c) % 2 ^ w))) m := by
-  simp only [execOps, Sel.Op.eval, ha, ↓reduceIte]; rfl
+  cases h : r a with
+  | byte n t => exact absurd h (hb n t)
+  | _ =>
+    rw [h] at ha
+    simp only [execOps, Sel.Op.eval, h, ha, ↓reduceIte]; rfl
+
+/-- The low 8 bits of a value that carries a byte, extended: it still carries
+it (§6.2.6.1p4). -/
+theorem exec_ext_byte (d a : Temp) (sg : Bool) (os : List Op) (r : Regs) (m : Mem) {n : Nat}
+    {t : safecc.C.ByteTag} (h : r a = .byte n t) :
+    execOps c env (.ext d a sg 8 :: os) r m =
+      execOps c env os (r.set d (.byte (if sg then ofInt (Sel.xlen c)
+        (Int.bmod (n % 2 ^ Sel.xlen c : Nat) (2 ^ 8)) else n % 2 ^ Sel.xlen c % 2 ^ 8) t)) m := by
+  simp only [execOps, Sel.Op.eval, h, ↓reduceIte]; rfl
+
+/-- Any other number of bits: the number. -/
+theorem exec_ext_num (d a : Temp) (sg : Bool) {w : Nat} (hw : w ≠ 8) (os : List Op) (r : Regs)
+    (m : Mem) {n : Nat} {i : AllocId} (h : r a = .byte n (.prov i)) :
+    execOps c env (.ext d a sg w :: os) r m =
+      execOps c env os (r.set d (.int (if sg then ofInt (Sel.xlen c)
+        (Int.bmod (n % 2 ^ Sel.xlen c : Nat) (2 ^ w)) else n % 2 ^ Sel.xlen c % 2 ^ w))) m := by
+  simp only [execOps, Sel.Op.eval, h, hw, ↓reduceIte, Val.isWord]; rfl
 
 theorem exec_la {d : Temp} {x : Ident} {os : List Op} {r : Regs} {m m1 : Mem} {p : Pointer}
     (h : lookupVar c env x m = .ok (p, m1)) :
@@ -380,15 +490,27 @@ theorem exec_lfun {d : Temp} {f : Ident} {os : List Op} {r : Regs} {m m1 : Mem} 
   simp only [Op.eval]
   rw [bind_of h]; rfl
 
-theorem exec_toInt_int {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
-    (h : r a = .int n) :
-    execOps c env (.toInt d a :: os) r m = execOps c env os (r.set d (.int n)) m := by
+theorem exec_toInt_byte {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
+    {t : safecc.C.ByteTag} (h : r a = .byte n t) :
+    execOps c env (.toInt d a true :: os) r m = execOps c env os (r.set d (.byte n t)) m := by
   refine execOps_cons_of (w := some _) ?_
   simp only [Op.eval, h]; rfl
 
-theorem exec_toInt_ptr {d a : Temp} {os : List Op} {r : Regs} {m m1 : Mem} {p : Pointer} {n : Nat}
+theorem exec_toInt_num {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
+    {i : AllocId} (h : r a = .byte n (.prov i)) :
+    execOps c env (.toInt d a false :: os) r m = execOps c env os (r.set d (.int n)) m := by
+  refine execOps_cons_of (w := some _) ?_
+  simp only [Op.eval, h]; rfl
+
+theorem exec_toInt_int {d a : Temp} {bt : Bool} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
+    (h : r a = .int n) :
+    execOps c env (.toInt d a bt :: os) r m = execOps c env os (r.set d (.int n)) m := by
+  refine execOps_cons_of (w := some _) ?_
+  simp only [Op.eval, h]; rfl
+
+theorem exec_toInt_ptr {d a : Temp} {bt : Bool} {os : List Op} {r : Regs} {m m1 : Mem} {p : Pointer} {n : Nat}
     (h : r a = .ptr p) (he : exposeAddr p m = .ok (n, m1)) :
-    execOps c env (.toInt d a :: os) r m =
+    execOps c env (.toInt d a bt :: os) r m =
       execOps c env os (r.set d (.int (n % 2 ^ Sel.xlen c))) m1 := by
   refine execOps_cons_of (w := some _) ?_
   simp only [Op.eval, h]
@@ -396,6 +518,13 @@ theorem exec_toInt_ptr {d a : Temp} {os : List Op} {r : Regs} {m m1 : Mem} {p : 
 
 theorem exec_toPtr_int {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
     (h : r a = .int n) :
+    execOps c env (.toPtr d a :: os) r m =
+      execOps c env os (r.set d (.ptr (m.intToPtr (n % 2 ^ Sel.xlen c)))) m := by
+  refine execOps_cons_of (w := some _) ?_
+  simp only [Op.eval, h]; rfl
+
+theorem exec_toPtr_num {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat} {i : AllocId}
+    (h : r a = .byte n (.prov i)) :
     execOps c env (.toPtr d a :: os) r m =
       execOps c env os (r.set d (.ptr (m.intToPtr (n % 2 ^ Sel.xlen c)))) m := by
   refine execOps_cons_of (w := some _) ?_
@@ -449,6 +578,19 @@ theorem offset_zero {p : Pointer} (h : p.addr < 2 ^ Sel.xlen c) : Sel.offset c p
   unfold Sel.offset
   rw [Int.add_zero, ofInt_ofNat h]
 
+/-- Extending the low bits is the conversion to the kind (§6.3.1.3). -/
+theorem ext_convert {X : Nat} {dm : DataModel} {k : IntKind} {n : Nat} (hb : k ≠ .bool)
+    (hn : n < 2 ^ X) :
+    (if dm.isSigned k then ofInt X (Int.bmod n (2 ^ dm.width k)) else n % 2 ^ dm.width k) =
+      ofInt X (dm.convert k n) := by
+  unfold DataModel.convert
+  simp only [hb, ↓reduceIte]
+  split
+  · rfl
+  · rw [show ((n : Int) % (2 : Int) ^ dm.width k) = ((n % 2 ^ dm.width k : Nat) : Int) by
+        rw [Int.natCast_emod, Int.natCast_pow]; rfl]
+    exact (ofInt_ofNat (Nat.lt_of_le_of_lt (Nat.mod_le _ _) hn)).symm
+
 /-- Converting the word in `a` to kind `k` (`Select.wrap`). -/
 theorem exec_wrap {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {dm : DataModel} {k : IntKind}
     {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
@@ -483,15 +625,97 @@ theorem exec_wrap {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {dm : DataModel
       split
       · rename_i hda; subst hda; rw [set_self hra]; rfl
       · rw [List.cons_append, exec_mv, hra]; rfl
-    · rw [List.cons_append, exec_ext _ _ _ _ _ _ _ (by rw [hra]; rfl), hra, bits_int, hx, hnm]
+    · rw [List.cons_append, exec_ext _ _ _ _ _ _ _ (by rw [hra]; rfl)
+        (by rw [hra]; intros; nofun), hra, bits_int, hx, hnm]
+      congr 3
+      exact ext_convert hb hn
+
+/-- The same for a value that carries a byte, to a character type: it still
+carries it (§6.2.6.1p4). -/
+theorem exec_wrap_byte {X : Nat} (hx : Sel.xlen c = X) {dm : DataModel} {k : IntKind}
+    {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat} {t : safecc.C.ByteTag}
+    (hc : k.isChar = true) (hk : dm.width k ≤ X) (hra : r a = .byte n t) (hn : n < 2 ^ X) :
+    execOps c env (Select.wrap X dm k d a ++ os) r m =
+      execOps c env os (r.set d (.byte (ofInt X (dm.convert k n)) t)) m := by
+  have hnm : n % 2 ^ X = n := Nat.mod_eq_of_lt hn
+  have hb : k ≠ .bool := by rintro rfl; cases hc
+  have h8 : dm.width k = 8 := by cases k <;> first | rfl | cases hc
+  unfold Select.wrap
+  simp only [hb, ↓reduceIte]
+  split
+  · rename_i hwX
+    have he : ofInt X (dm.convert k n) = n := by
+      rw [ofInt_eq_of_cong (cong_convert _ hb (by omega))]; exact ofInt_ofNat hn
+    rw [he]
+    split
+    · rename_i hda; subst hda; rw [set_self hra]; rfl
+    · rw [List.cons_append, exec_mv, hra]; rfl
+  · rw [List.cons_append, h8, exec_ext_byte _ _ _ _ _ _ hra, hx, hnm]
+    congr 3
+    rw [← ext_convert hb hn, h8]
+
+/-- The same for one with a number, to any kind: the word is that of the
+number. -/
+theorem exec_wrap_num {X : Nat} (hx : Sel.xlen c = X) (hX : 8 ≤ X) {dm : DataModel} {k : IntKind}
+    {d a : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat} {i : AllocId}
+    (hk : dm.width k ≤ X) (hra : r a = .byte n (.prov i)) (hn : n < 2 ^ X) :
+    ∃ w, execOps c env (Select.wrap X dm k d a ++ os) r m = execOps c env os (r.set d w) m ∧
+      (w = .int (ofInt X (dm.convert k n)) ∨ w = .byte (ofInt X (dm.convert k n)) (.prov i)) := by
+  have hnm : n % 2 ^ X = n := Nat.mod_eq_of_lt hn
+  by_cases hc : k.isChar = true
+  · exact ⟨_, exec_wrap_byte hx hc hk hra hn, .inr rfl⟩
+  · by_cases hb : k = .bool
+    · subst hb
+      refine ⟨_, ?_, .inl rfl⟩
+      have hal : ∀ b, Sel.aluVal X .sltu (.byte n (.prov i)) b = .int (Sel.AluOp.sltu.eval X (n % 2 ^ X) b) :=
+        fun _ => rfl
+      have hw1 : (Val.byte n (.prov i)).isWord = true := rfl
+      simp only [Select.wrap, ↓reduceIte, List.cons_append, List.nil_append, exec_alui, hx, hra,
+        set_same, set_set, hal, hw1, aluVal_int, Sel.AluOp.eval, ofInt_one (by omega : 1 ≤ X), hnm,
+        isWord_int]
       congr 3
       unfold DataModel.convert
+      by_cases h0 : n = 0
+      · subst h0
+        have h1 : 1 % 2 ^ X = 1 := Nat.mod_eq_of_lt (Nat.one_lt_two_pow (by omega))
+        simp [h1]; rfl
+      · have : ¬ ((n : Int) = 0) := by omega
+        simp only [↓reduceIte, this]
+        have h1 : ¬ n < 1 := by omega
+        simp only [h1, ↓reduceIte, Nat.zero_mod, ofInt_one (by omega : 1 ≤ X)]
+        rfl
+    · unfold Select.wrap
       simp only [hb, ↓reduceIte]
       split
-      · rfl
-      · rw [show ((n : Int) % (2 : Int) ^ dm.width k) = ((n % 2 ^ dm.width k : Nat) : Int) by
-            rw [Int.natCast_emod, Int.natCast_pow]; rfl]
-        exact (ofInt_ofNat (Nat.lt_of_le_of_lt (Nat.mod_le _ _) hn)).symm
+      · rename_i hwX
+        have he : ofInt X (dm.convert k n) = n := by
+          rw [ofInt_eq_of_cong (cong_convert _ hb (by omega))]; exact ofInt_ofNat hn
+        rw [he]
+        refine ⟨_, ?_, .inr rfl⟩
+        split
+        · rename_i hda; subst hda; rw [set_self hra]; rfl
+        · rw [List.cons_append, exec_mv, hra]; rfl
+      · rename_i hwX
+        by_cases h8 : dm.width k = 8
+        · refine ⟨_, ?_, .inr rfl⟩
+          rw [List.cons_append, h8, exec_ext_byte _ _ _ _ _ _ hra, hx, hnm]
+          congr 3
+          rw [← ext_convert hb hn, h8]
+        · refine ⟨_, ?_, .inl rfl⟩
+          rw [List.cons_append, exec_ext_num _ _ _ h8 _ _ _ hra, hx, hnm]
+          congr 3
+          exact ext_convert hb hn
+
+/-- An operation whose operand is its destination takes the number of a value
+that carries a byte. -/
+theorem exec_alu_num {o : Sel.AluOp} {s b : Temp} {os : List Op} {r : Regs} {m : Mem} {n : Nat}
+    {i : AllocId} (hb : b ≠ s) (hw : (r b).isWord = true) :
+    execOps c env (.alu o s s b :: os) (r.set s (.byte n (.prov i))) m =
+      execOps c env (.alu o s s b :: os) (r.set s (.int n)) m := by
+  rw [exec_alu _ _ _ _ _ _ _ (by rw [set_same]; rfl) (by rw [set_ne _ _ hb]; exact hw),
+    exec_alu _ _ _ _ _ _ _ (by rw [set_same]; rfl) (by rw [set_ne _ _ hb]; exact hw)]
+  simp only [set_same, set_ne _ _ hb, set_set]
+  cases o <;> rfl
 
 /-- An arithmetic operator: its operation, wrapped if needed. -/
 theorem exec_arith {X : Nat} (hx : Sel.xlen c = X) {dm : DataModel} (hd : DMOK dm X)
@@ -595,6 +819,16 @@ theorem truth_ok {dm : DataModel} {X : Nat} {v : Value} {w : Val} {m m1 : Mem} {
     m1 = m ∧ (b = true ↔ w.bits X ≠ 0) ∧ w.isWord = true := by
   unfold truth at h
   cases hv with
+  | @byte k x t hc hr hw _ =>
+    cases t with
+    | indet => obtain ⟨_, _, h1, -⟩ := bind_ok h; exact (throw_ok h1).elim
+    | prov i =>
+      obtain ⟨rfl, rfl⟩ := pure_ok (show (pure (x != 0) : Act Bool) m = _ from h)
+      refine ⟨rfl, ?_, rfl⟩
+      rw [show (Val.byte (ofInt X x) (.prov i)).bits X = ofInt X x % 2 ^ X from rfl, ofInt_mod]
+      have := ofInt_eq_zero hdm hr hw
+      simp only [bne_iff_ne, ne_eq]
+      exact not_congr this.symm
   | int hr hw =>
     obtain ⟨rfl, rfl⟩ := pure_ok h
     refine ⟨rfl, ?_, rfl⟩
@@ -616,7 +850,7 @@ theorem truth_ok {dm : DataModel} {X : Nat} {v : Value} {w : Val} {m m1 : Mem} {
 
 theorem volatileLoad_ok {B : Type} {ctx : Ctx B} {X : Nat} {k : IntKind} {p : Pointer}
     {m m1 : Mem} {v : Value} (hdm : DMOK ctx.dm X) (hw : ctx.dm.width k ≤ X)
-    (h : volatileLoad ctx k p m = .ok (v, m1)) : ∃ x, v = .int k x ∧ ctx.dm.inRange k x := by
+    (h : volatileLoad ctx k p m = .ok (v, m1)) : VM ctx.dm X v (Sel.ofValue X v) := by
   unfold volatileLoad at h
   obtain ⟨sa, m2, hsa, h⟩ := bind_ok h
   obtain ⟨hsz, rfl⟩ := sizeAlignOf_ok hsa
@@ -637,7 +871,7 @@ theorem volatileLoad_ok {B : Type} {ctx : Ctx B} {X : Nat} {k : IntKind} {p : Po
         split at hx
         · rename_i hn
           obtain ⟨rfl, -⟩ := pure_ok hx
-          refine ⟨_, rfl, ?_⟩
+          refine .int ?_ hw
           have hw1 : ctx.dm.width .bool = 1 := rfl
           simp only [safecc.C.DataModel.inRange, safecc.C.DataModel.minValue,
             safecc.C.DataModel.maxValue, safecc.C.DataModel.isSigned, hw1, Bool.false_eq_true,
@@ -648,25 +882,29 @@ theorem volatileLoad_ok {B : Type} {ctx : Ctx B} {X : Nat} {k : IntKind} {p : Po
         obtain ⟨_, _, _, h3⟩ := bind_ok h2
         obtain ⟨rfl, rfl⟩ := pure_ok h3
         obtain ⟨rfl, -⟩ := pure_ok hx
-        exact ⟨_, rfl, ctx.dm.convert_inRange k _ (hdm.widths k)⟩
+        exact .int (ctx.dm.convert_inRange k _ (hdm.widths k)) hw
   · obtain ⟨w, m3, hl, h1⟩ := bind_ok h
     obtain ⟨x, m4, hai, h2⟩ := bind_ok h1
-    obtain ⟨⟨k', rfl⟩, rfl⟩ := asInt_ok hai
     obtain ⟨_, _, _, h3⟩ := bind_ok h2
     obtain ⟨rfl, rfl⟩ := pure_ok h3
-    obtain ⟨x', hx'⟩ := loadVal_int hl
-    cases hx'
-    have := (loadVal_vm hdm (t := .int k) (by simpa [Select.fitsTy, Select.fits] using hw) hl).1
-    exact ⟨_, rfl, (VM.int_inv this).2.1⟩
+    exact (loadVal_vm hdm (t := .int k) (by simpa [Select.fitsTy, Select.fits] using hw) hl).1
 
 theorem volatileStore_congr {B : Type} {ctx : Ctx B} {k k1 k2 : IntKind} {p : Pointer}
     {y1 y2 : Int} (h : ctx.dm.convert k y1 = ctx.dm.convert k y2) :
     volatileStore ctx k p (.int k1 y1) = volatileStore ctx k p (.int k2 y2) := by
-  simp only [volatileStore, asInt, pure_bind, h]
+  simp only [volatileStore, asIntFor, asInt, asPromInt, ite_self, pure_bind, h, convTag]
+
+theorem volatileStore_congr' {B : Type} {ctx : Ctx B} {k k1 k2 : IntKind} {p : Pointer}
+    {y1 y2 : Int} {i : AllocId} (hc : k.isChar = true)
+    (h : ctx.dm.convert k y1 = ctx.dm.convert k y2) :
+    volatileStore ctx k p (.byte k1 y1 (.prov i)) = volatileStore ctx k p (.byte k2 y2 (.prov i)) := by
+  simp only [volatileStore, asIntFor, hc, ↓reduceIte, asInt, tagInt, pure_bind, h, convTag]
 
 theorem volatileStore_ok {B : Type} {ctx : Ctx B} {k : IntKind} {p : Pointer} {v w : Value}
     {m m1 : Mem} (h : volatileStore ctx k p v m = .ok (w, m1)) :
-    ∃ k' y, v = .int k' y ∧ w = .int k (ctx.dm.convert k y) := by
+    (∃ k' y, v = .int k' y ∧ w = .int k (ctx.dm.convert k y)) ∨
+      ∃ k' y i, v = .byte k' y (.prov i) ∧ k.isChar = true ∧
+        w = .byte k (ctx.dm.convert k y) (.prov i) := by
   unfold volatileStore at h
   obtain ⟨sa, m2, hsa, h1⟩ := bind_ok h
   obtain ⟨hsz, hm⟩ := sizeAlignOf_ok hsa
@@ -674,16 +912,28 @@ theorem volatileStore_ok {B : Type} {ctx : Ctx B} {k : IntKind} {p : Pointer} {v
   obtain ⟨sz, al⟩ := sa
   dsimp only at h1
   obtain ⟨y, m3, hai, h2⟩ := bind_ok h1
-  obtain ⟨⟨k', hv⟩, hm⟩ := asInt_ok hai
-  subst hv hm
-  refine ⟨k', y, rfl, ?_⟩
-  split at h2
-  · split at h2
-    · obtain ⟨_, _, h3, _⟩ := bind_ok h2; exact (throw_ok h3).elim
-    · obtain ⟨_, _, _, h3⟩ := bind_ok h2; exact (pure_ok h3).1
-  · obtain ⟨_, _, _, h3⟩ := bind_ok h2
-    obtain ⟨_, _, _, h4⟩ := bind_ok h3
-    exact (pure_ok h4).1
+  have hw : w = convTag k (ctx.dm.convert k y) v := by
+    split at h2
+    · split at h2
+      · obtain ⟨_, _, h3, _⟩ := bind_ok h2; exact (throw_ok h3).elim
+      · obtain ⟨_, _, _, h3⟩ := bind_ok h2; exact (pure_ok h3).1
+    · obtain ⟨_, _, _, h3⟩ := bind_ok h2
+      obtain ⟨_, _, _, h4⟩ := bind_ok h3
+      exact (pure_ok h4).1
+  subst hw
+  unfold asIntFor at hai
+  split at hai
+  · rename_i hc
+    obtain ⟨hv, -⟩ := asInt_ok hai
+    cases v with
+    | int k' x => cases hv; exact .inl ⟨k', _, rfl, rfl⟩
+    | byte k' x t =>
+      cases t with
+      | prov i => cases hv; exact .inr ⟨k', _, i, rfl, hc, rfl⟩
+      | indet => cases hv
+    | _ => cases hv
+  · obtain ⟨⟨k', rfl⟩, -⟩ := asPromInt_ok hai
+    exact .inl ⟨k', y, rfl, rfl⟩
 
 theorem bind_congr_ok {α β : Type} {x x' : Act α} {f : α → Act β} {m m' : Mem} {b : β}
     (hx : ∀ a m1, x m = .ok (a, m1) → x' m = .ok (a, m1)) (h : (x >>= f) m = .ok (b, m')) :
@@ -705,6 +955,20 @@ theorem encodeVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {sz : Nat} {
       simp only [Sel.toValue, encodeVal] at h ⊢
       rw [convert_convert _ (hdm.widths k), convert_ofInt_of hdm hr hw hwk]
       exact h
+    | float _ => simp [Select.fitsTy] at hfit
+    | _ => unfold encodeVal at h; cases h
+  | @byte k' x tg hc hr hw _ =>
+    cases t with
+    | int k =>
+      have hwk : ctx.dm.width k ≤ X := by simpa [Select.fitsTy, Select.fits] using hfit
+      simp only [encodeVal] at h
+      split at h
+      · rename_i hk
+        have hk' : k.isChar = true := hk
+        simp only [Sel.toValue, hk', encodeVal, ↓reduceIte]
+        rw [convert_ofInt_of hdm hr hw hwk, tagByte_convert hk']
+        exact h
+      · cases h
     | float _ => simp [Select.fitsTy] at hfit
     | _ => unfold encodeVal at h; cases h
   | ptr _ => exact h
@@ -749,6 +1013,25 @@ theorem storeVal_vm {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {p : Pointer}
       obtain ⟨sa, m2, _, h1⟩ := bind_ok h
       obtain ⟨sz, al⟩ := sa
       exact (stuck_bind_ok h1).elim
+  | @byte k' x tg hc hr hw _ =>
+    unfold storeVal at h
+    obtain ⟨sa, m2, h0, h1⟩ := bind_ok h
+    obtain ⟨sz, al⟩ := sa
+    cases t with
+    | int k =>
+      have hwk : ctx.dm.width k ≤ X := by simpa [Select.fitsTy, Select.fits] using hfit
+      dsimp only at h1
+      split at h1
+      · rename_i hk
+        have hk' : k.isChar = true := hk
+        unfold storeVal
+        rw [bind_of h0]
+        simp only [Sel.toValue, hk', ↓reduceIte]
+        rw [convert_ofInt_of hdm hr hw hwk, tagByte_convert hk']
+        exact h1
+      · exact (stuck_bind_ok h1).elim
+    | float _ => simp [Select.fitsTy] at hfit
+    | _ => exact (stuck_bind_ok h1).elim
   | ptr _ => exact h
   | agg _ =>
     cases t with
@@ -792,7 +1075,8 @@ object's kind, or the value itself. -/
 theorem regVal_ok {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {v v' : Value} {w : Val}
     {m m1 : Mem} (hdm : DMOK ctx.dm X) (hfit : Select.fitsTy X ctx.dm t = true) (hv : VM ctx.dm X v w)
     (h : regVal ctx t v m = .ok (v', m1)) :
-    m1 = m ∧ (∀ k, t = .int k → ∃ k' x, v = .int k' x ∧ v' = .int k (ctx.dm.convert k x)) ∧
+    m1 = m ∧ (∀ k, t = .int k → (∃ k' x, v = .int k' x ∧ v' = .int k (ctx.dm.convert k x)) ∨
+        ∃ k' x tg, v = .byte k' x tg ∧ v' = .byte k (ctx.dm.convert k x) tg ∧ k.isChar = true) ∧
       ((∀ k, t ≠ .int k) → v' = v) := by
   unfold regVal at h
   obtain ⟨sa, m2, hsa, h1⟩ := bind_ok h
@@ -812,11 +1096,27 @@ theorem regVal_ok {B : Type} {ctx : Ctx B} {X : Nat} {t : CType} {v v' : Value} 
       unfold decodeVal at h2
       obtain ⟨_, _, hg, h3⟩ := bind_ok h2
       cases hg
-      obtain ⟨y, hy, h4⟩ := liftUB_bind_ok h3
-      rw [decodeInt_encode_convert x (hdm.widths k)] at hy
+      obtain ⟨hy, rfl⟩ := liftUB_ok h3
+      rw [decodeIntVal_encodeInt, decodeInt_encode_convert x (hdm.widths k)] at hy
       cases hy
-      obtain ⟨rfl, rfl⟩ := pure_ok h4
-      exact ⟨rfl, fun k1 hk => ⟨k', x, rfl, by cases hk; rfl⟩, fun hk => absurd rfl (hk k)⟩
+      exact ⟨rfl, fun k1 hk => .inl ⟨k', x, rfl, by cases hk; rfl⟩, fun hk => absurd rfl (hk k)⟩
+    | byte k' x tg =>
+      obtain ⟨-, -, -, -, hz⟩ := VM.byte_inv hv
+      simp only [encodeVal] at he
+      split at he
+      · rename_i hk
+        have hk' : k.isChar = true := hk
+        obtain ⟨rfl, rfl⟩ := pure_ok he
+        unfold decodeVal at h2
+        obtain ⟨_, _, hg, h3⟩ := bind_ok h2
+        cases hg
+        obtain ⟨hy, rfl⟩ := liftUB_ok h3
+        unfold decodeIntVal at hy
+        rw [ite_eq_left hk, byteTag_tagByte hk' hz] at hy
+        cases hy
+        exact ⟨rfl, fun k1 hk1 => .inr ⟨k', x, tg, rfl, by cases hk1; exact ⟨rfl, hk'⟩⟩,
+          fun hk => absurd rfl (hk k)⟩
+      · cases he
     | _ => simp only [encodeVal] at he <;> first | exact (throw_ok he).elim | cases he
   | pointer qs pt =>
     simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hsz
@@ -966,7 +1266,7 @@ theorem castVal_int_ptr {B : Type} {ctx : Ctx B} {k : IntKind} {p : Pointer} (hk
 
 theorem selInstr_cast_int {X : Nat} {dm : DataModel} {tenv : safecc.C.TypeEnv} {s d a : Temp}
     {k : IntKind} (hk : k ≠ .bool) :
-    Select.selInstr X dm tenv s (.cast d (.int k) a) = .toInt d a :: Select.wrap X dm k d d := by
+    Select.selInstr X dm tenv s (.cast d (.int k) a) = .toInt d a k.isChar :: Select.wrap X dm k d d := by
   cases k <;> first | exact absurd rfl hk | rfl
 
 theorem objectOf_lt {m : Mem} {p : Pointer} {i : AllocId} {a : safecc.C.Allocation}
@@ -1030,14 +1330,14 @@ theorem ptrAdd_addr {X : Nat} {p : Pointer} {n : Int} {sz : Nat}
   rw [Int.emod_eq_of_lt h0 hr]
 
 theorem shiftOperand_ok {op : DataModel.ArithOp} {k : IntKind} {v : Value} {y : Int}
-    {m m' : Mem} (h : (if op.isShift then asInt v else asIntOf k v) m = .ok (y, m')) :
+    {m m' : Mem} (h : (if op.isShift then asPromInt v else asIntOf k v) m = .ok (y, m')) :
     ∃ ky, v = .int ky y ∧ (op.isShift = false → ky = k) ∧ m' = m := by
   cases hsh : op.isShift
   · simp only [hsh, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨e, hm⟩ := asIntOf_ok h
     exact ⟨k, e, fun _ => rfl, hm⟩
   · simp only [hsh, ↓reduceIte] at h
-    obtain ⟨⟨ky, e⟩, hm⟩ := asInt_ok h
+    obtain ⟨⟨ky, e⟩, hm⟩ := asPromInt_ok h
     exact ⟨ky, e, fun h => (by cases h), hm⟩
 
 /-! ## No calls -/

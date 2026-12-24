@@ -154,14 +154,14 @@ theorem assignOp_operands {env : Env} {tmp : Temps} {d a old c : Temp} {op : Dat
     (hb : (b = true ∧ ∃ v m',
         (Flat.Instr.assignOp d lk op ck post a old c).eval ctx env tmp m = .ok (v, m')) ∨
       (b = false ∧ (Flat.Instr.assignOp d lk op ck post a old c).traps ctx.dm tmp = true)) :
-    ∃ o ky y, tmp old = .int lk o ∧ tmp c = .int ky y ∧ (op.isShift = false → ky = ck) ∧
-      (ctx.dm.arith op ck (ctx.dm.convert ck o) y).isOk = b := by
+    ∃ o ky y, opLeft? ctx.dm ck (tmp old) = some o ∧ tmp c = .int ky y ∧ (op.isShift = false → ky = ck) ∧
+      (ctx.dm.arith op ck o y).isOk = b := by
   rcases hb with ⟨rfl, v, m', h⟩ | ⟨rfl, h⟩
   · simp only [Flat.Instr.eval] at h
     obtain ⟨p, m1, -, h1⟩ := bind_ok h
+    unfold assignOpVal at h1
     obtain ⟨o, m2, ho1, h2⟩ := bind_ok h1
-    obtain ⟨hto, -⟩ := asIntOf_ok ho1
-    unfold assignOpVal at h2
+    obtain ⟨hto, -⟩ := Kit.opLeft_ok ho1
     obtain ⟨y, m3, hy1, h3⟩ := bind_ok h2
     obtain ⟨ky, htb, hky, -⟩ := shiftOperand_ok hy1
     obtain ⟨z, m4, hz1, -⟩ := bind_ok h3
@@ -169,9 +169,9 @@ theorem assignOp_operands {env : Env} {tmp : Temps} {d a old c : Temp} {op : Dat
     exact ⟨o, ky, y, hto, htb, hky, by rw [hz]; rfl⟩
   · simp only [Flat.Instr.traps] at h
     split at h
-    · next ko o kb y eo eb =>
+    · next o kb y eo eb =>
       simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_true] at h
-      obtain ⟨⟨rfl, hk⟩, h⟩ := h
+      obtain ⟨hk, h⟩ := h
       refine ⟨o, kb, y, eo, eb, fun e => ?_, h⟩
       rcases hk with hk | hk
       · rw [e] at hk; cases hk
@@ -257,7 +257,7 @@ theorem asIntOf_int (k : IntKind) (x : Int) (m : Mem) : asIntOf k (.int k x) m =
 
 theorem operand_int {op : DataModel.ArithOp} {k ky : IntKind} (y : Int) (m : Mem)
     (h : op.isShift = false → ky = k) :
-    (if op.isShift then asInt (.int ky y) else asIntOf k (.int ky y)) m = .ok (y, m) := by
+    (if op.isShift then asPromInt (.int ky y) else asIntOf k (.int ky y)) m = .ok (y, m) := by
   cases hs : op.isShift
   · rw [h hs]; simp only [Bool.false_eq_true, ↓reduceIte]; exact asIntOf_int k y m
   · rfl
@@ -284,11 +284,10 @@ theorem const_zero (env : Env) (tmp : Temps) (d : Temp) (k : IntKind) (m : Mem) 
     (Flat.Instr.const d k 0).eval ctx env tmp m = .ok (.int k 0, m) := by
   simp only [Flat.Instr.eval, constVal, inRange_zero, decide_true, ↓reduceIte]; rfl
 
-theorem cast_int (env : Env) {tmp : Temps} (d a : Temp) (k : IntKind) {k' : IntKind} {x : Int}
-    (m : Mem) (ha : tmp a = .int k' x) :
-    (Flat.Instr.cast d (.int k) a).eval ctx env tmp m = .ok (.int k (ctx.dm.convert k x), m) := by
-  simp only [Flat.Instr.eval, ha]
-  cases k <;> rfl
+theorem cast_int (env : Env) {tmp : Temps} (d a : Temp) (k : IntKind) {x : Int} (m : Mem)
+    (ha : opLeft? ctx.dm k (tmp a) = some x) :
+    (Flat.Instr.cast d (.int k) a).eval ctx env tmp m = .ok (.int k x, m) :=
+  Kit.castVal_opLeft ctx ha m
 
 /-- An operator that `Harden.canTrap` excludes is defined on all operands
 (§6.2.5p9). -/
@@ -380,7 +379,7 @@ theorem tests_run (c : Temp) (env : Env) {tmp tmp' : Temps} {i : Flat.Instr} {b 
       have hne1 : b' ≠ c + 1 := Nat.ne_of_lt (Nat.lt_succ_of_lt hb')
       simp only [Harden.tests, hs, ↓reduceIte, runTests]
       refine ⟨_, bind_ok_of (cast_int env _ _ ck m (by rw [hag old hold]; exact ho)) (bind_ok_of
-        (arithOk_eval env (k := ck) (ky := ky) (x := ctx.dm.convert ck o) (y := y) m
+        (arithOk_eval env (k := ck) (ky := ky) (x := o) (y := y) m
           (by simp [Temps.set, Flat.Instr.dest])
           (by simp [Temps.set, Flat.Instr.dest, hne1, hag b' hb', hy]) hk) rfl),
         (hag.set_above (Nat.le_succ c) _).set_above (Nat.le_refl c) _, ?_⟩

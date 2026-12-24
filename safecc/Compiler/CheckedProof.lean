@@ -247,26 +247,26 @@ theorem reg_keep {a b : Flat.State × Mem} {f : Fault} {a' : Flat.State × Mem}
             obtain ⟨o0, ky, y, ho0, hy, hky, hok⟩ :=
               HardenProof.assignOp_operands (b := false) (env := env) (m := m) (.inr ⟨rfl, htr⟩)
             have hcast : (Instr.cast d (.int ck) o).eval ctx env tmp' (erase R m) =
-                .ok (.int ck (ctx.dm.convert ck o0), erase R m) := by
-              simp only [Instr.eval, hto, ho0]
-              exact castVal_int ctx ck lk o0 _
+                .ok (.int ck o0, erase R m) := by
+              simp only [Instr.eval, hto]
+              exact Kit.castVal_opLeft ctx ho0 _
             have hreach := (Reach.seq_instr (ctx := ctx) (K := k')
               (c := .seq (.instr (.binop d op ck d b))
                 (.seq (.instr (.cast d (.int lk) d)) (.seq (.instr (.norm r (.int lk) d))
                   (if post then .instr (.copy d o) else .skip))))
               (fun _ _ _ _ h => by cases h) hcast).trans
               (.one (b' := (.code env (.instr (.binop d op ck d b))
-                ((tmp'.set d (.int ck (ctx.dm.convert ck o0))))
+                ((tmp'.set d (.int ck o0)))
                 (.codeSeqF env (.seq (.instr (.cast d (.int lk) d))
                   (.seq (.instr (.norm r (.int lk) d))
                     (if post then .instr (.copy d o) else .skip))) :: k'), erase R m)) rfl rfl)
             obtain ⟨n, hn⟩ := hreach
-            have h1 : (tmp'.set d (.int ck (ctx.dm.convert ck o0))) d =
-                .int ck (ctx.dm.convert ck o0) := by simp [Flat.Temps.set]
-            have h2 : (tmp'.set d (.int ck (ctx.dm.convert ck o0))) b = .int ky y := by
+            have h1 : (tmp'.set d (.int ck o0)) d =
+                .int ck o0 := by simp [Flat.Temps.set]
+            have h2 : (tmp'.set d (.int ck o0)) b = .int ky y := by
               simp [Flat.Temps.set, hbd, htb, hy]
             have htr' : (Instr.binop d op ck d b).traps ctx.dm
-                (tmp'.set d (.int ck (ctx.dm.convert ck o0))) = true := by
+                (tmp'.set d (.int ck o0)) = true := by
               simp only [Instr.traps, h1, h2]
               cases hs : op.isShift
               · simp [hky hs, hok]

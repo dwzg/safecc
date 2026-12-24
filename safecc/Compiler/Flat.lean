@@ -228,7 +228,7 @@ operand `a` and the right operand `v`, which `binopVal` would apply it to:
 the `int` value 1 if it is, 0 if the behaviour is undefined. -/
 def arithOkVal {B : Type} (ctx : Ctx B) (op : DataModel.ArithOp) (k : IntKind) (a : Int)
     (v : Value) : Act Value := do
-  let b ← (if op.isShift then asInt v else asIntOf k v)
+  let b ← (if op.isShift then asPromInt v else asIntOf k v)
   return intVal (ctx.dm.arith op k a b).isOk
 
 /-- The pointer to the function a call calls: the value in a temporary, or
@@ -267,10 +267,10 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
   | .ptrAdd _ elem a b => do ptrAddVal ctx elem (← asPtr (tmp a)) (tmp b)
   | .ptrDiff _ elem a b => do ptrDiffVal ctx elem (← asPtr (tmp a)) (tmp b)
   | .store _ t a b => do assignVal ctx t (← asPtr (tmp a)) (tmp b)
-  | .loadInt _ k a => do return .int k (← safecc.C.Interp.loadInt ctx k (← asPtr (tmp a)))
+  | .loadInt _ k a => do loadVal ctx (.int k) (← asPtr (tmp a))
   | .loadPtr _ elem a => do return .ptr (← safecc.C.Interp.loadPtr ctx elem (← asPtr (tmp a)))
   | .assignOp _ lk op ck post a old b => do
-    assignOpVal ctx lk op ck post (← asPtr (tmp a)) (← asIntOf lk (tmp old)) (tmp b)
+    assignOpVal ctx lk op ck post (← asPtr (tmp a)) (tmp old) (tmp b)
   | .ptrAssignAdd _ elem post a old b => do
     ptrAssignAddVal ctx elem post (← asPtr (tmp a)) (← asPtr (tmp old)) (tmp b)
   | .vload _ k a => do volatileLoad ctx k (← asPtr (tmp a))
@@ -283,7 +283,7 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
 /-- The `case` or `default` label a `switch` on `v` jumps to
 (§6.8.4.2p5), as `safecc.C.Interp.switchTarget`. -/
 def switchTarget (dm : DataModel) (body : Stmt) (v : Value) : Act (Option Label) := do
-  let x ← asInt v
+  let x ← asPromInt v
   caseCheck dm body.caseLabels v
   if body.hasLabel (.caseOf x) then return some (.caseOf x)
   else if body.hasLabel .defaultCase then return some .defaultCase

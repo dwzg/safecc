@@ -63,12 +63,6 @@ theorem pure_ok {α : Type} {a b : α} {m m' : Mem} (h : (pure a : Act α) m = .
     a = b ∧ m = m' := by
   cases h; exact ⟨rfl, rfl⟩
 
-theorem asInt_ok {v : Value} {a : Int} {m m' : Mem} (h : asInt v m = .ok (a, m')) :
-    (∃ k, v = .int k a) ∧ m = m' := by
-  cases v with
-  | int k x => cases h; exact ⟨⟨k, rfl⟩, rfl⟩
-  | _ => cases h
-
 theorem asIntOf_ok {k : IntKind} {v : Value} {a : Int} {m m' : Mem}
     (h : asIntOf k v m = .ok (a, m')) : v = .int k a ∧ m = m' := by
   cases v with
@@ -332,7 +326,7 @@ inductive MatchE (P : List (Ident × Pointer)) : Nat → Temps → Machine.Cont 
         (.codeSeqF env (.seq (.instr (.loadInt (d + 1) lk d))
           (.instr (.assignOp d lk op ck post d (d + 1) (d + 2)))) :: K)
   | assignOp3F {d tmp k K env lk op ck post p old} : MatchE P d tmp k K → tmp d = .ptr p →
-      tmp (d + 1) = .int lk old →
+      tmp (d + 1) = old →
       MatchE P (d + 2) tmp (.assignOp3F lk op ck post p old :: k)
         (.codeSeqF env (.instr (.assignOp d lk op ck post d (d + 1) (d + 2))) :: K)
   | ptrAssign2F {d tmp k K env elem post p} : MatchE P d tmp k K → tmp d = .ptr p →

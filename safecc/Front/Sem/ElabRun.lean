@@ -44,6 +44,7 @@ section
 variable (σ : PEnv) (r : CType)
 
 theorem qconv_ret : qconv dm { σ with ret := r } = qconv dm σ := rfl
+theorem qconvN_ret : qconvN dm { σ with ret := r } = qconvN dm σ := rfl
 theorem padd_ret : padd dm { σ with ret := r } = padd dm σ := rfl
 theorem pdiff_ret : pdiff dm { σ with ret := r } = pdiff dm σ := rfl
 theorem pstore_ret : pstore dm { σ with ret := r } = pstore dm σ := rfl
@@ -136,20 +137,20 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     | (simp only [qrun, tds_ret]; done)
     | (rw [qrunTab, qrunTab]; done)
     | (rw [qbase, qbase]; done)
-    | (simp only [qbase, qty_ret, qconv_ret]; simp_all; done)
+    | (simp only [qbase, qty_ret, qconv_ret, qconvN_ret]; simp_all; done)
     | (rw [qbase.eq_def, qbase.eq_def]; split <;> simp_all; done)
     | (rw [qrunTrail, qrunTrail]; done)
-    | (simp only [qrunTrail, qty_ret, qconv_ret, lstoreF_ret, slotRun_ret, ptrConvRun_at_ret]; simp_all; done)
+    | (simp only [qrunTrail, qty_ret, qconv_ret, qconvN_ret, lstoreF_ret, slotRun_ret, ptrConvRun_at_ret]; simp_all; done)
     | (rw [qrunArgs, qrunArgs]; done)
     -- a compound literal
     | (apply qrun_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
-    | (simp only [qrunTab, qty_ret, qconv_ret]; simp_all; done)
-    | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, padd_ret, pdiff_ret,
+    | (simp only [qrunTab, qty_ret, qconv_ret, qconvN_ret]; simp_all; done)
+    | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, padd_ret, pdiff_ret,
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
         ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsg_ret, fpAsgP_ret, placePtr_ret,
         condArm_ret, scratchPtr_ret, bfL_ret, bfMem_ret,
         member_ret, rvMem_ret, aggVal_ret, vaStartRun_ret]; done)
-    | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, ptrConvRun_at_ret]; done)
+    | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, ptrConvRun_at_ret]; done)
 
 theorem qval_ret : qval dm { σ with ret := r } = qval dm σ := by
   funext m e; simp only [qval, qrun_ret, qty_ret, qconv_ret]
@@ -605,8 +606,9 @@ theorem start_call (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm) {frame : 
     show execStmt ctx [] (k + 6 + 1) (.return (some startCall)) none _ = _
     rw [execStmt]
     ev_simp [hcall]
-  have hleave : leaveFun ctx startFun [] (.ret (some (toVal (.int .int) v))) m1 =
-      .ok (toVal (.int .int) v, { m1 with frames := m1.frames - P.startFrame }) := by
+  obtain ⟨z, rfl, -⟩ := Fits.int rfl hv
+  have hleave : leaveFun ctx startFun [] (.ret (some (toVal (.int .int) (.int z)))) m1 =
+      .ok (toVal (.int .int) (.int z), { m1 with frames := m1.frames - P.startFrame }) := by
     have hfs2 : ctx.platform.frame ".start" = P.startFrame := hfs
     ev_simp [leaveFun, popFrame, killAll, hfs2, retCheck, toVal, modify, modifyGet,
       MonadStateOf.modifyGet, StateT.modifyGet, startFun]
@@ -758,9 +760,9 @@ theorem run_finish {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx Stmt
       runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
         runProgram t prog n pf = .ok v.toInt := by
   obtain ⟨N, hN⟩ := hN
-  refine ⟨?_, N, fun n hn => ?_⟩
-  · cases v <;> first | exact hv | exact hv.elim
-  have e : runMain t prog pf n = .ok (.int .int v.toInt, m') := by
+  obtain ⟨z, rfl, hz⟩ := Fits.int rfl hv
+  refine ⟨hz, N, fun n hn => ?_⟩
+  have e : runMain t prog pf n = .ok (.int .int (SV.int z).toInt, m') := by
     simp only [runMain, hst, bind, Except.bind]
     exact hN n hn
   refine ⟨e, ?_⟩

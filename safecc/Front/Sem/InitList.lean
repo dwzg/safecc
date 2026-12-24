@@ -89,7 +89,7 @@ def lstore (σ : PEnv) (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × 
   (qstore dm σ t false r1 r2
     (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
+        | .int k => v.conv dm k
         | _ => v)
       let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m')) m).map (·.2.1)
@@ -704,7 +704,7 @@ def lstoreF (m : Mem) (t : CType) (r1 r2 : Mem → Except Err (SV × Mem × BFoo
   (qstore dm σ t false r1 r2
     (fun m2 p v => do
       let m' ← pstore dm σ m2 t p (match t with
-        | .int k => .int (dm.convert k v.toInt)
+        | .int k => v.conv dm k
         | _ => v)
       let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m')) m).map fun r => (r.2.1, { r.2.2 with pend := r.2.2.pend.drop 1 })
@@ -746,7 +746,7 @@ def lleavesF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, f) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (lleafRun dm σ (Q l.e) l (lvalV V l)) m
+          let (_, m, f) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (Q l.e) l (lvalV V l))) m
           let (m, g) ← lleavesF Q V p ls m
           pure (m, { f with pend := f.pend.drop 1 }.union g)
         | _, _ => .ok (m, {})

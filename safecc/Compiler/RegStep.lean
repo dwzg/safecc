@@ -564,7 +564,7 @@ theorem _root_.safecc.Compiler.RegSim.LevelOK.old {m : Mem} {fd : Flat.FunDef}
     {own : AllocId → Prop} {σ : Subst} {env : Env} {n : Nat} {H : List Pend} {tmp tmp' : Temps}
     {d o : Temp} {x : Ident} {lk : safecc.C.IntKind}
     (h : LevelOK R ctx m fd own σ env n ((d, x, none) :: H) tmp tmp')
-    (ho : ∃ v, tmp o = .int lk v) :
+    (ho : (tmp o).hasKind lk) :
     LevelOK R ctx m fd own σ env n ((d, x, some (o, lk)) :: H) tmp tmp' where
   temps := h.temps
   good := h.good
@@ -695,19 +695,13 @@ theorem eval_loadInt_reg {B : Type} {c : Ctx B} {env : Env} {tmp : Temps} {d a0 
     {lk : safecc.C.IntKind} {T v : Value} {m m1 : Mem} {j : AllocId} {a : safecc.C.Allocation}
     (hd : tmp a0 = .ptr ⟨.alloc j, a.base⟩) (ha : m.allocs[j]? = some a)
     (hobj : RegObj c (.int lk) T a) (h : (Instr.loadInt d lk a0).eval c env tmp m = .ok (v, m1)) :
-    v = T ∧ m1 = m ∧ (∃ x, T = .int lk x) ∧ loadVal c (.int lk) ⟨.alloc j, a.base⟩ m = .ok (T, m) := by
+    v = T ∧ m1 = m ∧ T.hasKind lk ∧ loadVal c (.int lk) ⟨.alloc j, a.base⟩ m = .ok (T, m) := by
   simp only [Instr.eval, hd] at h
   obtain ⟨q, m2, hq, h⟩ := bind_ok h
   obtain ⟨rfl, rfl⟩ := pure_ok (show (pure _ : Act Pointer) m = _ from hq)
-  obtain ⟨x, m3, hx, h2⟩ := bind_ok h
-  obtain ⟨rfl, rfl⟩ := pure_ok h2
-  obtain ⟨w, m4, hw, hx'⟩ := bind_ok hx
-  obtain ⟨e1, e2⟩ := loadVal_reg ha hobj hw
-  obtain ⟨y, hy⟩ := loadVal_int hw
-  subst hy
-  obtain ⟨e3, e4⟩ := pure_ok (show (pure _ : Act Int) m4 = _ from hx')
-  subst_vars
-  exact ⟨rfl, rfl, ⟨_, rfl⟩, hw⟩
+  obtain ⟨e1, e2⟩ := loadVal_reg ha hobj h
+  subst e1 e2
+  exact ⟨rfl, rfl, loadVal_int h, h⟩
 
 theorem eval_loadPtr_reg {B : Type} {c : Ctx B} {env : Env} {tmp : Temps} {d a0 : Temp}
     {elem : CType} {T v : Value} {m m1 : Mem} {j : AllocId} {a : safecc.C.Allocation}
@@ -783,12 +777,12 @@ theorem sim_reading {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : E
     rw [step_instr _ env tmp _ (fun _ _ _ _ h => by cases h)] at hs
     obtain ⟨v, m1, hv, hs⟩ := bind_ok hs
     obtain ⟨rfl, rfl⟩ := pure_ok hs
-    obtain ⟨e1, e2, ⟨y, hy⟩, hl⟩ := eval_loadInt_reg hq ha hobj hv
+    obtain ⟨e1, e2, hy, hl⟩ := eval_loadInt_reg hq ha hobj hv
     subst e1; subst m1
     have hset := hcur.2.1.set (Keep.refl m) (Nat.le_refl _) hob
       (not_hides_cons hod hho nofun) (loadVal_reg_good ho ha hl)
     exact .step (.one rfl rfl) ⟨R, ho, rfl, hc, .out ⟨.patF ht hokc hcur.1,
-      hset.old (o := o) (lk := lk) ⟨y, by simp [Temps.set, hy]⟩, hcur.2.2⟩
+      hset.old (o := o) (lk := lk) (by simpa [Temps.set] using hy), hcur.2.2⟩
       (.inr rfl) trivial⟩
   | @ptr elem =>
     rw [step_instr _ env tmp _ (fun _ _ _ _ h => by cases h)] at hs
@@ -826,16 +820,16 @@ theorem Reach.seq_instr {env : Env} {i : Instr} {c : Code} {tmp : Temps} {K : Co
     ((Reach.instr hcall h).trans (.one rfl rfl))
 
 theorem asInt_ok {v : Value} {x : Int} {m m' : Mem} (h : asInt v m = .ok (x, m')) :
-    (∃ k, v = .int k x) ∧ m' = m := by
-  cases v <;> first | (cases h; exact ⟨⟨_, rfl⟩, rfl⟩) | (simp [asInt, stuck, throw, throwThe,
-    MonadExceptOf.throw, StateT.lift] at h <;> cases h)
+    v.num? = some x ∧ m' = m :=
+  let ⟨h1, h2⟩ := Kit.asInt_ok h
+  ⟨h1, h2.symm⟩
 
 /-- The right operand of an arithmetic operator (`binopVal`, `assignOpVal`):
 an integer, read without touching memory. -/
 theorem intArg_ok {s : Bool} {k : safecc.C.IntKind} {v : Value} {x : Int} {m m' : Mem}
-    (h : (if s then asInt v else asIntOf k v) m = .ok (x, m')) :
+    (h : (if s then asPromInt v else asIntOf k v) m = .ok (x, m')) :
     m' = m ∧ (∃ k', v = .int k' x) ∧
-      ∀ M, (if s then asInt v else asIntOf k v) M = .ok (x, M) := by
+      ∀ M, (if s then asPromInt v else asIntOf k v) M = .ok (x, M) := by
   cases s
   · simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
     unfold asIntOf at h ⊢
@@ -848,7 +842,7 @@ theorem intArg_ok {s : Bool} {k : safecc.C.IntKind} {v : Value} {x : Int} {m m' 
     · simp [hk, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift] at h
       cases h
   · simp only [↓reduceIte] at h ⊢
-    obtain ⟨⟨k', hk⟩, e⟩ := asInt_ok h
+    obtain ⟨⟨k', hk⟩, e⟩ := Kit.asPromInt_ok h
     subst hk e
     exact ⟨rfl, ⟨_, rfl⟩, fun M => rfl⟩
 
@@ -958,17 +952,17 @@ theorem sim_tail_assign {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env
   have hro : r ≠ o := fun e => by subst e; exact absurd hoo.1 (Nat.not_lt.mpr hrb)
   have htb : tmp' b = tmp b := hcur.2.1.temps b hb.1 (not_mem_fst_cons hbd hb.2)
   have hto : tmp' o = tmp o := hcur.2.1.temps o hoo.1 (not_mem_fst_cons hod hoo.2)
-  obtain ⟨y, hy⟩ := (hcur.2.1.pend _ List.mem_cons_self).2.2 o lk rfl
+  have hoH := not_mem_fst_cons (x := x) (opt := some (o, lk)) hod hoo.2
   rw [step_instr ctx env tmp k (fun _ _ _ _ h => by cases h)] at hs
   obtain ⟨v, m1, hv0, hs1⟩ := bind_ok hs
   obtain ⟨rfl, rfl⟩ := pure_ok hs1
-  simp only [Instr.eval, hq, hy] at hv0
+  simp only [Instr.eval, hq] at hv0
   obtain ⟨q, m2, hq2, hv1⟩ := bind_ok hv0
   obtain ⟨rfl, rfl⟩ := pure_ok (show (pure _ : Act Pointer) m = _ from hq2)
-  obtain ⟨y', m3, hy2, hv2⟩ := bind_ok hv1
-  rw [show asIntOf lk (Value.int lk y) = pure y by simp [asIntOf]] at hy2
-  obtain ⟨rfl, rfl⟩ := pure_ok hy2
-  unfold assignOpVal at hv2
+  unfold assignOpVal at hv1
+  obtain ⟨y, m3, hy2, hv2⟩ := bind_ok hv1
+  obtain ⟨hy, e3⟩ := Kit.opLeft_ok hy2
+  subst m3
   obtain ⟨rb, m4, hrb4, hv3⟩ := bind_ok hv2
   obtain ⟨e4, -, hall⟩ := intArg_ok hrb4
   subst m4
@@ -984,37 +978,40 @@ theorem sim_tail_assign {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env
       (show VG R m (.int _ _) from trivial) hst
   have nc : ∀ i : Instr, (∀ d fty f args, i ≠ .call d fty f args) → _ := fun _ h => h
   have ev1 : (Instr.cast d (.int ck) o).eval ctx env tmp' (erase R m) =
-      .ok (.int ck (ctx.dm.convert ck y), erase R m) := by
-    simp only [Instr.eval]; rw [hto, hy]; exact castVal_int ..
+      .ok (.int ck y, erase R m) := by
+    simp only [Instr.eval]; rw [hto]; exact Kit.castVal_opLeft ctx hy _
   have ev2 : (Instr.binop d op ck d b).eval ctx env
-      (tmp'.set d (.int ck (ctx.dm.convert ck y))) (erase R m) = .ok (.int ck res, erase R m) := by
-    have h1 : (tmp'.set d (.int ck (ctx.dm.convert ck y))) d = .int ck (ctx.dm.convert ck y) := by
+      (tmp'.set d (.int ck y)) (erase R m) = .ok (.int ck res, erase R m) := by
+    have h1 : (tmp'.set d (.int ck y)) d = .int ck y := by
       simp [Temps.set]
-    have h2 : (tmp'.set d (.int ck (ctx.dm.convert ck y))) b = tmp b := by
+    have h2 : (tmp'.set d (.int ck y)) b = tmp b := by
       simp [Temps.set, hbd, htb]
     simp only [Instr.eval, h1, h2, asIntOf_self]
     exact bind_ok_of rfl (bind_ok_of (hall _) (bind_ok_of (by rw [hres']; rfl) rfl))
   have ev3 : (Instr.cast d (.int lk) d).eval ctx env
-      ((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)) (erase R m) =
+      ((tmp'.set d (.int ck y)).set d (.int ck res)) (erase R m) =
       .ok (.int lk (ctx.dm.convert lk res), erase R m) := by
     simp only [Instr.eval, Temps.set, ↓reduceIte]; exact castVal_int ..
   have ev4 : (Instr.norm r (.int lk) d).eval ctx env
-      (((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)).set d
+      (((tmp'.set d (.int ck y)).set d (.int ck res)).set d
         (.int lk (ctx.dm.convert lk res))) (erase R m) = .ok (w, erase R m) := by
     simp only [Instr.eval, Temps.set, ↓reduceIte]; exact hw _
   have hr4 : Reach ctx (.code env (tailA d r lk op ck post o b) tmp' k', erase R m)
       (.code env (if post then .instr (.copy d o) else .skip)
-        ((((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)).set d
+        ((((tmp'.set d (.int ck y)).set d (.int ck res)).set d
           (.int lk (ctx.dm.convert lk res))).set r w) k', erase R m) :=
     (Reach.seq_instr (fun _ _ _ _ h => by cases h) ev1).trans
       ((Reach.seq_instr (fun _ _ _ _ h => by cases h) ev2).trans
         ((Reach.seq_instr (fun _ _ _ _ h => by cases h) ev3).trans
           (Reach.seq_instr (fun _ _ _ _ h => by cases h) ev4)))
   have hpop := hcur1.2.1.pop hdd.1 hdd.2
-    (v := .int lk (if post then y else ctx.dm.convert lk res)) trivial
+    (v := if post then tmp o else .int lk (ctx.dm.convert lk res)) (by
+      cases post
+      · trivial
+      · exact hcur1.2.1.good o hoH)
   cases post with
   | false =>
-    have heq : ((((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)).set d
+    have heq : ((((tmp'.set d (.int ck y)).set d (.int ck res)).set d
         (.int lk (ctx.dm.convert lk res))).set r w) =
         (tmp'.set r w).set d (.int lk (ctx.dm.convert lk res)) := by
       funext t
@@ -1028,12 +1025,12 @@ theorem sim_tail_assign {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env
       ⟨R, ho1, he.symm, hc1, .out ⟨hcur1.1, hpop, hcur1.2.2⟩ (.inr rfl) trivial⟩
   | true =>
     have ev5 : (Instr.copy d o).eval ctx env
-        ((((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)).set d
-          (.int lk (ctx.dm.convert lk res))).set r w) (erase R m) = .ok (.int lk y, erase R m) := by
-      simp only [Instr.eval, Temps.set, hro.symm, hod, ↓reduceIte, hto, hy]; rfl
-    have heq : ((((tmp'.set d (.int ck (ctx.dm.convert ck y))).set d (.int ck res)).set d
-        (.int lk (ctx.dm.convert lk res))).set r w).set d (.int lk y) =
-        (tmp'.set r w).set d (.int lk y) := by
+        ((((tmp'.set d (.int ck y)).set d (.int ck res)).set d
+          (.int lk (ctx.dm.convert lk res))).set r w) (erase R m) = .ok (tmp o, erase R m) := by
+      simp only [Instr.eval, Temps.set, hro.symm, hod, ↓reduceIte, hto]; rfl
+    have heq : ((((tmp'.set d (.int ck y)).set d (.int ck res)).set d
+        (.int lk (ctx.dm.convert lk res))).set r w).set d (tmp o) =
+        (tmp'.set r w).set d (tmp o) := by
       funext t
       by_cases h1 : t = d
       · simp [Temps.set, h1]
@@ -1080,7 +1077,7 @@ theorem sim_tail_ptr {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : 
   subst m3
   unfold ptrAssignAddVal at hv2
   obtain ⟨nb, m4, hn4, hv3⟩ := bind_ok hv2
-  obtain ⟨⟨kb, hkb⟩, e4⟩ := asInt_ok hn4
+  obtain ⟨hkb, e4⟩ := asInt_ok hn4
   subst m4
   obtain ⟨⟨sz, al⟩, m5, hsz, hv4⟩ := bind_ok hv3
   obtain ⟨hsa, e5⟩ := sizeAlignOf_ok hsz
@@ -1106,8 +1103,8 @@ theorem sim_tail_ptr {m : Mem} {fd : Flat.FunDef} {L : Nat} {σ : Subst} {env : 
   rw [hpo] at hgo1
   have ev1 : (Instr.ptrAdd d elem o b).eval ctx env tmp' (erase R m) =
       .ok (.ptr new, erase R m) := by
-    simp only [Instr.eval]; rw [hto, hpo, htb, hkb]
-    exact bind_ok_of rfl (bind_ok_of rfl (bind_ok_of (sizeAlignOf_some hsa _)
+    simp only [Instr.eval]; rw [hto, hpo, htb]
+    exact bind_ok_of rfl (bind_ok_of (Kit.asInt_num hkb _) (bind_ok_of (sizeAlignOf_some hsa _)
       (bind_ok_of rfl (bind_ok_of (by rw [ptrAdd_erase, hadd']; rfl) rfl))))
   have ev2 : (Instr.norm r (.pointer {} elem) d).eval ctx env (tmp'.set d (.ptr new)) (erase R m) =
       .ok (w, erase R m) := by

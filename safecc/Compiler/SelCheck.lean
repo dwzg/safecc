@@ -707,7 +707,7 @@ theorem exec_ext_int {X : Nat} (hx : Sel.xlen c = X) (d a : Flat.Temp) (w : Nat)
         (Int.bmod ((Val.word (r a) % 2 ^ X : Nat) : Int) (2 ^ w))))) m := by
   cases hra : r a with
   | int A =>
-    rw [exec_ext _ _ _ _ _ _ _ (by rw [hra]; rfl), hra, bits_int, hx]
+    rw [exec_ext _ _ _ _ _ _ _ (by rw [hra]; rfl) (by rw [hra]; intros; nofun), hra, bits_int, hx]
     rfl
   | _ => rw [hra] at ha; simp [Val.isInt] at ha
 

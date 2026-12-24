@@ -99,7 +99,7 @@ theorem switchTarget_ok {dm : safecc.C.DataModel} {body : Stmt} {v : Value} {l :
     m1 = m ∧ ∀ M, Flat.switchTarget dm body v M = .ok (l, M) := by
   unfold Flat.switchTarget at h ⊢
   obtain ⟨x, m2, hx, h1⟩ := bind_ok h
-  obtain ⟨⟨k, rfl⟩, rfl⟩ := asInt_ok hx
+  obtain ⟨⟨k, rfl⟩, rfl⟩ := Kit.asPromInt_ok hx
   obtain ⟨u, m3, hc, h0⟩ := bind_ok h1
   obtain ⟨rfl, hcall⟩ := caseCheck_ok hc
   refine ⟨?_, fun M => bind_ok_of rfl (bind_ok_of (hcall M) ?_)⟩

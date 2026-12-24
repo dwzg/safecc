@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Compiler.Kit
 import safecc.Front.Fp.Sound
 import safecc.Front.Fp.Helpers
 import safecc.Front.Fp.Step
@@ -94,7 +95,8 @@ theorem load_half (hd : DmOk ctx.dm) {p : Pointer} {id : Nat} {a : Allocation} {
     simp only [bind, Except.bind, check_half hh hp ha hb hl hk hs hal, ha, hby]
   unfold Interp.loadVal
   simp only [bind, StateT.bind, Except.bind, Interp.sizeAlignOf, ullong_size hd, pure, StateT.pure,
-    Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, e, hd']
+    Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, e,
+    Compiler.Kit.decodeIntVal_num (k := .ullong) rfl, hd', Functor.map, Except.map]
 
 theorem half_ptrAdd {p : Pointer} {id : Nat} {a : Allocation} {h : Nat} (hh : h < 2)
     (hp : p.prov = .alloc id) (ha : m.allocs[id]? = some a) (hb : a.base = p.addr) (hl : a.live = true)

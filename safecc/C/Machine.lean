@@ -80,7 +80,7 @@ inductive Frame where
       (p : Pointer)
   /-- The object is read too: compute and store. -/
   | assignOp3F (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (post : Bool)
-      (p : Pointer) (old : Int)
+      (p : Pointer) (old : Value)
   | ptrAssign1F (elem : CType) (post : Bool) (env : Env) (n : Expr)
   | ptrAssign2F (elem : CType) (post : Bool) (p : Pointer)
   | ptrAssign3F (elem : CType) (post : Bool) (p old : Pointer)
@@ -264,7 +264,7 @@ def step (ctx : Ctx Stmt) : State → Act State
       pure (.rv env (if b then e1 else e2) k)
     | .assign2F t p => do return .retRv (← assignVal ctx t p v) k
     | .assignOp2F lk op ck post p => do
-      let old ← loadInt ctx lk p
+      let old ← loadVal ctx (.int lk) p
       pure (.retRv v (.assignOp3F lk op ck post p old :: k))
     | .assignOp3F lk op ck post p old => do
       return .retRv (← assignOpVal ctx lk op ck post p old v) k
