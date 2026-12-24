@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Correct128
 import safecc.Front.Fp.Map
 import safecc.Front.Elab.Link
@@ -83,6 +84,42 @@ def agrees (name : String) (args : List Int) : Bool :=
 #guard agrees "d2f" [0x3690000000000001]
 #guard agrees "ge64" [0x7ff8000000000000, 0]
 #guard agrees "i2f" [-16777217]
+
+/-! ## The checked conversions to integer types
+
+`fp_checked` allows a call to find no room; here it finds it. -/
+
+/-- What a checked conversion of the encoding `a` to the kind `k` gives. -/
+def conv (fk : FloatKind) (k : IntKind) (a : Nat) : Except Stop Int :=
+  let dm := Target.rv64.dataModel
+  let f := Fp.format fk
+  let enc := Front.Fp.encKind fk
+  call (Front.Fp.ckName dm fk k) (Front.Fp.viaKind dm k) [enc, enc, enc]
+    [a, (Fp.limPos f (dm.isSigned k) (dm.width k) : Nat), (Fp.limNeg f (dm.isSigned k) (dm.width k) : Nat)]
+
+def gives (fk : FloatKind) (k : IntKind) (a : Nat) (v : Int) : Bool :=
+  match conv fk k a with | .ok w => w == v | .error _ => false
+
+def traps (fk : FloatKind) (k : IntKind) (a : Nat) : Bool :=
+  match conv fk k a with | .error (.ub .divByZero) => true | _ => false
+
+-- 2147483647.75 and 2^31, -2147483648.75 and -(2^31 + 1)
+#guard gives .double .int 0x41dffffffff00000 2147483647
+#guard traps .double .int 0x41e0000000000000
+#guard gives .double .int 0xc1e0000000180000 (-2147483648)
+#guard traps .double .int 0xc1e0000000200000
+-- -0.75, -1, the greatest double below 2^64, 2^64, an infinity, a NaN
+#guard gives .double .ullong 0xbfe8000000000000 0
+#guard traps .double .ullong 0xbff0000000000000
+#guard gives .double .ullong 0x43efffffffffffff 18446744073709549568
+#guard traps .double .ullong 0x43f0000000000000
+#guard traps .double .llong 0x7ff0000000000000
+#guard traps .float .uchar 0x7fc00000
+-- 255.99998 and 256, -2^63 and the next float
+#guard gives .float .uchar 0x437fffff 255
+#guard traps .float .uchar 0x43800000
+#guard gives .float .llong 0xdf000000 (-9223372036854775808)
+#guard traps .float .llong 0xdf000001
 
 /-! ## The functions for `long double`
 

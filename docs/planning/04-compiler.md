@@ -1132,7 +1132,12 @@ theorem (`Compiler.compileChecked`, `compileChecked_correct`); the driver
   They arise in three places: unary minus, a binary operator, and a
   compound assignment. Every other undefined behaviour stays undefined;
   excluding it statically is the rest of the safe profile
-  (`07-safe-profile.md`).
+  (`07-safe-profile.md`). A conversion from `float` or `double` to an
+  integer type that does not have the value (§6.3.1.4p1) is one of the five
+  kinds in the core program that the front end gives for the compiler with
+  checks: a call of a function that divides by zero there
+  (`Elab.fpChecks`, `Front.Fp.fp_checked`). For `long double` it is not
+  checked.
 - **The checked semantics.** A transition system with some of its faults
   made defined (`LTS.withTraps`): where a step fails and the fault is a
   trap in that state, the system moves to a final state instead. For C

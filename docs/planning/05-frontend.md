@@ -1159,7 +1159,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not reported.* A conversion of a floating value to an integer
      type that cannot represent its integral part is undefined
      (§6.3.1.4p1); the functions give some value, and the interpreter
-     does not report it (in a constant expression it is an error).
+     does not report it (in a constant expression it is an error). A
+     program compiled with run-time checks (`--checked`, `--safe`) ends
+     there with status 134, but for `long double`
+     ([07-safe-profile.md](07-safe-profile.md), stage 31).
      There are no floating-point exceptions and no rounding modes
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`
      is not defined).
