@@ -393,8 +393,9 @@ one per activation; only stack slots belong to an activation.
 - **Simulation.** The register relation is *less defined* (`LD`):
   where a `Loc` location has no value (`undef`), the `Abi` location may
   hold anything; otherwise they are equal. That covers a callee's fresh
-  registers, the caller-saved registers clobbered on return, and the
-  save and staging slots, without liveness. It needs every operation that
+  registers, the caller-saved registers clobbered on return, the
+  registers the entry gives a word (pass 8, "Objects read only where they
+  are assigned"), and the save and staging slots, without liveness. It needs every operation that
   succeeds on `undef` to give `undef` or to ignore it (`eval_ld`): only a
   move copies one. Since the C operations fail on `missing` values,
   `Sel`'s word operations, conversions, conditions and `switch` get stuck
@@ -524,12 +525,12 @@ different machine:
     pass 9 gives every slot room for one.
   - *Kinds.* An analysis, checked per node like the layouts, gives every
     location a kind: `word` (never a struct), `agg n` (a struct of `n`
-    bytes, or no value) or unknown. The kinds come from an unproved
+    bytes, or no value) or `any`. The kinds come from an unproved
     iteration; only their check matters. Loading a struct into a location,
     storing one from it and moving one between locations become copies
-    (a `copy` pseudo-instruction between memory, a buffer and a slot,
-    which pass 10 expands with `t5` and `t6`). A move between a register
-    and a slot needs a known kind; a move of a word stays a move.
+    (a `copy` pseudo-instruction between memory, a buffer and a slot). A
+    move from a slot to a register needs a known kind; a move of a word
+    stays a move.
   - *Calls.* A struct argument or result travels in the buffer of its
     register. The caller checks that its arguments have the kinds of the
     call type's parameters, and the callee that its result has the kind of
@@ -537,19 +538,49 @@ different machine:
     the other's kinds. Callee-saved registers never hold a struct (checked),
     so saving them needs no copy; the register allocator (pass 5) keeps
     temporaries that may hold a struct out of them. After a call, the
-    caller-saved registers other than `a0` have unknown kind, and so do
+    caller-saved registers other than `a0` have kind `any`, and so do
     they at a function's entry: they still hold the caller's values.
-    A function with an integer or pointer return type may return a
-    location of any kind: a struct value is not a value of such a type
-    (§6.8.6.4p3), and the stack-pointer language stops at it
-    (`Raw.leaveFun`, as `Interp.retCheck` does). So an object that is read
-    only on paths where it has been assigned, in a register that held a
-    value of the caller on the other paths, does not stop the translation.
+  - *Objects read only where they are assigned.* C code has variables that
+    some paths leave unassigned, and reads that only the other paths
+    reach. The register of such a variable would have kind `any` at the
+    read. So pass 6 gives the word 0, at the function's entry, to every
+    caller-saved register that some path reads before it writes it
+    (`CallConv.unset`, by the liveness of pass 5); in correct C code this
+    is one `li` for such a variable, and none for the others. The
+    simulation of pass 6 allows any value there.
+  - *Functions that end without a value* (§6.9.1p12). A function of a
+    struct type may do so where its caller does not use the value: at the
+    end of a `switch` over an enumeration, say, or after a loop that the
+    compiler cannot see is endless. Its caller still moves the result out
+    of `a0`. So a location of kind `agg n` may have no value in the source;
+    its buffer or slot then holds any bytes in the target (`AggRel.LR`,
+    `SL`), and the slots of the two machines may differ there.
+  - *What is accepted.* The check passes for every program that puts no
+    struct value in a location (`AggTotal.agg_total`): every location then
+    has kind `word`, at the entry and after calls too (`Agg.dkOf`). For the
+    other programs there is no theorem, only the argument that a location
+    that is still read has the kinds of the assignments that reach it, and
+    `tests/Random/gen_paths.py`.
+  - *Copies by words.* A `copy` says what its two addresses are multiples
+    of: the alignment of the type for an object, whose misalignment the C
+    semantics makes undefined (§6.3.2.3p7), at most 8, and 8 for buffers and
+    slots. Pass 10 copies with the widest loads and stores that this
+    allows, then narrower ones for the rest (`Emit.copyWidths`,
+    `copyParts`). The alignment is a hint: the semantics of `Stk` ignores
+    it, and the proof of a copy (`EmitCopy.copy_spec`) holds for any parts
+    of 1, 2, 4 or 8 bytes, as the machine model performs misaligned
+    accesses. So no theorem says that the accesses of the code are aligned;
+    `safecc_tests/Emit.lean` checks it on runs. Devices do not take part: a
+    volatile access is no `copy` (`Sel.Op.vload`, `vstore`), and a `copy`
+    reaches objects only (`Raw.access`). The value of a structure with
+    volatile members, read as a whole, is no volatile access
+    (05-frontend).
   - *Testing.* The differential tests run the translated program with
     every struct value in a register forgotten after each step.
   - *Simulation.* Lock-step (`safecc.Compiler.AggProof.agg_correct`).
     Words equal; a struct in a register of kind `agg n` is in the target
-    register's buffer; a struct in a slot is the same value; the target's
+    register's buffer; a struct in a slot is the same value, unless the
+    source has none; the target's
     memory is the source's below `top` (`AggMem.mixB`), and every object
     lies below `top` (`AggMem.Fits`), so the buffers are out of every
     access's reach. A suspended activation records the kinds its call
@@ -796,8 +827,10 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     - `alloc` and `jump` move `sp`.
     - `ret` converts the result to the return type in `a0`, then jumps to
       `ra`.
-  - *Copies.* `copy` becomes byte loads and stores through `t4`, with `ra`
-    as the address scratch.
+  - *Copies.* `copy` becomes loads and stores through `t4`, of words,
+    halfwords or bytes as the alignment of its places allows (pass 8,
+    "Copies by words"), with `ra` as the address scratch. It is unrolled:
+    a loop needs a register for each address, and the pass has two in all.
   - *Linking.* The expansions' lengths do not depend on addresses, so
     `Emit.link` lays out each function's code from the text base `TB`,
     then resolves the jumps between nodes and puts in the addresses that
@@ -1312,8 +1345,8 @@ theorem (`Compiler.compileChecked`, `compileChecked_correct`); the driver
          the release (`EmitFrame`);
        - `jump`, `alloc`, `ldf`, `stf`, branches and jump tables
          (`EmitCtl`);
-       - `copy`, byte by byte between places that are equal or apart
-         (`EmitCopy`);
+       - `copy`, in parts of at most a word between places that are equal or
+         apart (`EmitCopy`);
        - a call node, which the machine stutters on, the call state (the
          `jalr` and the callee's trampoline; linking checks that
          trampolines are at nonzero multiples of 4), a `ret` node and the

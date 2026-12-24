@@ -250,8 +250,8 @@ theorem write_place {a : Stk.Activation} {R RT : Raw.Regs} {stk STK : List Stk.A
 
 theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {F : Nat → UInt8} {b : Nat}
-    {dst src : Place} {n s : Nat} {s' : Stk.State}
-    (hc : a.fd.body.code[a.pc]? = some (.copy dst src n s))
+    {dst src : Place} {n al s : Nat} {s' : Stk.State}
+    (hc : a.fd.body.code[a.pc]? = some (.copy dst src n al s))
     (hg : Good ctx r BE a.fd) (hR : RG ctx top R RT)
     (hT : RT Stk.tp = .int (b + size ctx r a.fd)) (hE : FB + M.frames = b + size ctx r a.fd)
     (hfs : FS ctx r (mixB FB M F) b a) (hsk : SK ctx r BE FB (mixB FB M F) b stk STK)
@@ -271,13 +271,13 @@ theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs
   obtain ⟨bs, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨⟨R', sl'⟩, M2, h3, h4⟩ := rbind_ok h2
   obtain ⟨rfl, rfl⟩ := rpure_ok h4
-  have htr : trInstr (lay ctx r a.fd) (.copy dst src n s) =
+  have htr : trInstr (lay ctx r a.fd) (.copy dst src n al s) =
       (place (lay ctx r a.fd) dst t5).1 ++ ((place (lay ctx r a.fd) src t6).1 ++
-        [fun _ => .copy (place (lay ctx r a.fd) dst t5).2 (place (lay ctx r a.fd) src t6).2 n
+        [fun _ => .copy (place (lay ctx r a.fd) dst t5).2 (place (lay ctx r a.fd) src t6).2 n al
           (node s)]) := by simp [trInstr]
-  have hlocd : ∀ t off, dst = .mem t off → t ∈ Instr.locs (.copy dst src n s) := by
+  have hlocd : ∀ t off, dst = .mem t off → t ∈ Instr.locs (.copy dst src n al s) := by
     rintro t off rfl; simp [Instr.locs, Frame.Place.locs]
-  have hlocs : ∀ t off, src = .mem t off → t ∈ Instr.locs (.copy dst src n s) := by
+  have hlocs : ∀ t off, src = .mem t off → t ∈ Instr.locs (.copy dst src n al s) := by
     rintro t off rfl; simp [Instr.locs, Frame.Place.locs]
   obtain ⟨RT1, hrun1, hR1, hT1, -, hpr1⟩ := exec_place (pre := []) H hc hg hpd.1 hlocd
     (x := t5) (by decide) rfl (by decide) (by decide) htr (STK := STK) (MT := mixB FB M F)
@@ -291,7 +291,7 @@ theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs
   obtain ⟨hM1, hlen, hrd⟩ := read_place hR2 (hT2.trans (hT1.trans hT)) hB hfs hfit hpr2
     (n := n) (fun off e => by
       subst e
-      have : off + n ≤ bufReach (.copy dst (.buf off) n s) := by
+      have : off + n ≤ bufReach (.copy dst (.buf off) n al s) := by
         simp only [bufReach, Frame.Place.reach]; omega
       omega)
     (fun l e => by
@@ -305,21 +305,21 @@ theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs
     hFB hfit hpr1' (bs := bs)
     (fun off e => by
       subst e
-      have : off + n ≤ bufReach (.copy (.buf off) src n s) := by
+      have : off + n ≤ bufReach (.copy (.buf off) src n al s) := by
         simp only [bufReach, Frame.Place.reach]; omega
       omega)
     (fun l e => by
       subst e
       have h32 : 32 ≤ l := by simpa [placeOk] using hpd.1
       refine ⟨h32, lt_nslots hc (by simp [Instr.locs, Frame.Place.locs]) h32, ?_⟩
-      have : copyRoom (.copy (.slot l) src n s) = n := by simp [copyRoom, Frame.Place.isSlot]
+      have : copyRoom (.copy (.slot l) src n al s) = n := by simp [copyRoom, Frame.Place.isSlot]
       omega)
     h3
   obtain ⟨MT', hw', ⟨F', hF'⟩, hfs', hsk'⟩ := hwr (TA ctx r a ((place (lay ctx r a.fd) dst t5).1.length +
     (place (lay ctx r a.fd) src t6).1.length)) rfl
-  have htr' : trInstr (lay ctx r a.fd) (.copy dst src n s) =
+  have htr' : trInstr (lay ctx r a.fd) (.copy dst src n al s) =
       ((place (lay ctx r a.fd) dst t5).1 ++ (place (lay ctx r a.fd) src t6).1) ++
-        [fun _ => .copy (place (lay ctx r a.fd) dst t5).2 (place (lay ctx r a.fd) src t6).2 n
+        [fun _ => .copy (place (lay ctx r a.fd) dst t5).2 (place (lay ctx r a.fd) src t6).2 n al
           (node s)] := by rw [htr, List.append_assoc]
   have hcode := code_after (ctx := ctx) (r := r) hc htr'
   simp only [List.length_append] at hcode

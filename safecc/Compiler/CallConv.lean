@@ -22,6 +22,12 @@ extra instructions go after the last node, as in pass 4.
 * **Callee-saved registers** (RISC-V ELF psABI, "Integer Register
   Convention"): the registers `s0`–`s11` that a function mentions are
   copied to *save* slots at its entry, and copied back before each return.
+* **Registers read before they are written.** A variable that only some
+  paths assign may be in a caller-saved register that the function's entry
+  finds with whatever the caller left there, a struct value perhaps. The
+  entry gives such a register the word 0 (`unset`), so that every later
+  pass sees a word on every path (`safecc.Compiler.Agg`). No program
+  without undefined behaviour uses the value (§6.3.2.1p2).
 * **Returns.** `ret t` copies `t` to `a0` first.
 
 Save and staging slots come after every location the function mentions, so
@@ -58,6 +64,17 @@ def saveOps (g : Graph) : List Op :=
 /-- Copy the saved registers back from their slots. -/
 def restoreOps (g : Graph) : List Op :=
   (saved g).zipIdx.map fun (r, j) => .mv r (saveSlot g j)
+
+/-- The caller-saved registers that some path reads before it writes them:
+those live at the entry. Any set of such registers will do for the
+correctness of this pass; pass 8 needs this one. -/
+def unset (g : Graph) : List Loc :=
+  let live := (Allocate.liveness g).getD g.entry 0
+  Loc.callerRegs.filter fun l => live.testBit l && mentions g l
+
+/-- The operations at the entry: the callee-saved registers go to their
+slots, and the registers of `unset` get a word. -/
+def entryOps (g : Graph) : List Op := saveOps g ++ (unset g).map fun l => .li l 0
 
 /-- Whether the arguments `args` of a call of `f` can be copied to the
 argument registers in any order: none of them, nor the pointer to the
@@ -104,11 +121,12 @@ def build (g : Graph) (n : Nat) : List Instr → Nat → List Instr × List Inst
     (r.1 :: rest.1, r.2 ++ rest.2)
 
 /-- Translate a function body. The entry saves the callee-saved registers
-the function uses, then continues at the original entry. -/
+the function uses and gives the registers of `unset` a word, then
+continues at the original entry. -/
 def trBody (g : Graph) : Graph :=
   let r := build g g.code.size g.code.toList 0
   let p := g.code.size + r.2.length
-  match saveOps g with
+  match entryOps g with
   | [] => { code := (r.1 ++ r.2).toArray, entry := g.entry }
   | ops =>
     let pro := Select.expand ops g.entry (p + 1)
@@ -155,7 +173,7 @@ computed once. -/
 def trBodyFast (g : Graph) : Graph :=
   let r := buildAt (slotBase g) (restoreOps g) g.code.size g.code.toList 0
   let p := g.code.size + r.2.length
-  match saveOps g with
+  match entryOps g with
   | [] => { code := (r.1 ++ r.2).toArray, entry := g.entry }
   | ops =>
     let pro := Select.expand ops g.entry (p + 1)

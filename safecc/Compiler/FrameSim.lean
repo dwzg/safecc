@@ -137,7 +137,7 @@ theorem sim_run (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
     | cond t s1 s2 => exact sim_cond H hc hg hR hT hE hfs hsk hfit hroom h
     | jumpTable t cs d => exact sim_jumpTable H hc hg hR hT hE hfs hsk hfit hroom h
     | ret n t => exact sim_ret H hc hg hR hT hE hfs hsk hfit hroom h hn
-    | copy d s n nx => exact sim_copy H hc hg hR hT hE hfs hsk hfit hroom h
+    | copy d s n al nx => exact sim_copy H hc hg hR hT hE hfs hsk hfit hroom h
     | ldf => simp [instrOk] at hok
     | stf => simp [instrOk] at hok
     | unreachable => simp only [Stk.step, hc] at h; cases h
