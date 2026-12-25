@@ -13,7 +13,7 @@ subscripts are checked against `n`. Later stages have a section each;
 stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
-through an array, stage 36 is `long double`.
+through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -1657,10 +1657,10 @@ source. They end the program with status 134 through a division by zero, as that
 a null pointer does (stage 17):
 
 - before `*p`, `p->m`, `p++`: `p < a + N` with `arr`, `p < x + n` with `base`,
-  `p < y` with `upto`, and `n - i + d >= 1` with `lin`. After it the check knows
+  `p < y` with `upto` (stage 37 says when), and `n - i + d >= 1` with `lin`. After it the check knows
   that there is an element (`Scope.assume`), so `*p++` and `*p; p++` have one check.
 - before `p += 2`: also `p + 1 < a + N`.
-- before `p--`: `a < p`, with `arr` and `base`.
+- before `p--`: `a < p`, with `arr` and `base` (and `upto` from stage 37 on).
 - `p + i` for an `i` that is not a constant: `i` is checked against the number of elements,
   as an index is (stages 4 and 11).
 - an argument for a parameter declared with `__counted_by`: a fact has to say
@@ -1673,10 +1673,8 @@ it, or a step further, ends the program.
 
 **Comparisons.** `==` and `!=` are defined for all these pointers, since the arrays are
 live. `<`, `<=`, `>`, `>=` (§6.5.8p5) need one array: the check
-takes them where a fact says that both are in one. `p - q` (§6.5.6p9) too, and there the
-array has to be one that the function names, of at most half the address space: the
-distance in a larger one may be no value of `ptrdiff_t`, and of a counted one
-the check does not know the size.
+takes them where a fact says that both are in one. `p - q` (§6.5.6p9) too; for counted
+parameters from stage 37 on.
 
 **The comparison with the source** (stage 32). `e` in `(1 / (c), e)` is what the
 plain program has, so the two programs are related (`Rel.checkAny`), if `c` only reads
@@ -1716,18 +1714,14 @@ sanitizer reports a pointer that is only formed outside its array, the program f
 host compiler has the index of each pointer beside it and says itself where it is
 undefined; the executable has to end with status 134 there and nowhere else.
 
-**Left out:**
+**Left out**, but for what stage 37 brings:
 
-- An array that is filled only through a pointer that moves is not known to be assigned
-  after it (stage 14 is for indices): it needs an initialiser, `int a[5] = {0};`.
 - An array that another pointer leads to: `for (p = s->v; p < s->v + 4; p++)`, and a
   row with an index that is not a constant, `p = m[i]`.
 - A pointer moved on by a number that is not constant and assigned, as the middle in a
   binary search, but for `p + i` where `p` is a counted parameter or has a `lin` fact.
 - `p[i]` for a pointer into a named array that moved, with an `i` that is not constant.
 - `f(p, m)` for a pointer into a named array and a count `m` that is not constant.
-- `p - q` for counted parameters.
-- `p--` where only `upto`, `own` or `lin` is known: there is no first element to compare with.
 - `f(p + (i + 1), n - (i + 1))`: the index has to be an integer object (`i++` first).
 
 ## `long double` (stage 36)
@@ -1767,6 +1761,79 @@ where the source has a meaning.
 
 Tests: `ldouble*.c` in `tests/Run/safe` and `tests/Run/safe/trap`; `gen_safe_floats.py` and
 `gen_safe_traps.py` have the type.
+
+## The gaps of stage 35 (stage 37)
+
+**`p - s` for the elements of a counted parameter**, as in
+
+    const char *p = s;                       while (s < e && *s == ' ') s++;
+    while (n && *p) { p++; n--; }            while (e > s && e[-1] == ' ') e--;
+    return p - s;                            return e - s;
+
+C defines the difference if both point into one array and the result is a value of
+`ptrdiff_t` (§6.5.6p9). Both are now known for these:
+
+- **The distance.** Every aggregate of the profile has a size that `ptrdiff_t` can say
+  (`smallTy`, asked where it is declared), and the invariant says so of each object
+  (`HoldsG`). Elements that lie one after the other are in one object (`Fwd.small`), so
+  their distance is a value of `ptrdiff_t`, although the check does not know which
+  array it is (`sameArr_dist`). An array of more than half the address space is no
+  longer in the profile.
+- **The relation.** `p = s` gives `s` the fact `upto p 0`. A move of `p` by a constant
+  used to end the facts that speak of `p`. Now it changes them, `upto p e` to
+  `upto p (e + c)`, if there are elements at the places that `p` passes (`Scope.slide`,
+  `FactOK.shift`). Both pointers have to be to a `const` type or both not.
+- **Null pointers.** `p = s` holds for a null `s` with `n` 0, so `upto` has a flag that
+  says whether the pointers are known not to be null; `<` and `-` need it, and
+  where it is not set the check is `1 / (s != 0)`. (`p - s` for two null pointers is
+  undefined in C17.)
+
+**`e--` where another pointer is known to be before `e`.** With `upto e k` for a pointer
+`s`, there are `k` elements right before `e` (`Scope.back`, `back_ok`), so `e--` and
+`e[-1]` need no first element of an array to compare with. The check in front of them is
+`s < e`.
+
+**Checks against another pointer say what the program says already.** `y` in `upto y e`
+need not be the end of the array: `q = p + 1; ... *p` may be right where `p == q`. A
+check `p < q` there would end the program without need, and the pass of stage 35 could put
+one in. It now does so only where a condition around says the same (`Env.less` in
+`Front.Moves`): in the body of `while (p < q)` or `for (; p != q; )`, in the right operand
+of `p < q && ...`, as long as neither is assigned. There is one exception. If a function is
+not in the profile with these checks alone, the pass tries again and also checks against a
+pointer `y` whose one assignment is `y = p + n` for a parameter `p` counted by `n`. That is a check
+against the count, with the meaning of stage 11, as long as the function has not made `n` smaller and left
+`p` where it was before that assignment; then the check ends the program too early.
+
+**An array that is filled only through a pointer that moves**, `int a[5]; for (p = a; p <
+a + 5; p++) *p = 0;`. The check follows the loop iteration by iteration, as it does for
+an index (stage 14), if something of an array of the function is unassigned there
+(`follow`, `sound_follow`). It knows when the loop ends because both pointers of the condition are at places
+in one array that their facts say exactly (`Fact.exact`, `known_ok`): `b` elements before
+and `e` from it on, and `b + e` the length. There is no new fact. At most 1024
+iterations; `while` and `for`, not `do`.
+
+**Values of structures.** `mk(4).in.y`, a member of a member of the value of a call, is
+`(*&lv).y` for an object of the elaborator, and `*&lv` was not an lvalue of the profile;
+now it is `lv` (§6.5.3.2p3). And the value of a compound literal with more than one member,
+`return (struct c){x, y};`, was outside, since the check knew only one assignment before
+the address (`chkAfter`).
+
+**Left out, and what it would cost:**
+
+- **An array turned round in place**, `while (p < q) { t = *p; *p++ = *q; *q-- = t; }`.
+  In the last iteration `q--` goes to the element that `p` has just left, so the check has
+  to know of an element before `p`. That is a fact of a new kind, `own b e` with `b` elements before the
+  pointer and `e` from it on, in place of `own e`; and since `p` may then be behind `q`, a relation that
+  allows a distance of -1. Every theorem about facts has a case for it (`FactOK`, `step`, `shift`,
+  `below`, `above`, `meet`, `widen`, and what the comparison with the source says):
+  about 500 lines, and it brings this one idiom. Over an array that the function names, the
+  idiom is in the profile since stage 35 (`tests/Run/safe/move_string.c`).
+- `p - s` where one is a pointer to a `const` type and the other is not: `upto` would
+  need to say that the elements may be read only.
+- An array filled by a `do` loop, or by a function that has a count.
+
+Tests: `move_length.c`, `move_fill.c`, `value_member.c`, `literal_value.c` in `tests/Run/safe`,
+`trap/move_length.c`, `reject/move_reverse.c` and `reject/move_fill.c`; `gen_safe_moves.py` has the new forms.
 
 ## The proof
 
@@ -1934,7 +2001,7 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself, and
    pointers returned that point to objects of the caller, where the check
    can follow the lifetime of what they point to; pointers compared with the address of an
-   object of the function; what stage 35 leaves out; and counted pointers that are
+   object of the function; what stages 35 and 37 leave out; and counted pointers that are
    members.
 2. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
