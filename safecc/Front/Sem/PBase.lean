@@ -279,8 +279,21 @@ def lbase (st : String → Option (CompositeKind × String)) (td : String → Op
         | some (_, c) => some (.int .int, c)
         | none => none
 
+/-- Whether the pointer declarators `ptrs` after specifiers that name the type
+`t` make a `restrict`-qualified pointer to a function type, which none may be
+(§6.7.3p2). The first of them does; the others make pointers to pointers. -/
+def restrictFn (t : CType) : List (List String) → Bool
+  | [] => false
+  | q :: _ => funTy t && q.contains "restrict"
+
+@[simp] theorem restrictFn_nil (t : CType) : restrictFn t [] = false := rfl
+
+@[simp] theorem restrictFn_comp (k : CompositeKind) (tag : String) (ptrs : List (List String)) :
+    restrictFn (.composite k tag) ptrs = false := by cases ptrs <;> rfl
+
 /-- The type that declaration specifiers of the fragment give, followed
-by the pointer declarators `ptrs`, and its qualifiers:
+by the pointer declarators `ptrs`, which make no `restrict`-qualified pointer to a
+function (`restrictFn`), and its qualifiers:
 that of `lbase`; or `void`, qualified or not (§6.7.2p2, §6.7.3), where
 there is a pointer declarator, which makes of it a pointer to `void`,
 an object type (§6.2.5p19, p28, §6.7.6.1p1). `void` alone is not the
@@ -288,7 +301,7 @@ type of an object (§6.2.5p19). -/
 def lbaseP (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual))
     (specs : List Ast.Spec) (ptrs : List (List String)) : Option (CType × Qual) :=
   match lbase st td specs with
-  | some tc => some tc
+  | some tc => if restrictFn tc.1 ptrs then none else some tc
   | none =>
     match primSpecs specs with
     | some (ks, c) => if ks = ["void"] ∧ ptrs ≠ [] then some (.void, c) else none
@@ -526,7 +539,7 @@ theorem ltyName_int {st st' : String → Option (CompositeKind × String)}
           · rename_i tc hb2
             cases hb
             rw [lbase_int hb2]
-            simp [ptrDecl]
+            simp [ptrDecl, restrictFn]
           · split at hb
             · split at hb <;> simp_all
             · cases hb

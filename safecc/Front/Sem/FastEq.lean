@@ -1251,6 +1251,15 @@ theorem lundef_eq (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) :
   | none => rfl
   | some r => exact FMem.storeBytes_eq _ _ _ _
 
+theorem lundefB_eq (m : FMem) (p : Pointer) (t : CType) :
+    (lundefB dm σ fs m p t).map FMem.mem = Sem.lundefB dm σ m.mem p t := by
+  unfold lundefB Sem.lundefB
+  have h := lundef_eq (dm := dm) σ.tags m p t
+  revert h
+  cases lundef dm σ.tags m p t with
+  | error u => intro h; rw [← h]; rfl
+  | ok m1 => intro h; rw [← h]; exact lzeros_eq p _ m1
+
 theorem linit_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
     (linit dm σ fs c m t p e).map FMem.mem = Sem.linit dm σ m.mem t p e :=
   lstore_eq m t (fun _ => rfl) (settled_eq (ptrConvRun_eq _ _ fun m => qval_eq hc m e))
@@ -1778,9 +1787,9 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
             cases i with
             | none =>
               dsimp only
-              rw [← lundef_eq]
-              cases lundef dm σ.tags m p ty with
-              | error u => rfl
+              rw [← lundefB_eq (fs := fs) (σ := σ.bind x (.obj ty q p))]
+              cases lundefB dm (σ.bind x (.obj ty q p)) fs m p ty with
+              | error u => exact congrArg Except.ok (lofErr_eq u)
               | ok m1 => exact ih.ir (σ := σ.bind x _) hc ps m1 rest _
             | some i =>
               dsimp only
@@ -1807,7 +1816,8 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
             haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (by rw [lenumerators_fst h1]; cases ‹Option String› <;> rfl)
             exact ih.ir (by rw [lenumerators_call h1]; cases ‹Option String› <;> exact hc) ps m rest _
           · rename_i h1; simp only [h1]; rfl
-        · rename_i hn1 hn2 hn3
+        · exact ih.ir hc ps m rest _
+        · rename_i hn1 hn2 hn3 hn4
           cases h1 : ltdef dm σ d with
           | some r =>
             dsimp only
@@ -1815,6 +1825,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
             · exact (hn1 _ _ rfl).elim
             · exact (hn2 _ _ _ _ rfl).elim
             · exact (hn3 _ _ _ rfl).elim
+            · exact (hn4 _ _ rfl).elim
             · simp only [h1]; exact ih.ir (σ := σ.bind _ _) hc ps m rest _
           | none =>
             dsimp only
@@ -1825,6 +1836,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
               · exact (hn1 _ _ rfl).elim
               · exact (hn2 _ _ _ _ rfl).elim
               · exact (hn3 _ _ _ rfl).elim
+              · exact (hn4 _ _ rfl).elim
               · simp only [h1, h2]
                 haveI := StEq.of (fs := fs) (σ' := σ1) (σ := σ) (lstatItem_fst h2)
                 exact ih.ir (by rw [lstatItem_call h2]; exact hc) ps m rest _
@@ -1834,6 +1846,7 @@ theorem evalI_eq {n : Nat} (ih : EvalEq dm fs c n) (hc : CallsEq c σ.call) (ps 
               · exact (hn1 _ _ rfl).elim
               · exact (hn2 _ _ _ _ rfl).elim
               · exact (hn3 _ _ _ rfl).elim
+              · exact (hn4 _ _ rfl).elim
               · simp only [h1, h2]; rfl
 
 theorem evalAll_eq : ∀ n, EvalEq dm fs c n

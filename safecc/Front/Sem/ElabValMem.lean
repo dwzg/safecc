@@ -292,4 +292,316 @@ theorem QR.valMember (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.
     simpa [readFlt, this, SV.toPtr, bind, Except.bind, Functor.map] using hg
   | _ => simp [scalarTy, compTy] at ht
 
+/-! ## A bit-field of a value -/
+
+mutual
+/-- **The object that a value is read from.** Where the core evaluates the
+lvalue `e` to a pointer, `lvRead` evaluates in the same way and then as `rd` of
+an lvalue that designates the same object in the memory after it. -/
+theorem lvRead_eval : ∀ {e a : Expr} {rd : Expr → Expr}, lvRead rd e = some a →
+    ∀ {f : Nat} {m m' : Mem} {p : Pointer}, evalLv ctx env f e m = .ok (p, m') →
+      ∃ l, (∃ g, evalLv ctx env g l m' = .ok (p, m')) ∧ ∀ {g w m2}, evalRv ctx env g (rd l) m' = .ok (w, m2) →
+        ∃ g', evalRv ctx env g' a m = .ok (w, m2)
+  | _, _, _, _, 0, _, _, _, h => by rw [evalLv] at h; cases h
+  | .var x, a, rd, ha, f + 1, m, m', p, h => by
+    simp only [lvRead, Option.some.injEq] at ha
+    subst ha
+    obtain ⟨rfl, -⟩ := simpleLv_eval (e := .var x) rfl h
+    exact ⟨.var x, ⟨_, h⟩, fun {g w m2} hw => ⟨g, hw⟩⟩
+  | .member e k tag n, a, rd, ha, f + 1, m, m', p, h => by
+    simp only [lvRead] at ha
+    rw [evalLv] at h
+    obtain ⟨q, m1, h1, h2⟩ := stepM_ok.1 h
+    obtain ⟨l, ⟨g, hl⟩, hr⟩ := lvRead_eval ha h1
+    obtain rfl : m1 = m' := by
+      rw [act_ok] at h2
+      unfold memberPtr at h2
+      rcases hm : memberOffset? ctx.tenv k tag n with _ | ⟨o, t⟩ <;> rw [hm] at h2
+      · exact (stuck_ok.1 h2).elim
+      · cases h2; rfl
+    refine ⟨.member l k tag n, ⟨g + 1, ?_⟩, hr⟩
+    rw [evalLv]
+    exact stepM_ok.2 ⟨q, _, hl, h2⟩
+  | .deref b, a, rd, ha, f + 1, m, m', p, h => by
+    simp only [lvRead] at ha
+    rw [evalLv] at h
+    obtain ⟨v, m1, h1, h2⟩ := stepM_ok.1 h
+    cases v with
+    | ptr q =>
+      obtain ⟨rfl, rfl⟩ : q = p ∧ m1 = m' := by
+        rw [act_ok] at h2
+        cases h2; exact ⟨rfl, rfl⟩
+      exact adRead_eval ha h1
+    | _ => rw [act_ok] at h2; simp [asPtr, stuck, throw, throwThe, MonadExceptOf.throw, StateT.lift, bind, Except.bind] at h2
+  | .intConst .., _, _, ha, _ + 1, _, _, _, _ | .nullPtr .., _, _, ha, _ + 1, _, _, _, _
+  | .addrOf .., _, _, ha, _ + 1, _, _, _, _ | .decay .., _, _, ha, _ + 1, _, _, _, _
+  | .funcAddr .., _, _, ha, _ + 1, _, _, _, _ | .unop .., _, _, ha, _ + 1, _, _, _, _
+  | .lnot .., _, _, ha, _ + 1, _, _, _, _ | .cast .., _, _, ha, _ + 1, _, _, _, _
+  | .binop .., _, _, ha, _ + 1, _, _, _, _ | .cmp .., _, _, ha, _ + 1, _, _, _, _
+  | .ptrCmp .., _, _, ha, _ + 1, _, _, _, _ | .ptrAdd .., _, _, ha, _ + 1, _, _, _, _
+  | .ptrDiff .., _, _, ha, _ + 1, _, _, _, _ | .logAnd .., _, _, ha, _ + 1, _, _, _, _
+  | .logOr .., _, _, ha, _ + 1, _, _, _, _ | .assignOp .., _, _, ha, _ + 1, _, _, _, _
+  | .ptrAssignAdd .., _, _, ha, _ + 1, _, _, _, _ | .vload .., _, _, ha, _ + 1, _, _, _, _
+  | .vstore .., _, _, ha, _ + 1, _, _, _, _ | .call .., _, _, ha, _ + 1, _, _, _, _
+  | .load .., _, _, ha, _ + 1, _, _, _, _ | .assign .., _, _, ha, _ + 1, _, _, _, _
+  | .comma .., _, _, ha, _ + 1, _, _, _, _ | .cond .., _, _, ha, _ + 1, _, _, _, _ => by simp [lvRead] at ha
+
+/-- As `lvRead_eval`, for the address of the object. -/
+theorem adRead_eval : ∀ {e a : Expr} {rd : Expr → Expr}, adRead rd e = some a →
+    ∀ {f : Nat} {m m' : Mem} {p : Pointer}, evalRv ctx env f e m = .ok (.ptr p, m') →
+      ∃ l, (∃ g, evalLv ctx env g l m' = .ok (p, m')) ∧ ∀ {g w m2}, evalRv ctx env g (rd l) m' = .ok (w, m2) →
+        ∃ g', evalRv ctx env g' a m = .ok (w, m2)
+  | _, _, _, _, 0, _, _, _, h => by rw [evalRv] at h; cases h
+  | .addrOf e, a, rd, ha, f + 1, m, m', p, h => by
+    simp only [adRead] at ha
+    rw [evalRv] at h
+    obtain ⟨q, m1, h1, h2⟩ := stepM_ok.1 h
+    cases h2
+    exact lvRead_eval ha h1
+  | .comma e1 e2, a, rd, ha, f + 1, m, m', p, h => by
+    simp only [adRead, Option.map_eq_some_iff] at ha
+    obtain ⟨a2, ha2, rfl⟩ := ha
+    rw [evalRv] at h
+    obtain ⟨x, m1, h1, h2⟩ := stepM_ok.1 h
+    obtain ⟨l, hl, hr⟩ := adRead_eval ha2 h2
+    refine ⟨l, hl, fun {g w m2} hw => ?_⟩
+    obtain ⟨g', hw⟩ := hr hw
+    refine ⟨max f g' + 1, ?_⟩
+    rw [evalRv]
+    exact stepM_ok.2 ⟨x, m1, evalRv_le (by omega) h1, evalRv_le (by omega) hw⟩
+  | .cond c e1 e2, a, rd, ha, f + 1, m, m', p, h => by
+    simp only [adRead] at ha
+    split at ha
+    · rename_i a1 a2 h1 h2
+      cases ha
+      rw [evalRv] at h
+      obtain ⟨x, m1, hx, h⟩ := stepM_ok.1 h
+      obtain ⟨b, m2, hb, h⟩ := stepM_ok.1 h
+      have key : ∃ l, (∃ g, evalLv ctx env g l m' = .ok (p, m')) ∧
+          ∀ {g w m3}, evalRv ctx env g (rd l) m' = .ok (w, m3) →
+            ∃ g', evalRv ctx env g' (if b then a1 else a2) m2 = .ok (w, m3) := by
+        cases b
+        · exact adRead_eval h2 h
+        · exact adRead_eval h1 h
+      obtain ⟨l, hl, hr⟩ := key
+      refine ⟨l, hl, fun {g w m3} hw => ?_⟩
+      obtain ⟨g', hw⟩ := hr hw
+      refine ⟨max f g' + 1, ?_⟩
+      rw [evalRv]
+      exact stepM_ok.2 ⟨x, m1, evalRv_le (by omega) hx,
+        stepM_ok.2 ⟨b, m2, hb, evalRv_le (by omega) hw⟩⟩
+    · cases ha
+  | .intConst .., _, _, ha, _ + 1, _, _, _, _ | .nullPtr .., _, _, ha, _ + 1, _, _, _, _
+  | .var .., _, _, ha, _ + 1, _, _, _, _ | .decay .., _, _, ha, _ + 1, _, _, _, _
+  | .funcAddr .., _, _, ha, _ + 1, _, _, _, _ | .unop .., _, _, ha, _ + 1, _, _, _, _
+  | .lnot .., _, _, ha, _ + 1, _, _, _, _ | .cast .., _, _, ha, _ + 1, _, _, _, _
+  | .binop .., _, _, ha, _ + 1, _, _, _, _ | .cmp .., _, _, ha, _ + 1, _, _, _, _
+  | .ptrCmp .., _, _, ha, _ + 1, _, _, _, _ | .ptrAdd .., _, _, ha, _ + 1, _, _, _, _
+  | .ptrDiff .., _, _, ha, _ + 1, _, _, _, _ | .logAnd .., _, _, ha, _ + 1, _, _, _, _
+  | .logOr .., _, _, ha, _ + 1, _, _, _, _ | .assignOp .., _, _, ha, _ + 1, _, _, _, _
+  | .ptrAssignAdd .., _, _, ha, _ + 1, _, _, _, _ | .vload .., _, _, ha, _ + 1, _, _, _, _
+  | .vstore .., _, _, ha, _ + 1, _, _, _, _ | .call .., _, _, ha, _ + 1, _, _, _, _
+  | .load .., _, _, ha, _ + 1, _, _, _, _ | .assign .., _, _, ha, _ + 1, _, _, _, _
+  | .deref .., _, _, ha, _ + 1, _, _, _, _ | .member .., _, _, ha, _ + 1, _, _, _, _ => by simp [adRead] at ha
+end
+
+/-- A member of a core lvalue is read as the lvalue is. -/
+theorem MChain.lvRead {E : TypeEnv} {e0 e : Expr} {o : Nat} (h : MChain E e0 e o) :
+    (∀ rd, (Elab.lvRead rd e0).isSome = true) → ∀ rd, (Elab.lvRead rd e).isSome = true := by
+  induction h with
+  | one _ => intro h rd; simp only [Elab.lvRead]; exact h _
+  | step _ _ ih => intro h rd; exact ih (fun rd => by simp only [Elab.lvRead]; exact h _) rd
+
+/-- A pointer moved over bytes that can be read stays in their object
+(§6.5.6p8). -/
+theorem loadBytes_ptrAdd {m : Mem} (hm : AddrsOk dm m) {p : Pointer} {n al o j : Nat} {bs : List MemByte}
+    (h : m.loadBytes p n al = .ok bs) (hj : o + j < n) :
+    m.ptrAdd { p with addr := (p.addr + o) % 2 ^ (8 * dm.sizeofPointer) } (j : Int) 1 =
+      .ok { p with addr := (p.addr + (o + j)) % 2 ^ (8 * dm.sizeofPointer) } := by
+  unfold Mem.loadBytes at h
+  obtain ⟨⟨id, off⟩, hc, -⟩ := mbind_ok.1 h
+  unfold Mem.check at hc
+  split at hc
+  · cases hc
+  rename_i id' hp
+  split at hc
+  · cases hc
+  rename_i c ha
+  have hb : c.base + c.size ≤ 2 ^ (8 * dm.sizeofPointer) := hm.2 c (List.mem_of_getElem? ha)
+  split at hc
+  · cases hc
+  rename_i h1
+  split at hc
+  · cases hc
+  rename_i h2
+  split at hc
+  · cases hc
+  rename_i h3
+  have e1 : (p.addr + o) % 2 ^ (8 * dm.sizeofPointer) = p.addr + o := Nat.mod_eq_of_lt (by omega)
+  have e2 : (p.addr + (o + j)) % 2 ^ (8 * dm.sizeofPointer) = p.addr + (o + j) := Nat.mod_eq_of_lt (by omega)
+  simp only [Mem.ptrAdd, Mem.objectOf, hp, ha, h1, h2, e1, e2, bind, Except.bind, pure, Except.pure,
+    Bool.false_eq_true, ↓reduceIte]
+  rw [if_neg (by omega), if_neg (by omega)]
+  congr 2
+  omega
+
+/-- The bytes that hold a bit-field, read from the object and taken from its
+bytes (`bfRaw`, `bfRawB`). -/
+theorem bfRaw_part {m : Mem} (hm : AddrsOk dm m) {p : Pointer} {n al o bit : Nat} {bs : List MemByte}
+    (h : m.loadBytes p n al = .ok bs) (hal : al ≠ 0) : ∀ {j : Nat} {x : Int}, o + (bit / 8 + j) ≤ n →
+      bfRawB dm (bs.drop o) bit j = .ok x →
+      bfRaw dm m { p with addr := (p.addr + o) % 2 ^ (8 * dm.sizeofPointer) } bit j = .ok x
+  | 0, _, _, hx => hx
+  | j + 1, x, ho, hx => by
+    unfold bfRawB at hx
+    obtain ⟨a, ha, hx⟩ := mbind_ok.1 hx
+    obtain ⟨b, hb, hx⟩ := mbind_ok.1 hx
+    unfold bfRaw
+    refine mbind_ok.2 ⟨a, bfRaw_part hm h hal (by omega) ha, ?_⟩
+    refine mbind_ok.2 ⟨_, loadBytes_ptrAdd hm h (by omega), ?_⟩
+    refine mbind_ok.2 ⟨b, ?_, hx⟩
+    unfold readInt
+    have := loadBytes_part (a := 1) (s := 1) (o := o + (bit / 8 + j)) hm h (by omega) (by decide) hal
+      (Nat.mod_one _) (Nat.mod_one _)
+    refine mbind_ok.2 ⟨_, this, ?_⟩
+    rwa [List.drop_drop] at hb
+
+/-- **A bit-field of a value.** What the elaborator gives for the bit-field `b`
+of the structure or union value of `ce` (`Elab.lvRead`) has the value that the
+surface semantics takes from the bytes of the value (§6.5.2.3p3, `bitVal`). -/
+theorem QR.valBit (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.tenv)
+    {k : CompositeKind} {tag rn : String} {n al : Nat} {ce a a' : Expr} {tr : CType}
+    {r : Mem → Except Err (SV × Mem × BFoot)} {b : BitF}
+    (h : QR dm ctx env ce (.composite k tag) r)
+    (ha : valAddr k tag ce = some a')
+    (hx : lvRead (fun lv => (bitRV dm lv b).e) (.member (.deref a') k tag rn) = some a)
+    (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, al)) (hal : al ≠ 0)
+    (hrn : memberOffset? σ.tags k tag rn = some (b.off, tr)) (hk : bfType b.kind = true)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
+    (hn : b.off + (b.bit / 8 + bfCount b.bit b.width) ≤ n) :
+    QR dm ctx env a (.int (bitKind dm b.kind b.width)) (qmap r fun _ v => bitVal dm b v) := by
+  classical
+  have hsz' : sizeAlign ctx.dm ctx.tenv (.composite k tag) = some (n, al) := by
+    rw [hc]; exact sizeAlign_ext hte _ hsz
+  intro m hm w m' fp hv
+  obtain ⟨v, hr, hv⟩ := qmap_ok hv
+  obtain ⟨hf, hm', N, hN⟩ := h m hm _ _ _ hr
+  cases v with
+  | int _ | byte _ _ | ptr _ | flt _ _ => cases hf
+  | agg bs =>
+  obtain ⟨g0, p, bs', hg0, hb, hv'⟩ := valAddr_eval hsz' ha (hN N (Nat.le_refl _))
+  simp only [toVal, Value.agg.injEq] at hv'
+  subst hv'
+  -- the bytes of the member that holds the bit-field, in this memory
+  let q : Pointer := { p with addr := (p.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  have hg1 : evalLv ctx env (g0 + 2) (.member (.deref a') k tag rn) m = .ok (q, m') := by
+    rw [evalLv]
+    refine stepM_ok.2 ⟨p, m', ?_, ?_⟩
+    · rw [evalLv]
+      exact stepM_ok.2 ⟨.ptr p, m', hg0, rfl⟩
+    · rw [act_ok]
+      unfold memberPtr
+      rw [memberOffset_ext hte hrn]
+      simp only [q, hc]
+      rfl
+  obtain ⟨lv, ⟨g1, hg1⟩, hrd⟩ := lvRead_eval hx hg1
+  let r0 : Mem → Except UB SV := fun m1 => if m1 = m' then .ok (.ptr q) else .error .invalidDeref
+  have hl : LEv dm ctx env lv r0 := by
+    refine ⟨g1, fun f hf m1 _ v1 h1 => ?_⟩
+    simp only [r0] at h1
+    split at h1
+    · rename_i e
+      subst e
+      cases h1
+      exact ⟨q, rfl, evalLv_le hf hg1⟩
+    · cases h1
+  obtain ⟨N1, hN1⟩ := REv.bitRead hs hc hl hk hw0 hwk hsw hj
+  simp only [bitVal, bfVal] at hv
+  obtain ⟨y, hy, rfl⟩ : ∃ y, (do let x ← bfRawB dm (bs.drop b.off) b.bit (bfCount b.bit b.width)
+                                 pure (bfValue dm b.kind b.width (x / 2 ^ (b.bit % 8) % 2 ^ b.width))) = .ok y ∧
+      SV.int y = w := by
+    generalize hz : (do let x ← bfRawB dm (bs.drop b.off) b.bit (bfCount b.bit b.width)
+                        pure (bfValue dm b.kind b.width (x / 2 ^ (b.bit % 8) % 2 ^ b.width))) = z at hv
+    cases z with
+    | error _ => cases hv
+    | ok y => exact ⟨y, rfl, by simpa [Except.map] using hv⟩
+  obtain ⟨x, hx, hy⟩ := mbind_ok.1 hy
+  cases hy
+  have hbr := bfRaw_part hm'.2.2.2 hb hal hn hx
+  obtain ⟨hfit, he⟩ := hN1 N1 (Nat.le_refl _) m' hm' (.int (bfValue dm b.kind b.width (x / 2 ^ (b.bit % 8) % 2 ^ b.width)))
+    (by simp only [r0, ↓reduceIte, Except.bind, SV.toPtr_ptr, q, hbr, Except.map])
+  obtain ⟨g', hg'⟩ := hrd he
+  exact ⟨hfit, hm', g', fun f hf => evalRv_le hf hg'⟩
+
+/-- The value of an assignment is not that of a call. -/
+theorem asgE_aggE : ∀ (e : Ast.Expr), asgE e = true → aggE e = true
+  | .paren e, h => asgE_aggE e h
+  | .cond _ a b, h => by
+    simp only [asgE, Bool.and_eq_true] at h
+    simp only [aggE, asgE_aggE a h.1, asgE_aggE b h.2, Bool.and_self]
+  | .comma _ b, h => asgE_aggE b h
+  | .assign _ _ _, h => h
+  | .member _ false _, _ => rfl
+  | .ident _, h | .const _, h | .string _, h | .unary .., h | .binary .., h
+  | .index .., h | .postfix .., h | .prefix .., h | .cast .., h | .sizeofE _, h
+  | .sizeofT _, h | .alignofT _, h | .generic .., h | .trailing .., h
+  | .compound .., h | .member _ true _, h | .call .., h => by cases h
+
+/-- **Reading a bit-field of a value** (§6.5.2.3p3): the elaborator reads it from
+the object that the value is assigned to (`Elab.valMember`). -/
+theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
+    {e : Ast.Expr} {f : String} {s s1 : Elab.St} {v : EV} {ce : Cl} {b : BitF}
+    (ha : PAgrees dm σ s ctx env) (hq : qty dm σ e = some ce) (hrm : rvMem dm σ e (some ce) f = none)
+    (hrb : rvBit dm σ e (some ce) f = some b) (he : elabExpr (n + 1) (.member e false f) s = .ok (v, s1)) :
+    QRes dm σ ctx env (.member e false f) s v s1 (.rv (.int (bfKind dm b.kind b.width))) := by
+  obtain ⟨k, tag, n1, al, hce, hbf, hsz, hag, hn, hal⟩ := rvBit_some _ _ hrb
+  cases hce
+  obtain ⟨bf, -, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+  have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+  have hbm0 : bfMem dm σ e false f = none := by simp [bfMem, hq, Cl.base]
+  rw [elabExpr] at he
+  el_simp at he
+  obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+  rcases ih e n (by omega) ha hq h1 with hR | ⟨-, k', hk', -⟩ | ⟨-, t', hk', -⟩
+  rotate_left
+  · cases hk'
+  · cases hk'
+  obtain ⟨k1, f1, l1, nv1, t1, ev1⟩ := hR
+  obtain ⟨a, haa⟩ := NVOk.agg nv1 t1 (asgE_aggE e hag)
+  have ha1 := ha.keep k1
+  dsimp only at he
+  simp only [l1, t1, valMember, haa, bind, StateT.bind, get, getThe, MonadStateOf.get,
+    StateT.get, pure, Except.pure, ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
+  obtain ⟨⟨_, _⟩, hg, he⟩ := mbind_ok.1 he
+  cases hg
+  simp only [ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
+  obtain ⟨rn, tr, hrn, hsel⟩ := selectMember_bits (v := { e := .deref a, t := .composite k tag, lv := true }) ha1 rfl hbf
+  obtain ⟨⟨m0, s2⟩, hsel', he⟩ := mbind_ok.1 he
+  rw [hsel] at hsel'
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hsel'
+  obtain ⟨rfl, rfl⟩ := hsel'
+  obtain ⟨a', haa', hx⟩ := NVOk.asg nv1 t1 hag
+  rw [haa] at haa'
+  cases haa'
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (hx (fun lv => (bitRV dm (.member lv k tag rn) b).e))
+  replace hx : lvRead (fun lv => (bitRV dm lv b).e) (.member (.deref a) k tag rn) = some x := by
+    simpa only [lvRead] using hx
+  have hx' : lvRead (fun lv => bitValue s0.dm (bitWork s0.dm b.bit b.width)
+      (bitLoad s0.dm (fun i => elemLv s0.dm (.int .uchar) lv i) b.bit b.width false)
+      b.width b.kind) (.member (.deref a) k tag rn) = some x := by rw [ha1.dm]; exact hx
+  simp only [bitEV, Bool.or_self, Bool.false_or, Option.bind_some] at he
+  obtain ⟨⟨_, _⟩, hg2, he⟩ := mbind_ok.1 he
+  cases hg2
+  dsimp only at he
+  rw [hx'] at he
+  simp only [ha1.dm, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  refine ⟨k1, rfl, rfl, NVOk.of rfl rfl, by rw [hkind], ?_⟩
+  have h := QR.valBit hs hc ha.ctenv ev1 haa hx hsz hal hrn hk hw0 hwk hsw hj hn
+  rw [hkind] at h
+  refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
+  simpa only [qrun, hbm0, hq, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte,
+    hrm, hrb] using hw
+
 end safecc.Front.Sem

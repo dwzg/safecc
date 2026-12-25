@@ -37,8 +37,7 @@ theorem quietE_noAgg : ∀ (e : Ast.Expr), quietE e = true → ∀ k tag, qty dm
         all_goals cases hq
       · split at hq
         · cases hq
-        · obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 hq
-          obtain ⟨k', tag', -, -, -, -, -, h1, -⟩ := rvMem_some dm σ (o := r.1) (t := r.2) hr
+        · obtain ⟨k', tag', h1⟩ := rvCl_agg dm σ hq
           cases h1
           exact quietE_noAgg e h k' tag' hc
     · cases hq
@@ -447,8 +446,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
       exfalso
       split at ht
       · cases ht
-      · obtain ⟨r, hr, -⟩ := Option.map_eq_some_iff.1 ht
-        obtain ⟨k', tag', -, -, -, -, -, h1, -⟩ := rvMem_some dm σ (o := r.1) (t := r.2) hr
+      · obtain ⟨k', tag', h1⟩ := rvCl_agg dm σ ht
         cases h1
         exact quietE_noAgg e hp k' tag' hpe
   | .unary op e, n + 1, hn, hp, s, c, b, v, s', ha, ht, hvb, he => by
@@ -993,6 +991,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
       all_goals first
         | rfl
         | exact hM.aggVal _ _ _
+        | rfl
   | .unary op e, hp, c, ht, hv => by
     simp only [quietE, Bool.and_eq_true] at hp
     obtain ⟨-, hp⟩ := hp

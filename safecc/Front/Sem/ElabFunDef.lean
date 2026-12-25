@@ -53,6 +53,8 @@ theorem fnDes_call : fnDes { σ with call := cl, sigs := sg, fst := fst } = fnDe
 theorem member_call : ({ σ with call := cl, sigs := sg, fst := fst } : PEnv).member? = σ.member? := member_congr rfl rfl rfl rfl
 theorem rvMem_call : rvMem dm { σ with call := cl, sigs := sg, fst := fst } = rvMem dm σ :=
   rvMem_congr dm (member_call σ cl sg fst) rfl
+theorem rvCl_call : rvCl dm { σ with call := cl, sigs := sg, fst := fst } = rvCl dm σ :=
+  rvCl_congr dm (member_call σ cl sg fst) rfl (bfOf_congr rfl rfl rfl)
 theorem aggFree_call : aggFree { σ with call := cl, sigs := sg, fst := fst } = aggFree σ := aggFree_congr rfl rfl
 theorem trailOk_call : trailOk dm { σ with call := cl, sigs := sg, fst := fst } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_call : PEnv.tds { σ with call := cl, sigs := sg, fst := fst } = σ.tds := rfl
@@ -92,7 +94,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, bfAsg_call, scratchPtr_call, placePtr_call, stashPtr_call, member_call, rvMem_call, fnDes_call,
+        voidNull_call, bfOf_call, bfAsg_call, scratchPtr_call, placePtr_call, stashPtr_call, member_call, rvMem_call, rvCl_call, fnDes_call,
         aggFree_call, tds_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
@@ -337,7 +339,8 @@ theorem litemsOk_call (cl : String → List SV → Mem → Except Err (Option SV
           · simp only [Option.map_none]
             rw [lstatItem_call]
             rcases lstatItem dm σ d with _ | σ3
-            · rfl
+            · simp only [Option.map_none]
+              rw [lassertOk_sim (call_sim cl σ), litemsOk_call cl σ rest]
             · exact litemsOk_call cl σ3 rest
           · exact litemsOk_call cl σ2 rest
         · exact litemsOk_call cl σ1 rest
@@ -728,7 +731,7 @@ theorem lfunDecl_some {st : String → Option (CompositeKind × String)}
         obtain ⟨ps, hps, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, he⟩ := he
-        exact ⟨ps, he, .inr ⟨_, _, _, _, _, _, rfl, hf, hq, by rw [lparamsV, hps]; rfl, rfl⟩⟩
+        exact ⟨ps, he, .inr ⟨_, _, _, _, _, _, rfl, hf, (Bool.and_eq_true_iff.1 hq).1, by rw [lparamsV, hps]; rfl, rfl⟩⟩
       · cases h
     · cases h
   · cases h
@@ -888,6 +891,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
   rw [elabDeclarator] at h
+  obtain ⟨-, h⟩ := ite_err_ok h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
@@ -908,9 +912,9 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
   generalize (ptrDecl (t0, c0) ptrs).1 = r at h hbt ⊢
   cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
     reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
-  · rcases h1 : inScope (elabParams n pps) s with _ | ⟨r, s1⟩
+  · rcases h1 : inScope (checkedParams (elabParams n pps)) s with _ | ⟨r, s1⟩
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
-    obtain ⟨rfl, hr⟩ := inScope_params hs hfp hdm hsh hps ht htd h1
+    obtain ⟨rfl, hr⟩ := inScope_params hs hfp hdm hsh hps ht htd (inScope_checked h1)
     simp only [bind, StateT.bind, h1, Except.bind] at h
     have hv : ∀ L : List (String × CType × Bool), (∀ xt ∈ L, baseTy xt.2.1 = true) →
         ((L.map paramQ).any fun x => x.snd.ty == CType.void) = false := by
@@ -934,7 +938,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
       subst hp0
       cases n with
       | zero =>
-        unfold inScope at h1
+        replace h1 := inScope_checked h1; unfold inScope at h1
         simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
           StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
           get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
@@ -953,7 +957,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
         · exact h
       cases n with
       | zero =>
-        unfold inScope at h1
+        replace h1 := inScope_checked h1; unfold inScope at h1
         simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
           StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
           get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1

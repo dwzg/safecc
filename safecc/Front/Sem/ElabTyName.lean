@@ -289,6 +289,7 @@ theorem elabDeclarator_ptrs {n : Nat} {base : QType} {ptrs : List (List String)}
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
   rw [elabDeclarator] at h
+  obtain ⟨-, h⟩ := ite_err_ok h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ] at h
   · cases n with
@@ -588,7 +589,9 @@ theorem lbaseP_cases {st : String → Option (CompositeKind × String)}
       cases h
       exact ⟨rfl, rfl, hne, rfl⟩
     · cases h
-  · exact .inl h
+  · split at h
+    · cases h
+    · exact .inl h
 
 /-- The type of `lbaseP` does not depend on the pointer declarators,
 where it has one. -/
@@ -639,6 +642,7 @@ theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
   rw [elabDeclarator] at h
+  obtain ⟨-, h⟩ := ite_err_ok h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ] at h
   · cases n with

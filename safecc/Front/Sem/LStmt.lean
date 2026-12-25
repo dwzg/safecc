@@ -193,6 +193,31 @@ arrays declarators declare (§6.7.6.2p1) and the expressions of static
 assertions (§6.7.10p1). -/
 def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ σ.tds (szScope dm σ) e
 
+/-- A static assertion of the fragment (§6.7.10), with the identifiers
+`σ`: its constant expression is an integer constant expression
+(§6.7.10p1, §6.6p6) of the fragment (`iceT`), whose value does not
+compare equal to 0 (§6.7.10p2). A static assertion whose value is 0
+violates the constraint (§6.7.10p2), and one whose expression is not an
+integer constant expression the syntax (§6.7.10p1): neither is of the
+fragment. It declares nothing (§6.7p2). -/
+def lassertOk (dm : DataModel) (σ : PEnv) : Ast.Decl → Bool
+  | .assert e _ =>
+    match iceT dm σ e with
+    | some (_, v) => v != 0
+    | none => false
+  | .decl .. => false
+
+theorem lassertOk_some {dm : DataModel} {σ : PEnv} {d : Ast.Decl} (h : lassertOk dm σ d = true) :
+    ∃ e msg k v, d = .assert e msg ∧ iceT dm σ e = some (k, v) ∧ v ≠ 0 := by
+  unfold lassertOk at h
+  split at h
+  · rename_i e msg
+    split at h
+    · rename_i k v hv
+      exact ⟨e, msg, k, v, rfl, hv, by simpa using h⟩
+    · cases h
+  · cases h
+
 /-- The identifiers `σ` after the enumerators `items` of an enumeration
 (§6.7.2.2), where an enumerator without a value has the value `next`, or
 `none` if they are not of the fragment. Each enumerator declares its
@@ -550,7 +575,7 @@ def ldeclr1 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
   | .mk ptrs (.func (.paren (.mk (q :: qs) dd)) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all pquOk then
+      if (q :: qs).all pquOk && !restrictFn ft (q :: qs) then
         let tc := ptrDecl (ft, {}) (q :: qs)
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none
@@ -2563,6 +2588,11 @@ theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags 
 theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
   iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)
 
+/-- A static assertion does not depend on where the objects are. -/
+theorem lassertOk_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
+    lassertOk dm σ d = lassertOk dm τ d := by
+  unfold lassertOk; rw [iceT_sim h]
+
 @[simp] theorem iceT_enter (dm : DataModel) (σ : PEnv) : iceT dm σ.enter = iceT dm σ :=
   iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl)
 
@@ -3068,6 +3098,11 @@ theorem scopeD_ldecl {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qu
     scopeD dm σ d = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t i) c default) := by
   simp only [scopeD, h]
 
+/-- A static assertion declares nothing (§6.7p2). -/
+theorem scopeD_assert (dm : DataModel) (σ : PEnv) (e : Ast.Expr) (msg : Token) :
+    scopeD dm σ (.assert e msg) = σ := by
+  simp [scopeD, ldecl, ltagItem, lenumDecl, ltdefDecl, ltdef, lstatDecl, lstatTy]
+
 theorem scopeD_tdef {σ : PEnv} {d : Ast.Decl} {x : String} {t : CType} {c : Qual}
     (h : ltdef dm σ d = some (x, t, c)) : scopeD dm σ d = σ.bind x (.tdef t c) := by
   obtain ⟨specs, dr, rfl, -⟩ := ltdef_some h
@@ -3115,10 +3150,7 @@ def lundef (E : TypeEnv) (m : Mem) (p : Pointer) (t : CType) : Except UB Mem :=
 
 /-- Whether an object of type `t` has no bit-field (§6.7.2.1p9, p10):
 none of its structures and unions has a member the implementation
-gives the bit-fields (`Elab.isRunMember`). An automatic object
-without an initializer is of the fragment if it has none: the
-elaborator gives the bytes of the bit-fields of one the value zero, of
-which §6.7.9p10 says nothing. -/
+gives the bit-fields (`Elab.isRunMember`). -/
 def lnoBits (E : TypeEnv) : Nat → CType → Bool
   | n + 1, .array t _ => lnoBits E n t
   | n + 1, .composite k tag =>
@@ -3126,6 +3158,29 @@ def lnoBits (E : TypeEnv) : Nat → CType → Bool
     | some ci => ci.decl.members.all fun m => !Elab.isRunMember m.name && lnoBits E n m.ty
     | none => true
   | _, _ => true
+
+/-- The bytes that hold the bit-fields of an object of type `t` (`lruns`). -/
+def lbitRuns (E : TypeEnv) (t : CType) : List (Nat × CType × List LStep) :=
+  if lnoBits E Elab.fuel t then [] else lruns dm E lfuel t 0 []
+
+/-- Whether an automatic object of type `t` may be declared without an
+initializer in the fragment: one without bit-fields, or one of the types that
+an initializer list may initialize (`laggOk`), as the implementation initializes
+the bytes that hold bit-fields (`lundefB`). -/
+def lnewOk (E : TypeEnv) (t : CType) : Bool := lnoBits E Elab.fuel t || laggOk dm E lfuel t
+
+/-- The memory after the declaration of the object of type `t` at `p` is
+reached without an initializer (§6.2.4p6): the object is indeterminate
+(`lundef`), but the bytes that hold bit-fields are zero. The value of a
+bit-field is then as indeterminate as before (§6.7.9p10, §3.19.2): zero is what
+the implementation gives it. A program that uses it although its behaviour is
+then undefined (§6.3.2.1p2: an object whose address is not taken) is given this
+value here, as the memory has no byte of which some bits only are indeterminate,
+and a store to a bit-field keeps the other bits of its bytes (`bfByte`,
+§6.7.2.1p11). -/
+def lundefB (m : Mem) (p : Pointer) (t : CType) : Except Err Mem := do
+  let m ← lift (lundef dm σ.tags m p t)
+  lzeros dm σ p (lbitRuns dm σ.tags t) m
 
 /-- Whether the declaration of an object `x` of type `t` is of the
 fragment: `x` may be used in an expression, `t` is an object type of
@@ -3515,7 +3570,7 @@ def lstmtOk (σ : PEnv) : Ast.Stmt → Bool
     -- declares an object (`lstmtOk_forDecl`, §6.8.5p3)
     match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, k, none) =>
-      ldeclOk dm σ.enter x t && lnoBits σ.tags Elab.fuel t &&
+      ldeclOk dm σ.enter x t && lnewOk dm σ.tags t &&
         (c.all (pcondOk dm (σ.enter.bind x (.obj t k default))) &&
         st.all (peffOk dm (σ.enter.bind x (.obj t k default))) &&
         lstmtOk (σ.enter.bind x (.obj t k default)) b)
@@ -3539,14 +3594,14 @@ and with the type the initializer completes after it (`ldim`,
 typedef declarations (`ltdefDecl`), whose identifiers are in scope after
 them (§6.2.1p7); and declarations of objects with static storage duration
 (`lstatItem`), whose initializers the program evaluates before it starts
-(§5.1.2p1). -/
+(§5.1.2p1); and static assertions that hold (`lassertOk`). -/
 def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
   | [] => true
   | .stmt _ s :: rest => lstmtOk σ s && litemsOk (tagsS dm σ s) rest
   | .decl _ d :: rest =>
     match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, c, none) =>
-      ldeclOk dm σ x t && lnoBits σ.tags Elab.fuel t && litemsOk (σ.bind x (.obj t c default)) rest
+      ldeclOk dm σ x t && lnewOk dm σ.tags t && litemsOk (σ.bind x (.obj t c default)) rest
     | some (x, t, c, some i) =>
       ldeclOk dm σ x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) &&
         linitDOk dm (σ.bind x (.obj t c default)) x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) i &&
@@ -3555,7 +3610,7 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
       match ltagItem dm σ d with
       | some (σ1, none) => litemsOk σ1 rest
       | some (σ1, some (x, t, c, none)) =>
-        ldeclOk dm σ1 x t && lnoBits σ1.tags Elab.fuel t &&
+        ldeclOk dm σ1 x t && lnewOk dm σ1.tags t &&
           litemsOk (σ1.bind x (.obj t c default)) rest
       | some (σ1, some (x, t, c, some i)) =>
         ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t (some i)) &&
@@ -3570,7 +3625,8 @@ def litemsOk (σ : PEnv) : List Ast.BlockItem → Bool
           | none =>
             match lstatItem dm σ d with
             | some σ1 => litemsOk σ1 rest
-            | none => false
+            -- a static assertion that holds (§6.7.10), which declares nothing
+            | none => lassertOk dm σ d && litemsOk σ rest
 end
 
 /-- The left operand of a conjunction that holds. -/
@@ -3782,10 +3838,10 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | skipL {σ ps m l s rest t r} : hasL dm σ t s = false → LItemsRun (tagsS dm σ s) ps m rest (some t) r →
       LItems σ ps m (.stmt l s :: rest) (some t) r
   | decl {σ p ps m l d rest x t c m1 r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none) →
-      lundef dm σ.tags m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
+      lundefB dm (σ.bind x (.obj t c p)) m p t = .ok m1 → LItemsRun (σ.bind x (.obj t c p)) ps m1 rest none r →
       LItems σ (p :: ps) m (.decl l d :: rest) none r
   | declErr {σ p ps m l d rest x t c u} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, none) →
-      lundef dm σ.tags m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (.ub u)
+      lundefB dm (σ.bind x (.obj t c p)) m p t = .error u → LItems σ (p :: ps) m (.decl l d :: rest) none (lofErr u)
   | declI {σ p ps m l d rest x t c i m1 r} : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some i) →
       linitD dm (σ.bind x (.obj t c p)) m x (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) p i = .ok m1 →
       LItemsRun (σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t (some i)) c p)) ps m1 rest none r →
@@ -3812,6 +3868,8 @@ inductive LItems : PEnv → List Pointer → Mem → List Ast.BlockItem → Opti
   | statD {σ ps m l d rest tg σ1 r} : lstatItem dm σ d = some σ1 →
       LItemsRun σ1 ps m rest tg r →
       LItems σ ps m (.decl l d :: rest) tg r
+  | assertD {σ ps m l e msg rest tg r} : LItemsRun σ ps m rest tg r →
+      LItems σ ps m (.decl l (.assert e msg) :: rest) tg r
 
 /-- `LRun` for block items. -/
 inductive LItemsRun : PEnv → List Pointer → Mem → List Ast.BlockItem → Option Tgt → LRes → Prop

@@ -55,8 +55,9 @@ The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   declare an array for each distinct string literal
   (\lean{Ast.strDecls}) and an object for each compound literal of a
   function, each value of a call of which a member is selected and the
-  variable arguments of a call (\lean{Ast.nameUnit}), before both the elaborator and the
-  semantics read the unit. That they preserve the meaning of C17 is
+  variable arguments of a call (\lean{Ast.nameUnit}), and write some declarations
+  in another way (\lean{Ast.hoistUnit} and four more steps), before both the
+  elaborator and the semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.
   Checked against the standard by the clause citations and the audits

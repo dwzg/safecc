@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ e524db4	2026-12-25
+#@ 55c2c44	2026-12-25
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -77,3 +77,6 @@ spec-float-common	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:CstV.arith_flt	
 spec-unsequenced-read	spec	survived	-	1254	unit,surface	unit: safecc_tests/Surface.lean:72	1582	-
 spec-unsequenced-store	spec	caught	safecc/Front/Sem/LTab.lean:lstore_settled	73	unit,surface	unit: safecc_tests/Sem.lean:611	1393	-
 spec-enum-next	spec	caught	safecc/Front/Sem/ElabEnum.lean:elabEnumerators_inv	329	unit,run,surface	unit: safecc_tests/Elab.lean:117	842	-
+spec-pack-address	spec	survived	-	1553	run,surface	run: source FAIL tests/Run/ub/pack_all.c: the interpreter reports no undefined behaviour (exit 18)	2196	-
+spec-hoist-type	spec	survived	-	870	unit,run	unit: safecc_tests/Elab.lean:309	2244	-
+spec-proto-tag	spec	survived	-	892	run	run: source FAIL tests/Run/reject/rewrite_tag_elements.c: safecc does not reject it (exit 0)	699	-
