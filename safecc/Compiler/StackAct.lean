@@ -209,9 +209,15 @@ theorem blind_sizeAlignOf (t : CType) : Blind (Raw.sizeAlignOf ctx t) := by
   · exact blind_pure _
   · exact blind_stuck _
 
+theorem blind_sizeAt (t : CType) (a : Nat) : Blind (Raw.sizeAt ctx t a) := by
+  unfold Raw.sizeAt
+  split
+  · exact blind_ite (blind_stuck _) (blind_pure _)
+  · exact blind_stuck _
+
 theorem fwd_loadVal (t : CType) (a : Nat) : Fwd (Raw.loadVal ctx t a) := by
   unfold Raw.loadVal
-  refine fwd_bind (blind_sizeAlignOf ctx t).fwd fun p => ?_
+  refine fwd_bind (blind_sizeAt ctx t a).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   refine fwd_bind (fwd_access a s) fun _ => Blind.fwd ?_
   refine blind_get _ (fun _ _ _ _ _ _ => rfl) fun M => ?_
@@ -223,7 +229,7 @@ theorem blind_write (a : Nat) (bs : List UInt8) :
 
 theorem fwd_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Fwd (Raw.storeVal ctx t a v) := by
   unfold Raw.storeVal
-  refine fwd_bind (blind_sizeAlignOf ctx t).fwd fun p => ?_
+  refine fwd_bind (blind_sizeAt ctx t a).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   have hw : ∀ bs : List UInt8, Fwd (Raw.access a s >>= fun _ => modify fun m => m.write a bs) :=
@@ -241,7 +247,7 @@ theorem blind_events (f : List safecc.C.Event → List safecc.C.Event) :
 theorem fwd_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
     Fwd (Raw.volatileLoad ctx k a) := by
   unfold Raw.volatileLoad
-  refine fwd_bind (blind_sizeAlignOf ctx _).fwd fun p => ?_
+  refine fwd_bind (blind_sizeAt ctx _ a).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   refine fwd_ite ?_ ?_
@@ -253,7 +259,7 @@ theorem fwd_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
 theorem fwd_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
     Fwd (Raw.volatileStore ctx k a v) := by
   unfold Raw.volatileStore
-  refine fwd_bind (blind_sizeAlignOf ctx _).fwd fun p => ?_
+  refine fwd_bind (blind_sizeAt ctx _ a).fwd fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   cases v <;> first
@@ -325,7 +331,7 @@ theorem eval_ctx {B' : Type} (ctx' : Ctx B') (h1 : ctx'.platform = ctx.platform)
     Raw.Op.eval ctx' env r o = Raw.Op.eval ctx env r o := by
   have hx : Raw.xlen ctx' = Raw.xlen ctx := by simp [Raw.xlen, h2]
   cases o <;> simp only [Raw.Op.eval, hx, Raw.loadVal, Raw.storeVal, Raw.volatileLoad,
-    Raw.volatileStore, Raw.lookupVar, Raw.funcVal, Raw.sizeAlignOf, h1, h2, h3, h4, h5]
+    Raw.volatileStore, Raw.lookupVar, Raw.funcVal, Raw.sizeAt, h1, h2, h3, h4, h5]
 
 end Actions
 

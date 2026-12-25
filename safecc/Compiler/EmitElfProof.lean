@@ -101,7 +101,8 @@ theorem elf_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     ((srcLts ctx).Diverges s0 ↔ L.Diverges s) ∧
     (∀ tr, (srcLts ctx).Observes s0 tr ↔ L.Observes s tr) := by
   obtain ⟨hlen, hval, hvac, hpc, hmem, hcode⟩ := elf_state hl hbuf htb hi hlo hV hs
-  exact start_correct ht hl hbuf hfit hdev htb hram rfl hlen hval hvac hsafe hpc hs.events hmem
-    hcode
+  have := start_correct (τ := false) ht hl hbuf hfit hdev htb hram (fun h => by cases h) rfl hlen
+    hval hvac hsafe hpc hs.events hmem (by rw [startCfg_lax]; exact hcode)
+  rwa [startCfg_lax] at this
 
 end safecc.Compiler.EmitProof

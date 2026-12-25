@@ -566,11 +566,11 @@ different machine:
     semantics makes undefined (§6.3.2.3p7), at most 8, and 8 for buffers and
     slots. Pass 10 copies with the widest loads and stores that this
     allows, then narrower ones for the rest (`Emit.copyWidths`,
-    `copyParts`). The alignment is a hint: the semantics of `Stk` ignores
-    it, and the proof of a copy (`EmitCopy.copy_spec`) holds for any parts
-    of 1, 2, 4 or 8 bytes, as the machine model performs misaligned
-    accesses. So no theorem says that the accesses of the code are aligned;
-    `safecc_tests/Emit.lean` checks it on runs. Devices do not take part: a
+    `copyParts`). Each part starts at a multiple of its width
+    (`EmitCopy.copyParts_ok`). For an object, pass 9 proves the alignment
+    from the check of the raw machine (`Raw.sizeAt`), and the semantics of
+    `Stk` keeps it (`Stk.placeAligned`); for a buffer or a slot,
+    `Emit.check` looks at the offset (`Emit.evenPlace`). Devices do not take part: a
     volatile access is no `copy` (`Sel.Op.vload`, `vstore`), and a `copy`
     reaches objects only (`Raw.access`). The value of a structure with
     volatile members, read as a whole, is no volatile access
@@ -686,8 +686,21 @@ output has been built with our toolchain; see `06-sail-bridge.md`.
     memory (`vacant`; Privileged ISA, "Physical Memory Attributes"). A
     load or store that reaches one, outside the devices, faults (an
     access fault). By default no address is vacant.
-  - *Misaligned accesses* are performed byte by byte, which the
-    specification permits an execution environment to do.
+  - *Misaligned accesses.* The Unprivileged ISA ("RV32I", "Load and Store
+    Instructions") leaves them to the execution environment, which may
+    perform them or raise an exception. The model does either
+    (`Rv.Config.aligned`): it performs them byte by byte, or faults. The
+    theorems about the executable (`Compiled.cfg`) are about the machine
+    that faults, so they say that the program makes no such access. That
+    machine is the stricter one: where it does not fault, the other one
+    behaves alike (`Rv.strict_run`). The C semantics makes a misaligned
+    access undefined (§6.3.2.3p7), and pass 7 passes that on
+    (`Raw.sizeAt`). The accesses the compiler adds are aligned because
+    the objects end at a multiple of 16 (`Layout.top`), the frames start at
+    one and have sizes that are multiples of 16, and so is the room for them
+    (`Layout.frameRoom`); `compileCfg` rejects any other layout
+    (`Layout.Aligned`). `Pipeline.toRv_correct` and its variants leave the
+    addresses free, and are about the machine that performs the accesses.
   - *Devices.* A load or store inside a device region that the devices
     accept (`Platform.accepts`) goes to the device: a load returns the
     platform's input, and both record an event. Every other access reads

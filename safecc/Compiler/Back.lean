@@ -384,8 +384,11 @@ theorem toRv_start_correct {A : LTS} {a : A.S}
       ∃ tr0, A.Observes a tr0 ∧
         tr <+: deviceEvents pf tr0) :=
   toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hfront _ _ fun _ e hs =>
-    e ▸ EmitProof.start_correct ht hl hbuf hfit hdev htb hram his hlen hval hvac (e ▸ hs) hpc hev
-      hmem hcode
+by
+    have := EmitProof.start_correct (τ := false) ht hl hbuf hfit hdev htb hram (fun h => by cases h)
+      his hlen hval hvac (e ▸ hs) hpc hev hmem (by rw [EmitProof.startCfg_lax]; exact hcode)
+    rw [EmitProof.startCfg_lax] at this
+    exact e ▸ this
 
 /-- `Pipeline.toRv_elf_correct` for the graphs of any front (`Front`). -/
 theorem toRv_elf_correct {A : LTS} {a : A.S}
@@ -424,12 +427,17 @@ theorem toRv_elf_correct {A : LTS} {a : A.S}
   exact toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram rfl hlen
     hval hvac h hfront hpc hs.events hmem hcode
 
-/-- `Pipeline.toRv_elf_exit_correct` for the graphs of any front (`Front`). -/
+/-- `Pipeline.toRv_elf_exit_correct` for the graphs of any front (`Front`), and,
+with `τ`, for the machine that faults when the address of a load or store is
+no multiple of its width (`Rv.Config.aligned`). There the objects must end
+and the frames start at multiples of 16, and the room for frames be one: the
+stack pointer is aligned to 128 bits (RISC-V ELF psABI, "Integer Calling
+Convention"). -/
 theorem toRv_elf_exit_correct {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H lo : Nat} {f : List UInt8}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {τ : Bool} {H lo : Nat} {f : List UInt8}
     {img : Rv.Elf.Image} {s : Rv.State} (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -440,12 +448,13 @@ theorem toRv_elf_exit_correct {A : LTS} {a : A.S}
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (hf : Emit.elfFile t m' c top FB p'.addr lo = .ok f) (hlo : lo ≤ max 4096 pf.floor)
     (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (h : startProgram t cp (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hfront : Front A a (Cfg.lts ctx) (.call mainType (.ptr p) [] [], m))
     (hp : Rv.Elf.parse f = some img) (hs : EmitProof.Loads img s) :
-    let L := Rv.eflts (c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V)
+    let L := Rv.eflts ((c.exitCfg t ctx' (Emit.startOf t m' top FB p'.addr) V).withAligned τ)
     L.Safe s ∧
     (∀ v tr, L.Terminates s v tr ↔
       ∃ tr0, A.Terminates a v tr0 ∧
@@ -458,6 +467,6 @@ theorem toRv_elf_exit_correct {A : LTS} {a : A.S}
   rw [hp] at hp'
   cases hp'
   exact toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hfront _ _ fun _ e hs' =>
-    e ▸ EmitProof.elf_exit_correct ht hl hbuf hfit hdev htb hram hi hlo hV (e ▸ hs') hs
+    e ▸ EmitProof.elf_exit_correct ht hl hbuf hfit hdev htb hram hal hi hlo hV (e ▸ hs') hs
 
 end safecc.Compiler.Back

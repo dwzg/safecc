@@ -478,6 +478,19 @@ the code (checked at link time by `Emit.funsClear` and `Emit.link`) were
 written for this project.
 - **Added:** 2026-12-11.
 
+## Aligned accesses (`safecc/Rv/Strict.lean`)
+
+That a load or store at an address that is no multiple of its width may be
+performed or raise an exception, as the execution environment decides,
+follows the RISC-V Unprivileged ISA specification (chapter "RV32I Base
+Integer Instruction Set", "Load and Store Instructions"). That the stack
+pointer is a multiple of 16 follows the RISC-V ELF psABI ("Integer Calling
+Convention"); the compiler asks it of its layout and of its frames. The two
+machines, the lemma that relates them, and the argument that carries the
+alignment of an lvalue (§6.3.2.3p7) through the passes are this project's
+own.
+- **Added:** 2026-12-25.
+
 ## ELF executables (`safecc/Rv/Elf.lean`, `safecc/Compiler/EmitElf.lean`)
 
 The file layout follows the System V Application Binary Interface, chapters

@@ -132,7 +132,7 @@ end Open
 
 section Reg
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- An operation that writes `d` with `v`: the machine runs the node's
 straight-line instructions `l`, which put the bits of `v` in `d` and may

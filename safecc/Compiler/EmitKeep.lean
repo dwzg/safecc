@@ -59,7 +59,7 @@ theorem bits_lt (X : Nat) (v : Raw.Val) : v.bits X < 2 ^ X := by
 
 section Keep
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Checks} {B FB top : Nat}
 
 theorem RG.set_t4 {R : Raw.Regs} {s : State} (h : RG t ctx top R s) (v : Nat) :
     RG t ctx top R (s.set Emit.t4 v) :=

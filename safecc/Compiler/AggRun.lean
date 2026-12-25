@@ -232,6 +232,31 @@ section Copies
 
 variable {B : Type} (ctx' : Ctx Stk.Graph)
 
+/-- An address that is a multiple of an object's alignment is one of what a
+copy takes both places to be multiples of (`Agg.copyAlign`). -/
+theorem copyAlign_dvd {k A : Nat} (h : ¬ (k ≠ 0 ∧ A % k ≠ 0)) : A % Agg.copyAlign k = 0 := by
+  unfold Agg.copyAlign
+  split
+  · exact Nat.mod_one _
+  · rename_i hk
+    have h1 : A % k = 0 := by
+      rcases Nat.eq_zero_or_pos (A % k) with h2 | h2
+      · exact h2
+      · exact absurd ⟨hk, by omega⟩ h
+    split
+    · rename_i h8
+      exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h8) (Nat.dvd_of_mod_eq_zero h1))
+    · exact h1
+
+theorem placeAligned_place (r : Raw.Regs) (al Z l : Nat) :
+    Stk.placeAligned ctx' r al (Agg.place Z l) = true := by
+  unfold Agg.place; split <;> rfl
+
+theorem placeAligned_mem {r : Raw.Regs} {al t : Nat} {off : Int}
+    (hw : (r t).isWord = true) (h : Stk.memAddr ctx' r t off % al = 0) :
+    Stk.placeAligned ctx' r al (.mem t off) = true := by
+  simp [Stk.placeAligned, hw, h]
+
 theorem readPlace_buf {r : Raw.Regs} {g : Nat} (hg : r Stk.gp = .int g) (off n : Nat)
     (M : Raw.Mem) : Stk.readPlace ctx' r (.buf off) n M = .ok (M.read (g + off) n, M) := by
   unfold Stk.readPlace
@@ -286,48 +311,51 @@ theorem writePlace_mem {regs slots : Raw.Regs} {t : Nat} {off : Int} {bs : List 
 
 end Copies
 
+theorem sizeAt_ok {B : Type} {ctx : Ctx B} {t : CType} {a : Nat} {p : Nat × Nat} {M M1 : Raw.Mem}
+    (h : Raw.sizeAt ctx t a M = .ok (p, M1)) : safecc.C.sizeAlign ctx.dm ctx.tenv t = some p ∧
+      ¬ (p.2 ≠ 0 ∧ a % p.2 ≠ 0) ∧ M1 = M := by
+  unfold Raw.sizeAt at h
+  revert h
+  cases safecc.C.sizeAlign ctx.dm ctx.tenv t with
+  | none => intro h; cases h
+  | some q =>
+    intro h
+    dsimp only at h
+    split at h
+    · cases h
+    · rename_i hal; cases h; exact ⟨rfl, hal, rfl⟩
+
 theorem loadVal_agg {B : Type} {ctx : Ctx B} {kd : safecc.C.CompositeKind} {tag : String}
     {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     (h : Raw.loadVal ctx (.composite kd tag) a M = .ok (v, M1)) :
     ∃ s al, safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) = some (s, al) ∧
-      M.canAccess a s = true ∧ M1 = M ∧ v = .agg (M.read a s) := by
+      M.canAccess a s = true ∧ ¬ (al ≠ 0 ∧ a % al ≠ 0) ∧ M1 = M ∧ v = .agg (M.read a s) := by
   unfold Raw.loadVal at h
   obtain ⟨⟨s, al⟩, M2, h1, h2⟩ := rbind_ok h
-  unfold Raw.sizeAlignOf at h1
-  revert h1
-  cases e : safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) with
-  | none => intro h1; cases h1
-  | some p =>
-    intro h1
-    cases h1
-    obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
-    unfold Raw.access at h3
-    obtain ⟨M5, M6, h5, h6⟩ := rbind_ok h3
-    cases h5
-    revert h6
-    cases hc : M.canAccess a s with
-    | false => intro h6; cases h6
-    | true =>
-      intro h6
-      cases h6
-      cases h4
-      exact ⟨s, al, rfl, hc, rfl, rfl⟩
+  obtain ⟨e, hal, rfl⟩ := sizeAt_ok h1
+  obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
+  unfold Raw.access at h3
+  obtain ⟨M5, M6, h5, h6⟩ := rbind_ok h3
+  cases h5
+  revert h6
+  cases hc : M2.canAccess a s with
+  | false => intro h6; cases h6
+  | true =>
+    intro h6
+    cases h6
+    cases h4
+    exact ⟨s, al, e, hc, hal, rfl, rfl⟩
 
 theorem storeVal_agg {B : Type} {ctx : Ctx B} {kd : safecc.C.CompositeKind} {tag : String}
     {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : Unit}
     (h : Raw.storeVal ctx (.composite kd tag) a v M = .ok (u, M1)) :
     ∃ s al bs, safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) = some (s, al) ∧
-      v = .agg bs ∧ bs.length = s ∧ M.canAccess a s = true ∧ M1 = M.write a bs := by
+      v = .agg bs ∧ bs.length = s ∧ M.canAccess a s = true ∧ ¬ (al ≠ 0 ∧ a % al ≠ 0) ∧
+      M1 = M.write a bs := by
   unfold Raw.storeVal at h
   obtain ⟨⟨s, al⟩, M2, h1, h2⟩ := rbind_ok h
-  unfold Raw.sizeAlignOf at h1
-  revert h1
-  cases e : safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) with
-  | none => intro h1; cases h1
-  | some p =>
-    intro h1
-    cases h1
-    cases v with
+  obtain ⟨e, hal, rfl⟩ := sizeAt_ok h1
+  · cases v with
     | int n => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
     | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
     | agg bs =>
@@ -341,13 +369,13 @@ theorem storeVal_agg {B : Type} {ctx : Ctx B} {kd : safecc.C.CompositeKind} {tag
         obtain ⟨M5, M6, h5, h6⟩ := rbind_ok h7
         cases h5
         revert h6
-        cases hc : M.canAccess a s with
+        cases hc : M2.canAccess a s with
         | false => intro h6; cases h6
         | true =>
           intro h6
           cases h6
           cases h8
-          exact ⟨s, al, bs, rfl, rfl, hl, hc, rfl⟩
+          exact ⟨s, al, bs, e, rfl, hl, hc, hal, rfl⟩
       · simp only [hl, ↓reduceIte] at h2
         obtain ⟨_, _, h3, -⟩ := rbind_ok h2
         cases h3
@@ -616,6 +644,7 @@ theorem entry_le {K : KMap} {r : CType} {ps : List CType} {va : Bool}
 
 theorem step_run
     (hsz : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → sz ty = s)
+    (hal : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → al ty = a)
     {a : Stk.Activation} {K : KMap} {R RT ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {B : Nat → UInt8} {s' : Stk.State}
     (hok : Ok sz dk Z ctx.mainName a.fd) (hK : (Agg.kinds sz dk a.fd)[a.pc]?.join = some K)
@@ -879,6 +908,7 @@ theorem step_run
         cases ek : K.get x with
         | agg n =>
           simp only [Agg.trInstr, ek]
+          rw [if_pos (by rw [placeAligned_place, placeAligned_place]; rfl)]
           obtain ⟨bs, hv, hbl, hrd⟩ := read_src (tctx sz dk al Z ctx) hR hS hx ek
           rw [rbind_of hrd]
           rw [ek] at hfit' hle
@@ -932,7 +962,7 @@ theorem step_run
         have hadd := view_eq hR hS hx hwd
         obtain ⟨w, M2, h3, h4⟩ := rbind_ok h1
         obtain ⟨rfl, rfl⟩ := rpure_ok h4
-        obtain ⟨n, _, hsa, hca, rfl, rfl⟩ := loadVal_agg h3
+        obtain ⟨n, k, hsa, hca, hk, rfl, rfl⟩ := loadVal_agg h3
         have hs := hsz _ _ _ hsa
         have hkd : Agg.kindOf sz (.composite kd tag) = .agg n := by
           simp [Agg.kindOf, hs]
@@ -942,6 +972,10 @@ theorem step_run
         have hma : Stk.memAddr (tctx sz dk al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
+        rw [if_pos (by
+          rw [placeAligned_place, placeAligned_mem _ (by rw [hadd]; exact hwd) (by
+            rw [hma, hal _ _ _ hsa]; exact copyAlign_dvd hk)]
+          rfl)]
         rw [rbind_of (readPlace_mem (tctx sz dk al Z ctx) (by rw [hadd]; exact hwd)
             (by rw [mixB_canAccess, hma]; exact hca)),
           hma, mixB_read hbnd]
@@ -984,7 +1018,7 @@ theorem step_run
         have hadd := view_eq hR hS hx hwd
         obtain ⟨u, M2, h3, h4⟩ := rbind_ok h1
         obtain ⟨rfl, rfl⟩ := rpure_ok h4
-        obtain ⟨n, _, bs, hsa, hv, hbl, hca, rfl⟩ := storeVal_agg h3
+        obtain ⟨n, k, bs, hsa, hv, hbl, hca, hk, rfl⟩ := storeVal_agg h3
         have hs := hsz _ _ _ hsa
         rw [hs]
         have hbnd := fits_access hf hca
@@ -994,10 +1028,14 @@ theorem step_run
         obtain ⟨bs', hv', hbl', hrd⟩ := read_src (tctx sz dk al Z ctx) hR hS hb hkb
         rw [hv] at hv'
         rcases hv' with hv' | hv' <;> cases hv'
-        rw [rbind_of hrd]
         have hma : Stk.memAddr (tctx sz dk al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
+        rw [if_pos (by
+          rw [placeAligned_place, placeAligned_mem _ (by rw [hadd]; exact hwd) (by
+            rw [hma, hal _ _ _ hsa]; exact copyAlign_dvd hk)]
+          rfl)]
+        rw [rbind_of hrd]
         rw [rbind_of (writePlace_mem (tctx sz dk al Z ctx) (by rw [hadd]; exact hwd)
           (by rw [mixB_canAccess, hma, hbl]; exact hca)), hma, mixB_write (by omega)]
         refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, ?_⟩

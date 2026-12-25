@@ -248,6 +248,20 @@ theorem write_place {a : Stk.Activation} {R RT : Raw.Regs} {stk STK : List Stk.A
         by omega, ↓reduceIte]
   | frame => exact absurd hpr id
 
+/-- The target's places are aligned where the source's are. -/
+theorem place_aligned {a : Stk.Activation} {R RT : Raw.Regs} {x al : Nat} {p p' : Place}
+    (hpr : PR ctx r R a RT x p p') (h : Stk.placeAligned ctx (Raw.view R a.slots) al p = true)
+    (A : Stk.Activation) : Stk.placeAligned (fctx ctx r) (Raw.view RT A.slots) al p' = true := by
+  cases p with
+  | mem t off =>
+    obtain ⟨t', rfl, ht', -, hlx⟩ := hpr
+    simp only [Stk.placeAligned, Bool.and_eq_true] at h ⊢
+    have hv := hlx h.1
+    exact ⟨by rw [view_low ht', hv]; exact h.1, by rw [memAddr_eq ht' hv]; exact h.2⟩
+  | buf off => cases hpr; rfl
+  | slot l => cases hpr; rfl
+  | frame => exact absurd hpr id
+
 theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {F : Nat → UInt8} {b : Nat}
     {dst src : Place} {n al s : Nat} {s' : Stk.State}
@@ -268,6 +282,10 @@ theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs
   have hcp := hg.copy
   have hbuf := H.buf
   simp only [Stk.step, hc] at h
+  split at h
+  case isFalse => cases h
+  rename_i hpal
+  rw [Bool.and_eq_true] at hpal
   obtain ⟨bs, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨⟨R', sl'⟩, M2, h3, h4⟩ := rbind_ok h2
   obtain ⟨rfl, rfl⟩ := rpure_ok h4
@@ -327,6 +345,7 @@ theorem sim_copy (H : Hyp ctx r BE FB top) {a : Stk.Activation} {R RT : Raw.Regs
       (place (lay ctx r a.fd) src t6).1.length)) RT2 STK) (mixB FB M F) =
       .ok (.run (tact ctx r { a with pc := s, slots := sl' }) RT2 STK, MT') := by
     simp only [Stk.step, hcode]
+    rw [if_pos (by rw [place_aligned hpr1' hpal.1, place_aligned hpr2 hpal.2]; rfl)]
     rw [rbind_of (hrd _ rfl), rbind_of hw']
     rfl
   refine ⟨(place (lay ctx r a.fd) dst t5).1.length + (place (lay ctx r a.fd) src t6).1.length,

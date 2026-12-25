@@ -52,7 +52,7 @@ theorem leValue_leBytes_word {W n : Nat} (h : n < 2 ^ (8 * W)) :
 
 section Regions
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat → Bool}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Checks}
 
 /-- An access below the end of the return addresses, at or above the
 lowest address of an object, reaches no device. -/
@@ -74,7 +74,7 @@ end Regions
 
 section Tp
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- What the check says of a change of `tp`: it adds to `tp` the frame
 size at the entry, and subtracts it elsewhere. -/
@@ -91,6 +91,28 @@ theorem tp_owned : owned Stk.tp = false := by decide
 theorem tp_ne_gp : Stk.tp ≠ Stk.gp := by decide
 theorem ra_ne_tp : Emit.ra ≠ reg Stk.tp := by decide
 theorem ra_ne_t4 : Emit.ra ≠ Emit.t4 := by decide
+
+theorem wb_cases (ht : t ∈ safecc.Target.all) : wb t = 4 ∨ wb t = 8 := by
+  simp only [safecc.Target.all, List.mem_cons, List.mem_nil_iff, or_false] at ht
+  rcases ht with rfl | rfl <;> decide
+
+/-- Where the machine checks alignment, the frame that ends at `e` past the
+suspended ones ends at a multiple of 16. -/
+theorem frame_al (L : Lay t ctx c V B FB top) {f : Stk.FunDef} {s : State} {e r q : Nat}
+    {stk : List Activation} (hk : SK t ctx c B FB s e r q stk) (hg : Good t ctx B f)
+    (h : V.aligned = true) : (e + fsz f) % 16 = 0 := by
+  have := hk.end_al (L.al h).2.1
+  have := hg.fsz_al
+  omega
+
+/-- The return address is a word at a multiple of its width. -/
+theorem ra_al (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top) {f : Stk.FunDef}
+    {s : State} {e r q : Nat} {stk : List Activation} (hk : SK t ctx c B FB s e r q stk)
+    (hg : Good t ctx B f) (h : V.aligned = true) :
+    (e + fsz f + room ctx - wb t) % wb t = 0 := by
+  have h1 := frame_al L hk hg h
+  have h2 := (L.al h).2.2
+  rcases wb_cases ht with hw | hw <;> rw [hw] <;> omega
 
 /-- The prologue (§6.2.4p6: the function's automatic storage): `tp` grows
 by the frame, and the return address moves from `ra` to its slot. -/
@@ -201,8 +223,8 @@ theorem sim_prologue (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t
       ((((s.set Emit.t4 v1).set (reg Stk.tp) (e + fsz a.fd)).set Emit.t4 x').get r + i))
       (Emit.stw t.xlen).bytes
     rw [h, ← haddr, hcx, hA, (word_ops ht).1]
-    exact store_ok L fun k hk =>
-      ⟨by have := hmi.floor; have := L.buf; omega, by omega⟩
+    exact store_ok L (fun k hk =>
+      ⟨by have := hmi.floor; have := L.buf; omega, by omega⟩) (ra_al ht L hk hg)
   obtain ⟨kj, xj, hrun, hk0⟩ := run_node (V := V) H.valid hp hc he hnx hl hcl hspc
   rw [hs] at hrun
   refine Follows.of_run hrun (fun e => measure_fall (hk0 e)) (Rel.set_t4 ?_ xj)
@@ -363,7 +385,8 @@ theorem sim_release (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t 
     show accessOk (cfgOf t ctx c V) false (trunc (cfgOf t ctx c V).xlen
       ((s.set Emit.t4 x').get r'' + i')) (Emit.ldw t.xlen).bytes
     rw [h, hcx, ← haddr, hA, (word_ops ht).2.1]
-    exact load_ok L fun k hk => ⟨by have := hmi.floor; have := L.buf; omega, by omega⟩
+    exact load_ok L (fun k hk => ⟨by have := hmi.floor; have := L.buf; omega, by omega⟩)
+      (ra_al ht L hk hg)
   obtain ⟨kj, xj, hrun, hk0⟩ := run_node (V := V) H.valid hp hc he hnx hl hcln hspc
   rw [hs] at hrun
   refine Follows.of_run hrun (fun e => measure_fall (hk0 e)) (Rel.set_t4 ?_ xj)

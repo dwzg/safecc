@@ -289,6 +289,12 @@ variable (sz al : CType → Nat) (Z : Nat)
 /-- What the buffers and the stack slots are multiples of. -/
 def slotAlign : Nat := 8
 
+/-- What both places of a copy are multiples of, where one is an object of a
+type with the alignment `k`, and the other a buffer or a slot: `k`, but at
+most `slotAlign`. (`TypeEnv.define` takes 1, 2, 4, 8 and 16; for these it
+is the smaller one.) -/
+def copyAlign (k : Nat) : Nat := if k = 0 then 1 else if k % slotAlign = 0 then slotAlign else k
+
 /-- Where the struct value in location `l` lives: its register's buffer, or
 the stack slot. -/
 def place (l : Nat) : Place := if l < 32 then .buf (l * Z) else .slot l
@@ -300,10 +306,10 @@ def trInstr (K : KMap) : Instr → Instr
     | .agg n => .copy (place Z d) (place Z s) n slotAlign nx
     | _ => .op (.mv d s) nx
   | .op (.load d t a off) nx =>
-    if isComposite t then .copy (place Z d) (.mem a off) (sz t) (min (al t) slotAlign) nx
+    if isComposite t then .copy (place Z d) (.mem a off) (sz t) (copyAlign (al t)) nx
     else .op (.load d t a off) nx
   | .op (.store t a off b) nx =>
-    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (min (al t) slotAlign) nx
+    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (copyAlign (al t)) nx
     else .op (.store t a off b) nx
   | i => i
 
