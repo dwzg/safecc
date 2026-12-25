@@ -1029,6 +1029,31 @@ type:
       Iff (∀ (fuel : Nat), Eq (safecc.C.runMain t prog pf fuel) (Except.error safecc.C.Stop.outOfFuel))
         (∀ (n : Nat), Eq (safecc.C.Machine.runMain t prog pf n) (Except.error safecc.C.Stop.outOfFuel))
 
+## safecc.Rv.strict_step
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: cb5ce78868afa2bab2e780327ee0dd6534e05b037fc630e06c4127930ddc1622
+type:
+    ∀ {cfg : safecc.Rv.Config} {s s' : safecc.Rv.State},
+      Eq (safecc.Rv.fstep cfg.strict s) (Except.ok s') → Eq (safecc.Rv.fstep cfg.lax s) (Except.ok s')
+
+## safecc.Rv.strict_run
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 022f860710d912af344218fa88c214daf60df5d14fc53ad5f790f6bf22ac60b9
+type:
+    ∀ {cfg : safecc.Rv.Config} {s : safecc.Rv.State},
+      (safecc.Rv.eflts cfg.strict).Safe s →
+        And ((safecc.Rv.eflts cfg.lax).Safe s)
+          (And
+            (∀ (v : Int) (tr : List safecc.C.Event),
+              Iff ((safecc.Rv.eflts cfg.lax).Terminates s v tr) ((safecc.Rv.eflts cfg.strict).Terminates s v tr))
+            (And (Iff ((safecc.Rv.eflts cfg.lax).Diverges s) ((safecc.Rv.eflts cfg.strict).Diverges s))
+              (∀ (tr : List safecc.C.Event),
+                Iff ((safecc.Rv.eflts cfg.lax).Observes s tr) ((safecc.Rv.eflts cfg.strict).Observes s tr))))
+
 ## safecc.Compiler.compile_correct
 kind: theorem
 universes: []

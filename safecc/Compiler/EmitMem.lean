@@ -482,14 +482,14 @@ to the end of the return addresses, does not fault. -/
 theorem load_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
     (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
     accessOk (cfgOf t ctx c V) false a n :=
-  ⟨vacant_clear L h, fun e => by cases e⟩
+  ⟨vacant_clear L h, (fun e => by cases e), rfl⟩
 
 /-- A store of `n` bytes from `a`, each from the lowest address of an
 object to the end of the return addresses, does not fault. -/
 theorem store_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
     (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
     accessOk (cfgOf t ctx c V) true a n :=
-  ⟨vacant_clear L h, fun _ => romStore_low L fun k hk => (h k hk).2⟩
+  ⟨vacant_clear L h, fun _ => romStore_low L (fun k hk => (h k hk).2), rfl⟩
 
 /-- What the source may access lies above the first page and at or above
 the platform's floor. -/
@@ -1024,7 +1024,7 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       have hlow := hmi.access_low hca
       exact load_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
     · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
-        fun e => by cases e⟩
+        (fun e => by cases e), rfl⟩
   -- the state the load leaves, but for its destination
   have key : ∃ s2 : State, [Instr.load o (reg d) (reg u) 0].foldl (sexec (cfgOf t ctx c V)) s =
       s2.set (reg d) (o.extend t.xlen n) ∧ s2.mem = s.mem ∧ s2.regs = s.regs ∧
@@ -1204,7 +1204,7 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
       have hlow := hmi.access_low hca
       exact store_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
     · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
-        fun _ => by simp [Rv.romStore, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv]⟩
+        fun _ => by simp [Rv.romStore, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv], rfl⟩
   obtain ⟨s2, hs2, hmi', hmr', hev', hr2, hfr', hmem'⟩ := key2
   rw [hs2] at hfold
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he hl hcl ?_ ?_ ?_ ?_ rfl hfr'

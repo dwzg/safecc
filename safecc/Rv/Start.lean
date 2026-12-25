@@ -46,6 +46,7 @@ structure Extends (cfg cfg' : Config) : Prop where
   platform : cfg'.platform = cfg.platform
   halt : cfg'.halt = cfg.halt
   vacant : cfg'.vacant = cfg.vacant
+  aligned : cfg'.aligned = cfg.aligned
   code : ∀ a i, cfg.code a = some i → cfg'.code a = some i
   rom : ∀ a, cfg'.rom a = true → cfg.rom a = true ∨ cfg.vacant a = true
 
@@ -150,11 +151,16 @@ theorem exec_ext (hx : Extends cfg cfg') {s s' u : State} (h : EqV cfg s s') {i 
     generalize trunc cfg.xlen (s.get rs1 + off) = a at he ⊢
     have hva : vacantAccess cfg' a op.bytes = vacantAccess cfg a op.bytes := by
       unfold vacantAccess inVacant; rw [hP, hV]
-    rw [hva]
+    have hma : misaligned cfg' a op.bytes = misaligned cfg a op.bytes := by
+      unfold misaligned; rw [hx.aligned]
+    rw [hva, hma]
+    split at he
+    · cases he
+    rename_i hm
     split at he
     · cases he
     · rename_i hv
-      simp only [hv]
+      simp only [hm, hv]
       cases he
       refine ⟨_, rfl, ?_⟩
       unfold loadBytes
@@ -175,7 +181,12 @@ theorem exec_ext (hx : Extends cfg cfg') {s s' u : State} (h : EqV cfg s s') {i 
     generalize trunc cfg.xlen (s.get rs1 + off) = a at he ⊢
     have hva : vacantAccess cfg' a op.bytes = vacantAccess cfg a op.bytes := by
       unfold vacantAccess inVacant; rw [hP, hV]
-    rw [hva]
+    have hma : misaligned cfg' a op.bytes = misaligned cfg a op.bytes := by
+      unfold misaligned; rw [hx.aligned]
+    rw [hva, hma]
+    split at he
+    · cases he
+    rename_i hm
     split at he
     · cases he
     rename_i hr
@@ -202,7 +213,7 @@ theorem exec_ext (hx : Extends cfg cfg') {s s' u : State} (h : EqV cfg s s') {i 
           · exact hir k hk h1
           · exact hiv k hk h1
         simp [this]
-    simp only [hr', hv, Bool.false_eq_true, ↓reduceIte]
+    simp only [hm, hr', hv, Bool.false_eq_true, ↓reduceIte]
     refine ⟨_, rfl, ?_⟩
     unfold storeBytes
     rw [hP, h.events]
@@ -310,6 +321,7 @@ theorem withCode_extends {b : Nat} {is : List Instr}
   platform := rfl
   halt := rfl
   vacant := rfl
+  aligned := rfl
   code := fun a i hc => by
     show (if b ≤ a ∧ a < b + 4 * is.length then _ else cfg.code a) = _
     have hn : ¬ (b ≤ a ∧ a < b + 4 * is.length) := by

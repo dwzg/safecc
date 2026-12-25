@@ -25,9 +25,11 @@ reference.
   faults (an access fault: the memory does not permit writes). A store
   to a device goes to the device.
 * **Memory** is a byte at every address that is not vacant, little-endian
-  (chapter "RV32I", "Memory Model"). Misaligned accesses are performed
-  byte by byte, which the specification permits an execution environment
-  to do.
+  (chapter "RV32I", "Load and Store Instructions"). What an access at an
+  address that is no multiple of its width does, the specification leaves to
+  the execution environment (the same section): it may be performed, or raise
+  an exception. The model has both (`Config.aligned`): by default such an
+  access is performed byte by byte, and the strict machine faults.
 * **Vacant addresses.** A platform need not have memory at every address
   (Privileged ISA, "Physical Memory Attributes": regions of the address
   space may be vacant). A load from memory or a store to memory that
@@ -119,7 +121,15 @@ embedded system whose code is in ROM or flash, or behind a physical memory
 protection entry without write permission (Privileged ISA, "Physical
 Memory Protection"); and the vacant addresses (`vacant`), where there is
 no memory: a load or store that reaches one outside the devices faults
-(Privileged ISA, "Physical Memory Attributes"). -/
+(Privileged ISA, "Physical Memory Attributes").
+
+`aligned` makes the machine stricter: a load or store of `n` bytes at an
+address that is no multiple of `n` faults, on a device too. The Unprivileged
+ISA (chapter "RV32I", "Load and Store Instructions") lets no naturally
+aligned access raise an address-misaligned exception, and leaves the other
+ones to the execution environment, which may perform them, or raise that
+exception or an access fault. A run of the strict machine has no such access,
+so a machine that performs them runs alike (`Rv.strict_run`). -/
 structure Config where
   xlen : Nat
   code : Nat → Option Instr
@@ -127,6 +137,7 @@ structure Config where
   halt : Nat
   rom : Nat → Bool := fun _ => false
   vacant : Nat → Bool := fun _ => false
+  aligned : Bool := false
 
 /-- A machine state: the program counter, the registers, the memory and
 the observable events, most recent first. -/
@@ -183,6 +194,10 @@ def inVacant (a n : Nat) : Bool := (List.range n).any fun k => cfg.vacant (a + k
 vacant byte. -/
 def vacantAccess (a n : Nat) : Bool := !inDevice cfg.platform a n && inVacant cfg a n
 
+/-- An access to the `n` bytes at `a` faults, as the machine is strict and `a`
+is no multiple of `n` (`Config.aligned`). -/
+def misaligned (a n : Nat) : Bool := cfg.aligned && a % n != 0
+
 /-- Store the low `n` bytes of `v` at `a`: to a device, or to memory. -/
 def storeBytes (s : State) (a n v : Nat) : State :=
   let v := v % 2 ^ (8 * n)
@@ -205,13 +220,15 @@ def exec (s : State) (i : Instr) : Except Fault State :=
     else .ok { s with pc := next }
   | .load op rd rs1 off =>
     let a := trunc X (s.get rs1 + off)
-    if vacantAccess cfg a op.bytes then .error (.stuck "rv: load from vacant memory")
+    if misaligned cfg a op.bytes then .error (.stuck "rv: misaligned load")
+    else if vacantAccess cfg a op.bytes then .error (.stuck "rv: load from vacant memory")
     else
       let (v, s') := loadBytes cfg s a op.bytes
       .ok { s'.set rd (op.extend X v) with pc := next }
   | .store op rs1 rs2 off =>
     let a := trunc X (s.get rs1 + off)
-    if romStore cfg a op.bytes then .error (.stuck "rv: store to read-only memory")
+    if misaligned cfg a op.bytes then .error (.stuck "rv: misaligned store")
+    else if romStore cfg a op.bytes then .error (.stuck "rv: store to read-only memory")
     else if vacantAccess cfg a op.bytes then .error (.stuck "rv: store to vacant memory")
     else .ok { storeBytes cfg s a op.bytes (s.get rs2) with pc := next }
   | .opimm op rd rs1 imm => .ok { s.set rd (op.eval X (s.get rs1) imm) with pc := next }

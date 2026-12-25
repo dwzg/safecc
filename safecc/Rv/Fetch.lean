@@ -129,10 +129,14 @@ theorem exec_rom {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') {x : Nat
     simp only [exec] at h
     split at h
     · cases h
+    split at h
+    · cases h
     cases h
     exact congrFun ((set_mem' _ _ _).trans (loadBytes_mem _ _ _)) x
   | store op rs1 rs2 off =>
     simp only [exec] at h
+    split at h
+    · cases h
     split at h
     · cases h
     rename_i hr
