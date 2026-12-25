@@ -674,7 +674,7 @@ suites goals unit run random
 edit safecc/Front/PP/Spec.lean
 -def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "%:%:"
 +def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "##"
-edit safecc/Front/PPExpr.lean
+edit safecc/Front/Tok.lean
 -def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "%:%:"
 +def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "##"
 
@@ -717,3 +717,69 @@ suites goals
 edit safecc/Front/PP/Spec.lean
 -      (∀ a ∈ args, Balanced false a) → args.length = ps.length → Args ps false inner args
 +      (∀ a ∈ args, Balanced false a) → args.length ≤ ps.length → Args ps false inner args
+
+mutant spec-if-constant
+kind spec
+what an integer constant in #if has the type that it has in the program: 0x80000000 is unsigned (§6.10.1p4)
+follow ifConstKind has the rule too
+suites goals unit run random
+edit safecc/Front/PP/IfSpec.lean
+-      (intConstKinds c).find? (fun k => (c.value : Int) ≤ dm.maxValue (MaxTy.of dm k).kind) = some k →
++      (intConstKinds c).find? (fun k => (c.value : Int) ≤ dm.maxValue k) = some k →
+edit safecc/Front/PPExpr.lean
+-  (intConstKinds c).find? fun k => (c.value : Int) ≤ dm.maxValue (MaxTy.of dm k).kind
++  (intConstKinds c).find? fun k => (c.value : Int) ≤ dm.maxValue k
+
+mutant spec-if-common
+kind spec
+what in #if an operation on intmax_t and uintmax_t is one on intmax_t (§6.3.1.8p1)
+follow MaxTy.common is shared
+suites goals unit run random
+edit safecc/Front/PPExpr.lean
+-  | .intmax, .intmax => .intmax
+-  | _, _ => .uintmax
++  | .uintmax, .uintmax => .uintmax
++  | _, _ => .intmax
+
+mutant spec-if-and
+kind spec
+what the second operand of && is evaluated also if the first is 0 (§6.5.13p4)
+follow PExpr.eval is as it was
+suites goals
+edit safecc/Front/PP/IfSpec.lean
+-  | andFalse {x : NT} {a b : Tree} {s t : MaxTy} : IfVal dm a 0 s → HasTy dm b t →
++  | andFalse {x : NT} {a b : Tree} {w : Int} {s t : MaxTy} : IfVal dm a 0 s → IfVal dm b w t →
+
+mutant spec-if-defined
+kind spec
+what a defined that a replacement makes is an identifier like others (§6.10.1p4)
+follow condValue is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/IfSpec.lean
+-      Defineds Γ ts ts1 → Repl χ Γ [] ts1 ts2 → (∀ t, .tok t ∈ ts2 → ¬ t.IsDefined) →
++      Defineds Γ ts ts1 → Repl χ Γ [] ts1 ts2 → (∀ t, .tok t ∈ ts2 → True) →
+
+mutant spec-line-splice
+kind spec
+what a new-line after a backslash does not count for line numbers (§6.10.4p2)
+follow lineNos has the rule too
+suites goals unit run random
+edit safecc/Front/PP/LineSpec.lean
+-  | n, c :: r => (c, n) :: number (if c = '\n' then n + 1 else n) r
++  | n, '\\' :: '\n' :: r => ('\\', n) :: ('\n', n) :: number n r
++  | n, c :: r => (c, n) :: number (if c = '\n' then n + 1 else n) r
+edit safecc/Front/Preprocess.lean
+-  | n, '\\' :: '\n' :: r => lineNos (n + 1) r
++  | n, '\\' :: '\n' :: r => lineNos n r
+
+mutant spec-line-next
+kind spec
+what the line after a line has the number of the new-line that ends it (§6.10.4p2)
+follow toLines has the rule too
+suites goals unit run random
+edit safecc/Front/PP/LineSpec.lean
+-      Lines rest ls → Lines (its ++ (.nl, n) :: rest) ({ items := its, next := n + 1 } :: ls)
++      Lines rest ls → Lines (its ++ (.nl, n) :: rest) ({ items := its, next := n } :: ls)
+edit safecc/Front/Preprocess.lean
+-      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 + 1 } :: toLines rest ns' [] [] true
++      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 } :: toLines rest ns' [] [] true

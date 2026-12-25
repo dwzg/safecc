@@ -112,7 +112,8 @@ paper that such checks matter.
 \item \emph{Not all of C17.} The proved fragment is a part of what the
   compiler accepts. The floating types are in it, with a few operations
   on them left out (\cref{sec:fp}). The
-  preprocessor is tested, and only its macro replacement is proved. Of the \runDefined{} test programs
+  preprocessor is tested, and only its macro replacement, conditions and line
+  numbers are proved. Of the \runDefined{} test programs
   of \lean{tests/Run} with defined behaviour, \runDefinedInside{} meet
   every computable hypothesis of the end-to-end theorem, and of the
   \runOrdinary{} ordinary programs of \lean{tests/Run/ordinary},

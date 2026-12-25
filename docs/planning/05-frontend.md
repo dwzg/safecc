@@ -35,7 +35,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Errors.* A source file that does not end in a new-line, an unmatched
      quote (§6.4p3) and an unterminated comment are reported.
 2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested;
-   macro replacement is proved, the rest is not.
+   macro replacement, the condition of `#if` and the line numbers are proved,
+   the directives are not.
    - *Directives.* `#define` and `#undef` (object-like and function-like
      macros, `#` and `##`); `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
      and `#endif`, with the constant expressions of §6.10.1
@@ -82,8 +83,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not done.*
      - Speed: the lexer runs on derivatives without caching, about
        0.6 MB of text a second.
-   - *To prove.* Directives, conditional inclusion, `#include` and line
-     numbers, by the steps of `14-preprocessor.md`. Replacement ends because it
+   - *Conditions.* The expression is parsed by the grammar of §6.5 and
+     evaluated with the arithmetic of the program; `condValue_sound` proves the
+     value to be that of §6.10.1p4.
+   - *To prove.* The directives and `#include`, by the steps of
+     `14-preprocessor.md`. Replacement ends because it
      runs on fuel; that the fuel suffices is not proved.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
    - *Phase 5.* The characters and escape sequences of character
