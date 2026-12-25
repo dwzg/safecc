@@ -273,16 +273,22 @@ theorem sizeAlignOf_inv {t : CType} {p : Nat × Nat} {M M1 : Raw.Mem}
   | some q => intro h; obtain ⟨rfl, rfl⟩ := rpure_ok h; exact ⟨rfl, rfl⟩
   | none => intro h; cases h
 
+theorem sizeAt_inv {t : CType} {a : Nat} {p : Nat × Nat} {M M1 : Raw.Mem}
+    (h : Raw.sizeAt ctx t a M = .ok (p, M1)) :
+    safecc.C.sizeAlign ctx.dm ctx.tenv t = some p ∧ ¬ (p.2 ≠ 0 ∧ a % p.2 ≠ 0) ∧ M1 = M :=
+  AggProof.sizeAt_ok h
+
 /-- A load of an integer (§6.3.1.2p2): the bytes there, converted. -/
 theorem loadVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     (h : Raw.loadVal ctx (.int k) a M = .ok (v, M1)) :
-    M.canAccess a (ctx.dm.sizeOf k) = true ∧ M1 = M ∧
+    M.canAccess a (ctx.dm.sizeOf k) = true ∧
+      ¬ (ctx.dm.sizeOf k ≠ 0 ∧ a % ctx.dm.sizeOf k ≠ 0) ∧ M1 = M ∧
       v = .int (ofInt (Raw.xlen ctx) (if k = .bool then
         (safecc.C.Mem.leValue (M.read a (ctx.dm.sizeOf k)) : Int)
         else ctx.dm.convert k (safecc.C.Mem.leValue (M.read a (ctx.dm.sizeOf k))))) := by
   unfold Raw.loadVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
@@ -290,16 +296,17 @@ theorem loadVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
   obtain ⟨m, M4, h5, h6⟩ := rbind_ok h4
   cases h5
   obtain ⟨rfl, rfl⟩ := rpure_ok h6
-  exact ⟨hc, rfl, rfl⟩
+  exact ⟨hc, hal, rfl, rfl⟩
 
 /-- A load of a pointer: the address the bytes there hold. -/
 theorem loadVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     (h : Raw.loadVal ctx (.pointer q t') a M = .ok (v, M1)) :
-    M.canAccess a ctx.dm.sizeofPointer = true ∧ M1 = M ∧
+    M.canAccess a ctx.dm.sizeofPointer = true ∧
+      ¬ (ctx.dm.sizeofPointer ≠ 0 ∧ a % ctx.dm.sizeofPointer ≠ 0) ∧ M1 = M ∧
       v = .int (safecc.C.Mem.leValue (M.read a ctx.dm.sizeofPointer)) := by
   unfold Raw.loadVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
@@ -307,17 +314,18 @@ theorem loadVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {M
   obtain ⟨m, M4, h5, h6⟩ := rbind_ok h4
   cases h5
   obtain ⟨rfl, rfl⟩ := rpure_ok h6
-  exact ⟨hc, rfl, rfl⟩
+  exact ⟨hc, hal, rfl, rfl⟩
 
 /-- A store of an integer (§6.5.16.1p2): the bytes of the value converted. -/
 theorem storeVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : Unit}
     (h : Raw.storeVal ctx (.int k) a v M = .ok (u, M1)) :
     ∃ n, v = .int n ∧ M.canAccess a (ctx.dm.sizeOf k) = true ∧
+      ¬ (ctx.dm.sizeOf k ≠ 0 ∧ a % ctx.dm.sizeOf k ≠ 0) ∧
       M1 = M.write a (safecc.C.Mem.leBytes (ctx.dm.sizeOf k)
         ((ctx.dm.convert k (ctx.dm.convert k n)) % (2 : Int) ^ (8 * ctx.dm.sizeOf k)).toNat) := by
   unfold Raw.storeVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   cases v with
@@ -327,7 +335,7 @@ theorem storeVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u :
     obtain ⟨w, M5, h5, h6⟩ := rbind_ok h4
     obtain ⟨hc, rfl⟩ := access_inv h5
     cases h6
-    exact ⟨n, rfl, hc, rfl⟩
+    exact ⟨n, rfl, hc, hal, rfl⟩
   | agg => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
   | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
 
@@ -335,10 +343,11 @@ theorem storeVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u :
 theorem storeVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     {u : Unit} (h : Raw.storeVal ctx (.pointer q t') a v M = .ok (u, M1)) :
     ∃ n, v = .int n ∧ M.canAccess a ctx.dm.sizeofPointer = true ∧
+      ¬ (ctx.dm.sizeofPointer ≠ 0 ∧ a % ctx.dm.sizeofPointer ≠ 0) ∧
       M1 = M.write a (safecc.C.Mem.leBytes ctx.dm.sizeofPointer n) := by
   unfold Raw.storeVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   cases v with
@@ -348,7 +357,7 @@ theorem storeVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {
     obtain ⟨w, M5, h5, h6⟩ := rbind_ok h4
     obtain ⟨hc, rfl⟩ := access_inv h5
     cases h6
-    exact ⟨n, rfl, hc, rfl⟩
+    exact ⟨n, rfl, hc, hal, rfl⟩
   | agg => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
   | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
 
@@ -360,12 +369,13 @@ theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
         n = safecc.C.Interp.deviceBits ctx.platform M.events.reverse a (ctx.dm.sizeOf k)
       else M.canAccess a (ctx.dm.sizeOf k) = true ∧
         n = safecc.C.Mem.leValue (M.read a (ctx.dm.sizeOf k))) ∧
+      ¬ (ctx.dm.sizeOf k ≠ 0 ∧ a % ctx.dm.sizeOf k ≠ 0) ∧
       M1 = { M with events := (safecc.C.Event.vread a (ctx.dm.sizeOf k)
         (if k = .bool then (n : Int) else ctx.dm.convert k n)) :: M.events } ∧
       v = .int (ofInt (Raw.xlen ctx) (if k = .bool then (n : Int) else ctx.dm.convert k n)) := by
   unfold Raw.volatileLoad at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   dsimp only at h2
@@ -378,7 +388,7 @@ theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     obtain ⟨w, M5, h7, h8⟩ := rbind_ok h6
     cases h7
     obtain ⟨rfl, rfl⟩ := rpure_ok h8
-    exact ⟨_, by simp [hd], rfl, rfl⟩
+    exact ⟨_, by simp [hd], hal, rfl, rfl⟩
   · next hd =>
     obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
     obtain ⟨hc, rfl⟩ := access_inv h3
@@ -389,13 +399,13 @@ theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     obtain ⟨w, M6, h9, h10⟩ := rbind_ok h8
     cases h9
     obtain ⟨rfl, rfl⟩ := rpure_ok h10
-    exact ⟨_, by simp [hd, hc], rfl, rfl⟩
+    exact ⟨_, by simp [hd, hc], hal, rfl, rfl⟩
 
 /-- A volatile write (§6.7.3p7): to the device whose region holds it, or to
 the object; either way recorded. -/
 theorem volatileStore_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : Unit}
     (h : Raw.volatileStore ctx k a v M = .ok (u, M1)) :
-    ∃ n, v = .int n ∧
+    ∃ n, v = .int n ∧ ¬ (ctx.dm.sizeOf k ≠ 0 ∧ a % ctx.dm.sizeOf k ≠ 0) ∧
       (if safecc.C.Interp.inDevice ctx.platform a (ctx.dm.sizeOf k) then
         M1 = { M with events := .vwrite a (ctx.dm.sizeOf k) (ctx.dm.convert k (ctx.dm.convert k n)) ::
           M.events }
@@ -406,14 +416,14 @@ theorem volatileStore_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
             M.events }) := by
   unfold Raw.volatileStore at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   cases v with
   | int n =>
     obtain ⟨x, M3, h3, h4⟩ := rbind_ok h2
     obtain ⟨rfl, rfl⟩ := rpure_ok h3
-    refine ⟨n, rfl, ?_⟩
+    refine ⟨n, rfl, hal, ?_⟩
     dsimp only at h4
     split at h4
     · next hd => cases h4; simp [hd]
@@ -433,7 +443,7 @@ end Raw
 
 section Regions
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Nat → Bool}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Emit.Linked} {V : Checks}
 
 /-- Where start-up puts things: the buffers' first `B` bytes above the
 objects, the frames above the buffers, the return addresses above the
@@ -443,8 +453,9 @@ frames and return addresses below `2 ^ XLEN`. The machine has memory
 from the end of the first page, or from the platform's floor if that is
 higher, to the end of the return addresses: no address there is vacant
 (`V`). `main` returns to a multiple of 4 below that memory, and so below
-all the code. -/
-structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : Nat → Bool)
+all the code. Where the machine checks alignment, the buffers, the frames
+and the return addresses start at multiples of 16. -/
+structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : Checks)
     (B FB top : Nat) : Prop where
   buf : top + B ≤ FB
   fit : FB + 2 * room ctx < 2 ^ t.xlen
@@ -452,8 +463,24 @@ structure Lay (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Emit.Linked) (V : N
     FB + 2 * room ctx ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 ctx.platform.floor
   tb : FB + 2 * room ctx ≤ c.CB
   code : ∀ y, y < FB + 2 * room ctx → c.rom y = false
-  ram : ∀ a, max 4096 ctx.platform.floor ≤ a → a < FB + 2 * room ctx → V a = false
+  ram : ∀ a, max 4096 ctx.platform.floor ≤ a → a < FB + 2 * room ctx → V.vacant a = false
   halt : c.halt % 4 = 0 ∧ c.halt < max 4096 ctx.platform.floor
+  al : V.aligned = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ room ctx % 16 = 0
+
+/-- An address that is a multiple of the width, where the machine checks
+that, is not misaligned. -/
+theorem misaligned_ok {a n : Nat} (h : V.aligned = true → a % n = 0) :
+    Rv.misaligned (cfgOf t ctx c V) a n = false := by
+  show (V.aligned && a % n != 0) = false
+  cases hv : V.aligned with
+  | false => rfl
+  | true => simp [h hv]
+
+/-- What the raw machine's check says of an access of `n` bytes. -/
+theorem mod_of {a n : Nat} (hn : 0 < n) (h : ¬ (n ≠ 0 ∧ a % n ≠ 0)) : a % n = 0 := by
+  rcases Nat.eq_zero_or_pos (a % n) with h1 | h1
+  · exact h1
+  · exact absurd ⟨by omega, by omega⟩ h
 
 /-- A store of `n` bytes from `a`, below the end of the return addresses,
 does not reach the code. -/
@@ -478,18 +505,20 @@ theorem vacant_clear {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
   simp [Rv.vacantAccess, this]
 
 /-- A load of `n` bytes from `a`, each from the lowest address of an object
-to the end of the return addresses, does not fault. -/
+to the end of the return addresses, at a multiple of `n`,
+does not fault. -/
 theorem load_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
-    accessOk (cfgOf t ctx c V) false a n :=
-  ⟨vacant_clear L h, fun e => by cases e⟩
+    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx)
+    (hal : V.aligned = true → a % n = 0) : accessOk (cfgOf t ctx c V) false a n :=
+  ⟨vacant_clear L h, (fun e => by cases e), misaligned_ok hal⟩
 
 /-- A store of `n` bytes from `a`, each from the lowest address of an
-object to the end of the return addresses, does not fault. -/
+object to the end of the return addresses, at a multiple of `n`,
+does not fault. -/
 theorem store_ok {B FB top : Nat} (L : Lay t ctx c V B FB top) {a n : Nat}
-    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx) :
-    accessOk (cfgOf t ctx c V) true a n :=
-  ⟨vacant_clear L h, fun _ => romStore_low L fun k hk => (h k hk).2⟩
+    (h : ∀ k < n, max 4096 ctx.platform.floor ≤ a + k ∧ a + k < FB + 2 * room ctx)
+    (hal : V.aligned = true → a % n = 0) : accessOk (cfgOf t ctx c V) true a n :=
+  ⟨vacant_clear L h, fun _ => romStore_low L (fun k hk => (h k hk).2), misaligned_ok hal⟩
 
 /-- What the source may access lies above the first page and at or above
 the platform's floor. -/
@@ -594,7 +623,7 @@ open Emit (reg owned Linked fixed jmp)
 open Stk (Activation)
 open Sel (Op)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- An operation that is neither the prologue nor a release: the machine
 runs the node's straight-line instructions `l`, then jumps to the
@@ -636,7 +665,7 @@ open Stk (Activation)
 open Sel (Op)
 open StackProof (rbind_ok rpure_ok)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem instrOk_ld {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {d u : Nat}
     {ty : CType} {off : Int} {nx : Nat}
@@ -684,24 +713,26 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
   generalize hA : ofInt (Raw.xlen ctx) ((R u).bits (Raw.xlen ctx) + off) = A at h1
   -- what the source reads
   have key : ∃ m, w = .int m ∧ M' = M ∧ M.canAccess A o.bytes = true ∧ 0 < o.bytes ∧
-      o.extend t.xlen (safecc.C.Mem.leValue (M.read A o.bytes)) = m ∧ m < 2 ^ t.xlen := by
+      A % o.bytes = 0 ∧ o.extend t.xlen (safecc.C.Mem.leValue (M.read A o.bytes)) = m ∧ m < 2 ^ t.xlen := by
     have hd := SelSim.dmok_all t ht
     cases ty with
     | int k =>
-      obtain ⟨hca, rfl, rfl⟩ := loadVal_int h1
+      obtain ⟨hca, hal, rfl, rfl⟩ := loadVal_int h1
       obtain ⟨hb, hext⟩ := ld_int ht ho
-      rw [H.dm, ← hb] at hca
-      refine ⟨_, rfl, rfl, hca, hb ▸ sizeOf_pos hd k, ?_, hX ▸ ofInt_lt _ _⟩
+      rw [H.dm, ← hb] at hca hal
+      have hpos : 0 < o.bytes := hb ▸ sizeOf_pos hd k
+      refine ⟨_, rfl, rfl, hca, hpos, mod_of hpos hal, ?_, hX ▸ ofInt_lt _ _⟩
       rw [hext _ (leValue_read_lt _ _ _), hX, H.dm, hb]
     | pointer q t' =>
-      obtain ⟨hca, rfl, rfl⟩ := loadVal_ptr h1
+      obtain ⟨hca, hal, rfl, rfl⟩ := loadVal_ptr h1
       obtain ⟨hb, h8, hext⟩ := ld_ptr ht ho
-      rw [H.dm, ← hb] at hca
-      refine ⟨_, rfl, rfl, hca, by have := H.x32; omega, ?_, ?_⟩
+      rw [H.dm, ← hb] at hca hal
+      have hpos : 0 < o.bytes := by have := H.x32; omega
+      refine ⟨_, rfl, rfl, hca, hpos, mod_of hpos hal, ?_, ?_⟩
       · rw [hext _ (leValue_read_lt _ _ _), H.dm, hb]
       · rw [H.dm, ← hb, ← h8]; exact leValue_read_lt _ _ _
     | _ => simp [Emit.ldOp] at ho
-  obtain ⟨m, rfl, rfl, hca, hpos, hval, hm⟩ := key
+  obtain ⟨m, rfl, rfl, hca, hpos, hal, hval, hm⟩ := key
   have hbelow := hmi.access hca
   have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   -- the machine
@@ -737,7 +768,7 @@ theorem sim_load (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
     have e : trunc (cfgOf t ctx c V).xlen (s.get (reg u) + off) = A := by
       rw [hrg.regs u hu32 huo, ← hA, hX]; rfl
     rw [h, e]
-    exact load_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
+    exact load_ok L (fun k hk => ⟨by omega, by have := L.buf; omega⟩) fun _ => hal
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he
     (withOff_simple _ _ _ _ fun _ _ => rfl) hcl ?_ ?_ ?_ ?_ ?_ rfl ?_ <;>
     (try rw [hs1])
@@ -759,7 +790,7 @@ open Stk (Activation)
 open Sel (Op)
 open StackProof (rbind_ok rpure_ok)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem instrOk_st {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {u b : Nat}
     {ty : CType} {off : Int} {nx : Nat}
@@ -832,19 +863,20 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       pre.foldl (sexec (cfgOf t ctx c V)) s = s.set Emit.ra y ∧
       src ≠ Emit.t4 ∧ (s.set Emit.ra y).get src = val ∧
       M' = M.write A (safecc.C.Mem.leBytes o.bytes (val % 2 ^ (8 * o.bytes))) ∧
-      M.canAccess A o.bytes = true ∧ 0 < o.bytes := by
+      M.canAccess A o.bytes = true ∧ 0 < o.bytes ∧ A % o.bytes = 0 := by
     cases ty with
     | int k =>
-      obtain ⟨n, hn, hca, rfl⟩ := storeVal_int h1
+      obtain ⟨n, hn, hca, hal, rfl⟩ := storeVal_int h1
       have hb := st_int ho
-      rw [H.dm] at hca ⊢
+      rw [H.dm] at hca hal ⊢
+      have hal' : A % o.bytes = 0 := by rw [hb]; exact mod_of (sizeOf_pos hd k) hal
       have hnb : n < 2 ^ t.xlen := hrg.bnd b n hn
       have hget : s.get (reg b) = n := hrg.word hb32 hbo hn
       by_cases hk : k = .bool
       · subst hk
         refine ⟨[.op .sltu Emit.ra Emit.zero (reg b)], Emit.ra, if 0 < n then 1 else 0,
           if 0 < n then 1 else 0, ?_, by simp [simple], by simp [isMem], ?_, by decide,
-          St.get_set_same ra_ne_zero, ?_, by rw [hb]; exact hca, by rw [hb]; exact Nat.one_pos⟩
+          St.get_set_same ra_ne_zero, ?_, by rw [hb]; exact hca, by rw [hb]; exact Nat.one_pos, hal'⟩
         · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho, ↓reduceIte]
           rfl
         · simp only [List.foldl_cons, List.foldl_nil, sexec, Rv.ROp.eval]
@@ -854,7 +886,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
           · subst h0; rfl
           · simp only [show (n : Int) ≠ 0 by omega, show 0 < n by omega, ↓reduceIte]; rfl
       · refine ⟨[], reg b, s.get Emit.ra, n, ?_, by simp, by simp, ?_, reg_ne_t4 hb32 hbo, ?_, ?_,
-          by rw [hb]; exact hca, by rw [hb]; exact sizeOf_pos hd k⟩
+          by rw [hb]; exact hca, by rw [hb]; exact sizeOf_pos hd k, hal'⟩
         · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho]
           simp [hk]
         · simp only [List.foldl_nil]; rw [set_get_self s ra_ne_zero]
@@ -865,19 +897,20 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
           rw [e]
           exact (Int.toNat_natCast _).symm.trans (by push_cast; rfl)
     | pointer q t' =>
-      obtain ⟨n, hn, hca, rfl⟩ := storeVal_ptr h1
+      obtain ⟨n, hn, hca, hal, rfl⟩ := storeVal_ptr h1
       obtain ⟨hb, h8⟩ := st_ptr ht ho
-      rw [H.dm] at hca ⊢
+      rw [H.dm] at hca hal ⊢
+      have hpos : 0 < o.bytes := by have := H.x32; omega
       have hget : s.get (reg b) = n := hrg.word hb32 hbo hn
       refine ⟨[], reg b, s.get Emit.ra, n, ?_, by simp, by simp, ?_, reg_ne_t4 hb32 hbo, ?_, ?_,
-        by rw [hb]; exact hca, by have := H.x32; omega⟩
+        by rw [hb]; exact hca, hpos, mod_of hpos (hb ▸ hal)⟩
       · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho]
         simp
       · simp only [List.foldl_nil]; rw [set_get_self s ra_ne_zero]
       · rw [set_get_self s ra_ne_zero]; exact hget
       · rw [leBytes_mod, hb]
     | _ => simp [Emit.stOp] at ho
-  obtain ⟨pre, src, y, val, htr, hpre, hpreS, hfold0, hsrc, hval, rfl, hca, hpos⟩ := key
+  obtain ⟨pre, src, y, val, htr, hpre, hpreS, hfold0, hsrc, hval, rfl, hca, hpos, hal⟩ := key
   have hbelow := hmi.access hca
   have hnd := L.not_dev hbelow hpos (hmi.access_low hca)
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx c) (W := wb t) (ret := a.fd.ret)
@@ -913,7 +946,7 @@ theorem sim_store (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       rw [St.get_set_ne (reg_ne_ra hu32 huo), hrg.regs u hu32 huo, ← hA, hX]; rfl
     rw [h, e]
     have hlow := hmi.access_low hca
-    exact store_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
+    exact store_ok L (fun k hk => ⟨by omega, by have := L.buf; omega⟩) fun _ => hal
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he hl hcl ?_ ?_ ?_ ?_ rfl rfl
     ?_ <;> (try rw [hs1])
   · exact hmi.write _ _
@@ -937,7 +970,7 @@ open Sel (Op)
 open StackProof (rbind_ok rpure_ok)
 open safecc.C.Interp (inDevice deviceEvents deviceBits)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem RG.of_regs {R : Raw.Regs} {s s' : State} (h : RG t ctx top R s) (e : s'.regs = s.regs) :
     RG t ctx top R s' :=
@@ -1002,8 +1035,9 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   obtain ⟨hb, hext⟩ := ld_int ht ho
   have hd := SelSim.dmok_all t ht
   have hpos : 0 < o.bytes := hb ▸ sizeOf_pos hd k
-  obtain ⟨n, hsrc, rfl, rfl⟩ := volatileLoad_inv h1
-  rw [H.dm, ← hb] at hsrc
+  obtain ⟨n, hsrc, hal, rfl, rfl⟩ := volatileLoad_inv h1
+  rw [H.dm, ← hb] at hsrc hal
+  have hal := mod_of hpos hal
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx c) (W := wb t) (ret := a.fd.ret)
     (fr := far t ctx c a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
     (o := .vload d k u) (nx := nx) trivial (fun _ _ _ e => by cases e)
@@ -1022,9 +1056,9 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
       obtain ⟨hca, -⟩ := hsrc
       have hbelow := hmi.access hca
       have hlow := hmi.access_low hca
-      exact load_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
+      exact load_ok L (fun k hk => ⟨by omega, by have := L.buf; omega⟩) fun _ => hal
     · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
-        fun e => by cases e⟩
+        (fun e => by cases e), misaligned_ok fun _ => hal⟩
   -- the state the load leaves, but for its destination
   have key : ∃ s2 : State, [Instr.load o (reg d) (reg u) 0].foldl (sexec (cfgOf t ctx c V)) s =
       s2.set (reg d) (o.extend t.xlen n) ∧ s2.mem = s.mem ∧ s2.regs = s.regs ∧
@@ -1111,8 +1145,9 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   have hd := SelSim.dmok_all t ht
   have hb := st_int ho
   have hpos : 0 < o.bytes := hb ▸ sizeOf_pos hd k
-  obtain ⟨n, hn, hsrc⟩ := volatileStore_inv h1
-  rw [H.dm, ← hb] at hsrc
+  obtain ⟨n, hn, hal, hsrc⟩ := volatileStore_inv h1
+  rw [H.dm, ← hb] at hsrc hal
+  have hal := mod_of hpos hal
   have hnb : n < 2 ^ t.xlen := hrg.bnd b n hn
   have hget : s.get (reg b) = n := hrg.word hb32 hbo hn
   -- the conversion, and the register the machine stores
@@ -1202,9 +1237,10 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
       obtain ⟨hca, -⟩ := hsrc
       have hbelow := hmi.access hca
       have hlow := hmi.access_low hca
-      exact store_ok L fun k hk => ⟨by omega, by have := L.buf; omega⟩
+      exact store_ok L (fun k hk => ⟨by omega, by have := L.buf; omega⟩) fun _ => hal
     · exact ⟨by simp [Rv.vacantAccess, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
-        fun _ => by simp [Rv.romStore, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv]⟩
+        fun _ => by simp [Rv.romStore, show (cfgOf t ctx c V).platform = ctx.platform from rfl, hdv],
+        misaligned_ok fun _ => hal⟩
   obtain ⟨s2, hs2, hmi', hmr', hev', hr2, hfr', hmem'⟩ := key2
   rw [hs2] at hfold
   refine sim_gen H hrel hc (fun k e => by cases e) (fun S => rfl) he hl hcl ?_ ?_ ?_ ?_ rfl hfr'
@@ -1225,7 +1261,7 @@ open Emit (Linked)
 open Stk (Activation)
 open Sel (Op)
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- An operation other than a call and a change of `tp`: the relation
 holds after the machine runs its node. -/
