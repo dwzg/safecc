@@ -699,6 +699,10 @@ structure DeclInfo where
   /-- The parameters declared with `__counted_by`, by their positions
   (`FunSig.counts`). -/
   counts : List (Nat × Nat) := []
+  /-- What the declarations of the parameters declare besides them, tags and
+  enumeration constants. In a function definition their scope is the body's
+  (§6.2.1p4); elsewhere it ends with the declarator. -/
+  scope : Scope := {}
 
 /-- A new tag for the core program, for a type of kind `kind` with the
 source tag `x`. -/

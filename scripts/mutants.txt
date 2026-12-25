@@ -67,6 +67,30 @@ edit safecc/Front/Elab/Conv.lean
 -      return { e := fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
 +      return { e := fpEmit (f.name ++ sz) R [R, R] [y, x], t := t }
 
+mutant scope-statement
+kind elaborator
+what a selection or an iteration statement is no block of its own (§6.8.4p3, §6.8.5p5)
+edit safecc/Front/Elab/Stmt.lean
+-    | .ifThen c t => oneBlock do
++    | .ifThen c t => do
+edit safecc/Front/Elab/Stmt.lean
+-    | .doWhile b c => oneBlock do
++    | .doWhile b c => do
+
+mutant scope-parameters
+kind elaborator
+what the scope of a type that a parameter list declares ends before the body (§6.2.1p4)
+edit safecc/Front/Elab/Stmt.lean
+-  let ((ps, stmts), _) ← withScope sc do
++  let ((ps, stmts), _) ← withScope {} do
+
+mutant scope-later-parameter
+kind elaborator
+what a parameter is not in scope in the parameters after it (§6.2.1p7)
+edit safecc/Front/Elab/Expr.lean
+-    bindParam di.name t
++    bindParam none t
+
 # ------------------------------------------------------------------- backend
 
 mutant cfg-for-continue

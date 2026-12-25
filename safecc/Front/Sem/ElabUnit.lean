@@ -127,7 +127,7 @@ theorem bindParams_lfunIn (cs : List String) (σ : PEnv) (ret : CType) (l : List
   | nil => intro τ; rfl
   | cons a l ih => intro τ; exact ih (τ.bind a.1 _)
 
-set_option maxHeartbeats 600000 in
+set_option maxHeartbeats 1200000 in
 theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarator}
     {body : List Ast.BlockItem} {s0 s1 : Elab.St} {σ0 : PEnv} {x : String} {ret : CType}
     {params : List (String × CType)} {cs : List String} (g : String)
@@ -224,10 +224,11 @@ theorem elabFun_state (hs : PSane dm) {specs : List Ast.Spec} {d : Ast.Declarato
         dsimp only at h5 he
         obtain ⟨rfl, sg, rfl, hsg⟩ := hdf _ _ _ h5
         simp only [bindId_eq] at he
-        obtain ⟨⟨r6, sF⟩, h6, he⟩ := bind_ok.1 he
+        obtain ⟨⟨⟨r6, sc6⟩, sF⟩, h6, he⟩ := bind_ok.1 he
         obtain ⟨⟨u8, sG⟩, -, he⟩ := bind_ok.1 he
         simp only [Except.ok.injEq, Prod.mk.injEq] at he
         obtain ⟨-, rfl⟩ := he
+        replace h6 := withScope_in h6
         unfold inScope at h6
         simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
           StateT.modifyGet] at h6
