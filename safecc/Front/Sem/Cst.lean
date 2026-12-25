@@ -224,15 +224,30 @@ def bfBase : Ast.Expr → Bool
   | .member e false _ => bfBase e
   | _ => false
 
+/-- An expression of constants, identifiers that `P` holds of and operators, none
+of which has a side effect or gives a value of a floating type, as its form shows,
+where `P` holds of no object of such a type. -/
+def intS (P : String → Bool) : Ast.Expr → Bool
+  | .ident x => P x
+  | .const (.int ..) | .const (.char ..) => true
+  | .paren e | .unary _ e => intS P e
+  | .binary _ a b => intS P a && intS P b
+  | _ => false
+
+theorem intS_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) :
+    ∀ e, intS P e = true → intS Q e = true := by
+  intro e
+  induction e using intS.induct <;> intro he <;> simp_all [intS]
+
 /-- An expression whose evaluation calls no function and has no side effects, as
-its form shows, but those of `x++`, `x--`, `++x`, `--x` and `x = e` on identifiers
-`x` that `P` holds of. Where `P` says that `x` is no object of a floating type
+its form shows, but those of `x++`, `x--`, `++x`, `--x`, `x = e` and `x op= e` on
+identifiers `x` that `P` holds of, the last with an `e` of integers (`intS`). Where `P` says that `x` is no object of a floating type
 (`nfId`), it leaves the implementation's object for a value (`Elab.scratchName`)
 as it is: `x++` on one of a floating type keeps the old value there. -/
 def stepS (P : String → Bool) : Ast.Expr → Bool
   | .ident _ | .const _ | .sizeofE _ | .sizeofT _ | .alignofT _ => true
   | .postfix _ (.ident x) | .prefix _ (.ident x) => P x
-  | .assign op (.ident x) e => op == "=" && P x && stepS P e
+  | .assign op (.ident x) e => P x && (if op == "=" then stepS P e else intS P e)
   | .paren e | .member e _ _ | .cast _ e | .unary _ e => stepS P e
   | .index a b | .binary _ a b | .comma a b => stepS P a && stepS P b
   | .cond a b c => stepS P a && stepS P b && stepS P c
@@ -241,7 +256,15 @@ def stepS (P : String → Bool) : Ast.Expr → Bool
 theorem stepS_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) :
     ∀ e, stepS P e = true → stepS Q e = true := by
   intro e
-  induction e using stepS.induct <;> intro he <;> simp_all [stepS]
+  induction e using stepS.induct <;> intro he <;>
+    first
+    | (simp_all [stepS]; done)
+    | (rename_i op x e ih
+       simp only [stepS, Bool.and_eq_true] at he ⊢
+       refine ⟨h x he.1, ?_⟩
+       split at he <;> rename_i ho <;> simp only [ho, Bool.false_eq_true, ↓reduceIte]
+       · exact ih he.2
+       · exact intS_mono h e he.2)
 
 /-- An expression whose evaluation calls no function and has no side effects
 but those of `x++`, `x--`, `++x`, `--x` and `x = e` on identifiers `x`, as its form
@@ -295,6 +318,24 @@ theorem formWay_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = tr
   by_cases h3 : stepS P l = true
   · simp only [h1, h2, h3, stepS_mono h l h3, ↓reduceIte]
   · simp [h1, h2, h3] at hw
+
+/-- The way for an assignment to the bit-field `l`, `l = r` or `l op= r`: `twice`
+where the program names the object that `l` is a member of (`bfBase`), at whose
+bytes it is; else its address is kept, as the bytes that hold the bit-field are
+read and stored one after the other. An `l` without side effects is evaluated
+after `r`. -/
+def bfWay (P : String → Bool) (l r : Ast.Expr) : LvWay :=
+  if bfBase l then .twice else if pureE l then .after else formWay P l r
+
+theorem bfWay_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) {l r : Ast.Expr}
+    (hw : bfWay P l r ≠ .none) : bfWay Q l r = bfWay P l r := by
+  unfold bfWay at hw ⊢
+  by_cases h1 : bfBase l = true
+  · simp only [h1, ↓reduceIte]
+  by_cases h2 : pureE l = true
+  · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]
+  · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hw ⊢
+    exact formWay_mono h hw
 
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/

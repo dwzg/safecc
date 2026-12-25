@@ -665,10 +665,12 @@ def stepAsg (vol : Bool) : Expr → Bool
 
 /-- An assignment to a member of a structure or union that is not an object
 the program names, nor a member of one (`Sem.bfBase`), or `++` or `--` on
-such a member. -/
+such a member; or a member of a structure or union that an expression with side
+effects by its form designates (`Sem.pureE`). -/
 def memAsg : Expr → Bool
   | .assign _ (.member e a f) _ | .prefix _ (.member e a f) | .postfix _ (.member e a f) =>
     !Sem.bfBase (.member e a f)
+  | .member e _ _ => !Sem.pureE e
   | _ => false
 
 /-- The declaration of the implementation's object that keeps the address of

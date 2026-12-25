@@ -1857,6 +1857,51 @@ def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind
   qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r
     (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
 
+/-- As `qbfPlaced`, where the structure is determined before the right operand is
+evaluated, by `R2` (`LvWay.before`): so what `r1` calls runs before the number
+`cv y` of its value `y` is kept in the object at `ps`, and `R2` leaves the object
+at `pp` as it is (`calmE`), as `K` checks, which then stores the bit-field. -/
+def qbfPlacedL (b : BitF) (ps pp : Pointer) (cv : SV → Int) (r1 R2 : Mem → Except Err (SV × Mem × BFoot))
+    (K : BFoot → (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
+  let _ ← placed dm pp q m2
+  let (y, m3, fr) ← R2 m2
+  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  let m4 ← lift (writeInt dm m3 .ullong ps (dm.convert .ullong (cv y)))
+  let (v, m5, _) ← K fr (placed dm pp q) m4
+  pure (v, m5, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- `qbfStoreP` with the structure determined first (`qbfPlacedL`). -/
+def qbfStoreL (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  qbfPlacedL dm b ps pp (fun v => dm.convert b.kind v.toInt) r1 r2 fun _ r =>
+    qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})
+
+/-- `qbfUpdP` with the structure determined first (`qbfPlacedL`). -/
+def qbfUpdL (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
+    (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qbfPlacedL dm b ps pp (fun v => v.toInt) r1 R2 fun fr r => qbfStore dm { b with off := 0 } ps r
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))
+
+/-- The value of the bit-field `b` of the structure that `r1` gives, an expression
+with side effects (§6.3.2.1p2): it is evaluated once, and the implementation keeps
+the address in its object at `pp` while it reads the bytes one after the other, as
+`qbfPlaced`. The read may not touch a modification that `r1` leaves pending
+(§6.5p2). -/
+def qbfGetP (b : BitF) (pp : Pointer) (r1 : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  if hits [bfSpan dm b p.toPtr] fl.pend then throw .unseq
+  let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
+  let _ ← placed dm pp q m2
+  let (v, m3, _) ← qbfGet dm { b with off := 0 } (placed dm pp q) m2
+  pure (v, m3, { fl with rd := bfSpan dm b p.toPtr :: fl.rd })
+
 /-- `E++` (`aop` the addition) or `E--` (the subtraction) on the bit-field `b`
 of the structure that `r1` gives (§6.5.2.4p2) through the implementation's
 object at `pp` (`qbfPlaced`), as `qbfPost`. -/

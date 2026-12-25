@@ -794,15 +794,17 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- call, an assignment, `?:` or a comma)
       match v.lv, v.t with
       | false, .composite .. => valMember v f
-      | _, _ => selectMember v f
+      | _, _ =>
+        let m ← selectMember v f
+        return if m.bits.isSome && !Sem.pureE e then { m with src := some e } else m
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
-        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (!Sem.bfBase e)
+        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (Sem.bfWay (nfVar (← get)) e (.const (.int 1 .int)))
     | .prefix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt }
-        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (!Sem.bfBase e)
+        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (Sem.bfWay (nfVar (← get)) e (.const (.int 1 .int)))
     | .generic c assocs =>
       -- §6.5.1.1p3: the controlling expression is not evaluated, and neither
       -- are the expressions that are not selected: what they would add to the
@@ -1066,12 +1068,15 @@ def elabExpr : Nat → Ast.Expr → E EV
       let v ← elabExpr n l
       requireModifiableE l v
       let r ← rval (← elabExpr n er)
-      assignEV v (← convertTo v.t { r with src := some er } "assignment") (!Sem.bfBase l)
+      assignEV v (← convertTo v.t { r with src := some er } "assignment")
+        (Sem.bfWay (nfVar (← get)) l er)
     | .assign op el er =>
       let l ← elabExpr n el
       let r ← rval (← elabExpr n er)
       match assignArith op with
-      | some aop => assignOpEV aop false l { r with src := some er } (Sem.formWay (nfVar (← get)) el er) (!Sem.bfBase el)
+      | some aop =>
+        assignOpEV aop false l { r with src := some er } (Sem.formWay (nfVar (← get)) el er)
+          (Sem.bfWay (nfVar (← get)) el er)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)
