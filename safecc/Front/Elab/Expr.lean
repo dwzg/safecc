@@ -96,11 +96,25 @@ def dupName (here : List (String × Binding)) : List String → Option String
   | [] => none
   | x :: xs => if xs.contains x || (here.lookup x).isSome then some x else dupName here xs
 
+/-- Whether a binding in the scope of a parameter list is that of a parameter
+(`bindParam`): the other declarations there are of enumeration constants. -/
+def isParam : String × Binding → Bool
+  | (_, .var ..) => true
+  | _ => false
+
+/-- The parameter `x`, if it has a name, of the type `t` is in scope from the end
+of its declarator on, in the rest of its list (§6.2.1p7). A constant expression
+there may use its type only. -/
+def bindParam (x : Option String) (t : QType) : E Unit :=
+  match x with
+  | some x => bindId x (.var x t false)
+  | none => pure ()
+
 /-- The names of the parameters `ps` of a function declarator, whose scope is the
 current one, are declared once there (§6.7p3, §6.2.1p4): no other parameter has
 the name, and no enumeration constant of a specifier in the list (§6.7.2.2p3). -/
 def checkParams (ps : List (Option String × QType)) : E Unit := do
-  match dupName ((← get).ids.headD []) (ps.filterMap (·.1)) with
+  match dupName (((← get).ids.headD []).filter (!isParam ·)) (ps.filterMap (·.1)) with
   | some x => err s!"'{x}' is declared twice in a parameter list (C17 6.7p3)"
   | none => pure ()
 
@@ -169,6 +183,12 @@ def genValue (ex : Ast.Expr → E EV) : List Ast.GenericAssoc → Nat → E EV
   | a :: as, i + 1 => do
     genDrop ex [a]
     genValue ex as i
+
+/-- The parameters that `p` elaborates in a scope of their own (`checkedParams`),
+and what else their declarations declare there (`DeclInfo.scope`). -/
+def paramList (p : E (List (Option String × QType))) : E (List (Option String × QType) × Scope) := do
+  let (r, sc) ← withScope {} (checkedParams p)
+  return (r, { sc with ids := sc.ids.filter (!isParam ·) })
 
 mutual
 /-- The type declaration specifiers or a specifier-qualifier list give
@@ -559,7 +579,7 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
       -- §6.7.6.3p14: no information about the parameters
       let r ← elabDirect n { ty := noProto t.ty } d
       return if Parse.isJustName d then { r with params := some [] } else r
-    let params ← inScope (checkedParams (elabParams n ps))
+    let (params, sc) ← paramList (elabParams n ps)
     let params := match params with
       | [(none, { ty := .void, const := false, volatile := false })] => []
       | ps => ps
@@ -572,7 +592,7 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
     let fty : CType := .function t.ty (params.map (·.2.ty)) false
     let r ← elabDirect n { ty := fty } d
     if Parse.isJustName d then
-      return { r with params := some params, counts := ← paramCounts ps params }
+      return { r with params := some params, counts := ← paramCounts ps params, scope := sc }
     else return r
 
 /-- The parameters a function declarator declares with `__counted_by`,
@@ -623,6 +643,7 @@ def elabParams : Nat → List Ast.Param → E (List (Option String × QType))
     let t := adjustParam di.ty
     let t := if q.isEmpty then t
       else { t with const := q.contains "const", volatile := q.contains "volatile" }
+    bindParam di.name t
     return (di.name, t) :: (← elabParams n rest)
 
 /-- The arguments of a call, converted to the parameter types as if by

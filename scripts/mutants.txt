@@ -67,6 +67,30 @@ edit safecc/Front/Elab/Conv.lean
 -      return { e := fpEmit (f.name ++ sz) R [R, R] [x, y], t := t }
 +      return { e := fpEmit (f.name ++ sz) R [R, R] [y, x], t := t }
 
+mutant scope-statement
+kind elaborator
+what a selection or an iteration statement is no block of its own (§6.8.4p3, §6.8.5p5)
+edit safecc/Front/Elab/Stmt.lean
+-    | .ifThen c t => oneBlock do
++    | .ifThen c t => do
+edit safecc/Front/Elab/Stmt.lean
+-    | .doWhile b c => oneBlock do
++    | .doWhile b c => do
+
+mutant scope-parameters
+kind elaborator
+what the scope of a type that a parameter list declares ends before the body (§6.2.1p4)
+edit safecc/Front/Elab/Stmt.lean
+-  let ((ps, stmts), _) ← withScope sc do
++  let ((ps, stmts), _) ← withScope {} do
+
+mutant scope-later-parameter
+kind elaborator
+what a parameter is not in scope in the parameters after it (§6.2.1p7)
+edit safecc/Front/Elab/Expr.lean
+-    bindParam di.name t
++    bindParam none t
+
 # ------------------------------------------------------------------- backend
 
 mutant cfg-for-continue
@@ -674,7 +698,7 @@ suites goals unit run random
 edit safecc/Front/PP/Spec.lean
 -def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "%:%:"
 +def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "##"
-edit safecc/Front/PPExpr.lean
+edit safecc/Front/Tok.lean
 -def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "%:%:"
 +def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "##"
 
@@ -717,3 +741,139 @@ suites goals
 edit safecc/Front/PP/Spec.lean
 -      (∀ a ∈ args, Balanced false a) → args.length = ps.length → Args ps false inner args
 +      (∀ a ∈ args, Balanced false a) → args.length ≤ ps.length → Args ps false inner args
+
+mutant spec-if-constant
+kind spec
+what an integer constant in #if has the type that it has in the program: 0x80000000 is unsigned (§6.10.1p4)
+follow ifConstKind has the rule too
+suites goals unit run random
+edit safecc/Front/PP/IfSpec.lean
+-      (intConstKinds c).find? (fun k => (c.value : Int) ≤ dm.maxValue (MaxTy.of dm k).kind) = some k →
++      (intConstKinds c).find? (fun k => (c.value : Int) ≤ dm.maxValue k) = some k →
+edit safecc/Front/PPExpr.lean
+-  (intConstKinds c).find? fun k => (c.value : Int) ≤ dm.maxValue (MaxTy.of dm k).kind
++  (intConstKinds c).find? fun k => (c.value : Int) ≤ dm.maxValue k
+
+mutant spec-if-common
+kind spec
+what in #if an operation on intmax_t and uintmax_t is one on intmax_t (§6.3.1.8p1)
+follow MaxTy.common is shared
+suites goals unit run random
+edit safecc/Front/PPExpr.lean
+-  | .intmax, .intmax => .intmax
+-  | _, _ => .uintmax
++  | .uintmax, .uintmax => .uintmax
++  | _, _ => .intmax
+
+mutant spec-if-and
+kind spec
+what the second operand of && is evaluated also if the first is 0 (§6.5.13p4)
+follow PExpr.eval is as it was
+suites goals
+edit safecc/Front/PP/IfSpec.lean
+-  | andFalse {x : NT} {a b : Tree} {s t : MaxTy} : IfVal dm a 0 s → HasTy dm b t →
++  | andFalse {x : NT} {a b : Tree} {w : Int} {s t : MaxTy} : IfVal dm a 0 s → IfVal dm b w t →
+
+mutant spec-if-defined
+kind spec
+what a defined that a replacement makes is an identifier like others (§6.10.1p4)
+follow condValue is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/IfSpec.lean
+-      Defineds Γ ts ts1 → Repl χ Γ [] ts1 ts2 → (∀ t, .tok t ∈ ts2 → ¬ t.IsDefined) →
++      Defineds Γ ts ts1 → Repl χ Γ [] ts1 ts2 → (∀ t, .tok t ∈ ts2 → True) →
+
+mutant spec-line-splice
+kind spec
+what a new-line after a backslash does not count for line numbers (§6.10.4p2)
+follow lineNos has the rule too
+suites goals unit run random
+edit safecc/Front/PP/LineSpec.lean
+-  | n, c :: r => (c, n) :: number (if c = '\n' then n + 1 else n) r
++  | n, '\\' :: '\n' :: r => ('\\', n) :: ('\n', n) :: number n r
++  | n, c :: r => (c, n) :: number (if c = '\n' then n + 1 else n) r
+edit safecc/Front/Preprocess.lean
+-  | n, '\\' :: '\n' :: r => lineNos (n + 1) r
++  | n, '\\' :: '\n' :: r => lineNos n r
+
+mutant spec-line-next
+kind spec
+what the line after a line has the number of the new-line that ends it (§6.10.4p2)
+follow toLines has the rule too
+suites goals unit run random
+edit safecc/Front/PP/LineSpec.lean
+-      Lines rest ls → Lines (its ++ (.nl, n) :: rest) ({ items := its, next := n + 1 } :: ls)
++      Lines rest ls → Lines (its ++ (.nl, n) :: rest) ({ items := its, next := n } :: ls)
+edit safecc/Front/Preprocess.lean
+-      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 + 1 } :: toLines rest ns' [] [] true
++      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 } :: toLines rest ns' [] [] true
+
+mutant spec-exec-back
+kind spec
+what #line in an included file changes the line numbers of the one that includes it (§6.10.4p3)
+follow Result.back has the rule too
+suites goals unit run random
+edit safecc/Front/PP/ExecSpec.lean
+-      Exec χ t files { st1 with path := st.path, file := st.file, delta := st.delta } ls st' out →
++      Exec χ t files { st1 with path := st.path, file := st.file } ls st' out →
+edit safecc/Front/Preprocess.lean
+-  { r.st with env := { r.st.env with file := st.env.file, lineDelta := st.env.lineDelta }, path := st.path }
++  { r.st with env := { r.st.env with file := st.env.file }, path := st.path }
+
+mutant spec-exec-line
+kind spec
+what #line gives its number to its own line, not the next one (§6.10.4p3)
+follow control has the rule too
+suites goals unit run random
+edit safecc/Front/PP/ExecSpec.lean
+-      Exec χ t files { st with delta := (n : Int) - l.next, file := f.getD st.file } ls st' out →
++      Exec χ t files { st with delta := (n : Int) - l.next + 1, file := f.getD st.file } ls st' out →
+edit safecc/Front/Preprocess.lean
+-          .ok { st with env := { st.env with lineDelta := (n : Int) - l.next, file := file.getD st.env.file } }
++          .ok { st with env := { st.env with lineDelta := (n : Int) - l.next + 1, file := file.getD st.env.file } }
+
+mutant spec-exec-found
+kind spec
+what a header is found before the file with its name, also in quotes (§6.10.2p3)
+follow found has the rule too
+suites goals unit run random
+edit safecc/Front/PP/ExecSpec.lean
+-  | file {name src : String} : files (dirOf st.path ++ name) = some src →
++  | file {name src : String} : builtinHeader t name = none → files (dirOf st.path ++ name) = some src →
+edit safecc/Front/PP/ExecSpec.lean
+-  | header {angle : Bool} {name src : String} : (angle = false → files (dirOf st.path ++ name) = none) →
+-      builtinHeader t name = some src → Found t files st angle name ("<" ++ name ++ ">") src
++  | header {angle : Bool} {name src : String} :
++      builtinHeader t name = some src → Found t files st angle name ("<" ++ name ++ ">") src
+edit safecc/Front/Preprocess.lean
+-  | some src, _ => .ok (dirOf st.path ++ name, src)
+-  | none, some src => .ok ("<" ++ name ++ ">", src)
++  | _, some src => .ok ("<" ++ name ++ ">", src)
++  | some src, none => .ok (dirOf st.path ++ name, src)
+
+mutant spec-exec-bare
+kind spec
+what tokens behind #else and #endif are ignored (§6.10p1)
+follow Line.bare is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.SpaceOk)
++  ∃ a, l.kind = .named n a ∧ (strict = true → l.SpaceOk)
+
+mutant spec-exec-redefine
+kind spec
+what a macro may be defined again as something else (§6.10.3p2)
+follow control is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-      n ≠ "__VA_ARGS__" → (st.macros n = none ∨ st.macros n = some d) →
++      n ≠ "__VA_ARGS__" → (st.macros n = none ∨ (st.macros n).isSome) →
+
+mutant spec-exec-space
+kind spec
+what a vertical tab may stand between the tokens of a directive (§6.10p5)
+follow Line.spaceOk is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-  .ws ['\x0b'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
++  .ws ['\x0c'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash

@@ -38,7 +38,8 @@ theorem Var.move_cases (ms ns cs : List Ident) (kind : Ident → Option IntKind)
     v.move ms ns cs kind = v ∨
     (∃ q U fs, v.agg = some (.pointer q U) ∧ isFn U = false ∧ v.out = false ∧ v.fn = false ∧
       v.move ms ns cs kind = { v with cnt := some movName, mv := some fs } ∧
-      (fs = [] ∨ ∃ c k, v.cnt = some c ∧ fs = [.lin c 0 none k 0 0])) ∨
+      (fs = [] ∨ (∃ c n, v.cnt = some c ∧ szOf c = some n ∧ fs = [.own n]) ∨
+        ∃ c k, v.cnt = some c ∧ szOf c = none ∧ fs = [.lin c 0 none k 0 0])) ∨
     (v.agg = none ∧ v.move ms ns cs kind = { v with fix := true, ro := false } ∧ (v.ro = false ∨ v.frozen = true)) := by
   unfold Var.move
   split
@@ -47,13 +48,18 @@ theorem Var.move_cases (ms ns cs : List Ident) (kind : Ident → Option IntKind)
     · rename_i hc
       refine .inr (.inl ⟨q, U, _, hl, hc.2.1, hc.2.2.1, hc.2.2.2, rfl, ?_⟩)
       split
+      · rename_i n h
+        obtain ⟨c, h1, h2⟩ := Option.bind_eq_some_iff.1 h
+        exact .inr (.inl ⟨c, n, h1, h2, rfl⟩)
+      rename_i hnz
+      split
       · rename_i c k h
         rw [Option.bind_eq_some_iff] at h
         obtain ⟨c', h1, h2⟩ := h
         rw [Option.map_eq_some_iff] at h2
         obtain ⟨k', -, h3⟩ := h2
         cases h3
-        exact .inr ⟨c, k, h1, rfl⟩
+        exact .inr (.inr ⟨c, k, h1, by simpa [h1] using hnz, rfl⟩)
       · exact .inl rfl
     · exact .inl rfl
   · rename_i hl
@@ -590,7 +596,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
     (hp : ∀ v ∈ vs, v.mv = none ∧ v.adr = none ∧ v.tgt = none)
     (hU : ∀ v ∈ vs, ∀ q U, v.agg = some (.pointer q U) → isFn U = false → okType ctx.dm ctx.tenv depth U = true)
     (hi : ∀ i ∈ ids news, n ≤ i ∧ ∀ a, m.allocs[i]? = some a → a.readOnly = false)
-    (hcf : ∀ v ∈ vs, ∀ c, v.cnt = some c → ∀ w ∈ vs, w.name = c → w.frozen = true ∧ w.val = none ∧ w.init = true) :
+    (hcf : ∀ v ∈ vs, ∀ c, v.cnt = some c → szOf c = none → ∀ w ∈ vs, w.name = c → w.frozen = true ∧ w.val = none ∧ w.init = true) :
     ∃ Θ' : Typing, (∀ i, i ∉ ids news → Θ' i = Θ i) ∧ Θ'.cnt = Θ.cnt ∧ Θ'.op = Θ.op ∧ Θ'.fn = Θ.fn ∧ Θ'.adr = Θ.adr ∧
       Vars ctx.dm ctx.tenv Θ' n m (Scope.placeLin (vs.map (Var.move ms ns cs kind) ++ G)) (news ++ tl) ∧
       MvsOK ctx.dm ctx.tenv Θ' n m (Scope.placeLin (vs.map (Var.move ms ns cs kind) ++ G)) (news ++ tl) ∧
@@ -663,8 +669,13 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
         fun f hf => ?_⟩
       · obtain ⟨_, _, _, h⟩ := a1; exact h
       · rw [← hm] at hf
-        rcases hfs with rfl | ⟨c, k, hc, rfl⟩
+        rcases hfs with rfl | ⟨c, n', hc, hz, rfl⟩ | ⟨c, k, hc, hcz, rfl⟩
         · simp at hf
+        · simp only [List.filterMap_cons, List.filterMap_nil, List.mem_singleton] at hf
+          subst hf
+          have hF := a4 c hc
+          rw [show Θ.cnt c = n' by unfold Typing.cnt; rw [hz]] at hF
+          exact fun i hi => (hF i hi).agree hag
         · simp only [List.filterMap_cons, List.filterMap_nil] at hf
           split at hf
           · cases hf
@@ -681,7 +692,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
               · rw [(hGno hu).2] at b1; cases b1
               · have : idc' = idc := by have := c4.prov; rw [d4] at this; cases this; rfl
                 subst this
-                obtain ⟨e1, e2, e3⟩ := hcf v hvm c hc vc d1 d5
+                obtain ⟨e1, e2, e3⟩ := hcf v hvm c hc hcz vc d1 d5
                 have hag0 := Var.frozen_agg e1
                 have hR := d3.toR hag0
                 rw [e3] at hR

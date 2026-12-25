@@ -87,6 +87,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | ifThen c t =>
       simp only [lstmtOk] at hok
       dsimp only at he
+      refine oneBlockL_ok ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -107,6 +108,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | ifElse c t e =>
       simp only [lstmtOk] at hok
       dsimp only at he
+      refine oneBlockL_ok ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨⟨hkc, hokt⟩, hoke⟩ := hok
@@ -136,6 +138,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | «while» c b =>
       simp only [lstmtOk] at hok
       dsimp only at he
+      refine oneBlockL_ok ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -158,6 +161,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | doWhile b c =>
       simp only [lstmtOk] at hok
       dsimp only at he
+      refine oneBlockL_ok ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -200,20 +204,15 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             rcases lbase_mem hps hy with ⟨k1, rfl⟩ | ⟨q1, rfl⟩ | ⟨u, tag, rfl⟩ | ⟨y, rfl⟩ | ⟨tag, rfl⟩ <;> simp at hy'
           simp only [bind, StateT.bind] at hp
           obtain ⟨⟨out, s3⟩, heq, hp⟩ := bind_ok.1 hp
-          obtain ⟨⟨cc, s4⟩, hcc, hp⟩ := bind_ok.1 hp
-          obtain ⟨⟨cst, s5⟩, hcst, hp⟩ := bind_ok.1 hp
-          obtain ⟨⟨cb, s6⟩, hcb, hp⟩ := bind_ok.1 hp
+          obtain ⟨⟨f, s6⟩, hf, hp⟩ := bind_ok.1 hp
           simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hp
           obtain ⟨rfl, rfl⟩ := hp
-          have heq2 : (do let f ← elabStmt (n + 1) (.for none c st b); pure [f] : E (List Stmt)) s3 =
-              .ok ([.for cc cst cb], s6) := by
-            rw [elabStmt.eq_def]
-            simp only [bind, StateT.bind, Except.bind, Option.mapM_none, pure, StateT.pure,
-              Except.pure] at hcc hcst hcb ⊢
-            simp only [hcc, hcst, hcb]
+          have heq2 : (do let f ← forStmt none c st (elabStmt n b); pure [f] : E (List Stmt)) s3 =
+              .ok ([f], s6) := by
+            simp only [bind, StateT.bind, Except.bind, hf]
             rfl
           have H := itemsC_decl hs hc (σ := σ.enter) (l := 0) (rest := [.stmt 0 (.for none c st b)]) (by rw [lsizeT_enter]; exact hd0) hok
-            (hA env ha) hH htx hb hl heq (q := (do let f ← elabStmt (n + 1) (.for none c st b); pure [f]))
+            (hA env ha) hH htx hb hl heq (q := (do let f ← forStmt none c st (elabStmt n b); pure [f]))
             (fun σ' env' s1 r s2' B' hr ha' hh' htx' hb' hl' hq => by
               simp only [bind, StateT.bind] at hq
               obtain ⟨⟨f, s7⟩, hf, hq⟩ := bind_ok.1 hq
@@ -244,8 +243,8 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       · exact agreeL_blockD hc htx hD (litemsOk_sizes hs (TExt.refl _) k.ty.pos hok)
           (fun ps hl => hag _ ps (ha.fresh hf ps) (benv_new D ps env hn hl))
     | «for» i c st b =>
-      exact forL_ok hs hc hok ha (fun s1 cs s2 hob ha1 hp => ih.1 b s1 cs s2 hob ha1 htx hp)
-        (by rw [elabStmt.eq_def]; exact he)
+      exact oneBlockL_ok ha (fun s cs s' ha he =>
+        forL_ok hs hc hok ha (fun s1 cs s2 hob ha1 hp => ih.1 b s1 cs s2 hob ha1 htx hp) he) he
     | «continue» =>
       dsimp only at he
       simp only [bind, StateT.bind, Except.bind, pure, Except.pure, get, getThe,
@@ -354,6 +353,7 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
       · cases hk0
       rcases hvt : cl.vt with _ | k0 <;> simp only [hvt] at hk0 <;> try cases hk0
       dsimp only at he
+      refine oneBlockL_ok ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind] at he
       obtain ⟨⟨v0, s1⟩, h1, he⟩ := bind_ok.1 he
       obtain ⟨⟨v, s2⟩, h2, he⟩ := bind_ok.1 he

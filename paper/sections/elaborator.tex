@@ -326,7 +326,8 @@ they came from, and such a name was never replaced again. By the text of
 that recur by delaying a name depend on that. A specification written from the
 code, or from the algorithm, would have had the same fault, and the proof would
 have gone through. The one we wrote follows the clauses
-(\lean{docs/planning/14-preprocessor.md}). Writing it showed one more fault,
-before any proof: white space that \texttt{\#} must not show. Macro replacement
-(§6.10.3) is now proved against it (\lean{expandAll_sound}).
+(\lean{docs/planning/14-preprocessor.md}). Writing it showed two more faults,
+before any proof: white space that \texttt{\#} must not show, and character
+constants out of range that \texttt{\#if} took. The whole
+preprocessor is now proved against it (\lean{preprocess_sound}).
 

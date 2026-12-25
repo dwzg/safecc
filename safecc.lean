@@ -121,6 +121,7 @@ import safecc.Compiler.Compile
 import safecc.Front.Regex
 import safecc.Front.Lex
 import safecc.Front.Literal
+import safecc.Front.Tok
 import safecc.Front.PPExpr
 import safecc.Front.Headers
 import safecc.Front.Preprocess
@@ -130,6 +131,18 @@ import safecc.Front.PP.Args
 import safecc.Front.PP.Ops
 import safecc.Front.PP.Unique
 import safecc.Front.PP.Sound
+import safecc.Front.PP.IfSpec
+import safecc.Front.PP.IfVal
+import safecc.Front.PP.IfUnique
+import safecc.Front.PP.If
+import safecc.Front.PP.LineSpec
+import safecc.Front.PP.Lines
+import safecc.Front.PP.LexComplete
+import safecc.Front.PP.ExecSpec
+import safecc.Front.PP.Group
+import safecc.Front.PP.Direct
+import safecc.Front.PP.Exec
+import safecc.Front.PP.ExecUnique
 import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
@@ -217,6 +230,7 @@ import safecc.EndToEnd
 import safecc.EndToEndProgram
 import safecc.EndToEndWide
 import safecc.EndToEndEval
+import safecc.EndToEndFile
 import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Checked128
 import safecc.Front.Fp.Program
@@ -281,6 +295,7 @@ import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
 import safecc.Front.Moves
+import safecc.Front.Sizes
 import safecc.Front.Guard.Rel
 import safecc.Front.Guard.Value
 import safecc.Front.Guard.Sim

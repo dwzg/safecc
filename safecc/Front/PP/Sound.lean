@@ -13,12 +13,6 @@ namespace safecc.Front.PP
 
 /-! ## The definitions -/
 
-/-- A definition of the preprocessor, for the specification. -/
-def _root_.safecc.Front.Macro.def (m : Macro) : Def :=
-  match m.params with
-  | none => .obj (text m.body)
-  | some ps => .fn ps m.variadic (text m.body)
-
 /-- What replacement depends on, for the specification. -/
 def ctx (env : Env) : Ctx where
   macros n := (env.macros.lookup n).map Macro.def
