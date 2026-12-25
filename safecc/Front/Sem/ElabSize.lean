@@ -905,4 +905,65 @@ theorem sizeOk_lsizeT (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
     subst hv
     exact elabICE_litSize hl he
 
+/-- The elaborator folds `sizeof` and `_Alignof` of the types in scope
+(`szTypes`) to their values. -/
+theorem szTypes_agrees {s : Elab.St} (hd : s.dm = dm)
+    (hst : ∀ tg k c, σ.stags tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk σ.tds s.ids) (hte : s.tenv = σ.tags) : SzAgrees dm (szTypes dm σ) s := by
+  refine ⟨fun e z hz => ?_, fun e z hz n v s' he => ?_⟩
+  · unfold szTypes at hz
+    split at hz
+    · obtain ⟨t, -, hz⟩ := Option.bind_eq_some_iff.1 hz
+      exact szVal_inRange hz
+    · obtain ⟨t, -, hz⟩ := Option.bind_eq_some_iff.1 hz
+      exact szVal_inRange hz
+    · cases hz
+  · cases n with
+    | zero => rw [elabExpr] at he; exact absurd he err_ok
+    | succ n =>
+    unfold szTypes at hz
+    split at hz
+    · rename_i tn
+      obtain ⟨t, ht, hz⟩ := Option.bind_eq_some_iff.1 hz
+      rw [elabExpr] at he
+      el_simp at he
+      replace he := bind_ok.1 he
+      obtain ⟨⟨qt, s1⟩, h1, he⟩ := he
+      obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName hst htd ht h1
+      dsimp only at he
+      rw [hqt, elab_sizeOf (by rw [hd, hte]; exact hz)] at he
+      cases he
+      exact ⟨rfl, by rw [hd, szKind_eq]⟩
+    · rename_i tn
+      obtain ⟨t, ht, hz⟩ := Option.bind_eq_some_iff.1 hz
+      rw [elabExpr] at he
+      el_simp at he
+      replace he := bind_ok.1 he
+      obtain ⟨⟨qt, s1⟩, h1, he⟩ := he
+      obtain ⟨rfl, hqt⟩ := elabTypeName_ltyName hst htd ht h1
+      dsimp only at he
+      rw [hqt, elab_alignOf (by rw [hd, hte]; exact hz)] at he
+      cases he
+      exact ⟨rfl, by rw [hd, szKind_eq]⟩
+    · cases hz
+
+/-- The sizes of the array declarators of the members of the fragment
+(`lsizeM`) are those the elaborator gives them. -/
+theorem sizeOk_lsizeM (hs : Sane dm) {s : Elab.St} (hi : IceAgrees dm (PEnv.ofEcs σ.ecs) s)
+    (hst : ∀ tg k c, σ.stags tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk σ.tds s.ids) (hte : s.tenv = σ.tags) : SizeOk (lsizeM dm σ) s := by
+  intro e v n what p s' hv he
+  unfold lsizeM at hv
+  rcases hl : litSize e with _ | y <;> rw [hl] at hv
+  · rw [Option.none_or] at hv
+    obtain ⟨⟨k, x⟩, hx, rfl⟩ := Option.map_eq_some_iff.1 hv
+    obtain ⟨k', x'⟩ := p
+    obtain ⟨h1, -, h2⟩ := elabICE_iceS hs hi htd (szTypes_agrees hi.dm hst htd hte) hx he
+    exact ⟨h1, h2⟩
+  · simp only [Option.some_or, Option.some.injEq] at hv
+    subst hv
+    exact elabICE_litSize hl he
+
 end safecc.Front.Sem
