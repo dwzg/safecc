@@ -674,7 +674,7 @@ suites goals unit run random
 edit safecc/Front/PP/Spec.lean
 -def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "%:%:"
 +def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "##"
-edit safecc/Front/PPExpr.lean
+edit safecc/Front/Tok.lean
 -def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "%:%:"
 +def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "##"
 

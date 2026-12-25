@@ -70,6 +70,10 @@ def rv32 := Target.rv32
 #guard pp rv64 "#if 1 / 0\n#endif\n" = none
 #guard pp rv64 "#if 9223372036854775807 + 1\n#endif\n" = none
 #guard pp rv64 "#if 1 << 64\n#endif\n" = none
+-- a character constant out of the range of its type (§6.4.4.4p9)
+#guard pp rv64 "#if u'\\xfffff'\n#endif\n" = none
+#guard pp rv64 "#if L'\\xfffffffff'\n#endif\n" = none
+#guard pp rv64 "#if u'\\xffff' == 65535 && L'\\xffffffff' == -1\nx\n#endif\n" = some ["x"]
 #guard pp rv64 "#if 18446744073709551616\n#endif\n" = none
 #guard pp rv64 "#if\n#endif\n" = none
 #guard pp rv64 "#if 1 +\n#endif\n" = none

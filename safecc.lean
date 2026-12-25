@@ -121,6 +121,7 @@ import safecc.Compiler.Compile
 import safecc.Front.Regex
 import safecc.Front.Lex
 import safecc.Front.Literal
+import safecc.Front.Tok
 import safecc.Front.PPExpr
 import safecc.Front.Headers
 import safecc.Front.Preprocess
