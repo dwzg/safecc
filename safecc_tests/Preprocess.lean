@@ -77,6 +77,40 @@ def rv32 := Target.rv32
 #guard pp rv64 "#if 18446744073709551616\n#endif\n" = none
 #guard pp rv64 "#if\n#endif\n" = none
 #guard pp rv64 "#if 1 +\n#endif\n" = none
+/-- Whether the text is rejected with a message that has the words `w`. -/
+def says (w src : String) : Bool :=
+  match Id.run (preprocess rv64 (fun p => if p = "a//b.h" then some "" else none) "main.c" src) with
+  | .ok _ => false
+  | .error e => e.contains w
+
+-- §6.10p5: white space between the tokens of a directive; not in a text line, in a
+-- comment, before the `#` or in a skipped group
+#guard says "6.10p5" "#define\x0bA 1\n"
+#guard says "6.10p5" "#if 1 \x0c\n#endif\n"
+#guard says "6.10p5" "#\x0b\n"
+#guard says "6.10p5" "#if 0\n#else\x0b\n#endif\n"
+#guard pp rv64 "\x0c#define A /* \x0b */ 1\n\x0bA\x0c+\n#if 0\n#else_\x0b\n#if\x0bx\n#endif\x0b\n#endif\n" = some ["1", "+"]
+-- §6.10.6p2, §6.10.9p1: the forms after STDC
+#guard says "6.10.6p2" "#pragma STDC FP_CONTRACT\n"
+#guard says "6.10.6p2" "#pragma STDC FENV_ACCESS on\n"
+#guard says "6.10.6p2" "_Pragma(\"STDC X ON\")\n"
+#guard pp rv64 "#pragma STDC CX_LIMITED_RANGE DEFAULT\n#pragma stdc\n#pragma\nx\n" = some ["x"]
+#guard pp rv64 "#define P(x) _Pragma(#x)\nP(STDC FP_CONTRACT OFF) P(a \"b\\n\") x\n" = some ["x"]
+-- §6.4.7p3: the characters of a header name
+#guard says "6.4.7p3" "#include \"a//b.h\"\n"
+#guard says "6.4.7p3" "#include <a/*b*/c.h>\n"
+#guard says "6.4.7p3" "#include <it's's.h>\n"
+#guard says "6.4.7p3" "#include \"a\\b.h\"\n"
+#guard says "6.4.7p3" "#include <>\n"
+-- the limits on nesting are above those of §5.2.4.1p1, and a message
+#guard pp rv64 (String.join (List.replicate 1000 "#if 1\n") ++ "x\n" ++ String.join (List.replicate 1000 "#endif\n")) =
+  some ["x"]
+#guard says "5.2.4.1p1" (String.join (List.replicate 4001 "#if 1\n") ++ String.join (List.replicate 4001 "#endif\n"))
+#guard match Id.run (preprocess rv64 (fun _ => some "#include \"self.h\"\n") "self.h" "#include \"self.h\"\n") with
+  | .ok _ => false
+  | .error e => e.contains "5.2.4.1p1"
+-- there is no `__COUNTER__`
+#guard pp rv64 "__COUNTER__ __INCLUDE_LEVEL__\n" = some ["__COUNTER__", "__INCLUDE_LEVEL__"]
 -- unbalanced conditionals and other directives
 #guard pp rv64 "#if 1\n" = none
 #guard pp rv64 "#endif\n" = none
@@ -147,7 +181,9 @@ def rv32 := Target.rv32
 -- §6.10.2: only white space follows the header name
 #guard pp rv64 "#include <stddef.h> /* c */ // d\n#ifdef NULL\nok\n#endif\n" |>.any (·.contains "ok")
 #guard pp rv64 "#include <stddef.h> /* c */ x\n" = none
-#guard (pp rv64 "#define LT <\n#define H LT stdbool.h>\n#include H\ntrue\n") = some ["1"]
+#guard (pp rv64 "#define H <stdbool.h>\n#include H\ntrue\n") = some ["1"]
+-- a space is a part of a name that replacement makes, as for gcc
+#guard (pp rv64 "#define H < stdbool.h>\n#include H\ntrue\n") = none
 -- §6.10.3p11: a directive in the arguments
 #guard pp rv64 "#define F(x) x\nF(1\n#undef G\n)\n" = none
 -- a macro's name does not reach over a directive to a `(`

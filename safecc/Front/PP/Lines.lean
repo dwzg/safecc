@@ -50,15 +50,81 @@ theorem splice2_eq : ∀ (cs : List Char) (n : Nat),
 
 /-! ## Lines -/
 
-/-- A line of the preprocessor is one of the specification. -/
+/-- A line of the preprocessor is one of the specification. The first token of a line
+has the new-line before it as white space, which is not a part of the line. -/
 def SameLine (s : SLine) (l : Line) : Prop :=
-  s.items.map Prod.fst = l.items ∧ s.next = l.next ∧ ∃ e, flag true s.text = (l.toks.map ft, e)
+  s.items.map Prod.fst = l.items ∧ s.next = l.next ∧ s.text = text (noSpace l.toks) ∧
+    ∀ t ts, l.toks = t :: ts → t.sp = true
 
-/-- The text of some items. -/
-def itemsText (P : List (Item × Nat)) : Text := SLine.text { items := P, next := 0 }
+theorem squeeze_ws (r : Text) : squeeze (.ws :: r) = [] ∨ ∃ r', squeeze (.ws :: r) = .ws :: r' := by
+  simp only [squeeze]
+  split
+  · exact .inl rfl
+  · exact .inr ⟨_, rfl⟩
+  · exact .inr ⟨_, rfl⟩
+
+theorem squeeze_ws_ws (r : Text) : squeeze (.ws :: .ws :: r) = squeeze (.ws :: r) := by
+  rw [show squeeze (.ws :: .ws :: r) = (match squeeze (.ws :: r) with
+    | [] => [] | .ws :: r' => .ws :: r' | e :: r' => .ws :: e :: r') from rfl]
+  rcases squeeze_ws r with h | ⟨r', h⟩ <;> rw [h]
+
+/-- The text of some tokens is any text that reads as them, with white space
+counted once. -/
+theorem squeeze_flag : ∀ {T : Text} {w e : Bool} {ts : List Tok}, flag w T = (ts.map ft, e) →
+    squeeze (if w then .ws :: T else T) = text ts
+  | [], w, e, ts, h => by
+    simp only [flag, Prod.mk.injEq, List.nil_eq, List.map_eq_nil_iff] at h
+    rw [h.1]; cases w <;> rfl
+  | .ws :: r, w, e, ts, h => by
+    have ih := squeeze_flag (T := r) (w := true) h
+    simp only [↓reduceIte] at ih
+    cases w with
+    | false => exact ih
+    | true => simp only [↓reduceIte]; rw [squeeze_ws_ws, ih]
+  | .tok t :: r, w, e, ts, h => by
+    cases ts with
+    | nil => cases h
+    | cons u ts =>
+      simp only [flag, List.map_cons, ft, Prod.mk.injEq, List.cons.injEq, FElt.tok.injEq] at h
+      obtain ⟨⟨⟨rfl, rfl⟩, h1⟩, h2⟩ := h
+      have ih := squeeze_flag (T := r) (w := false) (Prod.ext h1 h2)
+      simp only [Bool.false_eq_true, ↓reduceIte] at ih
+      cases hs : u.sp <;> simp [squeeze, ih, text, hs]
+  | .stop m :: r, w, e, ts, h => by cases ts <;> simp [flag, ft] at h
+  | .pm :: r, w, e, ts, h => by cases ts <;> simp [flag, ft] at h
+  | .paste :: r, w, e, ts, h => by cases ts <;> simp [flag, ft] at h
+
+theorem noLead_text (ts : List Tok) : noLead (text ts) = text (noSpace ts) := by
+  cases ts with
+  | nil => rfl
+  | cons t ts => cases h : t.sp <;> simp [text, noSpace, noLead, h, Tok.pp]
+
+theorem noLead_squeeze_ws (T : Text) : noLead (squeeze (.ws :: T)) = noLead (squeeze T) := by
+  simp only [squeeze]
+  split
+  · rename_i h; rw [h]
+  · rename_i h; rw [h]
+  · rename_i h1 h2; rw [h2]
+    simp only [noLead]
+    split
+    · rename_i h; cases h; exact (h1 rfl).elim
+    · rfl
+
+/-- What tokens and white space the items stand for. -/
+def itemsText (P : List (Item × Nat)) : Text := P.filterMap fun
+  | (.tok k s, n) => some (.tok { kind := k, s := String.ofList s, line := n })
+  | (.ws _, _) => some .ws
+  | (.nl, _) => none
+
+theorem same_text {P : List (Item × Nat)} {n : Nat} {ts : List Tok} {e : Bool}
+    (h : flag true (itemsText P) = (ts.map ft, e)) :
+    SLine.text { items := P, next := n } = text (noSpace ts) := by
+  have := squeeze_flag h
+  simp only [↓reduceIte] at this
+  rw [← noLead_text, ← this, noLead_squeeze_ws]; rfl
 
 theorem itemsText_append (a b : List (Item × Nat)) : itemsText (a ++ b) = itemsText a ++ itemsText b := by
-  simp [itemsText, SLine.text]
+  simp [itemsText]
 
 theorem lexes_nonempty {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ i ∈ is, i.spelling ≠ [] := by
   induction h with
@@ -128,7 +194,10 @@ theorem toLines_sound : ∀ (is : List Item) (N : List (Char × Nat)) (toks : Li
         · exact .inl (last (x := .nl) hl' hr)) rfl (by simp) rfl
       refine ⟨(.nl, n) :: ps, { items := P, next := n + 1 } :: sls, .cons h1 h5, .cons hnl h6, ?_⟩
       rw [toLines, h3, h4]
-      exact .cons ⟨hP, rfl, _, hf⟩ h7
+      exact .cons ⟨hP, rfl, same_text hf, fun t ts ht => by
+        rw [show toks.reverse = t :: ts from ht] at hf
+        obtain ⟨k, R, -, h, -⟩ := flag_tok hf
+        simpa using h⟩ h7
     | ws s =>
       have hr : rest ≠ [] := by rintro rfl; simp at hl'
       obtain ⟨ps, sls, h5, h6, h7⟩ := toLines_sound rest N' toks (.ws s :: its) true (P ++ [(.ws s, n)]) h2 hne'
@@ -137,7 +206,7 @@ theorem toLines_sound : ∀ (is : List Item) (N : List (Char × Nat)) (toks : Li
           rcases List.mem_append.1 hi with hi | hi
           · exact hnl i hi
           · rw [List.mem_singleton.1 hi]; simp) (by
-          rw [itemsText_append, flag_append, hf]; simp [itemsText, SLine.text, flag])
+          rw [itemsText_append, flag_append, hf]; simp [itemsText, flag])
       refine ⟨(.ws s, n) :: ps, sls, .cons h1 h5, by simpa using h6, ?_⟩
       rw [toLines, h4]; exact h7
     | tok k s =>
@@ -151,7 +220,7 @@ theorem toLines_sound : ∀ (is : List Item) (N : List (Char × Nat)) (toks : Li
           · exact hnl i hi
           · rw [List.mem_singleton.1 hi]; simp) (by
           rw [itemsText_append, flag_append, hf]
-          simp [itemsText, SLine.text, flag, ft, Tok.pp])
+          simp [itemsText, flag, ft, Tok.pp])
       refine ⟨(.tok k s, n) :: ps, sls, .cons h1 h5, by simpa using h6, ?_⟩
       rw [toLines, h4, h3]; exact h7
 

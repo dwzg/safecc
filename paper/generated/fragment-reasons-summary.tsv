@@ -29,7 +29,7 @@ file:volatile	1	1	0
 fundef:declarator	1	1	0
 fundef:old-style	1	1	0
 elab	241	0	0
-parse	7	0	0
+parse	12	0	0
 decl:object-type	1	0	0
 expr:cast-type-name	1	0	0
 fundef:no-prototype	1	0	0

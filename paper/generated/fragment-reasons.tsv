@@ -239,6 +239,11 @@ tests/Run/reject/param_twice_nested.c	elab	elab	0	line 2: 'a' is declared twice 
 tests/Run/reject/param_twice_pointer.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: file:prototype line 2
 tests/Run/reject/param_twice_proto.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: file:prototype line 2
 tests/Run/reject/param_twice.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: fun:param-names line 2
+tests/Run/reject/pp_form_feed.c	parse	parse	0	preprocess: #if: a vertical tab or form feed (C17 6.10p5)
+tests/Run/reject/pp_header_name.c	parse	parse	0	preprocess: a header name is empty or has ', \, ", // or /* in it (undefined, C17 6.4.7p3)
+tests/Run/reject/pp_pragma_operator.c	parse	parse	0	preprocess: _Pragma with STDC in no form of C17 6.10.6p2
+tests/Run/reject/pp_pragma_stdc.c	parse	parse	0	preprocess: #pragma STDC in no form of C17 6.10.6p2
+tests/Run/reject/pp_vertical_tab.c	parse	parse	0	preprocess: #define: a vertical tab or form feed (C17 6.10p5)
 tests/Run/reject/pragma_operand.c	parse	parse	0	preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)
 tests/Run/reject/ptr_add.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and int * | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/ptr_cmp.c	elab	elab	0	line 2: in function 'main': comparison of a pointer and an integer | lunit0: expr:binary-operand-types line 2

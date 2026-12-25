@@ -34,9 +34,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        universal character names.
    - *Errors.* A source file that does not end in a new-line, an unmatched
      quote (§6.4p3) and an unterminated comment are reported.
-2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested;
-   macro replacement, the condition of `#if` and the line numbers are proved,
-   the directives are not.
+2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested and
+   proved: the tokens are those that §6.10 gives (`preprocess_sound`, against the
+   specification `safecc/Front/PP/ExecSpec.lean`), and no others (`phase4_unique`).
+   See `14-preprocessor.md`.
    - *Directives.* `#define` and `#undef` (object-like and function-like
      macros, `#` and `##`); `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
      and `#endif`, with the constant expressions of §6.10.1
@@ -68,8 +69,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`07-safe-profile.md`), and for safecc it declares nothing;
      `include/safecc.h` makes the keyword a macro that expands to
      nothing for another compiler.
-   - *Header names* (§6.4.7) are read from the spelling of the tokens
-     after `#include`, or from their replacement (§6.10.2p4).
+   - *Header names* (§6.4.7) are read from the characters
+     after `#include`, or from the replacement of the tokens (§6.10.2p4).
+   - *Rejected beyond the constraints:* what is undefined, also where gcc or clang
+     take it: a header name with `\`, `'`, `//` or `/*` (§6.4.7p3), `#pragma STDC` with
+     another form than the three of §6.10.6p2, and a quote without its partner in a
+     skipped group (§6.4p3). `14-preprocessor.md` has the list.
+   - *Limits.* 200 nested includes and 4,000 nested groups (§5.2.4.1p1).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has
      the examples of §6.10.3.5, and `scripts/difftest-random.sh` that they are
@@ -86,9 +92,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Conditions.* The expression is parsed by the grammar of §6.5 and
      evaluated with the arithmetic of the program; `condValue_sound` proves the
      value to be that of §6.10.1p4.
-   - *To prove.* The directives and `#include`, by the steps of
-     `14-preprocessor.md`. Replacement ends because it
-     runs on fuel; that the fuel suffices is not proved.
+   - *Trusted.* The headers, the predefined macros and the reserved names are in
+     the specification as the functions that the preprocessor uses.
+   - *To prove.* That what is rejected has no meaning (phases 1 to 3:
+     `fileLines_none`). Replacement ends because it runs on fuel; that the fuel
+     suffices is not proved.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
    - *Phase 5.* The characters and escape sequences of character
      constants and string literals become values (§6.4.4.4, §6.4.5). A
