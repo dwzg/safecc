@@ -422,6 +422,7 @@ tests/Run/safe/recursive/mutual.c	inside	inside	0
 tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0	
 tests/Run/safe/recursive/pointer_sort.c	inside	inside	0	
 tests/Run/safe/recursive/recursion.c	inside	inside	0	
+tests/Run/safe/recursive/size_down.c	inside	inside	0	
 tests/Run/safe/reject/array_loop_counter.c	inside	inside	0	
 tests/Run/safe/reject/array_loop_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_partial.c	inside	inside	0	
@@ -475,6 +476,10 @@ tests/Run/safe/reject/pointer_subscript.c	inside	inside	0
 tests/Run/safe/reject/pointer_to_pointer.c	inside	inside	0	
 tests/Run/safe/reject/pointer_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/pointer_volatile.c	inside	inside	0	
+tests/Run/safe/reject/size_differs.c	inside	inside	0	
+tests/Run/safe/reject/size_pointer.c	inside	inside	0	
+tests/Run/safe/reject/size_recursion.c	inside	inside	0	
+tests/Run/safe/reject/size_static.c	inside	inside	0	
 tests/Run/safe/reject/string.c	inside	inside	0	
 tests/Run/safe/reject/struct_partial.c	inside	inside	0	
 tests/Run/safe/reject/struct_path.c	inside	inside	0	
@@ -503,6 +508,8 @@ tests/Run/safe/reject/volatile.c	inside	inside	0
 tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
 tests/Run/safe/returned_pointers.c	inside	inside	0	
 tests/Run/safe/rv64/array64.c	inside	inside	0	
+tests/Run/safe/size_calls.c	inside	inside	0	
+tests/Run/safe/size_static.c	lunit	fundef:return-or-param-type	6	static int last
 tests/Run/safe/sort.c	inside	inside	0	
 tests/Run/safe/state_machine.c	inside	inside	0	
 tests/Run/safe/static_pointer_objects.c	inside	inside	0	
@@ -555,6 +562,8 @@ tests/Run/safe/trap/move_tail.c	inside	inside	0
 tests/Run/safe/trap/null_deref.c	inside	inside	0	
 tests/Run/safe/trap/overflow_in_call.c	inside	inside	0	
 tests/Run/safe/trap/shift.c	inside	inside	0	
+tests/Run/safe/trap/size_index.c	inside	inside	0	
+tests/Run/safe/trap/size_negative.c	inside	inside	0	
 tests/Run/safe/trap/struct_index.c	inside	inside	0	
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	

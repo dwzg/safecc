@@ -14,7 +14,8 @@ stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
-Stage 38, pointers in objects, is a design, and stage 39 compares ways to find counts.
+Stage 38, pointers in objects, is a design, and stage 39 finds the constant numbers of elements that
+calls pass.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -2075,7 +2076,7 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 2. automatic structures with pointers, pointers to pointers, static parameters (`avl`, `bank`, `2/19_pid_motor`);
 3. pointers to functions in constant tables (`vending`).
 
-## Counts for pointer parameters (stage 39, before the design)
+## Counts for pointer parameters (stage 39)
 
 Three ways to know how many elements a parameter without `__counted_by` points to.
 From here on the 80 programs of `tests/Heldout` and `tests/Heldout2` guide the work on the
@@ -2151,6 +2152,185 @@ the real programs would not have; so they may come in too. No program of the pro
 idea than guesses, for the reason that makes them good: the size comes from the one who knows it. But 242 of the 292 sizes that they would carry are constants,
 and those need no parameter, no second memory and no new simulation. (a) is worth its 4000 lines only for the other 50 parameters, and should wait until
 they stand in the way of programs. (b) should not be built for its own sake: at most a hint of `--profile` for the parameters that (c) leaves.
+
+### Step 1: constant sizes from the callers
+
+    static int sum(const int *p) { ... p[i] ... }       static int at(const int a[static 4], int i);
+    int a[6]; ... sum(a) ... sum(b.v)
+
+**The count.** A parameter with a constant number of elements is one with a count whose name is a number,
+`(p, ".sz.6")` in `FunDef.counts` (`szName`, `szOf`; no identifier of C starts with a dot). In the ghost
+state the count of a name was the value of the parameter of that name; for these names it is the
+number (`Typing.cnt`). So the rules and the proof of stage 11 hold for them, with these additions: an index
+is checked against the constant as that of an array is (`Scope.sized`), also where it has a side effect,
+`p[k++]`; `p` starts with the fact `base p N` (stage 35), or, if the function moves it, with `own N`; and an
+argument has to have `N` elements, as for a constant count before (`Bound.lit`).
+
+**The search** (`Front.Sizes.find`) runs if the program is not in the profile without it. For each parameter that is indexed or
+moved, or goes to one that is, it takes the numbers that the calls show: the length of an array, of a
+row or of a member, less a constant offset; 1 for the address of one object; that of a parameter that the
+caller passes on. **It only proposes.** The numbers go into the program, and `Safe.check` asks for the elements at every
+call, as for a declared count. If the search were wrong, the program would be rejected.
+
+**Recursion.** A call in which a function passes on its own parameter unchanged says nothing in the search, so a
+parameter that only such calls reach has no number. In the check, each call is checked with what the *caller's* parameter is known to
+have; the proof is by induction on the calls that are running, and starts with one from outside. Where a
+recursion passes `p + 1`, no constant holds and there is none.
+
+**Functions whose address is taken are left alone**, whatever the others of their type do: a call through a pointer
+passes no number, and `chkFnArg` rejects the address of a function with a count. With `static`
+such a function is therefore outside.
+
+**Different constants.** If the calls show different numbers, all of them have the elements up to the smallest, `n`. That is used for
+constant indices below `n`, which need no check, and for passing the parameter on. **It is not used for an index that varies**: a check against the
+smallest would end a valid program that reads further in the call with the larger array, so
+the program is rejected instead (`reject/size_differs.c`). The same holds where the calls pass `a + 1`: `p[-1]` would have a meaning.
+
+**`static`** in the brackets is an annotation: the number is a condition on every call, also where the function does not
+read so far (`reject/size_static.c`). Its size is evaluated as that of an array at that place (`staticSizes`); one that
+cannot be is an error. As with `__counted_by`, an index that varies is checked against the number that is written, though C lets the array be larger.
+
+**Which checks are sure.** None is, so far, in the sense of stage 32, so a program that needs one is "checked". In
+the 80 programs the search finds 221 parameters, 150 with one number at all calls, and at **127** of these every call passes a whole object of one
+dimension, or such a parameter: there a check that fires means that the program reads outside the object, which has no meaning in the surface semantics either. To prove it, the
+simulation has to know at the check where the call pointed `p`, and that nothing has changed `p` since. It knows
+the types of the objects of a function, but not their values. That would be an invariant of its own, about 400 to 600 lines. No check is needed for a constant
+index.
+
+**The programs.** With step 1, `fft` is in the profile on both targets (status 124, as with gcc). 5 of 80 on RV64, 4 on RV32. The first reason
+of the others is that of the table of stage 38, but for these, which get further:
+
+| program | now outside because of |
+|---|---|
+| `hull` | subscript of `poly`, passed arrays of different sizes (`twice_area`) |
+| `life` | `pattern` moves over strings of different lengths (`stamp`) |
+| `lu` | address of an unassigned array passed (`lu_solve`) |
+| `2/16_hull_geometry` | object of type `struct {...}` with a pointer (`convex_hull`) |
+| `2/17_fft_spectrum` | address of an unassigned array passed (`find_peaks`) |
+| `2/23_calendar_dates` | address of an unassigned array passed (`expand`) |
+
+### Step 2: what a function has to fill
+
+The prototype above took every array as assigned, and so did not say how many programs a rule for functions that fill an array would bring. Reading
+the functions says it, and the answer is **one**:
+
+| program | what the function does |
+|---|---|
+| `lu` | assigns all of `x[0]` to `x[N-1]` in a loop up to the constant: following the loop suffices |
+| `2/17_fft_spectrum` | writes the peaks it finds and returns how many; the caller reads those |
+| `2/23_calendar_dates` | the same with dates |
+| `hull` | the same with points |
+| `2/32_bignum_rsa` | assigns `*q` and `*r` only if they are not null, `if (r) *r = rem;` |
+| `2/36_kalman_tracker`, `2/38_elevator_sim` | assign `*out` only if they succeed, and the caller tests what they return |
+
+So three idioms are asked for beside the loop: **the first `k` elements** are assigned, where `k` is what the function returns or an
+integer object, `out[n++] = v;` and `for (i = 0; i < n; i++) out[i]`; **assigned if not null**; and **assigned if the
+result is not 0**. The first is a relation between an array and an integer, like `lin` for pointers, with a check `i < k` where an
+element is read (the design below puts in none); and it is also what `raster` needs for its stack. The other two are flags on an out-parameter.
+
+Tests of step 1: `size_calls.c`, `size_static.c`, `recursive/size_down.c`, `trap/size_index.c`, `trap/size_negative.c`, `reject/size_*.c` in `tests/Run/safe`;
+functions without counts in `gen_safe_moves.py`.
+
+### Step 2, the design: the first `k` elements are assigned
+
+    while (...) if (...) out[n++] = v;  return n;        n = f(a);  for (i = 0; i < n; i++) ... a[i] ...
+
+**The relation.** The check keeps, at each point of a function, inequalities `x + c <= y` between
+integer objects of the function that no pointer points to (`Var.hidden`), constants, and one number for each
+automatic array or filled parameter `a`, and each integer object `o` of its elements: `len(a.o)`. It means: *the elements of `a` with
+an index below it are assigned in their part `o`*. In the invariant `len` is not computed: there are numbers that satisfy
+all the inequalities and for which this holds. So a structure whose members are assigned one after the other
+(`s[n].x = 1; s[n].y = 2; n++;`) needs no rule of its own.
+
+**"At least", everywhere, and no new check.** C17 does not support a check `i < k` before a read, not even where
+the assigned elements are exactly the first `k`. The value of an unassigned element is indeterminate, that is an *unspecified value* or a trap
+representation (3.19.2), and the integer types of this ABI but `_Bool` have no trap representation. 6.3.2.1p2 makes the read undefined only for an object that could have been
+declared `register`, and an element of an array that is subscripted is none. That it is undefined here is the choice of
+`03-semantics.md` (item 5), stricter than C17. So the check could end a program that C gives a meaning. The step puts in **no check**: `i < k` has to follow from the
+inequalities, or the program is rejected. Then "at least the first `k`" is enough in each rule:
+
+| rule | what it does | needs |
+|---|---|---|
+| `a[i].o = v` | if `i <= len(a.o)` is known, then `i + 1 <= len(a.o)`; otherwise nothing | at least |
+| a store beyond `k` | nothing is learned, nothing is lost: an assigned element stays assigned | at least |
+| `k++`, `k--`, `k = 0` | `k` is replaced in the inequalities; `len` stays, so after `x = s[--sp].x` also `s[sp].y` may be read (`raster`) | at least |
+| read of `a[i].o` | `i + 1 <= len(a.o)` has to be known; `0 <= i < N` is the check of the subscript, as before | at least |
+| two paths meet | the inequalities both have, with the weaker constant | at least |
+| a loop | an invariant, found by iterating and then checked once, at the start of the body *behind* the condition: `for (i = 0, j = n - 1; i < n; j = i++)` has `0 <= j` only there | at least |
+| declaration reached again | `len` is 0 again | - |
+| a check `i < k` put in | not done; it would need "exactly" and a rule of C that is not there | exactly |
+
+**Forms of `k`.** There is no special object `k`; each integer that the inequalities speak of can be one.
+
+| `k` | taken | in the 80 programs |
+|---|---|---|
+| a local integer object or parameter, address not taken, any integer type but `_Bool` | yes | `raster`, `hull`, `2/17`, `2/23` |
+| the value a function returns | yes: at each `return e`, `e <= len(p.o)` | `hull`, `2/17`, `2/23` |
+| a constant | yes | `lu` |
+| `int *n` | no: `n` would be an object that a pointer points to | one, and its array is reached through `uint8_t **` (`2/28`) |
+| a member, `b->buf[b->n++]` | no: it says something about a *type*, that each function which gets a `b` may assume and has to keep | some 20 programs, all outside now for the types of their objects |
+| a member of a returned structure, `h.n` | no, it needs stage 38 | `2/16` |
+
+An unsigned object wraps: `n - 1` has a value here only if `1 <= n` is known, and `n + 1` only if something bounds `n`. For signed ones overflow is undefined, and trapped.
+
+**Calls.** A parameter `p` of a function gets one of three descriptions. The function is checked with it, so a recursion does not justify itself but by
+induction on the running calls, as in step 1:
+
+- *fills*: at each `return`, `N <= len(p.o)` for the `N` of step 1. After the call the array is assigned. This is an out-parameter that is an array.
+- *fills the first r*: at each `return e`, `e <= len(p.o)`. After `n = f(a)`, `n <= len(a.o)`.
+- *reads the first n*, for a parameter `n`: the function is checked with `n <= len(p.o)`, and every index of `p` has to be proved to be in `0..n-1`. The call has to
+  show `n <= len(a.o)`. Unlike a count found by name (b), this puts in no check and ends no program: the name only says where to look.
+
+What the caller has to know of the result `r`: **nothing**. If `r` is negative, "the elements below `r`" is empty. That `r <= N` follows from the
+relation: the elements exist, since they were assigned. And each `a[i]` in the caller has its check `0 <= i < N` anyway, which is sure for an array of one dimension.
+(`return 3` from a function that assigned one element is rejected at the `return`.)
+
+**`lu` is the special case `k = N`.** At the end of `for (i = 0; i < N; i++) x[i] = ...` the inequalities have `N <= i` and `i <= len(x)`, so
+`N <= len(x)`. No second mechanism for `x`, `perm` and `col`. But `lu` also fills a matrix, `dst[i][j]` in two loops (`copy`), and that is an addition: `len` counts the complete rows, and a second number the elements of row `i`;
+where `i` changes and the row is complete, `len` grows by one.
+
+**The programs.** This time a prototype follows the assigned elements: 550 lines outside the repository, not proved, with the rules above, on
+the core programs. Only arrays and parameters it can show to be assigned are then given to the check of today as such; nothing is taken as assigned. Eleven small programs that read
+one element too many, return too large a number, leave a gap or skip a member are all rejected. **9 of the 80 are in the profile on RV64, 8 on RV32** (now 5 and 4); no program was compiled and run with it:
+
+| program | after the step |
+|---|---|
+| `lu`, `2/17_fft_spectrum`, `2/23_calendar_dates` | **in the profile**, on both targets |
+| `hull` | **in the profile**, on both; needs *reads the first n* (`twice_area(hull, n)`, `twice_area(arrow, 4)`), the three above do not |
+| `fft`, `grid_path`, `orbit`, `pid` | in the profile, as before |
+| `2/20_othello_ai` | in the profile on RV64, as before |
+| `raster` | the stack passes; now `bool *open = dy < 0 ? &above : &below` (`flood`) |
+
+The other 70 have the first reason they had after step 1: those of the table of stage 38, with the changes under step 1. For `2/26_btree_index` that is known
+without *reads the first n* only, since the prototype did not end in 50 minutes with it. These are first reasons; what is behind them the prototype does not say.
+
+**Assigned if the pointer is not null**, for later. `if (r) *r = rem;`, and calls with `0` or `&x`. An out-parameter may be null today, and the function has to assign it on every path where it is used.
+What is missing is the path on which it is null: there the object need not be assigned. The condition `r != 0` would mark the pointee as assigned on its other branch, and a call with `&x` gets the
+object as assigned, since `&x` is not null. This is a rule for `Scope.meet` and conditions, without inequalities (`2/32_bignum_rsa`).
+
+**Assigned if the result is not 0**, for later. `if (!invert(&m, &w)) return;`. The function is described by: at each `return e`, `e` is the constant 0 or `*out` is assigned. The caller knows it only on the branch
+where the result is not 0, so the scope needs a fact "if `v` is not 0, `x` is assigned" for the object `v` that holds the result, or the call has to be the condition itself (`2/36_kalman_tracker`, `2/38_elevator_sim`).
+
+**Sure checks.** The step puts in none, so none has to be proved sure. The four new programs would be "checked", for the size checks of step 1.
+The 400 to 600 lines for the 127 parameters share little with it. Their invariant is one of the *simulation* (`Front.Guard.Sim`): the object `p` still holds the pointer that the call gave it, when the check fires. The inequalities are part of the invariant of the
+*check* (`Safe.Good`), about the program with checks alone, and they say nothing about pointers. In common is only that an object no pointer points to keeps its value in a call; `Safe.Still` has that for `Good`, and the
+simulation would need its own. So it does not have to come first. The inequalities do help in another way: in the 8 programs of this table with checks of subscripts or without any, 111 checks are put in, and for 45 of them `0 <= i < N` follows from the inequalities (21 of 22 in
+`lu`). Such a check could be left out, which is faster and leaves nothing to be sure of. That needs a rule in the comparison, and is not part of the step.
+
+**Cost.** 3500 to 5000 lines, in three commits that are each complete:
+
+| | lines | brings |
+|---|---|---|
+| inequalities (add, forget, shift, meet, widen), sound for any numbers | 300 to 400 | |
+| in the check: values of indices, conditions, stores, loops; the invariant through the rules of the profile | 1700 to 2400 | `raster` gets further |
+| *fills* and *fills the first r*, with the search for them, and rows | 900 to 1300 | `lu`, `2/17`, `2/23` |
+| *reads the first n* | 400 to 600 | `hull` |
+| tests, and a generator with arrays filled in part | 250 to 350 | |
+
+The second row is the uncertain one. Stage 35 also added facts that every rule has to keep, and took 11000 lines, though most of them for the pointers. Its frame lemmas (`SameMv`, `Still`,
+`Fact.write`) are there and can be used. Finding the invariant in the check itself costs time for nested loops, as each level runs the body several times;
+the prototype keeps the invariants of inner loops, and still takes 1 to 3 seconds for `lu` and `2/17`, and does not end
+for `2/26`. So the search needs a bound, after which the check goes on without the relation.
 
 ## The proof
 

@@ -103,7 +103,8 @@ repository has:
   array or another counted pointer with a count that is checked where
   it is not known, or the pointer moved on by a constant for the
   elements that are left, as in `sum(p + 1, n - 1)` and, for an array,
-  `sum(a + 1, 3)` or `sum(&a[4], 0)`), and pointers that move through an array that
+  `sum(a + 1, 3)` or `sum(&a[4], 0)`), and arrays passed without a count where every call shows
+  the same number of elements or the parameter is declared with it (`T a[static 4]`), and pointers that move through an array that
   the function names or through the elements of a counted parameter
   (`for (p = a; p != a + n; p++)`, `while (n--) *d++ = *s++`, `f(p + i, n - i)`, `return p - s`:
   a pointer may be one past the last element, C17 6.5.6p8, be compared by `<` and

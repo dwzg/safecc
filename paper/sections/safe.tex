@@ -27,14 +27,27 @@ has the stages in which it grew.
 
 \paragraph{How far it is from ordinary C.} Very far still. Of the \heldBothAll{}
 held-out programs (\cref{sec:fragment}), written without knowledge of the
-profile, \heldSafe{} are in it, though all but a few are defined and compile. The
-programs of \lean{tests/Run/safe} were written for the profile and say nothing on
-this. When the number was first measured, on 2026-12-25, it was 2. The agent then
-went through all of them. In at least 67, a function indexes or moves a pointer
-parameter and nothing says how many elements it has; \lean{__counted_by} would,
-but a programmer has to write it. In 52, objects have pointers in them, as in
-lists, trees and tables of strings, and 48 of these need something else as well.
-Arrays that a function fills for its caller come next. These programs now guide the
+profile, \heldSafe{} are in it on RV64 and 4 on RV32, though all but a few are
+defined and compile. The programs of \lean{tests/Run/safe} were written for the
+profile and say nothing on this. When the number was first measured, on 2026-12-25,
+it was 2. The agent then went through all of them. In at least 67, a function indexes
+or moves a pointer parameter and nothing says how many elements it has. In 52,
+objects have pointers in them, as in lists, trees and tables of strings, and 48 of
+these need something else as well. Arrays that a function fills for its caller come
+next.
+
+For the first of these gaps the compiler now looks at the calls. In the 80 programs it
+finds a constant number of elements for 221 parameters, the same one at all calls for
+150 of them. No theorem rests on this search: the number becomes a condition that the
+check confirms at every call, and an index that varies is checked against it at run
+time, if all calls agree on it. This brought one more program. At 127 of the 221
+parameters every call passes a whole array of one dimension, or such a parameter, so
+that a check that fires means a program without a meaning. That is an argument and not
+a theorem: the comparison described below does not know at the check where the call
+pointed the parameter, so it counts none of these checks as harmless, and a program that has
+one has only the weaker theorem, that it exits with its value or with status 134.
+
+These programs now guide the
 work on the profile (\lean{docs/planning/07-safe-profile.md} has the table), so for
 the profile they are no longer held out, and a higher number later will say what was
 aimed at. A user of the profile writes for it, as one writes for MISRA~C.
@@ -89,7 +102,7 @@ initialization inside the hypothesis on the source run, and
 pointers. The theorems from the source above are about the elaboration
 \emph{without} them. What one would like to have for the program with them is: if
 \lean{main} returns $v$ in the surface semantics, the executable exits with $v$.
-This is false, for three reasons:
+This is false, for four reasons:
 \begin{itemize}
 \item For a plain pointer parameter the profile does not take a pointer one past
   the end of an array, and checks that: \lean{f(&a[4])} for \lean{int a[4]} is
@@ -99,6 +112,9 @@ This is false, for three reasons:
   \lean{int m[2][3]}, and it computes \lean{&p->b} for a null \lean{p}.
 \item \lean{__counted_by(n)} is no part of C, and the semantics ignores it, so
   that the check of an \lean{n} that is too small can stop a valid program.
+\item \lean{int p[static 4]} promises at least four elements (§6.7.6.3p7), and the
+  profile checks a varying index against exactly four. So \lean{p[i]} with \lean{i} equal to
+  4 ends with status 134, also where the call passed a longer array.
 \end{itemize}
 \lean{Safe.driver_compileSafe_src} says what holds: if \lean{main} returns $v$ in
 the surface semantics, then the process does not fail and does not run forever,

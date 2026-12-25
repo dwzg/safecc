@@ -831,6 +831,13 @@ theorem ParOK.of_eq {dm : DataModel} {tenv : TypeEnv} {Θ Θ' : Typing} {n : Nat
     · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h ⊢
       exact h.of_eq hm hΘ
 
+/-- `K` is the value of the count `c` in a call: the constant it is (`szOf`), or the argument
+for it converted to the type of its parameter (§6.5.2.2p7). -/
+def CntVal (dm : DataModel) (params : List (Ident × CType)) (args : List Value) (c : Ident) (K : Int) : Prop :=
+  match szOf c with
+  | some n => K = n
+  | none => ∃ kc k y, ((c, CType.int kc), Value.int k y) ∈ params.zip args ∧ K = dm.convert kc y
+
 /-- What `__counted_by` asks of the arguments of a call (`counts`: each
 pointer with its count): the argument for the pointer points to the first
 of as many objects of the type the parameter points to as the count is,
@@ -840,10 +847,10 @@ def CntPre (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m : Mem)
     (params : List (Ident × CType)) (counts : List (Ident × Ident)) (args : List Value) : Prop :=
   ∀ a c q U qv, counts.lookup a = some c → isFn U = false →
     ((a, CType.pointer q U), Value.ptr qv) ∈ params.zip args →
-    ∃ kc k y s al, ((c, CType.int kc), Value.int k y) ∈ params.zip args ∧
+    ∃ K s al, CntVal dm params args c K ∧
       sizeAlign dm tenv U = some (s, al) ∧ qv.addr % al = 0 ∧
       (qv = Pointer.null ∨ InObj dm tenv Θ n m qv) ∧
-      ∀ i : Nat, (i : Int) < dm.convert kc y →
+      ∀ i : Nat, (i : Int) < K →
         Pointee dm tenv Θ n m U q.const ⟨qv.prov, qv.addr + i * s⟩
 
 theorem CntPre.of_eq {dm : DataModel} {tenv : TypeEnv} {Θ Θ' : Typing} {n : Nat} {m m' : Mem}
@@ -852,8 +859,8 @@ theorem CntPre.of_eq {dm : DataModel} {tenv : TypeEnv} {Θ Θ' : Typing} {n : Na
     (hm : ∀ j, j < n → m'.allocs[j]? = m.allocs[j]?) (hΘ : ∀ i, i < n → Θ' i = Θ i) :
     CntPre dm tenv Θ' n m' params cs args := by
   intro a c q U qv hc hU hmem
-  obtain ⟨kc, k, y, s, al, h1, h2, ha, hvd, h3⟩ := h a c q U qv hc hU hmem
-  exact ⟨kc, k, y, s, al, h1, h2, ha, hvd.imp_right fun h =>
+  obtain ⟨K, s, al, h1, h2, ha, hvd, h3⟩ := h a c q U qv hc hU hmem
+  exact ⟨K, s, al, h1, h2, ha, hvd.imp_right fun h =>
     (h.pres fun j hj => Pres.of_eq (hm j hj)).agree (.of_eq hΘ), fun i hi =>
     ((h3 i hi).pres fun j hj => Pres.of_eq (hm j hj)).retype hΘ⟩
 
@@ -1047,12 +1054,11 @@ objects as that integer converted to the type of the count
 (§6.5.2.2p7). -/
 def CntArgs (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m : Mem)
     (params : List (Ident × CType)) (counts : List (Ident × Ident)) (args : List Value) : Prop :=
-  ∀ a c q U qv kc k y, counts.lookup a = some c → isFn U = false →
-    ((a, CType.pointer q U), Value.ptr qv) ∈ params.zip args →
-    ((c, CType.int kc), Value.int k y) ∈ params.zip args →
+  ∀ a c q U qv K, counts.lookup a = some c → isFn U = false →
+    ((a, CType.pointer q U), Value.ptr qv) ∈ params.zip args → CntVal dm params args c K →
     ∃ s al, sizeAlign dm tenv U = some (s, al) ∧ qv.addr % al = 0 ∧
       (qv = Pointer.null ∨ InObj dm tenv Θ n m qv) ∧
-      ∀ i : Nat, (i : Int) < dm.convert kc y →
+      ∀ i : Nat, (i : Int) < K →
         Pointee dm tenv Θ n m U q.const ⟨qv.prov, qv.addr + i * s⟩
 
 /-- In a function the check accepts, each count is a parameter of an
@@ -1071,6 +1077,13 @@ theorem CntArgs.pre {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m
   have hall := List.all_eq_true.1 hco (a, c) hm
   simp only [Bool.and_eq_true] at hall
   obtain ⟨-, h2⟩ := hall
+  cases hz : szOf c with
+  | some n =>
+    have hv : CntVal dm params args c n := by unfold CntVal; rw [hz]
+    obtain ⟨s, al, h3⟩ := h a c q U qv n hc hU hmem hv
+    exact ⟨n, s, al, hv, h3⟩
+  | none =>
+  simp only [hz, Option.isSome_none, Bool.false_or] at h2
   split at h2
   · rename_i w hw
     have hwm := List.mem_of_find?_eq_some hw
@@ -1096,8 +1109,10 @@ theorem CntArgs.pre {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m
         · obtain ⟨_, _, _, he, -⟩ := hv
           cases he
         · exact hv
-    obtain ⟨s, al, hsz, hal, hvd, hall⟩ := h a x q U qv kc k y' hc hU hmem hy
-    exact ⟨kc, k, y', s, al, hy, hsz, hal, hvd, hall⟩
+    have hv : CntVal dm params args x (dm.convert kc y') := by
+      unfold CntVal; rw [hz]; exact ⟨kc, k, y', hy, rfl⟩
+    obtain ⟨s, al, h3⟩ := h a x q U qv _ hc hU hmem hv
+    exact ⟨_, s, al, hv, h3⟩
   · cases h2
 
 theorem Var.count_adr (cs : List (Ident × Ident)) (v : Var) : (Var.count cs v).adr = v.adr := by
@@ -1225,9 +1240,9 @@ theorem Vars.remap {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
     ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env → (∀ v ∈ Γ, (f v).tgt = none ∧ v.adr = none ∧ (f v).adr = none) →
     (∀ i ∈ ids env, n ≤ i) →
     (∀ v x p id, (v, (x, p)) ∈ Γ.zip env → Slot dm tenv Θ n m v id p →
-      ∀ Θ' : Typing, Θ'.cnt = C → Θ'.op = O → Θ'.fn = F → (∀ i, i < n → Θ' i = Θ i) →
+      ∀ Θ' : Typing, Θ'.cnt0 = C → Θ'.op = O → Θ'.fn = F → (∀ i, i < n → Θ' i = Θ i) →
       Θ' id = (f v).gty → Slot dm tenv Θ' n m (f v) id p) →
-    ∃ Θ' : Typing, Θ'.cnt = C ∧ Θ'.op = O ∧ Θ'.fn = F ∧ Θ'.adr = none ∧ (∀ i, i ∉ ids env → Θ' i = Θ i) ∧
+    ∃ Θ' : Typing, Θ'.cnt0 = C ∧ Θ'.op = O ∧ Θ'.fn = F ∧ Θ'.adr = none ∧ (∀ i, i ∉ ids env → Θ' i = Θ i) ∧
       Vars dm tenv Θ' n m (Γ.map f) env
   | [], [], _, _, _, _ => ⟨⟨Θ.ty, C, O, F, none⟩, rfl, rfl, rfl, rfl, fun _ _ => rfl, trivial⟩
   | [], _ :: _, h, _, _, _ => h.elim
@@ -1273,7 +1288,7 @@ theorem Vars.remap {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
           simp only [hne, ↓reduceIte]
         · show (if i = id then (f v).gty else Θt i) = Θt i
           simp only [hnid i hi, ↓reduceIte]
-        · show C c = Θt.cnt c
+        · unfold Typing.cnt
           rw [hC]
         · show O = Θt.op
           rw [hO]
@@ -1479,7 +1494,7 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
     rw [this]
     exact List.pairwise_reverse.2 (List.Pairwise.imp Ne.symm hnd)
   have key : ∀ v x p id, (v, (x, p)) ∈ (initExcept (os ++ cntPtrs cs params) (freshVars params)).zip env →
-      Slot dm tenv Θ n m v id p → ∀ Θ' : Typing, Θ'.cnt = cntOf dm params args →
+      Slot dm tenv Θ n m v id p → ∀ Θ' : Typing, Θ'.cnt0 = cntOf dm params args →
       Θ'.op = outOp dm m os env → Θ'.fn = fnOf params args → (∀ i, i < n → Θ' i = Θ i) →
       Θ' id = (parVar os cs v).gty →
       Slot dm tenv Θ' n m (parVar os cs v) id p := by
@@ -1572,10 +1587,11 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
       obtain ⟨k', y, rfl⟩ : ∃ k' y, a = Value.int k' y := hval
       have hnp0 : ∀ q U, ({ freshVar x' (.int k) with init := true } : Var).agg ≠
           some (.pointer q U) := fun q U e => by simp [freshVar] at e
-      by_cases hany : cs.any (fun r => r.2 == x') = true
-      · have hcv : Var.count cs { freshVar x' (.int k) with init := true } =
+      by_cases hany : (cs.any (fun r => r.2 == x') && (szOf x').isNone) = true
+      · have hnz : szOf x' = none := Option.isNone_iff_eq_none.1 (Bool.and_eq_true _ _ ▸ hany).2
+        have hcv : Var.count cs { freshVar x' (.int k) with init := true } =
             { name := x', kind := k, init := true, fix := true, ro := true } := by
-          simp [Var.count, freshVar, hany]
+          simp only [Var.count, freshVar, hany, ↓reduceIte]
         rw [hcv] at hid ⊢
         obtain ⟨⟨-, hG⟩, -⟩ := (Slot.obj_iffx hnp0).1 hslot
         refine (Slot.obj_iffx (fun q U e => by simp at e)).2
@@ -1583,11 +1599,14 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
             (fun q U ho => by simp at ho), (fun q U e => by simp at e), (fun q U _ e => by simp at e),
             fun q U _ e => by simp at e⟩
         show Fixed dm m k (Θ'.cnt x') id'
+        unfold Typing.cnt
+        rw [hnz]
+        dsimp only
         rw [hC, cntOf_eq hnd hlen ha]
         exact hsa
       · have hcv : Var.count cs { freshVar x' (.int k) with init := true } =
             { freshVar x' (.int k) with init := true } := by
-          simp [Var.count, freshVar, hany]
+          simp only [Var.count, freshVar, hany, Bool.false_eq_true, ↓reduceIte]
         rw [hcv] at hid ⊢
         exact hslot.retype_plain rfl rfl rfl rfl rfl (hid.trans hslot.1.1.symm) hn
     | pointer q U =>
@@ -1667,10 +1686,20 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
         cases hl'
         have hc' : c = c' := Option.some.inj hc
         subst hc'
-        obtain ⟨kc, k, y, s, al, hmem, hsz, hal, hvd, hall⟩ := hcnt x' c q U qv hcl hfu' ha
+        obtain ⟨K, s, al, hK, hsz, hal, hvd, hall⟩ := hcnt x' c q U qv hcl hfu' ha
         refine ⟨qv, s, al, hsa, hsz, hal, hvd.imp_right (·.agree (.of_eq hn)), fun i hi => ?_⟩
-        rw [hC, cntOf_eq hnd hlen hmem] at hi
-        exact (hall i hi).retype hn
+        have hKe : Θ'.cnt c = K := ?_
+        · exact (hall i (hKe ▸ hi)).retype hn
+        unfold Typing.cnt
+        unfold CntVal at hK
+        split
+        · rename_i n hz
+          rw [hz] at hK
+          exact hK.symm
+        · rename_i hz
+          rw [hz] at hK
+          obtain ⟨kc, k, y, hmem, rfl⟩ := hK
+          rw [hC, cntOf_eq hnd hlen hmem]
     | _ =>
       have hus : (os ++ cntPtrs cs params).contains x' = false := by
         rw [List.contains_append, hx, hcp]

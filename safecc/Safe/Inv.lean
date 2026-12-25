@@ -398,8 +398,9 @@ that address, with the subobject it is of (`adr`). -/
 structure Typing where
   /-- The type of the object each allocation was made for. -/
   ty : AllocId → CType
-  /-- The value of each count of the running function, by its name. -/
-  cnt : Ident → Int := fun _ => 0
+  /-- The value of each count of the running function, by its name, but for the counts that
+  are constants (`Typing.cnt`). -/
+  cnt0 : Ident → Int := fun _ => 0
   /-- The pointer the call gave each out-parameter, by its allocation. -/
   op : AllocId → Pointer := fun _ => Pointer.null
   /-- The pointer the call gave each parameter of the running function
@@ -408,6 +409,20 @@ structure Typing where
   fn : Ident → Option (CType × Pointer) := fun _ => none
   /-- The address the elaborator's object holds, with its place. -/
   adr : Option (Place × Pointer) := none
+
+/-- A constant count is not the one of a pointer that moves. -/
+theorem szOf_ne {c : Ident} {n : Nat} (h : szOf c = some n) : c ≠ movName := by
+  rintro rfl
+  have : szOf movName = none := by decide
+  rw [this] at h
+  cases h
+
+/-- The value of a count: a constant (`szOf`), or that of a parameter of the running
+function. -/
+def Typing.cnt (Θ : Typing) (c : Ident) : Int :=
+  match szOf c with
+  | some n => n
+  | none => Θ.cnt0 c
 
 instance : CoeFun Typing (fun _ => AllocId → CType) := ⟨Typing.ty⟩
 

@@ -1567,7 +1567,7 @@ theorem quietOK_of {ctx : Ctx Stmt} {funs : List FunDef} {G : Scope} {dev : Nat 
     rw [← hname]
     exact find?_of_mem hnd (hsub.subset (List.mem_of_find?_eq_some h'))
   refine (hsound.call Θ n g fd p args m hfindQ hp hfmQ hv hn hlim hlen (fun e he => ?_)
-    (fun a c q U qv kc k y _ _ hma _ => absurd (List.of_mem_zip hma).1 (hnp a q U))
+    (fun a c q U qv K _ _ hma _ => absurd (List.of_mem_zip hma).1 (hnp a q U))
     (fun x q U p hm _ => absurd (List.of_mem_zip hm).1 (hnp x q U)) τ hτ).mono
     fun v m' ⟨h1, h2, _⟩ => ⟨h1.unlock, h2, fun e he hx => ?_⟩
   · have := hargs e he
@@ -1646,7 +1646,7 @@ theorem checked_fault_call {t : safecc.Target} {prog : Program} {pf : Platform} 
     prog.main fd p [] m hfind
     hlook hfm hvars (Nat.le_refl _) hlim (by rw [hpar]; rfl)
     (by intro e he; rw [List.zip_nil_right] at he; cases he)
-    (by intro a c q U qv kc k y hc hU hma; rw [List.zip_nil_right] at hma; cases hma)
+    (by intro a c q U qv K hc hU hma; rw [List.zip_nil_right] at hma; cases hma)
     (by intro x q U qv hm; rw [List.zip_nil_right] at hm; cases hm)
     (.int .int) (by rw [hret]; rfl)
   rw [hty] at hsound

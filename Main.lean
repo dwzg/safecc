@@ -101,8 +101,8 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
 the file if it is one. With `guard`, the program is elaborated for the
 safe profile: the indices of arrays and of counted pointers are checked,
 and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`), and
-so are pointers that move (`Front.Moves.program`, for a platform with the
-devices `dev`).
+so are pointers that move, and the numbers of elements that the calls show are added
+(`Front.Sizes.elabFiles`, for a platform with the devices `dev`).
 -/
 def elabFiles (t : Target) (files : List String) (guard : Bool := false)
     (dev : Nat → Nat → Bool := fun _ _ => false) :
@@ -112,8 +112,8 @@ def elabFiles (t : Target) (files : List String) (guard : Bool := false)
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  let prog := (← Front.elabFiles t readIfExists srcs guard).mapError Front.Ast.plainMsg
-  return (if guard then prog.map (Front.Moves.program t · dev) else prog, label)
+  let prog ← if guard then Front.Sizes.elabFiles t readIfExists srcs dev else Front.elabFiles t readIfExists srcs
+  return (prog.mapError Front.Ast.plainMsg, label)
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
 def parseNat (s : String) : Option Nat :=

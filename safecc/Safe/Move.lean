@@ -2055,6 +2055,49 @@ theorem still_counted (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
     exact ⟨k, w, p, id, qv, s, al, q, hk, hf, h2, h4.prov, h7, hl, hsz, by
       rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero]⟩
 
+/-- The value of a parameter with a constant number of elements (`szOf`). -/
+theorem still_sized (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem}
+    {Γ : Scope} (hv : Vars ctx.dm ctx.tenv Θ N m Γ (env ++ ctx.globals)) {q : Quals} {U : CType} {x c : Ident}
+    {w : Var} {k : Nat} (hk : Γ.pos x = some k) (hf : Γ.find x = some w) (hl : w.agg = some (.pointer q U))
+    (hi : w.init = true) (hmv : w.mv = none) (hc : w.cnt = some c) {n : Nat} (hz : szOf c = some n)
+    (hU : okType ctx.dm ctx.tenv depth U = true) :
+    StillOK ctx Θ N m Γ env (.load (.pointer q U) (.var x))
+      ⟨q, U, [.base x k c 0 n], decide (0 < n), some x, true⟩ := by
+  obtain ⟨id, p, h1, h2, h3, h4⟩ := hv.at_name hf hk
+  obtain ⟨⟨h9, h10, -⟩, h11⟩ := (Slot.ptr_iffx hl hmv).1 h4
+  obtain ⟨⟨qv, s, al, h7, hsz, hal, hvd, hF⟩, hop⟩ := h11.2.1 c q U hmv hc hl hi
+  have hro := h4.ro_ptr hl
+  rw [hro] at hF
+  have hty : Θ id = .pointer q U := by rw [h9]; simp [Var.ty, hl]
+  have hlen : k < (env ++ ctx.globals).length := by
+    have := (List.getElem?_eq_some_iff.1 h2).1
+    rwa [List.length_reverse] at this
+  obtain ⟨s', al', hsz', hs0, hsal⟩ := okType_size hpos (okType_wf _ _ hU)
+  rw [hsz] at hsz'
+  cases hsz'
+  have hcz : Θ.cnt c = n := by unfold Typing.cnt; rw [hz]
+  have hvd' : ∀ k, Valid ctx Θ N m (env ++ ctx.globals) k qv := fun k => hvd.imp_right .inl
+  have hpt : PtOK ctx.dm ctx.tenv Θ N m (env ++ ctx.globals) (env ++ ctx.globals).length U q.const s qv
+      [.base x k c 0 n] := by
+    refine ⟨⟨al, hsz, hs0, hsal, hal⟩, (hvd' 0).lt hv, hvd' _, fun f hf => ?_⟩
+    cases List.mem_singleton.1 hf
+    exact ⟨p, id, qv, 0, h2, h4.prov, ⟨q, hty⟩, h7, by simp, Nat.le_refl _, .inr (by rw [hcz]; omega),
+      fun i hi => (hF i hi).mono_ro (fun h => by cases h), hop⟩
+  have hnn : decide (0 < n) = true → qv ≠ Pointer.null := fun h =>
+    Fwd.not_null hF (by rw [hcz]; simpa using h)
+  intro fuel
+  refine (evalRv_ptrVar hptr h1 h10 h7 q U fuel).mono ?_
+  rintro v m' ⟨rfl, rfl⟩
+  refine ⟨rfl, qv, rfl, ⟨⟨s, hpt⟩, hnn, ?_⟩, ?_⟩
+  · intro y hy
+    cases hy
+    refine ⟨k, w, p, id, qv, q, hk, hf, h2, h4.prov, h7, ?_, hl, fun h => h, rfl, hvd' k, fun _ => rfl⟩
+    rw [h9, Var.gty_eq (Var.not_hidden_agg hl) (.inl hmv)]
+  · intro y c' hoff
+    cases hoff
+    exact ⟨k, w, p, id, qv, s, al, q, hk, hf, h2, h4.prov, h7, hl, hsz, by
+      rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero]⟩
+
 /-- An array converted to a pointer to its first element (§6.3.2.1p3). -/
 theorem still_decay (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem}
     {Γ : Scope} (hv : Vars ctx.dm ctx.tenv Θ N m Γ (env ++ ctx.globals)) {lv : Expr} {r : Place} {U : CType}
@@ -2381,15 +2424,19 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     intro V h hv hm
     cases h
     exact still_mover hptr hv hm hk hf hc.1 hc.2.1 hfs
-  | case2 Γ q U x w k hk hf hc c hcn hmv wc kc hkc hfc hok =>
+  | case2 Γ q U x w k hk hf hc c hcn hmv n hz hok =>
+    intro V h hv hm
+    cases h
+    exact still_sized hpos hptr hv hk hf hc.1 hc.2.1 hmv hcn hz hok
+  | case4 Γ q U x w k hk hf hc c hcn hmv hz wc kc hkc hfc hok =>
     intro V h hv hm
     cases h
     exact still_counted hpos hptr hv hk hf hc.1 hc.2.1 hmv hcn hkc hfc hok.1 hok.2.1 hok.2.2
-  | case8 Γ lv r hr U n w k hk hf hsub ho =>
+  | case10 Γ lv r hr U n w k hk hf hsub ho =>
     intro V h hv hm
     cases h
     exact still_decay hpos hv hr hk hf hsub
-  | case12 Γ e ih =>
+  | case14 Γ e ih =>
     intro V h hv hm fuel
     cases fuel with
     | zero => exact OkM.fuel
@@ -2405,7 +2452,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
           exact OkM.act (OkA.of_eq (asPtr_ptr qv _) ⟨rfl, hq⟩)
         · rintro qv _ ⟨rfl, hq⟩
           exact OkM.pure ⟨rfl, qv, rfl, hq, nofun⟩
-  | case13 Γ src q U e V0 hV hc ih =>
+  | case15 Γ src q U e V0 hV hc ih =>
     intro V h hv hm fuel
     cases h
     obtain ⟨rfl, hq⟩ := hc
@@ -2425,7 +2472,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         obtain ⟨k, w, px, id, q0, qx, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := hq'.src p hp
         exact ⟨k, w, px, id, q0, qx, h1, h2, h3, h4, h5, h6, h7,
           fun h => h8 (hq.resolve_left (by rw [h]; decide)), h9⟩
-  | case16 Γ e V0 hV k c hc ih =>
+  | case18 Γ e V0 hV k c hc ih =>
     intro V h hv hm
     cases h
     obtain ⟨hin, hst, hnn⟩ := hc
@@ -2452,7 +2499,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     · intro k' c' e x hx
       cases e
       exact hx
-  | case17 Γ e V0 hV k c hc hc' ih =>
+  | case19 Γ e V0 hV k c hc hc' ih =>
     intro V h hv hm
     cases h
     obtain ⟨hin, hneg, hex, hb⟩ := hc'
@@ -2470,7 +2517,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     · intro k' c' e x hx
       cases e
       exact hx
-  | case19 Γ e V0 hV g hg hc ub hub hc' ih =>
+  | case21 Γ e V0 hV g hg hc ub hub hc' ih =>
     intro V h hv hm
     cases h
     obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hc.1
@@ -2498,7 +2545,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         exact ⟨h1, h2, hfs⟩
     · intro k' c' e
       exact absurd e (hg k' c')
-  | case21 Γ e V0 hV g hg hc c kc st hcg hgb x k hcnt hok ih =>
+  | case23 Γ e V0 hV g hg hc c kc st hcg hgb x k hcnt hok ih =>
     intro V h hv hm
     cases h
     obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hc.1
@@ -2552,7 +2599,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         exact linIdx_ok hpos hv hcg he hkn hint (by rw [hval]; exact Fwd.mono_ro hF h8) (.inr (by rw [hval]; exact hnle)) f hfm
     · intro k' c' e
       exact absurd e (hg k' c')
-  | case23 Γ e V0 hV g hg hc c kc st hcg hgb hnb d hoff ih =>
+  | case25 Γ e V0 hV g hg hc c kc st hcg hgb hnb d hoff ih =>
     intro V h hv hm
     cases h
     obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hc.1
@@ -2595,7 +2642,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       · exact linIdx_ok hpos hv hcg he hkn h1 hF (.inr hnle) f hfm
     · intro k' c' e
       exact absurd e (hg k' c')
-  | case29 Γ a t e A V0 hV hA hc iha ih =>
+  | case31 Γ a t e A V0 hV hA hc iha ih =>
     intro V h hv hm
     cases h
     obtain ⟨hs, hsv, hex, hex'⟩ := hc
@@ -2640,7 +2687,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         cases heq
         exact hoff _ _ rfl
       · cases h
-  | case32 Γ a b e A B hB hA hs iha ihb ihe =>
+  | case34 Γ a b e A B hB hA hs iha ihb ihe =>
     intro V h hv hm fuel
     refine evalRv_assert hpos (Q := ∃ q q', (MVOK ctx Θ N m Γ (env ++ ctx.globals) A q ∧
         OffOK ctx m Γ (env ++ ctx.globals) a A q) ∧ (MVOK ctx Θ N m Γ (env ++ ctx.globals) B q' ∧
@@ -2651,7 +2698,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       refine (ihe h (hv.less _ _ _ _) (less_ok hptr hm h1.1 h2.1 h1.2 h2.2 hlt) fuel).mono ?_
       rintro v m' ⟨rfl, qv, rfl, h3, -⟩
       exact ⟨rfl, qv, rfl, h3.back (.less _ _ _ _ _), nofun⟩
-  | case35 Γ t a t' c e r t0 hst hl hc ih =>
+  | case37 Γ t a t' c e r t0 hst hl hc ih =>
     intro V h hv hm fuel
     obtain ⟨e1, e2, h0, hin⟩ := hc
     subst e1; subst e2
