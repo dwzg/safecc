@@ -223,6 +223,8 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
   simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, hdev, Bool.false_eq_true, ↓reduceIte] at hex
   split at hex
   · cases hex
+  split at hex
+  · cases hex
   simp only [Except.ok.injEq] at hex
   subst hex
   have := ExecOut.fall_set hag hin rd (extend_value (!o.signed) (σ0.readMem (σ0.getX rs1.val +
@@ -318,7 +320,10 @@ theorem try_step_load_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : N
   rw [hrd, hval] at hex'
   refine ⟨hex', ?_⟩
   simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, safecc.Rv.vacantAccess, hdev, Bool.not_true,
-    Bool.false_and, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
+    Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
+  simp only [Except.ok.injEq] at hex
   subst hex
   rw [hbits]
   have := ExecOut.fall_set_read hag hin rd (BitVec.ofNat XLEN (o.extend XLEN

@@ -116,6 +116,8 @@ theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {R : Lis
     simp only [safecc.Rv.exec, hX] at he
     split at he
     · cases he
+    split at he
+    · cases he
     · rename_i hv
       rcases (hm (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes
         (by cases o <;> simp [safecc.Rv.LdOp.bytes]) (by simpa using hv)).1 with h | h
@@ -123,6 +125,8 @@ theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {R : Lis
       · exact .inr ⟨h, hi _ _ h.1 h.2.1⟩
   case store o rs1 rs2 off =>
     simp only [safecc.Rv.exec, hX] at he
+    split at he
+    · cases he
     split at he
     · cases he
     · split at he
