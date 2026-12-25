@@ -231,6 +231,7 @@ namespace SailBridge
 #assert_std_axioms cbop_backwards
 #assert_std_axioms run_decode_zicbop
 #assert_std_axioms cbop_matches_false
+#assert_std_axioms aligned_paddr
 #assert_std_axioms try_step_agree
 #assert_std_axioms frun_agree
 #assert_std_axioms run_pmpCheck_M
