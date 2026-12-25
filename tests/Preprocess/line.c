@@ -13,3 +13,7 @@ int e = __LINE__; const char *f = __FILE__;
 #define LINE_NO 300
 #line LINE_NO
 int g = L;
+#line 010
+int h = __LINE__;
+#line 50 "a\\b\"c.c"
+int i = __LINE__; const char *j = __FILE__;

@@ -139,7 +139,7 @@ next parameter. So each step now has conditions on the syntax, and a
 declaration that does not meet them stays as it is, outside the fragment; a
 parameter whose address is taken is not packed. What is proved is where the
 steps do not matter: a unit without these constructs is left alone by them
-(\lean{unitDecls_plain}). That holds for all \heldAll{} held-out programs.
+(\lean{unitDecls_plain}). That holds for all \heldBothAll{} held-out programs.
 
 An object that a block declares with \lean{static} is not rewritten. The
 surface semantics reads the declaration where it is (\lean{lstatItem}):
@@ -298,4 +298,35 @@ random generator of such assignments, written the same day, finds the fault
 in one program of eight; the \testsRun{} hand-written test programs and the
 held-out ones had not. The structure is now determined once, in the semantics
 and in the compiler.
+
+The fourth came with the very change that let the compiler evaluate such an
+operand once. With a floating \lean{x} equal to 1, \lean{d[(int)x++] *= 5.0}
+multiplied by 1. The compiler has one object of its own in which it keeps the value of
+the right operand, and \lean{x++} keeps the old value of \lean{x} there, too. The
+semantics describes these objects, and gave the program no meaning at the place
+where the value is no longer there: the theorem held, and was silent about a valid
+program. The fault was on the main branch for a day. A sub-agent found it on
+2026-12-25 while it extended the fragment. A generator that combines the forms of
+both operands, written for the review of the correction, finds it in one program
+of seven. The order of evaluation now depends on which operand leaves the object
+alone, by its form and the types of its identifiers, and the same function decides
+in the semantics and in the compiler. All four faults have the same shape: the
+semantics excluded what the compiler did not do right. A condition of the
+semantics that no clause of the standard asks for is the place to look for the
+next one.
+
+A part without any specification hides faults best. The theorems take what the
+preprocessor gives as the program. It had passed all tests when, on
+2026-12-25, a sub-agent compared it with GCC and clang on the examples of the
+standard, on small texts and on random macros, before writing a specification
+of it. Three faults changed what a program means without a message. The
+worst followed a published algorithm: tokens carried the names of the macros
+they came from, and such a name was never replaced again. By the text of
+§6.10.3.4p2 a name is protected only until the replacement is over, and macros
+that recur by delaying a name depend on that. A specification written from the
+code, or from the algorithm, would have had the same fault, and the proof would
+have gone through. The one we wrote follows the clauses
+(\lean{docs/planning/14-preprocessor.md}). Writing it showed one more fault,
+before any proof: white space that \texttt{\#} must not show. Macro replacement
+(§6.10.3) is now proved against it (\lean{expandAll_sound}).
 

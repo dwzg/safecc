@@ -6,13 +6,15 @@ import safecc.Front.Literal
 
 `Tok` is a preprocessing token as the preprocessor sees it: its class and
 spelling, whether white space precedes it, whether it starts a line, and
-the names of the macros it must not be replaced by (§6.10.3.4p2).
+whether it is a macro's name that must stay as it is (§6.10.3.4p2).
 
 `evalIf` evaluates the controlling expression of `#if` and `#elif` after
 macro replacement (C17 §6.10.1p4): an integer constant expression (§6.6)
 in which every integer type behaves as `intmax_t` or `uintmax_t` (64 bits
 on every safecc target), identifiers are 0, and character constants have
-the values they have in the program. `&&`, `||` and `?:` evaluate only the
+the values they have in the program; `u` and `U` ones have an unsigned type
+(§6.4.4.4p11). A comma operator may occur in an operand that is not
+evaluated (§6.6p3). `&&`, `||` and `?:` evaluate only the
 operands they need (§6.5.13, §6.5.14, §6.5.15), so a division by zero in
 an operand that is not evaluated is no error. Overflow of a signed
 operation, division by zero and a shift by a negative or too large count
@@ -31,8 +33,9 @@ structure Tok where
   bol : Bool := false
   /-- The physical line it is on. -/
   line : Nat := 0
-  /-- The macros it must not be replaced by (§6.10.3.4p2). -/
-  hide : List String := []
+  /-- It is a macro's name that was found while that macro was being replaced,
+  and is no longer available for replacement (§6.10.3.4p2). -/
+  fixed : Bool := false
   deriving Repr, Inhabited, BEq
 
 namespace Tok
@@ -101,6 +104,7 @@ def PExpr.uns : PExpr → Bool
   | .bin op a b =>
     if op ∈ ["<", ">", "<=", ">=", "==", "!=", "&&", "||"] then false
     else if op = "<<" ∨ op = ">>" then a.uns
+    else if op = "," then b.uns
     else a.uns || b.uns
   | .cond _ a b => a.uns || b.uns
 
@@ -129,7 +133,9 @@ def constVal (s : String) : Except String PVal :=
 /-- The value of a character constant in `#if`: as in the program
 (§6.10.1p4). A plain one has type `int` and the value of its one `char`,
 which is unsigned on RISC-V, or of its several bytes (`multiChar`); `L`,
-`u` and `U` ones the value of their last character. -/
+`u` and `U` ones the value of their last character. Their types are
+`wchar_t`, which is `int` on RISC-V, and `char16_t` and `char32_t`, which are
+unsigned (§6.4.4.4p11). -/
 def charVal (s : String) : Except String PVal := do
   let (pre, us) ← charUnits s.toList
   if pre = "" then
@@ -139,7 +145,9 @@ def charVal (s : String) : Except String PVal := do
     | bs => .ok { v := multiChar bs, uns := false }
   else
     match us.getLast? with
-    | some (_, v) => .ok { v := v, uns := false }
+    | some (_, v) =>
+      if pre = "L" then .ok { v := if v < 2 ^ 31 then v else (v : Int) - 2 ^ 32, uns := false }
+      else .ok { v := v, uns := true }
     | none => .error "#if: an empty character constant"
 
 mutual
@@ -155,7 +163,7 @@ def parseUnary : Nat → List Tok → Except String (PExpr × List Tok)
     | .ident => pure (.num { v := 0, uns := false }, ts)
     | .punct =>
       if t.s = "(" then do
-        let (e, ts) ← parseCond n ts
+        let (e, ts) ← parseComma n ts
         match ts with
         | r :: ts => if r.isPunct ")" then pure (e, ts) else .error "#if: missing )"
         | [] => .error "#if: missing )"
@@ -186,6 +194,20 @@ def parseTighter : Nat → Nat → PExpr → List Tok → Except String (PExpr �
   | 0, _, _, _ => .error "#if: expression too deep"
   | n + 1, q, lhs, ts => parseBin n (q + 1) lhs ts
 
+/-- `expression` (§6.5.17): conditional expressions with commas between them.
+There is no assignment here, as no operand is an lvalue. -/
+def parseComma : Nat → List Tok → Except String (PExpr × List Tok)
+  | 0, _ => .error "#if: expression too deep"
+  | n + 1, ts => do
+    let (a, ts) ← parseCond n ts
+    match ts with
+    | c :: ts' =>
+      if c.isPunct "," then do
+        let (b, ts) ← parseComma n ts'
+        pure (.bin "," a b, ts)
+      else pure (a, ts)
+    | [] => pure (a, [])
+
 /-- `conditional-expression` (§6.5.15). -/
 def parseCond : Nat → List Tok → Except String (PExpr × List Tok)
   | 0, _ => .error "#if: expression too deep"
@@ -195,7 +217,7 @@ def parseCond : Nat → List Tok → Except String (PExpr × List Tok)
     match ts with
     | q :: ts =>
       if q.isPunct "?" then do
-        let (a, ts) ← parseCond n ts
+        let (a, ts) ← parseComma n ts
         match ts with
         | k :: ts =>
           if k.isPunct ":" then do
@@ -257,6 +279,7 @@ def PExpr.eval : PExpr → Except String PVal
   | .bin "||" a b => do
     let x ← a.eval
     if x.v ≠ 0 then pure (boolVal true) else do let y ← b.eval; pure (boolVal (y.v ≠ 0))
+  | .bin "," _ _ => .error "#if: a comma operator in an operand that is evaluated (C17 6.6p3)"
   | .bin op a b => do
     let x ← a.eval
     let y ← b.eval

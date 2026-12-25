@@ -181,7 +181,7 @@ operands (`Sem.LvWay`, `lvWay`):
 | `E1`, `E2` | Way | Semantics |
 |---|---|---|
 | `E1` without side effects (`pureE`: identifiers, integer constants, members, subscripts, `*`, the binary arithmetic operators) | after `E2`, evaluated twice by the elaborator | `fpAsg` |
-| the same with a volatile access in `E1`, or with no other side effects than those of `x++` and `x--` on identifiers (`stepS`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
+| the same with a volatile access in `E1`, or with no other side effects than those of `x++`, `x--`, `x = e` and the like on identifiers of no floating type (`stepS`; `x++` on one of a floating type keeps its old value in the object that keeps the value of `E2`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
 | any other `E1`, as `*f()`, if `E2` calls nothing and has no side effects but those of `x++` and `++x` (`calmE`) | before `E2`, once; its address is kept | `fpAsgL` |
 | otherwise, as `*f() += g()` | temporary objects of the function | not in the fragment |
 

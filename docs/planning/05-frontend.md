@@ -34,8 +34,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        universal character names.
    - *Errors.* A source file that does not end in a new-line, an unmatched
      quote (§6.4p3) and an unterminated comment are reported.
-2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested,
-   not yet proved.
+2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested;
+   macro replacement is proved, the rest is not.
    - *Directives.* `#define` and `#undef` (object-like and function-like
      macros, `#` and `##`); `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
      and `#endif`, with the constant expressions of §6.10.1
@@ -43,9 +43,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      division by zero are errors); `#include`; `#line`, `#error`,
      `#pragma` (ignored) and the null directive. Any other directive is
      an error.
-   - *Macro replacement* follows §6.10.3. A token that names a macro
-     being replaced carries a hide set and is never replaced again
-     (§6.10.3.4p2). The arity of a call is checked as C17 states it: a
+   - *Macro replacement* follows §6.10.3. A mark in the text shows where
+     the replacement of a macro ends; its name is not replaced before that,
+     and one that was found there stays as it is (§6.10.3.4p2). It is
+     proved to be what §6.10.3 says: `expandAll_sound`, against the
+     specification `safecc/Front/PP/Spec.lean`, which gives at most one result
+     (`repl_unique`). See `14-preprocessor.md`. The arity of a call is checked as C17 states it: a
      variadic macro needs more arguments than named parameters.
    - *Predefined macros* (§6.10.8): `__STDC__`, `__STDC_HOSTED__` (0),
      `__STDC_VERSION__` (`201710L`), `__LINE__`, `__FILE__`, `__DATE__`
@@ -68,7 +71,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after `#include`, or from their replacement (§6.10.2p4).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has
-     the examples of §6.10.3.5. Unit tests are in
+     the examples of §6.10.3.5, and `scripts/difftest-random.sh` that they are
+     the host compiler's on random texts (`tests/Random/gen_macros.py`). Unit
+     tests are in
      `safecc_tests/Preprocess.lean`.
    - *Pragmas.* Every `#pragma` is ignored, and the `_Pragma` operator
      (§6.10.9) is removed with its operand after macro replacement. The
@@ -77,12 +82,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not done.*
      - Speed: the lexer runs on derivatives without caching, about
        0.6 MB of text a second.
-   - *To prove.* Nothing about the preprocessor is proved yet: it ends
-     because it runs on fuel. Still open:
-     - replacement terminates without running out of fuel;
-     - every token of the output comes from the source, a header or a
-       macro's replacement list;
-     - a specification of §6.10.3 that `expand` is proved to meet.
+   - *To prove.* Directives, conditional inclusion, `#include` and line
+     numbers, by the steps of `14-preprocessor.md`. Replacement ends because it
+     runs on fuel; that the fuel suffices is not proved.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
    - *Phase 5.* The characters and escape sequences of character
      constants and string literals become values (§6.4.4.4, §6.4.5). A
@@ -609,22 +611,24 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      members, anonymous members or `volatile` members, and with the
      elaborator's bit-fields (`PAgrees`: `bits`, `bitsOk`).
      Bit-fields have a surface semantics of their own
-     (`safecc.Front.Sem.BitField`), not yet part of a fragment: where a
-     bit-field of type `_Bool`, `int` or `unsigned int` lies (`BitF`:
+     (`safecc.Front.Sem.BitField`): where a
+     bit-field of any integer type lies (`BitF`:
      the psABI's layout, its bits from bit `bit` of the bytes from an
      offset, least significant first), its value from those bytes
-     (`bfRead`: two's complement for `int`, promoted as §6.3.1.1p2 says,
-     `bfKind`), the bits a stored value leaves (`bfBits`, modulo
+     (`bfRead`: two's complement for a signed type, promoted as §6.3.1.1p2
+     says, `bfKind`), the bits a stored value leaves (`bfBits`, modulo
      `2 ^ w`) and the bytes it changes (`bfByte`: the other bits keep
      their values). `safecc.Front.Sem.ElabBit` proves that the
      elaborator's core code computes these: the read of a bit-field
      that is not `volatile` (`REv.bitRead`), the bits it stores
      (`REv.bitsShifted`), the new value of each byte (`REv.bitByte`)
-     and the value of the assignment (`REv.bitStored`).
+     and the value of the assignment (`REv.bitStored`). The bytes are put
+     together in an `unsigned int`, or for a bit-field that needs more in
+     an `unsigned long long int` (`Elab.bitWork`); the proofs are for a kind
+     with what both have (`WorkK`).
      A structure type with bit-fields is of the fragments
      (`PEnv.defCore`): its member declarations are `LMem`s, ordinary
-     members and bit-fields of type `_Bool`, `int` or `unsigned int`,
-     and its layout is `lpack`, the psABI's (§6.7.2.1p11,
+     members and bit-fields, and its layout is `lpack`, the psABI's (§6.7.2.1p11,
      implementation-defined): bit-fields that follow each other become
      one member of the core type, an array of `unsigned char` named
      `.bfN`, and each named one a `BitField` of `PEnv.bits`.
@@ -748,13 +752,26 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      are stored (`placed_quiet`, `QR.place`).
      The safe profile does the same (`07-safe-profile.md`, stage 33). Since then
      `.place` also keeps the address of an lvalue with side effects, as in
-     `v[i++].f = 1` (`stepFree`), outside the fragment, which was kept in a
+     `v[i++].f = 1` (`formWay`), which was kept in a
      temporary object before.
      So the fragment has assignments to, and reads of, every bit-field that
-     is not `volatile`, of a structure or union designated by an expression
-     without side effects (`bfLhs`, `pureE`): `dev->ctrl.mode = 2`,
-     `tab[i].flags.f |= 1`, `p->q->f++`.
-     Not yet: such an lvalue with a side effect (`a[i++].f = 1`),
+     is not `volatile`: `dev->ctrl.mode = 2`, `tab[i].flags.f |= 1`,
+     `p->q->f++`, and where the lvalue has side effects `a[i++].f = 1`,
+     `sel(i)->f += 2` (`bfLhs`). There the address has to be kept while the
+     right operand is evaluated, or the right operand's value while the
+     lvalue is, and a call in between may use the same objects. The order
+     is chosen by the form of the operands (`bfWay`, unspecified in
+     §6.5.16p3): the right operand first where the lvalue has steps only
+     (`stepS`: `i++`, `x = e` and the like on identifiers of no floating
+     type, which use neither object), else the lvalue first where the right
+     operand leaves the object for the address as it is (`calmE`).
+     The right operand may have a floating type (`s.f = 3.7`, `s.f *= 1.5`):
+     the value is converted to the declared type (`bfRhs`), and for `op=` it is
+     kept as for an object of a floating type (`stashPtr`), and the new value is
+     computed in the common real type from the bit-field, taken as a value of
+     its declared type (`qbfNewF`, `qbfUpdF`; proofs in ElabBitFlt.lean).
+     Not yet: an lvalue that calls a function with a right operand that
+     does (`sel(1)->g = sel(2)->f`),
      `volatile` bit-fields, and the other temporaries (those of
      `volatileOpEV` and `volatileUpdate` for `volatile` objects
      but the integers `volatileOnce` takes,

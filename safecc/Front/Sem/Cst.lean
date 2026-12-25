@@ -204,16 +204,21 @@ def quietE : Ast.Expr → Bool
 
 /-- An expression whose evaluation has no side effect and calls no
 function, as its form shows (§5.1.2.3p2): of identifiers, integer
-constants, members, subscripts, casts, `*`, `&`, and the binary arithmetic operators. As an
+constants, members, subscripts, casts, the unary `*`, `&`, `+`, `-` and `~`, and the binary
+arithmetic operators, the same as `quietE` takes. As an
 lvalue it may be evaluated twice (§6.5.16.2p3) where nothing is stored in
 between. -/
 def pureE : Ast.Expr → Bool
   | .ident _ | .const (.int ..) | .const (.char ..) => true
   | .paren e | .member e _ _ | .cast _ e => pureE e
-  | .unary op e => (op == "*" || op == "&") && pureE e
+  | .unary op e => (op == "*" || op == "&" || op == "+" || op == "-" || op == "~") && pureE e
   | .index a i => pureE a && pureE i
   | .binary op a b => (cstOp op).isSome && pureE a && pureE b
   | _ => false
+
+theorem quietE_pureE : ∀ e, quietE e = true → pureE e = true := by
+  intro e
+  induction e using quietE.induct <;> intro h <;> simp_all [quietE, pureE]
 
 /-- An expression that designates the same object however often it is
 evaluated, whatever the memory, with no effect: an identifier, or a
@@ -224,31 +229,59 @@ def bfBase : Ast.Expr → Bool
   | .member e false _ => bfBase e
   | _ => false
 
-/-- As `pureE`, but the expression may also have `x++` and `x--` on
-identifiers `x` in it (§6.5.2.4p2). -/
-def stepS : Ast.Expr → Bool
-  | .ident _ | .const (.int ..) | .const (.char ..) | .postfix _ (.ident _) => true
-  | .paren e | .member e _ _ | .cast _ e => stepS e
-  | .unary op e => (op == "*" || op == "&") && stepS e
-  | .index a i => stepS a && stepS i
-  | .binary op a b => (cstOp op).isSome && stepS a && stepS b
+/-- An expression of constants, identifiers that `P` holds of and operators, none
+of which has a side effect or gives a value of a floating type, as its form shows,
+where `P` holds of no object of such a type. -/
+def intS (P : String → Bool) : Ast.Expr → Bool
+  | .ident x => P x
+  | .const (.int ..) | .const (.char ..) => true
+  | .paren e | .unary _ e => intS P e
+  | .binary _ a b => intS P a && intS P b
   | _ => false
 
-/-- An expression whose form shows no side effects but those of `x++` and
-`x--` on identifiers `x` in it, and one of these at least (`stepS`, `pureE`),
-as `*p++` and `a[i++]`. As an lvalue it must not be evaluated twice
-(§6.5.16.2p3); its evaluation calls no function and stores nothing but these
-identifiers. -/
-def stepE (e : Ast.Expr) : Bool := stepS e && !pureE e
+theorem intS_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) :
+    ∀ e, intS P e = true → intS Q e = true := by
+  intro e
+  induction e using intS.induct <;> intro he <;> simp_all [intS]
+
+/-- An expression whose evaluation calls no function and has no side effects, as
+its form shows, but those of `x++`, `x--`, `++x`, `--x`, `x = e` and `x op= e` on
+identifiers `x` that `P` holds of, the last with an `e` of integers (`intS`). Where `P` says that `x` is no object of a floating type
+(`nfId`), it leaves the implementation's object for a value (`Elab.scratchName`)
+as it is: `x++` on one of a floating type keeps the old value there. -/
+def stepS (P : String → Bool) : Ast.Expr → Bool
+  | .ident _ | .const _ | .sizeofE _ | .sizeofT _ | .alignofT _ => true
+  | .postfix _ (.ident x) | .prefix _ (.ident x) => P x
+  | .assign op (.ident x) e => P x && (if op == "=" then stepS P e else intS P e)
+  | .paren e | .member e _ _ | .cast _ e | .unary _ e => stepS P e
+  | .index a b | .binary _ a b | .comma a b => stepS P a && stepS P b
+  | .cond a b c => stepS P a && stepS P b && stepS P c
+  | _ => false
+
+theorem stepS_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) :
+    ∀ e, stepS P e = true → stepS Q e = true := by
+  intro e
+  induction e using stepS.induct <;> intro he <;>
+    first
+    | (simp_all [stepS]; done)
+    | (rename_i op x e ih
+       simp only [stepS, Bool.and_eq_true] at he ⊢
+       refine ⟨h x he.1, ?_⟩
+       split at he <;> rename_i ho <;> simp only [ho, Bool.false_eq_true, ↓reduceIte]
+       · exact ih he.2
+       · exact intS_mono h e he.2)
 
 /-- An expression whose evaluation calls no function and has no side effects
-but those of `x++` and `x--` on identifiers `x`, as its form shows: so it
-leaves the implementation's object for the address of an lvalue
-(`Elab.placeName`) as it is. -/
+but those of `x++`, `x--`, `++x`, `--x` and `x = e` on identifiers `x`, as its form
+shows, and that selects a member of nothing with side effects (a bit-field is
+then read through that object): so it leaves the implementation's object for the
+address of an lvalue (`Elab.placeName`) as it is. -/
 def calmE : Ast.Expr → Bool
   | .ident _ | .const _ | .string _ | .sizeofE _ | .sizeofT _ | .alignofT _ => true
   | .postfix _ (.ident _) | .prefix _ (.ident _) => true
-  | .paren e | .member e _ _ | .cast _ e | .unary _ e => calmE e
+  | .assign op (.ident _) e => op == "=" && calmE e
+  | .member e _ _ => pureE e
+  | .paren e | .cast _ e | .unary _ e => calmE e
   | .index a b | .binary _ a b | .comma a b => calmE a && calmE b
   | .cond a b c => calmE a && calmE b && calmE c
   | _ => false
@@ -271,12 +304,82 @@ inductive LvWay
 deriving DecidableEq, Repr
 
 /-- The way for `E1`, `l`, and `E2`, `r`, by their form (§6.5.16p3: the
-evaluations of the operands are unsequenced). An `E1` with other side effects
-than `x++` may call a function that changes the object where the implementation
-keeps the value of `E2`, so it is evaluated first, if `E2` leaves the object
-for the address as it is (`calmE`). -/
-def formWay (l r : Ast.Expr) : LvWay :=
-  if pureE l then .twice else if stepS l then .after else if calmE r then .before else .none
+evaluations of the operands are unsequenced). `P` says whether an identifier
+designates an object of no floating type, if that is known. An `E1` with side
+effects is evaluated after `E2`, if it leaves the object where the
+implementation keeps the value of `E2` as it is (`stepS`): what checks the
+address, for the safe profile, is then followed by the access. Else it is
+evaluated first, if `E2` leaves the object for the address as it is (`calmE`).
+There is no way where it depends on an identifier that `P` does not know. -/
+def formWay (P : String → Option Bool) (l r : Ast.Expr) : LvWay :=
+  if pureE l then .twice
+  else if stepS (fun x => P x == some true) l then .after
+  else if stepS (fun x => P x != some false) l then .none
+  else if calmE r then .before else .none
+
+/-- The way does not change where the types of more identifiers are known, if
+there is one. -/
+theorem formWay_mono {P Q : String → Option Bool} (h : ∀ x b, P x = some b → Q x = some b) {l r : Ast.Expr}
+    (hw : formWay P l r ≠ .none) : formWay Q l r = formWay P l r := by
+  have m1 : stepS (fun x => P x == some true) l = true → stepS (fun x => Q x == some true) l = true :=
+    stepS_mono (fun x hx => by simpa using h x true (by simpa using hx)) l
+  have m2 : stepS (fun x => Q x != some false) l = true → stepS (fun x => P x != some false) l = true :=
+    stepS_mono (fun x hx => by
+      simp only [bne_iff_ne, ne_eq] at hx ⊢
+      exact fun e => hx (h x false e)) l
+  have m3 : stepS (fun x => Q x == some true) l = true → stepS (fun x => Q x != some false) l = true :=
+    stepS_mono (fun x hx => by
+      simp only [beq_iff_eq, bne_iff_ne, ne_eq] at hx ⊢
+      rw [hx]; simp) l
+  unfold formWay at hw ⊢
+  by_cases h1 : pureE l = true
+  · simp only [h1, ↓reduceIte]
+  by_cases h2 : stepS (fun x => P x == some true) l = true
+  · simp only [h1, h2, m1 h2, ↓reduceIte]
+  by_cases h3 : stepS (fun x => P x != some false) l = true
+  · simp [h1, h2, h3] at hw
+  · have h4 : ¬ stepS (fun x => Q x != some false) l = true := fun e => h3 (m2 e)
+    have h5 : ¬ stepS (fun x => Q x == some true) l = true := fun e => h4 (m3 e)
+    simp only [h1, h2, h3, h4, h5, ↓reduceIte]
+
+/-- The way for an assignment to the bit-field `l`, `l = r` or `l op= r`: `twice`
+where the program names the object that `l` is a member of (`bfBase`), at whose
+bytes it is; else its address is kept, as the bytes that hold the bit-field are
+read and stored one after the other. An `l` without side effects is evaluated
+after `r`. -/
+def bfWay (P : String → Option Bool) (l r : Ast.Expr) : LvWay :=
+  if bfBase l then .twice else if pureE l then .after else formWay P l r
+
+theorem bfWay_mono {P Q : String → Option Bool} (h : ∀ x b, P x = some b → Q x = some b) {l r : Ast.Expr}
+    (hw : bfWay P l r ≠ .none) : bfWay Q l r = bfWay P l r := by
+  unfold bfWay at hw ⊢
+  by_cases h1 : bfBase l = true
+  · simp only [h1, ↓reduceIte]
+  by_cases h2 : pureE l = true
+  · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]
+  · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hw ⊢
+    exact formWay_mono h hw
+
+theorem bfWay_cases {P : String → Option Bool} {l r : Ast.Expr} (hw : bfWay P l r ≠ .none) :
+    bfBase l = true ∧ bfWay P l r = .twice ∨
+      bfBase l = false ∧ (bfWay P l r = .after ∨ bfWay P l r = .before) := by
+  unfold bfWay at hw ⊢
+  cases h1 : bfBase l with
+  | true => exact .inl ⟨rfl, rfl⟩
+  | false =>
+    refine .inr ⟨rfl, ?_⟩
+    simp only [h1, Bool.false_eq_true, ↓reduceIte] at hw ⊢
+    cases h2 : pureE l with
+    | true => exact .inl rfl
+    | false =>
+      simp only [h2, Bool.false_eq_true, ↓reduceIte, formWay] at hw ⊢
+      split
+      · exact .inl rfl
+      · split
+        · simp_all
+        · split
+          · exact .inr rfl
+          · simp_all
 
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/

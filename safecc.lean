@@ -124,6 +124,12 @@ import safecc.Front.Literal
 import safecc.Front.PPExpr
 import safecc.Front.Headers
 import safecc.Front.Preprocess
+import safecc.Front.PP.Spec
+import safecc.Front.PP.Flag
+import safecc.Front.PP.Args
+import safecc.Front.PP.Ops
+import safecc.Front.PP.Unique
+import safecc.Front.PP.Sound
 import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast

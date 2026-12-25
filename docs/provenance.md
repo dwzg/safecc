@@ -1317,3 +1317,27 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   project. The paper was cited from general knowledge of its idea; it was
   not fetched. No other compiler or verifier was consulted.
 - **Added:** 2026-12-24.
+
+## The specification of the preprocessor (`docs/planning/14-preprocessor.md`, `safecc/Front/PP/`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310, and ISO/IEC 9899:2011,
+    draft N1570: §5.1.1.2, §6.4, §6.6 and §6.10, clause by clause. The two
+    versions of §6.10 were compared: C17 adds that the groups after the one
+    taken are skipped (§6.10.1p6), that executing a non-directive is undefined
+    (§6.10p9), and a footnote on `#line __LINE__`.
+  - D. F. Prosser, "Complete macro expansion algorithm", X3J11/86-196, 1986,
+    and the annotated version of 2008, both published by D. Spinellis
+    (<https://www.spinellis.gr/blog/20060626/>).
+  - N. Chataing, S. Dolan, G. Scherer and J. Yallop, "Unboxed Data
+    Constructors: Or, How cpp Decides a Halting Problem", POPL 2024
+    (arXiv 2311.07369), section 7: how Prosser's algorithm and the standard's
+    text are related, and what is known of its termination.
+  - A. Wolters, "Formalizing the C preprocessor", bachelor's thesis, Radboud
+    University, 2022: looked at for the state of the art; nothing was taken from
+    it.
+- **Notes:** The marks that show where a replacement ends, in the
+  specification and in `safecc/Front/Preprocess.lean`, are this project's own
+  reading of §6.10.3.4p2. They replace the hide sets of Prosser's algorithm,
+  which the function used before. gcc and clang were run on test texts; the
+  code and the internal documentation of no preprocessor were read.
+- **Added:** 2026-12-25.

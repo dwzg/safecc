@@ -24,7 +24,8 @@ tokens, the preprocessor, and tokens with the values and types of their
 constants. The lexer is proved to produce the longest tokens of the
 grammar of §6.4, and the parser is proved sound against a table of the
 grammar of Annex A.2 (\lean{parse_sound}). The preprocessor is tested
-against clang and not proved.
+against GCC and clang. Its macro replacement is proved to be that of §6.10.3
+(\lean{expandAll_sound}); its directives are not proved.
 
 \paragraph{One declarator per declaration.} \lean{Ast.splitUnit}
 rewrites each declaration with several declarators, such as

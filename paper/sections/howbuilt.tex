@@ -184,6 +184,11 @@ was rerun and passed. This log then said that sub-agents'
   machine takes fewer steps. Found by the sub-agent that had made the change. &
   On the main branch for about an hour. Two theorems were added that cover the
   steps left out (\cref{sec:backend}).\\
+2026-12-25 & \lean{d[(int)x++] *= 5.0} multiplied by the old value of
+  \lean{x}, since a change of the day before that the coordinator had reviewed
+  and merged. Found by a sub-agent that extended the fragment. & Corrected in the
+  semantics and the compiler, with a random generator that finds it
+  (\cref{sec:notfound}).\\
 \end{longtable}
 
 Two patterns stand out. First, many mistakes were found by a mechanism
