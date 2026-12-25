@@ -558,7 +558,7 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨k, tag, n1, al, hce, hbf, hsz, hag, hn, hal⟩ := rvBit_some _ _ hrb
   cases hce
   obtain ⟨bf, -, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
-  have hkind := bitKind_bfKind hs.sane hwk
+  have hkind := bitKind_bfKind dm b.kind b.width
   have hbm0 : bfMem dm σ e false f = none := by simp [bfMem, hq, Cl.base]
   rw [elabExpr] at he
   el_simp at he

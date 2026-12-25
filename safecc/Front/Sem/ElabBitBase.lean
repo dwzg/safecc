@@ -28,33 +28,17 @@ theorem qbind_ok' {α β : Type} {x : Except Err α} {f : α → Except Err β} 
 
 /-- The type of the value of a bit-field of the fragment, as the
 elaborator gives it and as the surface semantics does (§6.3.1.1p2). -/
-theorem bitKind_bfKind (hs : Sane dm) {k : IntKind} {w : Nat} (hwk : w ≤ dm.width k) :
+theorem bitKind_bfKind (dm : DataModel) (k : IntKind) (w : Nat) :
     bitKind dm k w = bfKind dm k w := by
-  have hsp := (bitKind_spec hs hwk).2.2
-  -- a type of a rank up to that of `int`
-  have small : (bitKind dm k w = .int ∨ (bitKind dm k w = .uint ∧ ¬ w < dm.width .int)) →
-      bitKind dm k w = if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int := by
-    rintro (e | ⟨e, hlt⟩) <;> rw [e] at hsp ⊢
-    · rcases hsp with ⟨h, -⟩ | ⟨h, ⟨-, h2⟩ | ⟨h2, -⟩⟩
-      · simp [h]
-      · simp [h, h2]
-      · cases h2
-    · rcases hsp with ⟨-, h2, -⟩ | ⟨h, -⟩
-      · cases h2
-      · simp [h, hlt]
-  have hpr : dm.promote k = .int ∨ dm.promote k = .uint →
-      (bitKind dm k w = .int ∨ (bitKind dm k w = .uint ∧ ¬ w < dm.width .int)) := by
-    rintro (h | h)
-    · exact .inl (by simp [bitKind, h])
-    · by_cases hlt : w < dm.width .int
-      · exact .inl (by simp [bitKind, h, hlt])
-      · exact .inr ⟨by simp [bitKind, h, hlt], hlt⟩
-  cases k with
-  | long | ulong | llong | ullong => simp [bitKind, bfKind, DataModel.promote, IntKind.rank]
-  | _ =>
-    refine small (hpr ?_)
-    simp only [DataModel.promote, IntKind.rank, Nat.lt_irrefl, Nat.reduceLT, ↓reduceIte] <;>
-      (try split) <;> simp
+  have hWu := width_int_uint (dm := dm)
+  unfold bitKind bfKind
+  cases dm.isSigned k
+  · by_cases h : w < dm.width .int
+    · simp [h, Nat.le_of_lt h]
+    · simp [h]
+  · by_cases h : w ≤ dm.width .int
+    · simp [h]
+    · simp [h, ← hWu]
 
 /-- What `bfOf` gives: the one bit-field of the elaborator's of the name,
 held by a member of the core type, and the bounds of the fragment. -/

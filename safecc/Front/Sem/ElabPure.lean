@@ -425,7 +425,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
         simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hbb
         obtain ⟨hvf, hqv⟩ := hbb
         obtain ⟨bf, tb, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
-        have hkind := bitKind_bfKind hs.sane hwk
+        have hkind := bitKind_bfKind dm bb.kind bb.width
         obtain ⟨vb, rn, tr, k1, rfl, -, -, h2, h3, -⟩ := elab_bfLv hs hc ha hpe
           (fun v0 s0 h => ih e n (by omega) ha hpe h) hb hqv hbf (fun _ v0 s0 h => by
             have := elab_vol hs hc ih e n (by omega) hp ha hpe hvf h
@@ -1285,7 +1285,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     (hbf : bfOf dm σ k tag f = some b) (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
     BfRes dm σ ctx env (.member e arrow f) s v s1 (.rv (.int (bfKind dm b.kind b.width))) := by
   obtain ⟨bf, -, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
-  have hkind := bitKind_bfKind hs.sane hwk
+  have hkind := bitKind_bfKind dm b.kind b.width
   have hv : pureE e = true → volIn dm σ e = some false := fun hp => by simpa [hp] using hok
   obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, h2, h3, -⟩ := elab_bfLv hs hc ha hq
     (fun v0 s0 h => ih e n (by omega) ha hq h) hbase hqv hbf
