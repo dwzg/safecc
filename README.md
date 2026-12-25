@@ -133,8 +133,8 @@ repository has:
   around it, read, assigned or passed through the pointer), and pointers
   of static storage duration that the program does not assign
   (`static int *gp = &g;`, null or the address of an object of static
-  storage duration of the type, read, compared and passed), and `float`
-  and `double` wherever an integer type may stand (a conversion to an
+  storage duration of the type, read, compared and passed), and `float`,
+  `double` and `long double` wherever an integer type may stand (a conversion to an
   integer type that does not have the value, C17 6.3.1.4p1, ends the
   program with status 134); without other
   pointers; and no side effects unsequenced with each other or with

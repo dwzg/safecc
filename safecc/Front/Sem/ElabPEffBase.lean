@@ -1776,53 +1776,79 @@ theorem QR.nz (hs : PSane dm) (hc : ctx.dm = dm) {a : Expr} {k : FloatKind} {o :
   cases hx
   exact ⟨fbit_range hs _, rfl⟩
 
-/-- The arguments of a conversion with the limits of the integer type. -/
-theorem QArgs.lim (hc : ctx.dm = dm) {ce : Expr} {t : CType} {k : IntKind} {l1 l2 : Int}
-    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QR dm ctx env ce t r) (h1 : dm.inRange k l1)
-    (h2 : dm.inRange k l2) :
-    QArgs dm ctx env [ce, .intConst k l1, .intConst k l2] [t, .int k, .int k]
-      fun m => (r m).map fun x => ([x.1, .int l1, .int l2], x.2.1, x.2.2) := by
+/-- Integer constants as arguments. -/
+theorem evalArgs_consts (hc : ctx.dm = dm) {m : Mem} : ∀ (ls : List (IntKind × Int)), (∀ l ∈ ls, dm.inRange l.1 l.2) →
+    ∀ f, ls.length + 1 ≤ f → evalArgs ctx env f (ls.map fun l => .intConst l.1 l.2) m =
+      .ok (ls.map fun l => .int l.1 l.2, m)
+  | _, _, 0, hf => by omega
+  | [], _, f + 1, _ => by rw [List.map_nil, evalArgs]; rfl
+  | l :: ls, h, f + 1, hf => by
+    have ih := evalArgs_consts hc ls (fun x hx => h x (List.mem_cons_of_mem _ hx)) (m := m) f
+      (by simp only [List.length_cons] at hf; omega)
+    obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by simp only [List.length_cons] at hf; omega⟩
+    have hv : evalRv ctx env (g + 1) (.intConst l.1 l.2) m = .ok (.int l.1 l.2, m) := by
+      rw [evalRv]
+      simp [act, Interp.constVal, hc, h l List.mem_cons_self, pure, StateT.pure, Except.pure]
+    rw [List.map_cons, evalArgs]
+    simp only [bind, StateT.bind, Except.bind, hv, ih, pure, StateT.pure, Except.pure, List.map_cons]
+
+theorem fitsAll_consts : ∀ (ls : List (IntKind × Int)), (∀ l ∈ ls, dm.inRange l.1 l.2) →
+    FitsAll dm (ls.map fun l => .int l.1) (ls.map fun l => .int l.2)
+  | [], _ => trivial
+  | l :: ls, h => ⟨h l List.mem_cons_self, fitsAll_consts ls fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
+
+theorem zip_consts (f : CType → SV → Value) (hf : ∀ k x, f (.int k) (.int x) = .int k x) :
+    ∀ (ls : List (IntKind × Int)), List.zipWith f (ls.map fun l => .int l.1) (ls.map fun l => .int l.2) =
+      ls.map fun l => .int l.1 l.2
+  | [] => rfl
+  | l :: ls => by simp only [List.map_cons, List.zipWith_cons_cons, hf, zip_consts f hf ls]
+
+theorem zip_fArg : ∀ (ls : List (IntKind × Int)), List.zipWith fArg (ls.map fun l => .int l.1) (ls.map fun l => l.2) =
+      ls.map fun l => .int l.1 l.2
+  | [] => rfl
+  | l :: ls => by simp only [List.map_cons, List.zipWith_cons_cons, zip_fArg ls, fArg]
+
+/-- The arguments of a conversion with the limits of the integer type, the constants
+`ls`. -/
+theorem QArgs.lim (hc : ctx.dm = dm) {ce : Expr} {t : CType} {ls : List (IntKind × Int)}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QR dm ctx env ce t r) (hl : ∀ l ∈ ls, dm.inRange l.1 l.2) :
+    QArgs dm ctx env (ce :: ls.map fun l => .intConst l.1 l.2) (t :: ls.map fun l => .int l.1)
+      fun m => (r m).map fun x => (x.1 :: ls.map fun l => .int l.2, x.2.1, x.2.2) := by
   intro m hm vs m' fp hv
   obtain ⟨⟨v, m1, f⟩, e1, h3⟩ := map_okE hv
   cases h3
   obtain ⟨hf, hm', N, hN⟩ := h m hm _ _ _ e1
-  refine ⟨⟨hf, h1, h2, trivial⟩, hm', N + 5, fun f hf => ?_⟩
-  obtain ⟨g, rfl⟩ : ∃ g, f = g + 5 := ⟨f - 5, by omega⟩
-  have hcst : ∀ (f : Nat) (l : Int) (m : Mem), dm.inRange k l →
-      evalRv ctx env (f + 1) (.intConst k l) m = .ok (.int k l, m) := by
-    intro f l m h
-    rw [evalRv]
-    simp [act, Interp.constVal, hc, h, pure, StateT.pure, Except.pure]
+  refine ⟨⟨hf, fitsAll_consts ls hl⟩, hm', N + ls.length + 2, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalArgs]
-  simp only [bind, StateT.bind, Except.bind, hN (g + 4) (by omega), evalArgs, hcst _ _ _ h1, hcst _ _ _ h2,
-    pure, StateT.pure, Except.pure, List.zipWith, toVal]
-  rfl
+  simp only [bind, StateT.bind, Except.bind, hN g (by omega), evalArgs_consts hc ls hl g (by omega),
+    pure, StateT.pure, Except.pure, List.zipWith_cons_cons, zip_consts toVal (fun _ _ => rfl) ls]
 
-/-- The call for a conversion with the limits of the integer type
-(`FOp.callOf`, `limArgs`). -/
-theorem QR.fpCallLim (hc : ctx.dm = dm) {a : Expr} {p tc res T : CType} {name : String} {k : IntKind} {l1 l2 : Int}
+/-- The call for a conversion with the limits `ls` of the integer type
+(`FOp.callOf`, `limArgs`, `limArgsQ`). -/
+theorem QR.fpCallLim (hc : ctx.dm = dm) {a : Expr} {p tc res T : CType} {name : String} {ls : List (IntKind × Int)}
     {r : Mem → Except Err (SV × Mem × BFoot)} {o : SV → FOp} {arg : SV → Int}
-    (h : QR dm ctx env a p r) (h1 : dm.inRange k l1) (h2 : dm.inRange k l2)
-    (ho : ∀ v, Fits dm p v → (o v).callOf dm = some (name, T, [tc, tc, tc], [arg v, l1, l2]) ∧
-      fArg tc (arg v) = toVal p v) (htc : tc = .int k)
+    (h : QR dm ctx env a p r) (hl : ∀ l ∈ ls, dm.inRange l.1 l.2)
+    (ho : ∀ v, Fits dm p v → (o v).callOf dm = some (name, T, tc :: ls.map (fun l => .int l.1), arg v :: ls.map (·.2)) ∧
+      fArg tc (arg v) = toVal p v)
     (hr : ∀ v x, Fits dm p v → (o v).val dm = some x → Fits dm res x.sv ∧ x.ret T = toVal res x.sv) :
-    QR dm ctx env (.call (.function T [tc, tc, tc] false) (.funcAddr (Elab.Fp.pre ++ name))
-      [a, .intConst k l1, .intConst k l2]) res
+    QR dm ctx env (.call (.function T (tc :: ls.map fun l => .int l.1) false) (.funcAddr (Elab.Fp.pre ++ name))
+      (a :: ls.map fun l => .intConst l.1 l.2)) res
       (fun m => do
         let (v, m1, f) ← r m
         let (w, m2) ← runOp dm (callStore ctx) (o v) m1
         pure (w, m2, f)) := by
-  subst htc
-  refine (QR.fpCallR (o := fun vs => o (vs.headD (.int 0))) (args := fun vs => [arg (vs.headD (.int 0)), l1, l2])
-    hc (QArgs.lim hc h h1 h2) (fun m vs m1 f e hf => ?_) (fun vs x hf hx => ?_)).mono fun m _ w m' fp hw => ⟨fp, ?_⟩
+  refine (QR.fpCallR (o := fun vs => o (vs.headD (.int 0))) (args := fun vs => arg (vs.headD (.int 0)) :: ls.map (·.2))
+    hc (QArgs.lim hc h hl) (fun m vs m1 f e hf => ?_) (fun vs x hf hx => ?_)).mono fun m _ w m' fp hw => ⟨fp, ?_⟩
   · obtain ⟨⟨v, m2, f2⟩, -, e2⟩ := map_okE e
     cases e2
     obtain ⟨h3, h4⟩ := ho v hf.1
-    exact ⟨h3, by simp only [List.headD, List.zipWith, h4]; rfl⟩
+    refine ⟨h3, ?_⟩
+    simp only [List.headD, List.zipWith_cons_cons, h4, zip_fArg, zip_consts toVal (fun _ _ => rfl)]
   · match vs, hf with
     | v :: _, hf => exact hr v x hf.1 hx
   · obtain ⟨⟨v, m1, f⟩, e1, hw⟩ := qbind_ok.1 hw
-    exact qbind_ok.2 ⟨([v, .int l1, .int l2], m1, f), by simp [e1, Except.map], hw⟩
+    exact qbind_ok.2 ⟨(v :: ls.map fun l => .int l.2, m1, f), by simp [e1, Except.map], hw⟩
 
 theorem toInt_val {k : FloatKind} {i : IntKind} {b : Nat} {x : FVal} (hb : i ≠ .bool)
     (hx : (FOp.toInt k i b).val dm = some x) : ∃ y, x = .int y ∧ dm.inRange i y := by
@@ -1898,28 +1924,50 @@ theorem QR.fltBool (hs : PSane dm) (hc : ctx.dm = dm) {a : Expr} {k : FloatKind}
   simp only [fbit, FVal.sv, SV.conv, SV.toInt]
   split <;> simp [DataModel.convert]
 
-/-- A `long double` converted to an integer type (§6.3.1.4p1), without a check
-that the type has the value. -/
+/-- A `long double` converted to an integer type (§6.3.1.4p1): the function takes the
+limits of the type in words (`limArgsQ`). -/
 theorem QR.ldInt (hs : PSane dm) (hc : ctx.dm = dm) {a : Expr} {i : IntKind} (hb : i ≠ .bool)
     {r : Mem → Except Err (SV × Mem × BFoot)} (ev : QR dm ctx env a (.float .longDouble) r) :
+    let ps := Elab.Fp.limPos (fmtOf .longDouble) (dm.isSigned i) (dm.width i)
+    let ng := Elab.Fp.limNeg (fmtOf .longDouble) (dm.isSigned i) (dm.width i)
+    let args : List Expr := [a, .intConst .ullong (ps / 2 ^ 64 : Nat), .intConst .ullong (ng / 2 ^ 64 : Nat),
+      .intConst .ullong (ng % 2 ^ 64 : Nat)]
+    let ts : List CType := [fTy .longDouble, .int .ullong, .int .ullong, .int .ullong]
     (viaSigned dm i = true → QR dm ctx env (Elab.toKind i
-      { e := .call (.function (.int .llong) [fTy .longDouble] false) (.funcAddr (Elab.Fp.pre ++ "q2i")) [a],
+      { e := .call (.function (.int .llong) ts false) (.funcAddr (Elab.Fp.pre ++ "q2ic")) args,
         t := .int .llong }) (.int i)
       (fpConv dm (callStore ctx) (.int i) (.float .longDouble) r)) ∧
     (viaSigned dm i = false → QR dm ctx env (Elab.toKind i
-      { e := .call (.function (.int .ullong) [fTy .longDouble] false) (.funcAddr (Elab.Fp.pre ++ "q2u")) [a],
+      { e := .call (.function (.int .ullong) ts false) (.funcAddr (Elab.Fp.pre ++ "q2uc")) args,
         t := .int .ullong }) (.int i)
       (fpConv dm (callStore ctx) (.int i) (.float .longDouble) r)) := by
+  intro ps ng args ts
+  have hlt : ps < 2 ^ 128 ∧ ng < 2 ^ 128 := by
+    have := hs.wide i
+    have h2 : 64 ≤ (fmtOf .longDouble).bias := by decide
+    exact Fp.lim_lt (fmtOf_shape .longDouble) (dm.isSigned i) (hs.sane.width i) (by omega)
+  have hw : dm.width .ullong = 64 := by simp [DataModel.width, DataModel.sizeOf, hs.i64, DataModel.charBit]
+  have hin : ∀ n : Nat, n < 2 ^ 64 → dm.inRange .ullong n := by
+    intro n hn
+    simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, hw,
+      show dm.isSigned .ullong = false from rfl, Bool.false_eq_true, ↓reduceIte]
+    omega
+  have hl : ∀ l ∈ [(IntKind.ullong, ((ps / 2 ^ 64 : Nat) : Int)), (.ullong, ((ng / 2 ^ 64 : Nat) : Int)),
+      (.ullong, ((ng % 2 ^ 64 : Nat) : Int))], dm.inRange l.1 l.2 := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact ⟨hin _ (by omega), hin _ (by omega), hin _ (by omega)⟩
   refine ⟨fun hvi => QR.toIntVia hs hc hb ?_, fun hvi => QR.toIntVia hs hc hb ?_⟩
-  · exact QR.fpCall1 (res := .int .llong) (o := fun v => .toInt .longDouble i v.toBits) (arg := fun v => v.toBits)
-      hc ev (T := .int .llong) (tc := fTy .longDouble) (name := "q2i")
-      (fun v hf => ⟨by cases i <;> first | exact absurd rfl hb | simp only [FOp.callOf, hvi, ↓reduceIte],
+  · exact QR.fpCallLim (res := .int .llong) (o := fun v => .toInt .longDouble i v.toBits) (arg := fun v => v.toBits)
+      hc ev hl (T := .int .llong) (tc := fTy .longDouble) (name := "q2ic")
+      (fun v hf => ⟨by
+        cases i <;> first | exact absurd rfl hb | (simp only [FOp.callOf, hvi, ↓reduceIte]; rfl),
         toVal_flt hf⟩) (fun v x _ hx => by
           obtain ⟨y, rfl, hy⟩ := toInt_val hb hx
           exact ⟨(range_via hs hy).1 hvi, rfl⟩)
-  · exact QR.fpCall1 (res := .int .ullong) (o := fun v => .toInt .longDouble i v.toBits) (arg := fun v => v.toBits)
-      hc ev (T := .int .ullong) (tc := fTy .longDouble) (name := "q2u")
-      (fun v hf => ⟨by cases i <;> first | exact absurd rfl hb | simp only [FOp.callOf, hvi, Bool.false_eq_true, ↓reduceIte],
+  · exact QR.fpCallLim (res := .int .ullong) (o := fun v => .toInt .longDouble i v.toBits) (arg := fun v => v.toBits)
+      hc ev hl (T := .int .ullong) (tc := fTy .longDouble) (name := "q2uc")
+      (fun v hf => ⟨by
+        cases i <;> first | exact absurd rfl hb | (simp only [FOp.callOf, hvi, Bool.false_eq_true, ↓reduceIte]; rfl),
         toVal_flt hf⟩) (fun v x _ hx => by
           obtain ⟨y, rfl, hy⟩ := toInt_val hb hx
           exact ⟨(range_via hs hy).2.1 hvi, rfl⟩)
@@ -1962,25 +2010,26 @@ theorem QR.fltInt (hs : PSane dm) (hc : ctx.dm = dm) {a : Expr} {k : FloatKind} 
       exact_mod_cast l2
     simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, e.1, e.2, Bool.false_eq_true, ↓reduceIte]
     omega
+  let ls : List (IntKind × Int) := [(fKind k, (Elab.Fp.limPos (fmtOf k) (dm.isSigned i) (dm.width i) : Int)),
+    (fKind k, (Elab.Fp.limNeg (fmtOf k) (dm.isSigned i) (dm.width i) : Int))]
+  have hl' : ∀ l ∈ ls, dm.inRange l.1 l.2 := by
+    simp only [ls, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]; exact hl
   refine ⟨fun hvi => QR.toIntVia hs hc hb ?_, fun hvi => QR.toIntVia hs hc hb ?_⟩
-  · exact QR.fpCallLim (res := .int .llong) (o := fun v => .toInt k i v.toBits) (arg := fun v => v.toBits) hc ev
-      hl.1 hl.2 (T := .int .llong) (tc := fTy k) (htc := hfk) (name := fLetter k ++ "2ic")
-      (fun v hf => ⟨by rw [hcall v.toBits hb]; simp only [hvi, ↓reduceIte, limArgs], toVal_flt hf⟩) (fun v x _ hx => by
+  · have := QR.fpCallLim (ls := ls) (res := .int .llong) (o := fun v => .toInt k i v.toBits) (arg := fun v => v.toBits)
+      hc ev hl' (T := .int .llong) (tc := fTy k) (name := fLetter k ++ "2ic")
+      (fun v hf => ⟨by rw [hcall v.toBits hb]; simp only [hvi, ↓reduceIte, limArgs, hfk]; rfl, toVal_flt hf⟩) (fun v x _ hx => by
           obtain ⟨y, rfl, hy⟩ := toInt_val hb hx
           exact ⟨(range_via hs hy).1 hvi, rfl⟩)
-  · exact QR.fpCallLim (res := .int .ullong) (o := fun v => .toInt k i v.toBits) (arg := fun v => v.toBits) hc ev
-      hl.1 hl.2 (T := .int .ullong) (tc := fTy k) (htc := hfk) (name := fLetter k ++ "2uc")
-      (fun v hf => ⟨by rw [hcall v.toBits hb]; simp only [hvi, Bool.false_eq_true, ↓reduceIte, limArgs],
+    simp only [ls, List.map_cons, List.map_nil, ← hfk] at this
+    exact this
+  · have := QR.fpCallLim (ls := ls) (res := .int .ullong) (o := fun v => .toInt k i v.toBits) (arg := fun v => v.toBits)
+      hc ev hl' (T := .int .ullong) (tc := fTy k) (name := fLetter k ++ "2uc")
+      (fun v hf => ⟨by rw [hcall v.toBits hb]; simp only [hvi, Bool.false_eq_true, ↓reduceIte, limArgs, hfk]; rfl,
         toVal_flt hf⟩) (fun v x _ hx => by
           obtain ⟨y, rfl, hy⟩ := toInt_val hb hx
           exact ⟨(range_via hs hy).2.1 hvi, rfl⟩)
-
-/-- Without the checks of the safe profile no conversion of a `long double` is
-checked. -/
-theorem ldChecks_off {k : IntKind} {e : Expr} {s : Elab.St} (hg : s.guard = false) :
-    ldChecks k e s = .ok (false, s) := by
-  simp [ldChecks, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get, StateT.get, hg, pure,
-    StateT.pure, Except.pure]
+    simp only [ls, List.map_cons, List.map_nil, ← hfk] at this
+    exact this
 
 /-- **A conversion between arithmetic types, one of them a floating type**
 (§6.3.1.2, §6.3.1.4, §6.3.1.5): the elaborator's expression evaluates as
@@ -2106,15 +2155,11 @@ theorem QR.arithConv (hs : PSane dm) (hc : ctx.dm = dm) {t vt : CType} {v : EV} 
     obtain ⟨_, _, h0, h⟩ := st_bind_ok.1 h
     cases h0
     split at h
-    · -- a `long double`, not checked here
+    · -- a `long double`
       rename_i hld
       have hld : k' = .longDouble := by simpa using hld
       subst hld
       obtain ⟨q2, q3⟩ := QR.ldInt hs hc hb ev.numF
-      obtain ⟨_, _, hck, h⟩ := st_bind_ok.1 h
-      rw [ldChecks_off hg] at hck
-      cases hck
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
       split at h
       · rename_i hvi
         cases h

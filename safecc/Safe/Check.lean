@@ -3016,7 +3016,9 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
       | some T =>
         if isPtr v.ty = true ∧ x' = x ∧ v.cnt = none then
           .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
-        else .error (if v.cnt.isSome then s!"{x} is declared with __counted_by: it may point \
+        else .error (if v.mv.isSome then s!"{x} is a pointer that moves, and the check does not know \
+            an element that it points to (C17 6.5.6p8)"
+          else if v.cnt.isSome then s!"{x} is declared with __counted_by: it may point \
           one past its last element, so its elements are read as {x}[i] (C17 6.5.6p8)"
           else s!"{x} is not a pointer")
       | none => .error s!"{x} is not a pointer to an object of the profile"
