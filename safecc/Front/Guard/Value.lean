@@ -706,6 +706,44 @@ theorem constVal?_val {e : Expr} : ∀ {n : Nat} {env : C.Env} {k : IntKind} {x 
           cases k <;> rfl
         rw [hc] at hw
         cases hw; exact ⟨rfl, rfl⟩
-  | case4 e h1 h2 => intro n env k x hc; cases hc
+  | case4 op k a b x y hy hx hk r hr iha ihb =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    obtain ⟨ky, y⟩ := y
+    dsimp only at hk hr
+    obtain ⟨rfl, hk⟩ := hk
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := iha hx ha
+        have ho : act (asIntOf kx (.int kx x)) m1 = .ok (x, m1) := by
+          simp [asIntOf, act, pure, StateT.pure, Except.pure]
+        simp only [ha, ho] at hw
+        cases hb : evalRv ctx env n b m1 with
+        | error e => simp only [hb] at hw; cases hw
+        | ok r2 =>
+          obtain ⟨v2, m2⟩ := r2
+          obtain ⟨rfl, rfl⟩ := ihb hy hb
+          simp only [hb] at hw
+          have hc : act (binopVal ctx op kx x (.int ky y)) m2 = .ok (.int kx r, m2) := by
+            have h : (if op.isShift then asPromInt (.int ky y) else asIntOf kx (.int ky y)) = pure y := by
+              split
+              · rfl
+              · rename_i hs
+                have e : ky = kx := hk.resolve_right hs
+                simp [asIntOf, e]
+            unfold binopVal
+            rw [h]
+            simp [hr, liftUB, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+          rw [hc] at hw
+          cases hw; exact ⟨rfl, rfl⟩
+  | _ => intro n env k x hc; cases hc
 
 end safecc.Front.Guard

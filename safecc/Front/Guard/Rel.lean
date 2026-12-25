@@ -34,8 +34,9 @@ inductive Mode where
   /-- They have the same value. -/
   | rv
   /-- They are the same pointer, or the check fires and nothing can be read
-  or written through the pointer without checks. -/
-  | dp
+  or written through the pointer without checks: as `dl`, the pointer lies `j`
+  bytes at most after such an address. -/
+  | dp (j : Nat)
   /-- They have the same number, of kinds that may differ: an index
   (§6.5.6p8). -/
   | ix
@@ -44,6 +45,10 @@ inductive Mode where
   | cv (k : IntKind)
   /-- Both compare equal to 0 or both do not (§6.8.4.1p2). -/
   | tr
+  /-- They have the same value, or the check fires and after the other one the
+  elaborator's object for an address (`placeVar`) holds a pointer through which
+  nothing can be read or written. -/
+  | pl
 
 /-- The integer kind of the values of `e`, as its form says. (A call may
 also end without a value, §6.9.1p12.) -/
@@ -66,11 +71,21 @@ def isNum : Expr → Bool
   | .cast _ (.int _) a => (kindOf a).any fun k => !k.isChar
   | _ => false
 
-/-- The value of a constant that is converted (§6.6p6, §6.3.1.3), if `e` has
-that form. -/
+/-- The value of an integer constant expression (§6.6p6), if `e` has the form
+of one: constants, their conversions (§6.3.1.3) and arithmetic operators on them
+(§6.5.5 to §6.5.7, §6.5.10 to §6.5.12), as `sizeof a / sizeof *a - 1`. -/
 def constVal? (dm : DataModel) : Expr → Option (IntKind × Int)
   | .intConst k v => if dm.inRange k v then some (k, v) else none
   | .cast _ (.int k) a => (constVal? dm a).map fun r => (k, dm.convert k r.2)
+  | .binop op k a b =>
+    match constVal? dm a, constVal? dm b with
+    | some x, some y =>
+      if x.1 = k ∧ (y.1 = k ∨ op.isShift = true) then
+        match dm.arith op k x.2 y.2 with
+        | .ok r => some (k, r)
+        | .error _ => none
+      else none
+    | _, _ => none
   | _ => none
 
 /-- An expression on objects and constants of integer type that does not
@@ -104,6 +119,39 @@ def checkedPtr (q : Quals) (t t' : CType) (y : Ident) : Expr :=
   .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer q t) (.var y)) (.nullPtr t')))
     (.load (.pointer q t) (.var y))
 
+/-- The elaborator's objects for an address and for a value (`Elab.placeName`,
+`Elab.scratchName`): no parameter and no object of a block has their names
+(`ownFree`, §6.4.2.1p1). -/
+def placeVar : Ident := ".place"
+@[inherit_doc placeVar] def valueVar : Ident := ".scratch"
+
+/-- Whether none of the objects that a block or the parameters of a function
+declare is one of the elaborator's (`placeVar`). -/
+def ownFree (ds : List (Ident × CType)) : Bool := ds.all fun d => d.1 != placeVar && d.1 != valueVar
+
+/-- Whether the lvalue designates what the elaborator's object for an address
+points to, or an element of it at a constant index that is not negative. -/
+def deadLv : Expr → Bool
+  | .deref (.load (.pointer _ _) (.var x)) => x == placeVar
+  | .deref (.ptrAdd _ (.decay lv) (.intConst _ i)) => decide (0 ≤ i) && deadLv lv
+  | _ => false
+
+/-- Whether `e` only keeps a value in the elaborator's object for one. -/
+def quietSet : Expr → Bool
+  | .assign (.int _) (.var x) a => x == valueVar && pureT a
+  | _ => false
+
+/-- Whether `e` cannot be evaluated without a read or a write through the
+pointer that the elaborator's object for an address holds before it. -/
+def usesPl : Expr → Bool
+  | .comma a b => usesPl a || quietSet a && usesPl b
+  | .assign _ (.var _) a => usesPl a
+  | .assign _ lv _ => deadLv lv
+  | .load _ lv => deadLv lv
+  | .cast _ _ a | .unop _ _ a | .lnot a | .binop _ _ a _ | .cmp _ _ a _ => usesPl a
+  | .call _ (.funcAddr _) (a :: _) => usesPl a
+  | _ => false
+
 /-- The types of the objects in scope, the innermost first (§6.2.1p4). -/
 abbrev Scope := List (Ident × CType)
 
@@ -121,10 +169,10 @@ inductive Rel : Mode → Expr → Expr → Prop where
   | cv_rv {a b : Expr} {k : IntKind} : Rel .rv a b → kindOf b = some k → k.isChar = false →
       Rel (.cv k) a b
   | tr_rv {a b : Expr} : Rel .rv a b → Rel .tr a b
-  | dp_rv {a b : Expr} : Rel .rv a b → Rel .dp a b
+  | dp_rv {a b : Expr} {j : Nat} : Rel .rv a b → Rel (.dp j) a b
   -- checks
   | checkPtr {q : Quals} {t t' : CType} {y : Ident} :
-      Rel .dp (checkedPtr q t t' y) (.load (.pointer q t) (.var y))
+      Rel (.dp 0) (checkedPtr q t t' y) (.load (.pointer q t) (.var y))
   | checkIx {k : IntKind} {a b c : Expr} : loose = true → dm.isSigned k = true → pureT c = true →
       Rel (.cv k) a b → Rel .ix (checkedIx k a c) b
   | checkRv {k : IntKind} {a b c : Expr} : loose = true → dm.isSigned k = true → pureT c = true →
@@ -133,9 +181,11 @@ inductive Rel : Mode → Expr → Expr → Prop where
       Γ.lookup x = some (.array t n) → sizeAlign dm T (.array t n) = some (z, al) →
       2 * z < 2 ^ (8 * dm.sizeofPointer) → dm.isSigned k = true → 0 ≤ c → 0 < n → c + n = dm.maxValue k + 1 →
       Rel (.cv k) a b →
-      Rel .dp (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c))) (.ptrAdd t (.decay (.var x)) b)
+      Rel (.dp 0) (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c))) (.ptrAdd t (.decay (.var x)) b)
   -- numbers
   | constIx {k k' : IntKind} {v : Int} : dm.inRange k v → Rel .ix (.intConst k v) (.intConst k' v)
+  | constNum {k k' : IntKind} {v : Int} {b : Expr} : dm.inRange k v → constVal? dm b = some (k', v) →
+      Rel .ix (.intConst k v) b
   | constCv {k k' : IntKind} {v : Int} : dm.inRange k v → Rel (.cv k) (.intConst k v) (.intConst k' v)
   | constant {k : IntKind} {v : Int} {b : Expr} : dm.inRange k v → constVal? dm b = some (k, v) →
       Rel .rv (.intConst k v) b
@@ -152,7 +202,7 @@ inductive Rel : Mode → Expr → Expr → Prop where
   -- the same operator
   | var {x : Ident} : Rel .lv (.var x) (.var x)
   | deref {a b : Expr} : Rel .rv a b → Rel .lv (.deref a) (.deref b)
-  | derefDp {a b : Expr} : Rel .dp a b → Rel (.dl 0) (.deref a) (.deref b)
+  | derefDp {a b : Expr} {j : Nat} : Rel (.dp j) a b → Rel (.dl j) (.deref a) (.deref b)
   | member {a b : Expr} {k : CompositeKind} {t f : String} : Rel .lv a b →
       Rel .lv (.member a k t f) (.member b k t f)
   | memberDl {a b : Expr} {k : CompositeKind} {t f : String} {j o : Nat} {ty : CType} :
@@ -163,6 +213,10 @@ inductive Rel : Mode → Expr → Expr → Prop where
   | load {t : CType} {a b : Expr} {j : Nat} : Rel (.dl j) a b → Rel .rv (.load t a) (.load t b)
   | addrOf {a b : Expr} : Rel .lv a b → Rel .rv (.addrOf a) (.addrOf b)
   | decay {a b : Expr} : Rel .lv a b → Rel .rv (.decay a) (.decay b)
+  | addrOfDl {a b : Expr} {j : Nat} : Rel (.dl j) a b → Rel (.dp j) (.addrOf a) (.addrOf b)
+  | decayDl {a b : Expr} {j : Nat} : Rel (.dl j) a b → Rel (.dp j) (.decay a) (.decay b)
+  | ptrAddDp {t : CType} {a b : Expr} {j : Nat} {k : IntKind} {i : Int} : 0 ≤ i → Rel (.dp j) a b →
+      Rel (.dp j) (.ptrAdd t a (.intConst k i)) (.ptrAdd t b (.intConst k i))
   | unop {o : UnOp} {k : IntKind} {a b : Expr} : Rel .rv a b → Rel .rv (.unop o k a) (.unop o k b)
   | lnot {a b : Expr} : Rel .tr a b → Rel .rv (.lnot a) (.lnot b)
   | binop {o : DataModel.ArithOp} {k : IntKind} {a b c d : Expr} : Rel .rv a b → Rel .rv c d →
@@ -184,6 +238,11 @@ inductive Rel : Mode → Expr → Expr → Prop where
       Rel m (.comma a a1) (.comma b b1)
   | assign {t : CType} {a b c d : Expr} {j : Nat} : Rel (.dl j) a b → Rel .rv c d →
       Rel .rv (.assign t a c) (.assign t b d)
+  | placeSet {q q' : Quals} {t t' : CType} {a b : Expr} {j : Nat} : Γ.lookup placeVar = some (.pointer q' t') →
+      Rel (.dp j) a b →
+      Rel .pl (.assign (.pointer q t) (.var placeVar) a) (.assign (.pointer q t) (.var placeVar) b)
+  | commaPl {m : Mode} {a b a1 b1 : Expr} : m = .rv ∨ m = .ix ∨ m = .tr → Rel .pl a b → usesPl b1 = true →
+      Rel m a1 b1 → Rel m (.comma a a1) (.comma b b1)
   | assignOp {lk ck : IntKind} {o : DataModel.ArithOp} {p : Bool} {a b c d : Expr} {j : Nat} :
       Rel (.dl j) a b → Rel .rv c d → Rel .rv (.assignOp lk o ck p a c) (.assignOp lk o ck p b d)
   | ptrAssignAdd {t : CType} {p : Bool} {a b c d : Expr} {j : Nat} : Rel (.dl j) a b → Rel .ix c d →
@@ -199,17 +258,18 @@ structure Modes where
   lv : Bool := false
   dl : Option Nat := none
   rv : Bool := false
-  dp : Bool := false
+  dp : Option Nat := none
   ix : Bool := false
   cv : Option IntKind := none
   tr : Bool := false
   /-- The one with checks is an index of the other checked with a constant
   (`checkedIx`). -/
   ck : Option (IntKind × Int) := none
+  pl : Bool := false
 
 /-- An rvalue `b` with the same value, or, if not `ok`, nothing. -/
 def Modes.val (b : Expr) (ok : Bool) : Modes :=
-  { rv := ok, dp := ok, ix := ok, tr := ok,
+  { rv := ok, dp := if ok then some 0 else none, ix := ok, tr := ok,
     cv := if ok then (kindOf b).bind fun k => if k.isChar then none else some k else none }
 
 /-- An lvalue that designates the same object, if `ok`. -/
@@ -241,6 +301,21 @@ def ptrOk (a c : Expr) (t : CType) (y : Expr) : Bool :=
     decide (q1 = q ∧ t1 = t ∧ y1 = y ∧ q2 = q ∧ t2 = t ∧ y2 = y)
   | _, _, _, _ => false
 
+/-- `Modes.dp` for a pointer as `Mode.dp` describes it moved on by the
+constants `c` and `d`: one constant that is not negative. -/
+def constStep (dp : Option Nat) : Expr → Expr → Option Nat
+  | .intConst k i, .intConst k' i' => if k = k' ∧ i = i' ∧ 0 ≤ i then dp else none
+  | _, _ => none
+
+/-- Whether `a` and `b` are the elaborator's object for an address, assigned a
+pointer of type `t`. -/
+def isPlace (t : CType) : Expr → Expr → Bool
+  | .var x, .var y =>
+    match t, Γ.lookup placeVar with
+    | .pointer _ _, some (.pointer _ _) => decide (x = placeVar ∧ y = placeVar)
+    | _, _ => false
+  | _, _ => false
+
 /-- `Modes.ck` for an index of kind `k` checked with `c`, if `check`. -/
 def constOf (check : Bool) (k : IntKind) : Expr → Option (IntKind × Int)
   | .intConst k' c => if check = true ∧ k' = k then some (k, c) else none
@@ -253,7 +328,7 @@ def relE : Expr → Expr → Modes
   | .var x, .var x' => .obj (decide (x = x'))
   | .deref a, .deref b =>
     let r := relE a b
-    { lv := r.rv || loose && r.dp, dl := if r.dp then some 0 else none }
+    { lv := r.rv || loose && r.dp.isSome, dl := r.dp }
   | .member a k t f, .member b k' t' f' =>
     let r := relE a b
     if k = k' ∧ t = t' ∧ f = f' then
@@ -267,7 +342,7 @@ def relE : Expr → Expr → Modes
     match e with
     | .intConst _ v' =>
       { r with ix := ok && decide (v = v'), cv := if v = v' ∧ dm.inRange k v then some k else none }
-    | _ => r
+    | _ => { r with ix := ok && (constVal? dm e).any fun x => decide (x.2 = v) }
   | .nullPtr t, e =>
     match e with
     | .nullPtr t' => .val e (decide (t = t'))
@@ -282,11 +357,15 @@ def relE : Expr → Expr → Modes
     | _ => {}
   | .addrOf a, e =>
     match e with
-    | .addrOf b => .val e (relE a b).lv
+    | .addrOf b =>
+      let r := relE a b
+      { Modes.val e r.lv with dp := if r.lv then some 0 else r.dl }
     | _ => {}
   | .decay a, e =>
     match e with
-    | .decay b => .val e (relE a b).lv
+    | .decay b =>
+      let r := relE a b
+      { Modes.val e r.lv with dp := if r.lv then some 0 else r.dl }
     | _ => {}
   | .unop o k a, e =>
     match e with
@@ -308,7 +387,9 @@ def relE : Expr → Expr → Modes
     match e with
     | .ptrAdd t' b d =>
       let same := (relE a b).rv && (relE c d).ix && decide (t = t')
-      { Modes.val e same with dp := same || subOk dm T Γ a b t t' (relE c d).ck }
+      { Modes.val e same with
+        dp := if same || subOk dm T Γ a b t t' (relE c d).ck then some 0
+          else if t = t' then constStep (relE a b).dp c d else none }
     | _ => {}
   | .logAnd a c, e =>
     match e with
@@ -331,12 +412,14 @@ def relE : Expr → Expr → Modes
     match e with
     | .comma b d =>
       let r := relE c d
-      if (relE a b).rv then { Modes.val e r.rv with ix := r.ix, tr := r.tr } else {}
-    | .load t y => { dp := ptrOk a c t y }
+      if (relE a b).rv || (relE a b).pl && usesPl d then { Modes.val e r.rv with ix := r.ix, tr := r.tr } else {}
+    | .load t y => { dp := if ptrOk a c t y then some 0 else none }
     | _ => {}
   | .assign t a c, e =>
     match e with
-    | .assign t' b d => .val e ((relE a b).dl.isSome && (relE c d).rv && decide (t = t'))
+    | .assign t' b d =>
+      { Modes.val e ((relE a b).dl.isSome && (relE c d).rv && decide (t = t')) with
+        pl := isPlace Γ t a b && (relE c d).dp.isSome && decide (t = t') }
     | _ => {}
   | .assignOp l o k p a c, e =>
     match e with
@@ -415,12 +498,13 @@ structure Sound (a b : Expr) (r : Modes) : Prop where
   lv : r.lv = true → Rel loose dm T Γ .lv a b
   dl : ∀ j, r.dl = some j → Rel loose dm T Γ (.dl j) a b
   rv : r.rv = true → Rel loose dm T Γ .rv a b
-  dp : r.dp = true → Rel loose dm T Γ .dp a b
+  dp : ∀ j, r.dp = some j → Rel loose dm T Γ (.dp j) a b
   ix : r.ix = true → Rel loose dm T Γ .ix a b
   cv : ∀ k, r.cv = some k → Rel loose dm T Γ (.cv k) a b
   tr : r.tr = true → Rel loose dm T Γ .tr a b
   ck : ∀ k c, r.ck = some (k, c) → ∃ i, a = checkedIx k i (.intConst k c) ∧ dm.isSigned k = true ∧
     Rel loose dm T Γ (.cv k) i b
+  pl : r.pl = true → Rel loose dm T Γ .pl a b
 
 variable {loose dm T Γ}
 
@@ -429,8 +513,12 @@ theorem Sound.nil (a b : Expr) : Sound loose dm T Γ a b {} := by
 
 theorem Sound.val {a b : Expr} {ok : Bool} (h : ok = true → Rel loose dm T Γ .rv a b) :
     Sound loose dm T Γ a b (.val b ok) := by
-  refine ⟨by simp [Modes.val], by simp [Modes.val], h, fun e => .dp_rv (h e), fun e => .ix_rv (h e),
-    fun k e => ?_, fun e => .tr_rv (h e), by simp [Modes.val]⟩
+  refine ⟨by simp [Modes.val], by simp [Modes.val], h, fun j e => ?_, fun e => .ix_rv (h e),
+    fun k e => ?_, fun e => .tr_rv (h e), by simp [Modes.val], by simp [Modes.val]⟩
+  · simp only [Modes.val] at e
+    split at e
+    · rename_i ho; exact .dp_rv (h ho)
+    · cases e
   simp only [Modes.val] at e
   split at e
   · rename_i ho
@@ -445,7 +533,7 @@ theorem Sound.val {a b : Expr} {ok : Bool} (h : ok = true → Rel loose dm T Γ 
 theorem Sound.obj {a b : Expr} {ok : Bool} (h : ok = true → Rel loose dm T Γ .lv a b) :
     Sound loose dm T Γ a b (.obj ok) := by
   refine ⟨h, fun j e => ?_, by simp [Modes.obj], by simp [Modes.obj], by simp [Modes.obj],
-    by simp [Modes.obj], by simp [Modes.obj], by simp [Modes.obj]⟩
+    by simp [Modes.obj], by simp [Modes.obj], by simp [Modes.obj], by simp [Modes.obj]⟩
   simp only [Modes.obj] at e
   split at e
   · rename_i ho; exact .dl_lv (h ho)
@@ -454,7 +542,7 @@ theorem Sound.obj {a b : Expr} {ok : Bool} (h : ok = true → Rel loose dm T Γ 
 theorem Sound.dead {a b : Expr} {o : Option Nat} (h : ∀ j, o = some j → Rel loose dm T Γ (.dl j) a b) :
     Sound loose dm T Γ a b (.dead loose o) := by
   refine ⟨fun e => ?_, h, by simp [Modes.dead], by simp [Modes.dead], by simp [Modes.dead],
-    by simp [Modes.dead], by simp [Modes.dead], by simp [Modes.dead]⟩
+    by simp [Modes.dead], by simp [Modes.dead], by simp [Modes.dead], by simp [Modes.dead]⟩
   simp only [Modes.dead, Bool.and_eq_true, Option.isSome_iff_exists] at e
   obtain ⟨h1, j, h2⟩ := e
   exact .lv_dl h1 (h j h2)
@@ -463,7 +551,7 @@ theorem subOk_rel {a b c d : Expr} {t t' : CType} {ck : Option (IntKind × Int)}
     (h : subOk dm T Γ a b t t' ck = true)
     (hc : ∀ k v, ck = some (k, v) → ∃ i, c = checkedIx k i (.intConst k v) ∧ dm.isSigned k = true ∧
       Rel loose dm T Γ (.cv k) i d) :
-    Rel loose dm T Γ .dp (.ptrAdd t a c) (.ptrAdd t' b d) := by
+    Rel loose dm T Γ (.dp 0) (.ptrAdd t a c) (.ptrAdd t' b d) := by
   unfold subOk at h
   split at h
   · split at h
@@ -479,7 +567,7 @@ theorem subOk_rel {a b c d : Expr} {t t' : CType} {ck : Option (IntKind × Int)}
   · cases h
 
 theorem ptrOk_rel {a c : Expr} {t : CType} {y : Expr} (h : ptrOk a c t y = true) :
-    Rel loose dm T Γ .dp (.comma a c) (.load t y) := by
+    Rel loose dm T Γ (.dp 0) (.comma a c) (.load t y) := by
   unfold ptrOk at h
   split at h
   · simp only [decide_eq_true_eq] at h
@@ -507,7 +595,7 @@ theorem Sound.castInt {a e : Expr} {s : CType} {k : IntKind} {m : Modes} {same n
   dsimp only
   split
   · exact h1
-  · refine ⟨h1.lv, h1.dl, h1.rv, h1.dp, h1.ix, fun k1 e1 => ?_, h1.tr, h1.ck⟩
+  · refine ⟨h1.lv, h1.dl, h1.rv, h1.dp, h1.ix, fun k1 e1 => ?_, h1.tr, h1.ck, h1.pl⟩
     dsimp only at e1
     split at e1
     · rename_i k' hk'
@@ -536,7 +624,7 @@ theorem Sound.sub {a c e : Expr} {o : DataModel.ArithOp} {k : IntKind} {same che
     · obtain ⟨h3, h4, i, h5, h6⟩ := hc h2
       rw [h5]
       exact .checkRv h1 h3 h4 h7 h8 h6
-  refine ⟨h.lv, h.dl, h.rv, h.dp, fun e1 => ?_, h.cv, h.tr, fun k1 c1 e1 => ?_⟩
+  refine ⟨h.lv, h.dl, h.rv, h.dp, fun e1 => ?_, h.cv, h.tr, fun k1 c1 e1 => ?_, h.pl⟩
   · simp only [Bool.or_eq_true, Bool.and_eq_true] at e1
     rcases e1 with e1 | ⟨h1, h2⟩
     · exact .ix_rv (hs e1)
@@ -573,7 +661,7 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
     unfold relE
     dsimp only
     split
-    · refine ⟨h.lv, h.dl, h.rv, h.dp, fun e => ?_, fun k1 e => ?_, h.tr, h.ck⟩
+    · refine ⟨h.lv, h.dl, h.rv, h.dp, fun e => ?_, fun k1 e => ?_, h.tr, h.ck, h.pl⟩
       · simp only [Bool.and_eq_true, decide_eq_true_eq] at e
         obtain ⟨h1, rfl⟩ := e
         exact .constIx h1
@@ -581,21 +669,23 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
         split at e
         · rename_i h1; cases e; obtain ⟨rfl, h1⟩ := h1; exact .constCv h1
         · cases e
-    · exact h
+    · refine ⟨h.lv, h.dl, h.rv, h.dp, fun e => ?_, h.cv, h.tr, h.ck, h.pl⟩
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Option.any_eq_true] at e
+      obtain ⟨h1, ⟨k', x⟩, h2, h3⟩ := e
+      dsimp only at h3
+      subst h3
+      exact .constNum h1 h2
   | .deref a, e =>
     cases e with
     | deref b =>
       have h := relE_sound a b
       unfold relE
-      refine ⟨fun e => ?_, fun j e => ?_, by simp, by simp, by simp, by simp, by simp, by simp⟩
-      · simp only [Bool.or_eq_true, Bool.and_eq_true] at e
-        rcases e with e | ⟨e1, e⟩
-        · exact .deref (h.rv e)
-        · exact .lv_dl e1 (.derefDp (h.dp e))
-      · simp only at e
-        split at e
-        · rename_i h1; cases e; exact .derefDp (h.dp h1)
-        · cases e
+      refine ⟨fun e => ?_, fun j e => .derefDp (h.dp j e), by simp, by simp, by simp, by simp, by simp, by simp,
+        by simp⟩
+      simp only [Bool.or_eq_true, Bool.and_eq_true, Option.isSome_iff_exists] at e
+      rcases e with e | ⟨e1, j, e⟩
+      · exact .deref (h.rv e)
+      · exact .lv_dl e1 (.derefDp (h.dp j e))
     | _ => exact .nil _ _
   | .member a k t f, e =>
     cases e with
@@ -640,12 +730,28 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
   | .addrOf a, e =>
     unfold relE
     split
-    · rename_i b; exact .val fun h => .addrOf ((relE_sound a b).lv h)
+    · rename_i b
+      have h1 := relE_sound a b
+      have h : Sound loose dm T Γ (.addrOf a) (.addrOf b) (.val (.addrOf b) (relE loose dm T Γ a b).lv) :=
+        .val fun h => .addrOf (h1.lv h)
+      refine ⟨h.lv, h.dl, h.rv, fun j e => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
+      dsimp only at e
+      split at e
+      · rename_i h2; exact .dp_rv (.addrOf (h1.lv h2))
+      · exact .addrOfDl (h1.dl j e)
     · exact .nil _ _
   | .decay a, e =>
     unfold relE
     split
-    · rename_i b; exact .val fun h => .decay ((relE_sound a b).lv h)
+    · rename_i b
+      have h1 := relE_sound a b
+      have h : Sound loose dm T Γ (.decay a) (.decay b) (.val (.decay b) (relE loose dm T Γ a b).lv) :=
+        .val fun h => .decay (h1.lv h)
+      refine ⟨h.lv, h.dl, h.rv, fun j e => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
+      dsimp only at e
+      split at e
+      · rename_i h2; exact .dp_rv (.decay (h1.lv h2))
+      · exact .decayDl (h1.dl j e)
     · exact .nil _ _
   | .lnot a, e =>
     unfold relE
@@ -708,10 +814,24 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
     unfold relE
     split
     · rename_i t' b d
-      refine .val fun h => ?_
+      have hv : Sound loose dm T Γ (.assign t a c) (.assign t' b d) (.val (.assign t' b d)
+          ((relE loose dm T Γ a b).dl.isSome && (relE loose dm T Γ c d).rv && decide (t = t'))) := by
+        refine .val fun h => ?_
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists] at h
+        obtain ⟨⟨⟨j, h1⟩, h2⟩, rfl⟩ := h
+        exact .assign ((relE_sound a b).dl j h1) ((relE_sound c d).rv h2)
+      refine ⟨hv.lv, hv.dl, hv.rv, hv.dp, hv.ix, hv.cv, hv.tr, hv.ck, fun h => ?_⟩
       simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists] at h
-      obtain ⟨⟨⟨j, h1⟩, h2⟩, rfl⟩ := h
-      exact .assign ((relE_sound a b).dl j h1) ((relE_sound c d).rv h2)
+      obtain ⟨⟨h1, j, h2⟩, rfl⟩ := h
+      unfold isPlace at h1
+      split at h1
+      · split at h1
+        · rename_i hp
+          simp only [decide_eq_true_eq] at h1
+          obtain ⟨rfl, rfl⟩ := h1
+          exact .placeSet hp ((relE_sound c d).dp j h2)
+        · cases h1
+      · cases h1
     · exact .nil _ _
   | .assignOp l o k p a c, e =>
     unfold relE
@@ -752,11 +872,27 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
         simp only [Bool.and_eq_true, decide_eq_true_eq] at h
         obtain ⟨⟨h1, h2⟩, rfl⟩ := h
         exact .ptrAdd (ha.rv h1) (hc.ix h2)
-      refine ⟨h.lv, h.dl, h.rv, fun e => ?_, h.ix, h.cv, h.tr, h.ck⟩
-      simp only [Bool.or_eq_true] at e
-      rcases e with e | e
-      · exact .dp_rv (h.rv e)
-      · exact subOk_rel e hc.ck
+      refine ⟨h.lv, h.dl, h.rv, fun j e => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
+      dsimp only at e
+      split at e
+      · rename_i h1
+        cases e
+        simp only [Bool.or_eq_true] at h1
+        rcases h1 with h1 | h1
+        · exact .dp_rv (h.rv h1)
+        · exact subOk_rel h1 hc.ck
+      · split at e
+        · rename_i ht
+          subst ht
+          unfold constStep at e
+          split at e
+          · split at e
+            · rename_i h2
+              obtain ⟨rfl, rfl, h2⟩ := h2
+              exact .ptrAddDp h2 (ha.dp j e)
+            · cases e
+          · cases e
+        · cases e
     · exact .nil _ _
   | .cond c a1 a2, e =>
     unfold relE
@@ -773,7 +909,7 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
           refine .val fun h => ?_
           simp only [Bool.and_eq_true] at h
           exact .cond (.inl rfl) (hc.tr ht) (h1.rv h.1) (h2.rv h.2)
-        refine ⟨h.lv, h.dl, h.rv, h.dp, fun e => ?_, h.cv, fun e => ?_, h.ck⟩ <;>
+        refine ⟨h.lv, h.dl, h.rv, h.dp, fun e => ?_, h.cv, fun e => ?_, h.ck, h.pl⟩ <;>
           simp only [Bool.and_eq_true] at e
         · exact .cond (.inr (.inl rfl)) (hc.tr ht) (h1.ix e.1) (h2.ix e.2)
         · exact .cond (.inr (.inr rfl)) (hc.tr ht) (h1.tr e.1) (h2.tr e.2)
@@ -788,12 +924,22 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
       dsimp only
       split
       · rename_i ht
+        have key : ∀ {m : Mode}, m = .rv ∨ m = .ix ∨ m = .tr → Rel loose dm T Γ m c d →
+            Rel loose dm T Γ m (.comma a c) (.comma b d) := fun hm hr => by
+          simp only [Bool.or_eq_true, Bool.and_eq_true] at ht
+          rcases ht with ht | ⟨ht, hu⟩
+          · exact .comma hm (h1.rv ht) hr
+          · exact .commaPl hm (h1.pl ht) hu hr
         have h : Sound loose dm T Γ (.comma a c) (.comma b d) (.val (.comma b d)
-            (relE loose dm T Γ c d).rv) := .val fun h => .comma (.inl rfl) (h1.rv ht) (h2.rv h)
-        exact ⟨h.lv, h.dl, h.rv, h.dp, fun e => .comma (.inr (.inl rfl)) (h1.rv ht) (h2.ix e), h.cv,
-          fun e => .comma (.inr (.inr rfl)) (h1.rv ht) (h2.tr e), h.ck⟩
+            (relE loose dm T Γ c d).rv) := .val fun h => key (.inl rfl) (h2.rv h)
+        exact ⟨h.lv, h.dl, h.rv, h.dp, fun e => key (.inr (.inl rfl)) (h2.ix e), h.cv,
+          fun e => key (.inr (.inr rfl)) (h2.tr e), h.ck, h.pl⟩
       · exact .nil _ _
-    · refine ⟨by simp, by simp, by simp, ptrOk_rel, by simp, by simp, by simp, by simp⟩
+    · refine ⟨by simp, by simp, by simp, fun j e => ?_, by simp, by simp, by simp, by simp, by simp⟩
+      dsimp only at e
+      split at e
+      · rename_i h; cases e; exact ptrOk_rel h
+      · cases e
     · exact .nil _ _
   | .call t f as, e =>
     unfold relE
@@ -818,7 +964,7 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
         obtain ⟨⟨h1, h2⟩, rfl⟩ := h
         exact .ptrCmp ((relE_sound a b).rv h1) ((relE_sound c d).rv h2)
       · cases h
-    refine ⟨h.lv, h.dl, h.rv, h.dp, h.ix, h.cv, fun e => ?_, h.ck⟩
+    refine ⟨h.lv, h.dl, h.rv, h.dp, h.ix, h.cv, fun e => ?_, h.ck, h.pl⟩
     simp only [Bool.or_eq_true] at e
     rcases e with e | e
     · exact .tr_rv (h.rv e)
@@ -928,7 +1074,7 @@ inductive RelS : Scope → Stmt → Stmt → Prop where
   | for {Γ : Scope} {e f g h : Option Expr} {a b : Stmt} : RelO loose dm T Γ .tr e f → RelO loose dm T Γ .rv g h →
       RelS Γ a b → RelS Γ (.for e g a) (.for f h b)
   | return {Γ : Scope} {e f : Option Expr} : RelO loose dm T Γ .rv e f → RelS Γ (.return e) (.return f)
-  | block {Γ : Scope} {ds : List (Ident × CType)} {a b : Stmt} : RelS (Γ.push ds) a b →
+  | block {Γ : Scope} {ds : List (Ident × CType)} {a b : Stmt} : ownFree ds = true → RelS (Γ.push ds) a b →
       RelS Γ (.block ds a) (.block ds b)
   | labeled {Γ : Scope} {l : Label} {a b : Stmt} : RelS Γ a b → RelS Γ (.labeled l a) (.labeled l b)
   | switch {Γ : Scope} {k : IntKind} {e f : Expr} {a b : Stmt} : Rel loose dm T Γ .rv e f → RelS Γ a b →
@@ -952,7 +1098,7 @@ def relS (Γ : Scope) : Stmt → Stmt → Bool
   | .doWhile a e, .doWhile b f => (relE loose dm T Γ e f).tr && relS Γ a b
   | .for e g a, .for f h b => relO loose dm T Γ (·.tr) e f && relO loose dm T Γ (·.rv) g h && relS Γ a b
   | .return e, .return f => relO loose dm T Γ (·.rv) e f
-  | .block ds a, .block ds' b => decide (ds = ds') && relS (Γ.push ds) a b
+  | .block ds a, .block ds' b => decide (ds = ds') && ownFree ds && relS (Γ.push ds) a b
   | .labeled l a, .labeled l' b => decide (l = l') && relS Γ a b
   | .switch k e a, .switch k' f b => decide (k = k') && (relE loose dm T Γ e f).rv && relS Γ a b
   | .goto l, .goto l' => decide (l = l')
@@ -986,7 +1132,7 @@ theorem relS_sound (Γ : Scope) (a b : Stmt) (h : relS loose dm T Γ a b = true)
   · rename_i ih; exact .doWhile ((relE_sound _ _).tr h.1) (ih h.2)
   · rename_i ih; exact .for (relO_tr h.1.1) (relO_rv h.1.2) (ih h.2)
   · exact .return (relO_rv h)
-  · rename_i ih; obtain ⟨rfl, h⟩ := h; exact .block (ih h)
+  · rename_i ih; obtain ⟨⟨rfl, ho⟩, h⟩ := h; exact .block ho (ih h)
   · rename_i ih; obtain ⟨rfl, h⟩ := h; exact .labeled (ih h)
   · rename_i ih; obtain ⟨⟨rfl, h1⟩, h⟩ := h; exact .switch ((relE_sound _ _).rv h1) (ih h)
   · subst h; exact .goto
@@ -999,12 +1145,12 @@ type, and the same names of the parameters. A function called `main`
 returns an `int` (§5.1.2.2.1). -/
 def RelF (main : Ident) (Γ : Scope) (f g : FunDef) : Prop :=
   f.name = g.name ∧ f.ret = g.ret ∧ f.params = g.params ∧ (g.name = main → g.ret = .int .int) ∧
-    RelS loose dm T (Γ.push g.params) f.body g.body
+    ownFree g.params = true ∧ RelS loose dm T (Γ.push g.params) f.body g.body
 
 /-- Decides `RelF`. -/
 def relF (main : Ident) (Γ : Scope) (f g : FunDef) : Bool :=
   decide (f.name = g.name ∧ f.ret = g.ret ∧ f.params = g.params ∧ (g.name = main → g.ret = .int .int)) &&
-    relS loose dm T (Γ.push g.params) f.body g.body
+    ownFree g.params && relS loose dm T (Γ.push g.params) f.body g.body
 
 end
 

@@ -98,10 +98,11 @@ file is elaborated twice, with and without them, and a function,
 checks put in, and whether all of them are of the harmless kind. One simulation
 (\lean{Guard.simAll}) shows what that means for the runs. The result of the
 comparison is a hypothesis that computes, and \lean{safecc --profile} prints it.
-\Cref{tab:guards} has what it says of the test programs. The largest gap are
-assignments to a bit-field through a pointer or a subscript, \lean{p->f = 1}, for
-which the two programs use different temporary objects: such a program has the
-theorems from the core program on, but none from the source.
+\Cref{tab:guards} has what it says of the test programs. What the
+comparison does not relate yet are members of a structure that a function
+returns, \lean{f().b}, and a count of character type that is read from an
+object: such a program has the theorems from the core program on, but none
+from the source.
 
 \begin{table}[t]
 \small
