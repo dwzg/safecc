@@ -1490,19 +1490,19 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   let mut cur : EV := { e := read, t := .int rk }
   if post then
     if keep then
-      pre := pre ++ [.assign ull (.var tmp) (if rk == .ullong then read else .cast (.int rk) ull read)]
+      pre := pre ++ [.assign ull (.var tmp) (.cast (.int rk) ull read)]
       let u : Expr := .load ull (.var tmp)
-      cur := { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .int rk }
+      cur := { e := .cast ull (.int rk) u, t := .int rk }
     else
       let old ← tempVar (.int rk)
       pre := pre ++ [.assign (.int rk) (.var old) read]
       cur := { e := .load (.int rk) (.var old), t := .int rk }
   let v ← new cur
   -- `stored` gives the bits of the new value, at their place in the bytes
-  let set := Expr.assign ull (.var tmp) (if k == .ullong then v else .cast (.int k) ull v)
+  let set := Expr.assign ull (.var tmp) (.cast (.int k) ull v)
   let u : Expr := if keep then v else
     let u : Expr := .load ull (.var tmp)
-    if k == .ullong then u else .cast ull (.int k) u
+    .cast ull (.int k) u
   let u : Expr := if k == wk then u else .cast (.int k) (.int wk) u
   let u := if w ≥ dm.width wk then u else .binop .band wk u (.intConst wk (2 ^ w - 1))
   let stored := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))

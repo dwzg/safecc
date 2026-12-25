@@ -912,7 +912,7 @@ def vcallB (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) : Bool :=
 where the type has it (§6.7.2.1p11: the psABI's layout, `PEnv.bits`): its
 bits from bit `bit` of the member of the core type that holds its run,
 at the offset `off` of the structure; or `none` where `f` is a member of
-the core type, or no one bit-field of the fragment (`bfType`) has that
+the core type, or no one bit-field has that
 name, held by a member of the elaborator's (`Elab.isRunMember`), nor one
 that is declared `volatile`, which the fragment does not have. A bit-field of the layout lies inside a unit of its declared type,
 whose width it does not exceed (§6.7.2.1p4), and at an offset that
@@ -925,9 +925,9 @@ def bfOf (k : CompositeKind) (tag f : String) : Option BitF :=
     | [b] =>
       match memberOffset? σ.tags k tag b.run with
       | some (o, _) =>
-        if Elab.isRunMember b.run && bfType b.kind && decide (0 < b.width) &&
+        if Elab.isRunMember b.run && decide (0 < b.width) &&
             decide (b.width ≤ dm.width b.kind) &&
-            decide (b.bit % 8 + b.width ≤ dm.width .uint) &&
+            decide (b.bit % 8 + b.width ≤ dm.width .ullong) &&
             decide (((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
         then some ⟨o, b.bit, b.width, b.kind⟩ else none
       | none => none

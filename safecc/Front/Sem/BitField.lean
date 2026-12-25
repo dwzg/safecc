@@ -26,7 +26,7 @@ of type `char` as `char` is.
   as an unsigned number, or as a two's complement one if its type is
   signed (§6.2.6.2p2). Read, it is promoted (§6.3.1.1p2): to `int` if
   `int` has all the values of the bit-field, as restricted by its width,
-  else to `unsigned int` (`bfKind`).
+  else to `unsigned int`; one of a wider type is not promoted (`bfKind`).
 -/
 
 namespace safecc.Front.Sem
@@ -45,20 +45,18 @@ structure BitF where
   kind : IntKind
   deriving DecidableEq, Repr
 
-/-- The declared types of the bit-fields the fragment accesses: `_Bool`,
-`int` and `unsigned int`, and the character and `short` types, which the
-implementation allows too (§6.7.2.1p5: "or some other
-implementation-defined type"). -/
-def bfType : IntKind → Bool
-  | .bool | .char | .schar | .uchar | .short | .ushort | .int | .uint => true
-  | .long | .ulong | .llong | .ullong => false
-
 /-- The type of the value of a bit-field of declared type `k` and width
-`w` after the integer promotions (§6.3.1.1p2): `int` if `int` has all
-its values, as restricted by the width, else `unsigned int`. A signed type
-of `bfType` has no value that `int` has not (§6.3.1.1p1, §6.2.5p8). -/
+`w` after the integer promotions (§6.3.1.1p2): for a type of a rank up to
+that of `int`, `int` if `int` has all its values, as restricted by the
+width, else `unsigned int`. A signed type of such a rank has no value that
+`int` has not (§6.3.1.1p1, §6.2.5p8). The bit-fields of `long int`, `long long
+int` and their unsigned types, which the implementation allows too
+(§6.7.2.1p5: "or some other implementation-defined type"), are not among
+those that the integer promotions change: the value has the declared type. -/
 def bfKind (dm : DataModel) (k : IntKind) (w : Nat) : IntKind :=
-  if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
+  match k with
+  | .long | .ulong | .llong | .ullong => k
+  | _ => if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
 
 /-- The number of bytes that hold the `w` bits from bit `bit` of the
 bytes from a byte: those from byte `bit / 8` to the byte of the last

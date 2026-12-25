@@ -1098,8 +1098,7 @@ pointer to a structure or union type not yet complete, §6.7.2.1p3,
 §6.2.5p20); a bit-field of an integer type
 (§6.7.2.1p5: `_Bool`, `int`, `unsigned int`, and the others, which the
 implementation has) whose width is at most that of its type, and
-positive if it has a name (§6.7.2.1p4), of which an expression of the
-fragment designates those of the types `bfType` (`bfOf`); an anonymous structure or
+positive if it has a name (§6.7.2.1p4); an anonymous structure or
 union of a complete type (§6.7.2.1p13); a flexible array member of
 elements of a complete object type of the fragment (§6.7.2.1p18,
 §6.7.6.2p1). None is declared with a weaker alignment than that of its type
