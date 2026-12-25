@@ -203,7 +203,7 @@ theorem cChecked_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose :
     obtain ⟨-, i, hi⟩ := Safe.checked_fault_call ht hc hdev hst hf
     have hmono : ∀ i', i ≤ i' → callFun ctx i' mainType (.ptr mp) [] m = .error .outOfMemory := fun i' hii => by
       rw [callFun_mono _ _ _ hii m (by rw [hi]; simp), hi]
-    rcases hrel with ⟨j, h1⟩ | ⟨j, e, h1, h2, -⟩
+    rcases hrel with ⟨j, m2, h1, -⟩ | ⟨j, e, h1, h2, -⟩
     · rw [hk] at h1
       have h3 := callFun_mono mainType (.ptr mp) [] (Nat.le_max_left j i) m (by rw [h1]; simp)
       rw [h1, hmono _ (Nat.le_max_right j i)] at h3
@@ -214,8 +214,9 @@ theorem cChecked_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose :
       cases h3
       exact h2.2 rfl
   refine ⟨hs, ?_⟩
-  rcases hrel with ⟨j, h1⟩ | ⟨j, e, h1, h2, h3⟩
-  · exact .inl (((safecc.Compiler.cChecked_safe_of_runMain h1 hst).2.1 _ _).mpr ⟨rfl, rfl⟩)
+  rcases hrel with ⟨j, m2, h1, he⟩ | ⟨j, e, h1, h2, h3⟩
+  · rw [← he]
+    exact .inl (((safecc.Compiler.cChecked_safe_of_runMain h1 hst).2.1 _ _).mpr ⟨rfl, rfl⟩)
   · rcases cChecked_of_error h1 h2.1 hst with ⟨h4, h5⟩ | ⟨j, f, h4⟩
     · exact .inr ⟨h3 h4, h5⟩
     · exact absurd h4 (hs j f)
@@ -287,7 +288,7 @@ theorem driver_compileSafe_src {t : Target} {path : String} {tu : Ast.TransUnit}
       ¬ L.Diverges s := by
   obtain rfl := Front.forTarget_eq hw hf
   -- the program without the checks starts alike
-  obtain ⟨ctxu, hstu, hctx, -, -⟩ := Guard.startProgram_rel ht hrel hst
+  obtain ⟨ctxu, hstu, hctx⟩ := Guard.startProgram_rel ht hrel hst
   have hgl : ctx.globals = ctxu.globals := by rw [hctx]
   rw [hgl] at hu ⊢
   obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain hu0 h0 hstu hi

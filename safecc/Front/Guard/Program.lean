@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Guard.Sim
+import safecc.Front.Guard.ZeroSim
+import safecc.Compiler.EraseStart
 import safecc.Front.Sem.ElabStart
 import safecc.Compiler.StackStart
 import safecc.Compiler.SelStart
@@ -12,7 +14,7 @@ import safecc.EndToEnd
 Two programs that `relProgram` accepts start with the same memory
 (`startProgram_rel`), since start-up (`C.startup`) does not depend on the
 bodies of the functions. So the simulation `simAll` speaks of the call of
-`main`: `runMain_rel`.
+`main` (`runMain_checks`), and with it `Zero.callFun_zero`, about objects that are set to 0: `runMain_rel`.
 -/
 
 namespace safecc.Front.Guard
@@ -21,12 +23,12 @@ open safecc.C safecc.C.Interp safecc.Front.Sem
 
 /-! ## What the comparison says -/
 
-/-- What `relProgram` finds is so. -/
-theorem relProgram_ok {loose : Bool} {dm : DataModel} {p q : Program} (h : relProgram loose dm p q = true) :
+/-- What `relChecks` finds is so. -/
+theorem relChecks_ok {loose : Bool} {dm : DataModel} {p q : Program} (h : relChecks loose dm p q = true) :
     p.composites = q.composites ∧ p.globals = q.globals ∧ p.main = q.main ∧ p.funs.length = q.funs.length ∧
       ∃ T, layouts dm q = some T ∧ (∀ c ∈ T, 0 < c.size) ∧
         ∀ x ∈ p.funs.zip q.funs, RelF loose dm T q.main (globalScope q) x.1 x.2 := by
-  simp only [relProgram, Bool.and_eq_true, decide_eq_true_eq] at h
+  simp only [relChecks, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨h1, h2, h3⟩, h4⟩, h5⟩ := h
   refine ⟨h1, sameList_eq sameGlobal_eq h4, h2, h3, ?_⟩
   split at h5
@@ -288,12 +290,12 @@ theorem startup_sep {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs :
 
 /-- **The two programs start alike** (§5.1.2): with the same memory, and in
 contexts that differ in the functions only, which are related. -/
-theorem startProgram_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
-    (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+theorem startProgram_checks {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
+    (h : relChecks loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
     (hst : startProgram t p pf = .ok (ctx', m, mp)) :
     ∃ ctx, startProgram t q pf = .ok (ctx, m, mp) ∧ ctx' = withFuncs ctx ctx'.funcs ∧
       Setup loose (globalScope q) ctx ctx'.funcs ∧ Good ctx (globalScope q) (globalScope q) [] m := by
-  obtain ⟨hcs, hgs, hmn, hln, T, hT, hTp, hr⟩ := relProgram_ok h
+  obtain ⟨hcs, hgs, hmn, hln, T, hT, hTp, hr⟩ := relChecks_ok h
   have hnm := names_rel hln hr
   unfold startProgram initProgram at hst ⊢
   rw [hcs, hgs, hnm, hmn] at hst
@@ -341,16 +343,16 @@ theorem startProgram_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loo
 
 /-- **`main` in the program with checks** (§5.1.2.2.3): when `main` returns
 `v` with the memory `m'` in the program `q`, and `p` is `q` with checks put
-in (`relProgram`), then `main` in `p` returns `v` with the memory `m'`, or
+in (`relChecks`), then `main` in `p` returns `v` with the memory `m'`, or
 it stops with an error, which is not lack of memory; and with `loose = false`, not with an error of
 arithmetic (`Arith`). -/
-theorem runMain_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
-    (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+theorem runMain_checks {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
+    (h : relChecks loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
     (hst : startProgram t p pf = .ok (ctx', m, mp)) {n : Nat} {v : Value} {m' : Mem}
     (hr : runMain t q pf n = .ok (v, m')) :
     (∃ k, runMain t p pf k = .ok (v, m')) ∨
       ∃ k e, runMain t p pf k = .error e ∧ Halts e ∧ (Arith e = true → loose = true) := by
-  obtain ⟨ctx, h1, h2, h3, h4⟩ := startProgram_rel ht h hst
+  obtain ⟨ctx, h1, h2, h3, h4⟩ := startProgram_checks ht h hst
   have hr' : callFun ctx n mainType (.ptr mp) [] m = .ok (v, m') := by
     unfold runMain at hr; rw [h1] at hr; exact hr
   have hk : ∀ k, runMain t p pf k = callFun ctx' k mainType (.ptr mp) [] m := by
@@ -359,5 +361,114 @@ theorem runMain_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : 
   · cases h6
     exact .inl ⟨N, by rw [hk, h2]; exact h5 N (Nat.le_refl _)⟩
   · exact .inr ⟨N, e, by rw [hk, h2]; exact h6 N (Nat.le_refl _), h5, h7⟩
+
+/-! ## With objects set to 0 -/
+
+/-- A program with objects set to 0 starts as it does without (§5.1.2). -/
+theorem startProgram_put {t : safecc.Target} {T : TypeEnv} {xs : List (Ident × Ident)} {q : Program} {pf : Platform}
+    {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+    (h : startProgram t (Front.Zero.putProg t.dataModel T xs q) pf = .ok (ctx', m, mp)) :
+    ∃ ctx, startProgram t q pf = .ok (ctx, m, mp) ∧
+      ctx' = Zero.other ctx (ctx.funcs.map fun f => (f.1, Front.Zero.putFun t.dataModel T xs f.2)) := by
+  have hn : (q.funs.map (Front.Zero.putFun t.dataModel T xs)).map (·.name) = q.funs.map (·.name) := by
+    simp [Front.Zero.putFun, Function.comp_def]
+  unfold startProgram initProgram at h ⊢
+  simp only [Front.Zero.putProg, hn] at h
+  cases hsu : startup t.dataModel t.xlen q.composites q.globals (q.funs.map (·.name)) pf with
+  | error e => rw [hsu] at h; cases h
+  | ok r =>
+    rw [hsu] at h
+    simp only [bind, Except.bind, pure, Except.pure] at h ⊢
+    cases hm : r.funPtrs.lookup q.main with
+    | none => rw [hm] at h; cases h
+    | some mp' =>
+      rw [hm] at h
+      cases h
+      refine ⟨_, rfl, ?_⟩
+      dsimp only
+      rw [← List.map_reverse, List.zip_map_right]
+      rfl
+
+/-- The memory in which a program starts: each object has its bytes and lies in the address space, and
+the layouts are those of `layouts`. -/
+theorem startProgram_mem {t : safecc.Target} (ht : t ∈ safecc.Target.all) {q : Program} {pf : Platform}
+    {ctx : Ctx Stmt} {m : Mem} {mp : Pointer} (h : startProgram t q pf = .ok (ctx, m, mp)) :
+    m.WF ∧ (∀ a ∈ m.allocs, a.base + a.size < 2 ^ (8 * ctx.dm.sizeofPointer)) ∧ m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer) ∧
+      ctx.dm = t.dataModel ∧ layouts t.dataModel q = some ctx.tenv := by
+  have hx : t.xlen = 8 * t.dataModel.sizeofPointer := by
+    simp only [safecc.Target.all, List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl <;> rfl
+  unfold startProgram initProgram at h
+  cases hsu : startup t.dataModel t.xlen q.composites q.globals (q.funs.map (·.name)) pf with
+  | error e => rw [hsu] at h; cases h
+  | ok r =>
+    rw [hsu] at h
+    simp only [bind, Except.bind, pure, Except.pure] at h
+    cases hm : r.funPtrs.lookup q.main with
+    | none => rw [hm] at h; cases h
+    | some mp' =>
+      rw [hm] at h
+      cases h
+      have hsb := safecc.Compiler.SelStart.startup_sb hsu
+      rw [hx] at hsb
+      refine ⟨(safecc.Compiler.Erase.startup_si hsu).1.wf, fun a ha => ?_, hsb.limit, rfl, startup_layouts hsu⟩
+      have h1 := (hsb.bounded (a.base, a.size) (List.mem_map.2 ⟨a, ha, rfl⟩)).2
+      exact Nat.lt_of_lt_of_le h1 hsb.limit
+
+/-- What `relProgram` finds: checks put in, or checks put in after some objects were set to 0. -/
+theorem relProgram_cases {loose : Bool} {dm : DataModel} {p q : Program} (h : relProgram loose dm p q = true) :
+    relChecks loose dm p q = true ∨
+      ∃ T xs, layouts dm q = some T ∧ relChecks loose dm p (Front.Zero.putProg dm T xs q) = true := by
+  unfold relProgram at h
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · exact .inl h
+  · split at h
+    · rename_i T hT; exact .inr ⟨T, _, hT, h⟩
+    · cases h
+
+/-- **The two programs start alike** (§5.1.2): with the same memory, and in
+contexts that differ in the functions only. -/
+theorem startProgram_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
+    (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+    (hst : startProgram t p pf = .ok (ctx', m, mp)) :
+    ∃ ctx, startProgram t q pf = .ok (ctx, m, mp) ∧ ctx' = withFuncs ctx ctx'.funcs := by
+  rcases relProgram_cases h with h | ⟨T, xs, -, h⟩
+  · obtain ⟨ctx, h1, h2, -⟩ := startProgram_checks ht h hst
+    exact ⟨ctx, h1, h2⟩
+  · obtain ⟨ctx, h1, h2, -⟩ := startProgram_checks ht h hst
+    obtain ⟨ctx1, h3, h4⟩ := startProgram_put h1
+    exact ⟨ctx1, h3, by rw [h2, h4]⟩
+
+/-- **`main` in the program with checks** (§5.1.2.2.3): when `main` returns the integer
+`x` with the memory `m'` in the program `q`, and `p` is `q` with checks put
+in and objects set to 0 (`relProgram`), then `main` in `p` returns `x` with a memory that has the events of `m'`, or
+it stops with an error, which is not lack of memory; and with `loose = false`, not with an error of
+arithmetic (`Arith`). -/
+theorem runMain_rel {t : safecc.Target} (ht : t ∈ safecc.Target.all) {loose : Bool} {p q : Program}
+    (h : relProgram loose t.dataModel p q = true) {pf : Platform} {ctx' : Ctx Stmt} {m : Mem} {mp : Pointer}
+    (hst : startProgram t p pf = .ok (ctx', m, mp)) {n : Nat} {i : IntKind} {x : Int} {m' : Mem}
+    (hr : runMain t q pf n = .ok (.int i x, m')) :
+    (∃ k m2, runMain t p pf k = .ok (.int i x, m2) ∧ m2.events = m'.events) ∨
+      ∃ k e, runMain t p pf k = .error e ∧ Halts e ∧ (Arith e = true → loose = true) := by
+  rcases relProgram_cases h with h | ⟨T, xs, hT, h⟩
+  · rcases runMain_checks ht h hst hr with ⟨k, h1⟩ | h1
+    · exact .inl ⟨k, m', h1, rfl⟩
+    · exact .inr h1
+  · obtain ⟨ctx0, h1, -⟩ := startProgram_checks ht h hst
+    obtain ⟨ctx, h2, h3⟩ := startProgram_put h1
+    obtain ⟨h4, h5, h6, h7, h8⟩ := startProgram_mem ht h2
+    have hr' : callFun ctx n mainType (.ptr mp) [] m = .ok (.int i x, m') := by
+      unfold runMain at hr; rw [h2] at hr; exact hr
+    obtain ⟨k, r', m2, h9, h10, h11⟩ := Zero.callFun_zero (xs := xs) h4 h5 h6 hr'
+    cases h11
+    have h12 : runMain t (Front.Zero.putProg t.dataModel T xs q) pf k = .ok (.int i x, m2) := by
+      unfold runMain
+      rw [h1, h3]
+      rw [hT] at h8
+      rw [h7, ← Option.some.inj h8] at h9
+      exact h9
+    rcases runMain_checks ht h hst h12 with ⟨k, h1⟩ | h1
+    · exact .inl ⟨k, m2, h1, h10⟩
+    · exact .inr h1
 
 end safecc.Front.Guard

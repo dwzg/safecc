@@ -1341,3 +1341,13 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   which the function used before. gcc and clang were run on test texts; the
   code and the internal documentation of no preprocessor were read.
 - **Added:** 2026-12-25.
+
+## Objects set to zero (`safecc/Front/Zero.lean`, `safecc/Front/Guard/ZeroRel.lean`, `ZeroSim.lean`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310: §3.19.2, §3.19.3, §6.2.4p6,
+    §6.2.6.1p5 and p6, §6.3.2.1p2, §6.7.1p6 with its footnote, §6.7.9p10 and Annex J.2.
+  - The manual of GCC, "Options That Control Optimization": what
+    `-ftrivial-auto-var-init=zero` does, for the user.
+- **Notes:** The pass and its proof were written for this project. gcc and clang
+  serve only as test oracles, with that option.
+- **Added:** 2026-12-25.

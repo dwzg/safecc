@@ -19,10 +19,10 @@ namespace SafeTests
 open safecc safecc.Front safecc.C
 
 /-- The core program of a source text, elaborated for the profile if
-`guard`. -/
+`guard`, without setting objects to 0. -/
 def core (src : String) (t : Target := Target.rv64) (guard : Bool := true) :
     Except String Program :=
-  if guard then Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")])
+  if guard then (Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")] (zero := false))).map (·.1)
   else Id.run (elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n"))
 
 /-- `in` if the program is in the profile, else the reason. Without
