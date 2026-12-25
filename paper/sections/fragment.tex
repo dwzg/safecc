@@ -53,9 +53,7 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   any expression of such a type, undefined where the pointer is null or
   the function does not have the type of the call (§6.5.2.2p9). Outside:
   types without a prototype or with \lean{...}, \lean{&*f}, \lean{*f} in
-  a constant initializer, and a parameter written \lean{T (*f)(...)} in a
-  declaration that is not a definition (one through a typedef name is
-  inside).\\
+  a constant initializer.\\
 Volatile objects & Of integer type, in ordinary memory: at file scope,
   \lean{static}, automatic, members, elements, and through pointers. Each
   read and each store is an event of the source and of the core program
@@ -106,8 +104,9 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
 Front-end corners & Alignment specifiers of automatic objects;
   members of the value of a call through a pointer; volatile bit-fields;
   bit-fields in unions, in block-scope types and in initializer
-  lists of static objects; compound literals at file scope; calls with more than eight
-  arguments; block-scope \lean{extern}; access to flexible array members;
+  lists of static objects; functions with more than eight parameters, compound
+  literals at file scope and block-scope \lean{extern} where the conditions of
+  \cref{sec:elaborator} do not hold; access to flexible array members;
   \lean{_Generic}; old-style definitions; functions
   declared and not defined in the unit; \lean{main} called by the
   program.\\

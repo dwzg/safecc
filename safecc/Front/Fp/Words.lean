@@ -98,16 +98,6 @@ theorem load_half (hd : DmOk ctx.dm) {p : Pointer} {id : Nat} {a : Allocation} {
     Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, e,
     Compiler.Kit.decodeIntVal_num (k := .ullong) rfl, hd', Functor.map, Except.map]
 
-theorem half_ptrAdd {p : Pointer} {id : Nat} {a : Allocation} {h : Nat} (hh : h < 2)
-    (hp : p.prov = .alloc id) (ha : m.allocs[id]? = some a) (hb : a.base = p.addr) (hl : a.live = true)
-    (hk : a.kind = .object) (hs : a.size = 16) : m.ptrAdd p (h : Nat) 8 = .ok (halfAt p h) := by
-  unfold Mem.ptrAdd Mem.objectOf
-  simp only [hp, ha, hl, hk, bind, Except.bind, pure, Except.pure]
-  simp only [Bool.not_true, Bool.false_eq_true, ite_false, bne_self_eq_false]
-  rw [ite_eq_right (by omega), ite_eq_right (by omega)]
-  have : ((p.addr : Int) + (h : Nat) * (8 : Nat)).toNat = p.addr + 8 * h := by omega
-  rw [this]; simp [halfAt, hp]
-
 /-- A name designates its object. -/
 theorem gives_var {x : Ident} {p : Pointer} (h : env.lookup x = some p) :
     Gives (fun f => evalLv ctx env f (.var x)) m p :=
@@ -120,45 +110,36 @@ theorem gives_load {t : CType} {e : Expr} {p : Pointer} {v : Value}
   Run.succ (d := fun f => evalLv ctx env f e >>= fun p => act (loadVal ctx t p))
     (fun f => by rw [evalRv]) (h.andThen hl)
 
-theorem gives_deref {e : Expr} {p : Pointer} (h : Gives (fun f => evalRv ctx env f e) m (.ptr p)) :
-    Gives (fun f => evalLv ctx env f (.deref e)) m p :=
-  Run.succ (d := fun f => evalRv ctx env f e >>= fun v => act (asPtr v))
-    (fun f => by rw [evalLv]) (h.andThen (x := asPtr) rfl)
+/-- An object of the structure lies in the address space, with its second half. -/
+theorem Rep.ld_lt (hd : DmOk ctx.dm) (h : Rep ctx m0 fr ρ H m) {i : Nat} {v : Option V} {p : Pointer}
+    (hc : H[i]? = some ⟨ldTy, v⟩) (hp : ρ[i]? = some p) : p.addr + 8 < 2 ^ (8 * ctx.dm.sizeofPointer) := by
+  obtain ⟨q, id, a, h1, h2, -, h4, h5, h6, h7⟩ := h.cells i _ hc
+  rw [hp] at h1; cases h1
+  obtain ⟨s, e1, e2, e2', e3, e4, e5, e6⟩ := h7.size
+  obtain rfl := e6 rfl
+  rw [h5] at e4
+  have : 2 ^ (8 * ctx.dm.sizeofPointer) % 16 = 0 := by
+    have := hd.ptr
+    rw [show 8 * ctx.dm.sizeofPointer = 4 + (8 * ctx.dm.sizeofPointer - 4) by omega, Nat.pow_add]
+    exact Nat.mul_mod_right _ _
+  omega
 
-/-- `(unsigned long long *)&x` for an object of the structure (§6.3.2.3p7:
-it is aligned for the type). -/
-theorem gives_cast (hd : DmOk ctx.dm) {x : Ident} {p : Pointer} {s : CType} (h : env.lookup x = some p)
-    (hal : p.addr % 16 = 0) :
-    Gives (fun f => evalRv ctx env f (.cast s (.pointer {} (.int .ullong)) (.addrOf (.var x)))) m (.ptr p) := by
-  refine Run.succ (d := fun f => evalRv ctx env f (.addrOf (.var x)) >>= fun v =>
-    act (castVal ctx (.pointer {} (.int .ullong)) v)) (fun f => by rw [evalRv]) ?_
-  refine Gives.andThen (v := .ptr p) ?_ ?_
-  · refine Run.succ (d := fun f => evalLv ctx env f (.var x) >>= fun p => pure (.ptr p))
-      (fun f => by rw [evalRv]) ?_
-    refine Run.bind (gives_var h) ?_
-    rintro _ _ ⟨rfl, rfl⟩
-    exact Run.pure ⟨rfl, rfl⟩
-  · simp only [castVal, ullong_size hd]
-    rw [ite_eq_right (by omega)]; rfl
+/-- The name of a half. -/
+def halfName (h : Nat) : String := if h = 0 then "lo" else "hi"
 
-theorem gives_const (hd : DmOk ctx.dm) {h : Nat} (hh : h < 2) :
-    Gives (fun f => evalRv ctx env f (.intConst .int h)) m (.int .int h) :=
-  Run.succ (d := fun _ => act (constVal ctx .int h)) (fun f => by rw [evalRv])
-    (Run.act (by simp only [constVal, (inRange_int hd (h : Int)).2 (by unfold inI32; omega)]; rfl) ⟨rfl, rfl⟩)
-
-theorem gives_add (hd : DmOk ctx.dm) {e : Expr} {p q : Pointer} {h : Nat} (hh : h < 2)
-    (he : Gives (fun f => evalRv ctx env f e) m (.ptr p)) (ha : m.ptrAdd p (h : Nat) 8 = .ok q) :
-    Gives (fun f => evalRv ctx env f (.ptrAdd (.int .ullong) e (.intConst .int h))) m (.ptr q) := by
-  refine Run.succ (d := fun f => evalRv ctx env f e >>= fun v1 => act (asPtr v1) >>= fun p =>
-    evalRv ctx env f (.intConst .int h) >>= fun v2 => act (ptrAddVal ctx (.int .ullong) p v2))
-    (fun f => by rw [evalRv]) ?_
-  refine Run.bind he ?_
-  rintro _ _ ⟨rfl, rfl⟩
-  refine Run.bind (Run.act (P := fun x m' => x = p ∧ m' = _) rfl ⟨rfl, rfl⟩) ?_
-  rintro _ _ ⟨rfl, rfl⟩
-  refine Gives.andThen (gives_const hd hh) ?_
-  simp only [ptrAddVal, asInt, bind, StateT.bind, Except.bind, Interp.sizeAlignOf, ullong_size hd, pure,
-    StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, ha]
+/-- `x.lo` and `x.hi` for an object of the structure (§6.5.2.3p3). -/
+theorem gives_half (hl : LdOk ctx) {x : Ident} {p : Pointer} (h : env.lookup x = some p)
+    (hlt : p.addr + 8 < 2 ^ (8 * ctx.dm.sizeofPointer)) {k : Nat} (hk : k < 2) :
+    Gives (fun f => evalLv ctx env f (.member (.var x) .struct ".ld" (halfName k))) m (halfAt p k) := by
+  refine Run.succ (d := fun f => evalLv ctx env f (.var x) >>= fun p =>
+    act (memberPtr ctx p .struct ".ld" (halfName k))) (fun f => by rw [evalLv]) ?_
+  refine Gives.andThen (gives_var h) ?_
+  have : k = 0 ∨ k = 1 := by omega
+  rcases this with rfl | rfl
+  · simp only [memberPtr, halfName, ite_true, hl.2.1, halfAt, Nat.mul_zero, Nat.add_zero]
+    rw [Nat.mod_eq_of_lt (by omega)]; rfl
+  · simp only [memberPtr, halfName, Nat.one_ne_zero, ite_false, hl.2.2, halfAt, Nat.mul_one]
+    rw [Nat.mod_eq_of_lt hlt]; rfl
 
 end
 
@@ -204,13 +185,11 @@ theorem run_block0 {env : Env} {b : Stmt} {o : Outcome} {m : Mem} (ho : ∀ l, o
 /-! ## `lo128` and `hi128` -/
 
 theorem half_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) {g : Ident} {fd : FunDef} (hlk : Linked ctx g fd)
-    {s : PFn} {h : Nat} (hh : h < 2) {e : Expr} (hty : s.ty = fd.type) (hret : fd.ret = .int .ullong)
-    (hps : fd.params = [("a", ldTy)]) (hb : fd.body = .block [] (.return (some (.load (.int .ullong) (.deref e)))))
+    {s : PFn} {h : Nat} (hh : h < 2) (hty : s.ty = fd.type) (hret : fd.ret = .int .ullong)
+    (hps : fd.params = [("a", ldTy)]) (hb : fd.body = .block [] (.return (some (.load (.int .ullong)
+      (.member (.var "a") .struct ".ld" (halfName h))))))
     (hpre : ∀ args, s.pre args → ∃ lo hi, args = [.agg lo hi] ∧ lo < 2 ^ 64 ∧ hi < 2 ^ 64 ∧
-      s.val args = .u64 (if h = 0 then lo else hi))
-    (he : ∀ (env : Env) (m : Mem) (p : Pointer) (id : Nat) (a : Allocation), env.lookup "a" = some p →
-      p.addr % 16 = 0 → p.prov = .alloc id → m.allocs[id]? = some a → a.base = p.addr → a.live = true →
-      a.kind = .object → a.size = 16 → Gives (fun f => evalRv ctx env f e) m (.ptr (halfAt p h))) :
+      s.val args = .u64 (if h = 0 then lo else hi)) :
     CallsP ctx g s := by
   obtain ⟨p, id, h1, h2, h3⟩ := hlk.ptr
   refine calls_frame h1 (fun args ha => ?_) fun m hm args ha hg => ?_
@@ -219,7 +198,7 @@ theorem half_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) {g : Ident} {fd : FunDef} 
   obtain ⟨lo, hi, rfl, hlo, hhi, hv⟩ := hpre args ha
   rw [hty, hv]
   refine call_run (F := {}) ⟨by simp, by simp⟩ hd h1 h2 h3 (by rw [hps]; decide)
-    (by rw [hps]; simpa using ⟨16, hl, by decide, by decide, fun _ => rfl⟩) (Rep.start hm)
+    (by rw [hps]; simpa using ⟨16, hl.1, by decide, by decide, fun _ => rfl⟩) (Rep.start hm)
     (e := .ret (.u64 (if h = 0 then lo else hi))) (by rw [hps]; exact ⟨trivial, trivial⟩)
     ⟨trivial, by rw [hret]; trivial, .inl ⟨rfl, by rw [hret]; decide⟩⟩ (fun env ρ' fr' m' hE hm' => ?_) hg
   rw [hps] at hE hm' ⊢
@@ -242,7 +221,7 @@ theorem half_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) {g : Ident} {fd : FunDef} 
         List.take_of_length_le (by rw [encodeInt_length]; omega)]
   rw [hb]
   refine Run.mono (run_block0 (by intro l h; cases h) (run_return (gives_load
-    (gives_deref (he env m' q qid a hq' q10 q3 q4 q5 q6 q7 q9))
+    (gives_half hl hq' (hm'.ld_lt hd hc q2) hh)
     (load_half hd hh q3 q4 q5 q6 q7 q9 q10 (by split <;> assumption) hval)))) ?_
   rintro _ _ ⟨rfl, rfl⟩
   refine ⟨.ret (.u64 (if h = 0 then lo else hi)), _, rfl, ?_, rfl, rfl, hm', rfl, rfl⟩
@@ -252,8 +231,7 @@ theorem half_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) {g : Ident} {fd : FunDef} 
 
 theorem lo_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (h : Linked ctx "__safecc_fp_lo128" Core.lo128) :
     CallsP ctx "__safecc_fp_lo128" loS := by
-  refine half_calls hd hl h (h := 0) (by decide) rfl rfl rfl rfl (fun args ha => ?_)
-    fun env m p id a h1 h2 _ _ _ _ _ _ => gives_cast hd h1 h2
+  refine half_calls hd hl h (h := 0) (by decide) rfl rfl rfl rfl fun args ha => ?_
   unfold loS at ha ⊢
   simp only at ha
   split at ha
@@ -262,9 +240,7 @@ theorem lo_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (h : Linked ctx "__safecc_fp
 
 theorem hi_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (h : Linked ctx "__safecc_fp_hi128" Core.hi128) :
     CallsP ctx "__safecc_fp_hi128" hiS := by
-  refine half_calls hd hl h (h := 1) (by decide) rfl rfl rfl rfl (fun args ha => ?_)
-    fun env m p id a h1 h2 h3 h4 h5 h6 h7 h8 => gives_add (h := 1) hd (by decide) (gives_cast hd h1 h2)
-      (half_ptrAdd (by decide) h3 h4 h5 h6 h7 h8)
+  refine half_calls hd hl h (h := 1) (by decide) rfl rfl rfl rfl fun args ha => ?_
   unfold hiS at ha ⊢
   simp only at ha
   split at ha
@@ -394,13 +370,12 @@ theorem mk_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (hlk : Linked ctx "__safecc_
   refine run_stmt (d := fun f => act (allocObjects ctx env _) >>= fun r =>
       execStmt ctx r.1 f _ none >>= fun o => act (killAll r.2) >>= fun _ => pure o)
       (fun f => by rw [execStmt.eq_def]; rfl) ?_
-  have hsz : ∀ d ∈ [("r", ldTy), ("p", CType.pointer {} (.int .ullong))], Sized ctx d.2 := by
+  have hsz : ∀ d ∈ [("r", ldTy)], Sized ctx d.2 := by
     intro d hd'
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hd'
-    rcases hd' with rfl | rfl
-    · exact ⟨16, hl, by decide, by decide, fun _ => rfl⟩
-    · exact okTy_size hd rfl
-  rcases allocs_sound (nO := 0) [("r", ldTy), ("p", CType.pointer {} (.int .ullong))] env []
+    subst hd'
+    exact ⟨16, hl.1, by decide, by decide, fun _ => rfl⟩
+  rcases allocs_sound (nO := 0) [("r", ldTy)] env []
       (binds 0 [("lo", .int .ullong), ("hi", .int .ullong)] []) 2 ρ' _ m' hm' hsz hE rfl with
     h' | ⟨env', ids, ps, m1, g1, g2, g3, g4, g5⟩
   · exact Run.bind (P := fun _ _ => False) (Run.actOom h') (fun _ _ hf => hf.elim)
@@ -411,8 +386,7 @@ theorem mk_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (hlk : Linked ctx "__safecc_
   obtain ⟨plo, l1, l1'⟩ := g3 "lo" 0 rfl
   obtain ⟨phi, l2, l2'⟩ := g3 "hi" 1 rfl
   obtain ⟨pr, l3, l3'⟩ := g3 "r" 2 rfl
-  obtain ⟨pp, l4, l4'⟩ := g3 "p" 3 rfl
-  simp only [Nat.zero_add] at l1' l2' l3' l4'
+  simp only [Nat.zero_add] at l1' l2' l3'
   generalize hρ2 : ρ' ++ ps = ρ2 at *
   have gd : ∀ {i q}, ρ2[i]? = some q → ρ2.getD i .null = q := fun h => by
     rw [List.getD_eq_getElem?_getD, h]; rfl
@@ -423,13 +397,13 @@ theorem mk_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (hlk : Linked ctx "__safecc_
     have := (hm2.loadVal hd hc).1
     rw [gd hq] at this
     exact gives_load (gives_var hx) this
-  have post : ∀ {m2 : Mem} {bs : List MemByte} {pv : Option V},
-      Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩,
-        ⟨.pointer {} (.int .ullong), pv⟩] m2 → bs = Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi →
+  have post : ∀ {m2 : Mem} {bs : List MemByte},
+      Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩] m2 →
+        bs = Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi →
       Run (fun f => act (killAll ids) >>= fun _ => pure (Outcome.ret (some (.agg bs)))) m2
         (PostS ctx m fr' ρ' ⟨[], cells Core.mk128.params [.u64 lo, .u64 hi]⟩
           fun o S => o = .ret (.agg lo hi) ∧ S.O = []) := by
-    intro m2 bs pv hm2 hbs
+    intro m2 bs hm2 hbs
     refine Run.bind (Run.act (P := fun _ m' => m' = ids.foldl Mem.kill m2)
       (x := killAll ids) (a := ()) rfl rfl) ?_
     rintro _ _ rfl
@@ -438,52 +412,34 @@ theorem mk_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (hlk : Linked ctx "__safecc_
     · rw [hbs]; rfl
     · intro v hv; cases hv; exact ⟨trivial, hlo, hhi⟩
     · subst hρ2
-      exact kills_sound ids ps [⟨ldTy, none⟩, ⟨.pointer {} (.int .ullong), pv⟩] m2 hm2 g4 g5
+      exact kills_sound ids ps [⟨ldTy, none⟩] m2 hm2 g4 g5
   -- the statements
-  refine Run.bind (P := fun o m2 => ∃ bs pv, o = .ret (some (.agg bs)) ∧
-    Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩,
-      ⟨.pointer {} (.int .ullong), pv⟩] m2 ∧ bs = Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi) ?_
-    (by rintro _ m2 ⟨bs, pv, rfl, h1, h2⟩; exact post h1 h2)
-  have hng : ∀ (o : Outcome) (m2 : Mem), (∃ bs pv, o = .ret (some (.agg bs)) ∧
-    Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩,
-      ⟨.pointer {} (.int .ullong), pv⟩] m2 ∧ bs = Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi) →
+  refine Run.bind (P := fun o m2 => ∃ bs, o = .ret (some (.agg bs)) ∧
+    Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩] m2 ∧
+      bs = Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi) ?_
+    (by rintro _ m2 ⟨bs, rfl, h1, h2⟩; exact post h1 h2)
+  have hng : ∀ (o : Outcome) (m2 : Mem), (∃ bs, o = .ret (some (.agg bs)) ∧
+    Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩] m2 ∧
+      bs = Mem.encodeInt 8 lo ++ Mem.encodeInt 8 hi) →
       ∀ l, o ≠ .goto l := by
-    rintro _ _ ⟨_, _, rfl, -⟩ l h; cases h
+    rintro _ _ ⟨_, rfl, -⟩ l h; cases h
   refine run_seq (P := fun m2 => Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩,
-    ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩, ⟨.pointer {} (.int .ullong), none⟩] m2) ?_ ?_ hng
+    ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩] m2) ?_ ?_ hng
   · have := wp_sound hF hd (.uninit "r" ldTy) (S := ⟨[], [⟨.int .ullong, some (.u64 lo)⟩,
-      ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩, ⟨.pointer {} (.int .ullong), none⟩]⟩)
+      ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩]⟩)
       (Q := fun o S => o = .norm ∧ S = ⟨[], [⟨.int .ullong, some (.u64 lo)⟩,
-      ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩, ⟨.pointer {} (.int .ullong), none⟩]⟩) g3 g2 ⟨rfl, rfl, rfl⟩
+      ⟨.int .ullong, some (.u64 hi)⟩, ⟨ldTy, none⟩]⟩) g3 g2 ⟨rfl, rfl, rfl⟩
     exact this.mono fun o m2 ⟨_, _, h1, _, _, _, h2, h3, h4⟩ => by subst h3 h4; exact ⟨h1, h2⟩
-  intro m2 k2
-  obtain ⟨qr, idr, ar, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, -⟩ := k2.ldAt (i := 2) rfl
-  rw [l3'] at a2; cases a2
-  obtain ⟨m3, b1, b2⟩ := k2.storeVal hd (i := 3) (c := ⟨.pointer {} (.int .ullong), none⟩) rfl
-    (v := .ptr 2) trivial (by show 2 < 3; decide)
-  have b3 := (b2.loadVal hd (i := 3) (t := .pointer {} (.int .ullong)) (v := .ptr 2) rfl).1
-  rw [gd l4'] at b1 b3
-  simp only [conc, gd l3'] at b1 b3
-  refine run_seq (P := fun m => m = m3) (run_assign (gives_var l4) (gives_cast hd l3 a10)
-    (w := .ptr pr) (by simp only [assignVal, bind, StateT.bind, Except.bind, b1, b3])) ?_ hng
-  intro x hx; rw [hx]; clear hx x
-  simp only [List.set_cons_succ, List.set_cons_zero] at b2
+  intro b0 b2
   obtain ⟨qr, idr, ar, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, -⟩ := b2.ldAt (i := 2) rfl
   rw [l3'] at a2; cases a2
-  have lp : ∀ {m2 : Mem}, Rep ctx m fr' ρ2 [⟨.int .ullong, some (.u64 lo)⟩, ⟨.int .ullong, some (.u64 hi)⟩,
-      ⟨ldTy, none⟩, ⟨.pointer {} (.int .ullong), some (.ptr 2)⟩] m2 →
-      Gives (fun f => evalRv ctx env' f (.load (.pointer {} (.int .ullong)) (.var "p"))) m2 (.ptr pr) := by
-    intro m2 h
-    have := rd h l4 l4' (v := .ptr 2) rfl
-    simp only [conc, gd l3'] at this
-    exact this
   obtain ⟨m4, c1, c2, c3⟩ := store_half hd b2 (i := 2) rfl l3' a3 a4 (h := 0) (by decide) hlo
-  refine run_seq (P := fun m => m = m4) (run_assign (gives_deref (gives_add (h := 0) hd (by decide) (lp b2)
-    (half_ptrAdd (by decide) a3 a4 a5 a6 a7 a9))) (rd b2 l1 l1' (v := .u64 lo) rfl) c1) ?_ hng
+  refine run_seq (P := fun m => m = m4) (run_assign (gives_half (k := 0) hl l3 (b2.ld_lt hd (i := 2) rfl l3')
+    (by decide)) (rd b2 l1 l1' (v := .u64 lo) rfl) c1) ?_ hng
   intro x hx; rw [hx]; clear hx x
   obtain ⟨m5, d1, d2, d3⟩ := store_half hd c2 (i := 2) rfl l3' a3 c3 (h := 1) (by decide) hhi
-  refine run_seq (P := fun m => m = m5) (run_assign (gives_deref (gives_add (h := 1) hd (by decide) (lp c2)
-    (half_ptrAdd (by decide) a3 c3 a5 a6 a7 a9))) (rd c2 l2 l2' (v := .u64 hi) rfl) d1) ?_ hng
+  refine run_seq (P := fun m => m = m5) (run_assign (gives_half (k := 1) hl l3 (c2.ld_lt hd (i := 2) rfl l3')
+    (by decide)) (rd c2 l2 l2' (v := .u64 hi) rfl) d1) ?_ hng
   intro x hx; rw [hx]; clear hx x
   -- the bytes are those of the two words
   have e1 := encodeInt_length 8 (lo : Int)
@@ -508,11 +464,11 @@ theorem mk_calls (hd : DmOk ctx.dm) (hl : LdOk ctx) (hlk : Linked ctx "__safecc_
       unfold Mem.loadBytes
       simp only [bind, Except.bind, hck, d3, hby, List.drop_zero]
       rw [List.take_of_length_le (by simp; omega)]
-    have hl' : sizeAlign ctx.dm ctx.tenv (.composite .struct ".ld") = some (16, 16) := hl
+    have hl' : sizeAlign ctx.dm ctx.tenv (.composite .struct ".ld") = some (16, 16) := hl.1
     unfold Interp.loadVal
     simp only [bind, StateT.bind, Except.bind, Interp.sizeAlignOf, hl',
       pure, StateT.pure, Except.pure, get, getThe, MonadStateOf.get, StateT.get, liftUB, hlb]
   · rintro _ _ ⟨rfl, rfl⟩
-    exact ⟨_, _, rfl, d2, rfl⟩
+    exact ⟨_, rfl, d2, rfl⟩
 
 end safecc.Front.Fp

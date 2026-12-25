@@ -572,10 +572,7 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   have ha1 := ha.keep k1
   dsimp only at he
   simp only [l1, t1, valMember, haa, bind, StateT.bind, get, getThe, MonadStateOf.get,
-    StateT.get, pure, Except.pure, ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
-  obtain ⟨⟨_, _⟩, hg, he⟩ := mbind_ok.1 he
-  cases hg
-  simp only [ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
+    StateT.get, pure, Except.pure] at he
   obtain ⟨rn, tr, hrn, hsel⟩ := selectMember_bits (v := { e := .deref a, t := .composite k tag, lv := true }) ha1 rfl hbf
   obtain ⟨⟨m0, s2⟩, hsel', he⟩ := mbind_ok.1 he
   rw [hsel] at hsel'

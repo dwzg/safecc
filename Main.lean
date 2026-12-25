@@ -100,18 +100,20 @@ def parseFile (t : Target) (file : String) : IO UInt32 := do
 §5.1.1.1), and what a message about the program starts with: the name of
 the file if it is one. With `guard`, the program is elaborated for the
 safe profile: the indices of arrays and of counted pointers are checked,
-and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`).
-With it or with `conv`, for the run-time checks, conversions from `long double`
-to integer types are checked (`Front.Elab.ldChecks`), as those from `float` and
-`double` always are. -/
+and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`), and
+so are pointers that move (`Front.Moves.program`, for a platform with the
+devices `dev`).
+-/
 def elabFiles (t : Target) (files : List String) (guard : Bool := false)
-    (conv : Bool := false) : IO (Except String C.Program × String) := do
+    (dev : Nat → Nat → Bool := fun _ _ => false) :
+    IO (Except String C.Program × String) := do
   let mut srcs : List (String × String) := []
   for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  return ((← Front.elabFiles t readIfExists srcs guard conv).mapError Front.Ast.plainMsg, label)
+  let prog := (← Front.elabFiles t readIfExists srcs guard).mapError Front.Ast.plainMsg
+  return (if guard then prog.map (Front.Moves.program t · dev) else prog, label)
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
 def parseNat (s : String) : Option Nat :=
@@ -171,7 +173,7 @@ number of bytes and the value, in decimal. -/
 def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     (checked : Bool := false) (safe : Bool := false) (pf : C.Platform := {})
     (trace : Bool := false) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files safe checked
+  let (prog, label) ← elabFiles t files safe (C.Interp.inDevice pf)
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
     if safe then
@@ -233,11 +235,12 @@ source, `Safe.driver_compileSafe_src`, asks. Then whether it has a bound on
 its memory that the layout `ly` has room for (`--top`). -/
 def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {}) :
     IO UInt32 := do
-  let (checked, label) ← elabFiles t files true
+  let dev := C.Interp.inDevice (ly.platform fun _ => 0)
+  let (checked, label) ← elabFiles t files true (dev := dev)
   let (plain, _) ← elabFiles t files
   match checked >>= (Front.forTarget t · true) with
   | .ok prog =>
-    match Safe.check t prog (C.Interp.inDevice (ly.platform fun _ => 0)) with
+    match Safe.check t prog dev with
     | .ok () =>
       IO.println s!"{label}in the safe profile"
       let rel (loose : Bool) := match checked, plain with
@@ -271,11 +274,12 @@ accesses to those devices (`inDevice`), which are the devices of the
 executable's platform (`Safe.compileChecked_inDevice`). -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
     (safe : Bool := false) (bounded : Bool := false) (ly : Compiler.Layout := {}) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files safe checked
+  let dev := C.Interp.inDevice (ly.platform fun _ => 0)
+  let (prog, label) ← elabFiles t files safe dev
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
     if safe then
-      if let .error e := Safe.check t prog (C.Interp.inDevice (ly.platform fun _ => 0)) then
+      if let .error e := Safe.check t prog dev then
         IO.eprintln s!"{label}not in the safe profile: {e}"
         return 1
     match if checked then Compiler.compileChecked t prog ly else Compiler.compile t prog ly with

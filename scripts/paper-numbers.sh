@@ -57,6 +57,13 @@ for t in rv64 rv32; do
   done
 done >"$tmp/guards.tsv"
 
+# The held-out programs that are in the safe profile. They were written
+# without knowledge of it, so this says how far the profile is from the C that
+# people write; the programs of tests/Run/safe were written for it.
+for f in tests/Heldout/*.c tests/Heldout2/*.c; do
+  if .lake/build/bin/safecc --profile "$f" >/dev/null 2>&1; then echo "$f"; fi
+done >"$tmp/held-safe.txt"
+
 ex=paper/examples/overview.c
 .lake/build/bin/paper-fragment "$ex" >"$tmp/ex-fragment.tsv"
 set +e; .lake/build/bin/safecc --run "$ex"; echo $? >"$tmp/ex-run.txt"; set -e
@@ -353,6 +360,9 @@ held2 = [l.rstrip("\n").split("\t") for l in open("paper/data/heldout2-first.tsv
 if len(held2) != len([f for f in cfiles if f.startswith("tests/Heldout2/")]):
     sys.exit("paper-numbers: paper/data/heldout2-first.tsv does not match tests/Heldout2")
 m("heldTwoAll", fmt(len(held2)))
+m("heldBothAll", fmt(len(held) + len(held2)))
+with open(os.path.join(tmp, "held-safe.txt"), encoding="utf-8") as fh:
+    m("heldSafe", fmt(sum(1 for _ in fh)))
 m("heldTwoFirstInside", fmt(sum(1 for r in held2 if r[2] == "inside")))
 
 desc = {

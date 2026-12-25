@@ -1045,6 +1045,14 @@ as a test, and no code was taken from gcc or its libraries.
   (`adrTy`, `AdrSlot`, `Typing.hold`, `AdrOf`, `sound_adr`, `quietOK_of`,
   `sound_tail`) are this project's own; no paper and no other compiler or
   verifier was consulted.
+  Stage 35 (pointers that move) is from C17 §6.5.6p8 and p9 (an integer added to
+  a pointer, one past the last element, the difference), §6.5.8p5 (`<` of
+  pointers), §6.5.2.4p2, §6.5.3.1p2 and §6.5.16.2p3 (`p++`, `++p`, `p += n`),
+  §6.2.4p2 and §6.5.5p5. The facts of a pointer (`Fact`), the rules (`mvStill`,
+  `mvMove`, `mvSet`, `mvArg`, `Scope.loopHead`), the pass that puts the checks in
+  (`safecc/Front/Moves.lean`) and the proof (`MvsOK`, `FactOK`,
+  `safecc/Safe/Move.lean`, `Still.lean`, `Entry.lean`, `sureOk_sure`) are this
+  project's own; no paper and no other compiler or verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
@@ -1280,7 +1288,9 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   arithmetic of numbers of two words for `long double`
   (`safecc/Front/Fp/Ops128.lean`), and the
   verification conditions for core functions (`wp`), with their proof
-  against the interpreter, are its own. The two references were cited
+  against the interpreter, are its own, and so are the checks of the conversions to
+  integer types by the limits of the type (`lim_iff`, `fp_checked`,
+  `fp_checked128`; C17 §6.3.1.4p1). The two references were cited
   from general knowledge of their argument; they were not fetched for
   this work.
 - **Added:** 2026-12-22.
@@ -1300,3 +1310,27 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   project. The paper was cited from general knowledge of its idea; it was
   not fetched. No other compiler or verifier was consulted.
 - **Added:** 2026-12-24.
+
+## The specification of the preprocessor (`docs/planning/14-preprocessor.md`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310, and ISO/IEC 9899:2011,
+    draft N1570: §5.1.1.2, §6.4, §6.6 and §6.10, clause by clause. The two
+    versions of §6.10 were compared: C17 adds that the groups after the one
+    taken are skipped (§6.10.1p6), that executing a non-directive is undefined
+    (§6.10p9), and a footnote on `#line __LINE__`.
+  - D. F. Prosser, "Complete macro expansion algorithm", X3J11/86-196, 1986,
+    and the annotated version of 2008, both published by D. Spinellis
+    (<https://www.spinellis.gr/blog/20060626/>).
+  - N. Chataing, S. Dolan, G. Scherer and J. Yallop, "Unboxed Data
+    Constructors: Or, How cpp Decides a Halting Problem", POPL 2024
+    (arXiv 2311.07369), section 7: how Prosser's algorithm and the standard's
+    text are related, and what is known of its termination.
+  - A. Wolters, "Formalizing the C preprocessor", bachelor's thesis, Radboud
+    University, 2022: looked at for the state of the art; nothing was taken from
+    it.
+- **Notes:** The marks that show where a replacement ends, in the
+  specification and in `safecc/Front/Preprocess.lean`, are this project's own
+  reading of §6.10.3.4p2. They replace the hide sets of Prosser's algorithm,
+  which the function used before. gcc and clang were run on test texts; the
+  code and the internal documentation of no preprocessor were read.
+- **Added:** 2026-12-25.
