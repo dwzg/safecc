@@ -220,6 +220,12 @@ def text : List Tok → Text
   | [] => []
   | t :: ts => (if t.sp then [.ws] else []) ++ .tok t.pp :: text ts
 
+/-- A definition of the preprocessor, for the specification. -/
+def _root_.safecc.Front.Macro.def (m : Macro) : Def :=
+  match m.params with
+  | none => .obj (text m.body)
+  | some ps => .fn ps m.variadic (text m.body)
+
 theorem flag_text (ts : List Tok) : flag false (text ts) = (ts.map ft, false) := by
   induction ts with
   | nil => rfl

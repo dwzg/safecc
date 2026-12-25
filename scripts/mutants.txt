@@ -783,3 +783,73 @@ edit safecc/Front/PP/LineSpec.lean
 edit safecc/Front/Preprocess.lean
 -      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 + 1 } :: toLines rest ns' [] [] true
 +      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 } :: toLines rest ns' [] [] true
+
+mutant spec-exec-back
+kind spec
+what #line in an included file changes the line numbers of the one that includes it (§6.10.4p3)
+follow Result.back has the rule too
+suites goals unit run random
+edit safecc/Front/PP/ExecSpec.lean
+-      Exec χ t files { st1 with path := st.path, file := st.file, delta := st.delta } ls st' out →
++      Exec χ t files { st1 with path := st.path, file := st.file } ls st' out →
+edit safecc/Front/Preprocess.lean
+-  { r.st with env := { r.st.env with file := st.env.file, lineDelta := st.env.lineDelta }, path := st.path }
++  { r.st with env := { r.st.env with file := st.env.file }, path := st.path }
+
+mutant spec-exec-line
+kind spec
+what #line gives its number to its own line, not the next one (§6.10.4p3)
+follow control has the rule too
+suites goals unit run random
+edit safecc/Front/PP/ExecSpec.lean
+-      Exec χ t files { st with delta := (n : Int) - l.next, file := f.getD st.file } ls st' out →
++      Exec χ t files { st with delta := (n : Int) - l.next + 1, file := f.getD st.file } ls st' out →
+edit safecc/Front/Preprocess.lean
+-          .ok { st with env := { st.env with lineDelta := (n : Int) - l.next, file := file.getD st.env.file } }
++          .ok { st with env := { st.env with lineDelta := (n : Int) - l.next + 1, file := file.getD st.env.file } }
+
+mutant spec-exec-found
+kind spec
+what a header is found before the file with its name, also in quotes (§6.10.2p3)
+follow found has the rule too
+suites goals unit run random
+edit safecc/Front/PP/ExecSpec.lean
+-  | file {name src : String} : files (dirOf st.path ++ name) = some src →
++  | file {name src : String} : builtinHeader t name = none → files (dirOf st.path ++ name) = some src →
+edit safecc/Front/PP/ExecSpec.lean
+-  | header {angle : Bool} {name src : String} : (angle = false → files (dirOf st.path ++ name) = none) →
+-      builtinHeader t name = some src → Found t files st angle name ("<" ++ name ++ ">") src
++  | header {angle : Bool} {name src : String} :
++      builtinHeader t name = some src → Found t files st angle name ("<" ++ name ++ ">") src
+edit safecc/Front/Preprocess.lean
+-  | some src, _ => .ok (dirOf st.path ++ name, src)
+-  | none, some src => .ok ("<" ++ name ++ ">", src)
++  | _, some src => .ok ("<" ++ name ++ ">", src)
++  | some src, none => .ok (dirOf st.path ++ name, src)
+
+mutant spec-exec-bare
+kind spec
+what tokens behind #else and #endif are ignored (§6.10p1)
+follow Line.bare is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.SpaceOk)
++  ∃ a, l.kind = .named n a ∧ (strict = true → l.SpaceOk)
+
+mutant spec-exec-redefine
+kind spec
+what a macro may be defined again as something else (§6.10.3p2)
+follow control is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-      n ≠ "__VA_ARGS__" → (st.macros n = none ∨ st.macros n = some d) →
++      n ≠ "__VA_ARGS__" → (st.macros n = none ∨ (st.macros n).isSome) →
+
+mutant spec-exec-space
+kind spec
+what a vertical tab may stand between the tokens of a directive (§6.10p5)
+follow Line.spaceOk is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-  .ws ['\x0b'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
++  .ws ['\x0c'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
