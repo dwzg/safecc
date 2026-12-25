@@ -397,7 +397,7 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
     (σ.ids x = none ∧
       ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init else lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))
         = true ∧
-      init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
+      init.all (linitSOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
       init.all (lstaticOk σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧ implName x = false ∧
       lknown os x = false ∧
       σ1 = σ.bind x (.obj (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) c (ptrs x)) ∧
@@ -407,7 +407,7 @@ theorem lobjDecl_some {σ σ1 : PEnv} {os os1 : List (LObj × Bool)} {x : String
     (∃ T0 p0, σ.ids x = some (.obj T0 c p0) ∧ lcompat T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) = true ∧
       ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init
         else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))) = true ∧
-      init.all (linitIOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x)))
+      init.all (linitSOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x)))
         (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
       init.all (lstaticOk σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true ∧
       (init.isSome = true → ∀ p ∈ os, p.1.name = x → p.1.init = none) ∧
@@ -752,7 +752,7 @@ def AccOk1 (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (p : LObj ×
   σ.ids p.1.name = some (.obj p.1.ty p.1.qual (ptrs p.1.name)) ∧
     (∃ t c, p.1.σ.ids p.1.name = some (.obj t c (ptrs p.1.name))) ∧
     ldeclOk dm p.1.σ p.1.name (lfill p.1.ty) = true ∧
-    (∀ i, p.1.init = some i → lincomplete p.1.ty = false ∧ linitIOk dm p.1.σ p.1.ty i = true ∧
+    (∀ i, p.1.init = some i → lincomplete p.1.ty = false ∧ linitSOk dm p.1.σ p.1.ty i = true ∧
       lstaticOk p.1.σ.tags p.1.ty i = true) ∧
     implName p.1.name = false
 
@@ -761,7 +761,7 @@ def AccOk1 (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (p : LObj ×
 the fragment, if any, and a name that is none of the implementation's. -/
 def StatOk (dm : DataModel) (o : LObj) : Prop :=
   ldeclOk dm o.σ o.name o.ty = true ∧
-    (∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
+    (∀ i, o.init = some i → linitSOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
     implName o.name = false
 
 /-- What `lstatsOk` checks. -/
@@ -961,7 +961,7 @@ theorem lunitA_objs :
       {os' : List LObj},
     lunitA dm frame ptrs σ os tu = some (fs, os') → AccOk dm ptrs σ os →
     ∀ o ∈ os', (ldeclOk dm o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
+      ∀ i, o.init = some i → linitSOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true) ∧
       implName o.name = false
   | _, _, [], fs, os', h, ha, o, ho => by
     obtain ⟨-, -, rfl⟩ := lunitA_nil h
@@ -1445,7 +1445,7 @@ and so is its initializer, if it has one. -/
 theorem lunit_objs {σ : PEnv} {tu : Ast.TransUnit} {fs : List (String × LFun)} {os : List LObj}
     (h : lunit dm frame ptrs σ tu = some (fs, os)) :
     ∀ o ∈ os, ldeclOk dm o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true :=
+      ∀ i, o.init = some i → linitSOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true :=
   fun o ho => (lunitA_objs (lunit_some h).2 (accOk_scratch (lunit_some h).1) o ho).1
 
 /-- No object of a translation unit of the fragment has a name of the

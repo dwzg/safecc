@@ -67,6 +67,8 @@ theorem castRun_at_ret (e : Ast.Expr) : castRun dm (PEnv.fpAt dm { σ with ret :
 theorem fpAt_ret (e : Ast.Expr) : (PEnv.fpAt dm { σ with ret := r } e).fst = (PEnv.fpAt dm σ e).fst := rfl
 theorem fpAsgBy_ret : fpAsgBy dm { σ with ret := r } = fpAsgBy dm σ := rfl
 theorem fpPostBy_ret : fpPostBy dm { σ with ret := r } = fpPostBy dm σ := rfl
+theorem bfRhs_ret : bfRhs dm { σ with ret := r } = bfRhs dm σ := rfl
+theorem qbfUpdF_ret : qbfUpdF dm { σ with ret := r } = qbfUpdF dm σ := rfl
 theorem stashPtr_ret : stashPtr { σ with ret := r } = stashPtr σ := rfl
 theorem placePtr_ret : placePtr { σ with ret := r } = placePtr σ := rfl
 theorem lleafRun_ret : lleafRun dm { σ with ret := r } = lleafRun dm σ := rfl
@@ -148,8 +150,8 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     | (simp only [qrunTab, qty_ret, qconv_ret, qconvN_ret]; simp_all; done)
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, padd_ret, pdiff_ret,
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
-        ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, stashPtr_ret, placePtr_ret,
-        condArm_ret, scratchPtr_ret, bfL_ret, bfMem_ret,
+        ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, bfRhs_ret, qbfUpdF_ret, stashPtr_ret, placePtr_ret,
+        condArm_ret, scratchPtr_ret, lvWay_withRet, nfId_withRet, bfL_ret, bfMem_ret,
         member_ret, rvMem_ret, rvBit_ret, aggVal_ret, vaStartRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, ptrConvRun_at_ret]; done)
 
@@ -180,11 +182,21 @@ theorem trAt_ret (t : CType) (e : Ast.Expr) :
 
 theorem trNone_ret : trNone dm { σ with ret := r } = trNone dm σ := rfl
 
+theorem lbitS_ret : lbitS dm { σ with ret := r } = lbitS dm σ := by
+  funext p path bit w U n
+  induction n with
+  | zero => rfl
+  | succ n ih => funext m; simp only [lbitS, ih, lstore_ret, lat_ret]
+
+theorem lleafS_ret : lleafS dm { σ with ret := r } = lleafS dm σ := by
+  funext p l m
+  simp only [lleafS, trAt_ret, lbitS_ret, lleaves_ret, lval_ret, lleafRun_ret, qty_ret]
+
 theorem lleavesS_ret (p : Pointer) : ∀ (ls : List LLeaf) (m : Mem),
     lleavesS dm { σ with ret := r } p ls m = lleavesS dm σ p ls m
   | [], _ => rfl
   | l :: ls, m => by
-    simp only [lleavesS, trAt_ret, trNone_ret, lleaves_ret, funext (lleavesS_ret p ls)]
+    simp only [lleavesS, trNone_ret, lleafS_ret, funext (lleavesS_ret p ls)]
 
 /-- The initialization of an object with static storage duration does not
 depend on the return type of the function it is in (§6.7.9p11, §6.8.6.4p3). -/
@@ -312,7 +324,7 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
     (hga : GlobalsAt ptrs os ctx)
     (hfn : ∀ g f, fs.lookup g = some f → ∃ p, ctx.funPtrs.lookup g = some p)
     (hob : ∀ o ∈ os, ldeclOk dm o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true)
+      ∀ i, o.init = some i → linitSOk dm o.σ o.ty i = true ∧ lstaticOk o.σ.tags o.ty i = true)
     (hinj : ∀ o ∈ os, ∀ o' ∈ os, (ptrs o.name).prov = (ptrs o'.name).prov → o.name = o'.name) :
     ∀ (gs : List GlobalVar) (os' : List LObj) (m m1 : Mem),
     GlobalsR dm ptrs fs os gs os' → (∀ o ∈ os', o ∈ os) → (os'.map (·.name)).Nodup →
@@ -353,7 +365,7 @@ theorem linitObjs_storeAll (hs : PSane dm) {ctx : Ctx Stmt} (hc : ctx.dm = dm)
       obtain ⟨-, hsi, -⟩ := staticInit_stores (ctx := ctx') (σ := { o.σ with ret := s.ret })
         (x := o.name) (qt := { ty := t, const := o.const, volatile := o.volatile }) hs hc hsz hszp hgf
         (fun _ _ _ _ _ _ => rfl) hpa' rfl hu
-        hT (by exact hok) (by rw [linitIOk_ret]; exact (hio i hi).1) (hio i hi).2 hsm hx hpid ha hab
+        hT (by exact hok) (by rw [linitSOk_ret]; exact (hio i hi).1) (hio i hi).2 hsm hx hpid ha hab
         hzero hst h2'
       change storeItems dm ctx.globals ctx.funPtrs (ptrs o.name) g.init m = .ok m2 at hsi
       rw [hsi]
@@ -506,7 +518,7 @@ theorem lprotect_append (ptrs : String → Pointer) (os : List LObj) :
 a pointer fits in `ptrdiff_t` (§5.1.2.2.1p2). -/
 theorem argvObj_ok (h : (dm.sizeofPointer : Int) ≤ dm.maxValue (pdKind dm)) (E : TypeEnv) :
     TExt argvObj.σ.tags E ∧ ldeclOk dm argvObj.σ argvObj.name argvObj.ty = true ∧
-      ∀ i, argvObj.init = some i → linitIOk dm argvObj.σ argvObj.ty i = true ∧
+      ∀ i, argvObj.init = some i → linitSOk dm argvObj.σ argvObj.ty i = true ∧
         lstaticOk argvObj.σ.tags argvObj.ty i = true := by
   refine ⟨TExt.nil E, ?_, fun i hi => by cases hi⟩
   have hr : reserved ".argv" = false := by decide
@@ -682,7 +694,7 @@ theorem static_start {t : Target} {pf : Platform} {prog : Program} {ctx : Ctx St
     {E : TypeEnv} (hco : defineAll t.dataModel prog.composites [] = some E)
     (hpos : ∀ ci ∈ E, 0 < ci.size) (hnd : (prog.funs.map (·.name)).Nodup)
     (hob : ∀ o ∈ OS, TExt o.σ.tags E ∧ ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
+      ∀ i, o.init = some i → linitSOk t.dataModel o.σ o.ty i = true ∧
         lstaticOk o.σ.tags o.ty i = true)
     (hszs : ∀ o ∈ OS, o.init.isSome = true →
       t.dataModel.sizeOf (sizeKind t.dataModel) = t.dataModel.sizeofLong ∧

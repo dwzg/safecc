@@ -1272,6 +1272,16 @@ theorem bfAsg_erase (b : Option BitF) (c : Option Cl) : bfAsg dm σ.erase b c = 
   unfold bfAsg
   rw [scratchPtr_erase]
 
+theorem bfAsgF_erase (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) :
+    bfAsgF dm σ.erase b c aop = bfAsgF dm σ b c aop := by
+  unfold bfAsgF
+  simp only [scratchPtr_erase, stashPtr_erase]
+
+theorem bfAsgA_erase (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) :
+    bfAsgA dm σ.erase b c aop = bfAsgA dm σ b c aop := by
+  unfold bfAsgA
+  rw [bfAsg_erase, bfAsgF_erase]
+
 theorem fnDes_erase : ∀ (e : Ast.Expr), fnDes σ.erase e = fnDes σ e
   | .ident x => by
     simp only [fnDes, PEnv.erase_ids]
@@ -1292,6 +1302,18 @@ theorem qty_lit_erase {specs : List Ast.Spec} {d : Ast.Declarator} {items : List
   rcases σ.ids y with _ | d
   · rfl
   · simp [PDen.erase_erase]
+
+theorem nfId_erase : nfId σ.erase = nfId σ := by
+  funext x
+  unfold nfId
+  simp only [PEnv.erase_ids]
+  rcases σ.ids x with _ | d
+  · rfl
+  · cases d <;> rfl
+
+theorem lvWay_erase : lvWay σ.erase = lvWay σ := lvWay_congr nfId_erase
+theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase
+theorem fasgOk_erase : fasgOk σ.erase = fasgOk σ := fasgOk_congr nfId_erase
 
 set_option maxHeartbeats 1000000 in
 /-- The types of expressions do not depend on where objects are
@@ -1316,8 +1338,8 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
-        rvMem_erase, rvCl_erase, fnDes_erase]; done)
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
+        rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)
@@ -1485,6 +1507,16 @@ theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = l
     rw [e]
     rfl
 
+theorem linitSOk_erase {t : CType} {i : Ast.Init} : linitSOk dm σ.erase t i = linitSOk dm σ t i := by
+  cases i with
+  | expr e => simp only [linitSOk, linitOk_erase, qty_erase, aggFree_erase]
+  | list items b =>
+    have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
+    simp only [linitSOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
+      qty_erase, aggFree_erase]
+    rw [e]
+    rfl
+
 theorem volId_erase (x : String) : σ.erase.volId x = σ.volId x := by
   unfold PEnv.volId
   simp only [PEnv.erase_ids]
@@ -1514,15 +1546,15 @@ theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
     | none => rfl
     | some p =>
       dsimp only
-      have hli : (fun a => linitIOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a) =
-          fun a => linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a := by
+      have hli : (fun a => linitSOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a) =
+          fun a => linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a := by
         funext a
-        rw [← linitIOk_erase (σ := σ1.erase.nextStat.bind x (.obj t c p)),
-          ← linitIOk_erase (σ := σ1.nextStat.bind x (.obj t c p)),
+        rw [← linitSOk_erase (σ := σ1.erase.nextStat.bind x (.obj t c p)),
+          ← linitSOk_erase (σ := σ1.nextStat.bind x (.obj t c p)),
           show σ1.erase.nextStat = σ1.nextStat.erase from rfl, PEnv.erase_bindD, PEnv.erase_bindD,
           PEnv.erase_erase]
-      rw [show i.all (linitIOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) =
-        i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) from
+      rw [show i.all (linitSOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) =
+        i.all (linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) from
           congrArg (Option.all · i) hli]
       split
       · simp only [Option.map_some]

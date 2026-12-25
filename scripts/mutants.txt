@@ -545,8 +545,8 @@ kind spec
 what a narrow unsigned bit-field is promoted to unsigned int (§6.3.1.1p2)
 follow the semantics (bfKind) and the elaborator (bitKind) have the same mistake
 edit safecc/Front/Sem/BitField.lean
--  if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
-+  if k == .uint then .uint else .int
+-  | _ => if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
++  | _ => if k == .uint then .uint else .int
 edit safecc/Front/Elab/Conv.lean
 -  | .uint => if w < dm.width .int then .int else .uint
 +  | .uint => .uint

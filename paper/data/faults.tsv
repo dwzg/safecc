@@ -28,3 +28,4 @@ bc69051	compare	macros that recur by delaying a name gave other tokens, as names
 bc69051	compare	white space around a macro replaced by nothing was lost, which # shows
 bc69051	compare	#line read a number with a leading 0 as octal, and miscounted after a directive over several lines
 fe6ad09	compare	restrict on a pointer to a function, and two parameters of a prototype with one name, were accepted
+d995b75	planning	the right operand of a compound assignment was lost if the lvalue has x++ on a floating object

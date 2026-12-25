@@ -5,7 +5,11 @@ tests/Run/alignas_members.c
 tests/Run/alignas_static.c
 tests/Run/arith.c
 tests/Run/assigned_on_path.c
+tests/Run/bit_bases.c
+tests/Run/bit_float.c
+tests/Run/bit_once.c
 tests/Run/bit_places.c
+tests/Run/bit_wide.c
 tests/Run/block_constants.c
 tests/Run/boundaries.c
 tests/Run/byte_copy.c
@@ -77,6 +81,8 @@ tests/Run/safe/array_loops.c
 tests/Run/safe/array_tail.c
 tests/Run/safe/arrays.c
 tests/Run/safe/assigned_loop.c
+tests/Run/safe/bit_effects.c
+tests/Run/safe/bit_elements.c
 tests/Run/safe/bit_sequence.c
 tests/Run/safe/bit_union.c
 tests/Run/safe/call_chain.c
@@ -86,6 +92,7 @@ tests/Run/safe/const64.c
 tests/Run/safe/counted_struct.c
 tests/Run/safe/counted.c
 tests/Run/safe/floats_arrays.c
+tests/Run/safe/floats_assign.c
 tests/Run/safe/floats_convert.c
 tests/Run/safe/floats_first.c
 tests/Run/safe/floats_newton.c
@@ -134,6 +141,7 @@ tests/Run/safe/reject/array_loop_partial.c
 tests/Run/safe/reject/array_partial.c
 tests/Run/safe/reject/array_pointer.c
 tests/Run/safe/reject/array_tail_long.c
+tests/Run/safe/reject/bit_index_assign.c
 tests/Run/safe/reject/const_pointer.c
 tests/Run/safe/reject/count_address.c
 tests/Run/safe/reject/count_assigned.c
@@ -196,7 +204,9 @@ tests/Run/safe/reject/union_char_array.c
 tests/Run/safe/reject/union_partial_overlap.c
 tests/Run/safe/reject/union_unassigned.c
 tests/Run/safe/reject/union_value.c
+tests/Run/safe/reject/unsequenced_bits_index.c
 tests/Run/safe/reject/unsequenced_bits_same.c
+tests/Run/safe/reject/unsequenced_bits_twice.c
 tests/Run/safe/reject/unsequenced_bits.c
 tests/Run/safe/reject/unsequenced_compound.c
 tests/Run/safe/reject/unsequenced_float_index.c
@@ -261,6 +271,9 @@ tests/Run/safe/trap/shift.c
 tests/Run/safe/trap/struct_index.c
 tests/Run/safe/trap/switch_div.c
 tests/Run/safe/unions.c
+tests/Run/sizeof_member.c
+tests/Run/static_bits_wide.c
+tests/Run/static_bits.c
 tests/Run/strings.c
 tests/Run/struct_copies.c
 tests/Run/struct_no_value.c

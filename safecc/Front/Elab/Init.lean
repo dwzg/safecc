@@ -359,6 +359,49 @@ def addrUB (s : St) : Expr → Option String
     (addrUB s a).or (addrUB s b)
   | _ => none
 
+/-- The value of the byte at the offset `o` of an object whose bytes are zero
+after the items `its`, the last first, are stored in it; `none` for a byte of an
+address. -/
+def itemByte (dm : DataModel) (o : Nat) : List InitItem → Option Nat
+  | [] => some 0
+  | .int off k v :: its =>
+    if off ≤ o ∧ o < off + dm.sizeOf k then
+      some ((dm.convert k v % (2 : Int) ^ (8 * dm.sizeOf k)).toNat / 2 ^ (8 * (o - off)) % 256)
+    else itemByte dm o its
+  | .addr off _ _ :: its => if off ≤ o ∧ o < off + dm.sizeofPointer then none else itemByte dm o its
+
+/-- The bits of byte `i` (counted from byte `bit / 8`) of the bytes that hold the
+`w` bits from bit `bit` (§6.7.2.1p11). -/
+def bitMask (bit w i : Nat) : Nat :=
+  2 ^ (min (bit % 8 + w) (8 * i + 8) - 8 * i) - 2 ^ (max (bit % 8) (8 * i) - 8 * i)
+
+/-- The items `its`, the last first, and those of the first `n` bytes that hold
+the bit-field of `w` bits from bit `bit` of the member at the offset `off`: each
+byte with the bits `u` of the value, at their place, and the other bits as the
+items before leave them (§3.14p2). -/
+def bitItems (dm : DataModel) (off bit w u : Nat) : Nat → List InitItem → Option (List InitItem)
+  | 0, its => some its
+  | n + 1, its => do
+    let its ← bitItems dm off bit w u n its
+    let old ← itemByte dm (off + (bit / 8 + n)) its
+    some (.int (off + (bit / 8 + n)) .uchar
+      (((old &&& (255 - bitMask bit w n)) ||| (u / 2 ^ (8 * n) &&& bitMask bit w n) : Nat) : Int) :: its)
+
+/-- The items of the leaf of a bit-field (`bitItems`): the value `v` of its type
+modulo two to the power of its width (§6.7.2.1p10, §6.3.1.3). -/
+def bitLeaf (dm : DataModel) (l : Leaf) (bit w : Nat) (v : Int) (its : List InitItem) : Option (List InitItem) :=
+  bitItems dm l.off bit w ((v % 2 ^ w * 2 ^ (bit % 8) : Int).toNat) (bitCount bit w) its
+
+/-- The number that the leaf `l` gives its bit-field: that of its constant, if its
+expression is built from constants (`Leaf.cst`), else the integer constant `c`
+that it folds to. -/
+def bitCst (dm : DataModel) (ec : String → Option Int) (l : Leaf) (c : Option CVal) : Option Int :=
+  match l.cst dm ec, c with
+  | some (.int _ x), _ => some x
+  | some _, _ => none
+  | none, some (.int _ x) => some x
+  | none, _ => none
+
 /-- The constant initializer of an object with static storage duration
 (§6.7.9p4) from the leaves of its initializer, whose address constants
 have values (`staticItems`), and the completed type. -/
@@ -368,21 +411,12 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
   let s ← get
   let ec := s.ecs
   let mut items : List InitItem := []
-  -- the bytes that hold bit-fields: by offset, their value
-  let mut bytes : List (Nat × Nat) := []
   for l in leaves do
-    match l.bits, l.ty, ← cval l.val with
-    | some (bit, w), .int _, some (.int _ v) =>
-      -- the bits of the value (§6.7.2.1p10), each in its byte
-      let u := (v % 2 ^ w).toNat
-      for i in List.range ((bit % 8 + w + 7) / 8) do
-        let o := l.off + bit / 8 + i
-        let lo := max bit (8 * (bit / 8 + i)) - 8 * (bit / 8 + i)
-        let hi := min (bit + w) (8 * (bit / 8 + i) + 8) - 8 * (bit / 8 + i)
-        let mask := 2 ^ hi - 2 ^ lo
-        let piece := ((u <<< (bit % 8)) >>> (8 * i)) % 256 &&& mask
-        let old := (bytes.lookup o).getD 0
-        bytes := (o, (old &&& (255 - mask)) ||| piece) :: bytes.filter (·.1 != o)
+    match l.bits, l.ty, bitCst dm ec l (← cval l.val) with
+    | some (bit, w), .int _, some v =>
+      match bitLeaf dm l bit w v items.reverse with
+      | some its => items := its.reverse
+      | none => err "the initializer of a bit-field in the bytes of an address is not supported"
       continue
     | some _, _, _ =>
       err "the initializer of an object with static storage duration is not a constant \
@@ -404,7 +438,6 @@ def staticItemsC (t : QType) (leaves : List Leaf) (used : Nat) : E (List InitIte
     | .pointer .., some (.addr none v) => items := items ++ [.int l.off (sizeKind dm) v]
     | _, _ => err "the initializer of an object with static storage duration is not a constant \
         expression (C17 6.7.9p4)"
-  for (o, v) in bytes.reverse do items := items ++ [.int o .uchar v]
   return (items, completeArray t.ty used)
 
 /-! For the compiled compiler: `staticItemsC` puts each item at the end of
@@ -412,40 +445,33 @@ the list, which takes time quadratic in the number of items.
 `staticItemsFast` puts it at the front and reverses the list at the end. -/
 
 /-- What a leaf adds in `staticItemsC`, with the items in reverse order. -/
-def staticItem (dm : DataModel) (ec : String → Option Int) (l : Leaf) (s : List InitItem × List (Nat × Nat)) :
-    E (List InitItem × List (Nat × Nat)) := do
+def staticItem (dm : DataModel) (ec : String → Option Int) (l : Leaf) (s : List InitItem) :
+    E (List InitItem) := do
   let c ← cval l.val
   -- what a leaf that is no bit-field adds
-  let whole : E (List InitItem × List (Nat × Nat)) := do
-    if let some c := l.cst dm ec then return ((cstItems l.off c).reverse ++ s.1, s.2)
+  let whole : E (List InitItem) := do
+    if let some c := l.cst dm ec then return (cstItems l.off c).reverse ++ s
     match l.ty, ← cval l.val with
-    | .int k, some (.int _ v) => return (.int l.off k v :: s.1, s.2)
-    | .float _, some (.int k v) => return (.int l.off k v :: s.1, s.2)
+    | .int k, some (.int _ v) => return .int l.off k v :: s
+    | .float _, some (.int k v) => return .int l.off k v :: s
     | .float .longDouble, some (.quad b) =>
-      return (.int (l.off + 8) .ullong (b / 2 ^ 64 : Nat) :: .int l.off .ullong (b % 2 ^ 64 : Nat) ::
-        s.1, s.2)
+      return .int (l.off + 8) .ullong (b / 2 ^ 64 : Nat) :: .int l.off .ullong (b % 2 ^ 64 : Nat) :: s
     | .pointer .., some (.addr (some x) d) =>
       if d < 0 then err "an address constant before the start of its object is not supported"
       noteRef x
-      return (.addr l.off x d.toNat :: s.1, s.2)
-    | .pointer .., some (.addr none v) => return (.int l.off (sizeKind dm) v :: s.1, s.2)
+      return .addr l.off x d.toNat :: s
+    | .pointer .., some (.addr none v) => return .int l.off (sizeKind dm) v :: s
     | _, _ =>
       err "the initializer of an object with static storage duration is not a constant \
         expression (C17 6.7.9p4)"
       return s
-  match l.bits, l.ty, c with
-  | some (bit, w), .int _, some (.int _ v) =>
-    let u := (v % 2 ^ w).toNat
-    let mut bytes := s.2
-    for i in List.range ((bit % 8 + w + 7) / 8) do
-      let o := l.off + bit / 8 + i
-      let lo := max bit (8 * (bit / 8 + i)) - 8 * (bit / 8 + i)
-      let hi := min (bit + w) (8 * (bit / 8 + i) + 8) - 8 * (bit / 8 + i)
-      let mask := 2 ^ hi - 2 ^ lo
-      let piece := ((u <<< (bit % 8)) >>> (8 * i)) % 256 &&& mask
-      let old := (bytes.lookup o).getD 0
-      bytes := (o, (old &&& (255 - mask)) ||| piece) :: bytes.filter (·.1 != o)
-    return (s.1, bytes)
+  match l.bits, l.ty, bitCst dm ec l c with
+  | some (bit, w), .int _, some v =>
+    match bitLeaf dm l bit w v s with
+    | some its => return its
+    | none =>
+      err "the initializer of a bit-field in the bytes of an address is not supported"
+      return s
   | some _, _, _ =>
     err "the initializer of an object with static storage duration is not a constant \
       expression (C17 6.7.9p4)"
@@ -457,9 +483,8 @@ def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List Init
   let (leaves, _) ← resolveUnions leaves
   let dm := (← get).dm
   let ec := (← get).ecs
-  let s ← forIn leaves ([], []) fun l s => return .yield (← staticItem dm ec l s)
-  return ((s.2.reverse.foldl (fun is p => .int p.1 .uchar p.2 :: is) s.1).reverse,
-    completeArray t.ty used)
+  let s ← forIn leaves [] fun l s => return .yield (← staticItem dm ec l s)
+  return (s.reverse, completeArray t.ty used)
 
 @[csimp] theorem staticItemsC_eq_fast : @staticItemsC = @staticItemsFast := by
   funext t leaves used
@@ -468,15 +493,16 @@ def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List Init
   obtain ⟨leaves, picks⟩ := r
   dsimp only
   refine bind_congr fun s => bind_congr fun st => ?_
-  refine (congrArg (fun x : E (List InitItem × List (Nat × Nat)) => x >>= _) (forIn_image
+  refine (congrArg (fun x : E (List InitItem) => x >>= _) (forIn_image
     (g := fun l s' => (do return .yield (← staticItem s.dm st.ecs l s') :
-      E (ForInStep (List InitItem × List (Nat × Nat)))))
-    (fun s : List InitItem × List (Nat × Nat) => (s.1.reverse, s.2)) ?_ leaves ([], []))).trans ?_
+      E (ForInStep (List InitItem))))
+    (fun s : List InitItem => s.reverse) ?_ leaves [])).trans ?_
   · intro l s'
     simp only [staticItem, bind_assoc]
     refine bind_congr fun c => ?_
     split
-    · simp only [bind_assoc, pure_bind]
+    · simp only [List.reverse_reverse]
+      split <;> simp
     · simp only [bind_assoc]
       refine bind_congr fun _ => ?_
       rcases l.cst s.dm st.ecs with _ | cst
@@ -491,16 +517,7 @@ def staticItemsFast (t : QType) (leaves : List Leaf) (used : Nat) : E (List Init
       · simp only [bind_assoc]
         refine bind_congr fun c' => ?_
         split <;> (try split) <;> simp
-  · simp only [bind_assoc, pure_bind]
-    refine bind_congr fun s' => ?_
-    rw [List.forIn_pure_yield_eq_foldl, pure_bind]
-    congr 2
-    generalize s'.2.reverse = bs
-    induction bs generalizing s' with
-    | nil => rfl
-    | cons b bs ih =>
-      have := ih (.int b.1 .uchar b.2 :: s'.1, s'.2)
-      simpa using this
+  · simp
 
 /-- The constant initializer of an object with static storage duration
 (§6.7.9p4) from the leaves of its initializer, and the completed type:
