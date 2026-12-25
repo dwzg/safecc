@@ -622,7 +622,7 @@ theorem storeUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : storeU
 The core language passes at most eight arguments (`Elab.regParams`). A function
 with internal linkage and more parameters that is only called, by its name, is
 written as one whose last parameter is a structure of all parameters but seven,
-the last ones of scalar type: for
+the last ones of scalar type whose address the function does not take: for
 
     static int f(int a, ..., int g, char *h, short i);
 
@@ -634,9 +634,14 @@ the unit has
 where no name with a `.` or a `:` is one of the source (§6.4.2.1p1), `h` is
 `(.rest).h:par` in the body, and a call `f(a, ..., g, h, i)` is
 `f(a, ..., g, (struct f:args){ h, i })`.
-* Each parameter is still an object of its own, which the function can change
-  and whose address it can take (§6.9.1p9), and which lives until the call ends
-  (§6.2.4p6).
+* Each parameter is an object of its own (§6.9.1p9), where a member is a part of
+  one: a pointer to a member may go on to the next one, and two such pointers may
+  be compared, which is undefined for two objects (§6.5.6p8, §6.5.8p5). So a
+  parameter that an operand of `&` names is not in the structure
+  (`addrTrees`). A pointer to one of scalar type comes from `&` only
+  (§6.3.2.1p3), so that no part of the program sees that the others are beside
+  each other. The function can change each, and it lives until the call ends
+  (§6.2.4p6), as before.
 * The initializer list converts each argument as by assignment to the type of
   its parameter (§6.7.9p11), as a call does (§6.5.2.2p7). A parameter of
   structure or union type is not in the structure, as the list would take an
@@ -781,9 +786,15 @@ def packable (tu : TransUnit) (f : String) : Option (List Param × List Nat) := 
   let known := Known.of (tu.takeWhile fun e => e.name? != some f)
   let names := ps.map fun
     | .mk _ d => d.name?
-  -- the last `k - 7` parameters of scalar type
+  -- the operands of `&` in the function
+  let as := tu.flatMap fun
+    | .fn _ _ d _ body => if d.name? == some f then
+        (d.paramTrees ++ BlockItem.trees body).flatMap (addrTrees treeFuel) else []
+    | .decl .. => []
+  -- the last `k - 7` parameters of scalar type whose address is not taken
   let scal := (ps.zipIdx.filterMap fun
-    | (.mk ss d, i) => if known.scalar true ss d then some i else none)
+    | (.mk ss d, i) =>
+      if known.scalar true ss d && !as.any (namesTree (d.name?.getD "") treeFuel) then some i else none)
   let is := scal.drop (scal.length - (k - 7))
   let simple := (pickIdx is false ps).all fun
     | .mk ss d =>
