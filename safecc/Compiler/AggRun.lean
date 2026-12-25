@@ -232,6 +232,31 @@ section Copies
 
 variable {B : Type} (ctx' : Ctx Stk.Graph)
 
+/-- An address that is a multiple of an object's alignment is one of what a
+copy takes both places to be multiples of (`Agg.copyAlign`). -/
+theorem copyAlign_dvd {k A : Nat} (h : ¬ (k ≠ 0 ∧ A % k ≠ 0)) : A % Agg.copyAlign k = 0 := by
+  unfold Agg.copyAlign
+  split
+  · exact Nat.mod_one _
+  · rename_i hk
+    have h1 : A % k = 0 := by
+      rcases Nat.eq_zero_or_pos (A % k) with h2 | h2
+      · exact h2
+      · exact absurd ⟨hk, by omega⟩ h
+    split
+    · rename_i h8
+      exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h8) (Nat.dvd_of_mod_eq_zero h1))
+    · exact h1
+
+theorem placeAligned_place (r : Raw.Regs) (al Z l : Nat) :
+    Stk.placeAligned ctx' r al (Agg.place Z l) = true := by
+  unfold Agg.place; split <;> rfl
+
+theorem placeAligned_mem {r : Raw.Regs} {al t : Nat} {off : Int}
+    (hw : (r t).isWord = true) (h : Stk.memAddr ctx' r t off % al = 0) :
+    Stk.placeAligned ctx' r al (.mem t off) = true := by
+  simp [Stk.placeAligned, hw, h]
+
 theorem readPlace_buf {r : Raw.Regs} {g : Nat} (hg : r Stk.gp = .int g) (off n : Nat)
     (M : Raw.Mem) : Stk.readPlace ctx' r (.buf off) n M = .ok (M.read (g + off) n, M) := by
   unfold Stk.readPlace
@@ -619,6 +644,7 @@ theorem entry_le {K : KMap} {r : CType} {ps : List CType} {va : Bool}
 
 theorem step_run
     (hsz : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → sz ty = s)
+    (hal : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → al ty = a)
     {a : Stk.Activation} {K : KMap} {R RT ST : Raw.Regs}
     {stk STK : List Stk.Activation} {M M' : Raw.Mem} {B : Nat → UInt8} {s' : Stk.State}
     (hok : Ok sz dk Z ctx.mainName a.fd) (hK : (Agg.kinds sz dk a.fd)[a.pc]?.join = some K)
@@ -882,6 +908,7 @@ theorem step_run
         cases ek : K.get x with
         | agg n =>
           simp only [Agg.trInstr, ek]
+          rw [if_pos (by rw [placeAligned_place, placeAligned_place]; rfl)]
           obtain ⟨bs, hv, hbl, hrd⟩ := read_src (tctx sz dk al Z ctx) hR hS hx ek
           rw [rbind_of hrd]
           rw [ek] at hfit' hle
@@ -945,6 +972,10 @@ theorem step_run
         have hma : Stk.memAddr (tctx sz dk al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
+        rw [if_pos (by
+          rw [placeAligned_place, placeAligned_mem _ (by rw [hadd]; exact hwd) (by
+            rw [hma, hal _ _ _ hsa]; exact copyAlign_dvd hk)]
+          rfl)]
         rw [rbind_of (readPlace_mem (tctx sz dk al Z ctx) (by rw [hadd]; exact hwd)
             (by rw [mixB_canAccess, hma]; exact hca)),
           hma, mixB_read hbnd]
@@ -997,10 +1028,14 @@ theorem step_run
         obtain ⟨bs', hv', hbl', hrd⟩ := read_src (tctx sz dk al Z ctx) hR hS hb hkb
         rw [hv] at hv'
         rcases hv' with hv' | hv' <;> cases hv'
-        rw [rbind_of hrd]
         have hma : Stk.memAddr (tctx sz dk al Z ctx) (Raw.view RT ST) ad off =
             Sel.ofInt (Raw.xlen ctx) ((Raw.view R a.slots ad).bits (Raw.xlen ctx) + off) := by
           unfold Stk.memAddr; rw [hadd]; rfl
+        rw [if_pos (by
+          rw [placeAligned_place, placeAligned_mem _ (by rw [hadd]; exact hwd) (by
+            rw [hma, hal _ _ _ hsa]; exact copyAlign_dvd hk)]
+          rfl)]
+        rw [rbind_of hrd]
         rw [rbind_of (writePlace_mem (tctx sz dk al Z ctx) (by rw [hadd]; exact hwd)
           (by rw [mixB_canAccess, hma, hbl]; exact hca)), hma, mixB_write (by omega)]
         refine ⟨_, _, rfl, ⟨hf.1, hf.2⟩, ⟨B, rfl⟩, ?_⟩
