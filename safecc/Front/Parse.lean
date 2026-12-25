@@ -23,16 +23,16 @@ of C17 Annex A.2 (`safecc.Front.Grammar`).
   only alone). In a parameter declaration, an identifier that can be a
   typedef name or a parameter name is a typedef name (§6.7.6.3p11). A
   declarator's identifier is in scope from the end of the declarator
-  (§6.2.1p7).
+  (§6.2.1p7). The scope of the parameter list of a function definition goes
+  on in the body (§6.2.1p4), with the enumeration constants declared in it.
 * **Soundness.** `parse` checks that the syntax tree stands for a
   derivation of the tokens from `translation-unit` (`Tree.check`), so
   `parse_sound` holds whatever the functions here do. That the check
   never fails on the parser's results, and that the parser accepts the
   programs it should, is tested (`safecc_tests/Parse.lean`).
 
-Not accepted yet (a syntax error says so): `_Atomic ( type-name )`,
-`static` and `*` in array declarators, identifier lists and declaration
-lists (functions without prototype, except `()`).
+Not accepted yet (a syntax error says so): `_Atomic ( type-name )` and `*`
+in array declarators.
 -/
 
 namespace safecc.Front.Parse
@@ -40,11 +40,13 @@ namespace safecc.Front.Parse
 open safecc.Front safecc.Front.Ast
 
 /-- The state of the parser: the tokens that remain, the scopes of
-ordinary identifiers (innermost first; `true` for a typedef name), and the
-line of the last token read. -/
+ordinary identifiers (innermost first; `true` for a typedef name), what the
+parameter type list next to the identifier of the last declarator declares,
+and the line of the last token read. -/
 structure PState where
   toks : List LTok
   scopes : List (List (String × Bool))
+  params : List (String × Bool) := []
   last : Nat := 0
 
 abbrev P := StateT PState (Except String)
@@ -610,10 +612,14 @@ def declSuffix : Nat → DirectDecl → P DirectDecl
           -- an identifier list (§6.7.6): parameters without specifiers
           let ids ← identList n []
           return ← declSuffix n (.func d (ids.map fun x => .mk [] (.mk [] (.ident x))) false)
-        -- a function prototype has its own scope (§6.2.1p4)
+        -- a function prototype has its own scope (§6.2.1p4). In a definition the
+        -- one next to the identifier goes on in the body (`external`), so it
+        -- is kept, and not those in the parameters or behind it
+        let old := (← get).params
         modify fun s => { s with scopes := [] :: s.scopes }
         let (ps, v) ← params n []
-        modify fun s => { s with scopes := s.scopes.drop 1 }
+        modify fun s => { s with scopes := s.scopes.drop 1,
+                                 params := if isJustName d then s.scopes.headD [] else old }
         declSuffix n (.func d ps v)
     else return d
 
@@ -851,14 +857,17 @@ def krDecls : Nat → List Decl → P (List Decl)
     krDecls n (acc ++ [← declaration n])
 
 /-- `external-declaration` (§6.9). After the first declarator, a brace
-starts the body of a function definition (§6.9.1): its parameters are in
-scope in the body. -/
+starts the body of a function definition (§6.9.1): what its parameter list
+declares, the parameters and the enumeration constants in their types, is in
+scope in the body (§6.2.1p4), and not in the rest of the declarator. -/
 def external (n : Nat) : P ExtDecl := do
   let l ← line
   if ← isK "_Static_assert" then return .decl l (← declaration n)
   let ss ← specs n true false []
   if ← eatP ";" then return .decl l (.decl ss [])
+  modify fun s => { s with params := [] }
   let d ← declarator n .concrete
+  let ps := (← get).params
   -- §6.9.1: after an identifier list come the declarations of the
   -- parameters and the body
   let old := (identList? (declParams d)).isSome
@@ -867,6 +876,8 @@ def external (n : Nat) : P ExtDecl := do
     | some x => declare x false
     | none => pure ()
     let (kr, body) ← inScope do
+      modify fun s => { s with scopes := ps :: s.scopes.drop 1 }
+      -- those of an identifier list
       for p in declParams d do
         match paramName p with
         | some x => declare x false
