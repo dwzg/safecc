@@ -15,7 +15,10 @@
 # conversion where it is undefined: they are compiled with a bound on their
 # memory (`--bounded`), and run in the interpreter on RV64. Where the sanitizers
 # report a program of gen_safe_traps.py, it must end with status 134, and the
-# surface semantics must find undefined behaviour too. Those of gen_floats.py
+# surface semantics must find undefined behaviour too. Those of gen_safe_moves.py
+# move pointers over arrays; a pointer that leaves its array is undefined where it is
+# formed, which no sanitizer reports, so the program for the host (`-DHOST`) says
+# itself where it is, with status 134. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host.
@@ -44,7 +47,7 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
+for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
     ints|paths|bytes) modes=(""); run64=("") run32=("") ;;
@@ -52,6 +55,7 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;
     safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
+    safe_moves) modes=(--bounded) run64=(--safe) run32=(--safe) ;;
   esac
   # gcc does not report an overflow in a value that a conversion then cuts off,
   # so clang is asked for these where it is there
@@ -69,7 +73,7 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
     # shellcheck disable=SC2086
-    "$hc" -std=c17 -w -funsigned-char -ffp-contract=off $san "$f" -o "$dir/host"
+    "$hc" -std=c17 -w -funsigned-char -ffp-contract=off -DHOST -I include $san "$f" -o "$dir/host"
     # what the shell says of a program that a sanitizer aborts goes there too
     set +e; { "$dir/host"; } 2>"$dir/err"; want=$?; set -e
     if [ "$gen" = safe_traps ] && [ -s "$dir/err" ]; then
@@ -99,6 +103,8 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats; do
         fi
       done
       if [ "$t" = rv32 ] && [ ${#run32[@]} -eq 0 ]; then continue; fi
+      # a count that is too large is no undefined behaviour of itself
+      if [ "$gen" = safe_moves ] && [ "$want" -eq 134 ]; then continue; fi
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
       if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
       if ! grep -q "outside the fragment" "$dir/err"; then
