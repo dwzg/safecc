@@ -762,9 +762,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      §6.5.16p3): the lvalue first where the right operand uses neither
      object, else the right operand first where the lvalue has steps only
      (`stepS`: `i++`, `x = e` and the like, which use neither).
+     The right operand may have a floating type (`s.f = 3.7`, `s.f *= 1.5`):
+     the value is converted to the declared type (`bfRhs`), and for `op=` it is
+     kept as for an object of a floating type (`stashPtr`), and the new value is
+     computed in the common real type from the bit-field, taken as a value of
+     its declared type (`qbfNewF`, `qbfUpdF`; proofs in ElabBitFlt.lean).
      Not yet: an lvalue that calls a function with a right operand that
-     does (`sel(1)->g = sel(2)->f`), a compound assignment of a floating
-     value to a bit-field,
+     does (`sel(1)->g = sel(2)->f`),
      `volatile` bit-fields, and the other temporaries (those of
      `volatileOpEV` and `volatileUpdate` for `volatile` objects
      but the integers `volatileOnce` takes,
