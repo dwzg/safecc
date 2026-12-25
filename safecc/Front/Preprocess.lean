@@ -23,9 +23,13 @@ other files, which go through phases 1 to 4 in turn.
   parameters by their fully replaced arguments, except next to `#`
   (stringizing, §6.10.3.2) and `##` (pasting, §6.10.3.3, with
   placemarkers for empty arguments), and rescans the result with the rest
-  of the text. Each token carries the names of the macros whose
-  replacement produced it (its hide set); such a name is not replaced
-  again, which is the rule of §6.10.3.4p2.
+  of the text. A mark in the text (`Elt.stop`) shows where the replacement of
+  a macro ends. While the mark is ahead, the macro is being replaced, and its
+  name is not replaced; a name found so stays as it is for good
+  (§6.10.3.4p2). Where the arguments of an invocation reach over the end of a
+  replacement, the standard leaves open whether the invocation is nested in it
+  (§6.10.3.4p4); here it is not, so that more is replaced, as by gcc and
+  clang.
 * **Predefined macros** (§6.10.8): `__FILE__`, `__LINE__`, `__STDC__`,
   `__STDC_HOSTED__` (0: freestanding), `__STDC_VERSION__`, `__DATE__` and
   `__TIME__` (a fixed date and time: the translator has no clock, which
@@ -35,6 +39,11 @@ other files, which go through phases 1 to 4 in turn.
   so the library does no I/O; `#include <...>` finds the freestanding
   headers (`safecc.Front.builtinHeader`), `#include "..."` the file
   relative to the including one, then the built-in headers.
+
+An argument is replaced only for a parameter that stands alone (§6.10.3.1p1):
+what is wrong in an argument that is stringized, pasted or not used is no
+error. White space is part of the text: what stands around a macro stays when
+the macro is replaced by nothing (`substitute`).
 
 Every error the standard makes a constraint violation or undefined
 behaviour in phase 4 that the preprocessor can see is reported: an
@@ -54,12 +63,14 @@ namespace safecc.Front
 
 /-! ## Lines -/
 
-/-- A logical source line: its tokens, its items (for header names), and
-its physical line number. -/
+/-- A logical source line: its tokens, its items (for header names), its
+physical line number, and that of the line after it, which is further on
+where a line splice or a comment joins several lines. -/
 structure Line where
   toks : List Tok
   items : List Item
   line : Nat
+  next : Nat
 
 /-- The positions in the text after line splicing at which a backslash and
 a new-line were removed (§5.1.1.2p1(2)). -/
@@ -77,13 +88,14 @@ before it. -/
 def toLines (sites : List Nat) : List Item → Nat → Nat → List Tok → List Item → Bool →
     Nat → List Line
   | [], _, _, toks, items, _, ln =>
-    if toks.isEmpty then [] else [{ toks := toks.reverse, items := items.reverse, line := ln }]
+    if toks.isEmpty then []
+    else [{ toks := toks.reverse, items := items.reverse, line := ln, next := ln + 1 }]
   | it :: rest, pos, nl, toks, items, ws, ln =>
     let phys := 1 + nl + (sites.filter (· ≤ pos)).length
     let len := it.spelling.length
     match it with
     | .nl =>
-      { toks := toks.reverse, items := items.reverse, line := ln } ::
+      { toks := toks.reverse, items := items.reverse, line := ln, next := phys + 1 } ::
         toLines sites rest (pos + 1) (nl + 1) [] [] true (phys + 1)
     | .ws s => toLines sites rest (pos + len) (nl + countNl s) toks (it :: items) true ln
     | .tok k s =>
@@ -129,34 +141,53 @@ def dynamicMacros : List String := ["__LINE__", "__FILE__"]
 /-- Whether a name is a macro (`defined`, §6.10.1p1). -/
 def Env.defined (e : Env) (n : String) : Bool := (e.macros.lookup n).isSome || n ∈ dynamicMacros
 
-/-- A string literal token of a text, escaping `"` and `\`. -/
+/-- A string literal token of a text: `"` and `\` are escaped, and control
+characters are octal escape sequences. -/
 def strTok (s : String) : Tok :=
+  let oct (n : Nat) := s!"\\{n / 64}{n / 8 % 8}{n % 8}"
   { kind := .stringLit,
     s := "\"" ++ String.join (s.toList.map fun c =>
-      if c = '"' then "\\\"" else if c = '\\' then "\\\\" else c.toString) ++ "\"" }
+      if c = '"' then "\\\"" else if c = '\\' then "\\\\"
+      else if c.toNat < 32 then oct c.toNat else c.toString) ++ "\"" }
+
+/-- An element of a text during macro replacement: a token, or the end of the
+replacement of the macro `m`. -/
+inductive Elt where
+  | tok (t : Tok)
+  | stop (m : String)
+
+/-- The tokens of a text. -/
+def Elt.toks (ts : List Elt) : List Tok := ts.filterMap fun | .tok t => some t | .stop _ => none
+
+/-- How many replacements end in a text. -/
+def Elt.stops (ts : List Elt) : Nat := ts.countP fun | .stop _ => true | .tok _ => false
 
 /-- The arguments of a function-like macro's invocation after its `(`
 (§6.10.3p10–p11): the arguments, split at the commas outside nested
-parentheses, the commas, the `)`, and the tokens after it. -/
-def collectArgs : List Tok → Nat → List Tok → List (List Tok) → List Tok →
-    Except String (List (List Tok) × List Tok × Tok × List Tok)
-  | [], _, _, _, _ => .error "preprocess: unterminated macro invocation (C17 6.10.3p4)"
-  | t :: ts, depth, cur, args, commas =>
-    if t.isPunct ")" ∧ depth = 0 then .ok ((cur.reverse :: args).reverse, commas.reverse, t, ts)
+parentheses, the commas, and the text after the `)`. The ends of
+replacements stay in the arguments. -/
+def collectArgs : List Elt → Nat → List Elt → List (List Elt) → List Tok →
+    Except String (List (List Elt) × List Tok × List Elt)
+  | [], _, _, _, _ => .error "preprocess: unterminated macro invocation, or a directive in its \
+      arguments (C17 6.10.3p4, p11)"
+  | .stop m :: ts, depth, cur, args, commas => collectArgs ts depth (.stop m :: cur) args commas
+  | .tok t :: ts, depth, cur, args, commas =>
+    if t.isPunct ")" ∧ depth = 0 then .ok ((cur.reverse :: args).reverse, commas.reverse, ts)
     else if t.isPunct "," ∧ depth = 0 then collectArgs ts depth [] (cur.reverse :: args) (t :: commas)
-    else if t.isPunct "(" then collectArgs ts (depth + 1) (t :: cur) args commas
-    else if t.isPunct ")" then collectArgs ts (depth - 1) (t :: cur) args commas
-    else collectArgs ts depth (t :: cur) args commas
+    else if t.isPunct "(" then collectArgs ts (depth + 1) (.tok t :: cur) args commas
+    else if t.isPunct ")" then collectArgs ts (depth - 1) (.tok t :: cur) args commas
+    else collectArgs ts depth (.tok t :: cur) args commas
 
 /-- The arguments by parameter (§6.10.3p4, p12): as many as the
 parameters, and for `...` the rest joined with their commas. -/
-def matchArgs (name : String) (ps : List String) (variadic : Bool) (args : List (List Tok))
-    (commas : List Tok) : Except String (List (List Tok)) :=
+def matchArgs (name : String) (ps : List String) (variadic : Bool) (args : List (List Elt))
+    (commas : List Tok) : Except String (List (List Elt)) :=
   let n := ps.length
   if !variadic then
     if n = 0 then
       match args with
-      | [[]] => .ok []
+      | [a] => if (Elt.toks a).isEmpty then .ok []
+          else .error s!"preprocess: {name} takes no arguments (C17 6.10.3p4)"
       | _ => .error s!"preprocess: {name} takes no arguments (C17 6.10.3p4)"
     else if args.length = n then .ok args
     else .error s!"preprocess: {name} takes {n} arguments (C17 6.10.3p4)"
@@ -164,9 +195,15 @@ def matchArgs (name : String) (ps : List String) (variadic : Bool) (args : List 
     let rest := args.drop n
     let cs := commas.drop n
     let va := (rest.zip (cs.map some ++ [none])).flatMap fun (a, c) =>
-      a ++ (match c with | some c => [c] | none => [])
+      a ++ (match c with | some c => [.tok c] | none => [])
     .ok (args.take n ++ [va])
   else .error s!"preprocess: {name} needs more arguments than parameters (C17 6.10.3p4)"
+
+/-- White space (`b`) before a text: the first token has it before it. If the
+text is empty, it is left over, as the second component. -/
+def before (b : Bool) : List Tok → List Tok × Bool
+  | [] => ([], b)
+  | t :: ts => ({ t with sp := t.sp || b } :: ts, false)
 
 /-- `#` applied to an argument (§6.10.3.2p2): a string literal of its
 spelling, one space where white space separated tokens, with `"` and `\`
@@ -183,27 +220,54 @@ def stringize (ts : List Tok) : Except String Tok := do
   | .ok [.tok .stringLit _] => pure { kind := .stringLit, s }
   | _ => throw s!"preprocess: # gives an invalid string literal {s} (undefined, C17 6.10.3.2p2)"
 
-/-- The token two tokens pasted by `##` form (§6.10.3.3p3), if one. -/
+/-- Whether a spelling has a universal character name (§6.4.3). -/
+def hasUcn : List Char → Bool
+  | '\\' :: c :: r => c == 'u' || c == 'U' || hasUcn (c :: r)
+  | _ :: r => hasUcn r
+  | [] => false
+
+/-- The token two tokens pasted by `##` form (§6.10.3.3p3), if one. A paste
+that forms a universal character name is undefined (§5.1.1.2p1(4)). -/
 def glue (a b : Tok) : Except String Tok :=
   let s := a.s ++ b.s
+  if hasUcn s.toList && !(hasUcn a.s.toList || hasUcn b.s.toList) then
+    .error s!"preprocess: ## forms a universal character name (undefined, C17 5.1.1.2p1)"
+  else
   match lex s.toList with
-  | .ok [.tok k s'] => .ok { a with kind := k, s := String.ofList s', hide := [] }
+  | .ok [.tok k s'] => .ok { a with kind := k, s := String.ofList s', fixed := false }
   | _ => .error s!"preprocess: ## of '{a.s}' and '{b.s}' is no token (undefined, C17 6.10.3.3p3)"
 
 /-- An element of a replacement list during substitution: a token, a
-placemarker (§6.10.3.3p2), or a `##` operator. -/
+placemarker (§6.10.3.3p2) with whether white space precedes it, or a `##`
+operator. -/
 inductive El where
   | tok (t : Tok)
-  | pm
+  | pm (sp : Bool)
   | paste
+
+/-- White space before the rest of a replacement list: the next element has
+it before it, and the end of the list keeps it for what follows the macro.
+White space around `##` separates nothing. -/
+def El.before (b : Bool) : List El × Bool → List El × Bool
+  | ([], e) => ([], e || b)
+  | (.tok t :: r, e) => (.tok { t with sp := t.sp || b } :: r, e)
+  | (.pm sp :: r, e) => (.pm (sp || b) :: r, e)
+  | (.paste :: r, e) => (.paste :: r, e)
 
 /-- Substitute the arguments for the parameters of a replacement list
 (§6.10.3.1, §6.10.3.2): `raw` are the arguments as written, `exp` fully
-replaced. A parameter next to `##` takes its raw argument, a placemarker
-if empty; after `#`, the stringized raw argument. -/
-def substitute (ps : List String) (fn : Bool) (raw exp : List (List Tok)) :
-    List Tok → Bool → Except String (List El)
-  | [], _ => .ok []
+replaced, with whether white space is left at their ends. A parameter next
+to `##` takes its raw argument, a placemarker if empty; after `#`, the
+stringized raw argument. The second result is whether white space is left at
+the end of the list.
+
+The standard has no words for white space during replacement, but `#` makes
+it visible (§6.10.3.2p2). It is treated as part of the text here: what
+stands around a macro name, a parameter or a placemarker stays when they
+are replaced by nothing. -/
+def substitute (ps : List String) (fn : Bool) (raw : List (List Tok)) (exp : List (List Tok × Bool)) :
+    List Tok → Bool → Except String (List El × Bool)
+  | [], _ => .ok ([], false)
   | t :: rest, prevPaste =>
     let idx (s : String) : Option Nat := ps.idxOf? s
     if fn ∧ t.isHash then
@@ -213,99 +277,167 @@ def substitute (ps : List String) (fn : Bool) (raw exp : List (List Tok)) :
         | some i => do
           let st ← stringize (raw.getD i [])
           let r ← substitute ps fn raw exp rest' false
-          pure (.tok { st with sp := t.sp } :: r)
+          pure (.tok { st with sp := t.sp } :: r.1, r.2)
         | none => .error "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
       | [] => .error "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
     else if t.isHashHash then do
       let r ← substitute ps fn raw exp rest true
-      pure (.paste :: r)
+      pure (.paste :: r.1, r.2)
     else
       match (if t.kind = .ident then idx t.s else none) with
       | some i => do
         let nextPaste := match rest with | n :: _ => n.isHashHash | [] => false
         let r ← substitute ps fn raw exp rest false
-        let arg := if prevPaste || nextPaste then raw.getD i [] else exp.getD i []
-        let arg := match arg with
-          | a :: as => { a with sp := t.sp } :: as
-          | [] => []
-        if (prevPaste || nextPaste) && arg.isEmpty then pure (.pm :: r)
-        else pure (arg.map El.tok ++ r)
+        if prevPaste || nextPaste then
+          match raw.getD i [] with
+          | a :: as => pure (.tok { a with sp := t.sp } :: as.map El.tok ++ r.1, r.2)
+          | [] => pure (.pm t.sp :: r.1, r.2)
+        else
+          let (arg, e) := exp.getD i ([], false)
+          let r := El.before e r
+          pure (El.before t.sp (arg.map El.tok ++ r.1, r.2))
       | none => do
         let r ← substitute ps fn raw exp rest false
-        pure (.tok t :: r)
+        pure (.tok t :: r.1, r.2)
+
+/-- The tokens of a list without its placemarkers (§6.10.3.3p3), and whether
+white space is left at its end, with `e` for the end of the list. -/
+def unplace (e : Bool) : List El → List Tok × Bool
+  | [] => ([], e)
+  | .tok t :: r => let (ts, e) := unplace e r; (t :: ts, e)
+  | .pm sp :: r => let (ts, e) := unplace e r; let (ts, e') := before sp ts; (ts, e || e')
+  | .paste :: r => unplace e r
 
 /-- Perform the `##` operations, left to right, and remove the
-placemarkers (§6.10.3.3p2–p4). -/
-def pasteAll : List El → List El → Except String (List Tok)
-  | [], acc => .ok (acc.reverse.filterMap fun | .tok t => some t | _ => none)
+placemarkers (§6.10.3.3p2–p4). `e` is whether white space is left at the
+end of the list, as is the second result. -/
+def pasteAll (e : Bool) : List El → List El → Except String (List Tok × Bool)
+  | [], acc => .ok (unplace e acc.reverse)
   | .paste :: x :: rest, l :: acc =>
     match l, x with
-    | .pm, x => pasteAll rest (x :: acc)
-    | l, .pm => pasteAll rest (l :: acc)
-    | .tok a, .tok b => do let c ← glue a b; pasteAll rest (.tok c :: acc)
+    | .pm sp, .tok b => pasteAll e rest (.tok { b with sp } :: acc)
+    | l, .pm _ => pasteAll e rest (l :: acc)
+    | .tok a, .tok b => do let c ← glue a b; pasteAll e rest (.tok c :: acc)
     | _, _ => .error "preprocess: misplaced ##"
   | .paste :: _, _ => .error "preprocess: ## at the edge of a replacement list (C17 6.10.3.3p1)"
-  | e :: rest, acc => pasteAll rest (e :: acc)
+  | x :: rest, acc => pasteAll e rest (x :: acc)
 
 /-- The tokens of a number. -/
 def numTok (n : Int) : Tok := { kind := .ppNumber, s := toString n }
 
+/-- The parameters of a function-like macro that its replacement list uses
+other than next to `#` and `##`: only for them are the macros in the argument
+replaced (§6.10.3.1p1). `prevPaste` is whether `##` precedes the list. -/
+def plainParams (ps : List String) : List Tok → Bool → List String
+  | [], _ => []
+  | t :: rest, prevPaste =>
+    if t.isHash then
+      match rest with
+      | _ :: rest' => plainParams ps rest' false
+      | [] => []
+    else if t.isHashHash then plainParams ps rest true
+    else
+      let nextPaste := match rest with | n :: _ => n.isHashHash | [] => false
+      let r := plainParams ps rest false
+      if t.kind = .ident ∧ t.s ∈ ps ∧ !prevPaste ∧ !nextPaste then t.s :: r else r
+
+/-- White space (`b`) before a text: the next token has it before it. If there
+is none, it is left over, as the second component. -/
+def Elt.before (b : Bool) : List Elt → List Elt × Bool
+  | [] => ([], b)
+  | .tok t :: ts => (.tok { t with sp := t.sp || b } :: ts, false)
+  | .stop m :: ts => let (ts, b) := Elt.before b ts; (.stop m :: ts, b)
+
+/-- The text after the next token, if that is a `(`, and how many ends of
+replacements come before it (§6.10.3.4p1: the replacement is rescanned along
+with all the tokens after it). -/
+def Elt.paren : List Elt → Option (List Elt × Nat)
+  | .stop _ :: ts => (Elt.paren ts).map fun (r, k) => (r, k + 1)
+  | .tok t :: ts => if t.isPunct "(" then some (ts, 0) else none
+  | [] => none
+
+/-- The text in which the macro name `t`, with its arguments, is replaced by
+`body`, which has white space left at its end if `b`: `rest` follows. The
+other components are whether white space is left before the whole and after
+it. -/
+def resume (t : Tok) (body : List Tok) (b : Bool) (rest : List Elt) : List Elt × Bool × Bool :=
+  match body with
+  | [] => (.stop t.s :: rest, t.sp || b, false)
+  | a :: as =>
+    let (rest, b) := Elt.before b rest
+    let body := { a with bol := a.bol || t.bol, line := t.line } :: as.map ({ · with line := t.line })
+    (body.map .tok ++ .stop t.s :: rest, t.sp, b)
+
 mutual
-/-- Macro-replace `ts` (§6.10.3.4), appending to `out`: each name of a
-macro not in its token's hide set is replaced, and the result rescanned
-with the tokens that follow. -/
-def expand (env : Env) : Nat → List Tok → Array Tok → Except String (Array Tok)
-  | 0, _, _ => .error "preprocess: macro replacement too deep"
-  | _, [], out => .ok out
-  | n + 1, t :: rest, out =>
-    if t.kind ≠ .ident ∨ t.s ∈ t.hide then expand env n rest (out.push t)
+/-- Macro-replace `ts` (§6.10.3.4), appending to `out`: each name of a macro
+that is not being replaced is replaced, and the result rescanned with the
+text that follows. `act` are the macros being replaced: those whose
+replacements end in `ts`, in this order, and those around it. `w` is whether
+white space is left from what was replaced since the last token put out, and
+`e` whether some is left at the end of `ts`; the second result is whether
+some is left at the end. -/
+def expand (env : Env) : Nat → List String → List Elt → Bool → Bool → Array Tok →
+    Except String (Array Tok × Bool)
+  | 0, _, _, _, _, _ => .error "preprocess: macro replacement too deep"
+  | _, _, [], w, e, out => .ok (out, w || e)
+  | n + 1, act, .stop _ :: rest, w, e, out => expand env n act.tail rest w e out
+  | n + 1, act, .tok t :: rest, w, e, out =>
+    let put (t : Tok) := out.push { t with sp := t.sp || w }
+    if t.kind ≠ .ident ∨ t.fixed then expand env n act rest false e (put t)
     else if t.s = "__LINE__" then
-      expand env n rest (out.push { numTok (t.line + env.lineDelta) with sp := t.sp, bol := t.bol })
+      expand env n act rest false e (put { numTok (t.line + env.lineDelta) with sp := t.sp, bol := t.bol })
     else if t.s = "__FILE__" then
-      expand env n rest (out.push { strTok env.file with sp := t.sp, bol := t.bol })
+      expand env n act rest false e (put { strTok env.file with sp := t.sp, bol := t.bol })
     else
       match env.macros.lookup t.s with
-      | none => expand env n rest (out.push t)
+      | none => expand env n act rest false e (put t)
       | some m =>
+        if t.s ∈ act then expand env n act rest false e (put { t with fixed := true })
+        else
         match m.params with
         | none => do
-          let els ← substitute [] false [] [] m.body false
-          let body ← pasteAll els []
-          let body := mark t t.sp (t.s :: t.hide) body
-          expand env n (body ++ rest) out
+          let (els, b) ← substitute [] false [] [] m.body false
+          let (body, b) ← pasteAll b els []
+          let (ts, w', e') := resume t body b rest
+          expand env n (t.s :: act) ts (w || w') (e || e') out
         | some ps =>
-          match rest with
-          | lp :: rest' =>
-            if !lp.isPunct "(" then expand env n rest (out.push t)
-            else do
-              let (args, commas, rp, after) ← collectArgs rest' 0 [] [] []
-              let args ← matchArgs t.s ps m.variadic args commas
-              let exp ← expandArgs env n args
-              let ps' := ps ++ (if m.variadic then ["__VA_ARGS__"] else [])
-              let els ← substitute ps' true args exp m.body false
-              let body ← pasteAll els []
-              let hs := t.s :: t.hide.filter (· ∈ rp.hide)
-              let body := mark t t.sp hs body
-              expand env n (body ++ after) out
-          | [] => expand env n rest (out.push t)
+          match Elt.paren rest with
+          | some (rest', k) => do
+            let (all, commas, after) ← collectArgs rest' 0 [] [] []
+            let args ← matchArgs t.s ps m.variadic all commas
+            let ps' := ps ++ (if m.variadic then ["__VA_ARGS__"] else [])
+            let plain := plainParams ps' m.body false
+            -- the replacements that end before a place of the text are over there
+            let act := act.drop k
+            let exp ← expandArgs env n act (args.zip (ps'.map (· ∈ plain)))
+            let act := act.drop (all.map Elt.stops).sum
+            let (els, b) ← substitute ps' true (args.map Elt.toks) exp m.body false
+            let (body, b) ← pasteAll b els []
+            let (ts, w', e') := resume t body b after
+            expand env n (t.s :: act) ts (w || w') (e || e') out
+          | none => expand env n act rest false e (put t)
 
-/-- Fully replace each argument (§6.10.3.1p1). -/
-def expandArgs (env : Env) : Nat → List (List Tok) → Except String (List (List Tok))
-  | 0, _ => .error "preprocess: macro replacement too deep"
-  | _, [] => .ok []
-  | n + 1, a :: as => do
-    let x ← expand env n a #[]
-    let xs ← expandArgs env n as
-    pure (x.toList :: xs)
-
-/-- Add the hide set `hs` to the tokens of a replacement; the first takes
-the white space before the macro's name. -/
-def mark (t : Tok) (sp : Bool) (hs : List String) : List Tok → List Tok
-  | [] => []
-  | a :: as =>
-    { a with sp := sp, bol := t.bol, line := t.line, hide := hs ++ a.hide } ::
-      as.map fun b => { b with line := t.line, hide := hs ++ b.hide }
+/-- Fully replace each argument (§6.10.3.1p1), without the white space
+before and after it. `act` are the macros being replaced at the first
+argument. An argument that is not needed so (`false`) is left out: an error in
+it is none. -/
+def expandArgs (env : Env) :
+    Nat → List String → List (List Elt × Bool) → Except String (List (List Tok × Bool))
+  | 0, _, _ => .error "preprocess: macro replacement too deep"
+  | _, _, [] => .ok []
+  | n + 1, act, (a, needed) :: as => do
+    let x ← if needed then
+        let a := match a with | .tok t :: ts => .tok { t with sp := false } :: ts | ts => ts
+        expand env n act a false false #[]
+      else pure (#[], false)
+    let xs ← expandArgs env n (act.drop (Elt.stops a)) as
+    pure ((x.1.toList, x.2) :: xs)
 end
+
+/-- `ts` with all macros replaced. -/
+def expandAll (env : Env) (n : Nat) (ts : List Tok) : Except String (List Tok) := do
+  let (out, _) ← expand env n [] (ts.map .tok) false false #[]
+  pure out.toList
 
 /-! ## Directives -/
 
@@ -391,10 +523,10 @@ def fuelFor (n : Nat) : Nat := 1000000 + 64 * n
 macro replacement; `defined` must not result from it. -/
 def condValue (env : Env) (ts : List Tok) : Except String Bool := do
   let ts ← replaceDefined env ts
-  let ts ← expand env (fuelFor ts.length) ts #[]
+  let ts ← expandAll env (fuelFor ts.length) ts
   if ts.any (·.isIdent "defined") then
     throw "preprocess: defined produced by macro replacement in #if (undefined, C17 6.10.1p4)"
-  evalIf ts.toList
+  evalIf ts
 
 /-- A group of an if-section (§6.10.1): whether its lines are processed,
 whether a group of the section was already taken (or none can be),
@@ -414,16 +546,18 @@ def ifdefValue (env : Env) (name : String) : List Tok → Except String Bool
 /-- The state of phase 4. -/
 structure St where
   env : Env
+  /-- The path of the file being read. (`Env.file` is its presumed name.) -/
+  path : String
   conds : List Cond := []
   pending : Array Tok := #[]
   out : Array Tok := #[]
   depth : Nat := 0
 
 /-- The work list: lines of a file, and the ends of included files (to
-restore the presumed file and check the conditionals). -/
+restore the file and its presumed name, and check the conditionals). -/
 inductive Work where
   | line (l : Line)
-  | leave (file : String) (delta : Int) (conds : Nat) (depth : Nat)
+  | leave (path file : String) (delta : Int) (conds : Nat) (depth : Nat)
 
 /-- The `_Pragma` operator (§6.10.9): the four tokens
 `_Pragma ( string-literal )` in text after macro replacement stand for a
@@ -452,8 +586,8 @@ directive). -/
 def St.flush (st : St) : Except String St := do
   if st.pending.isEmpty then pure st
   else
-    let out ← expand st.env (fuelFor st.pending.size) st.pending.toList #[]
-    pure { st with pending := #[], out := st.out ++ (← dropPragmas out) }
+    let out ← expandAll st.env (fuelFor st.pending.size) st.pending.toList
+    pure { st with pending := #[], out := st.out ++ (← dropPragmas out.toArray) }
 
 /-- Whether the lines are being processed: every group around them is. -/
 def St.active (st : St) : Bool := st.conds.all (·.on)
@@ -477,9 +611,8 @@ def headerName (env : Env) (items : List Item) (ts : List Tok) : Except String (
     let name := r.takeWhile (· != '>')
     let after := (r.dropWhile (· != '>')).drop 1
     if name.length = r.length then throw "preprocess: bad #include (C17 6.10.2)"
-    if (after.filter (fun c => !isSpace c)).isEmpty ∨ (after.dropWhile isSpace).take 2 = ['/', '/'] ∨
-        (after.dropWhile isSpace).take 2 = ['/', '*'] then
-      pure (true, String.ofList name)
+    -- only white space, that is, comments too, follows the name
+    if (← lex after).all fun | .ws _ => true | _ => false then pure (true, String.ofList name)
     else throw "preprocess: extra tokens after #include (C17 6.10.2)"
   | _ =>
     match ts with
@@ -490,8 +623,8 @@ def headerName (env : Env) (items : List Item) (ts : List Tok) : Except String (
     | _ => expanded
 where
   expanded : Except String (Bool × String) := do
-    let ts ← expand env (fuelFor ts.length) ts #[]
-    match ts.toList with
+    let ts ← expandAll env (fuelFor ts.length) ts
+    match ts with
     | [t] =>
       if t.kind = .stringLit ∧ t.s.startsWith "\"" then
         pure (false, String.ofList ((t.s.toList.drop 1).dropLast))
@@ -515,10 +648,36 @@ def predefined (t : Target) : List (String × Macro) :=
    ("__riscv", obj "1" .ppNumber), ("__riscv_xlen", obj (toString t.xlen) .ppNumber),
    ("__safecc__", obj "1" .ppNumber)]
 
-/-- The names a program must not define or undefine (§6.10.8p2). -/
+/-- The names a program must not define or undefine (§6.10.8p2): `defined`
+and those of §6.10.8.1 to §6.10.8.3, also the ones that safecc does not
+define. -/
 def reserved : List String :=
   ["defined", "__LINE__", "__FILE__", "__DATE__", "__TIME__", "__STDC__", "__STDC_HOSTED__",
-   "__STDC_VERSION__"]
+   "__STDC_VERSION__", "__STDC_ISO_10646__", "__STDC_MB_MIGHT_NEQ_WC__", "__STDC_UTF_16__",
+   "__STDC_UTF_32__", "__STDC_ANALYZABLE__", "__STDC_IEC_559__", "__STDC_IEC_559_COMPLEX__",
+   "__STDC_LIB_EXT1__", "__STDC_NO_ATOMICS__", "__STDC_NO_COMPLEX__", "__STDC_NO_THREADS__",
+   "__STDC_NO_VLA__"]
+
+/-- What `#line` gives after macro replacement (§6.10.4p3, p4): the line
+number, whose digits are decimal also after a `0`, from 1 to 2147483647, and
+the presumed file name, if there is one: the characters of the string
+literal, its escape sequences decoded. -/
+def lineArgs (ts : List Tok) : Except String (Nat × Option String) := do
+  let bad {α : Type} : Except String α := throw "preprocess: bad #line (C17 6.10.4)"
+  match ts with
+  | num :: rest =>
+    let some n := digitsVal 10 num.s.toList | bad
+    if n = 0 ∨ n > 2147483647 then
+      throw s!"preprocess: line number {num.s} is out of range (undefined, C17 6.10.4p3)"
+    match rest with
+    | [] => pure (n, none)
+    | [f] =>
+      if f.kind = .stringLit ∧ f.s.startsWith "\"" then
+        let (_, cs) ← stringUnits f.s.toList
+        pure (n, some (String.ofList (cs.map fun c => Char.ofNat c.2)))
+      else bad
+    | _ => bad
+  | [] => bad
 
 section
 variable {m : Type → Type} [Monad m]
@@ -529,11 +688,11 @@ def run (t : Target) (read : String → m (Option String)) :
     Nat → List Work → St → ExceptT String m St
   | 0, _, _ => throw "preprocess: out of fuel"
   | _ + 1, [], st => pure st
-  | n + 1, .leave file delta conds depth :: ws, st => do
+  | n + 1, .leave path file delta conds depth :: ws, st => do
     let st ← liftExcept st.flush
     if st.conds.length ≠ conds then
       throw s!"preprocess: unterminated #if in {st.env.file} (C17 6.10.1)"
-    run t read n ws { st with env := { st.env with file, lineDelta := delta }, depth }
+    run t read n ws { st with env := { st.env with file, lineDelta := delta }, path, depth }
   | n + 1, .line l :: ws, st =>
     match l.toks with
     | h :: d :: args =>
@@ -548,13 +707,18 @@ where
   liftExcept {α : Type} (x : Except String α) : ExceptT String m α :=
     match x with | .ok a => pure a | .error e => throw e
   text (n : Nat) (l : Line) (ws : List Work) (st : St) : ExceptT String m St :=
-    if st.active then run t read n ws { st with pending := st.pending ++ l.toks.toArray }
+    if st.active then
+      if l.toks.any (·.isIdent "__VA_ARGS__") then
+        throw "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
+      else run t read n ws { st with pending := st.pending ++ l.toks.toArray }
     else run t read n ws st
   directive (n : Nat) (l : Line) (d : Tok) (args : List Tok) (ws : List Work) (st : St) :
       ExceptT String m St := do
     let st ← liftExcept st.flush
     let name := if d.kind = .ident then d.s else ""
     let parentOn := st.conds.drop 1 |>.all (·.on)
+    if st.active ∧ name ∉ ["define", "error", "pragma"] ∧ args.any (·.isIdent "__VA_ARGS__") then
+      throw "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
     match name with
     | "if" | "ifdef" | "ifndef" =>
       if !st.active then run t read n ws { st with conds := ⟨false, true, false⟩ :: st.conds }
@@ -574,13 +738,13 @@ where
       match st.conds with
       | c :: cs =>
         if c.seenElse then throw "preprocess: #else after #else (C17 6.10.1)"
-        else if !args.isEmpty ∧ st.active then throw "preprocess: extra tokens after #else"
+        else if !args.isEmpty ∧ parentOn then throw "preprocess: extra tokens after #else (C17 6.10.1)"
         else run t read n ws { st with conds := ⟨parentOn ∧ !c.done, true, true⟩ :: cs }
       | [] => throw "preprocess: #else without #if (C17 6.10.1)"
     | "endif" =>
       match st.conds with
       | _ :: cs =>
-        if !args.isEmpty ∧ st.active then throw "preprocess: extra tokens after #endif"
+        if !args.isEmpty ∧ parentOn then throw "preprocess: extra tokens after #endif (C17 6.10.1)"
         else run t read n ws { st with conds := cs }
       | [] => throw "preprocess: #endif without #if (C17 6.10.1)"
     | _ =>
@@ -607,7 +771,7 @@ where
       | "include" => do
         let (angle, hn) ← liftExcept (headerName st.env l.items args)
         if st.depth ≥ 200 then throw "preprocess: #include nested too deeply"
-        let local_ := dirOf st.env.file ++ hn
+        let local_ := dirOf st.path ++ hn
         let found ← if angle then pure none else read local_
         let (path, src) ← match found with
           | some s => pure (local_, s)
@@ -615,24 +779,14 @@ where
             | some s => pure ("<" ++ hn ++ ">", s)
             | none => throw s!"preprocess: cannot find header {hn}"
         let lines ← liftExcept (fileLines src)
-        let back := Work.leave st.env.file st.env.lineDelta st.conds.length st.depth
+        let back := Work.leave st.path st.env.file st.env.lineDelta st.conds.length st.depth
         run t read n (lines.map Work.line ++ back :: ws)
-          { st with env := { st.env with file := path, lineDelta := 0 }, depth := st.depth + 1 }
+          { st with env := { st.env with file := path, lineDelta := 0 }, path, depth := st.depth + 1 }
       | "line" => do
-        let ts ← liftExcept (expand st.env (fuelFor args.length) args #[])
-        match ts.toList with
-        | num :: rest =>
-          match intConst num.s.toList, rest with
-          | some c, [] =>
-            run t read n ws { st with env := { st.env with lineDelta := (c.value : Int) - (l.line + 1) } }
-          | some c, [f] =>
-            if f.kind = .stringLit ∧ f.s.startsWith "\"" then
-              run t read n ws { st with env := { st.env with
-                lineDelta := (c.value : Int) - (l.line + 1),
-                file := String.ofList ((f.s.toList.drop 1).dropLast) } }
-            else throw "preprocess: bad #line (C17 6.10.4)"
-          | _, _ => throw "preprocess: bad #line (C17 6.10.4)"
-        | [] => throw "preprocess: bad #line (C17 6.10.4)"
+        let ts ← liftExcept (expandAll st.env (fuelFor args.length) args)
+        let (num, file) ← liftExcept (lineArgs ts)
+        run t read n ws { st with env := { st.env with
+          lineDelta := (num : Int) - l.next, file := file.getD st.env.file } }
       | "error" =>
         throw s!"#error {String.intercalate " " (args.map (·.s))} (C17 6.10.5)"
       | "pragma" => run t read n ws st
@@ -648,8 +802,8 @@ def preprocess {m : Type → Type} [Monad m] (t : Target) (read : String → m (
   match fileLines src with
   | .error e => pure (.error e)
   | .ok lines =>
-    let st : St := { env := { macros := predefined t, file := path, lineDelta := 0 } }
-    let r ← (run t read 100000000 (lines.map Work.line ++ [Work.leave path 0 0 0]) st).run
+    let st : St := { env := { macros := predefined t, file := path, lineDelta := 0 }, path }
+    let r ← (run t read 100000000 (lines.map Work.line ++ [Work.leave path path 0 0 0]) st).run
     pure (r.map (·.out))
 
 /-- Whether two adjacent tokens could read as other tokens without a space
@@ -675,6 +829,8 @@ def render (ts : Array Tok) : String :=
         if t.bol then "\n"
         else if t.sp then " "
         else if !mayMerge p t then ""
+        -- three periods would be one token, though two are not
+        else if p.s = "." ∧ t.s = "." then " "
         else match lex (p.s ++ t.s).toList with
           | .ok [.tok _ _, .tok _ _] => ""
           | _ => " "
