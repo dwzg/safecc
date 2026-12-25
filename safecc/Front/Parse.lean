@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Ast
 import safecc.Front.Preprocess
+import safecc.Front.ScopeCheck
 
 /-!
 # Parsing
@@ -26,10 +27,11 @@ of C17 Annex A.2 (`safecc.Front.Grammar`).
   (§6.2.1p7). The scope of the parameter list of a function definition goes
   on in the body (§6.2.1p4), with the enumeration constants declared in it.
 * **Soundness.** `parse` checks that the syntax tree stands for a
-  derivation of the tokens from `translation-unit` (`Tree.check`), so
-  `parse_sound` holds whatever the functions here do. That the check
-  never fails on the parser's results, and that the parser accepts the
-  programs it should, is tested (`safecc_tests/Parse.lean`).
+  derivation of the tokens from `translation-unit` (`Tree.check`), and for
+  the one that the standard means where the grammar has several
+  (`Scoping.right`). So `parse_sound` holds whatever the functions here do.
+  That the checks never fail on the parser's results, and that the parser
+  accepts the programs it should, is tested (`safecc_tests/Parse.lean`).
 
 Not accepted yet (a syntax error says so): `_Atomic ( type-name )` and `*`
 in array declarators.
@@ -100,9 +102,7 @@ def expectIdent : P String := do
 /-- Whether `x` is a typedef name here: what its innermost declaration says
 (§6.2.1p4, §6.7.8p3). -/
 def lookupTypedef (scopes : List (List (String × Bool))) (x : String) : Bool :=
-  match scopes.findSome? (·.lookup x) with
-  | some b => b
-  | none => false
+  Scoping.Names.typedef scopes x
 
 /-- Declare `x` in the innermost scope, as a typedef name or not. A program
 does not declare `__func__`, which the implementation declares in each
@@ -415,10 +415,15 @@ def specs : Nat → Bool → Bool → List Spec → P (List Spec)
   | n + 1, decl, seen, acc => do
     let stop : P (List Spec) := do
       if acc.isEmpty then fail "expected a type"
+      if !seen then fail "no type specifier in a declaration or type name (C17 6.7.2p2)"
       if acc.any (fun | .qual k => k == "restrict" | _ => false) &&
           !acc.any (fun | .typedefName _ => true | _ => false) then
         fail "'restrict' on a type that is no pointer type (C17 6.7.3p2)"
       return acc
+    -- a typedef name is the only type specifier
+    let another : P Unit := do
+      if acc.any (fun | .typedefName _ => true | _ => false) then
+        fail "a type specifier beside a typedef name (C17 6.7.2p2)"
     match ← peek with
     | some (.kw k) =>
       if k ∈ storageKws then
@@ -427,17 +432,17 @@ def specs : Nat → Bool → Bool → List Spec → P (List Spec)
       else if k ∈ funcKws then
         if !decl then fail "a function specifier in a type name or member declaration"
         advance; specs n decl seen (acc ++ [.func k])
-      else if k ∈ primKws then advance; specs n decl true (acc ++ [.prim k])
+      else if k ∈ primKws then another; advance; specs n decl true (acc ++ [.prim k])
       else if k ∈ qualKws then
         if k == "_Atomic" && (← peekAt 1) == some (.punct "(") then
           fail "_Atomic ( type-name ) is not supported"
         advance; specs n decl seen (acc ++ [.qual k])
       else if k == "struct" || k == "union" then
-        advance
+        another; advance
         let s ← structSpec n (k == "union")
         specs n decl true (acc ++ [s])
       else if k == "enum" then
-        advance
+        another; advance
         let s ← enumSpec n
         specs n decl true (acc ++ [s])
       else if k == "_Alignas" then
@@ -629,6 +634,8 @@ def identList : Nat → List String → P (List String)
   | n + 1, acc => do
     match ← peek with
     | some (.ident x) =>
+      if lookupTypedef (← get).scopes x then
+        fail "a typedef name in an identifier list (C17 6.9.1p6)"
       advance
       if ← eatP "," then identList n (acc ++ [x])
       else
@@ -901,7 +908,7 @@ def transUnit : Nat → Nat → List ExtDecl → P (List ExtDecl)
 
 /-- The identifiers declared before the translation unit starts:
 `__builtin_va_list`, the type of `va_list` in `<stdarg.h>` (§7.16). -/
-def initialScopes : List (List (String × Bool)) := [[("__builtin_va_list", true)]]
+def initialScopes : List (List (String × Bool)) := Scoping.initial
 
 /-- Parse, without the check. -/
 def parseRaw (ts : List LTok) : Except String TransUnit :=
@@ -914,18 +921,23 @@ namespace safecc.Front
 
 open Ast in
 /-- Parse the tokens of a translation unit (§6.9). The result is checked
-to stand for a derivation of the tokens. -/
+to stand for a derivation of the tokens, by the rules that say which one
+the standard means (`Scoping.Scoped`). -/
 def parse (ts : List LTok) : Except String TransUnit := do
   let tu ← Parse.parseRaw ts
   let t := TransUnit.tree tu
-  if t.check (.n .translationUnit) && t.yield == ts.map (·.tok) then pure tu
+  if t.check (.n .translationUnit) && t.yield == ts.map (·.tok) then
+    if Scoping.right t then pure tu
+    else throw "parse: internal error: the syntax tree is not the derivation that C17 6.2.1 means"
   else throw "parse: internal error: the syntax tree is not a derivation of the tokens"
 
 open Ast in
-/-- The parser is sound: the syntax tree it gives stands for a derivation
-of the tokens from `translation-unit` in the grammar of Annex A.2. -/
+/-- The parser is sound: the syntax tree it gives stands for a derivation of
+the tokens from `translation-unit` in the grammar of Annex A.2, and for the one
+that the standard means (`Scoping.Right`): an identifier is a typedef name in it
+where its innermost declaration says so (§6.7.8p3), and so on. -/
 theorem parse_sound {ts : List LTok} {tu : TransUnit} (h : parse ts = .ok tu) :
-    Derives (.n .translationUnit) (ts.map (·.tok)) (TransUnit.tree tu) := by
+    Scoping.Right (ts.map (·.tok)) (TransUnit.tree tu) := by
   unfold parse at h
   cases hr : Parse.parseRaw ts with
   | error e => simp [hr, bind, Except.bind] at h
@@ -934,9 +946,10 @@ theorem parse_sound {ts : List LTok} {tu : TransUnit} (h : parse ts = .ok tu) :
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
-      cases h
-      rw [← hc.2]
-      exact Tree.check_sound _ _ hc.1
+      split at h
+      · cases h
+        exact ⟨hc.2 ▸ Tree.check_sound _ _ hc.1, Scoping.right_sound ‹_›⟩
+      · cases h
     · cases h
 
 open Ast in

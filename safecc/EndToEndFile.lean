@@ -8,12 +8,11 @@ import safecc.Front.PP.ExecUnique
 `runSource_exit` speaks of a syntax tree. `runFile` starts from the characters of
 the source file and of the files that it includes, and `runFile_exit` says of them
 what the executable does: translation phases 1 to 4 are those of the specification
-(`safecc.Front.PP.Phase4`), the tree is a derivation of the tokens in the grammar
-(Annex A.2), and the process does what the surface semantics says of the tree.
+(`safecc.Front.PP.Phase4`), the tree is the derivation of the tokens in the grammar
+of Annex A.2 that the standard means (`safecc.Front.Scoping.Right`), and the process does what the surface semantics says of the tree.
 
 What is left to trust between the characters and the tree: that `tokens` transcribes
-phases 5 to 7 (§5.1.1.2p1(5) to (7), §6.4), and that the parser reads an identifier as
-a typedef name where it is one (§6.7.8), which the grammar leaves open.
+phases 5 to 7 (§5.1.1.2p1(5) to (7), §6.4).
 -/
 
 namespace safecc.Front.Sem
@@ -31,11 +30,12 @@ def runFile (t : Target) (files : String → Option String) (path src : String) 
   | .error e => .error (.reject e)
   | .ok tu => runSource t path tu ly fuel d fpFuel
 
-/-- What `parseFile` gives is a derivation of the tokens of the file (§5.1.1.2p1, Annex A.2). -/
+/-- What `parseFile` gives is a derivation of the tokens of the file (§5.1.1.2p1, Annex A.2), the one that
+the standard means (`Scoping.Right`). -/
 theorem parseFile_sound {t : Target} {files : String → Option String} {path src : String} {tu : Ast.TransUnit}
     (h : Id.run (parseFile t (fun p => files p) path src) = .ok tu) :
     ∃ (pts : List Tok) (ts : Array LTok), PP.Phase4 .safecc t files path src (pts.map Tok.pp) ∧
-      tokens t.dataModel pts = .ok ts ∧ Derives (.n .translationUnit) (ts.toList.map (·.tok)) tu.tree := by
+      tokens t.dataModel pts = .ok ts ∧ Scoping.Right (ts.toList.map (·.tok)) tu.tree := by
   have h1 : (parseFileAsk t path src).ans files = .ok tu := by
     rw [← PP.go_ans files _ [] (by simp)]; exact h
   unfold parseFileAsk at h1
@@ -54,8 +54,8 @@ file and the files `files` that it can include. Then:
 
 * the text has the preprocessing tokens `pts` after translation phase 4, by the specification of §6.10
   (`Phase4`), and no others (`phase4_unique`);
-* they become the tokens `ts` in phases 5 to 7, and `tu` is a derivation tree of these in the grammar of
-  Annex A.2;
+* they become the tokens `ts` in phases 5 to 7, and `tu` is the derivation tree of these in the grammar of
+  Annex A.2 that the standard means by its scopes and its rules on typedef names (`Scoping.Right`);
 * `runSource` gives `o`, `v` and `m'` for this tree, by the surface semantics;
 * whatever the devices answer, the process that the executable makes, loaded as `s`, never fails, terminates
   with the exit status `v` and the accesses of `main` to devices as its trace, with no other, and does not
@@ -70,7 +70,7 @@ theorem runFile_exit {t : Target} {files : String → Option String} {path src :
     (hs : EmitProof.Loads img s) :
     (∃ (pts : List Tok) (ts : Array LTok) (tu : Ast.TransUnit),
       PP.Phase4 .safecc t files path src (pts.map Tok.pp) ∧ tokens t.dataModel pts = .ok ts ∧
-      Derives (.n .translationUnit) (ts.toList.map (·.tok)) tu.tree ∧
+      Scoping.Right (ts.toList.map (·.tok)) tu.tree ∧
       runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) ∧
     t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
     let L := Rv.eflts ((o.cfg t).withInput I)

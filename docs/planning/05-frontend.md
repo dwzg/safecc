@@ -152,20 +152,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      parameter declaration an identifier that can be a typedef name is
      one (§6.7.6.3p11).
    - *What is proved.* `parse_sound`: if `parse` returns a syntax tree,
-     its tree is a derivation of the tokens from `translation-unit`.
+     its tree is a derivation of the tokens from `translation-unit`, and
+     the one that the standard means (`Scoping.Right`).
      - The proof is by checking each result: `parse` runs the parser,
        builds the derivation tree and checks it against the table
        (`Tree.check`, which looks at each node once), and compares its
        leaves with the tokens. `Tree.check_sound` proves that a tree
-       that passes is a derivation.
+       that passes is a derivation. `Scoping.right` checks the rules on
+       scopes, typedef names, specifiers and `else` in the same way.
      - So the theorem does not depend on how the parser is written, and
        stays true when the parser changes. What it costs: one more pass
        over the tree, and a parser bug shows as an internal error on
        that input, not as a wrong tree.
-     - The grammar is ambiguous where `typedef-name` is an identifier.
-       The theorem says the result is *a* derivation; that it is the
-       one §6.7.8p3 means is the scope rule above, which is tested.
-       `15-tokens-and-names.md` has the design of its specification.
+     - The grammar is ambiguous, above all where `typedef-name` is an
+       identifier. `safecc/Front/Scoping.lean` has the rules that choose
+       a derivation, and `15-tokens-and-names.md` says how to read them.
+       That they leave only one is not proved yet.
    - *Not proved.* Completeness: that every derivable token string is
      accepted (with the scope rule). It is tested: the corpus, as
      `safecc.C.Print` writes it, and `tests/Parse` are parsed in
