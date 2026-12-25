@@ -381,11 +381,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        bit-fields (`CompositeDef.align`). `tests/Layout` has it for
        random structures; clang for RISC-V checks the same assertions.
      - *Types* (§6.7.2.1p5, implementation-defined): every integer type
-       is allowed; plain `int` is signed. The value of a bit-field has
-       the promoted type (§6.3.1.1p2), `int` if it has all its values; a
-       bit-field declared with a type wider than `int` has that type,
-       as in clang (gcc gives it a type of its own width). `_Generic`
-       sees the declared type, as in clang.
+       is allowed; plain `int` is signed. A bit-field has a type of its
+       width (§6.7.2.1p10). Up to the width of `int` that has a lower rank
+       than `int` (§6.3.1.1p1), whatever the declared type, so its value is
+       promoted (§6.3.1.1p2): to `int` if that has all its values, else to
+       `unsigned int`. So `x.f - 5 < 0` holds for an `unsigned long long f : 3`
+       that is 1, as with gcc and clang. The values of `x.f = 1`, `++x.f`,
+       `x.f++`, `(0, x.f)` and `c ? x.f : x.g` are promoted in the same way,
+       as in gcc; clang leaves out `x.f++`. (Until 2026-12-25 the value had
+       the declared type.) *Our choice* (§6.7.2.1p5, §J.3.9): the value
+       of a wider bit-field has the declared type, as in clang; gcc
+       gives it a type of its own width, so that `x.f << 1` is reduced
+       modulo 2^33 for an `unsigned long long f : 33` there and not here.
+       On RV32 a `long f : 32` is as wide as `int` and has the type `int`
+       in expressions, as in clang; gcc leaves it `long`, which has the
+       same values. `_Generic` of a bit-field itself, which is not
+       promoted, sees the declared type, as in clang.
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer
@@ -770,6 +781,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      kept as for an object of a floating type (`stashPtr`), and the new value is
      computed in the common real type from the bit-field, taken as a value of
      its declared type (`qbfNewF`, `qbfUpdF`; proofs in ElabBitFlt.lean).
+     *Here more is defined than the standard may define.* The floating value
+     is converted to the declared type and the number then reduced to the
+     width, as an integer is. By §6.7.2.1p10 the bit-field has a type of its
+     width; if the value is converted to that, one whose integral part does
+     not fit is undefined (§6.3.1.4p1), as `f = 2.75` for an `unsigned f : 1`.
+     We give 0 for it, and gcc 1 where it folds the constant; a program that
+     relies on either is not portable, and neither the surface semantics nor
+     the safe profile reports it. A value that the declared type does not have
+     is undefined here too, and reported.
      Not yet: an lvalue that calls a function with a right operand that
      does (`sel(1)->g = sel(2)->f`),
      `volatile` bit-fields, and the other temporaries (those of

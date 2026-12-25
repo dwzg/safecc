@@ -65,16 +65,17 @@ the same memory location (§3.14p3), and then writes all its bytes.
 A compound assignment, `++` or `--` reads all its bytes, once, and
 then writes them. -/
 
-/-- The type of the value of a bit-field of declared kind `k` and width
-`w`. For a kind that the integer promotions change or leave at `int` or
-`unsigned int`, the promoted type (§6.3.1.1p2): `int` if it has all values
-of the bit-field, else `unsigned int`. A bit-field of a wider declared
-type has that type (implementation-defined, §6.7.2.1p5). -/
+/-- The type of the value of a bit-field of declared kind `k` and width `w`: the
+promoted type (§6.3.1.1p2), as the bit-field has a type of `w` bits
+(§6.7.2.1p10), whatever the rank of `k`: for a signed one `int` if it is no wider
+than that; for an unsigned one `int` if it is narrower, and `unsigned int` if it
+is as wide. A wider bit-field has its declared type (implementation-defined,
+§6.7.2.1p5). -/
 def bitKind (dm : DataModel) (k : IntKind) (w : Nat) : IntKind :=
-  match dm.promote k with
-  | .int => .int
-  | .uint => if w < dm.width .int then .int else .uint
-  | _ => k
+  if dm.isSigned k then
+    if w ≤ dm.width .int then .int else k
+  else if w < dm.width .int then .int
+  else if w ≤ dm.width .uint then .uint else k
 
 /-- The unsigned kind in which the bytes of a bit-field are put together:
 `unsigned int` if it has room for them, else `unsigned long long`. -/
