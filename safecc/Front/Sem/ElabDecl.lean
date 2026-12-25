@@ -1485,6 +1485,16 @@ theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = l
     rw [e]
     rfl
 
+theorem linitSOk_erase {t : CType} {i : Ast.Init} : linitSOk dm σ.erase t i = linitSOk dm σ t i := by
+  cases i with
+  | expr e => simp only [linitSOk, linitOk_erase, qty_erase, aggFree_erase]
+  | list items b =>
+    have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
+    simp only [linitSOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
+      qty_erase, aggFree_erase]
+    rw [e]
+    rfl
+
 theorem volId_erase (x : String) : σ.erase.volId x = σ.volId x := by
   unfold PEnv.volId
   simp only [PEnv.erase_ids]
@@ -1514,15 +1524,15 @@ theorem lstatItem_erase (σ : PEnv) (d : Ast.Decl) :
     | none => rfl
     | some p =>
       dsimp only
-      have hli : (fun a => linitIOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a) =
-          fun a => linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a := by
+      have hli : (fun a => linitSOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a) =
+          fun a => linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) a := by
         funext a
-        rw [← linitIOk_erase (σ := σ1.erase.nextStat.bind x (.obj t c p)),
-          ← linitIOk_erase (σ := σ1.nextStat.bind x (.obj t c p)),
+        rw [← linitSOk_erase (σ := σ1.erase.nextStat.bind x (.obj t c p)),
+          ← linitSOk_erase (σ := σ1.nextStat.bind x (.obj t c p)),
           show σ1.erase.nextStat = σ1.nextStat.erase from rfl, PEnv.erase_bindD, PEnv.erase_bindD,
           PEnv.erase_erase]
-      rw [show i.all (linitIOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) =
-        i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) from
+      rw [show i.all (linitSOk dm (σ1.erase.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) =
+        i.all (linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) from
           congrArg (Option.all · i) hli]
       split
       · simp only [Option.map_some]

@@ -152,6 +152,16 @@ theorem linitIOk_call {t : CType} {i : Ast.Init} :
     simp only [linitIOk, e, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
     rfl
 
+theorem linitSOk_call {t : CType} {i : Ast.Init} :
+    linitSOk dm { σ with call := cl, sigs := sg, fst := fst } t i = linitSOk dm σ t i := by
+  cases i with
+  | expr e => simp only [linitSOk, linitOk_call σ cl sg fst, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+  | list items b =>
+    have e : lok dm { σ with call := cl, sigs := sg, fst := fst } = lok dm σ := by
+      funext t e; simp only [lok, linitOk_call σ cl sg fst]
+    simp only [linitSOk, e, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+    rfl
+
 theorem linitDOk_call {x : String} {t : CType} {i : Ast.Init} :
     linitDOk dm { σ with call := cl, sigs := sg, fst := fst } x t i = linitDOk dm σ x t i := by
   simp only [linitDOk, linitIOk_call σ cl sg fst]
@@ -228,12 +238,12 @@ theorem lstatItem_call (cl : String → List SV → Mem → Except Err (Option S
     cases σ1.stats (Elab.statName x σ1.ntag) with
     | none => rfl
     | some p =>
-      have hli : linitIOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
+      have hli : linitSOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
           (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) =
-          linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) :=
-        funext fun a => linitIOk_call (σ1.nextStat.bind x (.obj t c p)) cl sg fst
+          linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) :=
+        funext fun a => linitSOk_call (σ1.nextStat.bind x (.obj t c p)) cl sg fst
       show (if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
-          i.all (linitIOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
+          i.all (linitSOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
             (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           alOk dm σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) (lstatAl dm σ d) then _ else none) = _
