@@ -190,7 +190,7 @@ theorem globVar_ok {dm : DataModel} {tenv : TypeEnv} {g : GlobalVar} {v : Var}
     (h : globVar dm tenv g = .ok v) (ha : v.adr = none) :
     (g.readOnly = true → v.ro = true) ∧ v.name = g.name ∧ v.init = true ∧
       ((v.agg = none ∧ g.ty = .int v.kind ∧ ∀ i ∈ g.init, ∃ x, i = InitItem.int 0 v.kind x) ∨
-       (v.agg = some g.ty ∧ okType dm tenv depth g.ty = true ∧
+       (v.agg = some g.ty ∧ (okType dm tenv depth g.ty = true ∧ smallTy dm tenv g.ty = true) ∧
           ∀ i ∈ g.init, ∃ off k x, i = InitItem.int off k x ∧ Leaf dm tenv g.ty off k) ∨
        (∃ q U, g.ty = .pointer q U ∧ v.agg = some g.ty ∧ v.ro = q.const ∧ g.readOnly = false ∧
           okType dm tenv depth U = true ∧
@@ -735,22 +735,22 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
     -- an object of the type of its entry: of the profile, or a pointer; or
     -- the elaborator's object for an address
     have hnpc : (v.adr = some .free ∧ v.agg = none ∧ g.ty = .pointer {} .void) ∨ (v.adr = none ∧ v.ty = g.ty ∧
-        ((okType dm tenv' depth g.ty = true ∧ ∀ q U, v.agg ≠ some (.pointer q U)) ∨
+        (((okType dm tenv' depth g.ty = true ∧ smallTy dm tenv' g.ty = true) ∧ ∀ q U, v.agg ≠ some (.pointer q U)) ∨
           ∃ q U, g.ty = .pointer q U ∧ v.agg = some (.pointer q U) ∧ v.ro = q.const)) := by
       rcases globVar_split hv with ⟨h1, h2, h3, -⟩ | hadr
       · exact .inl ⟨h1, h2, h3⟩
       obtain ⟨-, -, -, hcase⟩ := globVar_ok hv hadr
       refine .inr ⟨hadr, ?_⟩
       rcases hcase with ⟨hlen, hty, -⟩ | ⟨hlen, hok, -⟩ | ⟨q, U, hty, hlen, hro', -⟩
-      · exact ⟨by simp only [Var.ty, hlen, hty], .inl ⟨by rw [hty]; exact okType_int _,
+      · exact ⟨by simp only [Var.ty, hlen, hty], .inl ⟨by rw [hty]; exact ⟨okType_int _, rfl⟩,
           fun q U e => by rw [hlen] at e; cases e⟩⟩
       · exact ⟨by simp only [Var.ty, hlen], .inl ⟨hok, fun q U e => by
           rw [hlen] at e
           rw [Option.some.inj e, okType_pointer] at hok
-          cases hok⟩⟩
+          cases hok.1⟩⟩
       · exact ⟨by simp only [Var.ty, hlen], .inr ⟨q, U, hty, by rw [hlen, hty], hro'⟩⟩
     obtain ⟨S, A, hS, hSpos, hApos⟩ : ∃ S A, sizeAlign dm tenv' g.ty = some (S, A) ∧ 0 < S ∧ 0 < A := by
-      rcases hnpc with ⟨-, -, hty⟩ | ⟨-, -, ⟨hok, -⟩ | ⟨q, U, hty, -⟩⟩
+      rcases hnpc with ⟨-, -, hty⟩ | ⟨-, -, ⟨⟨hok, -⟩, -⟩ | ⟨q, U, hty, -⟩⟩
       · exact ⟨_, _, by rw [hty]; rfl, hptr, hptr⟩
       · have hw := okType_wf _ _ hok
         obtain ⟨S, A, hS⟩ := hw.size
@@ -786,12 +786,12 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
           obtain ⟨rfl, rfl⟩ := hSA
           exact ⟨a, hget, by rw [hget'], hl, hk, hro, hs, by rw [hb']; simp, hbase⟩
         refine ⟨v.ty, .of_slot ?_ hadr⟩
-        rcases hnpc with ⟨hok, hnp⟩ | ⟨q, U, hty, hla, hro'⟩
+        rcases hnpc with ⟨⟨hok, hsm⟩, hnp⟩ | ⟨q, U, hty, hla, hro'⟩
         · have hw := okType_wf _ _ hok
           refine (Slot.obj_iff hnp (Var.not_hidden_fix hfix)).2 ⟨setTy_self _ _ _, ?_⟩
           rw [hvt]
           refine ⟨a, S, A, hget, by rw [hget'], hl, hk, fun _ => hro, hok, hS, hs,
-            by rw [hb']; simp, hbase, by omega, fun o k hlf _ => ?_⟩
+            by rw [hb']; simp, hbase, ⟨by omega, hsm⟩, fun o k hlf _ => ?_⟩
           obtain ⟨hle, -, -⟩ := hlf.bounds hw hS
           have e : ((a.bytes.drop o).take (dm.sizeOf k)) =
               List.replicate (dm.sizeOf k) (.byte 0 .empty) := by
@@ -834,7 +834,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
     have hl : v.agg = some (.pointer q U) := by
       rcases hcase with ⟨hlen, hty', -⟩ | ⟨hlen, hok, -⟩ | ⟨q', U', hty', hlen, -⟩
       · rw [hty] at hty'; cases hty'
-      · rw [hty, okType_pointer] at hok; cases hok
+      · rw [hty, okType_pointer] at hok; cases hok.1
       · rw [hlen, hty]
     obtain ⟨id', p, hlk', hsl, -, -⟩ := hvars1.find hfind
     rw [hlk] at hlk'
@@ -969,10 +969,10 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       · have hnp : ∀ q U, v.agg ≠ some (.pointer q U) := fun q U e => by
           rw [hlen] at e
           rw [Option.some.inj e, okType_pointer] at hok
-          cases hok
+          cases hok.1
         rw [Var.unptr_np hnp] at hfind'
         have hng : ∀ g' ∈ gs, ∀ q U, g'.ty = .pointer q U → g' ≠ g := fun g' _ q U h e => by
-          subst e; rw [h, okType_pointer] at hok; cases hok
+          subst e; rw [h, okType_pointer] at hok; cases hok.1
         refine forIn_rel
           (P := fun _ s => FunsAt s (fs.reverse ++ []) v2.2.1 v2.2.2 ∧
             Vars dm tenv' Θ 0 s (G.map Var.unptr) v1.2.1 ∧
@@ -1104,7 +1104,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
         · exact fun q U e => by
             rw [hlen] at e
             rw [Option.some.inj e, okType_pointer] at hok
-            cases hok
+            cases hok.1
         · rw [hgro] at hgro'; cases hgro'
       have hfind' : Scope.find (G.map Var.unptr) g.name = some v := by
         rw [Scope.find_unptr, hfind]; simp [Var.unptr_np hnp]
@@ -1165,7 +1165,7 @@ theorem startup_good {dm : DataModel} {xlen : Nat} {cs : List CompositeDef} {gs 
       · rw [hlen] at hl; cases hl
       · rw [hl] at hlen
         rw [← Option.some.inj hlen, okType_pointer] at hok
-        cases hok
+        cases hok.1
       · rw [hl, hty'] at hlen
         cases hlen
         exact ⟨hty', hro', hUok⟩

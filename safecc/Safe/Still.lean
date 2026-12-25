@@ -431,7 +431,7 @@ theorem MvsOK.still (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) (h : MvsOK ctx.dm 
         exact (a8 v (List.mem_reverse.1 (List.mem_of_getElem? h1))).2 y k cn b e (by simpa [Var.facts, hmv] using hf) hwn.symm
       exact ⟨p, id, q0, i, g1, g2, ⟨qx, (hty fun e => by rw [g3] at e; cases e).trans g3⟩, g4, g5, g6,
         by rw [hcn]; exact g7, by rw [hcn]; exact hfwd g8, g9⟩
-    | upto y k e =>
+    | upto y k e z =>
       obtain ⟨p, id, qx, i, g1, g2, g3, g4, g5, g6, g7, g8⟩ := hfo
       exact ⟨p, id, qx, i, g1, g2, by rw [hty fun e => by rw [e] at g3; cases g3]; exact g3, g4, g5, g6, hfwd g7, g8⟩
     | own e => exact hfwd hfo
