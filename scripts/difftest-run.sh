@@ -416,6 +416,53 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
   done
   n=$((n + 1))
 done
+# Those of tests/Run/safe/zero have automatic objects that the check cannot show to be
+# assigned before they are read: the profile sets them to 0, and says so. Each program names
+# them ("zero: FUNCTION: OBJECT"), and its status: safecc must write exactly these notes, on
+# the standard error, or for --profile among its lines. The host compilers set such objects to
+# 0 too, if asked to. Those of zero/recursive have no bound on their memory.
+z=0
+for f in tests/Run/safe/zero/*.c tests/Run/safe/zero/recursive/*.c; do
+  name="$(basename "$f" .c)"
+  want="$(sed -n 's,^/\* status: \(.*\) \*/$,\1,p' "$f")"
+  sed -n "s,^/\* zero: \(.*\) \*/\$,safecc: $f: note: \1 may be read before it is assigned; it is set to zero where it is declared (C17 6.7.9p10\, J.2),p" "$f" >"$dir/notes"
+  [ -s "$dir/notes" ] || { echo "safe    FAIL $name: no object is named"; exit 1; }
+  for c in "${hosts[@]}"; do
+    if "$c" -std=c17 -funsigned-char -ffp-contract=off -w -O0 -ftrivial-auto-var-init=zero "$f" -o "$dir/run.bin" 2>/dev/null; then
+      set +e; "$dir/run.bin"; status=$?; set -e
+      if [ "$status" -ne "$want" ]; then
+        echo "safe    FAIL $name ($c -ftrivial-auto-var-init=zero): exit $status, expected $want"; exit 1
+      fi
+    fi
+  done
+  for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+    set -- $pair
+    if ! .lake/build/bin/safecc --profile "$f" --target "$1" >"$dir/run.out" 2>"$dir/run.err" ||
+        [ -s "$dir/run.err" ] || ! grep ": note: " "$dir/run.out" | cmp -s - "$dir/notes" ||
+        ! grep -q "checks: \(each\|one\) " "$dir/run.out"; then
+      echo "safe    FAIL $name ($1): --profile: $(cat "$dir/run.out" "$dir/run.err" | head -n 3)"; exit 1
+    fi
+    set +e; .lake/build/bin/safecc --run --safe "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
+    if [ "$status" -ne "$want" ] || ! cmp -s "$dir/run.err" "$dir/notes"; then
+      echo "safe    FAIL $name ($1): --run --safe exits $status, expected $want: $(head -n 1 "$dir/run.err")"; exit 1
+    fi
+    modes=(--safe --bounded)
+    case "$f" in tests/Run/safe/zero/recursive/*) modes=(--safe) ;; esac
+    for mode in "${modes[@]}"; do
+      if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" $mode 2>"$dir/run.err" ||
+          ! cmp -s "$dir/run.err" "$dir/notes"; then
+        echo "safe    FAIL $name ($1 $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      if command -v "$2" >/dev/null 2>&1; then
+        set +e; timeout 60 "$2" "$dir/run.elf"; status=$?; set -e
+        if [ "$status" -ne "$want" ]; then
+          echo "safe    FAIL $name ($2 $mode): exit $status, expected $want"; exit 1
+        fi
+      fi
+    done
+  done
+  z=$((z + 1))
+done
 r=0
 for f in tests/Run/safe/reject/*.c; do
   name="$(basename "$f" .c)"
@@ -436,7 +483,11 @@ for f in tests/Run/safe/reject/*.c; do
   done
   r=$((r + 1))
 done
-echo "safe    ok   $n programs in the safe profile run as in the checked semantics and have the bound on their memory they should, $r programs outside it are rejected"
+.lake/build/bin/safecc --profile tests/Run/safe/reject/zero_large.c >/dev/null 2>"$dir/run.err" || true
+if ! grep -q "note: main: buf has more than" "$dir/run.err"; then
+  echo "safe    FAIL zero_large: nothing says that the object is too large to be set to 0"; exit 1
+fi
+echo "safe    ok   $n programs in the safe profile run as in the checked semantics and have the bound on their memory they should, $z with objects that are set to 0 say so, $r programs outside it are rejected"
 
 # Devices (C17 5.1.2.3p6, 6.7.3p7). The programs of tests/Device write to
 # a UART at 0x10000000 and poll its status register, as the `virt` machine

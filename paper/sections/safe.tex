@@ -27,14 +27,13 @@ has the stages in which it grew.
 
 \paragraph{How far it is from ordinary C.} Very far still. Of the \heldBothAll{}
 held-out programs (\cref{sec:fragment}), written without knowledge of the
-profile, \heldSafe{} are in it on RV64 and 4 on RV32, though all but a few are
+profile, \heldSafe{} are in it on RV64 and 9 on RV32, though all but a few are
 defined and compile. The programs of \lean{tests/Run/safe} were written for the
 profile and say nothing on this. When the number was first measured, on 2026-12-25,
 it was 2. The agent then went through all of them. In at least 67, a function indexes
 or moves a pointer parameter and nothing says how many elements it has. In 52,
 objects have pointers in them, as in lists, trees and tables of strings, and 48 of
-these need something else as well. Arrays that a function fills for its caller come
-next.
+these need something else as well.
 
 For the first of these gaps the compiler now looks at the calls. In the 80 programs it
 finds a constant number of elements for 221 parameters, the same one at all calls for
@@ -46,6 +45,20 @@ that a check that fires means a program without a meaning. That is an argument a
 a theorem: the comparison described below does not know at the check where the call
 pointed the parameter, so it counts none of these checks as harmless, and a program that has
 one has only the weaker theorem, that it exits with its value or with status 134.
+
+The next gap was an array or a structure that a function fills for its caller, perhaps
+in part: the check could not show that it is assigned before it is read, and rejected the
+program. Now such an object is set to zero where its declaration is reached, as GCC does
+with \lean{-ftrivial-auto-var-init=zero}, and the compiler names it in a note. For an
+object whose address is taken, the text of the standard gives an unassigned integer or
+floating value as \emph{unspecified} (§3.19.2, §6.3.2.1p2), so zero is one of the values
+it allows. For \lean{_Bool} and pointers, which may have trap representations, zero
+defines what may be undefined. That is a hardening, as the checks are. By the informative
+Annex~J.2 every such read is a mistake of the program, which is no longer rejected: hence
+the note. The proof (\lean{Guard.Zero.callFun_zero}) says that a program that returns a
+value returns the same with the zeros put in. It says nothing of a program that computes with an unassigned
+\lean{int}, since our semantics gives that no result, more strictly than C. This brought five
+more programs.
 
 These programs now guide the
 work on the profile (\lean{docs/planning/07-safe-profile.md} has the table), so for

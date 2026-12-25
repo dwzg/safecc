@@ -15,7 +15,7 @@ source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
 Stage 38, pointers in objects, is a design, and stage 39 finds the constant numbers of elements that
-calls pass.
+calls pass, and sets objects to zero that the check cannot show to be assigned.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -2250,7 +2250,7 @@ differ in what it hides: by the first, a program without an error may be compile
 | integer type but `_Bool`, address taken (`&x`, an array that is subscripted) | unspecified value: no trap representations here (6.2.6.2) | one of the values allowed | yes |
 | `float`, `double`, `long double`, the same | unspecified value: each encoding is a value or a NaN | the value 0.0, allowed | yes |
 | `_Bool`, the same | undefined if the byte is neither 0 nor 1, which nobody knows before | *defines* what may be undefined | yes, a hardening |
-| pointer to an object, the same | may be a trap representation; also a pointer to no object is indeterminate (6.2.4p2) | *defines* it: a null pointer, and a later `*p` is caught by the check for null (stage 17) | yes, a hardening |
+| pointer to an object, the same | may be a trap representation; also a pointer to no object is indeterminate (6.2.4p2) | *defines* it: a null pointer, and a later `*p` is caught by the check for null (stage 17) | yes, a hardening; proved, but no program reaches it before stage 38, since the profile has no pointers to pointers |
 | structure with padding | the structure is never a trap representation (6.2.6.1p6), its members as above | each member is assigned 0; the padding stays unspecified, and nothing in the profile reads it | yes |
 | union (stage 16) | as the member that is read | 0 in every member, since they have one size | yes |
 | scalar whose address is not taken | undefined (6.3.2.1p2) | | no: rejected as before |
@@ -2260,26 +2260,32 @@ differ in what it hides: by the first, a program without an error may be compile
 An array that is subscripted could not be `register`: the conversion to a pointer computes its address (footnote to 6.7.1p6).
 A compound assignment, a copy or an argument reads as well, with nothing else to say.
 
-**What it costs the user.** An uninitialised read by mistake is no longer rejected, and reads 0. It stays without
-undefined behaviour, but the mistake is no longer found. So `--profile` names each such object, and `--safe` and `--bounded` should say it on the error output, as who compiles does not run `--profile`:
-`lu.c: main: perm may be read before it is assigned: set to zero`. The core program has the names of the objects but not their lines; the function is given instead. An option for the strict answer is not
-needed: whoever wants it takes the note as an error.
+So there are two cases of hardening, `_Bool` and pointers: there zero does not choose between values that C allows but defines what C may leave undefined, as the checks do.
 
-**Which objects.** If the program is not in the profile and is with all objects of the table set to zero, bisection looks for a small set of them that suffices, with some `k log n` checks for `k` of `n` objects.
-An object that the check can follow is left alone. At most 4096 scalars for one object, as for bit-fields.
+**What the user is told.** By Annex J.2 such a read is a mistake of the program; by the text of the standard it gives an unspecified value. Either way
+the read is no longer found by a rejection. So `--safe`, `--bounded` and `--run --safe` name each such object on the error output, with status 0 all the same, and `--profile` does among its lines:
 
-**The programs**, measured with a pass on the core program in a copy of the repository, not proved, and with the zeros written into copies of the sources for the compiler of today:
+    safecc: lu.c: note: main: perm may be read before it is assigned; it is set to zero where it is declared (C17 6.7.9p10, J.2)
+
+The core program has the names of the objects and not their lines, so the function is given. There is no option for the strict answer: whoever wants it takes the note as an error.
+
+**Which objects.** If the program is not in the profile and is with all objects of the table set to zero, bisection looks for a small set of them that suffices, with some `k log n` checks for `k` of `n` objects (`Front.Sizes.program`).
+An object that the check can follow is left alone. **At most 1024 scalars for one object** (`Front.Zero.most`), each stored by itself: a larger one is
+rejected as before, with a note that says so. A loop would need a counter, which is an object that the program without checks does not have, and then the memories of the simulation differ in more than bytes; or a statement of its own in the core language, which every pass of the
+compiler would have to carry. The limit needs nothing in the proof. An array of 1024 `char` takes 32 kB of code and 0.15 s to compile, and in a loop of 1000 iterations its million stores take less than 0.1 s under QEMU.
+
+**The programs**, compiled with `--safe` and `--bounded` for both targets, by this compiler and by the one before from copies of the sources with the zeros written in, and compared with gcc:
 
 | program | set to zero (scalars) | result, as gcc |
 |---|---|---|
 | `lu` | `x`, `perm` (5 each), `lu` (25) in `main`, `col` (5) in `check_inverse` | 41 |
 | `2/17_fft_spectrum` | `peaks` (16) in `main` | 102 |
 | `2/23_calendar_dates` | `when` (40) in `main` | 210 |
-| `2/36_kalman_tracker` | among 28 candidates | 60 |
+| `2/36_kalman_tracker` | the matrices `si` (4) in `tracker_update` and `inv` (4) in `main`, of 28 objects that could be | 60 |
 | `2/38_elevator_sim` | the structure `r` (5) in `main` | 94 |
 
 So **10 of the 80 programs are in the profile on RV64 and 9 on RV32**, after 5 and 4. `raster` gets as far as with the relations (its next reason is `bool *open = ...`), `2/32_bignum_rsa` to a string without a count
-(`from_hex`), and `hull` stays outside, as its next reason is not an unassigned object but the count of `twice_area`. The others keep their first reason.
+(`from_hex`), and `hull` stays outside, as its next reason is not an unassigned object but the count of `twice_area`. The others keep their first reason. The five are "checked", not "sure": for the checks they had, not for the zeros.
 
 **The bound on memory** is the same: no object is added. **The time** is one store for each scalar, each time the declaration is reached, and the code is as long. The largest
 object in the table has 40 scalars.
@@ -2298,18 +2304,23 @@ character that carries an unassigned byte and in `q0` the number 0, or two struc
 value that can only be copied; to compute with it, to compare or convert it to another type, or to branch on it is undefined. So in a run that has a result, no number, no address and no event comes from such a byte, and `main` returns an `int`.
 Of a program that does read an unassigned `int`, the theorem says nothing, since the surface semantics is stricter than C there and gives it no result. That zero is right for it is the argument above, not a theorem. It still has the theorems that start at the core program: it never fails.
 
-The evaluation functions of the interpreter are done by one tactic each once the primitive actions are known to respect a relation (`PlaceKept`, `InputMono`: 60 lines for all of them). What is work are the primitive actions that look at bytes or values (load, store, conversion,
-arguments, the result of a call), and that the zeros can be stored: after the declaration was reached the object is live, writable, large enough and aligned, and `Leaf.bounds` (`Safe.Layout`) places each scalar in it.
+`Front.Guard.ZeroRel` has the relation and the primitive actions, `Front.Guard.ZeroSim` the zeros, the evaluation functions and `callFun_zero`, and `Front.Zero` the pass. They
+are 2115 lines; the estimate was 850 to 1250 with tests. The primitive actions took twice as long as thought, since each of the 40 has its own lemma. The pass looks at the place of each scalar itself
+(that it lies in the object and is aligned), so the proof needs nothing of the layout of types: after the declaration was reached the object is live, writable, large enough and aligned, and so the zeros can be stored.
 
-| | lines |
-|---|---|
-| the relation of bytes, values and memories, and the primitive actions | 400 to 550 |
-| the evaluation functions, statements and calls | 150 to 250 |
-| the stores of zero succeed and change only that object | 150 to 250 |
-| the pass, `relProgram`, the search, the notes of `--profile` and `--safe` | 150 to 200 |
-| tests, and random programs with objects that are not assigned on every path | 150 |
+**The time of the check.** Two things made it slow for some programs, before this stage too, and with several checks for one program they would have hurt more. A `for` loop with a counter was always followed iteration by iteration first; now
+only if its body names another object that is not assigned, or a pointer moves (`Scope.follows`), and otherwise after the general rule has failed. And a parameter that points to a type with many scalars was tried as an out-parameter
+in every program; now only if the program declares such an object without an initializer (`outCands`). The time of one check on RV64:
 
-**About 1000 lines in all, between 850 and 1250**, against 3500 to 5000 for the relations.
+| program | before | after |
+|---|---|---|
+| `2/38_elevator_sim` | 27.7 s | 0.2 s |
+| `2/36_kalman_tracker`, with its zeros | 16.8 s | 0.1 s |
+| `fft` | 1.3 s | 0.3 s |
+| `2/17_fft_spectrum` | 0.9 s | 0.1 s |
+
+Tests: `zero/*.c`, `zero/recursive/calls.c`, `reject/zero_*.c` in `tests/Run/safe`, `safecc_tests/Guard.lean`; random programs of `gen_safe_zero.py` leave some elements unassigned and read them. Nine programs moved from `reject/` to `zero/`: they were outside only for
+an object that may be unassigned.
 
 ### An alternative not taken: the first `k` elements are assigned
 

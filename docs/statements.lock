@@ -4131,16 +4131,16 @@ type:
                                                                             (Eq tr tr0)))))
                                                                 (Not (L.Diverges s))))))))
 
-## safecc.Front.Guard.runMain_rel
+## safecc.Front.Guard.runMain_checks
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 9a95979a1b9d9506acce0ade193ab04b4f9f7a823d2c592dc2fa94efec619d77
+type-digest: aad6609dab5b8acdfa99456fe369821dbf0f43e026b53c11237db7639e03a81e
 type:
     ∀ {t : safecc.Target},
       List.instMembership.mem safecc.Target.all t →
         ∀ {loose : Bool} {p q : safecc.C.Program},
-          Eq (safecc.Front.Guard.relProgram loose t.dataModel p q) Bool.true →
+          Eq (safecc.Front.Guard.relChecks loose t.dataModel p q) Bool.true →
             ∀ {pf : safecc.C.Platform} {ctx' : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {mp : safecc.C.Pointer},
               Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx', snd := { fst := m, snd := mp } }) →
                 ∀ {n : Nat} {v : safecc.C.Value} {m' : safecc.C.Mem},
@@ -4152,25 +4152,74 @@ type:
                             (And (safecc.Front.Guard.Halts e)
                               (Eq (safecc.Front.Guard.Arith e) Bool.true → Eq loose Bool.true)))
 
+## safecc.Front.Guard.Zero.callFun_zero
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: d392a723b700b26fb8584daee27e6016c97515b2a5e511e9ca22555fd8806505
+type:
+    ∀ {ctx : safecc.C.Ctx safecc.C.Stmt} {xs : List (Prod safecc.C.Ident safecc.C.Ident)} {n : Nat} {t : safecc.C.CType}
+      {v r : safecc.C.Value} {m m1 : safecc.C.Mem},
+      m.WF →
+        (∀ (a : safecc.C.Allocation),
+            List.instMembership.mem m.allocs a →
+              instLTNat.lt (instHAdd.hAdd a.base a.size) (instHPow.hPow 2 (instHMul.hMul 8 ctx.dm.sizeofPointer))) →
+          instLENat.le m.limit (instHPow.hPow 2 (instHMul.hMul 8 ctx.dm.sizeofPointer)) →
+            Eq (safecc.C.Interp.callFun ctx n t v List.nil m) (Except.ok { fst := r, snd := m1 }) →
+              Exists fun (k : Nat) =>
+                Exists fun (r' : safecc.C.Value) =>
+                  Exists fun (m1' : safecc.C.Mem) =>
+                    And
+                      (Eq
+                        (safecc.C.Interp.callFun
+                          (safecc.Front.Guard.Zero.other ctx
+                            (List.map
+                              (fun (f : Prod safecc.C.AllocId (safecc.C.Fun safecc.C.Stmt)) =>
+                                { fst := f.fst, snd := safecc.Front.Zero.putFun ctx.dm ctx.tenv xs f.snd })
+                              ctx.funcs))
+                          k t v List.nil m)
+                        (Except.ok { fst := r', snd := m1' }))
+                      (And (Eq m1'.events m1.events) (safecc.Front.Guard.Zero.VR r r'))
+
+## safecc.Front.Guard.runMain_rel
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 3a6a6432e22810587515b25c8f976f573cbdf7e74a4f3bd11745e7f54dafdafb
+type:
+    ∀ {t : safecc.Target},
+      List.instMembership.mem safecc.Target.all t →
+        ∀ {loose : Bool} {p q : safecc.C.Program},
+          Eq (safecc.Front.Guard.relProgram loose t.dataModel p q) Bool.true →
+            ∀ {pf : safecc.C.Platform} {ctx' : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {mp : safecc.C.Pointer},
+              Eq (safecc.C.startProgram t p pf) (Except.ok { fst := ctx', snd := { fst := m, snd := mp } }) →
+                ∀ {n : Nat} {i : safecc.C.IntKind} {x : Int} {m' : safecc.C.Mem},
+                  Eq (safecc.C.runMain t q pf n) (Except.ok { fst := safecc.C.Value.int i x, snd := m' }) →
+                    Or
+                      (Exists fun (k : Nat) =>
+                        Exists fun (m2 : safecc.C.Mem) =>
+                          And (Eq (safecc.C.runMain t p pf k) (Except.ok { fst := safecc.C.Value.int i x, snd := m2 }))
+                            (Eq m2.events m'.events))
+                      (Exists fun (k : Nat) =>
+                        Exists fun (e : safecc.C.Stop) =>
+                          And (Eq (safecc.C.runMain t p pf k) (Except.error e))
+                            (And (safecc.Front.Guard.Halts e)
+                              (Eq (safecc.Front.Guard.Arith e) Bool.true → Eq loose Bool.true)))
+
 ## safecc.Front.Guard.relProgram
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: ba8e2e00c8a8572599ebb9e79f109f7c0442a65069a1262fda485c6238a55688
-body-digest: 49cb73bb1e682bf26844e7e5e2c7b6cf8bd464bf6403f9ba08b59b885f705e80
-body-aux: safecc.Front.Guard.relProgram.match_1
+body-digest: 102c64a083f162a355a4b7ec1233adb26117a5112a7bf171d4ffc2e9d5c6bf55
 type:
     Bool → safecc.C.DataModel → safecc.C.Program → safecc.C.Program → Bool
 body:
     fun (loose : Bool) (dm : safecc.C.DataModel) (p q : safecc.C.Program) =>
-      ((instDecidableAnd.decide
-                (And (Eq p.composites q.composites) (And (Eq p.main q.main) (Eq p.funs.length q.funs.length)))).and
-            (safecc.Front.Guard.sameList safecc.Front.Guard.sameGlobal p.globals q.globals)).and
-        (safecc.Front.Guard.relProgram.match_1 (fun (x : Option safecc.C.TypeEnv) => Bool) (safecc.Front.Guard.layouts dm q)
+      (safecc.Front.Guard.relChecks loose dm p q).or
+        (safecc.Front.Guard.relChecks.match_1 (fun (x : Option safecc.C.TypeEnv) => Bool) (safecc.Front.Guard.layouts dm q)
           (fun (T : safecc.C.TypeEnv) =>
-            (List.all T fun (c : safecc.C.CompositeInfo) => (Nat.decLt 0 c.size).decide (instLTNat.lt 0 c.size)).and
-              ((p.funs.zip q.funs).all fun (x : Prod (safecc.C.Fun safecc.C.Stmt) (safecc.C.Fun safecc.C.Stmt)) =>
-                safecc.Front.Guard.relF loose dm T q.main (safecc.Front.Guard.globalScope q) x.fst x.snd))
+            safecc.Front.Guard.relChecks loose dm p (safecc.Front.Zero.putProg dm T (safecc.Front.Guard.zeroedIn p q) q))
           fun (_ : Unit) => Bool.false)
 
 ## safecc.Front.Elab.Fp.evalInt

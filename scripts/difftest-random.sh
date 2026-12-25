@@ -18,7 +18,10 @@
 # surface semantics must find undefined behaviour too. Those of gen_safe_moves.py
 # move pointers over arrays; a pointer that leaves its array is undefined where it is
 # formed, which no sanitizer reports, so the program for the host (`-DHOST`) says
-# itself where it is, with status 134. Those of gen_floats.py
+# itself where it is, with status 134. Those of gen_safe_zero.py read objects that are
+# not assigned on every path, which the profile sets to 0 and names: nothing else may be on
+# the standard error. The program for the host initializes them with 0, and the surface
+# semantics may find that an unassigned object is read. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host. Those of gen_decls.py have the
@@ -61,8 +64,21 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 # shellcheck disable=SC2086
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
+# Take the notes about objects of $1 that are set to 0 out of $dir/err; each has to name
+# one that the program declares so.
+zeroed=0
+notes() {
+  sed -n "s,^safecc: $1: note: [a-z0-9]*: \([a-z0-9]*\) may be read before it is assigned; it is set to zero where it is declared (C17 6\.7\.9p10\, J\.2)\$,\1,p" "$dir/err" >"$dir/named"
+  while read -r x; do
+    grep -Eq " $x(\[[0-9]*\])* ZERO;" "$1" || { echo "$x is not to be set to 0" >>"$dir/err"; return; }
+    zeroed=$((zeroed + 1))
+  done <"$dir/named"
+  grep -v "^safecc: $1: note: .* it is set to zero where it is declared (C17 6.7.9p10, J.2)\$" "$dir/err" >"$dir/rest" || true
+  mv "$dir/rest" "$dir/err"
+}
+
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats rounding decls assign; do
+for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls assign; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
     ints|paths|bytes|rounding|decls|assign) modes=(""); run64=("") run32=("") ;;
@@ -71,6 +87,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats r
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;
     safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
     safe_moves) modes=(--bounded) run64=(--safe) run32=(--safe) ;;
+    safe_zero) modes=(--bounded) run64=(--safe) run32=() ;;
   esac
   # gcc does not report an overflow in a value that a conversion then cuts off,
   # so clang is asked for these where it is there
@@ -104,6 +121,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats r
       for mode in "${runs[@]+"${runs[@]}"}"; do
         # shellcheck disable=SC2086
         { set +e; "$safecc" --run $mode "$f" --target "$t" 2>"$dir/err"; got=$?; set -e; }
+        [ "$gen" != safe_zero ] || notes "$f"
         if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
           echo "random  FAIL $seed ($t $mode): the interpreter gives $got, $hc $want: $(head -n 1 "$dir/err")"
           cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
@@ -111,7 +129,9 @@ for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats r
       done
       for mode in "${modes[@]}"; do
         # shellcheck disable=SC2086
-        "$safecc" "$f" -o "$dir/elf" --target "$t" $mode
+        "$safecc" "$f" -o "$dir/elf" --target "$t" $mode 2>"$dir/err" || { cat "$dir/err"; echo "random  FAIL $seed ($t $mode): not compiled"; exit 1; }
+        [ "$gen" != safe_zero ] || notes "$f"
+        if [ -s "$dir/err" ]; then echo "random  FAIL $seed ($t $mode): $(head -n 1 "$dir/err")"; exit 1; fi
         if command -v "qemu-riscv${t#rv}" >/dev/null 2>&1; then
           set +e; "qemu-riscv${t#rv}" "$dir/elf"; got=$?; set -e
           if [ "$got" -ne "$want" ]; then
@@ -125,6 +145,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats r
       if [ "$gen" = safe_moves ] && [ "$want" -eq 134 ]; then continue; fi
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
       if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
+      if [ "$gen" = safe_zero ] && grep -q "undefined behaviour: uninitialized" "$dir/err"; then continue; fi
       if ! grep -q "outside the fragment" "$dir/err"; then
         if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then
           echo "random  FAIL $seed ($t): the surface semantics gives $got, $hc $want: $(head -n 1 "$dir/err")"
@@ -166,4 +187,4 @@ for f in "$dir/macros"/*.c; do
   macros=$((macros + 1))
 done
 echo "random  ok   $macros texts preprocessed as $cc does, $rejected rejected by both"
-echo "random  ok   $ran programs agree with $cc in the interpreter, $surface runs in the surface semantics, and $elf executables"
+echo "random  ok   $ran programs agree with $cc in the interpreter, $surface runs in the surface semantics, and $elf executables, $zeroed notes of objects set to 0"

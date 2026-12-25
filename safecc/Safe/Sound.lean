@@ -4742,10 +4742,20 @@ theorem chk_seq {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {s1 s2 : Stm
   · split at hc
     · rename_i k x e0 c st body hnf
       split at hc
-      · rename_i o' hlf
-        cases hc
-        exact .inl ⟨k, x, e0, c, st, body, rfl, rfl, hnf, hlf⟩
-      · exact .inr (chk_gen hc)
+      · split at hc
+        · rename_i o' hlf
+          cases hc
+          exact .inl ⟨k, x, e0, c, st, body, rfl, rfl, hnf, hlf⟩
+        · exact .inr (chk_gen hc)
+      · split at hc
+        · rename_i o' hgen
+          cases hc
+          exact .inr (chk_gen hgen)
+        · split at hc
+          · rename_i o' hlf
+            cases hc
+            exact .inl ⟨k, x, e0, c, st, body, rfl, rfl, hnf, hlf⟩
+          · cases hc
     · exact .inr (chk_gen hc)
   · exact .inr (chk_gen hc)
 
