@@ -181,7 +181,7 @@ operands (`Sem.LvWay`, `lvWay`):
 | `E1`, `E2` | Way | Semantics |
 |---|---|---|
 | `E1` without side effects (`pureE`: identifiers, integer constants, members, subscripts, `*`, the binary arithmetic operators) | after `E2`, evaluated twice by the elaborator | `fpAsg` |
-| the same with a volatile access in `E1`, or with no other side effects than those of `x++` and `x--` on identifiers (`stepS`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
+| the same with a volatile access in `E1`, or with no other side effects than those of `x++`, `x--`, `x = e` and the like on identifiers of no floating type (`stepS`; `x++` on one of a floating type keeps its old value in the object that keeps the value of `E2`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
 | any other `E1`, as `*f()`, if `E2` calls nothing and has no side effects but those of `x++` and `++x` (`calmE`) | before `E2`, once; its address is kept | `fpAsgL` |
 | otherwise, as `*f() += g()` | temporary objects of the function | not in the fragment |
 
@@ -303,17 +303,15 @@ needs no scope.
 
 The functions are in the safe profile, so that the theorem of the profile
 holds for the programs that use them
-(`07-safe-profile.md`, stage 31). `unpack` checks that its pointers are not
-null for that, in every program. The conversions of `float` and `double` to
+(`07-safe-profile.md`, stages 31 and 36). `unpack`, and for `long double` `unpackq`,
+`shlq`, `shrq` and `mulw`, check that their pointers are not
+null for that, in every program. The conversions to
 integer types divide by zero where the type does not have the value
-(`Elab.arithConvC`, `Front.Fp.fp_checked`), in every program too: the behaviour
+(`Elab.arithConvC`, `Front.Fp.fp_checked`, `Front.Fp.fp_checked128`), in every program too: the behaviour
 is undefined there, so the plain compiler is free to, and there is one set of
 functions and one proof. It costs a test of the sign, a comparison and a
-division in each conversion, in two more calls. The functions for `long double`
-are not in the profile; its conversions are checked with `--checked`
-(`Elab.ldChecks`), by two comparisons with constants, which are functions that
-are there. That check is tested, not proved: the theorem for `--checked`
-(`Safe.driver_compileChecked_src`) asks that the program is the one without it.
+division in each conversion, in two more calls. The limits for a `long double` are
+encodings of 128 bits, which the functions take in words (`limArgsQ`).
 
 ## What the fragment will cover
 

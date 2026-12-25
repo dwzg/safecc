@@ -175,7 +175,7 @@ theorem requireModifiableE_state {e : Ast.Expr} {l : EV} {k : IntKind} {s s' : E
   · exact requireModifiable_state ht hl htm h
 
 theorem assignEV_plain {l : EV} {r : Expr} (hb : l.bits = none) (hv : l.volatile = false)
-    {place : Bool} (s : Elab.St) : assignEV l r place s = .ok ({ e := .assign l.t l.e r, t := l.t }, s) := by
+    {bway : LvWay} (s : Elab.St) : assignEV l r bway s = .ok ({ e := .assign l.t l.e r, t := l.t }, s) := by
   unfold assignEV
   simp [hb, hv, pure, StateT.pure, Except.pure]
 
@@ -188,10 +188,10 @@ theorem convertTo_intS {v : EV} {k kr : IntKind} (ht : v.t = .int kr) (x : Optio
     (s : Elab.St) : convertTo (.int k) { v with src := x } w s = .ok (Elab.toKind k v, s) :=
   convertTo_int (v := { v with src := x }) ht w s
 
-theorem assignOpEV_int {step : LvWay} {place : Bool} {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
+theorem assignOpEV_int {step : LvWay} {bway : LvWay} {op : DataModel.ArithOp} {post : Bool} {l r v0 : EV} {s s1 : Elab.St}
     {lk rk : IntKind} (ht : l.t = .int lk) (hl : l.lv = true) (htm : l.temp = false)
     (hb : l.bits = none) (hv : l.volatile = false) (hr : r.t = .int rk)
-    (h : assignOpEV op post l r step place s = .ok (v0, s1)) :
+    (h : assignOpEV op post l r step bway s = .ok (v0, s1)) :
     s1 = s ∧ v0 = if op.isShift then
         { e := .assignOp lk op (s.dm.promote lk) post l.e (Elab.toKind (s.dm.promote rk) r),
           t := .int lk }

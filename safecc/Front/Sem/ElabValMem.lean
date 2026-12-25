@@ -476,8 +476,8 @@ theorem QR.valBit (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.ten
     (ha : valAddr k tag ce = some a')
     (hx : lvRead (fun lv => (bitRV dm lv b).e) (.member (.deref a') k tag rn) = some a)
     (hsz : sizeAlign dm σ.tags (.composite k tag) = some (n, al)) (hal : al ≠ 0)
-    (hrn : memberOffset? σ.tags k tag rn = some (b.off, tr)) (hk : bfType b.kind = true)
-    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hrn : memberOffset? σ.tags k tag rn = some (b.off, tr))
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     (hn : b.off + (b.bit / 8 + bfCount b.bit b.width) ≤ n) :
     QR dm ctx env a (.int (bitKind dm b.kind b.width)) (qmap r fun _ v => bitVal dm b v) := by
@@ -516,7 +516,7 @@ theorem QR.valBit (hs : PSane dm) (hc : ctx.dm = dm) (hte : TExt σ.tags ctx.ten
       cases h1
       exact ⟨q, rfl, evalLv_le hf hg1⟩
     · cases h1
-  obtain ⟨N1, hN1⟩ := REv.bitRead hs hc hl hk hw0 hwk hsw hj
+  obtain ⟨N1, hN1⟩ := REv.bitRead hs hc hl hw0 hwk hsw hj
   simp only [bitVal, bfVal] at hv
   obtain ⟨y, hy, rfl⟩ : ∃ y, (do let x ← bfRawB dm (bs.drop b.off) b.bit (bfCount b.bit b.width)
                                  pure (bfValue dm b.kind b.width (x / 2 ^ (b.bit % 8) % 2 ^ b.width))) = .ok y ∧
@@ -557,8 +557,8 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     QRes dm σ ctx env (.member e false f) s v s1 (.rv (.int (bfKind dm b.kind b.width))) := by
   obtain ⟨k, tag, n1, al, hce, hbf, hsz, hag, hn, hal⟩ := rvBit_some _ _ hrb
   cases hce
-  obtain ⟨bf, -, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
-  have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+  obtain ⟨bf, -, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+  have hkind := bitKind_bfKind dm b.kind b.width
   have hbm0 : bfMem dm σ e false f = none := by simp [bfMem, hq, Cl.base]
   rw [elabExpr] at he
   el_simp at he
@@ -572,10 +572,7 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   have ha1 := ha.keep k1
   dsimp only at he
   simp only [l1, t1, valMember, haa, bind, StateT.bind, get, getThe, MonadStateOf.get,
-    StateT.get, pure, Except.pure, ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
-  obtain ⟨⟨_, _⟩, hg, he⟩ := mbind_ok.1 he
-  cases hg
-  simp only [ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
+    StateT.get, pure, Except.pure] at he
   obtain ⟨rn, tr, hrn, hsel⟩ := selectMember_bits (v := { e := .deref a, t := .composite k tag, lv := true }) ha1 rfl hbf
   obtain ⟨⟨m0, s2⟩, hsel', he⟩ := mbind_ok.1 he
   rw [hsel] at hsel'
@@ -598,7 +595,7 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [ha1.dm, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
   refine ⟨k1, rfl, rfl, NVOk.of rfl rfl, by rw [hkind], ?_⟩
-  have h := QR.valBit hs hc ha.ctenv ev1 haa hx hsz hal hrn hk hw0 hwk hsw hj hn
+  have h := QR.valBit hs hc ha.ctenv ev1 haa hx hsz hal hrn hw0 hwk hsw hj hn
   rw [hkind] at h
   refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
   simpa only [qrun, hbm0, hq, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte,

@@ -738,7 +738,7 @@ the declared type `t` with the qualifiers `c` (§6.7.3), with the
 initializer `init`, declared with `extern` if `ext`. It has static
 storage duration (§6.2.4p3) and external linkage (§6.2.2p5), is at
 `ptrs x`, and is in scope in its initializer (§6.2.1p7), with the
-declared type, which `linitIOk` and `lstaticOk` say is of the fragment.
+declared type, which `linitSOk` and `lstaticOk` say is of the fragment.
 An array of unknown size is completed by its initializer (`ldim`,
 §6.7.9p22), or, without one, at the end of the unit (`lfill`,
 §6.9.2p2). The declaration is a definition unless it is declared with
@@ -750,7 +750,7 @@ def lnewObj (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (
     Option (PEnv × List (LObj × Bool)) :=
   let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let σ' := σ.bind x (.obj t c (ptrs x))
-  if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitIOk dm σ' T) &&
+  if ldeclOk dm σ x (if init.isSome then T else lfill T) && init.all (linitSOk dm σ' T) &&
       init.all (lstaticOk σ.tags T) && !implName x && !lknown os x then
     some (σ.bind x (.obj T c (ptrs x)),
       os ++ [(({ name := x, ty := T, init := init, σ := σ', const := c.const, volatile := c.volatile,
@@ -791,7 +791,7 @@ def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (
   let C := lcomposite T0 T
   let σ' := σ.bind x (.obj (lcomposite T0 t) c (ptrs x))
   if c0 == c && lcompat T0 T && ldeclOk dm σ x (if init.isSome then T else lfill C) &&
-      init.all (linitIOk dm σ' T) && init.all (lstaticOk σ.tags T) &&
+      init.all (linitSOk dm σ' T) && init.all (lstaticOk σ.tags T) &&
       !(init.isSome && os.any fun p => p.1.name == x && p.1.init.isSome) then
     some (σ.bind x (.obj C c (ptrs x)), os.map (lupd x C init σ' ext))
   else none
@@ -994,7 +994,7 @@ fragment, if any (§6.7.9p4); and their names are those of no other
 object or function declared before, with the identifiers `σ` and the
 objects `os` (§6.2.2p6; so `Elab.statName` makes them). -/
 def lstatsOk (dm : DataModel) (σ : PEnv) (os : List (LObj × Bool)) (B : List LObj) : Bool :=
-  B.all (fun o => ldeclOk dm o.σ o.name o.ty && o.init.all (linitIOk dm o.σ o.ty) &&
+  B.all (fun o => ldeclOk dm o.σ o.name o.ty && o.init.all (linitSOk dm o.σ o.ty) &&
       o.init.all (lstaticOk o.σ.tags o.ty) && !implName o.name && !lknown os o.name &&
       (σ.ids o.name).isNone) &&
     decide (B.map (·.name)).Nodup
@@ -1808,13 +1808,22 @@ def lplaced (E : TypeEnv) (sz al : Nat) (t : CType) (path : List LStep) : Bool :
   scalarTy t && decide (lpoff dm E path + lsalign dm t ≤ sz) && decide (0 < al) &&
     al % lsalign dm t == 0 && lpoff dm E path % lsalign dm t == 0
 
+/-- Whether the leaf `l` lies in an object of the size `sz` and the alignment `al`
+(`lplaced`): for a bit-field, of an integer type, each byte that holds it. -/
+def lleafIn (E : TypeEnv) (sz al : Nat) (l : LLeaf) : Bool :=
+  match l.bf, l.ty with
+  | none, t => lplaced dm E sz al t l.path
+  | some (bit, w), .int _ => (List.range (bfCount bit w)).all fun i =>
+      lplaced dm E sz al (.int .uchar) (l.path ++ [.elem (.int .uchar) (bit / 8 + i)])
+  | some _, _ => false
+
 /-- Whether the initializer `i` of the object `o` with static storage
 duration, of the size and alignment `own`, where the identifiers denote
 objects at the pointers `ptrs` with the sizes and alignments `tab`, is evaluated as `linitS` evaluates it without an undefined
 behaviour (§5.1.2p1, §6.7.9p4): each scalar it stores, of the leaves of a
 list, of those the list zeroes and of the bytes that hold bit-fields, lies
 in the object, aligned (`lplaced`), and each expression has a value
-(`lcinit`); no leaf is of a bit-field. -/
+(`lcinit`). -/
 def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat))
     (own : Option (Nat × Nat)) (o : LObj) : Ast.Init → Bool
   | .expr e =>
@@ -1828,7 +1837,7 @@ def linitC (ptrs : String → Pointer) (tab : String → Option (Nat × Nat))
       (lruns dm o.σ.tags lfuel o.ty 0 []).all (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
       (lscalars dm o.σ.tags (lpick ls) lfuel o.ty 0 []).all
         (fun z => lplaced dm o.σ.tags sz al z.2.1 z.2.2) &&
-      ls.all fun l => l.pk.isSome || (l.bf.isNone && lplaced dm o.σ.tags sz al l.ty l.path &&
+      ls.all fun l => l.pk.isSome || (lleafIn dm o.σ.tags sz al l &&
         (l.cv.isSome || (lcinit dm ptrs tab o.σ l.ty l.e).isSome))
     | some _, none => true
     | none, _ => false
@@ -2157,13 +2166,44 @@ from the constants of `trCst`. No unit of the fragment has one (`lcinit`). -/
 def trNone (σ : PEnv) (t : CType) (e : Ast.Expr) : Bool :=
   decide (t = .float .longDouble) && (trCst dm σ.ecs t e).isNone
 
+/-- The value of the byte at `p`, or 0 if it is indeterminate or a byte of a
+pointer. -/
+def byteAt (m : Mem) (p : Pointer) : Nat :=
+  match m.loadBytes p 1 1 with
+  | .ok [.byte v .empty] => v.toNat
+  | _ => 0
+
+/-- The first `n` of the bytes that hold the bit-field of `w` bits from bit `bit`
+of the member that `path` leads to in the object at `p` get the bits `U`, at
+their place, and keep the others (`bfByte`, §6.7.2.1p11, §3.14p2). -/
+def lbitS (σ : PEnv) (p : Pointer) (path : List LStep) (bit w U : Nat) : Nat → Mem → Except Err Mem
+  | 0, m => .ok m
+  | n + 1, m => do
+    let m ← lbitS σ p path bit w U n m
+    let r1 := lat dm σ p (path ++ [.elem (.int .uchar) (bit / 8 + n)])
+    let (q, _, _) ← r1 m
+    lstore dm σ m (.int .uchar) r1 fun m => .ok (.int (bfByte bit w n U (byteAt m q.toPtr) : Nat), m, {})
+
+/-- One leaf of an object with static storage duration stored, as `lleaves` stores
+it: its expression in the scope `PEnv.trAt`. That of a bit-field gets the bits of
+its value, converted to its type (§6.7.2.1p10, §6.3.1.3), in the bytes that hold
+it (`lbitS`): as the program does not run yet, the implementation needs no object
+of its own for them, as `lleaves` does. -/
+def lleafS (σ : PEnv) (p : Pointer) (l : LLeaf) (m : Mem) : Except Err Mem :=
+  match l.pk, l.bf, l.ty with
+  | none, some (bit, w), .int k => do
+    let (v, m, _) ← qnum (lleafRun dm (σ.trAt dm l.ty l.e) (qty dm (σ.trAt dm l.ty l.e) l.e) l
+      (lval dm (σ.trAt dm l.ty l.e) l)) m
+    lbitS dm σ p l.path bit w ((bfBits w (dm.convert k v.toInt)) * 2 ^ (bit % 8)).toNat (bfCount bit w) m
+  | _, _, _ => lleaves dm (σ.trAt dm l.ty l.e) p [l] m
+
 /-- `lleaves` for an object with static storage duration: each expression in
 the scope `PEnv.trAt`. -/
 def lleavesS (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
   | [], m => .ok m
   | l :: ls, m => do
     if l.pk.isNone && l.cv.isNone && trNone dm σ l.ty l.e then throw .room
-    let m ← lleaves dm (σ.trAt dm l.ty l.e) p [l] m
+    let m ← lleafS dm σ p l m
     lleavesS σ p ls m
 
 /-- The initialization of the object with static storage duration of type `t`

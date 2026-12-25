@@ -195,6 +195,11 @@ gives the tokens one derivation. This is proved for the trees that have a type
 | §6.10.1p4 | a `defined` in an argument of a macro, as in `f(defined X)` | it is evaluated before the macros are replaced. One can also read that the token is then "generated as a result of this replacement process", which is undefined |
 | §6.10.4p2 | the line of a token that a line splice cuts | that of its first character |
 
+Where the standard is clear and compilers differ: a character constant has the type
+`int` (§6.4.4.4p10), so in `#if` that of `intmax_t`. gcc and clang take it for
+unsigned where plain `char` is unsigned, as on RISC-V, so that `'a' / -1` is 0
+there and -97 here.
+
 *The order of `##`.* With `1 ## e ## +`, joining from the left gives `1e` and
 `1e+`; from the right, `e+` is no token and the behaviour is undefined. A
 program with such a macro depends on an unspecified order. Two ways:

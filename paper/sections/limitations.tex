@@ -35,9 +35,7 @@ and the limits found while writing this paper.
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
-\item A few operations on floating types (item~2, \cref{sec:fp}), and
-  \lean{long double} in the safe profile (item~3). The run-time check of a
-  conversion from \lean{long double} to an integer type is tested only.
+\item A few operations on floating types (item~2, \cref{sec:fp}).
 \item Translation phases 5 to 7 before the parser, the choice between an
   identifier and a typedef name, and that the preprocessor rejects only what has no
   meaning (its results are proved).
@@ -57,8 +55,9 @@ and the limits found while writing this paper.
 
 \paragraph{The safe profile.} The theorem from the source for the programs with
 inserted checks for which the comparison fails (\cref{sec:safe}). Pointers that are members and arrays of
-pointers (item~4); pointer arithmetic and relational comparisons, and
-counted pointers moved by a variable index (item~6); variadic functions
+pointers (item~4), without which few ordinary programs are in the profile
+(\cref{sec:safe}); some forms of pointers that move, as the difference of two
+for a counted parameter, or a step of variable length (item~6); variadic functions
 (item~9); pointers of static storage duration that the program assigns
 (item~10); unions as values and volatile objects that are not device
 registers (item~11); pointers that may point to one of several objects

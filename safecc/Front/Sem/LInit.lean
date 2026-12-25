@@ -1232,9 +1232,28 @@ theorem LMemOk.nm {m : Mem} (h : LMemOk dm ptrs tab fns m) (nm : String → Opti
   simp only [hy, Option.map_some, Option.getD_some]
   exact h.2.2 y sz al ht
 
+/-- The bytes of a bit-field that lie in the object are stored. -/
+theorem lbitS_prog {y : String} {sz al : Nat} (hy : tab y = some (sz, al)) {path : List LStep} {bit w U : Nat} :
+    ∀ (n : Nat) {m : Mem}, LMemOk dm ptrs tab fns m →
+      ((List.range n).all fun i => lplaced dm σ.tags sz al (.int .uchar) (path ++ [.elem (.int .uchar) (bit / 8 + i)])) = true →
+      ∃ m', lbitS dm σ (ptrs y) path bit w U n m = .ok m' ∧ LMemOk dm ptrs tab fns m'
+  | 0, m, hm, _ => ⟨m, rfl, hm⟩
+  | n + 1, m, hm, h => by
+    simp only [List.range_succ, List.all_append, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at h
+    obtain ⟨m1, h1, hm1⟩ := lbitS_prog (U := U) (w := w) hy n hm h.1
+    obtain ⟨m0, h0, -⟩ := lstoreAt_prog (σ := σ) (r2 := fun m => .ok (.int 0, m, {})) (v := .int 0) hm1 hy h.2 rfl rfl
+    obtain ⟨pv, m2, f1, -, -, -, e1, -, -⟩ := Static.lstore_ok h0
+    obtain ⟨m3, h3, hm3⟩ := lstoreAt_prog (σ := σ) (v := .int (bfByte bit w n U (byteAt m1 pv.toPtr) : Nat))
+      (r2 := fun m => .ok (.int (bfByte bit w n U (byteAt m pv.toPtr) : Nat), m, {})) hm1 hy h.2 rfl rfl
+    refine ⟨m3, ?_, hm3⟩
+    simp only [lbitS, h1, bind, Except.bind, e1]
+    exact h3
+
+/-- The leaves of a list, each in the object (`lleafIn`) and of an expression that
+has a value, are stored. -/
 theorem lleavesS_prog (hs : PSane dm) (hf : FnsIn fns σ) (nm : String → Option String) {y : String} {sz al : Nat} (hy : tab y = some (sz, al)) :
     ∀ (ls : List LLeaf) {m : Mem}, LMemOk dm ptrs tab fns m →
-      ls.all (fun l => l.pk.isSome || (l.bf.isNone && lplaced dm σ.tags sz al l.ty l.path &&
+      ls.all (fun l => l.pk.isSome || (lleafIn dm σ.tags sz al l &&
         (l.cv.isSome || (lcinit dm (fun x => ((nm x).map ptrs).getD default)
           (fun x => (nm x).bind tab) σ l.ty l.e).isSome))) = true →
       ∃ m', lleavesS dm σ (ptrs y) ls m = .ok m' ∧ LMemOk dm ptrs tab fns m'
@@ -1244,22 +1263,34 @@ theorem lleavesS_prog (hs : PSane dm) (hf : FnsIn fns σ) (nm : String → Optio
     obtain ⟨hl, h⟩ := h
     rcases hpk : l.pk with _ | k
     · simp only [hpk, Option.isSome_none, Bool.false_or, Bool.and_eq_true] at hl
-      obtain ⟨⟨hbf, hpl⟩, hval⟩ := hl
-      rcases hb : l.bf with _ | bf
-      · have hno : (l.cv.isNone && trNone dm σ l.ty l.e) = false := by
-          rcases hc : l.cv with _ | x
-          · simp only [hc, Option.isSome_none, Bool.false_or] at hval
-            obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hval
-            simp [lcinit_trNone hw]
-          · rfl
-        obtain ⟨v, hv, hnv⟩ := lleaf_val hs (hm.nm nm) hf hval
-        obtain ⟨m1, h1, hm1⟩ := lstoreAt_prog (σ := σ.trAt dm l.ty l.e) hm hy (by rw [trAt_tags]; exact hpl) hv hnv
-        obtain ⟨m2, h2, hm2⟩ := lleavesS_prog hs hf nm hy ls hm1 h
-        exact ⟨m2, by simp only [lleavesS, hpk, Option.isNone_none, Bool.true_and, hno, Bool.false_eq_true,
-          ↓reduceIte, lleaves, hb, h1, bind, Except.bind, h2], hm2⟩
-      · simp [hb] at hbf
+      obtain ⟨hpl, hval⟩ := hl
+      have hno : (l.cv.isNone && trNone dm σ l.ty l.e) = false := by
+        rcases hc : l.cv with _ | x
+        · simp only [hc, Option.isSome_none, Bool.false_or] at hval
+          obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hval
+          simp [lcinit_trNone hw]
+        · rfl
+      obtain ⟨v, hv, hnv⟩ := lleaf_val hs (hm.nm nm) hf hval
+      obtain ⟨m1, h1, hm1⟩ : ∃ m1, lleafS dm σ (ptrs y) l m = .ok m1 ∧ LMemOk dm ptrs tab fns m1 := by
+        unfold lleafIn at hpl
+        unfold lleafS
+        rcases hb : l.bf with _ | ⟨bit, w⟩ <;> simp only [hpk, hb] at hpl ⊢
+        · obtain ⟨m1, h1, hm1⟩ := lstoreAt_prog (σ := σ.trAt dm l.ty l.e) hm hy (by rw [trAt_tags]; exact hpl) hv hnv
+          exact ⟨m1, by simp only [lleaves, hpk, hb, h1, bind, Except.bind], hm1⟩
+        · cases hty : l.ty with
+          | int k =>
+            simp only [hty] at hpl
+            obtain ⟨m1, h1, hm1⟩ := lbitS_prog (σ := σ) (w := w)
+              (U := ((bfBits w (dm.convert k v.toInt)) * 2 ^ (bit % 8)).toNat) hy _ hm hpl
+            refine ⟨m1, ?_, hm1⟩
+            simp only [hty] at hv ⊢
+            simp only [qnum_of hv hnv, bind, Except.bind, h1]
+          | _ => simp [hty] at hpl
+      obtain ⟨m2, h2, hm2⟩ := lleavesS_prog hs hf nm hy ls hm1 h
+      exact ⟨m2, by simp only [lleavesS, hpk, Option.isNone_none, Bool.true_and, hno, Bool.false_eq_true,
+        ↓reduceIte, h1, bind, Except.bind, h2], hm2⟩
     · obtain ⟨m2, h2, hm2⟩ := lleavesS_prog hs hf nm hy ls hm h
-      exact ⟨m2, by simp only [lleavesS, hpk, Option.isNone_some, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+      exact ⟨m2, by simp only [lleavesS, lleafS, hpk, Option.isNone_some, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         lleaves, bind, Except.bind, h2], hm2⟩
 
 /-- The initialization of an object of `tab` with an initializer that

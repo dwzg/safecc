@@ -385,7 +385,7 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
                 let σi := σ1.nextStat.bind x (.obj t c default)
                 if !ldeclOk dm σ1 x T then
                   some { line := l, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr T }
-                else if !i.all (linitIOk dm σi T) then
+                else if !i.all (linitSOk dm σi T) then
                   match i with
                   | some (.expr e) => some (exprWhy dm σi l "initializer" e)
                   | _ => some { line := l, cat := "init:list", detail := x ++ " : " ++ ctyStr T }
@@ -463,7 +463,7 @@ def objWhy (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (line : Nat)
   | none =>
     if !ldeclOk dm σ x (if init.isSome then T else lfill T) then
       { line, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr T }
-    else if !init.all (linitIOk dm σ' T) then
+    else if !init.all (linitSOk dm σ' T) then
       match init with
       | some (.expr e) => exprWhy dm σ' line "initializer" e
       | _ => { line, cat := "init:list", detail := x ++ " : " ++ ctyStr T }

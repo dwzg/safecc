@@ -1042,14 +1042,12 @@ def mk128 : FunDef where
   name := "__safecc_fp_mk128"
   ret := (.composite .struct ".ld")
   params := [("lo", (.int .ullong)), ("hi", (.int .ullong))]
-  body := .block [("r", (.composite .struct ".ld")), ("p", (.pointer {} (.int .ullong)))] <|
+  body := .block [("r", (.composite .struct ".ld"))] <|
     .seq (.uninit "r" (.composite .struct ".ld")) <|
-    .seq (.expr (.assign (.pointer {} (.int .ullong)) (.var "p") (.cast (.pointer {} (.composite
-        .struct ".ld")) (.pointer {} (.int .ullong)) (.addrOf (.var "r"))))) <|
-    .seq (.expr (.assign (.int .ullong) (.deref (.ptrAdd (.int .ullong) (.load (.pointer {} (.int
-        .ullong)) (.var "p")) (.intConst .int 0))) (.load (.int .ullong) (.var "lo")))) <|
-    .seq (.expr (.assign (.int .ullong) (.deref (.ptrAdd (.int .ullong) (.load (.pointer {} (.int
-        .ullong)) (.var "p")) (.intConst .int 1))) (.load (.int .ullong) (.var "hi")))) <|
+    .seq (.expr (.assign (.int .ullong) (.member (.var "r") .struct ".ld" "lo") (.load (.int
+        .ullong) (.var "lo")))) <|
+    .seq (.expr (.assign (.int .ullong) (.member (.var "r") .struct ".ld" "hi") (.load (.int
+        .ullong) (.var "hi")))) <|
     .return (some (.load (.composite .struct ".ld") (.var "r")))
 
 /-- `__safecc_fp_lo128`. -/
@@ -1058,8 +1056,7 @@ def lo128 : FunDef where
   ret := (.int .ullong)
   params := [("a", (.composite .struct ".ld"))]
   body := .block [] <|
-    .return (some (.load (.int .ullong) (.deref (.cast (.pointer {} (.composite .struct ".ld"))
-        (.pointer {} (.int .ullong)) (.addrOf (.var "a"))))))
+    .return (some (.load (.int .ullong) (.member (.var "a") .struct ".ld" "lo")))
 
 /-- `__safecc_fp_hi128`. -/
 def hi128 : FunDef where
@@ -1067,9 +1064,7 @@ def hi128 : FunDef where
   ret := (.int .ullong)
   params := [("a", (.composite .struct ".ld"))]
   body := .block [] <|
-    .return (some (.load (.int .ullong) (.deref (.ptrAdd (.int .ullong) (.cast (.pointer {}
-        (.composite .struct ".ld")) (.pointer {} (.int .ullong)) (.addrOf (.var "a"))) (.intConst
-        .int 1)))))
+    .return (some (.load (.int .ullong) (.member (.var "a") .struct ".ld" "hi")))
 
 /-- `__safecc_fp_unpackq`. -/
 def unpackq : FunDef where
@@ -1091,25 +1086,35 @@ def unpackq : FunDef where
     .seq (.expr (.assign (.int .int) (.var "ex") (.binop .band .int (.cast (.int .ullong) (.int
         .int) (.binop .shr .ullong (.load (.int .ullong) (.var "hi")) (.intConst .int 48)))
         (.intConst .int 32767)))) <|
-    .seq (.expr (.assign (.int .uint) (.deref (.load (.pointer {} (.int .uint)) (.var "neg")))
-        (.cast (.int .ullong) (.int .uint) (.binop .shr .ullong (.load (.int .ullong) (.var "hi"))
-        (.intConst .int 63))))) <|
-    .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "mh")))
-        (.load (.int .ullong) (.var "fr")))) <|
-    .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "ml")))
-        (.load (.int .ullong) (.var "lo")))) <|
-    .seq (.expr (.assign (.int .int) (.deref (.load (.pointer {} (.int .int)) (.var "e"))) (.unop
-        .neg .int (.intConst .int 16494)))) <|
+    .seq (.expr (.assign (.int .uint) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+        .ne (.load (.pointer {} (.int .uint)) (.var "neg")) (.nullPtr (.pointer {} (.int .uint)))))
+        (.load (.pointer {} (.int .uint)) (.var "neg")))) (.cast (.int .ullong) (.int .uint)
+        (.binop .shr .ullong (.load (.int .ullong) (.var "hi")) (.intConst .int 63))))) <|
+    .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+        (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "mh")) (.nullPtr (.pointer {} (.int
+        .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "mh")))) (.load (.int .ullong) (.var
+        "fr")))) <|
+    .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+        (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "ml")) (.nullPtr (.pointer {} (.int
+        .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "ml")))) (.load (.int .ullong) (.var
+        "lo")))) <|
+    .seq (.expr (.assign (.int .int) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+        .ne (.load (.pointer {} (.int .int)) (.var "e")) (.nullPtr (.pointer {} (.int .int)))))
+        (.load (.pointer {} (.int .int)) (.var "e")))) (.unop .neg .int (.intConst .int 16494)))) <|
     .seq (.ite (.cmp .eq .int (.load (.int .int) (.var "ex")) (.intConst .int 32767))
        (.return (some (.cond (.binop .bor .ullong (.load (.int .ullong) (.var "fr")) (.load (.int
            .ullong) (.var "lo"))) (.intConst .int 2) (.intConst .int 1))))
        (.skip)) <|
     .seq (.ite (.cmp .ne .int (.load (.int .int) (.var "ex")) (.intConst .int 0))
-       (.seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-           "mh"))) (.binop .bor .ullong (.load (.int .ullong) (.var "fr")) (.binop .shl .ullong
-           (.intConst .ullong 1) (.intConst .int 48))))) <|
-        .expr (.assign (.int .int) (.deref (.load (.pointer {} (.int .int)) (.var "e"))) (.binop
-            .sub .int (.load (.int .int) (.var "ex")) (.intConst .int 16495))))
+       (.seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+           (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "mh")) (.nullPtr (.pointer {}
+           (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "mh")))) (.binop .bor
+           .ullong (.load (.int .ullong) (.var "fr")) (.binop .shl .ullong (.intConst .ullong 1)
+           (.intConst .int 48))))) <|
+        .expr (.assign (.int .int) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+            .ne (.load (.pointer {} (.int .int)) (.var "e")) (.nullPtr (.pointer {} (.int .int)))))
+            (.load (.pointer {} (.int .int)) (.var "e")))) (.binop .sub .int (.load (.int .int)
+            (.var "ex")) (.intConst .int 16495))))
        (.skip)) <|
     .return (some (.intConst .int 0))
 
@@ -1121,19 +1126,36 @@ def shlq : FunDef where
       .int))]
   body := .block [] <|
     .ite (.cmp .ge .int (.load (.int .int) (.var "n")) (.intConst .int 64))
-      (.seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "h")))
-          (.binop .shl .ullong (.load (.int .ullong) (.deref (.load (.pointer {} (.int .ullong))
-          (.var "l")))) (.binop .sub .int (.load (.int .int) (.var "n")) (.intConst .int 64))))) <|
-       .expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "l")))
-           (.cast (.int .int) (.int .ullong) (.intConst .int 0))))
+      (.seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+          (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {} (.int
+          .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "h")))) (.binop .shl .ullong
+          (.load (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne
+          (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {} (.int .ullong)))))
+          (.load (.pointer {} (.int .ullong)) (.var "l"))))) (.binop .sub .int (.load (.int .int)
+          (.var "n")) (.intConst .int 64))))) <|
+       .expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+           .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {} (.int
+           .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l")))) (.cast (.int .int) (.int
+           .ullong) (.intConst .int 0))))
       (.ite (.cmp .gt .int (.load (.int .int) (.var "n")) (.intConst .int 0))
-         (.seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-             "h"))) (.binop .bor .ullong (.binop .shl .ullong (.load (.int .ullong) (.deref (.load
-             (.pointer {} (.int .ullong)) (.var "h")))) (.load (.int .int) (.var "n"))) (.binop
-             .shr .ullong (.load (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-             "l")))) (.binop .sub .int (.intConst .int 64) (.load (.int .int) (.var "n"))))))) <|
-          .expr (.assignOp .ullong .shl .ullong false (.deref (.load (.pointer {} (.int .ullong))
-              (.var "l"))) (.load (.int .int) (.var "n"))))
+         (.seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+             (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {}
+             (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "h")))) (.binop .bor
+             .ullong (.binop .shl .ullong (.load (.int .ullong) (.deref (.comma (.binop .div .int
+             (.intConst .int 1) (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "h"))
+             (.nullPtr (.pointer {} (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var
+             "h"))))) (.load (.int .int) (.var "n"))) (.binop .shr .ullong (.load (.int .ullong)
+             (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer {}
+             (.int .ullong)) (.var "l")) (.nullPtr (.pointer {} (.int .ullong))))) (.load (.pointer
+             {} (.int .ullong)) (.var "l"))))) (.binop .sub .int (.intConst .int 64) (.load (.int
+             .int) (.var "n"))))))) <|
+          .expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+              (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {}
+              (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l")))) (.binop .shl
+              .ullong (.load (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+              (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {}
+              (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l"))))) (.load (.int
+              .int) (.var "n")))))
          (.skip))
 
 /-- `__safecc_fp_shrq`. -/
@@ -1146,39 +1168,66 @@ def shrq : FunDef where
     .seq (.expr (.assign (.int .int) (.var "st") (.intConst .int 0))) <|
     .seq (.ite (.cmp .ge .int (.load (.int .int) (.var "n")) (.intConst .int 128))
        (.seq (.expr (.assign (.int .int) (.var "st") (.cmp .ne .ullong (.binop .bor .ullong (.load
-           (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "h")))) (.load (.int
-           .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "l"))))) (.cast (.int .int)
-           (.int .ullong) (.intConst .int 0))))) <|
-        .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-            "h"))) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))) <|
-        .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-            "l"))) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))) <|
+           (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load
+           (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {} (.int .ullong)))))
+           (.load (.pointer {} (.int .ullong)) (.var "h"))))) (.load (.int .ullong) (.deref (.comma
+           (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer {} (.int .ullong))
+           (.var "l")) (.nullPtr (.pointer {} (.int .ullong))))) (.load (.pointer {} (.int
+           .ullong)) (.var "l")))))) (.cast (.int .int) (.int .ullong) (.intConst .int 0))))) <|
+        .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+            (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {}
+            (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "h")))) (.cast (.int .int)
+            (.int .ullong) (.intConst .int 0)))) <|
+        .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+            (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {}
+            (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l")))) (.cast (.int .int)
+            (.int .ullong) (.intConst .int 0)))) <|
         .return (some (.load (.int .int) (.var "st"))))
        (.skip)) <|
     .seq (.ite (.cmp .ge .int (.load (.int .int) (.var "n")) (.intConst .int 64))
        (.seq (.expr (.assign (.int .int) (.var "st") (.cmp .ne .ullong (.load (.int .ullong)
-           (.deref (.load (.pointer {} (.int .ullong)) (.var "l")))) (.cast (.int .int) (.int
-           .ullong) (.intConst .int 0))))) <|
-        .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-            "l"))) (.load (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-            "h")))))) <|
-        .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-            "h"))) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))) <|
+           (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer {}
+           (.int .ullong)) (.var "l")) (.nullPtr (.pointer {} (.int .ullong))))) (.load (.pointer
+           {} (.int .ullong)) (.var "l"))))) (.cast (.int .int) (.int .ullong) (.intConst .int
+           0))))) <|
+        .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+            (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {}
+            (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l")))) (.load (.int
+            .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load
+            (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {} (.int .ullong)))))
+            (.load (.pointer {} (.int .ullong)) (.var "h"))))))) <|
+        .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+            (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {}
+            (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "h")))) (.cast (.int .int)
+            (.int .ullong) (.intConst .int 0)))) <|
         .expr (.assignOp .int .sub .int false (.var "n") (.intConst .int 64)))
        (.skip)) <|
     .seq (.ite (.cmp .gt .int (.load (.int .int) (.var "n")) (.intConst .int 0))
        (.seq (.expr (.assignOp .int .bor .int false (.var "st") (.cmp .ne .ullong (.binop .band
-           .ullong (.load (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "l"))))
-           (.binop .sub .ullong (.binop .shl .ullong (.intConst .ullong 1) (.load (.int .int) (.var
-           "n"))) (.cast (.int .int) (.int .ullong) (.intConst .int 1)))) (.cast (.int .int) (.int
+           .ullong (.load (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+           (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {}
+           (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l"))))) (.binop .sub
+           .ullong (.binop .shl .ullong (.intConst .ullong 1) (.load (.int .int) (.var "n")))
+           (.cast (.int .int) (.int .ullong) (.intConst .int 1)))) (.cast (.int .int) (.int
            .ullong) (.intConst .int 0))))) <|
-        .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var
-            "l"))) (.binop .bor .ullong (.binop .shr .ullong (.load (.int .ullong) (.deref (.load
-            (.pointer {} (.int .ullong)) (.var "l")))) (.load (.int .int) (.var "n"))) (.binop .shl
-            .ullong (.load (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "h"))))
-            (.binop .sub .int (.intConst .int 64) (.load (.int .int) (.var "n"))))))) <|
-        .expr (.assignOp .ullong .shr .ullong false (.deref (.load (.pointer {} (.int .ullong))
-            (.var "h"))) (.load (.int .int) (.var "n"))))
+        .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+            (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l")) (.nullPtr (.pointer {}
+            (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "l")))) (.binop .bor
+            .ullong (.binop .shr .ullong (.load (.int .ullong) (.deref (.comma (.binop .div .int
+            (.intConst .int 1) (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "l"))
+            (.nullPtr (.pointer {} (.int .ullong))))) (.load (.pointer {} (.int .ullong)) (.var
+            "l"))))) (.load (.int .int) (.var "n"))) (.binop .shl .ullong (.load (.int .ullong)
+            (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer {}
+            (.int .ullong)) (.var "h")) (.nullPtr (.pointer {} (.int .ullong))))) (.load (.pointer
+            {} (.int .ullong)) (.var "h"))))) (.binop .sub .int (.intConst .int 64) (.load (.int
+            .int) (.var "n"))))))) <|
+        .expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp
+            .ne (.load (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {} (.int
+            .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "h")))) (.binop .shr .ullong
+            (.load (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne
+            (.load (.pointer {} (.int .ullong)) (.var "h")) (.nullPtr (.pointer {} (.int
+            .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "h"))))) (.load (.int .int)
+            (.var "n")))))
        (.skip)) <|
     .return (some (.load (.int .int) (.var "st")))
 
@@ -1437,11 +1486,13 @@ def mulw : FunDef where
         (.binop .shr .ullong (.load (.int .ullong) (.var "p0")) (.intConst .int 32)) (.binop .band
         .ullong (.load (.int .ullong) (.var "p1")) (.intConst .ullong 4294967295))) (.binop .band
         .ullong (.load (.int .ullong) (.var "p2")) (.intConst .ullong 4294967295))))) <|
-    .seq (.expr (.assign (.int .ullong) (.deref (.load (.pointer {} (.int .ullong)) (.var "hi")))
-        (.binop .add .ullong (.binop .add .ullong (.binop .add .ullong (.load (.int .ullong) (.var
-        "p3")) (.binop .shr .ullong (.load (.int .ullong) (.var "p1")) (.intConst .int 32)))
-        (.binop .shr .ullong (.load (.int .ullong) (.var "p2")) (.intConst .int 32))) (.binop .shr
-        .ullong (.load (.int .ullong) (.var "mid")) (.intConst .int 32))))) <|
+    .seq (.expr (.assign (.int .ullong) (.deref (.comma (.binop .div .int (.intConst .int 1)
+        (.ptrCmp .ne (.load (.pointer {} (.int .ullong)) (.var "hi")) (.nullPtr (.pointer {} (.int
+        .ullong))))) (.load (.pointer {} (.int .ullong)) (.var "hi")))) (.binop .add .ullong
+        (.binop .add .ullong (.binop .add .ullong (.load (.int .ullong) (.var "p3")) (.binop .shr
+        .ullong (.load (.int .ullong) (.var "p1")) (.intConst .int 32))) (.binop .shr .ullong
+        (.load (.int .ullong) (.var "p2")) (.intConst .int 32))) (.binop .shr .ullong (.load (.int
+        .ullong) (.var "mid")) (.intConst .int 32))))) <|
     .return (some (.binop .bor .ullong (.binop .band .ullong (.load (.int .ullong) (.var "p0"))
         (.intConst .ullong 4294967295)) (.binop .shl .ullong (.load (.int .ullong) (.var "mid"))
         (.intConst .int 32))))
@@ -2000,6 +2051,60 @@ def q2i : FunDef where
         .struct ".ld")] false) (.funcAddr "__safecc_fp_q2u") [(.load (.composite .struct ".ld")
         (.var "a"))])))
 
+/-- `__safecc_fp_in128`. -/
+def in128 : FunDef where
+  name := "__safecc_fp_in128"
+  ret := (.int .int)
+  params := [("a", (.composite .struct ".ld")), ("ph", (.int .ullong)), ("nh", (.int .ullong)),
+      ("nl", (.int .ullong))]
+  body := .block [("l", (.int .ullong)), ("h", (.int .ullong)), ("m", (.int .ullong))] <|
+    .seq (.expr (.assign (.int .ullong) (.var "l") (.call (.function (.int .ullong) [(.composite
+        .struct ".ld")] false) (.funcAddr "__safecc_fp_lo128") [(.load (.composite .struct ".ld")
+        (.var "a"))]))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "h") (.call (.function (.int .ullong) [(.composite
+        .struct ".ld")] false) (.funcAddr "__safecc_fp_hi128") [(.load (.composite .struct ".ld")
+        (.var "a"))]))) <|
+    .seq (.expr (.assign (.int .ullong) (.var "m") (.binop .band .ullong (.load (.int .ullong)
+        (.var "h")) (.intConst .ullong 9223372036854775807)))) <|
+    .seq (.ite (.binop .shr .ullong (.load (.int .ullong) (.var "h")) (.intConst .int 63))
+       (.return (some (.logOr (.cmp .lt .ullong (.load (.int .ullong) (.var "m")) (.load (.int
+           .ullong) (.var "nh"))) (.logAnd (.cmp .eq .ullong (.load (.int .ullong) (.var "m"))
+           (.load (.int .ullong) (.var "nh"))) (.cmp .lt .ullong (.load (.int .ullong) (.var "l"))
+           (.load (.int .ullong) (.var "nl")))))))
+       (.skip)) <|
+    .return (some (.cmp .lt .ullong (.load (.int .ullong) (.var "m")) (.load (.int .ullong) (.var
+        "ph"))))
+
+/-- `__safecc_fp_q2ic`. -/
+def q2ic : FunDef where
+  name := "__safecc_fp_q2ic"
+  ret := (.int .llong)
+  params := [("a", (.composite .struct ".ld")), ("ph", (.int .ullong)), ("nh", (.int .ullong)),
+      ("nl", (.int .ullong))]
+  body := .block [] <|
+    .seq (.expr (.call (.function (.int .int) [(.int .int)] false) (.funcAddr "__safecc_fp_chk")
+        [(.call (.function (.int .int) [(.composite .struct ".ld"), (.int .ullong), (.int .ullong),
+        (.int .ullong)] false) (.funcAddr "__safecc_fp_in128") [(.load (.composite .struct ".ld")
+        (.var "a")), (.load (.int .ullong) (.var "ph")), (.load (.int .ullong) (.var "nh")), (.load
+        (.int .ullong) (.var "nl"))])])) <|
+    .return (some (.call (.function (.int .llong) [(.composite .struct ".ld")] false) (.funcAddr
+        "__safecc_fp_q2i") [(.load (.composite .struct ".ld") (.var "a"))]))
+
+/-- `__safecc_fp_q2uc`. -/
+def q2uc : FunDef where
+  name := "__safecc_fp_q2uc"
+  ret := (.int .ullong)
+  params := [("a", (.composite .struct ".ld")), ("ph", (.int .ullong)), ("nh", (.int .ullong)),
+      ("nl", (.int .ullong))]
+  body := .block [] <|
+    .seq (.expr (.call (.function (.int .int) [(.int .int)] false) (.funcAddr "__safecc_fp_chk")
+        [(.call (.function (.int .int) [(.composite .struct ".ld"), (.int .ullong), (.int .ullong),
+        (.int .ullong)] false) (.funcAddr "__safecc_fp_in128") [(.load (.composite .struct ".ld")
+        (.var "a")), (.load (.int .ullong) (.var "ph")), (.load (.int .ullong) (.var "nh")), (.load
+        (.int .ullong) (.var "nl"))])])) <|
+    .return (some (.call (.function (.int .ullong) [(.composite .struct ".ld")] false) (.funcAddr
+        "__safecc_fp_q2u") [(.load (.composite .struct ".ld") (.var "a"))]))
+
 /-- `__safecc_fp_u2q`. -/
 def u2q : FunDef where
   name := "__safecc_fp_u2q"
@@ -2034,6 +2139,6 @@ def funs : List FunDef := [unpack, len, round, add, mul, div, cmp, conv, toint, 
     ne64, lt64, le64, gt64, ge64, nz32, nz64, f2d, d2f, f2i, f2u, d2i, d2u, i2f, u2f, i2d, u2d,
     chk, in32, in64, f2ic, f2uc, d2ic, d2uc, mk128, lo128, hi128, unpackq, shlq, shrq, lenq,
     roundq, neg128, add128, sub128, mulw, mul128, div128, cmp128, eq128, ne128, lt128, le128,
-    gt128, ge128, nz128, widen, narrow, f2q, d2q, q2f, q2d, q2u, q2i, u2q, i2q]
+    gt128, ge128, nz128, widen, narrow, f2q, d2q, q2f, q2d, q2u, q2i, in128, q2ic, q2uc, u2q, i2q]
 
 end safecc.Front.Fp.Core

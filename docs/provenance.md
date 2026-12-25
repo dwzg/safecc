@@ -1045,6 +1045,21 @@ as a test, and no code was taken from gcc or its libraries.
   (`adrTy`, `AdrSlot`, `Typing.hold`, `AdrOf`, `sound_adr`, `quietOK_of`,
   `sound_tail`) are this project's own; no paper and no other compiler or
   verifier was consulted.
+  Stage 35 (pointers that move) is from C17 §6.5.6p8 and p9 (an integer added to
+  a pointer, one past the last element, the difference), §6.5.8p5 (`<` of
+  pointers), §6.5.2.4p2, §6.5.3.1p2 and §6.5.16.2p3 (`p++`, `++p`, `p += n`),
+  §6.2.4p2 and §6.5.5p5. The facts of a pointer (`Fact`), the rules (`mvStill`,
+  `mvMove`, `mvSet`, `mvArg`, `Scope.loopHead`), the pass that puts the checks in
+  (`safecc/Front/Moves.lean`) and the proof (`MvsOK`, `FactOK`,
+  `safecc/Safe/Move.lean`, `Still.lean`, `Entry.lean`, `sureOk_sure`) are this
+  project's own; no paper and no other compiler or verifier was consulted.
+  Stage 37 (the gaps of stage 35) is from C17 §6.5.6p8 and p9, §6.5.8p5, §6.3.2.1p2,
+  §6.5.3.2p3 and §6.5.2.5p4 and p5. The rules (`Scope.slide`, `Scope.back`, `mvKnow`,
+  `follow`, `chkAfter`, `smallTy`) and their proofs are this project's own; no paper and
+  no other compiler or verifier was consulted. The design of stage 38 (pointers in
+  objects) neither. Stage 39 (constant numbers of elements) is from C17 §6.7.6.3p7 (`static` in
+  the brackets), §6.5.2.2p4 and p9 and §6.5.6p8; the search (`safecc/Front/Sizes.lean`) and the
+  rules (`szOf`, `Scope.sized`) are this project's own, and nothing else was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
@@ -1280,7 +1295,9 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   arithmetic of numbers of two words for `long double`
   (`safecc/Front/Fp/Ops128.lean`), and the
   verification conditions for core functions (`wp`), with their proof
-  against the interpreter, are its own. The two references were cited
+  against the interpreter, are its own, and so are the checks of the conversions to
+  integer types by the limits of the type (`lim_iff`, `fp_checked`,
+  `fp_checked128`; C17 §6.3.1.4p1). The two references were cited
   from general knowledge of their argument; they were not fetched for
   this work.
 - **Added:** 2026-12-22.

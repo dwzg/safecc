@@ -58,11 +58,15 @@ theorem rvCl_call : rvCl dm { σ with call := cl, sigs := sg, fst := fst } = rvC
 theorem aggFree_call : aggFree { σ with call := cl, sigs := sg, fst := fst } = aggFree σ := aggFree_congr rfl rfl
 theorem trailOk_call : trailOk dm { σ with call := cl, sigs := sg, fst := fst } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_call : PEnv.tds { σ with call := cl, sigs := sg, fst := fst } = σ.tds := rfl
+theorem lvWay_call : lvWay { σ with call := cl, sigs := sg, fst := fst } = lvWay σ := lvWay_congr rfl
+theorem bfTo_call : bfTo { σ with call := cl, sigs := sg, fst := fst } = bfTo σ := bfTo_congr rfl
+theorem fasgOk_call : fasgOk { σ with call := cl, sigs := sg, fst := fst } = fasgOk σ := fasgOk_congr rfl
 theorem placePtr_call : placePtr { σ with call := cl, sigs := sg, fst := fst } = placePtr σ := rfl
 theorem stashPtr_call : stashPtr { σ with call := cl, sigs := sg, fst := fst } = stashPtr σ := rfl
 theorem scratchPtr_call : scratchPtr { σ with call := cl, sigs := sg, fst := fst } = scratchPtr σ := rfl
 
 theorem bfAsg_call : bfAsg dm { σ with call := cl, sigs := sg, fst := fst } = bfAsg dm σ := bfAsg_congr rfl
+theorem bfAsgA_call : bfAsgA dm { σ with call := cl, sigs := sg, fst := fst } = bfAsgA dm σ := rfl
 theorem bfLhs_call : bfLhs dm { σ with call := cl, sigs := sg, fst := fst } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem}
@@ -94,8 +98,8 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, bfAsg_call, scratchPtr_call, placePtr_call, stashPtr_call, member_call, rvMem_call, rvCl_call, fnDes_call,
-        aggFree_call, tds_call]; done)
+        voidNull_call, bfOf_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, stashPtr_call, member_call, rvMem_call, rvCl_call, fnDes_call,
+        aggFree_call, tds_call, lvWay_call, fasgOk_call, bfTo_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
@@ -150,6 +154,16 @@ theorem linitIOk_call {t : CType} {i : Ast.Init} :
     have e : lok dm { σ with call := cl, sigs := sg, fst := fst } = lok dm σ := by
       funext t e; simp only [lok, linitOk_call σ cl sg fst]
     simp only [linitIOk, e, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+    rfl
+
+theorem linitSOk_call {t : CType} {i : Ast.Init} :
+    linitSOk dm { σ with call := cl, sigs := sg, fst := fst } t i = linitSOk dm σ t i := by
+  cases i with
+  | expr e => simp only [linitSOk, linitOk_call σ cl sg fst, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+  | list items b =>
+    have e : lok dm { σ with call := cl, sigs := sg, fst := fst } = lok dm σ := by
+      funext t e; simp only [lok, linitOk_call σ cl sg fst]
+    simp only [linitSOk, e, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
     rfl
 
 theorem linitDOk_call {x : String} {t : CType} {i : Ast.Init} :
@@ -228,12 +242,12 @@ theorem lstatItem_call (cl : String → List SV → Mem → Except Err (Option S
     cases σ1.stats (Elab.statName x σ1.ntag) with
     | none => rfl
     | some p =>
-      have hli : linitIOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
+      have hli : linitSOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
           (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) =
-          linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) :=
-        funext fun a => linitIOk_call (σ1.nextStat.bind x (.obj t c p)) cl sg fst
+          linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) :=
+        funext fun a => linitSOk_call (σ1.nextStat.bind x (.obj t c p)) cl sg fst
       show (if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
-          i.all (linitIOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
+          i.all (linitSOk dm (({ σ1 with call := cl, sigs := sg, fst := fst } : PEnv).nextStat.bind x (.obj t c p))
             (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           alOk dm σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) (lstatAl dm σ d) then _ else none) = _

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabPEffBase
 import safecc.Front.Fp.Correct128
-import safecc.Front.Fp.Checked
+import safecc.Front.Fp.Checked128
 
 /-!
 # The functions for floating-point arithmetic compute the operations
@@ -64,9 +64,9 @@ theorem inRange_via {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {i : IntK
     fun h => ⟨Int.le_trans (k3 h).1 h1, Int.lt_of_le_of_lt h2 (k3 h).2⟩, k4⟩
 
 /-- The conversions whose function takes the limits of the integer type
-(`FOp.callOf`, `limArgs`). -/
+(`FOp.callOf`, `limArgs`, `limArgsQ`). -/
 def FOp.limited : FOp → Prop
-  | .toInt k i _ => k ≠ .longDouble ∧ i ≠ .bool
+  | .toInt _ i _ => i ≠ .bool
   | _ => False
 
 /-- Where an operation has a value, the model of the function that is
@@ -97,38 +97,7 @@ theorem callOf_eval {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp}
   | toInt k i a =>
     by_cases hb : i = .bool
     · subst hb; cases k <;> cases hc <;> cases hv <;> exact ⟨_, rfl, rfl⟩
-    have hv' : (match Ieee.toInt (fmtOf k) a with
-        | some x => if dm.inRange i x then some (.int x) else none
-        | none => none) = some v := by
-      cases i <;> first | exact absurd rfl hb | exact hv
-    obtain rfl : k = .longDouble := Classical.byContradiction fun h => hnl ⟨h, hb⟩
-    have hc' : (if viaSigned dm i then some ("q2i", CType.int .llong, [fTy .longDouble], [(a : Int)])
-        else some ("q2u", .int .ullong, [fTy .longDouble], [(a : Int)])) = some (name, t, ts, args) := by
-      cases i <;> first | exact absurd rfl hb | exact hc
-    clear hv hc
-    split at hv'
-    rotate_left
-    · cases hv'
-    rename_i x hx
-    split at hv'
-    rotate_left
-    · cases hv'
-    rename_i hr
-    cases hv'
-    obtain ⟨r1, r2, -, -⟩ := inRange_via hd hr
-    split at hc'
-    · rename_i hs
-      have := r1 hs
-      cases hc'
-      refine ⟨.int .llong x, ?_, rfl⟩
-      · simp only [Elab.Fp.eval, Elab.Fp.evalInt, fLetter, fmtOf, Int.toNat_natCast] at hx ⊢
-        simp [hx, this] <;> omega
-    · rename_i hs
-      have := r2 (by simpa using hs)
-      cases hc'
-      refine ⟨.int .ullong x, ?_, rfl⟩
-      · simp only [Elab.Fp.eval, Elab.Fp.evalInt, fLetter, fmtOf, Int.toNat_natCast] at hx ⊢
-        simp [hx, this] <;> omega
+    exact absurd hb hnl
   | ldc b =>
     cases hc
     cases hv
@@ -229,13 +198,7 @@ theorem callOf_sig {dm : DataModel} (hd : dm = .lp64 ∨ dm = .ilp32) {o : FOp} 
     by_cases hb : i = .bool
     · subst hb; cases hc
       exact ⟨rfl, one (hf k a hw), sg _ _ _ (by cases k <;> decide +kernel)⟩
-    obtain rfl : k = .longDouble := Classical.byContradiction fun h => hnl ⟨h, hb⟩
-    have hc' : (if viaSigned dm i then some ("q2i", CType.int .llong, [fTy .longDouble], [(a : Int)])
-        else some ("q2u", .int .ullong, [fTy .longDouble], [(a : Int)])) = some (name, t, ts, args) := by
-      cases i <;> first | exact absurd rfl hb | exact hc
-    have hw' : a < 2 ^ (fmtOf .longDouble).width := hw
-    split at hc' <;> cases hc' <;>
-      exact ⟨rfl, one (hf .longDouble a hw'), sg _ _ _ (by decide +kernel)⟩
+    exact absurd hb hnl
   | ldc b =>
     have hw : b < 2 ^ 128 := hw
     cases hc
@@ -268,26 +231,7 @@ theorem ret_eq {dm : DataModel} {o : FOp} (hnl : ¬ o.limited) {v : FVal} {r : E
     by_cases hb : i = .bool
     · subst hb
       cases k <;> cases hc <;> cases hv <;> cases hr <;> exact congrArg (Value.int .int) h
-    obtain rfl : k = .longDouble := Classical.byContradiction fun h => hnl ⟨h, hb⟩
-    have hc' : (if viaSigned dm i then some ("q2i", CType.int .llong, [fTy .longDouble], [(a : Int)])
-        else some ("q2u", .int .ullong, [fTy .longDouble], [(a : Int)])) = some (name, t, ts, args) := by
-      cases i <;> first | exact absurd rfl hb | exact hc
-    have hv' : ∃ y, v = .int y := by
-      have hv' : (match Ieee.toInt (fmtOf .longDouble) a with
-          | some x => if dm.inRange i x then some (.int x) else none
-          | none => none) = some v := by
-        cases i <;> first | exact absurd rfl hb | exact hv
-      split at hv'
-      · split at hv' <;> cases hv'; exact ⟨_, rfl⟩
-      · cases hv'
-    obtain ⟨y, rfl⟩ := hv'
-    split at hc' <;> cases hc'
-    · simp only [Elab.Fp.eval] at hr
-      obtain ⟨z, -, h1⟩ := Option.bind_eq_some_iff.1 hr
-      split at h1 <;> cases h1; exact congrArg (Value.int .llong) h
-    · simp only [Elab.Fp.eval] at hr
-      obtain ⟨z, -, h1⟩ := Option.bind_eq_some_iff.1 hr
-      split at h1 <;> cases h1; exact congrArg (Value.int .ullong) h
+    exact absurd hb hnl
   | ldc b =>
     cases hc
     cases hv
@@ -359,7 +303,7 @@ theorem call_fpRun (hd : ctx.dm = .lp64 ∨ ctx.dm = .ilp32) (hL : Fp.LdOk ctx) 
   · -- a conversion with the limits of the type
     cases o with
     | toInt k i a =>
-      obtain ⟨hk, hb⟩ := hnl
+      have hb : i ≠ .bool := hnl
       have hv' : (match Ieee.toInt (fmtOf k) a with
           | some x => if ctx.dm.inRange i x then some (.int x) else none
           | none => none) = some v := by
@@ -373,9 +317,33 @@ theorem call_fpRun (hd : ctx.dm = .lp64 ∨ ctx.dm = .ilp32) (hL : Fp.LdOk ctx) 
       · cases hv'
       rename_i hr
       cases hv'
-      have hfk : k = .float ∨ k = .double := by cases k <;> simp_all
       have hkw : 1 ≤ ctx.dm.width i ∧ ctx.dm.width i ≤ 64 := by
         rcases hd with e | e <;> rw [e] <;> cases i <;> decide
+      by_cases hk : k = .longDouble
+      · subst hk
+        have hn : name = Fp.ckNameQ ctx.dm i ∧ t = .int (Fp.viaKind ctx.dm i) ∧
+            ts = [Fp.ldTy, .int .ullong, .int .ullong, .int .ullong] ∧ args = limArgsQ ctx.dm i a := by
+          have hc' : (if viaSigned ctx.dm i then
+                some ("q2ic", CType.int .llong, [fTy .longDouble, .int .ullong, .int .ullong, .int .ullong],
+                  limArgsQ ctx.dm i a)
+              else some ("q2uc", .int .ullong, [fTy .longDouble, .int .ullong, .int .ullong, .int .ullong],
+                limArgsQ ctx.dm i a)) = some (name, t, ts, args) := by
+            cases i <;> first | exact absurd rfl hb | exact hc
+          unfold Fp.ckNameQ Fp.viaKind
+          unfold viaSigned at hc'
+          split at hc' <;> rename_i hvi <;> cases hc' <;> simp only [hvi]
+          · exact ⟨rfl, rfl, rfl, trivial⟩
+          · exact ⟨rfl, rfl, rfl, trivial⟩
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hn
+        obtain ⟨p, hp, hcall⟩ := Fp.fp_checked128 hdm hL hl hkw hu (a := a) hw
+        refine ⟨p, hp, fun m hb => ?_⟩
+        obtain ⟨N, h | ⟨x', m', h1, -, h2, h3⟩ | ⟨h, -⟩⟩ := hcall m hb
+        · exact ⟨N, fpRun_of_call hd hv hc hp (r := .int (Fp.viaKind ctx.dm i) x) rfl rfl (.inl h)⟩
+        · rw [show Ieee.toInt Ieee.binary128 a = some x from hx] at h1
+          cases h1
+          exact ⟨N, fpRun_of_call hd hv hc hp (r := .int (Fp.viaKind ctx.dm i) x) rfl rfl (.inr ⟨m', h2, h3⟩)⟩
+        · exact absurd ⟨x, hx, hr⟩ h
+      have hfk : k = .float ∨ k = .double := by cases k <;> simp_all
       have hn : name = Fp.ckName ctx.dm k i ∧ t = .int (Fp.viaKind ctx.dm i) ∧
           ts = [.int (Fp.encKind k), .int (Fp.encKind k), .int (Fp.encKind k)] ∧ args = limArgs ctx.dm k i a := by
         have hc' : (if viaSigned ctx.dm i then

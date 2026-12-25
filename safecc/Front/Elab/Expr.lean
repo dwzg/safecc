@@ -723,13 +723,13 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- the subscript is the operand of `&` (§6.5.3.2p3), because a pointer
       -- of the profile points to an object
       let i ← (match a0.t, a.e with
-        | .array _ len, _ => do if profile% (← get) then guardIndex len i else pure i
+        | .array _ len, _ => do if (← get).guard then guardIndex len i else pure i
         -- a parameter declared with `__counted_by`: the index is checked
         -- against the parameter that says how many elements there are
         | .pointer .., .load _ (.var p) => do
           let s ← get
           match s.counts.lookup p with
-          | some (cn, kn) => if profile% s then guardCount cn kn true i else pure i
+          | some (cn, kn) => if s.guard then guardCount cn kn true i else pure i
           | none => pure i
         | _, _ => pure i)
       derefEV (← addEV a i)
@@ -752,7 +752,7 @@ def elabExpr : Nat → Ast.Expr → E EV
             let s ← get
             pure (((s.funIdx c).map fun i => s.funSigs[i]!.counts).getD [])
           | _ => pure [] : E (List (Nat × Nat)))
-        let named ← (if (profile% (← get)) && !counts.isEmpty && !variadic then
+        let named ← (if (← get).guard && !counts.isEmpty && !variadic then
             elabCounted n args ps counts
           else elabArgs n (args.take ps.length) ps 1)
         -- the arguments after the named ones get the default argument
@@ -794,15 +794,15 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- call, an assignment, `?:` or a comma)
       match v.lv, v.t with
       | false, .composite .. => valMember v f
-      | _, _ => selectMember v f
+      | _, _ => return markSrc e (← selectMember v f)
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
-        (Sem.formWay e (.const (.int 1 .int))) (!Sem.bfBase e)
+        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (Sem.bfWay (nfVar (← get)) e (.const (.int 1 .int)))
     | .prefix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt }
-        (Sem.formWay e (.const (.int 1 .int))) (!Sem.bfBase e)
+        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (Sem.bfWay (nfVar (← get)) e (.const (.int 1 .int)))
     | .generic c assocs =>
       -- §6.5.1.1p3: the controlling expression is not evaluated, and neither
       -- are the expressions that are not selected: what they would add to the
@@ -922,7 +922,7 @@ def elabExpr : Nat → Ast.Expr → E EV
         | _ => none
       if (root v.e).any (← get).registers.contains then
         err "the operand of & designates an object that is declared with register (C17 6.5.3.2p1)"
-      return { e := .addrOf (if profile% (← get) then onePast dm v.e else v.e),
+      return { e := .addrOf (if (← get).guard then onePast dm v.e else v.e),
                t := .pointer { const := v.const, volatile := v.volatile } v.t }
     | .unary "*" e => derefEV (← rval (← elabExpr n e))
     | .unary "!" e =>
@@ -1003,7 +1003,7 @@ def elabExpr : Nat → Ast.Expr → E EV
           let pd := ptrdiffKind dm
           match s.counts.lookup p with
           | some (cn, kn) =>
-            if (profile% s) && decide (0 ≤ v) && decide (dm.inRange pd v) then
+            if s.guard && decide (0 ≤ v) && decide (dm.inRange pd v) then
               addEV a (← guardCount cn kn false { e := .intConst pd v, t := .int pd })
             else addEV a b
           | none => addEV a b
@@ -1066,12 +1066,15 @@ def elabExpr : Nat → Ast.Expr → E EV
       let v ← elabExpr n l
       requireModifiableE l v
       let r ← rval (← elabExpr n er)
-      assignEV v (← convertTo v.t { r with src := some er } "assignment") (!Sem.bfBase l)
+      assignEV v (← convertTo v.t { r with src := some er } "assignment")
+        (Sem.bfWay (nfVar (← get)) l er)
     | .assign op el er =>
       let l ← elabExpr n el
       let r ← rval (← elabExpr n er)
       match assignArith op with
-      | some aop => assignOpEV aop false l { r with src := some er } (Sem.formWay el er) (!Sem.bfBase el)
+      | some aop =>
+        assignOpEV aop false l { r with src := some er } (Sem.formWay (nfVar (← get)) el er)
+          (Sem.bfWay (nfVar (← get)) el er)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)

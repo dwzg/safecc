@@ -57,8 +57,13 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard rel "static double g; int main(void) { double a[2] = {1.5, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; return (int)a[0]; }" == "sure"
 #guard rel "static float f(const float *p) { return *p + 1; } int main(void) { float x = 2.5f; unsigned long u = (unsigned long)f(&x); return (int)u; }" == "sure"
 
--- another temporary: a member of a structure value
-#guard both "no" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
+#guard both "sure" "static long double g; int main(void) { long double a[2] = {1.5L, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; a[1]--; return (int)a[0] + (g > 1e10L); }"
+
+-- a member of a structure value: both programs read it from the object that keeps the
+-- value of the call, as in `struct_values.c` and `floats_structs.c` of tests/Run/safe
+#guard both "sure" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
+#guard both "sure" "struct s { float x; double y; }; static struct s add(struct s a, struct s b) { a.x += b.x; a.y += b.y; return a; } int main(void) { struct s p = {1.5f, 2}; return add(p, p).y != 4 || add(p, add(p, p)).x > 5; }"
+#guard both "sure" "struct s { int a; int v[2]; unsigned b : 3; }; static struct s f(void) { struct s x = {1, {2, 3}, 4}; return x; } int main(void) { return f().v[1] + f().a + (int)f().b; }"
 
 -- a bit-field through a pointer or a subscript: both programs keep its address
 #guard both "sure" "struct s { unsigned a : 3; int b; }; static void f(struct s *p) { p->a = 1; p->a |= 2; p->a++; } int main(void) { struct s x = {0}; f(&x); return (int)x.a; }"
@@ -83,6 +88,24 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 -- part of an object is not sure
 #guard both "checked" "struct s { unsigned a : 9; }; struct t { struct s in[3]; }; static void f(struct t *p, int i) { p->in[i].a = 1; } int main(void) { struct t x = {{{0}}}; f(&x, 1); return 0; }"
 
+-- pointers that move: sure over an array that is a declared object (6.5.6p8), also where
+-- one leaves it; not over a member array, or the elements of a counted parameter
+#guard both "sure" "static int a[4]; int main(void) { int s = 0; for (int *p = a; p != a + 4; p++) s += *p; return s; }"
+#guard both "sure" "int main(void) { int a[4] = {1, 2, 3, 4}; int s = 0; for (const int *p = a + 4; p > a; ) s += *--p; return s; }"
+#guard both "sure" "static char b[9]; int main(void) { const char *s = \"abc\"; char *d = b; while ((*d++ = *s++)) ; return (int)(d - b); }"
+-- the check says what the condition around it says
+#guard both "sure" "int main(void) { int a[4]; int *p = a; int *e = a + 4; while (p < e) *p++ = 2; while (p < e || e > a) { e--; if (*e != 2) return 1; } return 0; }"
+#guard both "sure" "int main(void) { int a[4] = {1, 2, 3, 4}; int s = 0; for (const int *p = a; ; p++) if (*p > 9) break; return s; }"
+#guard both "sure" "static int a[4]; int main(void) { int *p = a; p--; return *p; }"
+#guard both "sure" "static int a[4]; int main(void) { int *p = a; for (int i = 0; i < 2; i++) p += 2; return p == a + 4; }"
+#guard both "checked" "struct s { int v[3]; int k; }; int main(void) { struct s x = {{1, 2, 3}, 4}; int s = 0; for (int *p = x.v; p < x.v + 3; p++) s += *p; return s; }"
+#guard both "checked" "static int f(const int *__counted_by(n) p, int n) { int s = 0; while (n--) s += *p++; return s; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }"
+
+-- the constant number of elements that every call passes: `static` and constant indices ask
+-- for no check of the index, others for one that is not known to be sure
+#guard both "checked" "static int f(const int *p, int i) { return p[i]; } int main(void) { int a[4] = {1, 2, 3, 4}; return f(a, 2); }"
+#guard both "checked" "static int f(const int p[static 4], int i) { return p[i]; } int main(void) { int a[4] = {1, 2, 3, 4}; return f(a, 2); }"
+
 -- in the profile, all of these
 #guard SafeTests.prof "int main(void) { int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; int i = 3; return m[0][i]; }" == "in"
 
@@ -99,6 +122,30 @@ def plain (src : String) : Program := match SafeTests.core src Target.rv64 false
 #guard !Guard.relProgram true DataModel.lp64 (plain "static int f(void) { return 1; } int main(void) { return f(); }") (plain "static int g(void) { return 1; } int main(void) { return g(); }")
 -- and a program without checks is itself
 #guard Guard.relProgram false DataModel.lp64 (plain "int x = 1; int main(void) { return x; }") (plain "int x = 1; int main(void) { return x; }")
+
+/-- Whether a check `1 / (c)` before `e` is sure (`Guard.sureOk`), for `int a[4]` and a pointer `p`
+to `int`; `use` if `e` is read or written through. -/
+def sureCheck (use : Bool) (c e : Expr) : Bool :=
+  Guard.sureOk DataModel.lp64 [] [("a", .array (.int .int) 4), ("p", .pointer {} (.int .int))] use c e
+
+def ptr : Expr := .load (.pointer {} (.int .int)) (.var "p")
+def plus (e : Expr) (n : Int) : Expr := .ptrAdd (.int .int) e (.intConst .long n)
+def step (n : Int) : Expr := .ptrAssignAdd (.int .int) true (.var "p") (.intConst .long n)
+
+-- `p < a + 4` before `*p` and `p++`, but not before `p`, or with another end
+#guard sureCheck true (.ptrCmp .lt ptr (plus (.decay (.var "a")) 4)) ptr
+#guard sureCheck false (.ptrCmp .lt ptr (plus (.decay (.var "a")) 4)) (step 1)
+#guard !sureCheck false (.ptrCmp .lt ptr (plus (.decay (.var "a")) 4)) ptr
+#guard !sureCheck false (.ptrCmp .lt ptr (plus (.decay (.var "a")) 3)) (step 1)
+#guard !sureCheck false (.ptrCmp .le ptr (plus (.decay (.var "a")) 4)) (step 1)
+-- `p + 1 < a + 4` before `p += 2`, but not before `p++`
+#guard sureCheck false (.ptrCmp .lt (plus ptr 1) (plus (.decay (.var "a")) 4)) (step 2)
+#guard !sureCheck false (.ptrCmp .lt (plus ptr 1) (plus (.decay (.var "a")) 4)) (step 1)
+-- `*p++` reads through the pointer before the step
+#guard !sureCheck true (.ptrCmp .lt (plus ptr 1) (plus (.decay (.var "a")) 4)) (step 1)
+-- `a < p` before `p--`
+#guard sureCheck false (.ptrCmp .lt (.decay (.var "a")) ptr) (step (-1))
+#guard !sureCheck false (.ptrCmp .lt (.decay (.var "a")) ptr) (step 1)
 
 /-! ## An address that is kept and not used
 

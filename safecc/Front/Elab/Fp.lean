@@ -160,22 +160,30 @@ def mapProgram (ty : CType → CType) (tag : String → String) (p : Program) : 
 left. -/
 def coreProgram (p : Program) : Program := mapProgram coreTy id p
 
+/-- The tag that the text of the functions has for the structure that holds a `long
+double` (`ldTag`). -/
+def qTag : String := "__safecc_ld"
+
+/-- The core program of the text of the functions: with `ldTag` for `qTag`. -/
+def helperProgram (p : Program) : Program :=
+  let tag (s : String) : String := if s = qTag then ldTag else s
+  mapProgram (tagTy tag) tag (coreProgram p)
+
 /-- The functions, in C, on the encodings as integers: the short name of
 each and its text. A function may call those before it. `U` is
-`unsigned long long` and `Q` is `long double`. The first ones work for
+`unsigned long long` and `Q` is the structure that holds a `long double` in the
+core program (`ldDef`), whose tag C cannot write (`helperProgram`). The first ones work for
 any format of at most 64 bits, given the bits of its fraction and of its
 exponent. Those for `long double` keep a significand in two words, the
-high one first, and reach the halves of an encoding through a pointer to
-`unsigned long long`, which is what the object holds in the core
-program.
+high one first.
 
-Those for `float` and `double` are in the safe profile
-(`safecc.Safe.check`), so `unpack` checks that its pointers are not null, as
-`Elab.nullGuard` does. `f2ic`, `f2uc`, `d2ic` and `d2uc` convert to an
-integer type as `f2i`, `f2u`, `d2i` and `d2u` do, but apply an operator
+They are in the safe profile (`safecc.Safe.check`), so a pointer is checked
+not to be null, as `Elab.nullGuard` does. `f2ic`, `f2uc`, `d2ic`, `d2uc`, `q2ic` and `q2uc`
+convert to an integer type as `f2i`, `f2u`, `d2i`, `d2u`, `q2i` and `q2u` do, but apply an operator
 where it is undefined, a division by zero (§6.5.5p5), if the type does not
 have the value, where the conversion is undefined (§6.3.1.4p1): `pos` and
-`neg` are the limits of the type (`limPos`, `limNeg`). -/
+`neg` are the limits of the type (`limPos`, `limNeg`); for `long double` `ph` is the high
+half of the first, whose low half is zero, and `nh` and `nl` are the halves of the second. -/
 def helpers : List (String × String) := [
   ("unpack", "static int __safecc_fp_unpack(U b, int mb, int eb, unsigned *neg, U *m, int *e) {\n\
        int emask = (1 << eb) - 1, bias = emask >> 1;\n\
@@ -347,27 +355,30 @@ def helpers : List (String × String) := [
   ("f2uc", "static U __safecc_fp_f2uc(unsigned a, unsigned pos, unsigned neg) { __safecc_fp_chk(__safecc_fp_in32(a, pos, neg)); return __safecc_fp_f2u(a); }"),
   ("d2ic", "static long long __safecc_fp_d2ic(U a, U pos, U neg) { __safecc_fp_chk(__safecc_fp_in64(a, pos, neg)); return __safecc_fp_d2i(a); }"),
   ("d2uc", "static U __safecc_fp_d2uc(U a, U pos, U neg) { __safecc_fp_chk(__safecc_fp_in64(a, pos, neg)); return __safecc_fp_d2u(a); }"),
-  ("mk128", "static Q __safecc_fp_mk128(U lo, U hi) { Q r; U *p = (U *)&r; p[0] = lo; p[1] = hi; return r; }"),
-  ("lo128", "static U __safecc_fp_lo128(Q a) { return *(U *)&a; }"),
-  ("hi128", "static U __safecc_fp_hi128(Q a) { return ((U *)&a)[1]; }"),
+  ("mk128", "static Q __safecc_fp_mk128(U lo, U hi) { Q r; r.lo = lo; r.hi = hi; return r; }"),
+  ("lo128", "static U __safecc_fp_lo128(Q a) { return a.lo; }"),
+  ("hi128", "static U __safecc_fp_hi128(Q a) { return a.hi; }"),
   ("unpackq", "static int __safecc_fp_unpackq(Q a, unsigned *neg, U *mh, U *ml, int *e) {\n\
        U lo = __safecc_fp_lo128(a), hi = __safecc_fp_hi128(a), fr = hi & 0xffffffffffffULL;\n\
        int ex = (int)(hi >> 48) & 0x7fff;\n\
-       *neg = (unsigned)(hi >> 63);\n\
-       *mh = fr; *ml = lo; *e = -16494;\n\
+       *(1 / (neg != 0), neg) = (unsigned)(hi >> 63);\n\
+       *(1 / (mh != 0), mh) = fr; *(1 / (ml != 0), ml) = lo; *(1 / (e != 0), e) = -16494;\n\
        if (ex == 0x7fff) return (fr | lo) ? 2 : 1;\n\
-       if (ex != 0) { *mh = fr | (1ULL << 48); *e = ex - 16495; }\n\
+       if (ex != 0) { *(1 / (mh != 0), mh) = fr | (1ULL << 48); *(1 / (e != 0), e) = ex - 16495; }\n\
        return 0;\n\
      }"),
   ("shlq", "static void __safecc_fp_shlq(U *h, U *l, int n) {\n\
-       if (n >= 64) { *h = *l << (n - 64); *l = 0; }\n\
-       else if (n > 0) { *h = (*h << n) | (*l >> (64 - n)); *l <<= n; }\n\
+       if (n >= 64) { *(1 / (h != 0), h) = *(1 / (l != 0), l) << (n - 64); *(1 / (l != 0), l) = 0; }\n\
+       else if (n > 0) { *(1 / (h != 0), h) = (*(1 / (h != 0), h) << n) | (*(1 / (l != 0), l) >> (64 - n)); *(1 / (l != 0), l) = *(1 / (l != 0), l) << n; }\n\
      }"),
   ("shrq", "static int __safecc_fp_shrq(U *h, U *l, int n) {\n\
        int st = 0;\n\
-       if (n >= 128) { st = (*h | *l) != 0; *h = 0; *l = 0; return st; }\n\
-       if (n >= 64) { st = *l != 0; *l = *h; *h = 0; n -= 64; }\n\
-       if (n > 0) { st |= (*l & ((1ULL << n) - 1)) != 0; *l = (*l >> n) | (*h << (64 - n)); *h >>= n; }\n\
+       if (n >= 128) { st = (*(1 / (h != 0), h) | *(1 / (l != 0), l)) != 0; *(1 / (h != 0), h) = 0; *(1 / (l != 0), l) = 0; return st; }\n\
+       if (n >= 64) { st = *(1 / (l != 0), l) != 0; *(1 / (l != 0), l) = *(1 / (h != 0), h); *(1 / (h != 0), h) = 0; n -= 64; }\n\
+       if (n > 0) {\n\
+         st |= (*(1 / (l != 0), l) & ((1ULL << n) - 1)) != 0;\n\
+         *(1 / (l != 0), l) = (*(1 / (l != 0), l) >> n) | (*(1 / (h != 0), h) << (64 - n)); *(1 / (h != 0), h) = *(1 / (h != 0), h) >> n;\n\
+       }\n\
        return st;\n\
      }"),
   ("lenq", "static int __safecc_fp_lenq(U h, U l) { return h ? 64 + __safecc_fp_len(h) : __safecc_fp_len(l); }"),
@@ -413,7 +424,7 @@ def helpers : List (String × String) := [
        U p0 = (a & 0xffffffffULL) * (b & 0xffffffffULL), p1 = (a & 0xffffffffULL) * (b >> 32);\n\
        U p2 = (a >> 32) * (b & 0xffffffffULL), p3 = (a >> 32) * (b >> 32);\n\
        U mid = (p0 >> 32) + (p1 & 0xffffffffULL) + (p2 & 0xffffffffULL);\n\
-       *hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);\n\
+       *(1 / (hi != 0), hi) = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);\n\
        return (p0 & 0xffffffffULL) | (mid << 32);\n\
      }"),
   ("mul128", "static Q __safecc_fp_mul128(Q a, Q b) {\n\
@@ -506,6 +517,13 @@ def helpers : List (String × String) := [
        return s ? 0 - ml : ml;\n\
      }"),
   ("q2i", "static long long __safecc_fp_q2i(Q a) { return (long long)__safecc_fp_q2u(a); }"),
+  ("in128", "static int __safecc_fp_in128(Q a, U ph, U nh, U nl) {\n\
+       U l = __safecc_fp_lo128(a), h = __safecc_fp_hi128(a), m = h & 0x7fffffffffffffffULL;\n\
+       if (h >> 63) return m < nh || (m == nh && l < nl);\n\
+       return m < ph;\n\
+     }"),
+  ("q2ic", "static long long __safecc_fp_q2ic(Q a, U ph, U nh, U nl) { __safecc_fp_chk(__safecc_fp_in128(a, ph, nh, nl)); return __safecc_fp_q2i(a); }"),
+  ("q2uc", "static U __safecc_fp_q2uc(Q a, U ph, U nh, U nl) { __safecc_fp_chk(__safecc_fp_in128(a, ph, nh, nl)); return __safecc_fp_q2u(a); }"),
   ("u2q", "static Q __safecc_fp_u2q(U v) { return __safecc_fp_roundq(0, 0, v, 0); }"),
   ("i2q", "static Q __safecc_fp_i2q(long long v) { return v < 0 ? __safecc_fp_roundq(1, 0, 0 - (U)v, 0) : __safecc_fp_roundq(0, 0, (U)v, 0); }")]
 
@@ -549,7 +567,7 @@ def closure (pre : String) (all : List (String × String)) (used : List String) 
 
 /-- The source text of the functions `used`. -/
 def source (used : List String) : String :=
-  "#define U unsigned long long\n#define Q long double\n" ++
+  "#define U unsigned long long\n#define Q struct " ++ qTag ++ "\nQ { _Alignas(16) U lo; U hi; };\n" ++
     "\n".intercalate ((closure pre helpers used).map (·.2)) ++ "\nint main(void) { return 0; }\n"
 
 /-! ## The values of the functions on constants -/

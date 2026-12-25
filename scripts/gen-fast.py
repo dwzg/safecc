@@ -31,23 +31,24 @@ EXPR = [
     ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget vput vasgn vupd qmap vaStartRun qmapM qbin qseq settled qstore "
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
-     "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPostP"),
+     "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
     ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
-    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy QRUN"),
+    ("Fun.lean", "byteAt lbitS"),
+    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [
     ("PEff.lean", "qval qvalN qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
-    ("LStmt.lean", "lundef lundefB linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores lleavesS linitS linitObjs"),
+    ("LStmt.lean", "lundef lundefB linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores lleafS lleavesS linitS linitObjs"),
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD lleavesS linitS").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD lleafS lleavesS linitS").split()
 
 # The functions that see the storage of the operations on floating types: they
 # take the fast one, `fstF`, after the identifiers in scope (`stored`).
 STORES = ("ptrConvRun castRun condArm lundefB lzeros lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
-          "fpPostStep fpPostBy " + " ".join(CALLS)).split()
+          "fpPostStep fpPostBy bfRhs qbfNewF qbfUpdF " + " ".join(CALLS)).split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"
 
