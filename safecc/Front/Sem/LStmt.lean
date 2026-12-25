@@ -3362,16 +3362,33 @@ def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
     | .int _, .expr _ => true
     | _, _ => false)
 
+/-- `linitIOk` for an object with static storage duration (§6.7.9p4): a leaf of a
+bit-field needs no object of the implementation (`lleafS`), and may be in an
+element of an array. -/
+def linitSOk (σ : PEnv) (t : CType) : Ast.Init → Bool
+  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
+  | .list items b =>
+    laggOk dm σ.tags lfuel t && (match t with
+      | .array .. | .composite .. => true
+      | _ => false) &&
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      let ls := lover dm σ.tags ls0
+      ls.any (·.pk.isNone) && lpkOk ls &&
+      (ls.all fun l => (match l.bf with
+        | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
+      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
+    | none => false
+
 /-- An initializer of an object with static storage duration of the
-fragment of the type `t`, of the structure and union types `E`: not an
-expression of structure or union type, which is no constant expression
-(§6.6p7, §6.7.9p4); a list for an object without bit-fields
-(`lnoBits`). -/
-def lstaticOk (E : TypeEnv) (t : CType) : Ast.Init → Bool
+fragment of the type `t`: not an expression of structure or union type, which is
+no constant expression (§6.6p7, §6.7.9p4). -/
+def lstaticOk (_ : TypeEnv) (t : CType) : Ast.Init → Bool
   | .expr _ => match t with
     | .composite .. => false
     | _ => true
-  | .list .. => lnoBits E Elab.fuel t
+  | .list .. => true
 
 /-- The identifiers `σ` in a block after a declaration of an object with
 static storage duration of the fragment (`lstatDecl`): its identifier,
@@ -3381,7 +3398,7 @@ lives during its whole execution (§6.2.4p3), the one of the name
 `Elab.statName` gives it, at its pointer (`PEnv.stats`), of the declared
 type, which its initializer completes (§6.7.9p22) and which is complete
 (§6.7p7). Its alignment specifiers ask for no less than its type needs
-(`lstatAl`, `alOk`, §6.7.5p4). The initializer is of the fragment (`linitIOk`, `lstaticOk`),
+(`lstatAl`, `alOk`, §6.7.5p4). The initializer is of the fragment (`linitSOk`, `lstaticOk`),
 with the identifier in scope in it, of the declared type (§6.2.1p7); it is
 not evaluated here (§5.1.2p1). -/
 def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
@@ -3390,7 +3407,7 @@ def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
     match σ1.stats (Elab.statName x σ1.ntag) with
     | some p =>
       if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
-          i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
+          i.all (linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           alOk dm σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) (lstatAl dm σ d) then
         some (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c p))
@@ -3403,7 +3420,7 @@ theorem lstatItem_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     ∃ σ2 x t c i p, lstatDecl dm σ d = some (σ2, x, t, c, i) ∧
       σ2.stats (Elab.statName x σ2.ntag) = some p ∧
       ldeclOk dm σ2 x (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) = true ∧
-      (∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true ∧
+      (∀ i', i = some i' → linitSOk dm (σ2.nextStat.bind x (.obj t c p)) (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true ∧
         lstaticOk σ2.tags (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true) ∧
       σ1 = σ2.nextStat.bind x (.obj (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p) := by
   unfold lstatItem at h

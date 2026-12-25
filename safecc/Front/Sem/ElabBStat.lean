@@ -40,7 +40,6 @@ theorem forIn_stInv {α β : Type} (P : Elab.St → Prop) {l : List α} {f : α 
 
 theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : Elab.St}
     {r : List InitItem × CType}
-    (hl : ∀ l ∈ leaves, l.bits = none)
     (hcons : ∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
       l.off = l'.off → l.ty = l'.ty → j = j')
     (h : staticItems t leaves used s = .ok (r, s')) :
@@ -51,11 +50,7 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
   obtain ⟨⟨rl, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨e1, e2, -⟩ := resolveUnions_ok hcons h1
   subst s1
-  have hl2 : ∀ l ∈ rl.1, l.bits = none := by
-    rw [e1]
-    intro l hm
-    exact hl l (List.mem_filter.1 hm).1
-  clear hl e1
+  clear e1
   simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h
   obtain ⟨⟨st1, s2⟩, h2, h⟩ := bind_ok.1 h
   have hP2 : ∃ refs, s2 = { s with refs := refs } := by
@@ -66,8 +61,17 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
     simp only [Elab.cval, get, getThe, MonadStateOf.get, StateT.get, bind, StateT.bind, pure,
       StateT.pure, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
     obtain ⟨-, rfl⟩ := hc
-    rw [hl2 l hl'] at h
-    dsimp only at h
+    rcases hb : l.bits with _ | ⟨bit, w⟩ <;> simp only [hb] at h
+    rotate_left
+    · generalize l.ty = ty at h
+      generalize bitCst s.dm s.ecs l cv = v at h
+      cases ty <;> rcases v with _ | v <;> simp only at h
+      all_goals first
+        | exact absurd h err_bind_ok
+        | (rcases hbl : bitLeaf s.dm l bit w v b.reverse with _ | its <;> simp only [hbl] at h
+           · exact absurd h err_bind_ok
+           · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+             exact ⟨refs, h.2.symm⟩)
     rcases hcst : l.cst s.dm s.ecs with _ | c <;> simp only [hcst] at h
     rotate_left
     · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -96,11 +100,6 @@ theorem staticItems_state {t : QType} {leaves : List Leaf} {used : Nat} {s s' : 
            simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
            exact ⟨_, h.2.symm⟩)
   obtain ⟨refs, rfl⟩ := hP2
-  obtain ⟨⟨st3, s3⟩, h3, h⟩ := bind_ok.1 h
-  have hs3 := forIn_stInv (fun S => S = { s with refs := refs }) (fun a _ b S r S' hS h => by
-    simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    rw [← h.2]; exact hS) _ _ _ _ rfl h3
-  subst hs3
   simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact ⟨refs, h.2.symm, by rw [← h.1]⟩
 
@@ -113,7 +112,7 @@ declared type `t` completed by the initializer, `T` (`ldim`,
 theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm) {s : Elab.St}
     (ha : PAgrees dm σ s ctx env) {t T : CType} {i0 : Ast.Init}
     (hT : ldim dm σ.ecs σ.tags σ.bits t (some (unbraceAt t i0)) = T)
-    (hot : objTy σ.tags T = true) (hio : linitIOk dm σ T (unbraceAt t i0) = true)
+    (hot : objTy σ.tags T = true) (hio : linitSOk dm σ T (unbraceAt t i0) = true)
     (hst : lstaticOk σ.tags T (unbraceAt t i0) = true)
     {items : List InitItem} {ty' : CType} {s' : Elab.St} {c : Qual}
     (h : staticInit { ty := t, const := c.const, volatile := c.volatile } i0 s = .ok ((items, ty'), s')) :
@@ -121,13 +120,13 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
   unfold staticInit at h
   simp only [bind, StateT.bind, Except.bind] at h
   obtain ⟨⟨⟨leaves, used⟩, s1⟩, h1, h⟩ := bind_ok.1 h
-  suffices hk : PKeeps s s1 ∧ (∀ l ∈ leaves, l.bits = none) ∧
+  suffices hk : PKeeps s s1 ∧
       (∀ l ∈ eover dm σ.tags leaves, ∀ l' ∈ eover dm σ.tags leaves, ∀ j j', l.pick = some j →
         l'.pick = some j' → l.off = l'.off → l.ty = l'.ty → j = j') ∧ completeArray t used = T by
     have h' := staticItems_eover h
     rw [(ha.keep hk.1).dm, (ha.keep hk.1).tenv] at h'
-    obtain ⟨refs, rfl, hty⟩ := staticItems_state (fun l hl => hk.2.1 l (eover_sub hl)) hk.2.2.1 h'
-    exact ⟨hty.trans hk.2.2.2, s1, refs, hk.1, rfl⟩
+    obtain ⟨refs, rfl, hty⟩ := staticItems_state hk.2.1 h'
+    exact ⟨hty.trans hk.2.2, s1, refs, hk.1, rfl⟩
   by_cases hsc : scalarTy t = true
   · have hTt : T = t := by
       rw [← hT]; exact ldim_ne _ (by intro e he; subst he; simp [scalarTy] at hsc)
@@ -137,7 +136,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
       rcases hu : unbrace i0 with e | ⟨items, b⟩
       · exact ⟨e, rfl⟩
       · rw [hu] at hio
-        cases T <;> simp [scalarTy, linitIOk] at hsc hio
+        cases T <;> simp [scalarTy, linitSOk] at hsc hio
     rw [he] at hio
     replace hio := (Bool.and_eq_true_iff.1 hio).1
     obtain ⟨n', v0, s2, v, s3, val, h2, h3, h4, hr⟩ := initObject_scalar _ hsc he h1
@@ -146,7 +145,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     obtain ⟨k1, -⟩ := elabStore_ok (r1 := fun _ => .error .unseq) (lv := .var "") hs hc
       (elabBelow hs hc (n' + 1)) ha
       hio hot (fun _ _ _ _ _ h => by cases h) (Nat.lt_succ_self n') h2 h3 h4
-    exact ⟨k1, by simp, (by
+    exact ⟨k1, (by
       intro l hl l' hl' j j' hj
       rw [List.mem_singleton.1 (eover_sub hl)] at hj; cases hj), by cases T <;> simp_all [scalarTy, completeArray]⟩
   · obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt t i0 = .list items b := by
@@ -163,7 +162,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
         · simp [lstaticOk] at hst
       · exact ⟨items, b, rfl⟩
     rw [hi] at hio hT
-    simp only [linitIOk, Bool.and_eq_true] at hio
+    simp only [linitSOk, Bool.and_eq_true] at hio
     obtain ⟨⟨hag, hagg⟩, hls⟩ := hio
     have hagg' : (∃ e len, T = .array e len) ∨ (∃ k tag, T = .composite k tag) := by
       revert hagg; cases T <;> simp
@@ -172,8 +171,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     · cases hls
     obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 hls).1).2 hi h1
     simp only [Bool.and_eq_true] at hls
-    rw [hi] at hst
-    exact ⟨hL.keeps hs hc (elabBelow hs hc _) ha, hL.noBits ((lobj_noBits lfuel).1 Elab.fuel _ _ _ _ _ (by decide) hst hsl),
+    exact ⟨hL.keeps hs hc (elabBelow hs hc _) ha,
       ((hL.over hs hc (elabBelow hs hc _) ha σ.tags).pickOk hls.1.1.1.2).1, hcT⟩
 
 /-- The first declaration of an object with static storage duration in
@@ -671,7 +669,7 @@ theorem statDecl_state (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : E
     {t T : CType} {c : Qual} {i : Option Ast.Init} {p : Pointer} {ib : Option String}
     (ha : PAgrees dm σ2 S ctx env) (hT : ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i = T)
     (hsp : σ2.stats (statName x σ2.ntag) = some p) (hot : objTy σ2.tags T = true)
-    (hio : ∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) T i' = true ∧
+    (hio : ∀ i', i = some i' → linitSOk dm (σ2.nextStat.bind x (.obj t c p)) T i' = true ∧
       lstaticOk σ2.tags T i' = true)
     (hno : S.objs.any (·.name == statName x S.tagCount) = false)
     (hnf : S.funSigs.any (·.name == statName x S.tagCount) = false)
@@ -842,7 +840,7 @@ theorem statDecl_stateA (hs : PSane dm) (hc : ctx.dm = dm) {σ2 : PEnv} {S s2 : 
     {t T : CType} {c : Qual} {i : Option Ast.Init} {p : Pointer} {ib : Option String} {a : Nat}
     (ha : PAgrees dm σ2 S ctx env) (hT : ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i = T)
     (hsp : σ2.stats (statName x σ2.ntag) = some p) (hot : objTy σ2.tags T = true)
-    (hio : ∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) T i' = true ∧
+    (hio : ∀ i', i = some i' → linitSOk dm (σ2.nextStat.bind x (.obj t c p)) T i' = true ∧
       lstaticOk σ2.tags T i' = true)
     (hno : S.objs.any (·.name == statName x S.tagCount) = false)
     (hnf : S.funSigs.any (·.name == statName x S.tagCount) = false)

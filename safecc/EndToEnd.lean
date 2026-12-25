@@ -57,7 +57,7 @@ theorem static_start_small {t : Target} {pf : Platform} {prog : Program} {ctx : 
     {E : TypeEnv} (hco : defineAll t.dataModel prog.composites [] = some E)
     (hpos : ∀ ci ∈ E, 0 < ci.size) (hnd : (prog.funs.map (·.name)).Nodup)
     (hob : ∀ o ∈ OS, TExt o.σ.tags E ∧ ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-      ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true)
+      ∀ i, o.init = some i → linitSOk t.dataModel o.σ o.ty i = true)
     (hond : (OS.map (·.name)).Nodup)
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) : Small t.dataModel ctx m := by
   have hgn : (prog.globals.map (·.name)).Nodup := by rw [hgr.names]; exact hond
@@ -115,7 +115,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
   · -- `int main(void)`
     obtain ⟨hond, hdisj⟩ := lunit_distinct hu
     have hob' : ∀ o ∈ os, TExt o.σ.tags E ∧ ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-        ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
+        ∀ i, o.init = some i → linitSOk t.dataModel o.σ o.ty i = true ∧
           lstaticOk o.σ.tags o.ty i = true :=
       fun o ho => ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩
     have hnd : (prog.funs.map (·.name)).Nodup := by
@@ -141,7 +141,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
       rw [hgl]; exact (hgr.append globalsR_argv).mono fun o ho => List.mem_append_left _ ho
     have hob' : ∀ o ∈ os ++ [argvObj], TExt o.σ.tags E ∧
         ldeclOk t.dataModel o.σ o.name o.ty = true ∧
-        ∀ i, o.init = some i → linitIOk t.dataModel o.σ o.ty i = true ∧
+        ∀ i, o.init = some i → linitSOk t.dataModel o.σ o.ty i = true ∧
           lstaticOk o.σ.tags o.ty i = true := fun o ho => by
       rcases List.mem_append.1 ho with ho | ho
       · exact ⟨hot o ho, (hob o ho).1, (hob o ho).2⟩

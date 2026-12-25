@@ -636,6 +636,21 @@ def linitF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → FMem → Except Err (S
       pure (m, { f with wr := (p, szOf dm σ.tags t) :: f.wr })
     | none => .ok (m, {})
 
+/-- `Sem.byteAt`, on an `FMem`. -/
+def byteAt (m : FMem) (p : Pointer) : Nat :=
+  match m.loadBytes p 1 1 with
+  | .ok [.byte v .empty] => v.toNat
+  | _ => 0
+
+/-- `Sem.lbitS`, on an `FMem`. -/
+def lbitS (p : Pointer) (path : List LStep) (bit w U : Nat) : Nat → FMem → Except Err FMem
+  | 0, m => .ok m
+  | n + 1, m => do
+    let m ← lbitS p path bit w U n m
+    let r1 := lat dm σ p (path ++ [.elem (.int .uchar) (bit / 8 + n)])
+    let (q, _, _) ← r1 m
+    lstore dm σ m (.int .uchar) r1 fun m => .ok (.int (bfByte bit w n U (byteAt m q.toPtr) : Nat), m, {})
+
 /-- `Sem.aggVal`, on an `FMem`. -/
 def aggVal (m : FMem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
   match v, t with
@@ -1224,12 +1239,21 @@ def lstores : List CType → List Pointer → List SV → FMem → Except UB FMe
     lstores ts ps vs m1
   | _, _, _, m => .ok m
 
+/-- `Sem.lleafS`, on an `FMem`. -/
+def lleafS (p : Pointer) (l : LLeaf) (m : FMem) : Except Err FMem :=
+  match l.pk, l.bf, l.ty with
+  | none, some (bit, w), .int k => do
+    let (v, m, _) ← qnum (lleafRun dm (σ.trAt dm l.ty l.e) (fstF.trAt dm σ l.ty l.e) (qty dm (σ.trAt dm l.ty l.e) l.e) l
+      (lval dm (σ.trAt dm l.ty l.e) (fstF.trAt dm σ l.ty l.e) callF l)) m
+    lbitS dm σ p l.path bit w ((bfBits w (dm.convert k v.toInt)) * 2 ^ (bit % 8)).toNat (bfCount bit w) m
+  | _, _, _ => lleaves dm (σ.trAt dm l.ty l.e) (fstF.trAt dm σ l.ty l.e) callF p [l] m
+
 /-- `Sem.lleavesS`, on an `FMem`. -/
 def lleavesS (p : Pointer) : List LLeaf → FMem → Except Err FMem
   | [], m => .ok m
   | l :: ls, m => do
     if l.pk.isNone && l.cv.isNone && trNone dm σ l.ty l.e then throw .room
-    let m ← lleaves dm (σ.trAt dm l.ty l.e) (fstF.trAt dm σ l.ty l.e) callF p [l] m
+    let m ← lleafS dm σ fstF callF p l m
     lleavesS p ls m
 
 /-- `Sem.linitS`, on an `FMem`. -/

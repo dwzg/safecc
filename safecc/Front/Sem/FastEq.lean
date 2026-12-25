@@ -1309,6 +1309,44 @@ theorem linitI_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) 
 theorem trAt_call (t : CType) (e : Ast.Expr) : (σ.trAt dm t e).call = σ.call := by
   unfold PEnv.trAt; split <;> rfl
 
+theorem byteAt_eq (m : FMem) (p : Pointer) : byteAt m p = Sem.byteAt m.mem p := by
+  unfold byteAt Sem.byteAt
+  rw [FMem.loadBytes_eq]
+  rcases m.mem.loadBytes p 1 1 with _ | _ | ⟨b, _ | ⟨_, _⟩⟩
+  · rfl
+  · rfl
+  · cases b with
+    | byte v q => cases q <;> rfl
+    | _ => rfl
+  · rfl
+
+theorem lbitS_eq (p : Pointer) (path : List LStep) (bit w U : Nat) : ∀ (n : Nat) (m : FMem),
+    (lbitS dm σ p path bit w U n m).map FMem.mem = Sem.lbitS dm σ p path bit w U n m.mem
+  | 0, _ => rfl
+  | n + 1, m => by
+    unfold lbitS Sem.lbitS
+    refine bindM (lbitS_eq p path bit w U n m) fun m1 => bindM (lat_eq p _ m1) fun ⟨q, _, _⟩ => ?_
+    refine lstore_eq m1 _ (lat_eq p _) fun m => ?_
+    show Except.ok _ = Except.ok _
+    rw [← byteAt_eq]
+
+theorem lleafS_eq (hc : CallsEq c σ.call) (p : Pointer) (l : LLeaf) (m : FMem) :
+    (lleafS dm σ fs c p l m).map FMem.mem = Sem.lleafS dm σ p l m.mem := by
+  have hc' : CallsEq c (σ.trAt dm l.ty l.e).call := by rw [trAt_call]; exact hc
+  have h1 := lleaves_eq (dm := dm) (fs := fs.trAt dm σ l.ty l.e) hc' p [l] m
+  have h2 := fun bit w U n => lbitS_eq (dm := dm) (σ := σ) p l.path bit w U n
+  have h3 := qnum_eq (lleafRun_eq (dm := dm) (σ := σ.trAt dm l.ty l.e) (fs := fs.trAt dm σ l.ty l.e) (qty dm (σ.trAt dm l.ty l.e) l.e) l
+    (lval_eq (dm := dm) (σ := σ.trAt dm l.ty l.e) (fs := fs.trAt dm σ l.ty l.e) hc' l)) m
+  unfold lleafS Sem.lleafS
+  rcases l.pk with _ | _
+  · rcases l.bf with _ | ⟨bit, w⟩
+    · exact h1
+    · generalize l.ty = t at h1 h3 ⊢
+      cases t with
+      | int k => exact bindM h3 fun ⟨v, m1, _⟩ => h2 _ _ _ _ m1
+      | _ => exact h1
+  · exact h1
+
 theorem lleavesS_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf) (m : FMem),
     (lleavesS dm σ fs c p ls m).map FMem.mem = Sem.lleavesS dm σ p ls m.mem
   | [], _ => rfl
@@ -1316,7 +1354,7 @@ theorem lleavesS_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLea
     unfold lleavesS Sem.lleavesS
     split
     · rfl
-    · exact bindM (lleaves_eq (by rw [trAt_call]; exact hc) p [l] m) fun m1 => lleavesS_eq hc p ls m1
+    · exact bindM (lleafS_eq hc p l m) fun m1 => lleavesS_eq hc p ls m1
 
 theorem linitS_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (i : Ast.Init) :
     (linitS dm σ fs c m t p i).map FMem.mem = Sem.linitS dm σ m.mem t p i := by
