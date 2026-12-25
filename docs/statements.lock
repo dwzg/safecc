@@ -382,6 +382,34 @@ type:
         safecc.Front.Derives (safecc.Front.Sym.n safecc.Front.NT.translationUnit)
           (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree
 
+## safecc.Front.PP.expandAll_sound
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 51154d117f3b9151b71eb9f0a84e62e52a47517e9bfb97e7bd2c290262965802
+type:
+    ∀ {env : safecc.Front.Env} {n : Nat} {ts out : List safecc.Front.Tok},
+      Eq (safecc.Front.expandAll env n ts) (Except.ok out) →
+        Exists fun (O : safecc.Front.PP.Text) =>
+          Exists fun (e : Bool) =>
+            And
+              (safecc.Front.PP.Repl safecc.Front.PP.Choices.safecc (safecc.Front.PP.ctx env) List.nil
+                (safecc.Front.PP.text ts) O)
+              (And (Eq (safecc.Front.PP.flag Bool.false O) { fst := List.map safecc.Front.PP.ft out, snd := e })
+                (∀ (O' : safecc.Front.PP.Text),
+                  safecc.Front.PP.Repl safecc.Front.PP.Choices.safecc (safecc.Front.PP.ctx env) List.nil
+                      (safecc.Front.PP.text ts) O' →
+                    Eq O' O))
+
+## safecc.Front.PP.repl_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: c61554b87bf97b2c6c81262d3f95f8ae27812a4218291a89e85aa315456eefb2
+type:
+    ∀ {χ : safecc.Front.PP.Choices} {Γ : safecc.Front.PP.Ctx} {A : List String} {ts o o' : safecc.Front.PP.Text},
+      safecc.Front.PP.Repl χ Γ A ts o → safecc.Front.PP.Repl χ Γ A ts o' → Eq o o'
+
 ## safecc.Front.Sem.evalR_sound
 kind: theorem
 universes: []

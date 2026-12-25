@@ -46,8 +46,10 @@ Translation phases 1 to 7: the lexer, the preprocessor and the parser &
   The end-to-end theorem starts from the syntax tree. The lexer is proved
   against its own specification of §6.4 (\lean{lex_sound}) and the
   parser against the grammar of Annex A.2 (\lean{parse_sound}), but
-  neither is composed with the theorem; the preprocessor is unproved, and
-  tests found faults in it (\cref{sec:notfound}).
+  neither is composed with the theorem. Of the preprocessor, macro replacement
+  is proved against a specification of §6.10.3
+  (\lean{expandAll_sound}). Its directives, \texttt{\#if}, line numbers and
+  headers are not proved, and tests found faults in it (\cref{sec:notfound}).
   Differential tests against GCC and clang.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move
