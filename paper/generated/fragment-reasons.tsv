@@ -15,6 +15,7 @@ tests/Run/bit_bases.c	inside	inside	0
 tests/Run/bit_float.c	inside	inside	0	
 tests/Run/bit_once.c	inside	inside	0	
 tests/Run/bit_places.c	inside	inside	0	
+tests/Run/bit_promote.c	lunit	expr:generic	34	condition: _Generic(…)
 tests/Run/bit_wide.c	inside	inside	0	
 tests/Run/bitfields_wide.c	lunit	init:list	60	lc : struct c[2]
 tests/Run/bitfields.c	lunit	init:list	60	lc : struct c[2]
