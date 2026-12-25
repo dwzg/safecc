@@ -40,7 +40,7 @@ the tree lie translation phases 1 to 7 (§5.1.1.2p1):
 | 3 | `lex` | `lex_sound`: the items are a decomposition by the rules of §6.4 (`Lexes`) |
 | 4 | `preprocess` | `preprocess_sound`: the tokens are those of `Phase4` |
 | 5, 6, 7 | `tokens` | nothing; a transcription of §6.4 and §6.4.5p5 |
-| 7 | `parse` | `parse_sound`: the tree is a derivation in the grammar of Annex A.2 |
+| 7 | `parse` | `parse_sound`: the tree is the derivation in the grammar of Annex A.2 that the standard means (`15-tokens-and-names.md`) |
 
 Before this work a fault in phase 4 changed the program that the theorems are about,
 and nothing in them showed it. The aim was a relation `Phase4` between a file and
@@ -304,9 +304,8 @@ Two things need care.
   error, or the path of the next file it needs. The driver calls it again with
   that file. Then the function that runs is the one that is proved.
 * *Phases 5 to 7.* `tokens` is its own specification: a table of keywords and
-  the reading of constants. The derivation does not say which identifiers are
-  typedef names; `parse_sound` leaves that to the parser. Both are smaller
-  gaps than phase 4, and stay on the list.
+  the reading of constants. `15-tokens-and-names.md` has the design of a
+  specification.
 
 ## What a wrong specification could hide
 

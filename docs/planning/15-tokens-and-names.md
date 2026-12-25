@@ -2,9 +2,11 @@
 
 Design of two specifications that close the gap between phase 4 (`14-preprocessor.md`) and the
 elaborator: phases 5 to 7 (`tokens`), and which derivation of the grammar is the right one where the
-grammar of Annex A.2 gives more than one. Status: designed, nothing proved.
+grammar of Annex A.2 gives more than one. Status: of the second, the relation, its checker and theorem
+(1) are done (`safecc/Front/Scoping.lean`, `ScopeCheck.lean`, `parse_sound`); open are theorem (2) and
+all of the first.
 
-The second comes first. The prototype of its checker found programs that get another meaning without
+The second came first: the prototype of its checker found programs that got another meaning without
 a message ("What the prototype found"); no fault is known in `tokens`.
 
 ## 1. Which derivation is the right one
@@ -33,7 +35,7 @@ spaces of their own (§6.2.3p1) and do not occur in it. `Right ts t` is
 | `parameter-type-list`, `compound-statement` | a scope | 6.2.1p4, 6.8.2p2 |
 | selection and iteration statements, and each substatement | a scope | 6.8.4p3, 6.8.5p5 |
 | `function-definition` | declares its name; the scope of the parameter list next to the name, with all that is declared in the list, goes on in the body, and the rest of the declarator is outside | 6.2.1p4 |
-| lists of specifiers | a type specifier, and a typedef name only as the only one | 6.7.2p2 |
+| lists of specifiers | a type specifier, and a typedef name or an atomic type specifier only as the only one | 6.7.2p2 |
 | `parameter-declaration` with a name | the name is not a typedef name in `Γ` that stands directly behind a `(` | 6.7.6.3p11 |
 | `if (c) s else e` | `s` does not end in an `if` without `else` | 6.8.4.1p3 |
 | every other node | its children, from left to right | |
@@ -48,7 +50,8 @@ Four readings, to be stated in the doc of the definition:
 * **An enumeration constant in an expression** is `primary-expression: identifier`, and not
   `constant: enumeration-constant`. The grammar has both for each such use. The syntax tree has one
   form for the two, and the elaborator looks the name up, so the choice has no influence on the meaning.
-* **`_Atomic (`** (§6.7.2.4p4): the parser rejects it, so nothing is said about it.
+* **`_Atomic (`** begins a type specifier (§6.7.2.4p4). For `int _Atomic (x);`, where §6.7.2p2 excludes that,
+  `Scoped` leaves the reading with a qualifier. The parser rejects both.
 * **An identifier that is not declared** is not a typedef name. The elaborator rejects it (§6.5.1p2).
 
 ### The theorems
@@ -59,7 +62,7 @@ Four readings, to be stated in the doc of the definition:
 
 (1) by a checker, as `Tree.check` does it for `Derives`: `parse` walks the tree once and
 fails if a rule is violated, and the checker is proved sound for the relation. The cost is one more
-linear walk. A fault of the parser is then a message and not another meaning.
+walk, 0.4 s of 14 s of `parse` on a file of 99,000 lines with 11,000 functions. A fault of the parser is then a message and not another meaning.
 The checker must not be the first to see an *invalid* program, so the parser gets messages for three
 cases that it leaves to the elaborator or misses: a list without a type specifier (`const x;`), a type
 specifier after a typedef name (`T unsigned x;`), and a typedef name in an identifier list that is not
@@ -103,24 +106,27 @@ and misread 40 by the checker; now it misreads and rejects none.
 
 ### Goals, mutants, comparison
 
-Goals from the standard's examples: §6.7.8p6 (`unsigned t:4; const t:5; plain r:5;`, `t f(t (t));`,
+`safecc_tests/Scopes.lean`. Goals from the standard's examples: §6.7.8p6 (`unsigned t:4; const t:5; plain r:5;`, `t f(t (t));`,
 `long t;`), §6.2.1p7, §6.7.6.3p11, §6.8.4.1p3. For each rule of the table one
 program that obeys it and one derivation that `Derives` allows and `Scoped` does not. Mutants: each rule
 dropped, a declaration before its initializer against after it, the scope of the parameters not kept in the body.
-Comparison with gcc: the programs of the generator above, which add up what each name means (`sizeof`, the
-value of a constant), as one more suite of `scripts/difftest-random.sh`. It needs the elaborator corrected.
+Comparison with gcc: `tests/Random/gen_scopes.py`, whose programs add up what each name means (`sizeof`, the
+value of a constant). It becomes a suite of `scripts/difftest-random.sh` when the elaborator is corrected: of
+200 programs, the compiler before all corrections gave 6 the value of clang.
 
 ### Estimate
 
 | Part | Lines |
 |---|---|
-| relation and its doc | 200 |
-| checker, its soundness, `parse`, the three messages | 350 |
-| goals, mutants, generator | 300 |
-| uniqueness | 1800 to 2500 |
+| relation and its doc | 310 (done) |
+| checker, its soundness, `parse`, the three messages | 420 (done) |
+| what holds behind a tree is unique | 150 (done) |
+| goals, mutants, generator | 960 (done) |
+| uniqueness of the tree | 1800 to 2500 |
 
-The first three rows are a step of their own, and the one that protects programs. The uniqueness is most of the
-work and shows that no rule is missing.
+The first four rows are a step of their own, and the one that protects programs. The uniqueness is most of the
+work and shows that no rule is missing. Thinking it through has shown one already: `int _Atomic (T);` had two
+derivations until the rule for §6.7.2p2 named atomic type specifiers.
 
 ## 2. Phases 5 to 7
 

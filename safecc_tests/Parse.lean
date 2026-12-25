@@ -8,8 +8,9 @@ The parser (`safecc.Front.parse`) on small translation units: the
 derivations it finds, shown without their chain productions
 (`Tree.render`); how typedef names are told from other identifiers
 (C17 §6.7.8p3, §6.7.2p2, §6.7.6.3p11, §6.2.1); and the syntax errors it
-reports. Every accepted input here has passed the check of
-`safecc.Front.parse`, so its tree is a derivation of its tokens.
+reports. Every accepted input here has passed the checks of
+`safecc.Front.parse`, so its tree is a derivation of its tokens, the one that
+the standard means (`safecc_tests/Scopes.lean` has goals for the rules).
 `scripts/difftest-run.sh` parses `tests/Parse` and the corpus.
 
 The grammar table is checked for what a slip of the pen would break: every
@@ -313,6 +314,16 @@ def usedBy (x : NT) : List NT :=
 -- and members and tags each (§6.2.3p1)
 #guard ok "typedef int T; struct T { T T; unsigned U; } s; T x; int f(void) { T y = s.T; return y; }"
 #guard ok "typedef int T; void f(void) { struct { T T; } s = { .T = 1 }; T: s.T = 2; T x; goto T; }"
+-- one type specifier at least, and none beside a typedef name (§6.7.2p2)
+#guard !ok "const x;"
+#guard !ok "static f(void) { return 0; }"
+#guard !ok "int f(const x);"
+#guard !ok "struct s { const : 3; };"
+#guard !ok "typedef int T; T unsigned x;"
+#guard !ok "typedef int T; T struct s x;"
+#guard ok "typedef int T; T const static x; unsigned const long y;"
+-- no typedef name in an identifier list (§6.9.1p6)
+#guard !ok "typedef int T; int f(a, T) int a, T; { return a; }"
 -- the examples of §6.7.8p6
 #guard ok "typedef signed int t; typedef int plain; struct tag { unsigned t:4; const t:5; plain r:5; }; \
   void g(void) { t f(t (t)); long t; t = 1; }"
@@ -361,6 +372,6 @@ def usedBy (x : NT) : List NT :=
 open Ast in
 /-- What `parse_sound` says of a result: its tree derives the tokens. -/
 example (ts : List LTok) (tu : TransUnit) (h : parse ts = .ok tu) :
-    Derives (.n .translationUnit) (ts.map (·.tok)) (TransUnit.tree tu) := parse_sound h
+    Scoping.Right (ts.map (·.tok)) (TransUnit.tree tu) := parse_sound h
 
 end ParseTests

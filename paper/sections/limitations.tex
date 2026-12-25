@@ -36,8 +36,8 @@ and the limits found while writing this paper.
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
 \item A few operations on floating types (item~2, \cref{sec:fp}).
-\item Translation phases 5 to 7 before the parser, the choice between an
-  identifier and a typedef name, and that the preprocessor rejects only what has no
+\item Translation phases 5 to 7 before the parser, that a program has only one derivation
+  by the rules for typedef names, and that the preprocessor rejects only what has no
   meaning (its results are proved).
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
   lowering with run-time checks,
