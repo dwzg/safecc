@@ -320,6 +320,28 @@ theorem compile_passes {t : safecc.Target} {prog : Program} {ly : Layout} {o : C
   obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
   exact ⟨ap, kp, gp, fp, hsup, habi, hstk, hagg, hfr, hl, hf, rfl, hfb, hbuf, hfit, htb, rfl⟩
 
+/-- The layout of a compiled program is at multiples of 16
+(`Layout.Aligned`). -/
+theorem compile_aligned {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (hc : compile t prog ly = .ok o) :
+    o.top % 16 = 0 ∧ o.FB % 16 = 0 ∧ o.pf.frameRoom % 16 = 0 := by
+  unfold compile compileCfg at hc
+  split at hc <;> try cases hc
+  rename_i hly
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  simp only at hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  split at hc <;> try cases hc
+  exact ⟨(Decidable.not_not.1 hly).1, Nat.mul_mod_left _ _, (Decidable.not_not.1 hly).2⟩
+
 /-- As `compileCfg_platform`, for `compile`. -/
 theorem compile_platform {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
     (hc : compile t prog ly = .ok o) :

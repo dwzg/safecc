@@ -8,9 +8,10 @@ The run theorem (`frun_agree`) assumes that safecc's code is where the
 model can fetch it (`CodeOk`) and that safecc's memory is memory of the
 model (`MemOk`). This file derives both from the two memory maps:
 - the model's: its PMA regions, of which a range `[lo, hi)` is main
-  memory (`MainAt`: readable, writable, executable, and permitting
-  misaligned loads and stores). `MainAt.head` and `MainAt.cons` find the
-  range in a list of regions;
+  memory (`MainAt`: readable, writable and executable). `MainAt.head` and
+  `MainAt.cons` find the range in a list of regions. Whether it permits
+  misaligned loads and stores (`MisalignedAt`) matters only for a machine
+  of safecc that performs them;
 - safecc's: every address outside `[lo, hi)` is vacant, the code is inside
   it, and the platform has no device regions, or its device is the CLINT
   and the model may read and write the CLINT's registers (`DevicesOk`,
@@ -31,12 +32,19 @@ variable {c0 : Clint}
 
 /-- `[lo, hi)` is main memory of the model: an access of 1, 2, 4 or 8
 bytes inside it matches a region of `R` that is readable, writable and
-executable and permits misaligned loads and stores. -/
+executable. -/
 def MainAt (R : List PMA_Region) (lo hi : Nat) : Prop :=
   ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → lo ≤ a → a + n ≤ hi →
     ∃ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) n = some reg ∧
       reg.attributes.readable = true ∧ reg.attributes.writable = true ∧
-      reg.attributes.executable = true ∧ reg.attributes.misaligned_exceptions.load_store = none
+      reg.attributes.executable = true
+
+/-- The regions of `R` in `[lo, hi)` permit misaligned loads and stores: they
+raise no exception for one. -/
+def MisalignedAt (R : List PMA_Region) (lo hi : Nat) : Prop :=
+  ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → lo ≤ a → a + n ≤ hi →
+    ∀ reg, matching_pma_region R (.Physaddr (pbits% (BitVec.ofNat XLEN a))) n = some reg →
+      reg.attributes.misaligned_exceptions.load_store = none
 
 /-- The region an access matches: the first that contains it. -/
 theorem matching_cons (r : PMA_Region) (R : List PMA_Region) (x : BitVec XLEN) (n : Nat) :
@@ -76,17 +84,16 @@ theorem range_subset_out {x w b sz : BitVec 64} (h1 : b.toNat + sz.toNat ≤ x.t
     BitVec.toNat_sub, BitVec.toNat_add, Bool.and_eq_true, decide_eq_true_eq]
   omega
 
-/-- A region that is readable, writable and executable and permits
-misaligned loads and stores is main memory, when it is the first. -/
+/-- A region that is readable, writable and executable is main memory, when
+it is the first. -/
 theorem MainAt.head {r : PMA_Region} (R : List PMA_Region)
     (hend : r.base.toNat + r.size.toNat ≤ 2 ^ XLEN)
     (hr : r.attributes.readable = true) (hw : r.attributes.writable = true)
-    (hx : r.attributes.executable = true)
-    (hm : r.attributes.misaligned_exceptions.load_store = none) :
+    (hx : r.attributes.executable = true) :
     MainAt (r :: R) r.base.toNat (r.base.toNat + r.size.toNat) := by
   intro a n hn hlo hhi
   have ha := pma_addr_toNat (a := a) (by omega)
-  refine ⟨r, ?_, hr, hw, hx, hm⟩
+  refine ⟨r, ?_, hr, hw, hx⟩
   rw [matching_cons, range_subset_in (by rw [ha]; exact hlo)
     (by rw [ha, to_bits_width hn]; exact hhi) (by omega)]
   rfl
@@ -174,12 +181,14 @@ theorem DevicesOk.input {pf : safecc.C.Platform} {R : List PMA_Region} (h : Devi
 
 /-- safecc's memory is memory of the model, when every address outside the
 model's main memory `[lo, hi)` is vacant and safecc's device regions are
-devices of the model (`DevicesAt`). -/
+devices of the model (`DevicesAt`). Where safecc's machine does not check
+the alignment, that memory has to permit misaligned accesses. -/
 theorem memOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : Nat}
     (hmain : MainAt R lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ XLEN)
     (hdev : DevicesAt cfg.platform R)
-    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true) : MemOk cfg R := by
-  intro a n hn hv
+    (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
+    (hmis : cfg.aligned = false → MisalignedAt R lo hi) : MemOk cfg R := by
+  intro a n hn hma hv
   cases hd : safecc.C.Interp.inDevice cfg.platform a n with
   | true =>
     cases hdev with
@@ -196,7 +205,12 @@ theorem memOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : Na
         exact hv k hk (hvac (a + k) (by omega))
     have h0 := hin 0 (by omega)
     have h1 := hin (n - 1) (by omega)
-    obtain ⟨reg, hreg, hr, hw, -, hm⟩ := hmain a n hn (by omega) (by omega)
+    obtain ⟨reg, hreg, hr, hw, -⟩ := hmain a n hn (by omega) (by omega)
+    have hm : a % n = 0 ∨ reg.attributes.misaligned_exceptions.load_store = none := by
+      simp only [safecc.Rv.misaligned, Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hma
+      rcases hma with h | h
+      · exact .inr (hmis h a n hn (by omega) (by omega) reg hreg)
+      · exact .inl h
     exact ⟨.inl ⟨hd, ⟨reg, hreg, hr, hm⟩, by omega, by omega⟩, .inl ⟨hd, ⟨reg, hreg, hw, hm⟩, by omega, by omega⟩⟩
 
 /-- safecc's code is where the model can fetch it, when it is inside the
@@ -206,7 +220,7 @@ theorem codeOk_of_main {cfg : safecc.Rv.Config} {R : List PMA_Region} {lo hi : N
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi) : CodeOk cfg R := by
   intro a ha hr
   obtain ⟨h1, h2⟩ := hrom a ha hr
-  obtain ⟨reg, hreg, -, -, hx, -⟩ := hmain a 4 (by omega) h1 h2
+  obtain ⟨reg, hreg, -, -, hx⟩ := hmain a 4 (by omega) h1 h2
   exact ⟨by omega, reg, hreg, hx⟩
 
 /-- **A run agrees, from the memory maps.** `frun_agree` with its
@@ -214,17 +228,19 @@ assumptions on the code and on the loads and stores of the run replaced by
 assumptions on the two memory maps: `[lo, hi)` is main memory of the model,
 above its devices; in safecc's machine every address outside it is vacant,
 the code is inside it, and the devices are devices of the model
-(`DevicesOk`: none, or the CLINT). -/
+(`DevicesOk`: none, or the CLINT); and safecc's machine faults on misaligned
+accesses, or that memory permits them. -/
 theorem frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {lo hi : Nat} (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hag : AgreeDev c0 s σ) (hc : MConfig σ)
     (hmain : MainAt (σ.read .pma_regions) lo hi) (hlo : 201326624 ≤ lo) (hhi : hi ≤ 2 ^ XLEN)
     (hdev : DevicesOk c0 cfg.platform (σ.read .pma_regions))
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
+    (hmis : cfg.aligned = false → MisalignedAt (σ.read .pma_regions) lo hi)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
     ∃ σ', sailRun cfg.halt n σ = .ok σ' ∧ AgreeDev c0 s' σ' ∧ MConfig σ' := by
   obtain ⟨σ', h, hag', hc', -⟩ := frun_agree hX _ (codeOk_of_main hmain hlo hrom) n hag hc rfl
-    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev.at_ hvac) hdev.input n s) hrun
+    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev.at_ hvac hmis) hdev.input n s) hrun
   exact ⟨σ', h, hag', hc'⟩
 
 end SailBridge

@@ -120,7 +120,7 @@ theorem exit_code_trap (i0 no0 : Nat) (σ0 : SState) {k i no lo hi : Nat}
     rw [BitVec.toNat_ofNat, hag.pc, Nat.mod_eq_of_lt]
     rw [← hag.pc]; exact (σ.read .PC).isLt
   -- the first instruction
-  obtain ⟨reg, hpma, -, -, hx, -⟩ := hmain s.pc 4 (by omega) hpc (by omega)
+  obtain ⟨reg, hpma, -, -, hx⟩ := hmain s.pc 4 (by omega) hpc (by omega)
   obtain ⟨σ1, hstep, hag1, hc1, hR1, es, hes, hcl⟩ := try_step_agree hX no hag hc hd hs
     (by rw [hPC hag]; exact hpma) hx (by omega) trivial
   have hw1 : ClintWrites (clintOf σ) [] (clintOf σ1) := by
@@ -141,7 +141,7 @@ theorem exit_code_trap (i0 no0 : Nat) (σ0 : SState) {k i no lo hi : Nat}
       rw [hpc1]; simp only [safecc.Rv.State.read, hmem1]
     rw [e, hcall]
     exact safecc.Rv.decode_instr_bytes (by decide) rfl
-  obtain ⟨reg2, hpma2, -, -, hx2, -⟩ := hmain (s.pc + 4) 4 (by omega) (by omega) (by omega)
+  obtain ⟨reg2, hpma2, -, -, hx2⟩ := hmain (s.pc + 4) 4 (by omega) (by omega) (by omega)
   obtain ⟨σ2, hstep2, hen, hregs2, -, hepc⟩ := try_step_ecall no hag1' hc1' hd2 (by rw [hpc1]; omega)
     (by rw [hR1', hPC hag1', hpc1]; exact hpma2) hx2 (by rw [hpc1]; omega)
   rw [← run_try_step_wait no σ1' hc1' true] at hstep2
@@ -184,7 +184,7 @@ CLINT hold what the program's accesses to devices leave (`ClintWrites`). -/
 theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {lo hi H sb : Nat} {f : List UInt8}
+    {p' : Pointer} {c : Emit.Linked} {τ : Bool} {lo hi H sb : Nat} {f : List UInt8}
     {img : safecc.Rv.Elf.Image} {σ : SState} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -193,6 +193,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
     -- the target of this width; no devices, or the CLINT
@@ -204,6 +205,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
     (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
+    (hmis : τ = false → MisalignedAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
     (hentry : (σ.read .pc_reset_address).toNat = img.entry)
@@ -212,11 +214,11 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t m' top FB p'.addr
       let V := outside (max 4096 pf.floor) (c.TB + 4 * c.text.length)
-      let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
+      let L := safecc.Rv.flts ((c.startCfg t (ctx'.withInput I) is V).withAligned τ)
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
-        safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
-        safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
+        safecc.Rv.frun ((c.startCfg t (ctx'.withInput I) is V).withAligned τ) n (ofSail σ) = .ok s' ∧
+        safecc.Rv.trun ((c.startCfg t ctx' is V).withAligned τ) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
         sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
         σ'.read .pma_regions = σ.read .pma_regions ∧
         ClintWrites (clintOf σ) s'.events.reverse (clintOf σ')) ∧
@@ -232,7 +234,7 @@ theorem compiled_elf_exit {t : Target} {prog : Program} {prog' : Sel.Program}
         ∃ k i no σ', sailAt 0 0 σ1 k = some (i, no, σ') ∧ ExitCall σ' (H + 4) v ∧
           ClintWrites (clintOf σ) (deviceEvents pf tr0) (clintOf σ')) := by
   obtain ⟨σ1, I, hr, hn, hsf, hterm, hdiv, hobs⟩ := compiled_elf_clock ht hsup habi hstk hagg hfr hl
-    hpf hfb hbuf hfit htb h hsafe hxl hdevs hf hsb himg hlo hent htext hhi' hmain hcr hp hentry hld
+    hpf hfb hbuf hfit htb hal h hsafe hxl hdevs hf hsb himg hlo hent htext hhi' hmain hmis hcr hp hentry hld
   refine ⟨σ1, I, hr, hn, hsf, hterm, hdiv, hobs, fun v tr0 hT => ?_⟩
   -- the machine halts, where `main` returns to
   obtain ⟨n, s', hrun, hfin, htr⟩ := (hterm v _).2 ⟨tr0, hT, rfl⟩

@@ -355,7 +355,7 @@ theorem toRv_start_correct {A : LTS} {a : A.S}
     {t : safecc.Target} {cp : Cfg.Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx Cfg.Graph} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} {is : List Rv.Instr}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {τ : Bool} {H : Nat} {is : List Rv.Instr}
     (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (cp) = true)
     (habi : toAbi t cp = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -366,6 +366,7 @@ theorem toRv_start_correct {A : LTS} {a : A.S}
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hvac : ∀ a, H - 4 * is.length ≤ a → a < H → V a = true)
@@ -374,7 +375,7 @@ theorem toRv_start_correct {A : LTS} {a : A.S}
     {s : Rv.State} (hpc : s.pc = H - 4 * is.length) (hev : s.events = [])
     (hmem : ∀ a, V a = false → s.mem a = (Emit.initState m' c top FB p'.addr).mem a)
     (hcode : Rv.Loaded (c.startCfg t ctx' is V) s) :
-    let L := Rv.flts (c.startCfg t ctx' is V)
+    let L := Rv.flts ((c.startCfg t ctx' is V).withAligned τ)
     L.Safe s ∧
     (∀ v tr, L.Terminates s v tr ↔
       ∃ tr0, A.Terminates a v tr0 ∧
@@ -384,11 +385,8 @@ theorem toRv_start_correct {A : LTS} {a : A.S}
       ∃ tr0, A.Observes a tr0 ∧
         tr <+: deviceEvents pf tr0) :=
   toRv_of ht hsup habi hstk hagg hfr hl hpf hfb hfit h hfront _ _ fun _ e hs =>
-by
-    have := EmitProof.start_correct (τ := false) ht hl hbuf hfit hdev htb hram (fun h => by cases h)
-      his hlen hval hvac (e ▸ hs) hpc hev hmem (by rw [EmitProof.startCfg_lax]; exact hcode)
-    rw [EmitProof.startCfg_lax] at this
-    exact e ▸ this
+e ▸ EmitProof.start_correct ht hl hbuf hfit hdev htb hram hal his hlen hval hvac (e ▸ hs) hpc hev
+      hmem fun a i hc => hcode a i hc
 
 /-- `Pipeline.toRv_elf_correct` for the graphs of any front (`Front`). -/
 theorem toRv_elf_correct {A : LTS} {a : A.S}
@@ -424,8 +422,9 @@ theorem toRv_elf_correct {A : LTS} {a : A.S}
   rw [hp] at hp'
   cases hp'
   obtain ⟨hlen, hval, hvac, hpc, hmem, hcode⟩ := EmitProof.elf_state hl hbuf htb hi hlo hV hs
-  exact toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram rfl hlen
-    hval hvac h hfront hpc hs.events hmem hcode
+  have := toRv_start_correct (τ := false) ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb
+    hram (fun h => by cases h) rfl hlen hval hvac h hfront hpc hs.events hmem hcode
+  rwa [EmitProof.startCfg_lax] at this
 
 /-- `Pipeline.toRv_elf_exit_correct` for the graphs of any front (`Front`), and,
 with `τ`, for the machine that faults when the address of a load or store is
