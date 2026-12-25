@@ -478,7 +478,8 @@ replaced by assumptions on the two memory maps, as in `frun_agree_main`:
 `[lo, hi)` is main memory of the model, above its devices; in safecc's
 machine every address outside it is vacant, the code is inside it, and
 the devices are devices of the model (`DevicesOk`: none, or the
-CLINT). -/
+CLINT); and safecc's machine faults on misaligned accesses, or that memory
+permits them. -/
 theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {lo hi : Nat} (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} (hcr : ReservationIdle) (hp : PreReset σ)
     (hregs : RegsAgree s σ) (hpc : (σ.read .pc_reset_address).toNat = s.pc)
@@ -488,9 +489,10 @@ theorem reset_frun_agree_main {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {l
     (hdev : DevicesOk c0 cfg.platform (σ.read .pma_regions))
     (hvac : ∀ a, a < lo ∨ hi ≤ a → cfg.vacant a = true)
     (hrom : ∀ a, a % 4 = 0 → cfg.rom a = true → lo ≤ a ∧ a + 4 ≤ hi)
+    (hmis : cfg.aligned = false → MisalignedAt (σ.read .pma_regions) lo hi)
     (hrun : safecc.Rv.frun cfg n s = .ok s') :
     ∃ σ1 σ', run (reset ()) σ = .ok ((), σ1) ∧ sailRun cfg.halt n σ1 = .ok σ' ∧ AgreeDev c0 s' σ' ∧ MConfig σ' :=
   reset_frun_agree hX n hcr hp hregs hpc hmem hcl (codeOk_of_main hmain hlo hrom)
-    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev.at_ hvac) hdev.input n s) hrun
+    (RunOk.of_memOk hX (memOk_of_main hmain hlo hhi hdev.at_ hvac hmis) hdev.input n s) hrun
 
 end SailBridge

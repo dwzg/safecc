@@ -929,7 +929,10 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         | _ =>
           match rvMem dm σ e (qty dm σ e) f with
           | some (o, t) => aggVal dm σ m1 o t r
-          | none => pure (.int 0)) m
+          | none =>
+            match rvBit dm σ e (qty dm σ e) f with
+            | some b => bitVal dm b r
+            | none => pure (.int 0)) m
   | .assign op l r =>
     match qty dm σ l with
     | some (.lv t q) =>
@@ -1150,6 +1153,11 @@ def lundef (E : TypeEnv) (m : FMem) (p : Pointer) (t : CType) : Except UB FMem :
   match sizeAlign dm E t with
   | some (sz, a) => m.storeBytes p (Interp.staleBytes t sz) a
   | none => .ok m
+
+/-- `Sem.lundefB`, on an `FMem`. -/
+def lundefB (m : FMem) (p : Pointer) (t : CType) : Except Err FMem := do
+  let m ← lift (lundef dm σ.tags m p t)
+  lzeros dm σ fstF p (lbitRuns dm σ.tags t) m
 
 /-- `Sem.linit`, on an `FMem`. -/
 def linit (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=

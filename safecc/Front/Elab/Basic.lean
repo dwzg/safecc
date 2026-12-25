@@ -77,6 +77,11 @@ structure GlobalObj where
   unit : Nat := 0
   /-- Whether the identifier has internal linkage (§6.2.2p3). -/
   internal : Bool := false
+  /-- The type that declarations in blocks give, of an array whose size the
+  declarations at file scope before them do not say: it is the type of the
+  identifier in those blocks only (§6.2.7p4), and has to be compatible with
+  that of the other declarations (§6.2.7p2). -/
+  inner : Option CType := none
   deriving Inhabited
 
 /-- A bit-field (§6.7.2.1p10) of declared integer kind `kind` and of
@@ -455,6 +460,13 @@ def litName (n : Nat) : String := litPre ++ toString n
 initialization is performed each time the literal is reached). -/
 def isLitName (x : String) : Bool := x.startsWith litPre
 
+/-- The name of the object number `n` of a translation unit for a compound
+literal outside the body of a function, which has static storage duration
+(§6.5.2.5p5) and is initialized as any such object is, before program startup
+(§5.1.2p1): `Ast.statUnit` declares it, and the literal is replaced by its name,
+which no identifier of the source is (§6.4.2.1p1). -/
+def statLitName (n : Nat) : String := ".static." ++ toString n
+
 /-- What the core name of the automatic object `x` of a function is made
 from (`localName`): its identifier, or `lit` for the object of a compound
 literal, as no object of a function has a name with a `.` (`dotted`). -/
@@ -482,9 +494,14 @@ def oneSlot (dm : DataModel) (E : TypeEnv) (t : CType) : Bool :=
   | some (n, a) => decide (n ≤ 8 ∧ a ≤ 8)
   | none => false
 
+/-- The parameter of a function that is a structure of its parameters after the
+seventh (`Ast.packUnit`): no identifier of the source has this name
+(§6.4.2.1). -/
+def packVar : String := ".rest"
+
 /-- What the core name of the parameter `x` of a function is made from
 (`localName`): as `autoName`. -/
-def paramName (x : String) : String := if x == argsName then "args" else x
+def paramName (x : String) : String := if x == argsName then "args" else if x == packVar then "rest" else x
 
 /-- A core name for an object with static storage duration that the source
 does not name (the array of a string literal, §6.4.5p6, or a compound

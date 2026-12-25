@@ -168,6 +168,22 @@ was rerun and passed. This log then said that sub-agents'
   merge; the integers had the fault from the start. & Corrected the same
   day in both specifications, the compiler and the proofs
   (\cref{sec:notfound}).\\
+2026-12-24 & The coordinator ran the mutants again without QEMU. No program
+  was executed, so tests seemed to miss mutants that they catch. Noticed
+  because the result differed from the recorded one. & The result was thrown
+  away; the script now refuses to run without QEMU.\\
+2026-12-25 & Of the steps that rewrite declarations, the first versions made
+  some invalid programs valid and gave some undefined programs a meaning. No
+  theorem can see this. Found by the coordinator with programs written
+  for the review. & Corrected before the merges, with tests and three
+  mutants (\cref{sec:elaborator}).\\
+2026-12-25 & \textbf{Two locked theorems became narrower without a change of
+  their text.} When the machine of the theorems was made to fault on misaligned
+  accesses, the coordinator accepted the new digests and wrote that nothing had
+  become weaker. But \lean{compile_wx} is about a step from any state, and that
+  machine takes fewer steps. Found by the sub-agent that had made the change. &
+  On the main branch for about an hour. Two theorems were added that cover the
+  steps left out (\cref{sec:backend}).\\
 \end{longtable}
 
 Two patterns stand out. First, many mistakes were found by a mechanism
@@ -176,7 +192,8 @@ step, a fresh agent's reading. The last entry of 21 December is an
 exception, and a repetition: the mistake of the first entry, made again
 three days later in another check, and found this time by the agent
 itself. The unread CI result of 22 December is the same mistake once more:
-a check that runs is worth nothing if nobody reads what it says. Second, the mistakes that matter most for
+a check that runs is worth nothing if nobody reads what it says. So is the run
+without QEMU: a test that executes nothing must not report a result. Second, the mistakes that matter most for
 a verified artefact are in statements, not in proofs. Lean rules out a
 wrong proof; it does not rule out a weak statement. Every check we added
 after the first entries is aimed at statements.

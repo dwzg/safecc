@@ -110,7 +110,36 @@ the source (\lean{nameB_nodup}, \lean{strName_ne_litName},
 \lean{statName_ne_litName}, \lean{litName_ne_ident}). That the
 rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
-The definitions of all three rewrites are in the statement lock.
+The definitions of these rewrites are in the statement lock.
+
+\paragraph{Declarations written in another way.} Five more steps of
+\lean{unitDecls} write declarations in a way that the elaborator and the
+semantics already know (\lean{safecc/Front/Rewrite.lean} and
+\lean{NameLits.lean}):
+\begin{itemize}
+\item \lean{hoistUnit} moves a declaration with linkage from a block to file
+  scope (§6.2.2p4, p5);
+\item \lean{storeUnit} leaves out \lean{register}, \lean{auto} and
+  \lean{extern} where they say nothing (§6.7.1), and gives a structure that a
+  typedef in a block defines a declaration of its own;
+\item \lean{packUnit} puts parameters of a function with more than eight into
+  one structure, as the core language passes at most eight;
+\item \lean{protoUnit} names the type of a parameter such as
+  \lean{int (*f)(int)} in a prototype (§6.7.8p3);
+\item \lean{statUnit} declares a compound literal at file scope as an object.
+\end{itemize}
+Each is part of the meaning of a program, argued in prose, and in the trusted
+base. Two kinds of faults are possible, and the review of these steps found
+both. A step can make an invalid program valid: the first version of
+\lean{hoistUnit} let \lean{sizeof} see the size of an array that only a block
+of another function declares, and some twenty more cases of this kind followed.
+And a step can define what is undefined: once two parameters are members of one
+structure, \lean{&i < &j} compares two members, and \lean{(&i)[1]} is the
+next parameter. So each step now has conditions on the syntax, and a
+declaration that does not meet them stays as it is, outside the fragment; a
+parameter whose address is taken is not packed. What is proved is where the
+steps do not matter: a unit without these constructs is left alone by them
+(\lean{unitDecls_plain}). That holds for all \heldAll{} held-out programs.
 
 An object that a block declares with \lean{static} is not rewritten. The
 surface semantics reads the declaration where it is (\lean{lstatItem}):

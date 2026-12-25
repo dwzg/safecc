@@ -91,6 +91,22 @@ def bfRead (m : Mem) (p : Pointer) (b : BitF) : Except UB Int := do
   let x ← bfRaw dm m q b.bit (bfCount b.bit b.width)
   pure (bfValue dm b.kind b.width (x / 2 ^ (b.bit % 8) % 2 ^ b.width))
 
+/-- As `bfRaw`, the bytes `bit / 8` to `bit / 8 + n - 1` of `bs`, the
+representation of a structure or union or of the part of it that holds a
+bit-field (§6.2.6.1p4). -/
+def bfRawB (bs : List MemByte) (bit : Nat) : Nat → Except UB Int
+  | 0 => pure 0
+  | n + 1 => do
+    let a ← bfRawB bs bit n
+    let b ← Mem.decodeInt dm .uchar ((bs.drop (bit / 8 + n)).take 1)
+    pure (a + b * 2 ^ (8 * n))
+
+/-- The value of the bit-field `b` of a structure or union value whose bytes
+are `bs` (§6.5.2.3p3, §6.2.6.1p4), as `bfRead` gives it of an object. -/
+def bfVal (bs : List MemByte) (b : BitF) : Except UB Int := do
+  let x ← bfRawB dm (bs.drop b.off) b.bit (bfCount b.bit b.width)
+  pure (bfValue dm b.kind b.width (x / 2 ^ (b.bit % 8) % 2 ^ b.width))
+
 /-- The `w` bits a bit-field of width `w` holds once the value `x` of its
 declared type is stored in it (§6.5.16.1p2, §6.7.2.1p10): `x` modulo
 `2 ^ w`, its two's complement bits for a signed type (§6.2.6.2p2). A

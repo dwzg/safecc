@@ -55,8 +55,9 @@ The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   declare an array for each distinct string literal
   (\lean{Ast.strDecls}) and an object for each compound literal of a
   function, each value of a call of which a member is selected and the
-  variable arguments of a call (\lean{Ast.nameUnit}), before both the elaborator and the
-  semantics read the unit. That they preserve the meaning of C17 is
+  variable arguments of a call (\lean{Ast.nameUnit}), and write some declarations
+  in another way (\lean{Ast.hoistUnit} and four more steps), before both the
+  elaborator and the semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.
   Checked against the standard by the clause citations and the audits
@@ -216,8 +217,9 @@ A fault there is not visible to the theorems (\cref{sec:notfound}).
 \paragraph{Mutants of the elaborator.} Are the theorems strong enough to
 notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one
 bug at a time in a copy of the elaborator and requires the front-end
-proofs to fail to build. On commit \texttt{\mutantsCommit}
-(\mutantsDate), \mutantsCaught{} of \mutantsAll{} mutants were caught:
+proofs to fail to build. The numbers here are of several runs, the last on
+commit \texttt{\mutantsCommit} (\mutantsDate), which did not run every mutant
+again. \mutantsCaught{} of \mutantsAll{} mutants were caught:
 integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, \lean{&&} and \lean{||} swapped, and floating
@@ -234,14 +236,19 @@ hours; it is run before publication.
 writer, the 64-bit and floating-point functions and the functions that
 replace others in the compiled compiler, and runs the tests on each as well.
 The proofs caught \mutantsBackCaught{}, usually within seconds, in the lemma
-about the function that was changed. \mutantsBackSurvived{} survived. One
-makes the allocator forget which temporaries live across a call: its result
-is checked, so the compiler rejects programs instead of miscompiling them,
-and that a program is accepted is not what the theorems say. The other two
-misalign the copies of structures, which no proof excludes, because the model
-of the machine performs misaligned accesses (\cref{sec:backend}); QEMU does
-too, so only a test that inspects the addresses sees them, and we had to
-extend it for one of the two. The tests caught \mutantsBackTested{}. The
+about the function that was changed. \mutantsBackSurvived{} survived. With both the compiler rejects correct
+programs instead of miscompiling them, and that a program is accepted is not
+what the theorems say. One makes the allocator forget which temporaries live
+across a call; its result is checked. The other makes the buffers of structure
+values a size that is no multiple of their alignment; the emitter checks the
+offset of every copy. That check is new. When we first ran the mutants, this
+one and a third, which copies structures by double words whatever their
+alignment, gave code with misaligned accesses, and no proof excluded it: the
+model of the machine performs such accesses, as QEMU does, so only a test that
+inspects the addresses saw them, and we had to extend it for one of the two.
+Since the theorems are about a machine that faults on them
+(\cref{sec:aligned}), the third no longer survives. For the buffers it is still
+the check, and not a proof, that stops the wrong code. The tests caught \mutantsBackTested{}. The
 others, all caught by the proofs, change no executable of our test programs:
 they weaken a check whose input is right, or a case that does not arise.
 Three of the mutants are wrong roundings and comparisons of

@@ -182,7 +182,9 @@ programs of \lean{tests/Run/reject}, which violate a constraint,
 theorems stronger, not weaker. Bounds are checked per allocation, not per
 subobject (§6.5.6p8). An automatic \lean{const} object can be written
 through a cast (§6.7.3p6). A dangling pointer value can still be read
-and copied (§6.2.4p2). There is no effective-type rule (§6.5p7).
+and copied (§6.2.4p2). There is no effective-type rule (§6.5p7). A bit-field
+that was never set reads as 0, because no byte can have only some bits
+indeterminate (§6.3.2.1p2).
 A \lean{va_list} is a pointer into the arguments, and the macros of
 \lean{<stdarg.h>} are expressions on it, so some misuse has a meaning:
 \lean{va_arg} with another type whose bytes were all passed (§7.16.1.1p2), a

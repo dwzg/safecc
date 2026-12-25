@@ -1542,7 +1542,9 @@ theorem statsI_fnsIn {F : List String} : ∀ (σ : PEnv) (nm : String → Option
       · exact FnsIn.bind (σ := PEnv.nextStat _) h1 (fun _ _ _ e => by cases e)
       · exact statsI_fnsIn _ _ rest (FnsIn.bind (σ := PEnv.nextStat _) h1
           (fun _ _ _ e => by cases e)) o ho
-    · cases ho
+    · split at ho
+      · exact statsI_fnsIn σ nm rest h o ho
+      · cases ho
 end
 
 theorem lfunIn_fnsIn {F : List String} {ret : CType} {cs : List String} :

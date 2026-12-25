@@ -1966,6 +1966,14 @@ theorem err_bind_ok {α β : Type} {msg : String} {f : α → E β} {s : Elab.St
   | error _ => simp [bind, Except.bind]
   | ok y => exact absurd h err_ok
 
+/-- A check of the elaborator that has passed. -/
+theorem ite_err_ok {α β : Type} {c : Prop} [Decidable c] {msg : String} {f : α → E β} {a : E β}
+    {s : Elab.St} {r : β × Elab.St} (h : (if c then (err msg >>= f) else a) s = .ok r) :
+    ¬ c ∧ a s = .ok r := by
+  by_cases hc : c
+  · rw [if_pos hc] at h; exact absurd h err_bind_ok
+  · rw [if_neg hc] at h; exact ⟨hc, h⟩
+
 /-- The constant initializer the elaborator makes, when its address
 constants have values (`Elab.addrUB`), is that of `Elab.staticItemsC`. -/
 theorem staticItems_C {t : QType} {leaves : List Leaf} {used : Nat} {s : Elab.St}

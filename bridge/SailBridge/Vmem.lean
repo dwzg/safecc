@@ -21,8 +21,8 @@ region, and access RAM. A store first announces its address
 A misaligned access that leaves the region's atomicity granule is split
 into 2, 4 or 8 equal parts, which the model reads or writes in a loop
 (`untilFuelM`) and assembles with `updateSubrange`. The theorems assume
-that the region raises no exception for a misaligned load or store
-(`misaligned_exceptions.load_store = none`; so the model's main memory)
+that the access is aligned, or that the region raises no exception for a
+misaligned load or store (`misaligned_exceptions.load_store = none`)
 and that the access does not wrap around the address space. Whatever the
 split, the bytes read or written are the same (`MemBits`, `MemWritten`).
 
@@ -291,14 +291,19 @@ theorem addInt_toNat (a : BitVec PLEN) (k : Nat) (h : a.toNat + k < 2 ^ PLEN) :
   omega
 
 /-- The physical-memory-attribute check of a load from a readable region
-that permits misaligned loads passes. Whether the access may be split
+passes when the access is aligned, or the region permits misaligned loads. Whether the access may be split
 depends on its alignment and on the region. -/
 theorem run_pmaCheck_load (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.readable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none) :
+    (hmis : is_aligned_paddr (.Physaddr a) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none) :
     ∃ info, run (pmaCheck (.Physaddr a) n (.Load .Data) .PBMT_PMA false) σ = .ok (.Ok info, σ) := by
   simp only [pmaCheck, run_SailME_run]
+  rcases hmis with hal | hmis
+  · sail_eval [hpma, hr, override_PMA, mag_pma_check, is_mag_applicable_access,
+      PreSail.sail_assert, hal]
+    exact ⟨_, rfl⟩
   sail_eval [hpma, hr, override_PMA, mag_pma_check, is_mag_applicable_access,
     PreSail.sail_assert]
   split
@@ -373,7 +378,8 @@ theorem run_mem_read_data (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_R
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.readable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr a) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : a.toNat + n ≤ 2 ^ PLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
@@ -512,7 +518,8 @@ theorem run_translate_and_read_load (a : BitVec XLEN) (n : Nat) (σ : SState) (r
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% a)) n = some reg)
     (hr : reg.attributes.readable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% a)) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : a.toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
@@ -579,7 +586,8 @@ theorem run_vmem_read_load (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (σ : 
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = some reg)
     (hr : reg.attributes.readable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + off).toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
@@ -689,13 +697,18 @@ theorem run_write_ram_ea (a : BitVec PLEN) (n : Nat) (σ : SState) :
   rfl
 
 /-- The physical-memory-attribute check of a store to a writable region
-that permits misaligned stores passes. -/
+passes when the access is aligned, or the region permits misaligned stores. -/
 theorem run_pmaCheck_store (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Region)
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none) :
+    (hmis : is_aligned_paddr (.Physaddr a) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none) :
     ∃ info, run (pmaCheck (.Physaddr a) n (.Store .Data) .PBMT_PMA false) σ = .ok (.Ok info, σ) := by
   simp only [pmaCheck, run_SailME_run]
+  rcases hmis with hal | hmis
+  · sail_eval [hpma, hr, override_PMA, mag_pma_check, is_mag_applicable_access,
+      PreSail.sail_assert, hal]
+    exact ⟨_, rfl⟩
   sail_eval [hpma, hr, override_PMA, mag_pma_check, is_mag_applicable_access,
     PreSail.sail_assert]
   split
@@ -829,7 +842,8 @@ theorem run_mem_write_ea (a : BitVec PLEN) (n : Nat) (σ : SState) (reg : PMA_Re
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr a) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : a.toNat + n ≤ 2 ^ PLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
@@ -908,7 +922,8 @@ theorem run_mem_write_value (a : BitVec PLEN) (n : Nat) (v : BitVec (8 * n)) (σ
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr a) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr a) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : a.toNat + n ≤ 2 ^ PLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
@@ -938,7 +953,8 @@ theorem run_translate_and_write_store (a : BitVec XLEN) (n : Nat) (v : BitVec (8
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% a)) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% a)) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : a.toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ a.toNat)
     (hhtif : σ.read .htif_tohost_base = none) :
@@ -1009,7 +1025,8 @@ theorem run_vmem_write_store (rs1 : BitVec 5) (off : BitVec XLEN) (n : Nat) (v :
     (hpmp : PmpOff (σ.read .pmpcfg_n))
     (hpma : matching_pma_region (σ.read .pma_regions) (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% (σ.getX rs1.toNat + off))) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : (σ.getX rs1.toNat + off).toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + off).toNat)
     (hhtif : σ.read .htif_tohost_base = none) :

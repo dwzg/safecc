@@ -529,7 +529,7 @@ edit safecc/Front/Sem/FastMem.lean
 mutant spec-misaligned
 kind spec
 what an object may be accessed through a misaligned pointer (§6.3.2.3p7)
-follow Mem.check is shared, and the machine model performs misaligned accesses
+follow Mem.check is shared; without its check no pass can tell that an access is aligned
 edit safecc/C/Memory.lean
 -      else if align ≠ 0 ∧ p.addr % align ≠ 0 then .error .misaligned
 -      else .ok (id, p.addr - a.base)
@@ -613,3 +613,30 @@ edit safecc/Front/Elab/Expr.lean
 edit safecc/Front/Sem/LStmt.lean
 -    | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (w + 1) else none
 +    | some w => if dm.inRange .int w then lenumerators dm (σ.bind x (.enumC w)) rest (next + 1) else none
+
+# The declarations that are written in another way before they are elaborated or
+# get a meaning (safecc.Front.Rewrite), which no theorem is about.
+
+mutant spec-pack-address
+kind spec
+what packing takes parameters whose address is taken, which become neighbours (§6.5.6p8, §6.9.1p9)
+follow the elaborator and the semantics both take the declarations of packUnit
+edit safecc/Front/Rewrite.lean
+-      if known.scalar true ss d && !as.any (namesTree (d.name?.getD "") treeFuel) then some i else none)
++      if known.scalar true ss d then some i else none)
+
+mutant spec-hoist-type
+kind spec
+what the declaration in a block goes to file scope though one there gives another type (§6.2.7p4)
+follow the elaborator and the semantics both take the declarations of hoistUnit
+edit safecc/Front/Rewrite.lean
+-        file.all (fun (e, _) => e.typeText == some (typeText ss d)) &&
++        file.all (fun (e, _) => e.typeText.isSome) &&
+
+mutant spec-proto-tag
+kind spec
+what the type of a parameter gets a name though its tag has the scope of the prototype (§6.2.1p4)
+follow the elaborator and the semantics both take the declarations of protoUnit
+edit safecc/Front/Rewrite.lean
+-        !(tagsTree false false treeFuel t).all k.tags.contains || !d.bare.wf (k.base ss) false false ||
++        !d.bare.wf (k.base ss) false false ||

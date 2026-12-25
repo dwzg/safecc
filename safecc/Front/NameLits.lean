@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Strings
+import safecc.Front.Rewrite
 import safecc.Front.Sem.Cst
 
 /-!
@@ -106,44 +107,6 @@ object of the size that is needed.
 
 namespace safecc.Front.Ast
 
-/-- Fuel for the depth of the derivation trees that `namesTree` and
-`definesTree` walk: more than their depth. -/
-def treeFuel : Nat := 100000
-
-/-- Whether an identifier of the tree `t`, not the name of a member after
-`.` or `->` (§6.5.2.3, §6.7.9), is `x`; `true` when the fuel runs out. -/
-def namesTree (x : String) : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf (.ident y) => y == x
-  | _ + 1, .leaf _ => false
-  | n + 1, .node _ kids =>
-    ((none :: kids.map some).zip kids).any fun (prev, k) =>
-      !(match prev with
-        | some (.leaf (.punct ".")) | some (.leaf (.punct "->")) => true
-        | _ => false) && namesTree x n k
-
-/-- Whether the tree `t` defines a structure, union or enumeration type
-(§6.7.2.1, §6.7.2.2); `true` when the fuel runs out. -/
-def definesTree : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf _ => false
-  | n + 1, .node x kids =>
-    x == .structDeclarationList || x == .enumeratorList || kids.any (definesTree n)
-
-mutual
-/-- The abstract declarator `d` with the identifier `x` where a
-declarator has one (§6.7.7p2: the type name names the type of `x` in the
-declaration that is the type name with `x` there). -/
-def Declarator.fill (x : String) : Declarator → Declarator
-  | .mk ptrs d => .mk ptrs (d.fill x)
-
-def DirectDecl.fill (x : String) : DirectDecl → DirectDecl
-  | .none | .ident _ => .ident x
-  | .paren d => .paren (d.fill x)
-  | .array d q s => .array (d.fill x) q s
-  | .func d ps v => .func (d.fill x) ps v
-end
-
 /-- The declaration of the object of the compound literal
 `( specs d ) { items }` with the name `x` (§6.5.2.5p4, p5), from line `l`:
 the type name with `x` as the identifier, and the initializer list, which
@@ -175,26 +138,6 @@ def ExtDecl.ret : ExtDecl → Option (String × Spec × String)
       | _ => false then none
     else (retSpecs specs).map fun r => (f, r)
   | _ => none
-
-/-- Whether the tree `t` declares the tag `x` (`tag` true), as that of a type
-it defines (§6.7.2.1, §6.7.2.2) or by a declaration that is only a specifier
-(§6.7.2.3p7); or the ordinary identifier `x`, which has a name space of its
-own (§6.2.3p1), as that of a declarator (§6.7.6) or an enumerator
-(§6.7.2.2); `true` when the fuel runs out. -/
-def redeclares (tag : Bool) (x : String) : Nat → Tree → Bool
-  | 0, _ => true
-  | _ + 1, .leaf _ => false
-  | n + 1, .node y kids =>
-    let named := kids.any fun
-      | .leaf (.ident z) => z == x
-      | _ => false
-    let braces := kids.any fun
-      | .leaf (.punct "{") => true
-      | _ => false
-    (if tag then named && braces && (y == .structOrUnionSpecifier || y == .enumSpecifier) ||
-        y == .declaration && kids.length == 2 && kids.any (namesTree x n)
-      else named && (y == .directDeclarator || y == .enumerator || y == .enumerationConstant)) ||
-    kids.any (redeclares tag x n)
 
 /-- What the declarations of the unit say of the functions, by their
 identifiers. -/
@@ -262,12 +205,6 @@ from line `l`: `unsigned long long x[k];`. -/
 def argsDecl (l : Nat) (x : String) (k : Nat) : BlockItem :=
   .decl l (.decl [.prim "unsigned", .prim "long", .prim "long"]
     [⟨.mk [] (.array (.ident x) [] (some (.const (.int k .int)))), none⟩])
-
-/-- The trees of the parameters of the function a definition with the
-declarator declares (§6.9.1p5); of a declarator of another form, its own. -/
-def Declarator.paramTrees : Declarator → List Tree
-  | .mk [] (.func (.ident _) ps _) => Param.trees ps
-  | d => [d.tree]
 
 /-- How many literals are named, and the declarations of the objects of
 those of the block item so far, in the order of the source, that of a
@@ -469,11 +406,94 @@ def nameB : List BlockItem → NameM (List BlockItem)
     (s1.2 ++ .stmt l st :: rest, (s2.1, s.2))
 end
 
+/-! ## Compound literals outside the bodies of functions
+
+"If the compound literal occurs outside the body of a function, the object has
+static storage duration" (§6.5.2.5p5): it is initialized once, before program
+startup (§5.1.2p1), by constant expressions (§6.5.2.5p3). So it is the object
+that a declaration at file scope declares, `static T x = { items };`, but that
+it has no name in the source: `statUnit` puts that declaration before the one
+the literal is in, with a name that no identifier is (`Elab.statLitName`,
+§6.4.2.1p1), and the name in the place of the literal. A literal in the list of
+another is declared before it. -/
+
+mutual
+/-- The expression with its compound literals replaced by the names of objects
+that are declared for them (`statDecl`), but those of type names and of the
+operands that a constant expression does not have (§6.6p3). -/
+def statE (l : Nat) : Expr → NameM Expr
+  | .compound (.mk specs d) items c => do
+    let items ← statItems l items
+    let (n, ds) ← get
+    let x := Elab.statLitName n
+    set (n + 1, ds ++ [.decl l (.decl (.storage "static" :: specs) [⟨d.fill x, some (.list items c)⟩])])
+    return .ident x
+  | .paren e => return .paren (← statE l e)
+  | .member e a f => return .member (← statE l e) a f
+  | .unary op e => return .unary op (← statE l e)
+  | .cast t e => return .cast t (← statE l e)
+  | .sizeofE e => return .sizeofE (← statE l e)
+  | .index a b => return .index (← statE l a) (← statE l b)
+  | .binary op a b => return .binary op (← statE l a) (← statE l b)
+  | .cond c a b => return .cond (← statE l c) (← statE l a) (← statE l b)
+  | e => return e
+
+/-- `statE` on the expressions of an initializer. -/
+def statI (l : Nat) : Init → NameM Init
+  | .expr e => return .expr (← statE l e)
+  | .list items c => return .list (← statItems l items) c
+
+/-- `statE` on the initializers of a list. -/
+def statItems (l : Nat) : List InitItem → NameM (List InitItem)
+  | [] => return []
+  | .mk ds i :: rest => return .mk ds (← statI l i) :: (← statItems l rest)
+end
+
+/-- The external declarations with the compound literals in the initializers of
+their declarations replaced (`statE`), from the literal number `n` on. Left to
+the elaborator are those of a declaration that defines a structure, union or
+enumeration type, which a literal may name, and of one whose identifier is named
+in a literal, which is not in scope before the declaration (§6.2.1p7). -/
+def statExts : Nat → TransUnit → TransUnit
+  | _, [] => []
+  | n, .decl l (.decl specs [⟨d, some i⟩]) :: rest =>
+    let r := (statI l i).run (n, [])
+    if r.2.2.isEmpty || definesTree treeFuel (Decl.decl specs [⟨d, some i⟩]).tree ||
+        r.2.2.any (fun
+          | .decl _ b => namesTree (d.name?.getD "") treeFuel b.tree
+          | .stmt .. => true) then
+      .decl l (.decl specs [⟨d, some i⟩]) :: statExts n rest
+    else
+      r.2.2.filterMap (fun
+        | .decl l b => some (.decl l b)
+        | .stmt .. => none) ++ .decl l (.decl specs [⟨d, some r.1⟩]) :: statExts r.2.1 rest
+  | n, e :: rest => e :: statExts n rest
+
+/-- Whether an initializer at file scope has a compound literal that `statE`
+replaces. -/
+def litAny (tu : TransUnit) : Bool := tu.any fun
+  | .decl l (.decl _ [⟨_, some i⟩]) => !((statI l i).run (0, [])).2.2.isEmpty
+  | _ => false
+
+/-- The translation unit with the compound literals outside the bodies of its
+functions declared (`statExts`), if it has one declarator in each declaration
+(`extSingle`). -/
+def statUnit (tu : TransUnit) : TransUnit :=
+  if litAny tu && tu.all extSingle then statExts 0 tu else tu
+
+/-- A unit without a compound literal at file scope is its own `statUnit`. -/
+theorem statUnit_same {tu : TransUnit} (h : litAny tu = false) : statUnit tu = tu := by
+  simp [statUnit, h]
+
+/-- Nor is a unit with more than one declarator in a declaration changed. -/
+theorem statUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : statUnit tu = tu := by
+  simp [statUnit, h]
+
 /-- The translation unit with the compound literals of its function
 definitions, the values of calls of which a member is selected and the
 arguments of calls after the named ones, named (`nameB`), if it has one declarator in each declaration
 (`extSingle`). The literals outside the body of a function have static
-storage duration (§6.5.2.5p5). -/
+storage duration (§6.5.2.5p5): `statUnit`. -/
 def nameUnit (tu : TransUnit) : TransUnit :=
   if tu.all extSingle then
     let rs := tu.filterMap ExtDecl.ret
@@ -483,135 +503,6 @@ def nameUnit (tu : TransUnit) : TransUnit :=
         .fn l specs d kr ((nameB (retsIn rs vs (d.paramTrees ++ BlockItem.trees body)) body).run (0, [])).1
       | e => e
   else tu
-
-/-! ## The expressions and the specifiers in a function -/
-
-mutual
-/-- Whether `p` holds of an expression or of one of the expressions in it,
-those in type names among them, or `q` of a declaration specifier in it. -/
-def someE (p : Expr → Bool) (q : Spec → Bool) (e : Expr) : Bool := p e || match e with
-  | .ident _ | .const _ | .string _ => false
-  | .paren e | .member e _ _ | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e => someE p q e
-  | .index a b | .binary _ a b | .comma a b | .assign _ a b => someE p q a || someE p q b
-  | .cond c a b => someE p q c || someE p q a || someE p q b
-  | .call f as => someE p q f || someL p q as
-  | .trailing _ as => someL p q as
-  | .generic c as => someE p q c || someG p q as
-  | .sizeofT t | .alignofT t => someT p q t
-  | .cast t e => someT p q t || someE p q e
-  | .compound t items _ => someT p q t || someIs p q items
-
-/-- `someE` for one of the expressions of a list. -/
-def someL (p : Expr → Bool) (q : Spec → Bool) : List Expr → Bool
-  | [] => false
-  | e :: es => someE p q e || someL p q es
-
-/-- `someE` for an expression that may be left out. -/
-def someO (p : Expr → Bool) (q : Spec → Bool) : Option Expr → Bool
-  | none => false
-  | some e => someE p q e
-
-/-- `someE` for one of the expressions of generic associations. -/
-def someG (p : Expr → Bool) (q : Spec → Bool) : List GenericAssoc → Bool
-  | [] => false
-  | .mk (some t) e :: as => someT p q t || someE p q e || someG p q as
-  | .mk none e :: as => someE p q e || someG p q as
-
-/-- `someE` for one of the expressions of a type name. -/
-def someT (p : Expr → Bool) (q : Spec → Bool) : TypeName → Bool
-  | .mk specs d => someSs p q specs || someDr p q d
-
-/-- `someE` for one of the expressions of declaration specifiers. -/
-def someSs (p : Expr → Bool) (q : Spec → Bool) : List Spec → Bool
-  | [] => false
-  | s :: ss => someSp p q s || someSs p q ss
-
-/-- `someE` for one of the expressions of a declaration specifier. -/
-def someSp (p : Expr → Bool) (q : Spec → Bool) (s : Spec) : Bool := q s || match s with
-  | .su _ _ ms => someMs p q ms
-  | .enum _ items _ => someEn p q items
-  | .alignasT t => someT p q t
-  | .alignasE e => someE p q e
-  | _ => false
-
-/-- `someE` for one of the expressions of member declarations. -/
-def someMs (p : Expr → Bool) (q : Spec → Bool) : List StructDecl → Bool
-  | [] => false
-  | .field specs ds :: ms => someSs p q specs || someW p q ds || someMs p q ms
-  | .assert e _ :: ms => someE p q e || someMs p q ms
-
-/-- `someE` for one of the expressions of member declarators. -/
-def someW (p : Expr → Bool) (q : Spec → Bool) : List StructDeclarator → Bool
-  | [] => false
-  | .mk d w :: ds => someDr p q d || someO p q w || someW p q ds
-
-/-- `someE` for one of the values of enumerators. -/
-def someEn (p : Expr → Bool) (q : Spec → Bool) : List Enumerator → Bool
-  | [] => false
-  | .mk _ v :: es => someO p q v || someEn p q es
-
-/-- `someE` for one of the expressions of a declarator. -/
-def someDr (p : Expr → Bool) (q : Spec → Bool) : Declarator → Bool
-  | .mk _ d => someDd p q d
-
-/-- `someE` for one of the expressions of a direct declarator. -/
-def someDd (p : Expr → Bool) (q : Spec → Bool) : DirectDecl → Bool
-  | .none | .ident _ => false
-  | .paren d => someDr p q d
-  | .array d _ n => someDd p q d || someO p q n
-  | .func d ps _ => someDd p q d || somePs p q ps
-
-/-- `someE` for one of the expressions of parameters. -/
-def somePs (p : Expr → Bool) (q : Spec → Bool) : List Param → Bool
-  | [] => false
-  | .mk specs d :: ps => someSs p q specs || someDr p q d || somePs p q ps
-
-/-- `someE` for one of the expressions of an initializer. -/
-def someI (p : Expr → Bool) (q : Spec → Bool) : Init → Bool
-  | .expr e => someE p q e
-  | .list items _ => someIs p q items
-
-/-- `someE` for one of the expressions of the initializers of a list. -/
-def someIs (p : Expr → Bool) (q : Spec → Bool) : List InitItem → Bool
-  | [] => false
-  | .mk ds i :: rest => someDs p q ds || someI p q i || someIs p q rest
-
-/-- `someE` for one of the expressions of designators. -/
-def someDs (p : Expr → Bool) (q : Spec → Bool) : List Designator → Bool
-  | [] => false
-  | .index e :: ds => someE p q e || someDs p q ds
-  | .field _ :: ds => someDs p q ds
-end
-
-/-- `someE` for one of the expressions of a declaration. -/
-def someD (p : Expr → Bool) (q : Spec → Bool) : Decl → Bool
-  | .decl specs ds => someSs p q specs || ds.any fun d => someDr p q d.d || d.init.any (someI p q)
-  | .assert e _ => someE p q e
-
-mutual
-/-- `someE` for one of the expressions of a statement. -/
-def someS (p : Expr → Bool) (q : Spec → Bool) : Stmt → Bool
-  | .labeled _ s | .default s => someS p q s
-  | .case e s => someE p q e || someS p q s
-  | .compound items => someB p q items
-  | .expr e | .return e => e.any (someE p q)
-  | .ifThen c s | .switch c s | .while c s | .doWhile s c => someE p q c || someS p q s
-  | .ifElse c t e => someE p q c || someS p q t || someS p q e
-  | .for i c st s => i.any (someE p q) || c.any (someE p q) || st.any (someE p q) || someS p q s
-  | .forDecl d c st s => someD p q d || c.any (someE p q) || st.any (someE p q) || someS p q s
-  | .goto _ | .continue | .break => false
-
-/-- `someS` for block items. -/
-def someB (p : Expr → Bool) (q : Spec → Bool) : List BlockItem → Bool
-  | [] => false
-  | .decl _ d :: rest => someD p q d || someB p q rest
-  | .stmt _ s :: rest => someS p q s || someB p q rest
-end
-
-/-- `someE` for one of the expressions of an external declaration. -/
-def someX (p : Expr → Bool) (q : Spec → Bool) : ExtDecl → Bool
-  | .fn _ specs d kr body => someSs p q specs || someDr p q d || kr.any (someD p q) || someB p q body
-  | .decl _ d => someD p q d
 
 /-! ## The name of a function in it -/
 
@@ -822,14 +713,100 @@ def wideDecls (tu : TransUnit) : TransUnit :=
 
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
-have one declarator each (`Ast.splitUnit`): those of the unit, after the
+have one declarator each (`Ast.splitUnit`): those of the unit, some of them
+written in another way (`hoistUnit`, `storeUnit`, `packUnit`,
+`protoUnit`), after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
-`__func__` declared in the functions that mention it (`funcUnit`) and the
+`__func__` declared in the functions that mention it (`funcUnit`), the objects
+of the compound literals outside them declared before (`statUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`) and of the objects for addresses and for a `long double`,
 if it needs them (`placeDecls`, `wideDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu))))
+  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit tu)))))))))
+
+/-! ## Units that the rewritings leave as they are -/
+
+/-- Whether a unit has none of the constructs that `hoistUnit`, `storeUnit`,
+`packUnit`, `protoUnit` and `statUnit` write in another way: no declaration with
+linkage in a block, no `register` or `auto` in a function, no type that a
+function defines in a typedef, no function that is declared with `extern`, none
+that is defined with more than eight parameters, no prototype with a parameter
+that takes more than pointer declarators or one array declarator, and no
+compound literal at file scope. -/
+def plainUnit (tu : TransUnit) : Bool :=
+  (unitLinks tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
+
+theorem funcExt_fn (l : Nat) (ss : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem) :
+    ∃ b, funcExt (.fn l ss d kr body) = .fn l ss d kr b := by
+  simp only [funcExt]
+  split
+  · exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
+theorem funcUnit_any {P : ExtDecl → Bool} (h : ∀ e, P (funcExt e) = P e) (tu : TransUnit) :
+    (funcUnit tu).any P = tu.any P := by
+  rw [funcUnit, List.any_map]
+  exact congrArg (fun f => tu.any f) (funext h)
+
+theorem fwdUnit_any {P : ExtDecl → Bool} (h : ∀ l u x, P (.decl l (.decl [.suRef u x] [])) = false) :
+    ∀ (seen : List String) (tu : TransUnit), (fwdUnit seen tu).any P = tu.any P
+  | _, [] => rfl
+  | seen, e :: tu => by
+    have h1 : ∀ (l : Nat) (r : List (Bool × String)),
+        (r.map fun p => ExtDecl.decl l (.decl [.suRef p.1 p.2] [])).any P = false := by
+      intro l r
+      simp [h]
+    simp only [fwdUnit, List.any_append, fwdUnit_any h _ tu, List.any_cons, fwdExt]
+    split <;> simp [h1]
+
+theorem manyParams_any (tu : TransUnit) : (manyParams tu).isEmpty = !tu.any fun e => (manyParams [e]).isEmpty == false := by
+  induction tu with
+  | nil => rfl
+  | cons e tu ih =>
+    have h : manyParams (e :: tu) = manyParams [e] ++ manyParams tu := by
+      unfold manyParams
+      rw [← List.filterMap_append]; rfl
+    rw [h, List.any_cons, Bool.not_or, ← ih]
+    cases manyParams [e] <;> simp
+
+/-- **A unit without these constructs** (`plainUnit`) is elaborated, and gets its
+meaning, as it is written but for the steps before them: its meaning does not
+depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
+theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
+    unitDecls tu = strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu)))) := by
+  simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by
+    rw [← List.isEmpty_iff, manyParams_any, funcUnit_any, fwdUnit_any, ← manyParams_any, h3]; rfl
+    · intro l u x; rfl
+    · intro e
+      cases e with
+      | decl => rfl
+      | fn l ss d kr body =>
+        obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
+        rw [hb]
+        rcases d with ⟨q, _ | _ | _ | _ | ⟨_ | g | _ | _ | _, ps, _ | _⟩⟩ <;> cases kr <;> rfl
+  have e4 : (funcUnit (fwdUnit [] tu)).any ExtDecl.richPar = false := by
+    rw [funcUnit_any, fwdUnit_any, h4]
+    · intro l u x; rfl
+    · intro e
+      cases e with
+      | decl => rfl
+      | fn l ss d kr body =>
+        obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
+        rw [hb]; rfl
+  have e5 : litAny (funcUnit (fwdUnit [] tu)) = false := by
+    unfold litAny at h5 ⊢
+    rw [funcUnit_any, fwdUnit_any, h5]
+    · intro l u x; rfl
+    · intro e
+      cases e with
+      | decl => rfl
+      | fn l ss d kr body =>
+        obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
+        rw [hb]
+  rw [unitDecls, hoistUnit_same h1, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
 
 end safecc.Front.Ast

@@ -213,6 +213,16 @@ the code.
   which was not proved. **Fixed** for the compiler without run-time checks
   (`driver_compile_exit_room`, item 7).
 
+- The machine model performed misaligned loads and stores byte by byte, and
+  no theorem said that the code makes none (F9 of the back-end audit; hardware
+  may trap instead). **Fixed**: `Compiled.cfg` is the machine that faults on
+  them (`Rv.Config.strict`), so `compile_correct` and every theorem built on
+  `compile` say that each load and store is aligned to its width, and the
+  bridge no longer asks that the Sail model's memory permits misaligned
+  accesses. `compileCfg` rejects a top of the objects or a room for frames
+  that is no multiple of 16. The five locked `Pipeline.toRv_*` leave these
+  addresses open and are about the machine that performs every access.
+
 **Minor**
 
 - A trap's status 134 cannot be told apart from `return 134`.

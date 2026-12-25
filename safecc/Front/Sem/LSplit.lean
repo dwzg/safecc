@@ -394,7 +394,9 @@ theorem litemsOk_declSingle {dm : DataModel} {σ : PEnv} {l : Nat} {d : Ast.Decl
         · split at h
           · rename_i he
             exact ⟨lstatItem_single he, _, h⟩
-          · cases h
+          · simp only [Bool.and_eq_true] at h
+            obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some h.1
+            exact ⟨rfl, _, h.2⟩
 
 mutual
 /-- A statement of the fragment has declarations with at most one
@@ -641,7 +643,10 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
   simp only [Ast.unitDecls, List.all_append, Bool.and_eq_true] at h1
   by_cases hs : tu.all extSingle = true
   · exact hs
-  · simp only [Ast.nameUnit, funcUnit_single, fwdUnit_single, hs, Bool.false_eq_true, ↓reduceIte] at h1
+  · have hs : tu.all extSingle = false := by simpa using hs
+    have hx : (Ast.funcUnit (Ast.fwdUnit [] tu)).all extSingle = false := by rw [funcUnit_single, fwdUnit_single, hs]
+    rw [hoistUnit_multi hs, storeUnit_multi hs, packUnit_multi hx, protoUnit_multi hx, statUnit_multi hx] at h1
+    simp only [Ast.nameUnit, hx, Bool.false_eq_true, ↓reduceIte] at h1
     exact h1.2.2.2.elim
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/

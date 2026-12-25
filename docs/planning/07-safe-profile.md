@@ -1443,20 +1443,20 @@ two theorems the program has, or that it has none. The trace of a run that a
 check ends is not described: that it is a beginning of the accesses of `main`
 would need the memory at the error, which the interpreter does not give.
 
-Of the 115 programs of `tests/Run/safe` in the profile on RV64 112 are related,
-and 74 have only sure checks; on RV32 it is 111 and 73 of 114. (Before stage 33 it
+Of the 115 programs of `tests/Run/safe` in the profile on RV64 114 are related,
+and 74 have only sure checks; on RV32 it is 113 and 75 of 114. (Before stage 33 it
 was 86 and 59 of 95, and 85 and 58 of 94.) The two programs of
 `tests/Heldout` in the profile are related, and have a check that is not sure.
 
 ### What is left out
 
-`relProgram` compares programs that declare the same objects. The profile
-elaborates one construct with another object, and for a program with it the
-comparison fails: a member of the structure that a function returns, `f().b`
-(`tempMember`). Until stage 33 so it was for bit-fields that a pointer or a
-subscript designates and for some assignments to floating objects.
+`relProgram` compares programs that declare the same objects. Until stage 33 the
+profile had other objects for bit-fields that a pointer or a subscript designates and
+for some assignments to floating objects, and until stage 36 for a member of the
+structure that a function returns, `f().b`: now both programs keep the value in the
+object that `Ast.nameUnit` declares for it, and read the member there (`valMember`).
 
-The comparison fails too where a count of a character type is passed from an
+The comparison fails where a count of a character type is passed from an
 object: a value of a character type can carry a byte of another object, and
 the check takes only the number. An argument for a count that is an integer
 constant expression (`f(a, sizeof a / sizeof *a)`, §6.6p6) is a constant in the

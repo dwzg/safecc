@@ -122,13 +122,53 @@ theorem stbind_of {α β : Type} {x : E α} {f : α → E β} {s s1 : Elab.St} {
   simp only [bind, StateT.bind, h1, Except.bind]
   exact h2
 
-/-- A check of the elaborator that has passed. -/
-theorem ite_err_ok {α β : Type} {c : Prop} [Decidable c] {msg : String} {f : α → E β} {a : E β}
-    {s : Elab.St} {r : β × Elab.St} (h : (if c then (err msg >>= f) else a) s = .ok r) :
-    ¬ c ∧ a s = .ok r := by
-  by_cases hc : c
-  · rw [if_pos hc] at h; exact absurd h err_bind_ok
-  · rw [if_neg hc] at h; exact ⟨hc, h⟩
+/-- The check of `restrict` leaves the state as it is. -/
+theorem checkRestrict_st : ∀ {ss : List Ast.Spec} {s : Elab.St} {r : Unit × Elab.St},
+    checkRestrict ss s = .ok r → r = ((), s)
+  | [], _, _, h => by cases h; rfl
+  | x :: ss, s, r, h => by
+    cases x
+    case typedefName y =>
+      simp only [checkRestrict] at h
+      obtain ⟨b, s1, h1, h⟩ := stbind_ok h
+      have e : s1 = s := by cases h1; rfl
+      subst e
+      clear h1
+      rcases b with _ | b
+      · exact checkRestrict_st (ss := ss) h
+      cases b
+      case typedef =>
+        obtain ⟨-, h⟩ := ite_err_ok h
+        exact checkRestrict_st (ss := ss) h
+      all_goals exact checkRestrict_st (ss := ss) h
+    all_goals exact checkRestrict_st (ss := ss) h
+
+/-- It does not depend on the alignment specifiers. -/
+theorem checkRestrict_lalign {f : Ast.Spec → Option Nat} : ∀ {ss : List Ast.Spec} {o : Option Nat}
+    {ss' : List Ast.Spec}, lalign f ss = some (o, ss') → checkRestrict ss = checkRestrict ss'
+  | [], o, ss', h => by
+    simp only [lalign, Option.some.injEq, Prod.mk.injEq] at h
+    rw [← h.2]
+  | s :: ss, o, ss', h => by
+    unfold lalign at h
+    split at h
+    · rename_i hs
+      split at h
+      · rename_i h1
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        rw [← checkRestrict_lalign h1]
+        cases s <;> first | rfl | cases hs
+      · cases h
+    · split at h
+      · split at h
+        · cases h
+        · simp only [Option.some.injEq, Prod.mk.injEq] at h
+          rw [← h.2]
+      · obtain ⟨⟨o1, ss1⟩, h1, h2⟩ := Option.map_eq_some_iff.1 h
+        simp only [Prod.mk.injEq] at h2
+        rw [← h2.2]
+        cases s <;> simp only [checkRestrict, checkRestrict_lalign h1]
 
 /-- **Declaration specifiers with alignment specifiers** (§6.7.5): the
 elaborator gives what it gives without them (`lalign`), and the strictest
@@ -147,6 +187,7 @@ theorem elabSpecs_lalign {dm : DataModel} {sz : Ast.Expr → Option Int}
   | zero => rw [elabSpecs] at h; exact absurd h err_ok
   | succ n =>
   rw [elabSpecs] at h ⊢
+  rw [checkRestrict_lalign hl] at h
   obtain ⟨r, s1, h1, h⟩ := stbind_ok h
   rw [show (({}, none, { ty := default }, false, false) : SpecB) =
     putAl 0 false ({}, none, { ty := default }, false, false) from rfl] at h1
@@ -224,7 +265,10 @@ theorem elabSpecs_lalign {dm : DataModel} {sz : Ast.Expr → Option Int}
         cases hs; exact ⟨(_, _, _, _, _), rfl, rfl⟩
       by_cases h3 : (k == "restrict") = true
       · simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte] at hs ⊢
-        cases hs; exact ⟨(_, _, _, _, _), rfl, rfl⟩
+        obtain ⟨u, s2, h4, hs'⟩ := stbind_ok hs
+        clear hs
+        cases hs'
+        exact ⟨(_, _, _, _, _), stbind_of h4 rfl, rfl⟩
       · simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte] at hs
         exact absurd hs err_bind_ok
     | func k =>
@@ -341,7 +385,10 @@ theorem elabSpecs_lalign {dm : DataModel} {sz : Ast.Expr → Option Int}
         cases hs; rfl
       by_cases h3 : (k == "restrict") = true
       · simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte] at hs
-        cases hs; rfl
+        obtain ⟨u, s2, h4, hs'⟩ := stbind_ok hs
+        clear hs
+        cases hs'
+        cases checkRestrict_st h4; rfl
       · simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte] at hs
         exact absurd hs err_bind_ok
     | func k =>

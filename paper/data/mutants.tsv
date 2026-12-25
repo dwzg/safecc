@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ 14e30d6	2026-12-25
+#@ 55c2c44	2026-12-25
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -31,8 +31,8 @@ callconv-stage	backend	caught	safecc/Compiler/CallConvSim.lean:stage_other	5	run
 stack-gap	backend	caught	safecc/Compiler/StackMem.lean:stack_base	4	unit	unit: safecc_tests/Placement.lean:77	1467	-
 stack-jump	backend	caught	safecc/Compiler/StackStep.lean:step_run	11	run,random,heldout	run: stack FAIL struct_return: got exit 10, interpreter exit 60 (with the default oracle exit 60)	65	-
 agg-callee-saved	backend	caught	safecc/Compiler/AggRun.lean:step_run	7	missed	-	1548	0/366
-agg-copy-align	backend	survived	-	35	unit	unit: safecc_tests/Emit.lean:317	1321	-
-agg-buffer-size	backend	survived	-	44	unit	unit: safecc_tests/Emit.lean:348	1545	-
+agg-copy-align	backend	caught	safecc/Compiler/AggRun.lean:step_run	11	unit	unit: safecc_tests/Emit.lean:319	1576	-
+agg-buffer-size	backend	survived	-	43	unit,run,random,heldout	unit: safecc_tests/Emit.lean:350	116	-
 frame-return-address	backend	caught	safecc/Compiler/FrameCode.lean:slots_le_size	4	unit,run,random,heldout	unit: safecc_tests/Emit.lean:32	26	-
 frame-second-slot	backend	caught	safecc/Compiler/FrameRun.lean:ren_slot2	8	run,random,heldout	run: source FAIL algorithms (qemu-riscv64 ): exit 0, the interpreter exits 241	150	-
 emit-extend	backend	caught	safecc/Compiler/EmitOps.lean:extend_spec	7	run,random,heldout	run: emit FAIL conversions: got exit -58, frame exit 214	121	-
@@ -77,3 +77,6 @@ spec-float-common	spec	caught	safecc/Front/Sem/ElabPEffBase.lean:CstV.arith_flt	
 spec-unsequenced-read	spec	survived	-	1254	unit,surface	unit: safecc_tests/Surface.lean:72	1582	-
 spec-unsequenced-store	spec	caught	safecc/Front/Sem/LTab.lean:lstore_settled	73	unit,surface	unit: safecc_tests/Sem.lean:611	1393	-
 spec-enum-next	spec	caught	safecc/Front/Sem/ElabEnum.lean:elabEnumerators_inv	329	unit,run,surface	unit: safecc_tests/Elab.lean:117	842	-
+spec-pack-address	spec	survived	-	1553	run,surface	run: source FAIL tests/Run/ub/pack_all.c: the interpreter reports no undefined behaviour (exit 18)	2196	-
+spec-hoist-type	spec	survived	-	870	unit,run	unit: safecc_tests/Elab.lean:309	2244	-
+spec-proto-tag	spec	survived	-	892	run	run: source FAIL tests/Run/reject/rewrite_tag_elements.c: safecc does not reject it (exit 0)	699	-

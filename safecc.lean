@@ -128,6 +128,8 @@ import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
 import safecc.Front.AstEq
+import safecc.Front.AstTree
+import safecc.Front.Rewrite
 import safecc.Front.Parse
 import safecc.Front.Split
 import safecc.Front.Strings
