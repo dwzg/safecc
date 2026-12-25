@@ -38,9 +38,9 @@ and the limits found while writing this paper.
 \item A few operations on floating types (item~2, \cref{sec:fp}), and
   \lean{long double} in the safe profile (item~3). The run-time check of a
   conversion from \lean{long double} to an integer type is tested only.
-\item The directives of the preprocessor, against a specification of §6.10
-  (item~5). Macro replacement, the condition of \texttt{\#if} and the line
-  numbers are proved.
+\item Translation phases 5 to 7 before the parser, the choice between an
+  identifier and a typedef name, and that the preprocessor rejects only what has no
+  meaning (its results are proved).
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
   lowering with run-time checks,
   \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).

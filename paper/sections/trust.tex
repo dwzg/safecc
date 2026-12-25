@@ -42,15 +42,18 @@ The constructor-index functions \lean{I.ctorIdx} that Lean generates &
   \lean{unsafe} code it writes itself.\\
 The driver \lean{Main.lean} & Reads files and writes the executable.
   Kept thin; unverified.\\
-Translation phases 1 to 7: the lexer, the preprocessor and the parser &
-  The end-to-end theorem starts from the syntax tree. The lexer is proved
-  against its own specification of §6.4 (\lean{lex_sound}) and the
-  parser against the grammar of Annex A.2 (\lean{parse_sound}), but
-  neither is composed with the theorem. Of the preprocessor, macro replacement,
-  the condition of \texttt{\#if} and the line numbers are proved against
-  specifications of §6.10 (\lean{expandAll_sound}, \lean{condValue_sound},
-  \lean{fileLines_sound}). Its directives and headers are not proved, and tests found faults in it (\cref{sec:notfound}).
-  Differential tests against GCC and clang.\\
+The specification of translation phases 1 to 4 & \lean{runFile_exit} starts
+  from the characters of the source file. The preprocessing tokens are those of
+  \lean{Phase4}, which is written from §5.1.1.2, §6.4 and §6.10 and gives one result
+  (\lean{phase4_unique}). A misreading of the standard in it is invisible to the
+  theorem. The trigraphs, the predefined macros, the reserved names and the contents of the
+  built-in headers are in it as the functions that the compiler uses. Checked by the
+  examples of the standard as theorems, and by differential tests against GCC and clang.\\
+Translation phases 5 to 7 & \lean{tokens}, a transcription of §6.4 with the
+  values of constants, is its own specification. The parser is proved to give a
+  derivation in the grammar of Annex A.2 (\lean{parse_sound}); that it takes an
+  identifier for a typedef name where it is one (§6.7.8), which decides between two
+  derivations, is not proved.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move
   an enumeration that a declaration defines before it, leave out

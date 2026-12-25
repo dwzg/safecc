@@ -600,7 +600,7 @@ for f in tests/Run/reject/*.c; do
   done
   n=$((n + 1))
 done
-echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
+echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and, but for those of ACCEPTED.tsv, ${hosts[*]}}"
 
 # The programs of tests/Link have several translation units: the .c files
 # of a directory. They are run as those of tests/Run are. tests/Link/reject
