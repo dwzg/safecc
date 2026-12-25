@@ -204,7 +204,8 @@ scripts/check-wx.py "$dir"/*.elf
 # written to test the compiler (scripts/paper-numbers.sh).
 # tests/Run/ub has programs with undefined behaviour, which the interpreter
 # must report; tests/Run/reject has constraint violations, which safecc,
-# gcc and clang must all reject. tests/Run/trap has programs whose
+# gcc and clang must all reject, but for the programs of ACCEPTED.tsv there,
+# which one of them takes. tests/Run/trap has programs whose
 # undefined behaviour the run-time checks catch. tests/Layout is described
 # below.
 hosts=()
@@ -638,13 +639,19 @@ for f in tests/Run/reject/*.c; do
     echo "source  FAIL $f: safecc does not reject it (exit $status)"; exit 1
   fi
   for c in "${hosts[@]}"; do
+    # what `gcc` is: on some systems it is clang
+    who="$c"
+    if [ "$c" = gcc ] && ! gcc --version | grep -q "Free Software Foundation"; then who=clang; fi
+    taken="$(awk -F'\t' -v n="$(basename "$f" .c)" '$1 == n { print " " $2 " " }' tests/Run/reject/ACCEPTED.tsv)"
     if "$c" -std=c17 -pedantic-errors -fsyntax-only "$f" 2>/dev/null; then
-      echo "source  FAIL $f: $c accepts it"; exit 1
+      case "$taken" in *" $who "*) ;; *) echo "source  FAIL $f: $c accepts it"; exit 1 ;; esac
+    else
+      case "$taken" in *" $who "*) echo "source  FAIL $f: $c rejects it, against ACCEPTED.tsv"; exit 1 ;; esac
     fi
   done
   n=$((n + 1))
 done
-echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and ${hosts[*]}}"
+echo "source  ok   $n programs of tests/Run/reject: rejected by safecc${hosts[*]:+ and, but for those of ACCEPTED.tsv, ${hosts[*]}}"
 
 # The programs of tests/Link have several translation units: the .c files
 # of a directory. They are run as those of tests/Run are. tests/Link/reject

@@ -27,7 +27,9 @@
 # the type has another format on each host. Those of gen_decls.py have the
 # declarations that are written in another way before they are compiled or get a
 # meaning (safecc.Front.Rewrite), which no theorem is about. Those of gen_assign.py
-# combine an lvalue that has side effects with right operands of many forms.
+# combine an lvalue that has side effects with right operands of many forms, and
+# those of gen_promote.py compute with the values of bit-fields as they are, in
+# the types that these have in expressions.
 # Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two
 # values or beside it, subnormal and infinite ones, NaNs. The generator computes
@@ -78,10 +80,10 @@ notes() {
 }
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls assign; do
+for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
-    ints|paths|bytes|rounding|decls|assign) modes=(""); run64=("") run32=("") ;;
+    ints|paths|bytes|rounding|decls|assign|promote) modes=(""); run64=("") run32=("") ;;
     bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;

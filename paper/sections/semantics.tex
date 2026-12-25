@@ -175,7 +175,8 @@ declared again in a block is not checked to denote the same type
 (§6.7p3). An address constant formed with \lean{?:}, which §6.6p9 does
 not list, is accepted. Since every theorem assumes that the elaborator
 accepted the program, the theorems are unaffected. Of the \runReject{}
-programs of \lean{tests/Run/reject}, which violate a constraint,
+programs of \lean{tests/Run/reject}, which violate a constraint or have undefined
+behaviour in the preprocessor,
 \lean{lunit} accepts \runRejectLunit{} (\cref{tab:fragment}).
 
 \paragraph{Looser: undefined behaviour given a meaning.} These make the

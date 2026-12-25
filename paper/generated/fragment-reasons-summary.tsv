@@ -8,6 +8,7 @@ expr:member-base-type	4	4	0
 file:prototype	5	3	0
 file:object	3	3	0
 ctx:initializer	2	2	0
+expr:generic	2	2	0
 expr:object-type	2	2	0
 expr:variadic-argument	2	2	0
 file:static-assert	2	2	0
@@ -19,7 +20,6 @@ expr:assign-rvalue	1	1	0
 expr:assign-volatile	1	1	0
 expr:compound-assign-types	1	1	0
 expr:compound-literal	1	1	0
-expr:generic	1	1	0
 expr:member-unknown	1	1	0
 file:alignas	1	1	0
 file:struct-definition	1	1	0
@@ -29,7 +29,7 @@ file:volatile	1	1	0
 fundef:declarator	1	1	0
 fundef:old-style	1	1	0
 elab	241	0	0
-parse	7	0	0
+parse	12	0	0
 decl:object-type	1	0	0
 expr:cast-type-name	1	0	0
 fundef:no-prototype	1	0	0

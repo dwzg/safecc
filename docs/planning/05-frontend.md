@@ -34,8 +34,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        universal character names.
    - *Errors.* A source file that does not end in a new-line, an unmatched
      quote (§6.4p3) and an unterminated comment are reported.
-2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested;
-   macro replacement is proved, the rest is not.
+2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested and
+   proved: the tokens are those that §6.10 gives (`preprocess_sound`, against the
+   specification `safecc/Front/PP/ExecSpec.lean`), and no others (`phase4_unique`).
+   See `14-preprocessor.md`.
    - *Directives.* `#define` and `#undef` (object-like and function-like
      macros, `#` and `##`); `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
      and `#endif`, with the constant expressions of §6.10.1
@@ -67,8 +69,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`07-safe-profile.md`), and for safecc it declares nothing;
      `include/safecc.h` makes the keyword a macro that expands to
      nothing for another compiler.
-   - *Header names* (§6.4.7) are read from the spelling of the tokens
-     after `#include`, or from their replacement (§6.10.2p4).
+   - *Header names* (§6.4.7) are read from the characters
+     after `#include`, or from the replacement of the tokens (§6.10.2p4).
+   - *Rejected beyond the constraints:* what is undefined, also where gcc or clang
+     take it: a header name with `\`, `'`, `//` or `/*` (§6.4.7p3), `#pragma STDC` with
+     another form than the three of §6.10.6p2, and a quote without its partner in a
+     skipped group (§6.4p3). `14-preprocessor.md` has the list.
+   - *Limits.* 200 nested includes and 4,000 nested groups (§5.2.4.1p1).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has
      the examples of §6.10.3.5, and `scripts/difftest-random.sh` that they are
@@ -82,9 +89,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not done.*
      - Speed: the lexer runs on derivatives without caching, about
        0.6 MB of text a second.
-   - *To prove.* Directives, conditional inclusion, `#include` and line
-     numbers, by the steps of `14-preprocessor.md`. Replacement ends because it
-     runs on fuel; that the fuel suffices is not proved.
+   - *Conditions.* The expression is parsed by the grammar of §6.5 and
+     evaluated with the arithmetic of the program; `condValue_sound` proves the
+     value to be that of §6.10.1p4.
+   - *Trusted.* The headers, the predefined macros and the reserved names are in
+     the specification as the functions that the preprocessor uses.
+   - *To prove.* That what is rejected has no meaning (phases 1 to 3:
+     `fileLines_none`). Replacement ends because it runs on fuel; that the fuel
+     suffices is not proved.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
    - *Phase 5.* The characters and escape sequences of character
      constants and string literals become values (§6.4.4.4, §6.4.5). A
@@ -381,11 +393,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        bit-fields (`CompositeDef.align`). `tests/Layout` has it for
        random structures; clang for RISC-V checks the same assertions.
      - *Types* (§6.7.2.1p5, implementation-defined): every integer type
-       is allowed; plain `int` is signed. The value of a bit-field has
-       the promoted type (§6.3.1.1p2), `int` if it has all its values; a
-       bit-field declared with a type wider than `int` has that type,
-       as in clang (gcc gives it a type of its own width). `_Generic`
-       sees the declared type, as in clang.
+       is allowed; plain `int` is signed. A bit-field has a type of its
+       width (§6.7.2.1p10). Up to the width of `int` that has a lower rank
+       than `int` (§6.3.1.1p1), whatever the declared type, so its value is
+       promoted (§6.3.1.1p2): to `int` if that has all its values, else to
+       `unsigned int`. So `x.f - 5 < 0` holds for an `unsigned long long f : 3`
+       that is 1, as with gcc and clang. The values of `x.f = 1`, `++x.f`,
+       `x.f++`, `(0, x.f)` and `c ? x.f : x.g` are promoted in the same way,
+       as in gcc; clang leaves out `x.f++`. (Until 2026-12-25 the value had
+       the declared type.) *Our choice* (§6.7.2.1p5, §J.3.9): the value
+       of a wider bit-field has the declared type, as in clang; gcc
+       gives it a type of its own width, so that `x.f << 1` is reduced
+       modulo 2^33 for an `unsigned long long f : 33` there and not here.
+       On RV32 a `long f : 32` is as wide as `int` and has the type `int`
+       in expressions, as in clang; gcc leaves it `long`, which has the
+       same values. `_Generic` of a bit-field itself, which is not
+       promoted, sees the declared type, as in clang.
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer
@@ -770,6 +793,15 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      kept as for an object of a floating type (`stashPtr`), and the new value is
      computed in the common real type from the bit-field, taken as a value of
      its declared type (`qbfNewF`, `qbfUpdF`; proofs in ElabBitFlt.lean).
+     *Here more is defined than the standard may define.* The floating value
+     is converted to the declared type and the number then reduced to the
+     width, as an integer is. By §6.7.2.1p10 the bit-field has a type of its
+     width; if the value is converted to that, one whose integral part does
+     not fit is undefined (§6.3.1.4p1), as `f = 2.75` for an `unsigned f : 1`.
+     We give 0 for it, and gcc 1 where it folds the constant; a program that
+     relies on either is not portable, and neither the surface semantics nor
+     the safe profile reports it. A value that the declared type does not have
+     is undefined here too, and reported.
      Not yet: an lvalue that calls a function with a right operand that
      does (`sel(1)->g = sel(2)->f`),
      `volatile` bit-fields, and the other temporaries (those of

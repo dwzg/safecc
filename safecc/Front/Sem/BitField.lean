@@ -26,7 +26,7 @@ of type `char` as `char` is.
   as an unsigned number, or as a two's complement one if its type is
   signed (§6.2.6.2p2). Read, it is promoted (§6.3.1.1p2): to `int` if
   `int` has all the values of the bit-field, as restricted by its width,
-  else to `unsigned int`; one of a wider type is not promoted (`bfKind`).
+  else to `unsigned int`; one wider than that is not promoted (`bfKind`).
 -/
 
 namespace safecc.Front.Sem
@@ -46,17 +46,17 @@ structure BitF where
   deriving DecidableEq, Repr
 
 /-- The type of the value of a bit-field of declared type `k` and width
-`w` after the integer promotions (§6.3.1.1p2): for a type of a rank up to
-that of `int`, `int` if `int` has all its values, as restricted by the
-width, else `unsigned int`. A signed type of such a rank has no value that
-`int` has not (§6.3.1.1p1, §6.2.5p8). The bit-fields of `long int`, `long long
-int` and their unsigned types, which the implementation allows too
-(§6.7.2.1p5: "or some other implementation-defined type"), are not among
-those that the integer promotions change: the value has the declared type. -/
+`w` after the integer promotions (§6.3.1.1p2): `int` if `int` has all its
+values, as restricted by the width, else `unsigned int` if that has them, else
+`k`. A bit-field has an integer type of `w` bits (§6.7.2.1p10); where that is no
+wider than `int`, its rank is less than that of `int` (§6.3.1.1p1), also for a
+declared type of a greater rank, as `long int` (one that the implementation
+allows, §6.7.2.1p5: "or some other implementation-defined type"). For a wider
+one the value has the declared type: the choice of this implementation
+(§6.7.2.1p5, §J.3.9), as in clang; gcc keeps a type of `w` bits. -/
 def bfKind (dm : DataModel) (k : IntKind) (w : Nat) : IntKind :=
-  match k with
-  | .long | .ulong | .llong | .ullong => k
-  | _ => if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int
+  if w ≤ dm.width .int && (dm.isSigned k || w < dm.width .int) then .int
+  else if w ≤ dm.width .uint then .uint else k
 
 /-- The number of bytes that hold the `w` bits from bit `bit` of the
 bytes from a byte: those from byte `bit / 8` to the byte of the last

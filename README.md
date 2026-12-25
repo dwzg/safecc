@@ -30,8 +30,8 @@ repository has:
   splices, preprocessing tokens), proved to produce the longest tokens of
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
-  tested against gcc and clang; its macro replacement is proved to be that of
-  §6.10.3, `expandAll_sound`, the directives are not proved yet); phases 5 to 7, the tokens with
+  tested against gcc and clang), whose tokens are proved to be those that §6.10
+  gives (`preprocess_sound`); phases 5 to 7, the tokens with
   the values and types of their constants (`safecc --tokens FILE`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 (`safecc --parse FILE`, `parse_sound`);
