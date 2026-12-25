@@ -88,10 +88,11 @@ inductive Instr where
   /-- Free `n` bytes of the stack and return the value in `t`. -/
   | ret (n : Nat) (t : Option Temp)
   /-- Copy `n` bytes from `src` to `dst` (assignment of a struct value,
-  §6.5.16.1p2) and continue at `s`. Both addresses are multiples of `al`:
-  the emitter (`Emit.copyWidths`) chooses the widths of its loads and
-  stores by it. The semantics does not look at `al`, and no proof relies
-  on it, as the machine performs misaligned accesses too (`Rv.exec`). -/
+  §6.5.16.1p2) and continue at `s`. An address in an object must be a
+  multiple of `al` (`placeAligned`): the emitter (`Emit.copyWidths`) chooses
+  the widths of its loads and stores by it. That the compiler's own places,
+  the buffers and the frames, are at multiples of 8 is checked by the
+  emitter (`Emit.instrOk`). -/
   | copy (dst src : Place) (n al : Nat) (s : Node)
   /-- Load the `XLEN`-bit word at `tp` plus `off` into `d` and continue at
   `s`: a stack slot's word in a frame. -/
@@ -163,6 +164,12 @@ def frameAddr (r : Regs) (off : Int) : Act Nat :=
 
 /-- The bytes of a word: `XLEN / 8`. -/
 def wordBytes : Nat := ctx.dm.sizeofPointer
+
+/-- Whether a place of a `copy` is at a multiple of `al`, where it is in an
+object of the program (§6.3.2.3p7). -/
+def placeAligned (r : Regs) (al : Nat) : Place → Bool
+  | .mem t off => (r t).isWord && memAddr ctx r t off % al == 0
+  | _ => true
 
 /-- Read `n` bytes from a place. -/
 def readPlace (r : Regs) (p : Place) (n : Nat) : Act (List UInt8) :=
@@ -241,10 +248,12 @@ def step : State → Act State
         let regs ← free ctx n regs
         let v ← Raw.leaveFun ctx a.fd [] (t.map r)
         pure (.ret (regs.set (Abi.argReg 0) v) stk)
-      | .copy dst src n _ s => do
-        let bs ← readPlace ctx r src n
-        let w ← writePlace ctx regs a.slots dst bs
-        pure (.run { a with pc := s, slots := w.2 } w.1 stk)
+      | .copy dst src n al s =>
+        if placeAligned ctx r al dst && placeAligned ctx r al src then do
+          let bs ← readPlace ctx r src n
+          let w ← writePlace ctx regs a.slots dst bs
+          pure (.run { a with pc := s, slots := w.2 } w.1 stk)
+        else stuck "stk: misaligned copy"
       | .ldf d off s => do
         let ad ← frameAddr ctx r off
         let v := Val.int (safecc.C.Mem.leValue ((← get).read ad (wordBytes ctx)))

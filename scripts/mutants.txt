@@ -200,7 +200,7 @@ mutant agg-copy-align
 kind backend
 what a structure is stored by double words whatever its alignment
 edit safecc/Compiler/Agg.lean
--    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (min (al t) slotAlign) nx
+-    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (copyAlign (al t)) nx
 +    if isComposite t then .copy (.mem a off) (place Z b) (sz t) slotAlign nx
 
 mutant agg-buffer-size

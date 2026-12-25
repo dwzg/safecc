@@ -581,6 +581,10 @@ theorem sim_copy (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
     rintro p l hp rfl; exact hp
   -- the source
   simp only [Stk.step, hc] at h
+  split at h
+  case isFalse => cases h
+  rename_i hpal
+  rw [Bool.and_eq_true] at hpal
   obtain ⟨bs, M1, h1, h2⟩ := rbind_ok h
   obtain ⟨e1, As, hbs, hpa⟩ := readPlace_ok h1 (fun l => hns _ l hso)
   subst M1 bs
