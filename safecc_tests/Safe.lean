@@ -361,7 +361,7 @@ def frozen (src : String) : String :=
 #guard out "static int f(int c, const int *q) { const int *p; if (c) p = q; return *p; } int main(void) { int x = 1; return f(1, &x); }" "p is not a pointer to an object of the profile"
 -- an assignment to a pointer inside an expression is not in the profile
 #guard out "static int f(const int *q) { const int *p; if ((p = q) != 0) return *p; return 0; } int main(void) { int x = 1; return f(&x); }" "a pointer compared that is not in the profile"
-#guard out "static int f(const int *q) { const int *p; int r = (p = q, 1); return r + *p; } int main(void) { int x = 1; return f(&x); }" "only integer objects and structures are assigned"
+#guard out "static int f(const int *q) { const int *p; int r = (p = q, 1); return r + *p; } int main(void) { int x = 1; return f(&x); }" "assigned inside an expression"
 #guard out "static void f(const int *q) { int *p = (int *)q; *p = 4; } int main(void) { int x = 1; f(&x); return x; }" "takes const away"
 #guard out "static int f(int *__counted_by(n) p, int n, int *q) { p = q; return n; } int main(void) { int a[2] = {1, 2}; int x = 3; return f(a, 2, &x); }" "declared with __counted_by"
 #guard out "static int f(int *p, int *q) { const int *r = p; int *s = r; return *s; } int main(void) { int x = 1; return f(&x, &x); }" "discards qualifiers"
@@ -800,6 +800,8 @@ def both (src : String) : Bool := [Target.rv64, Target.rv32].all fun t => prof s
 -- a call in the core program, and a compound assignment is two
 #guard outBody "double x = 1; x += x++; return x > 1;" "unsequenced"
 #guard outBody "double x = 1; x = x++ * 2; return x > 1;" "unsequenced"
+#guard outBody "double a[2] = {1, 2}; a[0] = a[0]++ * 2; return a[0] > 1;" "unsequenced"
+#guard outBody "double a[2] = {1, 2}; int i = 0; a[i++] += a[1]--; return a[0] > 1;" "unsequenced"
 #guard outBody "double x = 1; return x++ < x;" "unsequenced"
 #guard outBody "double a[2] = {1, 2}; int i = 0; a[i] -= i++; return a[0] > 1;" "unsequenced"
 #guard out "static double f(double x) { return x; } int main(void) { double x = 1; x += f(x++); return x > 1; }" "unsequenced"
@@ -826,5 +828,81 @@ def fps (b : String) (guard : Bool := true) : List String :=
 #guard (fps "return (int)2147483647.9;").isEmpty
 #guard (fps "return (int)2147483648.0;").contains "d2ic"
 #guard !(fps "double d = 1; _Bool b = d; return b;").contains "d2ic"
+
+/-! ## Elements of an array from one on, and one past the last
+
+A parameter declared with `__counted_by` takes the pointer where the count is a
+constant that the array has the elements for (C17 6.5.6p8). -/
+
+/-- `f(e)` for `int a[4]` and `f` with a counted parameter. -/
+def tail (e : String) : String :=
+  "static int f(const int *__counted_by(n) p, int n) { return n ? p[n - 1] : 0; } static int g(const int *p) { return *p; } int main(void) { static int a[4]; int i = 4; return " ++ e ++ "; }"
+
+#guard both (tail "f(&a[4], 0) + f(a + 4, 0) + f(a + 1, 3) + f(&a[2], 2) + f(a + 2, 1) + f(a + (sizeof a / sizeof *a), 0) + i")
+#guard both (tail "g(&a[3]) + g(a + 3) + g(a + 0) + i")
+#guard out (tail "f(&a[4], 1) + i") "for more elements than it has"
+#guard out (tail "f(a + 2, 3) + i") "for more elements than it has"
+#guard out (tail "f(a + 5, 0) + i") "for more elements than it has"
+#guard out (tail "f(a - 1, 1) + i") "points before the array"
+#guard out (tail "f(a + 1, i)") "for more elements than it has"
+#guard out (tail "g(&a[4]) + i") "one past the last element"
+#guard out (tail "g(a + 4) + i") "one past the last element"
+#guard out (tail "(&a[4] == &a[0]) + i") "neither of which"
+#guard out "static int a[3]; int main(void) { const int *p = &a[3]; return p == 0; }" "one past the last element"
+-- an index that is not a constant ends the program when it runs, and so does an
+-- element that is read
+#guard both (tail "g(&a[i])")
+#guard both (tail "a[4] + i")
+
+/-! ## The address of a bit-field that is stored in several steps
+
+`p->f = 1` keeps the address of the bytes in an object of the elaborator,
+`.place`, the one pointer that an expression of the profile assigns
+(`Var.adr`). -/
+
+#guard both "struct s { unsigned a : 9; int b; }; static void f(struct s *p, int i) { p[0].a = (unsigned)i; } int main(void) { struct s x = {0}; f(&x, 2); return 0; }" == false
+#guard both "struct s { unsigned a : 9; int b; }; static unsigned f(struct s *p) { return p->a = 300; } int main(void) { struct s x = {0}; return f(&x) == 300 && x.a++ == 300 && (x.a = 1) + x.b; }"
+#guard both "struct s { unsigned a : 9; int b; }; int main(void) { struct s x[2]; for (int i = 0; i < 2; i++) { x[i].a = 0; x[i].b = i; } return (int)x[1].b; }"
+
+/-- The core program of `struct s x[2]; ... x[i].a = f();` with `h` applied to
+its assignment `(.place = l, e)`: to the assignment of `.place` and to `e`. -/
+def placed (h : Expr → Expr → Expr) : Except String Unit := do
+  let p ← core "struct s { unsigned a : 9; int b; }; static unsigned f(void) { return 3; } static struct s x[2]; int main(void) { int i = 1; x[i].a = f(); return (int)x[1].a; }"
+  let rec go : Expr → Expr
+    | .comma (.assign t (.var ".place") l) e => h (.assign t (.var ".place") l) e
+    | .comma a b => .comma a (go b)
+    | e => e
+  let rec st : Stmt → Stmt
+    | .seq a b => .seq (st a) (st b)
+    | .block ds b => .block ds (st b)
+    | .expr e => .expr (go e)
+    | s => s
+  Safe.check Target.rv64 { p with funs := p.funs.map fun fd => { fd with body := st fd.body } }
+
+/-- Whether `placed h` is rejected with a message that has `frag` in it. -/
+def placedOut (frag : String) (h : Expr → Expr → Expr) : Bool :=
+  match placed h with
+  | .ok () => false
+  | .error e => (e.splitOn frag).length > 1
+
+/-- A call that is no quiet function (`Safe.quietOf`). -/
+def callF : Expr := .call (.function (.int .uint) [] false) (.funcAddr "f") []
+
+#guard placed .comma matches .ok ()
+-- not while a function is called, which may assign it too
+#guard placed (fun p e => .comma callF (.comma p e)) matches .ok ()
+#guard placedOut "is unassigned where f is called" fun p e => .comma p (.comma callF e)
+-- not twice, and not read after the expression or without it
+#guard placedOut "assigned inside an expression" fun p e => .comma p (.comma p e)
+#guard placed (fun p e => .comma (.comma p e) (.comma p e)) matches .ok ()
+#guard placedOut "not checked not to be a null pointer" fun p e => .comma (.comma p e) e
+#guard placedOut "not checked not to be a null pointer" fun _ e => e
+-- an operator that is a call leaves it alone, with 64-bit integers on RV32 too
+#guard both "struct s { unsigned long long w : 40; unsigned a : 9; }; static void f(struct s *p, double x) { p->w += 1ull << 33; p->w *= 3; p->a += x; } int main(void) { struct s x = {1, 2}; f(&x, 1.5); return (int)x.a; }"
+-- the side effect of the lvalue is one operand of the assignment (6.5p2)
+#guard both "struct s { unsigned a : 9; int b; }; static struct s g[4]; int main(void) { int i = 0; g[i++].a = 3; g[i].b = 1; g[g[i].b++].a |= 1; return i; }"
+#guard out "struct s { unsigned a : 9; int b; }; static struct s g[4]; int main(void) { int i = 0; g[i++].a = i; return i; }" "unsequenced"
+#guard out "struct s { unsigned a : 9; int b; }; static struct s g[4]; int main(void) { int i = 0; g[i].a += i++; return i; }" "unsequenced"
+#guard out "struct s { unsigned a : 9; int b; }; static void f(struct s *p) { p->a = p->a++; } int main(void) { struct s x = {1}; f(&x); return 0; }" "unsequenced"
 
 end SafeTests

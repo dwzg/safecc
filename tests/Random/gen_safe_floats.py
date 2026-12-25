@@ -6,8 +6,8 @@ Usage: gen_safe_floats.py FROM TO DIR   (one program per seed, DIR/rNNNN.c)
 
 Objects, parameters, results, elements and members of the types float and
 double, in arithmetic, comparisons, conditions, conversions, compound
-assignment, ++ and --, through names, indices, members and pointer
-parameters (C17 6.3.1.4, 6.3.1.5, 6.3.1.8, 6.5, Annex F). The values are taken
+assignment, ++ and --, through names, indices, also with a side effect, members
+and pointer parameters (C17 6.3.1.4, 6.3.1.5, 6.3.1.8, 6.5, Annex F). The values are taken
 from the whole range: zeros, subnormal numbers, infinities and NaNs come up.
 A value is converted to an integer type only where the type has its integral
 part (6.3.1.4p1), as a macro checks first, so no check ends a program. The
@@ -58,6 +58,14 @@ def prog(seed):
             e = e + {'f': ['p->f', 'p->v[k % 3u]', '*q'], 'd': ['p->d', '*w']}[c]
         return r.choice(e)
 
+    def to(c, par):
+        """An lvalue that is assigned: the index may have a side effect, on an
+        object of the function that nothing else reads (one of static storage
+        duration might be what a pointer points to, for all the check knows)."""
+        if r.random() < .2:
+            return {'f': ['gf[e++ & 3]', 'st[--e & 3].f'], 'd': ['gd[e-- & 3]']}[c][0 if r.random() < .5 or c == 'd' else 1]
+        return lv(c, par)
+
     def integer(d, par):
         t = r.randrange(4)
         if d == 0 or t == 0:
@@ -86,15 +94,15 @@ def prog(seed):
         t = r.randrange(11)
         c = r.choice('fd')
         if t < 3:
-            return '%s = %s;' % (lv(c, par), val(2, par))
+            return '%s = %s;' % (to(c, par), val(2, par))
         if t < 5:
-            return '%s %s= %s;' % (lv(c, par), r.choice('+-*/'), val(1, par))
+            return '%s %s= %s;' % (to(c, par), r.choice('+-*/'), val(1, par))
         if t == 5:
-            return r.choice(['(%s)++;', '++%s;', '(%s)--;', '--%s;']) % lv(c, par)
+            return r.choice(['(%s)++;', '++%s;', '(%s)--;', '--%s;']) % to(c, par)
         if t == 6:
             return 'mix((unsigned)%s);' % integer(2, par)
         if t == 7:
-            return 'mix%s(%s);' % (c, r.choice(['%s = %s', '%s += %s', '%s *= %s']) % (lv(c, par), val(1, par)))
+            return 'mix%s(%s);' % (c, r.choice(['%s = %s', '%s += %s', '%s *= %s']) % (to(c, par), val(1, par)))
         if t == 8 and d:
             return 'if (%s) { %s } else { %s }' % (val(1, par), stmt(par, d - 1), stmt(par, d - 1))
         if t == 9:
@@ -105,14 +113,14 @@ def prog(seed):
         return '\n  '.join(stmt(par, 1) for _ in range(n))
 
     o.append('static double fun(struct s *p, float *q, double *w, unsigned k, double y, float x) {\n'
-             '  int i = (int)(k %% 7u); double z = y;\n  %s\n  return %s;\n}' % (body(6, True), val(2, True)))
+             '  int i = (int)(k %% 7u); double z = y; unsigned e = k;\n  %s\n  mix(e); return %s;\n}' % (body(6, True), val(2, True)))
     dump = ('for (int j = 0; j < 4; j++) { mixd(gd[j]); mixf(gf[j]); mixf(st[j].f); mixd(st[j].d); '
             'mix((unsigned)st[j].n); for (int l = 0; l < 3; l++) mixf(st[j].v[l]); }')
-    o.append('int main(void) {\n  unsigned k = %du; float x = %s; double y = %s, z = %s;\n'
+    o.append('int main(void) {\n  unsigned e = 0, k = %du; float x = %s; double y = %s, z = %s;\n'
              '  for (int i = 0; i < 2; i++) {\n  %s\n'
              '  z = fun(&st[%s], &gf[%s], &gd[%s], k, y, x);\n  y -= fun(&st[%s], &st[%s].v[1], &st[%s].d, k + 1u, z, x);\n'
              '  mixd(z); mixf(x); mixd(y);\n  %s\n  }\n'
-             '  return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 127u);\n}'
+             '  mix(e); return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 127u);\n}'
              % (r.randrange(99), r.choice(FCONSTS), r.choice(CONSTS), r.choice(CONSTS), body(8, False),
                 idx(4), idx(4), idx(4), idx(4), idx(4), idx(4), dump))
     return '\n'.join(o) + '\n'
