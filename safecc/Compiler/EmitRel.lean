@@ -29,6 +29,13 @@ open Rv (Instr Reg State Config)
 open Emit (items nodeOff Linked reg owned)
 open Stk (Graph Activation)
 
+/-- What the machine checks of a load or store (`Rv.exec`): the addresses
+`vacant` have no memory, and with `aligned` an address must be a multiple
+of the width. -/
+structure Checks where
+  vacant : Nat → Bool
+  aligned : Bool
+
 section Defs
 
 variable (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (B FB top : Nat)
@@ -210,7 +217,16 @@ theorem Good.frame (h : Good t ctx B f) :
   | some S =>
     rw [hf] at h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    refine ⟨S, rfl, h.1.1, h.1.2, by simp [fsz, hf], Int.toNat_of_nonneg (by omega)⟩
+    refine ⟨S, rfl, h.1.1.1, h.1.1.2, by simp [fsz, hf], Int.toNat_of_nonneg (by omega)⟩
+
+/-- A frame takes a multiple of 16 bytes. -/
+theorem Good.fsz_al (h : Good t ctx B f) : fsz f % 16 = 0 := by
+  obtain ⟨S, hS, -, -, hsz, hnn⟩ := h.frame
+  unfold Good Emit.funOk at h
+  rw [hS] at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  have := h.1.2
+  omega
 
 theorem Good.wb_le (h : Good t ctx B f) : wb t ≤ fsz f ∧ fsz f ≤ ctx.platform.frame f.name := by
   obtain ⟨S, -, h1, h2, h3, h4⟩ := h.frame
@@ -250,7 +266,7 @@ end Good
 
 section SK
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool} {B FB : Nat}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Checks} {B FB : Nat}
 
 /-- The frames of suspended activations lie from `FB` up, within what the
 platform charges for them; the innermost resumes at a jump, or, with no
@@ -265,6 +281,13 @@ theorem SK.bounds {s : State} {e r q : Nat} {stk : List Activation}
     obtain ⟨h1, h2, _⟩ := ih
     have := hg.wb_le
     exact ⟨by omega, by omega, Or.inr ⟨by omega, _, hr⟩⟩
+
+/-- The frames end at a multiple of 16 when they start at one. -/
+theorem SK.end_al {s : State} {e r q : Nat} {stk : List Activation}
+    (h : SK t ctx c B FB s e r q stk) (hFB : FB % 16 = 0) : e % 16 = 0 := by
+  induction h with
+  | nil => exact hFB
+  | cons _ hg _ _ _ _ _ ih => have := hg.fsz_al; omega
 
 /-- The suspended activations depend only on the machine's memory from
 `FB + R` up to the return address of the innermost. -/

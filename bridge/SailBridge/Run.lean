@@ -21,7 +21,8 @@ PMA regions, which a step does not change:
   `fstep` takes without a fault.
 
 `RunOk` follows from the memory map (`RunOk.of_memOk`): safecc's machine
-faults on an access to a vacant address, so a run without a fault
+faults on an access to a vacant address, and, where it checks that
+(`Config.aligned`), on a misaligned one. So a run without a fault
 accesses only device registers and addresses that are not vacant, and
 `MemOk` asks that those are the CLINT's registers and readable and
 writable memory of the model. The compiler's theorem
@@ -74,11 +75,12 @@ def RunOk (c0 : Clint) (cfg : safecc.Rv.Config) (R : List PMA_Region) : Nat → 
 
 /-- safecc's memory is memory of the model, and its device the model's
 CLINT: an access of 1, 2, 4 or 8 bytes that safecc's machine performs
-without a fault (one that reaches a device register, or no vacant byte,
-`vacantAccess`) is one the step theorems cover, as a load and as a store:
+without a fault (one that is not `misaligned`, and reaches a device register
+or no vacant byte, `vacantAccess`) is one the step theorems cover, as a load and as a store:
 memory (`AccessOk`) or a register of the CLINT (`DevOk`). -/
 def MemOk (cfg : safecc.Rv.Config) (R : List PMA_Region) : Prop :=
-  ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → safecc.Rv.vacantAccess cfg a n = false →
+  ∀ a n, (n = 1 ∨ n = 2 ∨ n = 4 ∨ n = 8) → safecc.Rv.misaligned cfg a n = false →
+    safecc.Rv.vacantAccess cfg a n = false →
     (AccessOk cfg R (·.readable) a n ∨ DevOk cfg R (·.readable) a n) ∧
       (AccessOk cfg R (·.writable) a n ∨ DevOk cfg R (·.writable) a n)
 
@@ -116,19 +118,26 @@ theorem DataOk.of_memOk {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) {R : Lis
     simp only [safecc.Rv.exec, hX] at he
     split at he
     · cases he
+    rename_i hma
+    split at he
+    · cases he
     · rename_i hv
       rcases (hm (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes
-        (by cases o <;> simp [safecc.Rv.LdOp.bytes]) (by simpa using hv)).1 with h | h
+        (by cases o <;> simp [safecc.Rv.LdOp.bytes]) (by simpa using hma) (by simpa using hv)).1 with h | h
       · exact .inl h
       · exact .inr ⟨h, hi _ _ h.1 h.2.1⟩
   case store o rs1 rs2 off =>
     simp only [safecc.Rv.exec, hX] at he
     split at he
     · cases he
+    rename_i hma
+    split at he
+    · cases he
     · split at he
       · cases he
       · rename_i hv
-        exact (hm _ _ (by cases o <;> simp [safecc.Rv.StOp.bytes]) (by simpa using hv)).2
+        exact (hm _ _ (by cases o <;> simp [safecc.Rv.StOp.bytes]) (by simpa using hma)
+          (by simpa using hv)).2
 
 /-- **The run assumptions follow from the memory map.** With `MemOk`, and
 the CLINT's input (`InputOk`), the step theorems cover the loads and

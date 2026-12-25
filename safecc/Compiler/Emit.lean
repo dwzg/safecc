@@ -431,6 +431,14 @@ def inBuf (B : Nat) (p : Place) (n : Nat) : Bool :=
   | .buf off => off + n ≤ B
   | _ => true
 
+/-- A place of a copy that is a buffer or in the frame is at a multiple of 8
+from its base, which is a multiple of 16 (`Compile.compileCfg`): the loads
+and stores of a copy are of at most 8 bytes. -/
+def evenPlace : Place → Bool
+  | .buf off => off % 8 == 0
+  | .frame off => off % 8 == 0
+  | _ => true
+
 /-- Two ranges of `n` bytes at offsets `a` and `b` of one base are equal or
 apart. -/
 def apart (a b : Int) (n : Nat) : Bool := a == b || a + n ≤ b || b + n ≤ a
@@ -449,10 +457,11 @@ frame takes `S` bytes, with the buffers' first `B` bytes in use: the
 program names no register of the pass and no slot; `tp` changes only at
 the entry (the prologue, by `S`) and at the releases (by `-S`), and `gp`
 never; frame accesses stay in the frame and buffer accesses in the
-buffers; a copy is between places that are equal or apart, never two
-objects; loads and stores are of words; a jump table's values are
-`X`-bit words; a `ret` does not return `sp`, which it moves first; and
-only `alloc` and the releases write `sp` (`keepsSp`). -/
+buffers, at multiples of their width from `tp` and `gp`; a copy is
+between places that are equal or apart, never two objects; loads and
+stores are of words; a jump table's values are `X`-bit words; a `ret`
+does not return `sp`, which it moves first; and only `alloc` and the
+releases write `sp` (`keepsSp`). -/
 def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : Stk.Instr) :
     Bool :=
   (regs i).all (fun l => l < 32 && !owned l) && keepsSp i &&
@@ -470,8 +479,9 @@ def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : S
       | _ => true)
   | .jumpTable _ cases _ => cases.all fun (k, _) => k < 2 ^ X
   | .ret _ t => t != some Stk.sp
-  | .ldf d off _ => d != Stk.tp && d != Stk.gp && inFrame S off (dm.sizeofPointer)
-  | .stf off _ _ => inFrame S off (dm.sizeofPointer)
+  | .ldf d off _ => d != Stk.tp && d != Stk.gp && inFrame S off (dm.sizeofPointer) &&
+    off % dm.sizeofPointer == 0
+  | .stf off _ _ => inFrame S off (dm.sizeofPointer) && off % dm.sizeofPointer == 0
   | .copy dst src n _ _ =>
     (match dst, src with
       | .slot _, _ | _, .slot _ | .mem .., .mem .. => false
@@ -479,18 +489,19 @@ def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : S
       | _, _ => true) &&
     (match dst with | .frame off => inFrame S off n | _ => true) &&
     (match src with | .frame off => inFrame S off n | _ => true) &&
-    inBuf B dst n && inBuf B src n
+    inBuf B dst n && inBuf B src n && evenPlace dst && evenPlace src
   | _ => true
 
 /-- A function the translation supports, with a frame of at most `F`
-bytes: its entry takes the frame, and the frame is open from there to the
+bytes, a multiple of 16, as the stack pointer must be (RISC-V ELF psABI,
+"Integer Calling Convention"): its entry takes the frame, and the frame is open from there to the
 releases, each followed by a `ret`, which nothing else reaches; no node
 goes back to the entry. -/
 def funOk (X : Nat) (dm : DataModel) (B F : Nat) (g : Graph) : Bool :=
   match frameOf g with
   | none => false
   | some S =>
-    (dm.sizeofPointer : Int) ≤ S && S ≤ F &&
+    (dm.sizeofPointer : Int) ≤ S && S ≤ F && S % 16 == 0 &&
     (List.range g.code.size).all fun n =>
       match g.code[n]? with
       | none => true

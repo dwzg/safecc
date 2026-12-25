@@ -23,15 +23,13 @@ open Stk (Graph Activation)
 
 section Node
 
-variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Nat → Bool}
+variable {t : safecc.Target} {ctx : Ctx Graph} {c : Linked} {V : Checks}
 
 /-- The machine that runs linked code `c`: it stops where `main` returns
-to, the code is read-only, and the addresses `V` are vacant. -/
-def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Nat → Bool) : Config :=
+to, the code is read-only, and accesses are checked as `V` says. -/
+def cfgOf (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Checks) : Config :=
   { xlen := t.xlen, code := c.code, platform := ctx.platform, halt := c.halt, rom := c.rom,
-    vacant := V }
-
-theorem cfgOf_eq : cfgOf t ctx c V = c.cfg t ctx V := rfl
+    vacant := V.vacant, aligned := V.aligned }
 
 /-- Every instruction of the code is valid. -/
 def Valid (t : safecc.Target) (c : Linked) : Prop :=
@@ -40,7 +38,7 @@ def Valid (t : safecc.Target) (c : Linked) : Prop :=
 /-- How the machine keeps up with a step of the source from `x` to `y`: it
 takes some instructions to a related state, or stays where it is, which
 happens a bounded number of times in a row (`measure`). -/
-def Follows (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Nat → Bool) (B FB top : Nat)
+def Follows (t : safecc.Target) (ctx : Ctx Graph) (c : Linked) (V : Checks) (B FB top : Nat)
     (S0 : List safecc.C.Slot) (x y : Stk.State × Raw.Mem) (s : State) : Prop :=
   (∃ n s', (Rv.lts (cfgOf t ctx c V)).run (n + 1) s = .ok s' ∧ Rel t ctx c B FB top S0 y s') ∨
     (measure y < measure x ∧ Rel t ctx c B FB top S0 y s)

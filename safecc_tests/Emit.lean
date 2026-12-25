@@ -264,9 +264,11 @@ def walk : Compiler.Stk.Graph :=
 /-! ## Copies of structures
 
 A copy uses the widest loads and stores that the alignments of its places
-allow (`Emit.copyWidths`). No proof says so, as the machine performs
-misaligned accesses too (`Rv.exec`); here every load and store of a run is
-checked to be at a multiple of its width. -/
+allow (`Emit.copyWidths`). That these are aligned is proved, as the machine
+of the theorems faults otherwise (`Compiled.cfg`, `Rv.Config.aligned`); that
+they are the widest is not. Here every load and store of a run is checked to
+be at a multiple of its width, on the machine that performs all of them, and
+the accesses to one byte are counted. -/
 
 /-- A run of at most `n` steps: the state at `halt`, whether every load and
 store so far was aligned, and the number of accesses of one byte. -/

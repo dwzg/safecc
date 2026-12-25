@@ -152,8 +152,10 @@ theorem loadVal_int {t : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
   | pointer t q =>
     cases h4
     refine ⟨_, rfl, ?_⟩
-    unfold Raw.sizeAlignOf at h1
+    unfold Raw.sizeAt at h1
     simp only [safecc.C.sizeAlign] at h1
+    split at h1
+    · cases h1
     cases h1
     have := leValue_lt (m.read a ctx.dm.sizeofPointer)
     rw [show (m.read a ctx.dm.sizeofPointer).length = ctx.dm.sizeofPointer by
@@ -330,15 +332,21 @@ theorem keeps_sizeAlignOf (t : CType) : Keeps (Raw.sizeAlignOf ctx t) := by
   · exact keeps_pure _
   · exact keeps_throw _
 
+theorem keeps_sizeAt (t : CType) (a : Nat) : Keeps (Raw.sizeAt ctx t a) := by
+  unfold Raw.sizeAt
+  split
+  · exact keeps_ite (keeps_throw _) (keeps_pure _)
+  · exact keeps_throw _
+
 theorem keeps_loadVal (t : CType) (a : Nat) : Keeps (Raw.loadVal ctx t a) := by
   unfold Raw.loadVal
-  refine keeps_bind (keeps_sizeAlignOf ctx t) fun p => ?_
+  refine keeps_bind (keeps_sizeAt ctx t a) fun p => ?_
   refine keeps_bind (keeps_access _ _) fun _ => keeps_get _ fun M0 => ?_
   cases t <;> first | exact keeps_pure _ | exact keeps_throw _
 
 theorem keeps_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Keeps (Raw.storeVal ctx t a v) := by
   unfold Raw.storeVal
-  refine keeps_bind (keeps_sizeAlignOf ctx t) fun p => ?_
+  refine keeps_bind (keeps_sizeAt ctx t a) fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   have hj : ∀ bs : List UInt8, Keeps (do Raw.access a s; modify fun m => m.write a bs :
@@ -352,7 +360,7 @@ theorem keeps_storeVal (t : CType) (a : Nat) (v : Raw.Val) : Keeps (Raw.storeVal
 theorem keeps_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
     Keeps (Raw.volatileLoad ctx k a) := by
   unfold Raw.volatileLoad
-  refine keeps_bind (keeps_sizeAlignOf ctx _) fun p => ?_
+  refine keeps_bind (keeps_sizeAt ctx _ a) fun p => ?_
   have hj : ∀ x : Int, Keeps (do
       modify fun (m : Raw.Mem) => { m with events := .vread a p.1 x :: m.events }
       pure (Raw.Val.int (Sel.ofInt (Raw.xlen ctx) x)) : Raw.Act Raw.Val) :=
@@ -365,7 +373,7 @@ theorem keeps_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
 theorem keeps_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
     Keeps (Raw.volatileStore ctx k a v) := by
   unfold Raw.volatileStore
-  refine keeps_bind (keeps_sizeAlignOf ctx _) fun p => ?_
+  refine keeps_bind (keeps_sizeAt ctx _ a) fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   have hj : ∀ x : Int, Keeps

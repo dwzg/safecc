@@ -24,6 +24,7 @@ import safecc.Rv.Fetch
 import safecc.Rv.Start
 import safecc.Rv.Timed
 import safecc.Rv.Exit
+import safecc.Rv.Strict
 import safecc.Rv.Elf
 import safecc.Compiler.Source
 import safecc.Compiler.Flat

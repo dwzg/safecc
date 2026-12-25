@@ -57,7 +57,8 @@ theorem run_execute_store (imm : BitVec 12) (rs1 rs2 : BitVec 5) (n : Nat) (σ :
     (hpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (pbits% (σ.getX rs1.toNat + sign_extend (m := XLEN) imm))) n = some reg)
     (hr : reg.attributes.writable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% (σ.getX rs1.toNat + sign_extend (m := XLEN) imm))) n = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat + n ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat) :
     run (execute (.Make_instruction_S (.STORE (imm, .Regidx rs2, .Regidx rs1, (n : Int))))) σ =
@@ -165,7 +166,8 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     (hdpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (pbits% (BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off))))) o.bytes = some dreg)
     (hr : dreg.attributes.writable = true)
-    (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% (BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off))))) o.bytes = true ∨
+      dreg.attributes.misaligned_exceptions.load_store = none)
     (hdwrap : safecc.Rv.trunc XLEN (s.get rs1 + off) + o.bytes ≤ 2 ^ XLEN)
     (hdlo : 201326624 ≤ safecc.Rv.trunc XLEN (s.get rs1 + off)) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
@@ -194,12 +196,14 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 24 20) o.bytes σ0 dreg hin.conf
     (st_width o h32)
-    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr hmis
+    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr (by rw [hrs1, ha]; exact hmis)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdwrap)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdlo)
   rw [hrs1, hrs2] at hex'
   refine ⟨hex', ?_⟩
   simp only [safecc.Rv.exec, hX, safecc.Rv.romStore, safecc.Rv.storeBytes, hdev, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
   split at hex
   · cases hex
   split at hex
@@ -282,7 +286,10 @@ theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : 
   rw [hrs1, hrs2] at hex'
   refine ⟨hex', ?_⟩
   simp only [safecc.Rv.exec, hX, safecc.Rv.romStore, safecc.Rv.vacantAccess, safecc.Rv.storeBytes, hdev,
-    Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
+    Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
+  simp only [Except.ok.injEq] at hex
   subst hex
   have := ExecOut.store_dev hag hin (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes (s.get rs2)
   rw [ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, BitVec.toNat_setWidth, hin.regs rs2]

@@ -215,9 +215,29 @@ theorem lowP_size_bind {β : Type} (t : CType) {f : Nat × Nat → Raw.Act β}
   | some p => intro h; cases h; exact hp
   | none => intro h; cases h
 
+/-- Binding the size for an access. -/
+theorem lowP_sizeAt_bind {β : Type} (t : CType) (a : Nat) {f : Nat × Nat → Raw.Act β}
+    (hf : ∀ p, LowP (top := top) P (f p)) : LowP (top := top) P (Raw.sizeAt ctx t a >>= f) := by
+  have h1 : LowP (top := top) P (Raw.sizeAt ctx t a) := by
+    unfold Raw.sizeAt
+    cases safecc.C.sizeAlign ctx.dm ctx.tenv t with
+    | some p => exact lowP_ite (lowP_stuck _) (lowP_pure _)
+    | none => exact lowP_stuck _
+  refine lowP_bind h1 (fun M x M1 hp h => ?_) hf
+  unfold Raw.sizeAt at h
+  revert h
+  cases safecc.C.sizeAlign ctx.dm ctx.tenv t with
+  | some p =>
+    intro h
+    dsimp only at h
+    split at h
+    · cases h
+    · cases h; exact hp
+  | none => intro h; cases h
+
 theorem low_loadVal (t : CType) (a : Nat) : Low (top := top) (Raw.loadVal ctx t a) := by
   unfold Raw.loadVal
-  refine lowP_size_bind ctx t fun p => ?_
+  refine lowP_sizeAt_bind ctx t a fun p => ?_
   rcases p with ⟨s, al⟩
   refine lowP_access a s (lowP_get _ (fun M B hp hf => ?_) fun M => ?_)
   · rw [mixB_read (fits_access hf hp.2)]
@@ -226,7 +246,7 @@ theorem low_loadVal (t : CType) (a : Nat) : Low (top := top) (Raw.loadVal ctx t 
 theorem low_storeVal (t : CType) (a : Nat) (v : Raw.Val) :
     Low (top := top) (Raw.storeVal ctx t a v) := by
   unfold Raw.storeVal
-  refine lowP_size_bind ctx t fun p => ?_
+  refine lowP_sizeAt_bind ctx t a fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   have hw : ∀ bs : List UInt8, bs.length ≤ s → LowP (top := top) (fun _ => True)
@@ -259,7 +279,7 @@ theorem keepP_pure {α : Type} (x : α) :
 theorem low_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
     Low (top := top) (Raw.volatileLoad ctx k a) := by
   unfold Raw.volatileLoad
-  refine lowP_size_bind ctx _ fun p => ?_
+  refine lowP_sizeAt_bind ctx _ a fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   refine lowP_ite ?_ ?_
@@ -274,7 +294,7 @@ theorem low_volatileLoad (k : safecc.C.IntKind) (a : Nat) :
 theorem low_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
     Low (top := top) (Raw.volatileStore ctx k a v) := by
   unfold Raw.volatileStore
-  refine lowP_size_bind ctx _ fun p => ?_
+  refine lowP_sizeAt_bind ctx _ a fun p => ?_
   rcases p with ⟨s, al⟩
   dsimp only
   have hj : ∀ x : Int, Low (top := top)

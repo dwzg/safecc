@@ -102,13 +102,16 @@ def sexec (s : State) (i : Instr) : State :=
   | .op op rd rs1 rs2 => s.set rd (op.eval cfg.xlen (s.get rs1) (s.get rs2))
   | _ => s
 
-/-- A load or store of `n` bytes at `a` does not reach vacant memory, and
-a store (`st`) does not reach read-only memory. -/
+/-- A load or store of `n` bytes at `a` does not reach vacant memory, a
+store (`st`) does not reach read-only memory, and `a` is a multiple of `n`
+where the machine is strict (`Rv.misaligned`). -/
 def accessOk (st : Bool) (a n : Nat) : Prop :=
-  Rv.vacantAccess cfg a n = false ∧ (st = true → Rv.romStore cfg a n = false)
+  Rv.vacantAccess cfg a n = false ∧ (st = true → Rv.romStore cfg a n = false) ∧
+    Rv.misaligned cfg a n = false
 
 /-- Instruction `i` does not fault from `s`: a load does not reach vacant
-memory, and a store neither vacant nor read-only memory. -/
+memory, and a store neither vacant nor read-only memory, and neither is
+misaligned on a strict machine. -/
 def noFault (s : State) : Instr → Prop
   | .load op _ rs1 off => accessOk cfg false (trunc cfg.xlen (s.get rs1 + off)) op.bytes
   | .store op rs1 _ off => accessOk cfg true (trunc cfg.xlen (s.get rs1 + off)) op.bytes
@@ -136,21 +139,12 @@ theorem exec_simple (s : State) {i : Instr} (hi : simple i = true) (hr : noFault
     Rv.exec cfg s i = .ok { sexec cfg s i with pc := trunc cfg.xlen (s.pc + 4) } := by
   cases i <;> simp [simple] at hi
   case store =>
-    obtain ⟨h1, h2⟩ := hr
-    simp only [Rv.exec, h1, h2 rfl, Bool.false_eq_true, ↓reduceIte]; rfl
+    obtain ⟨h1, h2, h3⟩ := hr
+    simp only [Rv.exec, h1, h2 rfl, h3, Bool.false_eq_true, ↓reduceIte]; rfl
   case load =>
-    obtain ⟨h1, -⟩ := hr
-    simp only [Rv.exec, h1, Bool.false_eq_true, ↓reduceIte]; rfl
+    obtain ⟨h1, -, h3⟩ := hr
+    simp only [Rv.exec, h1, h3, Bool.false_eq_true, ↓reduceIte]; rfl
   all_goals rfl
-
-theorem noFault_of (hr : ∀ a, cfg.rom a = false) (hv : ∀ a, cfg.vacant a = false) (s : State)
-    (i : Instr) : noFault cfg s i := by
-  cases i <;> simp [noFault, accessOk, Rv.romStore, Rv.inRom, Rv.vacantAccess, Rv.inVacant, hr, hv]
-
-/-- Nothing is read-only or vacant. -/
-theorem clean_of (hr : ∀ a, cfg.rom a = false) (hv : ∀ a, cfg.vacant a = false) (s : State)
-    (is : List Instr) : Clean cfg s is :=
-  ⟨fun _ _ => noFault_of cfg hr hv _ _⟩
 
 theorem loadBytes_pc (s : State) (a n p : Nat) :
     Rv.loadBytes cfg { s with pc := p } a n =

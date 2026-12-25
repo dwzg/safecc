@@ -517,11 +517,12 @@ machine has data memory, the bytes of `Emit.initState`. Then the
 conclusions of `toRv_correct` hold from that state: the machine reaches
 `H`, where it halts, exactly when the C program terminates, with its exit
 status in `a0` (§5.1.2.2.3) and its accesses to devices as the trace
-(§5.1.2.3p6). -/
+(§5.1.2.3p6). With `τ` it is the machine that faults on misaligned loads and
+stores (`Rv.Config.aligned`), for a layout at multiples of 16. -/
 theorem toRv_start_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} {is : List Rv.Instr}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {τ : Bool} {H : Nat} {is : List Rv.Instr}
     (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -532,6 +533,7 @@ theorem toRv_start_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Pro
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hvac : ∀ a, H - 4 * is.length ≤ a → a < H → V a = true)
@@ -540,7 +542,7 @@ theorem toRv_start_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Pro
     {s : Rv.State} (hpc : s.pc = H - 4 * is.length) (hev : s.events = [])
     (hmem : ∀ a, V a = false → s.mem a = (Emit.initState m' c top FB p'.addr).mem a)
     (hcode : Rv.Loaded (c.startCfg t ctx' is V) s) :
-    let L := Rv.flts (c.startCfg t ctx' is V)
+    let L := Rv.flts ((c.startCfg t ctx' is V).withAligned τ)
     L.Safe s ∧
     (∀ v tr, L.Terminates s v tr ↔
       ∃ tr0, (cLTS ctx).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -550,7 +552,7 @@ theorem toRv_start_correct {t : safecc.Target} {prog : Program} {prog' : Sel.Pro
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents pf tr0) := by
   obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
-  exact Back.toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram his hlen hval hvac
+  exact Back.toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram hal his hlen hval hvac
     h1 hF hpc hev hmem hcode
 
 /-- **Passes 1 to 10 and the executable**: the C program against the
@@ -637,7 +639,8 @@ theorem toRv_elf_exit_correct {t : safecc.Target} {prog : Program} {prog' : Sel.
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents pf tr0) := by
   obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
-  exact Back.toRv_elf_exit_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram hf hlo
-    hV h1 hF hp hs
+  have := Back.toRv_elf_exit_correct (τ := false) ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
+    hdev htb hram (fun h => by cases h) hf hlo hV h1 hF hp hs
+  rwa [EmitProof.exitCfg_lax] at this
 
 end safecc.Compiler.Pipeline

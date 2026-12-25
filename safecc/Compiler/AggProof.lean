@@ -163,6 +163,7 @@ theorem strict_eventsGrow (ctx : Ctx Stk.Graph) : (Stk.strictLts ctx).EventsGrow
 section Sim
 
 variable (hsz : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → sz ty = s)
+  (hal : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → al ty = a)
   (hctx : ∀ e ∈ ctx.funcs, Ok sz dk Z ctx.mainName e.2)
 
 /-- The forward simulation of the stack-pointer machine by itself running
@@ -190,7 +191,7 @@ def aggSim : FwdSim (Stk.lts ctx) (Stk.strictLts (tctx sz dk al Z ctx)) where
       rw [final_eq hss M]; exact hfin
     have key : Post sz dk al Z top ctx.mainName ctx s' M' S (mixB top M B) := by
       cases hss with
-      | run hok hK hR hS hSK => exact step_run hsz hok hK hR hS hSK hf hs'
+      | run hok hK hR hS hSK => exact step_run hsz hal hok hK hR hS hSK hf hs'
       | call hfty hfv hR hSK => subst hfty; exact step_call hctx hfv hR hSK hf hs'
       | ret hR hSK => exact step_ret hR hSK hf hs'
     obtain ⟨S', MT', e, hr⟩ := key
@@ -288,7 +289,7 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
   dsimp only at htr
   generalize hsz : Stack.sizeOf t prog.composites = sz at htr ⊢
   generalize hZ : Agg.maxSize sz prog.composites = Z at htr ⊢
-  generalize Agg.alignOf t prog.composites = al at htr ⊢
+  generalize hal : Agg.alignOf t prog.composites = al at htr ⊢
   generalize hdk : Agg.dkOf prog = dk at htr ⊢
   cases hfind : prog.funs.find? fun f =>
       !(Agg.mainOk prog.main f && Agg.check sz dk Z f (Agg.kinds sz dk f)) with
@@ -310,6 +311,12 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
     intro ty s a e
     rw [← hsz]
     unfold Stack.sizeOf
+    rw [← htenv, ← hdm, e]
+    rfl
+  have hal' : ∀ ty s a, safecc.C.sizeAlign ctx.dm ctx.tenv ty = some (s, a) → al ty = a := by
+    intro ty s a e
+    rw [← hal]
+    unfold Agg.alignOf
     rw [← htenv, ← hdm, e]
     rfl
   have hctx : ∀ e ∈ ctx.funcs, Ok sz dk Z ctx.mainName e.2 := fun e he => hok0 _ (hmem e he)
@@ -348,6 +355,6 @@ theorem agg_correct {t : safecc.Target} {prog prog' : Stk.Program} {pf : Platfor
         · split at hk
           · simp at hk; exact hd hk
           · exact hd hk
-  exact ⟨hstart, (aggSim hsz' hctx).preserves (strict_eventsGrow _) hrel hsafe⟩
+  exact ⟨hstart, (aggSim hsz' hal' hctx).preserves (strict_eventsGrow _) hrel hsafe⟩
 
 end safecc.Compiler.AggProof

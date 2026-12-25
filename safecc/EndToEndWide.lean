@@ -272,6 +272,7 @@ theorem compile_devices {t : Target} {prog : Program} {ly : Layout} {o : Compile
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
+  split at hc <;> try cases hc
   simp only at hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
