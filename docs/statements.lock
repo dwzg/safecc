@@ -382,6 +382,30 @@ type:
         safecc.Front.Derives (safecc.Front.Sym.n safecc.Front.NT.translationUnit)
           (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree
 
+## safecc.Front.PP.preprocess_sound
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: abc61ea55aceaaa726d81d7138e7873c23f8df184acf0f03fbaaa42a73dd6bb2
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {out : Array safecc.Front.Tok},
+      Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.ok out) →
+        And
+          (safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src (List.map safecc.Front.Tok.pp out.toList))
+          (∀ (out' : List safecc.Front.PP.PTok),
+            safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out' →
+              Eq out' (List.map safecc.Front.Tok.pp out.toList))
+
+## safecc.Front.PP.phase4_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 68e0cd84d4976ca00c89b188f8f7a925e0a1230de42ab9df6114e7a6b98788bd
+type:
+    ∀ {χ : safecc.Front.PP.Choices} {t : safecc.Target} {files : String → Option String} {path src : String}
+      {o o' : List safecc.Front.PP.PTok},
+      safecc.Front.PP.Phase4 χ t files path src o → safecc.Front.PP.Phase4 χ t files path src o' → Eq o o'
+
 ## safecc.Front.PP.expandAll_sound
 kind: theorem
 universes: []
@@ -3023,6 +3047,43 @@ type:
                           Iff (L.Terminates s x tr)
                             (And (Eq x v.toInt) (Eq tr (safecc.C.Interp.deviceEvents o.pf m'.events.reverse))))
                         (Not (L.Diverges s))))
+
+## safecc.Front.Sem.runFile_exit
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 701b8545f2c7ffad82be2a624d149828aefc734b850d6111a13d8c722059e12a
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {ly : safecc.Compiler.Layout}
+      {fuel d fpFuel : Nat} {o : safecc.Compiler.Compiled} {v : safecc.Front.Sem.SV} {m' : safecc.C.Mem},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Front.Sem.runFile t files path src ly fuel d fpFuel)
+            (Except.ok { fst := o, snd := { fst := v, snd := m' } }) →
+          ∀ {img : safecc.Rv.Elf.Image} {s : safecc.Rv.State},
+            Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+              safecc.Compiler.EmitProof.Loads img s →
+                And
+                  (Exists fun (pts : List safecc.Front.Tok) =>
+                    Exists fun (ts : Array safecc.Front.LTok) =>
+                      Exists fun (tu : safecc.Front.Ast.TransUnit) =>
+                        And
+                          (safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src
+                            (List.map safecc.Front.Tok.pp pts))
+                          (And (Eq (safecc.Front.tokens t.dataModel pts) (Except.ok ts))
+                            (And
+                              (safecc.Front.Derives (safecc.Front.Sym.n safecc.Front.NT.translationUnit)
+                                (List.map (fun (x : safecc.Front.LTok) => x.tok) ts.toList) tu.tree)
+                              (Eq (safecc.Front.Sem.runSource t path tu ly fuel d fpFuel)
+                                (Except.ok { fst := o, snd := { fst := v, snd := m' } })))))
+                  (And (t.dataModel.inRange safecc.C.IntKind.int v.toInt)
+                    (∀ (I : safecc.Rv.Input),
+                      let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);
+                      And (L.Safe s)
+                        (And
+                          (∀ (x : Int) (tr : List safecc.C.Event),
+                            Iff (L.Terminates s x tr)
+                              (And (Eq x v.toInt) (Eq tr (safecc.C.Interp.deviceEvents o.pf m'.events.reverse))))
+                          (Not (L.Diverges s)))))
 
 ## safecc.Front.Wide.forTarget_run
 kind: theorem
