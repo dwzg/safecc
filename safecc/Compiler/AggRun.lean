@@ -286,48 +286,51 @@ theorem writePlace_mem {regs slots : Raw.Regs} {t : Nat} {off : Int} {bs : List 
 
 end Copies
 
+theorem sizeAt_ok {B : Type} {ctx : Ctx B} {t : CType} {a : Nat} {p : Nat × Nat} {M M1 : Raw.Mem}
+    (h : Raw.sizeAt ctx t a M = .ok (p, M1)) : safecc.C.sizeAlign ctx.dm ctx.tenv t = some p ∧
+      ¬ (p.2 ≠ 0 ∧ a % p.2 ≠ 0) ∧ M1 = M := by
+  unfold Raw.sizeAt at h
+  revert h
+  cases safecc.C.sizeAlign ctx.dm ctx.tenv t with
+  | none => intro h; cases h
+  | some q =>
+    intro h
+    dsimp only at h
+    split at h
+    · cases h
+    · rename_i hal; cases h; exact ⟨rfl, hal, rfl⟩
+
 theorem loadVal_agg {B : Type} {ctx : Ctx B} {kd : safecc.C.CompositeKind} {tag : String}
     {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     (h : Raw.loadVal ctx (.composite kd tag) a M = .ok (v, M1)) :
     ∃ s al, safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) = some (s, al) ∧
-      M.canAccess a s = true ∧ M1 = M ∧ v = .agg (M.read a s) := by
+      M.canAccess a s = true ∧ ¬ (al ≠ 0 ∧ a % al ≠ 0) ∧ M1 = M ∧ v = .agg (M.read a s) := by
   unfold Raw.loadVal at h
   obtain ⟨⟨s, al⟩, M2, h1, h2⟩ := rbind_ok h
-  unfold Raw.sizeAlignOf at h1
-  revert h1
-  cases e : safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) with
-  | none => intro h1; cases h1
-  | some p =>
-    intro h1
-    cases h1
-    obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
-    unfold Raw.access at h3
-    obtain ⟨M5, M6, h5, h6⟩ := rbind_ok h3
-    cases h5
-    revert h6
-    cases hc : M.canAccess a s with
-    | false => intro h6; cases h6
-    | true =>
-      intro h6
-      cases h6
-      cases h4
-      exact ⟨s, al, rfl, hc, rfl, rfl⟩
+  obtain ⟨e, hal, rfl⟩ := sizeAt_ok h1
+  obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
+  unfold Raw.access at h3
+  obtain ⟨M5, M6, h5, h6⟩ := rbind_ok h3
+  cases h5
+  revert h6
+  cases hc : M2.canAccess a s with
+  | false => intro h6; cases h6
+  | true =>
+    intro h6
+    cases h6
+    cases h4
+    exact ⟨s, al, e, hc, hal, rfl, rfl⟩
 
 theorem storeVal_agg {B : Type} {ctx : Ctx B} {kd : safecc.C.CompositeKind} {tag : String}
     {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u : Unit}
     (h : Raw.storeVal ctx (.composite kd tag) a v M = .ok (u, M1)) :
     ∃ s al bs, safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) = some (s, al) ∧
-      v = .agg bs ∧ bs.length = s ∧ M.canAccess a s = true ∧ M1 = M.write a bs := by
+      v = .agg bs ∧ bs.length = s ∧ M.canAccess a s = true ∧ ¬ (al ≠ 0 ∧ a % al ≠ 0) ∧
+      M1 = M.write a bs := by
   unfold Raw.storeVal at h
   obtain ⟨⟨s, al⟩, M2, h1, h2⟩ := rbind_ok h
-  unfold Raw.sizeAlignOf at h1
-  revert h1
-  cases e : safecc.C.sizeAlign ctx.dm ctx.tenv (.composite kd tag) with
-  | none => intro h1; cases h1
-  | some p =>
-    intro h1
-    cases h1
-    cases v with
+  obtain ⟨e, hal, rfl⟩ := sizeAt_ok h1
+  · cases v with
     | int n => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
     | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
     | agg bs =>
@@ -341,13 +344,13 @@ theorem storeVal_agg {B : Type} {ctx : Ctx B} {kd : safecc.C.CompositeKind} {tag
         obtain ⟨M5, M6, h5, h6⟩ := rbind_ok h7
         cases h5
         revert h6
-        cases hc : M.canAccess a s with
+        cases hc : M2.canAccess a s with
         | false => intro h6; cases h6
         | true =>
           intro h6
           cases h6
           cases h8
-          exact ⟨s, al, bs, rfl, rfl, hl, hc, rfl⟩
+          exact ⟨s, al, bs, e, rfl, hl, hc, hal, rfl⟩
       · simp only [hl, ↓reduceIte] at h2
         obtain ⟨_, _, h3, -⟩ := rbind_ok h2
         cases h3
@@ -932,7 +935,7 @@ theorem step_run
         have hadd := view_eq hR hS hx hwd
         obtain ⟨w, M2, h3, h4⟩ := rbind_ok h1
         obtain ⟨rfl, rfl⟩ := rpure_ok h4
-        obtain ⟨n, _, hsa, hca, rfl, rfl⟩ := loadVal_agg h3
+        obtain ⟨n, k, hsa, hca, hk, rfl, rfl⟩ := loadVal_agg h3
         have hs := hsz _ _ _ hsa
         have hkd : Agg.kindOf sz (.composite kd tag) = .agg n := by
           simp [Agg.kindOf, hs]
@@ -984,7 +987,7 @@ theorem step_run
         have hadd := view_eq hR hS hx hwd
         obtain ⟨u, M2, h3, h4⟩ := rbind_ok h1
         obtain ⟨rfl, rfl⟩ := rpure_ok h4
-        obtain ⟨n, _, bs, hsa, hv, hbl, hca, rfl⟩ := storeVal_agg h3
+        obtain ⟨n, k, bs, hsa, hv, hbl, hca, hk, rfl⟩ := storeVal_agg h3
         have hs := hsz _ _ _ hsa
         rw [hs]
         have hbnd := fits_access hf hca

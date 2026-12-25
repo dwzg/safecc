@@ -273,6 +273,11 @@ theorem sizeAlignOf_inv {t : CType} {p : Nat × Nat} {M M1 : Raw.Mem}
   | some q => intro h; obtain ⟨rfl, rfl⟩ := rpure_ok h; exact ⟨rfl, rfl⟩
   | none => intro h; cases h
 
+theorem sizeAt_inv {t : CType} {a : Nat} {p : Nat × Nat} {M M1 : Raw.Mem}
+    (h : Raw.sizeAt ctx t a M = .ok (p, M1)) :
+    safecc.C.sizeAlign ctx.dm ctx.tenv t = some p ∧ ¬ (p.2 ≠ 0 ∧ a % p.2 ≠ 0) ∧ M1 = M :=
+  AggProof.sizeAt_ok h
+
 /-- A load of an integer (§6.3.1.2p2): the bytes there, converted. -/
 theorem loadVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
     (h : Raw.loadVal ctx (.int k) a M = .ok (v, M1)) :
@@ -282,7 +287,7 @@ theorem loadVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
         else ctx.dm.convert k (safecc.C.Mem.leValue (M.read a (ctx.dm.sizeOf k))))) := by
   unfold Raw.loadVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
@@ -299,7 +304,7 @@ theorem loadVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {M
       v = .int (safecc.C.Mem.leValue (M.read a ctx.dm.sizeofPointer)) := by
   unfold Raw.loadVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   obtain ⟨u, M3, h3, h4⟩ := rbind_ok h2
@@ -317,7 +322,7 @@ theorem storeVal_int {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem} {u :
         ((ctx.dm.convert k (ctx.dm.convert k n)) % (2 : Int) ^ (8 * ctx.dm.sizeOf k)).toNat) := by
   unfold Raw.storeVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   cases v with
@@ -338,7 +343,7 @@ theorem storeVal_ptr {q : safecc.C.Quals} {t' : CType} {a : Nat} {v : Raw.Val} {
       M1 = M.write a (safecc.C.Mem.leBytes ctx.dm.sizeofPointer n) := by
   unfold Raw.storeVal at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   cases v with
@@ -365,7 +370,7 @@ theorem volatileLoad_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
       v = .int (ofInt (Raw.xlen ctx) (if k = .bool then (n : Int) else ctx.dm.convert k n)) := by
   unfold Raw.volatileLoad at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   dsimp only at h2
@@ -406,7 +411,7 @@ theorem volatileStore_inv {k : IntKind} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
             M.events }) := by
   unfold Raw.volatileStore at h
   obtain ⟨p, M2, h1, h2⟩ := rbind_ok h
-  obtain ⟨hp, rfl⟩ := sizeAlignOf_inv h1
+  obtain ⟨hp, hal, rfl⟩ := sizeAt_inv h1
   simp only [safecc.C.sizeAlign, Option.some.injEq] at hp
   subst hp
   cases v with
