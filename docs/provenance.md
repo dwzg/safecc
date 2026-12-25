@@ -1057,7 +1057,9 @@ as a test, and no code was taken from gcc or its libraries.
   §6.5.3.2p3 and §6.5.2.5p4 and p5. The rules (`Scope.slide`, `Scope.back`, `mvKnow`,
   `follow`, `chkAfter`, `smallTy`) and their proofs are this project's own; no paper and
   no other compiler or verifier was consulted. The design of stage 38 (pointers in
-  objects) neither.
+  objects) neither. Stage 39 (constant numbers of elements) is from C17 §6.7.6.3p7 (`static` in
+  the brackets), §6.5.2.2p4 and p9 and §6.5.6p8; the search (`safecc/Front/Sizes.lean`) and the
+  rules (`szOf`, `Scope.sized`) are this project's own, and nothing else was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

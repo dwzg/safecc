@@ -36,6 +36,12 @@ structure Env where
   less : List (Ident × Ident) := []
   /-- The pointers that hold the end of a counted array while the function runs. -/
   ends : List Ident := []
+  /-- The parameters, each with its function, that may have more elements than the constant
+  that the calls show (`Front.Sizes`): an index is not checked against it, since that could
+  end a program that has a meaning. -/
+  loose : List (Ident × Ident) := []
+  /-- The function. -/
+  fname : Ident := ""
 
 /-- Whether an expression of `s` assigns the object `x`. -/
 def sets (x : Ident) (s : Stmt) : Bool :=
@@ -364,6 +370,21 @@ termination_by structural es => es
 
 /-- The lvalue `lv` with checks. -/
 def lval (E : Env) (Γ : Scope) : Expr → Expr
+  -- an element of a parameter with a constant number of elements (`Safe.szOf`)
+  | .deref (.ptrAdd te (.load T (.var x)) g) =>
+    let g := rv E Γ g
+    let e : Expr := .ptrAdd te (.load T (.var x)) g
+    let sized : Option Nat := match Γ.find x with
+      | some w => if w.mv.isNone && !E.loose.contains (E.fname, x) then w.cnt.bind szOf else none
+      | none => none
+    match sized, unguard g, chkRv E.dm E.tenv E.funs E.globs E.dev E.outs Γ (unguard g) with
+    | some n, .intConst _ v, _ =>
+      if 0 ≤ v ∧ v < (n : Int) then .deref (.ptrAdd te (.load T (.var x)) (.intConst (ptrdiffKind E.dm) v))
+      else .deref (point E Γ true e)
+    | some n, i, .ok (.int ki, _) =>
+      let pd := ptrdiffKind E.dm
+      .deref (.ptrAdd te (.load T (.var x)) (guardTo pd (toDiff E.dm ki i) (.intConst pd (E.dm.maxValue pd - ((n : Int) - 1)))))
+    | _, _, _ => .deref (point E Γ true e)
   | .deref e =>
     let e := rv E Γ e
     .deref (point E Γ true e)
@@ -481,6 +502,7 @@ def endsOf (counts : List (Ident × Ident)) (s : Stmt) : List Ident :=
 
 /-- The function `fd` with the checks for its pointers that move. -/
 def function (E : Env) (fd : FunDef) : FunDef :=
+  let E := { E with fname := fd.name }
   match Ty.ofCType fd.ret, declVars E.dm E.tenv true fd.params with
   | some ret, .ok ps =>
     let ps := moveParams fd.counts fd.body ((ps.map (Var.count fd.counts)).map (Var.outify (E.outs fd.name)))
@@ -498,12 +520,13 @@ def function (E : Env) (fd : FunDef) : FunDef :=
 
 /-- The program `p`, elaborated for the safe profile, with the checks for the
 pointers that move. -/
-def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) : Program :=
+def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false)
+    (loose : List (Ident × Ident) := []) : Program :=
   match typeEnv t.dataModel p.composites with
   | .ok tenv =>
     match globScope t.dataModel tenv p.globals with
     | .ok G =>
-      let E : Env := { dm := t.dataModel, tenv, funs := p.funs, globs := G, dev, outs := { outs := fun _ => [] } }
+      let E : Env := { dm := t.dataModel, tenv, funs := p.funs, globs := G, dev, outs := { outs := fun _ => [] }, loose }
       { p with funs := p.funs.map (function E) }
     | .error _ => p
   | .error _ => p
