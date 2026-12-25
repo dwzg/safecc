@@ -1317,6 +1317,35 @@ type:
                     Exists fun (g : safecc.Rv.Elf.Segment) =>
                       And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
 
+## safecc.Compiler.compile_wx_lax
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 99fb97d4fcaba52e965319b86af15c21e60219c7278902ef2e8f33ee09e53322
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {img : safecc.Rv.Elf.Image},
+      Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+        Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+          let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o).lax;
+          And img.WX
+            (And
+              (∀ (s : safecc.Rv.State),
+                Or (Exists fun (s' : L.S) => Eq (L.step s) (Except.ok s'))
+                    (Exists fun (v : Int) => Eq (L.final s) (Option.some v)) →
+                  And
+                    (Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g)
+                        (And g.executable (∀ (k : Nat), instLTNat.lt k 4 → g.has (instHAdd.hAdd s.pc k))))
+                    (∀ (g : safecc.Rv.Elf.Segment),
+                      List.instMembership.mem img.segs g →
+                        g.writable → ∀ (k : Nat), instLTNat.lt k 4 → Not (g.has (instHAdd.hAdd s.pc k))))
+              (∀ (s s' : safecc.Rv.State) (a : Nat),
+                Eq (L.step s) (Except.ok s') →
+                  Ne (s'.mem a) (s.mem a) →
+                    Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
+
 ## safecc.Compiler.compileChecked_wx
 kind: theorem
 universes: []
@@ -1328,6 +1357,35 @@ type:
       Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
         Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
           let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o);
+          And img.WX
+            (And
+              (∀ (s : safecc.Rv.State),
+                Or (Exists fun (s' : L.S) => Eq (L.step s) (Except.ok s'))
+                    (Exists fun (v : Int) => Eq (L.final s) (Option.some v)) →
+                  And
+                    (Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g)
+                        (And g.executable (∀ (k : Nat), instLTNat.lt k 4 → g.has (instHAdd.hAdd s.pc k))))
+                    (∀ (g : safecc.Rv.Elf.Segment),
+                      List.instMembership.mem img.segs g →
+                        g.writable → ∀ (k : Nat), instLTNat.lt k 4 → Not (g.has (instHAdd.hAdd s.pc k))))
+              (∀ (s s' : safecc.Rv.State) (a : Nat),
+                Eq (L.step s) (Except.ok s') →
+                  Ne (s'.mem a) (s.mem a) →
+                    Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
+
+## safecc.Compiler.compileChecked_wx_lax
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 1f949f00dc5a831a49f3348fa6a88ef91e64c09b28be1e499e67a7abe9eaee5b
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {img : safecc.Rv.Elf.Image},
+      Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
+        Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+          let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o).lax;
           And img.WX
             (And
               (∀ (s : safecc.Rv.State),

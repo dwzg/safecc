@@ -529,7 +529,7 @@ edit safecc/Front/Sem/FastMem.lean
 mutant spec-misaligned
 kind spec
 what an object may be accessed through a misaligned pointer (§6.3.2.3p7)
-follow Mem.check is shared, and the machine model performs misaligned accesses
+follow Mem.check is shared; without its check no pass can tell that an access is aligned
 edit safecc/C/Memory.lean
 -      else if align ≠ 0 ∧ p.addr % align ≠ 0 then .error .misaligned
 -      else .ok (id, p.addr - a.base)

@@ -121,6 +121,10 @@ hold for a machine that performs them (`Rv.strict_run`). -/
 def Compiled.cfg (t : safecc.Target) (o : Compiled) : Rv.Config :=
   (o.code.exitCfg t o.ctx (Emit.startOf t o.mem o.top o.FB o.main.addr) o.vacant).strict
 
+theorem Compiled.cfg_strict (t : safecc.Target) (o : Compiled) : (o.cfg t).strict = o.cfg t := by
+  unfold Compiled.cfg
+  exact Rv.Config.strict_strict _
+
 /-- Passes 4 to 10 and the executable, from a program of control-flow
 graphs. Fails if the program is not supported on the target (64-bit
 integers in registers on RV32), if a check of a pass fails, if the top of
@@ -359,16 +363,22 @@ let the file `o.file` read as the image `img`. Then
   segments only, so it never changes the code.
 
 `compileCfg_correct` adds that the machine of a program that does not fail
-never faults, so it never tries to do otherwise. -/
+never faults, so it never tries to do otherwise. All this holds for the
+strict machine (`τ = true`, which is `o.cfg`), where a misaligned load or
+store is no step, and for the one that performs it. -/
 theorem compileCfg_wx {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : Compiled}
-    {img : Rv.Elf.Image} (hc : compileCfg t cp ly = .ok o) (hp : Rv.Elf.parse o.file = some img) :
-    let L := Rv.eflts (o.cfg t)
+    {τ : Bool} {img : Rv.Elf.Image} (hc : compileCfg t cp ly = .ok o)
+    (hp : Rv.Elf.parse o.file = some img) :
+    let L := Rv.eflts ((o.cfg t).withAligned τ)
     img.WX ∧
     (∀ s : Rv.State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
       (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
       ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
     ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
       ∃ g ∈ img.segs, g.writable ∧ g.has a := by
+  rw [show (o.cfg t).withAligned τ = (o.code.exitCfg t o.ctx
+    (Emit.startOf t o.mem o.top o.FB o.main.addr) o.vacant).withAligned τ
+    from Rv.Config.strict_withAligned _ τ]
   intro L
   unfold compileCfg at hc
   split at hc <;> try cases hc
@@ -390,7 +400,7 @@ theorem compileCfg_wx {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : 
   dsimp only at hp
   rw [hp] at hp'
   cases hp'
-  exact EmitProof.elf_wx (τ := true) hl hi fun a ha => by
+  exact EmitProof.elf_wx (τ := τ) hl hi fun a ha => by
     simpa only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq] using ha
 
 /-- As `compileCfg_wx`, for `compile`: **no page of the executable is both
@@ -405,7 +415,24 @@ theorem compile_wx {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compi
       ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
     ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
       ∃ g ∈ img.segs, g.writable ∧ g.has a :=
-  compileCfg_wx hc hp
+  by
+    have := compileCfg_wx (τ := true) hc hp
+    rwa [Rv.Config.withAligned_true, Compiled.cfg_strict] at this
+
+/-- As `compile_wx`, for the machine that performs misaligned loads and
+stores. From a state that no run of the program reaches, that machine has
+steps that `o.cfg` does not have; they too fetch from the executable
+segments only and change the writable ones only. -/
+theorem compile_wx_lax {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {img : Rv.Elf.Image} (hc : compile t prog ly = .ok o) (hp : Rv.Elf.parse o.file = some img) :
+    let L := Rv.eflts (o.cfg t).lax
+    img.WX ∧
+    (∀ s : Rv.State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
+      (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
+      ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
+    ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
+      ∃ g ∈ img.segs, g.writable ∧ g.has a :=
+  compileCfg_wx (τ := false) hc hp
 
 /-- As `compile_wx`, for `compileChecked`. -/
 theorem compileChecked_wx {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
@@ -418,7 +445,22 @@ theorem compileChecked_wx {t : safecc.Target} {prog : Program} {ly : Layout} {o 
       ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
     ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
       ∃ g ∈ img.segs, g.writable ∧ g.has a :=
-  compileCfg_wx hc hp
+  by
+    have := compileCfg_wx (τ := true) hc hp
+    rwa [Rv.Config.withAligned_true, Compiled.cfg_strict] at this
+
+/-- As `compile_wx_lax`, for `compileChecked`. -/
+theorem compileChecked_wx_lax {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    {img : Rv.Elf.Image} (hc : compileChecked t prog ly = .ok o)
+    (hp : Rv.Elf.parse o.file = some img) :
+    let L := Rv.eflts (o.cfg t).lax
+    img.WX ∧
+    (∀ s : Rv.State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
+      (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
+      ∀ g ∈ img.segs, g.writable → ∀ k < 4, ¬ g.has (s.pc + k)) ∧
+    ∀ (s s' : Rv.State) (a : Nat), L.step s = .ok s' → s'.mem a ≠ s.mem a →
+      ∃ g ∈ img.segs, g.writable ∧ g.has a :=
+  compileCfg_wx (τ := false) hc hp
 
 /-- **Passes 4 to 10 and the executable are correct** behind any front
 (`Back.Front`): let `compileCfg` give `o` for a graph program that
