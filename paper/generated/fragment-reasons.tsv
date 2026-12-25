@@ -258,8 +258,10 @@ tests/Run/reject/void_param.c	elab	elab	0	line 2: a parameter of type void (C17 
 tests/Run/safe/array_decay.c	inside	inside	0	
 tests/Run/safe/array_loop_init.c	inside	inside	0	
 tests/Run/safe/array_loops.c	inside	inside	0	
+tests/Run/safe/array_tail.c	inside	inside	0	
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
+tests/Run/safe/bit_effects.c	lunit	expr:member-unknown	19	statement: r->slot[r->at].seq [seq]
 tests/Run/safe/bit_elements.c	lunit	expr:bit-field-base	35	statement: v[… == … ? ….next : …[…]].next [next]
 tests/Run/safe/bit_sequence.c	inside	inside	0	
 tests/Run/safe/bit_union.c	inside	inside	0	
@@ -306,7 +308,8 @@ tests/Run/safe/reject/array_loop_counter.c	inside	inside	0
 tests/Run/safe/reject/array_loop_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_pointer.c	inside	inside	0	
-tests/Run/safe/reject/bit_index_effect.c	lunit	expr:bit-field-base	9	statement: v[i++].n [n]
+tests/Run/safe/reject/array_tail_long.c	inside	inside	0	
+tests/Run/safe/reject/bit_index_assign.c	lunit	expr:bit-field-base	8	statement: v[….n = 2].n [n]
 tests/Run/safe/reject/const_pointer.c	inside	inside	0	
 tests/Run/safe/reject/count_address.c	inside	inside	0	
 tests/Run/safe/reject/count_assigned.c	inside	inside	0	
@@ -329,6 +332,8 @@ tests/Run/safe/reject/null_counted.c	inside	inside	0
 tests/Run/safe/reject/out_param_part.c	inside	inside	0	
 tests/Run/safe/reject/out_param_path.c	inside	inside	0	
 tests/Run/safe/reject/out_param_read.c	inside	inside	0	
+tests/Run/safe/reject/past_end_count.c	inside	inside	0	
+tests/Run/safe/reject/past_end.c	inside	inside	0	
 tests/Run/safe/reject/pointer_arith.c	inside	inside	0	
 tests/Run/safe/reject/pointer_assign_expr.c	inside	inside	0	
 tests/Run/safe/reject/pointer_compare_address.c	inside	inside	0	
@@ -363,7 +368,9 @@ tests/Run/safe/reject/union_char_array.c	inside	inside	0
 tests/Run/safe/reject/union_partial_overlap.c	inside	inside	0	
 tests/Run/safe/reject/union_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/union_value.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_bits_index.c	lunit	expr:bit-field-base	5	statement: g[i++].a [a]
 tests/Run/safe/reject/unsequenced_bits_same.c	inside	inside	0	
+tests/Run/safe/reject/unsequenced_bits_twice.c	lunit	expr:bit-field-base	5	statement: g[….a++].a [a]
 tests/Run/safe/reject/unsequenced_bits.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_compound.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_float_index.c	inside	inside	0	

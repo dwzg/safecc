@@ -55,6 +55,7 @@ tests/Run/pointers.c
 tests/Run/safe/array_decay.c
 tests/Run/safe/array_loop_init.c
 tests/Run/safe/array_loops.c
+tests/Run/safe/array_tail.c
 tests/Run/safe/arrays.c
 tests/Run/safe/assigned_loop.c
 tests/Run/safe/bit_sequence.c
@@ -101,6 +102,7 @@ tests/Run/safe/reject/array_loop_counter.c
 tests/Run/safe/reject/array_loop_partial.c
 tests/Run/safe/reject/array_partial.c
 tests/Run/safe/reject/array_pointer.c
+tests/Run/safe/reject/array_tail_long.c
 tests/Run/safe/reject/const_pointer.c
 tests/Run/safe/reject/count_address.c
 tests/Run/safe/reject/count_assigned.c
@@ -122,6 +124,8 @@ tests/Run/safe/reject/null_counted.c
 tests/Run/safe/reject/out_param_part.c
 tests/Run/safe/reject/out_param_path.c
 tests/Run/safe/reject/out_param_read.c
+tests/Run/safe/reject/past_end_count.c
+tests/Run/safe/reject/past_end.c
 tests/Run/safe/reject/pointer_arith.c
 tests/Run/safe/reject/pointer_assign_expr.c
 tests/Run/safe/reject/pointer_compare_address.c

@@ -48,7 +48,9 @@ objects of its own (`ownName`), `(.scratch = E2, E1 = E1 op .scratch)`.
 The sequence point of that comma is not one of the source: what such a
 comma evaluates first is taken as unsequenced with the rest (`keepEff`).
 The elaborator's own objects are none of the program, and §6.5p2 does not
-apply to them (`Root.clash`). An operator on floating types is a call in the
+apply to them (`Root.clash`). Where one keeps the address of an lvalue
+that is read and stored in several steps, the steps are taken as on the
+lvalue itself, whose side effects are those of one operand (`unplace`). An operator on floating types is a call in the
 core program, `add64(x++, y)`, and so is one on 64-bit integers on RV32; the
 source has no call there, and no sequence point (`ownFun`).
 -/
@@ -90,12 +92,18 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 /-- The names of the objects that the elaborator keeps a value in while it
-evaluates an expression (`Elab.scratchName`, `Elab.tempVar`, and
+evaluates an expression (`Elab.scratchName`, `Elab.placeName`, `Elab.tempVar`, and
 `Front.Wide.Checked.temp` for 64-bit integers on RV32). An identifier that
 begins with two underscores is reserved for the implementation (§7.1.3p1),
 so a program has no such object. -/
 def ownName (x : Ident) : Bool :=
-  x == ".scratch" || x.startsWith "__safecc_tmp" || x.startsWith ".wide."
+  x == ".scratch" || x == ".place" || x.startsWith "__safecc_tmp" || x.startsWith ".wide."
+
+/-- Whether `e` reads an object of the elaborator (`ownName`), and no more. -/
+def ownRead : Expr → Bool
+  | .load _ (.var x) => ownName x
+  | .cast _ _ e => ownRead e
+  | _ => false
 
 /-- The names of the functions that compute an operator of the source: on
 floating types (`Front.Fp.Core`), and on 64-bit integers on RV32
@@ -361,7 +369,13 @@ def rvEff : Expr → Except String Eff
     if ownName x then
       let s ← keepEff e2
       s.1.steps' a s.2
+    -- `x++` of a floating object: the value is the one the elaborator kept
+    -- before (§6.5.2.4p2), and the store is not done before it
+    else if ownRead e2 then a.store (locOf locals x)
     else .ok (Eff.seq (← a.store (locOf locals x)) (← rvEff e2))
+  | .comma (.assign _ lhs rhs) e2 => do
+    let a ← assignEff locals (← lvEff lhs) (← rvEff rhs) lhs rhs
+    if ownRead e2 then .ok a else .ok (Eff.seq a (← rvEff e2))
   | .comma e1 e2 => do .ok (Eff.seq (← rvEff e1) (← rvEff e2))
   | .cond c e1 e2 => do
     .ok (Eff.seq (← rvEff c) (Eff.join (← rvEff e1) (← rvEff e2)))
@@ -429,12 +443,73 @@ def argsEff (acc : Eff) : List Expr → Except String Eff
 
 end
 
-/-- A full expression (§6.8p4): its evaluations checked. -/
-def seqExpr (e : Expr) : Except String Unit := do
-  let _ ← rvEff locals e
-  .ok ()
+end
+
+/-- The lvalue `lv` without its value computations and side effects: the path
+from its object is as before (`objOf`), but an index that is not a constant is
+some value. -/
+def skel : Expr → Expr
+  | .member e k t f => .member (skel e) k t f
+  | .deref (.ptrAdd t (.decay lv) g) => .deref (.ptrAdd t (.decay (skel lv)) (some g))
+  | .deref (.ptrAdd t p g) => .deref (.ptrAdd t p (some g))
+  | .deref (.comma _ (.load t (.var x))) => .deref (.load t (.var x))
+  | .deref (.comma _ (.addrOf lv)) => skel lv
+  | e => e
+where
+  /-- The index `g` if it is a constant, and another expression if not. -/
+  some (g : Expr) : Expr := if (constIdx g).isSome then g else .unop .neg .int (.intConst .int 1)
+
+mutual
+
+/-- The expression `e` with the lvalue `cur` for `*P`, where `P` is the
+elaborator's object for an address (`Elab.placeName`) and `cur` the lvalue
+whose address it holds (§6.5.16p3: the source designates the object once). The
+value computations and side effects of that lvalue are in the assignment of `P`
+only (`skel`). -/
+def unplace (cur : Option Expr) : Expr → Expr
+  | .comma (.assign t (.var x) a) e2 =>
+    let next := match a with
+      | .decay lv | .addrOf lv => if x == ".place" then some (skel lv) else cur
+      | _ => cur
+    .comma (.assign t (.var x) (unplace cur a)) (unplace next e2)
+  | .deref (.load t (.var x)) =>
+    if x == ".place" then cur.getD (.deref (.load t (.var x))) else .deref (.load t (.var x))
+  | .deref e => .deref (unplace cur e)
+  | .member e k t f => .member (unplace cur e) k t f
+  | .load t e => .load t (unplace cur e)
+  | .vload k e => .vload k (unplace cur e)
+  | .addrOf e => .addrOf (unplace cur e)
+  | .decay e => .decay (unplace cur e)
+  | .unop o k e => .unop o k (unplace cur e)
+  | .lnot e => .lnot (unplace cur e)
+  | .cast a b e => .cast a b (unplace cur e)
+  | .binop o k a b => .binop o k (unplace cur a) (unplace cur b)
+  | .cmp o k a b => .cmp o k (unplace cur a) (unplace cur b)
+  | .ptrCmp o a b => .ptrCmp o (unplace cur a) (unplace cur b)
+  | .ptrAdd t a b => .ptrAdd t (unplace cur a) (unplace cur b)
+  | .ptrDiff t a b => .ptrDiff t (unplace cur a) (unplace cur b)
+  | .logAnd a b => .logAnd (unplace cur a) (unplace cur b)
+  | .logOr a b => .logOr (unplace cur a) (unplace cur b)
+  | .comma a b => .comma (unplace cur a) (unplace cur b)
+  | .cond c a b => .cond (unplace cur c) (unplace cur a) (unplace cur b)
+  | .assign t a b => .assign t (unplace cur a) (unplace cur b)
+  | .assignOp k o c p a b => .assignOp k o c p (unplace cur a) (unplace cur b)
+  | .ptrAssignAdd t p a b => .ptrAssignAdd t p (unplace cur a) (unplace cur b)
+  | .vstore k a b => .vstore k (unplace cur a) (unplace cur b)
+  | .call t f args => .call t (unplace cur f) (unplaceArgs cur args)
+  | e => e
+
+/-- `unplace` of the arguments of a call. -/
+def unplaceArgs (cur : Option Expr) : List Expr → List Expr
+  | [] => []
+  | e :: es => unplace cur e :: unplaceArgs cur es
 
 end
+
+/-- A full expression (§6.8p4): its evaluations checked. -/
+def seqExpr (locals : List Ident) (e : Expr) : Except String Unit := do
+  let _ ← rvEff locals (unplace none e)
+  .ok ()
 
 /-- The objects of the function whose addresses the statement `s` assigns
 to an object of pointer type (`ownAt`), maybe converted to add a `const`:

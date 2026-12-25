@@ -185,13 +185,26 @@ theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
       · exact ⟨trivial, .inl hok'⟩
       · exact hok d hm
 
+theorem freshVar_adr (x : Ident) (t : CType) : (freshVar x t).adr = none := by
+  unfold freshVar
+  split <;> rfl
+
+theorem freshVars_adr : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ freshVars ds → v.adr = none
+  | [], _, h => by cases h
+  | (x, t) :: ds, v, h => by
+    simp only [freshVars, List.mem_append, List.mem_singleton] at h
+    rcases h with h | rfl
+    · exact freshVars_adr h
+    · exact freshVar_adr x t
+
 /-- A declared name denotes the object of its declaration. -/
 theorem freshVars_find : ∀ {ds : List (Ident × CType)} {x : Ident} {t : CType},
-    (ds.map (·.1)).Nodup → (x, t) ∈ ds → Scope.find (freshVars ds) x = some (freshVar x t)
+    (ds.map (·.1)).Nodup → (x, t) ∈ ds →
+    List.find? (fun v => v.name == x) (freshVars ds) = some (freshVar x t)
   | [], _, _, _, hm => by cases hm
   | (y, t') :: ds, x, t, hnd, hm => by
     simp only [List.map_cons, List.nodup_cons] at hnd
-    simp only [freshVars, Scope.find, List.find?_append]
+    simp only [freshVars, List.find?_append]
     rcases List.mem_cons.1 hm with e | hm
     · obtain ⟨rfl, rfl⟩ : x = y ∧ t = t' := by simpa using e
       have hnone : List.find? (fun v : Var => v.name == x) (freshVars ds) = none := by
@@ -201,9 +214,7 @@ theorem freshVars_find : ∀ {ds : List (Ident × CType)} {x : Ident} {t : CType
         rw [freshVars_names, List.mem_reverse] at this
         exact hnd.1 (beq_iff_eq.1 hwx ▸ this)
       simp [hnone, freshVar_name]
-    · have := freshVars_find hnd.2 hm
-      simp only [Scope.find] at this
-      simp [this]
+    · simp [freshVars_find hnd.2 hm]
 
 end
 
@@ -214,23 +225,24 @@ theorem find_assign : ∀ {Γ : Scope} {x y : Ident} {w : Var}, Γ.find x = some
       w'.cnt = w.cnt ∧ w'.out = w.out ∧ w'.fn = w.fn
   | [], _, _, _, h => by simp [Scope.find] at h
   | v :: Γ, x, y, w, h => by
-    simp only [Scope.find, List.find?_cons] at h
     by_cases hvy : (v.name == y) = true
-    · simp only [Scope.assign, hvy, ↓reduceIte, Scope.find, List.find?_cons]
+    · simp only [Scope.assign, hvy, ↓reduceIte]
       by_cases hvx : (v.name == x) = true
-      · rw [hvx] at h; cases h
-        exact ⟨{ v with init := true }, by simp only [hvx], rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · obtain ⟨ha, rfl⟩ := Scope.find_cons_eq hvx h
+        exact ⟨{ v with init := true }, by simp [Scope.find, hvx, ha], rfl, rfl, rfl, rfl, rfl, rfl⟩
       · have hvx' : (v.name == x) = false := by simpa using hvx
-        rw [hvx'] at h
-        exact ⟨w, by simp only [hvx']; exact h, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        rw [Scope.find_cons_ne hvx'] at h
+        exact ⟨w, by rw [Scope.find_cons_ne (by exact hvx')]; exact h, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · have hvy' : (v.name == y) = false := by simpa using hvy
-      simp only [Scope.assign, hvy', Bool.false_eq_true, ↓reduceIte, Scope.find, List.find?_cons]
+      simp only [Scope.assign, hvy', Bool.false_eq_true, ↓reduceIte]
       by_cases hvx : (v.name == x) = true
-      · rw [hvx] at h; cases h; exact ⟨_, by simp only [hvx], rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · obtain ⟨ha, rfl⟩ := Scope.find_cons_eq hvx h
+        exact ⟨_, by simp only [Scope.find, hvx, ha, Option.isNone_none, ↓reduceIte], rfl, rfl, rfl, rfl,
+          rfl, rfl⟩
       · have hvx' : (v.name == x) = false := by simpa using hvx
-        rw [hvx'] at h
+        rw [Scope.find_cons_ne hvx'] at h
         obtain ⟨w', hw', hk⟩ := find_assign (y := y) (Γ := Γ) h
-        exact ⟨w', by simp only [hvx']; exact hw', hk⟩
+        exact ⟨w', by rw [Scope.find_cons_ne hvx']; exact hw', hk⟩
 
 theorem assign_names : ∀ (Γ : Scope) (x : Ident), (Γ.assign x).map (·.name) = Γ.map (·.name)
   | [], _ => rfl
@@ -325,7 +337,7 @@ def Declared (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat)
     (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
     (∀ i ∈ r.2, i ∈ ids0 ∨ m.allocs.length ≤ i) ∧
     (∀ i ∈ ids r.1, i ∈ ids env ∨ m.allocs.length ≤ i) ∧ Θ'.cnt = Θ.cnt ∧ Θ'.op = Θ.op ∧ Θ'.fn = Θ.fn ∧
-    (Hid m → Hid m')
+    Θ'.adr = Θ.adr ∧ (Hid m → Hid m')
 
 theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 < dm.sizeOf k)
     (hptr : 0 < dm.sizeofPointer)
@@ -342,7 +354,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
         (Declared dm tenv Θ n decls (freshVars decls) Γ env tl ids0 m)
   | [], Γ, env, tl, ids0, Θ, m, _, hv, _, _ => by
     exact ⟨Θ, [], fun _ _ => rfl, rfl, rfl, hv, Nat.le_refl _, fun _ _ => rfl, rfl,
-      fun i hi => .inl hi, fun i hi => .inl hi, rfl, rfl, rfl, id⟩
+      fun i hi => .inl hi, fun i hi => .inl hi, rfl, rfl, rfl, rfl, id⟩
   | (x, t) :: ds, Γ, env, tl, ids0, Θ, m, hok, hv, hn, hlim => by
     rw [List.foldlM_cons]
     have hty : setTy Θ m.allocs.length t m.allocs.length = (freshVar x t).ty := by
@@ -386,18 +398,18 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
     rintro _ m1 ⟨base, rfl, hh, hlen, hpres, hl1, hhd1⟩
     have hv1 : Vars dm tenv (setTy Θ m.allocs.length t) n m1 (freshVar x t :: Γ)
         ((x, ⟨.alloc m.allocs.length, base⟩) :: (env ++ tl)) :=
-      ⟨freshVar_name x t, ⟨_, hh, fun hi => Nat.lt_irrefl _ (hv.ids_lt _ hi), AtOK.none (.inr (freshVar_tgt x t))⟩,
+      ⟨freshVar_name x t, ⟨_, .of_slot hh (freshVar_adr x t), fun hi => Nat.lt_irrefl _ (hv.ids_lt _ hi), AtOK.none (.inr (freshVar_tgt x t))⟩,
         (hv.of_eq (fun i hi => hpres i (hv.ids_lt i hi)) fun i hi => hpres i (by omega)).retype
-          (fun i hi => hold i (hv.ids_lt i hi)) (fun i hi => hold i (by omega)) (fun _ => rfl) rfl rfl⟩
+          (fun i hi => hold i (hv.ids_lt i hi)) (fun i hi => hold i (by omega)) (fun _ => rfl) rfl rfl rfl⟩
     refine (allocFold hpos hptr f hf ds _ ((x, ⟨.alloc m.allocs.length, base⟩) :: env) tl
       (m.allocs.length :: ids0) _ m1 (fun d hd => hok d (List.mem_cons_of_mem _ hd)) hv1
       (by omega) (by rw [hl1]; exact hlim)).mono ?_
-    rintro r m2 ⟨Θ2, news, hΘ2, hr, hnl, hvs, hle, hsame, hlim2, hids, henv, hc2, hop2, hfn2, hhd2⟩
+    rintro r m2 ⟨Θ2, news, hΘ2, hr, hnl, hvs, hle, hsame, hlim2, hids, henv, hc2, hop2, hfn2, hadr2, hhd2⟩
     refine ⟨Θ2, news ++ [(x, ⟨.alloc m.allocs.length, base⟩)],
       fun i hi => (hΘ2 i (by omega)).trans (hold i hi), by simp [hr], by simp [hnl],
       by simpa [freshVars] using hvs, by omega,
       fun j hj => (hsame j (by omega)).trans (hpres j hj),
-      hlim2.trans hl1, fun i hi => ?_, fun i hi => ?_, hc2, hop2, hfn2, fun h => hhd2 (hhd1 h)⟩
+      hlim2.trans hl1, fun i hi => ?_, fun i hi => ?_, hc2, hop2, hfn2, hadr2, fun h => hhd2 (hhd1 h)⟩
     · rcases hids i hi with h | h
       · rcases List.mem_cons.1 h with rfl | h
         · exact .inr (Nat.le_refl _)
@@ -650,8 +662,8 @@ theorem find_assign_ne : ∀ {Γ : Scope} {x y : Ident}, y ≠ x → (Γ.assign 
         rw [beq_iff_eq] at hvx
         simp only [hvx, beq_eq_false_iff_ne]
         exact Ne.symm h
-      simp only [Scope.find, List.find?_cons, hvy]
-    · simp only [Scope.find, List.find?_cons]
+      simp only [Scope.find, hvy, Bool.false_eq_true, ↓reduceIte]
+    · simp only [Scope.find]
       split
       · rfl
       · exact find_assign_ne h
@@ -1071,14 +1083,28 @@ theorem CntArgs.pre {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m
     exact ⟨kc, k, y', s, al, hy, hsz, hal, hall⟩
   · cases h2
 
+theorem Var.count_adr (cs : List (Ident × Ident)) (v : Var) : (Var.count cs v).adr = v.adr := by
+  unfold Var.count
+  repeat' split
+  all_goals rfl
+
+theorem Var.outify_adr (os : List Ident) (v : Var) : (Var.outify os v).adr = v.adr := by
+  unfold Var.outify
+  split <;> rfl
+
 /-- The entry of a parameter in the scope of a function's parameters. -/
 theorem find_params {params : List (Ident × CType)} {cs : List (Ident × Ident)}
     {os : List Ident} {x : Ident} {t : CType} (hnd : (params.map (·.1)).Nodup)
     (hxt : (x, t) ∈ params) :
     Scope.find (((allInit (freshVars params)).map (Var.count cs)).map (Var.outify os)) x =
       some (Var.outify os (Var.count cs { freshVar x t with init := true })) := by
-  unfold Scope.find
-  rw [List.find?_map]
+  rw [Scope.find_eq_find? (by
+    intro v hv
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hv
+    obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hw
+    obtain ⟨z, hz, rfl⟩ := List.mem_map.1 hu
+    rw [Var.outify_adr, Var.count_adr]
+    exact (freshVars_adr hz : z.adr = none)), List.find?_map]
   have e0 : ((fun v : Var => v.name == x) ∘ Var.outify os) = fun v => v.name == x := by
     funext v
     simp only [Function.comp]
@@ -1092,7 +1118,6 @@ theorem find_params {params : List (Ident × CType)} {cs : List (Ident × Ident)
     funext v
     rfl
   have := freshVars_find hnd hxt
-  unfold Scope.find at this
   unfold allInit
   rw [e0, List.find?_map, e1, List.find?_map, e2, this]
   rfl
@@ -1116,7 +1141,6 @@ theorem outsOk_params {dm : DataModel} {tenv : TypeEnv} {params : List (Ident ×
       simp [Var.count_name]
     rw [e]
     have := freshVars_find hnd hxt
-    unfold Scope.find at this
     unfold allInit
     rw [List.find?_map]
     have e2 : ((fun v : Var => v.name == x) ∘ fun v : Var => { v with init := true }) =
@@ -1181,14 +1205,14 @@ its new entry under such a typing. -/
 theorem Vars.remap {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m : Mem}
     {C : Ident → Int} {O : AllocId → Pointer} {F : Ident → Option (CType × Pointer)}
     {f : Var → Var} (hname : ∀ v, (f v).name = v.name) :
-    ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env → (∀ v ∈ Γ, (f v).tgt = none) →
+    ∀ {Γ : Scope} {env : Env}, Vars dm tenv Θ n m Γ env → (∀ v ∈ Γ, (f v).tgt = none ∧ v.adr = none ∧ (f v).adr = none) →
     (∀ i ∈ ids env, n ≤ i) →
     (∀ v x p id, (v, (x, p)) ∈ Γ.zip env → Slot dm tenv Θ n m v id p →
       ∀ Θ' : Typing, Θ'.cnt = C → Θ'.op = O → Θ'.fn = F → (∀ i, i < n → Θ' i = Θ i) →
       Θ' id = (f v).gty → Slot dm tenv Θ' n m (f v) id p) →
-    ∃ Θ' : Typing, Θ'.cnt = C ∧ Θ'.op = O ∧ Θ'.fn = F ∧ (∀ i, i ∉ ids env → Θ' i = Θ i) ∧
+    ∃ Θ' : Typing, Θ'.cnt = C ∧ Θ'.op = O ∧ Θ'.fn = F ∧ Θ'.adr = none ∧ (∀ i, i ∉ ids env → Θ' i = Θ i) ∧
       Vars dm tenv Θ' n m (Γ.map f) env
-  | [], [], _, _, _, _ => ⟨⟨Θ.ty, C, O, F⟩, rfl, rfl, rfl, fun _ _ => rfl, trivial⟩
+  | [], [], _, _, _, _ => ⟨⟨Θ.ty, C, O, F, none⟩, rfl, rfl, rfl, rfl, fun _ _ => rfl, trivial⟩
   | [], _ :: _, h, _, _, _ => h.elim
   | _ :: _, [], h, _, _, _ => h.elim
   | v :: Γ, (x, p) :: env, h, htg, hown, hs => by
@@ -1200,7 +1224,7 @@ theorem Vars.remap {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
     have hsub : ∀ i ∈ ids env, i ∈ ids ((x, p) :: env) := fun i hi => by
       simp only [ids, hp]
       exact List.mem_cons_of_mem _ hi
-    obtain ⟨Θt, hC, hO, hF, hΘt, hvt⟩ := Vars.remap hname ht
+    obtain ⟨Θt, hC, hO, hF, hA, hΘt, hvt⟩ := Vars.remap hname ht
       (fun w hw => htg w (List.mem_cons_of_mem _ hw)) (fun i hi => hown i (hsub i hi))
       (fun v' x' p' id' hz => hs v' x' p' id' (by
         simp only [List.zip_cons_cons]
@@ -1211,21 +1235,22 @@ theorem Vars.remap {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
     have hnid : ∀ i, i < n → i ≠ id := fun i hi e => by
       have := hown id hidm
       omega
-    refine ⟨⟨fun i => if i = id then (f v).gty else Θt i, C, O, F⟩, rfl, rfl, rfl, fun i hi => ?_,
+    refine ⟨⟨fun i => if i = id then (f v).gty else Θt i, C, O, F, none⟩, rfl, rfl, rfl, rfl, fun i hi => ?_,
       ?_⟩
     · have hne : i ≠ id := fun e => hi (e ▸ hidm)
       show (if i = id then (f v).gty else Θt i) = Θ i
       simp only [hne, ↓reduceIte]
       exact hΘt i fun hm => hi (hsub i hm)
     · show Vars dm tenv _ n m (f v :: Γ.map f) ((x, p) :: env)
-      refine ⟨(hname v).trans hx, ⟨id, ?_, hid, AtOK.none (.inr (htg v List.mem_cons_self))⟩, ?_⟩
-      · refine hs v x p id (by simp) hh _ rfl rfl rfl (fun i hi => ?_) ?_
+      refine ⟨(hname v).trans hx, ⟨id, .of_slot ?_ (htg v List.mem_cons_self).2.2, hid,
+        AtOK.none (.inr (htg v List.mem_cons_self).1)⟩, ?_⟩
+      · refine hs v x p id (by simp) (hh.slot (htg v List.mem_cons_self).2.1) _ rfl rfl rfl (fun i hi => ?_) ?_
         · show (if i = id then (f v).gty else Θt i) = Θ i
           simp only [hnid i hi, ↓reduceIte]
           exact hΘt i (hlt i hi)
         · show (if id = id then (f v).gty else Θt id) = (f v).gty
           simp only [↓reduceIte]
-      · refine hvt.retype (fun i hi => ?_) (fun i hi => ?_) (fun c => ?_) ?_ ?_
+      · refine hvt.retype (fun i hi => ?_) (fun i hi => ?_) (fun c => ?_) ?_ ?_ hA.symm
         · have hne : i ≠ id := fun e => hid (e ▸ hi)
           show (if i = id then (f v).gty else Θt i) = Θt i
           simp only [hne, ↓reduceIte]
@@ -1400,7 +1425,7 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
       (∃ q U, t = .pointer q U ∧ q.const = false ∧ isFn U = false) ∧ cs.lookup x = none) :
     ∃ Θ' : Typing, (∀ i, i < n → Θ' i = Θ i) ∧
       Vars dm tenv Θ' n m (((allInit (freshVars params)).map (Var.count cs)).map (Var.outify os))
-        env ∧ OpAt Θ' os env params args ∧ Θ'.fn = fnOf params args := by
+        env ∧ OpAt Θ' os env params args ∧ Θ'.fn = fnOf params args ∧ Θ'.adr = none := by
   have hndΓ : ((initExcept (os ++ cntPtrs cs params) (freshVars params)).map (·.name)).Nodup := by
     have : (initExcept (os ++ cntPtrs cs params) (freshVars params)).map (·.name) =
         (params.map (·.1)).reverse := by
@@ -1607,25 +1632,26 @@ theorem count_vars {dm : DataModel} {tenv : TypeEnv} {params : List (Ident × CT
         simp [unset, isPtr, isFnPtr]
       simp only [hus, Bool.false_eq_true, ↓reduceIte] at hslot
       exact hslot.retype_plain rfl rfl rfl rfl (hid.trans hslot.1.1.symm) hn
-  obtain ⟨Θ', -, hO', hF', hΘ', hv'⟩ := Vars.remap (C := cntOf dm params args)
+  obtain ⟨Θ', -, hO', hF', hA', hΘ', hv'⟩ := Vars.remap (C := cntOf dm params args)
     (O := outOp dm m os env) (F := fnOf params args) (f := parVar os cs)
     (fun v => by
       show (Var.outify os (Var.count cs { v with init := true })).name = v.name
       unfold Var.outify
       split <;> exact Var.count_name cs _) hv (fun v hv => by
-        show (Var.outify os (Var.count cs { v with init := true })).tgt = none
-        have h0 : v.tgt = none := by
+        have h0 : v.tgt = none ∧ v.adr = none := by
           simp only [initExcept, List.mem_map] at hv
           obtain ⟨w, hw, rfl⟩ := hv
-          split <;> exact (freshVars_tgt hw : w.tgt = none)
+          split <;> exact ⟨(freshVars_tgt hw : w.tgt = none), (freshVars_adr hw : w.adr = none)⟩
+        refine ⟨?_, h0.2, ((Var.outify_adr _ _).trans (Var.count_adr _ _)).trans h0.2⟩
+        show (Var.outify os (Var.count cs { v with init := true })).tgt = none
         unfold Var.outify Var.count
         repeat' split
-        all_goals exact h0) hown key
+        all_goals exact h0.1) hown key
   have hv'' : Vars dm tenv Θ' n m
       (((allInit (freshVars params)).map (Var.count cs)).map (Var.outify os)) env := by
     rw [← initExcept_map os (os ++ cntPtrs cs params)]
     exact hv'
-  refine ⟨Θ', fun i hi => hΘ' i fun hm => by have := hown i hm; omega, hv'', ?_, hF'⟩
+  refine ⟨Θ', fun i hi => hΘ' i fun hm => by have := hown i hm; omega, hv'', ?_, hF', hA'⟩
   rintro ⟨⟨x, t⟩, a⟩ he hx qv hq
   dsimp only at hx hq ⊢
   subst hq
@@ -1665,7 +1691,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
     OkA (bindParams ctx fty fty params args m) (fun r m' => ∃ Θ' : Typing,
       (∀ i, i < m.allocs.length → Θ' i = Θ i) ∧
       Vars ctx.dm ctx.tenv Θ' m.allocs.length m' ((ps.map (Var.count cs)).map (Var.outify os)) r.1 ∧
-      OpAt Θ' os r.1 params args ∧ Θ'.fn = fnOf params args ∧
+      OpAt Θ' os r.1 params args ∧ Θ'.fn = fnOf params args ∧ Θ'.adr = none ∧
       m.allocs.length ≤ m'.allocs.length ∧
       (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (∀ i ∈ r.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.1, m.allocs.length ≤ i) ∧
@@ -1676,7 +1702,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
   refine OkA.bind (allocObjects_fresh (Γ := []) (tl := []) (Θ := Θ) (n := m.allocs.length) hpos hptr
     (fun d hd => ?_) trivial (Nat.le_refl _) hlim) ?_
   · exact (hpt d hd).2
-  rintro ⟨env, ids1⟩ m1 ⟨Θ1, news, hΘ1, hr, hnl, hvs, hle, hsame, hlim1, hids, henv, -, -, -, hhd1⟩
+  rintro ⟨env, ids1⟩ m1 ⟨Θ1, news, hΘ1, hr, hnl, hvs, hle, hsame, hlim1, hids, henv, -, -, -, -, hhd1⟩
   dsimp only at hr hvs hids henv ⊢
   rw [List.append_nil, List.append_nil] at hvs
   have hown : ∀ i ∈ ids env, m.allocs.length ≤ i := fun i hi =>
@@ -1697,7 +1723,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
     hvs (fun e he => by
       obtain ⟨⟨x, t⟩, v⟩ := e
       have hp := (List.of_mem_zip he).1
-      exact ⟨_, freshVars_find hnd hp, paramVar_fresh x (hpt _ hp).1,
+      exact ⟨_, (Scope.find_eq_find? fun v hv => freshVars_adr hv).trans (freshVars_find hnd hp), paramVar_fresh x (hpt _ hp).1,
         fun _ => freshVar_init x t⟩) (fun e he =>
         ((hargs e he).of_eq hsame hΘ1).toSt hnd (List.of_mem_zip he).1) (by rw [hnames]; exact hnd)
   refine OkA.bind hloop ?_
@@ -1722,10 +1748,10 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
     h3 j fun hi => by
       have := hown j hi
       omega
-  obtain ⟨Θ2, hΘ2, hvc, hop, hfn⟩ := count_vars cs os hptr hnd hlen (h1.weaken hle') hown
+  obtain ⟨Θ2, hΘ2, hvc, hop, hfn, hadr⟩ := count_vars cs os hptr hnd hlen (h1.weaken hle') hown
     (fun e he => ((hargs e he).of_eq hsame hΘ1).of_eq hsame12 fun _ _ => rfl) h6
     (hcnt.of_eq hsame2 hΘ1) hos
-  exact ⟨Θ2, fun i hi => (hΘ2 i hi).trans (hΘ1 i hi), hvc, hop, hfn, by omega, hsame2,
+  exact ⟨Θ2, fun i hi => (hΘ2 i hi).trans (hΘ1 i hi), hvc, hop, hfn, hadr, by omega, hsame2,
     h4.trans hlim1, fun i hi => (hids i hi).resolve_left (by simp), hown, fun h => h7 (hhd1 h)⟩
 
 /-- Entering a function of the profile (§6.5.2.2). -/
@@ -1747,7 +1773,7 @@ theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
       (∀ i, i < m.allocs.length → Θ' i = Θ i) ∧
       Vars ctx.dm ctx.tenv Θ' m.allocs.length m'
         ((ps.map (Var.count fd.counts)).map (Var.outify os)) r.2.1 ∧
-      OpAt Θ' os r.2.1 fd.params args ∧ Θ'.fn = fnOf fd.params args ∧
+      OpAt Θ' os r.2.1 fd.params args ∧ Θ'.fn = fnOf fd.params args ∧ Θ'.adr = none ∧
       m.allocs.length ≤ m'.allocs.length ∧
       (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (∀ i ∈ r.2.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.2.1, m.allocs.length ≤ i) ∧
@@ -1766,9 +1792,9 @@ theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
   rintro _ m1 ⟨rfl, hm1, hl1⟩
   refine OkA.bind (bindParams_spec hpos hptr Θ _ os hd hnd hlen (hargs1 m1 hm1) (hcnt1 m1 hm1)
     hos (by rw [hl1]; exact hlim)) ?_
-  rintro r m2 ⟨Θ', h0, h1, hop, hfn, h2, h3, h4, h5, h6, h7⟩
+  rintro r m2 ⟨Θ', h0, h1, hop, hfn, hadr, h2, h3, h4, h5, h6, h7⟩
   rw [hm1] at h0 h1 h2 h3 h5 h6
-  exact ⟨Θ', rfl, h0, h1, hop, hfn, h2, h3, h4.trans hl1, h5, h6,
+  exact ⟨Θ', rfl, h0, h1, hop, hfn, hadr, h2, h3, h4.trans hl1, h5, h6,
     fun h => h7 (show Hid m1 by unfold Hid; rw [hm1]; exact h)⟩
 
 /-- The memory a function leaves: its frame given back and the lifetime

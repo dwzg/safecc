@@ -711,11 +711,10 @@ def wideDecls (tu : TransUnit) : TransUnit :=
     [.decl 0 (.decl [.storage "static", .prim "long", .prim "double"] [⟨.mk [] (.ident Elab.wideName), none⟩])]
   else []
 
-/-- Whether an external declaration is that of the object for addresses
-(`placeDecls`) or for a `long double` (`wideDecls`): no declaration of the source
-has their names (§6.4.2.1p1). -/
-def isPlace : ExtDecl → Bool
-  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.placeName || d.name? == some Elab.wideName
+/-- Whether an external declaration is that of the object for a `long double`
+(`wideDecls`): no declaration of the source has its name (§6.4.2.1p1). -/
+def isWide : ExtDecl → Bool
+  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.wideName
   | _ => false
 
 /-- The external declarations the elaborator compiles and the surface
