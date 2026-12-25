@@ -63,52 +63,43 @@ namespace safecc.Front
 
 /-! ## Lines -/
 
-/-- A logical source line: its tokens, its items (for header names), its
-physical line number, and that of the line after it, which is further on
-where a line splice or a comment joins several lines. -/
+/-- A logical source line: its tokens, its items (for header names), and the
+physical number of the line after it, which is further on where a line splice
+or a comment joins several lines. -/
 structure Line where
   toks : List Tok
   items : List Item
-  line : Nat
   next : Nat
 
-/-- The positions in the text after line splicing at which a backslash and
-a new-line were removed (§5.1.1.2p1(2)). -/
-def spliceSites : List Char → Nat → List Nat
-  | [], _ => []
-  | '\\' :: '\n' :: r, i => i :: spliceSites r i
-  | _ :: r, i => spliceSites r (i + 1)
+/-- The number of the physical line of each character that line splicing
+leaves (§5.1.1.2p1(2), §6.10.4p2), where the text starts on line `n`. -/
+def lineNos : Nat → List Char → List Nat
+  | _, [] => []
+  | n, '\\' :: '\n' :: r => lineNos (n + 1) r
+  | n, c :: r => n :: lineNos (if c = '\n' then n + 1 else n) r
 
-/-- The number of new-lines in a text. -/
-def countNl (s : List Char) : Nat := s.count '\n'
-
-/-- Group the items of phase 3 into lines. `sites` are the splice
-positions, `pos` the position of the next item, `nl` the new-lines
-before it. -/
-def toLines (sites : List Nat) : List Item → Nat → Nat → List Tok → List Item → Bool →
-    Nat → List Line
-  | [], _, _, toks, items, _, ln =>
-    if toks.isEmpty then []
-    else [{ toks := toks.reverse, items := items.reverse, line := ln, next := ln + 1 }]
-  | it :: rest, pos, nl, toks, items, ws, ln =>
-    let phys := 1 + nl + (sites.filter (· ≤ pos)).length
-    let len := it.spelling.length
+/-- Group the items of phase 3 into lines. `ns` are the line numbers of the
+characters from the next item on, of which the last is a new-line: a token is on the line of its first one.
+`toks` and `items` are those of the line so far, in reverse, and `ws` is
+whether white space precedes the next token. -/
+def toLines : List Item → List Nat → List Tok → List Item → Bool → List Line
+  | [], _, _, _, _ => []
+  | it :: rest, ns, toks, items, ws =>
+    let ns' := ns.drop it.spelling.length
     match it with
     | .nl =>
-      { toks := toks.reverse, items := items.reverse, line := ln, next := phys + 1 } ::
-        toLines sites rest (pos + 1) (nl + 1) [] [] true (phys + 1)
-    | .ws s => toLines sites rest (pos + len) (nl + countNl s) toks (it :: items) true ln
+      { toks := toks.reverse, items := items.reverse, next := ns.headD 0 + 1 } :: toLines rest ns' [] [] true
+    | .ws _ => toLines rest ns' toks (it :: items) true
     | .tok k s =>
-      let t : Tok := { kind := k, s := String.ofList s, sp := ws, bol := toks.isEmpty, line := phys }
-      toLines sites rest (pos + len) nl (t :: toks) (it :: items) false
-        (if toks.isEmpty then phys else ln)
+      let t : Tok := { kind := k, s := String.ofList s, sp := ws, bol := toks.isEmpty, line := ns.headD 0 }
+      toLines rest ns' (t :: toks) (it :: items) false
 
 /-- Phases 1 to 3 of a file, as lines. -/
 def fileLines (src : String) : Except String (List Line) := do
   let cs ← phases12 src.toList
   let items ← lex cs
-  let sites := spliceSites (trigraphs src.toList) 0
-  pure (toLines sites items 0 0 [] [] true 1)
+  if items ≠ [] ∧ items.getLast? ≠ some .nl then throw "internal error: the last line does not end"
+  pure (toLines items (lineNos 1 (trigraphs src.toList)) [] [] true)
 
 /-! ## Macros -/
 
@@ -344,8 +335,6 @@ def pasteAll (e : Bool) : List El → List El → Except String (List Tok × Boo
   | .paste :: _, _ => .error "preprocess: ## at the edge of a replacement list (C17 6.10.3.3p1)"
   | x :: rest, acc => pasteAll e rest (x :: acc)
 
-/-- The tokens of a number. -/
-def numTok (n : Int) : Tok := { kind := .ppNumber, s := toString n }
 
 /-- The parameters of a function-like macro that its replacement list uses
 other than next to `#` and `##`: only for them are the macros in the argument
@@ -523,13 +512,13 @@ def replaceDefined (env : Env) : List Tok → Except String (List Tok)
       | a :: rest' =>
         if a.kind = .ident then do
           let r ← replaceDefined env rest'
-          pure ({ numTok (if env.defined a.s then 1 else 0) with sp := t.sp } :: r)
+          pure ({ t with kind := .ppNumber, s := if env.defined a.s then "1" else "0" } :: r)
         else if a.isPunct "(" then
           match rest' with
           | b :: c :: rest'' =>
             if b.kind = .ident ∧ c.isPunct ")" then do
               let r ← replaceDefined env rest''
-              pure ({ numTok (if env.defined b.s then 1 else 0) with sp := t.sp } :: r)
+              pure ({ t with kind := .ppNumber, s := if env.defined b.s then "1" else "0" } :: r)
             else .error "preprocess: bad defined (C17 6.10.1p1)"
           | _ => .error "preprocess: bad defined (C17 6.10.1p1)"
         else .error "preprocess: bad defined (C17 6.10.1p1)"
@@ -543,12 +532,12 @@ def fuelFor (n : Nat) : Nat := 1000000 + 64 * n
 
 /-- The value of a controlling expression (§6.10.1p4): `defined`, then
 macro replacement; `defined` must not result from it. -/
-def condValue (env : Env) (ts : List Tok) : Except String Bool := do
+def condValue (dm : C.DataModel) (env : Env) (ts : List Tok) : Except String Bool := do
   let ts ← replaceDefined env ts
   let ts ← expandAll env (fuelFor ts.length) ts
   if ts.any (·.isIdent "defined") then
     throw "preprocess: defined produced by macro replacement in #if (undefined, C17 6.10.1p4)"
-  evalIf ts
+  evalIf dm ts
 
 /-- A group of an if-section (§6.10.1): whether its lines are processed,
 whether a group of the section was already taken (or none can be),
@@ -745,7 +734,7 @@ where
     | "if" | "ifdef" | "ifndef" =>
       if !st.active then run t read n ws { st with conds := ⟨false, true, false⟩ :: st.conds }
       else do
-        let v ← liftExcept (if name = "if" then condValue st.env args else ifdefValue st.env name args)
+        let v ← liftExcept (if name = "if" then condValue t.dataModel st.env args else ifdefValue st.env name args)
         run t read n ws { st with conds := ⟨v, v, false⟩ :: st.conds }
     | "elif" =>
       match st.conds with
@@ -753,7 +742,7 @@ where
         if c.seenElse then throw "preprocess: #elif after #else (C17 6.10.1)"
         else if !parentOn ∨ c.done then run t read n ws { st with conds := { c with on := false } :: cs }
         else do
-          let v ← liftExcept (condValue st.env args)
+          let v ← liftExcept (condValue t.dataModel st.env args)
           run t read n ws { st with conds := ⟨v, v, false⟩ :: cs }
       | [] => throw "preprocess: #elif without #if (C17 6.10.1)"
     | "else" =>
