@@ -101,9 +101,12 @@ repository has:
   array or another counted pointer with a count that is checked where
   it is not known, or the pointer moved on by a constant for the
   elements that are left, as in `sum(p + 1, n - 1)` and, for an array,
-  `sum(a + 1, 3)` or `sum(&a[4], 0)`; no other pointer one past the end of
-  an array, C17 6.5.6p8, is taken: with a constant index the program is
-  rejected, otherwise it ends with status 134), and the registers of the platform's devices
+  `sum(a + 1, 3)` or `sum(&a[4], 0)`), and pointers that move through an array that
+  the function names or through the elements of a counted parameter
+  (`for (p = a; p != a + n; p++)`, `while (n--) *d++ = *s++`, `f(p + i, n - i)`:
+  a pointer may be one past the last element, C17 6.5.6p8, be compared by `<` and
+  subtracted; reading through it there, or moving it further, ends the program
+  with status 134), and the registers of the platform's devices
   (`*(volatile T *)ADDRESS` and the members of a structure there, with
   `--device`: the check knows each access goes to a register of a
   device), and arrays of automatic storage duration that a `for` loop

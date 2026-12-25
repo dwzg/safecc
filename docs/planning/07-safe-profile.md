@@ -12,7 +12,8 @@ Stage 11 is counted pointers: a parameter declared with
 subscripts are checked against `n`. Later stages have a section each;
 stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
-stage 34 is arrays passed from an element on.
+stage 34 is arrays passed from an element on. Stage 35 is pointers that move
+through an array.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -1447,8 +1448,8 @@ two theorems the program has, or that it has none. The trace of a run that a
 check ends is not described: that it is a beginning of the accesses of `main`
 would need the memory at the error, which the interpreter does not give.
 
-Of the 97 programs of `tests/Run/safe` in the profile on RV64 94 are related,
-and 62 have only sure checks; on RV32 it is 93 and 61 of 96. (Before stage 33 it
+Of the 108 programs of `tests/Run/safe` in the profile on RV64 105 are related,
+and 67 have only sure checks; on RV32 it is 104 and 66 of 107. (Before stage 33 it
 was 86 and 59 of 95, and 85 and 58 of 94.) The two programs of
 `tests/Heldout` in the profile are related, and have a check that is not sure.
 
@@ -1595,11 +1596,8 @@ status 134, and did not take `sum(a + 1, 3)` at all, the elements from one on.
   end has the first two, because the array lies in an object that has them and
   the size of an element is a multiple of its alignment (`Wf.arr`).
 
-**Left out**: a count that is not a constant with such a pointer, `f(a + 1, n)`;
-a pointer held in an object to an array or to its end, so
-`for (; p != end; p++)`: the profile has no pointer that moves. For that the
-state of the check would need a pair of an array and a position, and the loop an
-invariant.
+**Left out**: a count that is not a constant with such a pointer, `f(a + 1, n)`.
+Pointers held in objects that go through an array are stage 35.
 
 ## Pointers that move (stage 35)
 
@@ -1635,51 +1633,107 @@ Three ways to know them were compared:
 
 | fact | says of the pointer `p` to `T` | from |
 |---|---|---|
-| `arr r j` | points into the array `r`, a named object or a part of one at a known offset, or one past its last element; at element `j` if that is known | `p = a`, `p = &a[i]`, `p = a + i` |
-| `from x` | points to an element of what the parameter `x` counted by `n` points to, or one past the last; neither `x` nor `n` is assigned | `p = x`, `p = x + i` |
-| `upto e` | the pointer `e` lies behind `p` in one array, and there are elements from `p` up to `e` | `e = p + n` |
-| `lin n i d` | there are `n - i + d` elements from `p` on | `p` declared with `__counted_by(n)` |
+| `arr r b e` | points into the array `r`, an object that the function names or a part of one at a constant place, or one past its last element: at least `b` elements before it and `e` from it on | `p = a`, `p = a + 4`, `p = x.v`, `p = m[1]` |
+| `base x n b e` | the same for the elements of the parameter `x` counted by `n`; the function assigns neither | `p = x`, `p = x + n` |
+| `upto y e` | the pointer `y`, which moves too, lies behind `p`, with an element at each place from `p` up to it, at least `e` | `y = p + n` |
+| `own e` | at least `e` elements from `p` on | `p = q + i` |
+| `lin n i d e` | `n - i + d` elements from `p` on, for the integer objects `n` and `i`, and at least `e` | `T *__counted_by(n) p`, `p + i` |
 
-`p = q` copies the facts of `q`. A move of `p` by `c` changes them: `d` becomes
-`d - c`, `j` becomes `j + c`, and `upto e` stays where the check compared `p` with
-`e`. An assignment to `e` ends `upto e`. Where two paths meet the facts of both stay
-(`Scope.meet`), and before a loop the check drops those that an iteration
-does not keep.
+A pointer has facts if the function moves it, compares it with `<` or the like,
+subtracts it, assigns it a sum, or relates it to one that has them (`moving`); a
+parameter declared with `__counted_by` also where the function assigns its count or
+reads `*p`. Of a parameter that keeps its first element and its count, `base` speaks.
 
-**The checks** that the elaborator puts in, by a pass of its own after
-the others (`Front.Moves`), end the program with status 134 through a division by
-zero, as that of a null pointer does (stage 17):
+`p = q` copies the facts of `q`. A move of `p` by `c` changes the numbers in them. A
+write to an integer object that a fact speaks of ends the fact, except that `n -= c` and
+`i += c` change `d` (`Fact.write`). An assignment to `y` ends `upto y`. A
+fact names its objects by their position in the scope, so an object of an inner block
+with the same name is another one; at the end of a block the facts about its
+objects go (`Scope.prune`). Where two paths meet, the facts stay that both have
+(`Scope.meet`), with the smaller numbers. Before a loop the check looks for facts
+that an iteration keeps (`Scope.loopHead`), a number that goes down being 0, and
+then checks that it does; without them it follows the loop as before.
 
-- `*p`, `p->m`, `p++` with `arr` or `from`: `1 / (p < a + N)`, a comparison with the
-  end of the array; with `upto e`: `1 / (p < e)`; with `lin`:
-  `1 / (n - i + d >= 1)`. So `*p++` and `p++; *p` cost a comparison each.
-- `p--`: `1 / (a < p)`.
-- `p + i`, `p[i]`, `p += i`: the index is checked against the number of elements
-  left, as an index of a counted pointer is (stage 11).
-- An argument `p` or `p + i` for a parameter declared with `__counted_by`: the
-  count is checked against that number.
+**The checks** are put in by a pass of its own (`Front.Moves.program`) after the
+elaborator, as `(1 / (c), e)`: it asks the check of the profile where a pointer
+is not known to have the elements, and tries the conditions that the facts allow. Nothing
+rests on this pass: its result has to pass the check, and the comparison with the
+source. They end the program with status 134 through a division by zero, as that of
+a null pointer does (stage 17):
+
+- before `*p`, `p->m`, `p++`: `p < a + N` with `arr`, `p < x + n` with `base`,
+  `p < y` with `upto`, and `n - i + d >= 1` with `lin`. After it the check knows
+  that there is an element (`Scope.assume`), so `*p++` and `*p; p++` have one check.
+- before `p += 2`: also `p + 1 < a + N`.
+- before `p--`: `a < p`, with `arr` and `base`.
+- `p + i` for an `i` that is not a constant: `i` is checked against the number of elements,
+  as an index is (stages 4 and 11).
+- an argument for a parameter declared with `__counted_by`: a fact has to say
+  that there are as many elements; so `f(p, n)`, and `f(p + i, n - i)`, whose
+  count is not constant.
 
 **One past the end** is a pointer like the others here: it is formed, assigned,
 compared and passed for no elements, without status 134. Only an access through
 it, or a step further, ends the program.
 
 **Comparisons.** `==` and `!=` are defined for all these pointers, since the arrays are
-live. `<`, `<=`, `>`, `>=` (§6.5.8p5) and `p - q` (§6.5.6p9) need one array: the check
-takes them where a fact says that both are in one.
+live. `<`, `<=`, `>`, `>=` (§6.5.8p5) need one array: the check
+takes them where a fact says that both are in one. `p - q` (§6.5.6p9) too, and there the
+array has to be one that the function names, of at most half the address space: the
+distance in a larger one may be no value of `ptrdiff_t`, and of a counted one
+the check does not know the size.
 
-**The comparison with the source** (stage 32). A check stands before the expression
-it is for, `(1 / (...), e)`, and `e` is what the plain program has. So the two
-programs are related. For `arr`, where the array is a declared object of one
-dimension, the check is sure: it fires where `p` is at the end of the object or
-behind it, so `*p` accesses nothing and `p++` is undefined. Then the
-executable has the value of the source. The checks for counted pointers are not
-sure, for the reason of stage 11: `__counted_by` says something that C does not.
+**The comparison with the source** (stage 32). `e` in `(1 / (c), e)` is what the
+plain program has, so the two programs are related (`Rel.checkAny`), if `c` only reads
+objects (`pureB`). Where the array is a declared object of one dimension, the check is
+sure (`sureOk`, `sureOk_sure`): `p + j < a + N` fires where `p` has less than `j + 1`
+elements, and then moving `p` on by more than `j` is undefined, and nothing can be read
+or written through a pointer that is at the end or behind it (`Dead`); `a < p` fires
+where `p` is at the first element, and then `p--` is undefined. And for `a + i`
+with an index the program has a check that lets one past the end through
+(`Rel.checkForm`). So a program with such pointers only has the value of the source:
+`for (p = a; p != a + 4; p++)`, a copy of a string to an array, two pointers that meet.
+The checks for counted pointers are not sure, for the reason of stage 11:
+`__counted_by` says something that C does not; nor are those for a member array or a
+row of a matrix (stage 32).
 
-**The proof.** The typing marks the objects of such pointers (`Typing.mv`):
-an expression may change them, but not to a pointer into another object
-(`Frame`), so an lvalue that starts from `p` keeps the object it starts from. The
-facts are a part of the invariant (`Good`). A function that is called does not
-change a pointer of its caller, as its typing marks its own only.
+**The theorems from the source** (`driver_compileSafe_src` and
+`driver_compileBounded_src`) had the hypothesis that the program with checks is the one
+that `elabProgram` gives with `guard := true`. Their proofs did not use it, and with
+the pass it would be another program, so it is gone: they hold for any program with
+checks that is in the profile and related to the source.
+
+**The proof.** The invariant (`Good`) has a part for these pointers (`MvsOK`): each
+points where its facts say, into an object that lives as long as the pointer or
+longer, or one past it; and each is in an object of the function that no other
+pointer points to. `safecc.Safe.Move` has the operations on them, `Safe.Still` that a call
+whose arguments have no side effects leaves the integers of the facts as they are,
+`Safe.Entry` blocks and parameters. A loop is proved from the facts at its head, by
+induction on the fuel (`sound_while`, `sound_doWhile`, `sound_for`). The proof found
+several errors in the check as it was first written, all of facts that
+outlived what they were about: `p = q` kept a fact of `q` that spoke of `p`; a block
+left facts about its objects; a pointer could be assigned the address of an object with a
+shorter lifetime.
+
+Tests: `move_*.c` in `tests/Run/safe`, and random programs
+(`tests/Random/gen_safe_moves.py`) whose pointers sometimes leave their arrays. Since no
+sanitizer reports a pointer that is only formed outside its array, the program for the
+host compiler has the index of each pointer beside it and says itself where it is
+undefined; the executable has to end with status 134 there and nowhere else.
+
+**Left out:**
+
+- An array that is filled only through a pointer that moves is not known to be assigned
+  after it (stage 14 is for indices): it needs an initialiser, `int a[5] = {0};`.
+- An array that another pointer leads to: `for (p = s->v; p < s->v + 4; p++)`, and a
+  row with an index that is not a constant, `p = m[i]`.
+- A pointer moved on by a number that is not constant and assigned, as the middle in a
+  binary search, but for `p + i` where `p` is a counted parameter or has a `lin` fact.
+- `p[i]` for a pointer into a named array that moved, with an `i` that is not constant.
+- `f(p, m)` for a pointer into a named array and a count `m` that is not constant.
+- `p - q` for counted parameters.
+- `p--` where only `upto`, `own` or `lin` is known: there is no first element to compare with.
+- `f(p + (i + 1), n - (i + 1))`: the index has to be an integer object (`i++` first).
 
 ## The proof
 
@@ -1826,13 +1880,15 @@ readable with the values they have.
   device, and the check allows accesses to its registers (stage 13).
 
 All of them elaborate the program for the profile: the indices of arrays
-and of counted pointers are checked, and the counts of calls.
+and of counted pointers are checked, and the counts of calls, and then the
+pointers that move (`Front.Moves.program`).
 
 Tests: `safecc_tests/Safe.lean` (the check), `tests/Random/gen_safe.py`,
-`gen_safe_floats.py` and `gen_safe_traps.py` (random programs of the
-profile, the last ones with operators, subscripts and conversions that may
+`gen_safe_floats.py`, `gen_safe_traps.py` and `gen_safe_moves.py` (random programs of the
+profile, those of `gen_safe_traps.py` with operators, subscripts and conversions that may
 be undefined, which have to end with status 134 exactly where the
-sanitizers of gcc or clang report them; `scripts/difftest-random.sh`),
+sanitizers of gcc or clang report them, and those of `gen_safe_moves.py` with
+pointers that may leave their arrays; `scripts/difftest-random.sh`),
 `safecc_tests/Bound.lean` (the bound), `tests/Run/safe` (programs in the
 profile, compiled with `--safe` and `--bounded` and run; programs in the
 profile without a bound, in `recursive`; programs that end with status 134,
@@ -1845,8 +1901,7 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself, and
    pointers returned that point to objects of the caller, where the check
    can follow the lifetime of what they point to; pointers compared with the address of an
-   object of the function; counted pointers moved by an index that is not a constant, or
-   held in objects of the function, and counted pointers that are
+   object of the function; what stage 35 leaves out; and counted pointers that are
    members.
 2. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
