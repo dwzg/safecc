@@ -2759,14 +2759,19 @@ def surfLayout (ms : List LMem) :
   return s.a * 10 + s.b; }" == some ["main"]
 #guard coreRun "int main(void) { struct S { unsigned a : 3; int b : 4; } s = { .b = -2, .a = 5 };
   return s.a * 10 + s.b; }" == some 48
--- not yet of the fragment: a bit-field in an element of an array, and
--- an object with static storage duration
+-- not yet of the fragment: a bit-field in an element of an array
 #guard lunitOf "struct S { int a : 3; int c; };
   int main(void) { struct S s[2] = { { 1, 2 } }; return s[0].c; }" == none
-#guard lunitOf "struct S { int a : 3; int c; } g = { 1, 2 }; int main(void) { return g.c; }"
-  == none
+-- objects with static storage duration, elements of arrays too (§6.7.9p4): the
+-- neighbours of a bit-field keep their bits, and a later initializer wins (p19)
+#guard lunitOf "struct S { int a : 3; int c; } g = { 1, 2 }; int main(void) { return g.c; }" == some ["main"]
+#guard coreRun "struct S { unsigned a : 3; int b : 6; int c; } g[2] = { { 1, 2, 3 }, { 15, -5, 4 } };
+  int main(void) { return g[1].a * 100 + g[1].b * 10 + g[1].c + g[0].b; }" == some 656
 #guard lunitOf "struct S { int a : 3; int c; };
-  int main(void) { static struct S s = { 1, 2 }; return s.c; }" == none
+  int main(void) { static struct S s = { 1, 2 }; return s.c; }" == some ["main"]
+#guard coreRun "struct S { unsigned a : 3, b : 13; int c; };
+  int main(void) { static struct S s = { .b = 77, .a = 2.5, .b = 300 }; return s.a * 1000 + s.b + s.c; }"
+  == some 2300
 -- the core program reads and stores bit-fields (§6.7.2.1p10, §6.3.1.3p3)
 #guard coreRun "struct S { unsigned a : 3; int b : 4; }; struct S s;
   int main(void) { s.a = 5; s.b = -3; return s.a + s.b; }" == some 2

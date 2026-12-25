@@ -5,8 +5,8 @@ it compiles them or gives them a meaning (safecc.Front.Rewrite, NameLits):
 functions with up to 14 parameters of all kinds of types, declared before or
 not; objects and functions declared with extern in blocks; register and auto;
 compound literals outside functions; types that a typedef in a block defines;
-static assertions in blocks; bit-fields of the values of calls and of objects
-without an initializer. All behaviour is defined: arithmetic is unsigned, and
+static assertions in blocks; bit-fields of the values of calls, of objects
+without an initializer, and in the initializers of static objects. All behaviour is defined: arithmetic is unsigned, and
 converted by assignment.
 
 usage: gen_decls.py FROM TO DIR   writes DIR/rSSSS.c for the seeds FROM to TO-1
@@ -77,7 +77,7 @@ class Gen:
             b.append(f"  typedef struct {{ unsigned char x; int y[2]; unsigned z : 6; }} loc; loc v; v.z = {m}; v.y[1] = {m}; r += v.z + (unsigned)v.y[1];")
             b.append("  _Static_assert(sizeof(loc) == 16 && sizeof v.y == 8, \"layout\");")
         if r.random() < 0.5:
-            b.append(f"  struct bf w; w.lo = {r.randrange(8)}; w.hi = r; w.lo ^= 5u; r = r * 7u + w.lo + w.hi;")
+            b.append(f"  struct bf w; w.lo = {r.randrange(8)}; w.hi = r; w.lo ^= 5u; r = r * 7u + w.lo + w.hi + gt[2].hi + gt[0].lo;")
         order = list(range(n))
         r.shuffle(order)
         for j in order:
@@ -105,9 +105,10 @@ class Gen:
             f"static int ga[4] = {{ {self.num()}, {self.num()}, 5, 6 }};",
             f"static int *gl = (int[]){{ 9, {self.num()}, [3] = 8 }};",
             f"static const char *gc = (const char[]){{ \"xyz\" }};",
-            "static struct s gs;",
+            f"static struct s gs = {{ {self.num()}, .b = {r.randrange(40)} }};",
             "static const int gm[2][2] = { { 1, 2 }, { 3, 4 } };",
-            "static union { struct { unsigned e : 4, g : 4; } b; unsigned char f; } gu;",
+            f"static union {{ struct {{ unsigned e : 4, g : 4; }} b; unsigned char f; }} gu = {{ {{ {r.randrange(16)}, {r.randrange(16)} }} }};",
+            f"static const struct bf gt[3] = {{ {{ {r.randrange(8)}, {self.num()} }}, [2] = {{ .hi = {self.num()} }} }};",
             "struct link { const int *v; struct link *next; };",
             f"static struct link chain = {{ (int[]){{ 1, 2 }}, &(struct link){{ &(int){{ {self.num()} }} }} }};",
         ]
@@ -121,7 +122,7 @@ class Gen:
             out.insert(r.randrange(len(out)), "extern int later;")
         out += protos + funs
         m = ["int main(void)", "{", "  extern int later;", "  unsigned h = 17u;",
-             f"  gs.a = {self.num()}u; gs.c = -3; gu.b.e = {r.randrange(16)}; gu.b.g = {r.randrange(16)};"]
+             f"  h += gs.b + gu.f; gs.a = {self.num()}u; gs.c = -3; gu.b.e = {r.randrange(16)};"]
         for i in range(len(funs)):
             m.append(f"  h = h * 131u + {self.call(i)};")
             if r.random() < 0.5:
