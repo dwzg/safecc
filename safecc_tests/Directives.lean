@@ -210,26 +210,18 @@ def linesRun (src : String) (ls : List (List (String × Nat) × Nat)) : Bool :=
 
 theorem shown_eq {s : SLine} {l : Line} (h : SameLine s l) :
     shown s = (l.toks.map fun t => (t.s, t.line), l.next) := by
-  obtain ⟨-, h1, e, h2⟩ := h
-  have key : ∀ (T : Text) (w : Bool), (T.filterMap fun | .tok t => some (t.s, t.line) | _ => none) =
-      (flag w T).1.filterMap fun | .tok t _ => some (t.s, t.line) | _ => none := by
-    intro T
-    induction T with
-    | nil => intro w; rfl
-    | cons a r ih =>
-      intro w
-      cases a with
-      | ws => exact ih true
-      | tok t => exact congrArg ((t.s, t.line) :: ·) (ih false)
-      | stop m => exact ih w
-      | pm => exact ih false
-      | paste => exact ih false
-  simp only [shown, h1]
-  rw [key s.text true, h2, List.filterMap_map]
-  congr 1
-  induction l.toks with
-  | nil => rfl
-  | cons t ts ih => exact congrArg ((t.s, t.line) :: ·) ih
+  obtain ⟨-, h1, h2, -⟩ := h
+  have key : ∀ ts : List Tok, ((text ts).filterMap fun | .tok t => some (t.s, t.line) | _ => none) =
+      ts.map fun t => (t.s, t.line) := by
+    intro ts
+    induction ts with
+    | nil => rfl
+    | cons t ts ih => cases h : t.sp <;> simp_all [text, Tok.pp]
+  have first : ∀ ts : List Tok, (noSpace ts).map (fun t => (t.s, t.line)) = ts.map fun t => (t.s, t.line) := by
+    intro ts; cases ts <;> rfl
+  unfold shown
+  rw [h1, h2]
+  exact Prod.ext ((key _).trans (first _)) rfl
 
 theorem has {src : String} {ls : List (List (String × Nat) × Nat)} (h : linesRun src ls = true) : Has src ls := by
   unfold linesRun at h

@@ -210,6 +210,11 @@ def Item.spelling : Item → List Char
   | .ws s => s
   | .nl => ['\n']
 
+/-- White space, not a new-line. -/
+def Item.isWs : Item → Bool
+  | .ws _ => true
+  | _ => false
+
 /-- A text in which `*/` does not occur. -/
 def NoClose (b : List Char) : Prop := ∀ x y, b ≠ x ++ '*' :: '/' :: y
 

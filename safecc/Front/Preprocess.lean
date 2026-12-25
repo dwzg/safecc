@@ -109,14 +109,7 @@ structure Macro where
   params : Option (List String)
   variadic : Bool
   body : List Tok
-  deriving BEq
-
-/-- Two definitions are the same (§6.10.3p2): the same parameters and the
-same replacement list, with white space in the same places. -/
-def Macro.same (a b : Macro) : Bool :=
-  a.params == b.params && a.variadic == b.variadic && a.body.length == b.body.length &&
-    (a.body.zip b.body).zipIdx.all fun ((x, y), i) =>
-      x.kind == y.kind && x.s == y.s && (i == 0 || x.sp == y.sp)
+  deriving DecidableEq
 
 /-- The context of macro replacement: the macros, the presumed file name
 and the offset of presumed line numbers (`#line`). -/
@@ -452,8 +445,20 @@ def expandAll (env : Env) (n : Nat) (ts : List Tok) : Except String (List Tok) :
 
 /-! ## Directives -/
 
+/-- Tokens without white space before the first. -/
+def noSpace : List Tok → List Tok
+  | t :: ts => { t with sp := false } :: ts
+  | [] => []
+
+/-- One of the names follows each `#` (§6.10.3.2p1). -/
+def hashesOk (ps : List String) : List Tok → Bool
+  | [] => true
+  | [h] => !h.isHash
+  | h :: x :: r => (!h.isHash || (x.kind == .ident && ps.contains x.s)) && hashesOk ps (x :: r)
+
 /-- Parse `#define` (§6.10.3p1–p7, §6.10.3.2p1, §6.10.3.3p1): the name and
-the definition. -/
+the definition. The lines of its tokens are left out, so that two definitions are
+identical (§6.10.3p1, p2) if they are equal. -/
 def parseDefine : List Tok → Except String (String × Macro)
   | [] => .error "preprocess: #define without a name"
   | n :: rest => do
@@ -482,12 +487,10 @@ def parseDefine : List Tok → Except String (String × Macro)
               | [] => .error "preprocess: unterminated parameter list"
             else .error "preprocess: bad parameter list (C17 6.10.3p6)"
         let (ps, va, body) ← params r []
-        let body := match body with | b :: bs => { b with sp := false } :: bs | [] => []
+        let body := noSpace (body.map ({ · with line := 0 }))
         let ps' := ps ++ (if va then ["__VA_ARGS__"] else [])
         -- `#` is followed by a parameter
-        let hashOk := (body.zip (body.drop 1 ++ [default])).all fun (a, b) =>
-          !a.isHash || (b.kind == .ident && b.s ∈ ps')
-        if !hashOk then throw "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
+        if !hashesOk ps' body then throw "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
         if (body.head?.any (·.isHashHash)) || (body.getLast?.any (·.isHashHash)) then
           throw "preprocess: ## at the edge of a replacement list (C17 6.10.3.3p1)"
         if !va ∧ body.any (·.isIdent "__VA_ARGS__") then
@@ -495,7 +498,7 @@ def parseDefine : List Tok → Except String (String × Macro)
         pure (n.s, { params := some ps, variadic := va, body })
       else do
         if !lp.sp then throw "preprocess: no white space after the macro name (C17 6.10.3p3)"
-        let body := { lp with sp := false } :: r
+        let body := noSpace ((lp :: r).map ({ · with line := 0 }))
         if (body.head?.any (·.isHashHash)) || (body.getLast?.any (·.isHashHash)) then
           throw "preprocess: ## at the edge of a replacement list (C17 6.10.3.3p1)"
         if body.any (·.isIdent "__VA_ARGS__") then
@@ -539,69 +542,44 @@ def condValue (dm : C.DataModel) (env : Env) (ts : List Tok) : Except String Boo
     throw "preprocess: defined produced by macro replacement in #if (undefined, C17 6.10.1p4)"
   evalIf dm ts
 
-/-- A group of an if-section (§6.10.1): whether its lines are processed,
-whether a group of the section was already taken (or none can be),
-and whether `#else` was seen. -/
-structure Cond where
-  on : Bool
-  done : Bool
-  seenElse : Bool
+/-! ## Files -/
 
-/-- The value of `#ifdef X` or `#ifndef X` (§6.10.1p5). -/
-def ifdefValue (env : Env) (name : String) : List Tok → Except String Bool
-  | [a] =>
-    if a.kind = .ident then .ok (env.defined a.s == (name == "ifdef"))
-    else .error s!"preprocess: #{name} needs an identifier (C17 6.10.1)"
-  | _ => .error s!"preprocess: #{name} needs one identifier (C17 6.10.1)"
+/-- A computation that asks for files: it has a result or an error, or it needs the text
+of a file, `none` if there is no such file, and goes on with that. -/
+inductive Ask (α : Type) where
+  | done (a : α)
+  | fail (e : String)
+  | need (path : String) (k : Option String → Ask α)
 
-/-- The state of phase 4. -/
-structure St where
-  env : Env
-  /-- The path of the file being read. (`Env.file` is its presumed name.) -/
-  path : String
-  conds : List Cond := []
-  pending : Array Tok := #[]
-  out : Array Tok := #[]
-  depth : Nat := 0
+namespace Ask
 
-/-- The work list: lines of a file, and the ends of included files (to
-restore the file and its presumed name, and check the conditionals). -/
-inductive Work where
-  | line (l : Line)
-  | leave (path file : String) (delta : Int) (conds : Nat) (depth : Nat)
+variable {α β : Type}
 
-/-- The `_Pragma` operator (§6.10.9): the four tokens
-`_Pragma ( string-literal )` in text after macro replacement stand for a
-`#pragma` directive with the content of the string literal, and are
-removed. Every pragma is ignored (§6.10.6p1 leaves all but the `STDC`
-ones to the implementation, and those ask for what is the case here: no
-contraction, no access to the floating-point environment), so nothing is
-put in their place. -/
-def dropPragmas (ts : Array Tok) : Except String (Array Tok) := do
-  let bad : Except String (Array Tok × Nat) :=
-    throw "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
-  -- how many tokens of the operator have been seen
-  let (out, seen) ← ts.foldlM (init := ((#[] : Array Tok), 0)) fun (out, seen) t =>
-    match seen with
-    | 0 => if t.kind = .ident ∧ t.s = "_Pragma" then pure (out, 1) else pure (out.push t, 0)
-    | 1 => if t.kind = .punct ∧ t.s = "(" then pure (out, 2) else bad
-    | 2 => if t.kind = .stringLit then pure (out, 3) else bad
-    | _ => if t.kind = .punct ∧ t.s = ")" then pure (out, 0) else bad
-  if seen != 0 then
-    throw "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
-  return out
+def bind : Ask α → (α → Ask β) → Ask β
+  | .done a, f => f a
+  | .fail e, _ => .fail e
+  | .need p k, f => .need p fun c => (k c).bind f
 
-/-- Replace the pending text lines' macros (§6.10.3.4: a macro's
-arguments may span lines, so lines are replaced together, up to the next
-directive). -/
-def St.flush (st : St) : Except String St := do
-  if st.pending.isEmpty then pure st
-  else
-    let out ← expandAll st.env (fuelFor st.pending.size) st.pending.toList
-    pure { st with pending := #[], out := st.out ++ (← dropPragmas out.toArray) }
+/-- The result, where the files are a function. -/
+def ans (files : String → Option String) : Ask α → Except String α
+  | .done a => .ok a
+  | .fail e => .error e
+  | .need p k => (k (files p)).ans files
 
-/-- Whether the lines are being processed: every group around them is. -/
-def St.active (st : St) : Bool := st.conds.all (·.on)
+/-- The result, where files are read. A file is read once: `known` are those read so far, so
+that a path has one text throughout. -/
+def go {m : Type → Type} [Monad m] (read : String → m (Option String)) :
+    List (String × Option String) → Ask α → m (Except String α)
+  | _, .done a => pure (.ok a)
+  | _, .fail e => pure (.error e)
+  | known, .need p k =>
+    match known.lookup p with
+    | some c => (k c).go read known
+    | none => do
+      let c ← read p
+      (k c).go read ((p, c) :: known)
+
+end Ask
 
 /-- The directory of a path, with its `/`. -/
 def dirOf (path : String) : String :=
@@ -609,43 +587,68 @@ def dirOf (path : String) : String :=
   | [] => ""
   | r => String.ofList r.reverse
 
-/-- The header name of `#include` (§6.10.2p2–p4): from the line's text for
-`< ... >`, from a string literal, or after macro replacement. Whether it
-is the `<...>` form, and the name. -/
-def headerName (env : Env) (items : List Item) (ts : List Tok) : Except String (Bool × String) := do
-  -- the text after `include`
-  let text := (items.dropWhile fun i => match i with
-      | .tok .ident s => s != "include".toList | _ => true).drop 1 |>.flatMap Item.spelling
-  let text := text.dropWhile isSpace
-  match text with
-  | '<' :: r =>
-    let name := r.takeWhile (· != '>')
-    let after := (r.dropWhile (· != '>')).drop 1
-    if name.length = r.length then throw "preprocess: bad #include (C17 6.10.2)"
-    -- only white space, that is, comments too, follows the name
-    if (← lex after).all fun | .ws _ => true | _ => false then pure (true, String.ofList name)
-    else throw "preprocess: extra tokens after #include (C17 6.10.2)"
-  | _ =>
-    match ts with
-    | [t] =>
-      if t.kind = .stringLit ∧ t.s.startsWith "\"" then
-        pure (false, String.ofList ((t.s.toList.drop 1).dropLast))
-      else expanded
-    | _ => expanded
-where
-  expanded : Except String (Bool × String) := do
-    let ts ← expandAll env (fuelFor ts.length) ts
-    match ts with
-    | [t] =>
-      if t.kind = .stringLit ∧ t.s.startsWith "\"" then
-        pure (false, String.ofList ((t.s.toList.drop 1).dropLast))
-      else throw "preprocess: bad #include (C17 6.10.2p4)"
-    | t :: rest =>
-      if t.isPunct "<" ∧ (rest.getLast?.any (·.isPunct ">")) then
-        let inner := rest.dropLast
-        pure (true, String.join (inner.zipIdx.map fun (x, i) => (if i > 0 ∧ x.sp then " " else "") ++ x.s))
-      else throw "preprocess: bad #include (C17 6.10.2p4)"
-    | [] => throw "preprocess: #include without a header name (C17 6.10.2)"
+/-- The white space of a header name's delimiters and what lies between them is no matter of
+phase 3 (§6.4.7), so it is read from the characters. Neither `//` nor `/*` occurs. -/
+def noComment : List Char → Bool
+  | '/' :: c :: r => c != '/' && c != '*' && noComment (c :: r)
+  | _ :: r => noComment r
+  | [] => true
+
+/-- The characters of a header name (§6.4.7p1, p3). -/
+def nameOk (angle : Bool) (h : List Char) : Bool :=
+  !h.isEmpty && !h.contains '\n' && !h.contains '\'' && !h.contains '\\' && !h.contains '"' &&
+    !(angle && h.contains '>') && noComment h
+
+/-- A header name (§6.10.2p2, p3) with white space behind it: whether it is in `<` and `>`, and
+the name. Nothing if the characters have not this form; an error if the name has characters
+for which the behaviour is undefined. -/
+def headerName (cs : List Char) : Except String (Option (Bool × String)) :=
+  let find (angle : Bool) (r : List Char) : Except String (Option (Bool × String)) :=
+    let close := if angle then '>' else '"'
+    let h := r.takeWhile (· != close)
+    match r.drop h.length with
+    | c :: a =>
+      if c = close then
+        match lex a with
+        | .error e => .error e
+        | .ok is =>
+          if is.all Item.isWs then
+            if nameOk angle h then .ok (some (angle, String.ofList h))
+            else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
+          else .ok none
+      else .ok none
+    | [] => .ok none
+  match cs with
+  | '<' :: r => find true r
+  | '"' :: r => find false r
+  | _ => .ok none
+
+/-- The spelling of tokens, with a space where white space is. -/
+def spellToks : List Tok → List Char
+  | [] => []
+  | t :: ts => (if t.sp then [' '] else []) ++ t.s.toList ++ spellToks ts
+
+/-- The items of a line behind its `#`. -/
+def Line.afterHash (l : Line) : List Item := (l.items.dropWhile Item.isWs).drop 1
+
+/-- The characters of a line behind the name of the directive. -/
+def Line.afterName (l : Line) : List Char :=
+  (((l.afterHash.dropWhile Item.isWs).drop 1).dropWhile Item.isWs).flatMap Item.spelling
+
+/-- The name in an `#include` line (§6.10.2p2 to p4): as it stands there, or else after macro
+replacement of the tokens `args`, which are then spelled with a space for white space. -/
+def includeName (env : Env) (l : Line) (args : List Tok) : Except String (Bool × String) :=
+  match headerName l.afterName with
+  | .error e => .error e
+  | .ok (some r) => .ok r
+  | .ok none =>
+    match expandAll env (fuelFor args.length) args with
+    | .error e => .error e
+    | .ok ts =>
+      match headerName (spellToks (noSpace ts)) with
+      | .error e => .error e
+      | .ok (some r) => .ok r
+      | .ok none => .error "preprocess: #include without a header name (C17 6.10.2)"
 
 /-- The predefined macros of §6.10.8 for target `t`. -/
 def predefined (t : Target) : List (String × Macro) :=
@@ -683,139 +686,402 @@ def lineArgs (ts : List Tok) : Except String (Nat × Option String) := do
     match rest with
     | [] => pure (n, none)
     | [f] =>
-      if f.kind = .stringLit ∧ f.s.startsWith "\"" then
-        let (_, cs) ← stringUnits f.s.toList
-        pure (n, some (String.ofList (cs.map fun c => Char.ofNat c.2)))
+      if f.kind = .stringLit then
+        let (pre, cs) ← stringUnits f.s.toList
+        if pre = "" then pure (n, some (String.ofList (cs.map fun c => Char.ofNat c.2)))
+        else bad
       else bad
     | _ => bad
   | [] => bad
 
-section
-variable {m : Type → Type} [Monad m]
+/-! ### Pragmas -/
 
-/-- Execute the work list: directives, and text lines collected for
-replacement. `read` gives a file's text by its path. -/
-def run (t : Target) (read : String → m (Option String)) :
-    Nat → List Work → St → ExceptT String m St
-  | 0, _, _ => throw "preprocess: out of fuel"
-  | _ + 1, [], st => pure st
-  | n + 1, .leave path file delta conds depth :: ws, st => do
-    let st ← liftExcept st.flush
-    if st.conds.length ≠ conds then
-      throw s!"preprocess: unterminated #if in {st.env.file} (C17 6.10.1)"
-    run t read n ws { st with env := { st.env with file, lineDelta := delta }, path, depth }
-  | n + 1, .line l :: ws, st =>
-    match l.toks with
-    | h :: d :: args =>
-      if h.isHash then directive n l d args ws st
-      else text n l ws st
-    | [h] => if h.isHash then do
-          let st ← liftExcept st.flush
-          run t read n ws st
-        else text n l ws st
-    | [] => run t read n ws st
-where
-  liftExcept {α : Type} (x : Except String α) : ExceptT String m α :=
-    match x with | .ok a => pure a | .error e => throw e
-  text (n : Nat) (l : Line) (ws : List Work) (st : St) : ExceptT String m St :=
-    if st.active then
-      if l.toks.any (·.isIdent "__VA_ARGS__") then
-        throw "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
-      else run t read n ws { st with pending := st.pending ++ l.toks.toArray }
-    else run t read n ws st
-  directive (n : Nat) (l : Line) (d : Tok) (args : List Tok) (ws : List Work) (st : St) :
-      ExceptT String m St := do
-    let st ← liftExcept st.flush
-    let name := if d.kind = .ident then d.s else ""
-    let parentOn := st.conds.drop 1 |>.all (·.on)
-    if st.active ∧ name ∉ ["define", "error", "pragma"] ∧ args.any (·.isIdent "__VA_ARGS__") then
-      throw "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
-    match name with
-    | "if" | "ifdef" | "ifndef" =>
-      if !st.active then run t read n ws { st with conds := ⟨false, true, false⟩ :: st.conds }
-      else do
-        let v ← liftExcept (if name = "if" then condValue t.dataModel st.env args else ifdefValue st.env name args)
-        run t read n ws { st with conds := ⟨v, v, false⟩ :: st.conds }
-    | "elif" =>
-      match st.conds with
-      | c :: cs =>
-        if c.seenElse then throw "preprocess: #elif after #else (C17 6.10.1)"
-        else if !parentOn ∨ c.done then run t read n ws { st with conds := { c with on := false } :: cs }
-        else do
-          let v ← liftExcept (condValue t.dataModel st.env args)
-          run t read n ws { st with conds := ⟨v, v, false⟩ :: cs }
-      | [] => throw "preprocess: #elif without #if (C17 6.10.1)"
-    | "else" =>
-      match st.conds with
-      | c :: cs =>
-        if c.seenElse then throw "preprocess: #else after #else (C17 6.10.1)"
-        else if !args.isEmpty ∧ parentOn then throw "preprocess: extra tokens after #else (C17 6.10.1)"
-        else run t read n ws { st with conds := ⟨parentOn ∧ !c.done, true, true⟩ :: cs }
-      | [] => throw "preprocess: #else without #if (C17 6.10.1)"
-    | "endif" =>
-      match st.conds with
-      | _ :: cs =>
-        if !args.isEmpty ∧ parentOn then throw "preprocess: extra tokens after #endif (C17 6.10.1)"
-        else run t read n ws { st with conds := cs }
-      | [] => throw "preprocess: #endif without #if (C17 6.10.1)"
-    | _ =>
-      if !st.active then run t read n ws st
-      else match name with
-      | "define" => do
-        let (nm, mac) ← liftExcept (parseDefine args)
-        if nm ∈ reserved then throw s!"preprocess: #define {nm} (C17 6.10.8p2)"
-        match st.env.macros.lookup nm with
-        | some old =>
-          if old.same mac then run t read n ws st
-          else throw s!"preprocess: {nm} redefined differently (C17 6.10.3p2)"
-        | none =>
-          run t read n ws { st with env := { st.env with macros := (nm, mac) :: st.env.macros } }
-      | "undef" =>
-        match args with
+/-- Whether a pragma has a form that it may have: after `STDC` one of three (§6.10.6p2). -/
+def pragmaOk : List (Kind × String) → Bool
+  | (.ident, "STDC") :: r =>
+    match r with
+    | [(.ident, a), (.ident, b)] =>
+      ["FP_CONTRACT", "FENV_ACCESS", "CX_LIMITED_RANGE"].contains a && ["ON", "OFF", "DEFAULT"].contains b
+    | _ => false
+  | _ => true
+
+/-- The characters of a string literal between its quotes, with `"` and `\` for `\"` and `\\`
+(§6.10.9p1). -/
+def unquote : List Char → List Char
+  | '\\' :: '"' :: r => '"' :: unquote r
+  | '\\' :: '\\' :: r => '\\' :: unquote r
+  | c :: r => c :: unquote r
+  | [] => []
+
+/-- What a `_Pragma` operator with the string literal `s` says (§6.10.9p1). -/
+def destringize (s : List Char) : List Char := unquote (((s.dropWhile (· ≠ '"')).drop 1).dropLast)
+
+/-- The classes and spellings of the tokens of some items. -/
+def itemToks (is : List Item) : List (Kind × String) :=
+  is.filterMap fun | .tok k s => some (k, String.ofList s) | _ => none
+
+/-- The `_Pragma` operator (§6.10.9): the four tokens `_Pragma ( string-literal )` in text after
+macro replacement stand for a `#pragma` directive with the content of the string literal, and are
+removed. Every pragma is ignored (§6.10.6p1 leaves all but the `STDC` ones to the implementation,
+and those ask for what is the case here: no contraction, no access to the floating-point
+environment), so nothing is put in their place. The other tokens go to `out`. -/
+def dropPragmas : List Tok → Array Tok → Except String (Array Tok)
+  | [], out => .ok out
+  | t :: rest, out =>
+    if t.isIdent "_Pragma" then
+      match rest with
+      | l :: s :: r :: rest' =>
+        if l.isPunct "(" ∧ s.kind = .stringLit ∧ r.isPunct ")" then
+          match lex (destringize s.s.toList) with
+          | .ok is =>
+            if pragmaOk (itemToks is) then dropPragmas rest' out
+            else .error "preprocess: _Pragma with STDC in no form of C17 6.10.6p2"
+          | .error e => .error e
+        else .error "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
+      | _ => .error "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
+    else dropPragmas rest (out.push t)
+
+/-! ### Lines -/
+
+/-- What a line is (§6.10p1 to p3): a text line, `#` alone, a directive with its name and the
+tokens behind it, or `#` with something that is no name. -/
+inductive Line.Kind where
+  | text
+  | null
+  | named (n : String) (args : List Tok)
+  | other
+
+def Line.kind (l : Line) : Line.Kind :=
+  match l.toks with
+  | h :: r =>
+    if h.isHash then
+      match r with
+      | [] => .null
+      | d :: a => if d.kind = .ident then .named d.s (noSpace a) else .other
+    else .text
+  | [] => .text
+
+/-- §6.10p5: between the tokens of a directive there is no white space but spaces and
+horizontal tabs. -/
+def Line.spaceOk (l : Line) : Bool :=
+  l.afterHash.all fun i => i != .ws ['\x0b'] && i != .ws ['\x0c']
+
+/-- The directives that make if-sections. -/
+inductive CondDir where
+  | opens
+  | elif
+  | else
+  | endif
+
+def Line.cond (l : Line) : Option CondDir :=
+  match l.kind with
+  | .named n _ =>
+    if n = "if" ∨ n = "ifdef" ∨ n = "ifndef" then some .opens
+    else if n = "elif" then some .elif
+    else if n = "else" then some .else
+    else if n = "endif" then some .endif
+    else none
+  | _ => none
+
+/-- `#else` and `#endif` have nothing behind them (§6.10p1). -/
+def Line.bare (l : Line) : Except String Unit :=
+  match l.kind with
+  | .named n [] => if l.spaceOk then .ok () else .error s!"preprocess: #{n}: a vertical tab or form feed (C17 6.10p5)"
+  | .named n _ => .error s!"preprocess: extra tokens after #{n} (C17 6.10p1)"
+  | _ => .error "preprocess: a directive is missing"
+
+/-- `#elif` or `#else` behind `#else`. -/
+def afterElse {α : Type} (n : String) : Except String α :=
+  .error s!"preprocess: #{n} after #else (C17 6.10p1)"
+
+/-- Skip a group (§6.10.1p6): the lines from the `#elif`, `#else` or `#endif` on that ends it,
+or none if there is none. Only the names of the directives are looked at. `open_` has for each
+if-section inside that is open whether its `#else` was seen. -/
+def skipGroup : List Bool → List Line → Except String (List Line)
+  | _, [] => .ok []
+  | open_, l :: ls =>
+    match l.cond with
+    | none => skipGroup open_ ls
+    | some .opens => skipGroup (false :: open_) ls
+    | some .elif =>
+      match open_ with
+      | [] => .ok (l :: ls)
+      | seen :: _ => if seen then afterElse "elif" else skipGroup open_ ls
+    | some .else =>
+      match open_ with
+      | [] => .ok (l :: ls)
+      | seen :: r => if seen then afterElse "else" else skipGroup (true :: r) ls
+    | some .endif =>
+      match open_ with
+      | [] => .ok (l :: ls)
+      | _ :: r => skipGroup r ls
+
+/-- An `#if` without its `#endif`. -/
+def unterminated {α : Type} : Except String α :=
+  .error "preprocess: a file ends in an #if without its #endif (C17 6.10p1)"
+
+/-- Skip the rest of an if-section behind the group that was processed: the lines behind its
+`#endif`. `seen` is whether its `#else` was seen, `open_` as for `skipGroup`. The condition of an
+`#elif` is not looked at (§6.10.1p6). -/
+def skipRest : Bool → List Bool → List Line → Except String (List Line)
+  | _, _, [] => unterminated
+  | seen, open_, l :: ls =>
+    match l.cond with
+    | none => skipRest seen open_ ls
+    | some .opens => skipRest seen (false :: open_) ls
+    | some .elif =>
+      match open_ with
+      | [] => if seen then afterElse "elif" else skipRest seen [] ls
+      | s :: _ => if s then afterElse "elif" else skipRest seen open_ ls
+    | some .else =>
+      match open_ with
+      | [] =>
+        if seen then afterElse "else"
+        else match l.bare with
+          | .ok () => skipRest true [] ls
+          | .error e => .error e
+      | s :: r => if s then afterElse "else" else skipRest seen (true :: r) ls
+    | some .endif =>
+      match open_ with
+      | [] => match l.bare with
+        | .ok () => .ok ls
+        | .error e => .error e
+      | _ :: r => skipRest seen r ls
+
+/-! ### Directives -/
+
+/-- The state of phase 4. -/
+structure St where
+  env : Env
+  /-- The path of the file being read. (`Env.file` is its presumed name.) -/
+  path : String
+
+/-- A line in a group that is processed: white space (§6.10p5), and `__VA_ARGS__` (§6.10.3p5). -/
+def Line.check (l : Line) (n : String) (args : List Tok) : Except String Unit :=
+  if !l.spaceOk then .error s!"preprocess: #{n}: a vertical tab or form feed (C17 6.10p5)"
+  else if args.any (·.isIdent "__VA_ARGS__") then
+    .error "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
+  else .ok ()
+
+/-- The condition of an `#if`, `#ifdef` or `#ifndef` line (§6.10.1p3 to p5). -/
+def Line.holds (dm : C.DataModel) (env : Env) (l : Line) : Except String Bool :=
+  match l.kind with
+  | .named n args =>
+    match l.check n args with
+    | .error e => .error e
+    | .ok () =>
+      if n = "if" then condValue dm env args
+      else match args with
         | [a] =>
-          if a.kind ≠ .ident then throw "preprocess: #undef needs an identifier (C17 6.10.3.5)"
-          else if a.s ∈ reserved then throw s!"preprocess: #undef {a.s} (C17 6.10.8p2)"
-          else
-            let env := { st.env with macros := st.env.macros.filter (·.1 != a.s) }
-            run t read n ws { st with env }
-        | _ => throw "preprocess: #undef needs one identifier (C17 6.10.3.5)"
-      | "include" => do
-        let (angle, hn) ← liftExcept (headerName st.env l.items args)
-        if st.depth ≥ 200 then throw "preprocess: #include nested too deeply"
-        let local_ := dirOf st.path ++ hn
-        let found ← if angle then pure none else read local_
-        let (path, src) ← match found with
-          | some s => pure (local_, s)
-          | none => match builtinHeader t hn with
-            | some s => pure ("<" ++ hn ++ ">", s)
-            | none => throw s!"preprocess: cannot find header {hn}"
-        let lines ← liftExcept (fileLines src)
-        let back := Work.leave st.path st.env.file st.env.lineDelta st.conds.length st.depth
-        run t read n (lines.map Work.line ++ back :: ws)
-          { st with env := { st.env with file := path, lineDelta := 0 }, path, depth := st.depth + 1 }
-      | "line" => do
-        let ts ← liftExcept (expandAll st.env (fuelFor args.length) args)
-        let (num, file) ← liftExcept (lineArgs ts)
-        run t read n ws { st with env := { st.env with
-          lineDelta := (num : Int) - l.next, file := file.getD st.env.file } }
-      | "error" =>
-        throw s!"#error {String.intercalate " " (args.map (·.s))} (C17 6.10.5)"
-      | "pragma" => run t read n ws st
-      | _ => throw s!"preprocess: unknown directive #{d.s}"
+          if a.kind = .ident then .ok (env.defined a.s == (n == "ifdef"))
+          else .error s!"preprocess: #{n} needs an identifier (C17 6.10.1)"
+        | _ => .error s!"preprocess: #{n} needs one identifier (C17 6.10.1)"
+  | _ => .error "preprocess: a directive is missing"
 
+/-- Execute a directive that changes the state and gives no tokens (§6.10.3, §6.10.3.5, §6.10.4 to
+§6.10.7). -/
+def control (st : St) (l : Line) : Except String St :=
+  match l.kind with
+  | .null => if l.spaceOk then .ok st else .error "preprocess: #: a vertical tab or form feed (C17 6.10p5)"
+  | .named "pragma" args =>
+    if !l.spaceOk then .error "preprocess: #pragma: a vertical tab or form feed (C17 6.10p5)"
+    else if pragmaOk (args.map fun t => (t.kind, t.s)) then .ok st
+    else .error "preprocess: #pragma STDC in no form of C17 6.10.6p2"
+  | .named "define" args =>
+    if !l.spaceOk then .error "preprocess: #define: a vertical tab or form feed (C17 6.10p5)"
+    else match parseDefine args with
+    | .error e => .error e
+    | .ok (nm, mac) =>
+      if nm ∈ reserved then .error s!"preprocess: #define {nm} (C17 6.10.8p2)"
+      else match st.env.macros.lookup nm with
+      | some old =>
+        if old = mac then .ok st else .error s!"preprocess: {nm} redefined differently (C17 6.10.3p2)"
+      | none => .ok { st with env := { st.env with macros := (nm, mac) :: st.env.macros } }
+  | .named "undef" args =>
+    match l.check "undef" args with
+    | .error e => .error e
+    | .ok () =>
+      match args with
+      | [a] =>
+        if a.kind ≠ .ident then .error "preprocess: #undef needs an identifier (C17 6.10.3.5)"
+        else if a.s ∈ reserved then .error s!"preprocess: #undef {a.s} (C17 6.10.8p2)"
+        else .ok { st with env := { st.env with macros := st.env.macros.filter (·.1 != a.s) } }
+      | _ => .error "preprocess: #undef needs one identifier (C17 6.10.3.5)"
+  | .named "line" args =>
+    match l.check "line" args with
+    | .error e => .error e
+    | .ok () =>
+      match expandAll st.env (fuelFor args.length) args with
+      | .error e => .error e
+      | .ok ts =>
+        match lineArgs ts with
+        | .error e => .error e
+        | .ok (n, file) =>
+          .ok { st with env := { st.env with lineDelta := (n : Int) - l.next, file := file.getD st.env.file } }
+  | .named "error" args =>
+    .error s!"#error {String.intercalate " " (args.map (·.s))} (C17 6.10.5)"
+  | .named n _ => .error s!"preprocess: unknown directive #{n} (undefined, C17 6.10p9)"
+  | _ => .error "preprocess: # is not followed by the name of a directive (undefined, C17 6.10p9)"
+
+/-- Replace the macros in the text lines read last (`pend`; §6.10.3.4: a macro's arguments may span
+lines, so lines are replaced together, up to the next directive), and put the tokens to `out`. -/
+def flush (st : St) (pend out : Array Tok) : Except String (Array Tok) :=
+  if pend.isEmpty then .ok out
+  else match expandAll st.env (fuelFor pend.size) pend.toList with
+    | .error e => .error e
+    | .ok ts => dropPragmas ts out
+
+/-- How deep `#include` may nest. (§5.2.4.1p1 asks for 15.) -/
+def maxIncludes : Nat := 200
+
+/-- How deep the groups that are processed may nest, those of all files together that are being
+read. (§5.2.4.1p1 asks for 63.) -/
+def maxGroups : Nat := 4000
+
+/-- What a group gives: the state and the tokens behind it, and the lines that are left: from the
+`#elif`, `#else` or `#endif` on that ends it, or none at the end of the file. -/
+structure Result where
+  st : St
+  out : Array Tok
+  rest : List Line
+
+/-- Behind the group of an if-section that was processed: skip the others. `seen` is whether it was
+that of the `#else`. -/
+def Result.skip (seen : Bool) (r : Result) : Ask Result :=
+  match skipRest seen [] r.rest with
+  | .error e => .fail e
+  | .ok rest => .done { r with rest }
+
+/-- The end of an included file: go on in the state `st` of the file that includes it, but for the
+macros. -/
+def Result.back (st : St) (r : Result) : St :=
+  { r.st with env := { r.st.env with file := st.env.file, lineDelta := st.env.lineDelta }, path := st.path }
+
+/-- At the end of a file every if-section is complete (§6.10p1). -/
+def Result.atEnd (r : Result) : Ask Result :=
+  match r.rest with
+  | [] => .done r
+  | _ => .fail "preprocess: #elif, #else or #endif without its #if (C17 6.10p1)"
+
+/-- What a header or file with the name `name` is, for `#include` (§6.10.2p2, p3): its path and its
+text. A name in quotes is searched for next to the file that has the directive, and `c` is what is
+there. -/
+def found (t : Target) (st : St) (angle : Bool) (name : String) (c : Option String) :
+    Except String (String × String) :=
+  match (if angle then none else c), builtinHeader t name with
+  | some src, _ => .ok (dirOf st.path ++ name, src)
+  | none, some src => .ok ("<" ++ name ++ ">", src)
+  | none, none => .error s!"preprocess: cannot find header {name} (C17 6.10.2p1)"
+
+mutual
+/-- Process the lines of a group (§6.10). `pend` are the tokens of the text lines read last, and
+`out` those of the file and of the group so far. `di` and `dc` are how deep this is in included
+files and in groups. -/
+def exec (t : Target) : Nat → Nat → Nat → List Line → St → Array Tok → Array Tok → Ask Result
+  | 0, _, _, _, _, _, _ => .fail "preprocess: out of fuel"
+  | n + 1, di, dc, lines, st, pend, out =>
+    match lines with
+    | [] =>
+      match flush st pend out with
+      | .error e => .fail e
+      | .ok out => .done { st, out, rest := [] }
+    | l :: ls =>
+      match l.kind with
+      | .text =>
+        if l.toks.any (·.isIdent "__VA_ARGS__") then
+          .fail "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
+        else exec t n di dc ls st (pend ++ l.toks.toArray) out
+      | .named "include" args =>
+        match flush st pend out, l.check "include" args, includeName st.env l args with
+        | .error e, _, _ | _, .error e, _ | _, _, .error e => .fail e
+        | .ok out, .ok (), .ok (angle, name) =>
+          if angle then
+            match include_ t n di dc st angle name none out with
+            | .done r => exec t n di dc ls (r.back st) #[] r.out
+            | .fail e => .fail e
+            | .need p k => .need p fun c => (k c).bind fun r => exec t n di dc ls (r.back st) #[] r.out
+          else .need (dirOf st.path ++ name) fun c =>
+            (include_ t n di dc st angle name c out).bind fun r => exec t n di dc ls (r.back st) #[] r.out
+      | _ =>
+        match flush st pend out with
+        | .error e => .fail e
+        | .ok out =>
+          match l.cond with
+          | none =>
+            match control st l with
+            | .error e => .fail e
+            | .ok st => exec t n di dc ls st #[] out
+          | some .opens =>
+            match l.holds t.dataModel st.env with
+            | .error e => .fail e
+            | .ok b =>
+              match section_ t n di dc (if b then .inl ls else .inr ls) st out with
+              | .done r => exec t n di dc r.rest r.st #[] r.out
+              | .fail e => .fail e
+              | .need p k => .need p fun c => (k c).bind fun r => exec t n di dc r.rest r.st #[] r.out
+          | some _ => .done { st, out, rest := l :: ls }
+
+/-- Process the file or header `name` for a line in the state `st`; `c` is the text of the file. -/
+def include_ (t : Target) : Nat → Nat → Nat → St → Bool → String → Option String → Array Tok → Ask Result
+  | 0, _, _, _, _, _, _, _ => .fail "preprocess: out of fuel"
+  | n + 1, di, dc, st, angle, name, c, out =>
+    if di ≥ maxIncludes then
+      .fail s!"preprocess: #include is nested more than {maxIncludes} deep (C17 5.2.4.1p1)"
+    else match found t st angle name c with
+    | .error e => .fail e
+    | .ok (path, src) =>
+      match fileLines src with
+      | .error e => .fail e
+      | .ok lines =>
+        (exec t n (di + 1) dc lines { env := { st.env with file := path, lineDelta := 0 }, path } #[] out).bind
+          Result.atEnd
+
+/-- Process an if-section behind a line whose condition is known: it holds, and the lines behind it
+are its group (`inl`), or it does not, and that group is skipped (`inr`). The lines of the result are
+those behind the `#endif`. -/
+def section_ (t : Target) : Nat → Nat → Nat → List Line ⊕ List Line → St → Array Tok → Ask Result
+  | 0, _, _, _, _, _ => .fail "preprocess: out of fuel"
+  | n + 1, di, dc, .inl ls, st, out =>
+    if dc ≥ maxGroups then .fail s!"preprocess: #if is nested more than {maxGroups} deep (C17 5.2.4.1p1)"
+    else (exec t n di (dc + 1) ls st #[] out).bind (Result.skip false)
+  | n + 1, di, dc, .inr ls, st, out =>
+    match skipGroup [] ls with
+    | .error e => .fail e
+    | .ok [] => match (unterminated : Except String Unit) with | .error e => .fail e | .ok () => .fail ""
+    | .ok (l :: ls) =>
+      match l.kind with
+      | .named "elif" args =>
+        match l.check "elif" args with
+        | .error e => .fail e
+        | .ok () =>
+          match condValue t.dataModel st.env args with
+          | .error e => .fail e
+          | .ok b => section_ t n di dc (if b then .inl ls else .inr ls) st out
+      | .named "else" _ =>
+        match l.bare with
+        | .error e => .fail e
+        | .ok () =>
+          if dc ≥ maxGroups then .fail s!"preprocess: #if is nested more than {maxGroups} deep (C17 5.2.4.1p1)"
+          else (exec t n di (dc + 1) ls st #[] out).bind (Result.skip true)
+      | _ =>
+        match l.bare with
+        | .error e => .fail e
+        | .ok () => .done { st, out, rest := ls }
 end
 
-/-- Preprocess the file `path` with text `src` for target `t`, reading
-included files with `read`: the preprocessing tokens of the translation
-unit. -/
-def preprocess {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) : m (Except String (Array Tok)) := do
+/-- Preprocess the file `path` with the text `src` for the target `t`: the preprocessing tokens of the
+translation unit (§5.1.1.2p1(4)). It asks for the files that `#include` names. -/
+def preprocessAsk (t : Target) (path src : String) : Ask (Array Tok) :=
   match fileLines src with
-  | .error e => pure (.error e)
+  | .error e => .fail e
   | .ok lines =>
-    let st : St := { env := { macros := predefined t, file := path, lineDelta := 0 }, path }
-    let r ← (run t read 100000000 (lines.map Work.line ++ [Work.leave path path 0 0 0]) st).run
-    pure (r.map (·.out))
+    ((exec t 100000000 0 0 lines { env := { macros := predefined t, file := path, lineDelta := 0 }, path } #[] #[]).bind
+      Result.atEnd).bind fun r => .done r.out
+
+/-- The same, reading included files with `read`. -/
+def preprocess {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
+    (path src : String) : m (Except String (Array Tok)) :=
+  (preprocessAsk t path src).go read []
 
 /-- Whether two adjacent tokens could read as other tokens without a space
 between them: only after a punctuator, an identifier or a pp-number. -/

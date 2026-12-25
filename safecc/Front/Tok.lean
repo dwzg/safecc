@@ -24,7 +24,7 @@ structure Tok where
   /-- It is a macro's name that was found while that macro was being replaced,
   and is no longer available for replacement (§6.10.3.4p2). -/
   fixed : Bool := false
-  deriving Repr, Inhabited, BEq
+  deriving Repr, Inhabited, DecidableEq
 
 namespace Tok
 
