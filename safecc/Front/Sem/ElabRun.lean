@@ -130,15 +130,18 @@ the function it is in: only a `return` statement converts to it
 theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = qrun dm σ m e := by
   induction m, e using qrun.induct (dm := dm) (σ := σ)
     (motive_2 := fun m p i as => qrunTrail dm { σ with ret := r } m p i as = qrunTrail dm σ m p i as)
-    (motive_3 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
-    (motive_4 := fun m e => qbase dm { σ with ret := r } m e = qbase dm σ m e)
-    (motive_5 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
+    (motive_3 := fun m as i => qrunGen dm { σ with ret := r } m as i = qrunGen dm σ m as i)
+    (motive_4 := fun items => qrunTab dm { σ with ret := r } items = qrunTab dm σ items)
+    (motive_5 := fun m e => qbase dm { σ with ret := r } m e = qbase dm σ m e)
+    (motive_6 := fun m as ts => qrunArgs dm { σ with ret := r } m as ts = qrunArgs dm σ m as ts) <;>
     first
     -- not by `rfl`, which would have to unfold `qrun` in both environments: an
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qrun, qrun]; done)
     | (simp only [qrun, tds_ret]; done)
     | (rw [qrunTab, qrunTab]; done)
+    | (rw [qrunGen, qrunGen]; done)
+    | (rw [qrunGen, qrunGen]; assumption)
     | (rw [qbase, qbase]; done)
     | (simp only [qbase, qty_ret, qconv_ret, qconvN_ret]; simp_all; done)
     | (rw [qbase.eq_def, qbase.eq_def]; split <;> simp_all; done)

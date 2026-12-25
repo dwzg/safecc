@@ -3817,6 +3817,7 @@ theorem fbinCl_wf {E : TypeEnv} {op : Ast.BinOp} {k : FloatKind} {c : Cl} (hk : 
 of the fragment. -/
 theorem objTy_argsTy (E : TypeEnv) : objTy E argsTy = true := by simp [objTy, argsTy]
 
+mutual
 theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.tags
   | .const (.int v k), c, h | .const (.char v k), c, h => by
     simp only [qty] at h
@@ -4115,7 +4116,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     simp only [qty] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; exact ⟨‹_›, volTy_none rfl⟩)
-  | .generic .., _, h
+  | .generic c0 as, _, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | skip
+    rename_i e ce hsel _
+    cases h
+    obtain ⟨i, -, hi⟩ := Option.bind_eq_some_iff.1 hsel
+    exact qtyGen_wf as (List.mem_of_getElem? hi)
   | .cast tn e, c, h => by
     simp only [qty, castCl] at h
     repeat' split at h
@@ -4129,6 +4137,17 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     · cases h
   | .const (.kw _), _, h | .const (.ident _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [qty] at h
+
+/-- `qty_wf` for the expressions of generic associations. -/
+theorem qtyGen_wf : ∀ (as : List Ast.GenericAssoc) {e : Ast.Expr} {c : Cl},
+    (e, some c) ∈ qtyGen dm σ as → c.WF σ.tags
+  | [], _, _, h => by simp [qtyGen] at h
+  | .mk _ e' :: as, e, c, h => by
+    simp only [qtyGen, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨-, h⟩ | h
+    · exact qty_wf e' h.symm
+    · exact qtyGen_wf as h
+end
 
 theorem qmap_qmap (r : Mem → Except Err (SV × Mem × BFoot)) (c : SV → SV)
     (g : Mem → SV → Except UB SV) :
@@ -4634,11 +4653,13 @@ theorem iceVal_fnDes : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → iceVal
 /-- No integer constant expression is an expression `*E` (§6.6p6). -/
 theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e = none
   | .paren e, h => by simp only [derefE] at h; simp only [iceVal, iceValS]; exact iceVal_derefE h
+  | .generic .., _ => by simp [iceVal, iceValS]
   | .unary op e, h => by
     have : op = "*" := by
       unfold derefE at h
       split at h
       · rename_i heq; cases heq; rfl
+      · rename_i heq; cases heq
       · rename_i heq; cases heq
       · cases h
     subst this
@@ -4649,7 +4670,7 @@ theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e =
     · rfl
   | .ident _, h | .member .., h | .const _, h | .string _, h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
-  | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
+  | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h
   | .trailing .., h | .compound .., h => by simp [derefE] at h
 
 /-- A simple assignment to a bit-field (§6.5.16.1p2, `Elab.bitAssign`):

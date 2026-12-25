@@ -565,6 +565,46 @@ def qbfUpdF (w : LvWay) (b : BitF) (ps pf : Pointer) (pp : Option Pointer) (l r 
     let m2 ← lift (stash dm k m1 pf y.toBits)
     qbfStoreR dm b ps r1 (qbfNewF dm σ b pf l r op k R1 y fr) m2
 
+/-- The type names of the generic associations `as` (§6.5.1.1), those that have
+one, are of the fragment, and name object types of it, which are complete
+(§6.5.1.1p2, `objTy`). Two such types are compatible only if they are the same
+type (§6.2.7p1), as they have no array of unknown size, no function without a
+prototype and no enumerated type apart from `int`. -/
+def genOk (σ : PEnv) (as : List Ast.GenericAssoc) : Bool := as.all fun
+  | .mk (some tn) _ =>
+    match ltyNameQ σ.stags σ.tds tn with
+    | some (t, _) => objTy σ.tags t
+    | none => false
+  | .mk none _ => true
+
+/-- Which of the generic associations `as` a generic selection takes (§6.5.1.1p3),
+`ct` being the type of the controlling expression, converted as a value is
+(§6.5.1.1p2, §6.3.2.1p2–p4): the one whose type name names that type, without
+qualifiers, or else the one with `default`. -/
+def genIx (σ : PEnv) (ct : CType) (as : List Ast.GenericAssoc) : Option Nat :=
+  (as.findIdx? fun
+    | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn == some (ct, {})
+    | .mk none _ => false).or
+  (as.findIdx? fun
+    | .mk (some _) _ => false
+    | .mk none _ => true)
+
+/-- Whether `e`, of the classification `c`, is a bit-field with an integer value
+(§6.7.2.1p9): the type of one as the operand of `_Generic` is not settled. -/
+def genBit (e : Ast.Expr) (c : Cl) : Bool := bfExpr e && match c with
+  | .rv (.int _) => true
+  | _ => false
+
+/-- Whether the fragment takes the value of the expression `e` of a generic
+association, of the classification `c`, for that of the selection
+(§6.5.1.1p4): not a bit-field (`genBit`), a structure or union that is no lvalue,
+nor a null pointer constant `(void *)0`, or another cast to `void *`
+(§6.3.2.3p3 does not say whether the selection is one). -/
+def genVal (e : Ast.Expr) (c : Cl) : Bool := !genBit e c && match c with
+  | .rv (.composite ..) => false
+  | .rv t => !(castE e && t == .pointer {} .void)
+  | .lv .. => true
+
 mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
@@ -634,7 +674,11 @@ parameters of the function (`Ast.Expr.trailing`, §6.5.2.2p7) are one
 argument, for the parameter that the implementation gives a function that
 takes them (`Elab.argsTy`): there are none, or each may be passed so
 (`qtyTrail`) and the object that keeps them, which `Ast.nameUnit` declares,
-has an element for each, and no more than `ptrdiff_t` counts. The name that
+has an element for each, and no more than `ptrdiff_t` counts. A generic
+selection (§6.5.1.1) has the type of the expression of the association that it
+takes, `qtyGen` being the classifications of all of them, each of which is of the
+fragment (`genOk`, `genIx`, `genVal`); it is an lvalue if that expression is
+(§6.5.1.1p4), and its controlling expression is no bit-field. The name that
 `va_start` of `<stdarg.h>` gives its first operand the value of
 (§7.16.1.4p3) is a value of the type `va_list`, in a function that has such a
 parameter (`Elab.argsName`). -/
@@ -941,6 +985,16 @@ def qty : Ast.Expr → Option Cl
           some (.rv Elab.argsTy)
         else none
       | _ => none
+  -- a generic selection (§6.5.1.1p2–p4)
+  | .generic c as =>
+    match qty c with
+    | some cc =>
+      if !genBit c cc && genOk σ as && (qtyGen as).all (·.2.isSome) then
+        match (genIx σ cc.vt as).bind fun i => (qtyGen as)[i]? with
+        | some (e, some ce) => if genVal e ce then some ce else none
+        | _ => none
+      else none
+    | none => none
   | _ => none
 
 /-- The bit-field that the left operand of an assignment, or the operand of
@@ -994,6 +1048,12 @@ def qtyTab : List Ast.InitItem → List (Ast.Expr × Option Cl)
   | [] => []
   | .mk _ (.expr e) :: rest => (e, qty e) :: qtyTab rest
   | .mk _ (.list items _) :: rest => qtyTab items ++ qtyTab rest
+
+/-- The expressions of the generic associations of a list and their
+classifications (§6.5.1.1). -/
+def qtyGen : List Ast.GenericAssoc → List (Ast.Expr × Option Cl)
+  | [] => []
+  | .mk _ e :: rest => (e, qty e) :: qtyGen rest
 
 /-- Whether the arguments `args` of a call of the fragment may be passed
 to the parameters of the types `ps`: as many, each of which may be
@@ -1092,7 +1152,9 @@ order of the list), and designates it (§6.5.2.5p4). The arguments of a call
 after those for the parameters of the function are stored in the object that
 keeps them (`qrunTrail`, §7.16p3), and the value is the pointer to it, or a
 null pointer where there are none; `va_start` gives a function that pointer
-(§7.16.1.4p3), from its own parameter for it (§6.9.1p10). -/
+(§7.16.1.4p3), from its own parameter for it (§6.9.1p10). A generic selection
+evaluates the expression of the association that it takes, and neither another
+one nor its controlling expression (§6.5.1.1p3, `genIx`, `qrunGen`). -/
 def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
   | .const (.int v _) => pure (.int v, m, {})
   | .const (.char v _) => pure (.int v, m, {})
@@ -1451,6 +1513,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | _ => pure (.int 0, m, {})
   | .alignofT tn =>
     pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags true)).getD 0), m, {})
+  | .generic c as =>
+    match (qty dm σ c).bind fun cc => genIx σ cc.vt as with
+    | some i => qrunGen m as i
+    | none => pure (.int 0, m, {})
   | .trailing x as =>
     if as.isEmpty then pure (.ptr .null, m, {})
     else match σ.ids x with
@@ -1475,6 +1541,13 @@ def qrunTab : List Ast.InitItem → List (Ast.Expr × (Mem → Except Err (SV ×
   | .mk _ (.expr e) :: rest =>
     (e, fun m => qrun m e >>= qconv dm σ (qty dm σ e)) :: qrunTab rest
   | .mk _ (.list items _) :: rest => qrunTab items ++ qrunTab rest
+
+/-- What the expression of the generic association number `i` of a list
+evaluates to (§6.5.1.1p3). -/
+def qrunGen (m : Mem) : List Ast.GenericAssoc → Nat → Except Err (SV × Mem × BFoot)
+  | [], _ => pure (.int 0, m, {})
+  | .mk _ e :: _, 0 => qrun m e
+  | _ :: rest, i + 1 => qrunGen m rest i
 
 /-- The values of the arguments `args` of a call, for parameters of the
 types `ps`: evaluated from left to right, unsequenced (§6.5p2,

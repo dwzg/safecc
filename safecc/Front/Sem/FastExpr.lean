@@ -1176,6 +1176,10 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
     | _ => pure (.int 0, m, {})
   | .alignofT tn =>
     pure (.int (((ltyName σ.stags σ.tds tn).map (szNum dm σ.tags true)).getD 0), m, {})
+  | .generic c as =>
+    match (qty dm σ c).bind fun cc => genIx σ cc.vt as with
+    | some i => qrunGen m as i
+    | none => pure (.int 0, m, {})
   | .trailing x as =>
     if as.isEmpty then pure (.ptr .null, m, {})
     else match σ.ids x with
@@ -1196,6 +1200,12 @@ def qrunTab : List Ast.InitItem → List (Ast.Expr × (FMem → Except Err (SV �
   | .mk _ (.expr e) :: rest =>
     (e, fun m => qrun m e >>= qconv dm σ (qty dm σ e)) :: qrunTab rest
   | .mk _ (.list items _) :: rest => qrunTab items ++ qrunTab rest
+
+/-- `Sem.qrunGen`, on an `FMem`. -/
+def qrunGen (m : FMem) : List Ast.GenericAssoc → Nat → Except Err (SV × FMem × BFoot)
+  | [], _ => pure (.int 0, m, {})
+  | .mk _ e :: _, 0 => qrun m e
+  | _ :: rest, i + 1 => qrunGen m rest i
 
 /-- `Sem.qrunArgs`, on an `FMem`. -/
 def qrunArgs (m : FMem) : List Ast.Expr → List CType → Except Err (List SV × FMem × BFoot)
