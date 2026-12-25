@@ -710,6 +710,17 @@ def compileWith (src : String) (ly : Compiler.Layout) (t : Target := Target.rv64
 #guard compileWith uartSrc { devices := [(16, 16)] } != ""
 #guard compileWith uartSrc { devices := [(0xfffffff0, 0x20)] } Target.rv32 != ""
 
+-- The top of the objects and the room for frames are multiples of 16
+-- (RISC-V ELF psABI: the stack pointer is aligned to 128 bits).
+def plainSrc : String := "int main(void) { return 0; }"
+#guard compileWith plainSrc { top := 0x80000010, frameRoom := 0x100010 } = ""
+#guard compileWith plainSrc { top := 0x7ffffffc } =
+  "the top of the objects, address 2147483644, is not a multiple of 16"
+#guard compileWith plainSrc { top := 0x80000008 } Target.rv32 =
+  "the top of the objects, address 2147483656, is not a multiple of 16"
+#guard compileWith plainSrc { frameRoom := 0x100004 } =
+  "the room for frames, 1048580 bytes, is not a multiple of 16"
+
 /-! ## `__counted_by`
 
 A parameter of pointer type that is declared with `__counted_by(n)` points

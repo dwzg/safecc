@@ -14,9 +14,9 @@ The model's `LOAD` reads `width` bytes at `rs1 + imm` with `vmem_read`
 extends them with `LdOp.extend`.
 
 The step theorem assumes what `run_vmem_read_load` needs: the bytes lie
-in a readable PMA region above the model's devices that raises no
-exception for a misaligned load, and the access does not wrap around the
-address space. The address need not be aligned to the width.
+in a readable PMA region above the model's devices, the access does not
+wrap around the address space, and it is aligned to the width, or the
+region raises no exception for a misaligned load.
 
 ## Main results
 - `run_execute_load`, `run_decode_load`: the model's `execute` and decoder
@@ -57,7 +57,8 @@ theorem run_execute_load (imm : BitVec 12) (rs1 rd : BitVec 5) (u : Bool) (wd : 
     (hpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (pbits% (σ.getX rs1.toNat + sign_extend (m := XLEN) imm))) wd.toNat = some reg)
     (hr : reg.attributes.readable = true)
-    (hmis : reg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% (σ.getX rs1.toNat + sign_extend (m := XLEN) imm))) wd.toNat = true ∨
+      reg.attributes.misaligned_exceptions.load_store = none)
     (hwrap : (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat + wd.toNat ≤ 2 ^ XLEN)
     (hlo : 201326624 ≤ (σ.getX rs1.toNat + sign_extend (m := XLEN) imm).toNat) :
     run (execute (.Make_instruction_L (.LOAD (imm, .Regidx rs1, .Regidx rd, u, wd)))) σ =
@@ -174,9 +175,9 @@ theorem extend_value_toNat (o : safecc.Rv.LdOp) (n : Nat) (hn : n = o.bytes) (v 
     exact hs _ v
 
 /-- **The step agrees** for the loads `lb`, `lh`, `lw`, `ld`, `lbu`, `lhu`
-and `lwu` (`try_step_exec`), aligned or not, when the bytes are in
-readable RAM above the model's devices that permits misaligned loads,
-outside safecc's device regions. -/
+and `lwu` (`try_step_exec`), when the bytes are in readable RAM above the
+model's devices, outside safecc's device regions, and the access is aligned
+or the RAM permits misaligned loads. -/
 theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     {s s' : safecc.Rv.State} {σ : SState} {o : safecc.Rv.LdOp} {rd rs1 : safecc.Rv.Reg} {off : Int}
     {reg dreg : PMA_Region} (hag : Agree s σ) (hc : MConfig σ)
@@ -189,7 +190,8 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     (hdpma : matching_pma_region (σ.read .pma_regions)
       (.Physaddr (pbits% (BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off))))) o.bytes = some dreg)
     (hr : dreg.attributes.readable = true)
-    (hmis : dreg.attributes.misaligned_exceptions.load_store = none)
+    (hmis : is_aligned_paddr (.Physaddr (pbits% (BitVec.ofNat XLEN (safecc.Rv.trunc XLEN (s.get rs1 + off))))) o.bytes = true ∨
+      dreg.attributes.misaligned_exceptions.load_store = none)
     (hdwrap : safecc.Rv.trunc XLEN (s.get rs1 + off) + o.bytes ≤ 2 ^ XLEN)
     (hdlo : 201326624 ≤ safecc.Rv.trunc XLEN (s.get rs1 + off)) :
     ∃ σ', run (try_step n false) σ = .ok (false, σ') ∧ Agree s' σ' ∧ MConfig σ' ∧
@@ -215,12 +217,14 @@ theorem try_step_load {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 19 15)
     (Sail.BitVec.extractLsb (σ.readMem (σ.read .PC).toNat 4) 11 7) (!o.signed) (o.bytes : Int) σ0 dreg hin.conf
     (ld_width o h32)
-    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr hmis
+    (by rw [hrs1, ha, hin.pma]; exact hdpma) hr (by rw [hrs1, ha]; exact hmis)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdwrap)
     (by rw [hrs1, ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]; exact hdlo)
   rw [hrd, hrs1] at hex'
   refine ⟨hex', ?_⟩
   simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, hdev, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
   split at hex
   · cases hex
   simp only [Except.ok.injEq] at hex
@@ -318,7 +322,10 @@ theorem try_step_load_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : N
   rw [hrd, hval] at hex'
   refine ⟨hex', ?_⟩
   simp only [safecc.Rv.exec, hX, safecc.Rv.loadBytes, safecc.Rv.vacantAccess, hdev, Bool.not_true,
-    Bool.false_and, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
+    Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
+  simp only [Except.ok.injEq] at hex
   subst hex
   rw [hbits]
   have := ExecOut.fall_set_read hag hin rd (BitVec.ofNat XLEN (o.extend XLEN

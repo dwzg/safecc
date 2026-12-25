@@ -43,12 +43,13 @@ the source does not fail, neither does the machine in an environment with
 same trace prefixes. -/
 theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
-    {V : Nat → Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
+    {V : Nat → Bool} {τ : Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
     (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (his : is = Emit.startOf t m top FB p.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hfl : H + 4 * Emit.exitInstrs.length ≤ max 4096 pf.floor)
@@ -59,15 +60,15 @@ theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       Stk.initMem m (Placement.sp top m.slots)))
     {s : State} (hpc : s.pc = H - 4 * is.length) (hev : s.events = [])
     (hmem : ∀ a, V a = false → s.mem a = (Emit.initState m c top FB p.addr).mem a)
-    (hcode : Rv.Loaded (c.exitCfg t ctx is V) s) :
+    (hcode : Rv.Loaded ((c.exitCfg t ctx is V).withAligned τ) s) :
     let s0 : Stk.State × Raw.Mem := (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
       Stk.initMem m (Placement.sp top m.slots))
-    (Rv.eflts (c.exitCfg t ctx is V)).Safe s ∧
-    (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.eflts (c.exitCfg t ctx is V)).Terminates s v tr) ∧
-    ((srcLts ctx).Diverges s0 ↔ (Rv.eflts (c.exitCfg t ctx is V)).Diverges s) ∧
-    (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.eflts (c.exitCfg t ctx is V)).Observes s tr) := by
+    (Rv.eflts ((c.exitCfg t ctx is V).withAligned τ)).Safe s ∧
+    (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.eflts ((c.exitCfg t ctx is V).withAligned τ)).Terminates s v tr) ∧
+    ((srcLts ctx).Diverges s0 ↔ (Rv.eflts ((c.exitCfg t ctx is V).withAligned τ)).Diverges s) ∧
+    (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.eflts ((c.exitCfg t ctx is V).withAligned τ)).Observes s tr) := by
   intro s0
   obtain ⟨-, -, -, hlink, -, hH4, hHlt⟩ := linkProgram_ok hl
   have hH : c.halt = H := linkProgram_halt hl
@@ -79,14 +80,14 @@ theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     omega
   have hel : Emit.exitInstrs.length = 2 := rfl
   -- the machine with the start-up code, and the one with the exit code too
-  have hWd : c.startCfg t ctx is V = Rv.withCode (cfgOf t ctx c V) (H - 4 * is.length) is := by
+  have hWd : (c.startCfg t ctx is V).withAligned τ = Rv.withCode (cfgOf t ctx c ⟨V, τ⟩) (H - 4 * is.length) is := by
     unfold Linked.startCfg; rw [hH]; rfl
-  have hE : c.exitCfg t ctx is V = Rv.withCode (c.startCfg t ctx is V) H Emit.exitInstrs := by
-    unfold Linked.exitCfg; rw [hH]
-  have hIW : Rv.Image (c.startCfg t ctx is V) :=
+  have hE : (c.exitCfg t ctx is V).withAligned τ = Rv.withCode ((c.startCfg t ctx is V).withAligned τ) H Emit.exitInstrs := by
+    unfold Linked.exitCfg; rw [hH]; rfl
+  have hIW : Rv.Image ((c.startCfg t ctx is V).withAligned τ) :=
     hWd ▸ Rv.withCode_image (image_cfgOf ht hlink) (by omega) hval
   have hnone : ∀ a, H ≤ a → a < H + 4 * Emit.exitInstrs.length →
-      (c.startCfg t ctx is V).code a = none ∧ (c.startCfg t ctx is V).vacant a = true := by
+      ((c.startCfg t ctx is V).withAligned τ).code a = none ∧ ((c.startCfg t ctx is V).withAligned τ).vacant a = true := by
     intro a h1 h2
     refine ⟨?_, hvac a (by omega) h2⟩
     rw [hWd, Rv.withCode_code_eq]
@@ -101,9 +102,9 @@ theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
         unfold Linked.rom; rw [show a / 4 * 4 = a by omega, hc]; rfl
       have := (linkProgram_rom hl h4 hr).1
       omega
-  have hx : Rv.Extends (c.startCfg t ctx is V) (c.exitCfg t ctx is V) :=
+  have hx : Rv.Extends ((c.startCfg t ctx is V).withAligned τ) ((c.exitCfg t ctx is V).withAligned τ) :=
     hE ▸ Rv.withCode_extends hnone
-  have hI : Rv.Image (c.exitCfg t ctx is V) :=
+  have hI : Rv.Image ((c.exitCfg t ctx is V).withAligned τ) :=
     hE ▸ Rv.withCode_image hIW (by omega) (by
       intro i hi
       simp only [Emit.exitInstrs, List.mem_cons, List.mem_nil_iff, or_false] at hi
@@ -111,20 +112,20 @@ theorem exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       · show Rv.fits 12 ((93 : Nat) : Int) = true
         decide
       · rfl)
-  have hLW : Rv.Loaded (c.startCfg t ctx is V) s := fun a i hc => hcode a i (hx.code a i hc)
+  have hLW : Rv.Loaded ((c.startCfg t ctx is V).withAligned τ) s := fun a i hc => hcode a i (hx.code a i hc)
   -- the machine that halts where `main` returns to
-  obtain ⟨fs, ft, fd, fo⟩ := start_correct ht hl hbuf hfit hdev htb hram his hlen hval
+  obtain ⟨fs, ft, fd, fo⟩ := start_correct ht hl hbuf hfit hdev htb hram hal his hlen hval
     (fun a h1 h2 => hvac a h1 (by omega)) hsafe hpc hev hmem hLW
   -- the exit code
-  have hset : (c.exitCfg t ctx is V).code (c.startCfg t ctx is V).halt =
+  have hset : ((c.exitCfg t ctx is V).withAligned τ).code ((c.startCfg t ctx is V).withAligned τ).halt =
       some (.opimm .addi Rv.sysReg 0 Rv.sysExit) := by
-    rw [hE, show (c.startCfg t ctx is V).halt = H + 4 * 0 from hH]
+    rw [hE, show ((c.startCfg t ctx is V).withAligned τ).halt = H + 4 * 0 from hH]
     exact Rv.withCode_code _ _ _ 0 (by decide)
-  have hcall : (c.exitCfg t ctx is V).code ((c.startCfg t ctx is V).halt + 4) = some .ecall := by
-    rw [hE, show (c.startCfg t ctx is V).halt + 4 = H + 4 * 1 from by rw [show (c.startCfg t ctx is V).halt = H from hH]]
+  have hcall : ((c.exitCfg t ctx is V).withAligned τ).code (((c.startCfg t ctx is V).withAligned τ).halt + 4) = some .ecall := by
+    rw [hE, show ((c.startCfg t ctx is V).withAligned τ).halt + 4 = H + 4 * 1 from by rw [show ((c.startCfg t ctx is V).withAligned τ).halt = H from hH]]
     exact Rv.withCode_code _ _ _ 1 (by decide)
   obtain ⟨es, et, ed, eo⟩ := Rv.exit_preserves hx
-    (show (Rv.elts (c.exitCfg t ctx is V)).EventsGrow from rv_eventsGrow _) hIW.xlen hset hcall
+    (show (Rv.elts ((c.exitCfg t ctx is V).withAligned τ)).EventsGrow from rv_eventsGrow _) hIW.xlen hset hcall
     (by show c.halt + 4 < 2 ^ t.xlen; omega)
     (by show s.pc ≠ c.halt; omega) ((Rv.fetch_safe hIW hLW).1 fs)
   exact ⟨(Rv.efetch_safe hI hcode).2 es,
@@ -167,12 +168,13 @@ the source's exit status (§5.1.2.2.3) as the argument and the same trace;
 and otherwise it produces the same trace prefixes. -/
 theorem elf_exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
-    {V : Nat → Bool} {H lo : Nat} {img : Rv.Elf.Image} {s : State} (ht : t ∈ safecc.Target.all)
+    {V : Nat → Bool} {τ : Bool} {H lo : Nat} {img : Rv.Elf.Image} {s : State} (ht : t ∈ safecc.Target.all)
     (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (hi : Emit.elfImage t m c top FB p.addr lo = .ok img) (hlo : lo ≤ max 4096 pf.floor)
     (hV : ∀ a, V a = false → lo ≤ a ∧ a < c.TB + 4 * c.text.length)
     (hsafe : (srcLts ctx).Safe (.call safecc.C.mainType (.int p.addr)
@@ -184,7 +186,7 @@ theorem elf_exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
       Stk.initMem m (Placement.sp top m.slots))
-    let L := Rv.eflts (c.exitCfg t ctx (Emit.startOf t m top FB p.addr) V)
+    let L := Rv.eflts ((c.exitCfg t ctx (Emit.startOf t m top FB p.addr) V).withAligned τ)
     L.Safe s ∧
     (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ L.Terminates s v tr) ∧
     ((srcLts ctx).Diverges s0 ↔ L.Diverges s) ∧
@@ -193,14 +195,16 @@ theorem elf_exit_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform
   have hH : c.halt = H := linkProgram_halt hl
   obtain ⟨hex, hbytes⟩ := Emit.elfImage_exit hi
   rw [hH] at hex
-  refine exit_correct ht hl hbuf hfit hdev htb hram rfl hlen hval (by omega) (fun a _ h2 => ?_) hsafe
+  refine exit_correct ht hl hbuf hfit hdev htb hram hal rfl hlen hval (by omega) (fun a _ h2 => ?_) hsafe
     hpc hs.events hmem ?_
   · cases hv : V a with
     | true => rfl
     | false => have := (hV a hv).1; omega
-  · unfold Linked.exitCfg
-    rw [hH]
-    exact loaded_withCode hcode fun j k hj hk => hs.mem _ _ (hH ▸ hbytes hj hk)
+  · have hL : Rv.Loaded (c.exitCfg t ctx (Emit.startOf t m top FB p.addr) V) s := by
+      unfold Linked.exitCfg
+      rw [hH]
+      exact loaded_withCode hcode fun j k hj hk => hs.mem _ _ (hH ▸ hbytes hj hk)
+    exact fun a i hc => hL a i hc
 
 /-- **The program and its code are apart.** Let the machine have data
 memory only from `lo` to the code. Then no page of the executable is both
@@ -210,11 +214,11 @@ a writable one; and a step of the machine, from any state, changes the
 memory in writable segments only. -/
 theorem elf_wx {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
-    {V : Nat → Bool} {H lo : Nat} {img : Rv.Elf.Image}
+    {V : Nat → Bool} {τ : Bool} {H lo : Nat} {img : Rv.Elf.Image}
     (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hi : Emit.elfImage t m c top FB p.addr lo = .ok img)
     (hV : ∀ a, V a = false → lo ≤ a ∧ a < CB) :
-    let L := Rv.eflts (c.exitCfg t ctx (Emit.startOf t m top FB p.addr) V)
+    let L := Rv.eflts ((c.exitCfg t ctx (Emit.startOf t m top FB p.addr) V).withAligned τ)
     img.WX ∧
     (∀ s : State, ((∃ s', L.step s = .ok s') ∨ (∃ v, L.final s = some v)) →
       (∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (s.pc + k)) ∧
@@ -228,7 +232,7 @@ theorem elf_wx {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
   rw [hCB] at hs2 hw
   generalize Emit.startOf t m top FB p.addr = is at *
   -- what the machine fetches is in an executable segment
-  have hfetch : ∀ a, a % 4 = 0 → (c.exitCfg t ctx is V).rom a = true →
+  have hfetch : ∀ a, a % 4 = 0 → ((c.exitCfg t ctx is V).withAligned τ).rom a = true →
       ∃ g ∈ img.segs, g.executable ∧ ∀ k < 4, g.has (a + k) := by
     intro a ha hr
     have hr : (decide (c.halt ≤ a ∧ a < c.halt + 4 * Emit.exitInstrs.length) ||
@@ -244,7 +248,7 @@ theorem elf_wx {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     · have := linkProgram_rom hl ha hr
       exact ⟨g2, hg2, hx2, fun k hk => hs2 _ (by omega) (by omega)⟩
   refine ⟨hwx, fun s hs => ?_, fun s s' a hst hne => ?_⟩
-  · have h : s.pc % 4 = 0 ∧ (c.exitCfg t ctx is V).rom s.pc = true := by
+  · have h : s.pc % 4 = 0 ∧ ((c.exitCfg t ctx is V).withAligned τ).rom s.pc = true := by
       rcases hs with ⟨s', hs⟩ | ⟨v, hs⟩
       · exact Rv.fstep_fetch hs
       · exact Rv.efinal_fetch hs

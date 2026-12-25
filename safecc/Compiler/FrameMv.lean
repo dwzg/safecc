@@ -37,7 +37,7 @@ theorem step_copy_frame {c : Ctx Stk.Graph} {A : Stk.Activation} {RT : Raw.Regs}
     (hs : (T : Int) + os = as) (hsX : as < 2 ^ Raw.xlen c) :
     Stk.step c (.run A RT STK) MT =
       .ok (.run { A with pc := nx } RT STK, MT.write ad (MT.read as n)) := by
-  simp only [Stk.step, hc, Stk.readPlace, Stk.writePlace]
+  simp only [Stk.step, hc, Stk.readPlace, Stk.writePlace, Stk.placeAligned, Bool.and_self, ↓reduceIte]
   rw [rbind_of (rbind_of (frameAddr_eq (c := c) (R := Raw.view RT A.slots) hT hTX hs hsX MT))]
   rw [rbind_of (rbind_of (frameAddr_eq (c := c) (R := Raw.view RT A.slots) hT hTX hd hdX MT))]
   rfl

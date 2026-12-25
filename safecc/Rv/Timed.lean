@@ -108,6 +108,8 @@ theorem exec_events {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') :
     simp only [exec, loadBytes] at h
     split at h
     · cases h
+    split at h
+    · cases h
     · split at h
       · rename_i hd
         cases h
@@ -118,6 +120,8 @@ theorem exec_events {s s' : State} {i : Instr} (h : exec cfg s i = .ok s') :
       · cases h; exact .inl (State.events_set _ _ _)
   | store op rs1 rs2 off =>
     simp only [exec, storeBytes] at h
+    split at h
+    · cases h
     split at h
     · cases h
     · split at h
@@ -181,6 +185,8 @@ theorem exec_input (I I' : Input) (s : State) (i : Instr) :
         have hd' : inDevice (cfg.withInput I).platform
             (trunc (cfg.withInput I).xlen (s.get rs1 + off)) op.bytes = true := hd
         rw [hd'] at h
+        split at h
+        · cases h
         split at h
         · cases h
         · cases h
@@ -326,7 +332,15 @@ theorem exec_error (I I' : Input) {s : State} {i : Instr} {f : Fault}
   | load op rd rs1 off =>
     have hv : ∀ K : Input, vacantAccess (cfg.withInput K) (trunc cfg.xlen (s.get rs1 + off)) op.bytes =
         vacantAccess cfg (trunc cfg.xlen (s.get rs1 + off)) op.bytes := fun _ => rfl
-    simp only [exec, Config.withInput_xlen, hv] at h ⊢
+    have hm : ∀ K : Input, misaligned (cfg.withInput K) (trunc cfg.xlen (s.get rs1 + off)) op.bytes =
+        misaligned cfg (trunc cfg.xlen (s.get rs1 + off)) op.bytes := fun _ => rfl
+    simp only [exec, Config.withInput_xlen, hv, hm] at h ⊢
+    split at h
+    · rename_i hc
+      simp only [hc, ↓reduceIte]
+      exact h
+    rename_i hc
+    simp only [hc]
     split at h
     · rename_i hc
       simp only [hc, ↓reduceIte]
