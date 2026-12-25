@@ -1191,14 +1191,18 @@ theorem qty_lit_ret (σ : PEnv) (r : CType) {specs : List Ast.Spec} {d : Ast.Dec
 theorem fnDes_ret (σ : PEnv) (r : CType) : fnDes { σ with ret := r } = fnDes σ :=
   fnDes_congr σ fun _ => rfl
 
+theorem genOk_ret (σ : PEnv) (r : CType) : genOk { σ with ret := r } = genOk σ := rfl
+theorem genIx_ret (σ : PEnv) (r : CType) : genIx { σ with ret := r } = genIx σ := rfl
+
 set_option maxHeartbeats 1000000 in
 theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret := r } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as => qtyTrail dm { σ with ret := r } as = qtyTrail dm σ as)
-    (motive_3 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
-    (motive_4 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
-    (motive_5 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
-    (motive_6 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun as => qtyGen dm { σ with ret := r } as = qtyGen dm σ as)
+    (motive_3 := fun as => qtyTrail dm { σ with ret := r } as = qtyTrail dm σ as)
+    (motive_4 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
+    (motive_5 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
+    (motive_6 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
+    (motive_7 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_ret, placePtr_withRet]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
@@ -1208,8 +1212,11 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
+    -- a generic selection
+    | (simp only [qty, genOk_ret, genIx_ret, *]; done)
     -- a compound literal
     | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
         voidNull_ret, bfOf_ret, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
@@ -1222,6 +1229,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qty, qty]; done)
     | (rw [volIn, volIn]; done)
+    | (rw [qtyGen, qtyGen]; done)
     | (rw [qtyTab, qtyTab]; done)
     | (rw [qtyArgs, qtyArgs]; done)
     | (simp only [qtyArgs]; simp_all [nullConst_ret, voidNull_ret, aggFree_ret]; done)

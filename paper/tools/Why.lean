@@ -130,6 +130,7 @@ def operands : Ast.Expr → List Ast.Expr
   | .cond c a b => [c, a, b]
   | .call (.ident _) as | .trailing _ as => as
   | .call f as => f :: as
+  | .generic c as => c :: as.map fun | .mk _ e => e
   | _ => []
 
 /-- A category for an expression that `qty` rejects though it accepts its
@@ -223,7 +224,15 @@ def exprCat (dm : DataModel) (σ : PEnv) : Ast.Expr → String × String
   | .sizeofE _ => ("expr:sizeof-expr", "")
   | .sizeofT tn | .alignofT tn => ("expr:sizeof-type", tnStr tn)
   | .compound tn _ _ => ("expr:compound-literal", tnStr tn)
-  | .generic .. => ("expr:generic", "")
+  | .generic c as =>
+    let why := match qty dm σ c with
+      | none => "controlling expression"
+      | some cc =>
+        if genBit c cc then "bit-field"
+        else match as.find? fun a => !genOk σ [a] with
+          | some (.mk (some tn) _) => tnStr tn
+          | _ => if (qtyGen dm σ as).any (·.2.isNone) then "association" else "value"
+    ("expr:generic", why)
   -- the arguments after the named ones (`qtyTrail`)
   | .trailing _ as =>
     match as.find? fun a => !trailOk dm σ (qty dm σ a) with

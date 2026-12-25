@@ -320,6 +320,16 @@ def ltyName (st : String → Option (CompositeKind × String)) (td : String → 
     | none => none
   | _ => none
 
+/-- The type a type name of the fragment names (`ltyName`), with its qualifiers
+(§6.7.3), which matter to a generic association (§6.5.1.1p2). -/
+def ltyNameQ (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
+    Ast.TypeName → Option (CType × Qual)
+  | .mk specs (.mk ptrs .none) =>
+    match lbaseP st td specs ptrs with
+    | some tc0 => if ptrs.all pquOk then some (ptrDecl tc0 ptrs) else none
+    | none => none
+  | _ => none
+
 /-- Whether a type name is `void` (§6.7.2p2, §6.7.7). -/
 def voidName : Ast.TypeName → Bool
   | .mk [.prim "void"] (.mk [] .none) => true
@@ -991,10 +1001,12 @@ def fnDes : Ast.Expr → Option (String × CType × List CType)
 
 /-- An expression `*E`, in parentheses or not (§6.5.1p5). Where `qty` gives
 it a value, not an lvalue, `E` points to a function and `*E` is a function
-designator (§6.5.3.2p4). -/
+designator (§6.5.3.2p4). Or a generic selection, which is a function designator
+if the expression that it selects is one (§6.5.1.1p4). -/
 def derefE : Ast.Expr → Bool
   | .unary "*" _ => true
   | .paren e => derefE e
+  | .generic .. => true
   | _ => false
 
 /-- Which function a designator designates depends only on the
