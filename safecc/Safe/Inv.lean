@@ -363,7 +363,7 @@ def HoldsG (m : Mem) (T : CType) (init : Nat → Bool) (ro : Bool) (id : AllocId
   ∃ a S A, m.allocs[id]? = some a ∧ p = ⟨.alloc id, a.base⟩ ∧ a.live = true ∧ a.kind = .object ∧
     (ro = false → a.readOnly = false) ∧ okType dm tenv depth T = true ∧
     sizeAlign dm tenv T = some (S, A) ∧ a.size = S ∧ a.bytes.length = S ∧ a.base % A = 0 ∧
-    a.base + S < 2 ^ (8 * dm.sizeofPointer) ∧
+    (a.base + S < 2 ^ (8 * dm.sizeofPointer) ∧ smallTy dm tenv T = true) ∧
     ∀ o k, Leaf dm tenv T o k → init o = true →
       ∃ v, Reads dm k ((a.bytes.drop o).take (dm.sizeOf k)) v
 
@@ -4769,9 +4769,9 @@ def FactOK (dm : DataModel) (tenv : TypeEnv) (Θ : Typing) (n : Nat) (m : Mem) (
       (∃ qx, Θ id = .pointer qx U) ∧ HoldsP dm m id q0 ∧ q = ⟨q0.prov, q0.addr + i * s⟩ ∧
       b ≤ i ∧ (i + e = 0 ∨ ((i + e : Nat) : Int) ≤ Θ.cnt cn) ∧
       Fwd dm tenv Θ n m U true s q0 (Θ.cnt cn) ∧ Θ.op id = Pointer.null
-  | .upto x k e => ∃ p id qx i, env.reverse[k]? = some (x, p) ∧ p.prov = .alloc id ∧
+  | .upto x k e z => ∃ p id qx i, env.reverse[k]? = some (x, p) ∧ p.prov = .alloc id ∧
       isMvp (Θ id) = true ∧ HoldsP dm m id qx ∧ qx = ⟨q.prov, q.addr + i * s⟩ ∧ e ≤ i ∧
-      Fwd dm tenv Θ n m U c s q i ∧ q ≠ Pointer.null
+      Fwd dm tenv Θ n m U c s q i ∧ (z = true → q ≠ Pointer.null)
   | .own e => Fwd dm tenv Θ n m U c s q e
   | .lin x k i t d e => t ≠ .bool ∧ ∃ vn vi, IntAt dm tenv Θ m env k x t vn ∧
       (match i with
@@ -4860,7 +4860,7 @@ theorem FactOK.pres {m m' : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s
     obtain ⟨p, id, q0, i, h1, h2, ⟨qx, h3⟩, h4, h5, h6, h7, h8, h9⟩ := h
     exact ⟨p, id, q0, i, h1, h2, ⟨qx, h3⟩,
       h4.of_eq (hc id (by rw [h3]; exact okType_pointer _ _) h4.lt), h5, h6, h7, h8.pres hn, h9⟩
-  | upto x k e =>
+  | upto x k e z =>
     obtain ⟨p, id, qx, i, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
     have hk : okType dm tenv depth (Θ id) = false := by
       cases ho : okType dm tenv depth (Θ id) with
@@ -4894,8 +4894,8 @@ theorem FactOK.mono {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s : 
     obtain ⟨p, id, q0, i, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
     exact ⟨p, id, q0, i, h1, h2, h3, h4, h5, by omega, by omega, h8⟩
   · obtain ⟨rfl, rfl, he⟩ := hl
-    obtain ⟨p, id, qx, i, h1, h2, h3, h4, h5, h6, h7⟩ := h
-    exact ⟨p, id, qx, i, h1, h2, h3, h4, h5, by omega, h7⟩
+    obtain ⟨p, id, qx, i, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+    exact ⟨p, id, qx, i, h1, h2, h3, h4, h5, by omega, h7, fun e => h8 (he.2 e)⟩
   · exact Fwd.mono h (by omega)
   · obtain ⟨rfl, rfl, rfl, rfl, rfl, he⟩ := hl
     obtain ⟨h0, vn, vi, h1, h2, h3, h4⟩ := h
@@ -4911,7 +4911,7 @@ theorem FactOK.mono_ro {m : Mem} {env : Env} {j : Nat} {U : CType} {c c' : Bool}
   cases f with
   | arr r k b e => exact h
   | base x k cn b e => exact h
-  | upto x k e =>
+  | upto x k e z =>
     obtain ⟨p, id, qx, i, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
     exact ⟨p, id, qx, i, h1, h2, h3, h4, h5, h6, h7.mono_ro hc, h8⟩
   | own e => exact Fwd.mono_ro h hc
@@ -5093,7 +5093,7 @@ theorem FactOK.upd {m m' : Mem} {Γ : Scope} {env : Env} {j : Nat} {U : CType} {
     obtain ⟨p, id, q0, i, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
     simp only [Fact.uses, beq_eq_false_iff_ne] at hf
     exact ⟨p, id, q0, i, h1, h2, h3, h4.of_eq (hsame h1 h2 hf), h5, h6, h7, h8.pres hpr, h9⟩
-  | upto x k' e =>
+  | upto x k' e z =>
     obtain ⟨p, id, qx, i, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
     simp only [Fact.uses, beq_eq_false_iff_ne] at hf
     exact ⟨p, id, qx, i, h1, h2, h3, h4.of_eq (hsame h1 h2 hf), h5, h6, h7.pres hpr, h8⟩
@@ -5121,7 +5121,8 @@ theorem MvsOK.store {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : MvsOK dm tenv 
     (hs : ∀ (j : Nat) (w : Var), Δ.reverse[j]? = some w → j ≠ k → ∃ v, Γ.reverse[j]? = some v ∧ v.agg = w.agg ∧
       v.hidden = w.hidden ∧ (w.init = true → v.init = true) ∧
       ((v.mv = Option.none ∧ w.mv = Option.none) ∨ ∃ fs gs, v.mv = some fs ∧ w.mv = some gs ∧
-        ∀ U c s q, (∀ f ∈ fs, FactOK dm tenv Θ n m env j U c s q f) → ∀ g ∈ gs, FactOK dm tenv Θ n m' env j U c s q g))
+        ∀ (qu : Quals) U s q, w.agg = some (.pointer qu U) → (∃ al, sizeAlign dm tenv U = some (s, al)) →
+          (∀ f ∈ fs, FactOK dm tenv Θ n m env j U qu.const s q f) → ∀ g ∈ gs, FactOK dm tenv Θ n m' env j U qu.const s q g))
     (ht : ∀ w, Δ.reverse[k]? = some w → w.mv ≠ Option.none → ∃ q U, w.agg = some (.pointer q U))
     (hk : ∀ w fs, Δ.reverse[k]? = some w → w.mv = some fs → w.init = true →
       ∃ q U qv s, w.agg = some (.pointer q U) ∧ HoldsP dm m' id qv ∧ PtOK dm tenv Θ n m' env k U q.const s qv fs) :
@@ -5161,7 +5162,8 @@ theorem MvsOK.store {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : MvsOK dm tenv 
       · rw [hm] at h5; cases h5
       · rw [hm] at h6; cases h6
         obtain ⟨q, U, i, qv, s, g1, g2, g3, g4⟩ := h.pt j v x p fs h1 hx h5 (h4 hi)
-        refine ⟨q, U, i, qv, s, h2 ▸ g1, g2, g3.of_eq (hu.same i fun e => ?_), g4.upd hu hn (h7 _ _ _ _ g4.facts)⟩
+        refine ⟨q, U, i, qv, s, h2 ▸ g1, g2, g3.of_eq (hu.same i fun e => ?_), g4.upd hu hn (h7 _ _ _ _ (h2 ▸ g1)
+          (g4.size.imp fun _ h => h.1) g4.facts)⟩
         subst e
         exact hj (hv.ids_inj hx ha g2 hp)
 
@@ -5212,7 +5214,7 @@ theorem MvsOK.retype {m : Mem} {Γ Δ : Scope} {env : Env} (h : MvsOK dm tenv Θ
       obtain ⟨p, id, q0, i, g1, g2, ⟨qx, g3⟩, g4, g5, g6, g7, g8, g9⟩ := hf
       exact ⟨p, id, q0, i, g1, g2, ⟨qx, (hptr g3).trans g3⟩, g4, g5, g6, by rw [hcn]; exact g7,
         by rw [hcn]; exact hfwd g8, by rw [hop]; exact g9⟩
-    | upto x k e =>
+    | upto x k e z =>
       obtain ⟨p, id, qx, i, g1, g2, g3, g4, g5, g6, g7, g8⟩ := hf
       exact ⟨p, id, qx, i, g1, g2, hmvp g3, g4, g5, g6, hfwd g7, g8⟩
     | own e => exact hfwd hf

@@ -563,6 +563,19 @@ def okUnion (ok : CType → Bool) (lv : CType → List (Nat × IntKind)) (ms : L
           (lv m1.ty).any fun l1 => l1.1 == l2.1 && dm.sizeOf l1.2 == dm.sizeOf l2.2
       | none => false)
 
+/-- Whether `n` bytes are at most as many as a value of `ptrdiff_t` can say: the distance of
+two pointers into an object of that size is one (§6.5.6p9). As GCC and Clang, the
+profile has no larger objects. -/
+def small (n : Nat) : Bool := decide ((n : Int) ≤ dm.maxValue .long)
+
+/-- Whether an object of the type is small (`small`), but for an integer object, of which
+nothing is asked. -/
+def smallTy : CType → Bool
+  | .int _ => true
+  | t => match sizeAlign dm tenv t with
+    | some (s, _) => small dm s
+    | none => false
+
 /-- Whether an object of the profile may have the type: `Wf`, decided.
 The number bounds how deep arrays and structures nest. -/
 def okType : Nat → CType → Bool

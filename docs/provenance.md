@@ -1053,6 +1053,11 @@ as a test, and no code was taken from gcc or its libraries.
   (`safecc/Front/Moves.lean`) and the proof (`MvsOK`, `FactOK`,
   `safecc/Safe/Move.lean`, `Still.lean`, `Entry.lean`, `sureOk_sure`) are this
   project's own; no paper and no other compiler or verifier was consulted.
+  Stage 37 (the gaps of stage 35) is from C17 §6.5.6p8 and p9, §6.5.8p5, §6.3.2.1p2,
+  §6.5.3.2p3 and §6.5.2.5p4 and p5. The rules (`Scope.slide`, `Scope.back`, `mvKnow`,
+  `follow`, `chkAfter`, `smallTy`) and their proofs are this project's own; no paper and
+  no other compiler or verifier was consulted. The design of stage 38 (pointers in
+  objects) neither.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)

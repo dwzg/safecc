@@ -386,6 +386,7 @@ tests/Run/safe/goto.c	inside	inside	0
 tests/Run/safe/ldouble_first.c	inside	inside	0	
 tests/Run/safe/ldouble_limits.c	inside	inside	0	
 tests/Run/safe/ldouble.c	inside	inside	0	
+tests/Run/safe/literal_value.c	inside	inside	0	
 tests/Run/safe/llong_ops.c	inside	inside	0	
 tests/Run/safe/llong.c	inside	inside	0	
 tests/Run/safe/loops.c	inside	inside	0	
@@ -394,6 +395,8 @@ tests/Run/safe/matrix.c	inside	inside	0
 tests/Run/safe/mixed.c	inside	inside	0	
 tests/Run/safe/move_counted.c	inside	inside	0	
 tests/Run/safe/move_end.c	inside	inside	0	
+tests/Run/safe/move_fill.c	inside	inside	0	
+tests/Run/safe/move_length.c	inside	inside	0	
 tests/Run/safe/move_rest.c	inside	inside	0	
 tests/Run/safe/move_string.c	inside	inside	0	
 tests/Run/safe/move_struct.c	inside	inside	0	
@@ -440,6 +443,7 @@ tests/Run/safe/reject/move_dangling.c	inside	inside	0
 tests/Run/safe/reject/move_fill.c	inside	inside	0	
 tests/Run/safe/reject/move_member.c	inside	inside	0	
 tests/Run/safe/reject/move_middle.c	inside	inside	0	
+tests/Run/safe/reject/move_reverse.c	inside	inside	0	
 tests/Run/safe/reject/move_two_arrays.c	inside	inside	0	
 tests/Run/safe/reject/no_return.c	inside	inside	0	
 tests/Run/safe/reject/null_counted.c	inside	inside	0	
@@ -540,6 +544,7 @@ tests/Run/safe/trap/llong_overflow.c	inside	inside	0
 tests/Run/safe/trap/move_before.c	inside	inside	0	
 tests/Run/safe/trap/move_count.c	inside	inside	0	
 tests/Run/safe/trap/move_deref_end.c	inside	inside	0	
+tests/Run/safe/trap/move_length.c	inside	inside	0	
 tests/Run/safe/trap/move_past_end.c	inside	inside	0	
 tests/Run/safe/trap/move_tail.c	inside	inside	0	
 tests/Run/safe/trap/null_deref.c	inside	inside	0	
@@ -548,6 +553,7 @@ tests/Run/safe/trap/shift.c	inside	inside	0
 tests/Run/safe/trap/struct_index.c	inside	inside	0	
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	
+tests/Run/safe/value_member.c	lunit	expr:member-base-type	10	return: (.unnamed.1 = …(…)).a [struct out]
 tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/strings.c	inside	inside	0	
 tests/Run/struct_copies.c	inside	inside	0	

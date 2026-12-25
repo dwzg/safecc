@@ -1,8 +1,9 @@
-/* An array filled through a pointer that moves is not known to be assigned
-   (C17 6.3.2.1p2). */
+/* An array filled through a pointer that moves, by a loop the check does not follow: a
+   do statement (C17 6.3.2.1p2). */
 int main(void) {
   int a[5];
-  for (int *p = a; p < a + 5; p++) *p = 3;
+  int *p = a;
+  do *p++ = 3; while (p < a + 5);
   int s = 0;
   for (int i = 0; i < 5; i++) s += a[i];
   return s;
