@@ -27,3 +27,10 @@ xs(+plus) xs(+id(+)) xs(id(+)+) xs(id(a)id(b)) xs(id(a) id(b)) xs(-id(-id(-)))
 s(a
 b) s( a /* c */ b ) xs(a
 b) s('"') s("\\") s('\'') s("a\n") s(@\n) s("\"") s('\\')
+/* also where the argument begins right after the end of a replacement */
+#define lead f(
+#define w1 lead a)
+#define two(x,y) <x|y>
+#define lead2 two(a,
+#define w2 lead2 b )
+xs(w1) xs(w2)

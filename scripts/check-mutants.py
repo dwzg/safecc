@@ -35,6 +35,10 @@ changes (`0/N`: the tests could not see it, as it does nothing there; else
 the code differs, and no test looks where). `invalid` means that the
 mutant does not apply (the code changed: update it) or does not type-check.
 
+The suite `goals` is for the specification of the preprocessor, which the
+compiler does not contain: examples of the standard, stated and proved about
+it (safecc_tests/Macros.lean). Theorems that the mutant breaks are assumed there.
+
 A mutant that is caught shows less than one that survives: the proofs also
 fail to build after many changes that would be correct.
 
@@ -88,6 +92,10 @@ ALL = {
     # programs that take the evaluator longer than the limit are not compared
     "surface": "SURFACE_LIMIT=${SURFACE_LIMIT:-10} SURFACE_JOBS=${SURFACE_JOBS:-2} scripts/difftest-surface.sh",
 }
+# The examples of the standard as theorems about the specification of the
+# preprocessor. They are proved, so this suite runs with the proofs, but for
+# those that the mutant breaks.
+GOALS = "safecc_tests.Macros"
 # The back end has no part in `static` and `surface`.
 SUITES = {"backend": ["unit", "run", "random", "heldout"], "elaborator": list(ALL), "spec": list(ALL)}
 # Seconds after which a suite counts as failed: a mutant may make a compiled
@@ -101,7 +109,7 @@ DECL = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:private |protected |noncomputable )*"
 
 class Mutant:
     def __init__(self, name):
-        self.name, self.kind, self.what, self.follow, self.edits = name, "", "", "", []
+        self.name, self.kind, self.what, self.follow, self.suites, self.edits = name, "", "", "", "", []
 
 
 def parse(path):
@@ -115,7 +123,7 @@ def parse(path):
         key, _, rest = line.partition(" ")
         if key == "mutant":
             out.append(Mutant(rest))
-        elif key in ("kind", "what", "follow"):
+        elif key in ("kind", "what", "follow", "suites"):
             setattr(out[-1], key, rest)
         elif key == "edit":
             out[-1].edits.append((rest, [], []))
@@ -366,6 +374,37 @@ def check_tests(tree, suites, scratch, name):
     return caught, first, total
 
 
+def check_goals(m, scratch):
+    """As check_tests, for the suite `goals`"""
+    tree, bad = plant(m, scratch, "proofs")
+    if bad:
+        return [], bad, 0
+    log, total, out = scratch / f"{m.name}.goals.log", 0, None
+    for _ in range(20):
+        code, secs = build(GOALS, tree, log, r"(?!)", scratch)
+        total += secs
+        if code == 0:
+            out = [], "-", total
+            break
+        # the last error of a file first, so that the lines stay right
+        errors = sorted(set(re.findall(ERR, log.read_text(errors="replace"), re.M)), key=lambda e: (e[0], -int(e[1])))
+        lib = [e for e in errors if not e[0].startswith("safecc_tests/")]
+        if errors and not lib:
+            out = ["goals"], "goals: " + ":".join(errors[-1][:2]), total
+            break
+        done = set()
+        for file, line in lib:
+            d = declaration(tree, file, line)
+            if (file, d) not in done and not unprove(tree, file, line):
+                out = ["goals"], f"goals: {file}:{line}: {d[0]} {d[1]}", total
+                break
+            done.add((file, d))
+        if out or not errors:
+            break
+    shutil.rmtree(tree, ignore_errors=True)
+    return out or (["goals"], "goals: does not build", total)
+
+
 def changed(tree, scratch):
     """How many executables of the test programs are not those of the compiler
     without a mutant, of how many: `n/N`."""
@@ -465,6 +504,9 @@ def main():
     if "--setup" in opts:
         return 0
     env = os.environ.get("MUTANT_SUITES")
+
+    def suites_of(m):
+        return env.split() if env else m.suites.split() if m.suites else SUITES[m.kind]
     if "--baseline" in opts:
         caught, first, secs = check_tests(scratch / "tests", env.split() if env else list(ALL), scratch, "baseline")
         print(f"baseline: {'fails: ' + first if caught else 'every suite passes'} ({secs} s)")
@@ -478,7 +520,11 @@ def main():
         if "--tests" not in opts:
             made.append("proofs")
             verdict, where, psecs = check_proofs(m, scratch)
-        if "--proofs" not in opts or verdict == "definition":
+        suites = [s for s in suites_of(m) if s != "goals"]
+        if "--proofs" not in opts and "goals" in suites_of(m):
+            caught, first, tsecs = check_goals(m, scratch)
+            tests = ",".join(caught) or "missed"
+        if ("--proofs" not in opts and suites) or verdict == "definition":
             made.append("tests")
             tree, wrong = plant(m, scratch, "tests")
             wrong = wrong or build_definitions(tree, scratch)
@@ -488,7 +534,13 @@ def main():
                 if verdict == "definition":
                     verdict = "caught"
                 if "--proofs" not in opts:
-                    caught, first, tsecs = check_tests(tree, env.split() if env else SUITES[m.kind], scratch, m.name)
+                    before, first0, secs0 = ([tests] if tests == "goals" else []), first, tsecs
+                    caught, first, tsecs = check_tests(tree, suites, scratch, m.name)
+                    caught = before + caught
+                    if before:
+                        first = first0
+                    if secs0 != "-":
+                        tsecs += secs0
                     tests = ",".join(caught) or "missed"
                     if not caught:
                         diff = changed(tree, scratch)

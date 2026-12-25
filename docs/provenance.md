@@ -1311,7 +1311,7 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   not fetched. No other compiler or verifier was consulted.
 - **Added:** 2026-12-24.
 
-## The specification of the preprocessor (`docs/planning/14-preprocessor.md`)
+## The specification of the preprocessor (`docs/planning/14-preprocessor.md`, `safecc/Front/PP/`)
 - **Sources:**
   - ISO/IEC 9899:2018 (C17), read via draft N2310, and ISO/IEC 9899:2011,
     draft N1570: §5.1.1.2, §6.4, §6.6 and §6.10, clause by clause. The two

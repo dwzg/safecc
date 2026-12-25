@@ -34,8 +34,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        universal character names.
    - *Errors.* A source file that does not end in a new-line, an unmatched
      quote (§6.4p3) and an unterminated comment are reported.
-2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested,
-   not yet proved.
+2. **Phase 4: preprocessing** (`safecc.Front.Preprocess`). Done, tested;
+   macro replacement is proved, the rest is not.
    - *Directives.* `#define` and `#undef` (object-like and function-like
      macros, `#` and `##`); `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`
      and `#endif`, with the constant expressions of §6.10.1
@@ -45,9 +45,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      an error.
    - *Macro replacement* follows §6.10.3. A mark in the text shows where
      the replacement of a macro ends; its name is not replaced before that,
-     and one that was found there stays as it is (§6.10.3.4p2). The specification
-     that this is to be proved against is designed in
-     `14-preprocessor.md`. The arity of a call is checked as C17 states it: a
+     and one that was found there stays as it is (§6.10.3.4p2). It is
+     proved to be what §6.10.3 says: `expandAll_sound`, against the
+     specification `safecc/Front/PP/Spec.lean`, which gives at most one result
+     (`repl_unique`). See `14-preprocessor.md`. The arity of a call is checked as C17 states it: a
      variadic macro needs more arguments than named parameters.
    - *Predefined macros* (§6.10.8): `__STDC__`, `__STDC_HOSTED__` (0),
      `__STDC_VERSION__` (`201710L`), `__LINE__`, `__FILE__`, `__DATE__`
@@ -81,12 +82,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Not done.*
      - Speed: the lexer runs on derivatives without caching, about
        0.6 MB of text a second.
-   - *To prove.* Nothing about the preprocessor is proved yet: it ends
-     because it runs on fuel. Still open:
-     - replacement terminates without running out of fuel;
-     - every token of the output comes from the source, a header or a
-       macro's replacement list;
-     - a specification of §6.10.3 that `expand` is proved to meet.
+   - *To prove.* Directives, conditional inclusion, `#include` and line
+     numbers, by the steps of `14-preprocessor.md`. Replacement ends because it
+     runs on fuel; that the fuel suffices is not proved.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
    - *Phase 5.* The characters and escape sequences of character
      constants and string literals become values (§6.4.4.4, §6.4.5). A
