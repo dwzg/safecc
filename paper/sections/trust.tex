@@ -267,14 +267,22 @@ elaborator or the compiler where these have a definition of their own.
 Under \mutantsSpecSurvived{} of them every proof still builds: the wrong
 common type of \lean{long} and \lean{unsigned int}, the use of a dangling
 pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
-decimal constant, a floating constant cut off instead of rounded, and
-\lean{i + i++} without undefined behaviour. The proofs do fail to build for
+decimal constant, a floating constant cut off instead of rounded,
+\lean{i + i++} without undefined behaviour, three rewrites of declarations
+that change the meaning (\cref{sec:elaborator}), a \texttt{\textbackslash} that
+\texttt{\#} does not escape, and \texttt{\%:\%:} not taken for \texttt{\#\#}. The proofs do fail to build for
 the other \mutantsSpecCaught{}, but in a lemma about the changed
 definition, often one that is still true or that merely restates it; that
 is luck, not a guarantee. Here the tests count, and they catch
 \mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
 constant, and only a unit test of the memory model caught an access through
 a misaligned pointer; each now has a program that shows it.
+Seven of the bugs are in the specification of macro replacement. That
+specification is not executable, so its tests are theorems about it: the
+examples of §6.10.3.5, and programs that must have no result. For a bug they
+are proved again, with the lemmas that it breaks assumed. The proofs miss the last
+two in the list above, where the preprocessor has the same bug; the examples
+catch them.
 
 \paragraph{A second checker.}\label{sec:recheck} Lean's kernel is a program,
 and a fault in it could let a wrong proof pass.
