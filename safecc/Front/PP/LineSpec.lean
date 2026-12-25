@@ -67,13 +67,31 @@ inductive Lines : List (Item × Nat) → List SLine → Prop
   | cons {its rest : List (Item × Nat)} {n : Nat} {ls : List SLine} : (∀ i ∈ its, i.1 ≠ .nl) →
       Lines rest ls → Lines (its ++ (.nl, n) :: rest) ({ items := its, next := n + 1 } :: ls)
 
-/-- The preprocessing tokens and the white space of a line. A comment is white
-space (§5.1.1.2p1(3)). -/
+/-- White space at a place counts once, and at the end of the text not at all. -/
+def squeeze : Text → Text
+  | [] => []
+  | .ws :: r =>
+    match squeeze r with
+    | [] => []
+    | .ws :: r' => .ws :: r'
+    | e :: r' => .ws :: e :: r'
+  | e :: r => e :: squeeze r
+
+/-- The text without the white space at its beginning. -/
+def noLead : Text → Text
+  | .ws :: r => r
+  | r => r
+
+/-- The preprocessing tokens of a line and the white space between them. A comment
+is white space (§5.1.1.2p1(3)). Whether "each nonempty sequence of white-space
+characters other than new-line is retained or replaced by one space character is
+implementation-defined" there; here it is replaced. The white space around the
+line is left to the new-lines. -/
 def SLine.text (l : SLine) : Text :=
-  l.items.filterMap fun
+  noLead (squeeze (l.items.filterMap fun
     | (.tok k s, n) => some (.tok { kind := k, s := String.ofList s, line := n })
     | (.ws _, _) => some .ws
-    | (.nl, _) => none
+    | (.nl, _) => none))
 
 /-- A file that is not empty ends in a new-line character that no backslash
 stands before (§5.1.1.2p1(2)). -/
