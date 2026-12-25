@@ -744,6 +744,26 @@ theorem constVal?_val {e : Expr} : ∀ {n : Nat} {env : C.Env} {k : IntKind} {x 
             simp [hr, liftUB, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
           rw [hc] at hw
           cases hw; exact ⟨rfl, rfl⟩
+  | case8 a x hx r hr ih =>
+    intro n env k1 z hc m m' w hw
+    cases hc
+    obtain ⟨kx, x⟩ := x
+    dsimp only at hr ⊢
+    cases n with
+    | zero => rw [evalRv] at hw; cases hw
+    | succ n =>
+      rw [evalRv] at hw
+      simp only [bind, StateT.bind, Except.bind] at hw
+      cases ha : evalRv ctx env n a m with
+      | error e => simp only [ha] at hw; cases hw
+      | ok r1 =>
+        obtain ⟨v1, m1⟩ := r1
+        obtain ⟨rfl, rfl⟩ := ih hx ha
+        simp only [ha] at hw
+        have hc : act (unopVal ctx .neg kx (.int kx x)) m1 = .ok (.int kx r, m1) := by
+          simp [unopVal, asIntOf, hr, liftUB, act, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+        rw [hc] at hw
+        cases hw; exact ⟨rfl, rfl⟩
   | _ => intro n env k x hc; cases hc
 
 end safecc.Front.Guard
