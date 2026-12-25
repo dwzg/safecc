@@ -242,8 +242,8 @@ theorem LvAt.mem (hc : ctx.dm = dm) (hct : TExt σ.tags ctx.tenv) {lv0 lv : Expr
 type has (§6.7.2.1p4), inside an `unsigned int` from the byte of its
 first bit. -/
 def BitOk (dm : DataModel) (sl : LLeaf) : Prop :=
-  ∀ bit w, sl.bf = some (bit, w) → ∃ k, sl.ty = .int k ∧ bfType k = true ∧ 0 < w ∧
-    w ≤ dm.width k ∧ bit % 8 + w ≤ dm.width .uint ∧
+  ∀ bit w, sl.bf = some (bit, w) → ∃ k, sl.ty = .int k ∧ 0 < w ∧
+    w ≤ dm.width k ∧ bit % 8 + w ≤ dm.width .ullong ∧
     ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm) ∧
     ∃ pre o, sl.path = pre ++ [.mem o]
 
@@ -1290,7 +1290,7 @@ theorem Leaves.mark {lv0 : Expr} {s s' : Elab.St} {ls : List Leaf} {sls : List L
 theorem lfsub_bits {E : TypeEnv} {B : LBits} {t : CType} {off : Nat} {path : List LStep}
     {i soff : Nat} {sty : CType} {spath : List LStep} {bit w jj : Nat}
     (h : lfsub dm E B t off path i = some (soff, sty, spath, some (bit, w), jj)) :
-    ∃ k, sty = .int k ∧ bfType k = true ∧ 0 < w ∧ w ≤ dm.width k ∧ bit % 8 + w ≤ dm.width .uint ∧
+    ∃ k, sty = .int k ∧ 0 < w ∧ w ≤ dm.width k ∧ bit % 8 + w ≤ dm.width .ullong ∧
       ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm) ∧
       ∃ o, spath = path ++ [.mem o] := by
   unfold lfsub at h
@@ -1305,7 +1305,7 @@ theorem lfsub_bits {E : TypeEnv} {B : LBits} {t : CType} {off : Nat} {path : Lis
           simp only [Option.some.injEq, Prod.mk.injEq] at h
           obtain ⟨-, rfl, rfl, ⟨rfl, rfl⟩, -⟩ := h
           simp only [lbfOk, Bool.and_eq_true, decide_eq_true_eq] at hok
-          exact ⟨_, rfl, hok.1.1.1.1, hok.1.1.1.2, hok.1.1.2, hok.1.2, hok.2, _, rfl⟩
+          exact ⟨_, rfl, hok.1.1.1, hok.1.1.2, hok.1.2, hok.2, _, rfl⟩
         · cases h
       · cases h
     · cases h
@@ -1377,12 +1377,12 @@ theorem bitsOk_of {E : TypeEnv} {B : LBits} {t : CType} {off : Nat} {path : List
       BitOk dm { sl with bf := bf } := by
   intro bit w hbf sl hsl
   subst hbf
-  obtain ⟨k, rfl, h1, h2, h3, h4, h5, o, rfl⟩ := lfsub_bits hls
+  obtain ⟨k, rfl, h2, h3, h4, h5, o, rfl⟩ := lfsub_bits hls
   obtain ⟨p1, p2, p3, p4⟩ := hl k rfl sl hsl
   refine ⟨p1, p2, fun bit' w' he => ?_⟩
   simp only [Option.some.injEq, Prod.mk.injEq] at he
   obtain ⟨rfl, rfl⟩ := he
-  exact ⟨k, p3, h1, h2, h3, h4, h5, path, o, p4⟩
+  exact ⟨k, p3, h2, h3, h4, h5, path, o, p4⟩
 
 theorem initItemsC_succ (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx env K) {lv0 : Expr}
     {n : Nat} (hnK : n < K)
@@ -2351,20 +2351,16 @@ def leafStore (dm : DataModel) (core : Ident) (l : Leaf) : Expr :=
 whose lvalue has no side effects: `bfStoreExpr`. -/
 theorem assignEV_bits {s : Elab.St} {lv val : Expr} {bit w : Nat} {k : IntKind} {core : Ident}
     {qt : QType} {st : Bool} (hd : s.dm = dm) (hfree : fixedLv lv = true)
-    (hk : bfType k = true) (hsw : bit % 8 + w ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
     assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val .none s =
       .ok ({ e := bfStoreExpr dm lv core val bit w k, t := .int (bitKind dm k w) }, s) := by
-  have hwk : bitWork dm bit w = .uint := by simp [bitWork, hsw]
-  have hku : (k == .ullong) = false := by
-    cases k <;> simp_all [bfType]
   unfold assignEV bitPlace
   simp only [Option.isSome_some, ↓reduceIte, show (LvWay.none == LvWay.after || LvWay.none == LvWay.before) = false from rfl,
     Bool.false_and, Bool.false_eq_true]
   unfold bitAssign
-  simp [hfree, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
+  simp [hfree, hd, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq hsw]
+    Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq]
 
 theorem foldl_cons_if {α β : Type} (p : α → Bool) (f : α → β) : ∀ (l : List α) (acc : List β),
     l.foldl (fun b a => if p a = true then f a :: b else b) acc = ((l.filter p).map f).reverse ++ acc
@@ -2380,7 +2376,7 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
     (hag : laggOk dm σ.tags N t = true) (hN : N ≤ fuel)
     (hagg : (∃ e len, t = .array e len) ∨ (∃ k tag, t = .composite k tag))
     (hbit : ∀ l ∈ leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
-      (∃ k, l.ty = .int k ∧ bfType k = true ∧ bit % 8 + w ≤ dm.width .uint) ∧
+      (∃ k, l.ty = .int k ∧ bit % 8 + w ≤ dm.width .ullong) ∧
       fixedLv l.lv = true ∧ ∃ qt st, s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hcons : ∀ l ∈ leaves, ∀ l' ∈ leaves, ∀ j j', l.pick = some j → l'.pick = some j' →
       l.off = l'.off → l.ty = l'.ty → j = j')
@@ -2489,10 +2485,10 @@ theorem autoStores_gen (hs : PSane dm) (hc : ctx.dm = dm) {lv0 : Expr} {N : Nat}
         simp [leafStore, hlb, pure, StateT.pure, Except.pure]
       | some b =>
         obtain ⟨bit, w⟩ := b
-        obtain ⟨-, ⟨k, hk, hbf, hsw⟩, hfree, qt, st, hscr⟩ :=
+        obtain ⟨-, ⟨k, hk, -⟩, hfree, qt, st, hscr⟩ :=
           hbit l (List.mem_filter.1 hl).1 bit w hlb
         simp only [bind, StateT.bind, Except.bind, hk]
-        rw [assignEV_bits ha.dm hfree hbf hsw hscr]
+        rw [assignEV_bits ha.dm hfree hscr]
         simp [leafStore, hlb, hk, pure, StateT.pure, Except.pure]
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h

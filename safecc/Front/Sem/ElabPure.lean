@@ -424,8 +424,8 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
         cases ht
         simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hbb
         obtain ⟨hvf, hqv⟩ := hbb
-        obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
-        have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+        obtain ⟨bf, tb, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+        have hkind := bitKind_bfKind hs.sane hwk
         obtain ⟨vb, rn, tr, k1, rfl, -, -, h2, h3, -⟩ := elab_bfLv hs hc ha hpe
           (fun v0 s0 h => ih e n (by omega) ha hpe h) hb hqv hbf (fun _ v0 s0 h => by
             have := elab_vol hs hc ih e n (by omega) hp ha hpe hvf h
@@ -1223,11 +1223,11 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
         ∀ m v m' fp, qrun dm σ m l = .ok (v, m', fp) → m' = m) ∧
       (bfBase l = true ∨ (placePtr σ).isSome = true) ∧
       (∀ t q, qty dm σ l ≠ some (.lv t q)) ∧
-      bfType b.kind = true ∧ 0 < b.width ∧ b.width ≤ dm.width b.kind ∧
-      b.bit % 8 + b.width ≤ dm.width .uint ∧
+      0 < b.width ∧ b.width ≤ dm.width b.kind ∧
+      b.bit % 8 + b.width ≤ dm.width .ullong ∧
       ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm) := by
   obtain ⟨e, arrow, f, ce, k, tag, q, rfl, hq, hv, hbase, -, hqv, hbf, hpl⟩ := bfL_some hb
-  obtain ⟨bf, tb, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+  obtain ⟨bf, tb, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
   cases n with
   | zero => rw [elabExpr] at he; exact absurd he err_ok
   | succ n =>
@@ -1252,7 +1252,7 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
     simp only [qty, hq, hbase, bfOf_member hbf, hbf]
     split <;> simp
   refine ⟨vb, k, tag, rn, tr, _, _, k1, rfl, hrn, QL.member hc (memberOffset_ext ha.ctenv hrn) evb,
-    h2, fun hb => ?_, hpl, hqty, hk, hw0, hwk, hsw, hj⟩
+    h2, fun hb => ?_, hpl, hqty, hw0, hwk, hsw, hj⟩
   have hp : pureE e = true := by
     have := bfBase_pureE _ hb
     simpa [pureE] using this
@@ -1284,8 +1284,8 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
     (hbf : bfOf dm σ k tag f = some b) (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
     BfRes dm σ ctx env (.member e arrow f) s v s1 (.rv (.int (bfKind dm b.kind b.width))) := by
-  obtain ⟨bf, -, -, -, -, -, -, -, -, hk, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
-  have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+  obtain ⟨bf, -, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
+  have hkind := bitKind_bfKind hs.sane hwk
   have hv : pureE e = true → volIn dm σ e = some false := fun hp => by simpa [hp] using hok
   obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, h2, h3, -⟩ := elab_bfLv hs hc ha hq
     (fun v0 s0 h => ih e n (by omega) ha hq h) hbase hqv hbf
@@ -1296,7 +1296,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   | true =>
     refine ⟨rfl, _, rfl, k1, bitRV dm (.member vb.e k tag rn) b, rval_bitEV (ha.keep k1).dm (h3 hp) h2 hkind,
       rfl, rfl, rfl, rfl, ?_⟩
-    have h := QR.bfGet hs hc (qbase_quiet (f := f) hp hq (hv hp) hbase) hl hk hw0 hwk hsw hj
+    have h := QR.bfGet hs hc (qbase_quiet (f := f) hp hq (hv hp) hbase) hl hw0 hwk hsw hj
     rw [hkind] at h
     refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
     simp only [qrun, hbm, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hw
@@ -1307,7 +1307,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     obtain ⟨pc, pp, hpp, hbp, hplace⟩ := bitPlace_place (ha.keep k1) hok
       (l := bitEV vb k tag rn (σ.cq k tag f).const b (some e)) h2
     refine ⟨rfl, _, rfl, k1, _, rval_bitEVP (ha.keep k1).dm hkind (hbp _ (.inl rfl)), rfl, rfl, rfl, rfl, ?_⟩
-    have h := QR.bfGetP hs hc hplace hl hk hw0 hwk hsw hj
+    have h := QR.bfGetP hs hc hplace hl hw0 hwk hsw hj
     rw [hkind] at h
     refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
     simp only [qrun, hbm, hp, Bool.not_false, ↓reduceIte, hpp] at hw

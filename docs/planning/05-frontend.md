@@ -609,22 +609,24 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      members, anonymous members or `volatile` members, and with the
      elaborator's bit-fields (`PAgrees`: `bits`, `bitsOk`).
      Bit-fields have a surface semantics of their own
-     (`safecc.Front.Sem.BitField`), not yet part of a fragment: where a
-     bit-field of type `_Bool`, `int` or `unsigned int` lies (`BitF`:
+     (`safecc.Front.Sem.BitField`): where a
+     bit-field of any integer type lies (`BitF`:
      the psABI's layout, its bits from bit `bit` of the bytes from an
      offset, least significant first), its value from those bytes
-     (`bfRead`: two's complement for `int`, promoted as §6.3.1.1p2 says,
-     `bfKind`), the bits a stored value leaves (`bfBits`, modulo
+     (`bfRead`: two's complement for a signed type, promoted as §6.3.1.1p2
+     says, `bfKind`), the bits a stored value leaves (`bfBits`, modulo
      `2 ^ w`) and the bytes it changes (`bfByte`: the other bits keep
      their values). `safecc.Front.Sem.ElabBit` proves that the
      elaborator's core code computes these: the read of a bit-field
      that is not `volatile` (`REv.bitRead`), the bits it stores
      (`REv.bitsShifted`), the new value of each byte (`REv.bitByte`)
-     and the value of the assignment (`REv.bitStored`).
+     and the value of the assignment (`REv.bitStored`). The bytes are put
+     together in an `unsigned int`, or for a bit-field that needs more in
+     an `unsigned long long int` (`Elab.bitWork`); the proofs are for a kind
+     with what both have (`WorkK`).
      A structure type with bit-fields is of the fragments
      (`PEnv.defCore`): its member declarations are `LMem`s, ordinary
-     members and bit-fields of type `_Bool`, `int` or `unsigned int`,
-     and its layout is `lpack`, the psABI's (§6.7.2.1p11,
+     members and bit-fields, and its layout is `lpack`, the psABI's (§6.7.2.1p11,
      implementation-defined): bit-fields that follow each other become
      one member of the core type, an array of `unsigned char` named
      `.bfN`, and each named one a `BitField` of `PEnv.bits`.
@@ -751,10 +753,18 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      `v[i++].f = 1` (`stepFree`), outside the fragment, which was kept in a
      temporary object before.
      So the fragment has assignments to, and reads of, every bit-field that
-     is not `volatile`, of a structure or union designated by an expression
-     without side effects (`bfLhs`, `pureE`): `dev->ctrl.mode = 2`,
-     `tab[i].flags.f |= 1`, `p->q->f++`.
-     Not yet: such an lvalue with a side effect (`a[i++].f = 1`),
+     is not `volatile`: `dev->ctrl.mode = 2`, `tab[i].flags.f |= 1`,
+     `p->q->f++`, and where the lvalue has side effects `a[i++].f = 1`,
+     `sel(i)->f += 2` (`bfLhs`). There the address has to be kept while the
+     right operand is evaluated, or the right operand's value while the
+     lvalue is, and a call in between may use the same objects. The order
+     is chosen by the form of the operands (`bfWay`, unspecified in
+     §6.5.16p3): the lvalue first where the right operand uses neither
+     object, else the right operand first where the lvalue has steps only
+     (`stepS`: `i++`, `x = e` and the like, which use neither).
+     Not yet: an lvalue that calls a function with a right operand that
+     does (`sel(1)->g = sel(2)->f`), a compound assignment of a floating
+     value to a bit-field,
      `volatile` bit-fields, and the other temporaries (those of
      `volatileOpEV` and `volatileUpdate` for `volatile` objects
      but the integers `volatileOnce` takes,

@@ -4616,8 +4616,8 @@ theorem QR.bfStoreC (hs : PSane dm) (hc : ctx.dm = dm) {lv ve : Expr} {P : SV} {
     (hl : LEv dm ctx env lv (fun _ => .ok (.ptr
       { P.toPtr with addr := (P.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) })))
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {R : Mem → Except Err (SV × Mem × BFoot)}
     (hv : QN dm ctx env ve b.kind (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
@@ -4629,7 +4629,7 @@ theorem QR.bfStoreC (hs : PSane dm) (hc : ctx.dm = dm) {lv ve : Expr} {P : SV} {
   obtain ⟨rfl, rfl, rfl⟩ := h1
   obtain ⟨x0, hx0, hm2, w0, hw0', -, N, hN⟩ := hv m hm (.int (dm.convert b.kind v.toInt)) m2 f2
     (by simp [qmap, h2, bind, Except.bind, lift, pure, Except.pure, Except.mapError])
-  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hk hw0 hwk hsw hj
+  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hl hsc hne hw0 hwk hsw hj
     (x := dm.convert b.kind v.toInt) (by cases hx0; exact hw0') hm hm2 ⟨N, hN⟩
     h3 h3r h4 (fun _ _ _ _ => rfl)
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
@@ -4725,8 +4725,8 @@ bit-field after the store (§6.5.16p3). The evaluation of `lv` changes nothing
 theorem QR.bfStore (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (SV × Mem × BFoot)}
     (hq1 : Quiet r1) {lv ve : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r1))
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {R : Mem → Except Err (SV × Mem × BFoot)}
     (hv : QN dm ctx env ve b.kind (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
@@ -4744,7 +4744,7 @@ theorem QR.bfStore (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (
   obtain ⟨x0, hx0, hm1, w0, hw0', -, N, hN⟩ := hv m hm (.int (dm.convert b.kind v.toInt)) m1' fr
     (by simp [qmap, h0, bind, Except.bind, lift, pure, Except.pure, Except.mapError])
   obtain ⟨RL, hL, hRL⟩ := QL.stores hq1 hl h1 (hm1.storeW h3) (Reads.write h3 hp) hh h4
-  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hL hsc hne hk hw0 hwk hsw hj
+  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hL hsc hne hw0 hwk hsw hj
     (x := dm.convert b.kind v.toInt) (by cases hx0; exact hw0') hm hm1 ⟨N, hN⟩
     h3 h3r h4 hRL
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
@@ -4790,8 +4790,8 @@ after `stash`: the core expression `bfStoreExpr`, which keeps the state. -/
 theorem bitAssign_upd {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
     {b : BitF} {new : EV → Elab.E Expr} {ve : Expr} {core : Ident} {qt : QType} {st simple : Bool}
     {o : Option Ast.Expr} {pl : Option Ident} {st0 : Expr} {first : Bool} (hd : s.dm = dm) (hfix : pl = none → fixedLv vb.e = true)
-    (hvol : vb.volatile = false) (hk : bfType b.kind = true)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hvol : vb.volatile = false)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new ⟨(bitRV dm (bfVia pl (.member vb.e k tag rn)) b).e, .int (bitKind dm b.kind b.width), false,
       false, false, false, false, false, none, none⟩ s = .ok (ve, s)) :
@@ -4799,24 +4799,21 @@ theorem bitAssign_upd {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Stri
       .ok ({ e := stashOrd first st0 (placeExpr pl (.member vb.e k tag rn))
                (bfStoreExpr dm (bfVia pl (.member vb.e k tag rn)) core ve b.bit b.width b.kind),
              t := .int (bitKind dm b.kind b.width) }, s) := by
-  have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
-  have hku : (b.kind == .ullong) = false := by
-    cases h : b.kind <;> simp_all [bfType]
   unfold bitAssign
   cases pl with
   | none =>
     have hcond : fixedLv (.member vb.e k tag rn) = true := by simpa only [fixedLv] using hfix rfl
-    simp only [bitRV, hwk, bfVia] at hnew
+    simp only [bitRV, bfVia] at hnew
     cases first <;>
-    simp [bitEV, hcond, hvol, hd, hwk, hku, afterPre, scratchVar, lookupId, hsc, bind,
+    simp [bitEV, hcond, hvol, hd, afterPre, scratchVar, lookupId, hsc, bind,
       StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-      Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq hsw, hnew, placeExpr, bfVia, stashOrd]
+      Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq, hnew, placeExpr, bfVia, stashOrd]
   | some c =>
-    simp only [bitRV, hwk, bfVia] at hnew
+    simp only [bitRV, bfVia] at hnew
     cases first <;>
-    simp [bitEV, hvol, hd, hwk, hku, afterPre, scratchVar, lookupId, hsc, bind,
+    simp [bitEV, hvol, hd, afterPre, scratchVar, lookupId, hsc, bind,
       StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-      Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq hsw, hnew, placeExpr, bfVia, stashOrd]
+      Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq, hnew, placeExpr, bfVia, stashOrd]
 
 /-- The value a compound assignment `l op= r` to a bit-field stores
 (§6.5.16.2p3), from the value `cur` of the bit-field, of kind `ck`, and
@@ -4870,7 +4867,7 @@ theorem assignOpEV_bit {step bway : LvWay} {o : Option Ast.Expr} {s s' : Elab.St
     {b : BitF} {aop : DataModel.ArithOp} {r v : EV} {kr : IntKind} {core : Ident} {qt : QType}
     {st : Bool} {pl : Option Ident} (hd : s.dm = dm) (hfix : pl = none → fixedLv vb.e = true)
     (hvol : vb.volatile = false)
-    (hk : bfType b.kind = true) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (ht : r.t = .int kr) {c : Bool} (hpl : bitPlace (bitEV vb k tag rn c b o) bway s = .ok (pl, s))
     (he : assignOpEV aop false (bitEV vb k tag rn c b o) r step bway s = .ok (v, s')) :
@@ -4899,7 +4896,7 @@ theorem assignOpEV_bit {step bway : LvWay} {o : Option Ast.Expr} {s s' : Elab.St
     StateT.bind, bind, Except.bind, scratchVar, lookupId, hsc, get, getThe, MonadStateOf.get,
     StateT.get, pure, StateT.pure, Except.pure] at he
   rw [bitAssign_upd (ve := (toKind b.kind (bfOpEV dm aop (bitCur dm (bfVia pl (.member vb.e k tag rn)) b)
-          (stashedEV core kr) (bitKind dm b.kind b.width) kr))) hd hfix hvol hk hsw hsc] at he
+          (stashedEV core kr) (bitKind dm b.kind b.width) kr))) hd hfix hvol hsw hsc] at he
   · simp only [Except.ok.injEq, Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨rfl, rfl⟩
@@ -4964,7 +4961,7 @@ theorem QR.bfOp (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {cur
   exact (QR.bfOpN hs hc htc htr h1 h2).mono fun m _ w m' f hw => ⟨f, qbfUpd_mono (key hn1) (key hn2) hw⟩
 
 theorem bfKind_notChar (dm : DataModel) (k : IntKind) (w : Nat) : (bfKind dm k w).isChar = false := by
-  unfold bfKind; split <;> rfl
+  unfold bfKind; split <;> (try split) <;> rfl
 
 theorem qbfPost_ok {b : BitF} {ps : Pointer} {aop : DataModel.ArithOp}
     {r1 R : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {w : SV} {fp : BFoot}
@@ -5014,8 +5011,8 @@ theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn :
     {b : BitF} {aop : DataModel.ArithOp} {v : EV} {core : Ident} {qt : QType}
     {st : Bool} (hd : s.dm = dm)
     {way bway : LvWay} {o : Option Ast.Expr} {pl : Option Ident} (hfix : pl = none → fixedLv vb.e = true)
-    (hvol : vb.volatile = false) (hk : bfType b.kind = true)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hvol : vb.volatile = false)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) {c : Bool}
     (hpl : bitPlace (bitEV vb k tag rn c b o) bway s = .ok (pl, s))
     (he : assignOpEV aop true (bitEV vb k tag rn c b o) oneEV way bway s = .ok (v, s')) :
@@ -5041,7 +5038,7 @@ theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn :
   simp only [hrm, hpl] at he
   simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, StateT.bind, bind, Except.bind] at he
   rw [bitAssign_post (ve := (toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV
-          (bitKind dm b.kind b.width) .int))) hd hfix hvol hk hsw hsc] at he
+          (bitKind dm b.kind b.width) .int))) hd hfix hvol hsw hsc] at he
   · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq,
       Prod.mk.injEq] at he
     obtain ⟨rfl, rfl⟩ := he
@@ -5058,8 +5055,8 @@ value read. -/
 theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (SV × Mem × BFoot)}
     (hq1 : Quiet r1) {lv : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r1))
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {aop : DataModel.ArithOp} (haop : aop.isShift = false)
     {R : Mem → Except Err (SV × Mem × BFoot)}
@@ -5068,7 +5065,7 @@ theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (S
     QR dm ctx env (bfPostExpr dm lv core b
         (Elab.toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int)))
       (.int (bitKind dm b.kind b.width)) (qbfPost dm b ps aop r1 R) := by
-  have hkind := bitKind_bfKind hs.sane hk hw0 hwk
+  have hkind := bitKind_bfKind hs.sane hwk
   intro m hm w m' fp h
   obtain ⟨p, m1, f1, x, m2, f2, m3, y, nv, h1, h2, hne, hh, hp, h3, h3r, hnv, h4, rfl⟩ := qbfPost_ok h
   obtain rfl := (hq1 _ _ _ _ h1).1
@@ -5111,7 +5108,7 @@ theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (S
         exact hv
   have hm3 : Small dm ctx m3 := hm2.storeW h3
   obtain ⟨RL, hL, hRL⟩ := QL.stores hq1 hl h1 hm3 (e2 ▸ Reads.write h3 hp) hh h4
-  obtain ⟨hm4, N', hN'⟩ := bfPost_core hs hc hL hsc hne hk hw0 hsw hj (x := x')
+  obtain ⟨hm4, N', hN'⟩ := bfPost_core hs hc hL hsc hne hw0 hsw hj (x := x')
     (G := G) hve hm hm2 ⟨N, fun f hf => by simpa [toVal, SV.toInt] using hN f hf⟩
     (by simpa [SV.toInt] using h3) h3r (X := dm.convert b.kind nv)
     (by simp only [G, rk, ck, Except.bind, Except.map, SV.toInt, hnv]) h4
@@ -5246,7 +5243,7 @@ theorem QR.stashedF (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Poin
 theorem assignEV_fixed {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool} {b : BitF}
     {o : Option Ast.Expr}
     {core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm) (hfix : fixedLv vb.e = true)
-    (hvol : vb.volatile = false) (hk : bfType b.kind = true) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hvol : vb.volatile = false) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) (x : Expr) :
     assignEV (bitEV vb k tag rn c b o) x .twice s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core x b.bit b.width b.kind,
@@ -5254,13 +5251,13 @@ theorem assignEV_fixed {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Str
   unfold assignEV
   simp only [show (bitEV vb k tag rn c b o).bits.isSome = true from rfl, ↓reduceIte, bitPlace, show (LvWay.twice == LvWay.after || LvWay.twice == LvWay.before) = false from rfl,
     show (LvWay.twice == LvWay.before) = false from rfl, Bool.false_and, Bool.false_eq_true, bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind]
-  exact bitAssign_simple hd hfix hvol hk hsw hsc
+  exact bitAssign_simple hd hfix hvol hsw hsc
 
 /-- The elaborator on a simple assignment to a bit-field through its address,
 kept in the object `c` (`Elab.assignEV`). -/
 theorem assignEV_place {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {cq : Bool} {b : BitF}
     {o : Option Ast.Expr} {way : LvWay} {c core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm)
-    (hvol : vb.volatile = false) (hk : bfType b.kind = true) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hvol : vb.volatile = false) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hpl : bitPlace (bitEV vb k tag rn cq b o) way s = .ok (some c, s)) (x : Expr) :
     assignEV (bitEV vb k tag rn cq b o) x way s =
@@ -5272,7 +5269,7 @@ theorem assignEV_place {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Str
   simp only [show (bitEV vb k tag rn cq b o).bits.isSome = true from rfl, ↓reduceIte, bind, StateT.bind, hpl,
     Except.bind, show (bitEV vb k tag rn cq b o).t = .int b.kind from rfl, scratchVar, lookupId, hsc, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
-  exact bitAssign_upd (simple := true) (pl := some c) hd nofun hvol hk hsw hsc rfl
+  exact bitAssign_upd (simple := true) (pl := some c) hd nofun hvol hsw hsc rfl
 
 /-- The object that keeps an address (`placed`) is all that its evaluation
 reads. -/
@@ -5314,8 +5311,8 @@ theorem QL.via (hc : ctx.dm = dm) {c : Ident} {pp q : Pointer} {lv : Expr}
 /-- The value of a bit-field through an lvalue of its bytes whose evaluation
 changes nothing (`qbfGet`, §6.3.2.1p2). -/
 theorem QR.bfGet (hs : PSane dm) (hc : ctx.dm = dm) {r : Mem → Except Err (SV × Mem × BFoot)} (hq : Quiet r)
-    {lv : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r)) (hk : bfType b.kind = true)
-    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    {lv : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r))
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm)) :
     QR dm ctx env (bitRV dm lv b).e (.int (bitKind dm b.kind b.width)) (qbfGet dm b r) := by
   intro m hm w m' fp hw
@@ -5326,7 +5323,7 @@ theorem QR.bfGet (hs : PSane dm) (hc : ctx.dm = dm) {r : Mem → Except Err (SV 
   obtain rfl := (hq _ _ _ _ h1).1
   obtain ⟨RL, hL, hRL⟩ := QL.bytes hq hl h1 (fun _ => .ok m') 1
     fun i M _ hM => by cases hM; exact ⟨hm, Reads.refl _ _⟩
-  obtain ⟨N, hN⟩ := REv.bitRead hs hc hL hk hw0 hwk hsw hj
+  obtain ⟨N, hN⟩ := REv.bitRead hs hc hL hw0 hwk hsw hj
   have hx := lift_eq_ok.1 hx
   refine ⟨(hN N (Nat.le_refl _) m' hm (.int x) ?_).1, hm, N, fun f hf => (hN f hf m' hm (.int x) ?_).2⟩
   all_goals
@@ -5482,8 +5479,8 @@ bit-field `b` of the structure that `r1` gives (`qbfStore`). -/
 theorem QR.bfStoreQ (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (SV × Mem × BFoot)}
     (hq1 : Quiet r1) {lv ve : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r1))
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {R : Mem → Except Err (SV × Mem × BFoot)} (hR : ∀ m v m' f, R m = .ok (v, m', f) → m' = m)
     (hv : QN dm ctx env ve b.kind (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
@@ -5497,7 +5494,7 @@ theorem QR.bfStoreQ (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err 
   obtain rfl := hR _ _ _ _ h2
   obtain ⟨x0, hx0, -, w0, hw0', -, N, hN⟩ := hv _ hm (.int (dm.convert b.kind v.toInt)) _ f2 (qmap_of h2 rfl)
   obtain ⟨RL, hL, hRL⟩ := QL.stores hq1 hl h1 (hm.storeW h3) (Reads.write h3 hp) hh h4
-  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hL hsc hne hk hw0 hwk hsw hj
+  obtain ⟨hm4, hfit, N', hN'⟩ := bfStore_core hs hc hL hsc hne hw0 hwk hsw hj
     (x := dm.convert b.kind v.toInt) (by cases hx0; exact hw0') hm hm ⟨N, hN⟩
     h3 h3r h4 hRL
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
@@ -5527,8 +5524,8 @@ is kept (`qbfUpd`). -/
 theorem QR.bfUpdIn (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (SV × Mem × BFoot)}
     (hq1 : Quiet r1) {lv : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r1))
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {aop : DataModel.ArithOp} {kr : IntKind} {R1 : Mem → Except Err (SV × Mem × BFoot)}
     (hR1 : ∀ m v m' f, R1 m = .ok (v, m', f) → m' = m)
@@ -5539,13 +5536,13 @@ theorem QR.bfUpdIn (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (
           (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind)
       (.int (bitKind dm b.kind b.width))
       (qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr fr))) := by
-  refine QR.bfStoreQ hs hc hq1 hl hsc hk hw0 hwk hsw hj (fun m v m' f h => ?_) ?_
+  refine QR.bfStoreQ hs hc hq1 hl hsc hw0 hwk hsw hj (fun m v m' f h => ?_) ?_
   · obtain ⟨v1, m1, f1, v2, f2, h1, h2, -⟩ := qbin_ok h
     obtain ⟨u1, hu1, -⟩ := qmap_ok h1
     obtain ⟨u2, hu2, -⟩ := qmap_ok h2
     obtain rfl := hR1 _ _ _ _ hu1
     exact qstashed_mem hu2
-  · rw [← bitKind_bfKind hs.sane hk hw0 hwk]
+  · rw [← bitKind_bfKind hs.sane hwk]
     refine (QR.toKindN hs.sane hc (k := b.kind) (v := bfOpEV dm aop (bitCur dm lv b) (stashedEV core kr)
       (bitKind dm b.kind b.width) kr) bfOpEV_t
       (QR.bfOp hs.sane hc rfl rfl hcur (QR.stashed hs.sane hc hsc kr fr) hn1 fun _ _ _ _ h => qstashed_int h)).mono
@@ -5561,8 +5558,8 @@ expression stores the value as the surface semantics does (`qbfUpdR`). -/
 theorem QR.bfUpd (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (SV × Mem × BFoot)}
     (hq1 : Quiet r1) {lv : Expr} {b : BitF} (hl : QL dm ctx env lv (qoff dm b.off r1))
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {aop : DataModel.ArithOp} {re : Expr} {kr : IntKind}
     {R1 R2 : Mem → Except Err (SV × Mem × BFoot)}
@@ -5574,7 +5571,7 @@ theorem QR.bfUpd (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (SV
         (Elab.toKind b.kind (bfOpEV dm aop (bitCur dm lv b) (stashedEV core kr)
           (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind))
       (.int (bitKind dm b.kind b.width)) (qbfUpdR dm b ps aop kr r1 R1 R2) :=
-  QR.stash hs hc hsc hr (QR.bfUpdIn hs hc hq1 hl hsc hk hw0 hwk hsw hj hR1 hcur hn1)
+  QR.stash hs hc hsc hr (QR.bfUpdIn hs hc hq1 hl hsc hw0 hwk hsw hj hR1 hcur hn1)
 
 /-- The bit-field `b` at the address that is kept: at offset 0 there. -/
 abbrev atPlace (b : BitF) : BitF := { b with off := 0 }
@@ -5598,8 +5595,8 @@ theorem QR.bfStoreP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp :
     (hp : (env.lookup c <|> ctx.globals.lookup c) = some pp)
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {lv ve : Expr} {b : BitF}
     {r1 R : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv (qoff dm b.off r1))
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     (hv : QN dm ctx env ve b.kind (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
     QR dm ctx env (.comma (stashExpr core b.kind ve) (afterPre (placeExpr (some c) lv)
@@ -5607,7 +5604,7 @@ theorem QR.bfStoreP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp :
       (.int (bitKind dm b.kind b.width)) (qbfStoreP dm b ps pp r1 R) := by
   refine (QR.stash hs hc hsc hv fun fr => QR.place hc hp hl
     (K := fun r => qbfStore dm (atPlace b) ps r (qstashed dm ps b.kind {})) (fun q hq =>
-      QR.bfStoreQ (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hk hw0 hwk hsw hj
+      QR.bfStoreQ (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
         (fun _ _ _ _ h => qstashed_mem h) (QN.stashed hs hc hsc b.kind)) fr).mono ?_
   · intro m _ v m' fp h
     unfold qbfStoreP at h
@@ -5620,8 +5617,8 @@ theorem QR.bfUpdP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : P
     (hp : (env.lookup c <|> ctx.globals.lookup c) = some pp)
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {lv re : Expr} {b : BitF}
     {r1 R2 : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv (qoff dm b.off r1))
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {aop : DataModel.ArithOp} {kr : IntKind} (hr : QN dm ctx env re kr R2) :
     QR dm ctx env (.comma (stashExpr core kr re) (afterPre (placeExpr (some c) lv)
@@ -5632,9 +5629,9 @@ theorem QR.bfUpdP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : P
   QR.stash hs hc hsc hr fun fr => QR.place hc hp hl
     (K := fun r => qbfStore dm (atPlace b) ps r (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm (atPlace b) r)
       (qstashed dm ps kr fr))) (fun q hq =>
-      QR.bfUpdIn (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hk hw0 hwk hsw hj
+      QR.bfUpdIn (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
         (fun _ _ _ _ h => qbfGet_mem (placed_quiet pp q) h)
-        (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hk hw0 hwk hsw hj)
+        (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hw0 hwk hsw hj)
         (fun _ _ _ _ h => qbfGet_int h) fr) fr
 
 /-- `QR.bfStoreP` with the structure determined first (`qbfStoreL`). -/
@@ -5642,15 +5639,15 @@ theorem QR.bfStoreL (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp :
     (hp : (env.lookup c <|> ctx.globals.lookup c) = some pp)
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {lv ve : Expr} {b : BitF}
     {r1 R : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv (qoff dm b.off r1))
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     (hv : QN dm ctx env ve b.kind (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt)))) :
     QR dm ctx env (afterPre (placeExpr (some c) lv) (.comma (stashExpr core b.kind ve)
         (bfStoreExpr dm (bfVia (some c) lv) core (stashedEV core b.kind).e b.bit b.width b.kind)))
       (.int (bitKind dm b.kind b.width)) (qbfStoreL dm b ps pp r1 R) :=
   QR.placeL hs hc hp hsc hl hv (K := fun _ r => qbfStore dm (atPlace b) ps r (qstashed dm ps b.kind {}))
-    fun q _ hq => QR.bfStoreQ (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hk hw0 hwk hsw hj
+    fun q _ hq => QR.bfStoreQ (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
       (fun _ _ _ _ h => qstashed_mem h) (QN.stashed hs hc hsc b.kind)
 
 /-- `QR.bfUpdP` with the structure determined first (`qbfUpdL`). -/
@@ -5658,8 +5655,8 @@ theorem QR.bfUpdL (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : P
     (hp : (env.lookup c <|> ctx.globals.lookup c) = some pp)
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {lv re : Expr} {b : BitF}
     {r1 R2 : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv (qoff dm b.off r1))
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {aop : DataModel.ArithOp} {kr : IntKind} (hr : QN dm ctx env re kr R2) :
     QR dm ctx env (afterPre (placeExpr (some c) lv) (.comma (stashExpr core kr re)
@@ -5675,9 +5672,9 @@ theorem QR.bfUpdL (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : P
       exact hr m hm _ m' fp hu)
     (K := fun fr r => qbfStore dm (atPlace b) ps r (qbfUpd dm aop (bfKind dm b.kind b.width) kr
       (qbfGet dm (atPlace b) r) (qstashed dm ps kr fr))) fun q fr hq =>
-      QR.bfUpdIn (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hk hw0 hwk hsw hj
+      QR.bfUpdIn (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
         (fun _ _ _ _ h => qbfGet_mem (placed_quiet pp q) h)
-        (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hk hw0 hwk hsw hj)
+        (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hw0 hwk hsw hj)
         (fun _ _ _ _ h => qbfGet_int h) fr
 
 /-- The value of a bit-field of a structure that an expression with side effects
@@ -5685,13 +5682,13 @@ designates (`qbfGetP`, `Elab.rval`). -/
 theorem QR.bfGetP (hs : PSane dm) (hc : ctx.dm = dm) {c : Ident} {pp : Pointer}
     (hp : (env.lookup c <|> ctx.globals.lookup c) = some pp) {lv : Expr} {b : BitF}
     {r1 : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv (qoff dm b.off r1))
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm)) :
     QR dm ctx env (afterPre (placeExpr (some c) lv) (bitRV dm (bfVia (some c) lv) b).e)
       (.int (bitKind dm b.kind b.width)) (qbfGetP dm b pp r1) := by
   refine (QR.place hc hp hl (K := fun r => qbfGet dm (atPlace b) r) (fun q hq =>
-    QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hk hw0 hwk hsw hj) {}).mono
+    QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hw0 hwk hsw hj) {}).mono
       fun m _ v m' fp h => ?_
   unfold qbfGetP at h
   obtain ⟨⟨p, m1, fl⟩, h1, h⟩ := qbind_ok.1 h
@@ -5711,17 +5708,17 @@ theorem QR.bfPostP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : 
     (hp : (env.lookup c <|> ctx.globals.lookup c) = some pp)
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {lv : Expr} {b : BitF}
     {r1 : Mem → Except Err (SV × Mem × BFoot)} (hl : QL dm ctx env lv (qoff dm b.off r1))
-    (hk : bfType b.kind = true) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {aop : DataModel.ArithOp} (haop : aop.isShift = false) :
     QR dm ctx env (afterPre (placeExpr (some c) lv) (bfPostExpr dm (bfVia (some c) lv) core b
         (Elab.toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int))))
       (.int (bitKind dm b.kind b.width)) (qbfPostP dm b ps pp aop r1) :=
   QR.place hc hp hl (K := fun r => qbfPost dm (atPlace b) ps aop r (qbfGet dm (atPlace b) r)) (fun q hq =>
-    QR.bfPost (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hk hw0 hwk hsw hj haop
+    QR.bfPost (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj haop
       (fun _ _ _ _ h => qbfGet_mem (placed_quiet pp q) h)
-      (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hk hw0 hwk hsw hj)) {}
+      (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hw0 hwk hsw hj)) {}
 
 /-- What the elaborator gives for a bit-field of the fragment, which the
 surface semantics reads (§6.3.2.1p2, `bfMem`): an lvalue with its bits,
