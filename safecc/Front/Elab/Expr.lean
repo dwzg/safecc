@@ -596,7 +596,12 @@ def elabCounted : Nat → List Ast.Expr → List CType → List (Nat × Nat) →
             | .load (.int k') (.var c') => k' == kn && c' == cn
             | _ => false
           if !same then out := out.set! j (toKind kc (← guardCount cn kn false cnt))
-      | _, _, _ => pure ()
+      | _, _, _ =>
+        -- a constant, for a pointer the check of the profile finds the number for
+        if let some c ← intConstOf cnt then
+          if s.dm.inRange kc c then out := out.set! j (.intConst kc c)
+    for i in (counts.map (·.1)).eraseDups do
+      if let some e := out[i]? then out := out.set! i (← constTail e)
     return out.toList
 
 /-- An expression (§6.5), before lvalue conversion. -/
@@ -868,7 +873,8 @@ def elabExpr : Nat → Ast.Expr → E EV
         | _ => none
       if (root v.e).any (← get).registers.contains then
         err "the operand of & designates an object that is declared with register (C17 6.5.3.2p1)"
-      return { e := .addrOf v.e, t := .pointer { const := v.const, volatile := v.volatile } v.t }
+      return { e := .addrOf (if profile% (← get) then onePast dm v.e else v.e),
+               t := .pointer { const := v.const, volatile := v.volatile } v.t }
     | .unary "*" e => derefEV (← rval (← elabExpr n e))
     | .unary "!" e =>
       let v ← rval (← elabExpr n e)

@@ -92,19 +92,25 @@ theorem holdsG_check1 {dm : DataModel} {tenv : TypeEnv} {m : Mem} {T : CType} {b
   have h1 : ¬ (a.base + a.size < a.base + o + dm.sizeOf k) := by omega
   simp [Mem.check, ha, hlv, hk, h1, Nat.mod_one]
 
-/-- The pointer to element `i` of an array that is a subobject of an
-aggregate (§6.5.6p8, §6.5.2.1p2). -/
-theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+/-- The pointer to an element of an array that is a subobject of an aggregate,
+or one past its last element (§6.5.6p8): it is the value of a pointer, since
+the aggregate ends below the end of the address range. -/
+theorem ptrAddVal_past {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
     {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o n s al : Nat} {te : CType}
     (hs : Sub ctx.dm ctx.tenv T o (.array te n))
-    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i < n) (k' : IntKind) :
+    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i ≤ n) (k' : IntKind) :
     ptrAddVal ctx te ⟨p.prov, p.addr + o⟩ (.int k' (i : Int)) m =
       .ok (.ptr ⟨p.prov, p.addr + (o + i * s)⟩, m) := by
   have hw := h.wf
   obtain ⟨a, S, A, ha, rfl, hl, hk, -, -, hS, hsize, -, -, -, -⟩ := h
-  obtain ⟨-, s', a', hs', hle, -, -⟩ := (Sub.elem hs hsz hi).bounds hw hS
-  rw [hsz] at hs'
-  cases hs'
+  obtain ⟨-, s', a', hs', hle, -, -⟩ := hs.bounds hw hS
+  have hle' : o + i * s ≤ S := by
+    simp only [sizeAlign, hsz] at hs'
+    split at hs'
+    · cases hs'
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hs'
+      have := Nat.mul_le_mul_right s hi
+      omega
   have ho : m.objectOf ⟨.alloc id, a.base + o⟩ = .ok (id, a) := by
     simp [Mem.objectOf, ha, hl, hk]
   have e : (((a.base + o : Nat) : Int) + (i : Int) * (s : Int)).toNat = a.base + (o + i * s) := by
@@ -118,6 +124,16 @@ theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id :
     simp only [Mem.ptrAdd, ho, bind, Except.bind, h0, h1, ↓reduceIte, e, pure, Except.pure]
   simp [ptrAddVal, asInt, sizeAlignOf, hsz, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+/-- The pointer to element `i` of an array that is a subobject of an
+aggregate (§6.5.6p8, §6.5.2.1p2). -/
+theorem ptrAddVal_sub {m : Mem} {T : CType} {b : Nat → Bool} {ro : Bool} {id : AllocId}
+    {p : Pointer} (h : HoldsG ctx.dm ctx.tenv m T b ro id p) {o n s al : Nat} {te : CType}
+    (hs : Sub ctx.dm ctx.tenv T o (.array te n))
+    (hsz : sizeAlign ctx.dm ctx.tenv te = some (s, al)) {i : Nat} (hi : i < n) (k' : IntKind) :
+    ptrAddVal ctx te ⟨p.prov, p.addr + o⟩ (.int k' (i : Int)) m =
+      .ok (.ptr ⟨p.prov, p.addr + (o + i * s)⟩, m) :=
+  ptrAddVal_past h hs hsz (Nat.le_of_lt hi) k'
 
 /-- The pointer to a member of a structure or a union that is a subobject of an
 aggregate (§6.5.2.3p3): it is the value of a pointer, since the aggregate
@@ -192,7 +208,7 @@ theorem holdsG_setLeaf {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.s
   cases ha0
   obtain ⟨b1, -, -⟩ := hl.bounds hw hS
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, Upd.set ha _⟩
+  refine ⟨?_, Upd.set ha _ (Mem.writeAt_length _ _ _ (by omega))⟩
   refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
@@ -390,7 +406,7 @@ theorem uninitAt_agg {m : Mem} {T : CType} {b : Nat → Bool} {id : AllocId} {p 
         { m with allocs := m.allocs.set id { a with bytes := staleBytes T S } } :=
     ⟨⟨_, S, A, List.getElem?_set_self hid, rfl, hl, hk, fun _ => hro, hok, hS, hs,
         hsl, hal, hlim, nofun⟩,
-      Upd.set ha _⟩
+      Upd.set ha _ (hsl.trans hbl.symm)⟩
   refine ⟨_, ?_, key.1, key.2⟩
   simp [uninitAt, sizeAlignOf, hS, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
@@ -613,7 +629,7 @@ theorem storeVal_ptr {m : Mem} {id : AllocId} {p qv : Pointer} (q : Quals) (U : 
   refine ⟨{ m with allocs := m.allocs.set id { a with bytes := bs } }, ?_,
     ⟨{ a with bytes := bs }, by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
     ⟨{ a with bytes := bs }, by simp [hid], hbse, hlt⟩,
-    Upd.set ha bs⟩
+    Upd.set ha bs (hbs.trans hbl.symm)⟩
   simp [storeVal, sizeAlignOf, sizeAlign, ← hbse, hst, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
@@ -636,7 +652,7 @@ theorem uninitAt_ptr {m : Mem} {id : AllocId} {p : Pointer} (q : Quals) (U : CTy
     rfl
   refine ⟨_, ?_, ⟨{ a with bytes := staleBytes (.pointer q U) ctx.dm.sizeofPointer },
     by simp [hid], rfl, hl, hk, hro, hs, hbs, hal⟩,
-    Upd.set ha (staleBytes (.pointer q U) ctx.dm.sizeofPointer)⟩
+    Upd.set ha _ (hbs.trans hbl.symm)⟩
   simp [uninitAt, sizeAlignOf, sizeAlign, hst, liftUB, bind, StateT.bind, Except.bind,
     get, getThe, MonadStateOf.get, StateT.get, set, StateT.set, pure, StateT.pure, Except.pure]
 
@@ -828,7 +844,7 @@ theorem holdsG_setSub {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.si
   obtain ⟨hwU, s', al', hU', hle, -, -⟩ := hs.bounds hw hS
   have hss : s = s' := congrArg Prod.fst (Option.some.inj (hU.symm.trans hU'))
   have hid : id < m.allocs.length := (List.getElem?_eq_some_iff.1 ha).1
-  refine ⟨?_, Upd.set ha _⟩
+  refine ⟨?_, Upd.set ha _ (Mem.writeAt_length _ _ _ (by omega))⟩
   refine ⟨{ a with bytes := Mem.writeAt a.bytes o bs }, S, A, by simp [hid], rfl, hlv, hk, hro, hok,
     hS, hsize, ?_, hal, hlim, fun j kj hlj hb => ?_⟩
   · show (Mem.writeAt a.bytes o bs).length = _
@@ -1314,9 +1330,7 @@ theorem frozen_load (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {Γ : Scope} {
     cases h
   obtain ⟨⟨-, hh⟩, hx⟩ := (Slot.obj_iffx hnp).1 h2
   obtain ⟨a, ha, hd⟩ := hx.1 hfz
-  have hname : w.name = c := by
-    have := List.find?_some hf
-    simpa using this
+  have hname : w.name = c := Scope.find_name hf
   rw [hname] at hd
   have hty : w.ty = .int w.kind := by simp only [Var.ty, hagg]
   rw [hty] at hh

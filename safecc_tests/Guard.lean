@@ -57,13 +57,31 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard rel "static double g; int main(void) { double a[2] = {1.5, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; return (int)a[0]; }" == "sure"
 #guard rel "static float f(const float *p) { return *p + 1; } int main(void) { float x = 2.5f; unsigned long u = (unsigned long)f(&x); return (int)u; }" == "sure"
 
--- other temporaries: a member of a structure value, a bit-field through a pointer
+-- another temporary: a member of a structure value
 #guard both "no" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
 
-#guard both "no" "struct s { unsigned a : 3; int b; }; static void f(struct s *p) { p->a = 1; } int main(void) { struct s x = {0}; f(&x); return (int)x.a; }"
+-- a bit-field through a pointer or a subscript: both programs keep its address
+#guard both "sure" "struct s { unsigned a : 3; int b; }; static void f(struct s *p) { p->a = 1; p->a |= 2; p->a++; } int main(void) { struct s x = {0}; f(&x); return (int)x.a; }"
+#guard both "sure" "struct s { unsigned a : 9; int b; }; int main(void) { struct s x[3] = {{0}}; int i = 1; x[i].a = 300; x[x[i].b].a = x[i].a--; return (int)x[0].a; }"
+#guard both "sure" "struct s { unsigned a : 9; int n; }; static struct s x[3]; int main(void) { int t[2] = {1, 2}; x[t[0]].n = 2; x[x[1].n].a += 7; x[t[1]].a = x[0].a = 1; return (int)x[2].a; }"
+-- the lvalue with a side effect, and a floating operand: the address too
+#guard both "sure" "struct s { unsigned a : 9; int b; }; static struct s x[3]; int main(void) { int i = 0; x[i++].a = 3; x[i--].a |= 1; x[i].a *= 1.5; return (int)x[0].a; }"
+#guard both "sure" "struct s { unsigned a : 9; int b; }; static void f(struct s *p) { p->a += 1.5; p->a--; } int main(void) { struct s x = {1, 2}; f(&x); return (int)x.a; }"
+-- `x++` on a floating object, and one found with a side effect
+#guard both "sure" "int main(void) { double x = 1; float y[2] = {1, 2}; int i = 0; x++; y[i]--; y[i++] += x--; y[1] *= y[0]--; return i + (int)y[1]; }"
+#guard both "sure" "static void f(double *p) { double a[2] = {1, 2}; int k = 1; a[k--]++; a[k++] -= *p; } int main(void) { double x = 1; f(&x); return (int)x; }"
+-- a count that is a constant expression, and elements from one on
+#guard both "checked" "static int f(const int *__counted_by(n) p, int n) { return n ? p[0] : 0; } int main(void) { int a[4] = {1, 2}; return f(a, sizeof a / sizeof *a) + f(a, 4 - 1) + f(a + 4, 0) + f(&a[1], 3); }"
+#guard both "sure" "static int a[4]; int main(void) { return a[sizeof a / sizeof *a - 1] + a[1 << 1]; }"
+-- a count of a character type that is an object, which could carry a byte
+#guard both "no" "static int f(const int *__counted_by(n) p, unsigned char n) { return n ? p[0] : 0; } int main(void) { int a[4] = {1, 2}; unsigned char c = 3; return f(a, c); }"
 -- a bit-field of a declared object, and one that is read
 #guard both "sure" "struct s { unsigned a : 3; int b; }; int main(void) { struct s x = {0}; x.a = 1; x.a++; return (int)x.a; }"
-#guard both "checked" "struct s { unsigned a : 3; int b; }; static unsigned f(const struct s *p) { return p->a; } int main(void) { struct s x = {1, 2}; return (int)f(&x); }"
+#guard both "sure" "struct s { unsigned a : 3; int b; }; static unsigned f(const struct s *p) { return p->a; } int main(void) { struct s x = {1, 2}; return (int)f(&x); }"
+
+-- a bit-field in an array that a pointer to a structure leads to: the index of a
+-- part of an object is not sure
+#guard both "checked" "struct s { unsigned a : 9; }; struct t { struct s in[3]; }; static void f(struct t *p, int i) { p->in[i].a = 1; } int main(void) { struct t x = {{{0}}}; f(&x, 1); return 0; }"
 
 -- in the profile, all of these
 #guard SafeTests.prof "int main(void) { int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; int i = 3; return m[0][i]; }" == "in"
@@ -81,6 +99,36 @@ def plain (src : String) : Program := match SafeTests.core src Target.rv64 false
 #guard !Guard.relProgram true DataModel.lp64 (plain "static int f(void) { return 1; } int main(void) { return f(); }") (plain "static int g(void) { return 1; } int main(void) { return g(); }")
 -- and a program without checks is itself
 #guard Guard.relProgram false DataModel.lp64 (plain "int x = 1; int main(void) { return x; }") (plain "int x = 1; int main(void) { return x; }")
+
+/-! ## An address that is kept and not used
+
+A check on the pointer in `(.place = &p->a, e)` is sure only if `e` has to read
+or write through `.place` first (`usesPl`): otherwise the program without
+checks goes on. -/
+
+/-- The modes of `(.place = &p->a, e)` with and without the check of `p`. -/
+def kept (e : Expr) (Γ : Guard.Scope := [(".place", .pointer {} .void), ("p", .pointer {} (.int .int))]) :
+    Bool :=
+  let pt : CType := .pointer {} (.int .int)
+  let set (p : Expr) : Expr := .comma (.assign pt (.var ".place") (.addrOf (.deref p))) e
+  (Guard.relE false DataModel.lp64 [] Γ (set (Guard.checkedPtr {} (.int .int) pt "p")) (set (.load pt (.var "p")))).rv
+
+def star : Expr := .deref (.load (.pointer {} (.int .int)) (.var ".place"))
+def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (.int .int) (.int .ullong) e)
+
+#guard kept (.load (.int .int) star)
+#guard kept (.comma (.assign (.int .int) star (.intConst .int 1)) (.intConst .int 1))
+#guard kept (.comma (keepV (.intConst .int 1)) (.assign (.int .int) star (.intConst .int 1)))
+#guard kept (.comma (keepV (.load (.int .int) star)) (.intConst .int 1))
+#guard !kept (.intConst .int 1)
+-- another object may be the one that keeps the address, for all the rule knows
+#guard !kept (.comma (.assign (.int .int) (.var "x") (.intConst .int 1)) (.load (.int .int) star))
+#guard !kept (.comma (.assign (.pointer {} (.int .int)) (.var ".place") (.nullPtr (.int .int))) (.load (.int .int) star))
+-- one operand of `&&` is not always evaluated (C17 6.5.13p4)
+#guard !kept (.logAnd (.intConst .int 0) (.load (.int .int) star))
+-- not without the object, or with one of another type
+#guard !kept (.load (.int .int) star) []
+#guard !kept (.load (.int .int) star) [(".place", .int .int)]
 
 /-! ## In the kernel
 

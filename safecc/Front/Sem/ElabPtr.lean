@@ -2660,7 +2660,8 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
       simp only [StateT.get, StateT.bind, bind, pure, Except.bind, Except.pure] at he
       split at he
       · exact absurd he err_bind_ok
-      simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
+      simp only [StateT.get, StateT.bind, bind, StateT.pure, pure, Except.bind, Except.pure,
+        (ha.keep k1).guard, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
       refine ⟨k1, rfl, rfl, rfl, by simp [t1, q1, vol1, pty_vol e hpe], (REv.addrOf ev1).mono fun m _ w hw => ?_⟩
       simpa [ev] using hw

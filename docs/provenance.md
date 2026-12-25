@@ -1024,6 +1024,14 @@ as a test, and no code was taken from gcc or its libraries.
   `subAt`) and its proof (`subAt_sub`, `Var.unptr`, `PtrsAt`,
   `Vars.lookup_inj`, `Vars.unptr_up`, `startup_good`) are this project's
   own; no paper and no other compiler or verifier was consulted.
+  Stages 33 and 34 (the elaborator's object for an address, and arrays passed
+  from an element on) are from C17 §6.5.16p3, §6.5.16.2p3 and §6.5.2.4p2 (one
+  evaluation of the left operand), §6.5p2 and §6.5p3 (sequencing), §6.5.3.2p3,
+  §6.3.2.1p3 and §6.5.6p8 (one past the last element) and §6.6p6. The rules
+  (`Var.adr`, `Adr`, `quietOf`, `unplace`, `tailPlace`) and their proofs
+  (`adrTy`, `AdrSlot`, `Typing.hold`, `AdrOf`, `sound_adr`, `quietOK_of`,
+  `sound_tail`) are this project's own; no paper and no other compiler or
+  verifier was consulted.
 - **Added:** 2026-12-13.
 
 ## The Sail bridge (`bridge/`, `scripts/sail-model.sh`, `scripts/sail-generate.sh`)
