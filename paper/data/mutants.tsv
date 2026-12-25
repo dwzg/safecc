@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ 8738f9f	2026-12-25
+#@ 6dfb4b3	2026-12-25
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -87,3 +87,9 @@ spec-pp-around	spec	caught	safecc/Front/PP/Sound.lean:around_length	10	goals	goa
 spec-pp-ucn	spec	caught	safecc/Front/PP/Ops.lean:hasUcn_iff	6	goals	goals: safecc_tests/Macros.lean:490	37	-
 spec-pp-literal	spec	caught	safecc/Front/PP/Unique.lean:subst_tok_inv	8	goals	goals: safecc_tests/Macros.lean:518	87	-
 spec-pp-count	spec	caught	safecc/Front/PP/Args.lean:match_sound	5	goals	goals: safecc_tests/Macros.lean:381	31	-
+spec-if-constant	spec	survived	-	1713	goals,run	goals: safecc_tests/Directives.lean:102	1251	-
+spec-if-common	spec	survived	-	1171	goals,unit,run,random	goals: safecc_tests/Directives.lean:104	1008	-
+spec-if-and	spec	caught	safecc/Front/PP/IfVal.lean:val_ty	5	goals	goals: safecc_tests/Directives.lean:191	27	-
+spec-if-defined	spec	caught	safecc/Front/PP/If.lean:controls_iff	11	goals	goals: safecc_tests/Directives.lean:149	30	-
+spec-line-splice	spec	caught	safecc/Front/PP/Lines.lean:splice2_cons	23	goals,unit,run	goals: safecc_tests/Directives.lean:226	1241	-
+spec-line-next	spec	caught	safecc/Front/PP/Lines.lean:toLines_sound	23	goals,unit,run	goals: safecc_tests/Directives.lean:226	1549	-
