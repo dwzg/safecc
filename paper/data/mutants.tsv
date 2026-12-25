@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ 55c2c44	2026-12-25
+#@ 8738f9f	2026-12-25
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -80,3 +80,10 @@ spec-enum-next	spec	caught	safecc/Front/Sem/ElabEnum.lean:elabEnumerators_inv	32
 spec-pack-address	spec	survived	-	1553	run,surface	run: source FAIL tests/Run/ub/pack_all.c: the interpreter reports no undefined behaviour (exit 18)	2196	-
 spec-hoist-type	spec	survived	-	870	unit,run	unit: safecc_tests/Elab.lean:309	2244	-
 spec-proto-tag	spec	survived	-	892	run	run: source FAIL tests/Run/reject/rewrite_tag_elements.c: safecc does not reject it (exit 0)	699	-
+spec-pp-fixed	spec	caught	safecc/Front/PP/Unique.lean:repl_tok_inv	23	goals,run,random	goals: safecc_tests/Macros.lean:111	1258	-
+spec-pp-quote	spec	survived	-	1577	goals,run,random	goals: safecc_tests/Macros.lean:136	1034	-
+spec-pp-digraph	spec	survived	-	1213	goals,run,random	goals: safecc_tests/Macros.lean:198	211	-
+spec-pp-around	spec	caught	safecc/Front/PP/Sound.lean:around_length	10	goals	goals: safecc_tests/Macros.lean:303	31	-
+spec-pp-ucn	spec	caught	safecc/Front/PP/Ops.lean:hasUcn_iff	6	goals	goals: safecc_tests/Macros.lean:490	37	-
+spec-pp-literal	spec	caught	safecc/Front/PP/Unique.lean:subst_tok_inv	8	goals	goals: safecc_tests/Macros.lean:518	87	-
+spec-pp-count	spec	caught	safecc/Front/PP/Args.lean:match_sound	5	goals	goals: safecc_tests/Macros.lean:381	31	-
