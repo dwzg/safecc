@@ -716,7 +716,7 @@ def wideDecls (tu : TransUnit) : TransUnit :=
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, some of them
-written in another way (`hoistUnit`, `storeUnit`, `packUnit`,
+written in another way (`threadUnit`, `hoistUnit`, `storeUnit`, `packUnit`,
 `protoUnit`), after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`), the objects
@@ -726,19 +726,20 @@ blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`) and of the objects for addresses and for a `long double`,
 if it needs them (`placeDecls`, `wideDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit tu)))))))))
+  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit (threadUnit tu))))))))))
 
 /-! ## Units that the rewritings leave as they are -/
 
-/-- Whether a unit has none of the constructs that `hoistUnit`, `storeUnit`,
-`packUnit`, `protoUnit` and `statUnit` write in another way: no declaration with
+/-- Whether a unit has none of the constructs that `threadUnit`, `hoistUnit`,
+`storeUnit`, `packUnit`, `protoUnit` and `statUnit` write in another way: no
+`_Thread_local`, no declaration with
 linkage in a block, no `register` or `auto` in a function, no type that a
 function defines in a typedef, no function that is declared with `extern`, none
 that is defined with more than eight parameters, no prototype with a parameter
 that takes more than pointer declarators or one array declarator, and no
 compound literal at file scope. -/
 def plainUnit (tu : TransUnit) : Bool :=
-  (unitLinks tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
+  !threadAny tu && (unitLinks tu).isEmpty && !storeAny tu && (manyParams tu).isEmpty && !tu.any ExtDecl.richPar && !litAny tu
 
 theorem funcExt_fn (l : Nat) (ss : List Spec) (d : Declarator) (kr : List Decl) (body : List BlockItem) :
     ∃ b, funcExt (.fn l ss d kr body) = .fn l ss d kr b := by
@@ -779,7 +780,7 @@ depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
 theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
     unitDecls tu = strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu)))) := by
   simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  obtain ⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
   have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by
     rw [← List.isEmpty_iff, manyParams_any, funcUnit_any, fwdUnit_any, ← manyParams_any, h3]; rfl
     · intro l u x; rfl
@@ -809,6 +810,6 @@ theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
       | fn l ss d kr body =>
         obtain ⟨b, hb⟩ := funcExt_fn l ss d kr body
         rw [hb]
-  rw [unitDecls, hoistUnit_same h1, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
+  rw [unitDecls, threadUnit_same h0, hoistUnit_same h1, storeUnit_same h2, packUnit_same e3, protoUnit_same e4, statUnit_same e5]
 
 end safecc.Front.Ast

@@ -20,6 +20,7 @@ has none of the constructs is its own rewriting (`hoistUnit_same`,
 `storeUnit_same`, `packUnit_same`, `protoUnit_same`, and all of them together,
 `unitDecls_plain`), so the meaning of such a unit does not depend on them.
 
+* `threadUnit`: `_Thread_local` (§6.7.1, §6.2.4p4).
 * `hoistUnit`: declarations with linkage in a block (§6.2.2p4, p5).
 * `storeUnit`: storage-class specifiers that say nothing (§6.7.1), and types
   that a typedef in a block defines (§6.7.8).
@@ -168,6 +169,121 @@ def ExtDecl.mapE (f : Expr → Expr) : ExtDecl → ExtDecl
   | .fn l ss d kr body => .fn l (Spec.mapL f ss) (d.mapE f) (kr.map (·.mapE f)) (BlockItem.mapL f body)
   | .decl l d => .decl l (d.mapE f)
 
+/-! ## Objects of thread storage duration
+
+An object that is declared with `_Thread_local` has thread storage duration: each
+thread has its own, whose lifetime is the execution of the thread (§6.2.4p4). A
+program of safecc has the one thread that runs `main`, so such an object is one
+of static storage duration (§6.2.4p3), and the declarations say the same without
+the specifier. All that is left are constraints, which hold of the unit if
+`threadUnit` drops it:
+* it stands alone or with `static` or `extern`, in a block with one of these, in
+  the declaration of an object, no parameter (§6.7.1p2 to p4, §6.7.6.3p2);
+* all declarations of an object with linkage have it (§6.7.1p3; for those of other
+  units see `threadMixed`);
+* the address of such an object is no address constant (§6.6p9), so no
+  initializer of an object with static or thread storage duration names it
+  (§6.7.9p4).
+The elaborator checks them where a unit stays as it is. -/
+
+/-- Whether declaration specifiers have `_Thread_local` (§6.7.1). -/
+def threadSpecs (ss : List Spec) : Bool := ss.any fun
+  | .storage k => k == "_Thread_local"
+  | _ => false
+
+/-- The storage-class specifiers other than `_Thread_local`, and whether that is
+there once. -/
+def threadRest (ss : List Spec) : List String × Bool :=
+  let st := ss.filterMap fun
+    | .storage k => some k
+    | _ => none
+  (st.filter (· != "_Thread_local"), st.count "_Thread_local" == 1)
+
+/-- The identifier of a declaration with `_Thread_local`, at file scope if `file`,
+that meets the constraints on it alone (§6.7.1p2, p3), but that it is of an
+object. -/
+def threadDecl (file : Bool) : Decl → Option String
+  | .decl ss [⟨d, _⟩] =>
+    let (st, once) := threadRest ss
+    if once && (st == ["static"] || st == ["extern"] || file && st.isEmpty) then d.name? else none
+  | _ => none
+
+/-- The declaration without `_Thread_local`, if it is one of `threadDecl`. -/
+def Decl.dropThread (file : Bool) (d : Decl) : Decl :=
+  match threadDecl file d, d with
+  | some _, .decl ss ds => .decl (ss.filter fun
+      | .storage k => k != "_Thread_local"
+      | _ => true) ds
+  | _, _ => d
+
+mutual
+/-- `f` on the declarations in the blocks of a statement, but for that of a `for`
+statement. -/
+def Stmt.mapD (f : Decl → Decl) : Stmt → Stmt
+  | .labeled l s => .labeled l (s.mapD f)
+  | .case e s => .case e (s.mapD f)
+  | .default s => .default (s.mapD f)
+  | .compound items => .compound (BlockItem.mapD f items)
+  | .ifThen c t => .ifThen c (t.mapD f)
+  | .ifElse c t e => .ifElse c (t.mapD f) (e.mapD f)
+  | .switch c s => .switch c (s.mapD f)
+  | .while c s => .while c (s.mapD f)
+  | .doWhile s c => .doWhile (s.mapD f) c
+  | .for i c st s => .for i c st (s.mapD f)
+  | .forDecl d c st s => .forDecl d c st (s.mapD f)
+  | s => s
+
+def BlockItem.mapD (f : Decl → Decl) : List BlockItem → List BlockItem
+  | [] => []
+  | .decl l d :: is => .decl l (f d) :: BlockItem.mapD f is
+  | .stmt l s :: is => .stmt l (s.mapD f) :: BlockItem.mapD f is
+end
+
+mutual
+/-- The declarations in the blocks of a statement, but for that of a `for`
+statement. -/
+def Stmt.blockDecls : Stmt → List Decl
+  | .labeled _ s | .case _ s | .default s | .ifThen _ s | .switch _ s | .while _ s | .doWhile s _
+  | .for _ _ _ s | .forDecl _ _ _ s => s.blockDecls
+  | .ifElse _ t e => t.blockDecls ++ e.blockDecls
+  | .compound items => BlockItem.blockDecls items
+  | .expr _ | .goto _ | .continue | .break | .return _ => []
+
+def BlockItem.blockDecls : List BlockItem → List Decl
+  | [] => []
+  | .decl _ d :: is => d :: BlockItem.blockDecls is
+  | .stmt _ s :: is => s.blockDecls ++ BlockItem.blockDecls is
+end
+
+/-- The declarations of an external declaration: itself, with `true`, or those in
+the blocks of the function. -/
+def ExtDecl.allDecls : ExtDecl → List (Bool × Decl)
+  | .fn _ _ _ _ body => (BlockItem.blockDecls body).map (false, ·)
+  | .decl _ d => [(true, d)]
+
+/-- Whether the declaration, at file scope if `file`, is one of an identifier that
+may have linkage and be an object (§6.2.2p3 to p6), with or without
+`_Thread_local`, and of which. -/
+def linkedObj (file : Bool) : Decl → Option String
+  | .decl ss [⟨d, _⟩] =>
+    let st := (threadRest ss).1
+    if file && !st.contains "typedef" || st.contains "extern" then d.name? else none
+  | _ => none
+
+/-- Whether the initializer of the declaration, at file scope if `file`, is that
+of an object with static or thread storage duration and names one of `xs`, but for
+the operands of `sizeof`, which are not evaluated (§6.5.3.4p2). -/
+def initNames (xs : List String) (file : Bool) : Decl → Bool
+  | .decl ss [⟨_, some i⟩] =>
+    (file || ss.any fun
+      | .storage k => k == "static"
+      | _ => false) &&
+    let t := (i.mapE fun
+      | .sizeofE _ => .const (.int 1 .int)
+      | e => e).tree
+    xs.any fun x => namesTree x treeFuel t
+  | _ => false
+
 /-! ## Declarations with linkage in a block
 
 A function that is declared in a block, and an object that is declared there
@@ -178,11 +294,10 @@ the identifier means nothing else there, as `hoistUnit` puts it.
 * The function declares neither the identifier nor one that the declaration
   names as anything else (`redeclares`, §6.2.1p4).
 * The larger scope makes no use of the identifier valid that has no declaration
-  of it in scope: where it is not declared at file scope before, the
-  declaration is one of the outermost block, nothing before it in the function
-  names the identifier, and the first external declaration after the function
-  that does declares it, but for functions with such a declaration of their
-  own. -/
+  of it in scope: where it is not declared at file scope before, everything in
+  the function that names it is in the scope of such a declaration, and the first
+  external declaration after the function that does declares it, but for functions
+  with such declarations of their own. -/
 
 /-- Whether a declaration in a block declares an identifier with linkage
 (§6.2.2p4, p5): an object with `extern`, or a function without a storage-class
@@ -284,15 +399,35 @@ def ExtDecl.typeText : ExtDecl → Option String
   | .fn _ ss d [] _ | .decl _ (.decl ss [⟨d, _⟩]) => some (Ast.typeText ss d)
   | _ => none
 
-/-- Whether nothing in a function with the specifiers and parameters `ps` and
-the body `body` names `x` before a declaration in its outermost block that
-declares it with linkage. -/
-def linkFirst (x : String) (ps : List Tree) (body : List BlockItem) : Bool :=
-  match body.findIdx? (fun it => match it with
-      | .decl _ d => linkDecl d == some x
-      | .stmt .. => false) with
-  | some i => !(ps ++ BlockItem.trees (body.take i)).any (namesTree x treeFuel)
-  | none => false
+mutual
+/-- The statement without what is in the scope of a declaration of `x` with
+linkage in one of its blocks: from the declaration to the end of the block
+(§6.2.1p4, p7). -/
+def Stmt.beyond (x : String) : Stmt → Stmt
+  | .labeled l s => .labeled l (s.beyond x)
+  | .case e s => .case e (s.beyond x)
+  | .default s => .default (s.beyond x)
+  | .compound items => .compound (BlockItem.beyond x items)
+  | .ifThen c t => .ifThen c (t.beyond x)
+  | .ifElse c t e => .ifElse c (t.beyond x) (e.beyond x)
+  | .switch c s => .switch c (s.beyond x)
+  | .while c s => .while c (s.beyond x)
+  | .doWhile s c => .doWhile (s.beyond x) c
+  | .for i c st s => .for i c st (s.beyond x)
+  | .forDecl d c st s => .forDecl d c st (s.beyond x)
+  | s => s
+
+def BlockItem.beyond (x : String) : List BlockItem → List BlockItem
+  | [] => []
+  | .decl l d :: is => if linkDecl d == some x then [] else .decl l d :: BlockItem.beyond x is
+  | .stmt l s :: is => .stmt l (s.beyond x) :: BlockItem.beyond x is
+end
+
+/-- Whether all that names `x` in a function with the specifiers and parameters
+`ps` and the body `body` is in the scope of a declaration of it with linkage in a
+block (`BlockItem.beyond`). -/
+def linkScope (x : String) (ps : List Tree) (body : List BlockItem) : Bool :=
+  !(ps ++ BlockItem.trees (BlockItem.beyond x body)).any (namesTree x treeFuel)
 
 /-- The declarations with linkage in the blocks of the functions of a unit: the
 number of the function, the line, the declaration and the identifier. -/
@@ -310,8 +445,8 @@ which external declaration.
   scope, and the tags are those of declarations at file scope before
   (§6.2.1p4, §6.7.2.3p8).
 * The scope of `x` is no larger to any effect: up to the declaration of `x` at
-  file scope, all that names `x` are functions that declare it before
-  (`linkFirst`). -/
+  file scope, all that names `x` are functions where it is in the scope of such a
+  declaration (`linkScope`). -/
 def hoistable (tu : TransUnit) (x : String) (ds : List (Nat × Nat × Decl × String)) :
     Option (Option (Nat × ExtDecl)) :=
   match ds with
@@ -343,8 +478,7 @@ def hoistable (tu : TransUnit) (x : String) (ds : List (Nat × Nat × Decl × St
           | _ => false) &&
         (tu.take p).all (fun
           | .fn _ fs fd _ body =>
-            let ps := [Spec.list .declarationSpecifiers fs, fd.tree]
-            !(ps ++ BlockItem.trees body).any (namesTree x treeFuel) || linkFirst x ps body
+            linkScope x [Spec.list .declarationSpecifiers fs, fd.tree] body
           | e => !namesTree x treeFuel e.tree) then
       some (if i < p then some (i, .decl l (.decl ss [⟨d, none⟩])) else none)
     else none
@@ -462,6 +596,74 @@ def Known.add (k : Known) (e : ExtDecl) : Known :=
 
 /-- What the declarations `tu` say of types. -/
 def Known.of (tu : TransUnit) : Known := tu.foldl Known.add {}
+
+/-! ## Leaving out `_Thread_local` -/
+
+/-- Whether the declaration is of an object: its declarator derives no function
+type, and its specifiers name none by a typedef (§6.7.1p4). -/
+def objDecl (k : List String) : Decl → Bool
+  | .decl ss [⟨d, _⟩] => match d.near 0 with
+    | 0 => ss.all fun
+      | .typedefName x => k.contains x
+      | .func _ => false
+      | _ => true
+    | n => n != 3
+  | _ => false
+
+/-- Whether a unit has `_Thread_local` somewhere. -/
+def threadAny (tu : TransUnit) : Bool := tu.any (someX (fun _ => false) fun
+  | .storage k => k == "_Thread_local"
+  | _ => false)
+
+/-- The translation unit without `_Thread_local`, if it has one declarator in each
+declaration (`extSingle`) and the constraints on that specifier hold (§6.7.1p2 to
+p4, §6.7.9p4): each is in a declaration of `threadDecl`, of an object
+(`objDecl`), all declarations of an object with linkage have it, and no
+initializer that has to be constant names such an object. -/
+def threadUnit (tu : TransUnit) : TransUnit :=
+  if threadAny tu && tu.all extSingle then
+    let ds := tu.flatMap ExtDecl.allDecls
+    let own := ds.filterMap fun (f, d) => threadDecl f d
+    let linked := ds.filterMap fun (f, d) => (threadDecl f d).bind fun _ => linkedObj f d
+    let bodies := tu.flatMap fun
+      | .fn _ _ d _ body => d.paramTrees ++ BlockItem.trees body
+      | .decl .. => []
+    let k := Known.of tu
+    let objs := (k.scal ++ k.compl).filter fun x => !bodies.any (redeclares false x treeFuel)
+    let r := tu.map fun
+      | .fn l ss d kr body => .fn l ss d kr (BlockItem.mapD (Decl.dropThread false) body)
+      | .decl l d => .decl l (d.dropThread true)
+    if !threadAny r &&
+        ds.all (fun (f, d) => match threadDecl f d with
+          | some _ => objDecl objs d
+          | none => !(linkedObj f d).any linked.contains) &&
+        !ds.any (fun (f, d) => initNames own f d) then r else tu
+  else tu
+
+/-- A unit without `_Thread_local` is its own `threadUnit`. -/
+theorem threadUnit_same {tu : TransUnit} (h : threadAny tu = false) : threadUnit tu = tu := by
+  simp [threadUnit, h]
+
+theorem threadUnit_multi {tu : TransUnit} (h : tu.all extSingle = false) : threadUnit tu = tu := by
+  simp [threadUnit, h]
+
+/-- An identifier with external linkage that one of the units declares with
+`_Thread_local` and another without it (§6.7.1p3), if there is one: the elaborator
+does not see the specifier where `threadUnit` left it out. -/
+def threadMixed (tus : List TransUnit) : Option String :=
+  let units := tus.map fun tu =>
+    let ds := tu.flatMap ExtDecl.allDecls
+    -- with internal linkage in this unit (§6.2.2p3, p4)
+    let own := ds.filterMap fun
+      | (true, .decl ss [⟨d, _⟩]) => if (threadRest ss).1.contains "static" then d.name? else none
+      | _ => none
+    let ext := ds.filterMap fun (f, d) => (linkedObj f d).bind fun x =>
+      if own.contains x then none else match d with
+        | .decl ss _ => some (x, threadSpecs ss)
+        | .assert .. => none
+    ext
+  let all := units.flatten
+  (all.find? fun (x, t) => t && all.contains (x, false)).map (·.1)
 
 /-! ## Storage-class specifiers that say nothing
 
