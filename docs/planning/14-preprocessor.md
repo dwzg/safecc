@@ -1,8 +1,9 @@
 # The preprocessor: a specification of §6.10, and what to prove
 
-Status (2026-12-25): macro replacement (§6.10.3.1 to §6.10.3.4) is specified
-and proved, steps 1 to 3 below. Directives, `#if`, line numbers and `#include`
-are not (steps 4 to 7). The preprocessor (`safecc.Front.preprocess`) is tested
+Status (2026-12-25): macro replacement (§6.10.3.1 to §6.10.3.4), the condition
+of `#if` (§6.10.1p1 to p4) and the lines of a file with their numbers
+(§5.1.1.2p1(1) to (3), §6.10.4p2) are specified and proved, steps 1 to 5 below.
+The directives and `#include` are not (steps 6 and 7). The preprocessor (`safecc.Front.preprocess`) is tested
 against gcc and clang; the last section says what that testing found.
 
 | Module | What |
@@ -11,7 +12,11 @@ against gcc and clang; the last section says what that testing found.
 | `safecc/Front/PP/Unique.lean` | `repl_unique`: at most one result for given choices |
 | `safecc/Front/PP/Sound.lean` | `expandAll_sound`: what `expandAll` gives is that result, for `Choices.safecc` |
 | `safecc/Front/PP/Flag.lean`, `Args.lean`, `Ops.lean` | lemmas |
-| `safecc_tests/Macros.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
+| `safecc/Front/PP/IfSpec.lean` | the specification of the condition: `Controls`, with `Defineds`, `IfTok`, `HasTy` and `IfVal` |
+| `safecc/Front/PP/If.lean`, `IfVal.lean`, `IfUnique.lean` | `condValue_sound` and `controls_unique` |
+| `safecc/Front/PP/LineSpec.lean` | the specification of the lines of a file: `FileIs` |
+| `safecc/Front/PP/Lines.lean` | `fileLines_sound` and `fileIs_unique` |
+| `safecc_tests/Macros.lean`, `Directives.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
 
 The names below are those of the design; some have changed in the code
 (`Invokes` is a part of `Repl.call`, with `Args`).
@@ -24,9 +29,9 @@ the tree lie translation phases 1 to 7 (§5.1.1.2p1):
 
 | Phase | Function | What is proved |
 |---|---|---|
-| 1, 2 | `phases12` | nothing; a few lines, which are their own specification |
+| 1, 2 | `phases12` | the characters: nothing, a few lines, which are their own specification; the line numbers: `fileLines_sound` |
 | 3 | `lex` | `lex_sound`: the items are a decomposition by the rules of §6.4 (`Lexes`) |
-| 4 | `preprocess` | for its macro replacement, `expandAll_sound`; nothing for the rest |
+| 4 | `preprocess` | for its macro replacement, `expandAll_sound`, and for the condition of `#if`, `condValue_sound`; nothing for the rest |
 | 5, 6, 7 | `tokens` | nothing; a transcription of §6.4 and §6.4.5p5 |
 | 7 | `parse` | `parse_sound`: the tree is a derivation in the grammar of Annex A.2 |
 
@@ -161,6 +166,13 @@ inductive Exec : State → List Part → State → List PTok → Prop
 `uintmax_t`). An operand that is not evaluated has no premise about its
 value, only about its type. An operation without a defined result has no rule.
 
+As it is now: the arithmetic is that of the program's integers
+(`DataModel.arith`), which the surface semantics uses and which was read against
+§6.5 before; the two types are `MaxTy`. The relation is not about identifiers,
+which are 0 by then. That the expression has one value needs that the grammar
+gives the tokens one derivation. This is proved for the trees that have a type
+(`derives_unique`), by the operators outside parentheses.
+
 ## What the standard leaves open
 
 | Clause | What is open | In the specification |
@@ -173,6 +185,8 @@ value, only about its type. An operation without a defined result has no rule.
 | §6.10.2p3 | where a file is searched for | next to the file with the directive; then the built-in headers |
 | §6.10.8.1 | the date and time if they are not available | fixed ones |
 | §6.10.1p4 | whether a character constant has the value it has in the program | it has |
+| §6.10.1p4 | a `defined` in an argument of a macro, as in `f(defined X)` | it is evaluated before the macros are replaced. One can also read that the token is then "generated as a result of this replacement process", which is undefined |
+| §6.10.4p2 | the line of a token that a line splice cuts | that of its first character |
 
 *The order of `##`.* With `1 ## e ## +`, joining from the left gives `1e` and
 `1e+`; from the right, `e+` is no token and the behaviour is undefined. A
@@ -312,24 +326,92 @@ once it is there (`scripts/check-mutants.sh`, kind `spec`).
 | 3 | `Repl`: soundness of `expand` | 600 |
 | 4 | `#if`: the parser against the grammar, the evaluator against `IfVal` | 600 |
 | 5 | lines: phases 1 and 2 with line numbers, `Lexes` on them | 300 |
-| 6 | `Parses` and `Exec` against the work list of `run`, with `#include` | 800 |
-| 7 | the pure driver, `runFile` and `runFile_exit` | 200 |
+| 6 | `Exec` on the lines, with `#include`; the pure function in the form of `Exec`; uniqueness for given files | 900 |
+| 7 | the driver's loop, `runFile` and `runFile_exit` | 200 |
 | 8 | uniqueness | 500 |
 
-Done: 1, 2, 3 and the part of 8 that is about replacement, in 400 lines of
-specification (half of them comments) and 2,600 of proofs. Next: 4 and 5, which
-do not depend on each other. After step 6 the claim about phase 4 can be made.
+Done: 1 to 5 and their part of 8, in 700 lines of specification (half of them
+comments) and 4,600 of proofs. After step 6 the claim about phase 4 can be made.
 The function changes little: it already has the marks, and step 7 takes it out
 of the monad.
 
 ## What the specification found
 
-Two faults that no test had shown, both on 2026-12-25 before any proof:
+Three faults that no test had shown, all on 2026-12-25 and before any proof:
 
 | Clause | Fault |
 |---|---|
 | §6.10.3.2p2 | an argument kept the white space before its first token if the end of a replacement stood before that: `"[ a]"` for `"[a]"`. In the text of the specification the two are neighbours, and one asks which goes first |
 | §6.4p1, p3 | the rules `Lexes` for phase 3 were too loose: they let a name be classed as any other character, and an unmatched quote be a token. The function was right |
+| §6.4.4.4p9, §6.10.1p4 | a character constant that is out of the range of its type was accepted in `#if`: `u'\xfffff'` was 1048575. The program's constants were checked. Both now use one function |
+
+## Steps 6 and 7: what changes in the design
+
+Three things, seen while writing steps 1 to 5. None of it is written yet.
+
+* **No tree.** `Parses` was to turn the lines into the tree of §6.10p1, and
+  `Exec` to give the tree a meaning. `Exec` can speak of the lines themselves:
+  an if-section is the line `#if`, a group, and then `#endif` or `#else` or
+  `#elif` with what follows, where a group (`Group`) is a list of lines in
+  which every `#if` has its `#endif`. That is one relation less to read and one
+  uniqueness proof less; the split is unique as that of an invocation is, by
+  counting. A skipped group is a `Group` and nothing else is asked of it, which
+  is what §6.10.1p6 says ("directives are processed only through the name").
+  An if-section that starts in one file and ends in another has no split.
+* **`run` is written anew, and steps 6 and 7 are done together.** `run` works
+  through a list of lines and ends of files with a stack of open conditionals.
+  A proof would have to say what each state of that stack stands for. A function
+  that calls itself for a group and for an included file has the form of `Exec`,
+  and the proof is an induction on its fuel. As step 7 takes the function out of
+  the monad anyway, it is better to change it once. It keeps the lines of a
+  group in a loop, so that long files need no stack.
+* **Files that are not there yet.** The function gets
+  `look : String → Option (Option String)`: what is known of a path (it was not
+  asked for; no such file; its text). It stops with the path that it needs, and
+  the driver reads that, adds it to what is known and starts again. So a path
+  has one content throughout, and the theorem is about one function
+  `files : String → Option String` that agrees with all that was read. A small
+  lemma says that a result does not change when more is known.
+
+The headers and the predefined names stay taken from the function
+(`builtinHeader`, `predefined`), and the doc comment of the statement will say
+so.
+
+Reading §6.10 again for this showed three things that the function takes today
+without a word, to be settled in step 6:
+
+| Clause | Case | gcc, clang |
+|---|---|---|
+| §6.10p5 | a vertical tab or form feed inside a directive violates a constraint | gcc with `-pedantic` reports it, clang does not |
+| §6.10.6p2 | `#pragma STDC` with another form than the three | both take it |
+| §6.4.7p3 | `\`, `'`, `//` or `/*` in a header name is undefined, as in `#include "a//b.h"` | both take it |
+
+I propose to reject the first, which is a constraint, and to give the other two
+no rule and reject them too, unless a program that we want has one.
+
+## Would a second evaluator help?
+
+The relation is tested against gcc only through the function. One could write a
+second evaluator from the rules, and compare it with the function on the random
+texts. It is not worth it, for what it could find is proved or lies elsewhere:
+
+* Where both give a result, the results are equal. That is soundness and
+  uniqueness together: any evaluator that follows the rules gives what
+  `expandAll` gives. The same for `condValue` and `fileLines`.
+* Where the relation gives a result that is not the standard's, the function
+  gives it too, and the comparison of the function with gcc shows it.
+* Where the function rejects a text and the relation gives it a meaning, there
+  is something to find: a premise too few in the relation, or a valid text
+  lost. The comparison with gcc shows the second kind (both reject the same
+  texts today). For the first kind an evaluator would only help on texts that
+  are undefined, and the random texts are made to be defined. The goals about
+  texts without a result are for this, one for each premise of that kind.
+
+A theorem would do better than an evaluator there: completeness, that the
+function rejects a text only if the relation gives it no meaning, or the fuel
+runs out. For `#if` a part is there: `controls_iff` and `controls_none` say so
+from the tokens on, where the expression parses. For `expandAll` it would take
+some 500 lines, and it is not in the plan.
 
 ## What the testing found (2026-12-25)
 

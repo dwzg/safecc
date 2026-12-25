@@ -131,6 +131,12 @@ import safecc.Front.PP.Args
 import safecc.Front.PP.Ops
 import safecc.Front.PP.Unique
 import safecc.Front.PP.Sound
+import safecc.Front.PP.IfSpec
+import safecc.Front.PP.IfVal
+import safecc.Front.PP.IfUnique
+import safecc.Front.PP.If
+import safecc.Front.PP.LineSpec
+import safecc.Front.PP.Lines
 import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
