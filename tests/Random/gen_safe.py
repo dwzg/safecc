@@ -7,7 +7,8 @@ As gen_bits.py: assignments to bit-fields whose structure is found through
 the bit-fields and members that they change (C17 6.5.16p3, 6.5.16.2p3), but
 only with what the safe profile takes: elements of arrays, parts of
 structures, parameters that point to structures, and a union with an index in
-the bytes of a bit-field. No arithmetic is on 64-bit integers, which the
+the bytes of a bit-field; also where the index has a side effect, which is done
+once. No arithmetic is on 64-bit integers, which the
 profile has on RV64 only, and none is undefined, so no check ends a program.
 main returns a checksum.
 """
@@ -42,6 +43,9 @@ def prog(seed):
         c=['a[%s].%s'%(idx(par,8),f)]*2+['ob[%s].in[%s].%s'%(idx(par,4),idx(par,4),f),'ob[%s].one.%s'%(idx(par,4),f)]
         if par: c+=['p->%s'%f,'q->in[%s].%s'%(idx(par,4),f),'q->in[q->at & 3].%s'%f,'q->one.%s'%f]
         if un: c+=['x.v[x.at & 3].%s'%f,'x.v[%s].%s'%(idx(par,4),f)]
+        # an index with a side effect, on an object of the function: one of static
+        # storage duration might be what p or q points to, for all the check knows
+        if r.random()<.2: c=['a[n++ & 7].%s'%f,'ob[%s].in[--n & 3].%s'%(idx(par,4),f)]
         return r.choice(c)
     def val(par,d=2):
         if d==0: return r.choice([read(par),str(r.choice([0,1,2,3,7,255,257,4095,65535,1<<20])),'%du'%r.getrandbits(32)])
@@ -58,9 +62,9 @@ def prog(seed):
             else: S.append('%s = %s;'%(r.choice(['ob[%s].at'%idx(par,4)]+(['x.at'] if un else [])),val(par,1)))
             if r.random()<.3: S.append('k = k * 5u + 3u;')
         return '\n  '.join(S)
-    o.append('static void par(struct s *p, struct o *q, unsigned k) {\n  %s\n}'%body(True,14))
+    o.append('static void par(struct s *p, struct o *q, unsigned k) {\n  unsigned n = k;\n  %s\n  mix(n);\n}'%body(True,14))
     dump=lambda e: ' '.join('mix((unsigned)%s.%s);'%(e,f) for f in fs)
-    o.append('int main(void) { unsigned k = %du;\n for (int t = 0; t < 4; t++) {\n  %s\n  par(&a[%s], &ob[%s], k);\n  par(&ob[%s].one, &ob[%s], k + 1u);\n  for (int i = 0; i < 8; i++) { %s }\n  for (int i = 0; i < 4; i++) { %s mix(ob[i].at); for (int j = 0; j < 4; j++) { %s } }%s\n }\n return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 127u); }'%(r.randrange(99),body(False,14),idx(False,8),idx(False,4),idx(False,4),idx(False,4),dump('a[i]'),dump('ob[i].one'),dump('ob[i].in[j]'),('\n  for (int i = 0; i < 4; i++) { %s }'%dump('x.v[i]') if un else '')))
+    o.append('int main(void) { unsigned n = 0, k = %du;\n for (int t = 0; t < 4; t++) {\n  %s\n  par(&a[%s], &ob[%s], k);\n  par(&ob[%s].one, &ob[%s], k + 1u);\n  for (int i = 0; i < 8; i++) { %s }\n  for (int i = 0; i < 4; i++) { %s mix(ob[i].at); for (int j = 0; j < 4; j++) { %s } }%s\n }\n mix(n); return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 127u); }'%(r.randrange(99),body(False,14),idx(False,8),idx(False,4),idx(False,4),idx(False,4),dump('a[i]'),dump('ob[i].one'),dump('ob[i].in[j]'),('\n  for (int i = 0; i < 4; i++) { %s }'%dump('x.v[i]') if un else '')))
     return '\n'.join(o)+'\n'
 a,b,d=int(sys.argv[1]),int(sys.argv[2]),sys.argv[3]
 for s in range(a,b): open('%s/r%04d.c'%(d,s),'w').write(prog(s))

@@ -463,6 +463,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
       | none => rw [hpe] at ht; cases ht
       | some ce =>
       have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h1).1
+      have hg0 : s0.guard = false := (ha.keep (ih e n (by omega) ha hpe h1).pkeeps).guard
       obtain ⟨t0, rfl⟩ : ∃ t0, c = .rv t0 := by
         rw [hpe] at ht
         repeat' split at ht
@@ -475,7 +476,9 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
         | (simp only [StateT.bind, StateT.get, bind, Except.bind, pure, Except.pure] at he
            split at he
            · exact absurd he err_bind_ok
-           · cases he; exact .value hf0 rfl rfl)
+           · simp only [StateT.pure, StateT.bind, StateT.get, bind, Except.bind, pure, Except.pure, hg0,
+               Bool.false_eq_true, ↓reduceIte] at he
+             cases he; exact .value hf0 rfl rfl)
     by_cases hst : op = "*"
     · subst hst
       simp only [volIn, show ("*" : String) ≠ "&" by decide, ↓reduceIte] at hvb
@@ -1874,7 +1877,7 @@ theorem lvWay_cases {l r : Ast.Expr} {vl : Option Bool} {pl : Bool} (h : lvWay l
 value of `E2` in the elaborator's own object and then evaluates `E1` twice.
 Both times `E1` designates the object that `fpAsg` determines once, as it
 leaves the memory as it is (`qrun_quiet`). -/
-theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
+theorem fpAssignOp_ok {place : Bool} (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
     {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s2 s' : Elab.St} (ha2 : PAgrees dm σ s2 ctx env)
     (hpl : qty dm σ l = some (.lv t {})) (t1 : l0.t = t) (b1 : l0.bits = none) (vol1 : l0.volatile = false)
     (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
@@ -1882,7 +1885,7 @@ theorem fpAssignOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop :
     (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
     (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f) (hpu : pureE l = true)
     (hvl : volIn dm σ l = some false)
-    (he : fpAssignOp aop false l0 { r1 with src := some r } .twice s2 = .ok (v, s')) :
+    (he : fpAssignOp aop false l0 { r1 with src := some r } .twice place s2 = .ok (v, s')) :
     PKeeps s2 s' ∧ v = { e := v.e, t := t } ∧
       QR dm ctx env v.e t (fpAsg dm σ ps l r (binOf aop) t cr.vt (fun m => qrun dm σ m l)
         (fun m => qvalN dm σ m r)) := by
@@ -2063,13 +2066,13 @@ theorem one_flt (hs : PSane dm) (hc : ctx.dm = dm) {s s' : Elab.St} (ha : PAgree
 
 /-- The elaborator on `E1++` and `E1--` on an object of a floating type
 (§6.5.2.4p2), where `E1` has no side effect (`fpPostStep`, `LvWay.twice`). -/
-theorem fpAssignOp_post (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : DataModel.ArithOp} {k : FloatKind}
+theorem fpAssignOp_post {place : Bool} (hs : PSane dm) (hc : ctx.dm = dm) {l : Ast.Expr} {aop : DataModel.ArithOp} {k : FloatKind}
     {ps : Pointer} {l0 v : EV} {s2 s' : Elab.St} (ha2 : PAgrees dm σ s2 ctx env)
     (hpl : qty dm σ l = some (.lv (.float k) {})) (t1 : l0.t = .float k) (b1 : l0.bits = none) (vol1 : l0.volatile = false)
     (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l) (hfree : effectFree l0.e = true)
     (hps : stashPtr σ k = some ps) (hf : ∃ f, FArith.of aop = some f) (hpu : pureE l = true)
     (hvl : volIn dm σ l = some false)
-    (he : fpAssignOp aop true l0 { e := .intConst .int 1, t := tInt, src := some oneE } .twice s2 = .ok (v, s')) :
+    (he : fpAssignOp aop true l0 { e := .intConst .int 1, t := tInt, src := some oneE } .twice place s2 = .ok (v, s')) :
     PKeeps s2 s' ∧ v = { e := v.e, t := .float k } ∧
       QR dm ctx env v.e (.float k) (fpPostBy dm σ .twice ps (placePtr σ) l (binOf aop) k (fun m => qrun dm σ m l)) := by
   obtain ⟨f, hf⟩ := hf
@@ -2161,7 +2164,7 @@ operand has a floating type: `Elab.fpAssignOp`, with the constant 1 for
 `++` and `--` (§6.5.3.1p2). -/
 theorem assignOpEV_flt {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s' : Elab.St} {tr : CType}
     {way : LvWay} {place : Bool} (hf : fltConv l.t tr = true) (hr : r.t = tr) (he : assignOpEV aop post l r way place s = .ok (v, s')) :
-    fpAssignOp aop post l { r with src := r.src.or (some oneE) } way s = .ok (v, s') := by
+    fpAssignOp aop post l { r with src := r.src.or (some oneE) } way place s = .ok (v, s') := by
   have hc : (isFloat l.t || (isInt l.t && isFloat r.t)) = true := by
     rw [hr]
     cases h : l.t <;> cases h' : tr <;> rw [h, h'] at hf <;> first | (cases hf; done) | rfl
@@ -2175,7 +2178,7 @@ theorem assignOpEV_flt {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s
     subst this
     rw [hR] at he
     simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure, hc, ↓reduceIte] at he
-    cases hx : fpAssignOp aop post l { r with src := r.src.or (some oneE) } way s2 with
+    cases hx : fpAssignOp aop post l { r with src := r.src.or (some oneE) } way place s2 with
     | error e => rw [show (some (Ast.Expr.const (.int 1 .int))) = some oneE from rfl, hx] at he; cases he
     | ok x => rw [show (some (Ast.Expr.const (.int 1 .int))) = some oneE from rfl, hx] at he; exact he
 
@@ -2184,7 +2187,7 @@ finds the object (`fpAsgBy`): the elaborator and the semantics take the same
 (`lvWay_cases`, `elab_vol`). -/
 theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType}
-    {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s s1 s2 s' : Elab.St} (ha : PAgrees dm σ s ctx env)
+    {place : Bool} {cr : Cl} {ps : Pointer} {l0 r1 v : EV} {s s1 s2 s' : Elab.St} (ha : PAgrees dm σ s ctx env)
     (h1 : elabExpr n l s = .ok (l0, s1)) (ha2 : PAgrees dm σ s2 ctx env)
     (hpl : qty dm σ l = some (.lv t {})) (t1 : l0.t = t) (b1 : l0.bits = none) (vol1 : l0.volatile = false)
     (ev1 : QL dm ctx env l0.e fun m => qrun dm σ m l)
@@ -2192,13 +2195,13 @@ theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
     (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
     (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f)
     (hway : lvWay l r (volIn dm σ l) (placePtr σ).isSome ≠ .none)
-    (he : fpAssignOp aop false l0 { r1 with src := some r } (formWay l r) s2 = .ok (v, s')) :
+    (he : fpAssignOp aop false l0 { r1 with src := some r } (formWay l r) place s2 = .ok (v, s')) :
     PKeeps s2 s' ∧ ∃ E, v = { e := E, t := t } ∧
       QR dm ctx env E t (fpAsgBy dm σ (lvWay l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r (binOf aop)
         t cr.vt (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
   -- the address is kept
   have key : ∀ {w : LvWay}, (w == .twice && effectFree l0.e) = false → w ≠ .none → (placePtr σ).isSome = true →
-      fpAssignOp aop false l0 { r1 with src := some r } w s2 = .ok (v, s') →
+      fpAssignOp aop false l0 { r1 with src := some r } w place s2 = .ok (v, s') →
       PKeeps s2 s' ∧ ∃ E pp, placePtr σ = some pp ∧ v = { e := E, t := t } ∧
         QR dm ctx env E t ((if w == .before then fpAsgL else fpAsgP) dm σ ps pp l r (binOf aop) t cr.vt
           (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
@@ -2318,13 +2321,13 @@ theorem elab_fltPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelo
   have fin : PKeeps s1 s' ∧ ∃ E, v = { e := E, t := .float k } ∧
       QR dm ctx env E (.float k) (fpPostBy dm σ (lvWay l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l
         (binOf (if dec = true then .sub else .add)) k (fun m => qrun dm σ m l)) := by
-    have key : ∀ {w w' : LvWay}, (w == .twice && effectFree l1.e) = false → w ≠ .none → (placePtr σ).isSome = true →
+    have key : ∀ {w w' : LvWay} {place : Bool}, (w == .twice && effectFree l1.e) = false → w ≠ .none → (placePtr σ).isSome = true →
         w' = .after ∨ w' = .before →
-        fpAssignOp (if dec = true then .sub else .add) true l1 { e := .intConst .int 1, t := tInt, src := some oneE } w s1 = .ok (v, s') →
+        fpAssignOp (if dec = true then .sub else .add) true l1 { e := .intConst .int 1, t := tInt, src := some oneE } w place s1 = .ok (v, s') →
         PKeeps s1 s' ∧ ∃ E, v = { e := E, t := .float k } ∧
           QR dm ctx env E (.float k) (fpPostBy dm σ w' ps (placePtr σ) l
             (binOf (if dec = true then .sub else .add)) k (fun m => qrun dm σ m l)) := by
-      intro w w' h2 hw hpl' hw' he
+      intro w w' _ h2 hw hpl' hw' he
       obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hpl'
       unfold fpAssignOp at he
       simp only [b1, vol1, h2, bne_iff_ne, ne_eq, hw, not_false_eq_true, Option.isSome_none, Bool.false_eq_true,

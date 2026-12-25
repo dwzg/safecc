@@ -745,8 +745,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and an access of it that the store changes is no error. The proof
      needs of the object only that it keeps the address while the bytes
      are stored (`placed_quiet`, `QR.place`).
-     The safe profile has no such object; `07-safe-profile.md` says what it
-     does instead.
+     The safe profile does the same (`07-safe-profile.md`, stage 33). Since then
+     `.place` also keeps the address of an lvalue with side effects, as in
+     `v[i++].f = 1` (`stepFree`), outside the fragment, which was kept in a
+     temporary object before.
      So the fragment has assignments to, and reads of, every bit-field that
      is not `volatile`, of a structure or union designated by an expression
      without side effects (`bfLhs`, `pureE`): `dev->ctrl.mode = 2`,
