@@ -71,9 +71,8 @@ project, without reading any verified compiler's code
   registers and the objects whose accesses are proved safe apart from the
   other objects.
 \item \emph{Emit}: RISC-V instructions, linked. Structures are copied by the
-  widest loads and stores that the alignment of their type allows. That no
-  access is misaligned is not proved: the model of the machine performs them
-  all.
+  widest loads and stores that the alignment of their type allows. That every
+  access is aligned is proved (\cref{sec:aligned}).
 \end{enumerate}
 
 Several passes end in a check that fails the compile rather than the
@@ -251,8 +250,29 @@ and CSRs, plus the M extension and \lean{ecall}. It has byte-addressed
 little-endian memory, read-only code, vacant addresses that fault, and
 devices. It fetches each instruction from memory and decodes it with
 safecc's own decoder; the encoder is proved against that decoder.
-Misaligned loads and stores are performed byte by byte, which matches
-Linux's emulation but not every hardware.
+
+\paragraph{Aligned accesses.}\label{sec:aligned} RISC-V leaves it to the
+execution environment whether a load or store at an address that is no multiple
+of its width is performed or raises an exception. The model has both machines
+(\lean{Config.aligned}): one performs the access byte by byte, the strict one
+faults. The theorems about what \lean{compile} gives are about the strict
+machine: \lean{compile_correct} and its variants for every device input and for
+devices whose answers change with time, those of \lean{compileChecked} and of
+the safe profile, and those from the source. A program that does not fail never
+faults there, so all its accesses are aligned. The strict machine takes no step that the other one does
+not take with the same result, and where it does not fault the two behave alike
+(\lean{Rv.strict_step}, \lean{Rv.strict_run}), so the theorems say no less about
+hardware that performs misaligned accesses. For the program's own accesses the
+C semantics gives the alignment, since a misaligned one is undefined
+(§6.3.2.3p7); the passes carry it down. The accesses the compiler adds are
+aligned relative to the top of the objects and the start of the frames. So
+\lean{compile} rejects a layout whose top, or whose room for frames, is no
+multiple of 16, the psABI's alignment of the stack pointer. The theorems
+\lean{Pipeline.toRv_correct}, \lean{toRv_elf_correct},
+\lean{toRv_elf_exit_correct}, \lean{toRv_elf_exit_input} and
+\lean{toRv_elf_exit_timed} leave these addresses open. They are about the
+machine that performs every access, and do not say that the accesses are
+aligned.
 
 The ELF writer is proved to round-trip with safecc's own ELF reader
 (\lean{Rv.Elf.parse}). \lean{toRv_elf_exit_correct} starts from any state
@@ -265,7 +285,8 @@ environment.
 \paragraph{Code and data apart.} \lean{compile_wx} says that no page of the
 executable is both writable and executable, that every instruction the machine
 fetches lies in an executable segment and in no writable one, and that a step
-changes memory in writable segments only. It has not always been so. The
+changes memory in writable segments only; \lean{compile_wx_lax} says the same of
+the machine that performs misaligned accesses. It has not always been so. The
 address of a C function holds a jump to its code, and for two weeks these jumps
 lay between the static objects and the stack, in a segment that was writable
 and executable. The theorems were true, since the model of the machine lets
@@ -310,7 +331,8 @@ Sail model with the executable in its memory, reset and run by its own loop with
 its clock ticking, comes to the \lean{ecall} of the exit code with 93 in
 \lean{a7} and \lean{v} in \lean{a0}. All that is about the program or the
 compiler is in \lean{h}. The rest is about the board: the image is loaded and its
-entry point is the reset address; it lies in main memory; the hart is hart~0,
+entry point is the reset address; it lies in main memory, which may raise an
+exception for a misaligned access; the hart is hart~0,
 with what a reset does not set (triggers, the test interface HTIF, pointer
 masking) off; and a function that the model leaves open, which cancels a load
 reservation, does nothing else. For two small programs Lean's kernel evaluates
