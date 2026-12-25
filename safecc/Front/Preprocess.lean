@@ -205,20 +205,28 @@ def before (b : Bool) : List Tok → List Tok × Bool
   | [] => ([], b)
   | t :: ts => ({ t with sp := t.sp || b } :: ts, false)
 
+/-- The spelling of a token in the string that `#` makes (§6.10.3.2p2): `"` and
+`\` are escaped in string literals and character constants. -/
+def quoteTok (t : Tok) : List Char :=
+  if t.kind = .stringLit ∨ t.kind = .charConst then
+    t.s.toList.flatMap fun c => if c = '"' ∨ c = '\\' then ['\\', c] else [c]
+  else t.s.toList
+
+/-- The spelling of an argument in the string that `#` makes (§6.10.3.2p2): one
+space where white space separated tokens. `sp` is whether that before the
+first token counts. -/
+def quoteToks : Bool → List Tok → List Char
+  | _, [] => []
+  | sp, t :: ts => (if sp && t.sp then [' '] else []) ++ quoteTok t ++ quoteToks true ts
+
 /-- `#` applied to an argument (§6.10.3.2p2): a string literal of its
-spelling, one space where white space separated tokens, with `"` and `\`
-escaped in string literals and character constants. -/
-def stringize (ts : List Tok) : Except String Tok := do
-  let body := String.join (ts.zipIdx.map fun (t, i) =>
-    (if i > 0 ∧ t.sp then " " else "") ++
-      (if t.kind = .stringLit ∨ t.kind = .charConst then
-        String.join (t.s.toList.map fun c =>
-          if c = '"' then "\\\"" else if c = '\\' then "\\\\" else c.toString)
-      else t.s))
-  let s := "\"" ++ body ++ "\""
-  match lex s.toList with
-  | .ok [.tok .stringLit _] => pure { kind := .stringLit, s }
-  | _ => throw s!"preprocess: # gives an invalid string literal {s} (undefined, C17 6.10.3.2p2)"
+spelling. -/
+def stringize (ts : List Tok) : Except String Tok :=
+  let s := '"' :: quoteToks false ts ++ ['"']
+  match classify s with
+  | some .stringLit => .ok { kind := .stringLit, s := String.ofList s }
+  | _ => .error s!"preprocess: # gives an invalid string literal {String.ofList s} \
+      (undefined, C17 6.10.3.2p2)"
 
 /-- Whether a spelling has a universal character name (§6.4.3). -/
 def hasUcn : List Char → Bool
@@ -229,13 +237,13 @@ def hasUcn : List Char → Bool
 /-- The token two tokens pasted by `##` form (§6.10.3.3p3), if one. A paste
 that forms a universal character name is undefined (§5.1.1.2p1(4)). -/
 def glue (a b : Tok) : Except String Tok :=
-  let s := a.s ++ b.s
-  if hasUcn s.toList && !(hasUcn a.s.toList || hasUcn b.s.toList) then
+  let s := a.s.toList ++ b.s.toList
+  if hasUcn s && !(hasUcn a.s.toList || hasUcn b.s.toList) then
     .error s!"preprocess: ## forms a universal character name (undefined, C17 5.1.1.2p1)"
   else
-  match lex s.toList with
-  | .ok [.tok k s'] => .ok { a with kind := k, s := String.ofList s', fixed := false }
-  | _ => .error s!"preprocess: ## of '{a.s}' and '{b.s}' is no token (undefined, C17 6.10.3.3p3)"
+  match classify s with
+  | some k => .ok { a with kind := k, s := a.s ++ b.s, fixed := false }
+  | none => .error s!"preprocess: ## of '{a.s}' and '{b.s}' is no token (undefined, C17 6.10.3.3p3)"
 
 /-- An element of a replacement list during substitution: a token, a
 placemarker (§6.10.3.3p2) with whether white space precedes it, or a `##`
@@ -254,6 +262,29 @@ def El.before (b : Bool) : List El × Bool → List El × Bool
   | (.pm sp :: r, e) => (.pm (sp || b) :: r, e)
   | (.paste :: r, e) => (.paste :: r, e)
 
+/-- The place of the parameter that a token names. -/
+def paramIdx (ps : List String) (t : Tok) : Option Nat :=
+  if t.kind = .ident then ps.idxOf? t.s else none
+
+/-- What precedes a place of a replacement list: a `##`, or a `#` with white
+space before it or not, or neither. -/
+inductive Prev where
+  | other
+  | paste
+  | hash (sp : Bool)
+
+/-- Whether a list starts with `##`. -/
+def nextPaste : List Tok → Bool
+  | n :: _ => n.isHashHash
+  | [] => false
+
+/-- What stands for a parameter next to a `##` (§6.10.3.3p2): the tokens of the
+argument, or a placemarker. `sp` is whether white space precedes the
+parameter. -/
+def operand (sp : Bool) : List Tok → List El
+  | a :: as => .tok { a with sp } :: as.map El.tok
+  | [] => [.pm sp]
+
 /-- Substitute the arguments for the parameters of a replacement list
 (§6.10.3.1, §6.10.3.2): `raw` are the arguments as written, `exp` fully
 replaced, with whether white space is left at their ends. A parameter next
@@ -266,39 +297,30 @@ it visible (§6.10.3.2p2). It is treated as part of the text here: what
 stands around a macro name, a parameter or a placemarker stays when they
 are replaced by nothing. -/
 def substitute (ps : List String) (fn : Bool) (raw : List (List Tok)) (exp : List (List Tok × Bool)) :
-    List Tok → Bool → Except String (List El × Bool)
+    List Tok → Prev → Except String (List El × Bool)
+  | [], .hash _ => .error "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
   | [], _ => .ok ([], false)
-  | t :: rest, prevPaste =>
-    let idx (s : String) : Option Nat := ps.idxOf? s
-    if fn ∧ t.isHash then
-      match rest with
-      | a :: rest' =>
-        match (if a.kind = .ident then idx a.s else none) with
-        | some i => do
-          let st ← stringize (raw.getD i [])
-          let r ← substitute ps fn raw exp rest' false
-          pure (.tok { st with sp := t.sp } :: r.1, r.2)
-        | none => .error "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
-      | [] => .error "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
-    else if t.isHashHash then do
-      let r ← substitute ps fn raw exp rest true
-      pure (.paste :: r.1, r.2)
+  | t :: rest, .hash sp =>
+    match paramIdx ps t with
+    | none => .error "preprocess: # is not followed by a parameter (C17 6.10.3.2p1)"
+    | some i =>
+      match stringize (raw.getD i []) with
+      | .error e => .error e
+      | .ok st => (substitute ps fn raw exp rest .other).map fun r => (.tok { st with sp } :: r.1, r.2)
+  | t :: rest, prev =>
+    if fn ∧ t.isHash then substitute ps fn raw exp rest (.hash t.sp)
+    else if t.isHashHash then
+      (substitute ps fn raw exp rest .paste).map fun r => (.paste :: r.1, r.2)
     else
-      match (if t.kind = .ident then idx t.s else none) with
-      | some i => do
-        let nextPaste := match rest with | n :: _ => n.isHashHash | [] => false
-        let r ← substitute ps fn raw exp rest false
-        if prevPaste || nextPaste then
-          match raw.getD i [] with
-          | a :: as => pure (.tok { a with sp := t.sp } :: as.map El.tok ++ r.1, r.2)
-          | [] => pure (.pm t.sp :: r.1, r.2)
-        else
-          let (arg, e) := exp.getD i ([], false)
-          let r := El.before e r
-          pure (El.before t.sp (arg.map El.tok ++ r.1, r.2))
-      | none => do
-        let r ← substitute ps fn raw exp rest false
-        pure (.tok t :: r.1, r.2)
+      match paramIdx ps t with
+      | none => (substitute ps fn raw exp rest .other).map fun r => (.tok t :: r.1, r.2)
+      | some i =>
+        (substitute ps fn raw exp rest .other).map fun r =>
+          if prev matches .paste || nextPaste rest then (operand t.sp (raw.getD i []) ++ r.1, r.2)
+          else
+            let arg := exp.getD i ([], false)
+            let r := El.before arg.2 r
+            El.before t.sp (arg.1.map El.tok ++ r.1, r.2)
 
 /-- The tokens of a list without its placemarkers (§6.10.3.3p3), and whether
 white space is left at its end, with `e` for the end of the list. -/
@@ -327,19 +349,16 @@ def numTok (n : Int) : Tok := { kind := .ppNumber, s := toString n }
 
 /-- The parameters of a function-like macro that its replacement list uses
 other than next to `#` and `##`: only for them are the macros in the argument
-replaced (§6.10.3.1p1). `prevPaste` is whether `##` precedes the list. -/
-def plainParams (ps : List String) : List Tok → Bool → List String
+replaced (§6.10.3.1p1). -/
+def plainParams (ps : List String) : List Tok → Prev → List String
   | [], _ => []
-  | t :: rest, prevPaste =>
-    if t.isHash then
-      match rest with
-      | _ :: rest' => plainParams ps rest' false
-      | [] => []
-    else if t.isHashHash then plainParams ps rest true
-    else
-      let nextPaste := match rest with | n :: _ => n.isHashHash | [] => false
-      let r := plainParams ps rest false
-      if t.kind = .ident ∧ t.s ∈ ps ∧ !prevPaste ∧ !nextPaste then t.s :: r else r
+  | _ :: rest, .hash _ => plainParams ps rest .other
+  | t :: rest, prev =>
+    if t.isHash then plainParams ps rest (.hash t.sp)
+    else if t.isHashHash then plainParams ps rest .paste
+    else if (paramIdx ps t).isSome ∧ !(prev matches .paste || nextPaste rest) then
+      t.s :: plainParams ps rest .other
+    else plainParams ps rest .other
 
 /-- White space (`b`) before a text: the next token has it before it. If there
 is none, it is left over, as the second component. -/
@@ -347,6 +366,12 @@ def Elt.before (b : Bool) : List Elt → List Elt × Bool
   | [] => ([], b)
   | .tok t :: ts => (.tok { t with sp := t.sp || b } :: ts, false)
   | .stop m :: ts => let (ts, b) := Elt.before b ts; (.stop m :: ts, b)
+
+/-- A text without the white space before its first token. -/
+def Elt.strip : List Elt → List Elt
+  | .tok t :: ts => .tok { t with sp := false } :: ts
+  | .stop m :: ts => .stop m :: Elt.strip ts
+  | [] => []
 
 /-- The text after the next token, if that is a `(`, and how many ends of
 replacements come before it (§6.10.3.4p1: the replacement is rescanned along
@@ -385,9 +410,9 @@ def expand (env : Env) : Nat → List String → List Elt → Bool → Bool → 
     let put (t : Tok) := out.push { t with sp := t.sp || w }
     if t.kind ≠ .ident ∨ t.fixed then expand env n act rest false e (put t)
     else if t.s = "__LINE__" then
-      expand env n act rest false e (put { numTok (t.line + env.lineDelta) with sp := t.sp, bol := t.bol })
+      expand env n act rest false e (put { t with kind := .ppNumber, s := toString (t.line + env.lineDelta) })
     else if t.s = "__FILE__" then
-      expand env n act rest false e (put { strTok env.file with sp := t.sp, bol := t.bol })
+      expand env n act rest false e (put { t with kind := .stringLit, s := (strTok env.file).s })
     else
       match env.macros.lookup t.s with
       | none => expand env n act rest false e (put t)
@@ -396,7 +421,7 @@ def expand (env : Env) : Nat → List String → List Elt → Bool → Bool → 
         else
         match m.params with
         | none => do
-          let (els, b) ← substitute [] false [] [] m.body false
+          let (els, b) ← substitute [] false [] [] m.body .other
           let (body, b) ← pasteAll b els []
           let (ts, w', e') := resume t body b rest
           expand env n (t.s :: act) ts (w || w') (e || e') out
@@ -406,12 +431,12 @@ def expand (env : Env) : Nat → List String → List Elt → Bool → Bool → 
             let (all, commas, after) ← collectArgs rest' 0 [] [] []
             let args ← matchArgs t.s ps m.variadic all commas
             let ps' := ps ++ (if m.variadic then ["__VA_ARGS__"] else [])
-            let plain := plainParams ps' m.body false
+            let plain := plainParams ps' m.body .other
             -- the replacements that end before a place of the text are over there
             let act := act.drop k
             let exp ← expandArgs env n act (args.zip (ps'.map (· ∈ plain)))
             let act := act.drop (all.map Elt.stops).sum
-            let (els, b) ← substitute ps' true (args.map Elt.toks) exp m.body false
+            let (els, b) ← substitute ps' true (args.map Elt.toks) exp m.body .other
             let (body, b) ← pasteAll b els []
             let (ts, w', e') := resume t body b after
             expand env n (t.s :: act) ts (w || w') (e || e') out
@@ -426,10 +451,7 @@ def expandArgs (env : Env) :
   | 0, _, _ => .error "preprocess: macro replacement too deep"
   | _, _, [] => .ok []
   | n + 1, act, (a, needed) :: as => do
-    let x ← if needed then
-        let a := match a with | .tok t :: ts => .tok { t with sp := false } :: ts | ts => ts
-        expand env n act a false false #[]
-      else pure (#[], false)
+    let x ← if needed then expand env n act (Elt.strip a) false false #[] else pure (#[], false)
     let xs ← expandArgs env n (act.drop (Elt.stops a)) as
     pure ((x.1.toList, x.2) :: xs)
 end

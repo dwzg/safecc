@@ -1,8 +1,20 @@
 # The preprocessor: a specification of §6.10, and what to prove
 
-Status (2026-12-25): design, nothing proved. The preprocessor
-(`safecc.Front.preprocess`) is tested against gcc and clang; the last section
-says what that testing found.
+Status (2026-12-25): macro replacement (§6.10.3.1 to §6.10.3.4) is specified
+and proved, steps 1 to 3 below. Directives, `#if`, line numbers and `#include`
+are not (steps 4 to 7). The preprocessor (`safecc.Front.preprocess`) is tested
+against gcc and clang; the last section says what that testing found.
+
+| Module | What |
+|---|---|
+| `safecc/Front/PP/Spec.lean` | the specification: `Repl`, `Subst`, `Pastes`, `Spells`, `Args`, and `Choices` for what the standard leaves open |
+| `safecc/Front/PP/Unique.lean` | `repl_unique`: at most one result for given choices |
+| `safecc/Front/PP/Sound.lean` | `expandAll_sound`: what `expandAll` gives is that result, for `Choices.safecc` |
+| `safecc/Front/PP/Flag.lean`, `Args.lean`, `Ops.lean` | lemmas |
+| `safecc_tests/Macros.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
+
+The names below are those of the design; some have changed in the code
+(`Invokes` is a part of `Repl.call`, with `Args`).
 
 ## Where the theorems start today
 
@@ -14,7 +26,7 @@ the tree lie translation phases 1 to 7 (§5.1.1.2p1):
 |---|---|---|
 | 1, 2 | `phases12` | nothing; a few lines, which are their own specification |
 | 3 | `lex` | `lex_sound`: the items are a decomposition by the rules of §6.4 (`Lexes`) |
-| 4 | `preprocess` | nothing |
+| 4 | `preprocess` | for its macro replacement, `expandAll_sound`; nothing for the rest |
 | 5, 6, 7 | `tokens` | nothing; a transcription of §6.4 and §6.4.5p5 |
 | 7 | `parse` | `parse_sound`: the tree is a derivation in the grammar of Annex A.2 |
 
@@ -153,10 +165,10 @@ value, only about its type. An operation without a defined result has no rule.
 
 | Clause | What is open | In the specification |
 |---|---|---|
-| §6.10.3.4p4 | whether an invocation whose arguments reach over the end of a replacement is nested in it | the rule `call` allows both: it keeps any of the marks in `crossed`, or none |
-| §6.10.3.2p2, §6.10.3.3p3 | the order of `#` and `##` | every order must give a token, and then all give the same (see below) |
+| §6.10.3.4p4 | whether an invocation whose arguments reach over the end of a replacement is nested in it | `Choices.nested`: the rule `call` keeps the marks in `crossed` that it chooses. safecc keeps none |
+| §6.10.3.2p2, §6.10.3.3p3 | the order of `#` and `##` | `Choices.paste` and `Choices.hashFirst`. safecc performs `#` first and `##` from the left (see below) |
 | none | the white space around a macro that is replaced, which `#` can show | the textual reading: it stays. The standard does not say this; gcc does so, clang not always |
-| §6.10.8.1 | the line of `__LINE__` in an invocation over several lines | any line from that of the name to that of the `)`; gcc and clang differ |
+| §6.10.8.1 | the line of `__LINE__` in an invocation over several lines | `Choices.line`; safecc: that of the name. gcc and clang differ |
 | §6.10.4p5, footnote 177 | the line number after `#line __LINE__`, which has two possible values | the line of the `__LINE__` itself |
 | §6.10.2p3 | where a file is searched for | next to the file with the directive; then the built-in headers |
 | §6.10.8.1 | the date and time if they are not available | fixed ones |
@@ -173,7 +185,11 @@ program with such a macro depends on an unspecified order. Two ways:
 2. some order must. The function stays as it is, and the theorem says that
    the program is one of those that the standard allows.
 
-I propose the first, unless it rejects a program we want.
+Decided: neither. An implementation may choose the order, and gcc, clang and
+safecc take it from the left. So the order is one of the choices of `χ`, and the
+theorem is about the order from the left. A program that needs it has no meaning
+with another conforming translator; the header of `Spec.lean` and the paper say
+so. `safecc_tests/Macros.lean` proves both halves for the example.
 
 ## What is undefined
 
@@ -221,9 +237,13 @@ both directions. `example : Phase4 … out` follows from soundness and a
 computation, and that nothing else is related follows from uniqueness. For
 f(2)(9) of §6.10.3.4p4 the two results are proved for two `χ`.
 
-Without a condition on `χ`, uniqueness is false, by design. I expect it to
-hold otherwise: the rules of `Repl` exclude each other, and `Invokes` splits a
-text in one way.
+Without a condition on `χ`, uniqueness is false, by design. For replacement it
+is proved (`repl_unique`): the rules of `Repl` exclude each other, and an
+invocation splits a text in one way. It does not find every premise that is
+missing. A rule that gives a meaning to an undefined program still gives only
+one. The premises of that kind have goals of their own, that a program has no
+result: the wrong number of arguments, no `)`, `##` that gives no token or a
+universal character name, `#` that gives no string literal.
 
 **Not proposed now:** that replacement ends. It does, I believe: inside a
 replacement fewer macros are available, and an invocation that reaches over an
@@ -296,11 +316,20 @@ once it is there (`scripts/check-mutants.sh`, kind `spec`).
 | 7 | the pure driver, `runFile` and `runFile_exit` | 200 |
 | 8 | uniqueness | 500 |
 
-About 4,000 lines, of which a reader has to trust the 450 of step 1. Steps 2
-to 5 do not depend on each other. Step 3 is the one I would do first, as it
-tests the idea of the marks. After step 6 the claim about phase 4 can be made;
-step 8 can wait, but not be left out. The function changes little: it already
-has the marks, and step 7 takes it out of the monad.
+Done: 1, 2, 3 and the part of 8 that is about replacement, in 400 lines of
+specification (half of them comments) and 2,600 of proofs. Next: 4 and 5, which
+do not depend on each other. After step 6 the claim about phase 4 can be made.
+The function changes little: it already has the marks, and step 7 takes it out
+of the monad.
+
+## What the specification found
+
+Two faults that no test had shown, both on 2026-12-25 before any proof:
+
+| Clause | Fault |
+|---|---|
+| §6.10.3.2p2 | an argument kept the white space before its first token if the end of a replacement stood before that: `"[ a]"` for `"[a]"`. In the text of the specification the two are neighbours, and one asks which goes first |
+| §6.4p1, p3 | the rules `Lexes` for phase 3 were too loose: they let a name be classed as any other character, and an unmatched quote be a token. The function was right |
 
 ## What the testing found (2026-12-25)
 
