@@ -57,6 +57,8 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard rel "static double g; int main(void) { double a[2] = {1.5, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; return (int)a[0]; }" == "sure"
 #guard rel "static float f(const float *p) { return *p + 1; } int main(void) { float x = 2.5f; unsigned long u = (unsigned long)f(&x); return (int)u; }" == "sure"
 
+#guard both "sure" "static long double g; int main(void) { long double a[2] = {1.5L, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; a[1]--; return (int)a[0] + (g > 1e10L); }"
+
 -- another temporary: a member of a structure value
 #guard both "no" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
 

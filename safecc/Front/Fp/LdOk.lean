@@ -72,7 +72,7 @@ def typesOk (ld : Bool) (p : Program) : Bool :=
 /-- The functions that take or return a `long double` (`eval`). -/
 def ldFuns : List String :=
   ["mk128", "lo128", "hi128", "neg128", "add128", "sub128", "mul128", "div128", "eq128", "ne128",
-   "lt128", "le128", "gt128", "ge128", "nz128", "f2q", "d2q", "q2f", "q2d", "q2i", "q2u", "i2q", "u2q"]
+   "lt128", "le128", "gt128", "ge128", "nz128", "f2q", "d2q", "q2f", "q2d", "q2i", "q2u", "q2ic", "q2uc", "i2q", "u2q"]
 
 /-- Whether the program defines the structure that holds a `long double`
 first of all types. -/

@@ -534,7 +534,7 @@ def frozen (src : String) : String :=
 #guard prof "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" = "in"
 #guard body "int a[300] = {0}; return a[299];" = "in"
 #guard body "int x = 1; int *p = &x; return *p;" = "in"
-#guard outBody "long double d = 1.5; return (int)d;" "__safecc_fp_"
+#guard body "long double d = 1.5; return (int)d;" = "in"
 #guard body "int x = 0; l: x++; if (x < 3) goto l; return x;" = "in"
 -- goto (stage 15): a label is checked from what every jump to it brings
 #guard body "int x; if (1) goto l; x = 1; l: x = 2; return x;" = "in"
@@ -807,8 +807,12 @@ def both (src : String) : Bool := [Target.rv64, Target.rv32].all fun t => prof s
 #guard outBody "double a[2] = {1, 2}; int i = 0; a[i] -= i++; return a[0] > 1;" "unsequenced"
 #guard out "static double f(double x) { return x; } int main(void) { double x = 1; x += f(x++); return x > 1; }" "unsequenced"
 #guard both "static double f(double x, double y) { return x + y; } int main(void) { double x = 1, y = 2; x = f(x++, y += 1); x = (y = 2) + 1; return x > y; }"
--- `long double` is not in the profile
-#guard out "int main(void) { long double d = 1; return d > 0; }" "__safecc_fp_"
+-- `long double` too
+#guard prof "int main(void) { long double d = 1; return d > 0; }" = "in"
+#guard prof "struct s { long double v[2]; }; static struct s g; static long double f(const long double *p, int i) { g.v[i] += *p; return g.v[i]--; } int main(void) { long double x = 2; return (int)f(&x, 1) + (unsigned char)x; }" = "in"
+#guard prof "struct s { long double v[2]; }; static struct s g; static long double f(const long double *p, int i) { g.v[i] += *p; return g.v[i]--; } int main(void) { long double x = 2; return (int)f(&x, 1) + (unsigned char)x; }" Target.rv32 = "in"
+#guard outBody "long double d; return d > 0;" "may be read before it is assigned"
+#guard outBody "long double d = 1; d = d++; return 0;" "unsequenced"
 
 -- elaborated without the checks of the profile too, for which
 -- `Safe.driver_compileBounded_fp` is stated
@@ -943,6 +947,7 @@ def noMoves (b frag : String) : Bool :=
 -- nothing is known to be before the pointer, or after it
 #guard noMoves "p++; p--;" "stay in its array"
 #guard noMoves "p += n;" "stay in its array"
+#guard out "static void f(int *p) { *p = 1; *p++; } int main(void) { int x = 1; f(&x); return x; }" "p is a pointer that moves"
 -- a fact ends when what it speaks of changes
 #guard noMoves "const int *e = p + n; e++; e = p; n = 7; p++; return *e;" "stay in its array"
 #guard outBody "static int a[2], b[2]; int *p = a, *q = b; p++; q++; return p < q;" "6.5.8p5"

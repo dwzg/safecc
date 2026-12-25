@@ -17,9 +17,9 @@ open safecc.C safecc.C.Interp
 
 /-- The program that `elabProgram` gives contains the functions that it
 uses and those that they call. -/
-theorem elabProgram_needed {t : Target} {tus : List (String × Ast.TransUnit)} {guard conv : Bool}
-    {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard conv = .ok p)
-    (h0 : Elab.elabUnits t.dataModel tus guard conv = .ok (p0, used)) :
+theorem elabProgram_needed {t : Target} {tus : List (String × Ast.TransUnit)} {guard : Bool}
+    {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard = .ok p)
+    (h0 : Elab.elabUnits t.dataModel tus guard = .ok (p0, used)) :
     ∀ fd ∈ needed used, fd ∈ p.funs := by
   unfold Elab.elabProgram at h
   simp only [h0, bind, Except.bind] at h

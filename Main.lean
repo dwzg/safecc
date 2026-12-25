@@ -103,18 +103,16 @@ safe profile: the indices of arrays and of counted pointers are checked,
 and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`), and
 so are pointers that move (`Front.Moves.program`, for a platform with the
 devices `dev`).
-With it or with `conv`, for the run-time checks, conversions from `long double`
-to integer types are checked (`Front.Elab.ldChecks`), as those from `float` and
-`double` always are. -/
+-/
 def elabFiles (t : Target) (files : List String) (guard : Bool := false)
-    (conv : Bool := false) (dev : Nat → Nat → Bool := fun _ _ => false) :
+    (dev : Nat → Nat → Bool := fun _ _ => false) :
     IO (Except String C.Program × String) := do
   let mut srcs : List (String × String) := []
   for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  let prog ← Front.elabFiles t readIfExists srcs guard conv
+  let prog ← Front.elabFiles t readIfExists srcs guard
   return (if guard then prog.map (Front.Moves.program t · dev) else prog, label)
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
@@ -175,7 +173,7 @@ number of bytes and the value, in decimal. -/
 def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     (checked : Bool := false) (safe : Bool := false) (pf : C.Platform := {})
     (trace : Bool := false) : IO UInt32 := do
-  let (prog, label) ← elabFiles t files safe checked (C.Interp.inDevice pf)
+  let (prog, label) ← elabFiles t files safe (C.Interp.inDevice pf)
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
     if safe then
@@ -277,7 +275,7 @@ executable's platform (`Safe.compileChecked_inDevice`). -/
 def compileFiles (t : Target) (files : List String) (out : String) (checked : Bool := false)
     (safe : Bool := false) (bounded : Bool := false) (ly : Compiler.Layout := {}) : IO UInt32 := do
   let dev := C.Interp.inDevice (ly.platform fun _ => 0)
-  let (prog, label) ← elabFiles t files safe checked dev
+  let (prog, label) ← elabFiles t files safe dev
   match prog >>= (Front.forTarget t · checked) with
   | .ok prog =>
     if safe then

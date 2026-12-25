@@ -13,7 +13,7 @@ subscripts are checked against `n`. Later stages have a section each;
 stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
-through an array.
+through an array, stage 36 is `long double`.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -163,7 +163,7 @@ the last hypothesis goes (`safecc.Safe.compileBounded_correct`):
   pointer except in a subscript of it or as an argument);
   unions as values (read, assigned, passed or returned as a whole),
   unions whose members overlap in part or have a `_Bool`, structures with
-  members that are pointers, `long double`,
+  members that are pointers,
   `volatile` objects (device registers are in it: stage 13), labels of a `switch` inside a loop or a
   selection statement of its body, named labels in the body of a
   `switch`, `goto` out of a loop the check follows iteration by
@@ -1318,11 +1318,7 @@ null pointer (stage 17); the check finds that they are out-parameters
   effect or calls a function, `a[i++] += 1.5` or `v[(int)x] *= 2`: the
   elaborator keeps the address of the object, which the profile takes since
   stage 33.
-- **`long double`** is not in the profile. Its functions reach the halves
-  of a value through a pointer converted to `unsigned long long *`, and
-  they change numbers of two words through pointers that are not
-  out-parameters. Both would have to be written, and proved
-  (`fp_correct128`), another way.
+- **`long double`** is stage 36.
 
 ## From the source to the checked program (stage 32)
 
@@ -1434,9 +1430,8 @@ undefined anyway if the check fires (§6.3.1.4p1). Its theorems speak of the
 checked function (`Sem.FOp.callOf`, `Sem.call_fpRun`), and the comparison
 finds the same calls on both sides. So the theorem from the source holds for
 `--checked` with these conversions as well
-(`Safe.driver_compileChecked_src`), but not with a conversion from `long
-double`, which only `--checked` checks, with a temporary object
-(`Elab.ldChecks`).
+(`Safe.driver_compileChecked_src`). (A conversion from `long double` had another check
+until stage 36.)
 
 ### The theorems
 
@@ -1448,8 +1443,8 @@ two theorems the program has, or that it has none. The trace of a run that a
 check ends is not described: that it is a beginning of the accesses of `main`
 would need the memory at the error, which the interpreter does not give.
 
-Of the 108 programs of `tests/Run/safe` in the profile on RV64 105 are related,
-and 67 have only sure checks; on RV32 it is 104 and 66 of 107. (Before stage 33 it
+Of the 115 programs of `tests/Run/safe` in the profile on RV64 112 are related,
+and 74 have only sure checks; on RV32 it is 111 and 73 of 114. (Before stage 33 it
 was 86 and 59 of 95, and 85 and 58 of 94.) The two programs of
 `tests/Heldout` in the profile are related, and have a check that is not sure.
 
@@ -1734,6 +1729,44 @@ undefined; the executable has to end with status 134 there and nowhere else.
 - `p - q` for counted parameters.
 - `p--` where only `upto`, `own` or `lin` is known: there is no first element to compare with.
 - `f(p + (i + 1), n - (i + 1))`: the index has to be an integer object (`i++` first).
+
+## `long double` (stage 36)
+
+Programs of the profile compute with `long double` (binary128) wherever they may with
+`double` (stage 31), on both targets. As there, the check is on the program the
+compiler takes, and the functions for the operations are functions of the program,
+checked like the others. Three things kept them out.
+
+- **The halves of a value.** `mk128`, `lo128` and `hi128` reached them through a
+  pointer converted to `unsigned long long *`. In the core program a `long double` is
+  a structure with the members `lo` and `hi` (`Elab.Fp.ldDef`), and the functions now
+  name them. C cannot write the tag of that structure, so the C text of the
+  functions has another one (`Elab.Fp.qTag`, `helperProgram`). `fp_correct128` asks of the
+  program that it has the structure; it now asks where the members are
+  too (`Front.Fp.LdOk`), which every program of `elabProgram` satisfies
+  (`startProgram_ld`), so no theorem about a source program changes.
+- **Pointer parameters** of `unpackq`, `shlq`, `shrq` and `mulw` are checked not to be
+  null, as those of `unpack` are: `*(1 / (h != 0), h)`. Two compound assignments through
+  them are written out, since the profile has none on 64-bit integers behind a pointer
+  on RV32. The proofs of the functions (`shlq_ok` and so on) hold as they did, but for
+  these two steps.
+- **Conversions to integer types.** Only `--checked` and `--safe` checked that the type
+  has the value, by two comparisons and with a temporary object, so the program with
+  checks was another one than the source gives, and nothing was proved of the check.
+  Now every program calls `q2ic` and `q2uc`, as it calls `d2ic` and `d2uc` for `double`.
+  They take the limits of the type in words of 64 bits, compare the encoding
+  with them (`in128`) and divide by zero outside them. `fp_checked128` is the theorem, the
+  surface semantics and its proof have the same call (`FOp.callOf`), and the elaborator's
+  second mode for it (`conv`) is gone. `driver_compileChecked_src`, the theorem for
+  `--checked`, no longer asks that the program be the one without these checks.
+
+The elaborator's object for a `long double` in a compound assignment (`.wide`) is in the
+profile like the one for a `double`, so both programs have the same objects, and
+`relProgram` relates them; no check of a floating operation is one that can fire
+where the source has a meaning.
+
+Tests: `ldouble*.c` in `tests/Run/safe` and `tests/Run/safe/trap`; `gen_safe_floats.py` and
+`gen_safe_traps.py` have the type.
 
 ## The proof
 

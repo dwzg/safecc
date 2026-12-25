@@ -79,7 +79,7 @@ theorem shlq_ok {F : Fns} (hF : F.Sep) : VOk F Core.shlq shlqS := by
         vc [li, lj, gj, uCell, hk, Nat.mod_eq_of_lt (show h * 2 ^ n < 18446744073709551616 from e1), gi]
         omega) ?_
       vc [li]
-      refine wp_op j (.u64 (l * 2 ^ n % 2 ^ 64)) (by vc [li, lj, gj, uCell, hij]; omega) ?_
+      refine wp_set hF j (.u64 (l * 2 ^ n % 2 ^ 64)) (by vc [li, lj, gj, uCell, hij]; omega) ?_
       vc [lj, uCell]
     · obtain rfl : n = 0 := by omega
       simp only [Nat.pow_zero, Nat.mul_one, words_div l1, words_mod l1, wp]
@@ -218,7 +218,7 @@ theorem shrq_ok {F : Fns} (hF : F.Sep) : EOk F Core.shrq shrqS := by
           refine wp_let hF j (.u64 (l' / 2 ^ n' ||| h' * 2 ^ (64 - n') % 2 ^ 64)) (by
             vc [li, lj, gi, gj, uCell, hk]; omega) ?_
           vc [lj]
-          refine wp_op i (.u64 (h' / 2 ^ n')) (by vc [li, gi, uCell, hij.symm]; omega) ?_
+          refine wp_set hF i (.u64 (h' / 2 ^ n')) (by vc [li, gi, uCell, hij.symm]; omega) ?_
           vc [li, uCell]
           rw [List.set_comm _ _ hij]
         · obtain rfl : n' = 0 := by omega
