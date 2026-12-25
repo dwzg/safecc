@@ -391,6 +391,9 @@ def elabFiles {m : Type → Type} [Monad m] (t : Target) (read : String → m (O
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
+  if tus.length > 1 then
+    if let some x := Ast.threadMixed (tus.map fun (_, tu) => Ast.splitUnit tu) then
+      return .error s!"'{x}' is declared with _Thread_local and without it (C17 6.7.1p3)"
   return Elab.elabProgram t tus guard
 
 /-- The core program of the file `path` with text `src`, the one

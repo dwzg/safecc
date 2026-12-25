@@ -6076,6 +6076,17 @@ def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF sr
 `v`. -/
 def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
 
+-- `_Thread_local` (`Ast.threadUnit`): as an object of static storage duration
+#guard inRun "_Thread_local int x = 3; extern _Thread_local int x; int main(void) { static _Thread_local int n = 4; int *p = &x; ++*p; return x * 10 + n++; }" 44
+#guard inRun "static _Thread_local struct { int a, b[2]; } t = { 1, { 2, 3 } }; static unsigned long n = sizeof t.b; int main(void) { return t.b[1] * 10 + (n == 8); }" 31
+-- the unit stays as it is where a constraint may not hold (§6.7.1p3, §6.7.9p4)
+#guard lunitOf "_Thread_local int t; int *p = &t; int main(void) { return 0; }" == none
+#guard lunitOf "_Thread_local int t; extern int t; int main(void) { return 0; }" == none
+#guard lunitOf "typedef int F(void); _Thread_local F f; int main(void) { return 0; }" == none
+-- declarations with `extern` in inner blocks (`Ast.linkScope`)
+#guard inRun "int main(void) { int r = 0; { extern int later; r += ++later; } if (r) { extern int later; r += later; } return r; } int later = 5;" 12
+#guard lunitOf "int main(void) { { extern int later; later++; } return later; } int later;" == none
+
 -- the array of the function's name, with the null character
 #guard inRun "int name(void) { return (int)sizeof __func__ * 10 + (__func__[0] == 'n' && __func__[3] == 'e' && !__func__[4]); } int main(void) { return name(); }" 51
 #guard inRun "int main(void) { return (int)sizeof(__func__) + __func__[1]; }" 102

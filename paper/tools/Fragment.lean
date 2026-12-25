@@ -152,7 +152,7 @@ def stepsLine (t : Target) (path : String) : IO String := do
   | .error _ => return s!"{path}\tparse"
   | .ok tu =>
     let tu := Ast.splitUnit tu
-    let steps := [(!(Ast.unitLinks tu).isEmpty, "hoist"), (Ast.storeAny tu, "store"),
+    let steps := [(Ast.threadAny tu, "thread"), (!(Ast.unitLinks tu).isEmpty, "hoist"), (Ast.storeAny tu, "store"),
       (!(Ast.manyParams tu).isEmpty, "pack"), (tu.any Ast.ExtDecl.richPar, "proto"), (Ast.litAny tu, "literal")]
     let ss := steps.filterMap fun (b, s) => if b then some s else none
     return s!"{path}\t{if ss.isEmpty then "plain" else ",".intercalate ss}"
