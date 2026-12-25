@@ -484,6 +484,76 @@ def fpPostBy (w : LvWay) (ps : Pointer) (pp : Option Pointer) (l : Ast.Expr) (op
     let (p, m1, fl) ← addrKept dm σ pp (.float k) r1 m
     fpPostStep dm σ ps l op k p fl m1
 
+/-- The type of an assignment `E1 = E2` or `E1 op= E2`, of the operator `aop`, to
+the bit-field `b` (§6.5.16p3, §6.3.1.1p2), if there is one, whose right operand
+is classified `c` and has a floating type (§6.5.16.1p1, §6.5.16.2p2): `op` is
+one of `+ - * /`, and the implementation's objects are in scope (`scratchPtr`,
+`stashPtr`). -/
+def bfAsgF (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) : Option IntKind :=
+  match b, fltOf c with
+  | some b, some k =>
+    if (scratchPtr σ).isSome && (match aop with
+        | some aop => (FArith.of aop).isSome && (stashPtr σ k).isSome
+        | none => true) then some (bfKind dm b.kind b.width) else none
+  | _, _ => none
+
+/-- The type of an assignment `E1 = E2`, or `E1 op= E2` of the operator `aop`, to
+the bit-field `b` (§6.5.16p3), if there is one, whose right operand is classified
+`c`: an integer (`bfAsg`) or a value of a floating type (`bfAsgF`). -/
+def bfAsgA (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) : Option IntKind :=
+  (bfAsg dm σ b c).or (bfAsgF dm σ b c aop)
+
+/-- The value of the right operand `r`, of the classification `c`, of a simple
+assignment to the bit-field `b`, which `R` gives: one of a floating type
+converted to the declared type of the bit-field (§6.5.16.1p2, §6.3.1.4p1; for
+`_Bool` §6.3.1.2). -/
+def bfRhs (b : BitF) (r : Ast.Expr) (c : Option Cl) (R : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  match fltOf c with
+  | some _ => ptrConvRun dm (σ.fpAt dm r) (.int b.kind) c R
+  | none => R
+
+/-- The value `y` of the floating type `k` that the implementation keeps in its
+object at `pf` (`stashPtr`), read there, with the accesses `fr` of its
+evaluation. The check that the object holds it never fails, as no program
+designates the object. -/
+def keptF (k : FloatKind) (pf : Pointer) (y : SV) (fr : BFoot) (m : Mem) : Except Err (SV × Mem × BFoot) := do
+  let z ← lift (unstash dm k m pf)
+  if z = (y.toBits : Int) then pure (y, m, fr) else throw (.ub .invalidDeref)
+
+/-- The value that `E1 op= E2`, `l op= r`, stores in the bit-field `b`, where
+`E2` has the floating type `k` and the value `y` (§6.5.16.2p3): that of the
+bit-field, by `R1`, a value of its declared type, and `y`, converted to `k`,
+their common real type (§6.3.1.8p1), and the operation, then converted to the
+declared type (§6.3.1.4p1). -/
+def qbfNewF (b : BitF) (pf : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (k : FloatKind)
+    (R1 : Mem → Except Err (SV × Mem × BFoot)) (y : SV) (fr : BFoot) : Mem → Except Err (SV × Mem × BFoot) :=
+  ptrConvRun dm (σ.fpAt dm (.binary op l r)) (.int b.kind) (some (.rv (.float k)))
+    (fpBin dm (σ.fpAt dm (.binary op l r)).fst (σ.fpAt dm l).fst (σ.fpAt dm l).fst k (fbinOp op k)
+      (.int b.kind) (.float k) (qmap R1 fun _ w => .ok (.int (dm.convert b.kind w.toInt))) (keptF dm k pf y fr))
+
+/-- `E1 op= E2`, `l op= r`, on the bit-field `b` of the structure that `r1`
+gives, where `E2` has the floating type `k` (§6.5.16.2p3), by the way `w`
+(`bfWay`), as `qbfUpdR`, `qbfUpdP` and `qbfUpdL` for an integer: the value of
+`E2`, by `R2`, is kept in the implementation's object at `pf` (`stashPtr`), and
+the new value, that of `qbfNewF` from the value of the bit-field, which `R1`
+gives where the program names the structure, is stored as `qbfStoreR` stores
+it. -/
+def qbfUpdF (w : LvWay) (b : BitF) (ps pf : Pointer) (pp : Option Pointer) (l r : Ast.Expr) (op : Ast.BinOp)
+    (k : FloatKind) (r1 R1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  match w, pp with
+  | .after, some pp => fun m => do
+    let (y, m1, fr) ← R2 m
+    let m2 ← lift (stash dm k m1 pf y.toBits)
+    qbfPlaced dm b pp r1 fr (fun q => qbfStoreR dm { b with off := 0 } ps q
+      (qbfNewF dm σ b pf l r op k (qbfGet dm { b with off := 0 } q) y fr)) m2
+  | .before, some pp => qbfPlacedL dm b pp (fun m y => stash dm k m pf y.toBits) r1 R2 fun y fr q =>
+    qbfStoreR dm { b with off := 0 } ps q (qbfNewF dm σ b pf l r op k (qbfGet dm { b with off := 0 } q) y fr)
+  | _, _ => fun m => do
+    let (y, m1, fr) ← R2 m
+    let m2 ← lift (stash dm k m1 pf y.toBits)
+    qbfStoreR dm b ps r1 (qbfNewF dm σ b pf l r op k R1 y fr) m2
+
 mutual
 /-- The classification of an expression of the fragment, or `none` for
 an expression outside it: as `pty`, with operands of the fragment, and
@@ -737,9 +807,9 @@ def qty : Ast.Expr → Option Cl
     | none => none
   | .assign op l r =>
     if op = "=" then
-      -- a bit-field that is not `const` (§6.5.16p2), assigned an integer
-      -- (§6.5.16.1p1), where the implementation's object is in scope
-      match bfAsg dm σ (bfTo σ l r (bfL l)) (qty r) with
+      -- a bit-field that is not `const` (§6.5.16p2), assigned an arithmetic
+      -- value (§6.5.16.1p1), where the implementation's object is in scope
+      match bfAsgA dm σ (bfTo σ l r (bfL l)) (qty r) none with
       | some k => some (.rv (.int k))
       | none =>
       match qty l, qty r with
@@ -760,8 +830,8 @@ def qty : Ast.Expr → Option Cl
       | _, _ => none
     else
       -- a compound assignment to a bit-field that is not `const`, of an
-      -- integer (§6.5.16.2p1, p3)
-      match compoundOf op, bfAsg dm σ (bfTo σ l r (bfL l)) (qty r) with
+      -- arithmetic value (§6.5.16.2p1, p2, p3)
+      match compoundOf op, bfAsgA dm σ (bfTo σ l r (bfL l)) (qty r) (compoundOf op) with
       | some _, some k => some (.rv (.int k))
       | _, _ =>
       match compoundOf op, qty l, qty r with
@@ -1245,10 +1315,19 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       -- first (§6.5.16p3)
       match bfL dm σ l, scratchPtr σ with
       | some b, some ps =>
+        match compoundOf op, fltOf (qty dm σ r) with
+        | some aop, some k =>
+          match stashPtr σ k with
+          | some pf =>
+            qbfUpdF dm σ (bfWay (nfId σ) l r) b ps pf (placePtr σ) l r (binOf aop) k (fun m => qbase m l)
+              (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+          | none => pure (.int 0, m, {})
+        | _, _ =>
         match bfWay (nfId σ) l r, placePtr σ with
         | .after, some pp =>
           if op = "=" then
-            qbfStoreP dm b ps pp (fun m => qbase m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+            qbfStoreP dm b ps pp (fun m => qbase m l)
+              (bfRhs dm σ b r (qty dm σ r) fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
           else
             match compoundOf op with
             | some aop =>
@@ -1257,7 +1336,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             | none => pure (.int 0, m, {})
         | .before, some pp =>
           if op = "=" then
-            qbfStoreL dm b ps pp (fun m => qbase m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+            qbfStoreL dm b ps pp (fun m => qbase m l)
+              (bfRhs dm σ b r (qty dm σ r) fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
           else
             match compoundOf op with
             | some aop =>
@@ -1266,7 +1346,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             | none => pure (.int 0, m, {})
         | _, _ =>
         if op = "=" then
-          qbfStoreR dm b ps (fun m => qbase m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+          qbfStoreR dm b ps (fun m => qbase m l)
+              (bfRhs dm σ b r (qty dm σ r) fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
         else
           match compoundOf op with
           | some aop =>

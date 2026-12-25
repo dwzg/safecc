@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabPure
+import safecc.Front.Sem.ElabBitFlt
 import safecc.Front.Sem.ElabVol
 import safecc.Front.Sem.ElabValMem
 import safecc.Front.Sem.ElabTrailing
@@ -36,14 +37,6 @@ open safecc.C safecc.C.Interp safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
 
-/-- What `qrun` does for an assignment to a bit-field, by the way (`bfWay`). -/
-def bitAsgRun (dm : DataModel) (σ : PEnv) (w : LvWay) (ps : Pointer) (b : BitF) (l : Ast.Expr)
-    (R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  match w, placePtr σ with
-  | .after, some pp => qbfStoreP dm b ps pp (fun m => qbase dm σ m l) R
-  | .before, some pp => qbfStoreL dm b ps pp (fun m => qbase dm σ m l) R
-  | _, _ => qbfStoreR dm b ps (fun m => qbase dm σ m l) R
-
 /-- What `qrun` does for `l op= r`, `++l` and `--l` on a bit-field. -/
 def bitUpdRun (dm : DataModel) (σ : PEnv) (w : LvWay) (ps : Pointer) (b : BitF) (aop : DataModel.ArithOp)
     (kr : IntKind) (l : Ast.Expr) (R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
@@ -52,27 +45,17 @@ def bitUpdRun (dm : DataModel) (σ : PEnv) (w : LvWay) (ps : Pointer) (b : BitF)
   | .before, some pp => qbfUpdL dm b ps pp aop kr (fun m => qbase dm σ m l) R
   | _, _ => qbfUpdR dm b ps aop kr (fun m => qbase dm σ m l) (fun m => qrun dm σ m l) R
 
-theorem qrun_bitAsg {l r : Ast.Expr} {b : BitF} {ps : Pointer} {w : LvWay} (hq : ∀ t q, qty dm σ l ≠ some (.lv t q))
-    (hb : bfL dm σ l = some b) (hp : scratchPtr σ = some ps) (hw : bfWay (nfId σ) l r = w) (m : Mem) :
-    qrun dm σ m (.assign "=" l r) =
-      bitAsgRun dm σ w ps b l (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) m := by
-  subst hw
-  conv => lhs; unfold qrun
-  split
-  · rename_i h; exact absurd h (hq _ _)
-  · simp only [hb, hp, ↓reduceIte, bitAsgRun]
-    cases bfWay (nfId σ) l r <;> cases placePtr σ <;> rfl
-
 theorem qrun_bitUpd {op : String} {l r : Ast.Expr} {b : BitF} {ps : Pointer} {w : LvWay} {aop : DataModel.ArithOp}
     (hq : ∀ t q, qty dm σ l ≠ some (.lv t q)) (hb : bfL dm σ l = some b) (hp : scratchPtr σ = some ps)
-    (hop : ¬ op = "=") (ho : compoundOf op = some aop) (hw : bfWay (nfId σ) l r = w) (m : Mem) :
+    (hop : ¬ op = "=") (ho : compoundOf op = some aop) (hk : fltOf (qty dm σ r) = none)
+    (hw : bfWay (nfId σ) l r = w) (m : Mem) :
     qrun dm σ m (.assign op l r) = bitUpdRun dm σ w ps b aop (kindOfCl (qty dm σ r)) l
       (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) m := by
   subst hw
   conv => lhs; unfold qrun
   split
   · rename_i h; exact absurd h (hq _ _)
-  · simp only [hb, hp, hop, ho, ↓reduceIte, bitUpdRun]
+  · simp only [hb, hp, hop, ho, hk, ↓reduceIte, bitUpdRun]
     cases bfWay (nfId σ) l r <;> cases placePtr σ <;> rfl
 
 theorem qrun_bitPre {dec : Bool} {l : Ast.Expr} {b : BitF} {ps : Pointer} {w : LvWay}
@@ -1376,52 +1359,57 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · -- a bit-field (§6.5.16.1p2)
         rename_i kq hq
         cases ht
-        obtain ⟨b, kr, ps, hbt, hvr, hσs, rfl⟩ := bfAsg_some hq
+        obtain ⟨b, cr, ps, hbt, hpr, hcr, hpsσ, rfl⟩ : ∃ b cr ps, bfTo σ l r (bfL dm σ l) = some b ∧
+            qty dm σ r = some cr ∧ ((∃ kr, cr.vt = .int kr) ∨ ∃ k, cr.vt = .float k) ∧ scratchPtr σ = some ps ∧
+            kq = bfKind dm b.kind b.width := by
+          rcases Option.or_eq_some_iff.1 hq with hq | ⟨-, hq⟩
+          · obtain ⟨b, kr, ps, hbt, hvr, hσs, rfl⟩ := bfAsg_some hq
+            obtain ⟨cr, hpr, hcr⟩ : ∃ cr, qty dm σ r = some cr ∧ cr.vt = .int kr := by
+              cases h : qty dm σ r <;> simp only [h, Option.map_none, Option.map_some,
+                reduceCtorEq, Option.some.injEq] at hvr
+              exact ⟨_, rfl, hvr⟩
+            exact ⟨b, cr, ps, hbt, hpr, .inl ⟨kr, hcr⟩, by simp [scratchPtr, hσs], rfl⟩
+          · obtain ⟨b, k, cr, ps, hbt, hpr, hcr, hpsσ, rfl, -⟩ := bfAsgF_some hq
+            exact ⟨b, cr, ps, hbt, hpr, .inr ⟨k, hcr⟩, hpsσ, rfl⟩
         obtain ⟨hbl, hway⟩ := bfTo_some hbt
         have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
         obtain ⟨vb, k, tag, rn, tr, c0, o0, k1, rfl, hrn, evb, volb, htw, hpl, hqty, hw0, hwk,
           hsw, hj⟩ := elab_bfL hs hc ih ha hbl h1
         have hkind := bitKind_bfKind hs.sane hwk
         have ha1 := ha.keep k1
-        obtain ⟨cr, hpr, hcr⟩ : ∃ cr, qty dm σ r = some cr ∧ cr.vt = .int kr := by
-          cases h : qty dm σ r <;> simp only [h, Option.map_none, Option.map_some,
-            reduceCtorEq, Option.some.injEq] at hvr
-          exact ⟨_, rfl, hvr⟩
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
-        rw [hcr] at t2 ev2
-        rw [convertTo_src (by rw [t2]; rfl)] at h5
-        simp only [bitEV, convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
-          Prod.mk.injEq] at h5
-        obtain ⟨rfl, rfl⟩ := h5
         have ha2 := ha1.keep k2
-        obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha2.obj _ _ _ _ hσs
-        have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
-        have hv := QR.toKindN (k := b.kind) hs.sane hc t2 ev2
-        rw [bfWay_mono (nfVar_of ha2) hway] at he
-        rcases bfWay_cases hway with ⟨hbb, hW⟩ | ⟨hbb, hW⟩
-        · obtain ⟨rfl, hfix, freeb, qu, -, -⟩ := htw hbb
-          rw [hW, assignEV_fixed ha2.dm hfix volb hsw hfind] at he
-          simp only [Except.ok.injEq, Prod.mk.injEq] at he
-          obtain ⟨rfl, rfl⟩ := he
-          refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
-          rw [← hkind]
-          refine (QR.bfStore hs hc qu evb hcore hw0 hwk hsw hj hv).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-          rw [qrun_bitAsg hqty hbl hpsσ hW] at hx
-          simpa [bitAsgRun, qval, qrun_qconvN] using hx
-        · obtain ⟨c1, pp, hpp, hbp, hplace⟩ := bitPlace_place ha2 (hpl.resolve_left (by simp [hbb]))
-            (l := bitEV vb k tag rn c0 b o0) volb
-          rw [assignEV_place ha2.dm volb hsw hfind (hbp _ hW)] at he
-          simp only [Except.ok.injEq, Prod.mk.injEq] at he
-          obtain ⟨rfl, rfl⟩ := he
-          refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [hkind], ?_⟩
-          rw [← hkind]
-          rcases hW with hW | hW <;> rw [hW]
-          · refine (QR.bfStoreP hs hc hplace hcore evb hw0 hwk hsw hj hv).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-            rw [qrun_bitAsg hqty hbl hpsσ hW] at hx
-            simpa [bitAsgRun, hpp, qval, qrun_qconvN] using hx
-          · refine (QR.bfStoreL hs hc hplace hcore evb hw0 hwk hsw hj hv).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-            rw [qrun_bitAsg hqty hbl hpsσ hW] at hx
-            simpa [bitAsgRun, hpp, qval, qrun_qconvN] using hx
+        have e : (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) = qnum fun m => qval dm σ m r := by
+          funext m; rw [qrun_qconvN]; rfl
+        -- the value, converted to the declared type
+        obtain ⟨k3, hv⟩ : PKeeps s4 s5 ∧ QN dm ctx env x5 b.kind
+            (qmap (bfRhs dm σ b r (qty dm σ r) fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r))
+              fun _ w => .ok (.int (dm.convert b.kind w.toInt))) := by
+          rcases hcr with ⟨kr, hcr⟩ | ⟨kf, hcr⟩
+          · rw [hcr] at t2 ev2
+            rw [convertTo_src (by rw [t2]; rfl)] at h5
+            simp only [bitEV, convertTo, t2, pure, StateT.pure, Except.pure, Except.ok.injEq,
+              Prod.mk.injEq] at h5
+            obtain ⟨rfl, rfl⟩ := h5
+            refine ⟨PKeeps.refl _, (QR.toKindN (k := b.kind) hs.sane hc t2 ev2).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+            rw [e] at hx
+            simpa only [bfRhs, show fltOf (qty dm σ r) = none from hpr ▸ fltOf_int hcr] using hx
+          · have hft : fltConv (.int b.kind) cr.vt = true := by rw [hcr]; rfl
+            obtain ⟨k5, q5⟩ := convertTo_fp hs hc ha2 hpr hft (show objTy σ.tags (.int b.kind) = true from rfl) t2 ev2 h5
+            have hvt : (qty dm σ r).map Cl.vt = some (.float kf) := by rw [hpr]; exact congrArg some hcr
+            rw [ptrConvRun_flt _ hvt rfl] at q5
+            refine ⟨k5, (QR.fltN hs.sane q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+            rw [e] at hx
+            simp only [bfRhs, show fltOf (qty dm σ r) = some kf from hpr ▸ fltOf_vt hcr] at hx
+            rwa [ptrConvRun_fltN _ hvt rfl, ptrConvRun_flt _ hvt rfl] at hx
+        have ha3 := ha2.keep k3
+        have hae : assignEV (bitEV vb k tag rn c0 b o0) x5 (bfWay (nfVar s5) l r) s5 = .ok (v, s') := by assumption
+        obtain ⟨rfl, hve, hq⟩ := bitAsg_ok hs hc ha3 hbl hpsσ hway (nfVar_of ha3) evb volb
+          (fun h => ⟨(htw h).1, (htw h).2.1, (htw h).2.2.2.1⟩) hpl hw0 hwk hsw hj hv hae
+        rw [hve]
+        refine ⟨(k1.trans k2).trans k3, rfl, rfl, rfl, by rw [hkind], ?_⟩
+        rw [← hkind]
+        exact hq.mono fun m _ x m' fp hx => ⟨fp, by rwa [qrun_bitAsg hqty hbl hpsσ rfl] at hx⟩
       split at ht
       · rename_i k vq cr hpl hpr
         split at ht
@@ -1584,6 +1572,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       · -- a bit-field (§6.5.16.2p3)
         rename_i aop kq haop hq
         cases ht
+        rcases Option.or_eq_some_iff.1 hq with hq | ⟨-, hq⟩
+        rotate_left
+        · rw [haop] at hq
+          exact elab_bfUpdF hs hc (fun e n' _ => elab_peff hs hc e n') ha hop haop hq he
         obtain ⟨b, kr, ps, hbt, hvr, hσs, rfl⟩ := bfAsg_some hq
         obtain ⟨hbl, hway⟩ := bfTo_some hbt
         rw [elabExpr] at he
@@ -1623,7 +1615,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [← hkind]
           refine (QR.bfUpd hs hc qu evb hcore hw0 hwk hsw hj hR1 hcur (bfL_int hbl hbb) ev2.toQN).mono
             fun m _ x m' fp hx => ⟨fp, ?_⟩
-          rw [qrun_bitUpd hqty hbl hpsσ hop haop hW] at hx
+          rw [qrun_bitUpd hqty hbl hpsσ hop haop (hpr ▸ fltOf_int hcr) hW] at hx
           simpa [bitUpdRun, hpr, hcr, kindOfCl, qval, qrun_qconvN] using hx
         · obtain ⟨c1, pp, hpp, hbp, hplace⟩ := bitPlace_place ha2 (hpl.resolve_left (by simp [hbb]))
             (l := bitEV vb k tag rn c0 b o0) volb
@@ -1632,10 +1624,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [← hkind]
           rcases hW with hW | hW <;> rw [hW]
           · refine (QR.bfUpdP hs hc hplace hcore evb hw0 hwk hsw hj ev2.toQN).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-            rw [qrun_bitUpd hqty hbl hpsσ hop haop hW] at hx
+            rw [qrun_bitUpd hqty hbl hpsσ hop haop (hpr ▸ fltOf_int hcr) hW] at hx
             simpa [bitUpdRun, hpp, hpr, hcr, kindOfCl, qval, qrun_qconvN] using hx
           · refine (QR.bfUpdL hs hc hplace hcore evb hw0 hwk hsw hj ev2.toQN).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
-            rw [qrun_bitUpd hqty hbl hpsσ hop haop hW] at hx
+            rw [qrun_bitUpd hqty hbl hpsσ hop haop (hpr ▸ fltOf_int hcr) hW] at hx
             simpa [bitUpdRun, hpp, hpr, hcr, kindOfCl, qval, qrun_qconvN] using hx
       rename_i hnb
       split at ht

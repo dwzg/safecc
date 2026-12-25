@@ -1717,6 +1717,18 @@ values are kept in temporary ones. `bway` is as for `bitPlace`. -/
 def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem.LvWay) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then
+    let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
+    -- the value of `r` is kept in the elaborator's own object, and the
+    -- bit-field is a value of its declared type
+    if let some (st, rd) ← stashF fk then
+      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal (← get).dm))
+      let lk := match l.t with
+        | .int k => k
+        | _ => .int
+      return ← bitAssign l (fun cur => do
+          let v ← fpArith op { e := toKind lk cur, t := l.t } { e := rd, t := .float fk } none none
+          convertTo l.t v "assignment")
+        post (place := ← bitPlace l bway) (stash := some (st y)) (first := bway == .before)
     let (stash, r) ← keepRhs r
     return ← bitAssign l (new r) post (place := ← bitPlace l bway) (stash := stash) (first := bway == .before)
   if l.volatile then
