@@ -2225,13 +2225,95 @@ the functions says it, and the answer is **one**:
 
 So three idioms are asked for beside the loop: **the first `k` elements** are assigned, where `k` is what the function returns or an
 integer object, `out[n++] = v;` and `for (i = 0; i < n; i++) out[i]`; **assigned if not null**; and **assigned if the
-result is not 0**. The first is a relation between an array and an integer, like `lin` for pointers, with a check `i < k` where an
-element is read (the design below puts in none); and it is also what `raster` needs for its stack. The other two are flags on an out-parameter.
+result is not 0**. (This is what led to the two designs below.) The first is a relation between an array and an integer, like `lin` for pointers, with a check `i < k` where an
+element is read (the design puts in none); and it is also what `raster` needs for its stack. The other two are flags on an out-parameter.
 
 Tests of step 1: `size_calls.c`, `size_static.c`, `recursive/size_down.c`, `trap/size_index.c`, `trap/size_negative.c`, `reject/size_*.c` in `tests/Run/safe`;
 functions without counts in `gen_safe_moves.py`.
 
-### Step 2, the design: the first `k` elements are assigned
+### Step 2: automatic objects that are set to zero
+
+    int perm[N];  int sign = lu_factor(lu, perm);        Report r;  if (!run(&sim, &r)) return 1;  ... r.end ...
+
+An automatic object that the check cannot show to be assigned before it is read is set to zero where its declaration is reached, as
+gcc does with `-ftrivial-auto-var-init=zero`, instead of rejecting the program. The rule covers all that the
+alternative below follows with relations, and the two forms that it leaves for later (*assigned if not null*, *assigned if the result is not 0*).
+
+**What C17 says.** An object without an initializer has an indeterminate value (6.2.4p6, 6.7.9p10): an *unspecified value* or a trap representation (3.19.2).
+To read a trap representation is undefined (6.2.6.1p5), and so is to read an object that could have been declared `register`, whose address is never taken (6.3.2.1p2).
+What is left is an unspecified value, and which one it is the implementation chooses each time (3.19.3): it may be 0.
+Annex J.2 lists each use of an indeterminate value as undefined, without this distinction; it is informative, and under that reading zero is allowed too, as anything is. **So setting to zero never leaves C.** The two readings
+differ in what it hides: by the first, a program without an error may be compiled; by the second, a program with one.
+
+| object, or a part of one | reading it unassigned | zero | done |
+|---|---|---|---|
+| integer type but `_Bool`, address taken (`&x`, an array that is subscripted) | unspecified value: no trap representations here (6.2.6.2) | one of the values allowed | yes |
+| `float`, `double`, `long double`, the same | unspecified value: each encoding is a value or a NaN | the value 0.0, allowed | yes |
+| `_Bool`, the same | undefined if the byte is neither 0 nor 1, which nobody knows before | *defines* what may be undefined | yes, a hardening |
+| pointer to an object, the same | may be a trap representation; also a pointer to no object is indeterminate (6.2.4p2) | *defines* it: a null pointer, and a later `*p` is caught by the check for null (stage 17) | yes, a hardening |
+| structure with padding | the structure is never a trap representation (6.2.6.1p6), its members as above | each member is assigned 0; the padding stays unspecified, and nothing in the profile reads it | yes |
+| union (stage 16) | as the member that is read | 0 in every member, since they have one size | yes |
+| scalar whose address is not taken | undefined (6.3.2.1p2) | | no: rejected as before |
+| structure whose address is not taken, `struct s t; t.x = 1; return t;` | undefined, if one takes the assignment to `t.x` as none to `t` | | no: rejected as before |
+| object whose declaration a `goto` or `switch` jumps over | indeterminate all the same (6.2.4p6) | not reached | no: rejected as before |
+
+An array that is subscripted could not be `register`: the conversion to a pointer computes its address (footnote to 6.7.1p6).
+A compound assignment, a copy or an argument reads as well, with nothing else to say.
+
+**What it costs the user.** An uninitialised read by mistake is no longer rejected, and reads 0. It stays without
+undefined behaviour, but the mistake is no longer found. So `--profile` names each such object, and `--safe` and `--bounded` should say it on the error output, as who compiles does not run `--profile`:
+`lu.c: main: perm may be read before it is assigned: set to zero`. The core program has the names of the objects but not their lines; the function is given instead. An option for the strict answer is not
+needed: whoever wants it takes the note as an error.
+
+**Which objects.** If the program is not in the profile and is with all objects of the table set to zero, bisection looks for a small set of them that suffices, with some `k log n` checks for `k` of `n` objects.
+An object that the check can follow is left alone. At most 4096 scalars for one object, as for bit-fields.
+
+**The programs**, measured with a pass on the core program in a copy of the repository, not proved, and with the zeros written into copies of the sources for the compiler of today:
+
+| program | set to zero (scalars) | result, as gcc |
+|---|---|---|
+| `lu` | `x`, `perm` (5 each), `lu` (25) in `main`, `col` (5) in `check_inverse` | 41 |
+| `2/17_fft_spectrum` | `peaks` (16) in `main` | 102 |
+| `2/23_calendar_dates` | `when` (40) in `main` | 210 |
+| `2/36_kalman_tracker` | among 28 candidates | 60 |
+| `2/38_elevator_sim` | the structure `r` (5) in `main` | 94 |
+
+So **10 of the 80 programs are in the profile on RV64 and 9 on RV32**, after 5 and 4. `raster` gets as far as with the relations (its next reason is `bool *open = ...`), `2/32_bignum_rsa` to a string without a count
+(`from_hex`), and `hull` stays outside, as its next reason is not an unassigned object but the count of `twice_area`. The others keep their first reason.
+
+**The bound on memory** is the same: no object is added. **The time** is one store for each scalar, each time the declaration is reached, and the code is as long. The largest
+object in the table has 40 scalars.
+
+**The proof.** The check needs nothing new: an assignment of a constant to each scalar, as `= {0}` gives. Setting to zero is a pass on the core program *before* the
+checks, and its proof is a theorem of its own, so the simulation of stage 32 keeps its equal memories:
+
+1. `q`, the program from the source, returns `v`; then `q0`, the same with zeros put in, returns `v` with the same events. *New.*
+2. `q0` returns `v`; then the program with checks does, or stops. *Stage 32, as it is*, with `q0` for `q`.
+
+`relProgram p q` then says: `p` is `q` with checks put in, or `q0` with checks, for the `q0` that sets to zero what `p` does. **`driver_compileSafe_src` and `driver_compileBounded_src` keep their
+statements, word for word**; the definition of `relProgram` under them accepts more.
+
+For step 1 the memories are related: the same allocations at the same addresses, live, exposed and read-only alike, and *each byte of `q` is unassigned with 0 in `q0`, or both are equal*. For the values: equal, or in `q` a
+character that carries an unassigned byte and in `q0` the number 0, or two structures related byte by byte. **Is the result of the surface semantics the same wherever it has one? Yes.** Reading an unassigned byte is undefined there at every type but the character types. Those give a
+value that can only be copied; to compute with it, to compare or convert it to another type, or to branch on it is undefined. So in a run that has a result, no number, no address and no event comes from such a byte, and `main` returns an `int`.
+Of a program that does read an unassigned `int`, the theorem says nothing, since the surface semantics is stricter than C there and gives it no result. That zero is right for it is the argument above, not a theorem. It still has the theorems that start at the core program: it never fails.
+
+The evaluation functions of the interpreter are done by one tactic each once the primitive actions are known to respect a relation (`PlaceKept`, `InputMono`: 60 lines for all of them). What is work are the primitive actions that look at bytes or values (load, store, conversion,
+arguments, the result of a call), and that the zeros can be stored: after the declaration was reached the object is live, writable, large enough and aligned, and `Leaf.bounds` (`Safe.Layout`) places each scalar in it.
+
+| | lines |
+|---|---|
+| the relation of bytes, values and memories, and the primitive actions | 400 to 550 |
+| the evaluation functions, statements and calls | 150 to 250 |
+| the stores of zero succeed and change only that object | 150 to 250 |
+| the pass, `relProgram`, the search, the notes of `--profile` and `--safe` | 150 to 200 |
+| tests, and random programs with objects that are not assigned on every path | 150 |
+
+**About 1000 lines in all, between 850 and 1250**, against 3500 to 5000 for the relations.
+
+### An alternative not taken: the first `k` elements are assigned
+
+This design was not built: 3500 to 5000 lines for four programs. Setting to zero brings three of them, and two others, for about 1000.
 
     while (...) if (...) out[n++] = v;  return n;        n = f(a);  for (i = 0; i < n; i++) ... a[i] ...
 
