@@ -410,6 +410,50 @@ type:
     ∀ {χ : safecc.Front.PP.Choices} {Γ : safecc.Front.PP.Ctx} {A : List String} {ts o o' : safecc.Front.PP.Text},
       safecc.Front.PP.Repl χ Γ A ts o → safecc.Front.PP.Repl χ Γ A ts o' → Eq o o'
 
+## safecc.Front.PP.condValue_sound
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 3434bd9f714a98a605951081c8f34b1cd9c21a671c11e1f94500b065df413ab0
+type:
+    ∀ {dm : safecc.C.DataModel} {env : safecc.Front.Env} {ts : List safecc.Front.Tok} {b : Bool},
+      Eq (safecc.Front.condValue dm env ts) (Except.ok b) →
+        And
+          (safecc.Front.PP.Controls safecc.Front.PP.Choices.safecc dm (safecc.Front.PP.ctx env) (safecc.Front.PP.text ts) b)
+          (∀ (b' : Bool),
+            safecc.Front.PP.Controls safecc.Front.PP.Choices.safecc dm (safecc.Front.PP.ctx env) (safecc.Front.PP.text ts)
+                b' →
+              Eq b' b)
+
+## safecc.Front.PP.controls_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 6925822a022098326505ec0d827ae94a736123c98222b62582b4e9b885f9972b
+type:
+    ∀ {dm : safecc.C.DataModel} {χ : safecc.Front.PP.Choices} {Γ : safecc.Front.PP.Ctx} {ts : safecc.Front.PP.Text}
+      {b b' : Bool}, safecc.Front.PP.Controls χ dm Γ ts b → safecc.Front.PP.Controls χ dm Γ ts b' → Eq b b'
+
+## safecc.Front.PP.fileLines_sound
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 2fc772857dc06988fdaf120d5c64bea8f1a123ee0d6121a1fccf8121df3ce523
+type:
+    ∀ {src : String} {ls : List safecc.Front.Line},
+      Eq (safecc.Front.fileLines src) (Except.ok ls) →
+        Exists fun (sls : List safecc.Front.PP.SLine) =>
+          And (safecc.Front.PP.FileIs src.toList sls) (safecc.Front.PP.All2 safecc.Front.PP.SameLine sls ls)
+
+## safecc.Front.PP.fileIs_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 5df153eab885fe731b7ccc22dec502ff0af289e9d0b1a14767a543851f669430
+type:
+    ∀ {src : List Char} {ls ls' : List safecc.Front.PP.SLine},
+      safecc.Front.PP.FileIs src ls → safecc.Front.PP.FileIs src ls' → Eq ls ls'
+
 ## safecc.Front.Sem.evalR_sound
 kind: theorem
 universes: []

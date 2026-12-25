@@ -46,10 +46,10 @@ Translation phases 1 to 7: the lexer, the preprocessor and the parser &
   The end-to-end theorem starts from the syntax tree. The lexer is proved
   against its own specification of §6.4 (\lean{lex_sound}) and the
   parser against the grammar of Annex A.2 (\lean{parse_sound}), but
-  neither is composed with the theorem. Of the preprocessor, macro replacement
-  is proved against a specification of §6.10.3
-  (\lean{expandAll_sound}). Its directives, \texttt{\#if}, line numbers and
-  headers are not proved, and tests found faults in it (\cref{sec:notfound}).
+  neither is composed with the theorem. Of the preprocessor, macro replacement,
+  the condition of \texttt{\#if} and the line numbers are proved against
+  specifications of §6.10 (\lean{expandAll_sound}, \lean{condValue_sound},
+  \lean{fileLines_sound}). Its directives and headers are not proved, and tests found faults in it (\cref{sec:notfound}).
   Differential tests against GCC and clang.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move
@@ -277,9 +277,9 @@ is luck, not a guarantee. Here the tests count, and they catch
 \mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
 constant, and only a unit test of the memory model caught an access through
 a misaligned pointer; each now has a program that shows it.
-Seven of the bugs are in the specification of macro replacement. That
+Thirteen of the bugs are in the specification of the preprocessor. That
 specification is not executable, so its tests are theorems about it: the
-examples of §6.10.3.5, and programs that must have no result. For a bug they
+examples of §6.10, and programs that must have no result. For a bug they
 are proved again, with the lemmas that it breaks assumed. The proofs miss the last
 two in the list above, where the preprocessor has the same bug; the examples
 catch them.
