@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ aa59ab3	2026-12-24
+#@ 14e30d6	2026-12-25
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	33	unit,run,random,heldout,surface	unit: safecc_tests/WideHelpers.lean:30	385	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	63	unit,run,random,heldout,surface	unit: safecc_tests/WideHelpers.lean:30	160	-
@@ -48,9 +48,12 @@ twin-table	backend	caught	safecc/Fast.lean:table_get	2	missed	-	1400	0/366
 twin-fits	backend	caught	safecc/Rv/Instr.lean:fits_eq_fast	3	run,heldout	run: source FAIL long_double (qemu-riscv64 ): exit 64, the interpreter exits 77	1069	-
 wide-shr-32	backend	caught	safecc/Front/Wide/Code.lean:shr_ok	39	unit,run,random,heldout	unit: safecc_tests/WideHelpers.lean:30	127	-
 wide-mul-carry	backend	caught	safecc/Front/Wide/Code.lean:mul_ok	38	unit,run,random,heldout	unit: safecc_tests/WideHelpers.lean:30	206	-
-fp-round-tie	backend	caught	safecc/Front/Fp/Code.lean:round_ok	8	unit,run	unit: safecc_tests/FpHelpers.lean:39	931	-
-fp-add-sticky	backend	caught	safecc/Front/Fp/Code3.lean:add_ok	20	unit,run	unit: safecc_tests/FpHelpers.lean:39	1427	-
-fp-compare-nan	backend	caught	safecc/Front/Fp/Code2.lean:cmp_ok	12	unit,run	unit: safecc_tests/FpHelpers.lean:39	788	-
+fp-round-tie	backend	caught	safecc/Front/Fp/Code.lean:round_ok	14	unit,run,random	unit: safecc_tests/FpHelpers.lean:40	584	-
+fp-add-sticky	backend	caught	safecc/Front/Fp/Code3.lean:add_ok	35	unit,run,random	unit: safecc_tests/FpHelpers.lean:40	1208	-
+fp-compare-nan	backend	caught	safecc/Front/Fp/Code2.lean:cmp_ok	19	unit,run,random	unit: safecc_tests/FpHelpers.lean:40	546	-
+fp128-round-tie	backend	caught	safecc/Front/Fp/Code6.lean:roundq_ok	54	unit,random	unit: safecc_tests/FpHelpers.lean:40	1454	-
+fp128-add-sticky	backend	caught	safecc/Front/Fp/Code8.lean:add128_ok	106	unit,random	unit: safecc_tests/FpHelpers.lean:40	1670	-
+fp128-compare-nan	backend	caught	safecc/Front/Fp/Code7.lean:cmp128_ok	83	unit,random	unit: safecc_tests/FpHelpers.lean:40	1634	-
 spec-promote	spec	caught	safecc/Front/Sem/ElabVol.lean:commonKind_int	352	unit,static,run,random,surface	unit: safecc_tests/Integers.lean:25	1138	-
 spec-common-type	spec	survived	-	1289	unit,static,run,surface	unit: safecc_tests/Integers.lean:33	1469	-
 spec-shift-negative	spec	caught	safecc/C/Integers.lean:arith_inRange'	4	unit,run,surface	unit: safecc_tests/Integers.lean:48	1522	-
