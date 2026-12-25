@@ -6,8 +6,9 @@ Usage: gen_safe_moves.py FROM TO DIR   (one program per seed, DIR/rNNNN.c)
 
 Pointers over arrays that a function names and over the elements of a parameter
 declared with `__counted_by`: to the end, for a count, by several elements,
-backwards, two at once, and the rest of an array as an argument. Some take a step or a
-count too many, which is undefined (C17 6.5.6p8, 6.5.3.2p4). No sanitizer reports a
+backwards, two at once, and the rest of an array as an argument; how far a pointer has
+come (`q - p`), a range made smaller from both ends, and arrays filled through a pointer.
+Some take a step or a count too many, which is undefined (C17 6.5.6p8, 6.5.3.2p4). No sanitizer reports a
 pointer that is only formed outside its array, so the program says itself where that
 is: with `HOST` defined, `M` checks the index of each pointer and ends the program with
 status 134; without it, `M` is nothing. The program returns a checksum below
@@ -68,7 +69,7 @@ def prog(seed):
     for f in range(4):
         k, const = kind(), r.random() < 0.5
         q = 'const ' if const else ''
-        t = r.randrange(6)
+        t = r.randrange(9)
         if t == 0:
             body = '''M(int i = 0;)
   while (n > 0) { %s%s %sp++; M(i++;) n--; }''' % (use('p', 'i', 'N', const), early('p', 'i', 'N'),
@@ -93,6 +94,31 @@ def prog(seed):
         elif t == 4:
             body = '''M(int i = N;) %s%s *q = p + n;
   while (q > p) { M(OK(i > 0); i--;) q--; %s }''' % (q, ty, use('q', 'i', 'N', const))
+        elif t == 6:
+            # the length up to an element, with a count that goes down or an index that goes up
+            v = r.randrange(40)
+            if r.random() < 0.5:
+                body = '''M(int i = 0;) %s%s *q = p;
+  while (n && *q != %d) { M(OK(i < N); i++;) q++; n--; }
+  M(OK(p != 0);) mix((unsigned)(q - p));''' % (q, ty, v)
+            else:
+                body = '''%s%s *q; %s i = 0;
+  for (q = p; i < n && *q != %d; i++) q++;
+  M(OK(p != 0);) mix((unsigned)(q - p) + (unsigned)i);''' % (q, ty, k, v)
+        elif t == 7:
+            # a range made smaller from both ends
+            v, w = r.randrange(40), r.randrange(40)
+            last = r.choice(['e[-1] < %d) e--;' % w, 'e[-1] != %d) { e--; %s }' % (w, use('e', '0', '1', const))])
+            body = '''%s%s *e = p + n;
+  while (p < e && *p < %d) p++;
+  while (p < e && %s
+  M(OK(e != 0);) mix((unsigned)(e - p));''' % (q, ty, v, last)
+        elif t == 8:
+            # moved on once before the loop
+            body = '''M(int i = 0;) %s%s *e = p + n;
+  if (n < 1) return 5;
+  %s M(i++;) p++;
+  while (p != e) { %s M(i++;) p++; }''' % (q, ty, use('p', 'i', 'N', const), use('p', 'i', 'N', const))
         else:
             body = 'M(int i = 0;)\n  while (n--) { M(OK(i < N); i++;) h = h * 31u + (unsigned)*p++; }'
         o.append('static int f%d(%s%s *__counted_by(n) p, %s n, int x) {\n  M(int N = (int)n;) (void)x;\n  %s\n  return x & 7;\n}' % (
@@ -133,7 +159,7 @@ def prog(seed):
     main = ['int x = %d; %s la[%d] = {%s}; struct s ls[%d] = {{%s}};' % (r.randrange(9), ty, n2, vals(n2), n3, vals(2))]
     for v in range(8):
         a, n = r.choice([('ga', n1), ('la', n2)])
-        t = r.randrange(9)
+        t = r.randrange(11)
         i, p = 'i%d' % v, 'p%d' % v
         if t == 0:
             main.append('for (%s *%s = %s M(, *z%d = 0); %s != %s + %d; ) { M(int %s = (int)(%s - %s);) %s M(OK(%s < %d);) %s++; }' % (
@@ -168,6 +194,21 @@ def prog(seed):
             j = 1 if off() else 0
             main.append('{ M(int %s = 0;) %s *%s = %s; for (int j = 0; j %s %d; j++) { %s M(OK(%s < %d); %s++;) %s++; } mix((unsigned)(%s - %s)); }' % (
                 i, ty, p, a, '<=' if j else '<', n, use(p, i, n, False), i, n, i, p, p, a))
+        elif t == 8:
+            # an array of its own that only a pointer fills
+            m = r.randrange(1, 7)
+            c, w = r.choice([('%s < b%d + %d', 0), ('%s != b%d + %d', 0)]) if not off() else ('%s <= b%d + %d', 1)
+            e = '%s = (%s)(x + %d);' % (p, ty, r.randrange(20))
+            c = c % (p, v, m)
+            loop = r.choice(['for (%s = b%d; %s; %s++) { M(OK(%s < %d); %s++;) *%s }' % (p, v, c, p, i, m, i, e),
+                             '%s = b%d; while (%s) { M(OK(%s < %d); %s++;) *%s++ %s }' % (p, v, c, i, m, i, p, e.split(' ', 1)[1])])
+            main.append('{ M(int %s = 0;) %s b%d[%d]%s; %s *%s; %s for (int j = 0; j < %d; j++) mix((unsigned)b%d[j]); }' % (
+                i, ty, v, m, ' = {0}' if w else '', ty, p, loop, m, v))
+        elif t == 9:
+            # from its last element down to the first
+            m = r.randrange(1, 7)
+            main.append('{ %s b%d[%d]; %s *%s = b%d + %d; while (%s > b%d) *--%s = (%s)(x + %d); mix((unsigned)b%d[%d]); }' % (
+                ty, v, m, ty, p, v, m, p, v, p, ty, r.randrange(20), v, r.randrange(m)))
         else:
             main.append('{ %s *%s = %s, *e%d = %s + %d; M(int %s = 0, k%d = %d;) while (%s < e%d) { M(k%d--;) e%d--; %s t = *%s; M(OK(k%d >= 0 && %s < %d);) *%s = *e%d; *e%d = t; %s++; M(%s++;) } }' % (
                 ty, p, a, v, a, n, i, v, n, p, v, v, v, ty, p, v, i, n, p, v, v, p, i))

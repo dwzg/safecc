@@ -29,12 +29,15 @@ has the stages in which it grew.
 held-out programs (\cref{sec:fragment}), written without knowledge of the
 profile, \heldSafe{} are in it, though all but a few are defined and compile. The
 programs of \lean{tests/Run/safe} were written for the profile and say nothing on
-this. The first thing at which the check stops is in most of the others an
-object whose type has a pointer in it, or a pointer to such an object: lists,
-trees, tables of strings, a state that is handed around. In some it is a pointer
-parameter without \lean{__counted_by}, an annotation that a programmer would
-have to add. What would come second we have not measured. A user of the profile
-writes for it, as one writes for MISRA~C.
+this. When the number was first measured, on 2026-12-25, it was 2. The agent then
+went through all of them. In at least 67, a function indexes or moves a pointer
+parameter and nothing says how many elements it has; \lean{__counted_by} would,
+but a programmer has to write it. In 52, objects have pointers in them, as in
+lists, trees and tables of strings, and 48 of these need something else as well.
+Arrays that a function fills for its caller come next. These programs now guide the
+work on the profile (\lean{docs/planning/07-safe-profile.md} has the table), so for
+the profile they are no longer held out, and a higher number later will say what was
+aimed at. A user of the profile writes for it, as one writes for MISRA~C.
 
 \paragraph{The theorems.}
 \begin{itemize}
@@ -178,7 +181,12 @@ end may be formed, compared and passed for no elements; an access there or a
 step further ends the program with status 134. The first version of the check
 accepted programs it must not: facts about a pointer outlived the assignment, the
 block or the declaration that ended them. The soundness proof found each of
-these.
+these. What no proof found is that a check \lean{p < q} was put in where \lean{q} need
+not be the end of the array, and so could end a valid program. The theorem from the
+source allows an end by a check, unless every check is of the harmless kind, and
+these were not. Such a check is now put in only where a condition around the access
+says the same, with one exception: for \lean{q = p + n} it still is, and is too
+strict if the function has made \lean{n} smaller before.
 
 \paragraph{A hole in the check.} Until 2026-12-24 the check accepted programs
 with unsequenced side effects (§6.5p2), such as \lean{s.f = s.f++} on a

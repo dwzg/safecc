@@ -97,7 +97,7 @@ theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
     (∃ k, t = .int k ∧ v = { name := x, kind := k, init := b }) ∨
       (∃ q U, t = .pointer q U ∧
         v = { name := x, kind := .int, init := b, agg := some (.pointer q U), ro := q.const }) ∨
-      (okType dm tenv depth t = true ∧ (b = false ∨ isStruct t = true) ∧
+      ((okType dm tenv depth t = true ∧ smallTy dm tenv t = true) ∧ (b = false ∨ isStruct t = true) ∧
         (∀ q U, t ≠ .pointer q U) ∧ v = { name := x, kind := .int, init := b, agg := some t }) := by
   unfold declVar at h
   split at h
@@ -108,7 +108,7 @@ theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
   · split at h
     · rename_i hnp hc
       cases h
-      refine .inr (.inr ⟨hc.1, hc.2, fun q U e => ?_, rfl⟩)
+      refine .inr (.inr ⟨⟨hc.1, hc.2.2⟩, hc.2.1, fun q U e => ?_, rfl⟩)
       rw [e, okType_pointer] at hc
       exact absurd hc.1 (by simp)
     · cases h
@@ -139,7 +139,7 @@ nothing assigned (§6.2.4p6). -/
 theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
     declVars dm tenv false ds = .ok vs →
     vs = freshVars ds ∧
-      ∀ d ∈ ds, okType dm tenv depth d.2 = true ∨ ∃ q U, d.2 = .pointer q U
+      ∀ d ∈ ds, (okType dm tenv depth d.2 = true ∧ smallTy dm tenv d.2 = true) ∨ ∃ q U, d.2 = .pointer q U
   | [], _, h => by cases h; exact ⟨rfl, nofun⟩
   | (x, t) :: ds, vs, h => by
     obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
@@ -147,7 +147,7 @@ theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
     rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, rfl, rfl⟩ | ⟨hok', -, hnp, rfl⟩
     · refine ⟨rfl, fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
-      · exact .inl (okType_int k)
+      · exact .inl ⟨okType_int k, rfl⟩
       · exact hok d hm
     · refine ⟨rfl, fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
@@ -173,7 +173,7 @@ structure types, which the call assigns (§6.9.1p10). -/
 theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
     declVars dm tenv true ds = .ok ps →
     ps = allInit (freshVars ds) ∧ ∀ d ∈ ds, ParamTy d.2 ∧
-      (okType dm tenv depth d.2 = true ∨ ∃ q U, d.2 = .pointer q U)
+      ((okType dm tenv depth d.2 = true ∧ smallTy dm tenv d.2 = true) ∨ ∃ q U, d.2 = .pointer q U)
   | [], _, h => by cases h; exact ⟨rfl, nofun⟩
   | (x, t) :: ds, vs, h => by
     obtain ⟨v, vs', hv, hd, rfl⟩ := declVars_cons h
@@ -181,7 +181,7 @@ theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
     rcases declVar_cases hv with ⟨k, rfl, rfl⟩ | ⟨q, U, rfl, rfl⟩ | ⟨hok', hb, -, rfl⟩
     · refine ⟨by simp [freshVars, freshVar, allInit], fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
-      · exact ⟨trivial, .inl (okType_int k)⟩
+      · exact ⟨trivial, .inl ⟨okType_int k, rfl⟩⟩
       · exact hok d hm
     · refine ⟨by simp [freshVars, freshVar, allInit], fun d hm => ?_⟩
       rcases List.mem_cons.1 hm with rfl | hm
@@ -360,7 +360,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
         pure ((x, ⟨.alloc r.1, r.2⟩) :: env, r.1 :: ids)) m) :
     ∀ (decls : List (Ident × CType)) (Γ : Scope) (env tl : Env)
       (ids0 : List AllocId) (Θ : Typing) (m : Mem),
-      (∀ d ∈ decls, okType dm tenv depth d.2 = true ∨ ∃ q U, d.2 = .pointer q U) →
+      (∀ d ∈ decls, (okType dm tenv depth d.2 = true ∧ smallTy dm tenv d.2 = true) ∨ ∃ q U, d.2 = .pointer q U) →
       Vars dm tenv Θ n m Γ (env ++ tl) → n ≤ m.allocs.length →
       m.limit ≤ 2 ^ (8 * dm.sizeofPointer) →
       OkA (decls.foldlM f (env, ids0) m)
@@ -381,15 +381,15 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
         m1.allocs.length = m.allocs.length + 1 ∧
         (∀ j, j < m.allocs.length → m1.allocs[j]? = m.allocs[j]?) ∧ m1.limit = m.limit ∧
         (Hid m → Hid m1)) := by
-      rcases hok (x, t) List.mem_cons_self with hk | ⟨q, U, ht⟩
-      · dsimp only at hk
+      rcases hok (x, t) List.mem_cons_self with ⟨hk, hsm⟩ | ⟨q, U, ht⟩
+      · dsimp only at hk hsm
         obtain ⟨S, A, hS⟩ := (okType_wf _ _ hk).size
         have hnp : ∀ q U, t ≠ .pointer q U := fun q U e => by
           rw [e, okType_pointer] at hk
           cases hk
         obtain ⟨hnp', hro, hini⟩ := freshVar_obj (x := x) hnp
         rw [hf _ _ _ _ _ _ _ hS]
-        refine OkA.bind (allocObject_agg hpos hk hS _ m hlim) ?_
+        refine OkA.bind (allocObject_agg hpos hk hsm hS _ m hlim) ?_
         rintro ⟨id, base⟩ m1 ⟨hid, hh, hlen, hpres, hl, hhd⟩
         dsimp only at hid hh
         subst hid
@@ -439,7 +439,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
 their own (§6.2.4p6). -/
 theorem allocObjects_fresh (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
     {decls : List (Ident × CType)} {Γ : Scope} {env tl : Env} {Θ : Typing} {n : Nat} {m : Mem}
-    (hok : ∀ d ∈ decls, okType ctx.dm ctx.tenv depth d.2 = true ∨ ∃ q U, d.2 = .pointer q U)
+    (hok : ∀ d ∈ decls, (okType ctx.dm ctx.tenv depth d.2 = true ∧ smallTy ctx.dm ctx.tenv d.2 = true) ∨ ∃ q U, d.2 = .pointer q U)
     (hv : Vars ctx.dm ctx.tenv Θ n m Γ (env ++ tl)) (hn : n ≤ m.allocs.length)
     (hlim : m.limit ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
     OkA (allocObjects ctx env decls m)

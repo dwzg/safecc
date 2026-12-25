@@ -29,6 +29,39 @@ structure Env where
   globs : Scope
   dev : Nat → Nat → Bool
   outs : Sig
+  /-- The pairs of pointers `x` and `y` for which the conditions of the statements around
+  say `x < y`, if `x` is not after `y`. Only such a pointer is checked against another one
+  (`conds`): `y` need not be the end of the array, so the check could end a program that
+  has a meaning. -/
+  less : List (Ident × Ident) := []
+  /-- The pointers that hold the end of a counted array while the function runs. -/
+  ends : List Ident := []
+
+/-- Whether an expression of `s` assigns the object `x`. -/
+def sets (x : Ident) (s : Stmt) : Bool :=
+  stmtAny (fun e => match e with
+    | .assign _ (.var y) _ | .assignOp _ _ _ _ (.var y) _ | .ptrAssignAdd _ _ (.var y) _ => y == x
+    | _ => false) s
+
+/-- What is known after `s`: nothing of what it assigns. -/
+def Env.after (E : Env) (s : Stmt) : Env :=
+  { E with less := E.less.filter fun r => !sets r.1 s && !sets r.2 s }
+
+/-- What is known in the expression `e`: nothing of two pointers that it moves both. -/
+def Env.enter (E : Env) (e : Expr) : Env :=
+  { E with less := E.less.filter fun r => !(sets r.1 (.expr e) && sets r.2 (.expr e)) }
+
+/-- What is known where the value of `c` is not zero. -/
+def Env.given (E : Env) (c : Expr) : Env :=
+  let E := E.after (.expr c)
+  { E with less := (pairs c).filter (fun r => !sets r.1 (.expr c) && !sets r.2 (.expr c)) ++ E.less }
+where
+  pairs : Expr → List (Ident × Ident)
+    | .ptrCmp .lt (.load _ (.var x)) (.load _ (.var y)) | .ptrCmp .gt (.load _ (.var y)) (.load _ (.var x)) => [(x, y)]
+    -- a pointer that is not after another one (`Fact.upto`) and is not that one, is before it
+    | .ptrCmp .ne (.load _ (.var x)) (.load _ (.var y)) => [(x, y), (y, x)]
+    | .logAnd a b => pairs a ++ pairs b
+    | _ => []
 
 /-- `1 / (c), e`: the program ends where `c` is zero (§6.5.5p5). -/
 def assert (c e : Expr) : Expr := .comma (.binop .div .int (.intConst .int 1) c) e
@@ -36,6 +69,14 @@ def assert (c e : Expr) : Expr := .comma (.binop .div .int (.intConst .int 1) c)
 /-- The pointer `x` checked not to be null. -/
 def nonNull (t : CType) (x : Ident) : Expr :=
   assert (.ptrCmp .ne (.load t (.var x)) (.nullPtr t)) (.load t (.var x))
+
+/-- The two pointers `a` and `b`, which are to be elements of one array (§6.5.6p9,
+§6.5.8p5), without and with a check that they are not null. -/
+def withNull (a b : Expr) : List (Expr × Expr) :=
+  let nn (e : Expr) : Expr := match e with
+    | .load t (.var x) => nonNull t x
+    | e => e
+  [(a, b), (nn a, b), (a, nn b), (nn a, nn b)]
 
 /-- The part of the object `lv` of the type `T` that has the type `U` and the offset
 `o`, by its members and elements. -/
@@ -77,6 +118,13 @@ def toDiff (dm : DataModel) (ki : IntKind) (i : Expr) : Expr :=
     | .intConst _ v => if dm.inRange pd v then .intConst pd v else .cast (.int ki) (.int pd) i
     | _ => .cast (.int ki) (.int pd) i
 
+/-- `-c` as a constant, for a constant `c`, maybe converted. -/
+def negConst (dm : DataModel) (i : Expr) : Expr :=
+  match i with
+  | .unop .neg _ (.intConst _ c) | .unop .neg _ (.cast _ _ (.intConst _ c))
+  | .cast _ _ (.unop .neg _ (.intConst _ c)) => .intConst (ptrdiffKind dm) (-c)
+  | i => i
+
 /-- `i` without the check of the elaborator. -/
 def unguard : Expr → Expr
   | .binop .sub _ (.binop .add _ (.binop .shl _ i (.intConst _ 0)) c) c' =>
@@ -102,7 +150,7 @@ def bounds (E : Env) (Γ : Scope) (te : CType) (last : Bool) : Fact → Option E
           (topOf E.dm c wc.kind false)))
       else some (nonNull w.ty x)
     | _, _ => none
-  | .upto x _ _ => if last then (Γ.find x).map fun w => .load w.ty (.var x) else none
+  | .upto x .. => if last then (Γ.find x).map fun w => .load w.ty (.var x) else none
   | _ => none
 
 /-- `n - i + d` as an expression of the type `t`. -/
@@ -119,7 +167,24 @@ def conds (E : Env) (Γ : Scope) (x : Ident) (te : CType) (c : Int) : List (List
   match Γ.find x with
   | some w =>
     let p : Expr := .load w.ty (.var x)
-    w.facts.filterMap fun f =>
+    let far (f : Fact) : Bool := match f with | .upto .. => true | _ => false
+    -- a pointer that is known to be after this one, or before it
+    let less := if c = 0 then w.facts.filter fun f => match f with
+        | .upto y .. => E.less.contains (x, y)
+        | _ => false
+      else []
+    let less := less ++ if 0 ≤ c then w.facts.filter fun f => match f with
+        | .upto y .. => E.ends.contains y
+        | _ => false
+      else []
+    let back : List (List Expr) := if c = -1 then E.less.filterMap fun r =>
+        if r.2 = x then (Γ.find r.1).bind fun v =>
+          if v.facts.any fun f => match f with | .upto y .. => y == x | _ => false then
+            some [.ptrCmp .lt (.load v.ty (.var r.1)) p]
+          else none
+        else none
+      else []
+    back ++ (less ++ w.facts.filter (!far ·)).filterMap fun f =>
       if 0 ≤ c then
         match f with
         | .lin n _ i t d _ => some [.cmp .ge t (linE n (i.map (·.1)) t d) (.intConst t (c + 1))]
@@ -153,7 +218,7 @@ def variants (E : Env) (Γ : Scope) (need : Bool) : Expr → List Expr
       e :: (conds E Γ x te (-c)).map (fun cs => cs.foldr assert e)
     | _ => [.ptrAssignAdd te post (.var x) g]
   | .ptrAdd te b g =>
-    let i := unguard g
+    let i := negConst E.dm (unguard g)
     match b with
     | .decay lv =>
       match fixLv E.dm E.tenv Γ lv with
@@ -252,17 +317,23 @@ def rv (E : Env) (Γ : Scope) : Expr → Expr
       | .load t (.var x) => if mvCmp E.dm E.tenv Γ o (nonNull t x) b then .ptrCmp o (nonNull t x) b else .ptrCmp o a b
       | _ => .ptrCmp o a b
     else
-      let a' := point E Γ false (rv E Γ a)
-      let b' := point E Γ false (rv E Γ b)
-      if mvCmp E.dm E.tenv Γ o a' b' then .ptrCmp o a' b' else .ptrCmp o (rv E Γ a) (rv E Γ b)
+      match (withNull (point E Γ false (rv E Γ a)) (point E Γ false (rv E Γ b))).find? fun r =>
+          mvCmp E.dm E.tenv Γ o r.1 r.2 with
+      | some r => .ptrCmp o r.1 r.2
+      | none => .ptrCmp o (rv E Γ a) (rv E Γ b)
   | .ptrAdd t a b => let a := rv E Γ a; .ptrAdd t a (rv E (after E Γ a) b)
-  | .ptrDiff t a b => .ptrDiff t (point E Γ false (rv E Γ a)) (point E Γ false (rv E Γ b))
-  | .logAnd a b => let a := rv E Γ a; .logAnd a (rv E (after E Γ a) b)
-  | .logOr a b => let a := rv E Γ a; .logOr a (rv E (after E Γ a) b)
+  | .ptrDiff t a b =>
+    let a := point E Γ false (rv E Γ a)
+    let b := point E Γ false (rv E Γ b)
+    match (withNull a b).find? fun r => mvDiff E.dm E.tenv Γ t r.1 r.2 with
+    | some r => .ptrDiff t r.1 r.2
+    | none => .ptrDiff t a b
+  | .logAnd a b => let a' := rv E Γ a; .logAnd a' (rv ((E.given a).enter b) (after E Γ a') b)
+  | .logOr a b => let a' := rv E Γ a; .logOr a' (rv (E.after (.expr a)) (after E Γ a') b)
   | .cond c a b =>
-    let c := rv E Γ c
-    let Δ := after E Γ c
-    .cond c (rv E Δ a) (rv E Δ b)
+    let c' := rv E Γ c
+    let Δ := after E Γ c'
+    .cond c' (rv (E.given c) Δ a) (rv (E.after (.expr c)) Δ b)
   | .assign t lv e =>
     match t, lv with
     | .pointer .., .var _ => .assign t lv (point E Γ false (rv E Γ e))
@@ -274,7 +345,7 @@ def rv (E : Env) (Γ : Scope) : Expr → Expr
     .assignOp l o k p lv (rv E (afterLv E Γ lv) e)
   | .ptrAssignAdd t p lv e => point E Γ false (.ptrAssignAdd t p lv (rv E Γ e))
   | .vstore k lv e => .vstore k lv (rv E Γ e)
-  | .comma a b => let a := rv E Γ a; .comma a (rv E (after E Γ a) b)
+  | .comma a b => let a' := rv E Γ a; .comma a' (rv (E.after (.expr a)) (after E Γ a') b)
   | .call t f args =>
     let as := rvs E Γ args
     match f with
@@ -328,38 +399,42 @@ def loop (go : Scope → Stmt) (run : Stmt → Scope → Except String Flow) (Γ
 /-- The statement `s` of a function that returns `ret` with checks, where the scope is
 `Γ`. -/
 def stmt (E : Env) (ret : Ty) (Γ : Scope) : Stmt → Stmt
-  | .expr e => .expr (rv E Γ e)
-  | .seq a b => let a := stmt E ret Γ a; .seq a (stmt E ret (next E ret Γ a) b)
+  | .expr e => .expr (rv (E.enter e) Γ e)
+  | .seq a b => let a' := stmt E ret Γ a; .seq a' (stmt (E.after a) ret (next E ret Γ a') b)
   | .ite c a b =>
-    let c := rv E Γ c
-    let Δ := after E Γ c
-    .ite c (stmt E ret Δ a) (stmt E ret Δ b)
+    let c' := rv (E.enter c) Γ c
+    let Δ := after E Γ c'
+    .ite c' (stmt (E.given c) ret Δ a) (stmt (E.after (.expr c)) ret Δ b)
   | .while c b =>
-    loop (fun Δ => let c := rv E Δ c; .while c (stmt E ret (after E Δ c) b))
+    let E := E.after (.while c b)
+    loop (fun Δ => let c' := rv (E.enter c) Δ c; .while c' (stmt (E.given c) ret (after E Δ c') b))
       (fun s Δ => match s with
         | .while c b => iter E ret Δ (some c) none b
         | _ => .ok none) Γ 6 Γ
   | .doWhile b c =>
-    loop (fun Δ => let b := stmt E ret Δ b; .doWhile b (rv E (next E ret Δ b) c))
+    let E := E.after (.doWhile b c)
+    loop (fun Δ => let b := stmt E ret Δ b; .doWhile b (rv (E.enter c) (next E ret Δ b) c))
       (fun s Δ => match s with
         | .doWhile b c => iter E ret Δ none (some c) b
         | _ => .ok none) Γ 6 Γ
   | .for c st b =>
+    let E := E.after (.for c st b)
     loop (fun Δ =>
-        let c := c.map (rv E Δ)
-        let Δ1 := match c with | some c => after E Δ c | none => Δ
-        let b := stmt E ret Δ1 b
-        .for c (st.map (rv E (next E ret Δ1 b))) b)
+        let c' := c.map (rv (c.elim E E.enter) Δ)
+        let Δ1 := match c' with | some c => after E Δ c | none => Δ
+        let b' := stmt (c.elim E E.given) ret Δ1 b
+        .for c' (st.map (rv E (next E ret Δ1 b'))) b')
       (fun s Δ => match s with
         | .for c st b => iter E ret Δ c st b
         | _ => .ok none) Γ 6 Γ
-  | .return (some e) => .return (some (rv E Γ e))
+  | .return (some e) => .return (some (rv (E.enter e) Γ e))
   | .block ds b =>
+    let E := { E with less := E.less.filter fun r => !ds.any fun d => d.1 == r.1 || d.1 == r.2 }
     match declVars E.dm E.tenv false ds with
     | .ok vs => .block ds (stmt E ret (moveVars Γ b vs ++ Γ) b)
     | .error _ => .block ds b
-  | .labeled l s => .labeled l (stmt E ret Γ s)
-  | .switch k e b => let e := rv E Γ e; .switch k e (stmt E ret (after E Γ e) b)
+  | .labeled l s => .labeled l (stmt { E with less := [] } ret Γ s)
+  | .switch k e b => let e := rv (E.enter e) Γ e; .switch k e (stmt { E with less := [] } ret (after E Γ e) b)
   | s => s
 where
   iter (E : Env) (ret : Ty) (Δ : Scope) (c st : Option Expr) (b : Stmt) : Except String Flow := do
@@ -382,12 +457,43 @@ def needs (counted : List Ident) (s : Stmt) : Bool :=
     | .deref e => !counted.isEmpty && (ptrVar e).any counted.contains
     | _ => false) s
 
+/-- The assignments `x = e` of `s` that are statements. -/
+def assigns : Stmt → List (Ident × Expr)
+  | .expr (.assign _ (.var x) e) => [(x, e)]
+  | .seq a b | .ite _ a b => assigns a ++ assigns b
+  | .while _ s | .doWhile s _ | .for _ _ s | .block _ s | .labeled _ s | .switch _ _ s => assigns s
+  | _ => []
+
+/-- The pointers `y` of a function with the body `s` whose one assignment is `y = x + n`
+for a parameter `x` counted by `n`. -/
+def endsOf (counts : List (Ident × Ident)) (s : Stmt) : List Ident :=
+  let as := assigns s
+  as.filterMap fun a =>
+    let whole : Bool := match a.2 with
+      | .ptrAdd _ b g => match unguard g, ptrVar b with
+        | .load _ (.var n), some x | .cast _ _ (.load _ (.var n)), some x => counts.contains (x, n)
+        | _, _ => false
+      | _ => false
+    let moved := stmtAny (fun e => match e with
+      | .ptrAssignAdd _ _ (.var y) _ => y == a.1
+      | _ => false) s
+    if whole && !moved && (as.filter (·.1 == a.1)).length == 1 then some a.1 else none
+
 /-- The function `fd` with the checks for its pointers that move. -/
 def function (E : Env) (fd : FunDef) : FunDef :=
   match Ty.ofCType fd.ret, declVars E.dm E.tenv true fd.params with
   | some ret, .ok ps =>
     let ps := moveParams fd.counts fd.body ((ps.map (Var.count fd.counts)).map (Var.outify (E.outs fd.name)))
-    if needs (fd.counts.map (·.1)) fd.body then { fd with body := stmt E ret (Scope.placeLin (ps ++ E.globs)) fd.body } else fd
+    if needs (fd.counts.map (·.1)) fd.body then
+      let Γ := Scope.placeLin (ps ++ E.globs)
+      let b := stmt E ret Γ fd.body
+      { fd with body :=
+          match endsOf fd.counts fd.body, chkStmt E.dm E.tenv E.funs E.globs E.dev E.outs ret [] Γ b with
+          -- checks against the pointer that is the end, where those against the count do not
+          -- tell enough
+          | y :: ys, .error _ => stmt { E with ends := y :: ys } ret Γ fd.body
+          | _, _ => b }
+    else fd
   | _, _ => fd
 
 /-- The program `p`, elaborated for the safe profile, with the checks for the

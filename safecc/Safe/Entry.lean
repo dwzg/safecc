@@ -189,7 +189,7 @@ theorem PtOK.env {m : Mem} {env env' : Env} {j : Nat} {U : CType} {c : Bool} {s 
       obtain ⟨a1, a2⟩ := he _ _ _ _ (by simpa [Fact.below?] using hbf) g1 g2
       exact ⟨p, id, q0, i, a1, g2, ⟨qx, a2.trans g3⟩, g4, g5, g6, by rw [hc]; exact g7, by rw [hc]; exact hfwd g8,
         by rw [hop]; exact g9⟩
-    | upto x k e =>
+    | upto x k e z =>
       obtain ⟨p, id, qx, i, g1, g2, g3, g4, g5, g6, g7, g8⟩ := hfo
       obtain ⟨a1, a2⟩ := he _ _ _ _ (by simpa [Fact.below?] using hbf) g1 g2
       exact ⟨p, id, qx, i, a1, g2, by rw [a2]; exact g3, g4, g5, g6, hfwd g7, g8⟩
@@ -210,7 +210,7 @@ theorem FactOK.below {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s :
   cases f with
   | arr r k b e => obtain ⟨id, base, o, n, i, -, g2, -⟩ := h; simpa [Fact.below?] using lt g2
   | base x k cn b e => obtain ⟨p, id, q0, i, g1, -⟩ := h; simpa [Fact.below?] using lt g1
-  | upto x k e => obtain ⟨p, id, qx, i, g1, -⟩ := h; simpa [Fact.below?] using lt g1
+  | upto x k e z => obtain ⟨p, id, qx, i, g1, -⟩ := h; simpa [Fact.below?] using lt g1
   | own e => rfl
   | lin x k i t d e =>
     obtain ⟨-, vn, vi, ⟨p, id, g1, -⟩, g2, -⟩ := h
@@ -291,7 +291,7 @@ theorem PtOK.swap {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s : Na
     obtain ⟨p, i, q0, i', g1, g2, ⟨qx, g3⟩, g4, g5, g6, g7, g8, g9⟩ := hfo
     exact ⟨p, i, q0, i', g1, g2, ⟨qx, (hne (by rw [g3]; intro _ e; cases e) (by rw [g3]; intro e; cases e)).trans g3⟩, g4,
       g5, g6, by rw [hc]; exact g7, by rw [hc]; exact hfwd g8, by rw [hop]; exact g9⟩
-  | upto x k e =>
+  | upto x k e z =>
     obtain ⟨p, i, qx, i', g1, g2, g3, g4, g5, g6, g7, g8⟩ := hfo
     exact ⟨p, i, qx, i', g1, g2, by
       rw [hne (fun _ e => by rw [e] at g3; cases g3) (fun e => by rw [e] at g3; cases g3)]; exact g3, g4, g5, g6, hfwd g7, g8⟩
@@ -441,7 +441,7 @@ theorem MvsOK.other {x : Ident} {m m' : Mem} {Γ Δ : Scope} {env : Env} (h : Mv
       cases hm : w.mv with
       | none => exact .inl ⟨rfl, rfl⟩
       | some fs =>
-        refine .inr ⟨fs, fs, rfl, rfl, fun U c s q h2 g hg => (h2 g hg).upd hv hu hn hat hp ?_⟩
+        refine .inr ⟨fs, fs, rfl, rfl, fun _ _ _ _ _ _ h2 g hg => (h2 g hg).upd hv hu hn hat hp ?_⟩
         exact Scope.forget_uses hk w (List.mem_reverse.1 (List.mem_of_getElem? h1)) g (by simpa [Var.facts, hm] using hg)
     · exact absurd h1 hj
   · rcases hΔ k w hw with ⟨h1, -⟩ | ⟨-, h1 | ⟨-, h1⟩⟩
