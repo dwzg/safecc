@@ -2211,9 +2211,17 @@ example (n : Nat) (e : Ast.Expr) (s s' s'' : Elab.St) (ctx : Ctx Stmt) (env : C.
 -- promoted to `int` where it has all the values (§6.3.1.1p2)
 #guard bfKind DataModel.lp64 .uint 31 == .int && bfKind DataModel.lp64 .uint 32 == .uint
 #guard bfKind DataModel.lp64 .int 32 == .int && bfKind DataModel.lp64 .bool 1 == .int
+-- whatever the rank of the declared type (§6.7.2.1p10, §6.3.1.1p1), up to the
+-- width of `int`; a wider one has the declared type (§6.7.2.1p5)
+#guard [IntKind.long, .llong].all fun k => [3, 31, 32].all (bfKind DataModel.lp64 k · == .int) &&
+  [33, 40, 64].all (bfKind DataModel.lp64 k · == k)
+#guard [IntKind.ulong, .ullong].all fun k => [3, 31].all (bfKind DataModel.lp64 k · == .int) &&
+  bfKind DataModel.lp64 k 32 == .uint && [33, 40, 64].all (bfKind DataModel.lp64 k · == k)
+#guard bfKind DataModel.ilp32 .long 32 == .int && bfKind DataModel.ilp32 .ulong 32 == .uint &&
+  bfKind DataModel.ilp32 .ullong 33 == .ullong
 -- and so does the elaborator
-#guard (List.range 33).all fun w =>
-  [IntKind.int, .uint].all fun k => Elab.bitKind DataModel.lp64 k w == bfKind DataModel.lp64 k w
+#guard (List.range 65).all fun w => IntKind.all.all fun k => [DataModel.lp64, .ilp32].all fun dm =>
+  Elab.bitKind dm k w == bfKind dm k w
 -- storing: the value modulo 2 ^ w (§6.3.1.3p2); -1 in 3 bits reads back as -1
 #guard bfBits 3 (-1) == 7 && bfValue DataModel.lp64 .int 3 (bfBits 3 (-1)) == -1
 #guard bfBits 3 9 == 1 && bfValue DataModel.lp64 .uint 3 (bfBits 3 9) == 1
@@ -4526,7 +4534,7 @@ int main(void) { struct s v = {-200, 100, -4, 31, 'x', -8, 63, 65535}, *p = &v; 
   int main(void) { union u v = {.b = 0xa5}; struct t { const unsigned char x : 2; unsigned char y : 7; } w = {3, 100}; v.lo++; return v.b - 0xa6 + w.x + w.y; }" ==
   some 103
 -- bit-fields of the types of a greater rank, laid out (§6.7.2.1p11) and
--- accessed: their values have those types (§6.3.1.1p2)
+-- accessed
 #guard lunitOf "struct d { short s : 9; int : 0; long long big : 40; unsigned long top : 24; int n; };
   int main(void) { struct d v = {.s = -5, .n = 6}; v.n++; return sizeof(struct d) + v.s + v.n; }" == some ["main"]
 #guard coreRun "struct d { short s : 9; int : 0; long long big : 40; unsigned long top : 24; int n; };
@@ -6214,6 +6222,9 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 #guard inRun (bfDs ++ "int main(void) { int i = 0; g[i++].c.o = 3; return i * 10 + g[0].c.o; }") 13
 #guard inRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = 3; return g[0].c.o; }") 3
 #guard inRun (bfDs ++ "struct d *f(void) { k++; return g; } int main(void) { f()->c.o = 3.9; f()->c.o *= 2.5; f()->c.s -= 1.5f; return g[0].c.o * 10 + k - g[0].c.s; }") 74
+-- promoted whatever the rank of the declared type (§6.3.1.1p2, §6.7.2.1p10), also
+-- as the value of an assignment, but not where the width is over that of `int`
+#guard inRun "struct d { unsigned long long a : 3, b : 32, c : 33; }; int main(void) { struct d v = {1, 1, 1}; int n = v.a - 5 < 0; n += (v.a = 1) - 5 < 0; n += (v.a += 1) - 5 < 0; n += v.a++ - 5 < 0; n += v.a-- - 5 < 0; n += --v.a - 5 < 0; n += (0, v.a) - 5 < 0; n += (n ? v.a : v.b) - 5 < 0; return n * 10 + (v.b - 5 < 0) + (v.c - 5 < 0) + (sizeof(+v.b) == 4) + (sizeof(+v.c) == 8); }" 72
 -- not of the fragment: calls on both sides, a `volatile` or `const` structure,
 -- and one in parentheses
 #guard outRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3

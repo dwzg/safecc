@@ -5005,9 +5005,6 @@ theorem QR.bfOp (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {cur
     exact qnum_of h rfl
   exact (QR.bfOpN hs hc htc htr h1 h2).mono fun m _ w m' f hw => ⟨f, qbfUpd_mono (key hn1) (key hn2) hw⟩
 
-theorem bfKind_notChar (dm : DataModel) (k : IntKind) (w : Nat) : (bfKind dm k w).isChar = false := by
-  unfold bfKind; split <;> (try split) <;> rfl
-
 theorem qbfPost_ok {b : BitF} {ps : Pointer} {aop : DataModel.ArithOp}
     {r1 R : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {w : SV} {fp : BFoot}
     (h : qbfPost dm b ps aop r1 R m = .ok (w, m', fp)) :
@@ -5110,13 +5107,13 @@ theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (S
     QR dm ctx env (bfPostExpr dm lv core b
         (Elab.toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int)))
       (.int (bitKind dm b.kind b.width)) (qbfPost dm b ps aop r1 R) := by
-  have hkind := bitKind_bfKind hs.sane hwk
+  have hkind := bitKind_bfKind dm b.kind b.width
   intro m hm w m' fp h
   obtain ⟨p, m1, f1, x, m2, f2, m3, y, nv, h1, h2, hne, hh, hp, h3, h3r, hnv, h4, rfl⟩ := qbfPost_ok h
   obtain rfl := (hq1 _ _ _ _ h1).1
   have e2 := hR _ _ _ _ h2
   obtain ⟨hfit, hm2, N, hN⟩ := hcur _ hm x m2 f2 h2
-  obtain ⟨x', rfl, -⟩ := hfit.int (hkind ▸ bfKind_notChar ..)
+  obtain ⟨x', rfl, -⟩ := hfit.int (bitKind_spec hs.sane hwk).1
   rw [← hkind] at hnv
   rw [← hkind]
   -- the new value, from the scratch object
@@ -5587,7 +5584,7 @@ theorem QR.bfUpdIn (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (
     obtain ⟨u2, hu2, -⟩ := qmap_ok h2
     obtain rfl := hR1 _ _ _ _ hu1
     exact qstashed_mem hu2
-  · rw [← bitKind_bfKind hs.sane hwk]
+  · rw [← bitKind_bfKind dm b.kind b.width]
     refine (QR.toKindN hs.sane hc (k := b.kind) (v := bfOpEV dm aop (bitCur dm lv b) (stashedEV core kr)
       (bitKind dm b.kind b.width) kr) bfOpEV_t
       (QR.bfOp hs.sane hc rfl rfl hcur (QR.stashed hs.sane hc hsc kr fr) hn1 fun _ _ _ _ h => qstashed_int h)).mono

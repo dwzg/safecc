@@ -1372,7 +1372,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
         obtain ⟨vb, k, tag, rn, tr, c0, o0, k1, rfl, hrn, evb, volb, htw, hpl, hqty, hw0, hwk,
           hsw, hj⟩ := elab_bfL hs hc ih ha hbl h1
-        have hkind := bitKind_bfKind hs.sane hwk
+        have hkind := bitKind_bfKind dm b.kind b.width
         have ha1 := ha.keep k1
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         have ha2 := ha1.keep k2
@@ -1587,7 +1587,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
         obtain ⟨vb, k, tag, rn, tr, c0, o0, k1, rfl, hrn, evb, volb, htw, hpl, hqty, hw0, hwk,
           hsw, hj⟩ := elab_bfL hs hc ih ha hbl h1
-        have hkind := bitKind_bfKind hs.sane hwk
+        have hkind := bitKind_bfKind dm b.kind b.width
         have ha1 := ha.keep k1
         obtain ⟨cr, hpr, hcr⟩ : ∃ cr, qty dm σ r = some cr ∧ cr.vt = .int kr := by
           cases h : qty dm σ r <;> simp only [h, Option.map_none, Option.map_some,
@@ -1825,7 +1825,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
         obtain ⟨vb, k, tag, rn, tr, c0, o0, k1, rfl, hrn, evb, volb, htw, hpl, hqty, hw0, hwk,
           hsw, hj⟩ := elab_bfL hs hc ih ha hbl h1
-        have hkind := bitKind_bfKind hs.sane hwk
+        have hkind := bitKind_bfKind dm b.kind b.width
         have ha1 := ha.keep k1
         obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
         have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
@@ -1949,7 +1949,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
         obtain ⟨vb, k, tag, rn, tr, c0, o0, k1, rfl, hrn, evb, volb, htw, hpl, hqty, hw0, hwk,
           hsw, hj⟩ := elab_bfL hs hc ih ha hbl h1
-        have hkind := bitKind_bfKind hs.sane hwk
+        have hkind := bitKind_bfKind dm b.kind b.width
         have ha1 := ha.keep k1
         obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ hσs
         have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
