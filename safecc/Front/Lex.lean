@@ -151,9 +151,12 @@ def punctRe : Re := any (punctuators.map fun p => word p.toList)
 (§6.4p1, the last alternative of `preprocessing-token`). -/
 def otherRe : Re := .chr fun c => !isSpace c && c != '\n'
 
-/-- The classes of preprocessing tokens (§6.4p1), header names aside. -/
+/-- The classes of preprocessing tokens (§6.4p1), header names aside, and `lone`: a `'` or
+`"` without its partner. What a file with one means is undefined (§6.4p3). It is a token here
+only so that the preprocessor can skip it, as it does in `#if 0` ... `don't` ... `#endif`
+(`safecc.Front.PP.Exec`); anywhere else it is an error. -/
 inductive Kind where
-  | ident | ppNumber | charConst | stringLit | punct | other
+  | ident | ppNumber | charConst | stringLit | punct | other | lone
   deriving DecidableEq, Repr, Inhabited
 
 /-- The regular expression of each class. -/
@@ -164,8 +167,9 @@ def kindRe : Kind → Re
   | .stringLit => stringRe
   | .punct => punctRe
   | .other => otherRe
+  | .lone => .empty
 
-/-- The classes, in the order `classify` tries them. -/
+/-- The classes, in the order `classify` tries them. `lone` is none that a spelling has. -/
 def kinds : List Kind := [.ident, .ppNumber, .charConst, .stringLit, .punct, .other]
 
 /-- `preprocessing-token` (§6.4p1). -/
@@ -192,6 +196,11 @@ theorem classify_spec {p : List Char} {k : Kind} (h : classify p = some k) :
   have h0 : (kindRe k).accepts p = true := List.find?_some (p := fun k => (kindRe k).accepts p) h
   have h1 := (accepts_iff _ _).mp h0
   exact ⟨h1, any_of_mem (List.mem_map_of_mem (List.mem_of_find?_eq_some h)) h1⟩
+
+theorem other_one {q : List Char} (h : classify q = some .other) : ∃ c, q = [c] := by
+  have := (classify_spec h).1
+  simp only [kindRe, otherRe] at this
+  cases this; exact ⟨_, rfl⟩
 
 /-! ## Phase 3: the specification -/
 
@@ -231,8 +240,8 @@ def Longest (s : List Char) (n : Nat) : Prop :=
 /-- The decomposition of phase 3 (§5.1.1.2p1(3), §6.4, §6.4.9): white
 space, comments (from `/*` to the first `*/`, or from `//` to the
 new-line), new-lines, and the longest preprocessing tokens, each with its
-class. A `'` or `"` that is a token of its own has no decomposition, as the
-behaviour is undefined (§6.4p3). -/
+class. A `'` or `"` that no preprocessing token begins with is `lone`. The standard makes
+the behaviour undefined (§6.4p3), and so this rule defines more than it does. -/
 inductive Lexes : List Char → List Item → Prop
   | nil : Lexes [] []
   | nl {cs : List Char} {is : List Item} : Lexes cs is → Lexes ('\n' :: cs) (.nl :: is)
@@ -245,6 +254,8 @@ inductive Lexes : List Char → List Item → Prop
   | tok {k : Kind} {p cs : List Char} {is : List Item} : StartsTok (p ++ cs) →
       classify p = some k → p ≠ ['\''] → p ≠ ['"'] → Longest (p ++ cs) p.length →
       Lexes cs is → Lexes (p ++ cs) (.tok k p :: is)
+  | lone {q : Char} {cs : List Char} {is : List Item} : q = '\'' ∨ q = '"' → Longest (q :: cs) 1 →
+      Lexes cs is → Lexes (q :: cs) (.tok .lone [q] :: is)
 
 /-- The items' spellings are the text. -/
 theorem Lexes.spelling {cs : List Char} {is : List Item} (h : Lexes cs is) :
@@ -256,6 +267,7 @@ theorem Lexes.spelling {cs : List Char} {is : List Item} (h : Lexes cs is) :
   | block _ _ ih => simp [Item.spelling, ih]
   | line _ _ _ ih => simp [Item.spelling, ih]
   | tok _ _ _ _ _ _ ih => simp [Item.spelling, ih]
+  | lone _ _ _ ih => simp [Item.spelling, ih]
 
 /-! ## Phase 3: the lexer -/
 
@@ -322,17 +334,28 @@ def go : Nat → List Char → Except String (List Item)
       | some m =>
         match classify ((c :: cs).take m) with
         | some k =>
-          if k = .other ∧ (c = '\'' ∨ c = '"') then
-            .error "lex: an unmatched ' or \" (undefined, C17 6.4p3)"
-          else (go n ((c :: cs).drop m)).map (.tok k ((c :: cs).take m) :: ·)
+          let k := if k = .other ∧ (c = '\'' ∨ c = '"') then .lone else k
+          (go n ((c :: cs).drop m)).map (.tok k ((c :: cs).take m) :: ·)
         | none => .error "lex: no class for a token"
       | none => .error "lex: no preprocessing token"
 
 /-- Phase 3: the items of a text after phases 1 and 2. -/
 def lex (cs : List Char) : Except String (List Item) := go cs.length cs
 
-/-- Phases 1 to 3 of a source file. -/
-def lexFile (src : List Char) : Except String (List Item) := do lex (← phases12 src)
+/-- The message for a `'` or `"` without its partner. -/
+def loneMsg : String := "lex: an unmatched ' or \" (undefined, C17 6.4p3)"
+
+/-- A `'` or `"` without its partner. -/
+def Item.isLone : Item → Bool
+  | .tok .lone _ => true
+  | _ => false
+
+/-- Phases 1 to 3 of a source file. A `'` or `"` without its partner is an error here, where
+nothing is skipped. -/
+def lexFile (src : List Char) : Except String (List Item) := do
+  let is ← lex (← phases12 src)
+  if is.any Item.isLone then throw loneMsg
+  pure is
 
 theorem map_ok {α β ε : Type} {f : α → β} {x : Except ε α} {y : β} (h : x.map f = .ok y) :
     ∃ a, x = .ok a ∧ y = f a := by
@@ -403,9 +426,23 @@ theorem go_sound : ∀ (n : Nat) (cs : List Char) (is : List Item), go n cs = .o
         obtain ⟨hlen, _, hmax⟩ := longestPrefix_some hm
         split at h
         · rename_i k hk
-          split at h
-          · cases h
-          · rename_i hq
+          obtain ⟨is', h1, rfl⟩ := map_ok h
+          have hcs : (c :: cs).take m ++ (c :: cs).drop m = c :: cs := List.take_append_drop _ _
+          have hlen' : ((c :: cs).take m).length = m := by simp at hlen ⊢; omega
+          by_cases hq : k = .other ∧ (c = '\'' ∨ c = '"')
+          · -- a quote without its partner
+            rw [ite_eq_left hq]
+            obtain ⟨rfl, hq⟩ := hq
+            obtain ⟨d, hd⟩ := other_one hk
+            rw [hd] at hcs hlen' ⊢
+            simp only [List.cons_append, List.nil_append, List.cons.injEq] at hcs
+            obtain ⟨rfl, hcs⟩ := hcs
+            have hm1 : m = 1 := by simpa using hlen'.symm
+            subst hm1
+            have := go_sound n _ is' h1
+            rw [hcs] at this
+            exact .lone hq hmax this
+          · rw [ite_eq_right hq]
             have hne : ∀ q : Char, (q = '\'' ∨ q = '"') → (c :: cs).take m ≠ [q] := by
               intro q hq' e
               have h1 : c = q := by
@@ -418,8 +455,6 @@ theorem go_sound : ∀ (n : Nat) (cs : List Char) (is : List Item), go n cs = .o
               rcases hq' with rfl | rfl
               · exact Option.some.inj (hk.symm.trans (by decide))
               · exact Option.some.inj (hk.symm.trans (by decide))
-            obtain ⟨is', h1, rfl⟩ := map_ok h
-            have hcs : (c :: cs).take m ++ (c :: cs).drop m = c :: cs := List.take_append_drop _ _
             have ht := Lexes.tok (k := k) (p := (c :: cs).take m) (cs := (c :: cs).drop m)
               (by
                 rw [hcs]
@@ -431,7 +466,6 @@ theorem go_sound : ∀ (n : Nat) (cs : List Char) (is : List Item), go n cs = .o
               (by
                 rw [hcs]
                 intro m' h1 h2
-                have : ((c :: cs).take m).length = m := by simp at hlen ⊢; omega
                 exact hmax m' (by omega) h2)
               (go_sound n _ is' h1)
             rwa [hcs] at ht

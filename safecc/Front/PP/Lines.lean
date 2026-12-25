@@ -144,6 +144,11 @@ theorem lexes_nonempty {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀
       simp only [Item.spelling] at h
       rw [h, show classify [] = none by decide] at hc; cases hc
     · exact ih i h
+  | lone _ _ _ ih =>
+    intro i h
+    rcases List.mem_cons.1 h with rfl | h
+    · simp [Item.spelling]
+    · exact ih i h
 
 theorem split_items {it : Item} {N : List (Char × Nat)} {rest : List Char} (hs : it.spelling ≠ [])
     (h : N.map Prod.fst = it.spelling ++ rest) : ∃ c n a N', N = (c, n) :: a ++ N' ∧
@@ -334,6 +339,26 @@ theorem lexes_unique {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {
     obtain ⟨h1, h2, h3⟩ := h
     refine ⟨h1, h2, fun d r' hr hc => ⟨fun hd => h3 ⟨hc, .inl ?_⟩, fun hd => h3 ⟨hc, .inr ?_⟩⟩⟩ <;>
       · rw [hr, hd]; rfl
+  -- a quote without its partner, where a token begins
+  have lone_tok : ∀ {q : Char} {p x x' : List Char} {k : Kind}, (q = '\'' ∨ q = '"') → Longest (q :: x) 1 →
+      classify p = some k → p ≠ ['\''] → p ≠ ['"'] → p ++ x' = q :: x → False := by
+    intro q p x x' k hq hl hc h1 h2 he
+    have hp : p.length ≤ 1 := by
+      by_cases h : 1 < p.length
+      · have := hl p.length h (by rw [← he]; simp)
+        rw [← he, List.take_left] at this
+        exact absurd (classify_spec hc).2 this
+      · omega
+    cases p with
+    | nil => rw [show classify [] = none by decide] at hc; cases hc
+    | cons d p =>
+      have : p = [] := List.eq_nil_of_length_eq_zero (by simpa using hp)
+      subst this
+      simp only [List.cons_append, List.nil_append, List.cons.injEq] at he
+      rw [he.1] at h1 h2
+      rcases hq with rfl | rfl
+      · exact h1 rfl
+      · exact h2 rfl
   induction h with
   | nil =>
     intro is' h
@@ -349,6 +374,7 @@ theorem lexes_unique {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {
     | nl h => cases hT; rw [ih h]
     | space h => cases hT; cases h
     | tok h _ _ _ _ => exact absurd rfl (st h hT.symm).2.1
+    | lone hq => cases hT; exact absurd hq (by decide)
     | _ => cases hT
   | @space c cs is hc _ ih =>
     intro is' h
@@ -360,6 +386,7 @@ theorem lexes_unique {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {
     | block => cases hT; cases hc
     | line => cases hT; cases hc
     | tok h _ _ _ _ => rw [(st h hT.symm).1] at hc; cases hc
+    | lone hq => cases hT; rcases hq with rfl | rfl <;> exact absurd hc (by decide)
   | @block b cs is hb _ ih =>
     intro is' h
     generalize hT : '/' :: '*' :: (b ++ '*' :: '/' :: cs) = T at h
@@ -370,6 +397,7 @@ theorem lexes_unique {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {
       rw [ih h]
     | space h => cases hT; cases h
     | tok h _ _ _ _ => exact absurd rfl ((st h hT.symm).2.2 _ _ rfl rfl).1
+    | lone hq => cases hT; exact absurd hq (by decide)
     | _ => cases hT
   | @line b cs is hb hx _ ih =>
     intro is' h
@@ -381,6 +409,7 @@ theorem lexes_unique {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {
       rw [ih h]
     | space h => cases hT; cases h
     | tok h _ _ _ _ => exact absurd rfl ((st h hT.symm).2.2 _ _ rfl rfl).2
+    | lone hq => cases hT; exact absurd hq (by decide)
     | _ => cases hT
   | @tok k q cs is hs hc h1 h2 hl _ ih =>
     intro is' h
@@ -394,6 +423,18 @@ theorem lexes_unique {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {
     | tok _ hc' _ _ hl' h =>
       obtain ⟨rfl, rfl⟩ := token_unique hc hc' hl hl' hT
       rw [hc] at hc'; cases hc'; rw [ih h]
+    | lone hq hl' _ => exact (lone_tok hq hl' hc h1 h2 hT).elim
+  | @lone q cs is hq hl _ ih =>
+    intro is' h
+    generalize hT : q :: cs = T at h
+    cases h with
+    | nil => cases hT
+    | nl => cases hT; exact absurd hq (by decide)
+    | space h => cases hT; rcases hq with rfl | rfl <;> exact absurd h (by decide)
+    | block => cases hT; exact absurd hq (by decide)
+    | line => cases hT; exact absurd hq (by decide)
+    | tok _ hc h1 h2 _ _ => exact (lone_tok hq hl hc h1 h2 hT.symm).elim
+    | lone _ _ h => cases hT; rw [ih h]
 
 theorem placed_unique {cs : List (Char × Nat)} {is : List Item} {ps : List (Item × Nat)} (h : Placed cs is ps) :
     ∀ {ps' : List (Item × Nat)}, Placed cs is ps' → ps = ps' := by

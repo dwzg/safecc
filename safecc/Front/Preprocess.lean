@@ -734,7 +734,8 @@ def dropPragmas : List Tok → Array Tok → Except String (Array Tok)
         if l.isPunct "(" ∧ s.kind = .stringLit ∧ r.isPunct ")" then
           match lex (destringize s.s.toList) with
           | .ok is =>
-            if pragmaOk (itemToks is) then dropPragmas rest' out
+            if is.any Item.isLone then .error loneMsg
+            else if pragmaOk (itemToks is) then dropPragmas rest' out
             else .error "preprocess: _Pragma with STDC in no form of C17 6.10.6p2"
           | .error e => .error e
         else .error "preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)"
@@ -766,6 +767,15 @@ horizontal tabs. -/
 def Line.spaceOk (l : Line) : Bool :=
   l.afterHash.all fun i => i != .ws ['\x0b'] && i != .ws ['\x0c']
 
+/-- A line that is processed has no `'` or `"` without its partner (§6.4p3). -/
+def Line.noLone (l : Line) : Bool := l.items.all fun i => !i.isLone
+
+/-- What a directive that is processed has to be: `n` is its name. -/
+def Line.proper (l : Line) (n : String) : Except String Unit :=
+  if !l.noLone then .error loneMsg
+  else if !l.spaceOk then .error s!"preprocess: #{n}: a vertical tab or form feed (C17 6.10p5)"
+  else .ok ()
+
 /-- The directives that make if-sections. -/
 inductive CondDir where
   | opens
@@ -786,7 +796,7 @@ def Line.cond (l : Line) : Option CondDir :=
 /-- `#else` and `#endif` have nothing behind them (§6.10p1). -/
 def Line.bare (l : Line) : Except String Unit :=
   match l.kind with
-  | .named n [] => if l.spaceOk then .ok () else .error s!"preprocess: #{n}: a vertical tab or form feed (C17 6.10p5)"
+  | .named n [] => l.proper n
   | .named n _ => .error s!"preprocess: extra tokens after #{n} (C17 6.10p1)"
   | _ => .error "preprocess: a directive is missing"
 
@@ -858,10 +868,12 @@ structure St where
 
 /-- A line in a group that is processed: white space (§6.10p5), and `__VA_ARGS__` (§6.10.3p5). -/
 def Line.check (l : Line) (n : String) (args : List Tok) : Except String Unit :=
-  if !l.spaceOk then .error s!"preprocess: #{n}: a vertical tab or form feed (C17 6.10p5)"
-  else if args.any (·.isIdent "__VA_ARGS__") then
-    .error "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
-  else .ok ()
+  match l.proper n with
+  | .error e => .error e
+  | .ok () =>
+    if args.any (·.isIdent "__VA_ARGS__") then
+      .error "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
+    else .ok ()
 
 /-- The condition of an `#if`, `#ifdef` or `#ifndef` line (§6.10.1p3 to p5). -/
 def Line.holds (dm : C.DataModel) (env : Env) (l : Line) : Except String Bool :=
@@ -882,14 +894,18 @@ def Line.holds (dm : C.DataModel) (env : Env) (l : Line) : Except String Bool :=
 §6.10.7). -/
 def control (st : St) (l : Line) : Except String St :=
   match l.kind with
-  | .null => if l.spaceOk then .ok st else .error "preprocess: #: a vertical tab or form feed (C17 6.10p5)"
+  | .null => (l.proper "").map fun _ => st
   | .named "pragma" args =>
-    if !l.spaceOk then .error "preprocess: #pragma: a vertical tab or form feed (C17 6.10p5)"
-    else if pragmaOk (args.map fun t => (t.kind, t.s)) then .ok st
-    else .error "preprocess: #pragma STDC in no form of C17 6.10.6p2"
+    match l.proper "pragma" with
+    | .error e => .error e
+    | .ok () =>
+      if pragmaOk (args.map fun t => (t.kind, t.s)) then .ok st
+      else .error "preprocess: #pragma STDC in no form of C17 6.10.6p2"
   | .named "define" args =>
-    if !l.spaceOk then .error "preprocess: #define: a vertical tab or form feed (C17 6.10p5)"
-    else match parseDefine args with
+    match l.proper "define" with
+    | .error e => .error e
+    | .ok () =>
+    match parseDefine args with
     | .error e => .error e
     | .ok (nm, mac) =>
       if nm ∈ reserved then .error s!"preprocess: #define {nm} (C17 6.10.8p2)"
@@ -988,7 +1004,8 @@ def exec (t : Target) : Nat → Nat → Nat → List Line → St → Array Tok �
     | l :: ls =>
       match l.kind with
       | .text =>
-        if l.toks.any (·.isIdent "__VA_ARGS__") then
+        if !l.noLone then .fail loneMsg
+        else if l.toks.any (·.isIdent "__VA_ARGS__") then
           .fail "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
         else exec t n di dc ls st (pend ++ l.toks.toArray) out
       | .named "include" args =>

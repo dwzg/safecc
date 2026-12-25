@@ -221,7 +221,7 @@ tests find last. The cases:
 | Clause | Case | Today |
 |---|---|---|
 | §5.1.1.2p1(4) | `##` forms a universal character name | rejected (new) |
-| §6.4p3 | an unmatched `'` or `"`, also in a skipped group | rejected by phase 3 |
+| §6.4p3 | an unmatched `'` or `"` | rejected, but in a skipped group taken (see "What we take beyond the standard") |
 | §6.10.1p4 | `defined` made by replacement, or in another form | rejected |
 | §6.10.3p11 | a directive in the arguments | rejected |
 | §6.10.3.2p2, §6.10.3.3p3 | `#` or `##` gives no token | rejected |
@@ -391,9 +391,13 @@ clause in the message; so three things that gcc or clang take
 | §6.10.6p2, §6.10.9p1 | `#pragma STDC` or `_Pragma("STDC ...")` with none of the three forms (gcc takes it) |
 | §6.4.7p3 | `\`, `'`, `//` or `/*` in a header name, or `"` in one between `<` and `>` (both take `"a//b.h"`) |
 
-and a quote without its partner in a skipped group, as in `don't` (§6.4p3). It is undefined
-also there, since phase 3 comes before the groups; to take it, `Lexes` would need a rule for
-such a token, and `Exec` one that forbids it where it is not skipped.
+**What we take beyond the standard.** A `'` or `"` without its partner in a skipped group, as in
+`don't`. It is undefined also there (§6.4p3), since phase 3 comes before the groups, but programs
+have it and every compiler takes it. Phase 3 gives it as a token of a class of its own
+(`Kind.lone`, `Lexes.lone`). A `Group` does not look at it, and nor does an `#elif` behind the group
+that is processed. A line that is processed may not have it (`SLine.NoLone`), as a text line, also
+between the parentheses of an invocation, or as a directive; the message is that of phase 3. The
+string of a `_Pragma` may not either.
 
 **`#elif` behind the group that is processed.** Its condition is not evaluated and may be
 anything, `#elif 1 / 0 (` too. In C11 it was not clear whether it is evaluated; defect report
@@ -453,6 +457,5 @@ test:
 The first, the third and the line numbers changed what a program means without
 a word. No executable of the test programs changes.
 
-Left as they are: an unmatched `'` in a skipped group, as in `don't`, is
-undefined (§6.4p3) and rejected, though compilers take it; `$` in identifiers
+Left as they are: `$` in identifiers
 is not accepted; `#pragma` is ignored.

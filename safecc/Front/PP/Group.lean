@@ -54,6 +54,20 @@ theorem spaceOk_iff {s : SLine} {l : Line} (h : SameLine s l) : l.spaceOk = true
   · intro h; exact ⟨fun hm => (h _ hm).1 rfl, fun hm => (h _ hm).2 rfl⟩
   · rintro ⟨h1, h2⟩ i hi; exact ⟨fun h => h1 (h ▸ hi), fun h => h2 (h ▸ hi)⟩
 
+theorem noLone_iff {s : SLine} {l : Line} (h : SameLine s l) : l.noLone = true ↔ s.NoLone := by
+  unfold Line.noLone SLine.NoLone
+  rw [← h.1, List.all_eq_true]
+  simp
+
+theorem proper_ok {s : SLine} {l : Line} (h : SameLine s l) {n : String} (hp : l.proper n = .ok ()) : s.Proper := by
+  unfold Line.proper at hp
+  split at hp
+  · cases hp
+  · split at hp
+    · cases hp
+    · rename_i h1 h2
+      exact ⟨(noLone_iff h).1 (by simpa using h1), (spaceOk_iff h).1 (by simpa using h2)⟩
+
 /-- The names of the directives of if-sections. -/
 theorem cond_iff {s : SLine} {l : Line} (h : SameLine s l) :
     match l.cond with
@@ -92,12 +106,10 @@ theorem cond_iff {s : SLine} {l : Line} (h : SameLine s l) :
     simp only at hk ⊢
     simp [hk]
 
-theorem bare_ok {l : Line} (h : l.bare = .ok ()) : ∃ n, l.kind = .named n [] ∧ l.spaceOk = true := by
+theorem bare_ok {l : Line} (h : l.bare = .ok ()) : ∃ n, l.kind = .named n [] ∧ l.proper n = .ok () := by
   unfold Line.bare at h
   split at h
-  · split at h
-    · exact ⟨_, by assumption, by assumption⟩
-    · cases h
+  · exact ⟨_, by assumption, h⟩
   · cases h
   · cases h
 
@@ -106,7 +118,7 @@ theorem bare_sound {s : SLine} {l : Line} (h : SameLine s l) {n : String} {a : L
     (hk : l.kind = .named n a) (hb : l.bare = .ok ()) (strict : Bool) : s.Bare n strict := by
   obtain ⟨n', h1, h2⟩ := bare_ok hb
   rw [h1] at hk; cases hk
-  exact ⟨_, kind_named h h1, fun _ => ⟨rfl, (spaceOk_iff h).1 h2⟩⟩
+  exact ⟨_, kind_named h h1, fun _ => ⟨rfl, proper_ok h h2⟩⟩
 
 theorem name_bare {s : SLine} {l : Line} (h : SameLine s l) {n : String} {a : List Tok}
     (hk : l.kind = .named n a) : s.Bare n false := ⟨_, kind_named h hk, by simp⟩

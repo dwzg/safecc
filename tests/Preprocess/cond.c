@@ -103,3 +103,14 @@ e6
 #if 1 ? 0 ? 0 : 1 : 0
 e7
 #endif
+#if 0
+This isn't C, and " is no string; it's skipped.
+#error can't happen
+#if don't
+#endif
+#elif 1
+quotes1
+#elif won't
+#else
+isn't
+#endif

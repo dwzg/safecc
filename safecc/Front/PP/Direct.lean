@@ -647,10 +647,14 @@ theorem dropPragmas_sound : ∀ {ts : List Tok} {out out' : Array Tok}, dropPrag
           split at h
           · rename_i is hl
             split at h
+            · cases h
+            rename_i hln
+            split at h
             · rename_i hp
               obtain ⟨o, h1, h2⟩ := dropPragmas_sound h
-              refine ⟨o, .op (is := is) ht.1 ht.2 ((isPunct_iff _ _).1 hc.1) hc.2.1 ((isPunct_iff _ _).1 hc.2.2) ?_ ?_ h1, h2⟩
+              refine ⟨o, .op (is := is) ht.1 ht.2 ((isPunct_iff _ _).1 hc.1) hc.2.1 ((isPunct_iff _ _).1 hc.2.2) ?_ ?_ ?_ h1, h2⟩
               · rw [← destringize_eq]; exact lex_sound hl
+              · simpa using hln
               · rw [← itemToks_eq]; exact pragmaOk_sound hp
             · cases h
           · cases h
@@ -669,10 +673,10 @@ theorem pragmas_unique {ts o : List PTok} (h : Pragmas ts o) : ∀ {o' : List PT
     cases h with
     | keep _ h => rw [ih h]
     | op h2 h3 => exact absurd ⟨h2, h3⟩ h1
-  | op h1 h2 _ _ _ _ _ _ ih =>
+  | op h1 h2 _ _ _ _ _ _ _ ih =>
     intro o' h
     cases h with
     | keep h3 _ => exact absurd ⟨h1, h2⟩ h3
-    | op _ _ _ _ _ _ _ h => exact ih h
+    | op _ _ _ _ _ _ _ _ h => exact ih h
 
 end safecc.Front.PP

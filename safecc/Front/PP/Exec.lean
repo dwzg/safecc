@@ -123,14 +123,14 @@ theorem toksOf_flag : ∀ {O : Text} {w e : Bool} {ts : List Tok}, flag w O = (t
 
 /-- Text lines whose tokens are `pend`. -/
 def Pending (ts : List SLine) (pend : Array Tok) : Prop :=
-  (∀ l ∈ ts, l.kind = .text ∧ NoVa l.text) ∧ joined ts = text pend.toList
+  (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) ∧ joined ts = text pend.toList
 
 theorem pending_nil : Pending [] #[] := ⟨by simp, rfl⟩
 
 theorem joined_append (a b : List SLine) : joined (a ++ b) = joined a ++ joined b := by simp [joined]
 
 theorem Pending.snoc {ts : List SLine} {pend : Array Tok} (h : Pending ts pend) {s : SLine} {l : Line}
-    (hs : SameLine s l) (hk : l.kind = .text) (hv : l.toks.any (·.isIdent "__VA_ARGS__") = false) :
+    (hs : SameLine s l) (hk : l.kind = .text) (hq : l.noLone = true) (hv : l.toks.any (·.isIdent "__VA_ARGS__") = false) :
     Pending (ts ++ [s]) (pend ++ l.toks.toArray) := by
   obtain ⟨h1, h2⟩ := h
   have hs' := hs
@@ -144,7 +144,7 @@ theorem Pending.snoc {ts : List SLine} {pend : Array Tok} (h : Pending ts pend) 
   · rcases List.mem_append.1 hx with hx | hx
     · exact h1 x hx
     · rw [List.mem_singleton.1 hx]
-      exact ⟨by rw [kind_eq hs, hk], hv'⟩
+      exact ⟨by rw [kind_eq hs, hk], (noLone_iff hs).1 hq, hv'⟩
   · rw [joined_append, h2]
     simp only [Array.toList_append, text_append]
     congr 1
@@ -194,15 +194,16 @@ theorem flush_sound {st : St} {pend out out' : Array Tok} {ts : List SLine} (h :
 
 /-! ## Directives without tokens -/
 
-theorem check_ok {l : Line} {n : String} {a : List Tok} (h : l.check n a = .ok ()) :
-    l.spaceOk = true ∧ NoVa (text a) := by
+theorem check_ok {s : SLine} {l : Line} (hs : SameLine s l) {n : String} {a : List Tok} (h : l.check n a = .ok ()) :
+    s.Proper ∧ NoVa (text a) := by
   unfold Line.check at h
   split at h
   · cases h
-  · split at h
+  · rename_i h1
+    split at h
     · cases h
-    · rename_i h1 h2
-      exact ⟨by simpa using h1, noVa_text.1 (by simpa using h2)⟩
+    · rename_i h2
+      exact ⟨proper_ok hs h1, noVa_text.1 (by simpa using h2)⟩
 
 theorem kind_noSpace {l : Line} {n : String} {a : List Tok} (h : l.kind = .named n a) : ∃ b, a = noSpace b := by
   unfold Line.kind at h
@@ -228,10 +229,8 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
   split at h
   · -- `#`
     rename_i hk
-    split at h
-    · rename_i hw; cases h
-      exact .null (by rw [kind_eq hs, hk]) ((spaceOk_iff hs).1 hw) he
-    · cases h
+    obtain ⟨_, hw, rfl⟩ := map_ok h
+    exact .null (by rw [kind_eq hs, hk]) (proper_ok hs hw) he
   · -- `#pragma`
     rename_i a hk
     split at h
@@ -239,7 +238,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     rename_i hw
     split at h
     · rename_i hp; cases h
-      refine .pragma (kind_named hs hk) ((spaceOk_iff hs).1 (by simpa using hw)) ?_ he
+      refine .pragma (kind_named hs hk) (proper_ok hs hw) ?_ he
       have := pragmaOk_sound hp
       rwa [toksOf_text, classed, List.map_map]
     · cases h
@@ -259,7 +258,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     have ok : (st.spec.macros nm = none ∨ st.spec.macros nm = some mac.def) →
         Exec .safecc t files (st.spec.set nm (some mac.def)) ls st' o →
         Exec .safecc t files st.spec (s :: ls) st' o := fun h3 h4 =>
-      .define (kind_named hs hk) ((spaceOk_iff hs).1 (by simpa using hw)) h1 hr h2 h3 h4
+      .define (kind_named hs hk) (proper_ok hs hw) h1 hr h2 h3 h4
     split at h
     · rename_i old ho
       split at h
@@ -283,7 +282,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     split at h
     · cases h
     rename_i hc
-    obtain ⟨hw, hv⟩ := check_ok hc
+    obtain ⟨hw, hv⟩ := check_ok hs hc
     obtain ⟨b, rfl⟩ := kind_noSpace hk
     split at h
     · rename_i x hx
@@ -297,7 +296,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
       rw [spec_undef] at he
       have hk' := kind_named hs hk
       rw [noSpace_one hx] at hk' hv
-      exact .undef hk' ((spaceOk_iff hs).1 hw) (Decidable.not_not.1 hi) hr
+      exact .undef hk' hw (Decidable.not_not.1 hi) hr
         (fun h => hv x.pp (List.mem_singleton_self _) ⟨Decidable.not_not.1 hi, h⟩) he
     · cases h
   · -- `#line`
@@ -305,7 +304,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     split at h
     · cases h
     rename_i hc
-    obtain ⟨hw, hv⟩ := check_ok hc
+    obtain ⟨hw, hv⟩ := check_ok hs hc
     split at h
     · cases h
     rename_i ts hts
@@ -314,7 +313,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     rename_i n f hl
     cases h
     obtain ⟨O, e, h1, h2, -⟩ := expandAll_sound hts
-    have := Exec.line (χ := .safecc) (t := t) (files := files) (st := st.spec) (kind_named hs hk) ((spaceOk_iff hs).1 hw) hv
+    have := Exec.line (χ := .safecc) (t := t) (files := files) (st := st.spec) (kind_named hs hk) hw hv
       h1 (by rw [toksOf_flag h2]; exact lineArgs_sound hl) (ls := ls) (st' := st') (out := o) (by
         rw [hs.2.1]; exact he)
     exact this
@@ -332,8 +331,7 @@ theorem holds_sound {st : St} {s : SLine} {l : Line} (hs : SameLine s l) {b : Bo
   split at h
   · cases h
   rename_i hc
-  obtain ⟨hw, hv⟩ := check_ok hc
-  have hw := (spaceOk_iff hs).1 hw
+  obtain ⟨hw, hv⟩ := check_ok hs hc
   have hk' := kind_named hs hk
   split at h
   · rename_i h1; subst h1
@@ -471,8 +469,7 @@ theorem section_step {n : Nat} (ih1 : ExecOk t files n) (ih2 : SectionOk t files
         split at h
         · cases h
         rename_i hck
-        obtain ⟨hw, hv⟩ := check_ok hck
-        have hw := (spaceOk_iff hl).1 hw
+        obtain ⟨hw, hv⟩ := check_ok hl hck
         split at h
         · cases h
         rename_i b hb
@@ -576,8 +573,11 @@ theorem exec_step {n : Nat} (ih : ExecOk t files n) (ihI : IncludeOk t files n) 
       rename_i hk
       split at h
       · cases h
+      rename_i hq
+      split at h
+      · cases h
       rename_i hv
-      obtain ⟨g, srest, o, rfl, h1, h2, h3, h4, h5⟩ := ih h hls (hp.snoc hl hk (by simpa using hv))
+      obtain ⟨g, srest, o, rfl, h1, h2, h3, h4, h5⟩ := ih h hls (hp.snoc hl hk (by simpa using hq) (by simpa using hv))
       have hkt : s.kind = .text := by rw [kind_eq hl, hk]
       refine ⟨s :: g, srest, o, rfl, h1, .line ?_ ?_ h2, h3, by simpa using h4, h5⟩
       · rintro ⟨_, _, h, -⟩; rw [hkt] at h; cases h
@@ -594,7 +594,7 @@ theorem exec_step {n : Nat} (ih : ExecOk t files n) (ihI : IncludeOk t files n) 
       · cases h
       · cases h
       rename_i out' angle name hf hck hin
-      obtain ⟨hw, hv⟩ := check_ok hck
+      obtain ⟨hw, hv⟩ := check_ok hl hck
       -- the file, and the lines behind the directive
       have go : ∀ {c : Option String}, (angle = false → c = files (dirOf st.path ++ name)) →
           ((include_ t n di dc st angle name c out').ans files >>= fun r1 =>
@@ -606,7 +606,7 @@ theorem exec_step {n : Nat} (ih : ExecOk t files n) (ihI : IncludeOk t files n) 
         obtain ⟨r1, h1, h2⟩ := ex_bind'.1 h
         obtain ⟨path, src, inner, o0, h3, h4, h5, h6⟩ := ihI h1 hc
         refine one (o0 := o0) (by rw [hkn]; simp) hno hnc hf (fun he => ?_) h6 h2
-        exact .incl hkn ((spaceOk_iff hl).1 hw) hv (includeName_sound hl hin)
+        exact .incl hkn hw hv (includeName_sound hl hin)
           (by simpa using h3) h4 h5 he
       split at h
       · rename_i ha

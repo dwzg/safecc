@@ -191,6 +191,8 @@ A \lean{va_list} is a pointer into the arguments, and the macros of
 \lean{va_arg} with another type whose bytes were all passed (§7.16.1.1p2), a
 list used after \lean{va_end}, or by the caller after a function it was passed
 to has used it (§7.16p3), and a missing \lean{va_end} (§7.16.1p1).
+The preprocessor takes a quote without its partner in a skipped group, as in
+\texttt{don't}, which is undefined there too (§6.4p3).
 \lean{main} reaching its \texttt{\}} returns 0 for recursive calls too, not
 only for the initial call (§5.1.2.2.3).
 
