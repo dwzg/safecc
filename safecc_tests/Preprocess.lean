@@ -102,6 +102,16 @@ def says (w src : String) : Bool :=
 #guard says "6.4.7p3" "#include <it's's.h>\n"
 #guard says "6.4.7p3" "#include \"a\\b.h\"\n"
 #guard says "6.4.7p3" "#include <>\n"
+-- §6.4p3: a quote without its partner, only where it is skipped
+#guard pp rv64 "#if 0\ndon't \" #\n#error can't\n#if it's\n#endif won't\n#else\na\n#endif\n" = some ["a"]
+#guard pp rv64 "#if 1\na\n#elif don't\n#else\n\"\n#endif\n" = some ["a"]
+#guard says "6.4p3" "don't\n"
+#guard says "6.4p3" "#if 0\n#elif don't\n#endif\n"
+#guard says "6.4p3" "#define A don't\n"
+#guard says "6.4p3" "#pragma don't\n"
+#guard says "6.4p3" "#include <stdint.h> '\n"
+#guard says "6.4p3" "#define f(x)\nf(\ndon't)\n"
+#guard says "6.4p3" "_Pragma(\"don't\")\n"
 -- the limits on nesting are above those of §5.2.4.1p1, and a message
 #guard pp rv64 (String.join (List.replicate 1000 "#if 1\n") ++ "x\n" ++ String.join (List.replicate 1000 "#endif\n")) =
   some ["x"]

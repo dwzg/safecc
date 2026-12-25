@@ -185,7 +185,7 @@ theorem include_nest {l : SLine} {a : Text} {name : List Char} {src : String} {l
 directive before it nor in the file that includes this one. `f` is a macro with a parameter. -/
 theorem no_close {ls rest : List SLine} {n : PTok} {d : Def} {ps : List String} {va : Bool} {body : Text}
     (hd : d = .fn ps va body) (hn : Names st.ctx n d) (hj : joined ls = [.ws, .tok n, .tok (pu "("), .tok (nu "1")])
-    (hl : ∀ l ∈ ls, l.kind = .text ∧ NoVa l.text) (hr : ∀ l, rest.head? = some l → l.kind ≠ .text) :
+    (hl : ∀ l ∈ ls, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) (hr : ∀ l, rest.head? = some l → l.kind ≠ .text) :
     ¬ Exec χ t fs st (ls ++ rest) st' o := by
   subst hd
   intro h
@@ -224,7 +224,7 @@ example {l : SLine} {ls : List SLine} (h : l.kind ≠ .text) :
   no_close (ls := [_]) (n := nm "f") rfl ⟨rfl, rfl, by decide, by decide, rfl⟩ (by decide)
     (by
       intro x hx; rw [List.mem_singleton.1 hx]
-      refine ⟨rfl, fun t ht => ?_⟩
+      refine ⟨rfl, by unfold SLine.NoLone; decide, fun t ht => ?_⟩
       rw [show (lineOf [nm "f", pu "(", nu "1"]).text = [.tok (nm "f"), .tok (pu "("), .tok (nu "1")] from by decide] at ht
       simp only [List.mem_cons, PP.Elt.tok.injEq, List.not_mem_nil, or_false] at ht
       rcases ht with rfl | rfl | rfl <;> decide)
@@ -234,7 +234,7 @@ example : ¬ Exec χ t fs withF [lineOf [nm "f", pu "(", nu "1"]] st' o :=
   no_close (ls := [_]) (rest := []) (n := nm "f") rfl ⟨rfl, rfl, by decide, by decide, rfl⟩ (by decide)
     (by
       intro x hx; rw [List.mem_singleton.1 hx]
-      refine ⟨rfl, fun t ht => ?_⟩
+      refine ⟨rfl, by unfold SLine.NoLone; decide, fun t ht => ?_⟩
       rw [show (lineOf [nm "f", pu "(", nu "1"]).text = [.tok (nm "f"), .tok (pu "("), .tok (nu "1")] from by decide] at ht
       simp only [List.mem_cons, PP.Elt.tok.injEq, List.not_mem_nil, or_false] at ht
       rcases ht with rfl | rfl | rfl <;> decide)
@@ -280,7 +280,7 @@ example {l : SLine} {ls : List SLine} {a : Text} (hk : l.kind = .named "error" a
 /-- A directive that is no part of an if-section, with other white space than spaces and tabs (§6.10p5). -/
 theorem no_space {l : SLine} {ls : List SLine} {n : String} {a : Text} (hk : l.kind = .named n a)
     (hn : n ∉ ["if", "ifdef", "ifndef"]) (hs : ¬ l.SpaceOk) : ¬ Exec χ t fs st (l :: ls) st' o := fun h =>
-  hs (exec_one_inv (by rw [hk]; simp) (by rintro ⟨_, _, h, hm⟩; rw [hk] at h; cases h; exact hn hm) h).1
+  hs (exec_one_inv (by rw [hk]; simp) (by rintro ⟨_, _, h, hm⟩; rw [hk] at h; cases h; exact hn hm) h).1.2
 
 example {ls : List SLine} : ¬ Exec χ t fs st ({ items := [(.tok .punct ['#'], 1), (.tok .ident "undef".toList, 1),
     (.ws ['\x0b'], 1), (.tok .ident ['X'], 1)], next := 2 } :: ls) st' o :=
@@ -353,8 +353,56 @@ theorem noMeaning_lines {fs : List (String × String)} {src : String}
   · rename_i e he; exact fileLines_none he ls h1
   · cases h
 
--- §6.4p3: a quote without its partner. Phase 3 is before the groups; compilers take this
-example : NoMeaning [] "#if 0\ndon't\n#endif\n" := noMeaning_lines (by by_kernel)
+-- §6.4.9p1: a comment does not end, also in a skipped group
 example : NoMeaning [] "#if 0\n/* \n#endif\n" := noMeaning_lines (by by_kernel)
+
+/-! ## Quotes without their partners (§6.4p3)
+
+In a skipped group they do no harm, which is more than the standard says. -/
+
+example : Gives4 [] "#if 0\ndon't \"\n#error can't\n#elif 1\na\n#elif it's\n#else\nisn't\n#endif\nb\n" "a b" :=
+  gives4 (by by_kernel)
+
+/-- A line with one that is processed: a text line, or a directive that is no part of an if-section. -/
+theorem no_lone {l : SLine} {ls : List SLine} (h1 : ¬ l.Opens) (h2 : ¬ l.NoLone) : ¬ Exec χ t fs st (l :: ls) st' o := by
+  intro h
+  by_cases hk : l.kind = .text
+  · generalize hT : l :: ls = T at h
+    cases h with
+    | @text _ _ ts _ _ _ _ h3 h4 =>
+      cases ts with
+      | nil => exact h3 rfl
+      | cons y ts =>
+        simp only [List.cons_append, List.cons.injEq] at hT
+        exact h2 (hT.1 ▸ (h4 y (List.mem_cons_self ..)).2.1)
+    | nil => cases hT
+    | null h3 | pragma h3 | define h3 | undef h3 | line h3 | incl h3 => cases hT; rw [hk] at h3; cases h3
+    | ifTrue h3 | ifFalse h3 =>
+      simp only [List.cons_append, List.cons.injEq] at hT
+      exact h1 (hT.1 ▸ cond_opens h3)
+  · exact h2 (exec_one_inv hk h1 h).1.1
+
+/-- An `#if` line with one. -/
+example {dm : safecc.C.DataModel} {Γ : Ctx} {l : SLine} {b : Bool} (h : ¬ l.NoLone) : ¬ Cond χ dm Γ l b := by
+  intro hc; cases hc with | expr _ hp | ifdef _ hp | ifndef _ hp => exact h hp.1
+
+/-- In the arguments of an invocation, on the line behind that of its `(`. -/
+example {l l' : SLine} {ls : List SLine} (hk : l'.kind = .text) (h : ¬ l'.NoLone) (hk' : l.kind = .text) :
+    ¬ Exec χ t fs st (l :: l' :: ls) st' o := by
+  intro he
+  generalize hT : l :: l' :: ls = T at he
+  cases he with
+  | @text _ _ ts _ _ _ _ h3 h4 h5 =>
+    match ts, h3 with
+    | [y], _ => cases hT; exact h5 l' rfl hk
+    | y :: z :: ts, _ =>
+      simp only [List.cons_append, List.cons.injEq] at hT
+      exact h (hT.2.1 ▸ (h4 z (by simp)).2.1)
+  | nil => cases hT
+  | null h3 | pragma h3 | define h3 | undef h3 | line h3 | incl h3 => cases hT; rw [hk'] at h3; cases h3
+  | ifTrue h3 | ifFalse h3 =>
+    simp only [List.cons_append, List.cons.injEq] at hT
+    obtain ⟨_, _, h6, -⟩ := cond_opens h3
+    rw [← hT.1, hk'] at h6; cases h6
 
 end FileTests

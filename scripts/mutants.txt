@@ -833,8 +833,8 @@ what tokens behind #else and #endif are ignored (§6.10p1)
 follow Line.bare is as it was, so the specification only allows more
 suites goals
 edit safecc/Front/PP/ExecSpec.lean
--  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.SpaceOk)
-+  ∃ a, l.kind = .named n a ∧ (strict = true → l.SpaceOk)
+-  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.Proper)
++  ∃ a, l.kind = .named n a ∧ (strict = true → l.Proper)
 
 mutant spec-exec-redefine
 kind spec
@@ -853,3 +853,12 @@ suites goals
 edit safecc/Front/PP/ExecSpec.lean
 -  .ws ['\x0b'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
 +  .ws ['\x0c'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
+
+mutant spec-exec-lone
+kind spec
+what a text line may have a quote without its partner, also where it is processed (§6.4p3)
+follow exec is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
++      (∀ l ∈ ts, l.kind = .text ∧ (l.NoLone ∨ True) ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →

@@ -73,8 +73,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after `#include`, or from the replacement of the tokens (§6.10.2p4).
    - *Rejected beyond the constraints:* what is undefined, also where gcc or clang
      take it: a header name with `\`, `'`, `//` or `/*` (§6.4.7p3), `#pragma STDC` with
-     another form than the three of §6.10.6p2, and a quote without its partner in a
-     skipped group (§6.4p3). `14-preprocessor.md` has the list.
+     another form than the three of §6.10.6p2. `14-preprocessor.md` has the list.
+   - *Taken beyond the standard:* a quote without its partner in a skipped group,
+     as in `don't` (undefined, §6.4p3).
    - *Limits.* 200 nested includes and 4,000 nested groups (§5.2.4.1p1).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has

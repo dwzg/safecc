@@ -40,8 +40,12 @@ of one file, so none can begin in one file and end in another.
   may be anything. C11 left this open; C17 says it since defect report 412: "any
   following groups are skipped and their controlling directives are processed as if
   they were in a group that is skipped" (§6.10.1p6).
-* **A quote without a partner in a skipped group** has no meaning, although compilers
-  take it: that is a matter of phase 3, before there are groups (§6.4p3, `Lexes`).
+* **A `'` or `"` without its partner**, as in `don't`, may stand in a skipped group and
+  nowhere else. Here the specification defines more than the standard, which leaves the
+  behaviour undefined in both places (§6.4p3), as phase 3 is before there are groups. But
+  programs have it, and compilers take it. Phase 3 makes a token of it (`Lexes.lone`);
+  a skipped group is a `Group`, which does not look at it; and a line that is processed
+  has none (`SLine.NoLone`).
 * **Text lines** that follow one another are replaced as one text, since the arguments
   of an invocation can go over lines, where a new-line is white space (§6.10.3p10). A
   directive ends that text. An invocation that is not complete before it, or before
@@ -121,6 +125,12 @@ become spaces. -/
 def SLine.SpaceOk (l : SLine) : Prop :=
   .ws ['\x0b'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
 
+/-- The line has no `'` or `"` without its partner (§6.4p3). -/
+def SLine.NoLone (l : SLine) : Prop := ∀ i ∈ l.items, i.1.isLone = false
+
+/-- What a directive that is processed has to be, apart from its tokens. -/
+def SLine.Proper (l : SLine) : Prop := l.NoLone ∧ l.SpaceOk
+
 /-- `__VA_ARGS__` does not occur (§6.10.3p5). -/
 def NoVa (ts : Text) : Prop := ∀ t, .tok t ∈ ts → ¬ (t.kind = .ident ∧ t.s = "__VA_ARGS__")
 
@@ -137,7 +147,7 @@ def SLine.Closes (l : SLine) : Prop := ∃ n a, l.kind = .named n a ∧ n ∈ ["
 
 /-- The line `#n` with nothing behind it (§6.10p1), if that matters. -/
 def SLine.Bare (l : SLine) (n : String) (strict : Bool) : Prop :=
-  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.SpaceOk)
+  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.Proper)
 
 mutual
 /-- Lines in which every if-section is complete. -/
@@ -296,6 +306,7 @@ inductive Pragmas : List PTok → List PTok → Prop
       Pragmas (t :: ts) (t :: out)
   | op {t l s r : PTok} {is : List Item} {ts out : List PTok} : t.kind = .ident → t.s = "_Pragma" →
       l.Is "(" → s.kind = .stringLit → r.Is ")" → Lexes (destringize s.s.toList) is →
+      (∀ i ∈ is, i.isLone = false) →
       PragmaOk (itemToks is) → Pragmas ts out → Pragmas (t :: l :: s :: r :: ts) out
 
 /-! ## The directives -/
@@ -305,12 +316,12 @@ def joined (ls : List SLine) : Text := ls.flatMap fun l => if l.text = [] then [
 
 /-- The condition of an `#if`, `#ifdef` or `#ifndef` line. -/
 inductive Cond (χ : Choices) (dm : DataModel) (Γ : Ctx) (l : SLine) : Bool → Prop
-  | expr {a : Text} {b : Bool} : l.kind = .named "if" a → l.SpaceOk → NoVa a → Controls χ dm Γ a b →
+  | expr {a : Text} {b : Bool} : l.kind = .named "if" a → l.Proper → NoVa a → Controls χ dm Γ a b →
       Cond χ dm Γ l b
   /-- §6.10.1p5 -/
-  | ifdef {x : PTok} : l.kind = .named "ifdef" [.tok x] → l.SpaceOk → x.kind = .ident →
+  | ifdef {x : PTok} : l.kind = .named "ifdef" [.tok x] → l.Proper → x.kind = .ident →
       x.s ≠ "__VA_ARGS__" → Cond χ dm Γ l (Γ.defined x.s)
-  | ifndef {x : PTok} : l.kind = .named "ifndef" [.tok x] → l.SpaceOk → x.kind = .ident →
+  | ifndef {x : PTok} : l.kind = .named "ifndef" [.tok x] → l.Proper → x.kind = .ident →
       x.s ≠ "__VA_ARGS__" → Cond χ dm Γ l (!Γ.defined x.s)
 
 mutual
@@ -321,32 +332,32 @@ inductive Exec (χ : Choices) (t : Target) (files : String → Option String) :
   | nil {st : State} : Exec χ t files st [] st []
   /-- Text lines, up to the next directive or the end (§6.10p3, §6.10.3). -/
   | text {st st' : State} {ts rest : List SLine} {o : Text} {o' out : List PTok} : ts ≠ [] →
-      (∀ l ∈ ts, l.kind = .text ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
+      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
       Repl χ st.ctx [] (joined ts) o → Pragmas (toksOf o) o' → Exec χ t files st rest st' out →
       Exec χ t files st (ts ++ rest) st' (o' ++ out)
   /-- §6.10.7 -/
-  | null {st st' : State} {l : SLine} {ls : List SLine} {out : List PTok} : l.kind = .null → l.SpaceOk →
+  | null {st st' : State} {l : SLine} {ls : List SLine} {out : List PTok} : l.kind = .null → l.Proper →
       Exec χ t files st ls st' out → Exec χ t files st (l :: ls) st' out
   /-- §6.10.6. No macro is replaced in it, which the implementation may choose (footnote 178). -/
   | pragma {st st' : State} {l : SLine} {a : Text} {ls : List SLine} {out : List PTok} :
-      l.kind = .named "pragma" a → l.SpaceOk → PragmaOk (classed (toksOf a)) →
+      l.kind = .named "pragma" a → l.Proper → PragmaOk (classed (toksOf a)) →
       Exec χ t files st ls st' out → Exec χ t files st (l :: ls) st' out
   /-- §6.10.3p2, p7 to p10. A macro may only be defined again as what it is: the same
   parameters and the same replacement list, where "all white-space separations are considered
   identical" (p1, p2). No name of §6.10.8p2 may be defined. -/
   | define {st st' : State} {l : SLine} {a : Text} {n : String} {d : Def} {ls : List SLine}
-      {out : List PTok} : l.kind = .named "define" a → l.SpaceOk → Defines a n d → n ∉ reserved →
+      {out : List PTok} : l.kind = .named "define" a → l.Proper → Defines a n d → n ∉ reserved →
       n ≠ "__VA_ARGS__" → (st.macros n = none ∨ st.macros n = some d) →
       Exec χ t files (st.set n (some d)) ls st' out → Exec χ t files st (l :: ls) st' out
   /-- §6.10.3.5p2: "It is ignored if the specified identifier is not currently defined as a
   macro name." -/
   | undef {st st' : State} {l : SLine} {x : PTok} {ls : List SLine} {out : List PTok} :
-      l.kind = .named "undef" [.tok x] → l.SpaceOk → x.kind = .ident → x.s ∉ reserved →
+      l.kind = .named "undef" [.tok x] → l.Proper → x.kind = .ident → x.s ∉ reserved →
       x.s ≠ "__VA_ARGS__" → Exec χ t files (st.set x.s none) ls st' out →
       Exec χ t files st (l :: ls) st' out
   /-- §6.10.4: the next line gets the number `n`, and the file a presumed name. -/
   | line {st st' : State} {l : SLine} {a o : Text} {n : Nat} {f : Option String} {ls : List SLine}
-      {out : List PTok} : l.kind = .named "line" a → l.SpaceOk → NoVa a → Repl χ st.ctx [] a o →
+      {out : List PTok} : l.kind = .named "line" a → l.Proper → NoVa a → Repl χ st.ctx [] a o →
       LineArgs (toksOf o) n f →
       Exec χ t files { st with delta := (n : Int) - l.next, file := f.getD st.file } ls st' out →
       Exec χ t files st (l :: ls) st' out
@@ -355,7 +366,7 @@ inductive Exec (χ : Choices) (t : Target) (files : String → Option String) :
   file go on behind the directive. -/
   | incl {st st1 st' : State} {l : SLine} {a : Text} {angle : Bool} {name : List Char}
       {path src : String} {inner ls : List SLine} {o out : List PTok} : l.kind = .named "include" a →
-      l.SpaceOk → NoVa a → IncludeName χ st.ctx l a angle name →
+      l.Proper → NoVa a → IncludeName χ st.ctx l a angle name →
       Found t files st angle (String.ofList name) path src → FileIs src.toList inner →
       Exec χ t files { st with path, file := path, delta := 0 } inner st1 o →
       Exec χ t files { st1 with path := st.path, file := st.file, delta := st.delta } ls st' out →
@@ -378,10 +389,10 @@ inductive Section (χ : Choices) (t : Target) (files : String → Option String)
   | elseGroup {st st' : State} {e f : SLine} {g : List SLine} {o : List PTok} : e.Bare "else" true → Group g →
       f.Bare "endif" true → Exec χ t files st g st' o → Section χ t files st (e :: g ++ [f]) st' o
   | elifTrue {st st' : State} {e : SLine} {a : Text} {g tl : List SLine} {o : List PTok} :
-      e.kind = .named "elif" a → e.SpaceOk → NoVa a → Controls χ t.dataModel st.ctx a true → Group g →
+      e.kind = .named "elif" a → e.Proper → NoVa a → Controls χ t.dataModel st.ctx a true → Group g →
       Tail true tl → Exec χ t files st g st' o → Section χ t files st (e :: g ++ tl) st' o
   | elifFalse {st st' : State} {e : SLine} {a : Text} {g tl : List SLine} {o : List PTok} :
-      e.kind = .named "elif" a → e.SpaceOk → NoVa a → Controls χ t.dataModel st.ctx a false → Group g →
+      e.kind = .named "elif" a → e.Proper → NoVa a → Controls χ t.dataModel st.ctx a false → Group g →
       Section χ t files st tl st' o → Section χ t files st (e :: g ++ tl) st' o
 end
 
