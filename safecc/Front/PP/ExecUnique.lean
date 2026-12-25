@@ -149,7 +149,7 @@ theorem section_tail {st st' : State} {tl : List SLine} {o : List PTok} (h : Sec
 
 /-- What the first line is decides which rule there is for the lines. -/
 theorem exec_text_inv {st st' : State} {ts rest : List SLine} {o : List PTok} (h0 : ts ≠ [])
-    (h1 : ∀ l ∈ ts, l.kind = .text ∧ NoVa l.text) (h2 : ∀ l, rest.head? = some l → l.kind ≠ .text)
+    (h1 : ∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) (h2 : ∀ l, rest.head? = some l → l.kind ≠ .text)
     (h : Exec χ t files st (ts ++ rest) st' o) : ∃ O o1 o2, o = o1 ++ o2 ∧ Repl χ st.ctx [] (joined ts) O ∧
       Pragmas (toksOf O) o1 ∧ Exec χ t files st rest st' o2 := by
   obtain ⟨x, ts, rfl⟩ : ∃ x ts', ts = x :: ts' := by
@@ -161,8 +161,8 @@ theorem exec_text_inv {st st' : State} {ts rest : List SLine} {o : List PTok} (h
   cases h with
   | nil => cases hT
   | @text _ _ ts' rest' O o1 o2 h3 h4 h5 h6 h7 h8 =>
-    have key : ∀ {a a' b b' : List SLine}, (∀ l ∈ a, l.kind = .text ∧ NoVa l.text) →
-        (∀ l ∈ a', l.kind = .text ∧ NoVa l.text) → (∀ l, b.head? = some l → l.kind ≠ .text) →
+    have key : ∀ {a a' b b' : List SLine}, (∀ l ∈ a, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) →
+        (∀ l ∈ a', l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, b.head? = some l → l.kind ≠ .text) →
         (∀ l, b'.head? = some l → l.kind ≠ .text) → a ++ b = a' ++ b' → a = a' ∧ b = b' := by
       intro a
       induction a with
@@ -217,7 +217,7 @@ def One (χ : Choices) (t : Target) (files : String → Option String) (st : Sta
   | _ => False
 
 theorem exec_one_inv {st st' : State} {l : SLine} {ls : List SLine} {o : List PTok} (h1 : l.kind ≠ .text)
-    (h2 : ¬ l.Opens) (h : Exec χ t files st (l :: ls) st' o) : l.SpaceOk ∧ One χ t files st l ls st' o l.kind := by
+    (h2 : ¬ l.Opens) (h : Exec χ t files st (l :: ls) st' o) : l.Proper ∧ One χ t files st l ls st' o l.kind := by
   generalize hT : l :: ls = T at h
   cases h with
   | nil => cases hT
@@ -449,7 +449,7 @@ theorem exec_group {st st' : State} {ls : List SLine} {o : List PTok} (h : Exec 
   case nil => intro _; exact .nil
   case text =>
     intro _ _ ts rest _ _ _ _ h1 _ _ _ _ ih
-    have key : ∀ {ts : List SLine}, (∀ l ∈ ts, l.kind = .text ∧ NoVa l.text) → Group (ts ++ rest) := by
+    have key : ∀ {ts : List SLine}, (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → Group (ts ++ rest) := by
       intro ts h1
       induction ts with
       | nil => exact ih

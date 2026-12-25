@@ -833,8 +833,8 @@ what tokens behind #else and #endif are ignored (§6.10p1)
 follow Line.bare is as it was, so the specification only allows more
 suites goals
 edit safecc/Front/PP/ExecSpec.lean
--  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.SpaceOk)
-+  ∃ a, l.kind = .named n a ∧ (strict = true → l.SpaceOk)
+-  ∃ a, l.kind = .named n a ∧ (strict = true → a = [] ∧ l.Proper)
++  ∃ a, l.kind = .named n a ∧ (strict = true → l.Proper)
 
 mutant spec-exec-redefine
 kind spec
@@ -853,3 +853,92 @@ suites goals
 edit safecc/Front/PP/ExecSpec.lean
 -  .ws ['\x0b'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
 +  .ws ['\x0c'] ∉ l.afterHash ∧ .ws ['\x0c'] ∉ l.afterHash
+
+mutant spec-exec-lone
+kind spec
+what a text line may have a quote without its partner, also where it is processed (§6.4p3)
+follow exec is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/ExecSpec.lean
+-      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
++      (∀ l ∈ ts, l.kind = .text ∧ (l.NoLone ∨ True) ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
+
+mutant spec-scope-enumerator
+kind spec
+what an enumeration constant is not declared as an ordinary identifier (§6.7.2.2p3)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-      Scoped Γ (.node .enumerator (.node .enumerationConstant [.leaf (.ident x)] :: val))
+-        (Γ'.declare x false)
++      Scoped Γ (.node .enumerator (.node .enumerationConstant [.leaf (.ident x)] :: val))
++        Γ'
+
+mutant spec-scope-initializer
+kind spec
+what a declarator declares its name behind the initializer (§6.2.1p7)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-      nameOf d = some x → ScopedList (Γ₁.declare x td) val Γ' →
+-      Inits td Γ (.node .initDeclarator (d :: val)) Γ'
++      nameOf d = some x → ScopedList Γ₁ val Γ' →
++      Inits td Γ (.node .initDeclarator (d :: val)) (Γ'.declare x td)
+
+mutant spec-scope-body
+kind spec
+what what a parameter list declares is not in scope in the body of the function (§6.2.1p4)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-      Params Γ₁ d ps → ScopedList (ps :: Γ₂.declare x false) body Γ' →
++      Params Γ₁ d ps → ScopedList ([] :: Γ₂.declare x false) body Γ' →
+
+mutant spec-scope-iteration
+kind spec
+what an iteration statement is no block (§6.8.5p5)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-  | iteration {Γ Γ' : Names} {ts : List Tree} : Parts ([] :: Γ) ts Γ' →
+-      Scoped Γ (.node .iterationStatement ts) Γ
++  | iteration {Γ Γ' : Names} {ts : List Tree} : Parts Γ ts Γ' →
++      Scoped Γ (.node .iterationStatement ts) Γ'
+
+mutant spec-scope-substatement
+kind spec
+what the substatements of a selection or iteration statement are no blocks (§6.8.4p3, §6.8.5p5)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-  | block {Γ Γ₁ Γ' : Names} {t : Tree} {ts : List Tree} : isStmt t = true → Scoped ([] :: Γ) t Γ₁ →
+-      Parts Γ ts Γ' → Parts Γ (t :: ts) Γ'
++  | block {Γ Γ₁ Γ' : Names} {t : Tree} {ts : List Tree} : isStmt t = true → Scoped Γ t Γ₁ →
++      Parts Γ₁ ts Γ' → Parts Γ (t :: ts) Γ'
+
+mutant spec-scope-parameter-name
+kind spec
+what a typedef name behind a parenthesis can be the name of a parameter (§6.7.6.3p11)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-      nameOf d = some x → (Γ₁.typedef x = true → behindParen false d = false) → Scoped Γ₁ d Γ' →
++      nameOf d = some x → (Γ₁.typedef x = true → behindParen false d = behindParen false d) → Scoped Γ₁ d Γ' →
+
+mutant spec-scope-else
+kind spec
+what an else can belong to an outer if (§6.8.4.1p3)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-  | selection {Γ Γ' : Names} {ts : List Tree} : dangling ts = false → Parts ([] :: Γ) ts Γ' →
++  | selection {Γ Γ' : Names} {ts : List Tree} : dangling ts = dangling ts → Parts ([] :: Γ) ts Γ' →
+
+mutant spec-scope-specifiers
+kind spec
+what a typedef name beside another type specifier (§6.7.2p2)
+follow the check that parse runs is as it was
+suites goals
+edit safecc/Front/Scoping.lean
+-  | ss => !ss.any standsAlone
++  | ss => !ss.all standsAlone

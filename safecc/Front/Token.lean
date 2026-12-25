@@ -236,6 +236,7 @@ def tokensAux (dm : DataModel) : Nat → List Tok → Array LTok → Except Stri
       | .error e => fail e
     | .punct => emit (.punct (undigraph t.s))
     | .other => fail s!"stray '{t.s}' in the program (C17 6.4p2)"
+    | .lone => fail loneMsg
 
 /-- Translation phases 5 to 7: the tokens of a translation unit, from its
 preprocessing tokens. -/

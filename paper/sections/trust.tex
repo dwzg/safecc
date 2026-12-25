@@ -50,10 +50,12 @@ The specification of translation phases 1 to 4 & \lean{runFile_exit} starts
   built-in headers are in it as the functions that the compiler uses. Checked by the
   examples of the standard as theorems, and by differential tests against GCC and clang.\\
 Translation phases 5 to 7 & \lean{tokens}, a transcription of §6.4 with the
-  values of constants, is its own specification. The parser is proved to give a
-  derivation in the grammar of Annex A.2 (\lean{parse_sound}); that it takes an
-  identifier for a typedef name where it is one (§6.7.8), which decides between two
-  derivations, is not proved.\\
+  values of constants, is its own specification.\\
+The grammar and the scopes & The parser is proved to give a derivation in the grammar
+  of Annex A.2, by the rules of \lean{Scoping.Scoped} (\lean{parse_sound}): which identifiers
+  are typedef names (§6.2.1, §6.7.8), and to what an \texttt{else} belongs. Both are written from
+  the standard. That the rules leave one derivation is not proved. Checked by the examples
+  of the standard as theorems.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move
   an enumeration that a declaration defines before it, leave out
