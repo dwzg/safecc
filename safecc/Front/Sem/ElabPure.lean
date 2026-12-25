@@ -267,6 +267,46 @@ theorem intCl_some {c : Cl} (h : intCl (some c) = true) : ∃ k, c.vt = .int k :
   · rename_i k hv; exact ⟨k, by simpa using hv⟩
   · cases h
 
+/-- What the elaborator finds for the object that keeps an address. -/
+theorem placePtr_ids {σ : PEnv} {pp : Pointer} (h : placePtr σ = some pp) :
+    σ.ids placeName = some (.obj (.pointer {} .void) {} pp) := by
+  unfold placePtr at h
+  split at h
+  · rename_i heq; cases h; exact heq
+  · cases h
+
+/-- The object that keeps the address of a bit-field (`Elab.bitPlace`), where
+it is in scope. -/
+theorem bitPlace_place {s : Elab.St} (ha : PAgrees dm σ s ctx env) (h : (placePtr σ).isSome = true) {l : EV}
+    (hv : l.volatile = false) :
+    ∃ c pp, placePtr σ = some pp ∧ (∀ way, way = .after ∨ way = .before → bitPlace l way s = .ok (some c, s)) ∧
+      (env.lookup c <|> ctx.globals.lookup c) = some pp := by
+  obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨c, qt, st, hfind, -, -, -, hc⟩ := ha.obj _ _ _ _ (placePtr_ids hpp)
+  exact ⟨c, pp, hpp, fun way hw => bitPlace_eq hv (.inr ⟨hw, c, qt, st, rfl, hfind⟩), hc⟩
+
+theorem fltOf_some {c : Option Cl} {k : FloatKind} (h : fltOf c = some k) : ∃ cr, c = some cr ∧ cr.vt = .float k := by
+  unfold fltOf at h
+  cases c with
+  | none => cases h
+  | some cr =>
+    refine ⟨cr, rfl, ?_⟩
+    simp only [Option.map_some] at h
+    split at h
+    · rename_i hv; cases h; simpa using hv
+    · cases h
+
+/-- The conversion of a floating value that is no constant to an integer type is
+a call (`Elab.arithConv`). -/
+theorem arithConv_call {k : IntKind} {fk : FloatKind} {v : EV} {s s' : Elab.St} {e : Expr} (ht : v.t = .float fk)
+    (hcv : v.src.bind (fcVal s.dm) = none) (h : Elab.arithConv (.int k) v s = .ok (e, s')) : effectFree e = false := by
+  unfold Elab.arithConv arithConvC at h
+  simp only [bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+    Except.bind, ht, hcv, Option.bind_none, show (CType.int k == .float fk) = false from rfl, Bool.false_eq_true,
+    ↓reduceIte, fpInfo_frag (k := fk) rfl] at h
+  repeat' split at h
+  all_goals (cases h; simp [effectFree, toKind_vol, fpEmit])
+
 /-- **The elaborator gives a core expression without effects for an
 expression whose form shows none** (`quietE`) **exactly where it has no
 access to a volatile object** (`volIn`, §5.1.2.3p2): so the elaborator and
@@ -422,13 +462,13 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
         · cases ht
         rename_i hbb
         cases ht
-        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hbb
+        rw [Bool.and_eq_true, Bool.not_eq_true'] at hbb
         obtain ⟨hvf, hqv⟩ := hbb
         obtain ⟨bf, tb, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
         have hkind := bitKind_bfKind dm bb.kind bb.width
         obtain ⟨vb, rn, tr, k1, rfl, -, -, h2, h3, -⟩ := elab_bfLv hs hc ha hpe
-          (fun v0 s0 h => ih e n (by omega) ha hpe h) hb hqv hbf (fun _ v0 s0 h => by
-            have := elab_vol hs hc ih e n (by omega) hp ha hpe hvf h
+          (fun v0 s0 h => ih e n (by omega) ha hpe h) hb hqv hbf (fun b0 _ hvb0 v0 s0 h => by
+            have := elab_vol hs hc ih e n (by omega) hp ha hpe hvb0 h
             refine ⟨this.1, fun v1 s1 hr harr => ?_⟩
             have h1 := this.2 _ _ hr
             have hk0 : vkind (some ce) = none := by
@@ -438,15 +478,27 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
               · rename_i hvt; exact vkind_vt hvt
               · cases hb
             simpa [hk0] using h1) he
-        obtain rfl : b = false := by
-          rw [hvf] at hvb; cases hvb; rfl
         have hpp := quietE_pureE _ hp
-        replace h3 := h3 hpp
+        replace h3 := h3 b hpp hvb
         refine ⟨by simpa [bitEV, effectFree] using h3, fun v1 s1 hr => ?_⟩
-        simp only [hpp, ↓reduceIte] at hr
-        rw [rval_bitEV (ha.keep k1).dm h3 h2 hkind] at hr
-        cases hr
-        simpa using bitRV_free (by simpa [effectFree] using h3) bb
+        cases b with
+        | false =>
+          replace h3 : effectFree vb.e = true := h3
+          simp only [hpp, h3, Bool.and_self, ↓reduceIte] at hr
+          rw [rval_bitEV (ha.keep k1).dm h3 h2 hkind] at hr
+          cases hr
+          simpa using bitRV_free (by simpa [effectFree] using h3) bb
+        | true =>
+          -- its address is kept
+          replace h3 : effectFree vb.e = false := h3
+          have hpl : (placePtr σ).isSome = true := by
+            simpa [bfDir, hpp, hvb] using hvf
+          obtain ⟨pc, pp, -, hbp, -⟩ := bitPlace_place (ha.keep k1) hpl
+            (l := bitEV vb k tag rn (σ.cq k tag f).const bb (some e)) h2
+          simp only [hpp, h3, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at hr
+          rw [rval_bitEVP (ha.keep k1).dm hkind (hbp _ (.inl rfl))] at hr
+          cases hr
+          rfl
     · -- a member of a value that is no lvalue: not of this form
       exfalso
       split at ht
@@ -581,8 +633,36 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
       exact .value (by split <;> simpa [effectFree] using hf0) rfl rfl
     · cases hvb
     rename_i k hty
-    simp only [Option.ite_none_right_eq_some] at hvb
-    obtain ⟨hic, hvb⟩ := hvb
+    split at hvb
+    rotate_left
+    · -- a floating value, converted by a call (§6.3.1.4)
+      rename_i hic
+      obtain ⟨hfl, hvb⟩ := Option.ite_none_right_eq_some.1 hvb
+      cases hvb
+      rw [Bool.and_eq_true, Option.isNone_iff_eq_none] at hfl
+      obtain ⟨hfl, hcv⟩ := hfl
+      obtain ⟨fk, hfl⟩ := Option.isSome_iff_exists.1 hfl
+      obtain ⟨ce, hpe, hvt⟩ := fltOf_some hfl
+      rw [elabExpr] at he
+      el_simp at he
+      rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+      obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef hty h0
+      rw [e0] at he
+      rcases h1 : elabExpr n e s with _ | ⟨v0, s1⟩ <;> simp only [h1, reduceCtorEq] at he
+      rcases h2 : rval v0 s1 with _ | ⟨v1, s2⟩ <;> simp only [h2, reduceCtorEq] at he
+      obtain ⟨k1, l1, f1, t1, ev1⟩ := (ih e n (by omega) ha hpe h1).rval hs hc ha hpe h2
+      rw [hvt] at t1
+      simp only [qty, castCl, hty, hpe, hvt, Option.some.injEq] at ht
+      subst ht
+      obtain ⟨ve, vt, vl, vc, vv, vf, vn, vp, vb, vs⟩ := v1
+      cases t1
+      simp only [hqt] at he
+      obtain ⟨⟨x, s3⟩, h3, he⟩ := bind_ok.1 he
+      have hx := arithConv_call (k := k) (fk := fk) rfl
+        (by simp only [Option.bind_some, (ha.keep k1).dm]; exact hcv) h3
+      cases he
+      exact .value hx rfl rfl
+    rename_i hic
     obtain ⟨b0, ce, hb0, hpe, rfl, -⟩ := volConv_some hvb
     rw [hpe] at hic
     obtain ⟨ke, hvt⟩ := intCl_some hic
@@ -980,7 +1060,8 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
           obtain ⟨b, e⟩ := vkind_some hc
           cases e
           simp [Cl.base, Cl.vt] at ht
-    simp only [qrun, quietE_pureE _ hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    simp only [qrun, show bfDir e (volIn dm σ e) = true by simp [bfDir, quietE_pureE _ hp, hv], Bool.not_true,
+      Bool.false_eq_true, ↓reduceIte]
     split
     · intro m v m' fp h
       obtain ⟨⟨r, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
@@ -1063,8 +1144,10 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
       exact hq.qnum.qmap fun _ _ _ _ hM => hM.pconv _ _ _
     · cases hv
     rename_i k hty
-    simp only [Option.ite_none_right_eq_some] at hv
-    obtain ⟨hic, hv⟩ := hv
+    split at hv
+    rotate_left
+    · split at hv <;> cases hv
+    rename_i hic
     obtain ⟨ce, hb, hpe, hk⟩ := volConv_false hv
     rw [hpe] at hic
     obtain ⟨ke, hvt⟩ := intCl_some hic
@@ -1156,14 +1239,14 @@ theorem qbase_quiet {e : Ast.Expr} {arrow : Bool} {f : String} (hp : pureE e = t
     · cases hb
 
 /-- The elaborator gives for `E`, and for the pointer that the value of `E`
-is, a core expression without effects, where `E` shows no side effect and has
-none (`elab_vol`). -/
+is, a core expression that may be evaluated twice or not, where `E` shows no side
+effect, as `volIn` says (`elab_vol`). -/
 theorem elab_free (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm σ ctx env N)
     {e : Ast.Expr} {n : Nat} (hn : n < N) (hp : pureE e = true) {s : Elab.St} {ce : Cl}
-    (ha : PAgrees dm σ s ctx env) (hq : qty dm σ e = some ce) (hv : volIn dm σ e = some false)
+    (ha : PAgrees dm σ s ctx env) (hq : qty dm σ e = some ce) {b0 : Bool} (hv : volIn dm σ e = some b0)
     {arrow : Bool} {t : CType} {q : Qual} (hb : ce.base arrow = some (t, q)) (v0 : EV) (s0 : Elab.St)
-    (h : elabExpr n e s = .ok (v0, s0)) : effectFree v0.e = true ∧
-      ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = true := by
+    (h : elabExpr n e s = .ok (v0, s0)) : effectFree v0.e = !b0 ∧
+      ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0 := by
   have := elab_vol hs hc ih e n hn (pureE_quietE hp) ha hq hv h
   refine ⟨this.1, fun v1 s1 hr harr => ?_⟩
   have h1 := this.2 _ _ hr
@@ -1180,24 +1263,6 @@ address. -/
 theorem fixedLv_simple : ∀ {e : Expr}, simpleLv e = true → fixedLv e = true
   | .var _, _ => rfl
   | .member e _ _ _, h => by simpa only [fixedLv] using fixedLv_simple (e := e) (by simpa only [simpleLv] using h)
-
-/-- What the elaborator finds for the object that keeps an address. -/
-theorem placePtr_ids {σ : PEnv} {pp : Pointer} (h : placePtr σ = some pp) :
-    σ.ids placeName = some (.obj (.pointer {} .void) {} pp) := by
-  unfold placePtr at h
-  split at h
-  · rename_i heq; cases h; exact heq
-  · cases h
-
-/-- The object that keeps the address of a bit-field (`Elab.bitPlace`), where
-it is in scope. -/
-theorem bitPlace_place {s : Elab.St} (ha : PAgrees dm σ s ctx env) (h : (placePtr σ).isSome = true) {l : EV}
-    (hv : l.volatile = false) :
-    ∃ c pp, placePtr σ = some pp ∧ (∀ way, way = .after ∨ way = .before → bitPlace l way s = .ok (some c, s)) ∧
-      (env.lookup c <|> ctx.globals.lookup c) = some pp := by
-  obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 h
-  obtain ⟨c, qt, st, hfind, -, -, -, hc⟩ := ha.obj _ _ _ _ (placePtr_ids hpp)
-  exact ⟨c, pp, hpp, fun way hw => bitPlace_eq hv (.inr ⟨hw, c, qt, st, rfl, hfind⟩), hc⟩
 
 /-- An object that the program names, or a member of one, is designated without
 side effects. -/
@@ -1233,7 +1298,7 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
   | succ n =>
   obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, h2, h3, -, h5⟩ := elab_bfLv hs hc ha hq
     (fun v0 s0 h => ih e n (by omega) ha hq h) hbase hqv hbf
-    (fun hp => elab_free hs hc ih (by omega) hp ha hq (hv hp) hbase) he
+    (fun _ hp hv => elab_free hs hc ih (by omega) hp ha hq hv hbase) he
   have hfix : bfBase (.member e arrow f) = true → fixedLv vb.e = true := fun hb => by
     cases arrow with
     | true => simp [bfBase] at hb
@@ -1256,11 +1321,13 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
   have hp : pureE e = true := by
     have := bfBase_pureE _ hb
     simpa [pureE] using this
+  have hv0 : volIn dm σ e = some false := by simpa [volIn] using volIn_bfBase (dm := dm) (σ := σ) hb
   have hty : qty dm σ (.member e arrow f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
-    simp [qty, hq, hbase, bfOf_member hbf, hbf, hp, hv hp, hqv]
-  exact ⟨by simp [hp], hfix hb, h3 hp, qbase_quiet hp hq (hv hp) hbase, hty, fun m v m' fp h =>
+    simp [qty, hq, hbase, bfOf_member hbf, hbf, bfDir, hp, hv0, hqv]
+  have hfr := h3 _ hp hv0
+  exact ⟨by simp [hp, hfr], hfix hb, hfr, qbase_quiet hp hq hv0 hbase, hty, fun m v m' fp h =>
     (qrun_quiet (.member e arrow f) (by simpa [quietE] using pureE_quietE hp) hty
-      (by simpa [volIn] using hv hp) m v m' fp h).1⟩
+      (by simpa [volIn] using hv0) m v m' fp h).1⟩
 
 /-- The value of a bit-field that is assigned to is a number. -/
 theorem bfL_int {l : Ast.Expr} {b : BitF} (hb : bfL dm σ l = some b) (hbb : bfBase l = true) (m : Mem) (v : SV) (m' : Mem) (fp : BFoot)
@@ -1268,7 +1335,9 @@ theorem bfL_int {l : Ast.Expr} {b : BitF} (hb : bfL dm σ l = some b) (hbb : bfB
   obtain ⟨e, arrow, f, ce, k, tag, q, rfl, hq, -, hbase, -, -, hbf, -⟩ := bfL_some hb
   have hbm : bfMem dm σ e arrow f = some b := by simp [bfMem, hq, hbase, hbf]
   have hp : pureE e = true := by simpa [pureE] using bfBase_pureE _ hbb
-  simp only [qrun, hbm, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  have hv0 : volIn dm σ e = some false := by simpa [volIn] using volIn_bfBase (dm := dm) (σ := σ) hbb
+  simp only [qrun, hbm, bfDir, hp, hv0, beq_self_eq_true, Bool.and_self, Bool.not_true, Bool.false_eq_true,
+    ↓reduceIte] at h
   obtain ⟨_, -, h⟩ := qbind_ok.1 h
   obtain ⟨x, -, h⟩ := qbind_ok.1 h
   cases h
@@ -1280,37 +1349,53 @@ gives, of the promoted type. -/
 theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {e : Ast.Expr} {arrow : Bool} {f : String} {s s1 : Elab.St} {v : EV} {ce : Cl} {k : CompositeKind}
     {tag : String} {q : Qual} {b : BitF} (ha : PAgrees dm σ s ctx env) (hq : qty dm σ e = some ce)
-    (hok : (if pureE e then volIn dm σ e == some false else (placePtr σ).isSome) = true)
+    (hok : (bfDir e (volIn dm σ e) || (!pureE e || (volIn dm σ e).isSome) && (placePtr σ).isSome) = true)
     (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
     (hbf : bfOf dm σ k tag f = some b) (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
     BfRes dm σ ctx env (.member e arrow f) s v s1 (.rv (.int (bfKind dm b.kind b.width))) := by
   obtain ⟨bf, -, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
   have hkind := bitKind_bfKind dm b.kind b.width
-  have hv : pureE e = true → volIn dm σ e = some false := fun hp => by simpa [hp] using hok
   obtain ⟨vb, rn, tr, k1, rfl, hrn, evb, h2, h3, -⟩ := elab_bfLv hs hc ha hq
     (fun v0 s0 h => ih e n (by omega) ha hq h) hbase hqv hbf
-    (fun hp => elab_free hs hc ih (by omega) hp ha hq (hv hp) hbase) he
+    (fun _ hp hv => elab_free hs hc ih (by omega) hp ha hq hv hbase) he
   have hbm : bfMem dm σ e arrow f = some b := by simp [bfMem, hq, hbase, hbf]
   have hl := QL.member hc (memberOffset_ext ha.ctenv hrn) evb
-  cases hp : pureE e with
+  cases hd : bfDir e (volIn dm σ e) with
   | true =>
-    refine ⟨rfl, _, rfl, k1, bitRV dm (.member vb.e k tag rn) b, rval_bitEV (ha.keep k1).dm (h3 hp) h2 hkind,
+    have hd' := hd
+    simp only [bfDir, Bool.and_eq_true, beq_iff_eq] at hd'
+    obtain ⟨hp, hv⟩ := hd'
+    have hfr : effectFree vb.e = true := h3 _ hp hv
+    simp only [hp, hfr, Bool.and_self, ↓reduceIte]
+    refine ⟨rfl, _, rfl, k1, bitRV dm (.member vb.e k tag rn) b, rval_bitEV (ha.keep k1).dm hfr h2 hkind,
       rfl, rfl, rfl, rfl, ?_⟩
-    have h := QR.bfGet hs hc (qbase_quiet (f := f) hp hq (hv hp) hbase) hl hw0 hwk hsw hj
+    have h := QR.bfGet hs hc (qbase_quiet (f := f) hp hq hv hbase) hl hw0 hwk hsw hj
     rw [hkind] at h
     refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
-    simp only [qrun, hbm, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hw
+    simp only [qrun, hbm, hd, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hw
     unfold qbfGet
     cases arrow <;> simpa only [qbase, Bool.false_eq_true, ↓reduceIte] using hw
   | false =>
-    simp only [hp, Bool.false_eq_true, ↓reduceIte] at hok
+    simp only [hd, Bool.false_or, Bool.and_eq_true] at hok
+    obtain ⟨hor, hok⟩ := hok
+    have hnd : (pureE e && effectFree vb.e) = false := by
+      cases hp : pureE e with
+      | false => rfl
+      | true =>
+        simp only [hp, Bool.not_true, Bool.false_or, Option.isSome_iff_exists] at hor
+        obtain ⟨b0, hv⟩ := hor
+        rw [h3 b0 hp hv]
+        cases b0 with
+        | true => rfl
+        | false => simp [bfDir, hp, hv] at hd
+    simp only [hnd, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨pc, pp, hpp, hbp, hplace⟩ := bitPlace_place (ha.keep k1) hok
       (l := bitEV vb k tag rn (σ.cq k tag f).const b (some e)) h2
     refine ⟨rfl, _, rfl, k1, _, rval_bitEVP (ha.keep k1).dm hkind (hbp _ (.inl rfl)), rfl, rfl, rfl, rfl, ?_⟩
     have h := QR.bfGetP hs hc hplace hl hw0 hwk hsw hj
     rw [hkind] at h
     refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
-    simp only [qrun, hbm, hp, Bool.not_false, ↓reduceIte, hpp] at hw
+    simp only [qrun, hbm, hd, Bool.not_false, ↓reduceIte, hpp] at hw
     cases arrow <;> simpa only [qbase, Bool.false_eq_true, ↓reduceIte] using hw
 
 /-- `qrun_quiet` for the value of an expression. -/

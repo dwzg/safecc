@@ -387,11 +387,13 @@ def Param.unnames : List Param → List Param
 end
 
 /-- How the source writes the type that the specifiers `ss` and the declarator
-`d` give, without the storage-class specifiers `extern` and `static`: where two
-are the same, and the identifiers in them mean the same, the types are. -/
+`d` give, without the storage-class specifiers `extern` and `static` and the
+alignment specifiers, which are no part of a type (§6.7.5p6): where two are the
+same, and the identifiers in them mean the same, the types are. -/
 def typeText (ss : List Spec) (d : Declarator) : String :=
   (Spec.list .declarationSpecifiers (ss.filter fun
     | .storage k => k != "extern" && k != "static"
+    | .alignasT _ | .alignasE _ => false
     | _ => true)).render ++ d.unname.tree.render
 
 /-- `typeText` of an external declaration with one declarator. -/
@@ -456,14 +458,14 @@ def hoistable (tu : TransUnit) (x : String) (ds : List (Nat × Nat × Decl × St
     let p := (file.head?.map (·.2)).getD tu.length
     let tags := (tu.take i).flatMap fun e => tagsTree false true treeFuel (Spec.list .declarationSpecifiers e.specs)
     if ds.all (fun
-          | (_, _, .decl ss' [⟨d', none⟩], _) => typeText ss' d' == typeText ss d
+          | (_, _, .decl ss' [⟨d', none⟩], _) => typeText ss' d' == typeText ss d &&
+            -- no function specifier, whose meaning the scope decides (§6.7.4p7),
+            -- and no alignment specifier
+            ss'.all (fun
+              | .func _ | .alignasT _ | .alignasE _ => false
+              | _ => true)
           | _ => false) &&
         file.all (fun (e, _) => e.typeText == some (typeText ss d)) &&
-        -- no function specifier, whose meaning the scope decides (§6.7.4p7),
-        -- and no alignment specifier
-        ss.all (fun
-          | .func _ | .alignasT _ | .alignasE _ => false
-          | _ => true) &&
         -- `x` is no constant of an enumeration at file scope
         tu.all (fun e => e.name? == some x ||
           !redeclares false x treeFuel (Spec.list .declarationSpecifiers e.specs)) &&

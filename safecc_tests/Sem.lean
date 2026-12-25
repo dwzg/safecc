@@ -5893,11 +5893,22 @@ def alignIn : List (String × Int) := [
 -- 3 bytes, at a multiple of 16
 #guard (allocObjs dm [{ name := "a", ty := .array (.int .char) 3, init := none, σ := { ids := fun _ => none }, align := 16 }]
   ((Mem.empty 64).alloc .object 1 1 false []).get!.1).map (fun m => (m.allocs.getLast?.map fun a => (a.base % 16, a.size))) == some (some (0, 3))
--- outside: another declaration of the object, automatic objects, a specifier
--- before `static` in a block, a type defined in the declaration at file scope
+-- several declarations of the object (§6.7.5p7): the same alignment or none,
+-- and one on each that is a definition
+#guard alignsOf "_Alignas(8) char a; extern char a; extern _Alignas(8) char a; int main(void) { return a; }" == some [("a", 8)]
+#guard alignsOf "extern char b[]; extern _Alignas(8) char b[]; _Alignas(8) char b[3] = {2}; int main(void) { return b[0]; }" == some [("b", 8)]
+#guard alignsOf "_Alignas(8) char c; _Alignas(8) char c = 1; int main(void) { return c; }" == some [("c", 8)]
+#guard coreRun "extern _Alignas(8) char a; _Alignas(8) char a = 2; int main(void) { return a; }" == some 2
+#guard [
+  "char a; _Alignas(8) char a; int main(void) { return a; }",
+  "_Alignas(8) char a; char a = 1; int main(void) { return a; }",
+  "extern _Alignas(8) char a; char a; int main(void) { return a; }",
+  "char a = 1; extern _Alignas(8) char a; int main(void) { return a; }",
+  "_Alignas(8) char a; extern _Alignas(4) char a; int main(void) { return a; }",
+  "_Alignas(8) char a; _Alignas(0) char a; int main(void) { return a; }"].all fun p => lunitOf p == none
+-- outside: automatic objects, a specifier before `static` in a block, a type
+-- defined in the declaration at file scope
 def alignOut : List (String × Int) := [
-  ("_Alignas(8) char a; extern char a; int main(void) { return a; }", 0),
-  ("extern _Alignas(8) char a; _Alignas(8) char a = 2; int main(void) { return a; }", 2),
   ("int main(void) { _Alignas(8) char a = 3; return a; }", 3),
   ("int main(void) { _Alignas(8) static char a = 3; return a; }", 3),
   ("_Alignas(8) struct s { char c; } a = {4}; int main(void) { return a.c; }", 4),

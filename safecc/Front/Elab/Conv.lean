@@ -342,11 +342,12 @@ def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
   let p : Expr := .cast (.pointer {} t) (.pointer {} (.int .ullong)) (.addrOf lv)
   .deref (if i == 0 then p else .ptrAdd (.int .ullong) p (.intConst (ptrdiffKind dm) i))
 
-/-- The member `m` of the structure or union that `e` gives, which notes `e` for a
-bit-field, if `e` has side effects by its form (`EV.src`): the bytes of the
-bit-field are accessed one after the other. -/
-def markSrc (e : Ast.Expr) (m : EV) : EV :=
-  if m.bits.isSome && !Sem.pureE e then { m with src := some e } else m
+/-- The member `m` of the structure or union that `e` gives, by the core lvalue
+`b`, which notes `e` for a bit-field, if `e` has side effects by its form or `b`
+is not to be evaluated twice (`EV.src`, `effectFree`): the bytes of the bit-field
+are accessed one after the other. -/
+def markSrc (e : Ast.Expr) (b : Expr) (m : EV) : EV :=
+  if m.bits.isSome && !(Sem.pureE e && effectFree b) then { m with src := some e } else m
 
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/

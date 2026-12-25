@@ -126,14 +126,19 @@ def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
     | _, _ => none
   | _ => none
 
+/-- Whether the implementation evaluates `E` once for each byte of a bit-field
+`E.f` or `E->f` that it reads, `vl` being what `volIn` says of `E`; else it
+evaluates it once and keeps the address (`qbfGetP`). -/
+def bfDir (e : Ast.Expr) (vl : Option Bool) : Bool := pureE e && vl == some false
+
 /-- The bit-field that `E.f` (`arrow` false) or `E->f` (`arrow` true)
 designates as an operand that is assigned to (§6.5.2.3p3, p4, §6.5.16p2), `E`
 of the classification `c`: `f` is one of a structure or union that is not
 `const`, nor is the bit-field, and none is `volatile`, which the fragment does
-not have. An `E` whose form shows no side effect but a volatile access (`pureE`)
-has none of those: `vl` is `some false` (`volIn`, §5.1.2.3p2). -/
+not have. For an `E` whose form shows no side effect (`pureE`), `vl` says whether
+it may be evaluated once only (`volIn`). -/
 def bfLhs (e : Ast.Expr) (arrow : Bool) (f : String) (c : Option Cl) (vl : Option Bool) : Option BitF :=
-  if !pureE e || vl == some false then
+  if !pureE e || vl.isSome then
     match c.bind (Cl.base arrow) with
     | some (.composite k tag, q) =>
       if q.const || q.volatile || (σ.cq k tag f).const then none else bfOf dm σ k tag f
@@ -805,7 +810,7 @@ def qty : Ast.Expr → Option Cl
           | some b =>
             -- the implementation evaluates `E` once for each byte it reads, or
             -- keeps the address (`qbfGetP`)
-            if (if pureE e then volIn e == some false else (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
+            if (bfDir e (volIn e) || (!pureE e || (volIn e).isSome) && (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
           | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
@@ -950,10 +955,13 @@ def bfL : Ast.Expr → Option BitF
 /-- Whether the evaluation of an expression of the fragment of the form
 `quietE`, before its lvalue conversion, has an access to a volatile object
 (§5.1.2.3p2, §6.7.3p7): whether an operand that is converted to its value
-(§6.3.2.1p2) is a volatile lvalue (`volConv`). `none` where an operand has a
-floating or a structure or union type, and for an expression of another
-form. Such an access is the only side effect an expression of the form can
-have. -/
+(§6.3.2.1p2) is a volatile lvalue (`volConv`). Such an access is the only side
+effect an expression of the form can have. It is `some true` too for the
+conversion of a floating value that is no constant to an integer type
+(§6.3.1.4), whatever the operand accesses: the implementation computes it by a
+call, so that it evaluates no such expression twice either. `none` where another
+operand has a floating or a structure or union type, and for an expression of
+another form. -/
 def volIn : Ast.Expr → Option Bool
   | .const (.int ..) | .const (.char ..) | .ident _ => some false
   | .paren e => volIn e
@@ -966,7 +974,9 @@ def volIn : Ast.Expr → Option Bool
     else if (op = "+" ∨ op = "-" ∨ op = "~") ∧ intCl (qty e) then volConv (volIn e) (qty e) else none
   | .cast tn e =>
     match ltyName σ.stags σ.tds tn with
-    | some (.int _) => if intCl (qty e) then volConv (volIn e) (qty e) else none
+    | some (.int _) =>
+      if intCl (qty e) then volConv (volIn e) (qty e)
+      else if (fltOf (qty e)).isSome && (fcVal dm e).isNone then some true else none
     -- a pointer converted to another pointer type (§6.3.2.3p7)
     | some (.pointer ..) => if ptrCl (qty e) then volConv (volIn e) (qty e) else none
     | _ => none
@@ -1254,7 +1264,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     match bfMem dm σ e arrow f with
     | some b =>
       -- a bit-field: its value (§6.3.2.1p2), from the bytes that hold it
-      if !pureE e then
+      if !bfDir e (volIn dm σ e) then
         match placePtr σ with
         | some pp => qbfGetP dm b pp (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e)
             else fun m => qrun m e) m

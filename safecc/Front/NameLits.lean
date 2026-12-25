@@ -655,22 +655,28 @@ def updE : Expr → Bool
   | .prefix .. | .postfix .. => true
   | _ => false
 
+/-- Whether an expression has a cast (§6.5.4), as one of a floating value to an
+integer type (`Sem.volIn`). -/
+def castIn (e : Expr) : Bool := someE (fun
+  | .cast .. => true
+  | _ => false) (fun _ => false) e
+
 /-- One whose operand has side effects by its form (`Sem.pureE`), or, with
-`vol`, is not an object that the program names, nor a member of one
-(`Sem.bfBase`). -/
+`vol` or if it has a cast, is not an object that the program names, nor a member
+of one (`Sem.bfBase`). -/
 def stepAsg (vol : Bool) : Expr → Bool
-  | .assign op l _ => op != "=" && (!Sem.pureE l || vol && !Sem.bfBase l)
-  | .prefix _ l | .postfix _ l => !Sem.pureE l || vol && !Sem.bfBase l
+  | .assign op l _ => op != "=" && (!Sem.pureE l || (vol || castIn l) && !Sem.bfBase l)
+  | .prefix _ l | .postfix _ l => !Sem.pureE l || (vol || castIn l) && !Sem.bfBase l
   | _ => false
 
 /-- An assignment to a member of a structure or union that is not an object
 the program names, nor a member of one (`Sem.bfBase`), or `++` or `--` on
-such a member; or a member of a structure or union that an expression with side
-effects by its form designates (`Sem.pureE`). -/
-def memAsg : Expr → Bool
+such a member; or a member of a structure or union that an expression designates
+that has side effects by its form (`Sem.pureE`), or, with `flt`, a cast. -/
+def memAsg (flt : Bool) : Expr → Bool
   | .assign _ (.member e a f) _ | .prefix _ (.member e a f) | .postfix _ (.member e a f) =>
     !Sem.bfBase (.member e a f)
-  | .member e _ _ => !Sem.pureE e
+  | .member e _ _ => !Sem.pureE e || flt && castIn e
   | _ => false
 
 /-- The declaration of the implementation's object that keeps the address of
@@ -681,7 +687,7 @@ decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`). -/
 def placeDecls (tu : TransUnit) : TransUnit :=
   let no : Spec → Bool := fun _ => false
   if tu.any (someX (stepAsg (tu.any (someX (fun _ => false) volS))) no) && tu.any (someX floatE floatS) ||
-      tu.any (someX memAsg no) && tu.any (someX (fun _ => false) bitS) then
+      tu.any (someX (memAsg (tu.any (someX floatE floatS))) no) && tu.any (someX (fun _ => false) bitS) then
     [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
   else []
 

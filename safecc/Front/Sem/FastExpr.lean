@@ -1002,7 +1002,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
   | .member e arrow f =>
     match bfMem dm σ e arrow f with
     | some b =>
-      if !pureE e then
+      if !bfDir e (volIn dm σ e) then
         match placePtr σ with
         | some pp => qbfGetP dm b pp (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e)
             else fun m => qrun m e) m

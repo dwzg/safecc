@@ -2166,47 +2166,42 @@ theorem isFunc_lfill {E : TypeEnv} {t : CType} (h : objTy E (lfill t) = true) :
   | array e n => rfl
   | _ => exact objTy_isFunc h
 
-theorem ObjsR.setAl {x : String} {al : Nat} {o : LObj} {d : Bool} (hx : o.name = x)
-    (ha : o.align = 0) :
-    ∀ {gs : List GlobalObj} {os : List (LObj × Bool)}, ObjsR dm ptrs FS OS gs (os ++ [(o, d)]) →
-      (∀ p ∈ os, p.1.name ≠ x) →
-      ObjsR dm ptrs FS OS (gs.map fun g => if (g.name == x && g.unit == 0) = true then
-        { g with align := max g.align al } else g) (os ++ [({ o with align := al }, d)])
-  | [], [], h, _ => h.elim
-  | g :: gs, [], h, _ => by
-    obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7⟩, h⟩ := h
-    cases gs with
-    | cons _ _ => exact h.elim
-    | nil =>
-      have h8 : (g.name == x && g.unit == 0) = true := by
-        rw [h1, h3]; simpa using hx
-      simp only [List.map_cons, h8, ↓reduceIte, List.map_nil]
-      refine ⟨⟨h1, h2, h3, h4, ?_, h6, h7⟩, trivial⟩
-      show max g.align al = al
-      rw [h5]; simp [ha]
-  | [], _ :: _, h, _ => h.elim
-  | g :: gs, p :: os, h, hn => by
-    obtain ⟨hk, h⟩ := h
-    have h8 : (g.name == x && g.unit == 0) = false := by
-      have := hn p List.mem_cons_self
-      rw [← hk.1] at this
-      simp [this]
-    simp only [List.map_cons, h8, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨hk, ObjsR.setAl hx ha h fun q hq => hn q (List.mem_cons_of_mem _ hq)⟩
+/-- The object `p` once a declaration of `x` asks for the alignment `al`
+(§6.7.5p6), if it is `x`. -/
+def alSet (x : String) (al : Nat) (p : LObj × Bool) : LObj × Bool :=
+  if p.1.name = x then ({ p.1 with align := max p.1.align al }, p.2) else p
 
-/-- The state after the last object declared gets the alignment `al` that its
-declaration asks for (`setAl`, §6.7.5p6). -/
-theorem UInv.setAl {σ : PEnv} {s : Elab.St} {x : String} {al : Nat} {o : LObj} {d : Bool}
-    (h : UInv dm ptrs FS pre OS (opre ++ [(o, d)]) σ s) (hx : o.name = x) (ha : o.align = 0) :
-    UInv dm ptrs FS pre OS (opre ++ [({ o with align := al }, d)]) σ (Sem.setAl x al s) := by
-  have hnm : (opre ++ [(({ o with align := al } : LObj), d)]).map (fun p => p.1.name) =
-      (opre ++ [(o, d)]).map (fun p => p.1.name) := by simp
-  have hne : ∀ p ∈ opre, p.1.name ≠ x := fun p hp => by
-    have := h.onodup
-    rw [List.map_append] at this
-    have := (List.nodup_append.1 this).2.2 _ (List.mem_map_of_mem (f := fun p => p.1.name) hp) o.name
-      (by simp)
-    rwa [hx] at this
+theorem alSet_name (x : String) (al : Nat) (p : LObj × Bool) : (alSet x al p).1.name = p.1.name := by
+  unfold alSet; split <;> rfl
+
+theorem alSet_lupd {x : String} {C : CType} {init : Option Ast.Init} {σ' : PEnv} {ext : Bool} {al : Nat}
+    (p : LObj × Bool) : alSet x al (lupd x C init σ' ext 0 p) = lupd x C init σ' ext al p := by
+  by_cases h : p.1.name = x <;> simp [alSet, lupd, h]
+
+theorem ObjsR.setAl {x : String} {al : Nat} :
+    ∀ {gs : List GlobalObj} {os : List (LObj × Bool)}, ObjsR dm ptrs FS OS gs os →
+      ObjsR dm ptrs FS OS (gs.map fun g => if (g.name == x && g.unit == 0) = true then
+        { g with align := max g.align al } else g) (os.map (alSet x al))
+  | [], [], _ => trivial
+  | [], _ :: _, h | _ :: _, [], h => h.elim
+  | g :: gs, p :: os, h => by
+    obtain ⟨hk, h⟩ := h
+    refine ⟨?_, ObjsR.setAl h⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hk
+    by_cases hx : p.1.name = x
+    · have h8 : (g.name == x && g.unit == 0) = true := by rw [h1, h3]; simpa using hx
+      simp only [h8, ↓reduceIte, alSet, hx]
+      exact ⟨h1.trans hx, h2, h3, h4, by show max g.align al = _; rw [h5], h6, h7⟩
+    · have h8 : (g.name == x && g.unit == 0) = false := by rw [h1]; simp [hx]
+      simp only [h8, Bool.false_eq_true, ↓reduceIte, alSet, hx]
+      exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+
+/-- The state after the object `x` gets the alignment `al` that a declaration of
+it asks for (`setAl`, §6.7.5p6). -/
+theorem UInv.setAlM {σ : PEnv} {s : Elab.St} (x : String) (al : Nat) (h : UInv dm ptrs FS pre OS opre σ s) :
+    UInv dm ptrs FS pre OS (opre.map (alSet x al)) σ (Sem.setAl x al s) := by
+  have hnm : (opre.map (alSet x al)).map (fun p => p.1.name) = opre.map (fun p => p.1.name) := by
+    simp [List.map_map, Function.comp_def, alSet_name]
   have hany : ∀ y, s.objs.any (·.name == y) = true → (Sem.setAl x al s).objs.any (·.name == y) = true := by
     intro y hy
     obtain ⟨i, hi, hiy⟩ := Array.any_eq_true.1 hy
@@ -2218,19 +2213,34 @@ theorem UInv.setAl {σ : PEnv} {s : Elab.St} {x : String} {al : Nat} {o : LObj} 
         hany y (h.oids y t c p hy).2⟩, h.enum, h.tdef, h.tdobj⟩,
     h.multi, h.unit, h.one, by rw [hnm]; exact h.ls, h.bound, h.funs, h.units, ?_, fun p hp => ?_, h.ftags,
     fun p hp => ?_, by rw [hnm]; exact h.onodup⟩
-  · have := h.objs.setAl (al := al) hx ha hne
+  · have := h.objs.setAl (x := x) (al := al)
     simp only [Sem.setAl, Array.toList_map, h.unit]
     exact this
-  · rcases List.mem_append.1 hp with hp | hp
-    · exact h.obound p (List.mem_append_left _ hp)
-    · simp only [List.mem_singleton] at hp
-      subst hp
-      exact h.obound (o, d) (List.mem_append_right _ (List.mem_singleton_self _))
-  · rcases List.mem_append.1 hp with hp | hp
-    · exact h.otags p (List.mem_append_left _ hp)
-    · simp only [List.mem_singleton] at hp
-      subst hp
-      exact h.otags (o, d) (List.mem_append_right _ (List.mem_singleton_self _))
+  · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+    have := h.obound q hq
+    unfold alSet
+    split <;> exact this
+  · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+    have := h.otags q hq
+    unfold alSet
+    split <;> exact this
+
+/-- `UInv.setAlM` for the last object declared, which asked for none before. -/
+theorem UInv.setAl {σ : PEnv} {s : Elab.St} {x : String} {al : Nat} {o : LObj} {d : Bool}
+    (h : UInv dm ptrs FS pre OS (opre ++ [(o, d)]) σ s) (hx : o.name = x) (ha : o.align = 0) :
+    UInv dm ptrs FS pre OS (opre ++ [({ o with align := al }, d)]) σ (Sem.setAl x al s) := by
+  have hne : ∀ p ∈ opre, p.1.name ≠ x := fun p hp => by
+    have := h.onodup
+    rw [List.map_append] at this
+    have := (List.nodup_append.1 this).2.2 _ (List.mem_map_of_mem (f := fun p => p.1.name) hp) o.name
+      (by simp)
+    rwa [hx] at this
+  have h1 := h.setAlM x al
+  have h2 : opre.map (alSet x al) = opre := by
+    conv => rhs; rw [← List.map_id opre]
+    exact List.map_congr_left fun p hp => by simp [alSet, hne p hp]
+  rw [List.map_append, h2] at h1
+  simpa [alSet, hx, ha] using h1
 
 /-- The elaborator on the declaration at file scope of an object with
 static storage duration of the fragment (§6.9.2), with `extern` if
@@ -2618,10 +2628,10 @@ theorem ObjOk.lupdNone {g g' : GlobalObj} {q : LObj × Bool} {x : String} {C : C
     (hm : g'.name = g.name ∧ g'.unit = g.unit ∧ g'.internal = g.internal ∧ g'.align = g.align)
     (hty : g'.ty = { ty := C, const := c.const, volatile := c.volatile }) (hgi : g'.init = g.init)
     (hgt : g'.tentative = (g.tentative || !ext)) :
-    ObjOk dm ptrs FS OS g' (lupd x C none σ' ext q) := by
+    ObjOk dm ptrs FS OS g' (lupd x C none σ' ext 0 q) := by
   obtain ⟨h1, -, h3, h4, h5, h7, h8⟩ := hk
   obtain ⟨m1, m2, m3, m4⟩ := hm
-  simp only [lupd, hqx, ↓reduceIte, Option.none_or, Option.isNone_none, Bool.true_and]
+  simp only [lupd, hqx, ↓reduceIte, Option.none_or, Option.isNone_none, Bool.true_and, Nat.max_zero]
   refine ⟨by rw [m1, h1, hqx], hty.trans (by subst hc; rfl), by rw [m2, h3], ?_, by rw [m4, h5],
     by rw [hgi, hgt, ← Bool.or_assoc, h7], ?_⟩
   · rw [m3]
@@ -2644,10 +2654,10 @@ theorem ObjOk.lupdSome {g g' : GlobalObj} {q : LObj × Bool} {x : String} {C : C
     (hm : g'.name = g.name ∧ g'.unit = g.unit ∧ g'.internal = g.internal ∧ g'.align = g.align)
     (hty : g'.ty = { ty := C, const := c.const, volatile := c.volatile }) (hgi : g'.init = some items) (hlc : lincomplete C = false)
     (hst : StaticAt dm ptrs FS OS { q.1 with ty := C, init := some i, σ := σ' } items) :
-    ObjOk dm ptrs FS OS g' (lupd x C (some i) σ' false q) := by
+    ObjOk dm ptrs FS OS g' (lupd x C (some i) σ' false 0 q) := by
   obtain ⟨h1, -, h3, h4, h5, -, -⟩ := hk
   obtain ⟨m1, m2, m3, m4⟩ := hm
-  simp only [lupd, hqx, ↓reduceIte, Option.some_or, Option.isNone_some, Bool.false_and,
+  simp only [lupd, hqx, ↓reduceIte, Option.some_or, Option.isNone_some, Bool.false_and, Nat.max_zero,
     Bool.false_eq_true, Bool.not_false, Bool.or_true]
   exact ⟨by rw [m1, h1, hqx], hty.trans (by subst hc; rfl), by rw [m2, h3], .inr hlc, by rw [m4, h5],
     by rw [hgi]; rfl, .inr ⟨hlc, items, hgi, hst⟩⟩
@@ -2663,11 +2673,12 @@ initializer (§6.7.9p4), or tentatively defines without `extern`
 theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     {specs specs' : List Ast.Spec} {ds : List Ast.InitDeclarator} {x : String}
     {t T0 : CType} {c : Qual} {p0 : Pointer} {init : Option Ast.Init} {ext st : Bool}
-    {out : List Stmt} (h : UInv dm ptrs FS pre OS opre σ s)
+    {out : List Stmt} {al : Nat} {alf : Bool} (h : UInv dm ptrs FS pre OS opre σ s)
     (hd : ldecl (lsizeT dm σ) σ.stags σ.tds (.decl specs' ds) = some (x, t, c, init))
     (hsp : ∀ info s1, elabSpecs fuel specs s0 = .ok (info, s1) → s1 = s ∧
       ∀ ps t0 c0, lbaseP σ.stags σ.tds specs' ps = some (t0, c0) →
-        info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := ostg ext st })
+        info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile }, storage := ostg ext st,
+                 align := al, alignas := alf })
     (hext : ext = true → init = none) (hst : st = true → ext = false)
     (hone0 : s0.ids.length ≤ 1) (hx : σ.ids x = some (.obj T0 c p0))
     (hcp : lcompat T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) = true)
@@ -2680,7 +2691,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     (hO : x ∈ OS.map (·.name)) (he : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
     UInv dm ptrs FS pre OS
       (opre.map (lupd x (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) init
-        (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext))
+        (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext al))
       (σ.bind x (.obj (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) c (ptrs x))) s' := by
   obtain ⟨⟨_, hl⟩, hfi, hids, i, hoi, hi, ho, hgn, hon, hoki, hn⟩ := h.declaredObj hx
   have hob : σ.ids opre[i].1.name = some (.obj opre[i].1.ty opre[i].1.qual (ptrs opre[i].1.name)) := by
@@ -2692,11 +2703,18 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
   obtain ⟨hT0, hc0, rfl⟩ := hob
   have hstg : ostg ext st = none ∨ ostg ext st = some "extern" ∨ ostg ext st = some "static" := by
     unfold ostg; cases ext <;> cases st <;> simp
-  obtain ⟨th, hth⟩ := elabDecl_fileObj (sizeOk_lsizeT hs.sane h.toUScope.sz) hd hstg hsp
+  obtain ⟨th, s2, rfl, hth⟩ := elabDecl_fileObjA (sizeOk_lsizeT hs.sane h.toUScope.sz) hd hstg hsp
     h.ft.tagsOk h.tdef hone0 (ldecl_notFunc h.tdef hd)
     (lk := s.links) (fun cn s1 h1 => by
       obtain ⟨rfl, rfl⟩ := linkName_oldO hl hids h1
       exact ⟨rfl, rfl⟩) he
+  have hal : opre.map (lupd x (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) init
+        (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext al) =
+      (opre.map (lupd x (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) init
+        (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) ext 0)).map (alSet x al) := by
+    simp [List.map_map, Function.comp_def, alSet_lupd]
+  rw [hal]
+  refine UInv.setAlM x al ?_
   have hoi! : s.objs[i]! = s.objs[i] := by simp [hi]
   have hTe : (if isIncompleteArray s.objs[i].ty.ty then { ty := t, const := c.const, volatile := c.volatile } else s.objs[i].ty) =
       ({ ty := lcomposite T0 t, const := c.const, volatile := c.volatile } : QType) := by
@@ -2705,9 +2723,9 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     unfold lcomposite
     split <;> rfl
   have hfx : ∀ (C : CType) (init : Option Ast.Init) (σ' : PEnv), σ'.tags = σ.tags →
-      ∀ p ∈ opre, p.1.name = x → (lupd x C init σ' ext p).1.ty = C ∧
-        (lupd x C init σ' ext p).1.qual = c ∧
-        ((lupd x C init σ' ext p).1.σ.tags = σ.tags ∨ (lupd x C init σ' ext p).1.σ = p.1.σ) := by
+      ∀ p ∈ opre, p.1.name = x → (lupd x C init σ' ext 0 p).1.ty = C ∧
+        (lupd x C init σ' ext 0 p).1.qual = c ∧
+        ((lupd x C init σ' ext 0 p).1.σ.tags = σ.tags ∨ (lupd x C init σ' ext 0 p).1.σ = p.1.σ) := by
     intro C init σ' hσ' p hp hpx
     have hb : σ.ids p.1.name = some (.obj p.1.ty p.1.qual (ptrs p.1.name)) := by
       rcases h.obound p hp with hb | ⟨hb, -⟩
@@ -2721,7 +2739,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     · exact .inr rfl
     · exact .inl hσ'
   have hf : ∀ (C : CType) (init : Option Ast.Init) (σ' : PEnv) (p : LObj × Bool), p.1.name ≠ x →
-      lupd x C init σ' ext p = p := fun C init σ' p hp => by simp [lupd, hp]
+      lupd x C init σ' ext 0 p = p := fun C init σ' p hp => by simp [lupd, hp]
   have hgo : s.objs[i].name = x := hgn
   have hfi' : ({ s with links := s.links, threads := th } : Elab.St).funIdx x = none := hfi
   have hoi' : ({ s with links := s.links, threads := th } : Elab.St).objIdx x = some i := hoi
@@ -2740,7 +2758,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     rw [he']
     refine h.reobj hx hO rfl rfl (h.ft.keep rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
       rfl rfl rfl rfl rfl rfl h.scope h.one (fun y _ => rfl) hi hgn rfl (by exact hgo) (hf _ _ _)
-      (lupd_name _ _ _ _ _) (hfx _ _ _ rfl) hn ho ?_
+      (lupd_name _ _ _ _ _ _) (hfx _ _ _ rfl) hn ho ?_
     refine hoki.lupdNone hon hc0.symm (fun hlc => ?_) ⟨rfl, rfl, rfl, rfl⟩ rfl
       Option.none_or rfl
     rw [← hT0]
@@ -2822,7 +2840,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
         rw [findSome_bindIds h.scope]
         simp [hyx])
       hi hgn (by show (s1.objs.set! i _) = _; rw [kob, set!_set!]) (by rw [hg1]; exact hgo) (hf _ _ _)
-      (lupd_name _ _ _ _ _) (hfx _ _ _ rfl) hn ho ?_
+      (lupd_name _ _ _ _ _ _) (hfx _ _ _ rfl) hn ho ?_
     refine hoki.lupdSome hon hc0.symm (by subst hg1; exact ⟨rfl, rfl, rfl, rfl⟩) rfl rfl
       (by rw [hCT]; exact hTc) ?_
     exact hM.staticAt rfl rfl hu (by rw [hCT]; dsimp only; rw [PEnv.bind_obj_ecs]; exact hTd) (by
@@ -2847,15 +2865,13 @@ theorem UInv.lobj (hs : PSane dm) {σ σ2 : PEnv} {s0 s s' : Elab.St}
     (hst : st = true → ext = false ∧ (init.isNone && lincomplete t) = false) (hone0 : s0.ids.length ≤ 1)
     (hlo : lobjDecl dm ptrs σ opre x t c init ext al = some (σ2, os2))
     (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
-    (he : elabDecl (.decl specs ds) s0 = .ok (out, s'))
-    (hal : σ.ids x = none ∨ al = 0 ∧ alf = false := by exact .inr ⟨rfl, rfl⟩) :
+    (he : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
     UInv dm ptrs FS pre OS os2 σ2 s' := by
   rcases lobjDecl_some hlo with ⟨hx, hok, hio, hsto, -, hk, rfl, rfl⟩ |
     ⟨T0, p0, hx, hcp, hok, hio, hsto, hone, rfl, rfl⟩
   · exact h.objG hs hd hsp hext hst hone0 hx hk hok hio hsto
       (hO _ (List.mem_append_right _ (List.mem_singleton_self _)) (by simp [PEnv.bind])) he
-  · obtain ⟨rfl, rfl⟩ : al = 0 ∧ alf = false := hal.resolve_left (by simp [hx])
-    have hO' : x ∈ OS.map (·.name) := by
+  · have hO' : x ∈ OS.map (·.name) := by
       rcases h.den x _ hx with ⟨_, _, he', -⟩ | ⟨_, _, -, hm⟩ | ⟨_, he'⟩ | ⟨_, _, he'⟩
       · cases he'
       · exact hm
@@ -2941,16 +2957,14 @@ theorem UInv.fileObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {dcl : Ast
       (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
 
 /-- The elaborator on a declaration at file scope of an object of the
-fragment with alignment specifiers (`lalObj`, §6.7.5), of an identifier no
-declaration before declares. -/
+fragment with alignment specifiers (`lalObj`, §6.7.5). -/
 theorem UInv.alObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {specs ss : List Ast.Spec}
     {ds : List Ast.InitDeclarator} {al : Nat}
-    {x : String} {t : CType} {c : Qual} {init : Option Ast.Init} {out : List Stmt}
+    {x : String} {t : CType} {c : Qual} {init : Option Ast.Init} {ext : Bool} {out : List Stmt}
     {os2 : List (LObj × Bool)} (h : UInv dm ptrs FS pre OS opre σ s)
     (hal : σ.oalign dm specs = some (some al, ss))
-    (hd : lfileDecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) = some (x, t, c, init, false))
-    (hx : σ.ids x = none)
-    (hlo : lobjDecl dm ptrs σ opre x t c init false al = some (σ2, os2))
+    (hd : lfileDecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) = some (x, t, c, init, ext))
+    (hlo : lobjDecl dm ptrs σ opre x t c init ext al = some (σ2, os2))
     (hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name))
     (he : elabDecl (.decl specs ds) s = .ok (out, s')) :
     UInv dm ptrs FS pre OS os2 σ2 s' := by
@@ -2961,18 +2975,22 @@ theorem UInv.alObj (hs : PSane dm) {σ σ2 : PEnv} {s s' : Elab.St} {specs ss : 
       ∃ info', elabSpecs fuel ss s = .ok (info', s1) ∧ info = { info' with align := al, alignas := true } :=
     fun h1 => elabSpecs_lalign (sizeOk_lsizeT hs.sane h.toUScope.sz) h.ft.tagsOk h.tdef h.edm h.ft.tenv
       hal h1
-  rcases hx' with ⟨-, rfl⟩ | ⟨hf, -⟩ | ⟨-, rfl, hn⟩
+  rcases hx' with ⟨rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, hn⟩
   · exact h.lobj (al := al) (alf := true) (ext := false) (st := false) hs hdl (fun info s1 h1 => by
       obtain ⟨info', h2, rfl⟩ := hsp h1
       obtain ⟨rfl, rfl⟩ := elabSpecs_lbaseP hb h.ft.tagsOk h.tdef h2
       exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩)
-      (by intro h; cases h) (by intro h; cases h) h.one hlo hO he (.inl hx)
-  · cases hf
+      (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
+  · exact h.lobj (al := al) (alf := true) (st := false) hs hdl (fun info s1 h1 => by
+      obtain ⟨info', h2, rfl⟩ := hsp h1
+      obtain ⟨rfl, rfl⟩ := elabSpecs_extern hb h.ft.tagsOk h.tdef h2
+      exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩)
+      (fun _ => rfl) (by intro h; cases h) h.one hlo hO he
   · exact h.lobj (al := al) (alf := true) (ext := false) (st := true) hs hdl (fun info s1 h1 => by
       obtain ⟨info', h2, rfl⟩ := hsp h1
       obtain ⟨rfl, rfl⟩ := elabSpecs_stor (k := "static") (by decide) hb h.ft.tagsOk h.tdef h2
       exact ⟨rfl, fun _ t1 c1 h' => by cases lbaseP_unique hb h'; rfl⟩)
-      (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he (.inl hx)
+      (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
 
 /-- The structure type of the tag `tag` in scope (§6.7.2.3p9). -/
 theorem lbase_suRef {st : String → Option (CompositeKind × String)}
@@ -3916,7 +3934,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
       ⟨σ1, x, t, c, -, -, -, -, -, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, htt, -, hx, h1⟩ |
       ⟨x, t, c, -, hfd, hx, hk, -, h1⟩ | ⟨x, t, c, -, hfd, hx, hk, h1⟩ | ⟨hla, h1⟩ |
-      ⟨specs, ds, al, ss, x, t, c, init, σ2, os2, rfl, hal, hfd, hx, hlo, h1⟩
+      ⟨specs, ds, al, ss, x, t, c, init, ext, σ2, os2, rfl, hal, hfd, hlo, h1⟩
     · obtain ⟨specs, d, x', r', tys', he', rfl, hd⟩ := lprotoOf_some hpd
       cases he'
       have hF : FS.lookup x = some f' :=
@@ -3996,7 +4014,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
     · -- an object with alignment specifiers (§6.7.5)
       have hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name) :=
         fun p hp' hb => lunitA_objSub h1 p hp' hb
-      have h4 := (h.line l).alObj hs hal hfd hx hlo hO h3
+      have h4 := (h.line l).alObj hs hal hfd hlo hO h3
       exact unit_loop hs hnd hf hg rest _ s2 _ fsr _ s' h4 h1 hp hr
   | .fn l specs d kr body :: rest, σ, s, pre, fsr, opre, s', h, hu, hp, he => by
     obtain ⟨rfl, x, ret, params, cs, fs', hd, hc, hok, -, h1, -, rfl, hBs⟩ := lunitA_fn hu

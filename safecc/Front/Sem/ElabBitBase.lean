@@ -412,19 +412,19 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
       e1, e2, e3, bitEV]
 
 /-- What the elaborator selects for a bit-field of the structure or union that `e`
-gives: marked, if `e` has side effects by its form (`Elab.markSrc`). -/
+gives: marked, if it is not evaluated twice (`Elab.markSrc`). -/
 theorem selectMarked_bits {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
     {x : EV × Elab.St} (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hb : bfOf dm σ k tag f = some b)
-    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) :
+    (h : (selectMember v f >>= fun m => pure (markSrc e v.e m)) s = .ok x) :
     ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
-      x = (bitEV v k tag rn (σ.cq k tag f).const b (if pureE e then none else some e), s) := by
+      x = (bitEV v k tag rn (σ.cq k tag f).const b (if pureE e && effectFree v.e then none else some e), s) := by
   obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits ha hv hb
   refine ⟨rn, tr, hr, ?_⟩
   obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
   rw [hsel] at h1
   cases h1
   cases h
-  cases hp : pureE e <;> simp [markSrc, bitEV, hp]
+  cases hp : pureE e && effectFree v.e <;> simp [markSrc, bitEV, hp]
 
 /-- The elaborator's lvalue for the base of a bit-field of the fragment
 (`bfBase`): an object, or a member of one, which may be evaluated more
@@ -538,13 +538,13 @@ theorem bfAsg_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) : bfAsg dm σ' = bfA
 effects designates. -/
 theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {vl : Option Bool} {b : BitF}
     (h : bfLhs dm σ e arrow f c vl = some b) :
-    ∃ ce k tag q, c = some ce ∧ (pureE e = true → vl = some false) ∧
+    ∃ ce k tag q, c = some ce ∧ (pureE e = true → ∃ b, vl = some b) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b := by
   unfold bfLhs at h
   split at h
   · rename_i hp
-    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hp
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Option.isSome_iff_exists] at hp
     split at h
     · rename_i k tag q hb
       split at h
@@ -559,7 +559,7 @@ theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {v
 /-- What `bfL` gives. -/
 theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
     ∃ e arrow f ce k tag q, l = .member e arrow f ∧ qty dm σ e = some ce ∧
-      (pureE e = true → volIn dm σ e = some false) ∧
+      (pureE e = true → ∃ b, volIn dm σ e = some b) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b ∧ (bfBase l = true ∨ (placePtr σ).isSome = true) := by
   cases l with
