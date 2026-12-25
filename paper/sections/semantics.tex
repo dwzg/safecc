@@ -199,6 +199,16 @@ are observable, and the standard leaves their order open (§5.1.2.3p6,
 §6.5p3). The surface semantics has the order the implementation uses. The
 theorem therefore says which of the allowed orders the program has, but
 a reader must not take the order in the semantics for the only one.
+The same holds for the specification of macro replacement
+(\lean{Front.PP.Repl}). The order of the \texttt{\#\#} operators in a replacement
+list, and of \texttt{\#} and \texttt{\#\#}, is unspecified (§6.10.3.2p2, §6.10.3.3p3).
+safecc performs \texttt{\#} first and then \texttt{\#\#} from the left, as GCC and
+Clang do, and the theorem (\lean{expandAll_sound}) is about this order. With
+\texttt{1 \#\# e \#\# +} it gives the number \lean{1e+}. From the right \lean{e+}
+is no token, and the behaviour is undefined: under an order that the standard
+allows the program has no meaning. Whether an invocation that reaches over the
+end of a replacement is nested in it is unspecified too (§6.10.3.4p4), and
+safecc takes it as not nested.
 
 \paragraph{Stricter: valid programs without a meaning.} For these the
 theorem says nothing, although the program is valid C.

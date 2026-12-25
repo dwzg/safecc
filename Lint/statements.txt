@@ -18,6 +18,10 @@ theorem safecc.Front.Sem.elab_peff
 theorem safecc.Front.Sem.elab_lstmt
 theorem safecc.Front.parse_sound
 
+## The preprocessor: macro replacement against the specification of §6.10.3
+theorem safecc.Front.PP.expandAll_sound
+theorem safecc.Front.PP.repl_unique
+
 ## The evaluator of the surface semantics against its relation
 theorem safecc.Front.Sem.evalR_sound
 theorem safecc.Front.Sem.evalR_complete
@@ -219,6 +223,7 @@ def safecc.Rv.eflts
 
 ## The functions the theorems are about: what they do is what the
 ## statements say, so their bodies are not part of what the statements mean
+subject safecc.Front.expandAll
 subject safecc.Front.parse
 subject safecc.Front.Elab.elabExpr
 subject safecc.Front.Elab.elabStmt
