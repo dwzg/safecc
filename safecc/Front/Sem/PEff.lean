@@ -130,12 +130,10 @@ def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
 designates as an operand that is assigned to (§6.5.2.3p3, p4, §6.5.16p2), `E`
 of the classification `c`: `f` is one of a structure or union that is not
 `const`, nor is the bit-field, and none is `volatile`, which the fragment does
-not have. The implementation evaluates `E` once for each byte of the bit-field
-that it reads or stores, so the form of `E` shows no side effect but a
-volatile access (`pureE`), and it has none of those: `vl` is `some false`
-(`volIn`, §5.1.2.3p2). -/
+not have. An `E` whose form shows no side effect but a volatile access (`pureE`)
+has none of those: `vl` is `some false` (`volIn`, §5.1.2.3p2). -/
 def bfLhs (e : Ast.Expr) (arrow : Bool) (f : String) (c : Option Cl) (vl : Option Bool) : Option BitF :=
-  if pureE e && vl == some false then
+  if !pureE e || vl == some false then
     match c.bind (Cl.base arrow) with
     | some (.composite k tag, q) =>
       if q.const || q.volatile || (σ.cq k tag f).const then none else bfOf dm σ k tag f
@@ -291,6 +289,11 @@ def lvWay (l r : Ast.Expr) (vl : Option Bool) (pl : Bool) : LvWay :=
   | .twice, some true => if pl then .after else .none
   | .twice, none => .none
   | w, _ => if pl then w else .none
+
+/-- The bit-field `b` that the operand `l` of an assignment with the right operand
+`r` designates, where there is a way for it (`bfWay`). -/
+def bfTo (l r : Ast.Expr) (b : Option BitF) : Option BitF :=
+  if bfWay (nfId σ) l r = .none then none else b
 
 /-- Whether `E1 op= E2`, of operands of the arithmetic types `t` and `tr`,
 one of them a floating type, is of the fragment (§6.5.16.2p2): `op` is
@@ -713,8 +716,9 @@ def qty : Ast.Expr → Option Cl
           -- a bit-field, read (§6.3.2.1p2) and promoted (§6.3.1.1p2)
           match bfOf dm σ k tag f with
           | some b =>
-            -- the implementation evaluates `E` once for each byte it reads
-            if (pureE e && volIn e == some false) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
+            -- the implementation evaluates `E` once for each byte it reads, or
+            -- keeps the address (`qbfGetP`)
+            if (if pureE e then volIn e == some false else (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
           | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
@@ -724,7 +728,7 @@ def qty : Ast.Expr → Option Cl
     if op = "=" then
       -- a bit-field that is not `const` (§6.5.16p2), assigned an integer
       -- (§6.5.16.1p1), where the implementation's object is in scope
-      match bfAsg dm σ (bfL l) (qty r) with
+      match bfAsg dm σ (bfTo σ l r (bfL l)) (qty r) with
       | some k => some (.rv (.int k))
       | none =>
       match qty l, qty r with
@@ -746,7 +750,7 @@ def qty : Ast.Expr → Option Cl
     else
       -- a compound assignment to a bit-field that is not `const`, of an
       -- integer (§6.5.16.2p1, p3)
-      match compoundOf op, bfAsg dm σ (bfL l) (qty r) with
+      match compoundOf op, bfAsg dm σ (bfTo σ l r (bfL l)) (qty r) with
       | some _, some k => some (.rv (.int k))
       | _, _ =>
       match compoundOf op, qty l, qty r with
@@ -788,7 +792,7 @@ def qty : Ast.Expr → Option Cl
     | _ =>
       -- `++E` and `--E` on a bit-field that is not `const`: `E += 1` and
       -- `E -= 1` (§6.5.3.1p2)
-      match bfAsg dm σ (bfL l) (some (.rv (.int .int))) with
+      match bfAsg dm σ (bfTo σ l oneE (bfL l)) (some (.rv (.int .int))) with
       | some k => some (.rv (.int k))
       | none => none
   | .postfix _ l =>
@@ -803,7 +807,7 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.pointer q t) ⟨false, false⟩) => if objTy σ.tags t then some (.rv (.pointer q t)) else none
     | _ =>
       -- `E++` and `E--` on a bit-field that is not `const` (§6.5.2.4p1)
-      match bfAsg dm σ (bfL l) (some (.rv (.int .int))) with
+      match bfAsg dm σ (bfTo σ l oneE (bfL l)) (some (.rv (.int .int))) with
       | some k => some (.rv (.int k))
       | none => none
   | .call f args => callCl σ f (qty f) fun ps => qtyArgs args ps
@@ -1161,8 +1165,14 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     qseq fa (fun m => qrun m b >>= qconv dm σ (qty dm σ b)) m1
   | .member e arrow f =>
     match bfMem dm σ e arrow f with
-    | some b => do
+    | some b =>
       -- a bit-field: its value (§6.3.2.1p2), from the bytes that hold it
+      if !pureE e then
+        match placePtr σ with
+        | some pp => qbfGetP dm b pp (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e)
+            else fun m => qrun m e) m
+        | none => pure (.int 0, m, {})
+      else do
       let (r, m1, fp) ← (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e)
         else fun m => qrun m e) m
       let x ← lift (bfRead dm m1 r.toPtr b)
@@ -1224,14 +1234,23 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       -- first (§6.5.16p3)
       match bfL dm σ l, scratchPtr σ with
       | some b, some ps =>
-        match bfBase l, placePtr σ with
-        | false, some pp =>
+        match bfWay (nfId σ) l r, placePtr σ with
+        | .after, some pp =>
           if op = "=" then
             qbfStoreP dm b ps pp (fun m => qbase m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
           else
             match compoundOf op with
             | some aop =>
               qbfUpdP dm b ps pp aop (kindOfCl (qty dm σ r)) (fun m => qbase m l)
+                (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+            | none => pure (.int 0, m, {})
+        | .before, some pp =>
+          if op = "=" then
+            qbfStoreL dm b ps pp (fun m => qbase m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
+          else
+            match compoundOf op with
+            | some aop =>
+              qbfUpdL dm b ps pp aop (kindOfCl (qty dm σ r)) (fun m => qbase m l)
                 (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
             | none => pure (.int 0, m, {})
         | _, _ =>
@@ -1266,9 +1285,12 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       -- `++E` or `--E` on a bit-field: `E += 1` or `E -= 1` (§6.5.3.1p2)
       match bfL dm σ l, scratchPtr σ with
       | some b, some ps =>
-        match bfBase l, placePtr σ with
-        | false, some pp =>
+        match bfWay (nfId σ) l oneE, placePtr σ with
+        | .after, some pp =>
           qbfUpdP dm b ps pp (if dec then .sub else .add) .int (fun m => qbase m l)
+            (fun m => pure (.int 1, m, {})) m
+        | .before, some pp =>
+          qbfUpdL dm b ps pp (if dec then .sub else .add) .int (fun m => qbase m l)
             (fun m => pure (.int 1, m, {})) m
         | _, _ =>
           qbfUpdR dm b ps (if dec then .sub else .add) .int (fun m => qbase m l) (fun m => qrun m l)
