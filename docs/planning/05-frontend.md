@@ -754,7 +754,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      are stored (`placed_quiet`, `QR.place`).
      The safe profile does the same (`07-safe-profile.md`, stage 33). Since then
      `.place` also keeps the address of an lvalue with side effects, as in
-     `v[i++].f = 1` (`stepFree`), outside the fragment, which was kept in a
+     `v[i++].f = 1` (`formWay`), which was kept in a
      temporary object before.
      So the fragment has assignments to, and reads of, every bit-field that
      is not `volatile`: `dev->ctrl.mode = 2`, `tab[i].flags.f |= 1`,
@@ -763,9 +763,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      right operand is evaluated, or the right operand's value while the
      lvalue is, and a call in between may use the same objects. The order
      is chosen by the form of the operands (`bfWay`, unspecified in
-     §6.5.16p3): the lvalue first where the right operand uses neither
-     object, else the right operand first where the lvalue has steps only
-     (`stepS`: `i++`, `x = e` and the like, which use neither).
+     §6.5.16p3): the right operand first where the lvalue has steps only
+     (`stepS`: `i++`, `x = e` and the like on identifiers of no floating
+     type, which use neither object), else the lvalue first where the right
+     operand leaves the object for the address as it is (`calmE`).
      The right operand may have a floating type (`s.f = 3.7`, `s.f *= 1.5`):
      the value is converted to the declared type (`bfRhs`), and for `op=` it is
      kept as for an object of a floating type (`stashPtr`), and the new value is

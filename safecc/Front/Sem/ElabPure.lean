@@ -1870,7 +1870,7 @@ theorem QL.kept (hc : ctx.dm = dm) {place : Ident} {pp : Pointer} (t : CType)
 
 /-- The ways that find the object (`lvWay`), and what they are for the
 elaborator (`formWay`). -/
-theorem lvWay_cases {P : String → Bool} (hP : ∀ x, nfId σ x = true → P x = true)
+theorem lvWay_cases {P : String → Option Bool} (hP : ∀ x b, nfId σ x = some b → P x = some b)
     {l r : Ast.Expr} {vl : Option Bool} {pl : Bool} (h : lvWay σ l r vl pl ≠ .none) :
     (formWay P l r = .twice ∧ pureE l = true ∧ vl = some false ∧ lvWay σ l r vl pl = .twice) ∨
     (pl = true ∧ (formWay P l r = .twice ∧ pureE l = true ∧ vl = some true ∨ formWay P l r = .after) ∧
@@ -1882,9 +1882,8 @@ theorem lvWay_cases {P : String → Bool} (hP : ∀ x, nfId σ x = true → P x 
     by_cases h1 : pureE l = true
     · exact h1
     · rw [ite_eq_right h1] at h
-      split at h
-      · cases h
-      · split at h <;> cases h
+      repeat' split at h
+      all_goals cases h
   have hm : formWay P l r = formWay (nfId σ) l r := formWay_mono hP fun h0 => h (by
     unfold lvWay; rw [h0]; cases vl <;> cases pl <;> rfl)
   rw [hm]
@@ -1914,8 +1913,8 @@ theorem lvWay_cases {P : String → Bool} (hP : ∀ x, nfId σ x = true → P x 
 
 /-- An identifier that designates an object of no floating type does so for the
 elaborator. -/
-theorem nfVar_of {s : Elab.St} (ha : PAgrees dm σ s ctx env) (x : String) (h : nfId σ x = true) :
-    nfVar s x = true := by
+theorem nfVar_of {s : Elab.St} (ha : PAgrees dm σ s ctx env) (x : String) (b : Bool) (h : nfId σ x = some b) :
+    nfVar s x = some b := by
   unfold nfId at h
   split at h
   · rename_i t q p hx
@@ -1923,7 +1922,8 @@ theorem nfVar_of {s : Elab.St} (ha : PAgrees dm σ s ctx env) (x : String) (h : 
     unfold nfVar
     rw [hfind]
     simp only [ht]
-    cases t <;> first | rfl | cases h
+    rw [← h]
+    cases t <;> rfl
   · cases h
 
 /-- **The elaborator on `E1 op= E2` where one operand has a floating type**
@@ -2249,7 +2249,7 @@ theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
     (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
     (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f)
     (hway : lvWay σ l r (volIn dm σ l) (placePtr σ).isSome ≠ .none)
-    {P : String → Bool} (hP : ∀ x, nfId σ x = true → P x = true)
+    {P : String → Option Bool} (hP : ∀ x b, nfId σ x = some b → P x = some b)
     (he : fpAssignOp aop false l0 { r1 with src := some r } (formWay P l r) bway s2 = .ok (v, s')) :
     PKeeps s2 s' ∧ ∃ E, v = { e := E, t := t } ∧
       QR dm ctx env E t (fpAsgBy dm σ (lvWay σ l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r (binOf aop)

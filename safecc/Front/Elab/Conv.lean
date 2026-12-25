@@ -1677,12 +1677,12 @@ def fpPlaceOp (op : DataModel.ArithOp) (post before : Bool) (l r : EV) : E (Opti
                   t := l.t }
   | _, _ => return none
 
-/-- Whether the identifier `x` designates an object of no floating type
-(`Sem.formWay`). -/
-def nfVar (s : St) (x : String) : Bool :=
+/-- Whether the identifier `x`, if it designates an object, does one of no
+floating type (`Sem.formWay`). -/
+def nfVar (s : St) (x : String) : Option Bool :=
   match (s.ids.findSome? (·.lookup x) : Option Binding) with
-  | some (.var _ t _) => !isFloat t.ty
-  | _ => false
+  | some (.var _ t _) => some (!isFloat t.ty)
+  | _ => none
 
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
 `l = l op r` with `l` evaluated once, and with `post` its old value

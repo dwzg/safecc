@@ -2234,7 +2234,17 @@ example (ctx : Ctx Stmt) (env : C.Env) (hc : ctx.dm = DataModel.lp64) {lv : Expr
         7 .int) (.int (Elab.bitKind DataModel.lp64 .int 7))
       (fun m => (r m).bind fun v => (bfRaw DataModel.lp64 m v.toPtr 13 (bfCount 13 7)).map
         fun x => .int (bfValue DataModel.lp64 .int 7 (x / 2 ^ (13 % 8) % 2 ^ 7))) :=
-  REv.bitRead psane_lp64 hc h rfl (by decide) (by decide) (by decide) (by decide)
+  REv.bitRead psane_lp64 hc h (by decide) (by decide) (by decide) (by decide)
+
+/-- And for one that an `unsigned int` has no room for (`WorkK`). -/
+example (ctx : Ctx Stmt) (env : C.Env) (hc : ctx.dm = DataModel.lp64) {lv : Expr}
+    {r : Mem → Except UB SV} (h : LEv DataModel.lp64 ctx env lv r) :
+    REv DataModel.lp64 ctx env (Elab.bitValue DataModel.lp64 (Elab.bitWork DataModel.lp64 3 50)
+        (Elab.bitLoad DataModel.lp64 (fun i => Elab.elemLv DataModel.lp64 (.int .uchar) lv i) 3 50)
+        50 .llong) (.int (Elab.bitKind DataModel.lp64 .llong 50))
+      (fun m => (r m).bind fun v => (bfRaw DataModel.lp64 m v.toPtr 3 (bfCount 3 50)).map
+        fun x => .int (bfValue DataModel.lp64 .llong 50 (x / 2 ^ (3 % 8) % 2 ^ 50))) :=
+  REv.bitRead psane_lp64 hc h (by decide) (by decide) (by decide) (by decide)
 /-! ## Array sizes, array designators and `case` labels: integer constant expressions (§6.6p6) -/
 
 -- the value of an integer constant expression (`caseVal`), and the size of
@@ -4515,13 +4525,14 @@ int main(void) { struct s v = {-200, 100, -4, 31, 'x', -8, 63, 65535}, *p = &v; 
 #guard coreRun "typedef unsigned char byte; union u { byte lo : 4; short s : 12; byte b; };
   int main(void) { union u v = {.b = 0xa5}; struct t { const unsigned char x : 2; unsigned char y : 7; } w = {3, 100}; v.lo++; return v.b - 0xa6 + w.x + w.y; }" ==
   some 103
--- bit-fields of the types of a greater rank are laid out (§6.7.2.1p11), but
--- not accessed: the members beside them are
+-- bit-fields of the types of a greater rank, laid out (§6.7.2.1p11) and
+-- accessed: their values have those types (§6.3.1.1p2)
 #guard lunitOf "struct d { short s : 9; int : 0; long long big : 40; unsigned long top : 24; int n; };
   int main(void) { struct d v = {.s = -5, .n = 6}; v.n++; return sizeof(struct d) + v.s + v.n; }" == some ["main"]
 #guard coreRun "struct d { short s : 9; int : 0; long long big : 40; unsigned long top : 24; int n; };
   int main(void) { struct d v = {.s = -5, .n = 6}; v.n++; return sizeof(struct d) + v.s + v.n; }" == some 26
-#guard lunitOf "struct d { long long big : 40; int n; }; int main(void) { struct d v = {.n = 1}; v.big = 1; return 0; }" == none
+#guard lunitOf "struct d { long long big : 40; int n; }; int main(void) { struct d v = {.n = 1}; v.big = 1; return 0; }" == some ["main"]
+#guard coreRun "struct d { short s : 9; long long big : 40; unsigned long top : 24; }; int main(void) { struct d v = {0}; v.big = 549755813887; v.big++; v.top = -1; return (v.big == -549755813887 - 1) * 10 + (v.top == 16777215) + (sizeof(+v.big) == 8) + v.s; }" == some 12
 -- `const` anonymous structures and unions (§6.7.2.1p13): their members are
 -- `const` (§6.5.2.3p3); and `const` before the definition of a member's type
 def constAnon : String := "struct v { int tag; union { struct { int x, y; }; int a[2]; }; const struct { int k; union { int m; char c; }; };
@@ -6198,10 +6209,14 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 #guard inRun (bfDs ++ "int main(void) { struct d *q = &g[1]; q->c.o = 7; q->c.w = 5461; int r = q->c.s = 9; return (r + 8) * 10 + (q->c.o == 7) + (q->c.w == 5461) + q->c.m; }") 12
 -- the structure is determined after the right operand, once (§6.5.16p3)
 #guard inRun (bfDs ++ "int mv(void) { k = 1; return 2; } int main(void) { g[k].c.o += mv(); return g[0].c.o * 10 + g[1].c.o + (g[0].c.o + g[1].c.o == 2); }") 3
--- not of the fragment: a structure that an expression with side effects or a
--- call designates, a `volatile` or `const` one, and one in parentheses
-#guard outRun (bfDs ++ "int main(void) { int i = 0; g[i++].c.o = 3; return i * 10 + g[0].c.o; }") 13
-#guard outRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = 3; return g[0].c.o; }") 3
+-- one that an expression with side effects or a call designates, and values of
+-- floating types (§6.3.1.4p1)
+#guard inRun (bfDs ++ "int main(void) { int i = 0; g[i++].c.o = 3; return i * 10 + g[0].c.o; }") 13
+#guard inRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = 3; return g[0].c.o; }") 3
+#guard inRun (bfDs ++ "struct d *f(void) { k++; return g; } int main(void) { f()->c.o = 3.9; f()->c.o *= 2.5; f()->c.s -= 1.5f; return g[0].c.o * 10 + k - g[0].c.s; }") 74
+-- not of the fragment: calls on both sides, a `volatile` or `const` structure,
+-- and one in parentheses
+#guard outRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3
 #guard outRun (bfDs ++ "int main(void) { volatile struct c v = {0}; v.o = 3; return 0; }") 0
 #guard outRun (bfDs ++ "int main(void) { (g[1].c.o) = 3; return g[1].c.o; }") 3
 #guard bothReject (bfDs ++ "int main(void) { const struct d *q = g; q->c.o = 3; return 0; }")

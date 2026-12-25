@@ -108,7 +108,7 @@ def flat (σ : PEnv) : List Ast.StructDecl → Option (List LMem)
       match lsuDef ss with
       | some _ => none
       | none =>
-        match lfield al (lsize dm σ.ecs) σ.stags σ.tds (.field ss ds) with
+        match lfield al (lsizeM dm σ) σ.stags σ.tds (.field ss ds) with
         | none => none
         | some m => if lmemOk dm σ.tags m then (flat σ rest).map (m :: ·) else none
   | .assert .. :: _ => none
