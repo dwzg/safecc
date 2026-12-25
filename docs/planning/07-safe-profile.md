@@ -14,7 +14,7 @@ stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
-Stage 38, pointers in objects, is a design.
+Stage 38, pointers in objects, is a design, and stage 39 compares ways to find counts.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -2074,6 +2074,83 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 1. members, elements and objects of static storage duration of pointer type, in static objects (`avl` without `&m`);
 2. automatic structures with pointers, pointers to pointers, static parameters (`avl`, `bank`, `2/19_pid_motor`);
 3. pointers to functions in constant tables (`vending`).
+
+## Counts for pointer parameters (stage 39, before the design)
+
+Three ways to know how many elements a parameter without `__counted_by` points to.
+From here on the 80 programs of `tests/Heldout` and `tests/Heldout2` guide the work on the
+profile, so **for the profile they are no longer held out**: a number of them that
+is in the profile says what was aimed at, not how the profile does on programs it has not seen.
+
+**What the programs have** (a script over the core programs; 418 parameters are indexed or moved, or passed on to one that is):
+
+| | parameters |
+|---|---|
+| indexed, moved or passed on | 418 |
+| every caller knows how many elements it passes: an array, a part of one, its own such parameter | 292 |
+| ... and at every call it is a constant | 242 |
+| ... the same constant at all calls | 158 |
+
+For the 11 programs that lack nothing but counts, the callers know all of them in 10 (not in `bignum`).
+
+**(a) Hidden parameters.** Each such parameter `p` gets two more, the elements before and
+from `p` on, and each call passes them. The check is then about the array that was passed, so it ends
+no program that has a meaning, and there is no guess.
+
+- *Are the addresses a hard obstacle?* No. They are for all programs, since a program can look at an address, but one of the
+  profile cannot. What stands in the way is that a hidden parameter is an object
+  in the core semantics: the objects after it get other numbers and, on the stack, other addresses. Two ways around it
+  fail. The count does not fit beside the pointer in the padding of its object: a structure of both has
+  16 bytes on RV64, and the slot of 16 holds 15. And objects of static storage duration for the counts, which would move
+  nothing but the top of the stack, are wrong for a function that is active twice.
+- *What the simulation needs.* A relation of memories in place of equality: a map of allocations, the
+  same contents, pointers that correspond at the same offset. The lowering of 64-bit integers has such a map (`Wide.MR`), but its
+  objects keep their addresses. Here they move, so the bytes of a stored pointer differ, and the
+  relation has to know which bytes are pointers, and that no integer is read from them. The check of the profile
+  implies that, but the simulation does not use it so far: it is proved for all programs that `relProgram` accepts.
+- *How many lines:* 4000 to 5000. For comparison: the relation and the actions on it are 3500 lines in `Wide`, and the simulation here has
+  3300, of which every lemma says that the memories are equal. The check itself needs little, since a hidden count is a count.
+- *For stage 38?* Hardly. Its pointers point to static objects, and nothing moves. The relation would help if stored
+  pointers had counts in a table beside them.
+- *Calls through pointers to functions:* the type decides. If one function of a type that has its address taken needs
+  the counts, all of them get them, and every call through a pointer of that type passes them; there is no conversion between such types in the
+  profile. A caller that does not know a count makes the program one outside the profile.
+- *Sure* in the sense of stage 32 are the checks for a whole array of one dimension only, as for arrays now, and to say that the proof has to
+  carry what was passed from the call to the check, another 400 lines or so.
+
+**(b) Counts found by name**, from the integer parameters, as suggestions to the user. No new proof, but a guess. Many functions have nothing to
+suggest: `poly_eval(p, deg)` reads `p[deg]`, so the count is `deg + 1`; `convex_hull(p, n, hull)` writes up to `n + 1` elements of `hull`; `expand(out)` has
+no integer parameter. What made two programs worse in the trial of stage 38 was a neighbour that is no count, beside a pointer to *one* object:
+`alive(const Board *b, int x, int y)` in `life`, and `bn_bit(const bn *a, int i)` in `2/32_bignum_rsa`. Then every caller fails, since it passes one object for `x`.
+The rule that the function must index the parameter excludes both.
+
+**(c) Sizes from the callers, as constants.** Where every call passes the same constant number of elements, that number is a fact about the
+program, not a guess, and nothing has to be passed. The parameter is then what `T p[static N]` declares (§6.7.6.3p7), with the check
+`i < N`, and the check of each call confirms it. Both programs have the same objects, so the simulation stays as it is. This is 158 of the
+418 parameters. A copy of the function for each constant brings it to 242; the copies are functions of their own, for which the comparison needs a rule.
+The elements before `p` have to be constant too, or a valid `p[-1]` would end the program. Cost: 900 to 1300 lines, most of them for a constant
+count in the check and its proof, which `T p[static N]` needs anyway.
+
+**What counts bring.** A prototype outside the repository added the counts to the core programs as real parameters, which is (a) without its proof, and asked the check of today:
+
+| | in the profile, RV64 |
+|---|---|
+| now | 4 of 80 |
+| with every count that the callers know | 5 (`fft`) |
+| with all automatic arrays and structures taken as assigned, without counts | 5 (`2/36_kalman_tracker`) |
+| with both | 10 (also `lu`, `2/17_fft_spectrum`, `2/23_calendar_dates`, `2/32_bignum_rsa`) |
+
+So **counts alone bring one program, however they are found.** The next obstacle is the same in `hull`, `lu`, `2/17`, `2/23` and `2/32`: an array or a structure is passed to a function
+that fills it, and the check does not know that it is assigned afterwards (§6.3.2.1p2). An out-parameter may be such an array if the function fills all of it by a loop up to
+a constant, which (c) provides and (a) does not. Or the program with checks sets automatic arrays to 0 where they are declared. C allows that, since a program that reads
+an unassigned element has no meaning; it costs time at each entry, and the simulation needs a relation again, but one with the same addresses.
+The prototype took objects as assigned by making them static, which gives `hull` and `2/38_elevator_sim` another error, of the sequencing check, that
+the real programs would not have; so they may come in too. No program of the prototype was compiled or run.
+
+**Recommendation: (c), then arrays that a function fills, then this count again.** Hidden parameters are the better
+idea than guesses, for the reason that makes them good: the size comes from the one who knows it. But 242 of the 292 sizes that they would carry are constants,
+and those need no parameter, no second memory and no new simulation. (a) is worth its 4000 lines only for the other 50 parameters, and should wait until
+they stand in the way of programs. (b) should not be built for its own sake: at most a hint of `--profile` for the parameters that (c) leaves.
 
 ## The proof
 
