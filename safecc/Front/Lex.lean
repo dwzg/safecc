@@ -171,7 +171,10 @@ def kinds : List Kind := [.ident, .ppNumber, .charConst, .stringLit, .punct, .ot
 /-- `preprocessing-token` (§6.4p1). -/
 def ppTokenRe : Re := any (kinds.map kindRe)
 
-/-- The class of a preprocessing token's spelling. -/
+/-- The class of a preprocessing token's spelling: the first of the classes of
+§6.4p1, in their order there, whose syntax it has. So a token is of the last
+one, "each non-white-space character that cannot be one of the above", only if
+it is of no other. -/
 def classify (p : List Char) : Option Kind := kinds.find? fun k => (kindRe k).accepts p
 
 theorem any_of_mem {rs : List Re} {r : Re} (hr : r ∈ rs) {w : List Char} (h : Matches r w) :
@@ -222,7 +225,9 @@ def Longest (s : List Char) (n : Nat) : Prop :=
 
 /-- The decomposition of phase 3 (§5.1.1.2p1(3), §6.4, §6.4.9): white
 space, comments (from `/*` to the first `*/`, or from `//` to the
-new-line), new-lines, and the longest preprocessing tokens. -/
+new-line), new-lines, and the longest preprocessing tokens, each with its
+class. A `'` or `"` that is a token of its own has no decomposition, as the
+behaviour is undefined (§6.4p3). -/
 inductive Lexes : List Char → List Item → Prop
   | nil : Lexes [] []
   | nl {cs : List Char} {is : List Item} : Lexes cs is → Lexes ('\n' :: cs) (.nl :: is)
@@ -233,7 +238,7 @@ inductive Lexes : List Char → List Item → Prop
   | line {b cs : List Char} {is : List Item} : '\n' ∉ b → (cs = [] ∨ cs.head? = some '\n') →
       Lexes cs is → Lexes ('/' :: '/' :: (b ++ cs)) (.ws ('/' :: '/' :: b) :: is)
   | tok {k : Kind} {p cs : List Char} {is : List Item} : StartsTok (p ++ cs) →
-      Matches (kindRe k) p → Matches ppTokenRe p → Longest (p ++ cs) p.length →
+      classify p = some k → p ≠ ['\''] → p ≠ ['"'] → Longest (p ++ cs) p.length →
       Lexes cs is → Lexes (p ++ cs) (.tok k p :: is)
 
 /-- The items' spellings are the text. -/
@@ -245,7 +250,7 @@ theorem Lexes.spelling {cs : List Char} {is : List Item} (h : Lexes cs is) :
   | space _ _ ih => simp [Item.spelling, ih]
   | block _ _ ih => simp [Item.spelling, ih]
   | line _ _ _ ih => simp [Item.spelling, ih]
-  | tok _ _ _ _ _ ih => simp [Item.spelling, ih]
+  | tok _ _ _ _ _ _ ih => simp [Item.spelling, ih]
 
 /-! ## Phase 3: the lexer -/
 
@@ -393,10 +398,22 @@ theorem go_sound : ∀ (n : Nat) (cs : List Char) (is : List Item), go n cs = .o
         obtain ⟨hlen, _, hmax⟩ := longestPrefix_some hm
         split at h
         · rename_i k hk
-          obtain ⟨hkr, hpp⟩ := classify_spec hk
           split at h
           · cases h
-          · obtain ⟨is', h1, rfl⟩ := map_ok h
+          · rename_i hq
+            have hne : ∀ q : Char, (q = '\'' ∨ q = '"') → (c :: cs).take m ≠ [q] := by
+              intro q hq' e
+              have h1 : c = q := by
+                have := congrArg List.head? e
+                cases m with
+                | zero => simp at e
+                | succ m => simpa using this
+              refine hq ⟨?_, h1 ▸ hq'⟩
+              rw [e] at hk
+              rcases hq' with rfl | rfl
+              · exact Option.some.inj (hk.symm.trans (by decide))
+              · exact Option.some.inj (hk.symm.trans (by decide))
+            obtain ⟨is', h1, rfl⟩ := map_ok h
             have hcs : (c :: cs).take m ++ (c :: cs).drop m = c :: cs := List.take_append_drop _ _
             have ht := Lexes.tok (k := k) (p := (c :: cs).take m) (cs := (c :: cs).drop m)
               (by
@@ -405,7 +422,7 @@ theorem go_sound : ∀ (n : Nat) (cs : List Char) (is : List Item), go n cs = .o
                 rcases h2 with h2 | h2
                 · exact hb ⟨h1, h2⟩
                 · exact hl ⟨h1, h2⟩)
-              hkr hpp
+              hk (hne _ (.inl rfl)) (hne _ (.inr rfl))
               (by
                 rw [hcs]
                 intro m' h1 h2

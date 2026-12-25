@@ -1164,6 +1164,10 @@ theorem aggVal_ret (σ : PEnv) (r : CType) : aggVal dm { σ with ret := r } = ag
 theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = aggFree σ := aggFree_congr rfl rfl
 theorem trailOk_ret (σ : PEnv) (r : CType) : trailOk dm { σ with ret := r } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_ret (σ : PEnv) (r : CType) : PEnv.tds { σ with ret := r } = σ.tds := rfl
+theorem lvWay_withRet (σ : PEnv) (r : CType) : lvWay { σ with ret := r } = lvWay σ := lvWay_congr rfl
+theorem bfTo_withRet (σ : PEnv) (r : CType) : bfTo { σ with ret := r } = bfTo σ := bfTo_congr rfl
+theorem nfId_withRet (σ : PEnv) (r : CType) : nfId { σ with ret := r } = nfId σ := rfl
+theorem fasgOk_withRet (σ : PEnv) (r : CType) : fasgOk { σ with ret := r } = fasgOk σ := fasgOk_congr rfl
 theorem placePtr_withRet (σ : PEnv) (r : CType) : placePtr { σ with ret := r } = placePtr σ := rfl
 
 theorem stashPtr_withRet (σ : PEnv) (r : CType) : stashPtr { σ with ret := r } = stashPtr σ := rfl
@@ -1171,6 +1175,8 @@ theorem stashPtr_withRet (σ : PEnv) (r : CType) : stashPtr { σ with ret := r }
 theorem scratchPtr_withRet (σ : PEnv) (r : CType) : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 
 theorem bfAsg_ret (σ : PEnv) (r : CType) : bfAsg dm { σ with ret := r } = bfAsg dm σ := bfAsg_congr rfl
+
+theorem bfAsgA_ret (σ : PEnv) (r : CType) : bfAsgA dm { σ with ret := r } = bfAsgA dm σ := rfl
 
 theorem bfLhs_ret (σ : PEnv) (r : CType) : bfLhs dm { σ with ret := r } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
@@ -1206,8 +1212,8 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
-        aggFree_ret, tds_ret]; done)
+        voidNull_ret, bfOf_ret, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
+        aggFree_ret, tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,
@@ -1228,15 +1234,15 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
        all_goals try (rename_i h; exact absurd (((h _ _ _).1 rfl rfl rfl).symm.trans
          ((h _ _ _).2 rfl rfl rfl)) (by decide)))
 
-theorem linitIOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
-    linitIOk dm { σ with ret := r } t i = linitIOk dm σ t i := by
+theorem linitSOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
+    linitSOk dm { σ with ret := r } t i = linitSOk dm σ t i := by
   have e : linitOk dm { σ with ret := r } = linitOk dm σ := by
     funext t e; simp [linitOk, qty_ret, nullConst_ret, voidNull_ret]
   have e2 : lok dm { σ with ret := r } = lok dm σ := by
     funext t e'; simp only [lok, e]
   cases i with
-  | expr e' => simp only [linitIOk, e, qty_ret, aggFree_ret]
-  | list items b => simp only [linitIOk, e2, qty_ret, aggFree_ret]; rfl
+  | expr e' => simp only [linitSOk, e, qty_ret, aggFree_ret]
+  | list items b => simp only [linitSOk, e2, qty_ret, aggFree_ret]; rfl
 
 /-- The constant initializer of an object, elaborated in a state whose
 scopes agree with the identifiers in scope there (§6.2.1p7), keeps what
@@ -1244,7 +1250,7 @@ the elaboration of an expression keeps. -/
 theorem UScope.static (hs : PSane dm) {σ : PEnv} {s : Elab.St} (h : UScope dm ptrs FS OS σ s)
     {t T : CType} {c : Qual} {i0 : Ast.Init} (hT : ldim dm σ.ecs σ.tags σ.bits t (some (unbraceAt t i0)) = T)
     (hot : objTy σ.tags T = true)
-    (hio : linitIOk dm σ T (unbraceAt t i0) = true) (hst : lstaticOk σ.tags T (unbraceAt t i0) = true)
+    (hio : linitSOk dm σ T (unbraceAt t i0) = true) (hst : lstaticOk σ.tags T (unbraceAt t i0) = true)
     {items : List InitItem} {ty' : CType}
     {s' : Elab.St} (he : staticInit { ty := t, const := c.const, volatile := c.volatile } i0 s = .ok ((items, ty'), s')) :
     ty' = T ∧ ∃ s1 refs, PKeeps s s1 ∧ s' = { s1 with refs := refs } := by
@@ -1252,8 +1258,8 @@ theorem UScope.static (hs : PSane dm) {σ : PEnv} {s : Elab.St} (h : UScope dm p
     (noCall_callsAt dummy_ptrs) dummy_globals σ.sigs
       (fun _ _ _ _ _ _ _ _ h => by cases h) σ.fst h.storeOk
   exact staticInit_state (σ := { σ with ret := s.ret, call := noCall }) hs rfl ha hT hot
-    ((linitIOk_call (dm := dm) { σ with ret := s.ret } noCall σ.sigs σ.fst).trans
-      ((linitIOk_ret σ s.ret).trans hio)) hst he
+    ((linitSOk_call (dm := dm) { σ with ret := s.ret } noCall σ.sigs σ.fst).trans
+      ((linitSOk_ret σ s.ret).trans hio)) hst he
 
 /-- The scopes of a state agree as `UScope` says: the constant
 initializer elaborated there has what `StaticAt` asks. -/
@@ -2247,7 +2253,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
     (hone0 : s0.ids.length ≤ 1) (hx : σ.ids x = none) (hk : lknown opre x = false)
     (hok : ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init
       else lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true)
-    (hio : init.all (linitIOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true)
+    (hio : init.all (linitSOk dm (σ.bind x (.obj t c (ptrs x))) (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true)
     (hsto : init.all (lstaticOk σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true)
     (hO : x ∈ OS.map (·.name)) (he : elabDecl (.decl specs ds) s0 = .ok (out, s')) :
     UInv dm ptrs FS pre OS
@@ -2282,7 +2288,7 @@ theorem UInv.objG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St} {specs specs' 
       staticInit { ty := t, const := c.const, volatile := c.volatile } i0 (objMid s x t c th st) = .ok ((items, ty'), s9) →
       ty' = T ∧ ∃ s1 refs, PKeeps (objMid s x t c th st) s1 ∧ s9 = { s1 with refs := refs } := by
     intro th i0 items ty' s9 hi h9
-    have hio' : linitIOk dm (σ.bind x (.obj t c (ptrs x))) T (unbraceAt t i0) = true := by
+    have hio' : linitSOk dm (σ.bind x (.obj t c (ptrs x))) T (unbraceAt t i0) = true := by
       rw [hi] at hio; simpa using hio
     have hst' : lstaticOk σ.tags T (unbraceAt t i0) = true := by
       rw [hi] at hsto; simpa using hsto
@@ -2667,7 +2673,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
     (hcp : lcompat T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init) = true)
     (hok : ldeclOk dm σ x (if init.isSome then ldim dm (σ.ecsIn x) σ.tags σ.bits t init
       else lfill (lcomposite T0 (ldim dm (σ.ecsIn x) σ.tags σ.bits t init))) = true)
-    (hio : init.all (linitIOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x)))
+    (hio : init.all (linitSOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x)))
       (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true)
     (hsto : init.all (lstaticOk σ.tags (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) = true)
     (hone : init.isSome = true → ∀ p ∈ opre, p.1.name = x → p.1.init = none)
@@ -2774,7 +2780,7 @@ theorem UInv.redeclG (hs : PSane dm) {σ : PEnv} {s0 s s' : Elab.St}
       (fun y => findSome_bindIds h.scope x y _) (fun y hy => any_set_name hi (by rw [hg1]) y hy)
       (any_set_name hi (by rw [hg1]) x (by
         simp only [Array.any_eq_true, beq_iff_eq]; exact ⟨i, hi, hgn⟩))
-    have hio' : linitIOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) T
+    have hio' : linitSOk dm (σ.bind x (.obj (lcomposite T0 t) c (ptrs x))) T
         (unbraceAt t i0) = true := by
       rw [hu]; simpa using hio
     have hst' : lstaticOk σ.tags T (unbraceAt t i0) = true := by

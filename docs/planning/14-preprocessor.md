@@ -1,0 +1,361 @@
+# The preprocessor: a specification of §6.10, and what to prove
+
+Status (2026-12-25): macro replacement (§6.10.3.1 to §6.10.3.4) is specified
+and proved, steps 1 to 3 below. Directives, `#if`, line numbers and `#include`
+are not (steps 4 to 7). The preprocessor (`safecc.Front.preprocess`) is tested
+against gcc and clang; the last section says what that testing found.
+
+| Module | What |
+|---|---|
+| `safecc/Front/PP/Spec.lean` | the specification: `Repl`, `Subst`, `Pastes`, `Spells`, `Args`, and `Choices` for what the standard leaves open |
+| `safecc/Front/PP/Unique.lean` | `repl_unique`: at most one result for given choices |
+| `safecc/Front/PP/Sound.lean` | `expandAll_sound`: what `expandAll` gives is that result, for `Choices.safecc` |
+| `safecc/Front/PP/Flag.lean`, `Args.lean`, `Ops.lean` | lemmas |
+| `safecc_tests/Macros.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
+
+The names below are those of the design; some have changed in the code
+(`Invokes` is a part of `Repl.call`, with `Args`).
+
+## Where the theorems start today
+
+`runSource_exit` speaks of a syntax tree `tu`: if `runSource` gives a value
+for it, the executable returns that value. Between the text of the file and
+the tree lie translation phases 1 to 7 (§5.1.1.2p1):
+
+| Phase | Function | What is proved |
+|---|---|---|
+| 1, 2 | `phases12` | nothing; a few lines, which are their own specification |
+| 3 | `lex` | `lex_sound`: the items are a decomposition by the rules of §6.4 (`Lexes`) |
+| 4 | `preprocess` | for its macro replacement, `expandAll_sound`; nothing for the rest |
+| 5, 6, 7 | `tokens` | nothing; a transcription of §6.4 and §6.4.5p5 |
+| 7 | `parse` | `parse_sound`: the tree is a derivation in the grammar of Annex A.2 |
+
+So a fault in phase 4 changes the program that the theorems are about, and
+nothing in them shows it. The aim is a relation `Phase4` between a file and
+its preprocessing tokens that a reader can compare with §6.10 clause by
+clause, a proof that the function meets it, and a theorem that starts from the
+text.
+
+## What the standard says, and where it goes
+
+One definition for each clause, with the clause in its comment. The names on
+the right are those of the specification, not of the code.
+
+| Clause | What it says | Definition |
+|---|---|---|
+| §6.10p1 | the syntax: groups, if-sections, control lines, text lines | `Part`, `Parses` |
+| §6.10p2, p8 | a directive starts with a `#` that is first on its line before any replacement | `Parses` |
+| §6.10p4 | in a skipped group only the directive's name matters | `Parses.skipped` |
+| §6.10.1p1, p4 | `defined`, then replacement, then identifiers are 0 | `Controls` |
+| §6.10.1p4, §6.6 | the value, in `intmax_t` and `uintmax_t` | `IfVal` |
+| §6.10.1p5, p6 | `#ifdef`; the first group that is true, else `#else` | `Exec.section` |
+| §6.10.2p2–p4 | the directive is replaced by the contents of the file | `Exec.include`, `Names` |
+| §6.10.3p1, p2 | when a macro may be defined again | `Same` |
+| §6.10.3p3, p5, p6, §6.10.3.2p1, §6.10.3.3p1 | what a definition must look like | `Defines` |
+| §6.10.3p4, p10–p12 | what an invocation is, and its arguments | `Invokes` |
+| §6.10.3.1p1 | which arguments are replaced before they are substituted | `Subst.param` |
+| §6.10.3.2p2 | `#` | `Subst.hash`, `Spells` |
+| §6.10.3.3p2, p3 | `##` and placemarkers | `Subst.arg`, `Pastes` |
+| §6.10.3.4p1, p2 | rescanning; the macro being replaced | `Repl` |
+| §6.10.3.5p1, p2 | `#undef`, the scope of a definition | `Exec.undef` |
+| §6.10.4p2–p5 | line numbers and `#line` | `LineOf`, `Exec.line` |
+| §6.10.5, §6.10.6, §6.10.7, §6.10.9 | `#error`, `#pragma`, null, `_Pragma` | `Exec`, `Pragmas` |
+| §6.10.8 | the predefined names | `predefined`, `Repl.line`, `Repl.file` |
+
+### Replacement (§6.10.3.1 to §6.10.3.4)
+
+The hard sentence is §6.10.3.4p2:
+
+> If the name of the macro being replaced is found during this scan of the
+> replacement list (not including the rest of the source file's preprocessing
+> tokens), it is not replaced. Furthermore, if any nested replacements
+> encounter the name of the macro being replaced, it is not replaced.
+
+It speaks of a place in the text: where the replacement list ends and the rest
+of the file begins. So the text of the specification has marks for these
+places. `stop M` is where the replacement of `M` ends. `M` is being replaced
+at a place if a `stop M` lies ahead. Nested replacements need no words of
+their own, as their marks lie inside.
+
+```lean
+inductive Elt | tok (t : PTok) (fixed : Bool) | stop (m : String)
+
+/-- `Repl Γ A ts out`: `ts`, completely macro-replaced with the macros `Γ`, is
+`out`. `A` are the macros being replaced around `ts`. -/
+inductive Repl (Γ : Macros) : List String → List Elt → List PTok → Prop
+  | nil   : Repl Γ A [] []
+  | stop  : Repl Γ A ts out → Repl Γ A (.stop m :: ts) out
+  -- no macro name, or one that is no longer available (p2, last sentence)
+  | keep  : ¬ Available Γ t fixed → Repl Γ A ts out →
+      Repl Γ A (.tok t fixed :: ts) (t :: out)
+  -- the name of a macro that is being replaced (p2): it stays, for good
+  | self  : Γ t = some m → t ∈ A ++ stops ts → Repl Γ A ts out →
+      Repl Γ A (.tok t false :: ts) (t.fix :: out)
+  -- the name of a function-like macro without a `(` (§6.10.3p10)
+  | alone : Γ t = some (.fn ..) → ¬ StartsParen ts → Repl Γ A ts out →
+      Repl Γ A (.tok t false :: ts) (t :: out)
+  -- an object-like macro (§6.10.3p9): its list, then the rest
+  | obj   : Γ t = some (.obj body) → t ∉ A ++ stops ts → Subst Γ … body r →
+      Repl Γ A (r ++ .stop t :: ts) out → Repl Γ A (.tok t false :: ts) out
+  -- a function-like one (§6.10.3p10, §6.10.3.1 to §6.10.3.4)
+  | call  : Γ t = some (.fn ps va body) → t ∉ A ++ stops ts →
+      Invokes ts args after crossed → … → Subst Γ … body args r →
+      Repl Γ A (r ++ .stop t :: kept ++ after) out →
+      Repl Γ A (.tok t false :: ts) out
+```
+
+* `Invokes ts args after crossed` says that `ts` is `(`, the arguments with
+  commas between them, `)` and `after`; each argument has balanced parentheses
+  and no comma outside them. It is a statement about a split of the text and
+  not a loop. `crossed` are the marks before the `)`.
+* `Subst` replaces the parameters. One that stands alone gets the argument
+  after `Repl` of the argument alone ("as if they formed the rest of the
+  preprocessing file", §6.10.3.1p1). One next to `##` gets the argument as it
+  is, or a placemarker; one after `#` the string. An argument for which there
+  is no lone parameter is not replaced at all, so what is wrong in it is no
+  error.
+* `Pastes` joins the operands of `##`.
+
+This is not the algorithm of Prosser (X3J11/86-196, 1986), which the committee
+turned into the text of the standard and which gives each token a hide set.
+The two differ once an argument has been replaced completely. By the text,
+the replacements in it are over. By the hide sets, their names stay hidden in
+what comes out of it. gcc and clang do what the text says. safecc used hide
+sets until this note was written, and gave another result for macros that
+recur by delaying a name; see the last section. That is a reason to write the
+specification from the text.
+
+### Conditionals, files and lines
+
+`Parses` turns the lines of a file into the tree of §6.10p1, and `Exec` gives
+the tree a meaning, with one rule for each kind of part:
+
+```lean
+/-- `Exec st parts st' out`: from the state `st` (the macros, the presumed
+name and line), the parts give the tokens `out` and the state `st'`. -/
+inductive Exec : State → List Part → State → List PTok → Prop
+```
+
+* *Text lines* that follow one another are replaced as one text, since the
+  arguments of an invocation may go over lines (§6.10.3p10). A directive ends
+  that text: the token after the last one is then the `#` of the directive,
+  and no `(`. gcc and clang see it so too, also for a `(` at the start of an
+  included file.
+* *If-sections.* The rule names the group that is taken: the conditions of
+  those before it are 0, its own is not. Nothing is asked of the conditions
+  after it: C17 says that they are "processed as if they were in a group that
+  is skipped" (§6.10.1p6, new since C11).
+* *`#include`.* The files are a function from paths to texts. The built-in
+  headers are the function that the compiler uses (`builtinHeader`): what they
+  contain is the implementation's choice (§6.10.2p2, §7), and a mistake there
+  is one in the library, not in phase 4.
+* *Line numbers.* §6.10.4p2 counts the new-lines read "in translation phase 1
+  while processing the source file to the current token". Phase 2 removes
+  some of them. So phases 1 and 2 are stated on characters that carry the
+  number of their line, and a token has the number of its first character.
+
+### `#if` expressions
+
+`IfVal` is a big-step relation on the derivation trees of `Grammar.lean` for
+`constant-expression`, with a value and its type (`intmax_t` or
+`uintmax_t`). An operand that is not evaluated has no premise about its
+value, only about its type. An operation without a defined result has no rule.
+
+## What the standard leaves open
+
+| Clause | What is open | In the specification |
+|---|---|---|
+| §6.10.3.4p4 | whether an invocation whose arguments reach over the end of a replacement is nested in it | `Choices.nested`: the rule `call` keeps the marks in `crossed` that it chooses. safecc keeps none |
+| §6.10.3.2p2, §6.10.3.3p3 | the order of `#` and `##` | `Choices.paste` and `Choices.hashFirst`. safecc performs `#` first and `##` from the left (see below) |
+| none | the white space around a macro that is replaced, which `#` can show | the textual reading: it stays. The standard does not say this; gcc does so, clang not always |
+| §6.10.8.1 | the line of `__LINE__` in an invocation over several lines | `Choices.line`; safecc: that of the name. gcc and clang differ |
+| §6.10.4p5, footnote 177 | the line number after `#line __LINE__`, which has two possible values | the line of the `__LINE__` itself |
+| §6.10.2p3 | where a file is searched for | next to the file with the directive; then the built-in headers |
+| §6.10.8.1 | the date and time if they are not available | fixed ones |
+| §6.10.1p4 | whether a character constant has the value it has in the program | it has |
+
+*The order of `##`.* With `1 ## e ## +`, joining from the left gives `1e` and
+`1e+`; from the right, `e+` is no token and the behaviour is undefined. A
+program with such a macro depends on an unspecified order. Two ways:
+
+1. every order must give a token (each run of neighbouring operands is one).
+   This is what the surface semantics does with unsequenced side effects. The
+   function then has to reject such a macro; it takes it today, as gcc and
+   clang do;
+2. some order must. The function stays as it is, and the theorem says that
+   the program is one of those that the standard allows.
+
+Decided: neither. An implementation may choose the order, and gcc, clang and
+safecc take it from the left. So the order is one of the choices of `χ`, and the
+theorem is about the order from the left. A program that needs it has no meaning
+with another conforming translator; the header of `Spec.lean` and the paper say
+so. `safecc_tests/Macros.lean` proves both halves for the example.
+
+## What is undefined
+
+A relation says so by having no rule. The function must then not succeed, or
+the proof fails. This is where proof helps most: a silent acceptance is what
+tests find last. The cases:
+
+| Clause | Case | Today |
+|---|---|---|
+| §5.1.1.2p1(4) | `##` forms a universal character name | rejected (new) |
+| §6.4p3 | an unmatched `'` or `"`, also in a skipped group | rejected by phase 3 |
+| §6.10.1p4 | `defined` made by replacement, or in another form | rejected |
+| §6.10.3p11 | a directive in the arguments | rejected |
+| §6.10.3.2p2, §6.10.3.3p3 | `#` or `##` gives no token | rejected |
+| §6.10.4p3 | a line number of 0 or above 2147483647 | rejected (new) |
+| §6.10.8p2 | a predefined name, or `defined`, is defined or undefined | rejected (all names: new) |
+| §6.10p9 | a non-directive is executed | rejected |
+
+Constraint violations are treated the same way.
+
+## The theorems
+
+**Soundness**, which is the one that counts:
+
+```lean
+theorem preprocess_sound (h : preprocess t files path src = .ok out) :
+    Phase4 t files path src out
+```
+
+It says nothing about a file that the function rejects. That it accepts what
+it should stays a matter of tests, as for the parser.
+
+**Uniqueness up to the choices.** A relation that is too loose makes soundness
+worthless, and a proof does not show it. So the open choices are a parameter:
+`Phase4 χ`, where `χ` answers each question of the table above. For a given
+`χ` the output is unique:
+
+```lean
+theorem Phase4.unique (h1 : Phase4 χ t files path src o1)
+    (h2 : Phase4 χ t files path src o2) : o1 = o2
+```
+
+With that, the examples of the standard are tests of the specification in
+both directions. `example : Phase4 … out` follows from soundness and a
+computation, and that nothing else is related follows from uniqueness. For
+f(2)(9) of §6.10.3.4p4 the two results are proved for two `χ`.
+
+Without a condition on `χ`, uniqueness is false, by design. For replacement it
+is proved (`repl_unique`): the rules of `Repl` exclude each other, and an
+invocation splits a text in one way. It does not find every premise that is
+missing. A rule that gives a meaning to an undefined program still gives only
+one. The premises of that kind have goals of their own, that a program has no
+result: the wrong number of arguments, no `)`, `##` that gives no token or a
+universal character name, `#` that gives no string literal.
+
+**Not proposed now:** that replacement ends. It does, I believe: inside a
+replacement fewer macros are available, and an invocation that reaches over an
+end uses up a `)` of the text after it. For the hide sets this was open for
+macros that take macro names as arguments (Chataing, Dolan, Scherer and
+Yallop, POPL 2024, section 7). The function runs on fuel, and says so when it
+has none left, so soundness does not need it.
+
+## From the text to the executable
+
+`runSource_exit` stays as it is. A new theorem starts earlier:
+
+```lean
+def runFile (t) (files : String → Option String) (path src : String) (ly …) :=
+  parseFile t files path src >>= fun tu => runSource t path tu ly fuel d fpFuel
+
+theorem runFile_exit (ht : t ∈ Target.all)
+    (h : runFile t files path src ly fuel d fpFuel = .ok (o, v, m')) … :
+    (∃ pts ts tu, Phase4 t files path src pts ∧ tokens t.dataModel pts = .ok ts ∧
+      Derives .translationUnit ts tu ∧ runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) ∧
+    -- and the conclusion of runSource_exit, word for word
+```
+
+The first half says which program the second is about. No statement gets
+weaker: the old theorem is a part of the proof of the new one.
+
+Two things need care.
+
+* *Files.* The driver reads files in `IO`, and `preprocess` runs in any monad
+  for that. The theorem is about a pure function. I propose to make the
+  function pure: it takes the files read so far, and gives the tokens, an
+  error, or the path of the next file it needs. The driver calls it again with
+  that file. Then the function that runs is the one that is proved.
+* *Phases 5 to 7.* `tokens` is its own specification: a table of keywords and
+  the reading of constants. The derivation does not say which identifiers are
+  typedef names; `parse_sound` leaves that to the parser. Both are smaller
+  gaps than phase 4, and stay on the list.
+
+## What a wrong specification could hide
+
+* *A misreading that the function shares*, since the same authors write both.
+  Three of the faults below were of this kind: the white space, the arguments
+  that are not replaced, the hide sets. Against it: the table of clauses
+  above, the examples of §6.10.3.5 as theorems, and the comparison with gcc and
+  clang, which stays.
+* *A premise too many.* If a rule asks for more than the standard, the function
+  must reject more, or the proof fails; it cannot be hidden, but valid
+  programs may be lost. Tests see it.
+* *A premise too few* makes the specification loose. Uniqueness finds most of
+  it: with two rules for one text, it is false.
+* *The headers and the predefined names* are taken from the function. A wrong
+  `INT_MAX` is a fault that `Phase4` allows. The unit tests compare the headers
+  with the data model.
+* *The texts themselves*: that `files` is what the disk holds, and that
+  characters are what an editor shows (phase 1 is implementation-defined).
+
+As for the other parts of the specification, mutants should be planted in it
+once it is there (`scripts/check-mutants.sh`, kind `spec`).
+
+## Order of work and size
+
+| Step | What | Lines, about |
+|---|---|---|
+| 1 | the specification, with the examples of the standard as goals | 450 |
+| 2 | `Invokes`, `Subst`, `Pastes`, `Spells`: soundness | 500 |
+| 3 | `Repl`: soundness of `expand` | 600 |
+| 4 | `#if`: the parser against the grammar, the evaluator against `IfVal` | 600 |
+| 5 | lines: phases 1 and 2 with line numbers, `Lexes` on them | 300 |
+| 6 | `Parses` and `Exec` against the work list of `run`, with `#include` | 800 |
+| 7 | the pure driver, `runFile` and `runFile_exit` | 200 |
+| 8 | uniqueness | 500 |
+
+Done: 1, 2, 3 and the part of 8 that is about replacement, in 400 lines of
+specification (half of them comments) and 2,600 of proofs. Next: 4 and 5, which
+do not depend on each other. After step 6 the claim about phase 4 can be made.
+The function changes little: it already has the marks, and step 7 takes it out
+of the monad.
+
+## What the specification found
+
+Two faults that no test had shown, both on 2026-12-25 before any proof:
+
+| Clause | Fault |
+|---|---|
+| §6.10.3.2p2 | an argument kept the white space before its first token if the end of a replacement stood before that: `"[ a]"` for `"[a]"`. In the text of the specification the two are neighbours, and one asks which goes first |
+| §6.4p1, p3 | the rules `Lexes` for phase 3 were too loose: they let a name be classed as any other character, and an unmatched quote be a token. The function was right |
+
+## What the testing found (2026-12-25)
+
+Compared with gcc 14 and clang on some 240 small texts, the examples of the
+standard, and random texts (`tests/Random/gen_macros.py`, now a part of
+`scripts/difftest-random.sh`). These were wrong and are fixed, each with a
+test:
+
+| Clause | Fault |
+|---|---|
+| §6.10.3.4p2 | a name stayed hidden after its replacement was over (above): macros that recur by delaying a name gave other tokens |
+| §6.10.3.1p1 | every argument was replaced, also one that is only stringized, pasted or not used; valid texts were rejected |
+| §6.10.3.2p2 | white space was lost where a macro is replaced by nothing, and `#` showed it |
+| §6.10.4p3 | `#line 010` was 8; `0x10`, `10u`, 0 and too large numbers were taken; the count was off after a directive over several lines |
+| §6.10.4p4 | the file name was escaped twice in `__FILE__` |
+| §6.10.2p3 | after `#line` with a name, files were searched for next to that name |
+| §6.10.3p5 | `__VA_ARGS__` outside a variadic macro was taken |
+| §6.10.1 | tokens after `#else` and `#endif` were taken when the group before was skipped |
+| §6.6p3 | a comma operator in an operand that is not evaluated was rejected |
+| §6.4.4.4p11 | `u` and `U` character constants were signed in `#if`, `L'\xffffffff'` was positive |
+| §6.10.8p2 | the names of §6.10.8.2 and §6.10.8.3 could be defined and undefined |
+| §5.1.1.2p1(4) | `##` could form a universal character name |
+
+The first, the third and the line numbers changed what a program means without
+a word. No executable of the test programs changes.
+
+Left as they are: an unmatched `'` in a skipped group, as in `don't`, is
+undefined (§6.4p3) and rejected, though compilers take it; `$` in identifiers
+is not accepted; `#pragma` is ignored.

@@ -571,10 +571,10 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
 
 /-- The elaborator on a compound assignment, `++` or `--` of a volatile
 object of integer type through an lvalue without effects. -/
-theorem assignOpEV_vol {step : LvWay} {place : Bool} {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s' : Elab.St} {lk kr : IntKind}
+theorem assignOpEV_vol {step : LvWay} {bway : LvWay} {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s' : Elab.St} {lk kr : IntKind}
     (tl : l.t = .int lk) (tr : r.t = .int kr) (hb : l.bits = none) (hv : l.volatile = true)
     (hf : effectFree l.e = true) (hp : (post && lk == .bool) = false)
-    (he : assignOpEV aop post l r step place s = .ok (v, s')) :
+    (he : assignOpEV aop post l r step bway s = .ok (v, s')) :
     volatileOnce aop post lk l r (!((match r.src with
       | some e => quietE e
       | none => true) && effectFree r.e)) s = .ok (v, s') := by
@@ -596,7 +596,7 @@ theorem assignOpEV_vol {step : LvWay} {place : Bool} {aop : DataModel.ArithOp} {
 /-- The elaborator on a store to a volatile object of integer type
 (§6.5.16.1p2, §6.7.3p7). -/
 theorem assignEV_vol {l : EV} {x : Expr} {k : IntKind} {v : EV} {s s' : Elab.St} (tl : l.t = .int k)
-    (hb : l.bits = none) (hv : l.volatile = true) {place : Bool} (he : assignEV l x place s = .ok (v, s')) :
+    (hb : l.bits = none) (hv : l.volatile = true) {bway : LvWay} (he : assignEV l x bway s = .ok (v, s')) :
     v = { e := .vstore k l.e x, t := .int k } ∧ s' = s := by
   unfold assignEV at he
   simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure,
@@ -679,7 +679,7 @@ theorem elab_volInc (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.int k) ⟨a, true⟩))
     (hpu : pureE l = true) (hvl : volIn dm σ l = some false) (hkb : post = true → k ≠ .bool)
     (h1 : elabExpr n l s = .ok (l1, s1))
-    {way : LvWay} {place : Bool} (he : assignOpEV (if dec then .sub else .add) post l1 { e := .intConst .int 1, t := tInt } way place s1 = .ok (v, s')) :
+    {way : LvWay} {bway : LvWay} (he : assignOpEV (if dec then .sub else .add) post l1 { e := .intConst .int 1, t := tInt } way bway s1 = .ok (v, s')) :
     PKeeps s s' ∧ v = { e := v.e, t := .int k } ∧
       QR dm ctx env v.e (.int k) (qvupd dm σ none k (if dec then .sub else .add) .int post (fun m => qrun dm σ m l)
         fun m => .ok (.int 1, m, {})) := by

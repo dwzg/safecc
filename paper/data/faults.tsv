@@ -24,3 +24,8 @@ a9846b2	unknown	1 ? 0 : z was taken for a null pointer constant
 6754867	unknown	static int a[]; in a block was completed to one element
 214cea5	unknown	struct x; was accepted where x is an enumeration or a union
 28aa17c	compare	the bytes of an assigned bit-field could go to different structures
+bc69051	compare	macros that recur by delaying a name gave other tokens, as names stayed hidden after their replacement
+bc69051	compare	white space around a macro replaced by nothing was lost, which # shows
+bc69051	compare	#line read a number with a leading 0 as octal, and miscounted after a directive over several lines
+fe6ad09	compare	restrict on a pointer to a function, and two parameters of a prototype with one name, were accepted
+d995b75	planning	the right operand of a compound assignment was lost if the lvalue has x++ on a floating object

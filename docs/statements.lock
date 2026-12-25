@@ -382,6 +382,34 @@ type:
         safecc.Front.Derives (safecc.Front.Sym.n safecc.Front.NT.translationUnit)
           (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree
 
+## safecc.Front.PP.expandAll_sound
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 51154d117f3b9151b71eb9f0a84e62e52a47517e9bfb97e7bd2c290262965802
+type:
+    ∀ {env : safecc.Front.Env} {n : Nat} {ts out : List safecc.Front.Tok},
+      Eq (safecc.Front.expandAll env n ts) (Except.ok out) →
+        Exists fun (O : safecc.Front.PP.Text) =>
+          Exists fun (e : Bool) =>
+            And
+              (safecc.Front.PP.Repl safecc.Front.PP.Choices.safecc (safecc.Front.PP.ctx env) List.nil
+                (safecc.Front.PP.text ts) O)
+              (And (Eq (safecc.Front.PP.flag Bool.false O) { fst := List.map safecc.Front.PP.ft out, snd := e })
+                (∀ (O' : safecc.Front.PP.Text),
+                  safecc.Front.PP.Repl safecc.Front.PP.Choices.safecc (safecc.Front.PP.ctx env) List.nil
+                      (safecc.Front.PP.text ts) O' →
+                    Eq O' O))
+
+## safecc.Front.PP.repl_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: c61554b87bf97b2c6c81262d3f95f8ae27812a4218291a89e85aa315456eefb2
+type:
+    ∀ {χ : safecc.Front.PP.Choices} {Γ : safecc.Front.PP.Ctx} {A : List String} {ts o o' : safecc.Front.PP.Text},
+      safecc.Front.PP.Repl χ Γ A ts o → safecc.Front.PP.Repl χ Γ A ts o' → Eq o o'
+
 ## safecc.Front.Sem.evalR_sound
 kind: theorem
 universes: []
@@ -5814,7 +5842,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 9b7096976fb17b338ce7733f2a2083eab03d85b8ca5070222ea03df86d0f16b6
-body-digest: f935b24c9bd059f569fcfbe53fc825c378673512de1e0f29b227584893f7f11e
+body-digest: 3480112f70786191c3199238501de99c4a5a376ebc29a9516e5ae2f6b4c62e4d
 body-aux: safecc.Front.Sem.linitC.match_1
 type:
     safecc.C.DataModel →
@@ -5846,7 +5874,7 @@ body:
                     safecc.Front.Sem.lplaced dm o.σ.tags sz al z.snd.fst z.snd.snd)).and
               (ls.all fun (l : safecc.Front.Sem.LLeaf) =>
                 l.pk.isSome.or
-                  ((l.bf.isNone.and (safecc.Front.Sem.lplaced dm o.σ.tags sz al l.ty l.path)).and
+                  ((safecc.Front.Sem.lleafIn dm o.σ.tags sz al l).and
                     (l.cv.isSome.or (safecc.Front.Sem.lcinit dm ptrs tab o.σ l.ty l.e).isSome))))
           (fun (val : Prod Nat Nat) => Bool.true) fun (x : Option (List safecc.Front.Sem.LLeaf)) => Bool.false
 
@@ -5870,7 +5898,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 568e6d056ad89d61cefaa6bf42d56bb1886cbcc9f2ab9836f101164e7150691b
-body-digest: 67724cebe58fe2a52151afe766eee867862befaa18d36108e9752ce45dc68a66
+body-digest: 5b50bc9eb40ca2d144ca78e0a99436a9651a0c0e6ecdd03e6bf7cb9fc0bcae6c
 body-aux: safecc.Front.Sem.lstatItem.match_1
 type:
     safecc.C.DataModel → safecc.Front.Sem.PEnv → safecc.Front.Ast.Decl → Option safecc.Front.Sem.PEnv
@@ -5893,7 +5921,7 @@ body:
                 (Eq
                   ((((safecc.Front.Sem.ldeclOk dm σ1 x (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)).and
                             (Option.all
-                              (safecc.Front.Sem.linitIOk dm (σ1.nextStat.bind x (safecc.Front.Sem.PDen.obj t c p))
+                              (safecc.Front.Sem.linitSOk dm (σ1.nextStat.bind x (safecc.Front.Sem.PDen.obj t c p))
                                 (safecc.Front.Sem.ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i))
                               i)).and
                         (Option.all

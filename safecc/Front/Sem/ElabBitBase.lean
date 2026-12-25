@@ -28,13 +28,33 @@ theorem qbind_ok' {α β : Type} {x : Except Err α} {f : α → Except Err β} 
 
 /-- The type of the value of a bit-field of the fragment, as the
 elaborator gives it and as the surface semantics does (§6.3.1.1p2). -/
-theorem bitKind_bfKind (hs : Sane dm) {k : IntKind} (hk : bfType k = true) {w : Nat}
-    (_hw0 : 0 < w) (hwk : w ≤ dm.width k) :
+theorem bitKind_bfKind (hs : Sane dm) {k : IntKind} {w : Nat} (hwk : w ≤ dm.width k) :
     bitKind dm k w = bfKind dm k w := by
-  unfold bfKind
-  rcases bfType_kind hs hk hwk with ⟨h1, -, h2⟩ | ⟨h1, h2⟩
-  · simp [h1, h2]
-  · rw [h2]; split <;> simp_all
+  have hsp := (bitKind_spec hs hwk).2.2
+  -- a type of a rank up to that of `int`
+  have small : (bitKind dm k w = .int ∨ (bitKind dm k w = .uint ∧ ¬ w < dm.width .int)) →
+      bitKind dm k w = if !dm.isSigned k && !decide (w < dm.width .int) then .uint else .int := by
+    rintro (e | ⟨e, hlt⟩) <;> rw [e] at hsp ⊢
+    · rcases hsp with ⟨h, -⟩ | ⟨h, ⟨-, h2⟩ | ⟨h2, -⟩⟩
+      · simp [h]
+      · simp [h, h2]
+      · cases h2
+    · rcases hsp with ⟨-, h2, -⟩ | ⟨h, -⟩
+      · cases h2
+      · simp [h, hlt]
+  have hpr : dm.promote k = .int ∨ dm.promote k = .uint →
+      (bitKind dm k w = .int ∨ (bitKind dm k w = .uint ∧ ¬ w < dm.width .int)) := by
+    rintro (h | h)
+    · exact .inl (by simp [bitKind, h])
+    · by_cases hlt : w < dm.width .int
+      · exact .inl (by simp [bitKind, h, hlt])
+      · exact .inr ⟨by simp [bitKind, h, hlt], hlt⟩
+  cases k with
+  | long | ulong | llong | ullong => simp [bitKind, bfKind, DataModel.promote, IntKind.rank]
+  | _ =>
+    refine small (hpr ?_)
+    simp only [DataModel.promote, IntKind.rank, Nat.lt_irrefl, Nat.reduceLT, ↓reduceIte] <;>
+      (try split) <;> simp
 
 /-- What `bfOf` gives: the one bit-field of the elaborator's of the name,
 held by a member of the core type, and the bounds of the fragment. -/
@@ -44,8 +64,8 @@ theorem bfOf_some {k : CompositeKind} {tag f : String} {b : BitF}
       ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) = [bf] ∧
       memberOffset? σ.tags k tag bf.run = some (b.off, t) ∧ isRunMember bf.run = true ∧
       b.bit = bf.bit ∧ b.width = bf.width ∧ b.kind = bf.kind ∧
-      bfType b.kind = true ∧ 0 < b.width ∧ b.width ≤ dm.width b.kind ∧
-      b.bit % 8 + b.width ≤ dm.width .uint ∧
+      0 < b.width ∧ b.width ≤ dm.width b.kind ∧
+      b.bit % 8 + b.width ≤ dm.width .ullong ∧
       ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm) := by
   unfold bfOf at h
   split at h
@@ -60,8 +80,8 @@ theorem bfOf_some {k : CompositeKind} {tag f : String} {b : BitF}
       · rename_i hc
         cases h
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-        obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := hc
-        exact ⟨bf, t, hf, hl, hr, h1, rfl, rfl, rfl, h2, h3, h4, h5, h6⟩
+        obtain ⟨⟨⟨⟨h1, h3⟩, h4⟩, h5⟩, h6⟩ := hc
+        exact ⟨bf, t, hf, hl, hr, h1, rfl, rfl, rfl, h3, h4, h5, h6⟩
       · cases h
     · cases h
   · cases h
@@ -229,7 +249,7 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       obtain ⟨rfl, rfl⟩ := hbase
       rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
       · split at h
-        · split at h <;> cases h
+        · (repeat' split at h) <;> cases h
         · cases h
       simp only [bfTy, (ih.1 hq), hm]
       split at h
@@ -292,7 +312,7 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     have hte := (bfTy_qty e hb).1 hq
     rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
     · split at h
-      · split at h <;> cases h
+      · (repeat' split at h) <;> cases h
       · cases h
     simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Bool.and_eq_true] at h
     obtain ⟨⟨ho, hvt⟩, rfl, rfl⟩ := h
@@ -316,10 +336,11 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     simp [bfBase] at hb
 
 /-- The lvalue the elaborator gives for the bit-field `b` of the
-structure or union `v` of type `k tag`, held by its member `rn`. -/
-def bitEV (v : EV) (k : CompositeKind) (tag rn : String) (c : Bool) (b : BitF) : EV :=
+structure or union `v` of type `k tag`, held by its member `rn`; `o` is the
+expression of `v`, if it has side effects by its form. -/
+def bitEV (v : EV) (k : CompositeKind) (tag rn : String) (c : Bool) (b : BitF) (o : Option Ast.Expr := none) : EV :=
   { e := .member v.e k tag rn, t := .int b.kind, lv := true, const := v.const || c,
-    volatile := v.volatile, temp := v.temp, bits := some (b.bit, b.width) }
+    volatile := v.volatile, temp := v.temp, bits := some (b.bit, b.width), src := o }
 
 /-- The elaborator on `E.f` and `E->f` where `f` is a bit-field of the
 fragment (`bfOf`): the member of the core type that holds it, with its
@@ -406,6 +427,21 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
       e1, e2, e3, bitEV]
 
+/-- What the elaborator selects for a bit-field of the structure or union that `e`
+gives: marked, if `e` has side effects by its form (`Elab.markSrc`). -/
+theorem selectMarked_bits {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
+    {x : EV × Elab.St} (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hb : bfOf dm σ k tag f = some b)
+    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) :
+    ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
+      x = (bitEV v k tag rn (σ.cq k tag f).const b (if pureE e then none else some e), s) := by
+  obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits ha hv hb
+  refine ⟨rn, tr, hr, ?_⟩
+  obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
+  rw [hsel] at h1
+  cases h1
+  cases h
+  cases hp : pureE e <;> simp [markSrc, bitEV, hp]
+
 /-- The elaborator's lvalue for the base of a bit-field of the fragment
 (`bfBase`): an object, or a member of one, which may be evaluated more
 than once (`Elab.simpleLv`). -/
@@ -470,7 +506,7 @@ theorem elab_simple (hs : PSane dm) (hc : ctx.dm = dm) :
             have ha1 := ha.keep k1
             dsimp only at he
             simp only [l1, t1, StateT.pure, pure, Except.pure] at he
-            obtain ⟨ce1, hch, hx⟩ := selectMember_agree ha1 t1 hm he
+            obtain ⟨ce1, hch, hx⟩ := selectMarked_agree ha1 t1 hm he
             cases hx
             simp only [Bool.false_eq_true, ↓reduceIte] at h1
             rw [hch.simpleLv]
@@ -518,13 +554,13 @@ theorem bfAsg_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) : bfAsg dm σ' = bfA
 effects designates. -/
 theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {vl : Option Bool} {b : BitF}
     (h : bfLhs dm σ e arrow f c vl = some b) :
-    ∃ ce k tag q, c = some ce ∧ pureE e = true ∧ vl = some false ∧
+    ∃ ce k tag q, c = some ce ∧ (pureE e = true → vl = some false) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b := by
   unfold bfLhs at h
   split at h
   · rename_i hp
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hp
     split at h
     · rename_i k tag q hb
       split at h
@@ -532,14 +568,14 @@ theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {v
       rename_i hq
       simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hq
       obtain ⟨ce, rfl, hb⟩ := Option.bind_eq_some_iff.1 hb
-      exact ⟨ce, k, tag, q, rfl, hp.1, hp.2, hb, by simp [hq], hq.1.2, h⟩
+      exact ⟨ce, k, tag, q, rfl, fun hpe => hp.resolve_left (by simp [hpe]), hb, by simp [hq], hq.1.2, h⟩
     · cases h
   · cases h
 
 /-- What `bfL` gives. -/
 theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
-    ∃ e arrow f ce k tag q, l = .member e arrow f ∧ qty dm σ e = some ce ∧ pureE e = true ∧
-      volIn dm σ e = some false ∧
+    ∃ e arrow f ce k tag q, l = .member e arrow f ∧ qty dm σ e = some ce ∧
+      (pureE e = true → volIn dm σ e = some false) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b ∧ (bfBase l = true ∨ (placePtr σ).isSome = true) := by
   cases l with
@@ -547,8 +583,8 @@ theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
     simp only [bfL] at h
     split at h
     · rename_i hp
-      obtain ⟨ce, k, tag, q, h1, h2, h3, h4, h5, h6, h7⟩ := bfLhs_some h
-      exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h2, h3, h4, h5, h6, h7, by simpa using hp⟩
+      obtain ⟨ce, k, tag, q, h1, h2, h4, h5, h6, h7⟩ := bfLhs_some h
+      exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h2, h4, h5, h6, h7, by simpa using hp⟩
     · cases h
   | _ => simp [bfL] at h
 
@@ -703,21 +739,20 @@ def bfByteRhs (dm : DataModel) (lv us : Expr) (bit w i : Nat) : Expr :=
   let lo := max (bit % 8) (8 * i) - 8 * i
   let hi := min (bit % 8 + w) (8 * i + 8) - 8 * i
   let lv' := elemLv dm (.int .uchar) lv (bit / 8 + i)
-  let piece : Expr := if i == 0 then us else .binop .shr .uint us (.intConst .int (8 * i))
-  let uc (e : Expr) : Expr := .cast (.int .uint) (.int .uchar) e
+  let piece : Expr := if i == 0 then us else .binop .shr (bitWork dm bit w) us (.intConst .int (8 * i))
+  let uc (e : Expr) : Expr := .cast (.int (bitWork dm bit w)) (.int .uchar) e
   if lo == 0 && hi == 8 then uc piece
   else
     let mask : Int := 2 ^ hi - 2 ^ lo
-    let keep : Expr := .binop .band .uint
-      (.cast (.int .uchar) (.int .uint) (.load (.int .uchar) lv')) (.intConst .uint (255 - mask))
-    uc (.binop .bor .uint keep (.binop .band .uint piece (.intConst .uint mask)))
+    let keep : Expr := .binop .band (bitWork dm bit w)
+      (.cast (.int .uchar) (.int (bitWork dm bit w)) (.load (.int .uchar) lv')) (.intConst (bitWork dm bit w) (255 - mask))
+    uc (.binop .bor (bitWork dm bit w) keep (.binop .band (bitWork dm bit w) piece (.intConst (bitWork dm bit w) mask)))
 
-theorem bitStores_eq {lv us : Expr} {bit w : Nat} (hsw : bit % 8 + w ≤ dm.width .uint) :
+theorem bitStores_eq {lv us : Expr} {bit w : Nat} :
     bitStores dm (fun i => elemLv dm (.int .uchar) lv i) bit w us =
       (List.range (bfCount bit w)).map fun i =>
         .assign (.int .uchar) (elemLv dm (.int .uchar) lv (bit / 8 + i)) (bfByteRhs dm lv us bit w i) := by
-  have hwk : bitWork dm bit w = .uint := by simp [bitWork, hsw]
-  simp only [bitStores, hwk, bfByteRhs, bfCount]
+  simp only [bitStores, bfByteRhs, bfCount]
   congr 1
   funext i
   split <;> rfl
@@ -778,9 +813,10 @@ theorem Small.storeW {m m' : Mem} {k : IntKind} {p : Pointer} {z : Int} (hm : Sm
 stores it, in a memory where the bits `us` are `R`. -/
 theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     {RL : Mem → Except UB SV} (hl : LEv dm ctx env lv RL) {us : Expr} {R : Mem → Except UB Int}
-    (hus : REv dm ctx env us (.int .uint) (fun m => (R m).map .int))
-    (hR : ∀ m U, R m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width .uint) {bit w i : Nat}
-    (hi : i < bfCount bit w) (hsw : bit % 8 + w ≤ dm.width .uint)
+    {bit w i : Nat}
+    (hus : REv dm ctx env us (.int (bitWork dm bit w)) (fun m => (R m).map .int))
+    (hR : ∀ m U, R m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width (bitWork dm bit w))
+    (hi : i < bfCount bit w) (hsw : bit % 8 + w ≤ dm.width .ullong)
     (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {M0 M M' : Mem} {U : Int} (hM : Small dm ctx M) (hRM : R M = .ok U)
     (hQM : RL M = .ok (.ptr Q))
@@ -789,11 +825,12 @@ theorem bfByteStep (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     Small dm ctx M' ∧ ∃ N, ∀ f, N ≤ f → ∃ v, evalRv ctx env f
       (.assign (.int .uchar) (elemLv dm (.int .uchar) lv (bit / 8 + i)) (bfByteRhs dm lv us bit w i)) M =
         .ok (v, M') := by
+  obtain ⟨uw, hsw'⟩ := bitWork_work hs hsw
   have hi' : 8 * i < bit % 8 + w := by simp only [bfCount] at hi; omega
   have hji : ((bit / 8 + i : Nat) : Int) ≤ dm.maxValue (pdKind dm) :=
     Int.le_trans (by push_cast; omega) hj
   obtain ⟨N1, hN1⟩ := LEv.elem hc hl hji
-  obtain ⟨N2, hN2⟩ := REv.bitByte hs hc hl hus hR hi' hsw hji
+  obtain ⟨N2, hN2⟩ := REv.bitByte uw hs hc hl hus hR hi' hsw' hji
   simp only [bfStoreBytes, h0] at h1
   obtain ⟨M1, e1, h1⟩ := mbind_ok.1 h1
   cases e1
@@ -885,12 +922,12 @@ def bfScratch (core : Ident) (k : IntKind) : Expr :=
   .cast (.int .ullong) (.int k) (.load (.int .ullong) (.var core))
 
 /-- The bits the elaborator stores (`Elab.bitAssign`), from the scratch
-object: the value converted to `unsigned int`, masked and shifted. -/
+object: the value converted to the kind `bitWork`, masked and shifted. -/
 def bfStored (dm : DataModel) (core : Ident) (bit w : Nat) (k : IntKind) : Expr :=
   let v := bfScratch core k
-  let u : Expr := if k == .uint then v else .cast (.int k) (.int .uint) v
-  let u := if w ≥ dm.width .uint then u else .binop .band .uint u (.intConst .uint (2 ^ w - 1))
-  if bit % 8 == 0 then u else .binop .shl .uint u (.intConst .int (bit % 8 : Nat))
+  let u : Expr := if k == (bitWork dm bit w) then v else .cast (.int k) (.int (bitWork dm bit w)) v
+  let u := if w ≥ dm.width (bitWork dm bit w) then u else .binop .band (bitWork dm bit w) u (.intConst (bitWork dm bit w) (2 ^ w - 1))
+  if bit % 8 == 0 then u else .binop .shl (bitWork dm bit w) u (.intConst .int (bit % 8 : Nat))
 
 /-- The core expression of a simple assignment to the bit-field at bit
 `bit`, of width `w` and declared type `k`, of the bytes of the lvalue
@@ -902,8 +939,8 @@ def bfStoreExpr (dm : DataModel) (lv : Expr) (core : Ident) (ve : Expr) (bit w :
     (((List.range (bfCount bit w)).map fun i =>
       Expr.assign (.int .uchar) (elemLv dm (.int .uchar) lv (bit / 8 + i))
         (bfByteRhs dm lv stored bit w i)).foldr (fun a acc => Expr.comma a acc)
-      (Elab.bitValue dm .uint (if bit % 8 == 0 then stored
-        else .binop .shr .uint stored (.intConst .int (bit % 8 : Nat))) w k))
+      (Elab.bitValue dm (bitWork dm bit w) (if bit % 8 == 0 then stored
+        else .binop .shr (bitWork dm bit w) stored (.intConst .int (bit % 8 : Nat))) w k))
 
 /-- A simple assignment to a bit-field (`Elab.bitAssign`): the core
 stores the value in the scratch object, then the bytes of the bit-field,
@@ -914,8 +951,8 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
     {RL : Mem → Except UB SV} (hl : LEv dm ctx env lv RL)
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
     (hne : Q.prov ≠ ps.prov)
-    {bit w : Nat} {k : IntKind} (hk : bfType k = true) (hw0 : 0 < w) (hwk : w ≤ dm.width k)
-    (hsw : bit % 8 + w ≤ dm.width .uint)
+    {bit w : Nat} {k : IntKind} (hw0 : 0 < w) (hwk : w ≤ dm.width k)
+    (hsw : bit % 8 + w ≤ dm.width .ullong)
     (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {ve : Expr} {m m2 m3 m4 : Mem} {w0 : Value} {x y : Int} (hw : w0.num? = some x) (hm : Small dm ctx m)
     (hm2 : Small dm ctx m2)
@@ -930,6 +967,8 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
     Small dm ctx m4 ∧ Fits dm (.int (bitKind dm k w)) (.int (bfValue dm k w (bfBits w (dm.convert k y)))) ∧
       ∃ N, ∀ f, N ≤ f → evalRv ctx env f (bfStoreExpr dm lv core ve bit w k) m =
         .ok (.int (bitKind dm k w) (bfValue dm k w (bfBits w (dm.convert k y))), m4) := by
+  obtain ⟨uw, hsw'⟩ := bitWork_work hs hsw
+  obtain ⟨us, ub, uc, uW⟩ := workS_bitWork (dm := dm) bit w
   have hm3 : Small dm ctx m3 := hm2.storeW h3
   let X := dm.convert k y
   let U : Int := bfBits w X * 2 ^ (bit % 8)
@@ -955,17 +994,16 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
       simp only [h', Except.map, Except.ok.injEq] at h
       subst h
       exact dm.convert_inRange _ _ (hs.sane.width k)
-  have hsh := REv.bitsShifted hs hc hv0 hr0 hk hw0 hsw
-  have hres := REv.bitStored hs hc hsh hk hw0 hwk hsw
+  have hsh := REv.bitsShifted uw hs hc hv0 hr0 hsw'
+  have hres := REv.bitStored uw us ub uc uW hs hc hsh hw0 hwk hsw'
   let R1 : Mem → Except UB Int := fun m => (R0 m).map fun x => bfBits w x * 2 ^ (bit % 8)
-  have hus : REv dm ctx env (bfStored dm core bit w k) (.int .uint) (fun m => (R1 m).map .int) := by
+  have hus : REv dm ctx env (bfStored dm core bit w k) (.int (bitWork dm bit w)) (fun m => (R1 m).map .int) := by
     refine hsh.mono fun m _ v hv => ?_
     simp only [R1] at hv
     cases h : R0 m with
     | error _ => simp [h, Except.map] at hv
     | ok z => simp only [h, Except.map] at hv ⊢; exact hv
-  have hW := width_uint (dm := dm)
-  have hR1 : ∀ m U, R1 m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width .uint := by
+  have hR1 : ∀ m U, R1 m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width (bitWork dm bit w) := by
     intro m U h
     simp only [R1] at h
     cases h' : R0 m with
@@ -994,8 +1032,8 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
         (((List.range' j d).map fun i =>
           Expr.assign (.int .uchar) (elemLv dm (.int .uchar) lv (bit / 8 + i))
             (bfByteRhs dm lv (bfStored dm core bit w k) bit w i)).foldr (fun a acc => Expr.comma a acc)
-          (Elab.bitValue dm .uint (if bit % 8 == 0 then bfStored dm core bit w k
-            else .binop .shr .uint (bfStored dm core bit w k) (.intConst .int (bit % 8 : Nat))) w k))
+          (Elab.bitValue dm (bitWork dm bit w) (if bit % 8 == 0 then bfStored dm core bit w k
+            else .binop .shr (bitWork dm bit w) (bfStored dm core bit w k) (.intConst .int (bit % 8 : Nat))) w k))
         M = .ok (.int (bitKind dm k w) (bfValue dm k w (bfBits w X)), m4) := by
     intro d
     induction d with
@@ -1049,22 +1087,20 @@ lvalue names an object or a member of one, not volatile, where its own
 object is in scope (`Elab.bitAssign`): the core expression `bfStoreExpr`,
 which keeps the state. -/
 theorem bitAssign_simple {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
+    {o : Option Ast.Expr} {first : Bool}
     {b : BitF} {ve : Expr} {core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm)
     (hfix : fixedLv vb.e = true)
-    (hvol : vb.volatile = false) (hk : bfType b.kind = true)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hvol : vb.volatile = false)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    bitAssign (bitEV vb k tag rn c b) (fun _ => pure ve) false true none none s =
+    bitAssign (bitEV vb k tag rn c b o) (fun _ => pure ve) false true none none first s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core ve b.bit b.width b.kind,
              t := .int (bitKind dm b.kind b.width) }, s) := by
-  have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
-  have hku : (b.kind == .ullong) = false := by
-    cases h : b.kind <;> simp_all [bfType]
   have hcond : fixedLv (.member vb.e k tag rn) = true := by simpa only [fixedLv] using hfix
   unfold bitAssign
-  simp [bitEV, hcond, hvol, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
+  simp [bitEV, hcond, hvol, hd, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq hsw]
+    Except.bind, bfStoreExpr, bfStored, bfScratch, bitStores_eq]
 
 /-! ## Postfix increment and decrement, and frames -/
 
@@ -1158,12 +1194,12 @@ theorem bfStoreBytes_load {q A : Pointer} {bit w U n0 N al : Nat}
 
 
 /-- The bits the elaborator stores (`Elab.bitAssign`) from the value `v`
-of the declared kind `k`: converted to `unsigned int`, masked to the
+of the declared kind `k`: converted to the kind `bitWork`, masked to the
 width and shifted to the first bit of the bit-field in its bytes. -/
 def bfStoredOf (dm : DataModel) (v : Expr) (bit w : Nat) (k : IntKind) : Expr :=
-  let u : Expr := if k == .uint then v else .cast (.int k) (.int .uint) v
-  let u := if w ≥ dm.width .uint then u else .binop .band .uint u (.intConst .uint (2 ^ w - 1))
-  if bit % 8 == 0 then u else .binop .shl .uint u (.intConst .int (bit % 8 : Nat))
+  let u : Expr := if k == (bitWork dm bit w) then v else .cast (.int k) (.int (bitWork dm bit w)) v
+  let u := if w ≥ dm.width (bitWork dm bit w) then u else .binop .band (bitWork dm bit w) u (.intConst (bitWork dm bit w) (2 ^ w - 1))
+  if bit % 8 == 0 then u else .binop .shl (bitWork dm bit w) u (.intConst .int (bit % 8 : Nat))
 
 /-- The stores of the bytes of the bit-field at bit `bit`, of width `w`,
 of the lvalue `lv`, of the bits `us` (`Elab.bitStores`), one after the
@@ -1188,10 +1224,10 @@ def bfPostExpr (dm : DataModel) (lv : Expr) (core : Ident) (b : BitF) (ve : Expr
 them, then `last`. -/
 theorem bfBytes_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     {RL : Mem → Except UB SV} (hl : LEv dm ctx env lv RL) {us last : Expr}
-    {R : Mem → Except UB Int}
-    (hus : REv dm ctx env us (.int .uint) (fun m => (R m).map .int))
-    (hR : ∀ m U, R m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width .uint) {bit w : Nat}
-    (hsw : bit % 8 + w ≤ dm.width .uint)
+    {R : Mem → Except UB Int} {bit w : Nat}
+    (hus : REv dm ctx env us (.int (bitWork dm bit w)) (fun m => (R m).map .int))
+    (hR : ∀ m U, R m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width (bitWork dm bit w))
+    (hsw : bit % 8 + w ≤ dm.width .ullong)
     (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {m3 m4 : Mem} {U : Int} {v : Value}
     (h4 : bfStoreBytes dm Q bit w U.toNat m3 (bfCount bit w) = .ok m4)
@@ -1235,8 +1271,8 @@ read (§6.5.2.4p2), in the memory the surface semantics gives. -/
 theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     {RL : Mem → Except UB SV} (hl : LEv dm ctx env lv RL)
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps)
-    (hne : Q.prov ≠ ps.prov) {b : BitF} (hk : bfType b.kind = true) (hw0 : 0 < b.width)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hne : Q.prov ≠ ps.prov) {b : BitF} (hw0 : 0 < b.width)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {ve : Expr} {G : Except UB Int → Except UB SV}
     (hve : REv dm ctx env ve (.int b.kind) (fun m => G (readInt dm m .ullong ps)))
@@ -1253,6 +1289,7 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
       RL M = .ok (.ptr Q)) :
     Small dm ctx m4 ∧ ∃ N, ∀ f, N ≤ f → evalRv ctx env f (bfPostExpr dm lv core b ve) m =
       .ok (.int (bitKind dm b.kind b.width) (dm.convert (bitKind dm b.kind b.width) y), m4) := by
+  obtain ⟨uw, hsw'⟩ := bitWork_work hs hsw
   have hm3 : Small dm ctx m3 := hm2.storeW h3
   have hm4 := bfStoreBytes_small hm3 h4
   let rk := bitKind dm b.kind b.width
@@ -1284,17 +1321,16 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
         · simp only [Except.map, Except.ok.injEq] at hv; subst hv; rfl
         · cases hv
       · cases hv
-  have hsh := REv.bitsShifted hs hc hve' hRV hk hw0 hsw
+  have hsh := REv.bitsShifted uw hs hc hve' hRV hsw'
   let R1 : Mem → Except UB Int := fun m => (RV m).map fun x => bfBits b.width x * 2 ^ (b.bit % 8)
-  have hus : REv dm ctx env (bfStoredOf dm ve b.bit b.width b.kind) (.int .uint)
+  have hus : REv dm ctx env (bfStoredOf dm ve b.bit b.width b.kind) (.int (bitWork dm b.bit b.width))
       (fun m => (R1 m).map .int) := by
     refine hsh.mono fun m _ v hv => ?_
     simp only [R1] at hv
     cases h : RV m with
     | error _ => simp [h, Except.map] at hv
     | ok z => simp only [h, Except.map] at hv ⊢; exact hv
-  have hW := width_uint (dm := dm)
-  have hR1 : ∀ m U, R1 m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width .uint := by
+  have hR1 : ∀ m U, R1 m = .ok U → 0 ≤ U ∧ U < 2 ^ dm.width (bitWork dm b.bit b.width) := by
     intro m U h
     simp only [R1] at h
     cases h' : RV m with
@@ -1362,11 +1398,6 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
     rw [List.range_eq_range']
     exact hN3 (g + 2) (by omega))
 
-theorem bitKind_ne_ullong {k : IntKind} (hk : bfType k = true) (w : Nat) :
-    (bitKind dm k w == .ullong) = false := by
-  unfold bitKind
-  cases k <;> simp [bfType] at hk <;> split <;> (try split) <;> simp_all
-
 /-- The value before `E++` or `E--` on a bit-field, as the elaborator
 reads it back from the scratch object `core` (`Elab.bitAssign`). -/
 def postCur (dm : DataModel) (core : Ident) (b : BitF) : EV :=
@@ -1389,30 +1420,30 @@ def placeExpr (pl : Option Ident) (lv : Expr) : Option Expr :=
 address is fixed or kept in the object `pl` (`Elab.bitAssign` with `post`):
 the core expression `bfPostExpr`, which keeps the state. -/
 theorem bitAssign_post {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
+    {o : Option Ast.Expr} {first : Bool}
     {b : BitF} {new : EV → Elab.E Expr} {ve : Expr} {core : Ident} {qt : QType} {st : Bool}
     {pl : Option Ident} (hd : s.dm = dm) (hfix : pl = none → fixedLv vb.e = true)
-    (hvol : vb.volatile = false) (hk : bfType b.kind = true)
-    (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
+    (hvol : vb.volatile = false)
+    (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new (postCur dm core b) s = .ok (ve, s)) :
-    bitAssign (bitEV vb k tag rn c b) new true false pl none s =
+    bitAssign (bitEV vb k tag rn c b o) new true false pl none first s =
       .ok ({ e := afterPre (placeExpr pl (.member vb.e k tag rn))
                (bfPostExpr dm (bfVia pl (.member vb.e k tag rn)) core b ve),
              t := .int (bitKind dm b.kind b.width) }, s) := by
-  have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
-  have hrk := bitKind_ne_ullong (dm := dm) hk b.width
   unfold bitAssign
   simp only [postCur] at hnew
   cases pl with
   | none =>
     have hcond : fixedLv (.member vb.e k tag rn) = true := by simpa only [fixedLv] using hfix rfl
-    simp [bitEV, hcond, hvol, hd, hwk, hrk, scratchVar, lookupId, hsc, bind,
+    simp [bitEV, hcond, hvol, hd, scratchVar, lookupId, hsc, bind,
       StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-      Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq hsw, hnew, afterPre, placeExpr, bfVia]
+      Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq, hnew, afterPre, placeExpr, bfVia]
   | some c =>
-    simp [bitEV, hvol, hd, hwk, hrk, scratchVar, lookupId, hsc, bind,
+    cases first <;>
+    simp [bitEV, hvol, hd, scratchVar, lookupId, hsc, bind,
       StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-      Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq hsw, hnew, afterPre, placeExpr, bfVia]
+      Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq, hnew, afterPre, placeExpr, bfVia]
 
 /-! ## Memories that read alike
 

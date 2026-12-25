@@ -404,6 +404,23 @@ the value of an integer constant expression with the identifiers `σ` in
 scope (`iceT`, §6.6p6). -/
 def lsizeT (σ : PEnv) (e : Ast.Expr) : Option Int := (litSize e).or ((iceT dm σ e).map (·.2))
 
+/-- The values of `sizeof` and `_Alignof` of a type name (§6.5.3.4p2, p3)
+with the tags, the typedef names and the types in scope `σ`, where the
+type is complete (`szVal`, §6.5.3.4p1): in the member declarations of a
+structure or union its own type is not (§6.7.2.1p8). -/
+def szTypes (σ : PEnv) : Ast.Expr → Option Nat
+  | .sizeofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags false)
+  | .alignofT tn => (ltyName σ.stags σ.tds tn).bind (szVal dm σ.tags true)
+  | _ => none
+
+/-- The size of an array declarator of a member of the fragment
+(§6.7.6.2p1), with the identifiers `σ` in scope: an integer constant
+(`litSize`), or the value of an integer constant expression (§6.6p6)
+with the enumeration constants, the typedef names and the sizes of the
+types in scope (`szTypes`). -/
+def lsizeM (σ : PEnv) (e : Ast.Expr) : Option Int :=
+  (litSize e).or ((iceValS dm (PEnv.ofEcs σ.ecs) σ.tds (szTypes dm σ) e).map (·.2))
+
 /-- The type of a parameter declared with the type `tc.1` and the
 qualifiers `tc.2` (§6.7.6.3p7), without its own qualifiers, which are not part
 of the type of the function (§6.7.6.3p15; `lqual`): an array type (named by a typedef name,
@@ -1081,8 +1098,7 @@ pointer to a structure or union type not yet complete, §6.7.2.1p3,
 §6.2.5p20); a bit-field of an integer type
 (§6.7.2.1p5: `_Bool`, `int`, `unsigned int`, and the others, which the
 implementation has) whose width is at most that of its type, and
-positive if it has a name (§6.7.2.1p4), of which an expression of the
-fragment designates those of the types `bfType` (`bfOf`); an anonymous structure or
+positive if it has a name (§6.7.2.1p4); an anonymous structure or
 union of a complete type (§6.7.2.1p13); a flexible array member of
 elements of a complete object type of the fragment (§6.7.2.1p18,
 §6.7.6.2p1). None is declared with a weaker alignment than that of its type
@@ -1252,7 +1268,7 @@ def lalign (f : Ast.Spec → Option Nat) : List Ast.Spec → Option (Option Nat 
 /-- The alignment specifiers of a member declaration (`lalign`), with the
 identifiers in scope `σ`. -/
 def PEnv.malign (dm : DataModel) (σ : PEnv) : List Ast.Spec → Option (Option Nat × List Ast.Spec) :=
-  lalign (lalignOf dm (lsize dm σ.ecs) σ.stags σ.tds σ.tags)
+  lalign (lalignOf dm (lsizeM dm σ) σ.stags σ.tds σ.tags)
 
 /-- The specifiers `const`, if `q`. -/
 def constIf (q : Bool) : List Ast.Spec := if q then [.qual "const"] else []
@@ -1381,7 +1397,7 @@ def lfields (dm : DataModel) (blk : Bool) (σ : PEnv) :
             (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
         | none => some (σ, .field ss ds)) with
       | some (σ1, d) =>
-        match lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        match lfield al (lsizeM dm σ1) σ1.stags σ1.tds d with
         | some m =>
           if lmemOk dm σ1.tags m && (!blk || m.inBlock) then
             (lfields dm blk σ1 rest).map fun (r : PEnv × List LMem) => (r.1, m :: r.2)
@@ -1409,7 +1425,7 @@ is completed (`PEnv.defineTag`, §6.7.2.1p8) with the members, each of
 the fragment (`lmember`). -/
 def PEnv.defAgain (dm : DataModel) (σ : PEnv) (k : CompositeKind) (x : String)
     (members : List Ast.StructDecl) : Option PEnv :=
-  match members.mapM (lmember (lsize dm σ.ecs) σ.stags σ.tds), σ.stags x with
+  match members.mapM (lmember (lsizeM dm σ) σ.stags σ.tds), σ.stags x with
   | some ms, some (k', c) => if k' = k then σ.defineTag dm k c ms else none
   | _, _ => none
 
@@ -2145,7 +2161,7 @@ def lfstep (dm : DataModel) (blk : Bool) (σ : PEnv) : Ast.StructDecl → Option
             (σ1, Ast.StructDecl.field (constIf q ++ [Ast.Spec.suRef u (tagOf tag)]) ds)
         | none => some (σ, .field ss ds)) with
       | some (σ1, d) =>
-        match lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        match lfield al (lsizeM dm σ1) σ1.stags σ1.tds d with
         | some m => if lmemOk dm σ1.tags m && (!blk || m.inBlock) then some (σ1, m) else none
         | none => none
       | none => none
@@ -2176,7 +2192,7 @@ theorem lfields_cons_eq (blk : Bool) (σ : PEnv) (d : Ast.StructDecl) (rest : Li
       rw [e]
       split
       · rename_i σ1 d _
-        cases lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        cases lfield al (lsizeM dm σ1) σ1.stags σ1.tds d with
         | none => rfl
         | some m => simp only; split <;> simp
       · rfl
@@ -2197,7 +2213,7 @@ member declaration of the fragment, or one that defines a type
 (`ldefine`) and declares a member of it, as with its name. -/
 theorem lfstep_some {blk : Bool} {σ σ1 : PEnv} {d : Ast.StructDecl} {m : LMem}
     (h : lfstep dm blk σ d = some (σ1, m)) :
-    ∃ d' al specs ss ds, lfield al (lsize dm σ1.ecs) σ1.stags σ1.tds d' = some m ∧
+    ∃ d' al specs ss ds, lfield al (lsizeM dm σ1) σ1.stags σ1.tds d' = some m ∧
       lmemOk dm σ1.tags m = true ∧
       (blk = true → m.inBlock = true) ∧ d = .field specs ds ∧ σ.malign dm specs = some (al, ss) ∧
       ((σ1 = σ ∧ d' = .field ss ds) ∨ ∃ u tag members pre, SuPre pre ∧ ss = pre ++ [.su u tag members] ∧
@@ -2629,12 +2645,21 @@ theorem PEnv.defineTag_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind
     cases TypeEnv.define dm τ.tags _ <;> rfl
   · simp only [h, Bool.false_eq_true, ite_false]; rfl
 
+theorem lsizeM_withTy (dm : DataModel) {σ τ : PEnv} (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) :
+    lsizeM dm (σ.withTy τ) = lsizeM dm τ := by
+  have hz : szTypes dm (σ.withTy τ) = szTypes dm τ := by
+    funext e
+    unfold szTypes
+    simp only [PEnv.withTy_stags, PEnv.withTy_tags, show (σ.withTy τ).tds = τ.tds from ht]
+  funext e
+  unfold lsizeM
+  rw [hz, show (σ.withTy τ).ecs = τ.ecs from he, show (σ.withTy τ).tds = τ.tds from ht]
+
 theorem PEnv.defAgain_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) (x : String)
     (members : List Ast.StructDecl) (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) :
     (σ.withTy τ).defAgain dm k x members = (τ.defAgain dm k x members).map σ.withTy := by
   unfold PEnv.defAgain
-  simp only [PEnv.withTy_stags, show (σ.withTy τ).ecs = τ.ecs from he,
-    show (σ.withTy τ).tds = τ.tds from ht]
+  simp only [PEnv.withTy_stags, lsizeM_withTy dm he ht, show (σ.withTy τ).tds = τ.tds from ht]
   split
   · split
     · rw [PEnv.defineTag_withTy]
@@ -2678,7 +2703,7 @@ theorem PEnv.defCore_withTy (dm : DataModel) (σ τ : PEnv) (k : CompositeKind) 
 theorem PEnv.malign_withTy (dm : DataModel) {σ τ : PEnv} (he : σ.ecs = τ.ecs) (ht : σ.tds = τ.tds) :
     (σ.withTy τ).malign dm = τ.malign dm := by
   unfold PEnv.malign
-  rw [show (σ.withTy τ).ecs = τ.ecs from he, show (σ.withTy τ).tds = τ.tds from ht,
+  rw [lsizeM_withTy dm he ht, show (σ.withTy τ).tds = τ.tds from ht,
     PEnv.withTy_stags, PEnv.withTy_tags]
 
 mutual
@@ -2718,11 +2743,11 @@ theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast
   | σ, τ, .field specs ds :: rest, he, ht => by
     rw [lfields_cons_eq, lfields_cons_eq]
     have hF : ∀ (o : Option Nat) (r : PEnv × Ast.StructDecl), r.1.ids = τ.ids →
-        ((match lfield o (lsize dm (σ.withTy r.1).ecs) (σ.withTy r.1).stags (σ.withTy r.1).tds r.2 with
+        ((match lfield o (lsizeM dm (σ.withTy r.1)) (σ.withTy r.1).stags (σ.withTy r.1).tds r.2 with
           | some m => if lmemOk dm (σ.withTy r.1).tags m && (!true || m.inBlock) then
               some (σ.withTy r.1, m) else none
           | none => none).bind fun (r : PEnv × LMem) => (lfields dm true r.1 rest).map fun (r' : PEnv × List LMem) => (r'.1, r.2 :: r'.2)) =
-        ((match lfield o (lsize dm r.1.ecs) r.1.stags r.1.tds r.2 with
+        ((match lfield o (lsizeM dm r.1) r.1.stags r.1.tds r.2 with
           | some m => if lmemOk dm r.1.tags m && (!true || m.inBlock) then some (r.1, m) else none
           | none => none).bind fun (r : PEnv × LMem) => (lfields dm true r.1 rest).map fun (r' : PEnv × List LMem) =>
             (r'.1, r.2 :: r'.2)).map fun (r : PEnv × List LMem) => (σ.withTy r.1, r.2) := by
@@ -2731,8 +2756,8 @@ theorem lfields_withTy (dm : DataModel) : ∀ (σ τ : PEnv) (members : List Ast
       have he1 : σ.ecs = σ1.ecs := by rw [he]; unfold PEnv.ecs; rw [hid]
       have ht1 : σ.tds = σ1.tds := by rw [ht]; unfold PEnv.tds; rw [hid]
       simp only [PEnv.withTy_stags, PEnv.withTy_tags,
-        show (σ.withTy σ1).ecs = σ1.ecs from he1, show (σ.withTy σ1).tds = σ1.tds from ht1]
-      cases lfield o (lsize dm σ1.ecs) σ1.stags σ1.tds d with
+        lsizeM_withTy dm he1 ht1, show (σ.withTy σ1).tds = σ1.tds from ht1]
+      cases lfield o (lsizeM dm σ1) σ1.stags σ1.tds d with
       | none => rfl
       | some m =>
         by_cases hc : (lmemOk dm σ1.tags m && (!true || m.inBlock)) = true
@@ -3362,16 +3387,33 @@ def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
     | .int _, .expr _ => true
     | _, _ => false)
 
+/-- `linitIOk` for an object with static storage duration (§6.7.9p4): a leaf of a
+bit-field needs no object of the implementation (`lleafS`), and may be in an
+element of an array. -/
+def linitSOk (σ : PEnv) (t : CType) : Ast.Init → Bool
+  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
+  | .list items b =>
+    laggOk dm σ.tags lfuel t && (match t with
+      | .array .. | .composite .. => true
+      | _ => false) &&
+    match lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with
+    | some ls0 =>
+      let ls := lover dm σ.tags ls0
+      ls.any (·.pk.isNone) && lpkOk ls &&
+      (ls.all fun l => (match l.bf with
+        | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
+      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
+    | none => false
+
 /-- An initializer of an object with static storage duration of the
-fragment of the type `t`, of the structure and union types `E`: not an
-expression of structure or union type, which is no constant expression
-(§6.6p7, §6.7.9p4); a list for an object without bit-fields
-(`lnoBits`). -/
-def lstaticOk (E : TypeEnv) (t : CType) : Ast.Init → Bool
+fragment of the type `t`: not an expression of structure or union type, which is
+no constant expression (§6.6p7, §6.7.9p4). -/
+def lstaticOk (_ : TypeEnv) (t : CType) : Ast.Init → Bool
   | .expr _ => match t with
     | .composite .. => false
     | _ => true
-  | .list .. => lnoBits E Elab.fuel t
+  | .list .. => true
 
 /-- The identifiers `σ` in a block after a declaration of an object with
 static storage duration of the fragment (`lstatDecl`): its identifier,
@@ -3381,7 +3423,7 @@ lives during its whole execution (§6.2.4p3), the one of the name
 `Elab.statName` gives it, at its pointer (`PEnv.stats`), of the declared
 type, which its initializer completes (§6.7.9p22) and which is complete
 (§6.7p7). Its alignment specifiers ask for no less than its type needs
-(`lstatAl`, `alOk`, §6.7.5p4). The initializer is of the fragment (`linitIOk`, `lstaticOk`),
+(`lstatAl`, `alOk`, §6.7.5p4). The initializer is of the fragment (`linitSOk`, `lstaticOk`),
 with the identifier in scope in it, of the declared type (§6.2.1p7); it is
 not evaluated here (§5.1.2p1). -/
 def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
@@ -3390,7 +3432,7 @@ def lstatItem (σ : PEnv) (d : Ast.Decl) : Option PEnv :=
     match σ1.stats (Elab.statName x σ1.ntag) with
     | some p =>
       if ldeclOk dm σ1 x (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) &&
-          i.all (linitIOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
+          i.all (linitSOk dm (σ1.nextStat.bind x (.obj t c p)) (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           i.all (lstaticOk σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i)) &&
           alOk dm σ1.tags (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) (lstatAl dm σ d) then
         some (σ1.nextStat.bind x (.obj (ldim dm (σ1.ecsIn x) σ1.tags σ1.bits t i) c p))
@@ -3403,7 +3445,7 @@ theorem lstatItem_some {dm : DataModel} {σ σ1 : PEnv} {d : Ast.Decl}
     ∃ σ2 x t c i p, lstatDecl dm σ d = some (σ2, x, t, c, i) ∧
       σ2.stats (Elab.statName x σ2.ntag) = some p ∧
       ldeclOk dm σ2 x (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) = true ∧
-      (∀ i', i = some i' → linitIOk dm (σ2.nextStat.bind x (.obj t c p)) (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true ∧
+      (∀ i', i = some i' → linitSOk dm (σ2.nextStat.bind x (.obj t c p)) (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true ∧
         lstaticOk σ2.tags (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) i' = true) ∧
       σ1 = σ2.nextStat.bind x (.obj (ldim dm (σ2.ecsIn x) σ2.tags σ2.bits t i) c p) := by
   unfold lstatItem at h

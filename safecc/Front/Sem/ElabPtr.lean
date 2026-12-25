@@ -2536,6 +2536,18 @@ theorem selectMember_mem {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : Str
         StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
         Except.bind]
 
+/-- A member that is no bit-field is not marked (`Elab.markSrc`). -/
+theorem selectMarked_mem {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
+    {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
+    (ha : MemAgrees σ s) (hv : v.t = .composite k tag) (hm : σ.member? k tag f = some (o, t, c))
+    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) : selectMember v f s = .ok x := by
+  obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨ce, -, hx⟩ := selectMember_mem ha hv hm h1
+  rw [h1, hx]
+  cases hx
+  cases h
+  rfl
+
 theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
     {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
@@ -2545,6 +2557,16 @@ theorem selectMember_agree {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : S
               volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by
   obtain ⟨ce, hch, hx⟩ := selectMember_mem ha.mem hv hm h
   exact ⟨ce, hch.ext ha.ctenv, hx⟩
+
+theorem selectMarked_agree {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
+    {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
+    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
+    (hm : σ.member? k tag f = some (o, t, c))
+    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) :
+    ∃ ce, MChain ctx.tenv v.e ce o ∧
+      x = (({ e := ce, t := t, lv := true, const := v.const || c.const,
+              volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by
+  exact selectMember_agree ha hv hm (selectMarked_mem ha.mem hv hm h)
 
 set_option maxHeartbeats 400000 in
 set_option maxHeartbeats 400000 in
@@ -2876,7 +2898,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               have ha1 := ha.keep k1
               dsimp only at he
               simp only [l1, t1, StateT.pure, pure, Except.pure] at he
-              obtain ⟨ce1, hch, hx⟩ := selectMember_agree ha1 t1 hm he
+              obtain ⟨ce1, hch, hx⟩ := selectMarked_agree ha1 t1 hm he
               cases hx
               refine ⟨k1, rfl, rfl, rfl, rfl, by simp [q1], by simp [vol1, hqv.2], ?_⟩
               refine (LEv.chain hc hch ev1).mono fun m _ w hw => ?_
@@ -2905,7 +2927,7 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
               rw [derefEV_eq tb (σ := σ) (by simpa using hw) sb hab.guard] at h1
               cases h1
               dsimp only at he
-              obtain ⟨ce1, hch, hx⟩ := selectMember_agree hab rfl hm he
+              obtain ⟨ce1, hch, hx⟩ := selectMarked_agree hab rfl hm he
               cases hx
               refine ⟨kb, rfl, rfl, rfl, rfl, rfl, by simpa using hqv, ?_⟩
               refine (LEv.chain hc hch (LEv.deref evb)).mono
