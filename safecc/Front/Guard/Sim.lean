@@ -1,7 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Guard.Value
 import safecc.Safe.Act
+import safecc.Safe.Idle
 import safecc.C.InterpMono
+import safecc.Compiler.SelInstrLemmas
 
 /-!
 # The run of a program with checks
@@ -257,19 +259,24 @@ theorem sizeAlignOf_ok {t : CType} {m m1 : Mem} {r : Nat × Nat} (h : sizeAlignO
 
 variable (ctx) in
 /-- Nothing can be read or written at `p`: it has no object, or it lies `j`
-bytes at most after address 0 or after the end of its object. -/
+bytes at most after address 0 or after the end of its object, or anywhere after the end. -/
 def Dead (m : Mem) (j : Nat) (p : Pointer) : Prop :=
   p.prov = .empty ∨ (p.addr ≤ j ∧ p.addr < 4096) ∨
-    ∃ id b s i q, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ i ≤ j ∧ i < 4096 ∧
-      2 * s < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ p.addr + q * 2 ^ (8 * ctx.dm.sizeofPointer) = b + s + i
+    (∃ id b s i q, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ i ≤ j ∧ i < 4096 ∧
+      2 * s < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ p.addr + q * 2 ^ (8 * ctx.dm.sizeofPointer) = b + s + i) ∨
+    ∃ id b s, p.prov = .alloc id ∧ m.places[id]? = some (b, s) ∧ b + s ≤ p.addr ∧
+      p.addr < 2 ^ (8 * ctx.dm.sizeofPointer)
 
 theorem Dead.mono {m m' : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p) (he : Mem.Extends m m') :
     Dead ctx m' j p := by
-  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3⟩
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3⟩ | ⟨id, b, s, h1, h2, h3⟩
   · exact .inl h
   · exact .inr (.inl h)
   · obtain ⟨r, e⟩ := he.places
-    refine .inr (.inr ⟨id, b, s, i, q, h1, ?_, h3⟩)
+    refine .inr (.inr (.inl ⟨id, b, s, i, q, h1, ?_, h3⟩))
+    rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2
+  · obtain ⟨r, e⟩ := he.places
+    refine .inr (.inr (.inr ⟨id, b, s, h1, ?_, h3⟩))
     rw [← e, List.getElem?_append_left (List.getElem?_eq_some_iff.1 h2).1]; exact h2
 
 theorem Dead.check (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p)
@@ -286,7 +293,7 @@ theorem Dead.check (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j :
       have h2 : m.places[id]? = some (a.base, a.size) := by simp [Mem.places, ha]
       have hb : 4096 ≤ a.base := hp (a.base, a.size) (List.mem_of_getElem? h2)
       have h10 : p.addr < a.base ∨ a.base + a.size < p.addr + n := by
-        rcases h with h | h | ⟨id', b, s, i, q, h1, h3, h4, h5, h6, h7⟩
+        rcases h with h | h | ⟨id', b, s, i, q, h1, h3, h4, h5, h6, h7⟩ | ⟨id', b, s, h1, h3, h4, -⟩
         · rw [hv] at h; cases h
         · exact .inl (by omega)
         · rw [hv] at h1; cases h1
@@ -297,6 +304,9 @@ theorem Dead.check (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j :
           | succ q =>
             have : X ≤ (q + 1) * X := Nat.le_mul_of_pos_left _ (by omega)
             omega
+        · rw [hv] at h1; cases h1
+          rw [h2] at h3; cases h3
+          exact .inr (by omega)
       simp only [ha] at hc
       split at hc
       · cases hc
@@ -366,14 +376,24 @@ theorem Dead.store (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer))
 theorem Dead.member (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m : Mem} {j o : Nat} {p : Pointer} (h : Dead ctx m j p)
     (hj : j + o < 4096) :
     Dead ctx m (j + o) { p with addr := (p.addr + o) % 2 ^ (8 * ctx.dm.sizeofPointer) } := by
-  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5, h6⟩
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5, h6⟩ | ⟨id, b, s, h1, h2, h3, h4⟩
   · exact .inl h
   · refine .inr (.inl ?_)
     dsimp only
     rw [Nat.mod_eq_of_lt (by omega)]
     omega
-  · refine .inr (.inr ⟨id, b, s, i + o, q + (p.addr + o) / 2 ^ (8 * ctx.dm.sizeofPointer), h1, h2, by omega, by omega,
-      h5, ?_⟩)
+  rotate_left
+  · by_cases h5 : p.addr + o < 2 ^ (8 * ctx.dm.sizeofPointer)
+    · refine .inr (.inr (.inr ⟨id, b, s, h1, h2, ?_⟩))
+      dsimp only
+      rw [Nat.mod_eq_of_lt h5]
+      exact ⟨by omega, h5⟩
+    · refine .inr (.inl ?_)
+      dsimp only
+      rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+      omega
+  · refine .inr (.inr (.inl ⟨id, b, s, i + o, q + (p.addr + o) / 2 ^ (8 * ctx.dm.sizeofPointer), h1, h2, by omega, by omega,
+      h5, ?_⟩))
     generalize 2 ^ (8 * ctx.dm.sizeofPointer) = X at *
     have h7 := Nat.mod_add_div (p.addr + o) X
     dsimp only
@@ -1271,7 +1291,7 @@ theorem Rel.checkSub_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose 
     cases h23
     have h31 := (liftUB_ok h22).2
     have h22 := (liftUB_ok h22).1
-    refine ⟨q, rfl, .inr (.inr ⟨id, p.addr, z, 0, 0, ?_⟩)⟩
+    refine ⟨q, rfl, .inr (.inr (.inl ⟨id, p.addr, z, 0, 0, ?_⟩))⟩
     have hs := H.sizes _ _ _ h18
     have hzs : z = N * s := by
       have h := hz
@@ -1315,6 +1335,153 @@ theorem Rel.checkSub_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose 
     dsimp only
     omega
 
+/-- What `p + c` gives where it has a meaning (§6.5.6p8). -/
+theorem ptrAdd_inv {m : Mem} {p q : Pointer} {c : Int} {s : Nat} (h : m.ptrAdd p c s = .ok q) :
+    ∃ id a, p.prov = .alloc id ∧ m.places[id]? = some (a.base, a.size) ∧ m.allocs[id]? = some a ∧ q.prov = .alloc id ∧
+      a.base ≤ p.addr ∧ p.addr ≤ a.base + a.size ∧ (q.addr : Int) = p.addr + c * s ∧
+      a.base ≤ q.addr ∧ q.addr ≤ a.base + a.size := by
+  unfold Mem.ptrAdd Mem.objectOf at h
+  simp only [bind, Except.bind] at h
+  cases hp : p.prov with
+  | empty => rw [hp] at h; cases h
+  | alloc id =>
+    rw [hp] at h
+    cases ha : m.allocs[id]? with
+    | none => simp only [ha] at h; cases h
+    | some a =>
+      simp only [ha] at h
+      split at h
+      · cases h
+      rename_i r hr
+      split at hr
+      · cases hr
+      split at hr
+      · cases hr
+      cases hr
+      split at h
+      · cases h
+      split at h
+      · cases h
+      cases h
+      dsimp only at *
+      exact ⟨id, a, rfl, by simp [Mem.places, ha], ha, rfl, by omega, by omega, by omega, by omega, by omega⟩
+
+/-- `a + i` for an array `a` that is a whole object, formed: the pointer may be one past the last
+element (§6.5.6p8). Where the check fires, the plain program has no meaning. -/
+theorem Rel.checkForm_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F n) {Γ : Scope}
+    {env : C.Env} {m : Mem} (hg : Good ctx G Γ env m) {t : CType} {x : Ident} {N : Nat} {k : IntKind} {a b : Expr}
+    {c : Int} (hx : Γ.lookup x = some (.array t N))
+    (hk : ctx.dm.isSigned k = true) (h0 : 0 ≤ c) (hN : 0 < N) (hcN : c + N = ctx.dm.maxValue k)
+    (hr : Rel loose ctx.dm ctx.tenv Γ (.cv k) a b) :
+    SimE loose ctx F (n + 1) env m .rv (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c)))
+      (.ptrAdd t (.decay (.var x)) b) := by
+  intro v m1 hc
+  rw [evalRv] at hc
+  obtain ⟨v1, m2, h1, h2⟩ := bindM_ok hc
+  -- the array
+  obtain ⟨p, rfl, rfl, hp, hd⟩ : ∃ p, v1 = .ptr p ∧ m = m2 ∧ (env.lookup x <|> ctx.globals.lookup x) = some p ∧
+      Goes (fun f => evalRv (withFuncs ctx F) env f (.decay (.var x))) m (.ok (.ptr p, m)) := by
+    cases n with
+    | zero => rw [evalRv] at h1; cases h1
+    | succ n =>
+      rw [evalRv] at h1
+      obtain ⟨p, m3, h3, h4⟩ := bindM_ok h1
+      obtain ⟨h5, h6, h7⟩ := evalLv_var_ok h3
+      cases h4
+      refine ⟨p, rfl, h6.symm, h7, .succ ?_⟩
+      simp only [evalRv]
+      exact (goes_var h5).bind (.const rfl)
+  obtain ⟨p', m2, h3, h4⟩ := bindM_ok h2
+  have h3 := act_ok.1 h3
+  cases h3
+  obtain ⟨w, m2, h5, h6⟩ := bindM_ok h4
+  have hg2 := hg.mono (evalRv_ext H h5)
+  have h6 := act_ok.1 h6
+  -- what the checked program does before the subscript
+  have hstep : ∀ {r}, Goes (fun f => evalRv (withFuncs ctx F) env f (checkedIx k a (.intConst k c))) m r →
+      ∀ {r'}, (∀ v m', r = .ok (v, m') → act (ptrAddVal ctx t p v) m' = r') → (∀ e, r = .error e → r' = .error e) →
+      Goes (fun f => evalRv (withFuncs ctx F) env f
+        (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c)))) m r' := by
+    intro r hr r' h7 h8
+    apply Goes.succ
+    simp only [evalRv]
+    refine hd.bind (Goes.bind (b := p) (m1 := m) (.const rfl) ?_)
+    cases r with
+    | ok r => exact hr.bind (.const (h7 _ _ rfl))
+    | error e => rw [h8 e rfl]; exact hr.bindErr
+  rcases IH.expr hr hg w m2 h5 with ⟨w', h7, h8⟩ | ⟨e, h7, h8, h9⟩
+  rotate_left
+  · exact .inr ⟨e, h7, hstep (goes_binop1 (goes_binop1 (goes_binop1 h8))) (by simp) (by simp), fun h => h9 h⟩
+  by_cases hw : ∃ y, w' = .int k y
+  rotate_left
+  · obtain ⟨e, h9, h10, h11⟩ := goes_binopKind (ctx := withFuncs ctx F) (o := .shl) (b := .intConst .int 0) h7
+      fun x e => hw ⟨x, e⟩
+    exact .inr ⟨e, h9, hstep (goes_binop1 (goes_binop1 h11)) (by simp) (by simp),
+      fun h => by rw [h10] at h; cases h⟩
+  obtain ⟨y, rfl⟩ := hw
+  obtain ⟨i, h9, h10⟩ := h8 y rfl
+  have hpos : (0 : Int) < 2 ^ (ctx.dm.width k - 1) := Int.pow_pos (by decide)
+  have hmin : ctx.dm.minValue k = -2 ^ (ctx.dm.width k - 1) := by simp [DataModel.minValue, hk]
+  have hmax : ctx.dm.maxValue k = 2 ^ (ctx.dm.width k - 1) - 1 := by simp [DataModel.maxValue, hk]
+  have hcr : ctx.dm.inRange k c := by unfold DataModel.inRange; omega
+  have hcg : Goes (fun f => evalRv (withFuncs ctx F) env f (.intConst k c)) m2 (.ok (.int k c, m2)) := by
+    apply Goes.succ; simp only [evalRv]; refine .const ?_
+    simp [Interp.constVal, hcr, act, pure, StateT.pure, Except.pure]
+  -- the pointer without the check
+  obtain ⟨i', m3, h11, h12⟩ : ∃ i' m3, asInt w m2 = .ok (i', m3) ∧ _ := bind_ok (by unfold ptrAddVal at h6; exact h6)
+  have h13 : i' = i ∧ m3 = m2 := by
+    unfold Value.num? at h9
+    split at h9 <;> cases h9 <;> cases h11 <;> exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := h13
+  rcases goes_checkedIx (ctx := withFuncs ctx F) (H.sane.width k) hk h7 hcg (inRange_zero H.sane _) with
+    ⟨h13, h14, h15, h16⟩ | ⟨h13, e, h14, h15⟩
+  · -- the check lets the index through
+    have hyi : y = i' := by omega
+    subst hyi
+    refine .inl ⟨v, hstep h16 (fun v2 m' e => ?_) (by simp), rfl⟩
+    cases e
+    rw [act_ok]
+    have : ptrAddVal ctx t p (.int k y) = ptrAddVal ctx t p w := by
+      unfold ptrAddVal
+      have : asInt w = asInt (.int k y) := by
+        unfold Value.num? at h9
+        split at h9 <;> cases h9 <;> rfl
+      rw [this]
+    rw [this]; exact h6
+  · -- the check fires, and the pointer would leave the object
+    exfalso
+    obtain ⟨⟨s, al⟩, m4, h16, h17⟩ := bind_ok h12
+    obtain ⟨h18, h19⟩ := sizeAlignOf_ok h16
+    subst h19
+    obtain ⟨m5, m6, h20, h21⟩ := bind_ok h17
+    cases h20
+    obtain ⟨q, m7, h22, h23⟩ := bind_ok h21
+    have h22 := (liftUB_ok h22).1
+    have hs := H.sizes _ _ _ h18
+    have hz : sizeAlign ctx.dm ctx.tenv (.array t N) = some (N * s, al) := by
+      rw [sizeAlign, ite_eq_right (by omega), h18]
+    obtain ⟨id, hid, hpl⟩ := hg2.env x _ p hx hp _ _ hz
+    obtain ⟨id', a2, a3, a4, -, -, a5, a6, a7, a8, a9⟩ := ptrAdd_inv h22
+    rw [hid] at a3; cases a3
+    rw [hpl] at a4
+    simp only [Option.some.injEq, Prod.mk.injEq] at a4
+    obtain ⟨a10, a11⟩ := a4
+    have h28 : (N : Int) < i' ∨ i' < 0 := by
+      rcases h10 with rfl | h10
+      · by_cases h29 : 0 ≤ y
+        · have h30 : ¬ (ctx.dm.inRange k y ∧ ctx.dm.inRange k (y + c)) := fun h => h13 ⟨h29, h⟩
+          unfold DataModel.inRange at h30
+          omega
+        · exact .inr (by omega)
+      · omega
+    have hNs : ((N * s : Nat) : Int) = N * s := Int.natCast_mul _ _
+    rcases h28 with h28 | h28
+    · have h29 : ((N : Int) + 1) * s ≤ i' * s := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+      rw [Int.add_mul, Int.one_mul] at h29
+      omega
+    · have h29 : i' * (s : Int) ≤ -1 * s := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+      omega
+
 theorem storeThen_ne {α : Type} (H : Setup loose G ctx F) {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p)
     (hp : m.Paged) {t : CType} {v : Value} {d : Act α} {r : α × Mem} :
     (storeVal ctx t p v >>= fun _ => d) m ≠ .ok r := by
@@ -1339,10 +1506,11 @@ section
 variable {loose : Bool} {G : Scope} {ctx : Ctx Stmt} {F : List (AllocId × FunDef)} {Γ : Scope} {env : C.Env}
 
 theorem Dead.cap {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p) : Dead ctx m 4095 p := by
-  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5⟩
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5⟩ | h
   · exact .inl h
   · exact .inr (.inl ⟨by omega, h.2⟩)
-  · exact .inr (.inr ⟨id, b, s, i, q, h1, h2, by omega, h4, h5⟩)
+  · exact .inr (.inr (.inl ⟨id, b, s, i, q, h1, h2, by omega, h4, h5⟩))
+  · exact .inr (.inr (.inr h))
 
 theorem Good.place {m : Mem} (hg : Good ctx G Γ env m) {p : Pointer}
     (h : (env.lookup placeVar <|> ctx.globals.lookup placeVar) = some p) : ctx.globals.lookup placeVar = some p := by
@@ -1396,7 +1564,7 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
       have hi : 0 ≤ i * (s : Int) := Int.mul_nonneg h0 (by omega)
       have e : (⟨.alloc id, ((p.addr : Int) + i * s).toNat⟩ : Pointer) = p := by
         have h12 : p.addr = a.base + a.size := by
-          rcases h with h | h | ⟨id', b, s', i', q, h1, h3, h4, h5, h6, h7⟩
+          rcases h with h | h | ⟨id', b, s', i', q, h1, h3, h4, h5, h6, h7⟩ | ⟨id', b, s', h1, h3, h4, -⟩
           · rw [hv] at h; cases h
           · omega
           · rw [hv] at h1; cases h1
@@ -1407,6 +1575,9 @@ theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} 
             | succ q =>
               have : X ≤ (q + 1) * X := Nat.le_mul_of_pos_left _ (by omega)
               omega
+          · rw [hv] at h1; cases h1
+            rw [hpl] at h3; cases h3
+            omega
         have h13 : ((p.addr : Int) + i * s).toNat = p.addr := by omega
         rw [h13, ← hv]
       rw [e]
@@ -1714,6 +1885,664 @@ theorem usesPl_ne (H : Setup loose G ctx F) (hptr : 0 < ctx.dm.sizeofPointer) :
 
 end
 
+/-! ## Checks of pointers that move -/
+
+/-- With enough fuel, `G` gives a value and leaves the memory as it is, or it stops with an
+error. -/
+def Settles {α : Type} (H : Nat → M α) : Prop :=
+  ∀ m, (∃ v, Goes H m (.ok (v, m))) ∨ ∃ e, Halts e ∧ Goes H m (.error e)
+
+theorem Settles.act {α : Type} {x : Act α} (hx : Frugal x) (hi : Safe.Idle x) : Settles fun _ => act x := fun m => by
+  rcases act_cases hx m with ⟨a, m1, h1, h2⟩ | ⟨f, h1, h2⟩
+  · rw [hi.run _ _ _ h1] at h2
+    exact .inl ⟨a, .const h2⟩
+  · exact .inr ⟨_, h1, .const h2⟩
+
+theorem Settles.bind {α β : Type} {H : Nat → M α} {K : Nat → α → M β} (h : Settles H) (hd : ∀ a, Settles fun f => K f a) :
+    Settles fun f => H f >>= K f := fun m => by
+  rcases h m with ⟨v, h1⟩ | ⟨e, h1, h2⟩
+  · rcases hd v m with ⟨w, h3⟩ | ⟨e, h3, h4⟩
+    · exact .inl ⟨w, h1.bind h3⟩
+    · exact .inr ⟨e, h3, h1.bind h4⟩
+  · exact .inr ⟨e, h1, h2.bindErr⟩
+
+theorem Settles.succ {α : Type} {H : Nat → M α} (h : Settles fun f => H (f + 1)) : Settles H := fun m =>
+  (h m).imp (fun ⟨v, h⟩ => ⟨v, h.succ⟩) fun ⟨e, h1, h2⟩ => ⟨e, h1, h2.succ⟩
+
+theorem Settles.pure {α : Type} (a : α) : Settles fun _ => (pure a : M α) := fun _ => .inl ⟨a, .const rfl⟩
+
+theorem frugal_memberPtr (p : Pointer) (k : CompositeKind) (t f : String) : Frugal (memberPtr ctx p k t f) := by
+  unfold memberPtr; frugal
+
+theorem frugal_asInt (v : Value) : Frugal (asInt v) := by unfold asInt tagInt; frugal
+
+theorem frugal_cmpVal (o : DataModel.CmpOp) (k : IntKind) (a : Int) (v : Value) : Frugal (cmpVal o k a v) := by
+  unfold cmpVal asIntOf; frugal
+
+theorem frugal_ptrCmpVal (o : DataModel.CmpOp) (p : Pointer) (v : Value) : Frugal (ptrCmpVal o p v) := by
+  unfold ptrCmpVal asPtr; frugal
+
+theorem frugal_ptrAddVal (t : CType) (p : Pointer) (v : Value) : Frugal (ptrAddVal ctx t p v) := by
+  unfold ptrAddVal asInt tagInt sizeAlignOf; frugal
+
+theorem pureO_settles {env : C.Env} : ∀ {e : Expr}, pureO e = true → Settles fun f => evalLv ctx env f e := by
+  intro e
+  fun_induction pureO e with
+  | case1 x => exact fun _ => .succ (by simp only [evalLv]; exact .act (frugal_lookupVar ..) (Safe.idle_lookupVar ..))
+  | case2 e k t f ih =>
+    exact fun h => .succ (by
+      simp only [evalLv]
+      exact (ih h).bind fun p => .act (frugal_memberPtr ..) (Safe.idle_memberPtr ..))
+  | case3 t e k c ih =>
+    exact fun h => .succ (by
+      simp only [evalLv]
+      refine Settles.bind (.succ ?_) fun v => .act (frugal_asPtr ..) (Safe.idle_asPtr ..)
+      simp only [evalRv]
+      refine Settles.bind (.succ ?_) fun v => Settles.bind (.act (frugal_asPtr ..) (Safe.idle_asPtr ..)) fun p =>
+        Settles.bind (.succ ?_) fun w => .act (frugal_ptrAddVal ..) (Safe.idle_ptrAddVal ..)
+      · simp only [evalRv]
+        exact (ih h).bind fun _ => .pure _
+      · simp only [evalRv]
+        exact .act (frugal_constVal ..) (Safe.idle_constVal ..))
+  | case4 e h1 h2 h3 => intro h; cases h
+
+/-- A check of a pointer that moves settles (`pureB`). -/
+theorem pureB_settles {env : C.Env} : ∀ {e : Expr}, pureB e = true → Settles fun f => evalRv ctx env f e := by
+  have hT : ∀ {e : Expr}, pureT e = true → Settles fun f => evalRv ctx env f e := fun h m =>
+    (pureT_goes h m).imp (fun ⟨v, _, h⟩ => ⟨v, h⟩) fun h => h
+  have two : ∀ {a b : Expr} {α : Type} {f : Value → Act α} {g : α → Value → Act Value},
+      (Settles fun f => evalRv ctx env f a) → (Settles fun f => evalRv ctx env f b) →
+      (∀ v, Frugal (f v) ∧ Safe.Idle (f v)) → (∀ x v, Frugal (g x v) ∧ Safe.Idle (g x v)) →
+      Settles fun n => evalRv ctx env n a >>= fun v1 => act (f v1) >>= fun x => evalRv ctx env n b >>= fun v2 => act (g x v2) :=
+    fun ha hb hf hg => ha.bind fun v => (Settles.act (hf v).1 (hf v).2).bind fun x => hb.bind fun w =>
+      .act (hg x w).1 (hg x w).2
+  intro e
+  fun_induction pureB e with
+  | case1 q t x =>
+    exact fun _ => .succ (by
+      simp only [evalRv]
+      exact (pureO_settles (e := .var x) rfl).bind fun p => .act (frugal_loadVal ..) (Safe.idle_loadVal ..))
+  | case2 t => exact fun _ => .succ (by simp only [evalRv]; exact .pure _)
+  | case3 o k a b iha ihb =>
+    intro h
+    simp only [Bool.and_eq_true] at h
+    exact .succ (by
+      simp only [evalRv]
+      exact two (iha h.1) (ihb h.2) (fun v => ⟨frugal_asIntOf .., Safe.idle_asIntOf ..⟩)
+        fun x v => ⟨frugal_cmpVal .., Safe.idle_cmpVal ..⟩)
+  | case4 o a b iha ihb =>
+    intro h
+    simp only [Bool.and_eq_true] at h
+    exact .succ (by
+      simp only [evalRv]
+      exact two (iha h.1) (ihb h.2) (fun v => ⟨frugal_asPtr .., Safe.idle_asPtr ..⟩)
+        fun x v => ⟨frugal_ptrCmpVal .., Safe.idle_ptrCmpVal ..⟩)
+  | case5 t a b iha ihb =>
+    intro h
+    simp only [Bool.and_eq_true] at h
+    exact .succ (by
+      simp only [evalRv]
+      exact two (iha h.1) (ihb h.2) (fun v => ⟨frugal_asPtr .., Safe.idle_asPtr ..⟩)
+        fun x v => ⟨frugal_ptrAddVal .., Safe.idle_ptrAddVal ..⟩)
+  | case6 a b iha ihb =>
+    intro h
+    simp only [Bool.and_eq_true] at h
+    exact .succ (by simp only [evalRv]; exact (iha h.1).bind fun _ => ihb h.2)
+  | case7 o k a b iha ihb =>
+    intro h
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | h
+    · exact .succ (by
+        simp only [evalRv]
+        exact two (iha h.1) (ihb h.2) (fun v => ⟨frugal_asIntOf .., Safe.idle_asIntOf ..⟩)
+          fun x v => ⟨frugal_binopVal .., Safe.idle_binopVal ..⟩)
+    · exact hT h
+  | case8 e => exact fun h => .succ (by simp only [evalRv]; exact (pureO_settles h).bind fun _ => .pure _)
+  | case9 e => exact fun h => .succ (by simp only [evalRv]; exact (pureO_settles h).bind fun _ => .pure _)
+  | case10 e => exact fun h => hT h
+
+theorem goes_one (H : Setup loose G ctx F) {env : C.Env} (m : Mem) :
+    Goes (fun f => evalRv (withFuncs ctx F) env f (.intConst .int 1)) m (.ok (.int .int 1, m)) := by
+  apply Goes.succ; simp only [evalRv]; refine .const ?_
+  have h0 : ctx.dm.inRange .int 1 := inRange_bit H.sane true
+  simp [Interp.constVal, h0, act, pure, StateT.pure, Except.pure]
+
+/-- A check that holds, and what follows it. -/
+theorem goes_checked (H : Setup loose G ctx F) {env : C.Env} {m : Mem} {c a : Expr} {r : Except Stop (Value × Mem)}
+    (hc : Goes (fun f => evalRv (withFuncs ctx F) env f c) m (.ok (.int .int 1, m)))
+    (ha : Goes (fun f => evalRv (withFuncs ctx F) env f a) m r) :
+    Goes (fun f => evalRv (withFuncs ctx F) env f (checked c a)) m r := by
+  refine .succ ?_
+  simp only [checked, evalRv]
+  refine Goes.bind (goes_binop (r := .ok (.int .int 1, m)) (goes_one H m) hc ?_) ha
+  have h5 : ctx.dm.arith .div .int 1 1 = .ok 1 := by
+    have h0 : ctx.dm.inRange .int 1 := inRange_bit H.sane true
+    simp [DataModel.arith, h0]
+  show act (binopVal ctx .div .int 1 (.int .int 1)) m = _
+  simp only [binopVal, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, asIntOf, pure_bind, h5, liftUB]
+  rfl
+
+/-- A check that does not hold. -/
+theorem goes_checked0 (H : Setup loose G ctx F) {env : C.Env} {m : Mem} {c a : Expr}
+    (hc : Goes (fun f => evalRv (withFuncs ctx F) env f c) m (.ok (.int .int 0, m))) :
+    Goes (fun f => evalRv (withFuncs ctx F) env f (checked c a)) m (.error (.ub .divByZero)) := by
+  refine .succ ?_
+  simp only [checked, evalRv]
+  refine Goes.bindErr (goes_binop (goes_one H m) hc ?_)
+  have h5 : ctx.dm.arith .div .int 1 0 = .error .divByZero := rfl
+  show act (binopVal ctx .div .int 1 (.int .int 0)) m = _
+  simp only [binopVal, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, asIntOf, pure_bind, h5, liftUB]
+  rfl
+
+/-- A check that stops with an error. -/
+theorem goes_checkedErr (H : Setup loose G ctx F) {env : C.Env} {m : Mem} {c a : Expr} {e : Stop}
+    (hc : Goes (fun f => evalRv (withFuncs ctx F) env f c) m (.error e)) :
+    Goes (fun f => evalRv (withFuncs ctx F) env f (checked c a)) m (.error e) := by
+  refine .succ ?_
+  simp only [checked, evalRv]
+  exact Goes.bindErr (goes_binop2 (goes_one H m) hc)
+
+theorem Rel.checkAny_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {a b c : Expr} (hl : loose = true)
+    (hc : pureB c = true) (ih : SimE loose ctx F n env m .rv a b) : SimE loose ctx F n env m .rv (checked c a) b := by
+  intro v m1 hr
+  rcases pureB_settles (ctx := withFuncs ctx F) (env := env) hc m with ⟨w, h1⟩ | ⟨e, h1, h2⟩
+  rotate_left
+  · exact .inr ⟨e, h1, goes_checkedErr H h2, fun _ => hl⟩
+  -- what `1 / (c)` gives
+  have hdiv : Settles fun f => evalRv (withFuncs ctx F) env f (.binop .div .int (.intConst .int 1) c) :=
+    pureB_settles (by simp only [pureB, Bool.or_eq_true, Bool.and_eq_true]; exact .inl ⟨rfl, hc⟩)
+  rcases hdiv m with ⟨w1, h2⟩ | ⟨e, h2, h3⟩
+  · rcases ih v m1 hr with ⟨v', h3, h4⟩ | ⟨e, h3, h4, h5⟩
+    · exact .inl ⟨v', .succ (by simp only [checked, evalRv]; exact h2.bind h3), h4⟩
+    · exact .inr ⟨e, h3, .succ (by simp only [checked, evalRv]; exact h2.bind h4), h5⟩
+  · exact .inr ⟨e, h2, .succ (by simp only [checked, evalRv]; exact h3.bindErr), fun _ => hl⟩
+
+/-! ### Checks that can only fire where the program has no meaning -/
+
+/-- With enough fuel, `G` gives a value that `P` says something of and leaves the memory as it
+is, or it stops with an error that is not one of arithmetic. -/
+def Sure (H : Nat → M Value) (m : Mem) (P : Value → Prop) : Prop :=
+  (∃ v, Goes H m (.ok (v, m)) ∧ P v) ∨ ∃ e, Halts e ∧ Arith e = false ∧ Goes H m (.error e)
+
+theorem ptrAdd_notArith {m : Mem} {p : Pointer} {c : Int} {s : Nat} {u : UB} (h : m.ptrAdd p c s = .error u) :
+    Arith (.ub u) = false := by
+  unfold Mem.ptrAdd Mem.objectOf at h
+  simp only [bind, Except.bind] at h
+  repeat' split at h
+  all_goals first
+    | (cases h; rfl)
+    | (rename_i hr; repeat' split at hr) <;> first | (cases hr; cases h; rfl) | (cases hr; done) | (cases h; done)
+
+theorem ptrAddVal_eq {t : CType} {p : Pointer} {k : IntKind} {c : Int} {m : Mem} :
+    (∃ s al q, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.ptrAdd p c s = .ok q ∧
+      ptrAddVal ctx t p (.int k c) m = .ok (.ptr q, m)) ∨
+    ∃ f : Fault, ptrAddVal ctx t p (.int k c) m = .error f ∧ Arith f.toStop = false := by
+  cases hU : sizeAlign ctx.dm ctx.tenv t with
+  | none =>
+    refine .inr ⟨.stuck s!"type {t} has no size", ?_, rfl⟩
+    simp [ptrAddVal, asInt, sizeAlignOf, hU, stuck, bind, StateT.bind, Except.bind, throw, throwThe,
+      MonadExceptOf.throw, StateT.lift, pure, StateT.pure, Except.pure]
+  | some r =>
+    obtain ⟨s, al⟩ := r
+    cases hp : m.ptrAdd p c s with
+    | ok q =>
+      refine .inl ⟨s, al, q, rfl, hp, ?_⟩
+      simp [ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get, getThe,
+        MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+    | error u =>
+      refine .inr ⟨.ub u, ?_, ptrAdd_notArith hp⟩
+      simp [ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get, throw, throwThe,
+        MonadExceptOf.throw, StateT.lift, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
+
+/-- The pointer object `y` holds `p0`. -/
+def PtrIn (ctx : Ctx Stmt) (env : C.Env) (m : Mem) (y : Ident) (p0 : Pointer) : Prop :=
+  ∃ py, lookupVar ctx env y m = .ok (py, m) ∧ ∀ q t, loadVal ctx (.pointer q t) py m = .ok (.ptr p0, m)
+
+theorem loadVal_ptr_lt {q : Quals} {t : CType} {p p0 : Pointer} {m m1 : Mem}
+    (h : loadVal ctx (.pointer q t) p m = .ok (.ptr p0, m1)) : p0.addr < 2 ^ (8 * ctx.dm.sizeofPointer) := by
+  unfold loadVal at h
+  obtain ⟨⟨s, al⟩, m2, h8, h9⟩ := bind_ok h
+  obtain ⟨h10, rfl⟩ := sizeAlignOf_ok h8
+  cases h10
+  obtain ⟨m3, m4, h11, h12⟩ := bind_ok h9
+  cases h11
+  obtain ⟨bs, m5, h13, h14⟩ := bind_ok h12
+  obtain ⟨h15, rfl⟩ := liftUB_ok h13
+  obtain ⟨q1, m6, h20, h21⟩ := bind_ok h14
+  obtain ⟨h22, rfl⟩ := liftUB_ok h20
+  cases h21
+  exact Compiler.SelSim.decodePtr_addr (by have := Compiler.SelSim.loadBytes_length h15; omega) h22
+
+theorem PtrIn.lt {env : C.Env} {m : Mem} {y : Ident} {p : Pointer} (h : PtrIn ctx env m y p) :
+    p.addr < 2 ^ (8 * ctx.dm.sizeofPointer) := by
+  obtain ⟨py, -, h⟩ := h
+  exact loadVal_ptr_lt (h {} .void)
+
+theorem PtrIn.unique {env : C.Env} {m : Mem} {y : Ident} {p q : Pointer} (h : PtrIn ctx env m y p)
+    (h' : PtrIn ctx env m y q) : p = q := by
+  obtain ⟨py, h1, h2⟩ := h
+  obtain ⟨py', h1', h2'⟩ := h'
+  rw [h1] at h1'; cases h1'
+  have := h2 {} .void
+  rw [h2' {} .void] at this
+  cases this; rfl
+
+theorem PtrIn.goes {env : C.Env} {m : Mem} {y : Ident} {p : Pointer} (h : PtrIn ctx env m y p) (q : Quals) (t : CType) :
+    Goes (fun f => evalRv (withFuncs ctx F) env f (.load (.pointer q t) (.var y))) m (.ok (.ptr p, m)) := by
+  obtain ⟨py, h1, h2⟩ := h
+  refine .succ ?_
+  simp only [evalRv]
+  exact (goes_var h1).bind (.const (act_ok.2 (h2 q t)))
+
+theorem loadVal_ptr_any {q q' : Quals} {t t' : CType} (p : Pointer) (m : Mem) :
+    loadVal ctx (.pointer q t) p m = loadVal ctx (.pointer q' t') p m := by
+  simp only [loadVal, sizeAlignOf, sizeAlign]
+
+theorem ptrIn_of {n : Nat} {env : C.Env} {m m1 : Mem} {y : Ident} {q : Quals} {t : CType} {v : Value}
+    (h : evalRv ctx env n (.load (.pointer q t) (.var y)) m = .ok (v, m1)) :
+    ∃ p, v = .ptr p ∧ m1 = m ∧ PtrIn ctx env m y p := by
+  cases n with
+  | zero => rw [evalRv] at h; cases h
+  | succ n =>
+    rw [evalRv] at h
+    obtain ⟨p0, m2, h1, h2⟩ := bindM_ok h
+    obtain ⟨h3, h4, -⟩ := evalLv_var_ok h1
+    rw [h4] at h2
+    have h5 := act_ok.1 h2
+    have h6 := loadVal_mem h5
+    have h7 : ∃ p, v = .ptr p := by
+      have : Gives (fun v => ∃ p, v = .ptr p) (loadVal ctx (.pointer q t) p0) := by
+        unfold loadVal
+        exact .then fun _ => .then fun _ => .then fun _ => .then fun _ => .pure ⟨_, rfl⟩
+      exact this.val _ _ _ h5
+    obtain ⟨p, rfl⟩ := h7
+    rw [h6] at h5
+    exact ⟨p, rfl, h6, p0, h3, fun q' t' => by rw [← h5]; exact loadVal_ptr_any _ _⟩
+
+/-- What an expression that moves a pointer on by a constant gives (`stepOf`). -/
+theorem stepOf_ok {n : Nat} {env : C.Env} {m m1 : Mem} {b : Expr} {y : Ident} {t : CType} {v : Int} {set post : Bool}
+    {w : Value} (h : stepOf ctx.dm b = some (y, t, v, set, post)) (hr : evalRv ctx env n b m = .ok (w, m1)) :
+    ∃ p0 P, PtrIn ctx env m y p0 ∧ (v = 0 ∧ set = false ∧ P = p0 ∨
+      ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.ptrAdd p0 v s = .ok P) ∧
+      ((set && post) = false → w = .ptr P) := by
+  unfold stepOf at h
+  split at h
+  · cases h
+    obtain ⟨p, rfl, -, h1⟩ := ptrIn_of hr
+    exact ⟨p, p, h1, .inl ⟨rfl, rfl, rfl⟩, fun _ => rfl⟩
+  · rename_i t' q0 t2 y' g
+    split at h
+    · rename_i k0 v0 hg
+      split at h <;> cases h
+      rename_i ht
+      cases n with
+      | zero => rw [evalRv] at hr; cases hr
+      | succ n =>
+        rw [evalRv] at hr
+        obtain ⟨v1, m2, h1, h2⟩ := bindM_ok hr
+        obtain ⟨p, rfl, rfl, h3⟩ := ptrIn_of h1
+        obtain ⟨p', m3, h4, h5⟩ := bindM_ok h2
+        have h4 := act_ok.1 h4
+        cases h4
+        obtain ⟨v2, m3, h6, h7⟩ := bindM_ok h5
+        obtain ⟨rfl, rfl⟩ := constVal?_val hg h6
+        have h7 := act_ok.1 h7
+        rcases ptrAddVal_eq (ctx := ctx) (t := t) (p := p) (k := k0) (c := v) (m := m3) with ⟨s, al, q, g1, g2, g3⟩ | ⟨f, g1, -⟩
+        · rw [g3] at h7; cases h7
+          exact ⟨p, q, h3, .inr ⟨s, al, g1, g2⟩, fun _ => rfl⟩
+        · rw [g1] at h7; cases h7
+    · cases h
+  · rename_i t' post' y' g
+    split at h
+    · rename_i k0 v0 hg
+      cases h
+      cases n with
+      | zero => rw [evalRv] at hr; cases hr
+      | succ n =>
+        rw [evalRv] at hr
+        obtain ⟨py, m2, h1, h2⟩ := bindM_ok hr
+        obtain ⟨h3, rfl, -⟩ := evalLv_var_ok h1
+        obtain ⟨v2, m3, h6, h7⟩ := bindM_ok h2
+        obtain ⟨rfl, rfl⟩ := constVal?_val hg h6
+        obtain ⟨old, m4, h8, h9⟩ := bindM_ok h7
+        have h8 := act_ok.1 h8
+        unfold loadPtr at h8
+        obtain ⟨vo, m5, h10, h11⟩ := bind_ok h8
+        have h12 := loadVal_mem h10
+        subst h12
+        obtain ⟨rfl, rfl⟩ : vo = .ptr old ∧ m4 = m5 := by
+          unfold asPtr at h11
+          split at h11 <;> cases h11
+          exact ⟨rfl, rfl⟩
+        have h9 := act_ok.1 h9
+        have hin : PtrIn ctx env m4 y old := ⟨py, h3, fun q t' => by rw [← h10]; exact loadVal_ptr_any _ _⟩
+        unfold ptrAssignAddVal at h9
+        obtain ⟨c0, m6, g1, g2⟩ := bind_ok h9
+        cases g1
+        obtain ⟨⟨s, al⟩, m7, g3, g4⟩ := bind_ok g2
+        obtain ⟨g5, rfl⟩ := sizeAlignOf_ok g3
+        obtain ⟨m8, m9, g6, g7⟩ := bind_ok g4
+        cases g6
+        obtain ⟨P, m10, g8, g9⟩ := bind_ok g7
+        obtain ⟨g10, rfl⟩ := liftUB_ok g8
+        obtain ⟨u, m11, -, g11⟩ := bind_ok g9
+        cases g11
+        refine ⟨old, P, hin, .inr ⟨s, al, g5, g10⟩, fun hp => ?_⟩
+        have : post = false := by simpa using hp
+        simp [this]
+    · cases h
+  · cases h
+
+/-- The pointer that a check compares, `p + j` (`ptrOff`). -/
+theorem ptrOff_sure {env : C.Env} {m : Mem} {l : Expr} {y : Ident} {t : CType} {j : Int} {p0 : Pointer}
+    (h : ptrOff l = some (y, t, j)) (hp : PtrIn ctx env m y p0) :
+    0 ≤ j ∧ Sure (fun f => evalRv (withFuncs ctx F) env f l) m fun w => ∃ P, w = .ptr P ∧ (j = 0 ∧ P = p0 ∨
+      ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ m.ptrAdd p0 j s = .ok P) := by
+  unfold ptrOff at h
+  split at h
+  · cases h
+    exact ⟨by omega, .inl ⟨_, hp.goes _ _, p0, rfl, .inl ⟨rfl, rfl⟩⟩⟩
+  · rename_i t' q t2 y' k j'
+    split at h <;> cases h
+    rename_i hc
+    obtain ⟨rfl, h0⟩ := hc
+    refine ⟨h0, ?_⟩
+    by_cases hk : ctx.dm.inRange k j
+    · have hcg : Goes (fun f => evalRv (withFuncs ctx F) env f (.intConst k j)) m (.ok (.int k j, m)) := by
+        apply Goes.succ; simp only [evalRv]; refine .const ?_
+        simp [Interp.constVal, hk, act, pure, StateT.pure, Except.pure]
+      rcases ptrAddVal_eq (ctx := ctx) (t := t2) (p := p0) (k := k) (c := j) (m := m) with ⟨s, al, q', g1, g2, g3⟩ | ⟨f, g1, g2⟩
+      · refine .inl ⟨.ptr q', .succ ?_, q', rfl, .inr ⟨s, al, g1, g2⟩⟩
+        simp only [evalRv]
+        exact (hp.goes _ _).bind (Goes.bind (b := p0) (m1 := m) (.const rfl) (hcg.bind (.const (act_ok.2 g3))))
+      · refine .inr ⟨_, halts_fault (frugal_ptrAddVal ..) g1, g2, .succ ?_⟩
+        simp only [evalRv]
+        exact (hp.goes _ _).bind (Goes.bind (b := p0) (m1 := m) (.const rfl) (hcg.bind (.const (act_err g1))))
+    · refine .inr ⟨.stuck "constant out of range", ⟨by simp, by simp⟩, rfl, .succ ?_⟩
+      simp only [evalRv]
+      refine (hp.goes _ _).bind (Goes.bind (b := p0) (m1 := m) (.const rfl) (Goes.bindErr (.succ ?_)))
+      simp only [evalRv]
+      refine .const ?_
+      rw [Interp.constVal, ite_eq_right (by simpa using hk)]; rfl
+  · cases h
+
+/-- An array of the scope, converted to a pointer to its first element. -/
+theorem decay_sure {Γ : Scope} {env : C.Env} {m : Mem} (hg : Good ctx G Γ env m) {x : Ident} {T : CType} {z al : Nat}
+    (hx : Γ.lookup x = some T) (hz : sizeAlign ctx.dm ctx.tenv T = some (z, al)) :
+    Sure (fun f => evalRv (withFuncs ctx F) env f (.decay (.var x))) m fun w => ∃ P id, w = .ptr P ∧ P.prov = .alloc id ∧
+      m.places[id]? = some (P.addr, z) := by
+  rcases act_cases (x := lookupVar ctx env x) (frugal_lookupVar ..) m with ⟨p, m1, h1, h2⟩ | ⟨f, h1, h2⟩
+  · obtain ⟨h3, rfl⟩ := lookupVar_ok h1
+    obtain ⟨id, h4, h5⟩ := hg.env x T p hx h3 z al hz
+    refine .inl ⟨.ptr p, .succ ?_, p, id, rfl, h4, h5⟩
+    simp only [evalRv]
+    exact (goes_var h1).bind (.const rfl)
+  · refine .inr ⟨f.toStop, h1, ?_, .succ ?_⟩
+    · cases hl : (env.lookup x <|> ctx.globals.lookup x) with
+      | some p =>
+        have : act (lookupVar ctx env x) m = .ok (p, m) := by
+          unfold lookupVar; rw [hl]; rfl
+        rw [h2] at this; cases this
+      | none =>
+        have h3 : act (lookupVar ctx env x) m = .error (Fault.stuck s!"unknown object {x}").toStop := by
+          unfold lookupVar; rw [hl]; rfl
+        rw [h2] at h3
+        rw [Except.error.injEq] at h3
+        rw [h3]; rfl
+    · simp only [evalRv]
+      exact Goes.bindErr (.succ (by simp only [evalLv]; exact .const h2))
+
+/-- One past the last element of an array that is a whole object (`endOf`). -/
+theorem endOf_sure {Γ : Scope} {env : C.Env} {m : Mem} (hg : Good ctx G Γ env m) {t : CType}
+    {r : Expr} {x : Ident} {n : Nat} (h : endOf ctx.dm ctx.tenv Γ t r = some (x, n)) :
+    ∃ s al, sizeAlign ctx.dm ctx.tenv t = some (s, al) ∧ 2 * (n * s) < 2 ^ (8 * ctx.dm.sizeofPointer) ∧
+    Sure (fun f => evalRv (withFuncs ctx F) env f r) m fun w => ∃ P id b, w = .ptr P ∧ P.prov = .alloc id ∧
+      m.places[id]? = some (b, n * s) ∧ P.addr = b + n * s := by
+  unfold endOf at h
+  split at h
+  case h_2 => cases h
+  rename_i t' x' k c
+  split at h
+  case h_2 => cases h
+  rename_i u N hx
+  split at h
+  case h_2 => cases h
+  rename_i z al hz
+  split at h <;> cases h
+  rename_i hc
+  obtain ⟨rfl, rfl, rfl, hn, hM⟩ := hc
+  obtain ⟨s, al', hs⟩ : ∃ s al', sizeAlign ctx.dm ctx.tenv u = some (s, al') := by
+    have h := hz
+    rw [sizeAlign, ite_eq_right (by omega)] at h
+    cases hu : sizeAlign ctx.dm ctx.tenv u with
+    | none => rw [hu] at h; cases h
+    | some r => exact ⟨r.1, r.2, rfl⟩
+  have hzs : z = n * s := by
+    have h := hz
+    rw [sizeAlign, ite_eq_right (by omega), hs] at h
+    cases h; rfl
+  subst hzs
+  refine ⟨s, al', hs, hM, ?_⟩
+  rcases decay_sure (F := F) hg hx hz with ⟨w, h1, p, id, rfl, h2, h3⟩ | ⟨e, h1, h2, h3⟩
+  rotate_left
+  · exact .inr ⟨e, h1, h2, .succ (by simp only [evalRv]; exact h3.bindErr)⟩
+  by_cases hk : ctx.dm.inRange k n
+  · have hcg : Goes (fun f => evalRv (withFuncs ctx F) env f (.intConst k n)) m (.ok (.int k n, m)) := by
+      apply Goes.succ; simp only [evalRv]; refine .const ?_
+      simp [Interp.constVal, hk, act, pure, StateT.pure, Except.pure]
+    rcases ptrAddVal_eq (ctx := ctx) (t := u) (p := p) (k := k) (c := n) (m := m) with ⟨s', al2, q', g1, g2, g3⟩ | ⟨f, g1, g2⟩
+    · rw [hs] at g1; cases g1
+      obtain ⟨id', a, a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv g2
+      rw [h2] at a1; cases a1
+      refine .inl ⟨.ptr q', .succ ?_, q', id, p.addr, rfl, a4, h3, ?_⟩
+      · simp only [evalRv]
+        exact h1.bind (Goes.bind (b := p) (m1 := m) (.const rfl) (hcg.bind (.const (act_ok.2 g3))))
+      · have : ((n * s : Nat) : Int) = (n : Int) * s := Int.natCast_mul _ _
+        omega
+    · refine .inr ⟨_, halts_fault (frugal_ptrAddVal ..) g1, g2, .succ ?_⟩
+      simp only [evalRv]
+      exact h1.bind (Goes.bind (b := p) (m1 := m) (.const rfl) (hcg.bind (.const (act_err g1))))
+  · refine .inr ⟨.stuck "constant out of range", ⟨by simp, by simp⟩, rfl, .succ ?_⟩
+    simp only [evalRv]
+    refine h1.bind (Goes.bind (b := p) (m1 := m) (.const rfl) (Goes.bindErr (.succ ?_)))
+    simp only [evalRv]
+    refine .const ?_
+    rw [Interp.constVal, ite_eq_right (by simpa using hk)]; rfl
+
+/-- A check `l < r` of two pointers. -/
+theorem lt_sure {env : C.Env} {m : Mem} {l r : Expr} {P Q : Value → Prop}
+    (hl : Sure (fun f => evalRv (withFuncs ctx F) env f l) m fun w => (∃ p, w = .ptr p) ∧ P w)
+    (hr : Sure (fun f => evalRv (withFuncs ctx F) env f r) m fun w => (∃ p, w = .ptr p) ∧ Q w) :
+    (∃ b, Goes (fun f => evalRv (withFuncs ctx F) env f (.ptrCmp .lt l r)) m (.ok (intVal b, m)) ∧ (b = false →
+      ∃ p q id, P (.ptr p) ∧ Q (.ptr q) ∧ p.prov = .alloc id ∧ q.prov = .alloc id ∧ q.addr ≤ p.addr)) ∨
+    ∃ e, Halts e ∧ Arith e = false ∧ Goes (fun f => evalRv (withFuncs ctx F) env f (.ptrCmp .lt l r)) m (.error e) := by
+  rcases hl with ⟨w1, h1, ⟨p, rfl⟩, hP⟩ | ⟨e, h1, h2, h3⟩
+  rotate_left
+  · exact .inr ⟨e, h1, h2, .succ (by simp only [evalRv]; exact h3.bindErr)⟩
+  rcases hr with ⟨w2, h2, ⟨q, rfl⟩, hQ⟩ | ⟨e, h2, h3, h4⟩
+  rotate_left
+  · exact .inr ⟨e, h2, h3, .succ (by
+      simp only [evalRv]; exact h1.bind (Goes.bind (b := p) (m1 := m) (.const rfl) h4.bindErr))⟩
+  have hall : ∀ {res}, act (ptrCmpVal .lt p (.ptr q)) m = res →
+      Goes (fun f => evalRv (withFuncs ctx F) env f (.ptrCmp .lt l r)) m res := fun h => .succ (by
+    simp only [evalRv]
+    exact h1.bind (Goes.bind (b := p) (m1 := m) (.const rfl) (h2.bind (.const h))))
+  cases hr : m.ptrRel p q with
+  | error u =>
+    refine .inr ⟨.ub u, halts_ub _, ?_, hall ?_⟩
+    · unfold Mem.ptrRel Mem.objectOf at hr
+      simp only [bind, Except.bind] at hr
+      repeat' split at hr
+      all_goals first
+        | (cases hr; rfl)
+        | (rename_i hs; repeat' split at hs) <;> first | (cases hs; cases hr; rfl) | (cases hs; done) | (cases hr; done)
+    · show act (do let (a, b) ← liftUB (m.ptrRel p q); pure (.int .int (DataModel.cmp .lt a b)) : Act Value) m = _
+      rw [hr]; rfl
+  | ok ab =>
+    obtain ⟨a, b⟩ := ab
+    obtain ⟨id, h3, h4, rfl, rfl⟩ : ∃ id, p.prov = .alloc id ∧ q.prov = .alloc id ∧ a = p.addr ∧ b = q.addr := by
+      unfold Mem.ptrRel Mem.objectOf at hr
+      simp only [bind, Except.bind] at hr
+      split at hr
+      · cases hr
+      rename_i r1 hr1
+      split at hr
+      · cases hr
+      rename_i r2 hr2
+      split at hr
+      · cases hr
+      rename_i he
+      cases hr
+      cases hp : p.prov with
+      | empty => rw [hp] at hr1; cases hr1
+      | alloc i =>
+        cases hq : q.prov with
+        | empty => rw [hq] at hr2; cases hr2
+        | alloc j =>
+          rw [hp] at hr1
+          rw [hq] at hr2
+          dsimp only at hr1 hr2
+          repeat' split at hr1
+          all_goals first | (cases hr1; done) | skip
+          repeat' split at hr2
+          all_goals first | (cases hr2; done) | skip
+          cases hr1; cases hr2
+          have : i = j := by simpa using he
+          subst this
+          exact ⟨i, rfl, rfl, rfl, rfl⟩
+    refine .inl ⟨decide (p.addr < q.addr), hall ?_, fun hb => ⟨p, q, id, hP, hQ, h3, h4, by simpa using hb⟩⟩
+    show act (do let (a, b) ← liftUB (m.ptrRel p q); pure (.int .int (DataModel.cmp .lt a b)) : Act Value) m = _
+    rw [hr]
+    show Except.ok _ = _
+    by_cases h5 : p.addr < q.addr <;> simp [intVal, DataModel.cmp, DataModel.cmpBool, h5]
+
+/-- What a check that `sureOk` accepts gives: it holds, or it stops with an error that is not
+one of arithmetic; or it does not hold, and then nothing can be read or written through
+the pointer that the expression gives. -/
+theorem sureOk_sure (H : Setup loose G ctx F) {Γ : Scope} {n : Nat} {env : C.Env} {m m1 : Mem} (hg : Good ctx G Γ env m)
+    {use : Bool} {c b : Expr} {v : Value} (h : sureOk ctx.dm ctx.tenv Γ use c b = true)
+    (hr : evalRv ctx env n b m = .ok (v, m1)) :
+    Goes (fun f => evalRv (withFuncs ctx F) env f c) m (.ok (.int .int 1, m)) ∨
+    (∃ e, Halts e ∧ Arith e = false ∧ Goes (fun f => evalRv (withFuncs ctx F) env f c) m (.error e)) ∨
+    use = true ∧ Goes (fun f => evalRv (withFuncs ctx F) env f c) m (.ok (.int .int 0, m)) ∧
+      ∃ P, v = .ptr P ∧ ∀ j, Dead ctx m j P := by
+  unfold sureOk at h
+  split at h
+  case h_2 => cases h
+  rename_i l r y t w set post hst
+  obtain ⟨p0, P, hin, hP, hval⟩ := stepOf_ok hst hr
+  have hlt := hin.lt
+  rw [Bool.or_eq_true] at h
+  rcases h with h | h
+  · -- the end of the array
+    split at h
+    case h_2 => cases h
+    rename_i y' t' j xN hoff hend
+    obtain ⟨x, N⟩ := xN
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+    obtain ⟨⟨rfl, rfl⟩, h⟩ := h
+    obtain ⟨h0, hl⟩ := ptrOff_sure (F := F) hoff hin
+    obtain ⟨s, al, hs, hM, he⟩ := endOf_sure (F := F) hg hend
+    have hs0 := H.sizes _ _ _ hs
+    rcases lt_sure (hl.imp (fun ⟨v, h1, h2⟩ => ⟨v, h1, h2.imp fun _ h => h.1, h2⟩) id)
+      (he.imp (fun ⟨v, h1, h2⟩ => ⟨v, h1, h2.imp fun _ ⟨_, _, h, _⟩ => h, h2⟩) id) with ⟨b0, h1, h2⟩ | h1
+    rotate_left
+    · exact .inr (.inl h1)
+    cases b0 with
+    | true => exact .inl h1
+    | false =>
+      obtain ⟨pl, pr, id, ⟨P1, e1, hpl⟩, ⟨P2, id', b1, e2, hpr1, hpr2, hpr3⟩, h3, h4, h5⟩ := h2 rfl
+      cases e1; cases e2
+      rw [h4] at hpr1; cases hpr1
+      -- where the pointer is
+      have hj : p0.prov = .alloc id ∧ ((b1 + N * s : Nat) : Int) ≤ p0.addr + j * s := by
+        rcases hpl with ⟨rfl, rfl⟩ | ⟨s', al', g1, g2⟩
+        · exact ⟨h3, by omega⟩
+        · rw [hs] at g1; cases g1
+          obtain ⟨i2, a, a1, -, -, a4, -, -, a7, -⟩ := ptrAdd_inv g2
+          rw [h3] at a4; cases a4
+          exact ⟨a1, by omega⟩
+      rcases hP with ⟨rfl, rfl, rfl⟩ | ⟨s', al', g1, g2⟩
+      · -- the pointer itself
+        obtain ⟨hf, -⟩ | ⟨⟨hu, -⟩, hle⟩ := h
+        · cases hf
+        have : j = 0 := by omega
+        subst this
+        exact .inr (.inr ⟨hu, h1, P, hval rfl, fun j => .inr (.inr (.inr ⟨id, b1, N * s, hj.1, hpr2, by omega, hlt⟩))⟩)
+      · rw [hs] at g1; cases g1
+        obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv g2
+        rw [hj.1] at a1; cases a1
+        rw [hpr2] at a2
+        simp only [Option.some.injEq, Prod.mk.injEq] at a2
+        obtain ⟨rfl, a10⟩ := a2
+        rcases h with ⟨-, hjv⟩ | ⟨⟨hu, hsp⟩, hle⟩
+        · exfalso
+          have : (j + 1) * (s : Int) ≤ w * s := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+          rw [Int.add_mul, Int.one_mul] at this
+          omega
+        · have h7 : j * (s : Int) ≤ w * s := Int.mul_le_mul_of_nonneg_right hle (by omega)
+          have h8 : P.addr = a.base + N * s := by omega
+          exact .inr (.inr ⟨hu, h1, P, hval hsp, fun j => .inr (.inr (.inl
+            ⟨id, a.base, N * s, 0, 0, a4, hpr2, by omega, by omega, hM, by omega⟩))⟩)
+  · -- the first element
+    split at h
+    case h_2 => cases h
+    rename_i x q t' y'
+    split at h
+    case h_2 => cases h
+    rename_i u N hx
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl, rfl, rfl, hN, hw⟩, rfl⟩ := h
+    obtain ⟨s, al, hs, hadd⟩ : ∃ s al, sizeAlign ctx.dm ctx.tenv u = some (s, al) ∧ m.ptrAdd p0 w s = .ok P := by
+      rcases hP with ⟨-, h, -⟩ | h
+      · cases h
+      · exact h
+    have hs0 := H.sizes _ _ _ hs
+    have hz : sizeAlign ctx.dm ctx.tenv (.array u N) = some (N * s, al) := by
+      rw [sizeAlign, ite_eq_right (by omega), hs]
+    rcases lt_sure (P := fun w => ∃ P id, w = .ptr P ∧ P.prov = .alloc id ∧ m.places[id]? = some (P.addr, N * s))
+      (Q := fun w => w = .ptr p0)
+      ((decay_sure (F := F) hg hx hz).imp (fun ⟨v, h1, h2⟩ => ⟨v, h1, h2.imp fun _ ⟨_, h, _⟩ => h, h2⟩) id)
+      (.inl ⟨_, hin.goes q u, ⟨p0, rfl⟩, rfl⟩) with ⟨b0, h1, h2⟩ | h1
+    rotate_left
+    · exact .inr (.inl h1)
+    cases b0 with
+    | true => exact .inl h1
+    | false =>
+      exfalso
+      obtain ⟨pl, pr, id, ⟨P1, id', e1, g1, g2⟩, e2, h3, h4, h5⟩ := h2 rfl
+      cases e1; cases e2
+      rw [h3] at g1; cases g1
+      obtain ⟨i2, a, a1, a2, -, a4, a5, a6, a7, a8, a9⟩ := ptrAdd_inv hadd
+      rw [h4] at a1; cases a1
+      rw [g2] at a2
+      simp only [Option.some.injEq, Prod.mk.injEq] at a2
+      obtain ⟨a10, a11⟩ := a2
+      have : w * (s : Int) ≤ -1 * s := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+      omega
+
+theorem Rel.checkSure_sim (H : Setup loose G ctx F) {Γ : Scope} {n : Nat} {env : C.Env} {m : Mem} (hg : Good ctx G Γ env m)
+    {a b c : Expr} (hc : sureOk ctx.dm ctx.tenv Γ false c b = true) (ih : SimE loose ctx F n env m .rv a b) :
+    SimE loose ctx F n env m .rv (checked c a) b := by
+  intro v m1 hr
+  rcases sureOk_sure H hg hc hr with h1 | ⟨e, h1, h2, h3⟩ | ⟨h1, -⟩
+  · rcases ih v m1 hr with ⟨w, h3, h4⟩ | ⟨e, h3, h4, h5⟩
+    · exact .inl ⟨w, goes_checked H h1 h3, h4⟩
+    · exact .inr ⟨e, h3, goes_checked H h1 h4, h5⟩
+  · exact .inr ⟨e, h1, goes_checkedErr H h3, fun h => by rw [h2] at h; cases h⟩
+  · cases h1
+
+theorem Rel.checkUse_sim (H : Setup loose G ctx F) {Γ : Scope} {n : Nat} {env : C.Env} {m : Mem} (hg : Good ctx G Γ env m)
+    {a b c : Expr} {j : Nat} (hc : sureOk ctx.dm ctx.tenv Γ true c b = true) (ih : SimE loose ctx F n env m (.dp j) a b) :
+    SimE loose ctx F n env m (.dp j) (checked c a) b := by
+  intro v m1 hr
+  rcases sureOk_sure H hg hc hr with h1 | ⟨e, h1, h2, h3⟩ | ⟨-, h1, P, rfl, h2⟩
+  · rcases ih v m1 hr with ⟨w, h3, h4⟩ | ⟨e, h3, h4, h5⟩
+    · exact .inl ⟨w, goes_checked H h1 h3, h4⟩
+    · exact .inr ⟨e, h3, goes_checked H h1 h4, h5⟩
+  · exact .inr ⟨e, h1, goes_checkedErr H h3, fun h => by rw [h2] at h; cases h⟩
+  · exact .inr ⟨_, halts_ub _, goes_checked0 H h1, fun _ => .inr ⟨P, rfl, (h2 j).mono (evalRv_ext H hr)⟩⟩
+
 /-! ## Expressions -/
 
 /-- `d` gives nothing if the rest of it, after an evaluation, gives nothing. -/
@@ -1744,6 +2573,10 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
   | checkIx hl hk hp _ ih => exact Rel.checkIx_sim H hl hk hp ih
   | checkRv hl hk hp hb hkc _ ih => exact Rel.checkRv_sim H hl hk hp hb hkc ih
   | checkSub hx hz hM hk h0 hN hcN hr => exact Rel.checkSub_sim H IH hg hx hz hM hk h0 hN hcN hr
+  | checkForm hx hk h0 hN hcN hr => exact Rel.checkForm_sim H IH hg hx hk h0 hN hcN hr
+  | checkAny hl hc _ ih => exact Rel.checkAny_sim H hl hc ih
+  | checkSure hc _ ih => exact Rel.checkSure_sim H hg hc ih
+  | checkUse hc _ ih => exact Rel.checkUse_sim H hg hc ih
   | @constIx k k' v hv =>
     apply Sim.succ
     simp only [evalRv]

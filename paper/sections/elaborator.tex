@@ -139,7 +139,7 @@ next parameter. So each step now has conditions on the syntax, and a
 declaration that does not meet them stays as it is, outside the fragment; a
 parameter whose address is taken is not packed. What is proved is where the
 steps do not matter: a unit without these constructs is left alone by them
-(\lean{unitDecls_plain}). That holds for all \heldAll{} held-out programs.
+(\lean{unitDecls_plain}). That holds for all \heldBothAll{} held-out programs.
 
 An object that a block declares with \lean{static} is not rewritten. The
 surface semantics reads the declaration where it is (\lean{lstatItem}):

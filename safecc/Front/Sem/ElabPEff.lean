@@ -925,10 +925,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have ha1 := ha.keep k1
         dsimp only at he
         simp only [l1, t1, valMember, haa, bind, StateT.bind, get, getThe, MonadStateOf.get,
-          StateT.get, pure, Except.pure, ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
-        obtain ⟨⟨_, _⟩, hg, he⟩ := mbind_ok.1 he
-        cases hg
-        simp only [ha1.guard, Bool.false_eq_true, ↓reduceIte] at he
+          StateT.get, pure, Except.pure] at he
         obtain ⟨⟨m0, s1⟩, hsel, he⟩ := mbind_ok.1 he
         obtain ⟨ce1, hch, hx⟩ := selectMember_agree ha1 rfl hm hsel
         cases hx

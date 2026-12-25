@@ -92,12 +92,12 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 /-- The names of the objects that the elaborator keeps a value in while it
-evaluates an expression (`Elab.scratchName`, `Elab.placeName`, `Elab.tempVar`, and
+evaluates an expression (`Elab.scratchName`, `Elab.placeName`, `Elab.wideName`, `Elab.tempVar`, and
 `Front.Wide.Checked.temp` for 64-bit integers on RV32). An identifier that
 begins with two underscores is reserved for the implementation (§7.1.3p1),
 so a program has no such object. -/
 def ownName (x : Ident) : Bool :=
-  x == ".scratch" || x == ".place" || x.startsWith "__safecc_tmp" || x.startsWith ".wide."
+  x == ".scratch" || x == ".place" || x == ".wide" || x.startsWith "__safecc_tmp" || x.startsWith ".wide."
 
 /-- Whether `e` reads an object of the elaborator (`ownName`), and no more. -/
 def ownRead : Expr → Bool

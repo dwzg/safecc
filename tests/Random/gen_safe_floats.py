@@ -11,8 +11,9 @@ and pointer parameters (C17 6.3.1.4, 6.3.1.5, 6.3.1.8, 6.5, Annex F). The values
 from the whole range: zeros, subnormal numbers, infinities and NaNs come up.
 A value is converted to an integer type only where the type has its integral
 part (6.3.1.4p1), as a macro checks first, so no check ends a program. The
-sign of a NaN is not observed, as IEC 60559 leaves it open. main returns a
-checksum of the encodings.
+sign of a NaN is not observed, as IEC 60559 leaves it open. Objects of the type long
+double have whole numbers that 53 bits hold, since the type has another format on
+each host. main returns a checksum of the encodings.
 """
 import random, sys
 
@@ -38,8 +39,9 @@ def prog(seed):
          '  if ((b.u & 0x7fffffffffffffffu) > 0x7ff0000000000000u) mix(7u);',
          '  else { mix((unsigned)b.u); mix((unsigned)(b.u >> 32)); } }',
          'static void mixf(float x) { union bf b; b.f = x; mix((b.u & 0x7fffffffu) > 0x7f800000u ? 9u : b.u); }',
-         'struct s { float f; double d; int n; float v[3]; };',
-         'static struct s st[4]; static double gd[4]; static float gf[4];']
+         'struct s { float f; double d; int n; float v[3]; long double l; };',
+         'static struct s st[4]; static double gd[4]; static float gf[4]; static long double gl[4];',
+         'static long double twice(long double x) { return x > 1e12L || x < -1e12L ? 1 : x * 2; }']
     for i, (t, lo, hi) in enumerate(INTS):
         lo = '-9223372036854777856.0' if t == 'long long' else lo
         o.append('static %s to%d(double x) { return x > %s && x < %s ? (%s)x : (%s)%d; }'
@@ -90,8 +92,44 @@ def prog(seed):
             return '(%s ? %s : %s)' % (val(d - 1, par), val(d - 1, par), val(d - 1, par))
         return r.choice(['-(%s)', '(%s + 1)', '(2u * %s)', '(double)!(%s)']) % val(d - 1, par)
 
+    def quad(par):
+        """An lvalue of the type long double."""
+        return r.choice(['gl[%s]' % idx(4), 'st[%s].l' % idx(4), 'l'] + (['p->l', '*m'] if par else []))
+
+    def qval(par):
+        """A whole number of the type long double, not large."""
+        t = r.randrange(5)
+        if t == 0:
+            return '(long double)(%s %% 1000)' % integer(1, par)
+        if t == 1:
+            return r.choice(['3', '-7.0', '100.0L', '2.0f', '(float)(k & 63u)', '(k & 1023u)'])
+        return quad(par)
+
+    def qstmt(par):
+        t = r.randrange(9)
+        a = quad(par)
+        if t == 0:
+            return '%s = twice(%s);' % (a, qval(par))
+        if t == 1:
+            return '%s %s= %s;' % (a, r.choice('+-'), r.choice(['3', '(k & 63u)', '5.0', '-9.0L', '(float)(i & 7)']))
+        if t == 2:
+            return r.choice(['(%s)++;', '--%s;']) % a
+        if t == 3:
+            return 'mixd((double)%s);' % qval(par)
+        if t == 4:
+            return 'mix(%s %s %s);' % (qval(par), r.choice(['<', '<=', '>', '>=', '==', '!=']), qval(par))
+        if t == 5:
+            return 'if (%s > -1000 && %s < 1000) mix((unsigned)(int)%s);' % (a, a, a)
+        if t == 6:
+            return '%s = %s ? -(%s) : %s;' % (a, qval(par), qval(par), qval(par))
+        if t == 7:
+            return 'st[%s].n = !%s;' % (idx(4), a)
+        return '%s = %s;' % (a, qval(par))
+
     def stmt(par, d):
-        t = r.randrange(11)
+        t = r.randrange(13)
+        if t > 10:
+            return qstmt(par)
         c = r.choice('fd')
         if t < 3:
             return '%s = %s;' % (to(c, par), val(2, par))
@@ -112,13 +150,13 @@ def prog(seed):
     def body(n, par):
         return '\n  '.join(stmt(par, 1) for _ in range(n))
 
-    o.append('static double fun(struct s *p, float *q, double *w, unsigned k, double y, float x) {\n'
-             '  int i = (int)(k %% 7u); double z = y; unsigned e = k;\n  %s\n  mix(e); return %s;\n}' % (body(6, True), val(2, True)))
+    o.append('static double fun(struct s *p, float *q, double *w, long double *m, unsigned k, double y, float x) {\n'
+             '  int i = (int)(k %% 7u); double z = y; unsigned e = k; long double l = i;\n  %s\n  mix(e); return %s;\n}' % (body(6, True), val(2, True)))
     dump = ('for (int j = 0; j < 4; j++) { mixd(gd[j]); mixf(gf[j]); mixf(st[j].f); mixd(st[j].d); '
-            'mix((unsigned)st[j].n); for (int l = 0; l < 3; l++) mixf(st[j].v[l]); }')
-    o.append('int main(void) {\n  unsigned e = 0, k = %du; float x = %s; double y = %s, z = %s;\n'
+            'mix((unsigned)st[j].n); for (int l = 0; l < 3; l++) mixf(st[j].v[l]); mixd((double)gl[j]); mixd((double)st[j].l); }')
+    o.append('int main(void) {\n  unsigned e = 0, k = %du; float x = %s; double y = %s, z = %s; long double l = 5;\n'
              '  for (int i = 0; i < 2; i++) {\n  %s\n'
-             '  z = fun(&st[%s], &gf[%s], &gd[%s], k, y, x);\n  y -= fun(&st[%s], &st[%s].v[1], &st[%s].d, k + 1u, z, x);\n'
+             '  z = fun(&st[%s], &gf[%s], &gd[%s], &gl[1], k, y, x);\n  y -= fun(&st[%s], &st[%s].v[1], &st[%s].d, &st[2].l, k + 1u, z, x);\n'
              '  mixd(z); mixf(x); mixd(y);\n  %s\n  }\n'
              '  mix(e); return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 127u);\n}'
              % (r.randrange(99), r.choice(FCONSTS), r.choice(CONSTS), r.choice(CONSTS), body(8, False),
