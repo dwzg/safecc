@@ -227,16 +227,26 @@ that calls `main` with arguments and the object `.argv` for them
 the fragment declares one. -/
 def implName (x : String) : Bool := x.startsWith Elab.Fp.pre || x == ".start" || x == ".argv"
 
+/-- The parameter declarations of a function definition of the fragment (`lparam`),
+one after the other: each is in scope in those after it (§6.2.1p4, p7), where an
+enumeration constant or a typedef name of its name is hidden (`hideId`). -/
+def lparamL (dm : DataModel) (st : String → Option (CompositeKind × String)) :
+    (String → Option Int) → (String → Option (CType × Qual)) → List Ast.Param →
+      Option (List (String × CType × Bool))
+  | _, _, [] => some []
+  | ec, td, p :: ps => (lparam dm ec st td p).bind fun r =>
+    (lparamL dm st (hideId ec (some r.1)) (hideId td (some r.1)) ps).map (r :: ·)
+
 /-- The parameter type list of a function definition of the fragment:
 `void`, for no parameters (§6.7.6.3p10), or declarations of named
-parameters (`lparam`). An empty list declares no prototype
+parameters (`lparamL`). An empty list declares no prototype
 (§6.7.6.3p14) and is not of the fragment. -/
 def lparams (dm : DataModel) (ec : String → Option Int) (st : String → Option (CompositeKind × String))
     (td : String → Option (CType × Qual)) :
     List Ast.Param → Option (List (String × CType × Bool))
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lparam dm ec st td)
+  | ps => lparamL dm st ec td ps
 
 /-- The parameters of a function definition of the fragment (`lparams`),
 whose parameter type list ends in `, ...` where `va` (`lellipsis`,

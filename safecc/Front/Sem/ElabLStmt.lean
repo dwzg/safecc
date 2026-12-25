@@ -2559,17 +2559,15 @@ theorem inLoopL_ok {σ' : PEnv} {os : (String → Option String) → List LObj} 
   exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.swk, k.ret, k.used, k.glob, k.tags, k.prog,
     k.ty.of rfl rfl rfl rfl rfl rfl rfl, k.ext, k.same, k.stags, k.here, k.undot⟩, hq, hw⟩
 
-/-- A body: a statement in a block of its own. -/
-theorem bodyL_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
-    (ha : PAgrees dm σ s ctx env)
-    (ih : ∀ s1 cs s2, PAgrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
-      SKeeps σ (tagsS dm σ b) s1 s2 ∧ AgreeL dm σ (topK s1) ctx env cs b ∧
-        NewsN dm ctx (fun nm => statsS dm σ nm b) s1 s2)
-    (h : inBlock (do return [← elabStmt n b]) s = .ok (cs, s')) :
-    SKeeps σ (tagsS dm σ b) s s' ∧ AgreeL dm σ (topK s) ctx env cs b ∧
-      NewsN dm ctx (fun nm => statsS dm σ nm b) s s' := by
+/-- A statement in a block of its own (`Elab.oneBlock`). -/
+theorem oneBlockL_ok {p : E Stmt} {σ' : PEnv} {os : (String → Option String) → List LObj} {st : Ast.Stmt}
+    {s s' : Elab.St} {cs : Stmt} (ha : PAgrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, PAgrees dm σ s1 ctx env → p s1 = .ok (cs, s2) →
+      SKeeps σ σ' s1 s2 ∧ AgreeL dm σ (topK s1) ctx env cs st ∧ NewsN dm ctx os s1 s2)
+    (h : oneBlock p s = .ok (cs, s')) :
+    SKeeps σ σ' s s' ∧ AgreeL dm σ (topK s) ctx env cs st ∧ NewsN dm ctx os s s' := by
   obtain ⟨k, ⟨css, rfl, hq⟩, hw⟩ := inBlockL_ok (Q := fun css => ∃ c, css = [c] ∧
-    AgreeL dm σ (topK s) ctx env c b) ha (fun s1 css s2 ha1 ht hp => by
+    AgreeL dm σ (topK s) ctx env c st) ha (fun s1 css s2 ha1 ht hp => by
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at hp
       split at hp
       · cases hp
@@ -2580,6 +2578,17 @@ theorem bodyL_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
       exact ⟨k, ⟨c, rfl, hc.retop ht⟩, hw⟩) h
   obtain ⟨c, rfl, hc⟩ := hq
   exact ⟨k, hc, hw⟩
+
+/-- A body: a statement in a block of its own. -/
+theorem bodyL_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
+    (ha : PAgrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, PAgrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
+      SKeeps σ (tagsS dm σ b) s1 s2 ∧ AgreeL dm σ (topK s1) ctx env cs b ∧
+        NewsN dm ctx (fun nm => statsS dm σ nm b) s1 s2)
+    (h : oneBlock (elabStmt n b) s = .ok (cs, s')) :
+    SKeeps σ (tagsS dm σ b) s s' ∧ AgreeL dm σ (topK s) ctx env cs b ∧
+      NewsN dm ctx (fun nm => statsS dm σ nm b) s s' :=
+  oneBlockL_ok ha ih h
 
 /-! ## Blocks with declarations -/
 
@@ -3022,7 +3031,8 @@ theorem agreeL_forDecl {k : IntKind} {cs : Stmt} {d : Ast.Decl} {c st : Option A
   ⟨fun m t r hm hr hk hf => h.fwd m t r hm hr.unForDecl hk hf,
     fun t hk => by rw [h.lab t hk, ← hasL_unForDecl (s := .forDecl d c st b)]; rfl, h.caseIn⟩
 
-/-- The elaborator on a `for` statement, with `ih` for its body. -/
+/-- The elaborator on a `for` statement, but for its block (`Elab.forStmt`), with
+`ih` for its body. -/
 theorem forL_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {i c st : Option Ast.Expr}
     {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
     (hok : lstmtOk dm σ (.for i c st b) = true) (ha : PAgrees dm σ s ctx env)
@@ -3030,12 +3040,11 @@ theorem forL_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} {i c st : Option As
       elabStmt n b s1 = .ok (cs, s2) →
       SKeeps σ (tagsS dm σ b) s1 s2 ∧ AgreeL dm σ (topK s1) ctx env cs b ∧
         NewsN dm ctx (fun nm => statsS dm σ nm b) s1 s2)
-    (he : elabStmt (n + 1) (.for i c st b) s = .ok (cs, s')) :
+    (he : forStmt i c st (elabStmt n b) s = .ok (cs, s')) :
     SKeeps σ (tagsS dm σ (.for i c st b)) s s' ∧ AgreeL dm σ (topK s) ctx env cs (.for i c st b) ∧
       NewsN dm ctx (fun nm => statsS dm σ nm (.for i c st b)) s s' := by
-  rw [elabStmt.eq_def] at he
+  unfold forStmt at he
   simp only [lstmtOk] at hok
-  dsimp only at he
   simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
   simp only [Bool.and_eq_true] at hok
   obtain ⟨⟨⟨hoi, hoc⟩, hos⟩, hob⟩ := hok

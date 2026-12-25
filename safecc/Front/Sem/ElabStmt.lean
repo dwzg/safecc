@@ -1393,15 +1393,11 @@ theorem inLoop_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x :
   obtain ⟨⟨i2, d2, b2⟩, hq⟩ := hp _ y s2 (by exact ha.of_eq rfl rfl) heq
   exact ⟨⟨i2, d2, b2⟩, hq⟩
 
-/-- A body: a statement in a block of its own. -/
-theorem body_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
-    (ha : Agrees dm σ s ctx env)
-    (ih : ∀ s1 cs s2, Agrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
-      Keeps s1 s2 ∧ Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · b))
-    (h : inBlock (do return [← elabStmt n b]) s = .ok (cs, s')) :
-    Keeps s s' ∧ Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · b) := by
-  obtain ⟨k, css, rfl, hq⟩ := inBlock_ok (Q := fun css => ∃ c, css = [c] ∧
-    Agree (Plain dm σ) ctx env c (Exec (eff dm σ) (cval dm σ) · b)) ha (fun s1 css s2 ha1 hp => by
+/-- A statement in a block of its own (`Elab.oneBlock`). -/
+theorem oneBlock_ok {p : E Stmt} {C : Stmt → Prop} {s s' : Elab.St} {cs : Stmt} (ha : Agrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, Agrees dm σ s1 ctx env → p s1 = .ok (cs, s2) → Keeps s1 s2 ∧ C cs)
+    (h : oneBlock p s = .ok (cs, s')) : Keeps s s' ∧ C cs := by
+  obtain ⟨k, css, rfl, hq⟩ := inBlock_ok (Q := fun css => ∃ c, css = [c] ∧ C c) ha (fun s1 css s2 ha1 hp => by
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at hp
       split at hp
       · cases hp
@@ -1412,6 +1408,15 @@ theorem body_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
       exact ⟨k, c, rfl, hc⟩) h
   obtain ⟨c, rfl, hc⟩ := hq
   exact ⟨k, hc⟩
+
+/-- A body: a statement in a block of its own. -/
+theorem body_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
+    (ha : Agrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, Agrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
+      Keeps s1 s2 ∧ Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · b))
+    (h : oneBlock (elabStmt n b) s = .ok (cs, s')) :
+    Keeps s s' ∧ Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · b) :=
+  oneBlock_ok (C := fun cs => Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · b)) ha ih h
 
 theorem mapM_effect_ok (hs : Sane dm) (hc : ctx.dm = dm) {oi : Option Ast.Expr}
     {s s' : Elab.St} {ci : Option Expr} (ha : Agrees dm σ s ctx env)
@@ -1504,6 +1509,8 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
     | ifThen c t =>
       simp only [stmtOk] at hok
       dsimp only at he
+      refine oneBlock_ok
+        (C := fun cs => Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · (.ifThen c t))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -1523,6 +1530,8 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
     | ifElse c t e =>
       simp only [stmtOk] at hok
       dsimp only at he
+      refine oneBlock_ok
+        (C := fun cs => Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · (.ifElse c t e))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨⟨hkc, hokt⟩, hoke⟩ := hok
@@ -1548,6 +1557,8 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
     | «while» c b =>
       simp only [stmtOk] at hok
       dsimp only at he
+      refine oneBlock_ok
+        (C := fun cs => Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · (.while c b))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -1568,6 +1579,8 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
     | doWhile b c =>
       simp only [stmtOk] at hok
       dsimp only at he
+      refine oneBlock_ok
+        (C := fun cs => Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · (.doWhile b c))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -1588,6 +1601,9 @@ theorem stmtClaim_succ (hs : Sane dm) (hc : ctx.dm = dm) {n : Nat}
     | «for» i c st b =>
       simp only [stmtOk] at hok
       dsimp only at he
+      refine oneBlock_ok
+        (C := fun cs => Agree (Plain dm σ) ctx env cs (Exec (eff dm σ) (cval dm σ) · (.for i c st b))) ha (fun s cs s' ha he => ?_) he
+      unfold forStmt at he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨⟨⟨hoi, hoc⟩, hos⟩, hob⟩ := hok

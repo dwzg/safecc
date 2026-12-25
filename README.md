@@ -30,8 +30,8 @@ repository has:
   splices, preprocessing tokens), proved to produce the longest tokens of
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
-  tested against gcc and clang; its macro replacement is proved to be that of
-  §6.10.3, `expandAll_sound`, the directives are not proved yet); phases 5 to 7, the tokens with
+  tested against gcc and clang), whose tokens are proved to be those that §6.10
+  gives (`preprocess_sound`); phases 5 to 7, the tokens with
   the values and types of their constants (`safecc --tokens FILE`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 (`safecc --parse FILE`, `parse_sound`);
@@ -102,7 +102,8 @@ repository has:
   array or another counted pointer with a count that is checked where
   it is not known, or the pointer moved on by a constant for the
   elements that are left, as in `sum(p + 1, n - 1)` and, for an array,
-  `sum(a + 1, 3)` or `sum(&a[4], 0)`), and pointers that move through an array that
+  `sum(a + 1, 3)` or `sum(&a[4], 0)`), and arrays passed without a count where every call shows
+  the same number of elements or the parameter is declared with it (`T a[static 4]`), and pointers that move through an array that
   the function names or through the elements of a counted parameter
   (`for (p = a; p != a + n; p++)`, `while (n--) *d++ = *s++`, `f(p + i, n - i)`, `return p - s`:
   a pointer may be one past the last element, C17 6.5.6p8, be compared by `<` and

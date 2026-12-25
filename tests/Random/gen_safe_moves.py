@@ -7,7 +7,9 @@ Usage: gen_safe_moves.py FROM TO DIR   (one program per seed, DIR/rNNNN.c)
 Pointers over arrays that a function names and over the elements of a parameter
 declared with `__counted_by`: to the end, for a count, by several elements,
 backwards, two at once, and the rest of an array as an argument; how far a pointer has
-come (`q - p`), a range made smaller from both ends, and arrays filled through a pointer.
+come (`q - p`), a range made smaller from both ends, and arrays filled through a pointer;
+and functions that index an array without a count, which every call passes with one size, or
+which is declared with `static`.
 Some take a step or a count too many, which is undefined (C17 6.5.6p8, 6.5.3.2p4). No sanitizer reports a
 pointer that is only formed outside its array, so the program says itself where that
 is: with `HOST` defined, `M` checks the index of each pointer and ends the program with
@@ -156,10 +158,34 @@ def prog(seed):
     n1, n2, n3 = r.randrange(2, 9), r.randrange(2, 9), r.randrange(2, 5)
     vals = lambda n: ', '.join(str(r.randrange(40)) for _ in range(n))
     o.append('static %s ga[%d] = {%s};\nstatic struct s gs[%d];' % (ty, n1, vals(n1), n3))
+    # functions that index an array of a size that only their calls show, and one that passes it on
+    sized = []
+    for f in range(3):
+        a, n = r.choice([('ga', n1), ('la', n2)])
+        decl = r.choice(['*p', 'p[]', 'p[static %d]' % n])
+        t = r.randrange(5)
+        if t == 0:
+            lim = '<=' if off() else '<'
+            body = 'for (int j = 0; j %s %d; j++) { M(OK(j < %d);) p[j] = (%s)(p[j] / 2 + i); }' % (lim, n, n, ty)
+        elif t == 1:
+            g = '' if off() else 'if (i < 0 || i >= %d) return 9; ' % n
+            body = '%sM(OK(0 <= i && i < %d);) p[i] = (%s)(x + %d); mix((unsigned)p[i]);' % (g, n, ty, r.randrange(9))
+        elif t == 2:
+            body = 'int k = 0; while (k < %d) { if (p[k++] > %d) break; } M(OK(k >= 1);) mix((unsigned)p[k - 1]);' % (n, r.randrange(40))
+        elif t == 3:
+            body = 'p[%d] = p[0]; mix((unsigned)p[%d]);' % (r.randrange(n), r.randrange(n))
+        else:
+            # an index that is read from the array
+            body = 'int k = (int)(p[%d] & %d); M(OK(k < %d);) mix((unsigned)p[k]);' % (r.randrange(n), 7 if off() else 1, n)
+        o.append('static int s%d(%s %s, int i, int x) {\n  %s\n  return x & 7;\n}' % (f, ty, decl, body))
+        o.append('static int t%d(%s *p, int i) { return s%d(p, i, i + 1); }' % (f, ty, f))
+        sized.append((f, a, n))
     main = ['int x = %d; %s la[%d] = {%s}; struct s ls[%d] = {{%s}};' % (r.randrange(9), ty, n2, vals(n2), n3, vals(2))]
+    for f, b, _ in sized:
+        main.append('x = t%d(%s, x & 1);' % (f, b))
     for v in range(8):
         a, n = r.choice([('ga', n1), ('la', n2)])
-        t = r.randrange(11)
+        t = r.randrange(13)
         i, p = 'i%d' % v, 'p%d' % v
         if t == 0:
             main.append('for (%s *%s = %s M(, *z%d = 0); %s != %s + %d; ) { M(int %s = (int)(%s - %s);) %s M(OK(%s < %d);) %s++; }' % (
@@ -209,6 +235,10 @@ def prog(seed):
             m = r.randrange(1, 7)
             main.append('{ %s b%d[%d]; %s *%s = b%d + %d; while (%s > b%d) *--%s = (%s)(x + %d); mix((unsigned)b%d[%d]); }' % (
                 ty, v, m, ty, p, v, m, p, v, p, ty, r.randrange(20), v, r.randrange(m)))
+        elif t >= 11:
+            f, b, m = r.choice(sized)
+            i = r.choice(['x', '%d' % r.randrange(m), 'x & 1'])
+            main.append(r.choice(['x = s%d(%s, %s, x);' % (f, b, i), 'x = t%d(%s, %s);' % (f, b, i)]))
         else:
             main.append('{ %s *%s = %s, *e%d = %s + %d; M(int %s = 0, k%d = %d;) while (%s < e%d) { M(k%d--;) e%d--; %s t = *%s; M(OK(k%d >= 0 && %s < %d);) *%s = *e%d; *e%d = t; %s++; M(%s++;) } }' % (
                 ty, p, a, v, a, n, i, v, n, p, v, v, v, ty, p, v, i, n, p, v, v, p, i))
