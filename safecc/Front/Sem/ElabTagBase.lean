@@ -792,7 +792,7 @@ theorem PEnv.defineTag_ext {σ σ1 : PEnv} {k : CompositeKind} {c : String}
 
 theorem PEnv.defAgain_some {σ σ1 : PEnv} {k : CompositeKind} {x : String}
     {members : List Ast.StructDecl} (h : σ.defAgain dm k x members = some σ1) :
-    ∃ ms c, members.mapM (lmember (lsize dm σ.ecs) σ.stags σ.tds) = some ms ∧
+    ∃ ms c, members.mapM (lmember (lsizeM dm σ) σ.stags σ.tds) = some ms ∧
       σ.stags x = some (k, c) ∧ σ.defineTag dm k c ms = some σ1 := by
   unfold PEnv.defAgain at h
   split at h

@@ -69,7 +69,7 @@ spec-pointer-order	spec	caught	safecc/Front/Wide/Act.lean:ptrRel_rel	179	unit,ru
 spec-dead-pointer	spec	survived	-	1258	unit,run,surface	unit: safecc_tests/Memory.lean:62	1114	-
 spec-read-only	spec	caught	safecc/Front/Fp/Rep.lean:Rep.storeBytes	23	unit,run,surface	unit: safecc_tests/Elab.lean:194	1466	-
 spec-misaligned	spec	caught	safecc/C/Memory.lean:check_some	4	unit,run,surface	unit: safecc_tests/Memory.lean:45	1095	-
-spec-bitfield-promotion	spec	caught	safecc/Front/Sem/ElabBit.lean:bfType_kind	123	unit,run,surface	unit: safecc_tests/Elab.lean:330	929	-
+spec-bitfield-promotion	spec	caught	safecc/Front/Sem/ElabBit.lean:bitKind_spec	136	unit,run,random,surface	unit: safecc_tests/Elab.lean:330	2390	-
 spec-octal	spec	survived	-	1045	unit,run,surface	unit: safecc_tests/Token.lean:71	834	-
 spec-constant-type	spec	survived	-	1192	unit,run,random	unit: safecc_tests/Token.lean:37	505	-
 spec-float-constant	spec	survived	-	1160	run	run: source FAIL float_constants_rounding (gcc -O0): exit 18, the interpreter exits 6	1142	-

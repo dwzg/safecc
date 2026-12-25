@@ -61,11 +61,19 @@ def limArgs (dm : DataModel) (k : FloatKind) (i : IntKind) (a : Nat) : List Int 
   [(a : Int), (Elab.Fp.limPos (fmtOf k) (dm.isSigned i) (dm.width i) : Int),
     (Elab.Fp.limNeg (fmtOf k) (dm.isSigned i) (dm.width i) : Int)]
 
+/-- The arguments for the conversion of a `long double` with the encoding `a`: it, and the
+limits in words of 64 bits, the high half of the first, whose low half is zero, and both of
+the second. -/
+def limArgsQ (dm : DataModel) (i : IntKind) (a : Nat) : List Int :=
+  let ps := Elab.Fp.limPos (fmtOf .longDouble) (dm.isSigned i) (dm.width i)
+  let ng := Elab.Fp.limNeg (fmtOf .longDouble) (dm.isSigned i) (dm.width i)
+  [(a : Int), ((ps / 2 ^ 64 : Nat) : Int), ((ng / 2 ^ 64 : Nat) : Int), ((ng % 2 ^ 64 : Nat) : Int)]
+
 /-- The call that the elaborator makes for an operation: the function, its
 type, and the arguments, integers or encodings; `none` for negation in
 `float` and `double`, which is an operator on the encoding, and for a
-conversion of a type to itself, which is none. A conversion of a `float` or a
-`double` to an integer type takes the limits of the type too (`limArgs`). -/
+conversion of a type to itself, which is none. A conversion to an integer type takes the
+limits of the type too (`limArgs`, `limArgsQ`). -/
 def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType × List Int)
   | .arith op k a b => some (op.name ++ fSize k, fTy k, [fTy k, fTy k], [a, b])
   | .cmp op k a b => some (cmpName op ++ fSize k, .int .int, [fTy k, fTy k], [a, b])
@@ -77,8 +85,9 @@ def FOp.callOf (dm : DataModel) : FOp → Option (String × CType × List CType 
     if dm.isSigned i then some ("i2" ++ fLetter k, fTy k, [.int .llong], [x])
     else some ("u2" ++ fLetter k, fTy k, [.int .ullong], [x])
   | .toInt .longDouble i a =>
-    if viaSigned dm i then some ("q2i", .int .llong, [fTy .longDouble], [a])
-    else some ("q2u", .int .ullong, [fTy .longDouble], [a])
+    if viaSigned dm i then
+      some ("q2ic", .int .llong, [fTy .longDouble, .int .ullong, .int .ullong, .int .ullong], limArgsQ dm i a)
+    else some ("q2uc", .int .ullong, [fTy .longDouble, .int .ullong, .int .ullong, .int .ullong], limArgsQ dm i a)
   | .toInt k i a =>
     if viaSigned dm i then some (fLetter k ++ "2ic", .int .llong, [fTy k, fTy k, fTy k], limArgs dm k i a)
     else some (fLetter k ++ "2uc", .int .ullong, [fTy k, fTy k, fTy k], limArgs dm k i a)

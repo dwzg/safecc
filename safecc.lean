@@ -232,6 +232,7 @@ import safecc.EndToEndWide
 import safecc.EndToEndEval
 import safecc.EndToEndFile
 import safecc.Front.Fp.Checked
+import safecc.Front.Fp.Checked128
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Program128
 import safecc.Front.Sem.ElabFloat
@@ -284,11 +285,17 @@ import safecc.Safe.Check
 import safecc.Safe.Inv
 import safecc.Safe.Act
 import safecc.Safe.Elem
+import safecc.Safe.Idle
+import safecc.Safe.Move
+import safecc.Safe.Still
+import safecc.Safe.Entry
 import safecc.Safe.Call
 import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
+import safecc.Front.Moves
+import safecc.Front.Sizes
 import safecc.Front.Guard.Rel
 import safecc.Front.Guard.Value
 import safecc.Front.Guard.Sim

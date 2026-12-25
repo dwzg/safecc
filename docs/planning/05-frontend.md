@@ -396,11 +396,22 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        bit-fields (`CompositeDef.align`). `tests/Layout` has it for
        random structures; clang for RISC-V checks the same assertions.
      - *Types* (§6.7.2.1p5, implementation-defined): every integer type
-       is allowed; plain `int` is signed. The value of a bit-field has
-       the promoted type (§6.3.1.1p2), `int` if it has all its values; a
-       bit-field declared with a type wider than `int` has that type,
-       as in clang (gcc gives it a type of its own width). `_Generic`
-       sees the declared type, as in clang.
+       is allowed; plain `int` is signed. A bit-field has a type of its
+       width (§6.7.2.1p10). Up to the width of `int` that has a lower rank
+       than `int` (§6.3.1.1p1), whatever the declared type, so its value is
+       promoted (§6.3.1.1p2): to `int` if that has all its values, else to
+       `unsigned int`. So `x.f - 5 < 0` holds for an `unsigned long long f : 3`
+       that is 1, as with gcc and clang. The values of `x.f = 1`, `++x.f`,
+       `x.f++`, `(0, x.f)` and `c ? x.f : x.g` are promoted in the same way,
+       as in gcc; clang leaves out `x.f++`. (Until 2026-12-25 the value had
+       the declared type.) *Our choice* (§6.7.2.1p5, §J.3.9): the value
+       of a wider bit-field has the declared type, as in clang; gcc
+       gives it a type of its own width, so that `x.f << 1` is reduced
+       modulo 2^33 for an `unsigned long long f : 33` there and not here.
+       On RV32 a `long f : 32` is as wide as `int` and has the type `int`
+       in expressions, as in clang; gcc leaves it `long`, which has the
+       same values. `_Generic` of a bit-field itself, which is not
+       promoted, sees the declared type, as in clang.
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer
@@ -626,22 +637,24 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      members, anonymous members or `volatile` members, and with the
      elaborator's bit-fields (`PAgrees`: `bits`, `bitsOk`).
      Bit-fields have a surface semantics of their own
-     (`safecc.Front.Sem.BitField`), not yet part of a fragment: where a
-     bit-field of type `_Bool`, `int` or `unsigned int` lies (`BitF`:
+     (`safecc.Front.Sem.BitField`): where a
+     bit-field of any integer type lies (`BitF`:
      the psABI's layout, its bits from bit `bit` of the bytes from an
      offset, least significant first), its value from those bytes
-     (`bfRead`: two's complement for `int`, promoted as §6.3.1.1p2 says,
-     `bfKind`), the bits a stored value leaves (`bfBits`, modulo
+     (`bfRead`: two's complement for a signed type, promoted as §6.3.1.1p2
+     says, `bfKind`), the bits a stored value leaves (`bfBits`, modulo
      `2 ^ w`) and the bytes it changes (`bfByte`: the other bits keep
      their values). `safecc.Front.Sem.ElabBit` proves that the
      elaborator's core code computes these: the read of a bit-field
      that is not `volatile` (`REv.bitRead`), the bits it stores
      (`REv.bitsShifted`), the new value of each byte (`REv.bitByte`)
-     and the value of the assignment (`REv.bitStored`).
+     and the value of the assignment (`REv.bitStored`). The bytes are put
+     together in an `unsigned int`, or for a bit-field that needs more in
+     an `unsigned long long int` (`Elab.bitWork`); the proofs are for a kind
+     with what both have (`WorkK`).
      A structure type with bit-fields is of the fragments
      (`PEnv.defCore`): its member declarations are `LMem`s, ordinary
-     members and bit-fields of type `_Bool`, `int` or `unsigned int`,
-     and its layout is `lpack`, the psABI's (§6.7.2.1p11,
+     members and bit-fields, and its layout is `lpack`, the psABI's (§6.7.2.1p11,
      implementation-defined): bit-fields that follow each other become
      one member of the core type, an array of `unsigned char` named
      `.bfN`, and each named one a `BitField` of `PEnv.bits`.
@@ -765,13 +778,35 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      are stored (`placed_quiet`, `QR.place`).
      The safe profile does the same (`07-safe-profile.md`, stage 33). Since then
      `.place` also keeps the address of an lvalue with side effects, as in
-     `v[i++].f = 1` (`stepFree`), outside the fragment, which was kept in a
+     `v[i++].f = 1` (`formWay`), which was kept in a
      temporary object before.
      So the fragment has assignments to, and reads of, every bit-field that
-     is not `volatile`, of a structure or union designated by an expression
-     without side effects (`bfLhs`, `pureE`): `dev->ctrl.mode = 2`,
-     `tab[i].flags.f |= 1`, `p->q->f++`.
-     Not yet: such an lvalue with a side effect (`a[i++].f = 1`),
+     is not `volatile`: `dev->ctrl.mode = 2`, `tab[i].flags.f |= 1`,
+     `p->q->f++`, and where the lvalue has side effects `a[i++].f = 1`,
+     `sel(i)->f += 2` (`bfLhs`). There the address has to be kept while the
+     right operand is evaluated, or the right operand's value while the
+     lvalue is, and a call in between may use the same objects. The order
+     is chosen by the form of the operands (`bfWay`, unspecified in
+     §6.5.16p3): the right operand first where the lvalue has steps only
+     (`stepS`: `i++`, `x = e` and the like on identifiers of no floating
+     type, which use neither object), else the lvalue first where the right
+     operand leaves the object for the address as it is (`calmE`).
+     The right operand may have a floating type (`s.f = 3.7`, `s.f *= 1.5`):
+     the value is converted to the declared type (`bfRhs`), and for `op=` it is
+     kept as for an object of a floating type (`stashPtr`), and the new value is
+     computed in the common real type from the bit-field, taken as a value of
+     its declared type (`qbfNewF`, `qbfUpdF`; proofs in ElabBitFlt.lean).
+     *Here more is defined than the standard may define.* The floating value
+     is converted to the declared type and the number then reduced to the
+     width, as an integer is. By §6.7.2.1p10 the bit-field has a type of its
+     width; if the value is converted to that, one whose integral part does
+     not fit is undefined (§6.3.1.4p1), as `f = 2.75` for an `unsigned f : 1`.
+     We give 0 for it, and gcc 1 where it folds the constant; a program that
+     relies on either is not portable, and neither the surface semantics nor
+     the safe profile reports it. A value that the declared type does not have
+     is undefined here too, and reported.
+     Not yet: an lvalue that calls a function with a right operand that
+     does (`sel(1)->g = sel(2)->f`),
      `volatile` bit-fields, and the other temporaries (those of
      `volatileOpEV` and `volatileUpdate` for `volatile` objects
      but the integers `volatileOnce` takes,
@@ -1242,9 +1277,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (§6.3.1.4p1); the functions give some value, and the interpreter
      does not report it (in a constant expression it is an error). A
      program compiled with run-time checks (`--checked`, `--safe`) ends
-     there with status 134. For `float` and `double` the functions check the
-     encoding; a `long double` is compared with the two numbers next to the
-     range of the type, which it represents exactly (`Elab.arithConvC`)
+     there with status 134: the functions check the encoding against the limits of
+     the type (`Elab.arithConvC`)
      ([07-safe-profile.md](07-safe-profile.md), stage 31).
      There are no floating-point exceptions and no rounding modes
      (`<fenv.h>` is not a freestanding header, and `__STDC_IEC_559__`

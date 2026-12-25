@@ -665,10 +665,12 @@ def stepAsg (vol : Bool) : Expr → Bool
 
 /-- An assignment to a member of a structure or union that is not an object
 the program names, nor a member of one (`Sem.bfBase`), or `++` or `--` on
-such a member. -/
+such a member; or a member of a structure or union that an expression with side
+effects by its form designates (`Sem.pureE`). -/
 def memAsg : Expr → Bool
   | .assign _ (.member e a f) _ | .prefix _ (.member e a f) | .postfix _ (.member e a f) =>
     !Sem.bfBase (.member e a f)
+  | .member e _ _ => !Sem.pureE e
   | _ => false
 
 /-- The declaration of the implementation's object that keeps the address of
@@ -710,12 +712,6 @@ def wideDecls (tu : TransUnit) : TransUnit :=
   if tu.any (someX updE fun _ => false) && mayWide tu then
     [.decl 0 (.decl [.storage "static", .prim "long", .prim "double"] [⟨.mk [] (.ident Elab.wideName), none⟩])]
   else []
-
-/-- Whether an external declaration is that of the object for a `long double`
-(`wideDecls`): no declaration of the source has its name (§6.4.2.1p1). -/
-def isWide : ExtDecl → Bool
-  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.wideName
-  | _ => false
 
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations

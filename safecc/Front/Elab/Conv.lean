@@ -29,7 +29,8 @@ bit-field (§6.7.2.1p10), `bits` has its first bit and its width in the
 array of `unsigned char` that the core expression designates
 (`BitField`), and `t` is its declared type. `src` is the expression, where
 a conversion of its value may be computed at translation (`arithConv`,
-§6.6p2). -/
+§6.6p2); of an lvalue of a bit-field, that of its structure, where that has
+side effects by its form (`Sem.pureE`). -/
 structure EV where
   e : Expr
   t : CType
@@ -64,16 +65,17 @@ the same memory location (§3.14p3), and then writes all its bytes.
 A compound assignment, `++` or `--` reads all its bytes, once, and
 then writes them. -/
 
-/-- The type of the value of a bit-field of declared kind `k` and width
-`w`. For a kind that the integer promotions change or leave at `int` or
-`unsigned int`, the promoted type (§6.3.1.1p2): `int` if it has all values
-of the bit-field, else `unsigned int`. A bit-field of a wider declared
-type has that type (implementation-defined, §6.7.2.1p5). -/
+/-- The type of the value of a bit-field of declared kind `k` and width `w`: the
+promoted type (§6.3.1.1p2), as the bit-field has a type of `w` bits
+(§6.7.2.1p10), whatever the rank of `k`: for a signed one `int` if it is no wider
+than that; for an unsigned one `int` if it is narrower, and `unsigned int` if it
+is as wide. A wider bit-field has its declared type (implementation-defined,
+§6.7.2.1p5). -/
 def bitKind (dm : DataModel) (k : IntKind) (w : Nat) : IntKind :=
-  match dm.promote k with
-  | .int => .int
-  | .uint => if w < dm.width .int then .int else .uint
-  | _ => k
+  if dm.isSigned k then
+    if w ≤ dm.width .int then .int else k
+  else if w < dm.width .int then .int
+  else if w ≤ dm.width .uint then .uint else k
 
 /-- The unsigned kind in which the bytes of a bit-field are put together:
 `unsigned int` if it has room for them, else `unsigned long long`. -/
@@ -279,28 +281,11 @@ def guardFree : Expr → Bool
   | .cond c a b => guardFree c && guardFree a && guardFree b
   | _ => false
 
-/-- As `guardFree`, but there may be `x++`, `x += e` and the like in the
-expression, on objects of integer or pointer type that are no bit-fields. So
-evaluating it calls no function and uses none of the elaborator's objects: an
-assignment to a bit-field may keep the right operand in one of them
-(`scratchVar`) before. -/
-def stepFree : Expr → Bool
-  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ => true
-  | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e
-  | .cast _ _ e => stepFree e
-  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
-  | .logAnd a b | .logOr a b | .comma a b | .assignOp _ _ _ _ a b | .ptrAssignAdd _ _ a b =>
-    stepFree a && stepFree b
-  | .cond c a b => stepFree c && stepFree a && stepFree b
-  | _ => false
-
 /-- The elaborator's object for an address (`placeName`), if the unit has it,
-for an assignment to the bit-field `l` that asks for it (`place`): one whose
-structure or union is found through objects that it may change, without
-effects, but for the check of a pointer in the safe profile (`guardFree`), or
-with those of `x++` and the like (`stepFree`). -/
-def bitPlace (l : EV) (place : Bool) : E (Option Ident) := do
-  if place && (effectFree l.e || stepFree l.e) && !l.volatile then
+for an assignment to the bit-field `l` that keeps it there, by its way
+(`Sem.bfWay`). -/
+def bitPlace (l : EV) (way : Sem.LvWay) : E (Option Ident) := do
+  if (way == .after || way == .before) && !l.volatile then
     match ← lookupId placeName with
     | some (.var c _ _) => pure (some c)
     | _ => pure none
@@ -357,6 +342,12 @@ def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
   let p : Expr := .cast (.pointer {} t) (.pointer {} (.int .ullong)) (.addrOf lv)
   .deref (if i == 0 then p else .ptrAdd (.int .ullong) p (.intConst (ptrdiffKind dm) i))
 
+/-- The member `m` of the structure or union that `e` gives, which notes `e` for a
+bit-field, if `e` has side effects by its form (`EV.src`): the bytes of the
+bit-field are accessed one after the other. -/
+def markSrc (e : Ast.Expr) (m : EV) : EV :=
+  if m.bits.isSome && !Sem.pureE e then { m with src := some e } else m
+
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/
 def rval (v : EV) : E EV := do
@@ -367,12 +358,21 @@ def rval (v : EV) : E EV := do
     let dm := (← get).dm
     let uc : CType := .int .uchar
     let rk := bitKind dm k w
+    -- the lvalue has side effects (`EV.src`): it is evaluated once, and the
+    -- address of its bytes kept in the elaborator's object for it
+    let pl : Option Ident ← (if v.src.isSome then bitPlace v .after else pure none)
+    if let some c := pl then
+      let pt : CType := .pointer {} uc
+      return { e := .comma (.assign pt (.var c) (.decay v.e))
+                 (bitValue dm (bitWork dm bit w)
+                   (bitLoad dm (fun i => elemLv dm uc (.deref (.load pt (.var c))) i) bit w false) w k),
+               t := .int rk }
     if effectFree v.e || bit % 8 + w ≤ 8 then
       let byte (i : Nat) : Expr := elemLv dm uc v.e i
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
     -- the lvalue has no effects, and nothing is stored between its evaluations
-    else if (profile% (← get)) && guardFree v.e then
+    else if (← get).guard && guardFree v.e then
       let byte (i : Nat) : Expr := elemLv dm uc v.e i
       return { e := bitValue dm (bitWork dm bit w) (bitLoad dm byte bit w v.volatile) w k,
                t := .int rk }
@@ -452,25 +452,14 @@ def cstE : Sem.CstV → E Expr
 def fpEmit (name : String) (ret : CType) (ps : List CType) (args : List Expr) : Expr :=
   .call (.function (Fp.coreTy ret) (ps.map Fp.coreTy) false) (.funcAddr (Fp.pre ++ name)) args
 
-/-- Whether the conversion of the value `e` of type `long double` to the
-integer kind `k` is checked: for the safe profile and for the compiler with
-run-time checks, unless `e` is a constant whose integral part the kind has.
-Where it has not, the behaviour is undefined (§6.3.1.4p1). -/
-def ldChecks (k : IntKind) (e : Expr) : E Bool := do
-  if !(← get).guard then return false
-  let dm := (← get).dm
-  match ← cval e with
-  | some (.quad b) => return !(Ieee.toInt (Fp.format .longDouble) b).any fun x => decide (dm.inRange k x)
-  | _ => return true
-
 /-- The conversion of the value `v` of an arithmetic type to the
 arithmetic type `dst` (§6.3.1.2–§6.3.1.5). From a floating type to an
 integer type other than `_Bool` the fraction is discarded; the value goes
 through `long long`, or `unsigned long long` for a type that has values
 beyond it. Where the type does not have the integral part the behaviour is
-undefined (§6.3.1.4p1), and the function that is called for `float` and
-`double` divides by zero (`Fp.limPos`, `Fp.limNeg`): with run-time checks that
-ends the program. A `long double` is checked only for those (`ldChecks`).
+undefined (§6.3.1.4p1), and the function that is called
+divides by zero (`Fp.limPos`, `Fp.limNeg`): with run-time checks that
+ends the program.
 Where `c` is the value of the operand, a constant, the
 conversion is computed here (§6.6p2). -/
 def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
@@ -490,23 +479,15 @@ def arithConvC (dst : CType) (v : EV) (c : Option Sem.CstV) : E Expr := do
     if k == .bool then
       return .cast tInt dst (fpEmit ("nz" ++ sz) tInt [R] [v.e])
     else if fk == .longDouble then
-      let (sg, w) := (dm.isSigned k, dm.width k)
-      if (← ldChecks k v.e) then
-        -- the value lies between two others that the type has exactly; of a NaN
-        -- neither comparison holds (§6.5.8p6)
-        let x ← tempVar v.t
-        let a : Expr := .load v.t (.var x)
-        let lim (z : Int) : Expr := ldConst (Ieee.ofInt (Fp.format .longDouble) z)
-        let hi := fpEmit "lt128" tInt [R, R] [a, lim (dm.maxValue k + 1)]
-        let lo := fpEmit "gt128" tInt [R, R] [a, lim (dm.minValue k - 1)]
-        let ok : Expr := .binop .div .int (.intConst .int 1) (.logAnd lo hi)
-        let e : EV := if sg || w < 64 then { e := fpEmit "q2i" (.int .llong) [R] [a], t := .int .llong }
-          else { e := fpEmit "q2u" (.int .ullong) [R] [a], t := .int .ullong }
-        return .comma (.assign v.t (.var x) v.e) (.comma ok (toKind k e))
-      if sg || w < 64 then
-        return toKind k { e := fpEmit (c ++ "2i") (.int .llong) [R] [v.e], t := .int .llong }
+      let U : CType := .int .ullong
+      let ps := Fp.limPos (Fp.format fk) (dm.isSigned k) (dm.width k)
+      let ng := Fp.limNeg (Fp.format fk) (dm.isSigned k) (dm.width k)
+      let args := [v.e, .intConst .ullong (ps / 2 ^ 64 : Nat), .intConst .ullong (ng / 2 ^ 64 : Nat),
+        .intConst .ullong (ng % 2 ^ 64 : Nat)]
+      if dm.isSigned k || dm.width k < 64 then
+        return toKind k { e := fpEmit "q2ic" (.int .llong) [R, U, U, U] args, t := .int .llong }
       else
-        return toKind k { e := fpEmit (c ++ "2u") (.int .ullong) [R] [v.e], t := .int .ullong }
+        return toKind k { e := fpEmit "q2uc" U [R, U, U, U] args, t := U }
     else
       let bk : IntKind := if fk == .float then .uint else .ullong
       let args := [v.e, .intConst bk (Fp.limPos (Fp.format fk) (dm.isSigned k) (dm.width k)),
@@ -544,7 +525,7 @@ def truth (v : EV) : E Expr := do
   | .float _ => fpTruth v
   -- for the safe profile, a pointer is compared with a null pointer, as the
   -- standard says (`safecc.Safe.nullTest`)
-  | .pointer .. => if profile% (← get) then return .ptrCmp .ne v.e (.nullPtr v.t) else return v.e
+  | .pointer .. => if (← get).guard then return .ptrCmp .ne v.e (.nullPtr v.t) else return v.e
   | _ => return v.e
 
 /-- The common real type of two arithmetic types (§6.3.1.8p1). -/
@@ -929,14 +910,13 @@ def tempMember (v : EV) (f : String) : E EV := do
 read from the object `v` is the value of (`valAddr`) at once, so before
 anything can modify that object. An array member, which is converted to a
 pointer into the value (§6.3.2.1p3), a `volatile` member and the member of the
-result of a call are those of a temporary object (`tempMember`), as in the safe
-profile. The value of a bit-field, whose bytes are read one by one, is read from
+result of a call are those of a temporary object (`tempMember`).
+The value of a bit-field, whose bytes are read one by one, is read from
 the object where the way to it has a simple end (`lvRead`). -/
 def valMember (v : EV) (f : String) : E EV := do
   let a := match v.t with
     | .composite k tag => valAddr k tag v.e
     | _ => none
-  if profile% (← get) then return ← tempMember v f
   match a with
   | some a =>
     let m ← selectMember { e := .deref a, t := v.t, lv := true } f
@@ -1358,7 +1338,7 @@ def derefEV (p : EV) : E EV := do
   | .pointer q t =>
     if isFunc t then return { e := p.e, t := t, fn := true }
     if t == .void then err "a pointer to void is dereferenced"
-    let g := profile% (← get)
+    let g := (← get).guard
     let e := match p.e with
       | .load (.pointer _ _) (.var _) => if g then nullGuard p.t p.e else p.e
       | e => e
@@ -1441,7 +1421,8 @@ bytes is kept in the object `place` of the elaborator (`bitPlace`), or else in
 a temporary object, unless it is fixed (`fixedLv`). `stash` is evaluated
 before the bit-field is read: the right operand, kept for `new`; with `place`
 it is evaluated before `l` too, as the right operand may have an assignment
-that uses the same object (the operands are unsequenced, §6.5.16p3). The
+that uses the same object, but for `first`, after `l`, which may call a function
+that uses that of the right operand (the operands are unsequenced, §6.5.16p3). The
 value of the expression is that of the bit-field after the assignment
 (§6.5.16p3), or with `post` the one before (§6.5.2.4p2), which is kept
 in the elaborator's own object (`scratchVar`) for a bit-field that is
@@ -1449,7 +1430,7 @@ not volatile, the new value computed from it for each byte. `simple`
 says that `new` does not use the value the bit-field has: a volatile
 bit-field is then not read, but for the bytes it shares (`Bit-fields`). -/
 def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false)
-    (place : Option Ident := none) (stash : Option Expr := none) : E EV := do
+    (place : Option Ident := none) (stash : Option Expr := none) (first : Bool := false) : E EV := do
   let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
   let dm := (← get).dm
   let uc : CType := .int .uchar
@@ -1458,7 +1439,9 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   let rk := bitKind dm k w
   let pt : CType := .pointer {} uc
   let (pre0, lv) ← (match place with
-    | some c => pure (stash.toList ++ [.assign pt (.var c) (.decay l.e)], .deref (.load pt (.var c)))
+    | some c =>
+      let put : Expr := .assign pt (.var c) (.decay l.e)
+      pure (if first then put :: stash.toList else stash.toList ++ [put], .deref (.load pt (.var c)))
     | none =>
       if fixedLv l.e then pure (stash.toList, l.e)
       else do
@@ -1488,19 +1471,19 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   let mut cur : EV := { e := read, t := .int rk }
   if post then
     if keep then
-      pre := pre ++ [.assign ull (.var tmp) (if rk == .ullong then read else .cast (.int rk) ull read)]
+      pre := pre ++ [.assign ull (.var tmp) (.cast (.int rk) ull read)]
       let u : Expr := .load ull (.var tmp)
-      cur := { e := if rk == .ullong then u else .cast ull (.int rk) u, t := .int rk }
+      cur := { e := .cast ull (.int rk) u, t := .int rk }
     else
       let old ← tempVar (.int rk)
       pre := pre ++ [.assign (.int rk) (.var old) read]
       cur := { e := .load (.int rk) (.var old), t := .int rk }
   let v ← new cur
   -- `stored` gives the bits of the new value, at their place in the bytes
-  let set := Expr.assign ull (.var tmp) (if k == .ullong then v else .cast (.int k) ull v)
+  let set := Expr.assign ull (.var tmp) (.cast (.int k) ull v)
   let u : Expr := if keep then v else
     let u : Expr := .load ull (.var tmp)
-    if k == .ullong then u else .cast ull (.int k) u
+    .cast ull (.int k) u
   let u : Expr := if k == wk then u else .cast (.int k) (.int wk) u
   let u := if w ≥ dm.width wk then u else .binop .band wk u (.intConst wk (2 ^ w - 1))
   let stored := if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8))
@@ -1522,18 +1505,18 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
   return { e := (pre ++ (if keep then [] else [set]) ++ stores).foldr (fun a acc => Expr.comma a acc)
              result, t := .int rk }
 
-/-- Simple assignment of a converted value (§6.5.16.1); `place` as for
+/-- Simple assignment of a converted value (§6.5.16.1); `way` as for
 `bitPlace`. -/
-def assignEV (l : EV) (r : Expr) (place : Bool := false) : E EV := do
+def assignEV (l : EV) (r : Expr) (way : Sem.LvWay := .none) : E EV := do
   if l.bits.isSome then
-    match ← bitPlace l place, l.t with
+    match ← bitPlace l way, l.t with
     | some c, .int k =>
       -- the right operand first, kept in the elaborator's own object
       let tmp ← scratchVar
       let ull : CType := .int .ullong
       let u : Expr := .load ull (.var tmp)
       return ← bitAssign l (fun _ => pure (if k == .ullong then u else .cast ull (.int k) u)) false true
-        (some c) (some (.assign ull (.var tmp) (if k == .ullong then r else .cast (.int k) ull r)))
+        (some c) (some (.assign ull (.var tmp) (if k == .ullong then r else .cast (.int k) ull r))) (way == .before)
     | _, _ => return ← bitAssign l (fun _ => pure r) false true
   if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with
@@ -1695,6 +1678,13 @@ def fpPlaceOp (op : DataModel.ArithOp) (post before : Bool) (l r : EV) : E (Opti
                   t := l.t }
   | _, _ => return none
 
+/-- Whether the identifier `x`, if it designates an object, does one of no
+floating type (`Sem.formWay`). -/
+def nfVar (s : St) (x : String) : Option Bool :=
+  match (s.ids.findSome? (·.lookup x) : Option Binding) with
+  | some (.var _ t _) => some (!isFloat t.ty)
+  | _ => none
+
 /-- `l op= r` where `l` or `r` has a floating type (§6.5.16.2p3):
 `l = l op r` with `l` evaluated once, and with `post` its old value
 (§6.5.2.4p2), for `l++` and `l--`. `way` says how, by the form of the operands
@@ -1702,18 +1692,29 @@ def fpPlaceOp (op : DataModel.ArithOp) (post before : Bool) (l r : EV) : E (Opti
 after `r`, with no call of a function of the source in between, so that it
 designates one object; the elaborator does not do so for one with a volatile
 access (`effectFree`). Otherwise the address of `l` is kept in the elaborator's
-object for it (`fpPlaceOp`). Where neither will do, as for a `long double` in
-the safe profile, which does not have the object for one, the address and the
-values are kept in temporary ones. `place` is as for `bitPlace`. -/
-def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWay) (place : Bool) : E EV := do
+object for it (`fpPlaceOp`). Where neither will do, the address and the
+values are kept in temporary ones. `bway` is as for `bitPlace`. -/
+def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way bway : Sem.LvWay) : E EV := do
   let new (r cur : EV) : E Expr := do convertTo l.t (← arithBinop op cur r) "assignment"
   if l.bits.isSome then
+    let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
+    -- the value of `r` is kept in the elaborator's own object, and the
+    -- bit-field is a value of its declared type
+    if let some (st, rd) ← stashF fk then
+      let y ← arithConvC (.float fk) r (r.src.bind (Sem.fcVal (← get).dm))
+      let lk := match l.t with
+        | .int k => k
+        | _ => .int
+      return ← bitAssign l (fun cur => do
+          let v ← fpArith op { e := toKind lk cur, t := l.t } { e := rd, t := .float fk } none none
+          convertTo l.t v "assignment")
+        post (place := ← bitPlace l bway) (stash := some (st y)) (first := bway == .before)
     let (stash, r) ← keepRhs r
-    return ← bitAssign l (new r) post (place := ← bitPlace l place) (stash := stash)
+    return ← bitAssign l (new r) post (place := ← bitPlace l bway) (stash := stash) (first := bway == .before)
   if l.volatile then
     let (stash, r) ← keepRhs r
     return ← volatileUpdate post l stash (new r)
-  if !(profile% (← get)) then
+  if !(← get).guard then
     if way == .twice && effectFree l.e then
       let dm := (← get).dm
       let .float fk ← commonType l.t r.t | err "elaboration: fpAssignOp"
@@ -1737,7 +1738,7 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
   -- (for the safe profile, also one that only checks a pointer, `nullGuard`)
   let (pre, lv) ← (if effectFree l.e then pure (none, l.e)
     else do
-      if (profile% (← get)) && guardFree l.e then return (none, l.e)
+      if (← get).guard && guardFree l.e then return (none, l.e)
       onceLv l : E (Option Expr × Expr))
   let cur ← rval { e := lv, t := l.t, lv := true }
   let body ← (if post then do
@@ -1758,14 +1759,14 @@ def fpAssignOp (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
 
 /-- `l op= r` (§6.5.16.2), and `++` and `--` with `r` 1 (§6.5.2.4,
 §6.5.3.1): `post` gives the value before the assignment; `way` as for
-`fpAssignOp`, `place` as for `bitPlace`. -/
+`fpAssignOp`, `bway` as for `bitPlace`. -/
 def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWay := .none)
-    (place : Bool := false) : E EV := do
+    (bway : Sem.LvWay := .none) : E EV := do
   requireModifiable l
   let dm := (← get).dm
   if isFloat l.t || (isInt l.t && isFloat r.t) then
     -- the right operand of `++` and `--` is the constant 1 (§6.5.3.1p2)
-    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } way place
+    return ← fpAssignOp op post l { r with src := r.src.or (some (.const (.int 1 .int))) } way bway
   match l.t with
   | .int lk =>
     if l.bits.isSome then
@@ -1773,7 +1774,7 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
       let rk ← kindOf r "the right operand"
       -- the right operand is evaluated before the bit-field is read
       -- (§6.5.16.2p3), and kept in the elaborator's own object until then
-      let pl ← bitPlace l place
+      let pl ← bitPlace l bway
       let mut stash : Option Expr := none
       let mut r := r
       if !post then
@@ -1791,7 +1792,7 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
           else
             let k := dm.commonKind ck rk
             { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
-        return toKind lk val) post (place := pl) (stash := stash)
+        return toKind lk val) post (place := pl) (stash := stash) (first := bway == .before)
     if l.volatile then
       if effectFree l.e && !(post && lk == .bool) then
         -- the value of the right operand is kept if it may have effects

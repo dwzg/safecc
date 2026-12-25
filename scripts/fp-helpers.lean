@@ -127,7 +127,7 @@ def main (args : List String) : IO Unit := do
     match elabUnit Target.rv64.dataModel tu with
     | .error e => throw (.userError e)
     | .ok (p, _) =>
-      let funs := (Fp.coreProgram p).funs.filter (·.name != "main")
+      let funs := (Fp.helperProgram p).funs.filter (·.name != "main")
       IO.println s!"-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.C.Syntax
 

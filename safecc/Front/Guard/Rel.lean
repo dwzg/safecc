@@ -86,6 +86,15 @@ def constVal? (dm : DataModel) : Expr → Option (IntKind × Int)
         | .error _ => none
       else none
     | _, _ => none
+  | .unop .neg k a =>
+    match constVal? dm a with
+    | some x =>
+      if x.1 = k then
+        match dm.neg k x.2 with
+        | .ok r => some (k, r)
+        | .error _ => none
+      else none
+    | none => none
   | _ => none
 
 /-- An expression on objects and constants of integer type that does not
@@ -118,6 +127,49 @@ def checkedIx (k : IntKind) (i c : Expr) : Expr :=
 def checkedPtr (q : Quals) (t t' : CType) (y : Ident) : Expr :=
   .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer q t) (.var y)) (.nullPtr t')))
     (.load (.pointer q t) (.var y))
+
+/-- An object that a name designates, or a member or an element with a constant index
+of one. -/
+def pureO : Expr → Bool
+  | .var _ => true
+  | .member e _ _ _ => pureO e
+  | .deref (.ptrAdd _ (.decay e) (.intConst _ _)) => pureO e
+  | _ => false
+
+/-- An expression that reads objects by their names and changes nothing: a check of a
+pointer that moves (`Front.Moves`). -/
+def pureB : Expr → Bool
+  | .load (.pointer _ _) (.var _) | .nullPtr _ => true
+  | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .comma a b => pureB a && pureB b
+  | .binop o k a b => pureB a && pureB b || pureT (.binop o k a b)
+  | .decay e | .addrOf e => pureO e
+  | e => pureT e
+
+/-- `1 / (c), e`: the check `c` before `e` (`Front.Moves.assert`), undefined where `c` is
+zero (§6.5.5p5). -/
+def checked (c e : Expr) : Expr := .comma (.binop .div .int (.intConst .int 1) c) e
+
+/-- `p + j` for a pointer object `p`: the object, the type of the elements, and `j`, if it
+is not negative. -/
+def ptrOff : Expr → Option (Ident × CType × Int)
+  | .load (.pointer _ t) (.var y) => some (y, t, 0)
+  | .ptrAdd t (.load (.pointer _ t') (.var y)) (.intConst _ j) => if t' = t ∧ 0 ≤ j then some (y, t, j) else none
+  | _ => none
+
+/-- How `e` uses the pointer object that it reads: the object, the type of the elements,
+the number it moves the pointer on by, whether it is an assignment, and whether its value is
+the pointer before that. -/
+def stepOf (dm : DataModel) : Expr → Option (Ident × CType × Int × Bool × Bool)
+  | .load (.pointer _ t) (.var y) => some (y, t, 0, false, true)
+  | .ptrAdd t (.load (.pointer _ t') (.var y)) g =>
+    match constVal? dm g with
+    | some (_, v) => if t' = t then some (y, t, v, false, false) else none
+    | none => none
+  | .ptrAssignAdd t post (.var y) g =>
+    match constVal? dm g with
+    | some (_, v) => some (y, t, v, true, post)
+    | none => none
+  | _ => none
 
 /-- The elaborator's objects for an address and for a value (`Elab.placeName`,
 `Elab.scratchName`): no parameter and no object of a block has their names
@@ -159,6 +211,38 @@ section
 
 variable (loose : Bool) (dm : DataModel) (T : TypeEnv) (Γ : Scope)
 
+/-- The object and the number of elements of `a + n`, one past the last element of the array
+`a` of `n` elements of the type `t`, a whole object. -/
+def endOf (t : CType) : Expr → Option (Ident × Nat)
+  | .ptrAdd t' (.decay (.var x)) (.intConst _ n) =>
+    match Γ.lookup x with
+    | some (.array u N) =>
+      match sizeAlign dm T (.array t N) with
+      | some (z, _) =>
+        if t' = t ∧ u = t ∧ n = N ∧ 0 < N ∧ 2 * z < 2 ^ (8 * dm.sizeofPointer) then some (x, N) else none
+      | none => none
+    | _ => none
+  | _ => none
+
+/-- Whether the check `c` of `e` can only fire where `e` has no meaning, or, if `use`, where nothing
+can be read or written through the pointer it gives. The check `p + j < a + n` fires where there are
+less than `j + 1` elements of `a` from `p` on, and then `p` cannot be moved on by more
+than `j`; the check `a < p` fires where `p` points to the first element or before it (§6.5.6p8). -/
+def sureOk (use : Bool) (c e : Expr) : Bool :=
+  match c, stepOf dm e with
+  | .ptrCmp .lt l r, some (y, t, v, set, post) =>
+    (match ptrOff l, endOf dm T Γ t r with
+      | some (y', t', j), some _ =>
+        decide (y' = y ∧ t' = t) && (set && decide (j < v) || use && !(set && post) && decide (j ≤ v))
+      | _, _ => false) ||
+    (match l, r with
+      | .decay (.var x), .load (.pointer _ t') (.var y') =>
+        match Γ.lookup x with
+        | some (.array u n) => decide (y' = y ∧ t' = t ∧ u = t ∧ 0 < n ∧ v < 0) && set
+        | _ => false
+      | _, _ => false)
+  | _, _ => false
+
 /-- `Rel m a b`: the expression `a` is `b` with checks put in, for a place
 that needs what `m` says. -/
 inductive Rel : Mode → Expr → Expr → Prop where
@@ -182,6 +266,13 @@ inductive Rel : Mode → Expr → Expr → Prop where
       2 * z < 2 ^ (8 * dm.sizeofPointer) → dm.isSigned k = true → 0 ≤ c → 0 < n → c + n = dm.maxValue k + 1 →
       Rel (.cv k) a b →
       Rel (.dp 0) (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c))) (.ptrAdd t (.decay (.var x)) b)
+  | checkForm {t : CType} {x : Ident} {n : Nat} {k : IntKind} {a b : Expr} {c : Int} :
+      Γ.lookup x = some (.array t n) → dm.isSigned k = true → 0 ≤ c → 0 < n → c + n = dm.maxValue k →
+      Rel (.cv k) a b →
+      Rel .rv (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c))) (.ptrAdd t (.decay (.var x)) b)
+  | checkAny {a b c : Expr} : loose = true → pureB c = true → Rel .rv a b → Rel .rv (checked c a) b
+  | checkSure {a b c : Expr} : sureOk dm T Γ false c b = true → Rel .rv a b → Rel .rv (checked c a) b
+  | checkUse {a b c : Expr} {j : Nat} : sureOk dm T Γ true c b = true → Rel (.dp j) a b → Rel (.dp j) (checked c a) b
   -- numbers
   | constIx {k k' : IntKind} {v : Int} : dm.inRange k v → Rel .ix (.intConst k v) (.intConst k' v)
   | constNum {k k' : IntKind} {v : Int} {b : Expr} : dm.inRange k v → constVal? dm b = some (k', v) →
@@ -292,6 +383,29 @@ def subOk (a b : Expr) (t t' : CType) (ck : Option (IntKind × Int)) : Bool :=
     | _ => false
   | _, _, _ => false
 
+/-- As `subOk`, for a pointer that may be one past the last element (`Rel.checkForm`). -/
+def formOk (a b : Expr) (t t' : CType) (ck : Option (IntKind × Int)) : Bool :=
+  match a, b, ck with
+  | .decay (.var x), .decay (.var x'), some (k, c) =>
+    match Γ.lookup x with
+    | some (.array u n) =>
+      decide (x = x' ∧ t = t' ∧ u = t ∧ dm.isSigned k = true ∧ 0 ≤ c ∧ 0 < n ∧ c + n = dm.maxValue k)
+    | _ => false
+  | _, _, _ => false
+
+/-- The condition `c` of `1 / (c)`. -/
+def checkOf : Expr → Option Expr
+  | .binop .div .int (.intConst .int 1) c => some c
+  | _ => none
+
+/-- The modes of `a, c` as `e`, where `a` is a check (`checkOf`) and `r` the ones of `c`. -/
+def Modes.checked (a e : Expr) (r : Modes) : Modes :=
+  match checkOf a with
+  | some c =>
+    let same := r.rv && (loose && pureB c || sureOk dm T Γ false c e)
+    { Modes.val e same with dp := if same then some 0 else if sureOk dm T Γ true c e then r.dp else none }
+  | none => {}
+
 /-- Whether `a, c` is the object `y` of type `t` checked not to be null
 (`checkedPtr`). -/
 def ptrOk (a c : Expr) (t : CType) (y : Expr) : Bool :=
@@ -386,7 +500,7 @@ def relE : Expr → Expr → Modes
   | .ptrAdd t a c, e =>
     match e with
     | .ptrAdd t' b d =>
-      let same := (relE a b).rv && (relE c d).ix && decide (t = t')
+      let same := (relE a b).rv && (relE c d).ix && decide (t = t') || formOk dm Γ a b t t' (relE c d).ck
       { Modes.val e same with
         dp := if same || subOk dm T Γ a b t t' (relE c d).ck then some 0
           else if t = t' then constStep (relE a b).dp c d else none }
@@ -413,8 +527,10 @@ def relE : Expr → Expr → Modes
     | .comma b d =>
       let r := relE c d
       if (relE a b).rv || (relE a b).pl && usesPl d then { Modes.val e r.rv with ix := r.ix, tr := r.tr } else {}
-    | .load t y => { dp := if ptrOk a c t y then some 0 else none }
-    | _ => {}
+    | .load t y =>
+      let r := Modes.checked loose dm T Γ a (.load t y) (relE c (.load t y))
+      { r with dp := if ptrOk a c t y then some 0 else r.dp }
+    | e => .checked loose dm T Γ a e (relE c e)
   | .assign t a c, e =>
     match e with
     | .assign t' b d =>
@@ -565,6 +681,49 @@ theorem subOk_rel {a b c d : Expr} {t t' : CType} {ck : Option (IntKind × Int)}
       · cases h2
     · cases h
   · cases h
+
+theorem formOk_rel {a b c d : Expr} {t t' : CType} {ck : Option (IntKind × Int)}
+    (h : formOk dm Γ a b t t' ck = true)
+    (hc : ∀ k v, ck = some (k, v) → ∃ i, c = checkedIx k i (.intConst k v) ∧ dm.isSigned k = true ∧
+      Rel loose dm T Γ (.cv k) i d) :
+    Rel loose dm T Γ .rv (.ptrAdd t a c) (.ptrAdd t' b d) := by
+  unfold formOk at h
+  split at h
+  · split at h
+    · rename_i x x' k v u n hx
+      simp only [decide_eq_true_eq] at h
+      obtain ⟨rfl, rfl, rfl, hs, h0, hn, hv⟩ := h
+      obtain ⟨i, rfl, -, hi⟩ := hc _ _ rfl
+      exact .checkForm hx hs h0 hn hv hi
+    · cases h
+  · cases h
+
+theorem Sound.checked {a c e : Expr} {r : Modes} (h : Sound loose dm T Γ c e r) :
+    Sound loose dm T Γ (.comma a c) e (.checked loose dm T Γ a e r) := by
+  unfold Modes.checked
+  split
+  · rename_i cnd hc
+    have hc : a = .binop .div .int (.intConst .int 1) cnd := by
+      unfold checkOf at hc
+      split at hc <;> cases hc
+      rfl
+    subst hc
+    dsimp only
+    have h1 : (r.rv && (loose && pureB cnd || sureOk dm T Γ false cnd e)) = true →
+        Rel loose dm T Γ .rv (.comma (.binop .div .int (.intConst .int 1) cnd) c) e := fun h1 => by
+      simp only [Bool.and_eq_true, Bool.or_eq_true] at h1
+      rcases h1 with ⟨h1, h2 | h2⟩
+      · exact .checkAny h2.1 h2.2 (h.rv h1)
+      · exact .checkSure h2 (h.rv h1)
+    have h2 := Sound.val h1
+    refine ⟨h2.lv, h2.dl, h2.rv, fun j e => ?_, h2.ix, h2.cv, h2.tr, h2.ck, h2.pl⟩
+    dsimp only at e
+    split at e
+    · rename_i h3; exact .dp_rv (h1 h3)
+    · split at e
+      · rename_i h3; exact .checkUse h3 (h.dp j e)
+      · cases e
+  · exact .nil _ _
 
 theorem ptrOk_rel {a c : Expr} {t : CType} {y : Expr} (h : ptrOk a c t y = true) :
     Rel loose dm T Γ (.dp 0) (.comma a c) (.load t y) := by
@@ -867,11 +1026,13 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
       have ha := relE_sound a b
       have hc := relE_sound c d
       have h : Sound loose dm T Γ (.ptrAdd t a c) (.ptrAdd t' b d) (.val (.ptrAdd t' b d)
-          ((relE loose dm T Γ a b).rv && (relE loose dm T Γ c d).ix && decide (t = t'))) := by
+          ((relE loose dm T Γ a b).rv && (relE loose dm T Γ c d).ix && decide (t = t') ||
+            formOk dm Γ a b t t' (relE loose dm T Γ c d).ck)) := by
         refine .val fun h => ?_
-        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-        obtain ⟨⟨h1, h2⟩, rfl⟩ := h
-        exact .ptrAdd (ha.rv h1) (hc.ix h2)
+        simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+        rcases h with ⟨⟨h1, h2⟩, rfl⟩ | h
+        · exact .ptrAdd (ha.rv h1) (hc.ix h2)
+        · exact formOk_rel h hc.ck
       refine ⟨h.lv, h.dl, h.rv, fun j e => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
       dsimp only at e
       split at e
@@ -879,7 +1040,7 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
         cases e
         simp only [Bool.or_eq_true] at h1
         rcases h1 with h1 | h1
-        · exact .dp_rv (h.rv h1)
+        · exact .dp_rv (h.rv (by simp only [Modes.val, Bool.or_eq_true]; exact h1))
         · exact subOk_rel h1 hc.ck
       · split at e
         · rename_i ht
@@ -935,12 +1096,14 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
         exact ⟨h.lv, h.dl, h.rv, h.dp, fun e => key (.inr (.inl rfl)) (h2.ix e), h.cv,
           fun e => key (.inr (.inr rfl)) (h2.tr e), h.ck, h.pl⟩
       · exact .nil _ _
-    · refine ⟨by simp, by simp, by simp, fun j e => ?_, by simp, by simp, by simp, by simp, by simp⟩
+    · rename_i t y
+      have h := Sound.checked (a := a) (relE_sound c (.load t y))
+      refine ⟨h.lv, h.dl, h.rv, fun j e => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
       dsimp only at e
       split at e
       · rename_i h; cases e; exact ptrOk_rel h
-      · cases e
-    · exact .nil _ _
+      · exact h.dp j e
+    · exact Sound.checked (relE_sound c _)
   | .call t f as, e =>
     unfold relE
     split

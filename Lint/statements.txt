@@ -48,6 +48,8 @@ theorem safecc.Front.Fp.fp_program128
 theorem safecc.Front.Fp.eval_sig
 theorem safecc.Front.Fp.fp_checked
 theorem safecc.Front.Fp.fp_program_checked
+theorem safecc.Front.Fp.fp_checked128
+theorem safecc.Front.Fp.fp_program_checked128
 theorem safecc.Front.Sem.fpRun_indep
 theorem safecc.Front.Sem.fpRun_undef
 theorem safecc.Front.Sem.fpRun_mem

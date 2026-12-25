@@ -187,10 +187,8 @@ structure St where
   `&a[i]` is the address of an element. The pointer one past the last
   element, which `&a[len]` is in C (§6.5.3.2p3, §6.5.6p8), is not a
   pointer of the profile, and the checked semantics ends the program
-  there. With `convOnly`, only the conversions from `long double` to integer
-  types are checked (`ldChecks`), for the compiler with run-time checks. -/
+  there. -/
   guard : Bool := false
-  convOnly : Bool := false
   /-- The parameters of the function being elaborated that are declared
   with `__counted_by`, by their names in the core program: the pointer,
   the parameter that says how many elements it points to, and the type of
@@ -253,11 +251,6 @@ structure St where
   labels, whether it has a `default` label, and the loop count outside. -/
   loops : Nat := 0
   switches : List (IntKind × List Int × Bool × Nat) := []
-
-/-- Whether the program is elaborated for the safe profile in the state `s`:
-`St.guard`, and not only the conversions are checked. -/
-macro "profile% " s:term:max : term =>
-  `(match St.guard $s with | true => !(St.convOnly $s) | false => false)
 
 abbrev E := StateT St (Except String)
 
@@ -433,7 +426,7 @@ def newStat (x : String) : E Ident := do
 /-- The name of the implementation's object that keeps the address of an lvalue
 that an assignment must not evaluate twice (§6.5.16.2p3): that of `E1` in
 `E1 op= E2`, where an operand has a floating type and `E1` has a side effect
-(`Sem.stepE`), and that of a bit-field of a structure that is not an object
+(`Sem.formWay`), and that of a bit-field of a structure that is not an object
 the program names, as the bytes of the bit-field are stored one after the
 other. It is a pointer to `void` with static storage duration, which
 `Ast.placeDecls` declares in a unit that has such an assignment. It starts

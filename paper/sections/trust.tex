@@ -107,17 +107,18 @@ script & Meta code, unverified. Each has planted faults that it must
   interpreter and by gcc's sanitizers; constraint violations must be
   rejected by safecc, gcc and clang. The passes are also run, one by
   one, against the interpreter.
-\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): ten
+\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): twelve
   generators, whose programs must agree with GCC or Clang in the interpreter and
-  as executables. Six take on one part of the language each: integers of mixed
+  as executables. Seven take on one part of the language each: integers of mixed
   widths, bit-fields, declarations, objects that only some paths assign, copies
-  byte by byte, and floating types. Three write programs of the safe profile, one of them
-  with undefined operations, which must end with status 134. The one for
-  bit-fields was written after the fault of \cref{sec:notfound}, which it finds
-  in one program of eight. The last one takes the floating-point operations
+  byte by byte, floating types, and assignments with side effects on both sides. Four write programs of the safe profile, two of them
+  with undefined operations or pointers that leave their array, which must end
+  with status 134. The one for
+  bit-fields and that for assignments were each written after a fault of
+  \cref{sec:notfound}, which they find in one program of seven or eight. The last one takes the floating-point operations
   where rounding is hard: results halfway between two values or just beside,
   subnormal numbers, NaNs. It computes the results itself, in exact rational
-  arithmetic, because the hosts differ in the format of \lean{long double}. An eleventh
+  arithmetic, because the hosts differ in the format of \lean{long double}. A thirteenth
   generator writes macros, whose tokens are compared after preprocessing.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.

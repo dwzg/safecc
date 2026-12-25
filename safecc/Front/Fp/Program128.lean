@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Fp.Correct128
+import safecc.Front.Fp.Checked128
 import safecc.Front.Fp.Program
 import safecc.Front.Fp.Front
 
@@ -55,11 +55,15 @@ theorem define_keep {dm : DataModel} {env env' : TypeEnv} {d : CompositeDef}
     cases h0
   · exact hf
 
+/-- What the definition of the structure that holds a `long double` gives. -/
+def LdInfo (ci : CompositeInfo) : Prop :=
+  ci.decl = Elab.Fp.ldDef ∧ ci.offsets = [0, 8] ∧ ci.size = 16 ∧ ci.align = 16
+
 /-- The size and alignment of the structure that holds a `long double`
 (RISC-V ELF psABI: 16 bytes). -/
 theorem define_ld {dm : DataModel} (hd : DmOk dm) {env env' : TypeEnv}
     (h : TypeEnv.define dm env Elab.Fp.ldDef = some env') :
-    ∃ ci, env'.find? .struct ".ld" = some ci ∧ ci.size = 16 ∧ ci.align = 16 := by
+    ∃ ci, env'.find? .struct ".ld" = some ci ∧ LdInfo ci := by
   unfold TypeEnv.define at h
   split at h
   · cases h
@@ -68,14 +72,14 @@ theorem define_ld {dm : DataModel} (hd : DmOk dm) {env env' : TypeEnv}
     simp [Elab.Fp.ldDef, structOffsets, sizeAlign, DataModel.sizeOf, hd.llong, alignUp]
   simp only [e, show Elab.Fp.ldDef.kind = .struct from rfl] at h
   cases h
-  exact ⟨_, rfl, rfl, rfl⟩
+  exact ⟨_, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem fold_ld {dm : DataModel} (hd : DmOk dm) : ∀ (ds : List CompositeDef) (env env' : TypeEnv),
     ds.foldlM (init := env) (fun env d => match TypeEnv.define dm env d with
       | some env' => (.ok env' : Except Stop TypeEnv)
       | none => .error (.stuck s!"invalid composite definition {d.tag}")) = .ok env' →
-    (Elab.Fp.ldDef ∈ ds ∨ ∃ ci, env.find? .struct ".ld" = some ci ∧ ci.size = 16 ∧ ci.align = 16) →
-    ∃ ci, env'.find? .struct ".ld" = some ci ∧ ci.size = 16 ∧ ci.align = 16
+    (Elab.Fp.ldDef ∈ ds ∨ ∃ ci, env.find? .struct ".ld" = some ci ∧ LdInfo ci) →
+    ∃ ci, env'.find? .struct ".ld" = some ci ∧ LdInfo ci
   | [], env, env', h, hl => by
     cases h
     rcases hl with hl | hl
@@ -129,14 +133,21 @@ theorem startProgram_ld {t : Target} {prog : Program} {pf : Platform} {ctx : Ctx
     split at h
     · cases h; exact ⟨rfl, rfl⟩
     · cases h
-  obtain ⟨ci, h1, h2, h3⟩ := fold_ld hd _ _ _ hE (.inl hc)
+  obtain ⟨ci, h1, h2, h3, h4, h5⟩ := fold_ld hd _ _ _ hE (.inl hc)
   unfold LdOk
   rw [key.1, key.2]
-  show (TypeEnv.find? E .struct ".ld").map _ = _
-  rw [h1, Option.map_some, h2, h3]
+  refine ⟨?_, ?_, ?_⟩
+  · show (TypeEnv.find? E .struct ".ld").map _ = _
+    rw [h1, Option.map_some, h4, h5]
+  all_goals
+    unfold memberOffset?
+    rw [h1]
+    show memberOffset?.go _ ci.decl.members ci.offsets = _
+    rw [h2, h3]
+    rfl
 
 /-- The functions of the signatures are those `ldOk` asks about. -/
-theorem sigsQ_ldFuns : sigsQ.map (·.1) = ldFuns := by decide
+theorem sigsQ_ldFuns : ∀ x ∈ sigsQ, x.1 ∈ ldFuns := by decide
 
 /-- A program that `elabProgram` gives, and that uses a function on `long
 double`, defines the structure that holds one. -/
@@ -188,9 +199,44 @@ theorem fp_program128 {t : Target} (ht : t = .rv64 ∨ t = .rv32) {tus : List (S
     · exact dmOk_ilp32
   obtain ⟨e, hb, hl⟩ := startProgram_linked hx hn hs
   refine ⟨hb, fun hu ty ts h1 args r h2 hr hv => ?_⟩
-  have hld := elabProgram_ld h h0 hu (by rw [← sigsQ_ldFuns]; exact List.mem_map_of_mem h1)
+  have hld := elabProgram_ld h h0 hu (sigsQ_ldFuns _ h1)
   exact fp_correct128 (e ▸ hd) (startProgram_ld hd hld hs)
     (fun fd hfd => hl fd (elabProgram_needed h h0 fd hfd)) hu h1 h2 hr hv
+
+/-- **A program converts `long double` to integer types as the model says, or
+traps**: `fp_checked128` for the core program `p` that the elaborator gives for some
+translation units, for either target, in every memory in which its functions can be called
+(`Base`, as that of start-up is). -/
+theorem fp_program_checked128 {t : Target} (ht : t = .rv64 ∨ t = .rv32) {tus : List (String × Ast.TransUnit)}
+    {guard : Bool} {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard = .ok p)
+    (h0 : Elab.elabUnits t.dataModel tus guard = .ok (p0, used))
+    (hn : (p.funs.map (·.name)).Nodup) {pf : Platform} {ctx : Ctx Stmt} {m0 : Mem} {mainPtr : Pointer}
+    (hs : startProgram t p pf = .ok (ctx, m0, mainPtr)) {k : IntKind} (hu : ckNameQ ctx.dm k ∈ used)
+    {a : Nat} (ha : a < 2 ^ 128) :
+    let res := viaKind ctx.dm k
+    let ps := Elab.Fp.limPos Ieee.binary128 (ctx.dm.isSigned k) (ctx.dm.width k)
+    let ng := Elab.Fp.limNeg Ieee.binary128 (ctx.dm.isSigned k) (ctx.dm.width k)
+    let call := fun fuel q => callFun ctx fuel
+      (.function (.int res) [ldTy, .int .ullong, .int .ullong, .int .ullong] false) (.ptr q)
+      [ldVal a, .int .ullong (ps / 2 ^ 64 : Nat), .int .ullong (ng / 2 ^ 64 : Nat), .int .ullong (ng % 2 ^ 64 : Nat)]
+    Base ctx m0 ∧ ∃ q, ctx.funPtrs.lookup ("__safecc_fp_" ++ ckNameQ ctx.dm k) = some q ∧
+      ∀ m, Base ctx m → ∃ N,
+      (∀ fuel, N ≤ fuel → call fuel q m = .error .outOfMemory) ∨
+      (∃ v m', Ieee.toInt Ieee.binary128 a = some v ∧ ctx.dm.inRange k v ∧
+        (∀ fuel, N ≤ fuel → call fuel q m = .ok (.int res v, m')) ∧ After m m') ∨
+      ((¬ ∃ v, Ieee.toInt Ieee.binary128 a = some v ∧ ctx.dm.inRange k v) ∧
+        ∀ fuel, N ≤ fuel → call fuel q m = .error (.ub .divByZero)) := by
+  have hx : t.xlen ≤ 8 * t.dataModel.sizeofPointer := by rcases ht with rfl | rfl <;> decide
+  have hd : DmOk t.dataModel := by
+    rcases ht with rfl | rfl
+    · exact dmOk_lp64
+    · exact dmOk_ilp32
+  obtain ⟨e, hb, hl⟩ := startProgram_linked hx hn hs
+  have hk : 1 ≤ ctx.dm.width k ∧ ctx.dm.width k ≤ 64 := by
+    rw [e]; rcases ht with rfl | rfl <;> cases k <;> decide
+  have hld := elabProgram_ld h h0 hu (by unfold ckNameQ; split <;> decide)
+  exact ⟨hb, fp_checked128 (e ▸ hd) (startProgram_ld hd hld hs)
+    (fun fd hfd => hl fd (elabProgram_needed h h0 fd hfd)) hk hu ha⟩
 
 /-- Every function of the model has a signature here or in `sigs`. -/
 theorem eval_sig {name : String} {args : List Int} {r : Elab.Fp.Val} (h : Elab.Fp.eval name args = some r) :

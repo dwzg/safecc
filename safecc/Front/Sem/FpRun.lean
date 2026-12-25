@@ -118,6 +118,11 @@ def castV (ctx : Ctx Stmt) : CType → Value → Option Value
     | none => some (.ptr p)
   | _, _ => none
 
+/-- The member `f` of the structure at `p` (`Interp.memberPtr`): a half of a `long
+double`. -/
+def memberOf (ctx : Ctx Stmt) (p : Pointer) (k : CompositeKind) (tag f : String) : Option Pointer :=
+  (memberOffset? ctx.tenv k tag f).map fun r => { p with addr := (p.addr + r.1) % 2 ^ (8 * ctx.dm.sizeofPointer) }
+
 /-- Whether a value may be returned from a function of the type `t`
 (`Interp.retCheck`). -/
 def retOk : CType → Value → Bool
@@ -211,6 +216,7 @@ def lvF (env : Env) (fuel : Nat) (e : Expr) : F M Pointer :=
     match e with
     | .var x => lft (env.lookup x <|> ctx.globals.lookup x)
     | .deref e => seq (rvF env fuel e) fun v => lft (ptrOf v)
+    | .member e k tag f => seq (lvF env fuel e) fun p => lft (memberOf ctx p k tag f)
     | _ => fail
   termination_by structural fuel
 
