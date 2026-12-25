@@ -204,16 +204,21 @@ def quietE : Ast.Expr → Bool
 
 /-- An expression whose evaluation has no side effect and calls no
 function, as its form shows (§5.1.2.3p2): of identifiers, integer
-constants, members, subscripts, casts, `*`, `&`, and the binary arithmetic operators. As an
+constants, members, subscripts, casts, the unary `*`, `&`, `+`, `-` and `~`, and the binary
+arithmetic operators, the same as `quietE` takes. As an
 lvalue it may be evaluated twice (§6.5.16.2p3) where nothing is stored in
 between. -/
 def pureE : Ast.Expr → Bool
   | .ident _ | .const (.int ..) | .const (.char ..) => true
   | .paren e | .member e _ _ | .cast _ e => pureE e
-  | .unary op e => (op == "*" || op == "&") && pureE e
+  | .unary op e => (op == "*" || op == "&" || op == "+" || op == "-" || op == "~") && pureE e
   | .index a i => pureE a && pureE i
   | .binary op a b => (cstOp op).isSome && pureE a && pureE b
   | _ => false
+
+theorem quietE_pureE : ∀ e, quietE e = true → pureE e = true := by
+  intro e
+  induction e using quietE.induct <;> intro h <;> simp_all [quietE, pureE]
 
 /-- An expression that designates the same object however often it is
 evaluated, whatever the memory, with no effect: an identifier, or a
@@ -336,6 +341,25 @@ theorem bfWay_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true
   · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]
   · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hw ⊢
     exact formWay_mono h hw
+
+theorem bfWay_cases {P : String → Bool} {l r : Ast.Expr} (hw : bfWay P l r ≠ .none) :
+    bfBase l = true ∧ bfWay P l r = .twice ∨
+      bfBase l = false ∧ (bfWay P l r = .after ∨ bfWay P l r = .before) := by
+  unfold bfWay at hw ⊢
+  cases h1 : bfBase l with
+  | true => exact .inl ⟨rfl, rfl⟩
+  | false =>
+    refine .inr ⟨rfl, ?_⟩
+    simp only [h1, Bool.false_eq_true, ↓reduceIte] at hw ⊢
+    cases h2 : pureE l with
+    | true => exact .inl rfl
+    | false =>
+      simp only [h2, Bool.false_eq_true, ↓reduceIte, formWay] at hw ⊢
+      split
+      · exact .inr rfl
+      · split
+        · exact .inl rfl
+        · simp_all
 
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/

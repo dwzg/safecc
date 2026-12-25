@@ -1165,6 +1165,8 @@ theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = agg
 theorem trailOk_ret (σ : PEnv) (r : CType) : trailOk dm { σ with ret := r } = trailOk dm σ := trailOk_congr rfl rfl
 theorem tds_ret (σ : PEnv) (r : CType) : PEnv.tds { σ with ret := r } = σ.tds := rfl
 theorem lvWay_withRet (σ : PEnv) (r : CType) : lvWay { σ with ret := r } = lvWay σ := lvWay_congr rfl
+theorem bfTo_withRet (σ : PEnv) (r : CType) : bfTo { σ with ret := r } = bfTo σ := bfTo_congr rfl
+theorem nfId_withRet (σ : PEnv) (r : CType) : nfId { σ with ret := r } = nfId σ := rfl
 theorem fasgOk_withRet (σ : PEnv) (r : CType) : fasgOk { σ with ret := r } = fasgOk σ := fasgOk_congr rfl
 theorem placePtr_withRet (σ : PEnv) (r : CType) : placePtr { σ with ret := r } = placePtr σ := rfl
 
@@ -1209,7 +1211,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
         voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
-        aggFree_ret, tds_ret, lvWay_withRet, fasgOk_withRet]; done)
+        aggFree_ret, tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,

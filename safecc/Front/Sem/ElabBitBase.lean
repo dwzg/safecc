@@ -229,7 +229,7 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       obtain ⟨rfl, rfl⟩ := hbase
       rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
       · split at h
-        · split at h <;> cases h
+        · (repeat' split at h) <;> cases h
         · cases h
       simp only [bfTy, (ih.1 hq), hm]
       split at h
@@ -292,7 +292,7 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     have hte := (bfTy_qty e hb).1 hq
     rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
     · split at h
-      · split at h <;> cases h
+      · (repeat' split at h) <;> cases h
       · cases h
     simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Bool.and_eq_true] at h
     obtain ⟨⟨ho, hvt⟩, rfl, rfl⟩ := h
@@ -316,10 +316,11 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     simp [bfBase] at hb
 
 /-- The lvalue the elaborator gives for the bit-field `b` of the
-structure or union `v` of type `k tag`, held by its member `rn`. -/
-def bitEV (v : EV) (k : CompositeKind) (tag rn : String) (c : Bool) (b : BitF) : EV :=
+structure or union `v` of type `k tag`, held by its member `rn`; `o` is the
+expression of `v`, if it has side effects by its form. -/
+def bitEV (v : EV) (k : CompositeKind) (tag rn : String) (c : Bool) (b : BitF) (o : Option Ast.Expr := none) : EV :=
   { e := .member v.e k tag rn, t := .int b.kind, lv := true, const := v.const || c,
-    volatile := v.volatile, temp := v.temp, bits := some (b.bit, b.width) }
+    volatile := v.volatile, temp := v.temp, bits := some (b.bit, b.width), src := o }
 
 /-- The elaborator on `E.f` and `E->f` where `f` is a bit-field of the
 fragment (`bfOf`): the member of the core type that holds it, with its
@@ -406,6 +407,21 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
       e1, e2, e3, bitEV]
 
+/-- What the elaborator selects for a bit-field of the structure or union that `e`
+gives: marked, if `e` has side effects by its form (`Elab.markSrc`). -/
+theorem selectMarked_bits {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
+    {x : EV × Elab.St} (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hb : bfOf dm σ k tag f = some b)
+    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) :
+    ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
+      x = (bitEV v k tag rn (σ.cq k tag f).const b (if pureE e then none else some e), s) := by
+  obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits ha hv hb
+  refine ⟨rn, tr, hr, ?_⟩
+  obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
+  rw [hsel] at h1
+  cases h1
+  cases h
+  cases hp : pureE e <;> simp [markSrc, bitEV, hp]
+
 /-- The elaborator's lvalue for the base of a bit-field of the fragment
 (`bfBase`): an object, or a member of one, which may be evaluated more
 than once (`Elab.simpleLv`). -/
@@ -470,7 +486,7 @@ theorem elab_simple (hs : PSane dm) (hc : ctx.dm = dm) :
             have ha1 := ha.keep k1
             dsimp only at he
             simp only [l1, t1, StateT.pure, pure, Except.pure] at he
-            obtain ⟨ce1, hch, hx⟩ := selectMember_agree ha1 t1 hm he
+            obtain ⟨ce1, hch, hx⟩ := selectMarked_agree ha1 t1 hm he
             cases hx
             simp only [Bool.false_eq_true, ↓reduceIte] at h1
             rw [hch.simpleLv]
@@ -518,13 +534,13 @@ theorem bfAsg_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) : bfAsg dm σ' = bfA
 effects designates. -/
 theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {vl : Option Bool} {b : BitF}
     (h : bfLhs dm σ e arrow f c vl = some b) :
-    ∃ ce k tag q, c = some ce ∧ pureE e = true ∧ vl = some false ∧
+    ∃ ce k tag q, c = some ce ∧ (pureE e = true → vl = some false) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b := by
   unfold bfLhs at h
   split at h
   · rename_i hp
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hp
     split at h
     · rename_i k tag q hb
       split at h
@@ -532,14 +548,14 @@ theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {v
       rename_i hq
       simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hq
       obtain ⟨ce, rfl, hb⟩ := Option.bind_eq_some_iff.1 hb
-      exact ⟨ce, k, tag, q, rfl, hp.1, hp.2, hb, by simp [hq], hq.1.2, h⟩
+      exact ⟨ce, k, tag, q, rfl, fun hpe => hp.resolve_left (by simp [hpe]), hb, by simp [hq], hq.1.2, h⟩
     · cases h
   · cases h
 
 /-- What `bfL` gives. -/
 theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
-    ∃ e arrow f ce k tag q, l = .member e arrow f ∧ qty dm σ e = some ce ∧ pureE e = true ∧
-      volIn dm σ e = some false ∧
+    ∃ e arrow f ce k tag q, l = .member e arrow f ∧ qty dm σ e = some ce ∧
+      (pureE e = true → volIn dm σ e = some false) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b ∧ (bfBase l = true ∨ (placePtr σ).isSome = true) := by
   cases l with
@@ -547,8 +563,8 @@ theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
     simp only [bfL] at h
     split at h
     · rename_i hp
-      obtain ⟨ce, k, tag, q, h1, h2, h3, h4, h5, h6, h7⟩ := bfLhs_some h
-      exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h2, h3, h4, h5, h6, h7, by simpa using hp⟩
+      obtain ⟨ce, k, tag, q, h1, h2, h4, h5, h6, h7⟩ := bfLhs_some h
+      exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h2, h4, h5, h6, h7, by simpa using hp⟩
     · cases h
   | _ => simp [bfL] at h
 
@@ -1049,12 +1065,13 @@ lvalue names an object or a member of one, not volatile, where its own
 object is in scope (`Elab.bitAssign`): the core expression `bfStoreExpr`,
 which keeps the state. -/
 theorem bitAssign_simple {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
+    {o : Option Ast.Expr} {first : Bool}
     {b : BitF} {ve : Expr} {core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm)
     (hfix : fixedLv vb.e = true)
     (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    bitAssign (bitEV vb k tag rn c b) (fun _ => pure ve) false true none none s =
+    bitAssign (bitEV vb k tag rn c b o) (fun _ => pure ve) false true none none first s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core ve b.bit b.width b.kind,
              t := .int (bitKind dm b.kind b.width) }, s) := by
   have hwk : bitWork dm b.bit b.width = .uint := by simp [bitWork, hsw]
@@ -1389,13 +1406,14 @@ def placeExpr (pl : Option Ident) (lv : Expr) : Option Expr :=
 address is fixed or kept in the object `pl` (`Elab.bitAssign` with `post`):
 the core expression `bfPostExpr`, which keeps the state. -/
 theorem bitAssign_post {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
+    {o : Option Ast.Expr} {first : Bool}
     {b : BitF} {new : EV → Elab.E Expr} {ve : Expr} {core : Ident} {qt : QType} {st : Bool}
     {pl : Option Ident} (hd : s.dm = dm) (hfix : pl = none → fixedLv vb.e = true)
     (hvol : vb.volatile = false) (hk : bfType b.kind = true)
     (hsw : b.bit % 8 + b.width ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new (postCur dm core b) s = .ok (ve, s)) :
-    bitAssign (bitEV vb k tag rn c b) new true false pl none s =
+    bitAssign (bitEV vb k tag rn c b o) new true false pl none first s =
       .ok ({ e := afterPre (placeExpr pl (.member vb.e k tag rn))
                (bfPostExpr dm (bfVia pl (.member vb.e k tag rn)) core b ve),
              t := .int (bitKind dm b.kind b.width) }, s) := by
@@ -1410,6 +1428,7 @@ theorem bitAssign_post {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Str
       StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
       Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq hsw, hnew, afterPre, placeExpr, bfVia]
   | some c =>
+    cases first <;>
     simp [bitEV, hvol, hd, hwk, hrk, scratchVar, lookupId, hsc, bind,
       StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
       Except.bind, bfPostExpr, bfBytesExpr, bfStoredOf, bitRV, bitStores_eq hsw, hnew, afterPre, placeExpr, bfVia]
