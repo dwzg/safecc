@@ -21,11 +21,17 @@
 # the type has another format on each host. Those of gen_decls.py have the
 # declarations that are written in another way before they are compiled or get a
 # meaning (safecc.Front.Rewrite), which no theorem is about.
+# Those of gen_rounding.py have the
+# hard cases of the operations on floating types: results at the middle of two
+# values or beside it, subnormal and infinite ones, NaNs. The generator computes
+# what is right, without a compiler, and each must return 0; a host whose `long
+# double` is not that of RISC-V, and that has no `_Float128`, leaves out the
+# checks of that type, and safecc makes them all the same.
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
 # The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator, a quarter as
-# many of gen_floats.py. The same
+# many of gen_floats.py and gen_rounding.py. The same
 # seeds give the same programs, so ci.sh runs the same ones each time; try
 # others by hand after a change of the elaborator or the back end. SAFECC is the
 # compiler to test, if not the one of this tree.
@@ -46,10 +52,10 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps paths bytes floats decls; do
+for gen in ints bits safe safe_floats safe_traps paths bytes floats rounding decls; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
-    ints|paths|bytes|decls) modes=(""); run64=("") run32=("") ;;
+    ints|paths|bytes|rounding|decls) modes=(""); run64=("") run32=("") ;;
     bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;
@@ -66,7 +72,7 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats decls; do
   mkdir "$dir/$gen"
   # an operation on a floating type is a call that the interpreter runs, so
   # fewer of those programs
-  n="$count"; [ "$gen" != floats ] || n=$(((count + 3) / 4))
+  n="$count"; case "$gen" in floats|rounding) n=$(((count + 3) / 4)) ;; esac
   python3 "tests/Random/gen_$gen.py" "$from" $((from + n)) "$dir/$gen"
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
@@ -74,6 +80,9 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats decls; do
     "$hc" -std=c17 -w -funsigned-char -ffp-contract=off $san "$f" -o "$dir/host"
     # what the shell says of a program that a sanitizer aborts goes there too
     set +e; { "$dir/host"; } 2>"$dir/err"; want=$?; set -e
+    if [ "$gen" = rounding ] && [ "$want" -ne 0 ]; then
+      echo "random  FAIL $seed: $hc disagrees with the generator in check $want"; exit 1
+    fi
     if [ "$gen" = safe_traps ] && [ -s "$dir/err" ]; then
       want=134
     elif [ -s "$dir/err" ]; then
