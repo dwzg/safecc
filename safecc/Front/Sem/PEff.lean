@@ -310,6 +310,17 @@ theorem lvWay_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) : lvWay σ' = lvWay
 theorem fasgOk_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) : fasgOk σ' = fasgOk σ := by
   funext l r vl pl sc aop t tr; simp only [fasgOk, lvWay_congr h]
 
+theorem bfTo_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) : bfTo σ' = bfTo σ := by
+  funext l r b; simp only [bfTo, h]
+
+/-- What `bfTo` gives. -/
+theorem bfTo_some {σ : PEnv} {l r : Ast.Expr} {o : Option BitF} {b : BitF} (h : bfTo σ l r o = some b) :
+    o = some b ∧ bfWay (nfId σ) l r ≠ .none := by
+  unfold bfTo at h
+  split at h
+  · cases h
+  · exact ⟨h, by assumption⟩
+
 /-- Whether the compound assignment `E1 op= E2` to a volatile object of
 integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): the
 implementation evaluates `E1` twice, so its form shows no side effect but a

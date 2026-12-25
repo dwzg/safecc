@@ -2353,13 +2353,14 @@ theorem assignEV_bits {s : Elab.St} {lv val : Expr} {bit w : Nat} {k : IntKind} 
     {qt : QType} {st : Bool} (hd : s.dm = dm) (hfree : fixedLv lv = true)
     (hk : bfType k = true) (hsw : bit % 8 + w ≤ dm.width .uint)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val false s =
+    assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val .none s =
       .ok ({ e := bfStoreExpr dm lv core val bit w k, t := .int (bitKind dm k w) }, s) := by
   have hwk : bitWork dm bit w = .uint := by simp [bitWork, hsw]
   have hku : (k == .ullong) = false := by
     cases k <;> simp_all [bfType]
   unfold assignEV bitPlace
-  simp only [Option.isSome_some, ↓reduceIte, Bool.false_and, Bool.false_eq_true]
+  simp only [Option.isSome_some, ↓reduceIte, show (LvWay.none == LvWay.after || LvWay.none == LvWay.before) = false from rfl,
+    Bool.false_and, Bool.false_eq_true]
   unfold bitAssign
   simp [hfree, hd, hwk, hku, scratchVar, lookupId, hsc, bind,
     StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,

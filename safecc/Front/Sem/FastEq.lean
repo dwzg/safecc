@@ -476,6 +476,37 @@ theorem qbfUpdP_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : 
     qbfPlaced_eq _ _ _ h
       (fun hx => qbfStore_eq _ _ hx (qbfUpd_eq _ _ _ (qbfGet_eq _ hx) (qstashed_eq _ _ _))) m2
 
+theorem qbfPlacedL_eq (b : BitF) (ps pp : Pointer) (cv : SV → Int) {rF r sF s KF K} (h : Sim rF r) (h' : Sim sF s)
+    (hK : ∀ {fr xF x}, Sim xF x → Sim (KF fr xF) (K fr x)) :
+    Sim (qbfPlacedL dm b ps pp cv rF sF KF) (Sem.qbfPlacedL dm b ps pp cv r s K) := fun m => by
+  refine bindM (h m) fun ⟨p, m1, fl⟩ => ?_
+  dsimp only
+  refine bindM (liftM (FMem.storeBytes_eq ..)) fun m2 => bindM (placed_eq _ _ m2) fun _ => ?_
+  refine bindM (h' m2) fun ⟨y, m3, fr⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  refine bindM (liftM (writeInt_eq ..)) fun m4 => ?_
+  exact bindM (hK (placed_eq _ _) m4) fun _ => rfl
+
+theorem qbfStoreL_eq (b : BitF) (ps pp : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qbfStoreL dm b ps pp rF sF) (Sem.qbfStoreL dm b ps pp r s) :=
+  qbfPlacedL_eq _ _ _ _ h h' fun hx => qbfStore_eq _ _ hx (qstashed_eq _ _ _)
+
+theorem qbfUpdL_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind) {rF r sF s}
+    (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qbfUpdL dm b ps pp aop kr rF sF) (Sem.qbfUpdL dm b ps pp aop kr r s) :=
+  qbfPlacedL_eq _ _ _ _ h h' fun hx => qbfStore_eq _ _ hx (qbfUpd_eq _ _ _ (qbfGet_eq _ hx) (qstashed_eq _ _ _))
+
+theorem qbfGetP_eq (b : BitF) (pp : Pointer) {rF r} (h : Sim rF r) :
+    Sim (qbfGetP dm b pp rF) (Sem.qbfGetP dm b pp r) := fun m => by
+  refine bindM (h m) fun ⟨p, m1, fl⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  refine bindM (liftM (FMem.storeBytes_eq ..)) fun m2 => bindM (placed_eq _ _ m2) fun _ => ?_
+  exact bindM (qbfGet_eq _ (placed_eq _ _) m2) fun _ => rfl
+
 theorem qbfPostP_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) {rF r} (h : Sim rF r) :
     Sim (qbfPostP dm b ps pp aop rF) (Sem.qbfPostP dm b ps pp aop r) :=
   qbfPlaced_eq _ _ _ h fun hx => qbfPost_eq _ _ _ hx (qbfGet_eq _ hx)
@@ -847,8 +878,9 @@ local macro "bfPre!" : tactic => `(tactic| (
     | none => rfl
     | some ps =>
       dsimp only
-      cases bfBase l <;> cases placePtr σ <;> first
+      cases bfWay (nfId σ) l oneE <;> cases placePtr σ <;> first
         | exact qbfUpdP_eq _ _ _ _ _ (B! l) (val_eq _ _) m
+        | exact qbfUpdL_eq _ _ _ _ _ (B! l) (val_eq _ _) m
         | exact qbfUpdR_eq _ _ _ _ (B! l) (E! l) (val_eq _ _) m))
 
 set_option hygiene false in
@@ -877,13 +909,15 @@ local macro "bfAsg!" : tactic => `(tactic| (
     | none => rfl
     | some ps =>
       dsimp only
-      cases bfBase l <;> cases placePtr σ <;> dsimp only <;> split <;> first
+      cases bfWay (nfId σ) l r <;> cases placePtr σ <;> dsimp only <;> split <;> first
         | exact qbfStoreP_eq _ _ _ (B! l) (N! r) m
+        | exact qbfStoreL_eq _ _ _ (B! l) (N! r) m
         | exact qbfStoreR_eq _ _ (B! l) (N! r) m
         | (cases compoundOf op with
           | none => rfl
           | some aop => first
             | exact qbfUpdP_eq _ _ _ _ _ (B! l) (N! r) m
+            | exact qbfUpdL_eq _ _ _ _ _ (B! l) (N! r) m
             | exact qbfUpdR_eq _ _ _ _ (B! l) (E! l) (N! r) m)))
 
 mutual
@@ -1062,7 +1096,12 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
       · exact E! e
     cases bfMem dm σ e arrow f with
     | some b =>
-      exact bindM (hr m) fun ⟨r, m1, fp⟩ => bind0 (by simp only [bfRead_eq]) fun _ => rfl
+      dsimp only
+      split
+      · cases placePtr σ with
+        | none => rfl
+        | some pp => exact qbfGetP_eq _ _ hr m
+      · exact bindM (hr m) fun ⟨r, m1, fp⟩ => bind0 (by simp only [bfRead_eq]) fun _ => rfl
     | none =>
       refine qmap_eq hr ?_ m
       intro m1 r

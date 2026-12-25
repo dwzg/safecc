@@ -1302,6 +1302,7 @@ theorem nfId_erase : nfId σ.erase = nfId σ := by
   · cases d <;> rfl
 
 theorem lvWay_erase : lvWay σ.erase = lvWay σ := lvWay_congr nfId_erase
+theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase
 theorem fasgOk_erase : fasgOk σ.erase = fasgOk σ := fasgOk_congr nfId_erase
 
 set_option maxHeartbeats 1000000 in
@@ -1328,7 +1329,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
         callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
-        rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase]; done)
+        rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)

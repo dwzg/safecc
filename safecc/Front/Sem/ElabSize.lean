@@ -396,7 +396,7 @@ theorem elab_shape (hsn : Sane dm) :
               have h2' : Shaped v0 (.composite k tag) q0 := h2
               dsimp only at he
               simp only [h2'.lv, h2'.t] at he
-              exact key h2' hR he
+              exact key h2' hR (selectMarked_mem (ha.refs hR).mem h2'.t hm he)
           | true =>
             simp only [Cl.base, ↓reduceIte] at hb
             split at hb
@@ -419,7 +419,7 @@ theorem elab_shape (hsn : Sane dm) :
               rw [derefEV_eq (h5.trans hv) hoc _ (ha.refs hR).guard] at h1
               cases h1
               dsimp only at he
-              exact key ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ hR he
+              exact key ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ hR (selectMarked_mem (ha.refs hR).mem rfl hm he)
             · cases hb
         · cases ht
       · cases ht
@@ -648,7 +648,8 @@ theorem elab_offLv (hsn : Sane dm) :
         rw [derefEV_eq h5 hoc _ ha.guard] at h1
         cases h1
         dsimp only at he
-        refine key (b := 0) ⟨rfl, rfl, rfl, rfl, rfl, fun static => ?_, ?_⟩ hm rfl (by simp) he
+        refine key (b := 0) ⟨rfl, rfl, rfl, rfl, rfl, fun static => ?_, ?_⟩ hm rfl (by simp)
+          (selectMarked_mem ha.mem rfl hm he)
         · simp [Elab.constAddr, h8]
         · simpa [closedConst] using h9
       · cases hb
@@ -663,7 +664,7 @@ theorem elab_offLv (hsn : Sane dm) :
         obtain ⟨rfl, h2⟩ := elab_offLv hsn e n ha hbase (by omega) h1
         dsimp only at he
         simp only [h2.lv, h2.t] at he
-        exact key h2 hm rfl rfl he
+        exact key h2 hm rfl rfl (selectMarked_mem ha.mem h2.t hm he)
       · cases hb
   | .index a i, n + 1, s, t, o, v, s', ha, hb, ho, he => by
     simp only [offLv] at hb
