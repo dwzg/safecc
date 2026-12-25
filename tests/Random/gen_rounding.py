@@ -153,6 +153,12 @@ class G:
             return 1
         return self.r.choice([self.r.getrandbits(k), 0, 2 ** k - 1]) % 2 ** (k - 1) | 2 ** (k - 1) | 1
 
+    def digits(self, k):
+        """A number of exactly `k` bits, odd or even: at the middle of it and
+        the next one, the result is the even one of the two, so that a digit
+        lost behind the middle shows only with the right one of these."""
+        return self.mant(k) - self.r.randrange(2)
+
     def exp(self, t):
         """The exponent of the leading digit: mostly small, or near a limit."""
         emin = FMT[t][1]
@@ -163,7 +169,7 @@ class G:
         """A value that uses all the digits of the type."""
         p, emin = FMT[t]
         e = self.exp(t) if e is None else e
-        return rnd(t, self.r.choice([1, -1]) * self.mant(p) * Q(2) ** (max(e, emin) - p + 1))
+        return rnd(t, self.r.choice([1, -1]) * self.digits(p) * Q(2) ** (max(e, emin) - p + 1))
 
     def odd(self, t):
         """A special value."""
@@ -211,8 +217,11 @@ class G:
         if a.x is None or a.x == 0:
             return
         h = ulp(t, a.x) / 2
-        b = rnd(t, r.choice([1, -1]) * h * r.choice([Q(1), 1 + Q(2) ** (1 - p), 1 - Q(2) ** -p, 1 + Q(2) ** -r.randrange(1, p),
-                                                    Q(1, 2), Q(3), Q(3, 2), 2 ** r.randrange(1, p - 1) + Q(1)]))
+        # just above the middle: the digit that says so is lost if the sum does
+        # not keep note of the digits that it shifts out
+        above = 1 + Q(2) ** -r.randrange(3, p)
+        b = rnd(t, r.choice([1, -1]) * h * r.choice([Q(1), Q(1), above, above, above, 1 - Q(2) ** -p,
+                                                    Q(1, 2), Q(3), 2 ** r.randrange(1, p - 1) + Q(1)]))
         o = r.choice('+-')
         if r.random() < .3:
             a, b = b, a
@@ -279,7 +288,7 @@ class G:
         p, emin = FMT[u]
         r = self.r
         e = r.choice([r.randrange(-30, 30), emin - r.randrange(p), emin, -emin])
-        x = rnd(u, self.mant(p) * Q(2) ** (max(e, emin - p + 1) - p + 1))
+        x = rnd(u, self.digits(p) * Q(2) ** (max(e, emin - p + 1) - p + 1))
         x = Q(2) ** (2 - emin) if x.x is None else x.x
         g = ulp(u, x) / 2
         a = rnd(t, r.choice([1, -1]) * (x + r.choice([1, -1]) * g * r.choice(
@@ -301,7 +310,7 @@ class G:
         n = r.choice([lo, hi, r.randrange(lo, hi + 1)])
         if k > p:
             e = r.randrange(k - p)
-            n = min(hi, ((2 * self.mant(p) + 1) << e) + r.choice([0, 0, 1, -1]))
+            n = min(hi, ((2 * self.digits(p) + 1) << e) + r.choice([0, 0, 1, -1]))
             if lo and r.random() < .5:
                 n = -n
         s = {'int': '%d' % n, 'unsigned': '%du' % n, 'long long': '%dLL' % n, 'unsigned long long': '%dULL' % n}[i]
