@@ -1601,6 +1601,86 @@ a pointer held in an object to an array or to its end, so
 state of the check would need a pair of an array and a position, and the loop an
 invariant.
 
+## Pointers that move (stage 35)
+
+    for (p = a; p != a + n; p++) s += *p;       while (n--) *d++ = *s++;
+    for (end = p + n; p < end; p++) *p = 0;     f(a + i, n - i);
+
+A pointer of the profile so far points to one object, or, declared with
+`__counted_by`, to the first of several, and then the function does not assign
+it. This stage has pointers that go through an array.
+
+**What the check has to know** of such a pointer `p` at each `*p` is that there is
+an element, and at each `p++` that the result is no further than one past the
+last (§6.5.6p8). Both are questions about the array and the place in it.
+Three ways to know them were compared:
+
+- **A second and a third object of the elaborator** for each such pointer,
+  which hold the first element and the number of elements from the start of the
+  function on. Then every use has one form of check. But the comparison with the
+  program without checks (stage 32) needs programs that declare the same
+  objects. So either the plain program has these objects too, and with it the
+  surface semantics, which would then speak of objects that C does not have; or
+  the simulation relates memories with different allocations and addresses. The
+  first spoils the specification, the second is a new proof of the simulation
+  for something the source says already.
+- **A whole-program invariant found by a solver.** The check would no longer
+  be a function one can read.
+- **Facts about the pointer in the scope of the check**, each a relation to
+  something that is there at run time: another object of the program. The check
+  that is put in then compares `p` with that. Nothing is added to the program
+  but arithmetic. This is the way taken.
+
+**The facts** (`Fact`, in `Var.mv` of the entry of the pointer):
+
+| fact | says of the pointer `p` to `T` | from |
+|---|---|---|
+| `arr r j` | points into the array `r`, a named object or a part of one at a known offset, or one past its last element; at element `j` if that is known | `p = a`, `p = &a[i]`, `p = a + i` |
+| `from x` | points to an element of what the parameter `x` counted by `n` points to, or one past the last; neither `x` nor `n` is assigned | `p = x`, `p = x + i` |
+| `upto e` | the pointer `e` lies behind `p` in one array, and there are elements from `p` up to `e` | `e = p + n` |
+| `lin n i d` | there are `n - i + d` elements from `p` on | `p` declared with `__counted_by(n)` |
+
+`p = q` copies the facts of `q`. A move of `p` by `c` changes them: `d` becomes
+`d - c`, `j` becomes `j + c`, and `upto e` stays where the check compared `p` with
+`e`. An assignment to `e` ends `upto e`. Where two paths meet the facts of both stay
+(`Scope.meet`), and before a loop the check drops those that an iteration
+does not keep.
+
+**The checks** that the elaborator puts in, by a pass of its own after
+the others (`Front.Moves`), end the program with status 134 through a division by
+zero, as that of a null pointer does (stage 17):
+
+- `*p`, `p->m`, `p++` with `arr` or `from`: `1 / (p < a + N)`, a comparison with the
+  end of the array; with `upto e`: `1 / (p < e)`; with `lin`:
+  `1 / (n - i + d >= 1)`. So `*p++` and `p++; *p` cost a comparison each.
+- `p--`: `1 / (a < p)`.
+- `p + i`, `p[i]`, `p += i`: the index is checked against the number of elements
+  left, as an index of a counted pointer is (stage 11).
+- An argument `p` or `p + i` for a parameter declared with `__counted_by`: the
+  count is checked against that number.
+
+**One past the end** is a pointer like the others here: it is formed, assigned,
+compared and passed for no elements, without status 134. Only an access through
+it, or a step further, ends the program.
+
+**Comparisons.** `==` and `!=` are defined for all these pointers, since the arrays are
+live. `<`, `<=`, `>`, `>=` (§6.5.8p5) and `p - q` (§6.5.6p9) need one array: the check
+takes them where a fact says that both are in one.
+
+**The comparison with the source** (stage 32). A check stands before the expression
+it is for, `(1 / (...), e)`, and `e` is what the plain program has. So the two
+programs are related. For `arr`, where the array is a declared object of one
+dimension, the check is sure: it fires where `p` is at the end of the object or
+behind it, so `*p` accesses nothing and `p++` is undefined. Then the
+executable has the value of the source. The checks for counted pointers are not
+sure, for the reason of stage 11: `__counted_by` says something that C does not.
+
+**The proof.** The typing marks the objects of such pointers (`Typing.mv`):
+an expression may change them, but not to a pointer into another object
+(`Frame`), so an lvalue that starts from `p` keeps the object it starts from. The
+facts are a part of the invariant (`Good`). A function that is called does not
+change a pointer of its caller, as its typing marks its own only.
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
