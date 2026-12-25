@@ -46,8 +46,9 @@ Translation phases 1 to 7: the lexer, the preprocessor and the parser &
   The end-to-end theorem starts from the syntax tree. The lexer is proved
   against its own specification of §6.4 (\lean{lex_sound}) and the
   parser against the grammar of Annex A.2 (\lean{parse_sound}), but
-  neither is composed with the theorem; the preprocessor is unproved.
-  Differential tests against clang.\\
+  neither is composed with the theorem; the preprocessor is unproved, and
+  tests found faults in it (\cref{sec:notfound}).
+  Differential tests against GCC and clang.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move
   an enumeration that a declaration defines before it, leave out
@@ -101,17 +102,18 @@ script & Meta code, unverified. Each has planted faults that it must
   interpreter and by gcc's sanitizers; constraint violations must be
   rejected by safecc, gcc and clang. The passes are also run, one by
   one, against the interpreter.
-\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): nine
+\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): ten
   generators, whose programs must agree with GCC or Clang in the interpreter and
-  as executables. Five take on one part of the language each: integers of mixed
-  widths, bit-fields, objects that only some paths assign, copies byte by byte,
-  and floating types. Three write programs of the safe profile, one of them
+  as executables. Six take on one part of the language each: integers of mixed
+  widths, bit-fields, declarations, objects that only some paths assign, copies
+  byte by byte, and floating types. Three write programs of the safe profile, one of them
   with undefined operations, which must end with status 134. The one for
   bit-fields was written after the fault of \cref{sec:notfound}, which it finds
   in one program of eight. The last one takes the floating-point operations
   where rounding is hard: results halfway between two values or just beside,
   subnormal numbers, NaNs. It computes the results itself, in exact rational
-  arithmetic, because the hosts differ in the format of \lean{long double}.
+  arithmetic, because the hosts differ in the format of \lean{long double}. An eleventh
+  generator writes macros, whose tokens are compared after preprocessing.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write

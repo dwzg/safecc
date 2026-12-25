@@ -43,9 +43,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      division by zero are errors); `#include`; `#line`, `#error`,
      `#pragma` (ignored) and the null directive. Any other directive is
      an error.
-   - *Macro replacement* follows §6.10.3. A token that names a macro
-     being replaced carries a hide set and is never replaced again
-     (§6.10.3.4p2). The arity of a call is checked as C17 states it: a
+   - *Macro replacement* follows §6.10.3. A mark in the text shows where
+     the replacement of a macro ends; its name is not replaced before that,
+     and one that was found there stays as it is (§6.10.3.4p2). The specification
+     that this is to be proved against is designed in
+     `14-preprocessor.md`. The arity of a call is checked as C17 states it: a
      variadic macro needs more arguments than named parameters.
    - *Predefined macros* (§6.10.8): `__STDC__`, `__STDC_HOSTED__` (0),
      `__STDC_VERSION__` (`201710L`), `__LINE__`, `__FILE__`, `__DATE__`
@@ -68,7 +70,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after `#include`, or from their replacement (§6.10.2p4).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has
-     the examples of §6.10.3.5. Unit tests are in
+     the examples of §6.10.3.5, and `scripts/difftest-random.sh` that they are
+     the host compiler's on random texts (`tests/Random/gen_macros.py`). Unit
+     tests are in
      `safecc_tests/Preprocess.lean`.
    - *Pragmas.* Every `#pragma` is ignored, and the `_Pragma` operator
      (§6.10.9) is removed with its operand after macro replacement. The

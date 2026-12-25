@@ -70,3 +70,36 @@ d_wrong
 #
 EMPTY # define NOT_A_DIRECTIVE 1
 NOT_A_DIRECTIVE
+/* a comma where nothing is evaluated (C17 6.6p3), and types (6.10.1p4) */
+#if (1 || (2, 3)) && (1 ? 1 : (2, 3)) && (0 ? 1, 2 : 3)
+e1
+#endif
+#if (u'a' - 98) > 0 && (U'a' - 98) > 0 && L'\xffffffff' < 0
+e2
+#endif
+#if 1 + 2 * 3 == 7 && 1 | 2 ^ 3 & 1 && (10 - 3 - 2) == 5 && (1 << 2 + 1) == 8 && 1 < 2 == 1 && - - 1 == 1 && !~-1
+e3
+#endif
+#if __LINE__ == 85 && defined __LINE__ && defined ( __FILE__ ) && !defined ( \
+  __VA_OPT__)
+e4
+#endif
+#if 0
+# if 1
+#  else junk
+# endif junk
+# ifdef 3
+# else
+# elif_not 3
+# define
+# include
+# 77
+# endif
+#endif
+e5
+#if 0 ? 1/0 : 2 ? 3 : 1/0
+e6
+#endif
+#if 1 ? 0 ? 0 : 1 : 0
+e7
+#endif
