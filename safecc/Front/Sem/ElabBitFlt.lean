@@ -294,7 +294,7 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [assignArith_eq, haop] at he
   obtain ⟨vb, kc, tag, rn, tr, c0, o0, k1, rfl, hrn, evb, volb, htw, hpl, hqty, hw0, hwk,
     hsw, hj⟩ := elab_bfL hs hc ih ha hbl h1
-  have hkind := bitKind_bfKind hs.sane hwk
+  have hkind := bitKind_bfKind dm b.kind b.width
   have ha1 := ha.keep k1
   obtain ⟨k2, -, -, t2, ev2⟩ := (ih r n (by omega) ha1 hpr h3).rval hs hc ha1 hpr h4
   rw [hcr] at t2 ev2

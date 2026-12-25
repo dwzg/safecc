@@ -462,6 +462,19 @@ theorem REv.bitField {wk : IntKind} (uw : WorkK dm wk) (hs : PSane dm) (hc : ctx
       simp only [hw', Except.bind, hx, Except.map, SV.toInt, hband]
 /-! ## The value of a bit-field -/
 
+/-- A type wider than `int` is no character type and not `_Bool` (§6.2.5p15,
+§6.2.6.1p3, §6.2.6.2). -/
+theorem wide_kind (hs : Sane dm) {k : IntKind} (h : dm.width .int < dm.width k) :
+    k.isChar = false ∧ k ≠ .bool := by
+  have hi := hs.pos .int
+  have hw : dm.width .int = 8 * dm.sizeOf .int := rfl
+  cases k with
+  | bool => have : dm.width .bool = 1 := rfl; omega
+  | char => have : dm.width .char = 8 := rfl; omega
+  | schar => have : dm.width .schar = 8 := rfl; omega
+  | uchar => have : dm.width .uchar = 8 := rfl; omega
+  | _ => exact ⟨rfl, nofun⟩
+
 /-- The type of the value of a bit-field (`bitKind`, §6.3.1.1p2,
 §6.7.2.1p5) has the values of its width: a signed one no narrower than the
 bit-field if that is signed; else a signed one wider than it, or an unsigned
@@ -472,81 +485,26 @@ theorem bitKind_spec (hs : Sane dm) {k : IntKind} {w : Nat} (hwk : w ≤ dm.widt
         (dm.isSigned k = false ∧
           ((dm.isSigned (bitKind dm k w) = true ∧ w < dm.width (bitKind dm k w)) ∨
             (dm.isSigned (bitKind dm k w) = false ∧ w ≤ dm.width (bitKind dm k w))))) := by
-  have hr := hs.promote k
-  have hWk := hs.width k
-  have hW := hs.width .int
-  have hI : dm.isSigned .int = true := rfl
-  have hU : dm.isSigned .uint = false := rfl
-  have hWu := width_int_uint (dm := dm)
-  -- the types of a lower rank than `int`, and `int` and `unsigned int`
-  have small : dm.promote k = .int ∨ dm.promote k = .uint → _ := fun hpr => by
-    show (bitKind dm k w).isChar = false ∧ bitKind dm k w ≠ .bool ∧
-      ((dm.isSigned k = true ∧ dm.isSigned (bitKind dm k w) = true ∧ w ≤ dm.width (bitKind dm k w)) ∨
-        (dm.isSigned k = false ∧
-          ((dm.isSigned (bitKind dm k w) = true ∧ w < dm.width (bitKind dm k w)) ∨
-            (dm.isSigned (bitKind dm k w) = false ∧ w ≤ dm.width (bitKind dm k w)))))
-    cases hsg : dm.isSigned k with
-    | true =>
-      rcases hpr with hp | hp <;> rw [hp] at hr
-      · have e : bitKind dm k w = .int := by simp [bitKind, hp]
-        rw [e]
-        refine ⟨rfl, by simp, .inl ⟨rfl, rfl, Nat.le_trans hwk ?_⟩⟩
-        rcases Nat.lt_or_ge (dm.width .int) (dm.width k) with hlt | hge
-        · exfalso
-          have h1 := hr.1
-          have h2 := ipow_lt (a := dm.width .int - 1) (b := dm.width k - 1) (by omega)
-          simp only [DataModel.minValue, hsg, hI, ↓reduceIte] at h1
-          omega
-        · exact hge
-      · exfalso
-        have h1 := hr.1
-        have h2 : (0 : Int) < 2 ^ (dm.width k - 1) := Int.pow_pos (by decide)
-        simp only [DataModel.minValue, hsg, hU, ↓reduceIte, Bool.false_eq_true] at h1
-        omega
-    | false =>
-      rcases hpr with hp | hp <;> rw [hp] at hr
-      · have e : bitKind dm k w = .int := by simp [bitKind, hp]
-        rw [e]
-        refine ⟨rfl, by simp, .inr ⟨rfl, .inl ⟨rfl, Nat.lt_of_le_of_lt hwk ?_⟩⟩⟩
-        rcases Nat.lt_or_ge (dm.width k) (dm.width .int) with hlt | hge
-        · exact hlt
-        · exfalso
-          have h1 := hr.2
-          have h2 := ipow_lt (a := dm.width .int - 1) (b := dm.width k) (by omega)
-          simp only [DataModel.maxValue, hsg, hI, ↓reduceIte, Bool.false_eq_true] at h1
-          omega
-      · by_cases hlt : w < dm.width .int
-        · have e : bitKind dm k w = .int := by simp [bitKind, hp, hlt]
-          rw [e]
-          exact ⟨rfl, by simp, .inr ⟨rfl, .inl ⟨rfl, hlt⟩⟩⟩
-        · have e : bitKind dm k w = .uint := by simp [bitKind, hp, hlt]
-          rw [e]
-          refine ⟨rfl, by simp, .inr ⟨rfl, .inr ⟨rfl, Nat.le_trans hwk ?_⟩⟩⟩
-          rcases Nat.lt_or_ge (dm.width .uint) (dm.width k) with hlt | hge
-          · exfalso
-            have h1 := hr.2
-            have h2 := ipow_lt hlt
-            simp only [DataModel.maxValue, hsg, hU, ↓reduceIte, Bool.false_eq_true] at h1
-            omega
-          · exact hge
-  -- the wider types, which the integer promotions leave as they are
-  have wide : bitKind dm k w = k → k.isChar = false → k ≠ .bool → _ := fun e hc hb => by
-    show (bitKind dm k w).isChar = false ∧ bitKind dm k w ≠ .bool ∧
-      ((dm.isSigned k = true ∧ dm.isSigned (bitKind dm k w) = true ∧ w ≤ dm.width (bitKind dm k w)) ∨
-        (dm.isSigned k = false ∧
-          ((dm.isSigned (bitKind dm k w) = true ∧ w < dm.width (bitKind dm k w)) ∨
-            (dm.isSigned (bitKind dm k w) = false ∧ w ≤ dm.width (bitKind dm k w)))))
-    rw [e]
-    cases hsg : dm.isSigned k
-    · exact ⟨hc, hb, .inr ⟨rfl, .inr ⟨rfl, hwk⟩⟩⟩
-    · exact ⟨hc, hb, .inl ⟨rfl, rfl, hwk⟩⟩
-  cases k with
-  | long | ulong | llong | ullong =>
-    exact wide (by simp [bitKind, DataModel.promote, IntKind.rank]) rfl (by simp)
-  | _ =>
-    refine small ?_
-    simp only [DataModel.promote, IntKind.rank, Nat.lt_irrefl, Nat.reduceLT, ↓reduceIte] <;>
-      (try split) <;> simp
+  unfold bitKind
+  cases hsg : dm.isSigned k with
+  | true =>
+    simp only [↓reduceIte]
+    split
+    · rename_i h
+      exact ⟨rfl, by simp, .inl ⟨trivial, rfl, h⟩⟩
+    · obtain ⟨hc, hb⟩ := wide_kind hs (k := k) (by omega)
+      exact ⟨hc, hb, .inl ⟨trivial, hsg, hwk⟩⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    split
+    · rename_i h
+      exact ⟨rfl, by simp, .inr ⟨trivial, .inl ⟨rfl, h⟩⟩⟩
+    · split
+      · rename_i h
+        exact ⟨rfl, by simp, .inr ⟨trivial, .inr ⟨rfl, h⟩⟩⟩
+      · have hWu := width_int_uint (dm := dm)
+        obtain ⟨hc, hb⟩ := wide_kind hs (k := k) (by omega)
+        exact ⟨hc, hb, .inr ⟨trivial, .inr ⟨hsg, hwk⟩⟩⟩
 
 /-- The value of a bit-field (`bfValue`) is one of its type (`bitKind`). -/
 theorem bfValue_inRange (hs : Sane dm) {k : IntKind} {w : Nat} {u : Int} (hw0 : 0 < w)
