@@ -269,10 +269,9 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
   - `SailBridge.Vmem`: the model's `vmem_read` for a load and
     `vmem_write` for a store.
     - Assumptions: the access is 1, 2, 4 or 8 bytes, in a readable
-      (load) or writable (store) PMA region above the model's devices
-      that raises no exception for a misaligned load or store (the
-      model's main memory is such a region), and does not wrap around
-      the address space. The address need not be aligned.
+      (load) or writable (store) PMA region above the model's devices,
+      and does not wrap around the address space; and it is aligned, or
+      the region raises no exception for a misaligned load or store.
     - Then the access information is machine mode without pointer
       masking, no trigger matches, the access is not split at a page
       boundary (the model does that only with address translation on),
@@ -360,8 +359,8 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
     instruction safecc decodes. A load or store adds `DataOk`, one of
     two cases. Memory (`AccessOk`): its bytes are outside safecc's
     device regions and in a readable or writable PMA region above the
-    model's devices that permits misaligned accesses, and the access
-    does not wrap around the address space. The CLINT (`DevOk`): the
+    model's devices, the access does not wrap around the address space,
+    and it is aligned, or the region permits misaligned accesses. The CLINT (`DevOk`): the
     access is a device access of safecc's platform that the CLINT
     accepts, and its PMA region is readable or writable; for a load,
     the platform's input answers the read with the value of the
@@ -384,11 +383,17 @@ The model cannot live under `safecc/`: the lint bans `axiom`, `Float`,
       satisfies `AccessOk` or `DevOk`) and the platform's input is the
       CLINT's (`InputOk`). safecc's machine faults on an access to a
       vacant address, so a step it takes accesses a device register or
-      no vacant address (`DataOk.of_memOk`, for one step).
+      no vacant address (`DataOk.of_memOk`, for one step). Where that
+      machine is the strict one (`Rv.Config.aligned`), it faults on a
+      misaligned access too, so the step's access is aligned.
   - `SailBridge.Map`: `CodeOk` and `MemOk` from the two memory maps.
     - `MainAt R lo hi`: `[lo, hi)` is main memory in the PMA regions
-      `R` (readable, writable, executable, misaligned accesses
-      permitted). `MainAt.head` and `MainAt.cons` find it in a list of
+      `R` (readable, writable and executable). `MisalignedAt R lo hi`:
+      its regions permit misaligned accesses, which only a machine of
+      safecc that performs them needs. The program that `compile` gives
+      makes none, so `compile_sail` and `runSource_sail` do not ask for
+      it, and the board of `SailBridge.Witness` raises an exception for
+      every misaligned access. `MainAt.head` and `MainAt.cons` find it in a list of
       regions; `range_subset_in` and `range_subset_out` are the model's
       modular range test in terms of numbers.
     - `ClintAt R`: every access the CLINT accepts matches a readable

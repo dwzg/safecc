@@ -59,8 +59,11 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 
 #guard both "sure" "static long double g; int main(void) { long double a[2] = {1.5L, 2}; g = a[1] * 2; int k = (int)g; a[k - 4] += k; a[1]--; return (int)a[0] + (g > 1e10L); }"
 
--- another temporary: a member of a structure value
-#guard both "no" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
+-- a member of a structure value: both programs read it from the object that keeps the
+-- value of the call, as in `struct_values.c` and `floats_structs.c` of tests/Run/safe
+#guard both "sure" "struct s { int a, b; }; static struct s f(void) { struct s x = {1, 2}; return x; } int main(void) { return f().b; }"
+#guard both "sure" "struct s { float x; double y; }; static struct s add(struct s a, struct s b) { a.x += b.x; a.y += b.y; return a; } int main(void) { struct s p = {1.5f, 2}; return add(p, p).y != 4 || add(p, add(p, p)).x > 5; }"
+#guard both "sure" "struct s { int a; int v[2]; unsigned b : 3; }; static struct s f(void) { struct s x = {1, {2, 3}, 4}; return x; } int main(void) { return f().v[1] + f().a + (int)f().b; }"
 
 -- a bit-field through a pointer or a subscript: both programs keep its address
 #guard both "sure" "struct s { unsigned a : 3; int b; }; static void f(struct s *p) { p->a = 1; p->a |= 2; p->a++; } int main(void) { struct s x = {0}; f(&x); return (int)x.a; }"

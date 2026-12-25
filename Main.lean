@@ -112,7 +112,7 @@ def elabFiles (t : Target) (files : List String) (guard : Bool := false)
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  let prog ← Front.elabFiles t readIfExists srcs guard
+  let prog := (← Front.elabFiles t readIfExists srcs guard).mapError Front.Ast.plainMsg
   return (if guard then prog.map (Front.Moves.program t · dev) else prog, label)
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/

@@ -220,7 +220,7 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at h
       · cases h
       rcases hbase : ce.base false with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, q'⟩ <;>
-        simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvMem_notlv] at h <;> try cases h
+        simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvCl_notlv] at h <;> try cases h
       cases ce with
       | rv _ => simp [Cl.base] at hbase
       | lv t0 q0 =>
@@ -283,7 +283,7 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at h
     · cases h
     rcases hbase : ce.base false with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, q'⟩ <;>
-      simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvMem_notlv] at h <;> try cases h
+      simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvCl_notlv] at h <;> try cases h
     cases ce with
     | rv _ => simp [Cl.base] at hbase
     | lv t0 q0 =>

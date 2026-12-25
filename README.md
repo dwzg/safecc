@@ -151,8 +151,7 @@ repository has:
   only fire on undefined behaviour of that semantics, it exits with the
   value. This holds for programs of one file for which the comparison of
   the program with checks and the one without succeeds
-  (`safecc.Front.Guard.relProgram`): it does not where a member of the
-  structure that a function returns is read directly, `f().b`, or a count
+  (`safecc.Front.Guard.relProgram`): it does not where a count
   of a character type is passed from an object. `safecc --profile FILE...` says
   whether a program is in the profile, and what the comparison gives;
 - a bound on the memory a program takes (`safecc --bounded FILE... -o

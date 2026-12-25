@@ -150,7 +150,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
         pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
         ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, stashPtr_ret, placePtr_ret,
         condArm_ret, scratchPtr_ret, bfL_ret, bfMem_ret,
-        member_ret, rvMem_ret, aggVal_ret, vaStartRun_ret]; done)
+        member_ret, rvMem_ret, rvBit_ret, aggVal_ret, vaStartRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, ptrConvRun_at_ret]; done)
 
 theorem qval_ret : qval dm { σ with ret := r } = qval dm σ := by

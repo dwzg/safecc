@@ -1468,6 +1468,35 @@ type:
                     Exists fun (g : safecc.Rv.Elf.Segment) =>
                       And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
 
+## safecc.Compiler.compile_wx_lax
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 99fb97d4fcaba52e965319b86af15c21e60219c7278902ef2e8f33ee09e53322
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {img : safecc.Rv.Elf.Image},
+      Eq (safecc.Compiler.compile t prog ly) (Except.ok o) →
+        Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+          let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o).lax;
+          And img.WX
+            (And
+              (∀ (s : safecc.Rv.State),
+                Or (Exists fun (s' : L.S) => Eq (L.step s) (Except.ok s'))
+                    (Exists fun (v : Int) => Eq (L.final s) (Option.some v)) →
+                  And
+                    (Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g)
+                        (And g.executable (∀ (k : Nat), instLTNat.lt k 4 → g.has (instHAdd.hAdd s.pc k))))
+                    (∀ (g : safecc.Rv.Elf.Segment),
+                      List.instMembership.mem img.segs g →
+                        g.writable → ∀ (k : Nat), instLTNat.lt k 4 → Not (g.has (instHAdd.hAdd s.pc k))))
+              (∀ (s s' : safecc.Rv.State) (a : Nat),
+                Eq (L.step s) (Except.ok s') →
+                  Ne (s'.mem a) (s.mem a) →
+                    Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
+
 ## safecc.Compiler.compileChecked_wx
 kind: theorem
 universes: []
@@ -1479,6 +1508,35 @@ type:
       Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
         Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
           let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o);
+          And img.WX
+            (And
+              (∀ (s : safecc.Rv.State),
+                Or (Exists fun (s' : L.S) => Eq (L.step s) (Except.ok s'))
+                    (Exists fun (v : Int) => Eq (L.final s) (Option.some v)) →
+                  And
+                    (Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g)
+                        (And g.executable (∀ (k : Nat), instLTNat.lt k 4 → g.has (instHAdd.hAdd s.pc k))))
+                    (∀ (g : safecc.Rv.Elf.Segment),
+                      List.instMembership.mem img.segs g →
+                        g.writable → ∀ (k : Nat), instLTNat.lt k 4 → Not (g.has (instHAdd.hAdd s.pc k))))
+              (∀ (s s' : safecc.Rv.State) (a : Nat),
+                Eq (L.step s) (Except.ok s') →
+                  Ne (s'.mem a) (s.mem a) →
+                    Exists fun (g : safecc.Rv.Elf.Segment) =>
+                      And (List.instMembership.mem img.segs g) (And g.writable (g.has a))))
+
+## safecc.Compiler.compileChecked_wx_lax
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 1f949f00dc5a831a49f3348fa6a88ef91e64c09b28be1e499e67a7abe9eaee5b
+type:
+    ∀ {t : safecc.Target} {prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {img : safecc.Rv.Elf.Image},
+      Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
+        Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+          let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o).lax;
           And img.WX
             (And
               (∀ (s : safecc.Rv.State),
@@ -4660,8 +4718,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 47d5215fb22f9486658f4fc68b32c6833e69cdfd49cc11c277e2ff8edc1d4952
-body-digest: 2111e66390a345cca2b2f7882764f4460ff23a12ae9d12f53547a8494397bbf6
-body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal._sparseCasesOn_2, safecc.Front.Sem.aggVal.match_1
+body-digest: 902df36185d7ce3a9a6fee111301627b0e6dc212a7b0de5b4468c42aaa9a271f
+body-aux: safecc.Front.Sem.aggVal._sparseCasesOn_1, safecc.Front.Sem.aggVal.match_1
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -5634,7 +5692,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: e1f0e46b4dd60317e48c9964fd19a0d028cddb9ac003709a5b643b31d993a6bc
-body-digest: 6bd72356a0e09344a0a67d9faa7ed857504f492617b4a097415f2dc77778c79a
+body-digest: f9b29450840090894beaa946f91cb79f06d0444ad3ec6fe29fd1bb26bb00d1b9
 body-aux: safecc.Front.Sem.lunitA._f, safecc.Front.Sem.lunitA.match_1, safecc.Front.Sem.lunitA.match_11, safecc.Front.Sem.lunitA.match_13, safecc.Front.Sem.lunitA.match_15, safecc.Front.Sem.lunitA.match_17, safecc.Front.Sem.lunitA.match_3, safecc.Front.Sem.lunitA.match_5, safecc.Front.Sem.lunitA.match_7, safecc.Front.Sem.lunitA.match_9
 type:
     safecc.C.DataModel →
@@ -5990,7 +6048,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: b6bfdb2fc2b2622cd6ea476710b2465475a0bdcf3fda5754377e170bedf02c87
-body-digest: 10afa09190ec8614e9e824a621e75531c174967555c06e23f91affd8996fcba4
+body-digest: 9d27b665a76e6d80de852e98e975ed25199f4103e3571a4363d7517e1d76d90b
 body-aux: safecc.Front.Sem.evalR._f, safecc.Front.Sem.evalR._sparseCasesOn_1, safecc.Front.Sem.evalR._sparseCasesOn_2, safecc.Front.Sem.evalR._sparseCasesOn_3, safecc.Front.Sem.evalR.match_1
 type:
     safecc.C.DataModel →
@@ -6011,8 +6069,8 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2d4b57347786d10bb02404439ca0864d243ea1f3cd588344d9fb85fe64ce706b
-body-digest: 8a788292fba8e1de832b9f0ac4c114d25b20271571ea3cf7b2bbbc9508a5fb54
-body-aux: safecc.Front.Sem.evalCall.match_1
+body-digest: b7c28c9d8f9c76d4a9f638a7192fa1ca4aa5a3ef70dcf77d1642555f23e6fe70
+body-aux: safecc.Front.Sem.evalCall.match_1, safecc.Front.Sem.evalCall.match_3
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.LProg →
@@ -6041,7 +6099,7 @@ body:
             (List.map (fun (x : Prod String safecc.C.CType) => x.snd) f.params))
           (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.room))
           fun (m1 : safecc.C.Mem) (ps : List safecc.C.Pointer) =>
-          safecc.Front.Sem.evalI.match_8
+          safecc.Front.Sem.evalCall.match_3
             (fun (x : Except safecc.C.UB safecc.C.Mem) =>
               Except safecc.Front.Sem.Why (Prod (Option safecc.Front.Sem.SV) safecc.C.Mem))
             (safecc.Front.Sem.lstores dm f.σ (List.map (fun (x : Prod String safecc.C.CType) => x.snd) f.params) ps vs m1)
@@ -6661,7 +6719,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 65d03aa9ecef757270bfda5a0537e24f0313966e4f7709a159d399af90a41920
+body-digest: d7b1e028a5c14ded511aba3e486a26860cfb2dbb749fd2d9ed22826cce1f591b
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
@@ -6669,7 +6727,13 @@ body:
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
           (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
-            (safecc.Front.Ast.nameUnit (safecc.Front.Ast.funcUnit (safecc.Front.Ast.fwdUnit List.nil tu)))))
+            (safecc.Front.Ast.nameUnit
+              (safecc.Front.Ast.statUnit
+                (safecc.Front.Ast.protoUnit
+                  (safecc.Front.Ast.packUnit
+                    (safecc.Front.Ast.funcUnit
+                      (safecc.Front.Ast.fwdUnit List.nil
+                        (safecc.Front.Ast.storeUnit (safecc.Front.Ast.hoistUnit tu))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Random C programs with declarations that safecc writes in another way before
+it compiles them or gives them a meaning (safecc.Front.Rewrite, NameLits):
+functions with up to 14 parameters of all kinds of types, declared before or
+not; objects and functions declared with extern in blocks; register and auto;
+compound literals outside functions; types that a typedef in a block defines;
+static assertions in blocks; bit-fields of the values of calls and of objects
+without an initializer. All behaviour is defined: arithmetic is unsigned, and
+converted by assignment.
+
+usage: gen_decls.py FROM TO DIR   writes DIR/rSSSS.c for the seeds FROM to TO-1
+"""
+import random
+import sys
+
+INTS = ["int", "unsigned", "unsigned char", "short", "signed char", "unsigned short", "long long", "_Bool", "unsigned long long"]
+
+
+class Gen:
+    def __init__(self, seed):
+        self.r = random.Random(f"decls{seed}")
+        self.n = 0
+
+    def pick(self, xs):
+        return self.r.choice(xs)
+
+    def num(self):
+        return self.pick([0, 1, 2, 3, 7, 100, 127, 200, 255, 256, 1000, 32767, 65535, 70000])
+
+    def param(self, x):
+        """A parameter named x: its declaration, a use of it that is an unsigned
+        number, a statement that changes it, and how to make an argument."""
+        r = self.r
+        k = r.randrange(10)
+        q = self.pick(["", "", "", "register ", "const "])
+        if k < 4:
+            t = self.pick(INTS)
+            ch = f"{x} += {r.randrange(1, 9)};" if q != "const " and t != "_Bool" else ""
+            if ch and q == "" and r.random() < 0.4:
+                ch = f"{{ {t} *q = &{x}; *q ^= {r.randrange(1, 100)}; }}" if t != "_Bool" else ch
+            return f"{q}{t} {x}", f"(unsigned){x}", ch, lambda: f"{self.num()}" if r.random() < 0.6 else self.arg()
+        if k == 4:
+            return f"struct s {x}", f"({x}.a + (unsigned){x}.c * 3u)", f"{x}.a++;", lambda: self.pick(["gs", "mk(9)", "(struct s){ 4, 5 }"])
+        if k == 5:
+            n = self.pick(["", "4", "static 2", "const"])
+            return f"int {x}[{n}]", f"((unsigned){x}[1] + (unsigned)sizeof {x} % 2u)", f"{x}[0] += 3;" + ("" if n == "const" else f" {x}++;" if r.random() < 0.3 else ""), \
+                lambda: self.pick(["ga", "(int[]){ 1, 2, 3, 4 }", "gl"])
+        if k == 6:
+            return f"const char *{x}", f"(unsigned){x}[0]", "", lambda: self.pick(['"abc"', '"z" "y"', "gc"])
+        if k == 7:
+            return f"unsigned (*{x})(unsigned)", f"{x}(3)", "", lambda: self.pick(["twice", "&half", "twice"])
+        if k == 8:
+            t = self.pick(["double", "float"])
+            return f"{t} {x}", f"(unsigned){x}", f"{x} += 1.5;", lambda: self.pick(["2.5", "7", "100.25", "0.5f"])
+        return f"const int {x}[][2]", f"(unsigned){x}[1][0]", "", lambda: self.pick(["gm", "gm"])
+
+    def arg(self):
+        return self.pick(["ga[2]", "gs.a", "twice(5)", "mk(3).b", "mk(70).c", "gl[1]", "(int)gc[1]", "gu.f"])
+
+    def function(self, i):
+        r = self.r
+        n = self.pick([3, 7, 8, 9, 9, 10, 11, 12, 14])
+        ps = [self.param(f"p{j}") for j in range(n)]
+        head = f"static unsigned f{i}({', '.join(p[0] for p in ps)})"
+        proto = ", ".join(p[0].replace("register ", "") for p in ps) if r.random() < 0.5 else None
+        b = []
+        b.append(f"  {self.pick(['', 'register ', 'auto '])}unsigned r = {r.randrange(100)}u;")
+        if r.random() < 0.4:
+            b.append("  extern int later; r += (unsigned)later;")
+        if r.random() < 0.3:
+            b.append("  unsigned beyond(unsigned x); r += beyond(r);")
+        if r.random() < 0.3:
+            b.append("  { extern int later; later++; }")
+        if r.random() < 0.4:
+            m = r.randrange(1, 60)
+            b.append(f"  typedef struct {{ unsigned char x; int y[2]; unsigned z : 6; }} loc; loc v; v.z = {m}; v.y[1] = {m}; r += v.z + (unsigned)v.y[1];")
+            b.append("  _Static_assert(sizeof(loc) == 16 && sizeof v.y == 8, \"layout\");")
+        if r.random() < 0.5:
+            b.append(f"  struct bf w; w.lo = {r.randrange(8)}; w.hi = r; w.lo ^= 5u; r = r * 7u + w.lo + w.hi;")
+        order = list(range(n))
+        r.shuffle(order)
+        for j in order:
+            if ps[j][2] and r.random() < 0.5:
+                b.append(f"  {ps[j][2]}")
+            b.append(f"  r = r * 31u + {ps[j][1]};")
+        if i and r.random() < 0.6:
+            b.append(f"  if (r % 2u) r ^= {self.call(r.randrange(i))};")
+        b.append("  return r;")
+        self.args[i] = [p[3] for p in ps]
+        return (f"{head[:head.index('(')]}({proto});" if proto else None), head + "\n{\n" + "\n".join(b) + "\n}"
+
+    def call(self, i):
+        return f"f{i}({', '.join(a() for a in self.args[i])})"
+
+    def program(self):
+        r = self.r
+        self.args = {}
+        out = [
+            "struct s { unsigned a; signed char c; unsigned b : 5; };",
+            "struct bf { unsigned lo : 3, hi : 13; };",
+            "static struct s mk(unsigned x) { struct s v; v.b = x; v.a = x * 2; v.c = 1; return v; }",
+            "static unsigned twice(unsigned x) { return 2 * x; }",
+            "static unsigned half(unsigned x) { return x / 2; }",
+            f"static int ga[4] = {{ {self.num()}, {self.num()}, 5, 6 }};",
+            f"static int *gl = (int[]){{ 9, {self.num()}, [3] = 8 }};",
+            f"static const char *gc = (const char[]){{ \"xyz\" }};",
+            "static struct s gs;",
+            "static const int gm[2][2] = { { 1, 2 }, { 3, 4 } };",
+            "static union { struct { unsigned e : 4, g : 4; } b; unsigned char f; } gu;",
+            "struct link { const int *v; struct link *next; };",
+            f"static struct link chain = {{ (int[]){{ 1, 2 }}, &(struct link){{ &(int){{ {self.num()} }} }} }};",
+        ]
+        protos, funs = [], []
+        for i in range(r.randrange(2, 5)):
+            p, f = self.function(i)
+            if p:
+                protos.append(p)
+            funs.append(f)
+        if r.random() < 0.7:
+            out.insert(r.randrange(len(out)), "extern int later;")
+        out += protos + funs
+        m = ["int main(void)", "{", "  extern int later;", "  unsigned h = 17u;",
+             f"  gs.a = {self.num()}u; gs.c = -3; gu.b.e = {r.randrange(16)}; gu.b.g = {r.randrange(16)};"]
+        for i in range(len(funs)):
+            m.append(f"  h = h * 131u + {self.call(i)};")
+            if r.random() < 0.5:
+                m.append(f"  h ^= mk(h).b + (h % 3u ? mk(h + 1u) : mk(2)).b;")
+        m += ["  h += (unsigned)(ga[0] + gl[0] + later) + gs.a + (unsigned)chain.v[1] + (unsigned)*chain.next->v;",
+              "  return (int)((h ^ h >> 8 ^ h >> 16) & 127u);", "}",
+              f"int later = {r.randrange(50)};", "unsigned beyond(unsigned x) { return x >> 3; }"]
+        return "\n".join(out + m) + "\n"
+
+
+def main():
+    a, b, d = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+    for seed in range(a, b):
+        with open(f"{d}/r{seed:04d}.c", "w", encoding="utf-8") as fh:
+            fh.write(Gen(seed).program())
+
+
+if __name__ == "__main__":
+    main()
