@@ -144,7 +144,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      scope of its declaration (§6.7.8p3), so the parser keeps the
      scopes of the ordinary identifiers: file scope, blocks (also those
      of selection and iteration statements, §6.8.4p3, §6.8.5p5),
-     function prototypes, and a function's parameters in its body. A
+     function prototypes, and the parameter list of a definition, with
+     the enumeration constants in it, in its body (§6.2.1p4). A
      declarator's identifier is in scope from the end of the declarator
      (§6.2.1p7). In declaration specifiers an identifier is a typedef
      name only if no type specifier came before (§6.7.2p2), and in a
