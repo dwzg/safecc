@@ -14,6 +14,7 @@ stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
+Stage 38, pointers in objects, is a design.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -1835,6 +1836,245 @@ the address (`chkAfter`).
 Tests: `move_length.c`, `move_fill.c`, `value_member.c`, `literal_value.c` in `tests/Run/safe`,
 `trap/move_length.c`, `reject/move_reverse.c` and `reject/move_fill.c`; `gen_safe_moves.py` has the new forms.
 
+## Pointers in objects (stage 38, a design)
+
+    struct node { int key; struct node *left, *right; };      static struct node *freelist;
+    pid->params = params;                                     struct event **p = &s->agenda;
+
+So far an object of pointer type is one that the function declares, and the scope of the
+check says where it points. A pointer that is a member or an element, or an object of static
+storage duration that is assigned, is changed by other functions and through other
+pointers, so what the check knows of it has to be the same at every time: an invariant of
+the memory.
+
+### What the held-out programs ask for
+
+The 80 programs of `tests/Heldout` and `tests/Heldout2` were read by the check and by a
+script that lists what their types and expressions use. 4 are in the profile on RV64 (2 before stage 37, whose rules
+for values of structures brought `orbit` and `2/20_othello_ai`; the second is outside on
+RV32, where its index has 64 bits). The first reason of the others, and
+what else each uses:
+
+- **A**: pointers to objects as members or elements, or pointers to pointers (52 programs);
+- **U**: a subscript of, or a step from, a pointer that has no count: a parameter without
+  `__counted_by`, a member, a string (67);
+- **V**: objects of type `void *` (29); **F**: calls through pointers to functions, or
+  such pointers in objects (19); **P**: conversions between pointer types, or of integers to pointers (16); **N**: unions (5).
+
+| program | outside because of | also uses |
+|---|---|---|
+| `arena` | object of type `struct arena *` | A P U V |
+| `avl` | object of type `struct node *` | A |
+| `bank` | object of type `struct sim` | A |
+| `base64` | object of type `char const *[10]` | A P U |
+| `bf` | object of type `struct {…}[5]` | A U |
+| `bignum` | pointer into an array assigned (`big_dec`) | U |
+| `bitpack` | object of type `struct {…} *` | A U |
+| `calc` | object of type `struct {…}[15]` | A |
+| `calendar` | object of type `char const *[8]` | A U |
+| `crc` | object of type `struct algo[3]` | A F V |
+| `fft` | subscript of `x`, which has no count (`fft`) | U |
+| `fmt` | object of type `struct sink *` | A P U V |
+| `framing` | object of type `void const *` | F U V |
+| `grid_path` | **in the profile** |  |
+| `heap` | object of type `struct task[6]` | A F U V |
+| `huffman` | object of type `char const *[4]` | A U |
+| `hull` | subscript of `p`, which has no count (`sort_points`) | U |
+| `ini` | object of type `char const *[4]` | A P U V |
+| `ipudp` | object of type `char const *[5]` | A U |
+| `json` | object of type `char const *[12]` | A U |
+| `life` | `pattern` moves and has no count (`stamp`) | U |
+| `lisp` | object of type `struct {…}[8]` | A F N U |
+| `lru` | object of type `struct cache` | A P U V |
+| `lu` | subscript of `perm`, which has no count (`lu_factor`) | U |
+| `lzss` | object of type `char const *[8]` | A U |
+| `malloc` | object of type `struct block *` | A P U V |
+| `orbit` | **in the profile** | F |
+| `pid` | **in the profile** |  |
+| `raster` | array that may be read before it is assigned (`flood`) | U |
+| `regex` | object of type `struct {…}[15]` | A U |
+| `regs` | volatile object that is no device register | P V |
+| `sched` | object of type `struct thread[5]` | A U |
+| `sha256` | subscript of `p`, which has no count (`compress`) | U V |
+| `sort` | `a` moves and has no count (`swap_bytes`) | A F U V |
+| `stackvm` | object of type `struct {…}[7]` | A U |
+| `strmap` | object of type `struct {…}` | A U V |
+| `uart_ring` | volatile object that is no device register | U V |
+| `utf8` | object of type `struct {…}[8]` | A U V |
+| `vending` | object of type `struct {…}[6][4]` | F |
+| `wrap` | object of type `struct word` | A U |
+| `2/01_uart_driver` | object of type `struct uart` | A U V |
+| `2/02_hdlc_link` | object of type `struct Wire` | A F U V |
+| `2/03_ipv4_responder` | subscript of `p`, which has no count (`get16`) | P U |
+| `2/04_lzss_codec` | object of type `struct matcher` | A U |
+| `2/05_myers_diff` | object of type `struct {…}` | A U |
+| `2/06_chacha20_poly1305` | subscript of `p`, which has no count (`load32_le`) | U V |
+| `2/07_sha256_hkdf` | object of type `void *` | P U V |
+| `2/08_json_reader` | object of type `struct {…}[10]` | A N U |
+| `2/09_ini_config` | object of type `struct {…}[8]` | A F U V |
+| `2/10_nfa_regex` | object of type `struct regex` | A U |
+| `2/11_tiny_lisp` | object of type `struct {…}[14]` | A F N U |
+| `2/12_expr_vm` | object of type `struct {…}[11]` | A U |
+| `2/13_avl_intrusive` | object of type `struct mm` | A P U |
+| `2/14_tlsf_alloc` | object of type `struct {…}[100]` | A P U V |
+| `2/15_astar_grid` | object of type `char const *[16]` | A F U |
+| `2/16_hull_geometry` | subscript of `p`, which has no count (`sort_points`) | A U |
+| `2/17_fft_spectrum` | subscript of `x`, which has no count (`fft_execute`) | U |
+| `2/18_least_squares` | subscript of `x`, which has no count (`nrm2`) | U V |
+| `2/19_pid_motor` | object of type `struct {…} *` | A |
+| `2/20_othello_ai` | **in the profile** |  |
+| `2/21_rtos_sched` | object of type `struct msgq` | A F U V |
+| `2/22_tcp_fsm` | object of type `struct Tcb[2]` | F U V |
+| `2/23_calendar_dates` | subscript of `out`, which has no count (`expand`) | U |
+| `2/24_loan_ledger` | object of type `struct {…}[10]` | A U |
+| `2/25_reed_solomon` | subscript of `p`, which has no count (`poly_eval`) | U |
+| `2/26_btree_index` | subscript of `p`, which has no count (`rd32`) | A F U V |
+| `2/27_mini_printf` | object of type `struct out *` | A F P U V |
+| `2/28_archive_reader` | object of type `struct File[2]` | A P U V |
+| `2/29_strbuf_tests` | object of type `struct test_case[2]` | A F P U V |
+| `2/30_ima_adpcm` | subscript of `in`, which has no count (`encode_block`) | U |
+| `2/31_lru_cache` | object of type `struct cache[2]` | F U V |
+| `2/32_bignum_rsa` | address of an unassigned object passed (`bn_powmod`) | U |
+| `2/33_markdown_html` | object of type `struct {…}[12]` | A U |
+| `2/34_cpu6502` | object of type `struct cpu const *` | A U |
+| `2/35_raster_canvas` | object of type `struct Canvas` | A U |
+| `2/36_kalman_tracker` | address of an unassigned object passed (`tracker_update`) |  |
+| `2/37_utf_transcode` | object of type `struct {…}[8]` | A P U |
+| `2/38_elevator_sim` | address of an unassigned object passed (`main`) | N |
+| `2/39_table_query` | object of type `struct {…}` | A F N P U |
+| `2/40_i2c_sensor` | object of type `struct i2c_pins const *` | A F U V |
+
+**A alone** brings few: of the 52 programs, 48 also use one of the others, 47 of them **U**. The four that use
+only A are `avl`, `bank`, `2/19_pid_motor` and `calc`, and `calc` steps through a
+string by a pointer of static storage duration, which is a string without a count. So this stage would bring **three**
+programs. This is a prediction, from reading them against the rules below, and not a test: `avl` (a tree over a
+static array of nodes, with a free list and `struct node **`; its `n->left = n->right = NULL` also needs
+an assignment of a pointer inside an expression, which the profile has not), `bank` (a list of events in a structure,
+inserted through `struct event **`) and `2/19_pid_motor` (a pointer to parameters in an
+automatic structure). With pointers to functions in constant tables `vending` would be
+the fourth. The 48 others need it too, but it is not enough for any of them.
+
+**What should come after it, or before it, is U.** It stands in the way of at least 67 programs (the script
+looks at parameters and members only, not at objects of the function such as `p` in `crc`), and
+alone in the way of 11. Two parts of it differ much in cost:
+
+- **Counts that the compiler finds.** The programs have no `__counted_by`, but most of
+  their functions are `static` and take `T *p, int n`. As for out-parameters
+  (`outsOf`), the compiler can try the pairs of a pointer and an integer parameter, keep those with which
+  the function and its callers pass the check, and put in the checks that belong to them.
+  The declaration is only read by the elaborator and the check, so this needs no new
+  proof of the profile. As a test, a script wrote `__counted_by` before every pointer parameter
+  that an integer parameter follows, in copies of the programs: `fft` is then in
+  the profile as it is, and `hull` has 8 of its 10 functions in it instead of 5. It also makes
+  others worse (`life`, `2/32_bignum_rsa`), where the integer is no count, so the search is necessary. What a
+  wrong guess can do is to end a program that has a meaning, with status 134: the
+  count then says more than the source, and the relation to the source is "checked", not "sure".
+- **Strings.** `const char *s` read up to its null character. A pointer into a `const`
+  array of static storage duration that has a null character at its end or later stays
+  one, since the array never changes; `s++` is defined where `*s != 0`, which can be checked.
+  This is a kind of pointer of its own, also for members and tables of strings.
+
+Then counts for members (`struct { T *buf; size_t len; }`), where both change together, and `void *` as a
+pointer to bytes.
+
+### The invariant
+
+**A pointer that is stored in an object, and is assigned, is null, or points to an
+object of its type of static storage duration, or to a part of one; and if the type it points to is not
+`const`, the object is not.**
+
+Let `Θ` say the type of each allocation, as now, and let the first `G` allocations be those of the
+objects of static storage duration. For a value `q` of the type pointer to `U` qualified `c`:
+
+    Stat Θ U c q  :=  q = null  ∨  ∃ id < G, ∃ o,  q = ⟨id, base id + o⟩  ∧  Sub (Θ id) o U  ∧  (c = false → the object is not const)
+
+This says nothing about the memory: these objects live as long as the program (§6.2.4p3), do not
+change their type or address, and all of what they contain is assigned from the start (§6.7.9p10).
+So it is also said of a value in a register, of a structure value (`AggVal`), of an argument and of a result,
+and no later action can make it false.
+
+It could be weaker: "an object that lives at least as long as the holder". That was
+considered and is not the way taken first. The holder of `s->next = n` is known by a pointer, and the
+check would have to know for each pointer which block its object belongs to, and each
+function would have to say in its interface which of its parameters outlives which (`pid_reset(pid, params)`
+stores one parameter in the other). The proof would be about sets of allocations at every store, call and end of
+a block. Static objects need none of that. What is lost is a list whose nodes are automatic objects,
+and a structure that holds a pointer to an array of the function that declares both.
+
+**How it is kept:**
+
+- **At a store** `lv = e` to a member, an element or an object of static storage duration of pointer type, `e` has to be
+  *static*, which the check decides by its form: a null pointer constant; the address of an object of
+  static storage duration or of a part of it, `&pool[i]` with a checked index, a string literal; the
+  value of another stored pointer; the result of a call, which has this property already (stage 25);
+  `&p->m` or `&p->v[i]` for a static `p`; `c ? a : b` of such; an object of the function of pointer type that was last assigned a
+  static value (a flag in its entry of the scope, met at joins); a *static parameter*.
+- **Static parameters.** `insert(n->left, key)` returns `n`, `schedule(s, ...)` stores `&s->pool[i]`. That a
+  parameter only ever gets static pointers is found as out-parameters are
+  (`outsOf`): start with all, drop those for which a call passes something else, until nothing changes; the
+  check of each call then asks for it. The caller's object that is no static one, `set(&x)` for an automatic `x`,
+  stays allowed for the others.
+- **At the end of a block and at a return** there is nothing to check: no stored pointer points to
+  an object that ends. This is the reason for the choice.
+- **Structures** are assigned, passed and returned with their pointers. An automatic structure has its members
+  assigned one by one, as now; a pointer that is unassigned is not read.
+- **At the start** the initialisers have to be null or addresses of the right type (`globPtrOk`, for
+  members too).
+
+**What the check knows of a pointer that is read** from an object: null, or a whole object of its type that is
+assigned. So `e->m` for a read pointer `e` is checked for null, as a parameter is (stage 17), and the lvalue is a
+part of *some* object of the type: a place without a name. The check needs no more of it, since all static objects are assigned
+completely and stay so. Nothing about aliasing is assumed: a store through one name leaves every
+other static object of the types it had.
+
+**Pointers to pointers** come with it: `struct node **pp` points to an object whose only part
+is a pointer. An object of the function whose address is taken, `take_min(r, &m)`, has to hold a static pointer from then on.
+
+**Pointers to functions** as members would be the second part: null or a function of the program of that type.
+A call through one has to be allowed for every such function, as for parameters that are
+pointers to functions now, and has no bound on its memory (`--bounded`).
+
+### The run-time cost
+
+- **None in space**, and no object is added: no pointer gets wider, no count is stored.
+- **One check for null for each `*e`** of a read pointer. It is what a parameter has now: 17 instructions, one of them a division,
+  by the code of `int get(const struct node *n) { return n->key; }` on RV64 with and without `--safe`. In `for (p = head; p; p = p->next) s += p->v;` that
+  is two checks for each node.
+- **Chains cost more.** The check evaluates `e` twice, `*(1 / (e != 0), e)`, so `a->b->c->d` has 7 checks,
+  2^k - 1 for k arrows. A program can avoid it by naming the pointers. Better would be a check that
+  evaluates once; the core has no expression for it, and one that is new would have to go through the compiler's proof. This is
+  to be decided when the programs show it matters; `avl` has chains of 2.
+- A pointer of the function that has just been checked could keep that knowledge in the scope, as moving pointers do. This would also
+  remove checks that parameters have today. It is not part of this stage.
+
+### What stays out
+
+- **Lists and trees over static arrays of nodes are in**: this is what the stage is for. The array is
+  an object of type `struct node[256]`, and the free list holds the addresses of its elements. A node that is
+  back in the free list and still used through an old pointer is an error of the program that this does not find:
+  it reads an object of the right type, and C defines that.
+- **Pools like malloc's stay out**: `static char heap[N]` cut into blocks that are used as other types
+  (`malloc`, `arena`, `2/14_tlsf_alloc`). The invariant is that an object is only accessed with the
+  type it was declared with, and this is what makes one statement about all static objects possible. In C too, an object declared as an array of `char` has
+  that effective type (§6.5p6, p7). `container_of` (`lru`, `2/13_avl_intrusive`) stays out for the same reason: it goes from a member to the structure through `char *`.
+- **Pointers to automatic objects** in objects: a list on the stack, `struct buf b = {local, 0}`.
+- **Counts**: a read pointer is one to one object. `s->buf[i]` and `names[i][j]` need U above. So a table of strings can be declared, indexed
+  and passed on, but its strings not read beyond their first character; **arrays of pointers are of little use before strings are.**
+- `p - pool` as the index of a node, and `<` of read pointers: the check does not know that both are in
+  one array, only that each is in some.
+- `void *`, unions with pointers in them, `volatile` pointers, conversions between pointer types.
+
+### The proof, and the order
+
+The part of the proof that grows is the layout (`Leaf` has a case for pointers), the invariant (`HoldsG`: what an assigned pointer
+holds is `Stat`), the values of structures, loads and stores of pointers through a place without a name, start-up, and the static
+parameters in the interface of a function (`Sig`). The theorems about a program should keep their statements. An estimate from stages 31 to 37: 2500 to
+3500 lines, in three commits that are each complete:
+
+1. members, elements and objects of static storage duration of pointer type, in static objects (`avl` without `&m`);
+2. automatic structures with pointers, pointers to pointers, static parameters (`avl`, `bank`, `2/19_pid_motor`);
+3. pointers to functions in constant tables (`vending`).
+
 ## The proof
 
 Three results are joined (`safecc.Safe.Thm`).
@@ -2001,7 +2241,7 @@ UART, in the profile with the device).
 1. **More pointers.** Pointers to objects of the function itself, and
    pointers returned that point to objects of the caller, where the check
    can follow the lifetime of what they point to; pointers compared with the address of an
-   object of the function; what stages 35 and 37 leave out; and counted pointers that are
+   object of the function; pointers in objects (stage 38); what stages 35 and 37 leave out; and counted pointers that are
    members.
 2. **Bounds for recursion.** A function that calls itself with a
    measure that decreases has a bound too; the check would have to find
