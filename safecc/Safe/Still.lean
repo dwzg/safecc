@@ -147,13 +147,18 @@ theorem Var.stills_spec {Γ : Scope} {v : Var} (h : v.stills Γ = true) :
       ∀ w ∈ Γ, w.cnt ≠ some v.name ∧ ∀ x k c b e, Fact.base x k c b e ∈ w.facts → c ≠ v.name := by
   simp only [Var.stills, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, Option.isNone_iff_eq_none,
     bne_iff_ne, ne_eq, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, -⟩, h7⟩, h8⟩ := h
   refine ⟨h1, h2, h3, h4, h5, h6, h7, fun w hw => ?_⟩
   have := List.all_eq_true.1 h8 w hw
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at this
   refine ⟨this.1, fun x k c b e hf => ?_⟩
   have := List.all_eq_true.1 this.2 _ hf
   simpa using this
+
+/-- Its name is not that of a constant (`szOf`). -/
+theorem Var.stills_sz {Γ : Scope} {v : Var} (h : v.stills Γ = true) : szOf v.name = none := by
+  simp only [Var.stills, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  exact h.1.1.2
 
 /-- The entry of a name that only one entry has. -/
 theorem Scope.pos_unique {x : Ident} : ∀ {Γ : Scope} {j : Nat} {v : Var}, (Γ.filter fun w => w.name == x).length = 1 →
@@ -209,7 +214,7 @@ open Classical in
 noncomputable def Typing.still (Θ : Typing) (dm : DataModel) (m : Mem) (Γ : Scope) (env : Env) : Typing :=
   { Θ with
     ty := fun i => if StillAt Γ env i then .void else Θ i
-    cnt := fun x => if h : ∃ K, StillVal dm m Γ env x K then h.choose else Θ.cnt x }
+    cnt0 := fun x => if h : ∃ K, StillVal dm m Γ env x K then h.choose else Θ.cnt0 x }
 
 section
 
@@ -273,6 +278,9 @@ theorem still_agree' : Agree ctx.dm ctx.tenv (Θ.still ctx.dm m Γ env) Θ N m :
 
 theorem still_cnt {x : Ident} (h : ∀ v ∈ Γ, v.stills Γ = true → v.name ≠ x) :
     (Θ.still ctx.dm m Γ env).cnt x = Θ.cnt x := by
+  unfold Typing.cnt
+  split
+  · rfl
   refine dite_eq_right ?_
   rintro ⟨K, j, v, id, p, h1, h2, h3, -⟩
   exact h v (List.mem_reverse.1 (List.mem_of_getElem? h1)) h2 h3
@@ -282,7 +290,11 @@ theorem still_val {j : Nat} {v : Var} {x : Ident} {id : AllocId} {p : Pointer} {
     (h4 : env.reverse[j]? = some (x, p)) (h5 : p.prov = .alloc id) (h6 : Fixed ctx.dm m v.kind K id) :
     (Θ.still ctx.dm m Γ env).cnt x = K := by
   have h : ∃ K, StillVal ctx.dm m Γ env x K := ⟨K, j, v, id, p, h1, h2, h3, h4, h5, h6⟩
-  have e : (Θ.still ctx.dm m Γ env).cnt x = h.choose := dite_eq_left h
+  have e : (Θ.still ctx.dm m Γ env).cnt x = h.choose := by
+    unfold Typing.cnt
+    have hz : szOf x = none := h3 ▸ Var.stills_sz h2
+    simp only [hz]
+    exact dite_eq_left h
   rw [e]
   obtain ⟨j', v', id', p', g1, g2, g3, g4, g5, g6⟩ := h.choose_spec
   subst h3
@@ -549,8 +561,8 @@ theorem ParOK.agree {Θ' : Typing} {n : Nat} {m : Mem} {os : List Ident} {cs : L
 theorem CntArgs.agree {Θ' : Typing} {n : Nat} {m : Mem} {params : List (Ident × CType)} {cs : List (Ident × Ident)}
     {args : List Value} (h : CntArgs ctx.dm ctx.tenv Θ n m params cs args) (ha : Agree ctx.dm ctx.tenv Θ Θ' n m) :
     CntArgs ctx.dm ctx.tenv Θ' n m params cs args := by
-  intro a c q U qv kc k y h1 h2 h3 h4
-  obtain ⟨s, al, h5, h6, h7, h8⟩ := h a c q U qv kc k y h1 h2 h3 h4
+  intro a c q U qv K h1 h2 h3 h4
+  obtain ⟨s, al, h5, h6, h7, h8⟩ := h a c q U qv K h1 h2 h3 h4
   exact ⟨s, al, h5, h6, h7.imp_right fun h => h.agree ha, fun i hi => (h8 i hi).agree ha⟩
 
 theorem OutPost.agree {Θ' : Typing} {n : Nat} {m : Mem} {os : List Ident} {params : List (Ident × CType)}

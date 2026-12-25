@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc_tests.Elab
-import safecc.Front.Moves
+import safecc.Front.Sizes
 
 /-!
 # The safe profile
@@ -22,8 +22,8 @@ open safecc safecc.Front safecc.C
 `guard`. -/
 def core (src : String) (t : Target := Target.rv64) (guard : Bool := true) :
     Except String Program :=
-  let p := Id.run (elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n") guard)
-  if guard then p.map (Moves.program t ·) else p
+  if guard then Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")])
+  else Id.run (elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n"))
 
 /-- `in` if the program is in the profile, else the reason. Without
 `guard`, the program is elaborated as for the plain compiler. -/
@@ -346,10 +346,12 @@ def frozen (src : String) : String :=
 -- an object is accessed with its type (C17 6.5p7)
 #guard out "static int f(long *p) { return (int)*p; } int main(void) { int x = 1; return f((long *)&x); }" "for a pointer to another type"
 #guard out "static int f(unsigned char *p) { return *p; } int main(void) { int x = 1; return f((unsigned char *)&x); }" "for a pointer to another type"
--- a pointer points to one object: no arithmetic, no subscript (C17 6.5.6p8)
-#guard out "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
-#guard out "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "a subscript of the pointer p that is not in the profile"
-#guard out "static int f(int *p) { p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "stay in its array"
+-- a pointer points to one object, or to as many as every call passes (C17 6.5.6p8)
+#guard prof "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" = "in"
+#guard out "static int f(int *p) { return p[1]; } int main(void) { int a[2] = {1, 2}; return f(&a[1]); }" "a subscript of the pointer p that is not in the profile"
+#guard prof "static int f(int *p) { return *(p + 1); } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" = "in"
+#guard prof "static int f(int *p) { p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" = "in"
+#guard out "static int f(int *p) { p++; p++; return *p; } int main(void) { int a[2] = {1, 2}; return f(&a[0]); }" "an element that it points to"
 -- objects of pointer type of a function (C17 6.2.4p6), assigned by a
 -- statement a pointer the function holds or a null pointer (6.5.16.1)
 #guard prof "static int f(int *p) { int *q = p; return *q; } int main(void) { int x = 1; return f(&x); }" = "in"
@@ -465,10 +467,11 @@ def frozen (src : String) : String :=
 #guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *__counted_by(m) p, int m) { return f(p, m + 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a, 3); }" = "in"
 #guard prof "struct s { int v[4]; int k; }; static int f(const int *__counted_by(n) p, int n) { return p[n - 1]; } static int g(const struct s *q) { return f(q->v, 4); } int main(void) { struct s x = {{1, 2, 3, 4}, 5}; return g(&x); }" = "in"
 #guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int x = 1; return f(&x, 1); }" = "in"
--- a pointer parameter may be null, so it is not passed for elements
-#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" "g: p is passed for more elements than it is known to point to, or it may be a null pointer"
+-- a pointer parameter is passed for the elements that every call shows it has
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 1); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" = "in"
 #guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } int main(void) { int x = 1; return f(&x, 2); }" "the address of one object is passed for more elements than one"
-#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 2); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" "g: p is passed for more elements than it is known to point to"
+#guard prof "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 2); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" = "in"
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int g(int *p) { return f(p, 4); } int main(void) { int a[3] = {1, 2, 3}; return g(a); }" "g: p is passed for more elements than it is known to point to"
 -- elements that are structures; the address of an element is a pointer
 -- to one object
 #guard prof "struct r { int x; int y; }; static int f(struct r *__counted_by(n) p, int n) { int s = 0; for (int i = 0; i < n; i++) { p[i].x += 1; s += p[i].x + p[i].y; } return s; } int main(void) { struct r a[2] = {{1, 2}, {3, 4}}; return f(a, 2); }" = "in"
@@ -871,7 +874,8 @@ def tail (e : String) : String :=
 `.place`, the one pointer that an expression of the profile assigns
 (`Var.adr`). -/
 
-#guard both "struct s { unsigned a : 9; int b; }; static void f(struct s *p, int i) { p[0].a = (unsigned)i; } int main(void) { struct s x = {0}; f(&x, 2); return 0; }" == false
+#guard both "struct s { unsigned a : 9; int b; }; static void f(struct s *p, int i) { p[0].a = (unsigned)i; } int main(void) { struct s x = {0}; f(&x, 2); return 0; }"
+#guard both "struct s { unsigned a : 9; int b; }; static void f(struct s *p, int i) { p[1].a = (unsigned)i; } int main(void) { struct s x = {0}; f(&x, 2); return 0; }" == false
 #guard both "struct s { unsigned a : 9; int b; }; static unsigned f(struct s *p) { return p->a = 300; } int main(void) { struct s x = {0}; return f(&x) == 300 && x.a++ == 300 && (x.a = 1) + x.b; }"
 #guard both "struct s { unsigned a : 9; int b; }; int main(void) { struct s x[2]; for (int i = 0; i < 2; i++) { x[i].a = 0; x[i].b = i; } return (int)x[1].b; }"
 
@@ -965,11 +969,47 @@ def noMoves (b frag : String) : Bool :=
 -- a check against a pointer that may be before the end of the array could end a program that
 -- has a meaning, so there is none
 #guard noMoves "if (n < 1) return 0; const int *q = p + (n - 1); while (p < q) { s += *p++ - *q--; }" "pointers"
-#guard out "static void f(int *p) { *p = 1; *p++; } int main(void) { int x = 1; f(&x); return x; }" "p is a pointer that moves"
+#guard prof "static void f(int *p) { *p = 1; *p++; } int main(void) { int x = 1; f(&x); return x; }" = "in"
+#guard out "static void f(int *p) { p++; *p = 1; } int main(void) { int x = 1; f(&x); return x; }" "an element that it points to"
 -- a fact ends when what it speaks of changes
 #guard noMoves "const int *e = p + n; e++; e = p; n = 7; p++; return *e;" "stay in its array"
 #guard outBody "static int a[2], b[2]; int *p = a, *q = b; p++; q++; return p < q;" "6.5.8p5"
 #guard outBody "static int a[2], b[2]; int *p = a, *q = b; p++; q++; return (int)(p - q);" "6.5.6p9"
+/-! ## Constant numbers of elements (C17 6.5.6p8, 6.7.6.3p7) -/
+
+/-- A function `f` with the parameter `p` and the body `b`, called by `main` with the body `m`. -/
+def sizes (p b m : String) (pre : String := "") : String :=
+  let src := s!"{pre} static int f({p}, int i) \{ {b} } int main(void) \{ {m} }"
+  let r := prof src
+  if prof src Target.rv32 = r then r else "differs"
+
+-- the elements that every call passes, for an index that is checked, or has side effects
+#guard sizes "const int *p" "return p[i];" "int a[4] = {1}, b[4] = {2}; return f(a, 1) + f(b, 2);" = "in"
+#guard sizes "int *p" "int k = 0; p[k++] = i; return p[p[0]];" "int a[4] = {1}; return f(a, 1);" = "in"
+#guard sizes "const int *p" "return i < 1 ? p[0] : p[i] + f(p, i - 1);" "int a[4] = {1}; return f(a, 1);" = "in"
+#guard sizes "const struct s *p" "return p[i].x + p->x;" "static struct s m[3]; return f(m, 1);" "struct s { int x; };" = "in"
+#guard sizes "const int *p" "return p[i];" "static int m[2][3]; int x = 1; return f(m[1], 2);" = "in"
+-- the smallest number for a constant index, and for no other
+#guard sizes "const int *p" "return p[1] + i;" "int a[4] = {1}, b[2] = {2}; return f(a, 1) + f(b, 2) + f(a + 2, 1);" = "in"
+#guard ((sizes "const int *p" "return p[2] + i;" "int a[4] = {1}, b[2] = {2}; return f(a, 1) + f(b, 2);").splitOn "a subscript of the pointer p").length = 2
+#guard ((sizes "const int *p" "return p[i];" "int a[4] = {1}, b[2] = {2}; return f(a, 1) + f(b, 1);").splitOn "a subscript of the pointer p").length = 2
+-- the rest of an array: an index before its first element would have a meaning
+#guard ((sizes "const int *p" "return p[i];" "int a[4] = {1}; return f(a + 1, -1);").splitOn "a subscript of the pointer p").length = 2
+-- only the function itself says how many elements there are: nothing is known
+#guard ((sizes "const int *p" "return p[i] + f(p, i);" "return 0;").splitOn "a subscript of the pointer p").length = 2
+#guard ((sizes "const int *p" "return p[1] + (i ? f(p + 1, i - 1) : 0);" "int a[4] = {1}; return f(a, 1);").splitOn "a subscript of the pointer p").length = 2
+-- a function that is called through a pointer
+#guard ((sizes "const int *p" "return p[i];" "int a[4] = {1}; return g(f, a) + f(a, 1);" "static int g(int (*h)(const int *, int), const int *a) { return h(a, 1); } static int f(const int *p, int i);").splitOn "a subscript of the pointer p").length = 2
+-- `static` in the brackets asks each call for the elements
+#guard sizes "const int p[static 3]" "return p[i];" "int a[4] = {1}; return f(a, 1) + f(a + 1, 2);" = "in"
+#guard sizes "const int p[static K + 1]" "return p[2];" "int a[3] = {1}; return f(a, 1);" "enum { K = 2 };" = "in"
+#guard ((sizes "const int p[static 3]" "return p[0] + i;" "int a[2] = {1}; return f(a, 1);").splitOn "for more elements than it has").length = 2
+#guard ((sizes "const int p[static 3]" "return p[0] + i;" "int a[4] = {1}; return f(a + 2, 1);").splitOn "elements").length = 2
+#guard ((sizes "const int p[static 3]" "return p[0] + i;" "return f(0, 1);").splitOn "a null pointer is passed").length = 2
+#guard ((sizes "const int p[static 3]" "return p[0] + i;" "static int x; return f(&x, 1);").splitOn "the address of one object is passed").length = 2
+-- also where it stands in a declaration that is not the definition
+#guard ((sizes "const int *p" "return p[0] + i;" "int a[2] = {1}; return f(a, 1);" "static int f(const int p[static 3], int i);").splitOn "for more elements than it has").length = 2
+
 -- an array that only a pointer assigns (C17 6.3.2.1p2), in a loop whose condition compares
 -- pointers at places that the check knows
 #guard body "int a[4]; for (int *p = a; p < a + 4; p++) *p = 1; return a[3];" = "in"

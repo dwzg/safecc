@@ -101,6 +101,11 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard both "checked" "struct s { int v[3]; int k; }; int main(void) { struct s x = {{1, 2, 3}, 4}; int s = 0; for (int *p = x.v; p < x.v + 3; p++) s += *p; return s; }"
 #guard both "checked" "static int f(const int *__counted_by(n) p, int n) { int s = 0; while (n--) s += *p++; return s; } int main(void) { int a[2] = {1, 2}; return f(a, 2); }"
 
+-- the constant number of elements that every call passes: `static` and constant indices ask
+-- for no check of the index, others for one that is not known to be sure
+#guard both "checked" "static int f(const int *p, int i) { return p[i]; } int main(void) { int a[4] = {1, 2, 3, 4}; return f(a, 2); }"
+#guard both "checked" "static int f(const int p[static 4], int i) { return p[i]; } int main(void) { int a[4] = {1, 2, 3, 4}; return f(a, 2); }"
+
 -- in the profile, all of these
 #guard SafeTests.prof "int main(void) { int m[2][3] = {{1, 2, 3}, {4, 5, 6}}; int i = 3; return m[0][i]; }" == "in"
 
