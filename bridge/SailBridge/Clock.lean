@@ -259,11 +259,14 @@ such that
   and whose CLINT the machine's device events leave from the one before the
   reset, but for its clock (`ClintWrites`);
 - the machine with the input `I` behaves as the C program with the input
-  `I` (the conclusions of `toRv_start_correct`). -/
+  `I` (the conclusions of `toRv_start_correct`).
+With `τ`, safecc's machine is the one that faults on misaligned loads and
+stores (`Rv.Config.aligned`), for a layout at multiples of 16; else it
+performs them, and the model's memory has to permit them. -/
 theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {lo hi E H : Nat} {is : List safecc.Rv.Instr} {σ : SState}
+    {p' : Pointer} {c : Emit.Linked} {τ : Bool} {lo hi E H : Nat} {is : List safecc.Rv.Instr} {σ : SState}
     (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -272,6 +275,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
     -- the target of this width; no devices, or the CLINT
@@ -284,6 +288,7 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : c.TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
     (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
+    (hmis : τ = false → MisalignedAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the program is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
     (hentry : (σ.read .pc_reset_address).toNat = H - 4 * is.length)
@@ -294,11 +299,11 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     :
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let V := outside (max 4096 pf.floor) E
-      let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
+      let L := safecc.Rv.flts ((c.startCfg t (ctx'.withInput I) is V).withAligned τ)
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
-        safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
-        safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
+        safecc.Rv.frun ((c.startCfg t (ctx'.withInput I) is V).withAligned τ) n (ofSail σ) = .ok s' ∧
+        safecc.Rv.trun ((c.startCfg t ctx' is V).withAligned τ) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
         sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
         σ'.read .pma_regions = σ.read .pma_regions ∧
         ClintWrites (clintOf σ) s'.events.reverse (clintOf σ')) ∧
@@ -342,22 +347,22 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (fun a => rfl) rfl
   -- safecc's machine runs, with the model's clock as its input
   obtain ⟨I, htr, hs, hbeh⟩ := toRv_start_timed ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
-    (hdevs.below _ (by have := EmitProof.main_addr hl; omega)) htb hram his hlen hval hvac h hsafe
+    (hdevs.below _ (by have := EmitProof.main_addr hl; omega)) htb hram hal his hlen hval hvac h hsafe
     hentry rfl hm hcode (clockInput 0 0 σ1)
   refine ⟨σ1, I, hr, fun n => ?_, hs, hbeh⟩
   have htr := htr n
-  have hrun : ∃ s', safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is
-      (outside (max 4096 pf.floor) E)) n (ofSail σ) = .ok s' := by
+  have hrun : ∃ s', safecc.Rv.frun ((c.startCfg t (ctx'.withInput I) is
+      (outside (max 4096 pf.floor) E)).withAligned τ) n (ofSail σ) = .ok s' := by
     rw [safecc.Rv.frun_flts]
-    cases e : (safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is
-        (outside (max 4096 pf.floor) E))).run n (ofSail σ) with
+    cases e : (safecc.Rv.flts ((c.startCfg t (ctx'.withInput I) is
+        (outside (max 4096 pf.floor) E)).withAligned τ)).run n (ofSail σ) with
     | ok s' => exact ⟨s', rfl⟩
     | error f => exact absurd e (hs n f)
   obtain ⟨s', hs'⟩ := hrun
   rw [hs'] at htr
   -- the model's loop runs alike
   obtain ⟨σ', hσ, hag', hc', hR', es, hes, hw⟩ := trun_agree
-    (cfg := c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) hxl _
+    (cfg := (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).withAligned τ) hxl _
     (codeOk_of_main (hR ▸ hmain) hlo (fun a ha hr => by
       have hr' : (decide (c.halt - 4 * is.length ≤ a ∧ a < c.halt - 4 * is.length + 4 * is.length) ||
           c.rom a) = true := hr
@@ -374,9 +379,10 @@ theorem compiled_reset_clock {t : Target} {prog : Program} {prog' : Sel.Program}
       (fun a ha => by
         show outside (max 4096 pf.floor) E a = true
         simp only [outside, Bool.or_eq_true, decide_eq_true_eq]
-        omega))
+        omega)
+      (fun h => hR ▸ hmis h))
     0 0 σ1 n (k := 0) rfl hag.agree hc rfl htr
-  have hhalt : (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).halt = H := hH
+  have hhalt : ((c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).withAligned τ).halt = H := hH
   have he : s'.events = es := by rw [hes]; exact List.append_nil es
   have h1 : clintOf σ1 = clintOf σ := hag.clint
   exact ⟨s', σ', hs', htr, hhalt ▸ hσ, hag', hc', hR'.trans hR, by rw [he, ← h1]; exact hw⟩
@@ -389,7 +395,7 @@ platform. -/
 theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {lo hi H sb : Nat} {f : List UInt8}
+    {p' : Pointer} {c : Emit.Linked} {τ : Bool} {lo hi H sb : Nat} {f : List UInt8}
     {img : safecc.Rv.Elf.Image} {σ : SState} (ht : t ∈ Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -398,6 +404,7 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (hpf : pf.frame = Frame.sizes t progA) (hfb : top + Frame.bufEnd progA ≤ FB)
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (h : startProgram t prog (Stk.stackPlatform pf top) = .ok (ctx, m, p))
     (hsafe : ∀ I, (cLTS (ctx.withInput I)).Safe (.call mainType (.ptr p) [] [], m))
     -- the target of this width; no devices, or the CLINT
@@ -409,6 +416,7 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
     (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
     (hmain : MainAt (σ.read .pma_regions) lo hi)
+    (hmis : τ = false → MisalignedAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
     (hentry : (σ.read .pc_reset_address).toNat = img.entry)
@@ -417,11 +425,11 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t m' top FB p'.addr
       let V := outside (max 4096 pf.floor) (c.TB + 4 * c.text.length)
-      let L := safecc.Rv.flts (c.startCfg t (ctx'.withInput I) is V)
+      let L := safecc.Rv.flts ((c.startCfg t (ctx'.withInput I) is V).withAligned τ)
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
-        safecc.Rv.frun (c.startCfg t (ctx'.withInput I) is V) n (ofSail σ) = .ok s' ∧
-        safecc.Rv.trun (c.startCfg t ctx' is V) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
+        safecc.Rv.frun ((c.startCfg t (ctx'.withInput I) is V).withAligned τ) n (ofSail σ) = .ok s' ∧
+        safecc.Rv.trun ((c.startCfg t ctx' is V).withAligned τ) (clockInput 0 0 σ1) 0 n (ofSail σ) = .ok s' ∧
         sailLoop H n 0 0 σ1 = .ok σ' ∧ Agree s' σ' ∧ MConfig σ' ∧
         σ'.read .pma_regions = σ.read .pma_regions ∧
         ClintWrites (clintOf σ) s'.events.reverse (clintOf σ')) ∧
@@ -441,9 +449,9 @@ theorem compiled_elf_clock {t : Target} {prog : Program} {prog' : Sel.Program}
   have hbs := (EmitProof.linkProgram_bases hl).2.2
   obtain ⟨-, hen, hle, hhl, hval⟩ := Emit.elfImage_entry hi'
   rw [hH] at hen hle hhl
-  exact compiled_reset_clock ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe hxl hdevs
+  exact compiled_reset_clock ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb hal h hsafe hxl hdevs
     (E := c.TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
-    (Nat.le_refl _) htext hhi' hmain hcr hp (hentry.trans hen)
+    (Nat.le_refl _) htext hhi' hmain hmis hcr hp (hentry.trans hen)
     (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) h2))
     (fun j k hj hk => hld _ _ (by
       have := Emit.elfImage_start hi' hj hk

@@ -33,6 +33,11 @@ events leave (`AgreeDev.clint`). From reset, the CLINT's state at the start
 is the one before the reset (`clintOf σ`).
 
 The assumptions that remain are:
+- the layout may be any, so safecc's machine here is the one that performs
+  misaligned accesses, and the model's memory permits them
+  (`MisalignedAt`). `SailBridge.Clock` also has the machine that faults on
+  them, for a layout at multiples of 16, and `SailBridge.Source`, for the
+  layouts the compiler chooses, needs nothing of the kind;
 - the platform's devices are none or the CLINT (`DevicesOk`), below the
   program's memory; the model's clock does not tick between the steps
   (`sailRun` steps `try_step` alone), so `mtime` changes only when the
@@ -116,7 +121,7 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     -- the program's memory is main memory of the model
     (hlo : 201326624 ≤ lo) (hfl : lo ≤ max 4096 pf.floor) (hhi : FB + 2 * pf.frameRoom ≤ hi)
     (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
-    (hmain : MainAt (σ.read .pma_regions) lo hi)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hmis : MisalignedAt (σ.read .pma_regions) lo hi)
     -- the model starts as the machine
     (hag : AgreeDev c0 (Emit.initState m' c top FB p'.addr) σ) (hc : MConfig σ) (n : Nat) :
     ∃ s' σ', safecc.Rv.frun (c.cfg t ctx' (outside lo hi)) n (Emit.initState m' c top FB p'.addr) =
@@ -147,7 +152,7 @@ theorem compiled_agree {t : Target} {prog : Program} {prog' : Sel.Program}
       have hma := EmitProof.main_addr hl
       have := EmitProof.linkProgram_rom hl ha hr
       omega)
-    hs'
+    (fun _ => hmis) hs'
   exact ⟨s', σ', hs', hH ▸ hσ, hag', hc'⟩
 
 /-! ## From reset -/
@@ -208,7 +213,7 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     -- the program's memory is main memory of the model
     (hhi : FB + 2 * pf.frameRoom ≤ E) (htext : c.TB + 4 * c.text.length ≤ E) (hE : E ≤ hi)
     (hhi' : hi ≤ 2 ^ XLEN)
-    (hmain : MainAt (σ.read .pma_regions) lo hi)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hmis : MisalignedAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the program is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
     (hentry : (σ.read .pc_reset_address).toNat = H - 4 * is.length)
@@ -249,8 +254,10 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
       (fun j k hj hk => by
         show UInt8.ofBitVec (σ.mem _) = _
         rw [hstart j k hj hk])
-  obtain ⟨hs, -⟩ := toRv_start_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
-    (hdevs.below _ (by have := EmitProof.main_addr hl; omega)) htb hram his hlen hval hvac h hsafe hentry rfl hm hcode
+  obtain ⟨hs, -⟩ := toRv_start_correct (τ := false) ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
+    (hdevs.below _ (by have := EmitProof.main_addr hl; omega)) htb hram (fun h => by cases h) his hlen
+    hval hvac h hsafe hentry rfl hm hcode
+  rw [EmitProof.startCfg_lax] at hs
   have hrun : ∃ s', safecc.Rv.frun (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)) n
       (ofSail σ) = .ok s' := by
     rw [safecc.Rv.frun_flts]
@@ -280,7 +287,7 @@ theorem compiled_reset_agree {t : Target} {prog : Program} {prog' : Sel.Program}
       · have hma := EmitProof.main_addr hl
         have := EmitProof.linkProgram_rom hl ha h1
         omega)
-    hs'
+    (fun _ => hR ▸ hmis) hs'
   have hhalt : (c.startCfg t ctx' is (outside (max 4096 pf.floor) E)).halt = H := hH
   exact ⟨s', σ1, σ', hs', hr, hhalt ▸ hσ, hag', hc'⟩
 
@@ -322,7 +329,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
     -- the image is in main memory of the model
     (hlo : 201326624 ≤ lo) (hent : lo ≤ img.entry)
     (htext : c.TB + 4 * c.text.length ≤ hi) (hhi' : hi ≤ 2 ^ XLEN)
-    (hmain : MainAt (σ.read .pma_regions) lo hi)
+    (hmain : MainAt (σ.read .pma_regions) lo hi) (hmis : MisalignedAt (σ.read .pma_regions) lo hi)
     -- the model before its reset: the image is loaded
     (hcr : ReservationIdle) (hp : PreReset σ)
     (hentry : (σ.read .pc_reset_address).toNat = img.entry)
@@ -342,7 +349,7 @@ theorem compiled_elf_agree {t : Target} {prog : Program} {prog' : Sel.Program}
   rw [hH] at hen hle hhl
   exact compiled_reset_agree ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe hxl hdevs
     (E := c.TB + 4 * c.text.length) (hi := hi) rfl hle hval hlo (hen ▸ hent) (by omega)
-    (Nat.le_refl _) htext hhi' hmain hcr hp (hentry.trans hen)
+    (Nat.le_refl _) htext hhi' hmain hmis hcr hp (hentry.trans hen)
     (fun a h1 h2 => hld _ _ (Emit.elfImage_mem hi' (by omega) h2))
     (fun j k hj hk => hld _ _ (by
       have := Emit.elfImage_start hi' hj hk

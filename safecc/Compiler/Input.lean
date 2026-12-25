@@ -126,7 +126,7 @@ code, under the hypotheses of `toRv_start_correct`. -/
 theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Program}
     {prog'' progA progF : Stk.Program} {pf : Platform} {top B FB CB : Nat}
     {ctx : Ctx safecc.C.Stmt} {m : Mem} {p : Pointer} {ctx' : Ctx Stk.Graph} {m' : Mem}
-    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {H : Nat} {is : List Rv.Instr}
+    {p' : Pointer} {c : Emit.Linked} {V : Nat → Bool} {τ : Bool} {H : Nat} {is : List Rv.Instr}
     (ht : t ∈ safecc.Target.all)
     (hsup : Select.supported t (toCfgReg prog) = true)
     (habi : toAbi t prog = .ok prog') (hstk : Stack.trProg t prog' = .ok prog'')
@@ -137,6 +137,7 @@ theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (his : is = Emit.startOf t m' top FB p'.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hvac : ∀ a, H - 4 * is.length ≤ a → a < H → V a = true)
@@ -147,9 +148,9 @@ theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
     (hcode : Rv.Loaded (c.startCfg t ctx' is V) s)
     (J : Nat → Rv.Input) :
     ∃ I : Rv.Input,
-      let L := Rv.flts (c.startCfg t (ctx'.withInput I) is V)
-      (∀ n, Rv.trun (c.startCfg t ctx' is V) J 0 n s =
-        Rv.frun (c.startCfg t (ctx'.withInput I) is V) n s) ∧
+      let L := Rv.flts ((c.startCfg t (ctx'.withInput I) is V).withAligned τ)
+      (∀ n, Rv.trun ((c.startCfg t ctx' is V).withAligned τ) J 0 n s =
+        Rv.frun ((c.startCfg t (ctx'.withInput I) is V).withAligned τ) n s) ∧
       L.Safe s ∧
       (∀ v tr, L.Terminates s v tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Terminates (.call mainType (.ptr p) [] [], m) v tr0 ∧
@@ -158,12 +159,12 @@ theorem toRv_start_timed {t : safecc.Target} {prog : Program} {prog' : Sel.Progr
       (∀ tr, L.Observes s tr ↔
         ∃ tr0, (cLTS (ctx.withInput I)).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
           tr <+: deviceEvents pf tr0) := by
-  generalize hI : Rv.limit (c.startCfg t ctx' is V) J s = I
+  generalize hI : Rv.limit ((c.startCfg t ctx' is V).withAligned τ) J s = I
   refine ⟨I, fun n => ?_, ?_⟩
   · rw [← hI]
-    exact (Rv.frun_limit (cfg := c.startCfg t ctx' is V) J _ n).symm
+    exact (Rv.frun_limit (cfg := (c.startCfg t ctx' is V).withAligned τ) J _ n).symm
   · exact toRv_start_correct (pf := pf.withInput I) (ctx := ctx.withInput I) (ctx' := ctx'.withInput I) ht
-      hsup habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram his hlen hval
+      hsup habi hstk hagg hfr (linkProgram_withInput I hl) hpf hfb hbuf hfit hdev htb hram hal his hlen hval
       hvac (startProgram_withInput (pf := Stk.stackPlatform pf top) I h) (hsafe I) hpc hev hmem hcode
 
 /-- The machine of the linked code with the start-up and exit code, for

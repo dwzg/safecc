@@ -30,6 +30,15 @@ def Config.strict (cfg : Config) : Config := { cfg with aligned := true }
 by byte. -/
 def Config.lax (cfg : Config) : Config := { cfg with aligned := false }
 
+theorem Config.strict_withAligned (cfg : Config) (τ : Bool) :
+    cfg.strict.withAligned τ = cfg.withAligned τ := rfl
+
+theorem Config.strict_strict (cfg : Config) : cfg.strict.strict = cfg.strict := rfl
+
+theorem Config.withAligned_true (cfg : Config) : cfg.withAligned true = cfg.strict := rfl
+
+theorem Config.withAligned_false (cfg : Config) : cfg.withAligned false = cfg.lax := rfl
+
 variable {cfg : Config}
 
 /-- An instruction that the strict machine executes, the other one executes

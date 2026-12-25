@@ -41,8 +41,9 @@ structure Loaded (img : safecc.Rv.Elf.Image) (σ : SState) : Prop where
 
 /-- **The executable lies in main memory.** Every byte of the image `img`
 lies in a range `[lo, hi)` of the address space that the model's PMA regions
-`R` make main memory (`MainAt`: readable, writable and executable, misaligned
-accesses permitted), above the model's devices. -/
+`R` make main memory (`MainAt`: readable, writable and executable), above the
+model's devices. The memory may raise an exception for a misaligned access: the
+program makes none. -/
 def InMainMemory (img : safecc.Rv.Elf.Image) (R : List PMA_Region) : Prop :=
   ∃ lo hi, 201326624 ≤ lo ∧ hi ≤ 2 ^ XLEN ∧ MainAt R lo hi ∧
     ∀ a b, img.mem a = some b → lo ≤ a ∧ a < hi
@@ -74,7 +75,8 @@ devices (what the model's CLINT answers, its clock ticking) such that:
   (or fewer, where `main` returns to) in a state that agrees with that of
   safecc's machine after as many steps, whose accesses to devices are those
   the model's CLINT has seen (`ClintWrites`);
-* that machine behaves as the C program with the input `I`: it is safe, and
+* that machine, which faults on a misaligned load or store
+  (`Rv.Config.strict`), behaves as the C program with the input `I`: it is safe, and
   terminates, diverges and has the traces of the program;
 * when the program terminates with the exit status `v`, the model takes the
   trap of the executable's call of `exit` with `v` (`ExitCall`). -/
@@ -89,7 +91,7 @@ theorem compile_sail {t : Target} {prog : Program} {ly : Layout} {o : Compiled}
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t o.mem o.top o.FB o.main.addr
       let V := outside (max 4096 o.pf.floor) (o.code.TB + 4 * o.code.text.length)
-      let cfg := o.code.startCfg t (o.ctx.withInput I) is V
+      let cfg := (o.code.startCfg t (o.ctx.withInput I) is V).strict
       let L := safecc.Rv.flts cfg
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),
@@ -123,8 +125,10 @@ theorem compile_sail {t : Target} {prog : Program} {ly : Layout} {o : Compiled}
   have h1 := (hin _ _ (Emit.elfImage_start hi' hlen (k := 0) (by omega))).1
   have h2 := (hin _ _ (Emit.elfImage_mem hi' (a := o.code.TB + 4 * o.code.text.length - 1) (by omega)
     (by omega))).2
-  obtain ⟨σ1, I, hr, hn, hrest⟩ := compiled_elf_exit ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb h hsafe
-    hxl (hdevs.at_ hd ha) hf (by omega) himg hlo (by omega) (by omega) hhi hmain hcr hp hld.entry hld.bytes
+  obtain ⟨σ1, I, hr, hn, hrest⟩ := compiled_elf_exit (τ := true) ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit htb
+    (fun _ => compile_aligned hc) h hsafe
+    hxl (hdevs.at_ hd ha) hf (by omega) himg hlo (by omega) (by omega) hhi hmain
+    (fun h => by cases h) hcr hp hld.entry hld.bytes
   exact ⟨σ1, I, hr, fun n => by
     obtain ⟨s', σ', h1, -, h3, h4, h5, -, h7⟩ := hn n
     exact ⟨s', σ', h1, h3, h4, h5, h7⟩, hrest⟩
@@ -189,7 +193,7 @@ theorem runSource_sail_run {t : Target} {path : String} {tu : Front.Ast.TransUni
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t o.mem o.top o.FB o.main.addr
       let V := outside (max 4096 o.pf.floor) (o.code.TB + 4 * o.code.text.length)
-      let cfg := o.code.startCfg t (o.ctx.withInput I) is V
+      let cfg := (o.code.startCfg t (o.ctx.withInput I) is V).strict
       let L := safecc.Rv.flts cfg
       run (reset ()) σ = .ok ((), σ1) ∧
       (∀ n, ∃ (s' : safecc.Rv.State) (σ' : SState),

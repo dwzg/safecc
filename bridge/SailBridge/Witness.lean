@@ -49,19 +49,21 @@ def defaultMap (rom io ram : PMA) : List PMA_Region :=
 macro "bounds" : tactic => `(tactic| first | decide | (dsimp only; decide))
 
 theorem mainAt_default (rom io ram : PMA) (hr : ram.readable = true) (hw : ram.writable = true)
-    (hx : ram.executable = true) (hm : ram.misaligned_exceptions.load_store = none) :
+    (hx : ram.executable = true) :
     MainAt (defaultMap rom io ram) (2 ^ 31) (2 ^ 32) :=
-  .cons _ (.cons _ (.head [] (by bounds) hr hw hx hm) (by bounds) (by bounds)) (by bounds) (by bounds)
+  .cons _ (.cons _ (.head [] (by bounds) hr hw hx) (by bounds) (by bounds)) (by bounds) (by bounds)
 
 theorem clintAt_default (rom io ram : PMA) (hr : io.readable = true) (hw : io.writable = true) :
     ClintAt (defaultMap rom io ram) :=
   .cons _ (.head _ (by bounds) (by bounds) (by bounds) hr hw) (by bounds)
 
-/-- Attributes of a region that can be read and written, executed or not. -/
+/-- Attributes of a region that can be read and written, executed or not, and
+raises an exception for every misaligned load or store. -/
 def rw (x : Bool) : PMA :=
   { (default : PMA) with
     readable := true, writable := true, executable := x
-    misaligned_exceptions := { (default : PMAMisalignedExceptions) with load_store := none } }
+    misaligned_exceptions := { (default : PMAMisalignedExceptions) with
+      load_store := some .AlignmentException } }
 
 /-- The default map, with these attributes. -/
 def map0 : List PMA_Region := defaultMap default (rw false) (rw true)
@@ -102,7 +104,7 @@ theorem board_loaded {img : safecc.Rv.Elf.Image} (h : inRam img = true) (σ0 : S
 
 theorem board_ram {img : safecc.Rv.Elf.Image} (h : inRam img = true) (σ0 : SState) :
     InMainMemory img ((board img σ0).read .pma_regions) := by
-  refine ⟨2 ^ 31, 2 ^ 32, by decide, by decide, mainAt_default _ _ _ rfl rfl rfl rfl, fun a b hb => ?_⟩
+  refine ⟨2 ^ 31, 2 ^ 32, by decide, by decide, mainAt_default _ _ _ rfl rfl rfl, fun a b hb => ?_⟩
   simp only [inRam, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   unfold safecc.Rv.Elf.Image.mem at hb
   obtain ⟨g, hg, hb⟩ := List.exists_of_findSome?_eq_some hb
