@@ -833,8 +833,8 @@ theorem qval_rvE {e : Ast.Expr} {t : CType} (h : qty dm σ e = some (.rv t)) (m 
     simp [qconv, lconv, rdOf, vrdMem, vrdOf, lift, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 theorem fasgOk_some {l r : Ast.Expr} {vl : Option Bool} {pl sc : Bool} {aop : DataModel.ArithOp} {t tr : CType}
-    (h : fasgOk l r vl pl sc aop t tr = true) :
-    fltConv t tr = true ∧ (∃ f, FArith.of aop = some f) ∧ sc = true ∧ lvWay l r vl pl ≠ .none := by
+    (h : fasgOk σ l r vl pl sc aop t tr = true) :
+    fltConv t tr = true ∧ (∃ f, FArith.of aop = some f) ∧ sc = true ∧ lvWay σ l r vl pl ≠ .none := by
   simp only [fasgOk, Bool.and_eq_true, Option.isSome_iff_exists, decide_eq_true_eq] at h
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
@@ -1834,22 +1834,26 @@ theorem QL.kept (hc : ctx.dm = dm) {place : Ident} {pp : Pointer} (t : CType)
 
 /-- The ways that find the object (`lvWay`), and what they are for the
 elaborator (`formWay`). -/
-theorem lvWay_cases {l r : Ast.Expr} {vl : Option Bool} {pl : Bool} (h : lvWay l r vl pl ≠ .none) :
-    (formWay l r = .twice ∧ pureE l = true ∧ vl = some false ∧ lvWay l r vl pl = .twice) ∨
-    (pl = true ∧ (formWay l r = .twice ∧ pureE l = true ∧ vl = some true ∨ formWay l r = .after) ∧
-      lvWay l r vl pl = .after) ∨
-    (pl = true ∧ formWay l r = .before ∧ lvWay l r vl pl = .before) := by
-  have hp : formWay l r = .twice → pureE l = true := by
+theorem lvWay_cases {P : String → Bool} (hP : ∀ x, nfId σ x = true → P x = true)
+    {l r : Ast.Expr} {vl : Option Bool} {pl : Bool} (h : lvWay σ l r vl pl ≠ .none) :
+    (formWay P l r = .twice ∧ pureE l = true ∧ vl = some false ∧ lvWay σ l r vl pl = .twice) ∨
+    (pl = true ∧ (formWay P l r = .twice ∧ pureE l = true ∧ vl = some true ∨ formWay P l r = .after) ∧
+      lvWay σ l r vl pl = .after) ∨
+    (pl = true ∧ formWay P l r = .before ∧ lvWay σ l r vl pl = .before) := by
+  have hp : formWay (nfId σ) l r = .twice → pureE l = true := by
     unfold formWay
     intro h
     by_cases h1 : pureE l = true
     · exact h1
-    · rw [if_neg h1] at h
+    · rw [ite_eq_right h1] at h
       split at h
       · cases h
       · split at h <;> cases h
+  have hm : formWay P l r = formWay (nfId σ) l r := formWay_mono hP fun h0 => h (by
+    unfold lvWay; rw [h0]; cases vl <;> cases pl <;> rfl)
+  rw [hm]
   unfold lvWay at h ⊢
-  cases hw : formWay l r with
+  cases hw : formWay (nfId σ) l r with
   | twice =>
     rw [hw] at h
     rcases vl with _ | _ | _
@@ -1871,6 +1875,20 @@ theorem lvWay_cases {l r : Ast.Expr} {vl : Option Bool} {pl : Bool} (h : lvWay l
   | none =>
     rw [hw] at h
     exact absurd (by cases vl <;> cases pl <;> rfl) h
+
+/-- An identifier that designates an object of no floating type does so for the
+elaborator. -/
+theorem nfVar_of {s : Elab.St} (ha : PAgrees dm σ s ctx env) (x : String) (h : nfId σ x = true) :
+    nfVar s x = true := by
+  unfold nfId at h
+  split at h
+  · rename_i t q p hx
+    obtain ⟨c, qt, st, hfind, ht, -⟩ := ha.obj _ _ _ _ hx
+    unfold nfVar
+    rw [hfind]
+    simp only [ht]
+    cases t <;> first | rfl | cases h
+  · cases h
 
 /-- **The elaborator on `E1 op= E2` where one operand has a floating type**
 (§6.5.16.2p3), and `E1` has no side effect: the core expression keeps the
@@ -2194,10 +2212,11 @@ theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
     (hpr : qty dm σ r = some cr) (t2 : r1.t = cr.vt)
     (ev2 : QR dm ctx env r1.e cr.vt fun m => qval dm σ m r) (hps : stashPtr σ (fcomTy t cr.vt) = some ps)
     (hfc : fltConv t cr.vt = true) (hf : ∃ f, FArith.of aop = some f)
-    (hway : lvWay l r (volIn dm σ l) (placePtr σ).isSome ≠ .none)
-    (he : fpAssignOp aop false l0 { r1 with src := some r } (formWay l r) place s2 = .ok (v, s')) :
+    (hway : lvWay σ l r (volIn dm σ l) (placePtr σ).isSome ≠ .none)
+    {P : String → Bool} (hP : ∀ x, nfId σ x = true → P x = true)
+    (he : fpAssignOp aop false l0 { r1 with src := some r } (formWay P l r) place s2 = .ok (v, s')) :
     PKeeps s2 s' ∧ ∃ E, v = { e := E, t := t } ∧
-      QR dm ctx env E t (fpAsgBy dm σ (lvWay l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r (binOf aop)
+      QR dm ctx env E t (fpAsgBy dm σ (lvWay σ l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r (binOf aop)
         t cr.vt (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
   -- the address is kept
   have key : ∀ {w : LvWay}, (w == .twice && effectFree l0.e) = false → w ≠ .none → (placePtr σ).isSome = true →
@@ -2217,16 +2236,16 @@ theorem fpAsgBy_ok (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
     obtain ⟨k3, E, rfl, q3⟩ := fpPlaceOp_ok hs hc ha2 hpl t1 ev1 hpr t2 ev2 hps hpp hfc hf h5
     cases he
     exact ⟨k3, E, pp, hpp, rfl, q3⟩
-  rcases lvWay_cases hway with ⟨hw, hpu, hvl, hl⟩ | ⟨hpl', hw, hl⟩ | ⟨hpl', hw, hl⟩
+  rcases lvWay_cases hP hway with ⟨hw, hpu, hvl, hl⟩ | ⟨hpl', hw, hl⟩ | ⟨hpl', hw, hl⟩
   · have hfree : effectFree l0.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
     rw [hw] at he
     obtain ⟨k3, e3, q3⟩ := fpAssignOp_ok hs hc ha2 hpl t1 b1 vol1 ev1 hfree hpr t2 ev2 hps hfc hf hpu hvl he
     exact ⟨k3, _, e3, by rw [hl]; exact q3⟩
-  · have h2 : (formWay l r == .twice && effectFree l0.e) = false := by
+  · have h2 : (formWay P l r == .twice && effectFree l0.e) = false := by
       rcases hw with ⟨-, hpu, hvl⟩ | hw
       · rw [(elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1]; simp
       · rw [hw]; rfl
-    have h3 : (formWay l r == .before) = false := by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> rfl
+    have h3 : (formWay P l r == .before) = false := by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> rfl
     obtain ⟨k3, E, pp, hpp, e3, q3⟩ := key h2 (by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> decide) hpl' he
     rw [h3] at q3
     exact ⟨k3, E, e3, by rw [hl, hpp]; exact q3⟩
@@ -2240,7 +2259,7 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     {op : String} {l r : Ast.Expr} {aop : DataModel.ArithOp} {t : CType} {cr : Cl} {v : EV} {s s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hop : ¬ op = "=") (haop : compoundOf op = some aop)
     (hpl : qty dm σ l = some (.lv t {})) (hpr : qty dm σ r = some cr)
-    (hfa : fasgOk l r (volIn dm σ l) (placePtr σ).isSome (stashPtr σ (fcomTy t cr.vt)).isSome aop t cr.vt = true)
+    (hfa : fasgOk σ l r (volIn dm σ l) (placePtr σ).isSome (stashPtr σ (fcomTy t cr.vt)).isSome aop t cr.vt = true)
     (he : elabExpr (n + 1) (.assign op l r) s = .ok (v, s')) :
     QRes dm σ ctx env (.assign op l r) s v s' (.rv t) := by
   have htc : compTy t = false := by
@@ -2264,7 +2283,7 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [Option.some_or] at he
   obtain ⟨hfc, hf, hsc, hway⟩ := fasgOk_some hfa
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
-  obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok hs hc ih ha h1 (ha1.keep k2) hpl t1 b1 vol1 ev1 hpr t2 ev2 hps hfc hf hway he
+  obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok hs hc ih ha h1 (ha1.keep k2) hpl t1 b1 vol1 ev1 hpr t2 ev2 hps hfc hf hway (nfVar_of (ha1.keep k2)) he
   have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
   refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩
   refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
@@ -2274,7 +2293,7 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
 theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {dec : Bool} {l : Ast.Expr} {k : FloatKind} {v : EV} {s s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.float k) {}))
-    (hsc : (stashPtr σ k).isSome = true) (hway : lvWay l oneE (volIn dm σ l) (placePtr σ).isSome ≠ .none)
+    (hsc : (stashPtr σ k).isSome = true) (hway : lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome ≠ .none)
     (he : elabExpr (n + 1) (.prefix dec l) s = .ok (v, s')) :
     QRes dm σ ctx env (.prefix dec l) s v s' (.rv (.float k)) := by
   rw [elabExpr] at he
@@ -2295,7 +2314,7 @@ theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [Option.none_or] at he
   obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok (r1 := { e := .intConst .int 1, t := tInt }) hs hc ih ha h1 (ha.keep k1)
     hpl t1 b1 vol1 ev1 hq1 rfl (by rw [hv1]; exact QR.const hc h1i) (show stashPtr σ (fcomTy _ (.int .int)) = _ from by rw [hkk]; exact hps) rfl
-    (by cases dec <;> exact ⟨_, rfl⟩) hway he
+    (by cases dec <;> exact ⟨_, rfl⟩) hway (nfVar_of (ha.keep k1)) he
   have hnv : NVOk (.prefix dec l) { e := E, t := .float k } = true := NVOk.ofT (t := .float k) rfl rfl rfl
   refine ⟨k1.trans k3, rfl, rfl, hnv, rfl, ?_⟩
   refine q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩
@@ -2306,7 +2325,7 @@ theorem elab_fltPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
 theorem elab_fltPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {dec : Bool} {l : Ast.Expr} {k : FloatKind} {v : EV} {s s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.float k) {}))
-    (hsc : (stashPtr σ k).isSome = true) (hway : lvWay l oneE (volIn dm σ l) (placePtr σ).isSome ≠ .none)
+    (hsc : (stashPtr σ k).isSome = true) (hway : lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome ≠ .none)
     (he : elabExpr (n + 1) (.postfix dec l) s = .ok (v, s')) :
     QRes dm σ ctx env (.postfix dec l) s v s' (.rv (.float k)) := by
   rw [elabExpr] at he
@@ -2319,7 +2338,7 @@ theorem elab_fltPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelo
   simp only [Option.none_or] at he
   have hf : ∃ f, FArith.of (if dec = true then .sub else .add) = some f := by cases dec <;> exact ⟨_, rfl⟩
   have fin : PKeeps s1 s' ∧ ∃ E, v = { e := E, t := .float k } ∧
-      QR dm ctx env E (.float k) (fpPostBy dm σ (lvWay l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l
+      QR dm ctx env E (.float k) (fpPostBy dm σ (lvWay σ l oneE (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l
         (binOf (if dec = true then .sub else .add)) k (fun m => qrun dm σ m l)) := by
     have key : ∀ {w w' : LvWay} {place : Bool}, (w == .twice && effectFree l1.e) = false → w ≠ .none → (placePtr σ).isSome = true →
         w' = .after ∨ w' = .before →
@@ -2339,19 +2358,19 @@ theorem elab_fltPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelo
       obtain ⟨k3, E, rfl, q3⟩ := fpPlaceOp_post hs hc ha1 hpl t1 ev1 hps hpp hf hw' h5
       cases he
       exact ⟨k3, E, rfl, q3⟩
-    rcases lvWay_cases hway with ⟨hw, hpu, hvl, hl⟩ | ⟨hpl', hw, hl⟩ | ⟨hpl', hw, hl⟩
+    rcases lvWay_cases (nfVar_of ha1) hway with ⟨hw, hpu, hvl, hl⟩ | ⟨hpl', hw, hl⟩ | ⟨hpl', hw, hl⟩
     · have hfree : effectFree l1.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
-      rw [show formWay l (.const (.int 1 .int)) = _ from hw] at he
+      rw [show formWay (nfVar s1) l (.const (.int 1 .int)) = _ from hw] at he
       obtain ⟨k3, e3, q3⟩ := fpAssignOp_post hs hc ha1 hpl t1 b1 vol1 ev1 hfree hps hf hpu hvl he
       exact ⟨k3, _, e3, by rw [hl]; exact q3⟩
-    · have h2 : (formWay l oneE == .twice && effectFree l1.e) = false := by
+    · have h2 : (formWay (nfVar s1) l oneE == .twice && effectFree l1.e) = false := by
         rcases hw with ⟨-, hpu, hvl⟩ | hw
         · rw [(elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1]; simp
         · rw [hw]; rfl
       rw [hl]
       exact key h2 (by rcases hw with ⟨hw, -⟩ | hw <;> rw [hw] <;> decide) hpl' (.inl rfl) he
     · rw [hl]
-      exact key (w := formWay l oneE) (by rw [hw]; rfl) (by rw [hw]; decide) hpl' (.inr rfl) he
+      exact key (w := formWay (nfVar s1) l oneE) (by rw [hw]; rfl) (by rw [hw]; decide) hpl' (.inr rfl) he
   obtain ⟨k3, E, rfl, q3⟩ := fin
   have hnv : NVOk (.postfix dec l) { e := E, t := .float k } = true := NVOk.ofT (t := .float k) rfl rfl rfl
   refine ⟨k1.trans k3, rfl, rfl, hnv, rfl, ?_⟩

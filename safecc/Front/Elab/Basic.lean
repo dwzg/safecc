@@ -433,7 +433,7 @@ def newStat (x : String) : E Ident := do
 /-- The name of the implementation's object that keeps the address of an lvalue
 that an assignment must not evaluate twice (§6.5.16.2p3): that of `E1` in
 `E1 op= E2`, where an operand has a floating type and `E1` has a side effect
-(`Sem.stepE`), and that of a bit-field of a structure that is not an object
+(`Sem.formWay`), and that of a bit-field of a structure that is not an object
 the program names, as the bytes of the bit-field are stored one after the
 other. It is a pointer to `void` with static storage duration, which
 `Ast.placeDecls` declares in a unit that has such an assignment. It starts
