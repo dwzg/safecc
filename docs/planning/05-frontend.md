@@ -165,6 +165,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - The grammar is ambiguous where `typedef-name` is an identifier.
        The theorem says the result is *a* derivation; that it is the
        one §6.7.8p3 means is the scope rule above, which is tested.
+       `15-tokens-and-names.md` has the design of its specification.
    - *Not proved.* Completeness: that every derivable token string is
      accepted (with the scope rule). It is tested: the corpus, as
      `safecc.C.Print` writes it, and `tests/Parse` are parsed in
