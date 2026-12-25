@@ -896,6 +896,27 @@ def valAddr (k : CompositeKind) (tag : String) : Expr → Option Expr
     else none
   | _ => none
 
+mutual
+/-- For a core lvalue: the expression that evaluates it, and then `rd` of an
+lvalue of the same object that may be evaluated more than once (`simpleLv`).
+`none` where it has no such form. -/
+def lvRead (rd : Expr → Expr) : Expr → Option Expr
+  | .var x => some (rd (.var x))
+  | .member e k tag f => lvRead (fun l => rd (.member l k tag f)) e
+  | .deref a => adRead rd a
+  | _ => none
+
+/-- As `lvRead`, for the address `a` of the object. -/
+def adRead (rd : Expr → Expr) : Expr → Option Expr
+  | .addrOf lv => lvRead rd lv
+  | .comma x a => (adRead rd a).map (.comma x ·)
+  | .cond c a b =>
+    match adRead rd a, adRead rd b with
+    | some x, some y => some (.cond c x y)
+    | _, _ => none
+  | _ => none
+end
+
 /-- The member `f` of the structure or union value `v` that is no lvalue
 (§6.5.2.3p3), kept in a temporary object (§6.2.4p8). -/
 def tempMember (v : EV) (f : String) : E EV := do
@@ -907,9 +928,10 @@ def tempMember (v : EV) (f : String) : E EV := do
 (§6.5.2.3p3), as of the result of an assignment, `?:` or a comma: a value,
 read from the object `v` is the value of (`valAddr`) at once, so before
 anything can modify that object. An array member, which is converted to a
-pointer into the value (§6.3.2.1p3), a bit-field, a `volatile` member and the
-member of the result of a call are those of a temporary object (`tempMember`),
-as in the safe profile. -/
+pointer into the value (§6.3.2.1p3), a `volatile` member and the member of the
+result of a call are those of a temporary object (`tempMember`), as in the safe
+profile. The value of a bit-field, whose bytes are read one by one, is read from
+the object where the way to it has a simple end (`lvRead`). -/
 def valMember (v : EV) (f : String) : E EV := do
   let a := match v.t with
     | .composite k tag => valAddr k tag v.e
@@ -919,6 +941,12 @@ def valMember (v : EV) (f : String) : E EV := do
   | some a =>
     let m ← selectMember { e := .deref a, t := v.t, lv := true } f
     match m.t, m.bits, m.volatile with
+    | .int kb, some (bit, w), false =>
+      let dm := (← get).dm
+      match lvRead (fun lv => bitValue dm (bitWork dm bit w)
+          (bitLoad dm (fun i => elemLv dm (.int .uchar) lv i) bit w false) w kb) m.e with
+      | some e => return { e := e, t := .int (bitKind dm kb w) }
+      | none => tempMember v f
     | .int _, none, false | .pointer .., none, false | .composite .., none, false
     | .float _, none, false => rval m
     | _, _, _ => tempMember v f

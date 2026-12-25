@@ -550,7 +550,11 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
               rcases htd : ltdefDecl dm σ d with _ | σ2
               · rw [htd] at hok'
                 rcases hst : lstatItem dm σ d with _ | σ3
-                · rw [hst] at hok'; cases hok'
+                · rw [hst] at hok'
+                  simp only [Bool.and_eq_true] at hok'
+                  obtain ⟨e, msg, -, -, rfl, -⟩ := lassertOk_some hok'.1
+                  exact (itemsC_assert hs (s := { s with line := l }) hok'.1 hok'.2 ha1 hh1 htx hB hl2 heq hq
+                    heq2).unline
                 exact (itemsC_stat hs hc (s := { s with line := l }) hst hok ha1 hh1 htx hB hl2 heq hq
                   heq2).unline
               obtain ⟨x, t, c, htd', -⟩ := ltdefDecl_some htd

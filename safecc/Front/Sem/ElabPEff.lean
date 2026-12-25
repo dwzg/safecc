@@ -904,8 +904,10 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         cases arrow with
         | true => simp at ht
         | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at ht
-        obtain ⟨⟨o, t⟩, hrm, rfl⟩ := ht
+        simp only [Bool.false_eq_true, ↓reduceIte] at ht
+        rcases rvCl_some _ _ ht with ⟨o, t, hrm, rfl⟩ | ⟨hrm, b, hrb, rfl⟩
+        rotate_left
+        · exact Or.inl (elab_valBit hs hc (fun e n' _ => elab_peff hs hc e n') ha hpe hrm hrb he)
         obtain ⟨k, tag, c0, n1, al, sz, al', hce, hm, hsz, hst, hag, hsc, hob, ho, -, hal, hd, hoa⟩ :=
           rvMem_some _ _ hrm
         cases hce
@@ -956,7 +958,20 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have hs0 : 0 < sz := by
           obtain ⟨_, h2, h3⟩ := objTy_size hs σ.tags ha.pos t hob
           rw [hst] at h2; cases h2; exact h3
-        refine ⟨k1, rfl, rfl, NVOk.of rfl (by cases t <;> simp [aggOk, valAddr]), rfl, ?_⟩
+        refine ⟨k1, rfl, rfl, ?_, rfl, ?_⟩
+        · refine NVOk.of rfl ?_
+          cases t with
+          | composite k0 tag0 =>
+            simp only [aggOk, valAddr, and_self, ↓reduceIte, Option.isSome_some, Bool.or_true, Bool.true_and,
+              Option.bind_some, adRead, asgE]
+            cases hag' : asgE e with
+            | false => rfl
+            | true =>
+              obtain ⟨a', haa', hx⟩ := NVOk.asg nv1 t1 hag'
+              rw [haa] at haa'
+              cases haa'
+              simpa using hch.lvRead (by simpa only [lvRead] using hx) id
+          | _ => rfl
         refine (QR.valMember hs hc ha.ctenv ev1 haa hsz hch hsc hst hs0 ho hal hd hoa).mono
           fun m _ w m' fp hw => ⟨fp, ?_⟩
         simpa only [qrun, hbm0, hpe, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte,
@@ -1241,14 +1256,14 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     rcases hq : qty dm σ e with _ | ce <;> rw [hq] at ht
     · cases ht
     have hsz : szCl dm σ.tags false ce.ty = some c ∧
-        (∀ t, ce = .rv t → bfExpr e = false ∧ fnDes σ e = none ∧ derefE e = false) := by
+        (∀ t, ce = .rv t → (bfExpr e && intCl (some (.rv t))) = false ∧ fnDes σ e = none ∧ derefE e = false) := by
       cases ce with
       | lv t q => exact ⟨ht, fun _ h => by cases h⟩
       | rv t =>
         simp only at ht
         split at ht
         · cases ht
-        · rename_i hb; exact ⟨ht, fun _ _ => by simpa [and_assoc] using hb⟩
+        · rename_i hb; exact ⟨ht, fun _ h => by cases h; simpa [and_assoc] using hb⟩
     obtain ⟨rfl, z, hz, hzn⟩ := szCl_some dm hsz.1
     rw [elabExpr] at he
     el_simp at he
@@ -1259,7 +1274,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         | lv t q => obtain ⟨h1, h2, -, -, h5, -⟩ := hr; exact ⟨h1, h5, h2⟩
         | rv t => obtain ⟨h1, h2, -, -, h5, -⟩ := hr; exact ⟨h1, h5, h2⟩
       · rcases hr with ⟨hbe, k, rfl, -⟩ | ⟨hfd, t, rfl, -⟩
-        · rw [(hsz.2 _ rfl).1] at hbe; cases hbe
+        · have := (hsz.2 _ rfl).1; rw [hbe] at this; cases this
         · simp [(hsz.2 _ rfl).2.1, (hsz.2 _ rfl).2.2] at hfd
     obtain ⟨hk, hty, hfn⟩ := key
     simp only [modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, hfn, Bool.false_eq_true,

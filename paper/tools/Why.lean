@@ -312,7 +312,7 @@ def stmtWhy (dm : DataModel) (σ : PEnv) (line : Nat) : Ast.Stmt → Option Reas
     match ldecl (lsizeT dm σ) σ.stags σ.tds d with
     | some (x, t, k, none) =>
       if !ldeclOk dm σ.enter x t then some { line, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr t }
-      else if !lnoBits σ.tags Elab.fuel t then
+      else if !lnewOk dm σ.tags t then
         some { line, cat := "decl:bit-fields-no-initializer", detail := x }
       else loop (σ.enter.bind x (.obj t k default))
     | some (x, t, k, some i) =>
@@ -349,7 +349,7 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
       match i with
       | none =>
         if !ldeclOk dm σ0 x t then some { line := l, cat := "decl:object-type", detail := x ++ " : " ++ ctyStr t }
-        else if !lnoBits σ0.tags Elab.fuel t then
+        else if !lnewOk dm σ0.tags t then
           some { line := l, cat := "decl:bit-fields-no-initializer", detail := x }
         else itemsWhy dm (σ0.bind x (.obj t c default)) rest
       | some i =>
@@ -377,6 +377,7 @@ def itemsWhy (dm : DataModel) (σ : PEnv) : List Ast.BlockItem → Option Reason
             match lstatItem dm σ d with
             | some σ1 => itemsWhy dm σ1 rest
             | none =>
+              if lassertOk dm σ d then itemsWhy dm σ rest else
               -- an object with static storage duration (`lstatItem`)
               match lstatDecl dm σ d with
               | some (σ1, x, t, c, i) =>

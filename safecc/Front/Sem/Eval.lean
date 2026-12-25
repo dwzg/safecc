@@ -227,8 +227,8 @@ def evalI : Nat → PEnv → List Pointer → Mem → List Ast.BlockItem → Opt
           | none =>
             match i with
             | none =>
-              match lundef dm σ.tags m p ty with
-              | .error u => .ok (.ub u)
+              match lundefB dm (σ.bind x (.obj ty c p)) m p ty with
+              | .error u => .ok (lofErr u)
               | .ok m1 => evalIR n (σ.bind x (.obj ty c p)) ps m1 rest none
             | some i =>
               match linitD dm (σ.bind x (.obj ty c p)) m x
@@ -249,6 +249,7 @@ def evalI : Nat → PEnv → List Pointer → Mem → List Ast.BlockItem → Opt
           match lenumerators dm (σ.enumTag o) es 0 with
           | some σ1 => evalIR n σ1 ps m rest t
           | none => .error .stuck
+        | .assert _ _ => evalIR n σ ps m rest t
         | d =>
           match ltdef dm σ d with
           | some (x, ty, c) => evalIR n (σ.bind x (.tdef ty c)) ps m rest t
@@ -640,6 +641,7 @@ theorem evalI_step {n : Nat} (ih : EvalOk dm n) (σ : PEnv) (ps : List Pointer) 
         · split at h
           · exact .enumD ‹_› (ihIR _ _ _ _ _ _ h)
           · cases h
+        · exact .assertD (ihIR _ _ _ _ _ _ h)
         · split at h
           · exact .tdefD ‹_› (ihIR _ _ _ _ _ _ h)
           · split at h

@@ -185,6 +185,24 @@ def declareObj (x : String) (name : Ident) (ty : QType) (init : Option (List Ini
     set { s with objs := s.objs.push o }
     return ty
 
+/-- `declareObj` for a declaration in a block with `extern` (§6.2.2p4): the size
+of an array that no declaration at file scope before says is the size in this
+block only (§6.2.7p4), and goes to `GlobalObj.inner`. -/
+def declareInner (x : String) (name : Ident) (ty : QType) : E QType := do
+  let s ← get
+  let old := (s.objIdx name).map (s.objs[·]!)
+  match ty.ty with
+  | .array e (_ + 1) =>
+    if old.any (!isIncompleteArray ·.ty.ty) then return ← declareObj x name ty none false
+    let _ ← declareObj x name { ty with ty := .array e 0 } none false
+    if let some u := old.bind (·.inner) then
+      if !compatible u ty.ty then
+        err s!"'{x}' is declared with the types {u} and {ty.ty} (C17 6.2.7p2)"
+    modify fun s => { s with objs := s.objs.map fun o =>
+      if o.name == name && o.unit == s.unit then { o with inner := some ty.ty } else o }
+    return ty
+  | _ => declareObj x name ty none false
+
 /-- The init-declarators `ds` of a declaration (§6.7) whose declaration
 specifiers give `info`, at file scope (`file`) or in a block: the
 statements that initialize the automatic objects they declare. -/
@@ -281,7 +299,13 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           | .var c' _ true => c' == c
           | _ => false
         noteThread c
-        let ty ← declareObj x c di.ty none false
+        -- the composite type with that of the declaration that is visible, if
+        -- one is (§6.2.7p4), not of those in the scopes of other blocks
+        let vis ← lookupId x
+        let ty ← declareInner x c di.ty
+        let ty := if isIncompleteArray di.ty.ty then (match vis with
+          | some (.var c' t true) => if c' == c then t else di.ty
+          | _ => di.ty) else ty
         bindId x (.var c ty true)
         setAlign c
       else if info.storage == some "static" then
@@ -318,8 +342,9 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
           bindId x (.var c { di.ty with ty := ty' } false)
           ty := ty'
         | none =>
-          out := out ++ [.uninit c di.ty.ty] ++
-            (← bitZero fuel di.ty.ty (.var c)).map fun e => Stmt.expr e
+          -- one statement: the object is indeterminate (§6.2.4p6)
+          let zeros ← bitZero fuel di.ty.ty (.var c)
+          out := out ++ [seqs (.uninit c di.ty.ty :: zeros.map fun e => Stmt.expr e)]
         if !(← isComplete ty) then
           err s!"the object '{x}' has the incomplete type {ty} (C17 6.7p7)"
         let cty ← alignedType ty info.align

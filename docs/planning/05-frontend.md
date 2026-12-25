@@ -302,11 +302,24 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Members of structure values* (§6.5.2.3p3). The value of a call, an
      assignment, `?:` or a comma is no lvalue; it is kept in a temporary
      object of the block (§6.2.4p8), and the member is read from there.
-     Outside the safe profile a member that is no array, bit-field or
-     `volatile` member is read at once from the object the value is that
-     of, where the expression has one (`Elab.valAddr`): not that of a call.
+     Outside the safe profile a member that is no array or `volatile`
+     member is read at once from the object the value is that of, where the
+     expression has one (`Elab.valAddr`): not that of a call, but
+     `Ast.nameUnit` assigns the value of a call to an object before. A
+     bit-field is read there too, where that object is one that may be
+     named more than once (`Elab.lvRead`), as its bytes are read one by one.
+     The surface semantics gives these members a meaning
+     (`Sem.rvMem`, `Sem.rvBit`), but not an array member: it would need the
+     lifetime of the temporary object (§6.2.4p8), which ends with the full
+     expression. Nor has it one for the value of an assignment to an lvalue
+     such as `*p`, whose member the elaborator reads from an object of its own.
    - *Compound literals* (§6.5.2.5). Outside a function the literal is
-     an object of the program with a constant initializer. In a function
+     an object of the program with a constant initializer: `Ast.statUnit`
+     declares it at file scope before the declaration that has the
+     literal, `static T x = { ... };`, and puts its name
+     (`Elab.statLitName`) in the place of the literal, so that the surface
+     semantics needs no more to give it a meaning. Left to the elaborator is
+     the literal of a declaration that defines a type. In a function
      it is an object of the innermost enclosing block that the
      initializer's assignments fill each time the literal is evaluated.
      `Ast.nameUnit` (`safecc.Front.NameLits`) declares that object in the
@@ -321,6 +334,36 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Anonymous structures and unions* (§6.7.2.1p13) are members the
      core type names `.i`; a member name is looked up through them, in
      expressions and in designators.
+   - *Declarations that are written in another way* (`safecc.Front.Rewrite`,
+     steps of `Ast.unitDecls`). The elaborator and the surface semantics
+     both read the unit after these steps, so they need no case of their
+     own, and no theorem says that a step keeps the meaning: like the rest
+     of `unitDecls`, each is part of what the surface semantics says a
+     program means. A step is done only where conditions on the syntax hold
+     that are there to make it safe, of the constraints too; elsewhere the
+     elaborator compiles the declaration as it is, outside the proved fragment.
+     What is proved is on which programs they matter: a unit without any of
+     these constructs, nor a compound literal at file scope (`Ast.plainUnit`),
+     has the declarations that the older steps give (`Ast.unitDecls_plain`).
+     The tests are `tests/Random/gen_decls.py`, for valid programs,
+     `tests/Run/rewrite_*.c`, and `tests/Run/reject/rewrite_*.c`, invalid
+     programs that a step would make valid but for a condition.
+     - `hoistUnit`: declarations with `extern` and of functions in a block
+       go to file scope (§6.2.2p4, p5), if all declarations of the identifier
+       write the same type, so that none completes the type of another
+       (§6.2.7p4), and all identifiers and tags in it mean the same there.
+     - `storeUnit`: `register` of a scalar object that no `&` names, `auto`, and
+       `extern` for a function, say nothing and are left out (§6.7.1); a
+       type that a typedef in a block defines is declared before it.
+     - `packUnit`: the last parameters of scalar type of a `static` function
+       that is only called, but for those that an operand of `&` names, are
+       the members of a structure, the last
+       parameter, and the arguments a compound literal (§6.9.1p9,
+       §6.5.2.2p7), so that eight are left. A function that another unit can call, or whose name is
+       used for a pointer, keeps the block of arguments described below.
+     - `protoUnit`: a type of a parameter in a prototype that takes more than
+       pointer declarators or an array gets a typedef name (§6.7.8p3), as
+       `int (*cmp)(const void *, const void *)`.
    - *Declarations in a block with `extern`* (§6.2.2p4) name the object
      of the program; the objects of the function are kept clear of its
      name.
@@ -607,10 +650,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      Not yet of the fragments: structure types with
      bit-fields defined in a block (`lmember` of `ltagItem` takes no
      width; block-scope types have no `PEnv.bits`); unions with bit-fields;
-     initializer lists for them (`laggOk`); automatic objects of them
-     without an initializer (`lnoBits`: the elaborator zeroes the bytes
-     of their bit-fields, of which the surface semantics says nothing);
+     initializer lists for them (`laggOk`);
      and bit-fields in expressions other than those below.
+     An automatic object of them without an initializer has zeros in the
+     bytes of its bit-fields in the surface semantics too (`lundefB`,
+     `bitZero_run`): so a bit-field that never got a value is not reported
+     there either (`tests/Surface/apart/bitfields_unset.c`).
      Bit-fields in expressions (`elab_peff`, ElabBitBase.lean), first a
      read `E.f` or `E->f` where `E` is an identifier, a parenthesized
      one or a `.` member chain of one (`bfBase`), and a simple

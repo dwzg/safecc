@@ -55,6 +55,57 @@ def aggE : Ast.Expr → Bool
   | .assign op l _ => op == "=" && bfBase l
   | _ => true
 
+/-- Whether the value of `e`, of a structure or union type, is that of an
+assignment to an object that the program names, or a member of one (`bfBase`),
+whichever operand it is the value of (§6.5.1p5, §6.5.15p4, §6.5.17p2), or a
+member of such a value. The
+value of a call whose member is selected is of this form (`Ast.keepCall`). -/
+def asgE : Ast.Expr → Bool
+  | .paren e => asgE e
+  | .cond _ a b => asgE a && asgE b
+  | .comma _ b => asgE b
+  | .assign op l _ => op == "=" && bfBase l
+  | .member e false _ => asgE e
+  | _ => false
+
+/-- The bit-field `f` of the value of the expression `e` of the classification
+`c`, a structure or union that is no lvalue (§6.5.2.3p3): the implementation
+reads its bytes one by one, from the object of an assignment (`asgE`). -/
+def rvBit (e : Ast.Expr) (c : Option Cl) (f : String) : Option BitF :=
+  match c with
+  | some (.rv (.composite k tag)) =>
+    match bfOf dm σ k tag f, sizeAlign dm σ.tags (.composite k tag) with
+    | some b, some (n, al) =>
+      if asgE e && decide (b.off + (b.bit / 8 + bfCount b.bit b.width) ≤ n) && decide (al ≠ 0) then some b else none
+    | _, _ => none
+  | _ => none
+
+/-- What `rvBit` requires. -/
+theorem rvBit_some {e : Ast.Expr} {c : Option Cl} {f : String} {b : BitF}
+    (h : rvBit dm σ e c f = some b) :
+    ∃ k tag n al, c = some (.rv (.composite k tag)) ∧ bfOf dm σ k tag f = some b ∧
+      sizeAlign dm σ.tags (.composite k tag) = some (n, al) ∧ asgE e = true ∧
+      b.off + (b.bit / 8 + bfCount b.bit b.width) ≤ n ∧ al ≠ 0 := by
+  unfold rvBit at h
+  split at h
+  · rename_i k tag
+    split at h
+    · rename_i b' n al h1 h2
+      split at h
+      · rename_i hc
+        cases h
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        exact ⟨k, tag, n, al, rfl, h1, h2, hc.1.1, hc.1.2, hc.2⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- An lvalue is not a value that is no lvalue. -/
+@[simp] theorem rvBit_lv {e : Ast.Expr} {f : String} {t : CType} {q : Qual} :
+    rvBit dm σ e (some (.lv t q)) f = none := rfl
+
+@[simp] theorem rvBit_none {e : Ast.Expr} {f : String} : rvBit dm σ e none f = none := rfl
+
 /-- The member `f` of the value of the expression `e` of the classification
 `c`, a structure or union that is no lvalue (§6.5.2.3p3, `aggE`): its offset
 and its type, which is a scalar, a structure or a union type of the
@@ -126,6 +177,50 @@ theorem rvMem_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q :
 
 @[simp] theorem rvMem_none {e : Ast.Expr} {f : String} : rvMem dm σ e none f = none := rfl
 
+/-- The classification of the member `f` of a value that is no lvalue
+(`rvMem`), or of a bit-field of it (`rvBit`), promoted (§6.3.1.1p2). -/
+def rvCl (e : Ast.Expr) (c : Option Cl) (f : String) : Option Cl :=
+  match rvMem dm σ e c f with
+  | some r => some (.rv r.2)
+  | none => (rvBit dm σ e c f).map fun b => .rv (.int (bfKind dm b.kind b.width))
+
+/-- The member of a value is a value (§6.5.2.3p3). -/
+theorem rvCl_some {e : Ast.Expr} {c : Option Cl} {f : String} {r : Cl} (h : rvCl dm σ e c f = some r) :
+    (∃ o t, rvMem dm σ e c f = some (o, t) ∧ r = .rv t) ∨
+      rvMem dm σ e c f = none ∧ ∃ b, rvBit dm σ e c f = some b ∧ r = .rv (.int (bfKind dm b.kind b.width)) := by
+  unfold rvCl at h
+  split at h
+  · rename_i x hx
+    cases h; exact .inl ⟨x.1, x.2, hx, rfl⟩
+  · rename_i hx
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨hx, b, hb, rfl⟩
+
+/-- The value is one of a structure or union type. -/
+theorem rvCl_agg {e : Ast.Expr} {c : Option Cl} {f : String} {r : Cl} (h : rvCl dm σ e c f = some r) :
+    ∃ k tag, c = some (.rv (.composite k tag)) := by
+  rcases rvCl_some dm σ h with ⟨_, _, h, -⟩ | ⟨-, _, h, -⟩
+  · obtain ⟨k, tag, -, -, -, -, -, h, -⟩ := rvMem_some dm σ h
+    exact ⟨k, tag, h⟩
+  · obtain ⟨k, tag, -, -, h, -⟩ := rvBit_some dm σ h
+    exact ⟨k, tag, h⟩
+
+theorem rvCl_notlv {e : Ast.Expr} {c : Option Cl} {f : String} {t : CType} {q : Qual} :
+    (rvCl dm σ e c f = some (.lv t q)) = False := by
+  refine eq_false fun h => ?_
+  rcases rvCl_some dm σ h with ⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+
+@[simp] theorem rvCl_lv {e : Ast.Expr} {f : String} {t : CType} {q : Qual} :
+    rvCl dm σ e (some (.lv t q)) f = none := rfl
+
+@[simp] theorem rvCl_none {e : Ast.Expr} {f : String} : rvCl dm σ e none f = none := rfl
+
+/-- The value of the bit-field `b` of the structure or union value `v`
+(§6.5.2.3p3, §6.2.6.1p4). -/
+def bitVal (b : BitF) : SV → Except UB SV
+  | .agg bs => (bfVal dm bs b).map .int
+  | _ => .ok (.int 0)
+
 /-- The value of the member of type `t` at offset `o` of the structure or
 union value `v` in the memory `m` (§6.5.2.3p3): what its bytes represent
 (§6.2.6.1p4), as they would in an object (`readSV`, `readPtr`, `readFlt`). -/
@@ -142,6 +237,15 @@ def aggVal (m : Mem) (o : Nat) (t : CType) (v : SV) : Except UB SV :=
 theorem rvMem_congr {σ σ' : PEnv} (hm : σ'.member? = σ.member?) (ht : σ'.tags = σ.tags) :
     rvMem dm σ' = rvMem dm σ := by
   funext e c f; simp only [rvMem, hm, ht]
+
+/-- `rvCl` depends on the members, the types and the bit-fields in scope. -/
+theorem rvCl_congr {σ σ' : PEnv} (hm : σ'.member? = σ.member?) (ht : σ'.tags = σ.tags)
+    (hb : bfOf dm σ' = bfOf dm σ) : rvCl dm σ' = rvCl dm σ := by
+  funext e c f; simp only [rvCl, rvBit, rvMem_congr dm hm ht, hb, ht]
+
+theorem rvBit_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hb : bfOf dm σ' = bfOf dm σ) :
+    rvBit dm σ' = rvBit dm σ := by
+  funext e c f; simp only [rvBit, hb, ht]
 
 theorem aggVal_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) : aggVal dm σ' = aggVal dm σ := by
   funext m o t v; simp only [aggVal, ht]
@@ -408,7 +512,8 @@ to the function (§6.3.2.1p4), of a pointer type of the fragment
 (`objTy`); `&` of a function designator is that pointer (§6.5.3.2p3);
 `sizeof` does not take a function designator (§6.5.3.4p1). A member of a
 structure or union that is no lvalue, as the result of an assignment, `?:` or
-a comma, is a value (§6.5.2.3p3, `rvMem`). `*` of a
+a comma, is a value (§6.5.2.3p3, `rvMem`), and so is a bit-field of one that
+is assigned (`rvBit`). `*` of a
 pointer to a function is a function designator too (§6.5.3.2p4),
 converted to the pointer to the function (§6.3.2.1p4, `derefE`): `(*f)(x)`
 and `(**f)(x)` are the call `f(x)`. The fragment does not have `&*E` of
@@ -600,7 +705,7 @@ def qty : Ast.Expr → Option Cl
           | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
-      | _ => if arrow then none else (rvMem dm σ e (some c) f).map fun r => .rv r.2
+      | _ => if arrow then none else rvCl dm σ e (some c) f
     | none => none
   | .assign op l r =>
     if op = "=" then
@@ -694,7 +799,8 @@ def qty : Ast.Expr → Option Cl
     -- a bit-field (§6.5.3.4p1)
     match qty e with
     | some (.lv t _) => szCl dm σ.tags false t
-    | some (.rv t) => if bfExpr e || (fnDes σ e).isSome || derefE e then none else szCl dm σ.tags false t
+    -- (the value of a bit-field has an integer type, §6.3.1.1p2)
+    | some (.rv t) => if bfExpr e && intCl (some (.rv t)) || (fnDes σ e).isSome || derefE e then none else szCl dm σ.tags false t
     | none => none
   | .sizeofT tn =>
     match ltyName σ.stags σ.tds tn with
@@ -1060,7 +1166,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         | _ =>
           match rvMem dm σ e (qty dm σ e) f with
           | some (o, t) => aggVal dm σ m1 o t r
-          | none => pure (.int 0)) m
+          | none =>
+            match rvBit dm σ e (qty dm σ e) f with
+            | some b => bitVal dm b r
+            | none => pure (.int 0)) m
   | .assign op l r =>
     match qty dm σ l with
     | some (.lv t q) =>

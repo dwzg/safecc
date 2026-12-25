@@ -1155,6 +1155,10 @@ theorem member_ret (σ : PEnv) (r : CType) : ({ σ with ret := r } : PEnv).membe
   member_congr rfl rfl rfl rfl
 theorem rvMem_ret (σ : PEnv) (r : CType) : rvMem dm { σ with ret := r } = rvMem dm σ :=
   rvMem_congr dm (member_ret σ r) rfl
+theorem rvCl_ret (σ : PEnv) (r : CType) : rvCl dm { σ with ret := r } = rvCl dm σ :=
+  rvCl_congr dm (member_ret σ r) rfl (bfOf_congr rfl rfl rfl)
+theorem rvBit_ret (σ : PEnv) (r : CType) : rvBit dm { σ with ret := r } = rvBit dm σ :=
+  rvBit_congr dm rfl (bfOf_congr rfl rfl rfl)
 theorem aggVal_ret (σ : PEnv) (r : CType) : aggVal dm { σ with ret := r } = aggVal dm σ :=
   aggVal_congr dm rfl
 theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = aggFree σ := aggFree_congr rfl rfl
@@ -1202,7 +1206,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, fnDes_ret,
+        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
         aggFree_ret, tds_ret]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
@@ -3041,30 +3045,6 @@ end
 or union type. -/
 theorem fuel_eq : fuel = 99998 + 1 + 1 := rfl
 
-/-- A static assertion of the fragment (`lassertOk`, §6.7.10): the
-elaborator folds its expression to the value `iceT` gives
-(`elabICE_iceT`), and leaves its state as it is. -/
-theorem elabDecl_assert {σ : PEnv} (hs : Sane dm) {e : Ast.Expr} {msg : Token} {k : IntKind} {v : Int}
-    {s s' : Elab.St} {out : List Stmt} (ha : SzScope dm σ s) (hi : iceT dm σ e = some (k, v))
-    (h : elabDecl (.assert e msg) s = .ok (out, s')) : s' = s := by
-  unfold elabDecl at h
-  simp only [bind, StateT.bind, Except.bind] at h
-  rcases h0 : elabAssert fuel e msg s with _ | ⟨u, s1⟩ <;> rw [h0] at h
-  · cases h
-  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨-, rfl⟩ := h
-  rw [show fuel = 99999 + 1 from rfl, elabAssert] at h0
-  simp only [bind, StateT.bind, Except.bind] at h0
-  rcases h1 : elabICE 99999 e "the expression of _Static_assert" s with _ | ⟨⟨⟨k', x'⟩, s2⟩⟩ <;>
-    rw [h1] at h0
-  · cases h0
-  obtain ⟨rfl, -, -⟩ := elabICE_iceT hs ha hi h1
-  dsimp only at h0
-  split at h0
-  · exact absurd h0 err_ok
-  · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
-    exact h0.2.symm
-
 section
 variable {ptrs : String → Pointer} {FS : List (String × LFun)} {OS : List LObj} {opre : List (LObj × Bool)}
 
@@ -3094,7 +3074,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
     (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpre hS h2
-  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte] at hb; cases hb; rfl⟩
 
 end
 
@@ -3169,7 +3149,7 @@ theorem UInv.tagObjStatic (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 
     (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS hpre h2
-  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte] at hb; cases hb; rfl⟩
 
 end
 
@@ -3806,7 +3786,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
     obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
     have hst1 : (σ.openTag c' (if u then .union else .struct) c').stags c' =
         some ((if u then .union else .struct), c') := by simp [PEnv.openTag]
-    simp only [lbaseP, lbase_suRef hst1, Option.some.injEq, Prod.mk.injEq] at hb
+    simp only [lbaseP, lbase_suRef hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
     obtain ⟨rfl, rfl⟩ := hb
     obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
       (fun info' s1 h1 => by
@@ -3832,7 +3812,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
   simp only [Ast.Decl.decl.injEq, List.cons.injEq, and_true, true_and] at he0
   obtain ⟨rfl, rfl⟩ := he0
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
-  simp only [lbaseP, lbase_suRef hst1, Option.some.injEq, Prod.mk.injEq] at hb
+  simp only [lbaseP, lbase_suRef hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
   obtain ⟨rfl, rfl⟩ := hb
   obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
     (fun info' s1 h1 => by
@@ -3885,9 +3865,10 @@ theorem UInv.enumObj (hs : PSane dm) {σ σ1 σ2 : PEnv} {s s' : Elab.St} {dcl :
   simp only [Except.ok.injEq, Prod.mk.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
   refine ⟨rfl, fun ps t0 c1 hb => ?_⟩
-  simp [lbaseP, lbase, primSpecs, primKind, kindSpellings, List.isPerm] at hb
-  obtain ⟨rfl, rfl⟩ := hb
-  rw [hinfo]; rfl
+  cases ps <;>
+  · simp [lbaseP, lbase, primSpecs, primKind, kindSpellings, List.isPerm, restrictFn, funTy] at hb
+    obtain ⟨rfl, rfl⟩ := hb
+    rw [hinfo]; rfl
 
 end
 
@@ -4004,7 +3985,7 @@ theorem unit_loop (hs : PSane dm) {ptrs : String → Pointer} {FS : List (String
     · -- a static assertion that holds (§6.7.10) leaves the state as it is
       obtain ⟨e, msg, k, v, rfl, hi, -⟩ := lassertOk_some hla
       have h4 := h.line l
-      obtain rfl := elabDecl_assert hs.sane h4.toUScope.sz hi h3
+      obtain ⟨rfl, -⟩ := elabDecl_assert hs.sane h4.toUScope.sz hi h3
       exact unit_loop hs hnd hf hg rest _ _ _ fsr _ s' h4 h1 hp hr
     · -- an object with alignment specifiers (§6.7.5)
       have hO : ∀ p ∈ os2, (σ2.ids p.1.name).isSome = true → p.1.name ∈ OS.map (·.name) :=
@@ -4233,6 +4214,8 @@ theorem link_okG {s : Elab.St} {prog : Program} (hm : s.multi = false)
         simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Bool.not_false] at he
         split at he
         · cases he
+        split at he
+        · cases he
         rename_i gl hgl
         have hG := forIn_except_yieldE _ _
           (fun (b : Array GlobalVar) (o : GlobalObj) => if (o.init.isSome || o.tentative) = true then
@@ -4273,6 +4256,8 @@ theorem link_okG {s : Elab.St} {prog : Program} (hm : s.multi = false)
           Except.pure] at he
         simp only [argvParamTy] at h1
         simp only [h1, Bool.false_eq_true, ↓reduceIte] at he
+        split at he
+        · cases he
         split at he
         · cases he
         rename_i gl hgl

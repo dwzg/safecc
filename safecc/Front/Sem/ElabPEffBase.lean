@@ -3996,9 +3996,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     all_goals first
       | (cases h; done)
       | (rename_i ho; cases h; first | rfl | exact Bool.and_eq_true_iff.1 ho)
-      | (obtain ⟨⟨o, t⟩, hr, rfl⟩ := Option.map_eq_some_iff.1 h
-         obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ho, _⟩ := rvMem_some _ _ hr
-         exact ho)
+      | (rcases rvCl_some _ _ h with ⟨o, t, hr, rfl⟩ | ⟨-, b, -, rfl⟩
+         · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ho, _⟩ := rvMem_some _ _ hr
+           exact ho
+         · rfl)
   | .assign op l r, c, h => by
     have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → objTy σ.tags t = true :=
       fun hl => (qty_wf l hl).1
@@ -4204,11 +4205,51 @@ def isNullVoidE : Expr → Bool
 
 /-- The elaborator knows the address of the object that a value of a
 structure or union type, which it gives for `e`, is the value of
-(`Elab.valAddr`), where `e` is no call (`aggE`). -/
+(`Elab.valAddr`), where `e` is no call (`aggE`), and reads a bit-field of it
+from the object that it is assigned to, where it is (`asgE`, `Elab.adRead`). -/
 def aggOk (e : Ast.Expr) (v : EV) : Bool :=
   match v.t with
-  | .composite k tag => !aggE e || (valAddr k tag v.e).isSome
+  | .composite k tag => (!aggE e || (valAddr k tag v.e).isSome) && (!asgE e || ((valAddr k tag v.e).bind (adRead id)).isSome)
   | _ => true
+
+mutual
+/-- Whether `lvRead` gives an expression does not depend on what is read. -/
+theorem lvRead_isSome (rd rd' : Expr → Expr) : ∀ (e : Expr), (lvRead rd e).isSome = (lvRead rd' e).isSome
+  | .var _ => rfl
+  | .member e k tag f => by simp only [lvRead]; exact lvRead_isSome _ _ e
+  | .deref a => by simp only [lvRead]; exact adRead_isSome _ _ a
+  | .intConst .. | .nullPtr .. | .addrOf .. | .decay .. | .funcAddr .. | .unop .. | .lnot .. | .cast ..
+  | .binop .. | .cmp .. | .ptrCmp .. | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .assignOp ..
+  | .ptrAssignAdd .. | .vload .. | .vstore .. | .call .. | .load .. | .assign .. | .comma .. | .cond .. => rfl
+
+theorem adRead_isSome (rd rd' : Expr → Expr) : ∀ (e : Expr), (adRead rd e).isSome = (adRead rd' e).isSome
+  | .addrOf e => by simp only [adRead]; exact lvRead_isSome _ _ e
+  | .comma a b => by simp only [adRead, Option.isSome_map, adRead_isSome rd rd' b]
+  | .cond c a b => by
+    have h1 := adRead_isSome rd rd' a
+    have h2 := adRead_isSome rd rd' b
+    simp only [adRead]
+    revert h1 h2
+    generalize adRead rd a = a1
+    generalize adRead rd' a = a2
+    generalize adRead rd b = b1
+    generalize adRead rd' b = b2
+    intro h1 h2
+    cases a1 <;> cases a2 <;> cases b1 <;> cases b2 <;> simp_all
+  | .intConst .. | .nullPtr .. | .var .. | .deref .. | .member .. | .decay .. | .funcAddr .. | .unop .. | .lnot ..
+  | .cast .. | .binop .. | .cmp .. | .ptrCmp .. | .ptrAdd .. | .ptrDiff .. | .logAnd .. | .logOr .. | .assignOp ..
+  | .ptrAssignAdd .. | .vload .. | .vstore .. | .call .. | .load .. | .assign .. => rfl
+end
+
+/-- An object that the program names, or a member of one, is read as it is. -/
+theorem simpleLv_lvRead : ∀ {e : Expr}, simpleLv e = true → ∀ rd, (lvRead rd e).isSome = true
+  | .var _, _, _ => rfl
+  | .member e _ _ _, h, _ => by simp only [lvRead]; exact simpleLv_lvRead (e := e) (by simpa [simpleLv] using h) _
+  | .intConst .., h, _ | .nullPtr .., h, _ | .addrOf .., h, _ | .decay .., h, _ | .funcAddr .., h, _
+  | .unop .., h, _ | .lnot .., h, _ | .cast .., h, _ | .binop .., h, _ | .cmp .., h, _ | .ptrCmp .., h, _
+  | .ptrAdd .., h, _ | .ptrDiff .., h, _ | .logAnd .., h, _ | .logOr .., h, _ | .assignOp .., h, _
+  | .ptrAssignAdd .., h, _ | .vload .., h, _ | .vstore .., h, _ | .call .., h, _ | .load .., h, _
+  | .assign .., h, _ | .comma .., h, _ | .cond .., h, _ | .deref .., h, _ => by simp [simpleLv] at h
 
 /-- A value the elaborator gives for the expression `e` and marks as a
 null pointer constant of type `void *` (`nullVoid`, §6.3.2.3p3) has that
@@ -4243,7 +4284,46 @@ theorem NVOk.agg {e : Ast.Expr} {v : EV} {k : CompositeKind} {tag : String}
     (h : NVOk e v = true) (ht : v.t = .composite k tag) (ha : aggE e = true) :
     ∃ a, valAddr k tag v.e = some a := by
   simp only [NVOk, aggOk, ht, ha, Bool.and_eq_true, Bool.not_true, Bool.false_or] at h
-  exact Option.isSome_iff_exists.1 h.2
+  exact Option.isSome_iff_exists.1 h.2.1
+
+/-- What reads the object that a value is assigned to (`aggOk`). -/
+theorem NVOk.asg {e : Ast.Expr} {v : EV} {k : CompositeKind} {tag : String}
+    (h : NVOk e v = true) (ht : v.t = .composite k tag) (ha : asgE e = true) :
+    ∃ a, valAddr k tag v.e = some a ∧ ∀ rd, (adRead rd a).isSome = true := by
+  simp only [NVOk, aggOk, ht, ha, Bool.and_eq_true, Bool.not_true, Bool.false_or] at h
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 h.2.2
+  obtain ⟨a, h1, h2⟩ := Option.bind_eq_some_iff.1 hx
+  exact ⟨a, h1, fun rd => by rw [← adRead_isSome id rd, h2]; rfl⟩
+
+/-- An lvalue is no value of an assignment (§6.5.16p3). -/
+theorem qty_lv_asgE : ∀ (e : Ast.Expr) {t : CType} {q : Qual}, qty dm σ e = some (.lv t q) → asgE e = false
+  | .paren e, _, _, h => by simp only [qty] at h; exact qty_lv_asgE e h
+  | .cond c a b, _, _, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first
+      | (cases h; done)
+      | (obtain ⟨x, -, h⟩ := Option.map_eq_some_iff.1 h; cases h)
+  | .comma a b, _, _, h => by
+    rw [qty_comma] at h
+    repeat' split at h
+    all_goals cases h
+  | .assign op l r, _, _, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals cases h
+  | .ident _, _, _, _ | .const _, _, _, _ | .string _, _, _, _ | .unary .., _, _, _ | .binary .., _, _, _
+  | .index .., _, _, _ | .postfix .., _, _, _ | .prefix .., _, _, _ | .cast .., _, _, _ | .sizeofE _, _, _, _
+  | .sizeofT _, _, _, _ | .alignofT _, _, _, _ | .generic .., _, _, _ | .trailing .., _, _, _
+  | .compound .., _, _, _ | .member _ true _, _, _, _ | .call .., _, _, _ => rfl
+  | .member e false f, _, _, h => by
+    simp only [qty] at h
+    split at h
+    · rename_i c hc
+      cases c with
+      | lv t q => simp only [asgE]; exact qty_lv_asgE e hc
+      | rv t => simp [Cl.base, rvCl_notlv] at h
+    · cases h
 
 /-- A value of a type that is no structure or union type, and that is not
 marked as a null pointer constant. -/
@@ -4259,31 +4339,49 @@ theorem aggOk_comma {a b : Ast.Expr} {v : EV} {ea : Expr} (h : NVOk b v = true) 
   simp only [NVOk, Bool.and_eq_true] at h
   replace h := h.2
   unfold aggOk at h ⊢
-  cases hv : v.t <;> simp_all [aggE, valAddr]
+  cases hv : v.t with
+  | composite k tag =>
+    simp only [hv, Bool.and_eq_true] at h ⊢
+    simp only [aggE, asgE, valAddr]
+    revert h
+    cases valAddr k tag v.e with
+    | none => simp
+    | some a => simp [adRead]
+  | _ => rfl
 
 /-- `c ? a : b` has the value of `a` or `b` (§6.5.15p4). -/
 theorem aggOk_cond {c a b : Ast.Expr} {va vb : EV} {k : CompositeKind} {tag : String} {ec : Expr}
     (ha : NVOk a va = true) (ta : va.t = .composite k tag) (hb : NVOk b vb = true)
     (tb : vb.t = .composite k tag) :
     aggOk (.cond c a b) { e := .cond ec va.e vb.e, t := .composite k tag } = true := by
-  simp only [aggOk, aggE]
-  cases h1 : aggE a
-  · simp
-  cases h2 : aggE b
-  · simp
-  obtain ⟨x, hx⟩ := NVOk.agg ha ta h1
-  obtain ⟨y, hy⟩ := NVOk.agg hb tb h2
-  simp [valAddr, hx, hy]
+  simp only [aggOk, aggE, asgE, Bool.and_eq_true]
+  constructor
+  · cases h1 : aggE a
+    · simp
+    cases h2 : aggE b
+    · simp
+    obtain ⟨x, hx⟩ := NVOk.agg ha ta h1
+    obtain ⟨y, hy⟩ := NVOk.agg hb tb h2
+    simp [valAddr, hx, hy]
+  · cases h1 : asgE a
+    · simp
+    cases h2 : asgE b
+    · simp
+    obtain ⟨x, hx, hx'⟩ := NVOk.asg ha ta h1
+    obtain ⟨y, hy, hy'⟩ := NVOk.asg hb tb h2
+    obtain ⟨x2, hx2⟩ := Option.isSome_iff_exists.1 (hx' id)
+    obtain ⟨y2, hy2⟩ := Option.isSome_iff_exists.1 (hy' id)
+    simp [valAddr, hx, hy, adRead, hx2, hy2]
 
 /-- `l = r` has the value of the object `l` designates, after the assignment
 (§6.5.16p3). -/
 theorem aggOk_assign {op : String} {l r : Ast.Expr} {v : EV} {k : CompositeKind} {tag : String}
     {er : Expr} (ht : v.t = .composite k tag) (h : bfBase l = true → simpleLv v.e = true) :
     aggOk (.assign op l r) { e := .assign v.t v.e er, t := v.t } = true := by
-  simp only [aggOk, ht, aggE]
+  simp only [aggOk, ht, aggE, asgE]
   cases hb : bfBase l
   · simp
-  · simp [valAddr, h hb]
+  · simp [valAddr, adRead, simpleLv_lvRead (h hb), h hb]
 
 /-- A value that is not marked as a null pointer constant. -/
 theorem NVOk.of {e : Ast.Expr} {v : EV} (hn : v.nullVoid = false) (h : aggOk e v = true) :
@@ -4422,7 +4520,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
         simp [sizeAlign, hci]
       refine ⟨{ e := .load (.composite k tag) v.e, t := .composite k tag }, ?_, rfl, rfl,
-        NVOk.of rfl (by simp [aggOk, valAddr]), rfl, ?_⟩
+        NVOk.of rfl (by simp [aggOk, valAddr, qty_lv_asgE e hp]), rfl, ?_⟩
       · unfold rval
         simp [hf, hl, hb, ht, pure, StateT.pure, Except.pure, isComplete, bind, StateT.bind,
           get, getThe, MonadStateOf.get, StateT.get, Except.bind, ha.dm, ha.tenv, hsa]
@@ -6055,7 +6153,7 @@ theorem castNum_ty {ld : Bool} {st : String → Option (CompositeKind × String)
         rcases List.mem_cons.1 (lookup_memP h2) with h | h
         · cases h; decide
         · exact castPrims_ty _ h
-    refine ⟨by simp [ltyName, lbaseP, lbase, primNames_specs h1, h3, ptrDecl], ?_⟩
+    refine ⟨by simp [ltyName, lbaseP, lbase, primNames_specs h1, h3, ptrDecl, restrictFn], ?_⟩
     simp only [primTy] at h3
     split at h3
     · cases h3; exact .inl ⟨_, rfl⟩
