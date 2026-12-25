@@ -401,12 +401,25 @@ def elabCond (e : Ast.Expr) (what : String) : E Expr := do
 /-- An expression evaluated for its effects (§6.8.3p2). -/
 def elabEffect (e : Ast.Expr) : E Expr := do return (← rval (← elabExpr fuel e)).e
 
+/-- A statement that is a block (§6.8.4p3, §6.8.5p5): a selection or an iteration
+statement, with its expressions, or a substatement of one. -/
+def oneBlock (p : E Stmt) : E Stmt := inBlock (do return [← p])
+
 /-- Run `p` as the body of a loop. -/
 def inLoop {α : Type} (p : E α) : E α := do
   modify fun s => { s with loops := s.loops + 1 }
   let r ← p
   modify fun s => { s with loops := s.loops - 1 }
   return r
+
+/-- A `for` statement (§6.8.5.3) with the expressions `i`, `c` and `st` and the
+body `b`, but for its block. -/
+def forStmt (i c st : Option Ast.Expr) (b : E Stmt) : E Stmt := do
+  let i ← i.mapM elabEffect
+  let c ← c.mapM (elabCond · "the condition of a for statement")
+  let st ← st.mapM elabEffect
+  let b ← inLoop (oneBlock b)
+  return seqs ((i.map Stmt.expr).toList ++ [.for c st b])
 
 mutual
 /-- A statement (§6.8). -/
@@ -438,33 +451,30 @@ def elabStmt : Nat → Ast.Stmt → E Stmt
     | .compound items => inBlock (elabItems n items)
     | .expr none => return .skip
     | .expr (some e) => return .expr (← elabEffect e)
-    | .ifThen c t =>
+    -- §6.8.4p3, §6.8.5p5: a selection or an iteration statement is a block, and so
+    -- is each of its substatements
+    | .ifThen c t => oneBlock do
       let c ← elabCond c "the condition of an if statement"
-      return .ite c (← inBlock (do return [← elabStmt n t])) .skip
-    | .ifElse c t e =>
+      return .ite c (← oneBlock (elabStmt n t)) .skip
+    | .ifElse c t e => oneBlock do
       let c ← elabCond c "the condition of an if statement"
-      let t ← inBlock (do return [← elabStmt n t])
-      return .ite c t (← inBlock (do return [← elabStmt n e]))
-    | .switch c b =>
+      let t ← oneBlock (elabStmt n t)
+      return .ite c t (← oneBlock (elabStmt n e))
+    | .switch c b => oneBlock do
       let v ← rval (← elabExpr fuel c)
       let st ← get
       let k := st.dm.promote (← kindOf v "the expression of a switch statement")
       set { st with switches := (k, [], false, st.loops) :: st.switches, loops := 0 }
-      let b ← inBlock (do return [← elabStmt n b])
+      let b ← oneBlock (elabStmt n b)
       modify fun s => { s with switches := s.switches.drop 1, loops := st.loops }
       return .switch k (toKind k v) b
-    | .while c b =>
+    | .while c b => oneBlock do
       let c ← elabCond c "the condition of a while statement"
-      return .while c (← inLoop (inBlock (do return [← elabStmt n b])))
-    | .doWhile b c =>
-      let b ← inLoop (inBlock (do return [← elabStmt n b]))
+      return .while c (← inLoop (oneBlock (elabStmt n b)))
+    | .doWhile b c => oneBlock do
+      let b ← inLoop (oneBlock (elabStmt n b))
       return .doWhile b (← elabCond c "the condition of a do statement")
-    | .for i c st b =>
-      let i ← i.mapM elabEffect
-      let c ← c.mapM (elabCond · "the condition of a for statement")
-      let st ← st.mapM elabEffect
-      let b ← inLoop (inBlock (do return [← elabStmt n b]))
-      return seqs ((i.map Stmt.expr).toList ++ [.for c st b])
+    | .for i c st b => oneBlock (forStmt i c st (elabStmt n b))
     | .forDecl d c st b =>
       inBlock do
         -- §6.8.5p3: the declaration declares objects of storage class auto or register
@@ -479,10 +489,7 @@ def elabStmt : Nat → Ast.Stmt → E Stmt
               auto and register (C17 6.8.5p3)"
         | .assert .. => pure ()
         let init ← elabDecl d
-        let c ← c.mapM (elabCond · "the condition of a for statement")
-        let st ← st.mapM elabEffect
-        let b ← inLoop (inBlock (do return [← elabStmt n b]))
-        return init ++ [.for c st b]
+        return init ++ [← forStmt none c st (elabStmt n b)]
     | .goto l =>
       modify fun s => { s with gotos := l :: s.gotos }
       return .goto l
@@ -595,9 +602,13 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
     match p with
     | .mk ss _ => if ss.any (fun s => match s with | .storage "register" => true | _ => false)
                   then Parse.paramName p else none
+  -- the scope of what the declarations of the parameters declare is that of the
+  -- body (§6.2.1p4)
+  let mut sc := di.scope
   if old then
     let ids := ids.getD []
     let mut declared : List (String × QType) := []
+    modify fun s => { s with ids := [] :: s.ids, tags := [] :: s.tags }
     for k in kr do
       match k with
       | .assert .. => err "a static assertion among the declarations of parameters (C17 6.9.1p6)"
@@ -618,6 +629,10 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
             err s!"'{p}' is declared as a parameter and is not in the identifier list (C17 6.9.1p6)"
           if declared.any (·.1 == p) then err s!"the parameter '{p}' is declared twice"
           declared := declared ++ [(p, adjustParam pdi.ty)]
+          bindParam p (adjustParam pdi.ty)
+    let s ← get
+    set { s with ids := s.ids.drop 1, tags := s.tags.drop 1 }
+    sc := { ids := (s.ids.head?.getD []).filter (!isParam ·), tags := s.tags.head?.getD [] }
     params := []
     for p in ids do
       if (ids.filter (· == p)).length > 1 then
@@ -647,7 +662,7 @@ def elabFun (specs : List Ast.Spec) (d : Ast.Declarator) (kr : List Ast.Decl)
                            labels := [],
                            gotos := [], loops := 0, switches := [], va := none, registers := [],
                            inlBad := none, counts := [] }
-  let (ps, stmts) ← inScope do
+  let ((ps, stmts), _) ← withScope sc do
     -- The first parameters are those of the core function. The others
     -- are objects of its outermost block, which get their values from
     -- the block of arguments (`blockPtr`) at the start.

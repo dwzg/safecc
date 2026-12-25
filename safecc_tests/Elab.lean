@@ -148,6 +148,22 @@ def rejects (src frag : String) : Bool :=
 #guard val "enum { A = 7 }; struct s { char c; } v; v.c = A; return v.c + sizeof(struct s);"
   "enum { A = 1 }; struct s { int a, b; };" = "exit 8"
 #guard val "return x + y;" "int x; int x = 4; extern int y; int y; int y;" = "exit 4"
+-- a selection or an iteration statement is a block, with its expressions, and so is each
+-- of its substatements (§6.8.4p3, §6.8.5p5; tests/Run/scope_statements.c)
+#guard val "enum { x = 1 }; { while (sizeof(enum { x = 2 }) == 4) break; return x; }" = "exit 1"
+#guard val "enum { x = 1 }; if (sizeof(enum { x = 2 }) == 4) return x; else return 9;" = "exit 2"
+#guard val "do ; while (sizeof(struct s { int a, b; }) == 0); return sizeof(struct s);" "struct s { char c; };" = "exit 1"
+-- the scope of what the parameters of a definition declare is that of the body (§6.2.1p4;
+-- tests/Run/scope_parameters.c), in one with an identifier list too, where clang differs
+#guard val "return f(0);" "struct s { char c; }; int f(struct s { int a, b; } *p) { return sizeof(struct s); }" = "exit 8"
+#guard val "return f(0) * 10 + A;" "int f(e) enum { A = 7 } e; { return A; } enum { A = 3 };" = "exit 73"
+-- a parameter is in scope in the rest of its list (§6.2.1p7), so `[n]` below has no
+-- constant size; a prototype has its scope to its end
+#guard val "return f(0, 0);" "char T; int f(int T, char (*p)[sizeof T]) { return sizeof *p; }" = "exit 4"
+#guard val "return f((char (*)[4])0, 1);" "int f(p, n) int n; char (*p)[sizeof n]; { return sizeof *p + n; }" = "exit 5"
+#guard val "return f(0, 0);" "int f(int, char (*)[4]); int f(int U, char (*p)[sizeof U]); int f(int n, char (*p)[4]) { return sizeof *p; }" = "exit 4"
+#guard rejects "enum { n = 2 }; int f(int n, int a[n]) { return a[n - 1]; } int main(void) { return 0; }"
+  "variable length arrays are not supported"
 
 /-! ## The core program -/
 
@@ -170,6 +186,9 @@ def body (src : String) : String :=
 -- §6.5.16.1: conversion as if by assignment, of arguments and results too
 #guard body "char c; static long f(short s) { return s; } int main(void) { c = f(c); return c; }" =
   "{ (c = ((char)(((&f))(((short)(c)))))); return ((int)(c)); }"
+-- an unnamed object of a condition is one of that block (§6.5.2.5p5, §6.8.4p3)
+#guard body "int main(void) { if ((int){ 1 }) return 2; return 3; }" =
+  "{ { int lit; ; if ((*((lit = ((int)1ULL)), (&lit)))) { return ((int)2ULL); } else { ; } } return ((int)3ULL); }"
 -- an object of an inner scope gets its own name; a static object and the array of a
 -- string literal one that is no identifier, after the elaborator's own object; the
 -- arrays of the string literals are declared before the unit's own (`Ast.strDecls`), and

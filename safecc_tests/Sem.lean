@@ -5860,6 +5860,26 @@ def tdParam : List (String × Int) := [
 #guard bothReject "typedef int o[]; int f(o a[2]); int main(void) { return 0; }"
 #guard bothReject "typedef int v[3]; int f(v a[2]); int f(int **a) { return 0; } int main(void) { return 0; }"
 
+/-! ### Scopes of parameters and of statements (§6.2.1p4, p7, §6.8.4p3, §6.8.5p5) -/
+
+-- a parameter hides the enumeration constant of its name in the rest of its list, and
+-- only there (`hideId`)
+#guard bothReject "enum { N = 3 }; int f(int N, int a[2][N]) { return a[0][0]; } int main(void) { return 0; }"
+#guard lunitOf "enum { N = 3 }; int f(int a[2][N], int N) { return a[1][N]; } int main(void) { int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; return f(a, 2); }"
+  == some ["f", "main"]
+#guard coreRun "enum { N = 3 }; int f(int a[2][N], int N) { return a[1][N]; } int main(void) { int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; return f(a, 2); }" == some 6
+-- a parameter, and what a parameter list declares, is in the scope of the body
+#guard bothReject "int f(int x) { int x = 1; return x; } int main(void) { return f(0); }"
+-- a type that an expression or a parameter list declares is outside the fragment
+-- (`ltyName_defines`), so no scope of the semantics lacks it
+def declOut : List (String × Int) := [
+  ("int main(void) { enum { x = 1 }; { while (sizeof(enum { x = 2 }) == 4) break; return x; } }", 1),
+  ("int main(void) { enum { x = 1 }; if (sizeof(enum { x = 2 }) == 4) return x; else return 9; }", 2),
+  ("struct s { char c; }; int main(void) { do { ; } while (sizeof(struct s { int a, b; }) == 0); return sizeof(struct s); }", 1),
+  ("struct s { char c; }; int f(struct s { int a, b; } *p) { return sizeof(struct s); } int main(void) { return f(0); }", 8),
+  ("int f(enum { A = 7 } e) { return A; } enum { A = 3 }; int main(void) { return f(0) * 10 + A; }", 73)]
+#guard declOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
+
 /-! ### Alignment specifiers of objects with static storage duration (§6.7.5) -/
 
 /-- The objects of a unit that `lunit` reads, with the alignment that their

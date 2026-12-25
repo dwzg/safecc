@@ -22,8 +22,8 @@ open safecc.C safecc.Front.Elab
 
 /-- The elaborator on a parameter declaration of a pointer to a
 function, `T (*x)(params)`, of the fragment (`lparam`, §6.7.6.1,
-§6.7.6.3p8): the identifier and the pointer to the function type
-(`adjustParam` keeps a pointer), and the state kept. -/
+§6.7.6.3p8): the identifier, which is then in scope, and the pointer to
+the function type (`adjustParam` keeps a pointer). -/
 theorem fnPtrElab_ok : FnPtrElab := by
   intro st td specs ptrs x pps r tys rest n s s' res hsh ht htd hl h
   obtain ⟨t0, c0, -, hb, hpt, hps, rfl⟩ := lprotoDecl_fixed hl
@@ -41,22 +41,16 @@ theorem fnPtrElab_ok : FnPtrElab := by
     simp [stripCount, bareDecl]
   simp only [hsq, hsc, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
     List.findSome?_nil, Option.isSome_none, List.isEmpty_nil] at h
-  obtain ⟨⟨di, s2⟩, h2, h⟩ := bind_ok.1 h
+  obtain ⟨di, s2, h2, h3⟩ := stbind_ok h
+  clear h
   obtain ⟨rfl, hn, hty⟩ := elabDeclarator_fnPtr hsh hb hpt hps ht htd h2
-  obtain ⟨⟨r', s3⟩, h3, h⟩ := bind_ok.1 h
-  obtain ⟨rfl, hn', hty'⟩ := elabDeclarator_fnPtr hsh hb hpt hps ht htd h3
-  simp only [bind, StateT.bind, Except.bind] at h
-  obtain ⟨⟨r4, s4⟩, h4, h⟩ := bind_ok.1 h
-  rw [h3] at h4
-  simp only [Except.ok.injEq, Prod.mk.injEq] at h4
-  obtain ⟨rfl, rfl⟩ := h4
-  dsimp only at h
-  split at h
-  · cases h
-  rename_i v hv
-  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl⟩ := h
-  exact ⟨v.1, hv, by simp [hn', hty', adjustParam]⟩
+  obtain ⟨_, sb, hbp, h4⟩ := stbind_ok h3
+  obtain ⟨r', s3, h5, h6⟩ := stbind_ok h4
+  cases h6
+  have ht' : adjustParam di.ty = { ty := .pointer {} (.function (ptrDecl (t0, c0) ptrs).1 tys false) } := by
+    rw [hty]; rfl
+  rw [hn, ht'] at hbp
+  exact ⟨sb, r', hbp, h5, by rw [hn, ht']⟩
 
 /-- The elaborator on the declarator of a declaration of a function of the
 fragment (`ProtoAs`): the identifier and the function type, from the type
