@@ -798,11 +798,11 @@ def elabExpr : Nat → Ast.Expr → E EV
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
-        (Sem.formWay e (.const (.int 1 .int))) (!Sem.bfBase e)
+        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (!Sem.bfBase e)
     | .prefix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) false l { e := .intConst .int 1, t := tInt }
-        (Sem.formWay e (.const (.int 1 .int))) (!Sem.bfBase e)
+        (Sem.formWay (nfVar (← get)) e (.const (.int 1 .int))) (!Sem.bfBase e)
     | .generic c assocs =>
       -- §6.5.1.1p3: the controlling expression is not evaluated, and neither
       -- are the expressions that are not selected: what they would add to the
@@ -1071,7 +1071,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       let l ← elabExpr n el
       let r ← rval (← elabExpr n er)
       match assignArith op with
-      | some aop => assignOpEV aop false l { r with src := some er } (Sem.formWay el er) (!Sem.bfBase el)
+      | some aop => assignOpEV aop false l { r with src := some er } (Sem.formWay (nfVar (← get)) el er) (!Sem.bfBase el)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)
