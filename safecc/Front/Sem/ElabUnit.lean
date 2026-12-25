@@ -3074,7 +3074,7 @@ theorem UInv.tagObj (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 σ2 : 
     (by intro h; cases h) (by intro h; cases h) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_defP hpre hS h2
-  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte] at hb; cases hb; rfl⟩
 
 end
 
@@ -3149,7 +3149,7 @@ theorem UInv.tagObjStatic (hs : PSane dm) {pre : List (String × LFun)} {σ σ1 
     (by intro h; cases h) (fun _ => ⟨rfl, hn⟩) h.one hlo hO he
   rw [fuel_eq] at h2
   obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS hpre h2
-  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
+  exact ⟨rfl, fun _ t0 c0 hb => by simp only [lbaseP, lbase_suRefP hpre hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte] at hb; cases hb; rfl⟩
 
 end
 
@@ -3786,7 +3786,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
     obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
     have hst1 : (σ.openTag c' (if u then .union else .struct) c').stags c' =
         some ((if u then .union else .struct), c') := by simp [PEnv.openTag]
-    simp only [lbaseP, lbase_suRef hst1, Option.some.injEq, Prod.mk.injEq] at hb
+    simp only [lbaseP, lbase_suRef hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
     obtain ⟨rfl, rfl⟩ := hb
     obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
       (fun info' s1 h1 => by
@@ -3812,7 +3812,7 @@ theorem UInv.tagTdef (hs : PSane dm) {σ σ1 : PEnv} {s s' : Elab.St} {d : Ast.D
   simp only [Ast.Decl.decl.injEq, List.cons.injEq, and_true, true_and] at he0
   obtain ⟨rfl, rfl⟩ := he0
   obtain ⟨ps0, t0, c0, hb, hD⟩ := ltdeclr_elab hdr
-  simp only [lbaseP, lbase_suRef hst1, Option.some.injEq, Prod.mk.injEq] at hb
+  simp only [lbaseP, lbase_suRef hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
   obtain ⟨rfl, rfl⟩ := hb
   obtain ⟨-, rfl⟩ := elabDecl_tdefAt (s0 := S)
     (fun info' s1 h1 => by
@@ -3865,9 +3865,10 @@ theorem UInv.enumObj (hs : PSane dm) {σ σ1 σ2 : PEnv} {s s' : Elab.St} {dcl :
   simp only [Except.ok.injEq, Prod.mk.injEq] at h1
   obtain ⟨rfl, rfl⟩ := h1
   refine ⟨rfl, fun ps t0 c1 hb => ?_⟩
-  simp [lbaseP, lbase, primSpecs, primKind, kindSpellings, List.isPerm] at hb
-  obtain ⟨rfl, rfl⟩ := hb
-  rw [hinfo]; rfl
+  cases ps <;>
+  · simp [lbaseP, lbase, primSpecs, primKind, kindSpellings, List.isPerm, restrictFn, funTy] at hb
+    obtain ⟨rfl, rfl⟩ := hb
+    rw [hinfo]; rfl
 
 end
 
@@ -4213,6 +4214,8 @@ theorem link_okG {s : Elab.St} {prog : Program} (hm : s.multi = false)
         simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Bool.not_false] at he
         split at he
         · cases he
+        split at he
+        · cases he
         rename_i gl hgl
         have hG := forIn_except_yieldE _ _
           (fun (b : Array GlobalVar) (o : GlobalObj) => if (o.init.isSome || o.tentative) = true then
@@ -4253,6 +4256,8 @@ theorem link_okG {s : Elab.St} {prog : Program} (hm : s.multi = false)
           Except.pure] at he
         simp only [argvParamTy] at h1
         simp only [h1, Bool.false_eq_true, ↓reduceIte] at he
+        split at he
+        · cases he
         split at he
         · cases he
         rename_i gl hgl

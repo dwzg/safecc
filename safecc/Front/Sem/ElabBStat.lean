@@ -657,7 +657,7 @@ theorem statSpecs_ok (hs : PSane dm) {d d' : Ast.Decl} {σ2 : PEnv} {s s' : Elab
     rw [show fuel = 99998 + 1 + 1 from rfl] at h2'
     obtain ⟨rfl, rfl⟩ := elabSpecs_storSu (by decide) hS hpre h2'
     exact ⟨rfl, fun _ t0 c0 hb => by
-      simp only [lbaseP, lbase_suRefP hpre hst1] at hb; cases hb; rfl⟩
+      simp only [lbaseP, lbase_suRefP hpre hst1, restrictFn_comp, Bool.false_eq_true, ↓reduceIte] at hb; cases hb; rfl⟩
 
 theorem set_push {α : Type} (a : Array α) (x y : α) : (a.push x).set! a.size y = a.push y := by
   apply Array.ext'

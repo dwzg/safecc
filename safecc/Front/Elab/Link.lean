@@ -188,6 +188,16 @@ theorem completeTentative_sized {dm : DataModel} {env : TypeEnv} {d : GlobalObj}
   · rename_i e h0; rw [h0] at h; simp [sizeAlign] at h
   · rfl
 
+/-- The object among `objs` whose type in a block (`GlobalObj.inner`) is not
+compatible with that of another of its declarations (§6.2.7p2), if there is one,
+with the two types: `rty` gives the types as those of the whole program. -/
+def innerBad (rty : CType → CType) (objs : List GlobalObj) : Option (Ident × CType × CType) :=
+  objs.findSome? fun o => o.inner.bind fun u => objs.findSome? fun g =>
+    if g.name == o.name && (g.unit == o.unit || !g.internal && !o.internal) then
+      ([(completeTentative g).ty.ty] ++ g.inner.toList).findSome? fun t =>
+        if compatible (rty u) (rty t) then none else some (o.name, u, t)
+    else none
+
 /-- The program of the translation units that were elaborated
 (translation phase 8, §5.1.1.2). -/
 def link (s : St) : Except String Program := do
@@ -249,6 +259,9 @@ def link (s : St) : Except String Program := do
     if keep.contains (d.name, u) then some d else none
   -- the objects
   let objs := s.objs.toList
+  if let some (x, t, u) := innerBad rty objs then
+    throw s!"'{shownName s x}' is declared with the type {showTy { ty := t }} in a block and with \
+      the type {showTy { ty := u }} (C17 6.2.7p2)"
   let mut globals : Array GlobalVar := #[]
   for o in objs do
     let group := if s.multi then objs.filter (·.name == o.name) else [o]

@@ -133,6 +133,7 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
   rw [elabDeclarator] at h
+  obtain ⟨-, h⟩ := ite_err_ok h
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ] at h
   · exact elabDirect_ldirect hsz dd n _ hd h

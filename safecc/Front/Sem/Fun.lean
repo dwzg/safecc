@@ -291,7 +291,7 @@ def lfunDecl (dm : DataModel) (ec : String → Option Int) (st : String → Opti
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all pquOk then
+      if (q :: qs).all pquOk && !restrictFn ft (q :: qs) then
         (lparams dm ec st td params).map fun ps => (x, (ptrDecl (ft, {}) (q :: qs)).1, lpsplit ps)
       else none
     | none => none
@@ -428,7 +428,7 @@ def lprotoFn (st : String → Option (CompositeKind × String)) (td : String →
   | .mk ptrs (.func (.paren (.mk (q :: qs) (.func (.ident x) params false))) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all pquOk && decide (params.filterMap paramIdent).Nodup then
+      if (q :: qs).all pquOk && !restrictFn ft (q :: qs) && decide (params.filterMap paramIdent).Nodup then
         (lprotoParams st td params).map fun ts => (x, (ptrDecl (ft, {}) (q :: qs)).1, ts)
       else none
     | none => none
@@ -451,7 +451,7 @@ theorem lprotoFn_some {st : String → Option (CompositeKind × String)}
         obtain ⟨ts, hps, he⟩ := Option.map_eq_some_iff.1 h
         simp only [Prod.mk.injEq] at he
         obtain ⟨rfl, rfl, rfl⟩ := he
-        exact ⟨_, _, _, _, _, _, rfl, hf, hq.1, hps, rfl⟩
+        exact ⟨_, _, _, _, _, _, rfl, hf, hq.1.1, hps, rfl⟩
       · cases h
     · cases h
   · cases h
