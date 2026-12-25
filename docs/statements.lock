@@ -375,12 +375,11 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 670d6f9ecf6a46a2f5d5f7455e5e1d030020d9fe12b00ec7e11bf01e4593bda1
+type-digest: 4abe9b5f64081dba60d0858e6bd1c3f5d18d4967f4d11885fa9ec0ee0776f68c
 type:
     ∀ {ts : List safecc.Front.LTok} {tu : safecc.Front.Ast.TransUnit},
       Eq (safecc.Front.parse ts) (Except.ok tu) →
-        safecc.Front.Derives (safecc.Front.Sym.n safecc.Front.NT.translationUnit)
-          (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree
+        safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree
 
 ## safecc.Front.PP.preprocess_sound
 kind: theorem
@@ -3203,7 +3202,7 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 701b8545f2c7ffad82be2a624d149828aefc734b850d6111a13d8c722059e12a
+type-digest: 8e59479eb260a03b06c0c996460541e576a0c5413e1879f9e485a3fb8b4c0d03
 type:
     ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {ly : safecc.Compiler.Layout}
       {fuel d fpFuel : Nat} {o : safecc.Compiler.Compiled} {v : safecc.Front.Sem.SV} {m' : safecc.C.Mem},
@@ -3222,8 +3221,8 @@ type:
                             (List.map safecc.Front.Tok.pp pts))
                           (And (Eq (safecc.Front.tokens t.dataModel pts) (Except.ok ts))
                             (And
-                              (safecc.Front.Derives (safecc.Front.Sym.n safecc.Front.NT.translationUnit)
-                                (List.map (fun (x : safecc.Front.LTok) => x.tok) ts.toList) tu.tree)
+                              (safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts.toList)
+                                tu.tree)
                               (Eq (safecc.Front.Sem.runSource t path tu ly fuel d fpFuel)
                                 (Except.ok { fst := o, snd := { fst := v, snd := m' } })))))
                   (And (t.dataModel.inRange safecc.C.IntKind.int v.toInt)

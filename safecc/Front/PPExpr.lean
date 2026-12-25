@@ -77,7 +77,7 @@ def ifToken (dm : DataModel) (t : Tok) : Except String Token :=
     | none => .error s!"#if: '{t.s}' is not an integer constant (C17 6.6p6)"
   | .charConst => charToken dm t.s
   | .punct => .ok (.punct (undigraph t.s))
-  | .stringLit | .other => .error s!"#if: unexpected '{t.s}'"
+  | .stringLit | .other | .lone => .error s!"#if: unexpected '{t.s}'"
 
 /-- The tokens of a controlling expression. -/
 def ifTokens (dm : DataModel) : List Tok → Except String (List Token)

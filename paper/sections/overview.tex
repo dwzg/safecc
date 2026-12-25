@@ -23,7 +23,8 @@ translation phases of §5.1.1.2: trigraphs and line splices, preprocessing
 tokens, the preprocessor, and tokens with the values and types of their
 constants. The lexer is proved to produce the longest tokens of the
 grammar of §6.4, and the parser is proved sound against a table of the
-grammar of Annex A.2 (\lean{parse_sound}). The preprocessor is proved to
+grammar of Annex A.2 and the rules by which the standard chooses among its
+derivations, as those for typedef names (\lean{parse_sound}). The preprocessor is proved to
 give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}).
 
 \paragraph{One declarator per declaration.} \lean{Ast.splitUnit}
@@ -116,7 +117,8 @@ general one, with the relation and its hypotheses one by one.
 instead, and a function from the paths of other files to theirs; it preprocesses and parses
 them, and calls \lean{runSource}. For it, \lean{runFile_exit} has the same conclusion, and
 says which tree the program is: the text has the preprocessing tokens that §6.10 gives it
-(\lean{Phase4}), these become tokens, and the tree is a derivation of them in the grammar.
+(\lean{Phase4}), these become tokens, and the tree is the derivation of them that the
+standard means (\lean{Scoping.Right}).
 What is left to trust before the tree is in \cref{tab:tcb}.
 
 \Cref{fig:headline} shows the statement of

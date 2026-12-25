@@ -1341,3 +1341,18 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   which the function used before. gcc and clang were run on test texts; the
   code and the internal documentation of no preprocessor were read.
 - **Added:** 2026-12-25.
+
+## Which derivation is the right one (`docs/planning/15-tokens-and-names.md`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310: §6.2.1, §6.2.3, §6.5.1,
+    §6.7.2, §6.7.6.3, §6.7.8, §6.8 and §6.9.1.
+  - J.-H. Jourdan and F. Pottier, "A Simple, Possibly Correct LR Parser for
+    C11", ACM TOPLAS 39(4), 2017: section 2, on the ambiguities of the grammar
+    and on how to read §6.7.6.3p11 and §6.8.4.1p3. Its examples suggested which
+    cases to try; the programs were written anew.
+- **Notes:** Section 3 of the paper describes the authors' own LR parser, which it
+  says is used in CompCert. Parts of that section were read (the choice of the grammar,
+  its conflicts, the lists of specifiers) and nothing of it is used: safecc's parser is
+  by recursive descent and is older than this note. The parser itself, which the
+  paper links to, was not fetched. gcc and clang were run on test programs.
+- **Added:** 2026-12-25.

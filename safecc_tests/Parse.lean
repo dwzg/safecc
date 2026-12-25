@@ -8,8 +8,9 @@ The parser (`safecc.Front.parse`) on small translation units: the
 derivations it finds, shown without their chain productions
 (`Tree.render`); how typedef names are told from other identifiers
 (C17 §6.7.8p3, §6.7.2p2, §6.7.6.3p11, §6.2.1); and the syntax errors it
-reports. Every accepted input here has passed the check of
-`safecc.Front.parse`, so its tree is a derivation of its tokens.
+reports. Every accepted input here has passed the checks of
+`safecc.Front.parse`, so its tree is a derivation of its tokens, the one that
+the standard means (`safecc_tests/Scopes.lean` has goals for the rules).
 `scripts/difftest-run.sh` parses `tests/Parse` and the corpus.
 
 The grammar table is checked for what a slip of the pen would break: every
@@ -277,10 +278,55 @@ def usedBy (x : NT) : List NT :=
 #guard ok "typedef int T; int (*f(int T))(T x);"
 -- enumeration constants hide typedef names, too (§6.2.1p7)
 #guard ok "typedef int T; void f(void) { enum { T = 1 }; int x = T * 2; }"
+#guard ok "typedef int T; void f(void) { int x = (int)(enum { T })1; x = (int)T; }"
+#guard ok "typedef int T, U; int x = sizeof(enum { T = 1, U = T + 1 }) + U;"
+-- those of the parameter list of a definition also in its body (§6.2.1p4): `T * x` multiplies
+#guard (parseSrc "typedef int T; int f(enum { T } e) { T * x; }").toOption.bind (·[1]?) =
+  some "(function-definition (type-specifier int) (direct-declarator (direct-declarator f) ( \
+    (parameter-declaration (enum-specifier enum { (enumeration-constant T) }) \
+    (direct-declarator e)) )) (compound-statement { (expression-statement \
+    (multiplicative-expression (primary-expression T) * (primary-expression x)) ;) }))"
+#guard !ok "typedef int T; int f(enum { T } e) { T x; }"
+#guard ok "typedef int T; int f(enum { T } e) { return 0; } T x;"
+#guard ok "typedef int T; int f(enum { T } e, int a[T]); T x;"
+#guard ok "typedef int T; int ((f))(int a[sizeof(enum { T })]) { return T + 1; }"
+-- and not in the rest of the declarator, nor those of another list of it
+#guard ok "typedef int T; int (*f(enum { T } e))(T x) { return T + 1; }"
+#guard ok "typedef int T; int (*f(int e))(enum { T } x) { T y; }"
+#guard ok "typedef int T; int (*f())(int g(enum { T } e)) { T y; }"
+#guard ok "typedef int T; int f(int g(enum { T } e), T x) { T y; }"
+#guard ok "typedef int T; int g(enum { T } e); int f(e) int e; { T y; }"
+-- a selection or iteration statement and each substatement is a block (§6.8.4p3, §6.8.5p5)
+#guard ok "typedef int T; void f(void) { while (sizeof(enum { T }) == 4) T + 1; T x; }"
+#guard ok "typedef int T; void f(void) { if (sizeof(enum { T })) T + 1; else T + 1; T x; }"
+#guard ok "typedef int T; void f(void) { if (1) sizeof(enum { T }); else { T x; } T y; }"
+#guard ok "typedef int T; void f(void) { switch (sizeof(enum { T })) T + 1; T x; }"
+#guard ok "typedef int T; void f(void) { do sizeof(enum { T }); while ((T)1 + sizeof(enum { T })); T x; }"
+#guard ok "typedef int T; void f(void) { for (sizeof(enum { T }); T; T) T + 1; T x; }"
+#guard ok "typedef int T; void f(void) { for (int T; ; ) if (1) ; T x; }"
+-- other statements are none
+#guard !ok "typedef int T; void f(void) { sizeof(enum { T }); T x; }"
+#guard !ok "typedef int T; void f(void) { l: sizeof(enum { T }); T x; }"
 -- a block of a `for` statement (§6.8.5p5)
 #guard ok "typedef int T; void f(void) { for (int T = 0; T < 1; T++) ; T x; }"
 -- labels have their own name space (§6.2.3)
 #guard ok "typedef int T; void f(void) { T: ; goto T; }"
+-- and members and tags each (§6.2.3p1)
+#guard ok "typedef int T; struct T { T T; unsigned U; } s; T x; int f(void) { T y = s.T; return y; }"
+#guard ok "typedef int T; void f(void) { struct { T T; } s = { .T = 1 }; T: s.T = 2; T x; goto T; }"
+-- one type specifier at least, and none beside a typedef name (§6.7.2p2)
+#guard !ok "const x;"
+#guard !ok "static f(void) { return 0; }"
+#guard !ok "int f(const x);"
+#guard !ok "struct s { const : 3; };"
+#guard !ok "typedef int T; T unsigned x;"
+#guard !ok "typedef int T; T struct s x;"
+#guard ok "typedef int T; T const static x; unsigned const long y;"
+-- no typedef name in an identifier list (§6.9.1p6)
+#guard !ok "typedef int T; int f(a, T) int a, T; { return a; }"
+-- the examples of §6.7.8p6
+#guard ok "typedef signed int t; typedef int plain; struct tag { unsigned t:4; const t:5; plain r:5; }; \
+  void g(void) { t f(t (t)); long t; t = 1; }"
 #guard ok "void f(__builtin_va_list ap);"
 
 /-! ## Statements and external definitions (§6.8, §6.9) -/
@@ -326,6 +372,6 @@ def usedBy (x : NT) : List NT :=
 open Ast in
 /-- What `parse_sound` says of a result: its tree derives the tokens. -/
 example (ts : List LTok) (tu : TransUnit) (h : parse ts = .ok tu) :
-    Derives (.n .translationUnit) (ts.map (·.tok)) (TransUnit.tree tu) := parse_sound h
+    Scoping.Right (ts.map (·.tok)) (TransUnit.tree tu) := parse_sound h
 
 end ParseTests

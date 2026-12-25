@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.PP.If
-import safecc.Front.PP.Lines
+import safecc.Front.PP.LexComplete
 import safecc_tests.Macros
 
 /-!
@@ -273,21 +273,12 @@ example (ls : List SLine) : ¬ FileIs ['a', '\\', '\n'] ls := by
     simp only [List.cons.injEq, and_true] at this
     exact hc this.symm
 
-/-- §6.4p3: an unmatched quote. -/
-example (is : List Item) : ¬ Lexes ['\'', '\n'] is := by
-  intro h
-  generalize hT : ['\'', '\n'] = T at h
-  cases h with
-  | nil => cases hT
-  | nl => cases hT
-  | space h => cases hT; cases h
-  | block => cases hT
-  | line => cases hT
-  | @tok k q cs _ _ hc h1 h2 _ _ =>
-    match q, hT with
-    | [], _ => rw [show classify [] = none by decide] at hc; cases hc
-    | [_], hT => cases hT; exact h1 rfl
-    | [_, _], hT => cases hT; rw [show classify _ = none by decide] at hc; cases hc
-    | _ :: _ :: _ :: _, hT => simp at hT
+/-- §6.4p3: a quote without its partner is a token that no other rule makes. It takes no more than the
+quote, and not the text up to a quote on the same line that closes a constant. -/
+example : Lexes ['"', 'a', '\n'] [.tok .lone ['"'], .tok .ident ['a'], .nl] ∧
+    ∀ is, Lexes ['"', 'a', '\n'] is → is = [.tok .lone ['"'], .tok .ident ['a'], .nl] := by
+  have h : Lexes ['"', 'a', '\n'] [.tok .lone ['"'], .tok .ident ['a'], .nl] := lex_iff.1 (by rfl)
+  exact ⟨h, fun _ h' => lexes_unique h' h⟩
+example : Has "don't 'x'y'\n" [([("don", 1), ("'t '", 1), ("x", 1), ("'y'", 1)], 2)] := has (by by_kernel)
 
 end DirectiveTests

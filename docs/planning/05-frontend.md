@@ -73,8 +73,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after `#include`, or from the replacement of the tokens (§6.10.2p4).
    - *Rejected beyond the constraints:* what is undefined, also where gcc or clang
      take it: a header name with `\`, `'`, `//` or `/*` (§6.4.7p3), `#pragma STDC` with
-     another form than the three of §6.10.6p2, and a quote without its partner in a
-     skipped group (§6.4p3). `14-preprocessor.md` has the list.
+     another form than the three of §6.10.6p2. `14-preprocessor.md` has the list.
+   - *Taken beyond the standard:* a quote without its partner in a skipped group,
+     as in `don't` (undefined, §6.4p3).
    - *Limits.* 200 nested includes and 4,000 nested groups (§5.2.4.1p1).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has
@@ -143,26 +144,30 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      scope of its declaration (§6.7.8p3), so the parser keeps the
      scopes of the ordinary identifiers: file scope, blocks (also those
      of selection and iteration statements, §6.8.4p3, §6.8.5p5),
-     function prototypes, and a function's parameters in its body. A
+     function prototypes, and the parameter list of a definition, with
+     the enumeration constants in it, in its body (§6.2.1p4). A
      declarator's identifier is in scope from the end of the declarator
      (§6.2.1p7). In declaration specifiers an identifier is a typedef
      name only if no type specifier came before (§6.7.2p2), and in a
      parameter declaration an identifier that can be a typedef name is
      one (§6.7.6.3p11).
    - *What is proved.* `parse_sound`: if `parse` returns a syntax tree,
-     its tree is a derivation of the tokens from `translation-unit`.
+     its tree is a derivation of the tokens from `translation-unit`, and
+     the one that the standard means (`Scoping.Right`).
      - The proof is by checking each result: `parse` runs the parser,
        builds the derivation tree and checks it against the table
        (`Tree.check`, which looks at each node once), and compares its
        leaves with the tokens. `Tree.check_sound` proves that a tree
-       that passes is a derivation.
+       that passes is a derivation. `Scoping.right` checks the rules on
+       scopes, typedef names, specifiers and `else` in the same way.
      - So the theorem does not depend on how the parser is written, and
        stays true when the parser changes. What it costs: one more pass
        over the tree, and a parser bug shows as an internal error on
        that input, not as a wrong tree.
-     - The grammar is ambiguous where `typedef-name` is an identifier.
-       The theorem says the result is *a* derivation; that it is the
-       one §6.7.8p3 means is the scope rule above, which is tested.
+     - The grammar is ambiguous, above all where `typedef-name` is an
+       identifier. `safecc/Front/Scoping.lean` has the rules that choose
+       a derivation, and `15-tokens-and-names.md` says how to read them.
+       That they leave only one is not proved yet.
    - *Not proved.* Completeness: that every derivable token string is
      accepted (with the scope rule). It is tested: the corpus, as
      `safecc.C.Print` writes it, and `tests/Parse` are parsed in

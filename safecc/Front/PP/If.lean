@@ -175,6 +175,7 @@ theorem ifToken_sound {t : Tok} {k : Token} (h : ifToken dm t = .ok k) : IfTok d
   · rename_i hk; cases h; exact .punct hk
   · cases h
   · cases h
+  · cases h
 
 theorem ifTokens_sound : ∀ {ts : List Tok} {ks : List Token}, ifTokens dm ts = .ok ks → ∀ {w e : Bool} {T : Text},
     flag w T = (ts.map ft, e) → IfToks dm T ks
