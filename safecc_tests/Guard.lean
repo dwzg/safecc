@@ -93,6 +93,8 @@ def both (r src : String) : Bool := rel src == r && rel src Target.rv32 == r
 #guard both "sure" "static int a[4]; int main(void) { int s = 0; for (int *p = a; p != a + 4; p++) s += *p; return s; }"
 #guard both "sure" "int main(void) { int a[4] = {1, 2, 3, 4}; int s = 0; for (const int *p = a + 4; p > a; ) s += *--p; return s; }"
 #guard both "sure" "static char b[9]; int main(void) { const char *s = \"abc\"; char *d = b; while ((*d++ = *s++)) ; return (int)(d - b); }"
+-- the check says what the condition around it says
+#guard both "sure" "int main(void) { int a[4]; int *p = a; int *e = a + 4; while (p < e) *p++ = 2; while (p < e || e > a) { e--; if (*e != 2) return 1; } return 0; }"
 #guard both "sure" "int main(void) { int a[4] = {1, 2, 3, 4}; int s = 0; for (const int *p = a; ; p++) if (*p > 9) break; return s; }"
 #guard both "sure" "static int a[4]; int main(void) { int *p = a; p--; return *p; }"
 #guard both "sure" "static int a[4]; int main(void) { int *p = a; for (int i = 0; i < 2; i++) p += 2; return p == a + 4; }"

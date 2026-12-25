@@ -805,6 +805,17 @@ theorem sound_lv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
             · cases hc
           · cases hc
         · cases hc
+      · -- `*&lv` (§6.5.3.2p3)
+        rename_i lv'
+        cases F with
+        | zero => exact OkM.fuel (m := m)
+        | succ F =>
+          show OkM (((evalLv ctx env F lv' >>= fun p => pure (.ptr p)) >>= fun v => act (asPtr v)) m) _
+          refine OkM.bind (OkM.bind (Q := fun v m' => ∃ p, v = .ptr p ∧ LvPost ctx funs Θ N env m pl Γ1 p m')
+            (IH F (by omega) (fun f hf => ihs f (by omega)) lv' env m Γ _ pl hg hc)
+            fun q m1 h => OkM.pure ⟨q, rfl, h⟩) ?_
+          rintro _ m1 ⟨q, rfl, h⟩
+          exact OkM.act (OkA.of_eq (asPtr_ptr q m1) h)
       · -- a member (§6.5.2.3p3)
         rename_i lv' ck tag f
         obtain ⟨⟨pl0, Γ0⟩, hr, hc⟩ := exc_bind hc
@@ -1001,6 +1012,47 @@ theorem sound_lv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
               exact OkM.pure ⟨q, rfl, hg2, hf1.trans hf2, h⟩
           · rintro v m2 ⟨q, rfl, h⟩
             exact OkM.act (OkA.of_eq (a := q) (m' := m2) rfl h)
+      · -- the same after several such expressions
+        rename_i a b e'
+        split at hc
+        · rename_i r hr
+          cases hc
+          exact mvLv_ok hpos hptr hg hr _
+        obtain ⟨⟨τe, Γe⟩, hre, hc⟩ := exc_bind hc
+        dsimp only at hc
+        have after : ∀ (e : Expr) (f : Nat), f ≤ F → ∀ (m : Mem) (Γ : Scope), Good ctx funs Θ N m Γ env →
+            chkAfter ctx.dm ctx.tenv funs G dev outs Γ e = .ok (pl, Γ1) →
+            OkM (evalRv ctx env f e m) (fun v m2 => ∃ q, v = .ptr q ∧ LvPost ctx funs Θ N env m pl Γ1 q m2) := by
+          intro e f
+          induction f using Nat.strongRecOn generalizing e with
+          | _ f ihf =>
+            intro hf m Γ hg h
+            cases f with
+            | zero => exact OkM.fuel
+            | succ f =>
+              unfold chkAfter at h
+              split at h
+              · rename_i a e
+                obtain ⟨⟨τa, Γa⟩, hra, h⟩ := exc_bind h
+                show OkM ((evalRv ctx env f a >>= fun _ => evalRv ctx env f e) m) _
+                refine OkM.bind ((ihs f (by omega)).rv _ _ _ _ _ _ _ _ hg hra) ?_
+                rintro _ m1 ⟨-, hg1, hf1⟩
+                refine (ihf f (Nat.lt_succ_self f) e (by omega) m1 Γa hg1 h).mono ?_
+                rintro v m2 ⟨q, rfl, hg2, hf2, h2⟩
+                exact ⟨q, rfl, hg2, hf1.trans hf2, h2⟩
+              · rename_i lv
+                show OkM ((evalLv ctx env f lv >>= fun q => pure (Value.ptr q)) m) _
+                refine OkM.bind (IH f (by omega) (fun f' hf' => ihs f' (by omega)) lv env m Γ Γ1 pl hg h) ?_
+                rintro q m2 h2
+                exact OkM.pure ⟨q, rfl, h2⟩
+              · cases h
+        show OkM ((evalRv ctx env F (.comma a (.comma b e')) >>= fun v => act (asPtr v)) m) _
+        refine OkM.bind (after (.comma a (.comma b e')) F (Nat.le_refl F) m Γ hg (by
+          unfold chkAfter
+          rw [hre]
+          exact hc)) ?_
+        rintro v m2 ⟨q, rfl, h⟩
+        exact OkM.act (OkA.of_eq (a := q) (m' := m2) rfl h)
       · exact mvLv_ok hpos hptr hg hc _
 
 /-- A pointer an argument gives where the function is called
@@ -2632,7 +2684,7 @@ theorem fits_ok (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ : Sc
             rw [← h9] at this
             cases this
       · cases hc
-  | upto x k e => exact .inl <| fwd (FactOK.fwd rfl h) (by simpa [Fact.fits] using hn)
+  | upto x k e z => exact .inl <| fwd (FactOK.fwd rfl h) (by simpa [Fact.fits] using hn)
   | own e => exact .inl <| fwd (FactOK.fwd rfl h) (by simpa [Fact.fits] using hn)
   | lin x k i t d e => exact .inl <| fwd (FactOK.fwd rfl h) (by simpa [Fact.fits] using hn)
 
@@ -5016,6 +5068,187 @@ theorem sound_loopFrom (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k)
     · cases hc
   · cases hc
 
+/-- An iteration of the loop statement `L` with the controlling expression `c`, the third
+expression `st`, if it has one, and the body `body` (§6.8.5p4, §6.8.5.3p1). -/
+def iteration (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (c : Expr) (st : Option Expr) (body L : Stmt) : M Outcome := do
+  let v ← evalRv ctx env fuel c
+  let b ← act (truth v)
+  if b then do
+    let o ← execStmt ctx env fuel body none
+    match o with
+    | .normal | .cont =>
+      match st with
+      | some e => do
+        let _ ← evalRv ctx env fuel e
+        execStmt ctx env fuel L none
+      | none => execStmt ctx env fuel L none
+    | .brk => pure .normal
+    | o => pure o
+  else pure .normal
+
+/-- A loop that the check follows (`follow`) has no jumps out of it. -/
+theorem follow_out {body : Scope → Except String Out} {c : Expr} {st : Option Expr} {b : Nat} {Γ : Scope} {o : Out}
+    (hu : follow ctx.dm ctx.tenv funs G dev outs body c st b Γ = .ok o) :
+    o.brk = none ∧ o.cont = none ∧ o.gotos = [] ∧ o.labs = [] := by
+  cases b with
+  | zero => simp [follow] at hu
+  | succ b =>
+    unfold follow at hu
+    split at hu
+    · obtain ⟨_, _, hu⟩ := exc_bind hu
+      split at hu
+      · obtain ⟨_, _, hu⟩ := exc_bind hu
+        obtain ⟨_, _, hu⟩ := exc_bind hu
+        obtain ⟨_, _, hu⟩ := exc_bind hu
+        split at hu
+        · cases hu
+          exact ⟨rfl, rfl, rfl, rfl⟩
+        · obtain ⟨_, _, hu⟩ := exc_bind hu
+          obtain ⟨_, _, hu⟩ := exc_bind hu
+          obtain ⟨_, _, hu⟩ := exc_bind hu
+          cases hu
+          exact ⟨rfl, rfl, rfl, rfl⟩
+      · cases hu
+        exact ⟨rfl, rfl, rfl, rfl⟩
+    · cases hu
+
+/-- The iterations of a loop that the check follows by the places of the pointers its
+controlling expression compares (`follow`): the check knows the value of that expression
+(`known_ok`), so it knows whether the body is executed (§6.8.5p4). -/
+theorem sound_follow (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {fuel : Nat}
+    (ihs : ∀ f, f ≤ fuel → SoundAll ctx funs G dev outs f)
+    {env : Env} {c : Expr} {st : Option Expr} {body L : Stmt} {ret : Ty}
+    (hL : ∀ (f : Nat) (m : Mem) (o : Out), OkM (iteration ctx env f c st body L m) (StmtPost ctx funs G Θ N env m ret o) →
+      OkM (execStmt ctx env (f + 1) L none m) (StmtPost ctx funs G Θ N env m ret o)) :
+    ∀ (b f : Nat), f ≤ fuel + 1 → ∀ (Γ : Scope) (m : Mem) (o : Out), Good ctx funs Θ N m Γ env →
+      follow ctx.dm ctx.tenv funs G dev outs (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev outs ret [] Δ body)
+        c st b Γ = .ok o →
+      OkM (execStmt ctx env f L none m) (StmtPost ctx funs G Θ N env m ret o)
+  | 0, _, _, _, _, _, _, hu => by simp [follow] at hu
+  | _ + 1, 0, _, _, _, _, _, _ => OkM.fuel
+  | b + 1, F + 1, hF, Γ, m, o, hg, hu => by
+    have ihF := ihs F (by omega)
+    refine hL F m o ?_
+    unfold follow at hu
+    split at hu
+    case h_2 => cases hu
+    rename_i d hd
+    obtain ⟨⟨τc, Γc⟩, hrc, hu⟩ := exc_bind hu
+    dsimp only at hu
+    unfold iteration
+    refine OkM.bind ((ihF.rv _ _ _ _ _ _ _ _ hg hrc).and_ok fun v m1 h => by
+      have := known_ok hpos hptr hg hd F
+      rw [h] at this
+      exact this) ?_
+    rintro v m1 ⟨⟨-, hg1, hf1⟩, rfl, hm1⟩
+    subst m1
+    refine OkM.eq_abind (truth_int _ _ m) ?_
+    cases d with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hu ⊢
+      cases hu
+      exact OkM.pure ⟨FrameS.refl _ _ _, OutOK.normal rfl hg1⟩
+    | true =>
+      simp only [↓reduceIte] at hu ⊢
+      obtain ⟨ob, hb, hu⟩ := exc_bind hu
+      obtain ⟨_, hng, hu⟩ := exc_bind hu
+      have hng : ob.gotos = [] := by
+        unfold noGotos at hng
+        split at hng
+        · assumption
+        · cases hng
+      obtain ⟨f, hf, hu⟩ := exc_bind hu
+      refine OkM.bind (ihF.stmt _ _ _ _ _ _ _ _ _ ha hg1 hb) ?_
+      rintro out m2 ⟨hf2, ho⟩
+      have hbo : ∀ Δ, ob.brk = some Δ → ∃ M, o.norm = some M ∧ Le M Δ := by
+        intro Δ h
+        cases f with
+        | none =>
+          dsimp only at hu
+          cases hu
+          exact ⟨Δ, h, Le.refl _⟩
+        | some Γs =>
+          dsimp only at hu
+          obtain ⟨_, _, hu⟩ := exc_bind hu
+          obtain ⟨_, _, hu⟩ := exc_bind hu
+          obtain ⟨n, hn, hu⟩ := exc_bind hu
+          cases hu
+          exact (flow_meet hn).2 Δ h
+      have hrr : ∀ Δ, Δ ∈ ob.rets → Δ ∈ o.rets := by
+        intro Δ h
+        cases f with
+        | none =>
+          dsimp only at hu
+          cases hu
+          exact h
+        | some Γs =>
+          dsimp only at hu
+          obtain ⟨_, _, hu⟩ := exc_bind hu
+          obtain ⟨_, _, hu⟩ := exc_bind hu
+          obtain ⟨n, hn, hu⟩ := exc_bind hu
+          cases hu
+          exact List.mem_append_left _ h
+      have hnext : ∀ Δ, (ob.norm = some Δ ∨ ob.cont = some Δ) → Good ctx funs Θ N m2 Δ env →
+          OkM ((match (generalizing := false) st with
+            | some e => do
+              let _ ← evalRv ctx env F e
+              execStmt ctx env F L none
+            | none => execStmt ctx env F L none : M Outcome) m2)
+            (StmtPost ctx funs G Θ N env m ret o) := by
+        intro Δ hΔ hgΔ
+        obtain ⟨M, hM, hle⟩ : ∃ M, f = some M ∧ Le M Δ := by
+          rcases hΔ with h | h
+          · exact (flow_meet hf).1 Δ h
+          · exact (flow_meet hf).2 Δ h
+        subst hM
+        dsimp only at hu
+        obtain ⟨Γ', hth, hu⟩ := exc_bind hu
+        obtain ⟨o', ho', hu⟩ := exc_bind hu
+        obtain ⟨n, hn, hu⟩ := exc_bind hu
+        cases hu
+        have hout := follow_out ho'
+        have go : ∀ m3, Good ctx funs Θ N m3 Γ' env → FrameS ctx.dm ctx.tenv Θ N m2 m3 →
+            OkM (execStmt ctx env F L none m3) (StmtPost ctx funs G Θ N env m ret
+              { norm := n, rets := ob.rets ++ o'.rets }) := by
+          intro m3 hg3 hf3
+          refine (sound_follow ha hpos hptr ihs hL b F (by omega) Γ' m3 o' hg3 ho').mono ?_
+          rintro out' m4 ⟨hf4, ho4⟩
+          exact ⟨(hf2.trans hf3).trans hf4, ho4.mono (fun _ Δ h => (flow_meet hn).1 Δ h)
+            (fun _ Δ h => by rw [hout.1] at h; cases h)
+            (fun _ Δ h => by rw [hout.2.1] at h; cases h)
+            (fun _ _ Δ h => by rw [hout.2.2.1] at h; cases h)
+            (fun _ _ Δ h => ⟨Δ, List.mem_append_right _ h, Le.refl _⟩)⟩
+        cases st with
+        | none =>
+          simp only [chkThird] at hth
+          cases hth
+          exact go m2 (hgΔ.weaken hle) (FrameS.refl _ _ _)
+        | some e =>
+          simp only [chkThird] at hth
+          obtain ⟨⟨τs, Γs⟩, hrs, hth⟩ := exc_bind hth
+          cases hth
+          refine OkM.bind (ihF.rv _ _ _ _ _ _ _ _ (hgΔ.weaken hle) hrs) ?_
+          rintro v m3 ⟨-, hg3, hf3⟩
+          exact go m3 hg3 hf3.toS
+      cases out with
+      | normal =>
+        obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+        exact hnext Δ (.inl hΔ) hgΔ
+      | cont =>
+        obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+        exact hnext Δ (.inr hΔ) hgΔ
+      | brk =>
+        obtain ⟨Δ, hΔ, hgΔ⟩ := ho
+        obtain ⟨M, hM, hle⟩ := hbo Δ hΔ
+        exact OkM.pure ⟨hf2, OutOK.normal hM (hgΔ.weaken hle)⟩
+      | ret v =>
+        obtain ⟨hv, Δ, hΔ, hgΔ⟩ := OutOK.ret_iff.1 ho
+        exact OkM.pure ⟨hf2, OutOK.ret hv (hrr Δ hΔ) hgΔ⟩
+      | goto l =>
+        obtain ⟨Δ, hΔ, -⟩ := ho
+        rw [hng] at hΔ
+        cases hΔ
+
 /-- A block (§6.8.2), entered at its start or by a jump to a label inside
 it: its objects are allocated (§6.2.4p6), and their lifetime ends when it
 is left, whichever way. -/
@@ -5169,10 +5402,20 @@ def whileAt (ctx : Ctx Stmt) (funs : List FunDef) (G : Scope) (dev : Nat → Nat
 
 theorem chk_while {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {c : Expr} {body : Stmt} {o : Out}
     (h : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.while c body) = .ok o) :
-    ∃ Γh, Le Γh Γ ∧ whileAt ctx funs G dev outs ret P Γh c body = .ok o := by
+    (∃ Γh, Le Γh Γ ∧ whileAt ctx funs G dev outs ret P Γh c body = .ok o) ∨ (namedFree body = true ∧
+      follow ctx.dm ctx.tenv funs G dev outs (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev outs ret [] Δ body)
+        c none unrollMax Γ = .ok o) := by
   simp only [chkStmt] at h
-  obtain ⟨_, hh, h⟩ := exc_bind h
-  exact ⟨_, headOk_le hh, h⟩
+  split at h
+  · rename_i hnf
+    split at h
+    · rename_i o' hf
+      cases h
+      exact .inr ⟨(Bool.and_eq_true _ _ ▸ hnf).1, hf⟩
+    · obtain ⟨_, hh, h⟩ := exc_bind h
+      exact .inl ⟨_, headOk_le hh, h⟩
+  · obtain ⟨_, hh, h⟩ := exc_bind h
+    exact .inl ⟨_, headOk_le hh, h⟩
 
 /-- The check of a `do` loop from the scope its body starts in each time. -/
 def doWhileAt (ctx : Ctx Stmt) (funs : List FunDef) (G : Scope) (dev : Nat → Nat → Bool) (outs : Sig)
@@ -5208,10 +5451,25 @@ def forAt (ctx : Ctx Stmt) (funs : List FunDef) (G : Scope) (dev : Nat → Nat �
 
 theorem chk_for {ret : Ty} {P : List (Ident × Scope)} {Γ : Scope} {cond step : Option Expr} {body : Stmt} {o : Out}
     (h : chkStmt ctx.dm ctx.tenv funs G dev outs ret P Γ (.for cond step body) = .ok o) :
-    ∃ Γh, Le Γh Γ ∧ forAt ctx funs G dev outs ret P Γh cond step body = .ok o := by
+    (∃ Γh, Le Γh Γ ∧ forAt ctx funs G dev outs ret P Γh cond step body = .ok o) ∨ (namedFree body = true ∧
+      ∃ c, cond = some c ∧
+      follow ctx.dm ctx.tenv funs G dev outs (fun Δ => chkStmt ctx.dm ctx.tenv funs G dev outs ret [] Δ body)
+        c step unrollMax Γ = .ok o) := by
   simp only [chkStmt] at h
-  obtain ⟨_, hh, h⟩ := exc_bind h
-  exact ⟨_, headOk_le hh, h⟩
+  split at h
+  · rename_i c
+    split at h
+    · rename_i hnf
+      split at h
+      · rename_i o' hf
+        cases h
+        exact .inr ⟨(Bool.and_eq_true _ _ ▸ hnf).1, c, rfl, hf⟩
+      · obtain ⟨_, hh, h⟩ := exc_bind h
+        exact .inl ⟨_, headOk_le hh, h⟩
+    · obtain ⟨_, hh, h⟩ := exc_bind h
+      exact .inl ⟨_, headOk_le hh, h⟩
+  · obtain ⟨_, hh, h⟩ := exc_bind h
+    exact .inl ⟨_, headOk_le hh, h⟩
 
 /-- A `while` loop after its body (§6.8.5.1): the body left by completing
 or by `continue` goes back to the loop (`Flow.back`), by `break` past it;
@@ -5846,13 +6104,19 @@ theorem sound_stmt (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
           (fun _ _ Δ h => ⟨Δ, List.mem_append_left _ h, Le.refl _⟩)⟩
     · cases hc
   | «while» c body =>
-    obtain ⟨Γh, hle, hc0⟩ := chk_while hc
+    rcases chk_while hc with ⟨Γh, hle, hc0⟩ | ⟨-, hfo⟩
+    case inr =>
+      exact sound_follow (L := .while c body) ha hpos hptr ihs (fun f m o h => by nogoto; exact h) unrollMax (fuel + 1)
+        (Nat.le_refl _) Γ m o hg hfo
     exact sound_while ha ihs hc0 (fuel + 1) (Nat.le_refl _) m (hg.weaken hle)
   | doWhile body c =>
     obtain ⟨Γh, hle, hc0⟩ := chk_doWhile hc
     exact sound_doWhile ha ihs hc0 (fuel + 1) (Nat.le_refl _) m (hg.weaken hle)
   | «for» cond step body =>
-    obtain ⟨Γh, hle, hc0⟩ := chk_for hc
+    rcases chk_for hc with ⟨Γh, hle, hc0⟩ | ⟨-, c, rfl, hfo⟩
+    case inr =>
+      exact sound_follow (L := .for (some c) step body) ha hpos hptr ihs (fun f m o h => by nogoto; exact h) unrollMax
+        (fuel + 1) (Nat.le_refl _) Γ m o hg hfo
     exact sound_for ha ihs hc0 (fuel + 1) (Nat.le_refl _) m (hg.weaken hle)
   | «break» =>
     simp only [chkStmt] at hc
@@ -6271,7 +6535,8 @@ theorem chk_labs {ret : Ty} : ∀ (s : Stmt) (P : List (Ident × Scope)) (Γ : S
       rw [lookup_append, isSome_or]
     · cases h
   | .while c body, P, Γ, o, h, l => by
-    obtain ⟨Γh, -, h⟩ := chk_while h
+    rcases chk_while h with ⟨Γh, -, h⟩ | ⟨hnf, hfo⟩
+    case inr => simp [(follow_out hfo).2.2.2, Stmt.hasLabel, namedFree_hasLabel hnf]
     unfold whileAt at h
     obtain ⟨_, _, h⟩ := exc_bind h
     split at h
@@ -6303,7 +6568,8 @@ theorem chk_labs {ret : Ty} : ∀ (s : Stmt) (P : List (Ident × Scope)) (Γ : S
         exact this
       · cases h
   | .for cond step body, P, Γ, o, h, l => by
-    obtain ⟨Γh, -, h⟩ := chk_for h
+    rcases chk_for h with ⟨Γh, -, h⟩ | ⟨hnf, c, rfl, hfo⟩
+    case inr => simp [(follow_out hfo).2.2.2, Stmt.hasLabel, namedFree_hasLabel hnf]
     unfold forAt at h
     obtain ⟨_, _, h⟩ := exc_bind h
     obtain ⟨ob, hb, h⟩ := exc_bind h
@@ -6533,7 +6799,8 @@ theorem sound_goto (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
           (fun _ => (flow_meet hcn).2) (fun _ _ Δ h => ⟨Δ, List.mem_append_right _ h, Le.refl _⟩) (fun _ _ Δ h => ⟨Δ, List.mem_append_right _ h, Le.refl _⟩)⟩
     · cases hc
   | «while» c body =>
-    obtain ⟨Γh, -, hc0⟩ := chk_while hc
+    rcases chk_while hc with ⟨Γh, -, hc0⟩ | ⟨hnf, hfo⟩
+    case inr => rw [(follow_out hfo).2.2.2] at hlk; cases hlk
     have hc := hc0
     unfold whileAt at hc
     obtain ⟨⟨τc, Γc⟩, hrc, hc⟩ := exc_bind hc
@@ -6574,7 +6841,8 @@ theorem sound_goto (ha : Θ.adr = none) (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hpt
     exact sound_doWhile_rest ih hc0 (fun m2 hg2 => sound_doWhile ha ihs hc0 fuel (by omega) m2 hg2) hb (FrameS.refl _ _ _)
       (ih.goto _ _ _ _ _ _ _ _ _ _ _ ha hb hl hlk hg)
   | «for» cond step body =>
-    obtain ⟨Γh, -, hc0⟩ := chk_for hc
+    rcases chk_for hc with ⟨Γh, -, hc0⟩ | ⟨hnf, c, rfl, hfo⟩
+    case inr => rw [(follow_out hfo).2.2.2] at hlk; cases hlk
     have hc := hc0
     unfold forAt at hc
     obtain ⟨Γc, hΓc, hc⟩ := exc_bind hc

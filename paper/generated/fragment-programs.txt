@@ -98,6 +98,7 @@ tests/Run/safe/goto.c
 tests/Run/safe/ldouble_first.c
 tests/Run/safe/ldouble_limits.c
 tests/Run/safe/ldouble.c
+tests/Run/safe/literal_value.c
 tests/Run/safe/llong_ops.c
 tests/Run/safe/llong.c
 tests/Run/safe/loops.c
@@ -106,6 +107,8 @@ tests/Run/safe/matrix.c
 tests/Run/safe/mixed.c
 tests/Run/safe/move_counted.c
 tests/Run/safe/move_end.c
+tests/Run/safe/move_fill.c
+tests/Run/safe/move_length.c
 tests/Run/safe/move_rest.c
 tests/Run/safe/move_string.c
 tests/Run/safe/move_struct.c
@@ -150,6 +153,7 @@ tests/Run/safe/reject/move_dangling.c
 tests/Run/safe/reject/move_fill.c
 tests/Run/safe/reject/move_member.c
 tests/Run/safe/reject/move_middle.c
+tests/Run/safe/reject/move_reverse.c
 tests/Run/safe/reject/move_two_arrays.c
 tests/Run/safe/reject/no_return.c
 tests/Run/safe/reject/null_counted.c
@@ -248,6 +252,7 @@ tests/Run/safe/trap/llong_overflow.c
 tests/Run/safe/trap/move_before.c
 tests/Run/safe/trap/move_count.c
 tests/Run/safe/trap/move_deref_end.c
+tests/Run/safe/trap/move_length.c
 tests/Run/safe/trap/move_past_end.c
 tests/Run/safe/trap/move_tail.c
 tests/Run/safe/trap/null_deref.c

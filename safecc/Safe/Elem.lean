@@ -351,7 +351,7 @@ theorem assignOpVal_leaf (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m : Mem} {lk ck : 
 assigned (§6.2.4p6), beyond every existing one and below the end of the
 address range. -/
 theorem allocObject_agg {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.sizeOf k)
-    {T : CType} {S A : Nat} (hok : okType dm tenv depth T = true)
+    {T : CType} {S A : Nat} (hok : okType dm tenv depth T = true) (hsm : smallTy dm tenv T = true)
     (hS : sizeAlign dm tenv T = some (S, A)) (init : List MemByte) (m : Mem)
     (hlim : m.limit ≤ 2 ^ (8 * dm.sizeofPointer)) :
     OkA (allocObject S A init m) (fun r m' => r.1 = m.allocs.length ∧
@@ -377,7 +377,7 @@ theorem allocObject_agg {dm : DataModel} {tenv : TypeEnv} (hpos : ∀ k, 0 < dm.
     have hget' : m'.allocs[m.allocs.length]! = a := by
       simp [List.getElem!_eq_getElem?_getD, hget]
     refine ⟨rfl, ⟨a, S, A, hget, by rw [hget'], hl, hk, fun _ => hro, hok, hS, hs, hbl, hb,
-      by omega, nofun⟩, by simp [hm'], fun j hj => by simp [hm', List.getElem?_append_left hj], hl',
+      ⟨by omega, hsm⟩, nofun⟩, by simp [hm'], fun j hj => by simp [hm', List.getElem?_append_left hj], hl',
       Hid.alloc hal⟩
 
 /-- The declaration of an aggregate reached again makes its integer
