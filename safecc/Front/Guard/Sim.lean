@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Guard.Value
+import safecc.Safe.Act
+import safecc.C.InterpMono
 
 /-!
 # The run of a program with checks
@@ -643,15 +645,19 @@ def EnvOk (ctx : Ctx Stmt) (Γ : Scope) (env : C.Env) (m : Mem) : Prop :=
 
 /-- What holds where an expression or a statement in the scope `Γ` runs:
 `G` are the types of the objects of static storage duration. -/
-structure Good (ctx : Ctx Stmt) (G Γ : Scope) (env : C.Env) (m : Mem) : Prop where
-  env : EnvOk ctx Γ env m
+structure Good (ctx : Ctx Stmt) (G Γ : Scope) (e : C.Env) (m : Mem) : Prop where
+  env : EnvOk ctx Γ e m
   globals : EnvOk ctx G [] m
   paged : m.Paged
+  /-- No object of a function has the name of one of the elaborator's. -/
+  own : e.lookup placeVar = none ∧ e.lookup valueVar = none
+  /-- The elaborator's objects are two. -/
+  sep : ∀ p q, ctx.globals.lookup placeVar = some p → ctx.globals.lookup valueVar = some q → p.prov ≠ q.prov
 
 theorem Good.mono {ctx : Ctx Stmt} {G Γ : Scope} {env : C.Env} {m m' : Mem} (h : Good ctx G Γ env m)
     (he : Mem.Extends m m') : Good ctx G Γ env m' :=
   ⟨fun x t p h1 h2 => (h.env x t p h1 h2).mono he, fun x t p h1 h2 => (h.globals x t p h1 h2).mono he,
-    he.paged h.paged⟩
+    he.paged h.paged, h.own, h.sep⟩
 
 /-- The program that runs in `ctx`, and the functions `F` that are its
 functions with checks put in. -/
@@ -666,6 +672,13 @@ structure Setup (loose : Bool) (G : Scope) (ctx : Ctx Stmt) (F : List (AllocId �
 /-- The context of the program with checks. -/
 abbrev withFuncs (ctx : Ctx Stmt) (F : List (AllocId × FunDef)) : Ctx Stmt := { ctx with funcs := F }
 
+/-- The elaborator's object for an address holds a pointer through which
+nothing can be read or written (`Dead`). -/
+def PlDead (ctx : Ctx Stmt) (m : Mem) : Prop :=
+  ∃ p id a q j, ctx.globals.lookup placeVar = some p ∧ p.prov = .alloc id ∧ m.allocs[id]? = some a ∧
+    a.base = p.addr ∧ a.bytes.take ctx.dm.sizeofPointer = Mem.encodePtr ctx.dm.sizeofPointer q ∧
+    q.addr < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ Dead ctx m j q
+
 /-- Where the program with checks may stop with an error of arithmetic, in
 an lvalue. -/
 def ELv (loose : Bool) (ctx : Ctx Stmt) : Mode → Mem → Pointer → Prop
@@ -675,7 +688,8 @@ def ELv (loose : Bool) (ctx : Ctx Stmt) : Mode → Mem → Pointer → Prop
 /-- Where the program with checks may stop with an error of arithmetic, in
 an rvalue. -/
 def ERv (loose : Bool) (ctx : Ctx Stmt) : Mode → Mem → Value → Prop
-  | .dp, m, v => loose = true ∨ ∃ p, v = .ptr p ∧ Dead ctx m 0 p
+  | .dp j, m, v => loose = true ∨ ∃ p, v = .ptr p ∧ Dead ctx m j p
+  | .pl, m, _ => loose = true ∨ PlDead ctx m
   | _, _, _ => loose = true
 
 /-- How the value `b` of the program with checks is related to the value `a`
@@ -1103,7 +1117,7 @@ theorem goes_var {env : C.Env} {x : Ident} {m : Mem} {p : Pointer} (h : lookupVa
   apply Goes.succ; simp only [evalLv]; exact .const (act_ok.2 h)
 
 theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {q : Quals} {t t' : CType}
-    {y : Ident} : SimE loose ctx F n env m .dp (checkedPtr q t t' y) (.load (.pointer q t) (.var y)) := by
+    {y : Ident} : SimE loose ctx F n env m (.dp 0) (checkedPtr q t t' y) (.load (.pointer q t) (.var y)) := by
   intro v m1 hc
   -- the pointer is read from the object `y`
   obtain ⟨p, rfl, rfl, hl⟩ : ∃ p, v = .ptr p ∧ m = m1 ∧
@@ -1170,7 +1184,7 @@ theorem Rel.checkSub_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose 
     (hz : sizeAlign ctx.dm ctx.tenv (.array t N) = some (z, al)) (hM : 2 * z < 2 ^ (8 * ctx.dm.sizeofPointer))
     (hk : ctx.dm.isSigned k = true) (h0 : 0 ≤ c) (hN : 0 < N) (hcN : c + N = ctx.dm.maxValue k + 1)
     (hr : Rel loose ctx.dm ctx.tenv Γ (.cv k) a b) :
-    SimE loose ctx F (n + 1) env m .dp (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c)))
+    SimE loose ctx F (n + 1) env m (.dp 0) (.ptrAdd t (.decay (.var x)) (checkedIx k a (.intConst k c)))
       (.ptrAdd t (.decay (.var x)) b) := by
   intro v m1 hc
   rw [evalRv] at hc
@@ -1301,14 +1315,406 @@ theorem Rel.checkSub_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose 
     dsimp only
     omega
 
-/-! ## Expressions -/
-
 theorem storeThen_ne {α : Type} (H : Setup loose G ctx F) {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p)
     (hp : m.Paged) {t : CType} {v : Value} {d : Act α} {r : α × Mem} :
     (storeVal ctx t p v >>= fun _ => d) m ≠ .ok r := by
   intro hc
   obtain ⟨u, m1, h1, -⟩ := bind_ok hc
   exact h.store H.space H.sizes hp h1
+
+/-! ## The address that is kept -/
+
+/-- The little-endian bytes of `n` bytes depend on the value only modulo
+`2^(8n)` (§6.2.6.1p4). -/
+theorem leBytes_mod' : ∀ (n a : Nat), Mem.leBytes n (a % 2 ^ (8 * n)) = Mem.leBytes n a
+  | 0, _ => rfl
+  | n + 1, a => by
+    have h2 : 2 ^ (8 * (n + 1)) = 256 * 2 ^ (8 * n) := by
+      rw [Nat.mul_succ, Nat.pow_add, Nat.mul_comm]
+    simp only [Mem.leBytes, h2]
+    rw [Nat.mod_mul_right_mod, Nat.mod_mul_right_div_self, leBytes_mod' n (a / 256)]
+
+section
+
+variable {loose : Bool} {G : Scope} {ctx : Ctx Stmt} {F : List (AllocId × FunDef)} {Γ : Scope} {env : C.Env}
+
+theorem Dead.cap {m : Mem} {j : Nat} {p : Pointer} (h : Dead ctx m j p) : Dead ctx m 4095 p := by
+  rcases h with h | h | ⟨id, b, s, i, q, h1, h2, h3, h4, h5⟩
+  · exact .inl h
+  · exact .inr (.inl ⟨by omega, h.2⟩)
+  · exact .inr (.inr ⟨id, b, s, i, q, h1, h2, by omega, h4, h5⟩)
+
+theorem Good.place {m : Mem} (hg : Good ctx G Γ env m) {p : Pointer}
+    (h : (env.lookup placeVar <|> ctx.globals.lookup placeVar) = some p) : ctx.globals.lookup placeVar = some p := by
+  rw [hg.own.1] at h; exact h
+
+/-- A pointer that is moved on by a number of elements that is not negative,
+where nothing could be accessed at it (§6.5.6p8). -/
+theorem Dead.ptrAdd (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} {j : Nat} {p : Pointer}
+    (h : Dead ctx m j p) (hp : m.Paged) {t : CType} {k : IntKind} {i : Int} (h0 : 0 ≤ i) {w : Value}
+    (hc : ptrAddVal ctx t p (.int k i) m = .ok (w, m1)) : m1 = m ∧ ∃ p', w = .ptr p' ∧ Dead ctx m j p' := by
+  unfold ptrAddVal at hc
+  obtain ⟨n, m2, h1, h2⟩ := bind_ok hc
+  cases h1
+  obtain ⟨⟨s, a⟩, m3, h3, h4⟩ := bind_ok h2
+  obtain ⟨-, rfl⟩ := sizeAlignOf_ok h3
+  obtain ⟨m4, m5, h5, h6⟩ := bind_ok h4
+  cases h5
+  obtain ⟨p', m6, h7, h8⟩ := bind_ok h6
+  cases h8
+  obtain ⟨h9, h10⟩ := liftUB_ok h7
+  subst h10
+  refine ⟨rfl, p', rfl, ?_⟩
+  unfold Mem.ptrAdd Mem.objectOf at h9
+  simp only [bind, Except.bind, pure, Except.pure] at h9
+  cases hv : p.prov with
+  | empty => simp only [hv] at h9; cases h9
+  | alloc id =>
+    simp only [hv] at h9
+    cases ha : m1.allocs[id]? with
+    | none => simp only [ha] at h9; cases h9
+    | some a =>
+      have hpl : m1.places[id]? = some (a.base, a.size) := by simp [Mem.places, ha]
+      have hb : 4096 ≤ a.base := hp (a.base, a.size) (List.mem_of_getElem? hpl)
+      simp only [ha] at h9
+      split at h9
+      · cases h9
+      rename_i r hr
+      split at hr
+      · cases hr
+      split at hr
+      · cases hr
+      cases hr
+      split at h9
+      · cases h9
+      rename_i h10
+      split at h9
+      · cases h9
+      rename_i h11
+      dsimp only at h10 h11
+      cases h9
+      have hi : 0 ≤ i * (s : Int) := Int.mul_nonneg h0 (by omega)
+      have e : (⟨.alloc id, ((p.addr : Int) + i * s).toNat⟩ : Pointer) = p := by
+        have h12 : p.addr = a.base + a.size := by
+          rcases h with h | h | ⟨id', b, s', i', q, h1, h3, h4, h5, h6, h7⟩
+          · rw [hv] at h; cases h
+          · omega
+          · rw [hv] at h1; cases h1
+            rw [hpl] at h3; cases h3
+            generalize 2 ^ (8 * ctx.dm.sizeofPointer) = X at *
+            cases q with
+            | zero => omega
+            | succ q =>
+              have : X ≤ (q + 1) * X := Nat.le_mul_of_pos_left _ (by omega)
+              omega
+        have h13 : ((p.addr : Int) + i * s).toNat = p.addr := by omega
+        rw [h13, ← hv]
+      rw [e]
+      exact h
+
+/-- The object for an address loaded, while it holds such a pointer. -/
+theorem PlDead.load {m m1 : Mem} (hptr : 0 < ctx.dm.sizeofPointer) (h : PlDead ctx m) {q : Quals} {t : CType}
+    {p : Pointer} {v : Value} (hl : ctx.globals.lookup placeVar = some p)
+    (hc : loadVal ctx (.pointer q t) p m = .ok (v, m1)) : ∃ p' j, v = .ptr p' ∧ Dead ctx m j p' := by
+  obtain ⟨p0, id, a, q0, j, h1, h2, h3, h4, h5, h6, h7⟩ := h
+  rw [hl] at h1; cases h1
+  unfold loadVal at hc
+  obtain ⟨⟨s, al⟩, m2, h8, h9⟩ := bind_ok hc
+  obtain ⟨h10, rfl⟩ := sizeAlignOf_ok h8
+  cases h10
+  obtain ⟨m3, m4, h11, h12⟩ := bind_ok h9
+  cases h11
+  obtain ⟨bs, m5, h13, h14⟩ := bind_ok h12
+  obtain ⟨h15, rfl⟩ := liftUB_ok h13
+  have hbs : bs = Mem.encodePtr ctx.dm.sizeofPointer q0 := by
+    unfold Mem.loadBytes at h15
+    cases h16 : m5.check p ctx.dm.sizeofPointer ctx.dm.sizeofPointer with
+    | error e => simp only [h16, bind, Except.bind] at h15; cases h15
+    | ok r =>
+      obtain ⟨id', off⟩ := r
+      obtain ⟨a', h17, h18, -, -, -, -, -, h19⟩ := Mem.check_some h16
+      rw [h2] at h18; cases h18
+      rw [h3] at h17; cases h17
+      simp only [h16, bind, Except.bind, h3] at h15
+      cases h15
+      rw [h19, h4, Nat.sub_self, List.drop_zero, h5]
+  rw [hbs] at h14
+  obtain ⟨q1, m6, h20, h21⟩ := bind_ok h14
+  obtain ⟨h22, rfl⟩ := liftUB_ok h20
+  rw [safecc.Safe.decodePtr_encodePtr _ hptr h6] at h22
+  cases h22; cases h21
+  exact ⟨q0, j, rfl, h7⟩
+
+/-- The object for an address assigned such a pointer (§6.5.16.1p2). -/
+theorem PlDead.store (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) {m m1 : Mem} {q : Quals} {t : CType}
+    {p w : Pointer} {v : Value} {j : Nat} (hl : ctx.globals.lookup placeVar = some p) (hd : Dead ctx m j w)
+    {id : AllocId} {z : Nat} (hp : p.prov = .alloc id) (hpl : m.places[id]? = some (p.addr, z))
+    (hc : assignVal ctx (.pointer q t) p (.ptr w) m = .ok (v, m1)) : PlDead ctx m1 := by
+  unfold assignVal at hc
+  obtain ⟨u, m2, h1, h2⟩ := bind_ok hc
+  have h2 := loadVal_mem h2
+  rw [h2]
+  have he := (grows_storeVal (ctx := ctx) (.pointer q t) p (.ptr w)).ext _ _ _ h1
+  unfold storeVal at h1
+  obtain ⟨⟨s, al⟩, m3, h3, h4⟩ := bind_ok h1
+  obtain ⟨h5, rfl⟩ := sizeAlignOf_ok h3
+  cases h5
+  dsimp only at h4
+  obtain ⟨bs, m4, hx, h4⟩ := bind_ok h4
+  cases hx
+  obtain ⟨m4, m5, h6, h7⟩ := bind_ok h4
+  cases h6
+  obtain ⟨m6, m7, h8, h9⟩ := bind_ok h7
+  cases h9
+  obtain ⟨h10, rfl⟩ := liftUB_ok h8
+  obtain ⟨id', off, a, h11, h12, rfl⟩ := safecc.Safe.storeBytes_inv h10
+  obtain ⟨a', h13, h14, -, -, -, -, -, h15⟩ := Mem.check_some h11
+  rw [hp] at h14; cases h14
+  rw [h12] at h13; cases h13
+  have hb : a.base = p.addr := by
+    simp only [Mem.places, List.getElem?_map, h12, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hpl
+    exact hpl.1
+  have hlen : (Mem.encodePtr ctx.dm.sizeofPointer w).length = ctx.dm.sizeofPointer := by
+    simp [Mem.encodePtr, Mem.leBytes_length]
+  have hid : id < m7.allocs.length := (List.getElem?_eq_some_iff.1 h12).1
+  refine ⟨p, id, { a with bytes := Mem.writeAt a.bytes off (Mem.encodePtr ctx.dm.sizeofPointer w) },
+    { w with addr := w.addr % 2 ^ (8 * ctx.dm.sizeofPointer) }, 4095, hl, hp, by simp [hid], hb, ?_,
+    Nat.mod_lt _ (Nat.two_pow_pos _), ?_⟩
+  · dsimp only
+    rw [h15, hb, Nat.sub_self]
+    simp only [Mem.writeAt, List.take_zero, List.nil_append]
+    rw [List.take_append_of_le_length (Nat.le_of_eq hlen.symm), List.take_of_length_le (Nat.le_of_eq hlen)]
+    simp only [Mem.encodePtr, leBytes_mod']
+  · have := hd.cap.member hM (o := 0) (by omega)
+    simp only [Nat.add_zero] at this
+    exact this.mono he
+
+/-- An integer kept in the elaborator's object for one leaves the other. -/
+theorem PlDead.value {m m1 : Mem} (hg : Good ctx G Γ env m) (h : PlDead ctx m) {t : CType} {p : Pointer} {w v : Value}
+    (hl : ctx.globals.lookup valueVar = some p) (hc : assignVal ctx t p w m = .ok (v, m1)) : PlDead ctx m1 := by
+  obtain ⟨p0, id, a, q0, j, h1, h2, h3, h4, h5, h6, h7⟩ := h
+  unfold assignVal at hc
+  obtain ⟨u, m2, h8, h9⟩ := bind_ok hc
+  rw [loadVal_mem h9]
+  have he := (grows_storeVal (ctx := ctx) t p w).ext _ _ _ h8
+  refine ⟨p0, id, a, q0, j, h1, h2, ?_, h4, h5, h6, h7.mono he⟩
+  have hne := hg.sep _ _ h1 hl
+  rw [h2] at hne
+  have key : ∀ (bs : List MemByte) (al : Nat) (m' : Mem), m.storeBytes p bs al = .ok m' →
+      m'.allocs[id]? = some a := fun bs al m' h => by
+    obtain ⟨id', off, a', h11, h12, rfl⟩ := safecc.Safe.storeBytes_inv h
+    obtain ⟨-, -, h14, -⟩ := Mem.check_some h11
+    have : id' ≠ id := fun e => hne (by rw [h14, e])
+    simp only [List.getElem?_set_ne this]
+    exact h3
+  unfold storeVal at h8
+  obtain ⟨⟨s, al⟩, m3, h10, h11⟩ := bind_ok h8
+  obtain ⟨-, rfl⟩ := sizeAlignOf_ok h10
+  have hj : ∀ (bs : List MemByte), (do
+      let m ← get
+      set (← liftUB (m.storeBytes p bs al)) : Act Unit) m3 = .ok (u, m2) → m2.allocs[id]? = some a := by
+    intro bs h
+    obtain ⟨m4, m5, h12, h13⟩ := bind_ok h
+    cases h12
+    obtain ⟨m6, m7, h14, h15⟩ := bind_ok h13
+    cases h15
+    exact key _ _ _ (liftUB_ok h14).1
+  dsimp only at h11
+  split at h11 <;> first
+    | exact hj _ h11
+    | (split at h11 <;> first | exact hj _ h11 | cases h11)
+    | cases h11
+
+theorem deadLv_dead (hptr : 0 < ctx.dm.sizeofPointer) (hM : 8192 ≤ 2 ^ (8 * ctx.dm.sizeofPointer)) :
+    ∀ {lv : Expr}, deadLv lv = true → ∀ {n : Nat} {m m1 : Mem} {p : Pointer}, Good ctx G Γ env m → PlDead ctx m →
+      evalLv ctx env n lv m = .ok (p, m1) → m1 = m ∧ ∃ j, Dead ctx m j p := by
+  intro lv
+  fun_induction deadLv lv with
+  | case1 q t x =>
+    intro hx n m m1 p hg hd hc
+    have hx : x = placeVar := by simpa using hx
+    subst hx
+    cases n with
+    | zero => rw [evalLv] at hc; cases hc
+    | succ n =>
+    rw [evalLv] at hc
+    obtain ⟨v, m2, h1, h2⟩ := bindM_ok hc
+    cases n with
+    | zero => rw [evalRv] at h1; cases h1
+    | succ n =>
+    rw [evalRv] at h1
+    obtain ⟨p0, m3, h3, h4⟩ := bindM_ok h1
+    obtain ⟨-, rfl, h5⟩ := evalLv_var_ok h3
+    have h4 := act_ok.1 h4
+    obtain ⟨p', j, rfl, h6⟩ := hd.load hptr (hg.place h5) h4
+    rw [loadVal_mem h4] at h2
+    have h2 := act_ok.1 h2
+    cases h2
+    exact ⟨rfl, j, h6⟩
+  | case2 t lv k i ih =>
+    intro hx n m m1 p hg hd hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hx
+    cases n with
+    | zero => rw [evalLv] at hc; cases hc
+    | succ n =>
+    rw [evalLv] at hc
+    obtain ⟨v, m2, h1, h2⟩ := bindM_ok hc
+    cases n with
+    | zero => rw [evalRv] at h1; cases h1
+    | succ n =>
+    rw [evalRv] at h1
+    obtain ⟨v1, m3, h3, h4⟩ := bindM_ok h1
+    obtain ⟨p1, m4, h5, h6⟩ := bindM_ok h4
+    obtain ⟨v2, m5, h7, h8⟩ := bindM_ok h6
+    obtain ⟨p2, rfl, h9⟩ : ∃ p2, v1 = .ptr p2 ∧ evalLv ctx env (n - 1) lv m = .ok (p2, m3) := by
+      cases n with
+      | zero => rw [evalRv] at h3; cases h3
+      | succ n =>
+        rw [evalRv] at h3
+        obtain ⟨p2, m6, h10, h11⟩ := bindM_ok h3
+        cases h11
+        exact ⟨p2, rfl, h10⟩
+    obtain ⟨rfl, j, h10⟩ := ih hx.2 hg hd h9
+    have h5 := act_ok.1 h5
+    cases h5
+    obtain ⟨rfl, rfl⟩ : v2 = .int k i ∧ m5 = m3 := by
+      cases n with
+      | zero => rw [evalRv] at h7; cases h7
+      | succ n =>
+        rw [evalRv] at h7
+        have h7 := act_ok.1 h7
+        unfold Interp.constVal at h7
+        split at h7 <;> cases h7
+        exact ⟨rfl, rfl⟩
+    obtain ⟨rfl, p', rfl, h11⟩ := h10.ptrAdd hM hg.paged hx.1 (act_ok.1 h8)
+    have h2 := act_ok.1 h2
+    cases h2
+    exact ⟨rfl, j, h11⟩
+  | case3 lv h1 h2 => intro h; cases h
+
+/-- An expression that keeps an integer in the elaborator's object for one
+leaves the object for an address. -/
+theorem quietSet_dead {e : Expr} (h : quietSet e = true) {n : Nat} {m m1 : Mem} {v : Value}
+    (hg : Good ctx G Γ env m) (hd : PlDead ctx m) (hc : evalRv ctx env n e m = .ok (v, m1)) : PlDead ctx m1 := by
+  unfold quietSet at h
+  split at h
+  · rename_i k x a
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, ha⟩ := h
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    obtain ⟨p, m2, h1, h2⟩ := bindM_ok hc
+    obtain ⟨-, rfl, h3⟩ := evalLv_var_ok h1
+    rw [hg.own.2] at h3
+    obtain ⟨w, m3, h4, h5⟩ := bindM_ok h2
+    have : m3 = m2 := by
+      rcases pureT_goes (ctx := ctx) (env := env) ha m2 with ⟨w', -, N, h6⟩ | ⟨e, he, N, h6⟩
+      · have := safecc.C.Interp.evalRv_mono env a (Nat.le_max_left n N) m2 (by rw [h4]; exact fun h => nomatch h)
+        rw [h4] at this
+        have h6 := h6 _ (Nat.le_max_right n N)
+        dsimp only at h6
+        rw [h6] at this
+        cases this; rfl
+      · have := safecc.C.Interp.evalRv_mono env a (Nat.le_max_left n N) m2 (by rw [h4]; exact fun h => nomatch h)
+        rw [h4] at this
+        have h6 := h6 _ (Nat.le_max_right n N)
+        dsimp only at h6
+        rw [h6] at this
+        cases this
+    subst this
+    exact hd.value hg h3 (act_ok.1 h5)
+  · cases h
+
+theorem usesPl_ne (H : Setup loose G ctx F) (hptr : 0 < ctx.dm.sizeofPointer) :
+    ∀ {e : Expr}, usesPl e = true → ∀ {n : Nat} {m : Mem} {r : Value × Mem}, Good ctx G Γ env m → PlDead ctx m →
+      evalRv ctx env n e m ≠ .ok r := by
+  intro e
+  have hlv := fun {lv : Expr} => deadLv_dead (G := G) (Γ := Γ) (env := env) hptr H.space (lv := lv)
+  -- an operand that is evaluated first
+  have first : ∀ {n : Nat} {a : Expr} {m : Mem} {α : Type} {d : Value → M α} {r : α × Mem},
+      (∀ {n : Nat} {m : Mem} {r : Value × Mem}, Good ctx G Γ env m → PlDead ctx m → evalRv ctx env n a m ≠ .ok r) →
+      Good ctx G Γ env m → PlDead ctx m → (evalRv ctx env n a >>= d) m ≠ .ok r := by
+    intro n a m α d r ih hg hd hc
+    obtain ⟨v, m1, h1, -⟩ := bindM_ok hc
+    exact ih hg hd h1
+  fun_induction usesPl e with
+  | case1 a b iha ihb =>
+    intro h n m r hg hd hc
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    obtain ⟨v, m1, h1, h2⟩ := bindM_ok hc
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | ⟨h, h'⟩
+    · exact iha h hg hd h1
+    · exact ihb h' (hg.mono (evalRv_ext H h1)) (quietSet_dead h hg hd h1) h2
+  | case2 t x a ih =>
+    intro h n m r hg hd hc
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    obtain ⟨p, m1, h1, h2⟩ := bindM_ok hc
+    obtain ⟨-, rfl, -⟩ := evalLv_var_ok h1
+    exact first (ih h) hg hd h2
+  | case3 t lv a hn =>
+    intro h n m r hg hd hc
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    obtain ⟨p, m1, h1, h2⟩ := bindM_ok hc
+    obtain ⟨rfl, j, h3⟩ := hlv h hg hd h1
+    obtain ⟨v, m2, h4, h5⟩ := bindM_ok h2
+    have he := evalRv_ext H h4
+    exact storeThen_ne H (h3.mono he) (he.paged hg.paged) (act_ok.1 h5)
+  | case4 t lv =>
+    intro h n m r hg hd hc
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    obtain ⟨p, m1, h1, h2⟩ := bindM_ok hc
+    obtain ⟨rfl, j, h3⟩ := hlv h hg hd h1
+    exact h3.load H.space H.sizes hg.paged (act_ok.1 h2)
+  | case5 s d a ih | case6 o k a ih | case7 a ih | case8 o k a b ih | case9 o k a b ih =>
+    intro h n m r hg hd hc
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    exact first (ih h) hg hd hc
+  | case10 t f a as ih =>
+    intro h n m r hg hd hc
+    cases n with
+    | zero => rw [evalRv] at hc; cases hc
+    | succ n =>
+    rw [evalRv] at hc
+    obtain ⟨fv, m1, h1, h2⟩ := bindM_ok hc
+    obtain rfl : m1 = m := by
+      cases n with
+      | zero => rw [evalRv] at h1; cases h1
+      | succ n =>
+        rw [evalRv] at h1
+        have h1 := act_ok.1 h1
+        unfold Interp.funcVal at h1
+        cases hf : ctx.funPtrs.lookup f with
+        | none => rw [hf] at h1; cases h1
+        | some p => rw [hf] at h1; cases h1; rfl
+    obtain ⟨vs, m2, h3, -⟩ := bindM_ok h2
+    cases n with
+    | zero => rw [evalArgs] at h3; cases h3
+    | succ n =>
+      rw [evalArgs] at h3
+      exact first (ih h) hg hd h3
+  | _ => intro h; cases h
+
+end
+
+/-! ## Expressions -/
 
 /-- `d` gives nothing if the rest of it, after an evaluation, gives nothing. -/
 theorem bindM_ne {α β : Type} {c : M α} {d : α → M β} {m : Mem} (hd : ∀ a m1 r, c m = .ok (a, m1) → d a m1 ≠ .ok r)
@@ -1347,6 +1753,13 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     · cases h
       exact ⟨.int k v, by simp [Interp.constVal, hv, pure, StateT.pure, Except.pure], .inr ⟨_, _, rfl, rfl⟩⟩
     · cases h
+  | @constNum k k' v b hv hb =>
+    intro w m1 hc
+    obtain ⟨rfl, rfl⟩ := constVal?_val hb hc
+    refine .inl ⟨.int k v, .succ ?_, .inr ⟨_, _, rfl, rfl⟩⟩
+    simp only [evalRv]
+    refine .const ?_
+    simp [Interp.constVal, hv, act, pure, StateT.pure, Except.pure]
   | @constCv k k' v hv =>
     apply Sim.succ
     simp only [evalRv]
@@ -1389,6 +1802,74 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     rcases h with h | ⟨p', rfl, h⟩
     · exact .inl h
     · cases hp; exact .inr h
+  | addrOfDl hr =>
+    apply Sim.succ
+    simp only [evalRv]
+    refine Sim.bind (IH.expr hr hg) (fun p q m1 hc hq => by cases hq; exact Sim.pure rfl) fun p m1 v m2 _ h hp => ?_
+    cases hp
+    rcases h with h | h
+    · exact .inl h
+    · exact .inr ⟨p, rfl, h⟩
+  | decayDl hr =>
+    apply Sim.succ
+    simp only [evalRv]
+    refine Sim.bind (IH.expr hr hg) (fun p q m1 hc hq => by cases hq; exact Sim.pure rfl) fun p m1 v m2 _ h hp => ?_
+    cases hp
+    rcases h with h | h
+    · exact .inl h
+    · exact .inr ⟨p, rfl, h⟩
+  | @ptrAddDp t a b j k i h0 hr =>
+    apply Sim.succ
+    simp only [evalRv]
+    refine Sim.bind (IH.expr hr hg) (fun v w m1 hc hq => ?_) fun v m1 w m2 hc h hp => ?_
+    · cases hq
+      have hg1 := hg.mono (evalRv_ext H hc)
+      refine Sim.primThen (grows_asPtr _) hg1 fun p m2 _ hg2 =>
+        Sim.bind (E := fun _ _ => False) (Q := fun _ p q => q = p) (fun a m3 h => ?_)
+          (fun p q m3 _ hq => by cases hq; exact Sim.prim) fun _ _ _ _ _ h => h.elim
+      cases n with
+      | zero => rw [evalRv] at h; cases h
+      | succ n =>
+        rw [evalRv] at h
+        exact .inl ⟨a, .succ (by simp only [evalRv]; exact .const h), rfl⟩
+    · rcases h with h | ⟨p, rfl, h⟩
+      · exact .inl h
+      · obtain ⟨p1, m3, h1, h2⟩ := bindM_ok hp
+        have h1 := act_ok.1 h1
+        cases h1
+        obtain ⟨v2, m4, h3, h4⟩ := bindM_ok h2
+        obtain ⟨rfl, rfl⟩ : v2 = .int k i ∧ m4 = m1 := by
+          cases n with
+          | zero => rw [evalRv] at h3; cases h3
+          | succ n =>
+            rw [evalRv] at h3
+            have h3 := act_ok.1 h3
+            unfold Interp.constVal at h3
+            split at h3 <;> cases h3
+            exact ⟨rfl, rfl⟩
+        obtain ⟨rfl, p', rfl, h5⟩ := h.ptrAdd H.space ((evalRv_ext H hc).paged hg.paged) h0 (act_ok.1 h4)
+        exact .inr ⟨p', rfl, h5⟩
+  | @placeSet q q' t t' a b j hx hr =>
+    apply Sim.succ
+    simp only [evalRv]
+    refine Sim.bind (IH.expr .var hg) (fun p p2 m1 hc hq => ?_) fun _ _ _ _ _ h _ => .inl h
+    cases hq
+    obtain ⟨-, rfl, hl⟩ := evalLv_var_ok hc
+    refine Sim.bind (IH.expr hr hg) (fun v w m2 hc2 hq => by cases hq; exact Sim.prim) fun v m2 w m3 hc2 h hp => ?_
+    rcases h with h | ⟨p', rfl, h⟩
+    · exact .inl h
+    · obtain ⟨id, h1, h2⟩ := (hg.mono (evalRv_ext H hc2)).env _ _ _ hx hl _ _ rfl
+      exact .inr (PlDead.store H.space (hg.place hl) h h1 h2 (act_ok.1 hp))
+  | commaPl hm h1 hu h2 =>
+    rcases hm with rfl | rfl | rfl <;>
+    · apply Sim.succ
+      simp only [evalRv]
+      refine Sim.bind (IH.expr h1 hg) (fun p q m1 hc hq => IH.expr h2 (hg.mono (evalRv_ext H hc)))
+        fun v m1 g m2 hc h hp => ?_
+      rcases h with h | h
+      · exact hL h _ _
+      · exact absurd hp (usesPl_ne H (by have := H.space; revert this; cases ctx.dm.sizeofPointer <;> simp) hu
+          (hg.mono (evalRv_ext H hc)) h)
   | member hr =>
     apply Sim.succ
     simp only [evalLv]
@@ -1556,7 +2037,7 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
       Sim.bind (IH.args h2 h3 hg1) (fun p q m2 hc hq => ?_) fun _ _ _ _ _ h _ => h
     cases hq
     have hg2 := hg1.mono ((postAll H.sane n).args _ _ _ _ _ hc).1
-    exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged⟩
+    exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, ⟨rfl, rfl⟩, hg2.sep⟩
 
 theorem rel_args (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F n) {Γ : Scope} {env : C.Env} {m : Mem}
     {as bs : List Expr} (hl : as.length = bs.length)
@@ -1649,13 +2130,42 @@ theorem allocObjects_env (H : Setup loose G ctx F) : ∀ (ds : List (Ident × CT
     have := allocObjects_env H ds h8 h2
     simpa [Scope.push] using this
 
+/-- A name that a block does not declare is looked up as before. -/
+theorem allocObjects_names : ∀ (ds : List (Ident × CType)) {env env' : C.Env}
+    {ids ids' : List AllocId} {m m1 : Mem} {y : Ident}, (∀ d ∈ ds, d.1 ≠ y) → env.lookup y = none →
+    (ds.foldlM (init := (env, ids)) fun (env, ids) (x, t) => do
+      let (s, a) ← sizeAlignOf ctx t
+      let (id, base) ← allocObject s a (freshBytes t s)
+      return ((x, ⟨.alloc id, base⟩) :: env, id :: ids) : Act (C.Env × List AllocId)) m = .ok ((env', ids'), m1) →
+    env'.lookup y = none
+  | [], env, env', ids, ids', m, m1, y, _, h, hr => by cases hr; exact h
+  | (x, t) :: ds, env, env', ids, ids', m, m1, y, hy, h, hr => by
+    rw [List.foldlM_cons] at hr
+    obtain ⟨⟨env2, ids2⟩, m2, h1, h2⟩ := bind_ok hr
+    dsimp only at h1
+    obtain ⟨⟨s, a⟩, m3, -, h4⟩ := bind_ok h1
+    obtain ⟨⟨id, base⟩, m4, -, h7⟩ := bind_ok h4
+    cases h7
+    refine allocObjects_names ds (fun d hd => hy d (List.mem_cons_of_mem _ hd)) ?_ h2
+    have hne : (y == x) = false := by
+      rw [beq_eq_false_iff_ne]
+      exact fun e => hy _ List.mem_cons_self e.symm
+    simp only [List.lookup, hne, h]
+
+theorem ownFree_ne {ds : List (Ident × CType)} (h : ownFree ds = true) :
+    (∀ d ∈ ds, d.1 ≠ placeVar) ∧ ∀ d ∈ ds, d.1 ≠ valueVar := by
+  have h := List.all_eq_true.1 h
+  constructor <;> intro d hd e <;> have := h d hd <;> simp [e] at this
+
 theorem Good.push (H : Setup loose G ctx F) {Γ : Scope} {env : C.Env} {m m1 : Mem} (hg : Good ctx G Γ env m)
-    {ds : List (Ident × CType)} {r : C.Env × List AllocId} (h : allocObjects ctx env ds m = .ok (r, m1)) :
+    {ds : List (Ident × CType)} (ho : ownFree ds = true) {r : C.Env × List AllocId}
+    (h : allocObjects ctx env ds m = .ok (r, m1)) :
     Good ctx G (Γ.push ds) r.1 m1 := by
   have he := (grows_allocObjects ctx env ds).ext _ _ _ h
   have := hg.mono he
   obtain ⟨env', ids⟩ := r
-  exact ⟨allocObjects_env H ds hg.env h, this.globals, this.paged⟩
+  exact ⟨allocObjects_env H ds hg.env h, this.globals, this.paged,
+    ⟨allocObjects_names ds (ownFree_ne ho).1 hg.own.1 h, allocObjects_names ds (ownFree_ne ho).2 hg.own.2 h⟩, hg.sep⟩
 
 theorem lookupFun_eq {ctx : Ctx Stmt} {p : Pointer} {id : AllocId} {f : FunDef} {a : Allocation} {m : Mem}
     (h1 : p.prov = .alloc id) (h2 : ctx.funcs.lookup id = some f) (h3 : m.allocs[id]? = some a)
@@ -1707,10 +2217,10 @@ theorem enterFun_rel (H : Setup loose G ctx F) {m m1 : Mem} (hg : Good ctx G G [
             show (do let (a, m1) ← pushFrame (withFuncs ctx F) f m2; _) = _
             rw [h16]; rfl
           · cases h10
-  obtain ⟨h9, h10, h11, h12, h13⟩ := h8
+  obtain ⟨h9, h10, h11, h12, ho, h13⟩ := h8
   have h14 : bindParams (withFuncs ctx F) t f.type f.params vs = bindParams ctx t g.type g.params vs := by
     unfold Fun.type; rw [h10, h11]; rfl
-  refine ⟨f, ?_, ⟨h9, h10, h11, h12, h13⟩, ?_⟩
+  refine ⟨f, ?_, ⟨h9, h10, h11, h12, ho, h13⟩, ?_⟩
   · unfold enterFun
     show (do let (a, m1) ← asPtr fv m2; _) = _
     rw [h1]
@@ -1724,7 +2234,7 @@ theorem enterFun_rel (H : Setup loose G ctx F) {m m1 : Mem} (hg : Good ctx G G [
     split at h5
     · obtain ⟨_, _, h, _⟩ := bind_ok h5; cases h
     · obtain ⟨r3, m5, h15, h16⟩ := bind_ok h5
-      have h17 := hg3.push H h15
+      have h17 := hg3.push H ho h15
       obtain ⟨env, ids⟩ := r3
       have : Grows (do
           for ((x, t), v) in g.params.zip vs do
@@ -1755,7 +2265,7 @@ theorem rel_call (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     obtain ⟨g, env', ids'⟩ := r
     obtain ⟨h1, ⟨h2, h3, h4, h5, h6⟩, h7⟩ := h
     cases h1
-    refine Sim.bind (IH.stmt h6 h7) (fun o o' m2 _ e => ?_) fun _ _ _ _ _ h _ => h
+    refine Sim.bind (IH.stmt h6.2 h7) (fun o o' m2 _ e => ?_) fun _ _ _ _ _ h _ => h
     cases e
     dsimp only at h2 h3
     have : leaveFun (withFuncs ctx F) f ids o = leaveFun ctx g ids o := by
@@ -1932,11 +2442,11 @@ theorem rel_stmt (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
             cases t with
             | false => exact Sim.pure ⟨rfl, hg1⟩
             | true => exact SimS.stThen H IH h1 hg1 fun o m2 hg2 => hb h4 o m2 hg2
-  | @block _ ds a b h1 =>
+  | @block _ ds a b ho h1 =>
     refine Sim.bind (E := fun _ _ => False) (Q := fun m1 r r' => r' = r ∧ allocObjects ctx env ds m = .ok (r, m1))
       (Sim.act fun r m1 h => ⟨rfl, h⟩) (fun r r' m1 _ h => ?_) fun _ _ _ _ _ h => h.elim
     obtain ⟨rfl, h⟩ := h
-    have hg1 := hg.push H h
+    have hg1 := hg.push H ho h
     have hg1' := hg.mono ((grows_allocObjects ctx env ds).ext _ _ _ h)
     refine Sim.bind (E := fun _ _ => loose = true) (Q := fun m2 p q => q = p ∧ Mem.Extends m1 m2)
       ((IH.stmt h1 hg1).mono (fun _ _ _ h => h) fun _ _ _ hc h =>

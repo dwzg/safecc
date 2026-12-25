@@ -58,7 +58,7 @@ Environment:
   MUTANT_LIMIT    the seconds after which a suite counts as failed (2400)
   MUTANT_SUITES   the test suites to run (default: by the kind, see SUITES)
 
-A run of all takes many hours, one build at a time. Not part of ci.sh, but
+The tests need qemu-riscv64 and qemu-riscv32 in the path. A run of all takes many hours, one build at a time. Not part of ci.sh, but
 for --check. The exit status is 1 if a mutant is invalid, or one of the
 elaborator or the back end survived the proofs.
 """
@@ -450,6 +450,12 @@ def main():
         if not bad:
             print(f"mutants ok   {len(mutants)} mutants apply")
         return 1 if bad else 0
+
+    # without QEMU the suites do not run what the mutant compiles, and pass
+    if "--proofs" not in opts and "--setup" not in opts:
+        for q in ("qemu-riscv64", "qemu-riscv32"):
+            if not shutil.which(q):
+                sys.exit(f"mutants: {q} is not in PATH: the tests would miss what they can catch (use --proofs)")
 
     given = os.environ.get("MUTANT_DIR")
     scratch = Path(given if given else tempfile.mkdtemp()).resolve()

@@ -768,7 +768,9 @@ theorem elab_offAddr (hsn : Sane dm) :
           split at he
           · obtain ⟨_, _, h7, -⟩ := st_bind_ok.1 he
             exact absurd h7 err_ok
-          · cases he
+          · simp only [StateT.pure, StateT.bind, StateT.get, bind, Except.bind, pure, Except.pure, ha.guard,
+              Bool.false_eq_true, ↓reduceIte] at he
+            cases he
             exact ⟨rfl, ⟨_, _, rfl⟩, rfl, rfl, fun static => by
               simp [Elab.constVal, h2.addr], by simpa [closedConst] using h2.closed, ho.2⟩
         · cases hb
