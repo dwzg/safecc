@@ -5880,6 +5880,33 @@ def declOut : List (String × Int) := [
   ("int f(enum { A = 7 } e) { return A; } enum { A = 3 }; int main(void) { return f(0) * 10 + A; }", 73)]
 #guard declOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
 
+/-! ### Generic selections (§6.5.1.1) -/
+
+-- the type of the controlling expression after its conversion, the association with
+-- `default`, functions, lvalues, and what is not evaluated
+def genIn : List (String × Int) := [
+  ("int main(void) { char c = 1; const int k = 2; return _Generic(c, char: 1, int: 2) + _Generic(+c, char: 10, int: 20) + _Generic(k, long: 100, default: 0, int: 40); }", 61),
+  ("int main(void) { int a[2] = {1, 2}; const char *s = \"x\"; return _Generic(a, int *: 1, default: 9) + _Generic(s, char *: 9, const char *: 2) + _Generic(&a[0], const int *: 9, int *: 4); }", 7),
+  ("int f(int x) { return x + 1; } long g(long x) { return x + 2; } int main(void) { long l = 5; return _Generic(l, int: f, long: g)(l) + _Generic(1, int: f, long: g)(1); }", 9),
+  ("int main(void) { int i = 1; long l = 2; _Generic(i, int: i, long: l) = 7; _Generic(l, int: i, long: l)++; return i * 10 + l; }", 73),
+  ("int main(void) { int i = 1; return _Generic(i++, int: i, default: i--) * 10 + i; }", 11),
+  ("struct s { int a; }; int main(void) { struct s v = {3}; int n = 4; return _Generic(v, int: 1, struct s: v).a + _Generic(n, struct s: 1, default: n); }", 7),
+  ("int main(void) { int i = 3; return sizeof _Generic(i, int: i, default: 0) + _Generic(_Generic(i, int: 1L), long: i); }", 7)]
+#guard genIn.all fun p => (lunitOf p.1).isSome && coreRun p.1 == some p.2
+-- outside: a bit-field, `(void *)0`, type names with other declarators than pointers
+def genOut : List (String × Int) := [
+  ("struct s { int f : 3; } v; int main(void) { return _Generic(v.f, int: 1, default: 2); }", 1),
+  ("struct s { int f : 3; } v = {2}; int main(void) { return _Generic(1, int: v.f, default: 5); }", 2),
+  ("int main(void) { int *p = _Generic(1, int: (void *)0, default: 0L); return p == 0; }", 1),
+  ("int f(void) { return 1; } int main(void) { return _Generic(f, int (*)(void): 3, default: 4); }", 3)]
+#guard genOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
+-- constraint violations (§6.5.1.1p2): no association fits, two compatible types, two
+-- with `default`, an incomplete type
+#guard bothReject "int main(void) { return _Generic(1L, int: 1, char: 2); }"
+#guard coreRun "int main(void) { return _Generic(1, int: 1, signed: 2); }" == none
+#guard coreRun "int main(void) { return _Generic(1, default: 1, default: 2); }" == none
+#guard coreRun "struct t; int main(void) { return _Generic(1, struct t: 1, default: 2); }" == none
+
 /-! ### Alignment specifiers of objects with static storage duration (§6.7.5) -/
 
 /-- The objects of a unit that `lunit` reads, with the alignment that their

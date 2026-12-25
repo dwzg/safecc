@@ -436,6 +436,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        in expressions, as in clang; gcc leaves it `long`, which has the
        same values. `_Generic` of a bit-field itself, which is not
        promoted, sees the declared type, as in clang.
+     - A generic selection (§6.5.1.1) means the expression of the
+       association that it takes (`genIx`): the one whose type name names
+       the type of the controlling expression, converted as a value is,
+       or else the one with `default`. It is an lvalue or a function
+       designator if that expression is one (§6.5.1.1p4), so the usual
+       `_Generic((x), int: f, double: g)(x)` is a call through it. Every
+       expression has to be of the fragment, as the elaborator elaborates
+       all of them and drops the others (`genValue`; `elab_generic`). The
+       type names are those of casts; two such types are compatible only
+       if they are the same (`compatible_eq`). Outside: a bit-field as the
+       controlling expression or as the one that is taken, `(void *)0`
+       and structure values as the latter (`genVal`), type names with
+       array or function declarators, and generic selections in constant
+       expressions.
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer
