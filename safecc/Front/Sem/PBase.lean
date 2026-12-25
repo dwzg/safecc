@@ -1858,11 +1858,13 @@ def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind
     (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
 
 /-- As `qbfPlaced`, where the structure is determined before the right operand is
-evaluated, by `R2` (`LvWay.before`): so what `r1` calls runs before the number
-`cv y` of its value `y` is kept in the object at `ps`, and `R2` leaves the object
-at `pp` as it is (`calmE`), as `K` checks, which then stores the bit-field. -/
-def qbfPlacedL (b : BitF) (ps pp : Pointer) (cv : SV → Int) (r1 R2 : Mem → Except Err (SV × Mem × BFoot))
-    (K : BFoot → (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)) :
+evaluated, by `R2` (`LvWay.before`): so what `r1` calls runs before its value is
+kept in the implementation's object for it, as `keep` does, and `R2` leaves the
+object at `pp` as it is (`calmE`), as `K` checks, which then stores the
+bit-field. -/
+def qbfPlacedL (b : BitF) (pp : Pointer) (keep : Mem → SV → Except UB Mem)
+    (r1 R2 : Mem → Except Err (SV × Mem × BFoot))
+    (K : SV → BFoot → (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
@@ -1871,20 +1873,20 @@ def qbfPlacedL (b : BitF) (ps pp : Pointer) (cv : SV → Int) (r1 R2 : Mem → E
   let _ ← placed dm pp q m2
   let (y, m3, fr) ← R2 m2
   if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
-  let m4 ← lift (writeInt dm m3 .ullong ps (dm.convert .ullong (cv y)))
-  let (v, m5, _) ← K fr (placed dm pp q) m4
+  let m4 ← lift (keep m3 y)
+  let (v, m5, _) ← K y fr (placed dm pp q) m4
   pure (v, m5, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
 
 /-- `qbfStoreP` with the structure determined first (`qbfPlacedL`). -/
 def qbfStoreL (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
-  qbfPlacedL dm b ps pp (fun v => dm.convert b.kind v.toInt) r1 r2 fun _ r =>
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt))) r1 r2 fun _ _ r =>
     qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})
 
 /-- `qbfUpdP` with the structure determined first (`qbfPlacedL`). -/
 def qbfUpdL (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
     (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  qbfPlacedL dm b ps pp (fun v => v.toInt) r1 R2 fun fr r => qbfStore dm { b with off := 0 } ps r
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong v.toInt)) r1 R2 fun _ fr r => qbfStore dm { b with off := 0 } ps r
     (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))
 
 /-- The value of the bit-field `b` of the structure that `r1` gives, an expression

@@ -34,7 +34,7 @@ EXPR = [
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
     ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
     ("Fun.lean", "byteAt lbitS"),
-    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy QRUN"),
+    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [
@@ -48,7 +48,7 @@ CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval lini
 # The functions that see the storage of the operations on floating types: they
 # take the fast one, `fstF`, after the identifiers in scope (`stored`).
 STORES = ("ptrConvRun castRun condArm lundefB lzeros lleafRun lleavesF linitF fpStep fpAsg fpAsgP fpAsgL fpAsgBy fpPostNew "
-          "fpPostStep fpPostBy " + " ".join(CALLS)).split()
+          "fpPostStep fpPostBy bfRhs qbfNewF qbfUpdF " + " ".join(CALLS)).split()
 
 ATOM = r"(?:[\wσ.']+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))"
 

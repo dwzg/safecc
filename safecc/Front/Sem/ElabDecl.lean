@@ -1272,6 +1272,16 @@ theorem bfAsg_erase (b : Option BitF) (c : Option Cl) : bfAsg dm σ.erase b c = 
   unfold bfAsg
   rw [scratchPtr_erase]
 
+theorem bfAsgF_erase (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) :
+    bfAsgF dm σ.erase b c aop = bfAsgF dm σ b c aop := by
+  unfold bfAsgF
+  simp only [scratchPtr_erase, stashPtr_erase]
+
+theorem bfAsgA_erase (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) :
+    bfAsgA dm σ.erase b c aop = bfAsgA dm σ b c aop := by
+  unfold bfAsgA
+  rw [bfAsg_erase, bfAsgF_erase]
+
 theorem fnDes_erase : ∀ (e : Ast.Expr), fnDes σ.erase e = fnDes σ e
   | .ident x => by
     simp only [fnDes, PEnv.erase_ids]
@@ -1328,7 +1338,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
         rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

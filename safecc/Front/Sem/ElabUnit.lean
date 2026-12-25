@@ -1176,6 +1176,8 @@ theorem scratchPtr_withRet (σ : PEnv) (r : CType) : scratchPtr { σ with ret :=
 
 theorem bfAsg_ret (σ : PEnv) (r : CType) : bfAsg dm { σ with ret := r } = bfAsg dm σ := bfAsg_congr rfl
 
+theorem bfAsgA_ret (σ : PEnv) (r : CType) : bfAsgA dm { σ with ret := r } = bfAsgA dm σ := rfl
+
 theorem bfLhs_ret (σ : PEnv) (r : CType) : bfLhs dm { σ with ret := r } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem qty_lit_ret (σ : PEnv) (r : CType) {specs : List Ast.Spec} {d : Ast.Declarator}
@@ -1210,7 +1212,7 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (apply qty_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, bfAsg_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
+        voidNull_ret, bfOf_ret, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, stashPtr_withRet, member_ret, rvMem_ret, rvCl_ret, fnDes_ret,
         aggFree_ret, tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
