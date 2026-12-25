@@ -23,7 +23,7 @@ open StackProof (rbind_ok rpure_ok)
 
 section Resume
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- The caller resumes (§6.8.6.4p2): its callee returned to its node, or to
 a jump there. -/
@@ -58,7 +58,7 @@ end Resume
 
 section CallNode
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- The items of a call of the code at `e` are such a call. -/
 theorem callsAt_items {f : Stk.FunDef} {bf p e : Nat} {fr : Bool}
@@ -157,7 +157,7 @@ end CallNode
 
 section RetVal
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks}
 
 /-- The bits `retVal` leaves in `a0`, from the bits `x` of the returned
 register, for a function returning `ret` (§6.8.6.4p3: converted as if by
@@ -296,7 +296,7 @@ end RetVal
 
 section RetNode
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem retVal_noMem (X : Nat) (E : Emit.Env) (ret : safecc.C.CType) (tr : Option Nat) :
     ∀ i ∈ Emit.retVal X E ret tr, isMem i = false := by
@@ -525,7 +525,7 @@ end RetNode
 
 section CallState
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem Good.entry_lt {f : Stk.FunDef} (hg : Good t ctx B f) : f.body.entry < f.body.code.size := by
   obtain ⟨S, hS, -⟩ := hg.frame

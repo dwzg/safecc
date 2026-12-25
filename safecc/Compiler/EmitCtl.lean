@@ -22,7 +22,7 @@ open StackProof (rbind_ok rpure_ok)
 
 section Line
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- A node of straight-line instructions `l` and a jump to its successor,
 at a node that is neither the prologue nor a release nor a `ret`: the
@@ -65,7 +65,7 @@ end Line
 
 section Sp
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- `sp + n` in the source's words. -/
 theorem add_val {X p n : Nat} (h : p + n < 2 ^ X) :
@@ -164,24 +164,26 @@ end Sp
 
 section Fw
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem instrOk_ldf {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {d : Nat}
     {off : Int} {nx : Nat} (h : Emit.instrOk X dm B S en (.ldf d off nx) = true) :
     d < 32 ∧ owned d = false ∧ d ≠ Stk.tp ∧ d ≠ Stk.gp ∧ -S ≤ off ∧
-      off + dm.sizeofPointer ≤ 0 := by
+      off + dm.sizeofPointer ≤ 0 ∧ off % dm.sizeofPointer = 0 := by
   have hr := instrOk_regs h (l := d) (by simp [Emit.regs])
   unfold Emit.instrOk at h
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Emit.inFrame, decide_eq_true_eq] at h
-  exact ⟨hr.1, hr.2, h.2.1.1, h.2.1.2, h.2.2.1, h.2.2.2⟩
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, Emit.inFrame, decide_eq_true_eq,
+    beq_iff_eq] at h
+  exact ⟨hr.1, hr.2, h.2.1.1.1, h.2.1.1.2, h.2.1.2.1, h.2.1.2.2, h.2.2⟩
 
 theorem instrOk_stf {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {x : Nat}
     {off : Int} {nx : Nat} (h : Emit.instrOk X dm B S en (.stf off x nx) = true) :
-    x < 32 ∧ owned x = false ∧ -S ≤ off ∧ off + dm.sizeofPointer ≤ 0 := by
+    x < 32 ∧ owned x = false ∧ -S ≤ off ∧ off + dm.sizeofPointer ≤ 0 ∧
+      off % dm.sizeofPointer = 0 := by
   have hr := instrOk_regs h (l := x) (by simp [Emit.regs])
   unfold Emit.instrOk at h
-  simp only [Bool.and_eq_true, Emit.inFrame, decide_eq_true_eq] at h
-  exact ⟨hr.1, hr.2, h.2.1, h.2.2⟩
+  simp only [Bool.and_eq_true, Emit.inFrame, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨hr.1, hr.2, h.2.1.1, h.2.1.2, h.2.2⟩
 
 /-- Where the frame lies: from its suspended activations' end `e` up, below
 the return addresses. -/
@@ -201,13 +203,22 @@ theorem frame_bounds (L : Lay t ctx c V B FB top) {a : Activation} {M : Raw.Mem}
 /-- A word of the frame that ends at `e + f`, at offset `off`. -/
 theorem frame_addr {X e f W : Nat} {off : Int} (hlo : -(f : Int) ≤ off) (hhi : off + W ≤ 0)
     (hx : e + f < 2 ^ X) :
-    ∃ A, ofInt X (((e + f : Nat) : Int) + off) = A ∧ e ≤ A ∧ A + W ≤ e + f := by
+    ∃ A, ofInt X (((e + f : Nat) : Int) + off) = A ∧ e ≤ A ∧ A + W ≤ e + f ∧
+      (A : Int) = ((e + f : Nat) : Int) + off := by
   have hzl : ((e + f : Nat) : Int) + off < (2 : Int) ^ X := by
     have : ((e + f : Nat) : Int) < ((2 ^ X : Nat) : Int) := by exact_mod_cast hx
     push_cast at this; omega
-  refine ⟨(((e + f : Nat) : Int) + off).toNat, ?_, by omega, by omega⟩
+  refine ⟨(((e + f : Nat) : Int) + off).toNat, ?_, by omega, by omega, by omega⟩
   unfold ofInt
   rw [Int.emod_eq_of_lt (by omega) hzl]
+
+/-- A word of the frame at an offset that is a multiple of its width is at
+one, where the machine checks that. -/
+theorem word_al (ht : t ∈ safecc.Target.all) {E A : Nat} {off : Int}
+    (hE : V.aligned = true → E % 16 = 0) (hoff : off % (wb t : Int) = 0)
+    (hA : (A : Int) = (E : Int) + off) (h : V.aligned = true) : A % wb t = 0 := by
+  have h1 := hE h
+  rcases wb_cases ht with hw | hw <;> rw [hw] at hoff ⊢ <;> omega
 
 /-- `ldf` (§6.2.4p6: an object of the function's automatic storage): a
 word of the frame comes to a register. -/
@@ -226,7 +237,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   obtain ⟨S, hS, hsz, hok, -⟩ := hg.node hc
   obtain ⟨S', hS', -, -, -, hSnn⟩ := hg.frame
   rw [hS] at hS'; cases hS'
-  obtain ⟨hd, hdo, hdtp, hdgp, hlo, hhi⟩ := instrOk_ldf hok
+  obtain ⟨hd, hdo, hdtp, hdgp, hlo, hhi, hoff⟩ := instrOk_ldf hok
   have hSf : S = ((fsz a.fd : Nat) : Int) := by rw [hsz]; exact hSnn.symm
   obtain ⟨hFe, hef, he2⟩ := frame_bounds L hk hg hmi hfr
   have hX := H.xlen
@@ -234,7 +245,7 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   have hW : (Stk.wordBytes ctx) = wb t := by unfold Stk.wordBytes; rw [H.dm]
   change off + (wb t : Int) ≤ 0 at hhi
   -- the word's address
-  obtain ⟨A, hAo, hAe, hA1⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
+  obtain ⟨A, hAo, hAe, hA1, hAi⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
     (by rw [hSf] at hlo; exact hlo) hhi (by omega)
   have hfa : Stk.frameAddr ctx (Raw.view R a.slots) off = pure A := by
     unfold Stk.frameAddr
@@ -302,8 +313,9 @@ theorem sim_ldf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     show accessOk (cfgOf t ctx c V) false (trunc (cfgOf t ctx c V).xlen
       ((s.set Emit.t4 x').get r'' + i')) (Emit.ldw t.xlen).bytes
     rw [h, hcx, ← haddr, hA', (word_ops ht).2.1]
-    exact load_ok L fun k hk =>
-      ⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩
+    exact load_ok L (fun k hk =>
+      ⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩)
+      (word_al ht (frame_al L hk hg) hoff hAi)
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl)
     hcln hmi ?_ ?_ ?_ ?_ rfl ?_ <;>
@@ -331,13 +343,13 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
   obtain ⟨S, hS, hsz, hok, -⟩ := hg.node hc
   obtain ⟨S', hS', -, -, -, hSnn⟩ := hg.frame
   rw [hS] at hS'; cases hS'
-  obtain ⟨hx, hxo, hlo, hhi⟩ := instrOk_stf hok
+  obtain ⟨hx, hxo, hlo, hhi, hoff⟩ := instrOk_stf hok
   have hSf : S = ((fsz a.fd : Nat) : Int) := by rw [hsz]; exact hSnn.symm
   obtain ⟨hFe, hef, he2⟩ := frame_bounds L hk hg hmi hfr
   have hX := H.xlen
   have hW : (Stk.wordBytes ctx) = wb t := by unfold Stk.wordBytes; rw [H.dm]
   change off + (wb t : Int) ≤ 0 at hhi
-  obtain ⟨A, hAo, hAe, hA1⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
+  obtain ⟨A, hAo, hAe, hA1, hAi⟩ := frame_addr (X := t.xlen) (e := e) (f := fsz a.fd) (W := wb t)
     (by rw [hSf] at hlo; exact hlo) hhi (by omega)
   have hfa : Stk.frameAddr ctx (Raw.view R a.slots) off = pure A := by
     unfold Stk.frameAddr
@@ -389,8 +401,9 @@ theorem sim_stf (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx 
     show accessOk (cfgOf t ctx c V) true
       (trunc (cfgOf t ctx c V).xlen ((s.set Emit.t4 y').get r + i)) (Emit.stw t.xlen).bytes
     rw [h, hcx, ← haddr, hA', (word_ops ht).1]
-    exact store_ok L fun k hk =>
-      ⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩
+    exact store_ok L (fun k hk =>
+      ⟨by have := hmi.floor; have := L.buf; omega, by unfold room at *; omega⟩)
+      (word_al ht (frame_al L hk hg) hoff hAi)
   refine sim_line H hrel (sl := a.slots) hc (fun _ _ e => by cases e) rfl (fun _ => rfl)
     (by simp [Emit.succs]) he (withOff_simple _ _ _ _ fun _ _ => rfl) hcln (hmi.write _ _) ?_ ?_
     ?_ rfl rfl ?_ <;> (try rw [hs])
@@ -407,7 +420,7 @@ end Fw
 
 section Cond
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- Items `its` of function `f`, placed at `bf`, lie from address `p`. -/
 def ItemsAt (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (f : Stk.FunDef) (bf p : Nat)
@@ -438,7 +451,7 @@ theorem ItemsAt.fixed (H : Hyp t ctx c) {f : Stk.FunDef} {bf p : Nat} {l : List 
 theorem itemsAt_node (H : Hyp t ctx c) {f : Stk.FunDef} {bf n : Nat} {i : Stk.Instr}
     (hp : Placed t ctx c f bf) (hi : f.body.code[n]? = some i) :
     ItemsAt t ctx c f bf (nodeAddr t ctx c f bf n) (trI t ctx c f n i) := by
-  obtain ⟨-, hrest⟩ := placed_items (V := fun _ => false) (l := []) H.valid hp hi rfl
+  obtain ⟨-, hrest⟩ := placed_items (V := ⟨fun _ => false, false⟩) (l := []) H.valid hp hi rfl
   intro j hj
   have := hrest j hj
   simp only [List.length_nil, Nat.zero_add] at this
@@ -612,7 +625,7 @@ end Cond
 
 section Table
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- The chain of a jump table's cases. -/
 abbrev chain (X : Nat) (fr : Bool) (u : Nat) (cs : List (Nat × Nat)) : List Emit.Item :=

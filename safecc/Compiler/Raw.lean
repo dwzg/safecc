@@ -29,8 +29,8 @@ the memory and the values.
   memory (return addresses, the bytes of structures) where the program
   then cannot reach it. And its address must be a multiple of the alignment
   of its type (`sizeAt`, §6.3.2.3p7, §6.5.3.2p4), so that the RISC-V machine
-  makes no misaligned access (`Rv.Config.aligned`). A program that does not fail in the
-  calling-convention language never fails these checks, and the
+  makes no misaligned access (`Rv.Config.aligned`). A program that does
+  not fail in the calling-convention language never fails these checks, and the
   simulation proof shows that the raw machine then computes the same
   results.
 -/

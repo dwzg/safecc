@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Compiler.Input
+import safecc.Rv.Strict
 
 /-!
 # The compiler as one function
@@ -68,6 +69,21 @@ def Layout.platform (ly : Layout) (frame : Ident → Nat) : Platform :=
   { devices := ly.devices, accepts := ly.accepts, input := ly.input, frame := frame,
     frameRoom := ly.frameRoom }
 
+/-- Whether the objects end, and the frames and the return addresses take, a
+multiple of 16 bytes. The stack pointer is aligned to 128 bits (RISC-V ELF
+psABI, "Integer Calling Convention"), and the compiled code relies on it for
+the alignment of what it puts on the stack: from a top or a room that is no
+multiple of 16 it would load and store words at addresses that are no
+multiple of their width. -/
+def Layout.Aligned (ly : Layout) : Prop := ly.top % 16 = 0 ∧ ly.frameRoom % 16 = 0
+
+instance (ly : Layout) : Decidable ly.Aligned := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- What `compileCfg` says of a layout that is not aligned. -/
+def Layout.alignError (ly : Layout) : String :=
+  if ly.top % 16 = 0 then s!"the room for frames, {ly.frameRoom} bytes, is not a multiple of 16"
+  else s!"the top of the objects, address {ly.top}, is not a multiple of 16"
+
 /-- What `compile` gives: the executable, and what `compile_correct` says
 about it. -/
 structure Compiled where
@@ -98,18 +114,23 @@ def Compiled.vacant (o : Compiled) (a : Nat) : Bool :=
 
 /-- The machine the executable runs on: the linked code with the start-up
 and exit code, and data memory only where the executable has the stack,
-the objects and the frames. -/
+the objects and the frames. It is the strict machine (`Rv.Config.aligned`):
+a load or store at an address that is no multiple of its width faults. So
+the theorems below also say that the program makes no such access, and they
+hold for a machine that performs them (`Rv.strict_run`). -/
 def Compiled.cfg (t : safecc.Target) (o : Compiled) : Rv.Config :=
-  o.code.exitCfg t o.ctx (Emit.startOf t o.mem o.top o.FB o.main.addr) o.vacant
+  (o.code.exitCfg t o.ctx (Emit.startOf t o.mem o.top o.FB o.main.addr) o.vacant).strict
 
 /-- Passes 4 to 10 and the executable, from a program of control-flow
 graphs. Fails if the program is not supported on the target (64-bit
-integers in registers on RV32), if a check of a pass fails, if the
-layout has no room, or if a device region of the layout is not outside
+integers in registers on RV32), if a check of a pass fails, if the top of
+the objects or the room for frames is no multiple of 16
+(`Layout.Aligned`), if the layout has no room, or if a device region of the layout is not outside
 the memory of the executable: above its code, or below the page under
 its stack, and above the first page. -/
 def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
     Except String Compiled :=
+  if ¬ ly.Aligned then .error ly.alignError else
   if Select.supported t cp = true then
     match Back.toAbi t cp with
     | .error e => .error e
@@ -164,6 +185,7 @@ def compileCfg (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
 table, and start-up as `startupStack` does it. -/
 def compileCfgFast (t : safecc.Target) (cp : Cfg.Program) (ly : Layout := {}) :
     Except String Compiled :=
+  if ¬ ly.Aligned then .error ly.alignError else
   if Select.supported t cp = true then
     match Back.toAbi t cp with
     | .error e => .error e
@@ -246,6 +268,7 @@ theorem compileCfg_platform {t : safecc.Target} {cp : Cfg.Program} {ly : Layout}
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
+  split at hc <;> try cases hc
   simp only at hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
@@ -273,6 +296,7 @@ theorem compile_passes {t : safecc.Target} {prog : Program} {ly : Layout} {o : C
       o.FB + 2 * o.pf.frameRoom < 2 ^ t.xlen ∧ o.FB + 2 * o.pf.frameRoom ≤ o.CB ∧
       o.pf.floor = o.lo := by
   unfold compile compileCfg at hc
+  split at hc <;> try cases hc
   split at hc <;> try cases hc
   rename_i hsup
   split at hc <;> try cases hc
@@ -330,6 +354,7 @@ theorem compileCfg_wx {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : 
   split at hc <;> try cases hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
+  split at hc <;> try cases hc
   simp only at hc
   split at hc <;> try cases hc
   split at hc <;> try cases hc
@@ -343,7 +368,7 @@ theorem compileCfg_wx {t : safecc.Target} {cp : Cfg.Program} {ly : Layout} {o : 
   dsimp only at hp
   rw [hp] at hp'
   cases hp'
-  exact EmitProof.elf_wx hl hi fun a ha => by
+  exact EmitProof.elf_wx (τ := true) hl hi fun a ha => by
     simpa only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq] using ha
 
 /-- As `compileCfg_wx`, for `compile`: **no page of the executable is both
@@ -397,6 +422,8 @@ theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Pro
     (∀ tr, L.Observes s tr ↔ ∃ tr0, A.Observes a tr0 ∧ tr <+: deviceEvents o.pf tr0) := by
   unfold compileCfg at hc
   split at hc <;> try cases hc
+  rename_i hly
+  split at hc <;> try cases hc
   rename_i hsup
   split at hc <;> try cases hc
   rename_i ap habi
@@ -419,7 +446,7 @@ theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Pro
   split at hc <;> try cases hc
   rename_i f hf
   obtain ⟨hfb, hbuf, hfit, htb⟩ := hlay
-  exact Back.toRv_elf_exit_correct (V := Compiled.vacant _) ht hsup habi hstk hagg hfr hl rfl
+  exact Back.toRv_elf_exit_correct (V := Compiled.vacant _) (τ := true) ht hsup habi hstk hagg hfr hl rfl
     hfb hbuf hfit (fun d hd => by
       rcases (hdev d hd).2.2 with h1 | h1
       · exact .inl (Nat.le_trans htb (Nat.le_trans (EmitProof.linkProgram_bases hl).2.2
@@ -429,6 +456,7 @@ theorem compileCfg_correct {A : LTS} {a : A.S} {t : safecc.Target} {cp : Cfg.Pro
       simp only [Compiled.vacant, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq]
       dsimp only [Layout.platform] at ha hb ⊢
       exact ⟨by omega, by omega⟩)
+    (fun _ => ⟨(Decidable.not_not.1 hly).1, Nat.mul_mod_left _ _, (Decidable.not_not.1 hly).2⟩)
     hf (Nat.le_max_right _ _)
     (fun a ha => by
       have hb := (EmitProof.linkProgram_bases hl).2.2
@@ -510,7 +538,7 @@ def Compiled.withInput (o : Compiled) (I : Rv.Input) : Compiled :=
 theorem Compiled.cfg_withInput (t : safecc.Target) (o : Compiled) (I : Rv.Input) :
     (o.withInput I).cfg t = (o.cfg t).withInput I := by
   unfold Compiled.cfg
-  exact Pipeline.exitCfg_withInput (c := o.code) (is := Emit.startOf t o.mem o.top o.FB o.main.addr)
+  exact congrArg Rv.Config.strict <| Pipeline.exitCfg_withInput (c := o.code) (is := Emit.startOf t o.mem o.top o.FB o.main.addr)
     (V := o.vacant) I
 
 /-- **The executable does not depend on what the devices answer.**
@@ -521,6 +549,10 @@ theorem compileCfg_withInput {t : safecc.Target} {cp : Cfg.Program} {ly : Layout
     (I : Rv.Input) (hc : compileCfg t cp ly = .ok o) :
     compileCfg t cp { ly with input := I } = .ok (o.withInput I) := by
   unfold compileCfg at hc ⊢
+  split at hc <;> try cases hc
+  rename_i hly
+  have hly' : ¬¬ ({ ly with input := I } : Layout).Aligned := hly
+  rw [if_neg hly']
   split at hc <;> try cases hc
   rename_i hsup
   simp only [hsup, ↓reduceIte]
