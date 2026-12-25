@@ -23,9 +23,8 @@ translation phases of §5.1.1.2: trigraphs and line splices, preprocessing
 tokens, the preprocessor, and tokens with the values and types of their
 constants. The lexer is proved to produce the longest tokens of the
 grammar of §6.4, and the parser is proved sound against a table of the
-grammar of Annex A.2 (\lean{parse_sound}). The preprocessor is tested
-against GCC and clang. Its macro replacement is proved to be that of §6.10.3
-(\lean{expandAll_sound}); its directives are not proved.
+grammar of Annex A.2 (\lean{parse_sound}). The preprocessor is proved to
+give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}).
 
 \paragraph{One declarator per declaration.} \lean{Ast.splitUnit}
 rewrites each declaration with several declarators, such as
@@ -112,6 +111,13 @@ compiler evaluated \lean{runSource} rightly. The evaluator behind it is proved
 sound against the relation that defines the semantics
 (\lean{evalProg_sound}, \cref{sec:runspec}). The theorem below is the
 general one, with the relation and its hypotheses one by one.
+
+\lean{runSource} takes a syntax tree. \lean{runFile} takes the characters of the source file
+instead, and a function from the paths of other files to theirs; it preprocesses and parses
+them, and calls \lean{runSource}. For it, \lean{runFile_exit} has the same conclusion, and
+says which tree the program is: the text has the preprocessing tokens that §6.10 gives it
+(\lean{Phase4}), these become tokens, and the tree is a derivation of them in the grammar.
+What is left to trust before the tree is in \cref{tab:tcb}.
 
 \Cref{fig:headline} shows the statement of
 \lean{elabUnit_compile_exit_init} (\lean{safecc/EndToEnd.lean}), with the

@@ -507,7 +507,12 @@ def bfAsgA (b : Option BitF) (c : Option Cl) (aop : Option DataModel.ArithOp) : 
 /-- The value of the right operand `r`, of the classification `c`, of a simple
 assignment to the bit-field `b`, which `R` gives: one of a floating type
 converted to the declared type of the bit-field (§6.5.16.1p2, §6.3.1.4p1; for
-`_Bool` §6.3.1.2). -/
+`_Bool` §6.3.1.2). The bits of that number that the bit-field has room for are
+stored, as for an integer (`bfBits`). This defines more than the standard may do:
+by §6.7.2.1p10 the bit-field has a type of its width, and if that is the type to
+which the value is converted, one whose integral part it cannot represent, as
+2.75 for an `unsigned f : 1`, is undefined (§6.3.1.4p1). Here `f` is 0 then; gcc
+gives 1 where it folds the constant. -/
 def bfRhs (b : BitF) (r : Ast.Expr) (c : Option Cl) (R : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
   match fltOf c with

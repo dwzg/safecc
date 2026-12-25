@@ -1,9 +1,10 @@
 # The preprocessor: a specification of §6.10, and what to prove
 
-Status (2026-12-25): macro replacement (§6.10.3.1 to §6.10.3.4) is specified
-and proved, steps 1 to 3 below. Directives, `#if`, line numbers and `#include`
-are not (steps 4 to 7). The preprocessor (`safecc.Front.preprocess`) is tested
-against gcc and clang; the last section says what that testing found.
+Status (2026-12-25): done. Phase 4 is specified (`Phase4`) and proved
+(`preprocess_sound`, `phase4_unique`), and there is an end-to-end theorem from the
+text of a file (`runFile_exit`). Open: completeness (below), and phases 5 to 7. The
+preprocessor (`safecc.Front.preprocess`) is tested against gcc and clang; the last
+section says what that testing found.
 
 | Module | What |
 |---|---|
@@ -11,12 +12,23 @@ against gcc and clang; the last section says what that testing found.
 | `safecc/Front/PP/Unique.lean` | `repl_unique`: at most one result for given choices |
 | `safecc/Front/PP/Sound.lean` | `expandAll_sound`: what `expandAll` gives is that result, for `Choices.safecc` |
 | `safecc/Front/PP/Flag.lean`, `Args.lean`, `Ops.lean` | lemmas |
-| `safecc_tests/Macros.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
+| `safecc/Front/PP/IfSpec.lean` | the specification of the condition: `Controls`, with `Defineds`, `IfTok`, `HasTy` and `IfVal` |
+| `safecc/Front/PP/If.lean`, `IfVal.lean`, `IfUnique.lean` | `condValue_sound` and `controls_unique` |
+| `safecc/Front/PP/LineSpec.lean` | the specification of the lines of a file: `FileIs` |
+| `safecc/Front/PP/Lines.lean` | `fileLines_sound` and `fileIs_unique` |
+| `safecc/Front/PP/ExecSpec.lean` | the specification of the directives and of files: `Phase4`, with `Exec`, `Group`, `Defines`, `IncludeName`, `LineArgs`, `Pragmas`; its header says which rule stands for which production of §6.10p1 |
+| `safecc/Front/PP/Group.lean`, `Direct.lean`, `Exec.lean` | `preprocessAsk_sound`: what `exec` gives is what `Exec` says |
+| `safecc/Front/PP/ExecUnique.lean` | `phase4_unique`, `preprocess_sound` |
+| `safecc/Front/PP/LexComplete.lean` | `lex_iff`, `fileLines_none`: phases 1 to 3 reject only what has no meaning |
+| `safecc/EndToEndFile.lean` | `runFile`, `runFile_exit` |
+| `safecc_tests/Macros.lean`, `Directives.lean`, `Files.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
 
-The names below are those of the design; some have changed in the code
-(`Invokes` is a part of `Repl.call`, with `Args`).
+The sections up to "What a wrong specification could hide" are the design as it was
+before the work, with notes on what became of it. Some names have changed in the code:
+`Invokes` is a part of `Repl.call`, with `Args`; `Parses` and `Part` are gone, see
+"Steps 6 and 7".
 
-## Where the theorems start today
+## Where the theorems start
 
 `runSource_exit` speaks of a syntax tree `tu`: if `runSource` gives a value
 for it, the executable returns that value. Between the text of the file and
@@ -24,14 +36,14 @@ the tree lie translation phases 1 to 7 (§5.1.1.2p1):
 
 | Phase | Function | What is proved |
 |---|---|---|
-| 1, 2 | `phases12` | nothing; a few lines, which are their own specification |
+| 1, 2 | `phases12` | the characters: nothing, a few lines, which are their own specification; the line numbers: `fileLines_sound` |
 | 3 | `lex` | `lex_sound`: the items are a decomposition by the rules of §6.4 (`Lexes`) |
-| 4 | `preprocess` | for its macro replacement, `expandAll_sound`; nothing for the rest |
+| 4 | `preprocess` | `preprocess_sound`: the tokens are those of `Phase4` |
 | 5, 6, 7 | `tokens` | nothing; a transcription of §6.4 and §6.4.5p5 |
 | 7 | `parse` | `parse_sound`: the tree is a derivation in the grammar of Annex A.2 |
 
-So a fault in phase 4 changes the program that the theorems are about, and
-nothing in them shows it. The aim is a relation `Phase4` between a file and
+Before this work a fault in phase 4 changed the program that the theorems are about,
+and nothing in them showed it. The aim was a relation `Phase4` between a file and
 its preprocessing tokens that a reader can compare with §6.10 clause by
 clause, a proof that the function meets it, and a theorem that starts from the
 text.
@@ -161,6 +173,13 @@ inductive Exec : State → List Part → State → List PTok → Prop
 `uintmax_t`). An operand that is not evaluated has no premise about its
 value, only about its type. An operation without a defined result has no rule.
 
+As it is now: the arithmetic is that of the program's integers
+(`DataModel.arith`), which the surface semantics uses and which was read against
+§6.5 before; the two types are `MaxTy`. The relation is not about identifiers,
+which are 0 by then. That the expression has one value needs that the grammar
+gives the tokens one derivation. This is proved for the trees that have a type
+(`derives_unique`), by the operators outside parentheses.
+
 ## What the standard leaves open
 
 | Clause | What is open | In the specification |
@@ -173,6 +192,13 @@ value, only about its type. An operation without a defined result has no rule.
 | §6.10.2p3 | where a file is searched for | next to the file with the directive; then the built-in headers |
 | §6.10.8.1 | the date and time if they are not available | fixed ones |
 | §6.10.1p4 | whether a character constant has the value it has in the program | it has |
+| §6.10.1p4 | a `defined` in an argument of a macro, as in `f(defined X)` | it is evaluated before the macros are replaced. One can also read that the token is then "generated as a result of this replacement process", which is undefined |
+| §6.10.4p2 | the line of a token that a line splice cuts | that of its first character |
+
+Where the standard is clear and compilers differ: a character constant has the type
+`int` (§6.4.4.4p10), so in `#if` that of `intmax_t`. gcc and clang take it for
+unsigned where plain `char` is unsigned, as on RISC-V, so that `'a' / -1` is 0
+there and -97 here.
 
 *The order of `##`.* With `1 ## e ## +`, joining from the left gives `1e` and
 `1e+`; from the right, `e+` is no token and the behaviour is undefined. A
@@ -312,24 +338,100 @@ once it is there (`scripts/check-mutants.sh`, kind `spec`).
 | 3 | `Repl`: soundness of `expand` | 600 |
 | 4 | `#if`: the parser against the grammar, the evaluator against `IfVal` | 600 |
 | 5 | lines: phases 1 and 2 with line numbers, `Lexes` on them | 300 |
-| 6 | `Parses` and `Exec` against the work list of `run`, with `#include` | 800 |
-| 7 | the pure driver, `runFile` and `runFile_exit` | 200 |
+| 6 | `Exec` on the lines, with `#include`; the pure function in the form of `Exec`; uniqueness for given files | 900 |
+| 7 | the driver's loop, `runFile` and `runFile_exit` | 200 |
 | 8 | uniqueness | 500 |
 
-Done: 1, 2, 3 and the part of 8 that is about replacement, in 400 lines of
-specification (half of them comments) and 2,600 of proofs. Next: 4 and 5, which
-do not depend on each other. After step 6 the claim about phase 4 can be made.
-The function changes little: it already has the marks, and step 7 takes it out
-of the monad.
+All are done, in 1,100 lines of specification (half of them comments) and 7,200 of
+proofs.
 
 ## What the specification found
 
-Two faults that no test had shown, both on 2026-12-25 before any proof:
+Three faults that no test had shown, all on 2026-12-25 and before any proof:
 
 | Clause | Fault |
 |---|---|
 | §6.10.3.2p2 | an argument kept the white space before its first token if the end of a replacement stood before that: `"[ a]"` for `"[a]"`. In the text of the specification the two are neighbours, and one asks which goes first |
 | §6.4p1, p3 | the rules `Lexes` for phase 3 were too loose: they let a name be classed as any other character, and an unmatched quote be a token. The function was right |
+| §6.4.4.4p9, §6.10.1p4 | a character constant that is out of the range of its type was accepted in `#if`: `u'\xfffff'` was 1048575. The program's constants were checked. Both now use one function |
+
+## Steps 6 and 7: what changed in the design
+
+* **No tree.** `Parses` was to turn the lines into the tree of §6.10p1, and
+  `Exec` to give the tree a meaning. `Exec` speaks of the lines themselves:
+  an if-section is the line `#if`, a group, and then the rest of the section
+  (`Section`, or `Tail` if it is skipped), where a group (`Group`) is a list of
+  lines in which every `#if` has its `#endif`. The split is unique as that of an
+  invocation is (`group_unique`, `tail_unique`). A skipped group is a `Group` and
+  nothing else is asked of it, which is what §6.10.1p6 says ("directives are
+  processed only through the name"). An if-section that starts in one file and ends
+  in another has no split.
+* **The function has the form of `Exec`.** The old one worked through a list of lines
+  and ends of files, with a stack of open conditionals. `exec` calls itself for a group
+  and for an included file, and the proof is an induction on its fuel. The lines of a
+  group are a loop, so a long file needs no stack.
+* **Files.** `preprocess` is pure: its result (`Ask`) is the tokens, an error, or the path
+  of a file and what to do with its text. So nothing is computed twice, unlike in the
+  first plan, where the driver called the function again. The driver's loop (`Ask.go`)
+  reads each path once and keeps its text. `go_ans` says that the result is that for any
+  function from paths to texts that has the texts that were read, and
+  `preprocess_sound` is about such a function.
+
+**Limits.** `#include` may nest 200 deep, and groups that are processed 4,000 deep, all
+files together; §5.2.4.1p1 asks for 15 and 63. More is reported. Skipped groups have no
+limit. 4,000 levels run on a stack of 512 KiB.
+
+**Speed**, now and before (`-E`, seconds of processor time): 100,000 text lines with macros 20.4
+and 20.4; 14,000 if-sections 2.5 and 2.7; 1,000 nested conditionals 0.04 and 0.04; 4,000 nested
+0.14 and 0.27; 199 nested includes 0.16 and 0.16; 500 includes in a row 0.8 and 0.8. The lexer
+takes most of it.
+
+**What we reject beyond the constraints.** Undefined behaviour in phases 1 to 4, with the
+clause in the message; so three things that gcc or clang take
+(`tests/Run/reject/ACCEPTED.tsv`):
+
+| Clause | Case |
+|---|---|
+| §6.10p5 | a vertical tab or form feed between the tokens of a directive that is processed (a constraint; clang takes it) |
+| §6.10.6p2, §6.10.9p1 | `#pragma STDC` or `_Pragma("STDC ...")` with none of the three forms (gcc takes it) |
+| §6.4.7p3 | `\`, `'`, `//` or `/*` in a header name, or `"` in one between `<` and `>` (both take `"a//b.h"`) |
+
+and a quote without its partner in a skipped group, as in `don't` (§6.4p3). It is undefined
+also there, since phase 3 comes before the groups; to take it, `Lexes` would need a rule for
+such a token, and `Exec` one that forbids it where it is not skipped.
+
+**`#elif` behind the group that is processed.** Its condition is not evaluated and may be
+anything, `#elif 1 / 0 (` too. In C11 it was not clear whether it is evaluated; defect report
+412 asked, and C17 has the answer in §6.10.1p6: "their controlling directives are processed as
+if they were in a group that is skipped". In a skipped group only the name counts.
+
+**A choice of the implementation that changed.** Tokens that make a header name after macro
+replacement (§6.10.2p4) are spelled with a space where white space was. A space behind the `<`
+was dropped before; now it is a part of the name, as for gcc.
+
+## Would a second evaluator help?
+
+The relation is tested against gcc only through the function. One could write a
+second evaluator from the rules, and compare it with the function on the random
+texts. It is not worth it, for what it could find is proved or lies elsewhere:
+
+* Where both give a result, the results are equal. That is soundness and
+  uniqueness together: any evaluator that follows the rules gives what
+  `expandAll` gives. The same for `condValue` and `fileLines`.
+* Where the relation gives a result that is not the standard's, the function
+  gives it too, and the comparison of the function with gcc shows it.
+* Where the function rejects a text and the relation gives it a meaning, there
+  is something to find: a premise too few in the relation, or a valid text
+  lost. The comparison with gcc shows the second kind (both reject the same
+  texts today). For the first kind an evaluator would only help on texts that
+  are undefined, and the random texts are made to be defined. The goals about
+  texts without a result are for this, one for each premise of that kind.
+
+A theorem would do better than an evaluator there: completeness, that the
+function rejects a text only if the relation gives it no meaning, or the fuel
+runs out. For `#if` a part is there: `controls_iff` and `controls_none` say so
+from the tokens on, where the expression parses. For `expandAll` it would take
+some 500 lines, and it is not in the plan.
 
 ## What the testing found (2026-12-25)
 

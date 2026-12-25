@@ -930,12 +930,18 @@ theorem parse_sound {ts : List LTok} {tu : TransUnit} (h : parse ts = .ok tu) :
 
 open Ast in
 /-- Translation phases 1 to 7 on the file `path` with text `src`, for
-target `t` (§5.1.1.2p1): preprocess it, reading included files with
-`read`, convert the preprocessing tokens to tokens, and parse them. -/
+target `t` (§5.1.1.2p1): preprocess it, asking for the files that it includes,
+convert the preprocessing tokens to tokens, and parse them. -/
+def parseFileAsk (t : Target) (path src : String) : Ask TransUnit :=
+  (preprocessAsk t path src).bind fun pp =>
+    match tokens t.dataModel pp.toList >>= fun ts => parse ts.toList with
+    | .ok tu => .done tu
+    | .error e => .fail e
+
+open Ast in
+/-- The same, reading included files with `read`. -/
 def parseFile {m : Type → Type} [Monad m] (t : Target) (read : String → m (Option String))
-    (path src : String) : m (Except String TransUnit) := do
-  match ← preprocess t read path src with
-  | .error e => pure (.error e)
-  | .ok pp => pure (tokens t.dataModel pp.toList >>= fun ts => parse ts.toList)
+    (path src : String) : m (Except String TransUnit) :=
+  (parseFileAsk t path src).go read []
 
 end safecc.Front

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.PPExpr
+import safecc.Front.Tok
 import safecc.C.ImplDefined
 
 /-!

@@ -29,3 +29,4 @@ bc69051	compare	white space around a macro replaced by nothing was lost, which #
 bc69051	compare	#line read a number with a leading 0 as octal, and miscounted after a directive over several lines
 fe6ad09	compare	restrict on a pointer to a function, and two parameters of a prototype with one name, were accepted
 d995b75	planning	the right operand of a compound assignment was lost if the lvalue has x++ on a floating object
+482d6fa	planning	a character constant out of the range of its type was accepted in #if
