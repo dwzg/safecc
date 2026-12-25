@@ -9,12 +9,13 @@ the core program, \lean{safecc.Safe.check} (\klinesSafe{} lines with its
 proofs).
 
 \paragraph{What the check accepts.} Functions and objects of integer
-type, \lean{float} and \lean{double}; arrays and structures of integers, nested, of automatic and static
+and floating type; arrays and structures of integers, nested, of automatic and static
 storage duration, \lean{const} tables and strings among them, with every
 index checked at run time; parameters that point to such objects;
 structures assigned, passed and returned as values; counted pointers
 (\lean{T *__counted_by(n) p}, from \lean{<safecc.h>}), whose subscripts
-are checked against \lean{n}; the registers of the platform's devices;
+are checked against \lean{n}; pointers that move through an array, as in
+\lean{for (p = a; p != a + n; p++)} and \lean{*d++ = *s++}; the registers of the platform's devices;
 arrays that a \lean{for} loop fills before they are read; \lean{goto};
 unions whose overlapping members are integers of one size; null pointers
 checked where they are dereferenced; pointers compared by \lean{==};
@@ -23,6 +24,17 @@ every path before they are read; pointers to functions as parameters; and
 no side effects unsequenced with each other or with a read of their
 object. The list is from the README; \lean{docs/planning/07-safe-profile.md}
 has the stages in which it grew.
+
+\paragraph{How far it is from ordinary C.} Very far still. Of the \heldBothAll{}
+held-out programs (\cref{sec:fragment}), written without knowledge of the
+profile, \heldSafe{} are in it, though all but a few are defined and compile. The
+programs of \lean{tests/Run/safe} were written for the profile and say nothing on
+this. The first thing at which the check stops is in most of the others an
+object whose type has a pointer in it, or a pointer to such an object: lists,
+trees, tables of strings, a state that is handed around. In some it is a pointer
+parameter without \lean{__counted_by}, an annotation that a programmer would
+have to add. What would come second we have not measured. A user of the profile
+writes for it, as one writes for MISRA~C.
 
 \paragraph{The theorems.}
 \begin{itemize}
@@ -76,9 +88,9 @@ pointers. The theorems from the source above are about the elaboration
 \lean{main} returns $v$ in the surface semantics, the executable exits with $v$.
 This is false, for three reasons:
 \begin{itemize}
-\item The profile does not take a pointer one past the end of an array as an
-  argument, and checks that: \lean{f(&a[4])} for \lean{int a[4]} is valid C
-  (§6.5.6p8), and its executable ends with status 134.
+\item For a plain pointer parameter the profile does not take a pointer one past
+  the end of an array, and checks that: \lean{f(&a[4])} for \lean{int a[4]} is
+  valid C (§6.5.6p8), and its executable ends with status 134.
 \item The surface semantics gives a meaning to some programs that C does not: it
   bounds a pointer by the whole object, so it reads \lean{m[0][3]} of
   \lean{int m[2][3]}, and it computes \lean{&p->b} for a null \lean{p}.
@@ -99,8 +111,7 @@ checks put in, and whether all of them are of the harmless kind. One simulation
 (\lean{Guard.simAll}) shows what that means for the runs. The result of the
 comparison is a hypothesis that computes, and \lean{safecc --profile} prints it.
 \Cref{tab:guards} has what it says of the test programs. What the
-comparison does not relate yet are members of a structure that a function
-returns, \lean{f().b}, and a count of character type that is read from an
+comparison does not relate yet is a count of character type that is read from an
 object: such a program has the theorems from the core program on, but none
 from the source.
 
@@ -153,7 +164,21 @@ program's own functions, and counted in the bound. A conversion to an integer ty
 that cannot hold the value is undefined (§6.3.1.4p1) and ends the program
 with status 134; overflow and division by zero of the operations are defined
 (Annex~F) and do not. \lean{Safe.driver_compileBounded_fp} is the theorem from
-the source for RV64. \lean{long double} is not in the profile.
+the source for RV64. \lean{long double} is in the profile like the other two.
+Its conversions to integer types call functions that divide by zero outside the
+range, in every program, checked or not; \lean{fp_checked128} is the proof.
+
+\paragraph{Pointers that move.} The check follows where such a pointer may point:
+in which array, how many elements lie before and after it at least, which other
+pointer lies behind it, or which count speaks of it. A pass over the core
+program (\lean{Front.Moves}) puts in a check where that is not enough, as
+\lean{p < a + 4} before \lean{*p}. No theorem rests on the pass: \lean{check} and the
+comparison with the source look at the program it gives. A pointer one past the
+end may be formed, compared and passed for no elements; an access there or a
+step further ends the program with status 134. The first version of the check
+accepted programs it must not: facts about a pointer outlived the assignment, the
+block or the declaration that ended them. The soundness proof found each of
+these.
 
 \paragraph{A hole in the check.} Until 2026-12-24 the check accepted programs
 with unsequenced side effects (§6.5p2), such as \lean{s.f = s.f++} on a

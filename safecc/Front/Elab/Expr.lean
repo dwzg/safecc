@@ -723,13 +723,13 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- the subscript is the operand of `&` (§6.5.3.2p3), because a pointer
       -- of the profile points to an object
       let i ← (match a0.t, a.e with
-        | .array _ len, _ => do if profile% (← get) then guardIndex len i else pure i
+        | .array _ len, _ => do if (← get).guard then guardIndex len i else pure i
         -- a parameter declared with `__counted_by`: the index is checked
         -- against the parameter that says how many elements there are
         | .pointer .., .load _ (.var p) => do
           let s ← get
           match s.counts.lookup p with
-          | some (cn, kn) => if profile% s then guardCount cn kn true i else pure i
+          | some (cn, kn) => if s.guard then guardCount cn kn true i else pure i
           | none => pure i
         | _, _ => pure i)
       derefEV (← addEV a i)
@@ -752,7 +752,7 @@ def elabExpr : Nat → Ast.Expr → E EV
             let s ← get
             pure (((s.funIdx c).map fun i => s.funSigs[i]!.counts).getD [])
           | _ => pure [] : E (List (Nat × Nat)))
-        let named ← (if (profile% (← get)) && !counts.isEmpty && !variadic then
+        let named ← (if (← get).guard && !counts.isEmpty && !variadic then
             elabCounted n args ps counts
           else elabArgs n (args.take ps.length) ps 1)
         -- the arguments after the named ones get the default argument
@@ -922,7 +922,7 @@ def elabExpr : Nat → Ast.Expr → E EV
         | _ => none
       if (root v.e).any (← get).registers.contains then
         err "the operand of & designates an object that is declared with register (C17 6.5.3.2p1)"
-      return { e := .addrOf (if profile% (← get) then onePast dm v.e else v.e),
+      return { e := .addrOf (if (← get).guard then onePast dm v.e else v.e),
                t := .pointer { const := v.const, volatile := v.volatile } v.t }
     | .unary "*" e => derefEV (← rval (← elabExpr n e))
     | .unary "!" e =>
@@ -1003,7 +1003,7 @@ def elabExpr : Nat → Ast.Expr → E EV
           let pd := ptrdiffKind dm
           match s.counts.lookup p with
           | some (cn, kn) =>
-            if (profile% s) && decide (0 ≤ v) && decide (dm.inRange pd v) then
+            if s.guard && decide (0 ≤ v) && decide (dm.inRange pd v) then
               addEV a (← guardCount cn kn false { e := .intConst pd v, t := .int pd })
             else addEV a b
           | none => addEV a b

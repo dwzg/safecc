@@ -437,8 +437,12 @@ def Sized (ctx : Ctx Stmt) (t : CType) : Prop :=
   ∃ s, sizeAlign ctx.dm ctx.tenv t = some (s, s) ∧ 0 < s ∧ s ≤ 16 ∧ (t = ldTy → s = 16)
 
 /-- The program has the structure that holds a `long double`, laid out as
-the psABI says (`Elab.Fp.ldDef`). -/
-def LdOk (ctx : Ctx Stmt) : Prop := sizeAlign ctx.dm ctx.tenv ldTy = some (16, 16)
+the psABI says (`Elab.Fp.ldDef`): its size and alignment, and its members, the two
+halves of the encoding (§6.7.2.1p15). -/
+def LdOk (ctx : Ctx Stmt) : Prop :=
+  sizeAlign ctx.dm ctx.tenv ldTy = some (16, 16) ∧
+  memberOffset? ctx.tenv .struct ".ld" "lo" = some (0, .int .ullong) ∧
+  memberOffset? ctx.tenv .struct ".ld" "hi" = some (8, .int .ullong)
 
 theorem okTy_size (hd : DmOk ctx.dm) {t : CType} (h : okTy t = true) : Sized ctx t := by
   unfold okTy at h
@@ -455,7 +459,7 @@ theorem okPar_size (hd : DmOk ctx.dm) {t : CType} (h : okPar t = true)
   · simp only [okPar, h', Bool.or_eq_true, false_or] at h
     have : t = ldTy := by simpa using h
     subst this
-    exact ⟨16, hl.resolve_left h', by decide, by decide, fun _ => rfl⟩
+    exact ⟨16, (hl.resolve_left h').1, by decide, by decide, fun _ => rfl⟩
 
 /-- An object is allocated, if there is room (§6.2.4p6). -/
 theorem Rep.alloc {m0 m : Mem} {fr : Nat} {ρ : List Pointer} {H : List Cell}

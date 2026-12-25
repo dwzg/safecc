@@ -296,7 +296,70 @@ inductive Adr where
   | lock
   deriving DecidableEq, Repr, Inhabited
 
-instance : DecidableEq (Bool × Bool × Option Adr) := inferInstance
+instance : DecidableEq (Bool × Option Adr × Bool) := inferInstance
+instance : DecidableEq (Bool × Bool × Option Adr × Bool) := inferInstance
+
+/-- What the check knows of a pointer that moves (`Var.mv`): a relation to
+another object of the program, found by its name and its position in the scope
+counted from the outermost entry (`Scope.pos`), which stays while the entry is
+in scope. The elements are of the type the pointer points to. -/
+inductive Fact where
+  /-- The pointer points into the array `r`, an object the function names or a
+  part of one at an offset the check knows (§6.5.6p8): to an element that has at
+  least `b` elements before it, and with at least `e` elements from it on; so one
+  past the last element for `e` zero. -/
+  | arr (r : Place) (k b e : Nat)
+  /-- The same for the elements that the parameter `x` counted by `c`
+  points to (`__counted_by`), neither of which the function assigns. -/
+  | base (x : Ident) (k : Nat) (c : Ident) (b e : Nat)
+  /-- The pointer that moves `x` lies at least `e` elements behind this one, and
+  there is an element at each place from this one up to `x`. -/
+  | upto (x : Ident) (k e : Nat)
+  /-- There are at least `e` elements from the pointer on. -/
+  | own (e : Nat)
+  /-- There are at least `n - i + d` elements from the pointer on, for the
+  values of the integer objects `n` and, if there is one, `i`, of the type `t`; as the
+  arithmetic of that type has the number (§6.2.5p9), which is at least `e`. -/
+  | lin (n : Ident) (k : Nat) (i : Option (Ident × Nat)) (t : IntKind) (d : Int) (e : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Whether a fact speaks of what the object at position `p` holds. -/
+def Fact.uses (p : Nat) : Fact → Bool
+  | .arr .. | .own _ => false
+  | .base _ k .. | .upto _ k _ => k == p
+  | .lin _ k i _ _ _ => k == p || i.any fun i => i.2 == p
+
+/-- Whether a fact speaks of objects at positions below `n` only. -/
+def Fact.below? (n : Nat) : Fact → Bool
+  | .own _ => true
+  | .arr _ k .. | .base _ k .. | .upto _ k _ => decide (k < n)
+  | .lin _ k i _ _ _ => decide (k < n) && i.all fun i => decide (i.2 < n)
+
+/-- Whether the fact `g` says all that `f` does. -/
+def Fact.le (f g : Fact) : Bool :=
+  match f, g with
+  | .arr r k b e, .arr r' k' b' e' => decide (r = r' ∧ k = k' ∧ b ≤ b' ∧ e ≤ e')
+  | .base x k c b e, .base x' k' c' b' e' => decide (x = x' ∧ k = k' ∧ c = c' ∧ b ≤ b' ∧ e ≤ e')
+  | .upto x k e, .upto x' k' e' => decide (x = x' ∧ k = k' ∧ e ≤ e')
+  | .own e, .own e' => decide (e ≤ e')
+  | .lin n k i t d e, .lin n' k' i' t' d' e' =>
+    decide (n = n' ∧ k = k' ∧ i = i' ∧ t = t' ∧ d = d' ∧ e ≤ e')
+  | _, _ => false
+
+/-- What both facts say, if they are about one thing. -/
+def Fact.meet (f g : Fact) : Option Fact :=
+  match f, g with
+  | .arr r k b e, .arr r' k' b' e' => if r = r' ∧ k = k' then some (.arr r k (min b b') (min e e')) else none
+  | .base x k c b e, .base x' k' c' b' e' =>
+    if x = x' ∧ k = k' ∧ c = c' then some (.base x k c (min b b') (min e e')) else none
+  | .upto x k e, .upto x' k' e' => if x = x' ∧ k = k' then some (.upto x k (min e e')) else none
+  | .own e, .own e' => some (.own (min e e'))
+  | .lin n k i t d e, .lin n' k' i' t' d' e' =>
+    if n = n' ∧ k = k' ∧ i = i' ∧ t = t' ∧ d = d' then some (.lin n k i t d (min e e')) else none
+  | _, _ => none
+
+/-- Whether every fact of `fs` is one of `gs` or follows from one. -/
+def Fact.leAll (fs gs : List Fact) : Bool := fs.all fun f => gs.any f.le
 
 /-- An object in scope: its name; its integer type, or for an aggregate
 its type (`agg`: an array, §6.2.5p20, or a structure, §6.7.2.1); whether
@@ -350,15 +413,25 @@ structure Var where
   `(P = l, e)` that assigned it (`chkRv`). No name finds such an entry
   (`Scope.find`), so no other rule reads or assigns the object. -/
   adr : Option Adr := none
+  /-- The object of pointer type is a *pointer that moves*: a local object or a
+  parameter that the function moves (§6.5.6p8, §6.5.2.4p2) or relates to
+  one it moves (`moving`), with what the check knows of where it points once
+  it is assigned. Its count is `movName`, of which nothing is known. -/
+  mv : Option (List Fact) := none
   deriving DecidableEq, Repr, Inhabited
+
+/-- The count of a pointer that moves (`Var.mv`), which is no name of the
+program (§6.4.2.1p1): the check of the pointers declared with `__counted_by`
+knows nothing of it. -/
+def movName : Ident := ".mv"
 
 /-- What a scope says of an object besides its type, and what no path
 changes: whether the program may assign it, and what `__counted_by` says
 of it, and the value of a count where the check knows it, and whether it
 is an out-parameter or a pointer to a function, or the elaborator's object
 for an address, with what that holds. -/
-def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool × Option Adr :=
-  (v.ro, v.fix, v.cnt, v.val, v.out, v.fn, v.adr)
+def Var.rof (v : Var) : Bool × Bool × Option Ident × Option Int × Bool × Bool × Option Adr × Bool :=
+  (v.ro, v.fix, v.cnt, v.val, v.out, v.fn, v.adr, v.mv.isSome)
 
 /-- Why the program may not assign the object, for a message. -/
 def Var.roWhy (v : Var) : String :=
@@ -369,6 +442,15 @@ says how many elements a parameter declared with `__counted_by` points
 to. The function does not assign it and does not take its address, so it
 keeps the value the call gave it (§6.9.1p10). -/
 def Var.frozen (v : Var) : Bool := v.fix && v.ro && v.agg.isNone
+
+/-- Whether the entry is an integer object of the function that no pointer
+points to, as the function does not take its address: a count (`Var.frozen`), or
+one that the function assigns and that says how many elements a pointer that
+moves has left (`Fact.lin`). -/
+def Var.hidden (v : Var) : Bool := v.fix && v.agg.isNone
+
+/-- What the check knows of the pointer that moves. -/
+def Var.facts (v : Var) : List Fact := v.mv.getD []
 
 /-- Whether the integer object at offset `o` of the aggregate has been
 assigned on every path. -/
@@ -489,6 +571,41 @@ def Scope.point : Scope → Ident → Ident × Nat → Scope
   | v :: Γ, p, a => if v.name == p then { v with init := false, tgt := some a } :: Γ
     else v :: Scope.point Γ p a
 
+/-- The scope with other facts of the pointer that moves `p`. -/
+def Scope.setMv : Scope → Ident → (List Fact → List Fact) → Scope
+  | [], _, _ => []
+  | v :: Γ, p, g =>
+    if v.name == p then (if v.adr.isNone then { v with mv := v.mv.map g } else v) :: Γ
+    else v :: Scope.setMv Γ p g
+
+/-- The scope with other facts of every pointer that moves. -/
+def Scope.mapMv (Γ : Scope) (g : List Fact → List Fact) : Scope :=
+  Γ.map fun v => { v with mv := v.mv.map g }
+
+/-- Whether a fact stays one of a pointer that is assigned to the object at position `k`,
+which lives no longer than what the fact speaks of (`Fact.uses`). -/
+def Fact.keep (k : Nat) (f : Fact) : Bool :=
+  !f.uses k && (match f with
+    | .arr _ k' _ _ => decide (k' < k)
+    | _ => true)
+
+/-- The scope without the facts that speak of what the object at position `k` holds:
+it is assigned. -/
+def Scope.unrel (Γ : Scope) (k : Nat) : Scope :=
+  Γ.mapMv fun fs => fs.filter fun f => !f.uses k
+
+/-- The scope with the facts that speak of objects at positions below `n` only: the
+others are gone. -/
+def Scope.prune (Γ : Scope) (n : Nat) : Scope :=
+  Γ.mapMv fun fs => fs.filter (Fact.below? n)
+
+/-- The scope without the facts that speak of what the object `x` holds
+(`Scope.unrel`). -/
+def Scope.forget (Γ : Scope) (x : Ident) : Scope :=
+  match Γ.pos x with
+  | some k => Γ.unrel k
+  | none => Γ
+
 /-- Whether the check knows of no address that an object of the elaborator
 (`Var.adr`) holds. -/
 def Scope.noAdr (Γ : Scope) : Bool :=
@@ -542,7 +659,7 @@ def Scope.heldVar (Γ : Scope) : Expr → Option Ident
     match Γ.findAdr x with
     | some (.held r) =>
       match r.ty, Γ.scalar r.root with
-      | .int _, some v => if v.frozen = false then some r.root else none
+      | .int _, some v => if v.hidden = false then some r.root else none
       | _, _ => none
     | _ => none
   | _ => none
@@ -682,13 +799,16 @@ def cguard (dm : DataModel) : Expr → Option (Ident × IntKind × Bool)
 
 /-- What the check knows of the value of an argument for a count: nothing;
 that it is not greater than a number; that it is not greater than the
-count the parameter `c` of type `k` of the calling function is; or that
-it is not greater than that count less `d`. -/
+count the parameter `c` of type `k` of the calling function is; that
+it is not greater than that count less `d`; or that it is not greater than the
+difference of the integer objects `c` and `i` of type `k`, modulo `m` for an unsigned
+type (§6.2.5p9). -/
 inductive Bound where
   | any
   | lit (n : Int)
   | cnt (c : Ident) (k : IntKind)
   | sub (c : Ident) (k : IntKind) (d : Int)
+  | diff (c i : Ident) (k : IntKind) (m : Option Nat)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The constant a value checked against a count is (`cguard`), if it is
@@ -713,8 +833,13 @@ of that type there (`Var.frozen`), not the counter of a loop. -/
 def Scope.boundOk (Γ : Scope) : Bound → Bool
   | .cnt c k | .sub c k _ =>
     match Γ.find c with
-    | some w => w.frozen && w.val.isNone && decide (w.kind = k)
+    | some w => w.frozen && w.val.isNone && decide (w.kind = k) && c != movName
     | none => false
+  | .diff c i k _ =>
+    match Γ.find c, Γ.find i with
+    | some w, some v => w.frozen && w.val.isNone && decide (w.kind = k) &&
+        v.frozen && v.val.isNone && decide (v.kind = k)
+    | _, _ => false
   | _ => true
 
 /-- The bound of an argument for a count of the type `kp` (`Bound`), that
@@ -725,6 +850,10 @@ signed type, where the subtraction is undefined if it overflows
 too, also converted to the type of the parameter. The conversion makes a
 value that is not negative no greater (§6.3.1.3). -/
 def cbound (dm : DataModel) (kp : IntKind) : Expr → Bound
+  | .binop .sub k (.load (.int k1) (.var c)) (.load (.int k2) (.var i)) =>
+    if k = kp ∧ k1 = k ∧ k2 = k ∧ k ≠ .bool then
+      .diff c i k (if dm.isSigned k = true then none else some (2 ^ dm.width k))
+    else .any
   | .load (.int k) (.var c) => if k = kp then .cnt c k else .any
   | .binop .sub k (.load (.int k1) (.var c)) (.intConst k2 d) =>
     if k = kp ∧ k1 = k ∧ k2 = k ∧ dm.isSigned k = true then .sub c k d else .any
@@ -761,7 +890,8 @@ def Scope.meet : Scope → Scope → Option Scope
     if v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof then
       (Scope.meet Γ Δ).map fun M =>
         { v with init := v.init && w.init, done := v.done.filter fun i => w.done.contains i,
-                 tgt := if v.init = false ∧ w.init = false ∧ v.tgt = w.tgt then v.tgt else none } :: M
+                 tgt := if v.init = false ∧ w.init = false ∧ v.tgt = w.tgt then v.tgt else none,
+                 mv := v.mv.map fun fs => fs.filterMap fun f => w.facts.findSome? f.meet } :: M
     else none
   | _, _ => none
 
@@ -772,7 +902,8 @@ def Scope.le : Scope → Scope → Bool
   | v :: Γ, w :: Δ =>
     decide (v.name = w.name ∧ v.kind = w.kind ∧ v.agg = w.agg ∧ v.rof = w.rof) &&
       (!v.init || w.init) && v.done.all (fun i => w.init || w.done.contains i) &&
-      (v.init || v.tgt.isNone || (decide (w.tgt = v.tgt) && !w.init)) && Scope.le Γ Δ
+      (v.init || v.tgt.isNone || (decide (w.tgt = v.tgt) && !w.init)) &&
+      (!v.init || Fact.leAll v.facts w.facts) && Scope.le Γ Δ
   | _, _ => false
 
 /-- Whether the objects of static storage duration `G`, the outermost
@@ -821,11 +952,12 @@ lifetime ends). A jump from outside the block to a label inside it makes
 the objects anew, unassigned (§6.8.6.1p1, §6.2.4p6): it may if the label
 is checked with them so. -/
 def Out.pop (o : Out) (n : Nat) (vs : Scope) : Out :=
-  { norm := o.norm.map (List.drop n), brk := o.brk.map (List.drop n),
-    cont := o.cont.map (List.drop n), gotos := o.gotos.map fun g => (g.1, g.2.drop n),
+  let leave (Γ : Scope) : Scope := Scope.prune (Γ.drop n) (Γ.length - n)
+  { norm := o.norm.map leave, brk := o.brk.map leave,
+    cont := o.cont.map leave, gotos := o.gotos.map fun g => (g.1, leave g.2),
     labs := o.labs.map fun g => (g.1, g.2.bind fun e =>
-      if Scope.le (e.take n) vs then some (e.drop n) else none),
-    rets := o.rets.map (List.drop n) }
+      if Scope.le (e.take n) vs ∧ leave e = e.drop n then some (e.drop n) else none),
+    rets := o.rets.map leave }
 
 /-- Where two ways of leaving a statement meet, way by way; the `goto`s
 and labels of both. -/
@@ -970,7 +1102,7 @@ def countsOk (cs : List (Ident × Ident)) (ps : List Var) : Bool :=
       | some v => isPtr v.ty && decide (v.cnt = some p.2)
       | none => false) &&
     (match ps.find? (fun v => v.name == p.2) with
-      | some w => w.frozen
+      | some w => w.hidden
       | none => false)
 
 end
@@ -1025,8 +1157,8 @@ assigned is looked at where the function is called (`Scope.rootsOk`). -/
 def addrVar (Γ : Scope) (q : Quals) (U : CType) (x : Ident) : Except String (Scope × Roots) :=
   match Γ.find x with
   | some w =>
-    if w.ty = U ∧ isPtr U = false ∧ w.frozen = false then .ok (Γ, [(x, q.const)])
-    else .error (if w.frozen = true then
+    if w.ty = U ∧ isPtr U = false ∧ w.hidden = false then .ok (Γ, [(x, q.const)])
+    else .error (if w.hidden = true then
       s!"the address of {x} is passed, and {x} says how many elements a parameter points \
         to (__counted_by)"
       else s!"the address of {x} is passed for a pointer to another type")
@@ -1117,7 +1249,7 @@ def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CTyp
   | some w =>
     if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
         Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true ∧ w.out = false ∧
-        (w.cnt = none ∨ nd ≠ none) then .ok (Γ, [])
+        (w.cnt = none ∨ nd ≠ none) ∧ w.mv = none then .ok (Γ, [])
     else .error (if w.out = true then s!"{x} is an out-parameter and is passed on"
       else if w.cnt.isSome ∧ nd = none then s!"{x} is declared with __counted_by and is passed \
         for a pointer to one object: it may point one past its last element, so &{x}[i] is \
@@ -1143,8 +1275,8 @@ fills (`Fills`); it may be unassigned. -/
 def outVar (Γ : Scope) (U : CType) (x : Ident) : Except String (Scope × Roots × Fills) :=
   match Γ.find x with
   | some w =>
-    if w.ty = U ∧ isPtr U = false ∧ w.frozen = false then .ok (Γ, [], [(x, some 0, U)])
-    else .error (if w.frozen = true then
+    if w.ty = U ∧ isPtr U = false ∧ w.hidden = false then .ok (Γ, [], [(x, some 0, U)])
+    else .error (if w.hidden = true then
       s!"the address of {x} is passed, and {x} says how many elements a parameter points to \
         (__counted_by)"
       else s!"the address of {x} is passed for an out-parameter of another type")
@@ -1211,7 +1343,7 @@ pointer as an object that is assigned. -/
 def Scope.rootsOk (Γ : Scope) (rs : Roots) : Bool :=
   rs.all fun r =>
     match Γ.find r.1 with
-    | some w => !isPtr w.ty && w.init && (r.2 || !w.ro) && !w.frozen
+    | some w => !isPtr w.ty && w.init && (r.2 || !w.ro) && !w.hidden
     | none => false
 
 /-- Whether the objects of `fs` (`Fills`) may be assigned by the program
@@ -1220,7 +1352,7 @@ them through the pointer. -/
 def Scope.fillsOk (Γ : Scope) (fs : Fills) : Bool :=
   fs.all fun f =>
     match Γ.find f.1 with
-    | some w => (!isPtr w.ty || w.out) && !w.ro && !w.frozen
+    | some w => (!isPtr w.ty || w.out) && !w.ro && !w.hidden
     | none => false
 
 /-- The scope once the subobject of `f` (`Fills`) is assigned as a whole
@@ -1451,6 +1583,856 @@ def addrOk (Δ : Scope) (st : Bool) (q : Quals) (U : CType) (dc : Bool) (r : Pla
     (if isPtr w.ty then !st && !w.out else w.init && Scope.isStatic G Δ r.root)
   | none => false
 
+/-! ### Pointers that move -/
+
+/-- The value of a pointer that an expression without side effects has, as
+far as the check of pointers that move knows it: its type, what it knows of where
+the pointer points (`Fact`), whether it is known not to be null, the
+object of pointer type it was read from (§6.5.6p8: an integer added to it
+leads into the same array), and whether it is just what that object holds. -/
+structure MV where
+  q : Quals
+  U : CType
+  facts : List Fact
+  nn : Bool
+  src : Option Ident
+  ex : Bool
+  deriving Inhabited
+
+/-- How many elements a fact says there are at least from the pointer on. -/
+def Fact.ahead : Fact → Nat
+  | .arr _ _ _ e | .base _ _ _ _ e | .upto _ _ e | .own e | .lin _ _ _ _ _ e => e
+
+/-- How many elements a fact says there are at least before the pointer. -/
+def Fact.behind : Fact → Nat
+  | .arr _ _ b _ | .base _ _ _ b _ => b
+  | _ => 0
+
+/-- What a fact says of the pointer `c` elements on, or before if `c` is
+negative, where it says that there are as many (§6.5.6p8). -/
+def Fact.step (dm : DataModel) (c : Int) (f : Fact) : Option Fact :=
+  if 0 ≤ c then
+    match f with
+    | .arr r k b e => if c.toNat ≤ e then some (.arr r k (b + c.toNat) (e - c.toNat)) else none
+    | .base x k n b e => if c.toNat ≤ e then some (.base x k n (b + c.toNat) (e - c.toNat)) else none
+    | .upto x k e => if c.toNat ≤ e then some (.upto x k (e - c.toNat)) else none
+    | .own e => if c.toNat ≤ e then some (.own (e - c.toNat)) else none
+    | .lin n k i t d e =>
+      if c.toNat ≤ e ∨ dm.isSigned t = true then some (.lin n k i t (d - c) (e - c.toNat)) else none
+  else
+    match f with
+    | .arr r k b e => if c.natAbs ≤ b then some (.arr r k (b - c.natAbs) (e + c.natAbs)) else none
+    | .base x k n b e => if c.natAbs ≤ b then some (.base x k n (b - c.natAbs) (e + c.natAbs)) else none
+    | _ => none
+
+/-- Whether the facts `fs` say that the pointer `c` elements on is in the array or
+one past its last element. -/
+def stepOk (c : Int) (fs : List Fact) : Bool :=
+  fs.any fun f => if 0 ≤ c then decide (c.toNat ≤ f.ahead) else decide (c.natAbs ≤ f.behind)
+
+/-- What a fact says of the pointer `v` elements on, for an unknown `v` from 0
+to `u`. -/
+def Fact.range (u : Nat) : Fact → Option Fact
+  | .arr r k b e => if u ≤ e then some (.arr r k b (e - u)) else none
+  | .base x k n b e => if u ≤ e then some (.base x k n b (e - u)) else none
+  | .own e => if u ≤ e then some (.own (e - u)) else none
+  | _ => none
+
+/-- The number `n - i + d` an expression computes in the type `t`, of integer
+objects `n` and `i` of that type. -/
+def linOf : Expr → Option (Ident × Option Ident × IntKind × Int)
+  | .load (.int t) (.var n) => some (n, none, t, 0)
+  | .binop .sub t (.load (.int t1) (.var n)) (.load (.int t2) (.var i)) =>
+    if t1 = t ∧ t2 = t then some (n, some i, t, 0) else none
+  | .binop .add t a (.intConst t1 d) =>
+    match linOf a with
+    | some (n, i, t', d') => if t1 = t ∧ t' = t then some (n, i, t, d' + d) else none
+    | none => none
+  | .binop .sub t a (.intConst t1 d) =>
+    match linOf a with
+    | some (n, i, t', d') => if t1 = t ∧ t' = t then some (n, i, t, d' - d) else none
+    | none => none
+  | _ => none
+
+/-- An integer expression without side effects on objects of integer type
+that have been assigned (§6.3.2.1p2), and its type: its value is the same
+wherever nothing is stored in between. -/
+def stillInt (dm : DataModel) (Γ : Scope) : Expr → Option IntKind
+  | .intConst k v => if dm.inRange k v then some k else none
+  | .load (.int k) (.var x) =>
+    match Γ.scalar x with
+    | some w => if w.kind = k ∧ w.init = true then some k else none
+    | none => none
+  | .cast _ (.int k) e => (stillInt dm Γ e).map fun _ => k
+  | .unop _ k e => if stillInt dm Γ e = some k then some k else none
+  | .binop op k a b =>
+    match stillInt dm Γ a, stillInt dm Γ b with
+    | some ka, some kb => if ka = k ∧ (kb = k ∨ op.isShift = true) then some k else none
+    | _, _ => none
+  | _ => none
+
+/-- Whether the name `x` denotes the object at position `k`, if there is one. -/
+def Scope.isAt (Γ : Scope) : Option Ident → Option (Ident × Nat) → Bool
+  | none, none => true
+  | some x, some (y, k) => decide (x = y ∧ Γ.pos x = some k)
+  | _, _ => false
+
+/-- The facts after the check that `n - i + d`, computed in the type `t`, is at
+least `c`. -/
+def Fact.atLeast (Γ : Scope) (r : Ident × Option Ident × IntKind × Int) (c : Nat) (f : Fact) : Fact :=
+  match f with
+  | .lin n k i t d e =>
+    if n = r.1 ∧ Γ.pos n = some k ∧ Γ.isAt r.2.1 i = true ∧ t = r.2.2.1 ∧ d = r.2.2.2 then
+      .lin n k i t d (max e c)
+    else f
+  | f => f
+
+/-- The object of pointer type and the constant that is not negative of the
+expression `p + c`, or `p` with 0. -/
+def varOff : Expr → Option (Ident × Nat)
+  | .load (.pointer _ _) (.var p) => some (p, 0)
+  | .ptrAdd _ (.load (.pointer _ _) (.var p)) (.intConst _ c) => if 0 ≤ c then some (p, c.toNat) else none
+  | _ => none
+
+/-- The array a fact places the pointer in, if it names one. -/
+def Fact.sameArray : Fact → Fact → Bool
+  | .arr r k _ _, .arr r' k' _ _ => decide (r = r' ∧ k = k')
+  | .base x k c _ _, .base x' k' c' _ _ => decide (x = x' ∧ k = k' ∧ c = c')
+  | _, _ => false
+
+/-- What is known of the pointer `p` once `p + c` was found to be less than a
+pointer with the facts `gs` (§6.5.8p5), the value of the object `x` if there is one. -/
+def Fact.below (Γ : Scope) (c : Nat) (x : Option Ident) (gs : List Fact) (f : Fact) : Fact :=
+  match f with
+  | .upto y k e => if x = some y ∧ Γ.pos y = some k then .upto y k (max e (c + 1)) else f
+  | .arr r k b e =>
+    match gs.find? f.sameArray with
+    | some g => .arr r k b (max e (g.ahead + c + 1))
+    | none => f
+  | .base y k n b e =>
+    match gs.find? f.sameArray with
+    | some g => .base y k n b (max e (g.ahead + c + 1))
+    | none => f
+  | f => f
+
+/-- What is known of a pointer that was found to be greater than one with the
+facts `gs`. -/
+def Fact.above (gs : List Fact) (f : Fact) : Fact :=
+  match f with
+  | .arr r k b e =>
+    match gs.find? f.sameArray with
+    | some g => .arr r k (max b (g.behind + 1)) e
+    | none => f
+  | .base y k n b e =>
+    match gs.find? f.sameArray with
+    | some g => .base y k n (max b (g.behind + 1)) e
+    | none => f
+  | f => f
+
+/-- The object an lvalue designates that is a name or a member or an element with
+a constant index of one, at an offset the check knows: evaluating it again gives
+the same object. -/
+def fixLv (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) : Expr → Option Place
+  | .var x =>
+    match Γ.find x with
+    | some v =>
+      match v.agg with
+      | some T => if isPtr T = false then some { root := x, ty := T, sub := T, off := some 0 } else none
+      | none => none
+    | none => none
+  | .member lv ck tag f =>
+    match fixLv dm tenv Γ lv, memberOffset? tenv ck tag f with
+    | some r, some (mo, tm) =>
+      if r.sub = .composite ck tag then some { r with sub := tm, off := r.off.map (· + mo) } else none
+    | _, _ => none
+  | .deref (.ptrAdd te (.decay lv) (.intConst k c)) =>
+    match fixLv dm tenv Γ lv, sizeAlign dm tenv te with
+    | some r, some (s, _) =>
+      match r.sub with
+      | .array U n =>
+        if U = te ∧ 0 ≤ c ∧ c < n ∧ dm.inRange k c then
+          some { r with sub := U, off := r.off.map (· + c.toNat * s) }
+        else none
+      | _ => none
+    | _, _ => none
+  | _ => none
+
+/-- Whether two pointers `a` and `b`, the second the value of the expression `eb`,
+are known to point into one array or one past its last element, so that `<` is
+defined for them (§6.5.8p5). -/
+def sameArr (Γ : Scope) (eb : Expr) (a b : MV) : Bool :=
+  a.facts.any (fun f => b.facts.any fun g => f.sameArray g &&
+    (match f with
+      | .arr .. => true
+      | _ => a.nn || b.nn)) ||
+  (match varOff eb with
+    | some (y, 0) => a.facts.any fun f => match f with
+      | .upto x k _ => decide (x = y ∧ Γ.pos y = some k)
+      | _ => false
+    | _ => false)
+
+/-- The scope after the check that the pointer `a` is less than `b` (`sameArr`),
+with the values they have in it. -/
+def Scope.less (Γ : Scope) (ea eb : Expr) (a b : MV) : Scope :=
+  let Γ1 := match varOff ea with
+    | some (p, c) => Γ.setMv p fun fs => fs.map (Fact.below Γ c ((varOff eb).bind fun r => if r.2 = 0 then some r.1 else none) b.facts)
+    | none => Γ
+  match varOff eb with
+  | some (p, 0) => Γ1.setMv p fun fs => fs.map (Fact.above a.facts)
+  | _ => Γ1
+
+/-! ### Which pointers move -/
+
+mutual
+
+/-- Whether `p` holds of `e` or of an expression in it. -/
+def exprAny (p : Expr → Bool) (e : Expr) : Bool :=
+  p e || match e with
+    | .intConst .. | .nullPtr _ | .funcAddr _ | .var _ => false
+    | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e
+    | .cast _ _ e | .vload _ e => exprAny p e
+    | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
+    | .logAnd a b | .logOr a b | .assign _ a b | .assignOp _ _ _ _ a b | .ptrAssignAdd _ _ a b
+    | .vstore _ a b | .comma a b => exprAny p a || exprAny p b
+    | .cond c a b => exprAny p c || exprAny p a || exprAny p b
+    | .call _ f args => exprAny p f || exprsAny p args
+termination_by structural e
+
+/-- `exprAny` for one of a list. -/
+def exprsAny (p : Expr → Bool) (es : List Expr) : Bool :=
+  match es with
+  | [] => false
+  | e :: es => exprAny p e || exprsAny p es
+termination_by structural es
+
+end
+
+/-- Whether `p` holds of an expression in the statement. -/
+def stmtAny (p : Expr → Bool) : Stmt → Bool
+  | .expr e | .return (some e) => exprAny p e
+  | .seq a b => stmtAny p a || stmtAny p b
+  | .ite c a b => exprAny p c || stmtAny p a || stmtAny p b
+  | .while c a | .doWhile a c | .switch _ c a => exprAny p c || stmtAny p a
+  | .for c st a => c.any (exprAny p) || st.any (exprAny p) || stmtAny p a
+  | .block _ a | .labeled _ a => stmtAny p a
+  | _ => false
+
+/-- The object of pointer type that `e` is the value of, maybe converted or
+checked. -/
+def ptrVar : Expr → Option Ident
+  | .load (.pointer _ _) (.var x) => some x
+  | .cast _ (.pointer _ _) e | .comma _ e => ptrVar e
+  | _ => none
+
+/-- Whether `e` is a pointer an integer was added to, maybe converted. -/
+def isPtrAdd : Expr → Bool
+  | .ptrAdd .. => true
+  | .cast _ (.pointer _ _) e | .comma _ e => isPtrAdd e
+  | _ => false
+
+/-- Whether the expression moves the pointer `x`, or relates it to one of `S`,
+pointers that move, or as only a pointer that moves is: it compares it by `<` or
+the like, subtracts it, or assigns it a sum. -/
+def moves (S : List Ident) (x : Ident) : Expr → Bool
+  | .ptrAssignAdd _ _ (.var y) _ => y == x
+  | .ptrCmp op a b =>
+    (ptrVar a == some x || ptrVar b == some x) &&
+      ((op != .eq && op != .ne) || S.any fun y => ptrVar a == some y || ptrVar b == some y)
+  | .ptrDiff _ a b => ptrVar a == some x || ptrVar b == some x
+  | .assign (.pointer _ _) (.var y) e =>
+    (y == x && (isPtrAdd e || S.any fun z => ptrVar e == some z)) ||
+      (S.contains y && ptrVar e == some x)
+  | _ => false
+
+/-- Those of the objects of pointer type `xs` that move (`moves`) in the statement
+`s`, where the pointers `S` move. -/
+def moving (s : Stmt) (xs S : List Ident) : List Ident :=
+  let rec go : Nat → List Ident → List Ident
+    | 0, S => S
+    | n + 1, S =>
+      match xs.filter fun x => !S.contains x && stmtAny (moves S x) s with
+      | [] => S
+      | new => go n (new ++ S)
+  (go xs.length S).filter xs.contains
+
+/-- Whether the statement compares the integer object `x` with one of `ns`, if pointers
+`own` that they count, or subtracts it from one, and takes the address of `x`
+nowhere: then a check of a pointer that moves may use it (`Fact.lin`). -/
+def counts (own : Bool) (ns : List Ident) (x : Ident) (s : Stmt) : Bool :=
+  stmtAny (fun e => match e with
+    | .cmp _ _ (.load _ (.var a)) (.load _ (.var b)) =>
+      own && ((a == x && ns.contains b) || (b == x && ns.contains a))
+    | .binop .sub _ (.load _ (.var a)) (.load _ (.var b)) => b == x && ns.contains a
+    | _ => false) s &&
+  !stmtAny (fun e => match e with
+    | .addrOf (.var y) => y == x
+    | _ => false) s
+
+/-- The integer objects that a fact of the scope speaks of as a number of elements. -/
+def Scope.linNames (Γ : Scope) : List Ident :=
+  Γ.flatMap fun v => v.facts.filterMap fun f => match f with
+    | .lin n _ _ _ _ _ => some n
+    | _ => none
+
+/-- The entry `v` of a block or a parameter as a pointer that moves, if it is one of
+`ms`, and as an integer object that a fact may speak of, if it is one of `ns` or a count
+that is one of `cs`: a count that the function assigns. A pointer declared with
+`__counted_by` has as many elements as its count says, of the type `kind` has for
+it. -/
+def Var.move (ms ns cs : List Ident) (kind : Ident → Option IntKind) (v : Var) : Var :=
+  match v.agg with
+  | some (.pointer _ U) =>
+    if ms.contains v.name = true ∧ isFn U = false ∧ v.out = false ∧ v.fn = false then
+      { v with
+        cnt := some movName
+        mv := some (match v.cnt.bind fun c => (kind c).map fun k => (c, k) with
+          | some (c, k) => [.lin c 0 none k 0 0]
+          | none => []) }
+    else v
+  | none =>
+    if ns.contains v.name = true ∧ v.ro = false ∨ cs.contains v.name = true ∧ v.frozen = true then
+      { v with fix := true, ro := false }
+    else v
+  | _ => v
+
+/-- The entries `vs` of a block with the body `s` in the scope `Γ`. -/
+def moveVars (Γ : Scope) (s : Stmt) (vs : List Var) : List Var :=
+  let S := Γ.filterMap fun v => if v.mv.isSome then some v.name else none
+  let ns := Γ.linNames ++ Γ.filterMap fun v => if v.frozen && v.val.isNone then some v.name else none
+  let ints := vs.filterMap fun v =>
+    if v.agg.isNone && !ns.isEmpty && counts (!Γ.linNames.isEmpty) ns v.name s then some v.name else none
+  let ms := moving s (vs.filterMap fun v => if isPtr v.ty then some v.name else none) S
+  vs.map (Var.move ms ints [] fun _ => none)
+
+/-- The parameters `ps` of a function with the body `s`, with the pointers `cs` that
+are declared with `__counted_by`, each with its count. A count that the function
+assigns is no longer the number of elements of the pointers it counts, but it
+says how many are left (`Fact.lin`); they are pointers that move then, and so is one that
+the function reads through as `*p`, of which it asks that the count is not 0. One with a count
+that the function assigns neither of stays the first of its elements, for pointers that
+move over them (`Fact.base`). -/
+def moveParams (cs : List (Ident × Ident)) (s : Stmt) (ps : List Var) : List Var :=
+  let set (c : Ident) : Bool := stmtAny (fun e => match e with
+    | .assign _ (.var y) _ | .assignOp _ _ _ _ (.var y) _ => y == c
+    | _ => false) s
+  let star (x : Ident) : Bool := stmtAny (fun e => match e with
+    | .deref e => ptrVar e == some x
+    | _ => false) s
+  let seed := cs.filterMap fun p => if set p.2 || star p.1 then some p.1 else none
+  let put (x : Ident) : Bool := stmtAny (fun e => match e with
+    | .assign _ (.var y) _ | .ptrAssignAdd _ _ (.var y) _ => y == x
+    | _ => false) s
+  let ms := (moving s ((ps.filterMap fun v => if isPtr v.ty then some v.name else none).filter
+    fun x => !seed.contains x && (put x || !cs.any fun p => p.1 == x)) seed) ++ seed
+  let ints := ps.filterMap fun v =>
+    if v.agg.isNone && !cs.isEmpty && !v.ro &&
+      counts (cs.any fun p => ms.contains p.1) (cs.map (·.2)) v.name s then some v.name else none
+  ps.map (Var.move ms ints ((cs.map (·.2)).filter set) fun c =>
+    (ps.find? fun w => w.name == c).map (·.kind))
+
+/-- The facts of the parameters with the positions of the counts in the scope. -/
+def Scope.placeLin (Γ : Scope) : Scope :=
+  Γ.mapMv fun fs => fs.filterMap fun f => match f with
+    | .lin n _ none t 0 0 =>
+      match Γ.find n, Γ.pos n with
+      | some w, some k => if w.hidden = true ∧ w.kind = t ∧ t ≠ .bool then some (.lin n k none t 0 0) else none
+      | _, _ => none
+    | _ => none
+
+/-- The fact `g` with 0 for a number of elements that is less than the one `f` has:
+an iteration of a loop that moves a pointer changes it each time. -/
+def Fact.widen (f g : Fact) : Fact :=
+  match f, g with
+  | .arr _ _ b e, .arr r k b' e' => .arr r k (if b' < b then 0 else b') (if e' < e then 0 else e')
+  | .base _ _ _ b e, .base x k c b' e' => .base x k c (if b' < b then 0 else b') (if e' < e then 0 else e')
+  | .upto _ _ e, .upto x k e' => .upto x k (if e' < e then 0 else e')
+  | .own e, .own e' => .own (if e' < e then 0 else e')
+  | .lin _ _ _ _ _ e, .lin n k i t d e' => .lin n k i t d (if e' < e then 0 else e')
+  | _, g => g
+
+/-- `Fact.widen` for each fact of `gs`, with the one of `fs` that is about the same. -/
+def Fact.widenAll (fs gs : List Fact) : List Fact :=
+  gs.map fun g => match fs.find? fun f => (f.meet g).isSome with
+    | some f => f.widen g
+    | none => g
+
+/-- The scope from which a loop is checked that is entered with `Γ`: what the check
+knows of the pointers that move, as far as an iteration keeps it. `run` gives the scope
+in which an iteration ends that starts in a scope. (That the result says no more than `Γ` is
+looked at where it is used.) -/
+def Scope.loopHead (run : Scope → Except String Flow) : Nat → Scope → Scope
+  | 0, Γ => if Γ.any (·.mv.isSome) then Γ.mapMv fun _ => [] else Γ
+  | b + 1, Γ =>
+    if Γ.any (·.mv.isSome) then
+      match run Γ with
+      | .ok (some Δ) =>
+        if Scope.le Γ Δ then Γ else
+        match Scope.meet Γ Δ with
+        | some M => Scope.loopHead run b (Γ.zipWith (fun v w => { v with mv := w.mv.map (Fact.widenAll v.facts) }) M)
+        | none => Γ
+      | _ => Γ
+    else Γ
+
+section
+
+variable (dm : DataModel) (tenv : TypeEnv)
+
+/-- The integer object an index is the value of, maybe converted to a signed type that
+is not shorter (`Front.Moves.toDiff`), and its type. -/
+def idxVar (dm : DataModel) : Expr → Option (IntKind × Ident)
+  | .load (.int k) (.var i) => some (k, i)
+  | .cast _ (.int k2) (.load (.int k) (.var i)) =>
+    if dm.isSigned k2 = true ∧ dm.width k ≤ dm.width k2 then some (k, i) else none
+  | _ => none
+
+/-- The parameter declared with `__counted_by(c)` that `V` is the value of, and its
+position. -/
+def MV.counted (Γ : Scope) (V : MV) (c : Ident) : Option (Ident × Nat) :=
+  match V.src with
+  | some x =>
+    match Γ.find x, Γ.pos x with
+    | some w, some k =>
+      if V.ex = true ∧ w.mv = none ∧ w.cnt = some c ∧ w.init = true then some (x, k) else none
+    | _, _ => none
+  | none => none
+
+/-- What is known of a pointer that has `c + d` elements left, for an integer object
+`c` of the type `kc`, moved on by an index that is checked (`cguard`) and is the
+value of an integer object of that type that no pointer points to. -/
+def linIdx (dm : DataModel) (Γ : Scope) (c : Ident) (kc : IntKind) (d : Int) : Expr → List Fact
+  | .binop .sub _ (.binop .add _ (.binop .shl _ g (.intConst _ _)) _) _ =>
+    match idxVar dm g, Γ.pos c with
+    | some (k, i), some p =>
+      match Γ.scalar i, Γ.pos i, Γ.scalar c with
+      | some v, some q, some w =>
+        if k = kc ∧ kc ≠ .bool ∧ v.hidden = true ∧ v.kind = k ∧ v.init = true ∧ w.hidden = true ∧
+            w.kind = kc ∧ w.init = true then [.lin c p (some (i, q)) kc d 0]
+        else []
+      | _, _, _ => []
+    | _, _ => []
+  | _ => []
+
+/-- The number `d` of a fact that there are `c + d` elements, not fewer than `c`, for
+the integer object `c` of the type `kc`. -/
+def Fact.linOff (dm : DataModel) (Γ : Scope) (c : Ident) (kc : IntKind) : Fact → Option Int
+  | .lin n k none t d _ =>
+    if n = c ∧ Γ.pos n = some k ∧ t = kc ∧ 0 ≤ d ∧ (d = 0 ∨ dm.isSigned t = true) then some d
+    else none
+  | _ => none
+
+/-- The value of an expression of pointer type without side effects, if the
+check of pointers that move knows it: a pointer that moves or a parameter declared
+with `__counted_by`; an array converted to a pointer (§6.3.2.1p3); `&*e`
+(§6.5.3.2p3); such a value moved on by a constant or by an index that is checked
+(`guardBound`, `cguard`), so that it stays in the array or one past its last element
+(§6.5.6p8); or one after a check of the elaborator, `1 / (c), e`, which ends the program where
+`c` is zero (§6.5.5p5), and in `e` the check knows that `c` holds. -/
+def mvStill (Γ : Scope) : Expr → Option MV
+  | .load (.pointer q U) (.var x) =>
+    match Γ.find x, Γ.pos x with
+    | some w, some k =>
+      if w.agg = some (.pointer q U) ∧ w.init = true ∧ w.out = false ∧ w.fn = false then
+        match w.mv, w.cnt with
+        | some fs, _ => some ⟨q, U, fs, fs.any fun f => decide (0 < f.ahead + f.behind), some x, true⟩
+        | none, some c =>
+          match Γ.find c, Γ.pos c with
+          | some wc, some kc =>
+            if Γ.boundOk (.cnt c wc.kind) = true ∧ wc.kind ≠ .bool ∧ okType dm tenv depth U = true then
+              some ⟨q, U, [.base x k c 0 0, .lin c kc none wc.kind 0 0], false, some x, true⟩
+            else none
+          | _, _ => none
+        | none, none => none
+      else none
+    | _, _ => none
+  | .decay lv =>
+    match fixLv dm tenv Γ lv with
+    | some r =>
+      match r.sub, Γ.find r.root, Γ.pos r.root with
+      | .array U n, some w, some k =>
+        if r.off.isSome = true then some ⟨{ const := w.ro }, U, [.arr r k 0 n], true, none, false⟩ else none
+      | _, _, _ => none
+    | none => none
+  | .addrOf (.deref e) => mvStill Γ e
+  | .cast _ (.pointer q U) e =>
+    match mvStill Γ e with
+    | some V => if U = V.U ∧ (q.const = true ∨ V.q.const = false) then some { V with q } else none
+    | none => none
+  | .ptrAdd te e g =>
+    match mvStill Γ e with
+    | some V =>
+      if te = V.U then
+        match g with
+        | .intConst k c =>
+          if dm.inRange k c ∧ stepOk c V.facts = true ∧ (c ≠ 0 ∨ V.nn = true) then
+            some { V with facts := V.facts.filterMap (Fact.step dm c), nn := true, ex := false }
+          else none
+        | g =>
+          if (stillInt dm Γ g).isSome = true ∧ V.nn = true then
+            match guardBound dm g, cguard dm g with
+            | some ub, _ =>
+              if 0 ≤ ub ∧ V.facts.any (fun f => (f.range ub.toNat).isSome) = true then
+                some { V with facts := V.facts.filterMap (Fact.range ub.toNat), ex := false }
+              else none
+            | none, some (c, kc, st) =>
+              -- `x + i` for a parameter `x` declared with `__counted_by(c)`
+              match V.counted Γ c with
+              | some (x, k) =>
+                if Γ.boundOk (.cnt c kc) = true then
+                  some { V with
+                    facts := .base x k c 0 (if st = true then 1 else 0) :: linIdx dm Γ c kc 0 g
+                    ex := false }
+                else none
+              | none =>
+                match V.facts.findSome? (Fact.linOff dm Γ c kc) with
+                | some d => some { V with
+                    facts := .own (if st = true then 1 else 0) :: linIdx dm Γ c kc d g
+                    ex := false }
+                | none => none
+            | none, none => none
+          else none
+      else none
+    | none => none
+  | .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne a (.nullPtr _))) e =>
+    match mvStill Γ a, mvStill Γ e with
+    | some A, some V =>
+      if A.src.isSome = true ∧ A.src = V.src ∧ A.ex = true ∧ V.ex = true then some { V with nn := true }
+      else none
+    | _, _ => none
+  | .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .lt a b)) e =>
+    match mvStill Γ a, mvStill Γ b with
+    | some A, some B => if sameArr Γ b A B = true then mvStill (Γ.less a b A B) e else none
+    | _, _ => none
+  | .comma (.binop .div .int (.intConst .int 1) (.cmp .ge t a (.intConst t' c))) e =>
+    match linOf a, stillInt dm Γ a with
+    | some r, some t1 =>
+      if t1 = t ∧ t' = t ∧ 0 ≤ c ∧ dm.inRange t c then
+        mvStill (Γ.mapMv fun fs => fs.map (Fact.atLeast Γ r c.toNat)) e
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- The scope in which `e` is checked in `1 / (c), e`, a check of the elaborator:
+what is known where `c` is not zero (`mvStill`). -/
+def Scope.assume (Γ : Scope) : Expr → Option Scope
+  | .ptrCmp .lt a b =>
+    match mvStill dm tenv Γ a, mvStill dm tenv Γ b with
+    | some A, some B => if sameArr Γ b A B = true then some (Γ.less a b A B) else none
+    | _, _ => none
+  | .cmp .ge t a (.intConst t' c) =>
+    match linOf a, stillInt dm Γ a with
+    | some r, some t1 =>
+      if t1 = t ∧ t' = t ∧ 0 ≤ c ∧ dm.inRange t c then
+        some (Γ.mapMv fun fs => fs.map (Fact.atLeast Γ r c.toNat))
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- The value of an expression of pointer type that may move a pointer that moves
+(§6.5.2.4p2, §6.5.3.1p2, §6.5.16.2p3), and the scope after it: `p++`, `p--`, `++p`,
+`--p` and `p += i`, also after a check (`Scope.assume`); the pointer stays in the array
+or one past its last element (§6.5.6p8). -/
+def mvMove (Γ : Scope) : Expr → Option (MV × Scope)
+  | .comma (.binop .div .int (.intConst .int 1) c) e =>
+    match Γ.assume dm tenv c with
+    | some Δ => mvMove Δ e
+    | none => (mvStill dm tenv Γ (.comma (.binop .div .int (.intConst .int 1) c) e)).map (·, Γ)
+  | .ptrAssignAdd te post (.var p) g =>
+    match Γ.find p, Γ.pos p with
+    | some w, some k =>
+      match w.agg, w.mv, mvStill dm tenv Γ (.ptrAdd te (.load w.ty (.var p)) g) with
+      | some (.pointer q U), some fs, some V =>
+        if te = U ∧ w.init = true ∧ V.q = q ∧ V.U = U ∧ V.src = some p then
+          let gs := V.facts.filter (Fact.keep k)
+          some (if post = true then ⟨q, U, fs.filter (Fact.keep k), true, some p, false⟩
+              else ⟨q, U, gs, true, some p, true⟩,
+            ((Γ.unrel k).setMv p fun _ => gs).assign p)
+        else none
+      | _, _, _ => none
+    | _, _ => none
+  | e => (mvStill dm tenv Γ e).map (·, Γ)
+
+/-- The element that a pointer with the value `V` points to, as an lvalue of the scope: of
+the array a fact names, at its offset if it is known; or of what the object the pointer was
+read from points to (§6.5.3.2p4). The names denote the objects that the facts are about. -/
+def MV.elem (V : MV) (Γ : Scope) : Option Place :=
+  match V.facts.find? fun f => decide (0 < f.ahead) with
+  | some (.arr r k b e) =>
+    match Γ.find r.root, r.sub, r.off, sizeAlign dm tenv V.U with
+    | some w, .array _ n, some o, some (s, _) =>
+      if Γ.pos r.root = some k ∧ w.obj = some r.ty ∧ isPtr w.ty = false then
+        some { r with sub := V.U, off := if b + e = n then some (o + b * s) else none }
+      else none
+    | _, _, _, _ => none
+  | some (.base x k c _ _) =>
+    match Γ.find x with
+    | some w =>
+      if Γ.pos x = some k ∧ w.cnt = some c ∧ w.mv = none ∧ isPtr w.ty = true ∧ w.obj = some V.U ∧
+          w.out = false then
+        some { root := x, ty := V.U, sub := V.U, off := some 0 }
+      else none
+    | none => none
+  | some _ =>
+    match V.src with
+    | some p =>
+      match Γ.find p with
+      | some w =>
+        if w.mv.isSome = true ∧ w.ro = V.q.const ∧ w.obj = some V.U then
+          some { root := p, ty := V.U, sub := V.U, off := some 0 }
+        else none
+      | none => none
+    | none => none
+  | none => none
+
+/-- Why the check does not take `*e`. -/
+def lvMsg (e : Expr) : String :=
+  match e with
+  | .load _ (.var x) | .comma _ (.load _ (.var x)) =>
+    s!"{x} is not checked not to be a null pointer, or the check does not know where it points"
+  | _ => "an lvalue that is not in the profile (pointers)"
+
+/-- Check `*e` for a pointer that moves (§6.5.3.2p4): the element it points to. -/
+def mvLv (Γ : Scope) : Expr → Except String (Place × Scope)
+  | .deref e =>
+    match mvMove dm tenv Γ e with
+    | some (V, Δ) =>
+      match V.elem dm tenv Δ with
+      | some r => .ok (r, Δ)
+      | none => .error "a pointer that moves is read through or stored through where it may point \
+          one past the last element (C17 6.5.6p8)"
+    | none => .error (lvMsg e)
+  | _ => .error "an lvalue that is not in the profile (pointers)"
+
+/-- Whether a comparison of pointers (§6.5.8p5, §6.5.9p6) is one of pointers
+that move, or of one and a null pointer, that is defined: both are null or point
+into a live object or one past it; for `<` and the like, one object. -/
+def mvCmp (Γ : Scope) (op : DataModel.CmpOp) (a b : Expr) : Bool :=
+  match op, mvStill dm tenv Γ a, mvStill dm tenv Γ b, a, b with
+  | .eq, some _, some _, _, _ | .ne, some _, some _, _, _ => true
+  | .eq, some _, none, _, .nullPtr _ | .ne, some _, none, _, .nullPtr _ => true
+  | .eq, none, some _, .nullPtr _, _ | .ne, none, some _, .nullPtr _, _ => true
+  | .eq, _, _, _, _ | .ne, _, _, _, _ => false
+  | _, some A, some B, _, _ => sameArr Γ b A B || sameArr Γ a B A
+  | _, _, _, _, _ => false
+
+/-- Whether `a - b` is the difference of two pointers that move, in one array with
+elements of type `te`, an object the function names or a part of one (§6.5.6p9). An
+array of more than half the address space is not taken: a distance in it may be no value of
+`ptrdiff_t`. -/
+def mvDiff (Γ : Scope) (te : CType) (a b : Expr) : Bool :=
+  match mvStill dm tenv Γ a, mvStill dm tenv Γ b with
+  | some A, some B => decide (A.U = te) && A.facts.any fun f => match f with
+      | .arr r _ _ _ => B.facts.any f.sameArray &&
+        (match sizeAlign dm tenv r.sub with
+          | some (z, _) => decide (dm.inRange .long z ∧ dm.inRange .long (-(z : Int)))
+          | none => false)
+      | _ => false
+  | _, _ => false
+
+/-- Whether a fact says that there are `n` elements from the pointer on, which may be
+assigned unless `c`; the names it speaks of denote the objects it is about. -/
+def Fact.fits (Γ : Scope) (c : Bool) (n : Int) : Fact → Bool
+  | .arr r k _ e => decide (Γ.pos r.root = some k ∧ n ≤ e)
+  | .base x k cn _ e => decide (n ≤ e) && (c || match Γ.find x with
+      | some w => decide (Γ.pos x = some k ∧ w.cnt = some cn ∧ w.mv = none ∧ w.init = true ∧ w.ro = false)
+      | none => false)
+  | f => decide (n ≤ f.ahead)
+
+/-- Whether a fact of a pointer that moves says that it has as many elements left as the
+bound `nd` of the argument for a count allows (`__counted_by`), or, if there is no
+count, one. The counts the bound names are those of the scope `Γ`, in which nothing
+assigns them (`Scope.still`). -/
+def mvEnough (Γ : Scope) (c : Bool) (nd : Option Bound) (f : Fact) : Bool :=
+  match nd with
+  | none => f.fits Γ c 1
+  | some (.lit n) => decide (n ≤ 0) || f.fits Γ c n
+  | some (.cnt x k) => Γ.boundOk (.cnt x k) && match f with
+    | .lin n p none t d _ => decide (n = x ∧ Γ.pos x = some p ∧ t = k ∧ 0 ≤ d ∧ (d = 0 ∨ dm.isSigned t = true))
+    | _ => false
+  | some (.sub x k d') => Γ.boundOk (.sub x k d') && match f with
+    | .lin n p none t d _ => decide (n = x ∧ Γ.pos x = some p ∧ t = k ∧ -d' ≤ d ∧ dm.isSigned t = true)
+    | _ => false
+  | some (.diff x i k m) => Γ.boundOk (.diff x i k m) && match f with
+    | .lin n p (some (i', p')) t d _ => decide (n = x ∧ i' = i ∧ Γ.pos x = some p ∧ Γ.pos i = some p' ∧ t = k ∧
+        0 ≤ d ∧ (d = 0 ∨ dm.isSigned t = true) ∧ m = if dm.isSigned k = true then none else some (2 ^ dm.width k))
+    | _ => false
+  | some .any => false
+
+/-- A pointer that moves as an argument for a parameter of the type pointer to `U`
+qualified `q` (§6.5.2.2p4), whose count has the bound `nd` if it is declared with
+`__counted_by`: the objects it points into that the caller names (`Roots`). -/
+def mvArg (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) (e : Expr) : Option Roots :=
+  match mvStill dm tenv Γ e with
+  | some V =>
+    if V.U = U ∧ okType dm tenv depth U = true ∧ (q.const = true ∨ V.q.const = false) ∧
+        V.facts.any (mvEnough dm Γ q.const nd) = true then
+      some (V.facts.filterMap fun f => match f with
+        | .arr r _ _ _ => some (r.root, q.const)
+        | _ => none)
+    else none
+  | none => none
+
+/-- For `p + g`, where the pointer that moves `p` is known by the elements from it on
+only: `p`, and a number that `g` is at least, up to which and further there are elements
+from `p` on. -/
+def mvFarAdd (Γ : Scope) : Expr → Option (Ident × Nat)
+  | .ptrAdd te e g =>
+    match mvStill dm tenv Γ e with
+    | some V =>
+      match V.src with
+      | some p =>
+        match Γ.find p with
+        | some w =>
+          if te = V.U ∧ (stillInt dm Γ g).isSome = true ∧ V.ex = true ∧ V.nn = true ∧ w.mv.isSome = true ∧ w.agg = some (.pointer V.q V.U) ∧
+              V.facts.all (fun f => match f with
+                | .arr .. | .base .. => false
+                | _ => true) = true then
+            match g with
+            | .intConst _ c =>
+              if 0 ≤ c ∧ V.facts.any (fun f => decide (c.toNat ≤ f.ahead)) = true then some (p, c.toNat) else none
+            | g =>
+              match guardBound dm g with
+              | some ub => if V.facts.any (fun f => decide (ub ≤ f.ahead)) = true then some (p, 0) else none
+              | none =>
+                match cguard dm g with
+                | some (c, kc, _) =>
+                  if (V.facts.findSome? (Fact.linOff dm Γ c kc)).isSome = true then some (p, 0) else none
+                | none => none
+          else none
+        | none => none
+      | none => none
+    | none => none
+  | _ => none
+
+/-- `mvFarAdd`, also for a sum converted to another type of pointer to such elements. -/
+def mvFar (Γ : Scope) : Expr → Option (Ident × Nat)
+  | .cast _ (.pointer _ U) e =>
+    match mvStill dm tenv Γ e with
+    | some V => if V.U = U then mvFarAdd dm tenv Γ e else none
+    | none => none
+  | e => mvFarAdd dm tenv Γ e
+
+/-- Whether an object with the value `V` lives as long as the one at position `k`, or
+longer (§6.2.4p2). -/
+def MV.lives (V : MV) (Γ : Scope) (k : Nat) : Bool :=
+  (match V.src.bind Γ.pos with
+    | some k' => decide (k' ≤ k)
+    | none => false) ||
+  V.facts.any fun f => match f with
+    | .arr _ k' _ _ => decide (k' < k)
+    | f => decide (0 < f.ahead)
+
+/-- The assignment, by a statement, of the value of `rhs` to the object `x`
+of the type pointer to `U` qualified `q` that is a pointer that moves (§6.5.16.1p1): it
+points to an object that lives as long as `x`, or it is null. If
+`rhs` is `p + i` for a pointer `p` that moves and is known by the elements from it on
+only, `x` tells from now on where they end (`Fact.upto`, `mvFar`). -/
+def mvSet (Γ : Scope) (x : Ident) (q : Quals) (U : CType) (rhs : Expr) : Option Scope :=
+  match mvMove dm tenv Γ rhs with
+  | none => none
+  | some (V, Δ) =>
+  match Δ.find x, Δ.pos x with
+  | some w, some k =>
+    if w.agg = some (.pointer q U) ∧ w.mv.isSome = true ∧ V.U = U ∧
+        (q.const = true ∨ V.q.const = false) ∧ V.lives Δ k = true ∧ Γ.pos x = some k then
+      let gs := V.facts.filter (Fact.keep k)
+      let Δ1 := ((Δ.unrel k).setMv x fun _ => gs).assign x
+      match mvFar dm tenv Γ rhs with
+      | some (p, c) => if p ≠ x ∧ Δ.pos p = Γ.pos p then some (Δ1.setMv p fun fs => .upto x k c :: fs) else some Δ1
+      | none => some Δ1
+    else none
+  | _, _ => none
+
+end
+
+mutual
+
+/-- Whether `e` has no side effect and calls no function: evaluating it leaves the
+memory as it is (§5.1.2.3p2). A conversion of a pointer to an integer is left out: it
+exposes the object (§6.3.2.3p6). -/
+def still : Expr → Bool
+  | .intConst .. | .nullPtr _ | .funcAddr _ | .var _ => true
+  | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e => still e
+  | .cast (.pointer _ _) (.int _) _ => false
+  | .cast _ (.int _) e => still e && intForm e
+  | .cast _ _ e => still e
+  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b
+  | .logAnd a b | .logOr a b | .comma a b => still a && still b
+  | .cond c a b => still c && still a && still b
+  | _ => false
+
+/-- Whether the value of `e`, if it has one, is no pointer, as its form says. -/
+def intForm : Expr → Bool
+  | .intConst .. | .load (.int _) _ | .unop .. | .lnot _ | .binop .. | .cmp .. | .ptrCmp ..
+  | .ptrDiff .. | .cast _ (.int _) _ | .logAnd .. | .logOr .. => true
+  | _ => false
+
+end
+
+/-- Whether the integer object `v` of the scope can be a count while an expression without
+side effects is evaluated: it holds a value, and it is the only object of its name, and
+no pointer is counted by that name. -/
+def Var.stills (Γ : Scope) (v : Var) : Bool :=
+  v.hidden && !v.ro && v.init && v.val.isNone && v.adr.isNone && v.name != movName &&
+    (Γ.filter fun w => w.name == v.name).length == 1 &&
+    Γ.all fun w => w.cnt != some v.name && w.facts.all fun f => match f with
+      | .base _ _ c _ _ => c != v.name
+      | _ => true
+
+/-- The scope in which arguments without side effects are checked (`still`): no
+integer object that a pointer that moves is related to is assigned while they are
+evaluated. -/
+def Scope.still (Γ : Scope) : Scope := Γ.map fun v => if v.stills Γ = true then { v with ro := true } else v
+
+/-- What an assignment to an integer object makes of its value: one the check does
+not know, a constant, or the value it had and a constant (§6.5.16.2p3). -/
+inductive Write where
+  | any
+  | const (c : Int)
+  | add (d : Int)
+
+/-- What a fact says after the integer object `x` of the type `k` at position `p`
+has been assigned: nothing if it speaks of its value, unless that changed by a
+constant; and if `x` is now a constant, `n - x` is known. -/
+def Fact.write (x : Ident) (k : IntKind) (p : Nat) (u : Write) (f : Fact) : List Fact :=
+  match f, f.uses p with
+  | .lin n kn i t d e, true =>
+    match u with
+    | .add δ =>
+      if t = k then
+        if kn = p then (if i.any (fun i => i.2 == p) = true then [] else [.lin n kn i t (d - δ) e])
+        else [.lin n kn i t (d + δ) e]
+      else []
+    | _ => []
+  | .lin n kn none t d e, false =>
+    match u with
+    | .const c => if t = k then [f, .lin n kn (some (x, p)) t (d + c) e] else [f]
+    | _ => [f]
+  | f, false => [f]
+  | _, true => []
+
+/-- The scope after an assignment to the integer object `x`. Only the facts of
+pointers that move know of its value, and only if no pointer points to it
+(`Var.hidden`). -/
+def Scope.wrote (Γ : Scope) (x : Ident) (u : Write) : Scope :=
+  match Γ.scalar x, Γ.pos x with
+  | some v, some p => if v.hidden = true then Γ.mapMv fun fs => fs.flatMap (Fact.write x v.kind p u) else Γ
+  | _, _ => Γ
+
+/-- What `e` gives an integer object of the type `k` that it is assigned to
+(§6.5.16.1p2). -/
+def writeOf (dm : DataModel) (k : IntKind) (e : Expr) : Write :=
+  match Scope.eval dm [] e with
+  | some (_, c) => .const (dm.convert k c)
+  | none => .any
+
+/-- What `x op= e`, computed in the type `ck`, makes of the value of `x` of the type
+`lk`. -/
+def stepOf (dm : DataModel) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (e : Expr) : Write :=
+  match op, Scope.eval dm [] e with
+  | .add, some (k, d) => if lk = ck ∧ k = ck then .add d else .any
+  | .sub, some (k, d) => if lk = ck ∧ k = ck then .add (-d) else .any
+  | _, _ => .any
+
 /-- The value of the integer object `x` with the type `k` (§6.3.2.1p2):
 it has been assigned on every path. -/
 def loadVar (Γ : Scope) (k : IntKind) (x : Ident) : Except String (Ty × Scope) :=
@@ -1463,7 +2445,7 @@ def loadVar (Γ : Scope) (k : IntKind) (x : Ident) : Except String (Ty × Scope)
 
 /-- An assignment to the integer object `x` of the type `k` (§6.5.16.1),
 whose right operand checks as `r`. -/
-def assignVar (Γ : Scope) (k : IntKind) (x : Ident) (r : Except String (Ty × Scope)) :
+def assignVar (Γ : Scope) (k : IntKind) (x : Ident) (u : Write) (r : Except String (Ty × Scope)) :
     Except String (Ty × Scope) :=
   match Γ.scalar x with
   | some _ => do
@@ -1472,7 +2454,7 @@ def assignVar (Γ : Scope) (k : IntKind) (x : Ident) (r : Except String (Ty × S
     match r.2.scalar x with
     | some v =>
       if v.kind = k ∧ v.ro = false then
-        if r.1.isInt then .ok (.int k, r.2.assign x) else .error "assignment of a void expression"
+        if r.1.isInt then .ok (.int k, (r.2.assign x).wrote x u) else .error "assignment of a void expression"
       else if v.kind = k then .error s!"{x} {v.roWhy} and is assigned (C17 6.5.16p2)"
       else .error s!"{x} is assigned with another type"
     | none => .error s!"{x} is not an integer object"
@@ -1482,7 +2464,7 @@ def assignVar (Γ : Scope) (k : IntKind) (x : Ident) (r : Except String (Ty × S
 (§6.5.16.2), whose right operand checks as `r`. The object is read after
 the right operand (§6.5.16.2p3), so it must hold a value then too. -/
 def assignOpVar (Γ : Scope) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKind) (x : Ident)
-    (r : Except String (Ty × Scope)) : Except String (Ty × Scope) :=
+    (u : Write) (r : Except String (Ty × Scope)) : Except String (Ty × Scope) :=
   match Γ.scalar x with
   | some v =>
     if v.kind = lk ∧ v.init = true then do
@@ -1491,7 +2473,7 @@ def assignOpVar (Γ : Scope) (lk : IntKind) (op : DataModel.ArithOp) (ck : IntKi
       | some w =>
         if w.kind = lk ∧ w.init = true ∧ w.ro = false ∧
             (r.1 = .int ck ∨ (op.isShift = true ∧ r.1.isInt = true)) then
-          .ok (.int lk, r.2.assign x)
+          .ok (.int lk, (r.2.assign x).wrote x u)
         else .error s!"{x} {w.roWhy} and is assigned (C17 6.5.16p2), or an operand has the wrong type"
       | none => .error s!"{x} is not an integer object"
     else .error s!"{x} may be read before it is assigned (C17 6.3.2.1p2)"
@@ -1506,7 +2488,7 @@ def Scope.varAdr (Γ : Scope) (lv : Expr) : Option Place :=
   | some y =>
     match Γ.scalar y with
     | some v =>
-      if v.frozen = false then some { root := y, ty := .int v.kind, sub := .int v.kind, off := some 0 }
+      if v.hidden = false then some { root := y, ty := .int v.kind, sub := .int v.kind, off := some 0 }
       else none
     | none => none
   | none => none
@@ -1537,7 +2519,7 @@ def ownAt (Γ : Scope) (p : Ident) (q : Quals) (U : CType) (rhs : Expr) : Option
       let addr : Ident → Option (Ident × Nat) := fun y =>
         match Γ.find y, Γ.pos y with
         | some w, some k =>
-          if w.ty = U ∧ isPtr U = false ∧ w.frozen = false ∧ (q.const = true ∨ w.ro = false) ∧
+          if w.ty = U ∧ isPtr U = false ∧ w.hidden = false ∧ (q.const = true ∨ w.ro = false) ∧
               k < i ∧ G.length ≤ k then some (y, k) else none
         | _, _ => none
       match rhs with
@@ -1556,6 +2538,24 @@ def ownAt (Γ : Scope) (p : Ident) (q : Quals) (U : CType) (rhs : Expr) : Option
       | _ => none
     else none
   | _, _ => none
+
+/-- Why the check does not take `e` for a parameter of pointer type. -/
+def argMsg : Expr → String
+  | .ptrAdd _ e _ =>
+    match ptrVar e with
+    | some x => s!"{x} is moved on by a value that is not a constant and passed for more elements \
+        than are known to be left: in f({x} + i, n - i), i is an integer object of the type of the \
+        count n (__counted_by, C17 6.5.6p8)"
+    | none => "an argument for a pointer that is not in the profile"
+  | _ => "an argument for a pointer that is not in the profile"
+
+/-- The check `r` of an argument, or, if it fails, that of the argument as a pointer that
+moves (`mvArg`). -/
+def orMoved (Γ : Scope) (o : Option Roots) (r : Except String (Scope × Roots × Fills)) :
+    Except String (Scope × Roots × Fills) :=
+  match r, o with
+  | .error _, some rs => .ok (Γ, rs, [])
+  | r, _ => r
 
 mutual
 
@@ -1616,6 +2616,8 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
   -- (§6.5.9p5, p6); a pointer as a condition is that too (§6.8.4.1p2,
   -- `Front.Elab.truth`)
   | .ptrCmp op e1 e2 =>
+    -- pointers that move (`mvCmp`)
+    if mvCmp dm tenv Γ op e1 e2 = true then .ok (.int .int, Γ) else
     match ptrOpd e1, ptrOpd e2 with
     | some o1, some o2 =>
       if (op = .eq ∨ op = .ne) ∧ ptrHeld Γ o1 = true ∧ ptrHeld Γ o2 = true then
@@ -1661,10 +2663,10 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     else .error "operand of the wrong type"
   | .assign t lhs rhs =>
     match t, lhs with
-    | .int k, .var x => assignVar Γ k x (chkRv Γ rhs)
+    | .int k, .var x => assignVar Γ k x (writeOf dm k rhs) (chkRv Γ rhs)
     | .int k, lv =>
       match Γ.alias lv with
-      | some y => assignVar Γ k y (chkRv Γ rhs)
+      | some y => assignVar Γ k y .any (chkRv Γ rhs)
       | none => do
         let rl ← chkLv Γ lv
         let r ← chkRv rl.2 rhs
@@ -1698,10 +2700,10 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     | _, _ => .error "only integer objects and structures are assigned"
   | .assignOp lk op ck _ lhs rhs =>
     match lhs with
-    | .var x => assignOpVar Γ lk op ck x (chkRv Γ rhs)
+    | .var x => assignOpVar Γ lk op ck x (stepOf dm lk op ck rhs) (chkRv Γ rhs)
     | lv =>
       match Γ.alias lv with
-      | some y => assignOpVar Γ lk op ck y (chkRv Γ rhs)
+      | some y => assignOpVar Γ lk op ck y .any (chkRv Γ rhs)
       | none => do
         let rl ← chkLv Γ lv
         match rl.2.find rl.1.root with
@@ -1738,9 +2740,27 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         else .error "elaboration: an address is assigned twice"
       else .error "elaboration: an address is assigned twice"
     else .error s!"{x} is a pointer that is assigned inside an expression"
+  -- a check of the elaborator for a pointer that moves (`Scope.assume`)
+  | .comma (.binop .div .int (.intConst .int 1) c) e2 =>
+    match Γ.assume dm tenv c with
+    | some Δ => chkRv Δ e2
+    | none => do
+      let r1 ← chkRv Γ (.binop .div .int (.intConst .int 1) c)
+      chkRv r1.2 e2
   | .comma e1 e2 => do
     let r1 ← chkRv Γ e1
     chkRv r1.2 e2
+  -- the difference of two pointers that move, into one array
+  | .ptrDiff te a b =>
+    if mvDiff dm tenv Γ te a b = true then .ok (.int .long, Γ)
+    else .error "a difference of pointers that the check does not know to point into one array the \
+      function names (C17 6.5.6p9)"
+  -- a pointer that moves is moved (`mvMove`), and its value is not used
+  | .ptrAssignAdd te post lv g =>
+    match mvMove dm tenv Γ (.ptrAssignAdd te post lv g) with
+    | some r => .ok (.void, r.2)
+    | none => .error "a pointer is moved that the check does not know to stay in its array \
+        (C17 6.5.6p8)"
   | .call fty f args =>
     match f with
     | .funcAddr g =>
@@ -1749,7 +2769,10 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         if fd.type = fty then
           match Ty.ofCType fd.ret with
           | some τ => do
-            let r ← chkArgs Γ (argNeeds dm fd (outs g) args) args
+            let r ← (if args.all still = true ∧ Γ.still ≠ Γ then do
+                let r ← chkArgs Γ.still (argNeeds dm fd (outs g) args) args
+                if r.2.2 = [] then .ok (Γ, r.2) else .error "an argument that changes an object"
+              else chkArgs Γ (argNeeds dm fd (outs g) args) args)
             if Scope.globsOk G r.1 = true ∨
                 (outs.quiet g = true ∧ Scope.globsOk G.lock r.1.hush = true) then
               if r.1.rootsOk r.2.1 ∧ r.1.fillsOk r.2.2 then .ok (τ, r.1.fillAll dm tenv r.2.2)
@@ -1827,7 +2850,7 @@ def chkArgs (Γ : Scope) :
     | .pointer q U => do
       -- what a call returns (`ptrRet`); a pointer to a function
       -- (`chkFnArg`)
-      let r ← (if isFn U then chkFnArg funs Γ U e else if isCall e then chkRv Γ e >>= fun r => ptrRet G r q U nd else match e with
+      let r ← orMoved Γ (mvArg dm tenv Γ q U nd e) (if isFn U then chkFnArg funs Γ U e else if isCall e then chkRv Γ e >>= fun r => ptrRet G r q U nd else match e with
         -- for an out-parameter, the address of an object the caller names,
         -- which may be unassigned: the call fills it
         | .addrOf lv =>
@@ -1914,7 +2937,7 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
     -- the pointer is read before the constant is evaluated
     match cguard dm g, guardConst g, Γ.find x, ri.2.find x with
     | some (c, kc, false), some K, some v0, some v =>
-      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v.cnt = some c ∧
+      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v0.mv = none ∧ v.cnt = some c ∧
           v.obj = some te ∧ isPtr v.ty = true ∧ v.out = false ∧
           ri.2.boundOk (.cnt c kc) = true ∧ te = U ∧ 1 ≤ K ∧
           (q.const = true ∨ v.ro = false) ∧ Bound.moved nd c K = true then
@@ -1923,7 +2946,7 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
         another type (__counted_by, C17 6.5.6p8)"
     | _, _, _, _ => .error s!"{x} is moved on by a value that is not a constant checked \
       against its count (__counted_by)"
-  | _ => .error "an argument for a pointer that is not in the profile"
+  | e => .error (argMsg e)
 
 /-- The keyword of a structure or union type, for a message. -/
 def ckName : CompositeKind → String
@@ -1942,7 +2965,7 @@ def chkCmpAddr (Γ : Scope) : Expr → Except String Scope
   | .addrOf (.var x) =>
     match Γ.find x with
     | some w =>
-      if isPtr w.ty = false ∧ w.frozen = false ∧ w.init = true ∧ Scope.isStatic G Γ x = true then
+      if isPtr w.ty = false ∧ w.hidden = false ∧ w.init = true ∧ Scope.isStatic G Γ x = true then
         .ok Γ
       else .error s!"the address of {x} is compared, and {x} is not an object of static storage \
         duration that has been assigned (C17 6.2.4p2, 6.5.9p6)"
@@ -1993,7 +3016,9 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
       | some T =>
         if isPtr v.ty = true ∧ x' = x ∧ v.cnt = none then
           .ok ({ root := x, ty := T, sub := T, off := some 0 }, Γ)
-        else .error (if v.cnt.isSome then s!"{x} is declared with __counted_by: it may point \
+        else .error (if v.mv.isSome then s!"{x} is a pointer that moves, and the check does not know \
+            an element that it points to (C17 6.5.6p8)"
+          else if v.cnt.isSome then s!"{x} is declared with __counted_by: it may point \
           one past its last element, so its elements are read as {x}[i] (C17 6.5.6p8)"
           else s!"{x} is not a pointer")
       | none => .error s!"{x} is not a pointer to an object of the profile"
@@ -2008,12 +3033,15 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     | none => .error s!"{ckName ck} {tag} has no member {f}"
   -- an element of what a parameter declared with `__counted_by` points
   -- to, by an index checked against its count (`cguard`)
-  | .deref (.ptrAdd te (.load (.pointer _ _) (.var x)) g) => do
+  | .deref (.ptrAdd te (.load (.pointer q U) (.var x)) g) =>
+    match mvLv dm tenv Γ (.deref (.ptrAdd te (.load (.pointer q U) (.var x)) g)) with
+    | .ok r => .ok r
+    | .error _ => do
     let ri ← chkRv Γ g
     -- the pointer is read before the index is evaluated (§6.5.2.1p2)
     match cguard dm g, Γ.find x, ri.2.find x with
     | some (c, kc, true), some v0, some v =>
-      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v.cnt = some c ∧
+      if v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v0.mv = none ∧ v.cnt = some c ∧
           v.obj = some te ∧ isPtr v.ty = true ∧ v.out = false ∧ ri.2.boundOk (.cnt c kc) = true then
         .ok ({ root := x, ty := te, sub := te, off := some 0 }, ri.2)
       else .error s!"a subscript of {x} that is not checked against the parameter that says \
@@ -2035,21 +3063,22 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     | _, _, _, _ => .error s!"a subscript of {r.1.root} that is not in the profile"
   -- the subobject whose address the elaborator's object holds (`Var.adr`),
   -- `*x` in the rest of the expression that assigned it
-  | .deref (.load (.pointer _ _) (.var x)) =>
+  | .deref (.load (.pointer q U) (.var x)) =>
     match Γ.findAdr x with
     | some (.held r) =>
       match Γ.find r.root with
       | some w =>
         if w.obj = some r.ty then .ok (r, Γ) else .error s!"{r.root} is not an object of the profile"
       | none => .error s!"{r.root} is not an object"
-    | _ => .error s!"{x} is not checked not to be a null pointer"
+    | _ => mvLv dm tenv Γ (.deref (.load (.pointer q U) (.var x)))
   -- an object the expression before the comma has assigned (§6.5.17p2):
   -- so the elaborator designates a member of the value of a call
   -- (§6.5.2.3p3), which it has stored in an object of its own
   | .deref (.comma e (.addrOf lv)) => do
     let r ← chkRv Γ e
     chkLv r.2 lv
-  | _ => .error "an lvalue that is not in the profile (pointers)"
+  -- an element a pointer that moves points to
+  | lv => mvLv dm tenv Γ lv
 
 end
 
@@ -2066,7 +3095,7 @@ def chkAddr (st : Bool) (Γ : Scope) (q : Quals) (U : CType) : Expr → Except S
   | .addrOf (.var x) =>
     match Γ.find x with
     | some w =>
-      if w.ty = U ∧ isPtr U = false ∧ w.frozen = false ∧ w.init = true ∧
+      if w.ty = U ∧ isPtr U = false ∧ w.hidden = false ∧ w.init = true ∧
           (q.const = true ∨ w.ro = false) ∧ Scope.isStatic G Γ x = true then .ok Γ
       else .error s!"the address of {x} is assigned to a pointer, and {x} is not an object of \
         static storage duration that has been assigned{if st then "" else
@@ -2166,13 +3195,18 @@ def chkStep (Γ : Scope) : Option Expr → Flow → Except String Unit
 counter `vi` again, which had the value `K` in the iteration
 (`Var.pin`): the counter has to be as it was. -/
 def unpin (vi : Var) (K : Int) (Δ : Scope) : Except String Scope :=
-  if Δ.find vi.name = some (vi.pin K) then .ok (Δ.put vi.name vi)
+  if Δ.find vi.name = some (vi.pin K) then .ok ((Δ.forget vi.name).put vi.name vi)
   else .error s!"the counter {vi.name} of a loop is not as it was"
 
 /-- The flow after an iteration, with the counter again (`unpin`). -/
 def unpinF (vi : Var) (K : Int) : Flow → Except String Flow
   | none => .ok none
   | some Δ => (unpin vi K Δ).map some
+
+/-- Whether the scope `Γ` a loop is checked from (`Scope.loopHead`) says no more than
+the one it is entered with. -/
+def headOk (Γ Γ0 : Scope) : Except String Unit :=
+  if Γ = Γ0 ∨ Scope.le Γ Γ0 = true then .ok () else .error "the scopes of a loop differ"
 
 /-- How many iterations of a loop the check follows at most. -/
 def unrollMax : Nat := 1024
@@ -2255,8 +3289,12 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
     -- the address of an object of the function deeper in the scope
     -- (`ownAt`), which the object then holds (`Scope.point`)
     | some (x, q, U, rhs) =>
+      -- a pointer that moves
+      match mvSet dm tenv Γ x q U rhs with
+      | some Δ => .ok { norm := some Δ }
+      | none =>
       match ownAt G Γ x q U rhs with
-      | some a => .ok { norm := some (Γ.point x a) }
+      | some a => .ok { norm := some ((Γ.forget x).point x a) }
       | none => do
       -- the address of an object of static storage duration, or into what
       -- a pointer the function holds points to (`chkAddr`)
@@ -2266,9 +3304,14 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       | some _, some w =>
         if w.agg = some (.pointer q U) ∧ w.ro = q.const ∧ w.cnt = none ∧ w.out = false ∧
             w.fn = false then
-          .ok { norm := some (Δ.assign x) }
+          .ok { norm := some ((Δ.forget x).assign x) }
         else .error (if w.out = true then s!"{x} is an out-parameter and is assigned"
           else if w.fn = true then s!"{x} is a pointer to a function and is assigned"
+          else if w.mv ≠ none then
+          s!"{x} is a pointer that moves and is assigned one that the check does not follow: it \
+            follows an array that the function names, or a part of one at a constant place, a \
+            parameter declared with __counted_by, and another pointer that moves, a constant \
+            number of elements on (C17 6.5.6p8)"
           else if w.cnt = none then
           s!"{x} is assigned a pointer that is not in the profile: one that does not point to an \
             object the function holds a pointer to, or to an object of another type, or that \
@@ -2313,6 +3356,12 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
           labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets }
     else .error "controlling expression of the wrong type"
   | .while c body => do
+    let Γ0 := Γ
+    let Γ := Γ0.loopHead (fun Γ => do
+      let rc ← chkRv dm tenv funs G dev outs Γ c
+      let ob ← chkStmt ret P rc.2 body
+      Flow.meet ob.norm ob.cont) 8
+    headOk Γ Γ0
     let rc ← chkRv dm tenv funs G dev outs Γ c
     if rc.1.isInt then do
       let ob ← chkStmt ret P rc.2 body
@@ -2321,6 +3370,13 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
     else .error "controlling expression of the wrong type"
   | .doWhile body c => do
+    let Γ0 := Γ
+    let Γ := Γ0.loopHead (fun Γ => do
+      let ob ← chkStmt ret P Γ body
+      match ← Flow.meet ob.norm ob.cont with
+      | some Γk => do .ok (some (← chkRv dm tenv funs G dev outs Γk c).2)
+      | none => .ok none) 8
+    headOk Γ Γ0
     let ob ← chkStmt ret P Γ body
     match ← Flow.meet ob.norm ob.cont with
     | none => .ok { norm := ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
@@ -2331,6 +3387,14 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
         .ok { norm := ← Flow.meet (some rc.2) ob.brk, gotos := ob.gotos, labs := ob.labs, rets := ob.rets }
       else .error "controlling expression of the wrong type"
   | .for cond step body => do
+    let Γ0 := Γ
+    let Γ := Γ0.loopHead (fun Γ => do
+      let Γc ← chkCond dm tenv funs G dev outs Γ cond
+      let ob ← chkStmt ret P Γc body
+      match step, ← Flow.meet ob.norm ob.cont with
+      | some st, some Γs => do .ok (some (← chkRv dm tenv funs G dev outs Γs st).2)
+      | _, f => .ok f) 8
+    headOk Γ Γ0
     let Γc ← chkCond dm tenv funs G dev outs Γ cond
     let ob ← chkStmt ret P Γc body
     -- the flow into the third expression, and from it back to the second
@@ -2362,6 +3426,7 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
       else .error "return of a value of another type (C17 6.8.6.4p1)"
   | .block decls body => do
     let vs ← declVars dm tenv false decls
+    let vs := moveVars Γ body vs
     let o ← chkStmt ret (P.map fun g => (g.1, vs ++ g.2)) (vs ++ Γ) body
     .ok (o.pop decls.length vs)
   -- §6.2.4p6: an object of the function whose declaration is reached; the
@@ -2371,14 +3436,14 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
     | some v =>
       match v.agg with
       | none =>
-        if t = .int v.kind ∧ v.init = false ∧ v.ro = false then .ok { norm := some Γ }
+        if t = .int v.kind ∧ v.init = false ∧ v.ro = false then .ok { norm := some (Γ.forget x) }
         else .error s!"the declaration of {x} is reached again"
       | some T =>
         if t = T ∧ isPtr T = false ∧ v.init = false ∧ v.done = [] ∧ v.ro = false then
-          .ok { norm := some Γ }
+          .ok { norm := some (Γ.forget x) }
         else if t = T ∧ isPtr T = true ∧ v.init = false ∧ v.out = false ∧ v.fn = false ∧
             v.tgt = none then
-          .ok { norm := some Γ }
+          .ok { norm := some (Γ.forget x) }
         else .error s!"the declaration of {x} is reached again"
     | none => .error s!"object {x} is not in the profile"
   -- a label does nothing where control reaches it (§6.8.1p4); a statement
@@ -2430,6 +3495,7 @@ def chkJump (ret : Ty) (l : Label) (Γ : Scope) : Stmt → Except String Out
   | .labeled l' s => if l' == l then chkStmt ret [] Γ s else chkJump ret l Γ s
   | .block decls body => do
     let vs ← declVars dm tenv false decls
+    let vs := moveVars Γ body vs
     let o ← chkJump ret l (vs ++ Γ) body
     .ok (o.pop decls.length vs)
   | _ => .error "a case label inside a loop or a selection statement is not in the profile"
@@ -2458,7 +3524,8 @@ def chkFun (main : Ident) (fd : FunDef) : Except String Unit := do
     .error s!"{fd.name}: an out-parameter that is not a pointer to an object of the profile \
       that is not const, or that is declared with __counted_by"
   let ps := ps.map (Var.outify (outs fd.name))
-  let o ← (chkStmt dm tenv funs G dev outs ret [] (ps ++ G) fd.body).mapError fun e => s!"{fd.name}: {e}"
+  let ps := moveParams fd.counts fd.body ps
+  let o ← (chkStmt dm tenv funs G dev outs ret [] (Scope.placeLin (ps ++ G)) fd.body).mapError fun e => s!"{fd.name}: {e}"
   if o.brk.isSome || o.cont.isSome then
     .error s!"{fd.name}: break or continue outside a loop (C17 6.8.6.2p1, 6.8.6.3p1)"
   if !o.gotos.isEmpty then
@@ -2540,7 +3607,7 @@ def globPtrOk (dm : DataModel) (tenv : TypeEnv) (G : Scope) (g : GlobalVar) : Bo
   match g.ty, g.init with
   | .pointer q U, [.addr 0 x d] =>
     match G.find x with
-    | some w => !isPtr w.ty && !w.frozen && subAt dm tenv depth w.ty d U && (q.const || !w.ro)
+    | some w => !isPtr w.ty && !w.hidden && subAt dm tenv depth w.ty d U && (q.const || !w.ro)
     | none => false
   | _, _ => true
 

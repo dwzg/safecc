@@ -227,13 +227,15 @@ namespace safecc.Safe
 open safecc.C safecc.C.Interp safecc.Front safecc.Front.Sem safecc.Front.Elab safecc.Compiler
 
 /-- **`safecc --safe`, from the C source to the process** (§5.1.2.2.3). The
-driver compiles the program `pg` that `elabProgram` gives with the checks of
-the safe profile (`guard := true`), here for one file `path` with the
-translation unit `tu`; `forTarget` takes it as it is for the target (on RV32
-for a program without 64-bit integers, `Wide.narrowProg`). Let the check of
-the profile accept it (`check`), and let it be the program that the
-elaborator gives without the checks, with checks put in: `relProgram`, a
-comparison of the two programs that computes.
+driver compiles a program `pg` with the checks of the safe profile: the one
+that `elabProgram` gives with `guard := true`, and the checks that
+`Front.Moves.program` puts in for pointers that move, here for one file `path`
+with the translation unit `tu`. Nothing is asked of how `pg` is made.
+`forTarget` takes it as it is for the target (on RV32 for a program without
+64-bit integers, `Wide.narrowProg`). Let the check of the profile accept it
+(`check`), and let it be the program that the elaborator gives without the
+checks, with checks put in: `relProgram`, a comparison of the two programs that
+computes.
 
 If `main` returns `v` with the memory `m'` in the surface semantics, with the
 addresses and the frames of the executable, then `v` is a value of `int`, the
@@ -257,7 +259,6 @@ theorem driver_compileSafe_src {t : Target} {path : String} {tu : Ast.TransUnit}
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
-    (he : Elab.elabProgram t [(path, tu)] (guard := true) = .ok pg)
     (hf : Front.forTarget t pg true = .ok prog)
     (hw : t.xlen < 64 → Wide.narrowProg t.dataModel pg = true)
     (hu0 : Elab.elabProgram t [(path, tu)] = .ok pu)
@@ -327,7 +328,6 @@ theorem driver_compileBounded_src {t : Target} {path : String} {tu : Ast.TransUn
       { ids := fun _ => none } (Ast.splitUnit tu) = some (fs, os))
     (hmain : ∀ f, fs.lookup "main" = some f →
       f.params = [] ∨ f.params.map (·.2) = [.int .int, argvParamTy])
-    (he : Elab.elabProgram t [(path, tu)] (guard := true) = .ok pg)
     (hf : Front.forTarget t pg true = .ok prog)
     (hw : t.xlen < 64 → Wide.narrowProg t.dataModel pg = true)
     (hu0 : Elab.elabProgram t [(path, tu)] = .ok pu)
@@ -363,7 +363,7 @@ theorem driver_compileBounded_src {t : Target} {path : String} {tu : Ast.TransUn
           x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∨
         loose = true ∧ ∃ tr0, ∀ x tr, L.Terminates s x tr ↔ x = trapStatus ∧ tr = tr0) ∧
       ¬ L.Diverges s := by
-  obtain ⟨m1, h1, h2⟩ := driver_compileSafe_src ht hu hmain he hf hw hu0 hrel h0 hchk hdev hc hst hp hs hi hst0
+  obtain ⟨m1, h1, h2⟩ := driver_compileSafe_src ht hu hmain hf hw hu0 hrel h0 hchk hdev hc hst hp hs hi hst0
   obtain ⟨hS, hT, hD, hO⟩ := compileBounded_correct ht hchk hdev hc hb hst hp hs
   exact ⟨hS, hT, hD, hO, m1, h1, fun v m' hr => ⟨(h2 v m' hr).1, (h2 v m' hr).2.2⟩⟩
 

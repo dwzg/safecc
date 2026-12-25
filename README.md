@@ -101,9 +101,12 @@ repository has:
   array or another counted pointer with a count that is checked where
   it is not known, or the pointer moved on by a constant for the
   elements that are left, as in `sum(p + 1, n - 1)` and, for an array,
-  `sum(a + 1, 3)` or `sum(&a[4], 0)`; no other pointer one past the end of
-  an array, C17 6.5.6p8, is taken: with a constant index the program is
-  rejected, otherwise it ends with status 134), and the registers of the platform's devices
+  `sum(a + 1, 3)` or `sum(&a[4], 0)`), and pointers that move through an array that
+  the function names or through the elements of a counted parameter
+  (`for (p = a; p != a + n; p++)`, `while (n--) *d++ = *s++`, `f(p + i, n - i)`:
+  a pointer may be one past the last element, C17 6.5.6p8, be compared by `<` and
+  subtracted; reading through it there, or moving it further, ends the program
+  with status 134), and the registers of the platform's devices
   (`*(volatile T *)ADDRESS` and the members of a structure there, with
   `--device`: the check knows each access goes to a register of a
   device), and arrays of automatic storage duration that a `for` loop
@@ -130,8 +133,8 @@ repository has:
   around it, read, assigned or passed through the pointer), and pointers
   of static storage duration that the program does not assign
   (`static int *gp = &g;`, null or the address of an object of static
-  storage duration of the type, read, compared and passed), and `float`
-  and `double` wherever an integer type may stand (a conversion to an
+  storage duration of the type, read, compared and passed), and `float`,
+  `double` and `long double` wherever an integer type may stand (a conversion to an
   integer type that does not have the value, C17 6.3.1.4p1, ends the
   program with status 134); without other
   pointers; and no side effects unsequenced with each other or with
@@ -148,8 +151,7 @@ repository has:
   only fire on undefined behaviour of that semantics, it exits with the
   value. This holds for programs of one file for which the comparison of
   the program with checks and the one without succeeds
-  (`safecc.Front.Guard.relProgram`): it does not where a member of the
-  structure that a function returns is read directly, `f().b`, or a count
+  (`safecc.Front.Guard.relProgram`): it does not where a count
   of a character type is passed from an object. `safecc --profile FILE...` says
   whether a program is in the profile, and what the comparison gives;
 - a bound on the memory a program takes (`safecc --bounded FILE... -o

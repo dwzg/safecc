@@ -28,7 +28,7 @@ def ofText (t : Target) (used : List String) : Except String (List FunDef) := do
   let tu ← Id.run (parseFile t (fun _ => (none : Option String)) "<floating-point arithmetic>"
     (Fp.source used))
   let (p, _) ← elabUnit t.dataModel tu
-  return (Fp.coreProgram p).funs.filter (·.name != "main")
+  return (Fp.helperProgram p).funs.filter (·.name != "main")
 
 def same (t : Target) (used : List String) (fs : List FunDef) : Bool :=
   match ofText t used with

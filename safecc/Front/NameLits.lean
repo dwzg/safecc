@@ -711,12 +711,6 @@ def wideDecls (tu : TransUnit) : TransUnit :=
     [.decl 0 (.decl [.storage "static", .prim "long", .prim "double"] [⟨.mk [] (.ident Elab.wideName), none⟩])]
   else []
 
-/-- Whether an external declaration is that of the object for a `long double`
-(`wideDecls`): no declaration of the source has its name (§6.4.2.1p1). -/
-def isWide : ExtDecl → Bool
-  | .decl _ (.decl _ [⟨d, _⟩]) => d.name? == some Elab.wideName
-  | _ => false
-
 /-- The external declarations the elaborator compiles and the surface
 semantics takes the meaning of, for a translation unit whose declarations
 have one declarator each (`Ast.splitUnit`): those of the unit, some of them
