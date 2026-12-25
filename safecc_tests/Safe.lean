@@ -528,7 +528,12 @@ def frozen (src : String) : String :=
 #guard out "union u { int a; unsigned b; }; static union u f(union u v) { return v; } int main(void) { union u v; v.a = 1; return f(v).a; }" "is not in the profile"
 #guard out "struct s { int a; int *p; }; static int f(struct s v) { return v.a; } int main(void) { struct s v; v.a = 1; v.p = &v.a; return f(v); }" "is not in the profile"
 #guard outBody "struct s { int a; int *p; } v; v.a = 1; return v.a;" "object v of type struct s is not in the profile"
-#guard outBody "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" "an lvalue that is not in the profile"
+-- `*&v` is `v` (C17 6.5.3.2p3), also for a member of the value of a call
+#guard body "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" = "in"
+#guard prof "struct in { int x, y; }; struct s { struct in in; int a[2]; }; static struct s f(int i) { struct s v = {{i, i + 1}, {i}}; return v; } int main(void) { return f(4).in.y + f(1).a[f(0).in.y]; }" = "in"
+-- a compound literal with several members as a value (C17 6.5.2.5p5)
+#guard prof "struct c { int re, im; }; static struct c add(struct c a, struct c b) { return (struct c){a.re + b.re, a.im + b.im}; } static void set(struct c *p) { *p = (struct c){1, 2}; } int main(void) { struct c x; set(&x); x = add(x, (struct c){3, x.re}); return x.im + (struct c){4, 5}.im; }" = "in"
+#guard outBody "struct c { int re, im; } x; int y; x = (struct c){1, y}; return x.re;" "y may be read before it is assigned"
 #guard body "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return *v.b;" = "in"
 #guard outBody "int a[2] = {1, 2}; int *p = a; return *p;" "a is not an object of static storage duration"
 #guard prof "static int f(int a[2]) { return 0; } int main(void) { return f(0); }" = "in"
@@ -939,6 +944,15 @@ def moves (b : String) (n : String := "int") : Bool :=
 #guard moves "return *p;"
 #guard moves "if (n > 0) return *p + f(p + 1, n - 1);"
 #guard moves "for (int i = 0; i <= n; i++) s += n ? f(p + i, n - i) : 0;"
+-- how far a pointer has come from the first element (C17 6.5.6p9), while the count goes down
+#guard moves "const int *q = p; while (n && *q) { q++; n--; } s = (int)(q - p);"
+#guard moves "const int *q; for (q = p; q < p + n && *q; q++) ; s = (int)(q - p) - (int)(p - q);" "unsigned long"
+#guard moves "const int *q = p + n; while (p < q) p++; s = (int)(q - p);"
+-- back to an element that a pointer before this one tells of: the condition says that there is one
+#guard moves "const int *e = p + n; while (p < e && *p) p++; while (e > p && e[-1]) e--; s = (int)(e - p);"
+#guard moves "const int *e = p + n; if (p != e) p++; while (e != p) { e--; s += *e; }"
+-- also after a move that no comparison with the end of the array was needed for
+#guard moves "const int *e = p + n; p++; while (p != e) s += *p++;"
 
 /-- As `moves`, outside the profile for a reason that contains `frag`. -/
 def noMoves (b frag : String) : Bool :=
@@ -947,11 +961,24 @@ def noMoves (b frag : String) : Bool :=
 -- nothing is known to be before the pointer, or after it
 #guard noMoves "p++; p--;" "stay in its array"
 #guard noMoves "p += n;" "stay in its array"
+#guard noMoves "const int *e = p + n; p++; e--; p++; e--;" "stay in its array"
+-- a check against a pointer that may be before the end of the array could end a program that
+-- has a meaning, so there is none
+#guard noMoves "if (n < 1) return 0; const int *q = p + (n - 1); while (p < q) { s += *p++ - *q--; }" "pointers"
 #guard out "static void f(int *p) { *p = 1; *p++; } int main(void) { int x = 1; f(&x); return x; }" "p is a pointer that moves"
 -- a fact ends when what it speaks of changes
 #guard noMoves "const int *e = p + n; e++; e = p; n = 7; p++; return *e;" "stay in its array"
 #guard outBody "static int a[2], b[2]; int *p = a, *q = b; p++; q++; return p < q;" "6.5.8p5"
 #guard outBody "static int a[2], b[2]; int *p = a, *q = b; p++; q++; return (int)(p - q);" "6.5.6p9"
+-- an array that only a pointer assigns (C17 6.3.2.1p2), in a loop whose condition compares
+-- pointers at places that the check knows
+#guard body "int a[4]; for (int *p = a; p < a + 4; p++) *p = 1; return a[3];" = "in"
+#guard body "int a[4]; int *p = a; int *e = a + 4; while (p != e) *p++ = 1; return a[3];" = "in"
+#guard body "int a[4]; int *p = a + 4; while (p > a) *--p = 1; return a[3];" = "in"
+#guard body "struct s a[2]; for (struct s *p = a; p != a + 2; ++p) { p->x = 1; if (p == a) { p->y = 2; continue; } p->y = 3; } return a[1].y;" "struct s { int x, y; };" = "in"
+#guard outBody "int a[4]; for (int *p = a; p < a + 3; p++) *p = 1; return a[3];" "may be read before it is assigned"
+#guard outBody "int a[4]; for (int *p = a; p < a + 4; p++) { if (p == a + 2) break; *p = 1; } return a[3];" "may be read before it is assigned"
+#guard outBody "int a[4]; for (int *p = a + 1; p < a + 4; p++) *p = 1; return a[0];" "may be read before it is assigned"
 -- the lifetime of the array (C17 6.2.4p2)
 #guard outBody "static int g[2]; int *p = g; { int a[2] = {1, 2}; p = a; p++; } return *p;" "a is not an object of static storage duration"
 -- const is not taken away (C17 6.5.16.1p1)

@@ -4,6 +4,7 @@
 #   kind KIND        elaborator, backend or spec
 #   what TEXT        what is wrong
 #   follow TEXT      for `spec`: why the compiler follows, or does not
+#   suites NAMES     the test suites to run, if not those of the kind
 #   edit FILE        the lines after it that start with `-` are replaced by
 #                    those that start with `+`; the old lines must follow
 #                    each other in FILE and occur there exactly once
@@ -640,3 +641,79 @@ follow the elaborator and the semantics both take the declarations of protoUnit
 edit safecc/Front/Rewrite.lean
 -        !(tagsTree false false treeFuel t).all k.tags.contains || !d.bare.wf (k.base ss) false false ||
 +        !d.bare.wf (k.base ss) false false ||
+
+mutant spec-pp-fixed
+kind spec
+what the name of a macro that is found in its own replacement can be replaced later (§6.10.3.4p2, last sentence)
+follow expand has the rule too
+suites goals unit run random
+edit safecc/Front/PP/Spec.lean
+-      Repl χ Γ A (.tok t :: ts) (.tok { t with fixed := true } :: out)
++      Repl χ Γ A (.tok t :: ts) (.tok t :: out)
+edit safecc/Front/Preprocess.lean
+-        if t.s ∈ act then expand env n act rest false e (put { t with fixed := true })
++        if t.s ∈ act then expand env n act rest false e (put t)
+
+mutant spec-pp-quote
+kind spec
+what # does not escape the \ of a string literal in the argument (§6.10.3.2p2)
+follow quoteTok has the rule too
+suites goals unit run random
+edit safecc/Front/PP/Spec.lean
+-    t.s.toList.flatMap fun c => if c = '"' ∨ c = '\\' then ['\\', c] else [c]
++    t.s.toList.flatMap fun c => if c = '"' then ['\\', c] else [c]
+edit safecc/Front/Preprocess.lean
+-    t.s.toList.flatMap fun c => if c = '"' ∨ c = '\\' then ['\\', c] else [c]
++    t.s.toList.flatMap fun c => if c = '"' then ['\\', c] else [c]
+
+mutant spec-pp-digraph
+kind spec
+what %:%: is not the operator ## (§6.4.6p3)
+follow Tok.isHashHash has the rule too
+suites goals unit run random
+edit safecc/Front/PP/Spec.lean
+-def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "%:%:"
++def PTok.IsPaste (t : PTok) : Prop := t.Is "##" ∨ t.Is "##"
+edit safecc/Front/PPExpr.lean
+-def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "%:%:"
++def isHashHash (t : Tok) : Bool := t.isPunct "##" || t.isPunct "##"
+
+mutant spec-pp-around
+kind spec
+what an argument is replaced as if it stood in no replacement, so names that are being replaced there are replaced (§6.10.3.4p2)
+follow expand is as it was
+suites goals
+edit safecc/Front/PP/Spec.lean
+-def around (A : List String) : List Text → List (Text × List String)
+-  | [] => []
+-  | a :: as => (a, stops as.flatten ++ A) :: around A as
++def around (_ : List String) : List Text → List (Text × List String)
++  | [] => []
++  | a :: as => (a, []) :: around [] as
+
+mutant spec-pp-ucn
+kind spec
+what ## may form a universal character name (§5.1.1.2p1(4))
+follow glue is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/Spec.lean
+-def HasUcn (s : List Char) : Prop := ∃ a c b, s = a ++ '\\' :: c :: b ∧ (c = 'u' ∨ c = 'U')
++def HasUcn (s : List Char) : Prop := ∃ a c b, s = a ++ '\\' :: c :: b ∧ (c = 'u' ∧ c = 'U')
+
+mutant spec-pp-literal
+kind spec
+what # may give a text that is no string literal (§6.10.3.2p2)
+follow stringize is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/Spec.lean
+-      Spells (bare (trim arg)) s → classify ('"' :: s ++ ['"']) = some .stringLit →
++      Spells (bare (trim arg)) s → (s = [] → classify ('"' :: s ++ ['"']) = some .stringLit) →
+
+mutant spec-pp-count
+kind spec
+what there may be fewer arguments than parameters (§6.10.3p4)
+follow matchArgs is as it was, so the specification only allows more
+suites goals
+edit safecc/Front/PP/Spec.lean
+-      (∀ a ∈ args, Balanced false a) → args.length = ps.length → Args ps false inner args
++      (∀ a ∈ args, Balanced false a) → args.length ≤ ps.length → Args ps false inner args

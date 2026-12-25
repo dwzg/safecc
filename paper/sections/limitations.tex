@@ -36,7 +36,8 @@ and the limits found while writing this paper.
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
 \item A few operations on floating types (item~2, \cref{sec:fp}).
-\item The preprocessor, against a specification of §6.10 (item~5).
+\item The directives of the preprocessor, against a specification of §6.10
+  (item~5). Macro replacement is proved.
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
   lowering with run-time checks,
   \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).

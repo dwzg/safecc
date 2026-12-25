@@ -582,7 +582,7 @@ theorem FactOK.room {m : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.ten
       rw [h6]
       rw [Nat.add_assoc, h4, Nat.add_zero] at h3
       exact ⟨h3, by simp only; omega⟩
-  | upto x k e =>
+  | upto x k e z =>
     obtain ⟨p, id, qx, i, -, -, -, -, -, hi, hf, -⟩ := h
     simp only [Fact.ahead, Fact.behind] at h1 h2
     exact fwd hf (by omega) (by omega)
@@ -658,10 +658,10 @@ theorem FactOK.step {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s al
       obtain ⟨p, id, q0, i, h1, h2, h3, h4, rfl, h6, h7, h8⟩ := h
       exact ⟨p, id, q0, i + n, h1, h2, h3, h4, by simp only [Pointer.mk.injEq, true_and, Nat.add_mul]; omega, by omega,
         (h7.imp (fun h => by omega) fun h => by omega), h8⟩
-    · rename_i x k e
+    · rename_i x k e z
       split at hs <;> cases hs
       obtain ⟨p, id, qx, i, h1, h2, h3, h4, rfl, h6, h7, h8⟩ := h
-      refine ⟨p, id, _, i - n, h1, h2, h3, h4, ?_, by omega, ?_, hin h7 (by omega) h8⟩
+      refine ⟨p, id, _, i - n, h1, h2, h3, h4, ?_, by omega, ?_, fun hz => hin h7 (by omega) (h8 hz)⟩
       · simp only [Pointer.mk.injEq, true_and]
         rw [Nat.add_assoc, ← Nat.add_mul]
         congr 2
@@ -1087,6 +1087,16 @@ theorem Vars.mapMv {m : Mem} (g : List Fact → List Fact) :
     obtain ⟨h1, ⟨id, h2, h3, h4⟩, h5⟩ := h
     exact ⟨h1, ⟨id, h2.fact g, h3, h4⟩, h5.mapMv g⟩
 
+theorem Vars.mapV {m : Mem} (g : Var → List Fact → List Fact) :
+    ∀ {Γ : Scope} {env : Env}, Vars ctx.dm ctx.tenv Θ N m Γ env →
+      Vars ctx.dm ctx.tenv Θ N m (Γ.mapV g) env
+  | [], [], h => h
+  | [], _ :: _, h => h.elim
+  | _ :: _, [], h => h.elim
+  | v :: Γ, (x, px) :: env, h => by
+    obtain ⟨h1, ⟨id, h2, h3, h4⟩, h5⟩ := h
+    exact ⟨h1, ⟨id, h2.fact (g v), h3, h4⟩, h5.mapV g⟩
+
 theorem Scope.setMv_len (p : Ident) (g : List Fact → List Fact) : ∀ Γ : Scope, (Γ.setMv p g).length = Γ.length
   | [] => rfl
   | v :: Γ => by
@@ -1110,6 +1120,14 @@ theorem Scope.pos_mapMv (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Sco
     have ih := Scope.pos_mapMv g x Γ
     show Scope.pos ({ v with mv := v.mv.map g } :: Scope.mapMv Γ g) x = _
     have hl : (Scope.mapMv Γ g).length = Γ.length := by simp [Scope.mapMv]
+    simp only [Scope.pos, ih, hl]
+
+theorem Scope.pos_mapV (g : Var → List Fact → List Fact) (x : Ident) : ∀ Γ : Scope, (Γ.mapV g).pos x = Γ.pos x
+  | [] => rfl
+  | v :: Γ => by
+    have ih := Scope.pos_mapV g x Γ
+    show Scope.pos ({ v with mv := v.mv.map (g v) } :: Scope.mapV Γ g) x = _
+    have hl : (Scope.mapV Γ g).length = Γ.length := by simp [Scope.mapV]
     simp only [Scope.pos, ih, hl]
 
 theorem Scope.pos_find' {x : Ident} : ∀ {Γ : Scope} {k : Nat}, Γ.pos x = some k → ∃ w, Γ.find x = some w
@@ -1511,6 +1529,13 @@ theorem same_ptr (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {env : Env} {k : Na
   cases h4
   exact ⟨rfl, HoldsP.unique hptr h5 h6⟩
 
+/-- A pointer to an element is not null (§6.3.2.3p3). -/
+theorem Fwd.not_null {m : Mem} {U : CType} {c : Bool} {s : Nat} {q : Pointer} {K : Int}
+    (h : Fwd ctx.dm ctx.tenv Θ N m U c s q K) (h0 : 0 < K) : q ≠ Pointer.null := by
+  obtain ⟨idt, base, o, -, e, -⟩ := h 0 (by simpa using h0)
+  rintro rfl
+  cases e
+
 /-- Two pointers that move that the check knows to point into one array (`sameArr`)
 do so. -/
 theorem sameArr_room (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {Γ : Scope} {env : Env}
@@ -1570,18 +1595,28 @@ theorem sameArr_room (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {Γ : Scope} {e
     · cases hfg
   · split at h
     · rename_i y hoff
-      simp only [List.any_eq_true] at h
-      obtain ⟨f, hf, h⟩ := h
+      simp only [Bool.and_eq_true, List.any_eq_true] at h
+      obtain ⟨hnn, f, hf, h⟩ := h
       split at h
       · rename_i x k e
         simp only [decide_eq_true_eq] at h
         obtain ⟨rfl, hk⟩ := h
-        obtain ⟨p, id, qx, i, h3, h4, -, h6, rfl, he, hF, hin⟩ := hs.facts _ hf
+        obtain ⟨p, id, qx, i, h3, h4, -, h6, hqx, he, hF, -⟩ := hs.facts _ hf
         obtain ⟨k', w, px, id', q0, s0, al0, qy, h7, -, h8, h9, h10, -, -, rfl⟩ := hoB _ _ hoff
         rw [hk] at h7
         cases h7
         obtain ⟨rfl, rfl⟩ := same_ptr hptr h3 h8 h4 h9 h6 h10
-        rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero, ← Pointer.shift_nat]
+        rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero] at hB hs' ⊢
+        -- if the pointer is null, so is the other one
+        have hin : qa ≠ Pointer.null := by
+          rintro rfl
+          have hi0 : i = 0 := Nat.eq_zero_of_not_pos fun h0 => hF.not_null (by omega) rfl
+          subst hi0
+          simp only [Nat.zero_mul, Nat.add_zero] at hqx
+          subst hqx
+          simp only [Bool.or_eq_true] at hnn
+          exact hnn.elim (fun e => hA.nn e rfl) fun e => hB.nn e rfl
+        rw [hqx, ← Pointer.shift_nat]
         exact (Fwd.room_to hv hU hF hs.valid hin (Int.le_refl _)).1
       · cases h
     · cases h
@@ -1608,7 +1643,7 @@ theorem below_ok (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {Γ : Scope} {env :
   obtain ⟨al', hU', -, -, -⟩ := hs'.size
   unfold Fact.below
   split
-  · rename_i y k e
+  · rename_i y k e z
     split
     · rename_i h
       obtain ⟨h1, hk⟩ := h
@@ -1617,14 +1652,14 @@ theorem below_ok (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {Γ : Scope} {env :
       rename_i hc'
       simp only at hc'
       subst hc'
-      obtain ⟨px, id, qx, i, h3, h4, h5, h6, rfl, he, hF, hin⟩ := hf
+      obtain ⟨px, id, qx, i, h3, h4, h5, h6, rfl, he, hF, hnn⟩ := hf
       obtain ⟨k', w, px', id', q1, s0, al0, qy, h7, -, h8, h9, h10, -, -, rfl⟩ := hoB _ _ hoff
       rw [hk] at h7
       cases h7
       obtain ⟨rfl, rfl⟩ := same_ptr hptr h3 h8 h4 h9 h6 h10
       rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero] at hlt
       have := cancel (a := q0.addr) (i := 0) (i' := i) (by simp) hlt
-      exact ⟨px, id, _, i, h3, h4, h5, h6, rfl, by omega, hF, hin⟩
+      exact ⟨px, id, _, i, h3, h4, h5, h6, rfl, by omega, hF, hnn⟩
     · exact hf
   · rename_i r k b e
     split
@@ -1858,6 +1893,7 @@ theorem varOff_add {t : CType} {e g : Expr} {p : Ident} {c : Nat} (h : varOff (.
     split at h
     · rename_i h0; cases h; cases heq; exact ⟨_, _, _, rfl, rfl, h0, rfl⟩
     · cases h
+  · rename_i heq; exact nomatch heq
   · cases h
 
 /-- An integer added to a pointer that the check knows (§6.5.6p8). -/
@@ -1906,7 +1942,7 @@ theorem still_mover (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ 
     {fs : List Fact} (hk : Γ.pos x = some k) (hf : Γ.find x = some w) (hl : w.agg = some (.pointer q U))
     (hi : w.init = true) (hfs : w.mv = some fs) :
     StillOK ctx Θ N m Γ env (.load (.pointer q U) (.var x))
-      ⟨q, U, fs, fs.any fun f => decide (0 < f.ahead + f.behind), some x, true⟩ := by
+      ⟨q, U, fs, fs.any Fact.notNull, some x, true⟩ := by
   obtain ⟨id, p, h1, h2, h3, h4⟩ := hv.at_name hf hk
   obtain ⟨q', U', id', qv, s, h5, h6, h7, h8⟩ := hm.pt k w x p fs h3 h2 hfs hi
   rw [hl] at h5
@@ -1918,10 +1954,17 @@ theorem still_mover (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ 
     have := (List.getElem?_eq_some_iff.1 h2).1
     rwa [List.length_reverse] at this
   obtain ⟨al, hU, hs0, hsal, hal⟩ := h8.size
-  have hne : (fs.any fun f => decide (0 < f.ahead + f.behind)) = true → qv ≠ Pointer.null := by
+  have hne : fs.any Fact.notNull = true → qv ≠ Pointer.null := by
     intro h
     obtain ⟨f, hfm, h⟩ := List.any_eq_true.1 h
-    simp only [decide_eq_true_eq] at h
+    unfold Fact.notNull at h
+    rw [Bool.or_eq_true, decide_eq_true_eq] at h
+    rcases h with h | h
+    case inr =>
+      split at h
+      · obtain ⟨_, _, _, _, -, -, -, -, -, -, -, h8'⟩ := h8.facts _ hfm
+        exact h8' h
+      · cases h
     by_cases hah : 0 < f.ahead
     · exact ((h8.facts f hfm).room hv hU (d := 1) (by decide) (fun _ => hah) (fun h => by omega)).1.ne_null
     · exact ((h8.facts f hfm).room hv hU (d := -1) (by decide) (fun h => by omega)
@@ -2223,6 +2266,25 @@ theorem SameObj.mapMv (Γ : Scope) (g : List Fact → List Fact) : SameObj Γ (�
       simp only [hx, Bool.false_eq_true, ↓reduceIte]
       exact ih h
 
+theorem SameObj.mapV (Γ : Scope) (g : Var → List Fact → List Fact) : SameObj Γ (Γ.mapV g) := by
+  refine ⟨fun x => Scope.pos_mapV g x Γ, fun x w' h => ?_⟩
+  induction Γ with
+  | nil => simp [Scope.mapV, Scope.find] at h
+  | cons v Γ ih =>
+    have h : Scope.find ({ v with mv := v.mv.map (g v) } :: Scope.mapV Γ g) x = some w' := h
+    simp only [Scope.find] at h ⊢
+    split at h
+    · rename_i hx
+      simp only [hx, ↓reduceIte]
+      split at h
+      · rename_i ha
+        cases h
+        exact ⟨v, by simp [ha], rfl, v.fact_gty (g v)⟩
+      · cases h
+    · rename_i hx
+      simp only [hx, Bool.false_eq_true, ↓reduceIte]
+      exact ih h
+
 theorem SameObj.less (Γ : Scope) (ea eb : Expr) (A B : MV) : SameObj Γ (Γ.less ea eb A B) := by
   unfold Scope.less
   dsimp only
@@ -2246,6 +2308,67 @@ theorem Vars.less {m : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.tenv 
     | exact (hv.setMv _ _).setMv _ _
     | exact hv.setMv _ _
     | exact hv
+
+/-- The elements right before where a pointer points that another one tells of (`Scope.back`). -/
+theorem back_ok (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {Γ : Scope} {env : Env}
+    (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) (hm : MvsOK ctx.dm ctx.tenv Θ N m Γ env) {V : MV} {qv : Pointer}
+    (hq : MVOK ctx Θ N m Γ env V qv) (hex : V.ex = true) {n s al : Nat} (hn : 0 < n)
+    (hb : Γ.back V.src V.U V.q.const n = true) (hU : sizeAlign ctx.dm ctx.tenv V.U = some (s, al)) :
+    Near m qv (Pointer.shift qv (-(n : Int)) s) ∧
+      ((Pointer.shift qv (-(n : Int)) s).addr : Int) = qv.addr + -(n : Int) * s ∧
+      Fwd ctx.dm ctx.tenv Θ N m V.U V.q.const s (Pointer.shift qv (-(n : Int)) s) n := by
+  unfold Scope.back at hb
+  split at hb
+  case h_2 => cases hb
+  rename_i k hk
+  obtain ⟨x, hx, hk⟩ := Option.bind_eq_some_iff.1 hk
+  obtain ⟨k0, w0, px, id, q0, qx, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := hq.src x hx
+  rw [hk] at h1; cases h1
+  obtain rfl := h11 hex
+  obtain ⟨w, hw, hb⟩ := List.any_eq_true.1 hb
+  split at hb
+  case h_2 => cases hb
+  rename_i q U' fs hagg hfs
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hb
+  obtain ⟨⟨hin, rfl, hro⟩, hb⟩ := hb
+  obtain ⟨f, hf, hb⟩ := List.any_eq_true.1 hb
+  split at hb
+  case h_2 => cases hb
+  rename_i y k' e z
+  simp only [decide_eq_true_eq] at hb
+  obtain ⟨rfl, hne⟩ := hb
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem (List.mem_reverse.2 hw)
+  obtain ⟨⟨z, pz⟩, hz⟩ : ∃ a, env.reverse[j]? = some a := by
+    have h1 := (List.getElem?_eq_some_iff.1 hj).1
+    have h2 := hv.length
+    rw [List.length_reverse] at h1
+    exact ⟨_, List.getElem?_eq_getElem (by rw [List.length_reverse]; omega)⟩
+  obtain ⟨qa, Ua, ida, qr, s', g1, -, -, g4⟩ := hm.pt j w z pz fs hj hz hfs hin
+  rw [hagg] at g1; cases g1
+  obtain ⟨al', hU', -⟩ := g4.size
+  rw [hU] at hU'; cases hU'
+  obtain ⟨p', id', qx', i, a1, a2, -, a4, a5, a6, a7, -⟩ := g4.facts _ hf
+  have hxy : (x, px) = (y, p') := Option.some.inj (h3.symm.trans a1)
+  cases hxy
+  obtain ⟨rfl, rfl⟩ := same_ptr hptr h3 a1 h4 a2 h5 a4
+  have hs : Pointer.shift qv (-(n : Int)) s = ⟨qr.prov, qr.addr + (i - n) * s⟩ := by
+    rw [a5]
+    simp only [Pointer.shift, Pointer.mk.injEq, true_and]
+    have : i * s = (i - n) * s + n * s := by rw [← Nat.add_mul, Nat.sub_add_cancel (by omega)]
+    rw [Int.neg_mul, ← Int.natCast_mul]
+    omega
+  have hF : Fwd ctx.dm ctx.tenv Θ N m V.U V.q.const s (Pointer.shift qv (-(n : Int)) s) n := by
+    rw [hs]
+    have := (a7.step (i - n)).mono_ro (c' := V.q.const) fun e => hro.resolve_left (by rw [e]; decide)
+    exact this.mono (by omega)
+  have hback : Pointer.shift (Pointer.shift qv (-(n : Int)) s) (n : Int) s = qv := by
+    rw [hs, Pointer.shift_nat, a5]
+    simp only [Pointer.mk.injEq, true_and]
+    rw [Nat.add_assoc, ← Nat.add_mul, Nat.sub_add_cancel (by omega)]
+  have hr := (FactOK.room (env := env) (j := 0) (f := .own n) hv hU hF (d := n) (by omega)
+    (fun _ => by simp [Fact.ahead]) (fun h => by omega))
+  rw [hback] at hr
+  exact ⟨hr.1.symm, by rw [Int.neg_mul]; omega, hF⟩
 
 /-- An expression of pointer type without side effects that the check knows a value of has
 one, where its facts hold (`mvStill`), and the memory is as it was. -/
@@ -2329,7 +2452,25 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
     · intro k' c' e x hx
       cases e
       exact hx
-  | case18 Γ e V0 hV g hg hc ub hub hc' ih =>
+  | case17 Γ e V0 hV k c hc hc' ih =>
+    intro V h hv hm
+    cases h
+    obtain ⟨hin, hneg, hex, hb⟩ := hc'
+    refine still_add (R := fun x => x = c) hv hV (ih hV hv hm) (fun fuel => ?_) ?_ ?_ true
+    · cases fuel with
+      | zero => exact OkM.fuel
+      | succ F => exact OkM.act (OkA.of_eq (constVal_ok hin m) ⟨rfl, k, c, rfl, rfl⟩)
+    · rintro qv s al x hq hU hpt rfl
+      obtain ⟨n, rfl⟩ : ∃ n : Nat, x = -(n : Int) := ⟨x.natAbs, by omega⟩
+      rw [show (-(n : Int)).natAbs = n by omega] at hb ⊢
+      obtain ⟨h1, h2, h3⟩ := back_ok hptr hv hm hq hex (by omega) hb hU
+      refine ⟨h1, h2, fun f hf => ?_⟩
+      cases List.mem_singleton.1 hf
+      exact h3
+    · intro k' c' e x hx
+      cases e
+      exact hx
+  | case19 Γ e V0 hV g hg hc ub hub hc' ih =>
     intro V h hv hm
     cases h
     obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hc.1
@@ -2357,7 +2498,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         exact ⟨h1, h2, hfs⟩
     · intro k' c' e
       exact absurd e (hg k' c')
-  | case20 Γ e V0 hV g hg hc c kc st hcg hgb x k hcnt hok ih =>
+  | case21 Γ e V0 hV g hg hc c kc st hcg hgb x k hcnt hok ih =>
     intro V h hv hm
     cases h
     obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hc.1
@@ -2411,7 +2552,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         exact linIdx_ok hpos hv hcg he hkn hint (by rw [hval]; exact Fwd.mono_ro hF h8) (.inr (by rw [hval]; exact hnle)) f hfm
     · intro k' c' e
       exact absurd e (hg k' c')
-  | case22 Γ e V0 hV g hg hc c kc st hcg hgb hnb d hoff ih =>
+  | case23 Γ e V0 hV g hg hc c kc st hcg hgb hnb d hoff ih =>
     intro V h hv hm
     cases h
     obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hc.1
@@ -2454,7 +2595,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       · exact linIdx_ok hpos hv hcg he hkn h1 hF (.inr hnle) f hfm
     · intro k' c' e
       exact absurd e (hg k' c')
-  | case28 Γ a t e A V0 hV hA hc iha ih =>
+  | case29 Γ a t e A V0 hV hA hc iha ih =>
     intro V h hv hm
     cases h
     obtain ⟨hs, hsv, hex, hex'⟩ := hc
@@ -2482,15 +2623,24 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
           simp [Pointer.null] at h
     · rintro ⟨q, hq, hn⟩ fuel
       refine (ih hV hv hm fuel).mono ?_
-      rintro v m' ⟨rfl, qv, rfl, h3, -⟩
+      rintro v m' ⟨rfl, qv, rfl, h3, hoff⟩
       obtain ⟨k, w, px, id, q0, qx, h1, h2, h3', h4, h5, h6, h7, h8, h9, h10, h11⟩ := hq.src x hx
       obtain ⟨k', w', px', id', q0', qx', g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := h3.src x (hsv ▸ hx)
       rw [h1] at g1; cases g1
       obtain ⟨rfl, rfl⟩ := same_ptr hptr h3' g3 h4 g4 h5 g5
       have e1 := h11 hex
       have e2 := g11 hex'
-      exact ⟨rfl, qv, rfl, ⟨h3.pt, fun _ => by rw [e2, ← e1]; exact hn, h3.src⟩, nofun⟩
-  | case31 Γ a b e A B hB hA hs iha ihb ihe =>
+      refine ⟨rfl, qv, rfl, ⟨h3.pt, fun _ => by rw [e2, ← e1]; exact hn, h3.src⟩, fun p c h => ?_⟩
+      unfold varOff at h
+      split at h
+      · rename_i heq; cases heq
+      · rename_i heq; cases heq
+      · rename_i heq
+        cases h
+        cases heq
+        exact hoff _ _ rfl
+      · cases h
+  | case32 Γ a b e A B hB hA hs iha ihb ihe =>
     intro V h hv hm fuel
     refine evalRv_assert hpos (Q := ∃ q q', (MVOK ctx Θ N m Γ (env ++ ctx.globals) A q ∧
         OffOK ctx m Γ (env ++ ctx.globals) a A q) ∧ (MVOK ctx Θ N m Γ (env ++ ctx.globals) B q' ∧
@@ -2501,7 +2651,7 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
       refine (ihe h (hv.less _ _ _ _) (less_ok hptr hm h1.1 h2.1 h1.2 h2.2 hlt) fuel).mono ?_
       rintro v m' ⟨rfl, qv, rfl, h3, -⟩
       exact ⟨rfl, qv, rfl, h3.back (.less _ _ _ _ _), nofun⟩
-  | case34 Γ t a t' c e r t0 hst hl hc ih =>
+  | case35 Γ t a t' c e r t0 hst hl hc ih =>
     intro V h hv hm fuel
     obtain ⟨e1, e2, h0, hin⟩ := hc
     subst e1; subst e2
@@ -2535,6 +2685,12 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
 theorem Scope.mapMv_at {g : List Fact → List Fact} {Γ : Scope} {j : Nat} {w : Var}
     (h : (Γ.mapMv g).reverse[j]? = some w) : ∃ v, Γ.reverse[j]? = some v ∧ w = v.fact g := by
   rw [Scope.mapMv, ← List.map_reverse, List.getElem?_map, Option.map_eq_some_iff] at h
+  obtain ⟨v, h1, rfl⟩ := h
+  exact ⟨v, h1, rfl⟩
+
+theorem Scope.mapV_at {g : Var → List Fact → List Fact} {Γ : Scope} {j : Nat} {w : Var}
+    (h : (Γ.mapV g).reverse[j]? = some w) : ∃ v, Γ.reverse[j]? = some v ∧ w = v.fact (g v) := by
+  rw [Scope.mapV, ← List.map_reverse, List.getElem?_map, Option.map_eq_some_iff] at h
   obtain ⟨v, h1, rfl⟩ := h
   exact ⟨v, h1, rfl⟩
 
@@ -2650,6 +2806,16 @@ theorem Scope.find_mapMv (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Sc
     · split <;> rfl
     · exact Scope.find_mapMv g x Γ
 
+theorem Scope.find_mapV (g : Var → List Fact → List Fact) (x : Ident) : ∀ Γ : Scope,
+    (Γ.mapV g).find x = (Γ.find x).map (fun v => v.fact (g v))
+  | [] => rfl
+  | v :: Γ => by
+    show Scope.find ({ v with mv := v.mv.map (g v) } :: Scope.mapV Γ g) x = _
+    simp only [Scope.find]
+    split
+    · split <;> rfl
+    · exact Scope.find_mapV g x Γ
+
 theorem Scope.find_setMv_eq (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Scope,
     (Γ.setMv x g).find x = (Γ.find x).map (Var.fact · g)
   | [] => rfl
@@ -2682,62 +2848,177 @@ theorem Vars.move {m m' : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.te
     (hf : Γ.find p = some w) (hk : Γ.pos p = some k) (hl : w.agg = some (.pointer q U)) (hmv : w.mv.isSome = true)
     {id : AllocId} {px qv : Pointer} (hx : env.lookup p = some px) (hp : px.prov = .alloc id)
     (hc : CellP ctx.dm m' id px) (hP : HoldsP ctx.dm m' id qv) (hu : Upd id m m') {s : Nat} {gs : List Fact}
+    {h : Var → List Fact → List Fact}
+    (hh : ∀ (j : Nat) (v : Var) (qu : Quals) (U' : CType) (s' : Nat) (q' : Pointer) (fs : List Fact), v.agg = some (.pointer qu U') →
+      (∃ al, sizeAlign ctx.dm ctx.tenv U' = some (s', al)) →
+      (∀ f ∈ fs, FactOK ctx.dm ctx.tenv Θ N m env j U' qu.const s' q' f) →
+      ∀ g ∈ h v fs, FactOK ctx.dm ctx.tenv Θ N m' env j U' qu.const s' q' g)
     (hpt : PtOK ctx.dm ctx.tenv Θ N m' env k U q.const s qv gs) :
-    Vars ctx.dm ctx.tenv Θ N m' (((Γ.unrel k).setMv p fun _ => gs).assign p) env ∧
-      MvsOK ctx.dm ctx.tenv Θ N m' (((Γ.unrel k).setMv p fun _ => gs).assign p) env ∧ N ≤ id := by
+    Vars ctx.dm ctx.tenv Θ N m' (((Γ.mapV h).setMv p fun _ => gs).assign p) env ∧
+      MvsOK ctx.dm ctx.tenv Θ N m' (((Γ.mapV h).setMv p fun _ => gs).assign p) env ∧ N ≤ id := by
   obtain ⟨id', px', h1, h2, h3, h4⟩ := hv.at_name hf hk
   rw [hx] at h1; cases h1
   obtain rfl : id' = id := by have := h4.prov; rw [hp] at this; cases this; rfl
   have hmv' : w.mv ≠ none := fun e => by rw [e] at hmv; cases hmv
   have hle := hm.own k w p px id' h3 h2 (.inr hmv') hp
   refine ⟨?_, hm.store hv hu hle h2 hp (fun j w' hw hj => ?_) (fun w' hw _ => ?_) (fun w' fs hw hm' hi => ?_), hle⟩
-  · have hv1 : Vars ctx.dm ctx.tenv Θ N m ((Γ.unrel k).setMv p fun _ => gs) env := (hv.mapMv _).setMv _ _
-    have hf1 : ((Γ.unrel k).setMv p fun _ => gs).find p =
-        some ((w.fact fun fs => fs.filter fun f => !f.uses k).fact fun _ => gs) := by
-      rw [Scope.find_setMv_eq, Scope.unrel, Scope.find_mapMv, hf]
+  · have hv1 : Vars ctx.dm ctx.tenv Θ N m ((Γ.mapV h).setMv p fun _ => gs) env := (hv.mapV _).setMv _ _
+    have hf1 : ((Γ.mapV h).setMv p fun _ => gs).find p =
+        some ((w.fact (h w)).fact fun _ => gs) := by
+      rw [Scope.find_setMv_eq, Scope.find_mapV, hf]
       rfl
     obtain ⟨i, px', g1, g2, g3, g4⟩ := hv1.find hf1
     rw [hx] at g1; cases g1
     obtain rfl : i = id' := by have := g2.prov; rw [hp] at this; cases this; rfl
     refine (g4 m' hu.2 (.inl hle)).1 (g2.setMover (q := q) (U := U) hl ?_ hc)
     simp only [Var.fact, Option.map_map]
-    cases h : w.mv with
-    | none => exact absurd h hmv'
+    cases h1 : w.mv with
+    | none => exact absurd h1 hmv'
     | some _ => simp
-  · have hk1 : ((Γ.unrel k).setMv p fun _ => gs).pos p = some k := by rw [Scope.pos_setMv, Scope.pos_unrel, hk]
+  · have hk1 : ((Γ.mapV h).setMv p fun _ => gs).pos p = some k := by rw [Scope.pos_setMv, Scope.pos_mapV, hk]
     obtain ⟨v1, h5, h6⟩ := Scope.assign_entry hk1 hw
     obtain ⟨-, rfl⟩ := h6.resolve_right fun e => hj e.1
-    obtain ⟨v2, h7, h8⟩ := Scope.setMv_entry _ (by rw [Scope.pos_unrel, hk]) h5
+    obtain ⟨v2, h7, h8⟩ := Scope.setMv_entry _ (by rw [Scope.pos_mapV, hk]) h5
     obtain ⟨-, rfl⟩ := h8.resolve_right fun e => hj e.1
-    obtain ⟨v, h9, rfl⟩ := Scope.mapMv_at h7
+    obtain ⟨v, h9, rfl⟩ := Scope.mapV_at h7
     refine ⟨v, h9, rfl, rfl, id, ?_⟩
     cases hvm : v.mv with
     | none => exact .inl ⟨rfl, by simp [Var.fact, hvm]⟩
     | some fs =>
-      refine .inr ⟨fs, fs.filter fun f => !f.uses k, rfl, by simp only [Var.fact, hvm, Option.map_some], fun U c s q h g hg => ?_⟩
-      obtain ⟨h10, h11⟩ := List.mem_filter.1 hg
-      exact (h g h10).upd hv hu hle h2 hp (by simpa using h11)
-  · have hk1 : ((Γ.unrel k).setMv p fun _ => gs).pos p = some k := by rw [Scope.pos_setMv, Scope.pos_unrel, hk]
+      exact .inr ⟨fs, h v fs, rfl, by simp only [Var.fact, hvm, Option.map_some], fun qu U s q e h1 h2 =>
+        hh j v qu U s q fs e h1 h2⟩
+  · have hk1 : ((Γ.mapV h).setMv p fun _ => gs).pos p = some k := by rw [Scope.pos_setMv, Scope.pos_mapV, hk]
     obtain ⟨v1, h5, h6⟩ := Scope.assign_entry hk1 hw
     obtain ⟨-, rfl⟩ := h6.resolve_left fun e => e.1 rfl
-    obtain ⟨v2, h7, h8⟩ := Scope.setMv_entry _ (by rw [Scope.pos_unrel, hk]) h5
+    obtain ⟨v2, h7, h8⟩ := Scope.setMv_entry _ (by rw [Scope.pos_mapV, hk]) h5
     obtain ⟨-, rfl⟩ := h8.resolve_left fun e => e.1 rfl
-    obtain ⟨v, h9, rfl⟩ := Scope.mapMv_at h7
+    obtain ⟨v, h9, rfl⟩ := Scope.mapV_at h7
     rw [h3] at h9; cases h9
     exact ⟨q, U, hl⟩
-  · have hk1 : ((Γ.unrel k).setMv p fun _ => gs).pos p = some k := by rw [Scope.pos_setMv, Scope.pos_unrel, hk]
+  · have hk1 : ((Γ.mapV h).setMv p fun _ => gs).pos p = some k := by rw [Scope.pos_setMv, Scope.pos_mapV, hk]
     obtain ⟨v1, h5, h6⟩ := Scope.assign_entry hk1 hw
     obtain ⟨-, rfl⟩ := h6.resolve_left fun e => e.1 rfl
-    obtain ⟨v2, h7, h8⟩ := Scope.setMv_entry _ (by rw [Scope.pos_unrel, hk]) h5
+    obtain ⟨v2, h7, h8⟩ := Scope.setMv_entry _ (by rw [Scope.pos_mapV, hk]) h5
     obtain ⟨-, rfl⟩ := h8.resolve_left fun e => e.1 rfl
-    obtain ⟨v, h9, rfl⟩ := Scope.mapMv_at h7
+    obtain ⟨v, h9, rfl⟩ := Scope.mapV_at h7
     rw [h3] at h9; cases h9
     have e : fs = gs := by
-      cases h : w.mv with
-      | none => exact absurd h hmv'
-      | some _ => simpa [Var.fact, h] using hm'.symm
+      cases h1 : w.mv with
+      | none => exact absurd h1 hmv'
+      | some _ => simpa [Var.fact, h1] using hm'.symm
     subst e
     exact ⟨q, U, qv, s, hl, hP, hpt⟩
+
+/-- The facts that do not speak of the object that is assigned stay. -/
+theorem unrel_ok {m m' : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) {id : AllocId}
+    (hu : Upd id m m') (hle : N ≤ id) {k : Nat} {a : Ident × Pointer} (ha : env.reverse[k]? = some a)
+    (hp : a.2.prov = .alloc id) {j : Nat} {U : CType} {c : Bool} {s : Nat} {q : Pointer} {fs : List Fact}
+    (h : ∀ f ∈ fs, FactOK ctx.dm ctx.tenv Θ N m env j U c s q f) :
+    ∀ g ∈ fs.filter (fun f => !f.uses k), FactOK ctx.dm ctx.tenv Θ N m' env j U c s q g := fun g hg => by
+  obtain ⟨h10, h11⟩ := List.mem_filter.1 hg
+  exact (h g h10).upd hv hu hle ha hp (by simpa using h11)
+
+/-- A sum that has a meaning lies `x` elements on (§6.5.6p8). -/
+theorem ptrAdd_at {m : Mem} {q q' : Pointer} {x : Int} {s : Nat} (h : m.ptrAdd q x s = .ok q') :
+    q'.prov = q.prov ∧ (q'.addr : Int) = q.addr + x * s := by
+  unfold Mem.ptrAdd at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  exact ⟨rfl, by simp only; omega⟩
+
+/-- What a fact of another pointer says once a pointer has moved over elements that are
+there (`Fact.shift`). -/
+theorem FactOK.shift (hptr : 0 < ctx.dm.sizeofPointer) {m m' : Mem} {Γ : Scope} {env : Env}
+    (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) {id : AllocId} (hu : Upd id m m') (hle : N ≤ id) {k : Nat}
+    {a : Ident × Pointer} (ha : env.reverse[k]? = some a) (hp : a.2.prov = .alloc id) {j : Nat} {U : CType} {c : Bool}
+    {s : Nat} {q qp qv : Pointer} {x : Int} {f g : Fact} (h : FactOK ctx.dm ctx.tenv Θ N m env j U c s q f)
+    (hP : HoldsP ctx.dm m id qp) (hP' : HoldsP ctx.dm m' id qv)
+    (hq : qv.prov = qp.prov ∧ (qv.addr : Int) = qp.addr + x * s) (hF : Fwd ctx.dm ctx.tenv Θ N m U c s qp x)
+    (hg : f.shift k x = some g) : FactOK ctx.dm ctx.tenv Θ N m' env j U c s q g := by
+  have other : f.uses k = false → g = f → FactOK ctx.dm ctx.tenv Θ N m' env j U c s q g := fun h1 h2 => by
+    rw [h2]; exact h.upd hv hu hle ha hp h1
+  unfold Fact.shift at hg
+  split at hg
+  · rename_i y k' e z
+    split at hg
+    · rename_i hk
+      subst hk
+      split at hg <;> cases hg
+      rename_i he
+      obtain ⟨px, id', qx, i, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+      rw [ha] at h1; cases h1
+      simp only at hp
+      rw [hp] at h2; cases h2
+      cases HoldsP.unique hptr h4 hP
+      have hpr : ∀ j, j < N → Pres ctx.dm ctx.tenv (Θ j) j m m' := fun j hj =>
+        Pres.of_eq (hu.same j (Nat.ne_of_lt (Nat.lt_of_lt_of_le hj hle)))
+      refine ⟨px, _, qv, ((i : Int) + x).toNat, ha, hp, h3, hP', ?_, by omega, ?_, h8⟩
+      · obtain ⟨pv, av⟩ := qv
+        obtain ⟨hq1, hq2⟩ := hq
+        rw [h5] at hq1 hq2
+        simp only at hq1 hq2
+        simp only [Pointer.mk.injEq]
+        refine ⟨hq1, ?_⟩
+        have : (((i : Int) + x).toNat : Int) = i + x := by omega
+        have e2 : ((((i : Int) + x).toNat * s : Nat) : Int) = i * s + x * s := by
+          rw [Int.natCast_mul, this, Int.add_mul]
+        omega
+      · refine Fwd.pres (fun l hl => ?_) hpr
+        by_cases hli : (l : Int) < i
+        · exact h7 l hli
+        · have h8 := hF (l - i) (by omega)
+          rw [h5] at h8
+          simp only at h8
+          rwa [Nat.add_assoc, ← Nat.add_mul, show i + (l - i) = l by omega] at h8
+    · rename_i hk
+      cases hg
+      exact other (by simpa [Fact.uses] using hk) rfl
+  · split at hg <;> cases hg
+    rename_i hk
+    exact other (by simpa using hk) rfl
+
+/-- A fact that names no array says that there are elements from the pointer on. -/
+theorem FactOK.fwd {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s : Nat} {q : Pointer} {f : Fact}
+    (hf : (match f with
+      | .arr .. | .base .. => false
+      | _ => true) = true) (h : FactOK ctx.dm ctx.tenv Θ N m env j U c s q f) : Fwd ctx.dm ctx.tenv Θ N m U c s q f.ahead := by
+  cases f with
+  | arr r k b e => cases hf
+  | base x k c b e => cases hf
+  | upto x k e z =>
+    obtain ⟨p, id, qx, i, -, -, -, -, -, h6, h7, -⟩ := h
+    exact h7.mono (by simp only [Fact.ahead]; omega)
+  | own e => exact h
+  | lin x k i t d e =>
+    obtain ⟨-, vn, vi, -, -, h3, h4⟩ := h
+    simp only [Fact.ahead]
+    intro i hi
+    exact h4 i (by omega)
+
+/-- The elements that a pointer passes (`passes`). -/
+theorem passes_ok {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s : Nat} {q : Pointer} {fs : List Fact} {x : Int}
+    (h : passes x fs = true) (hf : ∀ f ∈ fs, FactOK ctx.dm ctx.tenv Θ N m env j U c s q f) :
+    Fwd ctx.dm ctx.tenv Θ N m U c s q x := by
+  unfold passes at h
+  rw [Bool.or_eq_true] at h
+  rcases h with h | h
+  · intro i hi
+    simp only [decide_eq_true_eq] at h
+    omega
+  · obtain ⟨f, hfm, h⟩ := List.any_eq_true.1 h
+    have hff := hf f hfm
+    cases f with
+    | arr => cases h
+    | base => cases h
+    | _ =>
+      simp only [decide_eq_true_eq] at h
+      exact (FactOK.fwd rfl hff).mono (by omega)
 
 /-- `Good` with what is known in another scope of the same objects. -/
 theorem Good.facts {m : Mem} {Γ Δ : Scope} {env : Env} (h : Good ctx funs Θ N m Γ env)
@@ -2779,7 +3060,7 @@ theorem MvsOK.eq_mem {m m' : Mem} {Γ : Scope} {env : Env} (h : MvsOK ctx.dm ctx
   | base x k cn b e =>
     obtain ⟨p, id, q0, i, g1, g2, g3, g4, g5, g6, g7, g8, g9⟩ := hfo
     exact ⟨p, id, q0, i, g1, g2, g3, g4.of_eq (he id (hmem g1 g2)), g5, g6, g7, g8.pres hpr, g9⟩
-  | upto x k e =>
+  | upto x k e z =>
     obtain ⟨p, id, qx, i, g1, g2, g3, g4, g5, g6, g7, g8⟩ := hfo
     exact ⟨p, id, qx, i, g1, g2, g3, g4.of_eq (he id (hmem g1 g2)), g5, g6, g7.pres hpr, g8⟩
   | own e => exact Fwd.pres hfo hpr
@@ -3026,7 +3307,7 @@ theorem Good.wrote {m m' : Mem} {Γ : Scope} {env : Env} (hg : Good ctx funs Θ 
       | none => exact .inl ⟨rfl, by simp [Var.fact, hvm]⟩
       | some fs =>
         refine .inr ⟨fs, fs.flatMap (Fact.write x v.kind k u), rfl, by simp only [Var.fact, hvm, Option.map_some],
-          fun U c s q h g hgm => ?_⟩
+          fun _ _ _ _ _ _ h g hgm => ?_⟩
         obtain ⟨f, h10, h11⟩ := List.mem_flatMap.1 hgm
         exact (h f h10).write hg.vars hu (hown hh' _ _ hl hp) h2 hp hh (by rw [hty]; exact ⟨Var.gty_hidden hh', Var.gty_ne_held hh'⟩) hwr h11
     all_goals
@@ -3137,7 +3418,11 @@ theorem mvStill_addInt {dm : DataModel} {tenv : TypeEnv} {Γ : Scope} {te : CTyp
         · rename_i hc
           cases h
           exact ⟨by simp [stillInt, hc.1], hte.symm⟩
-        · cases h
+        · split at h
+          · rename_i hc
+            cases h
+            exact ⟨by simp [stillInt, hc.1], hte.symm⟩
+          · cases h
       · split at h
         · rename_i hc
           repeat' split at h
@@ -3168,8 +3453,8 @@ theorem still_sum (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {Γ 
     (hV : mvStill ctx.dm ctx.tenv Γ (.ptrAdd te e g) = some V) (h : StillOK ctx Θ N m Γ env (.ptrAdd te e g) V)
     {qp : Pointer} {F : Nat} (he : evalRv ctx env F e m = .ok (.ptr qp, m)) (fuel : Nat) :
     OkM (evalRv ctx env fuel g m) (fun v m' => m' = m ∧ ∃ kx x s al, v = .int kx x ∧
-      sizeAlign ctx.dm ctx.tenv te = some (s, al) ∧ ∃ qv, m.ptrAdd qp x s = .ok qv ∧
-        MVOK ctx Θ N m Γ (env ++ ctx.globals) V qv) := by
+      sizeAlign ctx.dm ctx.tenv te = some (s, al) ∧ (∀ k c, g = .intConst k c → x = c) ∧
+      ∃ qv, m.ptrAdd qp x s = .ok qv ∧ MVOK ctx Θ N m Γ (env ++ ctx.globals) V qv) := by
   obtain ⟨hst, rfl⟩ := mvStill_addInt hV
   obtain ⟨kg, hkg⟩ := Option.isSome_iff_exists.1 hst
   refine (OkM.and_ok (stillInt_ok hpos hv g hkg fuel) fun v m' he => he).mono ?_
@@ -3205,7 +3490,7 @@ theorem still_sum (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {Γ 
       rw [hp] at hr
       obtain ⟨-, qv, e, h1, -⟩ := hr
       cases e
-      exact ⟨rfl, kg, x, s, al, rfl, rfl, q', hp, h1⟩
+      exact ⟨rfl, kg, x, s, al, rfl, rfl, fun k c e => by subst e; cases evalRv_const_inv hg; rfl, q', hp, h1⟩
 
 /-- The facts of a pointer that stay where it is stored in the object at the position
 `k` (`Fact.keep`). -/
@@ -3288,7 +3573,7 @@ theorem mvMove_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       rw [e1, e2]
       refine OkM.bind (still_sum hpos hg.vars hV (mvStill_ok hpos hptr Γ _ hV hg.vars hg.mvs)
         (evalRv_ptrVar_eq hptr h1 hcell h7 q te) F) ?_
-      rintro _ _ ⟨e3, kx, x, s', al', rfl, hU', qv, hadd, hq⟩
+      rintro _ _ ⟨e3, kx, x, s', al', rfl, hU', hxc, qv, hadd, hq⟩
       rw [e3]
       rw [hU] at hU'; cases hU'
       have hld : loadPtr ctx te px m = .ok (qp, m) := by
@@ -3310,18 +3595,38 @@ theorem mvMove_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       have hpt2 : PtOK ctx.dm ctx.tenv Θ N m2 (env ++ ctx.globals) k te q.const s qv gs := by
         have := hpt.keep (c' := q.const) hg.vars hu hle h2 h4.prov g10 (by rw [hVq]; exact id)
         rwa [hVU] at this
-      obtain ⟨hv2, hm2, -⟩ := hg.vars.move hg.mvs hf hk hl (by rw [hfs]; rfl) h1 h4.prov hcell2 hP2 hu hpt2
+      have hst0 : ∀ {j : Nat} {U : CType} {c : Bool} {s : Nat} {q : Pointer} {fs : List Fact},
+          (∀ f ∈ fs, FactOK ctx.dm ctx.tenv Θ N m (env ++ ctx.globals) j U c s q f) →
+          ∀ g ∈ fs.filter (fun f => !f.uses k), FactOK ctx.dm ctx.tenv Θ N m2 (env ++ ctx.globals) j U c s q g :=
+        fun h => unrel_ok hg.vars hu hle h2 h4.prov h
+      obtain ⟨hv2, hm2, -⟩ := hg.vars.move hg.mvs (h := Var.slid k te q.const fs g) hf hk hl (by rw [hfs]; rfl) h1 h4.prov
+        hcell2 hP2 hu (fun j v qu U' s' q' hs hva ⟨al', hU'⟩ hhs f' hf' => by
+          unfold Var.slid at hf'
+          split at hf'
+          · rename_i cc q'' U'' hva'
+            rw [hva] at hva'; cases hva'
+            split at hf'
+            · rename_i hcond
+              obtain ⟨rfl, hro, hpass⟩ := hcond
+              rw [hU] at hU'; cases hU'
+              obtain ⟨f0, hf0, hsh⟩ := List.mem_filterMap.1 hf'
+              refine FactOK.shift hptr hg.vars hu hle h2 h4.prov (hhs f0 hf0) h7 hP2 (x := cc) ?_ ?_ hsh
+              · have := ptrAdd_at hadd
+                rwa [hxc _ _ rfl] at this
+              · exact (passes_ok hpass h8.facts).mono_ro fun e => hro.resolve_left fun e' => by rw [e] at e'; cases e'
+            · exact hst0 hhs f' hf'
+          · exact hst0 hhs f' hf') hpt2
       have hfr : Frame ctx.dm ctx.tenv Θ N m m2 := by
         obtain ⟨a, ha, -, hkd⟩ := h4.alloc
         refine hu.frameMv hle (isMvp_isMv hmvp) (fun _ q1 hq1 => ⟨qv, hP2, ?_⟩) ⟨a, ha, hkd⟩
         cases HoldsP.unique hptr hq1 h7
         exact g9
       refine OkM.act (OkA.of_eq hval ⟨hg.frame hfr hv2 hm2, hfr, _, rfl, ?_⟩)
-      have hso : SameObj Γ (((Γ.unrel k).setMv p fun _ => gs).assign p) :=
-        ((SameObj.mapMv _ _).trans (.setMv _ _ _)).trans (.assign _ _)
-      have hfd : ∃ w2, (((Γ.unrel k).setMv p fun _ => gs).assign p).find p = some w2 ∧ w2.agg = w.agg ∧ w2.gty = w.gty := by
-        have hk2 : (((Γ.unrel k).setMv p fun _ => gs).assign p).pos p = some k := (hso.1 p).trans hk
-        obtain ⟨w2, h9⟩ : ∃ w2, (((Γ.unrel k).setMv p fun _ => gs).assign p).find p = some w2 := Scope.pos_find' hk2
+      have hso : SameObj Γ (((Γ.slide k te q.const fs g).setMv p fun _ => gs).assign p) :=
+        ((SameObj.mapV _ _).trans (.setMv _ _ _)).trans (.assign _ _)
+      have hfd : ∃ w2, (((Γ.slide k te q.const fs g).setMv p fun _ => gs).assign p).find p = some w2 ∧ w2.agg = w.agg ∧ w2.gty = w.gty := by
+        have hk2 : (((Γ.slide k te q.const fs g).setMv p fun _ => gs).assign p).pos p = some k := (hso.1 p).trans hk
+        obtain ⟨w2, h9⟩ : ∃ w2, (((Γ.slide k te q.const fs g).setMv p fun _ => gs).assign p).find p = some w2 := Scope.pos_find' hk2
         obtain ⟨w3, h10, h11, h12⟩ := hso.2 p w2 h9
         rw [hf] at h10; cases h10
         exact ⟨w2, h9, h11, h12⟩
@@ -3436,7 +3741,7 @@ theorem mvElem_ok (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m m0 : Mem} {Γ
       cases f with
       | arr r k b e => exact absurd rfl (hna r k b e)
       | base x k c b e => exact absurd rfl (hnb x k c b e)
-      | upto x k e =>
+      | upto x k e z =>
         obtain ⟨p, id, qx, i, -, -, -, -, -, h6, h7, -⟩ := hff
         simp only [Fact.ahead] at hah
         exact key h7 (by omega)
@@ -3562,12 +3867,230 @@ theorem mvCmp_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
   · exact rel (by assumption) (by assumption) h
   · cases h
 
+theorem Fact.exact_ok {f : Fact} {r : Place} {k i : Nat} (h : f.exact = some (r, k, i)) :
+    ∃ U n e, f = .arr r k i e ∧ r.sub = .array U n ∧ i + e = n := by
+  unfold Fact.exact at h
+  split at h
+  · split at h
+    · rename_i U n hs
+      split at h <;> cases h
+      rename_i he
+      exact ⟨U, n, _, rfl, hs, he⟩
+    · cases h
+  · cases h
+
+theorem cmpBool_scale {op : DataModel.CmpOp} {c i j s : Nat} (hs : 0 < s) :
+    DataModel.cmpBool op ((c + i * s : Nat) : Int) ((c + j * s : Nat) : Int) = DataModel.cmpBool op i j := by
+  have lt : ∀ {i j : Nat}, i * s < j * s ↔ i < j := fun {i j} => Nat.mul_lt_mul_right hs
+  have h1 := @lt i j
+  have h2 := @lt j i
+  cases op <;> simp only [DataModel.cmpBool, decide_eq_decide] <;> omega
+
+/-- A comparison of two pointers whose places in an array the check knows (`mvKnow`) has the
+value it gives (§6.5.8p5, §6.5.9p6). -/
+theorem known_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ : Scope}
+    {c : Expr} {d : Bool} (hg : Good ctx funs Θ N m Γ env)
+    (h : Γ.known ctx.dm ctx.tenv c = some d) (fuel : Nat) :
+    OkM (evalRv ctx env fuel c m) (fun v m' => v = .int .int (if d = true then 1 else 0) ∧ m' = m) := by
+  unfold Scope.known at h
+  split at h
+  case h_2 => cases h
+  rename_i op a b
+  unfold mvKnow at h
+  split at h
+  case h_2 => cases h
+  rename_i A B hA hB
+  obtain ⟨f, hf, h1⟩ := List.exists_of_findSome?_eq_some h
+  obtain ⟨g, hgm, h2⟩ := List.exists_of_findSome?_eq_some h1
+  clear h h1
+  split at h2
+  case h_2 => cases h2
+  rename_i r k i r' k' j hfe hge
+  split at h2 <;> cases h2
+  rename_i hrk
+  obtain ⟨rfl, rfl⟩ := hrk
+  obtain ⟨U1, n, e, rfl, hsub, hin⟩ := Fact.exact_ok hfe
+  obtain ⟨U2, n', e', rfl, hsub', hin'⟩ := Fact.exact_ok hge
+  rw [hsub] at hsub'
+  cases hsub'
+  cases fuel with
+  | zero => exact OkM.fuel
+  | succ F =>
+    show OkM ((evalRv ctx env F a >>= fun v1 => act (asPtr v1) >>= fun p =>
+      evalRv ctx env F b >>= fun v2 => act (ptrCmpVal op p v2)) m) _
+    refine OkM.bind (mvStill_ok hpos hptr Γ _ hA hg.vars hg.mvs F) ?_
+    rintro _ _ ⟨e1, p, rfl, hp, -⟩
+    rw [e1]
+    refine OkM.eq_abind (asPtr_ptr p _) ?_
+    refine OkM.bind (mvStill_ok hpos hptr Γ _ hB hg.vars hg.mvs F) ?_
+    rintro _ _ ⟨e2, q, rfl, hq, hoq⟩
+    rw [e2]
+    have hr : Near m p q := sameArr_room hptr hg.vars hp hq hoq (by
+      unfold sameArr
+      rw [Bool.or_eq_true]
+      left
+      exact List.any_eq_true.2 ⟨_, hf, List.any_eq_true.2 ⟨_, hgm, by simp [Fact.sameArray]⟩⟩)
+    obtain ⟨s, hs⟩ := hp.pt
+    obtain ⟨s', hs'⟩ := hq.pt
+    obtain ⟨al, hU, h0, -, -⟩ := hs.size
+    obtain ⟨al', hU', -, -, -⟩ := hs'.size
+    obtain ⟨id, base, o, N1, i1, -, he, -, -, -, ho, hs1, -, rfl, hb, hn⟩ := hs.facts _ hf
+    obtain ⟨id', base', o', N2, i2, -, he', -, -, -, ho', hs2, -, rfl, hb', hn'⟩ := hs'.facts _ hgm
+    rw [he] at he'; cases he'
+    rw [ho] at ho'; cases ho'
+    rw [hsub] at hs1 hs2
+    simp only [CType.array.injEq] at hs1 hs2
+    obtain ⟨hu1, rfl⟩ := hs1
+    obtain ⟨hu2, rfl⟩ := hs2
+    rw [← hu1] at hU
+    rw [← hu2, hU] at hU'
+    cases hU'
+    obtain rfl : i1 = i := by omega
+    obtain rfl : i2 = j := by omega
+    refine OkM.act (OkA.of_eq (hr.ptrCmpVal op) ⟨?_, rfl⟩)
+    simp only [DataModel.cmp, cmpBool_scale h0]
+
 /-! ### Differences -/
 
 theorem inRange_mid {dm : DataModel} {k : IntKind} {a x b : Int} (ha : dm.inRange k a) (hb : dm.inRange k b)
     (h1 : a ≤ x) (h2 : x ≤ b) : dm.inRange k x := by
   unfold DataModel.inRange at *
   omega
+
+/-- A distance that is at most as large as a value of `ptrdiff_t` can say. -/
+theorem inRange_long {dm : DataModel} {x : Int} (h1 : -dm.maxValue .long ≤ x) (h2 : x ≤ dm.maxValue .long) :
+    dm.inRange .long x := by
+  simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, show dm.isSigned .long = true from rfl,
+    ↓reduceIte] at *
+  omega
+
+/-- An object of the profile that is not an integer object is small (`smallTy`). -/
+theorem smallTy_le {T : CType} {S A : Nat} (h : smallTy ctx.dm ctx.tenv T = true) (hi : ∀ k, T ≠ .int k)
+    (hS : sizeAlign ctx.dm ctx.tenv T = some (S, A)) : (S : Int) ≤ ctx.dm.maxValue .long := by
+  unfold smallTy at h
+  split at h
+  · rename_i k; exact absurd rfl (hi k)
+  · rw [hS] at h; simpa [small] using h
+
+/-- Elements that lie one after the other are in one object, which is small. -/
+theorem Fwd.small {m : Mem} {U : CType} {c : Bool} {s al : Nat} {q : Pointer} {K : Int}
+    (hU : sizeAlign ctx.dm ctx.tenv U = some (s, al)) (h : Fwd ctx.dm ctx.tenv Θ N m U c s q K)
+    (hs : (s : Int) ≤ ctx.dm.maxValue .long) {j : Nat} (hj : j = 0 ∨ (j : Int) ≤ K) :
+    ((j * s : Nat) : Int) ≤ ctx.dm.maxValue .long := by
+  cases j with
+  | zero => simp only [Nat.zero_mul]; omega
+  | succ j =>
+    obtain ⟨id0, b0, o0, -, e0, hs0, hh0⟩ := h 0 (by omega)
+    obtain ⟨id1, b1, o1, -, e1, hs1, hh1⟩ := h j (by omega)
+    simp only [Nat.zero_mul, Nat.add_zero] at e0
+    simp only [Pointer.mk.injEq] at e0 e1
+    obtain ⟨e2, e3⟩ := e0
+    obtain ⟨e4, e5⟩ := e1
+    rw [e2] at e4
+    cases e4
+    have hw := hh0.wf
+    obtain ⟨a, S, A, h1, h2, -, -, -, -, h3, -, -, -, ⟨-, hsm⟩, -⟩ := hh0
+    obtain ⟨a', S', A', h1', h2', -⟩ := hh1
+    rw [h1] at h1'; cases h1'
+    cases h2; cases h2'
+    obtain ⟨-, s0, a0, hU0, hle, -, -⟩ := hs1.bounds hw h3
+    rw [hU] at hU0; cases hU0
+    by_cases hi : ∃ k, Θ id0 = .int k
+    · obtain ⟨k, hi⟩ := hi
+      rw [hi] at hs0 hs1 h3
+      obtain ⟨rfl, -⟩ := hs0.int_inv rfl
+      obtain ⟨rfl, rfl⟩ := hs1.int_inv rfl
+      rw [hU] at h3; cases h3
+      have : j * s = 0 := by omega
+      rw [Nat.add_mul]; omega
+    · have := smallTy_le hsm (fun k e => hi ⟨k, e⟩) h3
+      have : (j + 1) * s = j * s + s := by rw [Nat.add_mul, Nat.one_mul]
+      omega
+
+/-- How far apart two pointers are that the check knows to be in one array (`sameArr`). -/
+theorem sameArr_dist (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {Γ : Scope} {env : Env}
+    (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) {eb : Expr} {A B : MV} {qa qb : Pointer}
+    (hA : MVOK ctx Θ N m Γ env A qa) (hB : MVOK ctx Θ N m Γ env B qb)
+    (hoB : OffOK ctx m Γ env eb B qb) (h : sameArr Γ eb A B = true) {s al : Nat}
+    (hU : sizeAlign ctx.dm ctx.tenv A.U = some (s, al)) (hUU : A.U = B.U) (hs1 : (s : Int) ≤ ctx.dm.maxValue .long) :
+    ∃ d : Int, (qb.addr : Int) = qa.addr + d * s ∧ -ctx.dm.maxValue .long ≤ d * s ∧ d * s ≤ ctx.dm.maxValue .long := by
+  obtain ⟨s0, hs⟩ := hA.pt
+  obtain ⟨s', hs'⟩ := hB.pt
+  obtain ⟨al0, hU0, h0, -, -⟩ := hs.size
+  obtain ⟨al', hU', -, -, -⟩ := hs'.size
+  rw [hU] at hU0; cases hU0
+  rw [← hUU, hU] at hU'; cases hU'
+  have two : ∀ {i i' M : Nat}, i ≤ M → i' ≤ M → ((M * s : Nat) : Int) ≤ ctx.dm.maxValue .long →
+      -ctx.dm.maxValue .long ≤ ((i' : Int) - i) * s ∧ ((i' : Int) - i) * s ≤ ctx.dm.maxValue .long := by
+    intro i i' M h1 h2 h3
+    have h4 : i * s ≤ M * s := Nat.mul_le_mul_right s h1
+    have h5 : i' * s ≤ M * s := Nat.mul_le_mul_right s h2
+    rw [Int.sub_mul, ← Int.natCast_mul, ← Int.natCast_mul]
+    omega
+  unfold sameArr at h
+  rw [Bool.or_eq_true] at h
+  rcases h with h | h
+  · simp only [List.any_eq_true, Bool.and_eq_true] at h
+    obtain ⟨f, hf, g, hg, hfg, hnn⟩ := h
+    have h1 := hs.facts f hf
+    have h2 := hs'.facts g hg
+    unfold Fact.sameArray at hfg
+    split at hfg
+    · rename_i r k b e r' k' b' e'
+      simp only [decide_eq_true_eq] at hfg
+      obtain ⟨rfl, rfl⟩ := hfg
+      obtain ⟨id, base, o, n, i, -, he, hty, hok, hne, ho, hsub, hS, rfl, hb, hn⟩ := h1
+      obtain ⟨id', base', o', n', i', -, he', -, -, -, ho', hsub', -, rfl, hb', hn'⟩ := h2
+      rw [he] at he'; cases he'
+      rw [ho] at ho'; cases ho'
+      rw [hsub] at hsub'
+      simp only [CType.array.injEq] at hsub'
+      obtain ⟨-, rfl⟩ := hsub'
+      obtain ⟨b0, ro, hh⟩ := hv.obj_at he (by rw [hty]; exact hok) (by rw [hty]; exact hne)
+      rw [hty] at hh
+      have hw := hh.wf
+      obtain ⟨a, S, A', -, -, -, -, -, -, hS', -, -, -, ⟨-, hsm⟩, -⟩ := hh
+      obtain ⟨hwa, s0, a0, hU0, hle0, -, -⟩ := hS.bounds hw hS'
+      have hn0 : 0 < n := by cases hwa with | arr _ _ h _ => exact h
+      rw [sizeAlign_array hU hn0] at hU0
+      cases hU0
+      have hsm := smallTy_le hsm (fun k e => hS.arr_ne_int k e) hS'
+      refine ⟨(i' : Int) - i, ?_, two (M := n) (by omega) (by omega) (by omega)⟩
+      rw [Int.sub_mul]
+      simp only [Int.natCast_add, Int.natCast_mul]
+      omega
+    · rename_i x k c b e x' k' c' b' e'
+      simp only [decide_eq_true_eq] at hfg
+      obtain ⟨rfl, rfl, rfl⟩ := hfg
+      obtain ⟨p, id, q0, i, h3, h4, ⟨qx, h5⟩, h6, rfl, hb, hn, hF, -⟩ := h1
+      obtain ⟨p', id', q0', i', h3', h4', ⟨qx', h5'⟩, h6', rfl, hb', hn', -, -⟩ := h2
+      obtain ⟨rfl, rfl⟩ := same_ptr hptr h3 h3' h4 h4' h6 h6'
+      refine ⟨(i' : Int) - i, ?_, two (M := max i i') (Nat.le_max_left _ _) (Nat.le_max_right _ _)
+        (hF.small hU hs1 (by omega))⟩
+      rw [Int.sub_mul]
+      simp only [Int.natCast_add, Int.natCast_mul]
+      omega
+    · cases hfg
+  · split at h
+    · rename_i y hoff
+      simp only [Bool.and_eq_true, List.any_eq_true] at h
+      obtain ⟨hnn, f, hf, h⟩ := h
+      split at h
+      · rename_i x k e
+        simp only [decide_eq_true_eq] at h
+        obtain ⟨rfl, hk⟩ := h
+        obtain ⟨p, id, qx, i, h3, h4, -, h6, hqx, he, hF, -⟩ := hs.facts _ hf
+        obtain ⟨k', w, px, id', q0, s0, al0, qy, h7, -, h8, h9, h10, -, -, rfl⟩ := hoB _ _ hoff
+        rw [hk] at h7
+        cases h7
+        obtain ⟨rfl, rfl⟩ := same_ptr hptr h3 h8 h4 h9 h6 h10
+        rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero]
+        rw [hqx]
+        have := two (i := 0) (i' := i) (M := i) (Nat.zero_le _) (Nat.le_refl _) (hF.small hU hs1 (.inr (Int.le_refl _)))
+        simp only [Int.natCast_zero, Int.sub_zero] at this
+        exact ⟨i, by simp only [Int.natCast_add, Int.natCast_mul], this⟩
+      · cases h
+    · cases h
 
 /-- The difference of two pointers that are known to be elements of one array, or one past
 its last (`mvDiff`, §6.5.6p9). -/
@@ -3579,107 +4102,61 @@ theorem mvDiff_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
   split at h
   case h_2 => cases h
   rename_i A B hA hB
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨hAU, h⟩ := h
-  obtain ⟨f, hf, h⟩ := List.any_eq_true.1 h
-  split at h
-  case h_2 => cases h
-  rename_i r k b0 e0
-  rw [Bool.and_eq_true] at h
-  obtain ⟨h, hz⟩ := h
-  obtain ⟨g, hgm, hfg⟩ := List.any_eq_true.1 h
-  split at hz
-  case h_2 => cases hz
-  rename_i z az hsz
-  simp only [decide_eq_true_eq] at hz
-  obtain ⟨b', e', rfl⟩ : ∃ b' e', g = .arr r k b' e' := by
-    cases g with
-    | arr r' k' b' e' =>
-      simp only [Fact.sameArray, decide_eq_true_eq] at hfg
-      obtain ⟨rfl, rfl⟩ := hfg
-      exact ⟨_, _, rfl⟩
-    | _ => simp [Fact.sameArray] at hfg
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hAU, hBU⟩, hsa⟩, hsm⟩ := h
+  split at hsm
+  case h_2 => cases hsm
+  rename_i s al hU
+  have hs1 : (s : Int) ≤ ctx.dm.maxValue .long := by simpa [small] using hsm
   cases fuel with
   | zero => exact OkM.fuel
   | succ F =>
     show OkM ((evalRv ctx env F a >>= fun v1 => act (asPtr v1) >>= fun p =>
       evalRv ctx env F b >>= fun v2 => act (ptrDiffVal ctx te p v2)) m) _
     refine OkM.bind (mvStill_ok hpos hptr Γ a hA hg.vars hg.mvs F) ?_
-    rintro _ _ ⟨e1, p, rfl, hp, -⟩
+    rintro _ _ ⟨e1, p, rfl, hp, hop⟩
     rw [e1]
     refine OkM.eq_abind (asPtr_ptr p _) ?_
     refine OkM.bind (mvStill_ok hpos hptr Γ b hB hg.vars hg.mvs F) ?_
     rintro _ _ ⟨e2, q, rfl, hq, hoq⟩
     rw [e2]
-    obtain ⟨s, hs⟩ := hp.pt
-    obtain ⟨s', hs'⟩ := hq.pt
-    obtain ⟨al, hU, h0, -, -⟩ := hs.size
-    obtain ⟨al', hU', -, -, -⟩ := hs'.size
-    have hsa : sameArr Γ b A B = true := by
-      unfold sameArr
-      rw [Bool.or_eq_true]
-      left
-      refine List.any_eq_true.2 ⟨_, hf, List.any_eq_true.2 ⟨_, hgm, ?_⟩⟩
-      simp [Fact.sameArray]
-    obtain ⟨id, base, o, n, i, -, he, hty, hok, hne, ho, hsub, hS, hp1, hb, hn⟩ := hs.facts _ hf
-    obtain ⟨id', base', o', n', i', -, he', -, -, -, ho', hsub', -, hq1, hb', hn'⟩ := hs'.facts _ hgm
-    rw [he] at he'; cases he'
-    rw [ho] at ho'; cases ho'
-    rw [hsub] at hsub'
-    simp only [CType.array.injEq] at hsub'
-    obtain ⟨hUU, rfl⟩ := hsub'
-    rw [← hUU, hU] at hU'
-    cases hU'
-    obtain ⟨hwa, -⟩ := hS.bounds (okType_wf _ _ hok) (okType_wf _ _ hok).size.choose_spec.choose_spec
-    have hn0 : 0 < n := by cases hwa with | arr _ _ h _ => exact h
-    rw [hsub, sizeAlign_array hU hn0] at hsz
-    cases hsz
-    have h3 : i * s ≤ n * s := Nat.mul_le_mul_right s (by omega)
-    have h4 : i' * s ≤ n * s := Nat.mul_le_mul_right s (by omega)
-    have h5 : s ≤ n * s := Nat.le_mul_of_pos_left s hn0
-    have hr1 : ctx.dm.inRange .long ((p.addr : Int) - q.addr) := inRange_mid hz.2 hz.1
-      (by rw [hp1, hq1]; simp only; omega) (by rw [hp1, hq1]; simp only; omega)
-    have hr2 : ctx.dm.inRange .long (s : Int) := inRange_mid hz.2 hz.1 (by omega) (by omega)
-    have hd : (p.addr : Int) - q.addr = ((i : Int) - i') * s := by
-      rw [hp1, hq1, Int.sub_mul]
-      simp only [Int.natCast_add, Int.natCast_mul]
-      omega
-    have hs1 : (s : Int) ≠ 0 := by omega
+    have h0 : 0 < s := by
+      obtain ⟨s', hs'⟩ := hp.pt
+      obtain ⟨al', hU', h0, -⟩ := hs'.size
+      rw [hAU, hU] at hU'; cases hU'; exact h0
+    -- they are elements of one array
+    obtain ⟨hnear, d, hd, hd1, hd2⟩ : Near m p q ∧ ∃ d : Int, (p.addr : Int) - q.addr = d * s ∧
+        -ctx.dm.maxValue .long ≤ d * s ∧ d * s ≤ ctx.dm.maxValue .long := by
+      rcases hsa with h | h
+      · obtain ⟨d, h1, h2, h3⟩ := sameArr_dist hptr hg.vars hp hq hoq h (by rw [hAU]; exact hU) (hAU.trans hBU.symm) hs1
+        refine ⟨sameArr_room hptr hg.vars hp hq hoq h, -d, ?_⟩
+        rw [Int.neg_mul]; omega
+      · obtain ⟨d, h1, h2, h3⟩ := sameArr_dist hptr hg.vars hq hp hop h (by rw [hBU]; exact hU) (hBU.trans hAU.symm) hs1
+        exact ⟨(sameArr_room hptr hg.vars hq hp hop h).symm, d, by omega, h2, h3⟩
+    have hr1 : ctx.dm.inRange .long ((p.addr : Int) - q.addr) := inRange_long (by omega) (by omega)
+    have hr2 : ctx.dm.inRange .long (s : Int) := inRange_long (by omega) hs1
+    have hs2 : (s : Int) ≠ 0 := by omega
     have hdm : ((p.addr : Int) - q.addr) % s = 0 := by rw [hd]; exact Int.mul_emod_left _ _
-    have hdv : ((p.addr : Int) - q.addr) / s = (i : Int) - i' := by rw [hd]; exact Int.mul_ediv_cancel _ hs1
-    have hi1 : (i : Int) ≤ i * s := by exact_mod_cast Nat.le_mul_of_pos_right i h0
-    have hr3 : ctx.dm.inRange .long ((i : Int) - i') := by
-      have a1 : i ≤ n * s := Nat.le_trans (Nat.le_mul_of_pos_right i h0) h3
-      have a2 : i' ≤ n * s := Nat.le_trans (Nat.le_mul_of_pos_right i' h0) h4
-      exact inRange_mid hz.2 hz.1 (by omega) (by omega)
-    obtain ⟨id2, a2, g2, g3⟩ := (sameArr_room hptr hg.vars hp hq hoq hsa).objectOf
-    have hdiff : m.ptrDiff p q s = .ok ((i : Int) - i') := by
+    have hdv : ((p.addr : Int) - q.addr) / s = d := by rw [hd]; exact Int.mul_ediv_cancel _ hs2
+    have hr3 : ctx.dm.inRange .long d := by
+      have key : ∀ x : Int, 0 ≤ x → x ≤ x * s := fun x hx => by
+        have := Int.mul_le_mul_of_nonneg_left (show (1 : Int) ≤ s by omega) hx
+        omega
+      by_cases hd0 : 0 ≤ d
+      · have := key d hd0
+        exact inRange_long (by omega) (by omega)
+      · have := key (-d) (by omega)
+        rw [Int.neg_mul] at this
+        exact inRange_long (by omega) (by omega)
+    obtain ⟨id2, a2, g2, g3⟩ := hnear.objectOf
+    have hdiff : m.ptrDiff p q s = .ok d := by
       have : s ≠ 0 := by omega
       simp [Mem.ptrDiff, g2, g3, bind, Except.bind, pure, Except.pure, this, hdm, hdv]
-    refine OkM.act (OkA.of_eq (a := .int .long ((i : Int) - i')) ?_ ⟨⟨_, rfl⟩, rfl⟩)
-    subst hAU
+    refine OkM.act (OkA.of_eq (a := .int .long d) ?_ ⟨⟨_, rfl⟩, rfl⟩)
     simp [ptrDiffVal, asPtr, sizeAlignOf, hU, hr1, hr2, hr3, hdiff, liftUB, bind, StateT.bind, Except.bind, get,
       getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
 /-! ### Assigning a pointer that moves -/
-
-/-- A fact that names no array says that there are elements from the pointer on. -/
-theorem FactOK.fwd {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s : Nat} {q : Pointer} {f : Fact}
-    (hf : (match f with
-      | .arr .. | .base .. => false
-      | _ => true) = true) (h : FactOK ctx.dm ctx.tenv Θ N m env j U c s q f) : Fwd ctx.dm ctx.tenv Θ N m U c s q f.ahead := by
-  cases f with
-  | arr r k b e => cases hf
-  | base x k c b e => cases hf
-  | upto x k e =>
-    obtain ⟨p, id, qx, i, -, -, -, -, -, h6, h7, -⟩ := h
-    exact h7.mono (by simp only [Fact.ahead]; omega)
-  | own e => exact h
-  | lin x k i t d e =>
-    obtain ⟨-, vn, vi, -, -, h3, h4⟩ := h
-    simp only [Fact.ahead]
-    intro i hi
-    exact h4 i (by omega)
 
 /-- An index that is checked against a count is one of the elements a fact says there are. -/
 theorem linOff_fwd (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m m' : Mem} {Γ : Scope}
@@ -3711,15 +4188,15 @@ theorem linOff_fwd (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m m' : Mem} 
 
 /-- `p + g` for a pointer that moves `p` (`mvFar`): the sum is `i` elements after the
 pointer `p` holds, `i` is at least the number `c`, and there are elements between the two. -/
-def FarOK (ctx : Ctx Stmt) (Θ : Typing) (N : Nat) (m : Mem) (Γ : Scope) (env : Env) (p : Ident) (c : Nat)
+def FarOK (ctx : Ctx Stmt) (Θ : Typing) (N : Nat) (m : Mem) (Γ : Scope) (env : Env) (p : Ident) (c : Nat × Bool)
     (qv : Pointer) : Prop :=
   ∃ qp kp px id w qx U s al i, Γ.pos p = some kp ∧ Γ.find p = some w ∧ w.agg = some (.pointer qx U) ∧
     w.mv.isSome = true ∧ env.reverse[kp]? = some (p, px) ∧ px.prov = .alloc id ∧ HoldsP ctx.dm m id qp ∧
-    sizeAlign ctx.dm ctx.tenv U = some (s, al) ∧ qv = ⟨qp.prov, qp.addr + i * s⟩ ∧ c ≤ i ∧
-    Fwd ctx.dm ctx.tenv Θ N m U qx.const s qp i ∧ qp ≠ Pointer.null
+    sizeAlign ctx.dm ctx.tenv U = some (s, al) ∧ qv = ⟨qp.prov, qp.addr + i * s⟩ ∧ c.1 ≤ i ∧
+    Fwd ctx.dm ctx.tenv Θ N m U qx.const s qp i ∧ (c.2 = true → qp ≠ Pointer.null)
 
 theorem mvFarAdd_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ : Scope}
-    (hg : Good ctx funs Θ N m Γ env) (e : Expr) : ∀ {p : Ident} {c : Nat}, mvFarAdd ctx.dm ctx.tenv Γ e = some (p, c) →
+    (hg : Good ctx funs Θ N m Γ env) (e : Expr) : ∀ {p : Ident} {c : Nat × Bool}, mvFarAdd ctx.dm ctx.tenv Γ e = some (p, c) →
       ∀ fuel, OkM (evalRv ctx env fuel e m) (fun v m' => m' = m ∧ ∃ qv, v = .ptr qv ∧
         FarOK ctx Θ N m Γ (env ++ ctx.globals) p c qv) := by
   have still : ∀ {e : Expr} {V : MV}, mvStill ctx.dm ctx.tenv Γ e = some V → StillOK ctx Θ N m Γ env e V :=
@@ -3731,7 +4208,7 @@ theorem mvFarAdd_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
         ∀ fuel, OkM (evalRv ctx env fuel g m) (fun v m' => m' = m ∧ ∃ k y K, v = .int k y ∧
           Fwd ctx.dm ctx.tenv Θ N m V.U V.q.const s q K ∧ (c : Int) ≤ y ∧ y ≤ K)) →
       ∀ fuel, OkM (evalRv ctx env fuel (.ptrAdd te e g) m) (fun v m' => m' = m ∧ ∃ qv, v = .ptr qv ∧
-        FarOK ctx Θ N m Γ (env ++ ctx.globals) p c qv) := by
+        FarOK ctx Θ N m Γ (env ++ ctx.globals) p (c, true) qv) := by
     intro te e g V p w c hV hsrc hf hex hnn hmv hl hte hgv fuel
     subst hte
     cases fuel with
@@ -3753,11 +4230,32 @@ theorem mvFarAdd_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
       obtain ⟨kp, w', px, id, q0, qx, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := hq.src p hsrc
       obtain rfl := g11 hex
       exact OkM.act (OkA.of_eq (hr.ptrAddVal hU ha k) ⟨rfl, _, rfl, qp, kp, px, id, w, V.q, V.U, s, al, i, g1, hf, hl, hmv,
-        g3, g4, g5, hU, Pointer.shift_nat _ _ _, by omega, hK.mono h2, hq.nn hnn⟩)
+        g3, g4, g5, hU, Pointer.shift_nat _ _ _, by dsimp only; omega, hK.mono h2, fun _ => hq.nn hnn⟩)
   intro p c h fuel
   unfold mvFarAdd at h
   split at h
-  case h_2 => cases h
+  case h_3 => cases h
+  · -- the pointer itself
+    rename_i q0 U0 p0
+    split at h
+    case h_2 => cases h
+    rename_i w V hf hV
+    split at h <;> cases h
+    rename_i hc
+    obtain ⟨hsrc, hmv, hall⟩ := hc
+    refine (OkM.and_ok (still hV fuel) fun v m' he => he).mono ?_
+    rintro v m' ⟨⟨rfl, qv, rfl, hq, -⟩, -⟩
+    obtain ⟨s, hpt⟩ := hq.pt
+    obtain ⟨al, hU, -, -, -⟩ := hpt.size
+    obtain ⟨kp, w', px, id, q1, qx, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11⟩ := hq.src _ hsrc
+    rw [hf] at g2; cases g2
+    have hex : V.ex = true := by
+      simp only [mvStill] at hV
+      repeat' split at hV
+      all_goals first | (cases hV; rfl) | (cases hV; done)
+    obtain rfl := g11 hex
+    exact ⟨rfl, qv, rfl, qv, kp, px, id, w, qx, V.U, s, al, 0, g1, hf, g7, hmv, g3, g4, g5, hU, by simp, Nat.le_refl _,
+      fun i hi => by omega, hq.nn⟩
   rename_i te e g
   split at h
   case h_2 => cases h
@@ -3811,7 +4309,7 @@ theorem mvFarAdd_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeo
       · cases h
 
 theorem mvFar_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ : Scope}
-    (hg : Good ctx funs Θ N m Γ env) {e : Expr} {p : Ident} {c : Nat} (h : mvFar ctx.dm ctx.tenv Γ e = some (p, c))
+    (hg : Good ctx funs Θ N m Γ env) {e : Expr} {p : Ident} {c : Nat × Bool} (h : mvFar ctx.dm ctx.tenv Γ e = some (p, c))
     (fuel : Nat) : OkM (evalRv ctx env fuel e m) (fun v m' => m' = m ∧ ∃ qv, v = .ptr qv ∧
         FarOK ctx Θ N m Γ (env ++ ctx.globals) p c qv) := by
   unfold mvFar at h
@@ -3857,7 +4355,7 @@ theorem FactOK.inObj {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s a
     have hf : 0 < e := of_decide_eq_true hf
     obtain ⟨p, id, q0, i, -, -, -, -, rfl, -, hn, hF, -⟩ := h
     exact key (hF.step i) (by omega)
-  | upto x k e =>
+  | upto x k e z =>
     simp only [decide_eq_true_eq] at hf
     exact key (FactOK.fwd rfl h) (by omega)
   | own e =>
@@ -3941,14 +4439,15 @@ theorem mvSet_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
   obtain ⟨m2, hst, hcell2, hP2, hu⟩ := assignVal_ptr (ctx := ctx) hptr q V.U hcell hpt.lt
   have hpt2 := hpt.keep (c' := q.const) hg1.vars hu hle h2 h4.prov (lives_ok hlv hq)
     (fun h => hro.resolve_left (by rw [h]; decide))
-  obtain ⟨hv2, hm2, -⟩ := hg1.vars.move hg1.mvs hf hk hl hmv h1 h4.prov hcell2 hP2 hu hpt2
+  obtain ⟨hv2, hm2, -⟩ := hg1.vars.move hg1.mvs (h := fun _ fs => fs.filter fun f => !f.uses k) hf hk hl hmv h1 h4.prov
+    hcell2 hP2 hu (fun j v qu U' s' q' hs _ _ hhs => unrel_ok hg1.vars hu hle h2 h4.prov hhs) hpt2
   obtain ⟨a, ha, -, hkd⟩ := h4.alloc
   have hfr2 : FrameS ctx.dm ctx.tenv Θ N m1 m2 := hu.frameSMv hle (by rw [hty']; rfl) ⟨a, ha, hkd⟩
   have hg2 := hg1.frameS hadr hfr2 hv2 hm2
   have hfr := hfr1.toS.trans hfr2
   refine OkM.act (OkA.of_eq hst ⟨?_, hfr⟩)
   split at h
-  · rename_i p c hfar
+  · rename_i p c z hfar
     split at h
     · rename_i hc
       cases h
@@ -3957,8 +4456,9 @@ theorem mvSet_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
       rw [he] at hF
       obtain ⟨rfl, qv', e, qp, kp, pp, idp, w', qx, U', s', al', i, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12⟩ := hF
       cases e
-      have hso : SameObj Δ0 (((Δ0.unrel k).setMv x fun _ => V.facts.filter (Fact.keep k)).assign x) :=
-        ((SameObj.mapMv _ _).trans (.setMv _ _ _)).trans (.assign _ _)
+      have hso : SameObj Δ0 (((Δ0.mapV fun _ fs => fs.filter fun f => !f.uses k).setMv x fun _ =>
+          V.facts.filter (Fact.keep k)).assign x) :=
+        ((SameObj.mapV _ _).trans (.setMv _ _ _)).trans (.assign _ _)
       refine hg2.facts (hg2.vars.setMv _ _) (hg2.mvs.setMv _ _ fun j fs U c' s1 q1 hj hp1 hH hent => ?_)
       rw [hso.1, hkp, g1] at hj; cases hj
       obtain ⟨⟨y, py⟩, idy, h5, h6, h7⟩ := hH

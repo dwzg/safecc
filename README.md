@@ -30,7 +30,8 @@ repository has:
   splices, preprocessing tokens), proved to produce the longest tokens of
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
-  tested against clang, not yet proved); phases 5 to 7, the tokens with
+  tested against gcc and clang; its macro replacement is proved to be that of
+  §6.10.3, `expandAll_sound`, the directives are not proved yet); phases 5 to 7, the tokens with
   the values and types of their constants (`safecc --tokens FILE`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 (`safecc --parse FILE`, `parse_sound`);
@@ -103,15 +104,15 @@ repository has:
   elements that are left, as in `sum(p + 1, n - 1)` and, for an array,
   `sum(a + 1, 3)` or `sum(&a[4], 0)`), and pointers that move through an array that
   the function names or through the elements of a counted parameter
-  (`for (p = a; p != a + n; p++)`, `while (n--) *d++ = *s++`, `f(p + i, n - i)`:
+  (`for (p = a; p != a + n; p++)`, `while (n--) *d++ = *s++`, `f(p + i, n - i)`, `return p - s`:
   a pointer may be one past the last element, C17 6.5.6p8, be compared by `<` and
   subtracted; reading through it there, or moving it further, ends the program
   with status 134), and the registers of the platform's devices
   (`*(volatile T *)ADDRESS` and the members of a structure there, with
   `--device`: the check knows each access goes to a register of a
-  device), and arrays of automatic storage duration that a `for` loop
-  fills before they are read (the check follows the loop iteration by
-  iteration), and `goto` (each label checked from what every jump to it
+  device), and arrays of automatic storage duration that a loop
+  fills before they are read, by an index or a pointer that moves (the check follows the
+  loop iteration by iteration), and `goto` (each label checked from what every jump to it
   brings), and unions whose members overlap only where they have integer
   objects of one size, and null pointers (compared with a null pointer,
   and checked where `*p` is applied), and pointers compared with each
