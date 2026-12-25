@@ -275,6 +275,7 @@ import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
 import safecc.Front.Moves
+import safecc.Front.Sizes
 import safecc.Front.Guard.Rel
 import safecc.Front.Guard.Value
 import safecc.Front.Guard.Sim

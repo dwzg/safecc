@@ -426,6 +426,15 @@ program (§6.4.2.1p1): the check of the pointers declared with `__counted_by`
 knows nothing of it. -/
 def movName : Ident := ".mv"
 
+/-- The name of a count that is the constant `n` (`FunDef.counts`): the parameter points to at
+least `n` elements, as `T a[static n]` says (§6.7.6.3p7) or as every call shows
+(`Front.Sizes`). No identifier of C starts with a dot. -/
+def szName (n : Nat) : Ident := ".sz." ++ toString n
+
+/-- The number of a count that is a constant (`szName`). -/
+def szOf (c : Ident) : Option Nat :=
+  if c.startsWith ".sz." then (c.drop 4).toNat? else none
+
 /-- What a scope says of an object besides its type, and what no path
 changes: whether the program may assign it, and what `__counted_by` says
 of it, and the value of a count where the check knows it, and whether it
@@ -1067,7 +1076,7 @@ function does not assign. A pointer to a function holds what the call
 gave it, which nothing reads but a call through it (`Var.fn`). -/
 def Var.count (cs : List (Ident × Ident)) (v : Var) : Var :=
   match v.agg with
-  | none => if cs.any (fun p => p.2 == v.name) then { v with fix := true, ro := true } else v
+  | none => if cs.any (fun p => p.2 == v.name) && (szOf v.name).isNone then { v with fix := true, ro := true } else v
   | some (.pointer _ U) =>
     if isFn U then { v with init := false, fn := true } else { v with cnt := cs.lookup v.name }
   | some _ => v
@@ -1114,7 +1123,7 @@ def countsOk (cs : List (Ident × Ident)) (ps : List Var) : Bool :=
     (match ps.find? (fun v => v.name == p.1) with
       | some v => isPtr v.ty && decide (v.cnt = some p.2)
       | none => false) &&
-    (match ps.find? (fun v => v.name == p.2) with
+    ((szOf p.2).isSome || match ps.find? (fun v => v.name == p.2) with
       | some w => w.hidden
       | none => false)
 
@@ -1154,6 +1163,7 @@ not greater than zero. -/
 def Bound.pass : Option Bound → Option Ident → Bool
   | some (.cnt c _), own => decide (own = some c)
   | some (.sub c _ d), own => decide (own = some c ∧ 0 ≤ d)
+  | some (.lit n), own => decide (n ≤ 0) || (own.bind szOf).any fun k : Nat => decide (n ≤ (k : Int))
   | nd, _ => Bound.zero nd
 
 /-- Whether a pointer declared with `__counted_by c` moved on by `K`
@@ -1386,6 +1396,9 @@ def Scope.fillAll (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (fs : Fills) : 
 /-- The bound of the argument of a call of `fd` with the arguments `args`
 for the parameter `c` of an integer type (`cbound`). -/
 def argBound (dm : DataModel) (fd : FunDef) (args : List Expr) (c : Ident) : Bound :=
+  match szOf c with
+  | some n => .lit n
+  | none =>
   match fd.params.findIdx? (fun r => r.1 == c) with
   | some j =>
     match fd.params[j]?, args[j]? with
@@ -1816,6 +1829,18 @@ def Scope.less (Γ : Scope) (ea eb : Expr) (a b : MV) : Scope :=
 
 /-! ### Which pointers move -/
 
+/-- Whether the index `g` is checked to be one of an element that the parameter `x` points to,
+which has a constant number of elements of the type `te` (`szOf`): in the scope `Γ`, in which the pointer
+is read, and in the scope `Δ` after the index (§6.5.2.1p2). -/
+def Scope.sized (dm : DataModel) (Γ Δ : Scope) (x : Ident) (te : CType) (g : Expr) : Bool :=
+  match guardBound dm g, Γ.find x, Δ.find x with
+  | some ub, some v0, some v =>
+    match v.cnt.bind szOf with
+    | some n => decide (v0.obj = some te ∧ isPtr v0.ty = true ∧ v0.out = false ∧ v0.mv = none ∧
+        v.obj = some te ∧ isPtr v.ty = true ∧ v.out = false ∧ ub < (n : Int))
+    | none => false
+  | _, _, _ => false
+
 mutual
 
 /-- Whether `p` holds of `e` or of an expression in it. -/
@@ -1918,9 +1943,11 @@ def Var.move (ms ns cs : List Ident) (kind : Ident → Option IntKind) (v : Var)
     if ms.contains v.name = true ∧ isFn U = false ∧ v.out = false ∧ v.fn = false then
       { v with
         cnt := some movName
-        mv := some (match v.cnt.bind fun c => (kind c).map fun k => (c, k) with
-          | some (c, k) => [.lin c 0 none k 0 0]
-          | none => []) }
+        mv := some (match v.cnt.bind szOf with
+          | some n => [.own n]
+          | none => match v.cnt.bind fun c => (kind c).map fun k => (c, k) with
+            | some (c, k) => [.lin c 0 none k 0 0]
+            | none => []) }
     else v
   | none =>
     if ns.contains v.name = true ∧ v.ro = false ∨ cs.contains v.name = true ∧ v.frozen = true then
@@ -1951,7 +1978,7 @@ def moveParams (cs : List (Ident × Ident)) (s : Stmt) (ps : List Var) : List Va
   let star (x : Ident) : Bool := stmtAny (fun e => match e with
     | .deref e => ptrVar e == some x
     | _ => false) s
-  let seed := cs.filterMap fun p => if set p.2 || star p.1 then some p.1 else none
+  let seed := cs.filterMap fun p => if (szOf p.2).isNone && (set p.2 || star p.1) then some p.1 else none
   let put (x : Ident) : Bool := stmtAny (fun e => match e with
     | .assign _ (.var y) _ | .ptrAssignAdd _ _ (.var y) _ => y == x
     | _ => false) s
@@ -1970,6 +1997,7 @@ def Scope.placeLin (Γ : Scope) : Scope :=
       match Γ.find n, Γ.pos n with
       | some w, some k => if w.hidden = true ∧ w.kind = t ∧ t ≠ .bool then some (.lin n k none t 0 0) else none
       | _, _ => none
+    | .own e => some (.own e)
     | _ => none
 
 /-- The fact `g` with 0 for a number of elements that is less than the one `f` has:
@@ -2068,6 +2096,10 @@ def mvStill (Γ : Scope) : Expr → Option MV
         match w.mv, w.cnt with
         | some fs, _ => some ⟨q, U, fs, fs.any Fact.notNull, some x, true⟩
         | none, some c =>
+          match szOf c with
+          | some n => if okType dm tenv depth U = true then
+              some ⟨q, U, [.base x k c 0 n], decide (0 < n), some x, true⟩ else none
+          | none =>
           match Γ.find c, Γ.pos c with
           | some wc, some kc =>
             if Γ.boundOk (.cnt c wc.kind) = true ∧ wc.kind ≠ .bool ∧ okType dm tenv depth U = true then
@@ -2451,7 +2483,7 @@ end
 side effects is evaluated: it holds a value, and it is the only object of its name, and
 no pointer is counted by that name. -/
 def Var.stills (Γ : Scope) (v : Var) : Bool :=
-  v.hidden && !v.ro && v.init && v.val.isNone && v.adr.isNone && v.name != movName &&
+  v.hidden && !v.ro && v.init && v.val.isNone && v.adr.isNone && v.name != movName && (szOf v.name).isNone &&
     (Γ.filter fun w => w.name == v.name).length == 1 &&
     Γ.all fun w => w.cnt != some v.name && w.facts.all fun f => match f with
       | .base _ _ c _ _ => c != v.name
@@ -3119,6 +3151,9 @@ def chkLv (Γ : Scope) : Expr → Except String (Place × Scope)
     | .ok r => .ok r
     | .error _ => do
     let ri ← chkRv Γ g
+    -- a parameter with a constant number of elements (`szOf`)
+    if Scope.sized dm Γ ri.2 x te g = true then
+      .ok ({ root := x, ty := te, sub := te, off := some 0 }, ri.2) else
     -- the pointer is read before the index is evaluated (§6.5.2.1p2)
     match cguard dm g, Γ.find x, ri.2.find x with
     | some (c, kc, true), some v0, some v =>

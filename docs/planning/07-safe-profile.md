@@ -14,7 +14,8 @@ stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
-Stage 38, pointers in objects, is a design, and stage 39 compares ways to find counts.
+Stage 38, pointers in objects, is a design, and stage 39 finds the constant numbers of elements that
+calls pass.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -2075,7 +2076,7 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 2. automatic structures with pointers, pointers to pointers, static parameters (`avl`, `bank`, `2/19_pid_motor`);
 3. pointers to functions in constant tables (`vending`).
 
-## Counts for pointer parameters (stage 39, before the design)
+## Counts for pointer parameters (stage 39)
 
 Three ways to know how many elements a parameter without `__counted_by` points to.
 From here on the 80 programs of `tests/Heldout` and `tests/Heldout2` guide the work on the
@@ -2151,6 +2152,84 @@ the real programs would not have; so they may come in too. No program of the pro
 idea than guesses, for the reason that makes them good: the size comes from the one who knows it. But 242 of the 292 sizes that they would carry are constants,
 and those need no parameter, no second memory and no new simulation. (a) is worth its 4000 lines only for the other 50 parameters, and should wait until
 they stand in the way of programs. (b) should not be built for its own sake: at most a hint of `--profile` for the parameters that (c) leaves.
+
+### Step 1: constant sizes from the callers
+
+    static int sum(const int *p) { ... p[i] ... }       static int at(const int a[static 4], int i);
+    int a[6]; ... sum(a) ... sum(b.v)
+
+**The count.** A parameter with a constant number of elements is one with a count whose name is a number,
+`(p, ".sz.6")` in `FunDef.counts` (`szName`, `szOf`; no identifier of C starts with a dot). In the ghost
+state the count of a name was the value of the parameter of that name; for these names it is the
+number (`Typing.cnt`). So the rules and the proof of stage 11 hold for them, with these additions: an index
+is checked against the constant as that of an array is (`Scope.sized`), also where it has a side effect,
+`p[k++]`; `p` starts with the fact `base p N` (stage 35), or, if the function moves it, with `own N`; and an
+argument has to have `N` elements, as for a constant count before (`Bound.lit`).
+
+**The search** (`Front.Sizes.find`) runs if the program is not in the profile without it. For each parameter that is indexed or
+moved, or goes to one that is, it takes the numbers that the calls show: the length of an array, of a
+row or of a member, less a constant offset; 1 for the address of one object; that of a parameter that the
+caller passes on. **It only proposes.** The numbers go into the program, and `Safe.check` asks for the elements at every
+call, as for a declared count. If the search were wrong, the program would be rejected.
+
+**Recursion.** A call in which a function passes on its own parameter unchanged says nothing in the search, so a
+parameter that only such calls reach has no number. In the check, each call is checked with what the *caller's* parameter is known to
+have; the proof is by induction on the calls that are running, and starts with one from outside. Where a
+recursion passes `p + 1`, no constant holds and there is none.
+
+**Functions whose address is taken are left alone**, whatever the others of their type do: a call through a pointer
+passes no number, and `chkFnArg` rejects the address of a function with a count. With `static`
+such a function is therefore outside.
+
+**Different constants.** If the calls show different numbers, all of them have the elements up to the smallest, `n`. That is used for
+constant indices below `n`, which need no check, and for passing the parameter on. **It is not used for an index that varies**: a check against the
+smallest would end a valid program that reads further in the call with the larger array, so
+the program is rejected instead (`reject/size_differs.c`). The same holds where the calls pass `a + 1`: `p[-1]` would have a meaning.
+
+**`static`** in the brackets is an annotation: the number is a condition on every call, also where the function does not
+read so far (`reject/size_static.c`). Its size is evaluated as that of an array at that place (`staticSizes`); one that
+cannot be is an error. As with `__counted_by`, an index that varies is checked against the number that is written, though C lets the array be larger.
+
+**Which checks are sure.** None is, so far, in the sense of stage 32, so a program that needs one is "checked". In
+the 80 programs the search finds 221 parameters, 150 with one number at all calls, and at **127** of these every call passes a whole object of one
+dimension, or such a parameter: there a check that fires means that the program reads outside the object, which has no meaning in the surface semantics either. To prove it, the
+simulation has to know at the check where the call pointed `p`, and that nothing has changed `p` since. It knows
+the types of the objects of a function, but not their values. That would be an invariant of its own, about 400 to 600 lines. No check is needed for a constant
+index.
+
+**The programs.** With step 1, `fft` is in the profile on both targets (status 124, as with gcc). 5 of 80 on RV64, 4 on RV32. The first reason
+of the others is that of the table of stage 38, but for these, which get further:
+
+| program | now outside because of |
+|---|---|
+| `hull` | subscript of `poly`, passed arrays of different sizes (`twice_area`) |
+| `life` | `pattern` moves over strings of different lengths (`stamp`) |
+| `lu` | address of an unassigned array passed (`lu_solve`) |
+| `2/16_hull_geometry` | object of type `struct {...}` with a pointer (`convex_hull`) |
+| `2/17_fft_spectrum` | address of an unassigned array passed (`find_peaks`) |
+| `2/23_calendar_dates` | address of an unassigned array passed (`expand`) |
+
+### Step 2: what a function has to fill
+
+The prototype above took every array as assigned, and so did not say how many programs a rule for functions that fill an array would bring. Reading
+the functions says it, and the answer is **one**:
+
+| program | what the function does |
+|---|---|
+| `lu` | assigns all of `x[0]` to `x[N-1]` in a loop up to the constant: following the loop suffices |
+| `2/17_fft_spectrum` | writes the peaks it finds and returns how many; the caller reads those |
+| `2/23_calendar_dates` | the same with dates |
+| `hull` | the same with points |
+| `2/32_bignum_rsa` | assigns `*q` and `*r` only if they are not null, `if (r) *r = rem;` |
+| `2/36_kalman_tracker`, `2/38_elevator_sim` | assign `*out` only if they succeed, and the caller tests what they return |
+
+So three idioms are asked for beside the loop: **the first `k` elements** are assigned, where `k` is what the function returns or an
+integer object, `out[n++] = v;` and `for (i = 0; i < n; i++) out[i]`; **assigned if not null**; and **assigned if the
+result is not 0**. The first is a relation between an array and an integer, like `lin` for pointers, with a check `i < k` where an
+element is read; and it is also what `raster` needs for its stack. The other two are flags on an out-parameter.
+
+Tests: `size_calls.c`, `size_static.c`, `recursive/size_down.c`, `trap/size_index.c`, `trap/size_negative.c`, `reject/size_*.c` in `tests/Run/safe`;
+functions without counts in `gen_safe_moves.py`.
 
 ## The proof
 
