@@ -21,14 +21,16 @@ the memory and the values.
   allocations: their base, size and liveness. The machine keeps these slots
   to ask the oracle, and so places every object exactly where the C
   semantics does. A later pass replaces the oracle by a stack pointer.
-* **One check.** Calls and returns do not check types, and accesses do not
+* **Two checks.** Calls and returns do not check types, and accesses do not
   check types or provenance. An access must lie inside a live allocation
   of an object, not of a function (`Mem.canAccess`, §6.2.4p2, §6.5.3.2p4,
   §6.2.5p1: a function is not an object), as every access of a program
   without undefined behaviour does: later passes keep data of their own in
   memory (return addresses, the bytes of structures) where the program
-  then cannot reach it. A program that does not fail in the
-  calling-convention language never fails these checks, and the
+  then cannot reach it. And its address must be a multiple of the alignment
+  of its type (`sizeAt`, §6.3.2.3p7, §6.5.3.2p4), so that the RISC-V machine
+  makes no misaligned access (`Rv.Config.aligned`). A program that does
+  not fail in the calling-convention language never fails these checks, and the
   simulation proof shows that the raw machine then computes the same
   results.
 -/
@@ -181,6 +183,13 @@ def sizeAlignOf (t : CType) : Act (Nat × Nat) :=
   | some p => pure p
   | none => stuck "raw: type has no size"
 
+/-- The size and the alignment of the type `t`, for an access at `a`, which
+must be a multiple of the alignment (§6.3.2.3p7, `Mem.check`). -/
+def sizeAt (t : CType) (a : Nat) : Act (Nat × Nat) :=
+  match safecc.C.sizeAlign ctx.dm ctx.tenv t with
+  | some p => if p.2 ≠ 0 ∧ a % p.2 ≠ 0 then stuck "raw: misaligned access" else pure p
+  | none => stuck "raw: type has no size"
+
 /-- Check that the `n` bytes at `a` may be accessed (`Mem.canAccess`). -/
 def access (a n : Nat) : Act Unit := do
   if (← get).canAccess a n then pure () else stuck "raw: access outside every object"
@@ -188,7 +197,7 @@ def access (a n : Nat) : Act Unit := do
 /-- Read a value of type `t` at `a` (lvalue conversion, §6.3.2.1p2;
 `Interp.loadVal`, then `Sel.ofValue`). -/
 def loadVal (t : CType) (a : Nat) : Act Val := do
-  let (s, _) ← sizeAlignOf ctx t
+  let (s, _) ← sizeAt ctx t a
   access a s
   let bs := (← get).read a s
   let n := safecc.C.Mem.leValue bs
@@ -201,7 +210,7 @@ def loadVal (t : CType) (a : Nat) : Act Val := do
 /-- Store the value in a register as type `t` at `a` (assignment,
 §6.5.16.1p2; `Sel.toValue`, then `Interp.storeVal`). -/
 def storeVal (t : CType) (a : Nat) (v : Val) : Act Unit := do
-  let (s, _) ← sizeAlignOf ctx t
+  let (s, _) ← sizeAt ctx t a
   let bs ← match t, v with
     | .int k, .int n =>
       pure (safecc.C.Mem.leBytes s
@@ -215,7 +224,7 @@ def storeVal (t : CType) (a : Nat) (v : Val) : Act Unit := do
 /-- A volatile read of kind `k` at `a` (§6.7.3p7, `Interp.volatileLoad`). An
 access inside a device region goes to the device. -/
 def volatileLoad (k : IntKind) (a : Nat) : Act Val := do
-  let (s, _) ← sizeAlignOf ctx (.int k)
+  let (s, _) ← sizeAt ctx (.int k) a
   let x : Int ← if inDevice ctx.platform a s then do
       let n := deviceBits ctx.platform (← get).events.reverse a s
       pure (if k = .bool then (n : Int) else ctx.dm.convert k n)
@@ -229,7 +238,7 @@ def volatileLoad (k : IntKind) (a : Nat) : Act Val := do
 /-- A volatile write of the value in a register, as kind `k`, at `a`
 (§6.7.3p7, `Interp.volatileStore`). -/
 def volatileStore (k : IntKind) (a : Nat) (v : Val) : Act Unit := do
-  let (s, _) ← sizeAlignOf ctx (.int k)
+  let (s, _) ← sizeAt ctx (.int k) a
   let x ← match v with
     | .int n => pure (ctx.dm.convert k (ctx.dm.convert k n))
     | _ => stuck "raw: volatile store of a non-word"

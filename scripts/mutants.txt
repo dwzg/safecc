@@ -200,7 +200,7 @@ mutant agg-copy-align
 kind backend
 what a structure is stored by double words whatever its alignment
 edit safecc/Compiler/Agg.lean
--    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (min (al t) slotAlign) nx
+-    if isComposite t then .copy (.mem a off) (place Z b) (sz t) (copyAlign (al t)) nx
 +    if isComposite t then .copy (.mem a off) (place Z b) (sz t) slotAlign nx
 
 mutant agg-buffer-size
@@ -355,6 +355,38 @@ edit safecc/Front/Fp/Helpers.lean
 -       (.return (some (.intConst .int 2)))
 +        (.var "inf"))) (.cmp .gt .ullong (.load (.int .ullong) (.var "b")) (.load (.int .ullong)
 +        (.var "inf"))))
++       (.return (some (.intConst .int 1)))
+
+mutant fp128-round-tie
+kind backend
+what a long double result halfway between two values is rounded up, not to even
+edit safecc/Front/Fp/Helpers.lean
+-        .ite (.logAnd (.load (.int .int) (.var "g")) (.logOr (.load (.int .int) (.var "st"))
+-            (.binop .band .ullong (.load (.int .ullong) (.var "ml")) (.cast (.int .int) (.int
+-            .ullong) (.intConst .int 1)))))
++        .ite (.logAnd (.load (.int .int) (.var "g")) (.logOr (.load (.int .int) (.var "st"))
++            (.intConst .int 1)))
+
+mutant fp128-add-sticky
+kind backend
+what long double addition drops the digits shifted out of the smaller operand
+edit safecc/Front/Fp/Helpers.lean
+-       (.expr (.assignOp .ullong .bor .ullong false (.var "nl") (.cast (.int .int) (.int .ullong)
+-           (.intConst .int 1))))
+-       (.skip)) <|
+-    .seq (.expr (.assignOp .int .sub .int false (.var "e") (.intConst .int 3))) <|
++       (.expr (.assignOp .ullong .bor .ullong false (.var "nl") (.cast (.int .int) (.int .ullong)
++           (.intConst .int 0))))
++       (.skip)) <|
++    .seq (.expr (.assignOp .int .sub .int false (.var "e") (.intConst .int 3))) <|
+
+mutant fp128-compare-nan
+kind backend
+what a comparison of long double with a NaN takes it for a greater number
+edit safecc/Front/Fp/Helpers.lean
+-        (.load (.int .ullong) (.var "bl")) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))))
+-       (.return (some (.intConst .int 2)))
++        (.load (.int .ullong) (.var "bl")) (.cast (.int .int) (.int .ullong) (.intConst .int 0)))))
 +       (.return (some (.intConst .int 1)))
 
 # ---------------------------------------------------------------------- spec

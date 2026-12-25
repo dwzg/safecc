@@ -204,6 +204,8 @@ theorem try_step_store {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : Nat)
   · cases hex
   split at hex
   · cases hex
+  split at hex
+  · cases hex
   simp only [Except.ok.injEq] at hex
   subst hex
   have := ExecOut.store hag hin (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes
@@ -282,7 +284,10 @@ theorem try_step_store_dev {cfg : safecc.Rv.Config} (hX : cfg.xlen = XLEN) (n : 
   rw [hrs1, hrs2] at hex'
   refine ⟨hex', ?_⟩
   simp only [safecc.Rv.exec, hX, safecc.Rv.romStore, safecc.Rv.vacantAccess, safecc.Rv.storeBytes, hdev,
-    Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hex
+    Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hex
+  split at hex
+  · cases hex
+  simp only [Except.ok.injEq] at hex
   subst hex
   have := ExecOut.store_dev hag hin (safecc.Rv.trunc XLEN (s.get rs1 + off)) o.bytes (s.get rs2)
   rw [ha, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, BitVec.toNat_setWidth, hin.regs rs2]

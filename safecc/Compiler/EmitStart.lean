@@ -180,6 +180,14 @@ section Correct
 
 open safecc.C (Mem Pointer Platform Placement)
 
+/-- The machine of linked code performs misaligned accesses, unless told
+otherwise (`Rv.Config.withAligned`). -/
+theorem startCfg_lax (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (is : List Instr)
+    (V : Nat → Bool) : (c.startCfg t ctx is V).withAligned false = c.startCfg t ctx is V := rfl
+
+theorem exitCfg_lax (t : safecc.Target) (ctx : Ctx Stk.Graph) (c : Linked) (is : List Instr)
+    (V : Nat → Bool) : (c.exitCfg t ctx is V).withAligned false = c.exitCfg t ctx is V := rfl
+
 /-- **Pass 10 with its start-up code**, on the machine that fetches its
 instructions from memory (`Rv.flts`). Under the hypotheses of
 `emit_correct`, let the start-up code `is` (`Emit.startOf`) end at `H`,
@@ -192,12 +200,13 @@ Then, if the source does not fail, neither does the machine; it reaches
 (§5.1.2.2.3) and trace, and otherwise produces the same trace prefixes. -/
 theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     {top B FB CB : Nat} {ctx : Ctx Stk.Graph} {m : Mem} {p : Pointer} {c : Linked}
-    {V : Nat → Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
+    {V : Nat → Bool} {τ : Bool} {H : Nat} {is : List Instr} (ht : t ∈ safecc.Target.all)
     (hl : Emit.linkProgram t prog top B CB pf H = .ok (ctx, m, p, c))
     (hbuf : top + B ≤ FB) (hfit : FB + 2 * pf.frameRoom < 2 ^ t.xlen)
     (hdev : ∀ d ∈ pf.devices, FB + 2 * pf.frameRoom ≤ d.1 ∨ d.1 + d.2 ≤ max 4096 pf.floor)
     (htb : FB + 2 * pf.frameRoom ≤ CB)
     (hram : ∀ a, max 4096 pf.floor ≤ a → a < FB + 2 * pf.frameRoom → V a = false)
+    (hal : τ = true → top % 16 = 0 ∧ FB % 16 = 0 ∧ pf.frameRoom % 16 = 0)
     (his : is = Emit.startOf t m top FB p.addr) (hlen : 4 * is.length ≤ H)
     (hval : ∀ i ∈ is, i.valid t.xlen = true)
     (hvac : ∀ a, H - 4 * is.length ≤ a → a < H → V a = true)
@@ -207,17 +216,17 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       Stk.initMem m (Placement.sp top m.slots)))
     {s : State} (hpc : s.pc = H - 4 * is.length) (hev : s.events = [])
     (hmem : ∀ a, V a = false → s.mem a = (Emit.initState m c top FB p.addr).mem a)
-    (hcode : Rv.Loaded (c.startCfg t ctx is V) s) :
+    (hcode : Rv.Loaded ((c.startCfg t ctx is V).withAligned τ) s) :
     let s0 : Stk.State × Raw.Mem := (.call safecc.C.mainType (.int p.addr)
       (((Raw.Regs.init.set Stk.sp (.int (Placement.sp top m.slots))).set Stk.gp
         (.int top)).set Stk.tp (.int FB)) [],
       Stk.initMem m (Placement.sp top m.slots))
-    (Rv.flts (c.startCfg t ctx is V)).Safe s ∧
-    (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.flts (c.startCfg t ctx is V)).Terminates s v tr) ∧
-    ((srcLts ctx).Diverges s0 ↔ (Rv.flts (c.startCfg t ctx is V)).Diverges s) ∧
-    (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.flts (c.startCfg t ctx is V)).Observes s tr) := by
+    (Rv.flts ((c.startCfg t ctx is V).withAligned τ)).Safe s ∧
+    (∀ v tr, (srcLts ctx).Terminates s0 v tr ↔ (Rv.flts ((c.startCfg t ctx is V).withAligned τ)).Terminates s v tr) ∧
+    ((srcLts ctx).Diverges s0 ↔ (Rv.flts ((c.startCfg t ctx is V).withAligned τ)).Diverges s) ∧
+    (∀ tr, (srcLts ctx).Observes s0 tr ↔ (Rv.flts ((c.startCfg t ctx is V).withAligned τ)).Observes s tr) := by
   intro s0
-  obtain ⟨hs, hte, hd, ho⟩ := emit_correct ht hl hbuf hfit hdev htb hram hsafe
+  obtain ⟨hs, hte, hd, ho⟩ := emit_correct ht hl hbuf hfit hdev htb hram hal hsafe
   obtain ⟨-, -, -, hlink, -, hH4, hHlt⟩ := linkProgram_ok hl
   have hH : c.halt = H := linkProgram_halt hl
   obtain ⟨hma, hmt, hmx, hmf⟩ := main_addr hl
@@ -229,12 +238,12 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
   have hsp : Placement.sp top m.slots ≤ top :=
     Nat.le_trans (StackProof.low_le_init _ _) (Nat.div_mul_le_self top 16)
   -- the machine with the start-up code
-  have hW : c.startCfg t ctx is V = Rv.withCode (cfgOf t ctx c V) (H - 4 * is.length) is := by
+  have hW : (c.startCfg t ctx is V).withAligned τ = Rv.withCode (cfgOf t ctx c ⟨V, τ⟩) (H - 4 * is.length) is := by
     unfold Linked.startCfg; rw [hH]; rfl
   rw [hW] at hcode ⊢
-  generalize hWd : Rv.withCode (cfgOf t ctx c V) (H - 4 * is.length) is = W at hcode ⊢
+  generalize hWd : Rv.withCode (cfgOf t ctx c ⟨V, τ⟩) (H - 4 * is.length) is = W at hcode ⊢
   have hnone : ∀ a, H - 4 * is.length ≤ a → a < H - 4 * is.length + 4 * is.length →
-      (cfgOf t ctx c V).code a = none ∧ (cfgOf t ctx c V).vacant a = true := by
+      (cfgOf t ctx c ⟨V, τ⟩).code a = none ∧ (cfgOf t ctx c ⟨V, τ⟩).vacant a = true := by
     intro a h1 h2
     refine ⟨?_, hvac a h1 (by omega)⟩
     show c.code a = none
@@ -246,7 +255,7 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
         unfold Linked.rom; rw [show a / 4 * 4 = a by omega, hc]; rfl
       have := (linkProgram_rom hl h4 hr).1
       omega
-  have hx : Rv.Extends (cfgOf t ctx c V) W := hWd ▸ Rv.withCode_extends hnone
+  have hx : Rv.Extends (cfgOf t ctx c ⟨V, τ⟩) W := hWd ▸ Rv.withCode_extends hnone
   have hI : Rv.Image W := hWd ▸ Rv.withCode_image (image_cfgOf ht hlink) (by omega) hval
   have hWx : W.xlen = t.xlen := by rw [← hWd]; rfl
   have hWh : W.halt = H := by rw [← hWd]; exact hH
@@ -257,21 +266,21 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     rw [← hWd]
     exact ⟨Rv.withCode_code _ _ _ j hj, hval _ (List.getElem_mem _)⟩
   -- the machine at `main`
-  have hfa : (Rv.lts (cfgOf t ctx c V)).final (Emit.initState m c top FB p.addr) = none := by
+  have hfa : (Rv.lts (cfgOf t ctx c ⟨V, τ⟩)).final (Emit.initState m c top FB p.addr) = none := by
     show (if p.addr = c.halt then _ else none) = none
     rw [hH]
     simp only [show p.addr ≠ H by omega, ↓reduceIte]
   have hp4 : p.addr % 4 = 0 := by
-    cases hst1 : Rv.step (cfgOf t ctx c V) (Emit.initState m c top FB p.addr) with
+    cases hst1 : Rv.step (cfgOf t ctx c ⟨V, τ⟩) (Emit.initState m c top FB p.addr) with
     | error f =>
-      have h' : (Rv.lts (cfgOf t ctx c V)).step (Emit.initState m c top FB p.addr) = .error f := hst1
-      exact absurd (show (Rv.lts (cfgOf t ctx c V)).run 1 (Emit.initState m c top FB p.addr) =
+      have h' : (Rv.lts (cfgOf t ctx c ⟨V, τ⟩)).step (Emit.initState m c top FB p.addr) = .error f := hst1
+      exact absurd (show (Rv.lts (cfgOf t ctx c ⟨V, τ⟩)).run 1 (Emit.initState m c top FB p.addr) =
         .error f by simp only [LTS.run, hfa, h']) (hs 1 f)
     | ok u =>
       unfold Rv.step at hst1
       cases hc : c.code p.addr with
       | none =>
-        rw [show (cfgOf t ctx c V).code (Emit.initState m c top FB p.addr).pc = c.code p.addr from rfl,
+        rw [show (cfgOf t ctx c ⟨V, τ⟩).code (Emit.initState m c top FB p.addr).pc = c.code p.addr from rfl,
           hc] at hst1
         cases hst1
       | some i => exact link_aligned hlink hc
@@ -280,7 +289,7 @@ theorem start_correct {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     (by rw [hWh, hWx, show Emit.startInstrs t.xlen (Placement.sp top m.slots) top FB p.addr = is
       from his.symm]; omega)
     (by rw [hWh]; omega) (by omega) (by omega) (by omega) (by rw [hWx]; omega) hp4
-  have heq : Rv.EqV (cfgOf t ctx c V) (Emit.initState m c top FB p.addr) s1 := by
+  have heq : Rv.EqV (cfgOf t ctx c ⟨V, τ⟩) (Emit.initState m c top FB p.addr) s1 := by
     refine ⟨hs1pc, fun r => ?_, by rw [hs1e, hev]; rfl, fun a ha => by rw [hs1m]; exact hmem a ha⟩
     rw [hs1g r, hWh, ← hH]
     rfl
@@ -338,7 +347,7 @@ theorem loaded_start {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
       unfold Linked.rom; rw [show a / 4 * 4 = a by omega, hc']; rfl
     obtain ⟨h1, h2⟩ := linkProgram_rom hl h4 hr
     have hmf := (main_addr hl).2.2.2
-    have hL : Rv.Loaded (cfgOf t ctx c V) (Emit.initState m c top FB p.addr) :=
+    have hL : Rv.Loaded (cfgOf t ctx c ⟨V, false⟩) (Emit.initState m c top FB p.addr) :=
       Rv.loaded_loadCode (fun _ _ hc => link_aligned hlink hc) rfl
     rw [← hL a i hc']
     unfold State.read
@@ -359,7 +368,7 @@ theorem startState_ok {t : safecc.Target} {prog : Stk.Program} {pf : Platform}
     Rv.Loaded (c.startCfg t ctx is V) (Emit.startState t ctx m c is top regs) := by
   obtain ⟨-, -, -, hlink, -, hH4, -⟩ := linkProgram_ok hl
   have hH : c.halt = H := linkProgram_halt hl
-  have hI : Rv.Image (Rv.withCode (cfgOf t ctx c V) (c.halt - 4 * is.length) is) :=
+  have hI : Rv.Image (Rv.withCode (cfgOf t ctx c ⟨V, false⟩) (c.halt - 4 * is.length) is) :=
     Rv.withCode_image (image_cfgOf ht hlink) (by omega) hval
   refine ⟨fun a ha => ?_, Rv.loaded_loadCode hI.aligned rfl⟩
   show Rv.loadCode (Rv.withCode (c.cfg t ctx) (c.halt - 4 * is.length) is).code _ a =

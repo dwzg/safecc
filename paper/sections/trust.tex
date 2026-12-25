@@ -100,11 +100,17 @@ script & Meta code, unverified. Each has planted faults that it must
   interpreter and by gcc's sanitizers; constraint violations must be
   rejected by safecc, gcc and clang. The passes are also run, one by
   one, against the interpreter.
-\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): two
-  generators, one for integers of mixed widths and one for assignments to
-  bit-fields, whose programs must agree with GCC or Clang in the interpreter and
-  as executables. The second was written after the fault of
-  \cref{sec:notfound}, which it finds in one program of eight.
+\item \emph{Random programs} (\lean{scripts/difftest-random.sh}): nine
+  generators, whose programs must agree with GCC or Clang in the interpreter and
+  as executables. Five take on one part of the language each: integers of mixed
+  widths, bit-fields, objects that only some paths assign, copies byte by byte,
+  and floating types. Three write programs of the safe profile, one of them
+  with undefined operations, which must end with status 134. The one for
+  bit-fields was written after the fault of \cref{sec:notfound}, which it finds
+  in one program of eight. The last one takes the floating-point operations
+  where rounding is hard: results halfway between two values or just beside,
+  subnormal numbers, NaNs. It computes the results itself, in exact rational
+  arithmetic, because the hosts differ in the format of \lean{long double}.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
@@ -238,6 +244,10 @@ too, so only a test that inspects the addresses sees them, and we had to
 extend it for one of the two. The tests caught \mutantsBackTested{}. The
 others, all caught by the proofs, change no executable of our test programs:
 they weaken a check whose input is right, or a case that does not arise.
+Three of the mutants are wrong roundings and comparisons of
+\lean{long double}. The random programs of that time computed only values
+that are exact in 53 bits, so no program noticed any of the three; the
+generator for hard roundings was written for them and finds all three.
 
 \paragraph{Mutants of the specification.} What no theorem can say is that
 the specification is the standard (\cref{sec:notfound}). So we also planted
@@ -381,6 +391,6 @@ reading of the statement against its intent did.
 \item No person outside the project has read the statements or the
   proofs.
 \item The audits are by the same agent, with a fresh context.
-\item The mutants cover the elaborator only; there are none for the back
-  end or the semantics.
+\item The mutants were chosen by the same agent that wrote the proofs and
+  the tests, so they show gaps where it looked for them.
 \end{itemize}

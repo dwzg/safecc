@@ -2,6 +2,7 @@
 import safecc.Rv.Exec
 import safecc.Rv.Timed
 import safecc.Rv.Exit
+import safecc.Rv.Strict
 
 /-!
 # The RISC-V machine model
@@ -74,6 +75,26 @@ def a0Of (r : Except Fault State) : Option Nat :=
 #guard a0Of (runOf 64 [.lui 5 1, .opimm .addi 6 0 (-2), .store .sh 5 6 8,
   .load .lbu 10 5 8, .load .lh 11 5 8, .op .add 10 10 11, .jalr 0 1 0]) =
   some ((0xfe + (2 ^ 64 - 2)) % 2 ^ 64)
+
+-- A load or store at an address that is no multiple of its width: performed
+-- by the plain machine, a fault of the strict one (`Config.aligned`).
+def strictErr (is : List Instr) : Option String :=
+  match run (cfgOf 64 is).strict 100 start with
+  | .error (.stuck e) => some e
+  | _ => none
+
+def storeAt (off : Int) : List Instr :=
+  [.opimm .addi 6 0 7, .store .sw 0 6 off, .load .lb 10 0 off, .jalr 0 1 0]
+def loadAt (o : LdOp) (off : Int) : List Instr := [.load o 10 0 off, .jalr 0 1 0]
+
+#guard a0Of (runOf 64 (storeAt 0x102)) = some 7
+#guard strictErr (storeAt 0x102) = some "rv: misaligned store"
+#guard strictErr (storeAt 0x104) = none
+#guard a0Of (runOf 64 (loadAt .ld 0x104)) = some 0
+#guard strictErr (loadAt .ld 0x104) = some "rv: misaligned load"
+#guard strictErr (loadAt .ld 0x108) = none
+#guard strictErr (loadAt .lhu 0x101) = some "rv: misaligned load"
+#guard strictErr (loadAt .lbu 0x101) = none
 
 -- Branches compare signed (`blt`) or unsigned (`bltu`).
 #guard a0Of (runOf 64 [.opimm .addi 5 0 (-1), .branch .blt 5 0 8, .opimm .addi 10 0 1,

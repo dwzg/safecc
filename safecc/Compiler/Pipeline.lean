@@ -637,7 +637,8 @@ theorem toRv_elf_exit_correct {t : safecc.Target} {prog : Program} {prog' : Sel.
       ∃ tr0, (cLTS ctx).Observes (.call mainType (.ptr p) [] [], m) tr0 ∧
         tr <+: deviceEvents pf tr0) := by
   obtain ⟨h1, hF⟩ := toCfgReg_correct ht h hsafe
-  exact Back.toRv_elf_exit_correct ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit hdev htb hram hf hlo
-    hV h1 hF hp hs
+  have := Back.toRv_elf_exit_correct (τ := false) ht hsup habi hstk hagg hfr hl hpf hfb hbuf hfit
+    hdev htb hram (fun h => by cases h) hf hlo hV h1 hF hp hs
+  rwa [EmitProof.exitCfg_lax] at this
 
 end safecc.Compiler.Pipeline
