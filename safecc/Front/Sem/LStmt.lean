@@ -575,7 +575,7 @@ def ldeclr1 (sz : Ast.Expr → Option Int) (st : String → Option (CompositeKin
   | .mk ptrs (.func (.paren (.mk (q :: qs) dd)) pps false) =>
     match lfnTy st td specs ptrs pps with
     | some ft =>
-      if (q :: qs).all pquOk then
+      if (q :: qs).all pquOk && !restrictFn ft (q :: qs) then
         let tc := ptrDecl (ft, {}) (q :: qs)
         (ldirect sz tc.1 dd).map fun (x, t) => (x, t, tc.2)
       else none

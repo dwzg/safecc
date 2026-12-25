@@ -77,6 +77,11 @@ structure GlobalObj where
   unit : Nat := 0
   /-- Whether the identifier has internal linkage (§6.2.2p3). -/
   internal : Bool := false
+  /-- The type that declarations in blocks give, of an array whose size the
+  declarations at file scope before them do not say: it is the type of the
+  identifier in those blocks only (§6.2.7p4), and has to be compatible with
+  that of the other declarations (§6.2.7p2). -/
+  inner : Option CType := none
   deriving Inhabited
 
 /-- A bit-field (§6.7.2.1p10) of declared integer kind `kind` and of

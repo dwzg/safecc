@@ -63,6 +63,53 @@ def structCore (kind : CompositeKind) : Option String → E String
     bindTag anonTag { isEnum := false, kind := kind, core := core }
     pure core
 
+/-- Whether the pointer declarators `ptrs` make a `restrict`-qualified pointer to
+the type `t` that is a function type (§6.7.3p2): the first of them does, as the
+others make pointers to pointers. -/
+def fnRestrict (t : CType) : List (List String) → Bool
+  | [] => false
+  | q :: _ => isFunc t && q.contains "restrict"
+
+/-- Whether `restrict` may qualify the type `t` (§6.7.3p2): a pointer to an
+object type, or an array, whose elements it then qualifies (§6.7.3p9). -/
+def restrictOk : CType → Bool
+  | .array t _ => restrictOk t
+  | .pointer _ t => !isFunc t
+  | _ => false
+
+/-- The type that a typedef name among the specifiers `ss` with `restrict` names
+is one that it may qualify (`restrictOk`); the parser rejects `restrict` with
+the other type specifiers. -/
+def checkRestrict : List Ast.Spec → E Unit
+  | [] => pure ()
+  | .typedefName x :: ss => do
+    match ← lookupId x with
+    | some (.typedef t) =>
+      if !restrictOk t.ty then
+        err s!"'restrict' on the type {t.ty}, not a pointer to an object type (C17 6.7.3p2)"
+    | _ => pure ()
+    checkRestrict ss
+  | _ :: ss => checkRestrict ss
+
+/-- The first of the names that is there again, or that `here` binds. -/
+def dupName (here : List (String × Binding)) : List String → Option String
+  | [] => none
+  | x :: xs => if xs.contains x || (here.lookup x).isSome then some x else dupName here xs
+
+/-- The names of the parameters `ps` of a function declarator, whose scope is the
+current one, are declared once there (§6.7p3, §6.2.1p4): no other parameter has
+the name, and no enumeration constant of a specifier in the list (§6.7.2.2p3). -/
+def checkParams (ps : List (Option String × QType)) : E Unit := do
+  match dupName ((← get).ids.headD []) (ps.filterMap (·.1)) with
+  | some x => err s!"'{x}' is declared twice in a parameter list (C17 6.7p3)"
+  | none => pure ()
+
+/-- The parameters that `p` elaborates, whose names are checked (`checkParams`). -/
+def checkedParams (p : E (List (Option String × QType))) : E (List (Option String × QType)) := do
+  let r ← p
+  checkParams r
+  return r
+
 mutual
 /-- The type declaration specifiers or a specifier-qualifier list give
 (§6.7, §6.7.2, §6.7.3). -/
@@ -92,7 +139,7 @@ def elabSpecs : Nat → List Ast.Spec → E SpecInfo
       | .qual k =>
         if k == "const" then const := true
         else if k == "volatile" then volatile := true
-        else if k == "restrict" then pure ()
+        else if k == "restrict" then checkRestrict ss
         else err "_Atomic is not supported"
       | .func k =>
         if k == "inline" then info := { info with isInline := true }
@@ -406,6 +453,8 @@ declarators from the outside in. -/
 def elabDeclarator : Nat → QType → Ast.Declarator → E DeclInfo
   | 0, _, _ => err "elaboration: out of fuel"
   | n + 1, base, .mk ptrs d => do
+    if fnRestrict base.ty ptrs then
+      err "'restrict' on a pointer to a function (C17 6.7.3p2)"
     let mut t := base
     for q in ptrs do
       if q.contains "_Atomic" then err "_Atomic is not supported"
@@ -450,7 +499,7 @@ def elabDirect : Nat → QType → Ast.DirectDecl → E DeclInfo
       -- §6.7.6.3p14: no information about the parameters
       let r ← elabDirect n { ty := noProto t.ty } d
       return if Parse.isJustName d then { r with params := some [] } else r
-    let params ← inScope (elabParams n ps)
+    let params ← inScope (checkedParams (elabParams n ps))
     let params := match params with
       | [(none, { ty := .void, const := false, volatile := false })] => []
       | ps => ps

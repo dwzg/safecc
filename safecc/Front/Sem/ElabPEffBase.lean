@@ -6153,7 +6153,7 @@ theorem castNum_ty {ld : Bool} {st : String → Option (CompositeKind × String)
         rcases List.mem_cons.1 (lookup_memP h2) with h | h
         · cases h; decide
         · exact castPrims_ty _ h
-    refine ⟨by simp [ltyName, lbaseP, lbase, primNames_specs h1, h3, ptrDecl], ?_⟩
+    refine ⟨by simp [ltyName, lbaseP, lbase, primNames_specs h1, h3, ptrDecl, restrictFn], ?_⟩
     simp only [primTy] at h3
     split at h3
     · cases h3; exact .inl ⟨_, rfl⟩
