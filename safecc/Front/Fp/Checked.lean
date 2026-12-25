@@ -465,14 +465,15 @@ theorem Traps.bind {α β : Type} {c : Nat → M α} {d : Nat → α → M β} {
 
 /-- A call traps where the body of the function does. -/
 theorem call_traps {F : Fns} (hF : FnsOk ctx F) (hd : DmOk ctx.dm) {fd : FunDef} {g : Ident}
-    (hl : Linked ctx g fd) (hpars : parsOk fd = true) (hty : (fd.params.all fun d => okTy d.2) = true)
+    (hl : Linked ctx g fd) (hpars : parsOk fd = true)
+    (hty : (fd.params.all fun d => okTy d.2) = true ∨ LdOk ctx)
     {m : Mem} (hm : Base ctx m) {args : List V} (ha : argsOk args (fd.params.map (·.2)))
     (hg : ∀ v ∈ args, v.good 0) (hb : ∀ env ρ fr m', EnvOk env ρ (binds 0 fd.params []) 0 →
       Rep ctx m fr ρ (cells fd.params args) m' → Traps (fun f => execStmt ctx env f fd.body none) m') :
     ∃ p, ctx.funPtrs.lookup g = some p ∧
       Traps (fun f => callFun ctx f fd.type (.ptr p) (args.map (conc []))) m := by
   obtain ⟨p, id, h1, h2, h3⟩ := hl.ptr
-  obtain ⟨hn, hs⟩ := parsOk_sized hF hd hpars (.inl hty)
+  obtain ⟨hn, hs⟩ := parsOk_sized hF hd hpars hty
   refine ⟨p, h1, Traps.succ (d := fun f => act (enterFun ctx fd.type (.ptr p) (args.map (conc []))) >>= fun r =>
     execStmt ctx r.2.1 f r.1.body none >>= fun out => act (leaveFun ctx r.1 r.2.2 out))
     (fun f => by rw [callFun]) ?_⟩
@@ -507,7 +508,7 @@ theorem chk_traps (hd : DmOk ctx.dm) (hl : Linked ctx "__safecc_fp_chk" Core.chk
     ∃ p, ctx.funPtrs.lookup "__safecc_fp_chk" = some p ∧
       Traps (fun f => callFun ctx f (.function (.int .int) [.int .int] false) (.ptr p) [.int .int 0]) m := by
   have hF : FnsOk ctx (.of [] []) := Fns.of_ok (by simp) (by simp)
-  refine call_traps hF hd (fd := Core.chk) hl (by decide) (by decide) hm (args := [.i32 0]) ⟨trivial, trivial⟩
+  refine call_traps hF hd (fd := Core.chk) hl (by decide) (.inl (by decide)) hm (args := [.i32 0]) ⟨trivial, trivial⟩
     (by simp [V.good, inI32]) fun env ρ fr m' hE hr => ?_
   refine block_traps (ret_traps ?_)
   refine Traps.succ (d := fun f => evalRv ctx env f (.intConst .int 1) >>= fun v1 => act (asIntOf .int v1) >>=
@@ -608,7 +609,7 @@ theorem ck_calls (hd : DmOk ctx.dm) {used : List String} (hl : ∀ fd ∈ needed
       (n := "f2ic") (w' := wrapS "f2i" .llong [.uint]) hu (h2 := fun hF => in32_ok hF) (h3 := fun hF h => f2i_ok hF h)
     obtain ⟨F, e1, e2, e3, e4, e5⟩ := of3 h1 h2 h3
     refine ⟨(f2ic_ok e2 e3 e4 e5).calls e1 hd (hl _ m1), fun m hm a p n ha hp hn hl' => ?_⟩
-    refine call_traps e1 hd (fd := Core.f2ic) (hl _ m1) (by decide) (by decide) hm
+    refine call_traps e1 hd (fd := Core.f2ic) (hl _ m1) (by decide) (.inl (by decide)) hm
       (args := [.u32 a, .u32 p, .u32 n]) ⟨trivial, trivial, trivial, trivial⟩
       (by simpa [V.good] using ⟨ha, hp, hn⟩) fun env ρ fr m' hE hr => ?_
     refine ck_traps hd (hl _ m2) e1 (S := ⟨[], cells Core.f2ic.params [.u32 a, .u32 p, .u32 n]⟩) hE hr ?_
@@ -622,7 +623,7 @@ theorem ck_calls (hd : DmOk ctx.dm) {used : List String} (hl : ∀ fd ∈ needed
       (n := "f2uc") (w' := wrapS "f2u" .ullong [.uint]) hu (h2 := fun hF => in32_ok hF) (h3 := fun hF h => f2u_ok hF h)
     obtain ⟨F, e1, e2, e3, e4, e5⟩ := of3 h1 h2 h3
     refine ⟨(f2uc_ok e2 e3 e4 e5).calls e1 hd (hl _ m1), fun m hm a p n ha hp hn hl' => ?_⟩
-    refine call_traps e1 hd (fd := Core.f2uc) (hl _ m1) (by decide) (by decide) hm
+    refine call_traps e1 hd (fd := Core.f2uc) (hl _ m1) (by decide) (.inl (by decide)) hm
       (args := [.u32 a, .u32 p, .u32 n]) ⟨trivial, trivial, trivial, trivial⟩
       (by simpa [V.good] using ⟨ha, hp, hn⟩) fun env ρ fr m' hE hr => ?_
     refine ck_traps hd (hl _ m2) e1 (S := ⟨[], cells Core.f2uc.params [.u32 a, .u32 p, .u32 n]⟩) hE hr ?_
@@ -636,7 +637,7 @@ theorem ck_calls (hd : DmOk ctx.dm) {used : List String} (hl : ∀ fd ∈ needed
       (n := "d2ic") (w' := wrapS "d2i" .llong [.ullong]) hu (h2 := fun hF => in64_ok hF) (h3 := fun hF h => d2i_ok hF h)
     obtain ⟨F, e1, e2, e3, e4, e5⟩ := of3 h1 h2 h3
     refine ⟨(d2ic_ok e2 e3 e4 e5).calls e1 hd (hl _ m1), fun m hm a p n ha hp hn hl' => ?_⟩
-    refine call_traps e1 hd (fd := Core.d2ic) (hl _ m1) (by decide) (by decide) hm
+    refine call_traps e1 hd (fd := Core.d2ic) (hl _ m1) (by decide) (.inl (by decide)) hm
       (args := [.u64 a, .u64 p, .u64 n]) ⟨trivial, trivial, trivial, trivial⟩
       (by simpa [V.good] using ⟨ha, hp, hn⟩) fun env ρ fr m' hE hr => ?_
     refine ck_traps hd (hl _ m2) e1 (S := ⟨[], cells Core.d2ic.params [.u64 a, .u64 p, .u64 n]⟩) hE hr ?_
@@ -650,7 +651,7 @@ theorem ck_calls (hd : DmOk ctx.dm) {used : List String} (hl : ∀ fd ∈ needed
       (n := "d2uc") (w' := wrapS "d2u" .ullong [.ullong]) hu (h2 := fun hF => in64_ok hF) (h3 := fun hF h => d2u_ok hF h)
     obtain ⟨F, e1, e2, e3, e4, e5⟩ := of3 h1 h2 h3
     refine ⟨(d2uc_ok e2 e3 e4 e5).calls e1 hd (hl _ m1), fun m hm a p n ha hp hn hl' => ?_⟩
-    refine call_traps e1 hd (fd := Core.d2uc) (hl _ m1) (by decide) (by decide) hm
+    refine call_traps e1 hd (fd := Core.d2uc) (hl _ m1) (by decide) (.inl (by decide)) hm
       (args := [.u64 a, .u64 p, .u64 n]) ⟨trivial, trivial, trivial, trivial⟩
       (by simpa [V.good] using ⟨ha, hp, hn⟩) fun env ρ fr m' hE hr => ?_
     refine ck_traps hd (hl _ m2) e1 (S := ⟨[], cells Core.d2uc.params [.u64 a, .u64 p, .u64 n]⟩) hE hr ?_
@@ -812,8 +813,8 @@ says, or traps**: `fp_checked` for the core program `p` that the elaborator
 gives for some translation units, for either target, in every memory in which
 its functions can be called (`Base`, as that of start-up is). -/
 theorem fp_program_checked {t : Target} (ht : t = .rv64 ∨ t = .rv32) {tus : List (String × Ast.TransUnit)}
-    {guard conv : Bool} {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard conv = .ok p)
-    (h0 : Elab.elabUnits t.dataModel tus guard conv = .ok (p0, used))
+    {guard : Bool} {p p0 : Program} {used : List String} (h : Elab.elabProgram t tus guard = .ok p)
+    (h0 : Elab.elabUnits t.dataModel tus guard = .ok (p0, used))
     (hn : (p.funs.map (·.name)).Nodup) {pf : Platform} {ctx : Ctx Stmt} {m0 : Mem} {mainPtr : Pointer}
     (hs : startProgram t p pf = .ok (ctx, m0, mainPtr)) {fk : FloatKind} (hfk : fk = .float ∨ fk = .double)
     {k : IntKind} (hu : ckName ctx.dm fk k ∈ used) {a : Nat} (ha : a < 2 ^ (Elab.Fp.format fk).width) :

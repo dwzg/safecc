@@ -160,6 +160,7 @@ theorem homs (h : Hom O O' μ) : ∀ fuel, Homs O O' μ ctx n0 fuel
       cases e <;> dsimp only <;> first
         | exact HR.lft _
         | exact HR.seq (ih.rv _ _) fun _ => HR.lft _
+        | exact HR.seq (ih.lv _ _) fun _ => HR.lft _
         | exact HR.fail
     · unfold rvF
       cases e <;> try dsimp only
@@ -389,6 +390,14 @@ theorem truthV_ok {v : Value} {b : Bool} (h : truthV v = some b) (m : Mem) : Int
   split at h
   · cases h; act_simp [Interp.truth]
   · cases h
+
+theorem memberOf_ok {ctx : Ctx Stmt} {p q : Pointer} {k : CompositeKind} {tag f : String}
+    (h : memberOf ctx p k tag f = some q) (m : Mem) : Interp.memberPtr ctx p k tag f m = .ok (q, m) := by
+  unfold memberOf at h
+  unfold Interp.memberPtr
+  cases hm : memberOffset? ctx.tenv k tag f with
+  | none => rw [hm] at h; cases h
+  | some r => rw [hm] at h; cases h; rfl
 
 theorem ptrOf_ok {v : Value} {p : Pointer} (h : ptrOf v = some p) (m : Mem) : Interp.asPtr v m = .ok (p, m) := by
   unfold ptrOf at h
@@ -735,6 +744,7 @@ theorem sounds : ∀ fuel, Sounds ctx n0 fuel
       cases e <;> dsimp only <;> first
         | exact SR.lft lookupVar_ok
         | exact SR.seq (ih.rv _ _) fun v _ => SR.lft fun p h m => ptrOf_ok h m
+        | exact SR.seq (ih.lv _ _) fun v _ => SR.lft fun p h m => memberOf_ok h m
         | exact SR.fail
     · unfold rvF Interp.evalRv
       cases e <;> try dsimp only

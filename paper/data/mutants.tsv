@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ e524db4	2026-12-25
+#@ 55c2c44	2026-12-25
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-

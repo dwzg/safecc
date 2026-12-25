@@ -15,7 +15,10 @@
 # conversion where it is undefined: they are compiled with a bound on their
 # memory (`--bounded`), and run in the interpreter on RV64. Where the sanitizers
 # report a program of gen_safe_traps.py, it must end with status 134, and the
-# surface semantics must find undefined behaviour too. Those of gen_floats.py
+# surface semantics must find undefined behaviour too. Those of gen_safe_moves.py
+# move pointers over arrays; a pointer that leaves its array is undefined where it is
+# formed, which no sanitizer reports, so the program for the host (`-DHOST`) says
+# itself where it is, with status 134. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host. Those of gen_decls.py have the
@@ -26,12 +29,18 @@
 # values or beside it, subnormal and infinite ones, NaNs. The generator computes
 # what is right, without a compiler, and each must return 0; a host whose `long
 # double` is not that of RISC-V, and that has no `_Float128`, leaves out the
-# checks of that type, and safecc makes them all the same.
+# checks of that type, and safecc makes them all the same. The texts of
+# gen_macros.py are for the preprocessor: `safecc -E` must give the
+# preprocessing tokens that the host compiler gives, and reject a text that it
+# rejects. Their #if expressions and groups have values the generator knows. The
+# white space that `#` keeps in a string is compared with gcc only: the standard
+# does not say how much is left around a replaced macro, and clang drops some.
 #
 #   scripts/difftest-random.sh [FROM [COUNT]]
 #
 # The seeds FROM to FROM + COUNT - 1 (0 and 40) of each generator, a quarter as
-# many of gen_floats.py and gen_rounding.py. The same
+# many of gen_floats.py and gen_rounding.py, and ten times as many of
+# gen_macros.py. The same
 # seeds give the same programs, so ci.sh runs the same ones each time; try
 # others by hand after a change of the elaborator or the back end. SAFECC is the
 # compiler to test, if not the one of this tree.
@@ -52,7 +61,7 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps paths bytes floats rounding decls; do
+for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats rounding decls; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
     ints|paths|bytes|rounding|decls) modes=(""); run64=("") run32=("") ;;
@@ -60,6 +69,7 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats rounding dec
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;
     safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
+    safe_moves) modes=(--bounded) run64=(--safe) run32=(--safe) ;;
   esac
   # gcc does not report an overflow in a value that a conversion then cuts off,
   # so clang is asked for these where it is there
@@ -77,7 +87,7 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats rounding dec
   for f in "$dir/$gen"/*.c; do
     seed="$gen $(basename "$f" .c)"
     # shellcheck disable=SC2086
-    "$hc" -std=c17 -w -funsigned-char -ffp-contract=off $san "$f" -o "$dir/host"
+    "$hc" -std=c17 -w -funsigned-char -ffp-contract=off -DHOST -I include $san "$f" -o "$dir/host"
     # what the shell says of a program that a sanitizer aborts goes there too
     set +e; { "$dir/host"; } 2>"$dir/err"; want=$?; set -e
     if [ "$gen" = rounding ] && [ "$want" -ne 0 ]; then
@@ -110,6 +120,8 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats rounding dec
         fi
       done
       if [ "$t" = rv32 ] && [ ${#run32[@]} -eq 0 ]; then continue; fi
+      # a count that is too large is no undefined behaviour of itself
+      if [ "$gen" = safe_moves ] && [ "$want" -eq 134 ]; then continue; fi
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
       if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
       if ! grep -q "outside the fragment" "$dir/err"; then
@@ -123,4 +135,34 @@ for gen in ints bits safe safe_floats safe_traps paths bytes floats rounding dec
     ran=$((ran + 1))
   done
 done
+mkdir "$dir/macros"
+python3 tests/Random/gen_macros.py $((10 * from)) $((10 * (from + count))) "$dir/macros"
+# the tokens of a text, one a line
+tokens() {
+  "$safecc" --lex "$1" >"$1.tokens"
+  if [ "$cc" = clang ] || "$cc" --version | grep -q clang; then
+    tr -d ' ' <"$1.tokens" >"$1.tokens.1"; mv "$1.tokens.1" "$1.tokens"
+  fi
+}
+macros=0; rejected=0
+for f in "$dir/macros"/*.c; do
+  seed="macros $(basename "$f" .c)"
+  set +e
+  "$safecc" -E "$f" >"$f.ours" 2>"$dir/err"; got=$?
+  "$cc" -E -P -std=c17 -undef -pedantic-errors "$f" >"$f.host" 2>"$dir/host.err"; want=$?
+  set -e
+  if [ $((got != 0)) -ne $((want != 0)) ]; then
+    echo "random  FAIL $seed: only one of safecc and $cc rejects it: $(cat "$dir/err" "$dir/host.err" | head -n 1)"
+    cp "$f" "${TMPDIR:-/tmp}/random-macros-$(basename "$f")"; exit 1
+  fi
+  if [ "$got" -ne 0 ]; then rejected=$((rejected + 1)); continue; fi
+  tokens "$f.ours"; tokens "$f.host"
+  if ! cmp -s "$f.ours.tokens" "$f.host.tokens" || grep -q WRONG "$f.ours"; then
+    echo "random  FAIL $seed: the preprocessing tokens are not those of $cc"
+    diff "$f.ours.tokens" "$f.host.tokens" | head -n 5 || true
+    cp "$f" "${TMPDIR:-/tmp}/random-macros-$(basename "$f")"; exit 1
+  fi
+  macros=$((macros + 1))
+done
+echo "random  ok   $macros texts preprocessed as $cc does, $rejected rejected by both"
 echo "random  ok   $ran programs agree with $cc in the interpreter, $surface runs in the surface semantics, and $elf executables"

@@ -982,21 +982,23 @@ def Bound.le (Θ : Typing) : Bound → Int → Prop
   | .lit n, K => K ≤ n
   | .cnt c _, K => K ≤ Θ.cnt c
   | .sub c _ d, K => K ≤ Θ.cnt c - d
+  | .diff c i _ none, K => K ≤ Θ.cnt c - Θ.cnt i
+  | .diff c i _ (some m), K => K ≤ (Θ.cnt c - Θ.cnt i) % (m : Int)
 
 /-- A bound by a count holds in a scope (`Scope.boundOk`) where the name
 is a count of that type. -/
 theorem boundOk_cnt {Γ : Scope} {c : Ident} {k : IntKind} (h : Γ.boundOk (.cnt c k) = true) :
-    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k := by
+    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k ∧ c ≠ movName := by
   simp only [Scope.boundOk] at h
   split at h
   · rename_i w hw
-    simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at h
-    exact ⟨w, hw, h.1.1, h.1.2, h.2⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none, bne_iff_ne] at h
+    exact ⟨w, hw, h.1.1.1, h.1.1.2, h.1.2, h.2⟩
   · cases h
 
 theorem boundOk_sub {Γ : Scope} {c : Ident} {k : IntKind} {d : Int}
     (h : Γ.boundOk (.sub c k d) = true) :
-    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k :=
+    ∃ w, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k ∧ c ≠ movName :=
   boundOk_cnt (k := k) (by simpa only [Scope.boundOk] using h)
 
 section
@@ -1258,6 +1260,48 @@ theorem cguard_inv (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {g : Expr} {c
           have := hN hrange
           omega
         · cases hg
+      · cases hg
+    · cases hg
+  · cases hg
+
+/-- A value checked against a count is the value that is checked. -/
+theorem cguard_inner {env : Env} {k k1 k2 kz : IntKind} {z : Int} {g t t' : Expr} {c : Ident}
+    {kc : IntKind} {strict : Bool}
+    (hg : cguard ctx.dm (.binop .sub k (.binop .add k1 (.binop .shl k2 g (.intConst kz z)) t) t') =
+      some (c, kc, strict)) {fuel : Nat} {m m' : Mem} {v : Value}
+    (h : evalRv ctx env fuel (.binop .sub k (.binop .add k1 (.binop .shl k2 g (.intConst kz z)) t) t') m =
+      .ok (v, m')) :
+    ∃ f y m1, evalRv ctx env f g m = .ok (.int k y, m1) ∧ v = .int k y ∧ 0 ≤ y := by
+  simp only [cguard] at hg
+  split at hg
+  · rename_i hcond
+    obtain ⟨rfl, rfl, hsg, rfl⟩ := hcond
+    split at hg
+    · rename_i r r' ht ht'
+      split at hg
+      · rename_i hrr
+        subst hrr
+        obtain ⟨⟨c0, kc0, cast⟩, st⟩ := r
+        cases hg
+        obtain ⟨f, a, m1, kb, b, r, rfl, h1, h2, hr, rfl⟩ := evalRv_binop_inv h
+        obtain ⟨f, a1, m2, kb1, b1, r1, rfl, h3, h4, hr1, ha⟩ := evalRv_binop_inv h1
+        obtain ⟨f, a2, m3, kb2, b2, r2, rfl, h5, h6, hr2, ha1⟩ := evalRv_binop_inv h3
+        cases ha
+        cases ha1
+        cases evalRv_const_inv h6
+        obtain ⟨rfl, pc1, V1, K1, hl1, hv1, hn1, -, e1⟩ := cntTop_inv ht hsg h4
+        obtain ⟨rfl, pc2, V2, K2, hl2, hv2, hn2, -, e2⟩ := cntTop_inv ht' hsg h2
+        cases e1
+        cases e2
+        cases hl1.symm.trans hl2
+        cases hv1.symm.trans hv2
+        cases hn1.symm.trans hn2
+        obtain ⟨rfl, hs0⟩ := arith_shl0_signed hsg hr2
+        obtain ⟨rfl, -⟩ := arith_add_signed hsg hr1
+        obtain ⟨rfl, -⟩ := arith_sub_signed hsg hr
+        refine ⟨_, _, _, h5, ?_, hs0⟩
+        congr 1
+        omega
       · cases hg
     · cases hg
   · cases hg
@@ -1575,11 +1619,22 @@ theorem gbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {env : Env}
     · rename_i c kc hcg
       obtain ⟨k, x, rfl, h0, hx⟩ := cguard_inv hpos hcg h
       refine .inr ⟨k, x, rfl, h0, fun {Γ} hv hok => ?_⟩
-      obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_cnt hok
+      obtain ⟨w, hw, hfz, hvn, rfl, -⟩ := boundOk_cnt hok
       obtain ⟨pc, hl, hld, hin⟩ := count_load hpos hv hw hfz hvn
       have := hx pc _ hl hld hin
       simpa [Bound.le] using this
     · exact .inl rfl
+
+theorem boundOk_diff {Γ : Scope} {c i : Ident} {k : IntKind} {m : Option Nat}
+    (h : Γ.boundOk (.diff c i k m) = true) :
+    ∃ w v, Γ.find c = some w ∧ w.frozen = true ∧ w.val = none ∧ w.kind = k ∧
+      Γ.find i = some v ∧ v.frozen = true ∧ v.val = none ∧ v.kind = k := by
+  simp only [Scope.boundOk] at h
+  split at h
+  · rename_i w v hw hv
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isNone_iff_eq_none] at h
+    exact ⟨w, v, hw, h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, hv, h.1.1.2, h.1.2, h.2⟩
+  · cases h
 
 /-- The bound of an argument for a count of the type `kp` (`cbound`)
 holds of the value the parameter gets: the argument converted to the
@@ -1610,15 +1665,51 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
       | lit ub => exact Int.le_trans hle hx
       | cnt c kc => exact Int.le_trans hle hx
       | sub c kc d => exact Int.le_trans hle hx
+      | diff c i kc m => cases m <;> exact Int.le_trans hle hx
   unfold cbound at hok ⊢
   split at hok
+  · -- the difference of two integer objects
+    rename_i k0 k1 c k2 i
+    split at hok
+    · rename_i hk
+      obtain ⟨rfl, rfl, rfl, hnb⟩ := hk
+      simp only [ne_eq, hnb, not_false_eq_true, and_self, ↓reduceIte] at hok ⊢
+      obtain ⟨f, a, m1, kb, b, r, rfl, h1, h2, hr, e⟩ := evalRv_binop_inv h
+      cases e
+      obtain ⟨pc, hl, hld, -, rfl⟩ := evalRv_loadVar_inv h1
+      obtain ⟨pi, hli, hldi, -, rfl⟩ := evalRv_loadVar_inv h2
+      obtain ⟨w, v, hw, hfz, hvn, hwk, hv', hfz', hvn', hvk⟩ := boundOk_diff hok
+      subst hwk
+      obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz hvn
+      obtain ⟨pi', hli', hldi', hin'⟩ := count_load hpos hv hv' hfz' hvn'
+      rw [hvk] at hldi'
+      cases hl.symm.trans hl'
+      cases hld.symm.trans hld'
+      cases hli.symm.trans hli'
+      cases hldi.symm.trans hldi'
+      cases hsg : ctx.dm.isSigned w.kind
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        simp only [DataModel.arith, DataModel.wrapOrOverflow, hsg, Bool.false_eq_true, ↓reduceIte] at hr
+        cases hr
+        rw [convert_idem _ _ _ (width_pos (hpos w.kind))]
+        show ctx.dm.convert w.kind _ ≤ (Θ.cnt c - Θ.cnt i) % ((2 ^ ctx.dm.width w.kind : Nat) : Int)
+        simp only [DataModel.convert, hnb, hsg, Bool.false_eq_true, ↓reduceIte]
+        rw [show ((2 ^ ctx.dm.width w.kind : Nat) : Int) = (2 : Int) ^ ctx.dm.width w.kind by simp]
+        exact Int.le_refl _
+      · simp only [↓reduceIte]
+        obtain ⟨rfl, hin2⟩ := arith_sub_signed hsg hr
+        rw [ctx.dm.convert_of_inRange _ _ (width_pos (hpos w.kind)) hin2]
+        exact Int.le_refl _
+    · rename_i hk
+      simp only [hk, ↓reduceIte]
+      exact True.intro
   · rename_i k0 c
     split at hok
     · rename_i hk
       subst hk
       simp only [↓reduceIte]
       obtain ⟨pc, hl, hld, -, rfl⟩ := evalRv_loadVar_inv h
-      obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_cnt hok
+      obtain ⟨w, hw, hfz, hvn, rfl, -⟩ := boundOk_cnt hok
       obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz hvn
       cases hl.symm.trans hl'
       cases hld.symm.trans hld'
@@ -1639,7 +1730,7 @@ theorem cbound_le (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope} 
       obtain ⟨pc, hl, hld, -, rfl⟩ := evalRv_loadVar_inv h1
       cases evalRv_const_inv h2
       cases evalRv_const_mem h2
-      obtain ⟨w, hw, hfz, hvn, rfl⟩ := boundOk_sub hok
+      obtain ⟨w, hw, hfz, hvn, rfl, -⟩ := boundOk_sub hok
       obtain ⟨pc', hl', hld', hin⟩ := count_load hpos hv hw hfz hvn
       cases hl.symm.trans hl'
       cases hld.symm.trans hld'

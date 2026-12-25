@@ -90,6 +90,8 @@ def prog(seed):
             if a[1] and r.random() > wild * 3:
                 a = ('(%s > -100 && %s < 100 ? %s : 5)' % (a[0], a[0], a[0]), True)
             k = r.choice(KINDS + ['_Bool'])
+            if a[1] and r.random() < 0.3:
+                a = ('(long double)%s' % a[0], True)
             if k.startswith('u') and a[1] and r.random() > wild:
                 a = ('(%s < 0 ? 3 : %s)' % (a[0], a[0]), True)
             return ('(%s)%s' % (k, a[0]), False)

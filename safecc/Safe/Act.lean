@@ -392,7 +392,7 @@ other allocation. Start-up stores the initialisers so (`startup`,
 §6.7.9p11), before the `const` objects are read-only. -/
 theorem slot_store {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m m' : Mem} {v : Var}
     {id : AllocId} {p : Pointer} {bs : List MemByte} {al : Nat} (h : Slot dm tenv Θ n m v id p)
-    (hl : v.agg = none) (hfz : v.frozen = false)
+    (hl : v.agg = none) (hfz : v.hidden = false)
     (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m')
     (hbs : bs.length = dm.sizeOf v.kind) (hdec : ∃ x, Reads dm v.kind bs x) :
     Slot dm tenv Θ n m' v id p ∧ Upd id m m' := by
@@ -614,6 +614,36 @@ theorem assignVal_int {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : 
   obtain ⟨m', hs, hh, hu⟩ := storeVal_int (k' := k') x h
   obtain ⟨y, hy⟩ := loadVal_int hh
   exact ⟨y, m', by unfold assignVal; rw [Act_bind_apply, hs]; exact hy, hh, hu⟩
+
+/-- `assignVal_int`, with the value the object has then (§6.5.16.1p2). -/
+theorem assignVal_int_fixed {m : Mem} {k k' : IntKind} {b : Bool} {id : AllocId} {p : Pointer}
+    (hw : 0 < ctx.dm.width k) (x : Int) (h : Holds ctx.dm m k b id p) :
+    ∃ y m', assignVal ctx (.int k) p (.int k' x) m = .ok (.int k y, m') ∧
+      Holds ctx.dm m' k true id p ∧ Upd id m m' ∧ Fixed ctx.dm m' k (ctx.dm.convert k x) id := by
+  obtain ⟨m', hs, hh, hu, hf⟩ := storeVal_int_fixed (k' := k') hw x h
+  obtain ⟨y, hy⟩ := loadVal_int hh
+  exact ⟨y, m', by unfold assignVal; rw [Act_bind_apply, hs]; exact hy, hh, hu, hf⟩
+
+/-- Compound assignment to an integer object (§6.5.16.2p3), by an operator whose operands
+have the type `ck`, with the value the object has then. -/
+theorem assignOpVal_int_fixed (hw : ∀ k, 0 < ctx.dm.width k) {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp}
+    {post b : Bool} {id : AllocId} {p : Pointer} {k0 : IntKind} {old y : Int} (hns : op.isShift = false)
+    (h : Holds ctx.dm m lk b id p) :
+    OkA (assignOpVal ctx lk op ck post p (.int k0 old) (.int ck y) m) (fun _ m' =>
+      ∃ z, ctx.dm.arith op ck (ctx.dm.convert ck old) y = .ok z ∧ Fixed ctx.dm m' lk (ctx.dm.convert lk z) id) := by
+  unfold assignOpVal
+  refine OkA.eq_bind (a := ctx.dm.convert ck old) (m1 := m) rfl ?_
+  refine OkA.eq_bind (a := y) (m1 := m) (by simp only [hns, Bool.false_eq_true, ↓reduceIte]; exact asIntOf_ok ck y m) ?_
+  cases hn : ctx.dm.arith op ck (ctx.dm.convert ck old) y with
+  | error u =>
+    refine OkA.bind (P := fun _ _ => False) ?_ (fun _ _ hf => hf.elim)
+    show BenignF (.ub u)
+    exact arith_err hn
+  | ok z =>
+    refine OkA.eq_bind (a := z) (m1 := m) rfl ?_
+    obtain ⟨m', hs, hh, hu, hf⟩ := storeVal_int_fixed (k' := lk) (hw lk) (ctx.dm.convert lk z) h
+    refine OkA.eq_bind hs ⟨z, rfl, ?_⟩
+    rwa [convert_idem _ _ _ (hw lk)] at hf
 
 /-- Compound assignment to an integer object (§6.5.16.2p3). -/
 theorem assignOpVal_int {m : Mem} {lk ck : IntKind} {op : DataModel.ArithOp} {post b : Bool}

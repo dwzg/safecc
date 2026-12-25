@@ -9,7 +9,7 @@ tests/Run/alignas_static.c	inside	inside	0
 tests/Run/alignas.c	lunit	file:alignas	19	extern _Alignas(..) int ge
 tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
-tests/Run/array_param.c	lunit	file:prototype	4	int f
+tests/Run/array_param.c	lunit	file:prototype	4	typedef int f:1:1
 tests/Run/assigned_on_path.c	inside	inside	0	
 tests/Run/bit_once.c	lunit	file:struct-definition	28	union u {..} 
 tests/Run/bit_places.c	inside	inside	0	
@@ -23,14 +23,15 @@ tests/Run/compound_call.c	lunit	file:object	27	static int vp
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
 tests/Run/compound_literal_lists.c	inside	inside	0	
-tests/Run/compound_literals.c	lunit	expr:compound-literal	11	initializer: (int){…} [int]
+tests/Run/compound_literals.c	inside	inside	0	
 tests/Run/compound_once.c	lunit	file:volatile	23	static volatile struct  {..} avb
 tests/Run/control.c	inside	inside	0	
 tests/Run/conversions.c	inside	inside	0	
 tests/Run/core_names.c	inside	inside	0	
+tests/Run/decl_scopes.c	lunit	decl:block-extern	7	extern int a
 tests/Run/declarators.c	lunit	fundef:declarator	16	static int row
 tests/Run/discarded_no_value.c	inside	inside	0	
-tests/Run/empty_string_literals.c	lunit	expr:compound-literal	7	initializer: (int){…} [int]
+tests/Run/empty_string_literals.c	inside	inside	0	
 tests/Run/exit_negative.c	inside	inside	0	
 tests/Run/flexible_array.c	lunit	file:static-assert	10	(size_t)&(…)->data
 tests/Run/float_basic.c	inside	inside	0	
@@ -40,7 +41,7 @@ tests/Run/float_limits.c	inside	inside	0
 tests/Run/float_ops.c	inside	inside	0	
 tests/Run/float_steps.c	inside	inside	0	
 tests/Run/fp_consts.c	inside	inside	0	
-tests/Run/func_name.c	lunit	decl:static-assert	73	
+tests/Run/func_name.c	inside	inside	0	
 tests/Run/function_compare.c	inside	inside	0	
 tests/Run/fwd_tags.c	inside	inside	0	
 tests/Run/generic.c	lunit	expr:generic	20	statement: _Generic(…)
@@ -48,7 +49,7 @@ tests/Run/globals.c	lunit	expr:object-type	14	initializer: shapes [shapes : stru
 tests/Run/headers.c	lunit	file:static-assert	21	(size_t)&(…)->i
 tests/Run/init_nested.c	inside	inside	0	
 tests/Run/init.c	inside	inside	0	
-tests/Run/long_double.c	lunit	fun:more-than-8-params	34	
+tests/Run/long_double.c	lunit	expr:variadic-argument	60	condition: 1, <lit>, <lit>, 4, <lit>, <lit> [<lit> : long double]
 tests/Run/main_args.c	inside	inside	0	
 tests/Run/many_args.c	lunit	fun:more-than-8-params	7	
 tests/Run/misc.c	lunit	ctx:initializer	55	a : safecc.C.IntKind.int*
@@ -80,7 +81,7 @@ tests/Run/ordinary/strings_by_hand.c	inside	inside	0
 tests/Run/ordinary/words.c	inside	inside	0	
 tests/Run/place_left.c	lunit	expr:bit-field-base	17	statement: g[(…)].to->n [n]
 tests/Run/pointers.c	inside	inside	0	
-tests/Run/pragma_register.c	lunit	decl:register	8	register int i
+tests/Run/pragma_register.c	lunit	fundef:old-style	13	
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
 tests/Run/reject/addr_temp.c	elab	elab	0	line 4: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 4
 tests/Run/reject/alignas_bitfield.c	elab	elab	0	line 2: an alignment specifier for a bit-field (C17 6.7.5p2) | lunit0: file:struct-definition line 2
@@ -102,10 +103,10 @@ tests/Run/reject/args_count.c	elab	elab	0	line 3: in function 'main': a call wit
 tests/Run/reject/args_type.c	elab	elab	0	line 4: in function 'main': argument 1: a value of type struct s is not converted to int (C17 6.5.16.1p1) | lunit0: expr:call-argument-type line 4
 tests/Run/reject/array_fn.c	elab	elab	0	line 2: in function 'main': an array of elements of the incomplete or function type int() (C17 6.7.6.2p1) | lunit0: decl:declarator-form line 2
 tests/Run/reject/array_size.c	elab	elab	0	line 2: in function 'main': the size of an array is not greater than zero (C17 6.7.6.2p1) | lunit0: decl:other line 2
-tests/Run/reject/arrayq_inner.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/arrayq_inner.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:typedef line 2
 tests/Run/reject/arrayq_nosize.c	parse	parse	0	line 2: syntax error at ')': expected the size of the array after 'static'
 tests/Run/reject/arrayq_object.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:object line 2
-tests/Run/reject/arrayq_pointer.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/arrayq_pointer.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:typedef line 2
 tests/Run/reject/arrayq_typedef.c	elab	elab	0	line 2: type qualifiers or 'static' in an array declarator that is not the outermost array type of a parameter (C17 6.7.6.2p1) | lunit0: file:typedef line 2
 tests/Run/reject/assign_array.c	elab	elab	0	line 2: in function 'main': assignment to an array (C17 6.5.16p2) | lunit0: expr:assign-array line 2
 tests/Run/reject/assign_const_member.c	elab	elab	0	line 3: in function 'main': assignment to an object of type struct s, which has a const member (C17 6.5.16p2) | lunit0: expr:assign-types line 3
@@ -123,6 +124,9 @@ tests/Run/reject/bitfield_sizeof.c	elab	elab	0	line 2: in function 'main': sizeo
 tests/Run/reject/bitfield_wide.c	elab	elab	0	line 2: the width 33 of a bit-field of type int (C17 6.7.2.1p4) | lunit0: file:struct-definition line 2
 tests/Run/reject/bitfield_width_nonconst.c	elab	elab	0	line 2: the width of a bit-field is not an integer constant expression (C17 6.6p6) | lunit0: file:struct-definition line 2
 tests/Run/reject/bitfield_zero.c	elab	elab	0	line 2: a bit-field of width 0 with a declarator (C17 6.7.2.1p4) | lunit0: file:struct-definition line 2
+tests/Run/reject/block_size_extern.c	elab	elab	0	line 3: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
+tests/Run/reject/block_size_nested.c	elab	elab	0	line 3: in function 'g': the type int[3][] is incomplete or not an object type | lunit0: decl:block-extern line 2
+tests/Run/reject/block_size_tentative.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
 tests/Run/reject/break_outside.c	elab	elab	0	line 2: in function 'main': a break statement outside a loop or switch (C17 6.8.6.3p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/call_nonfn.c	elab	elab	0	line 2: in function 'main': a call of an expression of type int, not a function (C17 6.5.2.2p1) | lunit0: expr:call-of-object line 2
 tests/Run/reject/case_nonconst.c	elab	elab	0	line 2: in function 'main': the expression of a case label is not an integer constant expression (C17 6.6p6) | lunit0: stmt:case-label line 2
@@ -139,6 +143,8 @@ tests/Run/reject/empty_decl.c	elab	elab	0	line 2: a declaration that declares no
 tests/Run/reject/enum_range.c	elab	elab	0	line 2: the value of the enumerator 'BIG' is not representable as an int (C17 6.7.2.2p2) | lunit0: file:enum-definition line 2
 tests/Run/reject/extern_after_local.c	elab	elab	0	line 2: in function 'main': 'x' is declared twice in a scope (C17 6.7p3) | lunit0: decl:block-extern line 2
 tests/Run/reject/extern_init.c	elab	elab	0	line 2: in function 'main': 'x' is declared in a block with extern and has an initializer (C17 6.7.9p5) | lunit0: decl:block-extern line 2
+tests/Run/reject/extern_later.c	elab	elab	0	line 4: in function 'h': 'g' is not declared (C17 6.5.1p2) | lunit0: decl:block-extern line 3
+tests/Run/reject/extern_scope.c	elab	elab	0	line 3: in function 'main': 'g' is not declared (C17 6.5.1p2) | lunit0: decl:block-extern line 3
 tests/Run/reject/extern_type.c	elab	elab	0	line 2: in function 'main': 'x' is declared with the types long and int (C17 6.7p4) | lunit0: decl:block-extern line 2
 tests/Run/reject/flex_alone.c	elab	elab	0	line 2: the flexible array member 'a' is in a structure with no other named member (C17 6.7.2.1p18) | lunit0: file:struct-definition line 2
 tests/Run/reject/flex_declarators.c	elab	elab	0	line 2: a flexible array member is not the last member of its structure (C17 6.7.2.1p18) | lunit0: file:struct-definition line 2
@@ -196,10 +202,12 @@ tests/Run/reject/linkage_extern_after.c	elab	elab	0	line 3: 'x' is declared with
 tests/Run/reject/linkage_function.c	elab	elab	0	line 3: 'f' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
 tests/Run/reject/linkage_static_after.c	elab	elab	0	line 3: 'x' is declared with internal and with external linkage (C17 6.2.2p7) | lunit0: accepts
 tests/Run/reject/lit_excess.c	elab	elab	0	line 2: in function 'main': too many initializers (C17 6.7.9p2) | lunit0: init:list line 2
-tests/Run/reject/lit_file_nonconst.c	elab	elab	0	line 2: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: expr:compound-literal line 2
+tests/Run/reject/lit_file_nonconst.c	elab	elab	0	line 2: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: file:prototype-not-defined line 2
 tests/Run/reject/lit_incomplete.c	elab	elab	0	line 2: in function 'main': a compound literal of the incomplete type struct s (C17 6.5.2.5p1) | lunit0: decl:object-type line 2
 tests/Run/reject/lit_static.c	elab	elab	0	line 2: in function 'main': the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: expr:compound-literal
 tests/Run/reject/many_args_count.c	elab	elab	0	line 3: in function 'main': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: fun:more-than-8-params line 2
+tests/Run/reject/many_const.c	elab	elab	0	line 2: in function 'f': assignment to an object of const-qualified type (C17 6.5.16p2) | lunit0: expr:assign-const line 2
+tests/Run/reject/many_convert.c	elab	elab	0	line 3: in function 'main': initialization: a value of type int * is not converted to int (C17 6.5.16.1p1) | lunit0: init:list line 3
 tests/Run/reject/member_ptr.c	elab	elab	0	line 3: in function 'main': a member of an expression of type struct s *, not a structure or union (C17 6.5.2.3p1) | lunit0: expr:member-base-type line 3
 tests/Run/reject/member_twice.c	elab	elab	0	line 2: the member 'x' is declared twice (C17 6.7.2.1p13) | lunit0: file:struct-definition line 2
 tests/Run/reject/member.c	elab	elab	0	line 3: in function 'main': struct s has no member 'y' | lunit0: expr:member-unknown line 3
@@ -220,7 +228,12 @@ tests/Run/reject/old_twice_decl.c	elab	elab	0	line 2: the parameter 'a' is decla
 tests/Run/reject/old_twice_list.c	elab	elab	0	line 2: the parameter 'a' is twice in the identifier list (C17 6.7.6.3) | lunit0: fundef:old-style line 2
 tests/Run/reject/old_undeclared.c	elab	elab	0	line 2: the parameter 'a' is not declared (C17 6.9.1p6) | lunit0: fundef:return-or-param-type line 2
 tests/Run/reject/param_redeclared.c	elab	elab	0	line 2: in function 'f': 'a' is declared twice in a scope (C17 6.7p3) | lunit0: unit:body-constraint line 0
-tests/Run/reject/param_twice.c	elab	elab	0	line 2: in function 'f': 'a' is declared twice in a scope (C17 6.7p3) | lunit0: fun:param-names line 2
+tests/Run/reject/param_twice_cast.c	elab	elab	0	line 2: in function 'main': 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: expr:cast-type-name line 2
+tests/Run/reject/param_twice_enum.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/param_twice_nested.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: file:prototype line 2
+tests/Run/reject/param_twice_pointer.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: file:prototype line 2
+tests/Run/reject/param_twice_proto.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: file:prototype line 2
+tests/Run/reject/param_twice.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: fun:param-names line 2
 tests/Run/reject/pragma_operand.c	parse	parse	0	preprocess: _Pragma is not followed by ( string-literal ) (C17 6.10.9)
 tests/Run/reject/ptr_add.c	elab	elab	0	line 2: in function 'main': invalid operands of +: int * and int * | lunit0: expr:binary-operand-types line 2
 tests/Run/reject/ptr_cmp.c	elab	elab	0	line 2: in function 'main': comparison of a pointer and an integer | lunit0: expr:binary-operand-types line 2
@@ -233,8 +246,70 @@ tests/Run/reject/register_addr.c	elab	elab	0	line 2: in function 'main': the ope
 tests/Run/reject/register_member.c	elab	elab	0	line 3: in function 'main': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: decl:register line 3
 tests/Run/reject/register_old.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: fundef:old-style line 2
 tests/Run/reject/register_param.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: unit:address-of-register-parameter line 
+tests/Run/reject/restrict_fn_array.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: file:prototype line 2
+tests/Run/reject/restrict_fn_cast.c	elab	elab	0	line 3: in function 'main': 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: expr:cast-type-name line 3
+tests/Run/reject/restrict_fn_def.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/restrict_fn_member.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: file:struct-definition line 2
+tests/Run/reject/restrict_fn_object.c	elab	elab	0	line 3: in function 'main': 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: decl:declarator-form line 3
+tests/Run/reject/restrict_fn_param.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: file:prototype line 2
+tests/Run/reject/restrict_fn_pointer.c	elab	elab	0	line 3: in function 'main': 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: decl:declarator-form line 3
+tests/Run/reject/restrict_fn_return.c	elab	elab	0	line 2: 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: file:prototype line 2
+tests/Run/reject/restrict_fn_typedef.c	elab	elab	0	line 3: in function 'main': 'restrict' on a pointer to a function (C17 6.7.3p2) | lunit0: decl:other line 3
+tests/Run/reject/restrict_td_array.c	elab	elab	0	line 3: in function 'main': 'restrict' on the type int(int) *[2], not a pointer to an object type (C17 6.7.3p2) | lunit0: decl:other line 3
+tests/Run/reject/restrict_td_int.c	elab	elab	0	line 3: in function 'main': 'restrict' on the type int, not a pointer to an object type (C17 6.7.3p2) | lunit0: decl:other line 3
+tests/Run/reject/restrict_td_pointer.c	elab	elab	0	line 3: in function 'main': 'restrict' on the type int(int) *, not a pointer to an object type (C17 6.7.3p2) | lunit0: decl:other line 3
 tests/Run/reject/return_none.c	elab	elab	0	line 2: in function 'f': a return statement without an expression in a function that returns a value (C17 6.8.6.4p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/return_value.c	elab	elab	0	line 2: in function 'f': a return statement with an expression in a function that returns void (C17 6.8.6.4p1) | lunit0: ctx:return line 2
+tests/Run/reject/rewrite_array_fn.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int() (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_array_incomplete_p.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/rewrite_array_incomplete.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_array_incomplete2.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_array_incomplete3.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/rewrite_array_typedef.c	elab	elab	0	line 2: an array of elements of the incomplete or function type int[] (C17 6.7.6.2p1) | lunit0: file:typedef line 2
+tests/Run/reject/rewrite_array_void_p.c	elab	elab	0	line 2: an array of elements of the incomplete or function type void (C17 6.7.6.2p1) | lunit0: fundef:return-or-param-type line 2
+tests/Run/reject/rewrite_array_void.c	elab	elab	0	line 2: an array of elements of the incomplete or function type void (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_auto_fn_typedef.c	elab	elab	0	line 2: in function 'main': the function 'f' is declared in a block with a storage-class specifier other than extern (C17 6.7.1p7) | lunit0: decl:other line 2
+tests/Run/reject/rewrite_auto_fn.c	elab	elab	0	line 2: in function 'main': the function 'f' is declared in a block with a storage-class specifier other than extern (C17 6.7.1p7) | lunit0: decl:declarator-for
+tests/Run/reject/rewrite_auto_static.c	elab	elab	0	line 2: in function 'main': more than one storage-class specifier (C17 6.7.1p2) | lunit0: decl:block-static line 2
+tests/Run/reject/rewrite_brace_union.c	elab	elab	0	line 2: in function 'main': argument 7: a value of type int is not converted to union u (C17 6.5.16.1p1) | lunit0: expr:call-argument-type line 2
+tests/Run/reject/rewrite_brace.c	elab	elab	0	line 2: in function 'main': argument 7: a value of type int is not converted to struct pt (C17 6.5.16.1p1) | lunit0: expr:call-argument-type line 2
+tests/Run/reject/rewrite_conflict_def.c	elab	elab	0	line 2: 'f' is declared with the types int(int[2] const *) and int(int[2] *) (C17 6.7p4) | lunit0: fundef:redeclared line 2
+tests/Run/reject/rewrite_conflict.c	elab	elab	0	line 2: 'f' is declared with the types int(int(int) *) and int(int(long) *) (C17 6.7p4) | lunit0: file:prototype-redeclared line 2
+tests/Run/reject/rewrite_dup_param.c	elab	elab	0	line 2: 'a' is declared twice in a parameter list (C17 6.7p3) | lunit0: fun:more-than-8-params line 2
+tests/Run/reject/rewrite_extern_static.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:static-prototype line 2
+tests/Run/reject/rewrite_few.c	elab	elab	0	line 2: in function 'main': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: fun:more-than-8-params line 2
+tests/Run/reject/rewrite_fn_returns_array.c	elab	elab	0	line 2: a function that returns an array (C17 6.7.6.3p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_incomplete.c	elab	elab	0	line 2: an initializer for the incomplete type struct inc | lunit0: decl:object-type line 2
+tests/Run/reject/rewrite_inner_size.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
+tests/Run/reject/rewrite_nested_size.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
+tests/Run/reject/rewrite_nonconst.c	elab	elab	0	line 2: the initializer of an object with static storage duration is not a constant expression (C17 6.7.9p4) | lunit0: init:not-constant line 0
+tests/Run/reject/rewrite_proto_array_struct.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct inc (C17 6.7.6.2p1) | lunit0: file:static-prototype line 2
+tests/Run/reject/rewrite_proto_conflict_p.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, int) and int(int, int, int, int, int, int, int, int, long) (C17 6.7p4) | luni
+tests/Run/reject/rewrite_proto_noproto.c	elab	elab	0	line 2: in function 'k': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_proto_order.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, long) and int(int, int, int, int, int, int, int, long, int) (C17 6.7p4) | lun
+tests/Run/reject/rewrite_ptr_int.c	elab	elab	0	line 2: in function 'main': initialization: an integer is converted to the pointer type int * without a cast | lunit0: init:list line 2
+tests/Run/reject/rewrite_redeclared.c	elab	elab	0	line 2: in function 'f': 'p' is declared twice in a scope (C17 6.7p3) | lunit0: fun:more-than-8-params line 2
+tests/Run/reject/rewrite_reg_addr.c	elab	elab	0	line 2: in function 'f': the operand of & designates an object that is declared with register (C17 6.5.3.2p1) | lunit0: unit:address-of-register-parameter line 
+tests/Run/reject/rewrite_reg_alignas.c	elab	elab	0	line 2: in function 'main': 'p' is declared with an alignment specifier and is a typedef name, a function or an object declared with register (C17 6.7.5p2) | lu
+tests/Run/reject/rewrite_reg_static.c	elab	elab	0	line 2: in function 'main': more than one storage-class specifier (C17 6.7.1p2) | lunit0: decl:block-static line 2
+tests/Run/reject/rewrite_self.c	elab	elab	0	line 2: 'q' is not declared (C17 6.5.1p2) | lunit0: init:list line 2
+tests/Run/reject/rewrite_tag_elements.c	elab	elab	0	line 4: in function 'main': argument 1: the pointer types struct late *[2] * and struct late *[2] * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype
+tests/Run/reject/rewrite_tag_param.c	elab	elab	0	line 2: 'f' is declared with the types int(struct n *) and int(struct n *) (C17 6.7p4) | lunit0: decl:declarator-form line 2
+tests/Run/reject/rewrite_tag_return_p.c	elab	elab	0	line 6: in function 'main': argument 1: the pointer types struct late *(int) * and struct late *(int) * are not compatible (C17 6.5.16.1p1) | lunit0: file:proto
+tests/Run/reject/rewrite_tag_return.c	elab	elab	0	line 5: in function 'main': argument 1: the pointer types struct late(int) * and struct late(int) * are not compatible (C17 6.5.16.1p1) | lunit0: file:prototype
+tests/Run/reject/rewrite_tag_scope_h.c	elab	elab	0	line 2: 'p' is declared with the types struct n * and struct n * (C17 6.7p4) | lunit0: decl:block-extern line 2
+tests/Run/reject/rewrite_tag_scope_p.c	elab	elab	0	line 2: 'f' is declared with the types int(int, int, int, int, int, int, int, int, struct n *) and int(int, int, int, int, int, int, int, int, struct n *) (C17 
+tests/Run/reject/rewrite_tag_scope.c	elab	elab	0	line 2: an array of elements of the incomplete or function type struct n (C17 6.7.6.2p1) | lunit0: file:prototype line 2
+tests/Run/reject/rewrite_two_blocks.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
+tests/Run/reject/rewrite_two_funs.c	elab	elab	0	line 2: in function 'g': the type int[] is incomplete or not an object type | lunit0: decl:block-extern line 2
+tests/Run/reject/rewrite_typedef_inner.c	elab	elab	0	line 2: in function 'main': initialization: the types struct .anon and struct T:type are not compatible | lunit0: ctx:initializer line 2
+tests/Run/reject/rewrite_typedef_struct.c	elab	elab	0	line 2: in function 'main': argument 7: a value of type int is not converted to struct .anon (C17 6.5.16.1p1) | lunit0: expr:call-argument-type line 2
+tests/Run/reject/rewrite_typedef_twice.c	elab	elab	0	line 2: in function 'main': the type struct T:type is defined again (C17 6.7.2.3p1) | lunit0: decl:block-tag-definition line 2
+tests/Run/reject/rewrite_typedef_var.c	parse	parse	0	line 2: syntax error at '=': expected an identifier or '('
+tests/Run/reject/rewrite_use_initializer.c	elab	elab	0	line 2: 'g' is not declared (C17 6.5.1p2) | lunit0: decl:block-extern line 2
+tests/Run/reject/rewrite_void.c	elab	elab	0	line 2: initialization: a value of type int is not converted to void (C17 6.5.16.1p1) | lunit0: file:object line 2
+tests/Run/reject/rewrite_wrong_cb.c	elab	elab	0	line 2: in function 'main': argument 1: the pointer types int(long) * and int(int) * are not compatible (C17 6.5.16.1p1) | lunit0: expr:call-argument-type line 
 tests/Run/reject/sizeof_incomplete.c	elab	elab	0	line 3: in function 'main': the type struct s is incomplete or not an object type | lunit0: expr:sizeof-type line 3
 tests/Run/reject/specifiers.c	elab	elab	0	line 2: in function 'main': an invalid combination of type specifiers (C17 6.7.2p2) | lunit0: decl:other line 2
 tests/Run/reject/static_assert.c	elab	elab	0	line 2: static assertion failed: int has three bytes (C17 6.7.10p2) | lunit0: file:static-assert-fails line 2
@@ -255,6 +330,32 @@ tests/Run/reject/variadic_args.c	elab	elab	0	line 3: in function 'main': a call 
 tests/Run/reject/variadic_decl.c	elab	elab	0	line 3: 'f' is declared with the types int(int, ...) and int(int) (C17 6.7p4) | lunit0: fundef:redeclared line 3
 tests/Run/reject/void_fnptr.c	elab	elab	0	line 3: in function 'main': assignment: the pointer types void * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: expr:assign-types line 3
 tests/Run/reject/void_param.c	elab	elab	0	line 2: a parameter of type void (C17 6.7.6.3p10) | lunit0: fundef:return-or-param-type line 2
+tests/Run/rewrite_h_complete.c	lunit	decl:block-extern	3	extern int a
+tests/Run/rewrite_h_enum_hidden.c	inside	inside	0	
+tests/Run/rewrite_h_inline.c	inside	inside	0	
+tests/Run/rewrite_h_local_typedef.c	lunit	decl:block-extern	3	extern int v
+tests/Run/rewrite_h_param_name.c	inside	inside	0	
+tests/Run/rewrite_h_same.c	lunit	decl:block-extern	3	extern int a
+tests/Run/rewrite_h_static.c	inside	inside	0	
+tests/Run/rewrite_l_ok.c	inside	inside	0	
+tests/Run/rewrite_l_tag.c	lunit	expr:compound-literal	3	initializer: (struct s){…} [struct s]
+tests/Run/rewrite_p_all_structs.c	lunit	fun:more-than-8-params	3	
+tests/Run/rewrite_p_label_member.c	inside	inside	0	
+tests/Run/rewrite_p_proto_const.c	inside	inside	0	
+tests/Run/rewrite_p_proto_enum.c	lunit	fun:more-than-8-params	3	
+tests/Run/rewrite_p_proto_names.c	inside	inside	0	
+tests/Run/rewrite_p_shadow.c	lunit	fun:more-than-8-params	3	
+tests/Run/rewrite_p_struct_tail.c	inside	inside	0	
+tests/Run/rewrite_pack_addr.c	inside	inside	0	
+tests/Run/rewrite_pack_all.c	lunit	fun:more-than-8-params	3	
+tests/Run/rewrite_s_auto.c	inside	inside	0	
+tests/Run/rewrite_s_extern_static.c	inside	inside	0	
+tests/Run/rewrite_s_reg_array_ptr.c	inside	inside	0	
+tests/Run/rewrite_s_typedef.c	inside	inside	0	
+tests/Run/rewrite_t_composite.c	lunit	fundef:return-or-param-type	3	int f
+tests/Run/rewrite_t_nested.c	lunit	file:prototype	3	typedef U f:0:1
+tests/Run/rewrite_t_quals.c	inside	inside	0	
+tests/Run/rewrite_t_tag_inner.c	inside	inside	0	
 tests/Run/safe/array_decay.c	inside	inside	0	
 tests/Run/safe/array_loop_init.c	inside	inside	0	
 tests/Run/safe/array_loops.c	inside	inside	0	
@@ -282,12 +383,20 @@ tests/Run/safe/floats_structs.c	inside	inside	0
 tests/Run/safe/gcd_fact.c	inside	inside	0	
 tests/Run/safe/global.c	inside	inside	0	
 tests/Run/safe/goto.c	inside	inside	0	
+tests/Run/safe/ldouble_first.c	inside	inside	0	
+tests/Run/safe/ldouble_limits.c	inside	inside	0	
+tests/Run/safe/ldouble.c	inside	inside	0	
 tests/Run/safe/llong_ops.c	inside	inside	0	
 tests/Run/safe/llong.c	inside	inside	0	
 tests/Run/safe/loops.c	inside	inside	0	
 tests/Run/safe/matrix_row.c	inside	inside	0	
 tests/Run/safe/matrix.c	inside	inside	0	
 tests/Run/safe/mixed.c	inside	inside	0	
+tests/Run/safe/move_counted.c	inside	inside	0	
+tests/Run/safe/move_end.c	inside	inside	0	
+tests/Run/safe/move_rest.c	inside	inside	0	
+tests/Run/safe/move_string.c	inside	inside	0	
+tests/Run/safe/move_struct.c	inside	inside	0	
 tests/Run/safe/null.c	inside	inside	0	
 tests/Run/safe/operators.c	inside	inside	0	
 tests/Run/safe/out_params_on.c	inside	inside	0	
@@ -300,6 +409,7 @@ tests/Run/safe/pointers.c	inside	inside	0
 tests/Run/safe/recursive/counted_move.c	inside	inside	0	
 tests/Run/safe/recursive/function_pointer_params.c	inside	inside	0	
 tests/Run/safe/recursive/local_arrays.c	inside	inside	0	
+tests/Run/safe/recursive/move_tail.c	inside	inside	0	
 tests/Run/safe/recursive/mutual.c	inside	inside	0	
 tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0	
 tests/Run/safe/recursive/pointer_sort.c	inside	inside	0	
@@ -326,7 +436,11 @@ tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0
 tests/Run/safe/reject/goto_into_block.c	inside	inside	0	
 tests/Run/safe/reject/goto_skip.c	inside	inside	0	
 tests/Run/safe/reject/goto_switch_label.c	inside	inside	0	
-tests/Run/safe/reject/long_double.c	inside	inside	0	
+tests/Run/safe/reject/move_dangling.c	inside	inside	0	
+tests/Run/safe/reject/move_fill.c	inside	inside	0	
+tests/Run/safe/reject/move_member.c	inside	inside	0	
+tests/Run/safe/reject/move_middle.c	inside	inside	0	
+tests/Run/safe/reject/move_two_arrays.c	inside	inside	0	
 tests/Run/safe/reject/no_return.c	inside	inside	0	
 tests/Run/safe/reject/null_counted.c	inside	inside	0	
 tests/Run/safe/reject/out_param_part.c	inside	inside	0	
@@ -404,6 +518,10 @@ tests/Run/safe/trap/float_char.c	inside	inside	0
 tests/Run/safe/trap/float_constant.c	inside	inside	0	
 tests/Run/safe/trap/float_infinity.c	inside	inside	0	
 tests/Run/safe/trap/float_int.c	inside	inside	0	
+tests/Run/safe/trap/float_ldouble_high.c	inside	inside	0	
+tests/Run/safe/trap/float_ldouble_low.c	inside	inside	0	
+tests/Run/safe/trap/float_ldouble_nan.c	inside	inside	0	
+tests/Run/safe/trap/float_ldouble.c	inside	inside	0	
 tests/Run/safe/trap/float_long.c	inside	inside	0	
 tests/Run/safe/trap/float_nan.c	inside	inside	0	
 tests/Run/safe/trap/float_negative.c	inside	inside	0	
@@ -419,6 +537,11 @@ tests/Run/safe/trap/index_store.c	inside	inside	0
 tests/Run/safe/trap/index_struct.c	inside	inside	0	
 tests/Run/safe/trap/index_unsigned.c	inside	inside	0	
 tests/Run/safe/trap/llong_overflow.c	inside	inside	0	
+tests/Run/safe/trap/move_before.c	inside	inside	0	
+tests/Run/safe/trap/move_count.c	inside	inside	0	
+tests/Run/safe/trap/move_deref_end.c	inside	inside	0	
+tests/Run/safe/trap/move_past_end.c	inside	inside	0	
+tests/Run/safe/trap/move_tail.c	inside	inside	0	
 tests/Run/safe/trap/null_deref.c	inside	inside	0	
 tests/Run/safe/trap/overflow_in_call.c	inside	inside	0	
 tests/Run/safe/trap/shift.c	inside	inside	0	
@@ -427,7 +550,7 @@ tests/Run/safe/trap/switch_div.c	inside	inside	0
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/strings.c	inside	inside	0	
-tests/Run/struct_copies.c	lunit	decl:bit-fields-no-initializer	63	k
+tests/Run/struct_copies.c	inside	inside	0	
 tests/Run/struct_no_value.c	inside	inside	0	
 tests/Run/structs.c	inside	inside	0	
 tests/Run/tentative.c	lunit	expr:object-type	11	statement: one [one : safecc.C.IntKind.int[0]]
@@ -497,6 +620,10 @@ tests/Run/ub/old_style_count.c	lunit	file:prototype	2	int f
 tests/Run/ub/old_style_none.c	lunit	fundef:no-prototype	2	int f
 tests/Run/ub/old_style_type.c	lunit	file:prototype	2	int f
 tests/Run/ub/overflow.c	inside	inside	0	
+tests/Run/ub/pack_all.c	lunit	fun:more-than-8-params	3	
+tests/Run/ub/pack_compare.c	inside	inside	0	
+tests/Run/ub/pack_neighbour.c	inside	inside	0	
+tests/Run/ub/pack_subtract.c	inside	inside	0	
 tests/Run/ub/ptrcmp.c	inside	inside	0	
 tests/Run/ub/ptrdiff.c	inside	inside	0	
 tests/Run/ub/shift.c	inside	inside	0	
@@ -508,7 +635,7 @@ tests/Run/ub/va_arg_none.c	inside	inside	0
 tests/Run/ub/va_arg_type.c	inside	inside	0	
 tests/Run/unassigned_paths.c	inside	inside	0	
 tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
-tests/Run/value_member.c	lunit	expr:sizeof-expr	22	statement: sizeof (… ? … : …).i
+tests/Run/value_member.c	lunit	expr:member-base-type	24	statement: (…->i = ….i).h [struct in]
 tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
 tests/Run/varargs32.c	inside	inside	0	
 tests/Run/variadic_lists.c	inside	inside	0	
