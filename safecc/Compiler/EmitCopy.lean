@@ -100,45 +100,51 @@ theorem stored {X w : Nat} (h : Width X w) {bs : List UInt8} (hl : bs.length = w
   exact leBytes_leValue bs
 
 /-- The parts `ps` follow one another from byte `j` to byte `n`, each of a
-width the machine has. -/
-def Parts (X : Nat) : List (Nat × Nat) → Nat → Nat → Prop
+width the machine has, at a multiple of its width, which divides `al`. -/
+def Parts (X al : Nat) : List (Nat × Nat) → Nat → Nat → Prop
   | [], j, n => j = n
-  | (i, w) :: ps, j, n => i = j ∧ Width X w ∧ Parts X ps (j + w) n
+  | (i, w) :: ps, j, n => i = j ∧ Width X w ∧ w ∣ j ∧ w ∣ al ∧ Parts X al ps (j + w) n
 
-theorem parts_le {X : Nat} : ∀ {ps : List (Nat × Nat)} {j n : Nat}, Parts X ps j n → j ≤ n
+theorem parts_le {X al : Nat} : ∀ {ps : List (Nat × Nat)} {j n : Nat}, Parts X al ps j n → j ≤ n
   | [], _, _, h => Nat.le_of_eq h
-  | (_, _) :: _, _, _, ⟨_, _, h⟩ => Nat.le_trans (Nat.le_add_right _ _) (parts_le h)
+  | (_, _) :: _, _, _, ⟨_, _, _, _, h⟩ => Nat.le_trans (Nat.le_add_right _ _) (parts_le h)
 
-theorem parts_range {X w : Nat} (hw : Width X w) (j n : Nat) : ∀ (k : Nat) (ps : List (Nat × Nat)),
-    Parts X ps (j + k * w) n →
-      Parts X ((List.range k).map (fun i => (j + i * w, w)) ++ ps) j n
+theorem parts_range {X al w : Nat} (hw : Width X w) (hal : w ∣ al) (j n : Nat) (hj : w ∣ j) : ∀ (k : Nat) (ps : List (Nat × Nat)),
+    Parts X al ps (j + k * w) n →
+      Parts X al ((List.range k).map (fun i => (j + i * w, w)) ++ ps) j n
   | 0, ps, h => by simpa using h
   | k + 1, ps, h => by
     rw [List.range_succ, List.map_append, List.append_assoc]
-    refine parts_range hw j n k _ ⟨rfl, hw, ?_⟩
+    refine parts_range hw hal j n hj k _ ⟨rfl, hw, Nat.dvd_add hj (Nat.dvd_mul_left w k), hal, ?_⟩
     rw [Nat.add_assoc, ← Nat.succ_mul]
     exact h
 
-theorem copyParts_parts {X : Nat} : ∀ (ws : List Nat) (j n : Nat), j ≤ n →
-    (∀ w ∈ ws, Width X w) → 8 ≤ X → Parts X (Emit.copyParts (ws ++ [1]) j n) j n
-  | [], j, n, hj, _, hX => by
+theorem copyParts_parts {X al : Nat} : ∀ (ws : List Nat) (j n : Nat), j ≤ n →
+    (∀ w ∈ ws, Width X w ∧ w ∣ al ∧ w ∣ j) → ws.Pairwise (fun a b => b ∣ a) → 8 ≤ X →
+    Parts X al (Emit.copyParts (ws ++ [1]) j n) j n
+  | [], j, n, hj, _, _, hX => by
     simp only [List.nil_append, Emit.copyParts, Nat.div_one]
-    refine parts_range ⟨.inl rfl, by omega⟩ j n (n - j) [] ?_
+    refine parts_range ⟨.inl rfl, by omega⟩ (Nat.one_dvd _) j n (Nat.one_dvd _) (n - j) [] ?_
     show j + (n - j) * 1 = n
     omega
-  | w :: ws, j, n, hj, hw, hX => by
+  | w :: ws, j, n, hj, hw, hp, hX => by
     simp only [List.cons_append, Emit.copyParts]
     have := Nat.div_mul_le_self (n - j) w
-    exact parts_range (hw w (List.mem_cons_self ..)) j n _ _
-      (copyParts_parts ws _ n (by omega) (fun w h => hw w (List.mem_cons_of_mem _ h)) hX)
+    obtain ⟨h1, h2, h3⟩ := hw w (List.mem_cons_self ..)
+    obtain ⟨hp1, hp2⟩ := List.pairwise_cons.1 hp
+    exact parts_range h1 h2 j n h3 _ _
+      (copyParts_parts ws _ n (by omega) (fun w' h => by
+        obtain ⟨h4, h5, h6⟩ := hw w' (List.mem_cons_of_mem _ h)
+        exact ⟨h4, h5, Nat.dvd_add h6 (Nat.dvd_trans (hp1 w' h) (Nat.dvd_mul_left w _))⟩) hp2 hX)
 
-/-- The parts of a copy cover its bytes. -/
+/-- The parts of a copy cover its bytes, each at a multiple of its width. -/
 theorem copyParts_ok {X : Nat} (hX : 8 ≤ X) (al n : Nat) :
-    Parts X (Emit.copyParts (Emit.copyWidths X al) 0 n) 0 n := by
-  refine copyParts_parts _ 0 n (Nat.zero_le _) (fun w hw => ?_) hX
+    Parts X al (Emit.copyParts (Emit.copyWidths X al) 0 n) 0 n := by
+  refine copyParts_parts _ 0 n (Nat.zero_le _) (fun w hw => ?_)
+    (List.Pairwise.filter _ (by decide)) hX
   obtain ⟨h1, h2⟩ := List.mem_filter.1 hw
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
-  refine ⟨?_, h2.1⟩
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h2
+  refine ⟨⟨?_, h2.1⟩, Nat.dvd_of_mod_eq_zero h2.2, Nat.dvd_zero _⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h1
   omega
 
@@ -237,15 +243,16 @@ theorem trunc_add_nat {X : Nat} {z : Int} {A j : Nat} (h : trunc X z = A) (hj : 
 `As` copied to `Ad`, when the two ranges are equal or apart and hold no
 device. -/
 theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs ≠ Emit.t4)
-    (hbd : bd ≠ Emit.ra) (hbd4 : bd ≠ Emit.t4) (os od : Int) {n As Ad : Nat}
+    (hbd : bd ≠ Emit.ra) (hbd4 : bd ≠ Emit.t4) (os od : Int) {n As Ad al : Nat}
     (hAs : trunc cfg.xlen (s.get bs + os) = As) (hAd : trunc cfg.xlen (s.get bd + od) = Ad)
     (hs : As + n < 2 ^ cfg.xlen) (hd : Ad + n < 2 ^ cfg.xlen)
     (hov : As = Ad ∨ As + n ≤ Ad ∨ Ad + n ≤ As)
     (hdev : ∀ j w, 0 < w → j + w ≤ n →
       safecc.C.Interp.inDevice cfg.platform (As + j) w = false ∧
       safecc.C.Interp.inDevice cfg.platform (Ad + j) w = false)
-    (hrom : ∀ j w, j + w ≤ n → accessOk cfg false (As + j) w ∧ accessOk cfg true (Ad + j) w)
-    {ps : List (Nat × Nat)} (hps : Parts cfg.xlen ps 0 n) :
+    (hrom : ∀ j w, j + w ≤ n → Width cfg.xlen w → w ∣ j → w ∣ al →
+      accessOk cfg false (As + j) w ∧ accessOk cfg true (Ad + j) w)
+    {ps : List (Nat × Nat)} (hps : Parts cfg.xlen al ps 0 n) :
     Clean cfg s (ps.flatMap fun p =>
         partOf cfg.xlen bs bd (os + (p.1 : Int)) (od + (p.1 : Int)) p.2) ∧
     ∃ s', (ps.flatMap fun p =>
@@ -254,7 +261,7 @@ theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs �
       s'.events = s.events ∧ s'.pc = s.pc ∧
       ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r := by
   -- from a state `s1` where the bytes below `j` are copied
-  suffices key : ∀ (ps : List (Nat × Nat)) (j : Nat) (s1 : State), Parts cfg.xlen ps j n →
+  suffices key : ∀ (ps : List (Nat × Nat)) (j : Nat) (s1 : State), Parts cfg.xlen al ps j n →
       (∀ y, s1.mem y = if Ad ≤ y ∧ y < Ad + j then s.mem (As + (y - Ad)) else s.mem y) →
       s1.events = s.events → s1.pc = s.pc →
       (∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s1.get r = s.get r) →
@@ -280,7 +287,7 @@ theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs �
   | cons p ps ih =>
     obtain ⟨i, w⟩ := p
     intro j s1 hp hmem hev hpc hreg
-    obtain ⟨rfl, hw, hp⟩ := hp
+    obtain ⟨rfl, hw, hwi, hwa, hp⟩ := hp
     have hle : i + w ≤ n := parts_le hp
     have hw0 : 0 < w := by have := hw.1; omega
     rw [List.flatMap_cons, List.foldl_append, clean_append]
@@ -293,7 +300,7 @@ theorem copy_spec (s : State) {bs bd : Reg} (hbs : bs ≠ Emit.ra) (hbs4 : bs �
     obtain ⟨hd1, hd2⟩ := hdev i w hw0 hle
     obtain ⟨hcl2, s2, hf2, hm2, he2, hp2, hr2⟩ := part_spec cfg s1 hbs hbd hbd4 (os + (i : Int))
       (od + (i : Int)) hw (by rw [hAs']; exact hd1) (by rw [hAd']; exact hd2)
-      (by rw [hAs']; exact (hrom i w hle).1) (by rw [hAd']; exact (hrom i w hle).2)
+      (by rw [hAs']; exact (hrom i w hle hw hwi hwa).1) (by rw [hAd']; exact (hrom i w hle hw hwi hwa).2)
     rw [hAs', hAd'] at hf2
     have hlen : (s1.read (As + i) w).length = w := by simp [State.read]
     dsimp only
@@ -440,8 +447,8 @@ section Check
 `S` bytes, with the buffers' first `B` bytes in use. -/
 def PlaceOk (S : Int) (B : Nat) : Stk.Place → Nat → Prop
   | .mem t _, _ => t < 32 ∧ owned t = false
-  | .buf off, n => off + n ≤ B
-  | .frame off, n => -S ≤ off ∧ off + n ≤ 0
+  | .buf off, n => off + n ≤ B ∧ off % 8 = 0
+  | .frame off, n => (-S ≤ off ∧ off + n ≤ 0) ∧ off % 8 = 0
   | .slot _, _ => False
 
 /-- The two places of a copy are not two objects, and two places of one
@@ -458,7 +465,7 @@ theorem instrOk_copy {X : Nat} {dm : safecc.C.DataModel} {B : Nat} {S : Int} {en
     PlaceOk S B dst n ∧ PlaceOk S B src n ∧ Apart dst src n := by
   unfold Emit.instrOk at h
   cases dst <;> cases src <;>
-    simp_all [Emit.regs, PlaceOk, Apart, Emit.inBuf, Emit.inFrame]
+    simp_all [Emit.regs, PlaceOk, Apart, Emit.inBuf, Emit.inFrame, Emit.evenPlace]
 
 end Check
 
@@ -466,7 +473,7 @@ end Check
 
 section Zones
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 /-- Where the `n` bytes at `A` of a place lie: objects below `top`, the
 buffers from `top`, the frame of the running function, which ends at `E`,
@@ -499,7 +506,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
     rw [view_low hu, H.xlen]
     rfl
   | buf off =>
-    have hok : off + n ≤ B := hok
+    have hok : off + n ≤ B := hok.1
     obtain ⟨g, hg, rfl⟩ := hp
     rw [view_low (by decide), hrg.gp] at hg
     cases hg
@@ -512,7 +519,7 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
     exact trunc_nat (by omega)
   | slot l => exact hok.elim
   | frame off =>
-    obtain ⟨hlo, hhi⟩ : -(f : Int) ≤ off ∧ off + n ≤ 0 := hok
+    obtain ⟨hlo, hhi⟩ : -(f : Int) ≤ off ∧ off + n ≤ 0 := hok.1
     obtain ⟨-, rfl⟩ := hp
     rw [view_low (by decide), htp, H.xlen, bits_int (by omega)]
     have hzl : ((e + f : Nat) : Int) + off < (2 : Int) ^ t.xlen := by
@@ -526,6 +533,33 @@ theorem place_machine (H : Hyp t ctx c) (L : Lay t ctx c V B FB top) {R sl : Raw
     show trunc t.xlen (s.get (reg Stk.tp) + off) = _
     rw [hrg.regs _ tp_lt tp_owned, htp, bits_int (by omega)]
     rfl
+
+/-- Where the machine checks alignment, a place of a copy is at a multiple
+of every width of the copy, which divides 8 and `al`. -/
+theorem place_al (L : Lay t ctx c V B FB top) {r : Raw.Regs} {M : Raw.Mem} {E f al : Nat}
+    (hE : V.aligned = true → E % 16 = 0) {p : Stk.Place} {n A : Nat} {e : Nat}
+    (hok : PlaceOk f B p n) (hpa : Stk.placeAligned ctx r al p = true) (hp : PlaceAt ctx r M p n A)
+    (hz : Zone top FB e E p n A) {j w : Nat} (hw : Width t.xlen w) (hj : w ∣ j) (hal : w ∣ al)
+    (h : V.aligned = true) : (A + j) % w = 0 := by
+  have h8 : w ∣ 8 := by
+    rcases hw.1 with rfl | rfl | rfl | rfl <;> decide
+  refine Nat.mod_eq_zero_of_dvd (Nat.dvd_add ?_ hj)
+  cases p with
+  | mem u off =>
+    obtain ⟨rfl, -⟩ := hp
+    simp only [Stk.placeAligned, Bool.and_eq_true, beq_iff_eq] at hpa
+    exact Nat.dvd_trans hal (Nat.dvd_of_mod_eq_zero hpa.2)
+  | buf off =>
+    have h1 := (L.al h).1
+    have h2 : off % 8 = 0 := hok.2
+    have h3 : A = top + off := hz.1
+    exact Nat.dvd_trans h8 (Nat.dvd_of_mod_eq_zero (by omega))
+  | slot l => exact hok.elim
+  | frame off =>
+    have h1 := hE h
+    have h2 : off % 8 = 0 := hok.2
+    have h3 : (A : Int) = E + off := hz.1
+    exact Nat.dvd_trans h8 (Nat.dvd_of_mod_eq_zero (by omega))
 
 /-- The two places of a copy hold equal or apart ranges. -/
 theorem zones_apart {e E : Nat} (hb : top ≤ FB) (hFe : FB ≤ e) {dst src : Stk.Place}
@@ -545,7 +579,7 @@ end Zones
 
 section Step
 
-variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Nat → Bool} {B FB top : Nat} {S0 : List Slot}
+variable {t : safecc.Target} {ctx : Ctx Stk.Graph} {c : Linked} {V : Checks} {B FB top : Nat} {S0 : List Slot}
 
 theorem RG.of_get {R : Raw.Regs} {s s' : State} (h : RG t ctx top R s)
     (hg : ∀ r, r ≠ Emit.ra → r ≠ Emit.t4 → s'.get r = s.get r) : RG t ctx top R s' :=
@@ -609,8 +643,10 @@ theorem sim_copy (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx
   obtain ⟨hcln, s', hf, hm, hev', -, hreg⟩ := copy_spec (cfgOf t ctx c V) s hsr hs4 hdr hd4 _ _
     hAs hAd (by show _ < 2 ^ t.xlen; omega) (by show _ < 2 ^ t.xlen; omega) hov
     (fun j w hw hj => ⟨L.not_dev' (by omega) hw (by omega), L.not_dev' (by omega) hw (by omega)⟩)
-    (fun j w hj => ⟨load_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩,
-      store_ok L fun k hk => ⟨by omega, by unfold room at *; omega⟩⟩)
+    (fun j w hj hw hwj hwa => ⟨load_ok L (fun k hk => ⟨by omega, by unfold room at *; omega⟩)
+        (place_al L (frame_al L hk hg) hso hpal.2 hpa hzs hw hwj hwa),
+      store_ok L (fun k hk => ⟨by omega, by unfold room at *; omega⟩)
+        (place_al L (frame_al L hk hg) hdo hpal.1 hpd hzd hw hwj hwa)⟩)
     (copyParts_ok (X := t.xlen) hX8 al n)
   rw [show (cfgOf t ctx c V).xlen = t.xlen from rfl] at hf hcln
   have he : trI t ctx c a.fd a.pc (.copy dst src n al nx) =

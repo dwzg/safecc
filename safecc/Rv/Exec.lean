@@ -139,6 +139,10 @@ structure Config where
   vacant : Nat → Bool := fun _ => false
   aligned : Bool := false
 
+/-- The machine `cfg` with this answer to whether it faults on misaligned
+accesses. -/
+def Config.withAligned (cfg : Config) (τ : Bool) : Config := { cfg with aligned := τ }
+
 /-- A machine state: the program counter, the registers, the memory and
 the observable events, most recent first. -/
 structure State where
