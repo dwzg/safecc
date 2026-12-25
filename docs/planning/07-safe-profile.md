@@ -1508,7 +1508,7 @@ too, but no rule lets it use it.) An expression may name it in two places only:
 
 So `l` is evaluated once, also where it has a side effect: `v[i++].f = 300` is in
 the profile now, and in the plain program, which kept such an address in a
-temporary object, it is elaborated the same way (`bitPlace`, `stepFree`). Not
+temporary object, it is elaborated the same way (`bitPlace`, `formWay`). Not
 where `l` has an assignment that needs one of the elaborator's objects itself,
 as `v[w.f = 1].f = 2`: the right operand is kept in `.scratch` while `l` is
 evaluated. There, and where `l` calls a function, the address is in a temporary

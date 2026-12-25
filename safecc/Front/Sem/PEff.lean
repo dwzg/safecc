@@ -273,11 +273,12 @@ def binOf : DataModel.ArithOp → Ast.BinOp
 theorem arithOf_binOf (aop : DataModel.ArithOp) : arithOf (binOf aop) = some aop := by cases aop <;> rfl
 theorem cmpOf_binOf (aop : DataModel.ArithOp) : cmpOf (binOf aop) = none := by cases aop <;> rfl
 
-/-- Whether the identifier `x` designates an object of no floating type. -/
-def nfId (x : String) : Bool :=
+/-- Whether the identifier `x`, if it designates an object, does one of no
+floating type. -/
+def nfId (x : String) : Option Bool :=
   match σ.ids x with
-  | some (.obj t _ _) => !fltTyp t
-  | _ => false
+  | some (.obj t _ _) => some (!fltTyp t)
+  | _ => none
 
 /-- The way for `E1`, `l`, and `E2`, `r` (`LvWay`), where `vl` says whether
 `E1` has a volatile access (`volIn`, §5.1.2.3p2), and `pl` whether the

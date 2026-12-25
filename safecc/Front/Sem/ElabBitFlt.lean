@@ -376,9 +376,9 @@ theorem qrun_bitAsg {l r : Ast.Expr} {b : BitF} {ps : Pointer} {w : LvWay} (hq :
 `ve` gives as `R` says (`bitAsgRun`). -/
 theorem bitAsg_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {b : BitF} {ps : Pointer} {s2 s' : Elab.St}
     {vb v : EV} {kc : CompositeKind} {tag rn : String} {c0 : Bool} {o0 : Option Ast.Expr} {ve : Expr}
-    {P : String → Bool} {R : Mem → Except Err (SV × Mem × BFoot)} (ha2 : PAgrees dm σ s2 ctx env)
+    {P : String → Option Bool} {R : Mem → Except Err (SV × Mem × BFoot)} (ha2 : PAgrees dm σ s2 ctx env)
     (hbl : bfL dm σ l = some b) (hpsσ : scratchPtr σ = some ps) (hway : bfWay (nfId σ) l r ≠ .none)
-    (hP : ∀ x, nfId σ x = true → P x = true)
+    (hP : ∀ x b, nfId σ x = some b → P x = some b)
     (evb : QL dm ctx env (.member vb.e kc tag rn) (qoff dm b.off fun m => qbase dm σ m l)) (volb : vb.volatile = false)
     (htw : bfBase l = true → o0 = none ∧ fixedLv vb.e = true ∧ Quiet (fun m => qbase dm σ m l))
     (hpl : bfBase l = true ∨ (placePtr σ).isSome = true)

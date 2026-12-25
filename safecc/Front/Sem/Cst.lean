@@ -304,35 +304,53 @@ inductive LvWay
 deriving DecidableEq, Repr
 
 /-- The way for `E1`, `l`, and `E2`, `r`, by their form (§6.5.16p3: the
-evaluations of the operands are unsequenced). An `E1` with side effects is
-evaluated first, if `E2` leaves the object for the address as it is (`calmE`);
-else after it, if `E1` leaves the object where the implementation keeps the value
-of `E2` as it is (`stepS`: `P` holds of identifiers of no floating type). -/
-def formWay (P : String → Bool) (l r : Ast.Expr) : LvWay :=
-  if pureE l then .twice else if calmE r then .before else if stepS P l then .after else .none
+evaluations of the operands are unsequenced). `P` says whether an identifier
+designates an object of no floating type, if that is known. An `E1` with side
+effects is evaluated after `E2`, if it leaves the object where the
+implementation keeps the value of `E2` as it is (`stepS`): what checks the
+address, for the safe profile, is then followed by the access. Else it is
+evaluated first, if `E2` leaves the object for the address as it is (`calmE`).
+There is no way where it depends on an identifier that `P` does not know. -/
+def formWay (P : String → Option Bool) (l r : Ast.Expr) : LvWay :=
+  if pureE l then .twice
+  else if stepS (fun x => P x == some true) l then .after
+  else if stepS (fun x => P x != some false) l then .none
+  else if calmE r then .before else .none
 
-/-- The way does not change where more identifiers are known to be of no floating
-type, if there is one. -/
-theorem formWay_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) {l r : Ast.Expr}
+/-- The way does not change where the types of more identifiers are known, if
+there is one. -/
+theorem formWay_mono {P Q : String → Option Bool} (h : ∀ x b, P x = some b → Q x = some b) {l r : Ast.Expr}
     (hw : formWay P l r ≠ .none) : formWay Q l r = formWay P l r := by
+  have m1 : stepS (fun x => P x == some true) l = true → stepS (fun x => Q x == some true) l = true :=
+    stepS_mono (fun x hx => by simpa using h x true (by simpa using hx)) l
+  have m2 : stepS (fun x => Q x != some false) l = true → stepS (fun x => P x != some false) l = true :=
+    stepS_mono (fun x hx => by
+      simp only [bne_iff_ne, ne_eq] at hx ⊢
+      exact fun e => hx (h x false e)) l
+  have m3 : stepS (fun x => Q x == some true) l = true → stepS (fun x => Q x != some false) l = true :=
+    stepS_mono (fun x hx => by
+      simp only [beq_iff_eq, bne_iff_ne, ne_eq] at hx ⊢
+      rw [hx]; simp) l
   unfold formWay at hw ⊢
   by_cases h1 : pureE l = true
   · simp only [h1, ↓reduceIte]
-  by_cases h2 : calmE r = true
-  · simp only [h1, h2, ↓reduceIte]
-  by_cases h3 : stepS P l = true
-  · simp only [h1, h2, h3, stepS_mono h l h3, ↓reduceIte]
+  by_cases h2 : stepS (fun x => P x == some true) l = true
+  · simp only [h1, h2, m1 h2, ↓reduceIte]
+  by_cases h3 : stepS (fun x => P x != some false) l = true
   · simp [h1, h2, h3] at hw
+  · have h4 : ¬ stepS (fun x => Q x != some false) l = true := fun e => h3 (m2 e)
+    have h5 : ¬ stepS (fun x => Q x == some true) l = true := fun e => h4 (m3 e)
+    simp only [h1, h2, h3, h4, h5, ↓reduceIte]
 
 /-- The way for an assignment to the bit-field `l`, `l = r` or `l op= r`: `twice`
 where the program names the object that `l` is a member of (`bfBase`), at whose
 bytes it is; else its address is kept, as the bytes that hold the bit-field are
 read and stored one after the other. An `l` without side effects is evaluated
 after `r`. -/
-def bfWay (P : String → Bool) (l r : Ast.Expr) : LvWay :=
+def bfWay (P : String → Option Bool) (l r : Ast.Expr) : LvWay :=
   if bfBase l then .twice else if pureE l then .after else formWay P l r
 
-theorem bfWay_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true) {l r : Ast.Expr}
+theorem bfWay_mono {P Q : String → Option Bool} (h : ∀ x b, P x = some b → Q x = some b) {l r : Ast.Expr}
     (hw : bfWay P l r ≠ .none) : bfWay Q l r = bfWay P l r := by
   unfold bfWay at hw ⊢
   by_cases h1 : bfBase l = true
@@ -342,7 +360,7 @@ theorem bfWay_mono {P Q : String → Bool} (h : ∀ x, P x = true → Q x = true
   · simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hw ⊢
     exact formWay_mono h hw
 
-theorem bfWay_cases {P : String → Bool} {l r : Ast.Expr} (hw : bfWay P l r ≠ .none) :
+theorem bfWay_cases {P : String → Option Bool} {l r : Ast.Expr} (hw : bfWay P l r ≠ .none) :
     bfBase l = true ∧ bfWay P l r = .twice ∨
       bfBase l = false ∧ (bfWay P l r = .after ∨ bfWay P l r = .before) := by
   unfold bfWay at hw ⊢
@@ -356,10 +374,12 @@ theorem bfWay_cases {P : String → Bool} {l r : Ast.Expr} (hw : bfWay P l r ≠
     | false =>
       simp only [h2, Bool.false_eq_true, ↓reduceIte, formWay] at hw ⊢
       split
-      · exact .inr rfl
+      · exact .inl rfl
       · split
-        · exact .inl rfl
         · simp_all
+        · split
+          · exact .inr rfl
+          · simp_all
 
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/
