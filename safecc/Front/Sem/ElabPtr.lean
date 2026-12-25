@@ -2540,7 +2540,7 @@ theorem selectMember_mem {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : Str
 theorem selectMarked_mem {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
     {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : MemAgrees σ s) (hv : v.t = .composite k tag) (hm : σ.member? k tag f = some (o, t, c))
-    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) : selectMember v f s = .ok x := by
+    (h : (selectMember v f >>= fun m => pure (markSrc e v.e m)) s = .ok x) : selectMember v f s = .ok x := by
   obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨ce, -, hx⟩ := selectMember_mem ha hv hm h1
   rw [h1, hx]
@@ -2562,7 +2562,7 @@ theorem selectMarked_agree {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeK
     {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
     (hm : σ.member? k tag f = some (o, t, c))
-    (h : (selectMember v f >>= fun m => pure (markSrc e m)) s = .ok x) :
+    (h : (selectMember v f >>= fun m => pure (markSrc e v.e m)) s = .ok x) :
     ∃ ce, MChain ctx.tenv v.e ce o ∧
       x = (({ e := ce, t := t, lv := true, const := v.const || c.const,
               volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by

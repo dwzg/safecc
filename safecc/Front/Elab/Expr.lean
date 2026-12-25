@@ -794,7 +794,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- call, an assignment, `?:` or a comma)
       match v.lv, v.t with
       | false, .composite .. => valMember v f
-      | _, _ => return markSrc e (← selectMember v f)
+      | _, _ => return markSrc e v.e (← selectMember v f)
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }

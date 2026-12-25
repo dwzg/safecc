@@ -2239,7 +2239,7 @@ theorem lunitA_call {C : (String → List SV → Mem → Except Err (Option SV �
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
       ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
-      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
+      ⟨_, _, _, _, x, t, c, init, _, σ2, os2, -, -, -, hd, h1⟩
     · exact lunitA_call h1 hσ hos o ho
     · exact lunitA_call h1 hσ hos o ho
     · obtain ⟨h2, h3⟩ := hobj hd (hld.cf.trans hσ)

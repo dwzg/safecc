@@ -612,7 +612,7 @@ theorem lunitA_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
                     exact ⟨rfl, lunitA_single _ _ rest r h⟩
                   · split at h
                     · rename_i hal
-                      obtain ⟨specs, ds, al, ss, x, t, c, init, rfl, h1, h2, -, -⟩ := lalObj_some hal
+                      obtain ⟨specs, ds, al, ss, x, t, c, init, ext, rfl, h1, h2, -⟩ := lalObj_some hal
                       exact ⟨declSingle_ext (declSingle_oalign h1 h2),
                         lunitA_single _ _ rest r h⟩
                     · cases h

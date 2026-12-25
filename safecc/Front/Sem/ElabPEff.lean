@@ -936,7 +936,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · -- a bit-field (§6.5.2.3p3, p4), read (§6.3.2.1p2)
           split at ht
           · rename_i b hbf
-            by_cases hbb : ((if pureE e then volIn dm σ e == some false else (placePtr σ).isSome) && !q.volatile) = true
+            by_cases hbb : ((bfDir e (volIn dm σ e) || (!pureE e || (volIn dm σ e).isSome) && (placePtr σ).isSome) && !q.volatile) = true
             · rw [ite_eq_left hbb] at ht
               cases ht
               rw [Bool.and_eq_true, Bool.not_eq_true'] at hbb

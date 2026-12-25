@@ -28,17 +28,7 @@ theorem bfAsgF_some {o : Option BitF} {c : Option Cl} {aop : Option DataModel.Ar
     cases h
     rw [Bool.and_eq_true] at hc
     obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hc.1
-    have hcr : ∃ cr, c = some cr ∧ cr.vt = .float k := by
-      unfold fltOf at hk
-      cases c with
-      | none => cases hk
-      | some cr =>
-        refine ⟨cr, rfl, ?_⟩
-        simp only [Option.map_some] at hk
-        split at hk
-        · rename_i heq; cases hk; simpa using heq
-        · cases hk
-    obtain ⟨cr, rfl, hvt⟩ := hcr
+    obtain ⟨cr, rfl, hvt⟩ := fltOf_some hk
     refine ⟨b, k, cr, ps, rfl, rfl, hvt, hps, rfl, ?_⟩
     rintro a rfl
     have h2 := hc.2

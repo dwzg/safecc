@@ -256,7 +256,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      two up to 16, the alignment of `max_align_t`. A member with a
      stricter alignment than its type comes after padding, a member of
      the core type that the source cannot name, and the type gets that
-     least alignment (`CompositeDef.align`). An object with a stricter
+     least alignment (`CompositeDef.align`). Of several declarations of an
+     object, in the proved fragment each definition has a specifier and
+     every one that has one asks for the same alignment (`lalObj`,
+     §6.7.5p7). An object with a stricter
      alignment than its type is, in the core program, a structure with
      that least alignment and the object as its one member: the object
      is at its start, so the lvalue that names the one names the other.
@@ -279,7 +282,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
      of the core language; `op=`, `++` and `--` read once and write once.
      Where the lvalue has neither a side effect nor a volatile access
-     (`effectFree`), it is evaluated for the read and for the write
+     (`effectFree`; a call, as for the conversion of a floating value to
+     an integer, counts as one), it is evaluated for the read and for the write
      (`volatileOnce`): the right operand is evaluated before the read
      (§6.5.16.2p3) and kept in the elaborator's object `.scratch` unless
      it has no effect either, and the value of a postfix operator is
