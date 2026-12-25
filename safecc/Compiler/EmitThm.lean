@@ -50,6 +50,8 @@ theorem exec_events (cfg : Config) {s s' : State} {i : Instr} (h : Rv.exec cfg s
     simp only [Rv.exec] at h
     split at h
     · cases h
+    split at h
+    · cases h
     cases h
     show ∃ l, (State.set _ _ _).events = _
     rw [St.set_events]
@@ -59,6 +61,8 @@ theorem exec_events (cfg : Config) {s s' : State} {i : Instr} (h : Rv.exec cfg s
     · exact ⟨[], rfl⟩
   | store op a b off =>
     simp only [Rv.exec] at h
+    split at h
+    · cases h
     split at h
     · cases h
     split at h

@@ -51,6 +51,11 @@ theorem safecc.C.Machine.runProgram_iff
 theorem safecc.C.Machine.runTrace_iff
 theorem safecc.C.Machine.diverges_iff
 
+## The machine that faults on misaligned accesses: its runs are runs of the
+## one that performs them, so a theorem about it says no less
+theorem safecc.Rv.strict_step
+theorem safecc.Rv.strict_run
+
 ## Core to RISC-V
 theorem safecc.Compiler.compile_correct
 theorem safecc.Compiler.compile_correct_input
