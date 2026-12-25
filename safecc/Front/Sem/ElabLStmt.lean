@@ -4570,10 +4570,10 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           exact e.2
       subst hds
       obtain ⟨info', s5, h5', hf⟩ := stbind_ok hf
-      obtain ⟨info, h5, rfl⟩ := elabSpecs_lalign (sz := lsize dm σk.ecs) (E := σk.tags)
-        (by
-          rw [PEnv.ecs_of_ids hik]
-          exact sizeOk_lsize hs.sane (hic0.of_ids hT.ids (by rw [hT.dm, hdm])))
+      obtain ⟨info, h5, rfl⟩ := elabSpecs_lalign (sz := lsizeM dm σk) (E := σk.tags)
+        (sizeOk_lsizeM hs.sane
+          (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm]))
+          hF.tagsOk (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) hF.tenv)
         hF.tagsOk (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) (by rw [hT.dm, hdm]) hF.tenv hmal h5'
       have U : info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } ∧
           BlockTagsP dm σb sb (((if u then CompositeKind.union else .struct), c) :: P) σk1 s5 ∧
@@ -4649,9 +4649,10 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           hO5.names hm' ns fun x hx => (hns x hx).elim (plainsOf_impl_none hmokP) plainsOf_lookup_none⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
-      have hsz5 : SizeOk (lsize dm σk1.ecs) s5 := by
-        rw [PEnv.ecs_of_ids hik1]
-        exact sizeOk_lsize hs.sane (hic0.of_ids (by rw [hT5.ids, hT.ids]) hd5)
+      have hsz5 : SizeOk (lsizeM dm σk1) s5 :=
+        sizeOk_lsizeM hs.sane
+          (by rw [PEnv.ecs_of_ids hik1]; exact hic0.of_ids (by rw [hT5.ids, hT.ids]) hd5)
+          hF5.tagsOk (by rw [hT5.ids]; exact htdk) ht5
       have htdk5 : TdOk σk1.tds s5.ids := by rw [hT5.ids]; exact htdk
       cases m with
       | plain y' ty cq a =>
@@ -5257,7 +5258,9 @@ theorem elabStruct_block (hs : PSane dm) {σ1 : PEnv} {s s1 : Elab.St} {u : Bool
     rw [ha.tenv]; simpa using (hms m hm').1
   obtain ⟨rfl, hs1⟩ := elabStruct_core n u (some x) members s s1 t σ.stags ms hm hok hdef
     (by rw [ha.tenv]; exact ha.pos) (by rw [hdmS]; exact hs) hc hd0 ht0 hf0 ha0.stag ha0.tdef
-    (fun q => sizeOk_lsize hs.sane (ha0.ice.ofEcs.of_ids (s' := { S0 with memberQuals := q }) rfl ha0.dm))
+    (fun q => sizeOk_lsizeM hs.sane
+      (ha0.ice.ofEcs.of_ids (s' := { S0 with memberQuals := q }) rfl ha0.dm)
+      ha0.stag ha0.tdef ha0.tenv)
     (fun hx => by cases hx) he
   have hty : TyAg _ s1 := TyAg.define hs ha0.tyAg (hd0.trans hdmS) hdt (by rw [hs1]) (by rw [hs1])
     (by rw [hs1]) (by rw [hs1]) (by rw [hs1]) (by rw [hs1]) (by rw [hs1])

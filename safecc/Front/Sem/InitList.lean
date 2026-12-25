@@ -196,14 +196,13 @@ def lflds (E : TypeEnv) (B : LBits) (k : CompositeKind) (tag : String) :
         if Elab.isRunMember m.name then (bfs.filter (·.run == m.name)).map (LFld.bits i off ·)
         else [LFld.plain i off m])
 
-/-- A bit-field of the fragment (`bfOf`): its declared type is one of
-`bfType` (§6.7.2.1p5), its width is positive and at most
-that of the type (§6.7.2.1p4), it lies inside an `unsigned int` from the
-byte of its first bit, and the bytes that hold it are at offsets that
+/-- A bit-field of the fragment (`bfOf`): its width is positive and at
+most that of its declared type (§6.7.2.1p4, p5), it lies inside an
+`unsigned long long int` from the byte of its first bit, and the bytes that hold it are at offsets that
 `ptrdiff_t` represents. -/
 def lbfOk (b : Elab.BitField) : Bool :=
-  bfType b.kind && decide (0 < b.width) && decide (b.width ≤ dm.width b.kind) &&
-    decide (b.bit % 8 + b.width ≤ dm.width .uint) &&
+  decide (0 < b.width) && decide (b.width ≤ dm.width b.kind) &&
+    decide (b.bit % 8 + b.width ≤ dm.width .ullong) &&
     decide (((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
 
 /-- The number of subobjects of an aggregate or union of type `t`, of

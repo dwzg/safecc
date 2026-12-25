@@ -11,10 +11,13 @@ tests/Run/anonymous.c	lunit	decl:block-extern	21	extern int counter
 tests/Run/arith.c	inside	inside	0	
 tests/Run/array_param.c	lunit	file:prototype	4	typedef int f:1:1
 tests/Run/assigned_on_path.c	inside	inside	0	
-tests/Run/bit_once.c	lunit	file:struct-definition	28	union u {..} 
+tests/Run/bit_bases.c	inside	inside	0	
+tests/Run/bit_float.c	inside	inside	0	
+tests/Run/bit_once.c	inside	inside	0	
 tests/Run/bit_places.c	inside	inside	0	
-tests/Run/bitfields_wide.c	lunit	init:static	13	ga
-tests/Run/bitfields.c	lunit	init:static	13	ga
+tests/Run/bit_wide.c	inside	inside	0	
+tests/Run/bitfields_wide.c	lunit	init:list	60	lc : struct c[2]
+tests/Run/bitfields.c	lunit	init:list	60	lc : struct c[2]
 tests/Run/block_constants.c	inside	inside	0	
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/byte_copy.c	inside	inside	0	
@@ -39,6 +42,7 @@ tests/Run/float_constants_rounding.c	inside	inside	0
 tests/Run/float_constants.c	lunit	init:undefined-constant	0	d4
 tests/Run/float_limits.c	inside	inside	0	
 tests/Run/float_ops.c	inside	inside	0	
+tests/Run/float_steps_call.c	lunit	expr:compound-assign-types	11	statement: d[(int)…--] += five() [double += double]
 tests/Run/float_steps.c	inside	inside	0	
 tests/Run/fp_consts.c	inside	inside	0	
 tests/Run/func_name.c	inside	inside	0	
@@ -79,7 +83,7 @@ tests/Run/ordinary/rpn_calc.c	inside	inside	0
 tests/Run/ordinary/sorting.c	inside	inside	0	
 tests/Run/ordinary/strings_by_hand.c	inside	inside	0	
 tests/Run/ordinary/words.c	inside	inside	0	
-tests/Run/place_left.c	lunit	expr:bit-field-base	17	statement: g[(…)].to->n [n]
+tests/Run/place_left.c	lunit	expr:assign-rvalue	24	statement: pv[(…)]->w = …[…]->w = 7 [safecc.C.IntKind.int = safecc.C.IntKind.int]
 tests/Run/pointers.c	inside	inside	0	
 tests/Run/pragma_register.c	lunit	fundef:old-style	13	
 tests/Run/reject/addr_rvalue.c	elab	elab	0	line 2: in function 'main': the operand of & is not an lvalue (C17 6.5.3.2p1) | lunit0: expr:unary-& line 2
@@ -362,8 +366,8 @@ tests/Run/safe/array_loops.c	inside	inside	0
 tests/Run/safe/array_tail.c	inside	inside	0	
 tests/Run/safe/arrays.c	inside	inside	0	
 tests/Run/safe/assigned_loop.c	inside	inside	0	
-tests/Run/safe/bit_effects.c	lunit	expr:member-unknown	19	statement: r->slot[r->at].seq [seq]
-tests/Run/safe/bit_elements.c	lunit	expr:bit-field-base	35	statement: v[… == … ? ….next : …[…]].next [next]
+tests/Run/safe/bit_effects.c	inside	inside	0	
+tests/Run/safe/bit_elements.c	inside	inside	0	
 tests/Run/safe/bit_sequence.c	inside	inside	0	
 tests/Run/safe/bit_union.c	inside	inside	0	
 tests/Run/safe/call_chain.c	inside	inside	0	
@@ -373,7 +377,7 @@ tests/Run/safe/const64.c	inside	inside	0
 tests/Run/safe/counted_struct.c	inside	inside	0	
 tests/Run/safe/counted.c	inside	inside	0	
 tests/Run/safe/floats_arrays.c	inside	inside	0	
-tests/Run/safe/floats_assign.c	lunit	expr:assign-rvalue	22	statement: s.n *= <lit> [safecc.C.IntKind.int *= double]
+tests/Run/safe/floats_assign.c	inside	inside	0	
 tests/Run/safe/floats_convert.c	inside	inside	0	
 tests/Run/safe/floats_first.c	inside	inside	0	
 tests/Run/safe/floats_newton.c	inside	inside	0	
@@ -422,7 +426,7 @@ tests/Run/safe/reject/array_loop_partial.c	inside	inside	0
 tests/Run/safe/reject/array_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_pointer.c	inside	inside	0	
 tests/Run/safe/reject/array_tail_long.c	inside	inside	0	
-tests/Run/safe/reject/bit_index_assign.c	lunit	expr:bit-field-base	8	statement: v[….n = 2].n [n]
+tests/Run/safe/reject/bit_index_assign.c	inside	inside	0	
 tests/Run/safe/reject/const_pointer.c	inside	inside	0	
 tests/Run/safe/reject/count_address.c	inside	inside	0	
 tests/Run/safe/reject/count_assigned.c	inside	inside	0	
@@ -486,9 +490,9 @@ tests/Run/safe/reject/union_char_array.c	inside	inside	0
 tests/Run/safe/reject/union_partial_overlap.c	inside	inside	0	
 tests/Run/safe/reject/union_unassigned.c	inside	inside	0	
 tests/Run/safe/reject/union_value.c	inside	inside	0	
-tests/Run/safe/reject/unsequenced_bits_index.c	lunit	expr:bit-field-base	5	statement: g[i++].a [a]
+tests/Run/safe/reject/unsequenced_bits_index.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_bits_same.c	inside	inside	0	
-tests/Run/safe/reject/unsequenced_bits_twice.c	lunit	expr:bit-field-base	5	statement: g[….a++].a [a]
+tests/Run/safe/reject/unsequenced_bits_twice.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_bits.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_compound.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced_float_index.c	inside	inside	0	
@@ -555,6 +559,9 @@ tests/Run/safe/trap/switch_div.c	inside	inside	0
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/safe/value_member.c	lunit	expr:member-base-type	10	return: (.unnamed.1 = …(…)).a [struct out]
 tests/Run/scopes.c	lunit	file:object	10	static int table
+tests/Run/sizeof_member.c	inside	inside	0	
+tests/Run/static_bits_wide.c	inside	inside	0	
+tests/Run/static_bits.c	inside	inside	0	
 tests/Run/strings.c	inside	inside	0	
 tests/Run/struct_copies.c	inside	inside	0	
 tests/Run/struct_no_value.c	inside	inside	0	

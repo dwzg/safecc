@@ -26,8 +26,9 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   conversions; \lean{sizeof} and \lean{_Alignof}; members of the
   result of an assignment, \lean{?:} or a comma, and scalar and
   structure members of the value of a call, \lean{f(x).y}; compound
-  literals in functions; \lean{__func__}; bit-fields of any structure that an
-  expression without side effects designates; integer constant
+  literals in functions; \lean{__func__}; bit-fields of any type and width, also with
+  side effects in the expression that designates the structure, assigned integers
+  or floating values; integer constant
   expressions as the elaborator folds them, with \lean{sizeof} of what is
   in scope and, in static assertions, enumerators and array sizes, with
   \lean{offsetof}.\\
@@ -81,8 +82,7 @@ Declarations & Block-scope objects of integer, pointer, structure or
   entity (§6.2.2p2, p3); repeated, \lean{extern} and tentative
   file-scope declarations;
   structures and unions with and without tags at file and block scope,
-  anonymous members, bit-fields laid out as the psABI says (those of
-  \lean{long} and \lean{long long} are not accessed), alignment
+  anonymous members, bit-fields laid out as the psABI says, alignment
   specifiers of members and of objects of static storage duration, flexible
   array members at file scope; enumerations; typedef names;
   several declarators per declaration, through \lean{Ast.splitUnit}.\\
@@ -103,8 +103,7 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   compiler without them is proved (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects;
   members of the value of a call through a pointer; volatile bit-fields;
-  bit-fields in unions, in block-scope types and in initializer
-  lists of static objects; functions with more than eight parameters, compound
+  bit-fields in initializer lists of automatic arrays of structures; functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
   \cref{sec:elaborator} do not hold; access to flexible array members;
   \lean{_Generic}; old-style definitions; functions

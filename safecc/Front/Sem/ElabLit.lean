@@ -311,8 +311,8 @@ theorem bfLeafP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p ps : Poi
     (hsc : (env.lookup sc <|> ctx.globals.lookup sc) = some ps) {lv val : Expr}
     {path : List LStep} (hlv : LvAtE dm σ ctx env (.var core) lv path) (hmp : lmemPath path = true)
     {pre : List LStep} {o : Nat} (hpre : path = pre ++ [.mem o])
-    {bit w : Nat} {k : IntKind} (hk : bfType k = true) (hw0 : 0 < w) (hwk : w ≤ dm.width k)
-    (hsw : bit % 8 + w ≤ dm.width .uint)
+    {bit w : Nat} {k : IntKind} (hw0 : 0 < w) (hwk : w ≤ dm.width k)
+    (hsw : bit % 8 + w ≤ dm.width .ullong)
     (hj : ((bit / 8 + bfCount bit w : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     {R : Mem → Except Err (SV × Mem × BFoot)}
     (hv : QR dm ctx env val (.int k) (qmap R fun _ w => .ok (w.conv dm k))) :
@@ -329,7 +329,7 @@ theorem bfLeafP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p ps : Poi
         2 ^ (8 * dm.sizeofPointer) })) := by
     have : q.addr % 2 ^ (8 * dm.sizeofPointer) = q.addr := Nat.mod_eq_of_lt hlt
     simpa [SV.toPtr_ptr, this] using hl
-  have := exprP_of (QR.bfStoreC (b := ⟨0, bit, w, k⟩) hs hc hl' hsc hk hw0 hwk hsw hj hv.convN)
+  have := exprP_of (QR.bfStoreC (b := ⟨0, bit, w, k⟩) hs hc hl' hsc hw0 hwk hsw hj hv.convN)
   refine this.congr fun m => ?_
   unfold lat
   rw [e1]
@@ -379,12 +379,12 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
           (ptrConvRun dm (σ.fpAt dm sl.e) sl.ty (qty dm σ sl.e) fun m => qval dm σ m sl.e) with
         | error _ => rfl
         | ok m1 => exact f3 m1
-    · obtain ⟨kk, hty, hk, hw0, hwk, hsw, hj, pre, o, hpre⟩ := e13 bit w hbs
+    · obtain ⟨kk, hty, hw0, hwk, hsw, hj, pre, o, hpre⟩ := e13 bit w hbs
       obtain ⟨hmp, ps, hps, hsc⟩ := hbf sl (List.mem_cons_self ..) e12 (by simp [hbs])
       rw [hty] at hok
       obtain ⟨k, hval⟩ := elabVal_int hs hc ihE ha hok hnK e1 e2 (hty ▸ e3)
       obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
-      have hP := bfLeafP (σ := σ) hs hc hp hsc e8.2.1 hmp hpre hk hw0 hwk hsw hj hval
+      have hP := bfLeafP (σ := σ) hs hc hp hsc e8.2.1 hmp hpre hw0 hwk hsw hj hval
       refine ⟨((bfStoreExpr dm l.lv sc l.val bit w kk), fun m =>
         (qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
           (qnum (ptrConvRun dm (σ.fpAt dm sl.e) (.int kk) (qty dm σ sl.e) fun m => qval dm σ m sl.e)) m).map
@@ -556,14 +556,14 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
       obtain ⟨⟨-, hsp⟩, hmp⟩ := this
       exact ⟨hmp, Option.isSome_iff_exists.1 hsp⟩
   have hbit : ∀ l ∈ eover dm σ.tags leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
-      (∃ k, l.ty = .int k ∧ bfType k = true ∧ bit % 8 + w ≤ dm.width .uint) ∧
+      (∃ k, l.ty = .int k ∧ bit % 8 + w ≤ dm.width .ullong) ∧
       fixedLv l.lv = true ∧
       ∃ qt st, s1.ids.findSome? (·.lookup scratchName) = some (.var sc qt st) := by
     intro l hl bit w hb
     obtain ⟨sl, hsl, hbf, hpk', hspk, hty, hbo, hlv⟩ := hL.bitInfo l hl bit w hb
-    obtain ⟨k, hk, hbt, -, -, hsw, -, -⟩ := hbo bit w hbf
+    obtain ⟨k, hk, -, -, hsw, -, -⟩ := hbo bit w hbf
     obtain ⟨-, ps, hps⟩ := hsome sl hsl hspk (by simp [hbf])
-    exact ⟨hpk', ⟨k, hty.trans hk, hbt, hsw⟩, hlv.2.2 rfl, (hscp ps hps).1⟩
+    exact ⟨hpk', ⟨k, hty.trans hk, hsw⟩, hlv.2.2 rfl, (hscp ps hps).1⟩
   obtain ⟨hs2, hT, zb, zs, hZB, hZS, hes⟩ :=
     autoStores_gen hs hc ha1 hag (Nat.le_refl _) hagg' hbit hcons hpk hpk0 hL.bits
       (fun l hl hn => by

@@ -872,10 +872,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           exact e.2
       subst hds
       obtain ⟨info', s5, h5', hf⟩ := stbind_ok hf
-      obtain ⟨info, h5, rfl⟩ := elabSpecs_lalign (sz := lsize dm σk.ecs) (E := σk.tags)
-        (by
-          rw [PEnv.ecs_of_ids hik]
-          exact sizeOk_lsize hs.sane (hic0.of_ids hT.ids (by rw [hT.dm, hdm])))
+      obtain ⟨info, h5, rfl⟩ := elabSpecs_lalign (sz := lsizeM dm σk) (E := σk.tags)
+        (sizeOk_lsizeM hs.sane
+          (by rw [PEnv.ecs_of_ids hik]; exact hic0.of_ids hT.ids (by rw [hT.dm, hdm]))
+          hF.tagsOk (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) hF.tenv)
         hF.tagsOk (by rw [PEnv.tds_of_ids hik, hT.ids]; exact htd0) (by rw [hT.dm, hdm]) hF.tenv hmal h5'
       have U : info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } ∧
           FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s5 ∧
@@ -952,9 +952,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           hO5.names hm' ns fun x hx => (hns x hx).elim (plainsOf_impl_none hmokP) plainsOf_lookup_none⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
-      have hsz5 : SizeOk (lsize dm σk1.ecs) s5 := by
-        rw [PEnv.ecs_of_ids hik1]
-        exact sizeOk_lsize hs.sane (hic0.of_ids (by rw [hT5.ids, hT.ids]) hd5)
+      have hsz5 : SizeOk (lsizeM dm σk1) s5 :=
+        sizeOk_lsizeM hs.sane
+          (by rw [PEnv.ecs_of_ids hik1]; exact hic0.of_ids (by rw [hT5.ids, hT.ids]) hd5)
+          hF5.tagsOk (by rw [hT5.ids]; exact htdk) ht5
       cases m with
       | plain y' ty cq a =>
         obtain ⟨specs, dr, e, hdr, ha⟩ := lfield_plain hd'

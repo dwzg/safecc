@@ -912,7 +912,7 @@ def vcallB (f : Ast.Expr) (c : Option Cl) (q : List CType → Bool) : Bool :=
 where the type has it (§6.7.2.1p11: the psABI's layout, `PEnv.bits`): its
 bits from bit `bit` of the member of the core type that holds its run,
 at the offset `off` of the structure; or `none` where `f` is a member of
-the core type, or no one bit-field of the fragment (`bfType`) has that
+the core type, or no one bit-field has that
 name, held by a member of the elaborator's (`Elab.isRunMember`), nor one
 that is declared `volatile`, which the fragment does not have. A bit-field of the layout lies inside a unit of its declared type,
 whose width it does not exceed (§6.7.2.1p4), and at an offset that
@@ -925,9 +925,9 @@ def bfOf (k : CompositeKind) (tag f : String) : Option BitF :=
     | [b] =>
       match memberOffset? σ.tags k tag b.run with
       | some (o, _) =>
-        if Elab.isRunMember b.run && bfType b.kind && decide (0 < b.width) &&
+        if Elab.isRunMember b.run && decide (0 < b.width) &&
             decide (b.width ≤ dm.width b.kind) &&
-            decide (b.bit % 8 + b.width ≤ dm.width .uint) &&
+            decide (b.bit % 8 + b.width ≤ dm.width .ullong) &&
             decide (((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
         then some ⟨o, b.bit, b.width, b.kind⟩ else none
       | none => none
@@ -1856,6 +1856,53 @@ def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
   qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r
     (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
+
+/-- As `qbfPlaced`, where the structure is determined before the right operand is
+evaluated, by `R2` (`LvWay.before`): so what `r1` calls runs before its value is
+kept in the implementation's object for it, as `keep` does, and `R2` leaves the
+object at `pp` as it is (`calmE`), as `K` checks, which then stores the
+bit-field. -/
+def qbfPlacedL (b : BitF) (pp : Pointer) (keep : Mem → SV → Except UB Mem)
+    (r1 R2 : Mem → Except Err (SV × Mem × BFoot))
+    (K : SV → BFoot → (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
+  let _ ← placed dm pp q m2
+  let (y, m3, fr) ← R2 m2
+  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  let m4 ← lift (keep m3 y)
+  let (v, m5, _) ← K y fr (placed dm pp q) m4
+  pure (v, m5, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- `qbfStoreP` with the structure determined first (`qbfPlacedL`). -/
+def qbfStoreL (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) :=
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt))) r1 r2 fun _ _ r =>
+    qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})
+
+/-- `qbfUpdP` with the structure determined first (`qbfPlacedL`). -/
+def qbfUpdL (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
+    (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong v.toInt)) r1 R2 fun _ fr r => qbfStore dm { b with off := 0 } ps r
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))
+
+/-- The value of the bit-field `b` of the structure that `r1` gives, an expression
+with side effects (§6.3.2.1p2): it is evaluated once, and the implementation keeps
+the address in its object at `pp` while it reads the bytes one after the other, as
+`qbfPlaced`. The read may not touch a modification that `r1` leaves pending
+(§6.5p2). -/
+def qbfGetP (b : BitF) (pp : Pointer) (r1 : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← r1 m
+  let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
+  if hits [bfSpan dm b p.toPtr] fl.pend then throw .unseq
+  let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
+  let _ ← placed dm pp q m2
+  let (v, m3, _) ← qbfGet dm { b with off := 0 } (placed dm pp q) m2
+  pure (v, m3, { fl with rd := bfSpan dm b p.toPtr :: fl.rd })
 
 /-- `E++` (`aop` the addition) or `E--` (the subtraction) on the bit-field `b`
 of the structure that `r1` gives (§6.5.2.4p2) through the implementation's
