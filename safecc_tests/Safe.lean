@@ -419,7 +419,6 @@ def frozen (src : String) : String :=
 #guard out "static int g; static int *f(void) { return &g; } static int h(long *p) { return (int)*p; } int main(void) { return h((long *)f()); }" "changes the type it points to"
 #guard out "static int g; static int *f(void) { return &g; } int main(void) { return *f(); }" "the pointer that a call returns is dereferenced"
 #guard out "static int g; static int f(void) { return 0; } static int h(int *p) { return p == f(); } int main(void) { return h(&g); }" "error"
--- not in the profile yet: pointers to pointers
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
 -- < (6.5.8p5)
 #guard prof "static int f(int *p, int *q) { return p == q; } int main(void) { int x = 1; return f(&x, &x); }" = "in"
@@ -442,7 +441,7 @@ def frozen (src : String) : String :=
 #guard out "static int g; static int f(int *p) { return p < &g; } int main(void) { return f(&g); }" "a relational comparison of pointers"
 #guard out "static int g; static int f(int *p) { return &g >= p; } int main(void) { return f(&g); }" "a relational comparison of pointers"
 #guard out "static int f(int *p) { return p == (int *)4; } int main(void) { int y = 0; return f(&y); }" "a pointer compared that is not in the profile"
-#guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
+#guard prof "static int f(int **p) { return 1; } int main(void) { return f(0); }" = "in"
 #guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
 -- an array is passed as a pointer to its first element (C17 6.3.2.1p3)
 #guard prof "int a[3]; static int first(int *p) { return *p; } int main(void) { return first(a); }" = "in"
@@ -1077,6 +1076,13 @@ def outList (decls main frag : String) : Bool := out (nodes ++ decls ++ "\nint m
 #guard outList "" "first = 0; return 0;" "error"
 -- a pointer to a pointer is stored as another
 #guard list "static struct node **link = &head;" "*link = first; link = &(*link)->next; *link = 0; return head->next == 0;" = "in"
+-- pointers to pointers as objects of a function and as parameters (6.7.6.1), to links and to objects of the
+-- function that hold static pointers; a call may fill such an object
+#guard list "static void put(struct node **p, struct node *n) { while (*p) p = &(*p)->next; *p = n; }" "put(&head, &pool[1]); put(&head, first); return head->next == first;" = "in"
+#guard list "static int pop(struct node **out) { *out = head; if (head) head = head->next; return head != 0; }" "struct node *n; pop(&n); return n == 0;" = "in"
+#guard list "static int f(struct node **p, struct node **q) { return p == q ? 0 : (*p)->key; } struct list { struct node *a; }; static int g(struct list *l) { return f(&l->a, &l->a); }" "static struct list l; return g(&l);" Target.rv32 = "in"
+#guard outList "static struct node *t; static void put(struct node **p) { t = *p; }" "struct node n = {1}; struct node *m = &n; put(&m); return 0;" "the address of the pointer m is passed"
+#guard outList "static int pop(int c, struct node **out) { if (c) *out = head; return c; }" "struct node *n; pop(0, &n); return n == 0;" "may be unassigned"
 -- `<` (6.5.8p5), and subscripts of a stored pointer
 #guard outList "" "return head < first;" "a relational comparison of pointers"
 #guard outList "static int t[4], *q = t;" "return q[1];" "q"

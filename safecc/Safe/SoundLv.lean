@@ -1242,19 +1242,19 @@ theorem sound_addrVar (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} 
     split at hc
     · rename_i hcond
       cases hc
-      obtain ⟨hty, hnp, hfz⟩ := hcond
-      have hnp' : isPtr w.ty = false := by rw [hty]; exact hnp
+      obtain ⟨hty, hfz⟩ := hcond
+      obtain ⟨hnp', hsub⟩ := objIs_sub (dm := ctx.dm) (tenv := ctx.tenv) hty
       obtain ⟨id, base, hl, hΘ, hh⟩ := hg.1.find_root hw hnp' hfz
-      rw [hty] at hh hΘ
       have hok : PtrOK ctx Θ N env m [(x, q.const)] q U ⟨.alloc id, base⟩ :=
         .inr ⟨x, id, base, 0, List.mem_singleton.2 rfl, hl,
-          by rw [hΘ]; exact Sub.root, rfl⟩
-      obtain ⟨s, al, hsz⟩ := hh.wf.size
-      have hlt := holdsG_sub_addr_lt hh Sub.root hsz
+          by rw [hΘ]; exact hsub, rfl⟩
+      obtain ⟨s, al, hsz⟩ := (holdsG_sub_wf hh hsub).size
+      obtain ⟨S, A, hS⟩ := hh.wf.size
+      have hlt := holdsG_sub_addr_lt hh hsub hsz
       exact ⟨_, hl, ⟨_, rfl,
-        ⟨fun _ => .inr hok, fun b hb => ⟨by dsimp only; omega, valid_own (hpos _) (o := 0) hl hΘ hh hsz (Nat.zero_le _),
-          s, al, hsz, holdsG_sub_aligned hh Sub.root hsz, one_elems hone hok hb s⟩⟩,
-        fun s al hU => holdsG_sub_aligned hh Sub.root hU⟩, hg, Frame.refl _ _ _⟩
+        ⟨fun _ => .inr hok, fun b hb => ⟨by dsimp only; omega, valid_own (hpos _) (o := 0) hl hΘ hh hS (Nat.zero_le _),
+          s, al, hsz, holdsG_sub_aligned hh hsub hsz, one_elems hone hok hb s⟩⟩,
+        fun s al hU => holdsG_sub_aligned hh hsub hU⟩, hg, Frame.refl _ _ _⟩
     · cases hc
   · cases hc
 
@@ -1515,7 +1515,7 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
       · rename_i hcond
         cases hc
         obtain ⟨hz, hokU⟩ := hcond
-        obtain ⟨s, al, hsz⟩ := (okType_wf _ _ hokU).size
+        obtain ⟨s, al, hsz⟩ := (okPte_wf hokU).size
         exact OkM.pure ⟨⟨_, rfl, ⟨fun _ => .inl rfl, fun b hb => ⟨Nat.two_pow_pos _, .inl rfl, s, al, hsz,
           Nat.zero_mod _, zero_elems hz hb s⟩⟩,
           fun _ _ _ => Nat.zero_mod _⟩, hg, Frame.refl _ _ _⟩
@@ -1560,7 +1560,7 @@ theorem sound_ptr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
             have hro : ∀ {qq : Pointer}, Pointee ctx.dm ctx.tenv Θ N m U w.ro qq →
                 Pointee ctx.dm ctx.tenv Θ N m U q.const qq := fun h => h.mono_ro fun e =>
               hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
-            obtain ⟨s, al, hsz⟩ := (okType_wf _ _ hokU).size
+            obtain ⟨s, al, hsz⟩ := (okPte_wf hokU).size
             -- the pointer the parameter holds: aligned, and a null pointer or
             -- one to an object where it is not declared with `__counted_by`
             obtain ⟨id, p, qv, hl, hcell, hP, hal, hPt, hvd⟩ : ∃ id p qv,

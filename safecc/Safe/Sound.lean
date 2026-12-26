@@ -83,18 +83,17 @@ theorem sound_addr (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
         split at hc
         · rename_i hcond
           cases hc
-          obtain ⟨hty, hnp, hfz, hinit, hconst, hst⟩ := hcond
-          have hnp' : isPtr w.ty = false := by rw [hty]; exact hnp
+          obtain ⟨hty, hfz, hinit, hconst, hst⟩ := hcond
+          obtain ⟨hnp', hsub⟩ := objIs_sub (dm := ctx.dm) (tenv := ctx.tenv) hty
           obtain ⟨id, base, hl, hΘ, hh⟩ := hg.1.find_root hw hnp' hfz
-          rw [hty] at hh hΘ
           have hlt := hg.static_lt hG hst hl
           refine OkM.bind (evalLv_var hl F m) ?_
           rintro _ _ ⟨rfl, rfl⟩
           have hro : q.const = false → w.ro = false := fun e =>
             hconst.resolve_left (by rw [e]; exact Bool.false_ne_true)
-          refine OkM.pure ⟨_, rfl, ⟨id, base, 0, hlt, rfl, by rw [hΘ]; exact Sub.root, ?_⟩,
+          refine OkM.pure ⟨_, rfl, ⟨id, base, 0, hlt, rfl, by rw [hΘ]; exact hsub, ?_⟩,
             hg, Frame.refl _ _ _, fun _ hgo => staticP_of hg hG hgo hw hst hl hnp' hfz hinit
-              (o := 0) (by rw [hty]; exact Sub.root) hro⟩
+              (o := 0) hsub hro⟩
           rw [hΘ]
           exact (hh.mono fun o _ _ _ => Var.ini_of_init hinit o).mono_ro hro
         · cases hc
@@ -220,8 +219,8 @@ theorem chkCmpAddr_addr {dm : DataModel} {tenv : TypeEnv} {funs : List FunDef} {
       · rename_i hc
         cases h
         obtain ⟨h1, h2, h3, h4⟩ := hc
-        refine ⟨w.ty, ?_⟩
-        simp [chkAddr, hw, h1, h2, h3, h4]
+        refine ⟨refTy w.ty, ?_⟩
+        simp [chkAddr, hw, objIs_ref h1, h2, h3, h4]
       · cases h
     · cases h
   · rename_i lv hnv
@@ -402,7 +401,7 @@ theorem addrStat_addr {dm : DataModel} {tenv : TypeEnv} {Γ Δ : Scope} {e : Exp
       · rename_i hc
         cases h
         obtain ⟨h1, h2, h3, h4, h5⟩ := hc
-        exact ⟨_, _, rfl, by cases hr : w.ro <;> simp [chkAddr, hw, h1, h2, h3, h4, hr], h5⟩
+        exact ⟨_, _, rfl, by cases hr : w.ro <;> simp [chkAddr, hw, objIs_ref h1, h2, h3, h4, hr], h5⟩
       · cases h
     · cases h
   · rename_i lv hnv
@@ -2524,14 +2523,14 @@ theorem sound_args (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
                     split at hr
                     · rename_i hcond
                       cases hr
-                      obtain ⟨hty, hnp, hfz⟩ := hcond
-                      have hnp' : isPtr w.ty = false := by rw [hty]; exact hnp
+                      obtain ⟨hty, hfz⟩ := hcond
+                      obtain ⟨hnp', hsub⟩ := objIs_sub (dm := ctx.dm) (tenv := ctx.tenv) hty
                       obtain ⟨id, base, hl, hΘ, -⟩ := hg.1.find_root hw hnp' hfz
                       refine OkM.bind (evalLv_var hl F m) ?_
                       rintro _ _ ⟨rfl, rfl⟩
                       refine OkM.pure ⟨.inr ⟨ho, (x, some 0, U), rfl, ?_⟩, hg, Frame.refl _ _ _⟩
                       exact ⟨q, _, id, base, rfl, rfl, hl, .inl ⟨by rw [hΘ]; exact hnp', 0,
-                        by rw [hΘ, hty]; exact Sub.root, rfl, fun c hc => by cases hc; rfl⟩⟩
+                        by rw [hΘ]; exact hsub, rfl, fun c hc => by cases hc; rfl⟩⟩
                     · cases hr
                   · cases hr
                 · obtain ⟨⟨pl, Γl⟩, hrl, hr⟩ := exc_bind hr
@@ -2818,7 +2817,7 @@ theorem params_ok {params : List (Ident × CType)} {cs : List (Ident × Ident)} 
     (hd : declVars ctx.dm ctx.tenv true params = .ok ps) (hnd : (params.map (·.1)).Nodup)
     (hco : countsOk cs (ps.map (Var.count cs)) = true) (hos : outsOk ctx.dm ctx.tenv os (ps.map (Var.count cs)) = true) :
     (∀ v ∈ (ps.map (Var.count cs)).map (Var.outify os), v.mv = none ∧ v.adr = none ∧ v.tgt = none) ∧
-    (∀ v ∈ (ps.map (Var.count cs)).map (Var.outify os), ∀ q U, v.agg = some (.pointer q U) → isFn U = false →
+    (∀ v ∈ (ps.map (Var.count cs)).map (Var.outify os), ∀ q U, v.agg = some (.pointer q U) → isFn U = false ∧ isPtr U = false →
       okType ctx.dm ctx.tenv depth U = true) ∧
     (∀ v ∈ (ps.map (Var.count cs)).map (Var.outify os), ∀ c, v.cnt = some c → szOf c = none →
       ∀ w ∈ (ps.map (Var.count cs)).map (Var.outify os), w.name = c → w.frozen = true ∧ w.val = none ∧ w.init = true) ∧
@@ -2827,7 +2826,7 @@ theorem params_ok {params : List (Ident × CType)} {cs : List (Ident × Ident)} 
       isFn U = false ∧ (v.name, .pointer q U) ∈ params) ∧
     (((ps.map (Var.count cs)).map (Var.outify os)).map (·.name)).Nodup := by
   have hpt : ∀ {params : List (Ident × CType)} {ps : List Var}, declVars ctx.dm ctx.tenv true params = .ok ps →
-      ∀ x q U, (x, .pointer q U) ∈ params → isFn U = false → okType ctx.dm ctx.tenv depth U = true := by
+      ∀ x q U, (x, .pointer q U) ∈ params → isFn U = false ∧ isPtr U = false → okType ctx.dm ctx.tenv depth U = true := by
     intro params
     induction params with
     | nil => intro ps _ x q U h; cases h
@@ -2841,8 +2840,10 @@ theorem params_ok {params : List (Ident × CType)} {cs : List (Ident × Ident)} 
         split at h1
         · rename_i hc
           rcases hc.2 with h | ⟨-, h⟩
-          · exact h
-          · rw [hnf] at h; cases h
+          · rcases okOr h with h | ⟨q', V, rfl, -⟩
+            · exact h
+            · cases hnf.2
+          · rw [hnf.1] at h; cases h
         · cases h1
       · exact ih h2 x q U hm hnf
   obtain ⟨hps, -⟩ := declVars_params hd

@@ -5,8 +5,8 @@ Usage: gen_safe_stored.py FROM TO DIR   (one program per seed, DIR/rNNNN.c)
 
 A pool of nodes of static storage duration (C17 6.2.4p3) with links that are members and elements
 (6.7.2.1p3), objects of static storage duration of pointer type, and tables of pointers with initializers
-(6.6p9). Random operations change the links and read through them: every link is null or points to a node of the
-pool, and is checked before it is followed, so the behaviour is defined. The program returns a checksum below 128.
+(6.6p9), and pointers to the links (6.7.6.1). Random operations change the links and read through them: every link is null or
+points to a node of the pool, and is checked before it is followed, so the behaviour is defined. The program returns a checksum below 128.
 """
 import random, sys
 
@@ -52,8 +52,26 @@ def prog(seed):
         r.randrange(1, 6), link('n'), num('n'), ' + (unsigned)(n->f * 2)' if real else ''))
     o.append('static struct pair both(struct node *a, struct node *b) { struct pair p = {a, b}; p.n = a == b; return p; }\n')
 
+    o.append('static int pop(struct node **from, struct node **out) { *out = *from; if (!*from) return 0; *from = (*out)->%s; return 1; }\n'
+             % r.choice(['up', 'in.peer', 'to[0]']))
+    o.append('static void swap(struct node **a, struct node **b) { struct node *t = *a; *a = *b; *b = t; }\n')
+
+    def spot(p=None):
+        """The address of an object of pointer type, of static storage duration or `p`."""
+        return r.choice((['&' + p] if p else []) + ['&head', '&spare', '&table[x %% %du]' % size, '&kept.b', '&pool[x %% %du].up' % size])
+
     def stmt(p, q):
-        k = r.randrange(14)
+        k = r.randrange(18)
+        if k == 14:
+            return '{ struct node *t; mix((unsigned)pop(%s, &t)); if (t) mix((unsigned)%s); }' % (spot(p), num('t'))
+        if k == 15:
+            return 'swap(%s, %s);' % (spot(p), spot(q))
+        if k == 16:
+            l = r.choice(['up', 'in.peer', 'to[%d]' % r.randrange(links)])
+            return ('{ struct node **w = %s; for (int i = 0; *w && i < %d; i++) { mix((unsigned)%s); w = &(*w)->%s; } *w = %s; }'
+                    % (spot(), r.randrange(1, 5), num('(*w)'), l, r.choice(['0', p, q])))
+        if k == 17:
+            return '{ struct node **w = %s; if (*w && (*w)->up) *w = (*w)->up; mix(*w == %s); }' % (spot(), p)
         if k == 0:
             return '%s = %s;' % (p, r.choice(['pick(x)', 'next(%s, x)' % q, 'head', 'spare', 'table[x %% %du]' % size, 'fixed']))
         if k == 1:

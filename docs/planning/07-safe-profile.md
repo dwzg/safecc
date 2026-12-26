@@ -837,6 +837,13 @@ the checked semantics stops a read of an unassigned object.
 **Not yet.** The address of a subobject at an index the check does not
 know is not known to be filled. Stage 21 passes out-parameters on.
 
+A known limit: what a call in the right operand of `&&` or `||` assigns
+through an out-parameter is not carried on to where that operand was
+evaluated (§6.5.13p4, §6.5.14p4), as in `if (c || get(&b) || b)` or
+`if (!c && !get(&b)) return b;`. An assignment there, `(b = 2)`, is carried
+on, and so is what a call in the first operand assigns. Since stage 39
+such an object is set to zero and named, so the program stays in the profile.
+
 ## Out-parameters passed on (stage 21)
 
 A function may hand its own out-parameter on, as `void two(int *p) {
@@ -2081,8 +2088,7 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 
 ### What is done: stored pointers
 
-The first part, and with it the static parameters and the structures of automatic storage duration with
-pointers of the second. Left are pointers to pointers (`&m`) and pointers to functions in tables.
+The first two parts. Left are pointers to functions in tables.
 
 **The invariant** is `PtrInv.ok U c q`, for each pointer `q` to `U` that an assigned part of an object holds (`HoldsG`) or
 a structure value has (`AggVal`). The class leaves open what it says; the proof of the profile takes `StaticP`,
@@ -2119,6 +2125,11 @@ the same (`evalRv_mono`).
 
 **Start-up** has one case less: a pointer of static storage duration is an aggregate too, and its initialisers, the addresses
 among them, are stored as they come (`initOk`, `globPtrOk`), in structures and tables as well.
+
+**Pointers to pointers** need no rule of their own but that a pointer may point to a pointer type (`okPte`): an object of
+type `struct node *` is a part of a cell, of an array or of a structure, and what is stored through `struct node **` is a static
+pointer, whoever holds the object. So `&m` is passed for a cell `m` (`objIs`), also unassigned for an out-parameter, and one whose
+address is taken has to be a cell: a pointer that may point to an object of the function is not given away by its address.
 
 **Not accepted** although the invariant would allow it: `f(x)->m` and `(p = q)->m`, where the pointer is no object and
 its evaluation cannot be repeated for the check. The program has to name the pointer.
