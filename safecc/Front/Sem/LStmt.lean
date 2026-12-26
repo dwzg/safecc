@@ -3389,7 +3389,7 @@ def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
 its structure or union,
 as by simple assignment (§6.7.9p11, §6.5.16.1p2; `lleafRun`), in order; a mark stores nothing. A leaf of a
 bit-field stores as a simple assignment to the bit-field does
-(`qbfStore`, §6.7.2.1p10, §6.3.1.3): the value converted to its declared
+(`qbfStoreR`, §6.7.2.1p10, §6.3.1.3), after its value is evaluated: the value converted to its declared
 type, its bits in the bytes that hold it, the other bits as they were,
 through the implementation's own object (`scratchPtr`); without that
 object in scope the list is not of the fragment (`linitIOk`). -/
@@ -3406,7 +3406,7 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))) m
+          let (_, m, _) ← qbfStoreR dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))) m
           lleaves σ p ls m
         | _, _ => .ok m
 
@@ -3486,8 +3486,7 @@ object (a bit-field: the bytes that hold it), but for those overridden
 (`lover`), and which initialize each
 union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17, p19), and those of
 structures and unions as `lwholeOk` says. A leaf of a
-bit-field needs the implementation's own object (`lleaves`); a bit-field
-in an element of an array is not of the fragment (`lmemPath`). -/
+bit-field needs the implementation's own object (`lleaves`). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
   | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
   | .list items b =>
@@ -3500,7 +3499,7 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
-          (scratchPtr σ).isSome && lmemPath l.path
+          (scratchPtr σ).isSome
         | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
       ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
     | none => false

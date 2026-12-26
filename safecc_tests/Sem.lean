@@ -2785,9 +2785,11 @@ def surfLayout (ms : List LMem) :
   return s.a * 10 + s.b; }" == some ["main"]
 #guard coreRun "int main(void) { struct S { unsigned a : 3; int b : 4; } s = { .b = -2, .a = 5 };
   return s.a * 10 + s.b; }" == some 48
--- not yet of the fragment: a bit-field in an element of an array
+-- a bit-field in an element of an array
+#guard coreRun "struct S { int a : 3; int c; };
+  int main(void) { struct S s[2] = { { 1, 2 }, { -3 } }; return s[0].c * 10 + s[0].a - s[1].a + s[1].c; }" == some 24
 #guard lunitOf "struct S { int a : 3; int c; };
-  int main(void) { struct S s[2] = { { 1, 2 } }; return s[0].c; }" == none
+  int main(void) { struct S s[2] = { { 1, 2 } }; return s[0].c; }" == some ["main"]
 -- objects with static storage duration, elements of arrays too (§6.7.9p4): the
 -- neighbours of a bit-field keep their bits, and a later initializer wins (p19)
 #guard lunitOf "struct S { int a : 3; int c; } g = { 1, 2 }; int main(void) { return g.c; }" == some ["main"]
@@ -6343,6 +6345,10 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 -- calls on both sides: the address is kept in an object of the function
 -- (`Elab.keptName`)
 #guard inRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3
+-- in the initializer list of an automatic array of structures, of a structure with
+-- such a member and of a compound literal (§6.7.9p17, p21), with calls in the list
+#guard inRun "struct c { unsigned m : 2, o : 3; signed s : 4; int k; }; int f(int x) { return x; } int main(void) { struct c v[2] = { { 1, 5, -3, 7 }, { .s = f(2), .k = 9 } }; struct { struct c c[2]; char e; } w = { .c[1].o = f(6) }; return v[0].m * 100 + v[0].o * 10 + v[1].s + (v[1].m == 0) + w.c[1].o + (v[0].s == -3) + w.c[0].o; }" 160
+#guard inRun "struct c { unsigned m : 2, o : 3; }; int main(void) { int i = 1; struct c (*p)[2][2] = &(struct c[2][2]){ { { 1, 2 }, { 3, i++ + 5 } }, { { 2, 4 }, { 1, 7 } } }; return (*p)[0][1].o * 100 + (*p)[1][0].m * 10 + (*p)[1][1].o + i; }" 629
 -- not of the fragment: a `volatile` or `const` structure, and one in parentheses
 #guard outRun (bfDs ++ "int main(void) { volatile struct c v = {0}; v.o = 3; return 0; }") 0
 #guard outRun (bfDs ++ "int main(void) { (g[1].c.o) = 3; return g[1].c.o; }") 3

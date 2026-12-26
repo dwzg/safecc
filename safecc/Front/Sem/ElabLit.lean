@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabInit
+import safecc.Front.Sem.ElabPure
 import safecc.Front.Sem.LTab
 
 /-!
@@ -259,40 +260,36 @@ theorem exprP_of {ce : Expr} {t : CType} {r : Mem → Except Err (SV × Mem × B
   obtain ⟨-, hsm, N, hN⟩ := h m hm w m1 fp hq
   exact ⟨hsm, N, fun f hf => ⟨_, hN f hf⟩⟩
 
-/-- The member a path of members only leads to (`lmemPath`). -/
-def memEnd (dm : DataModel) (P : SV) : List LStep → SV
-  | [] => P
-  | .mem o :: path => memEnd dm (.ptr { P.toPtr with addr := (P.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }) path
-  | .elem .. :: path => memEnd dm P path
+/-- The steps to a subobject change nothing, and lead to the same subobject in each
+memory with the same allocations (§6.5.2.1p2, §6.5.2.3p3). -/
+theorem Quiet.lat (p : Pointer) (path : List LStep) : Quiet (Sem.lat dm σ p path) := by
+  have key : ∀ (path : List LStep) {r : Mem → Except Err (SV × Mem × BFoot)}, Quiet r →
+      Quiet (path.foldl (lstep dm σ) r) := by
+    intro path
+    induction path with
+    | nil => exact fun h => h
+    | cons st path ih =>
+      intro r h
+      rw [List.foldl_cons]
+      refine ih ?_
+      cases st with
+      | mem o => simp only [lstep]; exact h.qmap fun _ _ _ _ _ => rfl
+      | elem t i =>
+        simp only [lstep]
+        exact h.qbin (Quiet.pure _) fun m M rd v w hM => by
+          simp only [padd, hM.ptrAdd]
+  exact key path (Quiet.pure _)
 
-/-- Steps to members only (§6.5.2.3p3) do not depend on the memory: the
-surface semantics and the core find the same pointer. -/
-theorem memPath_const : ∀ (path : List LStep) (P : SV), lmemPath path = true →
-    path.foldl (lstep dm σ) (fun m => .ok (P, m, {})) = (fun m => .ok (memEnd dm P path, m, {})) ∧
-    path.foldl (lstepU dm σ) (fun _ => .ok P) = fun _ => .ok (memEnd dm P path)
-  | [], _, _ => ⟨rfl, rfl⟩
-  | .mem o :: path, P, h => by
-    simp only [lmemPath, List.all_cons, Bool.and_eq_true] at h
-    simp only [List.foldl_cons, memEnd]
-    have e1 : lstep dm σ (fun m => .ok (P, m, {})) (.mem o) = fun m =>
-        .ok (.ptr { P.toPtr with addr := (P.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }, m, {}) := by
-      funext m; simp [lstep, qmap, lift, bind, Except.bind, pure, Except.pure, Except.mapError]
-    have e2 : lstepU dm σ (fun _ => .ok P) (.mem o) = fun _ =>
-        .ok (.ptr { P.toPtr with addr := (P.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) }) := by
-      funext m; simp [lstepU, Except.bind]
-    rw [e1, e2]
-    exact memPath_const path _ (by simpa [lmemPath] using h.2)
-  | .elem .. :: path, P, h => by simp [lmemPath] at h
-
-theorem memEnd_mem (P : SV) (pre : List LStep) (o : Nat) :
-    ∃ q : Pointer, memEnd dm P (pre ++ [.mem o]) = .ptr q ∧ q.addr < 2 ^ (8 * dm.sizeofPointer) := by
-  induction pre generalizing P with
-  | nil =>
-    exact ⟨_, rfl, Nat.mod_lt _ (Nat.two_pow_pos _)⟩
-  | cons st pre ih =>
-    cases st with
-    | mem o' => exact ih _
-    | elem => exact ih _
+/-- A path whose last step is to a member leads to an address of the address space
+(§6.5.2.3p3). -/
+theorem lat_mem {p : Pointer} {pre : List LStep} {o : Nat} {m m' : Mem} {v : SV} {f : BFoot}
+    (h : lat dm σ p (pre ++ [.mem o]) m = .ok (v, m', f)) :
+    ∃ q : Pointer, v = .ptr q ∧ q.addr < 2 ^ (8 * dm.sizeofPointer) := by
+  unfold lat at h
+  simp only [List.foldl_append, List.foldl_cons, List.foldl_nil, lstep] at h
+  obtain ⟨u, -, hu⟩ := qmap_ok h
+  cases hu
+  exact ⟨_, rfl, Nat.mod_lt _ (Nat.two_pow_pos _)⟩
 
 /-- The number of a value converted to the kind `k` of a bit-field. -/
 theorem QR.convN {ce : Expr} {k : IntKind} {R : Mem → Except Err (SV × Mem × BFoot)}
@@ -309,7 +306,7 @@ theorem QR.convN {ce : Expr} {k : IntKind} {R : Mem → Except Err (SV × Mem ×
 theorem bfLeafP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p ps : Pointer}
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p)
     (hsc : (env.lookup sc <|> ctx.globals.lookup sc) = some ps) {lv val : Expr}
-    {path : List LStep} (hlv : LvAtE dm σ ctx env (.var core) lv path) (hmp : lmemPath path = true)
+    {path : List LStep} (hlv : LvAtQ dm σ ctx env (.var core) lv path)
     {pre : List LStep} {o : Nat} (hpre : path = pre ++ [.mem o])
     {bit w : Nat} {k : IntKind} (hw0 : 0 < w) (hwk : w ≤ dm.width k)
     (hsw : bit % 8 + w ≤ dm.width .ullong)
@@ -317,23 +314,18 @@ theorem bfLeafP (hs : PSane dm) (hc : ctx.dm = dm) {core sc : Ident} {p ps : Poi
     {R : Mem → Except Err (SV × Mem × BFoot)}
     (hv : QR dm ctx env val (.int k) (qmap R fun _ w => .ok (w.conv dm k))) :
     EffP dm ctx env (bfStoreExpr dm lv sc val bit w k) fun m =>
-      (qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p path) (qnum R) m).map (·.2.1) := by
-  obtain ⟨e1, e2⟩ := memPath_const (dm := dm) (σ := σ) path (.ptr p) hmp
-  have hl := hlv _ (LEv.var hp)
-  rw [e2] at hl
-  obtain ⟨q, hq, hlt⟩ := memEnd_mem (dm := dm) (.ptr p) pre o
-  rw [← hpre] at hq
-  rw [hq] at hl e1
-  have hl' : LEv dm ctx env lv (fun _ => .ok (.ptr
-      { (SV.ptr q).toPtr with addr := ((SV.ptr q).toPtr.addr + (⟨0, bit, w, k⟩ : BitF).off) %
-        2 ^ (8 * dm.sizeofPointer) })) := by
-    have : q.addr % 2 ^ (8 * dm.sizeofPointer) = q.addr := Nat.mod_eq_of_lt hlt
-    simpa [SV.toPtr_ptr, this] using hl
-  have := exprP_of (QR.bfStoreC (b := ⟨0, bit, w, k⟩) hs hc hl' hsc hw0 hwk hsw hj hv.convN)
-  refine this.congr fun m => ?_
-  unfold lat
-  rw [e1]
-  rfl
+      (qbfStoreR dm ⟨0, bit, w, k⟩ ps (lat dm σ p path) (qnum R) m).map (·.2.1) := by
+  have hl : QL dm ctx env lv (qoff dm (⟨0, bit, w, k⟩ : BitF).off (lat dm σ p path)) := by
+    refine (hlv _ (QL.var hp)).mono fun m _ v m' fp hv => ⟨fp, ?_⟩
+    obtain ⟨u, hu, hv⟩ := qmap_ok hv
+    rw [hpre] at hu
+    obtain ⟨q, rfl, hq⟩ := lat_mem hu
+    rw [← hpre] at hu
+    have e : q.addr % 2 ^ (8 * dm.sizeofPointer) = q.addr := Nat.mod_eq_of_lt hq
+    simp only [SV.toPtr_ptr, Nat.add_zero, e, Except.ok.injEq] at hv
+    subst hv
+    exact hu
+  exact exprP_of (QR.bfStore (b := ⟨0, bit, w, k⟩) hs hc (Quiet.lat p path) hl hsc hw0 hwk hsw hj hv.convN)
 
 /-- The stores of the leaves of a list (§6.7.9p17): each runs as
 `lleaves` says; a leaf of a bit-field through the implementation's own
@@ -342,7 +334,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
     (hp : (env.lookup core <|> ctx.globals.lookup core) = some p) {S S' : Elab.St}
     {ls : List Leaf} {sls : List LLeaf} (h : Leaves dm σ ctx env K (.var core) S ls sls S')
     (ha : PAgrees dm σ S ctx env)
-    (hbf : ∀ sl ∈ sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
+    (hbf : ∀ sl ∈ sls, sl.pk = none → sl.bf.isSome = true →
       ∃ ps, scratchPtr σ = some ps ∧ (env.lookup sc <|> ctx.globals.lookup sc) = some ps) :
     ∃ L : List (Expr × (Mem → Except Err Mem)),
       L.map (·.1) = (ls.filter fun l => l.pick.isNone).map
@@ -380,13 +372,13 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
         | error _ => rfl
         | ok m1 => exact f3 m1
     · obtain ⟨kk, hty, hw0, hwk, hsw, hj, pre, o, hpre⟩ := e13 bit w hbs
-      obtain ⟨hmp, ps, hps, hsc⟩ := hbf sl (List.mem_cons_self ..) e12 (by simp [hbs])
+      obtain ⟨ps, hps, hsc⟩ := hbf sl (List.mem_cons_self ..) e12 (by simp [hbs])
       rw [hty] at hok
       obtain ⟨k, hval⟩ := elabVal_int hs hc ihE ha hok hnK e1 e2 (hty ▸ e3)
       obtain ⟨L, f1, f2, f3⟩ := ih (ha.keep k) fun sl hsl => hbf sl (List.mem_cons_of_mem _ hsl)
-      have hP := bfLeafP (σ := σ) hs hc hp hsc e8.2.1 hmp hpre hw0 hwk hsw hj hval
+      have hP := bfLeafP (σ := σ) hs hc hp hsc e8.1 hpre hw0 hwk hsw hj hval
       refine ⟨((bfStoreExpr dm l.lv sc l.val bit w kk), fun m =>
-        (qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
+        (qbfStoreR dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
           (qnum (ptrConvRun dm (σ.fpAt dm sl.e) (.int kk) (qty dm σ sl.e) fun m => qval dm σ m sl.e)) m).map
           (·.2.1)) :: L, by simp [e6, f1, leafStore, e7, hbs, e5, hty], ?_, ?_⟩
       · intro x hx
@@ -396,7 +388,7 @@ theorem Leaves.effP (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ct
       · intro m
         simp only [List.foldlM_cons, lleaves, hv, e12, hbs, hty, hps, lleafRun, e11, Option.isSome_none,
           Bool.false_eq_true, ↓reduceIte]
-        cases qbfStore dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
+        cases qbfStoreR dm ⟨0, bit, w, kk⟩ ps (lat dm σ p sl.path)
           (qnum (ptrConvRun dm (σ.fpAt dm sl.e) (.int kk) (qty dm σ sl.e) fun m => qval dm σ m sl.e)) m with
         | error _ => rfl
         | ok x => exact f3 x.2.1
@@ -546,15 +538,14 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     · exact ⟨default, fun _ h => by cases h⟩
     · obtain ⟨c', qt, st, hfind, -, -, -, hcore⟩ := ha1.obj _ _ _ _ (scratchPtr_ids hps)
       exact ⟨c', fun ps' h' => by cases h'; exact ⟨⟨qt, st, hfind⟩, hcore⟩⟩
-  have hsome : ∀ sl ∈ lover dm σ.tags sls, sl.pk = none → sl.bf.isSome = true → lmemPath sl.path = true ∧
+  have hsome : ∀ sl ∈ lover dm σ.tags sls, sl.pk = none → sl.bf.isSome = true →
       ∃ ps, scratchPtr σ = some ps := by
     intro sl hsl _ hb
     have := List.all_eq_true.1 hall sl hsl
     rcases hbf : sl.bf with _ | ⟨bit, w⟩
     · simp [hbf] at hb
     · simp only [hbf, Bool.and_eq_true] at this
-      obtain ⟨⟨-, hsp⟩, hmp⟩ := this
-      exact ⟨hmp, Option.isSome_iff_exists.1 hsp⟩
+      exact Option.isSome_iff_exists.1 this.2
   have hbit : ∀ l ∈ eover dm σ.tags leaves, ∀ bit w, l.bits = some (bit, w) → l.pick = none ∧
       (∃ k, l.ty = .int k ∧ bit % 8 + w ≤ dm.width .ullong) ∧
       fixedLv l.lv = true ∧
@@ -562,7 +553,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     intro l hl bit w hb
     obtain ⟨sl, hsl, hbf, hpk', hspk, hty, hbo, hlv⟩ := hL.bitInfo l hl bit w hb
     obtain ⟨k, hk, -, -, hsw, -, -⟩ := hbo bit w hbf
-    obtain ⟨-, ps, hps⟩ := hsome sl hsl hspk (by simp [hbf])
+    obtain ⟨ps, hps⟩ := hsome sl hsl hspk (by simp [hbf])
     exact ⟨hpk', ⟨k, hty.trans hk, hsw⟩, hlv.2.2 rfl, (hscp ps hps).1⟩
   obtain ⟨hs2, hT, zb, zs, hZB, hZS, hes⟩ :=
     autoStores_gen hs hc ha1 hag (Nat.le_refl _) hagg' hbit hcons hpk hpk0 hL.bits
@@ -586,8 +577,8 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
   obtain ⟨ZB, b1, b2, b3⟩ := hZB.effP hs hc ha.fst hp
   obtain ⟨Z, z1, z2, z3⟩ := hZS.effP hs hc ha.fst hp
   obtain ⟨L, l1, l2, l3⟩ := hL.effP (sc := sc) hs hc ihE hp ha fun sl hsl h1 h2 => by
-    obtain ⟨hm, ps, hps⟩ := hsome sl hsl h1 h2
-    exact ⟨hm, ps, hps, (hscp ps hps).2⟩
+    obtain ⟨ps, hps⟩ := hsome sl hsl h1 h2
+    exact ⟨ps, hps, (hscp ps hps).2⟩
   have hLne : L ≠ [] := by
     intro hL0
     have := congrArg List.length l1

@@ -606,7 +606,7 @@ theorem lleavesF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Exc
         | some ps =>
           cases l.ty with
           | int k =>
-            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (qnum_eq (lleafRun_eq _ _ (lvalV_eq h l))) m) fun ⟨_, m1, _⟩ =>
+            exact bindM (qbfStoreR_eq _ ps (lat_eq p l.path) (qnum_eq (lleafRun_eq _ _ (lvalV_eq h l))) m) fun ⟨_, m1, _⟩ =>
               bindM (lleavesF_eq Q h p ls m1) fun _ => rfl
           | _ => rfl
 
@@ -1419,7 +1419,7 @@ theorem lleaves_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (ls : List LLeaf
         | some ps =>
           cases l.ty with
           | int k =>
-            exact bindM (qbfStore_eq _ ps (lat_eq p l.path) (qnum_eq (lleafRun_eq _ _ (lval_eq hc l))) m) fun ⟨_, m1, _⟩ =>
+            exact bindM (qbfStoreR_eq _ ps (lat_eq p l.path) (qnum_eq (lleafRun_eq _ _ (lval_eq hc l))) m) fun ⟨_, m1, _⟩ =>
               lleaves_eq hc p ls m1
           | _ => rfl
 

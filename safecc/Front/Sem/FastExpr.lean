@@ -656,7 +656,7 @@ def lleavesF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → FMem → Except Err 
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, f) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ fstF (Q l.e) l (lvalV V l))) m
+          let (_, m, f) ← qbfStoreR dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ fstF (Q l.e) l (lvalV V l))) m
           let (m, g) ← lleavesF Q V p ls m
           pure (m, { f with pend := f.pend.drop 1 }.union g)
         | _, _ => .ok (m, {})
@@ -1333,7 +1333,7 @@ def lleaves (p : Pointer) : List LLeaf → FMem → Except Err FMem
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ fstF (qty dm σ l.e) l (lval dm σ fstF callF l))) m
+          let (_, m, _) ← qbfStoreR dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ fstF (qty dm σ l.e) l (lval dm σ fstF callF l))) m
           lleaves p ls m
         | _, _ => .ok m
 
