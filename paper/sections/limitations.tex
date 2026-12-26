@@ -31,8 +31,7 @@ and the limits found while writing this paper.
   goes first, without interleaving the evaluations of two operands.
 \item The surface semantics differs from C17 in the ways listed in
   \cref{sec:looser}; in particular it is stricter on computing with
-  indeterminate bytes, on pointers whose bytes went through an \lean{int},
-  and on bit-fields that share a byte.
+  indeterminate bytes and on pointers whose bytes went through an \lean{int}.
 \item An automatic object gets zeros in the bytes of its bit-fields where it is
   declared, as an assignment to a bit-field loads what lies beside it. One whose
   declaration a \lean{goto} or \lean{switch} jumped over has none, nor has a structure
@@ -40,6 +39,10 @@ and the limits found while writing this paper.
   reports a read of an indeterminate value for a program that is defined, and no theorem
   covers the program. In a program with volatile bit-fields this can
   come from the padding of their units too.
+\item Assignments to bit-fields and some others keep values in static objects of the
+  implementation. The handler of an interrupt or a signal that made such an assignment
+  could make the one that it interrupts store a wrong value, against §5.2.3 of C17. No
+  program that safecc builds has a handler.
 \end{itemize}
 
 \paragraph{Unproved parts of the compiler.}

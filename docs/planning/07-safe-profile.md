@@ -2151,6 +2151,22 @@ memory.
 **Not accepted** although the invariant would allow it: `f(x)->m` and `(p = q)->m`, where the pointer is no object and
 its evaluation cannot be repeated for the check. The program has to name the pointer.
 
+### Programs that run forever
+
+What `--bounded` promises of a control loop, `while (1)` in `main`:
+
+- *It never fails*, whether `main` returns or not (`compileBounded_correct`, `driver_compileBounded_src`). That includes that a check ends it with status 134.
+- *It does what the source does* (`driver_compileBounded_loop`): if `main`, without parameters, makes any number of turns of its loop in the surface semantics (`LProg.Reaches`,
+  `safecc/Front/Sem/Loop.lean`), the process runs forever and shows the accesses to devices that the source makes up to some turn, no others and no fewer; or, only with checks that may
+  fire where the source has a meaning (`loose`), a check has ended it. This holds for every input with which the devices answer, and one executable serves them all.
+
+The proof puts turns together that the simulation of the checks relates one by one, since each of them completes (`Guard.loopAt_rel`, and `Guard.Zero.loopAt_zero` for the objects that are set to 0).
+So a check that cannot fire in an execution that completes never ends a loop whose turns complete, wherever in the turn it stands. What is left is a turn that does
+not complete; there the theorem speaks of everything up to the last turn that did.
+
+Not yet: accesses to devices in the source, which the surface semantics does not have (`docs/planning/10-volatile.md`, step 7), so that today the process shows none; programs with 64-bit integers on RV32; and loops in an `if`, a `switch` or
+a called function.
+
 ### Where the checks stand
 
 A check of a pointer or of an index stands where the pointer or the index is evaluated, before the operands after it.

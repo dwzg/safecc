@@ -560,6 +560,7 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨bf, -, -, -, -, -, -, -, -, hw0, hwk, hsw, hj⟩ := bfOf_some hbf
   have hkind := bitKind_bfKind dm b.kind b.width
   have hbm0 : bfMem dm σ e false f = none := by simp [bfMem, hq, Cl.base]
+  have hbmV : bfMemV dm σ e false f = none := by simp [bfMemV, hq, Cl.base]
   rw [elabExpr] at he
   el_simp at he
   obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
@@ -598,7 +599,7 @@ theorem elab_valBit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   have h := QR.valBit hs hc ha.ctenv ev1 haa hx hsz hal hrn hw0 hwk hsw hj hn
   rw [hkind] at h
   refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
-  simpa only [qrun, hbm0, hq, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte,
+  simpa only [qrun, hbmV, hbm0, hq, Option.bind_some, Cl.base, Bool.false_eq_true, ↓reduceIte,
     hrm, hrb] using hw
 
 end safecc.Front.Sem

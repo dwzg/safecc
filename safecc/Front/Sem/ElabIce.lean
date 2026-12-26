@@ -94,7 +94,7 @@ theorem IceRun.bin {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} {g : Mem �
   refine ⟨fp1.union fp2, by simp [BFoot.union, hw1, hw2], ?_⟩
   unfold qbin
   rw [hr1]
-  simp [hr2, hg, BFoot.clash, hw1, hw2, hits, bind, Except.bind, pure, Except.pure, lift,
+  simp [hr2, hg, BFoot.clash, hw1, hw2, meets, bind, Except.bind, pure, Except.pure, lift,
     Except.mapError]
 
 theorem toOption_map_some {α β : Type} {e : Except UB α} {f : α → β} {p : β} :

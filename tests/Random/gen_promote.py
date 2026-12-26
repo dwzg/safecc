@@ -9,7 +9,7 @@ assignments are bit-fields of all declared types, of 1 to 32 bits, and the
 programs look at signs, values and sizes. Wider ones are left out, as gcc and
 clang give them different types, and so is x.f++, which clang does not promote.
 
-The last part of a program with an odd seed is about volatile bit-fields (6.7.3p7) and the members
+The last part of a program is about volatile bit-fields (6.7.3p7) and the members
 beside them: assignments whose right operands store to a neighbour, which often
 lies in the same byte, by a call, an assignment or an increment. All members are
 looked at after each. Until 2026-12-26 safecc read the bytes that a volatile
@@ -149,10 +149,8 @@ class Gen:
             top = min(bits, 32)
             fs.append((name, 1 if bits == 1 else min(top, r.choice([1, 2, 3, 5, 7, 9, 12, top])), signed, r.random() < 0.5))
         whole = r.random() < 0.3
-        if not whole and not any(v for _, _, _, v in fs):
-            # one at least is volatile. Without one the program is in the fragment of the surface
-            # semantics, which takes `y.f0 ^= (y.f1 = 5)` for unsequenced if the two share a byte
-            fs[0] = (*fs[0][:3], True)
+        if not whole and not any(v for *_, v in fs):
+            fs[0] = (*fs[0][:3], True)      # at least one is volatile
         members = " ".join(f"{'volatile ' if v and not whole else ''}{d} f{i} : {w};" for i, (d, w, _, v) in enumerate(fs))
         const = lambda: str(r.choice([0, 1, 2, 5, 21, 85, 341, 5461, 1431655765]))
         # a function for each member, which stores in it
@@ -177,9 +175,7 @@ class Gen:
 
     def program(self, seed):
         r = self.r
-        # only those of odd seeds: a program with volatile bit-fields is not in the fragment
-        # of the surface semantics, and the others are to be run in it
-        decls, stmts = self.volatiles(seed) if seed % 2 else ([], [])
+        decls, stmts = self.volatiles(seed)
         members = " ".join(f"{d} f{i} : {w};" for i, (d, w, _) in enumerate(self.fields))
         out = ["static unsigned h;",
                "static void mix(unsigned long long v) { h = h * 31u + (unsigned)v; h = h * 31u + (unsigned)(v >> 32); }",

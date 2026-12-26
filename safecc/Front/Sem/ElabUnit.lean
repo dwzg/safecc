@@ -1185,6 +1185,10 @@ theorem bfAsg_ret (σ : PEnv) (r : CType) : bfAsg dm { σ with ret := r } = bfAs
 
 theorem bfAsgA_ret (σ : PEnv) (r : CType) : bfAsgA dm { σ with ret := r } = bfAsgA dm σ := rfl
 
+theorem unitPtr_withRet (σ : PEnv) (r : CType) : unitPtr { σ with ret := r } = unitPtr σ := rfl
+
+theorem bfOfV_withRet (σ : PEnv) (r : CType) : bfOfV dm { σ with ret := r } = bfOfV dm σ := bfOfV_congr rfl rfl rfl
+
 theorem bfLhs_ret (σ : PEnv) (r : CType) : bfLhs dm { σ with ret := r } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem qty_lit_ret (σ : PEnv) (r : CType) {specs : List Ast.Spec} {d : Ast.Declarator}
@@ -1207,15 +1211,18 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     (motive_2 := fun as => qtyGen dm { σ with ret := r } as = qtyGen dm σ as)
     (motive_3 := fun as => qtyTrail dm { σ with ret := r } as = qtyTrail dm σ as)
     (motive_4 := fun items => qtyTab dm { σ with ret := r } items = qtyTab dm σ items)
-    (motive_5 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
+    (motive_5 := fun e => bfLV dm { σ with ret := r } e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm { σ with ret := r } e = volIn dm σ e)
-    (motive_7 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
+    (motive_7 := fun e => bfL dm { σ with ret := r } e = bfL dm σ e)
+    (motive_8 := fun as ts => qtyArgs dm { σ with ret := r } as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_ret, placePtr_withRet]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
+    | (rw [bfLV, bfLV]; simp_all [bfOfV_withRet, placePtr_withRet]; done)
+    | (rw [bfLV.eq_def, bfLV.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
     | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_ret]; done)
-    | (rw [volIn, volIn]; simp_all [tds_ret]; done)
+    | (rw [volIn, volIn]; simp_all [tds_ret, bfOfV_withRet]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
@@ -1226,8 +1233,13 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
-        voidNull_ret, bfOf_ret, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, placeFor_withRet, volPlace_withRet, stashPtr_withRet, member_ret, flexOf_ret, rvMem_ret, rvCl_ret, fnDes_ret,
+        voidNull_ret, bfOf_ret, bfOfV_withRet, unitPtr_withRet, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, placeFor_withRet, volPlace_withRet, stashPtr_withRet, member_ret, flexOf_ret, rvMem_ret, rvCl_ret, fnDes_ret,
         tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
+    -- an assignment to a bit-field, one of two kinds (`bfL`, `bfLV`)
+    | (simp only [qty, bfAsgA_ret, bfAsg_ret, bfTo_withRet, unitPtr_withRet, ↓reduceIte, *]; done)
+    | (rename_i hop _ _ hX hC i3 i2 i1
+       simp only [qty, bfAsgA_ret, bfAsg_ret, bfTo_withRet, unitPtr_withRet, hop, i1, i2, i3, hX, ↓reduceIte]
+       simp only [hC]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,

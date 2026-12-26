@@ -451,9 +451,9 @@ theorem lstore_settled {m m' : Mem} {t : CType} {r1 r2 : Mem → Except Err (SV 
   split at h
   · cases h
   rename_i hc
-  have hc' : (f1.clash f2.settle || hits [(p.toPtr, szOf dm σ.tags t)] (f1.pend ++ f2.settle.pend) ||
-      (false && hits [(p.toPtr, szOf dm σ.tags t)] f2.settle.wr)) = false := by
-    simp only [BFoot.clash, BFoot.settle, hits, List.any_cons, List.any_nil, List.any_append, List.append_nil,
+  have hc' : (f1.clash f2.settle || meets [⟨p.toPtr, szOf dm σ.tags t, none⟩] (f1.pend ++ f2.settle.pend) ||
+      (false && meets [⟨p.toPtr, szOf dm σ.tags t, none⟩] f2.settle.wr)) = false := by
+    simp only [BFoot.clash, BFoot.settle, meets, List.any_cons, List.any_nil, List.any_append, List.append_nil,
       Bool.false_and, Bool.or_false, Bool.or_eq_true, not_or, Bool.not_eq_true, Bool.or_eq_false_iff] at hc ⊢
     exact ⟨hc.1, hc.2.1⟩
   simp only [hc', Bool.false_eq_true, ↓reduceIte]

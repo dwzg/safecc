@@ -2,8 +2,8 @@
 
 Status (2026-12-26): steps 1 to 4 are proved, for volatile objects of
 integer type in ordinary memory; the recommendations below were followed.
-Of step 6, whole structures and the pointers are proved, but for `op=`, `++` and
-`--` on a pointer. The rest of step 6, and steps 5, 7 and 8 are open. The compiler handles `volatile`, and the back end
+Step 6 is proved too: whole structures, bit-fields, and pointers, but for `op=`, `++`
+and `--` on a pointer. Steps 5, 7 and 8 are open. The compiler handles `volatile`, and the back end
 is proved for it. This note says what it takes to bring programs with
 `volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
 order, and what had to be decided first. It was written before the code:
@@ -26,7 +26,12 @@ where it says "today", it means before step 1.
   the initialization of an automatic one is a store too (`linitVP`). In `E->f` and
   `*E` the pointer `E` is read, so where the implementation would evaluate `E` more
   than once, `volBase` counts that access.
-- **`op=`, `++`, `--`** (`vupd`, `qvupd`): the right operand, then the
+- **Bit-fields** (`safecc.Front.Sem.VolBit`). `bfUnit` is the rule for the unit (below),
+  written for the semantics on its own; `bfUnit_elab` proves that the elaborator has the same.
+  A read is `unitGet`, an assignment `unitStore`, and `op=`, `++` and `--` are `unitUpd`; each makes
+  one load or store of the unit, with its value in the event. Outside: a bit-field that is
+  accessed by its bytes, and `op=` with an operand of a floating type.
+- **`op=`, `++`, `--`** on integers (`vupd`, `qvupd`): the right operand, then the
   lvalue, then one read and one store. The lvalue must have no side
   effect, a volatile read included (`pureE`, `volIn`): names, members,
   subscripts, `*`, `&` and casts between pointer types, so the forms of

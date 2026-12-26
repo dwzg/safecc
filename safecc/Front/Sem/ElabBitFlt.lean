@@ -259,7 +259,7 @@ theorem qrun_bitUpdF {op : String} {l r : Ast.Expr} {b : BitF} {ps pf : Pointer}
   conv => lhs; unfold qrun
   split
   · rename_i h; exact absurd h (hq _ _)
-  · simp only [hb, hp, ho, hk, hpf]
+  · simp only [hb, bfL_bfLV hb, hp, ho, hk, hpf]
 
 set_option maxHeartbeats 800000 in
 /-- **`E1 op= E2` where `E1` is a bit-field and `E2` has a floating type**
@@ -294,7 +294,7 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   rw [← hr2] at he
   replace he : assignOpEV aop false (bitEV vb kc tag rn c0 b o0) r2 (formWay (nfVar s4) l r)
     (bfWay (nfVar s4) l r) (placeNm (formWay (nfVar s4) l r) r) s4 = .ok (v, s') := by
-    rw [placeNm_nv volb]; exact he
+    rw [placeNm_nv (b := vb.volatile && false) (by simp)]; exact he
   rw [bfWay_mono (nfVar_of ha2) hway, placeNm_of ha2 (formWay_of_bfWay hway)] at he
   have hrun := qrun_bitUpdF hqty hbl hpsσ haop (hpr ▸ fltOf_vt hcr) hpf
   have ev2' : QR dm ctx env r2.e (.float k) (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) :=
@@ -361,7 +361,7 @@ theorem qrun_bitAsg {l r : Ast.Expr} {b : BitF} {ps : Pointer} {w : LvWay} (hq :
   conv => lhs; unfold qrun
   split
   · rename_i h; exact absurd h (hq _ _)
-  · simp only [hb, hp, show compoundOf "=" = none from rfl, ↓reduceIte, bitAsgRun]
+  · simp only [hb, bfL_bfLV hb, hp, show compoundOf "=" = none from rfl, ↓reduceIte, bitAsgRun]
     cases bfWay (nfId σ) l r <;> cases placeFor σ l r <;> rfl
 
 /-- The store of a value in a bit-field (§6.5.16.1p2), which the core expression

@@ -190,7 +190,7 @@ theorem seq_empty : BFoot.seq {} {} = {} := rfl
 theorem lqbin_of {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} {g : Mem → SV → SV → Except UB SV}
     {m : Mem} {v1 v2 w : SV} (h1 : r1 m = .ok (v1, m, {})) (h2 : r2 m = .ok (v2, m, {}))
     (hg : g m v1 v2 = .ok w) : qbin r1 r2 g m = .ok (w, m, {}) := by
-  simp [qbin, h1, h2, hg, BFoot.clash, hits, lift, Except.mapError, bind, Except.bind, pure,
+  simp [qbin, h1, h2, hg, BFoot.clash, meets, lift, Except.mapError, bind, Except.bind, pure,
     Except.pure, union_empty]
 
 theorem qseq_of {r : Mem → Except Err (SV × Mem × BFoot)} {m : Mem} {v : SV}
@@ -891,6 +891,7 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
     rcases hbase : (qty dm σ e).bind (Cl.base arrow) with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, cq⟩ <;>
       simp only [hbase, reduceCtorEq] at h
     rcases hmem : σ.member? k tag f with _ | ⟨o, mt⟩ <;> simp only [hmem, reduceCtorEq] at h
+    simp only [show bfMemV dm σ e arrow f = none by rw [bfMemV, hbase]; exact member_bfOfV hmem _]
     refine ⟨_, qmap_of h1 ?_, lcmem_ok hw h h2⟩
     simp only [hmem]
     rfl
@@ -1032,7 +1033,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
         simp only [lsalign] at hld
         simp only [hld, hn, Mem.byteTag_encodeInt, ite_self, Functor.map, Except.map]
         rfl)
-      (by simp [qchk, BFoot.clash, hits])
+      (by simp [qchk, BFoot.clash, meets])
     exact congrArg (Except.map (·.2.1)) hq'
   | pointer q' u =>
     have hst := storeBytes_of (hck (Mem.encodePtr dm.sizeofPointer v.toPtr)
@@ -1055,7 +1056,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
         simp only [hst, lconv, readPtr, SV.toPtr_ptr, bind, Except.bind]
         simp only [hld, hn, Functor.map, Except.map]
         rfl)
-      (by simp [qchk, BFoot.clash, hits])
+      (by simp [qchk, BFoot.clash, meets])
     exact congrArg (Except.map (·.2.1)) hq'
   | float k =>
     have hst := storeBytes_of (hck (Mem.encodeInt (fltSize k) v.toBits) (encodeInt_length _ _)) ha hro
@@ -1074,7 +1075,7 @@ theorem lstore_prog {m : Mem} (hm : LMemOk dm ptrs tab fns m) {t : CType} (hsc :
         simp only [hst, lconv, readFlt, SV.toPtr_ptr, bind, Except.bind]
         simp only [hld, hn, Functor.map, Except.map]
         rfl)
-      (by simp [qchk, BFoot.clash, hits])
+      (by simp [qchk, BFoot.clash, meets])
     exact congrArg (Except.map (·.2.1)) hq'
   | _ => simp [scalarTy] at hsc
 
