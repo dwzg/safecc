@@ -1273,6 +1273,17 @@ theorem stashPtr_erase (k : FloatKind) : (stashPtr σ.erase k).isSome = (stashPt
   · exact widePtr_erase
   · exact scratchPtr_erase
 
+theorem unitPtr_erase : (unitPtr σ.erase).isSome = (unitPtr σ).isSome := by
+  unfold unitPtr
+  cases h : σ.ids ".unit" with
+  | none => simp [PEnv.erase, h]
+  | some d =>
+    cases d with
+    | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
+    | _ => simp [PEnv.erase, h, PDen.erase]
+
+theorem bfOfV_erase : bfOfV dm σ.erase = bfOfV dm σ := bfOfV_congr rfl rfl rfl
+
 theorem bfLhs_erase : bfLhs dm σ.erase = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem bfAsg_erase (b : Option BitF) (c : Option Cl) : bfAsg dm σ.erase b c = bfAsg dm σ b c := by
@@ -1340,15 +1351,18 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     (motive_2 := fun as => qtyGen dm σ.erase as = qtyGen dm σ as)
     (motive_3 := fun as => qtyTrail dm σ.erase as = qtyTrail dm σ as)
     (motive_4 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
-    (motive_5 := fun e => bfL dm σ.erase e = bfL dm σ e)
+    (motive_5 := fun e => bfLV dm σ.erase e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm σ.erase e = volIn dm σ e)
-    (motive_7 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_7 := fun e => bfL dm σ.erase e = bfL dm σ e)
+    (motive_8 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_erase, placePtr_erase]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
+    | (rw [bfLV, bfLV]; simp_all [bfOfV_erase, placePtr_erase]; done)
+    | (rw [bfLV.eq_def, bfLV.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
     | (rw [qtyTrail, qtyTrail]; simp_all; done)
-    | (rw [volIn, volIn]; simp_all; done)
+    | (rw [volIn, volIn]; simp_all [bfOfV_erase]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
@@ -1359,8 +1373,13 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, volPlace_erase, stashPtr_erase, member_erase, flexOf_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfOfV_erase, unitPtr_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, volPlace_erase, stashPtr_erase, member_erase, flexOf_erase,
         rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
+    -- an assignment to a bit-field, one of two kinds (`bfL`, `bfLV`)
+    | (simp only [qty, bfAsgA_erase, bfAsg_erase, bfTo_erase, unitPtr_erase, ↓reduceIte, *]; done)
+    | (rename_i hop _ _ hX hC i3 i2 i1
+       simp only [qty, bfAsgA_erase, bfAsg_erase, bfTo_erase, unitPtr_erase, hop, i1, i2, i3, hX, ↓reduceIte]
+       simp only [hC]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_not, voidArg_not, castCl_erase]; done)

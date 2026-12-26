@@ -881,7 +881,7 @@ def tagOf : Option String → String
 /-- A member declaration of the fragment (§6.7.2.1p1, p9): an ordinary
 member `x` of type `t` with the qualifiers `c` (§6.7.3); a
 bit-field of the declared type `k` and the width `w`, with a name or
-without (§6.7.2.1p4, p12), `const`-qualified or not; or an anonymous
+without (§6.7.2.1p4, p12), and the qualifiers `c`; or an anonymous
 structure or union of the
 type `t` (§6.7.2.1p13), whose members are members of the type that
 contains it, `const`-qualified or not (then they are, §6.5.2.3p3); or a flexible array member `x`, an array of unknown size
@@ -892,7 +892,7 @@ ask for none; and `n` says whether a volatile access takes the whole unit of the
 bit-field (`Ast.unitWidth`). -/
 inductive LMem where
   | plain (x : String) (t : CType) (c : Qual) (a : Nat)
-  | bits (x : Option String) (k : IntKind) (w : Nat) (c n : Bool)
+  | bits (x : Option String) (k : IntKind) (w : Nat) (c : Qual) (n : Bool)
   | anon (t : CType) (c : Bool) (a : Nat)
   | flex (x : String) (t : CType) (c : Qual) (a : Nat)
 
@@ -941,6 +941,13 @@ theorem LMem.isFlex_of_inBlock : ∀ {m : LMem}, m.inBlock = true → m.isFlex =
   | .plain .., _ | .anon .., _ | .bits .., _ => rfl
   | .flex .., h => by simp [LMem.inBlock] at h
 
+/-- The names of the bit-fields of the member declarations `ms` that are declared `volatile`
+(§6.7.3). -/
+def volBits (ms : List LMem) : List String :=
+  ms.filterMap fun
+    | .bits x _ _ c _ => if c.volatile then x else none
+    | _ => none
+
 /-- The ordinary members of the member declarations `ms`: name, type and
 qualifiers. -/
 def plainsOf (ms : List LMem) : List (String × CType × Qual) :=
@@ -956,10 +963,10 @@ declaration of the fragment (`lmdeclr`): its
 identifier, its type, and its qualifiers (§6.7.3); an
 array of unknown size is a flexible array member (§6.7.2.1p18,
 `flexOr`). With a width, an integer constant expression (§6.7.2.1p4, `sz`), a bit-field
-of an integer type, `const`-qualified or not, with an identifier
+of an integer type, qualified or not, with an identifier
 or without (§6.7.2.1p12). Without a declarator, an anonymous structure
 or union (§6.7.2.1p13), `const`-qualified or not (the fragment has no
-`volatile` ones, nor `volatile` bit-fields): `lfields` reads the definition of a structure or
+`volatile` ones): `lfields` reads the definition of a structure or
 union type without a tag (`ldefine`) and then the member declaration as
 with the type the name `tagOf none` names, which no tag of the source
 is (§6.4.2.1p1). The alignment specifiers of the declaration, which are not
@@ -972,10 +979,10 @@ def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Opt
   | .field specs [.mk (.mk [] dd) (some we)] =>
     match lbase st td specs, sz (Ast.widthOf we).2 with
     | some (.int k, q), some w =>
-      if 0 ≤ w ∧ al = none ∧ q.volatile = false then
+      if 0 ≤ w ∧ al = none then
         match dd with
-        | .ident x => some (.bits (some x) k w.toNat q.const (Ast.widthOf we).1)
-        | .none => some (.bits none k w.toNat q.const (Ast.widthOf we).1)
+        | .ident x => some (.bits (some x) k w.toNat q (Ast.widthOf we).1)
+        | .none => some (.bits none k w.toNat q (Ast.widthOf we).1)
         | _ => none
       else none
     | _, _ => none
@@ -1115,7 +1122,7 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
             runs := p.runs + 1
             bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k, unit := if n then dm.sizeOf k else 0 }]
             align := max p.align (dm.sizeOf k)
-            cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs } ms
+            cqs := if c.const then y :: s!".bf{p.runs}" :: p.cqs else p.cqs } ms
         | none => none
     else
     let st := p.start.getD p.cur
@@ -1140,7 +1147,7 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
           { p with bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := bp - 8 * st,
                                       width := w, kind := k, unit := if n then dm.sizeOf k else 0 }],
                    align := max p.align (dm.sizeOf k),
-                   cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs }
+                   cqs := if c.const then y :: s!".bf{p.runs}" :: p.cqs else p.cqs }
         | none => p
       lpack dm E u { p' with start := some st, bitpos := bp + w } ms
   | p, .flex x t c a :: ms =>
@@ -1288,7 +1295,7 @@ complete (§6.7.2.1p8), with the layout the implementation defines
 alignment, §6.7.2.1p11, p15–p17, §6.2.5p25; the psABI's), which needs a
 core tag no type has yet (§6.7.2.3p1): its bit-fields are in the
 members of the core type that hold their runs (`bits`). A member has the
-qualifiers it is declared with (§6.7.3; `LPack.cqs`). The core tag is not one the
+qualifiers it is declared with (§6.7.3; `LPack.cqs`, `volBits`). The core tag is not one the
 implementation gives its own types (`implTag`). -/
 def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
     (ms : List LMem) : Option PEnv :=
@@ -1301,7 +1308,7 @@ def PEnv.defCore (dm : DataModel) (σ : PEnv) (k : CompositeKind) (y c : String)
           tags := E
           stags := fun z => if z = y then some (k, c) else σ.stags z
           cq := fun k' tg f =>
-            if k' = k ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+            if k' = k ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
             else σ.cq k' tg f
           bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
           flex := flexEntry dm σ.tags k c p ++ σ.flex }
@@ -2258,7 +2265,7 @@ theorem defCore_some {σ σ1 : PEnv} {k : CompositeKind} {y c : String}
         tags := E
         stags := fun z => if z = y then some (k, c) else σ.stags z
         cq := fun k' tg f =>
-          if k' = k ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+          if k' = k ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
           else σ.cq k' tg f
         bits := if p.bfs.isEmpty then σ.bits else ((k, c), p.bfs) :: σ.bits
         flex := flexEntry dm σ.tags k c p ++ σ.flex } := by

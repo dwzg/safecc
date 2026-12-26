@@ -17,8 +17,13 @@ namespace safecc.Front.Sem
 
 open safecc.C
 
-/-- The bytes an access touches: those of `n` bytes at a pointer. -/
-abbrev Span := Pointer × Nat
+/-- What an access touches: `len` bytes at a pointer, and of an access to a bit-field its bits, the
+first one, counted from the pointer (§6.7.2.1p11), and how many. Bit-fields may share a byte, and are
+different scalar objects (§6.5p2). -/
+structure Span where
+  ptr : Pointer
+  len : Nat
+  bits : Option (Nat × Nat) := none
 
 /-- Whether two accesses touch a byte in common: in the same object, at
 overlapping addresses. -/
@@ -27,6 +32,17 @@ def Span.overlaps (a b : Span) : Bool :=
 
 /-- Whether an access of `xs` touches a byte an access of `ys` does. -/
 def hits (xs ys : List Span) : Bool := xs.any fun a => ys.any a.overlaps
+
+/-- Whether two accesses are to the same scalar object or to overlapping ones (§6.5p2): they touch a
+byte in common, and if both are to bit-fields, a bit. -/
+def Span.meets (a b : Span) : Bool :=
+  a.overlaps b && match a.bits, b.bits with
+    | some (i, v), some (j, w) =>
+      8 * a.1.addr + i < 8 * b.1.addr + j + w && 8 * b.1.addr + j < 8 * a.1.addr + i + v
+    | _, _ => true
+
+/-- Whether an access of `xs` is to an object that an access of `ys` is to (`Span.meets`). -/
+def meets (xs ys : List Span) : Bool := xs.any fun a => ys.any a.meets
 
 /-- The bytes an evaluation reads, the bytes it modifies, and those of
 its modifications that no sequence point inside it orders before its
@@ -46,8 +62,8 @@ def BFoot.seq (a b : BFoot) : BFoot := ⟨a.rd ++ b.rd, a.wr ++ b.wr, b.pend⟩
 def BFoot.settle (a : BFoot) : BFoot := ⟨a.rd, a.wr, []⟩
 
 /-- Whether two unsequenced evaluations conflict (§6.5p2): one modifies
-bytes the other reads or modifies. -/
-def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr || hits b.wr a.rd
+an object the other reads or modifies. -/
+def BFoot.clash (a b : BFoot) : Bool := meets a.wr b.rd || meets a.wr b.wr || meets b.wr a.rd
 
 /-! ### Type names -/
 
@@ -927,7 +943,7 @@ bits from bit `bit` of the member of the core type that holds its run,
 at the offset `off` of the structure; or `none` where `f` is a member of
 the core type, or no one bit-field has that
 name, held by a member of the elaborator's (`Elab.isRunMember`), nor one
-that is declared `volatile`, which the fragment does not have. A bit-field of the layout lies inside a unit of its declared type,
+that is declared `volatile` (`bfOfV`). A bit-field of the layout lies inside a unit of its declared type,
 whose width it does not exceed (§6.7.2.1p4), and at an offset that
 `ptrdiff_t` represents (`PEnv.defCore` keeps the size of a structure so). -/
 def bfOf (k : CompositeKind) (tag f : String) : Option BitF :=
@@ -1067,7 +1083,7 @@ theorem szCl_some {E : TypeEnv} {al : Bool} {t : CType} {c : Cl} (h : szCl dm E 
 def rdOf (c : Option Cl) (v : SV) : List Span :=
   match c with
   | some (.lv (.array ..) _) => []
-  | some (.lv t _) => [(v.toPtr, szOf dm σ.tags t)]
+  | some (.lv t _) => [⟨v.toPtr, szOf dm σ.tags t, none⟩]
   | _ => []
 
 /-! ### Accesses to volatile objects
@@ -1143,7 +1159,7 @@ it is the value computation of the operand, after which an assignment
 stores (§6.5.16p3), so `v = v + 1` is defined. -/
 def vrdOf (c : Option Cl) (v : SV) : List Span :=
   match vty c with
-  | some t => [(v.toPtr, vsize dm t)]
+  | some t => [⟨v.toPtr, vsize dm t, none⟩]
   | none => []
 
 /-- Lvalue conversion of a result of the classification `c`, with the
@@ -1345,8 +1361,8 @@ def qstore (t : CType) (cmp : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BF
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
   let (v, m2, fr) ← r2 m1
-  let sp : Span := (p.toPtr, szOf dm σ.tags t)
-  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) || (cmp && hits [sp] fr.wr) then throw .unseq
+  let sp : Span := ⟨p.toPtr, szOf dm σ.tags t, none⟩
+  if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) || (cmp && meets [sp] fr.wr) then throw .unseq
   let (w, m3) ← lift (g m2 p.toPtr v)
   pure (w, m3, ⟨(if cmp then [sp] else []) ++ fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr),
     sp :: (fl.pend ++ fr.pend)⟩)
@@ -1772,9 +1788,8 @@ type of the bit-field (§6.3.1.3), and its bits (`bfBits`, §6.7.2.1p10)
 are stored in the bytes that hold it, whose other bits keep their values
 (`bfStoreBytes`); the value of the expression is that of the bit-field
 after the assignment (§6.5.16p3), promoted (`bfKind`, §6.3.1.1p2). The
-access touches the bytes of the bit-field (§3.14: the bit-fields that
-share them are one memory location, which the elaborator reads and
-writes). The implementation keeps the converted value in its own object
+access touches the bits of the bit-field: another one in the same bytes, which
+the elaborator reads and writes too, is another object (§6.5p2). The implementation keeps the converted value in its own object
 at `ps` (`Elab.scratchVar`), an `unsigned long long`, while it stores the
 bits, and reads it from there, as it reads each object it stores (the
 value of an assignment): the object holds it after the assignment, and
@@ -1789,8 +1804,8 @@ def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem ×
   let (p, m1, fl) ← r1 m
   let (v, m2, fr) ← r2 m1
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
-  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
-  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  let sp : Span := ⟨⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width, some (b.bit % 8, b.width)⟩
+  if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
   if q.prov = ps.prov then throw .clobbered
   if hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then throw .clobbered
   let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
@@ -1852,7 +1867,7 @@ def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
   let (p, m1, fl) ← r1 m
   let (x, m2, fx) ← R m1
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
-  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  let sp : Span := ⟨⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width, some (b.bit % 8, b.width)⟩
   if q.prov = ps.prov || hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then
     throw .clobbered
   let rk := bfKind dm b.kind b.width
@@ -1865,10 +1880,10 @@ def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
   pure (.int (dm.convert rk y), m4,
     ⟨fl.rd ++ fx.rd, sp :: (fl.wr ++ fx.wr), sp :: (fl.pend ++ fx.pend)⟩)
 
-/-- The bytes a read of the bit-field `b` of the structure at `p` touches:
-those that hold it (§3.14). -/
+/-- What a read of the bit-field `b` of the structure at `p` touches: the
+bytes that hold it (§3.14), and its bits there. -/
 def bfSpan (b : BitF) (p : Pointer) : Span :=
-  (⟨p.prov, (p.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩, bfCount b.bit b.width)
+  ⟨⟨p.prov, (p.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩, bfCount b.bit b.width, some (b.bit % 8, b.width)⟩
 
 /-- The value of the bit-field `b` of the structure that `r` gives
 (§6.3.2.1p2, §6.3.1.1p2), with the accesses of `r` and that to the bytes that
@@ -1884,7 +1899,7 @@ there. The check that the object holds `q` never fails, as no program
 designates the object. -/
 def placed (pp q : Pointer) (m : Mem) : Except Err (SV × Mem × BFoot) := do
   let p ← lift (readPtr dm m pp)
-  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw .clobbered
+  if p = q then pure (.ptr q, m, ⟨[⟨pp, dm.sizeofPointer, none⟩], [], []⟩) else throw .clobbered
 
 /-- An assignment to the bit-field `b` of the structure that `r1` gives, once
 its right operand is evaluated, with the accesses `fr`. The structure is
@@ -1900,8 +1915,8 @@ def qbfPlaced (b : BitF) (pp : Pointer) (r1 : Mem → Except Err (SV × Mem × B
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
-  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
-  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  let sp : Span := ⟨⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width, some (b.bit % 8, b.width)⟩
+  if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
   let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
   -- the value of the store, which the implementation reads
   let _ ← placed dm pp q m2
@@ -1940,11 +1955,11 @@ def qbfPlacedL (b : BitF) (pp : Pointer) (keep : Mem → SV → Except UB Mem)
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
-  let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
+  let sp : Span := ⟨⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width, some (b.bit % 8, b.width)⟩
   let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
   let _ ← placed dm pp q m2
   let (y, m3, fr) ← R2 m2
-  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
+  if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
   let m4 ← lift (keep m3 y)
   let (v, m5, _) ← K y fr (placed dm pp q) m4
   pure (v, m5, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
@@ -1970,7 +1985,7 @@ def qbfGetP (b : BitF) (pp : Pointer) (r1 : Mem → Except Err (SV × Mem × BFo
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (p, m1, fl) ← r1 m
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
-  if hits [bfSpan dm b p.toPtr] fl.pend then throw .unseq
+  if meets [bfSpan dm b p.toPtr] fl.pend then throw .unseq
   let m2 ← lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer q) dm.sizeofPointer)
   let _ ← placed dm pp q m2
   let (v, m3, _) ← qbfGet dm { b with off := 0 } (placed dm pp q) m2

@@ -2587,14 +2587,14 @@ def surfLayout (ms : List LMem) :
 
 -- the psABI's layout: bit-fields share a storage unit while they fit
 -- in one of their declared type, and the structure is aligned as it
-#guard surfLayout [.bits (some "a") .uint 3 false false, .bits (some "b") .uint 5 false false, .plain "c" (.int .int) {} 0]
+#guard surfLayout [.bits (some "a") .uint 3 {} false, .bits (some "b") .uint 5 {} false, .plain "c" (.int .int) {} 0]
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf0", 3, 5)])
 #guard coreLayout "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
   int main(void) { return 0; }" == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4)
 -- a bit-field that would cross a unit starts the next; `: 0` ends the unit
-#guard surfLayout [.plain "x" (.int .char) {} 0, .bits (some "a") .uint 30 false false, .bits none .int 0 false false,
-    .bits (some "f") .bool 1 false false, .bits none .uint 3 false false, .bits (some "b") .int 31 false false]
+#guard surfLayout [.plain "x" (.int .char) {} 0, .bits (some "a") .uint 30 {} false, .bits none .int 0 {} false,
+    .bits (some "f") .bool 1 {} false, .bits none .uint 3 {} false, .bits (some "b") .int 31 {} false]
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4,
     [("a", ".bf0", 24, 30), ("f", ".bf0", 56, 1), ("b", ".bf0", 88, 31)])
 #guard coreLayout "struct S { char x; unsigned a : 30; int : 0; _Bool f : 1; unsigned : 3;
@@ -2602,8 +2602,8 @@ def surfLayout (ms : List LMem) :
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
 -- a named bit-field of a union is at its first bit, in a member of the
 -- core type of its own (§6.7.2.1p16); the union is aligned as its type
-#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false false, .plain "c" (.int .char) {} 0,
-    .bits none .int 0 false false, .bits (some "b") .int 12 false false]).map (fun p =>
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 {} false, .plain "c" (.int .char) {} 0,
+    .bits none .int 0 {} false, .bits (some "b") .int 12 {} false]).map (fun p =>
       (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width)))
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf1", 0, 12)])
@@ -2611,17 +2611,17 @@ def surfLayout (ms : List LMem) :
   int main(void) { return 0; }"
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4)
 -- an unnamed bit-field of a union with a width is not of the fragment
-#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3 false false]).isNone
+#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3 {} false]).isNone
 -- where a volatile access takes whole units, the run has the padding of the last one, but no
 -- byte of another member, and ends at `: 0`; sizes and offsets stay
-#guard surfLayout [.bits (some "a") .uint 3 false true, .plain "c" (.int .int) {} 0]
+#guard surfLayout [.bits (some "a") .uint 3 {} true, .plain "c" (.int .int) {} 0]
   == some ([(".bf0", .array (.int .uchar) 4), ("c", .int .int)], 4, [("a", ".bf0", 0, 3)])
-#guard surfLayout [.bits (some "a") .uint 3 false true, .plain "c" (.int .char) {} 0]
+#guard surfLayout [.bits (some "a") .uint 3 {} true, .plain "c" (.int .char) {} 0]
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char)], 4, [("a", ".bf0", 0, 3)])
-#guard surfLayout [.bits (some "a") .uint 3 false true, .bits none .char 0 false true, .bits (some "b") .uint 8 false true]
+#guard surfLayout [.bits (some "a") .uint 3 {} true, .bits none .char 0 {} true, .bits (some "b") .uint 8 {} true]
   == some ([(".bf0", .array (.int .uchar) 1), (".bf1", .array (.int .uchar) 3)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf1", 0, 8)])
-#guard surfLayout [.bits (some "a") .uint 8 false true, .flex "d" (.int .char) {} 0]
+#guard surfLayout [.bits (some "a") .uint 8 {} true, .flex "d" (.int .char) {} 0]
   == some ([(".bf0", .array (.int .uchar) 1)], 4, [("a", ".bf0", 0, 8)])
 #guard (coreLayout "struct S { volatile unsigned a : 3; int : 0; unsigned b : 9; short c; }; struct S g;
   int main(void) { return 0; }") == some ([(".bf0", .array (.int .uchar) 4), (".bf1", .array (.int .uchar) 2), ("c", .int .short)], 4)
@@ -2983,10 +2983,14 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (setB (mem g' "a") (c 13)) (mem g' "b") == some ((5, -3))
 #guard bval (setB (mem g' "b") (c 6)) (mem g' "a") == some ((6, 5))
 #guard bval (setB (mem g' "b") (c 6)) (mem g' "b") == some ((6, 6))
--- two unsequenced stores to bit-fields of one memory location (§3.14,
--- §6.5p2), or a store and a read of it, are undefined
-#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2)))
-#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "b"))
+-- two unsequenced stores to a bit-field, or a store and a read of it, are
+-- undefined (§6.5p2); another one in the same byte is another object
+#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "a") (c 2)))
+#guard bunseq (bin .add (setB (mem g' "b") (c 1)) (mem g' "b"))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2))) (mem g' "b") == some ((3, 2))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2))) (mem g' "a") == some ((3, 1))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (mem g' "b")) (mem g' "a") == some ((-2, 1))
+#guard bval (setB (mem g' "a") (setB (mem g' "b") (c 5))) (mem g' "b") == some ((5, 5))
 #guard !bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "c"))
 #guard bval (bin .add (setB (mem g' "a") (c 1)) (mem g' "c")) (mem g' "a") == some ((8, 1))
 -- compound assignment (§6.5.16.2p3) and prefix `++`/`--` (§6.5.3.1p2):
@@ -2999,8 +3003,10 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.assign "<<=" (mem g' "a") (c 1)) (mem g' "b") == some ((2, -3))
 #guard bval (.prefix false (mem g' "a")) (mem g' "a") == some ((6, 6))
 #guard bval (.prefix true (mem g' "b")) (mem g' "b") == some ((-4, -4))
-#guard bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "b"))
-#guard bunseq (bin .add (.prefix false (mem g' "a")) (setB (mem g' "b") (c 2)))
+#guard bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "a"))
+#guard bunseq (bin .add (.prefix false (mem g' "b")) (setB (mem g' "b") (c 2)))
+#guard bval (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "b")) (mem g' "a") == some ((3, 6))
+#guard bval (bin .add (.prefix false (mem g' "a")) (setB (mem g' "b") (c 2))) (mem g' "b") == some ((8, 2))
 #guard !bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "c"))
 -- postfix `++`/`--` (§6.5.2.4p2): the value before, promoted; the
 -- bit-field after it holds the value plus or minus 1, converted
@@ -3008,7 +3014,8 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.postfix false (mem g' "a")) (mem g' "a") == some ((5, 6))
 #guard bval (.postfix true (mem g' "b")) (mem g' "b") == some ((-3, -4))
 #guard bval (.postfix true (mem g' "b")) (mem g' "a") == some ((-3, 5))
-#guard bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "b"))
+#guard bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "a"))
+#guard bval (bin .add (.postfix false (mem g' "a")) (mem g' "b")) (mem g' "a") == some ((2, 6))
 #guard !bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "c"))
 -- through a pointer (§6.5.2.3p4): the right operand first, then the pointer,
 -- once (§6.5.16p3)
@@ -3020,8 +3027,10 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.prefix true (arw pg' "b")) (mem g' "b") == some ((-4, -4))
 #guard bval (.postfix false (arw pg' "a")) (mem g' "a") == some ((5, 6))
 #guard bval (.postfix true (arw pg' "b")) (arw pg' "b") == some ((-3, -4))
-#guard bunseq (bin .add (setB (arw pg' "a") (c 1)) (mem g' "b"))
-#guard bunseq (bin .add (.postfix false (arw pg' "a")) (arw pg' "b"))
+#guard bunseq (bin .add (setB (arw pg' "a") (c 1)) (mem g' "a"))
+#guard bunseq (bin .add (.postfix false (arw pg' "a")) (arw pg' "a"))
+#guard bval (bin .add (setB (arw pg' "a") (c 1)) (mem g' "b")) (mem g' "a") == some ((-2, 1))
+#guard bval (bin .add (.postfix false (arw pg' "a")) (arw pg' "b")) (mem g' "a") == some ((2, 6))
 #guard !bunseq (bin .add (.assign "+=" (arw pg' "a") (c 1)) (mem g' "c"))
 -- not yet of the fragment: a store where the elaborator's object is not
 -- in scope
@@ -4589,9 +4598,8 @@ int main(void) { struct v l = {1, 2, 3, 4, 5, 6, 7}; const int *p = &l.k; struct
 #guard bothReject "struct s { short c : 17; }; int main(void) { return 0; }"
 #guard bothReject "struct s { long c : 65; }; int main(void) { return 0; }"
 #guard bothReject "struct s { const char c : 3; }; int main(void) { struct s v = {1}; return &v.c == 0; }"
--- a `volatile` member stays outside: the semantics has no trace of its
--- accesses (§5.1.2.3p6)
-#guard lunitOf "struct s { volatile unsigned b : 7; int a; }; int main(void) { struct s v = {.a = 1}; return 0; }" == none
+-- a `volatile` bit-field, whose accesses are observed (`volBits` below)
+#guard lunitOf "struct s { volatile unsigned b : 7; int a; }; int main(void) { struct s v = {.a = 1}; return v.b + v.a; }" == some ["main"]
 
 /-! ## `const` and `register` parameters (§6.7.6.3p2, p7, p15) -/
 
@@ -5075,6 +5083,8 @@ def asgB : Ast.Expr := setB g' (.unary "*" pg')
 #guard bval (mem (.comma (setB (mem g' "c") (c 9)) g') "c") (mem g' "c") == some (9, 9)
 #guard bval (mem (.cond (c 0) g' (.unary "*" pg')) "c") (c 1) == some (7, 1)
 #guard bunseq (bin .add (mem asgB "c") (setB (mem g' "c") (c 1)))
+-- the whole structure has the bits of its bit-fields
+#guard bunseq (bin .add (mem asgB "c") (setB (mem g' "a") (c 1)))
 #guard qty dm σB (mem asgB "a") matches some (.rv (.int .int))
 -- an object must be initialized to have a member's value (§6.3.2.1p2)
 #guard lunitOf "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == some ["main"]
@@ -5725,8 +5735,8 @@ def volPtrExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
   (lunitOf src).isSome && surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == none
 
--- volatile bit-fields, outside the fragment: one access is one of the unit of the
--- declared type (§6.7.3p7, docs/planning/10-volatile.md), with its value as a number
+-- volatile bit-fields: one access is one of the unit of the declared type (§6.7.3p7,
+-- docs/planning/10-volatile.md), with its value as a number
 def volBits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   -- an assignment loads the unit after the right operand and stores it; `++` loads it once
   ("struct s { volatile unsigned a : 3, b : 7; }; static struct s g; int main(void) { g.a = 5; g.b++; return g.a; }",
@@ -5746,18 +5756,61 @@ def volBits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   -- another member in the unit: the widest narrower one without it, or the bytes
   ("struct s { char c; volatile unsigned a : 8, b : 16; }; static struct s g = {1, 2, 3}; int main(void) {
     return g.a * 10 + g.b; }", 23, [rdE 0 1 2, rdE 1 2 3]),
-  ("struct s { char c; volatile unsigned a : 20; }; static struct s g = {1, 2}; int main(void) { return g.a; }",
-    2, [rdE 0 1 2, rdE 1 1 0, rdE 2 1 0]),
   -- `: 0` ends the unit, and so does a flexible array member (§3.14p3, §6.7.2.1p18)
   ("struct s { volatile unsigned a : 8; char : 0; volatile unsigned b : 8; }; static struct s g = {4, 5}; int main(void) {
     g.a = 6; return g.b; }", 5, [wrE 0 1 6, rdE 1 1 5]),
   -- the bits and the padding of an automatic object that is not initialized are zeros
   ("struct s { volatile unsigned a : 3; }; int main(void) { struct s x; x.a = 1; return x.a; }", 1,
     [rdE 0 4 0, wrE 0 4 1, rdE 0 4 1])]
-#guard volBits.all fun (src, r, tr) => coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+#guard volBits.all fun (src, r, tr) => (lunitOf src).isSome &&
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+-- one that crosses the boundary of every unit without another member is accessed by its bytes, and is
+-- outside the fragment
+#guard
+  let src := "struct s { char c; volatile unsigned a : 20; }; static struct s g = {1, 2}; int main(void) { return g.a; }"
+  lunitOf src == none && coreTrace .rv64 src == some (2, [rdE 0 1 2, rdE 1 1 0, rdE 2 1 0])
+/-- As `volExprs`, over `struct s { volatile unsigned a : 3, b : 5; int c; } g`, whose bytes are
+0x2b, 0, 0, 0 (so `a` is 3 and `b` 5) and those of 9, and a pointer `volatile struct t *p` to an
+object `h` of `struct t { unsigned short d : 9; short e; }`, 0x0107 and 4: `d` is 263. -/
+def volBitExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("g.a", 3, [rdE 0 4 43]),
+  ("(g.b)", 5, [rdE 0 4 43]),
+  ("g.a + g.c", 12, [rdE 0 4 43]),
+  -- the right operand first, then a load and a store of the unit; the value is the one stored (§6.5.16p3)
+  ("g.a = 9", 1, [rdE 0 4 43, wrE 0 4 41]),
+  ("g.b = (g.a = 4) + 1", 5, [rdE 0 4 43, wrE 0 4 44, rdE 0 4 44, wrE 0 4 44]),
+  ("g.a = 2.75", 2, [rdE 0 4 43, wrE 0 4 42]),
+  -- one load and one store (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2)
+  ("g.b += 4", 9, [rdE 0 4 43, wrE 0 4 75]),
+  ("g.b <<= 1", 10, [rdE 0 4 43, wrE 0 4 83]),
+  ("g.a++", 3, [rdE 0 4 43, wrE 0 4 44]),
+  ("++g.a", 4, [rdE 0 4 43, wrE 0 4 44]),
+  ("g.b--", 5, [rdE 0 4 43, wrE 0 4 35]),
+  ("(&g)->a = 0", 0, [rdE 0 4 43, wrE 0 4 40]),
+  ("p->d", 263, [rdE 0 2 263]),
+  ("p->d -= 7", 256, [rdE 0 2 263, wrE 0 2 256]),
+  ("(p + 0)->d++", 263, [rdE 0 2 263, wrE 0 2 264]),
+  ("(int)sizeof g", 8, []),
+  ("(0, g.a)", 3, [rdE 0 4 43]),
+  ("g.a ? g.b : 0", 5, [rdE 0 4 43, rdE 0 4 43])]
+def volBitPre : String := "struct s { volatile unsigned a : 3, b : 5; int c; }; struct t { unsigned short d : 9; short e; };
+  struct s g = {3, 5, 9}; struct t h = {263, 4}; volatile struct t *p = &h; int main(void) { return "
+#guard volBitExprs.all fun (e, r, tr) => (lunitOf (volBitPre ++ e ++ "; }")).isSome &&
+  coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (volBitPre ++ e ++ "; }") == some (r, tr)
+-- and by the surface semantics itself, but for those through the pointer
+def volBitObjs : List (String × List Nat) := [(".unit", List.replicate 8 0), (".place", List.replicate 8 0), ("g", [43, 0, 0, 0, 9, 0, 0, 0])]
+#guard volBitExprs.all fun (e, r, tr) => e.contains 'p' || surfTrace volBitObjs (volBitPre ++ e ++ "; }") == some (r, tr)
+-- two volatile bit-fields of one unit are two objects, so unsequenced accesses to them are defined; two accesses
+-- to one are not (§5.1.2.3p2, §6.5p2)
+#guard [("g.a + g.b", 8, [rdE 0 4 43, rdE 0 4 43]),
+    ("(g.a = 1) + (g.b = 2)", 3, [rdE 0 4 43, wrE 0 4 41, rdE 0 4 41, wrE 0 4 17]),
+    ("(g.a ^= (g.b = 2))", 1, [rdE 0 4 43, wrE 0 4 19, rdE 0 4 19, wrE 0 4 17])].all fun (e, r, tr) =>
+  surfTrace volBitObjs (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr)
+#guard ["g.a + g.a", "(g.a = 1) + g.a", "g.b++ + g.b", "(g.a = 1) + (g.a = 2)", "(g.a += g.a)"].all fun e =>
+  (lunitOf (volBitPre ++ e ++ "; }")).isSome && surfTrace volBitObjs (volBitPre ++ e ++ "; }") == none
 
 -- outside the fragment: `op=`, `++` and `--` on volatile pointers, volatile floating
--- objects, bit-fields and parameters
+-- objects and parameters, and `op=` with a floating operand on a volatile bit-field
 def volOut : List String := [
   "int x[2]; int *volatile p = x; int main(void) { p += 1; return *p; }",
   "int x[2]; int *volatile p = x; int main(void) { p++; return *p; }",
@@ -5769,8 +5822,7 @@ def volOut : List String := [
   "volatile float a[2]; int main(void) { a[1] += 1; return 0; }",
   "int main(void) { volatile float f = 1; return 0; }",
   "struct s { volatile float f; int x; }; struct s a; int main(void) { return a.f; }",
-  "struct s { volatile int b : 3; }; int main(void) { return 0; }",
-  "struct s { int b : 3; int c; }; volatile struct s a; int main(void) { return a.b; }",
+  "struct s { volatile int b : 3; } a; int main(void) { a.b += 1.5; return 0; }",
   "int f(volatile int x) { return x; } int main(void) { return f(1); }",
   -- a volatile aggregate that is initialized while the program runs
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",

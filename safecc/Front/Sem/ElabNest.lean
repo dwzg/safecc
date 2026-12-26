@@ -565,7 +565,7 @@ theorem lpack_cqs {dm : DataModel} {E : TypeEnv} {u : Bool} :
       split
       · exact e
       · exact List.mem_cons_of_mem _ e
-    have key : ∀ z, x = some z → y ∈ (if c then z :: s!".bf{p.runs}" :: p.cqs else p.cqs) →
+    have key : ∀ z, x = some z → y ∈ (if c.const then z :: s!".bf{p.runs}" :: p.cqs else p.cqs) →
         y ∈ p.cqs ∨ ImplMem y ∨ y ∈ (LMem.bits x k w c n :: l).filterMap LMem.name? := by
       rintro z rfl e
       split at e
@@ -622,6 +622,25 @@ theorem plainsOf_impl_none {dm : DataModel} {E : TypeEnv} {pms : List LMem} {y :
     · rw [this.1.1.2] at hy; cases hy
     · rw [this.1.2] at hy; cases hy
 
+/-- A name that neither the implementation gives nor a member before has is none of `LPack.cqs`. -/
+theorem cqs_none {dm : DataModel} {E : TypeEnv} {u : Bool} {pms : List LMem} {q : LPack} {y : String}
+    (hq : lpack dm E u {} pms = some q) (hi : ¬ ImplMem y)
+    (hn : ((pms.filterMap LMem.name?).reverse.contains y) = false) : q.cqs.contains y = false := by
+  simp only [List.contains_eq_mem, List.mem_reverse, decide_eq_false_iff_not] at hn ⊢
+  intro hy
+  rcases lpack_cqs pms {} q hq y hy with e | e | e
+  · cases e
+  · exact hi e
+  · exact hn e
+
+/-- The name of a bit-field of the fragment is none of the implementation's. -/
+theorem lmemOk_bits {dm : DataModel} {E : TypeEnv} {x : String} {k : IntKind} {w : Nat} {q : Qual} {n : Bool}
+    (h : lmemOk dm E (.bits (some x) k w q n) = true) : ¬ ImplMem x := by
+  simp only [lmemOk, Option.all_some, Bool.and_eq_true, Bool.not_eq_true'] at h
+  rintro (e | e)
+  · rw [h.2.1.2] at e; cases e
+  · rw [h.2.2] at e; cases e
+
 /-- An ordinary member has no name of `LPack.cqs`, of the members before. -/
 theorem cqs_contains {dm : DataModel} {E E' : TypeEnv} {u : Bool} {pms : List LMem} {q : LPack}
     {y : String} {t : CType} {c : Qual} {a : Nat} (hq : lpack dm E u {} pms = some q)
@@ -638,34 +657,70 @@ theorem cqs_contains {dm : DataModel} {E E' : TypeEnv} {u : Bool} {pms : List LM
 
 /-- The qualified members the elaborator has recorded for the type of core
 tag `c` it is defining (§6.7.3) are those of the members so far: the
-ordinary ones, and the `const` ones of the names `cqs` (`LPack.cqs`). -/
+ordinary ones, the `const` ones of the names `cqs` (`LPack.cqs`), and the `volatile`
+bit-fields (`volBits`). -/
 def OwnQ (mq : List ((CompositeKind × String × String) × Bool × Bool)) (K : CompositeKind) (c : String)
     (pms : List LMem) (cqs : List String) : Prop :=
   ∀ k' f, (mq.lookup (k', c, f)).getD (false, false) =
     if k' = K then
       ((((plainsOf pms).lookup f).map (·.2.const)).getD false || cqs.contains f,
-        (((plainsOf pms).lookup f).map (·.2.volatile)).getD false)
+        (((plainsOf pms).lookup f).map (·.2.volatile)).getD false || (volBits pms).contains f)
     else (false, false)
+
+theorem volBits_snoc (pms : List LMem) (m : LMem) : volBits (pms ++ [m]) = volBits pms ++ volBits [m] := by
+  simp [volBits]
+
+/-- A name that no member has is not that of a `volatile` bit-field. -/
+theorem volBits_contains {pms : List LMem} {y : String}
+    (h : ((pms.filterMap LMem.name?).reverse.contains y) = false) : (volBits pms).contains y = false := by
+  simp only [List.contains_eq_mem, List.mem_reverse, decide_eq_false_iff_not] at h ⊢
+  intro hy
+  apply h
+  simp only [volBits, List.mem_filterMap] at hy ⊢
+  obtain ⟨m, hm, he⟩ := hy
+  refine ⟨m, hm, ?_⟩
+  cases m <;> simp only [reduceCtorEq] at he
+  split at he
+  · exact he
+  · cases he
+
+/-- Nor is a name of the implementation's. -/
+theorem volBits_impl {dm : DataModel} {E : TypeEnv} {pms : List LMem} {y : String}
+    (hok : ∀ m ∈ pms, lmemOk dm E m = true) (hy : ImplMem y) : (volBits pms).contains y = false := by
+  simp only [List.contains_eq_mem, decide_eq_false_iff_not]
+  intro h
+  simp only [volBits, List.mem_filterMap] at h
+  obtain ⟨m, hm, he⟩ := h
+  have := hok m hm
+  cases m <;> simp only [reduceCtorEq] at he
+  split at he
+  · subst he
+    simp only [lmemOk, Option.all_some, Bool.and_eq_true, Bool.not_eq_true'] at this
+    rcases hy with hy | hy
+    · rw [this.2.1.2] at hy; cases hy
+    · rw [this.2.2] at hy; cases hy
+  · cases he
 
 theorem OwnQ.plain {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
     {c : String} {pms : List LMem} {cqs : List String} (h : OwnQ mq K c pms cqs) {y : String}
     {ty : CType} (cq : Qual) (al : Nat) (hy : (plainsOf pms).lookup y = none)
-    (hyc : cqs.contains y = false) :
+    (hyc : cqs.contains y = false) (hyv : (volBits pms).contains y = false) :
     OwnQ (if cq.const || cq.volatile then ((K, c, y), cq.const, cq.volatile) :: mq else mq) K c
       (pms ++ [.plain y ty cq al]) cqs := by
   intro k' f
-  rw [plainsOf_snoc_plain, lookup_append']
+  rw [plainsOf_snoc_plain, lookup_append', volBits_snoc, show volBits [.plain y ty cq al] = [] from rfl,
+    List.append_nil]
   by_cases e : k' = K ∧ f = y
   · obtain ⟨rfl, rfl⟩ := e
     have h0 := h k' f
-    simp only [hy, hyc, ↓reduceIte, Option.map_none, Option.getD_none, Bool.or_false] at h0
+    simp only [hy, hyc, hyv, ↓reduceIte, Option.map_none, Option.getD_none, Bool.or_false] at h0
     split
     · simp only [List.lookup_cons, beq_self_eq_true, Option.getD_some, ↓reduceIte, hy, Option.none_or,
-        Option.map_some, hyc, Bool.or_false]
+        Option.map_some, hyc, hyv, Bool.or_false]
     · rename_i hq
       simp only [Bool.not_eq_true, Bool.or_eq_false_iff] at hq
       simp only [h0, ↓reduceIte, hy, Option.none_or, List.lookup_cons, beq_self_eq_true,
-        Option.map_some, Option.getD_some, hyc, hq.1, hq.2, Bool.or_false]
+        Option.map_some, Option.getD_some, hyc, hyv, hq.1, hq.2, Bool.or_false]
   · have h2 : (k' = K → ([(y, ty, cq)] : List (String × CType × Qual)).lookup f = none) := by
       intro hk
       have : (f == y) = false := by simpa using fun e' => e ⟨hk, e'⟩
@@ -688,18 +743,19 @@ member and declares the names `ns`, of the source or of the core type,
 `const`-qualified. -/
 theorem OwnQ.names {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
     {c : String} {pms : List LMem} {cqs : List String} (h : OwnQ mq K c pms cqs) {m : LMem}
-    (hm : plainsOf (pms ++ [m]) = plainsOf pms) (ns : List String)
-    (hns : ∀ x ∈ ns, (plainsOf pms).lookup x = none) :
+    (hm : plainsOf (pms ++ [m]) = plainsOf pms) (hv : volBits [m] = []) (ns : List String)
+    (hns : ∀ x ∈ ns, (plainsOf pms).lookup x = none ∧ (volBits pms).contains x = false) :
     OwnQ (ns.map (fun x => ((K, c, x), true, false)) ++ mq) K c (pms ++ [m]) (ns ++ cqs) := by
   intro k' f
-  rw [hm]
+  rw [hm, volBits_snoc, hv, List.append_nil]
   induction ns with
   | nil => exact h k' f
   | cons x ns ih =>
     simp only [List.map_cons, List.cons_append, List.lookup_cons, List.contains_cons]
     by_cases e : k' = K ∧ f = x
     · obtain ⟨rfl, rfl⟩ := e
-      simp [hns f List.mem_cons_self]
+      have := hns f List.mem_cons_self
+      simp [this.1, show f ∉ volBits pms by simpa using this.2]
     · have ih := ih fun x hx => hns x (List.mem_cons_of_mem _ hx)
       have h3 : ((k', c, f) == (K, c, x)) = false := by
         simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, true_and]
@@ -709,6 +765,58 @@ theorem OwnQ.names {mq : List ((CompositeKind × String × String) × Bool × Bo
       · have : (f == x) = false := by simpa using fun e' => e ⟨hk, e'⟩
         simp [hk, this]
       · simp [hk]
+
+/-- A bit-field without a name declares none. -/
+theorem volBits_none (k : IntKind) (w : Nat) (q : Qual) (n : Bool) : volBits [.bits none k w q n] = [] := by
+  obtain ⟨c, v⟩ := q
+  cases v <;> rfl
+
+/-- What the elaborator records for a `volatile` bit-field `x`, whose bits are in the member `r` of the core
+type. -/
+theorem OwnQ.volBit {mq : List ((CompositeKind × String × String) × Bool × Bool)} {K : CompositeKind}
+    {c : String} {pms : List LMem} {cqs : List String} (h : OwnQ mq K c pms cqs) {x r : String} {k : IntKind} {w : Nat}
+    {q : Qual} {n : Bool} (hv : q.volatile = true) (hxr : r ≠ x)
+    (hx : (plainsOf pms).lookup x = none ∧ (volBits pms).contains x = false) (hxc : cqs.contains x = false)
+    (hr : (plainsOf pms).lookup r = none ∧ (volBits pms).contains r = false) :
+    OwnQ (((K, c, x), q.const, q.volatile) :: (if q.const then [((K, c, r), true, false)] else []) ++ mq) K c
+      (pms ++ [.bits (some x) k w q n]) (if q.const then x :: r :: cqs else cqs) := by
+  obtain ⟨qc, qv⟩ := q
+  obtain rfl : qv = true := hv
+  have hp : plainsOf (pms ++ [.bits (some x) k w ⟨qc, true⟩ n]) = plainsOf pms := by simp [plainsOf]
+  have hb : volBits (pms ++ [.bits (some x) k w ⟨qc, true⟩ n]) = volBits pms ++ [x] := by
+    rw [volBits_snoc]; rfl
+  have h1 : OwnQ ((if qc then [((K, c, r), true, false)] else []) ++ mq) K c pms (if qc then r :: cqs else cqs) := by
+    cases qc with
+    | false => exact h
+    | true =>
+      intro k' f
+      by_cases e : k' = K ∧ f = r
+      · obtain ⟨rfl, rfl⟩ := e
+        simp [hr.1, show f ∉ volBits pms by simpa using hr.2]
+      · have h3 : ((k', c, f) == (K, c, r)) = false := by
+          simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, true_and]; exact e
+        simp only [↓reduceIte, List.cons_append, List.nil_append, List.lookup_cons, h3, h k' f, List.contains_cons]
+        by_cases hk : k' = K
+        · have : (f == r) = false := by simpa using fun e' => e ⟨hk, e'⟩
+          simp [hk, this]
+        · simp [hk]
+  intro k' f
+  rw [hp, hb]
+  have hc' : (volBits pms ++ [x]).contains f = ((volBits pms).contains f || decide (f = x)) := by
+    simp
+  by_cases e : k' = K ∧ f = x
+  · obtain ⟨rfl, rfl⟩ := e
+    have hrx : (f == r) = false := by simpa using fun e : f = r => hxr e.symm
+    cases qc <;> simp [hx.1, show f ∉ cqs by simpa using hxc]
+  · have h3 : ((k', c, f) == (K, c, x)) = false := by
+      simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, true_and]; exact e
+    have h2 := h1 k' f
+    simp only [List.cons_append, List.lookup_cons, h3]
+    rw [h2, hc']
+    by_cases hk : k' = K
+    · have : ¬ f = x := fun e' => e ⟨hk, e'⟩
+      cases qc <;> simp [hk, this]
+    · simp [hk]
 
 /-- A name that is recorded for a type of the core tag `c` is not one of a
 type of another. -/
@@ -723,6 +831,20 @@ theorem lookup_names {mq : List ((CompositeKind × String × String) × Bool × 
       exact fun _ e => absurd e hc
     simp only [List.map_cons, List.cons_append, List.lookup_cons, this]
     exact lookup_names hc f ns
+
+theorem lookup_other {mq : List ((CompositeKind × String × String) × Bool × Bool)} {k : CompositeKind}
+    {c c' : String} (hc : c' ≠ c) (f : String) :
+    ∀ l : List ((CompositeKind × String × String) × Bool × Bool), (∀ e ∈ l, e.1.2.1 = c) →
+      (l ++ mq).lookup (k, c', f) = mq.lookup (k, c', f)
+  | [], _ => rfl
+  | e :: l, h => by
+    obtain ⟨⟨k1, c1, f1⟩, v⟩ := e
+    obtain rfl : c1 = c := h _ List.mem_cons_self
+    have : ((k, c', f) == (k1, c1, f1)) = false := by
+      simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, not_and]
+      exact fun _ e => absurd e hc
+    simp only [List.cons_append, List.lookup_cons, this]
+    exact lookup_other hc f l fun e he => h e (List.mem_cons_of_mem _ he)
 
 theorem elabSpecs_zero {specs : List Ast.Spec} {s : Elab.St} {r : SpecInfo × Elab.St} :
     elabSpecs 0 specs s ≠ .ok r := by
@@ -837,7 +959,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
     (hq : ∀ k' f, (sL.memberQuals.lookup (k', c, f)).getD (false, false) =
       if k' = K then
         ((((plainsOf ms).lookup f).map (·.2.const)).getD false || p.cqs.contains f,
-          (((plainsOf ms).lookup f).map (·.2.volatile)).getD false)
+          (((plainsOf ms).lookup f).map (·.2.volatile)).getD false || (volBits ms).contains f)
       else (false, false))
     (hcq : ∀ k' f, σL.cq k' c f = {}) (hfc : ∀ k', σL.tags.find? k' c = none)
     (himpl : implTag c = false) (hms : ∀ m ∈ ms, lmemOk dm σL.tags m = true)
@@ -854,7 +976,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
     TyAgP dm P { σL with
         tags := E
         cq := fun k' tg f =>
-          if k' = K ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+          if k' = K ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
           else σL.cq k' tg f
         bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits
         flex := flexEntry dm σL.tags K c p ++ σL.flex } s' := by
@@ -866,7 +988,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
         rw [hfc k'] at this
         cases this) hms hnd hp hE σL.stags
     (fun k' tg f => if k' = K ∧ tg = c then
-        Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+        Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
       else σL.cq k' tg f)
   have hx : TExt σL.tags E := define_ext hE
   obtain ⟨hnd0, hne⟩ := define_nodup hE

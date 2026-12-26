@@ -42,7 +42,7 @@ initializing them.
 
 \paragraph{Expressions.} An expression has a type given by \lean{qty} and
 a value given by \lean{qrun}, a function of the memory. The evaluation
-records the bytes it reads and the bytes it modifies (\lean{BFoot}), and
+records the bytes it reads and the bytes it modifies, and of a bit-field the bits (\lean{BFoot}), and
 which of its modifications are still pending, not yet ordered by a
 sequence point.
 
@@ -57,8 +57,8 @@ say.
 
 \begin{itemize}
 \item \emph{Unsequenced effects} are checked by the footprints: where two
-  unsequenced operands touch a byte in common and one of them modifies
-  it, the expression is undefined. This catches \lean{i = i++},
+  unsequenced operands touch a byte in common, or of two bit-fields a bit,
+  and one of them modifies it, the expression is undefined. This catches \lean{i = i++},
   \lean{a[i] = i++}, \lean{(i = 1) + (i = 2)} and \lean{f(x++) + x}.
   The body of a called function is not part of the caller's footprint,
   since its execution is indeterminately sequenced with the caller's
@@ -241,9 +241,6 @@ theorem says nothing, although the program is valid C.
   unsequenced with the initialization, which the semantics takes for an
   assignment. For an initializer that is no list, as in \lean{int x = x = 3;},
   it has the sequence point after it (§6.8p4).
-\item Unsequenced accesses to \emph{different} bit-fields that share a
-  byte are undefined, because footprints are bytes. §6.5p2 speaks of the
-  same scalar object.
 \item Pointer subtraction is undefined when the distance does not fit
   \lean{ptrdiff_t}, an implementation limit written into the source
   semantics, as GCC and Clang have it.

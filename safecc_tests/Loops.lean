@@ -78,7 +78,7 @@ theorem body_ok {m m' : Mem} {v : SV}
     (h : qupd .lp64 (σ frame ptrs sigs call st) (.int .uint) .add .int true m (ptrs "n") (.int 1) = .ok (v, m')) :
     peff .lp64 (σ frame ptrs sigs call st) m (.postfix false (.ident "n")) = .ok m' := by
   have h0 : qrun .lp64 (σ frame ptrs sigs call st) m (.postfix false (.ident "n")) =
-      .ok (v, m', ⟨[(ptrs "n", 4)], [(ptrs "n", 4)], [(ptrs "n", 4)]⟩) := by
+      .ok (v, m', ⟨[⟨ptrs "n", 4, none⟩], [⟨ptrs "n", 4, none⟩], [⟨ptrs "n", 4, none⟩]⟩) := by
     rw [qrun.eq_def]
     simp only [ident_ty, vkind]
     unfold qstore

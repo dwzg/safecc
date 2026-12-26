@@ -32,6 +32,7 @@ EXPR = [
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
+    ("VolBit.lean", "qoff unitAddr unitGet unitOld unitPut unitVal unitStore unitUpd qvbGet qvbBy updOf keepAt qvbStore qvbUpd qvbPost"),
     ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
     ("Fun.lean", "byteAt lbitS"),
     ("PEff.lean", "aggVal fpStep fpAsg addrKept heldAt qvupdL qvupdBy fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF flexAddr QRUN"),

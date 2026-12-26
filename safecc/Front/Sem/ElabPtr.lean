@@ -47,6 +47,10 @@ structure PSane (dm : DataModel) : Prop where
   `double`, whose encodings the core has in them (`Elab.Fp.repr`). -/
   i32 : dm.sizeofInt = 4
   i64 : dm.sizeofLongLong = 8
+  /-- `short` has 2 bytes, the least that its range allows (§5.2.4.2.1p1), as both targets have it (the psABI).
+  It is here for the volatile bit-fields declared `short` or `unsigned short`: their unit has this size, and its
+  bits are computed with in `unsigned int` (`Elab.unitWork`), which has to hold them. -/
+  i16 : dm.sizeofShort = 2
   /-- No integer type is wider than `long long`. -/
   wide : ∀ i, dm.width i ≤ 64
 
@@ -62,14 +66,14 @@ macro_rules | `(tactic| nchar) => `(tactic| exact pdKind_notChar _)
 theorem psane_lp64 : PSane DataModel.lp64 :=
   ⟨sane_lp64, by decide, fun x h => by
     have e : pdKind DataModel.lp64 = .long := by decide
-    rwa [e] at h, by decide, by decide, rfl, rfl, fun i => by cases i <;> decide⟩
+    rwa [e] at h, by decide, by decide, rfl, rfl, rfl, fun i => by cases i <;> decide⟩
 
 theorem psane_ilp32 : PSane DataModel.ilp32 :=
   ⟨sane_ilp32, by decide, fun x h => by
     have e : pdKind DataModel.ilp32 = .int := by decide
     rw [e] at h
     simpa [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
-      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl, fun i => by cases i <;> decide⟩
+      DataModel.width, DataModel.ilp32, DataModel.sizeOf] using h, by decide, by decide, rfl, rfl, rfl, fun i => by cases i <;> decide⟩
 
 /-- The functions of the core program are where its pointers to them say:
 each is an allocation of the memory, at the address of the pointer

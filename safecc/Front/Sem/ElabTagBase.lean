@@ -102,7 +102,7 @@ theorem flexOr_flex {x x' : String} {t e : CType} {c c' : Qual} {a a' : Nat}
     exact ⟨rfl, rfl, rfl, rfl⟩
   · cases h
 
-theorem flexOr_bits {x : String} {t : CType} {c : Qual} {y : Option String} {k : IntKind} {w : Nat} {q n : Bool} {a : Nat} :
+theorem flexOr_bits {x : String} {t : CType} {c : Qual} {y : Option String} {k : IntKind} {w : Nat} {q : Qual} {n : Bool} {a : Nat} :
     flexOr x t c a ≠ .bits y k w q n := by
   unfold flexOr; split <;> simp
 
@@ -161,9 +161,9 @@ theorem lfield_flex {sz : Ast.Expr → Option Int} {st : String → Option (Comp
 
 theorem lfield_bits {sz : Ast.Expr → Option Int} {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {al : Option Nat} {d : Ast.StructDecl}
-    {x : Option String} {k : IntKind} {w : Nat} {q n : Bool} (h : lfield al sz st td d = some (.bits x k w q n)) :
+    {x : Option String} {k : IntKind} {w : Nat} {q : Qual} {n : Bool} (h : lfield al sz st td d = some (.bits x k w q n)) :
     ∃ specs dd we wi we', d = .field specs [.mk (.mk [] dd) (some we)] ∧
-      lbase st td specs = some (.int k, ⟨q, false⟩) ∧ Ast.widthOf we = (n, we') ∧
+      lbase st td specs = some (.int k, q) ∧ Ast.widthOf we = (n, we') ∧
       sz we' = some wi ∧ 0 ≤ wi ∧ w = wi.toNat ∧ al = none ∧
       ((∃ y, dd = .ident y ∧ x = some y) ∨ (dd = .none ∧ x = none)) := by
   unfold lfield at h
@@ -174,16 +174,14 @@ theorem lfield_bits {sz : Ast.Expr → Option Int} {st : String → Option (Comp
     · rename_i k' q' wi hb hw
       split at h
       · rename_i h0
-        obtain ⟨q', qv⟩ := q'
-        obtain rfl : qv = false := h0.2.2
         split at h
         · rename_i y
           simp only [Option.some.injEq, LMem.bits.injEq] at h
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
-          exact ⟨specs, _, we, wi, _, rfl, hb, rfl, hw, h0.1, rfl, h0.2.1, .inl ⟨y, rfl, rfl⟩⟩
+          exact ⟨specs, _, we, wi, _, rfl, hb, rfl, hw, h0.1, rfl, h0.2, .inl ⟨y, rfl, rfl⟩⟩
         · simp only [Option.some.injEq, LMem.bits.injEq] at h
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
-          exact ⟨specs, _, we, wi, _, rfl, hb, rfl, hw, h0.1, rfl, h0.2.1, .inr ⟨rfl, rfl⟩⟩
+          exact ⟨specs, _, we, wi, _, rfl, hb, rfl, hw, h0.1, rfl, h0.2, .inr ⟨rfl, rfl⟩⟩
         · cases h
       · cases h
     · cases h
@@ -439,7 +437,7 @@ theorem plainsOf_snoc_plain (pms : List LMem) (y : String) (ty : CType) (cq : Qu
   simp [plainsOf]
 
 theorem plainsOf_snoc_bits (pms : List LMem) (y : Option String) (k : IntKind) (w : Nat)
-    (q n : Bool) : plainsOf (pms ++ [.bits y k w q n]) = plainsOf pms := by
+    (q : Qual) (n : Bool) : plainsOf (pms ++ [.bits y k w q n]) = plainsOf pms := by
   simp [plainsOf]
 
 theorem names_rev_contains {pms : List LMem} {m : LMem} {rest : List LMem} {y : String}

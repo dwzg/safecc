@@ -444,7 +444,7 @@ theorem FileTagsP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKin
     (hq : ∀ k' f, (sL.memberQuals.lookup (k', c, f)).getD (false, false) =
       if k' = K then
         ((((plainsOf ms).lookup f).map (·.2.const)).getD false || p.cqs.contains f,
-          (((plainsOf ms).lookup f).map (·.2.volatile)).getD false)
+          (((plainsOf ms).lookup f).map (·.2.volatile)).getD false || (volBits ms).contains f)
       else (false, false))
     (hcq : ∀ k' f, σL.cq k' c f = {}) (hfc : ∀ k', σL.tags.find? k' c = none)
     (himpl : implTag c = false) (hms : ∀ m ∈ ms, lmemOk dm σL.tags m = true)
@@ -465,7 +465,7 @@ theorem FileTagsP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKin
         tags := E
         stags := fun z => if z = y then some (K, c) else σL.stags z
         cq := fun k' tg f =>
-          if k' = K ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+          if k' = K ∧ tg = c then Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
           else σL.cq k' tg f
         bits := if p.bfs.isEmpty then σL.bits else ((K, c), p.bfs) :: σL.bits
         flex := flexEntry dm σL.tags K c p ++ σL.flex } s' := by
@@ -477,7 +477,7 @@ theorem FileTagsP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKin
         rw [hfc k'] at this
         cases this) hms hnd hp hE (fun z => if z = y then some (K, c) else σL.stags z)
     (fun k' tg f => if k' = K ∧ tg = c then
-        Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+        Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
       else σL.cq k' tg f)
   have hx : TExt σL.tags E := define_ext hE
   obtain ⟨hnd0, hne⟩ := define_nodup hE
@@ -833,7 +833,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       refine ⟨σ0, [], {}, [], by simp [lfields], rfl, rfl, h0, hf0, TExt.refl _, Nat.le_refl _, fun _ _ _ => rfl,
         fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun k' f => ?_⟩
       rw [hqc k' f]
-      split <;> simp [plainsOf]
+      split <;> simp [plainsOf, volBits]
     case step =>
       intro pre x rest b sx r s'' hpre hI hf
       obtain ⟨σk, pms, q, L, hpf, hq, hbq, hF, hT, hX, hN, F1, F2, F4, OQ⟩ := hI
@@ -935,7 +935,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
             fun q hq k f => (hP6 q hq k f).trans ((G4 q (List.mem_cons_of_mem _ hq) k f).trans (F4 q hq k f)),
             hO6⟩
       -- a member that is no ordinary one, and the names it declares `const`
-      have finN : ∀ (ns : List String) (m' : LMem), plainsOf (pms ++ [m']) = plainsOf pms →
+      have finN : ∀ (ns : List String) (m' : LMem), plainsOf (pms ++ [m']) = plainsOf pms → volBits [m'] = [] →
           (∀ x ∈ ns, ImplMem x ∨ ((pms.filterMap LMem.name?).reverse.contains x) = false) →
           FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1
             { s5 with memberQuals := ns.map (fun x =>
@@ -948,8 +948,27 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           OwnQ (ns.map (fun x =>
               (((if u then CompositeKind.union else .struct), c, x), true, false)) ++ s5.memberQuals)
             (if u then .union else .struct) c (pms ++ [m']) (ns ++ q.cqs) :=
-        fun ns m' hm' hns => ⟨hF5.mq (by simp), rfl, fun q hq k f => lookup_names (hpc q hq) f ns,
-          hO5.names hm' ns fun x hx => (hns x hx).elim (plainsOf_impl_none hmokP) plainsOf_lookup_none⟩
+        fun ns m' hm' hv' hns => ⟨hF5.mq (by simp), rfl, fun q hq k f => lookup_names (hpc q hq) f ns,
+          hO5.names hm' hv' ns fun x hx => (hns x hx).elim
+            (fun h => ⟨plainsOf_impl_none hmokP h, volBits_impl hmokP h⟩) fun h => ⟨plainsOf_lookup_none h, volBits_contains h⟩⟩
+      -- a `volatile` bit-field, whose bits are in the member `r` of the core type
+      have finV : ∀ (x r : String) (k : IntKind) (w : Nat) (cq n : Bool), ImplMem r → ¬ ImplMem x →
+          ((pms.filterMap LMem.name?).reverse.contains x) = false → q.cqs.contains x = false →
+          let l := (((if u then CompositeKind.union else .struct), c, x), cq, true) ::
+            (if cq then [(((if u then CompositeKind.union else .struct), c, r), true, false)] else [])
+          FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 { s5 with memberQuals := l ++ s5.memberQuals } ∧ TagFrame s5 { s5 with memberQuals := l ++ s5.memberQuals } ∧
+          (∀ q ∈ P, ∀ k f, (l ++ s5.memberQuals).lookup (k, q.2, f) = s5.memberQuals.lookup (k, q.2, f)) ∧
+          OwnQ (l ++ s5.memberQuals) (if u then .union else .struct) c (pms ++ [.bits (some x) k w ⟨cq, true⟩ n])
+            (if cq then x :: r :: q.cqs else q.cqs) := by
+        intro x r k w cq n hr hx hxn hxc l
+        have hl : ∀ e ∈ l, e.1.2.1 = c := by
+          intro e he
+          cases cq <;> simp only [l, ↓reduceIte, Bool.false_eq_true, List.mem_cons, List.not_mem_nil, or_false] at he
+          · rw [he]
+          · rcases he with rfl | rfl <;> rfl
+        refine ⟨hF5.mq (l := l) fun e he => by rw [hl e he]; simp, rfl, fun q hq k f => lookup_other (hpc q hq) f l hl, ?_⟩
+        exact hO5.volBit (q := ⟨cq, true⟩) rfl (fun e => hx (e ▸ hr)) ⟨plainsOf_lookup_none hxn, volBits_contains hxn⟩ hxc
+          ⟨plainsOf_impl_none hmokP hr, volBits_impl hmokP hr⟩
       have hd5 : s5.dm = dm := by rw [hT5.dm, hT.dm, hdm]
       have ht5 : s5.tenv = σk1.tags := hF5.tenv
       have hsz5 : SizeOk (lsizeM dm σk1) s5 :=
@@ -1001,6 +1020,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           checkAlignas_ok (by simp only [lmemOk, Bool.and_eq_true] at hmok; exact hmok.2) hsa h1 h2
         have hlk := plainsOf_lookup_none hny
         have hyc := cqs_contains hq hmok hny
+        have hyv := volBits_contains hny
         have finT : (cq.const || cq.volatile) = true → ∀ s6 : Elab.St, s6 = { s5 with memberQuals :=
             (((if u then CompositeKind.union else .struct), c, y'), cq.const, cq.volatile) :: s5.memberQuals } →
             FileTagsP dm (((if u then CompositeKind.union else .struct), c) :: P) σk1 s6 ∧
@@ -1010,7 +1030,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           rintro hcq s6 rfl
           refine ⟨hF5.mq (l := [(((if u then CompositeKind.union else .struct), c, y'), cq.const, cq.volatile)])
             (by simp), rfl, fun q hq k f => ?_, by
-              have := hO5.plain (ty := ty) cq a hlk hyc
+              have := hO5.plain (ty := ty) cq a hlk hyc hyv
               rwa [if_pos hcq] at this⟩
           have : ((k, q.2, f) == ((if u then CompositeKind.union else .struct), c, y')) = false := by
             simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, not_and]
@@ -1023,7 +1043,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
             OwnQ s6.memberQuals (if u then .union else .struct) c (pms ++ [.plain y' ty cq a]) q.cqs := by
           rintro hcq s6 rfl
           refine ⟨hF5, rfl, fun _ _ _ _ => rfl, ?_⟩
-          have := hO5.plain (ty := ty) cq a hlk hyc
+          have := hO5.plain (ty := ty) cq a hlk hyc hyv
           rwa [if_neg (by simp [hcq])] at this
         cases hcq : (cq.const || cq.volatile)
         · cases u <;>
@@ -1132,15 +1152,20 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨rfl, rfl⟩ := h6
         obtain ⟨rfl, rfl⟩ := hf
         refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_,
-          fin _ _ _ (finN [] _ (by simp [plainsOf]) (by simp))⟩
+          fin _ _ _ (finN [] _ (by simp [plainsOf]) rfl (by simp))⟩
         all_goals first | rfl | simp [hqf]
       | bits y' k w cq n =>
+        obtain ⟨cq, vq⟩ := cq
         obtain ⟨specs, dd, we, wi, we', e, hb', hwe, hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         obtain ⟨rfl, rfl⟩ := hb.unique (.inr hb')
         cases u
         case true =>
+          have hnI : ∀ x, y' = some x → ¬ ImplMem x := by rintro x rfl; exact lmemOk_bits hmok
+          have hnC : ∀ x, y' = some x → q.cqs.contains x = false := by
+            rintro x rfl
+            exact cqs_none hq (hnI _ rfl) (names_rev_contains (by rw [← hms]; exact hnd) rfl)
           simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
           obtain ⟨hwle, hy⟩ := hmok
           simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
@@ -1149,7 +1174,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
           simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
           obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := cq } } := by
+          have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := cq, volatile := vq } } := by
             rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
             · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
               simpa using this
@@ -1181,13 +1206,12 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
           -- a bit-field of a union: at its first bit, in a member of its own (§6.7.2.1p16)
           simp only [lpack, ↓reduceIte] at hq1
-          cases cq <;>
           by_cases hw0 : wv.toNat = 0 <;>
           rcases y' with _ | x <;>
-          (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
+          (first | (cases hLx : L.contains x <;> cases cq <;> cases vq) | have hLx : True := trivial) <;>
           simp only [hw0, beq_self_eq_true, beq_iff_eq, ↓reduceIte, Bool.false_eq_true, bne_self_eq_false,
             bne_iff_ne, ne_eq, not_false_eq_true, not_true_eq_false, gt_iff_lt, Nat.lt_irrefl,
-            Nat.pos_iff_ne_zero, hLx, Bool.or_false] at h7 hq1 <;>
+            Nat.pos_iff_ne_zero, hLx, Bool.or_false, Bool.or_true] at h7 hq1 <;>
           first
           | (have := (hy _ rfl).1; omega)
           | (exact absurd h7 err_bind_ok)
@@ -1205,13 +1229,19 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
              · first | rfl | (simp [hqf]; done)
              · first | rfl | (simp [hqf]; done)
              · first
-               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
-               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
+               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by first | rfl | exact volBits_none _ _ _ _) (by simp))
+               | exact fin _ _ _ (finV _ _ _ _ _ _ (.inl (isRunMember_bf q.runs)) (hnI _ rfl)
+                   (names_rev_contains (by rw [← hms]; exact hnd) rfl) (hnC _ rfl))
+               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) rfl (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
                  · obtain rfl := List.mem_singleton.1 hz
                    exact .inl (.inl (isRunMember_bf _)))))
+        have hnI : ∀ x, y' = some x → ¬ ImplMem x := by rintro x rfl; exact lmemOk_bits hmok
+        have hnC : ∀ x, y' = some x → q.cqs.contains x = false := by
+          rintro x rfl
+          exact cqs_none hq (hnI _ rfl) (names_rev_contains (by rw [← hms]; exact hnd) rfl)
         simp only [lmemOk, Bool.and_eq_true, decide_eq_true_eq, Option.all_eq_true] at hmok
         obtain ⟨hwle, hy⟩ := hmok
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at hf
@@ -1220,7 +1250,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨r3, s7, h7, h6⟩ := stbind_ok h6
         simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bne_self_eq_false] at h7
         obtain ⟨di, s8, h8, h7⟩ := stbind_ok h7
-        have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := cq } } := by
+        have hdi : s8 = s5 ∧ di = { name := y', ty := { ty := .int k, const := cq, volatile := vq } } := by
           rcases hdd with ⟨y'', rfl, rfl⟩ | ⟨rfl, rfl⟩
           · have := elabDeclarator_ldirect (sz := litSize) (sizeOk_lit _) (ptrs := []) rfl rfl h8
             simpa using this
@@ -1274,8 +1304,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
             · first | rfl | (simp [hqf]; done)
             · first | rfl | (simp [hqf]; done)
             · first
-              | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
-              | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
+              | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by first | rfl | exact volBits_none _ _ _ _) (by simp))
+              | exact fin _ _ _ (finV _ _ _ _ _ _ (.inl (isRunMember_bf q.runs)) (hnI _ rfl)
+                  (names_rev_contains (by rw [← hms]; exact hnd) rfl) (hnC _ rfl))
+              | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) rfl (by
                   intro z hz
                   rcases List.mem_cons.1 hz with rfl | hz
                   · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -1285,18 +1317,17 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           cases n with
           | false => rfl
           | true => exact absurd ⟨h, rfl⟩ hn
-        cases cq <;>
         by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * dm.sizeOf k) =
             ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * dm.sizeOf k) <;>
         by_cases hw0 : wv.toNat = 0 <;>
         (first | cases hn0 hw0 | skip) <;>
         rcases hst : q.start with _ | st <;>
         rcases y' with _ | x <;>
-        (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
+        (first | (cases hLx : L.contains x <;> cases cq <;> cases vq) | have hLx : True := trivial) <;>
         simp only [hst, Option.isNone_none, Option.isNone_some, ↓reduceIte, Bool.false_eq_true] at hcr <;>
         simp only [hst, hw0, hcr, Option.isNone_none, Option.isNone_some, Option.getD_none, Option.getD_some,
           beq_self_eq_true, beq_iff_eq, ↓reduceIte, Bool.false_eq_true, bne_self_eq_false, bne_iff_ne, ne_eq,
-          not_false_eq_true, not_true_eq_false, hLx, Bool.or_false] at h7 hq1 <;>
+          not_false_eq_true, not_true_eq_false, hLx, Bool.or_false, Bool.or_true] at h7 hq1 <;>
         first
         | (have := (hy _ rfl).1; omega)
         | (exact absurd h7 err_bind_ok)
@@ -1313,8 +1344,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
            · first | rfl | (simp [hqf]; done)
            · first | rfl | (simp [hqf]; done)
            · first
-             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
-             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
+             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by first | rfl | exact volBits_none _ _ _ _) (by simp))
+             | exact fin _ _ _ (finV _ _ _ _ _ _ (.inl (isRunMember_bf q.runs)) (hnI _ rfl)
+                 (names_rev_contains (by rw [← hms]; exact hnd) rfl) (hnC _ rfl))
+             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) rfl (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -1393,8 +1426,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
           rotate_left 2
           · first
-            | exact fin _ _ _ (finN [] _ (by simp [plainsOf]) (by simp))
-            | exact fin _ _ _ (finN [_] _ (by simp [plainsOf]) (by
+            | exact fin _ _ _ (finN [] _ (by simp [plainsOf]) rfl (by simp))
+            | exact fin _ _ _ (finN [_] _ (by simp [plainsOf]) rfl (by
                 intro x hx
                 obtain rfl := List.mem_singleton.1 hx
                 exact .inl (.inr (startsWith_dot _))))
@@ -1452,7 +1485,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           stags := fun z => if z = y then some ((if u then .union else .struct), c) else σL.stags z
           cq := fun k' tg f =>
             if k' = (if u then .union else .struct) ∧ tg = c then
-              Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f }
+              Qual.or ((((plainsOf ms).lookup f).map (·.2)).getD {}) { const := p.cqs.contains f, volatile := (volBits ms).contains f }
             else σL.cq k' tg f
           bits := if p.bfs.isEmpty then σL.bits
             else (((if u then .union else .struct), c), p.bfs) :: σL.bits

@@ -490,6 +490,128 @@ theorem qbfPlacedL_eq (b : BitF) (pp : Pointer) {keepF : FMem → SV → Except 
   refine bindM (liftM (hk ..)) fun m4 => ?_
   exact bindM (hK (placed_eq _ _) m4) fun _ => rfl
 
+/-! ### Volatile bit-fields -/
+
+theorem qoff_eq (o : Nat) {rF r} (h : Sim rF r) : Sim (qoff dm o rF) (Sem.qoff dm o r) :=
+  qmap_eq h fun _ _ => rfl
+
+theorem unitAddr_eq (uk : IntKind) (o : Nat) (m : FMem) (v : SV) :
+    unitAddr dm σ uk o m v = Sem.unitAddr dm σ uk o m.mem v := by
+  unfold unitAddr Sem.unitAddr
+  simp only [padd_eq, pconv_eq]
+
+theorem unitGet_eq (uk : IntKind) (o : Nat) {rF r} (h : Sim rF r) :
+    Sim (unitGet dm σ uk o rF) (Sem.unitGet dm σ uk o r) := fun m =>
+  bindM (h m) fun ⟨_, _, _⟩ => bind0 (by simp only [unitAddr_eq]) fun _ =>
+    bindM (liftM (vget_eq ..)) fun ⟨_, _⟩ => rfl
+
+theorem unitOld_eq (uk : IntKind) (b : BitF) {rF r} (h : Sim rF r) :
+    Sim (unitOld dm uk b rF) (Sem.unitOld dm uk b r) := fun m => by
+  unfold unitOld Sem.unitOld
+  split
+  · rfl
+  · exact h m
+
+theorem unitPut_eq (uk : IntKind) (o sh : Nat) (b : BitF) (ps : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (unitPut dm σ uk o sh b ps rF sF) (Sem.unitPut dm σ uk o sh b ps r s) := fun m => by
+  refine bindM (h m) fun ⟨p, m1, fl⟩ => bind0 (by simp only [unitAddr_eq]) fun q => ?_
+  dsimp only
+  split
+  · rfl
+  refine bindM (unitOld_eq _ _ h' m1) fun ⟨_, m2, _⟩ => bind0 (by simp only [readInt_eq]) fun y => ?_
+  exact bindM (liftM (vput_eq ..)) fun _ => rfl
+
+theorem unitVal_eq (b : BitF) (ps : Pointer) : Sim (unitVal dm b ps) (Sem.unitVal dm b ps) := fun m =>
+  bind0 (by simp only [readInt_eq]) fun _ => rfl
+
+theorem unitStore_eq (uk : IntKind) (o sh : Nat) (b : BitF) (ps : Pointer) {rF r sF s tF t} (h : Sim rF r)
+    (h' : Sim sF s) (h2 : Sim tF t) :
+    Sim (unitStore dm σ uk o sh b ps rF sF tF) (Sem.unitStore dm σ uk o sh b ps r s t) := fun m =>
+  bindM (h2 m) fun ⟨_, _, _⟩ => bindM (liftM (writeInt_eq ..)) fun m2 =>
+    bindM (unitPut_eq _ _ _ _ _ h h' m2) fun ⟨_, m3, _⟩ => bindM (unitVal_eq _ _ m3) fun _ => rfl
+
+theorem unitUpd_eq (uk : IntKind) (o sh : Nat) (b : BitF) (ps pu : Pointer) (post : Bool) {rF r newF new} (h : Sim rF r)
+    (hn : ∀ {xF x}, Sim xF x → Sim (newF xF) (new x)) :
+    Sim (unitUpd dm σ uk o sh b ps pu post newF rF) (Sem.unitUpd dm σ uk o sh b ps pu post new r) := fun m => by
+  refine bindM (unitGet_eq _ _ h m) fun ⟨u, m1, f⟩ => bindM (liftM (writeInt_eq ..)) fun m2 => ?_
+  have hr := qstashed_eq (dm := dm) pu (uwork uk) u {}
+  have hc : Sim _ _ := qmap_eq (gF := fun _ w => .ok (.int (bfValue dm b.kind b.width (w.toInt / 2 ^ sh % 2 ^ b.width))))
+    (g := fun _ w => .ok (.int (bfValue dm b.kind b.width (w.toInt / 2 ^ sh % 2 ^ b.width)))) hr fun _ _ => rfl
+  refine bindM (unitStore_eq _ _ _ _ _ h hr (hn hc) m2) fun ⟨v, m3, _⟩ => ?_
+  cases post
+  · rfl
+  · exact bindM (hc m3) fun _ => rfl
+
+theorem qvbGet_eq (b : BitF) (u : BUnit) {rF r} (h : Sim rF r) : Sim (qvbGet dm σ b u rF) (Sem.qvbGet dm σ b u r) :=
+  fun m => bindM (unitGet_eq _ _ (qoff_eq _ h) m) fun ⟨_, _, _⟩ => by
+    dsimp only
+    split <;> rfl
+
+theorem qvbBy_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) {keepF : FMem → SV → Except UB FMem}
+    {keep : Mem → SV → Except UB Mem} (hk : ∀ m y, (keepF m y).map FMem.mem = keep m.mem y) {rF r sF s KF K} (h : Sim rF r)
+    (h' : Sim sF s) (hK : ∀ {y fr xF x}, Sim xF x → Sim (KF xF y fr) (K x y fr)) :
+    Sim (qvbBy dm w p b u rF sF keepF KF) (Sem.qvbBy dm w p b u r s keep K) := fun m => by
+  have twice : ((do
+      let (y, m1, fr) ← sF m
+      let m2 ← lift (keepF m1 y)
+      let (q, _, fl) ← rF m2
+      let sp := bfSpan dm b q.toPtr
+      if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
+      let (v, m3, _) ← KF (qoff dm b.off rF) y fr m2
+      pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)) : Except Err (SV × FMem × BFoot)).map c3 =
+      (do
+      let (y, m1, fr) ← s m.mem
+      let m2 ← lift (keep m1 y)
+      let (q, _, fl) ← r m2
+      let sp := bfSpan dm b q.toPtr
+      if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
+      let (v, m3, _) ← K (Sem.qoff dm b.off r) y fr m2
+      pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)) := by
+    refine bindM (h' m) fun ⟨y, m1, fr⟩ => bindM (liftM (hk ..)) fun m2 => bindM (h m2) fun ⟨q, _, fl⟩ => ?_
+    dsimp only
+    split
+    · rfl
+    exact bindM (hK (qoff_eq _ h) m2) fun _ => rfl
+  cases w with
+  | after =>
+    cases p with
+    | none => exact twice
+    | some pp =>
+      exact bindM (h' m) fun ⟨y, m1, fr⟩ => bindM (liftM (hk ..)) fun m2 =>
+        qbfPlaced_eq _ _ _ h (fun hx => hK (qoff_eq _ hx)) m2
+  | before =>
+    cases p with
+    | none => exact twice
+    | some pp => exact qbfPlacedL_eq (KF := fun y fr r => KF (qoff dm 0 r) y fr) (K := fun y fr r => K (Sem.qoff dm 0 r) y fr) _ _ hk h h' (fun hx => hK (qoff_eq _ hx)) m
+  | _ => exact twice
+
+theorem updOf_eq (b : BitF) (fr : BFoot) {rF r EF E} (h : Sim rF r) (h' : Sim EF E) :
+    Sim (updOf dm b rF fr EF) (Sem.updOf dm b r fr E) := fun m => by
+  refine bindM (h m) fun ⟨q, _, _⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  · exact h' m
+
+theorem keepAt_eq (ps : Pointer) (m : FMem) (y : SV) : (keepAt dm ps m y).map FMem.mem = Sem.keepAt dm ps m.mem y :=
+  writeInt_eq ..
+
+theorem qvbStore_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps : Pointer) {rF r sF s} (h : Sim rF r)
+    (h' : Sim sF s) : Sim (qvbStore dm σ w p b u ps rF sF) (Sem.qvbStore dm σ w p b u ps r s) :=
+  qvbBy_eq _ _ _ _ (keepAt_eq ps) h (qmap_eq h' fun _ _ => rfl) fun hx =>
+    unitStore_eq _ _ _ _ _ hx (unitGet_eq _ _ hx) (qstashed_eq _ _ _ _)
+
+theorem qvbUpd_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps pu : Pointer) (aop : DataModel.ArithOp)
+    (kr : IntKind) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qvbUpd dm σ w p b u ps pu aop kr rF sF) (Sem.qvbUpd dm σ w p b u ps pu aop kr r s) :=
+  qvbBy_eq _ _ _ _ (keepAt_eq ps) h h' fun hx =>
+    updOf_eq _ _ hx (unitUpd_eq _ _ _ _ _ _ _ hx fun hc => qbfUpd_eq _ _ _ hc (qstashed_eq _ _ _ _))
+
+theorem qvbPost_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps pu : Pointer) (aop : DataModel.ArithOp)
+    {rF r} (h : Sim rF r) : Sim (qvbPost dm σ w p b u ps pu aop rF) (Sem.qvbPost dm σ w p b u ps pu aop r) :=
+  qvbBy_eq _ _ _ _ (fun _ _ => rfl) h (fun _ => rfl) fun hx =>
+    unitUpd_eq _ _ _ _ _ _ _ hx fun hc => qbfUpd_eq _ _ _ hc fun _ => rfl
+
 theorem qbfStoreL_eq (b : BitF) (ps pp : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     Sim (qbfStoreL dm b ps pp rF sF) (Sem.qbfStoreL dm b ps pp r s) :=
   qbfPlacedL_eq _ _ (fun _ _ => writeInt_eq ..) h h' fun hx => qbfStore_eq _ _ hx (qstashed_eq _ _ _ _)
@@ -959,8 +1081,8 @@ local macro "B!" e:term:max : term => `((fun m => qbase_eq hc $e m :
 
 set_option hygiene false in
 /-- `++l` and `--l` on a bit-field. -/
-local macro "bfPre!" : tactic => `(tactic| (
-  dsimp only
+local macro "bfPreN!" : tactic => `(tactic| (
+  try dsimp only
   cases bfL dm σ l with
   | none => cases scratchPtr σ <;> rfl
   | some b =>
@@ -974,9 +1096,23 @@ local macro "bfPre!" : tactic => `(tactic| (
         | exact qbfUpdR_eq _ _ _ _ (B! l) (E! l) (val_eq _ _) m))
 
 set_option hygiene false in
-/-- `l++` and `l--` on a bit-field. -/
-local macro "bfPost!" : tactic => `(tactic| (
+/-- `++l` and `--l` on a bit-field, a volatile one first. -/
+local macro "bfPre!" : tactic => `(tactic| (
   dsimp only
+  cases bfLV dm σ l with
+  | none => bfPreN!
+  | some x =>
+    cases hs : scratchPtr σ with
+    | none => cases bfL dm σ l <;> rfl
+    | some ps =>
+      cases unitPtr σ with
+      | none => rw [← hs]; bfPreN!
+      | some pu => exact qvbUpd_eq _ _ _ _ _ _ _ _ (B! l) (val_eq _ _) m))
+
+set_option hygiene false in
+/-- `l++` and `l--` on a bit-field. -/
+local macro "bfPostN!" : tactic => `(tactic| (
+  try dsimp only
   cases bfL dm σ l with
   | none => cases scratchPtr σ <;> rfl
   | some b =>
@@ -989,8 +1125,38 @@ local macro "bfPost!" : tactic => `(tactic| (
         | exact qbfPost_eq _ _ _ (B! l) (E! l) m))
 
 set_option hygiene false in
+/-- `l++` and `l--` on a bit-field, a volatile one first. -/
+local macro "bfPost!" : tactic => `(tactic| (
+  dsimp only
+  cases bfLV dm σ l with
+  | none => bfPostN!
+  | some x =>
+    cases hs : scratchPtr σ with
+    | none => cases bfL dm σ l <;> rfl
+    | some ps =>
+      cases unitPtr σ with
+      | none => rw [← hs]; bfPostN!
+      | some pu => exact qvbPost_eq _ _ _ _ _ _ _ (B! l) m))
+
+set_option hygiene false in
 /-- An assignment to a bit-field `l`. -/
 local macro "bfAsg!" : tactic => `(tactic| (
+  dsimp only
+  cases bfLV dm σ l with
+  | some x =>
+    cases scratchPtr σ with
+    | none => cases bfL dm σ l <;> rfl
+    | some ps =>
+      dsimp only
+      split
+      · exact qvbStore_eq _ _ _ _ _ (B! l) (bfRhs_eq _ _ _ (N! r)) m
+      · cases compoundOf op with
+        | none => rfl
+        | some aop =>
+          cases unitPtr σ with
+          | none => rfl
+          | some pu => exact qvbUpd_eq _ _ _ _ _ _ _ _ (B! l) (N! r) m
+  | none =>
   dsimp only
   cases bfL dm σ l with
   | none => cases scratchPtr σ <;> rfl
@@ -1024,6 +1190,7 @@ local macro "bfAsg!" : tactic => `(tactic| (
             | exact qbfUpdL_eq _ _ _ _ _ (B! l) (N! r) m
             | exact qbfUpdR_eq _ _ _ _ (B! l) (E! l) (N! r) m))
 
+set_option maxHeartbeats 1000000 in
 mutual
 /-- `Fast.qrun` does what `qrun` does. -/
 theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
@@ -1202,6 +1369,10 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
       split
       · exact V! e
       · exact E! e
+    cases bfMemV dm σ e arrow f with
+    | some x => exact qvbGet_eq _ _ hr m
+    | none =>
+    dsimp only
     cases bfMem dm σ e arrow f with
     | some b =>
       dsimp only

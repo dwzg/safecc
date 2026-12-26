@@ -70,6 +70,8 @@ theorem scratchPtr_call : scratchPtr { σ with call := cl, sigs := sg, fst := fs
 
 theorem bfAsg_call : bfAsg dm { σ with call := cl, sigs := sg, fst := fst } = bfAsg dm σ := bfAsg_congr rfl
 theorem bfAsgA_call : bfAsgA dm { σ with call := cl, sigs := sg, fst := fst } = bfAsgA dm σ := rfl
+theorem unitPtr_call : unitPtr { σ with call := cl, sigs := sg, fst := fst } = unitPtr σ := rfl
+theorem bfOfV_call : bfOfV dm { σ with call := cl, sigs := sg, fst := fst } = bfOfV dm σ := bfOfV_congr rfl rfl rfl
 theorem bfLhs_call : bfLhs dm { σ with call := cl, sigs := sg, fst := fst } = bfLhs dm σ := bfLhs_congr rfl rfl rfl
 
 theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List Ast.InitItem}
@@ -89,15 +91,18 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     (motive_2 := fun as => qtyGen dm { σ with call := cl, sigs := sg, fst := fst } as = qtyGen dm σ as)
     (motive_3 := fun as => qtyTrail dm { σ with call := cl, sigs := sg, fst := fst } as = qtyTrail dm σ as)
     (motive_4 := fun items => qtyTab dm { σ with call := cl, sigs := sg, fst := fst } items = qtyTab dm σ items)
-    (motive_5 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst } e = bfL dm σ e)
+    (motive_5 := fun e => bfLV dm { σ with call := cl, sigs := sg, fst := fst } e = bfLV dm σ e)
     (motive_6 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst } e = volIn dm σ e)
-    (motive_7 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts) <;>
+    (motive_7 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst } e = bfL dm σ e)
+    (motive_8 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_call, placePtr_call]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
+    | (rw [bfLV, bfLV]; simp_all [bfOfV_call, placePtr_call]; done)
+    | (rw [bfLV.eq_def, bfLV.eq_def]; split <;> simp_all; done)
     | (rw [qtyTrail, qtyTrail]; done)
     | (rw [qtyTrail, qtyTrail]; simp_all [trailOk_call]; done)
-    | (rw [volIn, volIn]; simp_all [tds_call]; done)
+    | (rw [volIn, volIn]; simp_all [tds_call, bfOfV_call]; done)
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
@@ -108,8 +113,13 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
-        voidNull_call, bfOf_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, placeFor_call, volPlace_call, stashPtr_call, member_call, flexOf_call, rvMem_call, rvCl_call, fnDes_call,
+        voidNull_call, bfOf_call, bfOfV_call, unitPtr_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, placeFor_call, volPlace_call, stashPtr_call, member_call, flexOf_call, rvMem_call, rvCl_call, fnDes_call,
         tds_call, lvWay_call, fasgOk_call, bfTo_call]; done)
+    -- an assignment to a bit-field, one of two kinds (`bfL`, `bfLV`)
+    | (simp only [qty, bfAsgA_call, bfAsg_call, bfTo_call, unitPtr_call, ↓reduceIte, *]; done)
+    | (rename_i hop _ _ hX hC i3 i2 i1
+       simp only [qty, bfAsgA_call, bfAsg_call, bfTo_call, unitPtr_call, hop, i1, i2, i3, hX, ↓reduceIte]
+       simp only [hC]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,

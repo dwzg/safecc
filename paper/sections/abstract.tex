@@ -15,7 +15,9 @@ machine's start state, and rests on Lean's three standard axioms. On bare metal
 a second theorem carries it to the official Sail model of RISC-V, for both
 targets. The
 front end is proved in one direction only: the theorem says nothing of a
-program that has no returning run. A safe profile, decided by a check on
+program that has no returning run. For the most common of these, a control loop in \texttt{main} that never ends, a further
+theorem says that the process never fails and never ends, if the author of the program proves that each turn of the loop
+is defined. A safe profile, decided by a check on
 the core program, removes the hypothesis that the core program has no
 undefined behaviour; joined with the front end, it gives an executable
 that never fails, but does not yet tie a trapped exit to an undefined

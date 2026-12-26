@@ -368,7 +368,7 @@ theorem volStoreF_of (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp}
     (qmap_of (g := fun _ w => .ok (.int (dm.convert lk w.toInt))) hu rfl)
     (w := .int (dm.convert lk res)) (m3 := m2)
     (by simp [vasgn, SV.num, SV.conv, SV.toInt_int, convert_convert hs, h3, bind, Except.bind, pure, Except.pure])
-    (by simp [qchk, BFoot.clash, BFoot.union, hits])
+    (by simp [qchk, BFoot.clash, BFoot.union, meets])
   exact ⟨_, res, fp, hin, ⟨x, _, h1, hz⟩, by rw [← hz]; exact h2, rfl, hq⟩
 
 /-- The value of the right operand kept in the implementation's object and
@@ -833,9 +833,9 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨st, ps, e1, e2, hps, hquiet⟩ := hstash
   have ha2 := ha1.keep k2
   have he : assignOpEV aop false l1 { r1 with src := some r } (formWay (nfVar s4) l r) (bfWay (nfVar s4) l r)
-      (placeNm (placeWay l1.volatile (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
-  rw [vol1] at he
-  simp only [placeWay, ↓reduceIte] at he
+      (placeNm (placeWay (l1.volatile && l1.bits.isNone) (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
+  rw [vol1, b1] at he
+  simp only [placeWay, Option.isNone_none, Bool.and_self, ↓reduceIte] at he
   rcases volOk_cases hs hc ih ha hpl h1 hvo with ⟨htw, hpu, hvl, hfree⟩ | ⟨htw, hplc, hnf⟩
   · -- twice
     rw [formWay_eq hpu] at he
