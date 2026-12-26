@@ -114,7 +114,8 @@ repository has:
   `--device`: the check knows each access goes to a register of a
   device), and arrays of automatic storage duration that a loop
   fills before they are read, by an index or a pointer that moves (the check follows the
-  loop iteration by iteration), and `goto` (each label checked from what every jump to it
+  loop iteration by iteration), and objects of automatic storage duration that may be read before they are
+  assigned, if their address is taken (they are set to zero, and a note names them), and `goto` (each label checked from what every jump to it
   brings), and unions whose members overlap only where they have integer
   objects of one size, and null pointers (compared with a null pointer,
   and checked where `*p` is applied), and pointers compared with each

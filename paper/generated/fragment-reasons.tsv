@@ -428,9 +428,6 @@ tests/Run/safe/recursive/out_param_recursive.c	inside	inside	0
 tests/Run/safe/recursive/pointer_sort.c	inside	inside	0	
 tests/Run/safe/recursive/recursion.c	inside	inside	0	
 tests/Run/safe/recursive/size_down.c	inside	inside	0	
-tests/Run/safe/reject/array_loop_counter.c	inside	inside	0	
-tests/Run/safe/reject/array_loop_partial.c	inside	inside	0	
-tests/Run/safe/reject/array_partial.c	inside	inside	0	
 tests/Run/safe/reject/array_pointer.c	inside	inside	0	
 tests/Run/safe/reject/array_tail_long.c	inside	inside	0	
 tests/Run/safe/reject/bit_index_assign.c	inside	inside	0	
@@ -446,21 +443,16 @@ tests/Run/safe/reject/device_unknown.c	lunit	unit:device-address	0	main
 tests/Run/safe/reject/function_pointer_assigned.c	inside	inside	0	
 tests/Run/safe/reject/funptr.c	inside	inside	0	
 tests/Run/safe/reject/global_pointer.c	inside	inside	0	
-tests/Run/safe/reject/goto_followed_loop.c	inside	inside	0	
 tests/Run/safe/reject/goto_into_block.c	inside	inside	0	
 tests/Run/safe/reject/goto_skip.c	inside	inside	0	
 tests/Run/safe/reject/goto_switch_label.c	inside	inside	0	
 tests/Run/safe/reject/move_dangling.c	inside	inside	0	
-tests/Run/safe/reject/move_fill.c	inside	inside	0	
 tests/Run/safe/reject/move_member.c	inside	inside	0	
 tests/Run/safe/reject/move_middle.c	inside	inside	0	
 tests/Run/safe/reject/move_reverse.c	inside	inside	0	
 tests/Run/safe/reject/move_two_arrays.c	inside	inside	0	
 tests/Run/safe/reject/no_return.c	inside	inside	0	
 tests/Run/safe/reject/null_counted.c	inside	inside	0	
-tests/Run/safe/reject/out_param_part.c	inside	inside	0	
-tests/Run/safe/reject/out_param_path.c	inside	inside	0	
-tests/Run/safe/reject/out_param_read.c	inside	inside	0	
 tests/Run/safe/reject/past_end_count.c	inside	inside	0	
 tests/Run/safe/reject/past_end.c	inside	inside	0	
 tests/Run/safe/reject/pointer_arith.c	inside	inside	0	
@@ -474,7 +466,6 @@ tests/Run/safe/reject/pointer_const_pass.c	inside	inside	0
 tests/Run/safe/reject/pointer_for_count.c	inside	inside	0	
 tests/Run/safe/reject/pointer_local_address.c	inside	inside	0	
 tests/Run/safe/reject/pointer_other_type.c	inside	inside	0	
-tests/Run/safe/reject/pointer_partial.c	inside	inside	0	
 tests/Run/safe/reject/pointer_return_local.c	inside	inside	0	
 tests/Run/safe/reject/pointer_return.c	inside	inside	0	
 tests/Run/safe/reject/pointer_subscript.c	inside	inside	0	
@@ -510,6 +501,11 @@ tests/Run/safe/reject/unsequenced_float_index.c	inside	inside	0
 tests/Run/safe/reject/unsequenced_float.c	inside	inside	0	
 tests/Run/safe/reject/unsequenced.c	inside	inside	0	
 tests/Run/safe/reject/volatile.c	inside	inside	0	
+tests/Run/safe/reject/zero_goto.c	inside	inside	0	
+tests/Run/safe/reject/zero_large.c	inside	inside	0	
+tests/Run/safe/reject/zero_scalar.c	inside	inside	0	
+tests/Run/safe/reject/zero_struct.c	inside	inside	0	
+tests/Run/safe/reject/zero_switch.c	inside	inside	0	
 tests/Run/safe/returned_pointers_passed.c	inside	inside	0	
 tests/Run/safe/returned_pointers.c	inside	inside	0	
 tests/Run/safe/rv64/array64.c	inside	inside	0	
@@ -573,6 +569,19 @@ tests/Run/safe/trap/struct_index.c	inside	inside	0
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	
 tests/Run/safe/value_member.c	lunit	expr:member-base-type	10	return: (.unnamed.1 = …(…)).a [struct out]
+tests/Run/safe/zero/array_loop_counter.c	inside	inside	0	
+tests/Run/safe/zero/array_loop_partial.c	inside	inside	0	
+tests/Run/safe/zero/array_partial.c	inside	inside	0	
+tests/Run/safe/zero/goto_followed_loop.c	inside	inside	0	
+tests/Run/safe/zero/loop_again.c	inside	inside	0	
+tests/Run/safe/zero/move_do.c	inside	inside	0	
+tests/Run/safe/zero/nested_block.c	inside	inside	0	
+tests/Run/safe/zero/out_param_part.c	inside	inside	0	
+tests/Run/safe/zero/out_param_path.c	inside	inside	0	
+tests/Run/safe/zero/out_param_read.c	inside	inside	0	
+tests/Run/safe/zero/pointer_partial.c	inside	inside	0	
+tests/Run/safe/zero/recursive/calls.c	inside	inside	0	
+tests/Run/safe/zero/types.c	inside	inside	0	
 tests/Run/scopes.c	lunit	file:object	10	static int table
 tests/Run/sizeof_member.c	inside	inside	0	
 tests/Run/static_bits_wide.c	inside	inside	0	

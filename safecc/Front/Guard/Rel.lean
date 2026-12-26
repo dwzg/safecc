@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.C.Interp
+import safecc.Front.Zero
 
 /-!
 # A program with checks compared with the program without them
@@ -1359,16 +1360,37 @@ start-up computes them. -/
 def layouts (dm : DataModel) (p : Program) : Option TypeEnv :=
   p.composites.foldlM (init := []) (TypeEnv.define dm)
 
-/-- **Whether the program `p` is the program `q` with checks put in**
+/-- Whether the program `p` is the program `q` with checks put in
 (§5.1.2.3): the same types, objects of static storage duration and
 functions, with related bodies. With `loose = false`, only with checks that cannot fire in a
 run of `q` that has a meaning. -/
-def relProgram (loose : Bool) (dm : DataModel) (p q : Program) : Bool :=
+def relChecks (loose : Bool) (dm : DataModel) (p q : Program) : Bool :=
   decide (p.composites = q.composites ∧ p.main = q.main ∧ p.funs.length = q.funs.length) &&
     sameList sameGlobal p.globals q.globals &&
     match layouts dm q with
     | some T => (T.all fun c => decide (0 < c.size)) &&
       (p.funs.zip q.funs).all fun x => relF loose dm T q.main (globalScope q) x.1 x.2
+    | none => false
+
+/-- The objects that are set to 0 in the first statement and not in the second (`Zero.put`). -/
+def zeroed : Stmt → Stmt → List Ident
+  | .seq (.uninit x _) _, .uninit _ _ => [x]
+  | .seq a b, .seq a' b' | .ite _ a b, .ite _ a' b' => zeroed a a' ++ zeroed b b'
+  | .while _ b, .while _ b' | .doWhile b _, .doWhile b' _ | .for _ _ b, .for _ _ b' | .block _ b, .block _ b'
+  | .labeled _ b, .labeled _ b' | .switch _ _ b, .switch _ _ b' => zeroed b b'
+  | _, _ => []
+
+/-- The objects that are set to 0 in the program `p` and not in `q`, with their functions. -/
+def zeroedIn (p q : Program) : List (Ident × Ident) :=
+  (p.funs.zip q.funs).flatMap fun r => (zeroed r.1.body r.2.body).map fun x => (r.2.name, x)
+
+/-- **Whether the program `p` is the program `q` with checks put in** (`relChecks`, §5.1.2.3), and with some
+automatic objects set to 0 where their declarations are reached: what they hold there is unspecified or
+indeterminate (§6.2.4p6, §3.19.2), and the semantics gives a program that uses it no result (`Zero.put`). -/
+def relProgram (loose : Bool) (dm : DataModel) (p q : Program) : Bool :=
+  relChecks loose dm p q ||
+    match layouts dm q with
+    | some T => relChecks loose dm p (Zero.putProg dm T (zeroedIn p q) q)
     | none => false
 
 end safecc.Front.Guard

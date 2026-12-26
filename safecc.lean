@@ -296,10 +296,13 @@ import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
 import safecc.Front.Moves
+import safecc.Front.Zero
 import safecc.Front.Sizes
 import safecc.Front.Guard.Rel
 import safecc.Front.Guard.Value
 import safecc.Front.Guard.Sim
+import safecc.Front.Guard.ZeroRel
+import safecc.Front.Guard.ZeroSim
 import safecc.Front.Guard.Program
 import safecc.Front.Guard.Checked
 /-!
