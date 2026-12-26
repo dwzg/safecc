@@ -241,6 +241,9 @@ import safecc.EndToEndProgram
 import safecc.EndToEndWide
 import safecc.EndToEndEval
 import safecc.EndToEndFile
+import safecc.EndToEndLoop
+import safecc.Front.Sem.TurnsEnd
+import safecc.Front.Sem.LoopInv
 import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Checked128
 import safecc.Front.Fp.Program

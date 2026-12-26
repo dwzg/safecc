@@ -3360,6 +3360,96 @@ type:
                               (And (Eq x v.toInt) (Eq tr (safecc.C.Interp.deviceEvents o.pf m'.events.reverse))))
                           (Not (L.Diverges s)))))
 
+## safecc.Front.Sem.runFile_loop_spec
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: f924f15aabd5b1066a1b0d4f41bd184ec20f84ede5f6766e9333602cb28f9f19
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {ly : safecc.Compiler.Layout} {fpFuel : Nat}
+      {o : safecc.Compiler.Compiled} {P : safecc.Front.Sem.LProg} {m : safecc.C.Mem},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Front.Sem.startFile t files path src ly fpFuel) (Except.ok { fst := o, snd := { fst := P, snd := m } }) →
+          ∀ {img : safecc.Rv.Elf.Image} {s : safecc.Rv.State},
+            Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+              safecc.Compiler.EmitProof.Loads img s →
+                And
+                  (Exists fun (pts : List safecc.Front.PP.PTok) =>
+                    Exists fun (ts : List safecc.Front.LTok) =>
+                      Exists fun (tu : safecc.Front.Ast.TransUnit) =>
+                        And (safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src pts)
+                          (And (safecc.Front.Phase7 t.dataModel pts ts)
+                            (And (safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree)
+                              (And
+                                (∀ (pts' : List safecc.Front.PP.PTok) (ts' : List safecc.Front.LTok)
+                                  (tree : safecc.Front.Tree),
+                                  safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src pts' →
+                                    safecc.Front.Phase7 t.dataModel pts' ts' →
+                                      safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts')
+                                          tree →
+                                        Eq tree tu.tree)
+                                (Eq (safecc.Front.Sem.startSource t path tu ly fpFuel)
+                                  (Except.ok { fst := o, snd := { fst := P, snd := m } }))))))
+                  (∀ (I : safecc.Rv.Input),
+                    (∀ (n : Nat),
+                        Exists fun (m' : safecc.C.Mem) =>
+                          safecc.Front.Sem.LProg.Reaches t.dataModel (P.withInput I) m n m') →
+                      let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);
+                      And (L.Safe s)
+                        (And (L.Diverges s)
+                          (And (∀ (x : Int) (tr : List safecc.C.Event), Not (L.Terminates s x tr))
+                            (∀ (tr : List safecc.C.Event),
+                              Iff (L.Observes s tr)
+                                (Exists fun (n : Nat) =>
+                                  Exists fun (m' : safecc.C.Mem) =>
+                                    And (safecc.Front.Sem.LProg.Reaches t.dataModel (P.withInput I) m n m')
+                                      (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf m'.events.reverse)))))))
+
+## safecc.Front.Sem.returns_not_loops
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: d8a1dc15deadc27c950e6a86abe60cfc8de94f6af9cf468d44d2a780760ff594
+type:
+    ∀ {t : safecc.Target} {path : String} {tu : safecc.Front.Ast.TransUnit} {ly : safecc.Compiler.Layout} {fpFuel : Nat}
+      {o : safecc.Compiler.Compiled} {P : safecc.Front.Sem.LProg} {m m' : safecc.C.Mem} {v : safecc.Front.Sem.SV},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Front.Sem.startSource t path tu ly fpFuel) (Except.ok { fst := o, snd := { fst := P, snd := m } }) →
+          ∀ {argv : safecc.C.Pointer},
+            safecc.Front.Sem.LProg.Returns t.dataModel P argv m v m' →
+              Not (∀ (n : Nat), Exists fun (m' : safecc.C.Mem) => safecc.Front.Sem.LProg.Reaches t.dataModel P m n m')
+
+## safecc.Front.Sem.while_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 155862c043442d262fb3ddfa913d597b71822f83a7f9881172b793435bd61fb3
+type:
+    ∀ {dm : safecc.C.DataModel} {σ : safecc.Front.Sem.PEnv} {c : safecc.Front.Ast.Expr} {b : safecc.Front.Ast.Stmt}
+      {m m' : safecc.C.Mem},
+      Iff
+        (safecc.Front.Sem.LRun dm σ m (safecc.Front.Ast.Stmt.while c b) Option.none
+          (safecc.Front.Sem.LRes.ok safecc.Front.Sem.Out.normal m'))
+        (Exists fun (n : Nat) =>
+          Exists fun (m1 : safecc.C.Mem) =>
+            And (safecc.Front.Sem.Turns dm σ (Option.some c) Option.none b n m m1)
+              (safecc.Front.Sem.TurnsEnd dm σ (Option.some c) b m1 m'))
+
+## safecc.Front.Sem.for_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 1e6def79f6f4ce00ecb74b8746603690c0b9e8e6df223ea3e0eeb1401d33921e
+type:
+    ∀ {dm : safecc.C.DataModel} {σ : safecc.Front.Sem.PEnv} {c st : Option safecc.Front.Ast.Expr}
+      {b : safecc.Front.Ast.Stmt} {m m' : safecc.C.Mem},
+      Iff
+        (safecc.Front.Sem.LRun dm σ m (safecc.Front.Ast.Stmt.for Option.none c st b) Option.none
+          (safecc.Front.Sem.LRes.ok safecc.Front.Sem.Out.normal m'))
+        (Exists fun (n : Nat) =>
+          Exists fun (m1 : safecc.C.Mem) =>
+            And (safecc.Front.Sem.Turns dm σ c st b n m m1) (safecc.Front.Sem.TurnsEnd dm σ c b m1 m'))
+
 ## safecc.Front.Wide.forTarget_run
 kind: theorem
 universes: []

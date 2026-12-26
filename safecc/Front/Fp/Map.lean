@@ -455,6 +455,34 @@ theorem coreAt_args {n : Nat} (ih : CoreAt ld ctx n) (env : Env) (es : List Expr
   cases es <;> simp only [evalArgs, mapExprs] <;> simp only [exprsOk, Bool.and_eq_true] at h <;>
     (try obtain ⟨h1, h2⟩ := h) <;> repeat core_step ih
 
+/-- A function is entered in the same way with the types replaced. -/
+theorem enter_core {fty : CType} {fv : Value} {vs : List Value} {fd : FunDef} {env : Env} {ids : List AllocId} {m m1 : Mem}
+    (hx : act (enterFun ctx fty fv vs) m = .ok ((fd, env, ids), m1)) :
+    act (enterFun (coreCtx ctx) (coreTy fty) fv vs) m = .ok ((coreFun fd, env, ids), m1) ∧ stmtOk ld fd.body = true := by
+  unfold safecc.C.act at hx ⊢
+  split at hx
+  · rename_i y hy
+    cases hx
+    unfold enterFun at hy ⊢
+    simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at hy ⊢
+    split at hy
+    · cases hy
+    rename_i p hp
+    split at hy
+    · cases hy
+    rename_i f hf
+    obtain ⟨g1, g2, g3⟩ := lookupFun_core C p.1 hf
+    rw [g1]
+    simp only at hy ⊢
+    split at hy
+    · cases hy
+    rename_i q hq
+    cases hy
+    have := bindParams_core C fty f.1.type f.1.params vs g3 _ _ hq
+    rw [coreFun_type, show (coreFun f.1).params = f.1.params.map fun d => (d.1, coreTy d.2) from rfl, this]
+    exact ⟨rfl, g2⟩
+  · cases hx
+
 theorem coreAt_call {n : Nat} (ih : CoreAt ld ctx n) (fty : CType) (fv : Value) (vs : List Value) :
     Le (callFun ctx (n + 1) fty fv vs) (callFun (coreCtx ctx) (n + 1) (coreTy fty) fv vs) := by
   intro m r h
@@ -464,31 +492,7 @@ theorem coreAt_call {n : Nat} (ih : CoreAt ld ctx n) (fty : CType) (fv : Value) 
   · cases h
   rename_i x hx
   obtain ⟨⟨fd, env, ids⟩, m1⟩ := x
-  have key : act (enterFun (coreCtx ctx) (coreTy fty) fv vs) m = .ok ((coreFun fd, env, ids), m1) ∧
-      stmtOk ld fd.body = true := by
-    unfold safecc.C.act at hx ⊢
-    split at hx
-    · rename_i y hy
-      cases hx
-      unfold enterFun at hy ⊢
-      simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at hy ⊢
-      split at hy
-      · cases hy
-      rename_i p hp
-      split at hy
-      · cases hy
-      rename_i f hf
-      obtain ⟨g1, g2, g3⟩ := lookupFun_core C p.1 hf
-      rw [g1]
-      simp only at hy ⊢
-      split at hy
-      · cases hy
-      rename_i q hq
-      cases hy
-      have := bindParams_core C fty f.1.type f.1.params vs g3 _ _ hq
-      rw [coreFun_type, show (coreFun f.1).params = f.1.params.map fun d => (d.1, coreTy d.2) from rfl, this]
-      exact ⟨rfl, g2⟩
-    · cases hx
+  have key := enter_core C hx
   rw [key.1]
   simp only at h ⊢
   exact Le.bind (ih.exec env fd.body none key.2) (fun out => Le.act (leaveFun_core fd ids out)) _ _ h

@@ -70,7 +70,11 @@ repository has:
   takes the program after 64-bit integers have become pairs of words
   (`safecc.Front.Wide`), which is proved but for volatile 64-bit
   integers, with the memory that the added functions need set aside
-  (`driver_compile_exit_room`);
+  (`driver_compile_exit_room`). For a program whose `main` does not return,
+  as a control loop, `runFile_loop_spec` says that the process never fails and
+  never ends, if the source makes any number of turns of the loop
+  (`LProg.Reaches`), which its author proves with an invariant
+  (`safecc_tests/Loops.lean`);
 - devices: the executable is laid out for a platform with memory-mapped
   devices (`--device BASE:SIZE[:WIDTH]`, `--top ADDR`;
   `Compiler.Layout`), which a program reaches by volatile accesses
