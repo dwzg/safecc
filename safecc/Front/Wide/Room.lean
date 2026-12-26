@@ -19,12 +19,14 @@ namespace safecc.Front.Wide
 
 open safecc.C safecc.C.Interp
 
+variable {chk : Bool}
+
 /-- What the functions that the lowering adds to the program `p` need at
 most, all calls included, as they do not call each other in a cycle: bytes
 of objects and bytes of frames, whose sizes are `frame` (§5.2.4.1). -/
-def memNeed (frame : Ident → Nat) (p : Program) : Option (Nat × Nat) :=
-  let fs := inFront .ilp32 p
-  let tab := safecc.Safe.needTab .ilp32 (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 p).composites) frame fs fs.length
+def memNeed (frame : Ident → Nat) (p : Program) (chk : Bool := false) : Option (Nat × Nat) :=
+  let fs := inFront .ilp32 chk p
+  let tab := safecc.Safe.needTab .ilp32 (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 chk p).composites) frame fs fs.length
   fs.foldr (fun f n => safecc.Safe.both (tab.lookup f.name).join n) (some (0, 0))
 
 /-- The platform with `n.1` bytes less for objects and `n.2` bytes less for
@@ -44,34 +46,34 @@ theorem within_fold (g : FunDef → Option (Nat × Nat)) {n : Nat × Nat} : ∀ 
 
 /-- **The functions have the room they need** on the platform `pf`, if the
 core program runs on `aside n pf`. -/
-theorem setAside {p : Program} {pf : Platform} {top code : Nat} {n : Nat × Nat} (hn : memNeed pf.frame p = some n)
+theorem setAside {p : Program} {pf : Platform} {top code : Nat} {n : Nat × Nat} (hn : memNeed pf.frame p chk = some n)
     (hfr : n.2 ≤ pf.frameRoom) (hp : pf.place = .stack top code) (htop : top ≤ pf.limit (2 ^ 32))
     (hlow : max 4096 pf.floor + n.1 ≤ top / 16 * 16) {ctx ctx' : Ctx Stmt} (hc : ctx.platform = aside n pf)
     {r : Startup} {main : Ident}
-    (hc' : ctx' = ctxOf pf r (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 p).composites) (lowered .ilp32 p).funs main)
-    (hl : ∀ fd ∈ (lowered .ilp32 p).funs, Linked ctx' fd) : SetAside (usedBy p) (gens .ilp32 p) ctx ctx' := by
+    (hc' : ctx' = ctxOf pf r (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 chk p).composites) (lowered .ilp32 chk p).funs main)
+    (hl : ∀ fd ∈ (lowered .ilp32 chk p).funs, Linked ctx' fd) : SetAside (usedBy chk p) (gens .ilp32 p) ctx ctx' := by
   have hpf : ctx'.platform = pf := by rw [hc']; rfl
-  have hfront : ∀ fd ∈ inFront .ilp32 p, fd ∈ (lowered .ilp32 p).funs := fun fd h => by
+  have hfront : ∀ fd ∈ inFront .ilp32 chk p, fd ∈ (lowered .ilp32 chk p).funs := fun fd h => by
     unfold lowered; exact List.mem_append_left _ h
-  have htab : safecc.Safe.FunTable ctx' (inFront .ilp32 p) := fun g fd h => by
+  have htab : safecc.Safe.FunTable ctx' (inFront .ilp32 chk p) := fun g fd h => by
     have h1 := List.mem_of_find?_eq_some h
     have h2 : fd.name = g := by simpa using List.find?_some h
     obtain ⟨q, id, k1, k2, k3⟩ := (hl fd (hfront fd h1)).ptr
     exact ⟨q, id, h2 ▸ k1, k2, k3⟩
-  have hcal : ∀ fd ∈ inFront .ilp32 p,
-      safecc.Safe.Within n (safecc.Safe.cal ctx' (inFront .ilp32 p) (inFront .ilp32 p).length fd.name) := fun fd h => by
-    have e : safecc.Safe.cal ctx' (inFront .ilp32 p) (inFront .ilp32 p).length fd.name =
-        ((safecc.Safe.needTab .ilp32 (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 p).composites) pf.frame
-          (inFront .ilp32 p) (inFront .ilp32 p).length).lookup fd.name).join := by
+  have hcal : ∀ fd ∈ inFront .ilp32 chk p,
+      safecc.Safe.Within n (safecc.Safe.cal ctx' (inFront .ilp32 chk p) (inFront .ilp32 chk p).length fd.name) := fun fd h => by
+    have e : safecc.Safe.cal ctx' (inFront .ilp32 chk p) (inFront .ilp32 chk p).length fd.name =
+        ((safecc.Safe.needTab .ilp32 (Compiler.Select.tenvOf .ilp32 (lowered .ilp32 chk p).composites) pf.frame
+          (inFront .ilp32 chk p) (inFront .ilp32 chk p).length).lookup fd.name).join := by
       rw [hc']; rfl
     rw [e]
     exact within_fold (fun f => ((safecc.Safe.needTab .ilp32 (Compiler.Select.tenvOf .ilp32
-      (lowered .ilp32 p).composites) pf.frame (inFront .ilp32 p) (inFront .ilp32 p).length).lookup f.name).join) _
+      (lowered .ilp32 chk p).composites) pf.frame (inFront .ilp32 chk p) (inFront .ilp32 chk p).length).lookup f.name).join) _
       ⟨n, hn, Nat.le_refl _, Nat.le_refl _⟩ fd h
   refine ⟨top, n, by rw [hpf]; exact ⟨_, hp⟩, by rw [hpf]; exact htop, by rw [hpf, hc]; exact Nat.le_refl _,
     by rw [hc]; exact hlow, by rw [hpf, hc]; show pf.frameRoom - n.2 + n.2 ≤ _; omega, fun g hg q hq m hm f fty vs => ?_⟩
   -- the function is one of those in front
-  obtain ⟨fd, h1, rfl⟩ : ∃ fd ∈ inFront .ilp32 p, fd.name = g := by
+  obtain ⟨fd, h1, rfl⟩ : ∃ fd ∈ inFront .ilp32 chk p, fd.name = g := by
     rcases hg with ⟨h1, h2⟩ | h1
     · obtain ⟨s, hs⟩ := Option.isSome_iff_exists.1 h2
       obtain ⟨fd, h3, rfl⟩ := mem_of_F hs
@@ -79,7 +81,7 @@ theorem setAside {p : Program} {pf : Platform} {top code : Nat} {n : Nat × Nat}
       unfold inFront
       exact List.mem_append_left _ (Fp.needs_mem _ _ fd h3 h1)
     · obtain ⟨x, h2, rfl⟩ := List.mem_map.1 h1
-      refine ⟨x.fn .ilp32, ?_, by cases x <;> rfl⟩
+      refine ⟨x.fn .ilp32 chk, ?_, by cases x <;> rfl⟩
       unfold inFront
       exact List.mem_append_right _ (List.mem_map_of_mem h2)
   have := (safecc.Safe.fineAll (top := top) htab f).call _ fd.name q fty vs n hq (hcal fd h1) m hm

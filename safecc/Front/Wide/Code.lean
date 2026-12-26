@@ -810,15 +810,4 @@ theorem rems_ok : FnOk F Core.rems (binS S (fun _ y => y ≠ 0) fun x y => pr (r
       vc [Core.rems, F_neg, F_remu, binS, unS, e3, e4, n1, hs, ht, ha, hb, hc, hd, hu, hv]
       intro h h'; omega⟩
 
-/-! ## All of them -/
-
-/-- **Every function does what its specification says.** -/
-theorem specs_ok : ∀ fd ∈ Core.funs, ∃ s, F fd.name = some s ∧ FnOk F fd s := by
-  simp only [Core.funs, List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
-  exact ⟨⟨_, rfl, mk_ok⟩, ⟨_, rfl, lo_ok⟩, ⟨_, rfl, nz_ok⟩, ⟨_, rfl, sext_ok⟩, ⟨_, rfl, zext_ok⟩, ⟨_, rfl, add_ok⟩,
-    ⟨_, rfl, sub_ok⟩, ⟨_, rfl, mul_ok⟩, ⟨_, rfl, band_ok⟩, ⟨_, rfl, bor_ok⟩, ⟨_, rfl, bxor_ok⟩, ⟨_, rfl, neg_ok⟩,
-    ⟨_, rfl, bnot_ok⟩, ⟨_, rfl, shl_ok⟩, ⟨_, rfl, shr_ok⟩, ⟨_, rfl, sar_ok⟩, ⟨_, rfl, eq_ok⟩, ⟨_, rfl, ne_ok⟩,
-    ⟨_, rfl, ltu_ok⟩, ⟨_, rfl, leu_ok⟩, ⟨_, rfl, gtu_ok⟩, ⟨_, rfl, geu_ok⟩, ⟨_, rfl, lts_ok⟩, ⟨_, rfl, les_ok⟩,
-    ⟨_, rfl, gts_ok⟩, ⟨_, rfl, ges_ok⟩, ⟨_, rfl, divu_ok⟩, ⟨_, rfl, remu_ok⟩, ⟨_, rfl, divs_ok⟩, ⟨_, rfl, rems_ok⟩⟩
-
 end safecc.Front.Wide

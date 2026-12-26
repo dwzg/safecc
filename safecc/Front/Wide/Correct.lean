@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-import safecc.Front.Wide.Code
+import safecc.Front.Wide.CodeOk
 import safecc.Front.Fp.Link
 
 /-!
@@ -124,14 +124,10 @@ theorem mem_of_F {g : Ident} {s : HFn} (h : F g = some s) : ∃ fd ∈ Core.funs
   rw [specs_names] at h1
   exact List.mem_map.1 h1
 
-/-- **The functions on 64-bit integers are correct.** If the program has
-the functions that are needed for the names `used`, a call of one of these
-functions, on arguments that meet the condition of its specification,
-returns the value of the specification and leaves the memory as it was,
-with dead objects added (`Dead`), or stops at a limit. -/
-theorem needs_calls {ctx : Ctx Stmt} (hT : TC ctx) {used : List Ident}
+/-- Every function that the program has for the names `used` does what its specification says. -/
+theorem needs_all {ctx : Ctx Stmt} (hT : TC ctx) {used : List Ident}
     (hl : ∀ fd ∈ (needs used Core.funs).2, Linked ctx fd) :
-    ∀ g ∈ used, ∀ s, F g = some s → Calls ctx g s := by
+    ∀ fd ∈ Core.funs, fd ∈ (needs used Core.funs).2 → ∀ s, F fd.name = some s → Calls ctx fd.name s := by
   have key : ∀ (rest done : List FunDef), done ++ rest = Core.funs → ordered rest = true →
       (∀ fd ∈ done, fd ∈ (needs used Core.funs).2 → ∀ s, F fd.name = some s → Calls ctx fd.name s) →
       ∀ fd ∈ Core.funs, fd ∈ (needs used Core.funs).2 → ∀ s, F fd.name = some s → Calls ctx fd.name s := by
@@ -168,8 +164,28 @@ theorem needs_calls {ctx : Ctx Stmt} (hT : TC ctx) {used : List Ident}
           · exact hc
           · exact absurd rfl (ho.1 _ hgc c hc)
         · cases hg
+  exact key Core.funs [] rfl funs_ordered (by simp)
+
+/-- **The functions on 64-bit integers are correct.** If the program has
+the functions that are needed for the names `used`, a call of one of these
+functions, on arguments that meet the condition of its specification,
+returns the value of the specification and leaves the memory as it was,
+with dead objects added (`Dead`), or stops at a limit. -/
+theorem needs_calls {ctx : Ctx Stmt} (hT : TC ctx) {used : List Ident}
+    (hl : ∀ fd ∈ (needs used Core.funs).2, Linked ctx fd) :
+    ∀ g ∈ used, ∀ s, F g = some s → Calls ctx g s := by
   intro g hg s hs
   obtain ⟨fd, hfd, rfl⟩ := mem_of_F hs
-  exact key Core.funs [] rfl funs_ordered (by simp) fd hfd (Fp.needs_mem used _ fd hfd hg) s hs
+  exact needs_all hT hl fd hfd (Fp.needs_mem used _ fd hfd hg) s hs
+
+/-- The same of the functions that those of the names `used` call. -/
+theorem needs_callees {ctx : Ctx Stmt} (hT : TC ctx) {used : List Ident}
+    (hl : ∀ fd ∈ (needs used Core.funs).2, Linked ctx fd) :
+    ∀ fd ∈ Core.funs, fd.name ∈ used → Linked ctx fd ∧ ∀ g ∈ calleesS fd.body, ∀ s, F g = some s → Calls ctx g s := by
+  intro fd hfd hu
+  have hN := Fp.needs_mem used _ fd hfd hu
+  refine ⟨hl fd hN, fun g hg s hs => ?_⟩
+  obtain ⟨c, hc, rfl⟩ := mem_of_F hs
+  exact needs_all hT hl c hc (Fp.needs_closed used _ funs_ordered fd hN c hc hg) s hs
 
 end safecc.Front.Wide

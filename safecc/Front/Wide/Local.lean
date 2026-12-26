@@ -15,6 +15,8 @@ open safecc.C safecc.C.Interp
 
 open safecc.Compiler.Kit (bind_ok pure_ok)
 
+variable {chk : Bool}
+
 section
 variable {used : List Ident} {gs : List Gen} {ctx ctx' : Ctx Stmt}
 
@@ -283,7 +285,7 @@ theorem roundtrip {c : Ctx Stmt} (hd : c.dm = .ilp32) {t : CType} {f : AllocId �
   | _ => cases v <;> exact he.elim
 
 /-- The same for the counterpart in the lowered program. -/
-theorem roundtrip' (hc : CtxR used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
+theorem roundtrip' (hc : CtxR chk used gs ctx ctx') {t : CType} {f : AllocId → AllocId} {n : Nat} {v w : Value}
     (hv : VR f n v w) (he : Exact t v) {s : Nat} (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) :
     ∃ cs, cs.length = s ∧ ∀ m : Mem, encodeVal ctx' (ty .ilp32 t) s w m = .ok (cs, m) ∧
       decodeVal ctx' (ty .ilp32 t) cs m = .ok (w, m) := by
@@ -344,7 +346,7 @@ theorem roundtrip' (hc : CtxR used gs ctx ctx') {t : CType} {f : AllocId → All
 
 /-- A value is stored in an object of the lowered program and can be read
 from it. -/
-theorem storeLoc (hc : CtxR used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
+theorem storeLoc (hc : CtxR chk used gs ctx ctx') {fr : Nat} {xs : List (AllocId × Allocation)} {f : AllocId → AllocId}
     {m m' : Mem} {id : AllocId} {a : Allocation} (h : RX ⟨(id, a) :: xs, fr⟩ f m m') (hn : ∀ x ∈ xs, x.1 ≠ id)
     {t : CType} (ht : tyOk t = true) {f0 : AllocId → AllocId} {n0 : Nat} {v w : Value} (hv : VR f0 n0 v w)
     (he : Exact t v) {s : Nat}
@@ -362,7 +364,7 @@ theorem storeLoc (hc : CtxR used gs ctx ctx') {fr : Nat} {xs : List (AllocId × 
     h.setLoc (e := e) (a1 := { a with bytes := cs }) hn rfl rfl rfl (fun h => h) _ (.inl rfl)⟩
 
 /-- The value is read. -/
-theorem loadLoc (hc : CtxR used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
+theorem loadLoc (hc : CtxR chk used gs ctx ctx') {X : Loc} {f : AllocId → AllocId} {m m' : Mem} (h : RX X f m m')
     {id : AllocId} {a : Allocation} (hx : (id, a) ∈ X.objs) {t : CType} (ht : tyOk t = true) {w : Value} {s : Nat}
     (hs : sizeAlign ctx.dm ctx.tenv t = some (s, s)) (hl : a.live = true) (hk : a.kind = .object)
     (hsz : a.size = s) (hal : a.base % s = 0) (hh : Holds ctx' t w s a.bytes) :

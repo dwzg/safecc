@@ -78,9 +78,9 @@ theorem driver_core_run {t : Target} {path : String} {tu : Ast.TransUnit}
     · have e : Wide.addedFuns t p1 = [] := by simp [Wide.addedFuns, hch]
       rw [e, List.map_nil, List.nil_append]
       exact ⟨hn1, fun y hy => .inl (hn2 y hy)⟩
-    · have e : Wide.addedFuns t p1 = Wide.inFront .ilp32 p1 := by simp [Wide.addedFuns, hch, hd]
-      have h4 : (Wide.lowered .ilp32 p1).funs.map (·.name) =
-          (Wide.inFront .ilp32 p1).map (·.name) ++ p1.funs.map (·.name) := by
+    · have e : Wide.addedFuns t p1 = Wide.inFront .ilp32 false p1 := by simp [Wide.addedFuns, hch, hd]
+      have h4 : (Wide.lowered .ilp32 false p1).funs.map (·.name) =
+          (Wide.inFront .ilp32 false p1).map (·.name) ++ p1.funs.map (·.name) := by
         simp [Wide.lowered, Wide.fn, Function.comp_def]
       rw [h4, hf1] at h2
       obtain ⟨a1, -, a3⟩ := List.nodup_append.1 h2

@@ -6,8 +6,11 @@ import safecc.Front.Fp.Link
 /-!
 # 64-bit integers on RV32: the translation
 
-The lowering of `safecc.Front.Wide` for the compiler without run-time
-checks, as a function on expressions and statements. The program gets no
+The lowering of `safecc.Front.Wide`, as a function on expressions and
+statements. With `chk` it is the one for the compiler with run-time
+checks: an operation that is undefined on its operands (§6.5p5) is a call
+of a function that divides by zero there, so it ends the program as the
+core program does (`safecc.Compiler.cChecked`). The program gets no
 objects of its own: what an operation needs besides its operands is in
 the objects of a function that is called, which are gone when it returns
 (§6.2.4p6). So every object of the program keeps its address
@@ -35,7 +38,7 @@ def constE (v : Int) : Expr :=
   callF "mk" S [U, U] [.intConst .uint (n % 2 ^ 32 : Nat), .intConst .uint (n / 2 ^ 32 : Nat)]
 
 section
-variable (dm : DataModel)
+variable (dm : DataModel) (chk : Bool)
 
 /-- The address that the pointer `e'` holds, as an integer (§6.3.2.3p6). -/
 def addrE (e' : Expr) : Expr := .cast (.pointer {} .void) U e'
@@ -61,11 +64,19 @@ def freshE (l' : Expr) : Expr :=
   | .var x => .var x
   | l' => .deref (.cast U (.pointer {} .void) (addrE (.addrOf l')))
 
+/-- The translation `e'` of a wide count of a shift, as an `unsigned`. A
+count for which a shift is defined (§6.5.7p3) is below 64, and in its low
+word. With `chk`, any other count stays one for which it is undefined. -/
+def countW (e' : Expr) : Expr :=
+  match chk with
+  | true => callF "count" U [S] [e']
+  | false => loE e'
+
 /-- The translation `e'` of the integer `e`, as an integer that fits a
 register: the count of a shift (§6.5.7) or the integer added to a pointer
 (§6.5.6p8). For the values for which the operation is defined, this is
 the same value. -/
-def narrowE (e e' : Expr) : Expr := if wideE dm e then .cast U I (loE e') else e'
+def narrowE (e e' : Expr) : Expr := if wideE dm e then .cast U I (countW chk e') else e'
 
 /-- The conversion from `src` to `dst` of the translated value `e'`
 (§6.3.1.2, §6.3.1.3, §6.3.2.3p5–p6). -/
@@ -94,33 +105,41 @@ def castE (src dst : CType) (e' : Expr) : Expr :=
 `e'`: an `unsigned`. A count for which the shift is defined (§6.5.7p3) is
 below 64 and keeps its value. -/
 def countE (e e' : Expr) : Expr :=
-  if wideE dm e then loE e'
+  if wideE dm e then countW chk e'
   else match kindOf e with
     | some .uint => e'
     | some k => .cast (.int k) U e'
     | none => e'
 
-/-- The function for a binary operator at the wide kind `k`. -/
+/-- The function for a binary operator at a wide kind, signed with `sg`.
+With `chk`, those that are undefined for some operands (§6.5p5, §6.5.5p5,
+§6.5.5p6, §6.5.7p3, §6.5.7p4) divide by zero there. -/
 def opName (op : DataModel.ArithOp) (sg : Bool) : String :=
   match op with
-  | .shl => "shl"
-  | .shr => if sg then "sar" else "shr"
-  | .add => "add"
-  | .sub => "sub"
-  | .mul => "mul"
-  | .div => if sg then "divs" else "divu"
-  | .rem => if sg then "rems" else "remu"
+  | .shl => if chk then (if sg then "cshls" else "cshlu") else "shl"
+  | .shr => if chk then (if sg then "csars" else "cshru") else if sg then "sar" else "shr"
+  | .add => if chk && sg then "cadds" else "add"
+  | .sub => if chk && sg then "csubs" else "sub"
+  | .mul => if chk && sg then "cmuls" else "mul"
+  | .div => if chk then (if sg then "cdivs" else "cdivu") else if sg then "divs" else "divu"
+  | .rem => if chk then (if sg then "crems" else "cremu") else if sg then "rems" else "remu"
   | .band => "band"
   | .bor => "bor"
   | .bxor => "bxor"
+
+/-- The function for a unary operator at a wide kind (§6.5.3.3p3, p4). -/
+def unName (op : UnOp) (sg : Bool) : String :=
+  match op with
+  | .neg => if chk && sg then "cnegs" else "neg"
+  | .bnot => "bnot"
 
 /-- A binary operator at the kind `k`, on translated operands; `e2` is the
 right operand before translation. -/
 def arithE (op : DataModel.ArithOp) (k : IntKind) (a b : Expr) (e2 : Expr) : Expr :=
   if wide dm k then
-    if op.isShift then callF (opName op (dm.isSigned k)) S [S, U] [a, countE dm e2 b]
-    else callF (opName op (dm.isSigned k)) S [S, S] [a, b]
-  else .binop op k a (if op.isShift then narrowE dm e2 b else b)
+    if op.isShift then callF (opName chk op (dm.isSigned k)) S [S, U] [a, countE dm chk e2 b]
+    else callF (opName chk op (dm.isSigned k)) S [S, S] [a, b]
+  else .binop op k a (if op.isShift then narrowE dm chk e2 b else b)
 
 /-- The function for a comparison at a wide kind. -/
 def cmpName (op : DataModel.CmpOp) (sg : Bool) : String :=
@@ -183,7 +202,7 @@ def selE (v : Expr) : Nat → List Int → Expr
       (.intConst .int (i : Nat)) (selE v (i + 1) cs)
 
 section
-variable (dm : DataModel)
+variable (dm : DataModel) (chk : Bool)
 
 def Gen.ty (g : Gen) : CType :=
   match g with
@@ -200,7 +219,7 @@ parameter `r` of kind `rk`. -/
 def updNew (lk : IntKind) (op : DataModel.ArithOp) (ck rk : IntKind) (old : Expr) : Expr :=
   let r : Expr := .load (.int rk) (.var "r")
   castE dm (.int ck) (.int lk)
-    (arithE dm op ck (castE dm (.int lk) (.int ck) old) (.load (ty dm (.int rk)) (.var "r")) r)
+    (arithE dm chk op ck (castE dm (.int lk) (.int ck) old) (.load (ty dm (.int rk)) (.var "r")) r)
 
 /-- The function that `g` stands for. -/
 def Gen.fn (g : Gen) : FunDef :=
@@ -212,9 +231,9 @@ def Gen.fn (g : Gen) : FunDef :=
       body :=
         if post then
           .block [("o", T)] (.seq (.expr (.assign T (.var "o") (.load T obj)))
-            (.seq (.expr (.assign T obj (updNew dm lk op ck rk (.load T (.var "o")))))
+            (.seq (.expr (.assign T obj (updNew dm chk lk op ck rk (.load T (.var "o")))))
               (.return (some (.load T (.var "o"))))))
-        else .return (some (.assign T obj (updNew dm lk op ck rk (.load T obj)))) }
+        else .return (some (.assign T obj (updNew dm chk lk op ck rk (.load T obj)))) }
   | .sel cs =>
     { name := g.name, ret := I, params := [("v", S)], body := .return (some (selE (.var "v") 1 cs)) }
   | .vld =>
@@ -235,22 +254,32 @@ def Gen.fn (g : Gen) : FunDef :=
 /-- A call of a function made for the program. -/
 def Gen.call (g : Gen) (args : List Expr) : Expr := .call (g.ty dm) (.funcAddr g.name) args
 
-/-- Whether evaluating an expression changes nothing: it has no
-assignment, no call, no access to a volatile object, and no conversion
-from a pointer to an integer, which exposes the object (§6.3.2.3p6). -/
-def pureE : Expr → Bool
-  | .intConst .. | .nullPtr _ | .var _ | .funcAddr _ => true
-  | .deref e | .member e _ _ _ | .load _ e | .addrOf e | .decay e | .unop _ _ e | .lnot e => pureE e
-  | .cast (.int _) _ e => pureE e
-  | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .ptrAdd _ a b | .ptrDiff _ a b | .logAnd a b
-  | .logOr a b | .comma a b => pureE a && pureE b
-  | .cond c a b => pureE c && pureE a && pureE b
+/-- The function for the operator `op` at a wide kind with its operands the
+other way round, for the operators that have one. -/
+def swapName (op : DataModel.ArithOp) (sg : Bool) : Option String :=
+  match op with
+  | .add => some (if chk && sg then "cadds" else "add")
+  | .sub => some (if chk && sg then "crsubs" else "rsub")
+  | .mul => some (if chk && sg then "cmuls" else "mul")
+  | .band => some "band"
+  | .bor => some "bor"
+  | .bxor => some "bxor"
+  | _ => none
+
+/-- An lvalue that designates the same object whatever the memory holds: a
+variable (§6.5.1p2) or a member of one (§6.5.2.3p3). -/
+def fixedLv : Expr → Bool
+  | .var _ => true
+  | .member e _ _ _ => fixedLv e
   | _ => false
 
-/-- Whether a compound assignment evaluates its left operand twice: where
-that changes nothing and is cheap, and the right operand changes nothing
-either. -/
-def twice (post : Bool) (l r : Expr) : Bool := !post && simpleLv l && pureE r
+/-- The function of a compound assignment that evaluates its left operand
+twice, as `l = r op l` with the operands of `op` the other way round. So
+`r` is evaluated before the value of the object is read, as in the core
+program: `r` may change it, and the program may end in `r` while the object
+has no value (§6.5.16.2p3). -/
+def twice (post : Bool) (op : DataModel.ArithOp) (ck : IntKind) (l : Expr) : Option String :=
+  if !post && wide dm ck && fixedLv l then swapName chk op (dm.isSigned ck) else none
 
 /-- The kind of the right operand of a compound assignment: that of the
 operation, unless the operator is a shift (§6.5.7p3). -/
@@ -269,17 +298,17 @@ def expr : Expr → Expr
   | .decay e => .decay (expr e)
   | .funcAddr f => .funcAddr f
   | .unop op k e =>
-    if wide dm k then callF (match op with | .neg => "neg" | .bnot => "bnot") S [S] [expr e]
+    if wide dm k then callF (unName chk op (dm.isSigned k)) S [S] [expr e]
     else .unop op k (expr e)
   | .lnot e => .lnot (scalarE dm e (expr e))
-  | .binop op k e1 e2 => arithE dm op k (expr e1) (expr e2) e2
+  | .binop op k e1 e2 => arithE dm chk op k (expr e1) (expr e2) e2
   | .cmp op k e1 e2 =>
     if wide dm k then callF (cmpName op (dm.isSigned k)) I [S, S] [expr e1, expr e2]
     else .cmp op k (expr e1) (expr e2)
   | .ptrCmp op e1 e2 =>
     if op == .eq || op == .ne then .cmp op .uint (addrE (expr e1)) (addrE (expr e2))
     else .ptrCmp op (expr e1) (expr e2)
-  | .ptrAdd elem p n => .ptrAdd (ty dm elem) (expr p) (narrowE dm n (expr n))
+  | .ptrAdd elem p n => .ptrAdd (ty dm elem) (expr p) (narrowE dm false n (expr n))
   | .ptrDiff elem p q => .ptrDiff (ty dm elem) (expr p) (expr q)
   | .cast src dst e => castE dm src dst (expr e)
   | .logAnd e1 e2 => .logAnd (scalarE dm e1 (expr e1)) (scalarE dm e2 (expr e2))
@@ -288,12 +317,12 @@ def expr : Expr → Expr
   | .assign t l r => .assign (ty dm t) (expr l) (expr r)
   | .assignOp lk op ck post l r =>
     if !wide dm lk && !wide dm ck then
-      .assignOp lk op ck post (expr l) (if op.isShift then narrowE dm r (expr r) else expr r)
-    else if twice post l r then
-      .assign (ty dm (.int lk)) (expr l) (castE dm (.int ck) (.int lk)
-        (arithE dm op ck (castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))) (expr r) r))
-    else (Gen.upd lk op ck post (rkOf r ck)).call dm [.addrOf (expr l), expr r]
-  | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty dm elem) post (expr l) (narrowE dm n (expr n))
+      .assignOp lk op ck post (expr l) (if op.isShift then narrowE dm chk r (expr r) else expr r)
+    else match twice dm chk post op ck l with
+      | some g => .assign (ty dm (.int lk)) (expr l) (castE dm (.int ck) (.int lk)
+          (callF g S [S, S] [expr r, castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))]))
+      | none => (Gen.upd lk op ck post (rkOf r ck)).call dm [.addrOf (expr l), expr r]
+  | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty dm elem) post (expr l) (narrowE dm false n (expr n))
   | .vload t e =>
     if wideT dm t then Gen.vld.call dm [.addrOf (expr e)] else .vload (ty dm t) (freshE (expr e))
   | .vstore t l r =>
@@ -317,7 +346,7 @@ def gensE : Expr → List Gen
   | .logOr a b | .assign _ a b | .ptrAssignAdd _ _ a b | .comma a b => gensE a ++ gensE b
   | .cond c a b => gensE c ++ gensE a ++ gensE b
   | .assignOp lk op ck post l r =>
-    (if (wide dm lk || wide dm ck) && !twice post l r then [Gen.upd lk op ck post (rkOf r ck)] else []) ++
+    (if (wide dm lk || wide dm ck) && (twice dm false post op ck l).isNone then [Gen.upd lk op ck post (rkOf r ck)] else []) ++
       gensE l ++ gensE r
   | .vload t e => (if wideT dm t then [.vld] else []) ++ gensE e
   | .vstore t a b => (if wideT dm t then [.vst] else []) ++ gensE a ++ gensE b
@@ -349,26 +378,26 @@ def relabel (cs : List Int) : Stmt → Stmt
   | s => s
 
 /-- The translation of a controlling expression. -/
-def testE (c : Expr) : Expr := scalarE dm c (expr dm c)
+def testE (c : Expr) : Expr := scalarE dm c (expr dm chk c)
 
 /-- The translation of a statement. -/
 def stmt : Stmt → Stmt
   | .skip => .skip
-  | .expr e => .expr (expr dm (unused dm e))
+  | .expr e => .expr (expr dm chk (unused dm e))
   | .seq a b => .seq (stmt a) (stmt b)
-  | .ite c a b => .ite (testE dm c) (stmt a) (stmt b)
-  | .while c b => .while (testE dm c) (stmt b)
-  | .doWhile b c => .doWhile (stmt b) (testE dm c)
-  | .for c s b => .for (c.map (testE dm)) (s.map fun e => expr dm (unused dm e)) (stmt b)
+  | .ite c a b => .ite (testE dm chk c) (stmt a) (stmt b)
+  | .while c b => .while (testE dm chk c) (stmt b)
+  | .doWhile b c => .doWhile (stmt b) (testE dm chk c)
+  | .for c s b => .for (c.map (testE dm chk)) (s.map fun e => expr dm chk (unused dm e)) (stmt b)
   | .break => .break
   | .continue => .continue
-  | .return e => .return (e.map (expr dm))
+  | .return e => .return (e.map (expr dm chk))
   | .block ds b => .block (ds.map fun d => (d.1, ty dm d.2)) (stmt b)
   | .labeled l s => .labeled l (stmt s)
   | .switch k e b =>
     if wide dm k then
-      .switch .int ((Gen.sel b.caseLabels).call dm [expr dm e]) (relabel b.caseLabels (stmt b))
-    else .switch k (expr dm e) (stmt b)
+      .switch .int ((Gen.sel b.caseLabels).call dm [expr dm chk e]) (relabel b.caseLabels (stmt b))
+    else .switch k (expr dm chk e) (stmt b)
   | .goto l => .goto l
   | .uninit x t => .uninit x (ty dm t)
 
@@ -386,7 +415,7 @@ def gensS : Stmt → List Gen
 
 /-- The translation of a function definition. -/
 def fn (f : FunDef) : FunDef :=
-  { f with ret := ty dm f.ret, params := f.params.map fun p => (p.1, ty dm p.2), body := stmt dm f.body }
+  { f with ret := ty dm f.ret, params := f.params.map fun p => (p.1, ty dm p.2), body := stmt dm chk f.body }
 
 /-- The structure of two words. Its alignment is that of the integer
 type. -/
@@ -405,15 +434,15 @@ def gens (prog : Program) : List Gen := (prog.funs.flatMap fun f => gensS dm f.b
 /-- The functions of the lowering that a program needs: of `Core.funs`
 those it calls and those these call, then those made for it. -/
 def inFront (prog : Program) : List FunDef :=
-  let gs := (gens dm prog).map (Gen.fn dm)
-  (Fp.needs ((gs ++ prog.funs.map (fn dm)).flatMap fun f => Fp.calleesS f.body) Core.funs).2 ++ gs
+  let gs := (gens dm prog).map (Gen.fn dm chk)
+  (Fp.needs ((gs ++ prog.funs.map (fn dm chk)).flatMap fun f => Fp.calleesS f.body) Core.funs).2 ++ gs
 
 /-- The program without integers wider than a register. -/
 def lowered (prog : Program) : Program :=
   { prog with
     composites := sDef dm :: prog.composites.map (defn dm)
     globals := prog.globals.map (global dm)
-    funs := inFront dm prog ++ prog.funs.map (fn dm) }
+    funs := inFront dm chk prog ++ prog.funs.map (fn dm chk) }
 
 end
 

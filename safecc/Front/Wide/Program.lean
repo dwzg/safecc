@@ -20,11 +20,12 @@ open safecc.C safecc.C.Interp
 def changes (t : Target) (p : Program) : Bool := decide (t.xlen < 64) && !narrowProg t.dataModel p
 
 /-- The functions that are put in front of the program for the target `t`. -/
-def addedFuns (t : Target) (p : Program) : List FunDef :=
-  if changes t p then inFront t.dataModel p else []
+def addedFuns (t : Target) (p : Program) (chk : Bool := false) : List FunDef :=
+  if changes t p then inFront t.dataModel chk p else []
 
 /-- The program with a function in front for each one that is added. -/
-def withAdded (t : Target) (p : Program) : Program := Fp.withFuns ((addedFuns t p).map dummy) p
+def withAdded (t : Target) (p : Program) (chk : Bool := false) : Program :=
+  Fp.withFuns ((addedFuns t p chk).map dummy) p
 
 /-- The platform for the core program: `pf` without the memory that the
 functions which `lower` adds may need (`memNeed`). If that has no bound or
@@ -32,9 +33,9 @@ there is not enough of it, there is no room for anything: not for the
 frames, or not for the objects, where the first object of a program would
 lie below what is left (`Platform.place`). (The functions have a bound,
 since they do not call each other in a cycle.) -/
-def userPlatform (t : Target) (p : Program) (pf : Platform) : Platform :=
+def userPlatform (t : Target) (p : Program) (pf : Platform) (chk : Bool := false) : Platform :=
   if changes t p then
-    match memNeed pf.frame p with
+    match memNeed pf.frame p chk with
     | some n =>
       if n.2 ≤ pf.frameRoom ∧ max 4096 pf.floor + n.1 ≤ pf.place .object [] 1 1 then aside n pf
       else { pf with floor := 2 ^ t.xlen }
@@ -46,9 +47,9 @@ theorem target_narrow : ∀ t ∈ Target.all, t.xlen < 64 → t.dataModel = .ilp
 
 /-- What `lower` checks. -/
 theorem lower_ok {t : Target} {p p' : Program} (hn : narrowProg t.dataModel p = false) (h : lower t p = .ok p') :
-    p' = lowered t.dataModel p ∧ (∀ d ∈ p.composites, d.tag ≠ tag) ∧
-      ((lowered t.dataModel p).funs.map (·.name)).Nodup ∧
-      ∀ g ∈ p.globals, g.name ∉ (inFront t.dataModel p).map (·.name) := by
+    p' = lowered t.dataModel false p ∧ (∀ d ∈ p.composites, d.tag ≠ tag) ∧
+      ((lowered t.dataModel false p).funs.map (·.name)).Nodup ∧
+      ∀ g ∈ p.globals, g.name ∉ (inFront t.dataModel false p).map (·.name) := by
   unfold lower at h
   simp only [hn, bind, Except.bind, pure, Except.pure, Bool.false_eq_true, ite_false] at h
   split at h
@@ -69,9 +70,9 @@ theorem lower_ok {t : Target} {p p' : Program} (hn : narrowProg t.dataModel p = 
 
 theorem forTarget_cases {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p = .ok p') :
     (changes t p = false ∧ p' = p) ∨
-    (changes t p = true ∧ t.dataModel = .ilp32 ∧ t.xlen = 32 ∧ p' = lowered .ilp32 p ∧
-      (∀ d ∈ p.composites, d.tag ≠ tag) ∧ ((lowered .ilp32 p).funs.map (·.name)).Nodup ∧
-      ∀ g ∈ p.globals, g.name ∉ (inFront .ilp32 p).map (·.name)) := by
+    (changes t p = true ∧ t.dataModel = .ilp32 ∧ t.xlen = 32 ∧ p' = lowered .ilp32 false p ∧
+      (∀ d ∈ p.composites, d.tag ≠ tag) ∧ ((lowered .ilp32 false p).funs.map (·.name)).Nodup ∧
+      ∀ g ∈ p.globals, g.name ∉ (inFront .ilp32 false p).map (·.name)) := by
   by_cases hx : t.xlen < 64
   · cases hn : narrowProg t.dataModel p with
     | true => exact .inl ⟨by simp [changes, hn], forTarget_eq (fun _ => hn) h⟩
@@ -100,7 +101,7 @@ theorem forTarget_run {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h :
   · have e : withAdded t p' = p' := by simp [withAdded, addedFuns, hc, Fp.withFuns]
     rw [e]
     exact ⟨ctx, hs, rfl, fun h _ => ⟨_, _, h, rfl⟩⟩
-  · have e : withAdded t p = withDummies p := by simp [withAdded, addedFuns, hc, hd, withDummies]
+  · have e : withAdded t p = withDummies false p := by simp [withAdded, addedFuns, hc, hd, withDummies]
     have hok := hw hc
     rw [hd] at hok
     rw [e]
@@ -128,6 +129,58 @@ theorem le_limit {F top : Nat} : ∀ (l : List (Nat × Nat)) (a : Nat), top ≤ 
     · exact Nat.le_min.2 ⟨h, hd d List.mem_cons_self ‹_›⟩
     · exact h
 
+/-- The lowered program, with checks or without, starts on `pf` if it does on `userPlatform t p pf`. The core program
+starts there, the contexts and the memories are related, and the functions of the lowering have the room they need. -/
+theorem low_room {chk : Bool} {t : Target} (hd : t.dataModel = .ilp32) (hx : t.xlen = 32) {p : Program} (hc : changes t p = true)
+    (hok : okProg t.dataModel p = true) (h1 : ∀ d ∈ p.composites, d.tag ≠ tag) (h2 : ((lowered .ilp32 chk p).funs.map (·.name)).Nodup)
+    {pf : Platform} {top code : Nat} (hp : pf.place = .stack top code) (htop : top ≤ 2 ^ t.xlen)
+    (hdev : ∀ d ∈ pf.devices, 4096 ≤ d.1 ∧ (top ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ pf.floor)) {ctx : Ctx Stmt} {m : Mem} {q : Pointer}
+    (hs : startProgram t (lowered .ilp32 chk p) (userPlatform t p pf chk) = .ok (ctx, m, q)) :
+    ∃ ctx0 ctx1, startProgram t (withAdded t p chk) (userPlatform t p pf chk) = .ok (ctx0, m, q) ∧ ctx0.globals = ctx.globals ∧
+      startProgram t (lowered .ilp32 chk p) pf = .ok (ctx1, withFloor pf.floor m, q) ∧ PtrR id m.allocs.length q q ∧
+      CtxR chk (usedBy chk p) (gens .ilp32 p) ctx0 ctx1 ∧ R (ctx := ctx0) (ctx' := ctx1) {} id m (withFloor pf.floor m) ∧
+      SetAside (usedBy chk p) (gens .ilp32 p) ctx0 ctx1 := by
+  have e : withAdded t p chk = withDummies chk p := by simp [withAdded, addedFuns, hc, hd, withDummies]
+  rw [hd] at hok
+  rw [hx] at htop
+  -- without room nothing starts
+  have hno : ∀ pf' : Platform, pf'.place = .stack top code → startProgram t (lowered .ilp32 chk p) { pf' with floor := 2 ^ t.xlen } =
+      .ok (ctx, m, q) → False := fun pf' hp' hs => by
+    have := (start_top hd hx (pf := { pf' with floor := 2 ^ t.xlen }) (top := top) hp' h2 hs)
+    rw [hx] at this
+    exact Nat.lt_irrefl _ this
+  unfold userPlatform at hs ⊢
+  simp only [hc, ite_true] at hs ⊢
+  cases hn : memNeed pf.frame p chk with
+  | none => rw [hn] at hs; exact (hno pf hp hs).elim
+  | some n =>
+    rw [hn] at hs
+    simp only at hs ⊢
+    by_cases hfr : n.2 ≤ pf.frameRoom ∧ max 4096 pf.floor + n.1 ≤ pf.place .object [] 1 1
+    rotate_left
+    · rw [ite_eq_right hfr] at hs; exact (hno pf hp hs).elim
+    rw [ite_eq_left hfr] at hs ⊢
+    obtain ⟨hfr, hlow⟩ := hfr
+    have hlow : max 4096 pf.floor + n.1 ≤ top / 16 * 16 := by
+      rw [hp] at hlow
+      have : (top / 16 * 16 - 1 - 1) / 16 * 16 ≤ top / 16 * 16 := by omega
+      exact Nat.le_trans hlow this
+    have h16 := Nat.div_mul_le_self top 16
+    have hside : ∀ d ∈ pf.devices, (max 4096 pf.floor + n.1 ≤ d.1 ↔ pf.floor ≤ d.1) := fun d hd => by
+      have := hdev d hd
+      omega
+    have hlim : (aside n pf).limit (2 ^ 32) = pf.limit (2 ^ 32) := limit_fold _ _ hside
+    have htl : top ≤ pf.limit (2 ^ 32) := le_limit _ _ htop fun d hd h => by
+      have := hdev d hd
+      omega
+    rw [e]
+    obtain ⟨ctx0, ctx1, h3, h3', hgl, hq, hlk, -, -, -, ⟨r, E, rfl, rfl, rfl⟩, h4, h5⟩ :=
+      start_rel hd hx hp ⟨_, _, rfl⟩ (pfU := aside n pf) (by show pf.floor ≤ max 4096 pf.floor + n.1; omega)
+        (Nat.sub_le _ _) hlim hok h1 h2 hs (fun r hr => startup_lower (by omega) (fun d hd => by
+          have := hdev d hd
+          omega) hlim hr)
+    exact ⟨_, _, h3, hgl, h3', hq, h4, h5, setAside hn hfr hp htl hlow rfl rfl hlk⟩
+
 /-- **The compiler's program does what the program does, with the room it
 needs set aside.** The program `p` runs on `userPlatform t p pf`, `p'` on
 `pf`, where the devices are above the objects or below the floor. Then
@@ -146,51 +199,11 @@ theorem forTarget_room {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h 
     rw [e2] at hs ⊢
     rw [e]
     exact ⟨ctx, ctx, m, hs, rfl, hs, fun h => ⟨_, _, h, rfl⟩⟩
-  · have e : withAdded t p = withDummies p := by simp [withAdded, addedFuns, hc, hd, withDummies]
-    have hok := hw hc
-    rw [hd] at hok
-    rw [hx] at htop
-    -- without room nothing starts
-    have hno : ∀ pf' : Platform, pf'.place = .stack top code → startProgram t (lowered .ilp32 p) { pf' with floor := 2 ^ t.xlen } =
-        .ok (ctx, m, q) → False := fun pf' hp' hs => by
-      have := (start_top hd hx (pf := { pf' with floor := 2 ^ t.xlen }) (top := top) hp' h2 hs)
-      rw [hx] at this
-      exact Nat.lt_irrefl _ this
-    unfold userPlatform at hs ⊢
-    simp only [hc, ite_true] at hs ⊢
-    cases hn : memNeed pf.frame p with
-    | none => rw [hn] at hs; exact (hno pf hp hs).elim
-    | some n =>
-      rw [hn] at hs
-      simp only at hs ⊢
-      by_cases hfr : n.2 ≤ pf.frameRoom ∧ max 4096 pf.floor + n.1 ≤ pf.place .object [] 1 1
-      rotate_left
-      · rw [ite_eq_right hfr] at hs; exact (hno pf hp hs).elim
-      rw [ite_eq_left hfr] at hs ⊢
-      obtain ⟨hfr, hlow⟩ := hfr
-      have hlow : max 4096 pf.floor + n.1 ≤ top / 16 * 16 := by
-        rw [hp] at hlow
-        have : (top / 16 * 16 - 1 - 1) / 16 * 16 ≤ top / 16 * 16 := by omega
-        exact Nat.le_trans hlow this
-      have h16 := Nat.div_mul_le_self top 16
-      have hside : ∀ d ∈ pf.devices, (max 4096 pf.floor + n.1 ≤ d.1 ↔ pf.floor ≤ d.1) := fun d hd => by
-        have := hdev d hd
-        omega
-      have hlim : (aside n pf).limit (2 ^ 32) = pf.limit (2 ^ 32) := limit_fold _ _ hside
-      have htl : top ≤ pf.limit (2 ^ 32) := le_limit _ _ htop fun d hd h => by
-        have := hdev d hd
-        omega
-      rw [e]
-      obtain ⟨ctx0, ctx1, h3, h3', hgl, hq, hlk, -, -, -, ⟨r, E, rfl, rfl, rfl⟩, h4, h5⟩ :=
-        start_rel hd hx hp ⟨_, _, rfl⟩ (pfU := aside n pf) (by show pf.floor ≤ max 4096 pf.floor + n.1; omega)
-          (Nat.sub_le _ _) hlim hok h1 h2 hs (fun r hr => startup_lower (by omega) (fun d hd => by
-            have := hdev d hd
-            omega) hlim hr)
-      refine ⟨_, _, _, h3, hgl, h3', fun hr => ?_⟩
-      obtain ⟨N, ⟨hL, -⟩ | ⟨m2, h5, h6⟩⟩ := runMain_low (L := False) h3 h3' hq h4 h5
-        ⟨.inr ⟨rfl, setAside hn hfr hp htl hlow rfl rfl hlk⟩⟩ hr
-      · exact hL.elim
-      · exact ⟨N, m2, h5 N (Nat.le_refl N), h6⟩
+  · obtain ⟨ctx0, ctx1, h3, hgl, h3', hq, h4, h5, h6⟩ := low_room hd hx hc (hw hc) h1 h2 hp htop hdev hs
+    refine ⟨_, _, _, h3, hgl, h3', fun hr => ?_⟩
+    obtain ⟨N, ⟨hL, -⟩ | ⟨m2, h5, h6⟩⟩ := runMain_low (L := False) h3 h3' hq h4 h5 ⟨.inr ⟨rfl, h6⟩⟩ hr
+    · exact hL.elim
+    · exact ⟨N, m2, h5 N (Nat.le_refl N), h6⟩
 
 /-- A program whose `main` returns with some fuel stops at a limit with
 none: that is what `forTarget_run` and the end-to-end theorems ask. -/

@@ -109,7 +109,7 @@ def HV.bin (op : DataModel.ArithOp) (k : IntKind) : HV → HV → Prop × HV
     if op.isShift then (k = .uint ∧ (shU op a b).1, .u (shU op a b).2)
     else (k = .uint ∧ (opU op a b).1, .u (opU op a b).2)
   | .u a, .i s => (k = .uint ∧ 0 ≤ s ∧ (shU op a s.toNat).1, .u (shU op a s.toNat).2)
-  | .i a, .i b => (k = .int ∧ op = .sub ∧ inI32 (a - b), .i (a - b))
+  | .i a, .i b => (k = .int ∧ (op = .sub ∧ inI32 (a - b) ∨ op = .div ∧ b = 1), .i (if op = .div then a else a - b))
   | _, _ => (False, .i 0)
 
 /-- Comparisons (§6.5.8p6, §6.5.9p3). -/
