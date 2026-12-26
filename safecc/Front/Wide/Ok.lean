@@ -87,8 +87,8 @@ def okE : Expr → Bool
   | .cast s d e => srcOk s d e && tyOk d && okE e
   | .cond c a b => kindOf a == kindOf b && okE c && okE a && okE b
   | .assign t l r => tyOk t && fits dm t r && okE l && okE r
-  | .vload k e => !wide dm k && okE e
-  | .vstore k l r => !wide dm k && fits dm (.int k) r && okE l && okE r
+  | .vload t e => !wideT dm t && tyOk t && okE e
+  | .vstore t l r => !wideT dm t && tyOk t && fits dm t r && okE l && okE r
   | .call t f args => tyOk t && (match t with | .function _ ps _ => fitsAll dm ps args | _ => true) &&
       okE f && okEs args
 def okEs : List Expr → Bool

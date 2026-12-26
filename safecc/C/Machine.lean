@@ -84,9 +84,9 @@ inductive Frame where
   | ptrAssign1F (elem : CType) (post : Bool) (env : Env) (n : Expr)
   | ptrAssign2F (elem : CType) (post : Bool) (p : Pointer)
   | ptrAssign3F (elem : CType) (post : Bool) (p old : Pointer)
-  | vloadF (k : IntKind)
-  | vstore1F (k : IntKind) (env : Env) (rhs : Expr)
-  | vstore2F (k : IntKind) (p : Pointer)
+  | vloadF (t : CType)
+  | vstore1F (t : CType) (env : Env) (rhs : Expr)
+  | vstore2F (t : CType) (p : Pointer)
   | commaF (env : Env) (e2 : Expr)
   | call1F (fty : CType) (env : Env) (args : List Expr)
   | call2F (fty : CType) (fv : Value)
@@ -169,8 +169,8 @@ def step (ctx : Ctx Stmt) : State → Act State
     | .assignOp lk op ck post lhs rhs =>
       pure (.lv env lhs (.assignOp1F lk op ck post env rhs :: k))
     | .ptrAssignAdd elem post lhs n => pure (.lv env lhs (.ptrAssign1F elem post env n :: k))
-    | .vload ik e => pure (.lv env e (.vloadF ik :: k))
-    | .vstore ik lhs rhs => pure (.lv env lhs (.vstore1F ik env rhs :: k))
+    | .vload t e => pure (.lv env e (.vloadF t :: k))
+    | .vstore t lhs rhs => pure (.lv env lhs (.vstore1F t env rhs :: k))
     | .comma e1 e2 => pure (.rv env e1 (.commaF env e2 :: k))
     | .call fty f as => pure (.rv env f (.call1F fty env as :: k))
     | .var _ | .deref _ | .member .. => stuck "lvalue used as an rvalue"
@@ -220,8 +220,8 @@ def step (ctx : Ctx Stmt) : State → Act State
     | .memberF kd tag fld => do return .retLv (← memberPtr ctx p kd tag fld) k
     | .loadF t => do return .retRv (← loadVal ctx t p) k
     | .addrF => pure (.retRv (.ptr p) k)
-    | .vloadF ik => do return .retRv (← volatileLoad ctx ik p) k
-    | .vstore1F ik env rhs => pure (.rv env rhs (.vstore2F ik p :: k))
+    | .vloadF t => do return .retRv (← volatileRead ctx t p) k
+    | .vstore1F t env rhs => pure (.rv env rhs (.vstore2F t p :: k))
     | .assign1F t env rhs => pure (.rv env rhs (.assign2F t p :: k))
     | .assignOp1F lk op ck post env rhs => pure (.rv env rhs (.assignOp2F lk op ck post p :: k))
     | .ptrAssign1F elem post env n => pure (.rv env n (.ptrAssign2F elem post p :: k))
@@ -273,7 +273,7 @@ def step (ctx : Ctx Stmt) : State → Act State
       pure (.retRv v (.ptrAssign3F elem post p old :: k))
     | .ptrAssign3F elem post p old => do
       return .retRv (← ptrAssignAddVal ctx elem post p old v) k
-    | .vstore2F ik p => do return .retRv (← volatileStore ctx ik p v) k
+    | .vstore2F t p => do return .retRv (← volatileWrite ctx t p v) k
     | .commaF env e2 => pure (.rv env e2 k)
     | .call1F fty env as => pure (.args env as (.call2F fty v :: k))
     | .arg1F env es => pure (.args env es (.arg2F v :: k))

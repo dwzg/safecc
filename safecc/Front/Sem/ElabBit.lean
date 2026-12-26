@@ -152,7 +152,7 @@ theorem bitBytes_snoc (byte : Nat → Expr) (bit w : Nat) (vol : Bool) {l : List
       .binop .bor (bitWork dm bit w) (bitBytes dm byte bit w vol l)
         (let lv := byte (bit / 8 + j)
          let b : Expr := .cast (.int .uchar) (.int (bitWork dm bit w))
-           (if vol then .vload .uchar lv else .load (.int .uchar) lv)
+           (if vol then .vload (.int .uchar) lv else .load (.int .uchar) lv)
          if j == 0 then b else .binop .shl (bitWork dm bit w) b (.intConst .int (8 * j))) := by
   cases l with
   | nil => exact absurd rfl hl
@@ -231,7 +231,7 @@ theorem REv.part {wk : IntKind} (uw : WorkK dm wk) (hs : PSane dm) (hc : ctx.dm 
     REv dm ctx env
       (let lv := elemLv dm (.int .uchar) lv (bit / 8 + j)
        let b : Expr := .cast (.int .uchar) (.int wk)
-         (if false then .vload .uchar lv else .load (.int .uchar) lv)
+         (if false then .vload (.int .uchar) lv else .load (.int .uchar) lv)
        if j == 0 then b else .binop .shl wk b (.intConst .int (8 * j)))
       (.int wk) (fun m => (r m).bind fun v => (m.ptrAdd v.toPtr ((bit / 8 + j : Nat) : Int) 1).bind fun p =>
         (readInt dm m .uchar p).map fun b => .int (b * 2 ^ (8 * j))) := by

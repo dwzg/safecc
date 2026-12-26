@@ -3467,7 +3467,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     | _ => .error "calls through pointers other than a parameter are not in the profile"
   -- a read of a device register (§6.7.3p7, §5.1.2.3p6); a register read
   -- as `_Bool` may hold another value than 0 or 1 (§6.2.6.1p5)
-  | .vload k lv =>
+  | .vload (.int k) lv =>
     match devAddr dm tenv lv with
     | some a =>
       if devAcc dm dev k a = true ∧ k ≠ .bool then .ok (.int k, Γ)
@@ -3477,7 +3477,7 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       a register reached by another way than *(volatile T *)ADDRESS and its members"
   -- a write of a device register: the lvalue, then the value
   -- (§6.5.16p3)
-  | .vstore k lv rhs =>
+  | .vstore (.int k) lv rhs =>
     match devAddr dm tenv lv with
     | some a => do
       let r ← chkRv Γ rhs
@@ -3486,6 +3486,9 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
         aligned for its type, or of a void expression (C17 6.7.3p7)"
     | none => .error "a volatile write that is not of a device register: a volatile object, or \
       a register reached by another way than *(volatile T *)ADDRESS and its members"
+  -- no device register holds a pointer
+  | .vload .. => .error "a volatile read of a pointer, which is not of a device register"
+  | .vstore .. => .error "a volatile write of a pointer, which is not of a device register"
   | _ => .error "an expression that is not in the profile (pointers, aggregates, volatile objects)"
 
 /-- Check the arguments of a call against the parameter types, left to

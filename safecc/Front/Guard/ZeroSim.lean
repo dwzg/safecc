@@ -659,11 +659,11 @@ theorem zAll_rv (ih : ZAll X ctx F n) (env : C.Env) (e : Expr) :
     subst h
     refine .bind (ih.rv _ _) fun _ _ h => .bind (.act ref_loadPtr) fun _ _ h' => ?_
     subst h'; exact .act (ref_ptrAssignAddVal h)
-  | vload => simp only [evalRv]; exact .bind (ih.lv _ _) fun _ _ h => by subst h; exact .act ref_volatileLoad
+  | vload => simp only [evalRv]; exact .bind (ih.lv _ _) fun _ _ h => by subst h; exact .act ref_volatileRead
   | vstore =>
     simp only [evalRv]
     refine .bind (ih.lv _ _) fun _ _ h => ?_
-    subst h; exact .bind (ih.rv _ _) fun _ _ h => .act (ref_volatileStore h)
+    subst h; exact .bind (ih.rv _ _) fun _ _ h => .act (ref_volatileWrite h)
   | comma => simp only [evalRv]; exact .bind (ih.rv _ _) fun _ _ _ => ih.rv _ _
   | call =>
     simp only [evalRv]

@@ -1309,7 +1309,7 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     (hl : QL dm ctx env lv fun m => .ok (.ptr p, m, {}))
     {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
     (h3 : convertTo (.int k) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
-    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore k lv val) fun m => linitV dm σ m k p e := by
+    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore (.int k) lv val) fun m => linitV dm σ m k p e := by
   unfold linitOk at hok
   rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
   · cases hok

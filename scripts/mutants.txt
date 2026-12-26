@@ -108,6 +108,14 @@ edit safecc/Front/Elab/Conv.lean
 -    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
 +    let v ← volatileOnce op post lk l r stash
 
+mutant volatile-pointer-twice
+kind elaborator
+what a volatile pointer is read twice, the second time for its value (§5.1.2.3p6)
+suites unit volatile
+edit safecc/Front/Elab/Conv.lean
+-    return { e := if v.volatile then .vload v.t v.e else .load v.t v.e, t := v.t }
++    return { e := if v.volatile then (match v.t with | .pointer .. => .comma (.vload v.t v.e) (.load v.t v.e) | _ => .vload v.t v.e) else .load v.t v.e, t := v.t }
+
 mutant volatile-bits-early
 kind elaborator
 what an assignment to a volatile bit-field reads the bytes it shares before the right operand is evaluated, which may store to the other members in them (§6.5.16p3)

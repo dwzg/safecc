@@ -325,18 +325,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      the postfix operators on a `_Bool` and in the safe profile, the lvalue,
      the right operand and the old value are kept in temporaries.
      What an access is, is implementation-defined, and the core
-     language has volatile accesses of integers only:
+     language has volatile accesses of integers and pointers only:
      - a `float` or `double` is accessed as the integer of its encoding
        (stage 8), a `long double` as the two halves of its encoding,
        the low one first;
-     - a pointer is accessed as the integer of its size, which is
-       the access in the trace, and then read or written as a pointer in
-       the ordinary way, so that the value keeps its provenance; the value
-       of an assignment is read back. These are two loads for a read, and
-       two stores and a load for a write, where the abstract machine has one
-       access (§5.1.2.3p6): a fault, to be corrected
-       (docs/planning/10-volatile.md). At an address of a device the ordinary access is undefined in the
-       semantics: volatile pointers are for objects in memory;
+     - a pointer is accessed once. The value keeps its provenance, and the
+       access in the trace has the address as a number. At an address of a
+       device the access is undefined in the semantics: volatile pointers are
+       for objects in memory;
      - a structure or union as a whole (initialized, assigned, passed,
        returned) is read and written by its bytes, which is no access to
        its volatile members, and none to the object if it is volatile

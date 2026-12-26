@@ -673,7 +673,7 @@ theorem vloadRun_of {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} 
 /-- A volatile load of the core language: one access (§6.7.3p7). -/
 theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
-    QR dm ctx env (.vload k ce) (.int k) (vloadRun dm k r) := by
+    QR dm ctx env (.vload (.int k) ce) (.int k) (vloadRun dm k r) := by
   refine fun m hm w m' fp hv => ?_
   obtain ⟨v, m1, hr, hx⟩ := vloadRun_ok hv
   obtain ⟨p, rfl, hm1, N, hN⟩ := h m hm _ _ _ hr
@@ -682,7 +682,7 @@ theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]
   simp only [SV.toPtr] at h2
-  simp only [bind, StateT.bind, hN f (by omega), Except.bind, act, h2]
+  simp only [bind, StateT.bind, hN f (by omega), Except.bind, act, volatileRead, h2]
 
 theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
@@ -4576,7 +4576,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
       cases qv with
       | true =>
         -- a volatile object: one access (§6.7.3p7)
-        refine ⟨{ e := .vload k v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+        refine ⟨{ e := .vload (.int k) v.e, t := .int k }, ?_, rfl, rfl, rfl, rfl, ?_⟩
         · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
         · refine (QR.vload hs.sane hc hr).mono fun m _ w m' fp hw => ?_
           obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw

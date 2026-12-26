@@ -119,8 +119,8 @@ def mapExpr (ty : CType → CType) (tag : String → String) : Expr → Expr
   | .assign t l r => .assign (ty t) (mapExpr ty tag l) (mapExpr ty tag r)
   | .assignOp lk op ck post l r => .assignOp lk op ck post (mapExpr ty tag l) (mapExpr ty tag r)
   | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty elem) post (mapExpr ty tag l) (mapExpr ty tag n)
-  | .vload k e => .vload k (mapExpr ty tag e)
-  | .vstore k l r => .vstore k (mapExpr ty tag l) (mapExpr ty tag r)
+  | .vload t e => .vload (ty t) (mapExpr ty tag e)
+  | .vstore t l r => .vstore (ty t) (mapExpr ty tag l) (mapExpr ty tag r)
   | .comma a b => .comma (mapExpr ty tag a) (mapExpr ty tag b)
   | .call fty f args => .call (ty fty) (mapExpr ty tag f) (mapExprs ty tag args)
   | e => e

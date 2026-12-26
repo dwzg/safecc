@@ -259,13 +259,9 @@ def expected(name, sizes, pattern, stmt):
 
 
 # Where the compiler does otherwise, by the kind of the type: what it does for a read
-# and for a write that the rule asks.
-# Pointers: one access as an integer, which is the event of the core program, and a
-# second one that keeps the provenance of the pointer; and an assignment reads the
-# object back. So an interrupt between the two makes the program use another value
-# than that of the event (C17 5.1.2.3p6). To be corrected by a volatile access of
-# pointer type in the core language (docs/planning/10-volatile.md).
-KNOWN = {k: {"R": "RR", "W": "WWR"} for k in ("ptr", "ptrs", "fn")}
+# and for a write that the rule asks. Pointers were here until 2026-12-26, with "RR"
+# for a read and "WWR" for a write.
+KNOWN = {}
 
 
 def show(t):
@@ -336,7 +332,8 @@ def main():
     if bad:
         sys.exit(f"volatile: {bad} of {done} statements access the object otherwise than the rule asks")
     print(f"volatile ok   {done} statements on {' and '.join(targets)}, with and without run-time checks: "
-          f"{done - known} access the object as the rule asks, {known} as known otherwise")
+          + ("each accesses the object as the rule asks" if not known else
+             f"{done - known} access the object as the rule asks, {known} as known otherwise"))
 
 
 if __name__ == "__main__":

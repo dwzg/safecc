@@ -558,17 +558,17 @@ theorem exec_store {a b : Temp} {t : CType} {off : Int} {os : List Op} {r : Regs
   simp only [Op.eval, h, Sel.asPtr]
   rw [bind_of (pure_eq p m), bind_of hs]; rfl
 
-theorem exec_vload {d a : Temp} {k : IntKind} {os : List Op} {r : Regs} {m m1 : Mem}
-    {p : Pointer} {v : Value} (h : r a = .ptr p) (hl : volatileLoad c k p m = .ok (v, m1)) :
+theorem exec_vload {d a : Temp} {k : CType} {os : List Op} {r : Regs} {m m1 : Mem}
+    {p : Pointer} {v : Value} (h : r a = .ptr p) (hl : volatileRead c k p m = .ok (v, m1)) :
     execOps c env (.vload d k a :: os) r m =
       execOps c env os (r.set d (Sel.ofValue (Sel.xlen c) v)) m1 := by
   refine execOps_cons_of (w := some _) ?_
   simp only [Op.eval, h, Sel.asPtr]
   rw [bind_of (pure_eq p m), bind_of hl]; rfl
 
-theorem exec_vstore {a b : Temp} {k : IntKind} {os : List Op} {r : Regs} {m m1 : Mem}
+theorem exec_vstore {a b : Temp} {k : CType} {os : List Op} {r : Regs} {m m1 : Mem}
     {p : Pointer} {v : Value} (h : r a = .ptr p)
-    (hs : volatileStore c k p (Sel.toValue c.dm (.int k) (r b)) m = .ok (v, m1)) :
+    (hs : volatileWrite c k p (Sel.toValue c.dm k (r b)) m = .ok (v, m1)) :
     execOps c env (.vstore k a b :: os) r m = execOps c env os r m1 := by
   refine execOps_cons_of (w := none) ?_
   simp only [Op.eval, h, Sel.asPtr]
@@ -888,6 +888,37 @@ theorem volatileLoad_ok {B : Type} {ctx : Ctx B} {X : Nat} {k : IntKind} {p : Po
     obtain ⟨_, _, _, h3⟩ := bind_ok h2
     obtain ⟨rfl, rfl⟩ := pure_ok h3
     exact (loadVal_vm hdm (t := .int k) (by simpa [Select.fitsTy, Select.fits] using hw) hl).1
+
+theorem volatilePtrLoad_ok {B : Type} {ctx : Ctx B} {X : Nat} {q : safecc.C.Quals} {t : CType} {p : Pointer}
+    {m m1 : Mem} {v : Value} (hdm : DMOK ctx.dm X)
+    (h : volatilePtrLoad ctx (.pointer q t) p m = .ok (v, m1)) :
+    VM ctx.dm X v (Sel.ofValue X v) := by
+  unfold volatilePtrLoad at h
+  obtain ⟨⟨s, al⟩, m2, h1, h⟩ := bind_ok h
+  obtain ⟨w, m3, h2, h⟩ := bind_ok h
+  have hw := (loadVal_vm hdm rfl h2).1
+  cases w with
+  | ptr r =>
+    obtain ⟨r', m4, h3, h⟩ := bind_ok h
+    cases h3
+    obtain ⟨_, m5, _, h⟩ := bind_ok h
+    cases h
+    exact hw
+  | _ => obtain ⟨_, _, h3, -⟩ := bind_ok h; cases h3
+
+theorem volatilePtrStore_ok {B : Type} {ctx : Ctx B} {t : CType} {p : Pointer} {v w : Value}
+    {m m1 : Mem} (h : volatilePtrStore ctx t p v m = .ok (w, m1)) : ∃ q, v = .ptr q ∧ w = v := by
+  unfold volatilePtrStore at h
+  obtain ⟨⟨s, al⟩, m2, h1, h⟩ := bind_ok h
+  cases v with
+  | ptr r =>
+    obtain ⟨r', m4, h3, h⟩ := bind_ok h
+    cases h3
+    obtain ⟨_, m5, _, h⟩ := bind_ok h
+    obtain ⟨_, m6, _, h⟩ := bind_ok h
+    cases h
+    exact ⟨_, rfl, rfl⟩
+  | _ => obtain ⟨_, _, h3, -⟩ := bind_ok h; cases h3
 
 theorem volatileStore_congr {B : Type} {ctx : Ctx B} {k k1 k2 : IntKind} {p : Pointer}
     {y1 y2 : Int} (h : ctx.dm.convert k y1 = ctx.dm.convert k y2) :
@@ -1387,7 +1418,11 @@ theorem selInstr_all {X : Nat} {dm : DataModel} {tenv : safecc.C.TypeEnv} {s : T
     split
     · simp only [wrap_all]; rfl
     · rfl
-  | vstore d k a b => simp only [Select.selInstr, List.all_cons, wrap_all, Bool.and_true]; rfl
+  | vstore d t a b =>
+    simp only [Select.selInstr]
+    split
+    · simp only [List.all_cons, wrap_all, Bool.and_true]; rfl
+    · rfl
   | norm d t a =>
     simp only [Select.selInstr]
     split

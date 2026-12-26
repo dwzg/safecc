@@ -107,7 +107,7 @@ def bitBytes (dm : DataModel) (byte : Nat → Expr) (bit w : Nat) (vol : Bool) (
   let part (i : Nat) : Expr :=
     let lv := byte (bit / 8 + i)
     let b : Expr := .cast (.int .uchar) (.int wk)
-      (if vol then .vload .uchar lv else .load (.int .uchar) lv)
+      (if vol then .vload (.int .uchar) lv else .load (.int .uchar) lv)
     if i == 0 then b else .binop .shl wk b (.intConst .int (8 * i))
   match is with
   | [] => .intConst wk 0
@@ -306,15 +306,6 @@ def afterPre (pre : Option Expr) (e : Expr) : Expr :=
   | some a => .comma a e
   | none => e
 
-/-- Reading a volatile object of pointer type through the lvalue `lv`,
-which is evaluated twice (§6.7.3p7: what an access to a volatile object
-is, is implementation-defined). The core language has volatile accesses
-of integers: the object is read once as the integer of its size, which
-is the observable access, and its value is then loaded as a pointer, so
-that it keeps its provenance. -/
-def volPtrLoad (dm : DataModel) (t : CType) (lv : Expr) : Expr :=
-  .comma (.vload (sizeKind dm) lv) (.load t lv)
-
 /-- A call of the function `name` for floating arithmetic
 (`safecc.Front.Elab.Fp`), or its value if the arguments are constants
 (§6.6p5). A constant of type `long double` is the call that makes it
@@ -392,12 +383,8 @@ def rval (v : EV) : E EV := do
   match v.t with
   | .array elem _ =>
     return { e := .decay v.e, t := .pointer { const := v.const, volatile := v.volatile } elem }
-  | .int k => return { e := if v.volatile then .vload k v.e else .load v.t v.e, t := v.t }
-  | .pointer .. =>
-    if v.volatile then
-      let (pre, lv) ← onceLv v
-      return { e := afterPre pre (volPtrLoad (← get).dm v.t lv), t := v.t }
-    return { e := .load v.t v.e, t := v.t }
+  | .int _ | .pointer .. =>
+    return { e := if v.volatile then .vload v.t v.e else .load v.t v.e, t := v.t }
   | .composite .. =>
     if !(← isComplete v.t) then err s!"an object of the incomplete type {v.t} has no value"
     -- §6.7.3p7, implementation-defined: the value of a structure or union
@@ -407,7 +394,7 @@ def rval (v : EV) : E EV := do
   | .float k =>
     -- the encoding is read (`safecc.Front.Elab.Fp`)
     match Fp.repr k with
-    | some rk => return { e := if v.volatile then .vload rk v.e else .load v.t v.e, t := v.t }
+    | some rk => return { e := if v.volatile then .vload (.int rk) v.e else .load v.t v.e, t := v.t }
     | none =>
       if !v.volatile then return { e := .load v.t v.e, t := v.t }
       -- a volatile `long double` is read as its two halves, the low one
@@ -415,7 +402,7 @@ def rval (v : EV) : E EV := do
       let dm := (← get).dm
       let (pre, lv) ← onceLv v
       let e ← fpCall "mk128" v.t [.int .ullong, .int .ullong]
-        [.vload .ullong (ldHalf dm v.t lv 0), .vload .ullong (ldHalf dm v.t lv 1)]
+        [.vload (.int .ullong) (ldHalf dm v.t lv 0), .vload (.int .ullong) (ldHalf dm v.t lv 1)]
       return { e := afterPre pre e, t := v.t }
   | _ => err s!"an object of type {v.t} has no value"
 
@@ -1512,7 +1499,7 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
       Expr.assign (.int wk) (.var c)
           (.binop .bor wk (.binop .band wk rawV (.intConst wk keep)) stored) ::
         (List.range n).map fun i =>
-          Expr.vstore .uchar (byte (bit / 8 + i)) (.cast (.int wk) (.int .uchar)
+          Expr.vstore (.int .uchar) (byte (bit / 8 + i)) (.cast (.int wk) (.int .uchar)
             (if i == 0 then rawV else .binop .shr wk rawV (.intConst .int (8 * i))))
     | none => bitStores dm byte bit w stored
   let result :=
@@ -1537,10 +1524,10 @@ def assignEV (l : EV) (r : Expr) (way : Sem.LvWay := .none) (pn : String := plac
     | _, _ => return ← bitAssign l (fun _ => pure r) false true
   if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with
-  | .int k => return { e := .vstore k l.e r, t := l.t }
+  | .int _ | .pointer .. => return { e := .vstore l.t l.e r, t := l.t }
   | .float fk =>
     match Fp.repr fk with
-    | some k => return { e := .vstore k l.e r, t := l.t }
+    | some k => return { e := .vstore (.int k) l.e r, t := l.t }
     | none =>
       -- as it is read (`rval`): the two halves are stored, the low one first
       let dm := (← get).dm
@@ -1549,18 +1536,8 @@ def assignEV (l : EV) (r : Expr) (way : Sem.LvWay := .none) (pn : String := plac
       let val : Expr := .load l.t (.var c)
       let half (name : String) : E Expr := fpCall name (.int .ullong) [l.t] [val]
       return { e := afterPre pre (.comma (.assign l.t (.var c) r)
-                 (.comma (.vstore .ullong (ldHalf dm l.t lv 0) (← half "lo128"))
-                   (.comma (.vstore .ullong (ldHalf dm l.t lv 1) (← half "hi128")) val))), t := l.t }
-  | .pointer .. =>
-    -- as `volPtrLoad`: the observable access stores the integer, and the
-    -- pointer is then stored with its provenance
-    let dm := (← get).dm
-    let (pre, lv) ← onceLv l
-    let c ← tempVar l.t
-    let val : Expr := .load l.t (.var c)
-    return { e := afterPre pre (.comma (.assign l.t (.var c) r)
-               (.comma (.vstore (sizeKind dm) lv (.cast l.t (.int (sizeKind dm)) val))
-                 (.assign l.t lv val))), t := l.t }
+                 (.comma (.vstore (.int .ullong) (ldHalf dm l.t lv 0) (← half "lo128"))
+                   (.comma (.vstore (.int .ullong) (ldHalf dm l.t lv 1) (← half "hi128")) val))), t := l.t }
   -- a structure or union as a whole: its bytes are stored (see `rval`)
   | _ => return { e := .assign l.t l.e r, t := l.t }
 
@@ -1583,8 +1560,8 @@ def volatileOpEV (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
     else
       let k := dm.commonKind lk rk
       { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
-  let read := Expr.assign l.t (.var old) (.vload lk lv)
-  let write := Expr.vstore lk lv (toKind lk val)
+  let read := Expr.assign l.t (.var old) (.vload (.int lk) lv)
+  let write := Expr.vstore (.int lk) lv (toKind lk val)
   let body := if post then Expr.comma read (.comma write cur.e) else .comma read write
   return { e := afterPre pre (afterPre stash body), t := l.t }
 
@@ -1617,7 +1594,7 @@ def volatileOnce (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
     else
       let k := dm.commonKind lk rk
       { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
-  let write : EV := { e := .vstore lk l.e (toKind lk (val op { e := .vload lk l.e, t := l.t })), t := l.t }
+  let write : EV := { e := .vstore (.int lk) l.e (toKind lk (val op { e := .vload (.int lk) l.e, t := l.t })), t := l.t }
   let res := if post then toKind lk (val (if op == .add then .sub else .add) write) else write.e
   return { e := afterPre pre res, t := l.t }
 

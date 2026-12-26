@@ -379,12 +379,12 @@ def gotoIntoBlock : Test := ⟨"goto_into_block", { funs := [
 /-- Volatile reads and writes of an ordinary object. -/
 def volatileCounter : Test := ⟨"volatile_counter", { funs := [
     mainFn [("v", tInt), ("k", tInt)] (seqs [
-      .expr (.vstore .int (.var "v") (i 0)),
+      .expr (.vstore (.int .int) (.var "v") (i 0)),
       set "k" (i 0),
       .while (lt (rd "k") (i 10)) (seqs [
-        .expr (.vstore .int (.var "v") (add (.vload .int (.var "v")) (rd "k"))),
+        .expr (.vstore (.int .int) (.var "v") (add (.vload (.int .int) (.var "v")) (rd "k"))),
         .expr (incr "k")]),
-      ret (.vload .int (.var "v"))])] },
+      ret (.vload (.int .int) (.var "v"))])] },
   .exit 45⟩
 
 /-- Thirty variables live across a call and across each other: more than

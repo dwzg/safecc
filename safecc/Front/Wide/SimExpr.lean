@@ -259,6 +259,52 @@ theorem volatileStore_check {k : IntKind} {p : Pointer} {v r : Value} {m m1 : Me
       · cases hb
       · exact ⟨bs.length, al, .inr ⟨_, by assumption⟩⟩
 
+theorem volatileRead_check (hd : ctx.dm = .ilp32) {t : CType} (ht : tyOk t = true) {p : Pointer} {r : Value}
+    {m m1 : Mem} (hw : m.WF) (h : volatileRead ctx t p m = .ok (r, m1)) :
+    ∃ s al, isDeviceAccess ctx p s = true ∨ ∃ r, m.check p s al = .ok r := by
+  cases t with
+  | int k => exact volatileLoad_check hd hw h
+  | pointer q0 t =>
+    have h : volatilePtrLoad ctx (.pointer q0 t) p m = .ok (r, m1) := h
+    rw [volatilePtrLoad_eq hd] at h
+    obtain ⟨v, m2, h1, -⟩ := bind_ok h
+    obtain ⟨-, -, -, s', al', bs, -, h5, -⟩ := loadVal_src hd ht hw h1
+    unfold Mem.loadBytes at h5
+    simp only [bind, Except.bind] at h5
+    split at h5
+    · cases h5
+    · exact ⟨s', al', .inr ⟨_, by assumption⟩⟩
+  | _ => cases h
+
+theorem volatileWrite_check {t : CType} {p : Pointer} {v r : Value} {m m1 : Mem}
+    (h : volatileWrite ctx t p v m = .ok (r, m1)) :
+    ∃ s al, isDeviceAccess ctx p s = true ∨ ∃ r, m.check p s al = .ok r := by
+  cases t with
+  | int k => exact volatileStore_check h
+  | pointer q0 t =>
+    have h : volatilePtrStore ctx (.pointer q0 t) p v m = .ok (r, m1) := h
+    unfold volatilePtrStore at h
+    obtain ⟨⟨s, al⟩, m2, h1, h'⟩ := bind_ok h
+    clear h
+    obtain ⟨rfl, hs⟩ := sizeAlignOf_ok h1
+    obtain ⟨r0, m3, h2, h''⟩ := bind_ok h'
+    clear h'
+    obtain ⟨-, rfl⟩ := asPtr_ok h2
+    obtain ⟨u, m4, h3, -⟩ := bind_ok h''
+    rw [storeVal_eq] at h3
+    have hv : encodeVal ctx (.pointer q0 t) s (.ptr r0) m3 = .ok (Mem.encodePtr s r0, m3) := rfl
+    simp only [sizeAlignOf, hs, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, hv, get,
+      getThe, MonadStateOf.get, StateT.get] at h3
+    cases hb : m3.storeBytes p (Mem.encodePtr s r0) al with
+    | error e => rw [hb] at h3; cases h3
+    | ok m5 =>
+      unfold Mem.storeBytes at hb
+      simp only [bind, Except.bind] at hb
+      split at hb
+      · cases hb
+      · exact ⟨_, al, .inr ⟨_, by assumption⟩⟩
+  | _ => cases h
+
 /-- A named object has a provenance. -/
 theorem var_prov (hc : CtxR used gs ctx ctx') {f : AllocId → AllocId} {m m' : Mem} (hr : RR f m m') {env env' : Env}
     (he : EnvR f m.allocs.length env env') {e : Expr} (hx : ∃ x, expr .ilp32 e = .var x) {n : Nat} {p : Pointer} {m1 : Mem}
@@ -726,28 +772,28 @@ theorem sim_rv (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim L used gs ctx ct
   | vload k e =>
     rw [evalRv] at h
     simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
-    simp only [expr, gensE, hok.1, Bool.false_eq_true, ite_false, callees, List.nil_append] at hu hg ⊢
+    simp only [expr, gensE, hok.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append] at hu hg ⊢
     obtain ⟨p, m2, h1, h2⟩ := bindM_ok h
     have h2 := act_ok h2
-    refine Run.succ (d := fun f => evalLv ctx' env' f (freshE (expr .ilp32 e)) >>= fun p => act (volatileLoad ctx' k p))
+    refine Run.succ (d := fun f => evalLv ctx' env' f (freshE (expr .ilp32 e)) >>= fun p => act (volatileRead ctx' (ty .ilp32 k) p))
       (fun f => by rw [evalRv]) ?_
     refine Run.andThen (lv_fresh hc (ih.lv hok.2 (callees_freshE hu) hg he hr h1)
       (fun hx => var_prov hc hr he hx h1)) ?_
     rintro q m1' ⟨f1, ⟨⟨hlt, had, hfr⟩, hpr⟩, k2, k3⟩
     have hq : PtrR f1 m2.allocs.length p q := ⟨hlt, had, fun i hi => ⟨(hpr i hi).1, (hpr i hi).2 (by
-      obtain ⟨s, al, hck⟩ := volatileLoad_check hc.dm k2.mr.wf h2
+      obtain ⟨s, al, hck⟩ := volatileRead_check hc.dm hok.1.2 k2.mr.wf h2
       exact volatile_live hck i hi)⟩⟩
-    exact (volatileLoad_rel hc hok.1 k2 hq hfr h2).2.mono fun _ _ h => .trans k3 h
+    exact (volatileRead_rel hc hok.1.1 hok.1.2 k2 hq hfr h2).2.mono fun _ _ h => .trans k3 h
   | vstore k l r =>
     rw [evalRv] at h
     simp only [okE, Bool.and_eq_true, Bool.not_eq_true'] at hok
-    simp only [expr, gensE, hok.1.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append,
+    simp only [expr, gensE, hok.1.1.1.1, Bool.false_eq_true, ite_false, callees, List.nil_append,
       List.mem_append] at hu hg ⊢
     obtain ⟨p, m2, h1, h2⟩ := bindM_ok h
     obtain ⟨v2, m3, h3, h4⟩ := bindM_ok h2
     have h4 := act_ok h4
     refine Run.succ (d := fun f => evalLv ctx' env' f (freshE (expr .ilp32 l)) >>= fun p =>
-      evalRv ctx' env' f (expr .ilp32 r) >>= fun v => act (volatileStore ctx' k p v)) (fun f => by rw [evalRv]) ?_
+      evalRv ctx' env' f (expr .ilp32 r) >>= fun v => act (volatileWrite ctx' (ty .ilp32 k) p v)) (fun f => by rw [evalRv]) ?_
     refine Run.bind (lv_fresh hc (ih.lv hok.1.2 (callees_freshE fun g h => hu g (.inl h)) (fun g h => hg g (.inl h)) he hr h1)
       (fun hx => var_prov hc hr he hx h1)) ?_
     rintro q m1' ⟨f1, ⟨⟨hlt, had, hfr⟩, hpr⟩, k2, k3⟩
@@ -756,11 +802,11 @@ theorem sim_rv (hc : CtxR used gs ctx ctx') {n : Nat} (ih : Sim L used gs ctx ct
     -- the object was there when the lvalue was evaluated, since it is when it is written
     have hq : PtrR f2 m3.allocs.length p q := ⟨hlt, had, fun i hi => by
       obtain ⟨g1, g2⟩ := hpr i hi
-      obtain ⟨s, al, hck⟩ := volatileStore_check h4
+      obtain ⟨s, al, hck⟩ := volatileWrite_check h4
       refine ⟨Nat.lt_of_lt_of_le g1 k6.grow.len, ?_⟩
       rw [k6.same i g1]
       exact g2 (k6.grow.liveAt g1 (volatile_live hck i hi))⟩
-    exact (volatileStore_rel hc hok.1.1.1 k5 hq hfr k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2) h4).2.mono
+    exact (volatileWrite_rel hc hok.1.1.1.1 hok.1.1.1.2 k5 hq hfr k4 ((hsrc.rv hok.2 h3).fit hok.1.1.2) h4).2.mono
       fun _ _ h => .trans (k3.trans k6) h
   | assignOp lk op ck post l r =>
     rw [evalRv] at h

@@ -248,6 +248,26 @@ def volatileStore (k : IntKind) (a : Nat) (v : Val) : Act Unit := do
     modify fun m => m.write a (safecc.C.Mem.leBytes s (x % (2 : Int) ^ (8 * s)).toNat)
   modify fun m => { m with events := .vwrite a s x :: m.events }
 
+/-- The integer kind as which the machine accesses a volatile object of type `t`: a
+pointer is an address, a number of the kind `unsigned long` (J.3.13), once its
+provenance is erased. -/
+def volKind : CType → Option IntKind
+  | .int k => some k
+  | .pointer .. => some .ulong
+  | _ => none
+
+/-- A volatile read of type `t` (`Interp.volatileRead`). -/
+def volatileRead (t : CType) (a : Nat) : Act Val :=
+  match volKind t with
+  | some k => volatileLoad ctx k a
+  | none => stuck "raw: volatile read of a type that is neither an integer nor a pointer type"
+
+/-- A volatile write of type `t` (`Interp.volatileWrite`). -/
+def volatileWrite (t : CType) (a : Nat) (v : Val) : Act Unit :=
+  match volKind t with
+  | some k => volatileStore ctx k a v
+  | none => stuck "raw: volatile write of a type that is neither an integer nor a pointer type"
+
 /-- Allocate one object (§6.2.4p2). -/
 def allocObject (s a : Nat) : Act (AllocId × Nat) := do
   match (← get).alloc s a with
@@ -368,12 +388,12 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
       storeVal ctx t (ofInt (xlen ctx) ((r a).bits (xlen ctx) + off)) (r b)
       return none
     else stuck "raw: address is not a word"
-  | .vload _ k a =>
-    if (r a).isWord then do return some (← volatileLoad ctx k ((r a).bits (xlen ctx)))
+  | .vload _ t a =>
+    if (r a).isWord then do return some (← volatileRead ctx t ((r a).bits (xlen ctx)))
     else stuck "raw: address is not a word"
-  | .vstore k a b =>
+  | .vstore t a b =>
     if (r a).isWord then do
-      volatileStore ctx k ((r a).bits (xlen ctx)) (r b)
+      volatileWrite ctx t ((r a).bits (xlen ctx)) (r b)
       return none
     else stuck "raw: address is not a word"
   | .call .. => stuck "raw: call evaluated as an operation"

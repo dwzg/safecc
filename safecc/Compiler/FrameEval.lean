@@ -51,6 +51,13 @@ theorem volatileStore_isWord {k : safecc.C.IntKind} {a : Nat} {v : Raw.Val} {M M
   | agg bs => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
   | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
 
+theorem volatileWrite_isWord {t : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
+    {u : Unit} (h : Raw.volatileWrite ctx t a v M = .ok (u, M1)) : v.isWord = true := by
+  unfold Raw.volatileWrite at h
+  cases hk : Raw.volKind t with
+  | some k => rw [hk] at h; exact volatileStore_isWord ctx h
+  | none => rw [hk] at h; cases h
+
 /-- An operation other than a move, a call and a store of a struct value
 does the same where the target agrees on the operands that are words. -/
 theorem eval_lax (env : Raw.Env) {o : Op} {r r' : Raw.Regs} {M M1 : Raw.Mem}
@@ -124,7 +131,7 @@ theorem eval_lax (env : Raw.Env) {o : Op} {r r' : Raw.Regs} {M M1 : Raw.Mem}
     by_cases hc : (r a).isWord = true
     · simp only [hc, ↓reduceIte] at h
       obtain ⟨u, M2, h1, -⟩ := rbind_ok h
-      have hb := volatileStore_isWord ctx h1
+      have hb := volatileWrite_isWord ctx h1
       rw [hr a (by simp [Allocate.Op.uses]) hc, hr b (by simp [Allocate.Op.uses]) hb]
       simp only [hc, ↓reduceIte]
       exact h
@@ -254,6 +261,12 @@ theorem eval_int {o : Op} {r : Raw.Regs} {M M1 : Raw.Mem} {v : Raw.Val}
     split at h
     · obtain ⟨w, M2, h1, h2⟩ := rbind_ok h
       cases h2
+      unfold Raw.volatileRead at h1
+      cases hk : Raw.volKind k with
+      | none => rw [hk] at h1; cases h1
+      | some k' =>
+      rw [hk] at h1
+      dsimp only at h1
       unfold Raw.volatileLoad at h1
       obtain ⟨⟨s, al⟩, _, -, h3⟩ := rbind_ok h1
       dsimp only at h3
@@ -390,6 +403,17 @@ theorem keeps_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
     | exact keeps_bind (keeps_pure _) hj
     | exact keeps_bind (keeps_throw _) hj
 
+theorem keeps_volatileRead (t : CType) (a : Nat) : Keeps (Raw.volatileRead ctx t a) := by
+  unfold Raw.volatileRead; split
+  · exact keeps_volatileLoad ctx _ a
+  · exact keeps_throw _
+
+theorem keeps_volatileWrite (t : CType) (a : Nat) (v : Raw.Val) :
+    Keeps (Raw.volatileWrite ctx t a v) := by
+  unfold Raw.volatileWrite; split
+  · exact keeps_volatileStore ctx _ a v
+  · exact keeps_throw _
+
 /-- An operation keeps the frames. -/
 theorem keeps_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Keeps (Raw.Op.eval ctx env r o) := by
   cases o with
@@ -421,10 +445,10 @@ theorem keeps_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Keeps (Raw.Op.eval 
   | store t a off b =>
     exact keeps_ite (keeps_bind (keeps_storeVal ctx t _ _) fun _ => keeps_pure _) (keeps_throw _)
   | vload d k a =>
-    exact keeps_ite (keeps_bind (keeps_volatileLoad ctx k _) fun _ => keeps_pure _)
+    exact keeps_ite (keeps_bind (keeps_volatileRead ctx k _) fun _ => keeps_pure _)
       (keeps_throw _)
   | vstore k a b =>
-    exact keeps_ite (keeps_bind (keeps_volatileStore ctx k _ _) fun _ => keeps_pure _)
+    exact keeps_ite (keeps_bind (keeps_volatileWrite ctx k _ _) fun _ => keeps_pure _)
       (keeps_throw _)
   | call => exact keeps_throw _
 

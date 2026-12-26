@@ -326,6 +326,17 @@ theorem plain_volatileLoad (k : IntKind) (p : Pointer) : Plain T (volatileLoad c
   unfold volatileLoad; plain
 theorem plain_volatileStore (k : IntKind) (p : Pointer) (v : Value) :
     Plain T (volatileStore ctx k p v) := by unfold volatileStore; plain
+theorem plain_volatileRead (t : CType) (p : Pointer) : Plain T (volatileRead ctx t p) := by
+  unfold volatileRead; split
+  · exact plain_volatileLoad ctx _ _
+  · unfold volatilePtrLoad; plain
+  · plain
+theorem plain_volatileWrite (t : CType) (p : Pointer) (v : Value) :
+    Plain T (volatileWrite ctx t p v) := by
+  unfold volatileWrite; split
+  · exact plain_volatileStore ctx _ _ _
+  · unfold volatilePtrStore; plain
+  · plain
 theorem plain_switchTarget (dm : DataModel) (body : Stmt) (v : Value) :
     Plain T (switchTarget dm body v) := by unfold switchTarget; plain
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_lookupVar _ _ _)
@@ -351,8 +362,8 @@ macro_rules
   | `(tactic| plain_step) => `(tactic| with_reducible exact plain_ptrAssignAddVal _ _ _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_enterFun _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_leaveFun _ _ _ _)
-macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_volatileLoad _ _ _)
-macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_volatileStore _ _ _ _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_volatileRead _ _ _)
+macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_volatileWrite _ _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_switchTarget _ _ _)
 macro_rules | `(tactic| plain_step) => `(tactic| with_reducible exact plain_uninitVar _ _ _ _)
 

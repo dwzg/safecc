@@ -181,10 +181,10 @@ inductive Op where
   | load (d : Temp) (t : CType) (a : Temp) (off : Int)
   /-- Store the value in `b` as type `t` at `a + off`. -/
   | store (t : CType) (a : Temp) (off : Int) (b : Temp)
-  /-- A volatile read of kind `k` (§6.7.3p7). -/
-  | vload (d : Temp) (k : IntKind) (a : Temp)
-  /-- A volatile write of kind `k` (§6.7.3p7). -/
-  | vstore (k : IntKind) (a b : Temp)
+  /-- A volatile read of type `t` (§6.7.3p7). -/
+  | vload (d : Temp) (t : CType) (a : Temp)
+  /-- A volatile write of type `t` (§6.7.3p7). -/
+  | vstore (t : CType) (a b : Temp)
   /-- A call of `f` (§6.5.2.2). -/
   | call (d : Temp) (fty : CType) (f : Flat.Callee) (args : List Temp)
   deriving Inhabited
@@ -296,10 +296,10 @@ def Op.eval (env : Env) (r : Regs) : Op → Act (Option Val)
     let p ← asPtr (r a)
     storeVal ctx t (offset ctx p off) (toValue ctx.dm t (r b))
     return none
-  | .vload _ k a => do
-    return some (ofValue (xlen ctx) (← volatileLoad ctx k (← asPtr (r a))))
-  | .vstore k a b => do
-    let _ ← volatileStore ctx k (← asPtr (r a)) (toValue ctx.dm (.int k) (r b))
+  | .vload _ t a => do
+    return some (ofValue (xlen ctx) (← volatileRead ctx t (← asPtr (r a))))
+  | .vstore t a b => do
+    let _ ← volatileWrite ctx t (← asPtr (r a)) (toValue ctx.dm t (r b))
     return none
   | .call .. => stuck "sel: call evaluated as an operation"
 

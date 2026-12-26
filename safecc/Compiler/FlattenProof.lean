@@ -109,6 +109,8 @@ the function bodies. -/
 @[simp] theorem ptrAssignAddVal_map : ptrAssignAddVal (mapCtx ctx) = ptrAssignAddVal ctx := rfl
 @[simp] theorem volatileLoad_map : volatileLoad (mapCtx ctx) = volatileLoad ctx := rfl
 @[simp] theorem volatileStore_map : volatileStore (mapCtx ctx) = volatileStore ctx := rfl
+@[simp] theorem volatileRead_map : volatileRead (mapCtx ctx) = volatileRead ctx := rfl
+@[simp] theorem volatileWrite_map : volatileWrite (mapCtx ctx) = volatileWrite ctx := rfl
 @[simp] theorem allocObjects_map : allocObjects (mapCtx ctx) = allocObjects ctx := rfl
 @[simp] theorem uninitVar_map : uninitVar (mapCtx ctx) = uninitVar ctx := rfl
 

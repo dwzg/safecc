@@ -270,6 +270,17 @@ theorem fwd_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
         (fwd_bind (fwd_access a s) fun _ => (blind_bind (blind_write _ _) fun _ =>
           blind_events _).fwd)
 
+theorem fwd_volatileRead (t : CType) (a : Nat) : Fwd (Raw.volatileRead ctx t a) := by
+  unfold Raw.volatileRead; split
+  · exact fwd_volatileLoad ctx _ a
+  · exact (blind_stuck _).fwd
+
+theorem fwd_volatileWrite (t : CType) (a : Nat) (v : Raw.Val) :
+    Fwd (Raw.volatileWrite ctx t a v) := by
+  unfold Raw.volatileWrite; split
+  · exact fwd_volatileStore ctx _ a v
+  · exact (blind_stuck _).fwd
+
 theorem blind_lookupVar (env : Raw.Env) (x : Ident) : Blind (Raw.lookupVar ctx env x) := by
   unfold Raw.lookupVar
   split
@@ -315,12 +326,12 @@ theorem fwd_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) : Fwd (Raw.Op.eval ctx 
   | vload d k a =>
     simp only [Raw.Op.eval]
     split
-    · exact fwd_bind (fwd_volatileLoad ctx k _) fun _ => (blind_pure _).fwd
+    · exact fwd_bind (fwd_volatileRead ctx k _) fun _ => (blind_pure _).fwd
     · exact (blind_stuck _).fwd
   | vstore k a b =>
     simp only [Raw.Op.eval]
     split
-    · exact fwd_bind (fwd_volatileStore ctx k _ _) fun _ => (blind_pure _).fwd
+    · exact fwd_bind (fwd_volatileWrite ctx k _ _) fun _ => (blind_pure _).fwd
     · exact (blind_stuck _).fwd
   | call => exact (blind_stuck _).fwd
 
@@ -330,7 +341,8 @@ theorem eval_ctx {B' : Type} (ctx' : Ctx B') (h1 : ctx'.platform = ctx.platform)
     (h5 : ctx'.funPtrs = ctx.funPtrs) (env : Raw.Env) (r : Raw.Regs) (o : Op) :
     Raw.Op.eval ctx' env r o = Raw.Op.eval ctx env r o := by
   have hx : Raw.xlen ctx' = Raw.xlen ctx := by simp [Raw.xlen, h2]
-  cases o <;> simp only [Raw.Op.eval, hx, Raw.loadVal, Raw.storeVal, Raw.volatileLoad,
+  cases o <;> simp only [Raw.Op.eval, hx, Raw.loadVal, Raw.storeVal, Raw.volatileRead, Raw.volatileWrite,
+    Raw.volatileLoad,
     Raw.volatileStore, Raw.lookupVar, Raw.funcVal, Raw.sizeAt, h1, h2, h3, h4, h5]
 
 end Actions

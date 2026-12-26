@@ -1017,6 +1017,103 @@ theorem volatileStore_rel (hc : CtxR used gs ctx ctx') {k : IntKind} (hk : wide 
       obtain ⟨f1, k3, k4⟩ := PostM.trans hx1 (emit_R hr1 (.vwrite p.addr s x))
       exact ⟨f1, g3.at k4, k3, k4⟩
 
+/-- A volatile read of a pointer: a load and its event. -/
+theorem volatilePtrLoad_eq {c : Ctx Stmt} (hd : c.dm = .ilp32) (q0 : Quals) (t : CType) (p : Pointer) :
+    volatilePtrLoad c (.pointer q0 t) p = (do
+      let v ← loadVal c (.pointer q0 t) p
+      let r ← asPtr v
+      emit (.vread p.addr 4 r.addr)
+      return .ptr r) := by
+  unfold volatilePtrLoad
+  funext m
+  simp only [sizeAlignOf, sizeAlign, hd, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure]
+  rfl
+
+theorem volatilePtrStore_eq {c : Ctx Stmt} (hd : c.dm = .ilp32) (q0 : Quals) (t : CType) (p r : Pointer) :
+    volatilePtrStore c (.pointer q0 t) p (.ptr r) = (do
+      storeVal c (.pointer q0 t) p (.ptr r)
+      emit (.vwrite p.addr 4 r.addr)
+      return .ptr r) := by
+  unfold volatilePtrStore
+  funext m
+  simp only [sizeAlignOf, sizeAlign, hd, bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, asPtr]
+  rfl
+
+/-- A volatile read of a type that is not a wide integer (§6.7.3p7). -/
+theorem volatileRead_rel (hc : CtxR used gs ctx ctx') {t : CType} (hk : wideT .ilp32 t = false)
+    (ht : tyOk t = true)
+    {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q)
+    (hf : Fresh ctx p q) {r : Value} (h : volatileRead ctx t p m = .ok (r, m1)) :
+    KT t r ∧ Does L (volatileRead ctx' (ty .ilp32 t) q) m' (PV f m m1 r) := by
+  cases t with
+  | int k =>
+    have hk' : wide .ilp32 k = false := hk
+    rw [show ty .ilp32 (.int k) = .int k by rw [ty_int, hk']; rfl]
+    exact volatileLoad_rel hc hk' hr hq hf h
+  | pointer q0 t =>
+    have h : volatilePtrLoad ctx (.pointer q0 t) p m = .ok (r, m1) := h
+    rw [volatilePtrLoad_eq hc.dm] at h
+    obtain ⟨v, m2, h1, h2⟩ := bind_ok h
+    obtain ⟨r0, m3, h3, h4⟩ := bind_ok h2
+    obtain ⟨u, m4, h5, h6⟩ := bind_ok h4
+    obtain ⟨rfl, rfl⟩ := pure_ok h6
+    cases h5
+    obtain ⟨rfl, g1, -, g5⟩ := loadVal_rel (L := L) hc ht hr hq h1
+    obtain ⟨rfl, rfl⟩ := asPtr_ok h3
+    refine ⟨fun _ e => (by cases e), ?_⟩
+    have e : ty .ilp32 (.pointer q0 t) = .pointer q0 (ty .ilp32 t) := by rw [ty]
+    rw [e] at g5 ⊢
+    show Does L (volatilePtrLoad ctx' (.pointer q0 (ty .ilp32 t)) q) m' _
+    rw [volatilePtrLoad_eq hc.tc.dm]
+    refine g5.bind ?_
+    rintro w m' ⟨rfl, hv⟩
+    obtain ⟨q', rfl, hq'⟩ := id hv
+    refine .ok (a := .ptr q') (m' := { m' with events := .vread q.addr 4 q'.addr :: m'.events }) rfl ?_
+    rw [hq.addr, hq'.addr]
+    obtain ⟨f1, k1, k2⟩ := emit_R hr (.vread p.addr 4 r0.addr)
+    exact ⟨f1, hv.at k2, k1, k2⟩
+  | _ => cases h
+
+/-- A volatile write of a type that is not a wide integer (§6.7.3p7). -/
+theorem volatileWrite_rel (hc : CtxR used gs ctx ctx') {t : CType} (hk : wideT .ilp32 t = false)
+    (ht : tyOk t = true)
+    {f : AllocId → AllocId} {m m' m1 : Mem} (hr : RR f m m') {p q : Pointer} (hq : PtrR f m.allocs.length p q)
+    (hf : Fresh ctx p q) {v w r : Value} (hv : VR f m.allocs.length v w) (hs : Fit t v)
+    (h : volatileWrite ctx t p v m = .ok (r, m1)) :
+    KT t r ∧ Does L (volatileWrite ctx' (ty .ilp32 t) q w) m' (PV f m m1 r) := by
+  cases t with
+  | int k =>
+    have hk' : wide .ilp32 k = false := hk
+    rw [show ty .ilp32 (.int k) = .int k by rw [ty_int, hk']; rfl]
+    exact volatileStore_rel hc hk' hr hq hf hv hs h
+  | pointer q0 t =>
+    have h : volatilePtrStore ctx (.pointer q0 t) p v m = .ok (r, m1) := h
+    have hp : ∃ r0, v = .ptr r0 := by
+      unfold volatilePtrStore at h
+      obtain ⟨_, m2, -, h⟩ := bind_ok h
+      obtain ⟨r0, m3, h3, -⟩ := bind_ok h
+      exact ⟨r0, (asPtr_ok h3).1⟩
+    obtain ⟨r0, rfl⟩ := hp
+    obtain ⟨q', rfl, hq'⟩ := id hv
+    rw [volatilePtrStore_eq hc.dm] at h
+    obtain ⟨u, m2, h1, h2⟩ := bind_ok h
+    obtain ⟨u', m3, h3, h4⟩ := bind_ok h2
+    obtain ⟨rfl, rfl⟩ := pure_ok h4
+    cases h3
+    refine ⟨fun _ e => (by cases e), ?_⟩
+    obtain ⟨g1, -⟩ := storeVal_rel (L := L) hc ht hr hq hv (fun _ _ _ e _ => by cases e) h1
+    have e : ty .ilp32 (.pointer q0 t) = .pointer q0 (ty .ilp32 t) := by rw [ty]
+    rw [e] at g1 ⊢
+    show Does L (volatilePtrStore ctx' (.pointer q0 (ty .ilp32 t)) q (.ptr q')) m' _
+    rw [volatilePtrStore_eq hc.tc.dm]
+    refine g1.bind ?_
+    rintro _ m2' ⟨hr1, hx1⟩
+    refine .ok (a := .ptr q') (m' := { m2' with events := .vwrite q.addr 4 q'.addr :: m2'.events }) rfl ?_
+    rw [hq.addr, hq'.addr]
+    obtain ⟨f1, k3, k4⟩ := PostM.trans hx1 (emit_R hr1 (.vwrite p.addr 4 r0.addr))
+    exact ⟨f1, hv.at k4, k3, k4⟩
+  | _ => cases h
+
 /-! ## Compound assignment and `switch` at narrow kinds -/
 
 theorem opLeft_range {ck : IntKind} {v : Value} {o : Int} (h : opLeft? .ilp32 ck v = some o) :

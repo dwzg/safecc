@@ -56,7 +56,7 @@ inductive Mode where
 also end without a value, §6.9.1p12.) -/
 def kindOf : Expr → Option IntKind
   | .intConst k _ | .load (.int k) _ | .unop _ k _ | .cast _ (.int k) _ | .binop _ k _ _
-  | .assign (.int k) _ _ | .assignOp k _ _ _ _ _ | .vload k _
+  | .assign (.int k) _ _ | .assignOp k _ _ _ _ _ | .vload (.int k) _
   | .call (.function (.int k) _ _) _ _ => some k
   | .lnot _ | .cmp .. | .ptrCmp .. | .logAnd .. | .logOr .. => some .int
   | .cond _ a b =>
@@ -338,8 +338,8 @@ inductive Rel : Mode → Expr → Expr → Prop where
       Rel (.dl j) a b → Rel .rv c d → Rel .rv (.assignOp lk o ck p a c) (.assignOp lk o ck p b d)
   | ptrAssignAdd {t : CType} {p : Bool} {a b c d : Expr} {j : Nat} : Rel (.dl j) a b → Rel .ix c d →
       Rel .rv (.ptrAssignAdd t p a c) (.ptrAssignAdd t p b d)
-  | vload {k : IntKind} {a b : Expr} : Rel .lv a b → Rel .rv (.vload k a) (.vload k b)
-  | vstore {k : IntKind} {a b c d : Expr} : Rel .lv a b → Rel .rv c d →
+  | vload {k : CType} {a b : Expr} : Rel .lv a b → Rel .rv (.vload k a) (.vload k b)
+  | vstore {k : CType} {a b c d : Expr} : Rel .lv a b → Rel .rv c d →
       Rel .rv (.vstore k a c) (.vstore k b d)
   | call {t : CType} {f g : Expr} {as bs : List Expr} : Rel .rv f g → as.length = bs.length →
       (∀ p ∈ as.zip bs, Rel .rv p.1 p.2) → Rel .rv (.call t f as) (.call t g bs)

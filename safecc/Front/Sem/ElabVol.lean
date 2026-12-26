@@ -252,10 +252,10 @@ object (§6.5.16.1p2, §6.7.3p7), of a value converted to its type. -/
 theorem QR.vstore (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Expr}
     {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
     (h2 : QR dm ctx env ce2 (.int k) r2) :
-    QR dm ctx env (.vstore k ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 (vasgn dm k)) := by
+    QR dm ctx env (.vstore (.int k) ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 (vasgn dm k)) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m2 m3 hm2 hfv hr => ?_
   obtain ⟨rfl, h3, m1, e, hw, rfl⟩ := volatileStore_ok (ctx := ctx) hs hc hfv hr
-  refine ⟨?_, hfv, by simp only [act, h3]⟩
+  refine ⟨?_, hfv, by simp only [act, volatileWrite, h3]⟩
   refine Small.emit ?_ _
   cases w with
   | int x => exact hm2.store hw
@@ -294,7 +294,7 @@ theorem noF_of {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {v : S
 lvalue `l` for the store, and again for the read of the object, then `r`,
 the right operand. -/
 def volStore (dm : DataModel) (aop : DataModel.ArithOp) (lk kr : IntKind) (l : Expr) (r : EV) : EV :=
-  { e := .vstore lk l (toKind lk (bfOpEV dm aop { e := .vload lk l, t := .int lk } r lk kr)), t := .int lk }
+  { e := .vstore (.int lk) l (toKind lk (bfOpEV dm aop { e := .vload (.int lk) l, t := .int lk } r lk kr)), t := .int lk }
 
 /-- What `volStore` does, as a function of the memory. -/
 def volStoreF (dm : DataModel) (σ : PEnv) (aop : DataModel.ArithOp) (lk kr : IntKind)
@@ -697,7 +697,7 @@ theorem volatilePlace_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Ari
 (§6.5.16.1p2, §6.7.3p7). -/
 theorem assignEV_vol {l : EV} {x : Expr} {k : IntKind} {v : EV} {s s' : Elab.St} (tl : l.t = .int k)
     (hb : l.bits = none) (hv : l.volatile = true) {bway : LvWay} {pn : String} (he : assignEV l x bway pn s = .ok (v, s')) :
-    v = { e := .vstore k l.e x, t := .int k } ∧ s' = s := by
+    v = { e := .vstore (.int k) l.e x, t := .int k } ∧ s' = s := by
   unfold assignEV at he
   simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure,
     StateT.pure, Except.pure, Except.bind, Except.ok.injEq, Prod.mk.injEq] at he

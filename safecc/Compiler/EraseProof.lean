@@ -81,11 +81,13 @@ def Bot : Abi.State → Prop
   | .ret _ (b :: s) => lastRet b s = .int .int
 
 /-- What the proof needs of the context: the width of registers, a data
-model in which every integer kind has a positive width, and the addresses
+model in which every integer kind has a positive width and `unsigned long` that of a
+register, and the addresses
 of objects and functions below `2^X`. -/
 structure CtxOK (ctx : Ctx Sel.Graph) : Prop where
   xlen : Sel.xlen ctx = X
   widths : ∀ k, 0 < ctx.dm.width k
+  ulong : ctx.dm.width .ulong = X
   globals : AddrsOK X ctx.globals
   funPtrs : AddrsOK X ctx.funPtrs
 
@@ -229,7 +231,7 @@ theorem step_op {a : Abi.Activation} {regs : Sel.Regs} {R : Raw.Regs}
           { fd := a.fd, params := a.params, pc := s, env := eraseEnv a.env,
             scopes := eraseScopes a.scopes, slots := (Raw.setDest R slots o.dest V).2 }
           (Raw.setDest R slots o.dest V).1 STK)) := by
-  refine Sim.bind (eval_sim ctx hc.xlen hc.widths hc.globals hc.funPtrs heo
+  refine Sim.bind (eval_sim ctx hc.xlen hc.widths hc.ulong hc.globals hc.funPtrs heo
     (view_rel hr hsl) o) fun v V hv => ?_
   obtain ⟨h1, h2⟩ := setDest_rel hr hsl o.dest hv
   exact Sim.pure ⟨.run ⟨rfl, rfl, rfl, rfl, rfl, h2, heo, hso⟩ h1 hs,
@@ -473,7 +475,7 @@ theorem start_erase {t : safecc.Target} {prog : Sel.Program} {pf : Platform}
     cases h
     have hsb := SelStart.startup_sb hsu
     obtain ⟨hsi, hlive⟩ := startup_si hsu
-    refine ⟨⟨hd.ptr, hd.widths, fun e he => hsb.addrs e (List.mem_append_left _ he),
+    refine ⟨⟨hd.ptr, hd.widths, hd.ulong, fun e he => hsb.addrs e (List.mem_append_left _ he),
       fun e he => hsb.addrs e (List.mem_append_right _ he)⟩,
       ⟨hsi.wf, hsi.sep, hsb.bounded, hsb.limit, hsi.devices,
         funsOK_of_live hsi.sep fun i hi => hlive i ?_⟩,

@@ -124,10 +124,10 @@ theorem commQ_eval (ctx : Ctx Stmt) (env : Env) (tmp : Temps) (i : Instr)
     exact commQ_mono (commQ_ptrAssignAddVal ctx elem post hp o _) (fun _ h => h.1) fun _ _ h => h
   | vload d k a =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
-    exact commQ_outside fun hp => commQ_volatileLoad ctx k hp
+    exact commQ_outside fun hp => commQ_volatileRead ctx k hp
   | vstore d k a b =>
     refine commQ_bind (asPtr_keep (ht a (by simp [Instr.temps])) hF) fun p => ?_
-    exact commQ_outside fun hp => commQ_mono (commQ_volatileStore ctx k hp _)
+    exact commQ_outside fun hp => commQ_mono (commQ_volatileWrite ctx k hp _)
       (fun m h => ht b (by simp [Instr.temps]) m h.2) fun _ _ h => h
   | copy d a => exact commQ_pure fun m _ h => ht a (by simp [Instr.temps]) m h
   | norm d t a =>

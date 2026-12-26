@@ -50,6 +50,13 @@ theorem volatileStore_word {k : safecc.C.IntKind} {a : Nat} {v : Raw.Val} {M M1 
   | agg bs => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
   | undef => obtain ⟨_, _, h3, -⟩ := rbind_ok h2; cases h3
 
+theorem volatileWrite_word {t : CType} {a : Nat} {v : Raw.Val} {M M1 : Raw.Mem}
+    {u : Unit} (h : Raw.volatileWrite ctx t a v M = .ok (u, M1)) : v.isWord = true := by
+  unfold Raw.volatileWrite at h
+  cases hk : Raw.volKind t with
+  | some k => rw [hk] at h; exact volatileStore_word ctx h
+  | none => rw [hk] at h; cases h
+
 /-- An operation other than a move, a call and a store of a struct value
 does the same where the target agrees on the operands that hold words in
 the source: it reads no other. -/
@@ -136,7 +143,7 @@ theorem eval_regs (env : Raw.Env) {o : Op} {r rT : Raw.Regs} {M M1 : Raw.Mem}
     · rw [hr a (by simp [Allocate.Op.uses]) hw]
       simp only [hw, ↓reduceIte] at h ⊢
       obtain ⟨u, M2, h1, -⟩ := rbind_ok h
-      rw [hr b (by simp [Allocate.Op.uses]) (volatileStore_word ctx h1)]
+      rw [hr b (by simp [Allocate.Op.uses]) (volatileWrite_word ctx h1)]
       exact h
     · simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
       cases h
@@ -199,12 +206,18 @@ theorem eval_word (env : Raw.Env) {o : Op} {r : Raw.Regs} {M M1 : Raw.Mem} {v : 
     case isFalse => cases h
     obtain ⟨w, M2, -, h2⟩ := rbind_ok h
     cases h2
-  | vload =>
+  | vload d t a =>
     simp only [Raw.Op.eval] at h
     split at h
     case isFalse => cases h
     obtain ⟨w, M2, h1, h2⟩ := rbind_ok h
     cases h2
+    unfold Raw.volatileRead at h1
+    cases hk : Raw.volKind t with
+    | none => rw [hk] at h1; cases h1
+    | some k =>
+    rw [hk] at h1
+    dsimp only at h1
     unfold Raw.volatileLoad at h1
     obtain ⟨p, M3, -, h3⟩ := rbind_ok h1
     dsimp only at h3

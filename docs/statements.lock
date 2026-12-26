@@ -5362,7 +5362,7 @@ kind: def
 universes: []
 axioms: propext
 type-digest: ae4570a7d56b7f3370422c40e9d7c79686e0880b4b01ddbc276a40f9500b7791
-body-digest: b075bab48f31fa3ccb594c04434a87b4c0acebbc6b02e17c7a9e486310d0b7ca
+body-digest: 82af869120a87a0db8628e8e16c1bbbad624ccb2689ee80d27b15271d7255de7
 body-aux: safecc.Front.Wide.narrowExpr._f, safecc.Front.Wide.narrowExpr.match_1
 type:
     safecc.C.DataModel → safecc.C.Expr → Bool
@@ -5558,7 +5558,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: ae4570a7d56b7f3370422c40e9d7c79686e0880b4b01ddbc276a40f9500b7791
-body-digest: 98bc4366c9f116b9cc7163434ad746c4bd03987f14068a9876a20917a8018f1a
+body-digest: ea53b7307e402a9c839f3c2879871ac381374753f6be065594e3f0fee4dd6391
 body-aux: safecc.Front.Wide.okE._f, safecc.Front.Wide.okE._sparseCasesOn_1, safecc.Front.Wide.okE.match_1, safecc.Front.Wide.okE.match_4
 type:
     safecc.C.DataModel → safecc.C.Expr → Bool

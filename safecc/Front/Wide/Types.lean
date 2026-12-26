@@ -29,6 +29,11 @@ variable (dm : DataModel)
 /-- Whether integers of kind `k` do not fit a register of 32 bits. -/
 def wide (k : IntKind) : Bool := dm.width k > 32
 
+/-- Whether a type is a wide integer type. -/
+def wideT : CType → Bool
+  | .int k => wide dm k
+  | _ => false
+
 mutual
 /-- A type, with the structure for every wide integer type in it. -/
 def ty : CType → CType
@@ -53,7 +58,7 @@ def kindOf : Expr → Option IntKind
   | .assign (.int k) _ _ => some k
   | .ptrDiff .. => some .long
   | .assignOp lk .. => some lk
-  | .vload k _ | .vstore k _ _ => some k
+  | .vload (.int k) _ | .vstore (.int k) _ _ => some k
   | .comma _ e2 => kindOf e2
   | .call (.function (.int k) _ _) _ _ => some k
   | _ => none
@@ -118,11 +123,12 @@ def narrowExpr (dm : DataModel) : Expr → Bool
   | .nullPtr t => narrowTy dm t
   | .var _ | .funcAddr _ => true
   | .deref e | .member e _ _ _ | .addrOf e | .decay e | .lnot e => narrowExpr dm e
-  | .load t e => narrowTy dm t && narrowExpr dm e
-  | .unop _ k e | .vload k e => !wide dm k && narrowExpr dm e
-  | .binop _ k a b | .cmp _ k a b | .vstore k a b => !wide dm k && narrowExpr dm a && narrowExpr dm b
+  | .load t e | .vload t e => narrowTy dm t && narrowExpr dm e
+  | .unop _ k e => !wide dm k && narrowExpr dm e
+  | .binop _ k a b | .cmp _ k a b => !wide dm k && narrowExpr dm a && narrowExpr dm b
   | .ptrCmp _ a b | .logAnd a b | .logOr a b | .comma a b => narrowExpr dm a && narrowExpr dm b
-  | .ptrAdd t a b | .ptrDiff t a b | .assign t a b | .ptrAssignAdd t _ a b =>
+  | .ptrAdd t a b | .ptrDiff t a b | .assign t a b | .ptrAssignAdd t _ a b
+  | .vstore t a b =>
     narrowTy dm t && narrowExpr dm a && narrowExpr dm b
   | .cast s d e => narrowTy dm s && narrowTy dm d && narrowExpr dm e
   | .cond c a b => narrowExpr dm c && narrowExpr dm a && narrowExpr dm b

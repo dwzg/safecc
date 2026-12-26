@@ -35,10 +35,10 @@ def hello : Program := { funs := [
   mainFn [("n", tInt)] (seqs [
     set "n" (i 0),
     -- while ((STATUS & 1) == 0) n++;
-    .while (eq (.binop .band .int (.cast (.int .uchar) tInt (.vload .uchar (reg 5))) (i 1)) (i 0))
+    .while (eq (.binop .band .int (.cast (.int .uchar) tInt (.vload (.int .uchar) (reg 5))) (i 1)) (i 0))
       (.expr (incr "n")),
-    .expr (.vstore .uchar (reg 0) (.cast tInt (.int .uchar) (i 72))),
-    .expr (.vstore .uchar (reg 0) (.cast tInt (.int .uchar) (i 105))),
+    .expr (.vstore (.int .uchar) (reg 0) (.cast tInt (.int .uchar) (i 72))),
+    .expr (.vstore (.int .uchar) (reg 0) (.cast tInt (.int .uchar) (i 105))),
     ret (rd "n")])] }
 
 def expectedTrace : List Event :=
@@ -120,7 +120,7 @@ def uartRegs : Platform :=
 #guard traceIs (Machine.runTrace Target.rv64 hello uartRegs 10000) 3 expectedTrace
 
 def otherOffset : Program := { funs := [
-  mainFn [] (ret (.cast (.int .uchar) tInt (.vload .uchar (reg 1))))] }
+  mainFn [] (ret (.cast (.int .uchar) tInt (.vload (.int .uchar) (reg 1))))] }
 
 #guard match runProgram Target.rv64 otherOffset 1000 uart with
   | .ok 0 => true

@@ -2249,7 +2249,9 @@ theorem sound_rv (hQ : QuietOK ctx funs G outs) (hdev : DevOK ctx dev) (hpos : �
         · cases hc
       · cases hc
     · cases hc
-  | vload k lv =>
+  | vload t lv =>
+    cases t with
+    | int k =>
     simp only [chkRv] at hc
     split at hc
     · rename_i a ha
@@ -2264,7 +2266,10 @@ theorem sound_rv (hQ : QuietOK ctx funs G outs) (hdev : DevOK ctx dev) (hpos : �
         exact OkM.act (OkA.of_eq hx ⟨.mk_int k x, hg.events _, Frame.events _ _ _ _⟩)
       · cases hc
     · cases hc
-  | vstore k lv rhs =>
+    | _ => simp only [chkRv] at hc; cases hc
+  | vstore t lv rhs =>
+    cases t with
+    | int k =>
     simp only [chkRv] at hc
     split at hc
     · rename_i a ha
@@ -2284,6 +2289,7 @@ theorem sound_rv (hQ : QuietOK ctx funs G outs) (hdev : DevOK ctx dev) (hpos : �
           ⟨.mk_int _ _, hg1.events _, hf1.trans (Frame.events _ _ _ _)⟩)
       · cases hc
     · cases hc
+    | _ => simp only [chkRv] at hc; cases hc
   | ptrCmp op e1 e2 =>
     simp only [chkRv] at hc
     split at hc

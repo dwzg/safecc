@@ -1088,6 +1088,42 @@ theorem commQ_volatileStore (k : safecc.C.IntKind) {p : Pointer} (hp : Outside R
       (commQ_mono (commQ_storeVal ctx _ hp _) hg fun _ _ h => h) (stable_VG v)) (fun _ h => h)
       fun _ _ h => h.2) hjp
 
+theorem commQ_asPtr' (v : Value) :
+    CommQ R (fun m => VG R m v) (fun q m => VG R m (.ptr q)) (safecc.C.Interp.asPtr v) := by
+  unfold safecc.C.Interp.asPtr
+  split
+  · exact commQ_pure fun _ _ h => h
+  · exact commQ_throw _
+  · exact commQ_throw _
+
+theorem commQ_volatileRead (t : CType) {p : Pointer} (hp : Outside R p) :
+    CommQ R P (fun w m => VG R m w) (volatileRead ctx t p) := by
+  unfold volatileRead
+  split
+  · exact commQ_volatileLoad ctx _ hp
+  · unfold volatilePtrLoad
+    refine commQ_bind (comm_sizeAlignOf ctx _) fun sa => ?_
+    obtain ⟨s, a⟩ := sa
+    refine commQ_bind (commQ_loadVal ctx _ hp) fun v => ?_
+    refine commQ_bind (commQ_asPtr' v) fun q => ?_
+    exact commQ_bind (commQ_frame' (commQ_emit _) (stable_VG (.ptr q))) fun _ =>
+      commQ_pure fun _ _ h => h.2
+  · exact commQ_throw _
+
+theorem commQ_volatileWrite (t : CType) {p : Pointer} (hp : Outside R p) (v : Value) :
+    CommQ R (fun m => VG R m v) (fun w m => VG R m w) (volatileWrite ctx t p v) := by
+  unfold volatileWrite
+  split
+  · exact commQ_volatileStore ctx _ hp v
+  · unfold volatilePtrStore
+    refine commQ_bind (commQ_frame' (comm_sizeAlignOf ctx _) (stable_VG v)) fun sa => ?_
+    obtain ⟨s, a⟩ := sa
+    refine commQ_bind (commQ_mono (commQ_asPtr' v) (fun _ h => h.2) fun _ _ h => h) fun q => ?_
+    refine commQ_bind (commQ_frame' (commQ_storeVal ctx _ hp _) (stable_VG (.ptr q))) fun _ => ?_
+    exact commQ_bind (commQ_mono (commQ_frame' (commQ_emit _) (stable_VG (.ptr q)))
+      (fun _ h => h.2) fun _ _ h => h) fun _ => commQ_pure fun _ _ h => h.2
+  · exact commQ_throw _
+
 theorem ok_frames {m : Mem} (h : Ok R m) (n : Nat) : Ok R { m with frames := n } :=
   ⟨h.bounded, h.bytes, h.exposed⟩
 

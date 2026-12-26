@@ -980,9 +980,9 @@ theorem RG.of_regs {R : Raw.Regs} {s s' : State} (h : RG t ctx top R s) (e : s'.
     rw [e]; exact this, h.bnd, h.gp, h.sp⟩
 
 theorem instrOk_vld {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {d u : Nat}
-    {k : IntKind} {nx : Nat}
-    (h : Emit.instrOk X dm B S en (.op (.vload d k u) nx) = true) :
-    (Emit.vldOp X dm k).isSome = true := by
+    {ty : CType} {nx : Nat}
+    (h : Emit.instrOk X dm B S en (.op (.vload d ty u) nx) = true) :
+    (Emit.vldOp X dm ty).isSome = true := by
   unfold Emit.instrOk at h
   simp only [Bool.and_eq_true] at h
   exact h.2.2
@@ -1008,8 +1008,8 @@ theorem vread_val {dm : DataModel} {k : IntKind} {n : Nat} (hn : n < 2 ^ (8 * dm
 same input and records the same event; from an object, the same bytes. -/
 theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
-    (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d u : Nat} {k : IntKind}
-    {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vload d k u) nx))
+    (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {d u : Nat} {ty : CType}
+    {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vload d ty u) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
     Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
@@ -1022,11 +1022,16 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   obtain ⟨hu32, huo⟩ := instrOk_uses hok (u := u) (by simp [Allocate.Op.uses])
   have hdt : d ≠ Stk.tp := instrOk_dest_tp hok rfl fun _ _ e => by cases e
   obtain ⟨hd32, hdo, hdg⟩ := instrOk_dest hok rfl hdt
-  obtain ⟨o, ho⟩ := Option.isSome_iff_exists.1 (instrOk_vld hok)
+  obtain ⟨o, ho'⟩ := Option.isSome_iff_exists.1 (instrOk_vld hok)
+  -- a pointer is read as the number of its address
+  obtain ⟨k, hk0, ho⟩ : ∃ k, Raw.volKind ty = some k ∧
+      Emit.ldOp t.xlen t.dataModel (.int k) = some o := Option.bind_eq_some_iff.1 ho'
   simp only [Raw.Op.eval, view_low hu32] at hv
   split at hv
   case isFalse => cases hv
   obtain ⟨w, M1, h1, h2⟩ := rbind_ok hv
+  rw [show Raw.volatileRead ctx ty = Raw.volatileLoad ctx k by
+    funext a; simp only [Raw.volatileRead, hk0]] at h1
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
   simp only [Sel.Op.dest, setDest_low hd32]
   rw [hX] at h1
@@ -1040,9 +1045,9 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   have hal := mod_of hpos hal
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx c) (W := wb t) (ret := a.fd.ret)
     (fr := far t ctx c a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
-    (o := .vload d k u) (nx := nx) trivial (fun _ _ _ e => by cases e)
-  rw [show Emit.trOp t.xlen (Emit.envOf t ctx c) (.vload d k u) = [.load o (reg d) (reg u) 0] by
-      simp only [Emit.trOp]; rw [show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho]] at he
+    (o := .vload d ty u) (nx := nx) trivial (fun _ _ _ e => by cases e)
+  rw [show Emit.trOp t.xlen (Emit.envOf t ctx c) (.vload d ty u) = [.load o (reg d) (reg u) 0] by
+      simp only [Emit.trOp]; rw [show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho']] at he
   have haddr : trunc (cfgOf t ctx c V).xlen ((s.get (reg u) : Int) + 0) = A := by
     rw [hAs, Int.add_zero]; exact trunc_nat (by rw [← hA]; exact bits_lt _ _)
   -- the load is from a device or from an object
@@ -1109,9 +1114,9 @@ theorem sim_vload (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ct
   · intro y _; rw [St.set_mem, hm2]
 
 theorem instrOk_vst {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {u b : Nat}
-    {k : IntKind} {nx : Nat}
-    (h : Emit.instrOk X dm B S en (.op (.vstore k u b) nx) = true) :
-    (Emit.stOp X dm (.int k)).isSome = true := by
+    {ty : CType} {nx : Nat}
+    (h : Emit.instrOk X dm B S en (.op (.vstore ty u b) nx) = true) :
+    (Emit.vstOp X dm ty).isSome = true := by
   unfold Emit.instrOk at h
   simp only [Bool.and_eq_true] at h
   exact h.2.2
@@ -1120,8 +1125,8 @@ theorem instrOk_vst {X : Nat} {dm : DataModel} {B : Nat} {S : Int} {en : Bool} {
 event; to an object, it writes the same bytes. -/
 theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t ctx c V B FB top)
     {a : Activation} {R : Raw.Regs} {stk : List Activation} {M : Raw.Mem} {s : State}
-    (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {u b : Nat} {k : IntKind}
-    {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vstore k u b) nx))
+    (hrel : Rel t ctx c B FB top S0 (.run a R stk, M) s) {u b : Nat} {ty : CType}
+    {nx : Nat} (hc : a.fd.body.code[a.pc]? = some (.op (.vstore ty u b) nx))
     {st' : Stk.State} {M' : Raw.Mem} (h : Stk.step ctx (.run a R stk) M = .ok (st', M')) :
     Follows t ctx c V B FB top S0 (.run a R stk, M) (st', M') s := by
   obtain ⟨v, hv, rfl⟩ := FrameProof.step_op_inv hc trivial h
@@ -1133,11 +1138,18 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   have hX := H.xlen
   obtain ⟨hu32, huo⟩ := instrOk_uses hok (u := u) (by simp [Allocate.Op.uses])
   obtain ⟨hb32, hbo⟩ := instrOk_uses hok (u := b) (by simp [Allocate.Op.uses])
-  obtain ⟨o, ho⟩ := Option.isSome_iff_exists.1 (instrOk_vst hok)
+  obtain ⟨o, ho'⟩ := Option.isSome_iff_exists.1 (instrOk_vst hok)
+  -- a pointer is written as the number of its address
+  obtain ⟨k, hk0, ho⟩ : ∃ k, Raw.volKind ty = some k ∧
+      Emit.stOp t.xlen t.dataModel (.int k) = some o := Option.bind_eq_some_iff.1 ho'
+  have hbt : (ty = .int .bool) ↔ (k = .bool) := by
+    cases ty <;> simp only [Raw.volKind] at hk0 <;> cases hk0 <;> simp
   simp only [Raw.Op.eval, view_low hu32, view_low hb32] at hv
   split at hv
   case isFalse => cases hv
   obtain ⟨w, M1, h1, h2⟩ := rbind_ok hv
+  rw [show Raw.volatileWrite ctx ty = Raw.volatileStore ctx k by
+    funext a v; simp only [Raw.volatileWrite, hk0]] at h1
   obtain ⟨rfl, rfl⟩ := rpure_ok h2
   simp only [Sel.Op.dest, Raw.setDest]
   rw [hX] at h1
@@ -1152,17 +1164,18 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
   have hget : s.get (reg b) = n := hrg.word hb32 hbo hn
   -- the conversion, and the register the machine stores
   have key : ∃ (pre : List Instr) (src : Reg) (y val : Nat),
-      Emit.trOp t.xlen (Emit.envOf t ctx c) (.vstore k u b) = pre ++ [.store o (reg u) src 0] ∧
+      Emit.trOp t.xlen (Emit.envOf t ctx c) (.vstore ty u b) = pre ++ [.store o (reg u) src 0] ∧
       (∀ i ∈ pre, simple i = true) ∧ (∀ i ∈ pre, isMem i = false) ∧
       pre.foldl (sexec (cfgOf t ctx c V)) s = s.set Emit.t4 y ∧ (s.set Emit.t4 y).get src = val ∧
       t.dataModel.convert k (t.dataModel.convert k n) % (2 : Int) ^ (8 * o.bytes) =
         ((val % 2 ^ (8 * o.bytes) : Nat) : Int) := by
     by_cases hk : k = .bool
     · subst hk
+      obtain rfl := hbt.2 rfl
       refine ⟨[.op .sltu Emit.t4 Emit.zero (reg b)], Emit.t4, if 0 < n then 1 else 0,
         if 0 < n then 1 else 0, ?_, by simp [simple], by simp [isMem], ?_,
         St.get_set_same t4_ne_zero, ?_⟩
-      · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho, ↓reduceIte]
+      · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho', ↓reduceIte]
         rfl
       · simp only [List.foldl_cons, List.foldl_nil, sexec, Rv.ROp.eval]
         rw [show s.get Emit.zero = 0 from rfl, hget]
@@ -1171,15 +1184,15 @@ theorem sim_vstore (H : Hyp t ctx c) (ht : t ∈ safecc.Target.all) (L : Lay t c
         · subst h0; rfl
         · simp only [show (n : Int) ≠ 0 by omega, show 0 < n by omega, ↓reduceIte]; rfl
     · refine ⟨[], reg b, s.get Emit.t4, n, ?_, by simp, by simp, ?_, ?_, ?_⟩
-      · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho]
-        simp [hk]
+      · simp only [Emit.trOp, show (Emit.envOf t ctx c).dm = t.dataModel from rfl, ho']
+        simp [show ty ≠ .int .bool from fun h => hk (hbt.1 h)]
       · simp only [List.foldl_nil]; rw [set_get_self s t4_ne_zero]
       · rw [set_get_self s t4_ne_zero]; exact hget
       · rw [hb, convert_convert_mod hk]; push_cast; rfl
   obtain ⟨pre, src, y, val, htr, hpre, hpreS, hfold0, hval, hcv⟩ := key
   have he := trInstr_op (X := t.xlen) (E := Emit.envOf t ctx c) (W := wb t) (ret := a.fd.ret)
     (fr := far t ctx c a.fd) (ft := Emit.fallsTo (Emit.orderOf a.fd.body) a.pc)
-    (o := .vstore k u b) (nx := nx) trivial (fun _ _ _ e => by cases e)
+    (o := .vstore ty u b) (nx := nx) trivial (fun _ _ _ e => by cases e)
   rw [htr] at he
   have haddr : trunc (cfgOf t ctx c V).xlen (((s.set Emit.t4 y).get (reg u) : Int) + 0) = A := by
     rw [St.get_set_ne (reg_ne_t4 hu32 huo), hrg.regs u hu32 huo, hA, Int.add_zero]

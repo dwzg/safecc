@@ -260,6 +260,17 @@ theorem calm_volatileLoad (k : IntKind) (p : Pointer) : Calm (volatileLoad ctx k
   unfold volatileLoad; calm
 theorem calm_volatileStore (k : IntKind) (p : Pointer) (v : Value) :
     Calm (volatileStore ctx k p v) := by unfold volatileStore; calm
+theorem calm_volatileRead (t : CType) (p : Pointer) : Calm (volatileRead ctx t p) := by
+  unfold volatileRead; split
+  · exact calm_volatileLoad ctx _ _
+  · unfold volatilePtrLoad; calm
+  · calm
+theorem calm_volatileWrite (t : CType) (p : Pointer) (v : Value) :
+    Calm (volatileWrite ctx t p v) := by
+  unfold volatileWrite; split
+  · exact calm_volatileStore ctx _ _ _
+  · unfold volatilePtrStore; calm
+  · calm
 theorem calm_switchTarget (dm : DataModel) (body : Stmt) (v : Value) :
     Calm (switchTarget dm body v) := by unfold switchTarget; calm
 
@@ -1021,11 +1032,11 @@ theorem fine_rv {fuel : Nat} (ih : FineAll ctx funs top fuel) (k : Nat) (env : E
       (Fine.act (calm_loadPtr ctx elem p)).bind fun old => Fine.act (calm_ptrAssignAddVal ctx elem post p old v)
   | vload k' e =>
     simp only [needRv] at h
-    exact (ih.lv k env e r h).bind fun p => Fine.act (calm_volatileLoad ctx k' p)
+    exact (ih.lv k env e r h).bind fun p => Fine.act (calm_volatileRead ctx k' p)
   | vstore k' lhs rhs =>
     simp only [needRv, within_both] at h
     exact (ih.lv k env lhs r h.1).bind fun p => (ih.rv k env rhs r h.2).bind fun v =>
-      Fine.act (calm_volatileStore ctx k' p v)
+      Fine.act (calm_volatileWrite ctx k' p v)
   | comma e1 e2 =>
     simp only [needRv, within_both] at h
     exact (ih.rv k env e1 r h.1).bind fun _ => ih.rv k env e2 r h.2

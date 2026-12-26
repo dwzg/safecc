@@ -376,7 +376,7 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
 (`autoStores`): an access, if it is volatile, of integer type (§6.7.3p7). -/
 def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
   match t, vol with
-  | .int k, true => .vstore k (.var core) val
+  | .int k, true => .vstore (.int k) (.var core) val
   | t, _ => .assign t (.var core) val
 
 @[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :

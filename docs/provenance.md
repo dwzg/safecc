@@ -629,7 +629,8 @@ padding member for a member), §6.7.2.1p3 and p18 (flexible array
 members, with the layout of the System V ABI: the member at the offset
 after the others, aligned as its elements), §6.7.3p7 (volatile accesses
 of pointers, floating types and structures, which the standard leaves to
-the implementation; pointers keep their provenance as in TS 6010),
+the implementation; pointers keep their provenance as in TS 6010, and since 2026-12-26 are
+accessed once, by a form of the core language of their own type),
 §6.7.1 and §6.2.4p4 (`_Thread_local` with one thread), §6.7.6.2p1 and
 §6.7.6.3p7 (array declarators of parameters), §6.4.4.4p10 (character
 constants of several characters, with the values gcc and clang document

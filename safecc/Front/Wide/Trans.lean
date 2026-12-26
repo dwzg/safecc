@@ -221,15 +221,15 @@ def Gen.fn (g : Gen) : FunDef :=
     let obj : Expr := .deref (.load (.pointer {} S) (.var "p"))
     { name := g.name, ret := S, params := [("p", .pointer {} S)],
       body := .block [("r", S)]
-        (.seq (.expr (.assign U (word (.var "r") "lo") (.vload .uint (word obj "lo"))))
-          (.seq (.expr (.assign U (word (.var "r") "hi") (.vload .uint (word obj "hi"))))
+        (.seq (.expr (.assign U (word (.var "r") "lo") (.vload U (word obj "lo"))))
+          (.seq (.expr (.assign U (word (.var "r") "hi") (.vload U (word obj "hi"))))
             (.return (some (.load S (.var "r")))))) }
   | .vst =>
     let obj : Expr := .deref (.load (.pointer {} S) (.var "p"))
     { name := g.name, ret := S, params := [("p", .pointer {} S), ("v", S)],
       body :=
-        .seq (.expr (.vstore .uint (word obj "lo") (.load U (word (.var "v") "lo"))))
-          (.seq (.expr (.vstore .uint (word obj "hi") (.load U (word (.var "v") "hi"))))
+        .seq (.expr (.vstore U (word obj "lo") (.load U (word (.var "v") "lo"))))
+          (.seq (.expr (.vstore U (word obj "hi") (.load U (word (.var "v") "hi"))))
             (.return (some (.load S (.var "v"))))) }
 
 /-- A call of a function made for the program. -/
@@ -294,9 +294,11 @@ def expr : Expr → Expr
         (arithE dm op ck (castE dm (.int lk) (.int ck) (.load (ty dm (.int lk)) (expr l))) (expr r) r))
     else (Gen.upd lk op ck post (rkOf r ck)).call dm [.addrOf (expr l), expr r]
   | .ptrAssignAdd elem post l n => .ptrAssignAdd (ty dm elem) post (expr l) (narrowE dm n (expr n))
-  | .vload k e => if wide dm k then Gen.vld.call dm [.addrOf (expr e)] else .vload k (freshE (expr e))
-  | .vstore k l r =>
-    if wide dm k then Gen.vst.call dm [.addrOf (expr l), expr r] else .vstore k (freshE (expr l)) (expr r)
+  | .vload t e =>
+    if wideT dm t then Gen.vld.call dm [.addrOf (expr e)] else .vload (ty dm t) (freshE (expr e))
+  | .vstore t l r =>
+    if wideT dm t then Gen.vst.call dm [.addrOf (expr l), expr r]
+    else .vstore (ty dm t) (freshE (expr l)) (expr r)
   | .comma e1 e2 => .comma (expr e1) (expr e2)
   | .call fty f args => .call (ty dm fty) (expr f) (exprs args)
 /-- The translations of the arguments of a call. -/
@@ -317,8 +319,8 @@ def gensE : Expr → List Gen
   | .assignOp lk op ck post l r =>
     (if (wide dm lk || wide dm ck) && !twice post l r then [Gen.upd lk op ck post (rkOf r ck)] else []) ++
       gensE l ++ gensE r
-  | .vload k e => (if wide dm k then [.vld] else []) ++ gensE e
-  | .vstore k a b => (if wide dm k then [.vst] else []) ++ gensE a ++ gensE b
+  | .vload t e => (if wideT dm t then [.vld] else []) ++ gensE e
+  | .vstore t a b => (if wideT dm t then [.vst] else []) ++ gensE a ++ gensE b
   | .call _ f args => gensE f ++ gensEs args
 def gensEs : List Expr → List Gen
   | [] => []
