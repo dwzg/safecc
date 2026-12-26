@@ -691,6 +691,104 @@ def placeDecls (tu : TransUnit) : TransUnit :=
     [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
   else []
 
+/-- Whether the declaration specifiers `ss` name a floating type, or a typedef name
+of `ts`. -/
+def fltSpecs (ts : List String) (ss : List Spec) : Bool := ss.any fun
+  | .typedefName x => ts.contains x
+  | s => floatS s
+
+mutual
+/-- The parameters in the function declarators of a declarator (§6.7.6.3). -/
+def Declarator.allParams : Declarator → List Param
+  | .mk _ d => d.allParams
+
+def DirectDecl.allParams : DirectDecl → List Param
+  | .none | .ident _ => []
+  | .paren d => d.allParams
+  | .array d _ _ => d.allParams
+  | .func d ps _ => ps ++ d.allParams
+end
+
+/-- The declarators of a unit with their specifiers: of its declarations, in
+blocks too (`ExtDecl.allDecls`), of its functions and of their parameters. -/
+def allDeclrs (tu : TransUnit) : List (List Spec × Declarator) := tu.flatMap fun e =>
+  (match e with
+    | .fn _ ss d kr _ => (ss, d) :: d.allParams.map (fun | .mk ss d => (ss, d)) ++ kr.flatMap ofDecl
+    | .decl .. => []) ++ e.allDecls.flatMap fun (_, d) => ofDecl d
+where
+  /-- The declarators of one declaration. -/
+  ofDecl : Decl → List (List Spec × Declarator)
+    | .decl ss ds => ds.map fun d => (ss, d.d)
+    | .assert .. => []
+
+/-- The identifiers that a unit declares in some scope as an object of a floating
+type, or as a typedef name of one; with `derived` also those of a type derived from
+one (§6.2.5p20), as an array, a pointer or a function. -/
+def fltNames (derived : Bool) (tu : TransUnit) : List String :=
+  (allDeclrs tu).foldl (fun ts (ss, d) =>
+    match d.name? with
+    | some x => if (derived || d.near 0 == 0) && fltSpecs ts ss then x :: ts else ts
+    | none => ts) []
+
+/-- Whether something in `e` may have a floating type or be a bit-field, `ds` being
+the identifiers of floating types and types derived from them: such an identifier,
+a floating constant, a type name, or a member of any type. -/
+def mayFlt (ds : List String) : Expr → Bool :=
+  someE (fun
+    | .ident x => ds.contains x
+    | .member .. => true
+    | e => floatE e) (fun s => fltSpecs ds [s])
+
+/-- Whether the assignment `l op r` keeps the address of `l` in an object of the
+function (`Sem.keepsE`, `Elab.placeNm`), `fs` being the identifiers that may be
+objects of a floating type (`Sem.formWay`) and `ds` those of `mayFlt`. Where this
+is false for one that needs the object, there is none, and the elaborator takes
+temporary objects as for a level over `Elab.keptMax`. -/
+def keepsAt (fs ds : List String) (op : String) (l r : Expr) : Bool :=
+  Sem.keepsE op l r && !Sem.stepS (fun x => !fs.contains x) l && (mayFlt ds l || mayFlt ds r)
+
+/-- The declarations of the objects of a function that keep addresses of lvalues
+while right operands are evaluated (`Elab.keptName`, `Elab.placeNm`), `void *NAME;`:
+one for each level that its body uses, up to `Elab.keptMax` levels. -/
+def keepDecls (fs ds : List String) (l : Nat) (body : List BlockItem) : List BlockItem :=
+  ((List.range Elab.keptMax).filter fun n => someB (fun
+    | .assign op l r => keepsAt fs ds op l r && Sem.keepD r == n
+    | _ => false) (fun _ => false) body).map fun n =>
+    .decl l (.decl [.prim "void"] [⟨.mk [[]] (.ident (Elab.keptName n)), none⟩])
+
+/-- A function definition with `keepDecls` at the start of its body. -/
+def keepExt (fs ds : List String) : ExtDecl → ExtDecl
+  | .fn l specs d kr body => .fn l specs d kr (keepDecls fs ds l body ++ body)
+  | e => e
+
+/-- Whether a unit has something of a floating type or a bit-field: no other
+assignment keeps an address. -/
+def keepAny (tu : TransUnit) : Bool :=
+  tu.any (someX floatE floatS) || tu.any (someX (fun _ => false) bitS)
+
+/-- The translation unit with the objects that keep addresses declared in its
+functions (`keepExt`), if one may need them (`keepAny`). -/
+def keepUnit (tu : TransUnit) : TransUnit :=
+  if keepAny tu then tu.map (keepExt (fltNames false tu) (fltNames true tu)) else tu
+
+theorem keepUnit_single (tu : TransUnit) : (keepUnit tu).all extSingle = tu.all extSingle := by
+  unfold keepUnit
+  split
+  · simp only [List.all_map]
+    congr 1
+    funext e
+    cases e with
+    | fn l specs d kr body =>
+      have h : ∀ ns : List Nat, itemsSingle ((ns.map fun n => BlockItem.decl l (.decl [.prim "void"]
+          [⟨.mk [[]] (.ident (Elab.keptName n)), none⟩])) ++ body) = itemsSingle body := by
+        intro ns
+        induction ns with
+        | nil => rfl
+        | cons n ns ih => simp [itemsSingle, declSingle, specsSingle, specSingle, ih]
+      simp only [Function.comp_apply, keepExt, extSingle, keepDecls, h]
+    | _ => rfl
+  · rfl
+
 /-- The typedef name `x` (§6.7.8p3) as a type specifier. -/
 def namedS (x : String) : Spec → Bool
   | .typedefName y => y == x
@@ -726,13 +824,14 @@ written in another way (`threadUnit`, `hoistUnit`, `storeUnit`, `packUnit`,
 `protoUnit`), after the
 declarations of the tags that they declare by naming them (`fwdUnit`), with
 `__func__` declared in the functions that mention it (`funcUnit`), the objects
-of the compound literals outside them declared before (`statUnit`) and the
+of the compound literals outside them declared before (`statUnit`), the objects
+that keep addresses in its functions (`keepUnit`) and the
 objects of the compound literals of its functions declared in their
 blocks (`nameUnit`), after the declarations of the arrays of its string
 literals (`strDecls`) and of the objects for addresses and for a `long double`,
 if it needs them (`placeDecls`, `wideDecls`). -/
 def unitDecls (tu : TransUnit) : TransUnit :=
-  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit (threadUnit tu))))))))))
+  strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (keepUnit (statUnit (protoUnit (packUnit (funcUnit (fwdUnit [] (storeUnit (hoistUnit (threadUnit tu)))))))))))
 
 /-! ## Units that the rewritings leave as they are -/
 
@@ -784,7 +883,7 @@ theorem manyParams_any (tu : TransUnit) : (manyParams tu).isEmpty = !tu.any fun 
 meaning, as it is written but for the steps before them: its meaning does not
 depend on `safecc.Front.Rewrite`, nor on `statUnit`. -/
 theorem unitDecls_plain {tu : TransUnit} (h : plainUnit tu = true) :
-    unitDecls tu = strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (funcUnit (fwdUnit [] tu)))) := by
+    unitDecls tu = strDecls tu ++ (placeDecls tu ++ (wideDecls tu ++ nameUnit (keepUnit (funcUnit (fwdUnit [] tu))))) := by
   simp only [plainUnit, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff] at h
   obtain ⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
   have e3 : manyParams (funcUnit (fwdUnit [] tu)) = [] := by

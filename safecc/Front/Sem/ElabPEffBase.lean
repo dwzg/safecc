@@ -4830,7 +4830,7 @@ side effects designates (`Elab.markSrc`): through its address, kept. -/
 theorem rval_bitEVP {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool}
     {b : BitF} {e : Ast.Expr} {pc : Ident} (hd : s.dm = dm)
     (hkind : bitKind dm b.kind b.width = bfKind dm b.kind b.width)
-    (hpl : bitPlace (bitEV vb k tag rn c b (some e)) .after s = .ok (some pc, s)) :
+    (hpl : bitPlace (bitEV vb k tag rn c b (some e)) .after placeName s = .ok (some pc, s)) :
     rval (bitEV vb k tag rn c b (some e)) s =
       .ok ({ e := afterPre (placeExpr (some pc) (.member vb.e k tag rn))
                (bitRV dm (bfVia (some pc) (.member vb.e k tag rn)) b).e,
@@ -4913,9 +4913,9 @@ def stashedEV (core : Ident) (kr : IntKind) : EV :=
 
 /-- The object that keeps the address of the bit-field that an assignment
 stores (`Elab.bitPlace`): none for one of an object the program names. -/
-theorem bitPlace_eq {s : Elab.St} {l : EV} {way : LvWay} {pl : Option Ident}
+theorem bitPlace_eq {s : Elab.St} {l : EV} {way : LvWay} {pn : String} {pl : Option Ident}
     (hv : l.volatile = false) (h : way = .twice ∧ pl = none ∨ (way = .after ∨ way = .before) ∧ ∃ c qt st, pl = some c ∧
-      s.ids.findSome? (·.lookup placeName) = some (.var c qt st)) : bitPlace l way s = .ok (pl, s) := by
+      s.ids.findSome? (·.lookup pn) = some (.var c qt st)) : bitPlace l way pn s = .ok (pl, s) := by
   unfold bitPlace
   rcases h with ⟨rfl, rfl⟩ | ⟨rfl | rfl, c, qt, st, rfl, h⟩
   · rfl
@@ -4929,14 +4929,14 @@ fragment, whose lvalue has no effects (`Elab.assignOpEV`, §6.5.16.2p3,
 address of the bit-field in the object `pl`, if there is one, then the
 store `bfStoreExpr` of the value `bfOpEV` computes from the bit-field's
 value and the value kept. -/
-theorem assignOpEV_bit {step bway : LvWay} {o : Option Ast.Expr} {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
+theorem assignOpEV_bit {step bway : LvWay} {pn : String} {o : Option Ast.Expr} {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
     {b : BitF} {aop : DataModel.ArithOp} {r v : EV} {kr : IntKind} {core : Ident} {qt : QType}
     {st : Bool} {pl : Option Ident} (hd : s.dm = dm) (hfix : pl = none → fixedLv vb.e = true)
     (hvol : vb.volatile = false)
     (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
-    (ht : r.t = .int kr) {c : Bool} (hpl : bitPlace (bitEV vb k tag rn c b o) bway s = .ok (pl, s))
-    (he : assignOpEV aop false (bitEV vb k tag rn c b o) r step bway s = .ok (v, s')) :
+    (ht : r.t = .int kr) {c : Bool} (hpl : bitPlace (bitEV vb k tag rn c b o) bway pn s = .ok (pl, s))
+    (he : assignOpEV aop false (bitEV vb k tag rn c b o) r step bway pn s = .ok (v, s')) :
     s' = s ∧ v = ⟨stashOrd (bway == .before) (stashExpr core kr r.e) (placeExpr pl (.member vb.e k tag rn))
         (bfStoreExpr dm (bfVia pl (.member vb.e k tag rn)) core
           (toKind b.kind (bfOpEV dm aop (bitCur dm (bfVia pl (.member vb.e k tag rn)) b) (stashedEV core kr)
@@ -5073,12 +5073,12 @@ value `bfOpEV` computes from the value kept in the scratch object
 theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String}
     {b : BitF} {aop : DataModel.ArithOp} {v : EV} {core : Ident} {qt : QType}
     {st : Bool} (hd : s.dm = dm)
-    {way bway : LvWay} {o : Option Ast.Expr} {pl : Option Ident} (hfix : pl = none → fixedLv vb.e = true)
+    {way bway : LvWay} {pn : String} {o : Option Ast.Expr} {pl : Option Ident} (hfix : pl = none → fixedLv vb.e = true)
     (hvol : vb.volatile = false)
     (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) {c : Bool}
-    (hpl : bitPlace (bitEV vb k tag rn c b o) bway s = .ok (pl, s))
-    (he : assignOpEV aop true (bitEV vb k tag rn c b o) oneEV way bway s = .ok (v, s')) :
+    (hpl : bitPlace (bitEV vb k tag rn c b o) bway pn s = .ok (pl, s))
+    (he : assignOpEV aop true (bitEV vb k tag rn c b o) oneEV way bway pn s = .ok (v, s')) :
     s' = s ∧ v = ⟨afterPre (placeExpr pl (.member vb.e k tag rn))
         (bfPostExpr dm (bfVia pl (.member vb.e k tag rn)) core b
           (toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int))),
@@ -5312,12 +5312,12 @@ theorem QR.stashedF (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Poin
 
 /-- The elaborator on a simple assignment to a bit-field at a fixed address
 (`Elab.assignEV`). -/
-theorem assignEV_fixed {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool} {b : BitF}
+theorem assignEV_fixed {pn : String} {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {c : Bool} {b : BitF}
     {o : Option Ast.Expr}
     {core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm) (hfix : fixedLv vb.e = true)
     (hvol : vb.volatile = false) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) (x : Expr) :
-    assignEV (bitEV vb k tag rn c b o) x .twice s =
+    assignEV (bitEV vb k tag rn c b o) x .twice pn s =
       .ok ({ e := bfStoreExpr dm (.member vb.e k tag rn) core x b.bit b.width b.kind,
              t := .int (bitKind dm b.kind b.width) }, s) := by
   unfold assignEV
@@ -5327,12 +5327,12 @@ theorem assignEV_fixed {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : Str
 
 /-- The elaborator on a simple assignment to a bit-field through its address,
 kept in the object `c` (`Elab.assignEV`). -/
-theorem assignEV_place {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {cq : Bool} {b : BitF}
+theorem assignEV_place {pn : String} {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String} {cq : Bool} {b : BitF}
     {o : Option Ast.Expr} {way : LvWay} {c core : Ident} {qt : QType} {st : Bool} (hd : s.dm = dm)
     (hvol : vb.volatile = false) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
-    (hpl : bitPlace (bitEV vb k tag rn cq b o) way s = .ok (some c, s)) (x : Expr) :
-    assignEV (bitEV vb k tag rn cq b o) x way s =
+    (hpl : bitPlace (bitEV vb k tag rn cq b o) way pn s = .ok (some c, s)) (x : Expr) :
+    assignEV (bitEV vb k tag rn cq b o) x way pn s =
       .ok ({ e := stashOrd (way == .before) (stashExpr core b.kind x) (placeExpr (some c) (.member vb.e k tag rn))
                (bfStoreExpr dm (bfVia (some c) (.member vb.e k tag rn)) core (stashedEV core b.kind).e
                  b.bit b.width b.kind),

@@ -174,15 +174,15 @@ theorem bitAssign_new {s s' : Elab.St} {vb v : EV} {k : CompositeKind} {tag rn :
 /-- The elaborator on `E1 op= E2` where `E1` is a bit-field and `E2` has a
 floating type (`Elab.fpAssignOp`): the value of `E2` is kept, and the bit-field
 gets the new value `x`, computed from its value and what is kept. -/
-theorem assignOpEV_bitF (hs : PSane dm) (hc : ctx.dm = dm) {step bway : LvWay} {o : Option Ast.Expr}
+theorem assignOpEV_bitF (hs : PSane dm) (hc : ctx.dm = dm) {step bway : LvWay} {pn : String} {o : Option Ast.Expr}
     {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) {vb : EV} {kc : CompositeKind} {tag rn : String}
     {b : BitF} {aop : DataModel.ArithOp} {r v : EV} {k : FloatKind} {core : Ident} {qt : QType}
     {st0 : Bool} {pl : Option Ident} {pf : Pointer} (hpf : stashPtr σ k = some pf)
     (hfix : pl = none → fixedLv vb.e = true) (hvol : vb.volatile = false)
     (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st0))
-    (ht : r.t = .float k) {c : Bool} (hpl : bitPlace (bitEV vb kc tag rn c b o) bway s = .ok (pl, s))
-    (he : assignOpEV aop false (bitEV vb kc tag rn c b o) r step bway s = .ok (v, s')) :
+    (ht : r.t = .float k) {c : Bool} (hpl : bitPlace (bitEV vb kc tag rn c b o) bway pn s = .ok (pl, s))
+    (he : assignOpEV aop false (bitEV vb kc tag rn c b o) r step bway pn s = .ok (v, s')) :
     ∃ st rd b1 s7 x, Stashes dm ctx env k pf st rd ∧
       fpArith aop { e := toKind b.kind (bitCur dm (bfVia pl (.member vb.e kc tag rn)) b), t := .int b.kind }
         { e := rd, t := .float k } none none s = .ok (b1, s7) ∧
@@ -253,7 +253,7 @@ theorem qrun_bitUpdF {op : String} {l r : Ast.Expr} {b : BitF} {ps pf : Pointer}
     {k : FloatKind} (hq : ∀ t q, qty dm σ l ≠ some (.lv t q)) (hb : bfL dm σ l = some b)
     (hp : scratchPtr σ = some ps) (ho : compoundOf op = some aop) (hk : fltOf (qty dm σ r) = some k)
     (hpf : stashPtr σ k = some pf) (m : Mem) :
-    qrun dm σ m (.assign op l r) = qbfUpdF dm σ (bfWay (nfId σ) l r) b ps pf (placePtr σ) l r (binOf aop) k
+    qrun dm σ m (.assign op l r) = qbfUpdF dm σ (bfWay (nfId σ) l r) b ps pf (placeFor σ l r) l r (binOf aop) k
       (fun m => qbase dm σ m l) (fun m => qrun dm σ m l)
       (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) m := by
   conv => lhs; unfold qrun
@@ -272,7 +272,7 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     QRes dm σ ctx env (.assign op l r) s v s' (.rv (.int kq)) := by
   obtain ⟨b, k, cr, ps, hbt, hpr, hcr, hpsσ, rfl, hfl⟩ := bfAsgF_some hq
   obtain ⟨⟨f, hf⟩, pf, hpf⟩ := hfl _ rfl
-  obtain ⟨hbl, hway⟩ := bfTo_some hbt
+  obtain ⟨hbl, hway, hpl'⟩ := bfTo_some hbt
   rw [elabExpr] at he
   split at he <;> try contradiction
   all_goals (rename_i hx; cases hx)
@@ -293,8 +293,8 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨r2, hr2, t2, ev2⟩ := QR.src (some r) t2 ev2
   rw [← hr2] at he
   replace he : assignOpEV aop false (bitEV vb kc tag rn c0 b o0) r2 (formWay (nfVar s4) l r)
-    (bfWay (nfVar s4) l r) s4 = .ok (v, s') := he
-  rw [bfWay_mono (nfVar_of ha2) hway] at he
+    (bfWay (nfVar s4) l r) (placeNm (formWay (nfVar s4) l r) r) s4 = .ok (v, s') := he
+  rw [bfWay_mono (nfVar_of ha2) hway, placeNm_of ha2 (formWay_of_bfWay hway)] at he
   have hrun := qrun_bitUpdF hqty hbl hpsσ haop (hpr ▸ fltOf_vt hcr) hpf
   have ev2' : QR dm ctx env r2.e (.float k) (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) :=
     ev2.fltNum.mono fun m _ x m' fp hx => ⟨fp, by rw [qrun_qconvN] at hx; exact hx⟩
@@ -311,8 +311,9 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
       QR.bfStore hs hc qu evb hcore hw0 hwk hsw hj (hnew y fr hy)).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
     rw [hrun, hW] at hx
     exact hx
-  · obtain ⟨c1, pp, hpp, hbp, hplace⟩ := bitPlace_place ha2 (hpl.resolve_left (by simp [hbb]))
+  · obtain ⟨c1, pp, hpp, hbp, hplace⟩ := bitPlace_place ha2 (hpl'.resolve_left (by simp [hbb]))
       (l := bitEV vb kc tag rn c0 b o0) volb
+    replace hpp : placeFor σ l r = some pp := hpp
     obtain ⟨st, rd, b1, s7, x, hS, h7, h8, rfl⟩ := assignOpEV_bitF (pl := some c1) hs hc ha2 hpf nofun volb hsw hfind t2
       (hbp _ hW) he
     have hnew := fun (q : Pointer) (hq : q.addr < 2 ^ (8 * dm.sizeofPointer)) =>
@@ -343,10 +344,10 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
       exact hx
 
 /-- What `qrun` does for `l = r` on a bit-field, by the way `w` in which the
-implementation finds it. -/
-def bitAsgRun (dm : DataModel) (σ : PEnv) (w : LvWay) (ps : Pointer) (b : BitF) (l : Ast.Expr)
+implementation finds it, `p` being its object for the address. -/
+def bitAsgRun (dm : DataModel) (σ : PEnv) (w : LvWay) (p : Option Pointer) (ps : Pointer) (b : BitF) (l : Ast.Expr)
     (R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  match w, placePtr σ with
+  match w, p with
   | .after, some pp => qbfStoreP dm b ps pp (fun m => qbase dm σ m l) R
   | .before, some pp => qbfStoreL dm b ps pp (fun m => qbase dm σ m l) R
   | _, _ => qbfStoreR dm b ps (fun m => qbase dm σ m l) R
@@ -354,13 +355,13 @@ def bitAsgRun (dm : DataModel) (σ : PEnv) (w : LvWay) (ps : Pointer) (b : BitF)
 theorem qrun_bitAsg {l r : Ast.Expr} {b : BitF} {ps : Pointer} {w : LvWay} (hq : ∀ t q, qty dm σ l ≠ some (.lv t q))
     (hb : bfL dm σ l = some b) (hp : scratchPtr σ = some ps) (hw : bfWay (nfId σ) l r = w) (m : Mem) :
     qrun dm σ m (.assign "=" l r) =
-      bitAsgRun dm σ w ps b l (bfRhs dm σ b r (qty dm σ r) fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) m := by
+      bitAsgRun dm σ w (placeFor σ l r) ps b l (bfRhs dm σ b r (qty dm σ r) fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) m := by
   subst hw
   conv => lhs; unfold qrun
   split
   · rename_i h; exact absurd h (hq _ _)
   · simp only [hb, hp, show compoundOf "=" = none from rfl, ↓reduceIte, bitAsgRun]
-    cases bfWay (nfId σ) l r <;> cases placePtr σ <;> rfl
+    cases bfWay (nfId σ) l r <;> cases placeFor σ l r <;> rfl
 
 /-- The store of a value in a bit-field (§6.5.16.1p2), which the core expression
 `ve` gives as `R` says (`bitAsgRun`). -/
@@ -371,13 +372,13 @@ theorem bitAsg_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {b : BitF}
     (hP : ∀ x b, nfId σ x = some b → P x = some b)
     (evb : QL dm ctx env (.member vb.e kc tag rn) (qoff dm b.off fun m => qbase dm σ m l)) (volb : vb.volatile = false)
     (htw : bfBase l = true → o0 = none ∧ fixedLv vb.e = true ∧ Quiet (fun m => qbase dm σ m l))
-    (hpl : bfBase l = true ∨ (placePtr σ).isSome = true)
+    {pn : String} (hpl : bfBase l = true ∨ (placeAt σ pn).isSome = true)
     (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hj : ((b.bit / 8 + bfCount b.bit b.width : Nat) : Int) ≤ dm.maxValue (pdKind dm))
     (hv : QN dm ctx env ve b.kind (qmap R fun _ w => .ok (.int (dm.convert b.kind w.toInt))))
-    (he : assignEV (bitEV vb kc tag rn c0 b o0) ve (bfWay P l r) s2 = .ok (v, s')) :
+    (he : assignEV (bitEV vb kc tag rn c0 b o0) ve (bfWay P l r) pn s2 = .ok (v, s')) :
     s' = s2 ∧ v = { e := v.e, t := .int (bitKind dm b.kind b.width) } ∧
-      QR dm ctx env v.e (.int (bitKind dm b.kind b.width)) (bitAsgRun dm σ (bfWay (nfId σ) l r) ps b l R) := by
+      QR dm ctx env v.e (.int (bitKind dm b.kind b.width)) (bitAsgRun dm σ (bfWay (nfId σ) l r) (placeAt σ pn) ps b l R) := by
   obtain ⟨core, qt, st, hfind, -, -, -, hcore⟩ := ha2.obj _ _ _ _ (scratchPtr_ids hpsσ)
   rw [bfWay_mono hP hway] at he
   rcases bfWay_cases hway with ⟨hbb, hW⟩ | ⟨hbb, hW⟩

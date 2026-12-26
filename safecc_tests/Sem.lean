@@ -6142,6 +6142,18 @@ def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF sr
 `v`. -/
 def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
 
+/-- How many objects for addresses (`Ast.keepDecls`) each function of a source text
+gets. -/
+def keptOf (src : String) : List Nat :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => (Ast.keepUnit tu).filterMap fun
+    | .fn _ _ _ _ body => some (body.filter fun
+      | .decl _ (.decl _ [⟨d, _⟩]) => (d.name?.map Elab.isKeptName).getD false
+      | _ => false).length
+    | .decl .. => none
+  | .error _ => []
+
 -- `_Thread_local` (`Ast.threadUnit`): as an object of static storage duration
 #guard inRun "_Thread_local int x = 3; extern _Thread_local int x; int main(void) { static _Thread_local int n = 4; int *p = &x; ++*p; return x * 10 + n++; }" 44
 #guard inRun "static _Thread_local struct { int a, b[2]; } t = { 1, { 2, 3 } }; static unsigned long n = sizeof t.b; int main(void) { return t.b[1] * 10 + (n == 8); }" 31
@@ -6302,9 +6314,10 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 -- promoted whatever the rank of the declared type (§6.3.1.1p2, §6.7.2.1p10), also
 -- as the value of an assignment, but not where the width is over that of `int`
 #guard inRun "struct d { unsigned long long a : 3, b : 32, c : 33; }; int main(void) { struct d v = {1, 1, 1}; int n = v.a - 5 < 0; n += (v.a = 1) - 5 < 0; n += (v.a += 1) - 5 < 0; n += v.a++ - 5 < 0; n += v.a-- - 5 < 0; n += --v.a - 5 < 0; n += (0, v.a) - 5 < 0; n += (n ? v.a : v.b) - 5 < 0; return n * 10 + (v.b - 5 < 0) + (v.c - 5 < 0) + (sizeof(+v.b) == 4) + (sizeof(+v.c) == 8); }" 72
--- not of the fragment: calls on both sides, a `volatile` or `const` structure,
--- and one in parentheses
-#guard outRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3
+-- calls on both sides: the address is kept in an object of the function
+-- (`Elab.keptName`)
+#guard inRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3
+-- not of the fragment: a `volatile` or `const` structure, and one in parentheses
 #guard outRun (bfDs ++ "int main(void) { volatile struct c v = {0}; v.o = 3; return 0; }") 0
 #guard outRun (bfDs ++ "int main(void) { (g[1].c.o) = 3; return g[1].c.o; }") 3
 #guard bothReject (bfDs ++ "int main(void) { const struct d *q = g; q->c.o = 3; return 0; }")
@@ -6385,7 +6398,24 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 -- expression (§6.6p6)
 #guard inRun "enum { E = (int)2.9, F = (unsigned char)(2.5f) + 1 }; int a[(int)3.7]; struct s { int x : (int)3.5; }; int main(void) { switch (E) { case (int)2.1: return E * 10 + F + (int)sizeof a; } return 0; }" 35
 #guard lunitOf "enum { E = (signed char)300.5 }; int main(void) { return 0; }" == none
--- not of the fragment: a call in both operands
-#guard outRun "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return (int)a[1]; }" 1
+-- a call in both operands: the address is kept in an object of the function, one
+-- for each level of such assignments in right operands (`Elab.placeNm`)
+#guard inRun "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return (int)a[1]; }" 1
+#guard inRun "double a[3]; float b[3]; int n; int f(void) { n++; return 1; } int main(void) { a[f()] += b[f()] += a[f() + 1] += f(); return n * 10 + (int)(a[1] + b[1] + a[2]); }" 43
+#guard inRun "double a[4]; int f(void) { return 1; } int main(void) { a[f() - 1] += a[f()] += a[f() + 1] += a[f() + 2] += f(); return (int)(a[0] + a[1] + a[2] + a[3]); }" 4
+-- the function that the right operand calls keeps addresses too, and calls itself
+#guard inRun "double a[5]; int id(int n) { return n; } double f(int n) { if (n) a[id(n)] += f(n - 1) + 1; return a[id(n)]; } int main(void) { return (int)f(4); }" 4
+-- not of the fragment: a fifth level (`Elab.keptMax`); the elaborator uses its
+-- temporaries for it
+#guard outRun "double a[5]; int f(void) { return 1; } int main(void) { a[f() + 3] += a[f() - 1] += a[f()] += a[f() + 1] += a[f() + 2] += f(); return (int)(a[0] + a[1] + a[2] + a[3] + a[4]); }" 5
+-- a function declares an object only for the levels that it uses, and a unit
+-- without such assignments is not rewritten (`Ast.keepUnit`)
+#guard keptOf "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return 0; }" == [0, 1]
+#guard keptOf "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += a[f()] += f(); return 0; }" == [0, 2]
+#guard keptOf "int a[3]; double x; int f(void) { return 1; } int main(void) { a[f()] += f(); x += f(); a[f()] = a[f()] = f(); return 0; }" == [0, 0]
+-- for the common real type of an integer and a floating operand (§6.5.16.2p3), and
+-- for a type that a typedef name hides
+#guard keptOf "int a[3]; double f(void) { return 1; } int main(void) { a[(int)f()] += f(); return 0; }" == [0, 1]
+#guard inRun "int a[3]; typedef float F; typedef F G[3]; G b; F f(void) { return 1.5f; } int i(void) { return 1; } int main(void) { a[i()] += f(); b[i()] += i(); return a[i()] * 10 + (int)b[i()]; }" 11
 
 end SemTests

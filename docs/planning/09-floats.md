@@ -183,7 +183,8 @@ operands (`Sem.LvWay`, `lvWay`):
 | `E1` without side effects (`pureE`: identifiers, integer constants, members, subscripts, `*`, the binary arithmetic operators) | after `E2`, evaluated twice by the elaborator | `fpAsg` |
 | the same with a volatile access in `E1`, or with no other side effects than those of `x++`, `x--`, `x = e` and the like on identifiers of no floating type (`stepS`; `x++` on one of a floating type keeps its old value in the object that keeps the value of `E2`), as in `*y++ += a * *x++` | after `E2`, once; its address is kept | `fpAsgP` |
 | any other `E1`, as `*f()`, if `E2` calls nothing and has no side effects but those of `x++` and `++x` (`calmE`) | before `E2`, once; its address is kept | `fpAsgL` |
-| otherwise, as `*f() += g()` | temporary objects of the function | not in the fragment |
+| otherwise, as `*f() += g()`, up to four levels | before `E2`, once; its address is kept in an automatic object of the function | `fpAsgL` with `placeFor` |
+| otherwise, from the fifth level on | temporary objects of the function | not in the fragment |
 
 So a function that `E2` calls does not run between the read and the store,
 and the object that is read is the one that is stored, also where the
@@ -201,11 +202,26 @@ unit:
 - `.place` keeps the address (`Ast.placeDecls`, in a unit that needs it).
 
 `stashPtr`, `stash` and `unstash` say where a value is kept, `addrKept` how the
-address is. A function that is called may use the objects itself, which is why
-the last row is no way: whichever operand comes first, the other's call may
-overwrite what is kept of it. A temporary object of the function would do, but
-it is an object that the source does not have, and the two runs would not have
-the same memory. Where the semantics reads one of the objects, it checks that
+address is. A function that is called may use the objects itself, so none of
+them can keep the address while `E2` calls something. For that the function that
+has the assignment gets objects of its own, `void *.kept0;` to `.kept3`
+(`Ast.keepUnit`, `Elab.keptName`), of automatic storage duration: a rewriting of
+the unit declares them at the start of the body, so both runs have them, and
+each activation has its own, also where `E1` or `E2` calls the function again.
+Another assignment of that kind in `E2` keeps its address at the same time, so
+the *level* of an assignment chooses the object (`Sem.keepD`, `Elab.placeNm`): 0
+if `E2` has no such assignment, otherwise one more than the highest level in it.
+Assignments in `E1` are finished before the address of `E1` is kept and may have
+the same level. Only the address needs such an object. The value of `E2` is kept
+when both operands are evaluated and nothing is called any more, so `.scratch`
+and `.wide` do for it.
+
+There are four levels (`Elab.keptMax`), so `a += b += c += d += e()` with a
+call in each left operand is in the fragment and one more is not: the elaborator
+then takes temporary objects of the function, which works for any depth. A
+function has only the objects of the levels that its body uses.
+
+Where the semantics reads one of the objects, it checks that
 the value is there. The check never fails for the forms in the table; if it
 did, the semantics would define too little, not something wrong.
 

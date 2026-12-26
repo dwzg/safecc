@@ -286,6 +286,53 @@ def calmE : Ast.Expr → Bool
   | .cond a b c => calmE a && calmE b && calmE c
   | _ => false
 
+/-- Whether an expression is a member (§6.5.2.3), in parentheses or not. -/
+def memE : Ast.Expr → Bool
+  | .member .. => true
+  | .paren e => memE e
+  | _ => false
+
+/-- Whether the assignment `l op r` may have to keep the address that `l` gives
+while `r` is evaluated, in an object that is not one for the whole unit, as `r`
+may call a function or keep another address (`calmE`), and `l` may not be
+evaluated after `r` (`formWay`), by their form alone. A simple assignment keeps an
+address for a bit-field only. -/
+def keepsE (op : String) (l r : Ast.Expr) : Bool :=
+  (op != "=" || memE l) && !pureE l && !calmE r && !stepS (fun _ => false) l
+
+mutual
+/-- How deep the assignments of an expression nest that keep an address while
+their right operands are evaluated (`keepsE`), each in the right operand of the
+one before. The level of the assignment `l op r` is `keepD r`: those in `r` have a
+smaller one, and those in `l` are finished when its address is kept. -/
+def keepD : Ast.Expr → Nat
+  | .assign op l r => max (keepD l) (if keepsE op l r then keepD r + 1 else keepD r)
+  | .paren e | .member e _ _ | .cast _ e | .unary _ e | .prefix _ e | .postfix _ e => keepD e
+  | .index a b | .binary _ a b | .comma a b => max (keepD a) (keepD b)
+  | .cond a b c => max (keepD a) (max (keepD b) (keepD c))
+  | .call f as => max (keepD f) (keepDL as)
+  | .trailing _ as => keepDL as
+  | .compound _ items _ => keepDI items
+  | .generic _ as => keepDG as
+  | _ => 0
+
+/-- `keepD` for the arguments of a call. -/
+def keepDL : List Ast.Expr → Nat
+  | [] => 0
+  | e :: es => max (keepD e) (keepDL es)
+
+/-- `keepD` for the expressions of an initializer list. -/
+def keepDI : List Ast.InitItem → Nat
+  | [] => 0
+  | .mk _ (.expr e) :: rest => max (keepD e) (keepDI rest)
+  | .mk _ (.list items _) :: rest => max (keepDI items) (keepDI rest)
+
+/-- `keepD` for the expressions of generic associations. -/
+def keepDG : List Ast.GenericAssoc → Nat
+  | [] => 0
+  | .mk _ e :: rest => max (keepD e) (keepDG rest)
+end
+
 /-- How the implementation finds the object of `E1 op= E2`, `++E1`, `--E1`,
 `E1++` or `E1--` where an operand has a floating type (§6.5.16.2p3, §6.5.2.4p2,
 §6.5.3.1p2). The core language has no such operation on floating types: the
@@ -294,7 +341,9 @@ address is needed twice.
 - `twice`: `E1` has no side effect, and is evaluated for each, after `E2`.
 - `after`: `E1` is evaluated once, after `E2`, and its address kept in the
   implementation's own object (`Elab.placeName`).
-- `before`: the same, but before `E2`.
+- `before`: the same, but before `E2`. Where `E2` may call a function or keep an
+  address itself (`calmE`), the object that keeps the address is one of the
+  function for the level of the assignment (`Elab.placeNm`).
 - `none`: no such way. The program is outside the fragment. -/
 inductive LvWay
   | twice
@@ -309,13 +358,13 @@ designates an object of no floating type, if that is known. An `E1` with side
 effects is evaluated after `E2`, if it leaves the object where the
 implementation keeps the value of `E2` as it is (`stepS`): what checks the
 address, for the safe profile, is then followed by the access. Else it is
-evaluated first, if `E2` leaves the object for the address as it is (`calmE`).
+evaluated first.
 There is no way where it depends on an identifier that `P` does not know. -/
 def formWay (P : String → Option Bool) (l r : Ast.Expr) : LvWay :=
   if pureE l then .twice
   else if stepS (fun x => P x == some true) l then .after
   else if stepS (fun x => P x != some false) l then .none
-  else if calmE r then .before else .none
+  else .before
 
 /-- The way does not change where the types of more identifiers are known, if
 there is one. -/
@@ -377,9 +426,7 @@ theorem bfWay_cases {P : String → Option Bool} {l r : Ast.Expr} (hw : bfWay P 
       · exact .inl rfl
       · split
         · simp_all
-        · split
-          · exact .inr rfl
-          · simp_all
+        · exact .inr rfl
 
 /-- The arithmetic types that `fcVal` converts to, by their type
 specifiers (§6.7.2p2). -/

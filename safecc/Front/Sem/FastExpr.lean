@@ -1055,7 +1055,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match stashPtr σ (fcomTy t (((qty dm σ r).map Cl.vt).getD (.int .int))) with
         | some ps =>
-          fpAsgBy dm σ fstF (lvWay σ l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r
+          fpAsgBy dm σ fstF (lvWay σ l r (volIn dm σ l) (placeFor σ l r).isSome) ps (placeFor σ l r) l r
             (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
             (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
         | none => pure (.int 0, m, {})
@@ -1070,11 +1070,11 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         | some aop, some k =>
           match stashPtr σ k with
           | some pf =>
-            qbfUpdF dm σ fstF (bfWay (nfId σ) l r) b ps pf (placePtr σ) l r (binOf aop) k (fun m => qbase m l)
+            qbfUpdF dm σ fstF (bfWay (nfId σ) l r) b ps pf (placeFor σ l r) l r (binOf aop) k (fun m => qbase m l)
               (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
           | none => pure (.int 0, m, {})
         | _, _ =>
-        match bfWay (nfId σ) l r, placePtr σ with
+        match bfWay (nfId σ) l r, placeFor σ l r with
         | .after, some pp =>
           if op = "=" then
             qbfStoreP dm b ps pp (fun m => qbase m l)

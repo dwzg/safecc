@@ -2352,7 +2352,7 @@ whose lvalue has no side effects: `bfStoreExpr`. -/
 theorem assignEV_bits {s : Elab.St} {lv val : Expr} {bit w : Nat} {k : IntKind} {core : Ident}
     {qt : QType} {st : Bool} (hd : s.dm = dm) (hfree : fixedLv lv = true)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st)) :
-    assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val .none s =
+    assignEV { e := lv, t := .int k, lv := true, volatile := false, bits := some (bit, w) } val .none placeName s =
       .ok ({ e := bfStoreExpr dm lv core val bit w k, t := .int (bitKind dm k w) }, s) := by
   unfold assignEV bitPlace
   simp only [Option.isSome_some, ↓reduceIte, show (LvWay.none == LvWay.after || LvWay.none == LvWay.before) = false from rfl,

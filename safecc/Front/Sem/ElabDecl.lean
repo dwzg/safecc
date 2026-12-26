@@ -1242,14 +1242,16 @@ theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
 
-theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := by
-  unfold placePtr
-  cases h : σ.ids placeName with
+theorem placeAt_erase (x : String) : (placeAt σ.erase x).isSome = (placeAt σ x).isSome := by
+  unfold placeAt
+  cases h : σ.ids x with
   | none => simp [PEnv.erase, h]
   | some d =>
     cases d with
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
+
+theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := placeAt_erase _
 
 theorem widePtr_erase : (widePtr σ.erase).isSome = (widePtr σ).isSome := by
   unfold widePtr
@@ -1312,7 +1314,9 @@ theorem nfId_erase : nfId σ.erase = nfId σ := by
   · cases d <;> rfl
 
 theorem lvWay_erase : lvWay σ.erase = lvWay σ := lvWay_congr nfId_erase
-theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase
+theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase placeAt_erase
+theorem placeFor_erase (l r : Ast.Expr) : (placeFor σ.erase l r).isSome = (placeFor σ l r).isSome :=
+  placeFor_congr nfId_erase placeAt_erase l r
 theorem fasgOk_erase : fasgOk σ.erase = fasgOk σ := fasgOk_congr nfId_erase
 
 theorem genOk_erase : genOk σ.erase = genOk σ := by
@@ -1347,7 +1351,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, stashPtr_erase, member_erase,
         rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

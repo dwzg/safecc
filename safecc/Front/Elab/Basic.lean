@@ -449,6 +449,33 @@ other. It is a pointer to `void` with static storage duration, which
 with a `.`, so no identifier of the source is that name (§6.4.2.1p1). -/
 def placeName : String := ".place"
 
+/-- How many levels of nested assignments of a function have an object for the
+address of an lvalue (`keptName`). A deeper one has none: the elaborator then
+uses temporary objects (`tempVar`). -/
+def keptMax : Nat := 4
+
+/-- The name of the object that keeps the address of an lvalue while the right
+operand of the assignment is evaluated, where that may call a function or keep
+other addresses (`Sem.calmE`): `n` is the level of the assignment (`Sem.keepD`).
+It is an automatic object of the function (`Ast.keepUnit`), so that each call has
+its own, and starts with a `.`, so no identifier of the source is that name
+(§6.4.2.1p1). -/
+def keptName (n : Nat) : String := ".kept" ++ toString n
+
+/-- The name of the implementation's object that keeps the address of an lvalue
+that is found by the way `w` of `Sem.formWay`, `r` being the right operand: the one of
+the unit, if `r` is evaluated before, or leaves it as it is (`Sem.calmE`); else that
+of the function for the level of the assignment. The latter outlives the calls in
+`r`, as each call of a function has objects of its own (§6.2.4p7), and the
+assignments in `r`, which have smaller levels. -/
+def placeNm (w : Sem.LvWay) (r : Ast.Expr) : String :=
+  match w with
+  | .before => if Sem.calmE r then placeName else keptName (Sem.keepD r)
+  | _ => placeName
+
+/-- Whether an identifier is a name of `keptName`. -/
+def isKeptName (x : String) : Bool := x.startsWith ".kept"
+
 /-- The name of the implementation's object that keeps a value of type
 `long double`, which does not fit in the one of `scratchName`, while an
 assignment `E1 op= E2` evaluates `E1` (§6.5.16.2p3), and the old value of `E++`
@@ -485,8 +512,9 @@ def statLitName (n : Nat) : String := ".static." ++ toString n
 
 /-- What the core name of the automatic object `x` of a function is made
 from (`localName`): its identifier, or `lit` for the object of a compound
-literal, as no object of a function has a name with a `.` (`dotted`). -/
-def autoName (x : String) : String := if isLitName x then "lit" else x
+literal and `kept` for one that keeps an address, as no object of a function has a
+name with a `.` (`dotted`). -/
+def autoName (x : String) : String := if isLitName x then "lit" else if isKeptName x then "kept" else x
 
 /-- The name of the last parameter that the implementation gives a function
 that takes a variable number of arguments (§6.7.6.3p9): it points to the

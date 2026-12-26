@@ -959,7 +959,7 @@ local macro "bfAsg!" : tactic => `(tactic| (
       cases compoundOf op with
       | none =>
         dsimp only
-        cases bfWay (nfId σ) l r <;> cases placePtr σ <;> dsimp only <;> split <;> first
+        cases bfWay (nfId σ) l r <;> cases placeFor σ l r <;> dsimp only <;> split <;> first
           | rfl
           | exact qbfStoreP_eq _ _ _ (B! l) (bfRhs_eq _ _ _ (N! r)) m
           | exact qbfStoreL_eq _ _ _ (B! l) (bfRhs_eq _ _ _ (N! r)) m
@@ -973,7 +973,7 @@ local macro "bfAsg!" : tactic => `(tactic| (
           | some pf => exact qbfUpdF_eq _ _ _ _ _ _ _ _ _ (B! l) (E! l) (N! r) m
         | none =>
           dsimp only
-          cases bfWay (nfId σ) l r <;> cases placePtr σ <;> dsimp only <;> split <;> first
+          cases bfWay (nfId σ) l r <;> cases placeFor σ l r <;> dsimp only <;> split <;> first
             | exact qbfStoreP_eq _ _ _ (B! l) (bfRhs_eq _ _ _ (N! r)) m
             | exact qbfStoreL_eq _ _ _ (B! l) (bfRhs_eq _ _ _ (N! r)) m
             | exact qbfStoreR_eq _ _ (B! l) (bfRhs_eq _ _ _ (N! r)) m

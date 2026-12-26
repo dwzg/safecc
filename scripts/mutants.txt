@@ -77,6 +77,9 @@ edit safecc/Front/Elab/Stmt.lean
 -    | .doWhile b c => oneBlock do
 +    | .doWhile b c => do
 
+# Survives the proofs (2026-12-26): no parameter list of the proved fragment
+# declares a type, so no theorem speaks of this scope. The tests catch it, by
+# the unit tests and tests/Run/scope_parameters.c.
 mutant scope-parameters
 kind elaborator
 what the scope of a type that a parameter list declares ends before the body (§6.2.1p4)
@@ -90,6 +93,13 @@ what a parameter is not in scope in the parameters after it (§6.2.1p7)
 edit safecc/Front/Elab/Expr.lean
 -    bindParam di.name t
 +    bindParam none t
+
+mutant kept-place
+kind elaborator
+what the address of a floating object is kept in the object of the unit while a function that uses the same object runs (§6.5.16.2p3)
+edit safecc/Front/Elab/Conv.lean
+-  match ← commonType l.t r.t, ← lookupId pn with
++  match ← commonType l.t r.t, ← lookupId placeName with
 
 mutant kept-value-lost
 kind elaborator
@@ -582,6 +592,14 @@ edit safecc/Front/Sem/BitField.lean
 edit safecc/Front/Elab/Conv.lean
 -  else if w < dm.width .int then .int
 +  else if w < 1 then .int
+
+mutant spec-kept-level
+kind spec
+what nested assignments keep their addresses in one object, whatever their level
+follow the elaborator takes the level from the same function (keepD), and the proofs hold: the semantics gives no value then, but Err.clobbered, and --run-surface stops with 125
+edit safecc/Front/Sem/Cst.lean
+-  | .assign op l r => max (keepD l) (if keepsE op l r then keepD r + 1 else keepD r)
++  | .assign _ l r => max (keepD l) (keepD r)
 
 mutant spec-kept-order
 kind spec

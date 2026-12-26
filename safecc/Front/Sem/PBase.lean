@@ -955,13 +955,17 @@ def scratchPtr : Option Pointer :=
   | some (.obj (.int .ullong) ⟨false, false⟩ p) => some p
   | _ => none
 
-/-- The implementation's object for the address of an lvalue that an assignment
-must not evaluate twice (`Ast.placeDecls`), if it is in scope. No program can write its name
-(§6.4.2.1), so none designates it. -/
-def placePtr : Option Pointer :=
-  match σ.ids Elab.placeName with
+/-- The implementation's object of the name `x` for the address of an lvalue, a
+pointer to `void`, if it is in scope. No program can write its name (§6.4.2.1), so
+none designates it. -/
+def placeAt (x : String) : Option Pointer :=
+  match σ.ids x with
   | some (.obj (.pointer ⟨false, false, false⟩ .void) ⟨false, false⟩ p) => some p
   | _ => none
+
+/-- The implementation's object for the address of an lvalue that an assignment
+must not evaluate twice (`Ast.placeDecls`), if it is in scope. -/
+def placePtr : Option Pointer := placeAt σ Elab.placeName
 
 /-- The implementation's object for a value of type `long double`
 (`Ast.wideDecls`), if it is in scope. No program can write its name

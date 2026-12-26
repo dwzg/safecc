@@ -1109,14 +1109,14 @@ def elabExpr : Nat → Ast.Expr → E EV
       requireModifiableE l v
       let r ← rval (← elabExpr n er)
       assignEV v (← convertTo v.t { r with src := some er } "assignment")
-        (Sem.bfWay (nfVar (← get)) l er)
+        (Sem.bfWay (nfVar (← get)) l er) (placeNm (Sem.formWay (nfVar (← get)) l er) er)
     | .assign op el er =>
       let l ← elabExpr n el
       let r ← rval (← elabExpr n er)
       match assignArith op with
       | some aop =>
         assignOpEV aop false l { r with src := some er } (Sem.formWay (nfVar (← get)) el er)
-          (Sem.bfWay (nfVar (← get)) el er)
+          (Sem.bfWay (nfVar (← get)) el er) (placeNm (Sem.formWay (nfVar (← get)) el er) er)
       | none => err s!"elaboration: unknown assignment operator {op}"
     | .comma a b =>
       let a ← rval (← elabExpr n a)

@@ -68,7 +68,8 @@ def fact : String :=
 #guard run "double a[2]; int main(void) { double *p = a; *p++ += a[0]++ ? 1 : 2; return 0; }\n" == "undefined: unsequenced"
 #guard run "double a[3]; double *f(void) { return a + 1; } int main(void) { *f() += 2; (*f())++; double r = a[1]--; return r * 10 + a[1]; }\n"
   == "32"
-#guard run "double a[2]; int f(void) { return 1; } int main(void) { a[f()] += f(); return 0; }\n" == "outside"
+-- calls in both operands: their addresses are kept in objects of the function
+#guard run "double a[2], b[2]; int f(void) { return 1; } int main(void) { a[f()] += b[f()] += f(); return a[1] * 10 + b[1]; }\n" == "11"
 #guard run "double a[2]; int main(void) { double *p = a; *p++ += a[0] = 1; return 0; }\n" == "undefined: unsequenced"
 -- a bit-field in what its lvalue reads (§6.5.16p3)
 #guard run "struct t { unsigned n : 12; } v[2]; int main(void) { v[v[0].n].n = 257; return v[0].n * 10 + v[1].n; }\n"
