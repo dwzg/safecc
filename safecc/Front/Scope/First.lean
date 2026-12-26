@@ -288,7 +288,7 @@ def firstOf (x : NT) (ss : List Sym) : List Look :=
   | _, _ => firstSeq ss
 
 /-- All nonterminals. -/
-def nts : List NT := (List.range 81).map NT.ofNat
+abbrev nts : List NT := NT.all
 
 theorem mem_nts (x : NT) : x ∈ nts := by cases x <;> decide
 

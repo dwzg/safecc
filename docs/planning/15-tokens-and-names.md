@@ -62,7 +62,7 @@ Four readings, to be stated in the doc of the definition:
 
 (1) by a checker, as `Tree.check` does it for `Derives`: `parse` walks the tree once and
 fails if a rule is violated, and the checker is proved sound for the relation. The cost is one more
-walk, 0.4 s of 14 s of `parse` on a file of 99,000 lines with 11,000 functions. A fault of the parser is then a message and not another meaning.
+walk, 0.4 s of 1.3 s of `parse` on a file of 99,000 lines with 11,000 functions. A fault of the parser is then a message and not another meaning.
 The checker must not be the first to see an *invalid* program, so the parser gets messages for three
 cases that it leaves to the elaborator or misses: a list without a type specifier (`const x;`), a type
 specifier after a typedef name (`T unsigned x;`), and a typedef name in an identifier list that is not

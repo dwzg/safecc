@@ -161,9 +161,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        that passes is a derivation. `Scoping.right` checks the rules on
        scopes, typedef names, specifiers and `else` in the same way.
      - So the theorem does not depend on how the parser is written, and
-       stays true when the parser changes. What it costs: one more pass
-       over the tree, and a parser bug shows as an internal error on
-       that input, not as a wrong tree.
+       stays true when the parser changes. A parser bug shows as an
+       internal error on that input, not as a wrong tree. What it costs:
+       two more passes over the tree, 0.5 s of 1.3 s of `parse` for
+       99,000 lines with 11,000 functions. The compiled check looks the
+       productions up in a table (`prods_eq_fast`, `@[csimp]`), and the
+       parser and the check keep the names in a tree (`Scoping.Env`).
      - The grammar is ambiguous, above all where `typedef-name` is an
        identifier. `safecc/Front/Scoping.lean` has the rules that choose
        a derivation, and `15-tokens-and-names.md` says how to read them.

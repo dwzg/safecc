@@ -377,6 +377,19 @@ def rules : NT → List (List RhsItem)
 /-- The right-hand sides of a nonterminal, optional symbols expanded. -/
 def prods (x : NT) : List (List Sym) := (rules x).flatMap alternatives
 
+/-- All nonterminals. -/
+def NT.all : List NT := (List.range 81).map NT.ofNat
+
+/-- `prods` of each nonterminal. -/
+def prodsTable : Array (List (List Sym)) := (NT.all.map prods).toArray
+
+/-- `prods`, looked up. -/
+def prodsFast (x : NT) : List (List Sym) := prodsTable[x.ctorIdx]?.getD []
+
+/-- The compiled check of a tree (`Tree.wf`) asks for the productions at each node: they are computed once. -/
+@[csimp] theorem prods_eq_fast : @prods = @prodsFast := by
+  funext x; cases x <;> rfl
+
 /-! ## Derivations -/
 
 /-- A derivation tree: a token at each leaf, and at each inner node a
