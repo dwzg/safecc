@@ -111,3 +111,11 @@ spec-scope-substatement	spec	caught	safecc/Front/ScopeUnique.lean:Parts.unique	1
 spec-scope-parameter-name	spec	caught	safecc/Front/ScopeCheck.lean:param_sound	17	goals	goals: safecc_tests/Scopes.lean:247	123	-
 spec-scope-else	spec	caught	safecc/Front/ScopeCheck.lean:walk_sound	16	goals	goals: safecc_tests/Scopes.lean:262	78	-
 spec-scope-specifiers	spec	survived	-	1338	goals	goals: safecc_tests/Scopes.lean:560	61	-
+kept-place	elaborator	caught	safecc/Front/Sem/ElabPure.lean:fpPlaceOp_ok	686	unit,run,random,surface	unit: safecc_tests/Sem.lean:6430	4554	-
+kept-value-lost	elaborator	caught	safecc/Front/Sem/ElabPEffBase.lean:assignOpEV_bit	249	unit,run,random,surface	unit: safecc_tests/Elab.lean:352	1384	-
+volatile-place-twice	elaborator	caught	safecc/Front/Sem/ElabVol.lean:assignOpEV_volL	488	unit,run,random,surface	unit: safecc_tests/Sem.lean:5614	5846	-
+spec-token-hex	spec	caught	safecc/Front/TokenSpec.lean:decode_sound	9	goals	goals: safecc_tests/Phase7.lean:47	14	-
+spec-token-octal	spec	caught	safecc/Front/TokenSpec.lean:decode_sound	8	goals	goals: safecc_tests/Phase7.lean:27	18	-
+spec-token-prefix	spec	caught	safecc/Front/TokenSpec.lean:joinStrings_iff	11	goals	goals: safecc/Front/TokenSpec.lean:872: inductive IsTok	9	-
+spec-token-type	spec	caught	safecc/Front/TokenSpec.lean:intType_iff	8	goals	goals: safecc_tests/Phase7.lean:123	13	-
+spec-token-wide	spec	caught	safecc/Front/TokenSpec.lean:charToken_iff	7	goals	goals: safecc_tests/Phase7.lean:71	13	-

@@ -38,3 +38,5 @@ f85b581	planning	the parser did not know the enumeration constants of a paramete
 f310b2e	planning	a string literal without an encoding prefix before one with a prefix was encoded by itself
 64df41c	planning	a wide character constant with several characters was checked for its range at the last one only
 64df41c	planning	a function definition with more than two pairs of parentheses around its name was rejected
+fe01944	compare	an assignment to a volatile bit-field read the bytes it shares before the right operand was evaluated, and lost what that stored to the members beside it
+92f0815	planning	a volatile pointer was read with two loads and assigned with two stores and a load, so that an interrupt between them could change the value that the event has
