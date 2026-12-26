@@ -1,5 +1,7 @@
 /* An array filled through a pointer that moves, by a loop the check does not follow: a
-   do statement (C17 6.3.2.1p2). */
+   do statement. */
+/* zero: main: a */
+/* status: 15 */
 int main(void) {
   int a[5];
   int *p = a;

@@ -2,6 +2,7 @@
 import safecc.Front.Moves
 import safecc.Front.Wide
 import safecc.Front.Elab.Link
+import safecc.Front.Guard.Rel
 
 /-!
 # How many elements a parameter points to, from the calls
@@ -209,12 +210,75 @@ def inside (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool) : Bool
 /-- The program `p`, elaborated for the safe profile, with the checks for the pointers that
 move (`Moves.program`); and, if it is not in the profile so, with the numbers of elements that
 the calls show (`find`). -/
-def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) : Program :=
+def sized (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) : Program :=
   let q := Moves.program t p dev
   if inside t q dev then q
   else match find t p with
     | [] => q
     | zs => Moves.program t (put p zs) dev ((zs.filter (!·.2.2)).map (·.1))
+
+/-! ## Objects that are set to 0 (`safecc.Front.Zero`) -/
+
+/-- The object of which an lvalue designates a part, if no pointer leads there. -/
+def rootOf : Expr → Option Ident
+  | .var x => some x
+  | .member e _ _ _ => rootOf e
+  | .deref (.ptrAdd _ (.decay e) _) => rootOf e
+  | _ => none
+
+/-- The objects of which the function takes the address, by `&` or as an array that is converted to
+a pointer: they could not have been declared `register` (§6.3.2.1p2, the footnote to §6.7.1p6). -/
+def addressed (fd : FunDef) : List Ident :=
+  (stmtSubs fd.body).filterMap fun e => match e with
+    | .addrOf e | .decay e => rootOf e
+    | _ => none
+
+/-- The objects whose declarations without an initializer are in the statement. -/
+def blank : Stmt → List (Ident × CType)
+  | .uninit x t => [(x, t)]
+  | .seq a b | .ite _ a b => blank a ++ blank b
+  | .while _ b | .doWhile b _ | .for _ _ b | .block _ b | .labeled _ b | .switch _ _ b => blank b
+  | _ => []
+
+/-- A small part of `xs` with which, and with `base`, `ok` holds, if it does with all of them: by
+halves. -/
+def least {α : Type} (ok : List α → Bool) : Nat → List α → List α → List α
+  | 0, _, xs => xs
+  | n + 1, base, xs =>
+    if ok base then [] else if xs.length ≤ 1 then xs else
+      let b := xs.drop (xs.length / 2)
+      let a := least ok n (base ++ b) (xs.take (xs.length / 2))
+      a ++ least ok n (base ++ a) b
+
+/-- The objects of the program without an initializer whose address is taken, with their
+functions and types; not those of the functions for floating-point arithmetic, which assign them. -/
+def blanks (p : Program) : List ((Ident × Ident) × CType) :=
+  (p.funs.filter fun fd => !fd.name.startsWith "__safecc_").flatMap fun fd =>
+    let ad := addressed fd
+    ((blank fd.body).filter fun u => ad.contains u.1 && !u.1.startsWith ".").map fun u => ((fd.name, u.1), u.2)
+
+/-- The program for the safe profile (`sized`), and the objects, each with its function, that are set to 0 for it
+(`Zero.putProg`): if the program is not in the profile, and is with all objects set to 0 that can be, then with a small
+part of them. With `zero := false` nothing is. -/
+def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) (zero : Bool := true) :
+    Program × List (Ident × Ident) :=
+  let q := sized t p dev
+  if !zero || inside t q dev then (q, []) else
+  match Guard.layouts t.dataModel p with
+  | none => (q, [])
+  | some T =>
+    let set (xs : List (Ident × Ident)) := sized t (Zero.putProg t.dataModel T xs p) dev
+    let cs := ((blanks p).filter fun u => (Zero.zeroVar t.dataModel T u.1.2 u.2).isSome).map (·.1)
+    if cs.isEmpty || !inside t (set cs) dev then (q, []) else
+      let xs := least (fun ys => inside t (set ys) dev) cs.length [] cs
+      (set xs, xs)
+
+/-- The objects without an initializer whose address is taken and that have too many scalars to be
+set to 0 (`Zero.most`), with their functions. -/
+def large (t : safecc.Target) (p : Program) : List (Ident × Ident) :=
+  match Guard.layouts t.dataModel p with
+  | none => []
+  | some T => ((blanks p).filter fun u => Zero.most < Safe.leafCount T Safe.depth u.2).map (·.1)
 
 /-! ## `static` in the declarators of parameters (§6.7.6.3p7) -/
 
@@ -294,15 +358,15 @@ def withStatic (dm : DataModel) (tus : List (String × Ast.TransUnit)) (p : Prog
 
 /-- The core program of the files `files` for the safe profile (`Elab.elabProgram`), with the
 numbers of elements that `static` promises, and those that the calls show, and with the checks for
-the pointers that move (`program`). -/
+the pointers that move, and the objects that are set to 0 (`program`). -/
 def elabFiles {m : Type → Type} [Monad m] (t : safecc.Target) (read : String → m (Option String))
-    (files : List (String × String)) (dev : Nat → Nat → Bool := fun _ _ => false) :
-    m (Except String Program) := do
+    (files : List (String × String)) (dev : Nat → Nat → Bool := fun _ _ => false) (zero : Bool := true) :
+    m (Except String (Program × List (Ident × Ident))) := do
   let mut tus : List (String × Ast.TransUnit) := []
   for (path, src) in files do
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
-  return do .ok (program t (← withStatic t.dataModel tus (← Elab.elabProgram t tus true)) dev)
+  return do .ok (program t (← withStatic t.dataModel tus (← Elab.elabProgram t tus true)) dev zero)
 
 end safecc.Front.Sizes

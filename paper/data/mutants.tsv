@@ -14,6 +14,9 @@ member-offset	elaborator	caught	safecc/Front/Sem/ElabTagBase.lean:elabStruct_cor
 bitfield-width	elaborator	caught	safecc/Front/Sem/ElabBitBase.lean:bitStores_eq	87	unit,run,random,heldout,surface	unit: safecc_tests/Elab.lean:324	664	-
 land-lor	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	32	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:210	576	-
 float-sub-swap	elaborator	caught	safecc/Front/Sem/ElabPEffBase.lean:QR.fpArith	142	unit,run,random,heldout,surface	unit: safecc_tests/Elab.lean:511	601	-
+scope-statement	elaborator	caught	safecc/Front/Sem/ElabStmt.lean:stmtClaim_succ	41	unit,run	unit: safecc_tests/Elab.lean:155	3520	-
+scope-parameters	elaborator	survived	-	1844	unit,run	unit: safecc_tests/Elab.lean:158	3835	-
+scope-later-parameter	elaborator	caught	safecc/Front/Sem/ElabDeclr.lean:elabParams_proto	731	unit,run	unit: safecc_tests/Elab.lean:162	4142	-
 cfg-for-continue	backend	caught	safecc/Compiler/CfgSpec.lean:trStmt_spec	4	run,random,heldout	run: no end after 1501 s	1743	-
 twin-do-continue	backend	caught	safecc/Compiler/CfgGen.lean:trStmtNL_eq	3	run	run: source FAIL compound_literal_jumps (qemu-riscv64 ): exit 231, the interpreter exits 213	880	-
 select-remu	backend	caught	safecc/Compiler/SelArith.lean:arith_word	5	run,random,heldout	run: source FAIL algorithms (qemu-riscv32 ): exit 250, the interpreter exits 241	181	-

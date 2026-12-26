@@ -229,11 +229,14 @@ notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one
 bug at a time in a copy of the elaborator and requires the front-end
 proofs to fail to build. The numbers here are of several runs, the last on
 commit \texttt{\mutantsCommit} (\mutantsDate), which did not run every mutant
-again. \mutantsCaught{} of \mutantsAll{} mutants were caught:
-integer subtraction with its operands swapped, the integer conversion on
+again. \mutantsCaught{} of \mutantsAll{} mutants were caught,
+among them integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, \lean{&&} and \lean{||} swapped, and floating
-subtraction with its operands swapped. The last one had survived the first
+subtraction with its operands swapped. The one that survives leaves the types that a parameter list
+declares out of scope in the body of the function. No parameter list in the
+fragment declares a type, so no theorem says anything about that scope; the
+tests catch the mutant. The floating subtraction had survived the first
 run (a2561af, 2026-12-21): floating types were outside the fragment then,
 the function for the subtraction was proved (\cref{sec:fp}), but no theorem
 said with which operands the elaborator calls it. A caught mutant is weaker
