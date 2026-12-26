@@ -17,6 +17,7 @@ theorem safecc.Front.Sem.elabUnit_run_mem
 theorem safecc.Front.Sem.elab_peff
 theorem safecc.Front.Sem.elab_lstmt
 theorem safecc.Front.parse_sound
+theorem safecc.Front.Scoping.right_unique
 
 ## The preprocessor against its specification: the whole (§6.10), macro
 ## replacement (§6.10.3), the condition of #if (§6.10.1), and the lines of a file

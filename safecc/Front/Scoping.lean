@@ -38,6 +38,9 @@ is `Scoped`.
   `int _Atomic (x);`, where §6.7.2p2 excludes that reading: it leaves the one with a qualifier. `parse`
   rejects both.
 
+`safecc.Front.Scope.OneTree.right_unique`: these rules leave a program at most one derivation, so none is
+missing. `parse` gives it (`parse_sound`).
+
 `Scoped` does not say that an identifier in an expression is declared, nor any other constraint: they
 have no part in the choice of the derivation, and the elaborator checks them.
 -/

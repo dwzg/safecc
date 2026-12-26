@@ -3,8 +3,8 @@
 Design of two specifications that close the gap between phase 4 (`14-preprocessor.md`) and the
 elaborator: phases 5 to 7 (`tokens`), and which derivation of the grammar is the right one where the
 grammar of Annex A.2 gives more than one. Status: of the second, the relation, its checker and theorem
-(1) are done (`safecc/Front/Scoping.lean`, `ScopeCheck.lean`, `parse_sound`); open are theorem (2) and
-all of the first.
+(1) are done (`safecc/Front/Scoping.lean`, `ScopeCheck.lean`, `parse_sound`), and so is theorem (2)
+(`safecc/Front/Scope/OneTree.lean`, `right_unique`); all of the first is open.
 
 The second came first: the prototype of its checker found programs that got another meaning without
 a message ("What the prototype found"); no fault is known in `tokens`.
@@ -68,12 +68,23 @@ cases that it leaves to the elaborator or misses: a list without a type specifie
 specifier after a typedef name (`T unsigned x;`), and a typedef name in an identifier list that is not
 its first (`f(a, T)`).
 
-(2) by induction on the first derivation, over nonterminals, in the form: if two right derivations
-of the same symbol start at the same place and in the same `Γ`, and what follows each cannot continue
-it, they end at the same place with the same tree and the same `Γ'`. The first tokens that a
-symbol can have are a table, computed from `prods` and checked by `decide`; most nonterminals choose
-their production by it. The left-recursive lists and the ten levels of binary operators have one lemma
-each. By hand: declarators, specifiers, parameters, `sizeof (`, casts and compound literals, statements.
+(2) by induction on the size of the smaller tree, over all symbols at once, in the form (`Same`): if two
+right derivations of the same symbol start at the same place and in the same `Γ`, and what follows each cannot
+continue it, they are the same. Two tables, on what a symbol begins with and what goes on with it
+(`safecc/Front/Scope/First.lean`), are checked against `prods` by the kernel. With one lemma for a
+node and one for the left-recursive lists they settle all but 16 of the 81 nonterminals. A look at the next token
+sees whether an identifier is a typedef name, and in three cases one token more. By hand:
+
+| Where | What decides | File |
+|---|---|---|
+| `( type-name )`: cast, compound literal, operand of `sizeof` | the `{` behind it | `Expressions` |
+| an operand and an assignment | the unary expression that both begin with | `Expressions` |
+| a parameter with a name, and without | 6.7.6.3p11 | `Declarators` |
+| the end of a list of specifiers; `_Atomic (` | 6.7.2p2 | `Specifiers` |
+| a label, and an expression or declaration | the `:` | `Labels`, `Nodes` |
+| `else` | 6.8.4.1p3 | `OneTree` |
+| a function definition, and a declaration | what follows the first declarator | `OneTree` |
+| the parts of declarations | the specifiers first, then the tables | `Declarations` |
 
 The alternative, to prove that the parser finds every right derivation, would give
 (2) only for programs that it accepts, has the fuel and the state of the parser in each step, and is longer.
@@ -122,7 +133,7 @@ value of a constant). It becomes a suite of `scripts/difftest-random.sh` when th
 | checker, its soundness, `parse`, the three messages | 420 (done) |
 | what holds behind a tree is unique | 150 (done) |
 | goals, mutants, generator | 960 (done) |
-| uniqueness of the tree | 1800 to 2500 |
+| uniqueness of the tree | 3530 (done; the estimate was 1800 to 2500) |
 
 The first four rows are a step of their own, and the one that protects programs. The uniqueness is most of the
 work and shows that no rule is missing. Thinking it through has shown one already: `int _Atomic (T);` had two

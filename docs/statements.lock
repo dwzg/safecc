@@ -381,6 +381,15 @@ type:
       Eq (safecc.Front.parse ts) (Except.ok tu) →
         safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree
 
+## safecc.Front.Scoping.right_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 5a7e18f07a769e794888e56b0c4c4d7f16d53a80d120c98865c407151f11cfff
+type:
+    ∀ {ts : List safecc.Front.Token} {t t' : safecc.Front.Tree},
+      safecc.Front.Scoping.Right ts t → safecc.Front.Scoping.Right ts t' → Eq t t'
+
 ## safecc.Front.PP.preprocess_sound
 kind: theorem
 universes: []

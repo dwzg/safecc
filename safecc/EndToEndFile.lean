@@ -9,7 +9,8 @@ import safecc.Front.PP.ExecUnique
 the source file and of the files that it includes, and `runFile_exit` says of them
 what the executable does: translation phases 1 to 4 are those of the specification
 (`safecc.Front.PP.Phase4`), the tree is the derivation of the tokens in the grammar
-of Annex A.2 that the standard means (`safecc.Front.Scoping.Right`), and the process does what the surface semantics says of the tree.
+of Annex A.2 that the standard means (`safecc.Front.Scoping.Right`; there is no other,
+`right_unique`), and the process does what the surface semantics says of the tree.
 
 What is left to trust between the characters and the tree: that `tokens` transcribes
 phases 5 to 7 (§5.1.1.2p1(5) to (7), §6.4).
@@ -55,7 +56,8 @@ file and the files `files` that it can include. Then:
 * the text has the preprocessing tokens `pts` after translation phase 4, by the specification of §6.10
   (`Phase4`), and no others (`phase4_unique`);
 * they become the tokens `ts` in phases 5 to 7, and `tu` is the derivation tree of these in the grammar of
-  Annex A.2 that the standard means by its scopes and its rules on typedef names (`Scoping.Right`);
+  Annex A.2 that the standard means by its scopes and its rules on typedef names (`Scoping.Right`), of
+  which there is only one (`Scoping.right_unique`);
 * `runSource` gives `o`, `v` and `m'` for this tree, by the surface semantics;
 * whatever the devices answer, the process that the executable makes, loaded as `s`, never fails, terminates
   with the exit status `v` and the accesses of `main` to devices as its trace, with no other, and does not

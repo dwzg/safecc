@@ -167,7 +167,7 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - The grammar is ambiguous, above all where `typedef-name` is an
        identifier. `safecc/Front/Scoping.lean` has the rules that choose
        a derivation, and `15-tokens-and-names.md` says how to read them.
-       That they leave only one is not proved yet.
+       They leave only one (`right_unique`).
    - *Not proved.* Completeness: that every derivable token string is
      accepted (with the scope rule). It is tested: the corpus, as
      `safecc.C.Print` writes it, and `tests/Parse` are parsed in

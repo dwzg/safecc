@@ -150,7 +150,7 @@ import safecc.Front.AstEq
 import safecc.Front.AstTree
 import safecc.Front.Rewrite
 import safecc.Front.Parse
-import safecc.Front.ScopeUnique
+import safecc.Front.Scope.OneTree
 import safecc.Front.Split
 import safecc.Front.Strings
 import safecc.Front.NameLits
