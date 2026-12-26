@@ -375,9 +375,11 @@ def check_tests(tree, suites, scratch, name):
         if code == 0:
             continue
         text = log.read_text(errors="replace")
-        # lake says these two also of a Lean that was killed
+        # lake says these two also of a Lean that was killed; and a message of
+        # safecc, for a program that it has to take, ends a script by itself
         hit = re.search(r"^.*\bFAIL\b.*$", text, re.M) or \
-            re.search(r"^(?!error: (?:build failed|.*exited with code)).*error.*$", text, re.M)
+            re.search(r"^(?!error: (?:build failed|.*exited with code)).*error.*$", text, re.M) or \
+            re.search(r"^safecc: .*(?=\s*\Z)", text, re.M)
         if killed(code) or (code is not None and not hit):
             raise NoResult(f"{s}: exit {code} without a failure")
         caught.append(s)
