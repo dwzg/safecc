@@ -98,6 +98,9 @@ paper that such checks matter.
   \lean{runSource_exit}, supposes of the source only a computation, and
   \lean{SailBridge.runSource_sail} carries it to the official Sail model of
   RISC-V, from its reset (\cref{sec:backend}).
+\item A theorem for programs that do not return, from the characters of the source file
+  (\lean{runFile_loop_spec}, \cref{sec:loops}): if \lean{main} makes any number of turns of a loop, the process never fails
+  and never ends.
 \item A safe profile, decided by a check on the core program, that
   removes the hypothesis that the core program has no undefined
   behaviour (\lean{compileSafe_correct}, \lean{compileBounded_correct}),
@@ -124,8 +127,9 @@ paper that such checks matter.
   first measured, and later, of \heldTwoAll{} others,
   \heldTwoFirstInside{} (\cref{sec:fragment}).
 \item \emph{Not all executions.} The source-level theorems speak of
-  executions in which \lean{main} returns. They say nothing of a source
-  program that diverges or has undefined behaviour. The front end is
+  executions in which \lean{main} returns, or makes any number of turns of a loop in its
+  body. They say nothing of a source
+  program that diverges in another way or has undefined behaviour. The front end is
   proved in one direction only, from the source to the core program
   (\cref{sec:elaborator}).
 \item \emph{No independent review.} No person outside the project has
