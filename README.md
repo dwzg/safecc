@@ -12,8 +12,8 @@ repository has:
   interpreter, against which compiler correctness is stated;
 - ten compiler passes, from the core language to linked RISC-V
   instructions, each proved correct by a forward simulation; their
-  theorems compose (`safecc.Compiler.Pipeline.toRv_correct`): for a C
-  program that does not fail, the code does not fail, halts exactly when
+  theorems compose (`safecc.Compiler.Pipeline.toRv_correct`): for a
+  program of the core language that does not fail, the code does not fail, halts exactly when
   the program terminates, with its exit status, and produces the
   program's device accesses as its trace;
 - a small machine model of RV64 and RV32 (`safecc.Rv`), which fetches
@@ -73,7 +73,8 @@ repository has:
   `Compiler.Layout`), which a program reaches by volatile accesses
   through pointers made from integers, and the theorem of the compiler
   says that the accesses of the machine to the devices are those of the
-  C program, in order and with their values. `safecc --run --trace`
+  core program, in order and with their values (not yet from the C source: its
+  semantics gives such an access no meaning). `safecc --run --trace`
   prints them. The programs of `tests/Device` write to the UART of
   QEMU's `virt` machine: their executables run there without an
   operating system, on RV64 and RV32;

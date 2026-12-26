@@ -41,6 +41,9 @@ makes on the RISC-V machine model never fails, ends by calling
 \lean{exit} with status $v$ and with the program's accesses to devices as
 its trace, has no other behaviour, and does not run forever.
 \end{quote}
+In this statement the trace is always empty, since no program of the fragment has a run that
+accesses a device (\cref{sec:looser}). The theorem of the back end, which starts from the core
+language, has programs that do (\cref{sec:backend}).
 That \lean{main} returns $v$ can be computed, by an evaluator of that semantics
 which is proved sound (\lean{runSource_exit}, \cref{sec:headline}).
 

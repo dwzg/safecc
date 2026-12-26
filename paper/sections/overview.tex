@@ -217,7 +217,9 @@ every input \lean{I} with which the devices may answer reads of their
 registers, the machine whose devices answer by \lean{I}, started in
 \lean{s}, never fails, terminates with exit status $v$ and with the
 program's accesses to devices as its trace, terminates with no other
-status or trace, and does not run forever.
+status or trace, and does not run forever. The surface semantics gives no meaning to an access to a
+device (\cref{sec:looser}), so here the trace is empty and the input is never asked. They are in
+the statement because the theorem of the back end has them, where they are not empty.
 
 \paragraph{The start memory.} \lean{InitMem} (\cref{sec:start}) is
 defined from the source and the platform alone: starting from a memory

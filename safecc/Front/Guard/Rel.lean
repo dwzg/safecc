@@ -17,8 +17,9 @@ runs of the two programs.
 With `loose = true`, a check may end the program in a run in which `main` returns
 without the check. With `loose = false`, every check is one that can only fire where the
 program without it does not return: it has no meaning, or it runs forever before it
-comes to the operation that has none, as `*p = f()` for a null `p` and an `f` that does
-not return, since the check stands before the other operand.
+comes to the access or the call that has none, as `*p = f()` for a null `p` and an `f` that does
+not return, since the check stands before the other operand. (§6.5.3.2p4 and §6.5.16p3 allow that for
+`*p`; for a call through a null pointer the arguments come first, §6.5.2.2p10.)
 -/
 
 namespace safecc.Front.Guard
