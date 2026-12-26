@@ -62,7 +62,7 @@ Usage: scripts/check-mutants.sh [OPTION ...] [MUTANT ...]
 Environment:
   MUTANT_DIR      the scratch directory. Its trees `proofs` and `tests` are
                   used again if they are there and made from the same commit.
-  MUTANT_LIMIT    the seconds after which a suite counts as failed (2400)
+  MUTANT_LIMIT    the seconds after which a suite is stopped, which is no result (7200)
   MUTANT_SUITES   the test suites to run (default: by the kind, see SUITES)
 
 The tests need qemu-riscv64 and qemu-riscv32 in the path. A run of all takes many hours, one build at a time. Not part of ci.sh, but
@@ -105,7 +105,7 @@ SUITES = {"backend": ["unit", "volatile", "run", "random", "heldout"], "elaborat
 # Seconds after which a suite counts as failed: a mutant may make a compiled
 # program run for ever, which a test notices by not ending. Without a mutant
 # the slowest suite took 13 minutes on a busy machine.
-LIMIT = int(os.environ.get("MUTANT_LIMIT", "2400"))
+LIMIT = int(os.environ.get("MUTANT_LIMIT", "7200"))
 COLUMNS = ["mutant", "kind", "proofs", "where", "proof s", "tests", "first", "test s", "changed"]
 DECL = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:private |protected |noncomputable )*"
                   r"(theorem|lemma|def|instance|abbrev|structure|inductive|example)\b\s*([^\s:({\[]*)")
@@ -376,17 +376,21 @@ def check_tests(tree, suites, scratch, name):
         total += secs
         if code == 0:
             continue
+        if code is None:
+            # on a machine with other work this says nothing of the mutant; a program that does
+            # not end is a failure of the suite itself, which has limits of its own
+            raise NoResult(f"{s}: no end after {secs} s")
         text = log.read_text(errors="replace")
         # lake says these two also of a Lean that was killed; and a message of
         # safecc, for a program that it has to take, ends a script by itself
         hit = re.search(r"^.*\bFAIL\b.*$", text, re.M) or \
             re.search(r"^(?!error: (?:build failed|.*exited with code)).*error.*$", text, re.M) or \
             re.search(r"^safecc: .*(?=\s*\Z)", text, re.M)
-        if killed(code) or (code is not None and not hit):
+        if killed(code) or not hit:
             raise NoResult(f"{s}: exit {code} without a failure")
         caught.append(s)
         if first == "-":
-            first = s + ": " + (hit.group(0) if hit else f"no end after {secs} s")
+            first = s + ": " + hit.group(0)
             # without the names of scratch directories
             first = re.sub(r"\S*/tmp\.\w+/", "", first.replace(str(tree) + "/", ""))
             first = re.sub(r"\s+", " ", re.sub(r": error: (\S+?:\d+):0: Expression.*", r": \1", first))[:160]

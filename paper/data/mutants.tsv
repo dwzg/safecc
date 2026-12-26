@@ -6,6 +6,10 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
+# Corrected by hand on 2026-12-27: volatile-bits-early had `run` (long_double.c, which fails on macOS
+# without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
+# script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
+# the same fault in this column; no row is known to have no true catch beside it.
 #@ ea6ae0b	2026-12-26
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
@@ -20,7 +24,7 @@ scope-later-parameter	elaborator	caught	safecc/Front/Sem/ElabDeclr.lean:elabPara
 kept-place	elaborator	caught	safecc/Front/Sem/ElabPure.lean:fpPlaceOp_ok	686	unit,run,random,surface	unit: safecc_tests/Sem.lean:6430	4554	-
 volatile-place-twice	elaborator	caught	safecc/Front/Sem/ElabVol.lean:assignOpEV_volL	488	unit,run,random,surface	unit: safecc_tests/Sem.lean:5614	5846	-
 volatile-pointer-twice	elaborator	survived	-	1857	volatile	volatile: volatile FAIL rv64 int *: r = o.v; R8@0 R8@0, expected R8@0	226	-
-volatile-bits-early	elaborator	survived	-	2094	volatile,run,random	volatile: volatile FAIL rv64 bit-field over two bytes: o.v = o.v; R1@1 R1@0 R1@1 W1@0 W1@1, expected R1@0 R1@1 R1@1 W1@0 W1@1	3636	-
+volatile-bits-early	elaborator	survived	-	2094	volatile	volatile: volatile FAIL rv64 bit-field over two bytes: o.v = o.v; R1@1 R1@0 R1@1 W1@0 W1@1, expected R1@0 R1@1 R1@1 W1@0 W1@1	3636	-
 kept-value-lost	elaborator	caught	safecc/Front/Sem/ElabPEffBase.lean:assignOpEV_bit	249	unit,run,random,surface	unit: safecc_tests/Elab.lean:352	1384	-
 cfg-for-continue	backend	caught	safecc/Compiler/CfgSpec.lean:trStmt_spec	4	run,random,heldout	run: no end after 1501 s	1743	-
 twin-do-continue	backend	caught	safecc/Compiler/CfgGen.lean:trStmtNL_eq	3	run	run: source FAIL compound_literal_jumps (qemu-riscv64 ): exit 231, the interpreter exits 213	880	-
