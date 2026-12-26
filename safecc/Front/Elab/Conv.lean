@@ -1440,7 +1440,8 @@ value of the expression is that of the bit-field after the assignment
 in the elaborator's own object (`scratchVar`) for a bit-field that is
 not volatile, the new value computed from it for each byte. `simple`
 says that `new` does not use the value the bit-field has: a volatile
-bit-field is then not read, but for the bytes it shares (`Bit-fields`). -/
+bit-field is then not read, but for the bytes it shares (`Bit-fields`), after `new`
+is evaluated. -/
 def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false)
     (place : Option Ident := none) (stash : Option Expr := none) (first : Bool := false) : E EV := do
   let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
@@ -1471,7 +1472,11 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
       let which := if simple then (List.range n).filter (!whole ·) else List.range n
       pure (some (c, Expr.assign (.int wk) (.var c) (bitBytes dm byte bit w true which)))
     else pure none : E (Option (Ident × Expr)))
-  if let some (_, rd) := raw then pre := pre ++ [rd]
+  -- a simple assignment reads the bytes that the bit-field shares only when the
+  -- new value is known: the right operand may store to the other members in them
+  -- (§6.5.16p3: the store comes after the value computations of the operands)
+  let rd : List Expr := (raw.map (·.2)).toList
+  if !simple then pre := pre ++ rd
   let read := match raw with
     | some (c, _) => bitValue dm wk (bitField dm (.load (.int wk) (.var c)) bit w) w k
     | none => bitValue dm wk (bitLoad dm byte bit w) w k
@@ -1514,7 +1519,7 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
     if post then cur.e
     else bitValue dm wk (if bit % 8 == 0 then stored
       else .binop .shr wk stored (.intConst .int (bit % 8))) w k
-  return { e := (pre ++ (if keep then [] else [set]) ++ stores).foldr (fun a acc => Expr.comma a acc)
+  return { e := (pre ++ (if keep then [] else [set]) ++ (if simple then rd else []) ++ stores).foldr (fun a acc => Expr.comma a acc)
              result, t := .int rk }
 
 /-- Simple assignment of a converted value (§6.5.16.1); `way` and `pn` as for

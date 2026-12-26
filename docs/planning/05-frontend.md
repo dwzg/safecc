@@ -329,10 +329,13 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - a `float` or `double` is accessed as the integer of its encoding
        (stage 8), a `long double` as the two halves of its encoding,
        the low one first;
-     - a pointer is accessed once as the integer of its size, which is
-       the observable access, and then read or written as a pointer in
-       the ordinary way, so that the value keeps its provenance. At an
-       address of a device the ordinary access is undefined in the
+     - a pointer is accessed as the integer of its size, which is
+       the access in the trace, and then read or written as a pointer in
+       the ordinary way, so that the value keeps its provenance; the value
+       of an assignment is read back. These are two loads for a read, and
+       two stores and a load for a write, where the abstract machine has one
+       access (§5.1.2.3p6): a fault, to be corrected
+       (docs/planning/10-volatile.md). At an address of a device the ordinary access is undefined in the
        semantics: volatile pointers are for objects in memory;
      - a structure or union as a whole (initialized, assigned, passed,
        returned) is read and written by its bytes, which is no access to
@@ -483,7 +486,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - *Volatile bit-fields* (§6.7.3p7, implementation-defined). An
        access is a volatile access of each byte that holds the
        bit-field, in the order of the addresses. A read reads them. A
-       simple assignment reads the bytes that the bit-field shares with
+       simple assignment evaluates its right operand, which may store to
+       those members, reads the bytes that the bit-field shares with
        other members (they are one memory location, §3.14p3) and then
        writes all its bytes; `op=`, `++` and `--` read all its bytes,
        once, and then write them. No access is as wide as the declared

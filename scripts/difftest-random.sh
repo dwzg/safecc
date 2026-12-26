@@ -30,7 +30,8 @@
 # meaning (safecc.Front.Rewrite), which no theorem is about. Those of gen_assign.py
 # combine an lvalue that has side effects with right operands of many forms, and
 # those of gen_promote.py compute with the values of bit-fields as they are, in
-# the types that these have in expressions.
+# the types that these have in expressions, and store to volatile ones and their
+# neighbours.
 # Those of gen_scopes.py use three names as typedef names, objects, constants,
 # parameters and tags in nested scopes. Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two

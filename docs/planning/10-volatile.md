@@ -81,8 +81,8 @@ objects in ordinary memory are in the core trace, not in the trace of the
 executable. They are still performed: the back end removes no load.
 
 **The elaborator** decides what an access is (05-frontend, "Volatile
-objects"): once for an integer; once as an integer and once in the
-ordinary way for a pointer; two halves for `long double`; byte by byte
+objects"): once for an integer; for a pointer twice for a read and three
+times for a write, which is a fault (see below); two halves for `long double`; byte by byte
 for a bit-field; none for a structure as a whole.
 
 **The surface semantics** already runs on the core's `Mem`, so it already
@@ -131,7 +131,7 @@ program:
 | pointer | one access of its size, as an integer | one access |
 | `float`, `double` | one access of its size | one access |
 | `long double` | two of 8 bytes, the low half first | the same |
-| bit-field | one per byte that holds it, by address | reads the shared bytes, then writes all its bytes |
+| bit-field | one per byte that holds it, by address | evaluates the right operand, reads the shared bytes, then writes all its bytes |
 | structure or union as a whole | none | none |
 | `op=`, `++`, `--` | the read, then the write | |
 
@@ -144,10 +144,18 @@ Points to note:
 - A *member* is volatile if its declaration or the type of the structure
   lvalue says so (§6.5.2.3p3). This is `const` today: `Cl.lv` carries one
   flag, and `σ.cq` holds the member qualifiers.
-- The elaborator accesses a volatile pointer twice, and the second access
-  is not in the trace. That is harmless for an object in memory. At a
-  device it is undefined in the core, so the semantics must not promise a
-  volatile pointer *in* a device register.
+- **The elaborator does not follow the table for pointers.** A read is two
+  loads: one as an integer, which is the event in the trace, and one as a
+  pointer, whose value the program uses and which is in no trace. A write is two
+  stores, and an assignment then reads the object back; `p += 1` is two loads, two
+  stores and one load. An interrupt between the two loads makes the program use
+  another value than that of the event, so this breaks §5.1.2.3p6 for
+  objects in memory too. At a device the second access is undefined in the
+  core. To be corrected by a volatile access of pointer type in the core
+  language.
+- `scripts/volatile-accesses.py` compares the loads and stores of the
+  executables with the table, for every type of object, and names the
+  pointers as the one known difference.
 
 ## Where the trace lives
 

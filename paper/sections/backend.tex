@@ -218,8 +218,13 @@ order and with their values (§5.1.2.3p6). Volatile accesses to ordinary
 objects are not part of the machine's trace. For these the proofs reach to
 the core program: a run of the source and the run of the core program end
 in the same memory, its list of events included. That the machine code
-makes each of them, once and in that order, is not a theorem; we looked at
-it in the loads and stores of one small program, on both targets. \lean{compile_correct} is stated for
+makes each of them, once and in that order, is not a theorem. A test runs
+executables in a small simulator and compares each load and store of a
+volatile object with what our rule for accesses asks, for 19 types of
+objects on both targets. It found that a volatile pointer is read twice for
+one access, and that an assignment writes it twice and reads it back: only the
+first of these is the event of the core program. This is a fault that is still
+in the compiler. \lean{compile_correct} is stated for
 the layout's own device-input function. \lean{compile_correct_input}
 holds for every input: what a volatile read returns is unknown to the
 implementation (§6.7.3p7), and the executable does not depend on it
