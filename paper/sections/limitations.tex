@@ -36,8 +36,13 @@ and the limits found while writing this paper.
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
 \item A few operations on floating types (item~2, \cref{sec:fp}).
-\item That the preprocessor rejects only what has no meaning, and that the parser accepts every
-  program that has a derivation (their results are proved, and are the only ones).
+\item That the preprocessor rejects only what has no meaning (its results are proved, and are the only ones).
+\item The parser accepts every program that has a derivation (\lean{parse_iff}), except, of valid C,
+  \lean{_Atomic (}type-name\lean{)} and \lean{*} as the size of an array, which are not supported, and
+  \lean{restrict} on a type that is no pointer type, declarations of \lean{__func__}, declarations of parameters without
+  an identifier list, and safecc's own \lean{__counted_by} among specifiers, which are not C.
+\item These theorems are about a function. The executable is recursive, so it can run out of stack on a program that is
+  nested deeply enough; 100{,}000 nested parentheses are parsed.
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
   lowering with run-time checks,
   \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).

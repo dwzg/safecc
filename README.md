@@ -36,7 +36,9 @@ repository has:
   specification of §6.4 (`safecc --tokens FILE`, `tokens_iff`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 and the rules that say which derivation is meant, as those
-  for typedef names (`safecc --parse FILE`, `parse_sound`);
+  for typedef names, and proved to accept every program with such a
+  derivation but for six named forms (`safecc --parse FILE`, `parse_sound`,
+  `parse_iff`);
 - the elaborator, from syntax trees to the core language, with every
   implicit conversion written out and the constraints of clause 6
   checked (tested against gcc and clang; what is not supported is

@@ -1022,3 +1022,45 @@ suites goals
 edit safecc/Front/Scoping.lean
 -  | (_, true) :: (.punct "(", _) :: _ => true
 +  | (_, true) :: (.punct "(", _) :: _ => false
+
+mutant spec-taken-restrict
+kind spec
+what the parser refuses restrict beside a typedef name, which can name a pointer type (§6.7.3p2)
+follow parse asks the same function at its end, so valid programs are refused
+suites goals
+edit safecc/Front/Taken.lean
+-def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict && !(specs ss).any isTypedefName
++def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict
+
+mutant spec-taken-declarations
+kind spec
+what declarations before the body of a function are said to be taken without an identifier list (§6.9.1p5, p6)
+follow the parser refuses them as before, so parse_complete is false
+suites goals
+edit safecc/Front/Taken.lean
+-  | .functionDefinition, [ss, d, _, _] => badRestrict ss || !hasIdents d
++  | .functionDefinition, [ss, _, _, _] => badRestrict ss
+
+# ---------------------------------------------------------------- parser
+
+mutant parser-paren
+kind backend
+what more than two pairs of parentheses around the name of a function are not looked through (§6.7.6p6); until 2026-12-26 the parser had this fault
+suites unit run
+edit safecc/Front/Parse.lean
+-  | .ident _ => true
+-  | .paren d => isJustNameD d
+-  | .none | .array .. | .func .. => false
++  | .ident _ => true
++  | .paren (.mk [] (.ident _)) => true
++  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
++  | _ => false
+
+mutant parser-taken
+kind backend
+what parse does not ask at its end whether it takes the tree; its functions refuse the same programs, so no test can see it
+suites unit run
+edit safecc/Front/Parse.lean
+-      if Scoping.taken t then pure tu
+-      else throw "parse: internal error: the syntax tree is one that the parser refuses"
++      pure tu

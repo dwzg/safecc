@@ -24,7 +24,8 @@ tokens, the preprocessor, and tokens with the values and types of their
 constants. The lexer is proved to produce the longest tokens of the
 grammar of §6.4, and the parser is proved sound against a table of the
 grammar of Annex A.2 and the rules by which the standard chooses among its
-derivations, as those for typedef names (\lean{parse_sound}). The preprocessor is proved to
+derivations, as those for typedef names (\lean{parse_sound}). It accepts every program that has such a
+derivation, but for six forms that a predicate names (\lean{parse_iff}). The preprocessor is proved to
 give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}), and phases 5 to 7
 those of a specification of §6.4 (\lean{tokens_iff}).
 

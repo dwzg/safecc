@@ -20,6 +20,8 @@ theorem safecc.Front.tokens_iff
 theorem safecc.Front.phase7_unique
 theorem safecc.Front.parse_sound
 theorem safecc.Front.Scoping.right_unique
+theorem safecc.Front.parse_complete
+theorem safecc.Front.parse_iff
 
 ## The preprocessor against its specification: the whole (§6.10), macro
 ## replacement (§6.10.3), the condition of #if (§6.10.1), and the lines of a file

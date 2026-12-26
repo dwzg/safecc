@@ -174,15 +174,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        identifier. `safecc/Front/Scoping.lean` has the rules that choose
        a derivation, and `15-tokens-and-names.md` says how to read them.
        They leave only one (`right_unique`).
-   - *Not proved.* Completeness: that every derivable token string is
-     accepted (with the scope rule). It is tested: the corpus, as
-     `safecc.C.Print` writes it, and `tests/Parse` are parsed in
-     `scripts/difftest-run.sh` (`safecc --parse FILE` prints the
-     derivations), and `safecc_tests/Parse.lean` has the cases of the
-     typedef rule and the syntax errors.
-   - *Not accepted.* `_Atomic ( type-name )` (§6.7.2.4;
-     `__STDC_NO_ATOMICS__` is defined) and `*` in array declarators
-     (§6.7.6.2; `__STDC_NO_VLA__` is defined).
+     - The other direction, `parse_complete`: what has a derivation that
+       the standard means is accepted, but for the forms that
+       `Scoping.taken` names. So `parse` succeeds if and only if there is
+       such a derivation (`parse_iff`), and its fuel is enough for any
+       input. This proof is about the functions of the parser
+       (`safecc/Front/Complete`), and a change of them changes it.
+   - *Not accepted* (`safecc.Front.Taken`): `_Atomic ( type-name )` (§6.7.2.4;
+     `__STDC_NO_ATOMICS__` is defined), `*` in array declarators
+     (§6.7.6.2; `__STDC_NO_VLA__` is defined), three constraints or
+     reserved names that the parser checks itself, and `__counted_by` among
+     the specifiers.
+   - *Depth.* The compiled parser is recursive: 100,000 nested parentheses
+     are parsed. It can run out of stack on deeper ones, which the theorems
+     do not speak of.
    - *Headers.* `offsetof` is now `((size_t)&((type *)0)->member)`,
      which is in the grammar; the elaborator has to take it as an
      integer constant expression (§6.6p10).

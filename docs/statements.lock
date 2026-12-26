@@ -409,6 +409,29 @@ type:
     ∀ {ts : List safecc.Front.Token} {t t' : safecc.Front.Tree},
       safecc.Front.Scoping.Right ts t → safecc.Front.Scoping.Right ts t' → Eq t t'
 
+## safecc.Front.parse_complete
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 6e0790f3e132798acc76df6b7b4cf9fac5a13c286052f1bee340ea15aa7b235c
+type:
+    ∀ {ts : List safecc.Front.LTok} {t : safecc.Front.Tree},
+      safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) t →
+        Eq (safecc.Front.Scoping.taken t) Bool.true →
+          Exists fun (tu : safecc.Front.Ast.TransUnit) => And (Eq (safecc.Front.parse ts) (Except.ok tu)) (Eq tu.tree t)
+
+## safecc.Front.parse_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 5a1cf9c4b2c037216357118c10af0d918481e1a235948d1e7900c1e0758d3150
+type:
+    ∀ {ts : List safecc.Front.LTok},
+      Iff (Exists fun (tu : safecc.Front.Ast.TransUnit) => Eq (safecc.Front.parse ts) (Except.ok tu))
+        (Exists fun (t : safecc.Front.Tree) =>
+          And (safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) t)
+            (Eq (safecc.Front.Scoping.taken t) Bool.true))
+
 ## safecc.Front.PP.preprocess_sound
 kind: theorem
 universes: []
