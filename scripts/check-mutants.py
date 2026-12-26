@@ -52,7 +52,8 @@ Usage: scripts/check-mutants.sh [OPTION ...] [MUTANT ...]
   --proofs        only build the proofs
   --tests         only run the tests
   --setup         only prepare the two trees that the mutants are copied from
-  --baseline      run the tests without a mutant: they must all pass
+  --baseline      run the tests without a mutant: they must all pass. --record asks for it, in the
+                  same scratch directory: a suite that fails on the machine anyway catches nothing
   --record FILE   put the results into FILE (paper/data/mutants.tsv), in the
                   place of those of the same mutants; with --proofs or
                   --tests, the other half of a result stays as it is
@@ -532,7 +533,20 @@ def main():
     if "--baseline" in opts:
         caught, first, secs = check_tests(scratch / "tests", env.split() if env else list(ALL), scratch, "baseline")
         print(f"baseline: {'fails: ' + first if caught else 'every suite passes'} ({secs} s)")
+        if not caught:
+            note = scratch / "tests" / "baseline.json"
+            old = json.loads(note.read_text()) if note.exists() else []
+            note.write_text(json.dumps(sorted({*old, *(env.split() if env else ALL)})))
         return 1 if caught else 0
+
+    # a suite that fails without a mutant, for a reason of the machine, would catch every one
+    if "--record" in opts and "--proofs" not in opts:
+        note = scratch / "tests" / "baseline.json"
+        passed = set(json.loads(note.read_text())) if note.exists() else set()
+        need = {x for m in mutants for x in suites_of(m)} - {"goals"} - passed
+        if need:
+            sys.exit(f"mutants: --record needs suites that pass without a mutant: run --baseline first "
+                     f"(MUTANT_SUITES='{' '.join(sorted(need))}')")
 
     commit = (scratch / "proofs/mutants.commit").read_text()[:7]
     rows, status = [], 0

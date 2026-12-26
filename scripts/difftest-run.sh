@@ -210,6 +210,10 @@ scripts/check-wx.py "$dir"/*.elf
 # below.
 hosts=()
 for c in gcc clang; do command -v "$c" >/dev/null 2>&1 && hosts+=("$c"); done
+# Where the host's `long double` is its `double`, as on macOS for ARM, long_double.c
+# computes something else there: it is compared with the executables only.
+narrow=no
+if [ "${#hosts[@]}" -gt 0 ] && [ "$(echo __LDBL_MANT_DIG__ | "${hosts[0]}" -E -P - | tail -n 1)" = 53 ]; then narrow=yes; fi
 n=0
 for f in tests/Run/*.c tests/Run/ordinary/*.c; do
   name="$(basename "$f" .c)"
@@ -222,6 +226,7 @@ for f in tests/Run/*.c tests/Run/ordinary/*.c; do
     echo "source  FAIL $name: the interpreter exits $status for rv32, $want for rv64"; exit 1
   fi
   for c in "${hosts[@]}"; do
+    [ "$name $narrow" != "long_double yes" ] || { echo "source  note $name: not compared with $c, whose long double is double"; continue; }
     for o in -O0 -O2; do
       "$c" -std=c17 -funsigned-char -w "$o" "$f" -o "$dir/run.bin"
       set +e; "$dir/run.bin"; status=$?; set -e
