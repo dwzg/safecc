@@ -297,6 +297,7 @@ import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
+import safecc.Front.Calls
 import safecc.Front.Moves
 import safecc.Front.Zero
 import safecc.Front.Sizes

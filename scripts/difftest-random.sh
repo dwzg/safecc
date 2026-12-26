@@ -22,7 +22,9 @@
 # not assigned on every path, which the profile sets to 0 and names: nothing else may be on
 # the standard error. The program for the host initializes them with 0, and the surface
 # semantics may find that an unassigned object is read. Those of gen_safe_stored.py store
-# pointers to objects of static storage duration in lists, trees and tables. Those of gen_floats.py
+# pointers to objects of static storage duration in lists, trees and tables. Half of them
+# call functions through stored pointers, and say so in their first line: --bounded must
+# reject these, and compile the others. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host. Those of gen_decls.py have the
@@ -81,7 +83,7 @@ notes() {
   mv "$dir/rest" "$dir/err"
 }
 
-ran=0; elf=0; surface=0
+ran=0; elf=0; surface=0; bound=0; calls=0
 for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_stored paths bytes floats rounding decls scopes assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
@@ -132,7 +134,23 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
           cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
         fi
       done
-      for mode in "${modes[@]}"; do
+      use=("${modes[@]}")
+      if [ "$gen" = safe_stored ]; then
+        if head -n 1 "$f" | grep -qx '/\* calls through stored pointers \*/'; then
+          # there is no bound on the memory of such a program
+          use=(--safe)
+          mkdir "$dir/unbounded.$calls"
+          set +e; "$safecc" "$f" -o "$dir/unbounded.$calls/elf" --target "$t" --bounded 2>"$dir/err"; got=$?; set -e
+          if [ "$got" -ne 1 ] || [ -e "$dir/unbounded.$calls/elf" ] || [ "$(cat "$dir/err")" != \
+              "safecc: $f: not bounded: a function is called through a pointer, or functions call each other in a cycle" ]; then
+            echo "random  FAIL $seed ($t --bounded): exit $got, not rejected for its calls through pointers: $(head -n 1 "$dir/err")"; exit 1
+          fi
+          calls=$((calls + 1))
+        else
+          bound=$((bound + 1))
+        fi
+      fi
+      for mode in "${use[@]}"; do
         # shellcheck disable=SC2086
         "$safecc" "$f" -o "$dir/elf" --target "$t" $mode 2>"$dir/err" || { cat "$dir/err"; echo "random  FAIL $seed ($t $mode): not compiled"; exit 1; }
         [ "$gen" != safe_zero ] || notes "$f"
@@ -162,6 +180,10 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
     ran=$((ran + 1))
   done
 done
+# both kinds of programs of gen_safe_stored.py, where there are two seeds or more
+if [ "$count" -ge 2 ] && { [ "$bound" -eq 0 ] || [ "$calls" -eq 0 ]; }; then
+  echo "random  FAIL safe_stored: $bound programs with a bound on their memory, $calls without"; exit 1
+fi
 mkdir "$dir/macros"
 python3 tests/Random/gen_macros.py $((10 * from)) $((10 * (from + count))) "$dir/macros"
 # the tokens of a text, one a line
@@ -192,4 +214,5 @@ for f in "$dir/macros"/*.c; do
   macros=$((macros + 1))
 done
 echo "random  ok   $macros texts preprocessed as $cc does, $rejected rejected by both"
+echo "random  ok   stored pointers: $bound times --bounded gives a bound, $calls times it rejects calls through them"
 echo "random  ok   $ran programs agree with $cc in the interpreter, $surface runs in the surface semantics, and $elf executables, $zeroed notes of objects set to 0"

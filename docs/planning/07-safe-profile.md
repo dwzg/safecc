@@ -1143,9 +1143,8 @@ profile.
   that makes one is in the profile but not bounded (`--bounded` rejects
   it).
 
-Objects of the function that are pointers to functions, pointers to
-functions of static storage duration or in structures, and comparisons
-of pointers to functions are not in the profile yet.
+Pointers to functions of static storage duration and in structures came
+later, with objects of a function that are pointers to functions (stage 38, "Pointers to functions" there).
 
 ## Pointers to objects of the function (stage 29)
 
@@ -2088,7 +2087,7 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 
 ### What is done: stored pointers
 
-The first two parts. Left are pointers to functions in tables.
+All three parts.
 
 **The invariant** is `PtrInv.ok U c q`, for each pointer `q` to `U` that an assigned part of an object holds (`HoldsG`) or
 a structure value has (`AggVal`). The class leaves open what it says; the proof of the profile takes `StaticP`,
@@ -2130,6 +2129,18 @@ among them, are stored as they come (`initOk`, `globPtrOk`), in structures and t
 type `struct node *` is a part of a cell, of an array or of a structure, and what is stored through `struct node **` is a static
 pointer, whoever holds the object. So `&m` is passed for a cell `m` (`objIs`), also unassigned for an out-parameter, and one whose
 address is taken has to be a cell: a pointer that may point to an object of the function is not given away by its address.
+
+**Pointers to functions.** `StaticP` has a second case: a pointer to a function of the program of the type `U`
+without counts (`FunPt`). It says nothing of the memory either, so tables, members and assignments of such pointers come with the rest:
+start-up stores the address of a function as that of an object (`globPtrOk`), and the name of a function and a parameter
+that is a pointer to one are values (`chkRv`). A stored pointer may be null, a parameter may not (`Var.fn`). So the call `t[i](x)` is guarded
+as `*p` is, `(1 / (t[i] != 0), t[i])(x)`, by a pass before the check (`Front.Calls`), and the
+comparison with the program without checks takes the guard, because a call through a null pointer is undefined (`Rel.callPtr`, §6.5.2.2p1). The arguments
+are checked as in a call through a parameter (`ptrFnCall`): no function of the type may keep the pointer it is given.
+An object of a function that is a pointer to a function is always a cell.
+A stored pointer is not passed for a parameter, which is called without a check, and `(*t)[i++](x)`
+and the like stay out, since the check evaluates the pointer twice. As before, a program with a call through a pointer has no bound on its
+memory.
 
 **Not accepted** although the invariant would allow it: `f(x)->m` and `(p = q)->m`, where the pointer is no object and
 its evaluation cannot be repeated for the check. The program has to name the pointer.
