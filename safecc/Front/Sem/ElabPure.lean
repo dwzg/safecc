@@ -2339,6 +2339,10 @@ theorem formWay_of_bfWay {P : String → Option Bool} {l r : Ast.Expr} (h : bfWa
     unfold bfWay at h
     rwa [hb, if_neg (by decide), if_neg hp] at h
 
+/-- The name of the object for the address of one that is not volatile. -/
+theorem placeNm_nv {b : Bool} (h : b = false) (w : LvWay) (r : Ast.Expr) : placeNm w r = placeNm (placeWay b w) r := by
+  rw [h]; rfl
+
 /-- The elaborator and the semantics keep the address in the same object
 (`Elab.placeNm`). -/
 theorem placeNm_of {s : Elab.St} (ha : PAgrees dm σ s ctx env) {l r : Ast.Expr} (h : formWay (nfId σ) l r ≠ .none) :
@@ -2428,7 +2432,7 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [Option.some_or] at he
   obtain ⟨hfc, hf, hsc, hway⟩ := fasgOk_some hfa
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
-  rw [placeNm_of (ha1.keep k2) (formWay_of_lvWay hway)] at he
+  rw [← placeNm_nv vol1, placeNm_of (ha1.keep k2) (formWay_of_lvWay hway)] at he
   obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok hs hc ih ha h1 (ha1.keep k2) hpl t1 b1 vol1 ev1 hpr t2 ev2 hps hfc hf hway (nfVar_of (ha1.keep k2)) he
   have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
   refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩

@@ -5588,6 +5588,15 @@ def volTraces : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   ("static volatile int a[2] = {1, 2}; static int n; static volatile int *f(void) { n++; return
     &a[1]; } int main(void) { *f() = 5; return *f() * 10 + n; }",
     52, [wrE 0 4 5, rdE 0 4 5]),
+  -- `E1` with a volatile access is evaluated once, before a call in `E2`, and the
+  -- object is read after it (§6.5.16.2p3)
+  ("static volatile int i = 1, a[2] = {3, 4}; static int f(void) { a[0]++; return i; } int main(void)
+    { a[i] += 2; a[i] -= f(); return a[1]--; }",
+    5, [rdE 0 4 1, rdE 1 4 4, wrE 1 4 6, rdE 0 4 1, rdE 2 4 3, wrE 2 4 4, rdE 0 4 1, rdE 1 4 6, wrE 1 4 5,
+      rdE 1 4 5, wrE 1 4 4]),
+  -- the same with a step in `E1`, and in the lvalue of `++`
+  ("static volatile int a[2] = {3, 4}; int main(void) { int i = 0; a[i++] *= a[1]; return --a[i] + i; }",
+    4, [rdE 0 4 4, rdE 1 4 3, wrE 1 4 12, rdE 0 4 4, wrE 0 4 3]),
   -- a counter that is waited for
   ("static volatile unsigned t; int main(void) { while (++t < 3) ; return t++ > 2; }",
     1, [rdE 0 4 0, wrE 0 4 1, rdE 0 4 1, wrE 0 4 2, rdE 0 4 2, wrE 0 4 3, rdE 0 4 3, wrE 0 4 4]),
@@ -5687,10 +5696,8 @@ def volOut : List String := [
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
   "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
   "int main(void) { return *(volatile int[1]){3}; }",
-  -- `E1` with a side effect or a volatile access is evaluated through a
-  -- temporary object
-  "int i; volatile int a[2]; int main(void) { a[i++] += 1; return 0; }",
-  "volatile int i, a[2]; int main(void) { a[i]++; return 0; }",
+  -- a value of a floating type
+  "int i; volatile int a[2]; int main(void) { a[i++] += 1.5; return 0; }",
   -- the value of `b++` for a `_Bool`
   "volatile _Bool b; int main(void) { b++; return 0; }"]
 #guard volOut.all fun src => lunitOf src == none && elabOk src
@@ -6408,6 +6415,33 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 -- not of the fragment: a fifth level (`Elab.keptMax`); the elaborator uses its
 -- temporaries for it
 #guard outRun "double a[5]; int f(void) { return 1; } int main(void) { a[f() + 3] += a[f() - 1] += a[f()] += a[f() + 1] += a[f() + 2] += f(); return (int)(a[0] + a[1] + a[2] + a[3] + a[4]); }" 5
+-- a volatile object: the address of one that an lvalue with side effects, a call or
+-- a volatile access designates is kept in the same objects (`Elab.volatilePlace`)
+#guard inRun "volatile int a[3]; int f(void) { return 1; } int main(void) { int i = 0; a[i++] += 2; a[f()] -= f(); --a[(i = 2)]; return a[0] * 10 + a[f()]++ - a[2] + i; }" 22
+#guard inRun "volatile int a[4], k; int f(void) { a[k]++; return 1; } int main(void) { a[k] += 5; a[f() + 1] += a[f()] += f(); k++; a[k]++; return a[0] * 10 + a[1] + a[2]; }" 83
+#guard inRun "volatile unsigned r[2]; volatile unsigned *reg(int i) { return r + i; } unsigned bit(int n) { *reg(1) |= 1u << n; return 1u << n; } int main(void) { *reg(0) |= bit(2); *reg(0) ^= bit(1); return r[0] * 10 + r[1]; }" 66
+-- not of the fragment: with a value of a floating type, and `_Bool` with a postfix
+-- operator
+#guard outRun "volatile int a[3]; int main(void) { int i = 0; a[i++] += 2.5; return a[0] + i; }" 3
+#guard outRun "volatile _Bool b[2]; int main(void) { int i = 0; b[i++]++; return b[0] + i; }" 2
+-- unsequenced (§6.5p2)
+#guard lunitOf "volatile int a[3]; int main(void) { int i = 0; a[i++] += i; return 0; }" != none
+#guard keptOf "volatile int a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); a[0] += f(); return 0; }" == [0, 1]
+#guard keptOf "volatile int a[3]; int f(void) { return 1; } int main(void) { a[1] += f(); a[f()] += 2; return 0; }" == [0, 0]
+#guard keptOf "volatile int a[2][2], *p[2], n; int f(void) { return 1; } int main(void) { a[1][0] += f(); p[1][0] += f(); a[n][0] += f(); return 0; }" == [0, 1]
+#guard keptOf "volatile int a[2][2], *p[2], n[2]; int f(void) { return 1; } int main(void) { int i = 1; a[1][i] += f(); p[1][0] += f(); *p[i] += f(); return 0; }" == [0, 0]
+#guard keptOf "struct r { volatile unsigned i, d[4]; } *q; int f(void) { return 1; } int main(void) { q->d[q->i] += f(); return 0; }" == [0, 1]
+#guard keptOf "struct r { volatile unsigned i, d[4]; } *q; int f(void) { return 1; } int main(void) { q->d[1] += f(); q->i += f(); return 0; }" == [0, 0]
+#guard keptOf "volatile int v; int a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); v += f(); return v; }" == [0, 0]
+-- by the types of the operands, as far as the declarations of identifiers and
+-- members say, not by what else the unit has
+#guard keptOf "struct { int n[2]; double d; unsigned b : 3; } s[2]; double g(void) { return 1; } int f(void) { return 1; } int main(void) { s[0].n[f()] += f(); s[f()].d = f(); s[f()].n[0] += (int)g(); return 0; }" == [0, 0, 0]
+#guard keptOf "struct { int n[2]; double d; unsigned b : 3; } s[2]; double g(void) { return 1; } int f(void) { return 1; } int main(void) { s[0].n[f()] += g(); s[f()].b = f(); return 0; }" == [0, 0, 1]
+#guard keptOf "struct { double d; } s[2]; int f(void) { return 1; } int main(void) { s[f()].d += f(); return 0; }" == [0, 1]
+#guard keptOf "typedef volatile unsigned V; struct r { V c; unsigned i; }; struct r *q(void); int f(void) { return 1; } int main(void) { q()->i += f(); return 0; }" == [0, 0]
+#guard keptOf "typedef volatile unsigned V; struct r { V c; unsigned i; }; struct r *q(void); int f(void) { return 1; } int main(void) { q()->c += f(); return 0; }" == [0, 1]
+#guard keptOf "typedef struct { long double ld; } max_align_t; struct { int n[2]; } s; int f(void) { return 1; } int main(void) { s.n[f()] += f(); return 0; }" == [0, 0]
+#guard keptOf "struct { volatile int n[2]; } s; int f(void) { return 1; } int main(void) { s.n[f()] += f(); return 0; }" == [0, 1]
 -- a function declares an object only for the levels that it uses, and a unit
 -- without such assignments is not rewritten (`Ast.keepUnit`)
 #guard keptOf "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return 0; }" == [0, 1]

@@ -473,6 +473,11 @@ def placeNm (w : Sem.LvWay) (r : Ast.Expr) : String :=
   | .before => if Sem.calmE r then placeName else keptName (Sem.keepD r)
   | _ => placeName
 
+/-- The way for the name of the object (`placeNm`): the address of a volatile object
+(`vol`) that is not evaluated twice is kept before the right operand is evaluated,
+whatever its form (`volatilePlace`). -/
+def placeWay (vol : Bool) (w : Sem.LvWay) : Sem.LvWay := if vol then .before else w
+
 /-- Whether an identifier is a name of `keptName`. -/
 def isKeptName (x : String) : Bool := x.startsWith ".kept"
 

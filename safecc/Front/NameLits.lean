@@ -679,23 +679,11 @@ def memAsg (flt : Bool) : Expr → Bool
   | .member e _ _ => !Sem.pureE e || flt && castIn e
   | _ => false
 
-/-- The declaration of the implementation's object that keeps the address of
-an lvalue (`Elab.placeName`), `static void *NAME;`, for a unit that has an
-assignment that may need it: one of the form `stepAsg`, where a floating type
-is mentioned, or of the form `memAsg`, where a bit-field is. The operands
-decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`). -/
-def placeDecls (tu : TransUnit) : TransUnit :=
-  let no : Spec → Bool := fun _ => false
-  if tu.any (someX (stepAsg (tu.any (someX (fun _ => false) volS))) no) && tu.any (someX floatE floatS) ||
-      tu.any (someX (memAsg (tu.any (someX floatE floatS))) no) && tu.any (someX (fun _ => false) bitS) then
-    [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
-  else []
-
-/-- Whether the declaration specifiers `ss` name a floating type, or a typedef name
-of `ts`. -/
-def fltSpecs (ts : List String) (ss : List Spec) : Bool := ss.any fun
+/-- Whether `p` holds of one of the declaration specifiers `ss`, or one is a typedef
+name of `ts`. -/
+def specIn (p : Spec → Bool) (ts : List String) (ss : List Spec) : Bool := ss.any fun
   | .typedefName x => ts.contains x
-  | s => floatS s
+  | s => p s
 
 mutual
 /-- The parameters in the function declarators of a declarator (§6.7.6.3). -/
@@ -721,55 +709,184 @@ where
     | .decl ss ds => ds.map fun d => (ss, d.d)
     | .assert .. => []
 
-/-- The identifiers that a unit declares in some scope as an object of a floating
-type, or as a typedef name of one; with `derived` also those of a type derived from
-one (§6.2.5p20), as an array, a pointer or a function. -/
-def fltNames (derived : Bool) (tu : TransUnit) : List String :=
+/-- The identifiers that a unit declares in some scope as an object of a type that
+has a specifier or qualifier for which `p` holds, or as a typedef name of one; with
+`derived` also those of a type derived from one (§6.2.5p20), as an array, a pointer
+or a function. -/
+def specNames (p : Spec → Bool) (derived : Bool) (tu : TransUnit) : List String :=
   (allDeclrs tu).foldl (fun ts (ss, d) =>
     match d.name? with
-    | some x => if (derived || d.near 0 == 0) && fltSpecs ts ss then x :: ts else ts
+    | some x => if (derived || d.near 0 == 0) && specIn p ts ss then x :: ts else ts
     | none => ts) []
 
-/-- Whether something in `e` may have a floating type or be a bit-field, `ds` being
-the identifiers of floating types and types derived from them: such an identifier,
-a floating constant, a type name, or a member of any type. -/
-def mayFlt (ds : List String) : Expr → Bool :=
-  someE (fun
-    | .ident x => ds.contains x
-    | .member .. => true
-    | e => floatE e) (fun s => fltSpecs ds [s])
+/-- Whether a structure or union specifier has a member with the identifier `f` that is
+a bit-field, with `bits`, or whose type has a specifier or qualifier for which `p`
+holds (`specIn`). -/
+def hasMember (p : Spec → Bool) (bits : Bool) (ds : List String) (f : String) : Spec → Bool
+  | .su _ _ ms => ms.any fun
+    | .field ss mds => mds.any fun | .mk d w => d.name? == some f && (bits && w.isSome || specIn p ds ss)
+    | .assert .. => false
+  | _ => false
+
+/-- Whether the type of `e` may have a specifier or qualifier for which `p` holds, by
+its form: `ds` are the identifiers of such types and types derived from them, `mem`
+says it of the members, by their identifiers, and `c` of the constants. The type of a
+subscript, a call or what a pointer points to is that of the array, the function or
+the pointer, whichever it is derived from (§6.5.2.1, §6.5.2.2, §6.5.3.2). -/
+def typeHas (p : Spec → Bool) (c : Expr → Bool) (mem : String → Bool) (ds : List String) : Expr → Bool
+  | .ident x => ds.contains x
+  | .paren e | .postfix _ e | .prefix _ e | .unary _ e | .call e _ | .index e _ | .assign _ e _ | .comma _ e =>
+    typeHas p c mem ds e
+  | .member e _ f => mem f || typeHas p c mem ds e
+  | .cast (.mk ss _) _ | .compound (.mk ss _) _ _ => specIn p ds ss
+  | .binary _ a b | .cond _ a b => typeHas p c mem ds a || typeHas p c mem ds b
+  | .generic .. => true
+  | e => c e
+
+/-- The identifiers of a unit that say which assignments keep an address. -/
+structure KeepNames where
+  /-- The objects of a floating type (`Sem.formWay`). -/
+  flt : List String
+  /-- Those of a floating type or a type derived from one (`typeHas`). -/
+  fltD : List String
+  /-- Whether a member with this identifier may have a floating type. -/
+  fltM : String → Bool
+  /-- Whether a member with this identifier may be a bit-field. -/
+  bitM : String → Bool
+  /-- The volatile objects. -/
+  vol : List String
+  /-- Those of a volatile-qualified type or a type derived from one. -/
+  volD : List String
+  /-- Whether a member with this identifier may be volatile. -/
+  volM : String → Bool
+
+/-- Whether a declarator declares its identifier as a volatile pointer, `* volatile x`
+(§6.7.6.1p1). -/
+def Declarator.volPtr : Declarator → Bool
+  | .mk ptrs (.ident _) => ptrs.getLast?.any (·.contains "volatile")
+  | _ => false
+
+/-- The names of a unit. -/
+def KeepNames.of (tu : TransUnit) : KeepNames :=
+  let fd := specNames floatS true tu
+  let vd := specNames volS true tu
+  let mem (q : String → Spec → Bool) (f : String) : Bool := tu.any (someX (fun _ => false) (q f))
+  { flt := specNames floatS false tu, fltD := fd
+    fltM := mem (hasMember floatS false fd), bitM := mem (hasMember (fun _ => false) true [])
+    vol := specNames volS false tu ++ (allDeclrs tu).filterMap fun (_, d) => if d.volPtr then d.name? else none
+    volD := vd, volM := mem (hasMember volS false vd) }
+
+/-- Whether the type of `e` may be volatile-qualified, or derived from such a type. -/
+def KeepNames.isVol (ns : KeepNames) : Expr → Bool := typeHas volS (fun _ => false) ns.volM ns.volD
+
+mutual
+/-- Whether finding the object that the lvalue `e` designates may read a volatile
+object (§5.1.2.3p2), by its form (`Sem.pureE`) and the names `ns`. -/
+def addrReads (ns : KeepNames) : Expr → Bool
+  | .ident _ => false
+  | .paren e | .member e false _ => addrReads ns e
+  | .member e true _ | .unary _ e => ptrReads ns e
+  | .index a i => ptrReads ns a || valReads ns i
+  | _ => true
+
+/-- `addrReads` for the value of `e`, a pointer or an array. A pointer that is an
+element, a member or what a pointer points to is taken for one that is not volatile
+itself. -/
+def ptrReads (ns : KeepNames) : Expr → Bool
+  | .ident x => ns.vol.contains x
+  | .const _ => false
+  | .paren e | .cast _ e => ptrReads ns e
+  | .member e false _ | .unary "&" e => addrReads ns e
+  | .member e true _ | .unary "*" e => ptrReads ns e
+  | .index a i => ptrReads ns a || valReads ns i
+  | .binary _ a b => valReads ns a || valReads ns b
+  | _ => true
+
+/-- `addrReads` for the value of `e`, whose type says whether it is volatile. -/
+def valReads (ns : KeepNames) : Expr → Bool
+  | .ident x => ns.vol.contains x
+  | .const _ => false
+  | .paren e | .cast _ e => valReads ns e
+  | .unary "&" e => addrReads ns e
+  | .unary "*" e => ns.isVol e || ptrReads ns e
+  | .unary _ e => valReads ns e
+  | .member e arrow f => ns.volM f || ns.isVol e || (if arrow then ptrReads ns e else addrReads ns e)
+  | .index a i => ns.isVol a || ptrReads ns a || valReads ns i
+  | .binary _ a b => valReads ns a || valReads ns b
+  | _ => true
+end
+
+/-- Whether the implementation keeps the address of the operand `l` of a compound
+assignment, `++` or `--`, as it is a volatile object (`Elab.volatilePlace`): `l` has
+side effects by its form, or may read a volatile object to find the one that it
+designates. -/
+def volOnce (ns : KeepNames) (l : Expr) : Bool :=
+  (!Sem.pureE l || addrReads ns l) && ns.isVol l
+
+/-- A compound assignment, `++` or `--` with an operand of the form `volOnce`. -/
+def volAsg (ns : KeepNames) : Expr → Bool
+  | .assign op l _ => op != "=" && volOnce ns l
+  | .prefix _ l | .postfix _ l => volOnce ns l
+  | _ => false
+
+/-- The declaration of the implementation's object that keeps the address of
+an lvalue (`Elab.placeName`), `static void *NAME;`, for a unit that has an
+assignment that may need it: one of the form `stepAsg`, where a floating type
+is mentioned, or of the form `memAsg`, where a bit-field is, or of the form `volAsg`.
+The operands decide whether it is used (`Elab.fpPlaceOp`, `Elab.bitPlace`,
+`Elab.volatilePlace`). -/
+def placeDecls (tu : TransUnit) : TransUnit :=
+  let no : Spec → Bool := fun _ => false
+  if tu.any (someX (stepAsg (tu.any (someX (fun _ => false) volS))) no) && tu.any (someX floatE floatS) ||
+      tu.any (someX (memAsg (tu.any (someX floatE floatS))) no) && tu.any (someX (fun _ => false) bitS) ||
+      tu.any (someX (fun _ => false) volS) && tu.any (someX (volAsg (.of tu)) no) then
+    [.decl 0 (.decl [.storage "static", .prim "void"] [⟨.mk [[]] (.ident Elab.placeName), none⟩])]
+  else []
+
+/-- Whether `e` is a member (§6.5.2.3), in parentheses or not, whose identifier `m`
+holds of. -/
+def bitMember (m : String → Bool) : Expr → Bool
+  | .member _ _ f => m f
+  | .paren e => bitMember m e
+  | _ => false
 
 /-- Whether the assignment `l op r` keeps the address of `l` in an object of the
-function (`Sem.keepsE`, `Elab.placeNm`), `fs` being the identifiers that may be
-objects of a floating type (`Sem.formWay`) and `ds` those of `mayFlt`. Where this
-is false for one that needs the object, there is none, and the elaborator takes
-temporary objects as for a level over `Elab.keptMax`. -/
-def keepsAt (fs ds : List String) (op : String) (l r : Expr) : Bool :=
-  Sem.keepsE op l r && !Sem.stepS (fun x => !fs.contains x) l && (mayFlt ds l || mayFlt ds r)
+function (`Elab.placeNm`), as far as its form and the names `ns` say:
+- one of a floating type or to a bit-field, if `l` is evaluated before `r`
+  (`Sem.formWay`);
+- a compound assignment to a volatile object, if `l` is not evaluated twice
+  (`Elab.volatilePlace`).
+Where this is false for one that needs the object, there is none, and the elaborator
+takes temporary objects as for a level over `Elab.keptMax`. -/
+def keepsAt (ns : KeepNames) (op : String) (l r : Expr) : Bool :=
+  let fl := typeHas floatS floatE ns.fltM ns.fltD
+  Sem.keepsE op l r &&
+    (!Sem.pureE l && !Sem.stepS (fun x => !ns.flt.contains x) l && (bitMember ns.bitM l || op != "=" && (fl l || fl r)) ||
+      op != "=" && volOnce ns l)
 
 /-- The declarations of the objects of a function that keep addresses of lvalues
 while right operands are evaluated (`Elab.keptName`, `Elab.placeNm`), `void *NAME;`:
 one for each level that its body uses, up to `Elab.keptMax` levels. -/
-def keepDecls (fs ds : List String) (l : Nat) (body : List BlockItem) : List BlockItem :=
+def keepDecls (ns : KeepNames) (l : Nat) (body : List BlockItem) : List BlockItem :=
   ((List.range Elab.keptMax).filter fun n => someB (fun
-    | .assign op l r => keepsAt fs ds op l r && Sem.keepD r == n
+    | .assign op l r => keepsAt ns op l r && Sem.keepD r == n
     | _ => false) (fun _ => false) body).map fun n =>
     .decl l (.decl [.prim "void"] [⟨.mk [[]] (.ident (Elab.keptName n)), none⟩])
 
 /-- A function definition with `keepDecls` at the start of its body. -/
-def keepExt (fs ds : List String) : ExtDecl → ExtDecl
-  | .fn l specs d kr body => .fn l specs d kr (keepDecls fs ds l body ++ body)
+def keepExt (ns : KeepNames) : ExtDecl → ExtDecl
+  | .fn l specs d kr body => .fn l specs d kr (keepDecls ns l body ++ body)
   | e => e
 
-/-- Whether a unit has something of a floating type or a bit-field: no other
-assignment keeps an address. -/
+/-- Whether a unit has something of a floating type, a bit-field or the qualifier
+`volatile`: no other assignment keeps an address. -/
 def keepAny (tu : TransUnit) : Bool :=
-  tu.any (someX floatE floatS) || tu.any (someX (fun _ => false) bitS)
+  tu.any (someX floatE floatS) || tu.any (someX (fun _ => false) fun s => bitS s || volS s)
 
 /-- The translation unit with the objects that keep addresses declared in its
 functions (`keepExt`), if one may need them (`keepAny`). -/
 def keepUnit (tu : TransUnit) : TransUnit :=
-  if keepAny tu then tu.map (keepExt (fltNames false tu) (fltNames true tu)) else tu
+  if keepAny tu then tu.map (keepExt (.of tu)) else tu
 
 theorem keepUnit_single (tu : TransUnit) : (keepUnit tu).all extSingle = tu.all extSingle := by
   unfold keepUnit

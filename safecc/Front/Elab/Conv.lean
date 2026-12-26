@@ -1609,6 +1609,19 @@ def volatileOnce (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (l r : EV
   let res := if post then toKind lk (val (if op == .add then .sub else .add) write) else write.e
   return { e := afterPre pre res, t := l.t }
 
+/-- As `volatileOnce`, for an lvalue that may have effects: it is evaluated once,
+before `r`, and its address is kept in the object `pn` (`placeNm`), through
+which the object is read and stored. Nothing if the unit or the function does not
+have that object. -/
+def volatilePlace (op : DataModel.ArithOp) (post : Bool) (lk : IntKind) (pn : String) (l r : EV) (stash : Bool) :
+    E (Option EV) := do
+  match ← lookupId pn with
+  | some (.var place _ _) =>
+    let pt : CType := .pointer {} l.t
+    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
+    return some { v with e := .comma (.assign pt (.var place) (.addrOf l.e)) v.e }
+  | _ => return none
+
 /-- `l op= r` for a volatile object that is not an integer, and `++` and
 `--`: `l` is evaluated once, then `stash`, which keeps the right operand
 for `new` (`keepRhs`); the object is read once and written once.
@@ -1799,12 +1812,20 @@ def assignOpEV (op : DataModel.ArithOp) (post : Bool) (l r : EV) (way : Sem.LvWa
             { e := .binop op k (toKind k cur) (toKind k r), t := .int k }
         return toKind lk val) post (place := pl) (stash := stash) (first := bway == .before)
     if l.volatile then
-      if effectFree l.e && !(post && lk == .bool) then
+      if !(post && lk == .bool) then
+        -- the same with the checks of the safe profile (`nullGuard`) as without them
+        let guard := (← get).guard
+        let free (e : Expr) : Bool := effectFree e || guard && guardFree e
         -- the value of the right operand is kept if it may have effects
         let quiet := (match r.src with
           | some e => Sem.quietE e
-          | none => true) && effectFree r.e
-        return ← volatileOnce op post lk l r !quiet
+          | none => true) && free r.e
+        -- by the form of the lvalue, as the semantics (`Sem.vtwice`)
+        if way == .twice && free l.e then
+          return ← volatileOnce op post lk l r !quiet
+        if let some v ← volatilePlace op post lk pn l r !quiet then return v
+        if effectFree l.e then
+          return ← volatileOnce op post lk l r !quiet
       return ← volatileOpEV op post lk l r
     let rk ← kindOf r "the right operand"
     if op.isShift then

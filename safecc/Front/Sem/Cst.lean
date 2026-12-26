@@ -294,11 +294,12 @@ def memE : Ast.Expr → Bool
 
 /-- Whether the assignment `l op r` may have to keep the address that `l` gives
 while `r` is evaluated, in an object that is not one for the whole unit, as `r`
-may call a function or keep another address (`calmE`), and `l` may not be
-evaluated after `r` (`formWay`), by their form alone. A simple assignment keeps an
-address for a bit-field only. -/
+may call a function or keep another address (`calmE`), by their form alone. A
+simple assignment keeps an address for a bit-field only. Not every one of these
+keeps its address: `l` may be evaluated after `r` (`formWay`), or twice. That is
+known by the types only, and the levels need not be next to each other. -/
 def keepsE (op : String) (l r : Ast.Expr) : Bool :=
-  (op != "=" || memE l) && !pureE l && !calmE r && !stepS (fun _ => false) l
+  (op != "=" || memE l) && !bfBase l && !calmE r
 
 mutual
 /-- How deep the assignments of an expression nest that keep an address while

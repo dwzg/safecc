@@ -1606,7 +1606,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rw [← hr2] at he
         have hpsσ : scratchPtr σ = some ps := by simp [scratchPtr, hσs]
         replace he : assignOpEV aop false (bitEV vb k tag rn c0 b o0) r2 (formWay (nfVar s4) l r)
-          (bfWay (nfVar s4) l r) (placeNm (formWay (nfVar s4) l r) r) s4 = .ok (v, s') := he
+          (bfWay (nfVar s4) l r) (placeNm (formWay (nfVar s4) l r) r) s4 = .ok (v, s') := by
+          rw [placeNm_nv volb]; exact he
         rw [bfWay_mono (nfVar_of ha2) hway, placeNm_of ha2 (formWay_of_bfWay hway)] at he
         rcases bfWay_cases hway with ⟨hbb, hW⟩ | ⟨hbb, hW⟩
         · obtain ⟨rfl, hfix, freeb, qu, hty, hR1⟩ := htw hbb
@@ -1759,7 +1760,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       | true =>
         -- a volatile object: read once and written once (§6.7.3p7)
         simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hok
-        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha hpl hok.1 hok.2
+        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha hpl hok
           (by simp) h1 he
         obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
@@ -1884,7 +1885,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
       | true =>
         -- a volatile object: read once and written once (§6.7.3p7)
         simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hok
-        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha hpl hok.1.1 hok.1.2
+        obtain ⟨hk, e3, q3⟩ := elab_volInc hs hc (n := n) (fun e n' _ => elab_peff hs hc e n') ha hpl hok.1
           (fun _ => hok.2) h1 he
         obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
         refine ⟨hk, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩

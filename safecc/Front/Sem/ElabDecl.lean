@@ -1319,6 +1319,9 @@ theorem placeFor_erase (l r : Ast.Expr) : (placeFor σ.erase l r).isSome = (plac
   placeFor_congr nfId_erase placeAt_erase l r
 theorem fasgOk_erase : fasgOk σ.erase = fasgOk σ := fasgOk_congr nfId_erase
 
+theorem volPlace_erase (r : Ast.Expr) : (volPlace σ.erase r).isSome = (volPlace σ r).isSome :=
+  placeAt_erase _
+
 theorem genOk_erase : genOk σ.erase = genOk σ := by
   funext as; simp only [genOk, PEnv.erase_tds]; rfl
 theorem genIx_erase : genIx σ.erase = genIx σ := by
@@ -1351,7 +1354,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, stashPtr_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, volPlace_erase, stashPtr_erase, member_erase,
         rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

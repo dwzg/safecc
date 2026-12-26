@@ -313,8 +313,12 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`volatileOnce`): the right operand is evaluated before the read
      (§6.5.16.2p3) and kept in the elaborator's object `.scratch` unless
      it has no effect either, and the value of a postfix operator is
-     computed back from the value stored, but for `_Bool`. Otherwise the
-     lvalue, the right operand and the old value are kept in temporaries.
+     computed back from the value stored, but for `_Bool`. Any other
+     lvalue is evaluated once, before the right operand, and its address is
+     kept in the object of the unit or of the function for it
+     (`volatilePlace`, `placeNm`). Where there is no such object, for
+     the postfix operators on a `_Bool` and in the safe profile, the lvalue,
+     the right operand and the old value are kept in temporaries.
      What an access is, is implementation-defined, and the core
      language has volatile accesses of integers only:
      - a `float` or `double` is accessed as the integer of its encoding
@@ -846,11 +850,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      relies on either is not portable, and neither the surface semantics nor
      the safe profile reports it. A value that the declared type does not have
      is undefined here too, and reported.
-     Not yet: an lvalue that calls a function with a right operand that
-     does (`sel(1)->g = sel(2)->f`),
-     `volatile` bit-fields, and the other temporaries (those of
+     Not yet: `volatile` bit-fields, and the other temporaries (those of
      `volatileOpEV` and `volatileUpdate` for `volatile` objects
-     but the integers `volatileOnce` takes,
+     but the integers `volatileOnce` and `volatilePlace` take,
      `fpAssignOp`, calls with more than eight arguments, compound
      literals). Those whose live range has no evaluation of
      source code in it can share the scratch object in the same way.

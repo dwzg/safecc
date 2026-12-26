@@ -34,7 +34,7 @@ EXPR = [
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
     ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
     ("Fun.lean", "byteAt lbitS"),
-    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF QRUN"),
+    ("PEff.lean", "aggVal fpStep fpAsg addrKept heldAt qvupdL qvupdBy fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [

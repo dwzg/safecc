@@ -660,6 +660,24 @@ theorem addrKept_eq (pp : Pointer) (t : CType) {rF r'} (h : Sim rF r') :
   dsimp only
   split <;> rfl
 
+theorem heldAt_eq (pp : Pointer) (p : SV) (fl : BFoot) : Sim (heldAt dm pp p fl) (Sem.heldAt dm pp p fl) := fun m =>
+  bind0 (by simp only [readPtr_eq]) fun q => by
+    dsimp only
+    split <;> rfl
+
+theorem qvupdL_eq (pp : Pointer) (st : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qvupdL dm σ pp st k aop kr post rF sF) (Sem.qvupdL dm σ pp st k aop kr post r s) := fun m =>
+  bindM (addrKept_eq pp (.int k) h m) fun ⟨_, m1, _⟩ => qvupd_eq _ _ _ _ _ (heldAt_eq pp _ _) h' m1
+
+theorem qvupdBy_eq (tw : Bool) (pp st : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
+    Sim (qvupdBy dm σ tw pp st k aop kr post rF sF) (Sem.qvupdBy dm σ tw pp st k aop kr post r s) := by
+  cases tw <;> cases pp <;> first
+    | exact qvupd_eq _ _ _ _ _ h h'
+    | exact qvupdL_eq _ _ _ _ _ _ h h'
+    | exact fun _ => rfl
+
 theorem fpAsgP_eq (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType) {rF r' sF s}
     (h : Sim rF r') (h' : Sim sF s) :
     Sim (fpAsgP dm σ fs ps pp l r op t tr rF sF) (Sem.fpAsgP dm σ ps pp l r op t tr r' s) := fun m => by
@@ -1182,7 +1200,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
       | lv t q =>
         dsimp only
         cases vkind (some (.lv t q)) with
-        | some k => exact qvupd_eq _ _ _ _ _ (E! l) (val_eq _ _) m
+        | some k => exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
         | none =>
           dsimp only
           split
@@ -1200,7 +1218,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
       | lv t q =>
         dsimp only
         cases vkind (some (.lv t q)) with
-        | some k => exact qvupd_eq _ _ _ _ _ (E! l) (val_eq _ _) m
+        | some k => exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (val_eq _ _) m
         | none =>
           cases t with
           | float k =>
@@ -1231,7 +1249,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
           dsimp only
           split
           · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (fun _ _ _ => vasgn_eq ..) m
-          · exact qvupd_eq _ _ _ _ _ (E! l) (N! r) m
+          · exact qvupdBy_eq _ _ _ _ _ _ _ (E! l) (N! r) m
         | none =>
           dsimp only
           split

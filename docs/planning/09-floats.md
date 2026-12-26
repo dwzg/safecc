@@ -358,7 +358,7 @@ and `volatile` floating objects.
 | The operations with their storage, and the calls that compute them (`fpRun`, `call_fpRun`) | done |
 | The operators, comparisons, conditions, casts and conversions as if by assignment (`qty`, `qrun`), with the storage of the program in the end-to-end theorem | done |
 | Constant expressions computed at translation (`fcVal`, `trCst`), in static initializers too | done for constants with the unary, arithmetic, bitwise and logical operators, the comparisons, `?:`, `sizeof` of and casts to arithmetic types named by keywords; in static initializers also enumeration constants and `long double`, and the operand of the outermost casts may be such an expression, so that these may use typedef names |
-| Compound assignment, `++` and `--`, prefix and postfix, in the three types | done, but where both the lvalue and the right operand have a call or an assignment, for a bit-field, and for a volatile floating object |
+| Compound assignment, `++` and `--`, prefix and postfix, in the three types | done, but from the fifth level of assignments whose address is kept while a call runs, and for a volatile object |
 | Floating constants as operands of casts in integer constant expressions (§6.6p6, `fltImm`) | done, but for a `long double` |
 | In a static initializer that has a floating operation: `sizeof` of an expression, and a cast in an operand to a type that a typedef name names | open |
 | `long double`: objects, members, elements, parameters, results, constants, operators, conditions, casts, conversions as if by assignment, initializers, automatic and static | done |

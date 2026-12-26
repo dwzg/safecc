@@ -293,7 +293,8 @@ theorem elab_bfUpdF (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨r2, hr2, t2, ev2⟩ := QR.src (some r) t2 ev2
   rw [← hr2] at he
   replace he : assignOpEV aop false (bitEV vb kc tag rn c0 b o0) r2 (formWay (nfVar s4) l r)
-    (bfWay (nfVar s4) l r) (placeNm (formWay (nfVar s4) l r) r) s4 = .ok (v, s') := he
+    (bfWay (nfVar s4) l r) (placeNm (formWay (nfVar s4) l r) r) s4 = .ok (v, s') := by
+    rw [placeNm_nv volb]; exact he
   rw [bfWay_mono (nfVar_of ha2) hway, placeNm_of ha2 (formWay_of_bfWay hway)] at he
   have hrun := qrun_bitUpdF hqty hbl hpsσ haop (hpr ▸ fltOf_vt hcr) hpf
   have ev2' : QR dm ctx env r2.e (.float k) (fun m => qrun dm σ m r >>= qconvN dm σ (qty dm σ r)) :=

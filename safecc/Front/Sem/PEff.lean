@@ -348,15 +348,31 @@ theorem bfTo_some {σ : PEnv} {l r : Ast.Expr} {o : Option BitF} {b : BitF} (h :
     | true => exact .inl rfl
     | false => exact .inr (Option.isSome_iff_ne_none.2 (hc.2 hb))
 
+/-- Whether the implementation evaluates the lvalue `E1` of `E1 op= E2`, `++` or
+`--` for a volatile object twice: its form shows no side effect but a volatile
+access (`pureE`), and it has none of those: `vl` is `some false` (`volIn`,
+§5.1.2.3p2). -/
+def vtwice (l : Ast.Expr) (vl : Option Bool) : Bool := pureE l && vl == some false
+
+/-- The implementation's object for the address of a volatile object, where it
+evaluates `E1` once (`vtwice`), before `E2`, `r` (`Elab.volatilePlace`), if it is in
+scope. -/
+def volPlace (r : Ast.Expr) : Option Pointer := placeAt σ (Elab.placeNm .before r)
+
+theorem volPlace_one : volPlace σ (.const (.int 1 .int)) = placePtr σ := rfl
+
+/-- Whether the implementation has a way to find a volatile object for `E1 op= E2`,
+`++` or `--`: it evaluates `E1` twice (`vtwice`) or keeps its address, `pl` saying
+whether the object for it is in scope (`volPlace`). -/
+def volOk (l : Ast.Expr) (vl : Option Bool) (pl : Bool) : Bool := vtwice l vl || pl && (!pureE l || vl == some true)
+
 /-- Whether the compound assignment `E1 op= E2` to a volatile object of
-integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): the
-implementation evaluates `E1` twice, so its form shows no side effect but a
-volatile access (`pureE`), and it has none of those: `vl` is `some false`
-(`volIn`, §5.1.2.3p2). The value of `E2` is kept in the implementation's own
-object where `E2` is not of the form `quietE` or, as `vr` says, has a
-volatile access; `sc` says whether that object is in scope. -/
-def vasgOk (l r : Ast.Expr) (vl vr : Option Bool) (sc : Bool) : Bool :=
-  pureE l && vl == some false && (if quietE r then vr == some false || vr == some true && sc else sc)
+integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): there is a
+way to find the object (`volOk`). The value of `E2` is kept in the
+implementation's own object where `E2` is not of the form `quietE` or, as `vr`
+says, has a volatile access; `sc` says whether that object is in scope. -/
+def vasgOk (l r : Ast.Expr) (vl vr : Option Bool) (sc pl : Bool) : Bool :=
+  volOk l vl pl && (if quietE r then vr == some false || vr == some true && sc else sc)
 
 /-- Where the implementation keeps the value of `E2` of a compound
 assignment `E1 op= E2` to a volatile object while it evaluates `E1`
@@ -422,6 +438,31 @@ def addrKept (pp : Pointer) (t : CType) (r1 : Mem → Except Err (SV × Mem × B
   let q ← lift (readPtr dm m2 pp)
   if q ≠ p.toPtr then throw .clobbered
   pure (p, m2, fl)
+
+/-- The object at `p`, which an lvalue gave with the accesses `fl` and whose address
+the implementation keeps at `pp` (`addrKept`), found there again. -/
+def heldAt (pp : Pointer) (p : SV) (fl : BFoot) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let q ← lift (readPtr dm m pp)
+  if q ≠ p.toPtr then throw .clobbered
+  pure (p, m, fl)
+
+/-- As `qvupd`, where `E1` is evaluated once by the implementation too, before `E2`,
+and its address kept at `pp`, while a function that `E2` calls may run
+(§6.5.16p3: the operands are unsequenced). -/
+def qvupdL (pp : Pointer) (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← addrKept dm σ pp (.int k) r1 m
+  qvupd dm σ stash k aop kr post (heldAt dm pp p fl) r2 m1
+
+/-- `E1 op= E2`, `++` and `--` for a volatile object of the integer type `k`, by the
+way in which the implementation finds the object: `twice` (`vtwice`), or through the
+object at `pp` (`volPlace`). -/
+def qvupdBy (twice : Bool) (pp stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  match twice, pp with
+  | true, _ => qvupd dm σ stash k aop kr post r1 r2
+  | false, some pp => qvupdL dm σ pp stash k aop kr post r1 r2
+  | false, none => fun m => pure (.int 0, m, {})
 
 /-- As `fpAsg`, where `E1` is evaluated once by the implementation too, after
 `E2` (`LvWay.after`), and its address kept (`addrKept`). An `E1` of that form
@@ -914,7 +955,7 @@ def qty : Ast.Expr → Option Cl
       | some aop, some (.lv (.int k) ⟨false, vq⟩), some cr =>
         match cr.vt with
         | .int _ =>
-          if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome then
+          if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome (volPlace σ r).isSome then
             some (.rv (.int k))
           else none
         | .float k' =>
@@ -940,7 +981,7 @@ def qty : Ast.Expr → Option Cl
   | .prefix _ l =>
     match qty l with
     | some (.lv (.int k) ⟨false, vq⟩) =>
-      if !vq || pureE l && volIn l == some false then some (.rv (.int k)) else none
+      if !vq || volOk l (volIn l) (placePtr σ).isSome then some (.rv (.int k)) else none
     -- `E += 1` and `E -= 1` (§6.5.3.1p2)
     | some (.lv (.float k) ⟨false, false⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
@@ -957,7 +998,7 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.int k) ⟨false, vq⟩) =>
       -- on a volatile object, not of type `_Bool`: the implementation
       -- computes the old value from the new one
-      if !vq || pureE l && volIn l == some false && k != .bool then some (.rv (.int k)) else none
+      if !vq || volOk l (volIn l) (placePtr σ).isSome && k != .bool then some (.rv (.int k)) else none
     | some (.lv (.float k) ⟨false, false⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
         some (.rv (.float k)) else none
@@ -1385,7 +1426,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             (ptrConvRun dm (σ.fpAt dm r) (.int k) (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
             (fun m2 p v => vasgn dm k m2 p v) m
         else
-          qvupd dm σ (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
+          qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
             ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)
             (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
       | none =>
@@ -1459,7 +1500,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t q) =>
       match vkind (some (.lv t q)) with
       | some k =>
-        qvupd dm σ none k (if dec then .sub else .add) .int false (fun m => qrun m l)
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k (if dec then .sub else .add) .int false (fun m => qrun m l)
           (fun m => pure (.int 1, m, {})) m
       | none =>
       if fltTyp t then
@@ -1492,7 +1533,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t q) =>
       match vkind (some (.lv t q)) with
       | some k =>
-        qvupd dm σ none k (if dec then .sub else .add) .int true (fun m => qrun m l)
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k (if dec then .sub else .add) .int true (fun m => qrun m l)
           (fun m => pure (.int 1, m, {})) m
       | none =>
       match t with

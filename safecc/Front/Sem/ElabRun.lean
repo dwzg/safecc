@@ -51,6 +51,8 @@ theorem pstore_ret : pstore dm { σ with ret := r } = pstore dm σ := rfl
 theorem lconv_ret : lconv dm { σ with ret := r } = lconv dm σ := rfl
 theorem qstore_ret : qstore dm { σ with ret := r } = qstore dm σ := rfl
 theorem qvupd_ret : qvupd dm { σ with ret := r } = qvupd dm σ := rfl
+
+theorem qvupdBy_ret : qvupdBy dm { σ with ret := r } = qvupdBy dm σ := rfl
 theorem qupd_ret : qupd dm { σ with ret := r } = qupd dm σ := rfl
 theorem lstore_ret : lstore dm { σ with ret := r } = lstore dm σ := rfl
 theorem lat_ret : lat dm { σ with ret := r } = lat dm σ := rfl
@@ -154,8 +156,8 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     | (apply qrun_lit_ret; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
     | (simp only [qrunTab, qty_ret, qconv_ret, qconvN_ret]; simp_all; done)
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, padd_ret, pdiff_ret,
-        pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
-        ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, bfRhs_ret, qbfUpdF_ret, stashPtr_ret, placePtr_ret, placeFor_withRet,
+        pstore_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, qvupdBy_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
+        ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, bfRhs_ret, qbfUpdF_ret, stashPtr_ret, placePtr_ret, placeFor_withRet, volPlace_withRet,
         condArm_ret, scratchPtr_ret, lvWay_withRet, nfId_withRet, bfL_ret, bfMem_ret,
         member_ret, rvMem_ret, rvBit_ret, aggVal_ret, vaStartRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, ptrConvRun_at_ret]; done)

@@ -101,6 +101,13 @@ edit safecc/Front/Elab/Conv.lean
 -  match ← commonType l.t r.t, ← lookupId pn with
 +  match ← commonType l.t r.t, ← lookupId placeName with
 
+mutant volatile-place-twice
+kind elaborator
+what the lvalue of a compound assignment to a volatile object is evaluated again for its value, after its address was kept (§6.5.16.2p3)
+edit safecc/Front/Elab/Conv.lean
+-    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
++    let v ← volatileOnce op post lk l r stash
+
 mutant kept-value-lost
 kind elaborator
 what the object that keeps the right operand of an assignment to a bit-field is overwritten before it is read (§6.5.16.2p3)
