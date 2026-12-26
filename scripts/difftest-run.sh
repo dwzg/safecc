@@ -595,6 +595,9 @@ fi
 if command -v qemu-system-riscv64 >/dev/null 2>&1 && command -v qemu-system-riscv32 >/dev/null 2>&1; then
   echo "device  ok   $n programs write to a UART as in the interpreter, on RV64 and RV32 under qemu-system; $ns of them in the safe profile, $nb bounded"
 else
+  if [ -n "${SAFECC_NEED_QEMU:-}" ]; then
+    echo "device  FAIL qemu-system-riscv64 and qemu-system-riscv32 not found, and SAFECC_NEED_QEMU is set"; exit 1
+  fi
   echo "device  ok   $n programs write to a UART in the interpreter (qemu-system-riscv64 and qemu-system-riscv32 not found: the executables did not run); $ns of them in the safe profile, $nb bounded"
 fi
 
