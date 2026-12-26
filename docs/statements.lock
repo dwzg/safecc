@@ -446,6 +446,39 @@ type:
             safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out' →
               Eq out' (List.map safecc.Front.Tok.pp out.toList))
 
+## safecc.Front.PP.preprocess_complete
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 26a2951eccc1c9594ec1d40b0ead060c55ce7c24ab4ae4f86f0141ed5c480c70
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {out : List safecc.Front.PP.PTok},
+      safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out →
+        Or
+          (Exists fun (ts : Array safecc.Front.Tok) =>
+            And (Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.ok ts))
+              (Eq (List.map safecc.Front.Tok.pp ts.toList) out))
+          (Exists fun (e : String) =>
+            And (List.instMembership.mem safecc.Front.limits e)
+              (Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.error e)))
+
+## safecc.Front.PP.preprocess_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 7239bbadf9fa70f0b00b4ade0c81b140b0f4b5a3846d635c38584a5143b919da
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String},
+      Iff
+        (Exists fun (ts : Array safecc.Front.Tok) =>
+          Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.ok ts))
+        (And
+          (Exists fun (out : List safecc.Front.PP.PTok) =>
+            safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out)
+          (∀ (e : String),
+            List.instMembership.mem safecc.Front.limits e →
+              Ne (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.error e)))
+
 ## safecc.Front.PP.phase4_unique
 kind: theorem
 universes: []
@@ -488,10 +521,10 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 3434bd9f714a98a605951081c8f34b1cd9c21a671c11e1f94500b065df413ab0
+type-digest: 6b1ac40bc82137d3e1a7f474cd9d991d861f68fc266fc46fe5ff5688e47661b4
 type:
-    ∀ {dm : safecc.C.DataModel} {env : safecc.Front.Env} {ts : List safecc.Front.Tok} {b : Bool},
-      Eq (safecc.Front.condValue dm env ts) (Except.ok b) →
+    ∀ {dm : safecc.C.DataModel} {env : safecc.Front.Env} {n : Nat} {ts : List safecc.Front.Tok} {b : Bool},
+      Eq (safecc.Front.condValue dm env n ts) (Except.ok b) →
         And
           (safecc.Front.PP.Controls safecc.Front.PP.Choices.safecc dm (safecc.Front.PP.ctx env) (safecc.Front.PP.text ts) b)
           (∀ (b' : Bool),

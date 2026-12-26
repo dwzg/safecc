@@ -466,7 +466,7 @@ theorem afterName_eq {s : SLine} {l : Line} (h : SameLine s l) :
   unfold SLine.afterName Line.afterName; rw [afterHash_eq h]
 
 theorem includeName_sound {env : Env} {s : SLine} {l : Line} (h : SameLine s l) {args : List Tok} {angle : Bool}
-    {name : String} (hn : includeName env l args = .ok (angle, name)) :
+    {name : String} {n : Nat} (hn : includeName env n l args = .ok (angle, name)) :
     IncludeName .safecc (ctx env) s (text args) angle name.toList := by
   unfold includeName at hn
   split at hn

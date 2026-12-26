@@ -1088,3 +1088,21 @@ edit safecc/Front/Parse.lean
 -      if Scoping.taken t then pure tu
 -      else throw "parse: internal error: the syntax tree is one that the parser refuses"
 +      pure tu
+
+# ---------------------------------------------------------------- preprocessor
+
+mutant pp-variadic
+kind backend
+what a macro with ... needs two arguments for the ... (§6.10.3p4)
+suites unit run
+edit safecc/Front/Preprocess.lean
+-  else if args.length > n then
++  else if args.length > n + 1 then
+
+mutant pp-if-steps
+kind backend
+what the parser of #if gives up at an expression that nests parentheses more than some twenty deep, which no test has
+suites unit run
+edit safecc/Front/PPExpr.lean
+-  let (e, rest) ← parseCond (8 * ts.length + 8) ts
++  let (e, rest) ← parseCond (ts.length + 20) ts

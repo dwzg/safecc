@@ -377,6 +377,33 @@ def resume (t : Tok) (body : List Tok) (b : Bool) (rest : List Elt) : List Elt �
     let body := { a with bol := a.bol || t.bol, line := t.line } :: as.map ({ · with line := t.line })
     (body.map .tok ++ .stop t.s :: rest, t.sp, b)
 
+/-! ## Limits
+
+What the preprocessor rejects though it has a meaning (`safecc.Front.PP.preprocess_complete`). §5.2.4.1p1 asks an
+implementation for 15 nesting levels of `#include` and 63 of conditional inclusion. -/
+
+/-- How deep `#include` may nest (§5.2.4.1p1 asks for 15). -/
+def maxIncludes : Nat := 200
+
+/-- How deep the groups that are processed may nest, those of all files together that are being
+read (§5.2.4.1p1 asks for 63). -/
+def maxGroups : Nat := 4000
+
+/-- The steps of the preprocessor: one for each line and directive, and for a text whose macros are replaced one
+for each token that is looked at. A text gets those that the lines before it left, but does not take them from the lines
+behind it, so this bounds what each text costs and not all of them together. Macros can double a text again and
+again: 25 of them reach the limit. What that costs is measured in docs/planning/14-preprocessor.md. -/
+def maxSteps : Nat := 100000000
+
+/-- The messages for the limits. -/
+def includeLimit : String := s!"preprocess: #include is nested more than {maxIncludes} deep (C17 5.2.4.1p1)"
+
+def groupLimit : String := s!"preprocess: #if is nested more than {maxGroups} deep (C17 5.2.4.1p1)"
+
+def stepLimit : String := s!"preprocess: more than {maxSteps} steps (a limit of safecc)"
+
+def limits : List String := [includeLimit, groupLimit, stepLimit]
+
 mutual
 /-- Macro-replace `ts` (§6.10.3.4), appending to `out`: each name of a macro
 that is not being replaced is replaced, and the result rescanned with the
@@ -387,7 +414,7 @@ white space is left from what was replaced since the last token put out, and
 some is left at the end. -/
 def expand (env : Env) : Nat → List String → List Elt → Bool → Bool → Array Tok →
     Except String (Array Tok × Bool)
-  | 0, _, _, _, _, _ => .error "preprocess: macro replacement too deep"
+  | 0, _, _, _, _, _ => .error stepLimit
   | _, _, [], w, e, out => .ok (out, w || e)
   | n + 1, act, .stop _ :: rest, w, e, out => expand env n act.tail rest w e out
   | n + 1, act, .tok t :: rest, w, e, out =>
@@ -432,7 +459,7 @@ argument. An argument that is not needed so (`false`) is left out: an error in
 it is none. -/
 def expandArgs (env : Env) :
     Nat → List String → List (List Elt × Bool) → Except String (List (List Tok × Bool))
-  | 0, _, _ => .error "preprocess: macro replacement too deep"
+  | 0, _, _ => .error stepLimit
   | _, _, [] => .ok []
   | n + 1, act, (a, needed) :: as => do
     let x ← if needed then expand env n act (Elt.strip a) false false #[] else pure (#[], false)
@@ -532,14 +559,11 @@ def replaceDefined (env : Env) : List Tok → Except String (List Tok)
       let r ← replaceDefined env rest
       pure (t :: r)
 
-/-- The fuel of macro replacement for `n` tokens. -/
-def fuelFor (n : Nat) : Nat := 1000000 + 64 * n
-
 /-- The value of a controlling expression (§6.10.1p4): `defined`, then
-macro replacement; `defined` must not result from it. -/
-def condValue (dm : C.DataModel) (env : Env) (ts : List Tok) : Except String Bool := do
+macro replacement, for which there are `n` steps; `defined` must not result from it. -/
+def condValue (dm : C.DataModel) (env : Env) (n : Nat) (ts : List Tok) : Except String Bool := do
   let ts ← replaceDefined env ts
-  let ts ← expandAll env (fuelFor ts.length) ts
+  let ts ← expandAll env n ts
   if ts.any (·.isIdent "defined") then
     throw "preprocess: defined produced by macro replacement in #if (undefined, C17 6.10.1p4)"
   evalIf dm ts
@@ -636,13 +660,13 @@ def Line.afterName (l : Line) : List Char :=
   (((l.afterHash.dropWhile Item.isWs).drop 1).dropWhile Item.isWs).flatMap Item.spelling
 
 /-- The name in an `#include` line (§6.10.2p2 to p4): as it stands there, or else after macro
-replacement of the tokens `args`, which are then spelled with a space for white space. -/
-def includeName (env : Env) (l : Line) (args : List Tok) : Except String (Bool × String) :=
+replacement of the tokens `args`, in `n` steps, which are then spelled with a space for white space. -/
+def includeName (env : Env) (n : Nat) (l : Line) (args : List Tok) : Except String (Bool × String) :=
   match headerName l.afterName with
   | .error e => .error e
   | .ok (some r) => .ok r
   | .ok none =>
-    match expandAll env (fuelFor args.length) args with
+    match expandAll env n args with
     | .error e => .error e
     | .ok ts =>
       match headerName (spellToks (noSpace ts)) with
@@ -880,13 +904,13 @@ def Line.check (l : Line) (n : String) (args : List Tok) : Except String Unit :=
     else .ok ()
 
 /-- The condition of an `#if`, `#ifdef` or `#ifndef` line (§6.10.1p3 to p5). -/
-def Line.holds (dm : C.DataModel) (env : Env) (l : Line) : Except String Bool :=
+def Line.holds (dm : C.DataModel) (env : Env) (steps : Nat) (l : Line) : Except String Bool :=
   match l.kind with
   | .named n args =>
     match l.check n args with
     | .error e => .error e
     | .ok () =>
-      if n = "if" then condValue dm env args
+      if n = "if" then condValue dm env steps args
       else match args with
         | [a] =>
           if a.kind = .ident then .ok (env.defined a.s == (n == "ifdef"))
@@ -896,7 +920,7 @@ def Line.holds (dm : C.DataModel) (env : Env) (l : Line) : Except String Bool :=
 
 /-- Execute a directive that changes the state and gives no tokens (§6.10.3, §6.10.3.5, §6.10.4 to
 §6.10.7). -/
-def control (st : St) (l : Line) : Except String St :=
+def control (st : St) (steps : Nat) (l : Line) : Except String St :=
   match l.kind with
   | .null => (l.proper "").map fun _ => st
   | .named "pragma" args =>
@@ -931,7 +955,7 @@ def control (st : St) (l : Line) : Except String St :=
     match l.check "line" args with
     | .error e => .error e
     | .ok () =>
-      match expandAll st.env (fuelFor args.length) args with
+      match expandAll st.env steps args with
       | .error e => .error e
       | .ok ts =>
         match lineArgs ts with
@@ -945,18 +969,11 @@ def control (st : St) (l : Line) : Except String St :=
 
 /-- Replace the macros in the text lines read last (`pend`; §6.10.3.4: a macro's arguments may span
 lines, so lines are replaced together, up to the next directive), and put the tokens to `out`. -/
-def flush (st : St) (pend out : Array Tok) : Except String (Array Tok) :=
+def flush (st : St) (n : Nat) (pend out : Array Tok) : Except String (Array Tok) :=
   if pend.isEmpty then .ok out
-  else match expandAll st.env (fuelFor pend.size) pend.toList with
+  else match expandAll st.env n pend.toList with
     | .error e => .error e
     | .ok ts => dropPragmas ts out
-
-/-- How deep `#include` may nest. (§5.2.4.1p1 asks for 15.) -/
-def maxIncludes : Nat := 200
-
-/-- How deep the groups that are processed may nest, those of all files together that are being
-read. (§5.2.4.1p1 asks for 63.) -/
-def maxGroups : Nat := 4000
 
 /-- What a group gives: the state and the tokens behind it, and the lines that are left: from the
 `#elif`, `#else` or `#endif` on that ends it, or none at the end of the file. -/
@@ -998,11 +1015,11 @@ mutual
 `out` those of the file and of the group so far. `di` and `dc` are how deep this is in included
 files and in groups. -/
 def exec (t : Target) : Nat → Nat → Nat → List Line → St → Array Tok → Array Tok → Ask Result
-  | 0, _, _, _, _, _, _ => .fail "preprocess: out of fuel"
+  | 0, _, _, _, _, _, _ => .fail stepLimit
   | n + 1, di, dc, lines, st, pend, out =>
     match lines with
     | [] =>
-      match flush st pend out with
+      match flush st n pend out with
       | .error e => .fail e
       | .ok out => .done { st, out, rest := [] }
     | l :: ls =>
@@ -1013,7 +1030,7 @@ def exec (t : Target) : Nat → Nat → Nat → List Line → St → Array Tok �
           .fail "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
         else exec t n di dc ls st (pend ++ l.toks.toArray) out
       | .named "include" args =>
-        match flush st pend out, l.check "include" args, includeName st.env l args with
+        match flush st n pend out, l.check "include" args, includeName st.env n l args with
         | .error e, _, _ | _, .error e, _ | _, _, .error e => .fail e
         | .ok out, .ok (), .ok (angle, name) =>
           if angle then
@@ -1024,16 +1041,16 @@ def exec (t : Target) : Nat → Nat → Nat → List Line → St → Array Tok �
           else .need (dirOf st.path ++ name) fun c =>
             (include_ t n di dc st angle name c out).bind fun r => exec t n di dc ls (r.back st) #[] r.out
       | _ =>
-        match flush st pend out with
+        match flush st n pend out with
         | .error e => .fail e
         | .ok out =>
           match l.cond with
           | none =>
-            match control st l with
+            match control st n l with
             | .error e => .fail e
             | .ok st => exec t n di dc ls st #[] out
           | some .opens =>
-            match l.holds t.dataModel st.env with
+            match l.holds t.dataModel st.env n with
             | .error e => .fail e
             | .ok b =>
               match section_ t n di dc (if b then .inl ls else .inr ls) st out with
@@ -1044,10 +1061,10 @@ def exec (t : Target) : Nat → Nat → Nat → List Line → St → Array Tok �
 
 /-- Process the file or header `name` for a line in the state `st`; `c` is the text of the file. -/
 def include_ (t : Target) : Nat → Nat → Nat → St → Bool → String → Option String → Array Tok → Ask Result
-  | 0, _, _, _, _, _, _, _ => .fail "preprocess: out of fuel"
+  | 0, _, _, _, _, _, _, _ => .fail stepLimit
   | n + 1, di, dc, st, angle, name, c, out =>
     if di ≥ maxIncludes then
-      .fail s!"preprocess: #include is nested more than {maxIncludes} deep (C17 5.2.4.1p1)"
+      .fail includeLimit
     else match found t st angle name c with
     | .error e => .fail e
     | .ok (path, src) =>
@@ -1061,9 +1078,9 @@ def include_ (t : Target) : Nat → Nat → Nat → St → Bool → String → O
 are its group (`inl`), or it does not, and that group is skipped (`inr`). The lines of the result are
 those behind the `#endif`. -/
 def section_ (t : Target) : Nat → Nat → Nat → List Line ⊕ List Line → St → Array Tok → Ask Result
-  | 0, _, _, _, _, _ => .fail "preprocess: out of fuel"
+  | 0, _, _, _, _, _ => .fail stepLimit
   | n + 1, di, dc, .inl ls, st, out =>
-    if dc ≥ maxGroups then .fail s!"preprocess: #if is nested more than {maxGroups} deep (C17 5.2.4.1p1)"
+    if dc ≥ maxGroups then .fail groupLimit
     else (exec t n di (dc + 1) ls st #[] out).bind (Result.skip false)
   | n + 1, di, dc, .inr ls, st, out =>
     match skipGroup [] ls with
@@ -1075,14 +1092,14 @@ def section_ (t : Target) : Nat → Nat → Nat → List Line ⊕ List Line → 
         match l.check "elif" args with
         | .error e => .fail e
         | .ok () =>
-          match condValue t.dataModel st.env args with
+          match condValue t.dataModel st.env n args with
           | .error e => .fail e
           | .ok b => section_ t n di dc (if b then .inl ls else .inr ls) st out
       | .named "else" _ =>
         match l.bare with
         | .error e => .fail e
         | .ok () =>
-          if dc ≥ maxGroups then .fail s!"preprocess: #if is nested more than {maxGroups} deep (C17 5.2.4.1p1)"
+          if dc ≥ maxGroups then .fail groupLimit
           else (exec t n di (dc + 1) ls st #[] out).bind (Result.skip true)
       | _ =>
         match l.bare with
@@ -1096,7 +1113,7 @@ def preprocessAsk (t : Target) (path src : String) : Ask (Array Tok) :=
   match fileLines src with
   | .error e => .fail e
   | .ok lines =>
-    ((exec t 100000000 0 0 lines { env := { macros := predefined t, file := path, lineDelta := 0 }, path } #[] #[]).bind
+    ((exec t maxSteps 0 0 lines { env := { macros := predefined t, file := path, lineDelta := 0 }, path } #[] #[]).bind
       Result.atEnd).bind fun r => .done r.out
 
 /-- The same, reading included files with `read`. -/

@@ -26,7 +26,8 @@ grammar of §6.4, and the parser is proved sound against a table of the
 grammar of Annex A.2 and the rules by which the standard chooses among its
 derivations, as those for typedef names (\lean{parse_sound}). It accepts every program that has such a
 derivation, but for six forms that a predicate names (\lean{parse_iff}). The preprocessor is proved to
-give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}), and phases 5 to 7
+give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}), and to reject no file that it gives
+any, up to three limits (\lean{preprocess_iff}); phases 5 to 7 give
 those of a specification of §6.4 (\lean{tokens_iff}).
 
 \paragraph{One declarator per declaration.} \lean{Ast.splitUnit}

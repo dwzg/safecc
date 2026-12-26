@@ -36,7 +36,9 @@ and the limits found while writing this paper.
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
 \item A few operations on floating types (item~2, \cref{sec:fp}).
-\item That the preprocessor rejects only what has no meaning (its results are proved, and are the only ones).
+\item The preprocessor accepts every file that has a meaning (\lean{preprocess_iff}), up to three limits: 200 levels of
+  \lean{\#include}, 4{,}000 of conditional groups, and 100 million steps for each text that is replaced. §5.2.4.1 asks for
+  15 levels and for 63.
 \item The parser accepts every program that has a derivation (\lean{parse_iff}), except, of valid C,
   \lean{_Atomic (}type-name\lean{)} and \lean{*} as the size of an array, which are not supported, and
   \lean{restrict} on a type that is no pointer type, declarations of \lean{__func__}, declarations of parameters without

@@ -95,9 +95,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      value to be that of §6.10.1p4.
    - *Trusted.* The headers, the predefined macros and the reserved names are in
      the specification as the functions that the preprocessor uses.
-   - *To prove.* That what is rejected has no meaning (phases 1 to 3:
-     `fileLines_none`). Replacement ends because it runs on fuel; that the fuel
-     suffices is not proved.
+   - *What is rejected has no meaning* (`preprocess_complete`, `preprocess_iff`), but for
+     three limits with a message each (`limits`): 200 levels of `#include`, 4,000 of
+     groups that are processed, and 100,000,000 steps for each text whose macros are
+     replaced. The fuel of an `#if` expression is proved enough.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, specified
    (`safecc.Front.TokenSpec`) and proved (`tokens_iff`).
    - *Phase 5.* The characters and escape sequences of character

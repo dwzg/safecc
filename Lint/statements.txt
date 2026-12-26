@@ -27,6 +27,8 @@ theorem safecc.Front.parse_iff
 ## replacement (§6.10.3), the condition of #if (§6.10.1), and the lines of a file
 ## (§5.1.1.2, §6.10.4p2)
 theorem safecc.Front.PP.preprocess_sound
+theorem safecc.Front.PP.preprocess_complete
+theorem safecc.Front.PP.preprocess_iff
 theorem safecc.Front.PP.phase4_unique
 theorem safecc.Front.PP.expandAll_sound
 theorem safecc.Front.PP.repl_unique
