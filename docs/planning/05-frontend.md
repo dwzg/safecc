@@ -98,13 +98,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *To prove.* That what is rejected has no meaning (phases 1 to 3:
      `fileLines_none`). Replacement ends because it runs on fuel; that the fuel
      suffices is not proved.
-3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
+3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, specified
+   (`safecc.Front.TokenSpec`) and proved (`tokens_iff`).
    - *Phase 5.* The characters and escape sequences of character
      constants and string literals become values (§6.4.4.4, §6.4.5). A
      universal character name is checked against §6.4.3p2, a numeric
      escape against the range of its element type (§6.4.4.4p9).
    - *Phase 6.* Adjacent string literals are concatenated (§6.4.5p5),
-     after phase 5, so `"\x12" "3"` has two elements.
+     after phase 5, so `"\x12" "3"` has two elements. Each is encoded
+     with the prefix that one of them has, also one that stands before
+     it: `"é" L"b"` has two elements of type `wchar_t`.
    - *Phase 7.* Preprocessing tokens become tokens (`Token`): keywords
      (§6.4.1), identifiers, integer constants with the type of §6.4.4.1p5
      for the target's data model, character constants with their value

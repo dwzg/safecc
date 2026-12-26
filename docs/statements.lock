@@ -371,6 +371,25 @@ type:
                               (Exists fun (f : Nat) =>
                                 Eq (safecc.C.Interp.execStmt ctx env f cs Option.none m) (safecc.Front.Sem.lcoreOut r))
 
+## safecc.Front.tokens_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 150c57f46ade0d26345c479cce0f66545ca83341ff9b7ceb36cc4a4cbc7351ad
+type:
+    ∀ {dm : safecc.C.DataModel} {ps : List safecc.Front.Tok} {ts : Array safecc.Front.LTok},
+      Iff (Eq (safecc.Front.tokens dm ps) (Except.ok ts))
+        (safecc.Front.Phase7 dm (List.map safecc.Front.Tok.pp ps) ts.toList)
+
+## safecc.Front.phase7_unique
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: dc04590c2720c0bf22c3799625703da38cec42e20dc45f977b68428db35cb35a
+type:
+    ∀ {dm : safecc.C.DataModel} {ps : List safecc.Front.PP.PTok} {ts us : List safecc.Front.LTok},
+      safecc.Front.Phase7 dm ps ts → safecc.Front.Phase7 dm ps us → Eq ts us
+
 ## safecc.Front.parse_sound
 kind: theorem
 universes: []
@@ -3234,6 +3253,47 @@ type:
                                 tu.tree)
                               (Eq (safecc.Front.Sem.runSource t path tu ly fuel d fpFuel)
                                 (Except.ok { fst := o, snd := { fst := v, snd := m' } })))))
+                  (And (t.dataModel.inRange safecc.C.IntKind.int v.toInt)
+                    (∀ (I : safecc.Rv.Input),
+                      let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);
+                      And (L.Safe s)
+                        (And
+                          (∀ (x : Int) (tr : List safecc.C.Event),
+                            Iff (L.Terminates s x tr)
+                              (And (Eq x v.toInt) (Eq tr (safecc.C.Interp.deviceEvents o.pf m'.events.reverse))))
+                          (Not (L.Diverges s)))))
+
+## safecc.Front.Sem.runFile_exit_spec
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 28d4ae58e941ff60e2c40a7c96ea71e5d2c6420ff8d34bd98e3abe1670f643fd
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {ly : safecc.Compiler.Layout}
+      {fuel d fpFuel : Nat} {o : safecc.Compiler.Compiled} {v : safecc.Front.Sem.SV} {m' : safecc.C.Mem},
+      List.instMembership.mem safecc.Target.all t →
+        Eq (safecc.Front.Sem.runFile t files path src ly fuel d fpFuel)
+            (Except.ok { fst := o, snd := { fst := v, snd := m' } }) →
+          ∀ {img : safecc.Rv.Elf.Image} {s : safecc.Rv.State},
+            Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+              safecc.Compiler.EmitProof.Loads img s →
+                And
+                  (Exists fun (pts : List safecc.Front.PP.PTok) =>
+                    Exists fun (ts : List safecc.Front.LTok) =>
+                      Exists fun (tu : safecc.Front.Ast.TransUnit) =>
+                        And (safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src pts)
+                          (And (safecc.Front.Phase7 t.dataModel pts ts)
+                            (And (safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) tu.tree)
+                              (And
+                                (∀ (pts' : List safecc.Front.PP.PTok) (ts' : List safecc.Front.LTok)
+                                  (tree : safecc.Front.Tree),
+                                  safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src pts' →
+                                    safecc.Front.Phase7 t.dataModel pts' ts' →
+                                      safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts')
+                                          tree →
+                                        Eq tree tu.tree)
+                                (Eq (safecc.Front.Sem.runSource t path tu ly fuel d fpFuel)
+                                  (Except.ok { fst := o, snd := { fst := v, snd := m' } }))))))
                   (And (t.dataModel.inRange safecc.C.IntKind.int v.toInt)
                     (∀ (I : safecc.Rv.Input),
                       let L := safecc.Rv.eflts ((safecc.Compiler.Compiled.cfg t o).withInput I);

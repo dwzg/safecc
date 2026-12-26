@@ -16,6 +16,8 @@ theorem safecc.Front.Sem.elabUnit_run'
 theorem safecc.Front.Sem.elabUnit_run_mem
 theorem safecc.Front.Sem.elab_peff
 theorem safecc.Front.Sem.elab_lstmt
+theorem safecc.Front.tokens_iff
+theorem safecc.Front.phase7_unique
 theorem safecc.Front.parse_sound
 theorem safecc.Front.Scoping.right_unique
 
@@ -106,6 +108,7 @@ theorem safecc.Front.Sem.driver_compile_exit_room_eval
 theorem safecc.Front.Sem.driver_compile_exit_room_fp_eval
 theorem safecc.Front.Sem.runSource_exit
 theorem safecc.Front.Sem.runFile_exit
+theorem safecc.Front.Sem.runFile_exit_spec
 theorem safecc.Front.Wide.forTarget_run
 theorem safecc.Front.Wide.forTarget_room
 theorem safecc.Front.Wide.needs_calls

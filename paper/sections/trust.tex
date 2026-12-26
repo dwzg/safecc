@@ -49,8 +49,12 @@ The specification of translation phases 1 to 4 & \lean{runFile_exit} starts
   theorem. The trigraphs, the predefined macros, the reserved names and the contents of the
   built-in headers are in it as the functions that the compiler uses. Checked by the
   examples of the standard as theorems, and by differential tests against GCC and clang.\\
-Translation phases 5 to 7 & \lean{tokens}, a transcription of §6.4 with the
-  values of constants, is its own specification.\\
+The specification of translation phases 5 to 7 & \lean{Phase7}, written from §6.4.1 to §6.4.6: the
+  tokens, the values and types of constants, and adjacent string literals as one. \lean{tokens}
+  gives exactly its tokens (\lean{tokens_iff}). In it as functions of the compiler are the values of
+  digits and simple escape sequences, the encodings (UTF-8, UTF-16) and the tables of keywords,
+  digraphs and types of integer constants. Checked by the examples of the standard as theorems, and by
+  random constants and literals against GCC and clang.\\
 The grammar and the scopes & The parser is proved to give a derivation in the grammar
   of Annex A.2, by the rules of \lean{Scoping.Scoped} (\lean{parse_sound}): which identifiers
   are typedef names (§6.2.1, §6.7.8), and to what an \texttt{else} belongs. Both are written from

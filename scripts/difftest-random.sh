@@ -31,7 +31,8 @@
 # those of gen_promote.py compute with the values of bit-fields as they are, in
 # the types that these have in expressions.
 # Those of gen_scopes.py use three names as typedef names, objects, constants,
-# parameters and tags in nested scopes. Those of gen_rounding.py have the
+# parameters and tags in nested scopes, and those of gen_tokens.py add up the types and
+# values of constants and string literals. Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two
 # values or beside it, subnormal and infinite ones, NaNs. The generator computes
 # what is right, without a compiler, and each must return 0; a host whose `long
@@ -81,10 +82,10 @@ notes() {
 }
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls scopes assign promote; do
+for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls scopes tokens assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
-    ints|paths|bytes|rounding|decls|scopes|assign|promote) modes=(""); run64=("") run32=("") ;;
+    ints|paths|bytes|rounding|decls|scopes|tokens|assign|promote) modes=(""); run64=("") run32=("") ;;
     bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;

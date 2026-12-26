@@ -32,7 +32,8 @@ repository has:
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
   tested against gcc and clang), whose tokens are proved to be those that §6.10
   gives (`preprocess_sound`); phases 5 to 7, the tokens with
-  the values and types of their constants (`safecc --tokens FILE`); and
+  the values and types of their constants, proved to be those of a
+  specification of §6.4 (`safecc --tokens FILE`, `tokens_iff`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 and the rules that say which derivation is meant, as those
   for typedef names (`safecc --parse FILE`, `parse_sound`);

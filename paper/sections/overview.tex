@@ -25,7 +25,8 @@ constants. The lexer is proved to produce the longest tokens of the
 grammar of §6.4, and the parser is proved sound against a table of the
 grammar of Annex A.2 and the rules by which the standard chooses among its
 derivations, as those for typedef names (\lean{parse_sound}). The preprocessor is proved to
-give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}).
+give the tokens that a specification of §6.10 gives (\lean{preprocess_sound}), and phases 5 to 7
+those of a specification of §6.4 (\lean{tokens_iff}).
 
 \paragraph{One declarator per declaration.} \lean{Ast.splitUnit}
 rewrites each declaration with several declarators, such as
@@ -117,8 +118,10 @@ general one, with the relation and its hypotheses one by one.
 instead, and a function from the paths of other files to theirs; it preprocesses and parses
 them, and calls \lean{runSource}. For it, \lean{runFile_exit} has the same conclusion, and
 says which tree the program is: the text has the preprocessing tokens that §6.10 gives it
-(\lean{Phase4}), these become tokens, and the tree is the derivation of them that the
-standard means (\lean{Scoping.Right}); there is only one (\lean{right_unique}).
+(\lean{Phase4}), these become the tokens of §6.4 (\lean{Phase7}), and the tree is the derivation of
+them that the standard means (\lean{Scoping.Right}). Each of the three specifications has at most one
+result, so the tree is the only one that the text has (\lean{runFile_exit_spec}): no function of the
+compiler stands between the characters of the file and the tree in this statement.
 What is left to trust before the tree is in \cref{tab:tcb}.
 
 \Cref{fig:headline} shows the statement of

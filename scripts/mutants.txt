@@ -966,3 +966,41 @@ suites goals
 edit safecc/Front/Scoping.lean
 -  | ss => !ss.any standsAlone
 +  | ss => !ss.all standsAlone
+
+mutant spec-token-prefix
+kind spec
+what a string literal before one with an encoding prefix is encoded without it (§6.4.5p5)
+follow tokens is as it was; until 2026-12-26 it had this fault
+suites goals
+edit safecc/Front/TokenSpec.lean
+-    All (fun u v => strUnits dm (prefixKind q) u = .ok v) (us.map (·.2)).flatten vs ∧
++    All (fun u v => strUnits dm (prefixKind (if us.head?.map (·.1) = some "" then "" else q)) u = .ok v) (us.map (·.2)).flatten vs ∧
+
+mutant spec-token-octal
+kind spec
+what an octal escape sequence of four digits (§6.4.4.4p1)
+follow tokens is as it was
+suites goals
+edit safecc/Front/TokenSpec.lean
+-  | octal {ds cs : List Char} {v : Nat} {us : List (Bool × Nat)} : ds ≠ [] → ds.length ≤ 3 →
+-      digitsVal 8 ds = some v → (ds.length = 3 ∨ ∀ c ∈ cs.head?, digitVal 8 c = none) → CChars cs us →
++  | octal {ds cs : List Char} {v : Nat} {us : List (Bool × Nat)} : ds ≠ [] → ds.length ≤ 4 →
++      digitsVal 8 ds = some v → (ds.length = 4 ∨ ∀ c ∈ cs.head?, digitVal 8 c = none) → CChars cs us →
+
+mutant spec-token-hex
+kind spec
+what a hexadecimal escape sequence that is not the longest (§6.4.4.4p7)
+follow tokens is as it was
+suites goals
+edit safecc/Front/TokenSpec.lean
+-      (∀ c ∈ cs.head?, digitVal 16 c = none) → CChars cs us →
++      (∀ c ∈ cs.head?, digitVal 16 c = digitVal 16 c) → CChars cs us →
+
+mutant spec-token-type
+kind spec
+what an integer constant of any type of its list that can represent it (§6.4.4.1p5)
+follow tokens is as it was
+suites goals
+edit safecc/Front/TokenSpec.lean
+-    ∀ k' ∈ before, dm.maxValue k' < c.value
++    ∀ k' ∈ before, dm.maxValue k' = dm.maxValue k'
