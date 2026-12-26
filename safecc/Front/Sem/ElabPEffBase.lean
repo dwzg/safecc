@@ -2908,7 +2908,7 @@ theorem QL.flexMember (hs : Sane dm) (hc : ctx.dm = dm) {t T : CType} {o : Nat}
   obtain ⟨w, h6, h5⟩ := mbind_ok.1 h5
   refine ⟨_, qmap_of (qbin_of (qmap_of h4 (g := fun m v => pconv dm σ.tags (.int .uchar) m v) ?_)
     (qnum_of (r := fun m => .ok (.int (o : Int), m, {})) rfl rfl) h6
-    (by simp [BFoot.clash, hits])) h5⟩
+    (by simp [BFoot.clash, meets])) h5⟩
   simp [pconv, hu, pure, Except.pure, Nat.mod_one]
 
 /-- The number of a value of integer type, converted to a pointer. -/
@@ -3576,17 +3576,17 @@ theorem QR.ptrSub (hs : PSane dm) (hc : ctx.dm = dm) {q : Quals} {t : CType} {k 
 
 /-- The checks of `qstore`. -/
 def qchk (dm : DataModel) (σ : PEnv) (t : CType) (cmp : Bool) (p : SV) (fl fr : BFoot) : Bool :=
-  fl.clash fr || hits [(p.toPtr, szOf dm σ.tags t)] (fl.pend ++ fr.pend) ||
-    (cmp && hits [(p.toPtr, szOf dm σ.tags t)] fr.wr)
+  fl.clash fr || meets [⟨p.toPtr, szOf dm σ.tags t, none⟩] (fl.pend ++ fr.pend) ||
+    (cmp && meets [⟨p.toPtr, szOf dm σ.tags t, none⟩] fr.wr)
 
 theorem qstore_ok {t : CType} {cmp : Bool} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
     {g : Mem → Pointer → SV → Except UB (SV × Mem)}
     {m : Mem} {w : SV} {m' : Mem} {fp : BFoot} (h : qstore dm σ t cmp r1 r2 g m = .ok (w, m', fp)) :
     ∃ p m1 f1 v m2 f2, r1 m = .ok (p, m1, f1) ∧ r2 m1 = .ok (v, m2, f2) ∧
       g m2 p.toPtr v = .ok (w, m') ∧ qchk dm σ t cmp p f1 f2 = false ∧
-      fp = ⟨(if cmp then [(p.toPtr, szOf dm σ.tags t)] else []) ++ f1.rd ++ f2.rd,
-        (p.toPtr, szOf dm σ.tags t) :: (f1.wr ++ f2.wr),
-        (p.toPtr, szOf dm σ.tags t) :: (f1.pend ++ f2.pend)⟩ := by
+      fp = ⟨(if cmp then [⟨p.toPtr, szOf dm σ.tags t, none⟩] else []) ++ f1.rd ++ f2.rd,
+        ⟨p.toPtr, szOf dm σ.tags t, none⟩ :: (f1.wr ++ f2.wr),
+        ⟨p.toPtr, szOf dm σ.tags t, none⟩ :: (f1.pend ++ f2.pend)⟩ := by
   unfold qstore at h
   obtain ⟨⟨p, m1, f1⟩, h1, h⟩ := qbind_ok.1 h
   obtain ⟨⟨v, m2, f2⟩, h2, h⟩ := qbind_ok.1 h
@@ -4847,8 +4847,8 @@ bit-field (`bfStoreBytes`), none of which the evaluation of `ce` reads. -/
 theorem QL.stores {r1 : Mem → Except Err (SV × Mem × BFoot)} (hq1 : Quiet r1) {ce : Expr} {b : BitF}
     (hl : QL dm ctx env ce (qoff dm b.off r1)) {m1 : Mem} {p : SV} {f1 : BFoot}
     (h1 : r1 m1 = .ok (p, m1, f1)) {m3 m4 : Mem} {U : Nat} (hm3 : Small dm ctx m3) (hr : Reads m1 m3 f1.rd)
-    (hh : hits [(⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
-      bfCount b.bit b.width)] f1.rd = false)
+    (hh : hits [⟨⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
+      bfCount b.bit b.width, some (b.bit % 8, b.width)⟩] f1.rd = false)
     (_ : bfStoreBytes dm { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
       b.bit b.width U m3 (bfCount b.bit b.width) = .ok m4) :
     ∃ RL, LEv dm ctx env ce RL ∧ ∀ i M, i < bfCount b.bit b.width →
@@ -5113,8 +5113,8 @@ theorem qbfPost_ok {b : BitF} {ps : Pointer} {aop : DataModel.ArithOp}
     ∃ p m1 f1 x m2 f2 m3 y nv, r1 m = .ok (p, m1, f1) ∧ R m1 = .ok (x, m2, f2) ∧
       ({ p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) } : Pointer).prov
         ≠ ps.prov ∧
-      hits [(⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
-        bfCount b.bit b.width)] f1.rd = false ∧
+      hits [⟨⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
+        bfCount b.bit b.width, some (b.bit % 8, b.width)⟩] f1.rd = false ∧
       f1.rd.any (fun s => s.1.prov == ps.prov) = false ∧
       writeInt dm m2 .ullong ps (dm.convert .ullong x.toInt) = .ok m3 ∧
       readInt dm m3 .ullong ps = .ok y ∧
@@ -5439,7 +5439,7 @@ theorem placed_quiet (pp q : Pointer) : Quiet (placed dm pp q) := by
   refine ⟨rfl, fun M hM => ?_⟩
   have e : readPtr dm M pp = readPtr dm m pp := by
     unfold readPtr
-    rw [hM.load (pp, dm.sizeofPointer) (by simp) pp dm.sizeofPointer dm.sizeofPointer rfl (Nat.le_refl _)
+    rw [hM.load ⟨pp, dm.sizeofPointer, none⟩ (by simp) pp dm.sizeofPointer dm.sizeofPointer rfl (Nat.le_refl _)
       (Nat.le_refl _), hM.decode]
   simp only [placed, e, hp, hpq, bind, Except.bind, ↓reduceIte, pure, Except.pure]
 
@@ -5562,7 +5562,7 @@ theorem QR.place (hc : ctx.dm = dm) {c : Ident} {pp : Pointer}
   obtain ⟨-, hm2, N1, hN1⟩ := hasg m hm (.ptr q) m2 _ (qstore_of (cmp := false) (f1 := {}) (f2 := {}) rfl
     (by rw [h1']; rfl) (show _ = Except.ok (SV.ptr q, m2) from by
       simp only [pstore, h2, bind, Except.bind, lconv, SV.toPtr_ptr, hq, Functor.map, Except.map, pure, Except.pure])
-    (by simp [qchk, BFoot.clash, hits])).choose_spec
+    (by simp [qchk, BFoot.clash, meets])).choose_spec
   obtain ⟨hfit, hm', N2, hN2⟩ := hE q hlt m2 hm2 _ _ _ h4
   refine ⟨hfit, hm', max N1 N2 + 1, fun f hf => ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
@@ -5573,23 +5573,23 @@ its steps give. -/
 theorem qbfPlaced_of {b : BitF} {pp : Pointer} {r1 : Mem → Except Err (SV × Mem × BFoot)}
     {K : (Mem → Except Err (SV × Mem × BFoot)) → Mem → Except Err (SV × Mem × BFoot)} {m m1 m2 m' : Mem}
     {p w : SV} {fl f : BFoot} {u : SV × Mem × BFoot} (h1 : r1 m = .ok (p, m1, fl))
-    (hh : hits [bfSpan dm b p.toPtr] fl.pend = false)
+    (hh : meets [bfSpan dm b p.toPtr] fl.pend = false)
     (h2 : lift (m1.storeBytes pp (Mem.encodePtr dm.sizeofPointer
       { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }) dm.sizeofPointer) = .ok m2)
     (h3 : placed dm pp { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) } m2 = .ok u)
     (h4 : K (placed dm pp { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }) m2 =
       .ok (w, m', f)) : ∃ fp, qbfPlaced dm b pp r1 {} K m = .ok (w, m', fp) := by
   refine ⟨⟨fl.rd ++ [], bfSpan dm b p.toPtr :: (fl.wr ++ []), bfSpan dm b p.toPtr :: (fl.pend ++ [])⟩, ?_⟩
-  have h0 : (fl.clash {} || hits [bfSpan dm b p.toPtr] (fl.pend ++ [])) = false := by
-    rw [List.append_nil, hh]; simp [BFoot.clash, hits]
+  have h0 : (fl.clash {} || meets [bfSpan dm b p.toPtr] (fl.pend ++ [])) = false := by
+    rw [List.append_nil, hh]; simp [BFoot.clash, meets]
   unfold qbfPlaced
   simp only [bfSpan] at h0
   simp only [h1, bind, Except.bind, h0, Bool.false_eq_true, ↓reduceIte, h2, h3, h4, pure, Except.pure, bfSpan]
 
 /-- An access that does not touch what either pends does not touch what the first
 does. -/
-theorem hits_left {sp as bs : List Span} (h : hits sp (as ++ bs) = false) : hits sp as = false := by
-  simp only [hits, List.any_eq_false] at h ⊢
+theorem meets_left {sp as bs : List Span} (h : meets sp (as ++ bs) = false) : meets sp as = false := by
+  simp only [meets, List.any_eq_false] at h ⊢
   intro x hx
   have := h x hx
   simp only [List.any_append, Bool.or_eq_true, not_or, Bool.not_eq_true] at this ⊢
@@ -5625,7 +5625,7 @@ theorem QR.placeL (hc : ctx.dm = dm) {c : Ident} {pp : Pointer}
   obtain ⟨⟨w, m5, f5⟩, h6, h⟩ := qbind_ok.1 h
   cases h
   simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hh
-  exact qbfPlaced_of h1 (hits_left hh.2) h2 h3
+  exact qbfPlaced_of h1 (meets_left hh.2) h2 h3
     (qbind_ok.2 ⟨(y, m3, fr), h4, qbind_ok.2 ⟨m4, h5, h6⟩⟩)
 
 /-- The store of a value that `R2`, which changes nothing, computes in the

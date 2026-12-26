@@ -775,8 +775,8 @@ neither the bytes of the bit-field nor the implementation's object. -/
 theorem qbfStore_rd {b : BitF} {ps : Pointer} {r1 r2 : Mem → Except Err (SV × Mem × BFoot)}
     {m m' : Mem} {w : SV} {fp : BFoot} (h : qbfStore dm b ps r1 r2 m = .ok (w, m', fp))
     {p : SV} {m1 : Mem} {f1 : BFoot} (h1 : r1 m = .ok (p, m1, f1)) :
-    hits [(⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
-        bfCount b.bit b.width)] f1.rd = false ∧
+    hits [⟨⟨p.toPtr.prov, (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) + b.bit / 8⟩,
+        bfCount b.bit b.width, some (b.bit % 8, b.width)⟩] f1.rd = false ∧
       f1.rd.any (fun s => s.1.prov == ps.prov) = false := by
   unfold qbfStore at h
   rw [h1] at h
@@ -1745,22 +1745,22 @@ theorem Reads.lconv {m M : Mem} {rd : List Span} {c : Option Cl} {v : SV} (h : R
   · rfl
   cases t with
   | int k =>
-    have hl := h.load (v.toPtr, szOf dm σ.tags (.int k)) (hs _ (by simp [rdOf])) v.toPtr (dm.sizeOf k)
+    have hl := h.load ⟨v.toPtr, szOf dm σ.tags (.int k), none⟩ (hs _ (by simp [rdOf])) v.toPtr (dm.sizeOf k)
       (dm.sizeOf k) rfl (Nat.le_refl _) (by simp [szOf, sizeAlign])
     simp only [Sem.lconv, readSV, hl]
   | pointer q' t' =>
-    have hl := h.load (v.toPtr, szOf dm σ.tags (.pointer q' t')) (hs _ (by simp [rdOf])) v.toPtr
+    have hl := h.load ⟨v.toPtr, szOf dm σ.tags (.pointer q' t'), none⟩ (hs _ (by simp [rdOf])) v.toPtr
       dm.sizeofPointer dm.sizeofPointer rfl (Nat.le_refl _) (by simp [szOf, sizeAlign])
     simp only [Sem.lconv, readPtr, hl, h.decode]
   | float k =>
-    have hl := h.load (v.toPtr, szOf dm σ.tags (.float k)) (hs _ (by simp [rdOf])) v.toPtr (fltSize k)
+    have hl := h.load ⟨v.toPtr, szOf dm σ.tags (.float k), none⟩ (hs _ (by simp [rdOf])) v.toPtr (fltSize k)
       (fltSize k) rfl (Nat.le_refl _) (by cases k <;> simp [szOf, sizeAlign, fltSize])
     simp only [Sem.lconv, readFlt, hl]
   | composite k tag =>
     simp only [Sem.lconv]
     split
     · rename_i n a hsa
-      rw [h.load (v.toPtr, szOf dm σ.tags (.composite k tag)) (hs _ (by simp [rdOf])) v.toPtr n a rfl
+      rw [h.load ⟨v.toPtr, szOf dm σ.tags (.composite k tag), none⟩ (hs _ (by simp [rdOf])) v.toPtr n a rfl
         (Nat.le_refl _) (by simp [szOf, hsa])]
     · rfl
   | _ => rfl
@@ -1808,7 +1808,7 @@ theorem Reads.write {m m' : Mem} {k : IntKind} {ps : Pointer} {z : Int} {rd : Li
 
 /-- The bytes of a bit-field, stored, where the accesses do not touch them. -/
 theorem Reads.bfStore {q : Pointer} {bit w U : Nat} {rd : List Span}
-    (hh : hits [(⟨q.prov, q.addr + bit / 8⟩, bfCount bit w)] rd = false) :
+    {bs : Option (Nat × Nat)} (hh : hits [⟨⟨q.prov, q.addr + bit / 8⟩, bfCount bit w, bs⟩] rd = false) :
     ∀ (n : Nat) {m m' : Mem}, n ≤ bfCount bit w → m.WF → bfStoreBytes dm q bit w U m n = .ok m' →
       Reads m m' rd := by
   intro n m m' hn hw h

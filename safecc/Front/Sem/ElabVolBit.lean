@@ -194,7 +194,7 @@ theorem QL.unit (hs : Sane dm) (hc : ctx.dm = dm) {uk : IntKind} {o : Nat} (ho :
     simp only [h0, ↓reduceIte] at h5
     obtain ⟨w, h6, h5⟩ := mbind_ok.1 h5
     exact ⟨_, qmap_of (qbin_of h4 (qnum_of (r := fun m => .ok (.int (o : Int), m, {})) rfl rfl) h6
-      (by simp [BFoot.clash, hits])) h5⟩
+      (by simp [BFoot.clash, meets])) h5⟩
 /-- The kinds of units (`Elab.bitUnit`). -/
 def UnitK (uk : IntKind) : Prop := uk = .ullong ∨ uk = .uint ∨ uk = .ushort ∨ uk = .uchar
 
@@ -461,7 +461,7 @@ theorem QR.unitPut (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK
     simp only [RV, h3, bind, Except.bind, h4, pure, Except.pure]
   obtain ⟨n, hn, hlt⟩ := hRV m1 hsm _ _ _ h6
   cases hn
-  refine qstore_of (p := q) (f1 := {}) (f2 := {}) (noF_of (qmap_of h1 (lift_ok h2))) h6 ?_ (by simp [qchk, BFoot.clash, hits])
+  refine qstore_of (p := q) (f1 := {}) (f2 := {}) (noF_of (qmap_of h1 (lift_ok h2))) h6 ?_ (by simp [qchk, BFoot.clash, meets])
   simp only [vasgn, SV.num, SV.conv, SV.toInt_int, hcv _ hlt, bind, Except.bind, pure, Except.pure]
   rw [show vput dm uk m2 q.toPtr (.int (unitNew W sh b.width old.toInt.toNat
     (bfBits b.width (dm.convert b.kind y) * 2 ^ sh).toNat : Nat)) = _ from lift_ok h5]

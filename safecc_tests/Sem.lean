@@ -2983,10 +2983,14 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (setB (mem g' "a") (c 13)) (mem g' "b") == some ((5, -3))
 #guard bval (setB (mem g' "b") (c 6)) (mem g' "a") == some ((6, 5))
 #guard bval (setB (mem g' "b") (c 6)) (mem g' "b") == some ((6, 6))
--- two unsequenced stores to bit-fields of one memory location (§3.14,
--- §6.5p2), or a store and a read of it, are undefined
-#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2)))
-#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "b"))
+-- two unsequenced stores to a bit-field, or a store and a read of it, are
+-- undefined (§6.5p2); another one in the same byte is another object
+#guard bunseq (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "a") (c 2)))
+#guard bunseq (bin .add (setB (mem g' "b") (c 1)) (mem g' "b"))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2))) (mem g' "b") == some ((3, 2))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (setB (mem g' "b") (c 2))) (mem g' "a") == some ((3, 1))
+#guard bval (bin .add (setB (mem g' "a") (c 1)) (mem g' "b")) (mem g' "a") == some ((-2, 1))
+#guard bval (setB (mem g' "a") (setB (mem g' "b") (c 5))) (mem g' "b") == some ((5, 5))
 #guard !bunseq (bin .add (setB (mem g' "a") (c 1)) (mem g' "c"))
 #guard bval (bin .add (setB (mem g' "a") (c 1)) (mem g' "c")) (mem g' "a") == some ((8, 1))
 -- compound assignment (§6.5.16.2p3) and prefix `++`/`--` (§6.5.3.1p2):
@@ -2999,8 +3003,10 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.assign "<<=" (mem g' "a") (c 1)) (mem g' "b") == some ((2, -3))
 #guard bval (.prefix false (mem g' "a")) (mem g' "a") == some ((6, 6))
 #guard bval (.prefix true (mem g' "b")) (mem g' "b") == some ((-4, -4))
-#guard bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "b"))
-#guard bunseq (bin .add (.prefix false (mem g' "a")) (setB (mem g' "b") (c 2)))
+#guard bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "a"))
+#guard bunseq (bin .add (.prefix false (mem g' "b")) (setB (mem g' "b") (c 2)))
+#guard bval (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "b")) (mem g' "a") == some ((3, 6))
+#guard bval (bin .add (.prefix false (mem g' "a")) (setB (mem g' "b") (c 2))) (mem g' "b") == some ((8, 2))
 #guard !bunseq (bin .add (.assign "+=" (mem g' "a") (c 1)) (mem g' "c"))
 -- postfix `++`/`--` (§6.5.2.4p2): the value before, promoted; the
 -- bit-field after it holds the value plus or minus 1, converted
@@ -3008,7 +3014,8 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.postfix false (mem g' "a")) (mem g' "a") == some ((5, 6))
 #guard bval (.postfix true (mem g' "b")) (mem g' "b") == some ((-3, -4))
 #guard bval (.postfix true (mem g' "b")) (mem g' "a") == some ((-3, 5))
-#guard bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "b"))
+#guard bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "a"))
+#guard bval (bin .add (.postfix false (mem g' "a")) (mem g' "b")) (mem g' "a") == some ((2, 6))
 #guard !bunseq (bin .add (.postfix false (mem g' "a")) (mem g' "c"))
 -- through a pointer (§6.5.2.3p4): the right operand first, then the pointer,
 -- once (§6.5.16p3)
@@ -3020,8 +3027,10 @@ def bunseq (e : Ast.Expr) : Bool :=
 #guard bval (.prefix true (arw pg' "b")) (mem g' "b") == some ((-4, -4))
 #guard bval (.postfix false (arw pg' "a")) (mem g' "a") == some ((5, 6))
 #guard bval (.postfix true (arw pg' "b")) (arw pg' "b") == some ((-3, -4))
-#guard bunseq (bin .add (setB (arw pg' "a") (c 1)) (mem g' "b"))
-#guard bunseq (bin .add (.postfix false (arw pg' "a")) (arw pg' "b"))
+#guard bunseq (bin .add (setB (arw pg' "a") (c 1)) (mem g' "a"))
+#guard bunseq (bin .add (.postfix false (arw pg' "a")) (arw pg' "a"))
+#guard bval (bin .add (setB (arw pg' "a") (c 1)) (mem g' "b")) (mem g' "a") == some ((-2, 1))
+#guard bval (bin .add (.postfix false (arw pg' "a")) (arw pg' "b")) (mem g' "a") == some ((2, 6))
 #guard !bunseq (bin .add (.assign "+=" (arw pg' "a") (c 1)) (mem g' "c"))
 -- not yet of the fragment: a store where the elaborator's object is not
 -- in scope
@@ -5074,6 +5083,8 @@ def asgB : Ast.Expr := setB g' (.unary "*" pg')
 #guard bval (mem (.comma (setB (mem g' "c") (c 9)) g') "c") (mem g' "c") == some (9, 9)
 #guard bval (mem (.cond (c 0) g' (.unary "*" pg')) "c") (c 1) == some (7, 1)
 #guard bunseq (bin .add (mem asgB "c") (setB (mem g' "c") (c 1)))
+-- the whole structure has the bits of its bit-fields
+#guard bunseq (bin .add (mem asgB "c") (setB (mem g' "a") (c 1)))
 #guard qty dm σB (mem asgB "a") matches some (.rv (.int .int))
 -- an object must be initialized to have a member's value (§6.3.2.1p2)
 #guard lunitOf "struct P { int x, y; }; int main(void) { struct P a, b; b.x = 1; return (a = b).y; }" == some ["main"]
@@ -5786,6 +5797,17 @@ def volBitPre : String := "struct s { volatile unsigned a : 3, b : 5; int c; }; 
   struct s g = {3, 5, 9}; struct t h = {263, 4}; volatile struct t *p = &h; int main(void) { return "
 #guard volBitExprs.all fun (e, r, tr) => (lunitOf (volBitPre ++ e ++ "; }")).isSome &&
   coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv32 (volBitPre ++ e ++ "; }") == some (r, tr)
+-- and by the surface semantics itself, but for those through the pointer
+def volBitObjs : List (String × List Nat) := [(".unit", List.replicate 8 0), (".place", List.replicate 8 0), ("g", [43, 0, 0, 0, 9, 0, 0, 0])]
+#guard volBitExprs.all fun (e, r, tr) => e.contains 'p' || surfTrace volBitObjs (volBitPre ++ e ++ "; }") == some (r, tr)
+-- two volatile bit-fields of one unit are two objects, so unsequenced accesses to them are defined; two accesses
+-- to one are not (§5.1.2.3p2, §6.5p2)
+#guard [("g.a + g.b", 8, [rdE 0 4 43, rdE 0 4 43]),
+    ("(g.a = 1) + (g.b = 2)", 3, [rdE 0 4 43, wrE 0 4 41, rdE 0 4 41, wrE 0 4 17]),
+    ("(g.a ^= (g.b = 2))", 1, [rdE 0 4 43, wrE 0 4 19, rdE 0 4 19, wrE 0 4 17])].all fun (e, r, tr) =>
+  surfTrace volBitObjs (volBitPre ++ e ++ "; }") == some (r, tr) && coreTrace .rv64 (volBitPre ++ e ++ "; }") == some (r, tr)
+#guard ["g.a + g.a", "(g.a = 1) + g.a", "g.b++ + g.b", "(g.a = 1) + (g.a = 2)", "(g.a += g.a)"].all fun e =>
+  (lunitOf (volBitPre ++ e ++ "; }")).isSome && surfTrace volBitObjs (volBitPre ++ e ++ "; }") == none
 
 -- outside the fragment: `op=`, `++` and `--` on volatile pointers, volatile floating
 -- objects and parameters, and `op=` with a floating operand on a volatile bit-field

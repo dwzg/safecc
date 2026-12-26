@@ -29,8 +29,7 @@ and the limits found while writing this paper.
   goes first, without interleaving the evaluations of two operands.
 \item The surface semantics differs from C17 in the ways listed in
   \cref{sec:looser}; in particular it is stricter on computing with
-  indeterminate bytes, on pointers whose bytes went through an \lean{int},
-  and on bit-fields that share a byte.
+  indeterminate bytes and on pointers whose bytes went through an \lean{int}.
 \item An automatic object gets zeros in the bytes of its bit-fields where it is
   declared, as an assignment to a bit-field loads what lies beside it. One whose
   declaration a \lean{goto} or \lean{switch} jumped over has none, nor has a structure

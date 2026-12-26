@@ -5126,7 +5126,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: f32aaf21e46d607bc3d74d536e93e0a9b21f4e5afb660874d066c0b8a1d83326
-body-digest: f3f056d06ee161e723935246ba20dbb6efee5e67d74adaf75abeead6d08831fc
+body-digest: d3639635db53a46354d67e1c1868a11e544a8b85d8baa63f6c2fba69b9869f00
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.PEnv →
@@ -5159,7 +5159,7 @@ body:
               (fun (x : Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)) =>
                 Except safecc.Front.Sem.Err (Prod safecc.Front.Sem.SV (Prod safecc.C.Mem safecc.Front.Sem.BFoot)))
               __x fun (v : safecc.Front.Sem.SV) (m2 : safecc.C.Mem) (fr : safecc.Front.Sem.BFoot) =>
-              have sp := { fst := p.toPtr, snd := safecc.Front.Sem.szOf dm σ.tags t };
+              have sp := { ptr := p.toPtr, len := safecc.Front.Sem.szOf dm σ.tags t };
               have __do_jp := fun (__r : Unit) => do
                 let __x ← safecc.Front.Sem.lift (g m2 p.toPtr v)
                 safecc.Front.Sem.vupd.match_1
@@ -5182,8 +5182,8 @@ body:
               ite
                 (Eq
                   (((fl.clash fr).or
-                        (safecc.Front.Sem.hits (List.cons sp List.nil) (instHAppendOfAppend.hAppend fl.pend fr.pend))).or
-                    (cmp.and (safecc.Front.Sem.hits (List.cons sp List.nil) fr.wr)))
+                        (safecc.Front.Sem.meets (List.cons sp List.nil) (instHAppendOfAppend.hAppend fl.pend fr.pend))).or
+                    (cmp.and (safecc.Front.Sem.meets (List.cons sp List.nil) fr.wr)))
                   Bool.true)
                 (do
                   let __r ←

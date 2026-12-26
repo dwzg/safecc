@@ -149,6 +149,8 @@ class Gen:
             top = min(bits, 32)
             fs.append((name, 1 if bits == 1 else min(top, r.choice([1, 2, 3, 5, 7, 9, 12, top])), signed, r.random() < 0.5))
         whole = r.random() < 0.3
+        if not whole and not any(v for *_, v in fs):
+            fs[0] = (*fs[0][:3], True)      # at least one is volatile
         members = " ".join(f"{'volatile ' if v and not whole else ''}{d} f{i} : {w};" for i, (d, w, _, v) in enumerate(fs))
         const = lambda: str(r.choice([0, 1, 2, 5, 21, 85, 341, 5461, 1431655765]))
         # a function for each member, which stores in it

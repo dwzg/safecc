@@ -135,8 +135,7 @@ def bfDir (e : Ast.Expr) (vl : Option Bool) : Bool := pureE e && vl == some fals
 /-- The bit-field that `E.f` (`arrow` false) or `E->f` (`arrow` true)
 designates as an operand that is assigned to (§6.5.2.3p3, p4, §6.5.16p2), `E`
 of the classification `c`: `f` is one of a structure or union that is not
-`const`, nor is the bit-field, and none is `volatile`, which the fragment does
-not have. For an `E` whose form shows no side effect (`pureE`), `vl` says whether
+`const`, nor is the bit-field, and none is `volatile` (`bfLV`). For an `E` whose form shows no side effect (`pureE`), `vl` says whether
 it may be evaluated once only (`volIn`). -/
 def bfLhs (e : Ast.Expr) (arrow : Bool) (f : String) (c : Option Cl) (vl : Option Bool) : Option BitF :=
   if !pureE e || vl.isSome then

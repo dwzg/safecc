@@ -184,21 +184,31 @@ theorem unitAssign_upd {s s2 : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : 
 
 /-! ### The evaluation of an assignment -/
 
+/-- What `updOf` gives, the update does. -/
+theorem updOf_ok {b : BitF} {r E : Mem → Except Err (SV × Mem × BFoot)} {fr : BFoot} {m : Mem} {x : SV × Mem × BFoot}
+    (h : updOf dm b r fr E m = .ok x) : E m = .ok x := by
+  unfold updOf at h
+  obtain ⟨⟨q, m1, f1⟩, -, h⟩ := qbind_ok.1 h
+  dsimp only at h
+  split at h
+  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+  · exact h
+
 /-- An assignment to a volatile bit-field, by its way (`qvbBy`): the right operand kept by `st`, the address of the
 bit-field's bytes in the object `pl`, if there is one, and then `E`, which accesses the unit at the lvalue it is given. -/
 theorem QR.vbBy (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
     {core : Ident} {ps : Pointer} (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {kr : IntKind} {re : Expr}
     {r1 R2 : Mem → Except Err (SV × Mem × BFoot)} {lv : Expr} (hl : QL dm ctx env lv (qoff dm b.off r1))
     (hr : QN dm ctx env re kr R2) {t : CType} {E : Expr → Expr}
-    {K : (Mem → Except Err (SV × Mem × BFoot)) → SV → Mem → Except Err (SV × Mem × BFoot)}
-    (hE : ∀ lv' o r, QL dm ctx env lv' (qoff dm o r) → ∀ y, QR dm ctx env (E lv') t (K (qoff dm o r) y))
+    {K : (Mem → Except Err (SV × Mem × BFoot)) → SV → BFoot → Mem → Except Err (SV × Mem × BFoot)}
+    (hE : ∀ lv' o r, QL dm ctx env lv' (qoff dm o r) → ∀ y fr, QR dm ctx env (E lv') t (K (qoff dm o r) y fr))
     (hw : (w = .twice ∧ pl = none) ∨ (w = .after ∨ w = .before) ∧ ∃ c pp, pl = some c ∧ p = some pp ∧
       (env.lookup c <|> ctx.globals.lookup c) = some pp) :
     QR dm ctx env (stashOrd (w == .before) (stashExpr core kr re) (placeExpr pl lv) (E (bfVia pl lv))) t
       (qvbBy dm w p b u r1 R2 (keepAt dm ps) K) := by
   rcases hw with ⟨rfl, rfl⟩ | ⟨rfl | rfl, c, pp, rfl, rfl, hp⟩
   · -- the lvalue names the object
-    refine (QR.stash hs hc hsc hr (F := fun y _ => K (qoff dm b.off r1) y) fun y _ => hE lv b.off r1 hl y).mono
+    refine (QR.stash hs hc hsc hr (F := fun y fr => K (qoff dm b.off r1) y fr) fun y fr => hE lv b.off r1 hl y fr).mono
       fun m _ v m' fp h => ?_
     simp only [qvbBy, keepAt] at h
     obtain ⟨⟨y, m1, fr⟩, h1, h⟩ := qbind_ok.1 h
@@ -210,11 +220,11 @@ theorem QR.vbBy (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Point
     obtain ⟨⟨w, m4, f4⟩, h4, h⟩ := qbind_ok.1 h
     cases h
     exact ⟨f4, qbind_ok.2 ⟨_, h1, qbind_ok.2 ⟨_, h2, h4⟩⟩⟩
-  · exact QR.stash hs hc hsc hr (F := fun y fr => qbfPlaced dm (u.bytes dm b) pp r1 fr fun r => K (qoff dm 0 r) y) fun y fr =>
-      QR.place (b := u.bytes dm b) hc hp hl (fun q hq => hE _ 0 _ (QL.via hc hp hq) y) fr
-  · refine QR.placeL (b := u.bytes dm b) (keep := keepAt dm ps) (K := fun y _ r => K (qoff dm 0 r) y) hc hp hl fun q hq => ?_
-    exact (QR.stash hs hc hsc hr (F := fun y _ => K (qoff dm 0 (placed dm pp q)) y) fun y _ =>
-      hE _ 0 _ (QL.via hc hp hq) y).mono fun m _ v m' fp h => ⟨fp, h⟩
+  · exact QR.stash hs hc hsc hr (F := fun y fr => qbfPlaced dm b pp r1 fr fun r => K (qoff dm 0 r) y fr) fun y fr =>
+      QR.place (b := b) hc hp hl (fun q hq => hE _ 0 _ (QL.via hc hp hq) y fr) fr
+  · refine QR.placeL (b := b) (keep := keepAt dm ps) (K := fun y fr r => K (qoff dm 0 r) y fr) hc hp hl fun q hq => ?_
+    exact (QR.stash hs hc hsc hr (F := fun y fr => K (qoff dm 0 (placed dm pp q)) y fr) fun y fr =>
+      hE _ 0 _ (QL.via hc hp hq) y fr).mono fun m _ v m' fp h => ⟨fp, h⟩
 
 /-- `E1 = E2` for a volatile bit-field (`qvbStore`). -/
 theorem QR.vbStore (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
@@ -228,7 +238,7 @@ theorem QR.vbStore (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Po
     QR dm ctx env (stashOrd (w == .before) (stashExpr core b.kind ve) (placeExpr pl lv)
         (unitSimpleE dm (bfVia pl lv) core b u (stashedEV core b.kind).e))
       (.int (bitKind dm b.kind b.width)) (qvbStore dm σ w p b u ps r1 R) := by
-  refine QR.vbBy hs hc hsc hl hv (E := fun lv => unitSimpleE dm lv core b u (stashedEV core b.kind).e) (fun lv' o r hl' y => ?_) hw
+  refine QR.vbBy hs hc hsc hl hv (E := fun lv => unitSimpleE dm lv core b u (stashedEV core b.kind).e) (fun lv' o r hl' y _ => ?_) hw
   obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc hu ho hl'
   exact QR.unitStore hs hc hu ho hw0 hwk hsw hl' hg hgr hsc (QN.stashed hs hc hsc b.kind y)
 
@@ -247,7 +257,10 @@ theorem QR.vbUpd (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Poin
       (.int (bitKind dm b.kind b.width)) (qvbUpd dm σ w p b u ps pu aop kr r1 R2) := by
   refine QR.vbBy hs hc hsc hl hr (E := fun lv => unitUpdE dm lv core cu u.kind u.off u.sh b false
     (Elab.toKind b.kind (bfOpEV dm aop (curVEV dm cu b u) (stashedEV core kr) (bitKind dm b.kind b.width) kr)))
-    (fun lv' o r hl' y => ?_) hw
+    (fun lv' o r hl' y fr => ?_) hw
+  refine QR.mono (r := Sem.unitUpd dm σ u.kind u.off u.sh b ps pu false
+      (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) kr cur (qstashed dm ps kr y {})) (qoff dm o r)) ?_
+    fun m _ v m' f h => ⟨f, updOf_ok h⟩
   refine QR.unitUpd (σ := σ) hs hc hu ho hw0 hwk hsw hl' hsc hcu (post := false) fun cur hcur hn => ?_
   rw [← bitKind_bfKind dm b.kind b.width]
   refine (QR.toKindN hs.sane hc (k := b.kind) (v := bfOpEV dm aop (curVEV dm cu b u) (stashedEV core kr)
@@ -299,7 +312,7 @@ theorem QR.vbPost (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Poi
     obtain ⟨⟨w, m4, f4⟩, h4, h⟩ := qbind_ok.1 h
     cases h
     exact ⟨f4, h4⟩
-  · refine (QR.place (b := u.bytes dm b) (K := fun r => Sem.unitUpd dm σ u.kind u.off u.sh b ps pu true
+  · refine (QR.place (b := b) (K := fun r => Sem.unitUpd dm σ u.kind u.off u.sh b ps pu true
       (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) .int cur fun m => pure (.int 1, m, {})) (qoff dm 0 r))
       hc hp hl (fun q hq => hE _ 0 _ (QL.via hc hp hq)) {}).mono fun m _ v m' fp h => ⟨fp, ?_⟩
     simp only [qvbPost, qvbBy] at h
@@ -308,7 +321,7 @@ theorem QR.vbPost (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Poi
     obtain ⟨m2, h2, h⟩ := qbind_ok.1 h
     cases h2
     exact h
-  · refine QR.placeL (b := u.bytes dm b) (keep := fun m _ => .ok m) (R2 := fun m => pure (.int 1, m, {}))
+  · refine QR.placeL (b := b) (keep := fun m _ => .ok m) (R2 := fun m => pure (.int 1, m, {}))
       (K := fun _ _ r => Sem.unitUpd dm σ u.kind u.off u.sh b ps pu true
       (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) .int cur fun m => pure (.int 1, m, {})) (qoff dm 0 r))
       hc hp hl fun q hq => (hE _ 0 _ (QL.via hc hp hq)).mono fun m _ v m' fp h => ⟨fp, ?_⟩
@@ -365,7 +378,7 @@ theorem elab_vbRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   split at hw'
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hw'
   cases hw'
-  exact ⟨fp, qmap_of h3 rfl⟩
+  exact ⟨f1, qmap_of h3 rfl⟩
 
 /-- What `bfLV` gives. -/
 theorem bfLV_some {l : Ast.Expr} {b : BitF} {u : BUnit} (h : bfLV dm σ l = some (b, u)) :

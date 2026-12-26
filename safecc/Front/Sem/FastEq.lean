@@ -549,23 +549,23 @@ theorem qvbGet_eq (b : BitF) (u : BUnit) {rF r} (h : Sim rF r) : Sim (qvbGet dm 
 
 theorem qvbBy_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) {keepF : FMem → SV → Except UB FMem}
     {keep : Mem → SV → Except UB Mem} (hk : ∀ m y, (keepF m y).map FMem.mem = keep m.mem y) {rF r sF s KF K} (h : Sim rF r)
-    (h' : Sim sF s) (hK : ∀ {y xF x}, Sim xF x → Sim (KF xF y) (K x y)) :
+    (h' : Sim sF s) (hK : ∀ {y fr xF x}, Sim xF x → Sim (KF xF y fr) (K x y fr)) :
     Sim (qvbBy dm w p b u rF sF keepF KF) (Sem.qvbBy dm w p b u r s keep K) := fun m => by
   have twice : ((do
       let (y, m1, fr) ← sF m
       let m2 ← lift (keepF m1 y)
       let (q, _, fl) ← rF m2
-      let sp := bfSpan dm (u.bytes dm b) q.toPtr
-      if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
-      let (v, m3, _) ← KF (qoff dm b.off rF) y m2
+      let sp := bfSpan dm b q.toPtr
+      if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
+      let (v, m3, _) ← KF (qoff dm b.off rF) y fr m2
       pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)) : Except Err (SV × FMem × BFoot)).map c3 =
       (do
       let (y, m1, fr) ← s m.mem
       let m2 ← lift (keep m1 y)
       let (q, _, fl) ← r m2
-      let sp := bfSpan dm (u.bytes dm b) q.toPtr
-      if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
-      let (v, m3, _) ← K (Sem.qoff dm b.off r) y m2
+      let sp := bfSpan dm b q.toPtr
+      if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
+      let (v, m3, _) ← K (Sem.qoff dm b.off r) y fr m2
       pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)) := by
     refine bindM (h' m) fun ⟨y, m1, fr⟩ => bindM (liftM (hk ..)) fun m2 => bindM (h m2) fun ⟨q, _, fl⟩ => ?_
     dsimp only
@@ -582,8 +582,16 @@ theorem qvbBy_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) {keepF 
   | before =>
     cases p with
     | none => exact twice
-    | some pp => exact qbfPlacedL_eq (KF := fun y _ r => KF (qoff dm 0 r) y) (K := fun y _ r => K (Sem.qoff dm 0 r) y) _ _ hk h h' (fun hx => hK (qoff_eq _ hx)) m
+    | some pp => exact qbfPlacedL_eq (KF := fun y fr r => KF (qoff dm 0 r) y fr) (K := fun y fr r => K (Sem.qoff dm 0 r) y fr) _ _ hk h h' (fun hx => hK (qoff_eq _ hx)) m
   | _ => exact twice
+
+theorem updOf_eq (b : BitF) (fr : BFoot) {rF r EF E} (h : Sim rF r) (h' : Sim EF E) :
+    Sim (updOf dm b rF fr EF) (Sem.updOf dm b r fr E) := fun m => by
+  refine bindM (h m) fun ⟨q, _, _⟩ => ?_
+  dsimp only
+  split
+  · rfl
+  · exact h' m
 
 theorem keepAt_eq (ps : Pointer) (m : FMem) (y : SV) : (keepAt dm ps m y).map FMem.mem = Sem.keepAt dm ps m.mem y :=
   writeInt_eq ..
@@ -597,7 +605,7 @@ theorem qvbUpd_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps pu
     (kr : IntKind) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     Sim (qvbUpd dm σ w p b u ps pu aop kr rF sF) (Sem.qvbUpd dm σ w p b u ps pu aop kr r s) :=
   qvbBy_eq _ _ _ _ (keepAt_eq ps) h h' fun hx =>
-    unitUpd_eq _ _ _ _ _ _ _ hx fun hc => qbfUpd_eq _ _ _ hc (qstashed_eq _ _ _ _)
+    updOf_eq _ _ hx (unitUpd_eq _ _ _ _ _ _ _ hx fun hc => qbfUpd_eq _ _ _ hc (qstashed_eq _ _ _ _))
 
 theorem qvbPost_eq (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps pu : Pointer) (aop : DataModel.ArithOp)
     {rF r} (h : Sim rF r) : Sim (qvbPost dm σ w p b u ps pu aop rF) (Sem.qvbPost dm σ w p b u ps pu aop r) :=

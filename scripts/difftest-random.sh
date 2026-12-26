@@ -31,7 +31,11 @@
 # combine an lvalue that has side effects with right operands of many forms, and
 # those of gen_promote.py compute with the values of bit-fields as they are, in
 # the types that these have in expressions, and store to volatile ones and their
-# neighbours.
+# neighbours. A program outside the fragment of the surface semantics is an error, but for two
+# generators: some programs of gen_assign.py are outside (volatile objects of
+# floating types, and `op=` on other volatile ones with a floating operand), and all of gen_scopes.py,
+# as they define enumerations in parameter lists, casts and the operands of `sizeof`, which the
+# fragment does not read.
 # Those of gen_scopes.py use three names as typedef names, objects, constants,
 # parameters and tags in nested scopes. Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two
@@ -103,6 +107,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
     # shellcheck disable=SC2086
     if clang $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; then hc=clang; fi
   fi
+  inside=0
   mkdir "$dir/$gen"
   # an operation on a floating type is a call that the interpreter runs, so
   # fewer of those programs
@@ -162,11 +167,22 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
           echo "random  FAIL $seed ($t): the surface semantics gives $got, $hc $want: $(head -n 1 "$dir/err")"
           cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
         fi
-        surface=$((surface + 1))
+        surface=$((surface + 1)); inside=$((inside + 1))
+      else
+        # or a generator could stop testing the semantics, and nobody would see it
+        case "$gen" in
+          scopes|assign) ;;
+          *) echo "random  FAIL $seed ($t): outside the fragment: $(head -n 1 "$dir/err")"
+             cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1 ;;
+        esac
       fi
     done
     ran=$((ran + 1))
   done
+  # of the programs of gen_assign.py some are outside, on both targets
+  if [ "$gen" = assign ] && [ "$inside" -lt "$count" ]; then
+    echo "random  FAIL assign: only $inside runs of $((2 * count)) are inside the fragment"; exit 1
+  fi
 done
 mkdir "$dir/macros"
 python3 tests/Random/gen_macros.py $((10 * from)) $((10 * (from + count))) "$dir/macros"

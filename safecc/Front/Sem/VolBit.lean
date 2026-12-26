@@ -66,7 +66,7 @@ def unitGet (uk : IntKind) (o : Nat) (r : Mem → Except Err (SV × Mem × BFoot
   let (p, m1, f) ← r m
   let q ← lift (unitAddr dm σ uk o m1 p)
   let (x, m2) ← lift (vget dm uk m1 q.toPtr)
-  pure (.int x.toInt, m2, { f with rd := (q.toPtr, dm.sizeOf uk) :: f.rd, wr := (q.toPtr, dm.sizeOf uk) :: f.wr })
+  pure (.int x.toInt, m2, { f with rd := ⟨q.toPtr, dm.sizeOf uk, none⟩ :: f.rd, wr := ⟨q.toPtr, dm.sizeOf uk, none⟩ :: f.wr })
 
 /-- The value of a unit of `W` bits that has the value `old`, once the bits `U`, at their place, are
 stored in its `w` bits from the bit `sh` on: the others keep their values (§3.14p2). -/
@@ -154,43 +154,53 @@ def bfOfV (k : CompositeKind) (tag f : String) (q : Qual) : Option (BitF × BUni
       | _ => none
   else none
 
-/-- The bytes of the unit `u` of the bit-field `b` of a structure, as one bit-field of whole bytes
-(`bfSpan`): what an access to `b` accesses. -/
-def BUnit.bytes (b : BitF) (u : BUnit) : BitF :=
-  { off := b.off, bit := 8 * u.off, width := 8 * dm.sizeOf u.kind, kind := b.kind }
+/-- The accesses `l`, the first of which, to a unit, is one to its `w` bits from the bit `sh` on. -/
+def bitsOf (sh w : Nat) : List Span → List Span
+  | s :: l => { s with bits := some (sh, w) } :: l
+  | [] => []
 
 /-- The value of the volatile bit-field `b` of the structure that `r1` gives (§6.3.2.1p2, §6.3.1.1p2): one load
-of its unit. The access is a side effect (§5.1.2.3p2) on the bytes of the unit, which is one memory location
-(§3.14p2); it may not touch a modification that `r1` leaves pending (§6.5p2). -/
+of its unit. The access is a side effect (§5.1.2.3p2) on the bit-field, not on the others in its unit, which are
+other objects (§6.5p2); it may not touch a modification that `r1` leaves pending. -/
 def qvbGet (b : BitF) (u : BUnit) (r1 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   fun m => do
     let (x, m1, f) ← unitGet dm σ u.kind u.off (qoff dm b.off r1) m
-    if hits (f.wr.take 1) f.pend then throw .unseq
+    let f := { f with rd := bitsOf u.sh b.width f.rd, wr := bitsOf u.sh b.width f.wr }
+    if meets (f.wr.take 1) f.pend then throw .unseq
     pure (.int (bfValue dm b.kind b.width (x.toInt / 2 ^ u.sh % 2 ^ b.width)), m1, f)
 
 /-- An assignment to the volatile bit-field `b` of the structure that `r1` gives, by the way `w` (`bfWay`): its
 right operand, by `R2`, is evaluated and kept by `keep` in the implementation's object; the structure is
 determined once, and its address kept at `p` (`qbfPlaced`), unless it is an object that the program names;
-and `K` accesses the unit. The operands are unsequenced (§6.5.16p3): their accesses must not clash (§6.5p2),
+and `K` accesses the unit, given the value and the accesses of the right operand. The operands are unsequenced (§6.5.16p3): their accesses must not clash (§6.5p2),
 nor the store touch a modification that is pending, as for `qstore`. -/
 def qvbBy (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (r1 R2 : Mem → Except Err (SV × Mem × BFoot))
     (keep : Mem → SV → Except UB Mem)
-    (K : (Mem → Except Err (SV × Mem × BFoot)) → SV → Mem → Except Err (SV × Mem × BFoot)) :
+    (K : (Mem → Except Err (SV × Mem × BFoot)) → SV → BFoot → Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) := fun m =>
   match w, p with
   | .after, some pp => do
     let (y, m1, fr) ← R2 m
     let m2 ← lift (keep m1 y)
-    qbfPlaced dm (u.bytes dm b) pp r1 fr (fun r => K (qoff dm 0 r) y) m2
-  | .before, some pp => qbfPlacedL dm (u.bytes dm b) pp keep r1 R2 (fun y _ r => K (qoff dm 0 r) y) m
+    qbfPlaced dm b pp r1 fr (fun r => K (qoff dm 0 r) y fr) m2
+  | .before, some pp => qbfPlacedL dm b pp keep r1 R2 (fun y fr r => K (qoff dm 0 r) y fr) m
   | _, _ => do
     let (y, m1, fr) ← R2 m
     let m2 ← lift (keep m1 y)
     let (q, _, fl) ← r1 m2
-    let sp := bfSpan dm (u.bytes dm b) q.toPtr
-    if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
-    let (v, m3, _) ← K (qoff dm b.off r1) y m2
+    let sp := bfSpan dm b q.toPtr
+    if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) then throw .unseq
+    let (v, m3, _) ← K (qoff dm b.off r1) y fr m2
     pure (v, m3, ⟨fl.rd ++ fr.rd, sp :: (fl.wr ++ fr.wr), sp :: (fl.pend ++ fr.pend)⟩)
+
+/-- `E`, an update of the bit-field `b` at `r`, which reads it: a value computation of the left operand
+(§6.5.16.2p3), unsequenced with the right one, whose accesses `fr` may then not modify the bit-field, nor read it
+if it is volatile, as in `s.v += s.v` (§6.5p2, §5.1.2.3p2; as `qstore` with `cmp`). -/
+def updOf (b : BitF) (r : Mem → Except Err (SV × Mem × BFoot)) (fr : BFoot) (E : Mem → Except Err (SV × Mem × BFoot)) :
+    Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (q, _, _) ← r m
+  if meets [bfSpan dm { b with off := 0 } q.toPtr] fr.wr then throw .unseq
+  E m
 
 /-- The implementation's object at `ps` keeps the integer `y`. -/
 def keepAt (ps : Pointer) (m : Mem) (y : SV) : Except UB Mem := writeInt dm m .ullong ps (dm.convert .ullong y.toInt)
@@ -198,21 +208,21 @@ def keepAt (ps : Pointer) (m : Mem) (y : SV) : Except UB Mem := writeInt dm m .u
 /-- `E1 = E2` (§6.5.16.1p2): the value of `E2`, by `R`, converted to the declared type. -/
 def qvbStore (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps : Pointer)
     (r1 R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  qvbBy dm w p b u r1 (qmap R fun _ v => .ok (.int (dm.convert b.kind v.toInt))) (keepAt dm ps) fun r y =>
+  qvbBy dm w p b u r1 (qmap R fun _ v => .ok (.int (dm.convert b.kind v.toInt))) (keepAt dm ps) fun r y _ =>
     unitStore dm σ u.kind u.off u.sh b ps r (unitGet dm σ u.kind u.off r) (qstashed dm ps b.kind y {})
 
 /-- `E1 op= E2` (§6.5.16.2p3), and `++E1` and `--E1` with `E2` 1 (§6.5.3.1p2); `E2` is of the kind `kr`, by `R2`.
 The implementation keeps the unit in its object at `pu`. -/
 def qvbUpd (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps pu : Pointer) (aop : DataModel.ArithOp)
     (kr : IntKind) (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  qvbBy dm w p b u r1 R2 (keepAt dm ps) fun r y =>
-    unitUpd dm σ u.kind u.off u.sh b ps pu false
-      (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) kr cur (qstashed dm ps kr y {})) r
+  qvbBy dm w p b u r1 R2 (keepAt dm ps) fun r y fr =>
+    updOf dm b r fr (unitUpd dm σ u.kind u.off u.sh b ps pu false
+      (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) kr cur (qstashed dm ps kr y {})) r)
 
 /-- `E++` and `E--` (§6.5.2.4p2). -/
 def qvbPost (w : LvWay) (p : Option Pointer) (b : BitF) (u : BUnit) (ps pu : Pointer) (aop : DataModel.ArithOp)
     (r1 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  qvbBy dm w p b u r1 (fun m => pure (.int 1, m, {})) (fun m _ => .ok m) fun r _ =>
+  qvbBy dm w p b u r1 (fun m => pure (.int 1, m, {})) (fun m _ => .ok m) fun r _ _ =>
     unitUpd dm σ u.kind u.off u.sh b ps pu true
       (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) .int cur fun m => pure (.int 1, m, {})) r
 

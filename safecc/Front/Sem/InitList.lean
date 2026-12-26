@@ -778,7 +778,7 @@ def linitF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (SV
       let m ← lzeros dm σ p ((lscalars dm σ.tags (lpick ls) lfuel t 0 []).filter
         fun z => !lcovers dm σ.tags ls z.1 z.2.1) m
       let (m, f) ← lleavesF dm σ Q V p ls m
-      pure (m, { f with wr := (p, szOf dm σ.tags t) :: f.wr })
+      pure (m, { f with wr := ⟨p, szOf dm σ.tags t, none⟩ :: f.wr })
     | none => .ok (m, {})
 
 /-- `linitIOkQ` depends on the identifiers in scope only through the

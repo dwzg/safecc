@@ -346,8 +346,8 @@ differ. In the first run, on 2026-12-23, four did. Beside these, \surfApart{} sm
 differ: each shows a place where the specification is not the standard. We had known most of the places where it gives
 undefined behaviour a meaning. We had not known that it found no meaning for
 \lean{sort.c} and \lean{malloc.c}, which it has now (\cref{sec:fragment}), nor for
-\lean{int x = x = 3;}, which it has now too, and it finds none for
-\lean{s.a = s.b = 5} on two bit-fields that share a byte. In the other direction it found that one of our own tests
+\lean{int x = x = 3;} and for \lean{s.a = s.b = 5} on two bit-fields that share a byte,
+which it has now too. In the other direction it found that one of our own tests
 for defined behaviour was undefined: \lean{wide |= wide >> 38} reads a volatile
 object twice, unsequenced (§5.1.2.3p2, §6.5p2), which GCC, Clang and their
 sanitizers do not report. \lean{tests/Surface/DIFFERENCES.tsv} lists every

@@ -197,7 +197,7 @@ the code.
   - reading an uninitialized byte is undefined even through `unsigned
     char`;
   - unsequenced accesses to *different* bit-fields that share a byte are
-    undefined.
+    undefined. **Fixed:** an access to a bit-field has its bits (`Span.bits`).
 - The surface semantics restates the elaborator's lowering in places: the
   `.scratch` bit-field stores, `litName`, and `splitUnit`, which is argued
   in prose and not proved.

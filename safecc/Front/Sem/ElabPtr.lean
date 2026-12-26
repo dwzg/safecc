@@ -47,8 +47,9 @@ structure PSane (dm : DataModel) : Prop where
   `double`, whose encodings the core has in them (`Elab.Fp.repr`). -/
   i32 : dm.sizeofInt = 4
   i64 : dm.sizeofLongLong = 8
-  /-- `unsigned short` is no wider than `unsigned int`, in which the bits of a unit of its size are
-  computed with (`Elab.unitWork`). -/
+  /-- `short` has 2 bytes, the least that its range allows (§5.2.4.2.1p1), as both targets have it (the psABI).
+  It is here for the volatile bit-fields declared `short` or `unsigned short`: their unit has this size, and its
+  bits are computed with in `unsigned int` (`Elab.unitWork`), which has to hold them. -/
   i16 : dm.sizeofShort = 2
   /-- No integer type is wider than `long long`. -/
   wide : ∀ i, dm.width i ≤ 64

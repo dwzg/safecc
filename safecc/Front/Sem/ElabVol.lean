@@ -368,7 +368,7 @@ theorem volStoreF_of (hs : Sane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp}
     (qmap_of (g := fun _ w => .ok (.int (dm.convert lk w.toInt))) hu rfl)
     (w := .int (dm.convert lk res)) (m3 := m2)
     (by simp [vasgn, SV.num, SV.conv, SV.toInt_int, convert_convert hs, h3, bind, Except.bind, pure, Except.pure])
-    (by simp [qchk, BFoot.clash, BFoot.union, hits])
+    (by simp [qchk, BFoot.clash, BFoot.union, meets])
   exact ⟨_, res, fp, hin, ⟨x, _, h1, hz⟩, by rw [← hz]; exact h2, rfl, hq⟩
 
 /-- The value of the right operand kept in the implementation's object and

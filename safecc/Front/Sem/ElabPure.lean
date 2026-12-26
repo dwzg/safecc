@@ -2041,7 +2041,7 @@ theorem addrKept_run (hc : ctx.dm = dm) {place : Ident} {pp : Pointer} {t : CTyp
   obtain ⟨-, hm4, N1, hN1⟩ := hasg m hm (.ptr P) m1 _ (qstore_of (cmp := false) (f1 := {}) (f2 := {}) rfl
     (by rw [h1]; rfl) (show _ = Except.ok (SV.ptr P, m1) from by
       simp only [h4, bind, Except.bind, lconv, SV.toPtr_ptr, hq, Functor.map, Except.map, pure, Except.pure])
-    (by simp [qchk, BFoot.clash, hits])).choose_spec
+    (by simp [qchk, BFoot.clash, meets])).choose_spec
   exact ⟨P, rfl, hq, hm4, _, N1, hN1⟩
 
 /-- The lvalue that reads the address kept at `pp` designates the object

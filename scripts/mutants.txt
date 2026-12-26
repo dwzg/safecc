@@ -657,6 +657,13 @@ edit safecc/Front/Sem/PBase.lean
 +    | _ => none
 +  | _ => none
 
+mutant spec-bits-ignored
+kind spec
+what two bit-fields that share a byte are one object for unsequenced accesses (§6.5p2)
+edit safecc/Front/Sem/PBase.lean
+-      8 * a.1.addr + i < 8 * b.1.addr + j + w && 8 * b.1.addr + j < 8 * a.1.addr + i + v
++      8 * a.1.addr + i < 8 * b.1.addr + j + w || 8 * b.1.addr + j < 8 * a.1.addr + i + v
+
 mutant spec-volatile-unit
 kind spec
 what an access to a volatile bit-field is one of a unit narrower than its declared type (§6.7.3p7)
@@ -706,16 +713,16 @@ kind spec
 what a read may be unsequenced with a later side effect, as in i + i++ (§6.5p2)
 follow the elaborator evaluates from left to right as before; more programs are defined
 edit safecc/Front/Sem/PBase.lean
--def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr || hits b.wr a.rd
-+def BFoot.clash (a b : BFoot) : Bool := hits a.wr b.rd || hits a.wr b.wr
+-def BFoot.clash (a b : BFoot) : Bool := meets a.wr b.rd || meets a.wr b.wr || meets b.wr a.rd
++def BFoot.clash (a b : BFoot) : Bool := meets a.wr b.rd || meets a.wr b.wr
 
 mutant spec-unsequenced-store
 kind spec
 what a store may be unsequenced with a side effect of its operands, as in i = i++ (§6.5p2)
 follow the elaborator stores last as before; more programs are defined
 edit safecc/Front/Sem/PBase.lean
--  if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) || (cmp && hits [sp] fr.wr) then throw .unseq
-+  if fl.clash fr || (cmp && hits [sp] fr.wr) then throw .unseq
+-  if fl.clash fr || meets [sp] (fl.pend ++ fr.pend) || (cmp && meets [sp] fr.wr) then throw .unseq
++  if fl.clash fr || (cmp && meets [sp] fr.wr) then throw .unseq
 
 mutant spec-enum-next
 kind spec
