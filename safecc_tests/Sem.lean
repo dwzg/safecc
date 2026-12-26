@@ -3547,9 +3547,8 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 -- a union may have a member of such a structure (§6.7.2.1p3)
 #guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; long x; }; int main(void) { return sizeof(union U); }" == some ["main"]
 #guard coreRun "struct S { int n; int a[]; }; union U { struct S s; long x; }; int main(void) { return sizeof(union U); }" == some 8
--- not of the fragment yet: the flexible array member itself, and the
+-- (the flexible array member itself: see below); not of the fragment: the
 -- definition in a block
-#guard lunitOf "struct S { int n; int a[]; }; struct S g; int main(void) { int *q = g.a; return 0; }" == none
 #guard lunitOf "int main(void) { struct S { int n; int a[]; }; return sizeof(struct S); }" == none
 #guard coreRun "int main(void) { struct S { int n; int a[]; }; return sizeof(struct S); }" == some 4
 -- §6.7.2.1p18: the last member, with another named member, of a structure
@@ -5793,12 +5792,10 @@ def offBad : List String := [
 #guard lunitOf "#include <stddef.h>\nstruct s { char c, x[2]; }; char z[offsetof(struct s, x[3])]; int main(void) { return 0; }" == none
 -- the address of a member of an object is no integer constant (§6.6p6)
 #guard bothReject "struct s { char c; int x; } a; char z[(unsigned long)&a.x]; int main(void) { return 0; }"
--- not in the constants of `case` labels and of designators, nor for a
--- flexible array member (§6.7.2.1p18): outside the fragment
+-- not in the constants of `case` labels and of designators: outside the fragment
 def offOut : List String := [
   "struct s { char c; int x; }; int main(void) { switch (4) { case offsetof(struct s, x): return 1; } return 0; }",
-  "struct s { char c; int x; }; int main(void) { int a[] = { [offsetof(struct s, x)] = 1 }; return a[4]; }",
-  "struct s { int n; char f[]; }; char z[offsetof(struct s, f)]; int main(void) { return sizeof z; }"]
+  "struct s { char c; int x; }; int main(void) { int a[] = { [offsetof(struct s, x)] = 1 }; return a[4]; }"]
 #guard offOut.all fun src => lunitOf ("#include <stddef.h>\n" ++ src) == none && elabOk ("#include <stddef.h>\n" ++ src)
 
 /-! ### Members of the value of a call (§6.5.2.3p3, §6.2.4p8) -/
@@ -6181,6 +6178,20 @@ def keptOf (src : String) : List Nat :=
       | _ => false).length
     | .decl .. => none
   | .error _ => []
+
+-- access to a flexible array member (§6.7.2.1p18): an array of unknown size
+-- (`flexTy`), whose elements are as many as fit in the object that is accessed
+#guard inRun "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { struct S *p = &b.s; p->c = 3; for (int i = 0; i < p->c; i++) p->a[i] = i + 5; int r = p->a[0] * 100 + *(b.s.a + 2) * 10 + (int)((char *)p->a - b.raw); return r + _Generic(p->a, short *: 1, default: 0) + (int)sizeof p->a[0]; }" 575
+#guard inRun "struct E { int k; double d; }; struct S { int n; struct E e[]; }; static union { struct S s; double room[8]; } b; static int sum(const struct S *p) { int r = 0; for (int i = 0; i < p->n; i++) r += p->e[i].k + (int)p->e[i].d; return r; } int main(void) { b.s.n = 2; b.s.e[1].k = 4; b.s.e[1].d = 2.5; (*b.s.e).k = 7; struct S t = b.s; return sum(&b.s) * 10 + t.n; }" 132
+-- its offset (§7.19p3), aligned as its elements are
+#guard inRun "#include <stddef.h>\nstruct s { int n; char c; short f[]; }; char z[offsetof(struct s, f)]; _Static_assert(offsetof(struct s, f) == 6 && sizeof(struct s) == 8, \"\"); int main(void) { return sizeof z; }" 6
+-- an element past the object is none (§6.5.6p8), and the elements of a `const`
+-- structure are `const` (§6.5.2.3p3)
+#guard (lunitOf "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { return b.s.a[7]; }").isSome && coreRunF "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { return b.s.a[7]; }" == none
+#guard bothReject "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { const struct S *p = &b.s; p->a[1] = 2; return 0; }"
+-- its size is not known (§6.5.3.4p1), and a pointer to it is not of the fragment
+#guard bothReject "struct S { int n; int a[]; }; struct S g; int main(void) { return sizeof g.a; }"
+#guard outRun "struct S { int n; int a[]; }; struct S g; int main(void) { return &g.a != 0; }" 1
 
 -- `_Thread_local` (`Ast.threadUnit`): as an object of static storage duration
 #guard inRun "_Thread_local int x = 3; extern _Thread_local int x; int main(void) { static _Thread_local int n = 4; int *p = &x; ++*p; return x * 10 + n++; }" 44

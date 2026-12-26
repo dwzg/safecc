@@ -2839,6 +2839,30 @@ theorem QR.ptrCast (hc : ctx.dm = dm) {E : TypeEnv} {q q' : Quals}
       simp only [hn', ↓reduceIte]
       rfl
 
+/-- The first element of a flexible array member (§6.7.2.1p18): the core lvalue that
+the elaborator gives for it (`selectMember_flex`) finds it as `flexAddr` does. -/
+theorem QL.flexMember (hs : Sane dm) (hc : ctx.dm = dm) {t T : CType} {o : Nat}
+    (hE : sizeAlign dm ctx.tenv t = sizeAlign dm σ.tags t) (ho : dm.inRange (pdKind dm) (o : Int)) {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QL dm ctx env (.deref (.cast (.pointer {} (.int .uchar)) (.pointer {} t)
+        (.ptrAdd (.int .uchar) (.cast (.pointer {} T) (.pointer {} (.int .uchar)) (.addrOf ce))
+          (.intConst (pdKind dm) o))))
+      (qmap r fun m v => flexAddr dm σ m o t v) := by
+  have hu : ∀ E, sizeAlign dm E (.int .uchar) = some (1, 1) := fun E => by simp [sizeAlign, DataModel.sizeOf]
+  have h1 := QR.ptrCast (q := {}) (E := σ.tags) (t := .int .uchar) hc (by rw [hu, hu])
+    (QR.addrOf (q := {}) (t := T) h) (.pointer {} T)
+  have h2 := QR.ptrAdd (σ := σ) (a := 1) (by rw [hc, hu]; simp [szOf, hu]) h1 (QR.const hc ho)
+  have h3 := QR.ptrCast (q := {}) (E := σ.tags) hc hE h2 (.pointer {} (.int .uchar))
+  refine (QL.deref h3).mono fun m hm v m' fp hv => ?_
+  obtain ⟨u, h4, h5⟩ := qmap_ok hv
+  obtain ⟨p, rfl, -⟩ := h m hm _ _ _ h4
+  unfold flexAddr at h5
+  obtain ⟨w, h6, h5⟩ := mbind_ok.1 h5
+  refine ⟨_, qmap_of (qbin_of (qmap_of h4 (g := fun m v => pconv dm σ.tags (.int .uchar) m v) ?_)
+    (qnum_of (r := fun m => .ok (.int (o : Int), m, {})) rfl rfl) h6
+    (by simp [BFoot.clash, hits])) h5⟩
+  simp [pconv, hu, pure, Except.pure, Nat.mod_one]
+
 /-- The number of a value of integer type, converted to a pointer. -/
 theorem castVal_ptr_num {v : Value} {x : Int} {q : Quals} {t : CType} {m : Mem} (h : v.num? = some x) :
     castVal ctx (.pointer q t) v m = .ok (.ptr (m.intToPtr (ctx.dm.convert .ulong x).toNat), m) := by
@@ -3818,7 +3842,7 @@ of the fragment. -/
 theorem objTy_argsTy (E : TypeEnv) : objTy E argsTy = true := by simp [objTy, argsTy]
 
 mutual
-theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.tags
+theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.tags
   | .const (.int v k), c, h | .const (.char v k), c, h => by
     simp only [qty] at h
     split at h
@@ -3831,7 +3855,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     simp only [qty, hr, Bool.false_eq_true, ↓reduceIte] at h
     split at h
     · split at h
-      · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
+      · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
       · cases h
     · split at h
       · cases h; rfl
@@ -3848,17 +3872,19 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       split at h
       · split at h
         · rename_i t q
+          split at h
+          · cases h
+          rename_i hfx
           cases h
-          have := qty_wf e he
-          simp only [Cl.WF] at this
-          simp [Cl.WF, objTy, this.1]
+          have := (qty_wf e he).obj (by simpa using hfx)
+          simp [Cl.WFx, objTy, this]
         · split at h
           · cases h; exact qty_wf e he
           · cases h
       · split at h
         · split at h
           · split at h
-            · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
+            · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
             · split at h
               · rename_i ho
                 cases h
@@ -3890,10 +3916,10 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     split at h
     · split at h
       · split at h
-        · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
+        · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
         · cases h
       · split at h
-        · rename_i ho; cases h; exact Bool.and_eq_true_iff.1 ho
+        · rename_i ho; cases h; exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
         · cases h
       · cases h
     · cases h
@@ -3910,14 +3936,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
       · rename_i ka kb h1 h2
         rw [h1] at wa
         rw [h2] at wb
-        refine fbinCl_wf ?_ h
+        refine (fbinCl_wf ?_ h).x
         cases ka <;> cases kb <;> first | rfl | (cases wa; done) | (cases wb; done)
       · rename_i ka _ h1 h2
         rw [h1] at wa
-        exact fbinCl_wf wa h
+        exact (fbinCl_wf wa h).x
       · rename_i _ kb h1 h2
         rw [h2] at wb
-        exact fbinCl_wf wb h
+        exact (fbinCl_wf wb h).x
       · rename_i q t h1 h2
         split at h
         · split at h
@@ -3982,9 +4008,9 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
           simp only [condPtr] at h
           split at h
           · cases h
-            simp [Cl.WF, objTy, wa]
+            simp [Cl.WFx, objTy, wa]
           · split at h <;> (try split at h) <;> cases h <;>
-              simp [Cl.WF, objTy, wa, wb]
+              simp [Cl.WFx, objTy, wa, wb]
         · split at h
           · cases h; exact wb
           · split at h
@@ -4041,13 +4067,17 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     repeat' split at h
     all_goals first
       | (cases h; done)
-      | (rename_i ho; cases h; first | rfl | exact Bool.and_eq_true_iff.1 ho)
+      | (rename_i ho; cases h; first
+        | rfl
+        | exact Cl.WF.x (c := .lv _ _) (Bool.and_eq_true_iff.1 ho)
+        | exact ⟨by simp [flexTy, (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 ho).1).1],
+            (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 ho).1).2⟩)
       | (rcases rvCl_some _ _ h with ⟨o, t, hr, rfl⟩ | ⟨-, b, -, rfl⟩
          · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ho, _⟩ := rvMem_some _ _ hr
            exact ho
          · rfl)
   | .assign op l r, c, h => by
-    have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → objTy σ.tags t = true :=
+    have wl : ∀ {t q}, qty dm σ l = some (.lv t q) → (flexTy σ.tags t || objTy σ.tags t) = true :=
       fun hl => (qty_wf l hl).1
     simp only [qty] at h
     repeat' split at h
@@ -4106,7 +4136,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     rename_i ho
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at ho
     cases h
-    exact ⟨ho.1.1, volTy_none ho.1.2⟩
+    exact Cl.WF.x (c := .lv _ _) ⟨ho.1.1, volTy_none ho.1.2⟩
   | .trailing _ _, c, h => by
     simp only [qty] at h
     repeat' split at h
@@ -4115,7 +4145,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     obtain ⟨vs, rfl⟩ := qty_string dm σ h
     simp only [qty] at h
     repeat' split at h
-    all_goals first | (cases h; done) | (cases h; exact ⟨‹_›, volTy_none rfl⟩)
+    all_goals first | (cases h; done) | (cases h; exact Cl.WF.x (c := .lv _ _) ⟨‹_›, volTy_none rfl⟩)
   | .generic c0 as, _, h => by
     simp only [qty] at h
     repeat' split at h
@@ -4140,7 +4170,7 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
 
 /-- `qty_wf` for the expressions of generic associations. -/
 theorem qtyGen_wf : ∀ (as : List Ast.GenericAssoc) {e : Ast.Expr} {c : Cl},
-    (e, some c) ∈ qtyGen dm σ as → c.WF σ.tags
+    (e, some c) ∈ qtyGen dm σ as → c.WFx σ.tags
   | [], _, _, h => by simp [qtyGen] at h
   | .mk _ e' :: as, e, c, h => by
     simp only [qtyGen, List.mem_cons, Prod.mk.injEq] at h
@@ -4539,7 +4569,6 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
     exact ⟨f, by simpa [hp, vrdMem] using h1⟩
   | lv t q =>
     obtain ⟨-, hf, hb, hl, ht, hq, hvol, hr⟩ := h
-    simp only [Cl.WF] at hw
     obtain ⟨hw, hvt⟩ := hw
     cases t with
     | int k =>
@@ -4579,6 +4608,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         subst h2
         exact ⟨f, by simpa [hp, vrdMem] using h1⟩
     | composite k tag =>
+      replace hw : objTy σ.tags (.composite k tag) = true := hw
       simp only [objTy, Option.isSome_iff_exists] at hw
       obtain ⟨ci, hci⟩ := hw
       have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
@@ -4601,7 +4631,7 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         simp only [hp, lconv] at h2
         exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
-    | _ => simp [objTy] at hw
+    | _ => simp [flexTy, objTy] at hw
 
 /-- An operand: the elaborator's value of it, converted (`rval`). -/
 theorem QRes.rval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s s1 s2 : Elab.St}

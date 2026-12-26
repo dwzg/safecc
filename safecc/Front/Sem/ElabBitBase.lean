@@ -84,6 +84,27 @@ theorem go_none (f : String) : ∀ (ms : List Member) (os : List Nat),
     · simpa using hm
     · exact go_none f ms os h x hx
 
+/-- A flexible array member (`PEnv.flexOf?`) is no bit-field of the type (`bfOf`). -/
+theorem flexOf_bfOf {k : CompositeKind} {tag f : String} {r : Nat × CType × Qual} (hf : σ.FlexOk)
+    (hm : σ.flexOf? k tag f = some r) : bfOf dm σ k tag f = none := by
+  cases hb : bfOf dm σ k tag f with
+  | none => rfl
+  | some b =>
+    exfalso
+    obtain ⟨bf, t, -, hl, -⟩ := bfOf_some hb
+    have hbf := List.mem_filter.1 (show bf ∈ ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) by rw [hl]; simp)
+    unfold PEnv.flexOf? at hm
+    split at hm
+    rotate_left
+    · cases hm
+    rename_i hfx
+    split at hm
+    rotate_left
+    · cases hm
+    rename_i hxf
+    obtain ⟨-, -, -, h2⟩ := hf k tag _ _ hfx
+    exact h2 bf hbf.1 (by rw [hxf]; simpa using hbf.2)
+
 /-- Where the surface semantics has an ordinary member `f`
 (`PEnv.member?`), `f` is no bit-field of the type (`bfOf`). -/
 theorem member_bfOf {k : CompositeKind} {tag f : String} {r : Nat × CType × Qual}
@@ -198,9 +219,9 @@ end
 
 /-- The type of a base of a bit-field of the fragment, as `qty` and
 `bfTy` give it. -/
-theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : Qual},
-    qty dm σ e = some (.lv t q) ↔ bfTy σ e = some (t, q)
-  | .ident x, _, t, q => by
+theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : Qual}, flexTy σ.tags t = false →
+    (qty dm σ e = some (.lv t q) ↔ bfTy σ e = some (t, q))
+  | .ident x, _, t, q, hfx => by
     rcases hr : reserved x with _ | _
     rotate_left
     · simp only [bfTy, hr, ↓reduceIte, reduceCtorEq, iff_false]
@@ -212,12 +233,13 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
     · simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Prod.mk.injEq]
     · split <;> simp
     · split <;> simp
-  | .paren e, hb, t, q => by
+  | .paren e, hb, t, q, hfx => by
     simp only [qty, bfTy]
-    exact bfTy_qty e hb
-  | .member e false f, hb, t, q => by
+    exact bfTy_qty e hb hfx
+  | .member e false f, hb, t, q, hfx => by
     simp only [bfBase] at hb
-    have ih := @bfTy_qty e hb
+    have ih : ∀ {k tag} {q : Qual}, qty dm σ e = some (.lv (.composite k tag) q) ↔
+        bfTy σ e = some (.composite k tag, q) := bfTy_qty e hb rfl
     constructor
     · intro h
       simp only [qty] at h
@@ -234,7 +256,13 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
       · split at h
         · (repeat' split at h) <;> cases h
-        · cases h
+        · split at h
+          · split at h
+            · rename_i ho
+              cases h
+              simp [flexTy, (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 ho).1).1] at hfx
+            · cases h
+          · cases h
       simp only [bfTy, (ih.1 hq), hm]
       split at h
       · cases h; simp_all
@@ -249,22 +277,22 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       split at h
       · cases h; simp_all
       · cases h
-  | .member _ true _, hb, _, _ | .const _, hb, _, _ | .string _, hb, _, _
-  | .unary .., hb, _, _ | .binary .., hb, _, _ | .cond .., hb, _, _
-  | .assign .., hb, _, _ | .comma .., hb, _, _ | .call .., hb, _, _
-  | .index .., hb, _, _ | .postfix .., hb, _, _ | .prefix .., hb, _, _
-  | .cast .., hb, _, _ | .sizeofE _, hb, _, _ | .sizeofT _, hb, _, _
-  | .alignofT _, hb, _, _ | .generic .., hb, _, _ | .trailing .., hb, _, _ | .compound .., hb, _, _ => by
+  | .member _ true _, hb, _, _, _ | .const _, hb, _, _, _ | .string _, hb, _, _, _
+  | .unary .., hb, _, _, _ | .binary .., hb, _, _, _ | .cond .., hb, _, _, _
+  | .assign .., hb, _, _, _ | .comma .., hb, _, _, _ | .call .., hb, _, _, _
+  | .index .., hb, _, _, _ | .postfix .., hb, _, _, _ | .prefix .., hb, _, _, _
+  | .cast .., hb, _, _, _ | .sizeofE _, hb, _, _, _ | .sizeofT _, hb, _, _, _
+  | .alignofT _, hb, _, _, _ | .generic .., hb, _, _, _ | .trailing .., hb, _, _, _ | .compound .., hb, _, _, _ => by
     simp [bfBase] at hb
 
 /-- The base of a bit-field of the fragment, an lvalue that is not
 volatile, is one of the pure fragment, whose value `qrun` gives, with no access and the memory
 unchanged (§6.5.1p2, §6.5.2.3p3). -/
 theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : Qual},
-    qty dm σ e = some (.lv t q) → q.volatile = false →
+    qty dm σ e = some (.lv t q) → q.volatile = false → flexTy σ.tags t = false →
     pty dm σ e = some (.lv t q) ∧
       ∀ m, ev dm σ m e = .ok (bfAddr dm σ e) ∧ qrun dm σ m e = .ok (bfAddr dm σ e, m, {})
-  | .ident x, _, t, q, h, hv => by
+  | .ident x, _, t, q, h, hv, hfx => by
     have hr := qty_ident_lv dm σ h
     simp only [qty, hr, Bool.false_eq_true, ↓reduceIte] at h
     rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | v | _ <;> simp only [hσ, reduceCtorEq] at h
@@ -276,13 +304,13 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
         by simp [qrun, hr, hσ, bfAddr, pure, Except.pure]⟩
     · split at h <;> cases h
     · split at h <;> cases h
-  | .paren e, hb, t, q, h, hv => by
+  | .paren e, hb, t, q, h, hv, hfx => by
     simp only [qty] at h
-    obtain ⟨h1, h2⟩ := qty_bfBase e hb h hv
+    obtain ⟨h1, h2⟩ := qty_bfBase e hb h hv hfx
     exact ⟨by simpa [pty] using h1, fun m => by simpa [ev, qrun, bfAddr] using h2 m⟩
-  | .member e false f, hb, t, q, h, hv => by
+  | .member e false f, hb, t, q, h, hv, hfx => by
     simp only [bfBase] at hb
-    have hty := (bfTy_qty (dm := dm) (.member e false f) hb).1 h
+    have hty := (bfTy_qty (dm := dm) (.member e false f) hb hfx).1 h
     simp only [qty] at h
     rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at h
     · cases h
@@ -293,16 +321,22 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     | lv t0 q0 =>
     simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hbase
     obtain ⟨rfl, rfl⟩ := hbase
-    have hte := (bfTy_qty e hb).1 hq
+    have hte := (bfTy_qty e hb rfl).1 hq
     rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
     · split at h
       · (repeat' split at h) <;> cases h
-      · cases h
+      · split at h
+        · split at h
+          · rename_i ho
+            cases h
+            simp [flexTy, (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 ho).1).1] at hfx
+          · cases h
+        · cases h
     simp only [Option.ite_none_right_eq_some, Option.some.injEq, Cl.lv.injEq, Bool.and_eq_true] at h
     obtain ⟨⟨ho, hvt⟩, rfl, rfl⟩ := h
     have hv' := hv
     simp only [Qual.or_volatile, Bool.or_eq_false_iff] at hv'
-    obtain ⟨h1, h2⟩ := qty_bfBase e hb hq hv'.1
+    obtain ⟨h1, h2⟩ := qty_bfBase e hb hq hv'.1 rfl
     refine ⟨by simp [pty, h1, Cl.base, hm, ho, hv'], fun m => ?_⟩
     obtain ⟨hw1, hw2⟩ := h2 m
     have hbf : bfMem dm σ e false f = none := by
@@ -311,12 +345,12 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     simp only [qrun, hbf]
     simp [qmap, hw2, hq, Cl.base, hm, bind, Except.bind, pure, Except.pure, lift,
       Except.mapError, bfAddr, hte]
-  | .member _ true _, hb, _, _, _, _ | .const _, hb, _, _, _, _ | .string _, hb, _, _, _, _
-  | .unary .., hb, _, _, _, _ | .binary .., hb, _, _, _, _ | .cond .., hb, _, _, _, _
-  | .assign .., hb, _, _, _, _ | .comma .., hb, _, _, _, _ | .call .., hb, _, _, _, _
-  | .index .., hb, _, _, _, _ | .postfix .., hb, _, _, _, _ | .prefix .., hb, _, _, _, _
-  | .cast .., hb, _, _, _, _ | .sizeofE _, hb, _, _, _, _ | .sizeofT _, hb, _, _, _, _
-  | .alignofT _, hb, _, _, _, _ | .generic .., hb, _, _, _, _ | .trailing .., hb, _, _, _, _ | .compound .., hb, _, _, _, _ => by
+  | .member _ true _, hb, _, _, _, _, _ | .const _, hb, _, _, _, _, _ | .string _, hb, _, _, _, _, _
+  | .unary .., hb, _, _, _, _, _ | .binary .., hb, _, _, _, _, _ | .cond .., hb, _, _, _, _, _
+  | .assign .., hb, _, _, _, _, _ | .comma .., hb, _, _, _, _, _ | .call .., hb, _, _, _, _, _
+  | .index .., hb, _, _, _, _, _ | .postfix .., hb, _, _, _, _, _ | .prefix .., hb, _, _, _, _, _
+  | .cast .., hb, _, _, _, _, _ | .sizeofE _, hb, _, _, _, _, _ | .sizeofT _, hb, _, _, _, _, _
+  | .alignofT _, hb, _, _, _, _, _ | .generic .., hb, _, _, _, _, _ | .trailing .., hb, _, _, _, _, _ | .compound .., hb, _, _, _, _, _ => by
     simp [bfBase] at hb
 
 /-- The lvalue the elaborator gives for the bit-field `b` of the

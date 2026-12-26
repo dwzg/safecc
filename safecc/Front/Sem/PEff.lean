@@ -348,6 +348,15 @@ theorem bfTo_some {σ : PEnv} {l r : Ast.Expr} {o : Option BitF} {b : BitF} (h :
     | true => exact .inl rfl
     | false => exact .inr (Option.isSome_iff_ne_none.2 (hc.2 hb))
 
+/-- The first element, of type `t`, of the flexible array member at the offset `o` of
+the structure that `r` points to (§6.7.2.1p18): the member behaves as an array of as
+many elements as fit in the object that is accessed, so an element is found by the
+bounds of that object, as one of an array of characters at its address (§6.3.2.3p7).
+A pointer that is not aligned for the element is undefined (`pconv`). -/
+def flexAddr (m : Mem) (o : Nat) (t : CType) (r : SV) : Except UB SV := do
+  let p ← padd dm σ m (.int .uchar) r.toPtr o
+  pconv dm σ.tags t m p
+
 /-- Whether the implementation evaluates the lvalue `E1` of `E1 op= E2`, `++` or
 `--` for a volatile object twice: its form shows no side effect but a volatile
 access (`pureE`), and it has none of those: `vl` is `some false` (`volIn`,
@@ -787,7 +796,8 @@ def qty : Ast.Expr → Option Cl
     | some c =>
       if op = "&" then
         match c with
-        | .lv t q => some (.rv (.pointer q.quals t))
+        -- (a pointer to an array of unknown size is not of the fragment)
+        | .lv t q => if flexTy σ.tags t then none else some (.rv (.pointer q.quals t))
         -- `&` of a function designator: a pointer to the function
         -- (§6.5.3.2p1, p3)
         | .rv t => if (fnDes σ e).isSome then some (.rv t) else none
@@ -925,7 +935,14 @@ def qty : Ast.Expr → Option Cl
             -- the implementation evaluates `E` once for each byte it reads, or
             -- keeps the address (`qbfGetP`)
             if (bfDir e (volIn e) || (!pureE e || (volIn e).isSome) && (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
-          | none => none
+          | none =>
+            -- a flexible array member: an array of unknown size (§6.7.2.1p18)
+            match σ.flexOf? k tag f with
+            | some (o, t, c) =>
+              if objTy σ.tags t && volTy (.array t 0) (q.or c) && dm.inRange (pdKind dm) (o : Int) then
+                some (.lv (.array t 0) (q.or c))
+              else none
+            | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
       | _ => if arrow then none else rvCl dm σ e (some c) f
@@ -1021,7 +1038,8 @@ def qty : Ast.Expr → Option Cl
     -- the type of the operand, not converted (§6.5.3.4p2), which is not
     -- a bit-field (§6.5.3.4p1)
     match qty e with
-    | some (.lv t _) => szCl dm σ.tags false t
+    -- (nor an array of unknown size, §6.5.3.4p1)
+    | some (.lv t _) => if flexTy σ.tags t then none else szCl dm σ.tags false t
     -- (the value of a bit-field has an integer type, §6.3.1.1p2)
     | some (.rv t) => if bfExpr e && intCl (some (.rv t)) || (fnDes σ e).isSome || derefE e then none else szCl dm σ.tags false t
     | none => none
@@ -1414,7 +1432,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           match σ.member? k tag f with
           | some (o, _) =>
             pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
-          | none => pure (.int 0)
+          | none =>
+            match σ.flexOf? k tag f with
+            | some (o, t, _) => flexAddr dm σ m1 o t r
+            | none => pure (.int 0)
         | _ =>
           match rvMem dm σ e (qty dm σ e) f with
           | some (o, t) => aggVal dm σ m1 o t r

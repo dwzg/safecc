@@ -626,6 +626,10 @@ theorem linitF_eq (Q : Ast.Expr → Option Cl) {VF : Ast.Expr → FMem → Excep
 
 /-! ## Expressions -/
 
+theorem flexAddr_eq (m : FMem) (o : Nat) (t : CType) (r : SV) :
+    flexAddr dm σ m o t r = Sem.flexAddr dm σ m.mem o t r := by
+  simp only [flexAddr, Sem.flexAddr, padd_eq, pconv_eq]
+
 theorem aggVal_eq (m : FMem) (o : Nat) (t : CType) (v : SV) :
     aggVal dm σ m o t v = Sem.aggVal dm σ m.mem o t v := by
   unfold aggVal Sem.aggVal; simp only [FMem.decodePtr_eq]; rfl
@@ -1188,7 +1192,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
     | none =>
       refine qmap_eq hr ?_ m
       intro m1 r
-      simp only [aggVal_eq]
+      simp only [aggVal_eq, flexAddr_eq]
       rfl
   | .prefix dec l, m => by
     simp only [qrun, Sem.qrun]

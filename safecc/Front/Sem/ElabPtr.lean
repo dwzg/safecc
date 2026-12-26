@@ -1249,6 +1249,36 @@ theorem Cl.WF.vt {E : TypeEnv} {c : Cl} (h : c.WF E) : objTy E c.vt = true := by
     | _ => exact h
   | rv t => exact h
 
+/-- `Cl.WF` for the expressions that may designate a flexible array member too, an
+array of unknown size (`flexTy`, §6.7.2.1p18). -/
+def Cl.WFx (E : TypeEnv) : Cl → Prop
+  | .lv t q => (flexTy E t || objTy E t) = true ∧ volTy t q = true
+  | .rv t => objTy E t = true
+
+theorem Cl.WF.x {E : TypeEnv} : ∀ {c : Cl}, c.WF E → c.WFx E
+  | .lv _ _, h => ⟨by rw [h.1, Bool.or_true], h.2⟩
+  | .rv _, h => h
+
+/-- An lvalue whose type is not that of an array of unknown size has an object type. -/
+theorem Cl.WFx.obj {E : TypeEnv} {t : CType} {q : Qual} (h : (Cl.lv t q).WFx E) (hf : flexTy E t = false) :
+    objTy E t = true := by
+  have := h.1
+  rwa [hf, Bool.false_or] at this
+
+theorem Cl.WFx.vt {E : TypeEnv} {c : Cl} (h : c.WFx E) : objTy E c.vt = true := by
+  cases c with
+  | lv t q =>
+    replace h := h.1
+    cases t with
+    | array u n =>
+      have hu : objTy E u = true := by
+        cases n with
+        | zero => simpa [flexTy, objTy] using h
+        | succ n => simpa [flexTy, objTy] using h
+      simp [Cl.vt, objTy, hu]
+    | _ => exact h
+  | rv t => exact h
+
 theorem pty_wf : ∀ (e : Ast.Expr) {c : Cl}, pty dm σ e = some c → c.WF σ.tags
   | .const (.int v k), c, h | .const (.char v k), c, h => by
     simp only [pty] at h
@@ -2542,6 +2572,57 @@ theorem selectMarked_mem {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKin
     (h : (selectMember v f >>= fun m => markSrc e v.e m) s = .ok x) : selectMember v f s = .ok x := by
   obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨ce, -, hx⟩ := selectMember_mem ha hv hm h1
+  rw [h1, hx]
+  cases hx
+  cases h
+  rfl
+
+/-- The elaborator on `E.f` and `E->f` where `f` is the flexible array member of the
+structure (`PEnv.flexOf?`, §6.7.2.1p18): an array of unknown size at its offset, found
+by the address of the structure as an array of `unsigned char`. -/
+theorem selectMember_flex {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
+    {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
+    (ha : MemAgrees σ s) (hv : v.t = .composite k tag)
+    (hm : σ.flexOf? k tag f = some (o, t, c)) (h : selectMember v f s = .ok x) :
+    x = (({ e := .deref (.cast (.pointer {} (.int .uchar)) (.pointer {} t)
+                  (.ptrAdd (.int .uchar) (.cast (.pointer {} (.composite k tag)) (.pointer {} (.int .uchar)) (.addrOf v.e))
+                    (.intConst (ptrdiffKind s.dm) o))),
+              t := .array t 0, lv := true, const := v.const || c.const,
+              volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by
+  unfold PEnv.flexOf? at hm
+  split at hm
+  rotate_left
+  · cases hm
+  rename_i x0 t0 c0 v0 off hfx
+  split at hm
+  rotate_left
+  · cases hm
+  rename_i hxf
+  subst hxf
+  cases hm
+  obtain ⟨ci, hci, -, -⟩ := ha.flex.2 k tag _ _ hfx
+  rw [← ha.flex.1] at hfx
+  have hfs : ∃ fs, s.fields k tag = some fs := by
+    unfold Elab.St.fields
+    rw [ha.tenv, hci]
+    exact ⟨_, rfl⟩
+  obtain ⟨fs, hfs⟩ := hfs
+  have hpath : memberPath s fuel k tag x0 = some [x0] := by
+    unfold fuel memberPath
+    simp [hfs, hfx]
+  unfold selectMember at h
+  simp only [hv, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, Except.bind, hpath,
+    pure, Except.pure] at h
+  simpa [forIn, ForIn.forIn, hv, hfx, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure,
+    StateT.pure, Except.pure, Except.bind] using h.symm
+
+/-- `selectMember_flex` with the mark for bit-fields, which it does not get. -/
+theorem selectMarked_flex {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
+    {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
+    (ha : MemAgrees σ s) (hv : v.t = .composite k tag) (hm : σ.flexOf? k tag f = some (o, t, c))
+    (h : (selectMember v f >>= fun m => markSrc e v.e m) s = .ok x) : selectMember v f s = .ok x := by
+  obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
+  have hx := selectMember_flex ha hv hm h1
   rw [h1, hx]
   cases hx
   cases h

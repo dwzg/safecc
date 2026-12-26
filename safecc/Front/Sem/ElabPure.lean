@@ -452,7 +452,63 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
       · -- a bit-field
         split at ht
         rotate_left
-        · cases ht
+        · -- a flexible array member (§6.7.2.1p18)
+          split at ht
+          rotate_left
+          · cases ht
+          rename_i o t c' hfm
+          simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
+          obtain ⟨-, rfl⟩ := ht
+          rcases hR with hR | ⟨_, _, h, _⟩ | ⟨_, _, h, _⟩
+          rotate_left
+          · cases h
+          · cases h
+          refine .of ?_ hR.2.2.2.2.1 hR.2.2.2.2.2.2.1 hwf.2 hR.2.2.1 hR.2.2.2.1 hR.2.1
+          cases arrow with
+          | false =>
+            cases ce with
+            | rv _ => simp [Cl.base] at hb
+            | lv t0 q0 =>
+              simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hb
+              obtain ⟨rfl, rfl⟩ := hb
+              rw [elabExpr] at he
+              el_simp at he
+              obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+              obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (ih e n (by omega) ha hpe h1).lv
+              have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h1).1
+              dsimp only at he
+              simp only [l1, t1] at he
+              have hx := selectMember_flex (ha.keep k1).mem t1 hfm (selectMarked_flex (ha.keep k1).mem t1 hfm he)
+              cases hx
+              simpa [effectFree] using hf0
+          | true =>
+            simp only [Cl.base, ↓reduceIte] at hb
+            split at hb
+            · rename_i q' t' hvt
+              simp only [Option.some.injEq, Prod.mk.injEq] at hb
+              obtain ⟨rfl, rfl⟩ := hb
+              have hw := (qty_wf e hpe).vt
+              rw [hvt] at hw
+              replace hw := objTy_ptr_old hw rfl
+              rw [elabExpr] at he
+              el_simp at he
+              obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+              simp only [↓reduceIte] at h1
+              obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
+              obtain ⟨⟨vb, sb⟩, h3, h1⟩ := bind_ok.1 h1
+              obtain ⟨kb, lb, fb, tb, evb⟩ := (ih e n (by omega) ha hpe h2).rval hs hc ha hpe h3
+              have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hvb h2).2 _ _ h3
+              rw [vkind_vt hvt] at hf0
+              have hab := ha.keep kb
+              rw [hvt] at tb
+              dsimp only at h1
+              rw [derefEV_eq tb (σ := σ) (by simpa using hw) sb hab.guard] at h1
+              cases h1
+              dsimp only at he
+              have hx := selectMember_flex hab.mem rfl hfm (selectMarked_flex hab.mem rfl hfm he)
+              cases hx
+              simpa [effectFree] using hf0
+            · cases hb
         rename_i bb hbf
         simp only [quietE_pureE _ hp, ↓reduceIte] at ht
         split at ht
@@ -1075,7 +1131,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
       all_goals first
         | rfl
         | exact hM.aggVal _ _ _
-        | rfl
+        | (simp only [flexAddr, padd, hM.ptrAdd, hM.pconv]; done)
   | .unary op e, hp, c, ht, hv => by
     simp only [quietE, Bool.and_eq_true] at hp
     obtain ⟨-, hp⟩ := hp
@@ -1309,7 +1365,7 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
         obtain ⟨rfl, rfl⟩ := hbase
         simp only [bfBase] at hb
         rw [e0]
-        exact fixedLv_simple (elab_simple hs hc e n hb ha (qty_bfBase e hb hq hqv).1 h0)
+        exact fixedLv_simple (elab_simple hs hc e n hb ha (qty_bfBase e hb hq hqv rfl).1 h0)
   have hqty : ∀ t q, qty dm σ (.member e arrow f) ≠ some (.lv t q) := by
     intro t q'
     simp only [qty, hq, hbase, bfOf_member hbf, hbf]
@@ -2028,7 +2084,7 @@ theorem fpAssignOp_ok {bway : LvWay} {pn : String} (hs : PSane dm) (hc : ctx.dm 
       QR dm ctx env v.e t (fpAsg dm σ ps l r (binOf aop) t cr.vt (fun m => qrun dm σ m l)
         (fun m => qvalN dm σ m r)) := by
   obtain ⟨f, hf⟩ := hf
-  have hot : objTy σ.tags t = true := (qty_wf l hpl).1
+  have hot : objTy σ.tags t = true := (qty_wf l hpl).obj (by cases t <;> first | rfl | cases hfc)
   have hfl := fcVal_lv hs hpl
   obtain ⟨a1, a2, a3⟩ := arithTy_obj hfc hot (qty_wf r hpr).vt
   have hkf := fcomTy_frag a1 a2 a3
@@ -2093,7 +2149,7 @@ theorem fpPlaceOp_ok (hs : PSane dm) (hc : ctx.dm = dm) {l r : Ast.Expr} {aop : 
       QR dm ctx env E t ((if before then fpAsgL else fpAsgP) dm σ ps pp l r (binOf aop) t cr.vt
         (fun m => qrun dm σ m l) (fun m => qvalN dm σ m r)) := by
   obtain ⟨f, hf⟩ := hf
-  have hot : objTy σ.tags t = true := (qty_wf l hpl).1
+  have hot : objTy σ.tags t = true := (qty_wf l hpl).obj (by cases t <;> first | rfl | cases hfc)
   have hfl := fcVal_lv hs hpl
   obtain ⟨a1, a2, a3⟩ := arithTy_obj hfc hot (qty_wf r hpr).vt
   have hkf := fcomTy_frag a1 a2 a3

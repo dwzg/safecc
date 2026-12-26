@@ -857,6 +857,11 @@ def qbfUpdF (w : LvWay) (b : BitF) (ps pf : Pointer) (pp : Option Pointer) (l r 
     let m2 ← lift (stash dm k m1 pf y.toBits)
     qbfStoreR dm b ps r1 (qbfNewF dm σ fstF b pf l r op k R1 y fr) m2
 
+/-- `Sem.flexAddr`, on an `FMem`. -/
+def flexAddr (m : FMem) (o : Nat) (t : CType) (r : SV) : Except UB SV := do
+  let p ← padd dm σ m (.int .uchar) r.toPtr o
+  pconv dm σ.tags t m p
+
 mutual
 /-- `Sem.qrun`, on an `FMem`. -/
 def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
@@ -1041,7 +1046,10 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
           match σ.member? k tag f with
           | some (o, _) =>
             pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
-          | none => pure (.int 0)
+          | none =>
+            match σ.flexOf? k tag f with
+            | some (o, t, _) => flexAddr dm σ m1 o t r
+            | none => pure (.int 0)
         | _ =>
           match rvMem dm σ e (qty dm σ e) f with
           | some (o, t) => aggVal dm σ m1 o t r

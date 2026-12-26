@@ -213,6 +213,14 @@ def PEnv.member? (σ : PEnv) (k : CompositeKind) (tag f : String) : Option (Nat 
   | some (some r) => some r
   | _ => none
 
+/-- The flexible array member `f` of the structure type of the kind `k` and the core
+tag `tag` (§6.7.2.1p18, `PEnv.flex`): its offset, the type of its elements and its
+qualifiers (§6.7.3). -/
+def PEnv.flexOf? (σ : PEnv) (k : CompositeKind) (tag f : String) : Option (Nat × CType × Qual) :=
+  match σ.flex.lookup (k, tag) with
+  | some (x, t, c, v, off) => if x = f then some (off, t, ⟨c, v⟩) else none
+  | none => none
+
 /-- The members depend on the types in scope only. -/
 theorem memberOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq)
     (hb : σ'.bits = σ.bits) (hf : σ'.flex = σ.flex) :
@@ -382,6 +390,14 @@ def volTy : CType → Qual → Bool
 
 theorem volTy_none {t : CType} {c : Qual} (h : c.volatile = false) : volTy t c = true := by
   fun_induction volTy t c <;> simp_all
+
+/-- Whether `t` is an array type of unknown size (§6.2.5p22, §6.7.6.2p4), as that of a
+flexible array member (§6.7.2.1p18), with elements of an object type of the fragment
+(`objTy`). An lvalue of such a type is converted to a pointer to the first element
+(§6.3.2.1p3); its size is not known (§6.5.3.4p1). -/
+def flexTy (E : TypeEnv) : CType → Bool
+  | .array t 0 => objTy E t
+  | _ => false
 
 /-- The type of the value of an expression: an lvalue of array type is
 converted to a pointer to the first element (§6.3.2.1p3), another to the

@@ -696,6 +696,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and the core program have that one, without flexible array
      members, anonymous members or `volatile` members, and with the
      elaborator's bit-fields (`PAgrees`: `bits`, `bitsOk`).
+     A flexible array member (§6.7.2.1p18, `PEnv.flexOf?`) is an lvalue
+     whose type is an array of unknown size (`flexTy`), which `sizeof` and
+     `&` do not take. Its first element is found from the address of the
+     structure, as in an array of characters (`flexAddr`), so that the
+     object that is accessed bounds the elements, as p18 has it.
      Bit-fields have a surface semantics of their own
      (`safecc.Front.Sem.BitField`): where a
      bit-field of any integer type lies (`BitF`:

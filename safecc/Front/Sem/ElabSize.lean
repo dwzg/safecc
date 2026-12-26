@@ -611,21 +611,41 @@ theorem elab_offLv (hsn : Sane dm) :
   | .member e arrow f, n + 1, s, t, o, v, s', ha, hb, ho, he => by
     rw [elabExpr] at he
     el_simp at he
-    have key : ∀ {v0 : EV} {k : CompositeKind} {tag : String} {b : Nat} {r : Nat × CType × Qual},
-        OffLv dm σ.tags v0 (.composite k tag) b → σ.member? k tag f = some r → t = r.2.1 →
-        o = b + r.1 → selectMember v0 f s = .ok (v, s') → s' = s ∧ OffLv dm σ.tags v t o := by
-      rintro v0 k tag b ⟨o1, t1, c1⟩ h0 hm rfl rfl h2
-      obtain ⟨ce1, hch, hx⟩ := selectMember_mem ha.mem h0.t hm h2
-      cases hx
-      exact ⟨rfl, rfl, rfl, rfl, rfl, h0.temp, fun static => hch.constAddr ho (h0.addr static),
-        hch.closed h0.closed⟩
+    have key : ∀ {v0 : EV} {k : CompositeKind} {tag : String} {b : Nat} {t1 : CType} {o1 : Nat},
+        OffLv dm σ.tags v0 (.composite k tag) b → offMem dm σ k tag f = some (t1, o1) → t = t1 →
+        o = b + o1 → (selectMember v0 f >>= fun m => markSrc e v0.e m) s = .ok (v, s') →
+        s' = s ∧ OffLv dm σ.tags v t o := by
+      intro v0 k tag b t1 o1 h0 hm ht1 ho1 h2
+      subst ht1 ho1
+      unfold offMem at hm
+      split at hm
+      · rename_i hmem
+        cases hm
+        obtain ⟨ce1, hch, hx⟩ := selectMember_mem ha.mem h0.t hmem (selectMarked_mem ha.mem h0.t hmem h2)
+        cases hx
+        exact ⟨rfl, rfl, rfl, rfl, rfl, h0.temp, fun static => hch.constAddr ho (h0.addr static),
+          hch.closed h0.closed⟩
+      · split at hm
+        rotate_left
+        · cases hm
+        rename_i hfm
+        split at hm
+        rotate_left
+        · cases hm
+        rename_i hr
+        cases hm
+        have hx := selectMember_flex ha.mem h0.t hfm (selectMarked_flex ha.mem h0.t hfm h2)
+        cases hx
+        have hd : s.dm = dm := ha.ice.dm
+        refine ⟨rfl, rfl, rfl, rfl, rfl, h0.temp, fun static => ?_, ?_⟩
+        · have hr' : dm.inRange (ptrdiffKind dm) (o1 : Int) := hr
+          simp [Elab.constAddr, Elab.constVal, h0.addr static, hd, hr', sizeAlign, DataModel.sizeOf]
+        · simp [closedConst, h0.closed]
     cases arrow with
     | true =>
       simp only [offLv] at hb
       split at hb
       · rename_i k tag hbase
-        obtain ⟨r, hm, hr⟩ := Option.map_eq_some_iff.1 hb
-        cases hr
         replace he := bind_ok.1 he
         obtain ⟨⟨v0, s0⟩, h1, he⟩ := he
         replace h1 := bind_ok.1 h1
@@ -641,15 +661,21 @@ theorem elab_offLv (hsn : Sane dm) :
           | some _ => rfl
           | none =>
             exfalso
-            unfold PEnv.member? at hm
-            unfold Elab.fuel PEnv.memberOf? at hm
-            simp [PEnv.srcFields, hf] at hm
+            have hfx : σ.flex.lookup (k, tag) = none := by
+              cases hl : σ.flex.lookup (k, tag) with
+              | none => rfl
+              | some r =>
+                obtain ⟨ci, hci, -⟩ := ha.mem.flex.2 k tag r.1 r.2 hl
+                rw [hf] at hci
+                cases hci
+            unfold offMem PEnv.member? at hb
+            unfold Elab.fuel PEnv.memberOf? at hb
+            simp [PEnv.srcFields, hf, PEnv.flexOf?, hfx] at hb
         dsimp only at h1
         rw [derefEV_eq h5 hoc _ ha.guard] at h1
         cases h1
         dsimp only at he
-        refine key (b := 0) ⟨rfl, rfl, rfl, rfl, rfl, fun static => ?_, ?_⟩ hm rfl (by simp)
-          (selectMarked_mem ha.mem rfl hm he)
+        refine key (b := 0) ⟨rfl, rfl, rfl, rfl, rfl, fun static => ?_, ?_⟩ hb rfl (by simp) he
         · simp [Elab.constAddr, h8]
         · simpa [closedConst] using h9
       · cases hb
@@ -664,7 +690,7 @@ theorem elab_offLv (hsn : Sane dm) :
         obtain ⟨rfl, h2⟩ := elab_offLv hsn e n ha hbase (by omega) h1
         dsimp only at he
         simp only [h2.lv, h2.t] at he
-        exact key h2 hm rfl rfl (selectMarked_mem ha.mem h2.t hm he)
+        exact key h2 hm rfl rfl he
       · cases hb
   | .index a i, n + 1, s, t, o, v, s', ha, hb, ho, he => by
     simp only [offLv] at hb

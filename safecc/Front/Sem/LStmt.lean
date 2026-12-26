@@ -127,11 +127,23 @@ def offBase : Ast.Expr → Option (CompositeKind × String)
     | _ => none
   | _ => none
 
+/-- The type of the member `f` of the structure or union type of the kind `k` and the
+core tag `tag`, and its offset (§6.5.2.3p3, §6.7.2.1p15, p16): of an ordinary member
+(`PEnv.member?`), or of the flexible array member (`PEnv.flexOf?`, §6.7.2.1p18), an
+array of unknown size. -/
+def offMem (k : CompositeKind) (tag f : String) : Option (CType × Nat) :=
+  match σ.member? k tag f with
+  | some (o, t, _) => some (t, o)
+  | none =>
+    match σ.flexOf? k tag f with
+    | some (o, t, _) => if dm.inRange (pdKind dm) (o : Int) then some (.array t 0, o) else none
+    | none => none
+
 /-- The type of the subobject that the member designator of an `offsetof`
 designates (§7.19p3), and its offset in bytes from the beginning of the
 structure or union: the operand of `&` in its expansion, a member of
 `((T *)0)` (`offBase`), a member of such a subobject, at its offset in it
-(`PEnv.member?`, §6.5.2.3p3, §6.7.2.1p15, p16), or an element of such an
+(`offMem`, §6.5.2.3p3), or an element of such an
 array, designated by an integer constant expression (§6.5.2.1p2). A
 bit-field has no offset (§7.19p3), nor has an element the array does not
 have: `&(t.member-designator)` is to be an address constant (§7.19p3,
@@ -140,11 +152,11 @@ def offLv : Ast.Expr → Option (CType × Nat)
   | .paren e => offLv e
   | .member e true f =>
     match offBase σ e with
-    | some (k, tag) => (σ.member? k tag f).map fun r => (r.2.1, r.1)
+    | some (k, tag) => offMem dm σ k tag f
     | none => none
   | .member e false f =>
     match offLv e with
-    | some (.composite k tag, o) => (σ.member? k tag f).map fun r => (r.2.1, o + r.1)
+    | some (.composite k tag, o) => (offMem dm σ k tag f).map fun r => (r.1, o + r.2)
     | _ => none
   | .index a i =>
     match offLv a, iceVal dm σ i with
@@ -2688,25 +2700,25 @@ theorem offBase_congr {σ τ : PEnv} (hs : σ.stags = τ.stags) (hd : σ.tds = �
   induction e using offBase.induct (σ := τ) <;> simp_all [offBase]
 
 theorem offLv_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
-    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) (e : Ast.Expr) :
     offLv dm σ e = offLv dm τ e := by
   induction e using offLv.induct (dm := dm) (σ := τ) <;>
-    simp_all [offLv, offBase_congr hs h.tds, iceVal_se h]
+    simp_all [offLv, offMem, PEnv.flexOf?, offBase_congr hs h.tds, iceVal_se h]
 
 theorem offAddr_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
-    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) (e : Ast.Expr) :
     offAddr dm σ e = offAddr dm τ e := by
   induction e using offAddr.induct (dm := dm) (σ := τ) <;>
-    simp_all [offAddr, offLv_congr h ht hs hm]
+    simp_all [offAddr, offLv_congr h ht hs hm hf]
 
 /-- The integer constant expressions do not depend on where the objects
 are (§6.6p6). -/
 theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
-    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) : iceT dm σ = iceT dm τ := by
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) : iceT dm σ = iceT dm τ := by
   have hz : szScope dm σ = szScope dm τ := by
     funext e
     cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds,
-      offAddr_congr h ht hs hm]
+      offAddr_congr h ht hs hm hf]
   have hv : ∀ g, iceValS dm σ τ.tds (szScope dm τ) g = iceValS dm τ τ.tds (szScope dm τ) g := fun g =>
     funext (iceValS_congrE dm τ _ _ _ fun y => congrFun h.ecs y)
   have hc : genCtlTy dm σ = genCtlTy dm τ := by
@@ -2728,7 +2740,7 @@ theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags 
   exact iceValS_congrE dm τ _ _ _ (fun y => congrFun h.ecs y) e
 
 theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
-  iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)
+  iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex) h.flex
 
 /-- A static assertion does not depend on where the objects are. -/
 theorem lassertOk_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
@@ -2736,7 +2748,7 @@ theorem lassertOk_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.D
   unfold lassertOk; rw [iceT_sim h]
 
 @[simp] theorem iceT_enter (dm : DataModel) (σ : PEnv) : iceT dm σ.enter = iceT dm σ :=
-  iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl)
+  iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl) rfl
 
 @[simp] theorem lsizeT_enter (dm : DataModel) (σ : PEnv) : lsizeT dm σ.enter = lsizeT dm σ := by
   funext e; simp only [lsizeT, iceT_enter]
