@@ -1239,7 +1239,7 @@ theorem outsOk_params {dm : DataModel} {tenv : TypeEnv} {params : List (Ident ×
     have hnf : isFn U = false := by
       cases e : isFn U
       · rfl
-      · rw [okType_fn e] at h1
+      · rw [okPte_fn e] at h1
         cases h1.2
     refine ⟨⟨q, U, rfl, ?_, hnf⟩, ?_⟩
     · have := h1.1.1
@@ -1251,7 +1251,7 @@ theorem outsOk_params {dm : DataModel} {tenv : TypeEnv} {params : List (Ident ×
       simp only [Var.count]
       split
       · rename_i hf
-        rw [okType_fn hf] at h1
+        rw [okPte_fn hf] at h1
         cases h1.2
       · simp
   | _ => simp [freshVar] at h1

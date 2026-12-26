@@ -39,7 +39,7 @@ omit [PtrInv] in
 moves, as an integer object that no pointer points to and that is assigned, or as a cell. -/
 theorem Var.move_cases (ms ns cs cl : List Ident) (kind : Ident → Option IntKind) (v : Var) :
     v.move ctx.dm ctx.tenv ms ns cs cl kind = v ∨
-    (∃ q U fs, v.agg = some (.pointer q U) ∧ isFn U = false ∧ v.out = false ∧ v.fn = false ∧
+    (∃ q U fs, v.agg = some (.pointer q U) ∧ (isFn U = false ∧ isPtr U = false) ∧ v.out = false ∧ v.fn = false ∧
       v.move ctx.dm ctx.tenv ms ns cs cl kind = { v with cnt := some movName, mv := some fs } ∧
       (fs = [] ∨ (∃ c n, v.cnt = some c ∧ szOf c = some n ∧ fs = [.own n]) ∨
         ∃ c k, v.cnt = some c ∧ szOf c = none ∧ fs = [.lin c 0 none k 0 0])) ∨
@@ -55,7 +55,7 @@ theorem Var.move_cases (ms ns cs cl : List Ident) (kind : Ident → Option IntKi
       exact .inr (.inr (.inr ⟨q, U, hl, hc.1, hc.2.1, hc.2.2.1, hc.2.2.2.1, hc.2.2.2.2.1, hc.2.2.2.2.2.1, hc.2.2.2.2.2.2, rfl⟩))
     split
     · rename_i hc
-      refine .inr (.inl ⟨q, U, _, hl, hc.2.1, hc.2.2.1, hc.2.2.2, rfl, ?_⟩)
+      refine .inr (.inl ⟨q, U, _, hl, ⟨hc.2.1, hc.2.2.1⟩, hc.2.2.2.1, hc.2.2.2.2, rfl, ?_⟩)
       split
       · rename_i n h
         obtain ⟨c, h1, h2⟩ := Option.bind_eq_some_iff.1 h
@@ -668,7 +668,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
     (hv : Vars ctx.dm ctx.tenv Θ n m vs news) (hGv : Vars ctx.dm ctx.tenv Θ n m G tl) (hG : NoCounts G)
     (hdis : ∀ i ∈ ids news, i ∉ ids tl)
     (hp : ∀ v ∈ vs, v.mv = none ∧ v.adr = none ∧ v.tgt = none)
-    (hU : ∀ v ∈ vs, ∀ q U, v.agg = some (.pointer q U) → isFn U = false → okType ctx.dm ctx.tenv depth U = true)
+    (hU : ∀ v ∈ vs, ∀ q U, v.agg = some (.pointer q U) → isFn U = false ∧ isPtr U = false → okType ctx.dm ctx.tenv depth U = true)
     (hi : ∀ i ∈ ids news, n ≤ i ∧ ∀ a, m.allocs[i]? = some a → a.readOnly = false)
     (h1p : ctx.dm.sizeofPointer ≠ 1) (hdn : ∀ v ∈ vs, v.init = false → v.done = [])
     (hcl : ∀ v ∈ vs, v.init = true → cl.contains v.name = true → ∀ q U qv p i, v.agg = some (.pointer q U) →
