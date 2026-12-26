@@ -1166,8 +1166,7 @@ theorem flexAddr_ret (σ : PEnv) (r : CType) : flexAddr dm { σ with ret := r } 
 
 theorem aggVal_ret (σ : PEnv) (r : CType) : aggVal dm { σ with ret := r } = aggVal dm σ :=
   aggVal_congr dm rfl
-theorem aggFree_ret (σ : PEnv) (r : CType) : aggFree { σ with ret := r } = aggFree σ := aggFree_congr rfl rfl
-theorem trailOk_ret (σ : PEnv) (r : CType) : trailOk dm { σ with ret := r } = trailOk dm σ := trailOk_congr rfl rfl
+theorem trailOk_ret (σ : PEnv) (r : CType) : trailOk dm { σ with ret := r } = trailOk dm σ := trailOk_congr rfl
 theorem tds_ret (σ : PEnv) (r : CType) : PEnv.tds { σ with ret := r } = σ.tds := rfl
 theorem lvWay_withRet (σ : PEnv) (r : CType) : lvWay { σ with ret := r } = lvWay σ := lvWay_congr rfl
 theorem bfTo_withRet (σ : PEnv) (r : CType) : bfTo { σ with ret := r } = bfTo σ := bfTo_congr rfl fun _ => rfl
@@ -1228,11 +1227,11 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_ret, constFree_ret, nullConst_ret, callCl_ret,
         voidNull_ret, bfOf_ret, bfAsg_ret, bfAsgA_ret, scratchPtr_withRet, placePtr_withRet, placeFor_withRet, volPlace_withRet, stashPtr_withRet, member_ret, flexOf_ret, rvMem_ret, rvCl_ret, fnDes_ret,
-        aggFree_ret, tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
+        tds_ret, lvWay_withRet, fasgOk_withRet, bfTo_withRet]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_ret, callCl_ret,
-        vcallB_ret, aggFree_ret]; done)
+        vcallB_ret]; done)
     -- not by `rfl`, which would have to unfold `qty` in both environments: an
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qty, qty]; done)
@@ -1240,8 +1239,8 @@ theorem qty_ret (σ : PEnv) (r : CType) (e : Ast.Expr) : qty dm { σ with ret :=
     | (rw [qtyGen, qtyGen]; done)
     | (rw [qtyTab, qtyTab]; done)
     | (rw [qtyArgs, qtyArgs]; done)
-    | (simp only [qtyArgs]; simp_all [nullConst_ret, voidNull_ret, aggFree_ret]; done)
-    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_ret, voidNull_ret, aggFree_ret]; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_ret, voidNull_ret]; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_ret, voidNull_ret]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all)
        -- the catch-all case, against a comma whose left operand is a cast of a call
@@ -1257,8 +1256,8 @@ theorem linitSOk_ret (σ : PEnv) (r : CType) {t : CType} {i : Ast.Init} :
   have e2 : lok dm { σ with ret := r } = lok dm σ := by
     funext t e'; simp only [lok, e]
   cases i with
-  | expr e' => simp only [linitSOk, e, qty_ret, aggFree_ret]
-  | list items b => simp only [linitSOk, e2, qty_ret, aggFree_ret]; rfl
+  | expr e' => simp only [linitSOk, e, qty_ret]
+  | list items b => simp only [linitSOk, e2, qty_ret]; rfl
 
 /-- The constant initializer of an object, elaborated in a state whose
 scopes agree with the identifiers in scope there (§6.2.1p7), keeps what
@@ -4517,7 +4516,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
         prog.funs = funs.map withRet0 ++ [startFun])) := by
   unfold elabUnit elabUnits at he
   have h2 : ¬ ([("", tu)].length > 1) := by simp
-  simp only [h2, ↓reduceIte, List.forIn_cons, List.forIn_nil, bind, StateT.run,
+  simp only [h2, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte, List.forIn_cons, List.forIn_nil, bind, StateT.run,
     StateT.bind, Except.bind] at he
   generalize Ast.splitUnit tu = tu' at hu he
   have hnd := lunit_names tu' _ fs os hu

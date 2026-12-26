@@ -30,7 +30,8 @@ array of `unsigned char` that the core expression designates
 (`BitField`), and `t` is its declared type. `src` is the expression, where
 a conversion of its value may be computed at translation (`arithConv`,
 §6.6p2); of an lvalue of a bit-field, that of its structure, where that has
-side effects by its form (`Sem.pureE`). -/
+side effects by its form (`Sem.pureE`). `unit` is what an access to a volatile
+bit-field accesses (`bitUnit`). -/
 structure EV where
   e : Expr
   t : CType
@@ -42,6 +43,7 @@ structure EV where
   temp : Bool := false
   bits : Option (Nat × Nat) := none
   src : Option Ast.Expr := none
+  unit : Option (IntKind × Nat × Nat) := none
   deriving Inhabited
 
 /-- Element `i` of the array `lv` with elements of type `elem`. -/
@@ -56,14 +58,51 @@ most eight (the layout keeps it inside a unit of its declared type). It is
 read by loading these bytes, and written by storing them: a byte it shares
 is loaded first, for the bits that stay.
 
-A volatile bit-field (§6.7.3p7: what an access to a volatile object is,
-is implementation-defined) is accessed through its bytes, each by a
-volatile access of one byte, in the order of their addresses. A read
-reads the bytes that hold the bit-field. A simple assignment reads the
-bytes that the bit-field shares with other members, which are part of
-the same memory location (§3.14p3), and then writes all its bytes.
-A compound assignment, `++` or `--` reads all its bytes, once, and
-then writes them. -/
+An access to a volatile bit-field (§6.7.3p7: what an access to a volatile object is,
+is implementation-defined) is one access to its unit (`bitUnit`): the
+aligned sequence of bytes as wide as its declared type that contains it, or a narrower
+one if another member lies in that. A read is one load. An assignment evaluates its right
+operand, loads the unit, for the bits that stay (they are part of the
+same memory location, §3.14p3), and stores it; so do a compound assignment, `++`
+and `--`, whose load gives the old value too. A bit-field that fills its unit is
+assigned without a load. Where a bit-field crosses the boundary of every narrower
+unit, it is accessed through its bytes, each by a volatile access of one byte, in the order of
+their addresses. -/
+
+/-- What an access to a volatile bit-field accesses: the widest unit, not wider than
+the declared type `k`, at an offset in the structure that is a multiple of its size, that
+contains the bit-field and lies in the run of bit-fields, of `len` bytes from the
+offset `off` of the structure (`runLen`): no other member has a byte of it. The bit-field
+has the first bit `bit` of the run and the width `w`. The unsigned kind of the
+unit, its offset in the run, and the first bit of the bit-field in the unit. -/
+def bitUnit (dm : DataModel) (off len bit w : Nat) (k : IntKind) : Option (IntKind × Nat × Nat) :=
+  [IntKind.ullong, .uint, .ushort, .uchar].findSome? fun uk =>
+    let s := dm.sizeOf uk
+    let o := (off + bit / 8) / s * s
+    if s ≤ dm.sizeOf k ∧ off ≤ o ∧ o + s ≤ off + len ∧ 8 * off + bit + w ≤ 8 * (o + s) then
+      some (uk, o - off, 8 * off + bit - 8 * o)
+    else none
+
+/-- The unit of the kind `uk` at the byte `o` of the array of `unsigned char` that
+`lv` designates. The first one is found without arithmetic on the pointer, which is
+undefined for the address of a device (§6.5.6p8). -/
+def unitLv (dm : DataModel) (uk : IntKind) (o : Nat) (lv : Expr) : Expr :=
+  let uc : CType := .int .uchar
+  .deref (.cast (.pointer {} uc) (.pointer {} (.int uk)) (if o == 0 then .decay lv else .ptrAdd uc (.decay lv) (.intConst (ptrdiffKind dm) o)))
+
+/-- The kind in which the bits of a unit of the kind `uk` are computed with. -/
+def unitWork (uk : IntKind) : IntKind := if uk == .ullong then .ullong else .uint
+
+/-- The volatile load of a unit, of the kind `unitWork`. -/
+def unitLoad (dm : DataModel) (uk : IntKind) (o : Nat) (lv : Expr) : Expr :=
+  let v : Expr := .vload (.int uk) (unitLv dm uk o lv)
+  if uk == unitWork uk then v else .cast (.int uk) (.int (unitWork uk)) v
+
+/-- The bits of a bit-field of the width `w` from the bit `sh` on of a unit `raw`. -/
+def unitField (dm : DataModel) (uk : IntKind) (raw : Expr) (sh w : Nat) : Expr :=
+  let wk := unitWork uk
+  let x := if sh == 0 then raw else .binop .shr wk raw (.intConst .int sh)
+  if w == dm.width wk then x else .binop .band wk x (.intConst wk (2 ^ w - 1))
 
 /-- The type of the value of a bit-field of declared kind `k` and width `w`: the
 promoted type (§6.3.1.1p2), as the bit-field has a type of `w` bits
@@ -285,7 +324,7 @@ def guardFree : Expr → Bool
 is there, for an assignment to the bit-field `l` that keeps it there, by its way
 (`Sem.bfWay`). -/
 def bitPlace (l : EV) (way : Sem.LvWay) (pn : String) : E (Option Ident) := do
-  if (way == .after || way == .before) && !l.volatile then
+  if (way == .after || way == .before) && (!l.volatile || l.unit.isSome) then
     match ← lookupId pn with
     | some (.var c _ _) => pure (some c)
     | _ => pure none
@@ -352,6 +391,8 @@ def rval (v : EV) : E EV := do
     let dm := (← get).dm
     let uc : CType := .int .uchar
     let rk := bitKind dm k w
+    if let some (uk, o, sh) := v.unit then
+      return { e := bitValue dm (unitWork uk) (unitField dm uk (unitLoad dm uk o v.e) sh w) w k, t := .int rk }
     -- the lvalue has side effects (`EV.src`): it is evaluated once, and the
     -- address of its bytes kept in the elaborator's object for it
     let pl : Option Ident ← (if v.src.isSome then bitPlace v .after placeName else pure none)
@@ -845,9 +886,14 @@ def selectMember (v : EV) (f : String) : E EV := do
         | some (.plain _ _ m) =>
           v := { e := .member v.e k tag g, t := m.ty, lv := true, const := v.const || c,
                  volatile := v.volatile || vol, temp := v.temp }
-        | some (.bits _ _ b) =>
+        | some (.bits _ off b) =>
+          let dm := (← get).dm
+          let len := match memberOffset? (← get).tenv k tag b.run with
+            | some (_, .array _ len) => len
+            | _ => 0
           v := { e := .member v.e k tag b.run, t := .int b.kind, lv := true, const := v.const || c,
-                 volatile := v.volatile || vol, temp := v.temp, bits := some (b.bit, b.width) }
+                 volatile := v.volatile || vol, temp := v.temp, bits := some (b.bit, b.width),
+                 unit := if v.volatile || vol then bitUnit dm off len b.bit b.width b.kind else none }
         | none => err "elaboration: no such member"
       | _ => err "elaboration: a member of an object that is no structure"
     return v
@@ -1411,6 +1457,53 @@ def keepRhs (r : EV) : E (Option Expr × EV) := do
   let c ← tempVar r.t
   return (some (.assign r.t (.var c) r.e), { r with e := .load r.t (.var c) })
 
+/-- As `bitAssign`, for a volatile bit-field, by one access to its unit `u` (`bitUnit`):
+the unit is stored with the new bits, and the others as they are loaded, after `stash`
+and `new` are evaluated; a bit-field that fills its unit is stored without a load.
+Unless `simple`, `new` uses the value that the bit-field has: then the unit is loaded before,
+once, and kept in the elaborator's object for it (`unitName`), or a temporary object where
+the unit does not declare it. The value of the expression is computed from the bits
+that are stored, or with `post` from those that were there. -/
+def unitAssign (l : EV) (u : IntKind × Nat × Nat) (new : EV → E Expr) (post : Bool) (simple : Bool)
+    (place : Option Ident) (stash : Option Expr) (first : Bool) : E EV := do
+  let (some (_, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
+  let dm := (← get).dm
+  let (uk, o, sh) := u
+  let wk := unitWork uk
+  let ull : CType := .int .ullong
+  let pt : CType := .pointer {} (.int .uchar)
+  let to (a b : IntKind) (e : Expr) : Expr := if a == b then e else .cast (.int a) (.int b) e
+  let (pre, lv) ← (match place with
+    | some c =>
+      let put : Expr := .assign pt (.var c) (.decay l.e)
+      pure (if first then put :: stash.toList else stash.toList ++ [put], .deref (.load pt (.var c)))
+    | none =>
+      if fixedLv l.e then pure (stash.toList, l.e)
+      else do
+        let c ← tempVar pt
+        pure (.assign pt (.var c) (.decay l.e) :: stash.toList, .deref (.load pt (.var c)))
+    : E (List Expr × Expr))
+  let tmp ← scratchVar
+  let load := unitLoad dm uk o lv
+  let (rd, raw) ← (if simple then pure ([], load) else do
+      let c ← (do match ← lookupId unitName with
+        | some (.var c _ _) => pure c
+        | _ => tempVar ull : E Ident)
+      pure ([Expr.assign ull (.var c) (to wk .ullong load)], to .ullong wk (.load ull (.var c)))
+    : E (List Expr × Expr))
+  let old := bitValue dm wk (unitField dm uk raw sh w) w k
+  let v ← new { e := old, t := .int (bitKind dm k w) }
+  let bits := to k wk (.cast ull (.int k) (.load ull (.var tmp)))
+  let bits := if w ≥ dm.width wk then bits else .binop .band wk bits (.intConst wk (2 ^ w - 1))
+  let here := if sh == 0 then bits else .binop .shl wk bits (.intConst .int sh)
+  let keep : Int := 2 ^ dm.width wk - 1 - (2 ^ w - 1) * 2 ^ sh
+  let val := if w == 8 * dm.sizeOf uk then here
+    else .binop .bor wk (.binop .band wk raw (.intConst wk keep)) here
+  let stores : List Expr := rd ++ [.assign ull (.var tmp) (.cast (.int k) ull v),
+    .vstore (.int uk) (unitLv dm uk o lv) (to wk uk val)]
+  return { e := (pre ++ stores).foldr Expr.comma (if post then old else bitValue dm wk bits w k),
+           t := .int (bitKind dm k w) }
+
 /-- An assignment to the bit-field `l` (§6.5.16, §6.5.2.4, §6.5.3.1):
 `new` gives the value to store, converted to the declared type, from the
 value the bit-field has. `l` is evaluated once (§6.5.16p3, §6.5.16.2p3): its
@@ -1431,6 +1524,7 @@ bit-field is then not read, but for the bytes it shares (`Bit-fields`), after `n
 is evaluated. -/
 def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := false)
     (place : Option Ident := none) (stash : Option Expr := none) (first : Bool := false) : E EV := do
+  if let some u := l.unit then return ← unitAssign l u new post simple place stash first
   let (some (bit, w), CType.int k) := (l.bits, l.t) | err "elaboration: not a bit-field"
   let dm := (← get).dm
   let uc : CType := .int .uchar

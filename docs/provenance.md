@@ -759,10 +759,11 @@ rule was checked on random structures against clang for `riscv64` and
 bytes of the core type, with loads, shifts, masks and stores, and the
 zeros for automatic objects were written for this project. The types and
 promotions follow C17 §6.7.2.1 and §6.3.1.1p2. What an access to a
-volatile bit-field is (2026-12-13: the bytes that hold it, and for a
-store the bytes it shares first, since 2026-12-26 after the right operand is
-evaluated, §6.5.16p3) was chosen for this project under
-§6.7.3p7, with §3.14p3 for what a store may touch.
+volatile bit-field is was chosen for this project under §6.7.3p7, with §3.14p3 for what a
+store may touch: from 2026-12-13 the bytes that hold it, since 2026-12-26 the unit of
+its declared type (`bitUnit`, `runLen`, `safecc/Front/Units.lean`). The psABI
+(`riscv-cc.adoc`, commit 96c634b21f81 of 2026-12-22) does not mention `volatile`; clang and
+gcc 14 were run on arm64, and take the whole container of an `unsigned` there.
 - **Added:** 2026-12-12.
 
 ## The compiler as one function (`safecc/Compiler/Compile.lean`)

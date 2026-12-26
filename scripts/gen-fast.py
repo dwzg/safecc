@@ -28,7 +28,7 @@ SEM = Path(__file__).resolve().parent.parent / "safecc/Front/Sem"
 EXPR = [
     ("Int.lean", "readInt"), ("Assign.lean", "writeInt"), ("BitField.lean", "bfRaw bfRead"),
     ("Ptr.lean", "readFlt readPtr readSV lconv padd pdiff pcmp"), ("PAssign.lean", "writeSV pstore stash unstash"),
-    ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget vput vasgn vupd qmap vaStartRun qmapM qbin qseq settled qstore "
+    ("PBase.lean", "pconv pToInt vrdMem qconv qnum qnumFor qconvN vget vput vasgn vasgnP vupd qmap vaStartRun qmapM qbin qseq settled qstore "
      "qupd keepInt qvupd RUNOP fpConv fpBin fpUn qargsCons slotRun qtrailCons qcall qcallD callVia derefFn callRun "
      "ptrConvRun qtest condArm castRun bfStoreBytes qbfUpd qbfStore qbfStoreR qstashed qbfUpdR qbfPost "
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
@@ -39,11 +39,11 @@ EXPR = [
 # Those that evaluate whole expressions.
 STMT = [
     ("PEff.lean", "qval qvalN qdisc"), ("PStmt.lean", "pcval peff"), ("Stmt.lean", "condv stepv"),
-    ("LStmt.lean", "lundef lundefB linit lval lleaves linitI linitV linitD"), ("Fun.lean", "lstores lleafS lleavesS linitS linitObjs"),
+    ("LStmt.lean", "lundef lundefB linit lval lleaves linitI linitV linitVP linitD"), ("Fun.lean", "lstores lleafS lleavesS linitS linitObjs"),
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qrunGen qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD lleafS lleavesS linitS").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qrunGen qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitVP linitD lleafS lleavesS linitS").split()
 
 # The functions that see the storage of the operations on floating types: they
 # take the fast one, `fstF`, after the identifiers in scope (`stored`).

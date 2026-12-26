@@ -739,7 +739,7 @@ theorem elabEffQ (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {n : Nat}
     PKeeps s s2 ∧ StepP dm σ ctx env (some v.e) (some e) ∧ (voidE dm σ e = true → v.t = .void) := by
   have hok' : (qty dm σ e).isSome = true := by
     rcases Bool.or_eq_true_iff.1 hok with h | h
-    · exact (Bool.and_eq_true_iff.1 h).1
+    · exact h
     · obtain ⟨f, args, h⟩ := vcallOk_call h
       exact absurd h (hn f args)
   obtain ⟨cl, hq⟩ := Option.isSome_iff_exists.1 hok'
@@ -779,10 +779,7 @@ theorem peffOk_disc : ∀ {e : Ast.Expr}, discOk dm σ e = true → peffOk dm σ
             | _ => rfl
           rw [hva] at ha
           exact peffOk_disc ha
-      · refine peffOk_disc ?_
-        split at h
-        · rename_i hf; simp [discOk, hb, hf]
-        · simp at h
+      · exact peffOk_disc (by simp [discOk, hb])
     · simp at h
   | .cond c a b, h => by simp only [peffOk, h, Bool.true_or]
   | .call .., h | .const _, h | .ident _, h | .unary .., h | .index .., h | .binary .., h | .member .., h
@@ -803,16 +800,7 @@ theorem condConv_ok {c a b : Ast.Expr} {cl : Cl} (hq : qty dm σ (.cond c a b) =
   simp only [qty, ha, hb] at hq
   rcases hc : qty dm σ c with _ | cc <;> simp only [hc, reduceCtorEq] at hq
   have wc := (qty_wf c hc).vt
-  have hf : aggFree σ (some ca) = true ∧ aggFree σ (some cb) = true := by
-    split at hq
-    case h_5 =>
-      split at hq
-      · rename_i h; exact h.2
-      · cases hq
-    all_goals first
-      | cases hq; done
-      | (rename_i h1 h2; exact ⟨by simp [aggFree, h1], by simp [aggFree, h2]⟩)
-  refine ⟨?_, by simp [discOk, ha, hf.1], by simp [discOk, hb, hf.2], ca, cb, ha, hb, e1, e2⟩
+  refine ⟨?_, by simp [discOk, ha], by simp [discOk, hb], ca, cb, ha, hb, e1, e2⟩
   have ht : ∃ k, condTy cc.vt = .int k := by
     split at hq <;> first | exact ⟨_, by assumption⟩ | cases hq
   obtain ⟨k, ht⟩ := ht
@@ -875,8 +863,7 @@ theorem elabEffV (hs : PSane dm) (hc : ctx.dm = dm) : ∀ (e : Ast.Expr) (n : Na
       simp only [Bool.not_eq_true] at hcv
       -- neither operand is converted: each is evaluated for its side effects
       have hq : (qty dm σ (.cond c a b)).isSome = true := by
-        simp only [discOk, vcallOk, Bool.or_false, Bool.and_eq_true] at hd
-        exact hd.1
+        simpa only [discOk, vcallOk, Bool.or_false] using hd
       obtain ⟨cl, hq⟩ := Option.isSome_iff_exists.1 hq
       obtain ⟨hokc, hda, hdb, ca, cb, hqa, hqb, ta', tb'⟩ := condConv_ok hq hcv
       obtain ⟨-, -, -, tv, -⟩ := QResB.rval hs hc ha hq (elab_peff hs hc _ _ ha hq h1) h2

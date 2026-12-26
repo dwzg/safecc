@@ -123,7 +123,7 @@ theorem pToInt_eq (k : IntKind) (m : FMem) (p : Pointer) :
   · dsimp only; split <;> rfl
 
 theorem vrdMem_eq (k : Option Cl) (v w : SV) (m : FMem) : (vrdMem dm k v w m).mem = Sem.vrdMem dm k v w m.mem := by
-  unfold vrdMem Sem.vrdMem; cases vkind k <;> rfl
+  unfold vrdMem Sem.vrdMem; cases vty k <;> rfl
 
 theorem vget_eq (k : IntKind) (m : FMem) (p : Pointer) : (vget dm k m p).map c2 = Sem.vget dm k m.mem p :=
   bind0 (readSV_eq ..) fun _ => bind0 rfl fun _ => rfl
@@ -517,6 +517,10 @@ theorem qbfPostP_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) {rF r
 
 /-- What a store through `qstore` does for an assignment and for the leaves
 of an initializer list. -/
+theorem vasgnP_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
+    (vasgnP dm σ t m p v).map c2 = Sem.vasgnP dm σ t m.mem p v :=
+  bindM (pstore_eq ..) fun _ => rfl
+
 theorem storeAt_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
     (do
       let m' ← pstore dm σ m t p (match t with
@@ -530,6 +534,23 @@ theorem storeAt_eq (t : CType) (m : FMem) (p : Pointer) (v : SV) :
       let w ← Sem.lconv dm σ m' (some (.lv t {})) (.ptr p)
       pure (w, m') : Except UB (SV × Mem)) :=
   bindM (pstore_eq ..) fun _ => bind0 (lconv_eq ..) fun _ => rfl
+
+/-- `storeAt_eq` for an object that is volatile if `vq`. -/
+theorem storeAtV_eq (vq : Bool) (t : CType) (m : FMem) (p : Pointer) (v : SV) :
+    (if vq then vasgnP dm σ t m p v else do
+      let m' ← pstore dm σ m t p (match t with
+        | .int k => v.conv dm k
+        | _ => v)
+      let w ← lconv dm σ m' (some (.lv t {})) (.ptr p)
+      pure (w, m') : Except UB (SV × FMem)).map c2 = (if vq then Sem.vasgnP dm σ t m.mem p v else do
+      let m' ← Sem.pstore dm σ m.mem t p (match t with
+        | .int k => v.conv dm k
+        | _ => v)
+      let w ← Sem.lconv dm σ m' (some (.lv t {})) (.ptr p)
+      pure (w, m') : Except UB (SV × Mem)) := by
+  cases vq
+  · exact storeAt_eq ..
+  · exact vasgnP_eq ..
 
 theorem lstore_eq (m : FMem) (t : CType) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     (lstore dm σ m t rF sF).map FMem.mem = Sem.lstore dm σ m.mem t r s := by
@@ -1257,7 +1278,7 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
         | none =>
           dsimp only
           split
-          · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (storeAt_eq t) m
+          · exact qstore_eq _ _ (E! l) (ptrConvRun_eq _ _ (V! r)) (storeAtV_eq _ t) m
           split
           · cases stashPtr σ _ with
             | none => rfl
@@ -1513,6 +1534,13 @@ theorem linitV_eq (hc : CallsEq c σ.call) (m : FMem) (k : IntKind) (p : Pointer
     (fun _ => rfl) (settled_eq (ptrConvRun_eq (fs := fs.fpAt dm e) (rF := fun m => qval dm σ fs c m e) _ _ fun m => qval_eq hc m e))
     (fun m p v => vasgn_eq k m p v), mapM']
 
+theorem linitVP_eq (hc : CallsEq c σ.call) (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) :
+    (linitVP dm σ fs c m t p e).map FMem.mem = Sem.linitVP dm σ m.mem t p e := by
+  unfold linitVP Sem.linitVP
+  rw [mapM', ← qstore_eq t false (rF := fun m => .ok (.ptr p, m, {})) (r := fun m => .ok (.ptr p, m, {}))
+    (fun _ => rfl) (settled_eq (ptrConvRun_eq (fs := fs.fpAt dm e) (rF := fun m => qval dm σ fs c m e) _ _ fun m => qval_eq hc m e))
+    (fun m p v => vasgnP_eq t m p v), mapM']
+
 theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     (linitD dm σ fs c m x t p i).map FMem.mem = Sem.linitD dm σ m.mem x t p i := by
   unfold linitD Sem.linitD
@@ -1522,6 +1550,9 @@ theorem linitD_eq (hc : CallsEq c σ.call) (m : FMem) (x : String) (t : CType) (
   · cases t with
     | int k => cases i with
       | expr e => exact linitV_eq hc m k p e
+      | list _ _ => rfl
+    | pointer q u => cases i with
+      | expr e => exact linitVP_eq hc m _ p e
       | list _ _ => rfl
     | _ => rfl
   · exact linitI_eq hc m t p i

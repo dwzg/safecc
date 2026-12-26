@@ -25,7 +25,8 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   \lean{void}; null pointer constants; \lean{void *} and its implicit
   conversions; \lean{sizeof} and \lean{_Alignof}; members of the
   result of an assignment, \lean{?:} or a comma, and scalar and
-  structure members of the value of a call, \lean{f(x).y}; compound
+  structure members of the value of a call, \lean{f(x).y}, also through a
+  pointer to a function, and elements read from its arrays; compound
   literals in functions; \lean{__func__}; bit-fields of any type and width, also with
   side effects in the expression that designates the structure, assigned integers
   or floating values; integer constant
@@ -55,14 +56,16 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   the function does not have the type of the call (§6.5.2.2p9). Outside:
   types without a prototype or with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
-Volatile objects & Of integer type, in ordinary memory: at file scope,
+Volatile objects & Of integer or pointer type, in ordinary memory: at file scope,
   \lean{static}, automatic, members, elements, and through pointers. Each
   read and each store is an event of the source and of the core program
   (§5.1.2.3p2, §6.7.3p7), once, also in \lean{op=}, \lean{++} and
   \lean{--}; two unsequenced accesses to one object, as in \lean{v + v},
-  are undefined. Outside: volatile pointers, floating objects, bit-fields
-  and parameters, structures with volatile members as wholes, and devices
-  (\cref{sec:looser}).\\
+  are undefined. A structure that is volatile or has a volatile member is
+  read and stored as a whole by its bytes, which safecc defines to be no access to a
+  volatile object (§6.7.3p7). Outside: \lean{op=}, \lean{++} and
+  \lean{--} on a volatile pointer, volatile floating objects, bit-fields
+  and parameters, and devices (\cref{sec:looser}).\\
 Generic selections & \lean{_Generic}, whose controlling expression and other
   associations are not evaluated, as a value, an lvalue or the function of a
   call (§6.5.1.1); in static assertions, enumerators and sizes of arrays, if the
@@ -107,7 +110,8 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   of 64-bit integers for the compiler with run-time checks. That of the
   compiler without them is proved (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects;
-  members of the value of a call through a pointer; volatile bit-fields;
+  arrays in the values of assignments and conditional expressions;
+  volatile bit-fields;
   functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
   \cref{sec:elaborator} do not hold; pointers to flexible array members;

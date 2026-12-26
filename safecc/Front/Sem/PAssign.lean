@@ -65,7 +65,9 @@ def constFree : Nat → CType → Bool
     | _ => true
 
 /-- Whether an object of type `t` has no member, at any depth, declared
-`volatile` (§6.7.3p7), as `constFree`. -/
+`volatile` (§6.7.3p7), as `constFree`. (The value of a structure or union as a
+whole is that of its bytes; to read or to store it is no access to a volatile member,
+nor to the object if it is volatile itself: §6.7.3p7, implementation-defined.) -/
 def volFree : Nat → CType → Bool
   | 0, _ => false
   | n + 1, t =>
@@ -76,24 +78,7 @@ def volFree : Nat → CType → Bool
       | none => false
     | _ => true
 
-/-- Whether an expression of the classification `c` may be converted to its
-value: not a structure or union as a whole that is volatile or has a
-volatile member. Whether that would access the volatile objects in it is
-implementation-defined (§6.7.3p7), and the fragment leaves it out; their
-members are accessed one by one. -/
-def aggFree (c : Option Cl) : Bool :=
-  match c with
-  | some c =>
-    match c.vt with
-    | .composite k tag =>
-      volFree σ (σ.tags.length + 1) (.composite k tag) &&
-        match c with
-        | .lv _ q => !q.volatile
-        | .rv _ => true
-    | _ => true
-  | none => true
-
-/-- `aggFree` depends on the types in scope and the qualifiers of their
+/-- `volFree` depends on the types in scope and the qualifiers of their
 members. -/
 theorem volFree_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq) :
     volFree σ' = volFree σ := by
@@ -101,11 +86,6 @@ theorem volFree_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = �
   induction n with
   | zero => funext t; rfl
   | succ n ih => funext t; simp only [volFree, ht, hq, ih]
-
-theorem aggFree_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq) :
-    aggFree σ' = aggFree σ := by
-  funext c
-  simp only [aggFree, volFree_congr ht hq, ht]
 
 /-- The type of an assignment of the fragment, or `none` for an
 expression outside it (§6.5.16p3, §6.5.2.4p2, §6.5.3.1p2: the type of

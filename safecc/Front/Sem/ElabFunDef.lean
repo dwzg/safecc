@@ -56,8 +56,7 @@ theorem rvMem_call : rvMem dm { σ with call := cl, sigs := sg, fst := fst } = r
   rvMem_congr dm (member_call σ cl sg fst) rfl
 theorem rvCl_call : rvCl dm { σ with call := cl, sigs := sg, fst := fst } = rvCl dm σ :=
   rvCl_congr dm (member_call σ cl sg fst) rfl (bfOf_congr rfl rfl rfl)
-theorem aggFree_call : aggFree { σ with call := cl, sigs := sg, fst := fst } = aggFree σ := aggFree_congr rfl rfl
-theorem trailOk_call : trailOk dm { σ with call := cl, sigs := sg, fst := fst } = trailOk dm σ := trailOk_congr rfl rfl
+theorem trailOk_call : trailOk dm { σ with call := cl, sigs := sg, fst := fst } = trailOk dm σ := trailOk_congr rfl
 theorem tds_call : PEnv.tds { σ with call := cl, sigs := sg, fst := fst } = σ.tds := rfl
 theorem lvWay_call : lvWay { σ with call := cl, sigs := sg, fst := fst } = lvWay σ := lvWay_congr rfl
 theorem bfTo_call : bfTo { σ with call := cl, sigs := sg, fst := fst } = bfTo σ := bfTo_congr rfl fun _ => rfl
@@ -110,11 +109,11 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
         voidNull_call, bfOf_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, placeFor_call, volPlace_call, stashPtr_call, member_call, flexOf_call, rvMem_call, rvCl_call, fnDes_call,
-        aggFree_call, tds_call, lvWay_call, fasgOk_call, bfTo_call]; done)
+        tds_call, lvWay_call, fasgOk_call, bfTo_call]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,
         vcallOk_callId, vcallOk_not, voidArg_not, qty_callId, castCl_call, callCl_call,
-        vcallB_call, aggFree_call]; done)
+        vcallB_call]; done)
     -- not by `rfl`, which would have to unfold `qty` in both environments: an
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qty, qty]; done)
@@ -122,8 +121,8 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (rw [qtyGen, qtyGen]; done)
     | (rw [qtyTab, qtyTab]; done)
     | (rw [qtyArgs, qtyArgs]; done)
-    | (simp only [qtyArgs]; simp_all [nullConst_call, voidNull_call, aggFree_call]; done)
-    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call, voidNull_call, aggFree_call]; done)
+    | (simp only [qtyArgs]; simp_all [nullConst_call, voidNull_call]; done)
+    | (rw [qtyArgs.eq_def, qtyArgs.eq_def]; split <;> simp_all [nullConst_call, voidNull_call]; done)
     | (rename_i as ts _ _; cases as <;> cases ts <;> simp_all [qtyArgs]; done)
     | (rw [qty.eq_def, qty.eq_def]; try (split <;> simp_all [fnDes_call])
        -- the catch-all case, against a comma whose left operand is a cast of a call
@@ -135,7 +134,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
 theorem qtyArgs_call : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, voidNull_call, aggFree_call, qtyArgs_call as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_call, nullConst_call, voidNull_call, qtyArgs_call as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_call' (e : Ast.Expr) : vcallOk dm { σ with call := cl, sigs := sg, fst := fst } e = vcallOk dm σ e := by
@@ -152,7 +151,7 @@ theorem voidE_call (e : Ast.Expr) : voidE dm { σ with call := cl, sigs := sg, f
 theorem peffOk_call : peffOk dm { σ with call := cl, sigs := sg, fst := fst } = peffOk dm σ := by
   funext e
   induction e using peffOk.induct <;>
-    simp_all [peffOk, discOk, voidE_call, pcondOk_call, qty_call, vcallOk_call', aggFree_call]
+    simp_all [peffOk, discOk, voidE_call, pcondOk_call, qty_call, vcallOk_call']
 
 theorem linitOk_call {t : CType} {e : Ast.Expr} :
     linitOk dm { σ with call := cl, sigs := sg, fst := fst } t e = linitOk dm σ t e := by
@@ -161,21 +160,21 @@ theorem linitOk_call {t : CType} {e : Ast.Expr} :
 theorem linitIOk_call {t : CType} {i : Ast.Init} :
     linitIOk dm { σ with call := cl, sigs := sg, fst := fst } t i = linitIOk dm σ t i := by
   cases i with
-  | expr e => simp only [linitIOk, linitOk_call σ cl sg fst, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+  | expr e => simp only [linitIOk, linitOk_call σ cl sg fst, qty_call σ cl sg fst]
   | list items b =>
     have e : lok dm { σ with call := cl, sigs := sg, fst := fst } = lok dm σ := by
       funext t e; simp only [lok, linitOk_call σ cl sg fst]
-    simp only [linitIOk, e, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+    simp only [linitIOk, e, qty_call σ cl sg fst]
     rfl
 
 theorem linitSOk_call {t : CType} {i : Ast.Init} :
     linitSOk dm { σ with call := cl, sigs := sg, fst := fst } t i = linitSOk dm σ t i := by
   cases i with
-  | expr e => simp only [linitSOk, linitOk_call σ cl sg fst, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+  | expr e => simp only [linitSOk, linitOk_call σ cl sg fst, qty_call σ cl sg fst]
   | list items b =>
     have e : lok dm { σ with call := cl, sigs := sg, fst := fst } = lok dm σ := by
       funext t e; simp only [lok, linitOk_call σ cl sg fst]
-    simp only [linitSOk, e, qty_call σ cl sg fst, aggFree_call σ cl sg fst]
+    simp only [linitSOk, e, qty_call σ cl sg fst]
     rfl
 
 theorem linitDOk_call {x : String} {t : CType} {i : Ast.Init} :
@@ -294,7 +293,7 @@ theorem lstmtOk_call (cl : String → List SV → Mem → Except Err (Option SV 
     ∀ (σ : PEnv) (st : Ast.Stmt), lstmtOk dm { σ with call := cl, sigs := sg, fst := fst } st = lstmtOk dm σ st
   | σ, .expr none | σ, .break | σ, .continue | σ, .goto _ | σ, .return none => by simp [lstmtOk]
   | σ, .expr (some e) => by simp only [lstmtOk]; exact congrFun (peffOk_call σ cl sg fst) e
-  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call, voidNull_call, aggFree_call]
+  | σ, .return (some e) => by simp [lstmtOk, retOk, qty_call, nullConst_call, voidNull_call]
   | σ, .ifThen c t => by simp [lstmtOk, pcondOk, qty_call, lstmtOk_call cl σ t]
   | σ, .ifElse c t e => by
     simp only [lstmtOk]
@@ -927,7 +926,7 @@ theorem elabDeclarator_fun {st : String → Option (CompositeKind × String)}
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h

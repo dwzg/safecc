@@ -1330,9 +1330,11 @@ def peffThen (e r : Ast.Expr) : Option Int :=
 #guard lunitOf "int f(int x) { return x; }
   int main(void) { int x = 0; (void)x; (void)(x = 2); (void)f(x); for ((void)0; x; (void)x--) ;
   return x; }" == some ["f", "main"]
--- outside the fragment: a cast to a structure, or to a `volatile` type
+-- outside the fragment: a cast to a structure. The qualifiers of the type of a cast are
+-- those of no object (§6.5.4p5 and its footnote)
 #guard qty dm σp (cast (.mk [.suRef false "S"] (.mk [] .none)) s') matches none
-#guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches none
+#guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches
+  some (.rv (.pointer _ (.int .int)))
 
 /-! ## `main` with parameters (§5.1.2.2.1) -/
 
@@ -2585,14 +2587,14 @@ def surfLayout (ms : List LMem) :
 
 -- the psABI's layout: bit-fields share a storage unit while they fit
 -- in one of their declared type, and the structure is aligned as it
-#guard surfLayout [.bits (some "a") .uint 3 false, .bits (some "b") .uint 5 false, .plain "c" (.int .int) {} 0]
+#guard surfLayout [.bits (some "a") .uint 3 false false, .bits (some "b") .uint 5 false false, .plain "c" (.int .int) {} 0]
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf0", 3, 5)])
 #guard coreLayout "struct S { unsigned a : 3; unsigned b : 5; int c; }; struct S g;
   int main(void) { return 0; }" == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .int)], 4)
 -- a bit-field that would cross a unit starts the next; `: 0` ends the unit
-#guard surfLayout [.plain "x" (.int .char) {} 0, .bits (some "a") .uint 30 false, .bits none .int 0 false,
-    .bits (some "f") .bool 1 false, .bits none .uint 3 false, .bits (some "b") .int 31 false]
+#guard surfLayout [.plain "x" (.int .char) {} 0, .bits (some "a") .uint 30 false false, .bits none .int 0 false false,
+    .bits (some "f") .bool 1 false false, .bits none .uint 3 false false, .bits (some "b") .int 31 false false]
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4,
     [("a", ".bf0", 24, 30), ("f", ".bf0", 56, 1), ("b", ".bf0", 88, 31)])
 #guard coreLayout "struct S { char x; unsigned a : 30; int : 0; _Bool f : 1; unsigned : 3;
@@ -2600,8 +2602,8 @@ def surfLayout (ms : List LMem) :
   == some ([("x", .int .char), (".bf0", .array (.int .uchar) 15)], 4)
 -- a named bit-field of a union is at its first bit, in a member of the
 -- core type of its own (§6.7.2.1p16); the union is aligned as its type
-#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false, .plain "c" (.int .char) {} 0,
-    .bits none .int 0 false, .bits (some "b") .int 12 false]).map (fun p =>
+#guard (lpack Target.rv64.dataModel [] true {} [.bits (some "a") .uint 3 false false, .plain "c" (.int .char) {} 0,
+    .bits none .int 0 false false, .bits (some "b") .int 12 false false]).map (fun p =>
       (p.final.map fun m => (m.name, m.ty), p.align, p.bfs.map fun b => (b.name, b.run, b.bit, b.width)))
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4,
     [("a", ".bf0", 0, 3), ("b", ".bf1", 0, 12)])
@@ -2609,7 +2611,20 @@ def surfLayout (ms : List LMem) :
   int main(void) { return 0; }"
   == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char), (".bf1", .array (.int .uchar) 2)], 4)
 -- an unnamed bit-field of a union with a width is not of the fragment
-#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3 false]).isNone
+#guard (lpack Target.rv64.dataModel [] true {} [.bits none .uint 3 false false]).isNone
+-- where a volatile access takes whole units, the run has the padding of the last one, but no
+-- byte of another member, and ends at `: 0`; sizes and offsets stay
+#guard surfLayout [.bits (some "a") .uint 3 false true, .plain "c" (.int .int) {} 0]
+  == some ([(".bf0", .array (.int .uchar) 4), ("c", .int .int)], 4, [("a", ".bf0", 0, 3)])
+#guard surfLayout [.bits (some "a") .uint 3 false true, .plain "c" (.int .char) {} 0]
+  == some ([(".bf0", .array (.int .uchar) 1), ("c", .int .char)], 4, [("a", ".bf0", 0, 3)])
+#guard surfLayout [.bits (some "a") .uint 3 false true, .bits none .char 0 false true, .bits (some "b") .uint 8 false true]
+  == some ([(".bf0", .array (.int .uchar) 1), (".bf1", .array (.int .uchar) 3)], 4,
+    [("a", ".bf0", 0, 3), ("b", ".bf1", 0, 8)])
+#guard surfLayout [.bits (some "a") .uint 8 false true, .flex "d" (.int .char) {} 0]
+  == some ([(".bf0", .array (.int .uchar) 1)], 4, [("a", ".bf0", 0, 8)])
+#guard (coreLayout "struct S { volatile unsigned a : 3; int : 0; unsigned b : 9; short c; }; struct S g;
+  int main(void) { return 0; }") == some ([(".bf0", .array (.int .uchar) 4), (".bf1", .array (.int .uchar) 2), ("c", .int .short)], 4)
 -- structure types with bit-fields are of the fragment, and objects of
 -- them with static storage duration, whose ordinary members a program
 -- may use
@@ -2932,7 +2947,7 @@ def σB (scratch : Bool := true) (place : Bool := scratch) : PEnv where
     else if y == ".place" && place then some (.obj (.pointer {} .void) {} bm.2.2.2.2)
     else none
   tags := tagsB
-  bits := [((.struct, "B"), [⟨"a", ".bf0", 0, 3, .uint⟩, ⟨"b", ".bf0", 3, 4, .int⟩])]
+  bits := [((.struct, "B"), [⟨"a", ".bf0", 0, 3, .uint, 0⟩, ⟨"b", ".bf0", 3, 4, .int, 0⟩])]
 
 def g' : Ast.Expr := .ident "g"
 def pg' : Ast.Expr := .ident "pg"
@@ -3821,10 +3836,9 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "struct node { int v; struct node *next; };
   int main(void) { struct node a[2] = {{1, 0}, {5, 0}}; a[0].next = a; return (a[0].next + 1)->v; }" ==
   some ["main"]
--- still outside: a member of the incomplete type itself (§6.7.2.1p3), and
--- a `volatile` pointer
+-- still outside: a member of the incomplete type itself (§6.7.2.1p3)
 #guard lunitOf "struct s { int v; struct s inner; }; int main(void) { return 0; }" == none
-#guard lunitOf "struct s { int v; struct s *volatile p; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct s { int v; struct s *volatile p; }; int main(void) { return 0; }" == some ["main"]
 
 /-! ## `__counted_by` on pointer parameters (safecc's, not C's) -/
 
@@ -5673,12 +5687,83 @@ def volUnseq : List String := ["v + v", "v = v++", "v += v", "v + (v = 1)", "v *
   ((lunitOf src).isSome, surfTrace [("v", [5, 0, 0, 0]), ("w", [6, 0, 0, 0])] src)) == [
   (true, none), (true, some (5, [rdE 0 4 5, rdE 1 4 6])), (true, none), (true, some (5, [rdE 0 4 5, wrE 1 4 3]))]
 
--- outside the fragment: volatile pointers, floating objects, bit-fields and
--- parameters
+-- volatile pointers: read, stored, and initialized while the program runs, with one
+-- access each (§5.1.2.3p6, §6.7.3p7). The event has the address that the pointer has,
+-- which the test leaves out
+def volPtrs : List (String × Int × List (Bool × Nat)) := [
+  ("static int x = 5, y = 6; static int *volatile p = &x; int main(void) { int a = *p; p = &y; return a * 10 + *p; }",
+    56, [(false, 0), (true, 0), (false, 0)]),
+  ("struct s { int v; struct s *volatile n; }; static struct s a = {1}, b = {2}; int main(void) { a.n = &b; b.n = 0;
+    return a.n->v * 10 + (b.n == 0); }", 21, [(true, 0), (true, 1), (false, 0), (false, 1)]),
+  ("typedef int *ip; static int x = 7; int main(void) { volatile ip p = &x; return p ? *p : 0; }",
+    7, [(true, 0), (false, 0), (false, 0)]),
+  ("static int f(int a) { return a + 1; } static int (*volatile fp)(int) = f; int main(void) {
+    return fp(3) + (*fp)(4); }", 9, [(false, 0), (false, 0)]),
+  ("struct s { int a : 3, b : 4; }; static struct s g = {1, 5}; static struct s *volatile p = &g; int main(void) {
+    p->b = 6; p->b += 1; return p->b; }", 7, [(false, 0), (false, 0), (false, 0)]),
+  ("static int a[3] = {1, 2, 3}; static int *volatile p = a; int main(void) { p[1] = 9; return p[1] + *(p + 2); }",
+    12, [(false, 0), (false, 0), (false, 0)]),
+  ("static int x = 3; static int *volatile p = &x, *volatile q; int main(void) { q = p; return *q; }",
+    3, [(false, 0), (true, 1), (false, 1)]),
+  -- the value of an assignment is the one stored, which is not read back (§6.5.16p3)
+  ("static int x = 3; static int *volatile p; int main(void) { return *(p = &x); }", 3, [(true, 0)]),
+  -- a pointer to a volatile pointer, and a volatile pointer to a volatile object
+  ("static volatile int x = 3; static volatile int *volatile p = &x; int main(void) { volatile int *volatile *q = &p;
+    **q = 4; return *p; }", 4, [(false, 0), (true, 1), (false, 0), (false, 1)])]
+#guard volPtrs.all fun (src, r, tr) => (lunitOf src).isSome && [Target.rv64, .rv32].all fun t =>
+  ((coreTrace t src).map fun x => (x.1, x.2.map fun e => (e.1, e.2.1))) == some (r, tr)
+/-- As `volExprs`, over `int *volatile p`, the null pointer. -/
+def volPtrExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("p == 0", 1, [rdE 0 8 0]), ("!p", 1, [rdE 0 8 0]), ("(p = 0, 3)", 3, [wrE 0 8 0]),
+  ("(p = p) == 0", 1, [rdE 0 8 0, wrE 0 8 0]), ("p && x", 0, [rdE 0 8 0]), ("(int)sizeof *p", 4, []),
+  ("&p == &p", 1, [])]
+#guard volPtrExprs.all fun (e, r, tr) =>
+  let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
+  surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == some (r, tr) && coreTrace .rv64 src == some (r, tr)
+-- two accesses that no sequence point separates are undefined (§6.5p2)
+#guard ["p == p", "p == (p = 0)", "(p = 0) == (p = 0)"].all fun e =>
+  let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
+  (lunitOf src).isSome && surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == none
+
+-- volatile bit-fields, outside the fragment: one access is one of the unit of the
+-- declared type (§6.7.3p7, docs/planning/10-volatile.md), with its value as a number
+def volBits : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  -- an assignment loads the unit after the right operand and stores it; `++` loads it once
+  ("struct s { volatile unsigned a : 3, b : 7; }; static struct s g; int main(void) { g.a = 5; g.b++; return g.a; }",
+    5, [rdE 0 4 0, wrE 0 4 5, rdE 0 4 5, wrE 0 4 13, rdE 0 4 13]),
+  -- a volatile structure, of members that are not
+  ("struct s { unsigned a : 3, b : 7; }; static volatile struct s g; int main(void) { g.b = 2; return g.b; }",
+    2, [rdE 0 4 0, wrE 0 4 16, rdE 0 4 16]),
+  -- a bit-field that fills its unit is stored without a load
+  ("struct s { volatile unsigned a : 32; }; static struct s g; int main(void) { g.a = 7; return 0; }", 0, [wrE 0 4 7]),
+  -- the unit has the size of the declared type; a `_Bool` is accessed as an `unsigned char`. `c`
+  -- has the bits 4 to 12, and its unit the bits of `a` and `b` too: 5 + 8 + 256 * 16
+  ("struct s { volatile unsigned char a : 3; volatile _Bool b : 1; volatile unsigned short c : 9; };
+    static struct s g = {5, 1, 256}; int main(void) { return g.a + g.b + (g.c == 256); }", 7,
+    [rdE 0 1 13, rdE 0 1 13, rdE 0 2 4109]),
+  ("struct s { volatile unsigned long long a : 40; }; static struct s g = {9}; int main(void) { return g.a; }",
+    9, [rdE 0 8 9]),
+  -- another member in the unit: the widest narrower one without it, or the bytes
+  ("struct s { char c; volatile unsigned a : 8, b : 16; }; static struct s g = {1, 2, 3}; int main(void) {
+    return g.a * 10 + g.b; }", 23, [rdE 0 1 2, rdE 1 2 3]),
+  ("struct s { char c; volatile unsigned a : 20; }; static struct s g = {1, 2}; int main(void) { return g.a; }",
+    2, [rdE 0 1 2, rdE 1 1 0, rdE 2 1 0]),
+  -- `: 0` ends the unit, and so does a flexible array member (§3.14p3, §6.7.2.1p18)
+  ("struct s { volatile unsigned a : 8; char : 0; volatile unsigned b : 8; }; static struct s g = {4, 5}; int main(void) {
+    g.a = 6; return g.b; }", 5, [wrE 0 1 6, rdE 1 1 5]),
+  -- the bits and the padding of an automatic object that is not initialized are zeros
+  ("struct s { volatile unsigned a : 3; }; int main(void) { struct s x; x.a = 1; return x.a; }", 1,
+    [rdE 0 4 0, wrE 0 4 1, rdE 0 4 1])]
+#guard volBits.all fun (src, r, tr) => coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+
+-- outside the fragment: `op=`, `++` and `--` on volatile pointers, volatile floating
+-- objects, bit-fields and parameters
 def volOut : List String := [
-  "int x; int main(void) { int *volatile p = &x; return *p; }",
-  "int x; int *volatile p; int main(void) { return 0; }",
-  "typedef int *ip; volatile ip p; int main(void) { return p == 0; }",
+  "int x[2]; int *volatile p = x; int main(void) { p += 1; return *p; }",
+  "int x[2]; int *volatile p = x; int main(void) { p++; return *p; }",
+  "int x[2]; int *volatile p = x + 1; int main(void) { return *--p; }",
+  "int f(int *volatile p) { return *p; } int x; int main(void) { return f(&x); }",
+  "int x; int main(void) { int *volatile p[1] = {&x}; return *p[0]; }",
   "volatile double d; int main(void) { return d; }",
   "volatile double d; int main(void) { d = 1; return 0; }",
   "volatile float a[2]; int main(void) { a[1] += 1; return 0; }",
@@ -5687,19 +5772,6 @@ def volOut : List String := [
   "struct s { volatile int b : 3; }; int main(void) { return 0; }",
   "struct s { int b : 3; int c; }; volatile struct s a; int main(void) { return a.b; }",
   "int f(volatile int x) { return x; } int main(void) { return f(1); }",
-  -- whole structures with a volatile object in them (§6.5.16.1p2)
-  "struct s { volatile int x; }; struct s a, b; int main(void) { a = b; return 0; }",
-  "struct s { int x; }; volatile struct s a; struct s b; int main(void) { b = a; return 0; }",
-  "struct s { int x; }; volatile struct s a; struct s b; int main(void) { a = b; return 0; }",
-  "struct t { int y; struct s { volatile int x; } s; }; struct t a, b; int main(void) { a = b; return 0; }",
-  "struct s { volatile int x[2]; }; struct s a, b; int main(void) { a = b; return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { struct s b = a; return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { struct s b[1] = {a}; return 0; }",
-  "struct s { volatile int x; }; struct s a; void f(struct s b) { } int main(void) { f(a); return 0; }",
-  "struct s { volatile int x; }; struct s a; struct s f(void) { return a; } int main(void) { return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { a; return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { (a, 1); return 0; }",
-  "struct s { volatile int x; }; struct s a, b; int main(void) { (1 ? a : b); return 0; }",
   -- a volatile aggregate that is initialized while the program runs
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
   "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
@@ -5709,6 +5781,23 @@ def volOut : List String := [
   -- the value of `b++` for a `_Bool`
   "volatile _Bool b; int main(void) { b++; return 0; }"]
 #guard volOut.all fun src => lunitOf src == none && elabOk src
+-- structures and unions as wholes with a volatile object in them, or volatile themselves
+-- (§6.5.16.1p2): their bytes are read and stored, which is no access to a volatile
+-- object (§6.7.3p7, implementation-defined), so the trace has only the members' accesses
+def volWhole : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("struct s { volatile int x; int y; }; static struct s g = {1, 2}; static struct s f(struct s p) { p.y += 5;
+    return p; } int main(void) { struct s a, b; a = g; b = f(a); struct s c = b, d[2] = {c, a};
+    b = 1 ? c : a; (a, 1); a; return b.y * 10 + d[0].y + d[1].y; }", 79, []),
+  ("struct s { int x, y; }; static volatile struct s v; static struct s g = {3, 4}; int main(void)
+    { struct s t; v = g; t = v; return t.y * 10 + v.x; }", 43, [rdE 0 4 3]),
+  ("struct t { int y; struct s { volatile int x[2]; } s; }; static struct t a, b; int main(void)
+    { a.s.x[1] = 6; b = a; return b.s.x[1]; }", 6, [wrE 0 4 6, rdE 1 4 6])]
+#guard volWhole.all fun (src, r, tr) => (lunitOf src).isSome &&
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+-- a volatile member of a value that is no lvalue (§6.5.2.3p3): that of a call is read from
+-- the object that keeps it (§6.2.4p8); that of an assignment is outside
+#guard inRun "struct s { volatile int x; }; static struct s f(void) { struct s r; r.x = 4; return r; } int main(void) { return f().x; }" 4
+#guard outRun "struct s { volatile int x; }; static struct s a = {4}, b; int main(void) { return (b = a).x; }" 4
 -- but the declarations alone, with no access, and the other members are
 -- of the fragment
 def volIn : List String := [
@@ -5829,19 +5918,20 @@ def callBoth (src : String) : Bool × Option Int := ((lunitOf (callDs ++ src)).i
 -- a variable of the name of the tag (§6.2.3p1)
 #guard callBoth "static int g(struct in in) { struct in small = in; return ci().h + in.k + small.h; } int main(void) { struct in in = { 4, 5 }; return g(in); }"
   == (true, some 10)
--- outside: a function called through a pointer, another meaning of the
--- function's name or of its type's in the function, a member of array type,
+-- through a pointer to a function, also in the place of the function, and an element of an
+-- array member that is read
+#guard callBoth "int main(void) { T (*f)(int) = mk; return f(3).x; }" == (true, some 3)
+#guard callBoth "int main(void) { T (*mk)(int) = 0; return mk ? mk(3).x : 1; }" == (true, some 1)
+#guard callBoth "int main(void) { return mk(3).a[1]; }" == (true, some 6)
+#guard callBoth "int main(void) { return un(3).b[0]; }" == (true, some 3)
+-- outside: another meaning of the name of the function's type where the call is,
 -- a `const` or `volatile` member
 def callOut : List (String × Int) := [
-  ("int main(void) { T (*f)(int) = mk; return f(3).x; }", 3),
-  ("int main(void) { T (*mk)(int) = 0; return mk ? mk(3).x : 1; }", 1),
   ("int main(void) { struct in { int a; } b = { 2 }; return ci().h + b.a; }", 3),
   ("int main(void) { int T = 2; return mk(3).x + T; }", 5),
   ("int main(void) { enum in { A } in = A; return ci().h + in; }", 1),
   ("int main(void) { struct in; { int in = 1; return ci().h + in; } }", 2),
   ("int f(int T) { return mk(3).x + T; } int main(void) { return f(4); }", 7),
-  ("int main(void) { return mk(3).a[1]; }", 6),
-  ("int main(void) { return un(3).b[0]; }", 3),
   ("int main(void) { return fx().id; }", 8),
   -- `sizeof` of a member of a value of an integer type, which `bfExpr` takes
   -- for a bit-field
@@ -6178,6 +6268,34 @@ def keptOf (src : String) : List Nat :=
       | _ => false).length
     | .decl .. => none
   | .error _ => []
+
+-- elements of the arrays in the value of a call (§6.5.2.2p5, §6.2.4p8), and members of the
+-- value of a call through a pointer: an object, an element, a member (§6.5.2.2p1)
+def valUnit (s : String) : String :=
+  "struct in { short h; int b[2]; }; struct s { int x; struct in i[2]; int a[3], m[2][2]; }; typedef struct s (*mf)(int); struct o { mf f; }; struct q { int f; int a[3]; }; static struct s mk(int n) { struct s r = {n, {{2,{3,4}}}, {n,5,6}, {{1,2},{3,4}}}; return r; } static int g(const int *p) { return p[1]; } int main(void) { struct o o = { mk }; mf t[2] = { mk, mk }; int i = 1; (void)o; (void)t; " ++ s ++ " }"
+#guard inRun (valUnit "return mk(4).a[i] + *mk(7).a;") 12
+#guard inRun (valUnit "return mk(4).m[1][1] * 100 + *mk(4).m[1] * 10 + **mk(4).m;") 431
+#guard inRun (valUnit "return mk(4).i[1].b[0] * 10 + mk(4).i[0].b[i];") 4
+#guard inRun (valUnit "struct in v = mk(4).i[0]; return v.b[1];") 4
+#guard inRun (valUnit "return sizeof mk(4).a / sizeof mk(4).a[0];") 3
+#guard inRun (valUnit "return t[1](5).a[0] + o.f(3).a[1] + (&o)->f(2).x;") 12
+#guard inRun (valUnit "return (*t)(5).a[0] + (**t)(6).x;") 11
+-- the scopes of the names (§6.2.1p4)
+#guard inRun (valUnit "{ enum { mk = 2 }; return t[0](4).a[1] + mk; }") 7
+#guard inRun (valUnit "{ mf mk = t[0]; return mk(9).a[0]; }") 9
+-- the object of the value is there until the full expression ends, and to modify it
+-- is undefined (§6.2.4p8): outside the fragment, where the array is not only read; so
+-- are the values that no call gives, and a type whose tag is declared again
+#guard outRun (valUnit "return *&mk(4).a[1];") 5
+#guard outRun (valUnit "return mk(4).a[1]++;") 5
+#guard outRun (valUnit "return (mk(4).a[1] += 2);") 7
+#guard outRun (valUnit "mk(4).a[1] = 3; return i;") 1
+#guard outRun (valUnit "int *p = mk(4).a; return p != 0;") 1
+#guard outRun (valUnit "return g(mk(4).a);") 5
+#guard outRun (valUnit "return g(mk(4).m[1]);") 4
+#guard outRun (valUnit "int *p = mk(4).i[0].b; return p != 0;") 1
+#guard outRun (valUnit "struct s u, v; v.a[1] = 8; return (u = v).a[1];") 8
+#guard outRun (valUnit "{ struct s { int a; } z = {1}; return mk(4).a[1] + z.a; }") 6
 
 -- access to a flexible array member (§6.7.2.1p18): an array of unknown size
 -- (`flexTy`), whose elements are as many as fit in the object that is accessed

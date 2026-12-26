@@ -1336,6 +1336,45 @@ theorem elabStoreV_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
     exact vasgn_conv hs.sane hx
   · simp only [linitV, hq]
 
+/-- `elabStoreV_ok` for a volatile object of pointer type, as `linitVP` says. -/
+theorem elabStoreVP_ok {K : Nat} (hs : PSane dm) (hc : ctx.dm = dm)
+    (ihE : ElabBelow dm σ ctx env K) {q : Quals} {u : CType} {e : Ast.Expr} {lv : Expr} {p : Pointer}
+    {s1 s2 s3 s4 : Elab.St} {v0 v : EV} {val : Expr}
+    (ha : PAgrees dm σ s1 ctx env) (hok : linitOk dm σ (.pointer q u) e = true)
+    (hot : objTy σ.tags (.pointer q u) = true)
+    (hl : QL dm ctx env lv fun m => .ok (.ptr p, m, {}))
+    {n : Nat} (hn : n < K) (h1 : elabExpr n e s1 = .ok (v0, s2)) (h2 : rval v0 s2 = .ok (v, s3))
+    (h3 : convertTo (.pointer q u) { v with src := some e } "initialization" s3 = .ok (val, s4)) :
+    PKeeps s1 s4 ∧ EffP dm ctx env (.vstore (.pointer q u) lv val) fun m => linitVP dm σ m (.pointer q u) p e := by
+  unfold linitOk at hok
+  rcases hq : qty dm σ e with _ | cl <;> simp only [hq] at hok
+  · cases hok
+  have ev := ihE e n hn ha hq h1
+  have nv := ev.rval_nv hs hc ha hq h2
+  obtain ⟨k2, l2, f2, t2, ev2⟩ := ev.rval hs hc ha hq h2
+  have hmap : (some cl).map Cl.vt = some cl.vt := rfl
+  rcases hvt : cl.vt with _ | ka | _ | ⟨r', b⟩ | _ | _ | _ <;> simp only [hvt] at hok <;> (try cases hok) <;>
+    rw [convertTo_src (by rw [t2, hvt]; rfl)] at h3
+  · -- a null pointer constant (§6.3.2.3p3)
+    rw [hvt] at t2 ev2 hmap
+    obtain ⟨rfl, ev3⟩ := QR.nullConvert hs hc (ha.keep k2) t2 l2 f2 (NVOk.int nv t2) ev2 h3
+    refine ⟨k2, exprP_of ((QR.vstoreP (σ := σ) hc hl (ev3.sameMap Same.settled)).mono
+      (r' := qstore dm σ (.pointer q u) false (fun m => .ok (.ptr p, m, {}))
+        (settled (ptrConvRun dm (σ.fpAt dm e) (.pointer q u) (some cl) fun m => qval dm σ m e))
+        (vasgnP dm σ (.pointer q u)))
+      fun m _ x m' fp hx => ⟨fp, ?_⟩) |>.congr fun m => ?_⟩
+    · rw [ptrConvRun_nullc _ hmap] at hx
+      have hv : ∀ m2 p2 v2, vasgnP dm σ (.pointer q u) m2 p2 (.ptr v2.toPtr) =
+          vasgnP dm σ (.pointer q u) m2 p2 v2 := fun _ _ _ => by simp only [vasgnP, pstore, SV.toPtr_ptr]
+      simpa [qstore_qmap, hv] using hx
+    · simp only [linitVP, hq]
+  · -- a pointer, converted as if by assignment (§6.5.16.1p1)
+    rw [hvt] at t2 ev2
+    obtain ⟨rfl, ev3⟩ := QR.ptrConvert hc hq (ha.keep k2) nv hvt t2 ev2 hok
+      (fun h => nv_voidNull hs.sane ha.ice h1 h2 nv (by simpa using h)) (objTy_ptee' hot) h3
+    refine ⟨k2, (exprP_of (QR.vstoreP (σ := σ) hc hl (ev3.same Same.settled))).congr fun m => ?_⟩
+    simp only [linitVP, hq]
+
 /-- The core statement `cs`, which has no label, does to the object `x`
 of type `t` at `p` what reaching its declaration with the initializer
 `i` does, as `linitD` says. -/
@@ -1351,6 +1390,7 @@ theorem InitP.selD {cs : Stmt} {x : String} {t : CType} {p : Pointer} {i : Ast.I
     (h : RunP dm ctx env cs fun m => if σ.volId x then
       match t, i with
       | .int k, .expr e => linitV dm σ m k p e
+      | .pointer q u, .expr e => linitVP dm σ m (.pointer q u) p e
       | _, _ => .ok m
     else linitI dm σ m t p i) :
     InitP dm σ ctx env (litSel x cs .skip) x t p i := by
@@ -3256,7 +3296,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   · rw [hsl] at hls; cases hls
   rw [hsl] at hls
   simp only [Bool.and_eq_true] at hls
-  obtain ⟨⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩, -⟩ := hls
+  obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
   -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
   have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
     by_cases ht : ∀ e, t ≠ .array e 0
@@ -3434,7 +3474,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       subst he
       have hio' : linitOk dm (σ.bind x (.obj (.array e' 0) c default))
           (ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e))) e = true := by
-        simp only [linitDOk, linitIOk, Bool.and_eq_true] at hio; exact hio.1.1
+        simp only [linitDOk, linitIOk, Bool.and_eq_true] at hio; exact hio.1
       have : ∃ N, ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e)) = .array e' N := by
         simp only [ldim]
         split
@@ -3446,13 +3486,14 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       split at hio' <;> simp_all
     rw [hT] at hot hio ⊢
     obtain ⟨hio', hvi⟩ : linitOk dm (σ.bind x (.obj t c default)) t e = true ∧
-        (c.volatile = true → ∃ k, t = .int k) := by
+        (c.volatile = true → VolInit t) := by
       simp only [linitDOk, linitIOk, volId_bind, Bool.and_eq_true] at hio
-      refine ⟨hio.1.1, fun hv => ?_⟩
+      refine ⟨hio.1, fun hv => ?_⟩
       have := hio.2
       simp only [hv, Bool.not_true, Bool.false_or] at this
       split at this
-      · exact ⟨_, rfl⟩
+      · exact .inl ⟨_, rfl⟩
+      · exact .inr ⟨_, _, rfl⟩
       · cases this
     obtain ⟨core, hcu, hcg, nf, v0, s5, v, s6, val, s7, h5, h6, h7, rfl, s8, hs8, rfl⟩ :=
       elabDecl_init hs.sane ha hd (linitOk_cases hio') hvi hl h
@@ -3460,12 +3501,17 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
     have hio'' : linitOk dm (σ.bind x (.obj t c p)) t e = true := by
       rw [linitOk_bind]; exact hio'
     by_cases hv : c.volatile = true
-    · obtain ⟨k, rfl⟩ := hvi hv
-      obtain ⟨k', hE⟩ := elabStoreV_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' (QL.var hp)
-        (Nat.lt_succ_self nf) h5 h6 h7
-      refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
-      simp only [hv, initStore]
-      exact hE.runP.congr fun _ => by simp [hv]
+    · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ := hvi hv
+      · obtain ⟨k', hE⟩ := elabStoreV_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' (QL.var hp)
+          (Nat.lt_succ_self nf) h5 h6 h7
+        refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
+        simp only [hv, initStore]
+        exact hE.runP.congr fun _ => by simp [hv]
+      · obtain ⟨k', hE⟩ := elabStoreVP_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
+          (Nat.lt_succ_self nf) h5 h6 h7
+        refine ⟨hs8 ▸ k'.sel, InitP.selD (fun _ => rfl) ?_⟩
+        simp only [hv, initStore]
+        exact hE.runP.congr fun _ => by simp [hv]
     simp only [Bool.not_eq_true] at hv
     obtain ⟨k, hE⟩ := elabStore_ok hs hc (elabBelow hs hc (nf + 1)) ha hio'' hot (QL.var hp)
       (Nat.lt_succ_self nf) h5 h6 h7
@@ -4762,10 +4808,10 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
               fin _ _ _ (finF hcq _ ?_)⟩
             all_goals first
               | rfl
-              | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
+              | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
               | simp [hd5, ht5]
         · cases u <;>
           simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
@@ -4787,13 +4833,13 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
               fin _ _ _ (finT hcq _ ?_)⟩
             all_goals first
               | rfl
-              | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
+              | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
               | simp [hd5, ht5]
-      | bits y' k w cq =>
-        obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
+      | bits y' k w cq n =>
+        obtain ⟨specs, dd, we, wi, we', e, hb', hwe, hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         obtain ⟨rfl, rfl⟩ := hbM.unique (.inr hb')
@@ -4816,6 +4862,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           obtain ⟨hs8, rfl⟩ := hdi
           rw [hs8] at h7
           simp only at h7
+          simp only [hwe] at h7
           obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
           obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
           rw [hs9] at h7
@@ -4862,8 +4909,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
              · first | rfl | (simp; done)
              · first | rfl | (simp; done)
              · first
-               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
-               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -4886,6 +4933,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨hs8, rfl⟩ := hdi
         rw [hs8] at h7
         simp only at h7
+        simp only [hwe] at h7
         obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
         obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
         rw [hs9] at h7
@@ -4907,10 +4955,45 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           · have := (hy x rfl).1; simp; omega
         simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
         simp only [lpack, Bool.false_eq_true, ↓reduceIte] at hq1
+        -- a bit-field of width 0 that ends the run (`n`): the run has bytes or not
+        by_cases hn : wv.toNat = 0 ∧ n = true
+        · obtain ⟨hw0, rfl⟩ := hn
+          rcases y' with _ | x
+          rotate_left
+          · have := (hy _ rfl).1; omega
+          rcases hst : q.start with _ | st <;>
+          simp only [hst, hw0, Option.isNone_none, Option.isNone_some, Option.getD_none, Option.getD_some,
+            beq_self_eq_true, ↓reduceIte, Bool.false_eq_true] at h7 hq1 <;>
+          split at h7 <;> rename_i hlen <;> simp only [hlen, ↓reduceIte] at hq1 <;>
+          · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+               Option.some.injEq, StateT.bind, bind, Except.bind, modify, modifyGet,
+               MonadStateOf.modifyGet, StateT.modifyGet, List.cons_append, List.nil_append] at h7 hq1
+            obtain ⟨rfl, hs7⟩ := h7
+            subst hq1
+            subst hs7
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
+            obtain ⟨rfl, rfl⟩ := h6
+            obtain ⟨rfl, rfl⟩ := hf
+            refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
+            · first | rfl | (simp; done)
+            · first | rfl | (simp; done)
+            · first
+              | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+              | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
+                  intro z hz
+                  rcases List.mem_cons.1 hz with rfl | hz
+                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
+                  · obtain rfl := List.mem_singleton.1 hz
+                    exact .inl (.inl (isRunMember_bf _))))
+        have hn0 : wv.toNat = 0 → n = false := fun h => by
+          cases n with
+          | false => rfl
+          | true => exact absurd ⟨h, rfl⟩ hn
         cases cq <;>
         by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * dm.sizeOf k) =
             ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * dm.sizeOf k) <;>
         by_cases hw0 : wv.toNat = 0 <;>
+        (first | cases hn0 hw0 | skip) <;>
         rcases hst : q.start with _ | st <;>
         rcases y' with _ | x <;>
         (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
@@ -4934,8 +5017,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
            · first | rfl | (simp; done)
            · first | rfl | (simp; done)
            · first
-             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
-             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -5023,10 +5106,10 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
                 exact .inl (.inr (startsWith_dot _))))
           all_goals first
             | rfl
-            | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
+            | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
             | (simp; done)
     obtain ⟨σk, pms, q, L, hpf, hq, hb, hFL, hTL, hXL, hNL, F1, F2, F4, OQ⟩ := this
     rw [hl] at hpf
@@ -5044,7 +5127,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
       · exfalso
         rcases hst : p.start with _ | st <;> simp only [hst, h, ↓reduceIte] at he
         · exact absurd he err_bind_ok
-        · split at he <;> exact absurd he err_bind_ok
+        · repeat' split at he
+          all_goals exact absurd he err_bind_ok
     have hdef : TypeEnv.define sL.dm sL.tenv
         ⟨(if u then .union else .struct), c, p.final, p.align⟩ = some E := by
       rw [hdL, htL]; exact hE
@@ -5111,21 +5195,28 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         simp only [hqc', and_false, ↓reduceIte]
         rw [F2 q (List.mem_cons_of_mem _ hq) k f, hcq0]
       · rw [hmq, F4 q hq k f, hq0]
+    have hfx : p.flex = none := by
+      rw [lpack_noFlex dm _ _ {} ms p (fun m hm => LMem.isFlex_of_inBlock (lfields_inBlock hl m hm)) hp]
     rcases hst : p.start with _ | st
     simp only [hst, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
     rw [show p.ms = p.final by simp [LPack.final, hst], hdef] at he
     rotate_left
-    by_cases hl : (p.bitpos + 7) / 8 - st > 0
-    simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+    have hfin : p.final = if runLen p.bfs s!".bf{p.runs}" st p.bitpos none > 0 then
+        p.ms ++ [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) (runLen p.bfs s!".bf{p.runs}" st p.bitpos none) } : Member)]
+        else p.ms := by
+      simp only [LPack.final, hst, hfx, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+    simp only [hst, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at he
+    by_cases hl : runLen p.bfs s!".bf{p.runs}" st p.bitpos none > 0
+    simp only [hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
-    rw [show p.ms ++
-        [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) } : Member)] =
-        p.final by simp [LPack.final, hst, hl], hdef] at he
+    rw [if_pos hl] at hfin
+    rw [← hfin, hdef] at he
     rotate_left
-    simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+    simp only [hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
-    rw [show p.ms = p.final by simp [LPack.final, hst, hl], hdef] at he
+    rw [if_neg hl] at hfin
+    rw [← hfin, hdef] at he
     all_goals
       simp only [set, StateT.set, MonadStateOf.set, StateT.bind, pure, Except.pure,
         bind, Except.bind] at he

@@ -36,7 +36,7 @@ theorem trailOk_some {a : Ast.Expr} (h : trailOk dm σ (qty dm σ a) = true) :
   · simp [trailOk] at h
   have ht : trailTy dm (some cl) = argPromote dm cl.vt := rfl
   simp only [trailOk, ht, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨h1, h2⟩, -⟩, h4⟩ := h
+  obtain ⟨⟨h1, h2⟩, h4⟩ := h
   refine ⟨cl, rfl, ht, h1, h2, h4, ?_⟩
   unfold linitOk
   rw [hq]

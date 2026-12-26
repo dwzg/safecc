@@ -115,7 +115,8 @@ def isIdent : Ast.DirectDecl → Bool
   | _ => false
 
 /-- The array declarator of a parameter without the keyword `static` and
-the qualifiers `const` and `restrict` (`pquOk`)
+the qualifiers `const` and `restrict` (not `volatile`: the fragment has no
+volatile parameters)
 where they may stand: in the array declarator of the identifier itself,
 the outermost array type derivation, `static` with a size
 (§6.7.6.2p1, §6.7.6.3p7). The qualifiers are those of the pointer the
