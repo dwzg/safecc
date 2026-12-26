@@ -24,6 +24,7 @@ worked on in turn; its state is kept here.
 | 16 | **A theorem for sources whose `main` does not return** (a control loop): the process never fails, never terminates, and its accesses to devices are those of the source up to each turn. First version: `main` without parameters, a `while` or `for` in its body. Left for later: `main` with `argc` and `argv`, `do`, a loop in a function that `main` calls, and on RV32 programs with 64-bit integers, since the simulation of the lowering starts from a result. | in work |
 | 17 | **Devices in the surface semantics** (docs/planning/10-volatile.md, step 7). Until then no program of the fragment accesses a device. Next after item 16. | designed |
 | 18 | **The check for null at a call, in the back end.** It stands before the arguments now, and by §6.5.2.2p10 these come first. With it `t[i++]()` and a stored pointer passed for a parameter would come into the safe profile (docs/planning/07-safe-profile.md). | open |
+| 19 | **The objects of the implementation, automatic instead of static** (§5.2.3). `.scratch` and `.place` hold a value while a bit-field is assigned. A handler for a signal or an interrupt that assigns to a bit-field itself would change them, and the interrupted assignment would store a wrong value. No program that safecc builds can have a handler yet (no `signal`, no assembly, no foreign objects). To be done before one can. | open |
 
 ## Item 1: the plan for functions and the program
 
