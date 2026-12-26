@@ -5829,19 +5829,20 @@ def callBoth (src : String) : Bool × Option Int := ((lunitOf (callDs ++ src)).i
 -- a variable of the name of the tag (§6.2.3p1)
 #guard callBoth "static int g(struct in in) { struct in small = in; return ci().h + in.k + small.h; } int main(void) { struct in in = { 4, 5 }; return g(in); }"
   == (true, some 10)
--- outside: a function called through a pointer, another meaning of the
--- function's name or of its type's in the function, a member of array type,
+-- through a pointer to a function, also in the place of the function, and an element of an
+-- array member that is read
+#guard callBoth "int main(void) { T (*f)(int) = mk; return f(3).x; }" == (true, some 3)
+#guard callBoth "int main(void) { T (*mk)(int) = 0; return mk ? mk(3).x : 1; }" == (true, some 1)
+#guard callBoth "int main(void) { return mk(3).a[1]; }" == (true, some 6)
+#guard callBoth "int main(void) { return un(3).b[0]; }" == (true, some 3)
+-- outside: another meaning of the name of the function's type where the call is,
 -- a `const` or `volatile` member
 def callOut : List (String × Int) := [
-  ("int main(void) { T (*f)(int) = mk; return f(3).x; }", 3),
-  ("int main(void) { T (*mk)(int) = 0; return mk ? mk(3).x : 1; }", 1),
   ("int main(void) { struct in { int a; } b = { 2 }; return ci().h + b.a; }", 3),
   ("int main(void) { int T = 2; return mk(3).x + T; }", 5),
   ("int main(void) { enum in { A } in = A; return ci().h + in; }", 1),
   ("int main(void) { struct in; { int in = 1; return ci().h + in; } }", 2),
   ("int f(int T) { return mk(3).x + T; } int main(void) { return f(4); }", 7),
-  ("int main(void) { return mk(3).a[1]; }", 6),
-  ("int main(void) { return un(3).b[0]; }", 3),
   ("int main(void) { return fx().id; }", 8),
   -- `sizeof` of a member of a value of an integer type, which `bfExpr` takes
   -- for a bit-field
@@ -6178,6 +6179,34 @@ def keptOf (src : String) : List Nat :=
       | _ => false).length
     | .decl .. => none
   | .error _ => []
+
+-- elements of the arrays in the value of a call (§6.5.2.2p5, §6.2.4p8), and members of the
+-- value of a call through a pointer: an object, an element, a member (§6.5.2.2p1)
+def valUnit (s : String) : String :=
+  "struct in { short h; int b[2]; }; struct s { int x; struct in i[2]; int a[3], m[2][2]; }; typedef struct s (*mf)(int); struct o { mf f; }; struct q { int f; int a[3]; }; static struct s mk(int n) { struct s r = {n, {{2,{3,4}}}, {n,5,6}, {{1,2},{3,4}}}; return r; } static int g(const int *p) { return p[1]; } int main(void) { struct o o = { mk }; mf t[2] = { mk, mk }; int i = 1; (void)o; (void)t; " ++ s ++ " }"
+#guard inRun (valUnit "return mk(4).a[i] + *mk(7).a;") 12
+#guard inRun (valUnit "return mk(4).m[1][1] * 100 + *mk(4).m[1] * 10 + **mk(4).m;") 431
+#guard inRun (valUnit "return mk(4).i[1].b[0] * 10 + mk(4).i[0].b[i];") 4
+#guard inRun (valUnit "struct in v = mk(4).i[0]; return v.b[1];") 4
+#guard inRun (valUnit "return sizeof mk(4).a / sizeof mk(4).a[0];") 3
+#guard inRun (valUnit "return t[1](5).a[0] + o.f(3).a[1] + (&o)->f(2).x;") 12
+#guard inRun (valUnit "return (*t)(5).a[0] + (**t)(6).x;") 11
+-- the scopes of the names (§6.2.1p4)
+#guard inRun (valUnit "{ enum { mk = 2 }; return t[0](4).a[1] + mk; }") 7
+#guard inRun (valUnit "{ mf mk = t[0]; return mk(9).a[0]; }") 9
+-- the object of the value is there until the full expression ends, and to modify it
+-- is undefined (§6.2.4p8): outside the fragment, where the array is not only read; so
+-- are the values that no call gives, and a type whose tag is declared again
+#guard outRun (valUnit "return *&mk(4).a[1];") 5
+#guard outRun (valUnit "return mk(4).a[1]++;") 5
+#guard outRun (valUnit "return (mk(4).a[1] += 2);") 7
+#guard outRun (valUnit "mk(4).a[1] = 3; return i;") 1
+#guard outRun (valUnit "int *p = mk(4).a; return p != 0;") 1
+#guard outRun (valUnit "return g(mk(4).a);") 5
+#guard outRun (valUnit "return g(mk(4).m[1]);") 4
+#guard outRun (valUnit "int *p = mk(4).i[0].b; return p != 0;") 1
+#guard outRun (valUnit "struct s u, v; v.a[1] = 8; return (u = v).a[1];") 8
+#guard outRun (valUnit "{ struct s { int a; } z = {1}; return mk(4).a[1] + z.a; }") 6
 
 -- access to a flexible array member (§6.7.2.1p18): an array of unknown size
 -- (`flexTy`), whose elements are as many as fit in the object that is accessed

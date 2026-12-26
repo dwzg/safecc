@@ -351,7 +351,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      The surface semantics gives these members a meaning
      (`Sem.rvMem`, `Sem.rvBit`), but not an array member: it would need the
      lifetime of the temporary object (§6.2.4p8), which ends with the full
-     expression. Nor has it one for the value of an assignment to an lvalue
+     expression. An element of such a member that is only read needs less:
+     for the value of a call `Ast.nameUnit` writes `f(x).a[i]` as
+     `(*(t = f(x), &t)).a[i]` (`Ast.derefKept`, `keptDims`). It is left
+     to the elaborator where the element is modified, its address is taken or
+     the array is used as a pointer; and so are `(t = u).a[i]` and
+     `(c ? t : u).a[i]`, which need a copy whose type the rewriting does not
+     know. The type of the object for the value of a call comes from the
+     declarations in scope (`Ast.Rets`): of a function, or of an object,
+     member or element that points to one. Nor has the semantics a meaning
+     for a member of the value of an assignment to an lvalue
      such as `*p`, whose member the elaborator reads from an object of its own.
    - *Compound literals* (§6.5.2.5). Outside a function the literal is
      an object of the program with a constant initializer: `Ast.statUnit`

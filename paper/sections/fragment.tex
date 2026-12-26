@@ -25,7 +25,8 @@ Expressions & Integer and pointer arithmetic, comparisons, \lean{&},
   \lean{void}; null pointer constants; \lean{void *} and its implicit
   conversions; \lean{sizeof} and \lean{_Alignof}; members of the
   result of an assignment, \lean{?:} or a comma, and scalar and
-  structure members of the value of a call, \lean{f(x).y}; compound
+  structure members of the value of a call, \lean{f(x).y}, also through a
+  pointer to a function, and elements read from its arrays; compound
   literals in functions; \lean{__func__}; bit-fields of any type and width, also with
   side effects in the expression that designates the structure, assigned integers
   or floating values; integer constant
@@ -107,7 +108,8 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   of 64-bit integers for the compiler with run-time checks. That of the
   compiler without them is proved (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects;
-  members of the value of a call through a pointer; volatile bit-fields;
+  arrays in the values of assignments and conditional expressions;
+  volatile bit-fields;
   functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
   \cref{sec:elaborator} do not hold; pointers to flexible array members;
