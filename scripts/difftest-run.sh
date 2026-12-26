@@ -381,8 +381,8 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
     fi
-    # a check that --profile calls sure fires only where the surface semantics
-    # gives no value either (Safe.driver_compileSafe_src); some of the programs
+    # a check that --profile calls sure fires only where main does not return
+    # in the surface semantics either (Safe.driver_compileSafe_src); some of the programs
     # are outside its fragment (status 1)
     case "$f" in
       tests/Run/safe/trap/*)

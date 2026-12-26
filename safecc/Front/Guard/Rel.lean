@@ -14,9 +14,11 @@ in a mode (`Mode`) that says what the place where they stand needs; `relE`
 decides it (`relE_sound`), and `safecc.Front.Guard.Sim` proves what it means for the
 runs of the two programs.
 
-With `loose = true`, a check may end the program in a run that has a
-meaning without the check. With `loose = false`, every check is one that
-can only fire where the program without it has no meaning.
+With `loose = true`, a check may end the program in a run in which `main` returns
+without the check. With `loose = false`, every check is one that can only fire where the
+program without it does not return: it has no meaning, or it runs forever before it
+comes to the operation that has none, as `*p = f()` for a null `p` and an `f` that does
+not return, since the check stands before the other operand.
 -/
 
 namespace safecc.Front.Guard

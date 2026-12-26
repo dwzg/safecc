@@ -133,7 +133,7 @@ This is false, for four reasons:
 the surface semantics, then the process does not fail and does not run forever,
 and it either exits with $v$ and the program's accesses to devices, or a check has
 ended it with status 134. If every inserted check is one that can only fire where
-the surface semantics has no meaning, the second case does not occur.
+\lean{main} does not return in the surface semantics, the second case does not occur.
 \lean{Safe.driver_compileBounded_src} is the same for \lean{--bounded}.
 
 Nothing is proved about the elaborator that inserts the checks. Instead, the
@@ -175,7 +175,10 @@ run of \lean{main}, because it is undefined or runs forever, nothing ties
 the executable's behaviour to the source. In particular, it is not
 proved that an exit with status 134 comes from a run on which the
 surface semantics finds an operator undefined, nor that every exit of
-the process is one the source allows. (Where the comparison finds every check
+the process is one the source allows. The first is even false: a check stands before
+the other operand, so in \lean{*p = f()} with a null \lean{p} it ends the program also if
+\lean{f} never returns, where the source runs forever and never reaches the undefined
+assignment. (Where the comparison finds every check
 harmless, a run that a check stops shows that the source has no returning run
 with another status.) The index checks are inserted by
 the elaborator in a shape that \lean{check} recognizes, so the check does

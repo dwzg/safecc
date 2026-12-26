@@ -2,7 +2,7 @@
 
 Status (2026-12-25): done. Phase 4 is specified (`Phase4`) and proved
 (`preprocess_sound`, `phase4_unique`), and there is an end-to-end theorem from the
-text of a file (`runFile_exit`). Open: completeness (below), and phases 5 to 7. The
+text of a file (`runFile_exit`). Open: completeness (below). The
 preprocessor (`safecc.Front.preprocess`) is tested against gcc and clang; the last
 section says what that testing found.
 
@@ -39,7 +39,7 @@ the tree lie translation phases 1 to 7 (§5.1.1.2p1):
 | 1, 2 | `phases12` | the characters: nothing, a few lines, which are their own specification; the line numbers: `fileLines_sound` |
 | 3 | `lex` | `lex_sound`: the items are a decomposition by the rules of §6.4 (`Lexes`) |
 | 4 | `preprocess` | `preprocess_sound`: the tokens are those of `Phase4` |
-| 5, 6, 7 | `tokens` | nothing; a transcription of §6.4 and §6.4.5p5 |
+| 5, 6, 7 | `tokens` | `tokens_iff`: the tokens are those of `Phase7`, and none are given where it has none |
 | 7 | `parse` | `parse_sound`: the tree is the derivation in the grammar of Annex A.2 that the standard means (`15-tokens-and-names.md`) |
 
 Before this work a fault in phase 4 changed the program that the theorems are about,
@@ -304,8 +304,7 @@ Two things need care.
   error, or the path of the next file it needs. The driver calls it again with
   that file. Then the function that runs is the one that is proved.
 * *Phases 5 to 7.* `tokens` is its own specification: a table of keywords and
-  the reading of constants. `15-tokens-and-names.md` has the design of a
-  specification.
+  the reading of constants. (Since then it has one, `Phase7`; `15-tokens-and-names.md`.)
 
 ## What a wrong specification could hide
 

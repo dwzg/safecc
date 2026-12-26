@@ -17,6 +17,7 @@ import safecc_tests.Macros
 import safecc_tests.Directives
 import safecc_tests.Files
 import safecc_tests.Token
+import safecc_tests.Phase7
 import safecc_tests.Parse
 import safecc_tests.Scopes
 import safecc_tests.Elab
