@@ -56,14 +56,15 @@ Pointers to functions & A function's name and \lean{&} of it as values,
   the function does not have the type of the call (§6.5.2.2p9). Outside:
   types without a prototype or with \lean{...}, \lean{&*f}, \lean{*f} in
   a constant initializer.\\
-Volatile objects & Of integer type, in ordinary memory: at file scope,
+Volatile objects & Of integer or pointer type, in ordinary memory: at file scope,
   \lean{static}, automatic, members, elements, and through pointers. Each
   read and each store is an event of the source and of the core program
   (§5.1.2.3p2, §6.7.3p7), once, also in \lean{op=}, \lean{++} and
   \lean{--}; two unsequenced accesses to one object, as in \lean{v + v},
   are undefined. A structure that is volatile or has a volatile member is
   read and stored as a whole by its bytes, which safecc defines to be no access to a
-  volatile object (§6.7.3p7). Outside: volatile pointers, floating objects, bit-fields
+  volatile object (§6.7.3p7). Outside: \lean{op=}, \lean{++} and
+  \lean{--} on a volatile pointer, volatile floating objects, bit-fields
   and parameters, and devices (\cref{sec:looser}).\\
 Generic selections & \lean{_Generic}, whose controlling expression and other
   associations are not evaluated, as a value, an lvalue or the function of a

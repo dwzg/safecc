@@ -668,7 +668,7 @@ theorem vloadRun_of {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} 
   obtain ⟨hx, hn⟩ := lconv_int h2
   obtain ⟨n, hn⟩ := hn rfl
   simp [vloadRun, qmapM, h1, vget, hx, hn, lift, Except.mapError, bind, Except.bind, pure,
-    Except.pure, vrdMem]
+    Except.pure, vrdMem, vsize, vseen]
 
 /-- A volatile load of the core language: one access (§6.7.3p7). -/
 theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
@@ -683,6 +683,54 @@ theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
   rw [evalRv]
   simp only [SV.toPtr] at h2
   simp only [bind, StateT.bind, hN f (by omega), Except.bind, act, volatileRead, h2]
+
+/-- As `vloadRun`, of a pointer object. -/
+def vloadPRun (dm : DataModel) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qmapM r fun m v => do
+    let p ← readPtr dm m v.toPtr
+    pure (.ptr p, emitEv m (.vread v.toPtr.addr dm.sizeofPointer p.addr))
+
+theorem vloadPRun_of {q : Quals} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
+    {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
+    (h2 : lconv dm σ m1 (some (.lv (.pointer q t) ⟨a, true⟩)) v = .ok w) :
+    vloadPRun dm r m = .ok (w, vrdMem dm (some (.lv (.pointer q t) ⟨a, true⟩)) v w m1, f) := by
+  simp only [lconv] at h2
+  cases hx : readPtr dm m1 v.toPtr with
+  | error u => simp [hx, Functor.map, Except.map] at h2
+  | ok x =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at h2
+    subst h2
+    simp [vloadPRun, qmapM, h1, hx, lift, Except.mapError, bind, Except.bind, pure, Except.pure, vrdMem,
+      vsize, vseen, SV.toPtr_ptr]
+
+/-- A volatile load of a pointer of the core language: one access (§6.7.3p7), which is
+observed with the address, and whose value keeps the provenance (TS 6010). -/
+theorem QR.vloadP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.vload (.pointer q t) ce) (.pointer q t) (vloadPRun dm r) := by
+  refine fun m hm w m' fp hv => ?_
+  unfold vloadPRun qmapM at hv
+  obtain ⟨⟨v, m1, f⟩, hr, hv⟩ := qbind_ok.1 hv
+  obtain ⟨⟨w', m2⟩, h2, hv⟩ := qbind_ok.1 hv
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  obtain ⟨x, hx, h2⟩ := mbind_ok.1 (lift_ok h2)
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  obtain ⟨p, rfl, hm1, N, hN⟩ := h m hm _ _ _ hr
+  refine ⟨trivial, hm1.emit _, N + 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  have hp := hN f (by omega)
+  rw [evalRv]
+  unfold readPtr at hx
+  simp only [SV.toPtr] at hx
+  simp only [bind, StateT.bind, hp]
+  cases h1 : m1.loadBytes p dm.sizeofPointer dm.sizeofPointer with
+  | error u => simp [h1, bind, Except.bind] at hx
+  | ok bs =>
+    simp only [h1, bind, Except.bind] at hx
+    ev_simp [act, volatileRead, volatilePtrLoad, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal,
+      SV.toPtr, asPtr, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
@@ -4587,10 +4635,19 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         rw [hp] at h2
         replace h2 := (lconv_int h2).1
-        exact ⟨f, by simpa [hp, vrdMem, vkind_none] using qmap_of h1 h2⟩
+        exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | pointer q' u =>
-      have hqv : q.volatile = false := by simpa [volTy] using hvt
-      rw [hqv] at hvol
+      obtain ⟨qc, qv⟩ := q
+      cases qv with
+      | true =>
+        -- a volatile object: one access (§6.7.3p7)
+        refine ⟨{ e := .vload (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+        · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
+        · refine (QR.vloadP hc hr).mono fun m _ w m' fp hw => ?_
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          rw [hp] at h2 ⊢
+          exact ⟨f, vloadPRun_of (σ := σ) h1 h2⟩
+      | false =>
       refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (QR.load_ptr hc hr).mono fun m _ w m' fp hw => ?_
@@ -5964,13 +6021,13 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     (ih : ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → QResB dm σ ctx env e s v0 s0 ce)
     (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
     (hbf : bfOf dm σ k tag f = some b)
-    (hfree : ∀ b0, pureE e = true → volIn dm σ e = some b0 → ∀ v0 s0, elabExpr n e s = .ok (v0, s0) →
-      effectFree v0.e = !b0 ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
+    (hfree : ∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 →
+      ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → (arrow = false → effectFree v0.e = !b0) ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
     (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
     ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f).const b (if pureE e && effectFree vb.e then none else some e) ∧
       memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
       QL dm ctx env vb.e (fun m => qbase dm σ m (.member e arrow f)) ∧ vb.volatile = false ∧
-      (∀ b0, pureE e = true → volIn dm σ e = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
+      (∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
       (arrow = false → ∃ v0 s0, elabExpr n e s = .ok (v0, s0) ∧ vb.e = v0.e) := by
   cases arrow with
   | false =>
@@ -5983,7 +6040,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     el_simp at he
     obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
     obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (ih v0 s0 h1).lv
-    have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1
+    have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1 rfl
     dsimp only at he
     simp only [l1, t1] at he
     obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 hbf he
@@ -7309,7 +7366,7 @@ theorem QR.vaStart (hc : ctx.dm = dm) {core : Ident} {p : Pointer}
   refine (QR.ptrCast (E := σ.tags) hc (by simp only [sizeAlign]) (QR.load_ptr hc (QL.var hl)) argsTy).mono
     fun m _ w m' fp hw => ⟨{}, ?_⟩
   obtain ⟨v, h1, h2⟩ := qmap_ok hw
-  rw [qconv_none dm σ (vkind_none rfl)] at h1
+  rw [qconv_none dm σ (vty_none rfl)] at h1
   obtain ⟨u, h3, h1⟩ := qbind_ok.1 h1
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
   obtain ⟨rfl, rfl, rfl⟩ := h1

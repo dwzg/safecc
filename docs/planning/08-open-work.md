@@ -21,6 +21,7 @@ worked on in turn; its state is kept here.
 | 13 | **`const` pointers of static storage duration, and returning one, in the safe profile.** | open |
 | 14 | **Type names with function and array declarators in generic associations** (`_Generic(f, int (*)(void): 1)`, §6.5.1.1p1) in the proved fragment. The reader of declarators would do (`lfnTy`, `lptrArr`), but its proof (`ElabDeclr`) comes after that of the expressions (`ElabPEff`), which needs it: about 700 lines of proofs have to move in front. To be done with another item that needs the same. Selecting a function, `_Generic(x, float: f, default: g)(x)`, is inside. | open |
 | 15 | **Members of structure values that need a copy** in the proved fragment: an element of an array in the value of an assignment or of `?:` (`(t = u).a[i]`, `(c ? t : u).a[i]`), and any member of the value of an assignment to an lvalue that is no name (`(*g() = u).m`). The rewriting that names the objects for the values of calls (`safecc.Front.NameLits`) works before types are known, and knows no type name for these. Also `f(x).m` in a block that declares the tag of the type of `f(x)` again. All of them are compiled and tested. | open |
+| 16 | **The other uses of `volatile`** in the proved fragment (docs/planning/10-volatile.md): `op=`, `++` and `--` on a volatile pointer, volatile parameters, bit-fields and floating objects. All of them are compiled, and their accesses tested (`scripts/volatile-accesses.py`). | open |
 
 ## Item 1: the plan for functions and the program
 

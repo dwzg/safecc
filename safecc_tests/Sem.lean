@@ -1330,9 +1330,11 @@ def peffThen (e r : Ast.Expr) : Option Int :=
 #guard lunitOf "int f(int x) { return x; }
   int main(void) { int x = 0; (void)x; (void)(x = 2); (void)f(x); for ((void)0; x; (void)x--) ;
   return x; }" == some ["f", "main"]
--- outside the fragment: a cast to a structure, or to a `volatile` type
+-- outside the fragment: a cast to a structure. The qualifiers of the type of a cast are
+-- those of no object (§6.5.4p5 and its footnote)
 #guard qty dm σp (cast (.mk [.suRef false "S"] (.mk [] .none)) s') matches none
-#guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches none
+#guard qty dm σp (cast (.mk [.prim "int"] (.mk [["volatile"]] .none)) p) matches
+  some (.rv (.pointer _ (.int .int)))
 
 /-! ## `main` with parameters (§5.1.2.2.1) -/
 
@@ -3821,10 +3823,9 @@ def bothReject (src : String) : Bool := lunitOf src == none && !elabOk src
 #guard lunitOf "struct node { int v; struct node *next; };
   int main(void) { struct node a[2] = {{1, 0}, {5, 0}}; a[0].next = a; return (a[0].next + 1)->v; }" ==
   some ["main"]
--- still outside: a member of the incomplete type itself (§6.7.2.1p3), and
--- a `volatile` pointer
+-- still outside: a member of the incomplete type itself (§6.7.2.1p3)
 #guard lunitOf "struct s { int v; struct s inner; }; int main(void) { return 0; }" == none
-#guard lunitOf "struct s { int v; struct s *volatile p; }; int main(void) { return 0; }" == none
+#guard lunitOf "struct s { int v; struct s *volatile p; }; int main(void) { return 0; }" == some ["main"]
 
 /-! ## `__counted_by` on pointer parameters (safecc's, not C's) -/
 
@@ -5673,12 +5674,52 @@ def volUnseq : List String := ["v + v", "v = v++", "v += v", "v + (v = 1)", "v *
   ((lunitOf src).isSome, surfTrace [("v", [5, 0, 0, 0]), ("w", [6, 0, 0, 0])] src)) == [
   (true, none), (true, some (5, [rdE 0 4 5, rdE 1 4 6])), (true, none), (true, some (5, [rdE 0 4 5, wrE 1 4 3]))]
 
--- outside the fragment: volatile pointers, floating objects, bit-fields and
--- parameters
+-- volatile pointers: read, stored, and initialized while the program runs, with one
+-- access each (§5.1.2.3p6, §6.7.3p7). The event has the address that the pointer has,
+-- which the test leaves out
+def volPtrs : List (String × Int × List (Bool × Nat)) := [
+  ("static int x = 5, y = 6; static int *volatile p = &x; int main(void) { int a = *p; p = &y; return a * 10 + *p; }",
+    56, [(false, 0), (true, 0), (false, 0)]),
+  ("struct s { int v; struct s *volatile n; }; static struct s a = {1}, b = {2}; int main(void) { a.n = &b; b.n = 0;
+    return a.n->v * 10 + (b.n == 0); }", 21, [(true, 0), (true, 1), (false, 0), (false, 1)]),
+  ("typedef int *ip; static int x = 7; int main(void) { volatile ip p = &x; return p ? *p : 0; }",
+    7, [(true, 0), (false, 0), (false, 0)]),
+  ("static int f(int a) { return a + 1; } static int (*volatile fp)(int) = f; int main(void) {
+    return fp(3) + (*fp)(4); }", 9, [(false, 0), (false, 0)]),
+  ("struct s { int a : 3, b : 4; }; static struct s g = {1, 5}; static struct s *volatile p = &g; int main(void) {
+    p->b = 6; p->b += 1; return p->b; }", 7, [(false, 0), (false, 0), (false, 0)]),
+  ("static int a[3] = {1, 2, 3}; static int *volatile p = a; int main(void) { p[1] = 9; return p[1] + *(p + 2); }",
+    12, [(false, 0), (false, 0), (false, 0)]),
+  ("static int x = 3; static int *volatile p = &x, *volatile q; int main(void) { q = p; return *q; }",
+    3, [(false, 0), (true, 1), (false, 1)]),
+  -- the value of an assignment is the one stored, which is not read back (§6.5.16p3)
+  ("static int x = 3; static int *volatile p; int main(void) { return *(p = &x); }", 3, [(true, 0)]),
+  -- a pointer to a volatile pointer, and a volatile pointer to a volatile object
+  ("static volatile int x = 3; static volatile int *volatile p = &x; int main(void) { volatile int *volatile *q = &p;
+    **q = 4; return *p; }", 4, [(false, 0), (true, 1), (false, 0), (false, 1)])]
+#guard volPtrs.all fun (src, r, tr) => (lunitOf src).isSome && [Target.rv64, .rv32].all fun t =>
+  ((coreTrace t src).map fun x => (x.1, x.2.map fun e => (e.1, e.2.1))) == some (r, tr)
+/-- As `volExprs`, over `int *volatile p`, the null pointer. -/
+def volPtrExprs : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("p == 0", 1, [rdE 0 8 0]), ("!p", 1, [rdE 0 8 0]), ("(p = 0, 3)", 3, [wrE 0 8 0]),
+  ("(p = p) == 0", 1, [rdE 0 8 0, wrE 0 8 0]), ("p && x", 0, [rdE 0 8 0]), ("(int)sizeof *p", 4, []),
+  ("&p == &p", 1, [])]
+#guard volPtrExprs.all fun (e, r, tr) =>
+  let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
+  surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == some (r, tr) && coreTrace .rv64 src == some (r, tr)
+-- two accesses that no sequence point separates are undefined (§6.5p2)
+#guard ["p == p", "p == (p = 0)", "(p = 0) == (p = 0)"].all fun e =>
+  let src := "int *volatile p; int x = 7; int main(void) { return " ++ e ++ "; }"
+  (lunitOf src).isSome && surfTrace [("p", List.replicate 8 0), ("x", [7, 0, 0, 0])] src == none
+
+-- outside the fragment: `op=`, `++` and `--` on volatile pointers, volatile floating
+-- objects, bit-fields and parameters
 def volOut : List String := [
-  "int x; int main(void) { int *volatile p = &x; return *p; }",
-  "int x; int *volatile p; int main(void) { return 0; }",
-  "typedef int *ip; volatile ip p; int main(void) { return p == 0; }",
+  "int x[2]; int *volatile p = x; int main(void) { p += 1; return *p; }",
+  "int x[2]; int *volatile p = x; int main(void) { p++; return *p; }",
+  "int x[2]; int *volatile p = x + 1; int main(void) { return *--p; }",
+  "int f(int *volatile p) { return *p; } int x; int main(void) { return f(&x); }",
+  "int x; int main(void) { int *volatile p[1] = {&x}; return *p[0]; }",
   "volatile double d; int main(void) { return d; }",
   "volatile double d; int main(void) { d = 1; return 0; }",
   "volatile float a[2]; int main(void) { a[1] += 1; return 0; }",

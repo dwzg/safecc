@@ -250,14 +250,15 @@ def ptrQ (t : QType) (q : List String) : QType :=
     volatile := q.contains "volatile" }
 
 theorem pquOk_contains {q : List String} (h : pquOk q = true) {w : String}
-    (hw : w ≠ "const") (hw' : w ≠ "restrict") : q.contains w = false := by
+    (hw : w ≠ "const") (hv : w ≠ "volatile") (hw' : w ≠ "restrict") : q.contains w = false := by
   induction q with
   | nil => rfl
   | cons a q ih =>
     simp only [pquOk, List.all_cons, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
     simp only [List.contains_cons, ih h.2, Bool.or_false, beq_eq_false_iff_ne]
-    rcases h.1 with rfl | rfl
+    rcases h.1 with (rfl | rfl) | rfl
     · exact hw
+    · exact hv
     · exact hw'
 
 theorem pquOk_countOf {q : List String} (h : pquOk q = true) : Ast.countOf q = none := by
@@ -266,8 +267,10 @@ theorem pquOk_countOf {q : List String} (h : pquOk q = true) : Ast.countOf q = n
   | cons a q ih =>
     simp only [pquOk, List.all_cons, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
     simp only [Ast.countOf, List.findSome?_cons] at ih ⊢
-    rcases h.1 with rfl | rfl
+    rcases h.1 with (rfl | rfl) | rfl
     · rw [show Ast.countedBy? "const" = none by decide]
+      exact ih h.2
+    · rw [show Ast.countedBy? "volatile" = none by decide]
       exact ih h.2
     · rw [show Ast.countedBy? "restrict" = none by decide]
       exact ih h.2
@@ -279,7 +282,7 @@ theorem pquOk_filter {q : List String} (h : pquOk q = true) :
   intro a ha
   have := List.all_eq_true.1 h a ha
   simp only [Bool.or_eq_true, beq_iff_eq] at this
-  rcases this with rfl | rfl <;> decide
+  rcases this with (rfl | rfl) | rfl <;> decide
 
 theorem elabDeclarator_ptrs {n : Nat} {base : QType} {ptrs : List (List String)} {x : String}
     {s s' : Elab.St} {di : DeclInfo} (hq : ptrs.all pquOk = true)
@@ -301,7 +304,7 @@ theorem elabDeclarator_ptrs {n : Nat} {base : QType} {ptrs : List (List String)}
       exact ⟨h.2.symm, h.1.symm⟩
   · intro q hq' b s
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 /-- The type the declarator gives is that of `ptrDecl` (§6.7.6.1p1). -/
@@ -314,13 +317,7 @@ theorem ptrQ_fold : ∀ (ptrs : List (List String)) (t : CType) (c : Qual),
   | q :: qs, t, c, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h
     simp only [List.foldl_cons, ptrDecl]
-    have hv : q.contains "volatile" = false := pquOk_contains h.1 (by decide) (by decide)
-    have e : ptrQ { ty := t, const := c.const, volatile := c.volatile } q =
-        { ty := .pointer c.quals t, const := ({ const := q.contains "const" } : Qual).const,
-          volatile := ({ const := q.contains "const" } : Qual).volatile } := by
-      simp only [ptrQ, hv]
-    rw [e]
-    exact ptrQ_fold qs _ _ h.2
+    exact ptrQ_fold qs _ { const := q.contains "const", volatile := q.contains "volatile" } h.2
 
 /-! ## Structure and union types -/
 
@@ -654,7 +651,7 @@ theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
       exact ⟨h.2.symm, h.1.symm⟩
   · intro q hq' b s
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 

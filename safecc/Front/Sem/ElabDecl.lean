@@ -139,7 +139,7 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
   · exact elabDirect_ldirect hsz dd n _ hd h
   · intro q hq' b s
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
@@ -372,11 +372,15 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
   · subst h; exact .inr ⟨_, rfl⟩
   · exact .inl h
 
+/-- A type of the volatile objects of the fragment that an initializer sets. -/
+def VolInit (t : CType) : Prop := (∃ k, t = .int k) ∨ ∃ q u, t = .pointer q u
+
 /-- The store that initializes the object `core` of type `t` with `val`
-(`autoStores`): an access, if it is volatile, of integer type (§6.7.3p7). -/
+(`autoStores`): an access, if it is volatile, of integer or pointer type (§6.7.3p7). -/
 def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
   match t, vol with
   | .int k, true => .vstore (.int k) (.var core) val
+  | .pointer q u, true => .vstore (.pointer q u) (.var core) val
   | t, _ => .assign t (.var core) val
 
 @[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :
@@ -384,7 +388,7 @@ def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
 
 theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
     {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true)
-    (hvi : c'.volatile = true → ∃ k, t = .int k) (hi : unbrace i = .expr e)
+    (hvi : c'.volatile = true → VolInit t) (hi : unbrace i = .expr e)
     (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
@@ -416,11 +420,11 @@ theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i
   revert h
   cases hv : c'.volatile
   rotate_left
-  · obtain ⟨k, rfl⟩ := hvi hv
-    intro h
+  · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ := hvi hv <;>
+    intro h <;>
     simp [hv, resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
-      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h
-    obtain ⟨rfl, rfl⟩ := h
+      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨h4, rfl⟩
   cases t <;> simp only [scalarTy, Bool.false_eq_true] at ht <;> intro h <;>
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
@@ -874,7 +878,7 @@ theorem ExprInit.not_func {t : CType} {i : Ast.Init} {e : Ast.Expr} (h : ExprIni
 expression: its value, converted as for assignment, stored in the object
 (§6.7.9p11, p13). -/
 theorem autoInit_expr {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
-    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → ∃ k, t = .int k) (hi : ExprInit t i e)
+    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → VolInit t) (hi : ExprInit t i e)
     (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
@@ -1009,7 +1013,7 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → ∃ k, t = .int k) (hi : ExprInit t i e)
+    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → VolInit t) (hi : ExprInit t i e)
     (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,

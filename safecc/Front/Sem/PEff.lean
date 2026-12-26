@@ -932,7 +932,7 @@ def qty : Ast.Expr → Option Cl
           | some b =>
             -- the implementation evaluates `E` once for each byte it reads, or
             -- keeps the address (`qbfGetP`)
-            if (bfDir e (volIn e) || (!pureE e || (volIn e).isSome) && (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
+            if (bfDir e (volBase arrow (volIn e) (qty e)) || (!pureE e || (volBase arrow (volIn e) (qty e)).isSome) && (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
           | none =>
             -- a flexible array member: an array of unknown size (§6.7.2.1p18)
             match σ.flexOf? k tag f with
@@ -957,7 +957,7 @@ def qty : Ast.Expr → Option Cl
         match cr.vt with
         | .int _ | .float _ => some (.rv (.int k))
         | _ => none
-      | some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
+      | some (.lv (.pointer q t) ⟨false, _⟩), some cr =>
         if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) (voidNull dm σ r == some true) then some (.rv (.pointer q t)) else none
       -- the bytes of the object, which is no access to it or to its members if
       -- they are volatile (§6.7.3p7, implementation-defined)
@@ -1090,7 +1090,7 @@ program names or a member of one (`bfBase`), or, where the implementation's
 object for its address is in scope (`placePtr`), of any. -/
 def bfL : Ast.Expr → Option BitF
   | .member e arrow f =>
-    if bfBase (.member e arrow f) || (placePtr σ).isSome then bfLhs dm σ e arrow f (qty e) (volIn e) else none
+    if bfBase (.member e arrow f) || (placePtr σ).isSome then bfLhs dm σ e arrow f (qty e) (volBase arrow (volIn e) (qty e)) else none
   | _ => none
 
 /-- Whether the evaluation of an expression of the fragment of the form
@@ -1106,12 +1106,11 @@ another form. -/
 def volIn : Ast.Expr → Option Bool
   | .const (.int ..) | .const (.char ..) | .ident _ => some false
   | .paren e => volIn e
-  -- the pointer of `E->f` is no volatile object (`volTy`)
-  | .member e _ _ => volIn e
+  | .member e arrow _ => volBase arrow (volIn e) (qty e)
   | .unary op e =>
     -- the operand of `&` is not read (§6.5.3.2p3)
     if op = "&" then volIn e
-    else if op = "*" then volIn e
+    else if op = "*" then volConv (volIn e) (qty e)
     else if (op = "+" ∨ op = "-" ∨ op = "~") ∧ intCl (qty e) then volConv (volIn e) (qty e) else none
   | .cast tn e =>
     match ltyName σ.stags σ.tds tn with
@@ -1413,7 +1412,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     match bfMem dm σ e arrow f with
     | some b =>
       -- a bit-field: its value (§6.3.2.1p2), from the bytes that hold it
-      if !bfDir e (volIn dm σ e) then
+      if !bfDir e (volBase arrow (volIn dm σ e) (qty dm σ e)) then
         match placePtr σ with
         | some pp => qbfGetP dm b pp (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e)
             else fun m => qrun m e) m
@@ -1462,6 +1461,8 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         qstore dm σ t false (fun m => qrun m l)
           (ptrConvRun dm (σ.fpAt dm r) t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
           (fun m2 p v => do
+            -- a volatile pointer, accessed once: what is stored is not read back
+            if (vty (some (.lv t q))).isSome then vasgnP dm σ t m2 p v else
             let m' ← pstore dm σ m2 t p (match t with
               | .int k => v.conv dm k
               | _ => v)

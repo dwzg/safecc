@@ -131,7 +131,7 @@ def enumSpecs : List Ast.Spec → Option (String × Qual)
   | _ => none
 
 /-- Whether the qualifiers of a pointer declarator are of the fragment
-(§6.7.6.1p1, §6.7.3p1): `const` and `restrict`, each as often as it is there
+(§6.7.6.1p1, §6.7.3p1): `const`, `volatile` and `restrict`, each as often as it is there
 (§6.7.3p5). `restrict` does not change the type the semantics gives the
 pointer, nor what an access through it means: the promise a
 `restrict`-qualified pointer makes of the accesses to its object
@@ -140,17 +140,17 @@ fragment does not look at. A program that breaks the promise, whose behaviour
 is undefined, has here the meaning it has without `restrict`, so that the
 theorems say something of it too (§3.4.3p2 allows any behaviour); of a
 program that keeps it, `restrict` says nothing that its other parts do not. -/
-def pquOk (q : List String) : Bool := q.all fun k => k == "const" || k == "restrict"
+def pquOk (q : List String) : Bool := q.all fun k => k == "const" || k == "volatile" || k == "restrict"
 
 /-- The type of the identifier that declaration specifiers of the
 fragment and the pointer declarators `ptrs` declare, and its qualifiers
 (§6.7.2p2, §6.7.3, §6.7.6.1p1): the specifiers give a type (`lbase`),
 qualified or not; each pointer declarator, from the specifiers on, makes
 the type a pointer to it, qualified with its qualifiers. Those of the
-fragment are `const` and `restrict` (`pquOk`), of which only `const` is kept: it has no `volatile` pointer objects. -/
+fragment are `const`, `volatile` and `restrict` (`pquOk`), of which the type keeps the first two. -/
 def ptrDecl : CType × Qual → List (List String) → CType × Qual
   | tc, [] => tc
-  | (t, c), q :: qs => ptrDecl (.pointer c.quals t, { const := q.contains "const" }) qs
+  | (t, c), q :: qs => ptrDecl (.pointer c.quals t, { const := q.contains "const", volatile := q.contains "volatile" }) qs
 
 /-- Declaration specifiers that name a type by a typedef name (§6.7.8p3):
 one typedef name, with the qualifiers `const` and `volatile` before or
@@ -1100,6 +1100,28 @@ def vkind : Option Cl → Option IntKind
   | some (.lv (.int k) ⟨_, true⟩) => some k
   | _ => none
 
+/-- The type of the volatile object that an lvalue of the classification `c`
+designates, where its conversion accesses it (§5.1.2.3p2, §6.7.3p7): an integer or
+a pointer type. -/
+def vty : Option Cl → Option CType
+  | some (.lv t ⟨_, true⟩) =>
+    match t with
+    | .int _ | .pointer .. => some t
+    | _ => none
+  | _ => none
+
+/-- The size of the volatile object of type `t` (§6.5.3.4p2), one of `vty`. -/
+def vsize : CType → Nat
+  | .int k => dm.sizeOf k
+  | _ => dm.sizeofPointer
+
+/-- The number with which the access to a volatile object of type `t`, one of `vty`, is
+observed (§5.1.2.3p6): the value, or the address that a pointer has. -/
+def vseen (t : CType) (v : SV) : Int :=
+  match t with
+  | .int _ => v.toInt
+  | _ => v.toPtr.addr
+
 /-- The memory `m` with the event `e` after those before it
 (§5.1.2.3p6). -/
 def emitEv (m : Mem) (e : Event) : Mem := { m with events := e :: m.events }
@@ -1107,8 +1129,8 @@ def emitEv (m : Mem) (e : Event) : Mem := { m with events := e :: m.events }
 /-- The memory after the lvalue conversion of `v`, of the classification
 `c`, gave `w`: a volatile object was read (§5.1.2.3p2, §6.7.3p7). -/
 def vrdMem (c : Option Cl) (v w : SV) (m : Mem) : Mem :=
-  match vkind c with
-  | some k => emitEv m (.vread v.toPtr.addr (dm.sizeOf k) w.toInt)
+  match vty c with
+  | some t => emitEv m (.vread v.toPtr.addr (vsize dm t) (vseen t w))
   | none => m
 
 /-- The bytes that the lvalue conversion of `v`, of the classification
@@ -1120,8 +1142,8 @@ undefined for a volatile `v`. It is not among the pending modifications:
 it is the value computation of the operand, after which an assignment
 stores (§6.5.16p3), so `v = v + 1` is defined. -/
 def vrdOf (c : Option Cl) (v : SV) : List Span :=
-  match vkind c with
-  | some k => [(v.toPtr, dm.sizeOf k)]
+  match vty c with
+  | some t => [(v.toPtr, vsize dm t)]
   | none => []
 
 /-- Lvalue conversion of a result of the classification `c`, with the
@@ -1176,9 +1198,28 @@ theorem vkind_some {c : Option Cl} {k : IntKind} (h : vkind c = some k) :
   · cases h; exact ⟨_, rfl⟩
   · cases h
 
+theorem vty_none {t : CType} {c : Qual} (h : c.volatile = false) : vty (some (.lv t c)) = none := by
+  obtain ⟨a, b⟩ := c
+  cases (show b = false from h)
+  rfl
+
+@[simp] theorem vty_noneC : vty none = none := rfl
+@[simp] theorem vty_int {k : IntKind} {a : Bool} : vty (some (.lv (.int k) ⟨a, true⟩)) = some (.int k) := rfl
+@[simp] theorem vty_ptr {q : Quals} {t : CType} {a : Bool} :
+    vty (some (.lv (.pointer q t) ⟨a, true⟩)) = some (.pointer q t) := rfl
+@[simp] theorem vty_arr {t : CType} {n : Nat} {c : Qual} : vty (some (.lv (.array t n) c)) = none := by
+  obtain ⟨a, b⟩ := c; cases b <;> rfl
+@[simp] theorem vty_agg {k : CompositeKind} {tag : String} {c : Qual} :
+    vty (some (.lv (.composite k tag) c)) = none := by
+  obtain ⟨a, b⟩ := c; cases b <;> rfl
+@[simp] theorem vty_flt {k : FloatKind} {c : Qual} : vty (some (.lv (.float k) c)) = none := by
+  obtain ⟨a, b⟩ := c; cases b <;> rfl
+@[simp] theorem vty_nv {t : CType} {a : Bool} : vty (some (.lv t ⟨a, false⟩)) = none := rfl
+@[simp] theorem vty_rv {t : CType} : vty (some (.rv t)) = none := rfl
+
 /-- An lvalue that is not volatile, and a value, are converted without an
 access to a volatile object. -/
-theorem qconv_none {c : Option Cl} (h : vkind c = none) (r : SV × Mem × BFoot) :
+theorem qconv_none {c : Option Cl} (h : vty c = none) (r : SV × Mem × BFoot) :
     qconv dm σ c r = (do
       let w ← lift (lconv dm σ r.2.1 c r.1)
       pure (w, r.2.1, { r.2.2 with rd := rdOf dm σ c r.1 ++ r.2.2.rd })) := by
@@ -1206,6 +1247,12 @@ def vasgn (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem)
   let _ ← v.num
   let m' ← vput dm k m p (v.conv dm k)
   pure (v.conv dm k, m')
+
+/-- As `vasgn`, for a volatile object of the pointer type `t` (§6.5.16.1p2): the bytes of
+the pointer are stored in one access, which is observed with its address. -/
+def vasgnP (t : CType) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) := do
+  let m' ← pstore dm σ m t p v
+  pure (.ptr v.toPtr, emitEv m' (.vwrite p.addr dm.sizeofPointer v.toPtr.addr))
 
 /-- The update of a compound assignment `E op= y` (`post` false), or of
 `E++` (`post` true, `y` 1), of the volatile object of type `k` at `p`, `y`
@@ -1360,9 +1407,14 @@ an access to a volatile object if `b`, has one with its lvalue conversion
 def volConv : Option Bool → Option Cl → Option Bool
   | some b, some c =>
     match c.vt with
-    | .int _ | .pointer .. => some (b || (vkind (some c)).isSome)
+    | .int _ | .pointer .. => some (b || (vty (some c)).isSome)
     | _ => none
   | _, _ => none
+
+/-- As `volConv`, for the first operand of `E->f` (`arrow`), which is converted; that of
+`E.f` is not (§6.3.2.1p2). -/
+def volBase (arrow : Bool) (b : Option Bool) (c : Option Cl) : Option Bool :=
+  if arrow then volConv b c else b
 
 /-- Whether one of two operands has a volatile access. -/
 def volOr : Option Bool → Option Bool → Option Bool

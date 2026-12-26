@@ -634,6 +634,17 @@ edit safecc/Front/Sem/Cst.lean
 -  | .postfix _ (.ident x) | .prefix _ (.ident x) => P x
 +  | .postfix _ (.ident _) | .prefix _ (.ident _) => true
 
+mutant spec-volatile-pointer
+kind spec
+what reading a volatile pointer is no access to it (§5.1.2.3p2)
+edit safecc/Front/Sem/PBase.lean
+-    | .int _ | .pointer .. => some t
+-    | _ => none
+-  | _ => none
++    | .int _ => some t
++    | _ => none
++  | _ => none
+
 mutant spec-octal
 kind spec
 what an octal escape sequence has at most two digits (§6.4.4.4p1)

@@ -1,8 +1,9 @@
 # `volatile` in the proved fragment
 
-Status (2026-12-23): steps 1 to 4 are proved, for volatile objects of
+Status (2026-12-26): steps 1 to 4 are proved, for volatile objects of
 integer type in ordinary memory; the recommendations below were followed.
-Steps 5 to 8 are open. The compiler handles `volatile`, and the back end
+Of step 6, whole structures and the pointers are proved, but for `op=`, `++` and
+`--` on a pointer. The rest of step 6, and steps 5, 7 and 8 are open. The compiler handles `volatile`, and the back end
 is proved for it. This note says what it takes to bring programs with
 `volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
 order, and what had to be decided first. It was written before the code:
@@ -14,12 +15,17 @@ where it says "today", it means before step 1.
   member or what a pointer points to is `const` and whether it is
   `volatile`. It takes the place of the one flag for `const` in the
   declarations, the typedef names, the members and the lvalues.
-- **Accesses.** `vkind` says which lvalues are accessed as volatile
-  objects: those of integer type. Their lvalue conversion (`qconv`) is a
+- **Accesses to integers** (`vkind`). Their lvalue conversion (`qconv`) is a
   read (`vget`), a store in them is `vput`; each adds one event to
   `Mem.events`. The value of `v = e` is not read back. The bytes of a
   read count as read *and* written (`vrdOf`), so `v + v` is undefined,
   and the read is not a pending one, so `v = v + 1` is not.
+- **Pointers.** `vty` says which lvalues are accessed as volatile objects: those of
+  integer and of pointer type. A read of a pointer is `readPtr` and one event with
+  its address (`vrdMem`), so the value keeps its provenance; a store is `vasgnP`, and
+  the initialization of an automatic one is a store too (`linitVP`). In `E->f` and
+  `*E` the pointer `E` is read, so where the implementation would evaluate `E` more
+  than once, `volBase` counts that access.
 - **`op=`, `++`, `--`** (`vupd`, `qvupd`): the right operand, then the
   lvalue, then one read and one store. The lvalue must have no side
   effect, a volatile read included (`pureE`, `volIn`): names, members,
@@ -298,6 +304,7 @@ as for `const` automatic objects today, and only strengthens the theorem.
 | `tests/Run/misc.c` | a volatile object at file scope, pointer to volatile |
 | `tests/Run/generic.c` | a volatile automatic object |
 | `tests/Run/volatile_struct.c` | whole structures with volatile members, calls that return them |
+| `tests/Run/volatile_list.c` | volatile pointers, to functions too: members, elements, automatic objects |
 | `tests/Run/volatile_bitfield.c` | volatile bit-fields |
 | `tests/Run/array_param.c` | `volatile` in the brackets of a parameter |
 | `tests/Run/volatile_pointer.c`, `volatile_wide.c`, `long_double.c` | also what 09-floats plans, and the lowering of `Front.Wide` for RV32 |

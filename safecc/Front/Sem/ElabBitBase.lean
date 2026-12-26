@@ -595,7 +595,7 @@ theorem bfLhs_some {e : Ast.Expr} {arrow : Bool} {f : String} {c : Option Cl} {v
 /-- What `bfL` gives. -/
 theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
     ∃ e arrow f ce k tag q, l = .member e arrow f ∧ qty dm σ e = some ce ∧
-      (pureE e = true → ∃ b, volIn dm σ e = some b) ∧
+      (pureE e = true → ∃ b, volBase arrow (volIn dm σ e) (some ce) = some b) ∧
       ce.base arrow = some (.composite k tag, q) ∧ (q.const || (σ.cq k tag f).const) = false ∧
       q.volatile = false ∧ bfOf dm σ k tag f = some b ∧ (bfBase l = true ∨ (placePtr σ).isSome = true) := by
   cases l with
@@ -604,7 +604,7 @@ theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
     split at h
     · rename_i hp
       obtain ⟨ce, k, tag, q, h1, h2, h4, h5, h6, h7⟩ := bfLhs_some h
-      exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h2, h4, h5, h6, h7, by simpa using hp⟩
+      exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h1 ▸ h2, h4, h5, h6, h7, by simpa using hp⟩
     · cases h
   | _ => simp [bfL] at h
 

@@ -937,13 +937,13 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · -- a bit-field (§6.5.2.3p3, p4), read (§6.3.2.1p2)
           split at ht
           · rename_i b hbf
-            by_cases hbb : ((bfDir e (volIn dm σ e) || (!pureE e || (volIn dm σ e).isSome) && (placePtr σ).isSome) && !q.volatile) = true
+            by_cases hbb : ((bfDir e (volBase arrow (volIn dm σ e) (qty dm σ e)) || (!pureE e || (volBase arrow (volIn dm σ e) (qty dm σ e)).isSome) && (placePtr σ).isSome) && !q.volatile) = true
             · rw [ite_eq_left hbb] at ht
               cases ht
               rw [Bool.and_eq_true, Bool.not_eq_true'] at hbb
               obtain ⟨hok, hqv⟩ := hbb
               have ih : ElabBelow dm σ ctx env (n + 1) := fun e n' _ => elab_peff hs hc e n'
-              exact Or.inr (Or.inl (elab_bfRead hs hc ih ha hpe hok hb hqv hbf he))
+              exact Or.inr (Or.inl (elab_bfRead hs hc ih ha hpe (hpe ▸ hok) hb hqv hbf he))
             · rw [ite_eq_right hbb] at ht
               cases ht
           · split at ht
@@ -1541,7 +1541,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             fun m _ x m' fp hx => ⟨fp, ?_⟩
           simpa [qrun, qval, qrun_qconvN, qstore_qmap, hpl, argConv, SV.toInt_int] using hx
         · cases ht
-      · rename_i q t' cr hpl hpr
+      · rename_i q t' vq cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
         obtain ⟨hvt, rfl⟩ := ht
         have hw : objTy σ.tags (.pointer q t') = true := (qty_wf l hpl).1
@@ -1560,6 +1560,14 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             (fun h => nv_voidNull hs.sane ha1.ice h3 h4 nv (by simpa using h))
             (objTy_ptee' (qty_wf l hpl).1) h5
           have hae : assignEV l1 x5 (bfWay (nfVar s5) l r) (placeNm (formWay (nfVar s5) l r) r) s5 = .ok (v, s') := by assumption
+          cases vq with
+          | true =>
+            -- a volatile object: one access (§6.7.3p7)
+            obtain ⟨rfl, rfl⟩ := assignEV_volP t1 b1 vol1 hae
+            refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, ?_⟩
+            refine (QR.vstoreP (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+            simpa [qrun, qval, qrun_qconvN, hpl] using hx
+          | false =>
           unfold assignEV at hae
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
             pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hae
@@ -1576,6 +1584,14 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           rw [convertTo_src (by rw [t2]; rfl)] at h5
           obtain ⟨rfl, ev⟩ := QR.nullConvert hs hc (ha1.keep k2) t2 l2 f2' (NVOk.int nv t2) ev2 h5
           have hae : assignEV l1 x5 (bfWay (nfVar s5) l r) (placeNm (formWay (nfVar s5) l r) r) s5 = .ok (v, s') := by assumption
+          cases vq with
+          | true =>
+            -- a volatile object: one access (§6.7.3p7)
+            obtain ⟨rfl, rfl⟩ := assignEV_volP t1 b1 vol1 hae
+            refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, ?_⟩
+            refine (QR.vstoreP (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+            simpa [qrun, qval, qrun_qconvN, hpl, qstore_qmap, vasgnP, pstore, SV.toPtr, ptrConvRun_nullc _ hmapR] using hx
+          | false =>
           unfold assignEV at hae
           simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
             pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hae

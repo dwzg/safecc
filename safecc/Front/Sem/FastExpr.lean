@@ -137,8 +137,8 @@ def pToInt (dm : DataModel) (k : IntKind) (m : FMem) (p : Pointer) : Except UB (
 
 /-- `Sem.vrdMem`, on an `FMem`. -/
 def vrdMem (c : Option Cl) (v w : SV) (m : FMem) : FMem :=
-  match vkind c with
-  | some k => m.emit (.vread v.toPtr.addr (dm.sizeOf k) w.toInt)
+  match vty c with
+  | some t => m.emit (.vread v.toPtr.addr (vsize dm t) (vseen t w))
   | none => m
 
 /-- `Sem.qconv`, on an `FMem`. -/
@@ -179,6 +179,11 @@ def vasgn (k : IntKind) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMe
   let _ ← v.num
   let m' ← vput dm k m p (v.conv dm k)
   pure (v.conv dm k, m')
+
+/-- `Sem.vasgnP`, on an `FMem`. -/
+def vasgnP (t : CType) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMem) := do
+  let m' ← pstore dm σ m t p v
+  pure (.ptr v.toPtr, m'.emit (.vwrite p.addr dm.sizeofPointer v.toPtr.addr))
 
 /-- `Sem.vupd`, on an `FMem`. -/
 def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
@@ -1028,7 +1033,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
   | .member e arrow f =>
     match bfMem dm σ e arrow f with
     | some b =>
-      if !bfDir e (volIn dm σ e) then
+      if !bfDir e (volBase arrow (volIn dm σ e) (qty dm σ e)) then
         match placePtr σ with
         | some pp => qbfGetP dm b pp (if arrow then fun m => qrun m e >>= qconv dm σ (qty dm σ e)
             else fun m => qrun m e) m
@@ -1075,6 +1080,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         qstore dm σ t false (fun m => qrun m l)
           (ptrConvRun dm (σ.fpAt dm r) (fstF.fpAt dm r) t (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
           (fun m2 p v => do
+            if (vty (some (.lv t q))).isSome then vasgnP dm σ t m2 p v else
             let m' ← pstore dm σ m2 t p (match t with
               | .int k => v.conv dm k
               | _ => v)
@@ -1364,6 +1370,12 @@ def linitV (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err FM
     (settled (ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ fstF callF m e))
     (fun m p v => vasgn dm k m p v) m).map (·.2.1)
 
+/-- `Sem.linitVP`, on an `FMem`. -/
+def linitVP (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
+  (qstore dm σ t false (fun m => .ok (.ptr p, m, {}))
+    (settled (ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) t (qty dm σ e) fun m => qval dm σ fstF callF m e))
+    (fun m p v => vasgnP dm σ t m p v) m).map (·.2.1)
+
 /-- `Sem.linitD`, on an `FMem`. -/
 def linitD (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
     Except Err FMem :=
@@ -1371,6 +1383,7 @@ def linitD (m : FMem) (x : String) (t : CType) (p : Pointer) (i : Ast.Init) :
   else if σ.volId x then
     match t, i with
     | .int k, .expr e => linitV dm σ fstF callF m k p e
+    | .pointer q u, .expr e => linitVP dm σ fstF callF m (.pointer q u) p e
     | _, _ => .ok m
   else linitI dm σ fstF callF m t p i
 

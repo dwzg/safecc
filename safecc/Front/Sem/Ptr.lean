@@ -379,12 +379,12 @@ inductive Cl where
 
 /-- Whether an object of type `t` with the qualifiers `c` may be
 designated by an lvalue of the fragment: a volatile one only where the
-accesses to it (§6.7.3p7) are to an object of integer type (`vkind`), or it
-is an array or a structure or union, whose elements and members are
-accessed (§6.7.3p9, §6.5.2.3p3). A volatile object of pointer or floating
-type is not of the fragment. -/
+accesses to it (§6.7.3p7) are to an object of integer or pointer type (`vty`), or
+it is an array or a structure or union, whose elements and members are
+accessed (§6.7.3p9, §6.5.2.3p3). A volatile object of floating type is not of the
+fragment. -/
 def volTy : CType → Qual → Bool
-  | .int _, _ | .composite .., _ => true
+  | .int _, _ | .pointer .., _ | .composite .., _ => true
   | .array t _, c => volTy t c
   | _, c => !c.volatile
 
