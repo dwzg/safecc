@@ -54,6 +54,8 @@ def ofErr : Err → SRes
   | .unseq => .unseq
   -- the expressions here have no operation that needs storage (`FpStore`)
   | .room => .unseq
+  -- nor one that keeps a value in an object of the implementation
+  | .clobbered => .unseq
 
 /-- Whether an execution ended without completing. -/
 def SRes.failed : SRes → Bool

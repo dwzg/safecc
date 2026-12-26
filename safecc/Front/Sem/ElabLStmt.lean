@@ -46,7 +46,8 @@ def Tgt.core : Tgt → Label
   | .named l => .named l
 
 /-- The result of the core interpreter for a result of `LExec` other
-than unsequenced accesses, for which nothing is claimed. -/
+than unsequenced accesses and an overwritten object of the implementation, for
+which nothing is claimed. -/
 def lcoreOut : LRes → Except Stop (Outcome × Mem)
   | .ok .normal m => .ok (.normal, m)
   | .ok .brk m => .ok (.brk, m)
@@ -55,14 +56,15 @@ def lcoreOut : LRes → Except Stop (Outcome × Mem)
   | .jump (.ret (some (t, v))) m => .ok (.ret (some (toVal t v)), m)
   | .jump (.goto l) m => .ok (.goto l, m)
   | .ub u => .error (.ub u)
-  | .unseq => .error .outOfFuel
+  | .unseq | .clobbered => .error .outOfFuel
   | .oom => .error .outOfMemory
 
 theorem lcoreOut_ne {r : LRes} (hr : r.bad = false) : lcoreOut r ≠ .error .outOfFuel := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · cases o <;> simp [lcoreOut]
   · rcases j with (_ | ⟨_, _⟩) | _ <;> simp [lcoreOut]
   · simp [lcoreOut]
+  · cases hr
   · cases hr
   · cases hr
 
@@ -444,12 +446,13 @@ def SmallL (dm : DataModel) (ctx : Ctx Stmt) : LRes → Prop
   | _ => True
 
 theorem brkN_bad {r : LRes} (h : (brkN r).bad = false) : r.bad = false := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ <;> first | rfl | (cases o <;> rfl) | cases h
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _ <;> first | rfl | (cases o <;> rfl) | cases h
 
 theorem brkN_small {r : LRes} (h : SmallL dm ctx r) : SmallL dm ctx (brkN r) := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · cases o <;> exact h
   · exact h
+  · trivial
   · trivial
   · trivial
   · trivial
@@ -458,9 +461,10 @@ theorem lcoreOut_brkN (r : LRes) :
     (match lcoreOut r with
       | .ok (.brk, m3) => .ok (.normal, m3)
       | r => r) = lcoreOut (brkN r) := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · cases o <;> rfl
   · rcases j with (_ | ⟨_, _⟩) | _ <;> rfl
+  · rfl
   · rfl
   · rfl
   · rfl
@@ -471,16 +475,17 @@ theorem esc_brkN {st : Ast.Stmt} {r : LRes} (h : ∀ l m, brkN r = .jump (.goto 
 
 theorem brkN_goto {r : LRes} {l : String} {m : Mem} (h : brkN r = .jump (.goto l) m) :
     r = .jump (.goto l) m := by
-  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ | _
   · cases o <;> cases h
   · exact h
+  · cases h
   · cases h
   · cases h
   · cases h
 
 theorem lcoreOut_goto {r : LRes} {l : String} {m : Mem} (h : lcoreOut r = .ok (.goto l, m)) :
     r = .jump (.goto l) m := by
-  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ | _
   · cases o <;> cases h
   · cases j with
     | ret v => cases v <;> cases h
@@ -489,13 +494,15 @@ theorem lcoreOut_goto {r : LRes} {l : String} {m : Mem} (h : lcoreOut r = .ok (.
   · cases h
   · cases h
   · cases h
+  · cases h
 
 /-- A failed execution that is not a failure is a jump. -/
 theorem failed_jump {r : LRes} (h1 : r.failed = true) (h2 : r.bad = false) :
     ∃ j m, r = .jump j m := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · cases h1
   · exact ⟨j, m, rfl⟩
+  · cases h2
   · cases h2
   · cases h2
   · cases h2
@@ -840,7 +847,7 @@ theorem agreeL_ifThen {k : IntKind} {ce : Expr} {c : Ast.Expr} {ct : Stmt} {t : 
     exact ht.caseIn v h
 
 theorem lkill_nil (r : LRes) : lkill [] r = r := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ <;> rfl
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _ <;> rfl
 
 /-- A block without objects. -/
 theorem agreeL_block {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
@@ -908,12 +915,13 @@ theorem seq_stop {r : LRes} (hne : ∀ m', r ≠ .ok .normal m') (hf : r.bad = f
     (match lcoreOut r with
       | .ok (.normal, m') => A m'
       | x => x) = lcoreOut r := by
-  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ | _
   · cases o with
     | normal => exact absurd rfl (hne m')
     | _ => rfl
   · rcases j with (_ | ⟨_, _⟩) | _ <;> rfl
   · rfl
+  · cases hf
   · cases hf
   · cases hf
 
@@ -1029,12 +1037,12 @@ theorem AgreeLI.skipRun {k : IntKind} {items : List Ast.BlockItem}
     cases f with
     | zero =>
       rw [execStmt] at e
-      rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ <;> try (cases hf)
+      rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ | _ <;> try (cases hf)
       all_goals (try rcases o with _ | _ | _) <;> (try rcases j with (_ | ⟨_, _⟩) | _) <;>
         simp [lcoreOut, throw, throwThe, MonadExceptOf.throw, StateT.lift, bind, Except.bind] at e
     | succ f =>
       rw [Option.map_none, exec_skip] at e
-      rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ <;> try (cases hf)
+      rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ | _ <;> try (cases hf)
       all_goals (try rcases o with _ | _ | _) <;> (try rcases j with (_ | ⟨_, _⟩) | _) <;>
         simp_all [lcoreOut]
 
@@ -1554,10 +1562,10 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     cases (h2.skipRun hm hb hk hf).1
 
 theorem lkill_bad {ps : List Pointer} {r : LRes} (h : (lkill ps r).bad = false) : r.bad = false := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ <;> first | rfl | exact h
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _ <;> first | rfl | exact h
 
 theorem smallL_lkill {ps : List Pointer} {r : LRes} (h : SmallL dm ctx r) : SmallL dm ctx (lkill ps r) := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · exact Small.killAll h ps
   · exact Small.killAll h ps
   all_goals trivial
@@ -1565,7 +1573,7 @@ theorem smallL_lkill {ps : List Pointer} {r : LRes} (h : SmallL dm ctx r) : Smal
 theorem esc_lkill {items : List Ast.BlockItem} {ps : List Pointer} {r : LRes} (h : EscI dm items r) :
     Esc dm (.compound items) (lkill ps r) := by
   intro l m he ec
-  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ <;> simp only [lkill, reduceCtorEq] at he
+  rcases r with ⟨o, m'⟩ | ⟨j, m'⟩ | u | _ | _ | _ <;> simp only [lkill, reduceCtorEq] at he
   simp only [LRes.jump.injEq] at he
   obtain ⟨rfl, -⟩ := he
   exact h l m' rfl ec.enter
@@ -1577,10 +1585,11 @@ theorem lcoreOut_lkill {ids : List AllocId} {ps : List Pointer} (hk : KillsAs id
     (match lcoreOut r with
       | .error e => .error e
       | .ok (o, m2) => .ok (o, ids.foldl Mem.kill m2)) = lcoreOut (lkill ps r) := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · cases o <;> simp [lcoreOut, lkill, hk m]
   · rcases j with (_ | ⟨_, _⟩) | _ <;> simp [lcoreOut, lkill, hk m]
   · rfl
+  · cases hr
   · cases hr
   · cases hr
 

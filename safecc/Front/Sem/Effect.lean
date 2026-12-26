@@ -42,11 +42,17 @@ open safecc.C
 
 /-- How the evaluation of an expression of the fragment fails: with an
 undefined behaviour of the core semantics, or with unsequenced accesses
-to an object (§6.5p2). -/
+to an object (§6.5p2); as the objects of a function do not fit in the memory
+(`room`, a limit of the implementation, §5.2.4.1); or because an object of the
+implementation, where it keeps a value or an address during the evaluation, no
+longer holds it (`clobbered`). The last is no undefined behaviour of the program,
+which cannot designate such an object, but would be a mistake in the semantics
+or in the implementation. -/
 inductive Err where
   | ub (u : UB)
   | unseq
   | room
+  | clobbered
 
 /-- The objects an evaluation reads, the objects it modifies, and those
 of its modifications that no sequence point inside it orders before its

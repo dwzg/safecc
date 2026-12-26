@@ -126,6 +126,11 @@ for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats r
       # a count that is too large is no undefined behaviour of itself
       if [ "$gen" = safe_moves ] && [ "$want" -eq 134 ]; then continue; fi
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
+      # a mistake of the semantics or of the implementation, whatever the program does
+      if grep -q "object of the implementation was overwritten" "$dir/err"; then
+        echo "random  FAIL $seed ($t): $(head -n 1 "$dir/err")"
+        cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
+      fi
       if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
       if ! grep -q "outside the fragment" "$dir/err"; then
         if [ "$got" -ne "$want" ] || [ -s "$dir/err" ]; then

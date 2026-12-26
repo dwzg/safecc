@@ -5182,17 +5182,19 @@ theorem QR.bfPost (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (S
 /-- The value kept in the scratch object (`stashedEV`) refines
 `qstashed`. -/
 theorem QR.stashed (hs : Sane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
-    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (kr : IntKind) (fr : BFoot) :
-    QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr fr) := by
+    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (kr : IntKind) (y : SV) (fr : BFoot) :
+    QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr y fr) := by
   have hl := REv.load_int (k := .ullong) hs hc (LEv.var (dm := dm) hsc)
-  have hR : ∀ m1 v1 m1' fp1, qstashed dm ps kr fr m1 = .ok (v1, m1', fp1) →
+  have hR : ∀ m1 v1 m1' fp1, qstashed dm ps kr y fr m1 = .ok (v1, m1', fp1) →
       m1' = m1 ∧ ∃ z, readInt dm m1 .ullong ps = .ok z ∧ v1 = .int (dm.convert kr z) := by
     intro m1 v1 m1' fp1 h1
     unfold qstashed at h1
     obtain ⟨z1, hz1, h1⟩ := qbind_ok'.1 h1
-    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
-    obtain ⟨rfl, rfl, -⟩ := h1
-    exact ⟨rfl, z1, lift_eq_ok.1 hz1, rfl⟩
+    split at h1
+    · rename_i hy
+      cases h1
+      exact ⟨rfl, z1, lift_eq_ok.1 hz1, by rw [hy]⟩
+    · cases h1
   unfold stashedEV
   split
   · rename_i hk
@@ -5293,8 +5295,15 @@ theorem QR.stashedF (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Poin
       simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
         DataModel.width, DataModel.sizeOf, DataModel.charBit, h4, h8, Bool.false_eq_true, ↓reduceIte] <;>
       omega
-  obtain ⟨-, hm', N, hN⟩ := QR.stashed hs.sane hc hsc ik fr m hm (.int (dm.convert ik z)) m fr
-    (qbind_ok'.2 ⟨z, hz, rfl⟩)
+  have hu : dm.convert .ullong z = z := by
+    refine dm.convert_of_inRange _ _ (hs.sane.width _) ?_
+    have h8 := hs.i64
+    cases k <;> cases hk <;> simp only [fltSize] at hb <;>
+      simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, DataModel.isSigned,
+        DataModel.width, DataModel.sizeOf, DataModel.charBit, h8, Bool.false_eq_true, ↓reduceIte] <;>
+      omega
+  obtain ⟨-, hm', N, hN⟩ := QR.stashed hs.sane hc hsc ik (.int z) fr m hm (.int (dm.convert ik z)) m fr
+    (qbind_ok'.2 ⟨z, hz, by simp only [SV.toInt_int, hu, ↓reduceIte]; rfl⟩)
   refine ⟨⟨rfl, hb⟩, hm', N, fun f hf => ?_⟩
   rw [hN f hf, hzb]
   cases k <;> cases hk <;> simp only [toVal, SV.toInt, SV.toBits, hr] <;> rfl
@@ -5418,18 +5427,18 @@ theorem readInt_range (hs : PSane dm) {m m' : Mem} {p : Pointer} {z : Int} (hm :
 in the object at `ps` (`stashExpr`), before what is evaluated after it. -/
 theorem QR.stash (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {re E : Expr} {kr : IntKind} {t : CType}
-    {R : Mem → Except Err (SV × Mem × BFoot)} {F : BFoot → Mem → Except Err (SV × Mem × BFoot)}
-    (hr : QN dm ctx env re kr R) (hE : ∀ fr, QR dm ctx env E t (F fr)) :
+    {R : Mem → Except Err (SV × Mem × BFoot)} {F : SV → BFoot → Mem → Except Err (SV × Mem × BFoot)}
+    (hr : QN dm ctx env re kr R) (hE : ∀ y fr, QR dm ctx env E t (F y fr)) :
     QR dm ctx env (.comma (stashExpr core kr re) E) t (fun m => do
       let (y, m1, fr) ← R m
       let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
-      F fr m2) := by
+      F y fr m2) := by
   intro m hm w m' fp h
   obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok.1 h
   obtain ⟨m2, hw2, hF⟩ := qbind_ok.1 h
   replace hw2 := lift_eq_ok.1 hw2
   obtain ⟨y', rfl, hm1, w0, hw0, hk0, N0, hN0⟩ := hr m hm y m1 fr h0
-  obtain ⟨hfit, hm', N', hN'⟩ := hE fr m2 (hm1.storeW hw2) w m' fp hF
+  obtain ⟨hfit, hm', N', hN'⟩ := hE _ fr m2 (hm1.storeW hw2) w m' fp hF
   exact ⟨hfit, hm', evalRv_stash hs.sane hc hsc hm hm1.2.2.1 hw0 hk0 hN0
     hw2 (readInt_range hs hm1.2.2.1 (dm.convert_inRange _ _ (hs.sane.width _)) hw2) hN'⟩
 
@@ -5563,17 +5572,17 @@ theorem QR.bfStoreQ (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err 
   exact ⟨hfit, hm4, N', fun f hf => by simpa [toVal, SV.toInt] using hN' f hf⟩
 
 /-- The value that is kept is read without a change. -/
-theorem qstashed_mem {ps : Pointer} {kr : IntKind} {fr : BFoot} {m m' : Mem} {v : SV} {f : BFoot}
-    (h : qstashed dm ps kr fr m = .ok (v, m', f)) : m' = m := by
+theorem qstashed_mem {ps : Pointer} {kr : IntKind} {y : SV} {fr : BFoot} {m m' : Mem} {v : SV} {f : BFoot}
+    (h : qstashed dm ps kr y fr m = .ok (v, m', f)) : m' = m := by
   unfold qstashed at h
   obtain ⟨z, -, h⟩ := qbind_ok.1 h
-  cases h; rfl
+  split at h <;> cases h; rfl
 
-theorem qstashed_int {ps : Pointer} {kr : IntKind} {fr : BFoot} {m m' : Mem} {v : SV} {f : BFoot}
-    (h : qstashed dm ps kr fr m = .ok (v, m', f)) : ∃ x, v = .int x := by
+theorem qstashed_int {ps : Pointer} {kr : IntKind} {y : SV} {fr : BFoot} {m m' : Mem} {v : SV} {f : BFoot}
+    (h : qstashed dm ps kr y fr m = .ok (v, m', f)) : ∃ x, v = .int x := by
   unfold qstashed at h
   obtain ⟨z, -, h⟩ := qbind_ok.1 h
-  cases h; exact ⟨_, rfl⟩
+  split at h <;> cases h; exact ⟨_, rfl⟩
 
 theorem qbfGet_int {r : Mem → Except Err (SV × Mem × BFoot)} {b : BitF} {m m' : Mem} {v : SV}
     {f : BFoot} (h : qbfGet dm b r m = .ok (v, m', f)) : ∃ x, v = .int x := by
@@ -5593,12 +5602,12 @@ theorem QR.bfUpdIn (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (
     {aop : DataModel.ArithOp} {kr : IntKind} {R1 : Mem → Except Err (SV × Mem × BFoot)}
     (hR1 : ∀ m v m' f, R1 m = .ok (v, m', f) → m' = m)
     (hcur : QR dm ctx env (bitRV dm lv b).e (.int (bitKind dm b.kind b.width)) R1)
-    (hn1 : ∀ m v m' f, R1 m = .ok (v, m', f) → ∃ x, v = .int x) (fr : BFoot) :
+    (hn1 : ∀ m v m' f, R1 m = .ok (v, m', f) → ∃ x, v = .int x) (y : SV) (fr : BFoot) :
     QR dm ctx env (bfStoreExpr dm lv core
         (Elab.toKind b.kind (bfOpEV dm aop (bitCur dm lv b) (stashedEV core kr)
           (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind)
       (.int (bitKind dm b.kind b.width))
-      (qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr fr))) := by
+      (qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr y fr))) := by
   refine QR.bfStoreQ hs hc hq1 hl hsc hw0 hwk hsw hj (fun m v m' f h => ?_) ?_
   · obtain ⟨v1, m1, f1, v2, f2, h1, h2, -⟩ := qbin_ok h
     obtain ⟨u1, hu1, -⟩ := qmap_ok h1
@@ -5608,7 +5617,7 @@ theorem QR.bfUpdIn (hs : PSane dm) (hc : ctx.dm = dm) {r1 : Mem → Except Err (
   · rw [← bitKind_bfKind dm b.kind b.width]
     refine (QR.toKindN hs.sane hc (k := b.kind) (v := bfOpEV dm aop (bitCur dm lv b) (stashedEV core kr)
       (bitKind dm b.kind b.width) kr) bfOpEV_t
-      (QR.bfOp hs.sane hc rfl rfl hcur (QR.stashed hs.sane hc hsc kr fr) hn1 fun _ _ _ _ h => qstashed_int h)).mono
+      (QR.bfOp hs.sane hc rfl rfl hcur (QR.stashed hs.sane hc hsc kr y fr) hn1 fun _ _ _ _ h => qstashed_int h)).mono
         fun m _ w m' f hw => ⟨f, ?_⟩
     obtain ⟨v, hv, hw⟩ := qmap_ok hw
     obtain ⟨z, rfl⟩ := qbfUpd_int hv
@@ -5641,16 +5650,20 @@ abbrev atPlace (b : BitF) : BitF := { b with off := 0 }
 
 /-- The value kept in the scratch object, converted to its kind once more. -/
 theorem QN.stashed (hs : PSane dm) (hc : ctx.dm = dm) {core : Ident} {ps : Pointer}
-    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (k : IntKind) :
-    QN dm ctx env (stashedEV core k).e k (qmap (qstashed dm ps k {}) fun _ w => .ok (.int (dm.convert k w.toInt))) :=
-  (QR.stashed hs.sane hc hsc k {}).toQN.mono fun m _ v m' fp h => by
+    (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (k : IntKind) (y : SV) :
+    QN dm ctx env (stashedEV core k).e k (qmap (qstashed dm ps k y {}) fun _ w => .ok (.int (dm.convert k w.toInt))) :=
+  (QR.stashed hs.sane hc hsc k y {}).toQN.mono fun m _ v m' fp h => by
     obtain ⟨w, hw, hg⟩ := qmap_ok h
     refine ⟨fp, ?_⟩
     unfold qstashed at hw ⊢
     obtain ⟨z, hz, hw⟩ := qbind_ok.1 hw
+    split at hw
+    rotate_left
+    · cases hw
+    rename_i e
     cases hw
     cases hg
-    exact qnum_of (qbind_ok.2 ⟨z, hz, rfl⟩) (by simp only [SV.toInt_int, convert_convert hs.sane]; rfl)
+    exact qnum_of (qbind_ok.2 ⟨z, hz, if_pos e⟩) (by simp only [SV.toInt_int, convert_convert hs.sane]; rfl)
 
 /-- A simple assignment to a bit-field through its address (`qbfStoreP`,
 `Elab.assignEV`). -/
@@ -5665,10 +5678,10 @@ theorem QR.bfStoreP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp :
     QR dm ctx env (.comma (stashExpr core b.kind ve) (afterPre (placeExpr (some c) lv)
         (bfStoreExpr dm (bfVia (some c) lv) core (stashedEV core b.kind).e b.bit b.width b.kind)))
       (.int (bitKind dm b.kind b.width)) (qbfStoreP dm b ps pp r1 R) := by
-  refine (QR.stash hs hc hsc hv fun fr => QR.place hc hp hl
-    (K := fun r => qbfStore dm (atPlace b) ps r (qstashed dm ps b.kind {})) (fun q hq =>
+  refine (QR.stash hs hc hsc hv fun y fr => QR.place hc hp hl
+    (K := fun r => qbfStore dm (atPlace b) ps r (qstashed dm ps b.kind y {})) (fun q hq =>
       QR.bfStoreQ (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
-        (fun _ _ _ _ h => qstashed_mem h) (QN.stashed hs hc hsc b.kind)) fr).mono ?_
+        (fun _ _ _ _ h => qstashed_mem h) (QN.stashed hs hc hsc b.kind _)) fr).mono ?_
   · intro m _ v m' fp h
     unfold qbfStoreP at h
     obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok.1 h
@@ -5689,13 +5702,13 @@ theorem QR.bfUpdP (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : P
           (Elab.toKind b.kind (bfOpEV dm aop (bitCur dm (bfVia (some c) lv) b) (stashedEV core kr)
             (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind)))
       (.int (bitKind dm b.kind b.width)) (qbfUpdP dm b ps pp aop kr r1 R2) :=
-  QR.stash hs hc hsc hr fun fr => QR.place hc hp hl
+  QR.stash hs hc hsc hr fun y fr => QR.place hc hp hl
     (K := fun r => qbfStore dm (atPlace b) ps r (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm (atPlace b) r)
-      (qstashed dm ps kr fr))) (fun q hq =>
+      (qstashed dm ps kr y fr))) (fun q hq =>
       QR.bfUpdIn (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
         (fun _ _ _ _ h => qbfGet_mem (placed_quiet pp q) h)
         (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hw0 hwk hsw hj)
-        (fun _ _ _ _ h => qbfGet_int h) fr) fr
+        (fun _ _ _ _ h => qbfGet_int h) y fr) fr
 
 /-- `QR.bfStoreP` with the structure determined first (`qbfStoreL`). -/
 theorem QR.bfStoreL (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : Pointer}
@@ -5709,9 +5722,10 @@ theorem QR.bfStoreL (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp :
     QR dm ctx env (afterPre (placeExpr (some c) lv) (.comma (stashExpr core b.kind ve)
         (bfStoreExpr dm (bfVia (some c) lv) core (stashedEV core b.kind).e b.bit b.width b.kind)))
       (.int (bitKind dm b.kind b.width)) (qbfStoreL dm b ps pp r1 R) :=
-  QR.placeL hc hp hl fun q hq => (QR.stash hs hc hsc hv fun _ =>
+  QR.placeL hc hp hl fun q hq => (QR.stash hs hc hsc hv
+    (F := fun y _ => qbfStore dm (atPlace b) ps (placed dm pp q) (qstashed dm ps b.kind y {})) fun y _ =>
     QR.bfStoreQ (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
-      (fun _ _ _ _ h => qstashed_mem h) (QN.stashed hs hc hsc b.kind)).mono fun m _ v m' fp h => by
+      (fun _ _ _ _ h => qstashed_mem h) (QN.stashed hs hc hsc b.kind y)).mono fun m _ v m' fp h => by
     obtain ⟨⟨y, m1, fr⟩, h0, h⟩ := qbind_ok.1 h
     exact ⟨fp, qbind_ok.2 ⟨(.int (dm.convert b.kind y.toInt), m1, fr), qmap_of h0 rfl, h⟩⟩
 
@@ -5729,11 +5743,11 @@ theorem QR.bfUpdL (hs : PSane dm) (hc : ctx.dm = dm) {c core : Ident} {ps pp : P
           (Elab.toKind b.kind (bfOpEV dm aop (bitCur dm (bfVia (some c) lv) b) (stashedEV core kr)
             (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind)))
       (.int (bitKind dm b.kind b.width)) (qbfUpdL dm b ps pp aop kr r1 R2) :=
-  QR.placeL hc hp hl fun q hq => QR.stash hs hc hsc hr fun fr =>
+  QR.placeL hc hp hl fun q hq => QR.stash hs hc hsc hr fun y fr =>
     QR.bfUpdIn (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hsc hw0 hwk hsw hj
       (fun _ _ _ _ h => qbfGet_mem (placed_quiet pp q) h)
       (QR.bfGet (b := atPlace b) hs hc (placed_quiet pp q) (QL.via hc hp hq) hw0 hwk hsw hj)
-      (fun _ _ _ _ h => qbfGet_int h) fr
+      (fun _ _ _ _ h => qbfGet_int h) y fr
 
 /-- The value of a bit-field of a structure that an expression with side effects
 designates (`qbfGetP`, `Elab.rval`). -/

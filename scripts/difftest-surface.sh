@@ -53,6 +53,8 @@ msg="$(head -n 1 "$tmp" | sed 's/^safecc: [^ ]*: //')"
 if [ "$status" -eq 124 ] && [ "$secs" -ge "$LIMIT" ]; then say slow - -; exit; fi
 case "$msg" in "outside the fragment"*) say outside - -; exit ;; esac
 got="${msg:-$status}"
+# a mistake of the semantics or of the implementation, whatever the program does
+case "$msg" in *"object of the implementation was overwritten"*) say FAIL "$got" "no such failure"; exit ;; esac
 known="$(awk -F'\t' -v f="$f" -v t="$t" '$1 == f || $1 == f ":" t {print $2}' tests/Surface/DIFFERENCES.tsv)"
 case "$f" in
   */ub/*|*/trap/*) want="undefined behaviour" ;;

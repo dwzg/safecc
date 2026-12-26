@@ -399,7 +399,7 @@ def addrKept (pp : Pointer) (t : CType) (r1 : Mem → Except Err (SV × Mem × B
   let (p, m1, fl) ← r1 m
   let m2 ← lift (pstore dm σ m1 (.pointer {} t) pp (.ptr p.toPtr))
   let q ← lift (readPtr dm m2 pp)
-  if q ≠ p.toPtr then throw (.ub .invalidDeref)
+  if q ≠ p.toPtr then throw .clobbered
   pure (p, m2, fl)
 
 /-- As `fpAsg`, where `E1` is evaluated once by the implementation too, after
@@ -413,7 +413,7 @@ def fpAsgP (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let m2 ← lift (stash dm k m1 ps y.toBits)
   let (p, m3, fl) ← addrKept dm σ pp t r1 m2
   let z ← lift (unstash dm k m3 ps)
-  if z ≠ (y.toBits : Int) then throw (.ub .invalidDeref)
+  if z ≠ (y.toBits : Int) then throw .clobbered
   fpStep dm σ l r op t tr p fl y fr m3
 
 /-- As `fpAsgP`, where `E1` is evaluated before `E2` (`LvWay.before`): so what
@@ -427,7 +427,7 @@ def fpAsgL (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let (y, m2, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m1
   let m3 ← lift (stash dm k m2 ps y.toBits)
   let q ← lift (readPtr dm m3 pp)
-  if q ≠ p.toPtr then throw (.ub .invalidDeref)
+  if q ≠ p.toPtr then throw .clobbered
   fpStep dm σ l r op t tr p fl y fr m3
 
 /-- `E1 op= E2` with an operand of a floating type, by the way `w` in which the
@@ -473,7 +473,7 @@ def fpPostStep (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p
       let w ← lconv dm σ m' (some (.lv (.float k) {})) (.ptr p)
       pure (w, m')) m
   let z ← lift (unstash dm k m1 ps)
-  if z ≠ (y.toBits : Int) then throw (.ub .invalidDeref)
+  if z ≠ (y.toBits : Int) then throw .clobbered
   pure (.flt k y.toBits, m1, f)
 
 /-- `E1++` or `E1--` on an object of the floating type `k` that `r1` gives
@@ -530,7 +530,7 @@ evaluation. The check that the object holds it never fails, as no program
 designates the object. -/
 def keptF (k : FloatKind) (pf : Pointer) (y : SV) (fr : BFoot) (m : Mem) : Except Err (SV × Mem × BFoot) := do
   let z ← lift (unstash dm k m pf)
-  if z = (y.toBits : Int) then pure (y, m, fr) else throw (.ub .invalidDeref)
+  if z = (y.toBits : Int) then pure (y, m, fr) else throw .clobbered
 
 /-- The value that `E1 op= E2`, `l op= r`, stores in the bit-field `b`, where
 `E2` has the floating type `k` and the value `y` (§6.5.16.2p3): that of the

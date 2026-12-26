@@ -425,15 +425,15 @@ theorem qbfStoreR_eq (b : BitF) (ps : Pointer) {rF r sF s} (h : Sim rF r) (h' : 
     Sim (qbfStoreR dm b ps rF sF) (Sem.qbfStoreR dm b ps r s) := fun m =>
   bindM (h' m) fun ⟨_, m1, _⟩ => qbfStore_eq _ _ h (fun _ => rfl) m1
 
-theorem qstashed_eq (ps : Pointer) (kr : IntKind) (fr : BFoot) :
-    Sim (qstashed dm ps kr fr) (Sem.qstashed dm ps kr fr) := fun m =>
-  bind0 (by simp only [readInt_eq]) fun _ => rfl
+theorem qstashed_eq (ps : Pointer) (kr : IntKind) (y : SV) (fr : BFoot) :
+    Sim (qstashed dm ps kr y fr) (Sem.qstashed dm ps kr y fr) := fun m =>
+  bind0 (by simp only [readInt_eq]) fun _ => by split <;> rfl
 
 theorem qbfUpdR_eq (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) (kr : IntKind) {rF r sF s tF t}
     (h : Sim rF r) (h' : Sim sF s) (h2 : Sim tF t) :
     Sim (qbfUpdR dm b ps aop kr rF sF tF) (Sem.qbfUpdR dm b ps aop kr r s t) := fun m =>
   bindM (h2 m) fun ⟨_, _, _⟩ => bindM (liftM (writeInt_eq ..)) fun m2 =>
-    qbfStore_eq _ _ h (qbfUpd_eq _ _ _ h' (qstashed_eq _ _ _)) m2
+    qbfStore_eq _ _ h (qbfUpd_eq _ _ _ h' (qstashed_eq _ _ _ _)) m2
 
 theorem qbfPost_eq (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     Sim (qbfPost dm b ps aop rF sF) (Sem.qbfPost dm b ps aop r s) := fun m => by
@@ -467,14 +467,14 @@ theorem qbfPlaced_eq (b : BitF) (pp : Pointer) (fr : BFoot) {rF r KF K} (h : Sim
 theorem qbfStoreP_eq (b : BitF) (ps pp : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     Sim (qbfStoreP dm b ps pp rF sF) (Sem.qbfStoreP dm b ps pp r s) := fun m =>
   bindM (h' m) fun ⟨_, _, _⟩ => bindM (liftM (writeInt_eq ..)) fun m2 =>
-    qbfPlaced_eq _ _ _ h (fun hx => qbfStore_eq _ _ hx (qstashed_eq _ _ _)) m2
+    qbfPlaced_eq _ _ _ h (fun hx => qbfStore_eq _ _ hx (qstashed_eq _ _ _ _)) m2
 
 theorem qbfUpdP_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind) {rF r sF s}
     (h : Sim rF r) (h' : Sim sF s) :
     Sim (qbfUpdP dm b ps pp aop kr rF sF) (Sem.qbfUpdP dm b ps pp aop kr r s) := fun m =>
   bindM (h' m) fun ⟨_, _, _⟩ => bindM (liftM (writeInt_eq ..)) fun m2 =>
     qbfPlaced_eq _ _ _ h
-      (fun hx => qbfStore_eq _ _ hx (qbfUpd_eq _ _ _ (qbfGet_eq _ hx) (qstashed_eq _ _ _))) m2
+      (fun hx => qbfStore_eq _ _ hx (qbfUpd_eq _ _ _ (qbfGet_eq _ hx) (qstashed_eq _ _ _ _))) m2
 
 theorem qbfPlacedL_eq (b : BitF) (pp : Pointer) {keepF : FMem → SV → Except UB FMem} {keep : Mem → SV → Except UB Mem}
     (hk : ∀ m y, (keepF m y).map FMem.mem = keep m.mem y) {rF r sF s KF K} (h : Sim rF r) (h' : Sim sF s)
@@ -492,13 +492,13 @@ theorem qbfPlacedL_eq (b : BitF) (pp : Pointer) {keepF : FMem → SV → Except 
 
 theorem qbfStoreL_eq (b : BitF) (ps pp : Pointer) {rF r sF s} (h : Sim rF r) (h' : Sim sF s) :
     Sim (qbfStoreL dm b ps pp rF sF) (Sem.qbfStoreL dm b ps pp r s) :=
-  qbfPlacedL_eq _ _ (fun _ _ => writeInt_eq ..) h h' fun hx => qbfStore_eq _ _ hx (qstashed_eq _ _ _)
+  qbfPlacedL_eq _ _ (fun _ _ => writeInt_eq ..) h h' fun hx => qbfStore_eq _ _ hx (qstashed_eq _ _ _ _)
 
 theorem qbfUpdL_eq (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind) {rF r sF s}
     (h : Sim rF r) (h' : Sim sF s) :
     Sim (qbfUpdL dm b ps pp aop kr rF sF) (Sem.qbfUpdL dm b ps pp aop kr r s) :=
   qbfPlacedL_eq _ _ (fun _ _ => writeInt_eq ..) h h' fun hx =>
-    qbfStore_eq _ _ hx (qbfUpd_eq _ _ _ (qbfGet_eq _ hx) (qstashed_eq _ _ _))
+    qbfStore_eq _ _ hx (qbfUpd_eq _ _ _ (qbfGet_eq _ hx) (qstashed_eq _ _ _ _))
 
 theorem qbfGetP_eq (b : BitF) (pp : Pointer) {rF r} (h : Sim rF r) :
     Sim (qbfGetP dm b pp rF) (Sem.qbfGetP dm b pp r) := fun m => by
@@ -1576,6 +1576,7 @@ def Res.res : Res → LRes
   | .ub u => .ub u
   | .unseq => .unseq
   | .oom => .oom
+  | .clobbered => .clobbered
 
 theorem lofErr_eq (e : Err) : (lofErr e).res = Sem.lofErr e := by cases e <;> rfl
 

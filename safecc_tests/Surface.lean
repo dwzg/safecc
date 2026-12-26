@@ -29,6 +29,7 @@ def run (src : String) (t : Target := Target.rv64) (fuel : Nat := 1000) (d : Nat
     | .error (.why (.err (.ub u))) => s!"undefined: {u.clause}"
     | .error (.why (.err .unseq)) => "undefined: unsequenced"
     | .error (.why (.err .room)) => "room"
+    | .error (.why (.err .clobbered)) => "clobbered"
     | .error (.why (.halt .fuel)) => "fuel"
     | .error (.why (.halt .stuck)) => "stuck"
 

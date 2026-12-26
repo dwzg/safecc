@@ -262,6 +262,7 @@ def runOf (e : Ast.Expr) : String :=
     | .error _ => "?"
   | .error .unseq => "unseq"
   | .error .room => "room"
+  | .error .clobbered => "clobbered"
   | .error (.ub _) => "ub"
 
 -- §6.5p2: a side effect unsequenced with a value computation of the object
@@ -295,6 +296,7 @@ def runRL (e : Ast.Expr) : String :=
     | .error _ => "?"
   | .error .unseq => "unseq"
   | .error .room => "room"
+  | .error .clobbered => "clobbered"
   | .error (.ub _) => "ub"
 
 /-- Expressions on which the orders are compared. -/
@@ -586,6 +588,8 @@ accesses, `some (.error _)` for another undefined behaviour. -/
 def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
   match qval dm σp sm.1 e with
   | .error .unseq | .error .room => none
+  -- a mistake of the semantics: a value that no test expects
+  | .error .clobbered => some (.ok (987654321, 0))
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
     let x : Int := match w with
@@ -642,6 +646,8 @@ def lit (specs : List Ast.Spec) (ptrs : Nat) (x : Ast.Expr) : Ast.Expr :=
 def qrunL (σ : PEnv) (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
   match qval dm σ sm.1 e with
   | .error .unseq | .error .room => none
+  -- a mistake of the semantics: a value that no test expects
+  | .error .clobbered => some (.ok (987654321, 0))
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
     let x : Int := match w with
@@ -711,6 +717,8 @@ to `a`; `none` for unsequenced accesses. -/
 def qrunF (e : Ast.Expr) : Option (Except UB Int) :=
   match qval dm σf sm.1 e with
   | .error .unseq | .error .room => none
+  -- a mistake of the semantics: a value that no test expects
+  | .error .clobbered => some (.ok 987654321)
   | .error (.ub u) => some (.error u)
   | .ok (.int x, _, _) => some (.ok x)
   | .ok (.ptr q, _, _) => some (.ok (q.addr - pbase))

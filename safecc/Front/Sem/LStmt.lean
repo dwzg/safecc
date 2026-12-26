@@ -69,20 +69,23 @@ inductive Jump where
 /-- How the execution of a statement of the fragment ends: completed,
 with the memory then (`SRes`); by a jump out of it, with the memory then;
 with an undefined behaviour of the core semantics; with unsequenced
-accesses (§6.5p2); or because the objects of a block do not fit in the
-address space, a limit of the implementation (§5.2.4.1). -/
+accesses (§6.5p2); because the objects of a block do not fit in the
+address space, a limit of the implementation (§5.2.4.1); or because an object of
+the implementation was overwritten (`Err.clobbered`). -/
 inductive LRes where
   | ok (o : Out) (m : Mem)
   | jump (j : Jump) (m : Mem)
   | ub (u : UB)
   | unseq
   | oom
+  | clobbered
 
 /-- The end of an execution an expression's failure gives. -/
 def lofErr : Err → LRes
   | .ub u => .ub u
   | .unseq => .unseq
   | .room => .oom
+  | .clobbered => .clobbered
 
 /-- Whether an execution ended without completing: by a jump, or by a
 failure. The statements around it end with it too. -/
@@ -92,7 +95,7 @@ def LRes.failed : LRes → Bool
 
 /-- Whether an execution ended with a failure. -/
 def LRes.bad : LRes → Bool
-  | .ub _ | .unseq | .oom => true
+  | .ub _ | .unseq | .oom | .clobbered => true
   | _ => false
 
 variable (dm : DataModel) (σ : PEnv)

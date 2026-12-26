@@ -49,13 +49,14 @@ def RetConvd (dm : DataModel) (rt : CType) : LRes → Prop
 
 theorem retConvd_lkill {rt : CType} {ps : List Pointer} {r : LRes} (h : RetConvd dm rt r) :
     RetConvd dm rt (lkill ps r) := by
-  rcases r with ⟨o, m⟩ | ⟨(_ | ⟨_, _⟩) | _, m⟩ | u | _ | _ <;> first | trivial | exact h
+  rcases r with ⟨o, m⟩ | ⟨(_ | ⟨_, _⟩) | _, m⟩ | u | _ | _ | _ <;> first | trivial | exact h
 
 theorem retConvd_brkN {rt : CType} {r : LRes} (h : RetConvd dm rt r) :
     RetConvd dm rt (brkN r) := by
-  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _
+  rcases r with ⟨o, m⟩ | ⟨j, m⟩ | u | _ | _ | _
   · cases o <;> trivial
   · exact h
+  · trivial
   · trivial
   · trivial
   · trivial

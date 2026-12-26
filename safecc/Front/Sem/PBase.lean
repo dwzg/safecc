@@ -1719,8 +1719,8 @@ writes). The implementation keeps the converted value in its own object
 at `ps` (`Elab.scratchVar`), an `unsigned long long`, while it stores the
 bits, and reads it from there, as it reads each object it stores (the
 value of an assignment): the object holds it after the assignment, and
-the program cannot designate it, so an access to it through the lvalue
-is undefined, and so is one that `r1` makes to find the structure. The
+the program cannot designate it, so no access to it is through the lvalue
+or one that `r1` makes to find the structure (`Err.clobbered`). The
 implementation evaluates `r1` once for each byte it stores, so the bit-field
 may not be in the bytes that `r1` reads; an lvalue that reads objects is
 evaluated once, and the object that keeps its address is all that `r1` reads
@@ -1732,8 +1732,8 @@ def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem ×
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
   let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
   if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
-  if q.prov = ps.prov then throw (.ub .invalidDeref)
-  if hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then throw (.ub .invalidDeref)
+  if q.prov = ps.prov then throw .clobbered
+  if hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then throw .clobbered
   let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
   let x := dm.convert b.kind (← lift (readInt dm m3 .ullong ps))
   let U := bfBits b.width x * 2 ^ (b.bit % 8)
@@ -1752,12 +1752,14 @@ def qbfStoreR (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem �
 
 /-- The value of the right operand of an assignment, of kind `kr`, that
 the implementation keeps in its object at `ps` (`Elab.assignOpEV`), with
-the accesses `fr` of its evaluation: converted to `unsigned long long`
-and back (§6.3.1.3). -/
-def qstashed (ps : Pointer) (kr : IntKind) (fr : BFoot) (m : Mem) :
+the accesses `fr` of its evaluation: `y`, converted to `unsigned long long`
+and back (§6.3.1.3). The implementation reads it from the object. The check that
+the object still holds it never fails, as no program designates the object. -/
+def qstashed (ps : Pointer) (kr : IntKind) (y : SV) (fr : BFoot) (m : Mem) :
     Except Err (SV × Mem × BFoot) := do
   let z ← lift (readInt dm m .ullong ps)
-  pure (.int (dm.convert kr z), m, fr)
+  if z = dm.convert .ullong y.toInt then pure (.int (dm.convert kr (dm.convert .ullong y.toInt)), m, fr)
+  else throw .clobbered
 
 /-- A compound assignment `E op= y` to the bit-field `b` of the structure
 that `r1` gives (§6.5.16.2p3), with `y` evaluated first by `R2`, of kind
@@ -1771,7 +1773,7 @@ def qbfUpdR (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
   fun m => do
   let (y, m1, fr) ← R2 m
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
-  qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr fr)) m2
+  qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr y fr)) m2
 
 /-- `E++` (`aop` the addition) or `E--` (the subtraction) on the
 bit-field `b` of the structure that `r1` gives, whose value `R` reads
@@ -1783,9 +1785,8 @@ and stored as by simple assignment (§6.3.1.3, §6.5.16.1p2, `qbfStore`),
 a side effect of the expression. The implementation keeps the value read
 in its own object at `ps`, an `unsigned long long`, computes the new
 value from it for each byte it stores, and reads the value of the
-expression from it (`Elab.bitAssign`): an access to that object through
-the lvalue, or to it or the bit-field by `r1`, is undefined, as for
-`qbfStore`. -/
+expression from it (`Elab.bitAssign`): no access to that object is through
+the lvalue, and none to it or the bit-field by `r1`, as for `qbfStore`. -/
 def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
     (r1 R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   fun m => do
@@ -1794,7 +1795,7 @@ def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
   let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
   if q.prov = ps.prov || hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then
-    throw (.ub .invalidDeref)
+    throw .clobbered
   let rk := bfKind dm b.kind b.width
   let ck := dm.commonKind rk .int
   let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong x.toInt))
@@ -1824,7 +1825,7 @@ there. The check that the object holds `q` never fails, as no program
 designates the object. -/
 def placed (pp q : Pointer) (m : Mem) : Except Err (SV × Mem × BFoot) := do
   let p ← lift (readPtr dm m pp)
-  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw (.ub .invalidDeref)
+  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw .clobbered
 
 /-- An assignment to the bit-field `b` of the structure that `r1` gives, once
 its right operand is evaluated, with the accesses `fr`. The structure is
@@ -1856,7 +1857,7 @@ def qbfStoreP (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Me
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (v, m1, fr) ← r2 m
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
-  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})) m2
+  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind (.int (dm.convert b.kind v.toInt)) {})) m2
 
 /-- A compound assignment `E op= y` to the bit-field `b` of the structure that
 `r1` gives (§6.5.16.2p3) through the implementation's object at `pp`
@@ -1867,7 +1868,7 @@ def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind
   let (y, m1, fr) ← R2 m
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
   qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r
-    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr y fr))) m2
 
 /-- As `qbfPlaced`, where the structure is determined before the right operand is
 evaluated, by `R2` (`LvWay.before`): so what `r1` calls runs before its value is
@@ -1892,14 +1893,14 @@ def qbfPlacedL (b : BitF) (pp : Pointer) (keep : Mem → SV → Except UB Mem)
 /-- `qbfStoreP` with the structure determined first (`qbfPlacedL`). -/
 def qbfStoreL (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
-  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt))) r1 r2 fun _ _ r =>
-    qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt))) r1 r2 fun v _ r =>
+    qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind (.int (dm.convert b.kind v.toInt)) {})
 
 /-- `qbfUpdP` with the structure determined first (`qbfPlacedL`). -/
 def qbfUpdL (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
     (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong v.toInt)) r1 R2 fun _ fr r => qbfStore dm { b with off := 0 } ps r
-    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong v.toInt)) r1 R2 fun y fr r => qbfStore dm { b with off := 0 } ps r
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr y fr))
 
 /-- The value of the bit-field `b` of the structure that `r1` gives, an expression
 with side effects (§6.3.2.1p2): it is evaluated once, and the implementation keeps

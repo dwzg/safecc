@@ -5185,7 +5185,7 @@ kind: def
 universes: []
 axioms: Quot.sound, propext
 type-digest: da797ab1b22a5f61cd39edaeeae61d7856733e7f745d4d1640fb6ce6b0c688d1
-body-digest: cf7677657fc09209419378a5bbdc748076547721d3f008d70bda69ebcb8d9109
+body-digest: c84cca06890ee519fd79c03066d9524853c246caa5e03b48fe66e6852d95b97d
 type:
     safecc.C.DataModel →
       safecc.Front.Sem.BitF →
@@ -5217,7 +5217,7 @@ body:
                 (safecc.Front.Sem.writeInt dm m1 safecc.C.IntKind.ullong ps (dm.convert safecc.C.IntKind.ullong y.toInt))
           safecc.Front.Sem.qbfStore dm b ps r1
               (safecc.Front.Sem.qbfUpd dm aop (safecc.Front.Sem.bfKind dm b.kind b.width) kr R1
-                (safecc.Front.Sem.qstashed dm ps kr fr))
+                (safecc.Front.Sem.qstashed dm ps kr y fr))
               m2
 
 ## safecc.Front.Sem.fpAsg
@@ -6181,7 +6181,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: b6bfdb2fc2b2622cd6ea476710b2465475a0bdcf3fda5754377e170bedf02c87
-body-digest: 9d27b665a76e6d80de852e98e975ed25199f4103e3571a4363d7517e1d76d90b
+body-digest: 32b6be3de71712558fcb995f104e9d092fb351dc6c8411ab5873166f57f7bf80
 body-aux: safecc.Front.Sem.evalR._f, safecc.Front.Sem.evalR._sparseCasesOn_1, safecc.Front.Sem.evalR._sparseCasesOn_2, safecc.Front.Sem.evalR._sparseCasesOn_3, safecc.Front.Sem.evalR.match_1
 type:
     safecc.C.DataModel →
@@ -6202,7 +6202,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2d4b57347786d10bb02404439ca0864d243ea1f3cd588344d9fb85fe64ce706b
-body-digest: b7c28c9d8f9c76d4a9f638a7192fa1ca4aa5a3ef70dcf77d1642555f23e6fe70
+body-digest: 3e11d346c11354aa9bb8215bf58abd05cba3a6b37ff4923dd893c55275cb0edb
 body-aux: safecc.Front.Sem.evalCall.match_1, safecc.Front.Sem.evalCall.match_3
 type:
     safecc.C.DataModel →
@@ -6281,6 +6281,7 @@ body:
               (fun (u : safecc.C.UB) => Except.error (safecc.Front.Sem.Why.err (safecc.Front.Sem.Err.ub u)))
               (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.unseq))
               (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.room))
+              (fun (_ : Unit) => Except.error (safecc.Front.Sem.Why.err safecc.Front.Sem.Err.clobbered))
               (fun (o : safecc.Front.Sem.Out) (m : safecc.C.Mem) =>
                 Except.error (safecc.Front.Sem.Why.halt safecc.Front.Sem.Halt.stuck))
               fun (l : String) (m : safecc.C.Mem) => Except.error (safecc.Front.Sem.Why.halt safecc.Front.Sem.Halt.stuck))
@@ -6388,7 +6389,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: ca143057560cf268ecf43a344aff071b0170d939505f4f883a16d1651a3da927
-body-digest: 922c89049b40c6b28d205f611c8ba107331738806c8197be395acd5c2806000b
+body-digest: c1c1ab02f6c7554122c802146603f38219a992081d11e9eebbddb27909ef3d43
 body-aux: safecc.Front.Sem.evalProg._sparseCasesOn_1, safecc.Front.Sem.evalProg._sparseCasesOn_2, safecc.Front.Sem.evalProg._sparseCasesOn_3, safecc.Front.Sem.evalProg._sparseCasesOn_6, safecc.Front.Sem.evalProg.match_1, safecc.Front.Sem.evalProg.match_6
 type:
     safecc.C.DataModel →

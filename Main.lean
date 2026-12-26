@@ -221,6 +221,7 @@ def runSurface (t : Target) (file : String) : IO UInt32 := do
     | .error .start | .error (.why (.err .room)) => fail 125 "out of memory"
     | .error (.why (.err (.ub u))) =>
       fail 125 s!"undefined behaviour: {((reprStr u).splitOn ".").getLastD ""} (C17 {u.clause})"
+    | .error (.why (.err .clobbered)) => fail 125 "an object of the implementation was overwritten"
     | .error (.why (.err .unseq)) => fail 125 "undefined behaviour: unsequenced (C17 6.5p2)"
     | .error (.why (.halt .fuel)) => fail 125 "out of fuel"
     | .error (.why (.halt .stuck)) => fail 125 "stuck: no rule of the surface semantics applies"

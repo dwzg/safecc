@@ -557,13 +557,13 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
         DataModel.charBit, DataModel.sizeOf, hs.i64] at hr
       simp at hr
       omega
-    have hq : QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr {}) :=
-      QR.stashed hs.sane hc (hcore rfl) kr {}
+    have hq : QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr (.int y) {}) :=
+      QR.stashed hs.sane hc (hcore rfl) kr _ {}
     have hw := QR.volStore (σ := σ) (aop := aop) (lk := lk) hs.sane hc h1 (show (stashedEV core kr).t = .int kr from rfl) hq
-    obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) (R2 := qstashed dm ps kr {}) (f2 := {}) (y := .int y) hs.sane hc rfl e3
+    obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) (R2 := qstashed dm ps kr (.int y) {}) (f2 := {}) (y := .int y) hs.sane hc rfl e3
       (fun ev => by
         have : readInt dm (emitEv m2 ev) .ullong ps = readInt dm m2 .ullong ps := rfl
-        simp only [qstashed, this, hz, lift, Except.mapError, bind, Except.bind, pure, Except.pure,
+        simp only [qstashed, this, hz, SV.toInt_int, ↓reduceIte, lift, Except.mapError, bind, Except.bind, pure, Except.pure,
           stashed_back hs hy]) e4
     obtain ⟨g1, g2, N', hN'⟩ := hw m2 hm2 _ _ _ e6
     exact ⟨g1, g2, evalRv_stash hs.sane hc (hcore rfl) hm hm1.2.2.1 hnum hnk hN0

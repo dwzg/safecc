@@ -91,6 +91,14 @@ edit safecc/Front/Elab/Expr.lean
 -    bindParam di.name t
 +    bindParam none t
 
+mutant kept-value-lost
+kind elaborator
+what the object that keeps the right operand of an assignment to a bit-field is overwritten before it is read (§6.5.16.2p3)
+edit safecc/Front/Elab/Conv.lean
+-        stash := some (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e))
++        stash := some (.comma (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e))
++          (.assign ull (.var tmp) (.intConst .ullong 7)))
+
 # ------------------------------------------------------------------- backend
 
 mutant cfg-for-continue
@@ -574,6 +582,14 @@ edit safecc/Front/Sem/BitField.lean
 edit safecc/Front/Elab/Conv.lean
 -  else if w < dm.width .int then .int
 +  else if w < 1 then .int
+
+mutant spec-kept-order
+kind spec
+what a left operand that steps a floating object is evaluated while the right one is kept in the object that the step uses
+follow the elaborator takes the order from the same function (formWay), and the proofs hold: the semantics gives no value then, but Err.clobbered. That --run-surface stops with 125 and says so is what shows that the tests see it
+edit safecc/Front/Sem/Cst.lean
+-  | .postfix _ (.ident x) | .prefix _ (.ident x) => P x
++  | .postfix _ (.ident _) | .prefix _ (.ident _) => true
 
 mutant spec-octal
 kind spec

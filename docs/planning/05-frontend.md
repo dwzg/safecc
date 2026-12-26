@@ -893,6 +893,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      rejects. Each operand is evaluated in the memory the operands
      before it have left, and the memories stay small because a store
      keeps the sizes of the allocations.
+     Where the implementation keeps a value or an address in an object of
+     its own while something else is evaluated (`.scratch`, `.place`), the
+     semantics stores it there too, but never computes with what it reads
+     back: it has the value from the evaluation, and checks that the
+     object still holds it (`qstashed`, `placed`, `keptF`). If it does
+     not, the evaluation fails with an error of its own,
+     `Err.clobbered`, which is no undefined behaviour of the program
+     but a mistake of the semantics or of the implementation;
+     `--run-surface` reports it with status 125, and
+     `difftest-random.sh` and `difftest-surface.sh` fail on it whatever
+     the program was expected to do.
      The fragment has casts (§6.5.4) to a type name of the fragment
      (`ltyName`: specifiers that `lbase` reads and pointer declarators
      whose qualifiers are `const`, §6.7.7), whose qualifiers do not
