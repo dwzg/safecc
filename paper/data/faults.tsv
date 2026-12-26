@@ -36,3 +36,5 @@ f85b581	planning	the parser did not know the enumeration constants of a paramete
 0af174c	planning	a parameter was not in scope in the later parameters of its list
 6d1ac7f	planning	the address of a _Thread_local object was accepted in an initializer that has to be constant
 f310b2e	planning	a string literal before one with an encoding prefix was encoded without it
+64df41c	planning	a wide character constant with several characters was checked for its range at the last one only
+64df41c	planning	a function definition with more than two pairs of parentheses around its name was rejected
