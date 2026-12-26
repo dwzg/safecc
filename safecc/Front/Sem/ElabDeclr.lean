@@ -66,19 +66,70 @@ theorem checkedParams_ok {p : E (List (Option String × QType))} {s s' : Elab.St
   obtain ⟨g, s3, h3, h2⟩ := stbind_ok h2
   cases h3
   revert h2
-  cases dupName (s1.ids.headD []) (r.filterMap (·.1)) with
+  cases dupName ((s1.ids.headD []).filter (!isParam ·)) (r.filterMap (·.1)) with
   | some x => intro h2; exact absurd h2 err_ok
   | none => intro h2; cases h2; rfl
 
-theorem inScope_checked {p : E (List (Option String × QType))} {s s' : Elab.St}
-    {r : List (Option String × QType)} (h : inScope (checkedParams p) s = .ok (r, s')) :
-    inScope p s = .ok (r, s') := by
-  unfold inScope at h ⊢
+/-- `Elab.withScope` in an empty scope is `Elab.inScope`. -/
+theorem withScope_in {α : Type} {p : E α} {s s' : Elab.St} {r : α × Scope} (h : withScope {} p s = .ok (r, s')) :
+    inScope p s = .ok (r.1, s') := by
+  unfold withScope at h
+  unfold inScope
   simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
-    StateT.modifyGet, pure, StateT.pure, Except.pure] at h ⊢
-  obtain ⟨⟨r1, s1⟩, h1, h⟩ := bind_ok.1 h
-  rw [checkedParams_ok h1]
-  exact h
+    StateT.modifyGet, get, getThe, MonadStateOf.get, StateT.get, set, MonadStateOf.set, StateT.set,
+    pure, StateT.pure, Except.pure] at h ⊢
+  rcases h1 : p { s with ids := [] :: s.ids, tags := [] :: s.tags } with _ | ⟨r1, s1⟩ <;>
+    rw [h1] at h <;> dsimp only at h ⊢
+  · cases h
+  · cases h; rfl
+
+/-- `Elab.paramList`: the parameters that `p` gives in a new scope, and the other
+declarations of it. -/
+theorem paramList_ok {p : E (List (Option String × QType))} {s s' : Elab.St}
+    {r : List (Option String × QType)} {sc : Scope} (h : paramList p s = .ok ((r, sc), s')) :
+    ∃ s1, p { s with ids := [] :: s.ids, tags := [] :: s.tags } = .ok (r, s1) ∧
+      s' = { s1 with ids := s1.ids.drop 1, tags := s1.tags.drop 1 } ∧
+      sc = { ids := (s1.ids.head?.getD []).filter (!isParam ·), tags := s1.tags.head?.getD [] } := by
+  unfold paramList withScope at h
+  simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet, get, getThe, MonadStateOf.get, StateT.get, set, MonadStateOf.set, StateT.set,
+    pure, StateT.pure, Except.pure] at h
+  rcases h1 : checkedParams p { s with ids := [] :: s.ids, tags := [] :: s.tags } with _ | ⟨r1, s1⟩ <;>
+    rw [h1] at h <;> dsimp only at h
+  · cases h
+  · cases h
+    exact ⟨s1, checkedParams_ok h1, rfl, rfl⟩
+
+/-- `s'` is the state `s`, but for parameters that are in scope in the innermost
+scope (`Elab.bindParam`). -/
+def ParamsIn (s s' : Elab.St) : Prop :=
+  ∃ f fs fr, s.ids = f :: fs ∧ (∀ b ∈ fr, isParam b = true) ∧ s' = { s with ids := (fr ++ f) :: fs }
+
+theorem ParamsIn.refl {s : Elab.St} (h : s.ids ≠ []) : ParamsIn s s := by
+  obtain ⟨f, fs, hs⟩ := List.exists_cons_of_ne_nil h
+  exact ⟨f, fs, [], hs, by simp, by rw [List.nil_append, ← hs]⟩
+
+theorem ParamsIn.trans {s1 s2 s3 : Elab.St} (h1 : ParamsIn s1 s2) (h2 : ParamsIn s2 s3) : ParamsIn s1 s3 := by
+  obtain ⟨f, fs, fr, e, hf, rfl⟩ := h1
+  obtain ⟨f', fs', fr', e', hf', rfl⟩ := h2
+  cases e'
+  refine ⟨f, fs, fr' ++ fr, e, fun b hb => ?_, by rw [List.append_assoc]⟩
+  rcases List.mem_append.1 hb with hb | hb
+  · exact hf' b hb
+  · exact hf b hb
+
+theorem ParamsIn.ne {s1 s2 : Elab.St} (h : ParamsIn s1 s2) : s2.ids ≠ [] := by
+  obtain ⟨_, _, _, _, _, rfl⟩ := h; simp
+
+/-- The scope of a parameter list that declares parameters only. -/
+theorem ParamsIn.leave {s s1 : Elab.St} (h : ParamsIn { s with ids := [] :: s.ids, tags := [] :: s.tags } s1) :
+    { s1 with ids := s1.ids.drop 1, tags := s1.tags.drop 1 } = s ∧
+      ({ ids := (s1.ids.head?.getD []).filter (!isParam ·), tags := s1.tags.head?.getD [] } : Scope) = {} := by
+  obtain ⟨f, fs, fr, e, hf, rfl⟩ := h
+  cases e
+  refine ⟨rfl, ?_⟩
+  simp only [List.head?_cons, Option.getD_some, List.append_nil, Scope.mk.injEq, and_true]
+  exact List.filter_eq_nil_iff.2 fun b hb => by simp [hf b hb]
 
 /-! ## The types of the declarators -/
 
@@ -106,6 +157,53 @@ theorem TdOk.push {td : String → Option (CType × Qual)} {ids : List (List (St
   intro x t c hx
   obtain ⟨h1, h2⟩ := h x t c hx
   exact ⟨by simpa [List.findSome?] using h1, h2⟩
+
+theorem findSome_param {ids : List (List (String × Binding))} {x y : String} {b : Binding} (h : y ≠ x) :
+    ∀ {f fs}, ids = f :: fs → (((x, b) :: f) :: fs).findSome? (·.lookup y) = ids.findSome? (·.lookup y) := by
+  rintro f fs rfl
+  simp [List.findSome?_cons, List.lookup, beq_false_of_ne h]
+
+theorem hideId_some {α : Type} {f : String → Option α} {x : Option String} {y : String} {a : α}
+    (h : hideId f x y = some a) : f y = some a ∧ ∀ z, x = some z → y ≠ z := by
+  cases x with
+  | none => exact ⟨h, fun _ h => by cases h⟩
+  | some z =>
+    simp only [hideId] at h
+    split at h
+    · cases h
+    · rename_i hn; exact ⟨h, fun _ e => by cases e; exact hn⟩
+
+theorem TdShape.hide {td : String → Option (CType × Qual)} (h : TdShape td) (x : Option String) :
+    TdShape (hideId td x) := fun y t c hy => h y t c (hideId_some hy).1
+
+/-- A parameter is in scope after its declarator (`Elab.bindParam`), and hides what
+its identifier named before (`hideId`). -/
+theorem bindParam_ok {x : Option String} {t : QType} {s s' : Elab.St} {u : Unit} (hne : s.ids ≠ [])
+    (h : bindParam x t s = .ok (u, s')) :
+    ParamsIn s s' ∧ (∀ st, TagsOk st s → TagsOk st s') ∧ (∀ td, TdOk td s.ids → TdOk (hideId td x) s'.ids) ∧
+      ∀ (dm : DataModel) (ec : String → Option Int), IceAgrees dm (PEnv.ofEcs ec) s →
+        IceAgrees dm (PEnv.ofEcs (hideId ec x)) s' := by
+  obtain ⟨f, fs, hs⟩ := List.exists_cons_of_ne_nil hne
+  cases x with
+  | none =>
+    cases h
+    exact ⟨.refl hne, fun _ h => h, fun _ h => h, fun _ _ h => h⟩
+  | some x =>
+    simp only [bindParam, bindId, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+      Except.pure, hs, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    refine ⟨⟨f, fs, [(x, .var x t false)], hs, by simp [isParam], rfl⟩, fun _ h => h, fun td htd y ty c hy => ?_,
+      fun dm ec h => ⟨h.dm, fun y v hy => ?_, fun _ _ _ h => by simp [PEnv.ofEcs] at h⟩⟩
+    · obtain ⟨h1, h2⟩ := hideId_some hy
+      rw [findSome_param (h2 x rfl) hs]
+      exact htd y ty c h1
+    · simp only [PEnv.ofEcs, Option.map_eq_some_iff] at hy
+      obtain ⟨a, hy, e⟩ := hy
+      cases e
+      obtain ⟨h1, h2⟩ := hideId_some hy
+      show List.findSome? _ (((x, Binding.var x t false) :: f) :: fs) = _
+      rw [findSome_param (h2 x rfl) hs]
+      exact h.enum y _ (by simp [PEnv.ofEcs, h1])
 
 /-- The object types of the fragment have the shape `TdShape` asks. -/
 theorem objTy_shape {E : TypeEnv} {t : CType} (h : objTy E t = true) :
@@ -470,7 +568,7 @@ theorem elabDeclarator_bare {n : Nat} {base : QType} {ptrs : List (List String)}
     {d : Ast.DirectDecl} {s s' : Elab.St} {di : DeclInfo} (hd : d = .none ∨ ∃ x, d = .ident x)
     (hq : ptrs.all pquOk = true)
     (h : elabDeclarator n base (.mk ptrs d) s = .ok (di, s')) :
-    s' = s ∧ di.ty = ptrs.foldl ptrQ base := by
+    s' = s ∧ di.name = d.name? ∧ di.ty = ptrs.foldl ptrQ base := by
   cases n with
   | zero => rw [elabDeclarator] at h; exact absurd h err_ok
   | succ n =>
@@ -485,7 +583,7 @@ theorem elabDeclarator_bare {n : Nat} {base : QType} {ptrs : List (List String)}
       rw [elabDirect.eq_def] at h
       rcases hd with rfl | ⟨x, rfl⟩ <;>
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h <;>
-        exact ⟨h.2.symm, by rw [← h.1]⟩
+        exact ⟨h.2.symm, by rw [← h.1]; rfl, by rw [← h.1]⟩
   · intro q hq' b s
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
     have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
@@ -502,7 +600,7 @@ theorem elabDeclarator_parrP {n : Nat} {t0 : CType} {c0 : Qual} {ptrs : List (Li
     (hq : ptrs.all pquOk = true) (hsz : protoSize sz = true)
     (h : elabDeclarator n { ty := t0, const := c0.const, volatile := c0.volatile } (.mk ptrs (.array d [] sz)) s =
       .ok (di, s')) :
-    s' = s ∧ ∃ len : Nat, di.ty =
+    s' = s ∧ di.name = d.name? ∧ ∃ len : Nat, di.ty =
       { ty := .array (ptrDecl (t0, c0) ptrs).1 len, const := (ptrDecl (t0, c0) ptrs).2.const,
         volatile := (ptrDecl (t0, c0) ptrs).2.volatile } := by
   cases n with
@@ -558,27 +656,27 @@ theorem elabDeclarator_parrP {n : Nat} {t0 : CType} {c0 : Qual} {ptrs : List (Li
   rw [elabDirect.eq_def] at h4
   rcases hd with rfl | ⟨x, rfl⟩ <;> dsimp only at h4 <;>
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4 <;>
-    exact ⟨h4.2.symm, len, by rw [← h4.1]⟩
+    exact ⟨h4.2.symm, by rw [← h4.1]; rfl, len, by rw [← h4.1]⟩
 
 /-- The elaborator on the parameter declarations of a function
-declaration of the fragment (§6.7.6.3p7): the types of the parameters. -/
+declaration of the fragment (§6.7.6.3p7): the types of the parameters,
+which are in scope after it. -/
 theorem elabParams_proto {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Qual)} (hsh : TdShape td) :
-    ∀ (ps : List Ast.Param) (L : List CType) (n : Nat) (s s' : Elab.St)
-      (r : List (Option String × QType)),
-    ps.mapM (lprotoParam st td) = some L → TagsOk st s → TdOk td s.ids → elabParams n ps s = .ok (r, s') →
-    s' = s ∧ r.map (·.2.ty) = L
-  | [], L, n, s, s', r, hm, _, _, h => by
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
+    :
+    ∀ (ps : List Ast.Param) (td : String → Option (CType × Qual)) (L : List CType) (n : Nat) (s s' : Elab.St)
+      (r : List (Option String × QType)), TdShape td →
+    lprotoParamL st td ps = some L → TagsOk st s → TdOk td s.ids → s.ids ≠ [] → elabParams n ps s = .ok (r, s') →
+    ParamsIn s s' ∧ r.map (·.2.ty) = L
+  | [], _, L, n, s, s', r, _, hm, _, _, hne, h => by
+    simp only [lprotoParamL, Option.some.injEq] at hm
     subst hm
     cases n with
     | zero => rw [elabParams] at h; exact absurd h err_ok
     | succ n =>
       simp only [elabParams, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      exact ⟨h.2.symm, by simp [← h.1]⟩
-  | p :: ps, L, n, s, s', r, hm, ht, htd, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at hm
+      exact ⟨h.2 ▸ .refl hne, by simp [← h.1]⟩
+  | p :: ps, td, L, n, s, s', r, hsh, hm, ht, htd, hne, h => by
+    simp only [lprotoParamL, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hm
     obtain ⟨t, hp, L', hL', rfl⟩ := hm
     cases n with
     | zero => rw [elabParams] at h; exact absurd h err_ok
@@ -599,12 +697,15 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)}
       simp only [hsq, List.contains_nil, Bool.false_eq_true, ↓reduceIte, Ast.countOf,
         List.findSome?_nil, Option.isSome_none, hsc', List.isEmpty_nil] at h
       obtain ⟨di, s2, h2, h4⟩ := stbind_ok h
-      obtain ⟨rfl, len, hdi⟩ := elabDeclarator_parrP hd' hq hsz h2
+      obtain ⟨rfl, hnm, len, hdi⟩ := elabDeclarator_parrP hd' hq hsz h2
+      obtain ⟨u, s2', hbp, h4⟩ := stbind_ok h4
+      obtain ⟨kb, tb, db, -⟩ := bindParam_ok hne hbp
       obtain ⟨r', s3, h3, h5⟩ := stbind_ok h4
-      obtain ⟨rfl, hr'⟩ := elabParams_proto hsh ps L' n _ s3 r' hL' ht htd h3
+      obtain ⟨k3, hr'⟩ := elabParams_proto ps _ L' n _ s3 r' (hsh.hide _) hL' (tb _ ht)
+        (by have := db _ htd; rw [hnm] at this; exact this) kb.ne h3
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
       obtain ⟨rfl, rfl⟩ := h5
-      refine ⟨rfl, ?_⟩
+      refine ⟨kb.trans k3, ?_⟩
       simp [hr', hdi, adjustParam]
     rw [elabParams] at h
     simp only [bind, StateT.bind, Except.bind] at h
@@ -618,29 +719,32 @@ theorem elabParams_proto {st : String → Option (CompositeKind × String)}
         List.isEmpty_nil] at h
     all_goals
       obtain ⟨di, s2, h2, h4⟩ := stbind_ok h
-      obtain ⟨rfl, hdi⟩ := elabDeclarator_bare (by simp) hq h2
+      obtain ⟨rfl, hnm, hdi⟩ := elabDeclarator_bare (by simp) hq h2
+      obtain ⟨u, s2', hbp, h4⟩ := stbind_ok h4
+      obtain ⟨kb, tb, db, -⟩ := bindParam_ok hne hbp
       obtain ⟨r', s3, h3, h5⟩ := stbind_ok h4
-      obtain ⟨rfl, hr'⟩ := elabParams_proto hsh ps L' n _ s3 r' hL' ht htd h3
+      obtain ⟨k3, hr'⟩ := elabParams_proto ps _ L' n _ s3 r' (hsh.hide _) hL' (tb _ ht)
+        (by have := db _ htd; rw [hnm] at this; exact this) kb.ne h3
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
       obtain ⟨rfl, rfl⟩ := h5
-      refine ⟨rfl, ?_⟩
+      refine ⟨kb.trans k3, ?_⟩
       simp only [List.map_cons, hr', List.cons.injEq, and_true]
       rw [hdi, ptrQ_fold _ _ _ hq]
       rw [ladjust_adjust hc (lbaseP_shape hsh hb)]
 
 theorem lprotoParam_baseTy {st : String → Option (CompositeKind × String)}
-    {td : String → Option (CType × Qual)} (hsh : TdShape td) :
-    ∀ {ps : List Ast.Param} {L : List CType}, ps.mapM (lprotoParam st td) = some L →
+    :
+    ∀ {ps : List Ast.Param} {td : String → Option (CType × Qual)} {L : List CType}, TdShape td →
+      lprotoParamL st td ps = some L →
       (∀ t ∈ L, baseTy t = true) ∧ ∀ p ∈ ps, ∃ specs d, p = .mk specs d ∧ specs ≠ [] ∧
         ∃ ptrs, d.1 = ptrs ∧ ptrs.all pquOk = true
-  | [], L, h => by
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+  | [], _, L, _, h => by
+    simp only [lprotoParamL, Option.some.injEq] at h
     subst h; simp
-  | p :: ps, L, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
+  | p :: ps, td, L, hsh, h => by
+    simp only [lprotoParamL, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
     obtain ⟨t, hp, L', hL', rfl⟩ := h
-    obtain ⟨ht, hs⟩ := lprotoParam_baseTy hsh hL'
+    obtain ⟨ht, hs⟩ := lprotoParam_baseTy (hsh.hide _) hL'
     obtain ⟨specs, ptrs, d, t0, c0, rfl, hb, hq, hcase⟩ := lprotoParam_some hp
     refine ⟨?_, ?_⟩
     · intro a ha
@@ -696,30 +800,24 @@ theorem inScope_proto {st : String → Option (CompositeKind × String)}
     {tys : List CType} {n : Nat} {s s' : Elab.St}
     {r : List (Option String × QType)} (hps : lprotoParams st td pps = some tys) (ht : TagsOk st s)
     (htd : TdOk td s.ids)
-    (h : inScope (elabParams n pps) s = .ok (r, s')) :
-    s' = s ∧ ((r = [(none, { ty := .void })] ∧ tys = []) ∨
+    {sc : Scope} (h : paramList (elabParams n pps) s = .ok ((r, sc), s')) :
+    s' = s ∧ sc = {} ∧ ((r = [(none, { ty := .void })] ∧ tys = []) ∨
       r.map (·.2.ty) = tys) := by
-  unfold inScope at h
-  simp only [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
-    StateT.modifyGet, pure, StateT.pure, Except.pure] at h
-  obtain ⟨⟨r1, s1⟩, h1, h⟩ := bind_ok.1 h
+  obtain ⟨s1, h1, rfl, rfl⟩ := paramList_ok h
   have ht' : TagsOk st { s with ids := [] :: s.ids, tags := [] :: s.tags } :=
     fun tg k c h' => ht tg k c h'
-  have key : s1 = { s with ids := [] :: s.ids, tags := [] :: s.tags } ∧
-      ((r1 = [(none, { ty := .void })] ∧ tys = []) ∨
-        r1.map (·.2.ty) = tys) := by
+  have key : ParamsIn { s with ids := [] :: s.ids, tags := [] :: s.tags } s1 ∧
+      ((r = [(none, { ty := .void })] ∧ tys = []) ∨
+        r.map (·.2.ty) = tys) := by
     unfold lprotoParams at hps
     split at hps
     · cases hps
     · cases hps
       obtain ⟨e1, e2⟩ := elabParams_void h1
-      exact ⟨e1, .inl ⟨e2, rfl⟩⟩
-    · obtain ⟨e1, e2⟩ := elabParams_proto hsh _ _ _ _ _ _ hps ht' htd.push h1
+      exact ⟨by rw [e1]; exact .refl (by simp), .inl ⟨e2, rfl⟩⟩
+    · obtain ⟨e1, e2⟩ := elabParams_proto _ _ _ _ _ _ _ hsh hps ht' htd.push (by simp) h1
       exact ⟨e1, .inr e2⟩
-  obtain ⟨rfl, hr⟩ := key
-  simp only [Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl⟩ := h
-  exact ⟨rfl, hr⟩
+  exact ⟨key.1.leave.1, key.1.leave.2, key.2⟩
 
 theorem lprotoDecl_some {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec}
@@ -821,9 +919,9 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   generalize (ptrDecl (t0, c0) ptrs).1 = r at h hbt ⊢
   cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
     reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
-  · rcases h1 : inScope (checkedParams (elabParams n pps)) s with _ | ⟨r, s1⟩
+  · rcases h1 : paramList (elabParams n pps) s with _ | ⟨⟨r, sc⟩, s1⟩
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
-    obtain ⟨rfl, hr⟩ := inScope_proto hsh hps ht htd (inScope_checked h1)
+    obtain ⟨rfl, rfl, hr⟩ := inScope_proto hsh hps ht htd h1
     simp only [bind, StateT.bind, h1, Except.bind] at h
     have hv : (r.any fun x => x.snd.ty == CType.void) = false ∨
         (r = [(none, { ty := .void })] ∧ tys = []) := by
@@ -836,10 +934,8 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
         revert this; cases a.2.ty <;> simp [baseTy]
     cases n with
     | zero =>
-      replace h1 := inScope_checked h1; unfold inScope at h1
-      simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
-        StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-        get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
+      obtain ⟨_, h1, -⟩ := paramList_ok h1
+      rw [elabParams] at h1; exact absurd h1 err_ok
     | succ n =>
     split at h
     · have hp0 : tys = [] := by
@@ -912,9 +1008,9 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
   generalize (ptrDecl (t0, c0) ptrs).1 = r at h hbt ⊢
   cases r <;> simp only [baseTy, Bool.false_or, beq_self_eq_true,
     reduceCtorEq, beq_iff_eq] at hbt <;> dsimp only at h <;>
-  · rcases h1 : inScope (checkedParams (elabParams n pps)) s with _ | ⟨r, s1⟩
+  · rcases h1 : paramList (elabParams n pps) s with _ | ⟨⟨r, sc⟩, s1⟩
     · simp only [bind, StateT.bind, h1, Except.bind] at h; cases h
-    obtain ⟨rfl, hr⟩ := inScope_proto hsh hps ht htd (inScope_checked h1)
+    obtain ⟨rfl, rfl, hr⟩ := inScope_proto hsh hps ht htd h1
     simp only [bind, StateT.bind, h1, Except.bind] at h
     have hv : (r.any fun x => x.snd.ty == CType.void) = false ∨
         (r = [(none, { ty := .void })] ∧ tys = []) := by
@@ -927,10 +1023,8 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
         revert this; cases a.2.ty <;> simp [baseTy]
     cases n with
     | zero =>
-      replace h1 := inScope_checked h1; unfold inScope at h1
-      simp [bind, StateT.bind, Except.bind, modify, modifyGet, MonadStateOf.modifyGet,
-        StateT.modifyGet, elabParams, err, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-        get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure] at h1
+      obtain ⟨_, h1, -⟩ := paramList_ok h1
+      rw [elabParams] at h1; exact absurd h1 err_ok
     | succ n =>
     split at h
     · have hp0 : tys = [] := by

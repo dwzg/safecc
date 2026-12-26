@@ -102,18 +102,48 @@ the file if it is one. With `guard`, the program is elaborated for the
 safe profile: the indices of arrays and of counted pointers are checked,
 and the counts of calls (`Front.Elab.guardIndex`, `Front.Elab.guardCount`), and
 so are pointers that move, and the numbers of elements that the calls show are added
-(`Front.Sizes.elabFiles`, for a platform with the devices `dev`).
+(`Front.Sizes.elabFiles`, for a platform with the devices `dev`); with the program come the
+objects that it sets to 0 (`Front.Zero.putProg`), each with its function.
 -/
 def elabFiles (t : Target) (files : List String) (guard : Bool := false)
     (dev : Nat → Nat → Bool := fun _ _ => false) :
-    IO (Except String C.Program × String) := do
+    IO (Except String (C.Program × List (String × String)) × String) := do
   let mut srcs : List (String × String) := []
   for f in files do srcs := srcs ++ [(f, ← IO.FS.readFile f)]
   let label := match files with
     | [f] => s!"safecc: {f}: "
     | _ => "safecc: "
-  let prog ← if guard then Front.Sizes.elabFiles t readIfExists srcs dev else Front.elabFiles t readIfExists srcs
+  let prog ← if guard then Front.Sizes.elabFiles t readIfExists srcs dev
+    else return ((← Front.elabFiles t readIfExists srcs).mapError Front.Ast.plainMsg |>.map (·, []), label)
   return (prog.mapError Front.Ast.plainMsg, label)
+
+/-- The name of an object or a function in the source: the core program adds two underscores and a
+number to the name of an object that the function has declared before, and a number after a dot
+to that of a function with internal linkage in one of several files. -/
+def sourceName (x : String) : String :=
+  let x := (x.takeWhile (· != '.')).toString
+  let ds := (x.toList.reverse.takeWhile (·.isDigit)).length
+  let base := (x.toList.reverse.drop ds)
+  match base with
+  | '_' :: '_' :: c :: cs => if ds = 0 then x else String.ofList (c :: cs).reverse
+  | _ => x
+
+/-- Say which objects a program for the safe profile sets to 0 where their declarations are
+reached (`Front.Zero`). By Annex J.2 of the standard, which is informative, reading one before it is assigned
+is a mistake of the program; the text of §3.19.2 and §6.3.2.1p2 gives it an unspecified value, which 0 is. -/
+def noteZeros (label : String) (xs : List (String × String)) (say : String → IO Unit := (IO.eprintln ·)) : IO Unit := do
+  for (f, x) in xs do
+    say s!"{label}note: {sourceName f}: {sourceName x} may be read before it is assigned; it is set to zero \
+      where it is declared (C17 6.7.9p10, J.2)"
+
+/-- Say that the program is not in the safe profile, and why; and which objects of the function in
+question have too many scalars to be set to 0. -/
+def notSafe (t : Target) (label : String) (prog : C.Program) (e : String) : IO Unit := do
+  IO.eprintln s!"{label}not in the safe profile: {e}"
+  for (f, x) in Front.Sizes.large t prog do
+    if e.startsWith s!"{f}: " then
+      IO.eprintln s!"{label}note: {sourceName f}: {sourceName x} has more than {Front.Zero.most} scalars, so it is not \
+        set to zero where it is declared"
 
 /-- A number of the command line: decimal, or hexadecimal after `0x`. -/
 def parseNat (s : String) : Option Nat :=
@@ -174,12 +204,15 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
     (checked : Bool := false) (safe : Bool := false) (pf : C.Platform := {})
     (trace : Bool := false) : IO UInt32 := do
   let (prog, label) ← elabFiles t files safe (C.Interp.inDevice pf)
+  let zeros := (prog.toOption.map (·.2)).getD []
+  let prog := prog.map (·.1)
   match if lowered || checked then prog >>= (Front.forTarget t · checked) else prog with
   | .ok prog =>
     if safe then
       if let .error e := Safe.check t prog (C.Interp.inDevice pf) then
-        IO.eprintln s!"{label}not in the safe profile: {e}"
+        notSafe t label prog e
         return 1
+      noteZeros label zeros
     match if checked then Compiler.runCheckedTrace t prog (steps := 4000000000) pf
         else C.runTrace t prog pf (fuel := 100000000) with
     | .ok (v, evs) =>
@@ -237,14 +270,17 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
     IO UInt32 := do
   let dev := C.Interp.inDevice (ly.platform fun _ => 0)
   let (checked, label) ← elabFiles t files true (dev := dev)
+  let zeros := (checked.toOption.map (·.2)).getD []
+  let checked := checked.map (·.1)
   let (plain, _) ← elabFiles t files
   match checked >>= (Front.forTarget t · true) with
   | .ok prog =>
     match Safe.check t prog dev with
     | .ok () =>
       IO.println s!"{label}in the safe profile"
+      noteZeros label zeros (IO.println ·)
       let rel (loose : Bool) := match checked, plain with
-        | .ok p, .ok q => Front.Guard.relProgram loose t.dataModel p q
+        | .ok p, .ok (q, _) => Front.Guard.relProgram loose t.dataModel p q
         | _, _ => false
       if rel false then IO.println s!"{label}checks: each fires only where the source has no meaning"
       else if rel true then IO.println s!"{label}checks: one may fire where the source has a meaning"
@@ -257,7 +293,7 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
         | .error e => IO.println s!"{label}not bounded: {e}"
       | .error e => IO.println s!"{label}not bounded: {e}"
       return 0
-    | .error e => IO.eprintln s!"{label}not in the safe profile: {e}"; return 1
+    | .error e => notSafe t label prog e; return 1
   | .error e => IO.eprintln s!"{label}{e}"; return 1
 
 /-- Compile the files to an ELF executable (`Compiler.compile`, which
@@ -276,11 +312,12 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
     (safe : Bool := false) (bounded : Bool := false) (ly : Compiler.Layout := {}) : IO UInt32 := do
   let dev := C.Interp.inDevice (ly.platform fun _ => 0)
   let (prog, label) ← elabFiles t files safe dev
-  match prog >>= (Front.forTarget t · checked) with
+  let zeros := (prog.toOption.map (·.2)).getD []
+  match prog >>= (Front.forTarget t ·.1 checked) with
   | .ok prog =>
     if safe then
       if let .error e := Safe.check t prog dev then
-        IO.eprintln s!"{label}not in the safe profile: {e}"
+        notSafe t label prog e
         return 1
     match if checked then Compiler.compileChecked t prog ly else Compiler.compile t prog ly with
     | .ok o =>
@@ -288,6 +325,7 @@ def compileFiles (t : Target) (files : List String) (out : String) (checked : Bo
         if let .error e := Safe.memBound t prog o.pf o.top then
           IO.eprintln s!"{label}not bounded: {e}"
           return 1
+      noteZeros label zeros
       IO.FS.writeBinFile out (ByteArray.mk o.file.toArray)
       let rx : IO.AccessRight := { read := true, execution := true }
       IO.setAccessRights out { user := { rx with write := true }, group := rx, other := rx }

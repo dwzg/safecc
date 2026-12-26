@@ -112,11 +112,14 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Five more steps of
+\paragraph{Declarations written in another way.} Six more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
 \begin{itemize}
+\item \lean{threadUnit} leaves out \lean{_Thread_local}, as a program of
+  safecc has one thread (§6.2.4p4), if the constraints on it hold (§6.7.1p2 to
+  p4);
 \item \lean{hoistUnit} moves a declaration with linkage from a block to file
   scope (§6.2.2p4, p5);
 \item \lean{storeUnit} leaves out \lean{register}, \lean{auto} and
@@ -330,4 +333,21 @@ have gone through. The one we wrote follows the clauses
 before any proof: white space that \texttt{\#} must not show, and character
 constants out of range that \texttt{\#if} took. The whole
 preprocessor is now proved against it (\lean{preprocess_sound}).
+
+The next specification paid before its first line was proved. Whether
+\lean{T * x;} declares \lean{x} or multiplies depends on what \lean{T} is
+where it stands (§6.2.1, §6.7.8). When the sub-agent wrote down which scope each declaration
+belongs to, it compared its reading with GCC and clang, and four faults appeared. In
+\begin{Verbatim}
+enum { x = 1 };
+{ while (sizeof(enum { x = 2 }) == 4) break; return x; }
+\end{Verbatim}
+the compiler returned 2, because it did not take the loop for a block
+(§6.8.5p5). A type declared in the parameter list of a function was unknown in its
+body, and a parameter was unknown to the later ones. Few programs are written like this, and
+none in our tests was. A generator that hides three names in nested scopes shows it
+at once: of its first 200 programs, all valid, the compiler rejected 194; smaller ones it
+compiled to something else. Now each syntax tree is
+checked against the specification (\lean{Scoping.Right}), so that a further fault of
+the parser would be a message and not another program.
 

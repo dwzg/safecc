@@ -3410,6 +3410,13 @@ unassigned. -/
 def Scope.partly (Γ : Scope) : Bool :=
   Γ.any fun w => !w.init && w.agg.any fun T => !isPtr T
 
+/-- Whether the check follows the loop with the body `body` iteration by iteration before it tries the rule
+for any loop (`loopFrom`): a pointer moves, or the body names an object other than the counter `x` that is not
+assigned, or not all of it, or a pointer to one (`Var.tgt`). Otherwise there is nothing to learn from the iterations. -/
+def Scope.follows (Γ : Scope) (x : Ident) (body : Stmt) : Bool :=
+  Γ.any fun w => w.mv.isSome || (!w.init && w.name != x &&
+    stmtAny (fun e => match e with | .var x => x == w.name | _ => false) body)
+
 /-- The scope after the third expression of a `for` statement, if it has one (§6.8.5.3p1). -/
 def chkThird (Γ : Scope) : Option Expr → Except String Scope
   | some e => do .ok (← chkRv dm tenv funs G dev outs Γ e).2
@@ -3509,13 +3516,21 @@ def chkStmt (ret : Ty) (P : List (Ident × Scope)) (Γ : Scope) : Stmt → Excep
             cont := ← Flow.meet o1.cont o2.cont, gotos := o1.gotos ++ o2.gotos,
             labs := o1.labs ++ o2.labs, rets := o1.rets ++ o2.rets }
     -- a loop the check follows iteration by iteration (`loopFrom`), else
-    -- as any other
+    -- as any other; or the other way round (`Scope.follows`)
     match s1, s2 with
     | .expr (.assign (.int k) (.var x) e0), .for (some c) (some st) body =>
       if namedFree body then
-        match loopFrom dm tenv funs G dev outs (fun Δ => chkStmt ret [] Δ body) k x e0 c st Γ with
-        | .ok o => .ok o
-        | .error _ => gen
+        if Γ.follows x body then
+          match loopFrom dm tenv funs G dev outs (fun Δ => chkStmt ret [] Δ body) k x e0 c st Γ with
+          | .ok o => .ok o
+          | .error _ => gen
+        else
+          match gen with
+          | .ok o => .ok o
+          | .error e =>
+            match loopFrom dm tenv funs G dev outs (fun Δ => chkStmt ret [] Δ body) k x e0 c st Γ with
+            | .ok o => .ok o
+            | .error _ => .error e
       else gen
     | _, _ => gen
   | .ite c s1 s2 => do
@@ -3818,14 +3833,34 @@ def typeEnv (dm : DataModel) (cs : List CompositeDef) : Except String TypeEnv :=
     | some env' => .ok env'
     | none => .error s!"invalid composite definition {d.tag}"
 
+/-- The types of the objects that are declared without an initializer in the statement (§6.2.4p6). -/
+def blankTypes : Stmt → List CType
+  | .uninit _ t => [t]
+  | .seq a b | .ite _ a b => blankTypes a ++ blankTypes b
+  | .while _ b | .doWhile b _ | .for _ _ b | .block _ b | .labeled _ b | .switch _ _ b => blankTypes b
+  | _ => []
+
+/-- Whether an object of the type `U` is a part of one of the type `t`, or all of it. -/
+def hasPart (tenv : TypeEnv) (U : CType) : Nat → CType → Bool
+  | 0, _ => false
+  | n + 1, t => t == U || match t with
+    | .array e _ => hasPart tenv U n e
+    | .composite k tag => match tenv.find? k tag with
+      | some ci => ci.decl.members.any fun m => hasPart tenv U n m.ty
+      | none => false
+    | _ => false
+
 /-- The parameters of `fd` that may be out-parameters (`Var.outify`):
 of pointer type (§6.7.6.1) to a type of the profile that is not `const`
-(§6.7.3p6), and not declared with `__counted_by`. -/
-def outCands (dm : DataModel) (tenv : TypeEnv) (fd : FunDef) : List Ident :=
+(§6.7.3p6), and not declared with `__counted_by`. One to a type with many scalars only
+if an object without an initializer has such a part (`ts` are the types of those):
+to follow what is assigned of it takes long, and is needed for such an object only. -/
+def outCands (dm : DataModel) (tenv : TypeEnv) (ts : List CType) (fd : FunDef) : List Ident :=
   fd.params.filterMap fun p =>
     match p.2 with
     | .pointer q U =>
-      if !q.const && !fd.counts.any (fun r => r.1 == p.1) && okType dm tenv depth U then some p.1
+      if !q.const && !fd.counts.any (fun r => r.1 == p.1) && okType dm tenv depth U &&
+          (leafCount tenv depth U ≤ 64 || ts.any (hasPart tenv U depth)) then some p.1
       else none
     | _ => none
 
@@ -3851,7 +3886,8 @@ def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     | k + 1, M =>
       let M' := step M
       if M' == M then M else iter k M'
-  let M0 := funs.map fun fd => (fd.name, outCands dm tenv fd)
+  let ts := funs.flatMap fun fd => blankTypes fd.body
+  let M0 := funs.map fun fd => (fd.name, outCands dm tenv ts fd)
   let M := iter ((M0.map fun r => r.2.length).sum + 1) M0
   fun g => (M.lookup g).getD []
 
