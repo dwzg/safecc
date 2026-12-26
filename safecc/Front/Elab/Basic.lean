@@ -296,6 +296,22 @@ def bindTag (x : String) (t : TagInfo) : E Unit :=
     | f :: fs => { s with tags := ((x, t) :: f) :: fs }
     | [] => { s with tags := [[(x, t)]] }
 
+/-- What the declarations in one scope declare: the ordinary identifiers and the
+tags (§6.2.3). -/
+structure Scope where
+  ids : List (String × Binding) := []
+  tags : List (String × TagInfo) := []
+  deriving Inhabited
+
+/-- Run `p` in the scope `sc`, which has the declarations made in it so far, and
+give the scope after it too (§6.2.1p4). -/
+def withScope {α : Type} (sc : Scope) (p : E α) : E (α × Scope) := do
+  modify fun s => { s with ids := sc.ids :: s.ids, tags := sc.tags :: s.tags }
+  let r ← p
+  let s ← get
+  set { s with ids := s.ids.drop 1, tags := s.tags.drop 1 }
+  return (r, { ids := s.ids.head?.getD [], tags := s.tags.head?.getD [] })
+
 /-- Run `p` in a new scope (§6.2.1p4). -/
 def inScope {α : Type} (p : E α) : E α := do
   modify fun s => { s with ids := [] :: s.ids, tags := [] :: s.tags }

@@ -1091,15 +1091,11 @@ theorem inLoopP_ok {α : Type} {p : E α} {Q : α → Prop} {s s' : Elab.St} {x 
   obtain ⟨k, hq⟩ := hp _ y s2 (by exact ha.keep ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ h => h, fun _ h => h, rfl, rfl⟩) heq
   exact ⟨⟨k.ids, k.dm, k.blocks, k.guard, k.tenv, k.flex, k.memberQuals, k.swk, k.ret, k.used, k.glob, k.tags, k.prog⟩, hq⟩
 
-/-- A body: a statement in a block of its own. -/
-theorem bodyP_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
-    (ha : PAgrees dm σ s ctx env)
-    (ih : ∀ s1 cs s2, PAgrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
-      PKeeps s1 s2 ∧ AgreeP dm ctx env cs (PExec dm σ · b))
-    (h : inBlock (do return [← elabStmt n b]) s = .ok (cs, s')) :
-    PKeeps s s' ∧ AgreeP dm ctx env cs (PExec dm σ · b) := by
-  obtain ⟨k, css, rfl, hq⟩ := inBlockP_ok (Q := fun css => ∃ c, css = [c] ∧
-    AgreeP dm ctx env c (PExec dm σ · b)) ha (fun s1 css s2 ha1 hp => by
+/-- A statement in a block of its own (`Elab.oneBlock`). -/
+theorem oneBlockP_ok {p : E Stmt} {C : Stmt → Prop} {s s' : Elab.St} {cs : Stmt} (ha : PAgrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, PAgrees dm σ s1 ctx env → p s1 = .ok (cs, s2) → PKeeps s1 s2 ∧ C cs)
+    (h : oneBlock p s = .ok (cs, s')) : PKeeps s s' ∧ C cs := by
+  obtain ⟨k, css, rfl, hq⟩ := inBlockP_ok (Q := fun css => ∃ c, css = [c] ∧ C c) ha (fun s1 css s2 ha1 hp => by
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at hp
       split at hp
       · cases hp
@@ -1110,6 +1106,15 @@ theorem bodyP_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
       exact ⟨k, c, rfl, hc⟩) h
   obtain ⟨c, rfl, hc⟩ := hq
   exact ⟨k, hc⟩
+
+/-- A body: a statement in a block of its own. -/
+theorem bodyP_ok {n : Nat} {b : Ast.Stmt} {s s' : Elab.St} {cs : Stmt}
+    (ha : PAgrees dm σ s ctx env)
+    (ih : ∀ s1 cs s2, PAgrees dm σ s1 ctx env → elabStmt n b s1 = .ok (cs, s2) →
+      PKeeps s1 s2 ∧ AgreeP dm ctx env cs (PExec dm σ · b))
+    (h : oneBlock (elabStmt n b) s = .ok (cs, s')) :
+    PKeeps s s' ∧ AgreeP dm ctx env cs (PExec dm σ · b) :=
+  oneBlockP_ok (C := fun cs => AgreeP dm ctx env cs (PExec dm σ · b)) ha ih h
 
 theorem mapM_effectP_ok (hs : PSane dm) (hc : ctx.dm = dm) {oi : Option Ast.Expr}
     {s s' : Elab.St} {ci : Option Expr} (ha : PAgrees dm σ s ctx env)
@@ -1202,6 +1207,8 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | ifThen c t =>
       simp only [pstmtOk] at hok
       dsimp only at he
+      refine oneBlockP_ok
+        (C := fun cs => AgreeP dm ctx env cs (PExec dm σ · (.ifThen c t))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -1221,6 +1228,8 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | ifElse c t e =>
       simp only [pstmtOk] at hok
       dsimp only at he
+      refine oneBlockP_ok
+        (C := fun cs => AgreeP dm ctx env cs (PExec dm σ · (.ifElse c t e))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨⟨hkc, hokt⟩, hoke⟩ := hok
@@ -1246,6 +1255,8 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | «while» c b =>
       simp only [pstmtOk] at hok
       dsimp only at he
+      refine oneBlockP_ok
+        (C := fun cs => AgreeP dm ctx env cs (PExec dm σ · (.while c b))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -1266,6 +1277,8 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | doWhile b c =>
       simp only [pstmtOk] at hok
       dsimp only at he
+      refine oneBlockP_ok
+        (C := fun cs => AgreeP dm ctx env cs (PExec dm σ · (.doWhile b c))) ha (fun s cs s' ha he => ?_) he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hkc, hok⟩ := hok
@@ -1286,6 +1299,9 @@ theorem pstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
     | «for» i c st b =>
       simp only [pstmtOk] at hok
       dsimp only at he
+      refine oneBlockP_ok
+        (C := fun cs => AgreeP dm ctx env cs (PExec dm σ · (.for i c st b))) ha (fun s cs s' ha he => ?_) he
+      unfold forStmt at he
       simp only [bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure] at he
       simp only [Bool.and_eq_true] at hok
       obtain ⟨⟨⟨hoi, hoc⟩, hos⟩, hob⟩ := hok

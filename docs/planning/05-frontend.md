@@ -208,6 +208,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after assignments of zero to the scalars the list leaves out. An
      initializer for another member of a union overrides what was listed
      for the union before.
+   - *Scopes* (§6.2.1p4, p7). A selection or an iteration statement is a
+     block, and so is each of its substatements (§6.8.4p3, §6.8.5p5,
+     `oneBlock`): the tags, the enumeration constants and the unnamed
+     objects of its expressions end with it. What the parameter list of a
+     function definition declares has the scope of the body
+     (`DeclInfo.scope`), also in a definition with an identifier list,
+     where clang ends it before the body; elsewhere it ends with the
+     declarator. A parameter is in scope from the end of its declarator
+     on, in the rest of the list too (`bindParam`), so the `n` of
+     `int f(int n, int a[n])` is the parameter, and the array one of
+     variable length, which is not supported. In the proved fragment no
+     type name defines a type (`ltyName_defines`) and no parameter list
+     does; the semantics hides the names of the parameters in the rest of
+     the list (`hideId`, `lparamL`).
    - *Declarations at file scope* (§6.9). Tentative definitions become
      zero-initialised objects; a function or object that is used has to
      be defined in the program.
