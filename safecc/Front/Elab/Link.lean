@@ -323,6 +323,11 @@ functions for floating arithmetic that the program calls
 def elabUnits (dm : DataModel) (tus : List (String × Ast.TransUnit)) (guard : Bool := false) :
     Except String (Program × List String) := do
   let multi := tus.length > 1
+  -- all units of a program agree on what a volatile access to a bit-field is
+  -- (`Ast.volUnit`)
+  let tus := if multi && tus.any (fun (_, tu) => Ast.needsUnits (Ast.splitUnit tu)) then
+      tus.map fun (file, tu) => (file, Ast.markUnits (Ast.splitUnit tu))
+    else tus
   let run : E Unit := do
     for (file, tu) in tus do
       let unit : E Unit := do

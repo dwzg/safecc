@@ -108,6 +108,21 @@ edit safecc/Front/Elab/Conv.lean
 -    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
 +    let v ← volatileOnce op post lk l r stash
 
+mutant volatile-unit-small
+kind elaborator
+what an access to a volatile bit-field takes a unit one size smaller than that of its declared type (§6.7.3p7)
+suites unit volatile
+edit safecc/Front/Elab/Conv.lean
+-    if s ≤ dm.sizeOf k ∧ off ≤ o ∧ o + s ≤ off + len ∧ 8 * off + bit + w ≤ 8 * (o + s) then
++    if 2 * s ≤ dm.sizeOf k ∧ off ≤ o ∧ o + s ≤ off + len ∧ 8 * off + bit + w ≤ 8 * (o + s) then
+
+mutant volatile-unit-flexible
+kind elaborator
+what the unit of a volatile bit-field has bytes of a flexible array member behind it (§6.7.2.1p18, §3.14p3)
+edit safecc/Front/Elab/Expr.lean
+-        (if flexM.isSome then some (alignUp ((bitpos + 7) / 8) flexAlign) else none)
++        none
+
 mutant volatile-pointer-twice
 kind elaborator
 what a volatile pointer is read twice, the second time for its value (§5.1.2.3p6)
@@ -118,13 +133,10 @@ edit safecc/Front/Elab/Conv.lean
 
 mutant volatile-bits-early
 kind elaborator
-what an assignment to a volatile bit-field reads the bytes it shares before the right operand is evaluated, which may store to the other members in them (§6.5.16p3)
+what an assignment to a volatile bit-field loads its unit before the right operand is evaluated, which may store to the other members in it (§6.5.16p3)
 edit safecc/Front/Elab/Conv.lean
--  if !simple then pre := pre ++ rd
-+  pre := pre ++ rd
-edit safecc/Front/Elab/Conv.lean
--  return { e := (pre ++ (if keep then [] else [set]) ++ (if simple then rd else []) ++ stores).foldr (fun a acc => Expr.comma a acc)
-+  return { e := (pre ++ (if keep then [] else [set]) ++ stores).foldr (fun a acc => Expr.comma a acc)
+-  let (rd, raw) ← (if simple then pure ([], load) else do
++  let (rd, raw) ← (if false then pure ([], load) else do
 
 mutant kept-value-lost
 kind elaborator
@@ -634,6 +646,17 @@ edit safecc/Front/Sem/Cst.lean
 -  | .postfix _ (.ident x) | .prefix _ (.ident x) => P x
 +  | .postfix _ (.ident _) | .prefix _ (.ident _) => true
 
+mutant spec-volatile-pointer
+kind spec
+what reading a volatile pointer is no access to it (§5.1.2.3p2)
+edit safecc/Front/Sem/PBase.lean
+-    | .int _ | .pointer .. => some t
+-    | _ => none
+-  | _ => none
++    | .int _ => some t
++    | _ => none
++  | _ => none
+
 mutant spec-octal
 kind spec
 what an octal escape sequence has at most two digits (§6.4.4.4p1)
@@ -946,6 +969,30 @@ edit safecc/Front/PP/ExecSpec.lean
 -      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 +      (∀ l ∈ ts, l.kind = .text ∧ (l.NoLone ∨ True) ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 
+mutant spec-exec-pragma
+kind spec
+what __VA_ARGS__ may stand in a #pragma (§6.10.3p5); until 2026-12-26 both had this fault
+follow control has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-      l.kind = .named "pragma" a → l.Proper → NoVa a → PragmaOk (classed (toksOf a)) →
++      l.kind = .named "pragma" a → l.Proper → NoVa [] → PragmaOk (classed (toksOf a)) →
+edit safecc/Front/Preprocess.lean
+-    match l.check "pragma" args with
++    match l.check "pragma" [] with
+
+mutant spec-exec-form
+kind spec
+what an #include line with a character that leaves a header name undefined is macro-replaced (§6.4.7p3, §6.10.2p4); until 2026-12-26 both had this fault in part
+follow headerName has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∨ ¬ NameOk angle name)
++    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∧ NameOk angle name)
+edit safecc/Front/Preprocess.lean
+-        else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
++        else .ok none
+
 mutant spec-scope-enumerator
 kind spec
 what an enumeration constant is not declared as an ordinary identifier (§6.7.2.2p3)
@@ -1063,3 +1110,81 @@ suites goals
 edit safecc/Front/TokenSpec.lean
 -    ∀ k' ∈ before, dm.maxValue k' < c.value
 +    ∀ k' ∈ before, dm.maxValue k' = dm.maxValue k'
+
+mutant spec-token-wide
+kind spec
+what only the last character of a wide character constant is in the range of its type (§6.4.4.4p9)
+follow tokens is as it was; until 2026-12-26 both had this fault
+suites goals
+edit safecc/Front/TokenSpec.lean
+-      CChars cs us → (∀ u ∈ us, InRange (8 * dm.sizeOf (prefixKind p)) u) → us.getLast? = some u →
++      CChars cs us → (∀ v ∈ us.getLast?, InRange (8 * dm.sizeOf (prefixKind p)) v) → us.getLast? = some u →
+
+mutant spec-scope-atomic
+kind spec
+what an _Atomic directly before a parenthesis can be a type qualifier (§6.7.2.4p4)
+follow the parser rejects both programs before the check; until 2026-12-26 the specification had this fault
+suites goals
+edit safecc/Front/Scoping.lean
+-  | (_, true) :: (.punct "(", _) :: _ => true
++  | (_, true) :: (.punct "(", _) :: _ => false
+
+mutant spec-taken-restrict
+kind spec
+what the parser refuses restrict beside a typedef name, which can name a pointer type (§6.7.3p2)
+follow parse asks the same function at its end, so valid programs are refused
+suites goals
+edit safecc/Front/Taken.lean
+-def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict && !(specs ss).any isTypedefName
++def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict
+
+mutant spec-taken-declarations
+kind spec
+what declarations before the body of a function are said to be taken without an identifier list (§6.9.1p5, p6)
+follow the parser refuses them as before, so parse_complete is false
+suites goals
+edit safecc/Front/Taken.lean
+-  | .functionDefinition, [ss, d, _, _] => badRestrict ss || !hasIdents d
++  | .functionDefinition, [ss, _, _, _] => badRestrict ss
+
+# ---------------------------------------------------------------- parser
+
+mutant parser-paren
+kind backend
+what more than two pairs of parentheses around the name of a function are not looked through (§6.7.6p6); until 2026-12-26 the parser had this fault
+suites unit run
+edit safecc/Front/Parse.lean
+-  | .ident _ => true
+-  | .paren d => isJustNameD d
+-  | .none | .array .. | .func .. => false
++  | .ident _ => true
++  | .paren (.mk [] (.ident _)) => true
++  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
++  | _ => false
+
+mutant parser-taken
+kind backend
+what parse does not ask at its end whether it takes the tree; its functions refuse the same programs, so no test can see it
+suites unit run
+edit safecc/Front/Parse.lean
+-      if Scoping.taken t then pure tu
+-      else throw "parse: internal error: the syntax tree is one that the parser refuses"
++      pure tu
+
+# ---------------------------------------------------------------- preprocessor
+
+mutant pp-variadic
+kind backend
+what a macro with ... needs two arguments for the ... (§6.10.3p4)
+suites unit run
+edit safecc/Front/Preprocess.lean
+-  else if args.length > n then
++  else if args.length > n + 1 then
+
+mutant pp-if-steps
+kind backend
+what the parser of #if gives up at an expression that nests parentheses more than some twenty deep, which no test has
+suites unit run
+edit safecc/Front/PPExpr.lean
+-  let (e, rest) ← parseCond (8 * ts.length + 8) ts
++  let (e, rest) ← parseCond (ts.length + 20) ts

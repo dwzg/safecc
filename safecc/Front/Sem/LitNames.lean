@@ -243,43 +243,41 @@ theorem nameTrailing_named (l : Nat) (f : Expr) (as : List Expr) :
   · exact Named.pure' rfl
 
 mutual
-theorem nameE_named (l : Nat) : ∀ e, Named [] noW (nameE rets l e)
-  | .compound (.mk specs d) items c => by
-    rw [nameE]; exact (nameItems_named l items).bind fun items => Named.lit l specs d items c
-  | .ident _ | .const _ | .string _ | .sizeofT _ | .alignofT _ => by
+theorem nameE_named (l : Nat) : ∀ e c, Named [] noW (nameE rets l c e)
+  | .compound (.mk specs d) items cm, _ => by
+    rw [nameE]; exact (nameItems_named l items).bind fun items => Named.lit l specs d items cm
+  | .ident _, _ | .const _, _ | .string _, _ | .sizeofT _, _ | .alignofT _, _ => by
     rw [nameE]; exact Named.pure' rfl
-  | .member e a f => by
+  | .member e true f, _ => by rw [nameE]; exact Named.map _ (nameE_named l e _)
+  | .member e false f, _ => by
     rw [nameE]
-    refine (nameE_named l e).bind fun _ => ?_
-    split
-    · exact Named.pure' rfl
-    · exact Named.map _ (keepCall_named rets l _)
-  | .paren e | .postfix _ e | .prefix _ e | .unary _ e | .sizeofE e
-  | .cast _ e => by rw [nameE]; exact Named.map _ (nameE_named l e)
-  | .index a b | .binary _ a b | .assign _ a b | .comma a b => by
-    rw [nameE]; exact Named.map2 _ (nameE_named l a) (nameE_named l b)
-  | .cond c a b => by
+    exact (nameE_named l e _).bind fun _ => Named.map _ (keepCall_named rets l _)
+  | .paren e, _ | .postfix _ e, _ | .prefix _ e, _ | .unary _ e, _ | .sizeofE e, _
+  | .cast _ e, _ => by rw [nameE]; exact Named.map _ (nameE_named l e _)
+  | .index a b, _ | .binary _ a b, _ | .assign _ a b, _ | .comma a b, _ => by
+    rw [nameE]; exact Named.map2 _ (nameE_named l a _) (nameE_named l b _)
+  | .cond c a b, _ => by
     rw [nameE]
-    exact (nameE_named l c).bind fun _ => (nameE_named l a).bind fun _ =>
-      (nameE_named l b).bind fun _ => Named.pure' rfl
-  | .call f as => by
+    exact (nameE_named l c _).bind fun _ => (nameE_named l a _).bind fun _ =>
+      (nameE_named l b _).bind fun _ => Named.pure' rfl
+  | .call f as, _ => by
     rw [nameE]
-    exact (nameE_named l f).bind fun _ => (nameL_named l as).bind fun _ =>
+    exact (nameE_named l f _).bind fun _ => (nameL_named l as).bind fun _ =>
       Named.map _ (nameTrailing_named rets l _ _)
-  | .trailing x as => by rw [nameE]; exact Named.map _ (nameL_named l as)
-  | .generic c as => by rw [nameE]; exact Named.map2 _ (nameE_named l c) (nameAssocs_named l as)
+  | .trailing x as, _ => by rw [nameE]; exact Named.map _ (nameL_named l as)
+  | .generic c as, _ => by rw [nameE]; exact Named.map2 _ (nameE_named l c _) (nameAssocs_named l as)
 
 theorem nameL_named (l : Nat) : ∀ es, Named [] noW (nameL rets l es)
   | [] => by rw [nameL]; exact Named.pure' rfl
-  | e :: es => by rw [nameL]; exact Named.map2 _ (nameE_named l e) (nameL_named l es)
+  | e :: es => by rw [nameL]; exact Named.map2 _ (nameE_named l e _) (nameL_named l es)
 
 theorem nameAssocs_named (l : Nat) : ∀ as, Named [] noW (nameAssocs rets l as)
   | [] => by rw [nameAssocs]; exact Named.pure' rfl
   | .mk t e :: as => by
-    rw [nameAssocs]; exact Named.map2 (fun e as => .mk t e :: as) (nameE_named l e) (nameAssocs_named l as)
+    rw [nameAssocs]; exact Named.map2 (fun e as => .mk t e :: as) (nameE_named l e _) (nameAssocs_named l as)
 
 theorem nameI_named (l : Nat) : ∀ i, Named [] noW (nameI rets l i)
-  | .expr e => by rw [nameI]; exact Named.map _ (nameE_named l e)
+  | .expr e => by rw [nameI]; exact Named.map _ (nameE_named l e _)
   | .list items _ => by rw [nameI]; exact Named.map _ (nameItems_named l items)
 
 theorem nameItems_named (l : Nat) : ∀ items, Named [] noW (nameItems rets l items)
@@ -294,7 +292,7 @@ theorem nameX_named (l : Nat) (e : Expr) : Named [] noW (nameX rets l e) := by
   unfold nameX
   dsimp only
   split
-  · obtain ⟨k, new, h1, h2⟩ := nameE_named rets l e (s.1, [])
+  · obtain ⟨k, new, h1, h2⟩ := nameE_named rets l e _ (s.1, [])
     refine ⟨k, new, ?_, by simpa [noW] using h2⟩
     rw [h1]; simp
   · exact ⟨0, [], by simp, by simp [blits, lnames, noW]⟩
@@ -418,26 +416,26 @@ theorem nameFor_named (l : Nat) (d : Decl) (c st : Option Expr) {L : List String
   · simp [slits, blits, blits_append]
 
 mutual
-theorem nameS_named (l : Nat) : ∀ s, Named (slits s) slits (nameS rets l s)
+theorem nameS_named (rets : Rets) (l : Nat) : ∀ s, Named (slits s) slits (nameS rets l s)
   | .labeled _ s | .case _ s | .default s => by
-    rw [nameS]; exact (nameS_named l s).bind fun _ => Named.pure' rfl
+    rw [nameS]; exact (nameS_named rets l s).bind fun _ => Named.pure' rfl
   | .expr e | .return e => by
     rw [nameS]; exact (nameO_named rets l e).bind fun _ => Named.pure' rfl
   | .goto _ | .continue | .break => by rw [nameS]; exact Named.pure' rfl
   | .compound items => by
     rw [nameS]
     refine Named.bind (w1 := blits) (fun s => ?_) fun _ => Named.pure' rfl
-    obtain ⟨k, h1, h2⟩ := nameB_named items s
+    obtain ⟨k, h1, h2⟩ := nameB_named rets items s
     exact ⟨k, [], by rw [h1]; simp, by simpa [blits, slits] using h2⟩
   | .ifThen c t | .switch c t | .while c t => by
     rw [nameS]
     refine inOwnBlock_named l ?_
     exact ((nameX_named rets l c).expr (slits t)).bind fun _ =>
-      (inOwnBlock_named l (nameS_named l t)).bind fun _ => Named.pure' rfl
+      (inOwnBlock_named l (nameS_named rets l t)).bind fun _ => Named.pure' rfl
   | .doWhile t c => by
     rw [nameS]
     refine inOwnBlock_named l ?_
-    exact (inOwnBlock_named l (nameS_named l t)).bind fun t' =>
+    exact (inOwnBlock_named l (nameS_named rets l t)).bind fun t' =>
       ((nameX_named rets l c).expr (slits t')).bind fun _ => Named.pure' rfl
   | .for i c st t => by
     rw [nameS]
@@ -445,27 +443,30 @@ theorem nameS_named (l : Nat) : ∀ s, Named (slits s) slits (nameS rets l s)
     exact ((nameO_named rets l i).expr (slits t)).bind fun _ =>
       ((nameO_named rets l c).expr (slits t)).bind fun _ =>
       ((nameO_named rets l st).expr (slits t)).bind fun _ =>
-      (inOwnBlock_named l (nameS_named l t)).bind fun _ => Named.pure' rfl
+      (inOwnBlock_named l (nameS_named rets l t)).bind fun _ => Named.pure' rfl
   | .ifElse c t e => by
     rw [nameS]
     refine inOwnBlock_named l ?_
     exact ((nameX_named rets l c).expr (slits t ++ slits e)).bind fun _ =>
-      ((inOwnBlock_named l (nameS_named l t)).frameR (slits e)).bind fun t' =>
-      ((inOwnBlock_named l (nameS_named l e)).frameL (slits t')).bind fun _ => Named.pure' rfl
+      ((inOwnBlock_named l (nameS_named rets l t)).frameR (slits e)).bind fun t' =>
+      ((inOwnBlock_named l (nameS_named rets l e)).frameL (slits t')).bind fun _ => Named.pure' rfl
   | .forDecl d c st t => by
     rw [nameS]
-    exact inOwnBlock_named l (nameFor_named rets l d c st (inOwnBlock_named l (nameS_named l t))
+    exact inOwnBlock_named l (nameFor_named (rets.enter d) l d c st
+      (inOwnBlock_named l (nameS_named (rets.enter d) l t))
       fun _ => rfl)
 
 /-- `nameB` declares the objects of the literals of an item among the
 items: it leaves the declarations of the block around as they are. -/
-theorem nameB_named : ∀ items s, ∃ k, (nameB rets items s).2 = (s.1 + k, s.2) ∧
+theorem nameB_named (rets : Rets) : ∀ items s, ∃ k, (nameB rets items s).2 = (s.1 + k, s.2) ∧
     (blits (nameB rets items s).1).Perm (blits items ++ lnames s.1 k)
   | [], s => ⟨0, by rw [nameB]; rfl, by rw [nameB]; simp [Pure.pure, StateT.pure, blits, lnames]⟩
   | .decl l d :: rest, s => by
     rw [nameB]
+    dsimp only
+    generalize rets.enter d = rets
     obtain ⟨k1, new1, a1, b1⟩ := nameD_named rets l d (s.1, [])
-    obtain ⟨k2, a2, b2⟩ := nameB_named rest ((nameD rets l d (s.1, [])).2.1, [])
+    obtain ⟨k2, a2, b2⟩ := nameB_named rets rest ((nameD rets l d (s.1, [])).2.1, [])
     refine ⟨k1 + k2, ?_, ?_⟩
     · show ((nameB rets rest ((nameD rets l d (s.1, [])).2.1, [])).2.1, s.2) = _
       rw [a2, a1]; simp [Nat.add_assoc]
@@ -481,8 +482,8 @@ theorem nameB_named : ∀ items s, ∃ k, (nameB rets items s).2 = (s.1 + k, s.2
       omega
   | .stmt l st :: rest, s => by
     rw [nameB]
-    obtain ⟨k1, new1, a1, b1⟩ := nameS_named l st (s.1, [])
-    obtain ⟨k2, a2, b2⟩ := nameB_named rest ((nameS rets l st (s.1, [])).2.1, [])
+    obtain ⟨k1, new1, a1, b1⟩ := nameS_named rets l st (s.1, [])
+    obtain ⟨k2, a2, b2⟩ := nameB_named rets rest ((nameS rets l st (s.1, [])).2.1, [])
     refine ⟨k1 + k2, ?_, ?_⟩
     · show ((nameB rets rest ((nameS rets l st (s.1, [])).2.1, [])).2.1, s.2) = _
       rw [a2, a1]; simp [Nat.add_assoc]

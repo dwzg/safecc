@@ -522,7 +522,7 @@ theorem listStores (hs : PSane dm) (hc : ctx.dm = dm) (ihE : ElabBelow dm σ ctx
     revert hagg; cases t <;> simp
   rw [hsl] at hls
   simp only [Bool.and_eq_true] at hls
-  obtain ⟨⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩, -⟩ := hls
+  obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
   have k1 := hL.keeps hs hc ihE ha
   have ha1 := ha.keep k1
   -- the leaves that are not overridden (§6.7.9p19)
@@ -739,7 +739,7 @@ theorem elab_lit (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
           rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> simp [linitIOk] at hio
       · rcases hsc with ⟨k, rfl⟩ | ⟨q', a, rfl⟩ | ⟨k, rfl, -⟩ <;> simp [linitIOk] at hio
     have hok : linitOk dm σ t x = true := by
-      simp only [unbrace, linitIOk, Bool.and_eq_true] at hio; exact hio.1
+      simpa only [unbrace, linitIOk] using hio
     obtain ⟨n', v0, s4, v1, s5, val, hn', f1, f2, f3, hr⟩ := initObject_lit n hsc e1
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr

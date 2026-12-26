@@ -301,6 +301,17 @@ inductive ExtDecl where
 /-- A translation unit (§6.9). -/
 abbrev TransUnit := List ExtDecl
 
+/-- The width `w` of a bit-field whose unit a volatile access takes as a whole: the
+translator marks it so in every structure and union type of a program that may access a
+bit-field as a volatile object (`safecc.Front.Units`). No program can write
+the operator. -/
+def unitWidth (w : Expr) : Expr := .unary ".unit" w
+
+/-- The width that `unitWidth` marks, and whether it does. -/
+def widthOf : Expr → Bool × Expr
+  | .unary ".unit" w => (true, w)
+  | w => (false, w)
+
 /-- The identifier that each function definition declares as an array of the
 characters of the function's name (§6.4.2.2p1, `funcUnit`). It is reserved
 (§7.1.3p1): the parser rejects a program that declares it. -/

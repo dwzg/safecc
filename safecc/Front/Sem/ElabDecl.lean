@@ -139,7 +139,7 @@ theorem elabDeclarator_ldirect {n : Nat} {base : QType} {ptrs : List (List Strin
   · exact elabDirect_ldirect hsz dd n _ hd h
   · intro q hq' b s
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
@@ -372,11 +372,15 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
   · subst h; exact .inr ⟨_, rfl⟩
   · exact .inl h
 
+/-- A type of the volatile objects of the fragment that an initializer sets. -/
+def VolInit (t : CType) : Prop := (∃ k, t = .int k) ∨ ∃ q u, t = .pointer q u
+
 /-- The store that initializes the object `core` of type `t` with `val`
-(`autoStores`): an access, if it is volatile, of integer type (§6.7.3p7). -/
+(`autoStores`): an access, if it is volatile, of integer or pointer type (§6.7.3p7). -/
 def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
   match t, vol with
   | .int k, true => .vstore (.int k) (.var core) val
+  | .pointer q u, true => .vstore (.pointer q u) (.var core) val
   | t, _ => .assign t (.var core) val
 
 @[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :
@@ -384,7 +388,7 @@ def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
 
 theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
     {s s' : Elab.St} {r : List Stmt × CType} (ht : scalarTy t = true)
-    (hvi : c'.volatile = true → ∃ k, t = .int k) (hi : unbrace i = .expr e)
+    (hvi : c'.volatile = true → VolInit t) (hi : unbrace i = .expr e)
     (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
@@ -416,11 +420,11 @@ theorem autoInit_scalar {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i
   revert h
   cases hv : c'.volatile
   rotate_left
-  · obtain ⟨k, rfl⟩ := hvi hv
-    intro h
+  · obtain ⟨k, rfl⟩ | ⟨q, u, rfl⟩ := hvi hv <;>
+    intro h <;>
     simp [hv, resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
-      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h
-    obtain ⟨rfl, rfl⟩ := h
+      Except.pure, assignEV, List.forIn_cons, List.forIn_nil] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;>
     exact ⟨h4, rfl⟩
   cases t <;> simp only [scalarTy, Bool.false_eq_true] at ht <;> intro h <;>
     simp [resolveUnions, completeArray, bind, StateT.bind, Except.bind, pure, StateT.pure,
@@ -874,7 +878,7 @@ theorem ExprInit.not_func {t : CType} {i : Ast.Init} {e : Ast.Expr} (h : ExprIni
 expression: its value, converted as for assignment, stored in the object
 (§6.7.9p11, p13). -/
 theorem autoInit_expr {t : CType} {c' : Qual} {core : Ident} {e : Ast.Expr} {i : Ast.Init}
-    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → ∃ k, t = .int k) (hi : ExprInit t i e)
+    {s s' : Elab.St} {r : List Stmt × CType} (hvi : c'.volatile = true → VolInit t) (hi : ExprInit t i e)
     (h : autoInit { ty := t, const := c'.const, volatile := c'.volatile } (.var core) i s = .ok (r, s')) :
     ∃ n v0 s1 v s2 val, elabExpr n e s = .ok (v0, s1) ∧ rval v0 s1 = .ok (v, s2) ∧
       convertTo t { v with src := some e } "initialization" s2 = .ok (val, s') ∧
@@ -1009,7 +1013,7 @@ theorem elabDecl_baseI {specs : List Ast.Spec} {d : Ast.Declarator} {x : String}
     (hb : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
       s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } })
     (hd : DeclrAs s { ty := t0, const := c0.const, volatile := c0.volatile } d x t c) (hl : 2 ≤ s.ids.length)
-    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → ∃ k, t = .int k) (hi : ExprInit t i e)
+    {e : Ast.Expr} {i : Ast.Init} (hvi : c.volatile = true → VolInit t) (hi : ExprInit t i e)
     (h : elabDecl (.decl specs [⟨d, some i⟩]) s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,
@@ -1185,9 +1189,8 @@ on where it is. -/
 theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFree σ n t := by
   induction n generalizing t <;> simp [constFree, *]
 
-@[simp] theorem aggFree_erase : aggFree σ.erase = aggFree σ := aggFree_congr rfl rfl
 
-@[simp] theorem trailOk_erase : trailOk dm σ.erase = trailOk dm σ := trailOk_congr rfl rfl
+@[simp] theorem trailOk_erase : trailOk dm σ.erase = trailOk dm σ := trailOk_congr rfl
 
 theorem castCl_erase : castCl σ.erase = castCl σ := by
   unfold castCl; rw [PEnv.erase_tds]; rfl
@@ -1385,7 +1388,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
 theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, aggFree_erase, qtyArgs_erase as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, qtyArgs_erase as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
@@ -1402,7 +1405,7 @@ theorem voidE_erase (e : Ast.Expr) : voidE dm σ.erase e = voidE dm σ e := by
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
   funext e
   induction e using peffOk.induct <;>
-    simp_all [peffOk, discOk, voidE_erase, pcondOk_erase, qty_erase, vcallOk_erase, aggFree_erase]
+    simp_all [peffOk, discOk, voidE_erase, pcondOk_erase, qty_erase, vcallOk_erase]
 
 
 theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Qual) :
@@ -1518,21 +1521,21 @@ theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = lin
 
 theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = linitIOk dm σ t i := by
   cases i with
-  | expr e => simp only [linitIOk, linitOk_erase, qty_erase, aggFree_erase]
+  | expr e => simp only [linitIOk, linitOk_erase, qty_erase]
   | list items b =>
     have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
     simp only [linitIOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
-      qty_erase, aggFree_erase]
+      qty_erase]
     rw [e]
     rfl
 
 theorem linitSOk_erase {t : CType} {i : Ast.Init} : linitSOk dm σ.erase t i = linitSOk dm σ t i := by
   cases i with
-  | expr e => simp only [linitSOk, linitOk_erase, qty_erase, aggFree_erase]
+  | expr e => simp only [linitSOk, linitOk_erase, qty_erase]
   | list items b =>
     have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
     simp only [linitSOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
-      qty_erase, aggFree_erase]
+      qty_erase]
     rw [e]
     rfl
 

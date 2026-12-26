@@ -1369,8 +1369,10 @@ So there are two theorems.
   `main` does not return in the surface semantics either: the executable ends with
   status `v` and the accesses of `main`, as without the checks. This says nothing of a
   `main` that runs forever. A check stands before the other operand, so `*p = f()`
-  with a null `p` ends with status 134 also if `f` never returns, and the source never comes
-  to the undefined assignment. Until 2026-12-26 `--profile` said more than this ("each fires
+  with a null `p` ends with status 134 also if `f` never returns, where the surface semantics runs
+  forever. C allows that: `*p` itself is undefined (§6.5.3.2p4), and the order of the operands is
+  unspecified (§6.5.16p3). It does not for `h(f())` with a null `h`, as the arguments are evaluated
+  before the call (§6.5.2.2p10); there the check is too early. Until 2026-12-26 `--profile` said more than this ("each fires
   only where the source has no meaning"). Sure are the
   checks of a pointer that is then read or written through, and those of a
   subscript of a declared array of one dimension whose element is then read

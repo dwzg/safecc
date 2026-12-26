@@ -206,6 +206,41 @@ def cases(kind):
     return t
 
 
+# Bit-fields. An access is one access of the unit of the declared type, or of the widest
+# narrower one in which no other member has a byte, or of the bytes that hold the
+# bit-field: name, declaration, initializer, type of a plain copy, the accesses (offset,
+# size) of a read, those that an assignment loads before it stores, and the expression.
+# The object starts at a multiple of 8.
+U4 = [(0, 4)]
+WORDS = [(0, 4), (4, 4)]
+BITS = [
+    ("in a unit", "volatile unsigned v : 3; unsigned w : 9", "1, 0", "unsigned", U4, U4, "o.v"),
+    ("over two bytes", "volatile unsigned v : 12; unsigned w : 9", "1, 0", "unsigned", U4, U4, "o.v"),
+    ("that is a unit", "volatile unsigned v : 32; unsigned w : 9", "1, 0", "unsigned", U4, [], "o.v"),
+    ("signed", "unsigned w : 9; volatile int v : 5", "0, 1", "int", U4, U4, "o.v"),
+    ("alone", "volatile unsigned v : 3", "1", "unsigned", U4, U4, "o.v"),
+    ("in the second unit", "unsigned w : 30; volatile unsigned v : 4", "0, 1", "unsigned", [(4, 4)], [(4, 4)], "o.v"),
+    ("of type short", "volatile unsigned short v : 5; unsigned short w : 3", "1, 0", "unsigned short", [(0, 2)], [(0, 2)], "o.v"),
+    ("of type char", "volatile unsigned char v : 5; unsigned char w : 3", "1, 0", "unsigned char", [(0, 1)], [(0, 1)], "o.v"),
+    ("of type _Bool", "unsigned w : 9; volatile _Bool v : 1", "0, 1", "_Bool", [(1, 1)], [(1, 1)], "o.v"),
+    ("of 40 bits", "volatile unsigned long long v : 40; unsigned long long w : 9", "1, 0", "unsigned long long",
+     {"rv64": [(0, 8)], "rv32": WORDS}, {"rv64": [(0, 8)], "rv32": WORDS}, "o.v"),
+    ("of 64 bits", "volatile unsigned long long v : 64", "1", "unsigned long long", {"rv64": [(0, 8)], "rv32": WORDS}, [], "o.v"),
+    # another member in the unit
+    ("after a char", "char w; volatile unsigned v : 3; unsigned x : 9", "0, 1, 0", "unsigned", [(1, 1)], [(1, 1)], "o.v"),
+    ("before a char", "volatile unsigned v : 3; char w", "1, 0", "unsigned", [(0, 1)], [(0, 1)], "o.v"),
+    ("before a short", "volatile unsigned v : 3; short w", "1, 0", "unsigned", [(0, 2)], [(0, 2)], "o.v"),
+    ("that crosses", "char w; volatile unsigned v : 12; char x", "0, 1, 0", "unsigned", [(1, 1), (2, 1)], [(2, 1)], "o.v"),
+    # another memory location (3.14p3)
+    ("before : 0", "volatile unsigned v : 3; char : 0; unsigned w : 9", "1, 0", "unsigned", [(0, 1)], [(0, 1)], "o.v"),
+    ("after : 0", "unsigned w : 9; short : 0; volatile unsigned v : 3", "0, 1", "unsigned", [(2, 2)], [(2, 2)], "o.v"),
+    ("before a flexible array member", "unsigned long long raw", "1", "unsigned", [(0, 1)], [], "FLEX->v"),
+    # the other members of a union share the unit
+    ("of a union", "union { volatile unsigned v : 4; unsigned char w[4]; }", "{ 1 }", "unsigned", U4, U4, "o.v"),
+    # nothing volatile but the structure
+    ("of a volatile structure", "volatile struct { unsigned v : 3; unsigned w : 9; }", "{ 1, 0 }", "unsigned", U4, U4, "o.v"),
+]
+
 # name, declaration, initializer, type of a plain copy, kind, sizes of one access
 # on RV64 and RV32, in order
 TYPES = [
@@ -225,31 +260,24 @@ TYPES = [
     ("int *", "int *volatile v; int *w", "a + 1, a", "int *", "ptr", [8], [4]),
     ("struct s *", "struct s *volatile v; struct s *w", "b + 1, b", "struct s *", "ptrs", [8], [4]),
     ("int (*)(void)", "int (*volatile v)(void); int (*w)(void)", "f1, f1", "int (*%s)(void)", "fn", [8], [4]),
-    ("bit-field in a byte", "volatile unsigned v : 3; unsigned w : 9", "1, 0", "unsigned", "bits", None, None),
-    ("bit-field over two bytes", "volatile unsigned v : 12; unsigned w : 9", "1, 0", "unsigned", "bits", None, None),
-    ("bit-field of a unit", "volatile unsigned v : 32; unsigned w : 9", "1, 0", "unsigned", "bits", None, None),
-]
-PRE = """struct s { int m; };
+] + [("bit-field " + n, d, i, p, "bits", None, None) for n, d, i, p, _, _, _ in BITS]
+PRE = """struct s { int m; }; struct f { volatile unsigned v : 8; char d[]; };
 static int a[4]; static struct s b[4]; static int x, z;
 static int f1(void) { return 1; }
 static int f2(void) { return 0; }
 """
 
-# A bit-field is accessed by the bytes that hold it, in the order of the
-# addresses: the bytes it occupies, and those of them that other members share,
-# which a simple assignment reads after the right operand is evaluated.
-BITS = {"bit-field in a byte": ([0], [0]), "bit-field over two bytes": ([0, 1], [1]), "bit-field of a unit": ([0, 1, 2, 3], [])}
-
-
-def expected(name, sizes, pattern, stmt):
+def expected(name, sizes, pattern, stmt, target):
     out = []
-    if name in BITS:
-        occ, shared = BITS[name]
-        for i, ch in enumerate(pattern):
-            if ch == "W" and (i == 0 or stmt == "o.v = o.v;"):
-                out += [("R", k, 1) for k in shared]
-            out += [(ch, k, 1) for k in occ]
-        return out
+    for n, _, _, _, unit, shared, _ in BITS:
+        if "bit-field " + n == name:
+            unit, shared = (x[target] if isinstance(x, dict) else x for x in (unit, shared))
+            for i, ch in enumerate(pattern):
+                # a simple assignment loads the bits that stay, after the right operand
+                if ch == "W" and (i == 0 or stmt == "o.v = o.v;"):
+                    out += [("R", o, k) for o, k in shared]
+                out += [(ch, o, k) for o, k in unit]
+            return out
     for ch in pattern:
         off = 0
         for n in sizes:
@@ -277,12 +305,13 @@ def main():
     modes = [[], ["--checked"]]
     with tempfile.TemporaryDirectory() as d:
         for name, decl, init, plain, kind, s64, s32 in TYPES:
+            lval = next((b[6] for b in BITS if "bit-field " + b[0] == name), "o.v").replace("FLEX", "((struct f *)&o.raw)")
             cs = [(s.replace("a[2]", "b[2]").replace("x = *o.v++", "x = o.v++->m").replace("x = *o.v", "x = o.v->m")
                    .replace("x = o.v[1]", "x = o.v[1].m") if kind == "ptrs" else s, p)
                   for s, p in cases("ptr" if kind == "ptrs" else kind)]
             decls = HEAD.format(decl=decl, init=init, pre="", plain=plain if "%s" not in plain else "@")
             decls = decls.replace("static @ r;", "static " + plain.replace("%s", "r") + ";")
-            fs = "".join(f"static void c{i}(void) {{ {s} }}\n" for i, (s, _) in enumerate(cs))
+            fs = "".join(f"static void c{i}(void) {{ {s.replace('o.v', lval)} }}\n" for i, (s, _) in enumerate(cs))
             calls = "".join(f"  o.k = {i + 1}; c{i}();\n" for i in range(len(cs)))
             src = Path(d) / "v.c"
             src.write_text(PRE + decls + fs + f"int main(void) {{\n{calls}  o.k = 0;\n  return 0;\n}}\n")
@@ -297,7 +326,7 @@ def main():
                 assert len(first) == 1 and len(last) == 1, (first, last)
                 lo, mark = first[0] + 8, last[0] + 8
                 sizes = s64 if t == "rv64" else s32
-                size = sum(sizes) if sizes else 4
+                size = sum(sizes) if sizes else 8
                 al = min(size, 8 if t == "rv64" or name in ("long long", "unsigned long long", "double") else size)
                 if name == "long double":
                     al = 16
@@ -311,13 +340,13 @@ def main():
                     elif lo <= a < lo + size and 0 < k <= len(cs):
                         got[k].append((ch, a - lo, n))
                 for i, (s, pat) in enumerate(cs):
-                    want = expected(name, sizes, pat, s)
+                    want = expected(name, sizes, pat, s, t)
                     where = " ".join([t, *mode, name]) + f": {s:32} {show(got[i + 1])}"
                     done += 1
                     if got[i + 1] == want:
                         if verbose:
                             print(f"volatile ok    {where}")
-                    elif kind in KNOWN and got[i + 1] == expected(name, sizes, "".join(KNOWN[kind][c] for c in pat), s):
+                    elif kind in KNOWN and got[i + 1] == expected(name, sizes, "".join(KNOWN[kind][c] for c in pat), s, t):
                         known += 1
                         seen.add(kind)
                         if verbose:

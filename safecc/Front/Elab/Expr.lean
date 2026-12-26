@@ -338,15 +338,16 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
         let info ← elabSpecs n ss
         -- an ordinary member, after the bit-fields before it
         let plain (ms : List Member) (cur bitpos : Nat) (start : Option Nat) (runs : Nat)
-            (x : String) (t : CType) (req : Nat) : E (List Member × Nat × Nat) := do
+            (bfs : List BitField) (x : String) (t : CType) (req : Nat) : E (List Member × Nat × Nat) := do
+          let al ← alignOf t
           let (ms, cur, runs) : List Member × Nat × Nat := match start with
             | some st =>
-              let len := (bitpos + 7) / 8 - st
+              let len := runLen bfs s!".bf{runs}" st bitpos
+                (some (if u then 0 else alignUp ((bitpos + 7) / 8) (max al req)))
               if len == 0 then (ms, cur, runs)
               else (ms ++ [({ name := s!".bf{runs}", ty := .array (.int .uchar) len } : Member)],
                     st + len, runs + 1)
             | none => (ms, cur, runs)
-          let al ← alignOf t
           let off := if u then 0 else alignUp cur (max al req)
           -- a member with a stricter alignment than its type (`_Alignas`,
           -- §6.7.5) comes after padding: a member without a name of the source
@@ -375,7 +376,7 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
               ((kind, core, x), info.ty.const, info.ty.volatile) :: s.memberQuals }
           checkAlignas info.align info.ty.ty "an anonymous member"
           minAlign := max minAlign info.align
-          let (ms', cur', runs') ← plain ms cur bitpos start runs x info.ty.ty info.align
+          let (ms', cur', runs') ← plain ms cur bitpos start runs bfs x info.ty.ty info.align
           ms := ms'; cur := cur'; runs := runs'; start := none
         for d in ds do
           if flexM.isSome then afterFlex
@@ -387,6 +388,7 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
             let di ← elabDeclarator n info.ty d
             let (.int k) := di.ty.ty
               | err s!"a bit-field of type {di.ty.ty}, not an integer type (C17 6.7.2.1p5)"
+            let (whole, width) := Ast.widthOf width
             let (_, wv) ← elabICE n width "the width of a bit-field"
             let dm := (← get).dm
             let bits := if k == .bool then 1 else dm.width k
@@ -401,12 +403,12 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
               if w > 0 then
                 let run := s!".bf{runs}"
                 runs := runs + 1
-                let mem : Member := { name := run, ty := .array (.int .uchar) ((w + 7) / 8) }
+                let mem : Member := { name := run, ty := .array (.int .uchar) (max ((w + 7) / 8) (if whole then dm.sizeOf k else 0)) }
                 match di.name with
                 | some x =>
                   if names.contains x then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
                   names := x :: names
-                  bfs := bfs ++ [{ name := x, run := run, bit := 0, width := w, kind := k }]
+                  bfs := bfs ++ [{ name := x, run := run, bit := 0, width := w, kind := k, unit := if whole then dm.sizeOf k else 0 }]
                   minAlign := max minAlign (dm.sizeOf k)
                   ms := ms ++ [mem]
                   if di.ty.const || di.ty.volatile then
@@ -418,7 +420,16 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
               let st := start.getD cur
               if start.isNone then bitpos := 8 * cur
               start := some st
-              if w == 0 then bitpos := alignUp bitpos unit
+              if w == 0 then
+                bitpos := alignUp bitpos unit
+                if whole then
+                  -- the bit-fields behind it are another memory location (§3.14p3)
+                  let len := bitpos / 8 - st
+                  if len > 0 then
+                    ms := ms ++ [({ name := s!".bf{runs}", ty := .array (.int .uchar) len } : Member)]
+                    runs := runs + 1
+                  cur := bitpos / 8
+                  start := none
               else
                 if bitpos / unit != (bitpos + w - 1) / unit then bitpos := alignUp bitpos unit
                 match di.name with
@@ -426,7 +437,8 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
                   if names.contains x then err s!"the member '{x}' is declared twice (C17 6.7.2.1p13)"
                   names := x :: names
                   let run := s!".bf{runs}"
-                  bfs := bfs ++ [{ name := x, run := run, bit := bitpos - 8 * st, width := w, kind := k }]
+                  bfs := bfs ++ [{ name := x, run := run, bit := bitpos - 8 * st, width := w,
+                                   kind := k, unit := if whole then dm.sizeOf k else 0 }]
                   minAlign := max minAlign (dm.sizeOf k)
                   if di.ty.const || di.ty.volatile then
                     modify fun s => { s with memberQuals :=
@@ -464,12 +476,13 @@ def elabStruct : Nat → Bool → Option String → List Ast.StructDecl → E CT
                   ((kind, core, x), di.ty.const, di.ty.volatile) :: s.memberQuals }
               checkAlignas info.align di.ty.ty s!"the member '{x}'"
               minAlign := max minAlign info.align
-              let (ms', cur', runs') ← plain ms cur bitpos start runs x di.ty.ty info.align
+              let (ms', cur', runs') ← plain ms cur bitpos start runs bfs x di.ty.ty info.align
               ms := ms'; cur := cur'; runs := runs'; start := none
     -- the bit-fields at the end
     match start with
     | some st =>
-      let len := (bitpos + 7) / 8 - st
+      let len := runLen bfs s!".bf{runs}" st bitpos
+        (if flexM.isSome then some (alignUp ((bitpos + 7) / 8) flexAlign) else none)
       if len > 0 then ms := ms ++ [{ name := s!".bf{runs}", ty := .array (.int .uchar) len }]
     | none => pure ()
     if names.isEmpty then

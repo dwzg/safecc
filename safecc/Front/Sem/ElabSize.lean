@@ -157,11 +157,10 @@ theorem Shaped.rval {v v' : EV} {t : CType} {c : Qual} {s s' : Elab.St} {E : Typ
     obtain ⟨rfl, rfl⟩ := he
     exact ⟨rfl, rfl⟩
   | pointer q u =>
-    have hv : c.volatile = false := by simpa [volTy] using hw.2
-    simp only [hv, Bool.false_eq_true, ↓reduceIte, pure, StateT.pure, Except.pure,
-      Except.ok.injEq, Prod.mk.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    exact ⟨rfl, rfl⟩
+    cases hv : c.volatile <;>
+      simp only [hv, Bool.false_eq_true, ↓reduceIte, pure, StateT.pure, Except.pure,
+        Except.ok.injEq, Prod.mk.injEq] at he <;>
+      obtain ⟨rfl, rfl⟩ := he <;> exact ⟨rfl, rfl⟩
   | composite k tag =>
     simp only [bind, StateT.bind, pure, StateT.pure, Except.pure, Except.bind, isComplete, get,
       getThe, MonadStateOf.get, StateT.get] at he

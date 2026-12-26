@@ -689,7 +689,7 @@ def lokQ (Q : Ast.Expr → Option Cl) (t : CType) (e : Ast.Expr) : Bool :=
 classifications `Q`, may initialize an object of type `t`, as `linitIOk`
 says. -/
 def linitIOkQ (Q : Ast.Expr → Option Cl) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOkQ dm σ Q t e && aggFree σ (Q e)
+  | .expr e => linitOkQ dm σ Q t e
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -701,8 +701,7 @@ def linitIOkQ (Q : Ast.Expr → Option Cl) (t : CType) : Ast.Init → Bool
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
-      ls0.all fun l => l.pk.isSome || aggFree σ (Q l.e)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- The store `lstore` makes, with its accesses but the store itself
@@ -795,7 +794,7 @@ theorem linitIOkQ_congr {dm : DataModel} {σ σ' : PEnv} (he : σ'.ecs = σ.ecs)
   have h2 : lokQ dm σ' Q = lokQ dm σ Q := by
     funext t e; simp only [lokQ, h1]
   cases i with
-  | expr e => simp only [linitIOkQ, h1, aggFree_congr ht hq]
-  | list items b => simp only [linitIOkQ, he, ht, hb, hs, h2, aggFree_congr ht hq]
+  | expr e => simp only [linitIOkQ, h1]
+  | list items b => simp only [linitIOkQ, he, ht, hb, hs, h2]
 
 end safecc.Front.Sem

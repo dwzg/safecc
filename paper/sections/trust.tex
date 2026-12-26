@@ -59,7 +59,9 @@ The grammar and the scopes & The parser is proved to give a derivation in the gr
   of Annex A.2, by the rules of \lean{Scoping.Scoped} (\lean{parse_sound}): which identifiers
   are typedef names (§6.2.1, §6.7.8), and to what an \texttt{else} belongs. Both are written from
   the standard. They leave a program at most one derivation (\lean{right_unique}), so no
-  rule is missing; one that is wrong is invisible to the theorems. Checked by the examples
+  rule is missing; one that is wrong is invisible to the theorems. A program with a derivation is
+  parsed unless it has one of six forms (\lean{parse_iff}, \lean{Scoping.taken}): two of C that are not
+  supported, one of an extension, and three that are not valid. Checked by the examples
   of the standard as theorems.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move

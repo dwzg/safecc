@@ -586,7 +586,7 @@ theorem elabDeclarator_bare {n : Nat} {base : QType} {ptrs : List (List String)}
         exact ⟨h.2.symm, by rw [← h.1]; rfl, by rw [← h.1]⟩
   · intro q hq' b s
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
@@ -611,7 +611,7 @@ theorem elabDeclarator_parrP {n : Nat} {t0 : CType} {c0 : Qual} {ptrs : List (Li
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
@@ -903,7 +903,7 @@ theorem elabDeclarator_proto {st : String → Option (CompositeKind × String)}
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
@@ -991,7 +991,7 @@ theorem elabDeclarator_fnOuter {st : String → Option (CompositeKind × String)
   simp only [bind, StateT.bind, Except.bind] at h
   rw [forIn_yield _ _ ptrQ (fun q hq' b s => by
     have hc : pquOk q = true := List.all_eq_true.1 hq q hq'
-    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+    have ha : q.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl)] at h
   rw [ptrQ_fold _ _ _ hq] at h
@@ -1194,7 +1194,7 @@ theorem ldeclr_elab {sz : Ast.Expr → Option Int} {st : String → Option (Comp
       rwa [ptrQ_fold _ _ _ hq] at this
     · intro q' hq' b s
       have hc : pquOk q' = true := List.all_eq_true.1 hp q' hq'
-      have ha' : q'.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide)
+      have ha' : q'.contains "_Atomic" = false := pquOk_contains hc (by decide) (by decide) (by decide)
       simp only [ha', Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
       rfl
 
@@ -1401,7 +1401,7 @@ theorem elabDecl_init {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env
     {s s' : Elab.St} (hs : Sane dm) (ha : PAgrees dm σ s ctx env) {d : Ast.Decl} {x : String}
     {t : CType} {c : Qual} {e : Ast.Expr}
     {out : List Stmt} (hd : ldecl (lsizeT dm σ) σ.stags σ.tds d = some (x, t, c, some (.expr e)))
-    (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hvi : c.volatile = true → ∃ k, t = .int k)
+    (ht : scalarTy t = true ∨ ∃ k tag, t = .composite k tag) (hvi : c.volatile = true → VolInit t)
     (hl : 2 ≤ s.ids.length) (h : elabDecl d s = .ok (out, s')) :
     ∃ core, core ∉ s.used ∧ s.isGlobalName core = false ∧
       ∃ n v0 s1 v s2 val s3,

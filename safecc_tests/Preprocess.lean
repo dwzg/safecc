@@ -176,6 +176,18 @@ def says (w src : String) : Bool :=
 #guard pp rv64 "#ifdef __VA_ARGS__\n#endif\n" = none
 #guard pp rv64 "#define F(...) __VA_ARGS__\nF(__VA_ARGS__)\n" = none
 #guard pp rv64 "#if 0\n__VA_ARGS__\n#endif\n" = some []
+#guard pp rv64 "#pragma x __VA_ARGS__\n" = none
+#guard pp rv64 "_Pragma(\"__VA_ARGS__\")\n" = none
+#guard pp rv64 "#define c(a, b) a ## b\nc(__VA_, ARGS__)\n" = none
+#guard pp rv64 "#if 0\n#pragma __VA_ARGS__\n#endif\n" = some []
+-- §6.10.2p4, §6.4.7p3: between the delimiters a character that leaves it undefined, whatever is behind them.
+-- `F` would make a header name of the line.
+#guard pp rv64 "#define F(x) stddef.h\n#include <F(\"a\")>\n" = none
+#guard pp rv64 "#define F(x) stddef.h\n#include <F(\"b>c\")>\n" = none
+#guard pp rv64 "#define F(x) stddef.h\n#include <F(\"b>/*c\")>\n" = none
+#guard pp rv64 "#define a stddef.h>\n#include <a//b>\n" = none
+#guard pp rv64 "#define a stddef.h>\n#include <a/*b>*/\n" = none
+#guard pp rv64 "#define E\n#include <stdnoreturn.h> E\nnoreturn\n" = some ["_Noreturn"]
 -- §6.10.1: nothing follows `#else` and `#endif`, whichever group is taken,
 -- unless the whole if-section is skipped
 #guard pp rv64 "#if 0\n#else x\n#endif\n" = none

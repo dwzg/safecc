@@ -1,8 +1,9 @@
 # `volatile` in the proved fragment
 
-Status (2026-12-23): steps 1 to 4 are proved, for volatile objects of
+Status (2026-12-26): steps 1 to 4 are proved, for volatile objects of
 integer type in ordinary memory; the recommendations below were followed.
-Steps 5 to 8 are open. The compiler handles `volatile`, and the back end
+Of step 6, whole structures and the pointers are proved, but for `op=`, `++` and
+`--` on a pointer. The rest of step 6, and steps 5, 7 and 8 are open. The compiler handles `volatile`, and the back end
 is proved for it. This note says what it takes to bring programs with
 `volatile` into the end-to-end theorems of `safecc.EndToEnd`, in which
 order, and what had to be decided first. It was written before the code:
@@ -14,12 +15,17 @@ where it says "today", it means before step 1.
   member or what a pointer points to is `const` and whether it is
   `volatile`. It takes the place of the one flag for `const` in the
   declarations, the typedef names, the members and the lvalues.
-- **Accesses.** `vkind` says which lvalues are accessed as volatile
-  objects: those of integer type. Their lvalue conversion (`qconv`) is a
+- **Accesses to integers** (`vkind`). Their lvalue conversion (`qconv`) is a
   read (`vget`), a store in them is `vput`; each adds one event to
   `Mem.events`. The value of `v = e` is not read back. The bytes of a
   read count as read *and* written (`vrdOf`), so `v + v` is undefined,
   and the read is not a pending one, so `v = v + 1` is not.
+- **Pointers.** `vty` says which lvalues are accessed as volatile objects: those of
+  integer and of pointer type. A read of a pointer is `readPtr` and one event with
+  its address (`vrdMem`), so the value keeps its provenance; a store is `vasgnP`, and
+  the initialization of an automatic one is a store too (`linitVP`). In `E->f` and
+  `*E` the pointer `E` is read, so where the implementation would evaluate `E` more
+  than once, `volBase` counts that access.
 - **`op=`, `++`, `--`** (`vupd`, `qvupd`): the right operand, then the
   lvalue, then one read and one store. The lvalue must have no side
   effect, a volatile read included (`pureE`, `volIn`): names, members,
@@ -36,8 +42,9 @@ where it says "today", it means before step 1.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
 `volOut`): volatile pointers, floating objects, bit-fields, anonymous
-members and parameters; whole structures and unions that are volatile or
-have a volatile member (`aggFree`); volatile arrays and structures with an
+members and parameters; the volatile members of the value of an assignment or of `?:`
+(those of a call's value are read from the object that keeps it, `Ast.derefKept`);
+volatile arrays and structures with an
 initializer in a block, and volatile compound literals; `op=`, `++` and
 `--` where the lvalue has a side effect or reads a volatile object
 (`a[i++] += 1`, `a[v]++`), and the postfix operators on a volatile
@@ -81,8 +88,8 @@ objects in ordinary memory are in the core trace, not in the trace of the
 executable. They are still performed: the back end removes no load.
 
 **The elaborator** decides what an access is (05-frontend, "Volatile
-objects"): once for an integer or a pointer; two halves for `long double`; byte by byte
-for a bit-field; none for a structure as a whole.
+objects"): once for an integer or a pointer; two halves for `long double`; one access of its unit
+for a bit-field ("Volatile bit-fields: the design"); none for a structure as a whole.
 
 **The surface semantics** already runs on the core's `Mem`, so it already
 has a field `events`. No program of the fragment changes it. The
@@ -130,7 +137,7 @@ program:
 | pointer | one access of its size; the event has the address as a number, the value its provenance | one access |
 | `float`, `double` | one access of its size | one access |
 | `long double` | two of 8 bytes, the low half first | the same |
-| bit-field | one per byte that holds it, by address | evaluates the right operand, reads the shared bytes, then writes all its bytes |
+| bit-field | one of its unit (below) | evaluates the right operand, reads the unit unless the bit-field fills it, then writes it |
 | structure or union as a whole | none | none |
 | `op=`, `++`, `--` | the read, then the write | |
 
@@ -297,6 +304,7 @@ as for `const` automatic objects today, and only strengthens the theorem.
 | `tests/Run/misc.c` | a volatile object at file scope, pointer to volatile |
 | `tests/Run/generic.c` | a volatile automatic object |
 | `tests/Run/volatile_struct.c` | whole structures with volatile members, calls that return them |
+| `tests/Run/volatile_list.c` | volatile pointers, to functions too: members, elements, automatic objects |
 | `tests/Run/volatile_bitfield.c` | volatile bit-fields |
 | `tests/Run/array_param.c` | `volatile` in the brackets of a parameter |
 | `tests/Run/volatile_pointer.c`, `volatile_wide.c`, `long_double.c` | also what 09-floats plans, and the lowering of `Front.Wide` for RV32 |
@@ -356,3 +364,110 @@ Steps 1 to 4 bring in the programs we have. Step 7 brings in the programs
 | Initialization of an automatic volatile object | As the elaborator has it, and written into the table of accesses |
 | Structures as a whole | No access, as documented in 05-frontend |
 | Whether to show accesses to ordinary volatile objects in the executable's trace | No: it needs a notion of observation inside the processor, for the back end to define |
+
+## Volatile bit-fields: the design
+
+What an access to a volatile bit-field is, is implementation-defined (§6.7.3p7).
+Until 2026-12-26 safecc accessed the bytes that hold it, one by one. That is wrong for
+the use such members have, the fields of a device register: many registers can
+only be accessed as a whole word. The RISC-V ELF psABI
+(`riscv-cc.adoc` at commit 96c634b21f81 of 2026-12-22) does not mention `volatile`. For a full
+`unsigned` container clang and gcc 14 make one 32-bit access for a read and a load
+and a store for a write; this was measured on arm64 only, as no RISC-V compiler was at hand.
+
+**The rule.** The *unit* of a bit-field with the declared type `T`, `s` bytes
+wide, is the aligned sequence of `s` bytes that contains it; the layout puts
+every bit-field inside one (§6.7.2.1p11, psABI). An access to a volatile bit-field
+accesses
+
+1. the unit, if no byte of it belongs to another member of the structure than the
+   bit-fields of its run (padding may be in it);
+2. otherwise the widest aligned sequence of 4, 2 or 1 bytes of which that holds
+   and that contains the bit-field; and if there is none, as a bit-field may cross
+   such a boundary, the bytes that hold it, by address.
+
+- A read is one load of it. A simple assignment evaluates the right operand,
+  loads the unit, and stores it with the new bits; `op=`, `++` and `--` are
+  one load and one store. If the bit-field is the whole unit, a simple assignment
+  does not load it.
+- The unit of a `_Bool` bit-field is accessed as an `unsigned char`, never as
+  a `_Bool`: the bits beside it make it a value other than 0 and 1.
+- 64 bits on RV32 are two accesses of a word, the low one first, as for a volatile
+  `long long`.
+- The value of an assignment is the converted value, without a second read
+  (§6.5.16p3 and its footnote leave that open). So `x.f = x.f` is a load for the
+  read, and a load and a store for the write.
+
+**What a unit must not touch.** Bit-fields after `: 0`, or after another
+member, are another memory location (§3.14p3), so a unit never holds
+both: that is what 1 and 2 ask, as a run ends there. A flexible array member is
+another member too (§6.7.2.1p18), and it may begin inside the unit: at offset 1
+in `struct { volatile unsigned a : 8; char d[]; }`. The core type has no member for it, so
+the array of the run has to end where it begins. A bit-field of the same run
+that is not volatile may lie in the unit. It is written back with the
+value that was read, which is no access to it, and no event names it: it is in the
+same memory location, so another thread or a handler may not rely on it either.
+
+**Unions.** The unit is that of the bit-field member; the other members do not
+count for 1 and 2, as they always share its bytes. Bytes of theirs in it
+are read and written back unchanged. §6.2.6.1p7 would let them take
+unspecified values; safecc keeps them.
+
+**Alignment.** The unit is aligned because the structure is: the declared type of
+a bit-field takes part in the alignment of its structure (psABI,
+`CompositeDef.align`), and its offset is a multiple of `s`. For an unnamed
+bit-field alone it does not, but that is not accessed. A pointer to a structure that
+is not aligned is undefined where it is made (§6.3.2.3p7).
+
+**Bytes that were never assigned.** To load a unit is to load the bits and the
+padding in it that have no value yet. For the source an assignment to a
+bit-field of an uninitialized structure is defined, but the core language makes it
+undefined to load an `unsigned` of which a byte has no value. There are two ways out.
+
+- *Chosen: zeros.* An automatic object gets zeros in the bytes of its bit-fields
+  where it is declared, for the same reason, today. In the core type these bytes
+  are one array of `unsigned char` for each run. This array takes the padding
+  behind the run too, up to the end of its last unit, if the program can access a
+  bit-field as a volatile object. Sizes and offsets stay, and the zeros cover the
+  padding without a new rule. Conditions 1 and 2 are then "the unit lies in the array".
+
+  The layout is one function that the elaborator and the semantics both use, so that a program
+  in which it changes stays in the proved fragment.
+
+  A program can do that if it declares a bit-field `volatile`, or if it has a
+  `volatile`-qualified structure or union type with bit-fields in it, as
+  `volatile struct reg *r`. That has to be asked of the whole program, all
+  its translation units, and not of each structure or object: `r` may point to an
+  automatic object of the type `struct reg`, in which nothing is volatile, and
+  the types of the units have to be the same when they are linked. A program in
+  which neither occurs has the same core program as before. One in which one occurs
+  gets at most `s - 1` more zeros for each run of an automatic object with
+  bit-fields that its declaration does not initialize as a whole.
+- *Not chosen: a load of a unit with unknown bytes* that may be written back.
+  It adds no store at all. But the value of such a load is a word of which some bytes
+  are unknown, for which the core language has no value above one byte
+  (`Value.byte`); the event of the access would have no number; and every proof
+  about values, registers and events would have the new case.
+
+What is left as it is today: an object that a `goto` or `switch` enters past its
+declaration has no zeros, and neither has a structure placed in an array of characters
+that nothing was stored in. There the interpreter reports a load of an indeterminate
+value for a program that is defined.
+
+**Devices.** The core language has no arithmetic on a pointer to a device (its address
+comes from an integer, §6.5.6p8). The first unit of a run is found without any, so
+the bit-fields of a 32-bit register that is a structure of its own, or that comes after a
+member which is no bit-field or after a `: 0`, are defined in the interpreter and with
+the run-time checks. A second unit in one run, as in
+`struct { volatile unsigned a : 32, b : 4; }`, is not: there the plain
+executable does the right access, but no theorem covers it, and a checked one
+stops. A `: 0` between two registers avoids that.
+
+**Tests.** The table of `scripts/volatile-accesses.py`, written by hand from this
+rule: a unit that is full, shared, cut short by a member on either side, by a flexible array
+member (which the right operand changes, too) or by `: 0`, crossing a boundary of 4 bytes, of 8 and 64 bits, and in a union. A device
+of the `virt` machine of QEMU that takes 32-bit accesses only
+(`tests/Device/plic.c`). A structure
+that is not initialized, with padding in the unit, and one whose neighbours change in the
+right operand. A mutant of the elaborator and one of the semantics, each with a unit one
+size too small.

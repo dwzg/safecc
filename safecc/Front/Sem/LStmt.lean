@@ -350,7 +350,7 @@ def retOk (e : Ast.Expr) : Bool :=
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer q u, .pointer .. =>
       ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
-    | .composite .., .composite .. => σ.ret == cl.vt && aggFree σ (some cl)
+    | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
@@ -888,10 +888,11 @@ contains it, `const`-qualified or not (then they are, §6.5.2.3p3); or a flexibl
 of elements of type `t` with the qualifiers `c` (§6.7.2.1p18). But for a
 bit-field, which may have none (§6.7.5p2), `a` is the strictest alignment
 of the alignment specifiers of the declaration (§6.7.5p6), or 0 if they
-ask for none. -/
+ask for none; and `n` says whether a volatile access takes the whole unit of the
+bit-field (`Ast.unitWidth`). -/
 inductive LMem where
   | plain (x : String) (t : CType) (c : Qual) (a : Nat)
-  | bits (x : Option String) (k : IntKind) (w : Nat) (c : Bool)
+  | bits (x : Option String) (k : IntKind) (w : Nat) (c n : Bool)
   | anon (t : CType) (c : Bool) (a : Nat)
   | flex (x : String) (t : CType) (c : Qual) (a : Nat)
 
@@ -969,12 +970,12 @@ def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Opt
   | .field specs [.mk d none] =>
     (lmdeclr sz st td specs d).map fun (x, t, c) => flexOr x t c (al.getD 0)
   | .field specs [.mk (.mk [] dd) (some we)] =>
-    match lbase st td specs, sz we with
+    match lbase st td specs, sz (Ast.widthOf we).2 with
     | some (.int k, q), some w =>
       if 0 ≤ w ∧ al = none ∧ q.volatile = false then
         match dd with
-        | .ident x => some (.bits (some x) k w.toNat q.const)
-        | .none => some (.bits none k w.toNat q.const)
+        | .ident x => some (.bits (some x) k w.toNat q.const (Ast.widthOf we).1)
+        | .none => some (.bits none k w.toNat q.const (Ast.widthOf we).1)
         | _ => none
       else none
     | _, _ => none
@@ -1018,12 +1019,13 @@ structure LPack where
 §6.7.2.1p11): its bytes, from its offset to the byte of its last bit,
 are a member of the core type, an array of `unsigned char`, which no
 member of the source is called (`isRunMember`). -/
-def LPack.close (p : LPack) : LPack :=
+def LPack.close (p : LPack) (lim : Option Nat) : LPack :=
   match p.start with
   | some st =>
-    if (p.bitpos + 7) / 8 - st = 0 then p
-    else { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }],
-                  cur := st + ((p.bitpos + 7) / 8 - st), runs := p.runs + 1 }
+    let len := Elab.runLen p.bfs s!".bf{p.runs}" st p.bitpos lim
+    if len = 0 then p
+    else { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) len }],
+                  cur := st + len, runs := p.runs + 1 }
   | none => p
 
 /-- A member of the type's alignment `al` that is declared with the
@@ -1045,21 +1047,24 @@ offset the alignments allow in a structure, at offset 0 in a union
 (`u`, §6.7.2.1p15, p16). The type is aligned as the member is
 (§6.7.5p6). -/
 def LPack.add (p : LPack) (u : Bool) (sz al a : Nat) (m : Member) (cqs : List String) : LPack :=
-  let p' := if u then p.close else p.close.pad al a
+  let c := p.close (some (if u then 0 else alignUp ((p.bitpos + 7) / 8) (max al a)))
+  let p' := if u then c else c.pad al a
   { p' with
     ms := p'.ms ++ [m]
-    cur := (if u then 0 else alignUp p.close.cur (max al a)) + sz
+    cur := (if u then 0 else alignUp c.cur (max al a)) + sz
     start := none
     align := max p.align a
     cqs := cqs }
 
 /-- The members of the core type at the end of the layout: the run of
-bit-fields in progress is the last, if it has bytes. -/
+bit-fields in progress is the last, if it has bytes. It ends where the
+flexible array member begins, if there is one (§6.7.2.1p18). -/
 def LPack.final (p : LPack) : List Member :=
   match p.start with
   | some st =>
-    if (p.bitpos + 7) / 8 - st > 0 then
-      p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }]
+    let len := Elab.runLen p.bfs s!".bf{p.runs}" st p.bitpos
+      (if p.flex.isSome then some (alignUp ((p.bitpos + 7) / 8) p.falign) else none)
+    if len > 0 then p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) len }]
     else p.ms
   | none => p.ms
 
@@ -1098,7 +1103,7 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
       lpack dm E u (p.add u sz al a { name := s!".{p.ms.length}", ty := t }
         (if c then s!".{p.ms.length}" :: p.cqs else p.cqs)) ms
     | none => none
-  | p, .bits x k w c :: ms =>
+  | p, .bits x k w c n :: ms =>
     if u then
       -- a bit-field of a union is at its first bit, in a member of its own
       if w = 0 then lpack dm E u p ms
@@ -1106,9 +1111,9 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
         match x with
         | some y =>
           lpack dm E u { p with
-            ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((w + 7) / 8) }]
+            ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) (max ((w + 7) / 8) (if n then dm.sizeOf k else 0)) }]
             runs := p.runs + 1
-            bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k }]
+            bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k, unit := if n then dm.sizeOf k else 0 }]
             align := max p.align (dm.sizeOf k)
             cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs } ms
         | none => none
@@ -1116,13 +1121,24 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
     let st := p.start.getD p.cur
     let bp := if p.start.isNone then 8 * p.cur else p.bitpos
     let unit := 8 * dm.sizeOf k
-    if w = 0 then lpack dm E u { p with start := some st, bitpos := alignUp bp unit } ms
+    if w = 0 then
+      -- if units are taken as wholes, the run ends: the bit-fields behind it are
+      -- another memory location (§3.14p3)
+      if n then
+        let len := alignUp bp unit / 8 - st
+        lpack dm E u { p with
+          ms := if len > 0 then p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) len }] else p.ms
+          runs := if len > 0 then p.runs + 1 else p.runs
+          cur := alignUp bp unit / 8
+          bitpos := alignUp bp unit
+          start := none } ms
+      else lpack dm E u { p with start := some st, bitpos := alignUp bp unit } ms
     else
       let bp := if bp / unit ≠ (bp + w - 1) / unit then alignUp bp unit else bp
       let p' : LPack := match x with
         | some y =>
           { p with bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := bp - 8 * st,
-                                      width := w, kind := k }],
+                                      width := w, kind := k, unit := if n then dm.sizeOf k else 0 }],
                    align := max p.align (dm.sizeOf k),
                    cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs }
         | none => p
@@ -1178,7 +1194,7 @@ elements of a complete object type of the fragment (§6.7.2.1p18,
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
   | .plain x t _ a => memTy E t && !Elab.isRunMember x && !x.startsWith "." && alOk dm E t a
-  | .bits x k w _ =>
+  | .bits x k w _ _ =>
     decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
       x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."
   | .anon t _ a =>
@@ -2218,7 +2234,7 @@ theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
   | [] => List.Sublist.slnil
   | .plain x t c a :: ms => by
     simpa [LMem.name?, LMem.names] using names_sublist σ ms
-  | .bits x k w c :: ms => by
+  | .bits x k w c n :: ms => by
     cases x with
     | none =>
       simp only [List.filterMap_cons, LMem.name?, LMem.names, List.flatMap_cons, Option.toList,
@@ -2472,7 +2488,7 @@ end
 theorem LPack.add_flex (p : LPack) (u : Bool) (sz al a : Nat) (m : Member) (cqs : List String) :
     (p.add u sz al a m cqs).flex = p.flex := by
   unfold LPack.add LPack.pad LPack.close
-  cases u <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> (try split) <;> (try split) <;> rfl
+  cases u <;> dsimp only <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> (try split) <;> (try split) <;> rfl
 
 /-- Without flexible array members in the member declarations, the
 layout has none. -/
@@ -2490,7 +2506,7 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
     split at h
     · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h, LPack.add_flex]
     · cases h
-  | p, .bits x k w c :: ms, q, hb, h => by
+  | p, .bits x k w c n :: ms, q, hb, h => by
     simp only [lpack] at h
     have hb' := fun m hm => hb m (List.mem_cons_of_mem _ hm)
     by_cases hu : u = true
@@ -2504,7 +2520,7 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
         · exact (lpack_noFlex dm E u _ ms q hb' h :)
     rw [if_neg hu] at h
     split at h
-    · rw [lpack_noFlex dm E u _ ms q hb' h]
+    · split at h <;> rw [lpack_noFlex dm E u _ ms q hb' h]
     · rw [lpack_noFlex dm E u _ ms q hb' h]
       rcases x with _ | y <;> rfl
   | p, .flex .. :: ms, q, hb, h => by
@@ -3474,9 +3490,15 @@ def linitV (σ : PEnv) (m : Mem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Ex
     (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e))
     (fun m p v => vasgn dm k m p v) m).map (·.2.1)
 
+/-- As `linitV`, for a volatile object of the pointer type `t`. -/
+def linitVP (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
+  (qstore dm σ t false (fun m => .ok (.ptr p, m, {}))
+    (settled (ptrConvRun dm (σ.fpAt dm e) t (qty dm σ e) fun m => qval dm σ m e))
+    (fun m p v => vasgnP dm σ t m p v) m).map (·.2.1)
+
 /-- What reaching the declaration of the object `x` of type `t` at `p`
 with the initializer `i` does to it (§6.8p3, §6.2.4p6): it initializes
-it, as `linitI` says, or `linitV` for a volatile object. The declaration of the object of a compound
+it, as `linitI` says, or `linitV` or `linitVP` for a volatile object. The declaration of the object of a compound
 literal (`Ast.litDecl`) does nothing: that object is initialized each
 time the literal is reached, not the declaration (§6.2.4p6: "each time
 the declaration or compound literal is reached"), and keeps its value
@@ -3487,6 +3509,7 @@ def linitD (σ : PEnv) (m : Mem) (x : String) (t : CType) (p : Pointer) (i : Ast
   else if σ.volId x then
     match t, i with
     | .int k, .expr e => linitV dm σ m k p e
+    | .pointer q u, .expr e => linitVP dm σ m (.pointer q u) p e
     | _, _ => .ok m
   else linitI dm σ m t p i
 
@@ -3500,7 +3523,7 @@ union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17, p19), and those of
 structures and unions as `lwholeOk` says. A leaf of a
 bit-field needs the implementation's own object (`lleaves`). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
+  | .expr e => linitOk dm σ t e
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -3512,23 +3535,22 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
-      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- Whether the initializer `i` may initialize the automatic object `x` of
 type `t` (`linitIOk`); a volatile object is of the fragment with an
-initializer only if it is of integer type (`linitV`). -/
+initializer only if it is of integer or pointer type (`linitV`, `linitVP`). -/
 def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
   linitIOk dm σ t i && (!σ.volId x || match t, i with
-    | .int _, .expr _ => true
+    | .int _, .expr _ | .pointer .., .expr _ => true
     | _, _ => false)
 
 /-- `linitIOk` for an object with static storage duration (§6.7.9p4): a leaf of a
 bit-field needs no object of the implementation (`lleafS`), and may be in an
 element of an array. -/
 def linitSOk (σ : PEnv) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
+  | .expr e => linitOk dm σ t e
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -3539,8 +3561,7 @@ def linitSOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t)
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
-      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- An initializer of an object with static storage duration of the

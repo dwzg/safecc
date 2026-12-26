@@ -64,6 +64,33 @@ example : CChars "\\1234".toList [(true, 0o123), (false, 52)] :=
 -- p9: '\x100' is out of the range of unsigned char
 example : ¬ InRange 8 (true, 0x100) := by simp [InRange]
 
+-- on each character of a wide constant, not on the last one alone
+example : CharSpelled .lp64 "L'\\x12\\n'".toList (.char 10 .int) :=
+  .wide (p := "L") (cs := ['\\', 'x', '1', '2', '\\', 'n']) (u := (false, 10)) (by simp)
+    (.hex (ds := ['1', '2']) (cs := ['\\', 'n']) (by simp) (by rfl) (by simp; rfl) (.simple (by rfl) .nil))
+    (by simp [InRange]; decide) (by rfl) (by decide)
+example (t : Token) : ¬ CharSpelled .lp64
+    ['L', '\'', '\\', 'x', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\\', 'n', '\''] t := by
+  intro h
+  generalize hs : ['L', '\'', '\\', 'x', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\\', 'n', '\''] = s at h
+  cases h with
+  | one | several => exact absurd (List.cons.inj hs).1 (by decide)
+  | @wide p cs us u hp hc ho =>
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl
+    · -- the characters between the quotes, and what they are
+      have hs : ['\\', 'x', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\\', 'n'] ++ ['\''] = cs ++ ['\''] :=
+        (List.cons.inj (List.cons.inj hs).2).2
+      have hs := List.append_cancel_right hs
+      subst hs
+      have hu := decode_complete hc (n := 14) (by decide)
+      rw [show decodeUnits 14 ['\\', 'x', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\\', 'n'] =
+        .ok [(true, 0x123456789), (false, 10)] by rfl] at hu
+      cases hu
+      exact absurd (ho (true, 0x123456789) (by simp)) (by simp [InRange]; decide)
+    · exact absurd (List.cons.inj hs).1 (by decide)
+    · exact absurd (List.cons.inj hs).1 (by decide)
+
 /-! ## String literals (§6.4.5p8) -/
 
 /-- The preprocessing token of a string literal. -/

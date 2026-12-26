@@ -20,6 +20,7 @@ import safecc_tests.Token
 import safecc_tests.Phase7
 import safecc_tests.Parse
 import safecc_tests.Scopes
+import safecc_tests.Refused
 import safecc_tests.Elab
 import safecc_tests.Checked
 import safecc_tests.Safe

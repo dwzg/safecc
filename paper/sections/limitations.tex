@@ -31,13 +31,27 @@ and the limits found while writing this paper.
   \cref{sec:looser}; in particular it is stricter on computing with
   indeterminate bytes, on pointers whose bytes went through an \lean{int},
   and on bit-fields that share a byte.
+\item An automatic object gets zeros in the bytes of its bit-fields where it is
+  declared, as an assignment to a bit-field loads what lies beside it. One whose
+  declaration a \lean{goto} or \lean{switch} jumped over has none, nor has a structure
+  placed in an array of characters to which nothing was assigned. There the interpreter
+  reports a read of an indeterminate value for a program that is defined, and no theorem
+  covers the program. In a program with volatile bit-fields this can
+  come from the padding of their units too.
 \end{itemize}
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
 \item A few operations on floating types (item~2, \cref{sec:fp}).
-\item That the preprocessor rejects only what has no meaning, and that the parser accepts every
-  program that has a derivation (their results are proved, and are the only ones).
+\item The preprocessor accepts every file that has a meaning (\lean{preprocess_iff}), up to three limits: 200 levels of
+  \lean{\#include}, 4{,}000 of conditional groups, and 100 million steps for each text that is replaced. §5.2.4.1 asks for
+  15 levels and for 63.
+\item The parser accepts every program that has a derivation (\lean{parse_iff}), except, of valid C,
+  \lean{_Atomic (}type-name\lean{)} and \lean{*} as the size of an array, which are not supported, and
+  \lean{restrict} on a type that is no pointer type, declarations of \lean{__func__}, declarations of parameters without
+  an identifier list, and safecc's own \lean{__counted_by} among specifiers, which are not C.
+\item These theorems are about a function. The executable is recursive, so it can run out of stack on a program that is
+  nested deeply enough; 100{,}000 nested parentheses are parsed.
 \item On RV32, for programs with 64-bit integers: volatile ones, and the
   lowering with run-time checks,
   \lean{Front.Wide.Checked} (item~7, \cref{sec:wide}).

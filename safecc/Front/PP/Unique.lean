@@ -198,7 +198,7 @@ theorem pasted_unique {x y z z' : Elt} (h : Pasted x y z) (h' : Pasted x y z') :
   | both => cases h'; rfl
   | left => cases h'; rfl
   | right => cases h'; rfl
-  | tok h1 _ => cases h' with | tok h2 _ => rw [h1] at h2; cases h2; rfl
+  | tok h1 => cases h' with | tok h2 => rw [h1] at h2; cases h2; rfl
 
 theorem pasted_ne {x y z : Elt} (h : Pasted x y z) :
     (x.isBlank = false ∧ x ≠ .paste) ∧ (y.isBlank = false ∧ y ≠ .paste) := by

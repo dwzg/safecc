@@ -668,7 +668,7 @@ theorem vloadRun_of {k : IntKind} {r : Mem → Except Err (SV × Mem × BFoot)} 
   obtain ⟨hx, hn⟩ := lconv_int h2
   obtain ⟨n, hn⟩ := hn rfl
   simp [vloadRun, qmapM, h1, vget, hx, hn, lift, Except.mapError, bind, Except.bind, pure,
-    Except.pure, vrdMem]
+    Except.pure, vrdMem, vsize, vseen]
 
 /-- A volatile load of the core language: one access (§6.7.3p7). -/
 theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
@@ -683,6 +683,54 @@ theorem QR.vload (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce : Expr}
   rw [evalRv]
   simp only [SV.toPtr] at h2
   simp only [bind, StateT.bind, hN f (by omega), Except.bind, act, volatileRead, h2]
+
+/-- As `vloadRun`, of a pointer object. -/
+def vloadPRun (dm : DataModel) (r : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  qmapM r fun m v => do
+    let p ← readPtr dm m v.toPtr
+    pure (.ptr p, emitEv m (.vread v.toPtr.addr dm.sizeofPointer p.addr))
+
+theorem vloadPRun_of {q : Quals} {t : CType} {r : Mem → Except Err (SV × Mem × BFoot)} {m m1 : Mem} {v w : SV}
+    {f : BFoot} {a : Bool} (h1 : r m = .ok (v, m1, f))
+    (h2 : lconv dm σ m1 (some (.lv (.pointer q t) ⟨a, true⟩)) v = .ok w) :
+    vloadPRun dm r m = .ok (w, vrdMem dm (some (.lv (.pointer q t) ⟨a, true⟩)) v w m1, f) := by
+  simp only [lconv] at h2
+  cases hx : readPtr dm m1 v.toPtr with
+  | error u => simp [hx, Functor.map, Except.map] at h2
+  | ok x =>
+    simp only [hx, Functor.map, Except.map, Except.ok.injEq] at h2
+    subst h2
+    simp [vloadPRun, qmapM, h1, hx, lift, Except.mapError, bind, Except.bind, pure, Except.pure, vrdMem,
+      vsize, vseen, SV.toPtr_ptr]
+
+/-- A volatile load of a pointer of the core language: one access (§6.7.3p7), which is
+observed with the address, and whose value keeps the provenance (TS 6010). -/
+theorem QR.vloadP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
+    {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
+    QR dm ctx env (.vload (.pointer q t) ce) (.pointer q t) (vloadPRun dm r) := by
+  refine fun m hm w m' fp hv => ?_
+  unfold vloadPRun qmapM at hv
+  obtain ⟨⟨v, m1, f⟩, hr, hv⟩ := qbind_ok.1 hv
+  obtain ⟨⟨w', m2⟩, h2, hv⟩ := qbind_ok.1 hv
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hv
+  obtain ⟨rfl, rfl, rfl⟩ := hv
+  obtain ⟨x, hx, h2⟩ := mbind_ok.1 (lift_ok h2)
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h2
+  obtain ⟨rfl, rfl⟩ := h2
+  obtain ⟨p, rfl, hm1, N, hN⟩ := h m hm _ _ _ hr
+  refine ⟨trivial, hm1.emit _, N + 1, fun f hf => ?_⟩
+  obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  have hp := hN f (by omega)
+  rw [evalRv]
+  unfold readPtr at hx
+  simp only [SV.toPtr] at hx
+  simp only [bind, StateT.bind, hp]
+  cases h1 : m1.loadBytes p dm.sizeofPointer dm.sizeofPointer with
+  | error u => simp [h1, bind, Except.bind] at hx
+  | ok bs =>
+    simp only [h1, bind, Except.bind] at hx
+    ev_simp [act, volatileRead, volatilePtrLoad, Interp.loadVal, Interp.sizeAlignOf, sizeAlign, hc, h1, hx, toVal,
+      SV.toPtr, asPtr, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
 
 theorem QR.load_ptr (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
@@ -4057,10 +4105,8 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     rw [qty_comma] at h
     split at h
     · rename_i ca cb ha hb
-      split at h
-      · cases h
-        exact (qty_wf b hb).vt
-      · cases h
+      cases h
+      exact (qty_wf b hb).vt
     · cases h
   | .member e arrow f, c, h => by
     simp only [qty] at h
@@ -4589,10 +4635,19 @@ theorem rval_qval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
         rw [hp] at h2
         replace h2 := (lconv_int h2).1
-        exact ⟨f, by simpa [hp, vrdMem, vkind_none] using qmap_of h1 h2⟩
+        exact ⟨f, by simpa [hp, vrdMem] using qmap_of h1 h2⟩
     | pointer q' u =>
-      have hqv : q.volatile = false := by simpa [volTy] using hvt
-      rw [hqv] at hvol
+      obtain ⟨qc, qv⟩ := q
+      cases qv with
+      | true =>
+        -- a volatile object: one access (§6.7.3p7)
+        refine ⟨{ e := .vload (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
+        · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
+        · refine (QR.vloadP hc hr).mono fun m _ w m' fp hw => ?_
+          obtain ⟨v, m1, f, h1, h2, rfl⟩ := qval_ok hw
+          rw [hp] at h2 ⊢
+          exact ⟨f, vloadPRun_of (σ := σ) h1 h2⟩
+      | false =>
       refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩
       · unfold rval; simp [hf, hl, hb, ht, hvol, pure, StateT.pure, Except.pure]
       · refine (QR.load_ptr hc hr).mono fun m _ w m' fp hw => ?_
@@ -4869,6 +4924,7 @@ theorem rval_bitEVP {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String
   simp only [show (bitEV vb k tag rn c b (some e)).src = some e from rfl,
     show (bitEV vb k tag rn c b (some e)).fn = false from rfl, show (bitEV vb k tag rn c b (some e)).lv = true from rfl,
     show (bitEV vb k tag rn c b (some e)).bits = some (b.bit, b.width) from rfl,
+    show (bitEV vb k tag rn c b (some e)).unit = none from rfl,
     show (bitEV vb k tag rn c b (some e)).t = .int b.kind from rfl,
     show (bitEV vb k tag rn c b (some e)).e = .member vb.e k tag rn from rfl, Bool.not_true, Bool.false_eq_true,
     Option.isSome_some, ↓reduceIte, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
@@ -4890,7 +4946,7 @@ theorem bitAssign_upd {s s2 : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : S
     (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new ⟨(bitRV dm (bfVia pl (.member vb.e k tag rn)) b).e, .int (bitKind dm b.kind b.width), false,
-      false, false, false, false, false, none, none⟩ s = .ok (ve, s2)) :
+      false, false, false, false, false, none, none, none⟩ s = .ok (ve, s2)) :
     bitAssign (bitEV vb k tag rn c b o) new false simple pl (some st0) first s =
       .ok ({ e := stashOrd first st0 (placeExpr pl (.member vb.e k tag rn))
                (bfStoreExpr dm (bfVia pl (.member vb.e k tag rn)) core ve b.bit b.width b.kind),
@@ -4926,7 +4982,7 @@ def bfOpEV (dm : DataModel) (aop : DataModel.ArithOp) (cur r : EV) (ck rk : IntK
 /-- The bit-field `b` read through the core lvalue `lv`, as a value of
 the kind `bitKind`. -/
 def bitCur (dm : DataModel) (lv : Expr) (b : BitF) : EV :=
-  ⟨(bitRV dm lv b).e, .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩
+  ⟨(bitRV dm lv b).e, .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩
 
 /-- The right operand of a compound assignment to a bit-field, of kind `kr`, as the elaborator keeps it in the scratch object
 `core` (`Elab.assignOpEV`, §6.5.16p3): the store of its value converted
@@ -4939,7 +4995,7 @@ def stashExpr (core : Ident) (kr : IntKind) (re : Expr) : Expr :=
 def stashedEV (core : Ident) (kr : IntKind) : EV :=
   ⟨if kr == .ullong then .load (.int .ullong) (.var core)
     else .cast (.int .ullong) (.int kr) (.load (.int .ullong) (.var core)),
-    .int kr, false, false, false, false, false, false, none, none⟩
+    .int kr, false, false, false, false, false, false, none, none, none⟩
 
 /-- The object that keeps the address of the bit-field that an assignment
 stores (`Elab.bitPlace`): none for one of an object the program names. -/
@@ -4971,7 +5027,7 @@ theorem assignOpEV_bit {step bway : LvWay} {pn : String} {o : Option Ast.Expr} {
         (bfStoreExpr dm (bfVia pl (.member vb.e k tag rn)) core
           (toKind b.kind (bfOpEV dm aop (bitCur dm (bfVia pl (.member vb.e k tag rn)) b) (stashedEV core kr)
             (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind),
-        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩ := by
+        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩ := by
   have e1 : (bitEV vb k tag rn c b o).t = .int b.kind := rfl
   have e2 : (bitEV vb k tag rn c b o).bits = some (b.bit, b.width) := rfl
   unfold assignOpEV at he
@@ -5112,7 +5168,7 @@ theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn :
     s' = s ∧ v = ⟨afterPre (placeExpr pl (.member vb.e k tag rn))
         (bfPostExpr dm (bfVia pl (.member vb.e k tag rn)) core b
           (toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int))),
-        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩ := by
+        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩ := by
   have e1 : (bitEV vb k tag rn c b o).t = .int b.kind := rfl
   have e2 : (bitEV vb k tag rn c b o).bits = some (b.bit, b.width) := rfl
   unfold assignOpEV at he
@@ -5948,7 +6004,7 @@ theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs d
     simp only [List.getLast?_singleton, Option.some.injEq] at ha ht
     subst ha ht
     simp only [qtyArgs, Bool.and_eq_true, beq_iff_eq] at h
-    rw [h.1.1.2, beq_iff_eq]
+    rw [h.1.2, beq_iff_eq]
   | _ :: _ :: _, [_], h, _, _, _, _ => by have := qtyArgs_length _ _ h; simp at this
   | a :: b :: as, t :: u :: ts, h, a', t', ha, ht => by
     rw [List.getLast?_cons_cons] at ha ht
@@ -5966,13 +6022,13 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     (ih : ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → QResB dm σ ctx env e s v0 s0 ce)
     (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
     (hbf : bfOf dm σ k tag f = some b)
-    (hfree : ∀ b0, pureE e = true → volIn dm σ e = some b0 → ∀ v0 s0, elabExpr n e s = .ok (v0, s0) →
-      effectFree v0.e = !b0 ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
+    (hfree : ∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 →
+      ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → (arrow = false → effectFree v0.e = !b0) ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
     (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
     ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f).const b (if pureE e && effectFree vb.e then none else some e) ∧
       memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
       QL dm ctx env vb.e (fun m => qbase dm σ m (.member e arrow f)) ∧ vb.volatile = false ∧
-      (∀ b0, pureE e = true → volIn dm σ e = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
+      (∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
       (arrow = false → ∃ v0 s0, elabExpr n e s = .ok (v0, s0) ∧ vb.e = v0.e) := by
   cases arrow with
   | false =>
@@ -5985,10 +6041,10 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     el_simp at he
     obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
     obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (ih v0 s0 h1).lv
-    have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1
+    have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1 rfl
     dsimp only at he
     simp only [l1, t1] at he
-    obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 hbf he
+    obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 (by rw [vol1]; exact hqv) hbf he
     cases hx
     exact ⟨v0, rn, tr, k1, rfl, hr, by simpa only [qbase, Bool.false_eq_true, ↓reduceIte] using ev1,
       by rw [vol1]; exact hqv, hf0, q1, fun _ => ⟨v0, _, h1, rfl⟩⟩
@@ -6018,7 +6074,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     cases h1
     dsimp only at he
     obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (v := ⟨vb.e.deref, .composite k tag, true, q'.const,
-      q'.volatile, false, false, false, none, none⟩) hab rfl hbf he
+      q'.volatile, false, false, false, none, none, none⟩) hab rfl hqv hbf he
     cases hx
     exact ⟨_, rn, tr, kb, rfl, hr, by simpa only [qbase, ↓reduceIte, qval_def] using QL.deref evb, hqv,
       fun hp => by simpa [effectFree] using hf0 hp, rfl, nofun⟩
@@ -7311,7 +7367,7 @@ theorem QR.vaStart (hc : ctx.dm = dm) {core : Ident} {p : Pointer}
   refine (QR.ptrCast (E := σ.tags) hc (by simp only [sizeAlign]) (QR.load_ptr hc (QL.var hl)) argsTy).mono
     fun m _ w m' fp hw => ⟨{}, ?_⟩
   obtain ⟨v, h1, h2⟩ := qmap_ok hw
-  rw [qconv_none dm σ (vkind_none rfl)] at h1
+  rw [qconv_none dm σ (vty_none rfl)] at h1
   obtain ⟨u, h3, h1⟩ := qbind_ok.1 h1
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
   obtain ⟨rfl, rfl, rfl⟩ := h1
@@ -7324,6 +7380,94 @@ def ElabBelow (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (N : N
   ∀ (e : Ast.Expr) (n : Nat), n < N → ∀ {s : Elab.St} {c : Cl} {v : EV} {s' : Elab.St},
     PAgrees dm σ s ctx env → qty dm σ e = some c →
     elabExpr n e s = .ok (v, s') → QResB dm σ ctx env e s v s' c
+
+/-- `elab_simple` for an lvalue of the fragment that may be volatile. -/
+theorem elab_simpleQ {N : Nat} (ih : ElabBelow dm σ ctx env N) :
+    ∀ (e : Ast.Expr) (n : Nat), n < N → bfBase e = true → ∀ {s : Elab.St} {t : CType} {q : Qual} {v : EV}
+      {s' : Elab.St}, PAgrees dm σ s ctx env → flexTy σ.tags t = false → qty dm σ e = some (.lv t q) →
+      elabExpr n e s = .ok (v, s') → simpleLv v.e = true
+  | e, 0, _, _, s, t, q, v, s', ha, hfx, ht, he => by
+    rw [elabExpr] at he
+    simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, Except.bind] at he
+    split at he <;> cases he
+  | .ident x, n + 1, _, _, s, t, q, v, s', ha, hfx, ht, he => by
+    have hres := qty_ident_lv dm σ ht
+    simp only [qty, hres, Bool.false_eq_true, ↓reduceIte] at ht
+    rw [elabExpr] at he
+    split at he <;> try contradiction
+    · rename_i hx; cases hx; simp [reserved] at hres
+    rename_i hx
+    cases hx
+    simp only [lookupId] at he
+    el_simp at he
+    rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | w | _ <;> simp only [hσ, reduceCtorEq] at ht
+    · obtain ⟨core, qt, st, hf, -⟩ := ha.obj x t' c p hσ
+      rw [hf] at he
+      cases st
+      · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
+        cases he
+        rfl
+      · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
+          Except.bind] at he
+        cases he
+        rfl
+    · split at ht <;> cases ht
+    · split at ht <;> cases ht
+  | .paren e, n + 1, hn, hb, s, t, q, v, s', ha, hfx, ht, he => by
+    simp only [qty] at ht
+    rw [elabExpr] at he
+    el_simp at he
+    exact elab_simpleQ ih e n (by omega) hb ha hfx ht he
+  | .member e false f, n + 1, hn, hb, s, t, q, v, s', ha, hfx, ht, he => by
+    simp only [bfBase] at hb
+    simp only [qty] at ht
+    rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at ht
+    · cases ht
+    rcases hbase : ce.base false with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, q'⟩ <;>
+      simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvCl_notlv] at ht <;> try cases ht
+    cases ce with
+    | rv _ => simp [Cl.base] at hbase
+    | lv t0 q0 =>
+      simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hbase
+      obtain ⟨rfl, rfl⟩ := hbase
+      rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at ht
+      · split at ht
+        · split at ht <;> cases ht
+        · split at ht
+          · split at ht
+            · rename_i h; cases ht
+              simp only [Bool.and_eq_true] at h
+              simp [flexTy, h.1.1] at hfx
+            · cases ht
+          · cases ht
+      · rw [elabExpr] at he
+        el_simp at he
+        obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+        have hr : QRes dm σ ctx env e s v0 s0 (.lv (.composite k tag) q0) :=
+          (ih e n (by omega) ha hq h1).resolve_right fun h => by
+            rcases h with ⟨_, _, h, _⟩ | ⟨_, _, h, _⟩ <;> cases h
+        obtain ⟨k1, f1, b1, l1, t1', q1, vol1, ev1⟩ := hr
+        have ha1 := ha.keep k1
+        dsimp only at he
+        simp only [l1, t1', StateT.pure, pure, Except.pure] at he
+        obtain ⟨ce1, hch, hx⟩ := selectMarked_agree ha1 t1' hm he
+        cases hx
+        simp only [Bool.false_eq_true, ↓reduceIte] at h1
+        rw [hch.simpleLv]
+        exact elab_simpleQ ih e n (by omega) hb ha rfl hq h1
+  | .member _ true _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .const _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .string _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .unary .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .binary .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .cond .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .assign .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .comma .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .call .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .index .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .postfix .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .prefix .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .cast .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .sizeofE _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .sizeofT _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .alignofT _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .generic .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .trailing .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .compound .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ => by
+    simp [bfBase] at hb
 
 /-- The arguments of a call of the fragment as the elaborator gives
 them (`ArgsOf`) evaluate in the core as `qrunArgs` says (`QArgs`), where
@@ -7340,7 +7484,7 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
   | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hts, hA => by
     obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
     simp only [qtyArgs, Bool.and_eq_true] at hq
-    obtain ⟨⟨⟨hq1, -⟩, -⟩, hq2⟩ := hq
+    obtain ⟨⟨hq1, -⟩, hq2⟩ := hq
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
     rw [hqa] at hq1

@@ -538,7 +538,8 @@ echo "safe    ok   $n programs in the safe profile run as in the checked semanti
 # 134. A program the safe profile accepts for that platform (`--profile
 # --device`) is also run and compiled with --safe, and one with a bound on
 # its memory with --bounded; the profile rejects it without the device.
-dev=(--device 0x10000000:8:1)
+# plic.c also uses the interrupt controller of that machine, whose registers
+# take accesses of 32 bits only: a bit-field accessed by bytes is a fault.
 uart_out() { awk '$1 == "write" && $2 == 268435456 { printf "%c", $4 }'; }
 n=0
 ns=0
@@ -546,6 +547,8 @@ nb=0
 for f in tests/Device/*.c tests/Device/trap/*.c; do
   name="$(basename "$f" .c)"
   modes=("" "--checked")
+  dev=(--device 0x10000000:8:1)
+  if [ "$name" = plic ]; then dev+=(--device 0x0c000000:0x1000:4); fi
   case "$f" in tests/Device/trap/*) modes=("--checked") ;; esac
   if .lake/build/bin/safecc --profile "$f" "${dev[@]}" --top 0x82000000 >"$dir/prof.out" 2>&1; then
     modes+=("--safe")

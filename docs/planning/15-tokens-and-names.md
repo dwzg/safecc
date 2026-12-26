@@ -50,8 +50,9 @@ Four readings, to be stated in the doc of the definition:
 * **An enumeration constant in an expression** is `primary-expression: identifier`, and not
   `constant: enumeration-constant`. The grammar has both for each such use. The syntax tree has one
   form for the two, and the elaborator looks the name up, so the choice has no influence on the meaning.
-* **`_Atomic (`** begins a type specifier (§6.7.2.4p4). For `int _Atomic (x);`, where §6.7.2p2 excludes that,
-  `Scoped` leaves the reading with a qualifier. The parser rejects both.
+* **`_Atomic (`** begins a type specifier (§6.7.2.4p4), and is no qualifier (`atomicParen`). So neither
+  `int _Atomic (x);` nor `int *_Atomic (x);` has a derivation; gcc and clang take both. Until 2026-12-26
+  `Right` had the one with a qualifier, and the parser took the second program.
 * **An identifier that is not declared** is not a typedef name. The elaborator rejects it (§6.5.1p2).
 
 ### The theorems
@@ -163,7 +164,96 @@ In the specification as functions, which the compiler uses too: the values of di
 **What it found.** A literal without a prefix *before* one with a prefix was encoded by itself, since the function
 knew only the prefixes before it: `sizeof("\u00e9" L"b")` was 16 and not 12. The rule for `StrSpelled` has one prefix
 for all, and `tokens` did not meet it. A lone backslash at the end of a literal, which the lexer does not let through, is
-now an error too.
+now an error too. And one that the specification had as well, found by reading it against §6.4.4.4p9: of a wide character
+constant with several characters only the last one was in the range of its type, so `L'\x123456789\n'` was taken.
 
 Goals: `safecc_tests/Phase7.lean`, with the examples of §6.4.4.4p12 to p15 and §6.4.5p8 and the table of §6.4.4.1p5 for both
 data models. Four mutants. Comparison with gcc and clang: `tests/Random/gen_tokens.py`.
+
+## 3. The names in the elaborator: planned
+
+The parser keeps the names of a scope in a map. The elaborator keeps them in lists (`Elab.St`), so its time grows
+with the square of the number of declarations. One file with this many `static` objects, each with a function
+that uses it, takes (CPU time of the whole compiler, at `44192f2`):
+
+| Objects and functions | Seconds |
+|---|---|
+| 1,000 each | 0.5 |
+| 2,500 each | 2.1 |
+| 5,000 each | 8.8 |
+| 10,000 each | 43 |
+
+Of the 43 s, over 90 % is in `elabUnits`, by a profile roughly:
+
+* half in `ids` and `links`: `checkFree`, `lookupIdHere`, `lookupId`, `linkName`;
+* a quarter in the search of `objs` and `funSigs` by name (`objIdx`, `funIdx`, `isGlobalName`) and of `links` in
+  `declareFun`;
+* a tenth in `refs.length` and `links.reverse`, once for each function definition. This stays until then too:
+  the proof about `elabFun` unfolds it.
+
+**The way: another type inside the state.** `St` keeps its fields. A scope, now `List (String × β)`, becomes
+`Scope β`: the list, a tree map, and the proof that both give the same for each name. The proofs see a scope
+through `lookup`, `bindId` and the empty scope, so `s.ids.findSome? (·.lookup x)` can stay as it is written; the
+list of the scopes stays a list. Two steps, each measured, each a commit:
+
+1. `ids`, `tags` and `links`. If this brings much less than half, stop.
+2. `objs` and `funSigs`: the array, an index by name, and the proof; and a count for `refs`.
+
+Estimate: 300 lines for the two types, 200 to 400 edits in `Elab` and `Sem`. No locked statement changes, but digests
+below them do, as `St` is there.
+
+**Why not a compiled twin**, a second elaborator over maps with a proved equation (`@[csimp]`). A twin of
+`lookupId` alone cannot help, as the function gets only the list. The equation has to be about `elabUnits`:
+some 4,500 generated lines and a lemma for each of about 200 functions. For the semantics, `FastEq.lean` has 2,326
+lines by hand for 1,800 generated ones. And every change of the elaborator would have to keep the twin in step.
+
+It touches many files of `Sem`, so it waits until nobody else works there.
+
+## 4. The parser accepts what has a derivation
+
+`parse_sound` says that a tree of `parse` is right. The other direction, in `safecc/Front/Complete.lean`:
+
+* `parse_complete`: if `Right (ts.map tok) t` and `taken t`, then `parse ts = .ok tu` with `tu.tree = t`.
+* `parse_iff`: `parse ts` succeeds if and only if there is such a `t`.
+
+`taken` is a function on trees with a clause for each thing that `parse` refuses; `parse` asks it at its end, too.
+The fuel does not appear: `parseRaw` has 64 + 32 for each token, which is proved enough. Nothing limits the depth of
+nesting; the executable can run out of stack (100,000 nested parentheses are parsed).
+
+| Clause | A program with it |
+|---|---|
+| `_Atomic ( type-name )` | breaks §6.7.2.4p2, as `__STDC_NO_ATOMICS__` is defined; valid C with another implementation |
+| `*` as the size of an array | is valid C with variable length arrays, which `__STDC_NO_VLA__` says are not supported |
+| `restrict` without a typedef name beside it | breaks §6.7.3p2: the type is no pointer type |
+| a declaration of `__func__` | has undefined behaviour (§6.4.2.2, §7.1.3p2) |
+| declarations of parameters without an identifier list | breaks §6.9.1p5 or p6 |
+| `__counted_by` among specifiers | is no C: an extension of safecc, for the pointers of parameters |
+
+gcc 14 rejects a program for each of the third, fourth and fifth.
+
+**The search before the proof.** All derivation trees up to a small size, and random larger ones, each in a
+translation unit with `typedef int T; int x;`, went through `Scoping.right` and then `parse`. That and reading the
+parser found what is corrected now:
+
+* a function definition with more than two pairs of parentheses around its name, `int (((f)))(int a) { ... }`, was
+  rejected, a valid program;
+* `int f(a);` at file scope was a syntax error, and is now rejected by the rule it breaks (§6.7.6.3p3), as in a block;
+* in `int (*f(int a))[sizeof(struct { int g(int T); })] { ... }` the body had the parameters of `g`;
+* the rule on `_Atomic (` above.
+
+**The proof** (`safecc/Front/Complete/`): `Reads` says that a function of the parser reads the tokens of a tree and
+gives a syntax tree with this derivation, if the next token cannot continue it. Which token can begin or continue a
+nonterminal is in `Scope/First.lean` and `Scope/Lists.lean`, as for the uniqueness. One induction over the size of the
+tree for what contains each other (`Parse.good`: expressions, type names, specifiers, declarators, parameters,
+initializers); then declarations, statements and the translation unit. The checks at the end of `parse` pass what
+is right (`Checks.lean`). 6,900 lines; the estimate was 3,000 to 4,000.
+
+For the proof the parser changed in three places. The scope of the parameters goes into the body of a function as it is,
+without a second declaration of each; the block of the body is a scope of its own; and `__func__` is refused wherever an
+identifier is declared. Only the last one changes what is accepted: a member with this name is refused too, as by gcc.
+
+That the block of the body is a scope of its own is a matter of the parser and of `Scoped` alone. By §6.2.1p4 the
+parameters have the scope of this block, so `int f(int a) { typedef int a; ... }` breaks §6.7p3, and the elaborator
+rejects it. Which names are typedef names is the same with one scope or with two.
+
+Goals: `safecc_tests/Refused.lean`, for each clause of `taken`. Four mutants, two of the parser.

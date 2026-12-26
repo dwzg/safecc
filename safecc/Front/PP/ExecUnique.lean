@@ -228,7 +228,7 @@ theorem exec_one_inv {st st' : State} {l : SLine} {ls : List SLine} {o : List PT
       simp only [List.cons_append, List.cons.injEq] at hT
       exact absurd (h4 x (List.mem_cons_self ..)).1 (hT.1 ▸ h1)
   | null h3 hs h => cases hT; rw [h3]; exact ⟨hs, h⟩
-  | pragma h3 hs hp h => cases hT; rw [h3]; exact ⟨hs, hp, h⟩
+  | pragma h3 hs _ hp h => cases hT; rw [h3]; exact ⟨hs, hp, h⟩
   | define h3 hs h4 hr _ hm h => cases hT; rw [h3]; exact ⟨hs, _, _, h4, hr, hm, h⟩
   | undef h3 hs _ hr _ h => cases hT; rw [h3]; exact ⟨hs, _, rfl, hr, h⟩
   | line h3 hs _ h4 h5 h => cases hT; rw [h3]; exact ⟨hs, _, _, _, h4, h5, h⟩
@@ -318,7 +318,7 @@ theorem exec_unique {st st1 st2 : State} {ls : List SLine} {o1 o2 : List PTok}
     rw [hk] at h1
     exact ih h1
   case pragma =>
-    intro st st' l a ls out hk _ _ _ ih st2 o2 h
+    intro st st' l a ls out hk _ _ _ _ ih st2 o2 h
     have h1 := (exec_one_inv (by rw [hk]; simp) (by rintro ⟨_, _, h, hm⟩; rw [hk] at h; cases h; revert hm; decide) h).2
     rw [hk] at h1
     exact ih h1.2
@@ -458,7 +458,7 @@ theorem exec_group {st st' : State} {ls : List SLine} {o : List PTok} (h : Exec 
         intro n a hk; rw [(h1 l (List.mem_cons_self ..)).1] at hk; cases hk
     exact key h1
   case null => intro _ _ _ _ _ hk _ _ ih; exact other (fun n a h => by rw [hk] at h; cases h) ih
-  case pragma => intro _ _ _ _ _ _ hk _ _ _ ih; exact other (fun n a h => by rw [hk] at h; cases h; decide) ih
+  case pragma => intro _ _ _ _ _ _ hk _ _ _ _ ih; exact other (fun n a h => by rw [hk] at h; cases h; decide) ih
   case define =>
     intro _ _ _ _ _ _ _ _ hk _ _ _ _ _ _ ih; exact other (fun n a h => by rw [hk] at h; cases h; decide) ih
   case undef => intro _ _ _ _ _ _ hk _ _ _ _ _ ih; exact other (fun n a h => by rw [hk] at h; cases h; decide) ih

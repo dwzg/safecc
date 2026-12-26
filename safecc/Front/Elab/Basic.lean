@@ -95,7 +95,44 @@ structure BitField where
   bit : Nat
   width : Nat
   kind : IntKind
+  /-- The size of the unit of the declared type (§6.7.2.1p11) if a volatile access takes
+  it as a whole (`Ast.unitWidth`), else 0: then the run has the unit's bytes, but for
+  those of other members (`runLen`). -/
+  unit : Nat := 0
   deriving Inhabited, DecidableEq
+
+/-- The end of the last unit (§6.7.2.1p11) of the bit-fields `bfs` that are in the
+member `run` of the core type, which starts at the offset `st`, and that take
+their whole units; 0 if there is none. A unit is at an offset that is a multiple of its
+size. -/
+def runEnd (bfs : List BitField) (run : String) (st : Nat) : Nat :=
+  (bfs.filter fun b => b.unit != 0 && b.run == run).foldl
+    (fun m b => max m (((8 * st + b.bit) / (8 * b.unit) + 1) * b.unit)) 0
+
+/-- The length of the member `run` of the core type, which holds the bit-fields from
+the offset `st` to the bit `bitpos` of the structure (§6.7.2.1p11): up to the byte of the last
+bit, and with the padding behind it that belongs to a unit (`runEnd`), but not
+beyond `lim`, where another member may start. -/
+def runLen (bfs : List BitField) (run : String) (st bitpos : Nat) (lim : Option Nat) : Nat :=
+  let u := runEnd bfs run st
+  max ((bitpos + 7) / 8) (match lim with
+    | some l => min u l
+    | none => u) - st
+
+/-- A program without such bit-fields has runs up to their last bits. -/
+theorem runLen_plain {bfs : List BitField} (h : bfs.all (·.unit == 0) = true)
+    (run : String) (st bitpos : Nat) (lim : Option Nat) :
+    runLen bfs run st bitpos lim = (bitpos + 7) / 8 - st := by
+  have e : (bfs.filter fun b => b.unit != 0 && b.run == run) = [] := by
+    rw [List.filter_eq_nil_iff]
+    intro b hb
+    have := List.all_eq_true.1 h b hb
+    simp only [beq_iff_eq] at this
+    simp [this]
+  have e0 : runEnd bfs run st = 0 := by rw [runEnd, e]; rfl
+  unfold runLen
+  rw [e0]
+  cases lim <;> simp
 
 /-- Whether a member of a core type is one that holds bit-fields: the
 elaborator names it `.bfN`, which no member of the source is called. -/
@@ -488,6 +525,12 @@ assignment `E1 op= E2` evaluates `E1` (§6.5.16.2p3), and the old value of `E++`
 unit that has such an operator and names the type. No identifier of the source
 is that name (§6.4.2.1p1). -/
 def wideName : String := ".wide"
+
+/-- The elaborator's own object for the unit of a volatile bit-field that a compound
+assignment, `++` or `--` has loaded and stores again (`unitAssign`), an
+`unsigned long long` with static storage duration (`Ast.unitObjs`), whose name
+no program can write (§6.4.2.1). -/
+def unitName : String := ".unit"
 
 /-- What the names of the objects of compound literals start with
 (`litName`). -/

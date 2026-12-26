@@ -95,9 +95,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      value to be that of §6.10.1p4.
    - *Trusted.* The headers, the predefined macros and the reserved names are in
      the specification as the functions that the preprocessor uses.
-   - *To prove.* That what is rejected has no meaning (phases 1 to 3:
-     `fileLines_none`). Replacement ends because it runs on fuel; that the fuel
-     suffices is not proved.
+   - *What is rejected has no meaning* (`preprocess_complete`, `preprocess_iff`), but for
+     three limits with a message each (`limits`): 200 levels of `#include`, 4,000 of
+     groups that are processed, and 100,000,000 steps for each text whose macros are
+     replaced. The fuel of an `#if` expression is proved enough.
 3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, specified
    (`safecc.Front.TokenSpec`) and proved (`tokens_iff`).
    - *Phase 5.* The characters and escape sequences of character
@@ -174,15 +175,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        identifier. `safecc/Front/Scoping.lean` has the rules that choose
        a derivation, and `15-tokens-and-names.md` says how to read them.
        They leave only one (`right_unique`).
-   - *Not proved.* Completeness: that every derivable token string is
-     accepted (with the scope rule). It is tested: the corpus, as
-     `safecc.C.Print` writes it, and `tests/Parse` are parsed in
-     `scripts/difftest-run.sh` (`safecc --parse FILE` prints the
-     derivations), and `safecc_tests/Parse.lean` has the cases of the
-     typedef rule and the syntax errors.
-   - *Not accepted.* `_Atomic ( type-name )` (§6.7.2.4;
-     `__STDC_NO_ATOMICS__` is defined) and `*` in array declarators
-     (§6.7.6.2; `__STDC_NO_VLA__` is defined).
+     - The other direction, `parse_complete`: what has a derivation that
+       the standard means is accepted, but for the forms that
+       `Scoping.taken` names. So `parse` succeeds if and only if there is
+       such a derivation (`parse_iff`), and its fuel is enough for any
+       input. This proof is about the functions of the parser
+       (`safecc/Front/Complete`), and a change of them changes it.
+   - *Not accepted* (`safecc.Front.Taken`): `_Atomic ( type-name )` (§6.7.2.4;
+     `__STDC_NO_ATOMICS__` is defined), `*` in array declarators
+     (§6.7.6.2; `__STDC_NO_VLA__` is defined), three constraints or
+     reserved names that the parser checks itself, and `__counted_by` among
+     the specifiers.
+   - *Depth.* The compiled parser is recursive: 100,000 nested parentheses
+     are parsed. It can run out of stack on deeper ones, which the theorems
+     do not speak of.
    - *Headers.* `offsetof` is now `((size_t)&((type *)0)->member)`,
      which is in the grammar; the elaborator has to take it as an
      integer constant expression (§6.6p10).
@@ -357,7 +363,16 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      The surface semantics gives these members a meaning
      (`Sem.rvMem`, `Sem.rvBit`), but not an array member: it would need the
      lifetime of the temporary object (§6.2.4p8), which ends with the full
-     expression. Nor has it one for the value of an assignment to an lvalue
+     expression. An element of such a member that is only read needs less:
+     for the value of a call `Ast.nameUnit` writes `f(x).a[i]` as
+     `(*(t = f(x), &t)).a[i]` (`Ast.derefKept`, `keptDims`). It is left
+     to the elaborator where the element is modified, its address is taken or
+     the array is used as a pointer; and so are `(t = u).a[i]` and
+     `(c ? t : u).a[i]`, which need a copy whose type the rewriting does not
+     know. The type of the object for the value of a call comes from the
+     declarations in scope (`Ast.Rets`): of a function, or of an object,
+     member or element that points to one. Nor has the semantics a meaning
+     for a member of the value of an assignment to an lvalue
      such as `*p`, whose member the elaborator reads from an object of its own.
    - *Compound literals* (§6.5.2.5). Outside a function the literal is
      an object of the program with a constant initializer: `Ast.statUnit`
@@ -486,15 +501,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - Bit-fields of more than 32 bits use 64-bit arithmetic (on RV32
        that of stage 7).
      - *Volatile bit-fields* (§6.7.3p7, implementation-defined). An
-       access is a volatile access of each byte that holds the
-       bit-field, in the order of the addresses. A read reads them. A
-       simple assignment evaluates its right operand, which may store to
-       those members, reads the bytes that the bit-field shares with
-       other members (they are one memory location, §3.14p3) and then
-       writes all its bytes; `op=`, `++` and `--` read all its bytes,
-       once, and then write them. No access is as wide as the declared
-       type, and none touches a byte that holds no part of the
-       bit-field.
+       access is one access of the unit of the declared type that holds the
+       bit-field, or of the widest narrower one if another member lies in
+       that (`Elab.bitUnit`; docs/planning/10-volatile.md has the rule). A
+       simple assignment evaluates its right operand, reads the unit, unless the
+       bit-field fills it, and then writes it. In a program that
+       can access a bit-field so (`Ast.needsUnits`), the run of bit-fields in
+       the core type has the padding of the units too (`Elab.runLen`), and
+       ends at a `: 0`.
    - *Arguments* (§6.5.2.2, §6.7.6.3p9, §7.16; `Conv.lean`, "Passing
      arguments"). The core language and the back end pass at most eight
      arguments, in registers. The elaborator gives a function with more

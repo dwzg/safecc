@@ -262,6 +262,22 @@ theorem QR.vstore (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Exp
   | byte x t => exact hm2.store hw
   | _ => cases hfv
 
+/-- As `QR.vstore`, for a volatile object of pointer type. -/
+theorem QR.vstoreP (hc : ctx.dm = dm) {q : Quals} {t : CType} {ce1 ce2 : Expr}
+    {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
+    (h2 : QR dm ctx env ce2 (.pointer q t) r2) :
+    QR dm ctx env (.vstore (.pointer q t) ce1 ce2) (.pointer q t)
+      (qstore dm σ (.pointer q t) false r1 r2 (vasgnP dm σ (.pointer q t))) := by
+  refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun a v w m2 m3 hm2 hfv hr => ?_
+  obtain ⟨m4, hm4, hr⟩ := mbind_ok.1 hr
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+  obtain ⟨rfl, rfl⟩ := hr
+  obtain ⟨b, rfl⟩ := hfv.ptr
+  simp only [pstore, SV.toPtr] at hm4
+  refine ⟨Small.emit (hm2.store hm4) _, trivial, ?_⟩
+  ev_simp [act, volatileWrite, volatilePtrStore, asPtr, toVal, SV.toPtr, storeVal, Interp.sizeAlignOf, sizeAlign, hc,
+    hm4, set, StateT.set, MonadStateOf.set, emit, emitEv, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet]
+
 /-- A simple assignment to a volatile object converts the value first
 (`vasgn`), as the elaborator does. -/
 theorem vasgn_conv (hs : Sane dm) {k : IntKind} {r1 R : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem}
@@ -702,6 +718,29 @@ theorem assignEV_vol {l : EV} {x : Expr} {k : IntKind} {v : EV} {s s' : Elab.St}
   simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure,
     StateT.pure, Except.pure, Except.bind, Except.ok.injEq, Prod.mk.injEq] at he
   exact ⟨he.1.symm, he.2.symm⟩
+
+/-- `assignEV_vol` for a volatile object of pointer type. -/
+theorem assignEV_volP {l : EV} {x : Expr} {q : Quals} {t : CType} {v : EV} {s s' : Elab.St}
+    (tl : l.t = .pointer q t) (hb : l.bits = none) (hv : l.volatile = true) {bway : LvWay} {pn : String}
+    (he : assignEV l x bway pn s = .ok (v, s')) :
+    v = { e := .vstore (.pointer q t) l.e x, t := .pointer q t } ∧ s' = s := by
+  unfold assignEV at he
+  simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure,
+    StateT.pure, Except.pure, Except.bind, Except.ok.injEq, Prod.mk.injEq] at he
+  exact ⟨he.1.symm, he.2.symm⟩
+
+/-- The elaborator on a store to a structure or union as a whole, volatile or not: its
+bytes are stored (§6.5.16.1p2, §6.7.3p7). -/
+theorem assignEV_agg {l : EV} {x : Expr} {k : CompositeKind} {tag : String} {v : EV} {s s' : Elab.St}
+    (tl : l.t = .composite k tag) (hb : l.bits = none) {bway : LvWay} {pn : String}
+    (he : assignEV l x bway pn s = .ok (v, s')) :
+    v = { e := .assign l.t l.e x, t := l.t } ∧ s' = s := by
+  unfold assignEV at he
+  rw [tl]
+  cases hv : l.volatile <;>
+    simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, Bool.not_false,
+      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he <;>
+    exact ⟨he.1.symm, he.2.symm⟩
 
 /-- What `vasgOk` asks. -/
 theorem vasgOk_some {l r : Ast.Expr} {vl vr : Option Bool} {sc pl : Bool} (h : vasgOk l r vl vr sc pl = true) :

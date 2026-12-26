@@ -492,20 +492,23 @@ theorem checkAlignas_ok {dm : DataModel} {E : TypeEnv} {t : CType} {a sz al : Na
 /-- What the elaborator has after the bit-fields before a member: the
 members of the core type, the offset after them, and the number of members
 of the implementation (`LPack.close`). -/
-theorem LPack.close_tuple (q : LPack) : (match q.start with
+theorem LPack.close_tuple (q : LPack) (lim : Option Nat) : (match q.start with
     | some st =>
-      if (q.bitpos + 7) / 8 - st == 0 then (q.ms, q.cur, q.runs)
-      else (q.ms ++ [({ name := s!".bf{q.runs}", ty := .array (.int .uchar) ((q.bitpos + 7) / 8 - st) } : Member)],
-        st + ((q.bitpos + 7) / 8 - st), q.runs + 1)
-    | none => (q.ms, q.cur, q.runs)) = (q.close.ms, q.close.cur, q.close.runs) := by
+      if runLen q.bfs s!".bf{q.runs}" st q.bitpos lim == 0 then (q.ms, q.cur, q.runs)
+      else (q.ms ++ [({ name := s!".bf{q.runs}", ty := .array (.int .uchar) (runLen q.bfs s!".bf{q.runs}" st q.bitpos lim) } : Member)],
+        st + runLen q.bfs s!".bf{q.runs}" st q.bitpos lim, q.runs + 1)
+    | none => (q.ms, q.cur, q.runs)) = ((q.close lim).ms, (q.close lim).cur, (q.close lim).runs) := by
   unfold LPack.close
+  dsimp only
   rcases hst : q.start with _ | st
   · rfl
-  · by_cases hl : (q.bitpos + 7) / 8 - st = 0 <;> simp [hl]
+  · dsimp only
+    generalize runLen q.bfs s!".bf{q.runs}" st q.bitpos lim = len
+    by_cases hl : len = 0 <;> simp [hl]
 
 /-- The members of the core type after a member of a structure (`LPack.add`). -/
-theorem LPack.add_ms {q : LPack} {M : List Member × Nat × Nat}
-    (hM : M = (q.close.ms, q.close.cur, q.close.runs)) (sz al a : Nat) (m : Member) (cqs : List String) :
+theorem LPack.add_ms {q : LPack} {M : List Member × Nat × Nat} {sz al a : Nat}
+    (hM : M = ((q.close (some (alignUp ((q.bitpos + 7) / 8) (max al a)))).ms, (q.close (some (alignUp ((q.bitpos + 7) / 8) (max al a)))).cur, (q.close (some (alignUp ((q.bitpos + 7) / 8) (max al a)))).runs)) (m : Member) (cqs : List String) :
     (if alignUp M.2.1 al < alignUp M.2.1 (max al a) then
       (M.1 ++ [({ name := s!".bf{M.2.2}", ty := .array (.int .uchar) (alignUp M.2.1 (max al a) - M.2.1) } : Member)],
         M.2.2 + 1) else (M.1, M.2.2)).1 ++ [m] = (q.add false sz al a m cqs).ms := by
@@ -514,8 +517,8 @@ theorem LPack.add_ms {q : LPack} {M : List Member × Nat × Nat}
   split <;> rfl
 
 /-- The rest of the layout after a member of a structure (`LPack.add`). -/
-theorem LPack.add_rest {q : LPack} {M : List Member × Nat × Nat}
-    (hM : M = (q.close.ms, q.close.cur, q.close.runs)) (sz al a : Nat) (m : Member) (cqs : List String)
+theorem LPack.add_rest {q : LPack} {M : List Member × Nat × Nat} {sz al a : Nat}
+    (hM : M = ((q.close (some (alignUp ((q.bitpos + 7) / 8) (max al a)))).ms, (q.close (some (alignUp ((q.bitpos + 7) / 8) (max al a)))).cur, (q.close (some (alignUp ((q.bitpos + 7) / 8) (max al a)))).runs)) (m : Member) (cqs : List String)
     {F F' : Option (String × CType × Bool × Bool)} {G G' : Nat} (hF : F = F') (hG : G = G') :
     (alignUp M.2.1 (max al a) + sz, q.bitpos, (none : Option Nat),
       (if alignUp M.2.1 al < alignUp M.2.1 (max al a) then
@@ -526,28 +529,30 @@ theorem LPack.add_rest {q : LPack} {M : List Member × Nat × Nat}
       (q.add false sz al a m cqs).bfs, [], (q.add false sz al a m cqs).align, F', G') := by
   subst hM hF hG
   simp only [LPack.add, LPack.pad, Bool.false_eq_true, ↓reduceIte, gt_iff_lt]
-  have hb : q.close.bitpos = q.bitpos ∧ q.close.bfs = q.bfs := by
-    unfold LPack.close; split <;> (try split) <;> exact ⟨rfl, rfl⟩
-  split <;> simp [hb.1, hb.2]
+  have hb : ∀ lim, (q.close lim).bitpos = q.bitpos ∧ (q.close lim).bfs = q.bfs := by
+    intro lim
+    unfold LPack.close; dsimp only; split <;> (try split) <;> exact ⟨rfl, rfl⟩
+  split <;> simp [(hb _).1, (hb _).2]
 
 /-- `LPack.add_ms` for a union: each member is at offset 0. -/
-theorem LPack.addU_ms {q : LPack} {M : List Member × Nat × Nat}
-    (hM : M = (q.close.ms, q.close.cur, q.close.runs)) (sz al a : Nat) (m : Member) (cqs : List String) :
+theorem LPack.addU_ms {q : LPack} {M : List Member × Nat × Nat} {sz al a : Nat}
+    (hM : M = ((q.close (some 0)).ms, (q.close (some 0)).cur, (q.close (some 0)).runs)) (m : Member) (cqs : List String) :
     M.1 ++ [m] = (q.add true sz al a m cqs).ms := by
   subst hM; rfl
 
 /-- `LPack.add_rest` for a union. -/
-theorem LPack.addU_rest {q : LPack} {M : List Member × Nat × Nat}
-    (hM : M = (q.close.ms, q.close.cur, q.close.runs)) (sz al a : Nat) (m : Member) (cqs : List String)
+theorem LPack.addU_rest {q : LPack} {M : List Member × Nat × Nat} {sz al a : Nat}
+    (hM : M = ((q.close (some 0)).ms, (q.close (some 0)).cur, (q.close (some 0)).runs)) (m : Member) (cqs : List String)
     {F F' : Option (String × CType × Bool × Bool)} {G G' : Nat} (hF : F = F') (hG : G = G') :
     (0 + sz, q.bitpos, (none : Option Nat), M.2.2, q.bfs, ([] : List Member), max q.align a, F, G) =
     ((q.add true sz al a m cqs).cur, (q.add true sz al a m cqs).bitpos,
       (q.add true sz al a m cqs).start, (q.add true sz al a m cqs).runs,
       (q.add true sz al a m cqs).bfs, [], (q.add true sz al a m cqs).align, F', G') := by
   subst hM hF hG
-  have hb : q.close.bitpos = q.bitpos ∧ q.close.bfs = q.bfs := by
-    unfold LPack.close; split <;> (try split) <;> exact ⟨rfl, rfl⟩
-  simp [LPack.add, hb.1, hb.2]
+  have hb : ∀ lim, (q.close lim).bitpos = q.bitpos ∧ (q.close lim).bfs = q.bfs := by
+    intro lim
+    unfold LPack.close; dsimp only; split <;> (try split) <;> exact ⟨rfl, rfl⟩
+  simp [LPack.add, (hb _).1, (hb _).2]
 
 /-! ## Alignment specifiers of objects -/
 

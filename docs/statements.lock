@@ -409,6 +409,29 @@ type:
     ∀ {ts : List safecc.Front.Token} {t t' : safecc.Front.Tree},
       safecc.Front.Scoping.Right ts t → safecc.Front.Scoping.Right ts t' → Eq t t'
 
+## safecc.Front.parse_complete
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 6e0790f3e132798acc76df6b7b4cf9fac5a13c286052f1bee340ea15aa7b235c
+type:
+    ∀ {ts : List safecc.Front.LTok} {t : safecc.Front.Tree},
+      safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) t →
+        Eq (safecc.Front.Scoping.taken t) Bool.true →
+          Exists fun (tu : safecc.Front.Ast.TransUnit) => And (Eq (safecc.Front.parse ts) (Except.ok tu)) (Eq tu.tree t)
+
+## safecc.Front.parse_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 5a1cf9c4b2c037216357118c10af0d918481e1a235948d1e7900c1e0758d3150
+type:
+    ∀ {ts : List safecc.Front.LTok},
+      Iff (Exists fun (tu : safecc.Front.Ast.TransUnit) => Eq (safecc.Front.parse ts) (Except.ok tu))
+        (Exists fun (t : safecc.Front.Tree) =>
+          And (safecc.Front.Scoping.Right (List.map (fun (x : safecc.Front.LTok) => x.tok) ts) t)
+            (Eq (safecc.Front.Scoping.taken t) Bool.true))
+
 ## safecc.Front.PP.preprocess_sound
 kind: theorem
 universes: []
@@ -422,6 +445,39 @@ type:
           (∀ (out' : List safecc.Front.PP.PTok),
             safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out' →
               Eq out' (List.map safecc.Front.Tok.pp out.toList))
+
+## safecc.Front.PP.preprocess_complete
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 26a2951eccc1c9594ec1d40b0ead060c55ce7c24ab4ae4f86f0141ed5c480c70
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String} {out : List safecc.Front.PP.PTok},
+      safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out →
+        Or
+          (Exists fun (ts : Array safecc.Front.Tok) =>
+            And (Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.ok ts))
+              (Eq (List.map safecc.Front.Tok.pp ts.toList) out))
+          (Exists fun (e : String) =>
+            And (List.instMembership.mem safecc.Front.limits e)
+              (Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.error e)))
+
+## safecc.Front.PP.preprocess_iff
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 7239bbadf9fa70f0b00b4ade0c81b140b0f4b5a3846d635c38584a5143b919da
+type:
+    ∀ {t : safecc.Target} {files : String → Option String} {path src : String},
+      Iff
+        (Exists fun (ts : Array safecc.Front.Tok) =>
+          Eq (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.ok ts))
+        (And
+          (Exists fun (out : List safecc.Front.PP.PTok) =>
+            safecc.Front.PP.Phase4 safecc.Front.PP.Choices.safecc t files path src out)
+          (∀ (e : String),
+            List.instMembership.mem safecc.Front.limits e →
+              Ne (safecc.Front.preprocess t (fun (p : String) => files p) path src).run (Except.error e)))
 
 ## safecc.Front.PP.phase4_unique
 kind: theorem
@@ -465,10 +521,10 @@ type:
 kind: theorem
 universes: []
 axioms: Classical.choice, Quot.sound, propext
-type-digest: 3434bd9f714a98a605951081c8f34b1cd9c21a671c11e1f94500b065df413ab0
+type-digest: 6b1ac40bc82137d3e1a7f474cd9d991d861f68fc266fc46fe5ff5688e47661b4
 type:
-    ∀ {dm : safecc.C.DataModel} {env : safecc.Front.Env} {ts : List safecc.Front.Tok} {b : Bool},
-      Eq (safecc.Front.condValue dm env ts) (Except.ok b) →
+    ∀ {dm : safecc.C.DataModel} {env : safecc.Front.Env} {n : Nat} {ts : List safecc.Front.Tok} {b : Bool},
+      Eq (safecc.Front.condValue dm env n ts) (Except.ok b) →
         And
           (safecc.Front.PP.Controls safecc.Front.PP.Choices.safecc dm (safecc.Front.PP.ctx env) (safecc.Front.PP.text ts) b)
           (∀ (b' : Bool),
@@ -7060,7 +7116,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 1237482106607ea54c1ee4303ea1c2c5d0978219419bcb7c2d3e6ee83d5c6749
+body-digest: 2a8587fefbacb7febf412867d26e1bd40c2dc0e6607a7ead1b918708ff174b14
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
@@ -7068,15 +7124,17 @@ body:
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
           (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
-            (safecc.Front.Ast.nameUnit
-              (safecc.Front.Ast.keepUnit
-                (safecc.Front.Ast.statUnit
-                  (safecc.Front.Ast.protoUnit
-                    (safecc.Front.Ast.packUnit
-                      (safecc.Front.Ast.funcUnit
-                        (safecc.Front.Ast.fwdUnit List.nil
-                          (safecc.Front.Ast.storeUnit
-                            (safecc.Front.Ast.hoistUnit (safecc.Front.Ast.threadUnit tu))))))))))))
+            (instHAppendOfAppend.hAppend (safecc.Front.Ast.unitObjs tu)
+              (safecc.Front.Ast.nameUnit
+                (safecc.Front.Ast.keepUnit
+                  (safecc.Front.Ast.statUnit
+                    (safecc.Front.Ast.protoUnit
+                      (safecc.Front.Ast.packUnit
+                        (safecc.Front.Ast.funcUnit
+                          (safecc.Front.Ast.fwdUnit List.nil
+                            (safecc.Front.Ast.storeUnit
+                              (safecc.Front.Ast.hoistUnit
+                                (safecc.Front.Ast.threadUnit (safecc.Front.Ast.volUnit tu))))))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def
@@ -7094,27 +7152,30 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 72e7f33f24538cc3f5fa7eb8a8569d5e1b1208aac857e3e5d39aff44f4f0a68e
-body-aux: safecc.Front.Ast.nameUnit._sparseCasesOn_1, safecc.Front.Ast.nameUnit.match_1
+body-digest: 49d4b95b6260d8dc57ca3736a553c938961c1459bce47598120579af68830a92
+body-aux: safecc.Front.Ast.nameUnit._sparseCasesOn_3, safecc.Front.Ast.nameUnit.match_1, safecc.Front.Ast.nameUnit.match_3
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
     fun (tu : safecc.Front.Ast.TransUnit) =>
       ite (Eq (List.all tu safecc.Front.Ast.extSingle) Bool.true)
-        (have rs := List.filterMap safecc.Front.Ast.ExtDecl.ret tu;
-        have vs := List.filterMap safecc.Front.Ast.ExtDecl.variadic? tu;
+        (have rets :=
+          safecc.Front.Ast.Rets.file
+            (List.map
+              (fun (x : safecc.Front.Ast.ExtDecl) =>
+                safecc.Front.Ast.nameUnit.match_1 (fun (x : safecc.Front.Ast.ExtDecl) => safecc.Front.Ast.Decl) x
+                  (fun (line : Nat) (specs : List safecc.Front.Ast.Spec) (d : safecc.Front.Ast.Declarator)
+                      (kr : List safecc.Front.Ast.Decl) (body : List safecc.Front.Ast.BlockItem) =>
+                    safecc.Front.Ast.Decl.decl specs (List.cons { d := d, init := Option.none } List.nil))
+                  fun (line : Nat) (d : safecc.Front.Ast.Decl) => d)
+              tu);
         List.map
           (fun (x : safecc.Front.Ast.ExtDecl) =>
-            safecc.Front.Ast.nameUnit.match_1 (fun (x : safecc.Front.Ast.ExtDecl) => safecc.Front.Ast.ExtDecl) x
+            safecc.Front.Ast.nameUnit.match_3 (fun (x : safecc.Front.Ast.ExtDecl) => safecc.Front.Ast.ExtDecl) x
               (fun (l : Nat) (specs : List safecc.Front.Ast.Spec) (d : safecc.Front.Ast.Declarator)
                   (kr : List safecc.Front.Ast.Decl) (body : List safecc.Front.Ast.BlockItem) =>
                 safecc.Front.Ast.ExtDecl.fn l specs d kr
-                  (StateT.run
-                      (safecc.Front.Ast.nameB
-                        (safecc.Front.Ast.retsIn rs vs
-                          (instHAppendOfAppend.hAppend d.paramTrees (safecc.Front.Ast.BlockItem.trees body)))
-                        body)
-                      { fst := 0, snd := List.nil }).fst)
+                  (StateT.run (safecc.Front.Ast.nameB (rets.params d kr body) body) { fst := 0, snd := List.nil }).fst)
               fun (e : safecc.Front.Ast.ExtDecl) => e)
           tu)
         tu
@@ -7124,40 +7185,40 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2662e6c7b071ae6078116bd80e2104cb4b2a6d78c203bb6dcccfa41f5319fbc0
-body-digest: 8d21a5e686b3b963a2bba734a3e5dd78682483527486b579d4d67988b55e9a6a
+body-digest: 5ea69b80cdd6729274d4756833415936c66ca2e9f533203448e0bd44147f735a
 body-aux: safecc.Front.Ast.nameB._f, safecc.Front.Ast.nameB.match_1, safecc.Front.Ast.nameB.match_3, safecc.Front.Ast.nameB.match_5, safecc.Front.Ast.nameB.match_7
 type:
     safecc.Front.Ast.Rets → List safecc.Front.Ast.BlockItem → safecc.Front.Ast.NameM (List safecc.Front.Ast.BlockItem)
 body:
     fun (rets : safecc.Front.Ast.Rets) (x : List safecc.Front.Ast.BlockItem) =>
-      safecc.Front.Ast.Stmt.brecOn_1 x (safecc.Front.Ast.nameS._f rets)
-        (fun (t : safecc.Front.Ast.BlockItem) (f : t.below) => PUnit.unit) (safecc.Front.Ast.nameB._f rets)
+      safecc.Front.Ast.Stmt.brecOn_1 x safecc.Front.Ast.nameS._f
+        (fun (t : safecc.Front.Ast.BlockItem) (f : t.below) => PUnit.unit) safecc.Front.Ast.nameB._f rets
 
 ## safecc.Front.Ast.nameS
 kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 60fa69f65a7761bf9f8379fefa666c27c81c2eea11dc733ad0c1ec66e1dc9452
-body-digest: d411615c8fe04d618f2f45ec5b11a14645521f2617bb2d80a92317234e065cab
+body-digest: 45b3ae4563bdce521f97ac5fc0d2a826713ee4eb812d562ae2ec0b9a1ea98057
 body-aux: safecc.Front.Ast.nameS._f, safecc.Front.Ast.nameS.match_1
 type:
     safecc.Front.Ast.Rets → Nat → safecc.Front.Ast.Stmt → safecc.Front.Ast.NameM safecc.Front.Ast.Stmt
 body:
     fun (rets : safecc.Front.Ast.Rets) (l : Nat) (x : safecc.Front.Ast.Stmt) =>
-      x.brecOn (safecc.Front.Ast.nameS._f rets) (fun (t : safecc.Front.Ast.BlockItem) (f : t.below) => PUnit.unit)
-        (safecc.Front.Ast.nameB._f rets) l
+      x.brecOn safecc.Front.Ast.nameS._f (fun (t : safecc.Front.Ast.BlockItem) (f : t.below) => PUnit.unit)
+        safecc.Front.Ast.nameB._f rets l
 
 ## safecc.Front.Ast.nameE
 kind: def
 universes: []
-axioms: propext
-type-digest: c312ab5694232e23d170b1156059010df5607c2cc896b12f614f774362e78364
-body-digest: 1dc999bc0e57544c34d6e17e7d7c7e439cd7cb93c4bc7ae89a6263f9a97cbcb8
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 85afc0e0d23b03ed76eba135ec2bafbcdb56af093b032b7d59e7675252fb707f
+body-digest: b447541088cc864378e5d1591d284cfec98ef485be79eb735f1ad45d6ec98012
 body-aux: safecc.Front.Ast.nameE._f, safecc.Front.Ast.nameE.match_1
 type:
-    safecc.Front.Ast.Rets → Nat → safecc.Front.Ast.Expr → safecc.Front.Ast.NameM safecc.Front.Ast.Expr
+    safecc.Front.Ast.Rets → Nat → Option Nat → safecc.Front.Ast.Expr → safecc.Front.Ast.NameM safecc.Front.Ast.Expr
 body:
-    fun (rets : safecc.Front.Ast.Rets) (l : Nat) (x : safecc.Front.Ast.Expr) =>
+    fun (rets : safecc.Front.Ast.Rets) (l : Nat) (c : Option Nat) (x : safecc.Front.Ast.Expr) =>
       x.brecOn (safecc.Front.Ast.nameE._f rets l) (fun (t : safecc.Front.Ast.GenericAssoc) (f : t.below) => PUnit.unit)
         (fun (t : safecc.Front.Ast.TypeName) (f : t.below) => PUnit.unit)
         (fun (t : safecc.Front.Ast.Spec) (f : t.below) => PUnit.unit)
@@ -7177,7 +7238,7 @@ body:
         (fun (t : List safecc.Front.Ast.StructDeclarator) (f : safecc.Front.Ast.Expr.below_8 t) => PUnit.unit)
         (fun (t : Option safecc.Front.Ast.Expr) (f : safecc.Front.Ast.Expr.below_9 t) => PUnit.unit)
         (fun (t : List safecc.Front.Ast.Param) (f : safecc.Front.Ast.Expr.below_10 t) => PUnit.unit)
-        fun (t : List safecc.Front.Ast.Designator) (f : safecc.Front.Ast.Expr.below_11 t) => PUnit.unit
+        (fun (t : List safecc.Front.Ast.Designator) (f : safecc.Front.Ast.Expr.below_11 t) => PUnit.unit) c
 
 ## safecc.Front.Ast.litDecl
 kind: def

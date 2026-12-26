@@ -1,8 +1,8 @@
 # The preprocessor: a specification of §6.10, and what to prove
 
 Status (2026-12-25): done. Phase 4 is specified (`Phase4`) and proved
-(`preprocess_sound`, `phase4_unique`), and there is an end-to-end theorem from the
-text of a file (`runFile_exit`). Open: completeness (below). The
+(`preprocess_sound`, `phase4_unique`, and `preprocess_iff` for what is rejected), and there is an end-to-end theorem from the
+text of a file (`runFile_exit`). The
 preprocessor (`safecc.Front.preprocess`) is tested against gcc and clang; the last
 section says what that testing found.
 
@@ -20,6 +20,7 @@ section says what that testing found.
 | `safecc/Front/PP/Group.lean`, `Direct.lean`, `Exec.lean` | `preprocessAsk_sound`: what `exec` gives is what `Exec` says |
 | `safecc/Front/PP/ExecUnique.lean` | `phase4_unique`, `preprocess_sound` |
 | `safecc/Front/PP/LexComplete.lean` | `lex_iff`, `fileLines_none`: phases 1 to 3 reject only what has no meaning |
+| `safecc/Front/PP/Total.lean`, `IfTotal.lean`, `DirectTotal.lean`, `GroupTotal.lean`, `ExecTotal.lean` | `preprocess_complete`, `preprocess_iff`: what is rejected has no meaning, or is at a limit |
 | `safecc/EndToEndFile.lean` | `runFile`, `runFile_exit` |
 | `safecc_tests/Macros.lean`, `Directives.lean`, `Files.lean` | the examples of the standard, and programs without a result, as theorems about the specification |
 
@@ -375,9 +376,21 @@ Three faults that no test had shown, all on 2026-12-25 and before any proof:
   function from paths to texts that has the texts that were read, and
   `preprocess_sound` is about such a function.
 
-**Limits.** `#include` may nest 200 deep, and groups that are processed 4,000 deep, all
-files together; §5.2.4.1p1 asks for 15 and 63. More is reported. Skipped groups have no
-limit. 4,000 levels run on a stack of 512 KiB.
+**Limits.** There are three, each with a message (`limits`); nothing else that has a meaning is rejected
+(below). `#include` may nest 200 deep, and groups that are processed 4,000 deep, all
+files together; §5.2.4.1p1 asks for 15 and 63. Skipped groups have no
+limit. 4,000 levels run on a stack of 512 KiB. The third are the steps, 100,000,000: one for each line, and
+for each token that macro replacement looks at. A text gets those that the lines before it left, but does not
+take its own from the lines behind it, so this bounds each text that is replaced and not a file. Until
+2026-12-26 a text had 1,000,000 and 64 for each of its tokens, which 18 macros that each double
+their argument used up; now it takes 25. Large texts (seconds of processor time, memory):
+
+| Text | Result | Cost |
+|---|---|---|
+| 24 macros, each two uses of the one before | 16,777,216 tokens | 21, 1,284 MB |
+| 25 of them | the message | 25, 869 MB |
+| 40 of them | the message | 27, 482 MB |
+| 40 function-like ones with an argument | the message | 68, 213 MB |
 
 **Speed**, now and before (`-E`, seconds of processor time): 100,000 text lines with macros 20.4
 and 20.4; 14,000 if-sections 2.5 and 2.7; 1,000 nested conditionals 0.04 and 0.04; 4,000 nested
@@ -393,6 +406,18 @@ clause in the message; so three things that gcc or clang take
 | §6.10p5 | a vertical tab or form feed between the tokens of a directive that is processed (a constraint; clang takes it) |
 | §6.10.6p2, §6.10.9p1 | `#pragma STDC` or `_Pragma("STDC ...")` with none of the three forms (gcc takes it) |
 | §6.4.7p3 | `\`, `'`, `//` or `/*` in a header name, or `"` in one between `<` and `>` (both take `"a//b.h"`) |
+
+**`#include` with such a character.** The delimiters are looked for in the characters of the line, so
+`#include <F("b>c")>` has a `"` between its `<` and `>`. It is undefined whatever stands behind the `>`, and the
+line is not macro-replaced (`HasForm`); gcc and clang look for a file `F("b`, too. Until 2026-12-26 both the
+specification and `includeName` replaced `F` if such a name was not the whole line, and for
+`#include <F("b>/*c")>` they differed. `#include <stdio.h> E` with an empty macro `E` is an
+`#include` after replacement (§6.10.2p4), as before.
+
+**`__VA_ARGS__`** can stand only in the replacement list of a macro with `...` (§6.10.3p5, a constraint). It was
+taken in a `#pragma` until 2026-12-26. That it can neither come from `##` nor stand in the string of a
+`_Pragma` is our reading, as p5 does not speak of them; gcc and clang reject both. In a group that is skipped
+it may stand anywhere, for there only the names of the directives count (§6.10.1p6).
 
 **What we take beyond the standard.** A `'` or `"` without its partner in a skipped group, as in
 `don't`. It is undefined also there (§6.4p3), since phase 3 comes before the groups, but programs
@@ -429,11 +454,27 @@ texts. It is not worth it, for what it could find is proved or lies elsewhere:
   are undefined, and the random texts are made to be defined. The goals about
   texts without a result are for this, one for each premise of that kind.
 
-A theorem would do better than an evaluator there: completeness, that the
-function rejects a text only if the relation gives it no meaning, or the fuel
-runs out. For `#if` a part is there: `controls_iff` and `controls_none` say so
-from the tokens on, where the expression parses. For `expandAll` it would take
-some 500 lines, and it is not in the plan.
+A theorem does better than an evaluator there, and since 2026-12-26 there is one (next section).
+
+## What is rejected has no meaning
+
+`preprocess_complete`: if `Phase4` gives a file tokens, with the choices of safecc, `preprocess` gives them, or its error is
+the message of a limit. `preprocess_iff`: it succeeds if and only if `Phase4` has a result and the error is none of
+these. The proof has the form of the one of soundness, an induction on the steps: where they are used up the message is a
+limit's. Each part is the other direction of a theorem that was there.
+
+| File | What is read if it has a meaning |
+|---|---|
+| `Total.lean` | arguments, `#`, `##`, substitution, replacement (`expandAll_total`). The macros must have no parameter twice (§6.10.3p6), which `#define` sees to |
+| `IfTotal.lean` | `defined`; an `#if` expression with a type is found by the parser, for which eight steps a token are enough (`parseIf_total`) |
+| `DirectTotal.lean` | `#define`, header names, `#line`, pragmas |
+| `GroupTotal.lean` | lines; `skipGroup` and `skipRest`; two definitions that are one for §6.10.3p2 are equal (`macro_inj`) |
+| `ExecTotal.lean` | the directives, groups and files |
+
+Before it, some 9,000 small texts were compared with clang (`-pedantic-errors`), enumerated from a few tokens for each
+kind of directive. The texts and the plan of the proof showed three faults, two that took what
+has no meaning and one that rejected what the specification took: the ones on `#include` and `__VA_ARGS__` above.
+The proof itself showed none.
 
 ## What the testing found (2026-12-25)
 

@@ -422,15 +422,7 @@ theorem linitIOkQ_eq {t : CType} {i : Ast.Init} (h : ∀ x ∈ initExprs i, Q x 
     rw [(lobj_congr (ok := lok dm σ) lfuel).1 _ _ _ _ fun t x hx => lokQ_eq (h x hx)]
     rcases hl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel t 0 [] (.list items b) with _ | ls0
     · rfl
-    · have e : (ls0.all fun l => l.pk.isSome || aggFree σ (Q l.e)) =
-          ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e) := by
-        rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
-        refine forall_congr' fun l => imp_congr_right fun hm => ?_
-        rcases hp : l.pk with _ | j
-        · rw [h _ ((lobj_mem lfuel).1 _ _ _ _ _ hl l hm hp)]
-        · simp
-      simp only [e]
-      rfl
+    · rfl
 
 theorem lstoreF_ok {m m' : Mem} {f : BFoot} {t : CType}
     {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h : lstoreF dm σ m t r1 r2 = .ok (m', f)) :
