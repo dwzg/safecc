@@ -624,13 +624,6 @@ def lzeros (σ : PEnv) (p : Pointer) : List (Nat × CType × List LStep) → Mem
 (§5.2.4.1). -/
 def lfuel : Nat := 100000
 
-/-- Whether the steps `path` select members only, no element of an array
-(§6.5.2.3p3). -/
-def lmemPath (path : List LStep) : Bool :=
-  path.all fun st => match st with
-    | .mem _ => true
-    | .elem .. => false
-
 /-- One more than the index of the element of an array (§6.5.2.1p2), `k`
 steps from the object, that the leaf `l` is in; zero if it is in none. -/
 def lidx (k : Nat) (l : LLeaf) : Nat :=
@@ -707,7 +700,7 @@ def linitIOkQ (Q : Ast.Expr → Option Cl) (t : CType) : Ast.Init → Bool
       ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
-          (scratchPtr σ).isSome && lmemPath l.path
+          (scratchPtr σ).isSome
         | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
       ls0.all fun l => l.pk.isSome || aggFree σ (Q l.e)
     | none => false
@@ -763,7 +756,7 @@ def lleavesF (Q : Ast.Expr → Option Cl) (V : Ast.Expr → Mem → Except Err (
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, f) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (Q l.e) l (lvalV V l))) m
+          let (_, m, f) ← qbfStoreR dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (Q l.e) l (lvalV V l))) m
           let (m, g) ← lleavesF Q V p ls m
           pure (m, { f with pend := f.pend.drop 1 }.union g)
         | _, _ => .ok (m, {})

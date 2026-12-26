@@ -318,18 +318,21 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      (`volatileOnce`): the right operand is evaluated before the read
      (§6.5.16.2p3) and kept in the elaborator's object `.scratch` unless
      it has no effect either, and the value of a postfix operator is
-     computed back from the value stored, but for `_Bool`. Otherwise the
-     lvalue, the right operand and the old value are kept in temporaries.
+     computed back from the value stored, but for `_Bool`. Any other
+     lvalue is evaluated once, before the right operand, and its address is
+     kept in the object of the unit or of the function for it
+     (`volatilePlace`, `placeNm`). Where there is no such object, for
+     the postfix operators on a `_Bool` and in the safe profile, the lvalue,
+     the right operand and the old value are kept in temporaries.
      What an access is, is implementation-defined, and the core
-     language has volatile accesses of integers only:
+     language has volatile accesses of integers and pointers only:
      - a `float` or `double` is accessed as the integer of its encoding
        (stage 8), a `long double` as the two halves of its encoding,
        the low one first;
-     - a pointer is accessed once as the integer of its size, which is
-       the observable access, and then read or written as a pointer in
-       the ordinary way, so that the value keeps its provenance. At an
-       address of a device the ordinary access is undefined in the
-       semantics: volatile pointers are for objects in memory;
+     - a pointer is accessed once. The value keeps its provenance, and the
+       access in the trace has the address as a number. At an address of a
+       device the access is undefined in the semantics: volatile pointers are
+       for objects in memory;
      - a structure or union as a whole (initialized, assigned, passed,
        returned) is read and written by its bytes, which is no access to
        its volatile members, and none to the object if it is volatile
@@ -453,8 +456,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        if they are the same (`compatible_eq`). Outside: a bit-field as the
        controlling expression or as the one that is taken, `(void *)0`
        and structure values as the latter (`genVal`), type names with
-       array or function declarators, and generic selections in constant
-       expressions.
+       array or function declarators.
+       In an integer constant expression (§6.6p6) of a static assertion, an
+       enumerator or the size of an array, a generic selection has the
+       value of the association that it takes (`genScope`; `SzScope.genScope`).
+       There the controlling expression is a constant or an lvalue such as
+       `sizeof` takes (`genCtlTy`), and the expressions of all associations
+       are constant. Outside: other controlling expressions there, as
+       `(T)0` for a `T` that is no integer type, `&x`, `x + 1` or a volatile
+       object; selections in `case` labels, the widths of bit-fields, the
+       sizes of member arrays and static initializers; and more than four
+       nested in each other (`genDepth`).
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer
@@ -470,7 +482,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - *Volatile bit-fields* (§6.7.3p7, implementation-defined). An
        access is a volatile access of each byte that holds the
        bit-field, in the order of the addresses. A read reads them. A
-       simple assignment reads the bytes that the bit-field shares with
+       simple assignment evaluates its right operand, which may store to
+       those members, reads the bytes that the bit-field shares with
        other members (they are one memory location, §3.14p3) and then
        writes all its bytes; `op=`, `++` and `--` read all its bytes,
        once, and then write them. No access is as wide as the declared
@@ -679,6 +692,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      and the core program have that one, without flexible array
      members, anonymous members or `volatile` members, and with the
      elaborator's bit-fields (`PAgrees`: `bits`, `bitsOk`).
+     A flexible array member (§6.7.2.1p18, `PEnv.flexOf?`) is an lvalue
+     whose type is an array of unknown size (`flexTy`), which `sizeof` and
+     `&` do not take. Its first element is found from the address of the
+     structure, as in an array of characters (`flexAddr`), so that the
+     object that is accessed bounds the elements, as p18 has it.
      Bit-fields have a surface semantics of their own
      (`safecc.Front.Sem.BitField`): where a
      bit-field of any integer type lies (`BitF`:
@@ -832,8 +850,11 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      is chosen by the form of the operands (`bfWay`, unspecified in
      §6.5.16p3): the right operand first where the lvalue has steps only
      (`stepS`: `i++`, `x = e` and the like on identifiers of no floating
-     type, which use neither object), else the lvalue first where the right
-     operand leaves the object for the address as it is (`calmE`).
+     type, which use neither object), else the lvalue first. There `.place`
+     keeps the address if the right operand leaves it as it is (`calmE`),
+     and otherwise an automatic object of the function, one for each level
+     of such assignments, does (`Ast.keepUnit`, `Elab.placeNm`,
+     `Sem.keepD`; `09-floats.md`).
      The right operand may have a floating type (`s.f = 3.7`, `s.f *= 1.5`):
      the value is converted to the declared type (`bfRhs`), and for `op=` it is
      kept as for an object of a floating type (`stashPtr`), and the new value is
@@ -848,11 +869,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      relies on either is not portable, and neither the surface semantics nor
      the safe profile reports it. A value that the declared type does not have
      is undefined here too, and reported.
-     Not yet: an lvalue that calls a function with a right operand that
-     does (`sel(1)->g = sel(2)->f`),
-     `volatile` bit-fields, and the other temporaries (those of
+     Not yet: `volatile` bit-fields, and the other temporaries (those of
      `volatileOpEV` and `volatileUpdate` for `volatile` objects
-     but the integers `volatileOnce` takes,
+     but the integers `volatileOnce` and `volatilePlace` take,
      `fpAssignOp`, calls with more than eight arguments, compound
      literals). Those whose live range has no evaluation of
      source code in it can share the scratch object in the same way.
@@ -898,6 +917,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      rejects. Each operand is evaluated in the memory the operands
      before it have left, and the memories stay small because a store
      keeps the sizes of the allocations.
+     Where the implementation keeps a value or an address in an object of
+     its own while something else is evaluated (`.scratch`, `.place`), the
+     semantics stores it there too, but never computes with what it reads
+     back: it has the value from the evaluation, and checks that the
+     object still holds it (`qstashed`, `placed`, `keptF`). If it does
+     not, the evaluation fails with an error of its own,
+     `Err.clobbered`, which is no undefined behaviour of the program
+     but a mistake of the semantics or of the implementation;
+     `--run-surface` reports it with status 125, and
+     `difftest-random.sh` and `difftest-surface.sh` fail on it whatever
+     the program was expected to do.
      The fragment has casts (§6.5.4) to a type name of the fragment
      (`ltyName`: specifiers that `lbase` reads and pointer declarators
      whose qualifiers are `const`, §6.7.7), whose qualifiers do not

@@ -65,7 +65,9 @@ Volatile objects & Of integer type, in ordinary memory: at file scope,
   (\cref{sec:looser}).\\
 Generic selections & \lean{_Generic}, whose controlling expression and other
   associations are not evaluated, as a value, an lvalue or the function of a
-  call (§6.5.1.1).\\
+  call (§6.5.1.1); in static assertions, enumerators and sizes of arrays, if the
+  controlling expression is a constant or an lvalue and all associations are
+  constants (§6.6p6).\\
 Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
   \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
   constant labels, labels, \lean{goto} (also into loop bodies),
@@ -106,13 +108,20 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   compiler without them is proved (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects;
   members of the value of a call through a pointer; volatile bit-fields;
-  bit-fields in initializer lists of automatic arrays of structures; functions with more than eight parameters, compound
+  functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
-  \cref{sec:elaborator} do not hold; access to flexible array members;
-  generic selections of bit-fields, structure values and \lean{(void *)0},
-  and those in constant expressions; old-style definitions; functions
+  \cref{sec:elaborator} do not hold; pointers to flexible array members;
+  generic selections that give a structure value, those whose type names have
+  function or array declarators, and those in other constant expressions than
+  the row above names; old-style definitions; functions
   declared and not defined in the unit; \lean{main} called by the
   program.\\
+Not settled by C17 & A bit-field as the controlling expression of
+  \lean{_Generic}: it is ``interpreted as having'' a type of its width
+  (§6.7.2.1p10), and no clause says which type name that type is compatible with
+  (§6.5.1.1p2). \lean{_Generic} that gives \lean{(void *)0}: no clause says
+  whether it still is a null pointer constant (§6.3.2.3p3). Both are left out on
+  purpose.\\
 Several units & Programs of several translation units
   (\lean{tests/Link}).\\
 \midrule

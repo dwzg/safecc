@@ -132,12 +132,12 @@ repository has:
   the caller then reads, and may pass its own out-parameter on), and
   parameters that are pointers to functions (`int (*f)(int)`: called,
   or passed on; a function of the program of that type is passed for
-  one), and pointers of a function to its own objects (`int *p = &x;
+  one), and pointers stored in structures, arrays and objects of static storage
+  duration, if they are null or point to objects of static storage duration
+  (lists and trees over a static array of nodes, tables of pointers; `p->next->key` is
+  checked against null at each step), and pointers of a function to its own objects (`int *p = &x;
   *p = 2;`, for an object declared before the pointer in its block or one
-  around it, read, assigned or passed through the pointer), and pointers
-  of static storage duration that the program does not assign
-  (`static int *gp = &g;`, null or the address of an object of static
-  storage duration of the type, read, compared and passed), and `float`,
+  around it, read, assigned or passed through the pointer), and `float`,
   `double` and `long double` wherever an integer type may stand (a conversion to an
   integer type that does not have the value, C17 6.3.1.4p1, ends the
   program with status 134); without other

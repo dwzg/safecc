@@ -977,6 +977,33 @@ theorem ref_volatileStore {k : IntKind} {p : Pointer} {v w : Value} (h : VR v w)
     unfold asIntFor
     split <;> exact .stuck _
 
+theorem ref_volatileRead {t : CType} {p : Pointer} :
+    Ref X VR (volatileRead ctx t p) (volatileRead (other ctx F) t p) := by
+  unfold volatileRead
+  split
+  · exact ref_volatileLoad
+  · unfold volatilePtrLoad
+    refine .bind ref_sizeAlignOf fun r r' hr => ?_
+    obtain ⟨rfl, -⟩ := hr
+    refine .bind ref_loadVal fun v w h => ?_
+    refine .bind (ref_asPtr h) fun a b h' => ?_
+    subst h'
+    exact .bind ref_emit fun _ _ _ => .pure (.refl _)
+  · exact .stuck _
+
+theorem ref_volatileWrite {t : CType} {p : Pointer} {v w : Value} (h : VR v w) :
+    Ref X VR (volatileWrite ctx t p v) (volatileWrite (other ctx F) t p w) := by
+  unfold volatileWrite
+  split
+  · exact ref_volatileStore h
+  · unfold volatilePtrStore
+    refine .bind ref_sizeAlignOf fun r r' hr => ?_
+    obtain ⟨rfl, -⟩ := hr
+    refine .bind (ref_asPtr h) fun a b h' => ?_
+    subst h'
+    exact .bind (ref_storeVal (.refl _)) fun _ _ _ => .bind ref_emit fun _ _ _ => .pure (.refl _)
+  · exact .stuck _
+
 /-- The arguments of a call. -/
 theorem ref_forArgs {env : C.Env} : ∀ {ps : List (Ident × CType)} {vs ws : List Value}, Rs VR vs ws →
     Ref X (fun _ _ => True)

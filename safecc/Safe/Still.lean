@@ -20,8 +20,9 @@ open safecc.C.Machine (act_bind_apply M_bind_apply Act_bind_apply)
 
 section
 
-variable {ctx : Ctx Stmt}
+variable [PtrInv] {ctx : Ctx Stmt}
 
+omit [PtrInv] in
 /-- The value of an expression of integer form is no pointer. -/
 theorem intForm_ok {env : Env} {e : Expr} (h : intForm e = true) {fuel : Nat} {m m' : Mem} {v : Value}
     (he : evalRv ctx env fuel e m = .ok (v, m')) : ∀ p, v ≠ .ptr p := by
@@ -74,6 +75,7 @@ theorem intForm_ok {env : Env} {e : Expr} (h : intForm e = true) {fuel : Nat} {m
     | true => cases h3; simp [intVal]
   · cases h
 
+omit [PtrInv] in
 theorem still_mem {env : Env} : ∀ (fuel : Nat) (e : Expr), still e = true →
     IdleM (evalRv ctx env fuel e) ∧ IdleM (evalLv ctx env fuel e) := by
   intro fuel
@@ -129,6 +131,7 @@ theorem still_mem {env : Env} : ∀ (fuel : Nat) (e : Expr), still e = true →
       · exact (ih _ h.1.2).1
     · cases h
 
+omit [PtrInv] in
 theorem still_args {env : Env} : ∀ (es : List Expr) (fuel : Nat), es.all still = true →
     IdleM (evalArgs ctx env fuel es)
   | _, 0, _ => idleM_fuel
@@ -141,6 +144,7 @@ theorem still_args {env : Env} : ∀ (es : List Expr) (fuel : Nat), es.all still
 
 variable {Θ : Typing} {N : Nat} {funs : List FunDef}
 
+omit [PtrInv] in
 theorem Var.stills_spec {Γ : Scope} {v : Var} (h : v.stills Γ = true) :
     v.hidden = true ∧ v.ro = false ∧ v.init = true ∧ v.val = none ∧ v.adr = none ∧ v.name ≠ movName ∧
       (Γ.filter fun w => w.name == v.name).length = 1 ∧
@@ -155,11 +159,13 @@ theorem Var.stills_spec {Γ : Scope} {v : Var} (h : v.stills Γ = true) :
   have := List.all_eq_true.1 this.2 _ hf
   simpa using this
 
+omit [PtrInv] in
 /-- Its name is not that of a constant (`szOf`). -/
 theorem Var.stills_sz {Γ : Scope} {v : Var} (h : v.stills Γ = true) : szOf v.name = none := by
   simp only [Var.stills, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
   exact h.1.1.2
 
+omit [PtrInv] in
 /-- The entry of a name that only one entry has. -/
 theorem Scope.pos_unique {x : Ident} : ∀ {Γ : Scope} {j : Nat} {v : Var}, (Γ.filter fun w => w.name == x).length = 1 →
     Γ.reverse[j]? = some v → v.name = x → v.adr = none → Γ.pos x = some j ∧ Γ.find x = some v
@@ -220,8 +226,10 @@ section
 
 variable {m : Mem} {Γ : Scope} {env : Env}
 
+omit [PtrInv] in
 theorem Typing.still_eq {i : AllocId} (h : ¬ StillAt Γ env i) : Θ.still ctx.dm m Γ env i = Θ i := ite_eq_right h
 
+omit [PtrInv] in
 theorem Typing.still_void {i : AllocId} (h : StillAt Γ env i) : Θ.still ctx.dm m Γ env i = .void := ite_eq_left h
 
 theorem Vars.name_at (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) : ∀ {j : Nat} {v : Var} {x : Ident} {p : Pointer},
@@ -276,6 +284,7 @@ theorem still_agree' : Agree ctx.dm ctx.tenv (Θ.still ctx.dm m Γ env) Θ N m :
     cases this
   · exact .inl (Typing.still_eq h).symm
 
+omit [PtrInv] in
 theorem still_cnt {x : Ident} (h : ∀ v ∈ Γ, v.stills Γ = true → v.name ≠ x) :
     (Θ.still ctx.dm m Γ env).cnt x = Θ.cnt x := by
   unfold Typing.cnt
@@ -285,6 +294,7 @@ theorem still_cnt {x : Ident} (h : ∀ v ∈ Γ, v.stills Γ = true → v.name �
   rintro ⟨K, j, v, id, p, h1, h2, h3, -⟩
   exact h v (List.mem_reverse.1 (List.mem_of_getElem? h1)) h2 h3
 
+omit [PtrInv] in
 theorem still_val {j : Nat} {v : Var} {x : Ident} {id : AllocId} {p : Pointer} {K : Int}
     (h1 : Γ.reverse[j]? = some v) (h2 : v.stills Γ = true) (h3 : v.name = x)
     (h4 : env.reverse[j]? = some (x, p)) (h5 : p.prov = .alloc id) (h6 : Fixed ctx.dm m v.kind K id) :
@@ -376,6 +386,7 @@ theorem Vars.still (hv : Vars ctx.dm ctx.tenv Θ N m Γ env) :
       cases r with
       | free => exact ⟨h'.1, (Typing.still_eq hat).trans h'.2⟩
       | held r => exact ⟨h'.1, (Typing.still_eq hat).trans h'.2.1, h'.2.2⟩
+      | far U ro => exact ⟨h'.1, (Typing.still_eq hat).trans h'.2.1, h'.2.2⟩
       | lock => exact ⟨h'.1, (Typing.still_eq hat).trans h'.2⟩
     | none =>
       have hsl := he.slot ha
@@ -489,7 +500,9 @@ under they are as counts are (`void`), and nothing changes them. -/
 /-- The typing under which a function that is called runs. -/
 def Typing.calm (Θ : Typing) : Typing := { Θ with ty := fun i => if isMv (Θ i) then .void else Θ i }
 
+omit [PtrInv] in
 theorem Typing.calm_mv {i : AllocId} (h : isMv (Θ i) = true) : Θ.calm i = .void := ite_eq_left h
+omit [PtrInv] in
 theorem Typing.calm_eq {i : AllocId} (h : isMv (Θ i) = false) : Θ.calm i = Θ i :=
   ite_eq_right (by rw [h]; exact Bool.false_ne_true)
 
@@ -623,6 +636,7 @@ theorem Good.glob_mv {m : Mem} {Γ : Scope} {env : Env} (hg : Good ctx funs Θ N
     cases r with
     | free => rw [show Θ id = _ from h'.2]; exact isMv_ok (okType_adrTy (tenv := ctx.tenv))
     | held r => rw [show Θ id = _ from h'.2.1]; rfl
+    | far U ro => rw [show Θ id = _ from h'.2.1]; rfl
     | lock => rw [show Θ id = _ from h'.2]; rfl
   | none =>
     have hs := he.slot ha
@@ -658,12 +672,14 @@ theorem Vars.calm {m : Mem} {Γ : Scope} {env : Env} (h : Vars ctx.dm ctx.tenv �
       cases r with
       | free => exact ⟨h'.1, e.trans h'.2⟩
       | held r => exact ⟨h'.1, e.trans h'.2.1, h'.2.2⟩
+      | far U ro => exact ⟨h'.1, e.trans h'.2.1, h'.2.2⟩
       | lock => exact ⟨h'.1, e.trans h'.2⟩
     | none => exact .of_slot ((he.slot ha).agree e calm_agree (fun _ => rfl) rfl rfl) ha
   simpa using this
 
 /-! ## Scopes with the same pointers that move -/
 
+omit [PtrInv] in
 /-- A scope in which the first entry of a name is another one. -/
 theorem SameMv.first {f : Var → Var} {op : Scope → Scope} (h0 : op [] = [])
     (h1 : ∀ v Γ, op (v :: Γ) = f v :: Γ ∨ op (v :: Γ) = v :: op Γ) {Γ : Scope}
@@ -709,6 +725,7 @@ theorem SameMv.first {f : Var → Var} {op : Scope → Scope} (h0 : op [] = [])
       · rw [len] at hj; subst hj
         exact ⟨w, top, rfl, rfl, rfl, fun _ h => h⟩
 
+omit [PtrInv] in
 theorem Var.mark_mv {dm : DataModel} {tenv : TypeEnv} (v : Var) (c : Option Nat)
     (hp : v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U)) :
     (v.mark dm tenv c).hidden = v.hidden ∧ (v.mark dm tenv c).mv = v.mv ∧ (v.mark dm tenv c).agg = v.agg ∧
@@ -732,6 +749,7 @@ theorem Var.mark_mv {dm : DataModel} {tenv : TypeEnv} (v : Var) (c : Option Nat)
         · exact ⟨rfl, rfl, rfl, fun h => (hno h).elim⟩
         · exact ⟨rfl, rfl, rfl, fun _ h => h⟩
 
+omit [PtrInv] in
 theorem Var.fill_mv {dm : DataModel} {tenv : TypeEnv} (v : Var) (o : Option Nat) (U : CType)
     (hp : v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U)) :
     (v.fill dm tenv o U).hidden = v.hidden ∧ (v.fill dm tenv o U).mv = v.mv ∧ (v.fill dm tenv o U).agg = v.agg ∧
@@ -742,18 +760,21 @@ theorem Var.fill_mv {dm : DataModel} {tenv : TypeEnv} (v : Var) (o : Option Nat)
   obtain ⟨g1, g2, g3, g4⟩ := Var.mark_mv (dm := dm) (tenv := tenv) w c (by rw [h2, h3]; exact hp)
   exact ⟨g1.trans h1, g2.trans h2, g3.trans h3, fun a b => h4 a (g4 (h2 ▸ a) b)⟩
 
+omit [PtrInv] in
 theorem SameMv.mark {dm : DataModel} {tenv : TypeEnv} {Γ : Scope}
     (hp : ∀ (j : Nat) (v : Var), Γ.reverse[j]? = some v → v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U))
     (x : Ident) (c : Option Nat) : SameMv Γ (Scope.mark dm tenv Γ x c) :=
   .first (f := fun v => v.mark dm tenv c) (op := fun Γ => Scope.mark dm tenv Γ x c) rfl
     (fun v Γ => by simp only [Scope.mark]; split <;> simp) fun j v h => Var.mark_mv v c (hp j v h)
 
+omit [PtrInv] in
 theorem SameMv.fill {dm : DataModel} {tenv : TypeEnv} {Γ : Scope}
     (hp : ∀ (j : Nat) (v : Var), Γ.reverse[j]? = some v → v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U))
     (x : Ident) (c : Option Nat) (U : CType) : SameMv Γ (Scope.fill dm tenv Γ x c U) :=
   .first (f := fun v => v.fill dm tenv c U) (op := fun Γ => Scope.fill dm tenv Γ x c U) rfl
     (fun v Γ => by simp only [Scope.fill]; split <;> simp) fun j v h => Var.fill_mv v c U (hp j v h)
 
+omit [PtrInv] in
 /-- The pointers that move are pointers in such a scope too. -/
 theorem SameMv.ptr {Γ Δ : Scope} (h : SameMv Γ Δ)
     (hp : ∀ (j : Nat) (v : Var), Γ.reverse[j]? = some v → v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U)) :
@@ -762,6 +783,7 @@ theorem SameMv.ptr {Γ Δ : Scope} (h : SameMv Γ Δ)
     obtain ⟨v, h1, h2, h3, -⟩ := h j w hw (.inr hm)
     rw [← h2]; exact hp j v h1 (h3 ▸ hm)
 
+omit [PtrInv] in
 /-- An integer object that is assigned. -/
 theorem SameMv.assign {Γ : Scope} {x : Ident} {v : Var}
     (hp : ∀ (j : Nat) (v : Var), Γ.reverse[j]? = some v → v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U))
@@ -777,6 +799,7 @@ theorem SameMv.assign {Γ : Scope} {x : Ident} {v : Var}
   · rw [h3] at h7; cases h7
     exact ⟨v, h3, rfl, rfl, rfl, fun e => absurd hmv e⟩
 
+omit [PtrInv] in
 theorem SameMv.fillAll {dm : DataModel} {tenv : TypeEnv} : ∀ (fs : Fills) {Γ : Scope},
     (∀ (j : Nat) (v : Var), Γ.reverse[j]? = some v → v.mv ≠ none → ∃ q U, v.agg = some (.pointer q U)) →
     SameMv Γ (Γ.fillAll dm tenv fs)

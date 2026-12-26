@@ -69,20 +69,23 @@ inductive Jump where
 /-- How the execution of a statement of the fragment ends: completed,
 with the memory then (`SRes`); by a jump out of it, with the memory then;
 with an undefined behaviour of the core semantics; with unsequenced
-accesses (§6.5p2); or because the objects of a block do not fit in the
-address space, a limit of the implementation (§5.2.4.1). -/
+accesses (§6.5p2); because the objects of a block do not fit in the
+address space, a limit of the implementation (§5.2.4.1); or because an object of
+the implementation was overwritten (`Err.clobbered`). -/
 inductive LRes where
   | ok (o : Out) (m : Mem)
   | jump (j : Jump) (m : Mem)
   | ub (u : UB)
   | unseq
   | oom
+  | clobbered
 
 /-- The end of an execution an expression's failure gives. -/
 def lofErr : Err → LRes
   | .ub u => .ub u
   | .unseq => .unseq
   | .room => .oom
+  | .clobbered => .clobbered
 
 /-- Whether an execution ended without completing: by a jump, or by a
 failure. The statements around it end with it too. -/
@@ -92,7 +95,7 @@ def LRes.failed : LRes → Bool
 
 /-- Whether an execution ended with a failure. -/
 def LRes.bad : LRes → Bool
-  | .ub _ | .unseq | .oom => true
+  | .ub _ | .unseq | .oom | .clobbered => true
   | _ => false
 
 variable (dm : DataModel) (σ : PEnv)
@@ -124,11 +127,23 @@ def offBase : Ast.Expr → Option (CompositeKind × String)
     | _ => none
   | _ => none
 
+/-- The type of the member `f` of the structure or union type of the kind `k` and the
+core tag `tag`, and its offset (§6.5.2.3p3, §6.7.2.1p15, p16): of an ordinary member
+(`PEnv.member?`), or of the flexible array member (`PEnv.flexOf?`, §6.7.2.1p18), an
+array of unknown size. -/
+def offMem (k : CompositeKind) (tag f : String) : Option (CType × Nat) :=
+  match σ.member? k tag f with
+  | some (o, t, _) => some (t, o)
+  | none =>
+    match σ.flexOf? k tag f with
+    | some (o, t, _) => if dm.inRange (pdKind dm) (o : Int) then some (.array t 0, o) else none
+    | none => none
+
 /-- The type of the subobject that the member designator of an `offsetof`
 designates (§7.19p3), and its offset in bytes from the beginning of the
 structure or union: the operand of `&` in its expansion, a member of
 `((T *)0)` (`offBase`), a member of such a subobject, at its offset in it
-(`PEnv.member?`, §6.5.2.3p3, §6.7.2.1p15, p16), or an element of such an
+(`offMem`, §6.5.2.3p3), or an element of such an
 array, designated by an integer constant expression (§6.5.2.1p2). A
 bit-field has no offset (§7.19p3), nor has an element the array does not
 have: `&(t.member-designator)` is to be an address constant (§7.19p3,
@@ -137,11 +152,11 @@ def offLv : Ast.Expr → Option (CType × Nat)
   | .paren e => offLv e
   | .member e true f =>
     match offBase σ e with
-    | some (k, tag) => (σ.member? k tag f).map fun r => (r.2.1, r.1)
+    | some (k, tag) => offMem dm σ k tag f
     | none => none
   | .member e false f =>
     match offLv e with
-    | some (.composite k tag, o) => (σ.member? k tag f).map fun r => (r.2.1, o + r.1)
+    | some (.composite k tag, o) => (offMem dm σ k tag f).map fun r => (r.1, o + r.2)
     | _ => none
   | .index a i =>
     match offLv a, iceVal dm σ i with
@@ -184,14 +199,52 @@ def szScope : Ast.Expr → Option Nat
   | .cast tn e => if ltyName σ.stags σ.tds tn = some (.int (szKind dm)) then offAddr dm σ e else none
   | _ => none
 
+/-- The type of the controlling expression `c` of a generic selection in an integer
+constant expression (§6.5.1.1p2), converted as a value is (§6.3.2.1p2, p3), where
+`c`, which is not evaluated (§6.5.1.1p3), is itself an integer constant expression,
+`gen` giving the values of the generic selections in it, or an lvalue of the form
+`szShape`. -/
+def genCtlTy (gen : Ast.Expr → Option (IntKind × Int)) (c : Ast.Expr) : Option CType :=
+  match iceValS dm σ σ.tds (szScope dm σ) gen c with
+  | some (k, _) => some (.int k)
+  | none =>
+    if szShape dm σ c then
+      match pty dm σ c with
+      | some (.lv t q) => some (Cl.lv t q).vt
+      | _ => none
+    else none
+
+/-- The type and the value of a generic selection in an integer constant expression
+(§6.6p6, §6.5.1.1p4), with the identifiers `σ` in scope: those of the expression of the
+association that it takes for the type of its controlling expression (`genIx`,
+`genCtlTy`). The expressions of all associations are integer constant expressions,
+in which generic selections nest up to a depth that the number gives. -/
+def genScope : Nat → Ast.Expr → Option (IntKind × Int)
+  | d + 1, .generic c as =>
+    let val (a : Ast.GenericAssoc) : Option (IntKind × Int) := match a with
+      | .mk _ e => iceValS dm σ σ.tds (szScope dm σ) (genScope d) e
+    match genCtlTy dm σ (genScope d) c with
+    | some ct =>
+      if objTy σ.tags ct && genOk σ as && as.all fun a => (val a).isSome then
+        (genIx σ ct as).bind fun i => as[i]?.bind val
+      else none
+    | none => none
+  | _, _ => none
+
+/-- How deep generic selections nest in the integer constant expressions of the
+fragment (`genScope`). -/
+def genDepth : Nat := 4
+
 /-- The type and the value of an integer constant expression of the
 fragment with the identifiers `σ` in scope (§6.6p6): as `iceVal`, with
-casts to the types typedef names in scope name (§6.7.8p3), and with
+casts to the types typedef names in scope name (§6.7.8p3), with
 `sizeof` of the objects and `sizeof` and `_Alignof` of the types in scope
-and `offsetof` (`szScope`): the values of enumerators (§6.7.2.2p2), the sizes of the
+and `offsetof` (`szScope`), and with generic selections (`genScope`): the values of
+enumerators (§6.7.2.2p2), the sizes of the
 arrays declarators declare (§6.7.6.2p1) and the expressions of static
 assertions (§6.7.10p1). -/
-def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ σ.tds (szScope dm σ) e
+def iceT (e : Ast.Expr) : Option (IntKind × Int) :=
+  iceValS dm σ σ.tds (szScope dm σ) (genScope dm σ genDepth) e
 
 /-- A static assertion of the fragment (§6.7.10), with the identifiers
 `σ`: its constant expression is an integer constant expression
@@ -419,7 +472,7 @@ def szTypes (σ : PEnv) : Ast.Expr → Option Nat
 with the enumeration constants, the typedef names and the sizes of the
 types in scope (`szTypes`). -/
 def lsizeM (σ : PEnv) (e : Ast.Expr) : Option Int :=
-  (litSize e).or ((iceValS dm (PEnv.ofEcs σ.ecs) σ.tds (szTypes dm σ) e).map (·.2))
+  (litSize e).or ((iceValS dm (PEnv.ofEcs σ.ecs) σ.tds (szTypes dm σ) (fun _ => none) e).map (·.2))
 
 /-- The type of a parameter declared with the type `tc.1` and the
 qualifiers `tc.2` (§6.7.6.3p7), without its own qualifiers, which are not part
@@ -2647,31 +2700,47 @@ theorem offBase_congr {σ τ : PEnv} (hs : σ.stags = τ.stags) (hd : σ.tds = �
   induction e using offBase.induct (σ := τ) <;> simp_all [offBase]
 
 theorem offLv_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
-    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) (e : Ast.Expr) :
     offLv dm σ e = offLv dm τ e := by
   induction e using offLv.induct (dm := dm) (σ := τ) <;>
-    simp_all [offLv, offBase_congr hs h.tds, iceVal_se h]
+    simp_all [offLv, offMem, PEnv.flexOf?, offBase_congr hs h.tds, iceVal_se h]
 
 theorem offAddr_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
-    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (e : Ast.Expr) :
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) (e : Ast.Expr) :
     offAddr dm σ e = offAddr dm τ e := by
   induction e using offAddr.induct (dm := dm) (σ := τ) <;>
-    simp_all [offAddr, offLv_congr h ht hs hm]
+    simp_all [offAddr, offLv_congr h ht hs hm hf]
 
 /-- The integer constant expressions do not depend on where the objects
 are (§6.6p6). -/
 theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags = τ.tags)
-    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) : iceT dm σ = iceT dm τ := by
+    (hs : σ.stags = τ.stags) (hm : σ.member? = τ.member?) (hf : σ.flex = τ.flex) : iceT dm σ = iceT dm τ := by
   have hz : szScope dm σ = szScope dm τ := by
     funext e
     cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds,
-      offAddr_congr h ht hs hm]
+      offAddr_congr h ht hs hm hf]
+  have hv : ∀ g, iceValS dm σ τ.tds (szScope dm τ) g = iceValS dm τ τ.tds (szScope dm τ) g := fun g =>
+    funext (iceValS_congrE dm τ _ _ _ fun y => congrFun h.ecs y)
+  have hc : genCtlTy dm σ = genCtlTy dm τ := by
+    funext g c
+    simp only [genCtlTy, szShape_se h, pty_congr h ht hm, hz, h.tds, hv]
+  have hn : genOk σ = genOk τ := by
+    funext as; simp only [genOk, genNames, ht, hs, h.tds]
+  have hx : genIx σ = genIx τ := by
+    funext ct as; simp only [genIx, hs, h.tds]
+  have hg : ∀ d, genScope dm σ d = genScope dm τ d := by
+    intro d
+    induction d with
+    | zero => funext e; simp only [genScope]
+    | succ d ih =>
+      funext e
+      cases e <;> simp only [genScope, hz, h.tds, hc, hn, hx, ht, ih, hv]
   funext e
-  simp only [iceT, hz, h.tds]
-  exact iceValS_congrE dm τ _ _ (fun y => congrFun h.ecs y) e
+  simp only [iceT, hz, h.tds, hg]
+  exact iceValS_congrE dm τ _ _ _ (fun y => congrFun h.ecs y) e
 
 theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
-  iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)
+  iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex) h.flex
 
 /-- A static assertion does not depend on where the objects are. -/
 theorem lassertOk_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.Decl) :
@@ -2679,7 +2748,7 @@ theorem lassertOk_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) (d : Ast.D
   unfold lassertOk; rw [iceT_sim h]
 
 @[simp] theorem iceT_enter (dm : DataModel) (σ : PEnv) : iceT dm σ.enter = iceT dm σ :=
-  iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl)
+  iceT_congr (.refl σ) rfl rfl (member_congr rfl rfl rfl rfl) rfl
 
 @[simp] theorem lsizeT_enter (dm : DataModel) (σ : PEnv) : lsizeT dm σ.enter = lsizeT dm σ := by
   funext e; simp only [lsizeT, iceT_enter]
@@ -3332,7 +3401,7 @@ def lval (l : LLeaf) (m : Mem) : Except Err (SV × Mem × BFoot) :=
 its structure or union,
 as by simple assignment (§6.7.9p11, §6.5.16.1p2; `lleafRun`), in order; a mark stores nothing. A leaf of a
 bit-field stores as a simple assignment to the bit-field does
-(`qbfStore`, §6.7.2.1p10, §6.3.1.3): the value converted to its declared
+(`qbfStoreR`, §6.7.2.1p10, §6.3.1.3), after its value is evaluated: the value converted to its declared
 type, its bits in the bytes that hold it, the other bits as they were,
 through the implementation's own object (`scratchPtr`); without that
 object in scope the list is not of the fragment (`linitIOk`). -/
@@ -3349,7 +3418,7 @@ def lleaves (σ : PEnv) (p : Pointer) : List LLeaf → Mem → Except Err Mem
       | some (bit, w) =>
         match l.ty, scratchPtr σ with
         | .int k, some ps => do
-          let (_, m, _) ← qbfStore dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))) m
+          let (_, m, _) ← qbfStoreR dm ⟨0, bit, w, k⟩ ps (lat dm σ p l.path) (qnum (lleafRun dm σ (qty dm σ l.e) l (lval dm σ l))) m
           lleaves σ p ls m
         | _, _ => .ok m
 
@@ -3429,8 +3498,7 @@ object (a bit-field: the bytes that hold it), but for those overridden
 (`lover`), and which initialize each
 union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17, p19), and those of
 structures and unions as `lwholeOk` says. A leaf of a
-bit-field needs the implementation's own object (`lleaves`); a bit-field
-in an element of an array is not of the fragment (`lmemPath`). -/
+bit-field needs the implementation's own object (`lleaves`). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
   | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
   | .list items b =>
@@ -3443,7 +3511,7 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
-          (scratchPtr σ).isSome && lmemPath l.path
+          (scratchPtr σ).isSome
         | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
       ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
     | none => false

@@ -298,6 +298,17 @@ theorem fixes_volatileLoad (k : IntKind) (p : Pointer) : Fixes (volatileLoad ctx
   unfold volatileLoad; fixes
 theorem fixes_volatileStore (k : IntKind) (p : Pointer) (v : Value) :
     Fixes (volatileStore ctx k p v) := by unfold volatileStore; fixes
+theorem fixes_volatileRead (t : CType) (p : Pointer) : Fixes (volatileRead ctx t p) := by
+  unfold volatileRead; split
+  · exact fixes_volatileLoad _ _ _
+  · unfold volatilePtrLoad; fixes
+  · unfold stuck; fixes
+theorem fixes_volatileWrite (t : CType) (p : Pointer) (v : Value) :
+    Fixes (volatileWrite ctx t p v) := by
+  unfold volatileWrite; split
+  · exact fixes_volatileStore _ _ _ _
+  · unfold volatilePtrStore; fixes
+  · unfold stuck; fixes
 theorem fixes_switchTarget (dm : DataModel) (body : Stmt) (v : Value) :
     Fixes (switchTarget dm body v) := by
   unfold switchTarget; fixes
@@ -349,7 +360,7 @@ theorem keepAll_zero : KeepAll ctx 0 where
 
 set_option hygiene false in
 macro "keep" : tactic => `(tactic| repeat' (first
-  | with_reducible exact keep_pure _ | with_reducible exact keep_throw _ | with_reducible exact keep_act (fixes_volatileLoad _ _ _)
+  | with_reducible exact keep_pure _ | with_reducible exact keep_throw _ | with_reducible exact keep_act (fixes_volatileRead _ _ _)
   | with_reducible exact ih.lv _ _ | with_reducible exact ih.rv _ _ | with_reducible exact ih.args _ _ | with_reducible exact ih.call _ _ _
   | with_reducible exact ih.stmt _ _ _
   | with_reducible exact keep_act (fixes_stuck _)
@@ -372,7 +383,7 @@ macro "keep" : tactic => `(tactic| repeat' (first
   | with_reducible exact keep_act (fixes_loadPtr _ _ _)
   | with_reducible exact keep_act (fixes_assignOpVal _ _ _ _ _ _ _ _)
   | with_reducible exact keep_act (fixes_ptrAssignAddVal _ _ _ _ _ _)
-  | with_reducible exact keep_act (fixes_volatileStore _ _ _ _)
+  | with_reducible exact keep_act (fixes_volatileWrite _ _ _ _)
   | with_reducible exact keep_act (fixes_enterFun _ _ _ _)
   | with_reducible exact keep_act (fixes_leaveFun _ _ _ _)
   | with_reducible exact keep_act (fixes_allocObjects _ _ _)

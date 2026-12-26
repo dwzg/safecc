@@ -21,7 +21,8 @@
 # itself where it is, with status 134. Those of gen_safe_zero.py read objects that are
 # not assigned on every path, which the profile sets to 0 and names: nothing else may be on
 # the standard error. The program for the host initializes them with 0, and the surface
-# semantics may find that an unassigned object is read. Those of gen_floats.py
+# semantics may find that an unassigned object is read. Those of gen_safe_stored.py store
+# pointers to objects of static storage duration in lists, trees and tables. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host. Those of gen_decls.py have the
@@ -29,7 +30,8 @@
 # meaning (safecc.Front.Rewrite), which no theorem is about. Those of gen_assign.py
 # combine an lvalue that has side effects with right operands of many forms, and
 # those of gen_promote.py compute with the values of bit-fields as they are, in
-# the types that these have in expressions.
+# the types that these have in expressions, and store to volatile ones and their
+# neighbours.
 # Those of gen_scopes.py use three names as typedef names, objects, constants,
 # parameters and tags in nested scopes. Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two
@@ -81,7 +83,7 @@ notes() {
 }
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls scopes assign promote; do
+for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_stored paths bytes floats rounding decls scopes assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
     ints|paths|bytes|rounding|decls|scopes|assign|promote) modes=(""); run64=("") run32=("") ;;
@@ -91,6 +93,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths byte
     safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
     safe_moves) modes=(--bounded) run64=(--safe) run32=(--safe) ;;
     safe_zero) modes=(--bounded) run64=(--safe) run32=() ;;
+    safe_stored) modes=(--bounded) run64=(--safe) run32=() ;;
   esac
   # gcc does not report an overflow in a value that a conversion then cuts off,
   # so clang is asked for these where it is there
@@ -147,6 +150,11 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths byte
       # a count that is too large is no undefined behaviour of itself
       if [ "$gen" = safe_moves ] && [ "$want" -eq 134 ]; then continue; fi
       set +e; "$safecc" --run-surface "$f" --target "$t" 2>"$dir/err"; got=$?; set -e
+      # a mistake of the semantics or of the implementation, whatever the program does
+      if grep -q "object of the implementation was overwritten" "$dir/err"; then
+        echo "random  FAIL $seed ($t): $(head -n 1 "$dir/err")"
+        cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
+      fi
       if [ "$want" -eq 134 ] && grep -q "undefined behaviour" "$dir/err"; then got=134; : >"$dir/err"; fi
       if [ "$gen" = safe_zero ] && grep -q "undefined behaviour: uninitialized" "$dir/err"; then continue; fi
       if ! grep -q "outside the fragment" "$dir/err"; then

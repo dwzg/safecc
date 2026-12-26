@@ -62,7 +62,7 @@ expression made from an address (§7.19p3).
 ## What is there
 
 **The core language** has two forms, `vload k e` and `vstore k lhs rhs`,
-for integer kinds only. `volatileLoad` and `volatileStore`
+for integer and pointer types. `volatileLoad` and `volatileStore`
 (`safecc.C.Interp`) do one of two things:
 
 - *A device.* The pointer has no provenance and the bytes lie in a device
@@ -81,8 +81,7 @@ objects in ordinary memory are in the core trace, not in the trace of the
 executable. They are still performed: the back end removes no load.
 
 **The elaborator** decides what an access is (05-frontend, "Volatile
-objects"): once for an integer; once as an integer and once in the
-ordinary way for a pointer; two halves for `long double`; byte by byte
+objects"): once for an integer or a pointer; two halves for `long double`; byte by byte
 for a bit-field; none for a structure as a whole.
 
 **The surface semantics** already runs on the core's `Mem`, so it already
@@ -128,10 +127,10 @@ program:
 | Lvalue | Read | Write |
 |---|---|---|
 | integer | one access of its size | one access |
-| pointer | one access of its size, as an integer | one access |
+| pointer | one access of its size; the event has the address as a number, the value its provenance | one access |
 | `float`, `double` | one access of its size | one access |
 | `long double` | two of 8 bytes, the low half first | the same |
-| bit-field | one per byte that holds it, by address | reads the shared bytes, then writes all its bytes |
+| bit-field | one per byte that holds it, by address | evaluates the right operand, reads the shared bytes, then writes all its bytes |
 | structure or union as a whole | none | none |
 | `op=`, `++`, `--` | the read, then the write | |
 
@@ -144,10 +143,18 @@ Points to note:
 - A *member* is volatile if its declaration or the type of the structure
   lvalue says so (§6.5.2.3p3). This is `const` today: `Cl.lv` carries one
   flag, and `σ.cq` holds the member qualifiers.
-- The elaborator accesses a volatile pointer twice, and the second access
-  is not in the trace. That is harmless for an object in memory. At a
-  device it is undefined in the core, so the semantics must not promise a
-  volatile pointer *in* a device register.
+- A pointer is accessed by the same forms as an integer, `vload` and `vstore`,
+  which have the type of the object (`Interp.volatilePtrLoad`,
+  `volatilePtrStore`). The value keeps its provenance, and the event has the
+  address as a number. Once provenance is erased the access is one of an
+  `unsigned long` (`Raw.volKind`), so that the machine code is that of an
+  integer. At a device it is undefined in the core, as no register holds a
+  provenance, so the semantics must not promise a volatile pointer *in* a
+  device register. Until 2026-12-26 a read was two loads, one for the event and
+  one for the value, and a write two stores and a load: an interrupt between
+  them made the program use another value than that of the event (§5.1.2.3p6).
+- `scripts/volatile-accesses.py` compares the loads and stores of the
+  executables with the table, for every type of object.
 
 ## Where the trace lives
 

@@ -150,6 +150,17 @@ theorem volatileStore_missing {B : Type} {ctx : Ctx B} {k : safecc.C.IntKind} {p
   unfold asIntFor at h2
   split at h2 <;> cases h2
 
+theorem volatileWrite_missing {B : Type} {ctx : Ctx B} {t : CType} {p : Pointer}
+    {m : Mem} {r : Value × Mem} (h : volatileWrite ctx t p .missing m = .ok r) : False := by
+  unfold volatileWrite at h
+  split at h
+  · exact volatileStore_missing h
+  · unfold volatilePtrStore at h
+    obtain ⟨_, m1, _, h⟩ := bind_ok h
+    obtain ⟨_, m2, h2, _⟩ := bind_ok h
+    cases h2
+  · cases h
+
 theorem leaveFun_missing {B : Type} {ctx : Ctx B} {fd : Fun B} {ids : List AllocId} {m : Mem}
     {r : Value × Mem} (h : leaveFun ctx fd ids (.ret (some .missing)) m = .ok r) : False := by
   unfold leaveFun at h
@@ -308,7 +319,7 @@ theorem eval_defined {ctx : Ctx Graph} {o : Op} {env : Env} {r : Regs} {m m' : M
     · rw [hund] at h1; exact asPtr_undef h1
     · obtain ⟨_, _, h2, _⟩ := bind_ok h
       rw [hund, toValue_undef] at h2
-      exact volatileStore_missing h2
+      exact volatileWrite_missing h2
 
 /-- An operation reads only its operands. -/
 theorem eval_congr (ctx : Ctx Graph) {o : Op} {env : Env} {r r' : Regs}

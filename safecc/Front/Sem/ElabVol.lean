@@ -11,7 +11,9 @@ it (`Elab.volatileOnce`, §6.7.3p7). Here is that they do what the surface
 semantics says (`vasgn`, `qvupd`): the same accesses, recorded in the same
 order in the memory, and the same value.
 
-The elaborator evaluates the lvalue twice, once for the store and once for
+An lvalue that may have effects is evaluated once, before the right operand, and
+its address is kept (`Elab.volatilePlace`, `volatilePlace_ok`). The elaborator
+evaluates any other twice, once for the store and once for
 the read, and the semantics once. Both are the same as the lvalue has no
 side effect, a volatile access among them (`qrun_quiet`), and nothing
 happens between the two evaluations. The old value, the value of a postfix
@@ -250,10 +252,10 @@ object (§6.5.16.1p2, §6.7.3p7), of a value converted to its type. -/
 theorem QR.vstore (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 : Expr}
     {r1 r2 : Mem → Except Err (SV × Mem × BFoot)} (h1 : QL dm ctx env ce1 r1)
     (h2 : QR dm ctx env ce2 (.int k) r2) :
-    QR dm ctx env (.vstore k ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 (vasgn dm k)) := by
+    QR dm ctx env (.vstore (.int k) ce1 ce2) (.int k) (qstore dm σ (.int k) false r1 r2 (vasgn dm k)) := by
   refine QR.stepA (fun f m => by rw [evalRv]) h1 h2 fun q v w m2 m3 hm2 hfv hr => ?_
   obtain ⟨rfl, h3, m1, e, hw, rfl⟩ := volatileStore_ok (ctx := ctx) hs hc hfv hr
-  refine ⟨?_, hfv, by simp only [act, h3]⟩
+  refine ⟨?_, hfv, by simp only [act, volatileWrite, h3]⟩
   refine Small.emit ?_ _
   cases w with
   | int x => exact hm2.store hw
@@ -292,7 +294,7 @@ theorem noF_of {r : Mem → Except Err (SV × Mem × BFoot)} {m m' : Mem} {v : S
 lvalue `l` for the store, and again for the read of the object, then `r`,
 the right operand. -/
 def volStore (dm : DataModel) (aop : DataModel.ArithOp) (lk kr : IntKind) (l : Expr) (r : EV) : EV :=
-  { e := .vstore lk l (toKind lk (bfOpEV dm aop { e := .vload lk l, t := .int lk } r lk kr)), t := .int lk }
+  { e := .vstore (.int lk) l (toKind lk (bfOpEV dm aop { e := .vload (.int lk) l, t := .int lk } r lk kr)), t := .int lk }
 
 /-- What `volStore` does, as a function of the memory. -/
 def volStoreF (dm : DataModel) (σ : PEnv) (aop : DataModel.ArithOp) (lk kr : IntKind)
@@ -416,8 +418,8 @@ theorem volatileOnce_eq {aop : DataModel.ArithOp} {post st : Bool} {lk kr : IntK
 
 /-- What `qvupd` gives, step by step, where `E1` changes nothing. -/
 theorem qvupd_ok {stash : Option Pointer} {lk kr : IntKind} {aop : DataModel.ArithOp} {post : Bool}
-    {R1 R2 : Mem → Except Err (SV × Mem × BFoot)} (q1 : Quiet R1) {m m' : Mem} {w : SV} {fp : BFoot}
-    (h : qvupd dm σ stash lk aop kr post R1 R2 m = .ok (w, m', fp)) :
+    {R1 R2 : Mem → Except Err (SV × Mem × BFoot)} (q1 : ∀ m v m' f, R1 m = .ok (v, m', f) → m' = m)
+    {m m' : Mem} {w : SV} {fp : BFoot} (h : qvupd dm σ stash lk aop kr post R1 R2 m = .ok (w, m', fp)) :
     ∃ y m1 fr m2 p fl, R2 m = .ok (y, m1, fr) ∧
       (∀ ps, stash = some ps → writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt) = .ok m2) ∧
       (stash = none → m2 = m1) ∧ R1 m2 = .ok (p, m2, fl) ∧
@@ -426,7 +428,7 @@ theorem qvupd_ok {stash : Option Pointer} {lk kr : IntKind} {aop : DataModel.Ari
   obtain ⟨⟨y, m1, fr⟩, h1, h⟩ := qbind_ok.1 h
   obtain ⟨m2, h2, h⟩ := qbind_ok.1 h
   obtain ⟨⟨p, m3, fl⟩, h3, h4⟩ := qbind_ok.1 h
-  obtain rfl := (q1 _ _ _ _ h3).1
+  obtain rfl := q1 _ _ _ _ h3
   obtain ⟨p', m4, f1, v, m5, f2, e1, e2, e3, -⟩ := qstore_ok h4
   cases e1
   cases e2
@@ -450,14 +452,15 @@ theorem vupd_post {k kr : IntKind} {aop : DataModel.ArithOp} {m m' : Mem} {p : P
 
 /-- **The elaborator on `E1 op= E2`, `++` and `--` for a volatile object of
 integer type** (§6.5.16.2p3, §6.5.2.4p2, §6.5.3.1p2, §6.7.3p7), where the
-evaluation of `E1` changes nothing (`Quiet`): the core expression
+evaluation of `E1` changes nothing: the core expression
 (`Elab.volatileOnce`) does what `qvupd` says, with the accesses in the same
 order. The value of `E2` is kept in the implementation's object (`st`), or
 the evaluation of `E2` changes nothing either. -/
 theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {post st : Bool}
     {lk kr : IntKind} {l r v : EV} {s s' : Elab.St} {R1 R2 : Mem → Except Err (SV × Mem × BFoot)}
     {ps : Pointer} (ha : PAgrees dm σ s ctx env) (tl : l.t = .int lk) (tr : r.t = .int kr)
-    (h1 : QL dm ctx env l.e R1) (q1 : Quiet R1) (h2 : QR dm ctx env r.e (.int kr) R2)
+    (h1 : QL dm ctx env l.e R1) (q1 : ∀ m v m' f, R1 m = .ok (v, m', f) → m' = m)
+    (h2 : QR dm ctx env r.e (.int kr) R2)
     (hps : st = true → scratchPtr σ = some ps) (q2 : st = false → Quiet R2)
     (hpost : post = true → st = false ∧ lk ≠ .bool ∧ (∃ add : Bool, aop = if add then .add else .sub) ∧ kr = .int ∧
       R2 = fun m => .ok (.int 1, m, {}))
@@ -557,13 +560,13 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
         DataModel.charBit, DataModel.sizeOf, hs.i64] at hr
       simp at hr
       omega
-    have hq : QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr {}) :=
-      QR.stashed hs.sane hc (hcore rfl) kr {}
+    have hq : QR dm ctx env (stashedEV core kr).e (.int kr) (qstashed dm ps kr (.int y) {}) :=
+      QR.stashed hs.sane hc (hcore rfl) kr _ {}
     have hw := QR.volStore (σ := σ) (aop := aop) (lk := lk) hs.sane hc h1 (show (stashedEV core kr).t = .int kr from rfl) hq
-    obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) (R2 := qstashed dm ps kr {}) (f2 := {}) (y := .int y) hs.sane hc rfl e3
+    obtain ⟨-, -, fp', -, -, -, -, e6⟩ := volStoreF_of (σ := σ) (R2 := qstashed dm ps kr (.int y) {}) (f2 := {}) (y := .int y) hs.sane hc rfl e3
       (fun ev => by
         have : readInt dm (emitEv m2 ev) .ullong ps = readInt dm m2 .ullong ps := rfl
-        simp only [qstashed, this, hz, lift, Except.mapError, bind, Except.bind, pure, Except.pure,
+        simp only [qstashed, this, hz, SV.toInt_int, ↓reduceIte, lift, Except.mapError, bind, Except.bind, pure, Except.pure,
           stashed_back hs hy]) e4
     obtain ⟨g1, g2, N', hN'⟩ := hw m2 hm2 _ _ _ e6
     exact ⟨g1, g2, evalRv_stash hs.sane hc (hcore rfl) hm hm1.2.2.1 hnum hnk hN0
@@ -571,10 +574,10 @@ theorem volatileOnce_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.Arit
 
 /-- The elaborator on a compound assignment, `++` or `--` of a volatile
 object of integer type through an lvalue without effects. -/
-theorem assignOpEV_vol {step : LvWay} {bway : LvWay} {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s' : Elab.St} {lk kr : IntKind}
+theorem assignOpEV_vol {bway : LvWay} {pn : String} {aop : DataModel.ArithOp} {post : Bool} {l r v : EV} {s s' : Elab.St} {lk kr : IntKind}
     (tl : l.t = .int lk) (tr : r.t = .int kr) (hb : l.bits = none) (hv : l.volatile = true)
-    (hf : effectFree l.e = true) (hp : (post && lk == .bool) = false)
-    (he : assignOpEV aop post l r step bway s = .ok (v, s')) :
+    (hf : effectFree l.e = true) (hp : (post && lk == .bool) = false) (hg : s.guard = false)
+    (he : assignOpEV aop post l r .twice bway pn s = .ok (v, s')) :
     volatileOnce aop post lk l r (!((match r.src with
       | some e => quietE e
       | none => true) && effectFree r.e)) s = .ok (v, s') := by
@@ -589,27 +592,124 @@ theorem assignOpEV_vol {step : LvWay} {bway : LvWay} {aop : DataModel.ArithOp} {
     rw [hR] at he
     simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure, tl, tr, isFloat, isInt, Bool.and_false,
       Bool.or_self, Bool.false_eq_true, ↓reduceIte, hb, Option.isSome_none, hv, hf, hp, Bool.not_false,
-      Bool.and_true] at he
-    rw [← he]
-    rfl
+      Bool.and_true, beq_self_eq_true] at he
+    simp only [StateT.bind, StateT.get, pure, Except.pure, bind, Except.bind, hg, Bool.false_and, Bool.or_false,
+      Bool.true_or, Bool.and_self, ↓reduceIte] at he
+    exact he
+
+/-- The same through an lvalue that may have effects, whose address is kept in the
+object `pn` (`Elab.volatilePlace`). -/
+theorem assignOpEV_volL {way bway : LvWay} {pn : String} {aop : DataModel.ArithOp} {post : Bool} {l r v : EV}
+    {s s' : Elab.St} {lk kr : IntKind} {pp : Pointer} (ha : PAgrees dm σ s ctx env) (hpp : placeAt σ pn = some pp)
+    (tl : l.t = .int lk) (tr : r.t = .int kr) (hb : l.bits = none) (hv : l.volatile = true)
+    (hf : (way == .twice && effectFree l.e) = false) (hp : (post && lk == .bool) = false)
+    (he : assignOpEV aop post l r way bway pn s = .ok (v, s')) :
+    ∃ place v1, (env.lookup place <|> ctx.globals.lookup place) = some pp ∧
+      volatileOnce aop post lk { l with e := .deref (.load (.pointer {} l.t) (.var place)) } r (!((match r.src with
+        | some e => quietE e
+        | none => true) && effectFree r.e)) s = .ok (v1, s') ∧
+      v = { v1 with e := .comma (.assign (.pointer {} l.t) (.var place) (.addrOf l.e)) v1.e } := by
+  obtain ⟨place, qtp, stp, hfindp, -, -, -, hplace⟩ := ha.obj _ _ _ _ (placeAt_ids hpp)
+  unfold assignOpEV at he
+  simp only [bind, StateT.bind, Except.bind] at he
+  cases hR : requireModifiable l s with
+  | error e => rw [hR] at he; cases he
+  | ok us =>
+  obtain ⟨u, s2⟩ := us
+  have := requireModifiable_st hR
+  subst this
+  rw [hR] at he
+  simp only [get, getThe, MonadStateOf.get, StateT.get, pure, Except.pure, tl, tr, isFloat, isInt, Bool.and_false,
+    Bool.or_self, Bool.false_eq_true, ↓reduceIte, hb, Option.isSome_none, hv, hp, Bool.not_false] at he
+  simp only [StateT.bind, StateT.get, pure, Except.pure, bind, Except.bind, ha.guard, Bool.false_and, Bool.or_false,
+    hf, Bool.false_eq_true, ↓reduceIte] at he
+  generalize (!((match r.src with
+    | some e => quietE e
+    | none => true) && effectFree r.e)) = q at he ⊢
+  cases h5 : volatilePlace aop post lk pn l r q s2 with
+  | error e => rw [h5] at he; cases he
+  | ok os =>
+  obtain ⟨o, s5⟩ := os
+  rw [h5] at he
+  unfold volatilePlace at h5
+  obtain ⟨o1, s6, h6, h5⟩ := st_bind_ok.1 h5
+  have h6' : o1 = some (.var place qtp stp) ∧ s6 = s2 := by
+    simp only [lookupId, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
+      Except.pure, Except.bind] at h6
+    rw [hfindp] at h6
+    cases h6; exact ⟨rfl, rfl⟩
+  rw [h6'.1, h6'.2] at h5
+  dsimp only at h5
+  obtain ⟨v1, s7, h7, h5⟩ := st_bind_ok.1 h5
+  cases h5
+  cases he
+  exact ⟨place, v1, hplace, h7, rfl⟩
+
+/-- **The elaborator on `E1 op= E2`, `++` and `--` for a volatile object whose address
+is kept**: the core expression stores the address that `E1` gives, and does the
+rest (`volatileOnce_ok`) through it, as `qvupdL` says. -/
+theorem volatilePlace_ok (hs : PSane dm) (hc : ctx.dm = dm) {aop : DataModel.ArithOp} {post st : Bool}
+    {lk kr : IntKind} {l r v1 : EV} {s s' : Elab.St} {R1 R2 : Mem → Except Err (SV × Mem × BFoot)}
+    {ps pp : Pointer} {place : Ident} (ha : PAgrees dm σ s ctx env)
+    (hplace : (env.lookup place <|> ctx.globals.lookup place) = some pp) (tl : l.t = .int lk) (tr : r.t = .int kr)
+    (h1 : QL dm ctx env l.e R1) (h2 : QR dm ctx env r.e (.int kr) R2)
+    (hps : st = true → scratchPtr σ = some ps) (q2 : st = false → Quiet R2)
+    (hpost : post = true → st = false ∧ lk ≠ .bool ∧ (∃ add : Bool, aop = if add then .add else .sub) ∧ kr = .int ∧
+      R2 = fun m => .ok (.int 1, m, {}))
+    (he : volatileOnce aop post lk { l with e := .deref (.load (.pointer {} l.t) (.var place)) } r st s = .ok (v1, s')) :
+    s' = s ∧ v1 = { e := v1.e, t := .int lk } ∧
+      QR dm ctx env (.comma (.assign (.pointer {} l.t) (.var place) (.addrOf l.e)) v1.e) (.int lk)
+        (qvupdL dm σ pp (if st then some ps else none) lk aop kr post R1 (qnum R2)) := by
+  have held : ∀ (P : Pointer) (fl : BFoot),
+      QL dm ctx env (.deref (.load (.pointer {} l.t) (.var place))) (heldAt dm pp (.ptr P) fl) := fun P fl =>
+    (QL.kept (dm := dm) hc l.t hplace fl).mono fun m _ v m' fp hv => by
+      unfold heldAt at hv
+      obtain ⟨q, hq, hv⟩ := qbind_ok'.1 hv
+      split at hv
+      · cases hv
+      rename_i hne
+      cases hv
+      simp only [ne_eq, Decidable.not_not, SV.toPtr_ptr] at hne
+      subst hne
+      exact ⟨_, by rw [hq]; rfl⟩
+  have hm1 : ∀ (P : Pointer) (fl : BFoot), ∀ m v m' f, heldAt dm pp (.ptr P) fl m = .ok (v, m', f) → m' = m := by
+    intro P fl m v m' f hv
+    unfold heldAt at hv
+    obtain ⟨q, hq, hv⟩ := qbind_ok'.1 hv
+    split at hv
+    · cases hv
+    · cases hv; rfl
+  have main := fun P fl => volatileOnce_ok hs hc ha (l := { l with e := .deref (.load (.pointer {} l.t) (.var place)) })
+    tl tr (held P fl) (hm1 P fl) h2 hps q2 hpost he
+  refine ⟨(main default {}).1, (main default {}).2.1, ?_⟩
+  intro m hm w m' fp h
+  unfold qvupdL at h
+  obtain ⟨⟨p, m1, fl⟩, h1', h⟩ := qbind_ok'.1 h
+  dsimp only at h
+  obtain ⟨P, rfl, -, hs1, w0, N0, hN0⟩ := addrKept_run hc hplace h1 hm h1'
+  obtain ⟨g1, g2, N1, hN1⟩ := (main P fl).2.2 m1 hs1 _ _ _ h
+  refine ⟨g1, g2, max N0 N1 + 1, fun f hf => ?_⟩
+  obtain ⟨g, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+  rw [tl]
+  exact evalRv_comma (hN0 g (by omega)) (hN1 g (by omega))
 
 /-- The elaborator on a store to a volatile object of integer type
 (§6.5.16.1p2, §6.7.3p7). -/
 theorem assignEV_vol {l : EV} {x : Expr} {k : IntKind} {v : EV} {s s' : Elab.St} (tl : l.t = .int k)
-    (hb : l.bits = none) (hv : l.volatile = true) {bway : LvWay} (he : assignEV l x bway s = .ok (v, s')) :
-    v = { e := .vstore k l.e x, t := .int k } ∧ s' = s := by
+    (hb : l.bits = none) (hv : l.volatile = true) {bway : LvWay} {pn : String} (he : assignEV l x bway pn s = .ok (v, s')) :
+    v = { e := .vstore (.int k) l.e x, t := .int k } ∧ s' = s := by
   unfold assignEV at he
   simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, bind, StateT.bind, pure,
     StateT.pure, Except.pure, Except.bind, Except.ok.injEq, Prod.mk.injEq] at he
   exact ⟨he.1.symm, he.2.symm⟩
 
 /-- What `vasgOk` asks. -/
-theorem vasgOk_some {l r : Ast.Expr} {vl vr : Option Bool} {sc : Bool} (h : vasgOk l r vl vr sc = true) :
-    pureE l = true ∧ vl = some false ∧
+theorem vasgOk_some {l r : Ast.Expr} {vl vr : Option Bool} {sc pl : Bool} (h : vasgOk l r vl vr sc pl = true) :
+    volOk l vl pl = true ∧
       ((quietE r = true ∧ vr = some false) ∨ (quietE r = true ∧ vr = some true ∧ sc = true) ∨
         (quietE r = false ∧ sc = true)) := by
-  simp only [vasgOk, Bool.and_eq_true, beq_iff_eq] at h
-  refine ⟨h.1.1, h.1.2, ?_⟩
+  simp only [vasgOk, Bool.and_eq_true] at h
+  refine ⟨h.1, ?_⟩
   have h := h.2
   split at h
   · rename_i hq
@@ -620,13 +720,45 @@ theorem vasgOk_some {l r : Ast.Expr} {vl vr : Option Bool} {sc : Bool} (h : vasg
   · rename_i hq
     exact .inr (.inr ⟨by simpa using hq, h⟩)
 
+/-- What `volOk` asks, and what it is for the elaborator: whether it evaluates the lvalue
+twice. -/
+theorem volOk_cases (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
+    {l : Ast.Expr} {c : Cl} {l1 : EV} {s s1 : Elab.St} {pl : Bool} (ha : PAgrees dm σ s ctx env)
+    (hpl : qty dm σ l = some c) (h1 : elabExpr n l s = .ok (l1, s1)) (h : volOk l (volIn dm σ l) pl = true) :
+    (vtwice l (volIn dm σ l) = true ∧ pureE l = true ∧ volIn dm σ l = some false ∧ effectFree l1.e = true) ∨
+      (vtwice l (volIn dm σ l) = false ∧ pl = true ∧ (pureE l && effectFree l1.e) = false) := by
+  cases hp : pureE l with
+  | false =>
+    exact .inr ⟨by simp [vtwice, hp], by simpa [volOk, vtwice, hp] using h, rfl⟩
+  | true =>
+    cases hv : volIn dm σ l with
+    | none => simp [volOk, vtwice, hp, hv] at h
+    | some b =>
+      have hf := (elab_vol hs hc ih l n (by omega) (pureE_quietE hp) ha hpl hv h1).1
+      cases b with
+      | false => exact .inl ⟨by simp [vtwice, hp], rfl, rfl, by simpa using hf⟩
+      | true =>
+        exact .inr ⟨by simp [vtwice], by simpa [volOk, vtwice, hp, hv] using h, by simpa using hf⟩
+
+theorem formWay_eq {P : String → Option Bool} {l r : Ast.Expr} (h : pureE l = true) : formWay P l r = .twice := by
+  unfold formWay; rw [h]; rfl
+
+theorem formWay_twice {P : String → Option Bool} (l r : Ast.Expr) : (formWay P l r == .twice) = pureE l := by
+  unfold formWay
+  cases pureE l with
+  | true => rfl
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    repeat' split
+    all_goals rfl
+
 /-- **`E1 op= E2` for a volatile object of integer type** (§6.5.16.2p3,
 §6.7.3p7), if the elaborator is right for the operands. -/
 theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {op : String} {l r : Ast.Expr} {aop : DataModel.ArithOp} {k kr : IntKind} {a : Bool} {cr : Cl} {v : EV}
     {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) (hop : ¬ op = "=") (haop : compoundOf op = some aop)
     (hpl : qty dm σ l = some (.lv (.int k) ⟨a, true⟩)) (hpr : qty dm σ r = some cr) (hvt : cr.vt = .int kr)
-    (hok : vasgOk l r (volIn dm σ l) (volConv (volIn dm σ r) (some cr)) (scratchPtr σ).isSome = true)
+    (hok : vasgOk l r (volIn dm σ l) (volConv (volIn dm σ r) (some cr)) (scratchPtr σ).isSome (volPlace σ r).isSome = true)
     (he : elabExpr (n + 1) (.assign op l r) s = .ok (v, s')) :
     QRes dm σ ctx env (.assign op l r) s v s' (.rv (.int k)) := by
   rw [elabExpr] at he
@@ -638,14 +770,11 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨⟨r0, s3⟩, h3, he⟩ := bind_ok.1 he
   obtain ⟨⟨r1, s4⟩, h4, he⟩ := bind_ok.1 he
   simp only [assignArith_eq, haop] at he
-  obtain ⟨hpu, hvl, hst⟩ := vasgOk_some hok
+  obtain ⟨hvo, hst⟩ := vasgOk_some hok
   obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (ih l n (by omega) ha hpl h1).lv
   have ha1 := ha.keep k1
   obtain ⟨k2, -, -, t2, ev2⟩ := (ih r n (by omega) ha1 hpr h3).rval hs hc ha1 hpr h4
   rw [hvt] at t2 ev2
-  have hfree : effectFree l1.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
-  have he := assignOpEV_vol (r := { r1 with src := some r }) t1 t2 b1 vol1 hfree (by simp) he
-  dsimp only at he
   -- the elaborator and the semantics agree on whether the right operand is kept
   have hstash : ∃ (st : Bool) (ps : Pointer), (!(quietE r && effectFree r1.e)) = st ∧
       vstash r (volConv (volIn dm σ r) (some cr)) (scratchPtr σ) = (if st then some ps else none) ∧
@@ -663,13 +792,35 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     · obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
       exact ⟨true, ps, by simp [hq], by simp [vstash, hq, hps], fun _ => hps, by simp⟩
   obtain ⟨st, ps, e1, e2, hps, hquiet⟩ := hstash
-  rw [e1] at he
-  obtain ⟨rfl, e3, q3⟩ := volatileOnce_ok hs hc (ha1.keep k2) t1 (r := { r1 with src := some r }) t2 ev1
-    (qrun_quiet l (pureE_quietE hpu) hpl hvl) ev2 hps hquiet (by simp) he
-  obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
-  refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
-  rw [← e2]
-  simpa [qrun, qval, qrun_qconvN, hop, haop, hpl, hpr, hvt, kindOfCl] using hx
+  have ha2 := ha1.keep k2
+  have he : assignOpEV aop false l1 { r1 with src := some r } (formWay (nfVar s4) l r) (bfWay (nfVar s4) l r)
+      (placeNm (placeWay l1.volatile (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
+  rw [vol1] at he
+  simp only [placeWay, ↓reduceIte] at he
+  rcases volOk_cases hs hc ih ha hpl h1 hvo with ⟨htw, hpu, hvl, hfree⟩ | ⟨htw, hplc, hnf⟩
+  · -- twice
+    rw [formWay_eq hpu] at he
+    have he := assignOpEV_vol (r := { r1 with src := some r }) t1 t2 b1 vol1 hfree (by simp) ha2.guard he
+    dsimp only at he
+    rw [e1] at he
+    obtain ⟨rfl, e3, q3⟩ := volatileOnce_ok hs hc ha2 t1 (r := { r1 with src := some r }) t2 ev1
+      (fun _ _ _ _ h => (qrun_quiet l (pureE_quietE hpu) hpl hvl _ _ _ _ h).1) ev2 hps hquiet (by simp) he
+    obtain ⟨E, rfl⟩ : ∃ E, v = { e := E, t := .int k } := ⟨_, e3⟩
+    refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+    rw [← e2]
+    simpa [qrun, qval, qrun_qconvN, hop, haop, hpl, hpr, hvt, kindOfCl, qvupdBy, htw] using hx
+  · -- the address is kept
+    obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hplc
+    obtain ⟨place, v1, hplace, h7, rfl⟩ := assignOpEV_volL (r := { r1 with src := some r }) ha2 hpp t1 t2 b1 vol1
+      (by rw [formWay_twice]; exact hnf) (by simp) he
+    dsimp only at h7
+    rw [e1] at h7
+    obtain ⟨rfl, e3, q3⟩ := volatilePlace_ok hs hc ha2 hplace t1 (r := { r1 with src := some r }) t2 ev1 ev2 hps hquiet
+      (by simp) h7
+    obtain ⟨E, rfl⟩ : ∃ E, v1 = { e := E, t := .int k } := ⟨_, e3⟩
+    refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, q3.mono fun m _ x m' fp hx => ⟨fp, ?_⟩⟩
+    rw [← e2]
+    simpa [qrun, qval, qrun_qconvN, hop, haop, hpl, hpr, hvt, kindOfCl, qvupdBy, htw, hpp] using hx
 
 /-- **`++E`, `--E`, `E++` and `E--` for a volatile object of integer type**
 (§6.5.3.1p2, §6.5.2.4p2, §6.7.3p7), if the elaborator is right for `E`:
@@ -677,22 +828,37 @@ the constant 1 needs no object. -/
 theorem elab_volInc (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm σ ctx env (n + 1))
     {dec post : Bool} {l : Ast.Expr} {k : IntKind} {a : Bool} {l1 v : EV} {s s1 s' : Elab.St}
     (ha : PAgrees dm σ s ctx env) (hpl : qty dm σ l = some (.lv (.int k) ⟨a, true⟩))
-    (hpu : pureE l = true) (hvl : volIn dm σ l = some false) (hkb : post = true → k ≠ .bool)
-    (h1 : elabExpr n l s = .ok (l1, s1))
-    {way : LvWay} {bway : LvWay} (he : assignOpEV (if dec then .sub else .add) post l1 { e := .intConst .int 1, t := tInt } way bway s1 = .ok (v, s')) :
+    (hok : volOk l (volIn dm σ l) (placePtr σ).isSome = true) (hkb : post = true → k ≠ .bool)
+    (h1 : elabExpr n l s = .ok (l1, s1)) {P : String → Option Bool} {r : Ast.Expr} {bway : LvWay}
+    (he : assignOpEV (if dec then .sub else .add) post l1 { e := .intConst .int 1, t := tInt } (formWay P l r) bway
+      placeName s1 = .ok (v, s')) :
     PKeeps s s' ∧ v = { e := v.e, t := .int k } ∧
-      QR dm ctx env v.e (.int k) (qvupd dm σ none k (if dec then .sub else .add) .int post (fun m => qrun dm σ m l)
-        fun m => .ok (.int 1, m, {})) := by
+      QR dm ctx env v.e (.int k) (qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k
+        (if dec then .sub else .add) .int post (fun m => qrun dm σ m l) fun m => .ok (.int 1, m, {})) := by
   obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (ih l n (by omega) ha hpl h1).lv
-  have hfree : effectFree l1.e = true := (elab_vol hs hc ih l n (by omega) (pureE_quietE hpu) ha hpl hvl h1).1
   have h1i : dm.inRange .int 1 := by simpa [bit] using inRange_bit hs.sane true
-  have he := assignOpEV_vol (kr := .int) t1 rfl b1 vol1 hfree (by
+  have hp : (post && k == .bool) = false := by
     cases post
     · rfl
-    · simp [hkb rfl]) he
-  obtain ⟨rfl, e3, q3⟩ := volatileOnce_ok (st := false) (ps := default) hs hc (ha.keep k1) t1 rfl ev1
-    (qrun_quiet l (pureE_quietE hpu) hpl hvl) (QR.const hc h1i) (by simp) (fun _ => Quiet.pure _)
-    (fun hp => ⟨rfl, hkb hp, ⟨!dec, by cases dec <;> rfl⟩, rfl, rfl⟩) he
-  exact ⟨k1, e3, q3⟩
+    · simp [hkb rfl]
+  have hpo : post = true → false = false ∧ k ≠ .bool ∧
+      (∃ add : Bool, (if dec then DataModel.ArithOp.sub else .add) = if add then .add else .sub) ∧ IntKind.int = .int ∧
+      (fun m : Mem => (.ok (.int 1, m, {}) : Except Err (SV × Mem × BFoot))) = fun m => .ok (.int 1, m, {}) :=
+    fun hp => ⟨rfl, hkb hp, ⟨!dec, by cases dec <;> rfl⟩, rfl, rfl⟩
+  rcases volOk_cases hs hc ih ha hpl h1 hok with ⟨htw, hpu, hvl, hfree⟩ | ⟨htw, hplc, hnf⟩
+  · rw [formWay_eq hpu] at he
+    have he := assignOpEV_vol (kr := .int) t1 rfl b1 vol1 hfree hp (ha.keep k1).guard he
+    obtain ⟨rfl, e3, q3⟩ := volatileOnce_ok (st := false) (ps := default) hs hc (ha.keep k1) t1 rfl ev1
+      (fun _ _ _ _ h => (qrun_quiet l (pureE_quietE hpu) hpl hvl _ _ _ _ h).1) (QR.const hc h1i) (by simp)
+      (fun _ => Quiet.pure _) hpo he
+    exact ⟨k1, e3, by rw [htw]; exact q3⟩
+  · obtain ⟨pp, hpp⟩ := Option.isSome_iff_exists.1 hplc
+    obtain ⟨place, v1, hplace, h7, rfl⟩ := assignOpEV_volL (kr := .int) (ha.keep k1) hpp t1 rfl b1 vol1
+      (by rw [formWay_twice]; exact hnf) hp he
+    obtain ⟨rfl, e3, q3⟩ := volatilePlace_ok (st := false) (ps := default) hs hc (ha.keep k1) hplace t1 rfl ev1
+      (QR.const hc h1i) (by simp) (fun _ => Quiet.pure _) hpo h7
+    refine ⟨k1, by rw [e3], ?_⟩
+    rw [htw, hpp]
+    exact q3
 
 end safecc.Front.Sem

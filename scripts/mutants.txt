@@ -77,6 +77,9 @@ edit safecc/Front/Elab/Stmt.lean
 -    | .doWhile b c => oneBlock do
 +    | .doWhile b c => do
 
+# Survives the proofs (2026-12-26): no parameter list of the proved fragment
+# declares a type, so no theorem speaks of this scope. The tests catch it, by
+# the unit tests and tests/Run/scope_parameters.c.
 mutant scope-parameters
 kind elaborator
 what the scope of a type that a parameter list declares ends before the body (§6.2.1p4)
@@ -90,6 +93,46 @@ what a parameter is not in scope in the parameters after it (§6.2.1p7)
 edit safecc/Front/Elab/Expr.lean
 -    bindParam di.name t
 +    bindParam none t
+
+mutant kept-place
+kind elaborator
+what the address of a floating object is kept in the object of the unit while a function that uses the same object runs (§6.5.16.2p3)
+edit safecc/Front/Elab/Conv.lean
+-  match ← commonType l.t r.t, ← lookupId pn with
++  match ← commonType l.t r.t, ← lookupId placeName with
+
+mutant volatile-place-twice
+kind elaborator
+what the lvalue of a compound assignment to a volatile object is evaluated again for its value, after its address was kept (§6.5.16.2p3)
+edit safecc/Front/Elab/Conv.lean
+-    let v ← volatileOnce op post lk { l with e := .deref (.load pt (.var place)) } r stash
++    let v ← volatileOnce op post lk l r stash
+
+mutant volatile-pointer-twice
+kind elaborator
+what a volatile pointer is read twice, the second time for its value (§5.1.2.3p6)
+suites unit volatile
+edit safecc/Front/Elab/Conv.lean
+-    return { e := if v.volatile then .vload v.t v.e else .load v.t v.e, t := v.t }
++    return { e := if v.volatile then (match v.t with | .pointer .. => .comma (.vload v.t v.e) (.load v.t v.e) | _ => .vload v.t v.e) else .load v.t v.e, t := v.t }
+
+mutant volatile-bits-early
+kind elaborator
+what an assignment to a volatile bit-field reads the bytes it shares before the right operand is evaluated, which may store to the other members in them (§6.5.16p3)
+edit safecc/Front/Elab/Conv.lean
+-  if !simple then pre := pre ++ rd
++  pre := pre ++ rd
+edit safecc/Front/Elab/Conv.lean
+-  return { e := (pre ++ (if keep then [] else [set]) ++ (if simple then rd else []) ++ stores).foldr (fun a acc => Expr.comma a acc)
++  return { e := (pre ++ (if keep then [] else [set]) ++ stores).foldr (fun a acc => Expr.comma a acc)
+
+mutant kept-value-lost
+kind elaborator
+what the object that keeps the right operand of an assignment to a bit-field is overwritten before it is read (§6.5.16.2p3)
+edit safecc/Front/Elab/Conv.lean
+-        stash := some (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e))
++        stash := some (.comma (.assign ull (.var tmp) (if rk == .ullong then r.e else .cast (.int rk) ull r.e))
++          (.assign ull (.var tmp) (.intConst .ullong 7)))
 
 # ------------------------------------------------------------------- backend
 
@@ -574,6 +617,22 @@ edit safecc/Front/Sem/BitField.lean
 edit safecc/Front/Elab/Conv.lean
 -  else if w < dm.width .int then .int
 +  else if w < 1 then .int
+
+mutant spec-kept-level
+kind spec
+what nested assignments keep their addresses in one object, whatever their level
+follow the elaborator takes the level from the same function (keepD), and the proofs hold: the semantics gives no value then, but Err.clobbered, and --run-surface stops with 125
+edit safecc/Front/Sem/Cst.lean
+-  | .assign op l r => max (keepD l) (if keepsE op l r then keepD r + 1 else keepD r)
++  | .assign _ l r => max (keepD l) (keepD r)
+
+mutant spec-kept-order
+kind spec
+what a left operand that steps a floating object is evaluated while the right one is kept in the object that the step uses
+follow the elaborator takes the order from the same function (formWay), and the proofs hold: the semantics gives no value then, but Err.clobbered. That --run-surface stops with 125 and says so is what shows that the tests see it
+edit safecc/Front/Sem/Cst.lean
+-  | .postfix _ (.ident x) | .prefix _ (.ident x) => P x
++  | .postfix _ (.ident _) | .prefix _ (.ident _) => true
 
 mutant spec-octal
 kind spec

@@ -168,8 +168,11 @@ def selInstr (s : Temp) : Flat.Instr → List Op
   | .ptrAssignAdd d elem post a old b =>
     [.alui .mul s b (sizeOf dm tenv elem), .alu .add s old s,
      .store (.pointer {} elem) a 0 s, .mv d (if post then old else s)]
-  | .vload d k a => [.vload d k a]
-  | .vstore d k a b => .vstore k a b :: wrap X dm k d b
+  | .vload d t a => [.vload d t a]
+  | .vstore d t a b =>
+    match t with
+    | .int k => .vstore t a b :: wrap X dm k d b
+    | _ => [.vstore t a b, .mv d b]
   | .copy d a => [.mv d a]
   | .norm d t a =>
     match t with
@@ -259,10 +262,10 @@ def fitsTy : CType → Bool
 
 /-- Whether a flat instruction only uses integers that fit registers. -/
 def instrOk : Flat.Instr → Bool
-  | .const _ k _ | .unop _ _ k _ | .binop _ _ k _ _ | .cmp _ _ k _ _ | .loadInt _ k _
-  | .vload _ k _ | .vstore _ k _ _ => fits X dm k
+  | .const _ k _ | .unop _ _ k _ | .binop _ _ k _ _ | .cmp _ _ k _ _ | .loadInt _ k _ => fits X dm k
   | .assignOp _ lk _ ck _ _ _ _ => fits X dm lk && fits X dm ck
-  | .load _ t _ | .cast _ t _ | .store _ t _ _ | .norm _ t _ => fitsTy X dm t
+  | .load _ t _ | .cast _ t _ | .store _ t _ _ | .norm _ t _
+  | .vload _ t _ | .vstore _ t _ _ => fitsTy X dm t
   | .arithOk d _ k a b =>
     fits X dm k && d != a && d != b && (2 * dm.width k ≤ X || dm.width k == X)
   | _ => true

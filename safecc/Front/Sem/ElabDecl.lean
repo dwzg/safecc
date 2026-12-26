@@ -376,7 +376,7 @@ theorem unbrace_expr {i : Ast.Init} {e : Ast.Expr} (h : unbrace i = .expr e) :
 (`autoStores`): an access, if it is volatile, of integer type (§6.7.3p7). -/
 def initStore (t : CType) (vol : Bool) (core : Ident) (val : Expr) : Expr :=
   match t, vol with
-  | .int k, true => .vstore k (.var core) val
+  | .int k, true => .vstore (.int k) (.var core) val
   | t, _ => .assign t (.var core) val
 
 @[simp] theorem initStore_nv {t : CType} {core : Ident} {val : Expr} :
@@ -1229,6 +1229,8 @@ theorem bfOf_erase : bfOf dm σ.erase = bfOf dm σ := rfl
 
 theorem member_erase : σ.erase.member? = σ.member? := member_congr rfl rfl rfl rfl
 
+theorem flexOf_erase : σ.erase.flexOf? = σ.flexOf? := rfl
+
 theorem rvMem_erase : rvMem dm σ.erase = rvMem dm σ := rvMem_congr dm member_erase rfl
 
 theorem rvCl_erase : rvCl dm σ.erase = rvCl dm σ := rvCl_congr dm member_erase rfl (bfOf_congr rfl rfl rfl)
@@ -1242,14 +1244,16 @@ theorem scratchPtr_erase : (scratchPtr σ.erase).isSome = (scratchPtr σ).isSome
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
 
-theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := by
-  unfold placePtr
-  cases h : σ.ids placeName with
+theorem placeAt_erase (x : String) : (placeAt σ.erase x).isSome = (placeAt σ x).isSome := by
+  unfold placeAt
+  cases h : σ.ids x with
   | none => simp [PEnv.erase, h]
   | some d =>
     cases d with
     | obj t c p => simp only [PEnv.erase, h, Option.map_some, PDen.erase]; split <;> split <;> simp_all
     | _ => simp [PEnv.erase, h, PDen.erase]
+
+theorem placePtr_erase : (placePtr σ.erase).isSome = (placePtr σ).isSome := placeAt_erase _
 
 theorem widePtr_erase : (widePtr σ.erase).isSome = (widePtr σ).isSome := by
   unfold widePtr
@@ -1312,11 +1316,16 @@ theorem nfId_erase : nfId σ.erase = nfId σ := by
   · cases d <;> rfl
 
 theorem lvWay_erase : lvWay σ.erase = lvWay σ := lvWay_congr nfId_erase
-theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase
+theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase placeAt_erase
+theorem placeFor_erase (l r : Ast.Expr) : (placeFor σ.erase l r).isSome = (placeFor σ l r).isSome :=
+  placeFor_congr nfId_erase placeAt_erase l r
 theorem fasgOk_erase : fasgOk σ.erase = fasgOk σ := fasgOk_congr nfId_erase
 
+theorem volPlace_erase (r : Ast.Expr) : (volPlace σ.erase r).isSome = (volPlace σ r).isSome :=
+  placeAt_erase _
+
 theorem genOk_erase : genOk σ.erase = genOk σ := by
-  funext as; simp only [genOk, PEnv.erase_tds]; rfl
+  funext as; simp only [genOk, genNames, PEnv.erase_tds]; rfl
 theorem genIx_erase : genIx σ.erase = genIx σ := by
   funext ct as; simp only [genIx, PEnv.erase_tds]; rfl
 
@@ -1347,7 +1356,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
-        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
+        callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, placeFor_erase, volPlace_erase, stashPtr_erase, member_erase, flexOf_erase,
         rvMem_erase, rvCl_erase, fnDes_erase, lvWay_erase, fasgOk_erase, bfTo_erase]; done)
     -- the comma operator, whose left operand is a void expression
     | (rw [qty_comma, qty_comma]; (try simp only [discOk_voidArg_cast]); simp_all [discOk,

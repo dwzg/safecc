@@ -87,6 +87,7 @@ ALL = {
     # `lake test`, but for the modules that do not build without the proofs
     "unit": "lake build $(cat unit.modules)",
     "static": "scripts/difftest-static.sh",
+    "volatile": "lake build safecc && scripts/volatile-accesses.py",
     "run": "scripts/difftest-run.sh",
     "random": "scripts/difftest-random.sh 0 40",
     "heldout": "scripts/difftest-heldout.sh",
@@ -98,7 +99,7 @@ ALL = {
 # those that the mutant breaks.
 GOALS = "safecc_tests.Macros safecc_tests.Directives safecc_tests.Files safecc_tests.Scopes"
 # The back end has no part in `static` and `surface`.
-SUITES = {"backend": ["unit", "run", "random", "heldout"], "elaborator": list(ALL), "spec": list(ALL)}
+SUITES = {"backend": ["unit", "volatile", "run", "random", "heldout"], "elaborator": list(ALL), "spec": list(ALL)}
 # Seconds after which a suite counts as failed: a mutant may make a compiled
 # program run for ever, which a test notices by not ending. Without a mutant
 # the slowest suite took 13 minutes on a busy machine.

@@ -197,6 +197,32 @@ theorem volatileStore_kind {k : IntKind} {p : Pointer} {v r : Value} {m m1 : Mem
     obtain ⟨u', m5, -, h⟩ := bind_ok h
     cases h; exact hc _
 
+theorem volatileRead_kind {t : CType} {p : Pointer} {r : Value} {m m1 : Mem}
+    (h : volatileRead ctx t p m = .ok (r, m1)) : KT t r := by
+  cases t with
+  | int k => exact volatileLoad_kind h
+  | pointer q t =>
+    unfold volatileRead volatilePtrLoad at h
+    obtain ⟨y, m2, -, h⟩ := bind_ok h
+    obtain ⟨z, m3, -, h⟩ := bind_ok h
+    obtain ⟨u, m4, -, h⟩ := bind_ok h
+    obtain ⟨w, m5, -, h⟩ := bind_ok h
+    cases h; exact fun _ e => by cases e
+  | _ => cases h
+
+theorem volatileWrite_kind {t : CType} {p : Pointer} {v r : Value} {m m1 : Mem}
+    (h : volatileWrite ctx t p v m = .ok (r, m1)) : KT t r := by
+  cases t with
+  | int k => exact volatileStore_kind h
+  | pointer q t =>
+    unfold volatileWrite volatilePtrStore at h
+    obtain ⟨y, m2, -, h⟩ := bind_ok h
+    obtain ⟨z, m3, -, h⟩ := bind_ok h
+    obtain ⟨u, m4, -, h⟩ := bind_ok h
+    obtain ⟨w, m5, -, h⟩ := bind_ok h
+    cases h; exact fun _ e => by cases e
+  | _ => cases h
+
 theorem assignOpVal_kind {lk ck : IntKind} {op : DataModel.ArithOp} {post : Bool} {p : Pointer} {old : Value}
     {v r : Value} {m m1 : Mem} (ho : KT (.int lk) old) (h : assignOpVal ctx lk op ck post p old v m = .ok (r, m1)) :
     KT (.int lk) r := by
@@ -415,13 +441,13 @@ theorem src_step (hf : ∀ id fd, ctx.funcs.lookup id = some fd → Dummy fd ∨
     | vload k e =>
       rw [evalRv] at h
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
-      exact kr_of (t := .int k) rfl (volatileLoad_kind (act_ok h))
+      exact kr_of (by cases k <;> rfl) (volatileRead_kind (act_ok h))
     | vstore k l r =>
       rw [evalRv] at h
       simp only [okE, Bool.and_eq_true] at hok
       obtain ⟨v1, m2, -, h⟩ := bindM_ok h
       obtain ⟨c, m3, h1, h⟩ := bindM_ok h
-      exact kr_of (t := .int k) rfl (volatileStore_kind (act_ok h))
+      exact kr_of (by cases k <;> rfl) (volatileWrite_kind (act_ok h))
     | comma a b =>
       rw [evalRv] at h
       simp only [okE, Bool.and_eq_true] at hok

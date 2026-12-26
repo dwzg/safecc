@@ -36,11 +36,12 @@ mutual
 /-- `tyOk` of every type in an expression whose size its evaluation
 needs. -/
 def exprOk (ld : Bool) : Expr → Bool
-  | .deref e | .member e _ _ _ | .addrOf e | .decay e | .unop _ _ e | .lnot e | .vload _ e => exprOk ld e
-  | .load t e | .cast _ t e => tyOk ld t && exprOk ld e
+  | .deref e | .member e _ _ _ | .addrOf e | .decay e | .unop _ _ e | .lnot e => exprOk ld e
+  | .load t e | .cast _ t e | .vload t e => tyOk ld t && exprOk ld e
   | .binop _ _ a b | .cmp _ _ a b | .ptrCmp _ a b | .logAnd a b | .logOr a b | .comma a b
-  | .assignOp _ _ _ _ a b | .vstore _ a b => exprOk ld a && exprOk ld b
-  | .ptrAdd t a b | .ptrDiff t a b | .assign t a b | .ptrAssignAdd t _ a b =>
+  | .assignOp _ _ _ _ a b => exprOk ld a && exprOk ld b
+  | .ptrAdd t a b | .ptrDiff t a b | .assign t a b | .ptrAssignAdd t _ a b
+  | .vstore t a b =>
     tyOk ld t && exprOk ld a && exprOk ld b
   | .cond c a b => exprOk ld c && exprOk ld a && exprOk ld b
   | .call _ f args => exprOk ld f && exprsOk ld args

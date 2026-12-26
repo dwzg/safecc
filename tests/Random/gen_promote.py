@@ -9,6 +9,13 @@ assignments are bit-fields of all declared types, of 1 to 32 bits, and the
 programs look at signs, values and sizes. Wider ones are left out, as gcc and
 clang give them different types, and so is x.f++, which clang does not promote.
 
+The last part of a program is about volatile bit-fields (6.7.3p7) and the members
+beside them: assignments whose right operands store to a neighbour, which often
+lies in the same byte, by a call, an assignment or an increment. All members are
+looked at after each. Until 2026-12-26 safecc read the bytes that a volatile
+bit-field shares before it evaluated the right operand, and lost what that stored
+there; no generator made such a program.
+
 The generator knows the type and a range of the values of each expression and
 takes another operator where a signed one could overflow, so no program has
 undefined behaviour. With the rule safecc had until 2026-12-25, by which a
@@ -131,12 +138,46 @@ class Gen:
         d = self.binary("-", e, ("5", "int", 5, 5))
         return f"mix({d[0]} < 0);" if d else f"mix({e[0]} < 5u);"
 
-    def program(self):
+    def volatiles(self, seed):
+        """The declarations and the statements for volatile bit-fields, from random
+        numbers of their own."""
+        r = random.Random(f"volatile {seed}")
+        n = r.randint(3, 7)
+        fs = []
+        for _ in range(n):
+            name, bits, signed = r.choice(DECLS)
+            top = min(bits, 32)
+            fs.append((name, 1 if bits == 1 else min(top, r.choice([1, 2, 3, 5, 7, 9, 12, top])), signed, r.random() < 0.5))
+        whole = r.random() < 0.3
+        members = " ".join(f"{'volatile ' if v and not whole else ''}{d} f{i} : {w};" for i, (d, w, _, v) in enumerate(fs))
+        const = lambda: str(r.choice([0, 1, 2, 5, 21, 85, 341, 5461, 1431655765]))
+        # a function for each member, which stores in it
+        out = [f"struct v {{ {members} }};", f"static {'volatile ' if whole else ''}struct v y;"]
+        out += [f"static int s{j}(int c) {{ y.f{j} = c; return c >> 1; }}" for j in range(n)]
+        stmts = []
+        for _ in range(14):
+            i, j = r.sample(range(n), 2)
+            _, w, signed, _ = fs[i]
+            op = r.choice(["=", "=", "=", "|=", "^=", "&=", "+=" if w < 31 else "="])
+            e = r.choice([f"s{j}({const()})", f"(s{j}({const()}), {const()})", f"(y.f{j} = {const()}, {const()})",
+                          f"(y.f{j} = {const()})", f"(k = s{j}({const()})) + 1", f"s{j}({const()}) + 0.5"])
+            if op[0] in "|^&" and e.endswith("0.5"):
+                op = "="
+            if "0.5" in e and (w < 32 or signed or op != "="):
+                e = f"(s{j}(5), 6.5)"        # in the range of the type (6.3.1.4p1)
+                op = "=" if w > 3 else "|="
+                e = e if w > 3 else f"s{j}(5)"
+            lhs = r.choice([f"y.f{i}", f"y.f{i}", f"q->f{i}", f"(k++, q)->f{i}" if "k" not in e else f"q->f{i}"])
+            stmts.append(f"  {lhs} {op} {e}; " + " ".join(f"mix(y.f{k});" for k in range(n)))
+        return out, [f"  {'volatile ' if whole else ''}struct v *q = &y; k = 0;"] + stmts + ["  mix(k);"]
+
+    def program(self, seed):
         r = self.r
+        decls, stmts = self.volatiles(seed)
         members = " ".join(f"{d} f{i} : {w};" for i, (d, w, _) in enumerate(self.fields))
         out = ["static unsigned h;",
                "static void mix(unsigned long long v) { h = h * 31u + (unsigned)v; h = h * 31u + (unsigned)(v >> 32); }",
-               f"struct s {{ {members} }};", "int main(void)", "{", "  struct s x = { 0 }, *p = &x;", "  int k = 0;",
+               f"struct s {{ {members} }};", *decls, "int main(void)", "{", "  struct s x = { 0 }, *p = &x;", "  int k = 0;",
                "  for (int t = 0; t < 4; t++) {", "    k = t & 1;"]
         for i in range(8):
             out.append(f"    x.f{i} = {r.randrange(1 << 31)} >> {r.randint(0, 30)};")
@@ -153,7 +194,7 @@ class Gen:
             if self.binary("+", (f"x.f{j}", *self.value(j)), ("1", "int", 1, 1)):
                 out.append(f"    mix(++x.f{j} > 3); " + self.sign((f"(--x.f{j})", *self.value(j)))
                            if self.binary("-", (f"x.f{j}", *self.value(j)), ("1", "int", 1, 1)) else f"    mix(++x.f{j} > 3);")
-        out += ["  }", "  return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 255u);", "}", ""]
+        out += ["  }", *stmts, "  return (int)((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 255u);", "}", ""]
         return "\n".join(out)
 
 
@@ -162,7 +203,7 @@ def main():
     os.makedirs(where, exist_ok=True)
     for seed in range(first, last):
         with open(os.path.join(where, f"r{seed:04d}.c"), "w", encoding="utf-8") as f:
-            f.write(Gen(seed).program())
+            f.write(Gen(seed).program(seed))
 
 
 if __name__ == "__main__":

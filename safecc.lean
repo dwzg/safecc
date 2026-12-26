@@ -291,6 +291,8 @@ import safecc.Safe.Move
 import safecc.Safe.Still
 import safecc.Safe.Entry
 import safecc.Safe.Call
+import safecc.Safe.SoundLv
+import safecc.Safe.Static
 import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm

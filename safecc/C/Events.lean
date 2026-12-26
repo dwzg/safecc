@@ -504,6 +504,17 @@ theorem grows_volatileLoad (k : IntKind) (p : Pointer) : Grows (volatileLoad ctx
   unfold volatileLoad; grows
 theorem grows_volatileStore (k : IntKind) (p : Pointer) (v : Value) :
     Grows (volatileStore ctx k p v) := by unfold volatileStore; grows
+theorem grows_volatileRead (t : CType) (p : Pointer) : Grows (volatileRead ctx t p) := by
+  unfold volatileRead; split
+  · exact grows_volatileLoad _ _ _
+  · unfold volatilePtrLoad; grows
+  · unfold stuck; grows
+theorem grows_volatileWrite (t : CType) (p : Pointer) (v : Value) :
+    Grows (volatileWrite ctx t p v) := by
+  unfold volatileWrite; split
+  · exact grows_volatileStore _ _ _ _
+  · unfold volatilePtrStore; grows
+  · unfold stuck; grows
 theorem asIntOf_self (k : IntKind) (x : Int) : asIntOf k (.int k x) = pure x := by
   simp [asIntOf]
 

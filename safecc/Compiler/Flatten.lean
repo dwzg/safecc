@@ -83,9 +83,9 @@ def trRv (d : Temp) : Expr → Code
   | .ptrAssignAdd elem post lhs n =>
     .seq (trLv d lhs) (.seq (trRv (d + 2) n)
       (.seq (.instr (.loadPtr (d + 1) elem d)) (.instr (.ptrAssignAdd d elem post d (d + 1) (d + 2)))))
-  | .vload k e => .seq (trLv d e) (.instr (.vload d k d))
-  | .vstore k lhs rhs =>
-    .seq (trLv d lhs) (.seq (trRv (d + 1) rhs) (.instr (.vstore d k d (d + 1))))
+  | .vload t e => .seq (trLv d e) (.instr (.vload d t d))
+  | .vstore t lhs rhs =>
+    .seq (trLv d lhs) (.seq (trRv (d + 1) rhs) (.instr (.vstore d t d (d + 1))))
   | .comma e1 e2 => .seq (trRv d e1) (trRv d e2)
   | .call fty f args =>
     -- a function that is named needs no temporary for its address

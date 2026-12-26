@@ -417,18 +417,20 @@ undefined, as a division by zero or an overflow, has no value: it is
 not a constant expression (§6.6p4). A cast may name an integer type by the
 typedef names `td` (§6.7.8p3). `sz` gives the values of other
 `sizeof` and `_Alignof` expressions (§6.6p6), and of the casts that are
-no casts of integers, as `offsetof` expands to (§7.19p3). The two operands of `&&`, `||` and
+no casts of integers, as `offsetof` expands to (§7.19p3), and `gen` those of the
+generic selections (§6.5.1.1). The two operands of `&&`, `||` and
 the three of `?:` must have values. -/
-def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option Nat) : Ast.Expr → Option (IntKind × Int)
+def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option Nat)
+    (gen : Ast.Expr → Option (IntKind × Int)) : Ast.Expr → Option (IntKind × Int)
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (k, v) else none
   | .ident x =>
     if reserved x then none
     else match enumOf (σ.ids x) with
       | some v => if dm.inRange .int v then some (.int, v) else none
       | none => none
-  | .paren e => iceValS td sz e
+  | .paren e => iceValS td sz gen e
   | .unary op e =>
-    match iceValS td sz e with
+    match iceValS td sz gen e with
     | some (k, x) =>
       let k' := dm.promote k
       if op = "+" then some (k', dm.convert k' x)
@@ -438,7 +440,7 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
       else none
     | none => none
   | .cast tn e =>
-    match ltyName σ.stags td tn, iceValS td sz e, fltImm dm e with
+    match ltyName σ.stags td tn, iceValS td sz gen e, fltImm dm e with
     | some (.int k), some (_, x), _ => some (k, dm.convert k x)
     -- a floating constant that is the operand of a cast (§6.3.1.4p1)
     | some (.int k), none, some c =>
@@ -447,7 +449,7 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
       | _ => none
     | _, _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
   | .binary op a b =>
-    match iceValS td sz a, iceValS td sz b with
+    match iceValS td sz gen a, iceValS td sz gen b with
     | some (ka, x), some (kb, y) =>
       match op with
       | .land => some (.int, bit (x != 0 && y != 0))
@@ -464,13 +466,13 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
         | none, none => none
     | _, _ => none
   | .cond c a b =>
-    match iceValS td sz c, iceValS td sz a, iceValS td sz b with
+    match iceValS td sz gen c, iceValS td sz gen a, iceValS td sz gen b with
     | some (_, x), some (ka, y), some (kb, z) =>
       let k := dm.commonKind ka kb
       some (k, dm.convert k (if x != 0 then y else z))
     | _, _, _ => none
   | .sizeofE e =>
-    match iceValS td sz e with
+    match iceValS td sz gen e with
     | some (k, _) => (szVal dm [] false (.int k)).map fun n : Nat => (szKind dm, (n : Int))
     | none => (sz (.sizeofE e)).map fun n : Nat => (szKind dm, (n : Int))
   | .sizeofT tn =>
@@ -481,26 +483,27 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
     match ltyName (fun _ => none) (fun _ => none) tn with
     | some t => (szVal dm [] true t).map fun n : Nat => (szKind dm, (n : Int))
     | none => (sz (.alignofT tn)).map fun n : Nat => (szKind dm, (n : Int))
+  | .generic c as => gen (.generic c as)
   | _ => none
 
 /-- The integer constant expressions whose `sizeof` and `_Alignof` are of
 types without tags and typedef names (`iceValS`, §6.6p6): the null pointer
 constants (§6.3.2.3p3), `case` labels (§6.8.4.2p3) and array designators
 (§6.7.9p6) of the fragment. -/
-abbrev iceVal : Ast.Expr → Option (IntKind × Int) := iceValS dm σ (fun _ => none) fun _ => none
+abbrev iceVal : Ast.Expr → Option (IntKind × Int) := iceValS dm σ (fun _ => none) (fun _ => none) fun _ => none
 
 /-- The integer constant expressions do not depend on the objects in
 scope, only on the enumeration constants and the tags. -/
 theorem iceValS_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
     (hst : σ'.stags = σ.stags) (td : String → Option (CType × Qual))
-    (sz : Ast.Expr → Option Nat) (e : Ast.Expr) :
-    iceValS dm σ' td sz e = iceValS dm σ td sz e := by
-  induction e using iceValS.induct (dm := dm) (σ := σ) (td := td) (sz := sz) <;>
+    (sz : Ast.Expr → Option Nat) (gen : Ast.Expr → Option (IntKind × Int)) (e : Ast.Expr) :
+    iceValS dm σ' td sz gen e = iceValS dm σ td sz gen e := by
+  induction e using iceValS.induct (dm := dm) (σ := σ) (td := td) (sz := sz) (gen := gen) <;>
     rw [iceValS, iceValS] <;> simp_all
 
 theorem iceVal_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
     (hst : σ'.stags = σ.stags) (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e :=
-  iceValS_congr dm σ hid hst _ _ e
+  iceValS_congr dm σ hid hst _ _ _ e
 
 /-- Specifiers that give an integer type give it whatever the tags in
 scope (§6.7.2p2): only a structure or union specifier needs them. -/
@@ -647,10 +650,10 @@ theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String))
 scope, nor on the tags, only on the enumeration constants (§6.6p6): a
 cast in one is to an integer type (`ltyName_int`). -/
 theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Qual))
-    (sz : Ast.Expr → Option Nat) (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x)) :
-    ∀ (e : Ast.Expr), iceValS dm σ' td sz e = iceValS dm σ td sz e
+    (sz : Ast.Expr → Option Nat) (gen : Ast.Expr → Option (IntKind × Int)) (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x)) :
+    ∀ (e : Ast.Expr), iceValS dm σ' td sz gen e = iceValS dm σ td sz gen e
   | .cast tn e => by
-    rw [iceValS, iceValS, iceValS_congrE td sz hid e]
+    rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
     rcases h : ltyName σ.stags td tn with _ | t
     · rcases h' : ltyName σ'.stags td tn with _ | t'
       · rfl
@@ -665,19 +668,19 @@ theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Qual))
           rw [ltyName_int h'] at h; cases h
   | .const t => by cases t <;> simp only [iceValS]
   | .ident x => by rw [iceValS, iceValS, hid]
-  | .paren e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
-  | .unary op e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
-  | .binary op a b => by rw [iceValS, iceValS, iceValS_congrE td sz hid a, iceValS_congrE td sz hid b]
+  | .paren e => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
+  | .unary op e => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
+  | .binary op a b => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid a, iceValS_congrE td sz gen hid b]
   | .cond c a b => by
-    rw [iceValS, iceValS, iceValS_congrE td sz hid c, iceValS_congrE td sz hid a, iceValS_congrE td sz hid b]
-  | .sizeofE e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
+    rw [iceValS, iceValS, iceValS_congrE td sz gen hid c, iceValS_congrE td sz gen hid a, iceValS_congrE td sz gen hid b]
+  | .sizeofE e => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
   | .sizeofT _ | .alignofT _ => by simp only [iceValS]
   | .string _ | .generic .. | .index .. | .call .. | .member .. | .postfix ..
   | .trailing .. | .compound .. | .prefix .. | .assign .. | .comma .. => by
     simp only [iceValS]
 
 theorem iceVal_congrE {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
-    (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e := iceValS_congrE dm σ _ _ hid e
+    (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e := iceValS_congrE dm σ _ _ _ hid e
 
 /-- Whether an expression is a null pointer constant (§6.3.2.3p3): an
 integer constant expression with the value 0 (`iceVal`, §6.6p6). -/
@@ -955,13 +958,17 @@ def scratchPtr : Option Pointer :=
   | some (.obj (.int .ullong) ⟨false, false⟩ p) => some p
   | _ => none
 
-/-- The implementation's object for the address of an lvalue that an assignment
-must not evaluate twice (`Ast.placeDecls`), if it is in scope. No program can write its name
-(§6.4.2.1), so none designates it. -/
-def placePtr : Option Pointer :=
-  match σ.ids Elab.placeName with
+/-- The implementation's object of the name `x` for the address of an lvalue, a
+pointer to `void`, if it is in scope. No program can write its name (§6.4.2.1), so
+none designates it. -/
+def placeAt (x : String) : Option Pointer :=
+  match σ.ids x with
   | some (.obj (.pointer ⟨false, false, false⟩ .void) ⟨false, false⟩ p) => some p
   | _ => none
+
+/-- The implementation's object for the address of an lvalue that an assignment
+must not evaluate twice (`Ast.placeDecls`), if it is in scope. -/
+def placePtr : Option Pointer := placeAt σ Elab.placeName
 
 /-- The implementation's object for a value of type `long double`
 (`Ast.wideDecls`), if it is in scope. No program can write its name
@@ -1719,8 +1726,8 @@ writes). The implementation keeps the converted value in its own object
 at `ps` (`Elab.scratchVar`), an `unsigned long long`, while it stores the
 bits, and reads it from there, as it reads each object it stores (the
 value of an assignment): the object holds it after the assignment, and
-the program cannot designate it, so an access to it through the lvalue
-is undefined, and so is one that `r1` makes to find the structure. The
+the program cannot designate it, so no access to it is through the lvalue
+or one that `r1` makes to find the structure (`Err.clobbered`). The
 implementation evaluates `r1` once for each byte it stores, so the bit-field
 may not be in the bytes that `r1` reads; an lvalue that reads objects is
 evaluated once, and the object that keeps its address is all that `r1` reads
@@ -1732,8 +1739,8 @@ def qbfStore (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem ×
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
   let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
   if fl.clash fr || hits [sp] (fl.pend ++ fr.pend) then throw .unseq
-  if q.prov = ps.prov then throw (.ub .invalidDeref)
-  if hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then throw (.ub .invalidDeref)
+  if q.prov = ps.prov then throw .clobbered
+  if hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then throw .clobbered
   let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
   let x := dm.convert b.kind (← lift (readInt dm m3 .ullong ps))
   let U := bfBits b.width x * 2 ^ (b.bit % 8)
@@ -1752,12 +1759,14 @@ def qbfStoreR (b : BitF) (ps : Pointer) (r1 r2 : Mem → Except Err (SV × Mem �
 
 /-- The value of the right operand of an assignment, of kind `kr`, that
 the implementation keeps in its object at `ps` (`Elab.assignOpEV`), with
-the accesses `fr` of its evaluation: converted to `unsigned long long`
-and back (§6.3.1.3). -/
-def qstashed (ps : Pointer) (kr : IntKind) (fr : BFoot) (m : Mem) :
+the accesses `fr` of its evaluation: `y`, converted to `unsigned long long`
+and back (§6.3.1.3). The implementation reads it from the object. The check that
+the object still holds it never fails, as no program designates the object. -/
+def qstashed (ps : Pointer) (kr : IntKind) (y : SV) (fr : BFoot) (m : Mem) :
     Except Err (SV × Mem × BFoot) := do
   let z ← lift (readInt dm m .ullong ps)
-  pure (.int (dm.convert kr z), m, fr)
+  if z = dm.convert .ullong y.toInt then pure (.int (dm.convert kr (dm.convert .ullong y.toInt)), m, fr)
+  else throw .clobbered
 
 /-- A compound assignment `E op= y` to the bit-field `b` of the structure
 that `r1` gives (§6.5.16.2p3), with `y` evaluated first by `R2`, of kind
@@ -1771,7 +1780,7 @@ def qbfUpdR (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
   fun m => do
   let (y, m1, fr) ← R2 m
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
-  qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr fr)) m2
+  qbfStore dm b ps r1 (qbfUpd dm aop (bfKind dm b.kind b.width) kr R1 (qstashed dm ps kr y fr)) m2
 
 /-- `E++` (`aop` the addition) or `E--` (the subtraction) on the
 bit-field `b` of the structure that `r1` gives, whose value `R` reads
@@ -1783,9 +1792,8 @@ and stored as by simple assignment (§6.3.1.3, §6.5.16.1p2, `qbfStore`),
 a side effect of the expression. The implementation keeps the value read
 in its own object at `ps`, an `unsigned long long`, computes the new
 value from it for each byte it stores, and reads the value of the
-expression from it (`Elab.bitAssign`): an access to that object through
-the lvalue, or to it or the bit-field by `r1`, is undefined, as for
-`qbfStore`. -/
+expression from it (`Elab.bitAssign`): no access to that object is through
+the lvalue, and none to it or the bit-field by `r1`, as for `qbfStore`. -/
 def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
     (r1 R : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
   fun m => do
@@ -1794,7 +1802,7 @@ def qbfPost (b : BitF) (ps : Pointer) (aop : DataModel.ArithOp)
   let q : Pointer := { p.toPtr with addr := (p.toPtr.addr + b.off) % 2 ^ (8 * dm.sizeofPointer) }
   let sp : Span := (⟨q.prov, q.addr + b.bit / 8⟩, bfCount b.bit b.width)
   if q.prov = ps.prov || hits [sp] fl.rd || fl.rd.any (fun s => s.1.prov == ps.prov) then
-    throw (.ub .invalidDeref)
+    throw .clobbered
   let rk := bfKind dm b.kind b.width
   let ck := dm.commonKind rk .int
   let m3 ← lift (writeInt dm m2 .ullong ps (dm.convert .ullong x.toInt))
@@ -1824,7 +1832,7 @@ there. The check that the object holds `q` never fails, as no program
 designates the object. -/
 def placed (pp q : Pointer) (m : Mem) : Except Err (SV × Mem × BFoot) := do
   let p ← lift (readPtr dm m pp)
-  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw (.ub .invalidDeref)
+  if p = q then pure (.ptr q, m, ⟨[(pp, dm.sizeofPointer)], [], []⟩) else throw .clobbered
 
 /-- An assignment to the bit-field `b` of the structure that `r1` gives, once
 its right operand is evaluated, with the accesses `fr`. The structure is
@@ -1856,7 +1864,7 @@ def qbfStoreP (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Me
     Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let (v, m1, fr) ← r2 m
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt)))
-  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})) m2
+  qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind (.int (dm.convert b.kind v.toInt)) {})) m2
 
 /-- A compound assignment `E op= y` to the bit-field `b` of the structure that
 `r1` gives (§6.5.16.2p3) through the implementation's object at `pp`
@@ -1867,7 +1875,7 @@ def qbfUpdP (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind
   let (y, m1, fr) ← R2 m
   let m2 ← lift (writeInt dm m1 .ullong ps (dm.convert .ullong y.toInt))
   qbfPlaced dm b pp r1 fr (fun r => qbfStore dm { b with off := 0 } ps r
-    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))) m2
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr y fr))) m2
 
 /-- As `qbfPlaced`, where the structure is determined before the right operand is
 evaluated, by `R2` (`LvWay.before`): so what `r1` calls runs before its value is
@@ -1892,14 +1900,14 @@ def qbfPlacedL (b : BitF) (pp : Pointer) (keep : Mem → SV → Except UB Mem)
 /-- `qbfStoreP` with the structure determined first (`qbfPlacedL`). -/
 def qbfStoreL (b : BitF) (ps pp : Pointer) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) :
     Mem → Except Err (SV × Mem × BFoot) :=
-  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt))) r1 r2 fun _ _ r =>
-    qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind {})
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong (dm.convert b.kind v.toInt))) r1 r2 fun v _ r =>
+    qbfStore dm { b with off := 0 } ps r (qstashed dm ps b.kind (.int (dm.convert b.kind v.toInt)) {})
 
 /-- `qbfUpdP` with the structure determined first (`qbfPlacedL`). -/
 def qbfUpdL (b : BitF) (ps pp : Pointer) (aop : DataModel.ArithOp) (kr : IntKind)
     (r1 R2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
-  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong v.toInt)) r1 R2 fun _ fr r => qbfStore dm { b with off := 0 } ps r
-    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr fr))
+  qbfPlacedL dm b pp (fun m v => writeInt dm m .ullong ps (dm.convert .ullong v.toInt)) r1 R2 fun y fr r => qbfStore dm { b with off := 0 } ps r
+    (qbfUpd dm aop (bfKind dm b.kind b.width) kr (qbfGet dm { b with off := 0 } r) (qstashed dm ps kr y fr))
 
 /-- The value of the bit-field `b` of the structure that `r1` gives, an expression
 with side effects (§6.3.2.1p2): it is evaluated once, and the implementation keeps

@@ -660,7 +660,11 @@ theorem selInstr_plain (X : Nat) (dm : safecc.C.DataModel) (tenv : safecc.C.Type
   | assignOp d lk op ck post a o b =>
     simp only [Select.selInstr, List.all_append, List.all_cons, wrap_plain]
     split <;> simp [wrap_plain, Agg.plainOp, Agg.isComposite]
-  | vstore d k a b => simp only [Select.selInstr, List.all_cons, wrap_plain, Bool.and_true]; rfl
+  | vstore d t a b =>
+    simp only [Select.selInstr]
+    split
+    · simp only [List.all_cons, wrap_plain, Bool.and_true]; rfl
+    · rfl
   | norm d t a =>
     simp only [Select.selInstr]
     split

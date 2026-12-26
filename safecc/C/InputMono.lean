@@ -100,18 +100,30 @@ theorem adds_volatileLoad (ctx : Ctx Stmt) (k : IntKind) (p : Pointer) : Adds (v
     | split
     | intro)
 
-theorem quiet_vload {ctx : Ctx Stmt} {c' : M Value} {k : IntKind} {p : Pointer} :
-    Quiet (act (volatileLoad ctx k p)) c' := by
+/-- So is one of a pointer. -/
+theorem adds_volatileRead (ctx : Ctx Stmt) (t : CType) (p : Pointer) : Adds (volatileRead ctx t p) := by
+  unfold volatileRead
+  split
+  · exact adds_volatileLoad _ _ _
+  · unfold volatilePtrLoad
+    refine adds_right (grows_sizeAlignOf _ _) fun _ => ?_
+    refine adds_right (grows_loadVal _ _ _) fun _ => ?_
+    refine adds_right (grows_asPtr _) fun _ => ?_
+    exact adds_left (adds_emit _) fun _ => grows_pure _
+  · exact adds_throw _
+
+theorem quiet_vload {ctx : Ctx Stmt} {c' : M Value} {t : CType} {p : Pointer} :
+    Quiet (act (volatileRead ctx t p)) c' := by
   intro m a m' hx
-  refine ⟨((quiet_act (grows_volatileLoad ctx k p)) m a m' hx).1, fun he => ?_⟩
+  refine ⟨((quiet_act (grows_volatileRead ctx t p)) m a m' hx).1, fun he => ?_⟩
   exfalso
   unfold act at hx
-  cases hv : volatileLoad ctx k p m with
+  cases hv : volatileRead ctx t p m with
   | error e => rw [hv] at hx; cases hx
   | ok r =>
     rw [hv] at hx
     cases hx
-    have := (adds_volatileLoad ctx k p).lt _ _ _ hv
+    have := (adds_volatileRead ctx t p).lt _ _ _ hv
     rw [he] at this
     exact absurd this (Nat.lt_irrefl _)
 
@@ -159,8 +171,8 @@ theorem quiet_assignOpVal {x0 x1 x2 x3 x4 x5 x6} : Quiet (act (assignOpVal ctx x
   quiet_act (grows_assignOpVal ctx x0 x1 x2 x3 x4 x5 x6)
 theorem quiet_ptrAssignAddVal {x0 x1 x2 x3 x4} : Quiet (act (ptrAssignAddVal ctx x0 x1 x2 x3 x4)) (act (ptrAssignAddVal (ctx.withInput I) x0 x1 x2 x3 x4)) :=
   quiet_act (grows_ptrAssignAddVal ctx x0 x1 x2 x3 x4)
-theorem quiet_volatileStore {x0 x1 x2} : Quiet (act (volatileStore ctx x0 x1 x2)) (act (volatileStore (ctx.withInput I) x0 x1 x2)) :=
-  quiet_act (grows_volatileStore ctx x0 x1 x2)
+theorem quiet_volatileWrite {x0 x1 x2} : Quiet (act (volatileWrite ctx x0 x1 x2)) (act (volatileWrite (ctx.withInput I) x0 x1 x2)) :=
+  quiet_act (grows_volatileWrite ctx x0 x1 x2)
 theorem quiet_enterFun {x0 x1 x2} : Quiet (act (enterFun ctx x0 x1 x2)) (act (enterFun (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_enterFun ctx x0 x1 x2)
 theorem quiet_leaveFun {x0 x1 x2} : Quiet (act (leaveFun ctx x0 x1 x2)) (act (leaveFun (ctx.withInput I) x0 x1 x2)) :=
@@ -203,7 +215,7 @@ macro "quiet" : tactic => `(tactic| repeat' (first
     | exact quiet_loadPtr
     | exact quiet_assignOpVal
     | exact quiet_ptrAssignAddVal
-    | exact quiet_volatileStore
+    | exact quiet_volatileWrite
     | exact quiet_enterFun
     | exact quiet_leaveFun
     | exact quiet_allocObjects

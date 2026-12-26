@@ -268,6 +268,24 @@ theorem gives_volatileStore (hs : Sane ctx.dm) {k : IntKind} {p : Pointer} {v : 
     · exact .then fun _ => .pure (h _)
   · exact .then fun _ => .then fun _ => .pure (h _)
 
+theorem gives_volatileRead (hs : Sane ctx.dm) {t : CType} {p : Pointer} :
+    Gives (InKind ctx.dm) (volatileRead ctx t p) := by
+  unfold volatileRead
+  split
+  · exact gives_volatileLoad hs
+  · unfold volatilePtrLoad
+    exact .then fun _ => .then fun _ => .then fun _ => .then fun _ => .pure trivial
+  · exact .throw _
+
+theorem gives_volatileWrite (hs : Sane ctx.dm) {t : CType} {p : Pointer} {v : Value} :
+    Gives (InKind ctx.dm) (volatileWrite ctx t p v) := by
+  unfold volatileWrite
+  split
+  · exact gives_volatileStore hs
+  · unfold volatilePtrStore
+    exact .then fun _ => .then fun _ => .then fun _ => .then fun _ => .pure trivial
+  · exact .throw _
+
 theorem gives_leaveFun (hs : Sane ctx.dm) {f : Fun B} {ids : List AllocId} {o : Outcome} (h : OutInKind ctx.dm o) :
     Gives (InKind ctx.dm) (leaveFun ctx f ids o) := by
   unfold leaveFun
@@ -361,8 +379,8 @@ macro "post" : tactic => `(tactic| repeat' (first
   | with_reducible exact .act (grows_assignVal _ _ _ _) (gives_assignVal hs)
   | with_reducible exact .act (grows_assignOpVal _ _ _ _ _ _ _ _) (gives_assignOpVal hs (by assumption))
   | with_reducible exact .act (grows_ptrAssignAddVal _ _ _ _ _ _) gives_ptrAssignAddVal
-  | with_reducible exact .act (grows_volatileLoad _ _ _) (gives_volatileLoad hs)
-  | with_reducible exact .act (grows_volatileStore _ _ _ _) (gives_volatileStore hs)
+  | with_reducible exact .act (grows_volatileRead _ _ _) (gives_volatileRead hs)
+  | with_reducible exact .act (grows_volatileWrite _ _ _ _) (gives_volatileWrite hs)
   | with_reducible exact .act (grows_leaveFun _ _ _ _) (gives_leaveFun hs (by assumption))
   | with_reducible exact .act (grows_lookupVar _ _ _) .any
   | with_reducible exact .act (grows_memberPtr _ _ _ _ _) .any
@@ -591,7 +609,7 @@ theorem kindOf_val (hm : MainInt ctx) : ∀ (n : Nat) (env : C.Env) (e : Expr) (
       · exact ho
       · exact kind_int
     · cases h; rw [evalRv]; refine .then fun _ => .act ?_
-      unfold volatileLoad
+      unfold volatileRead volatileLoad
       refine .then fun r => ?_
       dsimp only
       split

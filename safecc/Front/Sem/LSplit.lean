@@ -646,7 +646,7 @@ theorem lunit_single {dm : DataModel} {frame : String → Nat} {ptrs : String �
   · have hs : tu.all extSingle = false := by simpa using hs
     have hx : (Ast.funcUnit (Ast.fwdUnit [] tu)).all extSingle = false := by rw [funcUnit_single, fwdUnit_single, hs]
     rw [threadUnit_multi hs, hoistUnit_multi hs, storeUnit_multi hs, packUnit_multi hx, protoUnit_multi hx, statUnit_multi hx] at h1
-    simp only [Ast.nameUnit, hx, Bool.false_eq_true, ↓reduceIte] at h1
+    simp only [Ast.nameUnit, keepUnit_single, hx, Bool.false_eq_true, ↓reduceIte] at h1
     exact h1.2.2.2.elim
 
 /-- A translation unit of the fragment is its own `Ast.splitUnit`. -/

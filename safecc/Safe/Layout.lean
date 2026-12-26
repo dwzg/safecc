@@ -30,9 +30,12 @@ variable (dm : DataModel) (tenv : TypeEnv)
 /-- An integer object of kind `k` at offset `o` of an object of the given
 type: the object itself, or one of an element of an array (§6.2.5p20), or
 one of a member of a structure (§6.7.2.1p15) or of a union (§6.7.2.1p16).
-The members of a union overlap, so its integer objects may too. -/
+The members of a union overlap, so its integer objects may too. An object of
+pointer type that is an element or a member counts as one of an integer type of its size, whose value
+is the address: what it holds besides is said of `Scalar`. -/
 inductive Leaf : CType → Nat → IntKind → Prop
   | int (k : IntKind) : Leaf (.int k) 0 k
+  | ptr (q : Quals) (U : CType) : dm.sizeOf .ulong = dm.sizeofPointer → Leaf (.pointer q U) 0 .ulong
   | elem {t : CType} {n s a i o : Nat} {k : IntKind} : sizeAlign dm tenv t = some (s, a) → i < n →
       Leaf t o k → Leaf (.array t n) (i * s + o) k
   | mem {ck : CompositeKind} {tag f : String} {mo o : Nat} {tm : CType} {k : IntKind} :
@@ -49,6 +52,16 @@ inductive Sub (T : CType) : Nat → CType → Prop
   | mem {ck : CompositeKind} {tag f : String} {mo o : Nat} {tm : CType} :
       Sub T o (.composite ck tag) → memberOffset? tenv ck tag f = some (mo, tm) → Sub T (o + mo) tm
 
+/-- An object of the scalar type `t` (§6.2.5p21), an integer or a pointer type, at offset `o` of an object
+of the given type: as `Leaf`, with the type it has there. -/
+inductive Scalar : CType → Nat → CType → Prop
+  | int (k : IntKind) : Scalar (.int k) 0 (.int k)
+  | ptr (q : Quals) (U : CType) : Scalar (.pointer q U) 0 (.pointer q U)
+  | elem {t u : CType} {n s a i o : Nat} : sizeAlign dm tenv t = some (s, a) → i < n →
+      Scalar t o u → Scalar (.array t n) (i * s + o) u
+  | mem {ck : CompositeKind} {tag f : String} {mo o : Nat} {tm u : CType} :
+      memberOffset? tenv ck tag f = some (mo, tm) → Scalar tm o u → Scalar (.composite ck tag) (mo + o) u
+
 /-- What the profile asks of the type of an object: an integer type, an
 array of at least one element of such a type, a structure whose members
 have such types, lie inside it one after the other, and are aligned
@@ -56,6 +69,8 @@ have such types, lie inside it one after the other, and are aligned
 overlap as `union` says (§6.7.2.1p16). -/
 inductive Wf : CType → Prop
   | int (k : IntKind) : Wf (.int k)
+  /-- A pointer, as an element or a member (§6.2.5p20). It has the size of an integer type. -/
+  | ptr (q : Quals) (U : CType) : dm.sizeOf .ulong = dm.sizeofPointer → Wf (.pointer q U)
   | arr {t : CType} {n s a : Nat} : Wf t → sizeAlign dm tenv t = some (s, a) → 0 < n →
       s % a = 0 → Wf (.array t n)
   | struct {tag : String} {ci : CompositeInfo} : tenv.find? .struct tag = some ci → 0 < ci.size →
@@ -85,6 +100,7 @@ inductive Wf : CType → Prop
       (∀ f1 f2 mo1 t1 mo2 t2 s1 a1 o2 k2, memberOffset? tenv .union tag f1 = some (mo1, t1) →
         memberOffset? tenv .union tag f2 = some (mo2, t2) → sizeAlign dm tenv t1 = some (s1, a1) →
         Leaf dm tenv t2 o2 k2 → o2 < s1 → ∃ k1, Leaf dm tenv t1 o2 k1 ∧ dm.sizeOf k1 = dm.sizeOf k2) →
+      (∀ f mo tm o q U, memberOffset? tenv .union tag f = some (mo, tm) → ¬Scalar dm tenv tm o (.pointer q U)) →
       Wf (.composite .union tag)
 
 /-- Two integer types one integer object of the profile may be read as:
@@ -150,6 +166,48 @@ theorem Sub.leaf_int {T : CType} {o : Nat} {k : IntKind} (h : Sub dm tenv T o (.
   have := h.leaf (Leaf.int k)
   rwa [Nat.add_zero] at this
 
+/-- A subobject of scalar type is one of the object. -/
+theorem Sub.scalar {T t : CType} {o : Nat} (h : Sub dm tenv T o t) :
+    ∀ {o' : Nat} {u : CType}, Scalar dm tenv t o' u → Scalar dm tenv T (o + o') u := by
+  induction h with
+  | root => intro o' u hl; rw [Nat.zero_add]; exact hl
+  | elem _ hs hi ih =>
+    intro o' u hl
+    rw [Nat.add_assoc]
+    exact ih (.elem hs hi hl)
+  | mem _ hm ih =>
+    intro o' u hl
+    rw [Nat.add_assoc]
+    exact ih (.mem hm hl)
+
+theorem Sub.scalar_int {T : CType} {o : Nat} {k : IntKind} (h : Sub dm tenv T o (.int k)) :
+    Scalar dm tenv T o (.int k) := by
+  have := h.scalar (.int k)
+  rwa [Nat.add_zero] at this
+
+theorem Sub.scalar_ptr {T U : CType} {o : Nat} {q : Quals} (h : Sub dm tenv T o (.pointer q U)) :
+    Scalar dm tenv T o (.pointer q U) := by
+  have := h.scalar (.ptr q U)
+  rwa [Nat.add_zero] at this
+
+/-- The integer type of which an object of scalar type has the size (`Leaf`). -/
+def scalarKind : CType → IntKind
+  | .int k => k
+  | _ => .ulong
+
+/-- An object of scalar type is one of the integer objects that `Leaf` counts. -/
+theorem Scalar.leaf {T u : CType} {o : Nat} (h : Scalar dm tenv T o u) : Wf dm tenv T →
+    Leaf dm tenv T o (scalarKind u) := by
+  induction h with
+  | int k => intro _; exact .int k
+  | ptr q U => intro hw; cases hw with | ptr _ _ h => exact .ptr q U h
+  | elem hs hi _ ih => intro hw; cases hw with | arr hwt _ _ _ => exact .elem hs hi (ih hwt)
+  | mem hm _ ih =>
+    intro hw
+    cases hw with
+    | struct _ _ _ _ hwm _ _ => exact .mem hm (ih (hwm _ _ _ hm))
+    | union _ _ _ _ hwm _ _ _ _ => exact .mem hm (ih (hwm _ _ _ hm))
+
 theorem sizeAlign_comp {ck : CompositeKind} {tag : String} {ci : CompositeInfo}
     (h : tenv.find? ck tag = some ci) :
     sizeAlign dm tenv (.composite ck tag) = some (ci.size, ci.align) := by
@@ -178,6 +236,11 @@ theorem Wf.pos (hpos : ∀ k, 0 < dm.sizeOf k) {T : CType} (h : Wf dm tenv T) :
     intro S A hs
     cases hs
     exact ⟨hpos k, hpos k⟩
+  | ptr q U h =>
+    intro S A hs
+    cases hs
+    rw [← h]
+    exact ⟨hpos _, hpos _⟩
   | arr _ hs hn _ ih =>
     intro S A hS
     rw [sizeAlign_array hs hn] at hS
@@ -189,7 +252,7 @@ theorem Wf.pos (hpos : ∀ k, 0 < dm.sizeOf k) {T : CType} (h : Wf dm tenv T) :
     rw [sizeAlign_struct hf] at hS
     cases hS
     exact ⟨h1, h2⟩
-  | union hf h1 h2 _ _ _ _ _ _ =>
+  | union hf h1 h2 _ _ _ _ _ _ _ =>
     intro S A hS
     rw [sizeAlign_comp hf] at hS
     cases hS
@@ -199,9 +262,10 @@ theorem Wf.pos (hpos : ∀ k, 0 < dm.sizeOf k) {T : CType} (h : Wf dm tenv T) :
 theorem Wf.size {T : CType} (h : Wf dm tenv T) : ∃ S A, sizeAlign dm tenv T = some (S, A) := by
   cases h with
   | int k => exact ⟨_, _, rfl⟩
+  | ptr q U h => exact ⟨_, _, rfl⟩
   | arr _ hs hn _ => exact ⟨_, _, sizeAlign_array hs hn⟩
   | struct hf _ _ _ _ _ _ => exact ⟨_, _, sizeAlign_struct hf⟩
-  | union hf _ _ _ _ _ _ _ => exact ⟨_, _, sizeAlign_comp hf⟩
+  | union hf _ _ _ _ _ _ _ _ => exact ⟨_, _, sizeAlign_comp hf⟩
 
 theorem mod_trans {a b c : Nat} (h1 : a % b = 0) (h2 : b % c = 0) : a % c = 0 :=
   Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h2) (Nat.dvd_of_mod_eq_zero h1))
@@ -228,6 +292,11 @@ theorem Leaf.bounds {T : CType} {o : Nat} {k : IntKind}
     intro _ S A hS
     cases hS
     exact ⟨by omega, Nat.zero_mod _, Nat.mod_self _⟩
+  | ptr q U h =>
+    intro _ S A hS
+    cases hS
+    rw [h]
+    exact ⟨by omega, Nat.zero_mod _, Nat.mod_self _⟩
   | @elem t n s a i o k hs hi _ ih =>
     intro hw S A hS
     cases hw with
@@ -248,7 +317,7 @@ theorem Leaf.bounds {T : CType} {o : Nat} {k : IntKind}
       obtain ⟨s, a, hsm, hmo, hal, hle⟩ := hnum f mo tm hm
       obtain ⟨h1, h2, h3⟩ := ih (hwm f mo tm hm) hsm
       exact ⟨by omega, mod_add (mod_trans hmo h3) h2, mod_trans hal h3⟩
-    | union hf _ _ _ hwm hnum _ _ =>
+    | union hf _ _ _ hwm hnum _ _ _ =>
       rw [sizeAlign_comp hf] at hS
       cases hS
       obtain ⟨rfl, s, a, hsm, hal, hle⟩ := hnum f mo tm hm
@@ -263,6 +332,10 @@ theorem Leaf.apart {T : CType} {o1 : Nat} {k1 : IntKind}
       (o1 = o2 ∧ KSame dm k1 k2) ∨ o1 + dm.sizeOf k1 ≤ o2 ∨ o2 + dm.sizeOf k2 ≤ o1 := by
   induction h1 with
   | int k =>
+    intro _ o2 k2 h2
+    cases h2
+    exact .inl ⟨rfl, KSame.refl _⟩
+  | ptr q U h =>
     intro _ o2 k2 h2
     cases h2
     exact .inl ⟨rfl, KSame.refl _⟩
@@ -291,7 +364,7 @@ theorem Leaf.apart {T : CType} {o1 : Nat} {k1 : IntKind}
   | @mem ck tag f mo o tm k hm hl ih =>
     intro hw o2 k2 h2
     cases hw with
-    | union hf _ _ _ hwm hnum hnb hcomp =>
+    | union hf _ _ _ hwm hnum hnb hcomp _ =>
       cases h2 with
       | @mem _ _ f2 mo2 o2' tm2 _ hm2 hl2 =>
         obtain ⟨e1, s1, a1, hs1, -, -⟩ := hnum f mo tm hm
@@ -323,6 +396,85 @@ theorem Leaf.apart {T : CType} {o1 : Nat} {k1 : IntKind}
         · exact .inr (.inl (by omega))
         · exact .inr (.inr (by omega))
 
+/-- An object of pointer type and another object of scalar type are one, of one type, or they do not
+overlap: no union has a pointer in it. -/
+theorem Scalar.apart {T u1 : CType} {o1 : Nat}
+    (h1 : Scalar dm tenv T o1 u1) : Wf dm tenv T → ∀ {o2 : Nat} {u2 : CType}, Scalar dm tenv T o2 u2 →
+      (∃ q U, u1 = .pointer q U) → (o1 = o2 ∧ u1 = u2) ∨ o1 + dm.sizeOf (scalarKind u1) ≤ o2 ∨
+        o2 + dm.sizeOf (scalarKind u2) ≤ o1 := by
+  induction h1 with
+  | int k => rintro _ o2 k2 _ ⟨q, U, h⟩; cases h
+  | ptr q U =>
+    intro _ o2 k2 h2 _
+    cases h2
+    exact .inl ⟨rfl, rfl⟩
+  | @elem t u n s a i o hs hi hl ih =>
+    intro hw o2 k2 h2 hu
+    cases hw with
+    | arr hwt hs' hn hsa =>
+      cases h2 with
+      | @elem _ _ _ s2 a2 i2 o2' hs2 hi2 hl2 =>
+        rw [hs] at hs2
+        cases hs2
+        have b1 := ((hl.leaf hwt).bounds hwt hs).1
+        have b2 := ((hl2.leaf hwt).bounds hwt hs).1
+        rcases Nat.lt_trichotomy i i2 with hlt | heq | hgt
+        · have := Nat.mul_le_mul_right s (Nat.succ_le_of_lt hlt)
+          rw [Nat.succ_mul] at this
+          exact .inr (.inl (by omega))
+        · subst heq
+          rcases ih hwt hl2 hu with ⟨e1, e2⟩ | h | h
+          · exact .inl ⟨by rw [e1], e2⟩
+          · exact .inr (.inl (by omega))
+          · exact .inr (.inr (by omega))
+        · have := Nat.mul_le_mul_right s (Nat.succ_le_of_lt hgt)
+          rw [Nat.succ_mul] at this
+          exact .inr (.inr (by omega))
+  | @mem ck tag f mo o tm u hm hl ih =>
+    intro hw o2 k2 h2 hu
+    cases hw with
+    | union hf _ _ _ hwm hnum hnb hcomp hnp =>
+      obtain ⟨q, U, rfl⟩ := hu
+      exact absurd hl (hnp f mo tm o q U hm)
+    | struct hf _ _ _ hwm hnum hdis =>
+      cases h2 with
+      | @mem _ _ f2 mo2 o2' tm2 _ hm2 hl2 =>
+        obtain ⟨s1, a1, hs1, -, -, -⟩ := hnum f mo tm hm
+        obtain ⟨s2, a2, hs2, -, -, -⟩ := hnum f2 mo2 tm2 hm2
+        have b1 := ((hl.leaf (hwm f mo tm hm)).bounds (hwm f mo tm hm) hs1).1
+        have b2 := ((hl2.leaf (hwm f2 mo2 tm2 hm2)).bounds (hwm f2 mo2 tm2 hm2) hs2).1
+        rcases hdis f f2 mo tm mo2 tm2 s1 a1 s2 a2 hm hm2 hs1 hs2 with rfl | h | h
+        · rw [hm] at hm2
+          cases hm2
+          rcases ih (hwm f mo tm hm) hl2 hu with ⟨e1, e2⟩ | h | h
+          · exact .inl ⟨by rw [e1], e2⟩
+          · exact .inr (.inl (by omega))
+          · exact .inr (.inr (by omega))
+        · exact .inr (.inl (by omega))
+        · exact .inr (.inr (by omega))
+
+/-- What `Leaf` counts is an object of a scalar type. -/
+theorem Leaf.toScalar {T : CType} {o : Nat} {k : IntKind} (h : Leaf dm tenv T o k) :
+    ∃ u, Scalar dm tenv T o u ∧ scalarKind u = k := by
+  induction h with
+  | int k => exact ⟨_, .int k, rfl⟩
+  | ptr q U _ => exact ⟨_, .ptr q U, rfl⟩
+  | elem hs hi _ ih => obtain ⟨u, h1, h2⟩ := ih; exact ⟨u, .elem hs hi h1, h2⟩
+  | mem hm _ ih => obtain ⟨u, h1, h2⟩ := ih; exact ⟨u, .mem hm h1, h2⟩
+
+/-- Where there is an object of pointer type, a pointer has the size of an `unsigned long`. -/
+theorem Scalar.psize {T U : CType} {o : Nat} {q : Quals} (h : Scalar dm tenv T o (.pointer q U)) (hw : Wf dm tenv T) :
+    dm.sizeOf .ulong = dm.sizeofPointer := by
+  generalize hu : CType.pointer q U = u at h
+  induction h with
+  | int k => cases hu
+  | ptr q U => cases hw with | ptr _ _ h => exact h
+  | elem hs hi _ ih => cases hw with | arr hwt _ _ _ => exact ih hwt hu
+  | mem hm _ ih =>
+    cases hw with
+    | struct _ _ _ _ hwm _ _ => exact ih (hwm _ _ _ hm) hu
+    | union _ _ _ _ hwm _ _ _ _ => exact ih (hwm _ _ _ hm) hu
+
 /-- A subobject lies inside the object and is aligned where the object
 is. -/
 theorem Sub.bounds {T t : CType} {o : Nat} (h : Sub dm tenv T o t) : Wf dm tenv T →
@@ -353,7 +505,7 @@ theorem Sub.bounds {T t : CType} {o : Nat} (h : Sub dm tenv T o t) : Wf dm tenv 
       obtain ⟨s, a, hsm, hmo, hala, hles⟩ := hnum f mo tm hm
       exact ⟨hwm f mo tm hm, s, a, hsm, by omega, mod_add (mod_trans hmod hala) hmo,
         mod_trans hal hala⟩
-    | union hf _ _ _ hwm hnum _ _ =>
+    | union hf _ _ _ hwm hnum _ _ _ =>
       rw [sizeAlign_comp hf] at hs'
       cases hs'
       obtain ⟨rfl, s, a, hsm, hala, hles⟩ := hnum f mo tm hm
@@ -422,7 +574,7 @@ theorem Sub.leaf_cases {T U : CType} {o : Nat} (h : Sub dm tenv T o U) (hw : Wf 
           · exact .inr (.inl (by omega))
       · exact .inr (.inl (by omega))
       · exact .inr (.inr (by omega))
-    | union hf _ _ _ hwm hnum hnb hcomp =>
+    | union hf _ _ _ hwm hnum hnb hcomp _ =>
       obtain ⟨e0, s, a, hsm, -, hle⟩ := hnum f mo tm hm
       subst e0
       have hsS : s = S := congrArg Prod.fst (Option.some.inj (hsm.symm.trans hS))
@@ -469,6 +621,22 @@ def okMembers (ok : CType → Bool) : List Member → List Nat → Nat → Nat �
       | none => false)
   | _, _, _, _, _ => false
 
+/-- Whether an element or a member may have the type as a pointer type (§6.7.2.1p3): a pointer is
+as large as an `unsigned long`. -/
+def ptrOk : CType → Bool
+  | .pointer _ _ => decide (dm.sizeOf .ulong = dm.sizeofPointer)
+  | _ => false
+
+/-- Whether an object of the type has an object of pointer type in it, or is one. -/
+def hasPtr : Nat → CType → Bool
+  | _, .pointer _ _ => true
+  | f + 1, .array t _ => hasPtr f t
+  | f + 1, .composite ck tag =>
+    match tenv.find? ck tag with
+    | some ci => ci.decl.members.any fun m => hasPtr f m.ty
+    | none => false
+  | _, _ => false
+
 /-- The integer object at offset `o` of an object of the type, if one
 starts there. -/
 def leafKind : Nat → CType → Nat → Option IntKind
@@ -501,10 +669,43 @@ def leafKind : Nat → CType → Nat → Option IntKind
     | none => none
   | _, _, _ => none
 
+/-- What the object of pointer type at offset `o` of an object of the type points to, if one
+starts there. -/
+def leafPtr : Nat → CType → Nat → Option (Quals × CType)
+  | _, .pointer q U, o => if o = 0 then some (q, U) else none
+  | f + 1, .array t n, o =>
+    match sizeAlign dm tenv t with
+    | some (s, _) => if o / s < n then leafPtr f t (o % s) else none
+    | none => none
+  | f + 1, .composite .struct tag, o =>
+    match tenv.find? .struct tag with
+    | some ci =>
+      ci.decl.members.findSome? fun m =>
+        match memberOffset? tenv .struct tag m.name with
+        | some (off, tm) =>
+          match sizeAlign dm tenv tm with
+          | some (s, _) => if off ≤ o ∧ o < off + s then leafPtr f tm (o - off) else none
+          | none => none
+        | none => none
+    | none => none
+  | f + 1, .composite .union tag, o =>
+    match tenv.find? .union tag with
+    | some ci =>
+      ci.decl.members.findSome? fun m =>
+        match memberOffset? tenv .union tag m.name with
+        | some (off, tm) =>
+          match sizeAlign dm tenv tm with
+          | some (s, _) => if off ≤ o ∧ o < off + s then leafPtr f tm (o - off) else none
+          | none => none
+        | none => none
+    | none => none
+  | _, _, _ => none
+
 /-- The integer objects of an object of the type: their offsets and
 kinds. -/
 def leaves : Nat → CType → List (Nat × IntKind)
   | _, .int k => [(0, k)]
+  | _, .pointer _ _ => if dm.sizeOf .ulong = dm.sizeofPointer then [(0, .ulong)] else []
   | f + 1, .array t n =>
     match sizeAlign dm tenv t with
     | some (s, _) => (List.range n).flatMap fun i => (leaves f t).map fun p => (i * s + p.1, p.2)
@@ -530,6 +731,7 @@ def leaves : Nat → CType → List (Nat × IntKind)
 /-- The number of integer objects of an object of the type. -/
 def leafCount : Nat → CType → Nat
   | _, .int _ => 1
+  | _, .pointer _ _ => 1
   | f + 1, .array t n => n * leafCount f t
   | f + 1, .composite .struct tag =>
     match tenv.find? .struct tag with
@@ -581,7 +783,7 @@ The number bounds how deep arrays and structures nest. -/
 def okType : Nat → CType → Bool
   | _, .int _ => true
   | f + 1, .array t n =>
-    okType f t &&
+    (okType f t || ptrOk dm t) &&
       (match sizeAlign dm tenv t with
       | some (s, a) => decide (0 < n ∧ s % a = 0)
       | none => false)
@@ -589,13 +791,13 @@ def okType : Nat → CType → Bool
     match tenv.find? .struct tag with
     | some ci =>
       decide (0 < ci.size ∧ 0 < ci.align ∧ ci.size % ci.align = 0) &&
-        okMembers dm tenv (okType f) ci.decl.members ci.offsets 0 ci.size ci.align
+        okMembers dm tenv (fun t => okType f t || ptrOk dm t) ci.decl.members ci.offsets 0 ci.size ci.align
     | none => false
   | f + 1, .composite .union tag =>
     match tenv.find? .union tag with
     | some ci =>
       decide (0 < ci.size ∧ 0 < ci.align ∧ ci.size % ci.align = 0) &&
-        okUnion dm tenv (okType f) (leaves dm tenv f) ci.decl.members ci.offsets ci.size ci.align
+        okUnion dm tenv (fun t => okType f t && !hasPtr tenv f t) (leaves dm tenv f) ci.decl.members ci.offsets ci.size ci.align
     | none => false
   | _, _ => false
 
@@ -777,12 +979,12 @@ theorem okUnion_spec {ok : CType → Bool} {lv : CType → List (Nat × IntKind)
     exact this l2 hl2
 
 /-- An offset at which `leafKind` finds an integer object has one. -/
-theorem leafKind_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
-    leafKind dm tenv f t o = some k → Leaf dm tenv t o k
+theorem leafKind_scalar : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
+    leafKind dm tenv f t o = some k → Scalar dm tenv t o (.int k)
   | _, .int k', o, k, h => by
     simp only [leafKind] at h
     split at h
-    · rename_i ho; cases h; subst ho; exact Leaf.int _
+    · rename_i ho; cases h; subst ho; exact Scalar.int _
     · cases h
   | 0, .array _ _, _, _, h => by simp [leafKind] at h
   | 0, .composite _ _, _, _, h => by
@@ -794,7 +996,7 @@ theorem leafKind_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
     · rename_i s a hs
       split at h
       · rename_i hi
-        have := Leaf.elem hs hi (leafKind_leaf f t (o % s) k h)
+        have := Scalar.elem hs hi (leafKind_scalar f t (o % s) k h)
         rwa [Nat.div_add_mod'] at this
       · cases h
     · cases h
@@ -809,7 +1011,7 @@ theorem leafKind_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
         · rename_i s a hs
           split at hm
           · rename_i hr
-            have := Leaf.mem hmo (leafKind_leaf f tm (o - off) k hm)
+            have := Scalar.mem hmo (leafKind_scalar f tm (o - off) k hm)
             rwa [show off + (o - off) = o by omega] at this
           · cases hm
         · cases hm
@@ -826,7 +1028,7 @@ theorem leafKind_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
         · rename_i s a hs
           split at hm
           · rename_i hr
-            have := Leaf.mem hmo (leafKind_leaf f tm (o - off) k hm)
+            have := Scalar.mem hmo (leafKind_scalar f tm (o - off) k hm)
             rwa [show off + (o - off) = o by omega] at this
           · cases hm
         · cases hm
@@ -836,6 +1038,67 @@ theorem leafKind_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
   | _, .float _, _, _, h => by simp [leafKind] at h
   | _, .pointer _ _, _, _, h => by simp [leafKind] at h
   | _, .function _ _ _, _, _, h => by simp [leafKind] at h
+
+/-- An offset at which `leafPtr` finds an object of pointer type has one. -/
+theorem leafPtr_scalar : ∀ (f : Nat) (t : CType) (o : Nat) (k : Quals × CType),
+    leafPtr dm tenv f t o = some k → Scalar dm tenv t o (.pointer k.1 k.2)
+  | _, .pointer q U, o, k, h => by
+    simp only [leafPtr] at h
+    split at h
+    · rename_i ho; cases h; subst ho; exact Scalar.ptr _ _
+    · cases h
+  | 0, .array _ _, _, _, h => by simp [leafPtr] at h
+  | 0, .composite _ _, _, _, h => by
+    rename_i ck _
+    cases ck <;> simp [leafPtr] at h
+  | f + 1, .array t n, o, k, h => by
+    simp only [leafPtr] at h
+    split at h
+    · rename_i s a hs
+      split at h
+      · rename_i hi
+        have := Scalar.elem hs hi (leafPtr_scalar f t (o % s) k h)
+        rwa [Nat.div_add_mod'] at this
+      · cases h
+    · cases h
+  | f + 1, .composite .struct tag, o, k, h => by
+    simp only [leafPtr] at h
+    split at h
+    · rename_i ci hf
+      obtain ⟨m, -, hm⟩ := List.exists_of_findSome?_eq_some h
+      split at hm
+      · rename_i off tm hmo
+        split at hm
+        · rename_i s a hs
+          split at hm
+          · rename_i hr
+            have := Scalar.mem hmo (leafPtr_scalar f tm (o - off) k hm)
+            rwa [show off + (o - off) = o by omega] at this
+          · cases hm
+        · cases hm
+      · cases hm
+    · cases h
+  | f + 1, .composite .union tag, o, k, h => by
+    simp only [leafPtr] at h
+    split at h
+    · rename_i ci hf
+      obtain ⟨m, -, hm⟩ := List.exists_of_findSome?_eq_some h
+      split at hm
+      · rename_i off tm hmo
+        split at hm
+        · rename_i s a hs
+          split at hm
+          · rename_i hr
+            have := Scalar.mem hmo (leafPtr_scalar f tm (o - off) k hm)
+            rwa [show off + (o - off) = o by omega] at this
+          · cases hm
+        · cases hm
+      · cases hm
+    · cases h
+  | _, .void, _, _, h => by simp [leafPtr] at h
+  | _, .float _, _, _, h => by simp [leafPtr] at h
+  | _, .int _, _, _, h => by simp [leafPtr] at h
+  | _, .function _ _ _, _, _, h => by simp [leafPtr] at h
 
 /-- What `leaves` lists is an integer object of the type. -/
 theorem leaves_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
@@ -884,7 +1147,15 @@ theorem leaves_leaf : ∀ (f : Nat) (t : CType) (o : Nat) (k : IntKind),
     · cases h
   | _, .void, _, _, h => by simp [leaves] at h
   | _, .float _, _, _, h => by simp [leaves] at h
-  | _, .pointer _ _, _, _, h => by simp [leaves] at h
+  | f, .pointer _ _, o, k, h => by
+    cases f <;>
+    · simp only [leaves] at h
+      split at h
+      · rename_i hs
+        simp only [List.mem_singleton, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact Leaf.ptr _ _ hs
+      · cases h
   | _, .function _ _ _, _, _, h => by simp [leaves] at h
 
 /-- The member a name designates is in the list of members. -/
@@ -899,24 +1170,32 @@ theorem go_mem {f : String} : ∀ {ms : List Member} {os : List Nat} {r : Nat ×
     · obtain ⟨m', hm', e⟩ := go_mem h
       exact ⟨m', List.mem_cons_of_mem _ hm', e⟩
 
-/-- Every integer object of an object of a type the check accepts is in
-the list `leaves` gives. -/
-theorem Leaf.mem_leaves {t : CType} {o : Nat} {k : IntKind} (hl : Leaf dm tenv t o k) :
-    ∀ f, okType dm tenv f t = true → (o, k) ∈ leaves dm tenv f t := by
+theorem okOr {f : Nat} {t : CType} (h : (okType dm tenv f t || ptrOk dm t) = true) :
+    okType dm tenv f t = true ∨ ∃ q U, t = .pointer q U ∧ dm.sizeOf .ulong = dm.sizeofPointer := by
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · exact .inl h
+  · unfold ptrOk at h
+    split at h
+    · exact .inr ⟨_, _, rfl, of_decide_eq_true h⟩
+    · cases h
+
+theorem Leaf.mem_leavesO {t : CType} {o : Nat} {k : IntKind} (hl : Leaf dm tenv t o k) :
+    ∀ f, (okType dm tenv f t || ptrOk dm t) = true → (o, k) ∈ leaves dm tenv f t := by
   induction hl with
   | int k => intro f _; cases f <;> simp [leaves]
+  | ptr q U h => intro f _; cases f <;> simp [leaves, h]
   | @elem t n s a i o k hs hi _ ih =>
     intro f hok
     cases f with
-    | zero => simp [okType] at hok
+    | zero => simp [okType, ptrOk] at hok
     | succ f =>
-      simp only [okType, Bool.and_eq_true] at hok
+      simp only [okType, ptrOk, Bool.and_eq_true, Bool.or_false] at hok
       simp only [leaves, hs, List.mem_flatMap, List.mem_range, List.mem_map]
       exact ⟨i, hi, (o, k), ih f hok.1, rfl⟩
   | @mem ck tag g mo o tm k hm _ ih =>
     intro f hok
     cases f with
-    | zero => cases ck <;> simp [okType] at hok
+    | zero => cases ck <;> simp [okType, ptrOk] at hok
     | succ f =>
       obtain ⟨ci, hf⟩ := memberOffset_find hm
       have hg := hm
@@ -924,19 +1203,61 @@ theorem Leaf.mem_leaves {t : CType} {o : Nat} {k : IntKind} (hl : Leaf dm tenv t
       obtain ⟨m, hmem, hname⟩ := go_mem hg
       cases ck with
       | struct =>
-        simp only [okType, hf, Bool.and_eq_true] at hok
+        simp only [okType, ptrOk, hf, Bool.and_eq_true, Bool.or_false] at hok
         simp only [leaves, hf, List.mem_flatMap]
         refine ⟨m, hmem, ?_⟩
         rw [hname, hm]
         simp only [List.mem_map]
         exact ⟨(o, k), ih f (okMembers_spec _ _ _ _ _ hok.2 g mo tm hg).1, rfl⟩
       | union =>
-        simp only [okType, hf, Bool.and_eq_true] at hok
+        simp only [okType, ptrOk, hf, Bool.and_eq_true, Bool.or_false] at hok
         simp only [leaves, hf, List.mem_flatMap]
         refine ⟨m, hmem, ?_⟩
         rw [hname, hm]
         simp only [List.mem_map]
-        exact ⟨(o, k), ih f ((okUnion_spec hok.2).1 g mo tm hg).2.1, rfl⟩
+        have h1 := ((okUnion_spec hok.2).1 g mo tm hg).2.1
+        rw [Bool.and_eq_true] at h1
+        exact ⟨(o, k), ih f (by rw [h1.1]; rfl), rfl⟩
+
+/-- Every integer object of an object of a type the check accepts is in
+the list `leaves` gives. -/
+theorem Leaf.mem_leaves {t : CType} {o : Nat} {k : IntKind} (hl : Leaf dm tenv t o k) (f : Nat)
+    (h : okType dm tenv f t = true) : (o, k) ∈ leaves dm tenv f t := hl.mem_leavesO f (by rw [h]; rfl)
+
+/-- `hasPtr` finds an object of pointer type. -/
+theorem Scalar.hasPtr {t u : CType} {o : Nat} (hl : Scalar dm tenv t o u) : (∃ q U, u = .pointer q U) →
+    ∀ f, (okType dm tenv f t || ptrOk dm t) = true → Safe.hasPtr tenv f t = true := by
+  induction hl with
+  | int k => rintro ⟨q, U, h⟩; cases h
+  | ptr q U => intro _ f _; cases f <;> rfl
+  | @elem t u n s a i o hs hi _ ih =>
+    intro hu f hok
+    cases f with
+    | zero => simp [okType, ptrOk] at hok
+    | succ f =>
+      simp only [okType, ptrOk, Bool.and_eq_true, Bool.or_false] at hok
+      exact ih hu f hok.1
+  | @mem ck tag g mo o tm u hm _ ih =>
+    intro hu f hok
+    cases f with
+    | zero => cases ck <;> simp [okType, ptrOk] at hok
+    | succ f =>
+      obtain ⟨ci, hf⟩ := memberOffset_find hm
+      have hg := hm
+      rw [memberOffset_go hf] at hg
+      obtain ⟨⟨m, hmem, -, hty⟩, -⟩ := go_spec hg
+      simp only [Safe.hasPtr, hf, List.any_eq_true]
+      refine ⟨m, hmem, ?_⟩
+      rw [hty]
+      cases ck with
+      | struct =>
+        simp only [okType, ptrOk, hf, Bool.and_eq_true, Bool.or_false] at hok
+        exact ih hu f (okMembers_spec _ _ _ _ _ hok.2 g mo tm hg).1
+      | union =>
+        simp only [okType, ptrOk, hf, Bool.and_eq_true, Bool.or_false] at hok
+        have h1 := ((okUnion_spec hok.2).1 g mo tm hg).2.1
+        rw [Bool.and_eq_true] at h1
+        exact ih hu f (by rw [h1.1]; rfl)
 
 /-- A type the check accepts is a type of the profile. -/
 theorem okType_wf : ∀ (f : Nat) (t : CType), okType dm tenv f t = true → Wf dm tenv t
@@ -951,7 +1272,10 @@ theorem okType_wf : ∀ (f : Nat) (t : CType), okType dm tenv f t = true → Wf 
     split at h
     · rename_i s a hs
       simp only [decide_eq_true_eq] at h
-      exact Wf.arr (okType_wf f t ht) hs h.1 h.2
+      refine Wf.arr ?_ hs h.1 h.2
+      rcases okOr ht with ht | ⟨q, U, rfl, hp⟩
+      · exact okType_wf f t ht
+      · exact .ptr q U hp
     · cases h
   | f + 1, .composite .struct tag, h => by
     simp only [okType] at h
@@ -962,7 +1286,9 @@ theorem okType_wf : ∀ (f : Nat) (t : CType), okType dm tenv f t = true → Wf 
       refine Wf.struct hf h1 h2 h3 (fun g mo tm hg => ?_) (fun g mo tm hg => ?_)
         (fun f1 f2 mo1 t1 mo2 t2 s1 a1 s2 a2 hg1 hg2 hs1 hs2 => ?_)
       · rw [memberOffset_go hf] at hg
-        exact okType_wf f tm (okMembers_spec _ _ _ _ _ hm g mo tm hg).1
+        rcases okOr (okMembers_spec _ _ _ _ _ hm g mo tm hg).1 with ht | ⟨q, U, rfl, hp⟩
+        · exact okType_wf f tm ht
+        · exact .ptr q U hp
       · rw [memberOffset_go hf] at hg
         obtain ⟨-, s, a, hs, -, hr⟩ := okMembers_spec _ _ _ _ _ hm g mo tm hg
         exact ⟨s, a, hs, hr⟩
@@ -979,22 +1305,32 @@ theorem okType_wf : ∀ (f : Nat) (t : CType), okType dm tenv f t = true → Wf 
       refine Wf.union hf h1 h2 h3 (fun g mo tm hg => ?_) (fun g mo tm hg => ?_)
         (fun g mo tm o k hg hl => ?_)
         (fun g1 g2 mo1 t1 mo2 t2 s1 a1 o2 k2 hg1 hg2 hs1 hl2 hlt => ?_)
+        (fun g mo tm o q U hg hl => ?_)
       · rw [memberOffset_go hf] at hg
-        exact okType_wf f tm (hs.1 g mo tm hg).2.1
+        have h1 := (hs.1 g mo tm hg).2.1
+        rw [Bool.and_eq_true] at h1
+        exact okType_wf f tm h1.1
       · rw [memberOffset_go hf] at hg
         obtain ⟨e, -, hb, -⟩ := hs.1 g mo tm hg
         exact ⟨e, hb⟩
       · rw [memberOffset_go hf] at hg
         obtain ⟨-, hok, -, hnb⟩ := hs.1 g mo tm hg
-        exact hnb (o, k) (hl.mem_leaves f hok)
+        rw [Bool.and_eq_true] at hok
+        exact hnb (o, k) (hl.mem_leaves f hok.1)
       · rw [memberOffset_go hf] at hg1 hg2
         obtain ⟨-, hok2, -, -⟩ := hs.1 g2 mo2 t2 hg2
-        rcases hs.2 g1 g2 mo1 t1 mo2 t2 s1 a1 hg1 hg2 hs1 (o2, k2) (hl2.mem_leaves f hok2) with
+        rw [Bool.and_eq_true] at hok2
+        rcases hs.2 g1 g2 mo1 t1 mo2 t2 s1 a1 hg1 hg2 hs1 (o2, k2) (hl2.mem_leaves f hok2.1) with
           h | ⟨l1, hl1, e1, e2⟩
         · exact absurd h (by simp only; omega)
         · refine ⟨l1.2, ?_, e2⟩
           have := leaves_leaf f t1 l1.1 l1.2 hl1
           rwa [e1] at this
+      · rw [memberOffset_go hf] at hg
+        have h1 := (hs.1 g mo tm hg).2.1
+        rw [Bool.and_eq_true] at h1
+        have h2 := hl.hasPtr ⟨q, U, rfl⟩ f (by rw [h1.1]; rfl)
+        rw [h2] at h1; cases h1.2
     · cases h
   | _, .void, h => by simp [okType] at h
   | _, .float _, h => by simp [okType] at h

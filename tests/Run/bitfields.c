@@ -69,8 +69,7 @@ int main(void) {
   lu.b0 = 0x7f; r += lu.sgn == -1; lu.sgn = 3; r += lu.b0 == 3;
   union u lv = { .sgn = -2 };
   r += lv.sgn == -2; r += (lv.b0 & 0x7f) == 0x7e;
-  /* generic selection sees the declared type; conditions and comma */
-  r += _Generic(l.w, unsigned: 1, int: 2, default: 3) == 1;
+  /* conditions and comma (generic selections: bitfield_generic.c) */
   r += l.f ? 1 : 0; r += (0, l.x) == 1; r += !ga.f == 0;
   struct a copy = l; r += copy.z == l.z; copy = ga; r += copy.w == 0xdeadbeef;
   return r;

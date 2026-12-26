@@ -197,7 +197,7 @@ stated against the semantics defined here.
 9. **Observable behaviour is the sequence of volatile accesses**
    (§5.1.2.3p6).
    - `vload` and `vstore` are the volatile counterparts of lvalue
-     conversion and assignment (integer types for now). Each appends an
+     conversion and assignment (of integer and pointer types). Each appends an
      event `vread`/`vwrite` (address, size, value) to the trace kept in the
      memory state. A volatile assignment does not read the object back.
    - A `Platform` declares memory-mapped device regions and an *input

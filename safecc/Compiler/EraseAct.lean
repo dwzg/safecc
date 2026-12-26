@@ -589,6 +589,26 @@ theorem loadVal_int_rel (ctx : Ctx Sel.Graph) {k : IntKind} {p : Pointer} {m m' 
     · cases hy; cases hv
     · cases hy
 
+/-- A pointer takes the room of an `unsigned long`. -/
+theorem sizeAlign_ptr_ulong {ctx : Ctx Sel.Graph} (hX : Sel.xlen ctx = X)
+    (hu : ctx.dm.width .ulong = X) (env : safecc.C.TypeEnv) (q : safecc.C.Quals) (t : CType) :
+    safecc.C.sizeAlign ctx.dm env (.pointer q t) = safecc.C.sizeAlign ctx.dm env (.int .ulong) := by
+  have e1 : 8 * ctx.dm.sizeofPointer = X := hX
+  have e2 : 8 * ctx.dm.sizeofLong = X := hu
+  have e : ctx.dm.sizeofPointer = ctx.dm.sizeofLong := by omega
+  simp only [safecc.C.sizeAlign, safecc.C.DataModel.sizeOf, e]
+
+/-- An address is a number of the kind `unsigned long`. -/
+theorem convert_ulong_addr {dm : safecc.C.DataModel} (hu : dm.width .ulong = X) {a : Nat}
+    (ha : a < 2 ^ X) : dm.convert .ulong (a : Int) = a := by
+  have h : ((a : Int) % (2 : Int) ^ X) = a :=
+    Int.emod_eq_of_lt (by omega) (by exact_mod_cast ha)
+  simp [safecc.C.DataModel.convert, safecc.C.DataModel.isSigned, hu, h]
+
+theorem ofInt_nat {a : Nat} (ha : a < 2 ^ X) : ofInt X (a : Int) = a := by
+  unfold ofInt
+  rw [Int.emod_eq_of_lt (by omega) (by exact_mod_cast ha), Int.toNat_natCast]
+
 theorem volatileLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
     (hw : ∀ k, 0 < ctx.dm.width k) (k : IntKind) (p : Pointer) :
     Sim X ctx.platform fs (fun v V => VR X (Sel.ofValue X v) V) (volatileLoad ctx k p)
@@ -815,6 +835,141 @@ theorem volatileStore_sim (ctx : Ctx Sel.Graph) (hw : ∀ k, 0 < ctx.dm.width k)
     simp only [hin, Bool.false_eq_true, ↓reduceIte, rbind_of (rpure_eq _ _)]
     rw [rbind_def, raccess_eq hacc]
     rfl
+
+/-- A volatile read of a pointer is, on the machine, one of an `unsigned long`: the
+number is the address, which the event of the source has too. -/
+theorem volatilePtrLoad_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
+    (hw : ∀ k, 0 < ctx.dm.width k) (hu : ctx.dm.width .ulong = X) (q : safecc.C.Quals) (t : CType)
+    (p : Pointer) :
+    Sim X ctx.platform fs (fun v V => VR X (Sel.ofValue X v) V)
+      (volatilePtrLoad ctx (.pointer q t) p) (Raw.volatileLoad ctx .ulong p.addr) := by
+  intro m M v m' hr hi h
+  unfold volatilePtrLoad at h
+  obtain ⟨⟨s, al⟩, m1, h1, ha1⟩ := bind_ok h
+  clear h
+  obtain ⟨hs, e1⟩ := sizeAlignOf_ok h1
+  subst m1
+  dsimp only at ha1
+  obtain ⟨w, m2, h2, ha2⟩ := bind_ok ha1
+  clear ha1
+  have hlx := loadVal_sim (fs := fs) (pf := ctx.platform) ctx hX (.pointer q t) p hr hi h2
+  unfold loadVal at h2
+  obtain ⟨⟨s', al'⟩, m3, h3, hb1⟩ := bind_ok h2
+  clear h2
+  obtain ⟨hs', e3⟩ := sizeAlignOf_ok h3
+  subst m3
+  rw [hs] at hs'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs')
+  dsimp only at hb1
+  obtain ⟨m4, m5, h4, hb2⟩ := bind_ok hb1
+  clear hb1
+  obtain ⟨rfl, rfl⟩ := get_ok h4
+  obtain ⟨bs, m6, h5, hb3⟩ := bind_ok hb2
+  clear hb2
+  obtain ⟨hb, rfl⟩ := liftUB_ok h5
+  obtain ⟨r, m7, h6, hb4⟩ := bind_ok hb3
+  clear hb3
+  obtain ⟨hx, rfl⟩ := liftUB_ok h6
+  obtain ⟨rfl, rfl⟩ := pure_ok hb4
+  have hbc := loadBytes_rel hr hi.wf hb
+  have hlen : bs.length = s := by rw [hbc.1]; simp
+  have hacc := loadBytes_access hr hb
+  have hal := loadBytes_align hb
+  obtain ⟨u, m9, h8, ha4⟩ := bind_ok (show (emit (.vread p.addr s (r.addr : Int)) >>=
+    fun _ => (pure (.ptr r) : Act Value)) _ = .ok (v, m') from ha2)
+  clear ha2
+  have := emit_ok h8
+  subst this
+  obtain ⟨rfl, rfl⟩ := pure_ok ha4
+  have hs2 : safecc.C.sizeAlign ctx.dm ctx.tenv (.int .ulong) = some (s, al) := by
+    rw [← hs]; exact (sizeAlign_ptr_ulong hX hu _ _ _).symm
+  have hs' : s = ctx.dm.sizeofPointer := by
+    simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
+    exact hs.1.symm
+  have hlt := SelSim.decodePtr_addr (X := X) (by rw [hlen, hs', ← hX, Sel.xlen]; omega) hx
+  have ha := decodePtr_rel hx hbc
+  have hin := not_inDevice hi (loadBytes_lt hi.bounded hb) (int_size_pos hw hs2)
+  have hc := convert_ulong_addr hu hlt
+  refine ⟨.int (ofInt (Raw.xlen ctx) (r.addr : Int)), _, ?_, ?_, emit_rel hr _, emit_inv hi _⟩
+  · simp only [Raw.volatileLoad]
+    rw [rbind_of (rsizeAt_eq hs2 hal _)]
+    simp only [hin, Bool.false_eq_true, ↓reduceIte]
+    rw [rbind_of (raccess_eq hacc)]
+    rw [← hc, ha]
+    rfl
+  · rw [raw_xlen, hX, ofInt_nat hlt]
+    exact .ptr _ hlt
+
+/-- A volatile write of a pointer, as `volatilePtrLoad_sim`. -/
+theorem volatilePtrStore_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
+    (hw : ∀ k, 0 < ctx.dm.width k) (hu : ctx.dm.width .ulong = X) (q : safecc.C.Quals) (t : CType)
+    (p : Pointer) {v : Sel.Val} {V : Raw.Val} (hv : VR X v V) :
+    Sim X ctx.platform fs (fun _ _ => True)
+      (volatilePtrStore ctx (.pointer q t) p (Sel.toValue ctx.dm (.pointer q t) v))
+      (Raw.volatileStore ctx .ulong p.addr V) := by
+  intro m M w m' hr hi h
+  unfold volatilePtrStore at h
+  obtain ⟨⟨s, al⟩, m1, h1, ha1⟩ := bind_ok h
+  clear h
+  obtain ⟨hs, e1⟩ := sizeAlignOf_ok h1
+  subst m1
+  dsimp only at ha1
+  cases hv with
+  | ptr r' hlt =>
+    obtain ⟨u, m3, h3, ha3⟩ := bind_ok (show (storeVal ctx (.pointer q t) p (.ptr r') >>=
+      fun _ => emit (.vwrite p.addr s (r'.addr : Int)) >>=
+        fun _ => (pure (.ptr r') : Act Value)) _ = .ok (w, m') from ha1)
+    clear ha1
+    unfold storeVal at h3
+    obtain ⟨⟨s', al'⟩, m4, h4, hst⟩ := bind_ok h3
+    clear h3
+    dsimp only at hst
+    obtain ⟨hs', e4⟩ := sizeAlignOf_ok h4
+    subst m4
+    rw [hs] at hs'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hs')
+    have hs2 : safecc.C.sizeAlign ctx.dm ctx.tenv (.int .ulong) = some (s, al) := by
+      rw [← hs]; exact (sizeAlign_ptr_ulong hX hu _ _ _).symm
+    obtain ⟨hr', hi', hl, hacc, hal⟩ := store_tail (leBytes_rel _ _ _) hr hi hst
+    simp only [List.length_map, Mem.leBytes_length] at hl hacc
+    have hin := not_inDevice hi hl (int_size_pos hw hs2)
+    obtain ⟨u', m5, h5, ha4⟩ := bind_ok ha3
+    have := emit_ok h5
+    subst this
+    obtain ⟨-, rfl⟩ := pure_ok ha4
+    have hc := convert_ulong_addr hu hlt
+    have hsX : 8 * s = X := by
+      simp only [safecc.C.sizeAlign, Option.some.injEq, Prod.mk.injEq] at hs
+      rw [← hs.1, ← hX, Sel.xlen]
+    have hm : ((r'.addr : Int) % (2 : Int) ^ (8 * s)).toNat = r'.addr := by
+      rw [hsX, Int.emod_eq_of_lt (by omega) (by exact_mod_cast hlt), Int.toNat_natCast]
+    refine ⟨(), _, ?_, trivial, emit_rel hr' _, emit_inv hi' _⟩
+    simp only [Raw.volatileStore]
+    rw [rbind_of (rsizeAt_eq hs2 hal _)]
+    simp only [hin, Bool.false_eq_true, ↓reduceIte, rbind_of (rpure_eq _ _)]
+    rw [rbind_def, raccess_eq hacc]
+    simp only [hc, hm]
+    rfl
+  | _ => obtain ⟨_, _, h2, -⟩ := bind_ok ha1; cases h2
+
+theorem volatileRead_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
+    (hw : ∀ k, 0 < ctx.dm.width k) (hu : ctx.dm.width .ulong = X) (t : CType) (p : Pointer) :
+    Sim X ctx.platform fs (fun v V => VR X (Sel.ofValue X v) V) (volatileRead ctx t p)
+      (Raw.volatileRead ctx t p.addr) := by
+  cases t with
+  | int k => exact volatileLoad_sim ctx hX hw k p
+  | pointer q t => exact volatilePtrLoad_sim ctx hX hw hu q t p
+  | _ => exact Sim.stuck
+
+theorem volatileWrite_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X)
+    (hw : ∀ k, 0 < ctx.dm.width k) (hu : ctx.dm.width .ulong = X) (t : CType) (p : Pointer)
+    {v : Sel.Val} {V : Raw.Val} (hv : VR X v V) :
+    Sim X ctx.platform fs (fun _ _ => True)
+      (volatileWrite ctx t p (Sel.toValue ctx.dm t v)) (Raw.volatileWrite ctx t p.addr V) := by
+  cases t with
+  | int k => exact volatileStore_sim ctx hw k p hv
+  | pointer q t => exact volatilePtrStore_sim ctx hX hw hu q t p hv
+  | _ => exact Sim.stuck
 
 /-! ## Sequences of actions -/
 
@@ -1169,6 +1324,7 @@ theorem pure_bind_eq {α β : Type} (a : α) (f : α → Raw.Act β) :
     ((Pure.pure a : Raw.Act α) >>= f) = f a := rfl
 
 theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < ctx.dm.width k)
+    (hu : ctx.dm.width .ulong = X)
     (hg : AddrsOK X ctx.globals) (hp : AddrsOK X ctx.funPtrs) {env : Env} (he : AddrsOK X env)
     {r : Sel.Regs} {R : Raw.Regs} (hR : ∀ t, VR X (r t) (R t)) (o : Sel.Op) :
     Sim X ctx.platform fs (OR X) (Sel.Op.eval ctx env r o)
@@ -1323,7 +1479,7 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
         simp only [Raw.Val.bits, hX', Nat.mod_eq_of_lt hlt]
       rw [ea]
       rw [asPtr_ptr, cpure_bind_eq]
-      exact Sim.bind (volatileLoad_sim ctx hX hw k q) fun v V h => by
+      exact Sim.bind (volatileRead_sim ctx hX hw hu k q) fun v V h => by
         rw [hX]
         exact Sim.pure h
     | _ => exact Sim.stuck_bind
@@ -1340,7 +1496,7 @@ theorem eval_sim (ctx : Ctx Sel.Graph) (hX : Sel.xlen ctx = X) (hw : ∀ k, 0 < 
         simp only [Raw.Val.bits, hX', Nat.mod_eq_of_lt hlt]
       rw [ea]
       rw [asPtr_ptr, cpure_bind_eq]
-      exact Sim.bind (volatileStore_sim ctx hw k q (hR b)) fun _ _ _ => Sim.pure trivial
+      exact Sim.bind (volatileWrite_sim ctx hX hw hu k q (hR b)) fun _ _ _ => Sim.pure trivial
     | _ => exact Sim.stuck_bind
   | call => exact Sim.stuck
 

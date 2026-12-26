@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabPure
+import safecc.Front.Sem.ElabGenTy
 
 /-!
 # The elaborator on generic selections (§6.5.1.1)
@@ -17,129 +18,6 @@ namespace safecc.Front.Sem
 open safecc.C safecc.Front.Elab
 
 variable {dm : DataModel} {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env}
-
-/-- Two types of which each is `void`, an object type or a function type of the
-fragment are compatible only if they are the same (§6.2.7p1). -/
-theorem compatible_eq {E : TypeEnv} : ∀ {t u : CType}, (t = .void ∨ objTy E t = true ∨ fnTy E t = true) →
-    (u = .void ∨ objTy E u = true ∨ fnTy E u = true) → (compatible t u = true ↔ t = u)
-  | .array a n, u, ht, hu => by
-    have ha : n ≠ 0 ∧ objTy E a = true := by simpa [objTy, fnTy] using ht
-    cases u with
-    | array b m =>
-      have hb : m ≠ 0 ∧ objTy E b = true := by simpa [objTy, fnTy] using hu
-      have := compatible_eq (.inr (.inl ha.2)) (.inr (.inl hb.2))
-      simp [compatible, this, ha.1, hb.1, and_comm]
-    | _ => simp [compatible]
-  | .pointer q a, u, ht, hu => by
-    have key : ∀ {q : Quals} {a : CType}, (.pointer q a = CType.void ∨ objTy E (.pointer q a) = true ∨
-        fnTy E (.pointer q a) = true) → (a = .void ∨ objTy E a = true ∨ fnTy E a = true) := by
-      intro q a h
-      simp only [reduceCtorEq, objTy, fnTy, false_or, Bool.false_eq_true, or_false, Bool.or_eq_true, beq_iff_eq,
-        Bool.and_eq_true] at h
-      rcases h with (h | h) | ⟨-, h⟩
-      · exact .inl h
-      · exact .inr (.inl h)
-      · exact .inr (.inr h)
-    cases u with
-    | pointer r b => simp [compatible, compatible_eq (key ht) (key hu)]
-    | _ => simp [compatible]
-  | .function r ps v, u, ht, hu => by
-    have key : ∀ {r : CType} {ps : List CType} {v : Bool}, (.function r ps v = CType.void ∨
-        objTy E (.function r ps v) = true ∨ fnTy E (.function r ps v) = true) →
-        v = false ∧ (r = .void ∨ objTy E r = true ∨ fnTy E r = true) := by
-      intro r ps v h
-      simp only [reduceCtorEq, objTy, Bool.false_eq_true, false_or] at h
-      obtain ⟨r', ps', e, -, hr, -⟩ := fnTy_fun h
-      cases e
-      exact ⟨rfl, hr.imp id fun h => .inl h.2⟩
-    obtain ⟨rfl, hr⟩ := key ht
-    cases u with
-    | function r' ps' v' =>
-      obtain ⟨rfl, hr'⟩ := key hu
-      simp [compatible, compatible_eq hr hr']
-    | _ => simp [compatible]
-  | .void, u, _, _ | .int _, u, _, _ | .float _, u, _, _ | .composite .., u, _, _ => by
-    cases u <;> simp [compatible]
-
-/-- The type that the elaborator has for a generic association, one of those that
-`genOk` takes. -/
-def genTy (σ : PEnv) : Ast.GenericAssoc → Option QType
-  | .mk (some tn) _ =>
-    match ltyNameQ σ.stags σ.tds tn with
-    | some (t, c) => some { ty := t, const := c.const, volatile := c.volatile }
-    | none => some { ty := .void }
-  | .mk none _ => none
-
-theorem genTypes_ok {n : Nat} {s s' : Elab.St} (ha : PAgrees dm σ s ctx env) :
-    ∀ {as : List Ast.GenericAssoc} {ts r : List (Option QType)}, genOk σ as = true →
-      genTypes (elabTypeName n) as ts s = .ok (r, s') → s' = s ∧ r = ts ++ as.map (genTy σ)
-  | [], ts, r, _, h => by
-    unfold genTypes at h
-    cases h; simp
-  | .mk (some tn) e :: as, ts, r, ho, h => by
-    simp only [genOk, List.all_cons, Bool.and_eq_true] at ho
-    obtain ⟨h1, ho⟩ := ho
-    rcases hq : ltyNameQ σ.stags σ.tds tn with _ | ⟨t, c⟩ <;> simp only [hq, Bool.false_eq_true] at h1
-    unfold genTypes at h
-    el_simp at h
-    rcases h2 : elabTypeName n tn s with _ | ⟨qt, s1⟩ <;> simp only [h2, reduceCtorEq] at h
-    obtain ⟨rfl, rfl⟩ := elabTypeName_ltyNameQ ha.stag ha.tdef hq h2
-    simp only [isComplete] at h
-    el_simp at h
-    obtain ⟨-, h⟩ := ite_err_ok h
-    obtain ⟨-, h⟩ := ite_err_ok h
-    obtain ⟨rfl, rfl⟩ := genTypes_ok ha ho h
-    simp [genTy, hq]
-  | .mk none e :: as, ts, r, ho, h => by
-    simp only [genOk, List.all_cons, Bool.and_eq_true] at ho
-    unfold genTypes at h
-    obtain ⟨-, h⟩ := ite_err_ok h
-    obtain ⟨rfl, rfl⟩ := genTypes_ok ha ho.2 h
-    simp [genTy]
-
-/-- The elaborator takes the association that the surface semantics takes
-(§6.5.1.1p3). -/
-theorem genSel_eq {ct : CType} (hc : objTy σ.tags ct = true) {as : List Ast.GenericAssoc} (ho : genOk σ as = true) :
-    genSel ct (as.map (genTy σ)) = genIx σ ct as := by
-  have h1 : ∀ a ∈ as, (match genTy σ a with
-      | some t => !t.const && !t.volatile && compatible t.ty ct
-      | none => false) = (match a with
-      | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn == some (ct, ({} : Qual))
-      | .mk none _ => false) := by
-    intro a ha
-    have hk := List.all_eq_true.1 ho a ha
-    obtain ⟨tn, e⟩ := a
-    cases tn with
-    | none => rfl
-    | some tn =>
-      simp only at hk ⊢
-      rcases hq : ltyNameQ σ.stags σ.tds tn with _ | ⟨t, qc, qv⟩ <;> simp only [hq, Bool.false_eq_true] at hk
-      have := compatible_eq (.inr (.inl hk)) (.inr (.inl hc))
-      simp only [genTy, hq]
-      rw [Bool.eq_iff_iff]
-      cases qc <;> cases qv <;> simp [this]
-  have h2 : ∀ a ∈ as, (genTy σ a).isNone = (match a with
-      | .mk (some _) _ => false
-      | .mk none _ => true) := by
-    intro a _
-    obtain ⟨tn, e⟩ := a
-    cases tn with
-    | none => rfl
-    | some tn => simp only [genTy]; split <;> rfl
-  have key : ∀ {p : Option QType → Bool} {q : Ast.GenericAssoc → Bool} {l : List Ast.GenericAssoc},
-      (∀ a ∈ l, p (genTy σ a) = q a) → (l.map (genTy σ)).findIdx? p = l.findIdx? q := by
-    intro p q l
-    induction l with
-    | nil => intro _; rfl
-    | cons a l ih =>
-      intro h
-      simp only [List.map_cons, List.findIdx?_cons, h a List.mem_cons_self,
-        ih fun b hb => h b (List.mem_cons_of_mem _ hb)]
-  unfold genSel genIx
-  rw [key h1, key h2]
-  split
-  · rename_i h; exact (congrArg (fun o => Option.or o _) h).symm
-  · rename_i h; exact ((congrArg (fun o => Option.or o _) h).trans (Option.none_or ..)).symm
 
 /-- What the elaborator gives for every expression, for the fuel `n`
 (`elab_peff`). -/
@@ -234,6 +112,7 @@ theorem elab_generic {n : Nat} (ih : ElabAt dm σ ctx env n) {c0 : Ast.Expr}
   rename_i hok
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
   obtain ⟨⟨hbit, hok⟩, hall⟩ := hok
+  replace hok := genOk_names hok
   split at ht
   rotate_left
   · cases ht
@@ -269,7 +148,7 @@ theorem elab_generic {n : Nat} (ih : ElabAt dm σ ctx env n) {c0 : Ast.Expr}
   rw [hct] at he
   obtain ⟨⟨ts, s3⟩, h3, he⟩ := bind_ok.1 he
   have ha2 := ha.keep k
-  obtain ⟨rfl, rfl⟩ := genTypes_ok ha2 hok h3
+  obtain ⟨rfl, rfl⟩ := genTypes_ok ha2.stag ha2.tdef hok h3
   dsimp only at he
   rw [List.nil_append, genSel_eq hot hok, hi] at he
   obtain ⟨hm, s4, s5, k4, hr4, k5⟩ := genValue_ok ih ha2 hall hsel he

@@ -262,6 +262,7 @@ def runOf (e : Ast.Expr) : String :=
     | .error _ => "?"
   | .error .unseq => "unseq"
   | .error .room => "room"
+  | .error .clobbered => "clobbered"
   | .error (.ub _) => "ub"
 
 -- §6.5p2: a side effect unsequenced with a value computation of the object
@@ -295,6 +296,7 @@ def runRL (e : Ast.Expr) : String :=
     | .error _ => "?"
   | .error .unseq => "unseq"
   | .error .room => "room"
+  | .error .clobbered => "clobbered"
   | .error (.ub _) => "ub"
 
 /-- Expressions on which the orders are compared. -/
@@ -586,6 +588,8 @@ accesses, `some (.error _)` for another undefined behaviour. -/
 def qrun1 (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
   match qval dm σp sm.1 e with
   | .error .unseq | .error .room => none
+  -- a mistake of the semantics: a value that no test expects
+  | .error .clobbered => some (.ok (987654321, 0))
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
     let x : Int := match w with
@@ -642,6 +646,8 @@ def lit (specs : List Ast.Spec) (ptrs : Nat) (x : Ast.Expr) : Ast.Expr :=
 def qrunL (σ : PEnv) (e r : Ast.Expr) : Option (Except UB (Int × Int)) :=
   match qval dm σ sm.1 e with
   | .error .unseq | .error .room => none
+  -- a mistake of the semantics: a value that no test expects
+  | .error .clobbered => some (.ok (987654321, 0))
   | .error (.ub u) => some (.error u)
   | .ok (w, m', _) =>
     let x : Int := match w with
@@ -711,6 +717,8 @@ to `a`; `none` for unsequenced accesses. -/
 def qrunF (e : Ast.Expr) : Option (Except UB Int) :=
   match qval dm σf sm.1 e with
   | .error .unseq | .error .room => none
+  -- a mistake of the semantics: a value that no test expects
+  | .error .clobbered => some (.ok 987654321)
   | .error (.ub u) => some (.error u)
   | .ok (.int x, _, _) => some (.ok x)
   | .ok (.ptr q, _, _) => some (.ok (q.addr - pbase))
@@ -2777,9 +2785,11 @@ def surfLayout (ms : List LMem) :
   return s.a * 10 + s.b; }" == some ["main"]
 #guard coreRun "int main(void) { struct S { unsigned a : 3; int b : 4; } s = { .b = -2, .a = 5 };
   return s.a * 10 + s.b; }" == some 48
--- not yet of the fragment: a bit-field in an element of an array
+-- a bit-field in an element of an array
+#guard coreRun "struct S { int a : 3; int c; };
+  int main(void) { struct S s[2] = { { 1, 2 }, { -3 } }; return s[0].c * 10 + s[0].a - s[1].a + s[1].c; }" == some 24
 #guard lunitOf "struct S { int a : 3; int c; };
-  int main(void) { struct S s[2] = { { 1, 2 } }; return s[0].c; }" == none
+  int main(void) { struct S s[2] = { { 1, 2 } }; return s[0].c; }" == some ["main"]
 -- objects with static storage duration, elements of arrays too (§6.7.9p4): the
 -- neighbours of a bit-field keep their bits, and a later initializer wins (p19)
 #guard lunitOf "struct S { int a : 3; int c; } g = { 1, 2 }; int main(void) { return g.c; }" == some ["main"]
@@ -3537,9 +3547,8 @@ example (dm : DataModel) (hs : PSane dm) (n : Nat) (u : Bool) (tag : Option Stri
 -- a union may have a member of such a structure (§6.7.2.1p3)
 #guard lunitOf "struct S { int n; int a[]; }; union U { struct S s; long x; }; int main(void) { return sizeof(union U); }" == some ["main"]
 #guard coreRun "struct S { int n; int a[]; }; union U { struct S s; long x; }; int main(void) { return sizeof(union U); }" == some 8
--- not of the fragment yet: the flexible array member itself, and the
+-- (the flexible array member itself: see below); not of the fragment: the
 -- definition in a block
-#guard lunitOf "struct S { int n; int a[]; }; struct S g; int main(void) { int *q = g.a; return 0; }" == none
 #guard lunitOf "int main(void) { struct S { int n; int a[]; }; return sizeof(struct S); }" == none
 #guard coreRun "int main(void) { struct S { int n; int a[]; }; return sizeof(struct S); }" == some 4
 -- §6.7.2.1p18: the last member, with another named member, of a structure
@@ -5155,6 +5164,13 @@ def coreRunF (src : String) : Option Int :=
     | .error _ => none
   | .error _ => none
 
+/-- Whether a source text is of the fragment, and its program exits with `v`. -/
+def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF src == some v
+
+/-- Whether a source text is not of the fragment, but its program exits with
+`v`. -/
+def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
+
 /-- The storage of an implementation that needs none for its operations. -/
 def noSt : FpStore := fun _ _ => some []
 
@@ -5580,6 +5596,15 @@ def volTraces : List (String × Int × List (Bool × Nat × Nat × Int)) := [
   ("static volatile int a[2] = {1, 2}; static int n; static volatile int *f(void) { n++; return
     &a[1]; } int main(void) { *f() = 5; return *f() * 10 + n; }",
     52, [wrE 0 4 5, rdE 0 4 5]),
+  -- `E1` with a volatile access is evaluated once, before a call in `E2`, and the
+  -- object is read after it (§6.5.16.2p3)
+  ("static volatile int i = 1, a[2] = {3, 4}; static int f(void) { a[0]++; return i; } int main(void)
+    { a[i] += 2; a[i] -= f(); return a[1]--; }",
+    5, [rdE 0 4 1, rdE 1 4 4, wrE 1 4 6, rdE 0 4 1, rdE 2 4 3, wrE 2 4 4, rdE 0 4 1, rdE 1 4 6, wrE 1 4 5,
+      rdE 1 4 5, wrE 1 4 4]),
+  -- the same with a step in `E1`, and in the lvalue of `++`
+  ("static volatile int a[2] = {3, 4}; int main(void) { int i = 0; a[i++] *= a[1]; return --a[i] + i; }",
+    4, [rdE 0 4 4, rdE 1 4 3, wrE 1 4 12, rdE 0 4 4, wrE 0 4 3]),
   -- a counter that is waited for
   ("static volatile unsigned t; int main(void) { while (++t < 3) ; return t++ > 2; }",
     1, [rdE 0 4 0, wrE 0 4 1, rdE 0 4 1, wrE 0 4 2, rdE 0 4 2, wrE 0 4 3, rdE 0 4 3, wrE 0 4 4]),
@@ -5679,10 +5704,8 @@ def volOut : List String := [
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
   "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
   "int main(void) { return *(volatile int[1]){3}; }",
-  -- `E1` with a side effect or a volatile access is evaluated through a
-  -- temporary object
-  "int i; volatile int a[2]; int main(void) { a[i++] += 1; return 0; }",
-  "volatile int i, a[2]; int main(void) { a[i]++; return 0; }",
+  -- a value of a floating type
+  "int i; volatile int a[2]; int main(void) { a[i++] += 1.5; return 0; }",
   -- the value of `b++` for a `_Bool`
   "volatile _Bool b; int main(void) { b++; return 0; }"]
 #guard volOut.all fun src => lunitOf src == none && elabOk src
@@ -5769,12 +5792,10 @@ def offBad : List String := [
 #guard lunitOf "#include <stddef.h>\nstruct s { char c, x[2]; }; char z[offsetof(struct s, x[3])]; int main(void) { return 0; }" == none
 -- the address of a member of an object is no integer constant (§6.6p6)
 #guard bothReject "struct s { char c; int x; } a; char z[(unsigned long)&a.x]; int main(void) { return 0; }"
--- not in the constants of `case` labels and of designators, nor for a
--- flexible array member (§6.7.2.1p18): outside the fragment
+-- not in the constants of `case` labels and of designators: outside the fragment
 def offOut : List String := [
   "struct s { char c; int x; }; int main(void) { switch (4) { case offsetof(struct s, x): return 1; } return 0; }",
-  "struct s { char c; int x; }; int main(void) { int a[] = { [offsetof(struct s, x)] = 1 }; return a[4]; }",
-  "struct s { int n; char f[]; }; char z[offsetof(struct s, f)]; int main(void) { return sizeof z; }"]
+  "struct s { char c; int x; }; int main(void) { int a[] = { [offsetof(struct s, x)] = 1 }; return a[4]; }"]
 #guard offOut.all fun src => lunitOf ("#include <stddef.h>\n" ++ src) == none && elabOk ("#include <stddef.h>\n" ++ src)
 
 /-! ### Members of the value of a call (§6.5.2.3p3, §6.2.4p8) -/
@@ -5903,8 +5924,27 @@ def genOut : List (String × Int) := [
 -- constraint violations (§6.5.1.1p2): no association fits, two compatible types, two
 -- with `default`, an incomplete type
 #guard bothReject "int main(void) { return _Generic(1L, int: 1, char: 2); }"
-#guard coreRun "int main(void) { return _Generic(1, int: 1, signed: 2); }" == none
-#guard coreRun "int main(void) { return _Generic(1, default: 1, default: 2); }" == none
+#guard bothReject "int main(void) { return _Generic(1, int: 1, signed: 2); }"
+#guard bothReject "int main(void) { return _Generic(1, default: 1, default: 2); }"
+#guard bothReject "typedef int t; int main(void) { return _Generic(1L, t *: 1, int *: 2, default: 0); }"
+#guard inRun "int main(void) { return _Generic(1, const int: 1, int: 2, volatile int: 3, default: 4); }" 2
+-- in integer constant expressions (`genScope`, §6.6p6): of static assertions, sizes of
+-- arrays and enumerators, at file scope and in blocks, nested, and with an lvalue
+-- or a constant as the controlling expression, of a type that a typedef name names
+#guard inRun "_Static_assert(_Generic(1, int: 1, default: 0), \"\"); typedef unsigned long size; size n; struct s { char c[3]; } v; _Static_assert(_Generic(n, unsigned long: 1, default: 0) && _Generic(sizeof v, size: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard inRun "int main(void) { double d; const char *p[2]; _Static_assert(_Generic(d, float: 0, double: 1, long double: 0), \"\"); _Static_assert(_Generic(p[0], char *: 0, const char *: 1), \"\"); _Static_assert(_Generic(p, const char **: 1, default: 0), \"\"); return 0; }" 0
+#guard inRun "long l; int a[_Generic(l, int: 2, long: 5)]; enum { A = _Generic(l, long: 'c', default: 0) + 1, B = _Generic(l, int: 1, default: _Generic(A, int: 7L, long: 8)) }; int main(void) { return (int)(sizeof a / sizeof *a) * 100 + (A == 'd') * 10 + B; }" 517
+#guard inRun "struct s { int f; unsigned char g[2]; } v; int main(void) { struct s *p = &v; enum { K = _Generic(p->g[1], unsigned char: 3, default: 0) + (int)sizeof _Generic(p->f, int: 1L, default: 0) }; return K; }" 11
+-- the value 0, and an association that is no constant (§6.6p6)
+#guard bothReject "_Static_assert(_Generic(1L, int: 1, default: 0), \"\"); int main(void) { return 0; }"
+#guard bothReject "int x; _Static_assert(_Generic(1, int: x, default: 1), \"\"); int main(void) { return 0; }"
+-- not of the fragment here: another controlling expression, an association that is not
+-- taken and no constant, and more than `genDepth` nested ones
+#guard outRun "_Static_assert(_Generic((double)1, double: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard outRun "short s; _Static_assert(_Generic(s + 1, int: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard outRun "volatile int v; _Static_assert(_Generic(v, int: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard outRun "int x; _Static_assert(_Generic(1, int: 1, default: x), \"\"); int main(void) { return 0; }" 0
+#guard outRun "_Static_assert(_Generic(1, int: _Generic(1, int: _Generic(1, int: _Generic(1, int: _Generic(1, int: 1))))), \"\"); int main(void) { return 0; }" 0
 #guard coreRun "struct t; int main(void) { return _Generic(1, struct t: 1, default: 2); }" == none
 
 /-! ### Alignment specifiers of objects with static storage duration (§6.7.5) -/
@@ -6127,12 +6167,31 @@ def vaOut : List (String × Int) := [
 /-! ### `__func__` (§6.4.2.2), `restrict` (§6.7.3p8), void expressions, tags that a
 declaration declares by naming them (§6.7.2.3p8), constants of comparisons -/
 
-/-- Whether a source text is of the fragment, and its program exits with `v`. -/
-def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF src == some v
+/-- How many objects for addresses (`Ast.keepDecls`) each function of a source text
+gets. -/
+def keptOf (src : String) : List Nat :=
+  match Id.run (safecc.Front.parseFile Target.rv64 (fun _ => (none : Option String)) "main.c"
+      (src ++ "\n")) with
+  | .ok tu => (Ast.keepUnit tu).filterMap fun
+    | .fn _ _ _ _ body => some (body.filter fun
+      | .decl _ (.decl _ [⟨d, _⟩]) => (d.name?.map Elab.isKeptName).getD false
+      | _ => false).length
+    | .decl .. => none
+  | .error _ => []
 
-/-- Whether a source text is not of the fragment, but its program exits with
-`v`. -/
-def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
+-- access to a flexible array member (§6.7.2.1p18): an array of unknown size
+-- (`flexTy`), whose elements are as many as fit in the object that is accessed
+#guard inRun "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { struct S *p = &b.s; p->c = 3; for (int i = 0; i < p->c; i++) p->a[i] = i + 5; int r = p->a[0] * 100 + *(b.s.a + 2) * 10 + (int)((char *)p->a - b.raw); return r + _Generic(p->a, short *: 1, default: 0) + (int)sizeof p->a[0]; }" 575
+#guard inRun "struct E { int k; double d; }; struct S { int n; struct E e[]; }; static union { struct S s; double room[8]; } b; static int sum(const struct S *p) { int r = 0; for (int i = 0; i < p->n; i++) r += p->e[i].k + (int)p->e[i].d; return r; } int main(void) { b.s.n = 2; b.s.e[1].k = 4; b.s.e[1].d = 2.5; (*b.s.e).k = 7; struct S t = b.s; return sum(&b.s) * 10 + t.n; }" 132
+-- its offset (§7.19p3), aligned as its elements are
+#guard inRun "#include <stddef.h>\nstruct s { int n; char c; short f[]; }; char z[offsetof(struct s, f)]; _Static_assert(offsetof(struct s, f) == 6 && sizeof(struct s) == 8, \"\"); int main(void) { return sizeof z; }" 6
+-- an element past the object is none (§6.5.6p8), and the elements of a `const`
+-- structure are `const` (§6.5.2.3p3)
+#guard (lunitOf "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { return b.s.a[7]; }").isSome && coreRunF "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { return b.s.a[7]; }" == none
+#guard bothReject "struct S { char c; short a[]; }; union B { struct S s; char raw[16]; } b; int main(void) { const struct S *p = &b.s; p->a[1] = 2; return 0; }"
+-- its size is not known (§6.5.3.4p1), and a pointer to it is not of the fragment
+#guard bothReject "struct S { int n; int a[]; }; struct S g; int main(void) { return sizeof g.a; }"
+#guard outRun "struct S { int n; int a[]; }; struct S g; int main(void) { return &g.a != 0; }" 1
 
 -- `_Thread_local` (`Ast.threadUnit`): as an object of static storage duration
 #guard inRun "_Thread_local int x = 3; extern _Thread_local int x; int main(void) { static _Thread_local int n = 4; int *p = &x; ++*p; return x * 10 + n++; }" 44
@@ -6294,9 +6353,14 @@ def bfDs : String := "struct c { unsigned m : 2, o : 3; signed s : 4; unsigned w
 -- promoted whatever the rank of the declared type (§6.3.1.1p2, §6.7.2.1p10), also
 -- as the value of an assignment, but not where the width is over that of `int`
 #guard inRun "struct d { unsigned long long a : 3, b : 32, c : 33; }; int main(void) { struct d v = {1, 1, 1}; int n = v.a - 5 < 0; n += (v.a = 1) - 5 < 0; n += (v.a += 1) - 5 < 0; n += v.a++ - 5 < 0; n += v.a-- - 5 < 0; n += --v.a - 5 < 0; n += (0, v.a) - 5 < 0; n += (n ? v.a : v.b) - 5 < 0; return n * 10 + (v.b - 5 < 0) + (v.c - 5 < 0) + (sizeof(+v.b) == 4) + (sizeof(+v.c) == 8); }" 72
--- not of the fragment: calls on both sides, a `volatile` or `const` structure,
--- and one in parentheses
-#guard outRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3
+-- calls on both sides: the address is kept in an object of the function
+-- (`Elab.keptName`)
+#guard inRun (bfDs ++ "struct d *f(void) { return g; } int main(void) { f()->c.o = f()->c.m + 3; return g[0].c.o; }") 3
+-- in the initializer list of an automatic array of structures, of a structure with
+-- such a member and of a compound literal (§6.7.9p17, p21), with calls in the list
+#guard inRun "struct c { unsigned m : 2, o : 3; signed s : 4; int k; }; int f(int x) { return x; } int main(void) { struct c v[2] = { { 1, 5, -3, 7 }, { .s = f(2), .k = 9 } }; struct { struct c c[2]; char e; } w = { .c[1].o = f(6) }; return v[0].m * 100 + v[0].o * 10 + v[1].s + (v[1].m == 0) + w.c[1].o + (v[0].s == -3) + w.c[0].o; }" 160
+#guard inRun "struct c { unsigned m : 2, o : 3; }; int main(void) { int i = 1; struct c (*p)[2][2] = &(struct c[2][2]){ { { 1, 2 }, { 3, i++ + 5 } }, { { 2, 4 }, { 1, 7 } } }; return (*p)[0][1].o * 100 + (*p)[1][0].m * 10 + (*p)[1][1].o + i; }" 629
+-- not of the fragment: a `volatile` or `const` structure, and one in parentheses
 #guard outRun (bfDs ++ "int main(void) { volatile struct c v = {0}; v.o = 3; return 0; }") 0
 #guard outRun (bfDs ++ "int main(void) { (g[1].c.o) = 3; return g[1].c.o; }") 3
 #guard bothReject (bfDs ++ "int main(void) { const struct d *q = g; q->c.o = 3; return 0; }")
@@ -6377,7 +6441,51 @@ def dv (ty : String) (n : Nat) (e : String) : Option Int :=
 -- expression (§6.6p6)
 #guard inRun "enum { E = (int)2.9, F = (unsigned char)(2.5f) + 1 }; int a[(int)3.7]; struct s { int x : (int)3.5; }; int main(void) { switch (E) { case (int)2.1: return E * 10 + F + (int)sizeof a; } return 0; }" 35
 #guard lunitOf "enum { E = (signed char)300.5 }; int main(void) { return 0; }" == none
--- not of the fragment: a call in both operands
-#guard outRun "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return (int)a[1]; }" 1
+-- a call in both operands: the address is kept in an object of the function, one
+-- for each level of such assignments in right operands (`Elab.placeNm`)
+#guard inRun "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return (int)a[1]; }" 1
+#guard inRun "double a[3]; float b[3]; int n; int f(void) { n++; return 1; } int main(void) { a[f()] += b[f()] += a[f() + 1] += f(); return n * 10 + (int)(a[1] + b[1] + a[2]); }" 43
+#guard inRun "double a[4]; int f(void) { return 1; } int main(void) { a[f() - 1] += a[f()] += a[f() + 1] += a[f() + 2] += f(); return (int)(a[0] + a[1] + a[2] + a[3]); }" 4
+-- the function that the right operand calls keeps addresses too, and calls itself
+#guard inRun "double a[5]; int id(int n) { return n; } double f(int n) { if (n) a[id(n)] += f(n - 1) + 1; return a[id(n)]; } int main(void) { return (int)f(4); }" 4
+-- not of the fragment: a fifth level (`Elab.keptMax`); the elaborator uses its
+-- temporaries for it
+#guard outRun "double a[5]; int f(void) { return 1; } int main(void) { a[f() + 3] += a[f() - 1] += a[f()] += a[f() + 1] += a[f() + 2] += f(); return (int)(a[0] + a[1] + a[2] + a[3] + a[4]); }" 5
+-- a volatile object: the address of one that an lvalue with side effects, a call or
+-- a volatile access designates is kept in the same objects (`Elab.volatilePlace`)
+#guard inRun "volatile int a[3]; int f(void) { return 1; } int main(void) { int i = 0; a[i++] += 2; a[f()] -= f(); --a[(i = 2)]; return a[0] * 10 + a[f()]++ - a[2] + i; }" 22
+#guard inRun "volatile int a[4], k; int f(void) { a[k]++; return 1; } int main(void) { a[k] += 5; a[f() + 1] += a[f()] += f(); k++; a[k]++; return a[0] * 10 + a[1] + a[2]; }" 83
+#guard inRun "volatile unsigned r[2]; volatile unsigned *reg(int i) { return r + i; } unsigned bit(int n) { *reg(1) |= 1u << n; return 1u << n; } int main(void) { *reg(0) |= bit(2); *reg(0) ^= bit(1); return r[0] * 10 + r[1]; }" 66
+-- not of the fragment: with a value of a floating type, and `_Bool` with a postfix
+-- operator
+#guard outRun "volatile int a[3]; int main(void) { int i = 0; a[i++] += 2.5; return a[0] + i; }" 3
+#guard outRun "volatile _Bool b[2]; int main(void) { int i = 0; b[i++]++; return b[0] + i; }" 2
+-- unsequenced (§6.5p2)
+#guard lunitOf "volatile int a[3]; int main(void) { int i = 0; a[i++] += i; return 0; }" != none
+#guard keptOf "volatile int a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); a[0] += f(); return 0; }" == [0, 1]
+#guard keptOf "volatile int a[3]; int f(void) { return 1; } int main(void) { a[1] += f(); a[f()] += 2; return 0; }" == [0, 0]
+#guard keptOf "volatile int a[2][2], *p[2], n; int f(void) { return 1; } int main(void) { a[1][0] += f(); p[1][0] += f(); a[n][0] += f(); return 0; }" == [0, 1]
+#guard keptOf "volatile int a[2][2], *p[2], n[2]; int f(void) { return 1; } int main(void) { int i = 1; a[1][i] += f(); p[1][0] += f(); *p[i] += f(); return 0; }" == [0, 0]
+#guard keptOf "struct r { volatile unsigned i, d[4]; } *q; int f(void) { return 1; } int main(void) { q->d[q->i] += f(); return 0; }" == [0, 1]
+#guard keptOf "struct r { volatile unsigned i, d[4]; } *q; int f(void) { return 1; } int main(void) { q->d[1] += f(); q->i += f(); return 0; }" == [0, 0]
+#guard keptOf "volatile int v; int a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); v += f(); return v; }" == [0, 0]
+-- by the types of the operands, as far as the declarations of identifiers and
+-- members say, not by what else the unit has
+#guard keptOf "struct { int n[2]; double d; unsigned b : 3; } s[2]; double g(void) { return 1; } int f(void) { return 1; } int main(void) { s[0].n[f()] += f(); s[f()].d = f(); s[f()].n[0] += (int)g(); return 0; }" == [0, 0, 0]
+#guard keptOf "struct { int n[2]; double d; unsigned b : 3; } s[2]; double g(void) { return 1; } int f(void) { return 1; } int main(void) { s[0].n[f()] += g(); s[f()].b = f(); return 0; }" == [0, 0, 1]
+#guard keptOf "struct { double d; } s[2]; int f(void) { return 1; } int main(void) { s[f()].d += f(); return 0; }" == [0, 1]
+#guard keptOf "typedef volatile unsigned V; struct r { V c; unsigned i; }; struct r *q(void); int f(void) { return 1; } int main(void) { q()->i += f(); return 0; }" == [0, 0]
+#guard keptOf "typedef volatile unsigned V; struct r { V c; unsigned i; }; struct r *q(void); int f(void) { return 1; } int main(void) { q()->c += f(); return 0; }" == [0, 1]
+#guard keptOf "typedef struct { long double ld; } max_align_t; struct { int n[2]; } s; int f(void) { return 1; } int main(void) { s.n[f()] += f(); return 0; }" == [0, 0]
+#guard keptOf "struct { volatile int n[2]; } s; int f(void) { return 1; } int main(void) { s.n[f()] += f(); return 0; }" == [0, 1]
+-- a function declares an object only for the levels that it uses, and a unit
+-- without such assignments is not rewritten (`Ast.keepUnit`)
+#guard keptOf "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += f(); return 0; }" == [0, 1]
+#guard keptOf "double a[3]; int f(void) { return 1; } int main(void) { a[f()] += a[f()] += f(); return 0; }" == [0, 2]
+#guard keptOf "int a[3]; double x; int f(void) { return 1; } int main(void) { a[f()] += f(); x += f(); a[f()] = a[f()] = f(); return 0; }" == [0, 0]
+-- for the common real type of an integer and a floating operand (§6.5.16.2p3), and
+-- for a type that a typedef name hides
+#guard keptOf "int a[3]; double f(void) { return 1; } int main(void) { a[(int)f()] += f(); return 0; }" == [0, 1]
+#guard inRun "int a[3]; typedef float F; typedef F G[3]; G b; F f(void) { return 1.5f; } int i(void) { return 1; } int main(void) { a[i()] += f(); b[i()] += i(); return a[i()] * 10 + (int)b[i()]; }" 11
 
 end SemTests

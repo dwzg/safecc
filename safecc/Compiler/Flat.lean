@@ -117,9 +117,9 @@ inductive Instr where
       (a old b : Temp)
   | ptrAssignAdd (d : Temp) (elem : CType) (post : Bool) (a old b : Temp)
   /-- A volatile read (§6.7.3p7). -/
-  | vload (d : Temp) (k : IntKind) (a : Temp)
+  | vload (d : Temp) (t : CType) (a : Temp)
   /-- A volatile write (§6.7.3p7). -/
-  | vstore (d : Temp) (k : IntKind) (a b : Temp)
+  | vstore (d : Temp) (t : CType) (a b : Temp)
   /-- A copy between temporaries: the read or write of a variable kept in
   a temporary (pass 3), with the value lvalue conversion gives
   (§6.3.2.1p2). -/
@@ -274,8 +274,8 @@ def Instr.eval {B : Type} (ctx : Ctx B) (env : Env) (tmp : Temps) : Instr → Ac
     assignOpVal ctx lk op ck post (← asPtr (tmp a)) (tmp old) (tmp b)
   | .ptrAssignAdd _ elem post a old b => do
     ptrAssignAddVal ctx elem post (← asPtr (tmp a)) (← asPtr (tmp old)) (tmp b)
-  | .vload _ k a => do volatileLoad ctx k (← asPtr (tmp a))
-  | .vstore _ k a b => do volatileStore ctx k (← asPtr (tmp a)) (tmp b)
+  | .vload _ t a => do volatileRead ctx t (← asPtr (tmp a))
+  | .vstore _ t a b => do volatileWrite ctx t (← asPtr (tmp a)) (tmp b)
   | .copy _ a => pure (tmp a)
   | .norm _ t a => regVal ctx t (tmp a)
   | .arithOk _ op k a b => do arithOkVal ctx op k (← asIntOf k (tmp a)) (tmp b)
@@ -533,8 +533,8 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_load
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_loadPtr _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_assignOpVal _ _ _ _ _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_ptrAssignAddVal _ _ _ _ _ _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_volatileLoad _ _ _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_volatileStore _ _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_volatileRead _ _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_volatileWrite _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_enterFun _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_leaveFun _ _ _ _)
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_uninitVar _ _ _ _)

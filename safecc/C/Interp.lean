@@ -714,6 +714,40 @@ def volatileStore (ctx : Ctx B) (k : IntKind) (p : Pointer) (v : Value) : Act Va
   emit (.vwrite p.addr s x)
   return convTag k x v
 
+/-- A volatile read of a pointer of type `t` at `p` (§6.7.3p7): one access, whose
+event has the address as a number and whose value keeps its provenance. It is an
+access to an object in memory: a device register holds no provenance, so there it is
+undefined, as reading any object where there is none. -/
+def volatilePtrLoad (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value := do
+  let (s, _) ← sizeAlignOf ctx t
+  let q ← asPtr (← loadVal ctx t p)
+  emit (.vread p.addr s q.addr)
+  return .ptr q
+
+/-- A volatile write of the pointer `v` of type `t` at `p`, as `volatilePtrLoad`. The
+value of the assignment is the value written (§6.5.16p3). -/
+def volatilePtrStore (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Value := do
+  let (s, _) ← sizeAlignOf ctx t
+  let q ← asPtr v
+  storeVal ctx t p (.ptr q)
+  emit (.vwrite p.addr s q.addr)
+  return .ptr q
+
+/-- A volatile read of type `t` (§6.7.3p7): of an integer or a pointer type. The
+elaborator reads an object of floating type as the integer of its encoding. -/
+def volatileRead (ctx : Ctx B) (t : CType) (p : Pointer) : Act Value :=
+  match t with
+  | .int k => volatileLoad ctx k p
+  | .pointer .. => volatilePtrLoad ctx t p
+  | _ => stuck "volatile read of a type that is neither an integer nor a pointer type"
+
+/-- A volatile write of type `t` (§6.7.3p7), as `volatileRead`. -/
+def volatileWrite (ctx : Ctx B) (t : CType) (p : Pointer) (v : Value) : Act Value :=
+  match t with
+  | .int k => volatileStore ctx k p v
+  | .pointer .. => volatilePtrStore ctx t p v
+  | _ => stuck "volatile write of a type that is neither an integer nor a pointer type"
+
 /-- The `case` constants `cs` of a `switch` on `v` are in range of the kind
 of `v`: they have been converted to the promoted type of the controlling
 expression (§6.8.4.2p5). Otherwise the elaborator has a bug. -/
@@ -851,13 +885,13 @@ def evalRv (ctx : Ctx Stmt) (env : Env) (fuel : Nat) (e : Expr) : M Value :=
       let v ← evalRv ctx env fuel n
       let old ← act (loadPtr ctx elem p)
       act (ptrAssignAddVal ctx elem post p old v)
-    | .vload k e => do
+    | .vload t e => do
       let p ← evalLv ctx env fuel e
-      act (volatileLoad ctx k p)
-    | .vstore k lhs rhs => do
+      act (volatileRead ctx t p)
+    | .vstore t lhs rhs => do
       let p ← evalLv ctx env fuel lhs
       let v ← evalRv ctx env fuel rhs
-      act (volatileStore ctx k p v)
+      act (volatileWrite ctx t p v)
     | .comma e1 e2 => do
       let _ ← evalRv ctx env fuel e1
       evalRv ctx env fuel e2

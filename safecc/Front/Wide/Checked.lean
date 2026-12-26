@@ -390,24 +390,24 @@ def expr : Expr → M Expr
     let l' ← expr l
     let n' ← expr n
     return .ptrAssignAdd (ty dm elem) post l' (← narrow dm n n')
-  | .vload k e => do
+  | .vload t e => do
     let e' ← expr e
-    if !wide dm k then return .vload k e'
+    if !wideT dm t then return .vload (ty dm t) e'
     -- §6.7.3p7, implementation-defined: an access to a volatile object of
     -- 64 bits is an access to each of its words, the low one first
     let pt : CType := .pointer {} S
     let p ← temp pt
-    let word (m : String) : Expr := .vload .uint (.member (.deref (.load pt (.var p))) .struct tag m)
+    let word (m : String) : Expr := .vload U (.member (.deref (.load pt (.var p))) .struct tag m)
     return .comma (.assign pt (.var p) (.addrOf e')) (← callH "mk" S [U, U] [word "lo", word "hi"])
-  | .vstore k l r => do
+  | .vstore t l r => do
     let l' ← expr l
     let r' ← expr r
-    if !wide dm k then return .vstore k l' r'
+    if !wideT dm t then return .vstore (ty dm t) l' r'
     let pt : CType := .pointer {} S
     let p ← temp pt
     let v ← temp S
     let word (m : String) : Expr :=
-      .vstore .uint (.member (.deref (.load pt (.var p))) .struct tag m)
+      .vstore U (.member (.deref (.load pt (.var p))) .struct tag m)
         (.load U (.member (.var v) .struct tag m))
     return .comma (.assign pt (.var p) (.addrOf l')) (.comma (.assign S (.var v) r')
       (.comma (word "lo") (.comma (word "hi") (.load S (.var v)))))

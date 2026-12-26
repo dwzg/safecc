@@ -158,7 +158,7 @@ def kept (e : Expr) (Γ : Guard.Scope := [(".place", .pointer {} .void), ("p", .
     Bool :=
   let pt : CType := .pointer {} (.int .int)
   let set (p : Expr) : Expr := .comma (.assign pt (.var ".place") (.addrOf (.deref p))) e
-  (Guard.relE false DataModel.lp64 [] Γ (set (Guard.checkedPtr {} (.int .int) pt "p")) (set (.load pt (.var "p")))).rv
+  (Guard.relE false DataModel.lp64 [] Γ (set (Guard.checkedPtr pt (.load pt (.var "p")))) (set (.load pt (.var "p")))).rv
 
 def star : Expr := .deref (.load (.pointer {} (.int .int)) (.var ".place"))
 def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (.int .int) (.int .ullong) e)
@@ -176,6 +176,28 @@ def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (
 -- not without the object, or with one of another type
 #guard !kept (.load (.int .int) star) []
 #guard !kept (.load (.int .int) star) [(".place", .int .int)]
+
+/-! ## A stored pointer checked for null
+
+`*(1 / (p != 0), p)` for any pointer `p` whose evaluation changes nothing (`Safe.still`). -/
+
+/-- Whether `*(1 / (p != 0), q)` is `*p` with a check that fires only where `*p` is undefined. -/
+def sureDeref (p : Expr) (q : Expr := p) : Bool :=
+  let c : Expr := .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne p (.nullPtr (.pointer {} (.int .int))))) q
+  (Guard.relE false DataModel.lp64 [] [] (.load (.int .int) (.deref c)) (.load (.int .int) (.deref p))).rv
+
+/-- The pointer in the element `i` of an array of pointers. -/
+def slot (i : Expr) : Expr :=
+  .load (.pointer {} (.int .int)) (.deref (.ptrAdd (.pointer {} (.int .int)) (.decay (.var "t")) i))
+
+#guard sureDeref (.load (.pointer {} (.int .int)) (.var "p"))
+#guard sureDeref (slot (.intConst .int 1))
+#guard sureDeref (slot (.load (.int .int) (.var "i")))
+#guard sureDeref (.load (.pointer {} (.int .int)) (.deref (slot (.intConst .int 1))))
+-- not with another pointer, nor where the second evaluation may give another value
+#guard !sureDeref (slot (.intConst .int 1)) (slot (.intConst .int 2))
+#guard !sureDeref (slot (.assignOp .int .add .int true (.var "i") (.intConst .int 1)))
+#guard !sureDeref (.call (.function (.pointer {} (.int .int)) [] false) (.funcAddr "f") [])
 
 /-! ## In the kernel
 

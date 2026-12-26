@@ -186,37 +186,57 @@ section Cases2
 variable {ctx : Ctx Cfg.Graph} {g : Cfg.Graph → Sel.Graph} {X : Nat} {env : Env} {tmp : Temps}
   {regs : Regs} {m m' : Mem} {v : Value}
 
-theorem sel_vload {d a : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
-    (hrm : RM ctx.dm X tmp regs) (hok : Select.fits X ctx.dm k = true)
+theorem volatileRead_ok {t : CType} {p : Pointer} (hdm : DMOK ctx.dm X)
+    (hok : Select.fitsTy X ctx.dm t = true) (h : volatileRead ctx t p m = .ok (v, m')) :
+    VM ctx.dm X v (Sel.ofValue X v) := by
+  cases t with
+  | int k => exact volatileLoad_ok hdm (by simpa [Select.fitsTy, Select.fits] using hok) h
+  | pointer q t => exact volatilePtrLoad_ok hdm h
+  | _ => cases h
+
+theorem sel_vload {d a : Temp} {k : CType} {s : Temp} (hdm : DMOK ctx.dm X)
+    (hrm : RM ctx.dm X tmp regs) (hok : Select.fitsTy X ctx.dm k = true)
     (h : (Flat.Instr.vload d k a).eval ctx env tmp m = .ok (v, m')) :
     SelOk ctx g X env tmp regs m m' (Select.selInstr X ctx.dm ctx.tenv s (.vload d k a)) d v := by
   have hx : Sel.xlen (Kit.mapCtx g ctx) = X := hdm.ptr
-  have hwk : ctx.dm.width k ≤ X := by simpa [Select.fits] using hok
   simp only [Flat.Instr.eval] at h
   obtain ⟨p, m1, hp, h1⟩ := bind_ok h
   obtain ⟨hta, hm⟩ := asPtr_ok hp
   subst hm
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
-  refine ⟨_, ?_, RM.set hrm (volatileLoad_ok hdm hwk h1)⟩
+  refine ⟨_, ?_, RM.set hrm (volatileRead_ok hdm hok h1)⟩
   simp only [Select.selInstr]
   rw [exec_vload hra h1, hx]; rfl
 
-theorem sel_vstore {d a b : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
-    (hrm : RM ctx.dm X tmp regs) (hok : Select.fits X ctx.dm k = true)
-    (h : (Flat.Instr.vstore d k a b).eval ctx env tmp m = .ok (v, m')) :
-    SelOk ctx g X env tmp regs m m' (Select.selInstr X ctx.dm ctx.tenv s (.vstore d k a b))
+theorem sel_vstore {d a b : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
+    (hrm : RM ctx.dm X tmp regs) (hok : Select.fitsTy X ctx.dm t = true)
+    (h : (Flat.Instr.vstore d t a b).eval ctx env tmp m = .ok (v, m')) :
+    SelOk ctx g X env tmp regs m m' (Select.selInstr X ctx.dm ctx.tenv s (.vstore d t a b))
       d v := by
   have hx : Sel.xlen (Kit.mapCtx g ctx) = X := hdm.ptr
-  have hwk : ctx.dm.width k ≤ X := by simpa [Select.fits] using hok
   simp only [Flat.Instr.eval] at h
   obtain ⟨p, m1, hp, h1⟩ := bind_ok h
   obtain ⟨hta, hm⟩ := asPtr_ok hp
   subst hm
   obtain ⟨hra, hpa⟩ := VM.ptr_inv (hta ▸ hrm a)
+  cases t with
+  | pointer q t =>
+    obtain ⟨r, hvb, rfl⟩ := volatilePtrStore_ok h1
+    obtain ⟨hrb, hrl⟩ := VM.ptr_inv (hvb ▸ hrm b)
+    have hs : volatileWrite (Kit.mapCtx g ctx) (.pointer q t) p
+        (Sel.toValue (Kit.mapCtx g ctx).dm (.pointer q t) (regs b)) m1 = .ok (tmp b, m') := by
+      rw [hrb, hvb]
+      rw [hvb] at h1
+      exact h1
+    refine ⟨_, ?_, RM.set hrm (hrm b)⟩
+    simp only [Select.selInstr]
+    rw [exec_vstore hra hs]; rfl
+  | int k =>
+  have hwk : ctx.dm.width k ≤ X := by simpa [Select.fitsTy, Select.fits] using hok
   rcases volatileStore_ok h1 with ⟨k', y, hvb, hv⟩ | ⟨k', y, i, hvb, hc, hv⟩
   · subst hv
     obtain ⟨hrb, hy, hwy⟩ := VM.int_inv (hvb ▸ hrm b)
-    have hs : volatileStore (Kit.mapCtx g ctx) k p
+    have hs : volatileWrite (Kit.mapCtx g ctx) (.int k) p
         (Sel.toValue (Kit.mapCtx g ctx).dm (.int k) (regs b)) m1 =
         .ok (.int k (ctx.dm.convert k y), m') := by
       rw [hrb]
@@ -235,7 +255,7 @@ theorem sel_vstore {d a b : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
     obtain ⟨hrb, -, hy, hwy, -⟩ := VM.byte_inv (hvb ▸ hrm b)
     have e0 : ctx.dm.convert k (ofInt X y : Int) = ctx.dm.convert k y :=
       convert_ofInt_of hdm hy hwy hwk
-    have hs : volatileStore (Kit.mapCtx g ctx) k p
+    have hs : volatileWrite (Kit.mapCtx g ctx) (.int k) p
         (Sel.toValue (Kit.mapCtx g ctx).dm (.int k) (regs b)) m1 =
         .ok (.byte k (ctx.dm.convert k y) (.prov i), m') := by
       rw [hrb]
@@ -249,6 +269,7 @@ theorem sel_vstore {d a b : Temp} {k : IntKind} {s : Temp} (hdm : DMOK ctx.dm X)
     rw [exec_vstore hra hs, ← List.append_nil (Select.wrap X ctx.dm k d b),
       exec_wrap_byte hx hc hwk hrb (ofInt_lt X y), e0]
     rfl
+  | _ => cases h1
 
 theorem sel_store {d a b : Temp} {t : CType} {s : Temp} (hdm : DMOK ctx.dm X)
     (hrm : RM ctx.dm X tmp regs) (hok : Select.fitsTy X ctx.dm t = true)

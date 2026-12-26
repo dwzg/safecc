@@ -312,6 +312,18 @@ theorem low_volatileStore (k : safecc.C.IntKind) (a : Nat) (v : Raw.Val) :
     | exact lowP_bind (lowP_pure _) (keepP_pure _) fun x => hj x
     | exact lowP_bind (lowP_stuck _) (fun _ _ _ _ h => by cases h) fun x => hj x
 
+theorem low_volatileRead (t : CType) (a : Nat) :
+    Low (top := top) (Raw.volatileRead ctx t a) := by
+  unfold Raw.volatileRead; split
+  · exact low_volatileLoad ctx _ a
+  · exact lowP_stuck _
+
+theorem low_volatileWrite (t : CType) (a : Nat) (v : Raw.Val) :
+    Low (top := top) (Raw.volatileWrite ctx t a v) := by
+  unfold Raw.volatileWrite; split
+  · exact low_volatileStore ctx _ a v
+  · exact lowP_stuck _
+
 theorem low_lookupVar (env : Raw.Env) (x : Ident) : Low (top := top) (Raw.lookupVar ctx env x) := by
   unfold Raw.lookupVar
   split
@@ -351,9 +363,9 @@ theorem low_eval (env : Raw.Env) (r : Raw.Regs) (o : Op) :
   | store t a off b =>
     exact lowP_ite (low_bind (low_storeVal ctx t _ _) fun _ => lowP_pure _) (lowP_stuck _)
   | vload d k a =>
-    exact lowP_ite (low_bind (low_volatileLoad ctx k _) fun _ => lowP_pure _) (lowP_stuck _)
+    exact lowP_ite (low_bind (low_volatileRead ctx k _) fun _ => lowP_pure _) (lowP_stuck _)
   | vstore k a b =>
-    exact lowP_ite (low_bind (low_volatileStore ctx k _ _) fun _ => lowP_pure _) (lowP_stuck _)
+    exact lowP_ite (low_bind (low_volatileWrite ctx k _ _) fun _ => lowP_pure _) (lowP_stuck _)
   | call => exact lowP_stuck _
 
 end Actions

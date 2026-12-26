@@ -28,7 +28,7 @@ open safecc.C.Machine (act_bind_apply M_bind_apply Act_bind_apply)
 
 section
 
-variable {dm : DataModel} {tenv : TypeEnv}
+variable [PtrInv] {dm : DataModel} {tenv : TypeEnv}
 
 /-- The entry of a scope for an object of type `t` named `x` when its
 lifetime starts (§6.2.4p6): nothing is assigned. -/
@@ -43,14 +43,17 @@ def freshVars : List (Ident × CType) → Scope
   | [] => []
   | (x, t) :: ds => freshVars ds ++ [freshVar x t]
 
+omit [PtrInv] in
 theorem freshVar_name (x : Ident) (t : CType) : (freshVar x t).name = x := by
   unfold freshVar
   split <;> rfl
 
+omit [PtrInv] in
 theorem freshVar_tgt (x : Ident) (t : CType) : (freshVar x t).tgt = none := by
   unfold freshVar
   split <;> rfl
 
+omit [PtrInv] in
 theorem freshVars_tgt : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ freshVars ds → v.tgt = none
   | [], _, h => by simp [freshVars] at h
   | (x, t) :: ds, v, h => by
@@ -59,15 +62,18 @@ theorem freshVars_tgt : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ freshV
     · exact freshVars_tgt h
     · exact freshVar_tgt x t
 
+omit [PtrInv] in
 theorem freshVar_ty (x : Ident) (t : CType) : (freshVar x t).ty = t := by
   unfold freshVar
   split <;> rfl
 
+omit [PtrInv] in
 theorem freshVars_names : ∀ ds : List (Ident × CType),
     (freshVars ds).map (·.name) = (ds.map (·.1)).reverse
   | [] => rfl
   | (x, t) :: ds => by simp [freshVars, freshVars_names ds, freshVar_name]
 
+omit [PtrInv] in
 theorem freshVars_form : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ freshVars ds → ∃ x t, v = freshVar x t
   | [], _, h => by cases h
   | (x, t) :: ds, v, h => by
@@ -76,11 +82,13 @@ theorem freshVars_form : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ fresh
     · exact freshVars_form h
     · exact ⟨x, t, rfl⟩
 
+omit [PtrInv] in
 theorem freshVar_hidden (x : Ident) (t : CType) : (freshVar x t).hidden = false := by
   apply Var.not_hidden_fix
   unfold freshVar
   split <;> rfl
 
+omit [PtrInv] in
 /-- An object that is not a pointer, when its lifetime starts. -/
 theorem freshVar_obj {x : Ident} {t : CType} (hnp : ∀ q U, t ≠ .pointer q U) :
     (∀ q U, (freshVar x t).agg ≠ some (.pointer q U)) ∧ (freshVar x t).ro = false ∧
@@ -92,6 +100,7 @@ theorem freshVar_obj {x : Ident} {t : CType} (hnp : ∀ q U, t ≠ .pointer q U)
     exact absurd rfl (hnp q U)
   · exact ⟨fun q U e => hnp q U (Option.some.inj e), rfl, fun o => by simp [Var.ini, Var.has]⟩
 
+omit [PtrInv] in
 theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
     (h : declVar dm tenv b x t = some v) :
     (∃ k, t = .int k ∧ v = { name := x, kind := k, init := b }) ∨
@@ -113,6 +122,7 @@ theorem declVar_cases {b : Bool} {x : Ident} {t : CType} {v : Var}
       exact absurd hc.1 (by simp)
     · cases h
 
+omit [PtrInv] in
 theorem declVars_cons {b : Bool} {x : Ident} {t : CType} {ds : List (Ident × CType)} {vs : List Var}
     (h : declVars dm tenv b ((x, t) :: ds) = .ok vs) :
     ∃ v vs', declVar dm tenv b x t = some v ∧ declVars dm tenv b ds = .ok vs' ∧
@@ -134,6 +144,7 @@ def ParamTy : CType → Prop
   | .composite .struct _ => True
   | _ => False
 
+omit [PtrInv] in
 /-- The objects a block declares: of the types of the profile, with
 nothing assigned (§6.2.4p6). -/
 theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
@@ -168,6 +179,7 @@ theorem declVars_block : ∀ {ds : List (Ident × CType)} {vs : List Var},
 /-- The scope with every object assigned. -/
 def allInit (Γ : Scope) : Scope := Γ.map fun v => { v with init := true }
 
+omit [PtrInv] in
 /-- The parameters of a function: objects of integer, pointer and
 structure types, which the call assigns (§6.9.1p10). -/
 theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
@@ -198,10 +210,12 @@ theorem declVars_params : ∀ {ds : List (Ident × CType)} {ps : List Var},
       · exact ⟨trivial, .inl hok'⟩
       · exact hok d hm
 
+omit [PtrInv] in
 theorem freshVar_adr (x : Ident) (t : CType) : (freshVar x t).adr = none := by
   unfold freshVar
   split <;> rfl
 
+omit [PtrInv] in
 theorem freshVars_adr : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ freshVars ds → v.adr = none
   | [], _, h => by cases h
   | (x, t) :: ds, v, h => by
@@ -210,6 +224,7 @@ theorem freshVars_adr : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ freshV
     · exact freshVars_adr h
     · exact freshVar_adr x t
 
+omit [PtrInv] in
 /-- A declared name denotes the object of its declaration. -/
 theorem freshVars_find : ∀ {ds : List (Ident × CType)} {x : Ident} {t : CType},
     (ds.map (·.1)).Nodup → (x, t) ∈ ds →
@@ -231,8 +246,11 @@ theorem freshVars_find : ∀ {ds : List (Ident × CType)} {x : Ident} {t : CType
 
 end
 
+variable [PtrInv]
+
 /-! ## Assigning every object of a scope -/
 
+omit [PtrInv] in
 theorem find_assign : ∀ {Γ : Scope} {x y : Ident} {w : Var}, Γ.find x = some w →
     ∃ w', (Γ.assign y).find x = some w' ∧ w'.kind = w.kind ∧ w'.agg = w.agg ∧ w'.ro = w.ro ∧
       w'.cnt = w.cnt ∧ w'.out = w.out ∧ w'.fn = w.fn
@@ -257,6 +275,7 @@ theorem find_assign : ∀ {Γ : Scope} {x y : Ident} {w : Var}, Γ.find x = some
         obtain ⟨w', hw', hk⟩ := find_assign (y := y) (Γ := Γ) h
         exact ⟨w', by rw [Scope.find_cons_ne hvx']; exact hw', hk⟩
 
+omit [PtrInv] in
 theorem assign_names : ∀ (Γ : Scope) (x : Ident), (Γ.assign x).map (·.name) = Γ.map (·.name)
   | [], _ => rfl
   | v :: Γ, x => by
@@ -265,6 +284,7 @@ theorem assign_names : ∀ (Γ : Scope) (x : Ident), (Γ.assign x).map (·.name)
     · rfl
     · simp [assign_names Γ x]
 
+omit [PtrInv] in
 theorem allInit_assign : ∀ (Γ : Scope) (x : Ident), allInit (Γ.assign x) = allInit Γ
   | [], _ => rfl
   | v :: Γ, x => by
@@ -274,6 +294,7 @@ theorem allInit_assign : ∀ (Γ : Scope) (x : Ident), allInit (Γ.assign x) = a
     · simp only [allInit, List.map_cons, List.cons.injEq, true_and]
       exact allInit_assign Γ x
 
+omit [PtrInv] in
 /-- After an assignment to `x`, the object named `x` is assigned, and
 every object assigned before still is. -/
 theorem assign_mem : ∀ {Γ : Scope} {x : Ident} {w : Var}, (Γ.map (·.name)).Nodup →
@@ -295,6 +316,7 @@ theorem assign_mem : ∀ {Γ : Scope} {x : Ident} {w : Var}, (Γ.map (·.name)).
       · obtain ⟨h1, v', hv', h2⟩ := assign_mem hnd.2 h
         exact ⟨h1, v', List.mem_cons_of_mem _ hv', h2⟩
 
+omit [PtrInv] in
 theorem le_allInit_self : ∀ {Γ : Scope}, (∀ v ∈ Γ, v.init = true) → Le (allInit Γ) Γ
   | [], _ => trivial
   | v :: _, h =>
@@ -305,6 +327,7 @@ theorem le_allInit_self : ∀ {Γ : Scope}, (∀ v ∈ Γ, v.init = true) → Le
 /-- The scope after assignments to the names `xs`, in order. -/
 def assignAll (Γ : Scope) (xs : List Ident) : Scope := xs.foldl Scope.assign Γ
 
+omit [PtrInv] in
 /-- Once every name of a scope has been assigned, every object is. -/
 theorem le_assignAll : ∀ (xs : List Ident) (Γ : Scope), (Γ.map (·.name)).Nodup →
     (∀ v ∈ Γ, v.name ∈ xs ∨ v.init = true) → Le (allInit Γ) (assignAll Γ xs)
@@ -328,9 +351,11 @@ variable {B : Type} {ctx : Ctx B}
 def setTy (Θ : Typing) (id : AllocId) (T : CType) : Typing :=
   { Θ with ty := fun i => if i = id then T else Θ i }
 
+omit [PtrInv] in
 theorem setTy_self (Θ : Typing) (id : AllocId) (T : CType) : setTy Θ id T id = T := by
   simp [setTy]
 
+omit [PtrInv] in
 theorem setTy_ne (Θ : Typing) {i id : AllocId} (T : CType) (h : i ≠ id) : setTy Θ id T i = Θ i := by
   simp [setTy, h]
 
@@ -401,7 +426,7 @@ theorem allocFold {dm : DataModel} {tenv : TypeEnv} {n : Nat} (hpos : ∀ k, 0 <
         subst ht
         rw [hf _ _ _ _ _ _ _
           (rfl : sizeAlign dm tenv (.pointer q U) = some (dm.sizeofPointer, dm.sizeofPointer))]
-        refine OkA.bind (allocObject_cell hptr _ m) ?_
+        refine OkA.bind (allocObject_cell hptr _ m hlim) ?_
         rintro ⟨id, base⟩ m1 ⟨hid, hcell, hlen, hpres, hl, hhd⟩
         dsimp only at hid hcell
         subst hid
@@ -465,11 +490,13 @@ theorem allocObjects_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm
 
 /-! ## The end of a lifetime -/
 
+omit [PtrInv] in
 theorem kill_allocs (m : Mem) (id : AllocId) : (m.kill id).allocs.length = m.allocs.length ∧
     ∀ j, j ≠ id → (m.kill id).allocs[j]? = m.allocs[j]? := by
   refine ⟨by simp [Mem.kill], fun j hj => ?_⟩
   simp [Mem.kill, Ne.symm hj]
 
+omit [PtrInv] in
 theorem killAll_allocs : ∀ (ids : List AllocId) (m : Mem),
     (ids.foldl Mem.kill m).allocs.length = m.allocs.length ∧
       ∀ j, j ∉ ids → (ids.foldl Mem.kill m).allocs[j]? = m.allocs[j]?
@@ -480,11 +507,13 @@ theorem killAll_allocs : ∀ (ids : List AllocId) (m : Mem),
     exact ⟨h1.trans k1, fun j hj => (h2 j fun h => hj (List.mem_cons_of_mem _ h)).trans
       (k2 j fun e => hj (e ▸ List.mem_cons_self))⟩
 
+omit [PtrInv] in
 theorem killAll_eq (ids : List AllocId) (m : Mem) :
     killAll ids m = .ok ((), ids.foldl Mem.kill m) := rfl
 
 /-! ## Calls -/
 
+omit [PtrInv] in
 /-- The function a name designates is found, and its frame taken if there
 is room (§6.5.2.2p1, §5.2.4.1). -/
 theorem lookupFun_spec {p : Pointer} {id : AllocId} {fd : Fun B} {a : Allocation} {m : Mem}
@@ -586,6 +615,7 @@ def ParamVar (t : CType) (w : Var) : Prop :=
   | .composite .struct tag => w.agg = some (.composite .struct tag) ∧ w.ro = false
   | _ => False
 
+omit [PtrInv] in
 theorem paramVar_fresh (x : Ident) {t : CType} (h : ParamTy t) : ParamVar t (freshVar x t) := by
   cases t with
   | int k => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -604,6 +634,7 @@ def StoredAt (dm : DataModel) (m : Mem) (id : AllocId) : CType → Value → Pro
   | .pointer _ _, .ptr qv => HoldsP dm m id qv
   | _, _ => True
 
+omit [PtrInv] in
 theorem StoredAt.of_eq {dm : DataModel} {m m' : Mem} {id : AllocId} {t : CType} {v : Value}
     (h : StoredAt dm m id t v) (he : m'.allocs[id]? = m.allocs[id]?) : StoredAt dm m' id t v := by
   unfold StoredAt at h ⊢
@@ -616,6 +647,7 @@ theorem StoredAt.of_eq {dm : DataModel} {m m' : Mem} {id : AllocId} {t : CType} 
 def Stored (dm : DataModel) (env : Env) (m : Mem) (e : (Ident × CType) × Value) : Prop :=
   ∃ p id, env.lookup e.1.1 = some p ∧ p.prov = .alloc id ∧ StoredAt dm m id e.1.2 e.2
 
+omit [PtrInv] in
 theorem ids_of_lookup : ∀ {env : Env} {x : Ident} {p : Pointer} {id : AllocId},
     env.lookup x = some p → p.prov = .alloc id → id ∈ ids env
   | [], _, _, _, h, _ => by cases h
@@ -665,6 +697,7 @@ theorem Vars.lookup_ne {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat}
         exact hid (e ▸ ids_of_lookup hx hp)
       · exact Vars.lookup_ne ht hx hy hne hp
 
+omit [PtrInv] in
 theorem find_assign_ne : ∀ {Γ : Scope} {x y : Ident}, y ≠ x → (Γ.assign x).find y = Γ.find y
   | [], _, _, _ => rfl
   | v :: Γ, x, y, h => by
@@ -872,6 +905,7 @@ def cntOf (dm : DataModel) (params : List (Ident × CType)) (args : List Value) 
   | some ((_, .int kc), .int _ y) => dm.convert kc y
   | _ => 0
 
+omit [PtrInv] in
 theorem find_nodup {α : Type} (f : α → Ident) : ∀ {l : List α} {e : α}, (l.map f).Nodup → e ∈ l →
     l.find? (fun e' => f e' == f e) = some e
   | [], _, _, h => by cases h
@@ -889,6 +923,7 @@ theorem find_nodup {α : Type} (f : α → Ident) : ∀ {l : List α} {e : α}, 
 def cntPtrs (cs : List (Ident × Ident)) (params : List (Ident × CType)) : List Ident :=
   (params.filter fun p => unset cs p).map (·.1)
 
+omit [PtrInv] in
 theorem cntPtrs_contains {cs : List (Ident × Ident)} {params : List (Ident × CType)}
     {x : Ident} {t : CType} (hnd : (params.map (·.1)).Nodup) (hxt : (x, t) ∈ params) :
     (cntPtrs cs params).contains x = unset cs (x, t) := by
@@ -934,6 +969,7 @@ theorem ParOK.toSt {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
         ↓reduceIte]
       exact h
 
+omit [PtrInv] in
 theorem cntOf_eq {dm : DataModel} {params : List (Ident × CType)} {args : List Value}
     {c : Ident} {kc k : IntKind} {y : Int} (hnd : (params.map (·.1)).Nodup)
     (hlen : args.length = params.length)
@@ -957,6 +993,7 @@ def fnOf (params : List (Ident × CType)) (args : List Value) (x : Ident) :
   | some ((_, .pointer _ U), .ptr qv) => if isFn U then some (U, qv) else none
   | _ => none
 
+omit [PtrInv] in
 theorem fnOf_eq {params : List (Ident × CType)} {args : List Value}
     {x : Ident} {q : Quals} {U : CType} {qv : Pointer} (hnd : (params.map (·.1)).Nodup)
     (hlen : args.length = params.length) (hU : isFn U = true)
@@ -973,6 +1010,7 @@ theorem fnOf_eq {params : List (Ident × CType)} {args : List Value}
   rw [hf]
   simp [hU]
 
+omit [PtrInv] in
 /-- What the typing has for a parameter that is a pointer to a function:
 the argument for it. -/
 theorem fnOf_some {params : List (Ident × CType)} {args : List Value} {x : Ident} {U : CType}
@@ -991,6 +1029,7 @@ theorem fnOf_some {params : List (Ident × CType)} {args : List Value} {x : Iden
     · cases h
   · cases h
 
+omit [PtrInv] in
 theorem mem_zip_left {α β : Type} : ∀ {l1 : List α} {l2 : List β} {x : α},
     l2.length = l1.length → x ∈ l1 → ∃ y, (x, y) ∈ l1.zip l2
   | [], _, _, _, h => by cases h
@@ -1001,6 +1040,7 @@ theorem mem_zip_left {α β : Type} : ∀ {l1 : List α} {l2 : List β} {x : α}
     · obtain ⟨y, hy⟩ := mem_zip_left (l2 := l2) (by simpa using hl) h
       exact ⟨y, by simp [hy]⟩
 
+omit [PtrInv] in
 theorem allInit_fresh_mem : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ allInit (freshVars ds) →
     ∃ x t, (x, t) ∈ ds ∧ v = { freshVar x t with init := true }
   | [], _, h => by simp [allInit, freshVars] at h
@@ -1012,6 +1052,7 @@ theorem allInit_fresh_mem : ∀ {ds : List (Ident × CType)} {v : Var}, v ∈ al
       exact ⟨x', t', List.mem_cons_of_mem _ hm, rfl⟩
     · exact ⟨x, t, List.mem_cons_self, rfl⟩
 
+omit [PtrInv] in
 theorem Var.count_name (cs : List (Ident × Ident)) (v : Var) : (v.count cs).name = v.name := by
   unfold Var.count
   split
@@ -1019,6 +1060,7 @@ theorem Var.count_name (cs : List (Ident × Ident)) (v : Var) : (v.count cs).nam
   · split <;> rfl
   · rfl
 
+omit [PtrInv] in
 theorem Var.count_agg (cs : List (Ident × Ident)) (v : Var) : (v.count cs).agg = v.agg := by
   unfold Var.count
   split
@@ -1026,6 +1068,7 @@ theorem Var.count_agg (cs : List (Ident × Ident)) (v : Var) : (v.count cs).agg 
   · split <;> rfl
   · rfl
 
+omit [PtrInv] in
 theorem freshVar_agg_none {x : Ident} {t : CType} (h : (freshVar x t).agg = none) :
     ∃ k, t = .int k := by
   unfold freshVar at h
@@ -1034,6 +1077,7 @@ theorem freshVar_agg_none {x : Ident} {t : CType} (h : (freshVar x t).agg = none
   · cases h
   · cases h
 
+omit [PtrInv] in
 theorem lookup_mem {β : Type} : ∀ {l : List (Ident × β)} {a : Ident} {b : β},
     l.lookup a = some b → (a, b) ∈ l
   | [], _, _, h => by cases h
@@ -1115,15 +1159,18 @@ theorem CntArgs.pre {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m
     exact ⟨_, s, al, hv, h3⟩
   · cases h2
 
+omit [PtrInv] in
 theorem Var.count_adr (cs : List (Ident × Ident)) (v : Var) : (Var.count cs v).adr = v.adr := by
   unfold Var.count
   repeat' split
   all_goals rfl
 
+omit [PtrInv] in
 theorem Var.outify_adr (os : List Ident) (v : Var) : (Var.outify os v).adr = v.adr := by
   unfold Var.outify
   split <;> rfl
 
+omit [PtrInv] in
 /-- The entry of a parameter in the scope of a function's parameters. -/
 theorem find_params {params : List (Ident × CType)} {cs : List (Ident × Ident)}
     {os : List Ident} {x : Ident} {t : CType} (hnd : (params.map (·.1)).Nodup)
@@ -1154,6 +1201,7 @@ theorem find_params {params : List (Ident × CType)} {cs : List (Ident × Ident)
   rw [e0, List.find?_map, e1, List.find?_map, e2, this]
   rfl
 
+omit [PtrInv] in
 /-- What the check of a function's out-parameters (`outsOk`) says of the
 parameters: each is of a pointer type, to a type that is not `const`, and
 not declared with `__counted_by`. -/
@@ -1299,6 +1347,7 @@ theorem Vars.remap {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m 
 def initExcept (os : List Ident) (Γ : Scope) : Scope :=
   Γ.map fun v => if os.contains v.name = true then v else { v with init := true }
 
+omit [PtrInv] in
 theorem initExcept_assign (os : List Ident) : ∀ (Γ : Scope) (x : Ident), os.contains x = false →
     initExcept os (Γ.assign x) = initExcept os Γ
   | [], _, _ => rfl
@@ -1311,6 +1360,7 @@ theorem initExcept_assign (os : List Ident) : ∀ (Γ : Scope) (x : Ident), os.c
     · simp only [initExcept, List.map_cons, List.cons.injEq, true_and]
       exact initExcept_assign os Γ x hx
 
+omit [PtrInv] in
 theorem le_initExcept_self (os : List Ident) : ∀ {Γ : Scope},
     (∀ v ∈ Γ, os.contains v.name = true ∨ v.init = true) → Le (initExcept os Γ) Γ
   | [], _ => trivial
@@ -1328,6 +1378,7 @@ theorem le_initExcept_self (os : List Ident) : ∀ {Γ : Scope},
       exact ⟨rfl, rfl, rfl, rfl, fun _ => hi, fun i _ => Var.has_init hi i, (fun h => by simp at h),
         fun _ => Fact.leAll_refl _, ht⟩
 
+omit [PtrInv] in
 /-- Once every name of a scope but the out-parameters has been assigned,
 every object but those is. -/
 theorem le_assignAll_except (os : List Ident) : ∀ (xs : List Ident) (Γ : Scope),
@@ -1349,6 +1400,7 @@ theorem le_assignAll_except (os : List Ident) : ∀ (xs : List Ident) (Γ : Scop
     rw [initExcept_assign os Γ x (hxs x List.mem_cons_self)] at this
     exact this
 
+omit [PtrInv] in
 theorem initExcept_fresh_mem (os : List Ident) : ∀ {ds : List (Ident × CType)} {v : Var},
     v ∈ initExcept os (freshVars ds) → ∃ x t, (x, t) ∈ ds ∧
       v = if os.contains x = true then freshVar x t else { freshVar x t with init := true }
@@ -1362,10 +1414,12 @@ theorem initExcept_fresh_mem (os : List Ident) : ∀ {ds : List (Ident × CType)
     · refine ⟨x, t, List.mem_cons_self, ?_⟩
       simp only [freshVar_name]
 
+omit [PtrInv] in
 theorem freshVar_init (x : Ident) (t : CType) : (freshVar x t).init = false := by
   unfold freshVar
   split <;> rfl
 
+omit [PtrInv] in
 theorem Var.outify_count_init (os : List Ident) (cs : List (Ident × Ident)) (v : Var)
     (h : os.contains v.name = true) :
     Var.outify os (Var.count cs { v with init := true }) = Var.outify os (Var.count cs v) := by
@@ -1385,6 +1439,7 @@ out-parameter is unassigned, every other parameter assigned. -/
 def parVar (os : List Ident) (cs : List (Ident × Ident)) (v : Var) : Var :=
   Var.outify os (Var.count cs { v with init := true })
 
+omit [PtrInv] in
 theorem initExcept_map (os us : List Ident) (cs : List (Ident × Ident)) : ∀ Γ : Scope,
     (initExcept us Γ).map (parVar os cs) =
       ((allInit Γ).map (Var.count cs)).map (Var.outify os)
@@ -1404,6 +1459,7 @@ noncomputable def outOp (dm : DataModel) (m : Mem) (os : List Ident) (env : Env)
     if h : ∃ qv, HoldsP dm m id qv then h.choose else Pointer.null
   else Pointer.null
 
+omit [PtrInv] in
 theorem outOp_out {dm : DataModel} {m : Mem} {os : List Ident} {env : Env} {x : Ident}
     {p qv : Pointer} {id : AllocId} (hptr : 0 < dm.sizeofPointer) (hx : os.contains x = true)
     (hl : env.lookup x = some p) (hp : p.prov = .alloc id) (hP : HoldsP dm m id qv) :
@@ -1415,6 +1471,7 @@ theorem outOp_out {dm : DataModel} {m : Mem} {os : List Ident} {env : Env} {x : 
   simp only [h1, h2, ↓reduceIte, ↓reduceDIte]
   exact HoldsP.unique hptr h2.choose_spec hP
 
+omit [PtrInv] in
 theorem outOp_none {dm : DataModel} {m : Mem} {os : List Ident} {env : Env} {id : AllocId}
     (h : ∀ x p, os.contains x = true → env.lookup x = some p → p.prov ≠ .alloc id) :
     outOp dm m os env id = Pointer.null := by
@@ -1769,7 +1826,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
       m.allocs.length ≤ m'.allocs.length ∧
       (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (∀ i ∈ r.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.1, m.allocs.length ≤ i ∧ ∀ a, m'.allocs[i]? = some a → a.readOnly = false) ∧
-      (Hid m → Hid m')) := by
+      (Hid m → Hid m') ∧ ∀ e ∈ params.zip args, Stored ctx.dm r.1 m' e) := by
   obtain ⟨rfl, hpt⟩ := declVars_params hd
   unfold bindParams
   simp only [bne_self_eq_false, Bool.false_eq_true, hlen, false_or, ↓reduceIte]
@@ -1835,7 +1892,7 @@ theorem bindParams_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
           · exact ⟨rfl, .inl rfl⟩
           · exact ⟨rfl, .inr ⟨_, _, rfl⟩⟩
           · exact ⟨rfl, .inl rfl⟩
-        split <;> exact hf) i hi⟩, fun h => h7 (hhd1 h)⟩
+        split <;> exact hf) i hi⟩, fun h => h7 (hhd1 h), h6⟩
 
 /-- Entering a function of the profile (§6.5.2.2). -/
 theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
@@ -1860,7 +1917,7 @@ theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
       m.allocs.length ≤ m'.allocs.length ∧
       (∀ j, j < m.allocs.length → m'.allocs[j]? = m.allocs[j]?) ∧ m'.limit = m.limit ∧
       (∀ i ∈ r.2.2, m.allocs.length ≤ i) ∧ (∀ i ∈ ids r.2.1, m.allocs.length ≤ i ∧ ∀ a, m'.allocs[i]? = some a → a.readOnly = false) ∧
-      (Hid m → Hid m')) := by
+      (Hid m → Hid m') ∧ ∀ e ∈ fd.params.zip args, Stored ctx.dm r.2.1 m' e) := by
   unfold enterFun
   refine OkA.eq_bind (a := p) (m1 := m) rfl ?_
   have hargs1 : ∀ m1 : Mem, m1.allocs = m.allocs → ∀ e ∈ fd.params.zip args,
@@ -1875,41 +1932,48 @@ theorem enterFun_spec (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
   rintro _ m1 ⟨rfl, hm1, hl1⟩
   refine OkA.bind (bindParams_spec hpos hptr Θ _ os hd hnd hlen (hargs1 m1 hm1) (hcnt1 m1 hm1)
     hos (by rw [hl1]; exact hlim)) ?_
-  rintro r m2 ⟨Θ', h0, h1, hop, hfn, hadr, h2, h3, h4, h5, h6, h7⟩
+  rintro r m2 ⟨Θ', h0, h1, hop, hfn, hadr, h2, h3, h4, h5, h6, h7, h8⟩
   rw [hm1] at h0 h1 h2 h3 h5 h6
   exact ⟨Θ', rfl, h0, h1, hop, hfn, hadr, h2, h3, h4.trans hl1, h5, h6,
-    fun h => h7 (show Hid m1 by unfold Hid; rw [hm1]; exact h)⟩
+    fun h => h7 (show Hid m1 by unfold Hid; rw [hm1]; exact h), h8⟩
 
 /-- The memory a function leaves: its frame given back and the lifetime
 of its parameters ended (§6.2.4p6). -/
 def leaveMem (ctx : Ctx B) (fd : Fun B) (ids : List AllocId) (m : Mem) : Mem :=
   ids.foldl Mem.kill { m with frames := m.frames - ctx.platform.frame fd.name }
 
+omit [PtrInv] in
 theorem leaveMem_allocs (fd : Fun B) (ids : List AllocId) (m : Mem) :
     (leaveMem ctx fd ids m).allocs.length = m.allocs.length ∧
       ∀ j, j ∉ ids → (leaveMem ctx fd ids m).allocs[j]? = m.allocs[j]? :=
   killAll_allocs ids _
 
+omit [PtrInv] in
 theorem Hid.killAll : ∀ (ids : List AllocId) {m : Mem}, Hid m → Hid (ids.foldl Mem.kill m)
   | [], _, h => h
   | id :: ids, _, h => Hid.killAll ids (h.kill id)
 
+omit [PtrInv] in
 theorem leaveMem_hid (fd : Fun B) (ids : List AllocId) {m : Mem} (h : Hid m) :
     Hid (leaveMem ctx fd ids m) :=
   Hid.killAll ids (m := { m with frames := m.frames - ctx.platform.frame fd.name }) h
 
+omit [PtrInv] in
 theorem leaveMem_limit (fd : Fun B) (ids : List AllocId) (m : Mem) :
     (leaveMem ctx fd ids m).limit = m.limit := by
   unfold leaveMem
   rw [Mem.foldl_kill_limit]
 
+omit [PtrInv] in
 theorem bind_eq {α β : Type} {x : Act α} {f : α → Act β} {m m1 : Mem} {a : α}
     (h : x m = .ok (a, m1)) : (x >>= f) m = f a m1 := by
   rw [Act_bind_apply, h]
 
+omit [PtrInv] in
 theorem popFrame_eq (fd : Fun B) (m : Mem) :
     popFrame ctx fd m = .ok ((), { m with frames := m.frames - ctx.platform.frame fd.name }) := rfl
 
+omit [PtrInv] in
 /-- A `void` function returns (§6.8.6.4p1, §6.9.1p12). -/
 theorem leaveFun_void {fd : Fun B} {ids : List AllocId} {out : Outcome} {m : Mem}
     (h : (fd.ret == CType.void) = true) (ho : out = .normal ∨ out = .ret none) :
@@ -1918,6 +1982,7 @@ theorem leaveFun_void {fd : Fun B} {ids : List AllocId} {out : Outcome} {m : Mem
   rw [bind_eq (popFrame_eq fd m), bind_eq (killAll_eq ids _)]
   rcases ho with rfl | rfl <;> (simp only [h, ↓reduceIte]; rfl)
 
+omit [PtrInv] in
 /-- `main` reaches its closing brace: it returns 0 (§5.1.2.2.3). -/
 theorem leaveFun_main {fd : Fun B} {ids : List AllocId} {m : Mem}
     (h : (fd.ret == CType.void) = false) (hm : (fd.name == ctx.mainName) = true) :
@@ -1927,6 +1992,7 @@ theorem leaveFun_main {fd : Fun B} {ids : List AllocId} {m : Mem}
   simp only [h, hm, Bool.false_eq_true, ↓reduceIte]
   rfl
 
+omit [PtrInv] in
 /-- A function returns an integer of its return type (§6.8.6.4p3). -/
 theorem leaveFun_ret {fd : Fun B} {ids : List AllocId} {m : Mem} {k : IntKind} (x : Int)
     (h : fd.ret = .int k) :
@@ -1937,6 +2003,7 @@ theorem leaveFun_ret {fd : Fun B} {ids : List AllocId} {m : Mem} {k : IntKind} (
   rw [bind_eq (retCheck_int k x _)]
   rfl
 
+omit [PtrInv] in
 /-- A function returns a value of the structure type it returns
 (§6.8.6.4p3). -/
 theorem leaveFun_agg {fd : Fun B} {ids : List AllocId} {m : Mem} {tag : String}
@@ -1948,6 +2015,7 @@ theorem leaveFun_agg {fd : Fun B} {ids : List AllocId} {m : Mem} {tag : String}
   rfl
 
 
+omit [PtrInv] in
 /-- A function returns a pointer (§6.8.6.4p3). -/
 theorem leaveFun_ptr {fd : Fun B} {ids : List AllocId} {m : Mem} {q : Quals} {U : CType}
     (qv : Pointer) (h : fd.ret = .pointer q U) :

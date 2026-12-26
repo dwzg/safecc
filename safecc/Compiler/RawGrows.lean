@@ -122,6 +122,14 @@ theorem rg_volatileLoad (k : IntKind) (a : Nat) : RG (volatileLoad ctx k a) := b
   unfold volatileLoad; rgrows
 theorem rg_volatileStore (k : IntKind) (a : Nat) (v : Val) : RG (volatileStore ctx k a v) := by
   unfold volatileStore; rgrows
+theorem rg_volatileRead (t : CType) (a : Nat) : RG (volatileRead ctx t a) := by
+  unfold volatileRead; split
+  · exact rg_volatileLoad _ _ _
+  · unfold stuck; rgrows
+theorem rg_volatileWrite (t : CType) (a : Nat) (v : Val) : RG (volatileWrite ctx t a v) := by
+  unfold volatileWrite; split
+  · exact rg_volatileStore _ _ _ _
+  · unfold stuck; rgrows
 
 theorem rg_allocObject (s a : Nat) : RG (allocObject s a) := by
   constructor
@@ -144,8 +152,8 @@ theorem rg_allocObject (s a : Nat) : RG (allocObject s a) := by
 
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_loadVal _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_storeVal _ _ _ _)
-macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_volatileLoad _ _ _)
-macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_volatileStore _ _ _ _)
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_volatileRead _ _ _)
+macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_volatileWrite _ _ _ _)
 macro_rules | `(tactic| rg_step) => `(tactic| with_reducible exact rg_allocObject _ _)
 
 theorem rg_allocObjects (env : Env) (decls : List (Ident × CType)) :

@@ -156,11 +156,11 @@ definition, what the call in the linked program leaves behind
 (\lean{callStore}), and not a hypothesis. The other end-to-end theorems have
 no storage, and say nothing of a run that computes with floating types.
 
-Not in the fragment are: a compound assignment with a floating operand where
-both sides call a function, or whose left side is a bit-field; volatile objects of
-floating type; arguments of type \lean{long double} for an ellipsis; and
-\lean{sizeof} of an expression in the static initializer of a floating object. The
-semantics also defines too little in one case: it takes a read of a \lean{long
+Not in the fragment are: compound assignments with a floating operand and calls
+on both sides that nest more than four deep; volatile objects of floating type,
+and compound assignments of floating operands to volatile integers;
+arguments of type \lean{long double} for an ellipsis; and \lean{sizeof} of an
+expression in the static initializer of a floating object. The semantics also defines too little in one case: it takes a read of a \lean{long
 double} that contains a byte of a pointer as undefined.
 
 \subsection{64-bit integers on RV32}\label{sec:wide}
@@ -218,8 +218,12 @@ order and with their values (§5.1.2.3p6). Volatile accesses to ordinary
 objects are not part of the machine's trace. For these the proofs reach to
 the core program: a run of the source and the run of the core program end
 in the same memory, its list of events included. That the machine code
-makes each of them, once and in that order, is not a theorem; we looked at
-it in the loads and stores of one small program, on both targets. \lean{compile_correct} is stated for
+makes each of them, once and in that order, is not a theorem. A test runs
+executables in a small simulator and compares each load and store of a
+volatile object with what our rule for accesses asks, for 19 types of
+objects on both targets. When we wrote it, it found that a volatile pointer
+was read twice for one access, and that an assignment wrote it twice and read it
+back; now each access is one. \lean{compile_correct} is stated for
 the layout's own device-input function. \lean{compile_correct_input}
 holds for every input: what a volatile read returns is unknown to the
 implementation (§6.7.3p7), and the executable does not depend on it

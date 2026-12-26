@@ -452,7 +452,7 @@ def stmt (E : Env) (ret : Ty) (Γ : Scope) : Stmt → Stmt
   | .block ds b =>
     let E := { E with less := E.less.filter fun r => !ds.any fun d => d.1 == r.1 || d.1 == r.2 }
     match declVars E.dm E.tenv false ds with
-    | .ok vs => .block ds (stmt E ret (moveVars Γ b vs ++ Γ) b)
+    | .ok vs => .block ds (stmt E ret (moveVars E.dm E.tenv Γ b (cellsIn E.outs.stat E.funs E.globs Γ b ds) vs ++ Γ) b)
     | .error _ => .block ds b
   | .labeled l s => .labeled l (stmt { E with less := [] } ret Γ s)
   | .switch k e b => let e := rv (E.enter e) Γ e; .switch k e (stmt { E with less := [] } ret (after E Γ e) b)
@@ -505,7 +505,7 @@ def function (E : Env) (fd : FunDef) : FunDef :=
   let E := { E with fname := fd.name }
   match Ty.ofCType fd.ret, declVars E.dm E.tenv true fd.params with
   | some ret, .ok ps =>
-    let ps := moveParams fd.counts fd.body ((ps.map (Var.count fd.counts)).map (Var.outify (E.outs fd.name)))
+    let ps := moveParams E.dm E.tenv fd.counts fd.body (E.outs.stat fd.name) ((ps.map (Var.count fd.counts)).map (Var.outify (E.outs fd.name)))
     if needs (fd.counts.map (·.1)) fd.body then
       let Γ := Scope.placeLin (ps ++ E.globs)
       let b := stmt E ret Γ fd.body
@@ -526,7 +526,8 @@ def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun
   | .ok tenv =>
     match globScope t.dataModel tenv p.globals with
     | .ok G =>
-      let E : Env := { dm := t.dataModel, tenv, funs := p.funs, globs := G, dev, outs := { outs := fun _ => [] }, loose }
+      let S := statsOf p.funs G
+      let E : Env := { dm := t.dataModel, tenv, funs := p.funs, globs := G, dev, outs := { outs := fun _ => [], stat := statIn S }, loose }
       { p with funs := p.funs.map (function E) }
     | .error _ => p
   | .error _ => p

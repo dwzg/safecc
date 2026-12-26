@@ -98,8 +98,10 @@ def expr (e : Expr) : String :=
     else s!"({expr l} {binSym op}= {expr r})"
   | .ptrAssignAdd _ post l n =>
     if post && isOne n then s!"({expr l}++)" else s!"({expr l} += {expr n})"
-  | .vload k e => s!"(*(volatile {k.cName} *)&{expr e})"
-  | .vstore k l r => s!"(*(volatile {k.cName} *)&{expr l} = {expr r})"
+  | .vload (.int k) e => s!"(*(volatile {k.cName} *)&{expr e})"
+  | .vload t e => s!"(*({t} volatile *)&{expr e})"
+  | .vstore (.int k) l r => s!"(*(volatile {k.cName} *)&{expr l} = {expr r})"
+  | .vstore t l r => s!"(*({t} volatile *)&{expr l} = {expr r})"
   | .comma e1 e2 => s!"({expr e1}, {expr e2})"
   | .call _ f args => s!"({expr f})({exprs args})"
 

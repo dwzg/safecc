@@ -379,6 +379,25 @@ theorem leaveFun_core (f : FunDef) (ids : List AllocId) (out : Outcome) :
   | normal => simp only [e]; exact .refl _
   | _ => exact .refl _
 
+/-- A volatile access to a pointer; an integer type is the same in the core program. -/
+theorem volatileRead_core {t : CType} (h : tyOk ld t = true) (p : Pointer) :
+    Le (volatileRead ctx t p) (volatileRead (coreCtx ctx) (coreTy t) p) := by
+  cases t with
+  | int k => exact .refl _
+  | pointer q t =>
+    exact .bind (x := sizeAlignOf ctx (.pointer q t)) (.refl _) fun _ =>
+      .bind (loadVal_core C h p) fun _ => .refl _
+  | _ => exact .stuck _ _
+
+theorem volatileWrite_core {t : CType} (h : tyOk ld t = true) (p : Pointer) (v : Value) :
+    Le (volatileWrite ctx t p v) (volatileWrite (coreCtx ctx) (coreTy t) p v) := by
+  cases t with
+  | int k => exact .refl _
+  | pointer q t =>
+    exact .bind (x := sizeAlignOf ctx (.pointer q t)) (.refl _) fun _ => .bind (.refl _) fun _ =>
+      .bind (storeVal_core C h p _) fun _ => .refl _
+  | _ => exact .stuck _ _
+
 /-! ## The evaluation -/
 
 /-- What the evaluation with the fuel `n` gives, it gives with the types
@@ -412,6 +431,8 @@ macro "core_step" ih:ident : tactic => `(tactic| first
   | exact Le.act (ptrAddVal_core (by assumption) (by assumption) _ _)
   | exact Le.act (ptrDiffVal_core (by assumption) (by assumption) _ _)
   | exact Le.act (assignVal_core (by assumption) (by assumption) _ _)
+  | exact Le.act (volatileRead_core (by assumption) (by assumption) _)
+  | exact Le.act (volatileWrite_core (by assumption) (by assumption) _ _)
   | exact Le.act (ptrAssignAddVal_core (by assumption) (by assumption) _ _ _ _)
   | exact Le.act (memberPtr_core _ _ _ _)
   | refine Le.bind ?_ fun _ => ?_)

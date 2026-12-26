@@ -34,7 +34,7 @@ EXPR = [
      "qbfGet placed qbfPlaced qbfStoreP qbfUpdP qbfPlacedL qbfStoreL qbfUpdL qbfGetP qbfPostP"),
     ("InitList.lean", "lstore lstep lat lzeroRun lzeros lstoreF lvalV lleafRun lleavesF linitF"),
     ("Fun.lean", "byteAt lbitS"),
-    ("PEff.lean", "aggVal fpStep fpAsg addrKept fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF QRUN"),
+    ("PEff.lean", "aggVal fpStep fpAsg addrKept heldAt qvupdL qvupdBy fpAsgP fpAsgL fpAsgBy fpPostNew fpPostStep fpPostBy bfRhs keptF qbfNewF qbfUpdF flexAddr QRUN"),
 ]
 # Those that evaluate whole expressions.
 STMT = [
@@ -172,12 +172,14 @@ inductive Res where
   | ub (u : UB)
   | unseq
   | oom
+  | clobbered
 
 /-- `Sem.lofErr`, for `Res`. -/
 def lofErr : Err → Res
   | .ub u => .ub u
   | .unseq => .unseq
   | .room => .oom
+  | .clobbered => .clobbered
 
 /-- `Sem.brkN`, for `Res`. -/
 def brkN : Res → Res

@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabConst
+import safecc.Front.Sem.ElabGenTy
 import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabCast
 
@@ -572,8 +573,7 @@ theorem derefEV_sz {E : TypeEnv} {p : EV} {q : Quals} {t : CType} {z : Nat × Na
   have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [sizeAlign] at hz
   unfold derefEV
   simp only [hp, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg]
-  split <;> rfl
+    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and]
 
 theorem offAddr_inRange : ∀ (e : Ast.Expr) {o : Nat}, offAddr dm σ e = some o →
     dm.inRange (szKind dm) (o : Int)
@@ -611,21 +611,41 @@ theorem elab_offLv (hsn : Sane dm) :
   | .member e arrow f, n + 1, s, t, o, v, s', ha, hb, ho, he => by
     rw [elabExpr] at he
     el_simp at he
-    have key : ∀ {v0 : EV} {k : CompositeKind} {tag : String} {b : Nat} {r : Nat × CType × Qual},
-        OffLv dm σ.tags v0 (.composite k tag) b → σ.member? k tag f = some r → t = r.2.1 →
-        o = b + r.1 → selectMember v0 f s = .ok (v, s') → s' = s ∧ OffLv dm σ.tags v t o := by
-      rintro v0 k tag b ⟨o1, t1, c1⟩ h0 hm rfl rfl h2
-      obtain ⟨ce1, hch, hx⟩ := selectMember_mem ha.mem h0.t hm h2
-      cases hx
-      exact ⟨rfl, rfl, rfl, rfl, rfl, h0.temp, fun static => hch.constAddr ho (h0.addr static),
-        hch.closed h0.closed⟩
+    have key : ∀ {v0 : EV} {k : CompositeKind} {tag : String} {b : Nat} {t1 : CType} {o1 : Nat},
+        OffLv dm σ.tags v0 (.composite k tag) b → offMem dm σ k tag f = some (t1, o1) → t = t1 →
+        o = b + o1 → (selectMember v0 f >>= fun m => markSrc e v0.e m) s = .ok (v, s') →
+        s' = s ∧ OffLv dm σ.tags v t o := by
+      intro v0 k tag b t1 o1 h0 hm ht1 ho1 h2
+      subst ht1 ho1
+      unfold offMem at hm
+      split at hm
+      · rename_i hmem
+        cases hm
+        obtain ⟨ce1, hch, hx⟩ := selectMember_mem ha.mem h0.t hmem (selectMarked_mem ha.mem h0.t hmem h2)
+        cases hx
+        exact ⟨rfl, rfl, rfl, rfl, rfl, h0.temp, fun static => hch.constAddr ho (h0.addr static),
+          hch.closed h0.closed⟩
+      · split at hm
+        rotate_left
+        · cases hm
+        rename_i hfm
+        split at hm
+        rotate_left
+        · cases hm
+        rename_i hr
+        cases hm
+        have hx := selectMember_flex ha.mem h0.t hfm (selectMarked_flex ha.mem h0.t hfm h2)
+        cases hx
+        have hd : s.dm = dm := ha.ice.dm
+        refine ⟨rfl, rfl, rfl, rfl, rfl, h0.temp, fun static => ?_, ?_⟩
+        · have hr' : dm.inRange (ptrdiffKind dm) (o1 : Int) := hr
+          simp [Elab.constAddr, Elab.constVal, h0.addr static, hd, hr', sizeAlign, DataModel.sizeOf]
+        · simp [closedConst, h0.closed]
     cases arrow with
     | true =>
       simp only [offLv] at hb
       split at hb
       · rename_i k tag hbase
-        obtain ⟨r, hm, hr⟩ := Option.map_eq_some_iff.1 hb
-        cases hr
         replace he := bind_ok.1 he
         obtain ⟨⟨v0, s0⟩, h1, he⟩ := he
         replace h1 := bind_ok.1 h1
@@ -641,15 +661,21 @@ theorem elab_offLv (hsn : Sane dm) :
           | some _ => rfl
           | none =>
             exfalso
-            unfold PEnv.member? at hm
-            unfold Elab.fuel PEnv.memberOf? at hm
-            simp [PEnv.srcFields, hf] at hm
+            have hfx : σ.flex.lookup (k, tag) = none := by
+              cases hl : σ.flex.lookup (k, tag) with
+              | none => rfl
+              | some r =>
+                obtain ⟨ci, hci, -⟩ := ha.mem.flex.2 k tag r.1 r.2 hl
+                rw [hf] at hci
+                cases hci
+            unfold offMem PEnv.member? at hb
+            unfold Elab.fuel PEnv.memberOf? at hb
+            simp [PEnv.srcFields, hf, PEnv.flexOf?, hfx] at hb
         dsimp only at h1
         rw [derefEV_eq h5 hoc _ ha.guard] at h1
         cases h1
         dsimp only at he
-        refine key (b := 0) ⟨rfl, rfl, rfl, rfl, rfl, fun static => ?_, ?_⟩ hm rfl (by simp)
-          (selectMarked_mem ha.mem rfl hm he)
+        refine key (b := 0) ⟨rfl, rfl, rfl, rfl, rfl, fun static => ?_, ?_⟩ hb rfl (by simp) he
         · simp [Elab.constAddr, h8]
         · simpa [closedConst] using h9
       · cases hb
@@ -664,7 +690,7 @@ theorem elab_offLv (hsn : Sane dm) :
         obtain ⟨rfl, h2⟩ := elab_offLv hsn e n ha hbase (by omega) h1
         dsimp only at he
         simp only [h2.lv, h2.t] at he
-        exact key h2 hm rfl rfl (selectMarked_mem ha.mem h2.t hm he)
+        exact key h2 hm rfl rfl he
       · cases hb
   | .index a i, n + 1, s, t, o, v, s', ha, hb, ho, he => by
     simp only [offLv] at hb
@@ -881,13 +907,103 @@ theorem SzScope.agrees (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
       · cases hz
     · cases hz
 
+/-- The type that the elaborator has for the controlling expression of a generic
+selection in an integer constant expression is that of `genCtlTy`; what the
+elaborator notes for the expression is dropped (§6.5.1.1p3). -/
+theorem genCtlTy_ok (hs : Sane dm) {s s1 : Elab.St} (h : SzScope dm σ s) {gen : Ast.Expr → Option (IntKind × Int)}
+    (hg : GenAgrees dm gen s) {c : Ast.Expr} {ct : CType} {n : Nat}
+    {v : EV} (hc : genCtlTy dm σ gen c = some ct) (he : elabExpr n c s = .ok (v, s1)) :
+    genCtl v = ct ∧ ({ s1 with objs := s.objs, refs := s.refs, blocks := s.blocks } : Elab.St) = s := by
+  unfold genCtlTy at hc
+  split at hc
+  · rename_i k x hi
+    cases hc
+    obtain ⟨rfl, ht, hl, hf, -⟩ := elab_iceS hs c n h.ice h.tdef (h.agrees hs) hg hi he
+    exact ⟨by unfold genCtl; rw [ht, hl, hf]; rfl, rfl⟩
+  · split at hc
+    · rename_i hsh
+      split at hc
+      · rename_i t q hp
+        cases hc
+        obtain ⟨hR, hS⟩ := elab_shape hs c n h hsh hp he
+        have hS' : Shaped v t q := hS
+        refine ⟨?_, by rw [hR]⟩
+        unfold genCtl
+        rw [hS'.fn, hS'.lv, hS'.t, hS'.const, hS'.vol]
+        cases t <;> rfl
+      · cases hc
+    · cases hc
+
+/-- **The elaborator folds a generic selection in an integer constant expression to
+the value the surface semantics gives it** (`genScope`, §6.5.1.1p3, p4, §6.6p6), and
+leaves its state as it is. -/
+theorem SzScope.genScope (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) : ∀ d, GenAgrees dm (genScope dm σ d) s
+  | 0 => ⟨fun _ _ _ h => by simp [Sem.genScope] at h, fun _ _ _ h => by simp [Sem.genScope] at h⟩
+  | d + 1 => by
+    have ih := h.genScope hs d
+    have hz := h.agrees hs
+    refine ⟨fun e k x hg => ?_, fun e k x hg n v s' he => ?_⟩
+    · unfold Sem.genScope at hg
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i hd
+      cases hd
+      split at hg
+      rotate_left
+      · cases hg
+      dsimp only at hg
+      split at hg
+      rotate_left
+      · cases hg
+      obtain ⟨i, -, hg⟩ := Option.bind_eq_some_iff.1 hg
+      obtain ⟨⟨tn, e⟩, -, hg⟩ := Option.bind_eq_some_iff.1 hg
+      exact iceValS_inRange hs hz.inRange ih.inRange e hg
+    · unfold Sem.genScope at hg
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i d' c as hd
+      cases hd
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i ct hct
+      dsimp only at hg
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i hok
+      simp only [Bool.and_eq_true, List.all_eq_true] at hok
+      obtain ⟨⟨hot, hok⟩, hall⟩ := hok
+      obtain ⟨i, hi, hg⟩ := Option.bind_eq_some_iff.1 hg
+      obtain ⟨⟨tn, e⟩, hai, hg⟩ := Option.bind_eq_some_iff.1 hg
+      cases n with
+      | zero => rw [elabExpr] at he; exact absurd he err_ok
+      | succ n =>
+      rw [elabExpr] at he
+      obtain ⟨⟨cv, sc⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨hgc, hsc⟩ := genCtlTy_ok hs h ih hct h1
+      dsimp only at he
+      obtain ⟨⟨ts, s3⟩, h3, he⟩ := bind_ok.1 he
+      replace h3 : genTypes (elabTypeName n) as [] s = .ok (ts, s3) := by rw [← hsc]; exact h3
+      obtain ⟨rfl, rfl⟩ := genTypes_ok h.ice.stag h.tdef (genOk_names hok) h3
+      dsimp only at he
+      rw [hgc, List.nil_append, genSel_eq hot (genOk_names hok), hi] at he
+      have H : ∀ tn e, Ast.GenericAssoc.mk tn e ∈ as → ∀ v s1, elabExpr n e s3 = .ok (v, s1) → s1 = s3 := by
+        intro tn e hm v s1 h2
+        obtain ⟨⟨k2, x2⟩, hv⟩ := Option.isSome_iff_exists.1 (hall _ hm)
+        exact (elab_iceS hs e n h.ice h.tdef hz ih hv h2).1
+      obtain ⟨rfl, h2⟩ := genValue_same H hai he
+      exact elab_iceS hs e n h.ice h.tdef hz ih hg h2
+
 /-- **`elabICE` folds an integer constant expression of the fragment to its
 value** (§6.6p6, p11), `sizeof` of the objects and types in scope among them
 (`iceT`), in any scope, and leaves the elaborator's state unchanged. -/
 theorem elabICE_iceT (hs : Sane dm) {e : Ast.Expr} {n : Nat} {what : String} {s s' : Elab.St}
     {k k' : IntKind} {x x' : Int} (h : SzScope dm σ s) (hi : iceT dm σ e = some (k, x))
     (he : elabICE n e what s = .ok ((k', x'), s')) : s' = s ∧ k' = k ∧ x' = x :=
-  elabICE_iceS hs h.ice h.tdef (h.agrees hs) hi he
+  elabICE_iceS hs h.ice h.tdef (h.agrees hs) (h.genScope hs _) hi he
 
 /-- The sizes of the array declarators of a declaration of the fragment
 (`lsizeT`) are those the elaborator gives them. -/
@@ -960,7 +1076,7 @@ theorem sizeOk_lsizeM (hs : Sane dm) {s : Elab.St} (hi : IceAgrees dm (PEnv.ofEc
   · rw [Option.none_or] at hv
     obtain ⟨⟨k, x⟩, hx, rfl⟩ := Option.map_eq_some_iff.1 hv
     obtain ⟨k', x'⟩ := p
-    obtain ⟨h1, -, h2⟩ := elabICE_iceS hs hi htd (szTypes_agrees hi.dm hst htd hte) hx he
+    obtain ⟨h1, -, h2⟩ := elabICE_iceS hs hi htd (szTypes_agrees hi.dm hst htd hte) (.none _) hx he
     exact ⟨h1, h2⟩
   · simp only [Option.some_or, Option.some.injEq] at hv
     subst hv

@@ -10,6 +10,9 @@ types and on bit-fields. Which object of the implementation keeps the address of
 E1 or the value of E2 depends on the forms of both, so the forms are combined at
 random. Written after a miscompilation of just that had gone unnoticed (d995b75):
 the compiler before it fails for 28 of the seeds 0 to 199.
+The last statements nest: up to four assignments, each the right operand of the one
+before, with calls in all operands and more assignments in the left ones, so that an
+address is kept while others are, and while functions run that keep addresses too.
 The operands have no object in common, but for a call on one side; a value that
 is converted is in the range of the new type (6.3.1.4p1); what is computed in a
 floating type is exact, or the same in each IEC 60559 implementation. main
@@ -101,13 +104,55 @@ def checks(names):
     return " ".join(out + (["mix((unsigned)(p1 - arr1));"] if "p1" in names else []))
 
 
+# for the nested ones: an object, subscripts and a function for each level
+LEVEL = ["P[%s]", "Q[%s]", "R[%s]", "S[%s].w", "(S + (%s))->w", "sel(%s)->w"]
+STEP = """c{n}();c{n}() + 1;(int)z{n}++;(int)++z{n};k{n}++;(k{n}++, z{n}++, 2);id((int)(z{n} += 1));c{n}() ? (int)z{n}++ : 0
+id((int)(V{n}[one()] = 2));id((int)(V{n}[one()] += W{n}[one()] += 1) - 2);(int)(W{n}[id(2)] -= c{n}());*(int *)id2(&k{n})""".replace("\n", ";").split(";")
+NESTED = """static double P[4], V1[4], V2[4], V3[4], V4[4], W1[4], W2[4], W3[4], W4[4], U[4], X[4], z1, z2, z3, z4; static float Q[4]; static int R[4], k1, k2, k3, k4, n1, n2, n3, n4;
+static struct bs S[4];
+static int one(void) { return 1; }
+/* what these change does not depend on the order of the calls */
+static int id(int k) { U[one()] += X[one()] *= one(); U[one()] -= X[one()]; return k; }
+static void *id2(void *p) { S[one() - 1].f += U[one()] - U[1] + one(); return p; }
+static struct bs *sel(int k) { return &S[id(k)]; }
+static int c1(void) { n1++; return 1; }
+static int c2(void) { n2++; return id(1); }
+static int c3(void) { X[one() + 2] += (n3 += 1) * 0.5; return 1; }
+static int c4(void) { n4++; return sel(1) == &S[1]; }
+static void nest(void)
+{
+  int k;
+  for (k = 0; k < 4; k++) { P[k] = k + 1; Q[k] = k + 2; R[k] = k + 3; V1[k] = V2[k] = V3[k] = V4[k] = U[k] = 1; W1[k] = W2[k] = W3[k] = W4[k] = X[k] = k + 1; S[k].f = 1; S[k].w = k + 4; }
+  z1 = z2 = z3 = z4 = 1; k1 = k2 = k3 = k4 = 1; n1 = n2 = n3 = n4 = 0;
+}
+"""
+
+
+def nested(r):
+    """Assignments of a random depth, each with an object of its own."""
+    objs, depth = r.sample(["P[%s]", "Q[%s]", "R[%s]", r.choice(LEVEL[3:])], 4), r.randrange(1, 5)
+    e = r.choice(["2", "1.0", "one()", "id(2)", "c4() + 0.0", "3.0f"])
+    for n in range(depth, 0, -1):
+        # one floating type or bit-field at least, as only those keep an address
+        e = f"{objs[n - 1] % r.choice(STEP).format(n=n)} {r.choice(['+=', '-=', '*=', '+=', '='])} {e}"
+    return e
+
+
+NCHECK = " ".join(f"mixd({x}[{k}]);" for x in "P Q R U X".split() for k in range(4)) + " " + " ".join(
+    f"mixd(V{n}[1]); mixd(W{n}[1]); mixd(W{n}[2]);" for n in range(1, 5)) + " " + " ".join(
+    f"mix((unsigned)S[{k}].w * 8u + S[{k}].f); mixd(z{k + 1}); mix((unsigned)(k{k + 1} * 16 + n{k + 1}));" for k in range(4))
+
+
 def prog(seed):
     r = random.Random(seed)
     vol = r.random() < 0.2
-    out = [PRE] + ["static volatile double VD[4] = {6, 7, 8, 9}, vx = 1, vy = 2;"] * vol + ["int main(void)", "{"]
+    rn = random.Random(f"nested {seed}")
+    out = [PRE + NESTED] + ["static volatile double VD[4] = {6, 7, 8, 9}, vx = 1, vy = 2;"] * vol + ["int main(void)", "{"]
     for _ in range(r.randrange(5, 9)):
         e = statement(r, vol)
         out.append(f"  start(); mixd((double)({e})); {checks(objects(e))}")
+    for _ in range(rn.randrange(2, 5)):
+        out.append(f"  nest(); mixd((double)({nested(rn)})); {NCHECK}")
     out += ["  return (int)((hash ^ hash >> 16) & 127u);", "}"]
     return "\n".join(out) + "\n"
 

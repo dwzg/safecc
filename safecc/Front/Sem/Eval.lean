@@ -305,6 +305,7 @@ def evalCall (P : LProg) (call : String → List SV → Mem → Except Err (Opti
         | .ok (.ub u) => .error (.err (.ub u))
         | .ok .unseq => .error (.err .unseq)
         | .ok .oom => .error (.err .room)
+        | .ok .clobbered => .error (.err .clobbered)
         | .ok (.ok _ _) | .ok (.jump (.goto _) _) => .error (.halt .stuck)
   else .error (.err .room)
 

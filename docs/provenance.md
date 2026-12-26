@@ -629,7 +629,8 @@ padding member for a member), §6.7.2.1p3 and p18 (flexible array
 members, with the layout of the System V ABI: the member at the offset
 after the others, aligned as its elements), §6.7.3p7 (volatile accesses
 of pointers, floating types and structures, which the standard leaves to
-the implementation; pointers keep their provenance as in TS 6010),
+the implementation; pointers keep their provenance as in TS 6010, and since 2026-12-26 are
+accessed once, by a form of the core language of their own type),
 §6.7.1 and §6.2.4p4 (`_Thread_local` with one thread), §6.7.6.2p1 and
 §6.7.6.3p7 (array declarators of parameters), §6.4.4.4p10 (character
 constants of several characters, with the values gcc and clang document
@@ -759,7 +760,8 @@ bytes of the core type, with loads, shifts, masks and stores, and the
 zeros for automatic objects were written for this project. The types and
 promotions follow C17 §6.7.2.1 and §6.3.1.1p2. What an access to a
 volatile bit-field is (2026-12-13: the bytes that hold it, and for a
-store the bytes it shares first) was chosen for this project under
+store the bytes it shares first, since 2026-12-26 after the right operand is
+evaluated, §6.5.16p3) was chosen for this project under
 §6.7.3p7, with §3.14p3 for what a store may touch.
 - **Added:** 2026-12-12.
 
@@ -1033,10 +1035,16 @@ as a test, and no code was taken from gcc or its libraries.
   Stage 30 (pointers of static storage duration) is from C17 §6.2.4p3
   (static storage duration), §6.6p9 (address constants), §6.7.9p10 and
   p11 (initialisation), §6.3.2.3p2 and p3, §6.4.5p6, §6.5.2.1p2 and
-  §6.5.2.3p3 (subobjects). The rule (`globVar`, `ptrInit`, `globPtrOk`,
-  `subAt`) and its proof (`subAt_sub`, `Var.unptr`, `PtrsAt`,
-  `Vars.lookup_inj`, `Vars.unptr_up`, `startup_good`) are this project's
+  §6.5.2.3p3 (subobjects). The rule (`globVar`, `globPtrOk`,
+  `subAt`) and its proof (`subAt_sub`, `startup_good`) are this project's
   own; no paper and no other compiler or verifier was consulted.
+  Stage 38 (stored pointers) is from C17 §6.2.4p2 and p3 (lifetimes), §6.2.5p20 and
+  §6.7.2.1p3 (pointers as elements and members), §6.2.6.1 (their bytes), §6.5.3.2p4,
+  §6.5.16.1p1, §6.5.16p3, §6.7.3p6 and §6.7.9p10 and p11. The invariant (`PtrInv`,
+  `StaticP`), the cells (`cellTy`, `CellP.cell`), the lvalues that start from a stored
+  pointer (`chkFar`, `sound_far`, `Pointee.store`) and the search for the static parameters
+  (`statsOf`) are this project's own; no paper and no other compiler or verifier was
+  consulted.
   Stages 33 and 34 (the elaborator's object for an address, and arrays passed
   from an element on) are from C17 §6.5.16p3, §6.5.16.2p3 and §6.5.2.4p2 (one
   evaluation of the left operand), §6.5p2 and §6.5p3 (sequencing), §6.5.3.2p3,

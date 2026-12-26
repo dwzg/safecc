@@ -35,6 +35,9 @@ scripts/difftest-static.sh
 echo "== run-time differential test against gcc/clang"
 scripts/difftest-run.sh | grep -v "^native  ok"
 
+echo "== the accesses of the machine code to volatile objects"
+python3 scripts/volatile-accesses.py
+
 echo "== random programs against gcc/clang"
 scripts/difftest-random.sh
 

@@ -222,8 +222,13 @@ def stOp (dm : DataModel) : CType → Option StOp
   | .pointer .. => some (if X = 32 then .sw else .sd)
   | _ => none
 
-/-- The load of a volatile integer of kind `k` (`Raw.volatileLoad`). -/
-def vldOp (dm : DataModel) (k : IntKind) : Option LdOp := ldOp X dm (.int k)
+/-- The load of a volatile object of type `t` (`Raw.volatileRead`). -/
+def vldOp (dm : DataModel) (t : CType) : Option LdOp :=
+  (Raw.volKind t).bind fun k => ldOp X dm (.int k)
+
+/-- The store to a volatile object of type `t` (`Raw.volatileWrite`). -/
+def vstOp (dm : DataModel) (t : CType) : Option StOp :=
+  (Raw.volKind t).bind fun k => stOp X dm (.int k)
 
 /-- The word load and store, for the frames. -/
 def ldw : LdOp := if X = 32 then .lw else .ld
@@ -278,14 +283,14 @@ def trOp : Op → List Instr
         .op .sltu ra zero (reg b) :: withOff X (reg a) off fun r i => .store o r ra i
       else withOff X (reg a) off fun r i => .store o r (reg b) i
     | none => []
-  | .vload d k a =>
-    match vldOp X E.dm k with
+  | .vload d t a =>
+    match vldOp X E.dm t with
     | some o => [.load o (reg d) (reg a) 0]
     | none => []
-  | .vstore k a b =>
-    match stOp X E.dm (.int k) with
+  | .vstore t a b =>
+    match vstOp X E.dm t with
     | some o =>
-      if k = .bool then [.op .sltu t4 zero (reg b), .store o (reg a) t4 0]
+      if t = .int .bool then [.op .sltu t4 zero (reg b), .store o (reg a) t4 0]
       else [.store o (reg a) (reg b) 0]
     | none => []
   | .call .. => []
@@ -474,8 +479,8 @@ def instrOk (X : Nat) (dm : DataModel) (B : Nat) (S : Int) (entry : Bool) (i : S
     (match o with
       | .load _ t _ _ => (ldOp X dm t).isSome
       | .store t _ _ _ => (stOp X dm t).isSome
-      | .vload _ k _ => (vldOp X dm k).isSome
-      | .vstore k _ _ => (stOp X dm (.int k)).isSome
+      | .vload _ t _ => (vldOp X dm t).isSome
+      | .vstore t _ _ => (vstOp X dm t).isSome
       | _ => true)
   | .jumpTable _ cases _ => cases.all fun (k, _) => k < 2 ^ X
   | .ret _ t => t != some Stk.sp

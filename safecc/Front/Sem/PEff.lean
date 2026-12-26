@@ -296,10 +296,15 @@ def lvWay (l r : Ast.Expr) (vl : Option Bool) (pl : Bool) : LvWay :=
   | .twice, none => .none
   | w, _ => if pl then w else .none
 
+/-- The implementation's object for the address of the object that `l` designates,
+in an assignment with the right operand `r` (`Elab.placeNm`), if it is in scope. -/
+def placeFor (l r : Ast.Expr) : Option Pointer := placeAt σ (Elab.placeNm (formWay (nfId σ) l r) r)
+
 /-- The bit-field `b` that the operand `l` of an assignment with the right operand
-`r` designates, where there is a way for it (`bfWay`). -/
+`r` designates, where there is a way for it (`bfWay`), and the object for its
+address, if it needs one, is in scope. -/
 def bfTo (l r : Ast.Expr) (b : Option BitF) : Option BitF :=
-  if bfWay (nfId σ) l r = .none then none else b
+  if bfWay (nfId σ) l r = .none || !bfBase l && (placeFor σ l r).isNone then none else b
 
 /-- Whether `E1 op= E2`, of operands of the arithmetic types `t` and `tr`,
 one of them a floating type, is of the fragment (§6.5.16.2p2): `op` is
@@ -316,26 +321,67 @@ theorem lvWay_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) : lvWay σ' = lvWay
 theorem fasgOk_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) : fasgOk σ' = fasgOk σ := by
   funext l r vl pl sc aop t tr; simp only [fasgOk, lvWay_congr h]
 
-theorem bfTo_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) : bfTo σ' = bfTo σ := by
-  funext l r b; simp only [bfTo, h]
+theorem placeFor_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) (hp : ∀ x, (placeAt σ' x).isSome = (placeAt σ x).isSome)
+    (l r : Ast.Expr) : (placeFor σ' l r).isSome = (placeFor σ l r).isSome := by
+  simp only [placeFor, h, hp]
+
+theorem bfTo_congr {σ σ' : PEnv} (h : nfId σ' = nfId σ) (hp : ∀ x, (placeAt σ' x).isSome = (placeAt σ x).isSome) :
+    bfTo σ' = bfTo σ := by
+  funext l r b; simp only [bfTo, h, ← Option.not_isSome, placeFor_congr h hp]
+
+/-- The constant 1 of `++` and `--` keeps nothing (`calmE`). -/
+theorem placeFor_one (l : Ast.Expr) {z : Nat} {k : IntKind} : placeFor σ l (.const (.int z k)) = placePtr σ := by
+  unfold placeFor Elab.placeNm placePtr
+  split <;> rfl
 
 /-- What `bfTo` gives. -/
 theorem bfTo_some {σ : PEnv} {l r : Ast.Expr} {o : Option BitF} {b : BitF} (h : bfTo σ l r o = some b) :
-    o = some b ∧ bfWay (nfId σ) l r ≠ .none := by
+    o = some b ∧ bfWay (nfId σ) l r ≠ .none ∧ (bfBase l = true ∨ (placeFor σ l r).isSome = true) := by
   unfold bfTo at h
   split at h
   · cases h
-  · exact ⟨h, by assumption⟩
+  · rename_i hc
+    simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, Bool.not_eq_true', not_or, not_and,
+      Option.isNone_iff_eq_none] at hc
+    refine ⟨h, hc.1, ?_⟩
+    cases hb : bfBase l with
+    | true => exact .inl rfl
+    | false => exact .inr (Option.isSome_iff_ne_none.2 (hc.2 hb))
+
+/-- The first element, of type `t`, of the flexible array member at the offset `o` of
+the structure that `r` points to (§6.7.2.1p18): the member behaves as an array of as
+many elements as fit in the object that is accessed, so an element is found by the
+bounds of that object, as one of an array of characters at its address (§6.3.2.3p7).
+A pointer that is not aligned for the element is undefined (`pconv`). -/
+def flexAddr (m : Mem) (o : Nat) (t : CType) (r : SV) : Except UB SV := do
+  let p ← padd dm σ m (.int .uchar) r.toPtr o
+  pconv dm σ.tags t m p
+
+/-- Whether the implementation evaluates the lvalue `E1` of `E1 op= E2`, `++` or
+`--` for a volatile object twice: its form shows no side effect but a volatile
+access (`pureE`), and it has none of those: `vl` is `some false` (`volIn`,
+§5.1.2.3p2). -/
+def vtwice (l : Ast.Expr) (vl : Option Bool) : Bool := pureE l && vl == some false
+
+/-- The implementation's object for the address of a volatile object, where it
+evaluates `E1` once (`vtwice`), before `E2`, `r` (`Elab.volatilePlace`), if it is in
+scope. -/
+def volPlace (r : Ast.Expr) : Option Pointer := placeAt σ (Elab.placeNm .before r)
+
+theorem volPlace_one : volPlace σ (.const (.int 1 .int)) = placePtr σ := rfl
+
+/-- Whether the implementation has a way to find a volatile object for `E1 op= E2`,
+`++` or `--`: it evaluates `E1` twice (`vtwice`) or keeps its address, `pl` saying
+whether the object for it is in scope (`volPlace`). -/
+def volOk (l : Ast.Expr) (vl : Option Bool) (pl : Bool) : Bool := vtwice l vl || pl && (!pureE l || vl == some true)
 
 /-- Whether the compound assignment `E1 op= E2` to a volatile object of
-integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): the
-implementation evaluates `E1` twice, so its form shows no side effect but a
-volatile access (`pureE`), and it has none of those: `vl` is `some false`
-(`volIn`, §5.1.2.3p2). The value of `E2` is kept in the implementation's own
-object where `E2` is not of the form `quietE` or, as `vr` says, has a
-volatile access; `sc` says whether that object is in scope. -/
-def vasgOk (l r : Ast.Expr) (vl vr : Option Bool) (sc : Bool) : Bool :=
-  pureE l && vl == some false && (if quietE r then vr == some false || vr == some true && sc else sc)
+integer type is of the fragment, `E2` of integer type (§6.5.16.2p2): there is a
+way to find the object (`volOk`). The value of `E2` is kept in the
+implementation's own object where `E2` is not of the form `quietE` or, as `vr`
+says, has a volatile access; `sc` says whether that object is in scope. -/
+def vasgOk (l r : Ast.Expr) (vl vr : Option Bool) (sc pl : Bool) : Bool :=
+  volOk l vl pl && (if quietE r then vr == some false || vr == some true && sc else sc)
 
 /-- Where the implementation keeps the value of `E2` of a compound
 assignment `E1 op= E2` to a volatile object while it evaluates `E1`
@@ -399,8 +445,33 @@ def addrKept (pp : Pointer) (t : CType) (r1 : Mem → Except Err (SV × Mem × B
   let (p, m1, fl) ← r1 m
   let m2 ← lift (pstore dm σ m1 (.pointer {} t) pp (.ptr p.toPtr))
   let q ← lift (readPtr dm m2 pp)
-  if q ≠ p.toPtr then throw (.ub .invalidDeref)
+  if q ≠ p.toPtr then throw .clobbered
   pure (p, m2, fl)
+
+/-- The object at `p`, which an lvalue gave with the accesses `fl` and whose address
+the implementation keeps at `pp` (`addrKept`), found there again. -/
+def heldAt (pp : Pointer) (p : SV) (fl : BFoot) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let q ← lift (readPtr dm m pp)
+  if q ≠ p.toPtr then throw .clobbered
+  pure (p, m, fl)
+
+/-- As `qvupd`, where `E1` is evaluated once by the implementation too, before `E2`,
+and its address kept at `pp`, while a function that `E2` calls may run
+(§6.5.16p3: the operands are unsequenced). -/
+def qvupdL (pp : Pointer) (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
+  let (p, m1, fl) ← addrKept dm σ pp (.int k) r1 m
+  qvupd dm σ stash k aop kr post (heldAt dm pp p fl) r2 m1
+
+/-- `E1 op= E2`, `++` and `--` for a volatile object of the integer type `k`, by the
+way in which the implementation finds the object: `twice` (`vtwice`), or through the
+object at `pp` (`volPlace`). -/
+def qvupdBy (twice : Bool) (pp stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind)
+    (post : Bool) (r1 r2 : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) :=
+  match twice, pp with
+  | true, _ => qvupd dm σ stash k aop kr post r1 r2
+  | false, some pp => qvupdL dm σ pp stash k aop kr post r1 r2
+  | false, none => fun m => pure (.int 0, m, {})
 
 /-- As `fpAsg`, where `E1` is evaluated once by the implementation too, after
 `E2` (`LvWay.after`), and its address kept (`addrKept`). An `E1` of that form
@@ -413,13 +484,13 @@ def fpAsgP (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let m2 ← lift (stash dm k m1 ps y.toBits)
   let (p, m3, fl) ← addrKept dm σ pp t r1 m2
   let z ← lift (unstash dm k m3 ps)
-  if z ≠ (y.toBits : Int) then throw (.ub .invalidDeref)
+  if z ≠ (y.toBits : Int) then throw .clobbered
   fpStep dm σ l r op t tr p fl y fr m3
 
 /-- As `fpAsgP`, where `E1` is evaluated before `E2` (`LvWay.before`): so what
-`E1` calls runs before the value of `E2` is kept, and `E2` calls nothing, so it
-leaves the address in the object at `pp` as it is (`calmE`), and the check that
-it is there never fails. -/
+`E1` calls runs before the value of `E2` is kept, and `E2` leaves the address in
+the object at `pp` as it is (`Elab.placeNm`), and the check that it is there never
+fails. -/
 def fpAsgL (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
     (r1 rr : Mem → Except Err (SV × Mem × BFoot)) : Mem → Except Err (SV × Mem × BFoot) := fun m => do
   let k := fcomTy t tr
@@ -427,7 +498,7 @@ def fpAsgL (ps pp : Pointer) (l r : Ast.Expr) (op : Ast.BinOp) (t tr : CType)
   let (y, m2, fr) ← fpConv dm (σ.fpAt dm r).fst (.float k) tr rr m1
   let m3 ← lift (stash dm k m2 ps y.toBits)
   let q ← lift (readPtr dm m3 pp)
-  if q ≠ p.toPtr then throw (.ub .invalidDeref)
+  if q ≠ p.toPtr then throw .clobbered
   fpStep dm σ l r op t tr p fl y fr m3
 
 /-- `E1 op= E2` with an operand of a floating type, by the way `w` in which the
@@ -473,7 +544,7 @@ def fpPostStep (ps : Pointer) (l : Ast.Expr) (op : Ast.BinOp) (k : FloatKind) (p
       let w ← lconv dm σ m' (some (.lv (.float k) {})) (.ptr p)
       pure (w, m')) m
   let z ← lift (unstash dm k m1 ps)
-  if z ≠ (y.toBits : Int) then throw (.ub .invalidDeref)
+  if z ≠ (y.toBits : Int) then throw .clobbered
   pure (.flt k y.toBits, m1, f)
 
 /-- `E1++` or `E1--` on an object of the floating type `k` that `r1` gives
@@ -530,7 +601,7 @@ evaluation. The check that the object holds it never fails, as no program
 designates the object. -/
 def keptF (k : FloatKind) (pf : Pointer) (y : SV) (fr : BFoot) (m : Mem) : Except Err (SV × Mem × BFoot) := do
   let z ← lift (unstash dm k m pf)
-  if z = (y.toBits : Int) then pure (y, m, fr) else throw (.ub .invalidDeref)
+  if z = (y.toBits : Int) then pure (y, m, fr) else throw .clobbered
 
 /-- The value that `E1 op= E2`, `l op= r`, stores in the bit-field `b`, where
 `E2` has the floating type `k` and the value `y` (§6.5.16.2p3): that of the
@@ -567,15 +638,23 @@ def qbfUpdF (w : LvWay) (b : BitF) (ps pf : Pointer) (pp : Option Pointer) (l r 
 
 /-- The type names of the generic associations `as` (§6.5.1.1), those that have
 one, are of the fragment, and name object types of it, which are complete
-(§6.5.1.1p2, `objTy`). Two such types are compatible only if they are the same
-type (§6.2.7p1), as they have no array of unknown size, no function without a
-prototype and no enumerated type apart from `int`. -/
-def genOk (σ : PEnv) (as : List Ast.GenericAssoc) : Bool := as.all fun
+(§6.5.1.1p2, `objTy`). -/
+def genNames (σ : PEnv) (as : List Ast.GenericAssoc) : Bool := as.all fun
   | .mk (some tn) _ =>
     match ltyNameQ σ.stags σ.tds tn with
     | some (t, _) => objTy σ.tags t
     | none => false
   | .mk none _ => true
+
+/-- The generic associations `as` (§6.5.1.1) are of the fragment (`genNames`), no two
+of them specify compatible types, and one at most is the `default` one
+(§6.5.1.1p2). Two types of the fragment are compatible only if they are the same
+type (§6.2.7p1), as they have no array of unknown size, no function without a
+prototype and no enumerated type apart from `int`. -/
+def genOk (σ : PEnv) (as : List Ast.GenericAssoc) : Bool :=
+  genNames σ as && decide ((as.map fun
+    | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn
+    | .mk none _ => none).Nodup)
 
 /-- Which of the generic associations `as` a generic selection takes (§6.5.1.1p3),
 `ct` being the type of the controlling expression, converted as a value is
@@ -717,7 +796,8 @@ def qty : Ast.Expr → Option Cl
     | some c =>
       if op = "&" then
         match c with
-        | .lv t q => some (.rv (.pointer q.quals t))
+        -- (a pointer to an array of unknown size is not of the fragment)
+        | .lv t q => if flexTy σ.tags t then none else some (.rv (.pointer q.quals t))
         -- `&` of a function designator: a pointer to the function
         -- (§6.5.3.2p1, p3)
         | .rv t => if (fnDes σ e).isSome then some (.rv t) else none
@@ -855,7 +935,14 @@ def qty : Ast.Expr → Option Cl
             -- the implementation evaluates `E` once for each byte it reads, or
             -- keeps the address (`qbfGetP`)
             if (bfDir e (volIn e) || (!pureE e || (volIn e).isSome) && (placePtr σ).isSome) && !q.volatile then some (.rv (.int (bfKind dm b.kind b.width))) else none
-          | none => none
+          | none =>
+            -- a flexible array member: an array of unknown size (§6.7.2.1p18)
+            match σ.flexOf? k tag f with
+            | some (o, t, c) =>
+              if objTy σ.tags t && volTy (.array t 0) (q.or c) && dm.inRange (pdKind dm) (o : Int) then
+                some (.lv (.array t 0) (q.or c))
+              else none
+            | none => none
       -- a member of a structure or union that is no lvalue: a value
       -- (§6.5.2.3p3)
       | _ => if arrow then none else rvCl dm σ e (some c) f
@@ -893,17 +980,17 @@ def qty : Ast.Expr → Option Cl
       | some aop, some (.lv (.int k) ⟨false, vq⟩), some cr =>
         match cr.vt with
         | .int _ =>
-          if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome then
+          if !vq || vasgOk l r (volIn l) (volConv (volIn r) (some cr)) (scratchPtr σ).isSome (volPlace σ r).isSome then
             some (.rv (.int k))
           else none
         | .float k' =>
-          if !vq && fasgOk σ l r (volIn l) (placePtr σ).isSome (stashPtr σ (fcomTy (.int k) (.float k'))).isSome aop
+          if !vq && fasgOk σ l r (volIn l) (placeFor σ l r).isSome (stashPtr σ (fcomTy (.int k) (.float k'))).isSome aop
               (.int k) (.float k') then
             some (.rv (.int k))
           else none
         | _ => none
       | some aop, some (.lv (.float k) ⟨false, false⟩), some cr =>
-        if fasgOk σ l r (volIn l) (placePtr σ).isSome (stashPtr σ (fcomTy (.float k) cr.vt)).isSome aop
+        if fasgOk σ l r (volIn l) (placeFor σ l r).isSome (stashPtr σ (fcomTy (.float k) cr.vt)).isSome aop
             (.float k) cr.vt then
           some (.rv (.float k))
         else none
@@ -919,7 +1006,7 @@ def qty : Ast.Expr → Option Cl
   | .prefix _ l =>
     match qty l with
     | some (.lv (.int k) ⟨false, vq⟩) =>
-      if !vq || pureE l && volIn l == some false then some (.rv (.int k)) else none
+      if !vq || volOk l (volIn l) (placePtr σ).isSome then some (.rv (.int k)) else none
     -- `E += 1` and `E -= 1` (§6.5.3.1p2)
     | some (.lv (.float k) ⟨false, false⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
@@ -936,7 +1023,7 @@ def qty : Ast.Expr → Option Cl
     | some (.lv (.int k) ⟨false, vq⟩) =>
       -- on a volatile object, not of type `_Bool`: the implementation
       -- computes the old value from the new one
-      if !vq || pureE l && volIn l == some false && k != .bool then some (.rv (.int k)) else none
+      if !vq || volOk l (volIn l) (placePtr σ).isSome && k != .bool then some (.rv (.int k)) else none
     | some (.lv (.float k) ⟨false, false⟩) =>
       if (stashPtr σ k).isSome && decide (lvWay σ l oneE (volIn l) (placePtr σ).isSome ≠ .none) then
         some (.rv (.float k)) else none
@@ -951,7 +1038,8 @@ def qty : Ast.Expr → Option Cl
     -- the type of the operand, not converted (§6.5.3.4p2), which is not
     -- a bit-field (§6.5.3.4p1)
     match qty e with
-    | some (.lv t _) => szCl dm σ.tags false t
+    -- (nor an array of unknown size, §6.5.3.4p1)
+    | some (.lv t _) => if flexTy σ.tags t then none else szCl dm σ.tags false t
     -- (the value of a bit-field has an integer type, §6.3.1.1p2)
     | some (.rv t) => if bfExpr e && intCl (some (.rv t)) || (fnDes σ e).isSome || derefE e then none else szCl dm σ.tags false t
     | none => none
@@ -1344,7 +1432,10 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
           match σ.member? k tag f with
           | some (o, _) =>
             pure (.ptr { r.toPtr with addr := (r.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
-          | none => pure (.int 0)
+          | none =>
+            match σ.flexOf? k tag f with
+            | some (o, t, _) => flexAddr dm σ m1 o t r
+            | none => pure (.int 0)
         | _ =>
           match rvMem dm σ e (qty dm σ e) f with
           | some (o, t) => aggVal dm σ m1 o t r
@@ -1364,7 +1455,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
             (ptrConvRun dm (σ.fpAt dm r) (.int k) (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
             (fun m2 p v => vasgn dm k m2 p v) m
         else
-          qvupd dm σ (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
+          qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
             ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)
             (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
       | none =>
@@ -1380,7 +1471,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
       else if fltConv t (((qty dm σ r).map Cl.vt).getD (.int .int)) then
         match stashPtr σ (fcomTy t (((qty dm σ r).map Cl.vt).getD (.int .int))) with
         | some ps =>
-          fpAsgBy dm σ (lvWay σ l r (volIn dm σ l) (placePtr σ).isSome) ps (placePtr σ) l r
+          fpAsgBy dm σ (lvWay σ l r (volIn dm σ l) (placeFor σ l r).isSome) ps (placeFor σ l r) l r
             (binOf ((compoundOf op).getD .add)) t (((qty dm σ r).map Cl.vt).getD (.int .int))
             (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
         | none => pure (.int 0, m, {})
@@ -1397,11 +1488,11 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
         | some aop, some k =>
           match stashPtr σ k with
           | some pf =>
-            qbfUpdF dm σ (bfWay (nfId σ) l r) b ps pf (placePtr σ) l r (binOf aop) k (fun m => qbase m l)
+            qbfUpdF dm σ (bfWay (nfId σ) l r) b ps pf (placeFor σ l r) l r (binOf aop) k (fun m => qbase m l)
               (fun m => qrun m l) (fun m => qrun m r >>= qconvN dm σ (qty dm σ r)) m
           | none => pure (.int 0, m, {})
         | _, _ =>
-        match bfWay (nfId σ) l r, placePtr σ with
+        match bfWay (nfId σ) l r, placeFor σ l r with
         | .after, some pp =>
           if op = "=" then
             qbfStoreP dm b ps pp (fun m => qbase m l)
@@ -1438,7 +1529,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t q) =>
       match vkind (some (.lv t q)) with
       | some k =>
-        qvupd dm σ none k (if dec then .sub else .add) .int false (fun m => qrun m l)
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k (if dec then .sub else .add) .int false (fun m => qrun m l)
           (fun m => pure (.int 1, m, {})) m
       | none =>
       if fltTyp t then
@@ -1471,7 +1562,7 @@ def qrun (m : Mem) : Ast.Expr → Except Err (SV × Mem × BFoot)
     | some (.lv t q) =>
       match vkind (some (.lv t q)) with
       | some k =>
-        qvupd dm σ none k (if dec then .sub else .add) .int true (fun m => qrun m l)
+        qvupdBy dm σ (vtwice l (volIn dm σ l)) (placePtr σ) none k (if dec then .sub else .add) .int true (fun m => qrun m l)
           (fun m => pure (.int 1, m, {})) m
       | none =>
       match t with

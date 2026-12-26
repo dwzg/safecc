@@ -260,7 +260,7 @@ program without them (`safecc.Front.Wide`, 05-frontend, stage 7).
   provenance of a pointer first operand (pointer arithmetic, §6.5.6p8);
   every other operation produces an integer.
 - **Memory operations** keep their C types (`load t`, `store t`,
-  `vload k`, `vstore k`, `enter`, `uninit`, `la x` for the address of a
+  `vload t`, `vstore t`, `enter`, `uninit`, `la x` for the address of a
   variable) and are defined by the C actions, so pass 4 leaves memory
   unchanged. Conversions between pointers and integers stay explicit
   (`toInt` exposes, `toPtr` recovers provenance, §6.3.2.3p5–6).
