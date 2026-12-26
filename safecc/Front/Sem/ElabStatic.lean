@@ -1840,9 +1840,9 @@ theorem linitSOk_list {t : CType} {items : List Ast.InitItem} {b : Bool}
     rw [hsl] at hls
   · cases hls
   simp only [Bool.and_eq_true, List.all_eq_true] at hls
-  refine ⟨sls, hag, ?_, rfl, hls.1.1.1.2, hls.1.2, fun l hl => ?_⟩
+  refine ⟨sls, hag, ?_, rfl, hls.1.1.2, hls.2, fun l hl => ?_⟩
   · revert hagg; cases t <;> simp
-  · have := hls.1.1.2 l hl
+  · have := hls.1.2 l hl
     rcases hb : l.bf with _ | ⟨bit, w⟩ <;> simp only [hb, decide_eq_true_eq] at this
     · exact ⟨by omega, fun _ _ h => by cases h⟩
     · exact ⟨by omega, fun _ _ h => by cases h; omega⟩
@@ -1941,7 +1941,7 @@ theorem staticInit_stores (hs : PSane dm) (hc : ctx.dm = dm)
   rw [hqt] at hio0
   cases i with
   | expr e =>
-    have hio' : linitOk dm σ T e = true := (Bool.and_eq_true_iff.1 hio).1
+    have hio' : linitOk dm σ T e = true := hio
     obtain rfl : t = T := (ldim_expr hT hio').symm
     rw [show fuel = 99998 + 1 + 1 from rfl] at hio0
     by_cases hsc : scalarTy t = true
@@ -2075,7 +2075,7 @@ theorem staticInit_keeps {env : C.Env} (hs : PSane dm) (hc : ctx.dm = dm)
   rw [hqt] at hio0
   cases i with
   | expr e =>
-    have hio' : linitOk dm σ T e = true := (Bool.and_eq_true_iff.1 hio).1
+    have hio' : linitOk dm σ T e = true := hio
     obtain rfl : t = T := (ldim_expr hT hio').symm
     rw [show fuel = 99998 + 1 + 1 from rfl] at hio0
     by_cases hsc : scalarTy t = true

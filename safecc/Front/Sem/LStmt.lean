@@ -350,7 +350,7 @@ def retOk (e : Ast.Expr) : Bool :=
     | .float k, .int _ | .float k, .float _ => fragFlt k
     | .pointer q u, .pointer .. =>
       ptrAsg σ.ret cl.vt false (voidNull dm σ e == some true) && (u == .void || objTy σ.tags u || q == {} && fnTy σ.tags u)
-    | .composite .., .composite .. => σ.ret == cl.vt && aggFree σ (some cl)
+    | .composite .., .composite .. => σ.ret == cl.vt
     | .pointer .., .int _ => nullConst dm σ e
     | _, _ => false
   | none => false
@@ -3500,7 +3500,7 @@ union through one member (`lpkOk`) (§6.7.9p2, p11, p16, p17, p19), and those of
 structures and unions as `lwholeOk` says. A leaf of a
 bit-field needs the implementation's own object (`lleaves`). -/
 def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
+  | .expr e => linitOk dm σ t e
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -3512,8 +3512,7 @@ def linitIOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t) &&
           (scratchPtr σ).isSome
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
-      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- Whether the initializer `i` may initialize the automatic object `x` of
@@ -3528,7 +3527,7 @@ def linitDOk (σ : PEnv) (x : String) (t : CType) (i : Ast.Init) : Bool :=
 bit-field needs no object of the implementation (`lleafS`), and may be in an
 element of an array. -/
 def linitSOk (σ : PEnv) (t : CType) : Ast.Init → Bool
-  | .expr e => linitOk dm σ t e && aggFree σ (qty dm σ e)
+  | .expr e => linitOk dm σ t e
   | .list items b =>
     laggOk dm σ.tags lfuel t && (match t with
       | .array .. | .composite .. => true
@@ -3539,8 +3538,7 @@ def linitSOk (σ : PEnv) (t : CType) : Ast.Init → Bool
       ls.any (·.pk.isNone) && lpkOk ls &&
       (ls.all fun l => (match l.bf with
         | some (bit, w) => decide (l.off + bit / 8 + bfCount bit w ≤ szOf dm σ.tags t)
-        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0 &&
-      ls0.all fun l => l.pk.isSome || aggFree σ (qty dm σ l.e)
+        | none => decide (l.off + szOf dm σ.tags l.ty ≤ szOf dm σ.tags t))) && lwholeOk t ls0
     | none => false
 
 /-- An initializer of an object with static storage duration of the

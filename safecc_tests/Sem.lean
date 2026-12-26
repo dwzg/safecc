@@ -5687,19 +5687,6 @@ def volOut : List String := [
   "struct s { volatile int b : 3; }; int main(void) { return 0; }",
   "struct s { int b : 3; int c; }; volatile struct s a; int main(void) { return a.b; }",
   "int f(volatile int x) { return x; } int main(void) { return f(1); }",
-  -- whole structures with a volatile object in them (§6.5.16.1p2)
-  "struct s { volatile int x; }; struct s a, b; int main(void) { a = b; return 0; }",
-  "struct s { int x; }; volatile struct s a; struct s b; int main(void) { b = a; return 0; }",
-  "struct s { int x; }; volatile struct s a; struct s b; int main(void) { a = b; return 0; }",
-  "struct t { int y; struct s { volatile int x; } s; }; struct t a, b; int main(void) { a = b; return 0; }",
-  "struct s { volatile int x[2]; }; struct s a, b; int main(void) { a = b; return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { struct s b = a; return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { struct s b[1] = {a}; return 0; }",
-  "struct s { volatile int x; }; struct s a; void f(struct s b) { } int main(void) { f(a); return 0; }",
-  "struct s { volatile int x; }; struct s a; struct s f(void) { return a; } int main(void) { return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { a; return 0; }",
-  "struct s { volatile int x; }; struct s a; int main(void) { (a, 1); return 0; }",
-  "struct s { volatile int x; }; struct s a, b; int main(void) { (1 ? a : b); return 0; }",
   -- a volatile aggregate that is initialized while the program runs
   "int main(void) { volatile int a[2] = {1, 2}; return a[0]; }",
   "struct s { int x; }; int main(void) { volatile struct s a = {1}; return a.x; }",
@@ -5709,6 +5696,23 @@ def volOut : List String := [
   -- the value of `b++` for a `_Bool`
   "volatile _Bool b; int main(void) { b++; return 0; }"]
 #guard volOut.all fun src => lunitOf src == none && elabOk src
+-- structures and unions as wholes with a volatile object in them, or volatile themselves
+-- (§6.5.16.1p2): their bytes are read and stored, which is no access to a volatile
+-- object (§6.7.3p7, implementation-defined), so the trace has only the members' accesses
+def volWhole : List (String × Int × List (Bool × Nat × Nat × Int)) := [
+  ("struct s { volatile int x; int y; }; static struct s g = {1, 2}; static struct s f(struct s p) { p.y += 5;
+    return p; } int main(void) { struct s a, b; a = g; b = f(a); struct s c = b, d[2] = {c, a};
+    b = 1 ? c : a; (a, 1); a; return b.y * 10 + d[0].y + d[1].y; }", 79, []),
+  ("struct s { int x, y; }; static volatile struct s v; static struct s g = {3, 4}; int main(void)
+    { struct s t; v = g; t = v; return t.y * 10 + v.x; }", 43, [rdE 0 4 3]),
+  ("struct t { int y; struct s { volatile int x[2]; } s; }; static struct t a, b; int main(void)
+    { a.s.x[1] = 6; b = a; return b.s.x[1]; }", 6, [wrE 0 4 6, rdE 1 4 6])]
+#guard volWhole.all fun (src, r, tr) => (lunitOf src).isSome &&
+  coreTrace .rv64 src == some (r, tr) && coreTrace .rv32 src == some (r, tr)
+-- a volatile member of a value that is no lvalue (§6.5.2.3p3): that of a call is read from
+-- the object that keeps it (§6.2.4p8); that of an assignment is outside
+#guard inRun "struct s { volatile int x; }; static struct s f(void) { struct s r; r.x = 4; return r; } int main(void) { return f().x; }" 4
+#guard outRun "struct s { volatile int x; }; static struct s a = {4}, b; int main(void) { return (b = a).x; }" 4
 -- but the declarations alone, with no access, and the other members are
 -- of the fragment
 def volIn : List String := [

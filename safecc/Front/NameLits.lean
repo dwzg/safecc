@@ -190,7 +190,8 @@ def addrKept : Expr → Option Expr
 /-- The value of a call, or a member of it, as the object that keeps it
 (§6.2.4p8: a structure value with an array member is in an object):
 `*(x = f(args), &x)` for `(x = f(args))`. For an array member of which an element
-is read: the array is converted to a pointer into that object (§6.3.2.1p3). -/
+is read: the array is converted to a pointer into that object (§6.3.2.1p3); and for a
+`volatile` member that is read, which is an access to an object (§6.7.3p7). -/
 def derefKept : Expr → Expr
   | .member e false f => .member (derefKept e) false f
   | e =>
@@ -255,7 +256,8 @@ def nameE (l : Nat) (c : Option Nat) : Expr → NameM Expr
     -- the value of a call is no lvalue (§6.5.2.2p5): `->` selects a member
     -- of an object
     let e ← keepCall rets l e
-    return .member (if n.getD 0 = 0 then e else derefKept e) false f
+    let vol := (rets.mem f).any (·.vol)
+    return .member (if n.any fun n => n != 0 || vol then derefKept e else e) false f
   | .postfix d e => return .postfix d (← nameE l none e)
   | .prefix d e => return .prefix d (← nameE l none e)
   | .unary op e =>

@@ -3256,7 +3256,7 @@ theorem elabDecl_list (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : Str
   · rw [hsl] at hls; cases hls
   rw [hsl] at hls
   simp only [Bool.and_eq_true] at hls
-  obtain ⟨⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩, -⟩ := hls
+  obtain ⟨⟨⟨hne, hpkok⟩, hall⟩, hwh⟩ := hls
   -- the declared type: as `T`, or an array of unknown size (§6.7.6.2p4)
   have hcase : (t = T ∧ ∀ e, t ≠ .array e 0) ∨ ∃ e N, t = .array e 0 ∧ T = .array e N := by
     by_cases ht : ∀ e, t ≠ .array e 0
@@ -3434,7 +3434,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
       subst he
       have hio' : linitOk dm (σ.bind x (.obj (.array e' 0) c default))
           (ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e))) e = true := by
-        simp only [linitDOk, linitIOk, Bool.and_eq_true] at hio; exact hio.1.1
+        simp only [linitDOk, linitIOk, Bool.and_eq_true] at hio; exact hio.1
       have : ∃ N, ldim dm (σ.ecsIn x) σ.tags σ.bits (.array e' 0) (some (.expr e)) = .array e' N := by
         simp only [ldim]
         split
@@ -3448,7 +3448,7 @@ theorem elabDecl_initP (hs : PSane dm) (hc : ctx.dm = dm) {d : Ast.Decl} {x : St
     obtain ⟨hio', hvi⟩ : linitOk dm (σ.bind x (.obj t c default)) t e = true ∧
         (c.volatile = true → ∃ k, t = .int k) := by
       simp only [linitDOk, linitIOk, volId_bind, Bool.and_eq_true] at hio
-      refine ⟨hio.1.1, fun hv => ?_⟩
+      refine ⟨hio.1, fun hv => ?_⟩
       have := hio.2
       simp only [hv, Bool.not_true, Bool.false_or] at this
       split at this

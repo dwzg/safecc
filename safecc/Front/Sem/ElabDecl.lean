@@ -1185,9 +1185,8 @@ on where it is. -/
 theorem constFree_erase {n : Nat} {t : CType} : constFree σ.erase n t = constFree σ n t := by
   induction n generalizing t <;> simp [constFree, *]
 
-@[simp] theorem aggFree_erase : aggFree σ.erase = aggFree σ := aggFree_congr rfl rfl
 
-@[simp] theorem trailOk_erase : trailOk dm σ.erase = trailOk dm σ := trailOk_congr rfl rfl
+@[simp] theorem trailOk_erase : trailOk dm σ.erase = trailOk dm σ := trailOk_congr rfl
 
 theorem castCl_erase : castCl σ.erase = castCl σ := by
   unfold castCl; rw [PEnv.erase_tds]; rfl
@@ -1385,7 +1384,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
 theorem qtyArgs_erase : ∀ (as : List Ast.Expr) (ts : List CType),
     qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts
   | [], [] => rfl
-  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, aggFree_erase, qtyArgs_erase as ts]
+  | a :: as, t :: ts => by simp only [qtyArgs, qty_erase, nullConst_erase, voidNull_erase, qtyArgs_erase as ts]
   | [], _ :: _ | _ :: _, [] => rfl
 
 theorem vcallOk_erase (e : Ast.Expr) : vcallOk dm σ.erase e = vcallOk dm σ e := by
@@ -1402,7 +1401,7 @@ theorem voidE_erase (e : Ast.Expr) : voidE dm σ.erase e = voidE dm σ e := by
 theorem peffOk_erase : peffOk dm σ.erase = peffOk dm σ := by
   funext e
   induction e using peffOk.induct <;>
-    simp_all [peffOk, discOk, voidE_erase, pcondOk_erase, qty_erase, vcallOk_erase, aggFree_erase]
+    simp_all [peffOk, discOk, voidE_erase, pcondOk_erase, qty_erase, vcallOk_erase]
 
 
 theorem PEnv.erase_bind (σ : PEnv) (x : String) (t : CType) (c : Qual) :
@@ -1518,21 +1517,21 @@ theorem linitOk_erase {t : CType} {e : Ast.Expr} : linitOk dm σ.erase t e = lin
 
 theorem linitIOk_erase {t : CType} {i : Ast.Init} : linitIOk dm σ.erase t i = linitIOk dm σ t i := by
   cases i with
-  | expr e => simp only [linitIOk, linitOk_erase, qty_erase, aggFree_erase]
+  | expr e => simp only [linitIOk, linitOk_erase, qty_erase]
   | list items b =>
     have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
     simp only [linitIOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
-      qty_erase, aggFree_erase]
+      qty_erase]
     rw [e]
     rfl
 
 theorem linitSOk_erase {t : CType} {i : Ast.Init} : linitSOk dm σ.erase t i = linitSOk dm σ t i := by
   cases i with
-  | expr e => simp only [linitSOk, linitOk_erase, qty_erase, aggFree_erase]
+  | expr e => simp only [linitSOk, linitOk_erase, qty_erase]
   | list items b =>
     have e : lok dm σ.erase = lok dm σ := by funext t e; simp only [lok, linitOk_erase]
     simp only [linitSOk, PEnv.erase_tags, PEnv.erase_ecs, PEnv.erase_bits, scratchPtr_erase_isSome,
-      qty_erase, aggFree_erase]
+      qty_erase]
     rw [e]
     rfl
 

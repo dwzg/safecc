@@ -703,6 +703,19 @@ theorem assignEV_vol {l : EV} {x : Expr} {k : IntKind} {v : EV} {s s' : Elab.St}
     StateT.pure, Except.pure, Except.bind, Except.ok.injEq, Prod.mk.injEq] at he
   exact ⟨he.1.symm, he.2.symm⟩
 
+/-- The elaborator on a store to a structure or union as a whole, volatile or not: its
+bytes are stored (§6.5.16.1p2, §6.7.3p7). -/
+theorem assignEV_agg {l : EV} {x : Expr} {k : CompositeKind} {tag : String} {v : EV} {s s' : Elab.St}
+    (tl : l.t = .composite k tag) (hb : l.bits = none) {bway : LvWay} {pn : String}
+    (he : assignEV l x bway pn s = .ok (v, s')) :
+    v = { e := .assign l.t l.e x, t := l.t } ∧ s' = s := by
+  unfold assignEV at he
+  rw [tl]
+  cases hv : l.volatile <;>
+    simp only [hb, hv, tl, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_true, Bool.not_false,
+      pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he <;>
+    exact ⟨he.1.symm, he.2.symm⟩
+
 /-- What `vasgOk` asks. -/
 theorem vasgOk_some {l r : Ast.Expr} {vl vr : Option Bool} {sc pl : Bool} (h : vasgOk l r vl vr sc pl = true) :
     volOk l vl pl = true ∧

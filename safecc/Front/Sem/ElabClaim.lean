@@ -478,7 +478,6 @@ theorem lstmtClaim_succ (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat}
             exact hN f hf
           · -- a structure or union
             rename_i ck tag ck' tag'
-            replace hok := (Bool.and_eq_true_iff.1 hok).1
             rw [beq_iff_eq] at hok
             rw [← hok] at hvt
             rw [hvt] at tv hr

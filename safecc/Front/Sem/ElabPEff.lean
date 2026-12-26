@@ -504,9 +504,6 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
     rw [qty_comma] at ht
     split at ht
     · rename_i cb hpa hpb
-      split at ht
-      rotate_left
-      · cases ht
       cases ht
       rw [elabExpr] at he
       el_simp at he
@@ -523,7 +520,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           exact elab_callD hs hc ih ha0 hx h3 h4
         have hn : ∀ f args, x ≠ .call f args := fun f args h => hk ⟨f, args, h⟩
         simp only [discOk, vcallOk_not dm σ hn, Bool.or_false, Bool.and_eq_true] at hx
-        obtain ⟨cx, hqx⟩ := Option.isSome_iff_exists.1 hx.1
+        obtain ⟨cx, hqx⟩ := Option.isSome_iff_exists.1 hx
         obtain ⟨k, -, -, -, ev⟩ := (elab_peff hs hc x n ha0 hqx h3).rval hs hc ha0 hqx h4
         refine ⟨k, ?_⟩
         simpa only [qdisc_qval dm σ hn, qval] using ev.qd
@@ -557,7 +554,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             exact ⟨_, k, ev, .inr ⟨_, rfl⟩⟩
           have hn : ∀ f args, x ≠ .call f args := fun f args h => hk ⟨f, args, h⟩
           simp only [discOk, vcallOk_not dm σ hn, Bool.or_false, Bool.and_eq_true] at hpa
-          obtain ⟨cx, hqx⟩ := Option.isSome_iff_exists.1 hpa.1
+          obtain ⟨cx, hqx⟩ := Option.isSome_iff_exists.1 hpa
           obtain ⟨k, -, -, -, ev⟩ := (elab_peff hs hc x n ha hqx h3).rval hs hc ha hqx h4
           exact ⟨_, k, by simpa only [qdisc_qval dm σ hn, qval] using ev.qd, .inr ⟨_, rfl⟩⟩
         · have hva : voidArg a = a := by
@@ -827,7 +824,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         rename_i ka ta kb tb _ hva hvb
         split at ht
         · rename_i hkt
-          obtain ⟨⟨rfl, rfl⟩, -⟩ := hkt
+          obtain ⟨rfl, rfl⟩ := hkt
           cases ht
           rw [hva] at tA evA
           rw [hvb] at tB evB
@@ -1588,15 +1585,15 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           refine (QR.assign_ptr (σ := σ) hc ev1 ev).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
           simpa [qrun, qval, qrun_qconvN, hpl, qstore_qmap, pstore, SV.toPtr, ptrConvRun_nullc _ hmapR] using hx
         all_goals simp [ptrAsg] at hvt
-      · rename_i k tag cr hpl hpr
+      · rename_i k tag _ cr hpl hpr
         simp only [Option.ite_none_right_eq_some, Option.some.injEq] at ht
-        obtain ⟨⟨⟨hvt, -⟩, -⟩, rfl⟩ := ht
+        obtain ⟨⟨hvt, -⟩, rfl⟩ := ht
         have hw : objTy σ.tags (.composite k tag) = true := (qty_wf l hpl).1
         simp only [Cl.WF, objTy, Option.isSome_iff_exists] at hw
         obtain ⟨ci, hci⟩ := hw
         have hsa : sizeAlign dm σ.tags (.composite k tag) = some (ci.size, ci.align) := by
           simp [sizeAlign, hci]
-        obtain ⟨k1, f1, b1, -, t1, -, vol1, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
+        obtain ⟨k1, f1, b1, -, t1, -, -, ev1⟩ := (elab_peff hs hc l n ha hpl h1).lv
         have ha1 := ha.keep k1
         obtain ⟨k2, -, -, t2, ev2⟩ := (elab_peff hs hc r n ha1 hpr h3).rval hs hc ha1 hpr h4
         rw [hvt] at t2 ev2
@@ -1605,12 +1602,9 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         simp only [convertTo, t2, beq_self_eq_true, Bool.and_self, ↓reduceIte,
           pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h5
         obtain ⟨rfl, rfl⟩ := h5
-        unfold assignEV at he
-        simp only [b1, vol1, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
-          pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl⟩ := he
+        obtain ⟨rfl, rfl⟩ := assignEV_agg t1 b1 he
         refine ⟨k1.trans k2, rfl, rfl, NVOk.of rfl (aggOk_assign t1 fun hb =>
-          elab_simple hs hc l n hb ha (qty_bfBase l hb hpl rfl rfl).1 h1), t1, ?_⟩
+          elab_simpleQ (N := n + 1) (fun e n' _ => elab_peff hs hc e n') l n (by omega) hb ha rfl hpl h1), t1, ?_⟩
         rw [t1]
         refine (QR.assign_agg (σ := σ) hc hsa ha.ctenv ev1 ev2).mono
           fun m _ x m' fp hx => ⟨fp, ?_⟩

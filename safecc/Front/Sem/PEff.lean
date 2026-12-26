@@ -109,8 +109,8 @@ theorem rvBit_some {e : Ast.Expr} {c : Option Cl} {f : String} {b : BitF}
 /-- The member `f` of the value of the expression `e` of the classification
 `c`, a structure or union that is no lvalue (§6.5.2.3p3, `aggE`): its offset
 and its type, which is a scalar, a structure or a union type of the
-fragment, not an array type (§6.2.4p8), and not `volatile` (the value of a
-structure with such a member is not of the fragment, `aggFree`). The member lies in the structure, at
+fragment, not an array type (§6.2.4p8), and not `volatile` (the implementation
+reads such a member from an object of its own). The member lies in the structure, at
 an offset aligned for its type, as the layout has it (§6.7.2.1p15). -/
 def rvMem (e : Ast.Expr) (c : Option Cl) (f : String) : Option (Nat × CType) :=
   match c with
@@ -888,7 +888,7 @@ def qty : Ast.Expr → Option Cl
         if nullConst dm σ a then some (.rv (.pointer qb tb)) else none
       -- two structures or two unions of the same type (§6.5.15p3, p5)
       | .int _, .composite ka ta, .composite kb tb =>
-        if (ka = kb ∧ ta = tb) ∧ aggFree σ (some ca) ∧ aggFree σ (some cb) then
+        if ka = kb ∧ ta = tb then
           some (.rv (.composite ka ta))
         else none
       -- a floating type: the usual arithmetic conversions (§6.5.15p3, p5)
@@ -900,26 +900,24 @@ def qty : Ast.Expr → Option Cl
   | .comma (.cast tn (.call f args)) b =>
     -- the left operand is `voidArg a`, a void expression (`qty_comma`)
     match (if voidName tn then
-        (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome &&
-            aggFree σ (callCl σ f (qty f) fun ps => qtyArgs args ps) ||
+        (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome ||
           vcallB σ f (qty f) fun ps => qtyArgs args ps
       else (castCl σ tn (callCl σ f (qty f) fun ps => qtyArgs args ps)).isSome), qty b with
-    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
+    | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma (.cast tn e) b =>
-    match (if voidName tn then (qty e).isSome && aggFree σ (qty e)
+    match (if voidName tn then (qty e).isSome
       else (castCl σ tn (qty e)).isSome), qty b with
-    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
+    | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma (.call f args) b =>
-    match (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome &&
-          aggFree σ (callCl σ f (qty f) fun ps => qtyArgs args ps) ||
+    match (callCl σ f (qty f) fun ps => qtyArgs args ps).isSome ||
         (vcallB σ f (qty f) fun ps => qtyArgs args ps), qty b with
-    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
+    | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .comma a b =>
-    match (qty a).isSome && aggFree σ (qty a), qty b with
-    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
+    match (qty a).isSome, qty b with
+    | true, some cb => some (.rv cb.vt)
     | _, _ => none
   | .member e arrow f =>
     match qty e with
@@ -961,9 +959,10 @@ def qty : Ast.Expr → Option Cl
         | _ => none
       | some (.lv (.pointer q t) ⟨false, false⟩), some cr =>
         if ptrAsg (.pointer q t) cr.vt (nullConst dm σ r) (voidNull dm σ r == some true) then some (.rv (.pointer q t)) else none
-      | some (.lv (.composite k tag) ⟨false, false⟩), some cr =>
-        if (cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true) ∧
-            aggFree σ (some cr)
+      -- the bytes of the object, which is no access to it or to its members if
+      -- they are volatile (§6.7.3p7, implementation-defined)
+      | some (.lv (.composite k tag) ⟨false, _⟩), some cr =>
+        if cr.vt = .composite k tag ∧ constFree σ (σ.tags.length + 1) (.composite k tag) = true
         then some (.rv (.composite k tag)) else none
       | some (.lv (.float k) ⟨false, false⟩), some cr =>
         match cr.vt with
@@ -1153,7 +1152,7 @@ def qtyArgs : List Ast.Expr → List CType → Bool
   | [], [] => true
   | a :: as, t :: ts =>
     argOk (qty a) (nullConst dm σ a) (voidNull dm σ a == some true) t &&
-      (isTrailing a == (t == Elab.argsTy)) && aggFree σ (qty a) && qtyArgs as ts
+      (isTrailing a == (t == Elab.argsTy)) && qtyArgs as ts
   | _, _ => false
 
 /-- Whether each of the arguments `as` may be passed for no parameter of a
@@ -1710,7 +1709,7 @@ def vcallOk : Ast.Expr → Bool
 /-- Whether an expression of the fragment may be evaluated as a void
 expression (§6.3.2.2p1): an expression of the fragment, or a call of a
 function that returns `void` (`vcallOk`). -/
-def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome && aggFree σ (qty dm σ e) || vcallOk dm σ e
+def discOk (e : Ast.Expr) : Bool := (qty dm σ e).isSome || vcallOk dm σ e
 
 /-- An expression evaluated as a void expression, for its side effects
 (§6.8.3p2, §6.5.17p2): a call discards its value, if any (`qcallD`, §6.5.2.2p5, §6.9.1p12); another
@@ -1761,12 +1760,6 @@ theorem qrun_callId (m : Mem) (f : Ast.Expr) (args : List Ast.Expr) :
 theorem vcallOk_callId (f : Ast.Expr) (args : List Ast.Expr) :
     vcallOk dm σ (.call f args) = vcallB σ f (qty dm σ f) fun ps => qtyArgs dm σ args ps := rfl
 
-/-- A cast gives a value of a scalar type. -/
-theorem aggFree_castCl (tn : Ast.TypeName) (c : Option Cl) : aggFree σ (castCl σ tn c) = true := by
-  unfold castCl
-  repeat' split
-  all_goals rfl
-
 /-- A cast as the left operand of a comma operator: to `void`, its
 operand is the void expression (§6.5.4p2, §6.3.2.2p1); to another type,
 the cast is. -/
@@ -1775,15 +1768,15 @@ theorem discOk_voidArg_cast (tn : Ast.TypeName) (e : Ast.Expr) :
       if voidName tn then discOk dm σ e else (castCl σ tn (qty dm σ e)).isSome := by
   by_cases h : voidName tn = true
   · simp only [voidArg, h, ↓reduceIte]
-  · simp only [voidArg, h, Bool.false_eq_true, ↓reduceIte, discOk, qty_cast, aggFree_castCl,
-      Bool.and_true, Bool.or_eq_left_iff_imp]
+  · simp only [voidArg, h, Bool.false_eq_true, ↓reduceIte, discOk, qty_cast,
+      Bool.or_eq_left_iff_imp]
     intro hv; cases hv
 
 /-- The comma operator classifies its left operand as `voidArg` says,
 as a void expression (`discOk`, §6.5.17p2). -/
 theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     match discOk dm σ (voidArg a), qty dm σ b with
-    | true, some cb => if aggFree σ (some cb) then some (.rv cb.vt) else none
+    | true, some cb => some (.rv cb.vt)
     | _, _ => none := by
   by_cases hx : ∃ tn f args, a = .cast tn (.call f args)
   · obtain ⟨tn, f, args, rfl⟩ := hx
@@ -1791,7 +1784,7 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk, qty_callId]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
-        qty_callId, aggFree_castCl, Bool.and_true, Bool.or_false]
+        qty_callId, Bool.or_false]
   by_cases hc : ∃ tn e, a = .cast tn e
   · obtain ⟨tn, e, rfl⟩ := hc
     have hn : ∀ f args, e ≠ .call f args := fun f args h => hx ⟨tn, f, args, by rw [h]⟩
@@ -1799,7 +1792,7 @@ theorem qty_comma (a b : Ast.Expr) : qty dm σ (.comma a b) =
     by_cases hv : voidName tn = true
     · simp only [hv, ↓reduceIte, voidArg, discOk, vcallOk_not dm σ hn, Bool.or_false]
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, voidArg, discOk, vcallOk, qty_cast,
-        aggFree_castCl, Bool.and_true, Bool.or_false]
+        Bool.or_false]
   by_cases hk : ∃ f args, a = .call f args
   · obtain ⟨f, args, rfl⟩ := hk
     rw [qty.eq_14]

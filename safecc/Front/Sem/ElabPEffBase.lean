@@ -4057,10 +4057,8 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WFx σ.
     rw [qty_comma] at h
     split at h
     · rename_i ca cb ha hb
-      split at h
-      · cases h
-        exact (qty_wf b hb).vt
-      · cases h
+      cases h
+      exact (qty_wf b hb).vt
     · cases h
   | .member e arrow f, c, h => by
     simp only [qty] at h
@@ -5948,7 +5946,7 @@ theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs d
     simp only [List.getLast?_singleton, Option.some.injEq] at ha ht
     subst ha ht
     simp only [qtyArgs, Bool.and_eq_true, beq_iff_eq] at h
-    rw [h.1.1.2, beq_iff_eq]
+    rw [h.1.2, beq_iff_eq]
   | _ :: _ :: _, [_], h, _, _, _, _ => by have := qtyArgs_length _ _ h; simp at this
   | a :: b :: as, t :: u :: ts, h, a', t', ha, ht => by
     rw [List.getLast?_cons_cons] at ha ht
@@ -7325,6 +7323,94 @@ def ElabBelow (dm : DataModel) (σ : PEnv) (ctx : Ctx Stmt) (env : C.Env) (N : N
     PAgrees dm σ s ctx env → qty dm σ e = some c →
     elabExpr n e s = .ok (v, s') → QResB dm σ ctx env e s v s' c
 
+/-- `elab_simple` for an lvalue of the fragment that may be volatile. -/
+theorem elab_simpleQ {N : Nat} (ih : ElabBelow dm σ ctx env N) :
+    ∀ (e : Ast.Expr) (n : Nat), n < N → bfBase e = true → ∀ {s : Elab.St} {t : CType} {q : Qual} {v : EV}
+      {s' : Elab.St}, PAgrees dm σ s ctx env → flexTy σ.tags t = false → qty dm σ e = some (.lv t q) →
+      elabExpr n e s = .ok (v, s') → simpleLv v.e = true
+  | e, 0, _, _, s, t, q, v, s', ha, hfx, ht, he => by
+    rw [elabExpr] at he
+    simp [err, throw, throwThe, MonadExceptOf.throw, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, Except.bind] at he
+    split at he <;> cases he
+  | .ident x, n + 1, _, _, s, t, q, v, s', ha, hfx, ht, he => by
+    have hres := qty_ident_lv dm σ ht
+    simp only [qty, hres, Bool.false_eq_true, ↓reduceIte] at ht
+    rw [elabExpr] at he
+    split at he <;> try contradiction
+    · rename_i hx; cases hx; simp [reserved] at hres
+    rename_i hx
+    cases hx
+    simp only [lookupId] at he
+    el_simp at he
+    rcases hσ : σ.ids x with _ | ⟨t', c, p⟩ | w | _ <;> simp only [hσ, reduceCtorEq] at ht
+    · obtain ⟨core, qt, st, hf, -⟩ := ha.obj x t' c p hσ
+      rw [hf] at he
+      cases st
+      · simp only [Bool.false_eq_true, ↓reduceIte, StateT.pure, pure, Except.pure] at he
+        cases he
+        rfl
+      · simp only [↓reduceIte, noteRef, StateT.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure, Except.pure, bind,
+          Except.bind] at he
+        cases he
+        rfl
+    · split at ht <;> cases ht
+    · split at ht <;> cases ht
+  | .paren e, n + 1, hn, hb, s, t, q, v, s', ha, hfx, ht, he => by
+    simp only [qty] at ht
+    rw [elabExpr] at he
+    el_simp at he
+    exact elab_simpleQ ih e n (by omega) hb ha hfx ht he
+  | .member e false f, n + 1, hn, hb, s, t, q, v, s', ha, hfx, ht, he => by
+    simp only [bfBase] at hb
+    simp only [qty] at ht
+    rcases hq : qty dm σ e with _ | ce <;> simp only [hq] at ht
+    · cases ht
+    rcases hbase : ce.base false with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, q'⟩ <;>
+      simp only [hbase, Bool.false_eq_true, ↓reduceIte, rvCl_notlv] at ht <;> try cases ht
+    cases ce with
+    | rv _ => simp [Cl.base] at hbase
+    | lv t0 q0 =>
+      simp only [Cl.base, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hbase
+      obtain ⟨rfl, rfl⟩ := hbase
+      rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at ht
+      · split at ht
+        · split at ht <;> cases ht
+        · split at ht
+          · split at ht
+            · rename_i h; cases ht
+              simp only [Bool.and_eq_true] at h
+              simp [flexTy, h.1.1] at hfx
+            · cases ht
+          · cases ht
+      · rw [elabExpr] at he
+        el_simp at he
+        obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
+        have hr : QRes dm σ ctx env e s v0 s0 (.lv (.composite k tag) q0) :=
+          (ih e n (by omega) ha hq h1).resolve_right fun h => by
+            rcases h with ⟨_, _, h, _⟩ | ⟨_, _, h, _⟩ <;> cases h
+        obtain ⟨k1, f1, b1, l1, t1', q1, vol1, ev1⟩ := hr
+        have ha1 := ha.keep k1
+        dsimp only at he
+        simp only [l1, t1', StateT.pure, pure, Except.pure] at he
+        obtain ⟨ce1, hch, hx⟩ := selectMarked_agree ha1 t1' hm he
+        cases hx
+        simp only [Bool.false_eq_true, ↓reduceIte] at h1
+        rw [hch.simpleLv]
+        exact elab_simpleQ ih e n (by omega) hb ha rfl hq h1
+  | .member _ true _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .const _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .string _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .unary .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .binary .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .cond .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .assign .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .comma .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .call .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .index .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .postfix .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .prefix .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .cast .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .sizeofE _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .sizeofT _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .alignofT _, _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .generic .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _
+  | .trailing .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ | .compound .., _ + 1, _, hb, _, _, _, _, _, _, _, _, _ => by
+    simp [bfBase] at hb
+
 /-- The arguments of a call of the fragment as the elaborator gives
 them (`ArgsOf`) evaluate in the core as `qrunArgs` says (`QArgs`), where
 the elaborator is correct below the fuel `N`. -/
@@ -7340,7 +7426,7 @@ theorem argsOf_qargsB (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat}
   | a :: as, t :: ts, i, s0, s1, es, ha0, hq, hts, hA => by
     obtain ⟨n', hn', v0, s2, v1, s3, e, s4, es', h1, h2, h3, rfl, hA⟩ := hA
     simp only [qtyArgs, Bool.and_eq_true] at hq
-    obtain ⟨⟨⟨hq1, -⟩, -⟩, hq2⟩ := hq
+    obtain ⟨⟨hq1, -⟩, hq2⟩ := hq
     rcases hqa : qty dm σ a with _ | ca
     · simp [hqa, argOk] at hq1
     rw [hqa] at hq1

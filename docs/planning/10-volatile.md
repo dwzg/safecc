@@ -36,8 +36,9 @@ where it says "today", it means before step 1.
 
 Outside, and rejected by `lunit` (tests in `safecc_tests/Sem.lean`,
 `volOut`): volatile pointers, floating objects, bit-fields, anonymous
-members and parameters; whole structures and unions that are volatile or
-have a volatile member (`aggFree`); volatile arrays and structures with an
+members and parameters; the volatile members of the value of an assignment or of `?:`
+(those of a call's value are read from the object that keeps it, `Ast.derefKept`);
+volatile arrays and structures with an
 initializer in a block, and volatile compound literals; `op=`, `++` and
 `--` where the lvalue has a side effect or reads a volatile object
 (`a[i++] += 1`, `a[v]++`), and the postfix operators on a volatile

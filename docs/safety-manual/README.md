@@ -50,6 +50,22 @@ users and assessors can see exactly where the proof stops.
 data-model values. The full J.3 table will be generated from the Lean
 definitions.
 
+**Accesses to volatile objects** (C17 6.7.3p7, J.3.10). What an access is, by the type of
+the lvalue; a read is one, a store is one, and `op=`, `++` and `--` are a read and then a
+store. An assignment does not read the object back, and the operand of `sizeof` is not
+accessed.
+
+| Object | One access |
+|---|---|
+| integer, pointer, `float`, `double` | one load or store of its size; 64 bits on RV32 are two words, the low one first |
+| `long double` | two loads or stores of 8 bytes, the low half first (four words on RV32) |
+| bit-field | the bytes that hold it, one by one, by address; a store reads those that it shares with other bit-fields first, after the right operand is evaluated |
+| structure or union as a whole | none: it is copied by its bytes, in no promised order and width, even if it or a member of it is volatile |
+
+So copy the registers of a device member by member, not with `s = *regs`. The table
+is tested with the machine code of all these types (`scripts/volatile-accesses.py`), but for the
+last row.
+
 ## 5. Unsupported features and limitations
 *To be written.* It will list:
 - the absence macros (`__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__`,

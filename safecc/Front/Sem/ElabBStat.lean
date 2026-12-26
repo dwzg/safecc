@@ -138,7 +138,7 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
       · rw [hu] at hio
         cases T <;> simp [scalarTy, linitSOk] at hsc hio
     rw [he] at hio
-    replace hio := (Bool.and_eq_true_iff.1 hio).1
+    replace hio : linitOk dm σ T _ = true := hio
     obtain ⟨n', v0, s2, v, s3, val, h2, h3, h4, hr⟩ := initObject_scalar _ hsc he h1
     simp only [Prod.mk.injEq] at hr
     obtain ⟨rfl, rfl⟩ := hr
@@ -151,13 +151,12 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
   · obtain ⟨items, b, hi⟩ : ∃ items b, unbraceAt t i0 = .list items b := by
       rcases hu : unbraceAt t i0 with e | ⟨items, b⟩
       · rw [hu] at hio hst hT
-        have hTt : T = t := ldim_expr hT (Bool.and_eq_true_iff.1 hio).1
+        have hTt : T = t := ldim_expr hT hio
         subst hTt
         have ht : (∃ e len, T = .array e len) ∨ (∃ k tag, T = .composite k tag) := by
           cases T <;> simp_all [scalarTy, objTy]
         rcases ht with ⟨elem, len, rfl⟩ | ⟨k, tag, rfl⟩
-        · replace hio := (Bool.and_eq_true_iff.1 hio).1
-          simp only [linitOk] at hio
+        · simp only [linitSOk, linitOk] at hio
           split at hio <;> simp_all
         · simp [lstaticOk] at hst
       · exact ⟨items, b, rfl⟩
@@ -169,10 +168,10 @@ theorem staticInit_state {σ : PEnv} {ctx : Ctx Stmt} {env : C.Env} (hs : PSane 
     rcases hsl : lobj dm σ.ecs σ.tags σ.bits (lok dm σ) lfuel _ 0 [] (.list items b) with _ | sls <;>
       rw [hsl] at hls
     · cases hls
-    obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 (Bool.and_eq_true_iff.1 hls).1).2 hi h1
+    obtain ⟨hL, hcT⟩ := initObject_ldim (lv0 := .var "") hs hc ha hT hag hagg' hsl (Bool.and_eq_true_iff.1 hls).2 hi h1
     simp only [Bool.and_eq_true] at hls
     exact ⟨hL.keeps hs hc (elabBelow hs hc _) ha,
-      ((hL.over hs hc (elabBelow hs hc _) ha σ.tags).pickOk hls.1.1.1.2).1, hcT⟩
+      ((hL.over hs hc (elabBelow hs hc _) ha σ.tags).pickOk hls.1.1.2).1, hcT⟩
 
 /-- The first declaration of an object with static storage duration in
 a translation unit (§6.9.2), as `declareObj` records it. -/

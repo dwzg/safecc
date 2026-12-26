@@ -755,13 +755,13 @@ def trailOk (dm : DataModel) (σ : PEnv) (c : Option Cl) : Bool :=
   match c with
   | some cl =>
     let t := trailTy dm c
-    valTy cl.vt && objTy σ.tags t && aggFree σ c && Elab.oneSlot dm σ.tags t
+    valTy cl.vt && objTy σ.tags t && Elab.oneSlot dm σ.tags t
   | none => false
 
-theorem trailOk_congr {dm : DataModel} {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hq : σ'.cq = σ.cq) :
+theorem trailOk_congr {dm : DataModel} {σ σ' : PEnv} (ht : σ'.tags = σ.tags) :
     trailOk dm σ' = trailOk dm σ := by
   funext c
-  simp only [trailOk, ht, aggFree_congr ht hq]
+  simp only [trailOk, ht]
 
 /-- Whether an expression is a cast (§6.5.4). Of the expressions of the
 fragment only a cast, in parentheses or not, may be a null pointer

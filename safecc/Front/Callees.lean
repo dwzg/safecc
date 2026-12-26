@@ -64,6 +64,8 @@ structure Shape where
   dims : Nat := 0
   fn : Bool := false
   ret : Option RetTy := none
+  /-- Whether the specifiers or a typedef name in them have the qualifier `volatile`. -/
+  vol : Bool := false
   deriving DecidableEq
 
 /-- What the declarations in scope say of the identifiers. -/
@@ -90,6 +92,9 @@ def Rets.shape (r : Rets) (specs : List Spec) (d : Declarator) : Shape :=
   let own := (ds.takeWhile (· == .arr)).length
   { dims := if ds.all (· == .arr) then own + base.dims else own,
     fn := ds.contains .fn || base.fn,
+    vol := base.vol || specs.any fun
+      | .qual k => k == "volatile"
+      | _ => false,
     ret := match ds.dropWhile (· != .fn) with
       | [] => base.ret
       | [_] => retTy specs
@@ -121,6 +126,7 @@ def merge (ss : List Shape) : Option Shape :=
     some {
       dims := (ss.map (·.dims)).foldl max 0,
       fn := !fs.isEmpty,
+      vol := ss.any (·.vol),
       ret := match fs with
         | [] => none
         | f :: fs => if fs.all (·.ret == f.ret) then f.ret else none }
