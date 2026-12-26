@@ -3,31 +3,53 @@ import safecc.C.Interp
 import safecc.C.Events
 
 /-!
-# A run without an observable event does not depend on the input
+# A run without an access to a device does not depend on the input
 
 What a device answers (`Platform.input`, §6.7.3p7) matters only to a
-volatile read, which is an observable event (§5.1.2.3p6). So an evaluation
-that adds no event gives the same, whatever the devices answer
+volatile read of one of its registers, which is an observable event (§5.1.2.3p6). So an evaluation
+that adds no event of a device gives the same, whatever the devices answer
 (`callFun_input`): proved for all the evaluation functions of the
-interpreter together, by induction on the fuel (`quietAll`).
+interpreter together, by induction on the fuel (`quietAll`). Accesses to volatile objects in
+memory are events too, but no device sees them.
 -/
 
 namespace safecc.C.Interp
 
-/-- `c` only adds events, and where it gives a value and adds none, `c'`
-gives the same. -/
-def Quiet {α : Type} (c c' : M α) : Prop :=
-  ∀ m a m', c m = .ok (a, m') → m.events <:+ m'.events ∧ (m'.events = m.events → c' m = .ok (a, m'))
+/-- The events between `m` and `m'` are none of a device of the platform `pf`. -/
+def NoDev (pf : Platform) (m m' : Mem) : Prop := deviceEvents pf m'.events = deviceEvents pf m.events
 
-theorem quiet_pure {α : Type} (a : α) : Quiet (pure a) (pure a) := by
+/-- `c` only adds events, and where it gives a value and adds none of a device, `c'`
+gives the same. -/
+def Quiet {α : Type} (pf : Platform) (c c' : M α) : Prop :=
+  ∀ m a m', c m = .ok (a, m') → m.events <:+ m'.events ∧ (NoDev pf m m' → c' m = .ok (a, m'))
+
+theorem deviceEvents_suffix {pf : Platform} {a b : List Event} (h : a <:+ b) : deviceEvents pf a <:+ deviceEvents pf b := by
+  obtain ⟨c, rfl⟩ := h
+  unfold deviceEvents
+  rw [List.filterMap_append]
+  exact List.suffix_append _ _
+
+/-- If there is no event of a device in the whole, there is none in a part. -/
+theorem NoDev.split {pf : Platform} {m m1 m2 : Mem} (h1 : m.events <:+ m1.events) (h2 : m1.events <:+ m2.events) (h : NoDev pf m m2) :
+    NoDev pf m m1 ∧ NoDev pf m1 m2 := by
+  have g1 := deviceEvents_suffix (pf := pf) h1
+  have g2 := deviceEvents_suffix (pf := pf) h2
+  unfold NoDev at h ⊢
+  have e : deviceEvents pf m1.events = deviceEvents pf m.events :=
+    (g1.eq_of_length (Nat.le_antisymm g1.length_le (by rw [← h]; exact g2.length_le))).symm
+  exact ⟨e, by rw [e, h]⟩
+
+variable {pf : Platform}
+
+theorem quiet_pure {α : Type} (a : α) : Quiet pf (pure a) (pure a) := by
   intro m b m' h
   cases h
   exact ⟨List.suffix_refl _, fun _ => rfl⟩
 
-theorem quiet_throw {α : Type} {c' : M α} (e : Stop) : Quiet (throw e) c' := by
+theorem quiet_throw {α : Type} {c' : M α} (e : Stop) : Quiet pf (throw e) c' := by
   intro m b m' h; cases h
 
-theorem quiet_act {α : Type} {x : Act α} (h : Grows x) : Quiet (act x) (act x) := by
+theorem quiet_act {α : Type} {x : Act α} (h : Grows x) : Quiet pf (act x) (act x) := by
   intro m a m' hx
   refine ⟨?_, fun _ => hx⟩
   unfold act at hx
@@ -35,8 +57,8 @@ theorem quiet_act {α : Type} {x : Act α} (h : Grows x) : Quiet (act x) (act x)
   | error e => rw [hv] at hx; cases hx
   | ok r => rw [hv] at hx; cases hx; exact h.prop hv
 
-theorem quiet_bind {α β : Type} {c c' : M α} {d d' : α → M β} (h : Quiet c c') (hd : ∀ a, Quiet (d a) (d' a)) :
-    Quiet (c >>= d) (c' >>= d') := by
+theorem quiet_bind {α β : Type} {c c' : M α} {d d' : α → M β} (h : Quiet pf c c') (hd : ∀ a, Quiet pf (d a) (d' a)) :
+    Quiet pf (c >>= d) (c' >>= d') := by
   intro m b m2 hx
   have hx : (do let (a, m') ← c m; d a m') = .ok (b, m2) := hx
   show _ ∧ (_ → (do let (a, m') ← c' m; d' a m') = _)
@@ -48,138 +70,140 @@ theorem quiet_bind {α β : Type} {c c' : M α} {d d' : α → M β} (h : Quiet 
     obtain ⟨h1, h2⟩ := h m a m1 hc
     obtain ⟨h3, h4⟩ := hd a m1 b m2 hx
     refine ⟨h1.trans h3, fun he => ?_⟩
-    have e1 : m1.events = m.events :=
-      (h1.eq_of_length (Nat.le_antisymm h1.length_le (by rw [← he]; exact h3.length_le))).symm
+    obtain ⟨e1, e2⟩ := he.split h1 h3
     rw [h2 e1]
-    exact h4 (by rw [he, e1])
+    exact h4 e2
 
-/-- `x` adds an event. -/
-structure Adds {α : Type} (x : Act α) : Prop where
-  lt : ∀ m a m', x m = .ok (a, m') → m.events.length < m'.events.length
-
-theorem adds_right {α β : Type} {x : Act α} {f : α → Act β} (hx : Grows x) (hf : ∀ a, Adds (f a)) :
-    Adds (x >>= f) := by
-  constructor; intro m b m' h
-  have h : (do let (a, m1) ← x m; f a m1) = .ok (b, m') := h
-  cases hv : x m with
-  | error e => rw [hv] at h; cases h
-  | ok r =>
-    rw [hv] at h
-    exact Nat.lt_of_le_of_lt (hx.prop hv).length_le ((hf _).lt _ _ _ h)
-
-theorem adds_left {α β : Type} {x : Act α} {f : α → Act β} (hx : Adds x) (hf : ∀ a, Grows (f a)) :
-    Adds (x >>= f) := by
-  constructor; intro m b m' h
-  have h : (do let (a, m1) ← x m; f a m1) = .ok (b, m') := h
-  cases hv : x m with
-  | error e => rw [hv] at h; cases h
-  | ok r =>
-    rw [hv] at h
-    exact Nat.lt_of_lt_of_le (hx.lt _ _ _ hv) ((hf _).prop h).length_le
-
-theorem adds_throw {α : Type} (f : Fault) : Adds (throw f : Act α) := by
-  constructor; intro m b m' h; cases h
-
-theorem adds_emit (ev : Event) : Adds (emit ev) := by
-  constructor; intro m b m' h; cases h; simp
-
-/-- A volatile read is an event (§5.1.2.3p6). -/
-theorem adds_volatileLoad (ctx : Ctx Stmt) (k : IntKind) (p : Pointer) : Adds (volatileLoad ctx k p) := by
-  unfold volatileLoad
-  repeat' (first
-    | with_reducible exact adds_throw _
-    | with_reducible exact adds_left (adds_emit _) fun _ => grows_pure _
-    | with_reducible refine adds_right (grows_sizeAlignOf _ _) fun _ => ?_
-    | with_reducible refine adds_right (grows_loadVal _ _ _) fun _ => ?_
-    | with_reducible refine adds_right (grows_asInt _) fun _ => ?_
-    | with_reducible refine adds_right grows_get fun _ => ?_
-    | with_reducible refine adds_right (grows_pure _) fun _ => ?_
-    | with_reducible refine adds_right (grows_throw _) fun _ => ?_
-    | dsimp only
-    | with_reducible refine adds_right (by split <;> first | exact grows_pure _ | exact grows_throw _) fun _ => ?_
-    | split
-    | intro)
-
-/-- So is one of a pointer. -/
-theorem adds_volatileRead (ctx : Ctx Stmt) (t : CType) (p : Pointer) : Adds (volatileRead ctx t p) := by
-  unfold volatileRead
-  split
-  · exact adds_volatileLoad _ _ _
-  · unfold volatilePtrLoad
-    refine adds_right (grows_sizeAlignOf _ _) fun _ => ?_
-    refine adds_right (grows_loadVal _ _ _) fun _ => ?_
-    refine adds_right (grows_asPtr _) fun _ => ?_
-    exact adds_left (adds_emit _) fun _ => grows_pure _
-  · exact adds_throw _
-
-theorem quiet_vload {ctx : Ctx Stmt} {c' : M Value} {t : CType} {p : Pointer} :
-    Quiet (act (volatileRead ctx t p)) c' := by
-  intro m a m' hx
-  refine ⟨((quiet_act (grows_volatileRead ctx t p)) m a m' hx).1, fun he => ?_⟩
-  exfalso
-  unfold act at hx
-  cases hv : volatileRead ctx t p m with
-  | error e => rw [hv] at hx; cases hx
-  | ok r =>
-    rw [hv] at hx
+/-- A volatile read of a register is an event of a device (§5.1.2.3p6). -/
+theorem volatileLoad_dev {ctx : Ctx Stmt} {k : IntKind} {p : Pointer} {m m' m1 : Mem} {v : Value} {s a : Nat}
+    (hx : volatileLoad ctx k p m = .ok (v, m')) (hs : sizeAlignOf ctx (.int k) m = .ok ((s, a), m1))
+    (hd : isDeviceAccess ctx p s = true) : ¬ NoDev ctx.platform m m' := by
+  intro hn
+  have hm : m1 = m := by
+    unfold sizeAlignOf at hs
+    cases hz : sizeAlign ctx.dm ctx.tenv (.int k) with
+    | none => rw [hz] at hs; cases hs
+    | some r => rw [hz] at hs; cases hs; rfl
+  subst hm
+  have hin : inDevice ctx.platform p.addr s = true := by
+    unfold isDeviceAccess at hd
+    simp only [Bool.and_eq_true] at hd
+    exact hd.2
+  have hemit : ∀ (x : Int), ((emit (.vread p.addr s x) >>= fun _ => (pure (.int k x) : Act Value)) m1 = .ok (v, m')) → False := by
+    intro x h
+    cases h
+    have := congrArg List.length hn
+    simp [deviceEvents, hin] at this
+  unfold volatileLoad at hx
+  simp only [bind, StateT.bind, Except.bind, hs, hd, ite_true] at hx
+  by_cases ha : a ≠ 0 ∧ p.addr % a ≠ 0
+  · rw [ite_eq_left ha] at hx
     cases hx
-    have := (adds_volatileRead ctx t p).lt _ _ _ hv
-    rw [he] at this
-    exact absurd this (Nat.lt_irrefl _)
+  · rw [ite_eq_right ha] at hx
+    by_cases hk : k = IntKind.bool
+    · by_cases hb : deviceBits ctx.platform m1.events.reverse p.addr s ≤ 1
+      · refine hemit (deviceBits ctx.platform m1.events.reverse p.addr s) ?_
+        rw [← hx]
+        simp only [hk, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, bind,
+          Except.bind, hb, ite_true]
+      · simp only [hk, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, bind,
+          Except.bind, hb, ite_true, ite_false] at hx
+        cases hx
+    · refine hemit (ctx.dm.convert k (deviceBits ctx.platform m1.events.reverse p.addr s)) ?_
+      rw [← hx]
+      simp only [hk, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, bind,
+        Except.bind, ite_false]
+
+/-- A volatile read of an integer without an event of a device is one of an object in memory (§6.7.3p7), and does not ask the devices. -/
+theorem quiet_volatileLoad {ctx : Ctx Stmt} {I : List Event → Nat → Nat → Int} {k : IntKind} {p : Pointer} :
+    Quiet ctx.platform (act (volatileLoad ctx k p)) (act (volatileLoad (ctx.withInput I) k p)) := by
+  intro m v m' hx
+  have hg := (quiet_act (pf := ctx.platform) (grows_volatileRead ctx (.int k) p)) m v m' hx
+  refine ⟨hg.1, fun hn => ?_⟩
+  have hv : volatileLoad ctx k p m = .ok (v, m') := by
+    unfold act at hx
+    cases h : volatileLoad ctx k p m with
+    | error e => rw [h] at hx; cases hx
+    | ok r => rw [h] at hx; cases hx; rfl
+  suffices h : volatileLoad (ctx.withInput I) k p m = volatileLoad ctx k p m by
+    unfold act; rw [h, hv]
+  cases hs : sizeAlignOf ctx (.int k) m with
+  | error e =>
+    have hs' : sizeAlignOf (ctx.withInput I) (.int k) m = .error e := hs
+    unfold volatileLoad
+    simp only [bind, StateT.bind, Except.bind, hs, hs']
+  | ok r =>
+    obtain ⟨⟨s, a⟩, m1⟩ := r
+    have hs' : sizeAlignOf (ctx.withInput I) (.int k) m = .ok ((s, a), m1) := hs
+    have hd : isDeviceAccess ctx p s = false := by
+      cases hd : isDeviceAccess ctx p s with
+      | false => rfl
+      | true => exact absurd hn (volatileLoad_dev hv hs hd)
+    have hd' : isDeviceAccess (ctx.withInput I) p s = false := hd
+    unfold volatileLoad
+    simp only [bind, StateT.bind, Except.bind, hs, hs', hd, hd', Bool.false_eq_true, ite_false]
+    rfl
+
+theorem quiet_vload {ctx : Ctx Stmt} {I : List Event → Nat → Nat → Int} {t : CType} {p : Pointer} :
+    Quiet ctx.platform (act (volatileRead ctx t p)) (act (volatileRead (ctx.withInput I) t p)) := by
+  cases t with
+  | int k => exact quiet_volatileLoad
+  | pointer q u => exact quiet_act (grows_volatileRead ctx (.pointer q u) p)
+  | _ => exact quiet_act (grows_stuck _)
 
 variable (ctx : Ctx Stmt) (I : List Event → Nat → Nat → Int)
 
 structure QuietAll (fuel : Nat) : Prop where
-  lv : ∀ env e, Quiet (evalLv ctx env fuel e) (evalLv (ctx.withInput I) env fuel e)
-  rv : ∀ env e, Quiet (evalRv ctx env fuel e) (evalRv (ctx.withInput I) env fuel e)
-  args : ∀ env es, Quiet (evalArgs ctx env fuel es) (evalArgs (ctx.withInput I) env fuel es)
-  call : ∀ fty fv vs, Quiet (callFun ctx fuel fty fv vs) (callFun (ctx.withInput I) fuel fty fv vs)
-  stmt : ∀ env s tgt, Quiet (execStmt ctx env fuel s tgt) (execStmt (ctx.withInput I) env fuel s tgt)
+  lv : ∀ env e, Quiet ctx.platform (evalLv ctx env fuel e) (evalLv (ctx.withInput I) env fuel e)
+  rv : ∀ env e, Quiet ctx.platform (evalRv ctx env fuel e) (evalRv (ctx.withInput I) env fuel e)
+  args : ∀ env es, Quiet ctx.platform (evalArgs ctx env fuel es) (evalArgs (ctx.withInput I) env fuel es)
+  call : ∀ fty fv vs, Quiet ctx.platform (callFun ctx fuel fty fv vs) (callFun (ctx.withInput I) fuel fty fv vs)
+  stmt : ∀ env s tgt, Quiet ctx.platform (execStmt ctx env fuel s tgt) (execStmt (ctx.withInput I) env fuel s tgt)
 
 variable {ctx I}
 
 theorem quiet_switchTarget {b : Stmt} {v : Value} :
-    Quiet (act (switchTarget ctx.dm b v)) (act (switchTarget (ctx.withInput I).dm b v)) :=
+    Quiet ctx.platform (act (switchTarget ctx.dm b v)) (act (switchTarget (ctx.withInput I).dm b v)) :=
   quiet_act (grows_switchTarget ctx.dm b v)
-theorem quiet_lookupVar {x0 x1} : Quiet (act (lookupVar ctx x0 x1)) (act (lookupVar (ctx.withInput I) x0 x1)) :=
+theorem quiet_lookupVar {x0 x1} : Quiet ctx.platform (act (lookupVar ctx x0 x1)) (act (lookupVar (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_lookupVar ctx x0 x1)
-theorem quiet_memberPtr {x0 x1 x2 x3} : Quiet (act (memberPtr ctx x0 x1 x2 x3)) (act (memberPtr (ctx.withInput I) x0 x1 x2 x3)) :=
+theorem quiet_memberPtr {x0 x1 x2 x3} : Quiet ctx.platform (act (memberPtr ctx x0 x1 x2 x3)) (act (memberPtr (ctx.withInput I) x0 x1 x2 x3)) :=
   quiet_act (grows_memberPtr ctx x0 x1 x2 x3)
-theorem quiet_constVal {x0 x1} : Quiet (act (constVal ctx x0 x1)) (act (constVal (ctx.withInput I) x0 x1)) :=
+theorem quiet_constVal {x0 x1} : Quiet ctx.platform (act (constVal ctx x0 x1)) (act (constVal (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_constVal ctx x0 x1)
-theorem quiet_loadVal {x0 x1} : Quiet (act (loadVal ctx x0 x1)) (act (loadVal (ctx.withInput I) x0 x1)) :=
+theorem quiet_loadVal {x0 x1} : Quiet ctx.platform (act (loadVal ctx x0 x1)) (act (loadVal (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_loadVal ctx x0 x1)
-theorem quiet_funcVal {x0} : Quiet (act (funcVal ctx x0)) (act (funcVal (ctx.withInput I) x0)) :=
+theorem quiet_funcVal {x0} : Quiet ctx.platform (act (funcVal ctx x0)) (act (funcVal (ctx.withInput I) x0)) :=
   quiet_act (grows_funcVal ctx x0)
-theorem quiet_unopVal {x0 x1 x2} : Quiet (act (unopVal ctx x0 x1 x2)) (act (unopVal (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_unopVal {x0 x1 x2} : Quiet ctx.platform (act (unopVal ctx x0 x1 x2)) (act (unopVal (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_unopVal ctx x0 x1 x2)
-theorem quiet_binopVal {x0 x1 x2 x3} : Quiet (act (binopVal ctx x0 x1 x2 x3)) (act (binopVal (ctx.withInput I) x0 x1 x2 x3)) :=
+theorem quiet_binopVal {x0 x1 x2 x3} : Quiet ctx.platform (act (binopVal ctx x0 x1 x2 x3)) (act (binopVal (ctx.withInput I) x0 x1 x2 x3)) :=
   quiet_act (grows_binopVal ctx x0 x1 x2 x3)
-theorem quiet_ptrAddVal {x0 x1 x2} : Quiet (act (ptrAddVal ctx x0 x1 x2)) (act (ptrAddVal (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_ptrAddVal {x0 x1 x2} : Quiet ctx.platform (act (ptrAddVal ctx x0 x1 x2)) (act (ptrAddVal (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_ptrAddVal ctx x0 x1 x2)
-theorem quiet_ptrDiffVal {x0 x1 x2} : Quiet (act (ptrDiffVal ctx x0 x1 x2)) (act (ptrDiffVal (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_ptrDiffVal {x0 x1 x2} : Quiet ctx.platform (act (ptrDiffVal ctx x0 x1 x2)) (act (ptrDiffVal (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_ptrDiffVal ctx x0 x1 x2)
-theorem quiet_castVal {x0 x1} : Quiet (act (castVal ctx x0 x1)) (act (castVal (ctx.withInput I) x0 x1)) :=
+theorem quiet_castVal {x0 x1} : Quiet ctx.platform (act (castVal ctx x0 x1)) (act (castVal (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_castVal ctx x0 x1)
-theorem quiet_assignVal {x0 x1 x2} : Quiet (act (assignVal ctx x0 x1 x2)) (act (assignVal (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_assignVal {x0 x1 x2} : Quiet ctx.platform (act (assignVal ctx x0 x1 x2)) (act (assignVal (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_assignVal ctx x0 x1 x2)
-theorem quiet_loadInt {x0 x1} : Quiet (act (loadInt ctx x0 x1)) (act (loadInt (ctx.withInput I) x0 x1)) :=
+theorem quiet_loadInt {x0 x1} : Quiet ctx.platform (act (loadInt ctx x0 x1)) (act (loadInt (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_loadInt ctx x0 x1)
-theorem quiet_loadPtr {x0 x1} : Quiet (act (loadPtr ctx x0 x1)) (act (loadPtr (ctx.withInput I) x0 x1)) :=
+theorem quiet_loadPtr {x0 x1} : Quiet ctx.platform (act (loadPtr ctx x0 x1)) (act (loadPtr (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_loadPtr ctx x0 x1)
-theorem quiet_assignOpVal {x0 x1 x2 x3 x4 x5 x6} : Quiet (act (assignOpVal ctx x0 x1 x2 x3 x4 x5 x6)) (act (assignOpVal (ctx.withInput I) x0 x1 x2 x3 x4 x5 x6)) :=
+theorem quiet_assignOpVal {x0 x1 x2 x3 x4 x5 x6} : Quiet ctx.platform (act (assignOpVal ctx x0 x1 x2 x3 x4 x5 x6)) (act (assignOpVal (ctx.withInput I) x0 x1 x2 x3 x4 x5 x6)) :=
   quiet_act (grows_assignOpVal ctx x0 x1 x2 x3 x4 x5 x6)
-theorem quiet_ptrAssignAddVal {x0 x1 x2 x3 x4} : Quiet (act (ptrAssignAddVal ctx x0 x1 x2 x3 x4)) (act (ptrAssignAddVal (ctx.withInput I) x0 x1 x2 x3 x4)) :=
+theorem quiet_ptrAssignAddVal {x0 x1 x2 x3 x4} : Quiet ctx.platform (act (ptrAssignAddVal ctx x0 x1 x2 x3 x4)) (act (ptrAssignAddVal (ctx.withInput I) x0 x1 x2 x3 x4)) :=
   quiet_act (grows_ptrAssignAddVal ctx x0 x1 x2 x3 x4)
-theorem quiet_volatileWrite {x0 x1 x2} : Quiet (act (volatileWrite ctx x0 x1 x2)) (act (volatileWrite (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_volatileWrite {x0 x1 x2} : Quiet ctx.platform (act (volatileWrite ctx x0 x1 x2)) (act (volatileWrite (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_volatileWrite ctx x0 x1 x2)
-theorem quiet_enterFun {x0 x1 x2} : Quiet (act (enterFun ctx x0 x1 x2)) (act (enterFun (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_enterFun {x0 x1 x2} : Quiet ctx.platform (act (enterFun ctx x0 x1 x2)) (act (enterFun (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_enterFun ctx x0 x1 x2)
-theorem quiet_leaveFun {x0 x1 x2} : Quiet (act (leaveFun ctx x0 x1 x2)) (act (leaveFun (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_leaveFun {x0 x1 x2} : Quiet ctx.platform (act (leaveFun ctx x0 x1 x2)) (act (leaveFun (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_leaveFun ctx x0 x1 x2)
-theorem quiet_allocObjects {x0 x1} : Quiet (act (allocObjects ctx x0 x1)) (act (allocObjects (ctx.withInput I) x0 x1)) :=
+theorem quiet_allocObjects {x0 x1} : Quiet ctx.platform (act (allocObjects ctx x0 x1)) (act (allocObjects (ctx.withInput I) x0 x1)) :=
   quiet_act (grows_allocObjects ctx x0 x1)
-theorem quiet_uninitVar {x0 x1 x2} : Quiet (act (uninitVar ctx x0 x1 x2)) (act (uninitVar (ctx.withInput I) x0 x1 x2)) :=
+theorem quiet_uninitVar {x0 x1 x2} : Quiet ctx.platform (act (uninitVar ctx x0 x1 x2)) (act (uninitVar (ctx.withInput I) x0 x1 x2)) :=
   quiet_act (grows_uninitVar ctx x0 x1 x2)
 
 theorem quietAll_zero : QuietAll ctx I 0 where
@@ -224,31 +248,31 @@ macro "quiet" : tactic => `(tactic| repeat' (first
   | split))
 
 theorem quietAll_lv {fuel : Nat} (ih : QuietAll ctx I fuel) (env : Env) (e : Expr) :
-    Quiet (evalLv ctx env (fuel + 1) e) (evalLv (ctx.withInput I) env (fuel + 1) e) := by
+    Quiet ctx.platform (evalLv ctx env (fuel + 1) e) (evalLv (ctx.withInput I) env (fuel + 1) e) := by
   rw [evalLv.eq_def, evalLv.eq_def]
   dsimp only
   quiet
 
 theorem quietAll_rv {fuel : Nat} (ih : QuietAll ctx I fuel) (env : Env) (e : Expr) :
-    Quiet (evalRv ctx env (fuel + 1) e) (evalRv (ctx.withInput I) env (fuel + 1) e) := by
+    Quiet ctx.platform (evalRv ctx env (fuel + 1) e) (evalRv (ctx.withInput I) env (fuel + 1) e) := by
   rw [evalRv.eq_def, evalRv.eq_def]
   dsimp only
   quiet
 
 theorem quietAll_args {fuel : Nat} (ih : QuietAll ctx I fuel) (env : Env) (es : List Expr) :
-    Quiet (evalArgs ctx env (fuel + 1) es) (evalArgs (ctx.withInput I) env (fuel + 1) es) := by
+    Quiet ctx.platform (evalArgs ctx env (fuel + 1) es) (evalArgs (ctx.withInput I) env (fuel + 1) es) := by
   rw [evalArgs.eq_def, evalArgs.eq_def]
   dsimp only
   quiet
 
 theorem quietAll_call {fuel : Nat} (ih : QuietAll ctx I fuel) (fty : CType) (fv : Value) (vs : List Value) :
-    Quiet (callFun ctx (fuel + 1) fty fv vs) (callFun (ctx.withInput I) (fuel + 1) fty fv vs) := by
+    Quiet ctx.platform (callFun ctx (fuel + 1) fty fv vs) (callFun (ctx.withInput I) (fuel + 1) fty fv vs) := by
   rw [callFun.eq_def, callFun.eq_def]
   dsimp only
   quiet
 
 theorem quietAll_stmt {fuel : Nat} (ih : QuietAll ctx I fuel) (env : Env) (st : Stmt) (tgt : Option Label) :
-    Quiet (execStmt ctx env (fuel + 1) st tgt) (execStmt (ctx.withInput I) env (fuel + 1) st tgt) := by
+    Quiet ctx.platform (execStmt ctx env (fuel + 1) st tgt) (execStmt (ctx.withInput I) env (fuel + 1) st tgt) := by
   rw [execStmt.eq_def, execStmt.eq_def]
   dsimp only
   quiet
@@ -259,10 +283,10 @@ theorem quietAll : ∀ fuel, QuietAll ctx I fuel
     have ih := quietAll fuel
     ⟨quietAll_lv ih, quietAll_rv ih, quietAll_args ih, quietAll_call ih, quietAll_stmt ih⟩
 
-/-- **A call that returns without an observable event** returns the same,
+/-- **A call that returns without an access to a device** (`NoDev`) returns the same,
 with the same memory, whatever the devices answer. -/
 theorem callFun_input (I : List Event → Nat → Nat → Int) {fuel : Nat} {fty : CType} {fv : Value} {vs : List Value}
-    {m m' : Mem} {v : Value} (h : callFun ctx fuel fty fv vs m = .ok (v, m')) (he : m'.events = m.events) :
+    {m m' : Mem} {v : Value} (h : callFun ctx fuel fty fv vs m = .ok (v, m')) (he : NoDev ctx.platform m m') :
     callFun (ctx.withInput I) fuel fty fv vs m = .ok (v, m') :=
   ((quietAll fuel).call fty fv vs m v m' h).2 he
 

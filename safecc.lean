@@ -242,6 +242,7 @@ import safecc.EndToEndWide
 import safecc.EndToEndEval
 import safecc.EndToEndFile
 import safecc.EndToEndLoop
+import safecc.Front.Guard.LoopChecked
 import safecc.Front.Sem.TurnsEnd
 import safecc.Front.Sem.LoopInv
 import safecc.Front.Fp.Checked

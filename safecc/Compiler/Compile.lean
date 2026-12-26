@@ -674,6 +674,12 @@ theorem compile_withInput {t : safecc.Target} {prog : Program} {ly : Layout} {o 
     compile t prog { ly with input := I } = .ok (o.withInput I) :=
   compileCfg_withInput I hc
 
+/-- As `compileCfg_withInput`, for `compileChecked`. -/
+theorem compileChecked_withInput {t : safecc.Target} {prog : Program} {ly : Layout} {o : Compiled}
+    (I : Rv.Input) (hc : compileChecked t prog ly = .ok o) :
+    compileChecked t prog { ly with input := I } = .ok (o.withInput I) :=
+  compileCfg_withInput I hc
+
 /-- **The compiler is correct, for every answer of the devices**, from
 the core language to the executable. Let `compile` give `o` for a program
 on a supported target, and let the C program start (`startProgram`) on
