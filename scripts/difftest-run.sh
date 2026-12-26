@@ -369,6 +369,14 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     if ! grep -q "$bound" "$dir/run.out"; then
       echo "safe    FAIL $name ($1): --profile says $(tail -n 1 "$dir/run.out"), expected '$bound'"; exit 1
     fi
+    # The program with checks has to be the one without them with checks put in
+    # (Front.Guard.relProgram), or no theorem says what the checks have to do with the
+    # source. Those with a counted pointer check what the source does not say.
+    case "$name" in counted) related=0 ;; *) related=1 ;; esac
+    if grep -q "checks: not the program" "$dir/run.out"; then same=0; else same=1; fi
+    if [ "$same" -ne "$related" ]; then
+      echo "safe    FAIL $name ($1): $(grep "checks: " "$dir/run.out")"; exit 1
+    fi
     set +e; .lake/build/bin/safecc --run --safe "$f" --target "$1" 2>"$dir/run.err"; status=$?; set -e
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
