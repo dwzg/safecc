@@ -4924,6 +4924,7 @@ theorem rval_bitEVP {s : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : String
   simp only [show (bitEV vb k tag rn c b (some e)).src = some e from rfl,
     show (bitEV vb k tag rn c b (some e)).fn = false from rfl, show (bitEV vb k tag rn c b (some e)).lv = true from rfl,
     show (bitEV vb k tag rn c b (some e)).bits = some (b.bit, b.width) from rfl,
+    show (bitEV vb k tag rn c b (some e)).unit = none from rfl,
     show (bitEV vb k tag rn c b (some e)).t = .int b.kind from rfl,
     show (bitEV vb k tag rn c b (some e)).e = .member vb.e k tag rn from rfl, Bool.not_true, Bool.false_eq_true,
     Option.isSome_some, ↓reduceIte, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure,
@@ -4945,7 +4946,7 @@ theorem bitAssign_upd {s s2 : Elab.St} {vb : EV} {k : CompositeKind} {tag rn : S
     (hsw : b.bit % 8 + b.width ≤ dm.width .ullong)
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (hnew : new ⟨(bitRV dm (bfVia pl (.member vb.e k tag rn)) b).e, .int (bitKind dm b.kind b.width), false,
-      false, false, false, false, false, none, none⟩ s = .ok (ve, s2)) :
+      false, false, false, false, false, none, none, none⟩ s = .ok (ve, s2)) :
     bitAssign (bitEV vb k tag rn c b o) new false simple pl (some st0) first s =
       .ok ({ e := stashOrd first st0 (placeExpr pl (.member vb.e k tag rn))
                (bfStoreExpr dm (bfVia pl (.member vb.e k tag rn)) core ve b.bit b.width b.kind),
@@ -4981,7 +4982,7 @@ def bfOpEV (dm : DataModel) (aop : DataModel.ArithOp) (cur r : EV) (ck rk : IntK
 /-- The bit-field `b` read through the core lvalue `lv`, as a value of
 the kind `bitKind`. -/
 def bitCur (dm : DataModel) (lv : Expr) (b : BitF) : EV :=
-  ⟨(bitRV dm lv b).e, .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩
+  ⟨(bitRV dm lv b).e, .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩
 
 /-- The right operand of a compound assignment to a bit-field, of kind `kr`, as the elaborator keeps it in the scratch object
 `core` (`Elab.assignOpEV`, §6.5.16p3): the store of its value converted
@@ -4994,7 +4995,7 @@ def stashExpr (core : Ident) (kr : IntKind) (re : Expr) : Expr :=
 def stashedEV (core : Ident) (kr : IntKind) : EV :=
   ⟨if kr == .ullong then .load (.int .ullong) (.var core)
     else .cast (.int .ullong) (.int kr) (.load (.int .ullong) (.var core)),
-    .int kr, false, false, false, false, false, false, none, none⟩
+    .int kr, false, false, false, false, false, false, none, none, none⟩
 
 /-- The object that keeps the address of the bit-field that an assignment
 stores (`Elab.bitPlace`): none for one of an object the program names. -/
@@ -5026,7 +5027,7 @@ theorem assignOpEV_bit {step bway : LvWay} {pn : String} {o : Option Ast.Expr} {
         (bfStoreExpr dm (bfVia pl (.member vb.e k tag rn)) core
           (toKind b.kind (bfOpEV dm aop (bitCur dm (bfVia pl (.member vb.e k tag rn)) b) (stashedEV core kr)
             (bitKind dm b.kind b.width) kr)) b.bit b.width b.kind),
-        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩ := by
+        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩ := by
   have e1 : (bitEV vb k tag rn c b o).t = .int b.kind := rfl
   have e2 : (bitEV vb k tag rn c b o).bits = some (b.bit, b.width) := rfl
   unfold assignOpEV at he
@@ -5167,7 +5168,7 @@ theorem assignOpEV_post {s s' : Elab.St} {vb : EV} {k : CompositeKind} {tag rn :
     s' = s ∧ v = ⟨afterPre (placeExpr pl (.member vb.e k tag rn))
         (bfPostExpr dm (bfVia pl (.member vb.e k tag rn)) core b
           (toKind b.kind (bfOpEV dm aop (postCur dm core b) oneEV (bitKind dm b.kind b.width) .int))),
-        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩ := by
+        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩ := by
   have e1 : (bitEV vb k tag rn c b o).t = .int b.kind := rfl
   have e2 : (bitEV vb k tag rn c b o).bits = some (b.bit, b.width) := rfl
   unfold assignOpEV at he
@@ -6043,7 +6044,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1 rfl
     dsimp only at he
     simp only [l1, t1] at he
-    obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 hbf he
+    obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 (by rw [vol1]; exact hqv) hbf he
     cases hx
     exact ⟨v0, rn, tr, k1, rfl, hr, by simpa only [qbase, Bool.false_eq_true, ↓reduceIte] using ev1,
       by rw [vol1]; exact hqv, hf0, q1, fun _ => ⟨v0, _, h1, rfl⟩⟩
@@ -6073,7 +6074,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     cases h1
     dsimp only at he
     obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (v := ⟨vb.e.deref, .composite k tag, true, q'.const,
-      q'.volatile, false, false, false, none, none⟩) hab rfl hbf he
+      q'.volatile, false, false, false, none, none, none⟩) hab rfl hqv hbf he
     cases hx
     exact ⟨_, rn, tr, kb, rfl, hr, by simpa only [qbase, ↓reduceIte, qval_def] using QL.deref evb, hqv,
       fun hp => by simpa [effectFree] using hf0 hp, rfl, nofun⟩

@@ -580,7 +580,7 @@ theorem FileTagsP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKin
         · simp only [hbe, Bool.false_eq_true, ↓reduceIte, List.lookup_cons, beq_self_eq_true,
             Option.getD_some] at hb
           exact hb
-      obtain ⟨kb, wb, qb, hbm⟩ := (lpack_inv ms {} p hp (fun _ h => h)
+      obtain ⟨kb, wb, qb, nb, hbm⟩ := (lpack_inv ms {} p hp (fun _ h => h)
         ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩).2 b hb'
       have hbr : isRunMember b.name = false ∧ b.name.startsWith "." = false := by
         have := hms _ hbm
@@ -1046,10 +1046,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
               fin _ _ _ (finF hcq _ ?_)⟩
             all_goals first
               | rfl
-              | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
+              | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
               | (simp [hqf]; done)
               | simp [hd5, ht5]
         · cases u <;>
@@ -1072,10 +1072,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
               fin _ _ _ (finT hcq _ ?_)⟩
             all_goals first
               | rfl
-              | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
+              | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
               | (simp [hqf]; done)
               | simp [hd5, ht5]
       | flex y' ty cq a =>
@@ -1134,8 +1134,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_,
           fin _ _ _ (finN [] _ (by simp [plainsOf]) (by simp))⟩
         all_goals first | rfl | simp [hqf]
-      | bits y' k w cq =>
-        obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
+      | bits y' k w cq n =>
+        obtain ⟨specs, dd, we, wi, we', e, hb', hwe, hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         obtain ⟨rfl, rfl⟩ := hb.unique (.inr hb')
@@ -1158,6 +1158,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           obtain ⟨hs8, rfl⟩ := hdi
           rw [hs8] at h7
           simp only at h7
+          simp only [hwe] at h7
           obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
           obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
           rw [hs9] at h7
@@ -1204,8 +1205,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
              · first | rfl | (simp [hqf]; done)
              · first | rfl | (simp [hqf]; done)
              · first
-               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
-               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -1228,6 +1229,7 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
         obtain ⟨hs8, rfl⟩ := hdi
         rw [hs8] at h7
         simp only at h7
+        simp only [hwe] at h7
         obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
         obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
         rw [hs9] at h7
@@ -1249,10 +1251,45 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
           · have := (hy x rfl).1; simp; omega
         simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
         simp only [lpack, Bool.false_eq_true, ↓reduceIte] at hq1
+        -- a bit-field of width 0 that ends the run (`n`): the run has bytes or not
+        by_cases hn : wv.toNat = 0 ∧ n = true
+        · obtain ⟨hw0, rfl⟩ := hn
+          rcases y' with _ | x
+          rotate_left
+          · have := (hy _ rfl).1; omega
+          rcases hst : q.start with _ | st <;>
+          simp only [hst, hw0, Option.isNone_none, Option.isNone_some, Option.getD_none, Option.getD_some,
+            beq_self_eq_true, ↓reduceIte, Bool.false_eq_true] at h7 hq1 <;>
+          split at h7 <;> rename_i hlen <;> simp only [hlen, ↓reduceIte] at hq1 <;>
+          · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+               Option.some.injEq, StateT.bind, bind, Except.bind, modify, modifyGet,
+               MonadStateOf.modifyGet, StateT.modifyGet, List.cons_append, List.nil_append] at h7 hq1
+            obtain ⟨rfl, hs7⟩ := h7
+            subst hq1
+            subst hs7
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
+            obtain ⟨rfl, rfl⟩ := h6
+            obtain ⟨rfl, rfl⟩ := hf
+            refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
+            · first | rfl | (simp [hqf]; done)
+            · first | rfl | (simp [hqf]; done)
+            · first
+              | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+              | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
+                  intro z hz
+                  rcases List.mem_cons.1 hz with rfl | hz
+                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
+                  · obtain rfl := List.mem_singleton.1 hz
+                    exact .inl (.inl (isRunMember_bf _))))
+        have hn0 : wv.toNat = 0 → n = false := fun h => by
+          cases n with
+          | false => rfl
+          | true => exact absurd ⟨h, rfl⟩ hn
         cases cq <;>
         by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * dm.sizeOf k) =
             ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * dm.sizeOf k) <;>
         by_cases hw0 : wv.toNat = 0 <;>
+        (first | cases hn0 hw0 | skip) <;>
         rcases hst : q.start with _ | st <;>
         rcases y' with _ | x <;>
         (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
@@ -1276,8 +1313,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
            · first | rfl | (simp [hqf]; done)
            · first | rfl | (simp [hqf]; done)
            · first
-             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
-             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -1363,10 +1400,10 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
                 exact .inl (.inr (startsWith_dot _))))
           all_goals first
             | rfl
-            | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
+            | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by simp [LPack.add_flex, hqf]) (by simp [LPack.add_flex, hqf])
             | (simp [hqf]; done)
     obtain ⟨σk, pms, q, L, hpf, hq, hb, hFL, hTL, hXL, hNL, F1, F2, F4, OQ⟩ := this
     rw [hl] at hpf
@@ -1384,7 +1421,8 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       · exfalso
         rcases hst : p.start with _ | st <;> simp only [hst, h, ↓reduceIte] at he
         · exact absurd he err_bind_ok
-        · split at he <;> exact absurd he err_bind_ok
+        · repeat' split at he
+          all_goals exact absurd he err_bind_ok
     have hdef : TypeEnv.define sL.dm sL.tenv
         ⟨(if u then .union else .struct), c, p.final, p.align⟩ = some E := by
       rw [hdL, htL]; exact hE
@@ -1452,16 +1490,27 @@ theorem ldefine_elab {dm : DataModel} (hs : PSane dm) (n : Nat) :
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
     rw [show p.ms = p.final by simp [LPack.final, hst], hdef] at he
     rotate_left
-    by_cases hl : (p.bitpos + 7) / 8 - st > 0
-    simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+    obtain ⟨len, hlen⟩ : ∃ len, len = runLen p.bfs s!".bf{p.runs}" st p.bitpos
+        (if p.flex.isSome then some (alignUp ((p.bitpos + 7) / 8) p.falign) else none) := ⟨_, rfl⟩
+    have hfin : p.final = if len > 0 then
+        p.ms ++ [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) len } : Member)] else p.ms := by
+      simp only [LPack.final, hst, hlen]
+    have hlim : (if (p.flex.map fun (x, t, c) => (x, t, c.const, c.volatile)).isSome = true then
+        some (alignUp ((p.bitpos + 7) / 8) (if p.flex.isSome = true then p.falign else 1)) else none) =
+        (if p.flex.isSome then some (alignUp ((p.bitpos + 7) / 8) p.falign) else none) := by
+      rcases p.flex with _ | _ <;> rfl
+    simp only [hst] at he
+    rw [hlim, ← hlen] at he
+    by_cases hl : len > 0
+    simp only [hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
-    rw [show p.ms ++
-        [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) } : Member)] =
-        p.final by simp [LPack.final, hst, hl], hdef] at he
+    rw [if_pos hl] at hfin
+    rw [← hfin, hdef] at he
     rotate_left
-    simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+    simp only [hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
-    rw [show p.ms = p.final by simp [LPack.final, hst, hl], hdef] at he
+    rw [if_neg hl] at hfin
+    rw [← hfin, hdef] at he
     all_goals
       have hFE : ∀ fl : List ((CompositeKind × String) × String × CType × Bool × Bool × Nat),
           fl = (match p.flex.map (fun (x, t, c) => (x, t, c.const, c.volatile)) with

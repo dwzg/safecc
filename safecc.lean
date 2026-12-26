@@ -153,6 +153,7 @@ import safecc.Front.Rewrite
 import safecc.Front.Parse
 import safecc.Front.ScopeUnique
 import safecc.Front.Split
+import safecc.Front.Units
 import safecc.Front.Strings
 import safecc.Front.NameLits
 import safecc.Front.Elab.Basic

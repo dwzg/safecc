@@ -150,9 +150,9 @@ theorem bitAssign_new {s s' : Elab.St} {vb v : EV} {k : CompositeKind} {tag rn :
     (hsc : s.ids.findSome? (·.lookup scratchName) = some (.var core qt st))
     (h : bitAssign (bitEV vb k tag rn c b o) new false simple pl (some st0) first s = .ok (v, s')) :
     ∃ ve s2, new ⟨(bitRV dm (bfVia pl (.member vb.e k tag rn)) b).e, .int (bitKind dm b.kind b.width), false,
-      false, false, false, false, false, none, none⟩ s = .ok (ve, s2) := by
+      false, false, false, false, false, none, none, none⟩ s = .ok (ve, s2) := by
   cases hnew : new ⟨(bitRV dm (bfVia pl (.member vb.e k tag rn)) b).e, .int (bitKind dm b.kind b.width), false,
-      false, false, false, false, false, none, none⟩ s with
+      false, false, false, false, false, none, none, none⟩ s with
   | ok p => exact ⟨p.1, p.2, rfl⟩
   | error x =>
     exfalso
@@ -189,7 +189,7 @@ theorem assignOpEV_bitF (hs : PSane dm) (hc : ctx.dm = dm) {step bway : LvWay} {
       convertTo (.int b.kind) b1 "assignment" s7 = .ok (x, s') ∧
       v = ⟨stashOrd (bway == .before) (st r.e) (placeExpr pl (.member vb.e kc tag rn))
         (bfStoreExpr dm (bfVia pl (.member vb.e kc tag rn)) core x b.bit b.width b.kind),
-        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩ := by
+        .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩ := by
   have e1 : (bitEV vb kc tag rn c b o).t = .int b.kind := rfl
   have e2 : (bitEV vb kc tag rn c b o).bits = some (b.bit, b.width) := rfl
   unfold assignOpEV at he

@@ -58,7 +58,7 @@ theorem plainsOf_nodup : ∀ (ms : List LMem), (ms.filterMap LMem.name?).Nodup �
     apply h.1
     refine ⟨m, hm, ?_⟩
     cases m <;> simp_all
-  | .bits x k w c :: ms, h => by
+  | .bits x k w c n :: ms, h => by
     have h' : (ms.filterMap LMem.name?).Nodup := by
       simp only [List.filterMap_cons, LMem.name?] at h
       split at h
@@ -84,10 +84,12 @@ def LPInv (l0 : List LMem) (p : LPack) : Prop :=
   (∀ m ∈ p.ms, (∃ c a, LMem.plain m.name m.ty c a ∈ l0) ∨
     (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
     ((∃ q a, LMem.anon m.ty q a ∈ l0) ∧ m.name.startsWith "." = true)) ∧
-  ∀ b ∈ p.bfs, ∃ k w q, LMem.bits (some b.name) k w q ∈ l0
+  ∀ b ∈ p.bfs, ∃ k w q n, LMem.bits (some b.name) k w q n ∈ l0
 
-theorem LPInv.close {l0 : List LMem} {p : LPack} (h : LPInv l0 p) : LPInv l0 p.close := by
+theorem LPInv.close {l0 : List LMem} {p : LPack} (h : LPInv l0 p) (lim : Option Nat) :
+    LPInv l0 (p.close lim) := by
   unfold LPack.close
+  dsimp only
   split
   · split
     · exact h
@@ -116,20 +118,20 @@ theorem LPInv.add {l0 : List LMem} {p : LPack} (h : LPInv l0 p) (u : Bool) (sz a
       (isRunMember m.name = true ∧ ∃ len, 0 < len ∧ m.ty = .array (.int .uchar) len) ∨
       ((∃ q a, LMem.anon m.ty q a ∈ l0) ∧ m.name.startsWith "." = true)) :
     LPInv l0 (p.add u sz al a m cqs) := by
-  have key : ∀ p' : LPack, LPInv l0 p' → LPInv l0 { p' with
+  have key : ∀ (p' : LPack) (e : Nat), LPInv l0 p' → LPInv l0 { p' with
       ms := p'.ms ++ [m]
-      cur := (if u then 0 else alignUp p.close.cur (max al a)) + sz
+      cur := e
       start := none
       align := max p.align a
-      cqs := cqs } := fun p' h' => ⟨fun m' hm' => by
+      cqs := cqs } := fun p' _ h' => ⟨fun m' hm' => by
     simp only [List.mem_append, List.mem_singleton] at hm'
     rcases hm' with hm' | rfl
     · exact h'.1 m' hm'
     · exact hm, h'.2⟩
   unfold LPack.add
   cases u
-  · exact key _ (h.close.pad al a)
-  · exact key _ h.close
+  · exact key _ _ ((h.close _).pad al a)
+  · exact key _ _ (h.close _)
 
 theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
     ∀ (l : List LMem) (p q : LPack), lpack dm E u p l = some q → (∀ m ∈ l, m ∈ l0) →
@@ -152,7 +154,7 @@ theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
     split at h
     · exact lpack_inv l _ q h (fun m hm => hl m (List.mem_cons_of_mem _ hm)) ⟨hI.1, hI.2⟩
     · cases h
-  | .bits x k w c :: l, p, q, h, hl, hI => by
+  | .bits x k w c n :: l, p, q, h, hl, hI => by
     simp only [lpack] at h
     have hl' : ∀ m ∈ l, m ∈ l0 := fun m hm => hl m (List.mem_cons_of_mem _ hm)
     split at h
@@ -168,9 +170,19 @@ theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
           · simp only [List.mem_append, List.mem_singleton] at hb
             rcases hb with hb | rfl
             · exact hI.2 b hb
-            · exact ⟨k, w, c, hl _ List.mem_cons_self⟩
+            · exact ⟨k, w, c, n, hl _ List.mem_cons_self⟩
     split at h
-    · exact lpack_inv l _ q h hl' ⟨hI.1, hI.2⟩
+    · split at h
+      · refine lpack_inv l _ q h hl' ⟨fun m hm => ?_, hI.2⟩
+        dsimp only at hm
+        repeat' split at hm
+        all_goals first
+          | exact hI.1 m hm
+          | (simp only [List.mem_append, List.mem_singleton] at hm
+             rcases hm with hm | rfl
+             · exact hI.1 m hm
+             · exact .inr (.inl ⟨isRunMember_bf _, _, by assumption, rfl⟩))
+      · exact lpack_inv l _ q h hl' ⟨hI.1, hI.2⟩
     · refine lpack_inv l _ q h hl' ⟨?_, ?_⟩
       · rcases x with _ | y <;> exact hI.1
       · rcases x with _ | y
@@ -179,7 +191,7 @@ theorem lpack_inv {dm : DataModel} {E : TypeEnv} {u : Bool} {l0 : List LMem} :
           simp only [List.mem_append, List.mem_singleton] at hb
           rcases hb with hb | rfl
           · exact hI.2 b hb
-          · exact ⟨k, w, c, hl _ List.mem_cons_self⟩
+          · exact ⟨k, w, c, n, hl _ List.mem_cons_self⟩
 
 theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
     ∀ m ∈ p.final, (∃ c a, LMem.plain m.name m.ty c a ∈ l0) ∨
@@ -187,14 +199,14 @@ theorem LPInv.final {l0 : List LMem} {p : LPack} (h : LPInv l0 p) :
     ((∃ q a, LMem.anon m.ty q a ∈ l0) ∧ m.name.startsWith "." = true) := by
   intro m hm
   unfold LPack.final at hm
-  split at hm
-  · split at hm
-    · simp only [List.mem_append, List.mem_singleton] at hm
-      rcases hm with hm | rfl
-      · exact h.1 m hm
-      · exact .inr (.inl ⟨isRunMember_bf _, _, by omega, rfl⟩)
-    · exact h.1 m hm
-  · exact h.1 m hm
+  dsimp only at hm
+  repeat' split at hm
+  all_goals first
+    | exact h.1 m hm
+    | (simp only [List.mem_append, List.mem_singleton] at hm
+       rcases hm with hm | rfl
+       · exact h.1 m hm
+       · exact .inr (.inl ⟨isRunMember_bf _, _, by assumption, rfl⟩))
 
 /-- The flexible array member of a layout is one of the member
 declarations, or the one before. -/
@@ -216,7 +228,7 @@ theorem lpack_flex {dm : DataModel} {E : TypeEnv} {u : Bool} :
       · left; rw [e, LPack.add_flex]
       · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     · cases h
-  | .bits x k w c :: l, p, q, h => by
+  | .bits x k w c n :: l, p, q, h => by
     simp only [lpack] at h
     split at h
     · split at h
@@ -229,9 +241,10 @@ theorem lpack_flex {dm : DataModel} {E : TypeEnv} {u : Bool} :
           · exact .inl e
           · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     split at h
-    · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
-      · exact .inl e
-      · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
+    · split at h <;>
+      · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
+        · exact .inl e
+        · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
     · rcases lpack_flex l _ q h with e | ⟨x', t', c', a', e, hm⟩
       · left; rw [e]; rcases x with _ | y <;> rfl
       · exact .inr ⟨x', t', c', a', e, List.mem_cons_of_mem _ hm⟩
@@ -325,7 +338,7 @@ theorem PEnv.FlexOk.define {dm : DataModel} {σL : PEnv} {K : CompositeKind} {c 
           split at hb
           · simp [hbK] at hb
           · simpa using hb
-        obtain ⟨kb, wb, qb, hbm⟩ := hinv.2 b hb'
+        obtain ⟨kb, wb, qb, nb, hbm⟩ := hinv.2 b hb'
         have := nodup_filterMap_eq LMem.name? ms hnd _ hbm _ hmem b.name rfl
           (by simp [LMem.name?, e])
         cases this
@@ -408,7 +421,7 @@ theorem lfield_memSpecs {sz : Ast.Expr → Option Int} {st : String → Option (
     obtain ⟨t0, c0, hb, -⟩ := lmdeclr_elab hdr
     exact ⟨_, _, _, _, rfl, hb⟩
   | bits x k w q =>
-    obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
+    obtain ⟨specs, dd, we, wi, we', rfl, hb, -⟩ := lfield_bits h
     exact ⟨_, _, _, _, rfl, .inr hb⟩
   | anon t q a =>
     obtain ⟨specs, r, k, c, rfl, -, -, hb, -⟩ := lfield_anon h
@@ -446,7 +459,7 @@ theorem lfield_lbaseP {sz : Ast.Expr → Option Int} {dm : DataModel} {E : TypeE
       · cases hdr
     · cases hdr
   | bits x k w q =>
-    obtain ⟨specs, dd, we, wi, rfl, hb, -⟩ := lfield_bits h
+    obtain ⟨specs, dd, we, wi, we', rfl, hb, -⟩ := lfield_bits h
     exact ⟨_, _, _, _, _, rfl, hl hb⟩
   | anon t q a =>
     obtain ⟨specs, r, k, c, rfl, -, -, hb, -⟩ := lfield_anon h
@@ -545,15 +558,15 @@ theorem lpack_cqs {dm : DataModel} {E : TypeEnv} {u : Bool} :
       · exact .inr (.inl e)
       · exact .inr (.inr (by simp [LMem.name?, e]))
     · cases h
-  | .bits x k w c :: l, p, q, h, y, hy => by
-    have hn : y ∈ l.filterMap LMem.name? → y ∈ (LMem.bits x k w c :: l).filterMap LMem.name? := by
+  | .bits x k w c n :: l, p, q, h, y, hy => by
+    have hn : y ∈ l.filterMap LMem.name? → y ∈ (LMem.bits x k w c n :: l).filterMap LMem.name? := by
       intro e
       simp only [List.filterMap_cons]
       split
       · exact e
       · exact List.mem_cons_of_mem _ e
     have key : ∀ z, x = some z → y ∈ (if c then z :: s!".bf{p.runs}" :: p.cqs else p.cqs) →
-        y ∈ p.cqs ∨ ImplMem y ∨ y ∈ (LMem.bits x k w c :: l).filterMap LMem.name? := by
+        y ∈ p.cqs ∨ ImplMem y ∨ y ∈ (LMem.bits x k w c n :: l).filterMap LMem.name? := by
       rintro z rfl e
       split at e
       · simp only [List.mem_cons] at e
@@ -576,10 +589,11 @@ theorem lpack_cqs {dm : DataModel} {E : TypeEnv} {u : Bool} :
           · exact .inr (.inl e)
           · exact .inr (.inr (hn e))
     split at h
-    · rcases lpack_cqs l _ q h y hy with e | e | e
-      · exact .inl e
-      · exact .inr (.inl e)
-      · exact .inr (.inr (hn e))
+    · split at h <;>
+      · rcases lpack_cqs l _ q h y hy with e | e | e
+        · exact .inl e
+        · exact .inr (.inl e)
+        · exact .inr (.inr (hn e))
     · rcases x with _ | z
       · rcases lpack_cqs l _ q h y hy with e | e | e
         · exact .inl e
@@ -943,7 +957,7 @@ theorem TyAgP.close {dm : DataModel} (hs : PSane dm) {P : List (CompositeKind ×
         · simp only [hbe, Bool.false_eq_true, ↓reduceIte, List.lookup_cons, beq_self_eq_true,
             Option.getD_some] at hb
           exact hb
-      obtain ⟨kb, wb, qb, hbm⟩ := (lpack_inv ms {} p hp (fun _ h => h)
+      obtain ⟨kb, wb, qb, nb, hbm⟩ := (lpack_inv ms {} p hp (fun _ h => h)
         ⟨fun _ h => (by cases h), fun _ h => (by cases h)⟩).2 b hb'
       have hbr : isRunMember b.name = false ∧ b.name.startsWith "." = false := by
         have := hms _ hbm

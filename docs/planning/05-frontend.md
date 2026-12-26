@@ -489,15 +489,14 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      - Bit-fields of more than 32 bits use 64-bit arithmetic (on RV32
        that of stage 7).
      - *Volatile bit-fields* (§6.7.3p7, implementation-defined). An
-       access is a volatile access of each byte that holds the
-       bit-field, in the order of the addresses. A read reads them. A
-       simple assignment evaluates its right operand, which may store to
-       those members, reads the bytes that the bit-field shares with
-       other members (they are one memory location, §3.14p3) and then
-       writes all its bytes; `op=`, `++` and `--` read all its bytes,
-       once, and then write them. No access is as wide as the declared
-       type, and none touches a byte that holds no part of the
-       bit-field.
+       access is one access of the unit of the declared type that holds the
+       bit-field, or of the widest narrower one if another member lies in
+       that (`Elab.bitUnit`; docs/planning/10-volatile.md has the rule). A
+       simple assignment evaluates its right operand, reads the unit, unless the
+       bit-field fills it, and then writes it. In a program that
+       can access a bit-field so (`Ast.needsUnits`), the run of bit-fields in
+       the core type has the padding of the units too (`Elab.runLen`), and
+       ends at a `: 0`.
    - *Arguments* (§6.5.2.2, §6.7.6.3p9, §7.16; `Conv.lean`, "Passing
      arguments"). The core language and the back end pass at most eight
      arguments, in registers. The elaborator gives a function with more

@@ -364,7 +364,8 @@ def bitEV (v : EV) (k : CompositeKind) (tag rn : String) (c : Bool) (b : BitF) (
 fragment (`bfOf`): the member of the core type that holds it, with its
 bits (§6.5.2.3p3, p4, §6.7.2.1p11). -/
 theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
-    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hb : bfOf dm σ k tag f = some b) :
+    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hvv : v.volatile = false)
+    (hb : bfOf dm σ k tag f = some b) :
     ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
       selectMember v f s = .ok (bitEV v k tag rn (σ.cq k tag f).const b, s) := by
   obtain ⟨bf, t, hf, hl, hr, hrun, e1, e2, e3, -⟩ := bfOf_some hb
@@ -430,7 +431,7 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
   rw [bfOf_vol hb] at hq
   unfold selectMember
   rcases hfx : s.flex.lookup (k, tag) with _ | ⟨x, r⟩
-  · simp [hv, hpath, hfx, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
+  · simp [hv, hvv, hpath, hfx, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
       e1, e2, e3, bitEV]
   · have hxf : x ≠ f := by
@@ -441,18 +442,19 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
       obtain ⟨-, -, -, h2⟩ := ha.flex.2 k tag x r hfx
       intro e
       exact h2 bf hσ (by rw [hbfn, e])
-    simp [hv, hpath, hfx, hxf, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
+    simp [hv, hvv, hpath, hfx, hxf, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
       MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
       e1, e2, e3, bitEV]
 
 /-- What the elaborator selects for a bit-field of the structure or union that `e`
 gives: marked, if it is not evaluated twice (`Elab.markSrc`). -/
 theorem selectMarked_bits {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
-    {x : EV × Elab.St} (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hb : bfOf dm σ k tag f = some b)
+    {x : EV × Elab.St} (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hvv : v.volatile = false)
+    (hb : bfOf dm σ k tag f = some b)
     (h : (selectMember v f >>= fun m => markSrc e v.e m) s = .ok x) :
     ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
       x = (bitEV v k tag rn (σ.cq k tag f).const b (if pureE e && effectFree v.e then none else some e), s) := by
-  obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits ha hv hb
+  obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits ha hv hvv hb
   refine ⟨rn, tr, hr, ?_⟩
   obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
   rw [hsel] at h1
@@ -1422,7 +1424,7 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
 reads it back from the scratch object `core` (`Elab.bitAssign`). -/
 def postCur (dm : DataModel) (core : Ident) (b : BitF) : EV :=
   ⟨.cast (.int .ullong) (.int (bitKind dm b.kind b.width)) (.load (.int .ullong) (.var core)),
-    .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none⟩
+    .int (bitKind dm b.kind b.width), false, false, false, false, false, false, none, none, none⟩
 
 /-- The lvalue through which the elaborator reads and stores the bytes of a
 bit-field that `lv` designates (`Elab.bitAssign`): through the address that the

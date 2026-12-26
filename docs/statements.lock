@@ -6901,7 +6901,7 @@ kind: def
 universes: []
 axioms: Classical.choice, Quot.sound, propext
 type-digest: 2a4bdb93700cd21e660126549800283a4f6d392a3d8fcf9084b3e3e7cb15d438
-body-digest: 1237482106607ea54c1ee4303ea1c2c5d0978219419bcb7c2d3e6ee83d5c6749
+body-digest: 2a8587fefbacb7febf412867d26e1bd40c2dc0e6607a7ead1b918708ff174b14
 type:
     safecc.Front.Ast.TransUnit → safecc.Front.Ast.TransUnit
 body:
@@ -6909,15 +6909,17 @@ body:
       instHAppendOfAppend.hAppend (safecc.Front.Ast.strDecls tu)
         (instHAppendOfAppend.hAppend (safecc.Front.Ast.placeDecls tu)
           (instHAppendOfAppend.hAppend (safecc.Front.Ast.wideDecls tu)
-            (safecc.Front.Ast.nameUnit
-              (safecc.Front.Ast.keepUnit
-                (safecc.Front.Ast.statUnit
-                  (safecc.Front.Ast.protoUnit
-                    (safecc.Front.Ast.packUnit
-                      (safecc.Front.Ast.funcUnit
-                        (safecc.Front.Ast.fwdUnit List.nil
-                          (safecc.Front.Ast.storeUnit
-                            (safecc.Front.Ast.hoistUnit (safecc.Front.Ast.threadUnit tu))))))))))))
+            (instHAppendOfAppend.hAppend (safecc.Front.Ast.unitObjs tu)
+              (safecc.Front.Ast.nameUnit
+                (safecc.Front.Ast.keepUnit
+                  (safecc.Front.Ast.statUnit
+                    (safecc.Front.Ast.protoUnit
+                      (safecc.Front.Ast.packUnit
+                        (safecc.Front.Ast.funcUnit
+                          (safecc.Front.Ast.fwdUnit List.nil
+                            (safecc.Front.Ast.storeUnit
+                              (safecc.Front.Ast.hoistUnit
+                                (safecc.Front.Ast.threadUnit (safecc.Front.Ast.volUnit tu))))))))))))))
 
 ## safecc.Front.Ast.strDecls
 kind: def

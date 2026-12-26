@@ -187,6 +187,16 @@ def showEvent : C.Event → String
   | .vread a s v => s!"read {a} {s} {v}"
   | .vwrite a s v => s!"write {a} {s} {v}"
 
+/-- What to add to the report of the undefined behaviour `u`, in a program with devices:
+an address in a device is no pointer into an object, so that arithmetic on it is
+undefined (C17 6.5.6p8). -/
+def ubNote (pf : C.Platform) : C.UB → String
+  | .arithNoObject =>
+    if pf.devices.isEmpty then "" else
+      ": arithmetic on a pointer to a device, as for an element of an array there, or for \
+bit-fields behind the first unit of a run (a `: 0` before them starts a new one)"
+  | _ => ""
+
 /-- Run the program of the files in the interpreter of the C semantics
 (`--run`): the exit status is the low 8 bits of `main`'s result (C17
 §5.1.2.2.3), as a process that returns it has on Linux. Undefined
@@ -221,7 +231,7 @@ def runFiles (t : Target) (files : List String) (lowered : Bool := false)
       return (v % 256).toNat.toUInt32
     | .error (.ub u) =>
       let name := ((reprStr u).splitOn ".").getLastD ""
-      IO.eprintln s!"{label}undefined behaviour: {name} (C17 {u.clause})"; return 125
+      IO.eprintln s!"{label}undefined behaviour: {name} (C17 {u.clause}){ubNote pf u}"; return 125
     | .error .outOfFuel => IO.eprintln s!"{label}the run did not finish"; return 125
     | .error .outOfMemory => IO.eprintln s!"{label}out of memory"; return 125
     | .error (.stuck msg) => IO.eprintln s!"{label}stuck: {msg}"; return 125

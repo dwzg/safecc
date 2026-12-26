@@ -4516,7 +4516,7 @@ theorem elabUnit_progG (hs : PSane dm) {tu : Ast.TransUnit} {fs : List (String �
         prog.funs = funs.map withRet0 ++ [startFun])) := by
   unfold elabUnit elabUnits at he
   have h2 : ¬ ([("", tu)].length > 1) := by simp
-  simp only [h2, ↓reduceIte, List.forIn_cons, List.forIn_nil, bind, StateT.run,
+  simp only [h2, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte, List.forIn_cons, List.forIn_nil, bind, StateT.run,
     StateT.bind, Except.bind] at he
   generalize Ast.splitUnit tu = tu' at hu he
   have hnd := lunit_names tu' _ fs os hu

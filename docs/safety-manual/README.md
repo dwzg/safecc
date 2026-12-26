@@ -59,10 +59,13 @@ accessed.
 |---|---|
 | integer, pointer, `float`, `double` | one load or store of its size; 64 bits on RV32 are two words, the low one first |
 | `long double` | two loads or stores of 8 bytes, the low half first (four words on RV32) |
-| bit-field | the bytes that hold it, one by one, by address; a store reads those that it shares with other bit-fields first, after the right operand is evaluated |
+| bit-field | one load or store of its *unit*: the aligned bytes, as many as its declared type has, that contain it (64 bits on RV32 are two words). A store first loads the unit, after the right operand is evaluated, unless the bit-field fills it, and writes the other bit-fields in it back. If another member that is no bit-field, or a bit-field behind a `: 0`, lies in the unit, it is the widest aligned part of 4, 2 or 1 bytes without one; and if there is none, the bytes that hold the bit-field, one by one |
 | structure or union as a whole | none: it is copied by its bytes, in no promised order and width, even if it or a member of it is volatile |
 
-So copy the registers of a device member by member, not with `s = *regs`. The table
+So give the fields of a 32-bit register a type of 32 bits, and end each register with a `: 0`:
+`struct dev { volatile unsigned en : 1, mode : 3; unsigned : 0; volatile unsigned done : 1; };`
+(without it a checked executable stops at `done`, whose address is computed from that of
+`en`). Copy the registers of a device member by member, not with `s = *regs`. The table
 is tested with the machine code of all these types (`scripts/volatile-accesses.py`), but for the
 last row.
 

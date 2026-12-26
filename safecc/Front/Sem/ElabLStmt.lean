@@ -4808,10 +4808,10 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
               fin _ _ _ (finF hcq _ ?_)⟩
             all_goals first
               | rfl
-              | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
+              | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
               | simp [hd5, ht5]
         · cases u <;>
           simp only [StateT.bind, get, getThe, MonadStateOf.get, StateT.get, bind, Except.bind, pure,
@@ -4833,13 +4833,13 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
               fin _ _ _ (finT hcq _ ?_)⟩
             all_goals first
               | rfl
-              | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
+              | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
               | simp [hd5, ht5]
-      | bits y' k w cq =>
-        obtain ⟨specs, dd, we, wi, e, hb', hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
+      | bits y' k w cq n =>
+        obtain ⟨specs, dd, we, wi, we', e, hb', hwe, hw, h0, rfl, rfl, hdd⟩ := lfield_bits hd'
         simp only [Ast.StructDecl.field.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         obtain ⟨rfl, rfl⟩ := hbM.unique (.inr hb')
@@ -4862,6 +4862,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           obtain ⟨hs8, rfl⟩ := hdi
           rw [hs8] at h7
           simp only at h7
+          simp only [hwe] at h7
           obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
           obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
           rw [hs9] at h7
@@ -4908,8 +4909,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
              · first | rfl | (simp; done)
              · first | rfl | (simp; done)
              · first
-               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
-               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+               | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+               | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -4932,6 +4933,7 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         obtain ⟨hs8, rfl⟩ := hdi
         rw [hs8] at h7
         simp only at h7
+        simp only [hwe] at h7
         obtain ⟨⟨kw, wv⟩, s9, h9, h7⟩ := stbind_ok h7
         obtain ⟨hs9, hwv⟩ := hsz5 _ _ _ _ _ _ hw h9
         rw [hs9] at h7
@@ -4953,10 +4955,45 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
           · have := (hy x rfl).1; simp; omega
         simp only [hc1, hc2, Bool.false_eq_true, ↓reduceIte, Bool.or_false] at h7
         simp only [lpack, Bool.false_eq_true, ↓reduceIte] at hq1
+        -- a bit-field of width 0 that ends the run (`n`): the run has bytes or not
+        by_cases hn : wv.toNat = 0 ∧ n = true
+        · obtain ⟨hw0, rfl⟩ := hn
+          rcases y' with _ | x
+          rotate_left
+          · have := (hy _ rfl).1; omega
+          rcases hst : q.start with _ | st <;>
+          simp only [hst, hw0, Option.isNone_none, Option.isNone_some, Option.getD_none, Option.getD_some,
+            beq_self_eq_true, ↓reduceIte, Bool.false_eq_true] at h7 hq1 <;>
+          split at h7 <;> rename_i hlen <;> simp only [hlen, ↓reduceIte] at hq1 <;>
+          · simp only [StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+               Option.some.injEq, StateT.bind, bind, Except.bind, modify, modifyGet,
+               MonadStateOf.modifyGet, StateT.modifyGet, List.cons_append, List.nil_append] at h7 hq1
+            obtain ⟨rfl, hs7⟩ := h7
+            subst hq1
+            subst hs7
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h6 hf
+            obtain ⟨rfl, rfl⟩ := h6
+            obtain ⟨rfl, rfl⟩ := hf
+            refine ⟨_, rfl, σk1, _, _, _, lfields_snoc hpf hstep, hq', tuple_names ?_ ?_, ?_⟩
+            · first | rfl | (simp; done)
+            · first | rfl | (simp; done)
+            · first
+              | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+              | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
+                  intro z hz
+                  rcases List.mem_cons.1 hz with rfl | hz
+                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
+                  · obtain rfl := List.mem_singleton.1 hz
+                    exact .inl (.inl (isRunMember_bf _))))
+        have hn0 : wv.toNat = 0 → n = false := fun h => by
+          cases n with
+          | false => rfl
+          | true => exact absurd ⟨h, rfl⟩ hn
         cases cq <;>
         by_cases hcr : (if q.start.isNone then 8 * q.cur else q.bitpos) / (8 * dm.sizeOf k) =
             ((if q.start.isNone then 8 * q.cur else q.bitpos) + wv.toNat - 1) / (8 * dm.sizeOf k) <;>
         by_cases hw0 : wv.toNat = 0 <;>
+        (first | cases hn0 hw0 | skip) <;>
         rcases hst : q.start with _ | st <;>
         rcases y' with _ | x <;>
         (first | (cases hLx : L.contains x) | have hLx : True := trivial) <;>
@@ -4980,8 +5017,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
            · first | rfl | (simp; done)
            · first | rfl | (simp; done)
            · first
-             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _) (by simp))
-             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _) (by
+             | exact fin _ _ _ (finN [] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by simp))
+             | exact fin _ _ _ (finN [_, _] _ (plainsOf_snoc_bits _ _ _ _ _ _) (by
                  intro z hz
                  rcases List.mem_cons.1 hz with rfl | hz
                  · exact .inr (names_rev_contains (by rw [← hms]; exact hnd) rfl)
@@ -5069,10 +5106,10 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
                 exact .inl (.inr (startsWith_dot _))))
           all_goals first
             | rfl
-            | exact LPack.add_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.add_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
-              | exact LPack.addU_ms (LPack.close_tuple q) _ _ _ _ _
-              | exact LPack.addU_rest (LPack.close_tuple q) _ _ _ _ _ (by rfl) (by rfl)
+            | exact LPack.add_ms (LPack.close_tuple q _) _ _
+              | exact LPack.add_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
+              | exact LPack.addU_ms (LPack.close_tuple q _) _ _
+              | exact LPack.addU_rest (LPack.close_tuple q _) _ _ (by rfl) (by rfl)
             | (simp; done)
     obtain ⟨σk, pms, q, L, hpf, hq, hb, hFL, hTL, hXL, hNL, F1, F2, F4, OQ⟩ := this
     rw [hl] at hpf
@@ -5090,7 +5127,8 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
       · exfalso
         rcases hst : p.start with _ | st <;> simp only [hst, h, ↓reduceIte] at he
         · exact absurd he err_bind_ok
-        · split at he <;> exact absurd he err_bind_ok
+        · repeat' split at he
+          all_goals exact absurd he err_bind_ok
     have hdef : TypeEnv.define sL.dm sL.tenv
         ⟨(if u then .union else .struct), c, p.final, p.align⟩ = some E := by
       rw [hdL, htL]; exact hE
@@ -5157,21 +5195,28 @@ theorem ldefine_elabB (hs : PSane dm) {σb : PEnv} {sb : Elab.St} (n : Nat) :
         simp only [hqc', and_false, ↓reduceIte]
         rw [F2 q (List.mem_cons_of_mem _ hq) k f, hcq0]
       · rw [hmq, F4 q hq k f, hq0]
+    have hfx : p.flex = none := by
+      rw [lpack_noFlex dm _ _ {} ms p (fun m hm => LMem.isFlex_of_inBlock (lfields_inBlock hl m hm)) hp]
     rcases hst : p.start with _ | st
     simp only [hst, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
     rw [show p.ms = p.final by simp [LPack.final, hst], hdef] at he
     rotate_left
-    by_cases hl : (p.bitpos + 7) / 8 - st > 0
-    simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+    have hfin : p.final = if runLen p.bfs s!".bf{p.runs}" st p.bitpos none > 0 then
+        p.ms ++ [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) (runLen p.bfs s!".bf{p.runs}" st p.bitpos none) } : Member)]
+        else p.ms := by
+      simp only [LPack.final, hst, hfx, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
+    simp only [hst, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at he
+    by_cases hl : runLen p.bfs s!".bf{p.runs}" st p.bitpos none > 0
+    simp only [hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
-    rw [show p.ms ++
-        [({ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) } : Member)] =
-        p.final by simp [LPack.final, hst, hl], hdef] at he
+    rw [if_pos hl] at hfin
+    rw [← hfin, hdef] at he
     rotate_left
-    simp only [hst, hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
+    simp only [hl, hne, Bool.false_eq_true, ↓reduceIte, List.append_nil, bind, StateT.bind, get,
       getThe, MonadStateOf.get, StateT.get, Except.bind, pure, Except.pure] at he
-    rw [show p.ms = p.final by simp [LPack.final, hst, hl], hdef] at he
+    rw [if_neg hl] at hfin
+    rw [← hfin, hdef] at he
     all_goals
       simp only [set, StateT.set, MonadStateOf.set, StateT.bind, pure, Except.pure,
         bind, Except.bind] at he

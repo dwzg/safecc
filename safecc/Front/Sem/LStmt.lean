@@ -888,10 +888,11 @@ contains it, `const`-qualified or not (then they are, §6.5.2.3p3); or a flexibl
 of elements of type `t` with the qualifiers `c` (§6.7.2.1p18). But for a
 bit-field, which may have none (§6.7.5p2), `a` is the strictest alignment
 of the alignment specifiers of the declaration (§6.7.5p6), or 0 if they
-ask for none. -/
+ask for none; and `n` says whether a volatile access takes the whole unit of the
+bit-field (`Ast.unitWidth`). -/
 inductive LMem where
   | plain (x : String) (t : CType) (c : Qual) (a : Nat)
-  | bits (x : Option String) (k : IntKind) (w : Nat) (c : Bool)
+  | bits (x : Option String) (k : IntKind) (w : Nat) (c n : Bool)
   | anon (t : CType) (c : Bool) (a : Nat)
   | flex (x : String) (t : CType) (c : Qual) (a : Nat)
 
@@ -969,12 +970,12 @@ def lfield (al : Option Nat) (sz : Ast.Expr → Option Int) (st : String → Opt
   | .field specs [.mk d none] =>
     (lmdeclr sz st td specs d).map fun (x, t, c) => flexOr x t c (al.getD 0)
   | .field specs [.mk (.mk [] dd) (some we)] =>
-    match lbase st td specs, sz we with
+    match lbase st td specs, sz (Ast.widthOf we).2 with
     | some (.int k, q), some w =>
       if 0 ≤ w ∧ al = none ∧ q.volatile = false then
         match dd with
-        | .ident x => some (.bits (some x) k w.toNat q.const)
-        | .none => some (.bits none k w.toNat q.const)
+        | .ident x => some (.bits (some x) k w.toNat q.const (Ast.widthOf we).1)
+        | .none => some (.bits none k w.toNat q.const (Ast.widthOf we).1)
         | _ => none
       else none
     | _, _ => none
@@ -1018,12 +1019,13 @@ structure LPack where
 §6.7.2.1p11): its bytes, from its offset to the byte of its last bit,
 are a member of the core type, an array of `unsigned char`, which no
 member of the source is called (`isRunMember`). -/
-def LPack.close (p : LPack) : LPack :=
+def LPack.close (p : LPack) (lim : Option Nat) : LPack :=
   match p.start with
   | some st =>
-    if (p.bitpos + 7) / 8 - st = 0 then p
-    else { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }],
-                  cur := st + ((p.bitpos + 7) / 8 - st), runs := p.runs + 1 }
+    let len := Elab.runLen p.bfs s!".bf{p.runs}" st p.bitpos lim
+    if len = 0 then p
+    else { p with ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) len }],
+                  cur := st + len, runs := p.runs + 1 }
   | none => p
 
 /-- A member of the type's alignment `al` that is declared with the
@@ -1045,21 +1047,24 @@ offset the alignments allow in a structure, at offset 0 in a union
 (`u`, §6.7.2.1p15, p16). The type is aligned as the member is
 (§6.7.5p6). -/
 def LPack.add (p : LPack) (u : Bool) (sz al a : Nat) (m : Member) (cqs : List String) : LPack :=
-  let p' := if u then p.close else p.close.pad al a
+  let c := p.close (some (if u then 0 else alignUp ((p.bitpos + 7) / 8) (max al a)))
+  let p' := if u then c else c.pad al a
   { p' with
     ms := p'.ms ++ [m]
-    cur := (if u then 0 else alignUp p.close.cur (max al a)) + sz
+    cur := (if u then 0 else alignUp c.cur (max al a)) + sz
     start := none
     align := max p.align a
     cqs := cqs }
 
 /-- The members of the core type at the end of the layout: the run of
-bit-fields in progress is the last, if it has bytes. -/
+bit-fields in progress is the last, if it has bytes. It ends where the
+flexible array member begins, if there is one (§6.7.2.1p18). -/
 def LPack.final (p : LPack) : List Member :=
   match p.start with
   | some st =>
-    if (p.bitpos + 7) / 8 - st > 0 then
-      p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((p.bitpos + 7) / 8 - st) }]
+    let len := Elab.runLen p.bfs s!".bf{p.runs}" st p.bitpos
+      (if p.flex.isSome then some (alignUp ((p.bitpos + 7) / 8) p.falign) else none)
+    if len > 0 then p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) len }]
     else p.ms
   | none => p.ms
 
@@ -1098,7 +1103,7 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
       lpack dm E u (p.add u sz al a { name := s!".{p.ms.length}", ty := t }
         (if c then s!".{p.ms.length}" :: p.cqs else p.cqs)) ms
     | none => none
-  | p, .bits x k w c :: ms =>
+  | p, .bits x k w c n :: ms =>
     if u then
       -- a bit-field of a union is at its first bit, in a member of its own
       if w = 0 then lpack dm E u p ms
@@ -1106,9 +1111,9 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
         match x with
         | some y =>
           lpack dm E u { p with
-            ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) ((w + 7) / 8) }]
+            ms := p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) (max ((w + 7) / 8) (if n then dm.sizeOf k else 0)) }]
             runs := p.runs + 1
-            bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k }]
+            bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := 0, width := w, kind := k, unit := if n then dm.sizeOf k else 0 }]
             align := max p.align (dm.sizeOf k)
             cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs } ms
         | none => none
@@ -1116,13 +1121,24 @@ def lpack (dm : DataModel) (E : TypeEnv) (u : Bool) : LPack → List LMem → Op
     let st := p.start.getD p.cur
     let bp := if p.start.isNone then 8 * p.cur else p.bitpos
     let unit := 8 * dm.sizeOf k
-    if w = 0 then lpack dm E u { p with start := some st, bitpos := alignUp bp unit } ms
+    if w = 0 then
+      -- if units are taken as wholes, the run ends: the bit-fields behind it are
+      -- another memory location (§3.14p3)
+      if n then
+        let len := alignUp bp unit / 8 - st
+        lpack dm E u { p with
+          ms := if len > 0 then p.ms ++ [{ name := s!".bf{p.runs}", ty := .array (.int .uchar) len }] else p.ms
+          runs := if len > 0 then p.runs + 1 else p.runs
+          cur := alignUp bp unit / 8
+          bitpos := alignUp bp unit
+          start := none } ms
+      else lpack dm E u { p with start := some st, bitpos := alignUp bp unit } ms
     else
       let bp := if bp / unit ≠ (bp + w - 1) / unit then alignUp bp unit else bp
       let p' : LPack := match x with
         | some y =>
           { p with bfs := p.bfs ++ [{ name := y, run := s!".bf{p.runs}", bit := bp - 8 * st,
-                                      width := w, kind := k }],
+                                      width := w, kind := k, unit := if n then dm.sizeOf k else 0 }],
                    align := max p.align (dm.sizeOf k),
                    cqs := if c then y :: s!".bf{p.runs}" :: p.cqs else p.cqs }
         | none => p
@@ -1178,7 +1194,7 @@ elements of a complete object type of the fragment (§6.7.2.1p18,
 implementation, which begin with `.` (`isRunMember`, `isAnonMember`). -/
 def lmemOk (dm : DataModel) (E : TypeEnv) : LMem → Bool
   | .plain x t _ a => memTy E t && !Elab.isRunMember x && !x.startsWith "." && alOk dm E t a
-  | .bits x k w _ =>
+  | .bits x k w _ _ =>
     decide (w ≤ (if k = .bool then 1 else dm.width k)) &&
       x.all fun y => decide (0 < w) && !Elab.isRunMember y && !y.startsWith "."
   | .anon t _ a =>
@@ -2218,7 +2234,7 @@ theorem names_sublist (σ : PEnv) : ∀ ms : List LMem,
   | [] => List.Sublist.slnil
   | .plain x t c a :: ms => by
     simpa [LMem.name?, LMem.names] using names_sublist σ ms
-  | .bits x k w c :: ms => by
+  | .bits x k w c n :: ms => by
     cases x with
     | none =>
       simp only [List.filterMap_cons, LMem.name?, LMem.names, List.flatMap_cons, Option.toList,
@@ -2472,7 +2488,7 @@ end
 theorem LPack.add_flex (p : LPack) (u : Bool) (sz al a : Nat) (m : Member) (cqs : List String) :
     (p.add u sz al a m cqs).flex = p.flex := by
   unfold LPack.add LPack.pad LPack.close
-  cases u <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> (try split) <;> (try split) <;> rfl
+  cases u <;> dsimp only <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> split <;> (try split) <;> (try split) <;> rfl
 
 /-- Without flexible array members in the member declarations, the
 layout has none. -/
@@ -2490,7 +2506,7 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
     split at h
     · rw [lpack_noFlex dm E u _ ms q (fun m hm => hb m (List.mem_cons_of_mem _ hm)) h, LPack.add_flex]
     · cases h
-  | p, .bits x k w c :: ms, q, hb, h => by
+  | p, .bits x k w c n :: ms, q, hb, h => by
     simp only [lpack] at h
     have hb' := fun m hm => hb m (List.mem_cons_of_mem _ hm)
     by_cases hu : u = true
@@ -2504,7 +2520,7 @@ theorem lpack_noFlex (dm : DataModel) (E : TypeEnv) (u : Bool) :
         · exact (lpack_noFlex dm E u _ ms q hb' h :)
     rw [if_neg hu] at h
     split at h
-    · rw [lpack_noFlex dm E u _ ms q hb' h]
+    · split at h <;> rw [lpack_noFlex dm E u _ ms q hb' h]
     · rw [lpack_noFlex dm E u _ ms q hb' h]
       rcases x with _ | y <;> rfl
   | p, .flex .. :: ms, q, hb, h => by
