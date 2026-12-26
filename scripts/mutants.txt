@@ -657,6 +657,13 @@ edit safecc/Front/Sem/PBase.lean
 +    | _ => none
 +  | _ => none
 
+mutant spec-volatile-unit
+kind spec
+what an access to a volatile bit-field is one of a unit narrower than its declared type (§6.7.3p7)
+edit safecc/Front/Sem/VolBit.lean
+-  ([IntKind.ullong, .uint, .ushort, .uchar].filter fun uk => dm.sizeOf uk ≤ dm.sizeOf b.kind).findSome?
++  ([IntKind.ullong, .uint, .ushort, .uchar].filter fun uk => dm.sizeOf uk < dm.sizeOf b.kind).findSome?
+
 mutant spec-octal
 kind spec
 what an octal escape sequence has at most two digits (§6.4.4.4p1)

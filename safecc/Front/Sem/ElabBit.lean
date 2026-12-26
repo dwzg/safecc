@@ -717,15 +717,16 @@ theorem REv.bitRead (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {r : Mem → 
 of its declared type, converted to `unsigned int`, masked to the width
 and shifted to the first bit of the bit-field in its bytes. -/
 theorem REv.bitsShifted {wk : IntKind} (uw : WorkK dm wk) (hs : PSane dm) (hc : ctx.dm = dm) {v : Expr} {R : Mem → Except UB Int}
-    {bit w : Nat} {k : IntKind} (h : REv dm ctx env v (.int k) (fun m => (R m).map .int))
+    {sh w : Nat} {k : IntKind} (h : REv dm ctx env v (.int k) (fun m => (R m).map .int))
     (hr : ∀ m x, R m = .ok x → dm.inRange k x)
-    (hsw : bit % 8 + w ≤ dm.width wk) :
+    (hw0 : 0 < w) (hsw : sh + w ≤ dm.width wk) :
     REv dm ctx env
       (let u : Expr := if k == wk then v else .cast (.int k) (.int wk) v
        let u := if w ≥ dm.width wk then u else .binop .band wk u (.intConst wk (2 ^ w - 1))
-       if bit % 8 == 0 then u else .binop .shl wk u (.intConst .int (bit % 8 : Nat)))
-      (.int wk) (fun m => (R m).map fun x => .int (bfBits w x * 2 ^ (bit % 8))) := by
+       if sh == 0 then u else .binop .shl wk u (.intConst .int sh))
+      (.int wk) (fun m => (R m).map fun x => .int (bfBits w x * 2 ^ (sh))) := by
   obtain ⟨nB, hW⟩ := uw.eight
+  have h64 := uw.le
   have hpw : (0 : Int) < 2 ^ w := Int.pow_pos (by decide)
   have hpW : (0 : Int) < 2 ^ dm.width wk := Int.pow_pos (by decide)
   have hwW : (2 : Int) ^ w ≤ 2 ^ dm.width wk := ipow_le (by omega)
@@ -801,12 +802,12 @@ theorem REv.bitsShifted {wk : IntKind} (uw : WorkK dm wk) (hs : PSane dm) (hc : 
         rw [e2] at hband
         simp only [Except.map, Except.bind, SV.toInt, hband, bfBits]
   -- shifted to the first bit
-  by_cases h0 : bit % 8 = 0
+  by_cases h0 : sh = 0
   · simp only [h0, beq_self_eq_true, ↓reduceIte, Int.pow_zero, Int.mul_one]
     exact hm
-  · have h0' : (bit % 8 == 0) = false := by simpa using h0
+  · have h0' : (sh == 0) = false := by simpa using h0
     simp only [h0', Bool.false_eq_true, ↓reduceIte]
-    have hsh := inRange_int_64 hs (x := bit % 8) (by omega)
+    have hsh := inRange_int_64 hs (x := sh) (by omega)
     refine (REv.binop hs.sane hc hm (REv.const hc hsh) (by simp [DataModel.ArithOp.isShift]) uw.char).mono
       fun m _ y hy => ?_
     cases hx : R m with
@@ -817,17 +818,17 @@ theorem REv.bitsShifted {wk : IntKind} (uw : WorkK dm wk) (hs : PSane dm) (hc : 
       have hb0 : 0 ≤ bfBits w x := Int.emod_nonneg _ (Int.ne_of_gt hpw)
       have hb1 : bfBits w x < 2 ^ w := Int.emod_lt_of_pos _ hpw
       have eb : (((bfBits w x).toNat : Nat) : Int) = bfBits w x := Int.toNat_of_nonneg hb0
-      have hlt : (bfBits w x).toNat * 2 ^ (bit % 8) < 2 ^ dm.width wk := by
+      have hlt : (bfBits w x).toNat * 2 ^ (sh) < 2 ^ dm.width wk := by
         have h1 : (bfBits w x).toNat < 2 ^ w := by
           have : (((bfBits w x).toNat : Nat) : Int) < ((2 ^ w : Nat) : Int) := by
             rw [eb]; push_cast; exact hb1
           exact_mod_cast this
-        have h2 : (bfBits w x).toNat * 2 ^ (bit % 8) < 2 ^ w * 2 ^ (bit % 8) :=
+        have h2 : (bfBits w x).toNat * 2 ^ (sh) < 2 ^ w * 2 ^ (sh) :=
           Nat.mul_lt_mul_of_pos_right h1 (Nat.two_pow_pos _)
-        have h3 : 2 ^ w * 2 ^ (bit % 8) ≤ 2 ^ dm.width wk := by
+        have h3 : 2 ^ w * 2 ^ (sh) ≤ 2 ^ dm.width wk := by
           rw [← Nat.pow_add]; exact Nat.pow_le_pow_right (by decide) (by omega)
         omega
-      have hsl := arith_shl_u (dm := dm) uw (a := (bfBits w x).toNat) (b := bit % 8) (by omega) hlt
+      have hsl := arith_shl_u (dm := dm) uw (a := (bfBits w x).toNat) (b := sh) (by omega) hlt
       rw [eb] at hsl
       simp only [Except.map, Except.bind, SV.toInt, hsl]
       push_cast

@@ -261,8 +261,12 @@ source is evaluated and no function is called: the new value of a
 bit-field that an assignment stores (`bitAssign`), converted to the
 object's type. One object serves the
 whole program, with static storage duration: no two such values are kept
-at the same time, and no call can happen while one is (§5.1.2.3p6: what
-it holds is not observable). Each translation unit declares it first
+at the same time, and no call that the program makes can happen while one is
+(§5.1.2.3p6: what it holds is not observable). The handler of an interrupt or of
+a signal could run in between and assign to a bit-field, and the assignment that it
+interrupts would then store a wrong value, against §5.2.3. No program that safecc
+builds has a handler; one that has needs an object of the function here
+(docs/planning/08-open-work.md; so do `placeName`, `unitName` and `wideName`). Each translation unit declares it first
 (`elabUnits`), with external linkage, so the program has one; the
 identifier `.scratch` names it in file scope. -/
 def scratchVar : E Ident := do
@@ -886,14 +890,14 @@ def selectMember (v : EV) (f : String) : E EV := do
         | some (.plain _ _ m) =>
           v := { e := .member v.e k tag g, t := m.ty, lv := true, const := v.const || c,
                  volatile := v.volatile || vol, temp := v.temp }
-        | some (.bits _ off b) =>
+        | some (.bits _ _ b) =>
           let dm := (← get).dm
-          let len := match memberOffset? (← get).tenv k tag b.run with
-            | some (_, .array _ len) => len
-            | _ => 0
+          let unit := match memberOffset? (← get).tenv k tag b.run with
+            | some (off, .array _ len) => bitUnit dm off len b.bit b.width b.kind
+            | _ => none
           v := { e := .member v.e k tag b.run, t := .int b.kind, lv := true, const := v.const || c,
                  volatile := v.volatile || vol, temp := v.temp, bits := some (b.bit, b.width),
-                 unit := if v.volatile || vol then bitUnit dm off len b.bit b.width b.kind else none }
+                 unit := if v.volatile || vol then unit else none }
         | none => err "elaboration: no such member"
       | _ => err "elaboration: a member of an object that is no structure"
     return v
@@ -1499,7 +1503,7 @@ def unitAssign (l : EV) (u : IntKind × Nat × Nat) (new : EV → E Expr) (post 
   let keep : Int := 2 ^ dm.width wk - 1 - (2 ^ w - 1) * 2 ^ sh
   let val := if w == 8 * dm.sizeOf uk then here
     else .binop .bor wk (.binop .band wk raw (.intConst wk keep)) here
-  let stores : List Expr := rd ++ [.assign ull (.var tmp) (.cast (.int k) ull v),
+  let stores : List Expr := rd ++ [.assign ull (.var tmp) (to k .ullong v),
     .vstore (.int uk) (unitLv dm uk o lv) (to wk uk val)]
   return { e := (pre ++ stores).foldr Expr.comma (if post then old else bitValue dm wk bits w k),
            t := .int (bitKind dm k w) }
@@ -1607,14 +1611,15 @@ def bitAssign (l : EV) (new : EV → E Expr) (post : Bool) (simple : Bool := fal
 `bitPlace`. -/
 def assignEV (l : EV) (r : Expr) (way : Sem.LvWay := .none) (pn : String := placeName) : E EV := do
   if l.bits.isSome then
-    match ← bitPlace l way pn, l.t with
-    | some c, .int k =>
+    let pl ← bitPlace l way pn
+    match (if l.unit.isSome then some pl else pl.map some), l.t with
+    | some pl, .int k =>
       -- the right operand first, kept in the elaborator's own object
       let tmp ← scratchVar
       let ull : CType := .int .ullong
       let u : Expr := .load ull (.var tmp)
       return ← bitAssign l (fun _ => pure (if k == .ullong then u else .cast ull (.int k) u)) false true
-        (some c) (some (.assign ull (.var tmp) (if k == .ullong then r else .cast (.int k) ull r))) (way == .before)
+        pl (some (.assign ull (.var tmp) (if k == .ullong then r else .cast (.int k) ull r))) (way == .before)
     | _, _ => return ← bitAssign l (fun _ => pure r) false true
   if !l.volatile then return { e := .assign l.t l.e r, t := l.t }
   match l.t with

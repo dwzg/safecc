@@ -833,9 +833,9 @@ theorem elab_volAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨st, ps, e1, e2, hps, hquiet⟩ := hstash
   have ha2 := ha1.keep k2
   have he : assignOpEV aop false l1 { r1 with src := some r } (formWay (nfVar s4) l r) (bfWay (nfVar s4) l r)
-      (placeNm (placeWay l1.volatile (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
-  rw [vol1] at he
-  simp only [placeWay, ↓reduceIte] at he
+      (placeNm (placeWay (l1.volatile && l1.bits.isNone) (formWay (nfVar s4) l r)) r) s4 = .ok (v, s') := he
+  rw [vol1, b1] at he
+  simp only [placeWay, Option.isNone_none, Bool.and_self, ↓reduceIte] at he
   rcases volOk_cases hs hc ih ha hpl h1 hvo with ⟨htw, hpu, hvl, hfree⟩ | ⟨htw, hplc, hnf⟩
   · -- twice
     rw [formWay_eq hpu] at he

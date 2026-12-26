@@ -63,8 +63,10 @@ Volatile objects & Of integer or pointer type, in ordinary memory: at file scope
   \lean{--}; two unsequenced accesses to one object, as in \lean{v + v},
   are undefined. A structure that is volatile or has a volatile member is
   read and stored as a whole by its bytes, which safecc defines to be no access to a
-  volatile object (§6.7.3p7). Outside: \lean{op=}, \lean{++} and
-  \lean{--} on a volatile pointer, volatile floating objects, bit-fields
+  volatile object (§6.7.3p7). An access to a volatile bit-field is one of
+  its unit, the bytes of its declared type that contain it, or of a narrower one if another
+  member lies there. Outside: \lean{op=}, \lean{++} and
+  \lean{--} on a volatile pointer, volatile floating objects
   and parameters, and devices (\cref{sec:looser}).\\
 Generic selections & \lean{_Generic}, whose controlling expression and other
   associations are not evaluated, as a value, an lvalue or the function of a
@@ -111,7 +113,7 @@ RV32 wide integers & Volatile 64-bit integers on RV32, and the lowering
   compiler without them is proved (\cref{sec:wide}).\\
 Front-end corners & Alignment specifiers of automatic objects;
   arrays in the values of assignments and conditional expressions;
-  volatile bit-fields;
+  volatile bit-fields accessed byte by byte;
   functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
   \cref{sec:elaborator} do not hold; pointers to flexible array members;
@@ -281,7 +283,7 @@ counted, so removing one reason may expose another in the same program.
 The categories that block ordinary code are mostly ordinary constructs:
 \begin{itemize}
 \item \lean{file:struct-definition}: a structure or union type at file
-  scope that it does not read, such as one with a volatile bit-field, or
+  scope that it does not read, such as one
   with a bit-field it does not lay out;
 \item \lean{compile}: the back end rejects the program, which then is
   outside every theorem.

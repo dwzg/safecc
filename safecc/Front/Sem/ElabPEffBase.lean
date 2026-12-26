@@ -4791,11 +4791,6 @@ bytes it reads. -/
 def Quiet (r : Mem → Except Err (SV × Mem × BFoot)) : Prop :=
   ∀ m v m' fp, r m = .ok (v, m', fp) → m' = m ∧ ∀ M, Reads m M fp.rd → r M = .ok (v, M, fp)
 
-/-- The object at offset `o` in the one that `r` designates (§6.5.2.3p3). -/
-def qoff (dm : DataModel) (o : Nat) (r : Mem → Except Err (SV × Mem × BFoot)) :
-    Mem → Except Err (SV × Mem × BFoot) :=
-  qmap r fun _ v => .ok (.ptr { v.toPtr with addr := (v.toPtr.addr + o) % 2 ^ (8 * dm.sizeofPointer) })
-
 open Classical in
 /-- The core lvalue `ce` of the object at offset `o` in the one that `r1`
 designates, an evaluation that changes nothing (`Quiet`), evaluated in each of
@@ -5425,7 +5420,8 @@ theorem assignEV_place {pn : String} {s : Elab.St} {vb : EV} {k : CompositeKind}
              t := .int (bitKind dm b.kind b.width) }, s) := by
   unfold assignEV
   simp only [show (bitEV vb k tag rn cq b o).bits.isSome = true from rfl, ↓reduceIte, bind, StateT.bind, hpl,
-    Except.bind, show (bitEV vb k tag rn cq b o).t = .int b.kind from rfl, scratchVar, lookupId, hsc, get, getThe,
+    Except.bind, show (bitEV vb k tag rn cq b o).t = .int b.kind from rfl,
+    show (bitEV vb k tag rn cq b o).unit.isSome = false from rfl, Bool.false_eq_true, Option.map_some, scratchVar, lookupId, hsc, get, getThe,
     MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
   exact bitAssign_upd (simple := true) (pl := some c) hd nofun hvol hsw hsc rfl
 
@@ -6011,25 +6007,22 @@ theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs d
     rw [qtyArgs, Bool.and_eq_true] at h
     exact qtyArgs_trailing (b :: as) (u :: ts) h.2 a' t' ha ht
 
-/-- The elaborator on `E.f` and `E->f` where `f` is a bit-field of the
-fragment (§6.5.2.3p3, p4), and it gives for `E`, and for its value, a core
-expression that is not to be evaluated twice where `volIn` says so (`hfree`): the bit-field of a core lvalue of the
-structure, which evaluates as the surface semantics evaluates `E` (`qbase`),
-without effects, and is not volatile. -/
-theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Bool} {f : String}
-    {n : Nat} {s s1 : Elab.St} {v : EV} {ce : Cl} {k : CompositeKind} {tag : String} {q : Qual} {b : BitF}
+/-- The elaborator on `E.f` and `E->f`, where it gives for `E`, and for its value, a core
+expression that is not to be evaluated twice where `volIn` says so (`hfree`): it selects `f`
+of a core lvalue of the structure, which evaluates as the surface semantics evaluates `E` (`qbase`). -/
+theorem elab_bfStruct (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Bool} {f : String}
+    {n : Nat} {s s1 : Elab.St} {v : EV} {ce : Cl} {k : CompositeKind} {tag : String} {q : Qual}
     (ha : PAgrees dm σ s ctx env) (hq : qty dm σ e = some ce)
     (ih : ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → QResB dm σ ctx env e s v0 s0 ce)
-    (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
-    (hbf : bfOf dm σ k tag f = some b)
+    (hbase : ce.base arrow = some (.composite k tag, q))
     (hfree : ∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 →
       ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → (arrow = false → effectFree v0.e = !b0) ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
     (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
-    ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f).const b (if pureE e && effectFree vb.e then none else some e) ∧
-      memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
-      QL dm ctx env vb.e (fun m => qbase dm σ m (.member e arrow f)) ∧ vb.volatile = false ∧
-      (∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
-      (arrow = false → ∃ v0 s0, elabExpr n e s = .ok (v0, s0) ∧ vb.e = v0.e) := by
+    ∃ vb s2, PKeeps s s2 ∧ vb.t = .composite k tag ∧ vb.const = q.const ∧ vb.volatile = q.volatile ∧
+      QL dm ctx env vb.e (fun m => qbase dm σ m (.member e arrow f)) ∧
+      (∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 → effectFree vb.e = !b0) ∧
+      (arrow = false → ∃ v0 s0, elabExpr n e s = .ok (v0, s0) ∧ vb.e = v0.e) ∧
+      (selectMember vb f >>= fun m => markSrc e vb.e m) s2 = .ok (v, s1) := by
   cases arrow with
   | false =>
     cases ce with
@@ -6044,10 +6037,8 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1 rfl
     dsimp only at he
     simp only [l1, t1] at he
-    obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 (by rw [vol1]; exact hqv) hbf he
-    cases hx
-    exact ⟨v0, rn, tr, k1, rfl, hr, by simpa only [qbase, Bool.false_eq_true, ↓reduceIte] using ev1,
-      by rw [vol1]; exact hqv, hf0, q1, fun _ => ⟨v0, _, h1, rfl⟩⟩
+    exact ⟨v0, s0, k1, t1, q1, vol1, by simpa only [qbase, Bool.false_eq_true, ↓reduceIte] using ev1, hf0,
+      fun _ => ⟨v0, _, h1, rfl⟩, he⟩
   | true =>
     simp only [Cl.base, ↓reduceIte] at hbase
     split at hbase
@@ -6073,11 +6064,32 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     rw [derefEV_eq tb (σ := σ) (by simpa using hw) sb hab.guard] at h1
     cases h1
     dsimp only at he
-    obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (v := ⟨vb.e.deref, .composite k tag, true, q'.const,
-      q'.volatile, false, false, false, none, none, none⟩) hab rfl hqv hbf he
-    cases hx
-    exact ⟨_, rn, tr, kb, rfl, hr, by simpa only [qbase, ↓reduceIte, qval_def] using QL.deref evb, hqv,
-      fun hp => by simpa [effectFree] using hf0 hp, rfl, nofun⟩
+    exact ⟨_, _, kb, rfl, rfl, rfl, by simpa only [qbase, ↓reduceIte, qval_def] using QL.deref evb,
+      fun hp => by simpa [effectFree] using hf0 hp, nofun, he⟩
+
+/-- The elaborator on `E.f` and `E->f` where `f` is a bit-field of the
+fragment (§6.5.2.3p3, p4), and it gives for `E`, and for its value, a core
+expression that is not to be evaluated twice where `volIn` says so (`hfree`): the bit-field of a core lvalue of the
+structure, which evaluates as the surface semantics evaluates `E` (`qbase`),
+without effects, and is not volatile. -/
+theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Bool} {f : String}
+    {n : Nat} {s s1 : Elab.St} {v : EV} {ce : Cl} {k : CompositeKind} {tag : String} {q : Qual} {b : BitF}
+    (ha : PAgrees dm σ s ctx env) (hq : qty dm σ e = some ce)
+    (ih : ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → QResB dm σ ctx env e s v0 s0 ce)
+    (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
+    (hbf : bfOf dm σ k tag f = some b)
+    (hfree : ∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 →
+      ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → (arrow = false → effectFree v0.e = !b0) ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
+    (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
+    ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f).const b (if pureE e && effectFree vb.e then none else some e) ∧
+      memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
+      QL dm ctx env vb.e (fun m => qbase dm σ m (.member e arrow f)) ∧ vb.volatile = false ∧
+      (∀ b0, pureE e = true → volBase arrow (volIn dm σ e) (some ce) = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
+      (arrow = false → ∃ v0 s0, elabExpr n e s = .ok (v0, s0) ∧ vb.e = v0.e) := by
+  obtain ⟨vb, s2, k1, t1, c1, v1, ev, hf, he0, h⟩ := elab_bfStruct hs hc ha hq ih hbase hfree he
+  obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 (by rw [v1]; exact hqv) hbf h
+  cases hx
+  exact ⟨vb, rn, tr, k1, rfl, hr, ev, by rw [v1]; exact hqv, hf, c1, he0⟩
 
 /-- A call of the fragment passes the arguments after the named ones as one,
 which the elaborator takes as it is. -/
@@ -7434,6 +7446,8 @@ theorem elab_simpleQ {N : Nat} (ih : ElabBelow dm σ ctx env N) :
       obtain ⟨rfl, rfl⟩ := hbase
       rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at ht
       · split at ht
+        · cases ht
+        split at ht
         · split at ht <;> cases ht
         · split at ht
           · split at ht

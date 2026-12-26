@@ -891,6 +891,7 @@ theorem lcrun_ok (hs : PSane dm) {m : Mem} (hm : LMemOk dm ptrs tab fns m) (hf :
     rcases hbase : (qty dm σ e).bind (Cl.base arrow) with _ | ⟨_ | _ | _ | _ | _ | _ | ⟨k, tag⟩, cq⟩ <;>
       simp only [hbase, reduceCtorEq] at h
     rcases hmem : σ.member? k tag f with _ | ⟨o, mt⟩ <;> simp only [hmem, reduceCtorEq] at h
+    simp only [show bfMemV dm σ e arrow f = none by rw [bfMemV, hbase]; exact member_bfOfV hmem _]
     refine ⟨_, qmap_of h1 ?_, lcmem_ok hw h h2⟩
     simp only [hmem]
     rfl

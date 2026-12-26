@@ -80,10 +80,10 @@ theorem scratchPtr_ret : scratchPtr { σ with ret := r } = scratchPtr σ := rfl
 theorem volIn_ret (e : Ast.Expr) : volIn dm { σ with ret := r } e = volIn dm σ e := by
   induction e using volIn.induct (dm := dm) (σ := σ) (motive_1 := fun _ => True)
     (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_4 := fun _ => True)
-    (motive_5 := fun _ => True) (motive_7 := fun _ _ => True) <;>
+    (motive_5 := fun _ => True) (motive_7 := fun _ => True) (motive_8 := fun _ _ => True) <;>
     first
     | trivial
-    | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret]; done)
+    | (rw [volIn, volIn]; simp_all [tds_ret, qty_ret, bfOfV_withRet]; done)
     | (rename_i ih; simp only [volIn, ih, qty_ret]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2, qty_ret]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all [qty_ret]; done)
@@ -92,6 +92,17 @@ theorem bfL_ret (e : Ast.Expr) : bfL dm { σ with ret := r } e = bfL dm σ e := 
   cases e with
   | member e arrow f => simp only [bfL, qty_ret, volIn_ret, bfLhs_ret, placePtr_ret]
   | _ => simp only [bfL]
+theorem bfLV_ret (e : Ast.Expr) : bfLV dm { σ with ret := r } e = bfLV dm σ e := by
+  cases e with
+  | member e arrow f => simp only [bfLV, qty_ret, volIn_ret, bfOfV_withRet, placePtr_ret]
+  | _ => simp only [bfLV]
+theorem bfMemV_ret : bfMemV dm { σ with ret := r } = bfMemV dm σ := by
+  funext e a f; simp only [bfMemV, qty_ret, bfOfV_withRet]
+theorem unitPtr_ret : unitPtr { σ with ret := r } = unitPtr σ := rfl
+theorem qvbGet_ret : qvbGet dm { σ with ret := r } = qvbGet dm σ := rfl
+theorem qvbStore_ret : qvbStore dm { σ with ret := r } = qvbStore dm σ := rfl
+theorem qvbUpd_ret : qvbUpd dm { σ with ret := r } = qvbUpd dm σ := rfl
+theorem qvbPost_ret : qvbPost dm { σ with ret := r } = qvbPost dm σ := rfl
 theorem bfMem_ret : bfMem dm { σ with ret := r } = bfMem dm σ := by
   funext e a f; simp only [bfMem, qty_ret, bfOf_congr (σ := σ) (σ' := { σ with ret := r }) rfl rfl]
 
@@ -129,6 +140,7 @@ theorem qrun_lit_ret (m : Mem) {specs : List Ast.Spec} {d : Ast.Declarator}
 theorem vasgnP_ret : vasgnP dm { σ with ret := r } = vasgnP dm σ := by
   funext t m p v; simp only [vasgnP, pstore_ret]
 
+set_option maxHeartbeats 1000000 in
 /-- The evaluation of an expression does not depend on the return type of
 the function it is in: only a `return` statement converts to it
 (§6.8.6.4p3). -/
@@ -161,7 +173,7 @@ theorem qrun_ret (m : Mem) (e : Ast.Expr) : qrun dm { σ with ret := r } m e = q
     | (rw [qrun.eq_def, qrun.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, padd_ret, pdiff_ret,
         pstore_ret, vasgnP_ret, lconv_ret, qstore_ret, qupd_ret, qvupd_ret, qvupdBy_ret, volIn_ret, castRun_ret, callRun_ret, ptrConvRun_ret,
         ptrConvRun_at_ret, castRun_at_ret, fpAt_ret, fpAsgBy_ret, fpPostBy_ret, bfRhs_ret, qbfUpdF_ret, stashPtr_ret, placePtr_ret, placeFor_withRet, volPlace_withRet,
-        condArm_ret, scratchPtr_ret, lvWay_withRet, nfId_withRet, bfL_ret, bfMem_ret,
+        condArm_ret, scratchPtr_ret, lvWay_withRet, nfId_withRet, bfL_ret, bfMem_ret, bfLV_ret, bfMemV_ret, unitPtr_ret, qvbGet_ret, qvbStore_ret, qvbUpd_ret, qvbPost_ret,
         member_ret, flexOf_ret, flexAddr_ret, rvMem_ret, rvBit_ret, aggVal_ret, vaStartRun_ret]; done)
     | (rw [qrunArgs.eq_def, qrunArgs.eq_def] <;> simp_all [qty_ret, qconv_ret, qconvN_ret, ptrConvRun_at_ret]; done)
 

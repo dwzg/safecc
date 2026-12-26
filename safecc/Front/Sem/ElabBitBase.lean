@@ -105,60 +105,144 @@ theorem flexOf_bfOf {k : CompositeKind} {tag f : String} {r : Nat × CType × Qu
     obtain ⟨-, -, -, h2⟩ := hf k tag _ _ hfx
     exact h2 bf hbf.1 (by rw [hxf]; simpa using hbf.2)
 
-/-- Where the surface semantics has an ordinary member `f`
-(`PEnv.member?`), `f` is no bit-field of the type (`bfOf`). -/
+/-- Where `f` is a bit-field of the layout, the surface semantics has no ordinary member of the name
+(`PEnv.member?`). -/
+theorem bits_member {k : CompositeKind} {tag f : String} {bf : BitField} {o : Nat} {t : CType}
+    (hf : memberOffset? σ.tags k tag f = none) (hl : ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) = [bf])
+    (hr : memberOffset? σ.tags k tag bf.run = some (o, t)) (hrun : isRunMember bf.run = true) :
+    σ.member? k tag f = none := by
+  obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k tag = some ci := by
+    cases h : σ.tags.find? k tag with
+    | none => simp [memberOffset?, h] at hr
+    | some ci => exact ⟨ci, rfl⟩
+  have hg : memberOffset?.go bf.run ci.decl.members ci.offsets = some (o, t) := by
+    simpa [memberOffset?, hci, bind, Option.bind] using hr
+  have hgf : memberOffset?.go f ci.decl.members ci.offsets = none := by
+    simpa [memberOffset?, hci, bind, Option.bind] using hf
+  obtain ⟨m, h1, -⟩ := go_find bf.run _ _ hg
+  have hmn : m.name = bf.run := by simpa using List.find?_some h1
+  have hbf : bf ∈ ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) := by rw [hl]; simp
+  have hbfn : bf.name = f := by simpa using (List.mem_filter.1 hbf).2
+  let fs := (ci.decl.members.zip ci.offsets).flatMap fun x =>
+    if isRunMember x.1.name then
+      (((σ.bits.lookup (k, tag)).getD []).filter (·.run == x.1.name)).map fun b => (b.name, none)
+    else [(x.1.name, some (x.2, x.1.ty))]
+  have hsf : σ.srcFields k tag = some fs := by simp [PEnv.srcFields, hci, fs]
+  have hin : (f, (none : Option (Nat × CType))) ∈ fs := by
+    refine List.mem_flatMap.2 ⟨(m, o), List.mem_of_find?_eq_some h1, ?_⟩
+    simp only [hmn, hrun, ↓reduceIte]
+    exact List.mem_map.2 ⟨bf, List.mem_filter.2 ⟨(List.mem_filter.1 hbf).1, by simp⟩,
+      by simp [hbfn]⟩
+  obtain ⟨y, hy⟩ : ∃ y, fs.find? (·.1 == f) = some y := by
+    cases h : fs.find? (·.1 == f) with
+    | none => simp [List.find?_eq_none] at h; exact absurd (h _ _ hin) (by simp)
+    | some y => exact ⟨y, rfl⟩
+  have hyn : y.1 = f := by simpa using List.find?_some hy
+  have hy2 : y.2 = none := by
+    obtain ⟨⟨mj, oj⟩, hz, hyz⟩ := List.mem_flatMap.1 (List.mem_of_find?_eq_some hy)
+    dsimp only at hyz
+    split at hyz
+    · obtain ⟨_, -, rfl⟩ := List.mem_map.1 hyz
+      rfl
+    · simp only [List.mem_singleton] at hyz
+      subst hyz
+      exact absurd hyn (go_none f _ _ hgf (mj, oj) hz)
+  obtain ⟨y1, y2⟩ := y
+  simp only at hyn hy2
+  subst hy2
+  unfold PEnv.member?
+  have : σ.memberOf? fuel k tag f = some none := by
+    show σ.memberOf? (99999 + 1) k tag f = some none
+    simp only [PEnv.memberOf?, hsf, hy]
+  rw [this]
+
 theorem member_bfOf {k : CompositeKind} {tag f : String} {r : Nat × CType × Qual}
     (hm : σ.member? k tag f = some r) : bfOf dm σ k tag f = none := by
   cases hb : bfOf dm σ k tag f with
   | none => rfl
   | some b =>
-    exfalso
     obtain ⟨bf, t, hf, hl, hr, hrun, -⟩ := bfOf_some hb
-    obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k tag = some ci := by
-      cases h : σ.tags.find? k tag with
-      | none => simp [memberOffset?, h] at hr
-      | some ci => exact ⟨ci, rfl⟩
-    have hg : memberOffset?.go bf.run ci.decl.members ci.offsets = some (b.off, t) := by
-      simpa [memberOffset?, hci, bind, Option.bind] using hr
-    have hgf : memberOffset?.go f ci.decl.members ci.offsets = none := by
-      simpa [memberOffset?, hci, bind, Option.bind] using hf
-    obtain ⟨m, h1, -⟩ := go_find bf.run _ _ hg
-    have hmn : m.name = bf.run := by simpa using List.find?_some h1
-    have hbf : bf ∈ ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) := by rw [hl]; simp
-    have hbfn : bf.name = f := by simpa using (List.mem_filter.1 hbf).2
-    let fs := (ci.decl.members.zip ci.offsets).flatMap fun x =>
-      if isRunMember x.1.name then
-        (((σ.bits.lookup (k, tag)).getD []).filter (·.run == x.1.name)).map fun b => (b.name, none)
-      else [(x.1.name, some (x.2, x.1.ty))]
-    have hsf : σ.srcFields k tag = some fs := by simp [PEnv.srcFields, hci, fs]
-    have hin : (f, (none : Option (Nat × CType))) ∈ fs := by
-      refine List.mem_flatMap.2 ⟨(m, b.off), List.mem_of_find?_eq_some h1, ?_⟩
-      simp only [hmn, hrun, ↓reduceIte]
-      exact List.mem_map.2 ⟨bf, List.mem_filter.2 ⟨(List.mem_filter.1 hbf).1, by simp⟩,
-        by simp [hbfn]⟩
-    obtain ⟨y, hy⟩ : ∃ y, fs.find? (·.1 == f) = some y := by
-      cases h : fs.find? (·.1 == f) with
-      | none => simp [List.find?_eq_none] at h; exact absurd (h _ _ hin) (by simp)
-      | some y => exact ⟨y, rfl⟩
-    have hyn : y.1 = f := by simpa using List.find?_some hy
-    have hy2 : y.2 = none := by
-      obtain ⟨⟨mj, oj⟩, hz, hyz⟩ := List.mem_flatMap.1 (List.mem_of_find?_eq_some hy)
-      dsimp only at hyz
-      split at hyz
-      · obtain ⟨_, -, rfl⟩ := List.mem_map.1 hyz
-        rfl
-      · simp only [List.mem_singleton] at hyz
-        subst hyz
-        exact absurd hyn (go_none f _ _ hgf (mj, oj) hz)
-    obtain ⟨y1, y2⟩ := y
-    simp only at hyn hy2
-    subst hy2
-    unfold PEnv.member? at hm
-    have : σ.memberOf? fuel k tag f = some none := by
-      show σ.memberOf? (99999 + 1) k tag f = some none
-      simp only [PEnv.memberOf?, hsf, hy]
-    rw [this] at hm
+    rw [bits_member hf hl hr hrun] at hm
     cases hm
+
+/-- What `bfOfV` gives: a volatile bit-field, with the member of the core type that has its run. -/
+theorem bfOfV_some {k : CompositeKind} {tag f : String} {q : Qual} {b : BitF} {u : BUnit}
+    (h : bfOfV dm σ k tag f q = some (b, u)) :
+    ∃ bf t len, (q.volatile || (σ.cq k tag f).volatile) = true ∧ memberOffset? σ.tags k tag f = none ∧
+      ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) = [bf] ∧
+      memberOffset? σ.tags k tag bf.run = some (b.off, .array t len) ∧ isRunMember bf.run = true ∧
+      b.bit = bf.bit ∧ b.width = bf.width ∧ b.kind = bf.kind ∧ 0 < b.width ∧ b.width ≤ dm.width b.kind ∧
+      (len : Int) ≤ dm.maxValue (pdKind dm) ∧ bfUnit dm len b = some u := by
+  unfold bfOfV at h
+  split at h
+  rotate_left
+  · cases h
+  rename_i hv
+  split at h
+  · cases h
+  rename_i hf
+  split at h
+  rotate_left
+  · cases h
+  rename_i bf hl
+  split at h
+  rotate_left
+  · cases h
+  rename_i o t len hr
+  dsimp only at h
+  split at h
+  rotate_left
+  · cases h
+  rename_i hc
+  obtain ⟨u', hu, h⟩ := Option.map_eq_some_iff.1 h
+  cases h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+  exact ⟨bf, t, len, hv, hf, hl, hr, hc.1.1.1.1, rfl, rfl, rfl, hc.1.1.1.2, hc.1.1.2, hc.2, hu⟩
+
+theorem bfOfV_member {k : CompositeKind} {tag f : String} {q : Qual} {x : BitF × BUnit}
+    (h : bfOfV dm σ k tag f q = some x) : σ.member? k tag f = none := by
+  obtain ⟨b, u⟩ := x
+  obtain ⟨_, _, _, -, hf, hl, hr, hrun, -⟩ := bfOfV_some h
+  exact bits_member hf hl hr hrun
+
+theorem member_bfOfV {k : CompositeKind} {tag f : String} {r : Nat × CType × Qual}
+    (hm : σ.member? k tag f = some r) (q : Qual) : bfOfV dm σ k tag f q = none := by
+  cases h : bfOfV dm σ k tag f q with
+  | none => rfl
+  | some x => rw [bfOfV_member h] at hm; cases hm
+
+/-- Nor is a flexible array member one. -/
+theorem flexOf_bfOfV {k : CompositeKind} {tag f : String} {r : Nat × CType × Qual} (hf : σ.FlexOk)
+    (hm : σ.flexOf? k tag f = some r) (q : Qual) : bfOfV dm σ k tag f q = none := by
+  cases hb : bfOfV dm σ k tag f q with
+  | none => rfl
+  | some x =>
+    exfalso
+    obtain ⟨b, u⟩ := x
+    obtain ⟨bf, _, _, -, -, hl, -⟩ := bfOfV_some hb
+    have hbf := List.mem_filter.1 (show bf ∈ ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) by rw [hl]; simp)
+    unfold PEnv.flexOf? at hm
+    split at hm
+    rotate_left
+    · cases hm
+    rename_i hfx
+    split at hm
+    rotate_left
+    · cases hm
+    rename_i hxf
+    obtain ⟨-, -, -, h2⟩ := hf k tag _ _ hfx
+    exact h2 bf hbf.1 (by rw [hxf]; simpa using hbf.2)
+
+/-- A bit-field that is not volatile (`bfOf`), in a structure that is not, is none of `bfOfV`. -/
+theorem bfOfV_none {k : CompositeKind} {tag f : String} {q : Qual} {b : BitF} (h : bfOf dm σ k tag f = some b)
+    (hq : q.volatile = false) : bfOfV dm σ k tag f q = none := by
+  have : (σ.cq k tag f).volatile = false := by
+    unfold bfOf at h
+    split at h
+    · cases h
+    · cases h
+    · assumption
+  simp [bfOfV, hq, this]
 
 /-- A bit-field of the fragment is not declared `volatile`. -/
 theorem bfOf_vol {k : CompositeKind} {tag f : String} {b : BitF}
@@ -255,6 +339,8 @@ theorem bfTy_qty : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q : 
       obtain ⟨rfl, rfl⟩ := hbase
       rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
       · split at h
+        · cases h
+        split at h
         · (repeat' split at h) <;> cases h
         · split at h
           · split at h
@@ -324,6 +410,8 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     have hte := (bfTy_qty e hb rfl).1 hq
     rcases hm : σ.member? k tag f with _ | ⟨o, t1, c1⟩ <;> simp only [hm] at h
     · split at h
+      · cases h
+      split at h
       · (repeat' split at h) <;> cases h
       · split at h
         · split at h
@@ -341,8 +429,10 @@ theorem qty_bfBase : ∀ (e : Ast.Expr), bfBase e = true → ∀ {t : CType} {q 
     obtain ⟨hw1, hw2⟩ := h2 m
     have hbf : bfMem dm σ e false f = none := by
       simp [bfMem, hq, Cl.base, member_bfOf hm]
+    have hbv : bfMemV dm σ e false f = none := by
+      simp [bfMemV, hq, Cl.base, member_bfOfV hm]
     refine ⟨by simp [ev, hw1, h1, Cl.base, hm, bind, Except.bind, pure, Except.pure, bfAddr, hte], ?_⟩
-    simp only [qrun, hbf]
+    simp only [qrun, hbf, hbv]
     simp [qmap, hw2, hq, Cl.base, hm, bind, Except.bind, pure, Except.pure, lift,
       Except.mapError, bfAddr, hte]
   | .member _ true _, hb, _, _, _, _, _ | .const _, hb, _, _, _, _, _ | .string _, hb, _, _, _, _, _
@@ -363,18 +453,23 @@ def bitEV (v : EV) (k : CompositeKind) (tag rn : String) (c : Bool) (b : BitF) (
 /-- The elaborator on `E.f` and `E->f` where `f` is a bit-field of the
 fragment (`bfOf`): the member of the core type that holds it, with its
 bits (§6.5.2.3p3, p4, §6.7.2.1p11). -/
-theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
-    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hvv : v.volatile = false)
-    (hb : bfOf dm σ k tag f = some b) :
-    ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
-      selectMember v f s = .ok (bitEV v k tag rn (σ.cq k tag f).const b, s) := by
-  obtain ⟨bf, t, hf, hl, hr, hrun, e1, e2, e3, -⟩ := bfOf_some hb
-  refine ⟨bf.run, t, hr, ?_⟩
+theorem selectMember_bitsG {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {bf : BitField} {o : Nat} {t : CType}
+    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hf : memberOffset? σ.tags k tag f = none)
+    (hl : ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) = [bf])
+    (hr : memberOffset? σ.tags k tag bf.run = some (o, t)) (hrun : isRunMember bf.run = true) :
+    selectMember v f s = .ok ({
+      e := .member v.e k tag bf.run, t := .int bf.kind, lv := true,
+      const := v.const || (σ.cq k tag f).const, volatile := v.volatile || (σ.cq k tag f).volatile, temp := v.temp,
+      bits := some (bf.bit, bf.width),
+      unit := if v.volatile || (σ.cq k tag f).volatile then
+        (match t with
+          | .array _ len => bitUnit dm o len bf.bit bf.width bf.kind
+          | _ => none) else none }, s) := by
   obtain ⟨ci, hci⟩ : ∃ ci, σ.tags.find? k tag = some ci := by
     cases h : σ.tags.find? k tag with
     | none => simp [memberOffset?, h] at hr
     | some ci => exact ⟨ci, rfl⟩
-  have hg : memberOffset?.go bf.run ci.decl.members ci.offsets = some (b.off, t) := by
+  have hg : memberOffset?.go bf.run ci.decl.members ci.offsets = some (o, t) := by
     simpa [memberOffset?, hci, bind, Option.bind] using hr
   have hgf : memberOffset?.go f ci.decl.members ci.offsets = none := by
     simpa [memberOffset?, hci, bind, Option.bind] using hf
@@ -396,8 +491,8 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
   have hfs : s.fields k tag = some L := by
     unfold St.fields; rw [ha.tenv, hci]
   have hmn : m.name = bf.run := by simpa using List.find?_some h1
-  have hin : Field.bits i b.off bf ∈ L := by
-    refine List.mem_flatMap.2 ⟨(i, m, b.off), List.mem_of_find?_eq_some h3, ?_⟩
+  have hin : Field.bits i o bf ∈ L := by
+    refine List.mem_flatMap.2 ⟨(i, m, o), List.mem_of_find?_eq_some h3, ?_⟩
     simp only [hmn, hrun, ↓reduceIte]
     exact List.mem_map.2 ⟨bf, List.mem_filter.2 ⟨hbf, by simp⟩, rfl⟩
   have hany : L.any (·.name == f) = true :=
@@ -428,12 +523,12 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
       exact absurd hxn (go_none f _ _ hgf (mj, oj) (List.of_mem_zip hz).2)
   obtain ⟨j, oj, hfind⟩ := hfind
   have hq := ha.quals k tag f
-  rw [bfOf_vol hb] at hq
+  have hmr : memberOffset? s.tenv k tag bf.run = some (o, t) := by rw [ha.tenv]; exact hr
   unfold selectMember
   rcases hfx : s.flex.lookup (k, tag) with _ | ⟨x, r⟩
-  · simp [hv, hvv, hpath, hfx, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
-      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
-      e1, e2, e3, bitEV]
+  · simp [hv, hpath, hfx, memberQual, hq, hfs, hfind, hmr, ha.dm, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn]
+    cases t <;> rfl
   · have hxf : x ≠ f := by
       have hσ : bf ∈ (σ.bits.lookup (k, tag)).getD [] := by
         have : bf ∈ ((σ.bits.lookup (k, tag)).getD []).filter (·.name == f) := by rw [hl]; simp
@@ -442,9 +537,19 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
       obtain ⟨-, -, -, h2⟩ := ha.flex.2 k tag x r hfx
       intro e
       exact h2 bf hσ (by rw [hbfn, e])
-    simp [hv, hvv, hpath, hfx, hxf, memberQual, hq, hfs, hfind, bind, StateT.bind, get, getThe,
-      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn,
-      e1, e2, e3, bitEV]
+    simp [hv, hpath, hfx, hxf, memberQual, hq, hfs, hfind, hmr, ha.dm, bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, forIn, ForIn.forIn]
+    cases t <;> rfl
+
+theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
+    (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hvv : v.volatile = false)
+    (hb : bfOf dm σ k tag f = some b) :
+    ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
+      selectMember v f s = .ok (bitEV v k tag rn (σ.cq k tag f).const b, s) := by
+  obtain ⟨bf, t, hf, hl, hr, hrun, e1, e2, e3, -⟩ := bfOf_some hb
+  refine ⟨bf.run, t, hr, ?_⟩
+  rw [selectMember_bitsG ha hv hf hl hr hrun]
+  simp [bitEV, hvv, bfOf_vol hb, e1, e2, e3]
 
 /-- What the elaborator selects for a bit-field of the structure or union that `e`
 gives: marked, if it is not evaluated twice (`Elab.markSrc`). -/
@@ -559,6 +664,11 @@ theorem bfOf_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hb : σ'.bits = σ
     bfOf dm σ' = bfOf dm σ := by
   funext k tag f; simp only [bfOf, ht, hb, hq]
 
+theorem bfOfV_congr {σ σ' : PEnv} (ht : σ'.tags = σ.tags) (hb : σ'.bits = σ.bits) (hq : σ'.cq = σ.cq) :
+    bfOfV dm σ' = bfOfV dm σ := by
+  funext k tag f q
+  simp only [bfOfV, ht, hb, hq]
+
 theorem scratchPtr_congr {σ σ' : PEnv} (hi : σ'.ids = σ.ids) : scratchPtr σ' = scratchPtr σ := by
   simp only [scratchPtr, hi]
 
@@ -609,6 +719,11 @@ theorem bfL_some {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) :
       exact ⟨e, arrow, f, ce, k, tag, q, rfl, h1, h1 ▸ h2, h4, h5, h6, h7, by simpa using hp⟩
     · cases h
   | _ => simp [bfL] at h
+
+/-- A bit-field that `bfL` gives is not a volatile one. -/
+theorem bfL_bfLV {l : Ast.Expr} {b : BitF} (h : bfL dm σ l = some b) : bfLV dm σ l = none := by
+  obtain ⟨e, arrow, f, ce, k, tag, q, rfl, hq, -, hbase, -, hqv, hbf, -⟩ := bfL_some h
+  simp [bfLV, hq, hbase, bfOfV_none hbf hqv]
 
 /-- What `bfAsg` asks of an assignment to a bit-field. -/
 theorem bfAsg_some {o : Option BitF} {c : Option Cl} {kq : IntKind} (h : bfAsg dm σ o c = some kq) :
@@ -1016,7 +1131,7 @@ theorem bfStore_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer
       simp only [h', Except.map, Except.ok.injEq] at h
       subst h
       exact dm.convert_inRange _ _ (hs.sane.width k)
-  have hsh := REv.bitsShifted uw hs hc hv0 hr0 hsw'
+  have hsh := REv.bitsShifted (sh := bit % 8) uw hs hc hv0 hr0 hw0 hsw'
   have hres := REv.bitStored uw us ub uc uW hs hc hsh hw0 hwk hsw'
   let R1 : Mem → Except UB Int := fun m => (R0 m).map fun x => bfBits w x * 2 ^ (bit % 8)
   have hus : REv dm ctx env (bfStored dm core bit w k) (.int (bitWork dm bit w)) (fun m => (R1 m).map .int) := by
@@ -1343,7 +1458,7 @@ theorem bfPost_core (hs : PSane dm) (hc : ctx.dm = dm) {lv : Expr} {Q : Pointer}
         · simp only [Except.map, Except.ok.injEq] at hv; subst hv; rfl
         · cases hv
       · cases hv
-  have hsh := REv.bitsShifted uw hs hc hve' hRV hsw'
+  have hsh := REv.bitsShifted (sh := b.bit % 8) uw hs hc hve' hRV hw0 hsw'
   let R1 : Mem → Except UB Int := fun m => (RV m).map fun x => bfBits b.width x * 2 ^ (b.bit % 8)
   have hus : REv dm ctx env (bfStoredOf dm ve b.bit b.width b.kind) (.int (bitWork dm b.bit b.width))
       (fun m => (R1 m).map .int) := by

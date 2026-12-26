@@ -38,6 +38,10 @@ and the limits found while writing this paper.
   reports a read of an indeterminate value for a program that is defined, and no theorem
   covers the program. In a program with volatile bit-fields this can
   come from the padding of their units too.
+\item Assignments to bit-fields and some others keep values in static objects of the
+  implementation. The handler of an interrupt or a signal that made such an assignment
+  could make the one that it interrupts store a wrong value, against §5.2.3 of C17. No
+  program that safecc builds has a handler.
 \end{itemize}
 
 \paragraph{Unproved parts of the compiler.}

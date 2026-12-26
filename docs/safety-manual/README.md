@@ -69,6 +69,10 @@ So give the fields of a 32-bit register a type of 32 bits, and end each register
 is tested with the machine code of all these types (`scripts/volatile-accesses.py`), but for the
 last row.
 
+Do not run code of safecc in the handler of an interrupt or a signal (C17 5.2.3): assignments to
+bit-fields, among others, keep values in static objects of the compiler, so a handler that assigns
+to a bit-field can make the assignment that it interrupts store a wrong value.
+
 ## 5. Unsupported features and limitations
 *To be written.* It will list:
 - the absence macros (`__STDC_NO_VLA__`, `__STDC_NO_ATOMICS__`,

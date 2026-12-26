@@ -65,17 +65,67 @@ theorem quietE_noAgg : ∀ (e : Ast.Expr), quietE e = true → ∀ k tag, qty dm
     repeat' split at hq
     all_goals cases hq
 
+/-- A volatile bit-field is a value. -/
+theorem qty_memV {e : Ast.Expr} {arrow : Bool} {f : String} {x : BitF × BUnit} (h : bfMemV dm σ e arrow f = some x) :
+    qty dm σ (.member e arrow f) = some (.rv (.int (bfKind dm x.1.kind x.1.width))) := by
+  unfold bfMemV at h
+  split at h
+  · rename_i k tag q hb
+    obtain ⟨ce, hq, hb⟩ := Option.bind_eq_some_iff.1 hb
+    simp [qty, hq, hb, bfOfV_member h, h]
+  · cases h
+
+/-- What `volIn` says of a member that is no volatile bit-field. -/
+theorem volIn_memV {e : Ast.Expr} {arrow : Bool} {f : String} (h : bfMemV dm σ e arrow f = none) :
+    volIn dm σ (.member e arrow f) = volBase arrow (volIn dm σ e) (qty dm σ e) := by
+  unfold bfMemV at h
+  simp only [volIn]
+  split at h
+  · rename_i k tag q hb
+    simp [hb, h]
+  · rfl
+
+/-- `volIn` says nothing of a volatile bit-field. -/
+theorem volIn_member {e : Ast.Expr} {arrow b : Bool} {f : String} (h : volIn dm σ (.member e arrow f) = some b) :
+    bfMemV dm σ e arrow f = none ∧ volBase arrow (volIn dm σ e) (qty dm σ e) = some b := by
+  cases hv : bfMemV dm σ e arrow f with
+  | none => rw [volIn_memV hv] at h; exact ⟨rfl, h⟩
+  | some x =>
+    exfalso
+    unfold bfMemV at hv
+    simp only [volIn] at h
+    split at hv
+    · rename_i k tag q hb
+      simp [hb, hv] at h
+    · cases hv
+
 /-- The base of a bit-field has no volatile access. -/
-theorem volIn_bfBase : ∀ {e : Ast.Expr}, bfBase e = true → volIn dm σ e = some false
-  | .ident _, _ => by simp [volIn]
-  | .paren e, h => by simp only [volIn]; exact volIn_bfBase (e := e) h
-  | .member e false _, h => by simp only [volIn]; exact volIn_bfBase (e := e) h
-  | .member _ true _, h | .const _, h | .string _, h
-  | .unary .., h | .binary .., h | .cond .., h
-  | .assign .., h | .comma .., h | .call .., h
-  | .index .., h | .postfix .., h | .prefix .., h
-  | .cast .., h | .sizeofE _, h | .sizeofT _, h
-  | .alignofT _, h | .generic .., h | .trailing .., h | .compound .., h => by simp [bfBase] at h
+theorem volIn_bfBase : ∀ {e : Ast.Expr}, bfBase e = true → ∀ {t : CType} {q : Qual},
+    qty dm σ e = some (.lv t q) → volIn dm σ e = some false
+  | .ident _, _, _, _, _ => by simp [volIn]
+  | .paren e, h, _, _, hq => by simp only [volIn]; exact volIn_bfBase (e := e) h (by simpa [qty] using hq)
+  | .member e false f, h, t, q, hq => by
+    have hbv : bfMemV dm σ e false f = none := by
+      cases hv : bfMemV dm σ e false f with
+      | none => rfl
+      | some x => rw [qty_memV hv] at hq; cases hq
+    rw [volIn_memV hbv]
+    obtain ⟨t0, q0, h0⟩ : ∃ t0 q0, qty dm σ e = some (.lv t0 q0) := by
+      simp only [qty] at hq
+      split at hq
+      rotate_left
+      · cases hq
+      rename_i c hc
+      cases c with
+      | lv t0 q0 => exact ⟨t0, q0, hc⟩
+      | rv t0 => simp [Cl.base, rvCl_notlv] at hq
+    simpa [volBase] using volIn_bfBase (e := e) h h0
+  | .member _ true _, h, _, _, _ | .const _, h, _, _, _ | .string _, h, _, _, _
+  | .unary .., h, _, _, _ | .binary .., h, _, _, _ | .cond .., h, _, _, _
+  | .assign .., h, _, _, _ | .comma .., h, _, _, _ | .call .., h, _, _, _
+  | .index .., h, _, _, _ | .postfix .., h, _, _, _ | .prefix .., h, _, _, _
+  | .cast .., h, _, _, _ | .sizeofE _, h, _, _, _ | .sizeofT _, h, _, _, _
+  | .alignofT _, h, _, _, _ | .generic .., h, _, _, _ | .trailing .., h, _, _, _ | .compound .., h, _, _, _ => by simp [bfBase] at h
 
 /-- An expression of the form `pureE` is one of the form `quietE`. -/
 theorem pureE_quietE : ∀ {e : Ast.Expr}, pureE e = true → quietE e = true
@@ -219,6 +269,14 @@ theorem MChain.free {E : TypeEnv} {e0 e : Expr} {o : Nat} (h : MChain E e0 e o) 
   induction h with
   | one => rfl
   | step _ _ ih => exact ih
+
+/-- The structure of a bit-field of an object that the program names has no volatile access. -/
+theorem volIn_bfStr {e : Ast.Expr} {f : String} {ce : Cl} {r : CType × Qual} (h : bfBase (.member e false f) = true)
+    (hq : qty dm σ e = some ce) (hb : ce.base false = some r) :
+    volBase false (volIn dm σ e) (some ce) = some false := by
+  cases ce with
+  | rv _ => simp [Cl.base] at hb
+  | lv t q => exact volIn_bfBase (e := e) (by simpa [bfBase] using h) hq
 
 /-- What `volConv` says of an operand. -/
 theorem volConv_some {b : Option Bool} {c : Option Cl} {r : Bool} (h : volConv b c = some r) :
@@ -393,7 +451,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
     have hR := ih (.member e arrow f) (n + 1) hn ha ht he
     have hwf := qty_wf _ ht
     simp only [quietE] at hp
-    simp only [volIn] at hvb
+    obtain ⟨hbv, hvb⟩ := volIn_member hvb
     have ht0 := ht
     simp only [qty] at ht
     split at ht
@@ -402,6 +460,7 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
     rename_i ce hpe
     split at ht
     · rename_i k tag q hb
+      replace hbv : bfOfV dm σ k tag f q = none := by simpa [bfMemV, hpe, hb] using hbv
       split at ht
       · -- a member that is no bit-field
         rename_i o t c' hm
@@ -458,6 +517,8 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
             rw [hch.free]; simpa [effectFree] using hf0
           · cases hb
       · -- a bit-field
+        rw [hbv] at ht
+        dsimp only at ht
         split at ht
         rotate_left
         · -- a flexible array member (§6.7.2.1p18)
@@ -1093,7 +1154,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
     exact qrun_quiet e hp (by simpa [qty] using ht) (by simpa [volIn] using hv)
   | .member e arrow f, hp, c, ht, hv => by
     simp only [quietE] at hp
-    simp only [volIn] at hv
+    obtain ⟨hbv, hv⟩ := volIn_member hv
     simp only [qty] at ht
     split at ht
     rotate_left
@@ -1108,7 +1169,7 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
         obtain ⟨c0, h1, h2, h3⟩ := volConv_false hv
         cases h2
         exact (qrun_quiet e hp hpe h1).qconv h3
-    simp only [qrun, hpe, show bfDir e (volBase arrow (volIn dm σ e) (some ce)) = true by simp [bfDir, quietE_pureE _ hp, hv], Bool.not_true,
+    simp only [qrun, hbv, hpe, show bfDir e (volBase arrow (volIn dm σ e) (some ce)) = true by simp [bfDir, quietE_pureE _ hp, hv], Bool.not_true,
       Bool.false_eq_true, ↓reduceIte]
     split
     · intro m v m' fp h
@@ -1348,7 +1409,7 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
         exact fixedLv_simple (elab_simple hs hc e n hb ha (qty_bfBase e hb hq hqv rfl).1 h0)
   have hqty : ∀ t q, qty dm σ (.member e arrow f) ≠ some (.lv t q) := by
     intro t q'
-    simp only [qty, hq, hbase, bfOf_member hbf, hbf]
+    simp only [qty, hq, hbase, bfOf_member hbf, hbf, bfOfV_none hbf hqv]
     split <;> simp
   refine ⟨vb, k, tag, rn, tr, _, _, k1, rfl, hrn, QL.member hc (memberOffset_ext ha.ctenv hrn) evb,
     h2, fun hb => ?_, hpl, hqty, hw0, hwk, hsw, hj⟩
@@ -1357,24 +1418,25 @@ theorem elab_bfL (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow dm
     simpa [pureE] using this
   obtain rfl : arrow = false := by cases arrow <;> simp_all [bfBase]
   have hv0 : volBase false (volIn dm σ e) (some ce) = some false := by
-    simpa [volIn, volBase] using volIn_bfBase (dm := dm) (σ := σ) hb
+    exact volIn_bfStr hb hq hbase
   have hty : qty dm σ (.member e false f) = some (.rv (.int (bfKind dm b.kind b.width))) := by
-    simp [qty, hq, hbase, bfOf_member hbf, hbf, bfDir, hp, hv0, hqv]
+    simp [qty, hq, hbase, bfOf_member hbf, hbf, bfOfV_none hbf hqv, bfDir, hp, hv0, hqv]
   have hfr := h3 _ hp hv0
   exact ⟨by simp [hp, hfr], hfix hb, hfr, qbase_quiet hp hq hv0, hty, fun m v m' fp h =>
     (qrun_quiet (.member e false f) (by simpa [quietE] using pureE_quietE hp) hty
-      (by simpa [volIn, hq] using hv0) m v m' fp h).1⟩
+      (by rw [volIn_memV (by simp [bfMemV, hq, hbase, bfOfV_none hbf hqv]), hq]; exact hv0) m v m' fp h).1⟩
 
 /-- The value of a bit-field that is assigned to is a number. -/
 theorem bfL_int {l : Ast.Expr} {b : BitF} (hb : bfL dm σ l = some b) (hbb : bfBase l = true) (m : Mem) (v : SV) (m' : Mem) (fp : BFoot)
     (h : qrun dm σ m l = .ok (v, m', fp)) : ∃ x, v = .int x := by
-  obtain ⟨e, arrow, f, ce, k, tag, q, rfl, hq, -, hbase, -, -, hbf, -⟩ := bfL_some hb
+  obtain ⟨e, arrow, f, ce, k, tag, q, rfl, hq, -, hbase, -, hqv, hbf, -⟩ := bfL_some hb
+  have hbv : bfMemV dm σ e arrow f = none := by simp [bfMemV, hq, hbase, bfOfV_none hbf hqv]
   have hbm : bfMem dm σ e arrow f = some b := by simp [bfMem, hq, hbase, hbf]
   have hp : pureE e = true := by simpa [pureE] using bfBase_pureE _ hbb
   obtain rfl : arrow = false := by cases arrow <;> simp_all [bfBase]
   have hv0 : volBase false (volIn dm σ e) (some ce) = some false := by
-    simpa [volIn, volBase] using volIn_bfBase (dm := dm) (σ := σ) hbb
-  simp only [qrun, hq, hbm, bfDir, hp, hv0, beq_self_eq_true, Bool.and_self, Bool.not_true, Bool.false_eq_true,
+    exact volIn_bfStr hbb hq hbase
+  simp only [qrun, hq, hbm, hbv, bfDir, hp, hv0, beq_self_eq_true, Bool.and_self, Bool.not_true, Bool.false_eq_true,
     ↓reduceIte] at h
   obtain ⟨_, -, h⟩ := qbind_ok.1 h
   obtain ⟨x, -, h⟩ := qbind_ok.1 h
@@ -1397,6 +1459,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     (fun v0 s0 h => ih e n (by omega) ha hq h) hbase hqv hbf
     (fun _ hp hv => elab_free hs hc ih (by omega) hp ha hq hv) he
   have hbm : bfMem dm σ e arrow f = some b := by simp [bfMem, hq, hbase, hbf]
+  have hbv : bfMemV dm σ e arrow f = none := by simp [bfMemV, hq, hbase, bfOfV_none hbf hqv]
   have hl := QL.member hc (memberOffset_ext ha.ctenv hrn) evb
   cases hd : bfDir e (volBase arrow (volIn dm σ e) (some ce)) with
   | true =>
@@ -1410,7 +1473,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     have h := QR.bfGet hs hc (qbase_quiet (f := f) hp hq hv) hl hw0 hwk hsw hj
     rw [hkind] at h
     refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
-    simp only [qrun, hq, hbm, hd, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hw
+    simp only [qrun, hq, hbm, hbv, hd, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hw
     unfold qbfGet
     cases arrow <;> simpa only [qbase, hq, Bool.false_eq_true, ↓reduceIte] using hw
   | false =>
@@ -1434,7 +1497,7 @@ theorem elab_bfRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
     have h := QR.bfGetP hs hc hplace hl hw0 hwk hsw hj
     rw [hkind] at h
     refine h.mono fun m _ w m' fp hw => ⟨fp, ?_⟩
-    simp only [qrun, hq, hbm, hd, Bool.not_false, ↓reduceIte, hpp] at hw
+    simp only [qrun, hq, hbm, hbv, hd, Bool.not_false, ↓reduceIte, hpp] at hw
     cases arrow <;> simpa only [qbase, hq, Bool.false_eq_true, ↓reduceIte] using hw
 
 /-- `qrun_quiet` for the value of an expression. -/
@@ -2470,7 +2533,7 @@ theorem elab_fltAsg (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   simp only [Option.some_or] at he
   obtain ⟨hfc, hf, hsc, hway⟩ := fasgOk_some hfa
   obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.1 hsc
-  rw [← placeNm_nv vol1, placeNm_of (ha1.keep k2) (formWay_of_lvWay hway)] at he
+  rw [← placeNm_nv (b := l1.volatile && l1.bits.isNone) (by simp [vol1]), placeNm_of (ha1.keep k2) (formWay_of_lvWay hway)] at he
   obtain ⟨k3, E, rfl, q3⟩ := fpAsgBy_ok hs hc ih ha h1 (ha1.keep k2) hpl t1 b1 vol1 ev1 hpr t2 ev2 hps hfc hf hway (nfVar_of (ha1.keep k2)) he
   have hnv : NVOk (.assign op l r) { e := E, t := t } = true := NVOk.ofT (t := t) rfl rfl htc
   refine ⟨(k1.trans k2).trans k3, rfl, rfl, hnv, rfl, ?_⟩
