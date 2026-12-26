@@ -44,7 +44,7 @@ theorem Var.move_cases (ms ns cs cl : List Ident) (kind : Ident → Option IntKi
       (fs = [] ∨ (∃ c n, v.cnt = some c ∧ szOf c = some n ∧ fs = [.own n]) ∨
         ∃ c k, v.cnt = some c ∧ szOf c = none ∧ fs = [.lin c 0 none k 0 0])) ∨
     (v.agg = none ∧ v.move ctx.dm ctx.tenv ms ns cs cl kind = { v with fix := true, ro := false } ∧ (v.ro = false ∨ v.frozen = true)) ∨
-    ∃ q U, v.agg = some (.pointer q U) ∧ cl.contains v.name = true ∧ isFn U = false ∧ v.out = false ∧ v.fn = false ∧
+    ∃ q U, v.agg = some (.pointer q U) ∧ cl.contains v.name = true ∧ v.out = false ∧ v.fn = false ∧
       v.cnt = none ∧ okType ctx.dm ctx.tenv depth (cellTy q U) = true ∧ smallTy ctx.dm ctx.tenv (cellTy q U) = true ∧
       v.move ctx.dm ctx.tenv ms ns cs cl kind = { v with agg := some (cellTy q U), ro := false } := by
   unfold Var.move
@@ -52,7 +52,7 @@ theorem Var.move_cases (ms ns cs cl : List Ident) (kind : Ident → Option IntKi
   · rename_i q U hl
     split
     · rename_i hc
-      exact .inr (.inr (.inr ⟨q, U, hl, hc.1, hc.2.1, hc.2.2.1, hc.2.2.2.1, hc.2.2.2.2.1, hc.2.2.2.2.2.1, hc.2.2.2.2.2.2, rfl⟩))
+      exact .inr (.inr (.inr ⟨q, U, hl, hc.1, hc.2.1, hc.2.2.1, hc.2.2.2.1, hc.2.2.2.2.1, hc.2.2.2.2.2, rfl⟩))
     split
     · rename_i hc
       refine .inr (.inl ⟨q, U, _, hl, ⟨hc.2.1, hc.2.2.1⟩, hc.2.2.2.1, hc.2.2.2.2, rfl, ?_⟩)
@@ -81,7 +81,7 @@ theorem Var.move_cases (ms ns cs cl : List Ident) (kind : Ident → Option IntKi
 omit [PtrInv] in
 theorem Var.move_name (ms ns cs cl : List Ident) (kind : Ident → Option IntKind) (v : Var) :
     (v.move ctx.dm ctx.tenv ms ns cs cl kind).name = v.name := by
-  rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩ <;> rw [e]
+  rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e]
 
 /-- An object of pointer type as a cell (`cellTy`): room for a pointer is room for an array of one,
 and if the object is assigned, the pointer it holds is as `PtrInv` says. -/
@@ -128,7 +128,7 @@ theorem Slot.move {n : Nat} {m : Mem} {v : Var} {id : AllocId} {p : Pointer} (h 
       HoldsP ctx.dm m id qv → PtrInv.ok U q.const qv) :
     Slot ctx.dm ctx.tenv Θ' n m (v.move ctx.dm ctx.tenv ms ns cs cl kind) id p := by
   rcases v.move_cases ms ns cs cl kind with e | ⟨q, U, fs, hl, -, ho, hf, e, -⟩ | ⟨hl, e, -⟩ |
-    ⟨q, U, hl, hm, -, -, -, hcn, hok, hsm, e⟩ <;> rw [e] at hty ⊢
+    ⟨q, U, hl, hm, -, -, hcn, hok, hsm, e⟩ <;> rw [e] at hty ⊢
   · refine h.retype ?_ hn (fun c => by rw [hc]) hop hfn
     rcases v.ptr_cases with ⟨q, U, hl⟩ | hnp
     · rw [hty, ((Slot.ptr_iffg hl).1 h).1.1]
@@ -199,8 +199,8 @@ theorem Vars.moveAll {n : Nat} {m : Mem} {Γ : Scope} {tl : Env} (ms ns cs cl : 
           fun g1 g2 q U qv g3 g4 => hcl v List.mem_cons_self g1 g2 q U qv p id g3 (hx ▸ List.mem_cons_self) hpv g4
         rw [hlow i hlt]
         exact h1 i fun hm => absurd hlt (Nat.not_lt_of_le (hi i (hmem i hm)))
-      · rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact g2
-      · rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact g3
+      · rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact g2
+      · rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact g3
       · exact h6.retype (fun i hm => Typing.tag_ne fun e => hid (e ▸ hm)) hlow (fun _ => rfl) rfl rfl rfl
 
 /-! ## The facts in a longer and in a shorter environment -/
@@ -690,7 +690,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
     h6.append hGv' hdis fun v hm => by
       obtain ⟨w, hw, rfl⟩ := List.mem_map.1 hm
       have := (hp w hw).2.2
-      rcases w.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact this
+      rcases w.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact this
   have hlen : G.length = tl.length := Vars.len hGv
   have hGno : ∀ {w : Var}, w ∈ G → w.mv = none ∧ w.hidden = false := fun hw => by
     obtain ⟨a1, -, -, -, -, a6⟩ := hG _ hw
@@ -714,7 +714,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
     fun j w x p fs hw hx hm hin => ?_⟩, fun i hm => by
       obtain ⟨v, x, p, a1, a2, a3, a4, a5, a6⟩ := Vars.gty_ids hv h6 hp hm
       refine ⟨v, x, p, a1, a2, a3, a4, a5, a6 ?_⟩
-      rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact (hp v a1).2.1⟩
+      rcases v.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e] <;> exact (hp v a1).2.1⟩
   · obtain ⟨u, g1, rfl⟩ := Scope.mapMv_at hw
     rcases hat g1 hx with hu | ⟨v, id', -, -, -, g3, -, g4⟩
     · obtain ⟨a1, a2⟩ := hGno hu
@@ -727,7 +727,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
     have hum : u.mv ≠ none := fun e => hm (by simp [Var.fact, e])
     rcases List.mem_append.1 (List.mem_reverse.1 (List.mem_of_getElem? g1)) with hu | hu
     · obtain ⟨v, hvm, rfl⟩ := List.mem_map.1 hu
-      rcases v.move_cases ms ns cs cl kind with e | ⟨q, U, _, hl, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩
+      rcases v.move_cases ms ns cs cl kind with e | ⟨q, U, _, hl, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩
       · rw [e] at hum; exact absurd (hp v hvm).1 hum
       · exact ⟨q, U, by rw [e]; exact hl⟩
       · rw [e] at hum; exact absurd (hp v hvm).1 hum
@@ -737,7 +737,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
     have hum : u.mv ≠ none := fun e => by simp [Var.fact, e] at hm
     rcases hat g1 hx with hu | ⟨v, id, hvm, rfl, hs, hpr, -, hidm⟩
     · exact absurd (hGno hu).1 hum
-    rcases v.move_cases ms ns cs cl kind with e | ⟨q, U, fs0, hl, hnf, -, -, e, hfs⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩
+    rcases v.move_cases ms ns cs cl kind with e | ⟨q, U, fs0, hl, hnf, -, -, e, hfs⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩
     · rw [e] at hum; exact absurd (hp v hvm).1 hum
     · rw [e] at hm hin ⊢
       obtain ⟨s, al, hsz, hs0, hsal⟩ := okType_size hpos (okType_wf _ _ (hU v hvm q U hl hnf))
@@ -775,7 +775,7 @@ theorem params_enter (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {n : Nat} {m : Mem} {vs
                 have hR := d3.toR hag0
                 rw [e3] at hR
                 have hkk : (vc.move ctx.dm ctx.tenv ms ns cs cl kind).kind = vc.kind := by
-                  rcases vc.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, -, e⟩ <;> rw [e]
+                  rcases vc.move_cases ms ns cs cl kind with e | ⟨_, _, _, -, -, -, -, e, -⟩ | ⟨-, e, -⟩ | ⟨_, _, -, -, -, -, -, -, -, e⟩ <;> rw [e]
                 have hfx := d3.extra.1 e1
                 rw [e2, Option.getD_none, d5] at hfx
                 have hnp : ∀ q U, (vc.move ctx.dm ctx.tenv ms ns cs cl kind).agg ≠ some (.pointer q U) := fun q U e => by

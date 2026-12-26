@@ -89,9 +89,16 @@ def StaticIn (dm : DataModel) (tenv : TypeEnv) (env : Env) (G : Scope) (U : CTyp
     w.init = true ∧ w.adr = none ∧ Sub dm tenv w.ty o U ∧ q = ⟨.alloc id, base + o⟩ ∧
     (c = false → w.ro = false)
 
-/-- `StaticIn` for the program that runs. -/
+/-- `q` points to a function of the program that runs, of the type `U` (§6.3.2.1p4), whose parameters are not
+declared with `__counted_by`. -/
+def FunPt (ctx : Ctx Stmt) (U : CType) (q : Pointer) : Prop :=
+  ∃ g id fd, ctx.funPtrs.lookup g = some q ∧ q.prov = .alloc id ∧ ctx.funcs.lookup id = some fd ∧
+    fd.type = U ∧ fd.counts = []
+
+/-- What a static pointer (`Ty.ptr`) is in the program that runs: null, or to an object of static storage duration
+(`StaticIn`), or to a function (`FunPt`), which is there as long (§6.2.4p3). -/
 def StaticP (ctx : Ctx Stmt) (G : Scope) (U : CType) (c : Bool) (q : Pointer) : Prop :=
-  StaticIn ctx.dm ctx.tenv ctx.globals G U c q
+  StaticIn ctx.dm ctx.tenv ctx.globals G U c q ∨ FunPt ctx U q
 
 variable [PtrInv]
 
@@ -1751,7 +1758,7 @@ theorem staticP_of {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m
   obtain ⟨i, p, h1, h2, h3⟩ := (hg.1.tail hG.len hgo).find_pos hfG
   rw [hl] at h3
   cases h3
-  exact .inr ⟨i, w, x, id, base, o, h1, h2, hnp, hfz, hinit, Scope.find_adr hf, hs, rfl, hro⟩
+  exact .inl (.inr ⟨i, w, x, id, base, o, h1, h2, hnp, hfz, hinit, Scope.find_adr hf, hs, rfl, hro⟩)
 
 omit [PtrInv] in
 theorem Var.lock_eq {v w : Var} (h : ({ v with adr := v.adr.map fun _ => Adr.lock } : Var) = w) (hw : w.adr = none) :
@@ -1790,9 +1797,9 @@ theorem Scope.globsLive_at {G Γ : Scope} (h : Scope.globsLive G Γ = true) {i :
 objects of static storage duration are assigned there, so it is null or points to
 an object of its type all of which is assigned, allocated before the
 function's own (`PointeeN`). -/
-theorem StaticP.pointee_live {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
+theorem StaticIn.pointee_live {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
     (hG : GlobOK ctx G) (hgo : Scope.globsLive G Δ = true) {U : CType} {c : Bool}
-    {q : Pointer} (h : StaticP ctx G U c q) : PointeeN ctx.dm ctx.tenv Θ N m U c q := by
+    {q : Pointer} (h : StaticIn ctx.dm ctx.tenv ctx.globals G U c q) : PointeeN ctx.dm ctx.tenv Θ N m U c q := by
   rcases h with rfl | ⟨i, w, x, id, base, o, h1, h2, hnp, hfz, hinit, hadr, hs, rfl, hro⟩
   · exact .inl rfl
   have hel : Δ.length - G.length = env.length := by
@@ -1812,11 +1819,67 @@ theorem StaticP.pointee_live {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx f
   rw [hty]
   exact (hh.mono fun o _ _ _ => Var.ini_of_init hinit o).mono_ro hro
 
+omit [PtrInv] in
+/-- A pointer to a function is no pointer to an object. -/
+theorem FunPt.isFn {U : CType} {q : Pointer} (h : FunPt ctx U q) : isFn U = true := by
+  obtain ⟨_, _, fd, -, -, -, rfl, -⟩ := h
+  rfl
+
+/-- A static pointer to a function type points to a function, if it is not null: no object has such a part. -/
+theorem StaticP.fn {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
+    (hG : GlobOK ctx G) (hgo : Scope.globsLive G Δ = true) {U : CType} {c : Bool} {q : Pointer}
+    (h : StaticP ctx G U c q) (hn : q ≠ Pointer.null) (hU : isFn U = true) : FunPt ctx U q := by
+  rcases h with h | h
+  · obtain ⟨id, base, o, -, -, hs, hh⟩ := (h.pointee_live hg hG hgo).resolve_left hn
+    have := holdsG_sub_wf hh hs
+    cases U <;> first | (cases hU; done) | cases this
+  · exact h
+
+omit [PtrInv] in
+/-- A function of the program is one that runs (`FunMem`). -/
+theorem FunOK.pt {U : CType} {p : Pointer} (h : FunOK ctx funs U p) {m : Mem} (hm : FunMem ctx funs m) : FunPt ctx U p := by
+  obtain ⟨g, fd, hfd, hp, hty, hcs⟩ := h
+  obtain ⟨p', id, a, h1, h2, h3, -⟩ := hm.1 g fd hfd
+  rw [hp] at h1
+  cases h1
+  exact ⟨g, id, fd, hp, h2, h3, hty, hcs⟩
+
+/-- A static pointer to an object type (`StaticIn.pointee_live`). -/
+theorem StaticP.pointee_live {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
+    (hG : GlobOK ctx G) (hgo : Scope.globsLive G Δ = true) {U : CType} {c : Bool}
+    {q : Pointer} (h : StaticP ctx G U c q) (hU : isFn U = false) : PointeeN ctx.dm ctx.tenv Θ N m U c q := by
+  rcases h with h | h
+  · exact h.pointee_live hg hG hgo
+  · rw [h.isFn] at hU; cases hU
+
+/-- A static pointer may be compared (§6.2.4p2), and stored (§6.2.6.1). -/
+theorem StaticP.live {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
+    (hG : GlobOK ctx G) (hgo : Scope.globsLive G Δ = true) {U : CType} {c : Bool}
+    {q : Pointer} (h : StaticP ctx G U c q) : LiveP m q ∧ q.addr < 2 ^ (8 * ctx.dm.sizeofPointer) := by
+  rcases h with h | ⟨g, _, _, h1, -⟩
+  · have := h.pointee_live hg hG hgo
+    exact ⟨this.live, this.addr_lt⟩
+  · obtain ⟨id, a, h2, h3, h4, -, h5, h6⟩ := hg.2.2.2 g q h1
+    refine ⟨fun i e => ?_, by rw [← h4]; exact h5⟩
+    rw [h2] at e
+    cases e
+    exact ⟨a, h3, h6⟩
+
+/-- It is aligned for the type that it points to (§6.2.8p1), if that is an object type. -/
+theorem StaticP.aligned {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
+    (hG : GlobOK ctx G) (hgo : Scope.globsLive G Δ = true) {U : CType} {c : Bool}
+    {q : Pointer} (h : StaticP ctx G U c q) {s al : Nat} (hU : sizeAlign ctx.dm ctx.tenv U = some (s, al)) :
+    q.addr % al = 0 := by
+  rcases h with h | h
+  · exact (h.pointee_live hg hG hgo).aligned hU
+  · have := h.isFn
+    cases U <;> first | (cases this; done) | cases hU
+
 /-- The same, where the objects of static storage duration are as at the start of each function. -/
 theorem StaticP.pointee {m : Mem} {Δ : Scope} {env : Env} (hg : Good ctx funs Θ N m Δ env)
     (hG : GlobOK ctx G) (hgo : Scope.globsOk G Δ = true) {U : CType} {c : Bool}
-    {q : Pointer} (h : StaticP ctx G U c q) : PointeeN ctx.dm ctx.tenv Θ N m U c q :=
-  h.pointee_live hg hG (Scope.globsLive_of hgo)
+    {q : Pointer} (h : StaticP ctx G U c q) (hU : isFn U = false) : PointeeN ctx.dm ctx.tenv Θ N m U c q :=
+  h.pointee_live hg hG (Scope.globsLive_of hgo) hU
 
 end
 

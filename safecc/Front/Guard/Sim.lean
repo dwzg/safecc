@@ -1136,11 +1136,12 @@ theorem goes_var {env : C.Env} {x : Ident} {m : Mem} {p : Pointer} (h : lookupVa
     Goes (fun f => evalLv (withFuncs ctx F) env f (.var x)) m (.ok (p, m)) := by
   apply Goes.succ; simp only [evalLv]; exact .const (act_ok.2 h)
 
-/-- A pointer checked not to be null (`checkedPtr`), whose evaluation changes nothing: where it is
-null the check is undefined, and nothing can be read or written through it. -/
-theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {t' : CType}
+/-- A pointer checked not to be null (`checkedPtr`), whose evaluation changes nothing: the check only fires where the
+pointer has the address of a null pointer. -/
+theorem checkedPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {t' : CType}
     {a b : Expr} (hs : Safe.still a = true) (h : SimE loose ctx F n env m .rv a b) :
-    SimE loose ctx F n env m (.dp 0) (checkedPtr t' a) b := by
+    Sim (fun _ v => loose = true ∨ ∃ p, v = .ptr p ∧ p.addr = 0) (fun _ p q => q = p) m (evalRv ctx env n b)
+      fun f => evalRv (withFuncs ctx F) env f (checkedPtr t' a) := by
   intro v m1 hc
   have h1 : Goes (fun f => evalRv (withFuncs ctx F) env f (.intConst .int 1)) m (.ok (.int .int 1, m)) := by
     apply Goes.succ; simp only [evalRv]; refine .const ?_
@@ -1170,7 +1171,7 @@ theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : 
       simp only [binopVal, DataModel.ArithOp.isShift, Bool.false_eq_true, ↓reduceIte, asIntOf, pure_bind, h5, liftUB]
       rfl
     | true =>
-      refine .inr ⟨.ub .divByZero, halts_ub _, .succ ?_, fun _ => .inr ⟨p, rfl, .inr (.inl ?_)⟩⟩
+      refine .inr ⟨.ub .divByZero, halts_ub _, .succ ?_, fun _ => .inr ⟨p, rfl, ?_⟩⟩
       · simp only [evalRv]
         refine Goes.bindErr (goes_binop h1 h4 ?_)
         have h5 : ctx.dm.arith .div .int 1 0 = .error .divByZero := rfl
@@ -1188,6 +1189,48 @@ theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : 
   · refine .inr ⟨e, h2, .succ ?_, fun h => by rw [h4] at h; cases h⟩
     simp only [evalRv]
     exact Goes.bindErr (goes_binop2 h1 h3)
+
+theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {t' : CType}
+    {a b : Expr} (hs : Safe.still a = true) (h : SimE loose ctx F n env m .rv a b) :
+    SimE loose ctx F n env m (.dp 0) (checkedPtr t' a) b :=
+  (checkedPtr_sim H hs h).mono (fun _ _ _ h => h.imp_right fun ⟨p, h1, h2⟩ => ⟨p, h1, .inr (.inl (by omega))⟩)
+    fun _ _ _ _ h => h
+
+/-- A call through a null pointer is undefined (§6.5.2.2p1): no function is there. -/
+theorem callFun_null {n : Nat} {t : CType} {p : Pointer} {vs : List Value} {m : Mem} (hp : p.addr = 0) (hm : m.Paged)
+    (r : Value × Mem) : callFun ctx n t (.ptr p) vs m ≠ .ok r := by
+  intro h
+  cases n with
+  | zero => rw [callFun] at h; cases h
+  | succ n =>
+    rw [callFun] at h
+    obtain ⟨x, m1, h1, -⟩ := bindM_ok h
+    have h1 := act_ok.1 h1
+    unfold enterFun at h1
+    obtain ⟨q, m2, h2, h3⟩ := bind_ok h1
+    cases h2
+    obtain ⟨fd, m3, h4, -⟩ := bind_ok h3
+    unfold lookupFun at h4
+    cases hv : p.prov with
+    | empty => rw [hv] at h4; cases h4
+    | alloc id =>
+      rw [hv] at h4
+      obtain ⟨m4, m5, h5, h6⟩ := bind_ok h4
+      cases h5
+      cases hf : ctx.funcs.lookup id with
+      | none => simp only [hf] at h6; cases h6
+      | some f =>
+        cases ha : m.allocs[id]? with
+        | none => simp only [hf, ha] at h6; cases h6
+        | some a =>
+          simp only [hf, ha] at h6
+          split at h6
+          · rename_i hb
+            have h2 : m.places[id]? = some (a.base, a.size) := by simp [Mem.places, ha]
+            have h7 : 4096 ≤ a.base := hm _ (List.mem_of_getElem? h2)
+            have hb := beq_iff_eq.1 hb
+            omega
+          · cases h6
 
 theorem Rel.checkSub_sim (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F n) {Γ : Scope}
     {env : C.Env} {m : Mem} (hg : Good ctx G Γ env m) {t : CType} {x : Ident} {N : Nat} {k : IntKind} {a b : Expr}
@@ -2862,6 +2905,23 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     cases hq
     have hg2 := hg1.mono ((postAll H.sane n).args _ _ _ _ _ hc).1
     exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, ⟨rfl, rfl⟩, hg2.sep⟩
+  | callPtr hs h1 h2 h3 =>
+    apply Sim.succ
+    simp only [evalRv]
+    refine Sim.bind (checkedPtr_sim H hs (IH.expr h1 hg)) (fun v w m1 hc hq => ?_) fun v m1 r m2 hc he hd => ?_
+    · cases hq
+      have hg1 := hg.mono (evalRv_ext H hc)
+      refine Sim.bind (IH.args h2 h3 hg1) (fun p q m2 hc hq => ?_) fun _ _ _ _ _ h _ => h
+      cases hq
+      have hg2 := hg1.mono ((postAll H.sane n).args _ _ _ _ _ hc).1
+      exact IH.call ⟨hg2.globals, hg2.globals, hg2.paged, ⟨rfl, rfl⟩, hg2.sep⟩
+    · rcases he with h | ⟨p, rfl, hp⟩
+      · exact h
+      · exfalso
+        obtain ⟨vs, m3, h4, h5⟩ := bindM_ok hd
+        have hg1 := hg.mono (evalRv_ext H hc)
+        have hg2 := hg1.mono ((postAll H.sane n).args _ _ _ _ _ h4).1
+        exact callFun_null hp hg2.paged _ h5
 
 theorem rel_args (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F n) {Γ : Scope} {env : C.Env} {m : Mem}
     {as bs : List Expr} (hl : as.length = bs.length)

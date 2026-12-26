@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Moves
+import safecc.Front.Calls
 import safecc.Front.Wide
 import safecc.Front.Elab.Link
 import safecc.Front.Guard.Rel
@@ -367,6 +368,6 @@ def elabFiles {m : Type → Type} [Monad m] (t : safecc.Target) (read : String �
     match ← parseFile t read path src with
     | .error e => return .error (if files.length > 1 then s!"{path}: {e}" else e)
     | .ok tu => tus := tus ++ [(path, tu)]
-  return do .ok (program t (← withStatic t.dataModel tus (← Elab.elabProgram t tus true)) dev zero)
+  return do .ok (program t (Calls.program (← withStatic t.dataModel tus (← Elab.elabProgram t tus true))) dev zero)
 
 end safecc.Front.Sizes

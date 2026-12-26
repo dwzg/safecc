@@ -136,7 +136,8 @@ repository has:
   one), and pointers stored in structures, arrays and objects of static storage
   duration, if they are null or point to objects of static storage duration
   (lists and trees over a static array of nodes, tables of pointers; `p->next->key` is
-  checked against null at each step), and pointers of a function to its own objects (`int *p = &x;
+  checked against null at each step) or to functions of the program (tables of functions; a call through
+  a stored pointer is checked against null), and pointers of a function to its own objects (`int *p = &x;
   *p = 2;`, for an object declared before the pointer in its block or one
   around it, read, assigned or passed through the pointer), and `float`,
   `double` and `long double` wherever an integer type may stand (a conversion to an

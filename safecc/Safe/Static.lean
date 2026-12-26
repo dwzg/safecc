@@ -29,17 +29,29 @@ variable {Θ : Typing} {N : Nat}
 omit [PtrInv] in
 theorem StaticP.mono_ro {U : CType} {c c' : Bool} {q : Pointer} (h : StaticP ctx G U c q)
     (hc : c' = false → c = false) : StaticP ctx G U c' q := by
-  rcases h with rfl | ⟨i, w, x, id, base, o, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
-  · exact .inl rfl
-  · exact .inr ⟨i, w, x, id, base, o, h1, h2, h3, h4, h5, h6, h7, h8, fun e => h9 (hc e)⟩
+  rcases h with (rfl | ⟨i, w, x, id, base, o, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩) | h
+  · exact .inl (.inl rfl)
+  · exact .inl (.inr ⟨i, w, x, id, base, o, h1, h2, h3, h4, h5, h6, h7, h8, fun e => h9 (hc e)⟩)
+  · exact .inr h
+
+omit [PtrInv] in
+/-- A function has no parts. -/
+theorem Sub.of_fn {dm : DataModel} {tenv : TypeEnv} {U T : CType} {o : Nat} (h : Sub dm tenv U o T) (hU : isFn U = true) :
+    T = U ∧ o = 0 := by
+  induction h with
+  | root => exact ⟨rfl, rfl⟩
+  | elem _ _ _ ih => rw [← ih.1] at hU; cases hU
+  | mem _ _ ih => rw [← ih.1] at hU; cases hU
 
 omit [PtrInv] in
 /-- A part of an object of static storage duration is one. -/
 theorem StaticP.sub {U T : CType} {c : Bool} {q : Pointer} {o : Nat} (h : StaticP ctx G U c q)
     (hn : q ≠ Pointer.null) (hs : Sub ctx.dm ctx.tenv U o T) : StaticP ctx G T c ⟨q.prov, q.addr + o⟩ := by
-  rcases h with rfl | ⟨i, w, x, id, base, o0, h1, h2, h3, h4, h5, h6, h7, rfl, h9⟩
+  rcases h with (rfl | ⟨i, w, x, id, base, o0, h1, h2, h3, h4, h5, h6, h7, rfl, h9⟩) | h
   · exact absurd rfl hn
-  · exact .inr ⟨i, w, x, id, base, o0 + o, h1, h2, h3, h4, h5, h6, h7.trans hs, by simp [Nat.add_assoc], h9⟩
+  · exact .inl (.inr ⟨i, w, x, id, base, o0 + o, h1, h2, h3, h4, h5, h6, h7.trans hs, by simp [Nat.add_assoc], h9⟩)
+  · obtain ⟨rfl, rfl⟩ := hs.of_fn h.isFn
+    exact .inr h
 
 omit [PtrInv] in
 theorem Ty.goes_spec {τ : Ty} {q : Quals} {U : CType} (h : τ.goes q U = true) :
@@ -175,7 +187,7 @@ theorem sound_far (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
                 Good ctx funs Θ N m1 Γ1 env ∧ Frame ctx.dm ctx.tenv Θ N m m1) F fun f hf => ?_) ?_
               · refine ((ihs f (by omega)).rv _ _ _ _ _ _ _ _ hg hr).mono ?_
                 rintro v m1 ⟨⟨qv, rfl, hsp⟩, hg1, hf1⟩
-                exact ⟨qv, rfl, (hsp.pointee_live hg1 hG hgo).live, hsp, hg1, hf1⟩
+                exact ⟨qv, rfl, (hsp.live hg1 hG hgo).1, hsp, hg1, hf1⟩
               · rintro _ m1 ⟨qv, rfl, hn, hsp, hg1, hf1⟩
                 exact OkM.act (OkA.of_eq (asPtr_ptr qv _) ⟨hg1, hf1, hn, hsp, hgo⟩)
             · cases hc
@@ -194,7 +206,7 @@ theorem sound_far (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
             show OkM ((evalLv ctx env F lv' >>= fun p => act (memberPtr ctx p ck tag f)) m) _
             refine OkM.bind (IH F (by omega) (fun f hf => ihs f (by omega)) lv' env m Γ _ _ _ hg hr) ?_
             rintro q m1 ⟨hg1, hf1, hn, hsp, -⟩
-            obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg1 hG hgo).resolve_left hn
+            obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg1 hG hgo rfl).resolve_left hn
             have hmp := memberPtr_sub hh hs hm
             rw [← Nat.add_assoc] at hmp
             exact OkM.act (OkA.of_eq hmp ⟨hg1, hf1, by simp [Pointer.null], hsp.sub hn (Sub.mem .root hm |> fun h => by
@@ -234,7 +246,7 @@ theorem sound_far (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
                   refine OkM.bind (((ihs F1 (by omega)).rv _ _ _ _ _ _ _ _ hg1 hri).and_ok
                     fun v m2 h => guard_bound hub h) ?_
                   rintro v m2 ⟨⟨-, hg2, hf2⟩, k', x, rfl, h0, hx⟩
-                  obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg2 hG hgo).resolve_left hn
+                  obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg2 hG hgo rfl).resolve_left hn
                   obtain ⟨i, rfl⟩ := Int.eq_ofNat_of_zero_le h0
                   have hi : i < n := by omega
                   obtain ⟨s, al, hsz⟩ := (holdsG_sub_wf hh hs).elem_size
@@ -287,9 +299,10 @@ theorem sound_farLoad (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.siz
   split at hc
   · rename_i hcond
     obtain ⟨rfl, hgo⟩ := hcond
+    have hU : isFn U = false := by cases U <;> first | rfl | cases hc
     refine OkM.bind (sound_far hpos hptr hG fuel ihs _ _ _ _ _ _ _ hg hr) ?_
     rintro q m1 ⟨hg1, hf1, hn, hsp, -⟩
-    obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg1 hG hgo).resolve_left hn
+    obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg1 hG hgo hU).resolve_left hn
     split at hc <;> cases hc
     · obtain ⟨y, hy⟩ := loadVal_leaf hh hs.leaf_int rfl
       exact OkM.act (OkA.of_eq hy ⟨.mk_int _ y, hg1, hf1⟩)
@@ -317,11 +330,12 @@ theorem sound_farAssign (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
     split at hc2
     · rename_i τ' hst
       cases hc2
+      have hU : isFn U = false := by cases U <;> first | rfl | cases hst
       refine OkM.bind (sound_far hpos hptr hG fuel ihs _ _ _ _ _ _ _ hg hrl) ?_
       rintro q m1 ⟨hg1, hf1, hn, hsp, -⟩
       refine OkM.bind ((ihs fuel (Nat.le_refl _)).rv _ _ _ _ _ _ _ _ hg1 hr) ?_
       rintro u m2 ⟨hu, hg2, hf2⟩
-      obtain ⟨id, base, o, rfl, hs, hh, hk⟩ := ((hsp.pointee_live hg2 hG hgo).resolve_left hn).store hg2
+      obtain ⟨id, base, o, rfl, hs, hh, hk⟩ := ((hsp.pointee_live hg2 hG hgo hU).resolve_left hn).store hg2
       unfold storeTy at hst
       split at hst
       · split at hst <;> cases hst
@@ -334,7 +348,7 @@ theorem sound_farAssign (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
         rename_i hgs
         obtain ⟨qv, rfl, hv⟩ := hu.goes hgs
         obtain ⟨m3, has, -, hu3, hpr⟩ := assignVal_ptrLeaf hpos hG.one hh hs.scalar_ptr
-          (hv.pointee_live hg2 hG hgo).addr_lt ((hG.inv _ _ _).2 hv)
+          (hv.live hg2 hG hgo).2 ((hG.inv _ _ _).2 hv)
         obtain ⟨hg3, hf3⟩ := hk m3 hu3 hpr
         exact OkM.act (OkA.of_eq has ⟨⟨qv, rfl, hv⟩, hg3, (hf1.trans hf2).trans hf3⟩)
       · split at hst <;> cases hst
@@ -372,7 +386,7 @@ theorem sound_farAssignOp (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm
       rintro q m1 ⟨hg1, hf1, hn, hsp, -⟩
       refine OkM.bind ((ihs fuel (Nat.le_refl _)).rv _ _ _ _ _ _ _ _ hg1 hr) ?_
       rintro u m2 ⟨hu, hg2, hf2⟩
-      obtain ⟨id, base, o, rfl, hs, hh, hk⟩ := ((hsp.pointee_live hg2 hG hgo).resolve_left hn).store hg2
+      obtain ⟨id, base, o, rfl, hs, hh, hk⟩ := ((hsp.pointee_live hg2 hG hgo rfl).resolve_left hn).store hg2
       obtain ⟨old, hold⟩ := loadVal_leaf hh hs.leaf_int rfl
       refine OkM.eq_abind hold ?_
       have hop : Operand op ck u := by
@@ -415,7 +429,7 @@ theorem sound_farDecay (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.si
       cases hc
       refine OkM.bind (sound_far hpos hptr hG fuel ihs _ _ _ _ _ _ _ hg hr) ?_
       rintro q m1 ⟨hg1, hf1, hn, hsp, -⟩
-      obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg1 hG hcond.2).resolve_left hn
+      obtain ⟨id, base, o, -, rfl, hs, hh⟩ := (hsp.pointee_live hg1 hG hcond.2 rfl).resolve_left hn
       obtain ⟨s, al, hsz⟩ := (holdsG_sub_wf hh hs).elem_size
       exact OkM.pure ⟨⟨_, rfl, by simpa using hsp.sub hn (Sub.elem .root hsz hcond.1)⟩, hg1, hf1⟩
     · cases hc
@@ -494,7 +508,7 @@ theorem sound_ptrAssign (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.s
         rw [hro] at hh
         have hsT := Place.isPtr_sub hsub hs (holdsG_sub_wf hh hs0)
         obtain ⟨m3, has, hh3, hu, hpr⟩ := assignVal_ptrLeaf hpos hG.one hh (hs0.trans hsT).scalar_ptr
-          (hv.pointee_live hg2 hG hgo).addr_lt ((hG.inv _ _ _).2 hv)
+          (hv.live hg2 hG hgo).2 ((hG.inv _ _ _).2 hv)
         rw [← Nat.add_assoc] at has
         obtain ⟨hv3, hfr⟩ := hm m3 pl.off o _ (hsT.scalar_ptr.leaf (holdsG_sub_wf hh hs0)) hoff hu hpr
           (by rw [hro]; exact hh3)
@@ -525,7 +539,7 @@ theorem sound_statCmp (hG : GlobOK ctx G) {fuel : Nat} (ih : SoundAll ctx funs G
       refine OkM.eq_abind (asPtr_ptr p _) ?_
       refine OkM.bind (ih.rv _ _ _ _ _ _ _ _ hg1 hr2) ?_
       rintro _ m2 ⟨⟨q, rfl, hq⟩, hg2, hf2⟩
-      refine (ptrCmp_live hcond.1 (hp.pointee_live hg2 hG hcond.2).live (hq.pointee_live hg2 hG hcond.2).live).mono ?_
+      refine (ptrCmp_live hcond.1 (hp.live hg2 hG hcond.2).1 (hq.live hg2 hG hcond.2).1).mono ?_
       rintro v m' ⟨⟨b, rfl⟩, rfl⟩
       exact ⟨.mk_int _ _, hg2, hf1.trans hf2⟩
     · cases hc
@@ -568,7 +582,7 @@ theorem ArgOK.plain {env : Env} {m : Mem} {Γ : Scope} {roots : Roots} {st : Lis
       rw [e]
       refine ⟨qv, rfl, ?_⟩
       simp only [hc.2, Bool.false_eq_true, ↓reduceIte]
-      refine ⟨fun _ => (((hG.inv _ _ _).1 hi).pointee hg hG hgo).imp_right .inl, fun b e => by cases e⟩
+      refine ⟨fun _ => (((hG.inv _ _ _).1 hi).pointee hg hG hgo hc.2).imp_right .inl, fun b e => by cases e⟩
     · rw [e]; exact h
   · unfold plainTy at h
     split at h
