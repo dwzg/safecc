@@ -975,14 +975,14 @@ theorem quietOf_iter {dm : DataModel} {tenv : TypeEnv} {G : Scope} {dev : Nat �
     dsimp only
     split
     · rename_i hl
-      refine ⟨List.Sublist.refl _, outsOf dm tenv fs G.lock dev (fun _ => false) (fun _ => []) main, fun fd hfd => ?_⟩
+      refine ⟨List.Sublist.refl _, statIn (outsOf dm tenv fs G.lock dev (fun _ => false) (fun _ => []) main), fun fd hfd => ?_⟩
       have h := List.length_filter_eq_length_iff.1 hl fd hfd
       split at h
       · assumption
       · cases h
     · obtain ⟨h1, h2⟩ := quietOf_iter k (fs.filter fun fd =>
         match chkFun dm tenv fs G.lock dev
-          { outs := outsOf dm tenv fs G.lock dev (fun _ => false) (fun _ => []) main, calls := false } main fd with
+          { outs := statIn (outsOf dm tenv fs G.lock dev (fun _ => false) (fun _ => []) main), calls := false } main fd with
         | .ok () => true
         | .error _ => false)
       exact ⟨h1.trans List.filter_sublist, h2⟩
