@@ -1033,10 +1033,16 @@ as a test, and no code was taken from gcc or its libraries.
   Stage 30 (pointers of static storage duration) is from C17 §6.2.4p3
   (static storage duration), §6.6p9 (address constants), §6.7.9p10 and
   p11 (initialisation), §6.3.2.3p2 and p3, §6.4.5p6, §6.5.2.1p2 and
-  §6.5.2.3p3 (subobjects). The rule (`globVar`, `ptrInit`, `globPtrOk`,
-  `subAt`) and its proof (`subAt_sub`, `Var.unptr`, `PtrsAt`,
-  `Vars.lookup_inj`, `Vars.unptr_up`, `startup_good`) are this project's
+  §6.5.2.3p3 (subobjects). The rule (`globVar`, `globPtrOk`,
+  `subAt`) and its proof (`subAt_sub`, `startup_good`) are this project's
   own; no paper and no other compiler or verifier was consulted.
+  Stage 38 (stored pointers) is from C17 §6.2.4p2 and p3 (lifetimes), §6.2.5p20 and
+  §6.7.2.1p3 (pointers as elements and members), §6.2.6.1 (their bytes), §6.5.3.2p4,
+  §6.5.16.1p1, §6.5.16p3, §6.7.3p6 and §6.7.9p10 and p11. The invariant (`PtrInv`,
+  `StaticP`), the cells (`cellTy`, `CellP.cell`), the lvalues that start from a stored
+  pointer (`chkFar`, `sound_far`, `Pointee.store`) and the search for the static parameters
+  (`statsOf`) are this project's own; no paper and no other compiler or verifier was
+  consulted.
   Stages 33 and 34 (the elaborator's object for an address, and arrays passed
   from an element on) are from C17 §6.5.16p3, §6.5.16.2p3 and §6.5.2.4p2 (one
   evaluation of the left operand), §6.5p2 and §6.5p3 (sequencing), §6.5.3.2p3,

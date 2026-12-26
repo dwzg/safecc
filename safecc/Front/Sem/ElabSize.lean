@@ -572,8 +572,7 @@ theorem derefEV_sz {E : TypeEnv} {p : EV} {q : Quals} {t : CType} {z : Nat × Na
   have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [sizeAlign] at hz
   unfold derefEV
   simp only [hp, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg]
-  split <;> rfl
+    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and]
 
 theorem offAddr_inRange : ∀ (e : Ast.Expr) {o : Nat}, offAddr dm σ e = some o →
     dm.inRange (szKind dm) (o : Int)

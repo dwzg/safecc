@@ -21,7 +21,8 @@
 # itself where it is, with status 134. Those of gen_safe_zero.py read objects that are
 # not assigned on every path, which the profile sets to 0 and names: nothing else may be on
 # the standard error. The program for the host initializes them with 0, and the surface
-# semantics may find that an unassigned object is read. Those of gen_floats.py
+# semantics may find that an unassigned object is read. Those of gen_safe_stored.py store
+# pointers to objects of static storage duration in lists, trees and tables. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host. Those of gen_decls.py have the
@@ -80,7 +81,7 @@ notes() {
 }
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths bytes floats rounding decls assign promote; do
+for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_stored paths bytes floats rounding decls assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
     ints|paths|bytes|rounding|decls|assign|promote) modes=(""); run64=("") run32=("") ;;
@@ -90,6 +91,7 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero paths byte
     safe_traps) modes=(--bounded) run64=(--safe) run32=() ;;
     safe_moves) modes=(--bounded) run64=(--safe) run32=(--safe) ;;
     safe_zero) modes=(--bounded) run64=(--safe) run32=() ;;
+    safe_stored) modes=(--bounded) run64=(--safe) run32=() ;;
   esac
   # gcc does not report an overflow in a value that a conversion then cuts off,
   # so clang is asked for these where it is there

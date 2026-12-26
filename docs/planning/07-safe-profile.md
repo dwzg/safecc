@@ -14,7 +14,7 @@ stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
-Stage 38, pointers in objects, is a design, and stage 39 finds the constant numbers of elements that
+Stage 38 is pointers that are stored in objects, of which the first part is done, and stage 39 finds the constant numbers of elements that
 calls pass, and sets objects to zero that the check cannot show to be assigned.
 The check, its
 theorem against the checked semantics of C, the corollary for the
@@ -1017,14 +1017,14 @@ pointer the caller holds or a null pointer, `if (find(k) != NULL)`,
 (§6.2.4p3), so it is not indeterminate (§6.2.4p2).
 
 - **The check.** An argument for a pointer parameter that is a call
-  (`isCall`), maybe converted to the parameter's type, returns a pointer
+  (since stage 38, `Scope.stored`), maybe converted to the parameter's type, returns a pointer
   to the type the parameter points to (`ptrRet`), and the conversion
   takes no `const` away (§6.5.16.1p1); the parameter is not declared
   with `__counted_by`, since the function returns no count; and every
   object of static storage duration is assigned after the call
   (`Scope.globsOk`), as where a pointer of the caller is assigned what a
   call returns. An operand of `==` or `!=` with a pointer the function
-  holds or a null pointer may be such a call (`isPtrCall`, `retCmp`) as
+  holds or a null pointer may be such a call (`retCmp`; since stage 38, `Scope.stored`) as
   well as an address (stage 24).
 - **The proof.** The pointer is null or points to an object of static
   storage duration at some position of the check's scope (`StaticP`), so
@@ -1190,6 +1190,9 @@ duration of pointer type (§6.2.4p3). Its lifetime is the whole execution,
 so what it holds must be valid in every function, and start-up, not a
 statement, gives it its value (§6.7.9p10, p11; §5.1.2p1).
 
+Stage 38 replaced the rules and the proof of this stage by more general ones: such a pointer is a cell now, which the
+program may assign, and which may be `const`. What follows is how it was.
+
 - **The check.** An object of static storage duration of the type
   pointer to an integer type or to an aggregate of the profile, not
   itself `const` (`globVar`). Its initialiser is none, a null pointer
@@ -1223,7 +1226,7 @@ statement, gives it its value (§6.7.9p10, p11; §5.1.2p1).
 A pointer of static storage duration that the program assigns needs a
 frame (`Frame`) that lets a call change it while it keeps pointing to an
 object of static storage duration; `const` pointers need a read-only
-room for a pointer. Both are not in the profile yet; nor are arrays of
+room for a pointer. Both came with stage 38, as did arrays of
 pointers.
 
 ## Floating types (stage 31)
@@ -1837,7 +1840,7 @@ the address (`chkAfter`).
 Tests: `move_length.c`, `move_fill.c`, `value_member.c`, `literal_value.c` in `tests/Run/safe`,
 `trap/move_length.c`, `reject/move_reverse.c` and `reject/move_fill.c`; `gen_safe_moves.py` has the new forms.
 
-## Pointers in objects (stage 38, a design)
+## Pointers in objects (stage 38)
 
     struct node { int key; struct node *left, *right; };      static struct node *freelist;
     pid->params = params;                                     struct event **p = &s->agenda;
@@ -2067,7 +2070,7 @@ pointers to functions now, and has no bound on its memory (`--bounded`).
 
 ### The proof, and the order
 
-The part of the proof that grows is the layout (`Leaf` has a case for pointers), the invariant (`HoldsG`: what an assigned pointer
+This was the plan; what was done is below. The part of the proof that grows is the layout (`Leaf` has a case for pointers), the invariant (`HoldsG`: what an assigned pointer
 holds is `Stat`), the values of structures, loads and stores of pointers through a place without a name, start-up, and the static
 parameters in the interface of a function (`Sig`). The theorems about a program should keep their statements. An estimate from stages 31 to 37: 2500 to
 3500 lines, in three commits that are each complete:
@@ -2075,6 +2078,50 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 1. members, elements and objects of static storage duration of pointer type, in static objects (`avl` without `&m`);
 2. automatic structures with pointers, pointers to pointers, static parameters (`avl`, `bank`, `2/19_pid_motor`);
 3. pointers to functions in constant tables (`vending`).
+
+### What is done: stored pointers
+
+The first part, and with it the static parameters and the structures of automatic storage duration with
+pointers of the second. Left are pointers to pointers (`&m`) and pointers to functions in tables.
+
+**The invariant** is `PtrInv.ok U c q`, for each pointer `q` to `U` that an assigned part of an object holds (`HoldsG`) or
+a structure value has (`AggVal`). The class leaves open what it says; the proof of the profile takes `StaticP`,
+"null, or a part of an object of static storage duration, of the type `U`, not `const` unless `c`".
+It says nothing of the memory, so nothing the program does ends it. (For strings, the same place can
+say more of a `const char *`: that a null character follows.) Any object of pointer
+type has the size of `unsigned long`, so a pointer in an aggregate counts as an integer object of that type wherever only the
+bytes matter: which parts are assigned (`Leaf`, `Var.done`), and that a store changes no other part.
+
+**Cells.** No flag says that a pointer of the function is static. Instead such an object is taken for an *array of one
+pointer* (`cellTy`): the same bytes, size and alignment, and `HoldsG` then says of it what it says of a pointer in a
+structure. So objects of static storage duration of pointer type, objects of the function and static parameters need no
+rules of their own: they are read (`ptrLoad`) and assigned (`ptrAssign`) as elements are, also inside an expression
+(`for (; n; n = n->next)`), and where two paths meet, what is known is met as for any array. The ghost typing gives the
+object its type when it comes into scope (`Var.move`, `CellP.cell`), as for the pointers that move.
+
+**Which objects are cells** is found from the form of the program (`cellsIn`, `statsOf`), and nothing depends on it but
+what is accepted: one that is assigned static pointers only, and whose value is stored, returned or passed for a static
+parameter, or that an expression assigns. The others stay as they were, so they may point to automatic objects.
+A parameter is static if every call gives it a static pointer; the check asks it of each call, for an argument of the type
+of a cell (`argTy`, `StArgs` in the proof). A function whose address is taken has none.
+
+**Objects without a name.** `n->left->key` starts from a stored pointer. The lvalue has a judgement of its own
+(`chkFar`, `sound_far`): it gives a type and whether the object is `const`, and what it designates is a static
+pointer to that type (`FarPost`), since a part of an object of static storage duration is one (`StaticP.sub`). A read then
+needs only that all of these objects are assigned (`Scope.globsLive`), and a store leaves every object one of its
+type (`Pointee.store`), so the scope stays as it is. Bit-fields and floating members keep the address in the elaborator's object
+(`Adr.far`).
+
+**The check for null.** The elaborator writes `*(1 / (p != 0), p)` for every pointer that is read from an object, not
+only for one with a name (`Elab.heldPtr`). The proof that this ends the program only where `*p` is undefined
+(`Rel.checkPtr`) takes any `p` whose evaluation changes nothing, and that of the check uses that a second evaluation gives
+the same (`evalRv_mono`).
+
+**Start-up** has one case less: a pointer of static storage duration is an aggregate too, and its initialisers, the addresses
+among them, are stored as they come (`initOk`, `globPtrOk`), in structures and tables as well.
+
+**Not accepted** although the invariant would allow it: `f(x)->m` and `(p = q)->m`, where the pointer is no object and
+its evaluation cannot be repeated for the check. The program has to name the pointer.
 
 ## Counts for pointer parameters (stage 39)
 

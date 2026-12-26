@@ -1331,17 +1331,22 @@ be undefined as well (§6.5.3.2p4). The safe profile
 def nullGuard (pt : CType) (p : Expr) : Expr :=
   .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne p (.nullPtr pt))) p
 
+/-- Whether `p` is the value of an object of pointer type, maybe converted, whose lvalue may be
+evaluated twice (`guardFree`). -/
+def heldPtr : Expr → Bool
+  | .load (.pointer _ _) lv => guardFree lv
+  | .cast _ (.pointer _ _) p => heldPtr p
+  | _ => false
+
 /-- `*p` for a pointer value `p` (§6.5.3.2p4); for the safe profile, with
-`p` checked (`nullGuard`) where it is the value of an object. -/
+`p` checked (`nullGuard`) where it is the value of an object (`heldPtr`). -/
 def derefEV (p : EV) : E EV := do
   match p.t with
   | .pointer q t =>
     if isFunc t then return { e := p.e, t := t, fn := true }
     if t == .void then err "a pointer to void is dereferenced"
     let g := (← get).guard
-    let e := match p.e with
-      | .load (.pointer _ _) (.var _) => if g then nullGuard p.t p.e else p.e
-      | e => e
+    let e := if g && heldPtr p.e then nullGuard p.t p.e else p.e
     return { e := .deref e, t := t, lv := true, const := q.const, volatile := q.volatile }
   | t => err s!"the operand of * has type {t}, not a pointer type"
 

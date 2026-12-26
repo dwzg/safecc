@@ -347,13 +347,12 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
         unfold derefEV at he
         simp only [t1, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
-          MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
+          MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and] at he
         cases he
         have hl : QL dm ctx env (.deref v1.e) (fun m => qrun dm σ m (.unary "*" e)) :=
           (QL.deref ev1.numP).mono fun m _ w m' fp hw' =>
             ⟨fp, by simpa [qrun, qval, qrun_qconvN, qmap_pure, hpe, hnd] using hw'⟩
-        refine ⟨k1, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
-        split <;> exact hl
+        exact ⟨k1, rfl, rfl, rfl, rfl, rfl, rfl, hl⟩
       · cases ht
     · -- `!e`
       simp only [show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide,
