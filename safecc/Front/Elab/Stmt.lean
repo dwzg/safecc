@@ -313,6 +313,7 @@ def elabDeclarators (file : Bool) (info : SpecInfo) (ds : List Ast.InitDeclarato
         let g ← newStat x
         let _ ← declareObj x g di.ty none true
         bindId x (.var g di.ty true)
+        if info.threadLocal then noteThread g
         -- §6.7.4p3: not in an inline definition with external linkage
         if !di.ty.const then
           let bad := s!"defines the object '{x}' with static storage duration"

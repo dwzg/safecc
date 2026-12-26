@@ -77,14 +77,18 @@ theorem qty_lit_call {specs : List Ast.Spec} {d : Ast.Declarator} {items : List 
   qty_lit_congr (σ := σ) (σ' := { σ with call := cl, sigs := sg, fst := fst }) (fun _ => rfl) rfl rfl rfl
     (fun e => nullConst_call σ cl sg fst e) (fun e => voidNull_call σ cl sg fst e) ih
 
+theorem genOk_call : genOk { σ with call := cl, sigs := sg, fst := fst } = genOk σ := rfl
+theorem genIx_call : genIx { σ with call := cl, sigs := sg, fst := fst } = genIx σ := rfl
+
 set_option maxHeartbeats 1000000 in
 theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst := fst } e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as => qtyTrail dm { σ with call := cl, sigs := sg, fst := fst } as = qtyTrail dm σ as)
-    (motive_3 := fun items => qtyTab dm { σ with call := cl, sigs := sg, fst := fst } items = qtyTab dm σ items)
-    (motive_4 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst } e = bfL dm σ e)
-    (motive_5 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst } e = volIn dm σ e)
-    (motive_6 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun as => qtyGen dm { σ with call := cl, sigs := sg, fst := fst } as = qtyGen dm σ as)
+    (motive_3 := fun as => qtyTrail dm { σ with call := cl, sigs := sg, fst := fst } as = qtyTrail dm σ as)
+    (motive_4 := fun items => qtyTab dm { σ with call := cl, sigs := sg, fst := fst } items = qtyTab dm σ items)
+    (motive_5 := fun e => bfL dm { σ with call := cl, sigs := sg, fst := fst } e = bfL dm σ e)
+    (motive_6 := fun e => volIn dm { σ with call := cl, sigs := sg, fst := fst } e = volIn dm σ e)
+    (motive_7 := fun as ts => qtyArgs dm { σ with call := cl, sigs := sg, fst := fst } as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_call, placePtr_call]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
@@ -94,8 +98,11 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
+    -- a generic selection
+    | (simp only [qty, genOk_call, genIx_call, *]; done)
     -- a compound literal
     | (apply qty_lit_call; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_call, constFree_call, nullConst_call, callCl_call,
         voidNull_call, bfOf_call, bfAsg_call, bfAsgA_call, scratchPtr_call, placePtr_call, stashPtr_call, member_call, rvMem_call, rvCl_call, fnDes_call,
@@ -108,6 +115,7 @@ theorem qty_call (e : Ast.Expr) : qty dm { σ with call := cl, sigs := sg, fst :
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qty, qty]; done)
     | (rw [volIn, volIn]; done)
+    | (rw [qtyGen, qtyGen]; done)
     | (rw [qtyTab, qtyTab]; done)
     | (rw [qtyArgs, qtyArgs]; done)
     | (simp only [qtyArgs]; simp_all [nullConst_call, voidNull_call, aggFree_call]; done)

@@ -34,3 +34,4 @@ f85b581	planning	the parser did not know the enumeration constants of a paramete
 0af174c	planning	a type declared in the condition of a loop or an if stayed in scope behind the statement
 0af174c	planning	types declared in a parameter list were not in scope in the body of the function
 0af174c	planning	a parameter was not in scope in the later parameters of its list
+6d1ac7f	planning	the address of a _Thread_local object was accepted in an initializer that has to be constant

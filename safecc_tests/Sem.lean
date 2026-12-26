@@ -5880,6 +5880,33 @@ def declOut : List (String × Int) := [
   ("int f(enum { A = 7 } e) { return A; } enum { A = 3 }; int main(void) { return f(0) * 10 + A; }", 73)]
 #guard declOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
 
+/-! ### Generic selections (§6.5.1.1) -/
+
+-- the type of the controlling expression after its conversion, the association with
+-- `default`, functions, lvalues, and what is not evaluated
+def genIn : List (String × Int) := [
+  ("int main(void) { char c = 1; const int k = 2; return _Generic(c, char: 1, int: 2) + _Generic(+c, char: 10, int: 20) + _Generic(k, long: 100, default: 0, int: 40); }", 61),
+  ("int main(void) { int a[2] = {1, 2}; const char *s = \"x\"; return _Generic(a, int *: 1, default: 9) + _Generic(s, char *: 9, const char *: 2) + _Generic(&a[0], const int *: 9, int *: 4); }", 7),
+  ("int f(int x) { return x + 1; } long g(long x) { return x + 2; } int main(void) { long l = 5; return _Generic(l, int: f, long: g)(l) + _Generic(1, int: f, long: g)(1); }", 9),
+  ("int main(void) { int i = 1; long l = 2; _Generic(i, int: i, long: l) = 7; _Generic(l, int: i, long: l)++; return i * 10 + l; }", 73),
+  ("int main(void) { int i = 1; return _Generic(i++, int: i, default: i--) * 10 + i; }", 11),
+  ("struct s { int a; }; int main(void) { struct s v = {3}; int n = 4; return _Generic(v, int: 1, struct s: v).a + _Generic(n, struct s: 1, default: n); }", 7),
+  ("int main(void) { int i = 3; return sizeof _Generic(i, int: i, default: 0) + _Generic(_Generic(i, int: 1L), long: i); }", 7)]
+#guard genIn.all fun p => (lunitOf p.1).isSome && coreRun p.1 == some p.2
+-- outside: a bit-field, `(void *)0`, type names with other declarators than pointers
+def genOut : List (String × Int) := [
+  ("struct s { int f : 3; } v; int main(void) { return _Generic(v.f, int: 1, default: 2); }", 1),
+  ("struct s { int f : 3; } v = {2}; int main(void) { return _Generic(1, int: v.f, default: 5); }", 2),
+  ("int main(void) { int *p = _Generic(1, int: (void *)0, default: 0L); return p == 0; }", 1),
+  ("int f(void) { return 1; } int main(void) { return _Generic(f, int (*)(void): 3, default: 4); }", 3)]
+#guard genOut.all fun p => lunitOf p.1 == none && coreRun p.1 == some p.2
+-- constraint violations (§6.5.1.1p2): no association fits, two compatible types, two
+-- with `default`, an incomplete type
+#guard bothReject "int main(void) { return _Generic(1L, int: 1, char: 2); }"
+#guard coreRun "int main(void) { return _Generic(1, int: 1, signed: 2); }" == none
+#guard coreRun "int main(void) { return _Generic(1, default: 1, default: 2); }" == none
+#guard coreRun "struct t; int main(void) { return _Generic(1, struct t: 1, default: 2); }" == none
+
 /-! ### Alignment specifiers of objects with static storage duration (§6.7.5) -/
 
 /-- The objects of a unit that `lunit` reads, with the alignment that their
@@ -5913,11 +5940,22 @@ def alignIn : List (String × Int) := [
 -- 3 bytes, at a multiple of 16
 #guard (allocObjs dm [{ name := "a", ty := .array (.int .char) 3, init := none, σ := { ids := fun _ => none }, align := 16 }]
   ((Mem.empty 64).alloc .object 1 1 false []).get!.1).map (fun m => (m.allocs.getLast?.map fun a => (a.base % 16, a.size))) == some (some (0, 3))
--- outside: another declaration of the object, automatic objects, a specifier
--- before `static` in a block, a type defined in the declaration at file scope
+-- several declarations of the object (§6.7.5p7): the same alignment or none,
+-- and one on each that is a definition
+#guard alignsOf "_Alignas(8) char a; extern char a; extern _Alignas(8) char a; int main(void) { return a; }" == some [("a", 8)]
+#guard alignsOf "extern char b[]; extern _Alignas(8) char b[]; _Alignas(8) char b[3] = {2}; int main(void) { return b[0]; }" == some [("b", 8)]
+#guard alignsOf "_Alignas(8) char c; _Alignas(8) char c = 1; int main(void) { return c; }" == some [("c", 8)]
+#guard coreRun "extern _Alignas(8) char a; _Alignas(8) char a = 2; int main(void) { return a; }" == some 2
+#guard [
+  "char a; _Alignas(8) char a; int main(void) { return a; }",
+  "_Alignas(8) char a; char a = 1; int main(void) { return a; }",
+  "extern _Alignas(8) char a; char a; int main(void) { return a; }",
+  "char a = 1; extern _Alignas(8) char a; int main(void) { return a; }",
+  "_Alignas(8) char a; extern _Alignas(4) char a; int main(void) { return a; }",
+  "_Alignas(8) char a; _Alignas(0) char a; int main(void) { return a; }"].all fun p => lunitOf p == none
+-- outside: automatic objects, a specifier before `static` in a block, a type
+-- defined in the declaration at file scope
 def alignOut : List (String × Int) := [
-  ("_Alignas(8) char a; extern char a; int main(void) { return a; }", 0),
-  ("extern _Alignas(8) char a; _Alignas(8) char a = 2; int main(void) { return a; }", 2),
   ("int main(void) { _Alignas(8) char a = 3; return a; }", 3),
   ("int main(void) { _Alignas(8) static char a = 3; return a; }", 3),
   ("_Alignas(8) struct s { char c; } a = {4}; int main(void) { return a.c; }", 4),
@@ -6095,6 +6133,17 @@ def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF sr
 /-- Whether a source text is not of the fragment, but its program exits with
 `v`. -/
 def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
+
+-- `_Thread_local` (`Ast.threadUnit`): as an object of static storage duration
+#guard inRun "_Thread_local int x = 3; extern _Thread_local int x; int main(void) { static _Thread_local int n = 4; int *p = &x; ++*p; return x * 10 + n++; }" 44
+#guard inRun "static _Thread_local struct { int a, b[2]; } t = { 1, { 2, 3 } }; static unsigned long n = sizeof t.b; int main(void) { return t.b[1] * 10 + (n == 8); }" 31
+-- the unit stays as it is where a constraint may not hold (§6.7.1p3, §6.7.9p4)
+#guard lunitOf "_Thread_local int t; int *p = &t; int main(void) { return 0; }" == none
+#guard lunitOf "_Thread_local int t; extern int t; int main(void) { return 0; }" == none
+#guard lunitOf "typedef int F(void); _Thread_local F f; int main(void) { return 0; }" == none
+-- declarations with `extern` in inner blocks (`Ast.linkScope`)
+#guard inRun "int main(void) { int r = 0; { extern int later; r += ++later; } if (r) { extern int later; r += later; } return r; } int later = 5;" 12
+#guard lunitOf "int main(void) { { extern int later; later++; } return later; } int later;" == none
 
 -- the array of the function's name, with the null character
 #guard inRun "int name(void) { return (int)sizeof __func__ * 10 + (__func__[0] == 'n' && __func__[3] == 'e' && !__func__[4]); } int main(void) { return name(); }" 51

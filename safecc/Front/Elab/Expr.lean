@@ -124,6 +124,66 @@ def checkedParams (p : E (List (Option String × QType))) : E (List (Option Stri
   checkParams r
   return r
 
+/-- The types that the generic associations of a list name (§6.5.1.1), `none` for
+`default`, `ts` being those before them, and `ty` what a type name names:
+complete object types, no two compatible, and one `default` at most
+(§6.5.1.1p2). -/
+def genTypes (ty : Ast.TypeName → E QType) : List Ast.GenericAssoc → List (Option QType) → E (List (Option QType))
+  | [], ts => return ts
+  | .mk (some tn) _ :: as, ts => do
+    let t ← ty tn
+    if isFunc t.ty || !(← isComplete t.ty) then
+      err s!"the type {t.ty} in a generic association is not a complete object type \
+        (C17 6.5.1.1p2)"
+    if ts.any fun
+        | some u => u.const == t.const && u.volatile == t.volatile && compatible u.ty t.ty
+        | none => false then
+      err s!"two generic associations with compatible types: {t.ty} (C17 6.5.1.1p2)"
+    genTypes ty as (ts ++ [some t])
+  | .mk none _ :: as, ts => do
+    if ts.any (·.isNone) then err "two default generic associations (C17 6.5.1.1p2)"
+    genTypes ty as (ts ++ [none])
+
+/-- The type that a controlling expression with the value `v` has after lvalue
+conversion, array-to-pointer and function-to-pointer conversion (§6.5.1.1p2). -/
+def genCtl (v : EV) : CType :=
+  if v.fn then .pointer {} v.t
+  else match v.lv, v.t with
+    | true, .array elem _ => .pointer { const := v.const, volatile := v.volatile } elem
+    | _, t => t
+
+/-- Which of the generic associations with the types `ts` a controlling
+expression of the type `ct` selects (§6.5.1.1p3): that of the compatible type, or
+else the default one. -/
+def genSel (ct : CType) (ts : List (Option QType)) : Option Nat :=
+  match ts.findIdx? fun
+      | some t => !t.const && !t.volatile && compatible t.ty ct
+      | none => false with
+  | some i => some i
+  | none => ts.findIdx? (·.isNone)
+
+/-- Elaborates the expressions of generic associations that are not selected, by
+`ex`, and drops what they would add to the program (§6.5.1.1p3). -/
+def genDrop (ex : Ast.Expr → E EV) : List Ast.GenericAssoc → E Unit
+  | [] => return
+  | .mk _ e :: as => do
+    let s ← get
+    let _ ← ex e
+    modify fun s1 => { s1 with objs := s.objs, refs := s.refs, blocks := s.blocks }
+    genDrop ex as
+
+/-- Elaborates the expressions of the generic associations of a list, by `ex`: the
+value is that of number `i`, and the others are dropped (`genDrop`). -/
+def genValue (ex : Ast.Expr → E EV) : List Ast.GenericAssoc → Nat → E EV
+  | [], _ => err "elaboration: no such generic association"
+  | .mk _ e :: as, 0 => do
+    let v ← ex e
+    genDrop ex as
+    return v
+  | a :: as, i + 1 => do
+    genDrop ex [a]
+    genValue ex as i
+
 /-- The parameters that `p` elaborates in a scope of their own (`checkedParams`),
 and what else their declarations declare there (`DeclInfo.scope`). -/
 def paramList (p : E (List (Option String × QType))) : E (List (Option String × QType) × Scope) := do
@@ -815,7 +875,7 @@ def elabExpr : Nat → Ast.Expr → E EV
       -- call, an assignment, `?:` or a comma)
       match v.lv, v.t with
       | false, .composite .. => valMember v f
-      | _, _ => return markSrc e (← selectMember v f)
+      | _, _ => return markSrc e v.e (← selectMember v f)
     | .postfix dec e =>
       let l ← elabExpr n e
       assignOpEV (if dec then .sub else .add) true l { e := .intConst .int 1, t := tInt }
@@ -831,49 +891,10 @@ def elabExpr : Nat → Ast.Expr → E EV
       let s0 ← get
       let cv ← elabExpr n c
       modify fun s => { s with objs := s0.objs, refs := s0.refs, blocks := s0.blocks }
-      -- §6.5.1.1p2: its type after lvalue conversion, array-to-pointer and
-      -- function-to-pointer conversion
-      let ct : CType :=
-        if cv.fn then .pointer {} cv.t
-        else match cv.lv, cv.t with
-          | true, .array elem _ => .pointer { const := cv.const, volatile := cv.volatile } elem
-          | _, t => t
-      let mut seen : List QType := []
-      let mut types : List (Option QType) := []
-      for a in assocs do
-        let .mk tn _ := a
-        match tn with
-        | some tn =>
-          let t ← elabTypeName n tn
-          if isFunc t.ty || !(← isComplete t.ty) then
-            err s!"the type {t.ty} in a generic association is not a complete object type \
-              (C17 6.5.1.1p2)"
-          if seen.any fun u => u.const == t.const && u.volatile == t.volatile &&
-              compatible u.ty t.ty then
-            err s!"two generic associations with compatible types: {t.ty} (C17 6.5.1.1p2)"
-          seen := t :: seen
-          types := types ++ [some t]
-        | none =>
-          if types.any (·.isNone) then err "two default generic associations (C17 6.5.1.1p2)"
-          types := types ++ [none]
-      -- the association of the compatible type, or else the default one
-      let fits (t : Option QType) : Bool := match t with
-        | some t => !t.const && !t.volatile && compatible t.ty ct
-        | none => false
-      let sel := match types.findIdx? fits with
-        | some i => some i
-        | none => types.findIdx? (·.isNone)
-      let mut result : Option EV := none
-      let mut i := 0
-      for a in assocs do
-        let .mk _ e := a
-        let s1 ← get
-        let v ← elabExpr n e
-        if sel == some i then result := some v
-        else modify fun s => { s with objs := s1.objs, refs := s1.refs, blocks := s1.blocks }
-        i := i + 1
-      match result with
-      | some v => return v
+      let ct := genCtl cv
+      let types ← genTypes (elabTypeName n) assocs []
+      match genSel ct types with
+      | some i => genValue (elabExpr n) assocs i
       | none =>
         err s!"no generic association for the type {ct} of the controlling expression \
           (C17 6.5.1.1p2)"

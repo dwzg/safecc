@@ -772,13 +772,15 @@ scope that declares it again (§6.2.2p2): of the composite type `C`
 (§6.2.7p3), with the initializer `init` if it has one, in the scope `σ'`
 of the declaration if so, or if the object has no initializer yet;
 defined if it was, or if the declaration is a definition, not declared
-with `extern` (§6.9.2p1, p2). Any other object is as it was. -/
-def lupd (x : String) (C : CType) (init : Option Ast.Init) (σ' : PEnv) (ext : Bool)
+with `extern` (§6.9.2p1, p2); of the strictest alignment that its
+declarations ask for, `al` being that of this one (§6.7.5p6). Any other object
+is as it was. -/
+def lupd (x : String) (C : CType) (init : Option Ast.Init) (σ' : PEnv) (ext : Bool) (al : Nat)
     (p : LObj × Bool) : LObj × Bool :=
   if p.1.name = x then
     let o := p.1
     ({ o with ty := C, init := init.or o.init,
-              σ := if init.isNone && o.init.isSome then o.σ else σ' }, p.2 || !ext)
+              σ := if init.isNone && o.init.isSome then o.σ else σ', align := max o.align al }, p.2 || !ext)
   else p
 
 /-- A declaration at file scope of the identifier `x` that an earlier
@@ -793,9 +795,10 @@ has the composite type after it (§6.2.7p4, `lcomposite`), and in its
 initializer, if any, where it is in scope (§6.2.1p7), the composite of
 the type before and the declared type. At most one declaration of an
 object has an initializer (§6.9p5); the object is of the fragment once
-complete (`lfill`, §6.9.2p2). -/
+complete (`lfill`, §6.9.2p2). Its alignment specifiers ask for `al`
+(§6.7.5p6, `lupd`). -/
 def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
-    (T0 : CType) (c0 : Qual) (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) :
+    (T0 : CType) (c0 : Qual) (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) (al : Nat := 0) :
     Option (PEnv × List (LObj × Bool)) :=
   let T := ldim dm (σ.ecsIn x) σ.tags σ.bits t init
   let C := lcomposite T0 T
@@ -803,7 +806,7 @@ def lredecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (
   if c0 == c && lcompat T0 T && ldeclOk dm σ x (if init.isSome then T else lfill C) &&
       init.all (linitSOk dm σ' T) && init.all (lstaticOk σ.tags T) &&
       !(init.isSome && os.any fun p => p.1.name == x && p.1.init.isSome) then
-    some (σ.bind x (.obj C c (ptrs x)), os.map (lupd x C init σ' ext))
+    some (σ.bind x (.obj C c (ptrs x)), os.map (lupd x C init σ' ext al))
   else none
 
 /-- A declaration of an object at file scope of the identifier `x`, with
@@ -811,14 +814,13 @@ the identifiers in scope `σ` and the objects `os` declared before it: the
 first declaration of `x` (`lnewObj`), or another declaration of the
 object `x` denotes (`lredecl`, §6.2.2p2, §6.9.2). An identifier that
 denotes a function is not declared as an object (§6.7p3). The alignment
-specifiers of the first declaration ask for `al` (§6.7.5p6); another
-declaration has none. -/
+specifiers of the declaration ask for `al` (§6.7.5p6), 0 without one. -/
 def lobjDecl (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool)) (x : String)
     (t : CType) (c : Qual) (init : Option Ast.Init) (ext : Bool) (al : Nat := 0) :
     Option (PEnv × List (LObj × Bool)) :=
   match σ.ids x with
   | none => lnewObj dm ptrs σ os x t c init ext al
-  | some (.obj T0 c0 _) => lredecl dm ptrs σ os x T0 c0 t c init ext
+  | some (.obj T0 c0 _) => lredecl dm ptrs σ os x T0 c0 t c init ext al
   | some _ => none
 
 /-- The identifiers the declarators of an external declaration declare
@@ -1009,26 +1011,43 @@ def lstatsOk (dm : DataModel) (σ : PEnv) (os : List (LObj × Bool)) (B : List L
       (σ.ids o.name).isNone) &&
     decide (B.map (·.name)).Nodup
 
+/-- Whether a list of declaration specifiers has an alignment specifier
+(§6.7.5p1). -/
+def hasAlign (specs : List Ast.Spec) : Bool := specs.any fun
+  | .alignasT _ | .alignasE _ => true
+  | _ => false
+
+/-- Whether the external declaration `e` is none of the object `x`, or is no
+definition of it (`lextOnly`, §6.9.2p1, p2), or has an alignment specifier: what
+§6.7.5p7 asks of the declarations of an object that one with an alignment
+specifier declares. -/
+def lalLater (x : String) (e : Ast.ExtDecl) : Bool :=
+  lextOnly x e || match e with
+    | .decl _ (.decl specs _) => hasAlign specs
+    | _ => false
+
 /-- A declaration with alignment specifiers of an object at file scope
 (§6.7.5), with the identifiers in scope `σ` and the objects `os` declared
-before it, before the external declarations `rest`: the only declaration of
-the object in the unit (§6.7.5p7 leaves the others none or the same
-specifiers), and a definition (§6.9.2p1, p2). Without the alignment
-specifiers it is a declaration of the fragment (`lfileDecl`), not with
-`extern`, nor of a function, a typedef name or an object declared with
-`register` (§6.7.5p2); and they ask for an alignment that is not less strict
-than that of the type (`alOk`, §6.7.5p4), once an array of unknown size is
-complete. The identifiers in scope after it and the objects (`lobjDecl`). -/
+before it, before the external declarations `rest`. A definition of the object
+(§6.9.2p1, p2) has alignment specifiers too, which ask for the same alignment
+`al`, and another declaration asks for the same or has none (§6.7.5p7): so the
+object `x` declared before, if it is, has the alignment `al`, or is not defined and
+has none; and a declaration in `rest` is as `lalLater` says. Without the
+alignment specifiers it is a declaration of the fragment (`lfileDecl`), not of a
+function, a typedef name or an object declared with `register` (§6.7.5p2); and
+they ask for an alignment that is not less strict than that of the type (`alOk`,
+§6.7.5p4), once an array of unknown size is complete. The identifiers in scope
+after it and the objects (`lobjDecl`). -/
 def lalObj (dm : DataModel) (ptrs : String → Pointer) (σ : PEnv) (os : List (LObj × Bool))
     (rest : Ast.TransUnit) : Ast.Decl → Option (PEnv × List (LObj × Bool))
   | .decl specs ds =>
     match σ.oalign dm specs with
     | some (some al, ss) =>
       match lfileDecl (lsizeT dm σ) σ.stags σ.tds (.decl ss ds) with
-      | some (x, t, c, init, false) =>
-        if (σ.ids x).isNone && alOk dm σ.tags (lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) al &&
-            rest.all (fun e => !(lextNames e).contains x) then
-          lobjDecl dm ptrs σ os x t c init false al
+      | some (x, t, c, init, ext) =>
+        if os.all (fun p => p.1.name != x || p.1.align == al || !p.2 && p.1.align == 0) &&
+            alOk dm σ.tags (lfill (ldim dm (σ.ecsIn x) σ.tags σ.bits t init)) al && rest.all (lalLater x) then
+          lobjDecl dm ptrs σ os x t c init ext al
         else none
       | _ => none
     | _ => none

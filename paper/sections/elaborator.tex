@@ -112,11 +112,14 @@ rewrite keeps the meaning is argued in prose
 (\lean{safecc/Front/NameLits.lean}), and it is part of the trusted base.
 The definitions of these rewrites are in the statement lock.
 
-\paragraph{Declarations written in another way.} Five more steps of
+\paragraph{Declarations written in another way.} Six more steps of
 \lean{unitDecls} write declarations in a way that the elaborator and the
 semantics already know (\lean{safecc/Front/Rewrite.lean} and
 \lean{NameLits.lean}):
 \begin{itemize}
+\item \lean{threadUnit} leaves out \lean{_Thread_local}, as a program of
+  safecc has one thread (§6.2.4p4), if the constraints on it hold (§6.7.1p2 to
+  p4);
 \item \lean{hoistUnit} moves a declaration with linkage from a block to file
   scope (§6.2.2p4, p5);
 \item \lean{storeUnit} leaves out \lean{register}, \lean{auto} and
