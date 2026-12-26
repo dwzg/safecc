@@ -452,8 +452,17 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        if they are the same (`compatible_eq`). Outside: a bit-field as the
        controlling expression or as the one that is taken, `(void *)0`
        and structure values as the latter (`genVal`), type names with
-       array or function declarators, and generic selections in constant
-       expressions.
+       array or function declarators.
+       In an integer constant expression (§6.6p6) of a static assertion, an
+       enumerator or the size of an array, a generic selection has the
+       value of the association that it takes (`genScope`; `SzScope.genScope`).
+       There the controlling expression is a constant or an lvalue such as
+       `sizeof` takes (`genCtlTy`), and the expressions of all associations
+       are constant. Outside: other controlling expressions there, as
+       `(T)0` for a `T` that is no integer type, `&x`, `x + 1` or a volatile
+       object; selections in `case` labels, the widths of bit-fields, the
+       sizes of member arrays and static initializers; and more than four
+       nested in each other (`genDepth`).
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer

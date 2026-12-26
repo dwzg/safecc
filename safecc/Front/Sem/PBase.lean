@@ -417,18 +417,20 @@ undefined, as a division by zero or an overflow, has no value: it is
 not a constant expression (§6.6p4). A cast may name an integer type by the
 typedef names `td` (§6.7.8p3). `sz` gives the values of other
 `sizeof` and `_Alignof` expressions (§6.6p6), and of the casts that are
-no casts of integers, as `offsetof` expands to (§7.19p3). The two operands of `&&`, `||` and
+no casts of integers, as `offsetof` expands to (§7.19p3), and `gen` those of the
+generic selections (§6.5.1.1). The two operands of `&&`, `||` and
 the three of `?:` must have values. -/
-def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option Nat) : Ast.Expr → Option (IntKind × Int)
+def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option Nat)
+    (gen : Ast.Expr → Option (IntKind × Int)) : Ast.Expr → Option (IntKind × Int)
   | .const (.int v k) | .const (.char v k) => if dm.inRange k v then some (k, v) else none
   | .ident x =>
     if reserved x then none
     else match enumOf (σ.ids x) with
       | some v => if dm.inRange .int v then some (.int, v) else none
       | none => none
-  | .paren e => iceValS td sz e
+  | .paren e => iceValS td sz gen e
   | .unary op e =>
-    match iceValS td sz e with
+    match iceValS td sz gen e with
     | some (k, x) =>
       let k' := dm.promote k
       if op = "+" then some (k', dm.convert k' x)
@@ -438,7 +440,7 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
       else none
     | none => none
   | .cast tn e =>
-    match ltyName σ.stags td tn, iceValS td sz e, fltImm dm e with
+    match ltyName σ.stags td tn, iceValS td sz gen e, fltImm dm e with
     | some (.int k), some (_, x), _ => some (k, dm.convert k x)
     -- a floating constant that is the operand of a cast (§6.3.1.4p1)
     | some (.int k), none, some c =>
@@ -447,7 +449,7 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
       | _ => none
     | _, _, _ => (sz (.cast tn e)).map fun n : Nat => (szKind dm, (n : Int))
   | .binary op a b =>
-    match iceValS td sz a, iceValS td sz b with
+    match iceValS td sz gen a, iceValS td sz gen b with
     | some (ka, x), some (kb, y) =>
       match op with
       | .land => some (.int, bit (x != 0 && y != 0))
@@ -464,13 +466,13 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
         | none, none => none
     | _, _ => none
   | .cond c a b =>
-    match iceValS td sz c, iceValS td sz a, iceValS td sz b with
+    match iceValS td sz gen c, iceValS td sz gen a, iceValS td sz gen b with
     | some (_, x), some (ka, y), some (kb, z) =>
       let k := dm.commonKind ka kb
       some (k, dm.convert k (if x != 0 then y else z))
     | _, _, _ => none
   | .sizeofE e =>
-    match iceValS td sz e with
+    match iceValS td sz gen e with
     | some (k, _) => (szVal dm [] false (.int k)).map fun n : Nat => (szKind dm, (n : Int))
     | none => (sz (.sizeofE e)).map fun n : Nat => (szKind dm, (n : Int))
   | .sizeofT tn =>
@@ -481,26 +483,27 @@ def iceValS (td : String → Option (CType × Qual)) (sz : Ast.Expr → Option N
     match ltyName (fun _ => none) (fun _ => none) tn with
     | some t => (szVal dm [] true t).map fun n : Nat => (szKind dm, (n : Int))
     | none => (sz (.alignofT tn)).map fun n : Nat => (szKind dm, (n : Int))
+  | .generic c as => gen (.generic c as)
   | _ => none
 
 /-- The integer constant expressions whose `sizeof` and `_Alignof` are of
 types without tags and typedef names (`iceValS`, §6.6p6): the null pointer
 constants (§6.3.2.3p3), `case` labels (§6.8.4.2p3) and array designators
 (§6.7.9p6) of the fragment. -/
-abbrev iceVal : Ast.Expr → Option (IntKind × Int) := iceValS dm σ (fun _ => none) fun _ => none
+abbrev iceVal : Ast.Expr → Option (IntKind × Int) := iceValS dm σ (fun _ => none) (fun _ => none) fun _ => none
 
 /-- The integer constant expressions do not depend on the objects in
 scope, only on the enumeration constants and the tags. -/
 theorem iceValS_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
     (hst : σ'.stags = σ.stags) (td : String → Option (CType × Qual))
-    (sz : Ast.Expr → Option Nat) (e : Ast.Expr) :
-    iceValS dm σ' td sz e = iceValS dm σ td sz e := by
-  induction e using iceValS.induct (dm := dm) (σ := σ) (td := td) (sz := sz) <;>
+    (sz : Ast.Expr → Option Nat) (gen : Ast.Expr → Option (IntKind × Int)) (e : Ast.Expr) :
+    iceValS dm σ' td sz gen e = iceValS dm σ td sz gen e := by
+  induction e using iceValS.induct (dm := dm) (σ := σ) (td := td) (sz := sz) (gen := gen) <;>
     rw [iceValS, iceValS] <;> simp_all
 
 theorem iceVal_congr {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
     (hst : σ'.stags = σ.stags) (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e :=
-  iceValS_congr dm σ hid hst _ _ e
+  iceValS_congr dm σ hid hst _ _ _ e
 
 /-- Specifiers that give an integer type give it whatever the tags in
 scope (§6.7.2p2): only a structure or union specifier needs them. -/
@@ -647,10 +650,10 @@ theorem ltyName_int_iff (st st' : String → Option (CompositeKind × String))
 scope, nor on the tags, only on the enumeration constants (§6.6p6): a
 cast in one is to an integer type (`ltyName_int`). -/
 theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Qual))
-    (sz : Ast.Expr → Option Nat) (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x)) :
-    ∀ (e : Ast.Expr), iceValS dm σ' td sz e = iceValS dm σ td sz e
+    (sz : Ast.Expr → Option Nat) (gen : Ast.Expr → Option (IntKind × Int)) (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x)) :
+    ∀ (e : Ast.Expr), iceValS dm σ' td sz gen e = iceValS dm σ td sz gen e
   | .cast tn e => by
-    rw [iceValS, iceValS, iceValS_congrE td sz hid e]
+    rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
     rcases h : ltyName σ.stags td tn with _ | t
     · rcases h' : ltyName σ'.stags td tn with _ | t'
       · rfl
@@ -665,19 +668,19 @@ theorem iceValS_congrE {σ' : PEnv} (td : String → Option (CType × Qual))
           rw [ltyName_int h'] at h; cases h
   | .const t => by cases t <;> simp only [iceValS]
   | .ident x => by rw [iceValS, iceValS, hid]
-  | .paren e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
-  | .unary op e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
-  | .binary op a b => by rw [iceValS, iceValS, iceValS_congrE td sz hid a, iceValS_congrE td sz hid b]
+  | .paren e => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
+  | .unary op e => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
+  | .binary op a b => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid a, iceValS_congrE td sz gen hid b]
   | .cond c a b => by
-    rw [iceValS, iceValS, iceValS_congrE td sz hid c, iceValS_congrE td sz hid a, iceValS_congrE td sz hid b]
-  | .sizeofE e => by rw [iceValS, iceValS, iceValS_congrE td sz hid e]
+    rw [iceValS, iceValS, iceValS_congrE td sz gen hid c, iceValS_congrE td sz gen hid a, iceValS_congrE td sz gen hid b]
+  | .sizeofE e => by rw [iceValS, iceValS, iceValS_congrE td sz gen hid e]
   | .sizeofT _ | .alignofT _ => by simp only [iceValS]
   | .string _ | .generic .. | .index .. | .call .. | .member .. | .postfix ..
   | .trailing .. | .compound .. | .prefix .. | .assign .. | .comma .. => by
     simp only [iceValS]
 
 theorem iceVal_congrE {σ' : PEnv} (hid : ∀ x, enumOf (σ'.ids x) = enumOf (σ.ids x))
-    (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e := iceValS_congrE dm σ _ _ hid e
+    (e : Ast.Expr) : iceVal dm σ' e = iceVal dm σ e := iceValS_congrE dm σ _ _ _ hid e
 
 /-- Whether an expression is a null pointer constant (§6.3.2.3p3): an
 integer constant expression with the value 0 (`iceVal`, §6.6p6). -/

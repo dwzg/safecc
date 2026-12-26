@@ -1323,7 +1323,7 @@ theorem volPlace_erase (r : Ast.Expr) : (volPlace σ.erase r).isSome = (volPlace
   placeAt_erase _
 
 theorem genOk_erase : genOk σ.erase = genOk σ := by
-  funext as; simp only [genOk, PEnv.erase_tds]; rfl
+  funext as; simp only [genOk, genNames, PEnv.erase_tds]; rfl
 theorem genIx_erase : genIx σ.erase = genIx σ := by
   funext ct as; simp only [genIx, PEnv.erase_tds]; rfl
 

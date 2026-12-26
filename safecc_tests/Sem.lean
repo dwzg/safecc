@@ -5163,6 +5163,13 @@ def coreRunF (src : String) : Option Int :=
     | .error _ => none
   | .error _ => none
 
+/-- Whether a source text is of the fragment, and its program exits with `v`. -/
+def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF src == some v
+
+/-- Whether a source text is not of the fragment, but its program exits with
+`v`. -/
+def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
+
 /-- The storage of an implementation that needs none for its operations. -/
 def noSt : FpStore := fun _ _ => some []
 
@@ -5918,8 +5925,27 @@ def genOut : List (String × Int) := [
 -- constraint violations (§6.5.1.1p2): no association fits, two compatible types, two
 -- with `default`, an incomplete type
 #guard bothReject "int main(void) { return _Generic(1L, int: 1, char: 2); }"
-#guard coreRun "int main(void) { return _Generic(1, int: 1, signed: 2); }" == none
-#guard coreRun "int main(void) { return _Generic(1, default: 1, default: 2); }" == none
+#guard bothReject "int main(void) { return _Generic(1, int: 1, signed: 2); }"
+#guard bothReject "int main(void) { return _Generic(1, default: 1, default: 2); }"
+#guard bothReject "typedef int t; int main(void) { return _Generic(1L, t *: 1, int *: 2, default: 0); }"
+#guard inRun "int main(void) { return _Generic(1, const int: 1, int: 2, volatile int: 3, default: 4); }" 2
+-- in integer constant expressions (`genScope`, §6.6p6): of static assertions, sizes of
+-- arrays and enumerators, at file scope and in blocks, nested, and with an lvalue
+-- or a constant as the controlling expression, of a type that a typedef name names
+#guard inRun "_Static_assert(_Generic(1, int: 1, default: 0), \"\"); typedef unsigned long size; size n; struct s { char c[3]; } v; _Static_assert(_Generic(n, unsigned long: 1, default: 0) && _Generic(sizeof v, size: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard inRun "int main(void) { double d; const char *p[2]; _Static_assert(_Generic(d, float: 0, double: 1, long double: 0), \"\"); _Static_assert(_Generic(p[0], char *: 0, const char *: 1), \"\"); _Static_assert(_Generic(p, const char **: 1, default: 0), \"\"); return 0; }" 0
+#guard inRun "long l; int a[_Generic(l, int: 2, long: 5)]; enum { A = _Generic(l, long: 'c', default: 0) + 1, B = _Generic(l, int: 1, default: _Generic(A, int: 7L, long: 8)) }; int main(void) { return (int)(sizeof a / sizeof *a) * 100 + (A == 'd') * 10 + B; }" 517
+#guard inRun "struct s { int f; unsigned char g[2]; } v; int main(void) { struct s *p = &v; enum { K = _Generic(p->g[1], unsigned char: 3, default: 0) + (int)sizeof _Generic(p->f, int: 1L, default: 0) }; return K; }" 11
+-- the value 0, and an association that is no constant (§6.6p6)
+#guard bothReject "_Static_assert(_Generic(1L, int: 1, default: 0), \"\"); int main(void) { return 0; }"
+#guard bothReject "int x; _Static_assert(_Generic(1, int: x, default: 1), \"\"); int main(void) { return 0; }"
+-- not of the fragment here: another controlling expression, an association that is not
+-- taken and no constant, and more than `genDepth` nested ones
+#guard outRun "_Static_assert(_Generic((double)1, double: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard outRun "short s; _Static_assert(_Generic(s + 1, int: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard outRun "volatile int v; _Static_assert(_Generic(v, int: 1, default: 0), \"\"); int main(void) { return 0; }" 0
+#guard outRun "int x; _Static_assert(_Generic(1, int: 1, default: x), \"\"); int main(void) { return 0; }" 0
+#guard outRun "_Static_assert(_Generic(1, int: _Generic(1, int: _Generic(1, int: _Generic(1, int: _Generic(1, int: 1))))), \"\"); int main(void) { return 0; }" 0
 #guard coreRun "struct t; int main(void) { return _Generic(1, struct t: 1, default: 2); }" == none
 
 /-! ### Alignment specifiers of objects with static storage duration (§6.7.5) -/
@@ -6141,13 +6167,6 @@ def vaOut : List (String × Int) := [
 
 /-! ### `__func__` (§6.4.2.2), `restrict` (§6.7.3p8), void expressions, tags that a
 declaration declares by naming them (§6.7.2.3p8), constants of comparisons -/
-
-/-- Whether a source text is of the fragment, and its program exits with `v`. -/
-def inRun (src : String) (v : Int) : Bool := (lunitOf src).isSome && coreRunF src == some v
-
-/-- Whether a source text is not of the fragment, but its program exits with
-`v`. -/
-def outRun (src : String) (v : Int) : Bool := lunitOf src == none && coreRunF src == some v
 
 /-- How many objects for addresses (`Ast.keepDecls`) each function of a source text
 gets. -/

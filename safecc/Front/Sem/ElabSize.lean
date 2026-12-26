@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Sem.ElabConst
+import safecc.Front.Sem.ElabGenTy
 import safecc.Front.Sem.ElabPtr
 import safecc.Front.Sem.ElabCast
 
@@ -881,13 +882,103 @@ theorem SzScope.agrees (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) :
       · cases hz
     · cases hz
 
+/-- The type that the elaborator has for the controlling expression of a generic
+selection in an integer constant expression is that of `genCtlTy`; what the
+elaborator notes for the expression is dropped (§6.5.1.1p3). -/
+theorem genCtlTy_ok (hs : Sane dm) {s s1 : Elab.St} (h : SzScope dm σ s) {gen : Ast.Expr → Option (IntKind × Int)}
+    (hg : GenAgrees dm gen s) {c : Ast.Expr} {ct : CType} {n : Nat}
+    {v : EV} (hc : genCtlTy dm σ gen c = some ct) (he : elabExpr n c s = .ok (v, s1)) :
+    genCtl v = ct ∧ ({ s1 with objs := s.objs, refs := s.refs, blocks := s.blocks } : Elab.St) = s := by
+  unfold genCtlTy at hc
+  split at hc
+  · rename_i k x hi
+    cases hc
+    obtain ⟨rfl, ht, hl, hf, -⟩ := elab_iceS hs c n h.ice h.tdef (h.agrees hs) hg hi he
+    exact ⟨by unfold genCtl; rw [ht, hl, hf]; rfl, rfl⟩
+  · split at hc
+    · rename_i hsh
+      split at hc
+      · rename_i t q hp
+        cases hc
+        obtain ⟨hR, hS⟩ := elab_shape hs c n h hsh hp he
+        have hS' : Shaped v t q := hS
+        refine ⟨?_, by rw [hR]⟩
+        unfold genCtl
+        rw [hS'.fn, hS'.lv, hS'.t, hS'.const, hS'.vol]
+        cases t <;> rfl
+      · cases hc
+    · cases hc
+
+/-- **The elaborator folds a generic selection in an integer constant expression to
+the value the surface semantics gives it** (`genScope`, §6.5.1.1p3, p4, §6.6p6), and
+leaves its state as it is. -/
+theorem SzScope.genScope (hs : Sane dm) {s : Elab.St} (h : SzScope dm σ s) : ∀ d, GenAgrees dm (genScope dm σ d) s
+  | 0 => ⟨fun _ _ _ h => by simp [Sem.genScope] at h, fun _ _ _ h => by simp [Sem.genScope] at h⟩
+  | d + 1 => by
+    have ih := h.genScope hs d
+    have hz := h.agrees hs
+    refine ⟨fun e k x hg => ?_, fun e k x hg n v s' he => ?_⟩
+    · unfold Sem.genScope at hg
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i hd
+      cases hd
+      split at hg
+      rotate_left
+      · cases hg
+      dsimp only at hg
+      split at hg
+      rotate_left
+      · cases hg
+      obtain ⟨i, -, hg⟩ := Option.bind_eq_some_iff.1 hg
+      obtain ⟨⟨tn, e⟩, -, hg⟩ := Option.bind_eq_some_iff.1 hg
+      exact iceValS_inRange hs hz.inRange ih.inRange e hg
+    · unfold Sem.genScope at hg
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i d' c as hd
+      cases hd
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i ct hct
+      dsimp only at hg
+      split at hg
+      rotate_left
+      · cases hg
+      rename_i hok
+      simp only [Bool.and_eq_true, List.all_eq_true] at hok
+      obtain ⟨⟨hot, hok⟩, hall⟩ := hok
+      obtain ⟨i, hi, hg⟩ := Option.bind_eq_some_iff.1 hg
+      obtain ⟨⟨tn, e⟩, hai, hg⟩ := Option.bind_eq_some_iff.1 hg
+      cases n with
+      | zero => rw [elabExpr] at he; exact absurd he err_ok
+      | succ n =>
+      rw [elabExpr] at he
+      obtain ⟨⟨cv, sc⟩, h1, he⟩ := bind_ok.1 he
+      obtain ⟨hgc, hsc⟩ := genCtlTy_ok hs h ih hct h1
+      dsimp only at he
+      obtain ⟨⟨ts, s3⟩, h3, he⟩ := bind_ok.1 he
+      replace h3 : genTypes (elabTypeName n) as [] s = .ok (ts, s3) := by rw [← hsc]; exact h3
+      obtain ⟨rfl, rfl⟩ := genTypes_ok h.ice.stag h.tdef (genOk_names hok) h3
+      dsimp only at he
+      rw [hgc, List.nil_append, genSel_eq hot (genOk_names hok), hi] at he
+      have H : ∀ tn e, Ast.GenericAssoc.mk tn e ∈ as → ∀ v s1, elabExpr n e s3 = .ok (v, s1) → s1 = s3 := by
+        intro tn e hm v s1 h2
+        obtain ⟨⟨k2, x2⟩, hv⟩ := Option.isSome_iff_exists.1 (hall _ hm)
+        exact (elab_iceS hs e n h.ice h.tdef hz ih hv h2).1
+      obtain ⟨rfl, h2⟩ := genValue_same H hai he
+      exact elab_iceS hs e n h.ice h.tdef hz ih hg h2
+
 /-- **`elabICE` folds an integer constant expression of the fragment to its
 value** (§6.6p6, p11), `sizeof` of the objects and types in scope among them
 (`iceT`), in any scope, and leaves the elaborator's state unchanged. -/
 theorem elabICE_iceT (hs : Sane dm) {e : Ast.Expr} {n : Nat} {what : String} {s s' : Elab.St}
     {k k' : IntKind} {x x' : Int} (h : SzScope dm σ s) (hi : iceT dm σ e = some (k, x))
     (he : elabICE n e what s = .ok ((k', x'), s')) : s' = s ∧ k' = k ∧ x' = x :=
-  elabICE_iceS hs h.ice h.tdef (h.agrees hs) hi he
+  elabICE_iceS hs h.ice h.tdef (h.agrees hs) (h.genScope hs _) hi he
 
 /-- The sizes of the array declarators of a declaration of the fragment
 (`lsizeT`) are those the elaborator gives them. -/
@@ -960,7 +1051,7 @@ theorem sizeOk_lsizeM (hs : Sane dm) {s : Elab.St} (hi : IceAgrees dm (PEnv.ofEc
   · rw [Option.none_or] at hv
     obtain ⟨⟨k, x⟩, hx, rfl⟩ := Option.map_eq_some_iff.1 hv
     obtain ⟨k', x'⟩ := p
-    obtain ⟨h1, -, h2⟩ := elabICE_iceS hs hi htd (szTypes_agrees hi.dm hst htd hte) hx he
+    obtain ⟨h1, -, h2⟩ := elabICE_iceS hs hi htd (szTypes_agrees hi.dm hst htd hte) (.none _) hx he
     exact ⟨h1, h2⟩
   · simp only [Option.some_or, Option.some.injEq] at hv
     subst hv

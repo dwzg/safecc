@@ -187,14 +187,52 @@ def szScope : Ast.Expr → Option Nat
   | .cast tn e => if ltyName σ.stags σ.tds tn = some (.int (szKind dm)) then offAddr dm σ e else none
   | _ => none
 
+/-- The type of the controlling expression `c` of a generic selection in an integer
+constant expression (§6.5.1.1p2), converted as a value is (§6.3.2.1p2, p3), where
+`c`, which is not evaluated (§6.5.1.1p3), is itself an integer constant expression,
+`gen` giving the values of the generic selections in it, or an lvalue of the form
+`szShape`. -/
+def genCtlTy (gen : Ast.Expr → Option (IntKind × Int)) (c : Ast.Expr) : Option CType :=
+  match iceValS dm σ σ.tds (szScope dm σ) gen c with
+  | some (k, _) => some (.int k)
+  | none =>
+    if szShape dm σ c then
+      match pty dm σ c with
+      | some (.lv t q) => some (Cl.lv t q).vt
+      | _ => none
+    else none
+
+/-- The type and the value of a generic selection in an integer constant expression
+(§6.6p6, §6.5.1.1p4), with the identifiers `σ` in scope: those of the expression of the
+association that it takes for the type of its controlling expression (`genIx`,
+`genCtlTy`). The expressions of all associations are integer constant expressions,
+in which generic selections nest up to a depth that the number gives. -/
+def genScope : Nat → Ast.Expr → Option (IntKind × Int)
+  | d + 1, .generic c as =>
+    let val (a : Ast.GenericAssoc) : Option (IntKind × Int) := match a with
+      | .mk _ e => iceValS dm σ σ.tds (szScope dm σ) (genScope d) e
+    match genCtlTy dm σ (genScope d) c with
+    | some ct =>
+      if objTy σ.tags ct && genOk σ as && as.all fun a => (val a).isSome then
+        (genIx σ ct as).bind fun i => as[i]?.bind val
+      else none
+    | none => none
+  | _, _ => none
+
+/-- How deep generic selections nest in the integer constant expressions of the
+fragment (`genScope`). -/
+def genDepth : Nat := 4
+
 /-- The type and the value of an integer constant expression of the
 fragment with the identifiers `σ` in scope (§6.6p6): as `iceVal`, with
-casts to the types typedef names in scope name (§6.7.8p3), and with
+casts to the types typedef names in scope name (§6.7.8p3), with
 `sizeof` of the objects and `sizeof` and `_Alignof` of the types in scope
-and `offsetof` (`szScope`): the values of enumerators (§6.7.2.2p2), the sizes of the
+and `offsetof` (`szScope`), and with generic selections (`genScope`): the values of
+enumerators (§6.7.2.2p2), the sizes of the
 arrays declarators declare (§6.7.6.2p1) and the expressions of static
 assertions (§6.7.10p1). -/
-def iceT (e : Ast.Expr) : Option (IntKind × Int) := iceValS dm σ σ.tds (szScope dm σ) e
+def iceT (e : Ast.Expr) : Option (IntKind × Int) :=
+  iceValS dm σ σ.tds (szScope dm σ) (genScope dm σ genDepth) e
 
 /-- A static assertion of the fragment (§6.7.10), with the identifiers
 `σ`: its constant expression is an integer constant expression
@@ -422,7 +460,7 @@ def szTypes (σ : PEnv) : Ast.Expr → Option Nat
 with the enumeration constants, the typedef names and the sizes of the
 types in scope (`szTypes`). -/
 def lsizeM (σ : PEnv) (e : Ast.Expr) : Option Int :=
-  (litSize e).or ((iceValS dm (PEnv.ofEcs σ.ecs) σ.tds (szTypes dm σ) e).map (·.2))
+  (litSize e).or ((iceValS dm (PEnv.ofEcs σ.ecs) σ.tds (szTypes dm σ) (fun _ => none) e).map (·.2))
 
 /-- The type of a parameter declared with the type `tc.1` and the
 qualifiers `tc.2` (§6.7.6.3p7), without its own qualifiers, which are not part
@@ -2669,9 +2707,25 @@ theorem iceT_congr {dm : DataModel} {σ τ : PEnv} (h : σ.SE τ) (ht : σ.tags 
     funext e
     cases e <;> simp only [szScope, szShape_se h, pty_congr h ht hm, ht, hs, h.tds,
       offAddr_congr h ht hs hm]
+  have hv : ∀ g, iceValS dm σ τ.tds (szScope dm τ) g = iceValS dm τ τ.tds (szScope dm τ) g := fun g =>
+    funext (iceValS_congrE dm τ _ _ _ fun y => congrFun h.ecs y)
+  have hc : genCtlTy dm σ = genCtlTy dm τ := by
+    funext g c
+    simp only [genCtlTy, szShape_se h, pty_congr h ht hm, hz, h.tds, hv]
+  have hn : genOk σ = genOk τ := by
+    funext as; simp only [genOk, genNames, ht, hs, h.tds]
+  have hx : genIx σ = genIx τ := by
+    funext ct as; simp only [genIx, hs, h.tds]
+  have hg : ∀ d, genScope dm σ d = genScope dm τ d := by
+    intro d
+    induction d with
+    | zero => funext e; simp only [genScope]
+    | succ d ih =>
+      funext e
+      cases e <;> simp only [genScope, hz, h.tds, hc, hn, hx, ht, ih, hv]
   funext e
-  simp only [iceT, hz, h.tds]
-  exact iceValS_congrE dm τ _ _ (fun y => congrFun h.ecs y) e
+  simp only [iceT, hz, h.tds, hg]
+  exact iceValS_congrE dm τ _ _ _ (fun y => congrFun h.ecs y) e
 
 theorem iceT_sim {dm : DataModel} {σ τ : PEnv} (h : σ.Sim τ) : iceT dm σ = iceT dm τ :=
   iceT_congr h.ids h.tags h.stags (member_congr h.tags h.cq h.bits h.flex)

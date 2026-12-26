@@ -629,15 +629,23 @@ def qbfUpdF (w : LvWay) (b : BitF) (ps pf : Pointer) (pp : Option Pointer) (l r 
 
 /-- The type names of the generic associations `as` (§6.5.1.1), those that have
 one, are of the fragment, and name object types of it, which are complete
-(§6.5.1.1p2, `objTy`). Two such types are compatible only if they are the same
-type (§6.2.7p1), as they have no array of unknown size, no function without a
-prototype and no enumerated type apart from `int`. -/
-def genOk (σ : PEnv) (as : List Ast.GenericAssoc) : Bool := as.all fun
+(§6.5.1.1p2, `objTy`). -/
+def genNames (σ : PEnv) (as : List Ast.GenericAssoc) : Bool := as.all fun
   | .mk (some tn) _ =>
     match ltyNameQ σ.stags σ.tds tn with
     | some (t, _) => objTy σ.tags t
     | none => false
   | .mk none _ => true
+
+/-- The generic associations `as` (§6.5.1.1) are of the fragment (`genNames`), no two
+of them specify compatible types, and one at most is the `default` one
+(§6.5.1.1p2). Two types of the fragment are compatible only if they are the same
+type (§6.2.7p1), as they have no array of unknown size, no function without a
+prototype and no enumerated type apart from `int`. -/
+def genOk (σ : PEnv) (as : List Ast.GenericAssoc) : Bool :=
+  genNames σ as && decide ((as.map fun
+    | .mk (some tn) _ => ltyNameQ σ.stags σ.tds tn
+    | .mk none _ => none).Nodup)
 
 /-- Which of the generic associations `as` a generic selection takes (§6.5.1.1p3),
 `ct` being the type of the controlling expression, converted as a value is
