@@ -17,7 +17,8 @@ NAMES = ["T", "U", "V"]
 
 class Gen:
     """The classes of a name: td (typedef name), en (enumeration constant), va
-    (object of an arithmetic type), ob (another object)."""
+    (object of an arithmetic type), pt (pointer), ob (another object). The size of
+    a pointer is not that of the host on RV32, so it is not used alone."""
 
     def __init__(self, seed):
         self.r = random.Random(f"scopes{seed}")
@@ -65,7 +66,10 @@ class Gen:
             return str(self.r.randint(1, 9))
         if c == "td":
             return self.pick(["(int)sizeof(%s)", "(int)sizeof(struct { %s m; })", "(int)sizeof(const %s)",
-                              "(int)sizeof(%s[2])", "(int)sizeof(int (*)(%s))", "(int)sizeof((%s *)0)[0]"]) % x
+                              "(int)sizeof(%s[2])", "(int)(sizeof(int (*)(%s)) / sizeof(void *))",
+                              "(int)sizeof((%s *)0)[0]"]) % x
+        if c == "pt":
+            return self.pick(["(int)(sizeof %s / sizeof(void *))", "(int)(sizeof(%s) / sizeof(void *))"]) % x
         if c == "ob" or c == "va" and self.constant:
             return self.pick(["(int)sizeof %s", "(int)sizeof(%s)"]) % x
         return self.pick(["%s", "(%s)", "(int)sizeof(char[%s + 1])" if c == "en" else "%s * 1",
@@ -93,7 +97,7 @@ class Gen:
         a = self.r.random()
         if a < .05:
             # a function prototype has a scope of its own
-            return "(int)sizeof(int (*)(int, %s *))" % (self.inside(self.enum) or "int")
+            return "(int)(sizeof(int (*)(int, %s *)) / sizeof(void *))" % (self.inside(self.enum) or "int")
         if a < .25:
             e = self.enum()
             if e:
@@ -112,10 +116,10 @@ class Gen:
         if a < .35 and xs:
             x = self.pick(xs)
             if self.look(x) == "td" and self.chance(.3):
-                self.declare(x, "ob")
+                self.declare(x, "pt")
                 return f"{x} *{x}", "0"
             d = self.pick(["int %s", "int *%s", "int (*%s)"] + ["int (%s)"] * (self.look(x) != "td"))
-            self.declare(x, "ob" if "*" in d else "va")
+            self.declare(x, "pt" if "*" in d else "va")
             return d % x, "0" if "*" in d else "3"
         if a < .6 and xs:
             e = self.enum()
@@ -162,8 +166,8 @@ class Gen:
         if a < .7:
             if self.typedefs():
                 y = f"v{self.num()}"
-                return self.pick(["%s *%s;", "%s (%s);", "%s const *%s;"]) % (self.pick(self.typedefs()), y) \
-                    + f" r += sizeof {y};"
+                d = self.pick(["%s *%s;", "%s (%s);", "%s const *%s;"])
+                return d % (self.pick(self.typedefs()), y) + f" r += sizeof {'*' * ('*' in d)}{y};"
             va = [x for x in NAMES if self.look(x) in ("va", "en")]
             if va:
                 return f"r += {self.pick(va)} * r;"

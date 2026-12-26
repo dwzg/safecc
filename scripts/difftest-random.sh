@@ -27,6 +27,8 @@
 # combine an lvalue that has side effects with right operands of many forms, and
 # those of gen_promote.py compute with the values of bit-fields as they are, in
 # the types that these have in expressions.
+# Those of gen_scopes.py use three names as typedef names, objects, constants,
+# parameters and tags in nested scopes.
 # Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two
 # values or beside it, subnormal and infinite ones, NaNs. The generator computes
@@ -64,10 +66,10 @@ echo 'int main(void) { return 0; }' >"$dir/san.c"
 if ! { $cc $san "$dir/san.c" -o "$dir/san" 2>/dev/null && "$dir/san"; }; then san=""; fi
 
 ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats rounding decls assign promote; do
+for gen in ints bits safe safe_floats safe_traps safe_moves paths bytes floats rounding decls scopes assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
-    ints|paths|bytes|rounding|decls|assign|promote) modes=(""); run64=("") run32=("") ;;
+    ints|paths|bytes|rounding|decls|scopes|assign|promote) modes=(""); run64=("") run32=("") ;;
     bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;

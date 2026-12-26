@@ -30,3 +30,7 @@ bc69051	compare	#line read a number with a leading 0 as octal, and miscounted af
 fe6ad09	compare	restrict on a pointer to a function, and two parameters of a prototype with one name, were accepted
 d995b75	planning	the right operand of a compound assignment was lost if the lvalue has x++ on a floating object
 482d6fa	planning	a character constant out of the range of its type was accepted in #if
+f85b581	planning	the parser did not know the enumeration constants of a parameter list in the body, and read T * x as a declaration
+0af174c	planning	a type declared in the condition of a loop or an if stayed in scope behind the statement
+0af174c	planning	types declared in a parameter list were not in scope in the body of the function
+0af174c	planning	a parameter was not in scope in the later parameters of its list
