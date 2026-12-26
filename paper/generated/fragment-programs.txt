@@ -18,6 +18,8 @@ tests/Run/bitfields.c
 tests/Run/block_constants.c
 tests/Run/boundaries.c
 tests/Run/byte_copy.c
+tests/Run/call_pointer_member.c
+tests/Run/call_value_order.c
 tests/Run/cast_place.c
 tests/Run/compound_literal_items.c
 tests/Run/compound_literal_jumps.c
@@ -38,6 +40,8 @@ tests/Run/float_limits.c
 tests/Run/float_ops.c
 tests/Run/float_steps_call.c
 tests/Run/float_steps.c
+tests/Run/forever/count.c
+tests/Run/forever/turns.c
 tests/Run/fp_consts.c
 tests/Run/func_name.c
 tests/Run/function_compare.c
@@ -311,6 +315,7 @@ tests/Run/safe/trap/stored_null.c
 tests/Run/safe/trap/struct_index.c
 tests/Run/safe/trap/switch_div.c
 tests/Run/safe/unions.c
+tests/Run/safe/value_member.c
 tests/Run/safe/zero/array_loop_counter.c
 tests/Run/safe/zero/array_loop_partial.c
 tests/Run/safe/zero/array_partial.c
@@ -404,11 +409,14 @@ tests/Run/ub/va_arg_end.c
 tests/Run/ub/va_arg_none.c
 tests/Run/ub/va_arg_type.c
 tests/Run/unassigned_paths.c
+tests/Run/va_skipped.c
 tests/Run/varargs32.c
 tests/Run/variadic_lists.c
 tests/Run/variadic_small.c
 tests/Run/void_expr.c
+tests/Run/volatile_list.c
 tests/Run/volatile_ops.c
+tests/Run/volatile_struct.c
 tests/Run/volatile.c
 tests/Run/wide_forms.c
 tests/Run/wide_once.c

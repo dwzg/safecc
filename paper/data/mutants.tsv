@@ -10,7 +10,7 @@
 # without a mutant too) and `random` (stopped at the time limit) among the suites that caught it. The
 # script now asks for a baseline and takes a time limit for no result. Rows recorded before may have
 # the same fault in this column; no row is known to have no true catch beside it.
-#@ ea6ae0b	2026-12-26
+#@ 3293748	2026-12-27
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -136,3 +136,6 @@ parser-paren	backend	caught	safecc/Front/Complete/Direct.lean:isName_tree	68	uni
 parser-taken	backend	caught	safecc/Front/Parse.lean:parse_sound	4	missed	-	1860	0/464
 pp-variadic	backend	caught	safecc/Front/PP/Args.lean:match_sound	13	run	run: safecc: tests/Preprocess/examples.c: preprocess: debug needs more arguments than parameters (C17 6.10.3p4)	320	-
 pp-if-steps	backend	caught	safecc/Front/PP/IfTotal.lean:parseIf_total	91	missed	-	1988	0/464
+volatile-unit-small	elaborator	survived	-	2394	unit,volatile	unit: safecc_tests/Elab.lean:396	262	-
+volatile-unit-flexible	elaborator	caught	safecc/Front/Sem/ElabTag.lean:ldefine_elab	1722	volatile	volatile: volatile FAIL rv64 bit-field before a flexible array member: r = o.v; R4@0, expected R1@0	1114	-
+spec-volatile-pointer	spec	caught	safecc/Front/Sem/PBase.lean:vty_ptr	14	unit	unit: safecc_tests/Sem.lean:5720	706	-

@@ -25,8 +25,10 @@ tests/Run/block_constants.c	inside	inside	0
 tests/Run/boundaries.c	inside	inside	0	
 tests/Run/byte_copy.c	inside	inside	0	
 tests/Run/call_member.c	lunit	expr:member-base-type	27	statement: mk(1, 1).year [struct date]
+tests/Run/call_pointer_member.c	inside	inside	0	
+tests/Run/call_value_order.c	inside	inside	0	
 tests/Run/cast_place.c	inside	inside	0	
-tests/Run/compound_call.c	lunit	file:object	27	static int vp
+tests/Run/compound_call.c	lunit	file:volatile	28	static volatile struct  {..} vb
 tests/Run/compound_literal_items.c	inside	inside	0	
 tests/Run/compound_literal_jumps.c	inside	inside	0	
 tests/Run/compound_literal_lists.c	inside	inside	0	
@@ -50,6 +52,8 @@ tests/Run/float_limits.c	inside	inside	0
 tests/Run/float_ops.c	inside	inside	0	
 tests/Run/float_steps_call.c	inside	inside	0	
 tests/Run/float_steps.c	inside	inside	0	
+tests/Run/forever/count.c	inside	inside	0	
+tests/Run/forever/turns.c	inside	inside	0	
 tests/Run/fp_consts.c	inside	inside	0	
 tests/Run/func_name.c	inside	inside	0	
 tests/Run/function_compare.c	inside	inside	0	
@@ -187,7 +191,7 @@ tests/Run/reject/float_toptr.c	elab	elab	0	line 2: in function 'main': a cast fr
 tests/Run/reject/fn_array.c	elab	elab	0	line 3: a function that returns an array (C17 6.7.6.3p1) | lunit0: file:prototype line 3
 tests/Run/reject/fn_init.c	elab	elab	0	line 2: the function 'f' has an initializer (C17 6.7.9p3) | lunit0: file:prototype line 2
 tests/Run/reject/for_static.c	elab	elab	0	line 2: in function 'main': the declaration of a for statement has a storage-class specifier other than auto and register (C17 6.8.5p3) | lunit0: stmt:for-decla
-tests/Run/reject/func_param.c	parse	parse	0	line 2: syntax error at ')': '__func__' is declared, a reserved identifier (C17 6.4.2.2, 7.1.3p2)
+tests/Run/reject/func_param.c	parse	parse	0	line 2: syntax error at '__func__': '__func__' is declared, a reserved identifier (C17 6.4.2.2, 7.1.3p2)
 tests/Run/reject/generic_default2.c	elab	elab	0	line 2: in function 'main': two default generic associations (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/generic_dup.c	elab	elab	0	line 2: in function 'main': two generic associations with compatible types: int (C17 6.5.1.1p2) | lunit0: expr:generic line 2
 tests/Run/reject/generic_incomplete.c	elab	elab	0	line 2: in function 'main': the type struct s in a generic association is not a complete object type (C17 6.5.1.1p2) | lunit0: expr:generic line 2
@@ -196,6 +200,9 @@ tests/Run/reject/generic_unselected.c	elab	elab	0	line 2: in function 'main': th
 tests/Run/reject/goto_undefined.c	elab	elab	0	line 2: in function 'main': goto to the label 'nowhere', which is not defined (C17 6.8.6.1p1) | lunit0: unit:body-constraint line 0
 tests/Run/reject/if_char_range.c	parse	parse	0	a character constant is out of range of its type (C17 6.4.4.4p9)
 tests/Run/reject/if_struct.c	elab	elab	0	line 3: in function 'main': the condition of an if statement has type struct s, not a scalar type | lunit0: ctx:condition line 3
+tests/Run/reject/include_comment.c	parse	parse	0	preprocess: a header name is empty or has ', \, ", // or /* in it (undefined, C17 6.4.7p3)
+tests/Run/reject/include_form.c	parse	parse	0	preprocess: a header name is empty or has ', \, ", // or /* in it (undefined, C17 6.4.7p3)
+tests/Run/reject/include_quote.c	parse	parse	0	preprocess: a header name is empty or has ', \, ", // or /* in it (undefined, C17 6.4.7p3)
 tests/Run/reject/incomplete.c	elab	elab	0	line 3: in function 'main': the object 'v' has the incomplete type struct s (C17 6.7p7) | lunit0: decl:object-type line 3
 tests/Run/reject/incr_const.c	elab	elab	0	line 2: in function 'main': assignment to an object of const-qualified type (C17 6.5.16p2) | lunit0: expr:incdec-types line 2
 tests/Run/reject/init_designator.c	elab	elab	0	line 2: in function 'main': a designator for no subobject of the object (C17 6.7.9p6) | lunit0: init:list line 2
@@ -373,6 +380,9 @@ tests/Run/reject/thread_three.c	elab	elab	0	line 2: more than one storage-class 
 tests/Run/reject/thread_typedef.c	elab	elab	0	line 2: more than one storage-class specifier (C17 6.7.1p2) | lunit0: file:typedef line 2
 tests/Run/reject/typedef_expr.c	parse	parse	0	line 3: syntax error at 'T': a type name where an expression is expected
 tests/Run/reject/undeclared.c	elab	elab	0	line 2: in function 'main': 'x' is not declared (C17 6.5.1p2) | lunit0: expr:identifier-not-in-scope line 2
+tests/Run/reject/va_paste.c	parse	parse	0	preprocess: ## forms __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)
+tests/Run/reject/va_pragma_op.c	parse	parse	0	preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)
+tests/Run/reject/va_pragma.c	parse	parse	0	preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)
 tests/Run/reject/variadic_args.c	elab	elab	0	line 3: in function 'main': a call with the wrong number of arguments (C17 6.5.2.2p2) | lunit0: expr:call-variadic line 3
 tests/Run/reject/variadic_decl.c	elab	elab	0	line 3: 'f' is declared with the types int(int, ...) and int(int) (C17 6.7p4) | lunit0: fundef:redeclared line 3
 tests/Run/reject/void_fnptr.c	elab	elab	0	line 3: in function 'main': assignment: the pointer types void * and int() * are not compatible (C17 6.5.16.1p1) | lunit0: expr:assign-types line 3
@@ -627,7 +637,7 @@ tests/Run/safe/trap/stored_null.c	inside	inside	0
 tests/Run/safe/trap/struct_index.c	inside	inside	0	
 tests/Run/safe/trap/switch_div.c	inside	inside	0	
 tests/Run/safe/unions.c	inside	inside	0	
-tests/Run/safe/value_member.c	lunit	expr:member-base-type	10	return: (.unnamed.1 = …(…)).a [struct out]
+tests/Run/safe/value_member.c	inside	inside	0	
 tests/Run/safe/zero/array_loop_counter.c	inside	inside	0	
 tests/Run/safe/zero/array_loop_partial.c	inside	inside	0	
 tests/Run/safe/zero/array_partial.c	inside	inside	0	
@@ -735,6 +745,7 @@ tests/Run/ub/va_arg_end.c	inside	inside	0
 tests/Run/ub/va_arg_none.c	inside	inside	0	
 tests/Run/ub/va_arg_type.c	inside	inside	0	
 tests/Run/unassigned_paths.c	inside	inside	0	
+tests/Run/va_skipped.c	inside	inside	0	
 tests/Run/value_member_order.c	lunit	expr:member-base-type	12	statement: (*… = …(…)).i [struct s]
 tests/Run/value_member.c	lunit	expr:member-base-type	24	statement: (…->i = ….i).h [struct in]
 tests/Run/varargs.c	lunit	expr:variadic-argument	23	initializer: x, x, x [x : struct big]
@@ -744,10 +755,12 @@ tests/Run/variadic_small.c	inside	inside	0
 tests/Run/void_expr.c	inside	inside	0	
 tests/Run/volatile_bitfield_neighbour.c	lunit	file:struct-definition	5	struct r {..} 
 tests/Run/volatile_bitfield_order.c	lunit	file:struct-definition	5	struct r {..} 
+tests/Run/volatile_bitfield_unit.c	lunit	file:struct-definition	6	struct pad {..} 
 tests/Run/volatile_bitfield.c	lunit	file:struct-definition	5	struct r {..} 
+tests/Run/volatile_list.c	inside	inside	0	
 tests/Run/volatile_ops.c	inside	inside	0	
-tests/Run/volatile_pointer.c	lunit	file:object	5	int gp
-tests/Run/volatile_struct.c	lunit	ctx:return	7	x : struct r
+tests/Run/volatile_pointer.c	lunit	expr:incdec-types	15	statement: p++
+tests/Run/volatile_struct.c	inside	inside	0	
 tests/Run/volatile_wide.c	lunit	ctx:initializer	12	<lit> : double
 tests/Run/volatile.c	inside	inside	0	
 tests/Run/wide_forms.c	inside	inside	0	

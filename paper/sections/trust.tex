@@ -242,12 +242,13 @@ again. \mutantsCaught{} of \mutantsAll{} mutants were caught,
 among them integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, \lean{&&} and \lean{||} swapped, and floating
-subtraction with its operands swapped. Three survive, and the tests catch them. One leaves the types
+subtraction with its operands swapped. Four survive, and the tests catch them. One leaves the types
 that a parameter list declares out of scope in the body of the function; no parameter list in the
-fragment declares a type. The other two put faults back that the compiler had until 2026-12-26: a volatile
+fragment declares a type. Two put faults back that the compiler had until 2026-12-26: a volatile
 pointer that is loaded twice for one read, and an assignment to a volatile bit-field that loses a store to its
-neighbour. Both kinds of objects were outside the fragment at that commit, so no theorem
-says anything about them. The floating subtraction had survived the first
+neighbour. The last accesses a volatile bit-field in too few bytes. When we ran them, these objects were outside
+the fragment, so no theorem
+said anything about them. The floating subtraction had survived the first
 run (a2561af, 2026-12-21): floating types were outside the fragment then,
 the function for the subtraction was proved (\cref{sec:fp}), but no theorem
 said with which operands the elaborator calls it. A caught mutant is weaker
@@ -256,7 +257,7 @@ that would be correct. The check is not part of CI, because a run takes
 hours; it is run before publication.
 
 \paragraph{Mutants of the back end.} The same script plants
-\mutantsBackAll{} bugs in the passes, the instruction encoder, the ELF
+\mutantsBackAll{} bugs in the parser, the preprocessor, the passes, the instruction encoder, the ELF
 writer, the 64-bit and floating-point functions and the functions that
 replace others in the compiled compiler, and runs the tests on each as well.
 The proofs caught \mutantsBackCaught{}, usually within seconds, in the lemma
@@ -301,8 +302,8 @@ is luck, not a guarantee. Here the tests count, and they catch
 \mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
 constant, and only a unit test of the memory model caught an access through
 a misaligned pointer; each now has a program that shows it.
-Twenty of the bugs are in the specification of the preprocessor, five in that of the tokens and nine in
-that of typedef names and scopes. These
+Twenty-two of the bugs are in the specification of the preprocessor, five in that of the tokens, nine in
+that of typedef names and scopes and two in the list of what the parser refuses. These
 specifications are not executable, so their tests are theorems about them: the
 examples of the standard, and programs that must have no result. For a bug they
 are proved again, with the lemmas that it breaks assumed. The proofs miss the last
