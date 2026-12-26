@@ -170,7 +170,9 @@ be rejected by both \lean{lunit} and the elaborator.
 \paragraph{Looser: programs the standard forbids are accepted.} Some
 remain. Enumeration tags are not tracked: \lean{enum E} is read as
 \lean{int} even where no \lean{E} is visible, and clashes between the
-kinds of tags (§6.7.2.3) are left to the elaborator. A typedef name
+kinds of tags (§6.7.2.3) are left to the elaborator, and so is that a
+generic selection has at most one \lean{default} and no two compatible types
+(§6.5.1.1p2). A typedef name
 declared again in a block is not checked to denote the same type
 (§6.7p3). An address constant formed with \lean{?:}, which §6.6p9 does
 not list, is accepted. Since every theorem assumes that the elaborator

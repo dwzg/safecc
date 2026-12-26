@@ -415,7 +415,7 @@ theorem selectMember_bits {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : St
 gives: marked, if it is not evaluated twice (`Elab.markSrc`). -/
 theorem selectMarked_bits {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String} {b : BitF}
     {x : EV × Elab.St} (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag) (hb : bfOf dm σ k tag f = some b)
-    (h : (selectMember v f >>= fun m => pure (markSrc e v.e m)) s = .ok x) :
+    (h : (selectMember v f >>= fun m => markSrc e v.e m) s = .ok x) :
     ∃ rn tr, memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
       x = (bitEV v k tag rn (σ.cq k tag f).const b (if pureE e && effectFree v.e then none else some e), s) := by
   obtain ⟨rn, tr, hr, hsel⟩ := selectMember_bits ha hv hb
@@ -423,8 +423,10 @@ theorem selectMarked_bits {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKi
   obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
   rw [hsel] at h1
   cases h1
-  cases h
-  cases hp : pureE e && effectFree v.e <;> simp [markSrc, bitEV, hp]
+  simp only [markSrc, bind, StateT.bind, get, getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+    Except.bind, ha.guard, Bool.false_and, Bool.or_false, Except.ok.injEq] at h
+  rw [← h]
+  cases hp : pureE e && effectFree v.e <;> simp [bitEV, hp]
 
 /-- The elaborator's lvalue for the base of a bit-field of the fragment
 (`bfBase`): an object, or a member of one, which may be evaluated more

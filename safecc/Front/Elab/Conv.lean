@@ -345,9 +345,11 @@ def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
 /-- The member `m` of the structure or union that `e` gives, by the core lvalue
 `b`, which notes `e` for a bit-field, if `e` has side effects by its form or `b`
 is not to be evaluated twice (`EV.src`, `effectFree`): the bytes of the bit-field
-are accessed one after the other. -/
-def markSrc (e : Ast.Expr) (b : Expr) (m : EV) : EV :=
-  if m.bits.isSome && !(Sem.pureE e && effectFree b) then { m with src := some e } else m
+are accessed one after the other. In the safe profile `b` may check a pointer
+(`nullGuard`), so that the same operands are marked with the checks and without. -/
+def markSrc (e : Ast.Expr) (b : Expr) (m : EV) : E EV := do
+  let free := effectFree b || ((← get).guard && guardFree b)
+  return if m.bits.isSome && !(Sem.pureE e && free) then { m with src := some e } else m
 
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/

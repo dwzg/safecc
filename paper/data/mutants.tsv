@@ -6,7 +6,7 @@
 # tests: the suites that fail, or missed; first: the first failure.
 # The rows come from several runs up to the commit below: a mutant that the
 # tests caught already was not always run again with the tests added last.
-#@ 7121bbd	2026-12-25
+#@ 4f8e9d4	2026-12-26
 # mutant	kind	proofs	where	proof s	tests	first	test s	changed
 sub-swap	elaborator	caught	safecc/Front/Sem/ElabInt.lean:elab_int	22	unit,run,random,heldout,surface	unit: safecc_tests/FpHelpers.lean:40	660	-
 conv-drop	elaborator	caught	safecc/Front/Sem/ElabAssign.lean:convertTo_int	70	unit,run,random,heldout,surface	unit: safecc_tests/Link.lean:177	505	-
@@ -102,3 +102,12 @@ spec-exec-found	spec	caught	safecc/Front/PP/Direct.lean:found_sound	21	goals,run
 spec-exec-bare	spec	caught	safecc/Front/PP/Group.lean:bare_sound	4	goals	goals: safecc_tests/Files.lean:116	30	-
 spec-exec-redefine	spec	caught	safecc/Front/PP/Exec.lean:control_sound	7	goals	goals: safecc_tests/Files.lean:316	27	-
 spec-exec-space	spec	caught	safecc/Front/PP/Group.lean:spaceOk_iff	4	goals	goals: safecc_tests/Files.lean:288	32	-
+spec-exec-lone	spec	caught	safecc/Front/PP/Exec.lean:flush_sound	10	goals	goals: safecc_tests/Files.lean:377	33	-
+spec-scope-enumerator	spec	caught	safecc/Front/ScopeCheck.lean:walk_sound	19	goals	goals: safecc_tests/Scopes.lean:428	59	-
+spec-scope-initializer	spec	caught	safecc/Front/ScopeUnique.lean:Inits.unique	12	goals	goals: safecc_tests/Scopes.lean:198	81	-
+spec-scope-body	spec	caught	safecc/Front/ScopeCheck.lean:walk_sound	15	goals	goals: safecc_tests/Scopes.lean:279	99	-
+spec-scope-iteration	spec	caught	safecc/Front/ScopeUnique.lean:Scoped.unique	11	goals	goals: safecc_tests/Scopes.lean:266	98	-
+spec-scope-substatement	spec	caught	safecc/Front/ScopeUnique.lean:Parts.unique	11	goals	goals: safecc_tests/Scopes.lean:173	109	-
+spec-scope-parameter-name	spec	caught	safecc/Front/ScopeCheck.lean:param_sound	17	goals	goals: safecc_tests/Scopes.lean:247	123	-
+spec-scope-else	spec	caught	safecc/Front/ScopeCheck.lean:walk_sound	16	goals	goals: safecc_tests/Scopes.lean:262	78	-
+spec-scope-specifiers	spec	survived	-	1338	goals	goals: safecc_tests/Scopes.lean:560	61	-
