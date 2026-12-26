@@ -395,8 +395,8 @@ def check_goals(m, scratch):
             out = ["goals"], "goals: " + ":".join(errors[-1][:2]), total
             break
         done = set()
-        for file, line in lib:
-            d = declaration(tree, file, line)
+        # the declarations before any proof is taken out, which moves the lines
+        for file, line, d in [(f, n, declaration(tree, f, n)) for f, n in lib]:
             if (file, d) not in done and not unprove(tree, file, line):
                 out = ["goals"], f"goals: {file}:{line}: {d[0]} {d[1]}", total
                 break

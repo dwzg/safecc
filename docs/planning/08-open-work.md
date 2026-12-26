@@ -20,6 +20,10 @@ worked on in turn; its state is kept here.
 | 12 | **Pointers to objects of the function that may point to one of several, or are compared, in the safe profile.** | open |
 | 13 | **`const` pointers of static storage duration, and returning one, in the safe profile.** | open |
 | 14 | **Type names with function and array declarators in generic associations** (`_Generic(f, int (*)(void): 1)`, §6.5.1.1p1) in the proved fragment. The reader of declarators would do (`lfnTy`, `lptrArr`), but its proof (`ElabDeclr`) comes after that of the expressions (`ElabPEff`), which needs it: about 700 lines of proofs have to move in front. To be done with another item that needs the same. Selecting a function, `_Generic(x, float: f, default: g)(x)`, is inside. | open |
+| 15 | **The time of the elaborator for many declarations.** It grows with the square of their number: 2.1 s of CPU for 2,500 objects and functions in one file, 43 s for 10,000. The design is in docs/planning/15-tokens-and-names.md, section 3; it changes `Elab.St`, so it waits until no other work touches `Elab` and `Sem`. | designed |
+| 16 | **A theorem for sources whose `main` does not return** (a control loop): the process never fails, never terminates, and its accesses to devices are those of the source up to each turn. First version: `main` without parameters, a `while` or `for` in its body. Left for later: `main` with `argc` and `argv`, `do`, a loop in a function that `main` calls, and on RV32 programs with 64-bit integers, since the simulation of the lowering starts from a result. | in work |
+| 17 | **Devices in the surface semantics** (docs/planning/10-volatile.md, step 7). Until then no program of the fragment accesses a device. Next after item 16. | designed |
+| 18 | **The check for null at a call, in the back end.** It stands before the arguments now, and by §6.5.2.2p10 these come first. With it `t[i++]()` and a stored pointer passed for a parameter would come into the safe profile (docs/planning/07-safe-profile.md). | open |
 
 ## Item 1: the plan for functions and the program
 

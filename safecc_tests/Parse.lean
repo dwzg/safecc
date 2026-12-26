@@ -211,7 +211,6 @@ def usedBy (x : NT) : List NT :=
 #guard !ok "x;"                      -- implicit int went with C99
 -- §6.9.1: an identifier list is followed by the declarations of the
 -- parameters and the body
-#guard !ok "int f(a, b);"
 #guard ok "int f(a, b) int a; char b; { return a + b; }"
 #guard ok "int f(a) register int a; { return a; } int g() { return f(1); }"
 #guard ok "int (*f(a, b))(int) int a, b; { return 0; }"
@@ -225,6 +224,19 @@ def usedBy (x : NT) : List NT :=
 #guard !ok "int f(int a[static]);"
 #guard !ok "int f(int a[static const static 2]);"
 #guard !ok "int a[*];"
+-- §6.7.2.4p4: `_Atomic` before `(` is no qualifier
+#guard !ok "int *_Atomic (p);"
+#guard !ok "int f(int a[_Atomic (3)]);"
+#guard ok "int *_Atomic p, *_Atomic const (q);"
+-- §6.7.6p6: as many parentheses around the identifier as there are
+#guard ok "int (((f)))(int T) { return T; }"
+#guard ok "typedef int T; int ((((f))))(int T) { return T; } T x;"
+#guard ok "int (((f)))(a, b) int a, b; { return a + b; }"
+-- the body has the parameters of `f`, and not those of the member `g`
+#guard ok "typedef int T; int (*f(int a))[sizeof(struct { int g(int T); })] { T b = a; return 0; }"
+-- an identifier list without a definition has a derivation; the elaborator rejects it (§6.7.6.3p3)
+#guard ok "int f(a), g(a, b), x;"
+#guard ok "int f(a) int a; { return a; } int g(b) { return 0; } int h(c);"
 #guard !ok "_Atomic(int) x;"
 #guard !ok "int x = sizeof(static int);"
 #guard !ok "struct s { static int x; };"

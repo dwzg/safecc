@@ -455,16 +455,21 @@ theorem derives_list {ss : List Sym} {ts : List Token} {us : List Tree} (h : Der
     exact ⟨by simp [Tree.roots, a1, b1], by simp [Tree.wfList, a2, b2], by rw [yields_cons, a3, b3]⟩
 end
 
-/-- **A program has one derivation.** Two derivations of the same tokens that both obey the rules by which the
-standard chooses are the same tree. -/
-theorem right_unique {ts : List Token} {t t' : Tree} (h : Right ts t) (h' : Right ts t') : t = t' := by
-  obtain ⟨h, _, k⟩ := h
-  obtain ⟨h', _, k'⟩ := h'
+/-- Two derivations of the same tokens that both obey the rules of `Scoped` are the same tree. -/
+theorem scoped_unique {ts : List Token} {t t' : Tree} {Γ Γ' : Names} (h : Derives (.n .translationUnit) ts t)
+    (k : Scoped initial t Γ) (h' : Derives (.n .translationUnit) ts t') (k' : Scoped initial t' Γ') : t = t' := by
   obtain ⟨a1, a2, a3⟩ := derives_wf h
   obtain ⟨b1, b2, b3⟩ := derives_wf h'
   have e : ∀ t, End (.n .translationUnit) t [] := by
     intro t; rw [end_n]; simp only [fam, Bool.false_eq_true, ite_false]; decide
   exact (same_all (sizeOf t + 1)).1 (r := []) (r' := []) (.inl (by omega)) rfl a1 b1 a2 b2 k k'
     (by rw [a3, b3]) (e t) (e t')
+
+/-- **A program has one derivation.** Two derivations of the same tokens that both obey the rules by which the
+standard chooses are the same tree. -/
+theorem right_unique {ts : List Token} {t t' : Tree} (h : Right ts t) (h' : Right ts t') : t = t' := by
+  obtain ⟨h, ⟨_, k⟩, -⟩ := h
+  obtain ⟨h', ⟨_, k'⟩, -⟩ := h'
+  exact scoped_unique h k h' k'
 
 end safecc.Front.Scoping
