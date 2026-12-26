@@ -253,8 +253,12 @@ as values.
   device and no object.
 * **Not in the profile yet:** pointers to objects of the function that
   may point to one of several, or that are compared, or stored, pointers to functions
-  that are stored, stored pointers with a number of elements, or in a union, unions as values, volatile objects that are not
-  device registers, functions with a variable number of arguments.
+  that are stored and passed for a parameter, stored pointers with a number of elements, or in a union, unions as values,
+  volatile objects that are not device registers, functions with a variable number of arguments.
+
+**What is computed once must be a value, not a function.** A definition that computes a table and gives
+`fun x => ...` is compiled as one with a further argument `x`: the whole computation is done again at each call.
+This has made the check 20 times slower, twice. So `statsOf` and `outsOf` give tables, and `statIn` looks into them.
 -/
 
 namespace safecc.Safe
@@ -2313,7 +2317,7 @@ def statsOf (funs : List FunDef) (G : Scope) : List (Ident × List Ident) :=
       if M' == M then M else grow n M'
   grow ((fs.map (·.xs.length)).sum + 1) []
 
-/-- The static parameters of the function `g` in what `statsOf` found. -/
+/-- The parameters of the function `g` in what `statsOf` or `outsOf` found. -/
 def statIn (S : List (Ident × List Ident)) (g : Ident) : List Ident := (S.lookup g).getD []
 
 /-- The integer objects that a fact of the scope speaks of as a number of elements. -/
@@ -4537,10 +4541,11 @@ those found so far. The search starts from every parameter that may be
 one and drops those with which the function does not pass, until none
 is dropped, so that a function may pass its out-parameter on to one of
 another function, or of itself. The argument for such a parameter (§6.5.2.2p4) may then be the
-address of an object that is not assigned (§6.3.2.1p2). -/
+address of an object that is not assigned (§6.3.2.1p2). A table (`statIn` looks into it), not a function, which would
+make this search again at each call. -/
 def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     (dev : Nat → Nat → Bool) (quiet : Ident → Bool) (stat : Ident → List Ident) (main : Ident) :
-    Ident → List Ident :=
+    List (Ident × List Ident) :=
   let step (M : List (Ident × List Ident)) : List (Ident × List Ident) :=
     funs.map fun fd =>
       (fd.name, ((M.lookup fd.name).getD []).filter fun x =>
@@ -4556,8 +4561,7 @@ def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
   let ts := funs.flatMap fun fd => blankTypes fd.body
   let M0 := funs.map fun fd =>
     (fd.name, (outCands dm tenv ts fd).filter fun x => !(stat fd.name).contains x)
-  let M := iter ((M0.map fun r => r.2.length).sum + 1) M0
-  fun g => (M.lookup g).getD []
+  iter ((M0.map fun r => r.2.length).sum + 1) M0
 
 /-- The parameters of `fd` are of integer or structure types. -/
 def plainParams (fd : FunDef) : Bool := fd.params.all fun p => !isPtr p.2
@@ -4574,7 +4578,7 @@ def quietOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     | k + 1, fs =>
       let M := outsOf dm tenv fs G.lock dev (fun _ => false) (fun _ => []) main
       let fs' := fs.filter fun fd =>
-        match chkFun dm tenv fs G.lock dev { outs := M, calls := false } main fd with
+        match chkFun dm tenv fs G.lock dev { outs := statIn M, calls := false } main fd with
         | .ok () => true
         | .error _ => false
       if fs'.length = fs.length then fs else iter k fs'
@@ -4602,7 +4606,7 @@ def checkCore (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool :
   let S := statsOf prog.funs G
   let stat := statIn S
   let M := outsOf t.dataModel tenv prog.funs G dev quiet stat prog.main
-  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := M, quiet, stat } prog.main) with
+  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := statIn M, quiet, stat } prog.main) with
   | .ok () => pure ()
   | .error e =>
     (prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := fun _ => [], quiet, stat }

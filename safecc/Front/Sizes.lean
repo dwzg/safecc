@@ -210,13 +210,15 @@ def inside (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool) : Bool
 
 /-- The program `p`, elaborated for the safe profile, with the checks for the pointers that
 move (`Moves.program`); and, if it is not in the profile so, with the numbers of elements that
-the calls show (`find`). -/
-def sized (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) : Program :=
+the calls show (`find`). And whether the program is in the profile then (`inside`). -/
+def sized (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) : Program × Bool :=
   let q := Moves.program t p dev
-  if inside t q dev then q
+  if inside t q dev then (q, true)
   else match find t p with
-    | [] => q
-    | zs => Moves.program t (put p zs) dev ((zs.filter (!·.2.2)).map (·.1))
+    | [] => (q, false)
+    | zs =>
+      let q := Moves.program t (put p zs) dev ((zs.filter (!·.2.2)).map (·.1))
+      (q, inside t q dev)
 
 /-! ## Objects that are set to 0 (`safecc.Front.Zero`) -/
 
@@ -263,16 +265,16 @@ def blanks (p : Program) : List ((Ident × Ident) × CType) :=
 part of them. With `zero := false` nothing is. -/
 def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun _ _ => false) (zero : Bool := true) :
     Program × List (Ident × Ident) :=
-  let q := sized t p dev
-  if !zero || inside t q dev then (q, []) else
+  let (q, ok) := sized t p dev
+  if !zero || ok then (q, []) else
   match Guard.layouts t.dataModel p with
   | none => (q, [])
   | some T =>
     let set (xs : List (Ident × Ident)) := sized t (Zero.putProg t.dataModel T xs p) dev
     let cs := ((blanks p).filter fun u => (Zero.zeroVar t.dataModel T u.1.2 u.2).isSome).map (·.1)
-    if cs.isEmpty || !inside t (set cs) dev then (q, []) else
-      let xs := least (fun ys => inside t (set ys) dev) cs.length [] cs
-      (set xs, xs)
+    if cs.isEmpty || !(set cs).2 then (q, []) else
+      let xs := least (fun ys => (set ys).2) cs.length [] cs
+      ((set xs).1, xs)
 
 /-- The objects without an initializer whose address is taken and that have too many scalars to be
 set to 0 (`Zero.most`), with their functions. -/
