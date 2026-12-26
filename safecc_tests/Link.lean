@@ -87,6 +87,12 @@ def tags (srcs : List String) : List String := match core srcs with
 #guard rejects ["int f(void) { extern int x; return x; } static int x; int main(void) { return f(); }"] "6.2.2p7"
 #guard run ["static int x; static int x = 2; extern int x; int main(void) { return x; }"] = "exit 2"
 -- the function of the other unit has internal linkage: none is defined for this one
+-- `_Thread_local` in all units or in none (§6.7.1p3), but for an object with
+-- internal linkage (§6.2.2p3)
+#guard rejects ["_Thread_local int t = 1; int get(void); int main(void) { return get(); }", "extern int t; int get(void) { return t; }"] "6.7.1p3"
+#guard rejects ["int get(void) { extern _Thread_local int t; return t; } int main(void) { return get(); }", "int t;"] "6.7.1p3"
+#guard run ["_Thread_local int t = 1; int get(void); int main(void) { int r = get(); return r + t; }", "extern _Thread_local int t; int get(void) { return ++t; }"] = "exit 4"
+#guard run ["static _Thread_local int t = 1; int get(void); int main(void) { return get() + t; }", "int t = 5; int get(void) { return t; }"] = "exit 6"
 #guard rejects ["int g(void); int main(void) { return g(); }", "static int g(void) { return 1; }"]
   "'g' is used but not defined"
 #guard rejects ["extern int q; int main(void) { return q; }", "static int q = 3;"] "'q' is used but not defined"

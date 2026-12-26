@@ -43,7 +43,7 @@ STMT = [
 ]
 # The functions that evaluate calls: they take the meaning of the calls on an
 # FMem, `callF`, after the data model and the identifiers in scope.
-CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD lleafS lleavesS linitS").split()
+CALLS = ("qrun qbase qrunArgs qrunTrail qrunTab qrunGen qval qvalN qdisc peff pcval linit lval lleaves linitI linitV linitD lleafS lleavesS linitS").split()
 
 # The functions that see the storage of the operations on floating types: they
 # take the fast one, `fstF`, after the identifiers in scope (`stored`).

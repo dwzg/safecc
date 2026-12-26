@@ -502,15 +502,34 @@ def paramIdent : Ast.Param → Option String
   | .mk _ (.mk _ (.ident x)) => some x
   | _ => none
 
+/-- What the identifiers name, `f`, where one more declaration, of `x` if it has an
+identifier, hides what `x` named (§6.2.1p4). -/
+def hideId {α : Type} (f : String → Option α) : Option String → String → Option α
+  | some x => fun y => if y = x then none else f y
+  | none => f
+
+/-- The identifier of a parameter, if it has one (§6.7.6p1). -/
+def parName : Ast.Param → Option String
+  | .mk _ d => d.name?
+
+/-- The parameter declarations of a function declaration of the fragment
+(`lprotoParam`), one after the other: each is in scope in those after it
+(§6.2.1p4, p7), so that a typedef name does not name its type there if a
+parameter has that name. -/
+def lprotoParamL (st : String → Option (CompositeKind × String)) :
+    (String → Option (CType × Qual)) → List Ast.Param → Option (List CType)
+  | _, [] => some []
+  | td, p :: ps => (lprotoParam st td p).bind fun t => (lprotoParamL st (hideId td (parName p)) ps).map (t :: ·)
+
 /-- The parameter type list of a function declaration of the fragment:
 `void`, for no parameters (§6.7.6.3p10), or parameter declarations
-(`lprotoParam`). An empty list declares no prototype (§6.7.6.3p14) and is
+(`lprotoParamL`). An empty list declares no prototype (§6.7.6.3p14) and is
 not of the fragment. The types of the parameters. -/
 def lprotoParams (st : String → Option (CompositeKind × String)) (td : String → Option (CType × Qual)) :
     List Ast.Param → Option (List CType)
   | [] => none
   | [.mk [.prim "void"] (.mk [] .none)] => some []
-  | ps => ps.mapM (lprotoParam st td)
+  | ps => lprotoParamL st td ps
 
 /-- The parameters of a function whose parameter type list declares `ps` and
 ends in `, ...` where `va` (§6.7.6.3p9): then the function takes a variable
@@ -1685,14 +1704,16 @@ theorem lprotoParam_noTd {st : String → Option (CompositeKind × String)}
     rw [lbaseP_noTd hb]
     exact h
 
-theorem mapM_mono {α β : Type} {f g : α → Option β} (hm : ∀ a b, f a = some b → g a = some b) :
-    ∀ {l : List α} {L : List β}, l.mapM f = some L → l.mapM g = some L
-  | [], _, h => h
-  | a :: l, L, h => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h ⊢
-    obtain ⟨b, hb, L', hL, rfl⟩ := h
-    exact ⟨b, hm a b hb, L', mapM_mono hm hL, rfl⟩
+theorem lprotoParamL_noTd {st : String → Option (CompositeKind × String)} :
+    ∀ {ps : List Ast.Param} {td : String → Option (CType × Qual)} {L : List CType},
+      lprotoParamL st (fun _ => none) ps = some L → lprotoParamL st td ps = some L
+  | [], _, _, h => h
+  | p :: ps, td, L, h => by
+    have e : hideId (fun _ => (none : Option (CType × Qual))) (parName p) = fun _ => none := by
+      cases parName p <;> simp [hideId]
+    simp only [lprotoParamL, Option.bind_eq_some_iff, Option.map_eq_some_iff, e] at h ⊢
+    obtain ⟨t, h1, L', h2, rfl⟩ := h
+    exact ⟨t, lprotoParam_noTd h1, L', lprotoParamL_noTd h2, rfl⟩
 
 theorem lprotoParams_noTd {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {ps : List Ast.Param} {L : List CType}
@@ -1701,7 +1722,7 @@ theorem lprotoParams_noTd {st : String → Option (CompositeKind × String)}
   split at h
   · cases h
   · exact h
-  · exact mapM_mono (fun _ _ => lprotoParam_noTd) h
+  · exact lprotoParamL_noTd h
 
 theorem lprotoDecl_noTd {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {specs : List Ast.Spec} {d : Ast.Declarator}
@@ -2016,11 +2037,59 @@ def scopeD (dm : DataModel) (σ : PEnv) (d : Ast.Decl) : PEnv :=
             | .decl [.su u o members] _ => (σ.defBlock dm u o members).getD σ
             | _ => σ
 
+/-- Whether declaration specifiers define a structure, a union or an enumeration
+(§6.7.2.1, §6.7.2.2), and so declare a tag or enumeration constants. -/
+def definesTy : List Ast.Spec → Bool
+  | [] => false
+  | .su .. :: _ | .enum .. :: _ => true
+  | _ :: ss => definesTy ss
+
+theorem qualSpecs_defines : ∀ {ss : List Ast.Spec}, definesTy ss = true → qualSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [definesTy] at h <;> simp only [qualSpecs]
+    rw [qualSpecs_defines h]; split <;> rfl
+
+theorem primSpecs_defines : ∀ {ss : List Ast.Spec}, definesTy ss = true → primSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [definesTy] at h <;> simp only [primSpecs]
+    all_goals (rw [primSpecs_defines h]; first | rfl | (split <;> rfl))
+
+theorem suSpecs_defines : ∀ {ss : List Ast.Spec}, definesTy ss = true → suSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [definesTy] at h <;> simp only [suSpecs]
+    all_goals first | (rw [qualSpecs_defines h]; rfl) | (rw [suSpecs_defines h]; split <;> rfl)
+
+theorem tdSpecs_defines : ∀ {ss : List Ast.Spec}, definesTy ss = true → tdSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [definesTy] at h <;> simp only [tdSpecs]
+    all_goals first | (rw [qualSpecs_defines h]; rfl) | (rw [tdSpecs_defines h]; split <;> rfl)
+
+theorem enumSpecs_defines : ∀ {ss : List Ast.Spec}, definesTy ss = true → enumSpecs ss = none
+  | [], h => by cases h
+  | s :: ss, h => by
+    cases s <;> simp only [definesTy] at h <;> simp only [enumSpecs]
+    all_goals first | (rw [qualSpecs_defines h]; rfl) | (rw [enumSpecs_defines h]; split <;> rfl)
+
+/-- A type name of the fragment defines no type (§6.7.7): the scopes of an
+expression are those of the statement it is in. -/
+theorem ltyName_defines {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
+    {specs : List Ast.Spec} {d : Ast.Declarator} (h : definesTy specs = true) :
+    ltyName st td (.mk specs d) = none := by
+  obtain ⟨ptrs, dd⟩ := d
+  cases dd <;> simp [ltyName, lbaseP, lbase, primSpecs_defines h, suSpecs_defines h, tdSpecs_defines h,
+    enumSpecs_defines h]
+
 mutual
 /-- The identifiers `σ` after the statement `s` with the structure and
-union types its blocks declare (`PEnv.adopt`, §6.7.2.3); a statement
-whose substatement is not a block is a block too (§6.8.4p3, §6.8.5p5),
-but declares nothing there. -/
+union types its blocks declare (`PEnv.adopt`, §6.7.2.3). A selection or an
+iteration statement is a block, and so is each of its substatements (§6.8.4p3,
+§6.8.5p5): what an expression of it declares would not be in scope after it. No
+expression of the fragment declares a tag or an enumeration constant, as the type
+names in it define no type (`ltyName_defines`). -/
 def tagsS (dm : DataModel) (σ : PEnv) : Ast.Stmt → PEnv
   | .compound items => σ.adopt (tagsI dm σ.enter items)
   | .ifThen _ t | .while _ t | .doWhile t _ | .for _ _ _ t | .labeled _ t | .case _ t

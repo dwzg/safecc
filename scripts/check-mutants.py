@@ -35,9 +35,10 @@ changes (`0/N`: the tests could not see it, as it does nothing there; else
 the code differs, and no test looks where). `invalid` means that the
 mutant does not apply (the code changed: update it) or does not type-check.
 
-The suite `goals` is for the specification of the preprocessor, which the
-compiler does not contain: examples of the standard, stated and proved about
-it (safecc_tests/Macros.lean, Directives.lean, Files.lean). Theorems that the mutant breaks are assumed there.
+The suite `goals` is for the specifications of the preprocessor and of the
+scopes, which the compiler does not contain: examples of the standard, stated
+and proved about them (safecc_tests/Macros.lean, Directives.lean, Files.lean,
+Scopes.lean). Theorems that the mutant breaks are assumed there.
 
 A mutant that is caught shows less than one that survives: the proofs also
 fail to build after many changes that would be correct.
@@ -95,7 +96,7 @@ ALL = {
 # The examples of the standard as theorems about the specification of the
 # preprocessor. They are proved, so this suite runs with the proofs, but for
 # those that the mutant breaks.
-GOALS = "safecc_tests.Macros safecc_tests.Directives safecc_tests.Files"
+GOALS = "safecc_tests.Macros safecc_tests.Directives safecc_tests.Files safecc_tests.Scopes"
 # The back end has no part in `static` and `surface`.
 SUITES = {"backend": ["unit", "run", "random", "heldout"], "elaborator": list(ALL), "spec": list(ALL)}
 # Seconds after which a suite counts as failed: a mutant may make a compiled

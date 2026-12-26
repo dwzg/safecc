@@ -658,27 +658,34 @@ theorem elabDeclarator_none {n : Nat} {base : QType} {ptrs : List (List String)}
     simp only [ha, Bool.false_eq_true, ↓reduceIte, pquOk_countOf hc, Option.isSome_none]
     rfl
 
-/-- A type name of the fragment (`ltyName`) names the type the semantics
-gives it, and the elaborator's state is unchanged (§6.7.7p2), where the
-structure and union tags in scope `st` name the same types in the
-elaborator (§6.7.2.3p4). -/
-theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)}
+theorem ltyName_of {st : String → Option (CompositeKind × String)} {td : String → Option (CType × Qual)}
+    {tn : Ast.TypeName} : ltyName st td tn = (ltyNameQ st td tn).map (·.1) := by
+  obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
+  cases d <;> simp only [ltyName, ltyNameQ, Option.map_none]
+  split
+  · split <;> rfl
+  · rfl
+
+/-- The elaborator on a type name of the fragment (`ltyNameQ`, §6.7.7p2): the type, with its
+qualifiers, and the state as before. -/
+theorem elabTypeName_ltyNameQ {st : String → Option (CompositeKind × String)}
     {td : String → Option (CType × Qual)} {tn : Ast.TypeName}
-    {t : CType} {n : Nat} {s s' : Elab.St} {qt : QType}
+    {t : CType} {c : Qual} {n : Nat} {s s' : Elab.St} {qt : QType}
     (hst : ∀ tg k c, st tg = some (k, c) →
       s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
     (htd : TdOk td s.ids)
-    (ht : ltyName st td tn = some t) (h : elabTypeName n tn s = .ok (qt, s')) :
-    s' = s ∧ qt.ty = t := by
+    (ht : ltyNameQ st td tn = some (t, c)) (h : elabTypeName n tn s = .ok (qt, s')) :
+    s' = s ∧ qt = { ty := t, const := c.const, volatile := c.volatile } := by
   obtain ⟨specs, ⟨ptrs, d⟩⟩ := tn
   cases d
-  all_goals first | (simp [ltyName] at ht; done) | skip
-  simp only [ltyName] at ht
+  all_goals first | (simp [ltyNameQ] at ht; done) | skip
+  simp only [ltyNameQ] at ht
   rcases hb : lbaseP st td specs ptrs with _ | ⟨t0, c0⟩ <;> simp only [hb] at ht
   · cases ht
   by_cases hq : ptrs.all pquOk = true
   · simp only [hq, ↓reduceIte, Option.some.injEq] at ht
-    subst ht
+    have hc : t = (ptrDecl (t0, c0) ptrs).1 ∧ c = (ptrDecl (t0, c0) ptrs).2 := by rw [ht]; exact ⟨rfl, rfl⟩
+    obtain ⟨rfl, rfl⟩ := hc
     have hs : ∀ n info s1, elabSpecs n specs s = .ok (info, s1) →
         s1 = s ∧ info = { ty := { ty := t0, const := c0.const, volatile := c0.volatile } } :=
       fun _ _ _ h1 => elabSpecs_lbaseP hb hst htd h1
@@ -699,7 +706,24 @@ theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)}
     obtain ⟨rfl, rfl⟩ := elabDeclarator_none hq h2
     simp only [pure, StateT.pure, Except.pure] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨rfl, by rw [ptrQ_fold ptrs t0 c0 hq]⟩
+    exact ⟨rfl, ptrQ_fold ptrs t0 c0 hq⟩
   · simp [hq] at ht
+
+/-- A type name of the fragment (`ltyName`) names the type the semantics
+gives it, and the elaborator's state is unchanged (§6.7.7p2), where the
+structure and union tags in scope `st` name the same types in the
+elaborator (§6.7.2.3p4). -/
+theorem elabTypeName_ltyName {st : String → Option (CompositeKind × String)}
+    {td : String → Option (CType × Qual)} {tn : Ast.TypeName}
+    {t : CType} {n : Nat} {s s' : Elab.St} {qt : QType}
+    (hst : ∀ tg k c, st tg = some (k, c) →
+      s.tags.findSome? (·.lookup tg) = some { isEnum := false, kind := k, core := c })
+    (htd : TdOk td s.ids)
+    (ht : ltyName st td tn = some t) (h : elabTypeName n tn s = .ok (qt, s')) :
+    s' = s ∧ qt.ty = t := by
+  rw [ltyName_of] at ht
+  obtain ⟨⟨t, c⟩, h1, rfl⟩ := Option.map_eq_some_iff.1 ht
+  obtain ⟨rfl, rfl⟩ := elabTypeName_ltyNameQ hst htd h1 h
+  exact ⟨rfl, rfl⟩
 
 end safecc.Front.Sem

@@ -342,11 +342,14 @@ def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
   let p : Expr := .cast (.pointer {} t) (.pointer {} (.int .ullong)) (.addrOf lv)
   .deref (if i == 0 then p else .ptrAdd (.int .ullong) p (.intConst (ptrdiffKind dm) i))
 
-/-- The member `m` of the structure or union that `e` gives, which notes `e` for a
-bit-field, if `e` has side effects by its form (`EV.src`): the bytes of the
-bit-field are accessed one after the other. -/
-def markSrc (e : Ast.Expr) (m : EV) : EV :=
-  if m.bits.isSome && !Sem.pureE e then { m with src := some e } else m
+/-- The member `m` of the structure or union that `e` gives, by the core lvalue
+`b`, which notes `e` for a bit-field, if `e` has side effects by its form or `b`
+is not to be evaluated twice (`EV.src`, `effectFree`): the bytes of the bit-field
+are accessed one after the other. In the safe profile `b` may check a pointer
+(`nullGuard`), so that the same operands are marked with the checks and without. -/
+def markSrc (e : Ast.Expr) (b : Expr) (m : EV) : E EV := do
+  let free := effectFree b || ((← get).guard && guardFree b)
+  return if m.bits.isSome && !(Sem.pureE e && free) then { m with src := some e } else m
 
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/
@@ -699,6 +702,10 @@ structure DeclInfo where
   /-- The parameters declared with `__counted_by`, by their positions
   (`FunSig.counts`). -/
   counts : List (Nat × Nat) := []
+  /-- What the declarations of the parameters declare besides them, tags and
+  enumeration constants. In a function definition their scope is the body's
+  (§6.2.1p4); elsewhere it ends with the declarator. -/
+  scope : Scope := {}
 
 /-- A new tag for the core program, for a type of kind `kind` with the
 source tag `x`. -/

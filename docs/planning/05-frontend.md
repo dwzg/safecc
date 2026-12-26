@@ -73,8 +73,9 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after `#include`, or from the replacement of the tokens (§6.10.2p4).
    - *Rejected beyond the constraints:* what is undefined, also where gcc or clang
      take it: a header name with `\`, `'`, `//` or `/*` (§6.4.7p3), `#pragma STDC` with
-     another form than the three of §6.10.6p2, and a quote without its partner in a
-     skipped group (§6.4p3). `14-preprocessor.md` has the list.
+     another form than the three of §6.10.6p2. `14-preprocessor.md` has the list.
+   - *Taken beyond the standard:* a quote without its partner in a skipped group,
+     as in `don't` (undefined, §6.4p3).
    - *Limits.* 200 nested includes and 4,000 nested groups (§5.2.4.1p1).
    - *Tested.* `safecc -E FILE` prints the result. `scripts/difftest-run.sh`
      checks that its tokens are clang's on `tests/Preprocess`, which has
@@ -143,26 +144,30 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      scope of its declaration (§6.7.8p3), so the parser keeps the
      scopes of the ordinary identifiers: file scope, blocks (also those
      of selection and iteration statements, §6.8.4p3, §6.8.5p5),
-     function prototypes, and a function's parameters in its body. A
+     function prototypes, and the parameter list of a definition, with
+     the enumeration constants in it, in its body (§6.2.1p4). A
      declarator's identifier is in scope from the end of the declarator
      (§6.2.1p7). In declaration specifiers an identifier is a typedef
      name only if no type specifier came before (§6.7.2p2), and in a
      parameter declaration an identifier that can be a typedef name is
      one (§6.7.6.3p11).
    - *What is proved.* `parse_sound`: if `parse` returns a syntax tree,
-     its tree is a derivation of the tokens from `translation-unit`.
+     its tree is a derivation of the tokens from `translation-unit`, and
+     the one that the standard means (`Scoping.Right`).
      - The proof is by checking each result: `parse` runs the parser,
        builds the derivation tree and checks it against the table
        (`Tree.check`, which looks at each node once), and compares its
        leaves with the tokens. `Tree.check_sound` proves that a tree
-       that passes is a derivation.
+       that passes is a derivation. `Scoping.right` checks the rules on
+       scopes, typedef names, specifiers and `else` in the same way.
      - So the theorem does not depend on how the parser is written, and
        stays true when the parser changes. What it costs: one more pass
        over the tree, and a parser bug shows as an internal error on
        that input, not as a wrong tree.
-     - The grammar is ambiguous where `typedef-name` is an identifier.
-       The theorem says the result is *a* derivation; that it is the
-       one §6.7.8p3 means is the scope rule above, which is tested.
+     - The grammar is ambiguous, above all where `typedef-name` is an
+       identifier. `safecc/Front/Scoping.lean` has the rules that choose
+       a derivation, and `15-tokens-and-names.md` says how to read them.
+       That they leave only one is not proved yet.
    - *Not proved.* Completeness: that every derivable token string is
      accepted (with the scope rule). It is tested: the corpus, as
      `safecc.C.Print` writes it, and `tests/Parse` are parsed in
@@ -203,6 +208,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      after assignments of zero to the scalars the list leaves out. An
      initializer for another member of a union overrides what was listed
      for the union before.
+   - *Scopes* (§6.2.1p4, p7). A selection or an iteration statement is a
+     block, and so is each of its substatements (§6.8.4p3, §6.8.5p5,
+     `oneBlock`): the tags, the enumeration constants and the unnamed
+     objects of its expressions end with it. What the parameter list of a
+     function definition declares has the scope of the body
+     (`DeclInfo.scope`), also in a definition with an identifier list,
+     where clang ends it before the body; elsewhere it ends with the
+     declarator. A parameter is in scope from the end of its declarator
+     on, in the rest of the list too (`bindParam`), so the `n` of
+     `int f(int n, int a[n])` is the parameter, and the array one of
+     variable length, which is not supported. In the proved fragment no
+     type name defines a type (`ltyName_defines`) and no parameter list
+     does; the semantics hides the names of the parameters in the rest of
+     the list (`hideId`, `lparamL`).
    - *Declarations at file scope* (§6.9). Tentative definitions become
      zero-initialised objects; a function or object that is used has to
      be defined in the program.
@@ -268,7 +287,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      two up to 16, the alignment of `max_align_t`. A member with a
      stricter alignment than its type comes after padding, a member of
      the core type that the source cannot name, and the type gets that
-     least alignment (`CompositeDef.align`). An object with a stricter
+     least alignment (`CompositeDef.align`). Of several declarations of an
+     object, in the proved fragment each definition has a specifier and
+     every one that has one asks for the same alignment (`lalObj`,
+     §6.7.5p7). An object with a stricter
      alignment than its type is, in the core program, a structure with
      that least alignment and the object as its one member: the object
      is at its start, so the lvalue that names the one names the other.
@@ -291,7 +313,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
      of the core language; `op=`, `++` and `--` read once and write once.
      Where the lvalue has neither a side effect nor a volatile access
-     (`effectFree`), it is evaluated for the read and for the write
+     (`effectFree`; a call, as for the conversion of a floating value to
+     an integer, counts as one), it is evaluated for the read and for the write
      (`volatileOnce`): the right operand is evaluated before the read
      (§6.5.16.2p3) and kept in the elaborator's object `.scratch` unless
      it has no effect either, and the value of a postfix operator is
@@ -362,10 +385,19 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      The tests are `tests/Random/gen_decls.py`, for valid programs,
      `tests/Run/rewrite_*.c`, and `tests/Run/reject/rewrite_*.c`, invalid
      programs that a step would make valid but for a condition.
+     - `threadUnit`: `_Thread_local` is left out (§6.2.4p4: safecc has one
+       thread), if all constraints hold that are on the specifier: §6.7.1p2 to
+       p4, and that no initializer of an object with static or thread storage
+       duration names such an object, whose address is no address constant
+       (§6.6p9, §6.7.9p4; until 2026-12-25 safecc took `_Thread_local int t;
+       int *p = &t;`). Where they do not hold the elaborator reports it, and
+       `threadMixed` compares the units of a program.
      - `hoistUnit`: declarations with `extern` and of functions in a block
        go to file scope (§6.2.2p4, p5), if all declarations of the identifier
        write the same type, so that none completes the type of another
-       (§6.2.7p4), and all identifiers and tags in it mean the same there.
+       (§6.2.7p4), and all identifiers and tags in it mean the same there. In
+       the function, all that names it has to be in the scope of such a
+       declaration, of any block (`linkScope`).
      - `storeUnit`: `register` of a scalar object that no `&` names, `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
        type that a typedef in a block defines is declared before it.
@@ -409,6 +441,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        in expressions, as in clang; gcc leaves it `long`, which has the
        same values. `_Generic` of a bit-field itself, which is not
        promoted, sees the declared type, as in clang.
+     - A generic selection (§6.5.1.1) means the expression of the
+       association that it takes (`genIx`): the one whose type name names
+       the type of the controlling expression, converted as a value is,
+       or else the one with `default`. It is an lvalue or a function
+       designator if that expression is one (§6.5.1.1p4), so the usual
+       `_Generic((x), int: f, double: g)(x)` is a call through it. Every
+       expression has to be of the fragment, as the elaborator elaborates
+       all of them and drops the others (`genValue`; `elab_generic`). The
+       type names are those of casts; two such types are compatible only
+       if they are the same (`compatible_eq`). Outside: a bit-field as the
+       controlling expression or as the one that is taken, `(void *)0`
+       and structure values as the latter (`genVal`), type names with
+       array or function declarators, and generic selections in constant
+       expressions.
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer

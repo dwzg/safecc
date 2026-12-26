@@ -50,10 +50,12 @@ The specification of translation phases 1 to 4 & \lean{runFile_exit} starts
   built-in headers are in it as the functions that the compiler uses. Checked by the
   examples of the standard as theorems, and by differential tests against GCC and clang.\\
 Translation phases 5 to 7 & \lean{tokens}, a transcription of §6.4 with the
-  values of constants, is its own specification. The parser is proved to give a
-  derivation in the grammar of Annex A.2 (\lean{parse_sound}); that it takes an
-  identifier for a typedef name where it is one (§6.7.8), which decides between two
-  derivations, is not proved.\\
+  values of constants, is its own specification.\\
+The grammar and the scopes & The parser is proved to give a derivation in the grammar
+  of Annex A.2, by the rules of \lean{Scoping.Scoped} (\lean{parse_sound}): which identifiers
+  are typedef names (§6.2.1, §6.7.8), and to what an \texttt{else} belongs. Both are written from
+  the standard. That the rules leave one derivation is not proved. Checked by the examples
+  of the standard as theorems.\\
 The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   each declarator of \lean{struct {...} x, y;} its own declaration, move
   an enumeration that a declaration defines before it, leave out
@@ -62,7 +64,7 @@ The rewrites \lean{Ast.splitUnit} and \lean{Ast.unitDecls} & Give
   (\lean{Ast.strDecls}) and an object for each compound literal of a
   function, each value of a call of which a member is selected and the
   variable arguments of a call (\lean{Ast.nameUnit}), and write some declarations
-  in another way (\lean{Ast.hoistUnit} and four more steps), before both the
+  in another way (\lean{Ast.threadUnit} and five more steps), before both the
   elaborator and the semantics read the unit. That they preserve the meaning of C17 is
   argued in prose, not proved (\cref{sec:elaborator}).\\
 The surface semantics & It \emph{is} the specification of C source.
@@ -227,11 +229,14 @@ notice a wrong elaborator? \lean{scripts/check-mutants.sh} plants one
 bug at a time in a copy of the elaborator and requires the front-end
 proofs to fail to build. The numbers here are of several runs, the last on
 commit \texttt{\mutantsCommit} (\mutantsDate), which did not run every mutant
-again. \mutantsCaught{} of \mutantsAll{} mutants were caught:
-integer subtraction with its operands swapped, the integer conversion on
+again. \mutantsCaught{} of \mutantsAll{} mutants were caught,
+among them integer subtraction with its operands swapped, the integer conversion on
 assignment dropped, a structure member placed one byte late, a bit-field
 store one bit short, \lean{&&} and \lean{||} swapped, and floating
-subtraction with its operands swapped. The last one had survived the first
+subtraction with its operands swapped. The one that survives leaves the types that a parameter list
+declares out of scope in the body of the function. No parameter list in the
+fragment declares a type, so no theorem says anything about that scope; the
+tests catch the mutant. The floating subtraction had survived the first
 run (a2561af, 2026-12-21): floating types were outside the fragment then,
 the function for the subtraction was proved (\cref{sec:fp}), but no theorem
 said with which operands the elaborator calls it. A caught mutant is weaker
@@ -273,7 +278,8 @@ common type of \lean{long} and \lean{unsigned int}, the use of a dangling
 pointer in \lean{==}, octal escapes of two digits, the wrong type of a large
 decimal constant, a floating constant cut off instead of rounded,
 \lean{i + i++} without undefined behaviour, three rewrites of declarations
-that change the meaning (\cref{sec:elaborator}), and in
+that change the meaning (\cref{sec:elaborator}), a typedef name accepted
+beside another type specifier, and in
 the preprocessor a \texttt{\textbackslash} that \texttt{\#} does not escape,
 \texttt{\%:\%:} not taken for \texttt{\#\#}, and in \texttt{\#if} the wrong
 type of a constant and of an operation on two types. The proofs do fail to build for
@@ -283,11 +289,12 @@ is luck, not a guarantee. Here the tests count, and they catch
 \mutantsSpecTested{} of \mutantsSpecAll{}. At first they missed the floating
 constant, and only a unit test of the memory model caught an access through
 a misaligned pointer; each now has a program that shows it.
-Nineteen of the bugs are in the specification of the preprocessor. That
-specification is not executable, so its tests are theorems about it: the
-examples of §6.10, and programs that must have no result. For a bug they
+Twenty of the bugs are in the specification of the preprocessor and eight in
+that of typedef names and scopes. These
+specifications are not executable, so their tests are theorems about them: the
+examples of the standard, and programs that must have no result. For a bug they
 are proved again, with the lemmas that it breaks assumed. The proofs miss the last
-four in the list above, where the preprocessor has the same bug; the examples
+five in the list above, where the compiler has the same bug; the examples
 catch all.
 
 \paragraph{A second checker.}\label{sec:recheck} Lean's kernel is a program,

@@ -310,8 +310,15 @@ that is not an array is one of one element, §6.5.6p7); or the conversion of
 a pointer to a pointer to a type for which it is not correctly aligned
 (§6.3.2.3p7), where the object it points into is aligned for that type,
 so that the offset decides. Only the operand of a conditional operator
-that is evaluated counts (§6.5.15p4). -/
+that is evaluated counts (§6.5.15p4). Or why it is no address constant: it is
+the address of an object of thread storage duration or of a part of one, and
+those are of objects of static storage duration (§6.6p9, §6.7.9p4). -/
 def addrUB (s : St) : Expr → Option String
+  | .var x =>
+    if s.threads.lookup x == some true then
+      some s!"the address of '{x}', an object with thread storage duration, is no constant \
+        expression (C17 6.6p9, 6.7.9p4)"
+    else none
   | .ptrAdd elem p n =>
     match addrUB s p, addrUB s n with
     | some m, _ | none, some m => some m
