@@ -155,13 +155,19 @@ def directName : DirectDecl → Option String
   | .func d _ _ => directName d
 end
 
+mutual
 /-- Whether a direct declarator is just the identifier, perhaps in
-parentheses. -/
+parentheses (§6.7.6p6), as many as there are. -/
 def isJustName : DirectDecl → Bool
   | .ident _ => true
-  | .paren (.mk [] (.ident _)) => true
-  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
-  | _ => false
+  | .paren d => isJustNameD d
+  | .none | .array .. | .func .. => false
+
+/-- The same for a declarator. -/
+@[simp] def isJustNameD : Declarator → Bool
+  | .mk [] d => isJustName d
+  | .mk (_ :: _) _ => false
+end
 
 mutual
 /-- The parameters of the function a declarator declares: those of the
@@ -187,7 +193,10 @@ def quals : Nat → List String → P (List String)
   | n + 1, acc => do
     match ← peek with
     | some (.kw k) =>
-      if k ∈ qualKws then advance; quals n (acc ++ [k])
+      if k ∈ qualKws then
+        if k == "_Atomic" && (← peekAt 1) == some (.punct "(") then
+          fail "_Atomic before '(' begins a type specifier, which cannot stand here (C17 6.7.2.4p4)"
+        advance; quals n (acc ++ [k])
       else if k = "__counted_by" then
         advance
         expectP "("
@@ -600,7 +609,10 @@ def declSuffix : Nat → DirectDecl → P DirectDecl
         if q.contains "static" then fail "expected the size of the array after 'static'"
         declSuffix n (.array d q none)
       else
+        -- a declarator of a member in the size has parameters of its own
+        let old := (← get).params
         let e ← assign n
+        modify fun s => { s with params := old }
         expectP "]"
         declSuffix n (.array d q (some e))
     else if ← eatP "(" then
@@ -857,7 +869,9 @@ def krDecls : Nat → List Decl → P (List Decl)
     krDecls n (acc ++ [← declaration n])
 
 /-- `external-declaration` (§6.9). After the first declarator, a brace
-starts the body of a function definition (§6.9.1): what its parameter list
+starts the body of a function definition (§6.9.1), and so does a declaration
+if the declarator has an identifier list. Without either it is a declaration, also with an
+identifier list: §6.7.6.3p3 does not allow that, and the elaborator says so. What its parameter list
 declares, the parameters and the enumeration constants in their types, is in
 scope in the body (§6.2.1p4), and not in the rest of the declarator. -/
 def external (n : Nat) : P ExtDecl := do
@@ -871,7 +885,7 @@ def external (n : Nat) : P ExtDecl := do
   -- §6.9.1: after an identifier list come the declarations of the
   -- parameters and the body
   let old := (identList? (declParams d)).isSome
-  if old || (← isP "{") then
+  if (← isP "{") || (old && (← declNext)) then
     match declName d with
     | some x => declare x false
     | none => pure ()

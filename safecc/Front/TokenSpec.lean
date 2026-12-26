@@ -494,10 +494,10 @@ inductive CharSpelled (dm : DataModel) : List Char → Token → Prop
       2 ≤ (us.flatMap cbytes).length →
       CharSpelled dm ('\'' :: (cs ++ ['\''])) (.char (multiChar (us.flatMap cbytes)) .int)
   /-- p11: a wide one has the type of its prefix, and here, if it has several characters, the value of
-  the last one. -/
+  the last one, which that type can represent. The constraint of p9 is on each of them. -/
   | wide {p : String} {cs : List Char} {us : List (Bool × Nat)} {u : Bool × Nat} : p ∈ ["L", "u", "U"] →
-      CChars cs us → us.getLast? = some u → u.2 < 2 ^ (8 * dm.sizeOf (prefixKind p)) →
-      (u.1 = true ∨ u.2 ≤ 0x10FFFF) → CharSpelled dm (p.toList ++ '\'' :: (cs ++ ['\'']))
+      CChars cs us → (∀ u ∈ us, InRange (8 * dm.sizeOf (prefixKind p)) u) → us.getLast? = some u →
+      u.2 < 2 ^ (8 * dm.sizeOf (prefixKind p)) → CharSpelled dm (p.toList ++ '\'' :: (cs ++ ['\'']))
         (.char (if dm.isSigned (prefixKind p) ∧ (u.2 : Int) > dm.maxValue (prefixKind p)
           then (u.2 : Int) - 2 ^ (8 * dm.sizeOf (prefixKind p)) else u.2) (prefixKind p))
 
@@ -681,6 +681,13 @@ theorem stringUnits_iff {s : List Char} {p : String} {us : List (Bool × Nat)} :
     · show Except.map _ (quoted '"' ('"' :: (cs ++ ['"'])) _) = _
       rw [hq]; rfl
 
+theorem inRange_all {n : Nat} {us : List (Bool × Nat)} :
+    us.all (fun (esc, v) => if esc then v < 2 ^ n else v ≤ 0x10FFFF) = true ↔ ∀ u ∈ us, InRange n u := by
+  rw [List.all_eq_true]
+  refine forall_congr' fun u => forall_congr' fun _ => ?_
+  obtain ⟨e, v⟩ := u
+  cases e <;> simp [InRange]
+
 theorem charToken_iff {dm : DataModel} {s : List Char} {t : Token} :
     charToken dm (String.ofList s) = .ok t ↔ CharSpelled dm s t := by
   unfold charToken
@@ -721,7 +728,7 @@ theorem charToken_iff {dm : DataModel} {s : List Char} {t : Token} :
             simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
             rcases hp with rfl | rfl | rfl | rfl
             · exact absurd rfl hne
-            all_goals exact .wide (by simp) hc hl hv.1 hv.2
+            all_goals exact .wide (by simp) hc (inRange_all.1 hv.1) hl hv.2
           · cases h
   · intro h
     cases h with
@@ -739,7 +746,7 @@ theorem charToken_iff {dm : DataModel} {s : List Char} {t : Token} :
       | [] => rw [hl] at hb; simp at hb
       | [b] => rw [hl] at hb; simp at hb
       | _ :: _ :: _ => rfl
-    | @wide p cs us u hp hc hl hv ho =>
+    | @wide p cs us u hp hc ho hl hv =>
       obtain ⟨e, v⟩ := u
       have hu : charUnits (p.toList ++ '\'' :: (cs ++ ['\''])) = .ok (p, us) :=
         charUnits_iff.2 ⟨by simp only [List.mem_cons] at hp ⊢; exact .inr hp, cs, rfl, hc⟩
@@ -748,7 +755,7 @@ theorem charToken_iff {dm : DataModel} {s : List Char} {t : Token} :
       simp only [bind, Except.bind]
       rw [ite_eq_right hne]
       simp only [hl]
-      rw [ite_eq_left ⟨hv, ho⟩]
+      rw [ite_eq_left ⟨inRange_all.2 ho, hv⟩]
 
 /-! ## String literals (§6.4.5) -/
 

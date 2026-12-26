@@ -19,6 +19,7 @@ worked on in turn; its state is kept here.
 | 11 | **Unions as values, and volatile objects that are not device registers, in the safe profile.** | open |
 | 12 | **Pointers to objects of the function that may point to one of several, or are compared, in the safe profile.** | open |
 | 13 | **`const` pointers of static storage duration, and returning one, in the safe profile.** | open |
+| 14 | **The time of the elaborator for many declarations.** It grows with the square of their number: 2.1 s of CPU for 2,500 objects and functions in one file, 43 s for 10,000. The design is in docs/planning/15-tokens-and-names.md, section 3; it changes `Elab.St`, so it waits until no other work touches `Elab` and `Sem`. | designed |
 
 ## Item 1: the plan for functions and the program
 

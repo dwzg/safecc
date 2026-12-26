@@ -170,8 +170,10 @@ def charToken (dm : DataModel) (s : String) : Except String Token := do
   else
     match us.getLast? with
     | none => .error "an empty character constant"
-    | some (esc, v) =>
-      if v < 2 ^ (8 * dm.sizeOf k) ∧ (esc ∨ v ≤ 0x10FFFF) then
+    | some (_, v) =>
+      -- the range is asked of each of them, and the last one has the value
+      if us.all (fun (esc, v) => if esc then v < 2 ^ (8 * dm.sizeOf k) else v ≤ 0x10FFFF) ∧
+          v < 2 ^ (8 * dm.sizeOf k) then
         .ok (.char (if dm.isSigned k ∧ (v : Int) > dm.maxValue k
           then (v : Int) - 2 ^ (8 * dm.sizeOf k) else v) k)
       else .error "a character constant is out of range of its type (C17 6.4.4.4p9)"

@@ -1004,3 +1004,21 @@ suites goals
 edit safecc/Front/TokenSpec.lean
 -    ∀ k' ∈ before, dm.maxValue k' < c.value
 +    ∀ k' ∈ before, dm.maxValue k' = dm.maxValue k'
+
+mutant spec-token-wide
+kind spec
+what only the last character of a wide character constant is in the range of its type (§6.4.4.4p9)
+follow tokens is as it was; until 2026-12-26 both had this fault
+suites goals
+edit safecc/Front/TokenSpec.lean
+-      CChars cs us → (∀ u ∈ us, InRange (8 * dm.sizeOf (prefixKind p)) u) → us.getLast? = some u →
++      CChars cs us → (∀ v ∈ us.getLast?, InRange (8 * dm.sizeOf (prefixKind p)) v) → us.getLast? = some u →
+
+mutant spec-scope-atomic
+kind spec
+what an _Atomic directly before a parenthesis can be a type qualifier (§6.7.2.4p4)
+follow the parser rejects both programs before the check; until 2026-12-26 the specification had this fault
+suites goals
+edit safecc/Front/Scoping.lean
+-  | (_, true) :: (.punct "(", _) :: _ => true
++  | (_, true) :: (.punct "(", _) :: _ => false
