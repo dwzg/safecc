@@ -313,6 +313,31 @@ note=""
 if [ -n "$san" ]; then note=", undefined for the sanitizer of gcc"; fi
 echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked semantics and from the checked executables$note"
 
+# The programs of tests/Run/forever have a main that does not return
+# (safecc.Front.Sem.runFile_loop_spec): their executables, without checks,
+# with them, and with a bound on the memory, must still run after 2 s.
+n=0; ran=0
+for f in tests/Run/forever/*.c; do
+  for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+    set -- $pair
+    for mode in "" --checked --bounded; do
+      if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" $mode 2>"$dir/run.err"; then
+        echo "forever FAIL $f ($1 $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      if command -v "$2" >/dev/null 2>&1; then
+        set +e; timeout 2 "$2" "$dir/run.elf"; status=$?; set -e
+        if [ "$status" -ne 124 ]; then
+          echo "forever FAIL $f ($2 $mode): exit $status, and it should still run"; exit 1
+        fi
+        ran=$((ran + 1))
+      fi
+    done
+  done
+  n=$((n + 1))
+done
+[ "$n" -gt 0 ] || { echo "forever FAIL no programs"; exit 1; }
+echo "forever ok   $n programs compile; $ran executables still run after 2 s"
+
 # The safe profile (Safe.check, docs/planning/07-safe-profile.md). The
 # programs of tests/Run/safe are in it for both targets (`safecc
 # --profile`), and the checked semantics on the program elaborated for the

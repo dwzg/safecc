@@ -36,6 +36,7 @@ import safecc_tests.Sem
 import safecc_tests.EndToEnd
 import safecc_tests.EndToEndWide
 import safecc_tests.Overview
+import safecc_tests.Loops
 import safecc_tests.Surface
 import safecc_tests.Witness
 /-!
