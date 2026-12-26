@@ -36,6 +36,9 @@ Implementation-defined choices (J.3.4):
 * String literals with different encoding prefixes are not concatenated
   (§6.4.5p5).
 
+`safecc.Front.TokenSpec` specifies the phases, and `tokens_iff` says that `tokens` is what the
+specification says.
+
 Floating constants are recognised (§6.4.4.2), so that they are told from
 malformed numbers, and kept as their spelling; the elaborator gives them
 their type and value (`safecc.Front.Elab.Fp.literal`).
@@ -167,8 +170,10 @@ def charToken (dm : DataModel) (s : String) : Except String Token := do
   else
     match us.getLast? with
     | none => .error "an empty character constant"
-    | some (esc, v) =>
-      if v < 2 ^ (8 * dm.sizeOf k) ∧ (esc ∨ v ≤ 0x10FFFF) then
+    | some (_, v) =>
+      -- the range is asked of each of them, and the last one has the value
+      if us.all (fun (esc, v) => if esc then v < 2 ^ (8 * dm.sizeOf k) else v ≤ 0x10FFFF) ∧
+          v < 2 ^ (8 * dm.sizeOf k) then
         .ok (.char (if dm.isSigned k ∧ (v : Int) > dm.maxValue k
           then (v : Int) - 2 ^ (8 * dm.sizeOf k) else v) k)
       else .error "a character constant is out of range of its type (C17 6.4.4.4p9)"
@@ -186,26 +191,24 @@ def undigraph : String → String
   | "<:" => "[" | ":>" => "]" | "<%" => "{" | "%>" => "}" | "%:" => "#" | "%:%:" => "##"
   | s => s
 
-/-- The string literals at the head of the tokens, concatenated (phase 6,
-§6.4.5p5): the prefix so far (none yet: `none`), the elements so far, in
-reverse. Returns them with the tokens that remain. -/
-def concatStrings (dm : DataModel) :
-    List Tok → Option String → List Nat → Except String (IntKind × List Nat × List Tok)
-  | t :: ts, pre, acc =>
-    if t.kind = .stringLit then do
-      let (p, us) ← stringUnits t.s.toList
-      let pre' ←
-        match pre with
-        | none => pure p
-        | some q =>
-          if p = q ∨ p = "" then pure q
-          else if q = "" then pure p
-          else throw "string literals with different encoding prefixes are not concatenated"
-      -- the element type is known only at the end, so check each prefix's own
-      let vs ← us.mapM (strUnits dm (prefixKind (if p = "" then pre' else p)))
-      concatStrings dm ts (some pre') (vs.flatten.reverse ++ acc)
-    else .ok (prefixKind (pre.getD ""), acc.reverse, t :: ts)
-  | [], pre, acc => .ok (prefixKind (pre.getD ""), acc.reverse, [])
+/-- The encoding prefix of adjacent string literals with these prefixes (§6.4.5p5): the one that some of
+them have, `""` if none has one. There is none if they have different ones. -/
+def joinPrefix : List String → Option String
+  | [] => some ""
+  | p :: ps =>
+    match joinPrefix ps with
+    | none => none
+    | some q => if p = "" then some q else if q = "" ∨ q = p then some p else none
+
+/-- Adjacent string literals as one (phase 6, §6.4.5p5): the element type and the elements. Each literal
+is decoded by itself, and encoded with the prefix that they have together. -/
+def joinStrings (dm : DataModel) (l : List Tok) : Except String (IntKind × List Nat) := do
+  let ps ← l.mapM fun t => stringUnits t.s.toList
+  match joinPrefix (ps.map (·.1)) with
+  | none => throw "string literals with different encoding prefixes are not concatenated"
+  | some q =>
+    let vs ← (ps.map (·.2)).flatten.mapM (strUnits dm (prefixKind q))
+    return (prefixKind q, vs.flatten)
 
 /-- Phases 5 to 7 on the preprocessing tokens of a translation unit. The
 fuel bounds the number of tokens. -/
@@ -231,8 +234,11 @@ def tokensAux (dm : DataModel) : Nat → List Tok → Array LTok → Except Stri
       | .ok k => emit k
       | .error e => fail e
     | .stringLit =>
-      match concatStrings dm (t :: ts) none [] with
-      | .ok (k, vs, rest) => tokensAux dm n rest (out.push { tok := .str k vs, line := t.line })
+      -- the literals that follow it
+      let more := ts.takeWhile (·.kind == .stringLit)
+      match joinStrings dm (t :: more) with
+      | .ok (k, vs) =>
+        tokensAux dm n (ts.drop more.length) (out.push { tok := .str k vs, line := t.line })
       | .error e => fail e
     | .punct => emit (.punct (undigraph t.s))
     | .other => fail s!"stray '{t.s}' in the program (C17 6.4p2)"

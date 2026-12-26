@@ -419,7 +419,6 @@ def frozen (src : String) : String :=
 #guard out "static int g; static int *f(void) { return &g; } static int h(long *p) { return (int)*p; } int main(void) { return h((long *)f()); }" "changes the type it points to"
 #guard out "static int g; static int *f(void) { return &g; } int main(void) { return *f(); }" "the pointer that a call returns is dereferenced"
 #guard out "static int g; static int f(void) { return 0; } static int h(int *p) { return p == f(); } int main(void) { return h(&g); }" "error"
--- not in the profile yet: pointers to pointers
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
 -- < (6.5.8p5)
 #guard prof "static int f(int *p, int *q) { return p == q; } int main(void) { int x = 1; return f(&x, &x); }" = "in"
@@ -442,7 +441,7 @@ def frozen (src : String) : String :=
 #guard out "static int g; static int f(int *p) { return p < &g; } int main(void) { return f(&g); }" "a relational comparison of pointers"
 #guard out "static int g; static int f(int *p) { return &g >= p; } int main(void) { return f(&g); }" "a relational comparison of pointers"
 #guard out "static int f(int *p) { return p == (int *)4; } int main(void) { int y = 0; return f(&y); }" "a pointer compared that is not in the profile"
-#guard out "static int f(int **p) { return 1; } int main(void) { return f(0); }" "object p of type int * * is not in the profile"
+#guard prof "static int f(int **p) { return 1; } int main(void) { return f(0); }" = "in"
 #guard out "static int f(volatile int *p) { return *p; } int main(void) { int x = 1; return f(&x); }" "is not in the profile"
 -- an array is passed as a pointer to its first element (C17 6.3.2.1p3)
 #guard prof "int a[3]; static int first(int *p) { return *p; } int main(void) { return first(a); }" = "in"
@@ -714,9 +713,10 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard prof "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { return f(x); } static int app2(int (*g)(int), int x) { return app(g, x); } int main(void) { return app2(inc, 3); }" = "in"
 #guard prof "static int inc(int x) { return x + 1; } static int app(int (*const f)(int), int x) { return f(x); } int main(void) { return app(inc, 1); }" = "in"
 #guard prof "static int app(int (*f)(int), int x) { return x > 0 ? app(f, x - 1) + f(x) : 0; } static int sq(int x) { return x * x; } int main(void) { return app(sq, 3); }" = "in"
-#guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { f = inc; return f(x); } int main(void) { return app(inc, 3); }" "a pointer that is not in the profile is assigned"
-#guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { int (*h)(int) = f; return h(x); } int main(void) { return app(inc, 3); }" "object h of type int(int) * is not in the profile"
-#guard out "static int inc(int x) { return x + 1; } int main(void) { int (*f)(int) = inc; return f(1); }" "object f of type int(int) * is not in the profile"
+#guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { f = inc; return f(x); } int main(void) { return app(inc, 3); }" "a pointer to a function is assigned to a parameter"
+#guard prof "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { int (*h)(int) = f; return h(x); } int main(void) { return app(inc, 3); }" = "in"
+#guard prof "static int inc(int x) { return x + 1; } int main(void) { int (*f)(int) = inc; return f(1); }" = "in"
+#guard out "static int inc(int x) { return x + 1; } int main(void) { int (*f)(int) = inc, (**g)(int) = &f; return (*g)(1); }" "the address of f is assigned to a pointer"
 #guard out "static int inc(int x) { return x + 1; } static int app(int (*f)(int), int x) { return f == f; } int main(void) { return app(inc, 3); }" "f is not a pointer that has been assigned"
 #guard out "static int app(int (*f)(int), int x) { return f(x); } int main(void) { return app(0, 1); }" "not the name of a function or a pointer to a function the function was given"
 -- the parameters of a function called through a pointer are not declared
@@ -724,7 +724,7 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard out "static int sum(int n, int *__counted_by(n) p) { return n; } static int app(int (*f)(int, int *), int x) { return x; } int main(void) { return app(sum, 3); }" "has a parameter declared with __counted_by"
 -- an out-parameter of a function called through a pointer is passed an
 -- object that is assigned
-#guard out "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x; f(&x); return x; } int main(void) { return app(set); }" "is passed through f"
+#guard out "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x; f(&x); return x; } int main(void) { return app(set); }" "is passed through a pointer to a function"
 #guard prof "static void set(int *p) { *p = 1; } static int app(void (*f)(int *)) { int x = 0; f(&x); return x; } int main(void) { return app(set); }" = "in"
 
 -- pointers to objects of the function (stage 29): `p = &y` for an object
@@ -1042,6 +1042,11 @@ def list (decls main : String) (t : Target := Target.rv64) : String :=
 /-- Whether such a program is outside the profile for a reason that contains `frag`. -/
 def outList (decls main frag : String) : Bool := out (nodes ++ decls ++ "\nint main(void) { " ++ main ++ " }") frag
 
+/-- Functions, and what holds pointers to them. -/
+def ops : String := "typedef int (*op)(int); static int inc(int x) { return x + 1; } static int dec(int x) { return x - 1; }
+struct s { op f; int k; }; static const op table[3] = {inc, dec}; static struct s now = {&dec, 1};
+"
+
 -- what may be stored, and where
 #guard list "" "head = &pool[1]; head->next = 0; pool[2].next = head; pool[2].to[1] = pool[2].next; return head->next == 0;" = "in"
 #guard list "" "int i = 2; head = &pool[i]; head->to[i - 1] = first; head = head->to[1]; return head == first;" Target.rv32 = "in"
@@ -1077,6 +1082,26 @@ def outList (decls main frag : String) : Bool := out (nodes ++ decls ++ "\nint m
 #guard outList "" "first = 0; return 0;" "error"
 -- a pointer to a pointer is stored as another
 #guard list "static struct node **link = &head;" "*link = first; link = &(*link)->next; *link = 0; return head->next == 0;" = "in"
+-- pointers to pointers as objects of a function and as parameters (6.7.6.1), to links and to objects of the
+-- function that hold static pointers; a call may fill such an object
+#guard list "static void put(struct node **p, struct node *n) { while (*p) p = &(*p)->next; *p = n; }" "put(&head, &pool[1]); put(&head, first); return head->next == first;" = "in"
+#guard list "static int pop(struct node **out) { *out = head; if (head) head = head->next; return head != 0; }" "struct node *n; pop(&n); return n == 0;" = "in"
+#guard list "static int f(struct node **p, struct node **q) { return p == q ? 0 : (*p)->key; } struct list { struct node *a; }; static int g(struct list *l) { return f(&l->a, &l->a); }" "static struct list l; return g(&l);" Target.rv32 = "in"
+#guard outList "static struct node *t; static void put(struct node **p) { t = *p; }" "struct node n = {1}; struct node *m = &n; put(&m); return 0;" "the address of the pointer m is passed"
+#guard outList "static int pop(int c, struct node **out) { if (c) *out = head; return c; }" "struct node *n; pop(0, &n); return n == 0;" "may be unassigned"
+-- pointers to functions in objects of static storage duration (6.3.2.1p4, 6.7.9p4): in tables, assigned, from a
+-- parameter, in objects of a function that hold them; a call checks them for null (6.5.2.2p1)
+#guard prof (ops ++ "int main(void) { int s = 0; for (int i = 0; i < 3; i++) if (table[i]) s += table[i](i); return s + now.f(1); }") = "in"
+#guard prof (ops ++ "static void set(op f) { now.f = f; } int main(void) { set(dec); now.f = &inc; now.f = table[1]; return now.f == dec; }") Target.rv32 = "in"
+#guard prof (ops ++ "static op get(int k) { return k ? now.f : inc; } int main(void) { now.f = get(0); struct s x = now; return x.f(2); }") = "in"
+-- not a function that keeps what it is given, nor one with a count, nor one of another type (6.5.2.2p9)
+#guard out "static const int *last; static void keep(const int *p) { last = p; } static void (*const t[1])(const int *) = {keep}; int main(void) { int a = 3; t[0](&a); return 0; }" "keep, which has the type of a function called through a pointer, stores or returns the pointer p"
+#guard out "static int f(int *__counted_by(n) p, int n) { return p[0]; } static int (*const t[1])(int *, int) = {f}; int main(void) { return 0; }" "t is initialised with an address that is not"
+#guard out (ops ++ "static int (*const u[1])(void) = {(int (*)(void))inc}; int main(void) { return u[0](); }") "u is initialised with an address that is not"
+-- not passed on, for it may be null
+#guard out (ops ++ "static int app(op f) { return f(1); } int main(void) { return app(now.f); }") "an argument for a pointer to a function"
+-- the pointer is evaluated once
+#guard out (ops ++ "static int i; int main(void) { return table[i++](2); }") "whose evaluation changes an object"
 -- `<` (6.5.8p5), and subscripts of a stored pointer
 #guard outList "" "return head < first;" "a relational comparison of pointers"
 #guard outList "static int t[4], *q = t;" "return q[1];" "q"

@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.EndToEndEval
 import safecc.Front.PP.ExecUnique
+import safecc.Front.Scope.OneTree
+import safecc.Front.TokenSpec
 
 /-!
 # The end-to-end theorem from the text of the source file
@@ -9,10 +11,12 @@ import safecc.Front.PP.ExecUnique
 the source file and of the files that it includes, and `runFile_exit` says of them
 what the executable does: translation phases 1 to 4 are those of the specification
 (`safecc.Front.PP.Phase4`), the tree is the derivation of the tokens in the grammar
-of Annex A.2 that the standard means (`safecc.Front.Scoping.Right`), and the process does what the surface semantics says of the tree.
+of Annex A.2 that the standard means (`safecc.Front.Scoping.Right`; there is no other,
+`right_unique`), and the process does what the surface semantics says of the tree.
 
-What is left to trust between the characters and the tree: that `tokens` transcribes
-phases 5 to 7 (§5.1.1.2p1(5) to (7), §6.4).
+`runFile_exit_spec` says the same without a function of the compiler between the characters and the tree:
+phases 5 to 7 are those of `safecc.Front.Phase7` (§5.1.1.2p1(5) to (7), §6.4), and each of the three
+relations has one result.
 -/
 
 namespace safecc.Front.Sem
@@ -55,7 +59,8 @@ file and the files `files` that it can include. Then:
 * the text has the preprocessing tokens `pts` after translation phase 4, by the specification of §6.10
   (`Phase4`), and no others (`phase4_unique`);
 * they become the tokens `ts` in phases 5 to 7, and `tu` is the derivation tree of these in the grammar of
-  Annex A.2 that the standard means by its scopes and its rules on typedef names (`Scoping.Right`);
+  Annex A.2 that the standard means by its scopes and its rules on typedef names (`Scoping.Right`), of
+  which there is only one (`Scoping.right_unique`);
 * `runSource` gives `o`, `v` and `m'` for this tree, by the surface semantics;
 * whatever the devices answer, the process that the executable makes, loaded as `s`, never fails, terminates
   with the exit status `v` and the accesses of `main` to devices as its trace, with no other, and does not
@@ -84,5 +89,35 @@ theorem runFile_exit {t : Target} {files : String → Option String} {path src :
   rename_i tu htu
   obtain ⟨pts, ts, h1, h2, h3⟩ := parseFile_sound htu
   exact ⟨⟨pts, ts, tu, h1, h2, h3, h⟩, runSource_exit ht h hp hs⟩
+
+/-- **From the characters to the process, by the specifications alone.** `runFile_exit` with phases 5 to 7 by
+their specification (`Phase7`), and with the tree as the only one that the text has: the text has the
+preprocessing tokens `pts` by §5.1.1.2p1(1) to (4) and §6.10, these are the tokens `ts` by (5) to (7) and
+§6.4, `tu` is a derivation of them by Annex A.2 and the rules on scopes, and whoever follows the three
+relations for this text gets the same tree. The syntax tree `tu` has the line numbers besides, which
+`runSource` gives with an error only. -/
+theorem runFile_exit_spec {t : Target} {files : String → Option String} {path src : String} {ly : Layout}
+    {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem} (ht : t ∈ Target.all)
+    (h : runFile t files path src ly fuel d fpFuel = .ok (o, v, m'))
+    {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img)
+    (hs : EmitProof.Loads img s) :
+    (∃ (pts : List PP.PTok) (ts : List LTok) (tu : Ast.TransUnit),
+      PP.Phase4 .safecc t files path src pts ∧ Phase7 t.dataModel pts ts ∧
+      Scoping.Right (ts.map (·.tok)) tu.tree ∧
+      (∀ pts' ts' tree, PP.Phase4 .safecc t files path src pts' → Phase7 t.dataModel pts' ts' →
+        Scoping.Right (ts'.map (·.tok)) tree → tree = tu.tree) ∧
+      runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) ∧
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨⟨pts, ts, tu, h1, h2, h3, h4⟩, h5⟩ := runFile_exit ht h hp hs
+  have h6 := tokens_iff.1 h2
+  refine ⟨⟨_, _, tu, h1, h6, h3, fun pts' ts' tree a b c => ?_, h4⟩, h5⟩
+  cases PP.phase4_unique a h1
+  cases phase7_unique b h6
+  exact Scoping.right_unique c h3
 
 end safecc.Front.Sem

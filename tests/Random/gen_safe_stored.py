@@ -5,16 +5,22 @@ Usage: gen_safe_stored.py FROM TO DIR   (one program per seed, DIR/rNNNN.c)
 
 A pool of nodes of static storage duration (C17 6.2.4p3) with links that are members and elements
 (6.7.2.1p3), objects of static storage duration of pointer type, and tables of pointers with initializers
-(6.6p9). Random operations change the links and read through them: every link is null or points to a node of the
-pool, and is checked before it is followed, so the behaviour is defined. The program returns a checksum below 128.
+(6.6p9), and pointers to the links (6.7.6.1). A constant table and a member that is assigned point to functions. The
+programs of odd seeds call them (6.5.2.2p1): their first line is the comment CALLS, since they have no bound on their
+memory. Random operations change the links and read through them: every link is null or
+points to a node of the pool, and is checked before it is followed, so the behaviour is defined. The program returns a checksum below 128.
 """
 import random, sys
 
 INTS = ['int', 'unsigned', 'short', 'unsigned char', 'signed char', 'long long', '_Bool']
 
 
+CALLS = '/* calls through stored pointers */\n'
+
+
 def prog(seed):
     r = random.Random(seed)
+    calls = seed % 2 == 1
     size, links = r.randrange(3, 9), r.randrange(1, 4)
     types = [r.choice(INTS) for _ in range(r.randrange(1, 4))]
     real = seed % 5 == 0
@@ -24,7 +30,7 @@ def prog(seed):
         fields.append('float f;')
     fields += ['struct node *to[%d];' % links, 'struct node *up;', 'struct { short a[3]; struct node *peer; } in;']
     r.shuffle(fields)
-    o = ['static unsigned h = 1;\n', 'static void mix(unsigned x) { h = h * 31u + x; h ^= h >> 15; }\n',
+    o = [CALLS if calls else '', 'static unsigned h = 1;\n', 'static void mix(unsigned x) { h = h * 31u + x; h ^= h >> 15; }\n',
          'struct node { %s };\n' % ' '.join(fields),
          'static struct node pool[%d], extra;\n' % size,
          'static struct node *head, *spare = &pool[%d], *const fixed = &pool[%d];\n' % (r.randrange(size), r.randrange(size)),
@@ -52,8 +58,44 @@ def prog(seed):
         r.randrange(1, 6), link('n'), num('n'), ' + (unsigned)(n->f * 2)' if real else ''))
     o.append('static struct pair both(struct node *a, struct node *b) { struct pair p = {a, b}; p.n = a == b; return p; }\n')
 
+    o.append('static int pop(struct node **from, struct node **out) { *out = *from; if (!*from) return 0; *from = (*out)->%s; return 1; }\n'
+             % r.choice(['up', 'in.peer', 'to[0]']))
+    o.append('static void swap(struct node **a, struct node **b) { struct node *t = *a; *a = *b; *b = t; }\n')
+
+    # functions of one type, in a constant table with null pointers in it and in a member
+    acts = r.randrange(1, 4)
+    o.append('typedef unsigned (*act)(struct node *, unsigned);\n')
+    for i in range(acts):
+        o.append('static unsigned act%d(struct node *n, unsigned x) { if (!n) return x + %du; %s return (unsigned)%s; }\n' % (
+            i, i, r.choice(['', '%s = 0;' % link('n'), '%s = x %% 7u;' % num('n')]), num('n')))
+    slots = r.randrange(acts, 6)
+    o.append('static const act acts[%d] = {%s};\n' % (
+        slots, ', '.join(['act%d' % i if r.random() < 0.8 else '0' for i in range(acts)])))
+    o.append('static struct { int uses; act run; } unit = {0, %s};\n' % r.choice(['0', '&act0']))
+
+    def spot(p=None):
+        """The address of an object of pointer type, of static storage duration or `p`."""
+        return r.choice((['&' + p] if p else []) + ['&head', '&spare', '&table[x %% %du]' % size, '&kept.b', '&pool[x %% %du].up' % size])
+
     def stmt(p, q):
-        k = r.randrange(14)
+        k = r.randrange(21 if calls else 19)
+        if k == 19:
+            return 'if (acts[x %% %du]) mix(acts[x %% %du](%s, x));' % (slots, slots, p)
+        if k == 18:
+            return 'unit.run = %s; mix(unit.run == acts[%d]);' % (
+                r.choice(['act%d' % r.randrange(acts), 'acts[x %% %du]' % slots, '0']), r.randrange(slots))
+        if k == 20:
+            return 'if (unit.run) { mix(unit.run(%s, x)); unit.uses++; }' % r.choice([p, 'pick(x)', '&pool[x %% %du]' % size])
+        if k == 14:
+            return '{ struct node *t; mix((unsigned)pop(%s, &t)); if (t) mix((unsigned)%s); }' % (spot(p), num('t'))
+        if k == 15:
+            return 'swap(%s, %s);' % (spot(p), spot(q))
+        if k == 16:
+            l = r.choice(['up', 'in.peer', 'to[%d]' % r.randrange(links)])
+            return ('{ struct node **w = %s; for (int i = 0; *w && i < %d; i++) { mix((unsigned)%s); w = &(*w)->%s; } *w = %s; }'
+                    % (spot(), r.randrange(1, 5), num('(*w)'), l, r.choice(['0', p, q])))
+        if k == 17:
+            return '{ struct node **w = %s; if (*w && (*w)->up) *w = (*w)->up; mix(*w == %s); }' % (spot(), p)
         if k == 0:
             return '%s = %s;' % (p, r.choice(['pick(x)', 'next(%s, x)' % q, 'head', 'spare', 'table[x %% %du]' % size, 'fixed']))
         if k == 1:
@@ -103,6 +145,8 @@ def prog(seed):
         o.append('    f%d(%s, x * %du + %du);\n' % (r.randrange(last + 1), r.choice(['head', 'spare', 'pick(x)', 'fixed', '&extra', 'view == 0 ? 0 : head']),
                                                 r.randrange(1, 9), r.randrange(9)))
     o.append('  }\n  for (int i = 0; i < %d; i++) see(&pool[i], (unsigned)i);\n  see(head, 1u); see(spare, 2u); see(&extra, 3u);\n' % size)
+    if calls:
+        o.append('  if (acts[0]) mix(acts[0](head, 1u));\n')
     o.append('  return (int)(h % 128u);\n}\n')
     return ''.join(o)
 

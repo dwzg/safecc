@@ -14,9 +14,12 @@ in a mode (`Mode`) that says what the place where they stand needs; `relE`
 decides it (`relE_sound`), and `safecc.Front.Guard.Sim` proves what it means for the
 runs of the two programs.
 
-With `loose = true`, a check may end the program in a run that has a
-meaning without the check. With `loose = false`, every check is one that
-can only fire where the program without it has no meaning.
+With `loose = true`, a check may end the program in a run in which `main` returns
+without the check. With `loose = false`, every check is one that can only fire where the
+program without it does not return: it has no meaning, or it runs forever before it
+comes to the access or the call that has none, as `*p = f()` for a null `p` and an `f` that does
+not return, since the check stands before the other operand. (§6.5.3.2p4 and §6.5.16p3 allow that for
+`*p`; for a call through a null pointer the arguments come first, §6.5.2.2p10.)
 -/
 
 namespace safecc.Front.Guard
@@ -343,6 +346,10 @@ inductive Rel : Mode → Expr → Expr → Prop where
       Rel .rv (.vstore k a c) (.vstore k b d)
   | call {t : CType} {f g : Expr} {as bs : List Expr} : Rel .rv f g → as.length = bs.length →
       (∀ p ∈ as.zip bs, Rel .rv p.1 p.2) → Rel .rv (.call t f as) (.call t g bs)
+  -- a call through a pointer that is checked not to be null: a call through a null pointer is undefined
+  -- (§6.5.2.2p1), whatever its arguments are
+  | callPtr {t t' : CType} {f g : Expr} {as bs : List Expr} : Safe.still f = true → Rel .rv f g → as.length = bs.length →
+      (∀ p ∈ as.zip bs, Rel .rv p.1 p.2) → Rel .rv (.call t (checkedPtr t' f) as) (.call t g bs)
 
 /-- The modes in which two expressions are related, as `relE` finds them. -/
 structure Modes where
@@ -555,7 +562,11 @@ def relE : Expr → Expr → Modes
     | _ => {}
   | .call t f as, e =>
     match e with
-    | .call t' g bs => .val e ((relE f g).rv && relEs as bs && decide (t = t'))
+    | .call t' g bs =>
+      let checked := match f with
+        | .comma a c => ptrOk a c && (relE c g).rv
+        | _ => false
+      .val e (((relE f g).rv || checked) && relEs as bs && decide (t = t'))
     | _ => {}
   | .cast s d a, e =>
     let same := match e with
@@ -723,14 +734,29 @@ theorem Sound.checked {a c e : Expr} {r : Modes} (h : Sound loose dm T Γ c e r)
       · cases e
   · exact .nil _ _
 
-theorem ptrOk_rel {a c e : Expr} (h : ptrOk a c = true) (hr : Rel loose dm T Γ .rv c e) :
-    Rel loose dm T Γ (.dp 0) (.comma a c) e := by
+theorem ptrOk_form {a c : Expr} (h : ptrOk a c = true) :
+    ∃ t, .comma a c = checkedPtr t c ∧ Safe.still c = true := by
   unfold ptrOk at h
   split at h
   · simp only [Bool.and_eq_true] at h
     obtain rfl := Safe.sameE_eq _ _ h.1
-    exact .checkPtr h.2 hr
+    exact ⟨_, rfl, h.2⟩
   · cases h
+
+theorem ptrOk_rel {a c e : Expr} (h : ptrOk a c = true) (hr : Rel loose dm T Γ .rv c e) :
+    Rel loose dm T Γ (.dp 0) (.comma a c) e := by
+  obtain ⟨t, e, hs⟩ := ptrOk_form h
+  rw [e]
+  exact .checkPtr hs hr
+
+/-- The callee of a call that is checked not to be null (`checkedPtr`). -/
+theorem callPtr_rel {t : CType} {a c g : Expr} {as bs : List Expr} (h : ptrOk a c = true)
+    (hr : Rel loose dm T Γ .rv c g) (hl : as.length = bs.length)
+    (hp : ∀ p ∈ as.zip bs, Rel loose dm T Γ .rv p.1 p.2) :
+    Rel loose dm T Γ .rv (.call t (.comma a c) as) (.call t g bs) := by
+  obtain ⟨t2, e2, hs⟩ := ptrOk_form h
+  rw [e2]
+  exact .callPtr hs hr hl hp
 
 theorem Sound.castInt {a e : Expr} {s : CType} {k : IntKind} {m : Modes} {same num : Bool}
     (hk : k.isChar = false) (hs : same = true → Rel loose dm T Γ .rv (.cast s (.int k) a) e)
@@ -1109,10 +1135,16 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
     split
     · rename_i t' g bs
       refine .val fun h => ?_
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
       obtain ⟨⟨h1, h2⟩, rfl⟩ := h
       obtain ⟨h3, h4⟩ := relEs_sound as bs h2
-      exact .call ((relE_sound f g).rv h1) h3 h4
+      rcases h1 with h1 | h1
+      · exact .call ((relE_sound f g).rv h1) h3 h4
+      · split at h1
+        · rename_i a c
+          rw [Bool.and_eq_true] at h1
+          exact callPtr_rel h1.1 ((relE_sound c g).rv h1.2) h3 h4
+        · cases h1
     · exact .nil _ _
   | .ptrCmp o a c, e =>
     unfold relE

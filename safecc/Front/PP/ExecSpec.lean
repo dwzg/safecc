@@ -131,7 +131,14 @@ def SLine.NoLone (l : SLine) : Prop := ∀ i ∈ l.items, i.1.isLone = false
 /-- What a directive that is processed has to be, apart from its tokens. -/
 def SLine.Proper (l : SLine) : Prop := l.NoLone ∧ l.SpaceOk
 
-/-- `__VA_ARGS__` does not occur (§6.10.3p5). -/
+/-- `__VA_ARGS__` does not occur. It "shall occur only in the replacement-list of a function-like macro that
+uses the ellipsis notation in the parameters" (§6.10.3p5, a constraint). So it can be no name of a macro
+in `#define`, `#undef`, `#ifdef`, `#ifndef` or behind `defined`, and no parameter, and it can stand neither in
+`#if`, `#elif`, `#include`, `#line` and `#pragma`, nor in text. It is our reading that it can also neither be in
+the string of a `_Pragma` nor come from `##` (`Pasted`), of which p5 does not speak; gcc and clang do the same. For
+a group that is skipped nothing of this holds: its directives are processed "only to determine the name
+that identifies the directive", and "the rest of the directives' preprocessing tokens are ignored, as are the other
+preprocessing tokens in the group" (§6.10.1p6). gcc and clang say nothing there, too. -/
 def NoVa (ts : Text) : Prop := ∀ t, .tok t ∈ ts → ¬ (t.kind = .ident ∧ t.s = "__VA_ARGS__")
 
 /-- The tokens of a text. -/
@@ -235,15 +242,24 @@ def HasName (cs : List Char) (angle : Bool) (name : List Char) : Prop :=
 def spelling (ts : Text) : List Char :=
   ts.flatMap fun | .tok t => t.s.toList | .ws => [' '] | _ => []
 
+/-- The characters begin with something in `<` and `>`, or in quotes, that is a header name with white space
+behind it (§6.10.2p2, p3), or else has characters with which the behaviour is undefined, whatever is behind
+it (§6.4.7p3): the delimiters are looked for in the characters, before there are other tokens. -/
+def HasForm (cs : List Char) : Prop :=
+  ∃ (angle : Bool) (name a : List Char), cs = (if angle then '<' else '"') :: name ++ (if angle then '>' else '"') :: a ∧
+    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∨ ¬ NameOk angle name)
+
 /-- The name of the header or file of an `#include`, and whether it is in `<` and `>`. -/
 inductive IncludeName (χ : Choices) (Γ : Ctx) (l : SLine) (args : Text) : Bool → List Char → Prop
   | direct {angle : Bool} {name : List Char} : HasName (l.afterName.flatMap Item.spelling) angle name →
       IncludeName χ Γ l args angle name
-  /-- §6.10.2p4: a line "that does not match one of the two previous forms". After macro
-  replacement it "shall match" one. How tokens make a header name is defined by the
-  implementation: here it is their spelling, with a space where white space was. -/
+  /-- §6.10.2p4: a line "that does not match one of the two previous forms". A line that begins with
+  characters for which the behaviour is undefined, as `<F("a")>` (§6.4.7p3), has no meaning, whatever the
+  macros in it are (`HasForm`). After macro replacement the line "shall match" one. How tokens make a
+  header name is defined by the implementation: here it is their spelling, with a space where white space
+  was. -/
   | computed {o : Text} {angle : Bool} {name : List Char} :
-      (∀ b m, ¬ HasName (l.afterName.flatMap Item.spelling) b m) → Repl χ Γ [] args o →
+      ¬ HasForm (l.afterName.flatMap Item.spelling) → Repl χ Γ [] args o →
       HasName (spelling (noLead (squeeze o))) angle name → IncludeName χ Γ l args angle name
 
 /-- The file or header with that name: its path, and its characters. -/
@@ -306,7 +322,7 @@ inductive Pragmas : List PTok → List PTok → Prop
       Pragmas (t :: ts) (t :: out)
   | op {t l s r : PTok} {is : List Item} {ts out : List PTok} : t.kind = .ident → t.s = "_Pragma" →
       l.Is "(" → s.kind = .stringLit → r.Is ")" → Lexes (destringize s.s.toList) is →
-      (∀ i ∈ is, i.isLone = false) →
+      (∀ i ∈ is, i.isLone = false) → (.ident, "__VA_ARGS__") ∉ itemToks is →
       PragmaOk (itemToks is) → Pragmas ts out → Pragmas (t :: l :: s :: r :: ts) out
 
 /-! ## The directives -/
@@ -340,7 +356,7 @@ inductive Exec (χ : Choices) (t : Target) (files : String → Option String) :
       Exec χ t files st ls st' out → Exec χ t files st (l :: ls) st' out
   /-- §6.10.6. No macro is replaced in it, which the implementation may choose (footnote 178). -/
   | pragma {st st' : State} {l : SLine} {a : Text} {ls : List SLine} {out : List PTok} :
-      l.kind = .named "pragma" a → l.Proper → PragmaOk (classed (toksOf a)) →
+      l.kind = .named "pragma" a → l.Proper → NoVa a → PragmaOk (classed (toksOf a)) →
       Exec χ t files st ls st' out → Exec χ t files st (l :: ls) st' out
   /-- §6.10.3p2, p7 to p10. A macro may only be defined again as what it is: the same
   parameters and the same replacement list, where "all white-space separations are considered

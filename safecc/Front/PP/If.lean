@@ -266,7 +266,7 @@ theorem controls_iff {env : Env} {n : Nat} {ts ts1 ts2 : List Tok} {ks : List To
 
 /-- **The condition of `#if` is the one of the standard** (C17 §6.10.1p1 to p4),
 for the choices of safecc in macro replacement, and there is no other. -/
-theorem condValue_sound {env : Env} {ts : List Tok} {b : Bool} (h : condValue dm env ts = .ok b) :
+theorem condValue_sound {env : Env} {n : Nat} {ts : List Tok} {b : Bool} (h : condValue dm env n ts = .ok b) :
     Controls .safecc dm (ctx env) (text ts) b ∧
       ∀ b', Controls .safecc dm (ctx env) (text ts) b' → b' = b := by
   unfold condValue at h

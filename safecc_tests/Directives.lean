@@ -28,7 +28,7 @@ def Cond (dm : DataModel) (defs src : String) (b : Bool) : Prop :=
 
 def condRuns (dm : DataModel) (defs src : String) (b : Bool) : Bool :=
   match envOf defs, toks src with
-  | some env, some ts => match condValue dm env ts with
+  | some env, some ts => match condValue dm env maxSteps ts with
     | .ok b' => b == b'
     | .error _ => false
   | _, _ => false

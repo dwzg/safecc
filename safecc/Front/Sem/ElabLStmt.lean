@@ -2,6 +2,8 @@
 import safecc.Front.Sem.ElabNest
 import safecc.Front.Sem.ElabDeclr
 import safecc.Front.Sem.ElabEnum
+import safecc.Front.Sem.Turns
+import safecc.C.MachineLoop
 
 /-!
 # The elaborator on `switch`, labels, `goto` and `return`
@@ -521,14 +523,16 @@ theorem loop_jump {r : LRes} (h1 : r.failed = true) (h2 : r.bad = false)
 /-- The core statement `cs` and the statement `st`, in the body of a
 `switch` of promoted type `k`: the core gives each result of `st` that
 is not a failure, from a small memory, from its beginning or from a label
-of the `switch` or an ordinary label; it has the labels `st` has; and its
-`case` labels are values of type `k`. -/
+of the `switch` or an ordinary label; it has the labels `st` has; its
+`case` labels are values of type `k`; and if `st` comes to a loop and makes some turns
+of it, the core does. -/
 structure AgreeL (dm : DataModel) (σ : PEnv) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
     (cs : Stmt) (st : Ast.Stmt) : Prop where
   fwd : ∀ m t r, Small dm ctx m → LRun dm σ m st t r → TgtOk k t → r.bad = false →
     SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   lab : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm σ t st
   caseIn : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v
+  loop : ∀ m n m', Small dm ctx m → StmtTurns dm σ m st n m' → Machine.LoopAt ctx env cs m n m'
 
 /-- `AgreeL` for block items. -/
 structure AgreeLI (dm : DataModel) (σ : PEnv) (ps : List Pointer) (k : IntKind) (ctx : Ctx Stmt) (env : C.Env)
@@ -537,6 +541,7 @@ structure AgreeLI (dm : DataModel) (σ : PEnv) (ps : List Pointer) (k : IntKind)
     SmallL dm ctx r ∧ ∃ f, execStmt ctx env f cs (t.map Tgt.core) m = lcoreOut r
   lab : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm σ t items
   caseIn : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v
+  loop : ∀ m n m', Small dm ctx m → LoopTurns dm σ ps m items n m' → Machine.LoopAt ctx env cs m n m'
 
 theorem AgreeL.fwdN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : AgreeL dm σ k ctx env cs st)
     {m : Mem} {r : LRes} (hm : Small dm ctx m) (hr : LRun dm σ m st none r) (hf : r.bad = false) :
@@ -566,7 +571,9 @@ def RawNI (dm : DataModel) (σ : PEnv) (ps : List Pointer) (k : IntKind) (ctx : 
 
 theorem AgreeL.ofN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : RawN dm σ k ctx env cs st)
     (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm σ t st)
-    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) : AgreeL dm σ k ctx env cs st where
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v)
+    (hlp : ∀ m n m', Small dm ctx m → StmtTurns dm σ m st n m' → Machine.LoopAt ctx env cs m n m' := by
+      intro _ _ _ _ h; cases h) : AgreeL dm σ k ctx env cs st where
   fwd m t r hm hr hk hf := by
     cases hr with
     | run h0 hcat =>
@@ -577,11 +584,14 @@ theorem AgreeL.ofN {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : RawN dm σ k c
         rw [he _ _ rfl] at hl'; cases hl'
   lab := hl
   caseIn := hc
+  loop := hlp
 
 theorem AgreeLI.ofN {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
     (h : RawNI dm σ ps k ctx env cs items)
     (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm σ t items)
-    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) :
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v)
+    (hlp : ∀ m n m', Small dm ctx m → LoopTurns dm σ ps m items n m' → Machine.LoopAt ctx env cs m n m' := by
+      intro _ _ _ _ h; cases h) :
     AgreeLI dm σ ps k ctx env cs items where
   fwd m t r hm hr hk hf := by
     cases hr with
@@ -593,6 +603,7 @@ theorem AgreeLI.ofN {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
         rw [he _ _ rfl] at hl'; cases hl'
   lab := hl
   caseIn := hc
+  loop := hlp
 
 /-- What a statement whose core statement catches a `goto` to a label
 in it needs: the core runs the statement and then catches a `goto` to
@@ -682,20 +693,70 @@ end
 theorem AgreeL.ofC {k : IntKind} {cs : Stmt} {st : Ast.Stmt} (h : RawC dm σ k ctx env cs st)
     (hp : ∀ l, cs.catches l = true → hasL dm σ (.named l) st = true)
     (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasL dm σ t st)
-    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) : AgreeL dm σ k ctx env cs st where
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v)
+    (hlp : ∀ m n m', Small dm ctx m → StmtTurns dm σ m st n m' → Machine.LoopAt ctx env cs m n m' := by
+      intro _ _ _ _ h; cases h) : AgreeL dm σ k ctx env cs st where
   fwd _ _ _ hm hr hk hf := runC_fwd h hp hr rfl hm hk hf
   lab := hl
   caseIn := hc
+  loop := hlp
 
 theorem AgreeLI.ofC {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
     (h : RawCI dm σ ps k ctx env cs items)
     (hp : ∀ l, cs.catches l = true → hasLI dm σ (.named l) items = true)
     (hl : ∀ t, TgtOk k (some t) → cs.hasLabel t.core = hasLI dm σ t items)
-    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v) :
+    (hc : ∀ v, cs.hasLabel (.caseOf v) = true → dm.inRange k v)
+    (hlp : ∀ m n m', Small dm ctx m → LoopTurns dm σ ps m items n m' → Machine.LoopAt ctx env cs m n m' := by
+      intro _ _ _ _ h; cases h) :
     AgreeLI dm σ ps k ctx env cs items where
   fwd _ _ _ hm hr hk hf := runCI_fwd h hp hr rfl hm hk hf
   lab := hl
   caseIn := hc
+  loop := hlp
+
+/-! ## Turns of a loop -/
+
+theorem goes_of {oc : Option Expr} {f : Nat} {x : Int} {m m1 : Mem} (h : ccond ctx env f oc m = .ok (x != 0, m1)) (hx : x ≠ 0) :
+    Machine.Goes ctx env oc m m1 := by
+  rw [show (x != 0) = true by simpa using hx] at h
+  cases oc with
+  | none => simp only [ccond, Except.ok.injEq, Prod.mk.injEq, true_and] at h; exact h.symm
+  | some e =>
+    simp only [ccond] at h
+    cases hv : evalRv ctx env f e m with
+    | error _ => simp only [hv] at h; cases h
+    | ok p =>
+      obtain ⟨v, m0⟩ := p
+      simp only [hv] at h
+      cases ht : Interp.truth v m0 with
+      | error _ => simp only [ht] at h; cases h
+      | ok q => simp only [ht] at h; cases h; exact ⟨f, v, m0, hv, by unfold act; rw [ht]⟩
+
+theorem steps_of {os : Option Expr} {f : Nat} {m m1 : Mem} (h : cstep ctx env f os m = .ok m1) :
+    Machine.Steps ctx env os m m1 := by
+  cases os with
+  | none => simp only [cstep, Except.ok.injEq] at h; exact h.symm
+  | some e =>
+    simp only [cstep] at h
+    cases hv : evalRv ctx env f e m with
+    | error _ => simp only [hv, effOf] at h; cases h
+    | ok p => simp only [hv, effOf] at h; cases h; exact ⟨f, p.1, hv⟩
+
+/-- The turns of a loop of the source are turns of the loop of its core. -/
+theorem Turns.core {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.Expr} {cb : Stmt} {b : Ast.Stmt}
+    (hc : CondP dm σ ctx env oc c) (hs : StepP dm σ ctx env cs st) (hb : AgreeL dm σ k ctx env cb b) {n : Nat} {m m' : Mem}
+    (h : Turns dm σ c st b n m m') : Small dm ctx m → Machine.Turns ctx env oc cs cb n m m' := by
+  induction h with
+  | zero => exact fun _ => .zero
+  | @next n m x m1 o m2 m3 m' h1 hx h2 ho h3 _ ih =>
+    intro hm
+    obtain ⟨hs1, N, hN⟩ := hc m hm x m1 h1
+    obtain ⟨hs2, f, hf⟩ := hb.fwdN hs1 h2 rfl
+    obtain ⟨hs3, N3, hN3⟩ := hs m2 hs2 m3 h3
+    refine .next (o := (match o with | .cont => .cont | _ => .normal)) (goes_of (hN N (Nat.le_refl _)) hx) (hf.trans ?_) ?_
+      (steps_of (hN3 N3 (Nat.le_refl _))) (ih hs3)
+    · cases o <;> first | rfl | exact absurd rfl ho
+    · cases o <;> simp
 
 /-! ## Statements -/
 
@@ -870,7 +931,13 @@ theorem agreeL_block {k : IntKind} {cs : Stmt} {items : List Ast.BlockItem}
         rw [lkill_nil] at hf ⊢
         obtain ⟨a, b⟩ := h.fwd _ _ _ hm h' hk hf
         exact ⟨a, fun l m e ec => h'.esc l m e ec.enter, b⟩)
-    h.lab h.caseIn
+    h.lab h.caseIn (fun m n m' hm hh => by
+      cases hh with
+      | block ha h' =>
+        rw [hb] at ha
+        simp only [lalloc, Option.some.injEq, Prod.mk.injEq] at ha
+        obtain ⟨rfl, rfl⟩ := ha
+        exact h.loop _ _ _ hm h')
 
 theorem agreeL_items_nil {k : IntKind} : AgreeLI dm σ ps k ctx env .skip [] :=
   AgreeLI.ofN (fun m t r hm hr _ _ => by cases hr; exact ⟨hm, escI_ok, 1, exec_skip 0 m⟩)
@@ -890,7 +957,10 @@ theorem agreeL_items_one {k : IntKind} {cs : Stmt} {l : Nat} {st : Ast.Stmt}
   have he : ∀ {m t r}, LRun dm σ m st t r → EscI dm [.stmt l st] r := fun hr l' m' e ec => by
     simp only [hasLI, (hr.esc) l' m' e ec, Bool.false_or]
   refine AgreeLI.ofN (fun m t r hm hr hk hf => ?_) (fun t hk => by simp [hasLI, h.lab t hk])
-    h.caseIn
+    h.caseIn (fun m n m' hm hh => by
+      cases hh with
+      | loop h' => exact h.loop _ _ _ hm h'
+      | stmt _ h' => cases h')
   cases hr with
   | next h1 h2 =>
     obtain ⟨-, rfl⟩ := itemsRun_nil h2
@@ -937,6 +1007,12 @@ theorem agreeL_items_cons {k : IntKind} {cs cr : Stmt} {l : Nat} {st : Ast.Stmt}
     simp only [Stmt.catches, Stmt.hasLabel, hasLI, e1, e2]
   refine AgreeLI.ofC (fun m t r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
     (fun t hk => by simp [Stmt.hasLabel, hasLI, h1.lab t hk, h2.lab t hk]) ?_
+    (fun m n m' hm hh => by
+      cases hh with
+      | loop h' => exact .left (h1.loop _ _ _ hm h')
+      | stmt h3 h' =>
+        obtain ⟨hs1, g1, e1⟩ := h1.fwdN hm h3 rfl
+        exact .right e1 (h2.loop _ _ _ hs1 h'))
   · have hc' : ∀ l' m1, r = .jump (.goto l') m1 → hasLI dm σ (.named l') (.stmt l st :: rest) = true →
         (Stmt.seq cs cr).catches l' = true := fun l' _ _ h => (hcat l').trans h
     cases hr with
@@ -1063,7 +1139,10 @@ theorem agreeL_items_one' {k : IntKind} {cs : Stmt} {l : Nat} {st : Ast.Stmt}
   refine AgreeLI.ofN (fun m t r hm hr hk hf => ?_)
     (fun t hk => by
       have := h2.skipLab t hk
-      simp [hasLI, h.lab t hk, this]) h.caseIn
+      simp [hasLI, h.lab t hk, this]) h.caseIn (fun m n m' hm hh => by
+      cases hh with
+      | loop h' => exact h.loop _ _ _ hm h'
+      | stmt h1 h' => cases h2.loop _ _ _ (h.fwd _ _ _ hm h1 trivial rfl).1 h')
   cases hr with
   | next h1 h3 =>
     obtain ⟨a, b⟩ := h.fwd m _ _ hm h1 hk rfl
@@ -1119,7 +1198,12 @@ theorem agreeL_items_fwd {k : IntKind} {cr : Stmt} {l : Nat} {u : Bool} {x : Str
     | tdefD ht _ => simp [ltdef] at ht
     | statD ht _ => simpa using lstatItem_storage ht
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
-    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_suRef], h.caseIn⟩
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_suRef], h.caseIn, fun m n m' hm hh => by
+    cases hh with
+    | fwd h' => exact h.loop _ _ _ hm h'
+    | decl hd _ _ | declI hd _ _ => simp [ldecl_nil] at hd
+    | tdefD ht _ => simp [ltdef] at ht
+    | statD ht _ => simpa using lstatItem_storage ht⟩
 
 mutual
 /-- Executions of the block items `I` with `σ` are executions of `J`
@@ -1165,7 +1249,12 @@ theorem agreeL_items_tagDef {k : IntKind} {cr : Stmt} {l : Nat} {rest : List Ast
     AgreeLI dm σ ps k ctx env cr (.decl l (.decl [.su u x members] ds) :: rest) :=
   ⟨fun m t r hm hr hk hf => h.fwd m t r hm (LItemsRun.map (LItems.tagDef' hd)
       (fun _ => by simp only [hasLI, scopeD_su hd]) hr) hk hf,
-    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_su hd], h.caseIn⟩
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_su hd], h.caseIn, fun m n m' hm hh => by
+    cases hh with
+    | tagDef hd' h' => rw [hd] at hd'; cases hd'; exact h.loop _ _ _ hm h'
+    | decl hd' _ _ | declI hd' _ _ => simp [ldecl_su] at hd'
+    | tdefD ht _ => simp [ltdef] at ht
+    | statD ht _ => simpa using lstatItem_storage ht⟩
 
 end
 
@@ -1189,7 +1278,12 @@ theorem agreeL_items_enum {k : IntKind} {cr : Stmt} {l : Nat} {o : Option String
     | statD ht _ => simpa using lstatItem_storage ht
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
     fun t hk => by
-      rw [h.lab t hk]; simp only [hasLI]; rw [scopeD_enum dm he], h.caseIn⟩
+      rw [h.lab t hk]; simp only [hasLI]; rw [scopeD_enum dm he], h.caseIn, fun m n m' hm hh => by
+    cases hh with
+    | enumD he' h' => rw [he] at he'; cases he'; exact h.loop _ _ _ hm h'
+    | decl hd _ _ | declI hd _ _ => simp [ldecl_nil] at hd
+    | tdefD ht _ => simp [ltdef] at ht
+    | statD ht _ => simpa using lstatItem_storage ht⟩
 
 /-- A static assertion in a block (§6.7.10), then the block items `rest`: the
 core statement of `rest`, as nothing is done where it is reached. -/
@@ -1205,7 +1299,12 @@ theorem agreeL_items_assert {k : IntKind} {cr : Stmt} {l : Nat} {e : Ast.Expr} {
     | tdefD ht _ => simp [ltdef] at ht
     | statD ht _ => simpa using lstatItem_storage ht
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
-    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_assert], h.caseIn⟩
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_assert], h.caseIn, fun m n m' hm hh => by
+    cases hh with
+    | assertD h' => exact h.loop _ _ _ hm h'
+    | decl hd _ _ | declI hd _ _ => simp [ldecl] at hd
+    | tdefD ht _ => simp [ltdef] at ht
+    | statD ht _ => simpa using lstatItem_storage ht⟩
 
 /-- A typedef declaration in a block (§6.7.8), then the block items
 `rest`: the core statement of `rest`, in which the identifier is a
@@ -1227,7 +1326,15 @@ theorem agreeL_items_tdef {k : IntKind} {cr : Stmt} {l : Nat} {d : Ast.Decl} {x 
       obtain ⟨_, _, e, -⟩ := ltdef_some htd
       simp at e
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
-    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_tdef dm htd], h.caseIn⟩
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI, scopeD_tdef dm htd], h.caseIn, fun m n m' hm hh => by
+    cases hh with
+    | tdefD ht h' => rw [htd] at ht; cases ht; exact h.loop _ _ _ hm h'
+    | decl hd _ _ | declI hd _ _ => simp [ldecl_ltdef htd] at hd
+    | fwd _ | tagDef _ _ | enumD _ _ | assertD _ => simp [ltdef] at htd
+    | statD ht _ =>
+      obtain ⟨specs, ds, rfl⟩ := lstatItem_storage ht
+      obtain ⟨_, _, e, -⟩ := ltdef_some htd
+      simp at e⟩
 
 /-- A declaration of an object with static storage duration in a block
 (§6.2.4p3), then the block items `rest`: the core statement of `rest`,
@@ -1250,7 +1357,15 @@ theorem agreeL_items_stat {k : IntKind} {cr : Stmt} {l : Nat} {d : Ast.Decl} {σ
       obtain ⟨_, _, e, -⟩ := ltdef_some ht
       simp at e
   exact ⟨fun m t r hm hr hk hf => h.fwd m t r hm (itemsRun_tag H hr) hk hf,
-    fun t hk => by rw [h.lab t hk]; simp only [hasLI]; rw [hasLI_sim _ (scopeD_stat_sim htd)], h.caseIn⟩
+    fun t hk => by rw [h.lab t hk]; simp only [hasLI]; rw [hasLI_sim _ (scopeD_stat_sim htd)], h.caseIn, fun m n m' hm hh => by
+    cases hh with
+    | statD ht h' => rw [htd] at ht; cases ht; exact h.loop _ _ _ hm h'
+    | decl hd _ _ | declI hd _ _ => simp [ldecl_lstatItem htd] at hd
+    | fwd _ | tagDef _ _ | enumD _ _ | assertD _ => simpa using lstatItem_storage htd
+    | tdefD ht _ =>
+      obtain ⟨specs, ds, rfl⟩ := lstatItem_storage htd
+      obtain ⟨_, _, e, -⟩ := ltdef_some ht
+      simp at e⟩
 
 /-! ## Initializers -/
 
@@ -1436,6 +1551,21 @@ theorem agreeL_items_decl {k : IntKind} {cu cr : Stmt} {l : Nat} {d : Ast.Decl} 
   refine AgreeLI.ofC (fun m tg r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
     (fun tg hk => by
       simp [Stmt.hasLabel, hasLI, h2.lab tg hk, hnl, hasLI_ldecl hd p]; rfl) ?_
+    (fun m n m' hm hh => by
+      cases hh with
+      | fwd _ => simp [ldecl_nil] at hd
+      | assertD _ => simp [ldecl] at hd
+      | tagDef _ _ => simp [ldecl_su] at hd
+      | enumD _ _ => simp [ldecl_nil] at hd
+      | tdefD ht _ => simp [ldecl_ltdef ht] at hd
+      | statD ht _ => simp [ldecl_lstatItem ht] at hd
+      | declI hd' _ _ => simp [hd] at hd'
+      | decl hd' hu hb =>
+        rw [hd] at hd'
+        simp only [Option.some.injEq, Prod.mk.injEq] at hd'
+        obtain ⟨rfl, rfl, rfl, -⟩ := hd'
+        obtain ⟨hs1, N, hN⟩ := hi m hm _ hu
+        exact .right (hN N (Nat.le_refl _)) (h2.loop _ _ _ hs1 hb))
   · have hc' : ∀ l' m1, r = .jump (.goto l') m1 → hasLI dm σ (.named l') (.decl l d :: rest) = true →
         (Stmt.seq cu cr).catches l' = true := fun l' _ _ h => (hcat l').trans h
     cases hr with
@@ -1486,6 +1616,21 @@ theorem agreeL_items_decl1 {k : IntKind} {cu : Stmt} {l : Nat} {d : Ast.Decl} {x
     (fun tg hk => by
       simp only [hnl, hasLI, hasLI_ldecl hd p]; exact (h2.skipLab tg hk).symm)
     (fun _ h => by simp [hnl] at h)
+    (fun m n m' hm hh => by
+      cases hh with
+      | fwd _ => simp [ldecl_nil] at hd
+      | assertD _ => simp [ldecl] at hd
+      | tagDef _ _ => simp [ldecl_su] at hd
+      | enumD _ _ => simp [ldecl_nil] at hd
+      | tdefD ht _ => simp [ldecl_ltdef ht] at hd
+      | statD ht _ => simp [ldecl_lstatItem ht] at hd
+      | declI hd' _ _ => simp [hd] at hd'
+      | decl hd' hu hb =>
+        rw [hd] at hd'
+        simp only [Option.some.injEq, Prod.mk.injEq] at hd'
+        obtain ⟨rfl, rfl, rfl, -⟩ := hd'
+        obtain ⟨hs1, N, hN⟩ := hi m hm _ hu
+        cases h2.loop _ _ _ hs1 hb)
   cases hr with
   | fwd _ => simp [ldecl_nil] at hd
   | assertD _ => simp [ldecl] at hd
@@ -1527,6 +1672,21 @@ theorem agreeL_items_init {k : IntKind} {cr : Stmt} {cs : Stmt}
   refine AgreeLI.ofC (fun m tg r hm hr hk hf => ?_) (fun l h => (hcat l) ▸ h)
     (fun tg hk => by
       simp [Stmt.hasLabel, hasLI, h2.lab tg hk, hnl, hasLI_ldecl hd p]) ?_
+    (fun m n m' hm hh => by
+      cases hh with
+      | fwd _ => simp [ldecl_nil] at hd
+      | assertD _ => simp [ldecl] at hd
+      | tagDef _ _ => simp [ldecl_su] at hd
+      | enumD _ _ => simp [ldecl_nil] at hd
+      | tdefD ht _ => simp [ldecl_ltdef ht] at hd
+      | statD ht _ => simp [ldecl_lstatItem ht] at hd
+      | decl hd' _ _ => simp [hd] at hd'
+      | declI hd' hu hb =>
+        rw [hd] at hd'
+        simp only [Option.some.injEq, Prod.mk.injEq] at hd'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hd'
+        obtain ⟨hs1, N, hN⟩ := hi m hm _ hu
+        exact .right (hN N (Nat.le_refl _)) (h2.loop _ _ _ hs1 hb))
   · have hc' : ∀ l' m1, r = .jump (.goto l') m1 → hasLI dm σ (.named l') (.decl l d :: rest) = true →
         (Stmt.seq cs cr).catches l' = true := fun l' _ _ h => (hcat l').trans h
     cases hr with
@@ -1578,6 +1738,21 @@ theorem agreeL_items_init1 {k : IntKind} {cs : Stmt}
     (fun tg hk => by
       simp [hnl, hasLI, h2.skipLab tg hk, hasLI_ldecl hd p])
     (fun _ h => by simp [hnl] at h)
+    (fun m n m' hm hh => by
+      cases hh with
+      | fwd _ => simp [ldecl_nil] at hd
+      | assertD _ => simp [ldecl] at hd
+      | tagDef _ _ => simp [ldecl_su] at hd
+      | enumD _ _ => simp [ldecl_nil] at hd
+      | tdefD ht _ => simp [ldecl_ltdef ht] at hd
+      | statD ht _ => simp [ldecl_lstatItem ht] at hd
+      | decl hd' _ _ => simp [hd] at hd'
+      | declI hd' hu hb =>
+        rw [hd] at hd'
+        simp only [Option.some.injEq, Prod.mk.injEq] at hd'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hd'
+        obtain ⟨hs1, N, hN⟩ := hi m hm _ hu
+        cases h2.loop _ _ _ hs1 hb)
   cases hr with
   | fwd _ => simp [ldecl_nil] at hd
   | assertD _ => simp [ldecl] at hd
@@ -1649,6 +1824,16 @@ theorem agreeL_blockD (hcd : ctx.dm = dm) {k : IntKind}
   have h0 := h (D.map fun _ => default) (by simp)
   refine AgreeL.ofN (fun m tg r hm hr hk hf => ?_) (fun tg hk => by
       simp only [Stmt.hasLabel, hasL]; exact h0.lab tg hk) (fun v hv => h0.caseIn v hv)
+    (fun m n m' hm hh => by
+      cases hh with
+      | block ha h' =>
+        rw [← hD] at ha
+        obtain ⟨ids, h1, -, hl⟩ := allocFold_some hcd hct D env [] m _ _ ha
+        have hm1 := Small.ofLalloc _ hm (by rw [hD]; exact hsz) ha
+        refine .block (env1 := benv D _ env) (ids := ids ++ []) ?_ ((h _ hl).loop _ _ _ hm1 h')
+        rw [allocObjects_eq]
+        unfold act
+        rw [h1])
   have go : ∀ {m1 ps r}, lalloc dm (tagsI dm σ.enter items).tags m (blockTys dm σ.enter items) = some (m1, ps) →
       LItemsRun dm σ.enter ps m1 items tg r → (lkill ps r).bad = false →
       SmallL dm ctx (lkill ps r) ∧ Esc dm (.compound items) (lkill ps r) ∧
@@ -1924,6 +2109,8 @@ theorem agreeL_while {k : IntKind} {ce : Expr} {c : Ast.Expr} {cb : Stmt} {b : A
   refine AgreeL.ofN (fun m t r hm hr hk hf => ?_)
     (fun t hk => by simp only [Stmt.hasLabel, hasL, hb.lab t hk])
     (fun v hv => by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv)
+    (fun m n m' hm h => by cases h with | «while» h => exact .while (h.core hc (fun m hm m' h => by
+      cases h; exact ⟨hm, 0, fun _ _ => rfl⟩) hb hm))
   cases t with
   | none => exact while_fwdL hc hb hr rfl rfl hm hf
   | some g =>
@@ -2267,6 +2454,7 @@ theorem agreeL_for_loop {k : IntKind} {oc cs : Option Expr} {c st : Option Ast.E
   AgreeL.ofN (rawN_for_loop hc hs hb)
     (fun t hk => by simp only [Stmt.hasLabel, hasL, hb.lab t hk])
     (fun v hv => by simp only [Stmt.hasLabel] at hv; exact hb.caseIn v hv)
+    (fun m n m' hm h => by cases h with | «for» h => exact .for (h.core hc hs hb hm))
 
 /-- A `for` with a first clause: the core gives the clause as an
 expression statement before the loop, which a jump into the body skips. -/
@@ -2289,6 +2477,12 @@ theorem agreeL_for_init {k : IntKind} {ie : Expr} {i : Ast.Expr} {oc cs : Option
     (fun v hv => by
       simp only [Stmt.hasLabel, Bool.false_or] at hv
       exact hb.caseIn v hv)
+    (fun m n m' hm h => by
+      cases h with
+      | forInit hx h =>
+        obtain ⟨hs1, N, hN⟩ := hi m hm _ hx
+        refine .right (f := N + 1) ?_ (.for (h.core hc hs hb hs1))
+        rw [exec_expr', hN N (Nat.le_refl _)])
   cases hr with
   | forInit hx h =>
     rename_i m1
@@ -3078,7 +3272,8 @@ theorem agreeL_forDecl {k : IntKind} {cs : Stmt} {d : Ast.Decl} {c st : Option A
     {b : Ast.Stmt} (h : AgreeL dm σ k ctx env cs (.compound (forBlock d c st b))) :
     AgreeL dm σ k ctx env cs (.forDecl d c st b) :=
   ⟨fun m t r hm hr hk hf => h.fwd m t r hm hr.unForDecl hk hf,
-    fun t hk => by rw [h.lab t hk, ← hasL_unForDecl (s := .forDecl d c st b)]; rfl, h.caseIn⟩
+    fun t hk => by rw [h.lab t hk, ← hasL_unForDecl (s := .forDecl d c st b)]; rfl, h.caseIn,
+    fun m n m' hm hh => by cases hh with | forDecl h' => exact h.loop m n m' hm h'⟩
 
 /-- The elaborator on a `for` statement, but for its block (`Elab.forStmt`), with
 `ih` for its body. -/

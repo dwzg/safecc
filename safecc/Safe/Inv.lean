@@ -1268,6 +1268,36 @@ theorem okType_fn {d : Nat} {U : CType} (h : isFn U = true) : okType dm tenv d U
   cases U <;> cases d <;> simp_all [isFn, okType]
 
 omit [PtrInv] in
+theorem okPte_fn {dm : DataModel} {tenv : TypeEnv} {U : CType} (h : isFn U = true) : okPte dm tenv U = false := by
+  unfold okPte
+  rw [okType_fn h]
+  cases U <;> first | rfl | cases h
+
+omit [PtrInv] in
+theorem okPte_wf {U : CType} (h : okPte dm tenv U = true) : Wf dm tenv U := by
+  rcases okOr h with h' | ⟨q, V, rfl, h'⟩
+  · exact okType_wf _ _ h'
+  · exact .ptr q V h'
+
+omit [PtrInv] in
+theorem objIs_ref {T : CType} (h : isPtr T = false) : objIs T (refTy T) = true := by
+  unfold refTy
+  split
+  · exact decide_eq_true (.inr rfl)
+  · exact decide_eq_true (.inl ⟨rfl, h⟩)
+
+omit [PtrInv] in
+/-- An object that `objIs` takes for one of the type `U` has one at its start, and is no pointer entry. -/
+theorem objIs_sub {T U : CType} (h : objIs T U = true) : isPtr T = false ∧ Sub dm tenv T 0 U := by
+  rcases of_decide_eq_true h with ⟨rfl, h⟩ | h
+  · exact ⟨h, .root⟩
+  · cases U <;> simp only [cellOf, Option.some.injEq, reduceCtorEq] at h
+    subst h
+    refine ⟨rfl, ?_⟩
+    unfold cellTy
+    simpa using Sub.elem (dm := dm) (tenv := tenv) .root (show sizeAlign dm tenv (.pointer _ _) = some (_, _) from rfl) Nat.one_pos
+
+omit [PtrInv] in
 theorem Var.gty_eq {v : Var} (h : v.hidden = false) (hm : v.mv = none ∨ isPtr v.ty = false) :
     v.gty = v.ty := by
   rcases hm with hm | hm <;> simp [Var.gty, h, hm]
@@ -2968,7 +2998,7 @@ theorem Var.holds_has {v : Var} {c : Option Nat} {U : CType} {o j : Nat} {k : In
       rw [hc c rfl]
       simp only [Bool.and_eq_true, List.all_eq_true] at h
       simp only [Var.has, Bool.or_eq_true]
-      exact .inr (h.2 (j, k) (hl.mem_leaves _ h.1))
+      exact .inr (h.2 (j, k) (hl.mem_leavesO _ h.1))
 
 /-- The object a name denotes, and what assigning a subobject of it as a
 whole does to the scope's meaning (`Vars.find_mark`). -/
@@ -4863,14 +4893,16 @@ variable (ctx : Ctx Stmt) (funs : List FunDef)
 
 /-- The functions of the program are where the context says: the name of
 each designates an allocation that is the function's (§6.3.2.1p4,
-§6.5.2.2p1). And no allocation is exposed (`Hid`): the profile converts
+§6.5.2.2p1), and it stays so: it is live (§6.2.4p2). And no allocation is exposed (`Hid`): the profile converts
 no pointer to an integer (§6.3.2.3p6). -/
 def FunMem (m : Mem) : Prop :=
   (∀ g fd, funs.find? (fun fd => fd.name == g) = some fd →
     ∃ p id a, ctx.funPtrs.lookup g = some p ∧ p.prov = .alloc id ∧
       ctx.funcs.lookup id = some fd ∧ m.allocs[id]? = some a ∧ a.base = p.addr ∧ a.kind ≠ .object ∧
       a.base < 2 ^ (8 * ctx.dm.sizeofPointer)) ∧
-    Hid m
+    Hid m ∧
+    ∀ g p, ctx.funPtrs.lookup g = some p → ∃ id a, p.prov = .alloc id ∧ m.allocs[id]? = some a ∧ a.base = p.addr ∧
+      a.kind ≠ .object ∧ a.base < 2 ^ (8 * ctx.dm.sizeofPointer) ∧ a.live = true
 
 /-- `p` is a pointer to a function of the program of the type `U`
 (§6.3.2.1p4, §6.5.2.2p9) whose parameters are not declared with
@@ -4885,9 +4917,11 @@ variable [PtrInv] {Θ : Typing} {n : Nat}
 /-- Functions are not objects, so no computation on objects moves them. -/
 theorem FunMem.frame {m m' : Mem} (h : FunMem ctx funs m)
     (hf : Frame ctx.dm ctx.tenv Θ n m m') : FunMem ctx funs m' := by
-  refine ⟨fun g fd hg => ?_, hf.hid h.2⟩
-  obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6, h7⟩ := h.1 g fd hg
-  exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6, h7⟩
+  refine ⟨fun g fd hg => ?_, hf.hid h.2.1, fun g p hg => ?_⟩
+  · obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6, h7⟩ := h.1 g fd hg
+    exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6, h7⟩
+  · obtain ⟨id, a, h1, h2, h3, h4, h5⟩ := h.2.2 g p hg
+    exact ⟨id, a, h1, hf.fn id a h2 h4, h3, h4, h5⟩
 
 omit [PtrInv] in
 /-- A pointer to a function of the program can be stored: its address is
@@ -4902,9 +4936,11 @@ theorem FunOK.addr_lt {m : Mem} {U : CType} {p : Pointer} (h : FunOK ctx funs U 
 
 theorem FunMem.frameS {m m' : Mem} (h : FunMem ctx funs m)
     (hf : FrameS ctx.dm ctx.tenv Θ n m m') : FunMem ctx funs m' := by
-  refine ⟨fun g fd hg => ?_, hf.hid h.2⟩
-  obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6, h7⟩ := h.1 g fd hg
-  exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6, h7⟩
+  refine ⟨fun g fd hg => ?_, hf.hid h.2.1, fun g p hg => ?_⟩
+  · obtain ⟨p, id, a, h1, h2, h3, h4, h5, h6, h7⟩ := h.1 g fd hg
+    exact ⟨p, id, a, h1, h2, h3, hf.fn id a h4 h6, h5, h6, h7⟩
+  · obtain ⟨id, a, h1, h2, h3, h4, h5⟩ := h.2.2 g p hg
+    exact ⟨id, a, h1, hf.fn id a h2 h4, h3, h4, h5⟩
 
 /-! ## Pointers that move
 

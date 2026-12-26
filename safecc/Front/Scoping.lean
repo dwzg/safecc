@@ -34,9 +34,13 @@ is `Scoped`.
   `primary-expression: identifier` and as `constant: enumeration-constant`. Both mean the same: the
   value of the constant, of type `int` (§6.4.4.3p2, §6.7.2.2p3), and what an identifier names is
   found by its scope in either case. `Scoped` has only the first, so that there is one derivation.
-* **`_Atomic (`** begins a type specifier (§6.7.2.4p4). `Scoped` does not say so for
-  `int _Atomic (x);`, where §6.7.2p2 excludes that reading: it leaves the one with a qualifier. `parse`
-  rejects both.
+* **`_Atomic (`** begins a type specifier with a type name (§6.7.2.4p4), so an `_Atomic` directly before
+  `(` is no type qualifier (`atomicParen`). `int _Atomic (x);` and `int *_Atomic (x);` have no derivation
+  then: in the first one §6.7.2p2 allows no other specifier beside `int`, and none can follow the `*` of the
+  second one. gcc and clang take both as declarations of `x` with a qualified type.
+
+`safecc.Front.Scope.OneTree.right_unique`: these rules leave a program at most one derivation, so none is
+missing. `parse` gives it (`parse_sound`).
 
 `Scoped` does not say that an identifier in an expression is declared, nor any other constraint: they
 have no part in the choice of the derivation, and the elaborator checks them.
@@ -313,9 +317,34 @@ inductive Params : Names → Tree → Scope → Prop
   | pointer {Γ : Names} {s : Scope} {p d : Tree} : Params Γ d s → Params Γ (.node .declarator [p, d]) s
 end
 
+mutual
+/-- The tokens of a tree from left to right, before `acc`, each with whether it is an `_Atomic` that is a
+type qualifier (§6.7.3p1). -/
+def atomics : Tree → List (Token × Bool) → List (Token × Bool)
+  | .leaf t, acc => (t, false) :: acc
+  | .node .typeQualifier [.leaf (.kw "_Atomic")], acc => (.kw "_Atomic", true) :: acc
+  | .node _ ts, acc => atomicsList ts acc
+
+/-- The same for trees from left to right. -/
+def atomicsList : List Tree → List (Token × Bool) → List (Token × Bool)
+  | [], acc => acc
+  | t :: ts, acc => atomics t (atomicsList ts acc)
+end
+
+/-- Whether a marked token stands directly before a `(`. -/
+def markedParen : List (Token × Bool) → Bool
+  | (_, true) :: (.punct "(", _) :: _ => true
+  | _ :: ts => markedParen ts
+  | [] => false
+
+/-- Whether an `_Atomic` directly before a `(` is a type qualifier in the tree. §6.7.2.4p4: "If the
+`_Atomic` keyword is immediately followed by a left parenthesis, it is interpreted as a type specifier
+(with a type name), not as a type qualifier." -/
+def atomicParen (t : Tree) : Bool := markedParen (atomics t [])
+
 /-- `t` is the derivation that the standard means for the tokens `ts` of a translation unit: one in the
 grammar of Annex A.2, by the rules above. -/
 def Right (ts : List Token) (t : Tree) : Prop :=
-  Derives (.n .translationUnit) ts t ∧ ∃ Γ, Scoped initial t Γ
+  Derives (.n .translationUnit) ts t ∧ (∃ Γ, Scoped initial t Γ) ∧ atomicParen t = false
 
 end safecc.Front.Scoping

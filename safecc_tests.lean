@@ -17,8 +17,10 @@ import safecc_tests.Macros
 import safecc_tests.Directives
 import safecc_tests.Files
 import safecc_tests.Token
+import safecc_tests.Phase7
 import safecc_tests.Parse
 import safecc_tests.Scopes
+import safecc_tests.Refused
 import safecc_tests.Elab
 import safecc_tests.Checked
 import safecc_tests.Safe
@@ -35,6 +37,7 @@ import safecc_tests.Sem
 import safecc_tests.EndToEnd
 import safecc_tests.EndToEndWide
 import safecc_tests.Overview
+import safecc_tests.Loops
 import safecc_tests.Surface
 import safecc_tests.Witness
 /-!

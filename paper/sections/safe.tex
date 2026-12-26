@@ -20,14 +20,15 @@ arrays that a \lean{for} loop fills before they are read; \lean{goto};
 unions whose overlapping members are integers of one size; null pointers
 checked where they are dereferenced; pointers compared by \lean{==};
 pointers of a function to its own objects; out-parameters assigned on
-every path before they are read; pointers to functions as parameters; and
+every path before they are read; pointers to functions; pointers stored in objects, if they
+point to objects of static storage duration or to functions; and
 no side effects unsequenced with each other or with a read of their
 object. The list is from the README; \lean{docs/planning/07-safe-profile.md}
 has the stages in which it grew.
 
 \paragraph{How far it is from ordinary C.} Very far still. Of the \heldBothAll{}
 held-out programs (\cref{sec:fragment}), written without knowledge of the
-profile, \heldSafe{} are in it on RV64 and 9 on RV32, though all but a few are
+profile, \heldSafe{} are in it on RV64 and 13 on RV32, though all but a few are
 defined and compile. The programs of \lean{tests/Run/safe} were written for the
 profile and say nothing on this. When the number was first measured, on 2026-12-25,
 it was 2. The agent then went through all of them. In at least 67, a function indexes
@@ -59,6 +60,16 @@ the note. The proof (\lean{Guard.Zero.callFun_zero}) says that a program that re
 value returns the same with the zeros put in. It says nothing of a program that computes with an unassigned
 \lean{int}, since our semantics gives that no result, more strictly than C. This brought five
 more programs.
+
+The third gap was pointers in objects. Now an object may hold a pointer that is null, or
+points to a part of an object of static storage duration, or to a function of the program. This
+condition (\lean{StaticP}) says nothing of the contents of memory, so nothing the program does
+can end it, and the proof needs no shape of the data: a list may be a cycle, and two trees may
+share a node. The price is that nodes come from a static array, as embedded programs often have it, and
+that a stored pointer may never point to a local object. A stored pointer is checked against
+null where it is dereferenced or called through. Lists, trees, pointers to
+pointers and tables of functions are in the profile with this, and it brought four more
+programs. A program that calls a function through a pointer has no computed bound on its memory.
 
 These programs now guide the
 work on the profile (\lean{docs/planning/07-safe-profile.md} has the table), so for
@@ -133,7 +144,7 @@ This is false, for four reasons:
 the surface semantics, then the process does not fail and does not run forever,
 and it either exits with $v$ and the program's accesses to devices, or a check has
 ended it with status 134. If every inserted check is one that can only fire where
-the surface semantics has no meaning, the second case does not occur.
+\lean{main} does not return in the surface semantics, the second case does not occur.
 \lean{Safe.driver_compileBounded_src} is the same for \lean{--bounded}.
 
 Nothing is proved about the elaborator that inserts the checks. Instead, the
@@ -175,7 +186,12 @@ run of \lean{main}, because it is undefined or runs forever, nothing ties
 the executable's behaviour to the source. In particular, it is not
 proved that an exit with status 134 comes from a run on which the
 surface semantics finds an operator undefined, nor that every exit of
-the process is one the source allows. (Where the comparison finds every check
+the process is one the source allows. The first is even false: a check stands before
+the other operand, so in \lean{*p = f()} with a null \lean{p} it ends the program also if
+\lean{f} never returns, where the surface semantics runs forever. The standard allows this, since
+\lean{*p} itself is undefined (§6.5.3.2p4) and may be evaluated first (§6.5.16p3). It does not for
+a call through a null pointer, \lean{h(f())}, whose arguments are evaluated before the call
+(§6.5.2.2p10): there the check is too early if \lean{f} never returns. (Where the comparison finds every check
 harmless, a run that a check stops shows that the source has no returning run
 with another status.) The index checks are inserted by
 the elaborator in a shape that \lean{check} recognizes, so the check does

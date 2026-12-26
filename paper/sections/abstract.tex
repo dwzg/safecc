@@ -6,16 +6,18 @@ connects the source to the binary: for a translation unit in the
 fragment, the initialization of its objects succeeds from the memory the
 source defines, and if \texttt{main} then returns $v$ in a semantics of C
 source written from clauses 6.5 to 6.9 of the standard, the process the
-executable makes on a model of RISC-V never fails, exits with status
-$v$, and accesses devices as the program does, whatever the devices
-answer. The run of the source can be computed by an evaluator that is proved
+executable makes on a model of RISC-V never fails and exits with status
+$v$. Accesses to the registers of devices are proved from the core language on, for
+whatever the devices answer, and not yet from the source. The run of the source can be computed by an evaluator that is proved
 sound, so for a program that returns, every hypothesis is a computation. The proof composes a proved elaborator, ten proved compiler
 passes, and an ELF writer whose loaded image is proved to be the
 machine's start state, and rests on Lean's three standard axioms. On bare metal
 a second theorem carries it to the official Sail model of RISC-V, for both
 targets. The
 front end is proved in one direction only: the theorem says nothing of a
-program that has no returning run. A safe profile, decided by a check on
+program that has no returning run. For the most common of these, a control loop in \texttt{main} that never ends, a further
+theorem says that the process never fails and never ends, if the author of the program proves that each turn of the loop
+is defined. A safe profile, decided by a check on
 the core program, removes the hypothesis that the core program has no
 undefined behaviour; joined with the front end, it gives an executable
 that never fails, but does not yet tie a trapped exit to an undefined

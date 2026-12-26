@@ -837,6 +837,13 @@ the checked semantics stops a read of an unassigned object.
 **Not yet.** The address of a subobject at an index the check does not
 know is not known to be filled. Stage 21 passes out-parameters on.
 
+A known limit: what a call in the right operand of `&&` or `||` assigns
+through an out-parameter is not carried on to where that operand was
+evaluated (§6.5.13p4, §6.5.14p4), as in `if (c || get(&b) || b)` or
+`if (!c && !get(&b)) return b;`. An assignment there, `(b = 2)`, is carried
+on, and so is what a call in the first operand assigns. Since stage 39
+such an object is set to zero and named, so the program stays in the profile.
+
 ## Out-parameters passed on (stage 21)
 
 A function may hand its own out-parameter on, as `void two(int *p) {
@@ -1136,9 +1143,8 @@ profile.
   that makes one is in the profile but not bounded (`--bounded` rejects
   it).
 
-Objects of the function that are pointers to functions, pointers to
-functions of static storage duration or in structures, and comparisons
-of pointers to functions are not in the profile yet.
+Pointers to functions of static storage duration and in structures came
+later, with objects of a function that are pointers to functions (stage 38, "Pointers to functions" there).
 
 ## Pointers to objects of the function (stage 29)
 
@@ -1360,8 +1366,14 @@ So there are two theorems.
   forever. It needs no bound on memory: the checks take none, so there is
   room where the run without them had it.
 * **For a program whose checks are all sure**, that is, can only fire where
-  the surface semantics has no meaning either: the executable ends with
-  status `v` and the accesses of `main`, as without the checks. Sure are the
+  `main` does not return in the surface semantics either: the executable ends with
+  status `v` and the accesses of `main`, as without the checks. This says nothing of a
+  `main` that runs forever. A check stands before the other operand, so `*p = f()`
+  with a null `p` ends with status 134 also if `f` never returns, where the surface semantics runs
+  forever. C allows that: `*p` itself is undefined (§6.5.3.2p4), and the order of the operands is
+  unspecified (§6.5.16p3). It does not for `h(f())` with a null `h`, as the arguments are evaluated
+  before the call (§6.5.2.2p10); there the check is too early. Until 2026-12-26 `--profile` said more than this ("each fires
+  only where the source has no meaning"). Sure are the
   checks of a pointer that is then read or written through, and those of a
   subscript of a declared array of one dimension whose element is then read
   or written. None of the four programs above has only such checks.
@@ -2081,8 +2093,7 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 
 ### What is done: stored pointers
 
-The first part, and with it the static parameters and the structures of automatic storage duration with
-pointers of the second. Left are pointers to pointers (`&m`) and pointers to functions in tables.
+All three parts.
 
 **The invariant** is `PtrInv.ok U c q`, for each pointer `q` to `U` that an assigned part of an object holds (`HoldsG`) or
 a structure value has (`AggVal`). The class leaves open what it says; the proof of the profile takes `StaticP`,
@@ -2120,8 +2131,46 @@ the same (`evalRv_mono`).
 **Start-up** has one case less: a pointer of static storage duration is an aggregate too, and its initialisers, the addresses
 among them, are stored as they come (`initOk`, `globPtrOk`), in structures and tables as well.
 
+**Pointers to pointers** need no rule of their own but that a pointer may point to a pointer type (`okPte`): an object of
+type `struct node *` is a part of a cell, of an array or of a structure, and what is stored through `struct node **` is a static
+pointer, whoever holds the object. So `&m` is passed for a cell `m` (`objIs`), also unassigned for an out-parameter, and one whose
+address is taken has to be a cell: a pointer that may point to an object of the function is not given away by its address.
+
+**Pointers to functions.** `StaticP` has a second case: a pointer to a function of the program of the type `U`
+without counts (`FunPt`). It says nothing of the memory either, so tables, members and assignments of such pointers come with the rest:
+start-up stores the address of a function as that of an object (`globPtrOk`), and the name of a function and a parameter
+that is a pointer to one are values (`chkRv`). A stored pointer may be null, a parameter may not (`Var.fn`). So the call `t[i](x)` is guarded
+as `*p` is, `(1 / (t[i] != 0), t[i])(x)`, by a pass before the check (`Front.Calls`), and the
+comparison with the program without checks takes the guard, because a call through a null pointer is undefined (`Rel.callPtr`, §6.5.2.2p1). The arguments
+are checked as in a call through a parameter (`ptrFnCall`): no function of the type may keep the pointer it is given.
+An object of a function that is a pointer to a function is always a cell.
+A stored pointer is not passed for a parameter, which is called without a check, and `(*t)[i++](x)`
+and the like stay out, since the check evaluates the pointer twice. As before, a program with a call through a pointer has no bound on its
+memory.
+
 **Not accepted** although the invariant would allow it: `f(x)->m` and `(p = q)->m`, where the pointer is no object and
 its evaluation cannot be repeated for the check. The program has to name the pointer.
+
+### Where the checks stand
+
+A check of a pointer or of an index stands where the pointer or the index is evaluated, before the operands after it.
+If one of those calls a function that does not return, the check ends a run that would never have reached the access: `*p = f()`, `a[i()] = f()`, `h(f())`.
+
+For `*` and `[]` C allows that. The operator `*` (§6.5.3.2p4) and the addition in `E1[E2]` (§6.5.6p8) are what is undefined, both are in the left operand, and the
+order of the operands is unspecified (§6.5.16p3); safecc evaluates the left one first. The semantics here is more lenient and has the undefined behaviour at the access.
+A call is different: its arguments are evaluated before it (§6.5.2.2p10), and only the call is undefined, so the check of a stored pointer to a function
+is too early if an argument does not return.
+
+Counted on RV64: of the 894 checks in the 14 held-out programs of the profile, 51 have a call of a function of the program in a later operand (in 11 of the programs), and 20 of the 747 in the
+programs of `tests/Run/safe` that return. Most of these calls surely return, which the check does not know.
+
+What was considered:
+
+1. *Leave them, and let `--profile` tell the programs without such a place apart*: not done, a distinction of little use.
+2. *For a call, test the target in the back end, at the call.* Then the check is where C has the undefined behaviour, and `t[i++]()` and passing a stored pointer on would be possible, since the
+   pointer is evaluated once. To be done as a step of its own.
+3. *For `*p`, test the address at the access*: a member of a structure that a null pointer points to can lie above the first page, so the address does not tell. And at the access of an element nothing is known of the bounds.
+4. *Evaluate the right operand first, into a temporary*: a new object in the core program, so the simulation would need a relation of memories, and the proof of the elaborator fixes the order.
 
 ## Counts for pointer parameters (stage 39)
 
@@ -2368,6 +2417,35 @@ in every program; now only if the program declares such an object without an ini
 
 Tests: `zero/*.c`, `zero/recursive/calls.c`, `reject/zero_*.c` in `tests/Run/safe`, `safecc_tests/Guard.lean`; random programs of `gen_safe_zero.py` leave some elements unassigned and read them. Nine programs moved from `reject/` to `zero/`: they were outside only for
 an object that may be unassigned.
+
+### The time of the check, measured after stage 38
+
+A sample of `safecc --profile` for the slow programs showed two causes.
+
+**A search repeated at every call.** `outsOf`, the search for the out-parameters, gave a function from names to parameters. Compiled, such a definition
+takes the name as one more argument, and does the search again each time the check looks at a call. One search takes
+1 to 2 ms, the check of `kalman` some 15 ms, and about 95 % of the time went into the repetitions. `outsOf` gives a table now, as `statsOf` does
+since stage 38, where the same mistake was found first; the head of `Safe/Check.lean` says so. And `Sizes.sized` says whether the
+program is in the profile, so `Sizes.program` does not check it a second time.
+
+User time of `--profile`, before and with the table alone (a shared machine under load):
+
+| program | RV64 | RV32 |
+|---|---|---|
+| `2/36_kalman_tracker` | 6.3 s, 0.56 s | 20.1 s, 0.99 s |
+| `lu` | 2.2 s, 0.39 s | 16.2 s, 0.84 s |
+| `2/17_fft_spectrum` | 1.3 s, 0.43 s | 5.0 s, 0.67 s |
+| `fft` | 0.83 s, 0.27 s | 2.7 s, 0.42 s |
+| `2/32_bignum_rsa` (not in the profile) | not measured, 0.15 s | 65 s, 0.28 s |
+| `2/38_elevator_sim` | 4.4 s, 4.3 s | 5.0 s, 4.5 s |
+
+`scripts/difftest-heldout.sh` gives three of them a limit of 20 s on RV32.
+
+**The list of assigned offsets**, left as it is. `Var.mark` keeps the assigned scalars of an object as a list (`Var.done`). In `2/38_elevator_sim`
+`*s = (Sim){ .rng = seed }` assigns some thousand scalars one by one, and each looks through the list of those before it: 0.15 to 0.4 s for
+one check of `sim_init`, and the search for the objects that are set to zero needs up to 10 checks. `2/31_lru_cache` takes 3.6 s for the same reason. What
+a bit mask in place of the list would bring is not measured; about 80 places of the proofs, most in `Inv.lean`, speak of the list. Some 40 % of the time of
+`--profile` for `2/38_elevator_sim` is not the check: it compiles the program for the bound on its memory.
 
 ### An alternative not taken: the first `k` elements are assigned
 

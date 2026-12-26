@@ -313,6 +313,31 @@ note=""
 if [ -n "$san" ]; then note=", undefined for the sanitizer of gcc"; fi
 echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked semantics and from the checked executables$note"
 
+# The programs of tests/Run/forever have a main that does not return
+# (safecc.Front.Sem.runFile_loop_spec): their executables, without checks,
+# with them, and with a bound on the memory, must still run after 2 s.
+n=0; ran=0
+for f in tests/Run/forever/*.c; do
+  for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
+    set -- $pair
+    for mode in "" --checked --bounded; do
+      if ! .lake/build/bin/safecc "$f" -o "$dir/run.elf" --target "$1" $mode 2>"$dir/run.err"; then
+        echo "forever FAIL $f ($1 $mode): $(head -n 1 "$dir/run.err")"; exit 1
+      fi
+      if command -v "$2" >/dev/null 2>&1; then
+        set +e; timeout 2 "$2" "$dir/run.elf"; status=$?; set -e
+        if [ "$status" -ne 124 ]; then
+          echo "forever FAIL $f ($2 $mode): exit $status, and it should still run"; exit 1
+        fi
+        ran=$((ran + 1))
+      fi
+    done
+  done
+  n=$((n + 1))
+done
+[ "$n" -gt 0 ] || { echo "forever FAIL no programs"; exit 1; }
+echo "forever ok   $n programs compile; $ran executables still run after 2 s"
+
 # The safe profile (Safe.check, docs/planning/07-safe-profile.md). The
 # programs of tests/Run/safe are in it for both targets (`safecc
 # --profile`), and the checked semantics on the program elaborated for the
@@ -327,7 +352,7 @@ echo "trap    ok   $n programs of tests/Run/trap: status 134 in the checked sema
 # profile and apply an arithmetic operator where it is undefined, or
 # subscript an array outside it, or a pointer declared with __counted_by
 # outside its count, or pass such a pointer for more elements than there
-# are, or apply * to a null pointer, or convert a floating value to an integer
+# are, or apply * to a null pointer, or call a function through one (stored_call_*), or convert a floating value to an integer
 # type that does not have it: status 134. The host compilers read include/safecc.h, where
 # __counted_by is nothing. Those of
 # tests/Run/safe/reject are not in the profile: `--profile` and `--safe`
@@ -365,7 +390,7 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
       echo "safe    FAIL $name ($1): $(head -n 1 "$dir/run.err")"; exit 1
     fi
     bound=": bounded: at most"
-    case "$f" in tests/Run/safe/recursive/*) bound=": not bounded: " ;; esac
+    case "$f" in tests/Run/safe/recursive/*|tests/Run/safe/trap/stored_call_*) bound=": not bounded: " ;; esac
     if ! grep -q "$bound" "$dir/run.out"; then
       echo "safe    FAIL $name ($1): --profile says $(tail -n 1 "$dir/run.out"), expected '$bound'"; exit 1
     fi
@@ -381,8 +406,8 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     if [ "$status" -ne "$want" ] || [ -s "$dir/run.err" ]; then
       echo "safe    FAIL $name ($1): the checked semantics exits $status, expected $want"; exit 1
     fi
-    # a check that --profile calls sure fires only where the surface semantics
-    # gives no value either (Safe.driver_compileSafe_src); some of the programs
+    # a check that --profile calls sure fires only where main does not return
+    # in the surface semantics either (Safe.driver_compileSafe_src); some of the programs
     # are outside its fragment (status 1)
     case "$f" in
       tests/Run/safe/trap/*)
@@ -407,7 +432,7 @@ for f in tests/Run/safe/*.c tests/Run/safe/recursive/*.c tests/Run/safe/rv64/*.c
     rm -f "$dir/bounded.elf"
     set +e; .lake/build/bin/safecc "$f" -o "$dir/bounded.elf" --target "$1" --bounded 2>"$dir/run.err"; status=$?; set -e
     case "$f" in
-      tests/Run/safe/recursive/*)
+      tests/Run/safe/recursive/*|tests/Run/safe/trap/stored_call_*)
         if [ "$status" -ne 1 ] || ! grep -q "not bounded" "$dir/run.err" || [ -e "$dir/bounded.elf" ]; then
           echo "safe    FAIL $name ($1): --bounded does not reject it (exit $status)"; exit 1
         fi ;;
@@ -595,6 +620,9 @@ fi
 if command -v qemu-system-riscv64 >/dev/null 2>&1 && command -v qemu-system-riscv32 >/dev/null 2>&1; then
   echo "device  ok   $n programs write to a UART as in the interpreter, on RV64 and RV32 under qemu-system; $ns of them in the safe profile, $nb bounded"
 else
+  if [ -n "${SAFECC_NEED_QEMU:-}" ]; then
+    echo "device  FAIL qemu-system-riscv64 and qemu-system-riscv32 not found, and SAFECC_NEED_QEMU is set"; exit 1
+  fi
   echo "device  ok   $n programs write to a UART in the interpreter (qemu-system-riscv64 and qemu-system-riscv32 not found: the executables did not run); $ns of them in the safe profile, $nb bounded"
 fi
 

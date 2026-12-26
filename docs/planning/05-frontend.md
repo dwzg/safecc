@@ -95,16 +95,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      value to be that of §6.10.1p4.
    - *Trusted.* The headers, the predefined macros and the reserved names are in
      the specification as the functions that the preprocessor uses.
-   - *To prove.* That what is rejected has no meaning (phases 1 to 3:
-     `fileLines_none`). Replacement ends because it runs on fuel; that the fuel
-     suffices is not proved.
-3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, tested.
+   - *What is rejected has no meaning* (`preprocess_complete`, `preprocess_iff`), but for
+     three limits with a message each (`limits`): 200 levels of `#include`, 4,000 of
+     groups that are processed, and 100,000,000 steps for each text whose macros are
+     replaced. The fuel of an `#if` expression is proved enough.
+3. **Phases 5 to 7: tokens** (`safecc.Front.Token`). Done, specified
+   (`safecc.Front.TokenSpec`) and proved (`tokens_iff`).
    - *Phase 5.* The characters and escape sequences of character
      constants and string literals become values (§6.4.4.4, §6.4.5). A
      universal character name is checked against §6.4.3p2, a numeric
      escape against the range of its element type (§6.4.4.4p9).
    - *Phase 6.* Adjacent string literals are concatenated (§6.4.5p5),
-     after phase 5, so `"\x12" "3"` has two elements.
+     after phase 5, so `"\x12" "3"` has two elements. Each is encoded
+     with the prefix that one of them has, also one that stands before
+     it: `"é" L"b"` has two elements of type `wchar_t`.
    - *Phase 7.* Preprocessing tokens become tokens (`Token`): keywords
      (§6.4.1), identifiers, integer constants with the type of §6.4.4.1p5
      for the target's data model, character constants with their value
@@ -161,22 +165,30 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        that passes is a derivation. `Scoping.right` checks the rules on
        scopes, typedef names, specifiers and `else` in the same way.
      - So the theorem does not depend on how the parser is written, and
-       stays true when the parser changes. What it costs: one more pass
-       over the tree, and a parser bug shows as an internal error on
-       that input, not as a wrong tree.
+       stays true when the parser changes. A parser bug shows as an
+       internal error on that input, not as a wrong tree. What it costs:
+       two more passes over the tree, 0.5 s of 1.3 s of `parse` for
+       99,000 lines with 11,000 functions. The compiled check looks the
+       productions up in a table (`prods_eq_fast`, `@[csimp]`), and the
+       parser and the check keep the names in a tree (`Scoping.Env`).
      - The grammar is ambiguous, above all where `typedef-name` is an
        identifier. `safecc/Front/Scoping.lean` has the rules that choose
        a derivation, and `15-tokens-and-names.md` says how to read them.
-       That they leave only one is not proved yet.
-   - *Not proved.* Completeness: that every derivable token string is
-     accepted (with the scope rule). It is tested: the corpus, as
-     `safecc.C.Print` writes it, and `tests/Parse` are parsed in
-     `scripts/difftest-run.sh` (`safecc --parse FILE` prints the
-     derivations), and `safecc_tests/Parse.lean` has the cases of the
-     typedef rule and the syntax errors.
-   - *Not accepted.* `_Atomic ( type-name )` (§6.7.2.4;
-     `__STDC_NO_ATOMICS__` is defined) and `*` in array declarators
-     (§6.7.6.2; `__STDC_NO_VLA__` is defined).
+       They leave only one (`right_unique`).
+     - The other direction, `parse_complete`: what has a derivation that
+       the standard means is accepted, but for the forms that
+       `Scoping.taken` names. So `parse` succeeds if and only if there is
+       such a derivation (`parse_iff`), and its fuel is enough for any
+       input. This proof is about the functions of the parser
+       (`safecc/Front/Complete`), and a change of them changes it.
+   - *Not accepted* (`safecc.Front.Taken`): `_Atomic ( type-name )` (§6.7.2.4;
+     `__STDC_NO_ATOMICS__` is defined), `*` in array declarators
+     (§6.7.6.2; `__STDC_NO_VLA__` is defined), three constraints or
+     reserved names that the parser checks itself, and `__counted_by` among
+     the specifiers.
+   - *Depth.* The compiled parser is recursive: 100,000 nested parentheses
+     are parsed. It can run out of stack on deeper ones, which the theorems
+     do not speak of.
    - *Headers.* `offsetof` is now `((size_t)&((type *)0)->member)`,
      which is in the grammar; the elaborator has to take it as an
      integer constant expression (§6.6p10).

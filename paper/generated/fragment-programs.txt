@@ -2,6 +2,7 @@
 # every computable hypothesis of elabUnit_compile_exit holds (RV64).
 tests/Run/algorithms.c
 tests/Run/alignas_extern.c
+tests/Run/alignas_flex.c
 tests/Run/alignas_members.c
 tests/Run/alignas_static.c
 tests/Run/arith.c
@@ -12,6 +13,8 @@ tests/Run/bit_once.c
 tests/Run/bit_places.c
 tests/Run/bit_promote.c
 tests/Run/bit_wide.c
+tests/Run/bitfields_wide.c
+tests/Run/bitfields.c
 tests/Run/block_constants.c
 tests/Run/boundaries.c
 tests/Run/byte_copy.c
@@ -24,21 +27,27 @@ tests/Run/control.c
 tests/Run/conversions.c
 tests/Run/core_names.c
 tests/Run/discarded_no_value.c
+tests/Run/else_nearest.c
 tests/Run/empty_string_literals.c
 tests/Run/exit_negative.c
 tests/Run/extern_scopes.c
+tests/Run/flexible_array.c
 tests/Run/float_basic.c
 tests/Run/float_constants_rounding.c
 tests/Run/float_limits.c
 tests/Run/float_ops.c
+tests/Run/float_steps_call.c
 tests/Run/float_steps.c
 tests/Run/fp_consts.c
 tests/Run/func_name.c
 tests/Run/function_compare.c
 tests/Run/fwd_tags.c
+tests/Run/generic_const.c
 tests/Run/generic_select.c
 tests/Run/init_nested.c
 tests/Run/init.c
+tests/Run/kept_calls.c
+tests/Run/kept_volatile.c
 tests/Run/main_args.c
 tests/Run/mixed.c
 tests/Run/multichar_thread.c
@@ -64,6 +73,7 @@ tests/Run/ordinary/rpn_calc.c
 tests/Run/ordinary/sorting.c
 tests/Run/ordinary/strings_by_hand.c
 tests/Run/ordinary/words.c
+tests/Run/place_left.c
 tests/Run/pointers.c
 tests/Run/rewrite_h_enum_hidden.c
 tests/Run/rewrite_h_inline.c
@@ -143,6 +153,7 @@ tests/Run/safe/recursive/out_param_recursive.c
 tests/Run/safe/recursive/pointer_sort.c
 tests/Run/safe/recursive/recursion.c
 tests/Run/safe/recursive/size_down.c
+tests/Run/safe/recursive/stored_calls.c
 tests/Run/safe/recursive/stored_tree.c
 tests/Run/safe/reject/array_pointer.c
 tests/Run/safe/reject/array_tail_long.c
@@ -191,10 +202,14 @@ tests/Run/safe/reject/size_differs.c
 tests/Run/safe/reject/size_pointer.c
 tests/Run/safe/reject/size_recursion.c
 tests/Run/safe/reject/size_static.c
+tests/Run/safe/reject/stored_call_counted.c
+tests/Run/safe/reject/stored_call_keep.c
+tests/Run/safe/reject/stored_call_pass.c
 tests/Run/safe/reject/stored_const.c
 tests/Run/safe/reject/stored_local_struct.c
 tests/Run/safe/reject/stored_order.c
 tests/Run/safe/reject/stored_param.c
+tests/Run/safe/reject/stored_through.c
 tests/Run/safe/reject/stored_unassigned.c
 tests/Run/safe/reject/stored_union.c
 tests/Run/safe/reject/string.c
@@ -238,6 +253,7 @@ tests/Run/safe/static_pointers.c
 tests/Run/safe/statics.c
 tests/Run/safe/stored_far.c
 tests/Run/safe/stored_init.c
+tests/Run/safe/stored_links.c
 tests/Run/safe/stored_list.c
 tests/Run/safe/stored_values.c
 tests/Run/safe/struct_members.c
@@ -289,6 +305,7 @@ tests/Run/safe/trap/overflow_in_call.c
 tests/Run/safe/trap/shift.c
 tests/Run/safe/trap/size_index.c
 tests/Run/safe/trap/size_negative.c
+tests/Run/safe/trap/stored_call_null.c
 tests/Run/safe/trap/stored_index.c
 tests/Run/safe/trap/stored_null.c
 tests/Run/safe/trap/struct_index.c
@@ -392,6 +409,7 @@ tests/Run/variadic_lists.c
 tests/Run/variadic_small.c
 tests/Run/void_expr.c
 tests/Run/volatile_ops.c
+tests/Run/volatile.c
 tests/Run/wide_forms.c
 tests/Run/wide_once.c
 tests/Run/wide_ops.c

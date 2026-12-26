@@ -152,7 +152,7 @@ end
 def Env.initial : Env := Env.into (Scoping.initial.headD []) { names := {}, top := [] }
 
 /-- Whether the rules hold of the tree of a translation unit. -/
-def right (t : Tree) : Bool := (walk t .initial).isSome
+def right (t : Tree) : Bool := (walk t .initial).isSome && !atomicParen t
 
 /-! ## The check is sound -/
 
@@ -469,9 +469,10 @@ theorem initial_for : Env.initial.For initial := by
   exact h.into _
 
 /-- A tree that passes the check is one that the standard means. -/
-theorem right_sound {t : Tree} (h : right t = true) : ∃ Γ, Scoped initial t Γ := by
-  obtain ⟨e, h1⟩ := Option.isSome_iff_exists.1 h
+theorem right_sound {t : Tree} (h : right t = true) : (∃ Γ, Scoped initial t Γ) ∧ atomicParen t = false := by
+  simp only [right, Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨e, h1⟩ := Option.isSome_iff_exists.1 h.1
   obtain ⟨Γ, h2, -⟩ := walk_sound t initial_for h1
-  exact ⟨Γ, h2⟩
+  exact ⟨⟨Γ, h2⟩, h.2⟩
 
 end safecc.Front.Scoping

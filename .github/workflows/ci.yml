@@ -31,15 +31,22 @@ jobs:
             lean-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lakefile.toml', 'lake-manifest.json') }}-
             lean-${{ hashFiles('lean-toolchain') }}-
 
-      # qemu-user runs the executables as Linux processes; qemu-system-misc
+      # qemu-user runs the executables as Linux processes; qemu-system-riscv
       # has the `virt` machine, for the programs that write to a device
-      # (tests/Device).
+      # (tests/Device). Until 2026-12-26 this installed qemu-system-misc, which
+      # has it no longer, and the test only said so.
       - name: Install QEMU
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user qemu-system-misc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user qemu-system-riscv
+          qemu-riscv64 --version && qemu-riscv32 --version
+          qemu-system-riscv64 --version && qemu-system-riscv32 --version
 
       - name: Build, test, lint
         env:
           SAFECC_SKIP_BRIDGE: "1"
+          # what a missing QEMU skips is a failure here
+          SAFECC_NEED_QEMU: "1"
         run: scripts/ci.sh
 
   # The Sail bridge (bridge/, and bridge/rv32 for RV32), against the committed

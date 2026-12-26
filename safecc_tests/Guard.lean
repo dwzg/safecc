@@ -17,7 +17,7 @@ namespace GuardTests
 open safecc safecc.Front safecc.C
 
 /-- What the comparison says of a source text: `sure` if the checks can only
-fire where the surface semantics has no meaning, `checked` if the program is
+fire where `main` does not return in the surface semantics, `checked` if the program is
 the one without checks, with checks put in, and `no` if it is not. -/
 def rel (src : String) (t : Target := Target.rv64) : String :=
   match SafeTests.core src t true, SafeTests.core src t false with

@@ -2,6 +2,7 @@
 import safecc.Front.Ast
 import safecc.Front.Preprocess
 import safecc.Front.ScopeCheck
+import safecc.Front.Taken
 
 /-!
 # Parsing
@@ -16,9 +17,9 @@ of C17 Annex A.2 (`safecc.Front.Grammar`).
   bounds the depth of the recursion; `parse` gives enough for any input.
 * **Typedef names.** `typedef-name: identifier` (§6.7.8) makes the
   grammar ambiguous: `T * x;` declares `x` if `T` is a typedef name, and
-  is an expression if not. The parser keeps the scopes of the ordinary
-  identifiers (§6.2.1, §6.2.3) with, for each, whether it is declared as a
-  typedef name; an identifier is a typedef name where the innermost
+  is an expression if not. The parser keeps the ordinary identifiers that
+  are visible (§6.2.1, §6.2.3; `Scoping.Env`) with, for each, whether it is
+  declared as a typedef name; an identifier is a typedef name where the innermost
   declaration of it says so (§6.7.8p3), and, in declaration specifiers,
   only if no type specifier came before (§6.7.2p2 allows a typedef name
   only alone). In a parameter declaration, an identifier that can be a
@@ -30,25 +31,25 @@ of C17 Annex A.2 (`safecc.Front.Grammar`).
   derivation of the tokens from `translation-unit` (`Tree.check`), and for
   the one that the standard means where the grammar has several
   (`Scoping.right`). So `parse_sound` holds whatever the functions here do.
-  That the checks never fail on the parser's results, and that the parser
-  accepts the programs it should, is tested (`safecc_tests/Parse.lean`).
+* **Completeness.** The checks never fail on the parser's results, and the
+  parser accepts every program that has a derivation which the standard means, but
+  for the forms of `safecc.Front.Taken` (`parse_iff` in `safecc.Front.Complete`). So the
+  fuel is enough for any input.
 
-Not accepted yet (a syntax error says so): `_Atomic ( type-name )` and `*`
-in array declarators.
+What the parser refuses, though it has a derivation, is in `safecc.Front.Taken`.
 -/
 
 namespace safecc.Front.Parse
 
 open safecc.Front safecc.Front.Ast
 
-/-- The state of the parser: the tokens that remain, the scopes of
-ordinary identifiers (innermost first; `true` for a typedef name), what the
-parameter type list next to the identifier of the last declarator declares,
-and the line of the last token read. -/
+/-- The state of the parser: the tokens that remain, the ordinary identifiers
+that are visible, what the parameter type list next to the identifier of the last
+declarator declares, and the line of the last token read. -/
 structure PState where
   toks : List LTok
-  scopes : List (List (String × Bool))
-  params : List (String × Bool) := []
+  names : Scoping.Env
+  params : Scoping.Scope := []
   last : Nat := 0
 
 abbrev P := StateT PState (Except String)
@@ -99,28 +100,23 @@ def expectIdent : P String := do
   | some (.ident x) => advance; return x
   | _ => fail "expected an identifier"
 
-/-- Whether `x` is a typedef name here: what its innermost declaration says
-(§6.2.1p4, §6.7.8p3). -/
-def lookupTypedef (scopes : List (List (String × Bool))) (x : String) : Bool :=
-  Scoping.Names.typedef scopes x
+/-- Declare `x` in the innermost scope, as a typedef name or not. -/
+def declare (x : String) (td : Bool) : P Unit := modify fun s => { s with names := s.names.declare x td }
 
-/-- Declare `x` in the innermost scope, as a typedef name or not. A program
-does not declare `__func__`, which the implementation declares in each
-function definition (§6.4.2.2p1) and which is reserved (§7.1.3p1: the
-behaviour of a program that declares it is undefined, p2). -/
-def declare (x : String) (td : Bool) : P Unit := do
-  if x == funcName then
-    fail s!"'{x}' is declared, a reserved identifier (C17 6.4.2.2, 7.1.3p2)"
-  modify fun s =>
-    match s.scopes with
-    | f :: fs => { s with scopes := ((x, td) :: f) :: fs }
-    | [] => { s with scopes := [[(x, td)]] }
+/-- An identifier that is declared here. A program does not declare `__func__`,
+which the implementation declares in each function definition (§6.4.2.2p1) and
+which is reserved (§7.1.3p1: the behaviour of a program that declares it is
+undefined, p2). -/
+def notFunc (x : String) : P Unit := do
+  if x == funcName then fail s!"'{x}' is declared, a reserved identifier (C17 6.4.2.2, 7.1.3p2)"
 
-/-- Run `p` in a new scope (a block, §6.2.1p4, or a function prototype). -/
-def inScope {α : Type} (p : P α) : P α := do
-  modify fun s => { s with scopes := [] :: s.scopes }
+/-- Run `p` in a new scope (a block, §6.2.1p4, or a function prototype), in which
+`names` are declared. -/
+def inScope {α : Type} (p : P α) (names : Scoping.Scope := []) : P α := do
+  let old := (← get).names
+  modify fun s => { s with names := old.into names }
   let r ← p
-  modify fun s => { s with scopes := s.scopes.drop 1 }
+  modify fun s => { s with names := old }
   return r
 
 def storageKws : List String := ["typedef", "extern", "static", "_Thread_local", "auto", "register"]
@@ -133,15 +129,15 @@ def assignOps : List String := ["=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=",
 def unaryOps : List String := ["&", "*", "+", "-", "~", "!"]
 
 /-- Whether a token starts declaration specifiers or a type name. -/
-def startsType (scopes : List (List (String × Bool))) : Option Token → Bool
+def startsType (names : Scoping.Env) : Option Token → Bool
   | some (.kw k) =>
     k ∈ storageKws || k ∈ primKws || k ∈ qualKws || k ∈ funcKws ||
       k ∈ ["struct", "union", "enum", "_Alignas"]
-  | some (.ident x) => lookupTypedef scopes x
+  | some (.ident x) => names.typedef x
   | _ => false
 
 /-- Whether the token `i` places ahead starts a type. -/
-def typeAt (i : Nat) : P Bool := do return startsType (← get).scopes (← peekAt i)
+def typeAt (i : Nat) : P Bool := do return startsType (← get).names (← peekAt i)
 
 /-- How a declarator is read: with an identifier (§6.7.6), without
 (§6.7.7), or either way (a parameter declaration, §6.7.6.3). -/
@@ -162,13 +158,19 @@ def directName : DirectDecl → Option String
   | .func d _ _ => directName d
 end
 
+mutual
 /-- Whether a direct declarator is just the identifier, perhaps in
-parentheses. -/
+parentheses (§6.7.6p6), as many as there are. -/
 def isJustName : DirectDecl → Bool
   | .ident _ => true
-  | .paren (.mk [] (.ident _)) => true
-  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
-  | _ => false
+  | .paren d => isJustNameD d
+  | .none | .array .. | .func .. => false
+
+/-- The same for a declarator. -/
+@[simp] def isJustNameD : Declarator → Bool
+  | .mk [] d => isJustName d
+  | .mk (_ :: _) _ => false
+end
 
 mutual
 /-- The parameters of the function a declarator declares: those of the
@@ -194,7 +196,10 @@ def quals : Nat → List String → P (List String)
   | n + 1, acc => do
     match ← peek with
     | some (.kw k) =>
-      if k ∈ qualKws then advance; quals n (acc ++ [k])
+      if k ∈ qualKws then
+        if k == "_Atomic" && (← peekAt 1) == some (.punct "(") then
+          fail "_Atomic before '(' begins a type specifier, which cannot stand here (C17 6.7.2.4p4)"
+        advance; quals n (acc ++ [k])
       else if k = "__counted_by" then
         advance
         expectP "("
@@ -361,7 +366,7 @@ def primary : Nat → P Expr
   | n + 1 => do
     match ← peek with
     | some (.ident x) =>
-      if lookupTypedef (← get).scopes x then fail "a type name where an expression is expected"
+      if (← get).names.typedef x then fail "a type name where an expression is expected"
       advance
       return .ident x
     | some (.int v k) => advance; return .const (.int v k)
@@ -455,7 +460,7 @@ def specs : Nat → Bool → Bool → List Spec → P (List Spec)
         specs n decl seen (acc ++ [s])
       else stop
     | some (.ident x) =>
-      if !seen && lookupTypedef (← get).scopes x then
+      if !seen && (← get).names.typedef x then
         advance; specs n decl true (acc ++ [.typedefName x])
       else stop
     | _ => stop
@@ -543,6 +548,7 @@ def enumerators : Nat → List Enumerator → P (List Enumerator × Bool)
   | 0, _ => throw "parse: out of fuel"
   | n + 1, acc => do
     let x ← expectIdent
+    notFunc x
     let v ← (do
       if ← eatP "=" then return some (← cond n) else return none : P (Option Expr))
     declare x false
@@ -571,6 +577,7 @@ def directDecl : Nat → DMode → P DirectDecl
     match ← peek with
     | some (.ident x) =>
       if mode == .abstract then fail "an identifier in a type name"
+      notFunc x
       advance
       declSuffix n (.ident x)
     | some (.punct "(") =>
@@ -607,7 +614,10 @@ def declSuffix : Nat → DirectDecl → P DirectDecl
         if q.contains "static" then fail "expected the size of the array after 'static'"
         declSuffix n (.array d q none)
       else
+        -- a declarator of a member in the size has parameters of its own
+        let old := (← get).params
         let e ← assign n
+        modify fun s => { s with params := old }
         expectP "]"
         declSuffix n (.array d q (some e))
     else if ← eatP "(" then
@@ -621,10 +631,10 @@ def declSuffix : Nat → DirectDecl → P DirectDecl
         -- one next to the identifier goes on in the body (`external`), so it
         -- is kept, and not those in the parameters or behind it
         let old := (← get).params
-        modify fun s => { s with scopes := [] :: s.scopes }
-        let (ps, v) ← params n []
-        modify fun s => { s with scopes := s.scopes.drop 1,
-                                 params := if isJustName d then s.scopes.headD [] else old }
+        let (ps, v, here) ← inScope do
+          let (ps, v) ← params n []
+          return (ps, v, (← get).names.top)
+        modify fun s => { s with params := if isJustName d then here else old }
         declSuffix n (.func d ps v)
     else return d
 
@@ -634,8 +644,9 @@ def identList : Nat → List String → P (List String)
   | n + 1, acc => do
     match ← peek with
     | some (.ident x) =>
-      if lookupTypedef (← get).scopes x then
+      if (← get).names.typedef x then
         fail "a typedef name in an identifier list (C17 6.9.1p6)"
+      notFunc x
       advance
       if ← eatP "," then identList n (acc ++ [x])
       else
@@ -864,7 +875,9 @@ def krDecls : Nat → List Decl → P (List Decl)
     krDecls n (acc ++ [← declaration n])
 
 /-- `external-declaration` (§6.9). After the first declarator, a brace
-starts the body of a function definition (§6.9.1): what its parameter list
+starts the body of a function definition (§6.9.1), and so does a declaration
+if the declarator has an identifier list. Without either it is a declaration, also with an
+identifier list: §6.7.6.3p3 does not allow that, and the elaborator says so. What its parameter list
 declares, the parameters and the enumeration constants in their types, is in
 scope in the body (§6.2.1p4), and not in the rest of the declarator. -/
 def external (n : Nat) : P ExtDecl := do
@@ -878,20 +891,16 @@ def external (n : Nat) : P ExtDecl := do
   -- §6.9.1: after an identifier list come the declarations of the
   -- parameters and the body
   let old := (identList? (declParams d)).isSome
-  if old || (← isP "{") then
+  if (← isP "{") || (old && (← declNext)) then
     match declName d with
     | some x => declare x false
     | none => pure ()
-    let (kr, body) ← inScope do
-      modify fun s => { s with scopes := ps :: s.scopes.drop 1 }
-      -- those of an identifier list
-      for p in declParams d do
-        match paramName p with
-        | some x => declare x false
-        | none => pure ()
+    -- the identifiers of an identifier list are declared by the declarations
+    -- behind it, and are no typedef names here (§6.9.1p6)
+    let (kr, body) ← inScope (names := ps) do
       let kr ← (if old then krDecls n [] else pure [] : P (List Decl))
       expectP "{"
-      return (kr, ← blockItems n [])
+      return (kr, ← inScope (blockItems n []))
     return .fn l ss d kr body
   else return .decl l (.decl ss (← initDeclarators n (isTypedefDecl ss) d []))
 
@@ -906,14 +915,10 @@ def transUnit : Nat → Nat → List ExtDecl → P (List ExtDecl)
       return acc.reverse
     else transUnit k n ((← external n) :: acc)
 
-/-- The identifiers declared before the translation unit starts:
-`__builtin_va_list`, the type of `va_list` in `<stdarg.h>` (§7.16). -/
-def initialScopes : List (List (String × Bool)) := Scoping.initial
-
 /-- Parse, without the check. -/
 def parseRaw (ts : List LTok) : Except String TransUnit :=
   let n := 64 + 32 * ts.length
-  (transUnit n n [] |>.run { toks := ts, scopes := initialScopes }).map (·.1)
+  (transUnit n n [] |>.run { toks := ts, names := .initial }).map (·.1)
 
 end safecc.Front.Parse
 
@@ -922,12 +927,16 @@ namespace safecc.Front
 open Ast in
 /-- Parse the tokens of a translation unit (§6.9). The result is checked
 to stand for a derivation of the tokens, by the rules that say which one
-the standard means (`Scoping.Scoped`). -/
+the standard means (`Scoping.Scoped`), and that the parser takes
+(`Scoping.taken`). `safecc.Front.Complete`: the checks do not fail, and what has such a
+derivation is parsed. -/
 def parse (ts : List LTok) : Except String TransUnit := do
   let tu ← Parse.parseRaw ts
   let t := TransUnit.tree tu
   if t.check (.n .translationUnit) && t.yield == ts.map (·.tok) then
-    if Scoping.right t then pure tu
+    if Scoping.right t then
+      if Scoping.taken t then pure tu
+      else throw "parse: internal error: the syntax tree is one that the parser refuses"
     else throw "parse: internal error: the syntax tree is not the derivation that C17 6.2.1 means"
   else throw "parse: internal error: the syntax tree is not a derivation of the tokens"
 
@@ -947,8 +956,28 @@ theorem parse_sound {ts : List LTok} {tu : TransUnit} (h : parse ts = .ok tu) :
     · rename_i hc
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
       split at h
+      · rename_i hr
+        split at h
+        · cases h
+          exact ⟨hc.2 ▸ Tree.check_sound _ _ hc.1, Scoping.right_sound hr⟩
+        · cases h
       · cases h
-        exact ⟨hc.2 ▸ Tree.check_sound _ _ hc.1, Scoping.right_sound ‹_›⟩
+    · cases h
+
+open Ast in
+/-- The parser takes the derivation of its result. -/
+theorem parse_taken {ts : List LTok} {tu : TransUnit} (h : parse ts = .ok tu) :
+    Scoping.taken (TransUnit.tree tu) = true := by
+  unfold parse at h
+  cases hr : Parse.parseRaw ts with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok tu' =>
+    simp only [hr, bind, Except.bind] at h
+    split at h
+    · split at h
+      · split at h
+        · cases h; assumption
+        · cases h
       · cases h
     · cases h
 

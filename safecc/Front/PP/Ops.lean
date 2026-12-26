@@ -327,9 +327,12 @@ theorem glue_sound {a b c : Tok} (h : glue a b = .ok c) :
   · cases h
   rename_i hu
   split at h
+  · cases h
+  rename_i hv
+  split at h
   · rename_i k hk
     cases h
-    refine ⟨.tok hk fun hx => ?_, rfl⟩
+    refine ⟨.tok hk (fun hx => ?_) hv, rfl⟩
     simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff, not_and] at hu
     have h1 := hu ((hasUcn_iff _).2 hx)
     by_cases h2 : hasUcn a.s.toList = true

@@ -101,6 +101,8 @@ as values.
   of one pointer: so what holds of a stored pointer holds of it, and an expression may assign it. A
   *static parameter* (`Sig.stat`, `statsOf`) is one that every call gives a static
   pointer, which the call checks (`chkArgs`).
+  The address of a cell is taken as that of another object (§6.5.3.2p3, `objIs`), for a pointer to a pointer: what is stored
+  through that is a static pointer as well.
 * **Objects that stored pointers lead to** (`Scope.far`, `chkFar`). `p->m` and `p->a[i]` for a stored
   pointer `p`, checked against the null pointer, designate a part of some object of static
   storage duration. The check does not know of which, only its type and whether it
@@ -250,9 +252,13 @@ as values.
   address; the program exposes no object, so the pointer reaches the
   device and no object.
 * **Not in the profile yet:** pointers to objects of the function that
-  may point to one of several, or that are compared, or stored, pointers to pointers, pointers to functions
-  that are stored, stored pointers with a number of elements, or in a union, unions as values, volatile objects that are not
-  device registers, functions with a variable number of arguments.
+  may point to one of several, or that are compared, or stored, pointers to functions
+  that are stored and passed for a parameter, stored pointers with a number of elements, or in a union, unions as values,
+  volatile objects that are not device registers, functions with a variable number of arguments.
+
+**What is computed once must be a value, not a function.** A definition that computes a table and gives
+`fun x => ...` is compiled as one with a further argument `x`: the whole computation is done again at each call.
+This has made the check 20 times slower, twice. So `statsOf` and `outsOf` give tables, and `statIn` looks into them.
 -/
 
 namespace safecc.Safe
@@ -504,6 +510,10 @@ def Var.mark (dm : DataModel) (tenv : TypeEnv) (v : Var) : Option Nat → Var
         { v with init := true, done := [] }
       else { v with done := v.add c }
 
+/-- Whether a pointer may point to the type `U`: one of an object of the profile (`okType`), or a
+pointer type (§6.7.6.1). -/
+def okPte (dm : DataModel) (tenv : TypeEnv) (U : CType) : Bool := okType dm tenv depth U || ptrOk dm U
+
 /-- Whether every integer object of the subobject of type `U` of the
 aggregate, at an offset the check knows or at one it does not know
 (`none`), has been assigned on every path: then the subobject has a value
@@ -512,7 +522,7 @@ def Var.holds (dm : DataModel) (tenv : TypeEnv) (v : Var) (o : Option Nat) (U : 
   v.init ||
     match o with
     | some o =>
-      okType dm tenv depth U && (leaves dm tenv depth U).all fun l => v.done.contains (o + l.1)
+      okPte dm tenv U && (leaves dm tenv depth U).all fun l => v.done.contains (o + l.1)
     | none => false
 
 /-- The aggregate once its subobject of type `U` at offset `o` has been
@@ -577,6 +587,16 @@ def sameE : Expr → Expr → Bool
 theorem sameE_eq (a b : Expr) (h : sameE a b = true) : a = b := by
   fun_induction sameE a b <;> simp_all
 
+/-- The type `U` of `x` in `&x` (§6.5.3.2p3), where the object `x` has the type `T` in the scope: a pointer
+type for a cell (`cellTy`). -/
+def refTy : CType → CType
+  | .array (.pointer q U) 1 => .pointer q U
+  | T => T
+
+/-- Whether the name of an object of the type `T` in the scope designates an object of the type `U` for
+`&` (§6.5.3.2p3): one of its type, or one of pointer type that is taken for a cell (`cellTy`). -/
+def objIs (T U : CType) : Bool := decide (T = U ∧ isPtr U = false ∨ cellOf U = some T)
+
 /-- Whether the type is that of a cell (`cellTy`). -/
 def isCellTy : CType → Bool
   | .array (.pointer _ _) 1 => true
@@ -607,6 +627,13 @@ def Scope.find : Scope → Ident → Option Var
 def Scope.isCell (Γ : Scope) (x : Ident) : Bool :=
   match Γ.find x with
   | some v => v.agg.any isCellTy
+  | none => false
+
+/-- Whether `x` denotes a parameter that is a pointer to a function (`Var.fn`), of the type pointer to `U`
+qualified `q`. -/
+def Scope.isFnVar (Γ : Scope) (x : Ident) (q : Quals) (U : CType) : Bool :=
+  match Γ.find x with
+  | some v => v.fn && decide (v.agg = some (.pointer q U))
   | none => false
 
 /-- What the object the name `x` denotes holds, if it is the elaborator's
@@ -1108,7 +1135,7 @@ assigned yet (§6.2.4p6). -/
 def declVar (init : Bool) (x : Ident) : CType → Option Var
   | .int k => some { name := x, kind := k, init }
   | .pointer q T =>
-    if q.volatile = false ∧ (okType dm tenv depth T = true ∨ (init = true ∧ isFn T = true)) then
+    if q.volatile = false ∧ (okPte dm tenv T = true ∨ isFn T = true) then
       some { name := x, kind := .int, init, agg := some (.pointer q T), ro := q.const }
     else none
   | t =>
@@ -1158,7 +1185,7 @@ def outsOk (os : List Ident) (ps : List Var) : Bool :=
     match ps.find? (fun v => v.name == x) with
     | some v =>
       match v.agg with
-      | some (.pointer _ U) => !v.ro && v.cnt.isNone && okType dm tenv depth U
+      | some (.pointer _ U) => !v.ro && v.cnt.isNone && okPte dm tenv U
       | _ => false
     | none => false
 
@@ -1239,10 +1266,13 @@ assigned is looked at where the function is called (`Scope.rootsOk`). -/
 def addrVar (Γ : Scope) (q : Quals) (U : CType) (x : Ident) : Except String (Scope × Roots) :=
   match Γ.find x with
   | some w =>
-    if w.ty = U ∧ isPtr U = false ∧ w.hidden = false then .ok (Γ, [(x, q.const)])
+    if objIs w.ty U = true ∧ w.hidden = false then .ok (Γ, [(x, q.const)])
     else .error (if w.hidden = true then
       s!"the address of {x} is passed, and {x} says how many elements a parameter points \
         to (__counted_by)"
+      else if isPtr w.ty = true ∧ isPtr U = true then
+        s!"the address of the pointer {x} is passed, which may point to an object of a function: the function \
+          called may store it (C17 6.2.4p2)"
       else s!"the address of {x} is passed for a pointer to another type")
   | none => .error s!"{x} is not an object"
 
@@ -1330,7 +1360,7 @@ def passPtr (dm : DataModel) (tenv : TypeEnv) (Γ : Scope) (q : Quals) (U : CTyp
   match Γ.find x with
   | some w =>
     if w.obj = some U ∧ isPtr w.ty = true ∧ (q.const = true ∨ w.ro = false) ∧
-        Bound.pass nd w.cnt = true ∧ okType dm tenv depth U = true ∧ w.out = false ∧
+        Bound.pass nd w.cnt = true ∧ okPte dm tenv U = true ∧ w.out = false ∧
         (w.cnt = none ∨ nd ≠ none) ∧ w.mv = none then .ok (Γ, [])
     else .error (if w.out = true then s!"{x} is an out-parameter and is passed on"
       else if w.cnt.isSome ∧ nd = none then s!"{x} is declared with __counted_by and is passed \
@@ -1357,7 +1387,7 @@ fills (`Fills`); it may be unassigned. -/
 def outVar (Γ : Scope) (U : CType) (x : Ident) : Except String (Scope × Roots × Fills) :=
   match Γ.find x with
   | some w =>
-    if w.ty = U ∧ isPtr U = false ∧ w.hidden = false then .ok (Γ, [], [(x, some 0, U)])
+    if objIs w.ty U = true ∧ w.hidden = false then .ok (Γ, [], [(x, some 0, U)])
     else .error (if w.hidden = true then
       s!"the address of {x} is passed, and {x} says how many elements a parameter points to \
         (__counted_by)"
@@ -1527,11 +1557,14 @@ called while an object of the elaborator holds an address (`Var.adr`), as
 neither it nor a function it calls assigns that object (`quietOf`), and it
 has no parameter of pointer type (`plainParams`). `stat` has for a function its *static
 parameters*: those of pointer type that every call gives a pointer to an object of static
-storage duration (§6.2.4p3) or a null pointer, so that the function may store or return them. -/
+storage duration (§6.2.4p3) or a null pointer, so that the function may store or return them. With `calls`
+a function may call one through a stored pointer (`Ty.ptr`): the functions that are checked are all those of the
+program. -/
 structure Sig where
   outs : Ident → List Ident
   quiet : Ident → Bool := fun _ => false
   stat : Ident → List Ident := fun _ => []
+  calls : Bool := true
 
 instance : CoeFun Sig (fun _ => Ident → List Ident) := ⟨Sig.outs⟩
 
@@ -1627,7 +1660,8 @@ assignment to one (§6.5.16p3), or the address of a part of an object that such 
 points to; maybe converted. -/
 def Scope.stored (Γ : Scope) : Expr → Bool
   | .call .. => true
-  | .load (.pointer _ _) (.var x) => Γ.isCell x
+  | .funcAddr _ => true
+  | .load (.pointer q U) (.var x) => Γ.isCell x || Γ.isFnVar x q U
   | .load (.pointer _ _) _ => true
   | .assign (.pointer _ _) (.var x) _ => Γ.isCell x
   | .assign (.pointer _ _) _ _ => true
@@ -1685,7 +1719,7 @@ def ptrRet (r : Ty × Scope) (q : Quals) (U : CType) (nd : Option Bound) :
     Except String (Scope × Roots × Fills) :=
   match r.1 with
   | .ptr q' U' =>
-    if nd = none ∧ U' = U ∧ (q'.const = false ∨ q.const = true) ∧ Scope.globsOk G r.2 = true then
+    if nd = none ∧ isFn U = false ∧ U' = U ∧ (q'.const = false ∨ q.const = true) ∧ Scope.globsOk G r.2 = true then
       .ok (r.2, [], [])
     else .error "what a call returns is passed for a pointer to another type, or for elements \
       (__counted_by), or the conversion takes const away (C17 6.5.16.1p1), or an object of \
@@ -2073,7 +2107,8 @@ rely on the decision: a cell that is assigned another pointer is an error. -/
 inductive PtrUse where
   /-- The object `x` is assigned the value of `e`. -/
   | set (x : Ident) (e : Expr)
-  /-- The object `x` is assigned inside an expression, which only a cell may be. -/
+  /-- The object `x` is assigned inside an expression, or its address is taken, which only that of a cell may
+  be. -/
   | inner (x : Ident)
   /-- The value of `e` is stored in an object with another lvalue, or returned. -/
   | keep (e : Expr)
@@ -2081,7 +2116,7 @@ inductive PtrUse where
   | arg (g : Ident) (es : List Expr)
   /-- The function `g` is named: called, or its address is taken. -/
   | name (g : Ident)
-  /-- The object `x` is moved or indexed, or its address is taken. -/
+  /-- The object `x` is moved or indexed. -/
   | bad (x : Ident)
 
 /-- What the expression itself does with pointers, without those in it. -/
@@ -2090,7 +2125,8 @@ def PtrUse.of : Expr → List PtrUse
   | .assign (.pointer _ _) _ e => [.keep e]
   | .call _ (.funcAddr g) es => [.arg g es]
   | .funcAddr g => [.name g]
-  | .ptrAssignAdd _ _ (.var x) _ | .addrOf (.var x) => [.bad x]
+  | .ptrAssignAdd _ _ (.var x) _ => [.bad x]
+  | .addrOf (.var x) => [.inner x]
   | .ptrAdd _ a _ => (ptrVar a).toList.map .bad
   | .ptrDiff _ a b => ((ptrVar a).toList ++ (ptrVar b).toList).map .bad
   | .ptrCmp op a b =>
@@ -2127,7 +2163,7 @@ mutual
 /-- Whether the form of the pointer `e` is that of a static one where the objects that hold only
 such are those of `cell`, and those of static storage duration those of `glob`. -/
 def statPtr (cell glob : Ident → Bool) : Expr → Bool
-  | .nullPtr _ | .call .. => true
+  | .nullPtr _ | .call .. | .funcAddr _ => true
   | .load (.pointer _ _) (.var x) => cell x
   | .load (.pointer _ _) _ => true
   | .assign (.pointer _ _) _ e | .cast _ (.pointer _ _) e | .comma _ e => statPtr cell glob e
@@ -2146,12 +2182,26 @@ termination_by structural e => e
 
 end
 
-/-- The objects of pointer type whose value `e` may be. -/
+mutual
+
+/-- The objects of pointer type whose value `e` may be, or that `e` is the address of a part of what they point
+to. -/
 def ptrVals : Expr → List Ident
   | .load (.pointer _ _) (.var x) => [x]
   | .cast _ (.pointer _ _) e | .comma _ e | .assign (.pointer _ _) _ e => ptrVals e
   | .cond _ a b => ptrVals a ++ ptrVals b
+  | .addrOf lv | .decay lv => lvVals lv
   | _ => []
+termination_by structural e => e
+
+/-- The objects of pointer type that the lvalue starts from. -/
+def lvVals : Expr → List Ident
+  | .member lv _ _ _ | .deref (.ptrAdd _ (.decay lv) _) => lvVals lv
+  | .deref e => ptrVals e
+  | _ => []
+termination_by structural e => e
+
+end
 
 /-- Those of the objects `xs` that `us` assigns static pointers only (`statPtr`), and neither
 moves nor takes the address of. -/
@@ -2195,35 +2245,39 @@ def kept (stat : Ident → List Ident) (funs : List FunDef) (us : List PtrUse) (
       | new => go n (new ++ N)
   go (xs.length + 1) (base.filter xs.contains).eraseDups
 
-/-- The names of the objects of pointer type to an object among the declared ones `ds`. -/
-def ptrNames (ds : List (Ident × CType)) : List Ident :=
+/-- The names of the objects of pointer type among the declared ones `ds`: with `fns` of those that point to
+functions, else of the others. -/
+def ptrNames (fns : Bool) (ds : List (Ident × CType)) : List Ident :=
   ds.filterMap fun d => match d.2 with
-    | .pointer _ U => if isFn U then none else some d.1
+    | .pointer _ U => if isFn U = fns then some d.1 else none
     | _ => none
 
-/-- Those of the objects `ds` a block with the body `s` declares in the scope `Γ` that are cells. -/
+/-- Those of the objects `ds` a block with the body `s` declares in the scope `Γ` that are cells: also each that
+points to functions, which cannot point to an object of a function. -/
 def cellsIn (stat : Ident → List Ident) (funs : List FunDef) (G Γ : Scope) (s : Stmt)
     (ds : List (Ident × CType)) : List Ident :=
-  match ptrNames ds with
+  match ptrNames false ds ++ ptrNames true ds with
   | [] => []
   | ps =>
     let r := PtrUse.all s
     let own := (ds ++ r.2).map (·.1)
-    let xs := ps ++ ptrNames r.2
-    let cell := fun x => !own.contains x && Γ.isCell x
+    let xs := ps ++ ptrNames false r.2 ++ ptrNames true r.2
+    let cell := fun x => !own.contains x && (Γ.isCell x || (Γ.find x).any (·.fn))
     let glob := fun x => !own.contains x &&
       (List.find? (fun v => v.name == x) (Γ.take (Γ.length - G.length))).isNone
     let C := statOnly r.1 cell glob xs
     let N := kept stat funs r.1 cell C
-    ps.filter N.contains
+    ps.filter fun x => N.contains x || (C.contains x && (ptrNames true ds).contains x)
 
 /-- What the search for the static parameters knows of a function: what it does with pointers,
-the objects it declares, its parameters of pointer type, and the objects that may be cells. -/
+the objects it declares, its parameters of pointer type, those that point to functions, and the objects that may be
+cells. -/
 structure PtrFun where
   name : Ident
   params : List Ident
   uses : List PtrUse
   own : List Ident
+  fns : List Ident
   xs : List Ident
 
 /-- The static parameters of each function of a program (`Sig.stat`): those of pointer type that
@@ -2232,13 +2286,14 @@ keeps (`kept`). A function that is used other than by a direct call has none. -/
 def statsOf (funs : List FunDef) (G : Scope) : List (Ident × List Ident) :=
   let fs : List PtrFun := funs.map fun fd =>
     let r := PtrUse.all fd.body
-    let ps := (ptrNames fd.params).filter fun x => (fd.counts.lookup x).isNone
-    { name := fd.name, params := ps, uses := r.1, own := (fd.params ++ r.2).map (·.1), xs := ps ++ ptrNames r.2 }
+    let ps := (ptrNames false fd.params).filter fun x => (fd.counts.lookup x).isNone
+    { name := fd.name, params := ps, uses := r.1, own := (fd.params ++ r.2).map (·.1), fns := ptrNames true fd.params,
+      xs := ps ++ ptrNames false r.2 ++ ptrNames true r.2 }
   if fs.all fun f => f.params.isEmpty then [] else
   let taken (f : PtrFun) : Bool := fs.any fun h =>
     h.uses.countP (fun u => match u with | .name g => g == f.name | _ => false) !=
       h.uses.countP fun u => match u with | .arg g _ => g == f.name | _ => false
-  let cell (f : PtrFun) := fun x => !f.own.contains x && G.isCell x
+  let cell (f : PtrFun) := fun x => if f.own.contains x then f.fns.contains x else G.isCell x
   let glob (f : PtrFun) := fun x => !f.own.contains x
   let args := funs.map fun fd => (fd.name, fd.params.map (·.1))
   -- the parameters a call gives another pointer
@@ -2262,7 +2317,7 @@ def statsOf (funs : List FunDef) (G : Scope) : List (Ident × List Ident) :=
       if M' == M then M else grow n M'
   grow ((fs.map (·.xs.length)).sum + 1) []
 
-/-- The static parameters of the function `g` in what `statsOf` found. -/
+/-- The parameters of the function `g` in what `statsOf` or `outsOf` found. -/
 def statIn (S : List (Ident × List Ident)) (g : Ident) : List Ident := (S.lookup g).getD []
 
 /-- The integer objects that a fact of the scope speaks of as a number of elements. -/
@@ -2279,10 +2334,10 @@ it. A pointer that is one of `cl` is a cell (`cellTy`). -/
 def Var.move (dm : DataModel) (tenv : TypeEnv) (ms ns cs cl : List Ident) (kind : Ident → Option IntKind) (v : Var) : Var :=
   match v.agg with
   | some (.pointer q U) =>
-    if cl.contains v.name = true ∧ isFn U = false ∧ v.out = false ∧ v.fn = false ∧ v.cnt = none ∧
+    if cl.contains v.name = true ∧ v.out = false ∧ v.fn = false ∧ v.cnt = none ∧
         (okType dm tenv depth (cellTy q U) = true ∧ smallTy dm tenv (cellTy q U) = true) then
       { v with agg := some (cellTy q U), ro := false }
-    else if ms.contains v.name = true ∧ isFn U = false ∧ v.out = false ∧ v.fn = false then
+    else if ms.contains v.name = true ∧ isFn U = false ∧ isPtr U = false ∧ v.out = false ∧ v.fn = false then
       { v with
         cnt := some movName
         mv := some (match v.cnt.bind szOf with
@@ -3007,6 +3062,29 @@ def argMsg : Expr → String
     | none => "an argument for a pointer that is not in the profile"
   | _ => "an argument for a pointer that is not in the profile"
 
+/-- Whether `lv` is a parameter that is a pointer to a function (`Scope.isFnVar`). -/
+def fnVarOf (Γ : Scope) (q : Quals) (U : CType) : Expr → Bool
+  | .var x => Γ.isFnVar x q U
+  | _ => false
+
+/-- A call through a pointer to a function of the type `fty`, which returns `ret` (§6.5.2.2p1, p9): `r`
+checks the arguments against its parameter types (§6.5.2.2p2). No function it may point to has a static
+parameter (`Sig.stat`), and the objects whose addresses are passed are assigned. -/
+def ptrFnCall (outs : Sig) (fty ret : CType) (r : Except String (Scope × Roots × Fills)) : Except String (Ty × Scope) :=
+  match Ty.ofCType ret with
+  | some τ => do
+    let r ← r
+    if Scope.globsOk G r.1 = true ∧ r.1.rootsOk r.2.1 = true ∧ r.2.2 = [] ∧
+        funs.all (fun fd => decide (fd.type = fty → outs.stat fd.name = [])) = true then
+      .ok (τ, r.1)
+    else .error (match funs.find? (fun fd => decide (fd.type = fty) && !(outs.stat fd.name).isEmpty) with
+      | some fd => s!"{fd.name}, which has the type of a function called through a pointer, stores or returns \
+          the pointer {String.intercalate ", " (outs.stat fd.name)} it is given: it is only called by its name (C17 6.2.4p2)"
+      | none => "the address of an object that may be unassigned, or of a const object for a pointer to a type \
+          that is not const, is passed through a pointer to a function, or an object of static storage duration is \
+          unassigned where it is called (C17 6.3.2.1p2, 6.7.3p6)")
+  | none => .error "the return type of a function that is called through a pointer is not in the profile"
+
 /-- Whether `a` is the address of an object a static pointer points to, or of a part of one
 (`Scope.far`), or such an array converted to a pointer. -/
 def Scope.farAdr (Γ : Scope) : Expr → Bool
@@ -3125,7 +3203,7 @@ def addrStatVar (Γ : Scope) (x : Ident) : Except String (Ty × Scope) :=
   | some w =>
     if isPtr w.ty = false ∧ w.hidden = false ∧ w.init = true ∧ Scope.isStatic G Γ x = true ∧
         Scope.globsOk G Γ = true then
-      .ok (.ptr { const := w.ro } w.ty, Γ)
+      .ok (.ptr { const := w.ro } (refTy w.ty), Γ)
     else .error s!"the address of {x} is stored or returned, and {x} is not an object of static \
       storage duration that has been assigned (C17 6.2.4p2)"
   | none => .error s!"{x} is not an object"
@@ -3214,7 +3292,9 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       | none => .error s!"{r.1.root} is not an object"
     -- a pointer an aggregate or a cell holds (§6.3.2.1p2): one to an object of static storage
     -- duration, or a null pointer
-    | .pointer q U, lv => ptrLoad q U (chkLv Γ lv)
+    | .pointer q U, lv =>
+      -- the pointer to a function that a parameter holds (`Var.fn`)
+      if fnVarOf Γ q U lv = true then .ok (.ptr q U, Γ) else ptrLoad q U (chkLv Γ lv)
     | _, _ => .error "only integer objects, pointers and structures are read"
   -- a null pointer (§6.3.2.3p3), and the address of an object of static storage duration
   -- (§6.5.3.2p3) or of its first element (§6.3.2.1p3), which is assigned
@@ -3222,6 +3302,13 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
     match t with
     | .pointer q U => .ok (.ptr q U, Γ)
     | _ => .error "a null pointer of a type that is not a pointer type"
+  -- a function of the program (§6.3.2.1p4), without parameters declared with `__counted_by`
+  | .funcAddr g =>
+    match funs.find? (fun fd => fd.name == g) with
+    | some fd =>
+      if fd.counts = [] then .ok (.ptr {} fd.type, Γ)
+      else .error s!"{g} is stored as a pointer to a function, and it has a parameter declared with __counted_by"
+    | none => .error s!"{g} is not defined in the program"
   | .addrOf lv =>
     match lv with
     | .var x => addrStatVar G Γ x
@@ -3450,21 +3537,22 @@ def chkRv (Γ : Scope) : Expr → Except String (Ty × Scope)
       match Γ.find x, fty with
       | some v, .function ret ps false =>
         if v.fn = true ∧ v.agg = some (.pointer q U) ∧ U = fty then
-          match Ty.ofCType ret with
-          | some τ => do
-            let r ← chkArgs Γ (ps.map fun t => (plainTy t, none, false)) args
-            if Scope.globsOk G r.1 = true ∧ r.1.rootsOk r.2.1 = true ∧ r.2.2 = [] ∧
-                -- a function it may point to has no static parameters
-                funs.all (fun fd => decide (fd.type = fty → outs.stat fd.name = [])) = true then
-              .ok (τ, r.1)
-            else .error s!"the address of an object that may be unassigned, or of a const \
-              object for a pointer to a type that is not const, is passed through {x}, or an \
-              object of static storage duration is unassigned where it is called \
-              (C17 6.3.2.1p2, 6.7.3p6)"
-          | none => .error s!"the return type of the function {x} points to is not in the profile"
+          ptrFnCall funs G outs fty ret (chkArgs Γ (ps.map fun t => (plainTy t, none, false)) args)
         else .error s!"{x} is called and is not a pointer to a function the function was given"
       | _, _ => .error s!"{x} is called and is not a pointer to a function the function was given"
-    | _ => .error "calls through pointers other than a parameter are not in the profile"
+    -- a call through a stored pointer to a function (`Scope.stored`), checked not to be null: to a function of
+    -- the program of the type `fty`
+    | .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne e' (.nullPtr _))) e =>
+      if sameE e' e = true ∧ still e = true ∧ outs.calls = true then do
+        let rf ← chkRv Γ e
+        match rf.1, fty with
+        | .ptr _ U, .function ret ps false =>
+          if U = fty ∧ Scope.globsLive G rf.2 = true then
+            ptrFnCall funs G outs fty ret (chkArgs rf.2 (ps.map fun t => (plainTy t, none, false)) args)
+          else .error "a call through a pointer to a function of another type (C17 6.5.2.2p9)"
+        | _, _ => .error "a call through a value that is not a pointer to a function of the profile"
+      else .error "a call through a pointer that is not checked against the null pointer"
+    | _ => .error "a call through a pointer that is not the value of an object, or whose evaluation changes an object (C17 6.5.2.2p1)"
   -- a read of a device register (§6.7.3p7, §5.1.2.3p6); a register read
   -- as `_Bool` may hold another value than 0 or 1 (§6.2.6.1p5)
   | .vload (.int k) lv =>
@@ -3580,7 +3668,7 @@ def chkPtr (Γ : Scope) (q : Quals) (U : CType) (nd : Option Bound) :
   -- a null pointer (§6.3.2.3p3), for a parameter that is not asked for
   -- elements
   | .nullPtr _ =>
-    if Bound.zero nd = true ∧ okType dm tenv depth U = true then .ok (Γ, [])
+    if Bound.zero nd = true ∧ okPte dm tenv U = true then .ok (Γ, [])
     else .error "a null pointer is passed for a parameter that points to elements (__counted_by)"
   -- an array, for its first element (§6.3.2.1p3)
   | .decay lv => do
@@ -3823,7 +3911,7 @@ def chkAddr (st : Bool) (Γ : Scope) (q : Quals) (U : CType) : Expr → Except S
   | .addrOf (.var x) =>
     match Γ.find x with
     | some w =>
-      if w.ty = U ∧ isPtr U = false ∧ w.hidden = false ∧ w.init = true ∧
+      if objIs w.ty U = true ∧ w.hidden = false ∧ w.init = true ∧
           (q.const = true ∨ w.ro = false) ∧ Scope.isStatic G Γ x = true then .ok Γ
       else .error s!"the address of {x} is assigned to a pointer, and {x} is not an object of \
         static storage duration that has been assigned{if st then "" else
@@ -3855,12 +3943,15 @@ def chkAddr (st : Bool) (Γ : Scope) (q : Quals) (U : CType) : Expr → Except S
 
 /-- Check `e` as a static pointer (`Scope.stored`) to `U` qualified `q`: null or to an object of
 static storage duration, where every object of static storage duration is assigned after its
-evaluation (`Scope.globsOk`). The scope after its evaluation. -/
-def chkPtrCall (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope := do
+evaluation (`Scope.globsOk`), or, for the value a function returns (`ret`), to a function. The scope after its
+evaluation. -/
+def chkPtrCall (ret : Bool) (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope := do
   let r ← chkRv dm tenv funs G dev outs Γ e
-  if r.1.goes q U = true ∧ Scope.globsOk G r.2 = true then .ok r.2
-  else .error "a pointer that a call returns or that is stored points to another type, or the conversion \
-    takes const away (C17 6.5.16.1p1), or an object of static storage duration is unassigned after it"
+  if r.1.goes q U = true ∧ Scope.globsOk G r.2 = true ∧ (ret = true ∨ isFn U = false) then .ok r.2
+  else .error (if isFn U = true ∧ ret = false then "a pointer to a function is assigned to a parameter, or to an \
+      object whose address is taken (C17 6.5.16.1p1)"
+    else "a pointer that a call returns or that is stored points to another type, or the conversion \
+      takes const away (C17 6.5.16.1p1), or an object of static storage duration is unassigned after it")
 
 /-- Check `e` as the pointer an object of pointer type to `U` qualified
 `q` of the function is assigned (§6.5.16.1p1): one the function holds or
@@ -3868,7 +3959,7 @@ a null pointer (`ptrSrc`), the pointer a call returns (`chkPtrCall`), or
 an address `chkAddr` takes. The scope after its evaluation. -/
 def chkPtrSet (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope :=
   if ptrSrc Γ q U e = true then .ok Γ
-  else if Γ.stored e then chkPtrCall dm tenv funs G dev outs Γ q U e
+  else if Γ.stored e then chkPtrCall dm tenv funs G dev outs false Γ q U e
   else chkAddr dm tenv funs G dev outs false Γ q U e
 
 /-- Check `e` as the pointer to `U` qualified `q` a function returns
@@ -3879,7 +3970,7 @@ object of static storage duration, which lives as long as the program
 (§6.2.4p3), whatever the caller does with it. The scope after its
 evaluation. -/
 def chkRetPtr (Γ : Scope) (q : Quals) (U : CType) (e : Expr) : Except String Scope :=
-  if Γ.stored e then chkPtrCall dm tenv funs G dev outs Γ q U e else
+  if Γ.stored e then chkPtrCall dm tenv funs G dev outs true Γ q U e else
   match e with
   | .nullPtr _ => .ok Γ
   | .load (.pointer _ _) (.var x) => .error s!"the pointer {x} is returned, which may point to \
@@ -4378,24 +4469,30 @@ to (§6.7.9p11, §6.5.16.1p1): an object of static storage duration
 of the scope `G`, or a part of one at the offset of a subobject of
 that type (`subAt`), and not a `const` object unless the pointer points
 to a `const` type (§6.3.2.3p2). It lives as long as the program
-(§6.2.4p3). -/
-def globPtrOk (dm : DataModel) (tenv : TypeEnv) (G : Scope) (g : GlobalVar) : Bool :=
+(§6.2.4p3). Or it is that of a function of the program of that type (§6.3.2.1p4), without parameters declared
+with `__counted_by`. -/
+def globPtrOk (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope) (g : GlobalVar) : Bool :=
   g.init.all fun i =>
     match i with
     | .addr off x d =>
       match leafPtr dm tenv depth (globTy g.ty) off, G.find x with
       | some (q, U), some w => !isPtr w.ty && !w.hidden && subAt dm tenv depth w.ty d U && (q.const || !w.ro)
+      | some (_, U), none =>
+        decide (d = 0) && G.all (fun w => w.name != x) &&
+          (match funs.find? (fun fd => fd.name == x) with
+            | some fd => decide (fd.type = U ∧ fd.counts = [])
+            | none => false)
       | _, _ => false
     | _ => true
 
 /-- The objects of static storage duration of a program, as a scope: the
 last one first, as start-up lists them (`startup`). -/
-def globScope (dm : DataModel) (tenv : TypeEnv) (gs : List GlobalVar) : Except String Scope := do
+def globScope (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (gs : List GlobalVar) : Except String Scope := do
   let G ← globVars dm tenv gs.reverse
-  match gs.find? (fun g => !globPtrOk dm tenv G g) with
+  match gs.find? (fun g => !globPtrOk dm tenv funs G g) with
   | some g => .error s!"{g.name} is initialised with an address that is not that of an object \
-      of static storage duration of the type it points to, or that takes const away \
-      (C17 6.7.9p11, 6.5.16.1p1)"
+      of static storage duration of the type it points to, nor that of a function of that type without counted parameters, \
+      or that takes const away (C17 6.7.9p11, 6.5.16.1p1)"
   | none => .ok G
 
 /-- The structure and union types of a program (§6.7.2.1), laid out one
@@ -4432,7 +4529,7 @@ def outCands (dm : DataModel) (tenv : TypeEnv) (ts : List CType) (fd : FunDef) :
   fd.params.filterMap fun p =>
     match p.2 with
     | .pointer q U =>
-      if !q.const && !fd.counts.any (fun r => r.1 == p.1) && okType dm tenv depth U &&
+      if !q.const && !fd.counts.any (fun r => r.1 == p.1) && okPte dm tenv U &&
           (leafCount tenv depth U ≤ 64 || ts.any (hasPart tenv U depth)) then some p.1
       else none
     | _ => none
@@ -4444,10 +4541,11 @@ those found so far. The search starts from every parameter that may be
 one and drops those with which the function does not pass, until none
 is dropped, so that a function may pass its out-parameter on to one of
 another function, or of itself. The argument for such a parameter (§6.5.2.2p4) may then be the
-address of an object that is not assigned (§6.3.2.1p2). -/
+address of an object that is not assigned (§6.3.2.1p2). A table (`statIn` looks into it), not a function, which would
+make this search again at each call. -/
 def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     (dev : Nat → Nat → Bool) (quiet : Ident → Bool) (stat : Ident → List Ident) (main : Ident) :
-    Ident → List Ident :=
+    List (Ident × List Ident) :=
   let step (M : List (Ident × List Ident)) : List (Ident × List Ident) :=
     funs.map fun fd =>
       (fd.name, ((M.lookup fd.name).getD []).filter fun x =>
@@ -4463,8 +4561,7 @@ def outsOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
   let ts := funs.flatMap fun fd => blankTypes fd.body
   let M0 := funs.map fun fd =>
     (fd.name, (outCands dm tenv ts fd).filter fun x => !(stat fd.name).contains x)
-  let M := iter ((M0.map fun r => r.2.length).sum + 1) M0
-  fun g => (M.lookup g).getD []
+  iter ((M0.map fun r => r.2.length).sum + 1) M0
 
 /-- The parameters of `fd` are of integer or structure types. -/
 def plainParams (fd : FunDef) : Bool := fd.params.all fun p => !isPtr p.2
@@ -4481,7 +4578,7 @@ def quietOf (dm : DataModel) (tenv : TypeEnv) (funs : List FunDef) (G : Scope)
     | k + 1, fs =>
       let M := outsOf dm tenv fs G.lock dev (fun _ => false) (fun _ => []) main
       let fs' := fs.filter fun fd =>
-        match chkFun dm tenv fs G.lock dev { outs := M } main fd with
+        match chkFun dm tenv fs G.lock dev { outs := statIn M, calls := false } main fd with
         | .ok () => true
         | .error _ => false
       if fs'.length = fs.length then fs else iter k fs'
@@ -4499,7 +4596,7 @@ profile is proved from this check. -/
 def checkCore (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool := fun _ _ => false) :
     Except String Unit := do
   let tenv ← typeEnv t.dataModel prog.composites
-  let G ← globScope t.dataModel tenv prog.globals
+  let G ← globScope t.dataModel tenv prog.funs prog.globals
   if !decide (prog.globals.map (·.name)).Nodup then
     .error "two objects of static storage duration have one name"
   if !decide (prog.funs.map (·.name)).Nodup then
@@ -4509,7 +4606,7 @@ def checkCore (t : safecc.Target) (prog : Program) (dev : Nat → Nat → Bool :
   let S := statsOf prog.funs G
   let stat := statIn S
   let M := outsOf t.dataModel tenv prog.funs G dev quiet stat prog.main
-  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := M, quiet, stat } prog.main) with
+  match prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := statIn M, quiet, stat } prog.main) with
   | .ok () => pure ()
   | .error e =>
     (prog.funs.forM (chkFun t.dataModel tenv prog.funs G dev { outs := fun _ => [], quiet, stat }

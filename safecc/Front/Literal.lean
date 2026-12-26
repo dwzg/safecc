@@ -117,7 +117,9 @@ def decodeUnits : Nat → List Char → Except String (List (Bool × Nat))
         | some v => if ds.isEmpty then .error s!"literal: unknown escape sequence \\{c}"
             else (decodeUnits n ((c :: r).drop ds.length)).map ((true, v) :: ·)
         | none => .error "literal: bad octal escape"
-  | n + 1, c :: r => (decodeUnits n r).map ((false, c.toNat) :: ·)
+  | n + 1, c :: r =>
+    if c = '\\' then .error "literal: nothing behind a backslash"
+    else (decodeUnits n r).map ((false, c.toNat) :: ·)
 
 /-- The values of the c-chars or s-chars between the quotes: the code
 point of each character, the value of each numeric escape sequence. -/

@@ -293,8 +293,8 @@ def profileFiles (t : Target) (files : List String) (ly : Compiler.Layout := {})
       let rel (loose : Bool) := match checked, plain with
         | .ok p, .ok (q, _) => Front.Guard.relProgram loose t.dataModel p q
         | _, _ => false
-      if rel false then IO.println s!"{label}checks: each fires only where the source has no meaning"
-      else if rel true then IO.println s!"{label}checks: one may fire where the source has a meaning"
+      if rel false then IO.println s!"{label}checks: each fires only in a run whose main would not return without them"
+      else if rel true then IO.println s!"{label}checks: one may fire in a run whose main would return without them"
       else IO.println s!"{label}checks: not the program without them with checks put in"
       match Compiler.compileChecked t prog ly with
       | .ok o =>

@@ -12,8 +12,8 @@ repository has:
   interpreter, against which compiler correctness is stated;
 - ten compiler passes, from the core language to linked RISC-V
   instructions, each proved correct by a forward simulation; their
-  theorems compose (`safecc.Compiler.Pipeline.toRv_correct`): for a C
-  program that does not fail, the code does not fail, halts exactly when
+  theorems compose (`safecc.Compiler.Pipeline.toRv_correct`): for a
+  program of the core language that does not fail, the code does not fail, halts exactly when
   the program terminates, with its exit status, and produces the
   program's device accesses as its trace;
 - a small machine model of RV64 and RV32 (`safecc.Rv`), which fetches
@@ -31,11 +31,15 @@ repository has:
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
   tested against gcc and clang), whose tokens are proved to be those that §6.10
-  gives (`preprocess_sound`); phases 5 to 7, the tokens with
-  the values and types of their constants (`safecc --tokens FILE`); and
+  gives (`preprocess_sound`), and which is proved to reject no file with a
+  meaning, but for three named limits (`preprocess_iff`); phases 5 to 7, the tokens with
+  the values and types of their constants, proved to be those of a
+  specification of §6.4 (`safecc --tokens FILE`, `tokens_iff`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 and the rules that say which derivation is meant, as those
-  for typedef names (`safecc --parse FILE`, `parse_sound`);
+  for typedef names, and proved to accept every program with such a
+  derivation but for six named forms (`safecc --parse FILE`, `parse_sound`,
+  `parse_iff`);
 - the elaborator, from syntax trees to the core language, with every
   implicit conversion written out and the constraints of clause 6
   checked (tested against gcc and clang; what is not supported is
@@ -66,13 +70,18 @@ repository has:
   takes the program after 64-bit integers have become pairs of words
   (`safecc.Front.Wide`), which is proved but for volatile 64-bit
   integers, with the memory that the added functions need set aside
-  (`driver_compile_exit_room`);
+  (`driver_compile_exit_room`). For a program whose `main` does not return,
+  as a control loop, `runFile_loop_spec` says that the process never fails and
+  never ends, if the source makes any number of turns of the loop
+  (`LProg.Reaches`), which its author proves with an invariant
+  (`safecc_tests/Loops.lean`);
 - devices: the executable is laid out for a platform with memory-mapped
   devices (`--device BASE:SIZE[:WIDTH]`, `--top ADDR`;
   `Compiler.Layout`), which a program reaches by volatile accesses
   through pointers made from integers, and the theorem of the compiler
   says that the accesses of the machine to the devices are those of the
-  C program, in order and with their values. `safecc --run --trace`
+  core program, in order and with their values (not yet from the C source: its
+  semantics gives such an access no meaning). `safecc --run --trace`
   prints them. The programs of `tests/Device` write to the UART of
   QEMU's `virt` machine: their executables run there without an
   operating system, on RV64 and RV32;
@@ -135,7 +144,8 @@ repository has:
   one), and pointers stored in structures, arrays and objects of static storage
   duration, if they are null or point to objects of static storage duration
   (lists and trees over a static array of nodes, tables of pointers; `p->next->key` is
-  checked against null at each step), and pointers of a function to its own objects (`int *p = &x;
+  checked against null at each step) or to functions of the program (tables of functions; a call through
+  a stored pointer is checked against null), and pointers of a function to its own objects (`int *p = &x;
   *p = 2;`, for an object declared before the pointer in its block or one
   around it, read, assigned or passed through the pointer), and `float`,
   `double` and `long double` wherever an integer type may stand (a conversion to an

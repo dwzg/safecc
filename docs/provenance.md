@@ -1375,3 +1375,13 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
 - **Notes:** The pass and its proof were written for this project. gcc and clang
   serve only as test oracles, with that option.
 - **Added:** 2026-12-25.
+
+## Programs that run forever (`safecc/Front/Sem/Turns.lean`, `Loop.lean`, `safecc/EndToEndLoop.lean`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310: §5.1.2.2.1, §5.1.2.3p6, §6.8.5,
+    §6.8.5.3, §6.8.6.2p2 and §6.8.6.3p2.
+- **Notes:** The relation for the turns of a loop (`Turns`), the memories a program
+  gets to (`LProg.Reaches`) and the proofs were written for this project. That what a
+  program without an end does is given by what it has done at each of its points is in
+  §5.1.2.3p6, and is how the back end states it already (`LTS.Observes`).
+- **Added:** 2026-12-26.

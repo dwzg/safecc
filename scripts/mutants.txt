@@ -983,6 +983,30 @@ edit safecc/Front/PP/ExecSpec.lean
 -      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 +      (∀ l ∈ ts, l.kind = .text ∧ (l.NoLone ∨ True) ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 
+mutant spec-exec-pragma
+kind spec
+what __VA_ARGS__ may stand in a #pragma (§6.10.3p5); until 2026-12-26 both had this fault
+follow control has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-      l.kind = .named "pragma" a → l.Proper → NoVa a → PragmaOk (classed (toksOf a)) →
++      l.kind = .named "pragma" a → l.Proper → NoVa [] → PragmaOk (classed (toksOf a)) →
+edit safecc/Front/Preprocess.lean
+-    match l.check "pragma" args with
++    match l.check "pragma" [] with
+
+mutant spec-exec-form
+kind spec
+what an #include line with a character that leaves a header name undefined is macro-replaced (§6.4.7p3, §6.10.2p4); until 2026-12-26 both had this fault in part
+follow headerName has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∨ ¬ NameOk angle name)
++    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∧ NameOk angle name)
+edit safecc/Front/Preprocess.lean
+-        else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
++        else .ok none
+
 mutant spec-scope-enumerator
 kind spec
 what an enumeration constant is not declared as an ordinary identifier (§6.7.2.2p3)
@@ -1062,3 +1086,119 @@ suites goals
 edit safecc/Front/Scoping.lean
 -  | ss => !ss.any standsAlone
 +  | ss => !ss.all standsAlone
+
+mutant spec-token-prefix
+kind spec
+what a string literal before one with an encoding prefix is encoded without it (§6.4.5p5)
+follow tokens is as it was; until 2026-12-26 it had this fault
+suites goals
+edit safecc/Front/TokenSpec.lean
+-    All (fun u v => strUnits dm (prefixKind q) u = .ok v) (us.map (·.2)).flatten vs ∧
++    All (fun u v => strUnits dm (prefixKind (if us.head?.map (·.1) = some "" then "" else q)) u = .ok v) (us.map (·.2)).flatten vs ∧
+
+mutant spec-token-octal
+kind spec
+what an octal escape sequence of four digits (§6.4.4.4p1)
+follow tokens is as it was
+suites goals
+edit safecc/Front/TokenSpec.lean
+-  | octal {ds cs : List Char} {v : Nat} {us : List (Bool × Nat)} : ds ≠ [] → ds.length ≤ 3 →
+-      digitsVal 8 ds = some v → (ds.length = 3 ∨ ∀ c ∈ cs.head?, digitVal 8 c = none) → CChars cs us →
++  | octal {ds cs : List Char} {v : Nat} {us : List (Bool × Nat)} : ds ≠ [] → ds.length ≤ 4 →
++      digitsVal 8 ds = some v → (ds.length = 4 ∨ ∀ c ∈ cs.head?, digitVal 8 c = none) → CChars cs us →
+
+mutant spec-token-hex
+kind spec
+what a hexadecimal escape sequence that is not the longest (§6.4.4.4p7)
+follow tokens is as it was
+suites goals
+edit safecc/Front/TokenSpec.lean
+-      (∀ c ∈ cs.head?, digitVal 16 c = none) → CChars cs us →
++      (∀ c ∈ cs.head?, digitVal 16 c = digitVal 16 c) → CChars cs us →
+
+mutant spec-token-type
+kind spec
+what an integer constant of any type of its list that can represent it (§6.4.4.1p5)
+follow tokens is as it was
+suites goals
+edit safecc/Front/TokenSpec.lean
+-    ∀ k' ∈ before, dm.maxValue k' < c.value
++    ∀ k' ∈ before, dm.maxValue k' = dm.maxValue k'
+
+mutant spec-token-wide
+kind spec
+what only the last character of a wide character constant is in the range of its type (§6.4.4.4p9)
+follow tokens is as it was; until 2026-12-26 both had this fault
+suites goals
+edit safecc/Front/TokenSpec.lean
+-      CChars cs us → (∀ u ∈ us, InRange (8 * dm.sizeOf (prefixKind p)) u) → us.getLast? = some u →
++      CChars cs us → (∀ v ∈ us.getLast?, InRange (8 * dm.sizeOf (prefixKind p)) v) → us.getLast? = some u →
+
+mutant spec-scope-atomic
+kind spec
+what an _Atomic directly before a parenthesis can be a type qualifier (§6.7.2.4p4)
+follow the parser rejects both programs before the check; until 2026-12-26 the specification had this fault
+suites goals
+edit safecc/Front/Scoping.lean
+-  | (_, true) :: (.punct "(", _) :: _ => true
++  | (_, true) :: (.punct "(", _) :: _ => false
+
+mutant spec-taken-restrict
+kind spec
+what the parser refuses restrict beside a typedef name, which can name a pointer type (§6.7.3p2)
+follow parse asks the same function at its end, so valid programs are refused
+suites goals
+edit safecc/Front/Taken.lean
+-def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict && !(specs ss).any isTypedefName
++def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict
+
+mutant spec-taken-declarations
+kind spec
+what declarations before the body of a function are said to be taken without an identifier list (§6.9.1p5, p6)
+follow the parser refuses them as before, so parse_complete is false
+suites goals
+edit safecc/Front/Taken.lean
+-  | .functionDefinition, [ss, d, _, _] => badRestrict ss || !hasIdents d
++  | .functionDefinition, [ss, _, _, _] => badRestrict ss
+
+# ---------------------------------------------------------------- parser
+
+mutant parser-paren
+kind backend
+what more than two pairs of parentheses around the name of a function are not looked through (§6.7.6p6); until 2026-12-26 the parser had this fault
+suites unit run
+edit safecc/Front/Parse.lean
+-  | .ident _ => true
+-  | .paren d => isJustNameD d
+-  | .none | .array .. | .func .. => false
++  | .ident _ => true
++  | .paren (.mk [] (.ident _)) => true
++  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
++  | _ => false
+
+mutant parser-taken
+kind backend
+what parse does not ask at its end whether it takes the tree; its functions refuse the same programs, so no test can see it
+suites unit run
+edit safecc/Front/Parse.lean
+-      if Scoping.taken t then pure tu
+-      else throw "parse: internal error: the syntax tree is one that the parser refuses"
++      pure tu
+
+# ---------------------------------------------------------------- preprocessor
+
+mutant pp-variadic
+kind backend
+what a macro with ... needs two arguments for the ... (§6.10.3p4)
+suites unit run
+edit safecc/Front/Preprocess.lean
+-  else if args.length > n then
++  else if args.length > n + 1 then
+
+mutant pp-if-steps
+kind backend
+what the parser of #if gives up at an expression that nests parentheses more than some twenty deep, which no test has
+suites unit run
+edit safecc/Front/PPExpr.lean
+-  let (e, rest) ← parseCond (8 * ts.length + 8) ts
++  let (e, rest) ← parseCond (ts.length + 20) ts

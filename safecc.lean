@@ -143,6 +143,11 @@ import safecc.Front.PP.Group
 import safecc.Front.PP.Direct
 import safecc.Front.PP.Exec
 import safecc.Front.PP.ExecUnique
+import safecc.Front.PP.Total
+import safecc.Front.PP.IfTotal
+import safecc.Front.PP.DirectTotal
+import safecc.Front.PP.GroupTotal
+import safecc.Front.PP.ExecTotal
 import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
@@ -151,7 +156,9 @@ import safecc.Front.AstTree
 import safecc.Front.Callees
 import safecc.Front.Rewrite
 import safecc.Front.Parse
-import safecc.Front.ScopeUnique
+import safecc.Front.Scope.OneTree
+import safecc.Front.Complete
+import safecc.Front.TokenSpec
 import safecc.Front.Split
 import safecc.Front.Units
 import safecc.Front.Strings
@@ -234,6 +241,9 @@ import safecc.EndToEndProgram
 import safecc.EndToEndWide
 import safecc.EndToEndEval
 import safecc.EndToEndFile
+import safecc.EndToEndLoop
+import safecc.Front.Sem.TurnsEnd
+import safecc.Front.Sem.LoopInv
 import safecc.Front.Fp.Checked
 import safecc.Front.Fp.Checked128
 import safecc.Front.Fp.Program
@@ -299,6 +309,7 @@ import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
+import safecc.Front.Calls
 import safecc.Front.Moves
 import safecc.Front.Zero
 import safecc.Front.Sizes

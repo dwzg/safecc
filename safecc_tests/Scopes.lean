@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import Lean
 import safecc.Front.Parse
-import safecc.Front.ScopeUnique
+import safecc.Front.Scope.OneTree
 
 /-!
 # Goals for the rules of scopes
@@ -11,7 +11,7 @@ examples and from its text and proved by the rules, without the check that `pars
 take each program in the same way (`-std=c17 -pedantic-errors`).
 
 A tree is written as a program: `tree% s` is the one that the parser builds for `s`. To have another
-derivation of the same tokens, `tree% s with "U" => "T"` puts one identifier in place of another in it:
+derivation of the same tokens, `tree% s with "U" => "T"` puts one identifier or keyword in place of another in it:
 `__builtin_va_list` (here `VA`) is a typedef name from the start, and a name that is not declared is
 none. Three more changes: `VA` itself may be written in a program, `"{" => ""` takes the braces off a statement
 that is a block of one statement, and `"A" => "enum A"` derives the use of `A` as that of an enumeration
@@ -33,6 +33,7 @@ def toksOf (s : String) : Except String (List LTok) := do
 /-- A tree with identifiers renamed. -/
 partial def rename (f : String → String) : Tree → Tree
   | .leaf (.ident x) => .leaf (.ident (if f x == "enum " ++ x then x else f x))
+  | .leaf (.kw k) => .leaf (.kw (f k))
   | .leaf t => .leaf t
   | .node .primaryExpression [.leaf (.ident x)] =>
     if f x == "enum " ++ x then
@@ -349,15 +350,25 @@ theorem derives_ok {src : String} {t : Tree} (h : derives src t = true) :
     exact ⟨ts, he, h.2 ▸ Tree.check_sound _ _ h.1⟩
   · cases h
 
-theorem means {src : String} {t : Tree} {Γ : Names} (h : derives src t = true) (hs : Scoped initial t Γ) :
-    Means src t := by
+theorem means {src : String} {t : Tree} {Γ : Names} (h : derives src t = true) (hs : Scoped initial t Γ)
+    (ha : atomicParen t = false := by rfl) : Means src t := by
   obtain ⟨ts, h1, h2⟩ := derives_ok h
-  exact ⟨ts, h1, h2, Γ, hs⟩
+  exact ⟨ts, h1, h2, ⟨Γ, hs⟩, ha⟩
 
 theorem notMeant {src : String} {t : Tree} (h : derives src t = true) (hs : No initial t) :
     NotMeant src t := by
   obtain ⟨ts, h1, h2⟩ := derives_ok h
-  exact ⟨ts, h1, h2, fun hr => hs _ hr.2.choose_spec⟩
+  exact ⟨ts, h1, h2, fun hr => hs _ hr.2.1.choose_spec⟩
+
+/-- Where the tree that obeys the other rules has a qualifier `_Atomic` before a parenthesis, the program has no
+derivation. -/
+theorem noMeaning {src : String} {t : Tree} {Γ : Names} (h : derives src t = true) (hs : Scoped initial t Γ)
+    (ha : atomicParen t = true) (t' : Tree) : ¬ Means src t' := by
+  rintro ⟨ts', h1, h2, ⟨Γ', h3⟩, h4⟩
+  obtain ⟨ts, h5, h6⟩ := derives_ok h
+  cases h1.symm.trans h5
+  cases scoped_unique h6 hs h2 h3
+  rw [ha] at h4; cases h4
 
 macro "goal" : tactic => `(tactic| exact ⟨means (by by_kernel) (by by_rules),
   notMeant (by by_kernel) (by no_rule)⟩)
@@ -521,6 +532,26 @@ example :
     Means "typedef int T; int f(int ((T)), int (*(T)));" (tree% "typedef int T; int f(int ((T)), int (*(T)));") ∧
     NotMeant "typedef int T; int f(int ((T)), int (*(T)));"
       (tree% "typedef int T; int f(int ((T)), int (*(U)));" with "U" => "T") := by goal
+-- the same from the rules alone: `( T )` is no declarator behind `int`
+example : ∀ Γ', ¬ Scoped [[("T", true)]] (.node .parameterDeclaration
+    [.node .declarationSpecifiers [.node .typeSpecifier [.leaf (.kw "int")]],
+      .node .declarator [.node .directDeclarator [.leaf (.punct "("),
+        .node .declarator [.node .directDeclarator [.leaf (.ident "T")]], .leaf (.punct ")")]]]) Γ' := by
+  intro _ h
+  cases h with
+  | plain hp => cases hp
+  | unnamed _ hn => cases hn _ (List.mem_cons_self ..)
+  | parameter _ h1 hn hb =>
+    cases hn
+    cases h1 with
+    | plain _ h1 =>
+      cases h1 with
+      | cons h1 h2 =>
+        cases h2
+        cases h1 with
+        | plain _ h1 =>
+          cases h1 with
+          | cons h1 h2 => cases h1; cases h2; exact absurd (hb rfl) (by decide)
 -- a parameter with the name `T`, and one without a name
 example : Means "typedef int T; int f(int T);" (tree% "typedef int T; int f(int T);") ∧
     Means "typedef int T; int f(int (*T));" (tree% "typedef int T; int f(int (*T));") ∧
@@ -589,8 +620,30 @@ example :
       (tree% "int a, b; void f(void) { if (a) while (b) l: if (b) a; else b; }") ∧
     NotMeant "int a, b; void f(void) { if (a) while (b) l: if (b) a; else b; }"
       (tree% "int a, b; void f(void) { if (a) { while (b) l: if (b) a; } else b; }" with "{" => "") := by goal
+-- from the rules alone: this `if` is no first substatement of one with `else`
+example : ∀ Γ Γ' e s, ¬ Scoped Γ (.node .selectionStatement [.leaf (.kw "if"), .leaf (.punct "("), e,
+    .leaf (.punct ")"), .node .statement [.node .selectionStatement [.leaf (.kw "if"), .leaf (.punct "("), e,
+      .leaf (.punct ")"), s]], .leaf (.kw "else"), s]) Γ' := by
+  intro Γ Γ' e s h
+  cases h with
+  | plain hp => cases hp
+  | selection h => exact absurd (h.symm.trans (by simp [dangling, openIf, openIfLast])) (by decide : ¬ false = true)
 example : Means "int a, b; void f(void) { if (a) do if (b) a; while (b); else b; }"
     (tree% "int a, b; void f(void) { if (a) do if (b) a; while (b); else b; }") :=
+  means (by by_kernel) (by by_rules)
+
+/-! ## `_Atomic` before a parenthesis (§6.7.2.4p4)
+
+The derivation with a qualifier is not meant, and there is no other one, though gcc and clang take both
+programs. -/
+
+example (t : Tree) : ¬ Means "int _Atomic (x);" t :=
+  noMeaning (t := tree% "int const (x);" with "const" => "_Atomic") (by by_kernel) (by by_rules) (by rfl) t
+example (t : Tree) : ¬ Means "int *_Atomic (x);" t :=
+  noMeaning (t := tree% "int *const (x);" with "const" => "_Atomic") (by by_kernel) (by by_rules) (by rfl) t
+-- without the parenthesis, or with another qualifier before it, it is one
+example : Means "int *_Atomic x, *_Atomic const (y); int _Atomic z;"
+    (tree% "int *_Atomic x, *_Atomic const (y); int _Atomic z;") :=
   means (by by_kernel) (by by_rules)
 
 /-! ## Enumeration constants
@@ -600,5 +653,12 @@ Of the two derivations of a use, which mean the same, `Scoped` has one. -/
 example :
     Means "enum { A }; int x = A;" (tree% "enum { A }; int x = A;") ∧
     NotMeant "enum { A }; int x = A;" (tree% "enum { A }; int x = A;" with "A" => "enum A") := by goal
+
+/-- There is no other one (`right_unique`). -/
+theorem Means.only {src : String} {t t' : Tree} (h : Means src t) (h' : Means src t') : t = t' := by
+  obtain ⟨ts, h1, h2⟩ := h
+  obtain ⟨ts', h3, h4⟩ := h'
+  cases h1.symm.trans h3
+  exact right_unique h2 h4
 
 end ScopeTests

@@ -22,7 +22,9 @@
 # not assigned on every path, which the profile sets to 0 and names: nothing else may be on
 # the standard error. The program for the host initializes them with 0, and the surface
 # semantics may find that an unassigned object is read. Those of gen_safe_stored.py store
-# pointers to objects of static storage duration in lists, trees and tables. Those of gen_floats.py
+# pointers to objects of static storage duration in lists, trees and tables. Half of them
+# call functions through stored pointers, and say so in their first line: --bounded must
+# reject these, and compile the others. Those of gen_floats.py
 # compute with `float`, `double` and `long double`, and are compiled with the
 # run-time checks too; what they compute in `long double` is exact in 53 bits, as
 # the type has another format on each host. Those of gen_decls.py have the
@@ -31,13 +33,16 @@
 # combine an lvalue that has side effects with right operands of many forms, and
 # those of gen_promote.py compute with the values of bit-fields as they are, in
 # the types that these have in expressions, and store to volatile ones and their
-# neighbours. A program outside the fragment of the surface semantics is an error, but for two
-# generators: some programs of gen_assign.py are outside (volatile objects of
-# floating types, and `op=` on other volatile ones with a floating operand), and all of gen_scopes.py,
-# as they define enumerations in parameter lists, casts and the operands of `sizeof`, which the
-# fragment does not read.
+# neighbours. A program outside the fragment of the surface semantics is an error, but for these:
+# some of gen_assign.py (volatile objects of floating types, and `op=` on other volatile ones with a
+# floating operand); all of gen_scopes.py, as they define enumerations in parameter lists, casts and
+# the operands of `sizeof`, which the fragment does not read; those of gen_tokens.py with a string
+# literal that has a prefix L, u or U, as it reads those of `char` only; and on RV32 those of
+# gen_promote.py with a volatile bit-field that is accessed by 64 bits, for which the lowering is
+# not proved.
 # Those of gen_scopes.py use three names as typedef names, objects, constants,
-# parameters and tags in nested scopes. Those of gen_rounding.py have the
+# parameters and tags in nested scopes, and those of gen_tokens.py add up the types and
+# values of constants and string literals. Those of gen_rounding.py have the
 # hard cases of the operations on floating types: results at the middle of two
 # values or beside it, subnormal and infinite ones, NaNs. The generator computes
 # what is right, without a compiler, and each must return 0; a host whose `long
@@ -86,11 +91,11 @@ notes() {
   mv "$dir/rest" "$dir/err"
 }
 
-ran=0; elf=0; surface=0
-for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_stored paths bytes floats rounding decls scopes assign promote; do
+ran=0; elf=0; surface=0; bound=0; calls=0
+for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_stored paths bytes floats rounding decls scopes tokens assign promote; do
   # the modes of the executables, and those of the interpreter on RV64 and RV32
   case "$gen" in
-    ints|paths|bytes|rounding|decls|scopes|assign|promote) modes=(""); run64=("") run32=("") ;;
+    ints|paths|bytes|rounding|decls|scopes|tokens|assign|promote) modes=(""); run64=("") run32=("") ;;
     bits|floats) modes=("" --checked) run64=("") run32=("") ;;
     safe) modes=("" --safe) run64=("" --safe) run32=("" --safe) ;;
     safe_floats) modes=("" --bounded) run64=("") run32=() ;;
@@ -138,7 +143,23 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
           cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
         fi
       done
-      for mode in "${modes[@]}"; do
+      use=("${modes[@]}")
+      if [ "$gen" = safe_stored ]; then
+        if head -n 1 "$f" | grep -qx '/\* calls through stored pointers \*/'; then
+          # there is no bound on the memory of such a program
+          use=(--safe)
+          mkdir "$dir/unbounded.$calls"
+          set +e; "$safecc" "$f" -o "$dir/unbounded.$calls/elf" --target "$t" --bounded 2>"$dir/err"; got=$?; set -e
+          if [ "$got" -ne 1 ] || [ -e "$dir/unbounded.$calls/elf" ] || [ "$(cat "$dir/err")" != \
+              "safecc: $f: not bounded: a function is called through a pointer, or functions call each other in a cycle" ]; then
+            echo "random  FAIL $seed ($t --bounded): exit $got, not rejected for its calls through pointers: $(head -n 1 "$dir/err")"; exit 1
+          fi
+          calls=$((calls + 1))
+        else
+          bound=$((bound + 1))
+        fi
+      fi
+      for mode in "${use[@]}"; do
         # shellcheck disable=SC2086
         "$safecc" "$f" -o "$dir/elf" --target "$t" $mode 2>"$dir/err" || { cat "$dir/err"; echo "random  FAIL $seed ($t $mode): not compiled"; exit 1; }
         [ "$gen" != safe_zero ] || notes "$f"
@@ -170,20 +191,30 @@ for gen in ints bits safe safe_floats safe_traps safe_moves safe_zero safe_store
         surface=$((surface + 1)); inside=$((inside + 1))
       else
         # or a generator could stop testing the semantics, and nobody would see it
-        case "$gen" in
-          scopes|assign) ;;
-          *) echo "random  FAIL $seed ($t): outside the fragment: $(head -n 1 "$dir/err")"
-             cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1 ;;
+        case "$gen $t" in
+          scopes*|assign*) out=ok ;;
+          tokens*) out="$(if grep -Eq '[LuU]"' "$f"; then echo ok; fi)" ;;
+          "promote rv32") out="$(if grep -q "the lowering is not proved for it" "$dir/err"; then echo ok; fi)" ;;
+          *) out="" ;;
         esac
+        if [ -z "$out" ]; then
+          echo "random  FAIL $seed ($t): outside the fragment: $(head -n 1 "$dir/err")"
+          cp "$f" "${TMPDIR:-/tmp}/random-$gen-$(basename "$f")"; exit 1
+        fi
       fi
     done
     ran=$((ran + 1))
   done
-  # of the programs of gen_assign.py some are outside, on both targets
-  if [ "$gen" = assign ] && [ "$inside" -lt "$count" ]; then
-    echo "random  FAIL assign: only $inside runs of $((2 * count)) are inside the fragment"; exit 1
+  # and most of the runs of these have to be inside all the same
+  if [ "$gen" = assign ] && [ "$inside" -lt "$count" ] || [ "$gen" = promote ] && [ "$inside" -le "$count" ] && [ "$count" -ge 10 ]; then
+    echo "random  FAIL $gen: only $inside runs of $((2 * count)) are inside the fragment"; exit 1
   fi
+  echo "random       $gen: $inside runs in the surface semantics"
 done
+# both kinds of programs of gen_safe_stored.py, where there are two seeds or more
+if [ "$count" -ge 2 ] && { [ "$bound" -eq 0 ] || [ "$calls" -eq 0 ]; }; then
+  echo "random  FAIL safe_stored: $bound programs with a bound on their memory, $calls without"; exit 1
+fi
 mkdir "$dir/macros"
 python3 tests/Random/gen_macros.py $((10 * from)) $((10 * (from + count))) "$dir/macros"
 # the tokens of a text, one a line
@@ -214,4 +245,5 @@ for f in "$dir/macros"/*.c; do
   macros=$((macros + 1))
 done
 echo "random  ok   $macros texts preprocessed as $cc does, $rejected rejected by both"
+echo "random  ok   stored pointers: $bound times --bounded gives a bound, $calls times it rejects calls through them"
 echo "random  ok   $ran programs agree with $cc in the interpreter, $surface runs in the surface semantics, and $elf executables, $zeroed notes of objects set to 0"

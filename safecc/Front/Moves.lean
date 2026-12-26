@@ -524,7 +524,7 @@ def program (t : safecc.Target) (p : Program) (dev : Nat → Nat → Bool := fun
     (loose : List (Ident × Ident) := []) : Program :=
   match typeEnv t.dataModel p.composites with
   | .ok tenv =>
-    match globScope t.dataModel tenv p.globals with
+    match globScope t.dataModel tenv p.funs p.globals with
     | .ok G =>
       let S := statsOf p.funs G
       let E : Env := { dm := t.dataModel, tenv, funs := p.funs, globs := G, dev, outs := { outs := fun _ => [], stat := statIn S }, loose }
