@@ -887,6 +887,30 @@ edit safecc/Front/PP/ExecSpec.lean
 -      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 +      (∀ l ∈ ts, l.kind = .text ∧ (l.NoLone ∨ True) ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 
+mutant spec-exec-pragma
+kind spec
+what __VA_ARGS__ may stand in a #pragma (§6.10.3p5); until 2026-12-26 both had this fault
+follow control has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-      l.kind = .named "pragma" a → l.Proper → NoVa a → PragmaOk (classed (toksOf a)) →
++      l.kind = .named "pragma" a → l.Proper → NoVa [] → PragmaOk (classed (toksOf a)) →
+edit safecc/Front/Preprocess.lean
+-    match l.check "pragma" args with
++    match l.check "pragma" [] with
+
+mutant spec-exec-form
+kind spec
+what an #include line with a character that leaves a header name undefined is macro-replaced (§6.4.7p3, §6.10.2p4); until 2026-12-26 both had this fault in part
+follow headerName has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∨ ¬ NameOk angle name)
++    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∧ NameOk angle name)
+edit safecc/Front/Preprocess.lean
+-        else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
++        else .ok none
+
 mutant spec-scope-enumerator
 kind spec
 what an enumeration constant is not declared as an ordinary identifier (§6.7.2.2p3)

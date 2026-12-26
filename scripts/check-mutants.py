@@ -33,7 +33,8 @@ both; never hide one by removing the mutant. For a mutant that the tests
 miss, the script also counts the executables of the test programs that it
 changes (`0/N`: the tests could not see it, as it does nothing there; else
 the code differs, and no test looks where). `invalid` means that the
-mutant does not apply (the code changed: update it) or does not type-check.
+mutant does not apply (the code changed: update it) or does not type-check, or
+that a run ended without telling a failure, as one that was killed.
 
 The suite `goals` is for the specifications of the preprocessor, of the tokens and of
 the scopes, which the compiler does not contain: examples of the standard, stated
@@ -195,6 +196,16 @@ def run(cmd, cwd, log, stop, limit=None):
 ERR = r"^error: (\S+\.lean):(\d+):"
 
 
+class NoResult(Exception):
+    """A run that ended without telling a failure, as one that was killed: it
+    shows nothing about the mutant, and is neither `caught` nor `missed`."""
+
+
+def killed(code):
+    """Whether a signal ended the command, or one that its shell ran"""
+    return code is not None and (code < 0 or code > 128)
+
+
 def build(targets, tree, log, stop, scratch):
     """`lake build` in the tree, one at a time for each scratch directory:
     the proofs and the tests of the mutants may run side by side."""
@@ -348,8 +359,8 @@ def check_proofs(m, scratch):
     if code == 0:
         return "SURVIVED", "-", secs
     e = re.search(ERR, log.read_text(errors="replace"), re.M)
-    if not e:
-        return "invalid", "the build fails without an error in a module", secs
+    if not e or killed(code):
+        return "invalid", f"the build fails without an error in a module (exit {code})", secs
     kind, name = declaration(tree, e.group(1), e.group(2))
     return ("caught" if kind in ("theorem", "lemma") else "definition"), f"{e.group(1)}:{name}", secs
 
@@ -363,12 +374,15 @@ def check_tests(tree, suites, scratch, name):
         total += secs
         if code == 0:
             continue
+        text = log.read_text(errors="replace")
+        # lake says these two also of a Lean that was killed
+        hit = re.search(r"^.*\bFAIL\b.*$", text, re.M) or \
+            re.search(r"^(?!error: (?:build failed|.*exited with code)).*error.*$", text, re.M)
+        if killed(code) or (code is not None and not hit):
+            raise NoResult(f"{s}: exit {code} without a failure")
         caught.append(s)
         if first == "-":
-            text = log.read_text(errors="replace")
-            hit = re.search(r"^.*\bFAIL\b.*$", text, re.M) or re.search(r"^.*error.*$", text, re.M)
-            first = s + ": " + (hit.group(0) if hit else
-                                f"no end after {secs} s" if code is None else f"exit {code}")
+            first = s + ": " + (hit.group(0) if hit else f"no end after {secs} s")
             # without the names of scratch directories
             first = re.sub(r"\S*/tmp\.\w+/", "", first.replace(str(tree) + "/", ""))
             first = re.sub(r"\s+", " ", re.sub(r": error: (\S+?:\d+):0: Expression.*", r": \1", first))[:160]
@@ -387,6 +401,8 @@ def check_goals(m, scratch):
         if code == 0:
             out = [], "-", total
             break
+        if killed(code):
+            raise NoResult(f"goals: exit {code}")
         # the last error of a file first, so that the lines stay right
         errors = sorted(set(re.findall(ERR, log.read_text(errors="replace"), re.M)), key=lambda e: (e[0], -int(e[1])))
         lib = [e for e in errors if not e[0].startswith("safecc_tests/")]
@@ -400,7 +416,9 @@ def check_goals(m, scratch):
                 out = ["goals"], f"goals: {file}:{line}: {d[0]} {d[1]}", total
                 break
             done.add((file, d))
-        if out or not errors:
+        if not errors:
+            raise NoResult(f"goals: exit {code} without an error in a module")
+        if out:
             break
     shutil.rmtree(tree, ignore_errors=True)
     return out or (["goals"], "goals: does not build", total)
@@ -515,9 +533,10 @@ def main():
 
     commit = (scratch / "proofs/mutants.commit").read_text()[:7]
     rows, status = [], 0
-    for m in mutants:
+
+    def check(m, made):
+        """The row of the mutant; `made` gets the kinds of trees that it leaves."""
         verdict, where, psecs, tests, first, tsecs, diff = ["-"] * 7
-        made = []
         if "--tests" not in opts:
             made.append("proofs")
             verdict, where, psecs = check_proofs(m, scratch)
@@ -545,6 +564,14 @@ def main():
                     tests = ",".join(caught) or "missed"
                     if not caught:
                         diff = changed(tree, scratch)
+        return verdict, where, psecs, tests, first, tsecs, diff
+
+    for m in mutants:
+        made = []
+        try:
+            verdict, where, psecs, tests, first, tsecs, diff = check(m, made)
+        except NoResult as e:
+            verdict, where, psecs, tests, first, tsecs, diff = "invalid", str(e), *["-"] * 5
         if verdict == "invalid" or (verdict == "SURVIVED" and m.kind != "spec"):
             status = 1
         rows.append([m.name, m.kind, verdict.lower(), where, psecs, tests, first, tsecs, diff])

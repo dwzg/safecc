@@ -224,6 +224,8 @@ def glue (a b : Tok) : Except String Tok :=
   let s := a.s.toList ++ b.s.toList
   if hasUcn s && !(hasUcn a.s.toList || hasUcn b.s.toList) then
     .error s!"preprocess: ## forms a universal character name (undefined, C17 5.1.1.2p1)"
+  else if a.s ++ b.s = "__VA_ARGS__" then
+    .error "preprocess: ## forms __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
   else
   match classify s with
   | some k => .ok { a with kind := k, s := a.s ++ b.s, fixed := false }
@@ -600,8 +602,8 @@ def nameOk (angle : Bool) (h : List Char) : Bool :=
     !(angle && h.contains '>') && noComment h
 
 /-- A header name (§6.10.2p2, p3) with white space behind it: whether it is in `<` and `>`, and
-the name. Nothing if the characters have not this form; an error if the name has characters
-for which the behaviour is undefined. -/
+the name. An error if there are characters between the delimiters for which the behaviour is
+undefined, whatever is behind them (§6.4.7p3); else nothing if the characters have not this form. -/
 def headerName (cs : List Char) : Except String (Option (Bool × String)) :=
   let find (angle : Bool) (r : List Char) : Except String (Option (Bool × String)) :=
     let close := if angle then '>' else '"'
@@ -609,13 +611,11 @@ def headerName (cs : List Char) : Except String (Option (Bool × String)) :=
     match r.drop h.length with
     | c :: a =>
       if c = close then
-        match lex a with
-        | .error e => .error e
-        | .ok is =>
-          if is.all Item.isWs then
-            if nameOk angle h then .ok (some (angle, String.ofList h))
-            else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
-          else .ok none
+        if nameOk angle h then
+          match lex a with
+          | .error _ => .ok none
+          | .ok is => .ok (if is.all Item.isWs then some (angle, String.ofList h) else none)
+        else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
       else .ok none
     | [] => .ok none
   match cs with
@@ -735,6 +735,8 @@ def dropPragmas : List Tok → Array Tok → Except String (Array Tok)
           match lex (destringize s.s.toList) with
           | .ok is =>
             if is.any Item.isLone then .error loneMsg
+            else if (itemToks is).contains (.ident, "__VA_ARGS__") then
+              .error "preprocess: __VA_ARGS__ outside a variadic macro (C17 6.10.3p5)"
             else if pragmaOk (itemToks is) then dropPragmas rest' out
             else .error "preprocess: _Pragma with STDC in no form of C17 6.10.6p2"
           | .error e => .error e
@@ -866,7 +868,9 @@ structure St where
   /-- The path of the file being read. (`Env.file` is its presumed name.) -/
   path : String
 
-/-- A line in a group that is processed: white space (§6.10p5), and `__VA_ARGS__` (§6.10.3p5). -/
+/-- A line in a group that is processed: white space (§6.10p5), and `__VA_ARGS__` (§6.10.3p5), which can
+stand in no directive but `#define`. In a group that is skipped nobody asks: "directives are processed
+only to determine the name that identifies the directive" (§6.10.1p6). -/
 def Line.check (l : Line) (n : String) (args : List Tok) : Except String Unit :=
   match l.proper n with
   | .error e => .error e
@@ -896,7 +900,7 @@ def control (st : St) (l : Line) : Except String St :=
   match l.kind with
   | .null => (l.proper "").map fun _ => st
   | .named "pragma" args =>
-    match l.proper "pragma" with
+    match l.check "pragma" args with
     | .error e => .error e
     | .ok () =>
       if pragmaOk (args.map fun t => (t.kind, t.s)) then .ok st

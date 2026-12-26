@@ -250,13 +250,17 @@ def HasUcn (s : List Char) : Prop := ∃ a c b, s = a ++ '\\' :: c :: b ∧ (c =
 one, and a placemarker and a token the token. Two tokens give the one with both
 spellings, which "is available for further macro replacement". There is none if
 these are no preprocessing token, or form a universal character name
-(§5.1.1.2p1(4)): the behaviour is undefined. -/
+(§5.1.1.2p1(4)): the behaviour is undefined. Nor is there one if they form the identifier
+`__VA_ARGS__`, which "shall occur only in the replacement-list" of a macro with `...` (§6.10.3p5, a
+constraint). That says nothing of what `##` gives. It is our reading that the identifier then occurs in
+the text; gcc and clang reject it, too. -/
 inductive Pasted : Elt → Elt → Elt → Prop
   | both : Pasted .pm .pm .pm
   | left {t : PTok} : Pasted (.tok t) .pm (.tok t)
   | right {t : PTok} : Pasted .pm (.tok t) (.tok t)
   | tok {a b : PTok} {k : Kind} : classify (a.s.toList ++ b.s.toList) = some k →
       (HasUcn (a.s.toList ++ b.s.toList) → HasUcn a.s.toList ∨ HasUcn b.s.toList) →
+      a.s ++ b.s ≠ "__VA_ARGS__" →
       Pasted (.tok a) (.tok b) (.tok { kind := k, s := a.s ++ b.s, line := a.line })
 
 /-- The `##` operators of a list are performed one after the other, in the

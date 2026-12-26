@@ -394,6 +394,18 @@ clause in the message; so three things that gcc or clang take
 | §6.10.6p2, §6.10.9p1 | `#pragma STDC` or `_Pragma("STDC ...")` with none of the three forms (gcc takes it) |
 | §6.4.7p3 | `\`, `'`, `//` or `/*` in a header name, or `"` in one between `<` and `>` (both take `"a//b.h"`) |
 
+**`#include` with such a character.** The delimiters are looked for in the characters of the line, so
+`#include <F("b>c")>` has a `"` between its `<` and `>`. It is undefined whatever stands behind the `>`, and the
+line is not macro-replaced (`HasForm`); gcc and clang look for a file `F("b`, too. Until 2026-12-26 both the
+specification and `includeName` replaced `F` if such a name was not the whole line, and for
+`#include <F("b>/*c")>` they differed. `#include <stdio.h> E` with an empty macro `E` is an
+`#include` after replacement (§6.10.2p4), as before.
+
+**`__VA_ARGS__`** can stand only in the replacement list of a macro with `...` (§6.10.3p5, a constraint). It was
+taken in a `#pragma` until 2026-12-26. That it can neither come from `##` nor stand in the string of a
+`_Pragma` is our reading, as p5 does not speak of them; gcc and clang reject both. In a group that is skipped
+it may stand anywhere, for there only the names of the directives count (§6.10.1p6).
+
 **What we take beyond the standard.** A `'` or `"` without its partner in a skipped group, as in
 `don't`. It is undefined also there (§6.4p3), since phase 3 comes before the groups, but programs
 have it and every compiler takes it. Phase 3 gives it as a token of a class of its own

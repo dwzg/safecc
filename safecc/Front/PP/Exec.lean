@@ -238,7 +238,8 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     rename_i hw
     split at h
     · rename_i hp; cases h
-      refine .pragma (kind_named hs hk) (proper_ok hs hw) ?_ he
+      obtain ⟨hw1, hw2⟩ := check_ok hs hw
+      refine .pragma (kind_named hs hk) hw1 hw2 ?_ he
       have := pragmaOk_sound hp
       rwa [toksOf_text, classed, List.map_map]
     · cases h
