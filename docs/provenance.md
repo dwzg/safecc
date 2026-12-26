@@ -1033,10 +1033,16 @@ as a test, and no code was taken from gcc or its libraries.
   Stage 30 (pointers of static storage duration) is from C17 §6.2.4p3
   (static storage duration), §6.6p9 (address constants), §6.7.9p10 and
   p11 (initialisation), §6.3.2.3p2 and p3, §6.4.5p6, §6.5.2.1p2 and
-  §6.5.2.3p3 (subobjects). The rule (`globVar`, `ptrInit`, `globPtrOk`,
-  `subAt`) and its proof (`subAt_sub`, `Var.unptr`, `PtrsAt`,
-  `Vars.lookup_inj`, `Vars.unptr_up`, `startup_good`) are this project's
+  §6.5.2.3p3 (subobjects). The rule (`globVar`, `globPtrOk`,
+  `subAt`) and its proof (`subAt_sub`, `startup_good`) are this project's
   own; no paper and no other compiler or verifier was consulted.
+  Stage 38 (stored pointers) is from C17 §6.2.4p2 and p3 (lifetimes), §6.2.5p20 and
+  §6.7.2.1p3 (pointers as elements and members), §6.2.6.1 (their bytes), §6.5.3.2p4,
+  §6.5.16.1p1, §6.5.16p3, §6.7.3p6 and §6.7.9p10 and p11. The invariant (`PtrInv`,
+  `StaticP`), the cells (`cellTy`, `CellP.cell`), the lvalues that start from a stored
+  pointer (`chkFar`, `sound_far`, `Pointee.store`) and the search for the static parameters
+  (`statsOf`) are this project's own; no paper and no other compiler or verifier was
+  consulted.
   Stages 33 and 34 (the elaborator's object for an address, and arrays passed
   from an element on) are from C17 §6.5.16p3, §6.5.16.2p3 and §6.5.2.4p2 (one
   evaluation of the left operand), §6.5p2 and §6.5p3 (sequencing), §6.5.3.2p3,
@@ -1340,4 +1346,29 @@ their own (`safecc/Rv/Timed.lean`) was designed for this project.
   reading of §6.10.3.4p2. They replace the hide sets of Prosser's algorithm,
   which the function used before. gcc and clang were run on test texts; the
   code and the internal documentation of no preprocessor were read.
+- **Added:** 2026-12-25.
+
+## Which derivation is the right one (`docs/planning/15-tokens-and-names.md`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310: §6.2.1, §6.2.3, §6.5.1,
+    §6.7.2, §6.7.6.3, §6.7.8, §6.8 and §6.9.1.
+  - J.-H. Jourdan and F. Pottier, "A Simple, Possibly Correct LR Parser for
+    C11", ACM TOPLAS 39(4), 2017: section 2, on the ambiguities of the grammar
+    and on how to read §6.7.6.3p11 and §6.8.4.1p3. Its examples suggested which
+    cases to try; the programs were written anew.
+- **Notes:** Section 3 of the paper describes the authors' own LR parser, which it
+  says is used in CompCert. Parts of that section were read (the choice of the grammar,
+  its conflicts, the lists of specifiers) and nothing of it is used: safecc's parser is
+  by recursive descent and is older than this note. The parser itself, which the
+  paper links to, was not fetched. gcc and clang were run on test programs.
+- **Added:** 2026-12-25.
+
+## Objects set to zero (`safecc/Front/Zero.lean`, `safecc/Front/Guard/ZeroRel.lean`, `ZeroSim.lean`)
+- **Sources:**
+  - ISO/IEC 9899:2018 (C17), read via draft N2310: §3.19.2, §3.19.3, §6.2.4p6,
+    §6.2.6.1p5 and p6, §6.3.2.1p2, §6.7.1p6 with its footnote, §6.7.9p10 and Annex J.2.
+  - The manual of GCC, "Options That Control Optimization": what
+    `-ftrivial-auto-var-init=zero` does, for the user.
+- **Notes:** The pass and its proof were written for this project. gcc and clang
+  serve only as test oracles, with that option.
 - **Added:** 2026-12-25.

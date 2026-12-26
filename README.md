@@ -34,7 +34,8 @@ repository has:
   gives (`preprocess_sound`); phases 5 to 7, the tokens with
   the values and types of their constants (`safecc --tokens FILE`); and
   the parser, proved sound against a table of the grammar of C17
-  Annex A.2 (`safecc --parse FILE`, `parse_sound`);
+  Annex A.2 and the rules that say which derivation is meant, as those
+  for typedef names (`safecc --parse FILE`, `parse_sound`);
 - the elaborator, from syntax trees to the core language, with every
   implicit conversion written out and the constraints of clause 6
   checked (tested against gcc and clang; what is not supported is
@@ -113,7 +114,8 @@ repository has:
   `--device`: the check knows each access goes to a register of a
   device), and arrays of automatic storage duration that a loop
   fills before they are read, by an index or a pointer that moves (the check follows the
-  loop iteration by iteration), and `goto` (each label checked from what every jump to it
+  loop iteration by iteration), and objects of automatic storage duration that may be read before they are
+  assigned, if their address is taken (they are set to zero, and a note names them), and `goto` (each label checked from what every jump to it
   brings), and unions whose members overlap only where they have integer
   objects of one size, and null pointers (compared with a null pointer,
   and checked where `*p` is applied), and pointers compared with each
@@ -130,12 +132,12 @@ repository has:
   the caller then reads, and may pass its own out-parameter on), and
   parameters that are pointers to functions (`int (*f)(int)`: called,
   or passed on; a function of the program of that type is passed for
-  one), and pointers of a function to its own objects (`int *p = &x;
+  one), and pointers stored in structures, arrays and objects of static storage
+  duration, if they are null or point to objects of static storage duration
+  (lists and trees over a static array of nodes, tables of pointers; `p->next->key` is
+  checked against null at each step), and pointers of a function to its own objects (`int *p = &x;
   *p = 2;`, for an object declared before the pointer in its block or one
-  around it, read, assigned or passed through the pointer), and pointers
-  of static storage duration that the program does not assign
-  (`static int *gp = &g;`, null or the address of an object of static
-  storage duration of the type, read, compared and passed), and `float`,
+  around it, read, assigned or passed through the pointer), and `float`,
   `double` and `long double` wherever an integer type may stand (a conversion to an
   integer type that does not have the value, C17 6.3.1.4p1, ends the
   program with status 134); without other

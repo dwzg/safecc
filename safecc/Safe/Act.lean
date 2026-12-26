@@ -390,7 +390,7 @@ theorem storeBytes_inv {m m' : Mem} {p : Pointer} {bs : List MemByte} {al : Nat}
 scope, if it succeeds, leaves it the object of the entry and changes no
 other allocation. Start-up stores the initialisers so (`startup`,
 §6.7.9p11), before the `const` objects are read-only. -/
-theorem slot_store {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m m' : Mem} {v : Var}
+theorem slot_store [PtrInv] {dm : DataModel} {tenv : TypeEnv} {Θ : Typing} {n : Nat} {m m' : Mem} {v : Var}
     {id : AllocId} {p : Pointer} {bs : List MemByte} {al : Nat} (h : Slot dm tenv Θ n m v id p)
     (hl : v.agg = none) (hfz : v.hidden = false)
     (hst : m.storeBytes ⟨p.prov, p.addr + 0⟩ bs al = .ok m')

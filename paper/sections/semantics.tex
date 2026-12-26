@@ -108,7 +108,11 @@ after \lean{v[v[0].f].f = 257} the second byte was in another element.
 The fragment had such an assignment only through a pointer that the
 program names, and the surface semantics called such an overlap undefined, so the proofs did not show the fault; a
 test written when the fragment grew did. The lvalue is now evaluated once,
-and its address kept in a second object, \lean{.place}.
+and its address kept in a second object, \lean{.place}, which the rewriting of
+the unit declares where it is needed (\lean{placeDecls}). Where a function runs
+while an address is kept, that object would not do, as the function may use it
+too. So the rewriting also gives functions automatic objects for such addresses,
+one for each level at which the assignments nest (\lean{keepUnit}).
 
 Sharing the model has a cost. An error in the memory model, in the
 integer conversions, or in structure layout is the same on both sides,
@@ -194,6 +198,8 @@ A \lean{va_list} is a pointer into the arguments, and the macros of
 \lean{va_arg} with another type whose bytes were all passed (§7.16.1.1p2), a
 list used after \lean{va_end}, or by the caller after a function it was passed
 to has used it (§7.16p3), and a missing \lean{va_end} (§7.16.1p1).
+The preprocessor takes a quote without its partner in a skipped group, as in
+\texttt{don't}, which is undefined there too (§6.4p3).
 \lean{main} reaching its \texttt{\}} returns 0 for recursive calls too, not
 only for the initial call (§5.1.2.2.3).
 
@@ -254,8 +260,12 @@ theorem says nothing, although the program is valid C.
 \paragraph{Restating the implementation.} In several places the surface
 semantics follows the elaborator's lowering rather than the standard.
 Bit-field stores write through the elaborator's objects \lean{.scratch}
-and \lean{.place} and read back each byte, with conditions of
-undefinedness that exist only because of those objects. And the
+and \lean{.place} and read back each byte. Where something else is evaluated
+while such an object keeps a value, the semantics does not compute with what it
+reads back: it has the value from the evaluation, and checks that the object
+still holds it. If it does not, that is no undefined behaviour of the program but
+an error of its own (\lean{Err.clobbered}, exit status 125 of
+\texttt{--run-surface}), and no test program shows it. And the
 meaning of a declaration with several declarators is the rewrite
 \lean{Ast.splitUnit}, that of a string literal the array
 \lean{Ast.strDecls} declares for it, and the object of a compound literal

@@ -158,7 +158,7 @@ def kept (e : Expr) (Γ : Guard.Scope := [(".place", .pointer {} .void), ("p", .
     Bool :=
   let pt : CType := .pointer {} (.int .int)
   let set (p : Expr) : Expr := .comma (.assign pt (.var ".place") (.addrOf (.deref p))) e
-  (Guard.relE false DataModel.lp64 [] Γ (set (Guard.checkedPtr {} (.int .int) pt "p")) (set (.load pt (.var "p")))).rv
+  (Guard.relE false DataModel.lp64 [] Γ (set (Guard.checkedPtr pt (.load pt (.var "p")))) (set (.load pt (.var "p")))).rv
 
 def star : Expr := .deref (.load (.pointer {} (.int .int)) (.var ".place"))
 def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (.int .int) (.int .ullong) e)
@@ -177,6 +177,28 @@ def keepV (e : Expr) : Expr := .assign (.int .ullong) (.var ".scratch") (.cast (
 #guard !kept (.load (.int .int) star) []
 #guard !kept (.load (.int .int) star) [(".place", .int .int)]
 
+/-! ## A stored pointer checked for null
+
+`*(1 / (p != 0), p)` for any pointer `p` whose evaluation changes nothing (`Safe.still`). -/
+
+/-- Whether `*(1 / (p != 0), q)` is `*p` with a check that fires only where `*p` is undefined. -/
+def sureDeref (p : Expr) (q : Expr := p) : Bool :=
+  let c : Expr := .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne p (.nullPtr (.pointer {} (.int .int))))) q
+  (Guard.relE false DataModel.lp64 [] [] (.load (.int .int) (.deref c)) (.load (.int .int) (.deref p))).rv
+
+/-- The pointer in the element `i` of an array of pointers. -/
+def slot (i : Expr) : Expr :=
+  .load (.pointer {} (.int .int)) (.deref (.ptrAdd (.pointer {} (.int .int)) (.decay (.var "t")) i))
+
+#guard sureDeref (.load (.pointer {} (.int .int)) (.var "p"))
+#guard sureDeref (slot (.intConst .int 1))
+#guard sureDeref (slot (.load (.int .int) (.var "i")))
+#guard sureDeref (.load (.pointer {} (.int .int)) (.deref (slot (.intConst .int 1))))
+-- not with another pointer, nor where the second evaluation may give another value
+#guard !sureDeref (slot (.intConst .int 1)) (slot (.intConst .int 2))
+#guard !sureDeref (slot (.assignOp .int .add .int true (.var "i") (.intConst .int 1)))
+#guard !sureDeref (.call (.function (.pointer {} (.int .int)) [] false) (.funcAddr "f") [])
+
 /-! ## In the kernel
 
 The hypothesis on the comparison of `Safe.driver_compileSafe_src` can be
@@ -186,5 +208,43 @@ theorem rel_tu1 : (match Elab.elabProgram Target.rv64 [("a.c", WitnessTests.tu1)
       Elab.elabProgram Target.rv64 [("a.c", WitnessTests.tu1)] with
     | .ok g, .ok u => Guard.relProgram false Target.rv64.dataModel g u
     | _, _ => false) = true := by decide +kernel
+
+/-! ## Objects that are set to 0 (`Front.Zero`) -/
+
+/-- The objects that the program for the profile sets to 0, and what the comparison says of it; or why the program is not in the profile. -/
+def zeros (src : String) (t : Target := Target.rv64) : String :=
+  match Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")]), SafeTests.core src t false with
+  | .ok (g, xs), .ok u =>
+    match forTarget t g true >>= (Safe.check t ·) with
+    | .error e => e
+    | .ok () => " ".intercalate (xs.map fun x => s!"{x.1}.{x.2}") ++
+      (if Guard.relProgram false t.dataModel g u then " sure" else if Guard.relProgram true t.dataModel g u then " checked" else " no")
+  | .error e, _ | _, .error e => e
+
+#guard zeros "int main(void) { int a[4]; a[0] = 1; return a[1]; }" == "main.a sure"
+#guard zeros "int main(void) { int a[4]; a[0] = 1; return a[1]; }" Target.rv32 == "main.a sure"
+-- only what is needed: the check follows `b`
+#guard zeros "int main(void) { int a[4], b[4]; for (int i = 0; i < 4; i++) b[i] = i; a[0] = 1; return a[1] + b[2]; }" == "main.a sure"
+#guard zeros "int main(void) { int b[4]; for (int i = 0; i < 4; i++) b[i] = i; return b[2]; }" == " sure"
+-- each object by itself, also of the same name (§6.2.1p4), and a structure whose function may not assign it
+#guard zeros "static int f(void) { long long a[2]; return a[0] == 0; } int main(void) { { char a[2]; a[0] = 1; if (a[1]) return 1; } { short a[2]; if (a[1]) return 2; } return f(); }" == "f.a main.a main.a__1 sure"
+#guard zeros "struct s { _Bool b; union { int i; unsigned u; } v; long long x[2]; }; static int g(struct s *p, int c) { if (!c) return 0; p->b = 1; p->v.u = 2; p->x[0] = p->x[1] = 3; return 1; } int main(void) { struct s s; if (!g(&s, 1)) return 1; return s.v.i; }" == "main.s checked"
+-- a scalar whose address is not taken stays rejected (§6.3.2.1p2), and so does what a jump passes
+#guard (zeros "int main(void) { int x; return x; }").startsWith "main: x may be read"
+#guard (zeros "int main(void) { goto l; { int a[2]; l: return a[1]; } }").startsWith "main: an element or a member of a may be read"
+-- the limit on the scalars of one object
+#guard zeros "static void f(char *p) { *p = *p; } int main(void) { char a[1024]; f(a); return a[1]; }" == "main.a sure"
+#guard (zeros "static void f(char *p) { *p = *p; } int main(void) { char a[1025]; f(a); return a[1]; }").startsWith "main: the address of an object that may be unassigned"
+
+/-- A program as `relProgram` compares it, with objects set to 0. -/
+def put (xs : List (String × String)) (p : Program) : Program :=
+  Zero.putProg DataModel.lp64 ((Guard.layouts DataModel.lp64 p).getD []) xs p
+
+-- the comparison takes zeros where a declaration without an initializer is reached, and nothing else
+#guard Guard.relProgram false DataModel.lp64 (put [("main", "a")] (plain "int main(void) { int a[2]; return a[1]; }")) (plain "int main(void) { int a[2]; return a[1]; }")
+#guard !Guard.relProgram true DataModel.lp64 (plain "int main(void) { int a[2]; return a[1]; }") (put [("main", "a")] (plain "int main(void) { int a[2]; return a[1]; }"))
+#guard !Guard.relProgram true DataModel.lp64 (plain "int main(void) { int a[2]; a[0] = 0; a[1] = 1; return a[1]; }") (plain "int main(void) { int a[2]; return a[1]; }")
+#guard !Guard.relProgram true DataModel.lp64 (plain "int main(void) { int a[2]; a[0] = 0; a[1] = 0; return a[1]; }") (plain "int main(void) { int a[2]; a[1] = 1; return a[1]; }")
+#guard !Guard.relProgram true DataModel.lp64 (plain "int main(void) { int a[2]; { a[1] = 0; } return a[1]; }") (plain "int main(void) { int a[2]; { } return a[1]; }")
 
 end GuardTests

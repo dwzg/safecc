@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.Guard.Value
 import safecc.Safe.Act
-import safecc.Safe.Idle
+import safecc.Safe.Still
 import safecc.C.InterpMono
 import safecc.Compiler.SelInstrLemmas
 
@@ -1136,38 +1136,29 @@ theorem goes_var {env : C.Env} {x : Ident} {m : Mem} {p : Pointer} (h : lookupVa
     Goes (fun f => evalLv (withFuncs ctx F) env f (.var x)) m (.ok (p, m)) := by
   apply Goes.succ; simp only [evalLv]; exact .const (act_ok.2 h)
 
-theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {q : Quals} {t t' : CType}
-    {y : Ident} : SimE loose ctx F n env m (.dp 0) (checkedPtr q t t' y) (.load (.pointer q t) (.var y)) := by
+/-- A pointer checked not to be null (`checkedPtr`), whose evaluation changes nothing: where it is
+null the check is undefined, and nothing can be read or written through it. -/
+theorem Rel.checkPtr_sim (H : Setup loose G ctx F) {n : Nat} {env : C.Env} {m : Mem} {t' : CType}
+    {a b : Expr} (hs : Safe.still a = true) (h : SimE loose ctx F n env m .rv a b) :
+    SimE loose ctx F n env m (.dp 0) (checkedPtr t' a) b := by
   intro v m1 hc
-  -- the pointer is read from the object `y`
-  obtain ⟨p, rfl, rfl, hl⟩ : ∃ p, v = .ptr p ∧ m = m1 ∧
-      Goes (fun f => evalRv (withFuncs ctx F) env f (.load (.pointer q t) (.var y))) m (.ok (.ptr p, m)) := by
-    cases n with
-    | zero => rw [evalRv] at hc; cases hc
-    | succ n =>
-      rw [evalRv] at hc
-      obtain ⟨p0, m2, h1, h2⟩ := bindM_ok hc
-      obtain ⟨h3, h4, -⟩ := evalLv_var_ok h1
-      rw [h4] at h2
-      have h5 := act_ok.1 h2
-      have h6 := loadVal_mem h5
-      have h7 : ∃ p, v = .ptr p := by
-        have : Gives (fun v => ∃ p, v = .ptr p) (loadVal ctx (.pointer q t) p0) := by
-          unfold loadVal
-          exact .then fun _ => .then fun _ => .then fun _ => .then fun _ => .pure ⟨_, rfl⟩
-        exact this.val _ _ _ h5
-      obtain ⟨p, rfl⟩ := h7
-      rw [h6] at h2
-      refine ⟨p, rfl, h6.symm, .succ ?_⟩
-      simp only [evalRv]
-      exact (goes_var h3).bind (.const h2)
   have h1 : Goes (fun f => evalRv (withFuncs ctx F) env f (.intConst .int 1)) m (.ok (.int .int 1, m)) := by
     apply Goes.succ; simp only [evalRv]; refine .const ?_
     have h0 : ctx.dm.inRange .int 1 := inRange_bit H.sane true
     simp [Interp.constVal, h0, act, pure, StateT.pure, Except.pure]
-  rcases goes_nonnull (t := t') hl with ⟨p', b, h2, h3, h4⟩ | ⟨e, h2, h3, h4⟩
-  · cases h2
-    cases b with
+  rcases h v m1 hc with ⟨w, hl, hw⟩ | ⟨e, he1, he2, he3⟩
+  rotate_left
+  · refine .inr ⟨e, he1, .succ ?_, fun h => .inl (he3 h)⟩
+    simp only [evalRv]
+    refine Goes.bindErr (goes_binop2 h1 (.succ ?_))
+    simp only [evalRv]
+    exact he2.bindErr
+  cases hw
+  obtain rfl : m = m1 := by
+    obtain ⟨N, hN⟩ := hl
+    exact ((Safe.still_mem N a hs).1.run _ _ _ (hN N (Nat.le_refl _))).symm
+  rcases goes_nonnull (t := t') hl with ⟨p, b, rfl, h3, h4⟩ | ⟨e, h2, h3, h4⟩
+  · cases b with
     | false =>
       refine .inl ⟨.ptr p, .succ ?_, rfl⟩
       simp only [evalRv]
@@ -2569,7 +2560,7 @@ theorem rel_expr (H : Setup loose G ctx F) {n : Nat} (IH : SimAll loose G ctx F 
     intro y hy
     cases hy
     exact ⟨y, rfl, .inl rfl⟩
-  | checkPtr => exact Rel.checkPtr_sim H
+  | checkPtr hs _ ih => exact Rel.checkPtr_sim H hs ih
   | checkIx hl hk hp _ ih => exact Rel.checkIx_sim H hl hk hp ih
   | checkRv hl hk hp hb hkc _ ih => exact Rel.checkRv_sim H hl hk hp hb hkc ih
   | checkSub hx hz hM hk h0 hN hcN hr => exact Rel.checkSub_sim H IH hg hx hz hM hk h0 hN hcN hr

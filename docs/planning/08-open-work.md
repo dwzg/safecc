@@ -19,6 +19,7 @@ worked on in turn; its state is kept here.
 | 11 | **Unions as values, and volatile objects that are not device registers, in the safe profile.** | open |
 | 12 | **Pointers to objects of the function that may point to one of several, or are compared, in the safe profile.** | open |
 | 13 | **`const` pointers of static storage duration, and returning one, in the safe profile.** | open |
+| 14 | **Type names with function and array declarators in generic associations** (`_Generic(f, int (*)(void): 1)`, §6.5.1.1p1) in the proved fragment. The reader of declarators would do (`lfnTy`, `lptrArr`), but its proof (`ElabDeclr`) comes after that of the expressions (`ElabPEff`), which needs it: about 700 lines of proofs have to move in front. To be done with another item that needs the same. Selecting a function, `_Generic(x, float: f, default: g)(x)`, is inside. | open |
 
 ## Item 1: the plan for functions and the program
 

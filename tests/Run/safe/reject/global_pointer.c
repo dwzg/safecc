@@ -1,10 +1,10 @@
-/* An object of static storage duration of pointer type that the program
-   assigns (C17 6.5.16.1p1): a function it calls may assign it too, and
-   whether it points to an object of the type it points to is then not
-   known from the function alone; not in the profile yet. */
-int x, y;
-int *p = &x;
+/* An object of static storage duration of pointer type that is assigned
+   the address of an object of automatic storage duration (C17 6.2.4p2):
+   such an object may hold a pointer that outlives what it points to. */
+int y;
+int *p = &y;
 int main(void) {
-  p = &y;
+  int x = 1;
+  p = &x;
   return *p;
 }

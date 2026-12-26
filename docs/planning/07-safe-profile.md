@@ -14,8 +14,8 @@ stage 31 is floating types. Stage 32 connects the checked program with the C
 source, stage 33 takes the last differences between the two programs out, and
 stage 34 is arrays passed from an element on. Stage 35 is pointers that move
 through an array, stage 36 is `long double`, and stage 37 closes gaps of stage 35.
-Stage 38, pointers in objects, is a design, and stage 39 finds the constant numbers of elements that
-calls pass.
+Stage 38 is pointers that are stored in objects, of which the first part is done, and stage 39 finds the constant numbers of elements that
+calls pass, and sets objects to zero that the check cannot show to be assigned.
 The check, its
 theorem against the checked semantics of C, the corollary for the
 compiler with run-time checks, the bound on memory and its theorem, and
@@ -1017,14 +1017,14 @@ pointer the caller holds or a null pointer, `if (find(k) != NULL)`,
 (§6.2.4p3), so it is not indeterminate (§6.2.4p2).
 
 - **The check.** An argument for a pointer parameter that is a call
-  (`isCall`), maybe converted to the parameter's type, returns a pointer
+  (since stage 38, `Scope.stored`), maybe converted to the parameter's type, returns a pointer
   to the type the parameter points to (`ptrRet`), and the conversion
   takes no `const` away (§6.5.16.1p1); the parameter is not declared
   with `__counted_by`, since the function returns no count; and every
   object of static storage duration is assigned after the call
   (`Scope.globsOk`), as where a pointer of the caller is assigned what a
   call returns. An operand of `==` or `!=` with a pointer the function
-  holds or a null pointer may be such a call (`isPtrCall`, `retCmp`) as
+  holds or a null pointer may be such a call (`retCmp`; since stage 38, `Scope.stored`) as
   well as an address (stage 24).
 - **The proof.** The pointer is null or points to an object of static
   storage duration at some position of the check's scope (`StaticP`), so
@@ -1190,6 +1190,9 @@ duration of pointer type (§6.2.4p3). Its lifetime is the whole execution,
 so what it holds must be valid in every function, and start-up, not a
 statement, gives it its value (§6.7.9p10, p11; §5.1.2p1).
 
+Stage 38 replaced the rules and the proof of this stage by more general ones: such a pointer is a cell now, which the
+program may assign, and which may be `const`. What follows is how it was.
+
 - **The check.** An object of static storage duration of the type
   pointer to an integer type or to an aggregate of the profile, not
   itself `const` (`globVar`). Its initialiser is none, a null pointer
@@ -1223,7 +1226,7 @@ statement, gives it its value (§6.7.9p10, p11; §5.1.2p1).
 A pointer of static storage duration that the program assigns needs a
 frame (`Frame`) that lets a call change it while it keeps pointing to an
 object of static storage duration; `const` pointers need a read-only
-room for a pointer. Both are not in the profile yet; nor are arrays of
+room for a pointer. Both came with stage 38, as did arrays of
 pointers.
 
 ## Floating types (stage 31)
@@ -1837,7 +1840,7 @@ the address (`chkAfter`).
 Tests: `move_length.c`, `move_fill.c`, `value_member.c`, `literal_value.c` in `tests/Run/safe`,
 `trap/move_length.c`, `reject/move_reverse.c` and `reject/move_fill.c`; `gen_safe_moves.py` has the new forms.
 
-## Pointers in objects (stage 38, a design)
+## Pointers in objects (stage 38)
 
     struct node { int key; struct node *left, *right; };      static struct node *freelist;
     pid->params = params;                                     struct event **p = &s->agenda;
@@ -2067,7 +2070,7 @@ pointers to functions now, and has no bound on its memory (`--bounded`).
 
 ### The proof, and the order
 
-The part of the proof that grows is the layout (`Leaf` has a case for pointers), the invariant (`HoldsG`: what an assigned pointer
+This was the plan; what was done is below. The part of the proof that grows is the layout (`Leaf` has a case for pointers), the invariant (`HoldsG`: what an assigned pointer
 holds is `Stat`), the values of structures, loads and stores of pointers through a place without a name, start-up, and the static
 parameters in the interface of a function (`Sig`). The theorems about a program should keep their statements. An estimate from stages 31 to 37: 2500 to
 3500 lines, in three commits that are each complete:
@@ -2075,6 +2078,50 @@ parameters in the interface of a function (`Sig`). The theorems about a program 
 1. members, elements and objects of static storage duration of pointer type, in static objects (`avl` without `&m`);
 2. automatic structures with pointers, pointers to pointers, static parameters (`avl`, `bank`, `2/19_pid_motor`);
 3. pointers to functions in constant tables (`vending`).
+
+### What is done: stored pointers
+
+The first part, and with it the static parameters and the structures of automatic storage duration with
+pointers of the second. Left are pointers to pointers (`&m`) and pointers to functions in tables.
+
+**The invariant** is `PtrInv.ok U c q`, for each pointer `q` to `U` that an assigned part of an object holds (`HoldsG`) or
+a structure value has (`AggVal`). The class leaves open what it says; the proof of the profile takes `StaticP`,
+"null, or a part of an object of static storage duration, of the type `U`, not `const` unless `c`".
+It says nothing of the memory, so nothing the program does ends it. (For strings, the same place can
+say more of a `const char *`: that a null character follows.) Any object of pointer
+type has the size of `unsigned long`, so a pointer in an aggregate counts as an integer object of that type wherever only the
+bytes matter: which parts are assigned (`Leaf`, `Var.done`), and that a store changes no other part.
+
+**Cells.** No flag says that a pointer of the function is static. Instead such an object is taken for an *array of one
+pointer* (`cellTy`): the same bytes, size and alignment, and `HoldsG` then says of it what it says of a pointer in a
+structure. So objects of static storage duration of pointer type, objects of the function and static parameters need no
+rules of their own: they are read (`ptrLoad`) and assigned (`ptrAssign`) as elements are, also inside an expression
+(`for (; n; n = n->next)`), and where two paths meet, what is known is met as for any array. The ghost typing gives the
+object its type when it comes into scope (`Var.move`, `CellP.cell`), as for the pointers that move.
+
+**Which objects are cells** is found from the form of the program (`cellsIn`, `statsOf`), and nothing depends on it but
+what is accepted: one that is assigned static pointers only, and whose value is stored, returned or passed for a static
+parameter, or that an expression assigns. The others stay as they were, so they may point to automatic objects.
+A parameter is static if every call gives it a static pointer; the check asks it of each call, for an argument of the type
+of a cell (`argTy`, `StArgs` in the proof). A function whose address is taken has none.
+
+**Objects without a name.** `n->left->key` starts from a stored pointer. The lvalue has a judgement of its own
+(`chkFar`, `sound_far`): it gives a type and whether the object is `const`, and what it designates is a static
+pointer to that type (`FarPost`), since a part of an object of static storage duration is one (`StaticP.sub`). A read then
+needs only that all of these objects are assigned (`Scope.globsLive`), and a store leaves every object one of its
+type (`Pointee.store`), so the scope stays as it is. Bit-fields and floating members keep the address in the elaborator's object
+(`Adr.far`).
+
+**The check for null.** The elaborator writes `*(1 / (p != 0), p)` for every pointer that is read from an object, not
+only for one with a name (`Elab.heldPtr`). The proof that this ends the program only where `*p` is undefined
+(`Rel.checkPtr`) takes any `p` whose evaluation changes nothing, and that of the check uses that a second evaluation gives
+the same (`evalRv_mono`).
+
+**Start-up** has one case less: a pointer of static storage duration is an aggregate too, and its initialisers, the addresses
+among them, are stored as they come (`initOk`, `globPtrOk`), in structures and tables as well.
+
+**Not accepted** although the invariant would allow it: `f(x)->m` and `(p = q)->m`, where the pointer is no object and
+its evaluation cannot be repeated for the check. The program has to name the pointer.
 
 ## Counts for pointer parameters (stage 39)
 
@@ -2225,13 +2272,106 @@ the functions says it, and the answer is **one**:
 
 So three idioms are asked for beside the loop: **the first `k` elements** are assigned, where `k` is what the function returns or an
 integer object, `out[n++] = v;` and `for (i = 0; i < n; i++) out[i]`; **assigned if not null**; and **assigned if the
-result is not 0**. The first is a relation between an array and an integer, like `lin` for pointers, with a check `i < k` where an
-element is read (the design below puts in none); and it is also what `raster` needs for its stack. The other two are flags on an out-parameter.
+result is not 0**. (This is what led to the two designs below.) The first is a relation between an array and an integer, like `lin` for pointers, with a check `i < k` where an
+element is read (the design puts in none); and it is also what `raster` needs for its stack. The other two are flags on an out-parameter.
 
 Tests of step 1: `size_calls.c`, `size_static.c`, `recursive/size_down.c`, `trap/size_index.c`, `trap/size_negative.c`, `reject/size_*.c` in `tests/Run/safe`;
 functions without counts in `gen_safe_moves.py`.
 
-### Step 2, the design: the first `k` elements are assigned
+### Step 2: automatic objects that are set to zero
+
+    int perm[N];  int sign = lu_factor(lu, perm);        Report r;  if (!run(&sim, &r)) return 1;  ... r.end ...
+
+An automatic object that the check cannot show to be assigned before it is read is set to zero where its declaration is reached, as
+gcc does with `-ftrivial-auto-var-init=zero`, instead of rejecting the program. The rule covers all that the
+alternative below follows with relations, and the two forms that it leaves for later (*assigned if not null*, *assigned if the result is not 0*).
+
+**What C17 says.** An object without an initializer has an indeterminate value (6.2.4p6, 6.7.9p10): an *unspecified value* or a trap representation (3.19.2).
+To read a trap representation is undefined (6.2.6.1p5), and so is to read an object that could have been declared `register`, whose address is never taken (6.3.2.1p2).
+What is left is an unspecified value, and which one it is the implementation chooses each time (3.19.3): it may be 0.
+Annex J.2 lists each use of an indeterminate value as undefined, without this distinction; it is informative, and under that reading zero is allowed too, as anything is. **So setting to zero never leaves C.** The two readings
+differ in what it hides: by the first, a program without an error may be compiled; by the second, a program with one.
+
+| object, or a part of one | reading it unassigned | zero | done |
+|---|---|---|---|
+| integer type but `_Bool`, address taken (`&x`, an array that is subscripted) | unspecified value: no trap representations here (6.2.6.2) | one of the values allowed | yes |
+| `float`, `double`, `long double`, the same | unspecified value: each encoding is a value or a NaN | the value 0.0, allowed | yes |
+| `_Bool`, the same | undefined if the byte is neither 0 nor 1, which nobody knows before | *defines* what may be undefined | yes, a hardening |
+| pointer to an object, the same | may be a trap representation; also a pointer to no object is indeterminate (6.2.4p2) | *defines* it: a null pointer, and a later `*p` is caught by the check for null (stage 17) | yes, a hardening; proved, but no program reaches it before stage 38, since the profile has no pointers to pointers |
+| structure with padding | the structure is never a trap representation (6.2.6.1p6), its members as above | each member is assigned 0; the padding stays unspecified, and nothing in the profile reads it | yes |
+| union (stage 16) | as the member that is read | 0 in every member, since they have one size | yes |
+| scalar whose address is not taken | undefined (6.3.2.1p2) | | no: rejected as before |
+| structure whose address is not taken, `struct s t; t.x = 1; return t;` | undefined, if one takes the assignment to `t.x` as none to `t` | | no: rejected as before |
+| object whose declaration a `goto` or `switch` jumps over | indeterminate all the same (6.2.4p6) | not reached | no: rejected as before |
+
+An array that is subscripted could not be `register`: the conversion to a pointer computes its address (footnote to 6.7.1p6).
+A compound assignment, a copy or an argument reads as well, with nothing else to say.
+
+So there are two cases of hardening, `_Bool` and pointers: there zero does not choose between values that C allows but defines what C may leave undefined, as the checks do.
+
+**What the user is told.** By Annex J.2 such a read is a mistake of the program; by the text of the standard it gives an unspecified value. Either way
+the read is no longer found by a rejection. So `--safe`, `--bounded` and `--run --safe` name each such object on the error output, with status 0 all the same, and `--profile` does among its lines:
+
+    safecc: lu.c: note: main: perm may be read before it is assigned; it is set to zero where it is declared (C17 6.7.9p10, J.2)
+
+The core program has the names of the objects and not their lines, so the function is given. There is no option for the strict answer: whoever wants it takes the note as an error.
+
+**Which objects.** If the program is not in the profile and is with all objects of the table set to zero, bisection looks for a small set of them that suffices, with some `k log n` checks for `k` of `n` objects (`Front.Sizes.program`).
+An object that the check can follow is left alone. **At most 1024 scalars for one object** (`Front.Zero.most`), each stored by itself: a larger one is
+rejected as before, with a note that says so. A loop would need a counter, which is an object that the program without checks does not have, and then the memories of the simulation differ in more than bytes; or a statement of its own in the core language, which every pass of the
+compiler would have to carry. The limit needs nothing in the proof. An array of 1024 `char` takes 32 kB of code and 0.15 s to compile, and in a loop of 1000 iterations its million stores take less than 0.1 s under QEMU.
+
+**The programs**, compiled with `--safe` and `--bounded` for both targets, by this compiler and by the one before from copies of the sources with the zeros written in, and compared with gcc:
+
+| program | set to zero (scalars) | result, as gcc |
+|---|---|---|
+| `lu` | `x`, `perm` (5 each), `lu` (25) in `main`, `col` (5) in `check_inverse` | 41 |
+| `2/17_fft_spectrum` | `peaks` (16) in `main` | 102 |
+| `2/23_calendar_dates` | `when` (40) in `main` | 210 |
+| `2/36_kalman_tracker` | the matrices `si` (4) in `tracker_update` and `inv` (4) in `main`, of 28 objects that could be | 60 |
+| `2/38_elevator_sim` | the structure `r` (5) in `main` | 94 |
+
+So **10 of the 80 programs are in the profile on RV64 and 9 on RV32**, after 5 and 4. `raster` gets as far as with the relations (its next reason is `bool *open = ...`), `2/32_bignum_rsa` to a string without a count
+(`from_hex`), and `hull` stays outside, as its next reason is not an unassigned object but the count of `twice_area`. The others keep their first reason. The five are "checked", not "sure": for the checks they had, not for the zeros.
+
+**The bound on memory** is the same: no object is added. **The time** is one store for each scalar, each time the declaration is reached, and the code is as long. The largest
+object in the table has 40 scalars.
+
+**The proof.** The check needs nothing new: an assignment of a constant to each scalar, as `= {0}` gives. Setting to zero is a pass on the core program *before* the
+checks, and its proof is a theorem of its own, so the simulation of stage 32 keeps its equal memories:
+
+1. `q`, the program from the source, returns `v`; then `q0`, the same with zeros put in, returns `v` with the same events. *New.*
+2. `q0` returns `v`; then the program with checks does, or stops. *Stage 32, as it is*, with `q0` for `q`.
+
+`relProgram p q` then says: `p` is `q` with checks put in, or `q0` with checks, for the `q0` that sets to zero what `p` does. **`driver_compileSafe_src` and `driver_compileBounded_src` keep their
+statements, word for word**; the definition of `relProgram` under them accepts more.
+
+For step 1 the memories are related: the same allocations at the same addresses, live, exposed and read-only alike, and *each byte of `q` is unassigned with 0 in `q0`, or both are equal*. For the values: equal, or in `q` a
+character that carries an unassigned byte and in `q0` the number 0, or two structures related byte by byte. **Is the result of the surface semantics the same wherever it has one? Yes.** Reading an unassigned byte is undefined there at every type but the character types. Those give a
+value that can only be copied; to compute with it, to compare or convert it to another type, or to branch on it is undefined. So in a run that has a result, no number, no address and no event comes from such a byte, and `main` returns an `int`.
+Of a program that does read an unassigned `int`, the theorem says nothing, since the surface semantics is stricter than C there and gives it no result. That zero is right for it is the argument above, not a theorem. It still has the theorems that start at the core program: it never fails.
+
+`Front.Guard.ZeroRel` has the relation and the primitive actions, `Front.Guard.ZeroSim` the zeros, the evaluation functions and `callFun_zero`, and `Front.Zero` the pass. They
+are 2115 lines; the estimate was 850 to 1250 with tests. The primitive actions took twice as long as thought, since each of the 40 has its own lemma. The pass looks at the place of each scalar itself
+(that it lies in the object and is aligned), so the proof needs nothing of the layout of types: after the declaration was reached the object is live, writable, large enough and aligned, and so the zeros can be stored.
+
+**The time of the check.** Two things made it slow for some programs, before this stage too, and with several checks for one program they would have hurt more. A `for` loop with a counter was always followed iteration by iteration first; now
+only if its body names another object that is not assigned, or a pointer moves (`Scope.follows`), and otherwise after the general rule has failed. And a parameter that points to a type with many scalars was tried as an out-parameter
+in every program; now only if the program declares such an object without an initializer (`outCands`). The time of one check on RV64:
+
+| program | before | after |
+|---|---|---|
+| `2/38_elevator_sim` | 27.7 s | 0.2 s |
+| `2/36_kalman_tracker`, with its zeros | 16.8 s | 0.1 s |
+| `fft` | 1.3 s | 0.3 s |
+| `2/17_fft_spectrum` | 0.9 s | 0.1 s |
+
+Tests: `zero/*.c`, `zero/recursive/calls.c`, `reject/zero_*.c` in `tests/Run/safe`, `safecc_tests/Guard.lean`; random programs of `gen_safe_zero.py` leave some elements unassigned and read them. Nine programs moved from `reject/` to `zero/`: they were outside only for
+an object that may be unassigned.
+
+### An alternative not taken: the first `k` elements are assigned
+
+This design was not built: 3500 to 5000 lines for four programs. Setting to zero brings three of them, and two others, for about 1000.
 
     while (...) if (...) out[n++] = v;  return n;        n = f(a);  for (i = 0; i < n; i++) ... a[i] ...
 

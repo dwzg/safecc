@@ -2043,8 +2043,7 @@ theorem derefEV_eq {p : EV} {q : Quals} {t : CType} (hp : p.t = .pointer q t)
   have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
   unfold derefEV
   simp only [hp, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg]
-  split <;> rfl
+    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and]
 
 theorem pdKind_eq : ptrdiffKind dm = pdKind dm := rfl
 
@@ -2540,7 +2539,7 @@ theorem selectMember_mem {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : Str
 theorem selectMarked_mem {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeKind} {tag f : String}
     {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : MemAgrees σ s) (hv : v.t = .composite k tag) (hm : σ.member? k tag f = some (o, t, c))
-    (h : (selectMember v f >>= fun m => pure (markSrc e v.e m)) s = .ok x) : selectMember v f s = .ok x := by
+    (h : (selectMember v f >>= fun m => markSrc e v.e m) s = .ok x) : selectMember v f s = .ok x := by
   obtain ⟨⟨m, s1⟩, h1, h⟩ := bind_ok.1 h
   obtain ⟨ce, -, hx⟩ := selectMember_mem ha hv hm h1
   rw [h1, hx]
@@ -2562,7 +2561,7 @@ theorem selectMarked_agree {e : Ast.Expr} {s : Elab.St} {v : EV} {k : CompositeK
     {o : Nat} {t : CType} {c : Qual} {x : EV × Elab.St}
     (ha : PAgrees dm σ s ctx env) (hv : v.t = .composite k tag)
     (hm : σ.member? k tag f = some (o, t, c))
-    (h : (selectMember v f >>= fun m => pure (markSrc e v.e m)) s = .ok x) :
+    (h : (selectMember v f >>= fun m => markSrc e v.e m) s = .ok x) :
     ∃ ce, MChain ctx.tenv v.e ce o ∧
       x = (({ e := ce, t := t, lv := true, const := v.const || c.const,
               volatile := v.volatile || c.volatile, temp := v.temp } : EV), s) := by
@@ -2713,13 +2712,12 @@ theorem elab_ptr (hs : PSane dm) (hc : ctx.dm = dm) :
         have hnv : (t == .void) = false := by cases t <;> first | rfl | simp [objTy] at hot
         unfold derefEV at he
         simp only [t1, hnf, hnv, Bool.false_eq_true, ite_false, bind, StateT.bind, get, getThe,
-          MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
+          MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and] at he
         cases he
         have hl : LEv dm ctx env (.deref v1.e) (fun m => ev dm σ m (.unary "*" e)) :=
           (LEv.deref ev1.numP).mono fun m _ w hw' => by
             simpa only [ev, String.reduceEq, ite_false, ite_true, pvalN_def, bind_pure] using hw'
-        refine ⟨k1, rfl, rfl, rfl, rfl, rfl, hqv, ?_⟩
-        split <;> exact hl
+        exact ⟨k1, rfl, rfl, rfl, rfl, rfl, hqv, hl⟩
       · cases ht
     · -- `!e`
       simp only [show ("!" : String) ≠ "&" by decide, show ("!" : String) ≠ "*" by decide,

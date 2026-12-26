@@ -150,6 +150,7 @@ import safecc.Front.AstEq
 import safecc.Front.AstTree
 import safecc.Front.Rewrite
 import safecc.Front.Parse
+import safecc.Front.ScopeUnique
 import safecc.Front.Split
 import safecc.Front.Strings
 import safecc.Front.NameLits
@@ -290,15 +291,20 @@ import safecc.Safe.Move
 import safecc.Safe.Still
 import safecc.Safe.Entry
 import safecc.Safe.Call
+import safecc.Safe.SoundLv
+import safecc.Safe.Static
 import safecc.Safe.Sound
 import safecc.Safe.Trap
 import safecc.Safe.Thm
 import safecc.Safe.EndToEnd
 import safecc.Front.Moves
+import safecc.Front.Zero
 import safecc.Front.Sizes
 import safecc.Front.Guard.Rel
 import safecc.Front.Guard.Value
 import safecc.Front.Guard.Sim
+import safecc.Front.Guard.ZeroRel
+import safecc.Front.Guard.ZeroSim
 import safecc.Front.Guard.Program
 import safecc.Front.Guard.Checked
 /-!

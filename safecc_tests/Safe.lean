@@ -19,10 +19,10 @@ namespace SafeTests
 open safecc safecc.Front safecc.C
 
 /-- The core program of a source text, elaborated for the profile if
-`guard`. -/
+`guard`, without setting objects to 0. -/
 def core (src : String) (t : Target := Target.rv64) (guard : Bool := true) :
     Except String Program :=
-  if guard then Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")])
+  if guard then (Id.run (Sizes.elabFiles t (fun _ => (none : Option String)) [("main.c", src ++ "\n")] (zero := false))).map (·.1)
   else Id.run (elabFile t (fun _ => (none : Option String)) "main.c" (src ++ "\n"))
 
 /-- `in` if the program is in the profile, else the reason. Without
@@ -164,7 +164,7 @@ def outBody (b frag : String) (pre : String := "") : Bool := out (ElabTests.main
 -- an integer object that hides an array (C17 6.2.1p4)
 #guard prof "int a[2]; int main(void) { int a = 1; return a; }" = "in"
 #guard prof "int a[2]; int main(void) { int a = 1; { extern int a[2]; a[0] = 5; } return a; }" = "in"
-#guard out "int *q[2]; int main(void) { return 0; }" "is not in the profile"
+#guard prof "int *q[2]; int main(void) { return 0; }" = "in"
 
 /-- The check of the program of `src` after its arrays of static storage
 duration were given `n` elements: the indices are still checked for the
@@ -213,7 +213,7 @@ def frozen (src : String) : String :=
 #guard ((shrunk "int a[4]; int main(void) { return a[3]; }" 3).splitOn "may be outside the array").length > 1
 #guard ((shrunk "int a[4]; int main(void) { a[3] = 1; return 0; }" 3).splitOn "may be outside the array").length > 1
 #guard ((shrunk "int a[4]; int main(void) { a[3]++; return 0; }" 3).splitOn "may be outside the array").length > 1
-#guard out "int *p; int **q = &p; int main(void) { return 0; }" "object q of type"
+#guard prof "int *p; int **q = &p; int main(void) { return 0; }" = "in"
 #guard out "int g; int main(void) { int x; g = x; return 0; }" "x may be read before"
 #guard prof "long long g = 5; int main(void) { return (int)g; }" Target.rv32 = "in"
 -- arrays of automatic storage duration (C17 6.2.4p6): an element is read
@@ -362,7 +362,8 @@ def frozen (src : String) : String :=
 #guard prof "int main(void) { int x = 1; int *p = &x; return *p; }" = "in"
 #guard out "static int f(const int *q) { const int *p; return *p; } int main(void) { int x = 1; return f(&x); }" "p is not a pointer to an object of the profile"
 #guard out "static int f(int c, const int *q) { const int *p; if (c) p = q; return *p; } int main(void) { int x = 1; return f(1, &x); }" "p is not a pointer to an object of the profile"
--- an assignment to a pointer inside an expression is not in the profile
+-- an assignment to a pointer inside an expression is not in the profile, where the pointer may
+-- point to an object of a function
 #guard out "static int f(const int *q) { const int *p; if ((p = q) != 0) return *p; return 0; } int main(void) { int x = 1; return f(&x); }" "a pointer compared that is not in the profile"
 #guard out "static int f(const int *q) { const int *p; int r = (p = q, 1); return r + *p; } int main(void) { int x = 1; return f(&x); }" "assigned inside an expression"
 #guard out "static void f(const int *q) { int *p = (int *)q; *p = 4; } int main(void) { int x = 1; f(&x); return x; }" "takes const away"
@@ -397,12 +398,13 @@ def frozen (src : String) : String :=
 -- object of its caller (6.2.4p2), not the address of its own object, and
 -- not const taken away
 #guard out "static int *f(int *p) { return p; } int main(void) { int x = 1; return *f(&x); }" "the pointer p is returned"
-#guard out "static int g; static int *f(void) { int *p = &g; return p; } int main(void) { int *q = f(); return *q; }" "the pointer p is returned"
+#guard prof "static int g; static int *f(void) { int *p = &g; return p; } int main(void) { int *q = f(); return *q; }" = "in"
+#guard prof "static int g; static int *f(int *p) { return p; } int main(void) { int *q = f(&g); return *q; }" = "in"
 #guard out "static int *f(void) { int x = 1; return &x; } int main(void) { int *p = f(); return 0; }" "x is not an object of static storage duration"
 #guard out "struct s { int a; }; static int *f(struct s *p) { return &p->a; } int main(void) { struct s x = {1}; int *q = f(&x); return *q; }" "is not an object of static storage duration"
 #guard out "static const int k = 1; static const int *f(void) { return &k; } int main(void) { int *q = (int *)f(); return *q; }" "takes const away"
 #guard out "static const int k = 1; static int *f(void) { return (int *)&k; } int main(void) { return 0; }" "takes const away"
-#guard out "static int g; static int *f(void) { return &g; } int main(void) { long *q = (long *)f(); return 0; }" "points to another type"
+#guard out "static int g; static int *f(void) { return &g; } int main(void) { long *q = (long *)f(); return 0; }" "changes the type it points to"
 -- what a call returns is passed for a pointer parameter, or compared with
 -- a pointer the function holds (stage 27): null or to an object of static
 -- storage duration, which is live (6.2.4p2)
@@ -414,8 +416,8 @@ def frozen (src : String) : String :=
 -- another type, nor dereferenced at once
 #guard out "static int g; static int *f(void) { return &g; } static int h(int *__counted_by(n) p, int n) { return n ? p[0] : 0; } int main(void) { return h(f(), 1); }" "or for elements (__counted_by)"
 #guard out "static const int k = 1; static const int *f(void) { return &k; } static int h(int *p) { return *p; } int main(void) { return h((int *)f()); }" "takes const away"
-#guard out "static int g; static int *f(void) { return &g; } static int h(long *p) { return (int)*p; } int main(void) { return h((long *)f()); }" "another type"
-#guard out "static int g; static int *f(void) { return &g; } int main(void) { return *f(); }" "an lvalue that is not in the profile"
+#guard out "static int g; static int *f(void) { return &g; } static int h(long *p) { return (int)*p; } int main(void) { return h((long *)f()); }" "changes the type it points to"
+#guard out "static int g; static int *f(void) { return &g; } int main(void) { return *f(); }" "the pointer that a call returns is dereferenced"
 #guard out "static int g; static int f(void) { return 0; } static int h(int *p) { return p == f(); } int main(void) { return h(&g); }" "error"
 -- not in the profile yet: pointers to pointers
 -- pointers compared with each other for equality (C17 6.5.9p6), not by
@@ -526,11 +528,10 @@ def frozen (src : String) : String :=
 #guard out "struct p { int x, y; }; static void set(const struct p *q, struct p v) { *(struct p *)q = v; } int main(void) { struct p a = {1, 2}; set(&a, a); return a.y; }" "not in the profile"
 -- a structure of another type
 #guard out "struct p { int x, y; }; struct r { int x, y; }; static int f(struct p v) { return v.x; } int main(void) { struct r a = {1, 2}; return f(*(struct p *)&a); }" "not in the profile"
--- not in the profile yet: unions as values, members that are pointers,
--- pointers to structures that are not parameters
+-- not in the profile yet: unions as values, members that point to objects of the function
 #guard out "union u { int a; unsigned b; }; static union u f(union u v) { return v; } int main(void) { union u v; v.a = 1; return f(v).a; }" "is not in the profile"
-#guard out "struct s { int a; int *p; }; static int f(struct s v) { return v.a; } int main(void) { struct s v; v.a = 1; v.p = &v.a; return f(v); }" "is not in the profile"
-#guard outBody "struct s { int a; int *p; } v; v.a = 1; return v.a;" "object v of type struct s is not in the profile"
+#guard out "struct s { int a; int *p; }; static int f(struct s v) { return v.a; } int main(void) { struct s v; v.a = 1; v.p = &v.a; return f(v); }" "the address of a part of v is stored or returned"
+#guard body "struct s { int a; int *p; } v; v.a = 1; return v.a;" = "in"
 -- `*&v` is `v` (C17 6.5.3.2p3), also for a member of the value of a call
 #guard body "struct s { int a; int b[3]; } v = {1, {2, 3, 4}}; return (&v)->a;" = "in"
 #guard prof "struct in { int x, y; }; struct s { struct in in; int a[2]; }; static struct s f(int i) { struct s v = {{i, i + 1}, {i}}; return v; } int main(void) { return f(4).in.y + f(1).a[f(0).in.y]; }" = "in"
@@ -775,17 +776,17 @@ semantics gives such a program the meaning of the order it evaluates in. -/
 #guard prof "static int g; static int *gp = &g; static void set(int *p) { *p = 4; } int main(void) { set(gp); return g; }" = "in"
 #guard prof "static int g; static int *gp = &g; static void bump(void) { *gp += 1; } int main(void) { bump(); return g; }" = "in"
 #guard prof "static int g; static int *gp = &g; int main(void) { int *q = gp; *q = 2; return (gp == &g) + g; }" = "in"
--- not assigned, not the address of a const object through a pointer that
--- is not const, nor of an object of another type, nor a pointer to a
--- pointer, nor a const object of pointer type yet
-#guard out "static int g; static int *gp = &g; int main(void) { gp = 0; return 0; }" "gp is not an object of pointer type of the function"
-#guard out "static int g, h; static int *gp = &g; int main(void) { gp = &h; return *gp; }" "gp is not an object of pointer type of the function"
+-- assigned, const, returned (stage 38)
+#guard prof "static int g; static int *gp = &g; int main(void) { gp = 0; return 0; }" = "in"
+#guard prof "static int g, h; static int *gp = &g; int main(void) { gp = &h; return *gp; }" = "in"
+#guard prof "static int g; static int *const gp = &g; int main(void) { return *gp; }" = "in"
+#guard prof "static int g; static int *gp = &g; static int *f(void) { return gp; } int main(void) { int *p = f(); return *p; }" = "in"
+-- not the address of a const object through a pointer that
+-- is not const, nor of an object of another type
 #guard out "static const int k = 1; static int *gp = (int *)&k; int main(void) { return *gp; }" "is initialised with an address that is not"
 #guard out "static char *gs = \"abc\"; int main(void) { return *gs; }" "is initialised with an address that is not"
 #guard out "static int g; static long *gp = (long *)&g; int main(void) { return (int)*gp; }" "is initialised with an address that is not"
 #guard out "struct s { char c; int i; }; static struct s v; static char *gc = (char *)&v.i; int main(void) { return *gc; }" "is initialised with an address that is not"
-#guard out "static int g; static int *const gp = &g; int main(void) { return *gp; }" "object gp of type int * is not in the profile"
-#guard out "static int g; static int *gp = &g; static int *f(void) { return gp; } int main(void) { return *f(); }" "the pointer gp is returned"
 #guard out "static int g; static int *gp = &g; int main(void) { return gp[0]; }" "a subscript of the pointer gp"
 
 /-! ## Floating types (stage 31)
@@ -1023,5 +1024,64 @@ def sizes (p b m : String) (pre : String := "") : String :=
 #guard outBody "static int g[2]; int *p = g; { int a[2] = {1, 2}; p = a; p++; } return *p;" "a is not an object of static storage duration"
 -- const is not taken away (C17 6.5.16.1p1)
 #guard outBody "static const int g[2] = {1, 2}; int *p; const int *q = g; q++; p = (int *)q; *p = 1; return 0;" "takes const away"
+
+/-! ## Stored pointers (stage 38)
+
+Members, elements and objects of static storage duration of pointer type (C17 6.7.2.1p3, 6.2.4p3): null, or to
+an object of static storage duration. -/
+
+/-- A list node, a pool of them, and what holds pointers to them. -/
+def nodes : String := "struct node { int key; struct node *next, *to[2]; struct { int v[3]; } in; };
+static struct node pool[4], *head, *const first = &pool[0]; static const struct node *view;
+"
+
+/-- `prof` for a program with `nodes` and what it declares, and the body of `main`. -/
+def list (decls main : String) (t : Target := Target.rv64) : String :=
+  prof (nodes ++ decls ++ "\nint main(void) { " ++ main ++ " }") t
+
+/-- Whether such a program is outside the profile for a reason that contains `frag`. -/
+def outList (decls main frag : String) : Bool := out (nodes ++ decls ++ "\nint main(void) { " ++ main ++ " }") frag
+
+-- what may be stored, and where
+#guard list "" "head = &pool[1]; head->next = 0; pool[2].next = head; pool[2].to[1] = pool[2].next; return head->next == 0;" = "in"
+#guard list "" "int i = 2; head = &pool[i]; head->to[i - 1] = first; head = head->to[1]; return head == first;" Target.rv32 = "in"
+#guard list "" "struct node *n = pool; n->next = n->to[0] = &pool[1]; head = n; return head->next->key;" = "in"
+#guard list "" "view = head; view = &pool[1]; int c = 1; head = c ? &pool[0] : 0; return view == head;" = "in"
+#guard list "static int *spot = &pool[1].in.v[2];" "*spot = 3; spot = &pool[0].key; *spot += 1; spot = pool[1].in.v; return *spot;" = "in"
+#guard list "" "struct node *t[2] = {&pool[0]}; t[1] = t[0]; struct node n = {1, 0}; n.next = t[1]; pool[1] = n; return n.next->key;" = "in"
+-- what a stored pointer leads to: read, assigned, passed on
+#guard list "static void set(int *p) { *p = 1; } static int get(const struct node *p) { return p->key; }"
+  "head = &pool[0]; head->next = head; set(&head->next->key); set(&head->in.v[1]); int i = 1; head->in.v[i]++; return get(head->next) + head->next->in.v[i];" = "in"
+#guard list "" "head = first; *head = pool[1]; pool[1] = *head->next; return 0;" = "in"
+-- objects of the function and parameters that hold such pointers (`Safe.cellsIn`, `Safe.statsOf`)
+#guard list "static void push(struct node *n) { n->next = head; head = n; }" "push(&pool[0]); push(head); push(first); return 0;" = "in"
+#guard list "static struct node *pop(void) { struct node *n = head; if (n) head = n->next; return n; }" "struct node *p = pop(); return p != 0;" = "in"
+#guard list "static int len(const struct node *n) { int k = 0; for (; n; n = n->next) k++; return k; }" "return len(head) + len(view);" = "in"
+#guard list "static struct node *f(struct node *n, int k) { return k ? f(n->next, k - 1) : n; }" "head = f(first, 0); return 0;" = "in"
+#guard list "" "struct node *p; while ((p = head) != 0) head = p->next; return 0;" = "in"
+-- a function that keeps nothing takes other pointers too
+#guard list "static int key(const struct node *n) { return n->next ? n->next->key : n->key; }" "struct node n = {1, 0}; return key(&n) + key(head);" = "in"
+-- not the address of an object of a function (6.2.4p2)
+#guard outList "" "struct node n = {1}; head = &n; return 0;" "is not an object of static storage duration"
+#guard outList "static void push(struct node *n) { head = n; }" "struct node n = {1}; push(&pool[0]); push(&n); return 0;" "the pointer n may point to an object of a function"
+#guard outList "static struct node *id(struct node *n) { return n; }" "struct node n = {1}; id(&n); return 0;" "the pointer n is returned"
+#guard outList "" "int x = 1; struct { int *p; } s = {&x}; return *s.p;" "the address of x is stored or returned"
+-- not const taken away (6.7.3p6), not another type
+#guard outList "" "view = first; head = (struct node *)view; return 0;" "takes const away"
+#guard outList "static int t[2]; static long *q;" "q = (long *)t; return 0;" "takes const away or changes the type"
+#guard outList "static const int k = 1; static const int *q = &k; static int *r = (int *)&k;" "return *q;" "r is initialised with an address"
+-- read before it is assigned (6.3.2.1p2)
+#guard outList "" "struct { int n; struct node *p; } s; s.n = 1; return s.p != 0;" "a pointer in s may be read before it is assigned"
+#guard outList "" "struct node *t[2]; t[0] = 0; return t[1] == 0;" "a pointer in t may be read before it is assigned"
+-- `first` is const (6.5.16p2); the elaborator rejects the assignment
+#guard outList "" "first = 0; return 0;" "error"
+-- a pointer to a pointer is stored as another
+#guard list "static struct node **link = &head;" "*link = first; link = &(*link)->next; *link = 0; return head->next == 0;" = "in"
+-- `<` (6.5.8p5), and subscripts of a stored pointer
+#guard outList "" "return head < first;" "a relational comparison of pointers"
+#guard outList "static int t[4], *q = t;" "return q[1];" "q"
+-- initialisers (6.7.9p11, 6.6p9)
+#guard prof "struct s { const char *name; int *p; }; static int a[2]; static struct s t[2] = {{\"x\", &a[1]}, {0}}; int main(void) { return *t[0].name + (t[1].p == 0); }" = "in"
+#guard prof "static int a, b; static int *const t[2] = {&a, &b}; int main(void) { *t[1] = 2; return b; }" Target.rv32 = "in"
 
 end SafeTests

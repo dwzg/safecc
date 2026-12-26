@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.C.Interp
+import safecc.Front.Zero
+import safecc.Safe.Check
 
 /-!
 # A program with checks compared with the program without them
@@ -122,11 +124,10 @@ theorem sameT_eq (a b : Expr) (h : sameT a b = true) : a = b ∧ pureT a = true 
 def checkedIx (k : IntKind) (i c : Expr) : Expr :=
   .binop .sub k (.binop .add k (.binop .shl k i (.intConst .int 0)) c) c
 
-/-- The pointer `y` checked not to be null (`Elab.nullGuard`):
-`1 / (y != 0), y`, undefined for a null pointer (§6.5.5p5). -/
-def checkedPtr (q : Quals) (t t' : CType) (y : Ident) : Expr :=
-  .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer q t) (.var y)) (.nullPtr t')))
-    (.load (.pointer q t) (.var y))
+/-- The pointer `p` checked not to be null (`Elab.nullGuard`):
+`1 / (p != 0), p`, undefined for a null pointer (§6.5.5p5). -/
+def checkedPtr (t : CType) (p : Expr) : Expr :=
+  .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne p (.nullPtr t))) p
 
 /-- An object that a name designates, or a member or an element with a constant index
 of one. -/
@@ -255,8 +256,7 @@ inductive Rel : Mode → Expr → Expr → Prop where
   | tr_rv {a b : Expr} : Rel .rv a b → Rel .tr a b
   | dp_rv {a b : Expr} {j : Nat} : Rel .rv a b → Rel (.dp j) a b
   -- checks
-  | checkPtr {q : Quals} {t t' : CType} {y : Ident} :
-      Rel (.dp 0) (checkedPtr q t t' y) (.load (.pointer q t) (.var y))
+  | checkPtr {t : CType} {a b : Expr} : Safe.still a = true → Rel .rv a b → Rel (.dp 0) (checkedPtr t a) b
   | checkIx {k : IntKind} {a b c : Expr} : loose = true → dm.isSigned k = true → pureT c = true →
       Rel (.cv k) a b → Rel .ix (checkedIx k a c) b
   | checkRv {k : IntKind} {a b c : Expr} : loose = true → dm.isSigned k = true → pureT c = true →
@@ -406,14 +406,12 @@ def Modes.checked (a e : Expr) (r : Modes) : Modes :=
     { Modes.val e same with dp := if same then some 0 else if sureOk dm T Γ true c e then r.dp else none }
   | none => {}
 
-/-- Whether `a, c` is the object `y` of type `t` checked not to be null
-(`checkedPtr`). -/
-def ptrOk (a c : Expr) (t : CType) (y : Expr) : Bool :=
-  match a, c, t, y with
-  | .binop .div .int (.intConst .int 1) (.ptrCmp .ne (.load (.pointer q1 t1) (.var y1)) (.nullPtr _)),
-      .load (.pointer q2 t2) (.var y2), .pointer q t, .var y =>
-    decide (q1 = q ∧ t1 = t ∧ y1 = y ∧ q2 = q ∧ t2 = t ∧ y2 = y)
-  | _, _, _, _ => false
+/-- Whether `a, c` is the pointer `c` checked not to be null
+(`checkedPtr`), whose evaluation changes nothing (`Safe.still`). -/
+def ptrOk (a c : Expr) : Bool :=
+  match a with
+  | .binop .div .int (.intConst .int 1) (.ptrCmp .ne c' (.nullPtr _)) => Safe.sameE c' c && Safe.still c
+  | _ => false
 
 /-- `Modes.dp` for a pointer as `Mode.dp` describes it moved on by the
 constants `c` and `d`: one constant that is not negative. -/
@@ -527,10 +525,10 @@ def relE : Expr → Expr → Modes
     | .comma b d =>
       let r := relE c d
       if (relE a b).rv || (relE a b).pl && usesPl d then { Modes.val e r.rv with ix := r.ix, tr := r.tr } else {}
-    | .load t y =>
-      let r := Modes.checked loose dm T Γ a (.load t y) (relE c (.load t y))
-      { r with dp := if ptrOk a c t y then some 0 else r.dp }
-    | e => .checked loose dm T Γ a e (relE c e)
+    | e =>
+      let r0 := relE c e
+      let r := Modes.checked loose dm T Γ a e r0
+      { r with dp := if ptrOk a c && r0.rv then some 0 else r.dp }
   | .assign t a c, e =>
     match e with
     | .assign t' b d =>
@@ -725,13 +723,13 @@ theorem Sound.checked {a c e : Expr} {r : Modes} (h : Sound loose dm T Γ c e r)
       · cases e
   · exact .nil _ _
 
-theorem ptrOk_rel {a c : Expr} {t : CType} {y : Expr} (h : ptrOk a c t y = true) :
-    Rel loose dm T Γ (.dp 0) (.comma a c) (.load t y) := by
+theorem ptrOk_rel {a c e : Expr} (h : ptrOk a c = true) (hr : Rel loose dm T Γ .rv c e) :
+    Rel loose dm T Γ (.dp 0) (.comma a c) e := by
   unfold ptrOk at h
   split at h
-  · simp only [decide_eq_true_eq] at h
-    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
-    exact .checkPtr
+  · simp only [Bool.and_eq_true] at h
+    obtain rfl := Safe.sameE_eq _ _ h.1
+    exact .checkPtr h.2 hr
   · cases h
 
 theorem Sound.castInt {a e : Expr} {s : CType} {k : IntKind} {m : Modes} {same num : Bool}
@@ -1096,14 +1094,16 @@ theorem relE_sound (a b : Expr) : Sound loose dm T Γ a b (relE loose dm T Γ a 
         exact ⟨h.lv, h.dl, h.rv, h.dp, fun e => key (.inr (.inl rfl)) (h2.ix e), h.cv,
           fun e => key (.inr (.inr rfl)) (h2.tr e), h.ck, h.pl⟩
       · exact .nil _ _
-    · rename_i t y
-      have h := Sound.checked (a := a) (relE_sound c (.load t y))
-      refine ⟨h.lv, h.dl, h.rv, fun j e => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
-      dsimp only at e
-      split at e
-      · rename_i h; cases e; exact ptrOk_rel h
-      · exact h.dp j e
-    · exact Sound.checked (relE_sound c _)
+    · have h0 := relE_sound c e
+      have h := Sound.checked (a := a) h0
+      refine ⟨h.lv, h.dl, h.rv, fun j e1 => ?_, h.ix, h.cv, h.tr, h.ck, h.pl⟩
+      dsimp only at e1
+      split at e1
+      · rename_i h
+        cases e1
+        rw [Bool.and_eq_true] at h
+        exact ptrOk_rel h.1 (h0.rv h.2)
+      · exact h.dp j e1
   | .call t f as, e =>
     unfold relE
     split
@@ -1359,16 +1359,37 @@ start-up computes them. -/
 def layouts (dm : DataModel) (p : Program) : Option TypeEnv :=
   p.composites.foldlM (init := []) (TypeEnv.define dm)
 
-/-- **Whether the program `p` is the program `q` with checks put in**
+/-- Whether the program `p` is the program `q` with checks put in
 (§5.1.2.3): the same types, objects of static storage duration and
 functions, with related bodies. With `loose = false`, only with checks that cannot fire in a
 run of `q` that has a meaning. -/
-def relProgram (loose : Bool) (dm : DataModel) (p q : Program) : Bool :=
+def relChecks (loose : Bool) (dm : DataModel) (p q : Program) : Bool :=
   decide (p.composites = q.composites ∧ p.main = q.main ∧ p.funs.length = q.funs.length) &&
     sameList sameGlobal p.globals q.globals &&
     match layouts dm q with
     | some T => (T.all fun c => decide (0 < c.size)) &&
       (p.funs.zip q.funs).all fun x => relF loose dm T q.main (globalScope q) x.1 x.2
+    | none => false
+
+/-- The objects that are set to 0 in the first statement and not in the second (`Zero.put`). -/
+def zeroed : Stmt → Stmt → List Ident
+  | .seq (.uninit x _) _, .uninit _ _ => [x]
+  | .seq a b, .seq a' b' | .ite _ a b, .ite _ a' b' => zeroed a a' ++ zeroed b b'
+  | .while _ b, .while _ b' | .doWhile b _, .doWhile b' _ | .for _ _ b, .for _ _ b' | .block _ b, .block _ b'
+  | .labeled _ b, .labeled _ b' | .switch _ _ b, .switch _ _ b' => zeroed b b'
+  | _, _ => []
+
+/-- The objects that are set to 0 in the program `p` and not in `q`, with their functions. -/
+def zeroedIn (p q : Program) : List (Ident × Ident) :=
+  (p.funs.zip q.funs).flatMap fun r => (zeroed r.1.body r.2.body).map fun x => (r.2.name, x)
+
+/-- **Whether the program `p` is the program `q` with checks put in** (`relChecks`, §5.1.2.3), and with some
+automatic objects set to 0 where their declarations are reached: what they hold there is unspecified or
+indeterminate (§6.2.4p6, §3.19.2), and the semantics gives a program that uses it no result (`Zero.put`). -/
+def relProgram (loose : Bool) (dm : DataModel) (p q : Program) : Bool :=
+  relChecks loose dm p q ||
+    match layouts dm q with
+    | some T => relChecks loose dm p (Zero.putProg dm T (zeroedIn p q) q)
     | none => false
 
 end safecc.Front.Guard

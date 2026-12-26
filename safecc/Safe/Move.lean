@@ -22,8 +22,9 @@ open safecc.C.Interp
 
 section
 
-variable {ctx : Ctx Stmt} {funs : List FunDef} {Θ : Typing} {N : Nat}
+variable [PtrInv] {ctx : Ctx Stmt} {funs : List FunDef} {Θ : Typing} {N : Nat}
 
+omit [PtrInv] in
 theorem evalLv_var {env : Env} {x : Ident} {p : Pointer}
     (h : (env ++ ctx.globals).lookup x = some p) (fuel : Nat) (m : Mem) :
     OkM (evalLv ctx env fuel (.var x) m) (fun q m' => q = p ∧ m' = m) := by
@@ -31,6 +32,7 @@ theorem evalLv_var {env : Env} {x : Ident} {p : Pointer}
   | zero => exact OkM.fuel
   | succ n => exact OkM.act (OkA.of_eq (lookupVar_ok h m) ⟨rfl, rfl⟩)
 
+omit [PtrInv] in
 theorem evalRv_funcAddr {env : Env} {g : Ident} {p : Pointer} (h : ctx.funPtrs.lookup g = some p)
     (fuel : Nat) (m : Mem) :
     OkM (evalRv ctx env fuel (.funcAddr g) m) (fun v m' => v = .ptr p ∧ m' = m) := by
@@ -41,6 +43,7 @@ theorem evalRv_funcAddr {env : Env} {g : Ident} {p : Pointer} (h : ctx.funPtrs.l
 
 /-! ## Null pointers -/
 
+omit [PtrInv] in
 /-- `1` is a value of `int` (§5.2.4.2.1: `INT_MAX` is at least 32767). -/
 theorem int_one (hpos : ∀ k, 0 < ctx.dm.sizeOf k) : ctx.dm.inRange .int 1 := by
   have h := hpos .int
@@ -67,6 +70,7 @@ theorem PointeeN.ptrEq' {m : Mem} {U : CType} {c : Bool} {qv : Pointer}
   · rfl
   · simp [Mem.ptrEq, ha, hlive, bind, Except.bind, pure, Except.pure, Pointer.null]
 
+omit [PtrInv] in
 /-- The value of an object of pointer type (§6.3.2.1p2). -/
 theorem evalRv_ptrVar (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {x : Ident} {p qv : Pointer}
     {id : AllocId} {m : Mem} (hl : (env ++ ctx.globals).lookup x = some p)
@@ -139,8 +143,10 @@ theorem PointeeN.aligned {m : Mem} {U : CType} {c : Bool} {q : Pointer} {s al : 
   · exact Nat.zero_mod _
   · exact h.aligned hU
 
+omit [PtrInv] in
 theorem asPtr_ptr (q : Pointer) (m : Mem) : asPtr (.ptr q) m = .ok (q, m) := rfl
 
+omit [PtrInv] in
 /-- A null pointer (§6.3.2.3p3). -/
 theorem evalRv_nullPtr {env : Env} (t : CType) (fuel : Nat) (m : Mem) :
     OkM (evalRv ctx env fuel (.nullPtr t) m) (fun v m' => v = .ptr Pointer.null ∧ m' = m) := by
@@ -153,6 +159,7 @@ live: an operand of `==` whose value is not indeterminate (§6.2.4p2). -/
 def LiveP (m : Mem) (q : Pointer) : Prop :=
   ∀ id, q.prov = .alloc id → ∃ a, m.allocs[id]? = some a ∧ a.live = true
 
+omit [PtrInv] in
 theorem LiveP.null (m : Mem) : LiveP m Pointer.null := fun _ h => by cases h
 
 theorem PointeeO.live {m : Mem} {U : CType} {B : Nat → Bool} {qv : Pointer}
@@ -170,6 +177,7 @@ theorem PointeeN.live {m : Mem} {U : CType} {c : Bool} {qv : Pointer}
     cases hid
     exact ⟨a, ha, hlive⟩
 
+omit [PtrInv] in
 /-- Two such pointers are compared by their addresses (§6.5.9p6). -/
 theorem ptrEq_live {m : Mem} {p q : Pointer} (hp : LiveP m p) (hq : LiveP m q) :
     m.ptrEq p q = .ok (p.addr == q.addr) := by
@@ -216,6 +224,7 @@ theorem evalRv_ptrOpd (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {�
   · exact (evalRv_nullPtr _ fuel m).mono fun v m' h =>
       ⟨_, .void, false, h.1, .inl rfl, h.2⟩
 
+omit [PtrInv] in
 /-- Two pointers that are null or live compared for equality
 (§6.5.9p6): an `int`, 1 or 0 (§6.5.9p3). -/
 theorem ptrCmp_live {op : DataModel.CmpOp} (hop : op = .eq ∨ op = .ne) {p q : Pointer} {m : Mem}
@@ -284,6 +293,7 @@ theorem evalRv_ptrSrc (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {�
   · cases h
 termination_by e
 
+omit [PtrInv] in
 /-- A pointer an object holds compared with a null pointer by `!=`
 (§6.5.9p3, p6). -/
 theorem evalRv_ptrNe (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {x : Ident}
@@ -308,6 +318,7 @@ theorem evalRv_ptrNe (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {x : Ident}
     simp [ptrCmpVal, asPtr, he, liftUB, bind, StateT.bind, Except.bind, get,
       getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
+omit [PtrInv] in
 /-- `1 / b` for the truth value `b` (§6.5.5p5): undefined where `b` is 0,
 which the profile permits (the checked semantics ends the program there). -/
 theorem binopVal_guard (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (b : Bool) (m : Mem) :
@@ -327,6 +338,7 @@ theorem binopVal_guard (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (b : Bool) (m : Mem) 
     rw [h]
     exact ⟨by trivial, rfl⟩
 
+omit [PtrInv] in
 /-- The pointer an object holds, checked not to be null (`nullGuard`):
 where it has a value, the pointer is not null (§6.3.2.3p3). -/
 theorem evalRv_nullGuard (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPointer)
@@ -371,15 +383,18 @@ def Near (m : Mem) (q q' : Pointer) : Prop :=
     q'.prov = .alloc id ∧ a.base ≤ q.addr ∧ q.addr ≤ a.base + a.size ∧ a.base ≤ q'.addr ∧
     q'.addr ≤ a.base + a.size
 
+omit [PtrInv] in
 theorem Near.symm {m : Mem} {q q' : Pointer} (h : Near m q q') : Near m q' q := by
   obtain ⟨id, a, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   exact ⟨id, a, h1, h2, h3, h5, h4, h8, h9, h6, h7⟩
 
+omit [PtrInv] in
 theorem Near.objectOf {m : Mem} {q q' : Pointer} (h : Near m q q') :
     ∃ id a, m.objectOf q = .ok (id, a) ∧ m.objectOf q' = .ok (id, a) := by
   obtain ⟨id, a, h1, h2, h3, h4, h5, -⟩ := h
   exact ⟨id, a, by simp [Mem.objectOf, h4, h1, h2, h3], by simp [Mem.objectOf, h5, h1, h2, h3]⟩
 
+omit [PtrInv] in
 theorem Near.live {m : Mem} {q q' : Pointer} (h : Near m q q') : LiveP m q := by
   obtain ⟨id, a, h1, h2, h3, h4, -⟩ := h
   intro id' e
@@ -387,6 +402,7 @@ theorem Near.live {m : Mem} {q q' : Pointer} (h : Near m q q') : LiveP m q := by
   cases e
   exact ⟨a, h1, h2⟩
 
+omit [PtrInv] in
 /-- A pointer moved on within the object it points into (§6.5.6p8). -/
 theorem Near.ptrAddVal {m : Mem} {q q' : Pointer} (h : Near m q q') {U : CType} {s al : Nat}
     (hU : sizeAlign ctx.dm ctx.tenv U = some (s, al)) {c : Int}
@@ -406,6 +422,7 @@ theorem Near.ptrAddVal {m : Mem} {q q' : Pointer} (h : Near m q q') {U : CType} 
   simp [Interp.ptrAddVal, asInt, sizeAlignOf, hU, hp, liftUB, bind, StateT.bind, Except.bind, get,
     getThe, MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure]
 
+omit [PtrInv] in
 /-- Two pointers into one object are compared by their addresses (§6.5.8p5). -/
 theorem Near.ptrCmpVal {m : Mem} {q q' : Pointer} (h : Near m q q') (op : DataModel.CmpOp) :
     ptrCmpVal op q (.ptr q') m =
@@ -441,6 +458,7 @@ theorem Vars.obj_at {m : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.ten
     cases r with
     | free => exact hne this.2
     | held r => rw [this.2.1, okType_heldTy] at hok; cases hok
+    | far U ro => rw [this.2.1, okType_heldTy] at hok; cases hok
     | lock => rw [this.2, okType_heldTy] at hok; cases hok
   | none =>
     have hs := hh.slot ha
@@ -481,6 +499,7 @@ theorem Pointee.room {m : Mem} {U : CType} {c c' : Bool} {pr : Provenance} {x y 
   cases hU1
   refine ⟨id0, a, ha, hl, hk, rfl, rfl, ?_, ?_, ?_, ?_⟩ <;> simp only <;> omega
 
+omit [PtrInv] in
 /-- An integer type has no array in it. -/
 theorem Sub.arr_ne_int {dm : DataModel} {tenv : TypeEnv} {T U : CType} {o n : Nat} (h : Sub dm tenv T o (.array U n)) :
     ∀ k, T ≠ .int k := fun k e => by
@@ -508,10 +527,12 @@ theorem valid_room {m : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.tenv
 /-- `q` moved on by `c` elements. -/
 def Pointer.shift (q : Pointer) (c : Int) (s : Nat) : Pointer := ⟨q.prov, (q.addr + c * s).toNat⟩
 
+omit [PtrInv] in
 theorem Pointer.shift_nat (q : Pointer) (c s : Nat) : Pointer.shift q (c : Int) s = ⟨q.prov, q.addr + c * s⟩ := by
   unfold Pointer.shift
   rw [← Int.natCast_mul, ← Int.natCast_add, Int.toNat_natCast]
 
+omit [PtrInv] in
 theorem Pointer.shift_zero (q : Pointer) (s : Nat) : Pointer.shift q 0 s = q := by
   have := Pointer.shift_nat q 0 s
   simpa using this
@@ -596,10 +617,12 @@ theorem FactOK.room {m : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.ten
 
 /-! ### What the facts say after a move -/
 
+omit [PtrInv] in
 theorem convert_mod {dm : DataModel} {t : IntKind} (hb : t ≠ .bool) (hs : dm.isSigned t = false) (x : Int) :
     dm.convert t x = x % (2 : Int) ^ dm.width t := by
   simp [DataModel.convert, hb, hs]
 
+omit [PtrInv] in
 /-- A number less a constant that is not greater, as the arithmetic of a type has it. -/
 theorem linVal_sub {dm : DataModel} {t : IntKind} (hb : t ≠ .bool) {x c : Int} (h0 : 0 ≤ c)
     (h : dm.isSigned t = true ∨ c ≤ linVal dm t x) : linVal dm t (x - c) = linVal dm t x - c := by
@@ -616,6 +639,7 @@ theorem linVal_sub {dm : DataModel} {t : IntKind} (hb : t ≠ .bool) {x c : Int}
     exact Int.emod_eq_of_lt (by omega) (by omega)
   · simp
 
+omit [PtrInv] in
 theorem linVal_conv {dm : DataModel} {t : IntKind} (hb : t ≠ .bool) (x d : Int) :
     linVal dm t (linVal dm t x + d) = linVal dm t (x + d) := by
   unfold linVal
@@ -747,6 +771,7 @@ theorem FactOK.range {m : Mem} {env : Env} {j : Nat} {U : CType} {c : Bool} {s :
 
 /-! ### Integers without side effects -/
 
+omit [PtrInv] in
 /-- A value of a type that a longer signed type has as one that is not negative. -/
 theorem convert_signed_nonneg {dm : DataModel} (hw : ∀ k, 0 < dm.width k) {k k2 : IntKind} {x : Int}
     (hs : dm.isSigned k2 = true) (hle : dm.width k ≤ dm.width k2) (hx : dm.inRange k x)
@@ -875,11 +900,13 @@ theorem load_intAt {env : Env} {m m' : Mem} {Γ : Scope}
   cases h10
   exact ⟨rfl, rfl⟩
 
+omit [PtrInv] in
 theorem IntAt.inRange (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {x : Ident} {k : Nat}
     {t : IntKind} {y : Int} (hx : IntAt ctx.dm ctx.tenv Θ m env k x t y) : ctx.dm.inRange t y := by
   obtain ⟨p, id, -, -, -, ⟨a, -, h5⟩, -⟩ := hx
   exact decodeInt_inRange (width_pos (hpos t)) h5.1
 
+omit [PtrInv] in
 theorem linVal_in {dm : DataModel} {t : IntKind} (hw : 0 < dm.width t) {x : Int} (h : dm.inRange t x) :
     linVal dm t x = x := by
   unfold linVal
@@ -887,6 +914,7 @@ theorem linVal_in {dm : DataModel} {t : IntKind} (hw : 0 < dm.width t) {x : Int}
   · rfl
   · exact dm.convert_of_inRange _ _ hw h
 
+omit [PtrInv] in
 theorem arith_add_lin {dm : DataModel} {t : IntKind} {a b r : Int} (h : dm.arith .add t a b = .ok r) :
     r = linVal dm t (a + b) := by
   unfold linVal
@@ -896,6 +924,7 @@ theorem arith_add_lin {dm : DataModel} {t : IntKind} {a b r : Int} (h : dm.arith
     rfl
   · simpa using (arith_add_signed hs h).1
 
+omit [PtrInv] in
 theorem arith_sub_lin {dm : DataModel} {t : IntKind} {a b r : Int} (h : dm.arith .sub t a b = .ok r) :
     r = linVal dm t (a - b) := by
   unfold linVal
@@ -969,6 +998,7 @@ theorem linOf_val (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {Γ 
     rw [arith_sub_lin h3, Int.sub_eq_add_neg (b := d0), e, Int.add_assoc, Int.sub_eq_add_neg (b := d0)]
   | _ => intro i' d h; cases h
 
+omit [PtrInv] in
 /-- `1 / (c), e`: the program ends where `c` is zero (§6.5.5p5), and else `e` is evaluated
 where `c` holds. -/
 theorem evalRv_assert (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {c e : Expr} {Q : Prop}
@@ -997,6 +1027,7 @@ theorem evalRv_assert (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} 
         rintro _ _ ⟨rfl, b, rfl, hb⟩
         exact OkM.act ((binopVal_guard hpos _ _).mono fun _ m' h => ⟨h.2, hb h.1⟩)
 
+omit [PtrInv] in
 /-- `evalRv_assert`, where what follows is known with some fuel only. -/
 theorem evalRv_assert_at (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem} {c e : Expr} {Q : Prop}
     {P : Value → Mem → Prop} {fuel : Nat}
@@ -1024,6 +1055,7 @@ theorem evalRv_assert_at (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Me
 
 /-! ### Scopes that differ in the facts only -/
 
+omit [PtrInv] in
 theorem Var.gty_ne_held {v : Var} (h : v.hidden = true) : v.gty ≠ heldTy := by
   unfold Var.gty
   simp only [h, ↓reduceIte]
@@ -1097,6 +1129,7 @@ theorem Vars.mapV {m : Mem} (g : Var → List Fact → List Fact) :
     obtain ⟨h1, ⟨id, h2, h3, h4⟩, h5⟩ := h
     exact ⟨h1, ⟨id, h2.fact (g v), h3, h4⟩, h5.mapV g⟩
 
+omit [PtrInv] in
 theorem Scope.setMv_len (p : Ident) (g : List Fact → List Fact) : ∀ Γ : Scope, (Γ.setMv p g).length = Γ.length
   | [] => rfl
   | v :: Γ => by
@@ -1105,6 +1138,7 @@ theorem Scope.setMv_len (p : Ident) (g : List Fact → List Fact) : ∀ Γ : Sco
     · split <;> rfl
     · simp [Scope.setMv_len p g Γ]
 
+omit [PtrInv] in
 theorem Scope.pos_setMv (p : Ident) (g : List Fact → List Fact) (x : Ident) :
     ∀ Γ : Scope, (Γ.setMv p g).pos x = Γ.pos x
   | [] => rfl
@@ -1114,6 +1148,7 @@ theorem Scope.pos_setMv (p : Ident) (g : List Fact → List Fact) (x : Ident) :
     · split <;> rfl
     · simp only [Scope.pos, Scope.setMv_len, Scope.pos_setMv p g x Γ]
 
+omit [PtrInv] in
 theorem Scope.pos_mapMv (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Scope, (Γ.mapMv g).pos x = Γ.pos x
   | [] => rfl
   | v :: Γ => by
@@ -1122,6 +1157,7 @@ theorem Scope.pos_mapMv (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Sco
     have hl : (Scope.mapMv Γ g).length = Γ.length := by simp [Scope.mapMv]
     simp only [Scope.pos, ih, hl]
 
+omit [PtrInv] in
 theorem Scope.pos_mapV (g : Var → List Fact → List Fact) (x : Ident) : ∀ Γ : Scope, (Γ.mapV g).pos x = Γ.pos x
   | [] => rfl
   | v :: Γ => by
@@ -1130,6 +1166,7 @@ theorem Scope.pos_mapV (g : Var → List Fact → List Fact) (x : Ident) : ∀ �
     have hl : (Scope.mapV Γ g).length = Γ.length := by simp [Scope.mapV]
     simp only [Scope.pos, ih, hl]
 
+omit [PtrInv] in
 theorem Scope.pos_find' {x : Ident} : ∀ {Γ : Scope} {k : Nat}, Γ.pos x = some k → ∃ w, Γ.find x = some w
   | [], _, h => by simp [Scope.pos] at h
   | v :: Γ, k, h => by
@@ -1145,6 +1182,7 @@ theorem Scope.pos_find' {x : Ident} : ∀ {Γ : Scope} {k : Nat}, Γ.pos x = som
       simp only [hv, Bool.false_eq_true, ↓reduceIte]
       exact Scope.pos_find' h
 
+omit [PtrInv] in
 theorem Scope.find_pos {x : Ident} : ∀ {Γ : Scope} {w : Var}, Γ.find x = some w → ∃ k, Γ.pos x = some k
   | [], _, h => by simp [Scope.find] at h
   | v :: Γ, w, h => by
@@ -1160,6 +1198,7 @@ theorem Scope.find_pos {x : Ident} : ∀ {Γ : Scope} {w : Var}, Γ.find x = som
       simp only [hv, Bool.false_eq_true, ↓reduceIte]
       exact Scope.find_pos h
 
+omit [PtrInv] in
 /-- The entry at the position of a name is the one the name denotes. -/
 theorem Scope.pos_entry {x : Ident} : ∀ {Γ : Scope} {k : Nat} {w : Var}, Γ.pos x = some k → Γ.find x = some w →
     Γ.reverse[k]? = some w
@@ -1183,6 +1222,7 @@ theorem Scope.pos_entry {x : Ident} : ∀ {Γ : Scope} {k : Nat} {w : Var}, Γ.p
       rw [List.reverse_cons, List.getElem?_append_left (by simpa using hlt)]
       exact Scope.pos_entry h hf
 
+omit [PtrInv] in
 /-- The entry at a position of a scope with other facts of the pointer `p`. -/
 theorem Scope.setMv_at (p : Ident) (g : List Fact → List Fact) : ∀ {Γ : Scope} {j : Nat} {w : Var},
     (Γ.setMv p g).reverse[j]? = some w → ∃ v, Γ.reverse[j]? = some v ∧
@@ -1286,6 +1326,7 @@ theorem Valid.mono {m : Mem} {env : Env} {k k' : Nat} {q : Pointer} (h : Valid c
   h.imp_right fun h => h.imp_right fun ⟨j, x, id, base, S, A, h1, h2⟩ =>
     ⟨j, x, id, base, S, A, Nat.lt_of_lt_of_le h1 hk, h2⟩
 
+omit [PtrInv] in
 theorem Near.ne_null {m : Mem} {q q' : Pointer} (h : Near m q q') : q ≠ Pointer.null := by
   rintro rfl
   obtain ⟨id, a, -, -, -, h, -⟩ := h
@@ -1519,6 +1560,7 @@ theorem Fwd.room_two {m : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.te
     subst e1; subst e2
     rcases hn with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;> exact valid_room hv h1 h2
 
+omit [PtrInv] in
 theorem same_ptr (hptr : 0 < ctx.dm.sizeofPointer) {m : Mem} {env : Env} {k : Nat} {x : Ident} {p p' : Pointer} {id id' : AllocId}
     {q q' : Pointer} (h1 : env.reverse[k]? = some (x, p)) (h2 : env.reverse[k]? = some (x, p'))
     (h3 : p.prov = .alloc id) (h4 : p'.prov = .alloc id') (h5 : HoldsP ctx.dm m id q)
@@ -1869,11 +1911,13 @@ theorem atLeast_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {m m' : Mem} {Γ : Scope}
     · exact h0
   · exact h0
 
+omit [PtrInv] in
 theorem Pointer.shift_shift (q : Pointer) (s : Nat) (c : Nat) (d : Int) (h : d = 0 ∨ 0 ≤ d) :
     Pointer.shift (Pointer.shift q (c : Int) s) d s = Pointer.shift q (c + d) s := by
   obtain ⟨n, rfl⟩ : ∃ n : Nat, d = n := ⟨d.toNat, by omega⟩
   rw [← Int.natCast_add, Pointer.shift_nat, Pointer.shift_nat, Pointer.shift_nat, Nat.add_mul, Nat.add_assoc]
 
+omit [PtrInv] in
 /-- What the expression that names an object of pointer type has as its value. -/
 theorem mvStill_load {dm : DataModel} {tenv : TypeEnv} {Γ : Scope} {t : CType} {p : Ident} {V : MV}
     (h : mvStill dm tenv Γ (.load t (.var p)) = some V) : V.ex = true ∧ V.src = some p := by
@@ -1884,6 +1928,7 @@ theorem mvStill_load {dm : DataModel} {tenv : TypeEnv} {Γ : Scope} {t : CType} 
     all_goals first | (cases h; exact ⟨rfl, rfl⟩) | cases h
   | _ => simp [mvStill] at h
 
+omit [PtrInv] in
 theorem varOff_add {t : CType} {e g : Expr} {p : Ident} {c : Nat} (h : varOff (.ptrAdd t e g) = some (p, c)) :
     ∃ t' k c0, e = .load t' (.var p) ∧ g = .intConst k c0 ∧ 0 ≤ c0 ∧ c = c0.toNat := by
   unfold varOff at h
@@ -1981,6 +2026,7 @@ theorem still_mover (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {m : Mem} {Γ 
     exact ⟨k, w, p, id, qv, s, al, q, hk, hf, h2, h4.prov, h7, hl, hU, by
       rw [show ((0 : Nat) : Int) = 0 from rfl, Pointer.shift_zero]⟩
 
+omit [PtrInv] in
 /-- The size of an object of the profile, and of the elements of an array of them. -/
 theorem okType_size (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {U : CType} (h : Wf ctx.dm ctx.tenv U) :
     ∃ s al, sizeAlign ctx.dm ctx.tenv U = some (s, al) ∧ 0 < s ∧ s % al = 0 := by
@@ -2140,6 +2186,7 @@ theorem still_decay (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m : Mem}
     subst hf
     exact ⟨id, a.base, o, n, 0, hlen, g2, h5, hok, hne, h7, hsub, h8, by simp, Nat.le_refl _, by omega⟩
 
+omit [PtrInv] in
 /-- A comparison of two pointers into one array, one less than the other. -/
 theorem evalRv_less {env : Env} {m : Mem} {a b : Expr} {P Q : Pointer → Prop}
     (ha : ∀ fuel, OkM (evalRv ctx env fuel a m) (fun v m' => m' = m ∧ ∃ q, v = .ptr q ∧ P q))
@@ -2233,6 +2280,7 @@ theorem linIdx_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) {env : Env} {m m' : Mem} {
   rw [Pointer.shift_nat]
   exact hF.step n
 
+omit [PtrInv] in
 /-- The value of an integer object of the scope that no pointer points to. -/
 theorem linOff_ok {dm : DataModel} {Γ : Scope} {c : Ident} {kc : IntKind} {f : Fact} {d : Int}
     (h : f.linOff dm Γ c kc = some d) : ∃ k e, f = .lin c k none kc d e ∧ Γ.pos c = some k ∧ 0 ≤ d ∧
@@ -2250,17 +2298,21 @@ def SameObj (Γ Γ' : Scope) : Prop :=
   (∀ x, Γ'.pos x = Γ.pos x) ∧ ∀ x w', Γ'.find x = some w' →
     ∃ w, Γ.find x = some w ∧ w'.agg = w.agg ∧ w'.gty = w.gty
 
+omit [PtrInv] in
 theorem SameObj.refl (Γ : Scope) : SameObj Γ Γ := ⟨fun _ => rfl, fun _ w h => ⟨w, h, rfl, rfl⟩⟩
 
+omit [PtrInv] in
 theorem SameObj.trans {Γ Γ' Γ'' : Scope} (h1 : SameObj Γ Γ') (h2 : SameObj Γ' Γ'') : SameObj Γ Γ'' :=
   ⟨fun x => (h2.1 x).trans (h1.1 x), fun x w h => by
     obtain ⟨w1, h3, h4, h5⟩ := h2.2 x w h
     obtain ⟨w2, h6, h7, h8⟩ := h1.2 x w1 h3
     exact ⟨w2, h6, h4.trans h7, h5.trans h8⟩⟩
 
+omit [PtrInv] in
 theorem Var.fact_gty (v : Var) (g : List Fact → List Fact) : (v.fact g).gty = v.gty := by
   cases hm : v.mv <;> simp [Var.fact, Var.gty, Var.hidden, Var.ty, hm]
 
+omit [PtrInv] in
 theorem SameObj.setMv (Γ : Scope) (p : Ident) (g : List Fact → List Fact) : SameObj Γ (Γ.setMv p g) := by
   refine ⟨fun x => Scope.pos_setMv p g x Γ, fun x w' h => ?_⟩
   induction Γ with
@@ -2290,6 +2342,7 @@ theorem SameObj.setMv (Γ : Scope) (p : Ident) (g : List Fact → List Fact) : S
         simp only [hx, Bool.false_eq_true, ↓reduceIte]
         exact ih h
 
+omit [PtrInv] in
 theorem SameObj.mapMv (Γ : Scope) (g : List Fact → List Fact) : SameObj Γ (Γ.mapMv g) := by
   refine ⟨fun x => Scope.pos_mapMv g x Γ, fun x w' h => ?_⟩
   induction Γ with
@@ -2309,6 +2362,7 @@ theorem SameObj.mapMv (Γ : Scope) (g : List Fact → List Fact) : SameObj Γ (�
       simp only [hx, Bool.false_eq_true, ↓reduceIte]
       exact ih h
 
+omit [PtrInv] in
 theorem SameObj.mapV (Γ : Scope) (g : Var → List Fact → List Fact) : SameObj Γ (Γ.mapV g) := by
   refine ⟨fun x => Scope.pos_mapV g x Γ, fun x w' h => ?_⟩
   induction Γ with
@@ -2328,6 +2382,7 @@ theorem SameObj.mapV (Γ : Scope) (g : Var → List Fact → List Fact) : SameOb
       simp only [hx, Bool.false_eq_true, ↓reduceIte]
       exact ih h
 
+omit [PtrInv] in
 theorem SameObj.less (Γ : Scope) (ea eb : Expr) (A B : MV) : SameObj Γ (Γ.less ea eb A B) := by
   unfold Scope.less
   dsimp only
@@ -2729,18 +2784,21 @@ theorem mvStill_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeof
 
 /-! ### Where a pointer that moves is assigned -/
 
+omit [PtrInv] in
 theorem Scope.mapMv_at {g : List Fact → List Fact} {Γ : Scope} {j : Nat} {w : Var}
     (h : (Γ.mapMv g).reverse[j]? = some w) : ∃ v, Γ.reverse[j]? = some v ∧ w = v.fact g := by
   rw [Scope.mapMv, ← List.map_reverse, List.getElem?_map, Option.map_eq_some_iff] at h
   obtain ⟨v, h1, rfl⟩ := h
   exact ⟨v, h1, rfl⟩
 
+omit [PtrInv] in
 theorem Scope.mapV_at {g : Var → List Fact → List Fact} {Γ : Scope} {j : Nat} {w : Var}
     (h : (Γ.mapV g).reverse[j]? = some w) : ∃ v, Γ.reverse[j]? = some v ∧ w = v.fact (g v) := by
   rw [Scope.mapV, ← List.map_reverse, List.getElem?_map, Option.map_eq_some_iff] at h
   obtain ⟨v, h1, rfl⟩ := h
   exact ⟨v, h1, rfl⟩
 
+omit [PtrInv] in
 /-- The entry at a position of a scope with other facts of the pointer at `k`. -/
 theorem Scope.setMv_entry {p : Ident} {k : Nat} (g : List Fact → List Fact) : ∀ {Γ : Scope} {j : Nat} {w : Var},
     Γ.pos p = some k → (Γ.setMv p g).reverse[j]? = some w → ∃ v, Γ.reverse[j]? = some v ∧
@@ -2789,6 +2847,7 @@ theorem Scope.setMv_entry {p : Ident} {k : Nat} (g : List Fact → List Fact) : 
       · rw [Scope.setMv_len] at hj
         exact ⟨w, top hj, .inl ⟨by omega, rfl⟩⟩
 
+omit [PtrInv] in
 /-- The entry at a position of a scope in which the object at `k` is assigned. -/
 theorem Scope.assign_entry {p : Ident} {k : Nat} : ∀ {Γ : Scope} {j : Nat} {w : Var},
     Γ.pos p = some k → (Γ.assign p).reverse[j]? = some w → ∃ v, Γ.reverse[j]? = some v ∧
@@ -2840,9 +2899,11 @@ theorem Scope.assign_entry {p : Ident} {k : Nat} : ∀ {Γ : Scope} {j : Nat} {w
       · rw [len] at hj
         exact ⟨w, top hj, .inl ⟨by omega, rfl⟩⟩
 
+omit [PtrInv] in
 theorem Scope.pos_unrel (k : Nat) (x : Ident) (Γ : Scope) : (Γ.unrel k).pos x = Γ.pos x :=
   Scope.pos_mapMv _ x Γ
 
+omit [PtrInv] in
 theorem Scope.find_mapMv (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Scope,
     (Γ.mapMv g).find x = (Γ.find x).map (Var.fact · g)
   | [] => rfl
@@ -2853,6 +2914,7 @@ theorem Scope.find_mapMv (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Sc
     · split <;> rfl
     · exact Scope.find_mapMv g x Γ
 
+omit [PtrInv] in
 theorem Scope.find_mapV (g : Var → List Fact → List Fact) (x : Ident) : ∀ Γ : Scope,
     (Γ.mapV g).find x = (Γ.find x).map (fun v => v.fact (g v))
   | [] => rfl
@@ -2863,6 +2925,7 @@ theorem Scope.find_mapV (g : Var → List Fact → List Fact) (x : Ident) : ∀ 
     · split <;> rfl
     · exact Scope.find_mapV g x Γ
 
+omit [PtrInv] in
 theorem Scope.find_setMv_eq (g : List Fact → List Fact) (x : Ident) : ∀ Γ : Scope,
     (Γ.setMv x g).find x = (Γ.find x).map (Var.fact · g)
   | [] => rfl
@@ -2965,6 +3028,7 @@ theorem unrel_ok {m m' : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.ten
   obtain ⟨h10, h11⟩ := List.mem_filter.1 hg
   exact (h g h10).upd hv hu hle ha hp (by simpa using h11)
 
+omit [PtrInv] in
 /-- A sum that has a meaning lies `x` elements on (§6.5.6p8). -/
 theorem ptrAdd_at {m : Mem} {q q' : Pointer} {x : Int} {s : Nat} (h : m.ptrAdd q x s = .ok q') :
     q'.prov = q.prov ∧ (q'.addr : Int) = q.addr + x * s := by
@@ -3130,6 +3194,7 @@ theorem Good.forget {m : Mem} {Γ : Scope} {env : Env} (h : Good ctx funs Θ N m
   · exact h.unrel _
   · exact h
 
+omit [PtrInv] in
 theorem SameObj.assign (Γ : Scope) (x : Ident) : SameObj Γ (Γ.assign x) := by
   refine ⟨fun y => ?_, fun y w' h => ?_⟩
   · have len : ∀ Γ : Scope, (Γ.assign x).length = Γ.length := by
@@ -3172,6 +3237,7 @@ theorem SameObj.assign (Γ : Scope) (x : Ident) : SameObj Γ (Γ.assign x) := by
 
 /-! ### Where an integer object that facts speak of is assigned -/
 
+omit [PtrInv] in
 theorem linVal_conv_sub {dm : DataModel} {t : IntKind} (hb : t ≠ .bool) (y x : Int) :
     linVal dm t (y - linVal dm t x) = linVal dm t (y - x) := by
   unfold linVal
@@ -3276,6 +3342,7 @@ theorem FactOK.write {m m' : Mem} {Γ : Scope} {env : Env} {j : Nat} {U : CType}
     exact h.upd hv hu hn ha hp (by assumption)
   · cases hg
 
+omit [PtrInv] in
 theorem Scope.scalar_iff {Γ : Scope} {x : Ident} {v : Var} : Γ.scalar x = some v ↔ Γ.find x = some v ∧ v.agg = none := by
   unfold Scope.scalar
   constructor
@@ -3420,6 +3487,7 @@ theorem assume_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofP
 
 /-! ### Moving a pointer -/
 
+omit [PtrInv] in
 theorem ptrAdd_ok {m : Mem} {q q' : Pointer} {x : Int} {s : Nat} (h : m.ptrAdd q x s = .ok q') :
     ∃ id, q.prov = .alloc id ∧ q'.prov = .alloc id := by
   obtain ⟨pr, a⟩ := q
@@ -3435,6 +3503,7 @@ theorem ptrAdd_ok {m : Mem} {q q' : Pointer} {x : Int} {s : Nat} (h : m.ptrAdd q
         · cases h
         · cases h; exact ⟨id, rfl, rfl⟩
 
+omit [PtrInv] in
 /-- Pointer arithmetic that is undefined is not undefined arithmetic of integers. -/
 theorem ptrAdd_benign {m : Mem} {q : Pointer} {x : Int} {s : Nat} {u : UB} (h : m.ptrAdd q x s = .error u) :
     arith u = false := by
@@ -3454,6 +3523,7 @@ theorem ptrAdd_benign {m : Mem} {q : Pointer} {x : Int} {s : Nat} {u : UB} (h : 
       · cases h; rfl
       · cases h
 
+omit [PtrInv] in
 theorem mvStill_addInt {dm : DataModel} {tenv : TypeEnv} {Γ : Scope} {te : CType} {e g : Expr} {V : MV}
     (h : mvStill dm tenv Γ (.ptrAdd te e g) = some V) : (stillInt dm Γ g).isSome = true ∧ V.U = te := by
   unfold mvStill at h
@@ -3478,6 +3548,7 @@ theorem mvStill_addInt {dm : DataModel} {tenv : TypeEnv} {Γ : Scope} {te : CTyp
     · cases h
   · cases h
 
+omit [PtrInv] in
 theorem ptrAddVal_int {U : CType} {q : Pointer} {k : IntKind} {x : Int} {m : Mem} :
     ptrAddVal ctx U q (.int k x) m = (match sizeAlign ctx.dm ctx.tenv U with
       | none => .error (.stuck (toString "type " ++ toString U ++ toString " has no size"))
@@ -3557,6 +3628,7 @@ theorem PtOK.keep {m m' : Mem} {Γ : Scope} {env : Env} (hv : Vars ctx.dm ctx.te
     exact ⟨id, base, o, n, i, by simpa using h2.2, h5⟩
   | _ => exact h3
 
+omit [PtrInv] in
 theorem evalRv_ptrVar_eq (hptr : 0 < ctx.dm.sizeofPointer) {env : Env} {x : Ident} {p qv : Pointer}
     {id : AllocId} {m : Mem} (hl : (env ++ ctx.globals).lookup x = some p)
     (hcell : CellP ctx.dm m id p) (hP : HoldsP ctx.dm m id qv) (q : Quals) (t : CType) :
@@ -3914,6 +3986,7 @@ theorem mvCmp_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
   · exact rel (by assumption) (by assumption) h
   · cases h
 
+omit [PtrInv] in
 theorem Fact.exact_ok {f : Fact} {r : Place} {k i : Nat} (h : f.exact = some (r, k, i)) :
     ∃ U n e, f = .arr r k i e ∧ r.sub = .array U n ∧ i + e = n := by
   unfold Fact.exact at h
@@ -3926,6 +3999,7 @@ theorem Fact.exact_ok {f : Fact} {r : Place} {k i : Nat} (h : f.exact = some (r,
     · cases h
   · cases h
 
+omit [PtrInv] in
 theorem cmpBool_scale {op : DataModel.CmpOp} {c i j s : Nat} (hs : 0 < s) :
     DataModel.cmpBool op ((c + i * s : Nat) : Int) ((c + j * s : Nat) : Int) = DataModel.cmpBool op i j := by
   have lt : ∀ {i j : Nat}, i * s < j * s ↔ i < j := fun {i j} => Nat.mul_lt_mul_right hs
@@ -3999,11 +4073,13 @@ theorem known_ok (hpos : ∀ k, 0 < ctx.dm.sizeOf k) (hptr : 0 < ctx.dm.sizeofPo
 
 /-! ### Differences -/
 
+omit [PtrInv] in
 theorem inRange_mid {dm : DataModel} {k : IntKind} {a x b : Int} (ha : dm.inRange k a) (hb : dm.inRange k b)
     (h1 : a ≤ x) (h2 : x ≤ b) : dm.inRange k x := by
   unfold DataModel.inRange at *
   omega
 
+omit [PtrInv] in
 /-- A distance that is at most as large as a value of `ptrdiff_t` can say. -/
 theorem inRange_long {dm : DataModel} {x : Int} (h1 : -dm.maxValue .long ≤ x) (h2 : x ≤ dm.maxValue .long) :
     dm.inRange .long x := by
@@ -4011,6 +4087,7 @@ theorem inRange_long {dm : DataModel} {x : Int} (h1 : -dm.maxValue .long ≤ x) 
     ↓reduceIte] at *
   omega
 
+omit [PtrInv] in
 /-- An object of the profile that is not an integer object is small (`smallTy`). -/
 theorem smallTy_le {T : CType} {S A : Nat} (h : smallTy ctx.dm ctx.tenv T = true) (hi : ∀ k, T ≠ .int k)
     (hS : sizeAlign ctx.dm ctx.tenv T = some (S, A)) : (S : Int) ≤ ctx.dm.maxValue .long := by

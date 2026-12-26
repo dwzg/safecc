@@ -345,9 +345,11 @@ def ldHalf (dm : DataModel) (t : CType) (lv : Expr) (i : Nat) : Expr :=
 /-- The member `m` of the structure or union that `e` gives, by the core lvalue
 `b`, which notes `e` for a bit-field, if `e` has side effects by its form or `b`
 is not to be evaluated twice (`EV.src`, `effectFree`): the bytes of the bit-field
-are accessed one after the other. -/
-def markSrc (e : Ast.Expr) (b : Expr) (m : EV) : EV :=
-  if m.bits.isSome && !(Sem.pureE e && effectFree b) then { m with src := some e } else m
+are accessed one after the other. In the safe profile `b` may check a pointer
+(`nullGuard`), so that the same operands are marked with the checks and without. -/
+def markSrc (e : Ast.Expr) (b : Expr) (m : EV) : E EV := do
+  let free := effectFree b || ((← get).guard && guardFree b)
+  return if m.bits.isSome && !(Sem.pureE e && free) then { m with src := some e } else m
 
 /-- Lvalue conversion, array-to-pointer conversion and
 function-to-pointer conversion (§6.3.2.1p2–p4). -/
@@ -1336,17 +1338,22 @@ be undefined as well (§6.5.3.2p4). The safe profile
 def nullGuard (pt : CType) (p : Expr) : Expr :=
   .comma (.binop .div .int (.intConst .int 1) (.ptrCmp .ne p (.nullPtr pt))) p
 
+/-- Whether `p` is the value of an object of pointer type, maybe converted, whose lvalue may be
+evaluated twice (`guardFree`). -/
+def heldPtr : Expr → Bool
+  | .load (.pointer _ _) lv => guardFree lv
+  | .cast _ (.pointer _ _) p => heldPtr p
+  | _ => false
+
 /-- `*p` for a pointer value `p` (§6.5.3.2p4); for the safe profile, with
-`p` checked (`nullGuard`) where it is the value of an object. -/
+`p` checked (`nullGuard`) where it is the value of an object (`heldPtr`). -/
 def derefEV (p : EV) : E EV := do
   match p.t with
   | .pointer q t =>
     if isFunc t then return { e := p.e, t := t, fn := true }
     if t == .void then err "a pointer to void is dereferenced"
     let g := (← get).guard
-    let e := match p.e with
-      | .load (.pointer _ _) (.var _) => if g then nullGuard p.t p.e else p.e
-      | e => e
+    let e := if g && heldPtr p.e then nullGuard p.t p.e else p.e
     return { e := .deref e, t := t, lv := true, const := q.const, volatile := q.volatile }
   | t => err s!"the operand of * has type {t}, not a pointer type"
 

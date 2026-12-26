@@ -5,8 +5,9 @@ import safecc.Front.PP.Lines
 # Phases 1 to 3 reject only what has no meaning
 
 `fileLines_none`: where `fileLines` fails, the specification gives the file no lines
-(`safecc.Front.PP.FileIs`). So a file with a quote without its partner, an unterminated
-comment or no new-line at its end has no meaning, and it is no matter of the lexer.
+(`safecc.Front.PP.FileIs`). So a file with an unterminated comment or without a
+new-line at its end has no meaning, and it is no matter of the lexer. A quote without its
+partner is a token here; `Exec` says where it may stand.
 -/
 
 namespace safecc.Front.PP
@@ -26,11 +27,6 @@ theorem blockEnd_complete : ∀ {b r : List Char}, NoClose b → blockEnd (b ++ 
         subst h2; exact h [] b rfl
     simp only [List.cons_append, blockEnd]
     rw [ite_eq_right hc, blockEnd_complete h']; rfl
-
-theorem other_one {q : List Char} (h : classify q = some .other) : ∃ c, q = [c] := by
-  have := (classify_spec h).1
-  simp only [kindRe, otherRe] at this
-  cases this; exact ⟨_, rfl⟩
 
 theorem takeWhile_line {b x : List Char} (h : '\n' ∉ b) :
     (b ++ x).takeWhile (· != '\n') = b ++ x.takeWhile (· != '\n') := by
@@ -133,6 +129,32 @@ theorem go_complete {cs : List Char} {is : List Item} (h : Lexes cs is) : ∀ {n
       rw [ite_eq_right hko, ih (by
         have : 0 < q.length := List.length_pos_iff.2 hq
         simp only [List.length_append] at hlen; omega)]
+      rfl
+  | @lone q cs is hq hl _ ih =>
+    intro n hn
+    cases n with
+    | zero => simp at hn
+    | succ n =>
+      have hc : classify [q] = some .other := by rcases hq with rfl | rfl <;> decide
+      have h1 : q ≠ '\n' ∧ isSpace q = false ∧ q ≠ '/' := by rcases hq with rfl | rfl <;> decide
+      have hm : longestPrefix ppTokenRe (q :: cs) = some 1 := by
+        have hq' : Matches ppTokenRe ((q :: cs).take 1) := (classify_spec hc).2
+        cases hp : longestPrefix ppTokenRe (q :: cs) with
+        | none => exact absurd hq' (longestPrefix_none hp 1 (by simp))
+        | some m =>
+          obtain ⟨h6, h7, h8⟩ := longestPrefix_some hp
+          have : m = 1 := by
+            by_cases h9 : 1 < m
+            · exact absurd h7 (hl m h9 h6)
+            · by_cases h10 : m < 1
+              · exact absurd hq' (h8 1 h10 (by simp))
+              · omega
+          rw [this]
+      rw [go]
+      rw [ite_eq_right h1.1, ite_eq_right (by simp [h1.2.1]), ite_eq_right (fun h => h1.2.2 h.1),
+        ite_eq_right (fun h => h1.2.2 h.1), hm]
+      simp only [List.take_succ_cons, List.take_zero, List.drop_succ_cons, List.drop_zero, hc]
+      rw [ite_eq_left ⟨by trivial, hq⟩, ih (by simpa using hn)]
       rfl
 
 /-- `lex` fails only on a text that has no decomposition into preprocessing tokens. -/

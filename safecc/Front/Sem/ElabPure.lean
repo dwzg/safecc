@@ -218,11 +218,9 @@ theorem derefEV_vol {p v : EV} {q : Quals} {t : CType} {b : Bool} {s s' : Elab.S
   · simp only [hf, Bool.false_eq_true, ↓reduceIte] at he ⊢
     cases hv : t == .void
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, bind, StateT.bind, get, getThe, MonadStateOf.get,
-        StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg] at he
+        StateT.get, pure, StateT.pure, Except.pure, Except.bind, hg, Bool.false_and] at he
       cases he
-      refine .of ?_ rfl rfl (hw hf) rfl rfl rfl
-      simp only [effectFree]
-      split <;> exact h
+      exact .of (by simpa only [effectFree] using h) rfl rfl (hw hf) rfl rfl rfl
     · simp only [hv, ↓reduceIte] at he
       exact absurd he err_bind_ok
   · simp only [hf, ↓reduceIte] at he ⊢
