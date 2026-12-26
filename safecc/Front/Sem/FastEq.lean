@@ -1133,7 +1133,11 @@ theorem qrun_eq (hc : CallsEq c σ.call) : ∀ (e : Ast.Expr) (m : FMem),
   | .sizeofE e, m => by simp only [qrun, Sem.qrun]; rfl
   | .sizeofT tn, m => by simp only [qrun, Sem.qrun]; rfl
   | .alignofT tn, m => by simp only [qrun, Sem.qrun]; rfl
-  | .generic e as, m => by simp only [qrun, Sem.qrun]; rfl
+  | .generic e as, m => by
+    simp only [qrun, Sem.qrun]
+    cases (qty dm σ e).bind fun cc => genIx σ cc.vt as with
+    | some i => exact qrunGen_eq hc as i m
+    | none => rfl
   | .trailing x as, m => by
     simp only [qrun, Sem.qrun]
     split
@@ -1281,6 +1285,13 @@ theorem qrunTrail_eq (hc : CallsEq c σ.call) (p : Pointer) : ∀ (as : List Ast
     simp only [qrunTrail, Sem.qrunTrail]
     exact qtrailCons_eq (fun m => lstoreF_eq m _ (slotRun_eq _ _ _) (ptrConvRun_eq _ _ (V! a)))
       (qrunTrail_eq hc p as (i + 1)) m
+termination_by as => (sizeOf as, 0)
+
+theorem qrunGen_eq (hc : CallsEq c σ.call) : ∀ (as : List Ast.GenericAssoc) (i : Nat) (m : FMem),
+    (qrunGen dm σ fs c m as i).map c3 = Sem.qrunGen dm σ m.mem as i
+  | [], _, _ => by simp only [qrunGen, Sem.qrunGen]; rfl
+  | .mk _ e :: _, 0, m => by simp only [qrunGen, Sem.qrunGen]; exact qrun_eq hc e m
+  | .mk _ _ :: as, i + 1, m => by simp only [qrunGen, Sem.qrunGen]; exact qrunGen_eq hc as i m
 termination_by as => (sizeOf as, 0)
 
 /-- `Fast.qdisc` does what `qdisc` does. -/
@@ -2239,7 +2250,7 @@ theorem lunitA_call {C : (String → List SV → Mem → Except Err (Option SV �
       ⟨σ1, x, t, c, _, _, _, _, _, htt, hx, h1⟩ |
       ⟨σ1, x, t, c, init, σ2, os2, heo, -, hd, h1⟩ | ⟨x, t, c, _, _, hx, -, -, h1⟩ |
       ⟨x, t, c, _, _, hx, -, h1⟩ | ⟨-, h1⟩ |
-      ⟨_, _, _, _, x, t, c, init, σ2, os2, -, -, -, -, hd, h1⟩
+      ⟨_, _, _, _, x, t, c, init, _, σ2, os2, -, -, -, hd, h1⟩
     · exact lunitA_call h1 hσ hos o ho
     · exact lunitA_call h1 hσ hos o ho
     · obtain ⟨h2, h3⟩ := hobj hd (hld.cf.trans hσ)

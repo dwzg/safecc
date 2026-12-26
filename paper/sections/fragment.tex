@@ -63,6 +63,9 @@ Volatile objects & Of integer type, in ordinary memory: at file scope,
   are undefined. Outside: volatile pointers, floating objects, bit-fields
   and parameters, structures with volatile members as wholes, and devices
   (\cref{sec:looser}).\\
+Generic selections & \lean{_Generic}, whose controlling expression and other
+  associations are not evaluated, as a value, an lvalue or the function of a
+  call (§6.5.1.1).\\
 Statements & Expression statements, \lean{if}, \lean{while}, \lean{do},
   \lean{for}, \lean{break}, \lean{continue}, \lean{switch} with
   constant labels, labels, \lean{goto} (also into loop bodies),
@@ -106,7 +109,8 @@ Front-end corners & Alignment specifiers of automatic objects;
   bit-fields in initializer lists of automatic arrays of structures; functions with more than eight parameters, compound
   literals at file scope and block-scope \lean{extern} where the conditions of
   \cref{sec:elaborator} do not hold; access to flexible array members;
-  \lean{_Generic}; old-style definitions; functions
+  generic selections of bit-fields, structure values and \lean{(void *)0},
+  and those in constant expressions; old-style definitions; functions
   declared and not defined in the unit; \lean{main} called by the
   program.\\
 Several units & Programs of several translation units

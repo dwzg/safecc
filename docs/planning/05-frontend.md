@@ -287,7 +287,10 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      two up to 16, the alignment of `max_align_t`. A member with a
      stricter alignment than its type comes after padding, a member of
      the core type that the source cannot name, and the type gets that
-     least alignment (`CompositeDef.align`). An object with a stricter
+     least alignment (`CompositeDef.align`). Of several declarations of an
+     object, in the proved fragment each definition has a specifier and
+     every one that has one asks for the same alignment (`lalObj`,
+     §6.7.5p7). An object with a stricter
      alignment than its type is, in the core program, a structure with
      that least alignment and the object as its one member: the object
      is at its start, so the lvalue that names the one names the other.
@@ -310,7 +313,8 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
    - *Volatile objects* (§6.7.3p7). An access is a `vload` or `vstore`
      of the core language; `op=`, `++` and `--` read once and write once.
      Where the lvalue has neither a side effect nor a volatile access
-     (`effectFree`), it is evaluated for the read and for the write
+     (`effectFree`; a call, as for the conversion of a floating value to
+     an integer, counts as one), it is evaluated for the read and for the write
      (`volatileOnce`): the right operand is evaluated before the read
      (§6.5.16.2p3) and kept in the elaborator's object `.scratch` unless
      it has no effect either, and the value of a postfix operator is
@@ -381,10 +385,19 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
      The tests are `tests/Random/gen_decls.py`, for valid programs,
      `tests/Run/rewrite_*.c`, and `tests/Run/reject/rewrite_*.c`, invalid
      programs that a step would make valid but for a condition.
+     - `threadUnit`: `_Thread_local` is left out (§6.2.4p4: safecc has one
+       thread), if all constraints hold that are on the specifier: §6.7.1p2 to
+       p4, and that no initializer of an object with static or thread storage
+       duration names such an object, whose address is no address constant
+       (§6.6p9, §6.7.9p4; until 2026-12-25 safecc took `_Thread_local int t;
+       int *p = &t;`). Where they do not hold the elaborator reports it, and
+       `threadMixed` compares the units of a program.
      - `hoistUnit`: declarations with `extern` and of functions in a block
        go to file scope (§6.2.2p4, p5), if all declarations of the identifier
        write the same type, so that none completes the type of another
-       (§6.2.7p4), and all identifiers and tags in it mean the same there.
+       (§6.2.7p4), and all identifiers and tags in it mean the same there. In
+       the function, all that names it has to be in the scope of such a
+       declaration, of any block (`linkScope`).
      - `storeUnit`: `register` of a scalar object that no `&` names, `auto`, and
        `extern` for a function, say nothing and are left out (§6.7.1); a
        type that a typedef in a block defines is declared before it.
@@ -428,6 +441,20 @@ The front end follows the translation phases of C17 §5.1.1.2p1.
        in expressions, as in clang; gcc leaves it `long`, which has the
        same values. `_Generic` of a bit-field itself, which is not
        promoted, sees the declared type, as in clang.
+     - A generic selection (§6.5.1.1) means the expression of the
+       association that it takes (`genIx`): the one whose type name names
+       the type of the controlling expression, converted as a value is,
+       or else the one with `default`. It is an lvalue or a function
+       designator if that expression is one (§6.5.1.1p4), so the usual
+       `_Generic((x), int: f, double: g)(x)` is a call through it. Every
+       expression has to be of the fragment, as the elaborator elaborates
+       all of them and drops the others (`genValue`; `elab_generic`). The
+       type names are those of casts; two such types are compatible only
+       if they are the same (`compatible_eq`). Outside: a bit-field as the
+       controlling expression or as the one that is taken, `(void *)0`
+       and structure values as the latter (`genVal`), type names with
+       array or function declarators, and generic selections in constant
+       expressions.
      - *Indeterminate bytes.* The core language makes loading a byte
        without a value undefined, and a store to a bit-field loads the
        bytes it shares. So an automatic object without an initializer

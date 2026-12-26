@@ -4,6 +4,7 @@ import safecc.Front.Sem.ElabBitFlt
 import safecc.Front.Sem.ElabVol
 import safecc.Front.Sem.ElabValMem
 import safecc.Front.Sem.ElabTrailing
+import safecc.Front.Sem.ElabGeneric
 
 /-!
 # The elaborator on pointers and arrays with side effects
@@ -936,7 +937,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
         · -- a bit-field (§6.5.2.3p3, p4), read (§6.3.2.1p2)
           split at ht
           · rename_i b hbf
-            by_cases hbb : ((if pureE e then volIn dm σ e == some false else (placePtr σ).isSome) && !q.volatile) = true
+            by_cases hbb : ((bfDir e (volIn dm σ e) || (!pureE e || (volIn dm σ e).isSome) && (placePtr σ).isSome) && !q.volatile) = true
             · rw [ite_eq_left hbb] at ht
               cases ht
               rw [Bool.and_eq_true, Bool.not_eq_true'] at hbb
@@ -1242,7 +1243,8 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             exact hcast rfl rfl
       · simp [hot] at ht
     | _ => cases ht
-  | .generic .., _ + 1, _, _, _, _, _, ht, _
+  | .generic c0 as, n + 1, s, c, v, s', ha, ht, he =>
+    elab_generic (fun e {_ _ _ _} ha ht he => elab_peff hs hc e n ha ht he) ha ht he
   | .const (.kw _), _ + 1, _, _, _, _, _, ht, _
   | .const (.ident _), _ + 1, _, _, _, _, _, ht, _
   | .const (.str ..), _ + 1, _, _, _, _, _, ht, _

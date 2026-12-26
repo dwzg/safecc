@@ -1315,16 +1315,22 @@ theorem lvWay_erase : lvWay σ.erase = lvWay σ := lvWay_congr nfId_erase
 theorem bfTo_erase : bfTo σ.erase = bfTo σ := bfTo_congr nfId_erase
 theorem fasgOk_erase : fasgOk σ.erase = fasgOk σ := fasgOk_congr nfId_erase
 
+theorem genOk_erase : genOk σ.erase = genOk σ := by
+  funext as; simp only [genOk, PEnv.erase_tds]; rfl
+theorem genIx_erase : genIx σ.erase = genIx σ := by
+  funext ct as; simp only [genIx, PEnv.erase_tds]; rfl
+
 set_option maxHeartbeats 1000000 in
 /-- The types of expressions do not depend on where objects are
 (§6.5.1p2). -/
 theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
   induction e using qty.induct (dm := dm) (σ := σ)
-    (motive_2 := fun as => qtyTrail dm σ.erase as = qtyTrail dm σ as)
-    (motive_3 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
-    (motive_4 := fun e => bfL dm σ.erase e = bfL dm σ e)
-    (motive_5 := fun e => volIn dm σ.erase e = volIn dm σ e)
-    (motive_6 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
+    (motive_2 := fun as => qtyGen dm σ.erase as = qtyGen dm σ as)
+    (motive_3 := fun as => qtyTrail dm σ.erase as = qtyTrail dm σ as)
+    (motive_4 := fun items => qtyTab dm σ.erase items = qtyTab dm σ items)
+    (motive_5 := fun e => bfL dm σ.erase e = bfL dm σ e)
+    (motive_6 := fun e => volIn dm σ.erase e = volIn dm σ e)
+    (motive_7 := fun as ts => qtyArgs dm σ.erase as ts = qtyArgs dm σ as ts) <;>
     first
     | (rw [bfL, bfL]; simp_all [bfLhs_erase, placePtr_erase]; done)
     | (rw [bfL.eq_def, bfL.eq_def]; split <;> simp_all; done)
@@ -1334,8 +1340,11 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     | (rename_i ih; simp only [volIn, ih]; rename_i h0 h1 h2; simp only [h0, h1, h2, ↓reduceIte]; done)
     | (rename_i h ih1 ih2; simp only [volIn, ih1, ih2]; simp [h]; done)
     | (rw [volIn.eq_def, volIn.eq_def]; split <;> simp_all; done)
+    -- a generic selection
+    | (simp only [qty, genOk_erase, genIx_erase, *]; done)
     -- a compound literal
     | (apply qty_lit_erase; first | exact fun _ => by assumption | exact fun ⟨t, c, p, h⟩ => by simp_all)
+    | (rw [qtyGen, qtyGen]; simp_all; done)
     | (rw [qtyTab, qtyTab]; simp_all; done)
     | (rw [qty, qty]; simp_all [castCl_erase, PDen.erase, constFree_erase, nullConst_erase,
         callCl_erase, vcallB_erase, voidNull_erase, bfOf_erase, bfAsg_erase, bfAsgA_erase, bfLhs_erase, placePtr_erase, stashPtr_erase, member_erase,
@@ -1347,6 +1356,7 @@ theorem qty_erase (e : Ast.Expr) : qty dm σ.erase e = qty dm σ e := by
     -- independent checker (scripts/check-independent.sh) runs over its limits
     | (rw [qty, qty]; done)
     | (rw [volIn, volIn]; done)
+    | (rw [qtyGen, qtyGen]; done)
     | (rw [qtyTab, qtyTab]; done)
     | (rw [qtyArgs, qtyArgs]; done)
     | (simp only [qtyArgs]; simp_all [nullConst_erase, voidNull_erase]; done)

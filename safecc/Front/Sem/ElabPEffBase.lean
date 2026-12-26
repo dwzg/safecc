@@ -3817,6 +3817,7 @@ theorem fbinCl_wf {E : TypeEnv} {op : Ast.BinOp} {k : FloatKind} {c : Cl} (hk : 
 of the fragment. -/
 theorem objTy_argsTy (E : TypeEnv) : objTy E argsTy = true := by simp [objTy, argsTy]
 
+mutual
 theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.tags
   | .const (.int v k), c, h | .const (.char v k), c, h => by
     simp only [qty] at h
@@ -4115,7 +4116,14 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     simp only [qty] at h
     repeat' split at h
     all_goals first | (cases h; done) | (cases h; exact ⟨‹_›, volTy_none rfl⟩)
-  | .generic .., _, h
+  | .generic c0 as, _, h => by
+    simp only [qty] at h
+    repeat' split at h
+    all_goals first | (cases h; done) | skip
+    rename_i e ce hsel _
+    cases h
+    obtain ⟨i, -, hi⟩ := Option.bind_eq_some_iff.1 hsel
+    exact qtyGen_wf as (List.mem_of_getElem? hi)
   | .cast tn e, c, h => by
     simp only [qty, castCl] at h
     repeat' split at h
@@ -4129,6 +4137,17 @@ theorem qty_wf : ∀ (e : Ast.Expr) {c : Cl}, qty dm σ e = some c → c.WF σ.t
     · cases h
   | .const (.kw _), _, h | .const (.ident _), _, h
   | .const (.str ..), _, h | .const (.punct _), _, h => by simp [qty] at h
+
+/-- `qty_wf` for the expressions of generic associations. -/
+theorem qtyGen_wf : ∀ (as : List Ast.GenericAssoc) {e : Ast.Expr} {c : Cl},
+    (e, some c) ∈ qtyGen dm σ as → c.WF σ.tags
+  | [], _, _, h => by simp [qtyGen] at h
+  | .mk _ e' :: as, e, c, h => by
+    simp only [qtyGen, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨-, h⟩ | h
+    · exact qty_wf e' h.symm
+    · exact qtyGen_wf as h
+end
 
 theorem qmap_qmap (r : Mem → Except Err (SV × Mem × BFoot)) (c : SV → SV)
     (g : Mem → SV → Except UB SV) :
@@ -4634,11 +4653,13 @@ theorem iceVal_fnDes : ∀ {e : Ast.Expr}, (fnDes σ e).isSome = true → iceVal
 /-- No integer constant expression is an expression `*E` (§6.6p6). -/
 theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e = none
   | .paren e, h => by simp only [derefE] at h; simp only [iceVal, iceValS]; exact iceVal_derefE h
+  | .generic .., _ => by simp [iceVal, iceValS]
   | .unary op e, h => by
     have : op = "*" := by
       unfold derefE at h
       split at h
       · rename_i heq; cases heq; rfl
+      · rename_i heq; cases heq
       · rename_i heq; cases heq
       · cases h
     subst this
@@ -4649,7 +4670,7 @@ theorem iceVal_derefE : ∀ {e : Ast.Expr}, derefE e = true → iceVal dm σ e =
     · rfl
   | .ident _, h | .member .., h | .const _, h | .string _, h | .binary .., h | .cond .., h
   | .assign .., h | .comma .., h | .call .., h | .index .., h | .postfix .., h | .prefix .., h
-  | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h | .generic .., h
+  | .cast .., h | .sizeofE _, h | .sizeofT _, h | .alignofT _, h
   | .trailing .., h | .compound .., h => by simp [derefE] at h
 
 /-- A simple assignment to a bit-field (§6.5.16.1p2, `Elab.bitAssign`):
@@ -5892,7 +5913,7 @@ theorem qtyArgs_trailing : ∀ (as : List Ast.Expr) (ts : List CType), qtyArgs d
 
 /-- The elaborator on `E.f` and `E->f` where `f` is a bit-field of the
 fragment (§6.5.2.3p3, p4), and it gives for `E`, and for its value, a core
-expression without effects (`hfree`): the bit-field of a core lvalue of the
+expression that is not to be evaluated twice where `volIn` says so (`hfree`): the bit-field of a core lvalue of the
 structure, which evaluates as the surface semantics evaluates `E` (`qbase`),
 without effects, and is not volatile. -/
 theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Bool} {f : String}
@@ -5901,13 +5922,13 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     (ih : ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → QResB dm σ ctx env e s v0 s0 ce)
     (hbase : ce.base arrow = some (.composite k tag, q)) (hqv : q.volatile = false)
     (hbf : bfOf dm σ k tag f = some b)
-    (hfree : pureE e = true → ∀ v0 s0, elabExpr n e s = .ok (v0, s0) → effectFree v0.e = true ∧
-      ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = true)
+    (hfree : ∀ b0, pureE e = true → volIn dm σ e = some b0 → ∀ v0 s0, elabExpr n e s = .ok (v0, s0) →
+      effectFree v0.e = !b0 ∧ ∀ v1 s1, rval v0 s0 = .ok (v1, s1) → arrow = true → effectFree v1.e = !b0)
     (he : elabExpr (n + 1) (.member e arrow f) s = .ok (v, s1)) :
-    ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f).const b (if pureE e then none else some e) ∧
+    ∃ vb rn tr, PKeeps s s1 ∧ v = bitEV vb k tag rn (σ.cq k tag f).const b (if pureE e && effectFree vb.e then none else some e) ∧
       memberOffset? σ.tags k tag rn = some (b.off, tr) ∧
       QL dm ctx env vb.e (fun m => qbase dm σ m (.member e arrow f)) ∧ vb.volatile = false ∧
-      (pureE e = true → effectFree vb.e = true) ∧ vb.const = q.const ∧
+      (∀ b0, pureE e = true → volIn dm σ e = some b0 → effectFree vb.e = !b0) ∧ vb.const = q.const ∧
       (arrow = false → ∃ v0 s0, elabExpr n e s = .ok (v0, s0) ∧ vb.e = v0.e) := by
   cases arrow with
   | false =>
@@ -5920,7 +5941,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     el_simp at he
     obtain ⟨⟨v0, s0⟩, h1, he⟩ := bind_ok.1 he
     obtain ⟨k1, f1, b1, l1, t1, q1, vol1, ev1⟩ := (ih v0 s0 h1).lv
-    have hf0 := fun hp => (hfree hp _ _ h1).1
+    have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h1).1
     dsimp only at he
     simp only [l1, t1] at he
     obtain ⟨rn, tr, hr, hx⟩ := selectMarked_bits (ha.keep k1) t1 hbf he
@@ -5945,7 +5966,7 @@ theorem elab_bfLv (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {arrow : Boo
     obtain ⟨⟨va, sa⟩, h2, h1⟩ := bind_ok.1 h1
     obtain ⟨⟨vb, sb⟩, h3, h1⟩ := bind_ok.1 h1
     obtain ⟨kb, lb, fb, tb, evb⟩ := (ih _ _ h2).rval hs hc ha hq h3
-    have hf0 := fun hp => (hfree hp _ _ h2).2 _ _ h3 rfl
+    have hf0 := fun b0 hp hb => (hfree b0 hp hb _ _ h2).2 _ _ h3 rfl
     have hab := ha.keep kb
     rw [hvt] at tb evb
     dsimp only at h1
