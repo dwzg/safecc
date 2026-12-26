@@ -156,7 +156,7 @@ theorem Pending.snoc {ts : List SLine} {pend : Array Tok} (h : Pending ts pend) 
 variable {t : Target} {files : String → Option String}
 
 /-- The text lines read last give their tokens, whatever follows them that is no text line. -/
-theorem flush_sound {st : St} {pend out out' : Array Tok} {ts : List SLine} (h : flush st pend out = .ok out')
+theorem flush_sound {st : St} {pend out out' : Array Tok} {ts : List SLine} {n : Nat} (h : flush st n pend out = .ok out')
     (hp : Pending ts pend) : ∃ o, out'.toList.map Tok.pp = out.toList.map Tok.pp ++ o ∧
       ∀ {rest : List SLine} {st' : State} {o' : List PTok}, (∀ l, rest.head? = some l → l.kind ≠ .text) →
         Exec .safecc t files st.spec rest st' o' → Exec .safecc t files st.spec (ts ++ rest) st' (o ++ o') := by
@@ -222,7 +222,7 @@ theorem noSpace_one {a : List Tok} {x : Tok} (h : noSpace a = [x]) : text (noSpa
   | nil => cases h
   | cons y r => cases h; rfl
 
-theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (h : control st l = .ok st1)
+theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) {n : Nat} (h : control st n l = .ok st1)
     {ls : List SLine} {st' : State} {o : List PTok} (he : Exec .safecc t files st1.spec ls st' o) :
     Exec .safecc t files st.spec (s :: ls) st' o := by
   unfold control at h
@@ -238,7 +238,8 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
     rename_i hw
     split at h
     · rename_i hp; cases h
-      refine .pragma (kind_named hs hk) (proper_ok hs hw) ?_ he
+      obtain ⟨hw1, hw2⟩ := check_ok hs hw
+      refine .pragma (kind_named hs hk) hw1 hw2 ?_ he
       have := pragmaOk_sound hp
       rwa [toksOf_text, classed, List.map_map]
     · cases h
@@ -322,7 +323,7 @@ theorem control_sound {st st1 : St} {s : SLine} {l : Line} (hs : SameLine s l) (
   · cases h
 
 theorem holds_sound {st : St} {s : SLine} {l : Line} (hs : SameLine s l) {b : Bool}
-    (h : l.holds t.dataModel st.env = .ok b) (ho : ∃ n a, l.kind = .named n a ∧ (n = "if" ∨ n = "ifdef" ∨ n = "ifndef")) :
+    {k : Nat} (h : l.holds t.dataModel st.env k = .ok b) (ho : ∃ n a, l.kind = .named n a ∧ (n = "if" ∨ n = "ifdef" ∨ n = "ifndef")) :
     Cond .safecc t.dataModel st.spec.ctx s b := by
   obtain ⟨n, a, hk, hn⟩ := ho
   unfold Line.holds at h
@@ -555,7 +556,7 @@ theorem exec_step {n : Nat} (ih : ExecOk t files n) (ihI : IncludeOk t files n) 
     | @cons s _ sls _ hl hls =>
     -- a directive that is no part of an if-section, and what follows it
     have one : ∀ {out' : Array Tok} {st1 : St} {o0 : List PTok}, s.kind ≠ .text → ¬ s.Opens → ¬ s.Closes →
-        flush st pend out = .ok out' → (∀ {ls : List SLine} {st' : State} {o : List PTok},
+        flush st n pend out = .ok out' → (∀ {ls : List SLine} {st' : State} {o : List PTok},
           Exec .safecc t files st1.spec ls st' o → Exec .safecc t files st.spec (s :: ls) st' (o0 ++ o)) →
         ∀ {out1 : Array Tok}, out1.toList.map Tok.pp = out'.toList.map Tok.pp ++ o0 →
         (exec t n di dc ls st1 #[] out1).ans files = .ok r →

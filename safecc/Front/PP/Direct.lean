@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 import safecc.Front.PP.Group
 import safecc.Front.PP.If
+import safecc.Front.PP.LexComplete
 
 /-!
 # The directives, one by one
@@ -379,14 +380,11 @@ def afterOpening (angle : Bool) (r : List Char) : Except String (Option (Bool ×
   match r.drop (r.takeWhile (· != closing angle)).length with
   | c :: a =>
     if c = closing angle then
-      match lex a with
-      | .error e => .error e
-      | .ok is =>
-        if is.all Item.isWs then
-          if nameOk angle (r.takeWhile (· != closing angle)) then
-            .ok (some (angle, String.ofList (r.takeWhile (· != closing angle))))
-          else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
-        else .ok none
+      if nameOk angle (r.takeWhile (· != closing angle)) then
+        match lex a with
+        | .error _ => .ok none
+        | .ok is => .ok (if is.all Item.isWs then some (angle, String.ofList (r.takeWhile (· != closing angle))) else none)
+      else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
     else .ok none
   | [] => .ok none
 
@@ -403,12 +401,12 @@ theorem afterOpening_some {angle : Bool} {r : List Char} {x : Bool × String}
     split at h
     · rename_i hc
       split at h
-      · cases h
-      · rename_i is hl
+      · rename_i hn
         split at h
-        · rename_i hw
+        · cases h
+        · rename_i is hl
           split at h
-          · rename_i hn
+          · rename_i hw
             cases h
             refine ⟨rfl, a, ?_, by simpa using nameOk_iff.1 hn, (allSpace_iff hl).1 hw⟩
             have := List.takeWhile_append_dropWhile (p := (· != closing angle)) (l := r)
@@ -421,29 +419,29 @@ theorem afterOpening_some {angle : Bool} {r : List Char} {x : Bool × String}
             conv => lhs; rw [h1]
             cases angle <;> rfl
           · cases h
-        · cases h
+      · cases h
     · cases h
   · cases h
 
-theorem afterOpening_none {angle : Bool} {r : List Char} (h : afterOpening angle r = .ok none) (m : List Char) :
-    ¬ HasName (opening angle :: r) angle m := by
-  rintro ⟨a, he, hn, hs⟩
-  have he : r = m ++ closing angle :: a := by
-    cases angle <;> simpa [opening, closing] using he
+theorem afterOpening_none {angle : Bool} {r m a : List Char} (h : afterOpening angle r = .ok none)
+    (he : r = m ++ closing angle :: a) (hn : closing angle ∉ m) (hs : AllSpace a ∨ ¬ NameOk angle m) : False := by
   subst he
   unfold afterOpening at h
-  rw [takeWhile_prefix (closing_notin hn), List.drop_left] at h
+  rw [takeWhile_prefix hn, List.drop_left] at h
   simp only [↓reduceIte] at h
   split at h
-  · cases h
-  · rename_i is hl
-    rw [ite_eq_left ((allSpace_iff hl).2 hs), ite_eq_left (nameOk_iff.2 hn)] at h
+  · rename_i ho
+    replace hs := hs.resolve_right fun h => h (nameOk_iff.1 ho)
+    obtain ⟨is, h1, h2⟩ := hs
+    rw [lex_iff.2 h1] at h
+    simp only at h
+    rw [ite_eq_left (List.all_eq_true.2 h2)] at h
     cases h
+  · cases h
 
-theorem hasName_opening {cs : List Char} {angle : Bool} {m : List Char} (h : HasName cs angle m) :
-    ∃ r, cs = opening angle :: r := by
-  obtain ⟨a, rfl, -⟩ := h
-  cases angle <;> exact ⟨_, rfl⟩
+theorem hasName_form {cs : List Char} {angle : Bool} {m : List Char} (h : HasName cs angle m) : HasForm cs := by
+  obtain ⟨a, h1, h2, h3⟩ := h
+  exact ⟨angle, m, a, h1, closing_notin h2, .inl h3⟩
 
 theorem headerName_some {cs : List Char} {angle : Bool} {name : String}
     (h : headerName cs = .ok (some (angle, name))) : HasName cs angle name.toList := by
@@ -453,12 +451,10 @@ theorem headerName_some {cs : List Char} {angle : Bool} {name : String}
   · obtain ⟨rfl, h⟩ := afterOpening_some h; exact h
   · cases h
 
-theorem headerName_none {cs : List Char} (h : headerName cs = .ok none) (b : Bool) (m : List Char) :
-    ¬ HasName cs b m := by
-  intro hn
-  obtain ⟨r, rfl⟩ := hasName_opening hn
+theorem headerName_none {cs : List Char} (h : headerName cs = .ok none) : ¬ HasForm cs := by
+  rintro ⟨angle, m, a, rfl, h1, h2⟩
   rw [headerName_eq] at h
-  cases b <;> exact afterOpening_none h m hn
+  cases angle <;> exact afterOpening_none h rfl h1 h2
 
 theorem spelling_text (ts : List Tok) : spelling (text ts) = spellToks ts := by
   induction ts with
@@ -470,7 +466,7 @@ theorem afterName_eq {s : SLine} {l : Line} (h : SameLine s l) :
   unfold SLine.afterName Line.afterName; rw [afterHash_eq h]
 
 theorem includeName_sound {env : Env} {s : SLine} {l : Line} (h : SameLine s l) {args : List Tok} {angle : Bool}
-    {name : String} (hn : includeName env l args = .ok (angle, name)) :
+    {name : String} {n : Nat} (hn : includeName env n l args = .ok (angle, name)) :
     IncludeName .safecc (ctx env) s (text args) angle name.toList := by
   unfold includeName at hn
   split at hn
@@ -510,10 +506,10 @@ theorem includeName_unique {χ : Choices} {Γ : Ctx} {s : SLine} {args : Text} {
   | direct h1 =>
     cases h' with
     | direct h2 => exact key h1 h2
-    | computed h2 => exact absurd h1 (h2 _ _)
+    | computed h2 => exact absurd (hasName_form h1) h2
   | computed h1 h2 h3 =>
     cases h' with
-    | direct h4 => exact absurd h4 (h1 _ _)
+    | direct h4 => exact absurd (hasName_form h4) h1
     | computed _ h4 h5 => cases repl_unique h2 h4; exact key h3 h5
 
 theorem found_sound {t : Target} {files : String → Option String} {st : St} {pst : State} (hp : pst.path = st.path)
@@ -650,11 +646,15 @@ theorem dropPragmas_sound : ∀ {ts : List Tok} {out out' : Array Tok}, dropPrag
             · cases h
             rename_i hln
             split at h
+            · cases h
+            rename_i hva
+            split at h
             · rename_i hp
               obtain ⟨o, h1, h2⟩ := dropPragmas_sound h
-              refine ⟨o, .op (is := is) ht.1 ht.2 ((isPunct_iff _ _).1 hc.1) hc.2.1 ((isPunct_iff _ _).1 hc.2.2) ?_ ?_ ?_ h1, h2⟩
+              refine ⟨o, .op (is := is) ht.1 ht.2 ((isPunct_iff _ _).1 hc.1) hc.2.1 ((isPunct_iff _ _).1 hc.2.2) ?_ ?_ ?_ ?_ h1, h2⟩
               · rw [← destringize_eq]; exact lex_sound hl
               · simpa using hln
+              · rw [← itemToks_eq]; simpa using hva
               · rw [← itemToks_eq]; exact pragmaOk_sound hp
             · cases h
           · cases h
@@ -673,10 +673,10 @@ theorem pragmas_unique {ts o : List PTok} (h : Pragmas ts o) : ∀ {o' : List PT
     cases h with
     | keep _ h => rw [ih h]
     | op h2 h3 => exact absurd ⟨h2, h3⟩ h1
-  | op h1 h2 _ _ _ _ _ _ _ ih =>
+  | op h1 h2 _ _ _ _ _ _ _ _ ih =>
     intro o' h
     cases h with
     | keep h3 _ => exact absurd ⟨h1, h2⟩ h3
-    | op _ _ _ _ _ _ _ _ h => exact ih h
+    | op _ _ _ _ _ _ _ _ _ h => exact ih h
 
 end safecc.Front.PP

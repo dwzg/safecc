@@ -48,6 +48,8 @@ example : Gives4 [] "#if 0\n#if 1 +\n#elif )\n#else x\n#endif y\n#ifdef\n#endif\
   gives4 (by by_kernel)
 example : Gives4 [] "#if 0\n#include\n#include <nothing.h>\n#error no\n#unknown\n# 3\n#define\n#line 0\n#endif\na\n" "a" :=
   gives4 (by by_kernel)
+example : Gives4 [] "#if 0\n#pragma __VA_ARGS__\n#define __VA_ARGS__\n#undef __VA_ARGS__\n#line __VA_ARGS__\n#endif\na\n" "a" :=
+  gives4 (by by_kernel)
 example : Gives4 [] "#ifdef X\n__VA_ARGS__ #\n#else\na\n#endif\n#ifndef X\nb\n#endif\n" "a b" := gives4 (by by_kernel)
 -- §6.10.1p6: the conditions in their order; none behind the group that is processed is evaluated
 example : Gives4 [] "#if 1\na\n#elif 1 / 0 (\nb\n#elif __VA_ARGS__\n#else\nc\n#endif\n" "a" := gives4 (by by_kernel)
@@ -147,6 +149,27 @@ theorem extra {i e : SLine} {b : Bool} {n : String} {x : PP.Elt} {a : Text} {r :
     | elifTrue h => cases h6; exact elif h7 h
     | elifFalse h => cases h6; exact elif h7 h
 
+/-- §6.10.3p5: `__VA_ARGS__` stands in no `#pragma` of a group that is processed. -/
+theorem pragma_va {l : SLine} {a : Text} {t : PTok} {ls : List SLine} (hk : l.kind = .named "pragma" a) (ht : .tok t ∈ a)
+    (h1 : t.kind = .ident) (h2 : t.s = "__VA_ARGS__") : ¬ Exec χ .rv64 fs st (l :: ls) st' o := by
+  intro h
+  generalize hT : l :: ls = T at h
+  cases h with
+  | nil => cases hT
+  | @text _ _ ts _ _ _ _ h3 h4 =>
+    cases ts with
+    | nil => exact h3 rfl
+    | cons y ts =>
+      simp only [List.cons_append, List.cons.injEq] at hT
+      have := (h4 y (List.mem_cons_self ..)).1; rw [← hT.1, hk] at this; cases this
+  | null h3 | define h3 | undef h3 | line h3 | incl h3 => cases hT; rw [hk] at h3; simp at h3
+  | pragma h3 _ h4 => cases hT; rw [hk] at h3; cases h3; exact h4 _ ht ⟨h1, h2⟩
+  | ifTrue h3 | ifFalse h3 =>
+    have := (List.cons.inj (by simpa using hT)).1
+    subst this
+    obtain ⟨_, _, h4, hm⟩ := cond_opens h3
+    rw [hk] at h4; cases h4; revert hm; decide
+
 /-! ## Files (§6.10.2) and what goes over their ends -/
 
 example : Gives4 [("inc.h", "#define A 1\nb A\n")] "#include \"inc.h\"\nA\n" "b 1 1" := gives4 (by by_kernel)
@@ -154,6 +177,64 @@ example : Gives4 [("d/a.h", "#include \"b.h\"\n"), ("d/b.h", "x\n")] "#include \
 -- §6.10.2p4: a header name made by replacement; p3: a header where there is no such file
 example : Gives4 [("inc.h", "x\n")] "#define H \"inc.h\"\n#include H\n" "x" := gives4 (by by_kernel)
 example : Gives4 [] "#include \"stdbool.h\"\ntrue\n" "1" := gives4 (by by_kernel)
+
+/-- §6.4.7p3, §6.10.2p4: a line that begins with characters between `<` and `>`, or between quotes, for which the
+behaviour is undefined has no meaning, whatever is behind them (`a`), and whatever macros there are: it is not
+macro-replaced. -/
+theorem undefined_name {χ : Choices} {Γ : Ctx} {l : SLine} {args : Text} {angle b : Bool} {m a n : List Char}
+    (hl : l.afterName.flatMap Item.spelling = (if angle then '<' else '"') :: m ++ (if angle then '>' else '"') :: a)
+    (hm : (if angle then '>' else '"') ∉ m) (hn : ¬ NameOk angle m) : ¬ IncludeName χ Γ l args b n := by
+  intro h
+  cases h with
+  | computed h => exact h (hl ▸ ⟨angle, m, a, rfl, hm, .inr hn⟩)
+  | direct h =>
+    rw [hl] at h
+    obtain ⟨a', h1, h2, -⟩ := h
+    have hb : angle = b := by cases angle <;> cases b <;> first | rfl | exact absurd (List.cons.inj h1).1 (by decide)
+    subst hb
+    -- both names end at the first closing delimiter
+    have h3 : m ++ closing angle :: a = n ++ closing angle :: a' := (List.cons.inj h1).2
+    have h4 := congrArg (List.takeWhile (· != closing angle)) h3
+    rw [takeWhile_prefix (c := closing angle) hm, takeWhile_prefix (closing_notin h2)] at h4
+    exact hn (h4 ▸ h2)
+
+/-- The line behind `#include` is `cs`. -/
+abbrev Incl (cs : String) (l : SLine) : Prop := l.afterName.flatMap Item.spelling = cs.toList
+
+section
+variable {χ : Choices} {Γ : Ctx} {l : SLine} {args : Text} {b : Bool} {n : List Char}
+
+-- each character of §6.4.7p3 between `<` and `>`, where macros could make a header name of the line
+example (h : Incl "<F('a')>" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := true) (m := "F('a')".toList) (a := []) h (by decide) (fun h => h.2.2.1 (by decide))
+example (h : Incl "<F(\\)>" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := true) (m := "F(\\)".toList) (a := []) h (by decide) (fun h => h.2.2.2.1 (by decide))
+example (h : Incl "<F(\"a\")>" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := true) (m := "F(\"a\")".toList) (a := []) h (by decide) (fun h => h.2.2.2.2.1 (by decide))
+example (h : Incl "<a//b>" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := true) (m := "a//b".toList) (a := []) h (by decide)
+    (fun h => (h.2.2.2.2.2.2 ['a'] ['b']).1 rfl)
+example (h : Incl "<a/*b>*/" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := true) (m := "a/*b".toList) (a := ['*', '/']) h (by decide)
+    (fun h => (h.2.2.2.2.2.2 ['a'] ['b']).2 rfl)
+-- the `>` in a string literal, with something behind it
+example (h : Incl "<F(\"b>c\")>" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := true) (m := "F(\"b".toList) (a := "c\")>".toList) h (by decide)
+    (fun h => h.2.2.2.2.1 (by decide))
+-- and between quotes
+example (h : Incl "\"a'b\"" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := false) (m := "a'b".toList) (a := []) h (by decide) (fun h => h.2.2.1 (by decide))
+example (h : Incl "\"a\\b\"" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := false) (m := "a\\b".toList) (a := []) h (by decide) (fun h => h.2.2.2.1 (by decide))
+example (h : Incl "\"a//b\"" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := false) (m := "a//b".toList) (a := []) h (by decide)
+    (fun h => (h.2.2.2.2.2.2 ['a'] ['b']).1 rfl)
+example (h : Incl "\"a/*b\"" l) : ¬ IncludeName χ Γ l args b n :=
+  undefined_name (angle := false) (m := "a/*b".toList) (a := []) h (by decide)
+    (fun h => (h.2.2.2.2.2.2 ['a'] ['b']).2 rfl)
+end
+-- something behind a name that is allowed: §6.10.2p4
+example : Gives4 [] "#define E\n#include <stdbool.h> E\ntrue\n" "1" := gives4 (by by_kernel)
 
 -- a file is found before the header with its name, in quotes
 example : Gives4 [("stdbool.h", "mine\n")] "#include \"stdbool.h\"\n#include <stdbool.h>\ntrue\n" "mine 1" :=

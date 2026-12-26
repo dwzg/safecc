@@ -969,6 +969,30 @@ edit safecc/Front/PP/ExecSpec.lean
 -      (∀ l ∈ ts, l.kind = .text ∧ l.NoLone ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 +      (∀ l ∈ ts, l.kind = .text ∧ (l.NoLone ∨ True) ∧ NoVa l.text) → (∀ l, rest.head? = some l → l.kind ≠ .text) →
 
+mutant spec-exec-pragma
+kind spec
+what __VA_ARGS__ may stand in a #pragma (§6.10.3p5); until 2026-12-26 both had this fault
+follow control has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-      l.kind = .named "pragma" a → l.Proper → NoVa a → PragmaOk (classed (toksOf a)) →
++      l.kind = .named "pragma" a → l.Proper → NoVa [] → PragmaOk (classed (toksOf a)) →
+edit safecc/Front/Preprocess.lean
+-    match l.check "pragma" args with
++    match l.check "pragma" [] with
+
+mutant spec-exec-form
+kind spec
+what an #include line with a character that leaves a header name undefined is macro-replaced (§6.4.7p3, §6.10.2p4); until 2026-12-26 both had this fault in part
+follow headerName has the rule too
+suites goals unit run
+edit safecc/Front/PP/ExecSpec.lean
+-    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∨ ¬ NameOk angle name)
++    (if angle then '>' else '"') ∉ name ∧ (AllSpace a ∧ NameOk angle name)
+edit safecc/Front/Preprocess.lean
+-        else .error "preprocess: a header name is empty or has ', \\, \", // or /* in it (undefined, C17 6.4.7p3)"
++        else .ok none
+
 mutant spec-scope-enumerator
 kind spec
 what an enumeration constant is not declared as an ordinary identifier (§6.7.2.2p3)
@@ -1104,3 +1128,63 @@ suites goals
 edit safecc/Front/Scoping.lean
 -  | (_, true) :: (.punct "(", _) :: _ => true
 +  | (_, true) :: (.punct "(", _) :: _ => false
+
+mutant spec-taken-restrict
+kind spec
+what the parser refuses restrict beside a typedef name, which can name a pointer type (§6.7.3p2)
+follow parse asks the same function at its end, so valid programs are refused
+suites goals
+edit safecc/Front/Taken.lean
+-def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict && !(specs ss).any isTypedefName
++def badRestrict (ss : Tree) : Bool := (specs ss).any isRestrict
+
+mutant spec-taken-declarations
+kind spec
+what declarations before the body of a function are said to be taken without an identifier list (§6.9.1p5, p6)
+follow the parser refuses them as before, so parse_complete is false
+suites goals
+edit safecc/Front/Taken.lean
+-  | .functionDefinition, [ss, d, _, _] => badRestrict ss || !hasIdents d
++  | .functionDefinition, [ss, _, _, _] => badRestrict ss
+
+# ---------------------------------------------------------------- parser
+
+mutant parser-paren
+kind backend
+what more than two pairs of parentheses around the name of a function are not looked through (§6.7.6p6); until 2026-12-26 the parser had this fault
+suites unit run
+edit safecc/Front/Parse.lean
+-  | .ident _ => true
+-  | .paren d => isJustNameD d
+-  | .none | .array .. | .func .. => false
++  | .ident _ => true
++  | .paren (.mk [] (.ident _)) => true
++  | .paren (.mk [] (.paren (.mk [] (.ident _)))) => true
++  | _ => false
+
+mutant parser-taken
+kind backend
+what parse does not ask at its end whether it takes the tree; its functions refuse the same programs, so no test can see it
+suites unit run
+edit safecc/Front/Parse.lean
+-      if Scoping.taken t then pure tu
+-      else throw "parse: internal error: the syntax tree is one that the parser refuses"
++      pure tu
+
+# ---------------------------------------------------------------- preprocessor
+
+mutant pp-variadic
+kind backend
+what a macro with ... needs two arguments for the ... (§6.10.3p4)
+suites unit run
+edit safecc/Front/Preprocess.lean
+-  else if args.length > n then
++  else if args.length > n + 1 then
+
+mutant pp-if-steps
+kind backend
+what the parser of #if gives up at an expression that nests parentheses more than some twenty deep, which no test has
+suites unit run
+edit safecc/Front/PPExpr.lean
+-  let (e, rest) ← parseCond (8 * ts.length + 8) ts
++  let (e, rest) ← parseCond (ts.length + 20) ts

@@ -209,15 +209,16 @@ lines by hand for 1,800 generated ones. And every change of the elaborator would
 
 It touches many files of `Sem`, so it waits until nobody else works there.
 
-## 4. The parser accepts what has a derivation: planned
+## 4. The parser accepts what has a derivation
 
-`parse_sound` says that a tree of `parse` is right. The other direction:
+`parse_sound` says that a tree of `parse` is right. The other direction, in `safecc/Front/Complete.lean`:
 
 * `parse_complete`: if `Right (ts.map tok) t` and `taken t`, then `parse ts = .ok tu` with `tu.tree = t`.
 * `parse_iff`: `parse ts` succeeds if and only if there is such a `t`.
 
 `taken` is a function on trees with a clause for each thing that `parse` refuses; `parse` asks it at its end, too.
-The fuel does not appear: `parseRaw` has 64 + 32 for each token, which is to be proved enough.
+The fuel does not appear: `parseRaw` has 64 + 32 for each token, which is proved enough. Nothing limits the depth of
+nesting; the executable can run out of stack (100,000 nested parentheses are parsed).
 
 | Clause | A program with it |
 |---|---|
@@ -240,7 +241,19 @@ parser found what is corrected now:
 * in `int (*f(int a))[sizeof(struct { int g(int T); })] { ... }` the body had the parameters of `g`;
 * the rule on `_Atomic (` above.
 
-**The proof**: one induction over the size of the tree. A lemma for each nonterminal says that the function
-reads the tokens of the tree and gives a syntax tree with this derivation, if the next token cannot continue the
-nonterminal. Which token can begin or continue one is in `Scope/First.lean` and `Scope/Lists.lean`. Estimate: 3,000
-to 4,000 lines.
+**The proof** (`safecc/Front/Complete/`): `Reads` says that a function of the parser reads the tokens of a tree and
+gives a syntax tree with this derivation, if the next token cannot continue it. Which token can begin or continue a
+nonterminal is in `Scope/First.lean` and `Scope/Lists.lean`, as for the uniqueness. One induction over the size of the
+tree for what contains each other (`Parse.good`: expressions, type names, specifiers, declarators, parameters,
+initializers); then declarations, statements and the translation unit. The checks at the end of `parse` pass what
+is right (`Checks.lean`). 6,900 lines; the estimate was 3,000 to 4,000.
+
+For the proof the parser changed in three places. The scope of the parameters goes into the body of a function as it is,
+without a second declaration of each; the block of the body is a scope of its own; and `__func__` is refused wherever an
+identifier is declared. Only the last one changes what is accepted: a member with this name is refused too, as by gcc.
+
+That the block of the body is a scope of its own is a matter of the parser and of `Scoped` alone. By §6.2.1p4 the
+parameters have the scope of this block, so `int f(int a) { typedef int a; ... }` breaks §6.7p3, and the elaborator
+rejects it. Which names are typedef names is the same with one scope or with two.
+
+Goals: `safecc_tests/Refused.lean`, for each clause of `taken`. Four mutants, two of the parser.

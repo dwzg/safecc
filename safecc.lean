@@ -143,6 +143,11 @@ import safecc.Front.PP.Group
 import safecc.Front.PP.Direct
 import safecc.Front.PP.Exec
 import safecc.Front.PP.ExecUnique
+import safecc.Front.PP.Total
+import safecc.Front.PP.IfTotal
+import safecc.Front.PP.DirectTotal
+import safecc.Front.PP.GroupTotal
+import safecc.Front.PP.ExecTotal
 import safecc.Front.Token
 import safecc.Front.Grammar
 import safecc.Front.Ast
@@ -152,6 +157,7 @@ import safecc.Front.Callees
 import safecc.Front.Rewrite
 import safecc.Front.Parse
 import safecc.Front.Scope.OneTree
+import safecc.Front.Complete
 import safecc.Front.TokenSpec
 import safecc.Front.Split
 import safecc.Front.Units

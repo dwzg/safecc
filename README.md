@@ -31,12 +31,15 @@ repository has:
   the grammar of §6.4 (`safecc --lex FILE`), and phase 4, the
   preprocessor, with the freestanding headers built in (`safecc -E FILE`;
   tested against gcc and clang), whose tokens are proved to be those that §6.10
-  gives (`preprocess_sound`); phases 5 to 7, the tokens with
+  gives (`preprocess_sound`), and which is proved to reject no file with a
+  meaning, but for three named limits (`preprocess_iff`); phases 5 to 7, the tokens with
   the values and types of their constants, proved to be those of a
   specification of §6.4 (`safecc --tokens FILE`, `tokens_iff`); and
   the parser, proved sound against a table of the grammar of C17
   Annex A.2 and the rules that say which derivation is meant, as those
-  for typedef names (`safecc --parse FILE`, `parse_sound`);
+  for typedef names, and proved to accept every program with such a
+  derivation but for six named forms (`safecc --parse FILE`, `parse_sound`,
+  `parse_iff`);
 - the elaborator, from syntax trees to the core language, with every
   implicit conversion written out and the constraints of clause 6
   checked (tested against gcc and clang; what is not supported is

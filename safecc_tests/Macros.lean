@@ -496,6 +496,14 @@ example (O : Text) : ¬ Repl .safecc glueDef [] [.tok (nm "c"), .tok (pu "("), .
         rw [show ("u00c1" : String).toList = (nm "u00c1").s.toList from rfl, h]; simp
       revert h1; decide
 
+/-- §6.10.3p5: nor the identifier `__VA_ARGS__`. -/
+example (O : Text) : ¬ Repl .safecc glueDef [] [.tok (nm "c"), .tok (pu "("), .tok (nm "__VA_"),
+    .tok (pu ","), .tok (nm "ARGS__"), .tok (pu ")")] O := by
+  intro h
+  obtain ⟨z, h⟩ := glue_only (by decide) (by decide) h
+  cases h with
+  | tok _ _ h => exact h (by decide)
+
 /-- `#define s(a) #a` and an argument of one token. -/
 theorem hash_only {χ : Choices} {post : Text} {t : PTok} {O : Text} (ht : depth false 0 [.tok t] = some 0)
     (h : Repl χ (one "s" ["a"] (.tok (pu "#") :: .tok (nm "a") :: post)) [] [.tok (nm "s"), .tok (pu "("), .tok t,
