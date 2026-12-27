@@ -176,12 +176,12 @@ int main(void) { x = x + 2; return (int)(x >> 32) + (int)x * 41; }
   | .ok tu => tu.tree.yield == u.tree.yield
   | .error _ => false
 
-/-- Whether `runSource` gives the value `x` and an executable that reads as
+/-- Whether `runSource` gives the value `x`, without an access to a device, and an executable that reads as
 an image in `[2^31, 2^32)`. -/
 def gives (r : Except SrcFail (Compiled × SV × Mem)) (x : Int) : Bool :=
   match r with
-  | .ok (o, v, _) =>
-    decide (v.toInt = x) && match safecc.Rv.Elf.parse o.file with
+  | .ok (o, v, m') =>
+    decide (v.toInt = x) && (Interp.deviceEvents o.pf m'.events.reverse).isEmpty && match safecc.Rv.Elf.parse o.file with
       | some img => inRam img
       | none => false
   | .error _ => false
@@ -206,14 +206,14 @@ theorem exits_of_gives {tu : Ast.TransUnit} {fuel d fpFuel : Nat} {x : Int}
   split at h
   case h_2 => cases h
   rename_i o v m' hr
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨rfl, h⟩ := h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff] at h
+  obtain ⟨⟨rfl, hd⟩, h⟩ := h
   split at h
   case h_2 => cases h
   rename_i img hi
   refine ⟨o, v, m', img, hr, hi, fun σ0 => ?_⟩
   obtain ⟨-, σ1, h1, k, i, no, σ', h2, h3, -⟩ := runSource_sail (by simp [target, Target.all]) rfl hr hi (board_loaded h σ0)
-    (board_ram h σ0) (.clint rfl rfl (clintAt_default _ _ _ rfl rfl)) hcr (board_preReset img σ0)
+    (board_ram h σ0) (.clint rfl rfl (clintAt_default _ _ _ rfl rfl)) hcr (board_preReset img σ0) hd
   exact ⟨σ1, h1, k, i, no, σ', h2, h3⟩
 
 set_option maxRecDepth 100000 in

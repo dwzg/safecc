@@ -319,7 +319,7 @@ def evalCall (P : LProg) (call : String → List SV → Mem → Except Err (Opti
       match lstores dm f.σ (f.params.map (·.2)) ps vs m1 with
       | .error u => .error (.err (.ub u))
       | .ok m2 =>
-        match evalR dm fstF callF fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
+        match evalR dm fstF callF fuel (f.env P.sigs call ps P.fst P.pf) m2 (.compound f.body) none with
         | .error h => .error (.halt h)
         | .ok (.jump (.ret (some (t, w))) m3) =>
           if f.ret ≠ .void ∧ t = f.ret then

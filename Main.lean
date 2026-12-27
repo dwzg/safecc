@@ -32,7 +32,9 @@ def usage : String :=
   "                                                    semantics, the specification of C\n" ++
   "                                                    in the end-to-end theorems, with\n" ++
   "                                                    the addresses and the frames of the\n" ++
-  "                                                    executable for the target)\n" ++
+  "                                                    executable for the target; --device,\n" ++
+  "                                                    --reads and --trace as for --run,\n" ++
+  "                                                    --top as for -o)\n" ++
   "       safecc --profile FILE... [--target rv64|rv32]   (say whether the program is in\n" ++
   "                                                    the safe profile, and the bound on\n" ++
   "                                                    its memory if it has one)\n" ++
@@ -47,7 +49,7 @@ def usage : String :=
   "                                                     with --bounded, it must also have\n" ++
   "                                                     a bound on its memory: no call\n" ++
   "                                                     through a pointer, no recursion)\n" ++
-  "       --device BASE:SIZE[:WIDTH]   (with --run, --profile or -o, as often as needed:\n" ++
+  "       --device BASE:SIZE[:WIDTH]   (with --run, --run-surface, --profile or -o, as often as needed:\n" ++
   "                                     the platform has a device with SIZE bytes of\n" ++
   "                                     registers at the address BASE, which a volatile\n" ++
   "                                     access through a pointer made from an integer\n" ++
@@ -194,7 +196,8 @@ def ubNote (pf : C.Platform) : C.UB → String
   | .arithNoObject =>
     if pf.devices.isEmpty then "" else
       ": arithmetic on a pointer to a device, as for an element of an array there, or for \
-bit-fields behind the first unit of a run (a `: 0` before them starts a new one)"
+bit-fields behind the first unit of a run (a `: 0` before them starts a new one); \
+an address computed as an integer is fine: *(volatile unsigned *)(BASE + 4 * i)"
   | _ => ""
 
 /-- Run the program of the files in the interpreter of the C semantics
@@ -246,8 +249,9 @@ executable, as the theorem does. A run without a value is reported with
 status 125, as `--run` does, and says why; a program that safecc rejects, or
 that is outside the fragment of the surface semantics, with status 1. The
 fuel is a bound on how deep the evaluation nests, which no run that ends in a
-useful time reaches. -/
-def runSurface (t : Target) (file : String) : IO UInt32 := do
+useful time reaches. The program is compiled with the layout `ly`, whose devices (`--device`) it can access; they answer
+`ly.input` (`--reads`). With `trace` its accesses to them are printed as `--run` does, when `main` has returned. -/
+def runSurface (t : Target) (file : String) (ly : Compiler.Layout := {}) (trace : Bool := false) : IO UInt32 := do
   let fail (status : UInt32) (msg : String) : IO UInt32 := do
     IO.eprintln s!"safecc: {file}: {msg}"
     return status
@@ -255,15 +259,18 @@ def runSurface (t : Target) (file : String) : IO UInt32 := do
   | .error e => fail 1 e
   | .ok tu =>
     let fuel := 1000000000
-    match Front.Sem.runSource t file tu {} fuel fuel fuel with
-    | .ok (_, v, _) => return (v.toInt % 256).toNat.toUInt32
+    match Front.Sem.runSource t file tu ly fuel fuel fuel with
+    | .ok (o, v, m) =>
+      if trace then
+        for e in C.Interp.deviceEvents o.pf m.events.reverse do IO.println (showEvent e)
+      return (v.toInt % 256).toNat.toUInt32
     | .error (.reject e) => fail 1 e
     | .error .outside | .error .main => fail 1 "outside the fragment of the surface semantics"
     | .error .wide =>
       fail 1 "outside the fragment of the surface semantics on this target: the lowering is not proved for it"
     | .error .start | .error (.why (.err .room)) => fail 125 "out of memory"
     | .error (.why (.err (.ub u))) =>
-      fail 125 s!"undefined behaviour: {((reprStr u).splitOn ".").getLastD ""} (C17 {u.clause})"
+      fail 125 s!"undefined behaviour: {((reprStr u).splitOn ".").getLastD ""} (C17 {u.clause}){ubNote { devices := ly.devices } u}"
     | .error (.why (.err .clobbered)) => fail 125 "an object of the implementation was overwritten"
     | .error (.why (.err .unseq)) => fail 125 "undefined behaviour: unsequenced (C17 6.5p2)"
     | .error (.why (.halt .fuel)) => fail 125 "out of fuel"
@@ -436,8 +443,14 @@ def main (args : List String) : IO UInt32 := do
         withTarget n (runFiles · (f :: fs) false c sf o.platform tr)
       | _ => IO.eprintln usage; return 2
     | _ => IO.eprintln usage; return 2
-  | ["--run-surface", file] => runSurface Target.rv64 file
-  | ["--run-surface", file, "--target", n] => withTarget n (runSurface · file)
+  | "--run-surface" :: rest =>
+    match parseOpts rest {} with
+    | some o =>
+      match o with
+      | { files := [f], out := none, target := n, checked := false, safe := false, bounded := false, trace := tr, .. } =>
+        withTarget n (runSurface · f { o.layout with input := fun _ _ _ => o.reads } tr)
+      | _ => IO.eprintln usage; return 2
+    | _ => IO.eprintln usage; return 2
   | "--profile" :: rest =>
     match parseOpts rest {} with
     | some o =>

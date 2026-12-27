@@ -156,7 +156,11 @@ iterations of its loop, its clock ticking, the hart has taken the trap of the
 "environment call from M-mode", `mepc` is the address of that `ecall`, `a7`
 holds 93, the number of `exit`, and `a0` holds `v`. The model is a function,
 so this is the only thing the hart does. Of the CLINT, `msip` and `mtimecmp`
-hold what the program's accesses to devices leave (`ClintWrites`). -/
+hold what the program's accesses to devices leave (`ClintWrites`).
+
+The run may make no access to a device (`hd`): `runSource` reads the answers of the devices from the layout's input
+(`Layout.input`), while the model's CLINT gives its own, and no theorem here ties the two together. A
+program without such an access does the same for any answers. -/
 theorem runSource_sail {t : Target} {path : String} {tu : Front.Ast.TransUnit} {ly : Layout}
     {fuel d fpFuel : Nat} {o : Compiled} {v : Front.Sem.SV} {m' : Mem} {img : safecc.Rv.Elf.Image}
     {σ : SState}
@@ -164,15 +168,15 @@ theorem runSource_sail {t : Target} {path : String} {tu : Front.Ast.TransUnit} {
     (h : Front.Sem.runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
     (himg : safecc.Rv.Elf.parse o.file = some img) (hld : Loaded img σ)
     (hin : InMainMemory img (σ.read .pma_regions)) (hdevs : BoardDevices ly (σ.read .pma_regions))
-    (hcr : ReservationIdle) (hp : PreReset σ) :
+    (hcr : ReservationIdle) (hp : PreReset σ) (hd : deviceEvents o.pf m'.events.reverse = []) :
     t.dataModel.inRange .int v.toInt ∧
     ∃ σ1, run (reset ()) σ = .ok ((), σ1) ∧
     ∃ k i no σ', sailAt 0 0 σ1 k = some (i, no, σ') ∧ ExitCall σ' (o.pf.halt + 4) v.toInt ∧
       ClintWrites (clintOf σ) (deviceEvents o.pf m'.events.reverse) (clintOf σ') := by
   obtain ⟨prog, ctx, m, p, hc, hst, hv, hrun⟩ := Front.Sem.runSource_core ht h
-  obtain ⟨σ1, I, hr, -, -, -, -, -, hex⟩ := compile_sail ht hxl hc hst (fun I => (hrun I).1) himg hld hin hdevs
+  obtain ⟨σ1, I, hr, -, -, -, -, -, hex⟩ := compile_sail ht hxl hc hst (fun I => (hrun I (.inr hd)).1) himg hld hin hdevs
     hcr hp
-  exact ⟨hv, σ1, hr, hex _ _ (((hrun I).2.1 _ _).2 ⟨rfl, rfl⟩)⟩
+  exact ⟨hv, σ1, hr, hex _ _ (((hrun I (.inr hd)).2.1 _ _).2 ⟨rfl, rfl⟩)⟩
 
 /-- **The run of the model, step by step.** As `runSource_sail`: from its
 reset the model runs in step with safecc's machine of the executable, whose
@@ -181,7 +185,8 @@ steps the two agree on the program counter, the integer registers and the
 memory, so the hart goes from instruction to instruction as that machine
 does, and it is in the configuration `MConfig`. That machine never fails, terminates with the exit status `v` and the
 program's accesses to devices as its trace, with no other, and does not run
-forever. -/
+forever. As there, the run may make no access to a device (`hd`), since the model's answers are not tied to the
+layout's input. -/
 theorem runSource_sail_run {t : Target} {path : String} {tu : Front.Ast.TransUnit} {ly : Layout}
     {fuel d fpFuel : Nat} {o : Compiled} {v : Front.Sem.SV} {m' : Mem} {img : safecc.Rv.Elf.Image}
     {σ : SState}
@@ -189,7 +194,7 @@ theorem runSource_sail_run {t : Target} {path : String} {tu : Front.Ast.TransUni
     (h : Front.Sem.runSource t path tu ly fuel d fpFuel = .ok (o, v, m'))
     (himg : safecc.Rv.Elf.parse o.file = some img) (hld : Loaded img σ)
     (hin : InMainMemory img (σ.read .pma_regions)) (hdevs : BoardDevices ly (σ.read .pma_regions))
-    (hcr : ReservationIdle) (hp : PreReset σ) :
+    (hcr : ReservationIdle) (hp : PreReset σ) (hd : deviceEvents o.pf m'.events.reverse = []) :
     ∃ (σ1 : SState) (I : safecc.Rv.Input),
       let is := Emit.startOf t o.mem o.top o.FB o.main.addr
       let V := outside (max 4096 o.pf.floor) (o.code.TB + 4 * o.code.text.length)
@@ -205,9 +210,9 @@ theorem runSource_sail_run {t : Target} {path : String} {tu : Front.Ast.TransUni
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges (ofSail σ) := by
   obtain ⟨prog, ctx, m, p, hc, hst, hv, hrun⟩ := Front.Sem.runSource_core ht h
-  obtain ⟨σ1, I, hr, hn, hs, hT, hD, -, -⟩ := compile_sail ht hxl hc hst (fun I => (hrun I).1) himg hld hin hdevs
+  obtain ⟨σ1, I, hr, hn, hs, hT, hD, -, -⟩ := compile_sail ht hxl hc hst (fun I => (hrun I (.inr hd)).1) himg hld hin hdevs
     hcr hp
-  obtain ⟨-, hterm, hdiv⟩ := hrun I
+  obtain ⟨-, hterm, hdiv⟩ := hrun I (.inr hd)
   refine ⟨σ1, I, hr, hn, hs, fun x tr => ?_, fun h => hdiv (hD.mpr h)⟩
   rw [hT x tr]
   constructor

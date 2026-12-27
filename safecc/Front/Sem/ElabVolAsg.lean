@@ -227,7 +227,7 @@ theorem QR.vbBy (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Point
       hE _ 0 _ (QL.via hc hp hq) y fr).mono fun m _ v m' fp h => ⟨fp, h⟩
 
 /-- `E1 = E2` for a volatile bit-field (`qvbStore`). -/
-theorem QR.vbStore (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
+theorem QR.vbStore (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
     (hu : UnitK u.kind) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : u.sh + b.width ≤ 8 * dm.sizeOf u.kind)
     (ho : dm.inRange (pdKind dm) (u.off : Int)) {core : Ident} {ps : Pointer}
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) {ve : Expr}
@@ -239,11 +239,11 @@ theorem QR.vbStore (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Po
         (unitSimpleE dm (bfVia pl lv) core b u (stashedEV core b.kind).e))
       (.int (bitKind dm b.kind b.width)) (qvbStore dm σ w p b u ps r1 R) := by
   refine QR.vbBy hs hc hsc hl hv (E := fun lv => unitSimpleE dm lv core b u (stashedEV core b.kind).e) (fun lv' o r hl' y _ => ?_) hw
-  obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc hu ho hl'
-  exact QR.unitStore hs hc hu ho hw0 hwk hsw hl' hg hgr hsc (QN.stashed hs hc hsc b.kind y)
+  obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc hdv hu ho hl'
+  exact QR.unitStore hs hc hdv hu ho hw0 hwk hsw hl' hg hgr hsc (QN.stashed hs hc hsc b.kind y)
 
 /-- `E1 op= E2`, `++E1` and `--E1` (`qvbUpd`). -/
-theorem QR.vbUpd (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
+theorem QR.vbUpd (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
     (hu : UnitK u.kind) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : u.sh + b.width ≤ 8 * dm.sizeOf u.kind)
     (ho : dm.inRange (pdKind dm) (u.off : Int)) {core cu : Ident} {ps pu : Pointer}
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (hcu : (env.lookup cu <|> ctx.globals.lookup cu) = some pu)
@@ -261,7 +261,7 @@ theorem QR.vbUpd (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Poin
   refine QR.mono (r := Sem.unitUpd dm σ u.kind u.off u.sh b ps pu false
       (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) kr cur (qstashed dm ps kr y {})) (qoff dm o r)) ?_
     fun m _ v m' f h => ⟨f, updOf_ok h⟩
-  refine QR.unitUpd (σ := σ) hs hc hu ho hw0 hwk hsw hl' hsc hcu (post := false) fun cur hcur hn => ?_
+  refine QR.unitUpd (σ := σ) hs hc hdv hu ho hw0 hwk hsw hl' hsc hcu (post := false) fun cur hcur hn => ?_
   rw [← bitKind_bfKind dm b.kind b.width]
   refine (QR.toKindN hs.sane hc (k := b.kind) (v := bfOpEV dm aop (curVEV dm cu b u) (stashedEV core kr)
     (bitKind dm b.kind b.width) kr) bfOpEV_t
@@ -272,7 +272,7 @@ theorem QR.vbUpd (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Poin
   exact qmap_of (qnum_of hv rfl) hw
 
 /-- `E++` and `E--` (`qvbPost`). -/
-theorem QR.vbPost (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
+theorem QR.vbPost (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {w : LvWay} {p : Option Pointer} {pl : Option Ident} {b : BitF} {u : BUnit}
     (hu : UnitK u.kind) (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind) (hsw : u.sh + b.width ≤ 8 * dm.sizeOf u.kind)
     (ho : dm.inRange (pdKind dm) (u.off : Int)) {core cu : Ident} {ps pu : Pointer}
     (hsc : (env.lookup core <|> ctx.globals.lookup core) = some ps) (hcu : (env.lookup cu <|> ctx.globals.lookup cu) = some pu)
@@ -289,7 +289,7 @@ theorem QR.vbPost (hs : PSane dm) (hc : ctx.dm = dm) {w : LvWay} {p : Option Poi
       (.int (bitKind dm b.kind b.width)) (Sem.unitUpd dm σ u.kind u.off u.sh b ps pu true
         (fun cur => qbfUpd dm aop (bfKind dm b.kind b.width) .int cur fun m => pure (.int 1, m, {})) (qoff dm o r)) := by
     intro lv' o r hl'
-    refine QR.unitUpd (σ := σ) hs hc hu ho hw0 hwk hsw hl' hsc hcu (post := true) fun cur hcur hn => ?_
+    refine QR.unitUpd (σ := σ) hs hc hdv hu ho hw0 hwk hsw hl' hsc hcu (post := true) fun cur hcur hn => ?_
     rw [← bitKind_bfKind dm b.kind b.width]
     refine (QR.toKindN hs.sane hc (k := b.kind) (v := bfOpEV dm aop (curVEV dm cu b u) oneEV
       (bitKind dm b.kind b.width) .int) bfOpEV_t
@@ -358,7 +358,7 @@ theorem elab_vbRead (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   cases hx
   have hbm : bfMemV dm σ e arrow f = some (b, u) := by simp [bfMemV, hq, hbase, hbf]
   have hl := QL.member hc (memberOffset_ext ha.ctenv hrn) evb
-  obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc hu hor hl
+  obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc ha.dev hu hor hl
   obtain ⟨-, -, u3⟩ := hu.spec hs
   obtain ⟨u1, u2, -⟩ := hu.spec hs
   have hW : dm.width u.kind = 8 * dm.sizeOf u.kind := by simp [DataModel.width, u2]; rfl
@@ -659,7 +659,7 @@ theorem elab_vbSet (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
   cases hae
   refine ⟨(k1.trans k2).trans k3, rfl, rfl, rfl, by rw [bitKind_bfKind], ?_⟩
   rw [← bitKind_bfKind]
-  refine (QR.vbStore (σ := σ) hs hc hu hw0 hwk hsw ho hcore evb hv hp3).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+  refine (QR.vbStore (σ := σ) hs hc ha.dev hu hw0 hwk hsw ho hcore evb hv hp3).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
   rwa [qrun_vbAsg hqty hbl hpsσ] at hx
 
 set_option maxHeartbeats 800000 in
@@ -704,7 +704,7 @@ theorem elab_vbOp (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow d
   obtain ⟨rfl, rfl⟩ := assignOpEV_vb (post := false) ha2.dm (fun h => hfix (hp2 h)) hfind hfu t2 (fun h => by cases h) hp1 he
   refine ⟨k1.trans k2, rfl, rfl, rfl, by rw [bitKind_bfKind], ?_⟩
   rw [← bitKind_bfKind]
-  refine (QR.vbUpd (σ := σ) hs hc hu hw0 hwk hsw ho hcore hcu evb ev2.toQN hp3).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+  refine (QR.vbUpd (σ := σ) hs hc ha.dev hu hw0 hwk hsw ho hcore hcu evb ev2.toQN hp3).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
   rw [qrun_vbUpd hqty hbl hpsσ hpu hop haop] at hx
   simpa [placeFor, hpr, hcr, kindOfCl, qval, qrun_qconvN] using hx
 
@@ -736,7 +736,7 @@ theorem elab_vbPre (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow 
     (fun h => hfix (hp2 h)) hfind hfu rfl (fun h => by cases h) hp1 he
   refine ⟨k1, rfl, rfl, rfl, by rw [bitKind_bfKind], ?_⟩
   rw [← bitKind_bfKind]
-  refine (QR.vbUpd (σ := σ) hs hc hu hw0 hwk hsw ho hcore hcu evb evc.toQN hp3).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+  refine (QR.vbUpd (σ := σ) hs hc ha.dev hu hw0 hwk hsw ho hcore hcu evb evc.toQN hp3).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
   rw [qrun_vbPre hqty hbl hpsσ hpu] at hx
   exact hx
 
@@ -763,7 +763,7 @@ theorem elab_vbPost (hs : PSane dm) (hc : ctx.dm = dm) {n : Nat} (ih : ElabBelow
   obtain ⟨rfl, rfl⟩ := assignOpEV_vb (post := true) (r := oneEV) (kr := .int) ha1.dm (fun h => hfix (hp2 h)) hfind hfu rfl (fun _ => rfl) hp1 he
   refine ⟨k1, rfl, rfl, rfl, by rw [bitKind_bfKind], ?_⟩
   rw [← bitKind_bfKind]
-  refine (QR.vbPost (σ := σ) hs hc hu hw0 hwk hsw ho hcore hcu (aop := if dec then .sub else .add) evb hp3).mono
+  refine (QR.vbPost (σ := σ) hs hc ha.dev hu hw0 hwk hsw ho hcore hcu (aop := if dec then .sub else .add) evb hp3).mono
     fun m _ x m' fp hx => ⟨fp, ?_⟩
   rw [qrun_vbPost hqty hbl hpsσ hpu] at hx
   exact hx

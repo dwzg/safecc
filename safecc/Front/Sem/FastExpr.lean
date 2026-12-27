@@ -61,11 +61,21 @@ def readSV (m : FMem) (k : IntKind) (p : Pointer) : Except UB SV := do
   let bs ← m.loadBytes p (dm.sizeOf k) (dm.sizeOf k)
   decodeSV dm k bs
 
+/-- `Sem.readDev`, on an `FMem`. -/
+def readDev (m : FMem) (k : IntKind) (p : Pointer) : Except UB SV :=
+  if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned
+  else
+    let n := Interp.deviceBits σ.pf m.events.reverse p.addr (dm.sizeOf k)
+    if k = .bool then (if n ≤ 1 then pure (.int n) else throw .uninitialized) else pure (.int (dm.convert k n))
+
+/-- `Sem.readVol`, on an `FMem`. -/
+def readVol (m : FMem) (k : IntKind) (p : Pointer) : Except UB SV :=
+  if devAt σ p (dm.sizeOf k) then readDev dm σ m k p else readSV dm m k p
+
 /-- `Sem.lconv`, on an `FMem`. -/
 def lconv (m : FMem) : Option Cl → SV → Except UB SV
   | some (.lv (.int k) q), v => do
-    let w ← readSV dm m k v.toPtr
-    if q.volatile then (do let _ ← w.num; pure w) else pure w
+    if q.volatile then (do let w ← readVol dm σ m k v.toPtr; let _ ← w.num; pure w) else readSV dm m k v.toPtr
   | some (.lv (.pointer ..) _), v => .ptr <$> readPtr dm m v.toPtr
   | some (.lv (.float k) _), v => .flt k <$> readFlt m k v.toPtr
   | some (.lv (.composite k tag) _), v =>
@@ -165,19 +175,24 @@ def qconvN (c : Option Cl) (r : SV × FMem × BFoot) : Except Err (SV × FMem ×
 
 /-- `Sem.vget`, on an `FMem`. -/
 def vget (k : IntKind) (m : FMem) (p : Pointer) : Except UB (SV × FMem) := do
-  let v ← readSV dm m k p
+  let v ← readVol dm σ m k p
   let _ ← v.num
   pure (v, m.emit (.vread p.addr (dm.sizeOf k) v.toInt))
 
+/-- `Sem.writeVol`, on an `FMem`. -/
+def writeVol (m : FMem) (k : IntKind) (p : Pointer) (v : SV) : Except UB FMem :=
+  if devAt σ p (dm.sizeOf k) then (if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned else pure m)
+  else writeSV dm m k p v
+
 /-- `Sem.vput`, on an `FMem`. -/
 def vput (k : IntKind) (m : FMem) (p : Pointer) (v : SV) : Except UB FMem := do
-  let m' ← writeSV dm m k p v
+  let m' ← writeVol dm σ m k p v
   pure (m'.emit (.vwrite p.addr (dm.sizeOf k) v.toInt))
 
 /-- `Sem.vasgn`, on an `FMem`. -/
 def vasgn (k : IntKind) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMem) := do
   let _ ← v.num
-  let m' ← vput dm k m p (v.conv dm k)
+  let m' ← vput dm σ k m p (v.conv dm k)
   pure (v.conv dm k, m')
 
 /-- `Sem.vasgnP`, on an `FMem`. -/
@@ -188,10 +203,10 @@ def vasgnP (t : CType) (m : FMem) (p : Pointer) (v : SV) : Except UB (SV × FMem
 /-- `Sem.vupd`, on an `FMem`. -/
 def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
     (y : SV) : Except UB (SV × FMem) := do
-  let (old, m1) ← vget dm k m p
+  let (old, m1) ← vget dm σ k m p
   let res ← arithE dm aop k kr old.toInt y.toInt
   let new := dm.convert k res
-  let m2 ← vput dm k m1 p (.int new)
+  let m2 ← vput dm σ k m1 p (.int new)
   pure (.int (if post then old.toInt else new), m2)
 
 /-- `Sem.qmap`, on an `FMem`. -/
@@ -276,7 +291,7 @@ def qvupd (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr :
   let m2 ← keepInt dm stash m1 y.toInt
   let (p, m3, fl) ← r1 m2
   qstore dm σ (.int k) true (fun m => pure (p, m, fl)) (fun m => pure (y, m, fr))
-    (fun m p y => vupd dm k aop kr post m p y) m3
+    (fun m p y => vupd dm σ k aop kr post m p y) m3
 
 /-- `Sem.runOp`, on an `FMem`, with a storage that gives the memory after the
 operation. -/
@@ -600,7 +615,7 @@ def unitGet (uk : IntKind) (o : Nat) (r : FMem → Except Err (SV × FMem × BFo
     FMem → Except Err (SV × FMem × BFoot) := fun m => do
   let (p, m1, f) ← r m
   let q ← lift (unitAddr dm σ uk o m1 p)
-  let (x, m2) ← lift (vget dm uk m1 q.toPtr)
+  let (x, m2) ← lift (vget dm σ uk m1 q.toPtr)
   pure (.int x.toInt, m2, { f with rd := ⟨q.toPtr, dm.sizeOf uk, none⟩ :: f.rd, wr := ⟨q.toPtr, dm.sizeOf uk, none⟩ :: f.wr })
 
 /-- `Sem.unitOld`, on an `FMem`. -/
@@ -618,7 +633,7 @@ def unitPut (uk : IntKind) (o sh : Nat) (b : BitF) (ps : Pointer)
   let y ← lift (readInt dm m2 .ullong ps)
   let U := (bfBits b.width (dm.convert b.kind y) * 2 ^ sh).toNat
   let v : Int := unitNew (dm.width (uwork uk)) sh b.width old.toInt.toNat U
-  let m3 ← lift (vput dm uk m2 q.toPtr (.int v))
+  let m3 ← lift (vput dm σ uk m2 q.toPtr (.int v))
   pure (.int v, m3, f)
 
 /-- `Sem.unitVal`, on an `FMem`. -/
@@ -1193,7 +1208,7 @@ def qrun (m : FMem) : Ast.Expr → Except Err (SV × FMem × BFoot)
         if op = "=" then
           qstore dm σ (.int k) false (fun m => qrun m l)
             (ptrConvRun dm (σ.fpAt dm r) (fstF.fpAt dm r) (.int k) (qty dm σ r) fun m => qrun m r >>= qconv dm σ (qty dm σ r))
-            (fun m2 p v => vasgn dm k m2 p v) m
+            (fun m2 p v => vasgn dm σ k m2 p v) m
         else
           qvupdBy dm σ (vtwice l (volIn dm σ l)) (volPlace σ r) (vstash r (volConv (volIn dm σ r) (qty dm σ r)) (scratchPtr σ)) k
             ((compoundOf op).getD .add) (kindOfCl (qty dm σ r)) false (fun m => qrun m l)
@@ -1512,7 +1527,7 @@ def linitI (m : FMem) (t : CType) (p : Pointer) : Ast.Init → Except Err FMem
 def linitV (m : FMem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=
   (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
     (settled (ptrConvRun dm (σ.fpAt dm e) (fstF.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ fstF callF m e))
-    (fun m p v => vasgn dm k m p v) m).map (·.2.1)
+    (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
 
 /-- `Sem.linitVP`, on an `FMem`. -/
 def linitVP (m : FMem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err FMem :=

@@ -72,7 +72,7 @@ def startSource (t : Target) (path : String) (tu : Ast.TransUnit) (ly : Layout) 
     | .ok m1 =>
       if ¬ fitsMain fs (lprotect ptrs os m1) U.frameRoom then .error .start else
       .ok (o, { funs := fun g => fs.lookup g, room := U.frameRoom, objs := os,
-                startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 },
+                startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0, pf := o.pf },
         lprotect ptrs os m1)
   else .error .main
 
@@ -105,7 +105,7 @@ theorem startSource_inv {t : Target} {path : String} {tu : Ast.TransUnit} {ly : 
       m = lprotect (fun x => (ctx0.globals.lookup x).getD default) os m1 ∧
       fitsMain fs m U.frameRoom = true ∧
       P = { funs := fun g => fs.lookup g, room := U.frameRoom, objs := os,
-            startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0 } := by
+            startFrame := o.pf.frame ".start", fst := fpStore fpFuel ctx0, pf := o.pf } := by
   unfold startSource at h
   split at h
   · cases h
@@ -188,6 +188,7 @@ theorem startSource_core {t : Target} {path : String} {tu : Ast.TransUnit} {ly :
   · obtain ⟨m0', hi', hrun⟩ := linkedUnit_loops (prog := P0)
       (pf := (Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)).withInput I) (ctx := ctx0.withInput I) hps hdm hu hmain h0 hfront hP
       (Pipeline.startProgram_withInput I hst0) (userPlatform_frame t p1 (Stk.stackPlatform o.pf o.top)) ((fpStore_ok fpFuel ctx0).input I)
+      (dv := o.pf.withInput I) (by rw [(FrameProof.start_platform (Pipeline.startProgram_withInput I hst0)).1]; exact userPlatform_dev (DevOk.refl _))
     obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
     have CI : Front.Fp.CoreOk ld (ctx0.withInput I) := ⟨C.dm, C.hld, C.funs⟩
     exact Front.Fp.loopCall_core CI (hrun m1 h1 n m' hr)
@@ -220,7 +221,7 @@ theorem startSource_facts {t : Target} {path : String} {tu : Ast.TransUnit} {ly 
   obtain ⟨m0', hi', hz, -⟩ := linkedUnit_runStaticM (prog := P0)
     (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) (ctx := ctx0) hps hdm hu (fun f hf => .inl (hmain f hf)) h0 hfront hP hst0
     (userPlatform_frame t p1 _)
-    (fpStore_ok fpFuel ctx0)
+    (fpStore_ok fpFuel ctx0) (dv := o.pf) (by rw [(FrameProof.start_platform hst0).1]; exact userPlatform_dev_refl _ _ _ _)
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
   refine ⟨_, fs, os, m0', m1, hu, rfl, initMem_wf hi, hz, h1, rfl, fun f hf => ?_⟩
   unfold fitsMain at hfit
@@ -264,11 +265,12 @@ theorem returns_not_loops {t : Target} {path : String} {tu : Ast.TransUnit} {ly 
   obtain ⟨m0', hi', -, -, hrun⟩ := linkedUnit_runStaticM (prog := P0)
     (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) (ctx := ctx0) hps hdm hu (fun f hf => .inl (hmain f hf)) h0 hfront hP hst0
     (userPlatform_frame t p1 _)
-    (fpStore_ok fpFuel ctx0)
+    (fpStore_ok fpFuel ctx0) (dv := o.pf) (by rw [(FrameProof.start_platform hst0).1]; exact userPlatform_dev_refl _ _ _ _)
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
   obtain ⟨m0'', hi'', hloop⟩ := linkedUnit_loops (prog := P0)
     (pf := Wide.userPlatform t p1 (Stk.stackPlatform o.pf o.top)) (ctx := ctx0) hps hdm hu hmain h0 hfront hP hst0
     (userPlatform_frame t p1 _) (fpStore_ok fpFuel ctx0)
+    (dv := o.pf) (by rw [(FrameProof.start_platform hst0).1]; exact userPlatform_dev_refl _ _ _ _)
   obtain rfl : m0'' = m0' := Option.some.inj (hi''.symm.trans hi)
   obtain ⟨-, N, hN⟩ := hrun v m' ⟨m1, h1, by
     -- `main` has no parameters, so the object for its arguments does not matter
@@ -283,8 +285,7 @@ for the text `src`, and the program `P` that the text means (as in `runFile_exit
 if `main` makes any number of turns of a loop, then the process never fails and never terminates, and its accesses to devices are those of the source, no
 others and no fewer: it shows `tr` exactly if `tr` is a beginning of the accesses up to some turn.
 
-That there is a memory for every number of turns is for the reader of the program to prove (`reaches_of_inv`); no computation shows it.
-No program of the fragment accesses a device yet (`LProg.withInput`), so today the last part says that the process makes no access to one. -/
+That there is a memory for every number of turns is for the reader of the program to prove (`reaches_of_inv`); no computation shows it. -/
 theorem runFile_loop_spec {t : Target} {files : String → Option String} {path src : String} {ly : Layout} {fpFuel : Nat}
     {o : Compiled} {P : LProg} {m : Mem} (ht : t ∈ Target.all) (h : startFile t files path src ly fpFuel = .ok (o, P, m))
     {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img) (hs : EmitProof.Loads img s) :

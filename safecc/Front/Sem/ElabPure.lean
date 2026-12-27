@@ -319,6 +319,18 @@ theorem volOr_some {a b : Option Bool} {r : Bool} (h : volOr a b = some r) :
   · cases h; exact ⟨_, _, rfl, rfl, rfl⟩
   · cases h
 
+/-- An integer constant expression has no effect (§6.6p6). -/
+theorem iceExpr_free : ∀ e : Expr, iceExpr e = true → effectFree e = true
+  | .intConst .., _ => rfl
+  | .unop _ _ e, h | .lnot e, h => iceExpr_free e h
+  | .cast (.int _) (.int _) e, h => iceExpr_free e h
+  | .binop _ _ a b, h | .cmp _ _ a b, h | .logAnd a b, h | .logOr a b, h => by
+    simp only [iceExpr, Bool.and_eq_true] at h
+    simp only [effectFree, iceExpr_free a h.1, iceExpr_free b h.2, Bool.and_self]
+  | .cond c a b, h => by
+    simp only [iceExpr, Bool.and_eq_true] at h
+    simp only [effectFree, iceExpr_free c h.1.1, iceExpr_free a h.1.2, iceExpr_free b h.2, Bool.and_self]
+
 theorem ptrCl_some {c : Cl} (h : ptrCl (some c) = true) : ∃ q t, c.vt = .pointer q t := by
   unfold ptrCl at h
   split at h
@@ -722,12 +734,41 @@ theorem elab_vol (hs : PSane dm) (hc : ctx.dm = dm) {N : Nat} (ih : ElabBelow dm
     simp only [volIn] at hvb
     split at hvb
     rotate_left
-    · -- a pointer to another pointer type
-      rename_i q t hty
-      simp only [Option.ite_none_right_eq_some] at hvb
+    · rename_i q t hty
+      simp only [Option.ite_none_right_eq_some, Bool.or_eq_true] at hvb
       obtain ⟨hic, hvb⟩ := hvb
       obtain ⟨b0, ce, hb0, hpe, rfl, -⟩ := volConv_some hvb
       rw [hpe] at hic
+      rcases hic with hic | hic
+      rotate_left
+      · -- an integer to a pointer type
+        obtain ⟨ke, hvt⟩ := intCl_some hic
+        simp only [qty, castCl, hty, hpe, hvt, Option.ite_none_right_eq_some, Option.some.injEq] at ht
+        obtain ⟨-, rfl⟩ := ht
+        rw [elabExpr] at he
+        el_simp at he
+        rcases h0 : elabTypeName n tn s with _ | ⟨qt, s0⟩ <;> simp only [h0, reduceCtorEq] at he
+        obtain ⟨e0, hqt⟩ := elabTypeName_ltyName ha.stag ha.tdef hty h0
+        rw [e0] at he
+        rcases h1 : elabExpr n e s with _ | ⟨v0, s1⟩ <;> simp only [h1, reduceCtorEq] at he
+        rcases h2 : rval v0 s1 with _ | ⟨v1, s2⟩ <;> simp only [h2, reduceCtorEq] at he
+        have hev := ih e n (by omega) ha hpe h1
+        obtain ⟨k1, l1, f1, t1, ev1⟩ := hev.rval hs hc ha hpe h2
+        have nv := hev.rval_nv hs hc ha hpe h2
+        have hf0 := (elab_vol hs hc ih e n (by omega) hp ha hpe hb0 h1).2 _ _ h2
+        rw [hvt] at t1
+        simp only [hqt, t1] at he
+        obtain ⟨⟨z, s3⟩, h3, he⟩ := bind_ok.1 he
+        obtain ⟨rfl, hz⟩ := isNullConst_int t1 l1 f1 (NVOk.int nv t1) h3
+        cases z with
+        | true =>
+          rw [iceExpr_free _ (hz rfl).1] at hf0
+          cases he
+          exact .value hf0 rfl rfl
+        | false =>
+          cases he
+          exact .value (by simpa [effectFree] using hf0) rfl rfl
+      -- a pointer to another pointer type
       obtain ⟨qe, te, hvt⟩ := ptrCl_some hic
       simp only [qty, castCl, hty, hpe, hvt, Option.ite_none_right_eq_some, Option.some.injEq] at ht
       obtain ⟨-, rfl⟩ := ht
@@ -1055,7 +1096,7 @@ theorem Quiet.qconv {r : Mem → Except Err (SV × Mem × BFoot)} (h : Quiet r) 
   rw [h3 M (hM.mono fun s hs => List.mem_append_right _ hs)]
   show Sem.qconv dm σ c (v, M, f) = _
   rw [qconv_none dm σ hc]
-  have : lconv dm σ M c v = lconv dm σ m1 c v := hM.lconv fun s hs => List.mem_append_left _ hs
+  have : lconv dm σ M c v = lconv dm σ m1 c v := hM.lconv hc fun s hs => List.mem_append_left _ hs
   simp only [this, h2, bind, Except.bind, Pure.pure, Except.pure]
 
 theorem Quiet.qnum {r : Mem → Except Err (SV × Mem × BFoot)} (h : Quiet r) : Quiet (Sem.qnum r) := by
@@ -1234,19 +1275,22 @@ theorem qrun_quiet : ∀ (e : Ast.Expr), quietE e = true → ∀ {c : Cl}, qty d
     simp only [volIn] at hv
     split at hv
     rotate_left
-    · -- a pointer to another pointer type
+    · -- a pointer to another pointer type, or an integer to a pointer
       rename_i q t hty
-      simp only [Option.ite_none_right_eq_some] at hv
+      simp only [Option.ite_none_right_eq_some, Bool.or_eq_true] at hv
       obtain ⟨hic, hv⟩ := hv
       obtain ⟨ce, hb, hpe, hk⟩ := volConv_false hv
       rw [hpe] at hic
-      obtain ⟨qe, te, hvt⟩ := ptrCl_some hic
+      obtain ⟨vt, hvt, hnf⟩ : ∃ vt, ce.vt = vt ∧ fltConv (.pointer q t) vt = false := by
+        rcases hic with hic | hic
+        · obtain ⟨qe, te, hvt⟩ := ptrCl_some hic; exact ⟨_, hvt, rfl⟩
+        · obtain ⟨ke, hvt⟩ := intCl_some hic; exact ⟨_, hvt, rfl⟩
       have hq := (qrun_quiet e hp hpe hb).qconv (dm := dm) (σ := σ) hk
       rw [← hpe] at hq
       have he : (fun m => qrun dm σ m (.cast tn e)) = Sem.qmap (Sem.qnum fun m => qrun dm σ m e >>= Sem.qconv dm σ (qty dm σ e))
           (fun m1 v => pconv dm σ.tags t m1 v) := by
         funext m
-        rw [qrun_cast, castRun_nf hty (vt := .pointer qe te) (by rw [hpe, ← hvt]; rfl) rfl]
+        rw [qrun_cast, castRun_nf hty (vt := vt) (by rw [hpe, ← hvt]; rfl) hnf]
         simp only [castRun, hty, hpe, Option.map_some, hvt]
       rw [he]
       exact hq.qnum.qmap fun _ _ _ _ hM => hM.pconv _ _ _
@@ -1587,7 +1631,6 @@ theorem QR.loadLv (hs : PSane dm) (hc : ctx.dm = dm) {t : CType} (hot : objTy σ
   rcases ht with ⟨k, rfl⟩ | ⟨k, rfl, hk⟩
   · refine (QR.load_int hs.sane hc h).mono fun m _ v m' fp hv => key (g := fun m v => readSV dm m k v.toPtr) (fun m v => ?_) m v m' fp hv
     simp only [lconv, Bool.false_eq_true, ↓reduceIte]
-    cases readSV dm m k v.toPtr <;> rfl
   · exact (QR.load_flt hs hc hk h).mono fun m _ v m' fp hv => key (fun _ _ => rfl) m v m' fp hv
 
 /-- An integer is read from an object of the memory. -/

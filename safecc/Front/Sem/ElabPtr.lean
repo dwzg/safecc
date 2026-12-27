@@ -408,22 +408,25 @@ theorem REv.numP {ce : Expr} {q : Quals} {t : CType} {r : Mem → Except UB SV}
   h.num fun k e => by cases e
 
 /-- What lvalue conversion of an integer gives (§6.3.2.1p2): a volatile one has
-a number. -/
+a number, and may be a register of a device. -/
 theorem lconv_int {k : IntKind} {q : Qual} {m : Mem} {v w : SV}
     (h : lconv dm σ m (some (.lv (.int k) q)) v = .ok w) :
-    readSV dm m k v.toPtr = .ok w ∧ (q.volatile = true → ∃ n, w.num = .ok n) := by
+    (q.volatile = false → readSV dm m k v.toPtr = .ok w) ∧
+      (q.volatile = true → readVol dm σ m k v.toPtr = .ok w ∧ ∃ n, w.num = .ok n) := by
   simp only [lconv] at h
-  cases hr : readSV dm m k v.toPtr with
-  | error u => rw [hr] at h; cases h
-  | ok u =>
-    rw [hr] at h
-    simp only [bind, Except.bind] at h
-    split at h
-    · cases hn : u.num with
+  split at h
+  · rename_i hv
+    refine ⟨fun h1 => (by rw [hv] at h1; cases h1), fun _ => ?_⟩
+    cases h1 : readVol dm σ m k v.toPtr with
+    | error e => rw [h1] at h; cases h
+    | ok u =>
+      rw [h1] at h
+      simp only [bind, Except.bind] at h
+      cases hn : u.num with
       | error e => rw [hn] at h; cases h
-      | ok n => rw [hn] at h; cases h; exact ⟨rfl, fun _ => ⟨n, hn⟩⟩
-    · rename_i hv
-      cases h; exact ⟨rfl, fun h => absurd h hv⟩
+      | ok n => rw [hn] at h; cases h; exact ⟨rfl, n, hn⟩
+  · rename_i hv
+    exact ⟨fun _ => h, fun h1 => absurd h1 hv⟩
 
 theorem REv.const (hc : ctx.dm = dm) {k : IntKind} {x : Int} (h : dm.inRange k x) :
     REv dm ctx env (.intConst k x) (.int k) (fun _ => .ok (.int x)) := by
@@ -1626,6 +1629,17 @@ theorem FlexAg.ne {σ : PEnv} {s : Elab.St} (h : FlexAg σ s) {k : CompositeKind
   obtain ⟨m, hm', rfl⟩ := go_some_mem _ _ hm
   exact h1 m hm' rfl
 
+/-- The devices of `pf` are devices of `pf'`, which accept the same accesses and give the same answers
+(§5.1.2.3p6). `pf'` may have more: at their addresses the surface semantics without them has no
+behaviour. -/
+def DevOk (pf pf' : Platform) : Prop :=
+  ∀ a n, inDevice pf a n = true → inDevice pf' a n = true ∧ ∀ evs, deviceBits pf evs a n = deviceBits pf' evs a n
+
+theorem DevOk.refl (pf : Platform) : DevOk pf pf := fun _ _ h => ⟨h, fun _ => rfl⟩
+
+/-- Without devices there is nothing to agree on. -/
+theorem DevOk.none (pf : Platform) : DevOk {} pf := fun _ _ h => by simp [inDevice] at h
+
 /-- The elaborator's scopes agree with the identifiers of the surface
 semantics, and the core environment with the objects; the elaborator
 and the core program have the structure and union types of the surface
@@ -1646,6 +1660,8 @@ structure PAgrees (dm : DataModel) (σ : PEnv) (s : Elab.St) (ctx : Ctx Stmt) (e
   enum : ∀ x v, σ.ids x = some (.enumC v) → s.ids.findSome? (·.lookup x) = some (.enumConst v)
   tenv : s.tenv = σ.tags
   ctenv : TExt σ.tags ctx.tenv
+  /-- The devices of the source are those of the core program (§5.1.2.3p6). -/
+  dev : DevOk σ.pf ctx.platform
   pos : ∀ ci ∈ σ.tags, 0 < ci.size
   /-- The bit-fields of the structure types are the elaborator's. -/
   bits : s.bitFields = σ.bits
@@ -1720,7 +1736,7 @@ theorem PAgrees.keep {s s' : Elab.St} (h : PAgrees dm σ s ctx env) (hk : PKeeps
     PAgrees dm σ s' ctx env :=
   ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; exact h.obj x t c p hx, fun x v hx => by rw [hk.ids]; exact h.enum x v hx,
-    hk.tenv.trans h.tenv, h.ctenv, h.pos,
+    hk.tenv.trans h.tenv, h.ctenv, h.dev, h.pos,
     (congrArg (·.2.2.2.2.2.2.2.2.2.2) hk.prog).trans h.bits, h.bitsOk, h.bitsIn,
     ⟨hk.flex.trans h.flex.1, h.flex.2⟩,
     fun k tag f => by rw [hk.memberQuals]; exact h.quals k tag f, hk.ret.trans h.ret,
@@ -1885,7 +1901,7 @@ theorem PAgrees.adopt {σ' : PEnv} {s s' : Elab.St} (h : PAgrees dm σ s ctx env
   exact ⟨hk.dm.trans h.dm, hk.guard.trans h.guard, fun x t c p hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.obj x t c p hx, fun x v hx => by
     rw [hk.ids]; rw [hi] at hx; exact h.enum x v hx,
-    hk.ty.tenv, hct, hk.ty.pos, hk.ty.bits, hk.ty.bitsOk, hk.ty.bitsIn,
+    hk.ty.tenv, hct, by rw [show σ'.pf = σ.pf by rw [hk.same]; rfl]; exact h.dev, hk.ty.pos, hk.ty.bits, hk.ty.bitsOk, hk.ty.bitsIn,
     hk.ty.flex, hk.ty.quals, by rw [hk.ret, hr]; exact h.ret,
     fun x t c p hx => by
       rw [hi] at hx
@@ -1942,7 +1958,7 @@ theorem rval_pval (hs : PSane dm) (hc : ctx.dm = dm) {e : Ast.Expr} {c : Cl} {s 
         simp only [pval, hp] at hw
         obtain ⟨w', hw', e'⟩ := mbind_ok.1 hw
         simp only [hw', Except.bind]
-        exact (lconv_int e').1
+        exact (lconv_int e').1 (pty_vol e hp)
     | pointer q' u =>
       simp only [objTy, Bool.and_eq_true, Bool.not_eq_true'] at hw
       refine ⟨{ e := .load (.pointer q' u) v.e, t := .pointer q' u }, ?_, rfl, rfl, rfl, rfl, ?_⟩

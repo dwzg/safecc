@@ -113,6 +113,7 @@ theorem safecc.Front.Sem.driver_compile_exit_room_fp_eval
 theorem safecc.Front.Sem.runSource_exit
 theorem safecc.Front.Sem.runFile_exit
 theorem safecc.Front.Sem.runFile_exit_spec
+theorem safecc.Front.Sem.runFile_exit_nodev
 theorem safecc.Front.Sem.runFile_loop_spec
 theorem safecc.Front.Sem.returns_not_loops
 theorem safecc.Front.Sem.while_iff

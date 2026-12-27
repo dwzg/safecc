@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+import safecc.C.Interp
 import safecc.Front.Sem.Int
 import safecc.Front.Sem.Effect
 import safecc.Front.Sem.Cst
@@ -110,6 +111,10 @@ structure PEnv where
   §6.8.6.4p1) or reaches the `}` that ends it, where using the value is
   undefined (§6.9.1p12). -/
   call : String → List SV → Mem → Except Err (Option SV × Mem) := fun _ _ _ => .error .unseq
+  /-- The devices of the environment and what they answer (§5.1.2.1, §5.1.2.3p6): a volatile
+  access at the address of a register goes to its device (`devAt`). By default there are
+  none. Of the platform nothing but the devices, the accesses that they accept and the input has a meaning here. -/
+  pf : Platform := {}
   /-- The bit-fields of the structure and union types (§6.7.2.1p9, p11, p16): for a
   type, its named bit-fields, each in the member of the core type that
   holds the run of bit-fields it belongs to, from a bit of that member,
@@ -617,13 +622,32 @@ def readPtr (m : Mem) (p : Pointer) : Except UB Pointer := do
   let bs ← m.loadBytes p dm.sizeofPointer dm.sizeofPointer
   m.decodePtr bs
 
+/-- Whether a volatile access of `n` bytes at `p` goes to a register of a device (§6.7.3p7): `p`
+points to no object, but was made from an integer, which is implementation-defined (§6.3.2.3p5),
+and the devices accept such an access at its address (`Interp.inDevice`). -/
+def devAt (p : Pointer) (n : Nat) : Bool := p.prov == .empty && Interp.inDevice σ.pf p.addr n
+
+/-- What a volatile read of the integer type `k` at `p` finds in the register of a device
+(§6.7.3p7): the bits that the device answers after the accesses so far, as a value of
+the type. An address that is not aligned for the type is undefined (§6.3.2.3p7), and so
+are bits that are no value of `_Bool` (§6.2.6.1p5). -/
+def readDev (m : Mem) (k : IntKind) (p : Pointer) : Except UB SV :=
+  if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned
+  else
+    let n := Interp.deviceBits σ.pf m.events.reverse p.addr (dm.sizeOf k)
+    if k = .bool then (if n ≤ 1 then pure (.int n) else throw .uninitialized) else pure (.int (dm.convert k n))
+
+/-- The value of the volatile object of the integer type `k` at `p` (§6.3.2.1p2), which is a
+register of a device or lies in memory. -/
+def readVol (m : Mem) (k : IntKind) (p : Pointer) : Except UB SV :=
+  if devAt σ p (dm.sizeOf k) then readDev dm σ m k p else readSV dm m k p
+
 /-- Lvalue conversion (§6.3.2.1p2, p3) of what an expression of the
 classification `c` evaluates to. -/
 def lconv (m : Mem) : Option Cl → SV → Except UB SV
   | some (.lv (.int k) q), v => do
-    let w ← readSV dm m k v.toPtr
     -- the access to a volatile object is observed with its number (`vrdMem`)
-    if q.volatile then (do let _ ← w.num; pure w) else pure w
+    if q.volatile then (do let w ← readVol dm σ m k v.toPtr; let _ ← w.num; pure w) else readSV dm m k v.toPtr
   | some (.lv (.pointer ..) _), v => .ptr <$> readPtr dm m v.toPtr
   | some (.lv (.float k) _), v => .flt k <$> readFlt m k v.toPtr
   | some (.lv (.composite k tag) _), v =>

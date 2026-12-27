@@ -596,12 +596,7 @@ def okWhy (dm : DataModel) (ptrs : String → Pointer) (r : List (String × LFun
   match r.2.find? fun o => !(o.init.all (linitN dm ptrs (ltab dm r.2) o)) with
   | some o => r0 "init:undefined-constant" o.name
   | none =>
-  match r.1.find? fun p => lanyI (ldevCast dm p.2.σ) p.2.body with
-  | some p => r0 "unit:device-address" p.1
-  | none =>
-  match r.2.find? fun o => !(o.init.all fun i => !lanyIn (ldevCast dm o.σ) i) with
-  | some o => r0 "unit:device-address" o.name
-  | none => r0 "unit:twin-accepts" ""
+  r0 "unit:twin-accepts" ""
 
 /-- Why `lunit` rejects the unit `tu`; `none` if it accepts it. -/
 def why (dm : DataModel) (frame : String → Nat) (ptrs : String → Pointer) (σ : PEnv)

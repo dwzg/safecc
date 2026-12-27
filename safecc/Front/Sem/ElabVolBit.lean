@@ -213,7 +213,7 @@ theorem inRange_uns {k : IntKind} (h : dm.isSigned k = false) (hb : k ≠ .bool)
   simp only [DataModel.inRange, DataModel.minValue, DataModel.maxValue, h, hb, Bool.false_eq_true, ↓reduceIte] at hx
   omega
 
-theorem QR.unitLoad (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK uk) {o : Nat}
+theorem QR.unitLoad (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {uk : IntKind} (hu : UnitK uk) {o : Nat}
     (ho : dm.inRange (pdKind dm) (o : Int)) {ce : Expr}
     {r : Mem → Except Err (SV × Mem × BFoot)} (h : QL dm ctx env ce r) :
     QR dm ctx env (Elab.unitLoad dm uk o ce) (.int (unitWork uk)) (unitGet dm σ uk o r) ∧
@@ -221,11 +221,11 @@ theorem QR.unitLoad (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : Unit
         0 ≤ v.toInt ∧ v.toInt < 2 ^ dm.width uk := by
   obtain ⟨u1, u2, u3⟩ := hu.spec hs
   have uw := unitWork_work hs uk
-  have h1 := QR.vload hs.sane hc (k := uk) (QL.unit (σ := σ) (uk := uk) hs.sane hc ho h)
+  have h1 := QR.vload hs.sane hc hdv (k := uk) (QL.unit (σ := σ) (uk := uk) hs.sane hc ho h)
   have h2 := QR.toKind (k := unitWork uk) hs.sane hc (v := { e := .vload (.int uk) (Elab.unitLv dm uk o ce), t := .int uk })
     rfl h1 uw.char
   have key : ∀ m, Small dm ctx m → ∀ v m' f, unitGet dm σ uk o r m = .ok (v, m', f) →
-      ∃ x n f, v = .int x.toInt ∧ x.num = .ok n ∧ vloadRun dm uk (qmap r (unitAddr dm σ uk o)) m = .ok (x, m', f) ∧
+      ∃ x n f, v = .int x.toInt ∧ x.num = .ok n ∧ vloadRun dm σ uk (qmap r (unitAddr dm σ uk o)) m = .ok (x, m', f) ∧
         0 ≤ x.toInt ∧ x.toInt < 2 ^ dm.width uk := by
     intro m hm v m' f hv
     unfold unitGet at hv
@@ -234,7 +234,7 @@ theorem QR.unitLoad (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : Unit
     obtain ⟨⟨x, m2⟩, h5, hv⟩ := qbind_ok.1 hv
     cases hv
     replace h5 := lift_ok h5
-    have h6 : vloadRun dm uk (qmap r (unitAddr dm σ uk o)) m = .ok (x, m', f1) := by
+    have h6 : vloadRun dm σ uk (qmap r (unitAddr dm σ uk o)) m = .ok (x, m', f1) := by
       unfold vloadRun qmapM
       simp only [qmap_of h3 (lift_ok h4), bind, Except.bind, h5, lift, Except.mapError, pure, Except.pure]
     obtain ⟨hf, -⟩ := h1 m hm _ _ _ h6
@@ -290,7 +290,7 @@ def unitPutE (dm : DataModel) (lv raw : Expr) (core : Ident) (uk : IntKind) (o s
       else .binop .bor (unitWork uk) (.binop .band (unitWork uk) raw (.intConst (unitWork uk) keep)) here
      if unitWork uk == uk then val else .cast (.int (unitWork uk)) (.int uk) val)
 
-theorem QR.unitPut (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
+theorem QR.unitPut (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
     (ho : dm.inRange (pdKind dm) (o : Int)) {b : BitF} (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
     (hsw : sh + b.width ≤ 8 * dm.sizeOf uk) {lv raw : Expr} {r RW : Mem → Except Err (SV × Mem × BFoot)}
     (hl : QL dm ctx env lv r) (hraw : QR dm ctx env raw (.int (unitWork uk)) RW)
@@ -443,7 +443,7 @@ theorem QR.unitPut (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK
       obtain ⟨n, rfl, hn⟩ := hRV m hm _ _ _ hv
       refine qmap_of (qnumFor_int ⟨_, rfl⟩ hv) ?_
       simp only [SV.conv, SV.toInt_int, hcv n hn]
-  refine (QR.vstore (σ := σ) hs.sane hc (h0.mono (r' := noF (qmap r (unitAddr dm σ uk o)))
+  refine (QR.vstore (σ := σ) hs.sane hc hdv (h0.mono (r' := noF (qmap r (unitAddr dm σ uk o)))
     fun m _ v m' fp hv => noF_ok hv) hval').mono fun m hm v m' fp hv => ?_
   unfold Sem.unitPut at hv
   simp only [uwork_eq] at hv
@@ -463,7 +463,7 @@ theorem QR.unitPut (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK
   cases hn
   refine qstore_of (p := q) (f1 := {}) (f2 := {}) (noF_of (qmap_of h1 (lift_ok h2))) h6 ?_ (by simp [qchk, BFoot.clash, meets])
   simp only [vasgn, SV.num, SV.conv, SV.toInt_int, hcv _ hlt, bind, Except.bind, pure, Except.pure]
-  rw [show vput dm uk m2 q.toPtr (.int (unitNew W sh b.width old.toInt.toNat
+  rw [show vput dm σ uk m2 q.toPtr (.int (unitNew W sh b.width old.toInt.toNat
     (bfBits b.width (dm.convert b.kind y) * 2 ^ sh).toNat : Nat)) = _ from lift_ok h5]
 
 /-! ### Assignments -/
@@ -501,7 +501,7 @@ theorem REv.unitBits (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} {sh : Nat
 def unitThen (dm : DataModel) (lv raw : Expr) (core : Ident) (uk : IntKind) (o sh : Nat) (b : BitF) (ve last : Expr) : Expr :=
   .comma (stashExpr core b.kind ve) (.comma (unitPutE dm lv raw core uk o sh b) last)
 
-theorem QR.unitThen (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
+theorem QR.unitThen (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
     (ho : dm.inRange (pdKind dm) (o : Int)) {b : BitF} (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
     (hsw : sh + b.width ≤ 8 * dm.sizeOf uk) {lv raw last : Expr} {t : CType} {r RW L : Mem → Except Err (SV × Mem × BFoot)}
     (hl : QL dm ctx env lv r) (hraw : QR dm ctx env raw (.int (unitWork uk)) RW)
@@ -516,7 +516,7 @@ theorem QR.unitThen (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : Unit
       let (_, m3, f) ← Sem.unitPut dm σ uk o sh b ps r RW m2
       let (w, m4, _) ← L m3
       pure (w, m4, f)) := by
-  have hput := QR.unitPut (σ := σ) hs hc hu ho hw0 hwk hsw hl hraw hR hsc
+  have hput := QR.unitPut (σ := σ) hs hc hdv hu ho hw0 hwk hsw hl hraw hR hsc
   have key := QR.stash hs hc hsc hv (F := fun _ _ m => do
     let (_, m1, f1) ← Sem.unitPut dm σ uk o sh b ps r RW m
     qseq f1 L m1) (fun _ _ => QR.comma hput.qd hlast)
@@ -554,7 +554,7 @@ theorem QR.unitVal (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} {b : BitF} 
     cases hv
     exact ⟨rfl, by simp only [lift_ok hy, Except.map]⟩
 
-theorem QR.unitStore (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
+theorem QR.unitStore (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
     (ho : dm.inRange (pdKind dm) (o : Int)) {b : BitF} (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
     (hsw : sh + b.width ≤ 8 * dm.sizeOf uk) {lv raw : Expr} {r RW : Mem → Except Err (SV × Mem × BFoot)}
     (hl : QL dm ctx env lv r) (hraw : QR dm ctx env raw (.int (unitWork uk)) RW)
@@ -567,7 +567,7 @@ theorem QR.unitStore (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : Uni
       (Sem.unitStore dm σ uk o sh b ps r RW R) := by
   obtain ⟨u1, u2, u3⟩ := hu.spec hs
   have hW : dm.width uk = 8 * dm.sizeOf uk := by simp [DataModel.width, u2]; rfl
-  exact QR.unitThen hs hc hu ho hw0 hwk hsw hl hraw hR hsc hv (QR.unitVal (uk := uk) hs hc hw0 hwk (by omega) hsc)
+  exact QR.unitThen hs hc hdv hu ho hw0 hwk hsw hl hraw hR hsc hv (QR.unitVal (uk := uk) hs hc hw0 hwk (by omega) hsc)
 
 /-- The bit-field in the unit that is kept in the object `cu`. -/
 def unitCur (dm : DataModel) (cu : Ident) (uk : IntKind) (sh : Nat) (b : BitF) : Expr :=
@@ -579,7 +579,7 @@ def unitUpdE (dm : DataModel) (lv : Expr) (core cu : Ident) (uk : IntKind) (o sh
     (unitThen dm lv (stashedEV cu (unitWork uk)).e core uk o sh b ve
       (if post then unitCur dm cu uk sh b else Elab.bitValue dm (unitWork uk) (unitBits dm core uk 0 b) b.width b.kind))
 
-theorem QR.unitUpd (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
+theorem QR.unitUpd (hs : PSane dm) (hc : ctx.dm = dm) (hdv : DevOk σ.pf ctx.platform) {uk : IntKind} (hu : UnitK uk) {o sh : Nat}
     (ho : dm.inRange (pdKind dm) (o : Int)) {b : BitF} (hw0 : 0 < b.width) (hwk : b.width ≤ dm.width b.kind)
     (hsw : sh + b.width ≤ 8 * dm.sizeOf uk) {lv : Expr} {r : Mem → Except Err (SV × Mem × BFoot)}
     (hl : QL dm ctx env lv r)
@@ -594,7 +594,7 @@ theorem QR.unitUpd (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK
   obtain ⟨u1, u2, u3⟩ := hu.spec hs
   have uw := unitWork_work hs uk
   have hW : dm.width uk = 8 * dm.sizeOf uk := by simp [DataModel.width, u2]; rfl
-  obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc hu ho hl
+  obtain ⟨hg, hgr⟩ := QR.unitLoad (σ := σ) hs hc hdv hu ho hl
   have h64 : dm.width (unitWork uk) ≤ dm.width .ullong := by
     rw [show dm.width .ullong = 8 * dm.sizeofLongLong from rfl, hs.i64]; exact uw.le
   -- the unit is kept as it was read
@@ -643,7 +643,7 @@ theorem QR.unitUpd (hs : PSane dm) (hc : ctx.dm = dm) {uk : IntKind} (hu : UnitK
       cases post with
       | true => exact hcur
       | false => exact QR.unitVal (uk := uk) hs hc hw0 hwk (by omega) hsc
-    refine (QR.unitThen (σ := σ) (r := r) hs hc hu ho hw0 hwk hsw hl hraw
+    refine (QR.unitThen (σ := σ) (r := r) hs hc hdv hu ho hw0 hwk hsw hl hraw
       (fun m _ v m' f h => by obtain ⟨-, rfl⟩ := hrv m v m' f h; exact hr) hsc
       (hv (cur u) hcur fun m v m' f h => by
         obtain ⟨w, h1, h2⟩ := qmap_ok h

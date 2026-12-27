@@ -5865,17 +5865,18 @@ def volIn : List String := [
   "volatile const int *f(const volatile int *p) { return p + 1; } int main(void) { return 0; }",
   "int main(void) { volatile int a[2]; a[0] = 1; a[1] = a[0]; return a[1]; }"]
 #guard volIn.all fun src => (lunitOf src).isSome && elabOk src
--- the registers of a device are no objects of the semantics: a cast of a
--- constant address to a pointer to volatile objects is outside (§6.3.2.3p5)
+-- the registers of a device, at a constant address (§6.3.2.3p5): what an access to them does depends on the platform
+-- (`Surface.lean`)
 def volDevice : List String := [
   "int main(void) { *(volatile unsigned char *)0x10000000 = 72; return 0; }",
   "struct uart { unsigned char thr, lsr; };\n#define U ((volatile struct uart *)0x10000000)\nint main(void) { return U->lsr; }",
   "typedef struct { volatile unsigned cr; int x; } T; int main(void) { T *t = (T *)(0x40000000u + 0x100); t->cr = 1; return 0; }",
   "typedef struct { volatile unsigned a[2]; } T; int main(void) { return ((T *)(unsigned long)0x1000)->a[1]; }",
+  "struct uart { volatile unsigned char thr, ier; }; int main(void) { ((struct uart *)0x10000000)->ier |= 1; return 0; }",
   "enum { BASE = 4096 }; volatile int *const reg = (volatile int *)BASE; int main(void) { return *reg; }",
   "int main(void) { typedef volatile int reg; struct s { int x; } a; return *(volatile int *)16 + a.x; }"]
-#guard volDevice.all fun src => lunitOf src == none && elabOk src
--- but not a null pointer, one to other objects, or `offsetof`
+#guard volDevice.all fun src => (lunitOf src).isSome && elabOk src
+-- a null pointer, one to other objects, and `offsetof`
 #guard ["int main(void) { volatile int *p = (volatile int *)0; return p == 0; }",
   "int main(void) { return (int *)16 == 0; }",
   "struct s { int x; volatile int y; }; int main(void) { return (int)(unsigned long)&((struct s *)0)->y; }"].all

@@ -291,10 +291,10 @@ theorem driver_compileSafe_src {t : Target} {path : String} {tu : Ast.TransUnit}
   obtain ⟨ctxu, hstu, hctx⟩ := Guard.startProgram_rel ht hrel hst
   have hgl : ctx.globals = ctxu.globals := by rw [hctx]
   rw [hgl] at hu ⊢
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain hu0 h0 hstu hi
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain hu0 h0 hstu hi (dv := {})
     (st := callStore ctx0) fun c h I => by rw [hst0] at h; cases h; exact storeOk_input I
   refine ⟨m1, h1, fun v m' hr => ?_⟩
-  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input
+  obtain ⟨hin, n, hn⟩ := h2 v m' hr o.pf.input (DevOk.none _)
   obtain ⟨hsafe, hrun⟩ := Guard.cChecked_rel ht (pf := Stk.stackPlatform o.pf o.top) hrel hchk hdev hst hn
   obtain ⟨hS, hT, hD, -⟩ := compileSafe_correct ht hchk hdev hc hst (fun n h => hsafe n _ h) hp hs
   -- one run of the machine is the only one

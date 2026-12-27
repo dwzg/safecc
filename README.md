@@ -80,9 +80,10 @@ repository has:
   `Compiler.Layout`), which a program reaches by volatile accesses
   through pointers made from integers, and the theorem of the compiler
   says that the accesses of the machine to the devices are those of the
-  core program, in order and with their values (not yet from the C source: its
-  semantics gives such an access no meaning). `safecc --run --trace`
-  prints them. The programs of `tests/Device` write to the UART of
+  core program, in order and with their values; from the C source too, whose
+  semantics has the same devices (`runFile_exit_spec` for the answers that the run is computed with,
+  `runFile_loop_spec` for every answer). `safecc --run-surface --trace`
+  prints the accesses of the source, `safecc --run --trace` those of the core program. The programs of `tests/Device` write to the UART of
   QEMU's `virt` machine: their executables run there without an
   operating system, on RV64 and RV32;
 - run-time checks for integer arithmetic (`safecc --checked FILE... -o

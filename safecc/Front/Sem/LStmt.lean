@@ -3495,7 +3495,7 @@ performs the initialization of a volatile one as an access to it, which
 def linitV (σ : PEnv) (m : Mem) (k : IntKind) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
   (qstore dm σ (.int k) false (fun m => .ok (.ptr p, m, {}))
     (settled (ptrConvRun dm (σ.fpAt dm e) (.int k) (qty dm σ e) fun m => qval dm σ m e))
-    (fun m p v => vasgn dm k m p v) m).map (·.2.1)
+    (fun m p v => vasgn dm σ k m p v) m).map (·.2.1)
 
 /-- As `linitV`, for a volatile object of the pointer type `t`. -/
 def linitVP (σ : PEnv) (m : Mem) (t : CType) (p : Pointer) (e : Ast.Expr) : Except Err Mem :=
