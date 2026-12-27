@@ -439,7 +439,7 @@ def changed(tree, scratch):
     without a mutant, of how many: `n/N`."""
     def digests(where):
         out, elf = {}, scratch / f"{where.name}.elf"
-        for d in ("tests/Run", "tests/Run/ordinary", "tests/Heldout", "tests/Heldout2"):
+        for d in ("tests/Run", "tests/Run/ordinary", "tests/Heldout", "tests/Heldout2", "tests/Heldout3"):
             for f in sorted((where / d).glob("*.c")):
                 for t in ("rv64", "rv32"):
                     elf.unlink(missing_ok=True)

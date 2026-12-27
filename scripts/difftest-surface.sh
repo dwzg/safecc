@@ -10,7 +10,7 @@
 #     gcc and clang;
 #   - tests/Run/ub and tests/Run/trap, whose behaviour is undefined: the
 #     semantics must find that too;
-#   - tests/Heldout and tests/Heldout2 with their EXPECTED.tsv, what clang gave;
+#   - tests/Heldout, Heldout2 and Heldout3 with their EXPECTED.tsv, what clang gave;
 #   - tests/Surface, written against the semantics from the text of the
 #     standard: each program checks itself and returns 0, or the number of the
 #     check that failed. gcc 14 returns 0 too, but for init_override.c, where
@@ -38,7 +38,7 @@ if [ $# -gt 0 ]; then
   printf '%s\n' "$@" >"$dir/files"
 else
   ls tests/Run/*.c tests/Run/ordinary/*.c tests/Run/ub/*.c tests/Run/trap/*.c tests/Heldout/*.c \
-    tests/Heldout2/*.c tests/Surface/*.c tests/Surface/ub/*.c tests/Surface/apart/*.c >"$dir/files"
+    tests/Heldout2/*.c tests/Heldout3/*.c tests/Surface/*.c tests/Surface/ub/*.c tests/Surface/apart/*.c >"$dir/files"
 fi
 
 # One line for the program $1 on the target $2: the file, the target, the

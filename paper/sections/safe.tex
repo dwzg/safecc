@@ -71,6 +71,9 @@ null where it is dereferenced or called through. Lists, trees, pointers to
 pointers and tables of functions are in the profile with this, and it brought four more
 programs. A program that calls a function through a pointer has no computed bound on its memory.
 
+The third corpus of held-out programs, written after most of this work and not looked at for it, had
+\heldThreeFirstSafe{} of \heldThreeAll{} programs in the profile when first measured, on both targets.
+
 These programs now guide the
 work on the profile (\lean{docs/planning/07-safe-profile.md} has the table), so for
 the profile they are no longer held out, and a higher number later will say what was

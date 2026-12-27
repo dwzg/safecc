@@ -364,6 +364,13 @@ m("heldBothAll", fmt(len(held) + len(held2)))
 with open(os.path.join(tmp, "held-safe.txt"), encoding="utf-8") as fh:
     m("heldSafe", fmt(sum(1 for _ in fh)))
 m("heldTwoFirstInside", fmt(sum(1 for r in held2 if r[2] == "inside")))
+held3 = [l.rstrip("\n").split("\t") for l in open("paper/data/heldout3-first.tsv", encoding="utf-8")
+         if l.startswith("tests/")]
+if len(held3) != len([f for f in cfiles if f.startswith("tests/Heldout3/")]):
+    sys.exit("paper-numbers: paper/data/heldout3-first.tsv does not match tests/Heldout3")
+m("heldThreeAll", fmt(len(held3)))
+m("heldThreeFirstInside", fmt(sum(1 for r in held3 if r[2] == "inside")))
+m("heldThreeFirstSafe", fmt(sum(1 for r in held3 if r[5] == "1")))
 
 desc = {
     ".": "feature tests, defined behaviour",

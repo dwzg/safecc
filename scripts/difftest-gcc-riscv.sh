@@ -134,7 +134,7 @@ for t in rv32 rv64; do
   python3 tests/Random/gen_model.py "$from" "$to" "$work/model.$t" "$model"
   python3 tests/Random/gen_layout.py "$from" "$to" "$work/layout.$t" "$model"
   python3 tests/Random/gen_fpbits.py "$from" $((from + quarter)) "$work/fpbits.$t"
-  list tests/Run/*.c tests/Exec/*.c tests/Heldout/*.c tests/Heldout2/*.c
+  list tests/Run/*.c tests/Exec/*.c tests/Heldout/*.c tests/Heldout2/*.c tests/Heldout3/*.c
   list "$work/model.$t"/*.c "$work/layout.$t"/*.c "$work/fpbits.$t"/*.c
 done >"$work/list"
 

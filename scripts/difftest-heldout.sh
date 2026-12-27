@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #
-# The held-out programs (tests/Heldout and tests/Heldout2, see the README.md of
+# The held-out programs (tests/Heldout, Heldout2 and Heldout3, see the README.md of
 # each): safecc's executables must
 # exit with the status of EXPECTED.tsv, for both targets, with and without
 # run-time checks. They run under qemu-user where it is present; without it
@@ -30,7 +30,7 @@ fi
 n=0
 ran=0
 fail=0
-for corpus in tests/Heldout tests/Heldout2; do
+for corpus in tests/Heldout tests/Heldout2 tests/Heldout3; do
 while IFS=$'\t' read -r f want; do
   case "$f" in *.c) ;; *) continue ;; esac
   for pair in "rv64 qemu-riscv64" "rv32 qemu-riscv32"; do
