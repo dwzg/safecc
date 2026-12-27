@@ -128,11 +128,11 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
     have hcf := coreFuns_ofG hfnames (fun fd hfd => hptr fd (by rw [hfuns]; exact hfd))
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
-        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst qs hq => (h5 ctx call' a b c d st hst qs hq).ret⟩)
+        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst pf hpf qs hq => (h5 ctx call' a b c d st hst pf hpf qs hq).ret⟩)
       (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hga) hdm htenv hga
     obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf])
-      htenv storeOk_none ⟨f, hfm, hret, hp⟩ hsm hr
+      htenv storeOk_none (DevOk.none _) ⟨f, hfm, hret, hp⟩ hsm hr
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
   · -- `int main(int argc, char **argv)`
@@ -163,7 +163,7 @@ theorem elabUnit_runStart {t : Target} {pf : Platform} {frame : String → Nat}
       hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hfuns]; simp)
     obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hpf, hfr]) (by rw [hpf]) rfl
-      htenv storeOk_none hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hr
+      htenv storeOk_none (DevOk.none _) hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hr
     have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
     rw [hmn, hsp'] at hmp
     cases hmp

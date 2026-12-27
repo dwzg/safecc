@@ -29,6 +29,32 @@ of its file, which only the messages have. -/
 theorem elabUnits_path (dm : DataModel) (path : String) (tu : Ast.TransUnit) :
     Elab.elabUnits dm [(path, tu)] = Elab.elabUnit dm tu := rfl
 
+theorem deviceEvents_reverse (pf : Platform) (l : List Event) : deviceEvents pf l.reverse = (deviceEvents pf l).reverse := by
+  unfold deviceEvents; exact List.filterMap_reverse
+
+/-- **A run without an access to a device is the same for every input** (`callFun_input`). -/
+theorem runMain_nodev {t : Target} {prog : Program} {pf : Platform} {n : Nat} {v : Value} {m' : Mem} (I : Rv.Input)
+    (h : runMain t prog pf n = .ok (v, m')) (he : deviceEvents pf m'.events.reverse = []) :
+    runMain t prog (pf.withInput I) n = .ok (v, m') := by
+  unfold runMain at h ⊢
+  cases hst : startProgram t prog pf with
+  | error e => rw [hst] at h; cases h
+  | ok r =>
+    obtain ⟨ctx, m, p⟩ := r
+    rw [Pipeline.startProgram_withInput I hst]
+    rw [hst] at h
+    have h : callFun ctx n mainType (.ptr p) [] m = .ok (v, m') := h
+    have hpl := (FrameProof.start_platform hst).1
+    refine callFun_input I h ?_
+    have he : deviceEvents pf m'.events = [] := by
+      rw [deviceEvents_reverse] at he
+      exact List.reverse_eq_nil_iff.1 he
+    have hs := deviceEvents_suffix (pf := pf) ((quietAll (ctx := ctx) (I := I) n).call _ _ _ _ _ _ h).1
+    unfold NoDev
+    rw [hpl, he]
+    rw [he] at hs
+    exact (List.suffix_nil.1 hs).symm
+
 /-- What `main` returns in the surface semantics, the core program that
 `elabProgram` gives returns, whatever the devices answer, with any storage
 `st` of the operations on floating types that is the program's: that of
@@ -48,13 +74,13 @@ theorem elabProgram_runMain_st {t : Target} {path : String} {tu : Ast.TransUnit}
       (os ++ argvObjs (fs.lookup "main"))
       ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
     {st : FpStore} (hsto : ∀ ctx0, startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
-      (Stk.stackPlatform pf top) = .ok (ctx0, m, p) → ∀ I, StoreOk (ctx0.withInput I) st) :
+      (Stk.stackPlatform pf top) = .ok (ctx0, m, p) → ∀ I, StoreOk (ctx0.withInput I) st) {dv : Platform} :
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
     ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
-               startFrame := pf.frame ".start", fst := st } : LProg).Returns t.dataModel
+               startFrame := pf.frame ".start", fst := st, pf := dv } : LProg).Returns t.dataModel
             ((fun x => (ctx.globals.lookup x).getD default) ".argv")
             (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
-    ∀ I : Rv.Input, t.dataModel.inRange .int v.toInt ∧
+    ∀ I : Rv.Input, DevOk dv ((Stk.stackPlatform pf top).withInput I) → t.dataModel.inRange .int v.toInt ∧
       ∃ n, runMain t prog ((Stk.stackPlatform pf top).withInput I) n = .ok (.int .int v.toInt, m') := by
   obtain ⟨hps, hdm⟩ := psane_target ht
   have hsz : t.dataModel.sizeofInt = 4 ∧ t.dataModel.sizeofLongLong = 8 := by
@@ -76,24 +102,35 @@ theorem elabProgram_runMain_st {t : Target} {path : String} {tu : Ast.TransUnit}
       cases h1
       exact ⟨c, rfl, rfl⟩
   rw [hctx] at hu ⊢
-  have run := fun (I : Rv.Input) =>
+  have hpl : ∀ I, (ctx0.withInput I).platform = (Stk.stackPlatform pf top).withInput I := fun I =>
+    (FrameProof.start_platform (Pipeline.startProgram_withInput I hst0)).1
+  have run := fun (I : Rv.Input) (dv : Platform) (hdev : DevOk dv ((Stk.stackPlatform pf top).withInput I)) =>
     linkedUnit_runStaticM (pf := (Stk.stackPlatform pf top).withInput I) (ctx := ctx0.withInput I)
-      hps hdm hu hmain h0 ⟨hn1, fun y h => .inl (hn2 y h)⟩ rfl (Pipeline.startProgram_withInput I hst0) rfl (hsto ctx0 hst0 I)
+      hps hdm hu hmain h0 ⟨hn1, fun y h => .inl (hn2 y h)⟩ rfl (Pipeline.startProgram_withInput I hst0) rfl (hsto ctx0 hst0 I) (dv := dv) (by rw [hpl]; exact hdev)
   obtain ⟨m1, h1⟩ : ∃ m1, linitObjs t.dataModel (fun x => (ctx0.globals.lookup x).getD default) os m0 =
       .ok m1 := by
-    obtain ⟨m0', hi', hz, -⟩ := run pf.input
+    obtain ⟨m0', hi', hz, -⟩ := run pf.input {} (DevOk.none _)
     obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
     exact linitObjs_init hps hu (fun g hg => List.mem_append_right _ (List.mem_append_left _ hg)) hi hz
       (fun o ho => List.mem_append_left _ ho) (Nat.le_of_eq (xlen_target ht))
-  refine ⟨m1, h1, fun v m' hr I => ?_⟩
-  obtain ⟨m0', hi', -, -, hrun⟩ := run I
+  refine ⟨m1, h1, fun v m' hr I hdev => ?_⟩
+  obtain ⟨m0', hi', -, -, hrun⟩ := run I dv hdev
   obtain rfl : m0' = m0 := Option.some.inj (hi'.symm.trans hi)
   obtain ⟨hin, N, hN⟩ := hrun v m' ⟨m1, h1, hr⟩
   exact ⟨hin, N, hprog ▸ Front.Fp.runMain_core hsz hok (hN N (Nat.le_refl N)).1⟩
 
+/-- Without devices in the source every input agrees with it (`DevOk.none`), so what holds for each that agrees holds for all. -/
+theorem exit_nodev {A : Mem → Prop} {R : Mem → SV → Mem → Prop} {B : SV → Prop} {C : Rv.Input → SV → Mem → Prop} {pf : Platform}
+    (h : ∃ m1, A m1 ∧ ∀ v m', R m1 v m' → ∀ I : Rv.Input, DevOk {} (pf.withInput I) → B v ∧ C I v m') :
+    ∃ m1, A m1 ∧ ∀ v m', R m1 v m' → B v ∧ ∀ I : Rv.Input, C I v m' := by
+  obtain ⟨m1, h1, h2⟩ := h
+  exact ⟨m1, h1, fun v m' hr => ⟨(h2 v m' hr pf.input (DevOk.none _)).1, fun I => (h2 v m' hr I (DevOk.none _)).2⟩⟩
+
 /-- The theorem with any storage `st` of the operations on floating types
 that is the program's: that of `ctx0`, the start of the program before its
-floating types are replaced (`callStore`), whatever the devices answer. -/
+floating types are replaced (`callStore`); and with the devices `dv` in the source, for every
+input with which those of the executable answer the same (`DevOk`): without devices, for
+every input. -/
 theorem elabProgram_compile_exit_st {t : Target} {path : String} {tu : Ast.TransUnit}
     {fs : List (String × LFun)} {os : List LObj} {prog p0 : Program} {used : List String}
     {ly : Layout} {o : Compiled} {ctx : Ctx Stmt} {m : Mem} {p : Pointer} {img : Rv.Elf.Image}
@@ -111,22 +148,22 @@ theorem elabProgram_compile_exit_st {t : Target} {path : String} {tu : Ast.Trans
       (os ++ argvObjs (fs.lookup "main"))
       ((Front.Fp.needed used).map (·.name) ++ startFuns fs) m0)
     {st : FpStore} (hsto : ∀ ctx0, startProgram t (Front.Fp.withFuns (Front.Fp.needed used) p0)
-      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p) → ∀ I, StoreOk (ctx0.withInput I) st) :
+      (Stk.stackPlatform o.pf o.top) = .ok (ctx0, m, p) → ∀ I, StoreOk (ctx0.withInput I) st) {dv : Platform} :
     ∃ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 ∧
     ∀ v m', ({ funs := fun g => fs.lookup g, room := o.pf.frameRoom, objs := os,
-               startFrame := o.pf.frame ".start", fst := st } : LProg).Returns t.dataModel
+               startFrame := o.pf.frame ".start", fst := st, pf := dv } : LProg).Returns t.dataModel
             ((fun x => (ctx.globals.lookup x).getD default) ".argv")
             (lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) v m' →
-    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    ∀ I : Rv.Input, DevOk dv (o.pf.withInput I) → t.dataModel.inRange .int v.toInt ∧
     let L := Rv.eflts ((o.cfg t).withInput I)
     L.Safe s ∧
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s := by
-  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi hsto
-  refine ⟨m1, h1, fun v m' hr => ⟨(h2 v m' hr (o.cfg t).platform.input).1, fun I => ?_⟩⟩
-  obtain ⟨-, n, hn⟩ := h2 v m' hr I
-  exact compile_exit_of_runMain_input ht hc hst hp hs I hn
+  obtain ⟨m1, h1, h2⟩ := elabProgram_runMain_st ht hu hmain he h0 hst hi hsto (dv := dv)
+  refine ⟨m1, h1, fun v m' hr I hdev => ?_⟩
+  obtain ⟨hv, n, hn⟩ := h2 v m' hr I hdev
+  exact ⟨hv, compile_exit_of_runMain_input ht hc hst hp hs I hn⟩
 
 /-- **The C source to the process, for the program that the compiler
 compiles** (§5.1.2.2.3). As `elabUnit_compile_exit_init`, for the program
@@ -169,7 +206,7 @@ theorem elabProgram_compile_exit_init {t : Target} {path : String} {tu : Ast.Tra
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s :=
-  elabProgram_compile_exit_st ht hu hmain he h0 hc hst hp hs hi fun _ _ _ => storeOk_none
+  exit_nodev (elabProgram_compile_exit_st ht hu hmain he h0 hc hst hp hs hi (dv := {}) fun _ _ _ => storeOk_none)
 
 /-- **The C source to the process, for a program that computes with
 floating types** (§5.1.2.2.3, Annex F). As `elabProgram_compile_exit_init`,
@@ -209,8 +246,8 @@ theorem elabProgram_compile_exit_fp {t : Target} {path : String} {tu : Ast.Trans
       (∀ x tr, L.Terminates s x tr ↔
         x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
       ¬ L.Diverges s :=
-  elabProgram_compile_exit_st ht hu hmain he h0 hc hst hp hs hi fun c h I => by
-    rw [hst0] at h; cases h; exact storeOk_input I
+  exit_nodev (elabProgram_compile_exit_st ht hu hmain he h0 hc hst hp hs hi (dv := {}) fun c h I => by
+    rw [hst0] at h; cases h; exact storeOk_input I)
 
 /-- **The C source to the process, for the program that the driver hands
 to the compiler** (§5.1.2.2.3). As `elabProgram_compile_exit_init`, for

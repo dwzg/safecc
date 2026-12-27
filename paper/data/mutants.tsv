@@ -23,8 +23,8 @@ scope-parameters	elaborator	survived	-	1844	unit,run	unit: safecc_tests/Elab.lea
 scope-later-parameter	elaborator	caught	safecc/Front/Sem/ElabDeclr.lean:elabParams_proto	731	unit,run	unit: safecc_tests/Elab.lean:162	4142	-
 kept-place	elaborator	caught	safecc/Front/Sem/ElabPure.lean:fpPlaceOp_ok	686	unit,run,random,surface	unit: safecc_tests/Sem.lean:6430	4554	-
 volatile-place-twice	elaborator	caught	safecc/Front/Sem/ElabVol.lean:assignOpEV_volL	488	unit,run,random,surface	unit: safecc_tests/Sem.lean:5614	5846	-
-volatile-pointer-twice	elaborator	survived	-	1857	volatile	volatile: volatile FAIL rv64 int *: r = o.v; R8@0 R8@0, expected R8@0	226	-
-volatile-bits-early	elaborator	survived	-	2094	volatile	volatile: volatile FAIL rv64 bit-field over two bytes: o.v = o.v; R1@1 R1@0 R1@1 W1@0 W1@1, expected R1@0 R1@1 R1@1 W1@0 W1@1	3636	-
+volatile-pointer-twice	elaborator	caught	safecc/Front/Sem/ElabPEffBase.lean:rval_qval	185	volatile	volatile: volatile FAIL rv64 int *: r = o.v; R8@0 R8@0, expected R8@0	226	-
+volatile-bits-early	elaborator	caught	safecc/Front/Sem/ElabVolAsg.lean:unitAssign_simple	233	volatile	volatile: volatile FAIL rv64 bit-field over two bytes: o.v = o.v; R1@1 R1@0 R1@1 W1@0 W1@1, expected R1@0 R1@1 R1@1 W1@0 W1@1	3636	-
 kept-value-lost	elaborator	caught	safecc/Front/Sem/ElabPEffBase.lean:assignOpEV_bit	249	unit,run,random,surface	unit: safecc_tests/Elab.lean:352	1384	-
 cfg-for-continue	backend	caught	safecc/Compiler/CfgSpec.lean:trStmt_spec	4	run,random,heldout	run: no end after 1501 s	1743	-
 twin-do-continue	backend	caught	safecc/Compiler/CfgGen.lean:trStmtNL_eq	3	run	run: source FAIL compound_literal_jumps (qemu-riscv64 ): exit 231, the interpreter exits 213	880	-
@@ -136,6 +136,8 @@ parser-paren	backend	caught	safecc/Front/Complete/Direct.lean:isName_tree	68	uni
 parser-taken	backend	caught	safecc/Front/Parse.lean:parse_sound	4	missed	-	1860	0/464
 pp-variadic	backend	caught	safecc/Front/PP/Args.lean:match_sound	13	run	run: safecc: tests/Preprocess/examples.c: preprocess: debug needs more arguments than parameters (C17 6.10.3p4)	320	-
 pp-if-steps	backend	caught	safecc/Front/PP/IfTotal.lean:parseIf_total	91	missed	-	1988	0/464
-volatile-unit-small	elaborator	survived	-	2394	unit,volatile	unit: safecc_tests/Elab.lean:396	262	-
-volatile-unit-flexible	elaborator	caught	safecc/Front/Sem/ElabTag.lean:ldefine_elab	1722	volatile	volatile: volatile FAIL rv64 bit-field before a flexible array member: r = o.v; R4@0, expected R1@0	1114	-
-spec-volatile-pointer	spec	caught	safecc/Front/Sem/PBase.lean:vty_ptr	14	unit	unit: safecc_tests/Sem.lean:5720	706	-
+volatile-unit-small	elaborator	caught	safecc/Front/Sem/ElabVolAsg.lean:bfUnit_elab	560	unit,volatile	unit: safecc_tests/Elab.lean:396	2715	-
+volatile-unit-flexible	elaborator	caught	safecc/Front/Sem/ElabTag.lean:ldefine_elab	2027	volatile	volatile: volatile FAIL rv64 bit-field before a flexible array member: r = o.v; R4@0, expected R1@0	2103	-
+spec-volatile-pointer	spec	caught	safecc/Front/Sem/PBase.lean:vty_ptr	10	unit	unit: safecc_tests/Sem.lean:5730	3651	-
+spec-volatile-unit	spec	caught	safecc/Front/Sem/ElabVolAsg.lean:bfUnit_elab	507	unit	unit: safecc_tests/Sem.lean:5765	3235	-
+spec-bits-ignored	spec	survived	-	1993	unit	unit: safecc_tests/Sem.lean:2990	1695	-

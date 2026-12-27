@@ -104,7 +104,7 @@ theorem MEv.assign_int (hs : Sane dm) (hc : ctx.dm = dm) {k : IntKind} {ce1 ce2 
   obtain ⟨rfl, rfl⟩ := hr
   obtain ⟨q, rfl, hq⟩ := hN1 (f - 1) (by omega) m hm p hp
   obtain ⟨hfv, hv'⟩ := hN2 (f - 1) (by omega) m hm v hv
-  obtain ⟨h1, h2⟩ := assignVal_sv (ctx := ctx) hs hc hfv hm1 (lconv_int hw1).1
+  obtain ⟨h1, h2⟩ := assignVal_sv (ctx := ctx) hs hc hfv hm1 ((lconv_int hw1).1 rfl)
   refine ⟨h1, ?_⟩
   obtain ⟨f, rfl⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
   rw [evalRv]

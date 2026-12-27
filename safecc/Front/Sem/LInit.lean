@@ -1475,7 +1475,7 @@ theorem linitObjs_init (hs : PSane dm) {frame : String → Nat} {tu : Ast.TransU
     · cases h2
   simp only [lunitOk, Bool.and_eq_true, List.all_eq_true] at hc
   obtain ⟨m1, h, -⟩ := linitObjs_prog hs os (LMemOk.init hi hz hos hx)
-    (fun o ho x g r ps hx => hfn g (hfs o ho x g r ps hx)) hc.1.2
+    (fun o ho x g r ps hx => hfn g (hfs o ho x g r ps hx)) hc.2
   exact ⟨m1, h⟩
 
 end

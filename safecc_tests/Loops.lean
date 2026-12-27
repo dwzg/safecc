@@ -79,7 +79,7 @@ def tu (c : Prog) : TransUnit :=
 #guard [Prog.word, .wide].all fun c => match startFile c.t (fun _ => none) "count.c" (src c) {} 100 with
   | .ok (_, P, m) =>
     match P.funs "main" with
-    | some f => (evalTurns c.dm 10 ((f.env P.sigs (fun _ _ _ => .error .unseq) [] P.fst).enter) (some (.const (.int 1 .int))) none
+    | some f => (evalTurns c.dm 10 ((f.env P.sigs (fun _ _ _ => .error .unseq) [] P.fst P.pf).enter) (some (.const (.int 1 .int))) none
         (.expr (some (.postfix false (.ident "n")))) 1000 m).isSome
     | none => false
   | .error _ => false
@@ -110,17 +110,17 @@ theorem main_params : (mainF c frame ptrs).params = [] := by cases c <;> with_un
 theorem main_body : (mainF c frame ptrs).body = body := by cases c <;> with_unfolding_all rfl
 theorem main_frame : (mainF c frame ptrs).frame = frame "main" := by cases c <;> with_unfolding_all rfl
 
-variable (sigs : String → Option (CType × List CType)) (call : String → List SV → Mem → Except Err (Option SV × Mem)) (st : FpStore)
-def σ : PEnv := ((mainF c frame ptrs).env sigs call [] st).enter
-theorem σ_n : (σ c frame ptrs sigs call st).ids "n" = some (.obj (.int c.k) {} (ptrs "n")) := by cases c <;> with_unfolding_all rfl
-theorem cond_ok (m : Mem) : pcval c.dm (σ c frame ptrs sigs call st) m (.const (.int 1 .int)) = .ok (1, m) := by cases c <;> with_unfolding_all rfl
-theorem blk (m : Mem) : lalloc c.dm (tagsI c.dm (σ c frame ptrs sigs call st) body).tags m (blockTys c.dm (σ c frame ptrs sigs call st) body) = some (m, []) := by cases c <;> with_unfolding_all rfl
-theorem ident_ok (m : Mem) : qrun c.dm (σ c frame ptrs sigs call st) m (.ident "n") = .ok (.ptr (ptrs "n"), m, {}) := by cases c <;> with_unfolding_all rfl
-theorem ident_ty : qty c.dm (σ c frame ptrs sigs call st) (.ident "n") = some (.lv (.int c.k) {}) := by cases c <;> with_unfolding_all rfl
+variable (sigs : String → Option (CType × List CType)) (call : String → List SV → Mem → Except Err (Option SV × Mem)) (st : FpStore) (dv : Platform)
+def σ : PEnv := ((mainF c frame ptrs).env sigs call [] st dv).enter
+theorem σ_n : (σ c frame ptrs sigs call st dv).ids "n" = some (.obj (.int c.k) {} (ptrs "n")) := by cases c <;> with_unfolding_all rfl
+theorem cond_ok (m : Mem) : pcval c.dm (σ c frame ptrs sigs call st dv) m (.const (.int 1 .int)) = .ok (1, m) := by cases c <;> with_unfolding_all rfl
+theorem blk (m : Mem) : lalloc c.dm (tagsI c.dm (σ c frame ptrs sigs call st dv) body).tags m (blockTys c.dm (σ c frame ptrs sigs call st dv) body) = some (m, []) := by cases c <;> with_unfolding_all rfl
+theorem ident_ok (m : Mem) : qrun c.dm (σ c frame ptrs sigs call st dv) m (.ident "n") = .ok (.ptr (ptrs "n"), m, {}) := by cases c <;> with_unfolding_all rfl
+theorem ident_ty : qty c.dm (σ c frame ptrs sigs call st dv) (.ident "n") = some (.lv (.int c.k) {}) := by cases c <;> with_unfolding_all rfl
 theorem body_ok {m m' : Mem} {v : SV}
-    (h : qupd c.dm (σ c frame ptrs sigs call st) (.int c.k) .add .int true m (ptrs "n") (.int 1) = .ok (v, m')) :
-    peff c.dm (σ c frame ptrs sigs call st) m (.postfix false (.ident "n")) = .ok m' := by
-  have h0 : qrun c.dm (σ c frame ptrs sigs call st) m (.postfix false (.ident "n")) =
+    (h : qupd c.dm (σ c frame ptrs sigs call st dv) (.int c.k) .add .int true m (ptrs "n") (.int 1) = .ok (v, m')) :
+    peff c.dm (σ c frame ptrs sigs call st dv) m (.postfix false (.ident "n")) = .ok m' := by
+  have h0 : qrun c.dm (σ c frame ptrs sigs call st dv) m (.postfix false (.ident "n")) =
       .ok (v, m', ⟨[⟨ptrs "n", c.size, none⟩], [⟨ptrs "n", c.size, none⟩], [⟨ptrs "n", c.size, none⟩]⟩) := by
     rw [qrun.eq_def]
     simp only [ident_ty, vkind]
@@ -129,26 +129,26 @@ theorem body_ok {m m' : Mem} {v : SV}
     rw [show (SV.ptr (ptrs "n")).toPtr = ptrs "n" from rfl, h]
     cases c <;> rfl
   unfold peff
-  show ((qrun c.dm (σ c frame ptrs sigs call st) m (.postfix false (.ident "n")) >>= _).map _ : Except Err Mem) = _
+  show ((qrun c.dm (σ c frame ptrs sigs call st dv) m (.postfix false (.ident "n")) >>= _).map _ : Except Err Mem) = _
   rw [h0]
   cases c <;> rfl
 
 theorem turn_ok (m : Mem) {x : Int} (h : IntObj c.dm m c.k (ptrs "n") x) :
-    ∃ m', Turns c.dm (σ c frame ptrs sigs call st) (some (.const (.int 1 .int))) none (.expr (some (.postfix false (.ident "n")))) 1 m m' ∧
+    ∃ m', Turns c.dm (σ c frame ptrs sigs call st dv) (some (.const (.int 1 .int))) none (.expr (some (.postfix false (.ident "n")))) 1 m m' ∧
       ∃ y, IntObj c.dm m' c.k (ptrs "n") y := by
   obtain ⟨z, hz⟩ : ∃ z, arithE c.dm .add c.k .int x 1 = .ok z := by cases c <;> exact ⟨_, rfl⟩
   obtain ⟨m', h1, h2⟩ := h.store (y := c.dm.convert c.k z) (by cases c <;> decide) (by cases c <;> decide) (DataModel.convert_inRange _ _ _ (by cases c <;> decide))
-  have hq : qupd c.dm (σ c frame ptrs sigs call st) (.int c.k) .add .int true m (ptrs "n") (.int 1) = .ok (.int x, m') := by
+  have hq : qupd c.dm (σ c frame ptrs sigs call st dv) (.int c.k) .add .int true m (ptrs "n") (.int 1) = .ok (.int x, m') := by
     unfold qupd
     simp only [readSV_plain (k := c.k) (by cases c <;> rfl), h.value, Except.map, bind, Except.bind, SV.num, SV.toInt, hz, h1, pure, Except.pure, ite_true]
-  exact ⟨m', .next (cond_ok ..) (by decide) (.run (.expr (body_ok _ _ _ _ _ _ hq)) (.pass fun _ _ e => by cases e)) (by decide) rfl .zero, _, h2⟩
+  exact ⟨m', .next (cond_ok ..) (by decide) (.run (.expr (body_ok _ _ _ _ _ _ _ hq)) (.pass fun _ _ e => by cases e)) (by decide) rfl .zero, _, h2⟩
 
 /-- The program makes every number of turns, from every memory in which `n` can be read and written. -/
 theorem count_reaches {P : LProg} (hf : P.funs "main" = some (mainF c frame ptrs)) {m : Mem} {x : Int}
     (hroom : m.frames + frame "main" ≤ P.room) (h : IntObj c.dm m c.k (ptrs "n") x) (n : Nat) :
     ∃ m', P.Reaches c.dm m n m' := by
   refine LProg.reaches_of_inv (fun m => ∃ x, IntObj c.dm m c.k (ptrs "n") x) (fun k m' ht => ?_)
-    (m0 := { m with frames := m.frames + frame "main" }) ⟨x, h.wf, h.place, h.value⟩ (fun m ⟨x, h⟩ => turn_ok c frame ptrs P.sigs (fun _ _ _ => .error .unseq) P.fst m h) n
+    (m0 := { m with frames := m.frames + frame "main" }) ⟨x, h.wf, h.place, h.value⟩ (fun m ⟨x, h⟩ => turn_ok c frame ptrs P.sigs (fun _ _ _ => .error .unseq) P.fst P.pf m h) n
   refine ⟨0, fun _ _ _ => .error .unseq, _, (fun _ _ _ _ h => by cases h), hf, main_params .., by rw [main_frame]; exact hroom, ?_⟩
   rw [main_body, main_frame]
   exact .block (blk ..) (.loop (.while ht))
@@ -200,7 +200,7 @@ theorem count_forever {ly : Layout} {fpFuel : Nat} {o : Compiled} {P : LProg} {m
   have hz := zero_obj c ptrs h3 h4 (List.mem_append_left _ ho) hty ha
   rw [hn] at hz
   have hm := main_ok c o.pf.frame ptrs
-  have hr := fun n => count_reaches c o.pf.frame ptrs (P := P) (by rw [h2]; exact hm) (by rw [← main_frame c o.pf.frame ptrs]; exact h6 _ hm) hz n
+  have hr := fun n => count_reaches c o.pf.frame ptrs (P := P.withInput I) (by show P.funs "main" = _; rw [h2]; exact hm) (by rw [← main_frame c o.pf.frame ptrs]; exact h6 _ hm) hz n
   obtain ⟨a, b, c, -⟩ := startSource_loop ht h hp hs I hr
   exact ⟨a, b, c⟩
 
@@ -214,5 +214,39 @@ theorem count_file {ly : Layout} {fpFuel : Nat} {o : Compiled} {P : LProg} {m : 
   unfold startFile at h
   rw [hparse] at h
   exact count_forever c h hp hs I
+
+/-! ## A loop that drives a device
+
+tests/Device/forever/beat.c writes to a UART in every turn. The evaluator gives the memory after 12 turns, with the accesses; by
+`evalTurns_sound` it is one that the program comes to (`Turns`). The bytes for the UART are the beginning of what the executable
+prints under QEMU (scripts/difftest-run.sh compares with the same file). -/
+
+def beat : String := include_str "../tests/Device/forever/beat.c"
+def beatOut : String := include_str "../tests/Device/forever/beat.out"
+
+/-- The UART of the `virt` machine of QEMU, idle: its status register reads 0x60. -/
+def uart (x : Int) : Layout :=
+  { top := 0x82000000, devices := [(0x10000000, 8)], accepts := fun a n => n == 1 && decide (0x10000000 ≤ a ∧ a < 0x10000008), input := fun _ _ _ => x }
+
+/-- The bytes written to the UART in the first `n` turns of the loop, which is the last statement of `main`. -/
+def beats (t : Target) (x : Int) (n : Nat) : Option String :=
+  match startFile t (fun _ => none) "beat.c" beat (uart x) 100 with
+  | .ok (o, P, m) =>
+    match P.funs "main" with
+    | some f =>
+      match f.body with
+      | [.stmt _ (.while c b)] =>
+        (evalTurns t.dataModel 200 ((f.env P.sigs (evalCalls t.dataModel P (fun _ => .unseq) 200 8) [] P.fst P.pf).enter) (some c) none b n
+          { m with frames := m.frames + f.frame }).map fun m' =>
+          String.ofList ((deviceEvents o.pf m'.events.reverse).filterMap fun e => match e with
+            | .vwrite 0x10000000 1 v => some (Char.ofNat v.toNat)
+            | _ => none)
+      | _ => none
+    | none => none
+  | .error _ => none
+
+#guard [Target.rv64, Target.rv32].all fun t => beats t 0x60 12 == some beatOut
+-- With other answers of the status register the same loop writes something else: the control flow is that of the input.
+#guard [Target.rv64, Target.rv32].all fun t => (beats t 0x61 12).isSome && beats t 0x61 12 != some beatOut
 
 end LoopTests

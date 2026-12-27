@@ -65,7 +65,7 @@ accessed.
 So give the fields of a 32-bit register a type of 32 bits, and end each register with a `: 0`:
 `struct dev { volatile unsigned en : 1, mode : 3; unsigned : 0; volatile unsigned done : 1; };`
 (without it a checked executable stops at `done`, whose address is computed from that of
-`en`). Copy the registers of a device member by member, not with `s = *regs`. The table
+`en`). Copy the registers of a device member by member, not with `s = *regs`. Write at most one access to a register in an expression: the order of two unsequenced accesses to different registers is that of the operands with safecc, but C17 (6.5p3, J.1) lets another compiler choose otherwise. The table
 is tested with the machine code of all these types (`scripts/volatile-accesses.py`), but for the
 last row.
 

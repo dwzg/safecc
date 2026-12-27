@@ -43,7 +43,7 @@ theorem linkedUnit_runStaticM {t : Target} {pf : Platform} {frame : String → N
     (he : Elab.elabUnit t.dataModel tu = .ok (p0, used)) {hf : List FunDef} (hfront : InFront p0 hf)
     (hprog : prog = { p0 with funs := hf ++ p0.funs })
     (hst : startProgram t prog pf = .ok (ctx, m, mainPtr)) (hfr : pf.frame = frame)
-    {st : FpStore} (hsto : StoreOk ctx st) :
+    {st : FpStore} (hsto : StoreOk ctx st) {dv : Platform} (hdev : DevOk dv ctx.platform) :
     ∃ m0, InitMem t.dataModel t.xlen pf (os ++ argvObjs (fs.lookup "main"))
         (hf.map (·.name) ++ startFuns fs) m0 ∧
       ZeroObjs t.dataModel (os ++ argvObjs (fs.lookup "main"))
@@ -51,7 +51,7 @@ theorem linkedUnit_runStaticM {t : Target} {pf : Platform} {frame : String → N
       (∀ m1, linitObjs t.dataModel (fun x => (ctx.globals.lookup x).getD default) os m0 = .ok m1 →
         m = lprotect (fun x => (ctx.globals.lookup x).getD default) os m1) ∧
       ∀ v m', ({ funs := fun g => fs.lookup g, room := pf.frameRoom, objs := os,
-                 startFrame := frame ".start", fst := st } : LProg).RunsFrom
+                 startFrame := frame ".start", fst := st, pf := dv } : LProg).RunsFrom
           t.dataModel (fun x => (ctx.globals.lookup x).getD default) m0 v m' →
         t.dataModel.inRange .int v.toInt ∧ ∃ N, ∀ n, N ≤ n →
           runMain t prog pf n = .ok (.int .int v.toInt, m') ∧
@@ -116,11 +116,11 @@ theorem linkedUnit_runStaticM {t : Target} {pf : Platform} {frame : String → N
       (fun fd hfd => hptr fd (by rw [hpf, hfuns]; exact List.mem_append_right _ hfd))
       (fun fd hfd => by
         obtain ⟨f, h1, h2, h3, h4, h5⟩ := hel fd hfd
-        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst' qs hq => (h5 ctx call' a b c d st hst' qs hq).ret⟩)
+        exact ⟨f, h1, h2, h3, h4, fun ctx call' a b c d st hst' pf hpf qs hq => (h5 ctx call' a b c d st hst' pf hpf qs hq).ret⟩)
       (elFacts_end hel hdm htenv hga (by rw [startProgram_mainName hst, hmn]))
       (elFacts_norm hel hdm htenv hga) hdm htenv hga
     obtain ⟨hv, hN⟩ := prog_main hs hdm hu hft' hcf rfl (by rw [hplat, hfr]) (by rw [hplat])
-      htenv hsto ⟨f, hfm, hret, hp⟩ hsm hret'
+      htenv hsto hdev ⟨f, hfm, hret, hp⟩ hsm hret'
     rw [show corePtr ctx "main" = mainPtr by simp [corePtr, ← hmn, hmp]] at hN
     exact run_finish hst hv hN
   · -- `int main(int argc, char **argv)`
@@ -171,7 +171,7 @@ theorem linkedUnit_runStaticM {t : Target} {pf : Platform} {frame : String → N
       hdm htenv fun o ho => hga o (List.mem_append_left _ ho)
     obtain ⟨sp, id, hsp, hspid, hsf⟩ := hptr startFun (by rw [hpf, hfuns]; simp)
     obtain ⟨hv, hN⟩ := start_call hs hdm hu hft' hcf rfl (by rw [hplat, hfr]) (by rw [hplat]) rfl
-      htenv hsto hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hret'
+      htenv hsto hdev hfm hret hp hsp hspid hsf (hga argvObj (by simp)) hsm hret'
     have hsp' : ctx.funPtrs.lookup ".start" = some sp := hsp
     rw [hmn, hsp'] at hmp
     cases hmp

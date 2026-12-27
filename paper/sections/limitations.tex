@@ -9,9 +9,8 @@ and the limits found while writing this paper.
 \item The fragment (\cref{sec:fragment}) covers \runDefinedInside{} of
   the \runDefined{} test programs with defined behaviour, and
   \runOrdinaryInside{} of the \runOrdinary{} ordinary programs. Its
-  growth is item~1 of the open work, the largest: the registers of devices and the other uses of
-  \lean{volatile} that \cref{tab:fragment-lang} leaves out (a design is in
-  \lean{docs/planning/10-volatile.md}), and \lean{_Alignas} on automatic
+  growth is item~1 of the open work, the largest: arrays of registers and the other uses of
+  \lean{volatile} that \cref{tab:fragment-lang} leaves out (\lean{docs/planning/10-volatile.md}), and \lean{_Alignas} on automatic
   objects
   are among the first reasons programs are outside
   (\cref{tab:reasons}).
@@ -72,10 +71,10 @@ and the limits found while writing this paper.
 \paragraph{The machine.}
 \begin{itemize}
 \item The Sail bridge for Linux user mode, and for programs that access
-  devices from the source on (now from the core program).
-\item The source-level theorems of the safe profile hold for the
-  layout's own device input only; \lean{compileChecked_correct} has no
-  version for every input.
+  devices from the source on (now from the core program): nothing ties what the model's devices answer to the input
+  of the source's run.
+\item The source-level theorems of the safe profile for programs that return run the source without devices, and hold for the
+  layout's own device input only. The one for loops that do not end has the devices, and holds for every input.
 \end{itemize}
 
 \paragraph{The safe profile.} The theorem from the source for the programs with

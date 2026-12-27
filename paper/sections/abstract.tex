@@ -7,8 +7,8 @@ fragment, the initialization of its objects succeeds from the memory the
 source defines, and if \texttt{main} then returns $v$ in a semantics of C
 source written from clauses 6.5 to 6.9 of the standard, the process the
 executable makes on a model of RISC-V never fails and exits with status
-$v$. Accesses to the registers of devices are proved from the core language on, for
-whatever the devices answer, and not yet from the source. The run of the source can be computed by an evaluator that is proved
+$v$. A program may read and write the registers of devices: for each input that they may give, the process makes the accesses that the
+source makes, and no others. The run of the source can be computed by an evaluator that is proved
 sound, so for a program that returns, every hypothesis is a computation. The proof composes a proved elaborator, ten proved compiler
 passes, and an ELF writer whose loaded image is proved to be the
 machine's start state, and rests on Lean's three standard axioms. On bare metal

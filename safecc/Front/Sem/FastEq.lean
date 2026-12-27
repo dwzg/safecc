@@ -82,8 +82,21 @@ theorem writeSV_eq (m : FMem) (k : IntKind) (p : Pointer) (v : SV) :
     (writeSV dm m k p v).map FMem.mem = Sem.writeSV dm m.mem k p v := by
   cases v <;> exact FMem.storeBytes_eq _ _ _ _
 
+theorem readVol_eq (m : FMem) (k : IntKind) (p : Pointer) : readVol dm σ m k p = Sem.readVol dm σ m.mem k p := by
+  unfold readVol Sem.readVol
+  split
+  · rfl
+  · exact readSV_eq ..
+
+theorem writeVol_eq (m : FMem) (k : IntKind) (p : Pointer) (v : SV) :
+    (writeVol dm σ m k p v).map FMem.mem = Sem.writeVol dm σ m.mem k p v := by
+  unfold writeVol Sem.writeVol
+  split
+  · split <;> rfl
+  · exact writeSV_eq ..
+
 theorem lconv_eq (m : FMem) (k : Option Cl) (v : SV) : lconv dm σ m k v = Sem.lconv dm σ m.mem k v := by
-  unfold lconv Sem.lconv; simp only [readSV_eq, readPtr_eq, readFlt_eq, FMem.loadBytes_eq]; rfl
+  unfold lconv Sem.lconv; simp only [readVol_eq, readSV_eq, readPtr_eq, readFlt_eq, FMem.loadBytes_eq]; rfl
 
 theorem padd_eq (m : FMem) (t : CType) (p : Pointer) (n : Int) : padd dm σ m t p n = Sem.padd dm σ m.mem t p n := by
   simp only [padd, Sem.padd, FMem.ptrAdd_eq]
@@ -125,18 +138,18 @@ theorem pToInt_eq (k : IntKind) (m : FMem) (p : Pointer) :
 theorem vrdMem_eq (k : Option Cl) (v w : SV) (m : FMem) : (vrdMem dm k v w m).mem = Sem.vrdMem dm k v w m.mem := by
   unfold vrdMem Sem.vrdMem; cases vty k <;> rfl
 
-theorem vget_eq (k : IntKind) (m : FMem) (p : Pointer) : (vget dm k m p).map c2 = Sem.vget dm k m.mem p :=
-  bind0 (readSV_eq ..) fun _ => bind0 rfl fun _ => rfl
+theorem vget_eq (k : IntKind) (m : FMem) (p : Pointer) : (vget dm σ k m p).map c2 = Sem.vget dm σ k m.mem p :=
+  bind0 (readVol_eq ..) fun _ => bind0 rfl fun _ => rfl
 
 theorem vput_eq (k : IntKind) (m : FMem) (p : Pointer) (x : SV) :
-    (vput dm k m p x).map FMem.mem = Sem.vput dm k m.mem p x := bindM (writeSV_eq ..) fun _ => rfl
+    (vput dm σ k m p x).map FMem.mem = Sem.vput dm σ k m.mem p x := bindM (writeVol_eq ..) fun _ => rfl
 
 theorem vasgn_eq (k : IntKind) (m : FMem) (p : Pointer) (v : SV) :
-    (vasgn dm k m p v).map c2 = Sem.vasgn dm k m.mem p v :=
+    (vasgn dm σ k m p v).map c2 = Sem.vasgn dm σ k m.mem p v :=
   bind0 rfl fun _ => bindM (vput_eq ..) fun _ => rfl
 
 theorem vupd_eq (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : FMem) (p : Pointer)
-    (y : SV) : (vupd dm k aop kr post m p y).map c2 = Sem.vupd dm k aop kr post m.mem p y := by
+    (y : SV) : (vupd dm σ k aop kr post m p y).map c2 = Sem.vupd dm σ k aop kr post m.mem p y := by
   refine bindM (vget_eq ..) fun ⟨old, m1⟩ => ?_
   refine bind0 rfl fun res => ?_
   exact bindM (vput_eq ..) fun _ => rfl
@@ -2260,13 +2273,13 @@ theorem evalCall_eq {P : LProg} [StEq fs P.fst] {call : String → List SV → M
     | error u => rfl
     | ok m2 =>
       simp only [map_ok]
-      haveI : StEq fs (f.env P.sigs call ps P.fst).fst := by
+      haveI : StEq fs (f.env P.sigs call ps P.fst P.pf).fst := by
         unfold LFun.env; rw [foldl_bind_fst]; assumption
-      rw [← (evalAll_eq (fs := fs) fuel).r (σ := f.env P.sigs call ps P.fst) (by
+      rw [← (evalAll_eq (fs := fs) fuel).r (σ := f.env P.sigs call ps P.fst P.pf) (by
         unfold LFun.env; rw [foldl_bind_call]; exact hc)]
       have hk : ∀ m3 : FMem, (lkillM ps (m3.withFrames (m3.frames - f.frame))).mem =
           Sem.lkillM ps { m3.mem with frames := m3.mem.frames - f.frame } := fun m3 => lkillM_eq _ _
-      cases evalR dm fs c fuel (f.env P.sigs call ps P.fst) m2 (.compound f.body) none with
+      cases evalR dm fs c fuel (f.env P.sigs call ps P.fst P.pf) m2 (.compound f.body) none with
       | error h => rfl
       | ok r =>
         simp only [map_ok]

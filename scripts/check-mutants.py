@@ -372,15 +372,17 @@ def check_tests(tree, suites, scratch, name):
     caught, first, total = [], "-", 0
     for s in suites:
         log = scratch / f"{name}.{s}.log"
-        code, secs = run(ALL[s], tree, log, r"\bFAIL\b|" + ERR, limit=LIMIT)
+        stop = r"\bFAIL\b|" + ERR
+        code, secs = run(ALL[s], tree, log, stop, limit=LIMIT)
         total += secs
         if code == 0:
             continue
-        if code is None:
+        text = log.read_text(errors="replace")
+        # `run` stops a suite at its first failure, too, which is a result
+        if code is None and not re.search(stop, text, re.M):
             # on a machine with other work this says nothing of the mutant; a program that does
             # not end is a failure of the suite itself, which has limits of its own
             raise NoResult(f"{s}: no end after {secs} s")
-        text = log.read_text(errors="replace")
         # lake says these two also of a Lean that was killed; and a message of
         # safecc, for a program that it has to take, ends a script by itself
         hit = re.search(r"^.*\bFAIL\b.*$", text, re.M) or \

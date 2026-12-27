@@ -1514,7 +1514,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
             -- a volatile object: one access (§6.7.3p7)
             obtain ⟨rfl, rfl⟩ := assignEV_vol t1 b1 vol1 he
             refine ⟨k1.trans k2, rfl, rfl, rfl, rfl, ?_⟩
-            refine (QR.vstore (σ := σ) hs.sane hc ev1 (QR.toKindC (k := k) hs.sane hc t2 ev2)).mono
+            refine (QR.vstore (σ := σ) hs.sane hc ha.dev ev1 (QR.toKindC (k := k) hs.sane hc t2 ev2)).mono
               fun m _ x m' fp hx => ?_
             obtain ⟨fp', hx⟩ := vasgn_conv (R := qnumFor k fun m => qval dm σ m r) hs.sane
               (by simpa [qrun, qval, hpl, ptrConvRun, hpr, hvt] using hx)
@@ -1543,7 +1543,7 @@ theorem elab_peff (hs : PSane dm) (hc : ctx.dm = dm) :
           | true =>
             obtain ⟨rfl, rfl⟩ := assignEV_vol t1 b1 vol1 hae
             refine ⟨(k1.trans k2).trans k5, rfl, rfl, rfl, rfl, ?_⟩
-            refine (QR.vstore (σ := σ) (k := k) hs.sane hc ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
+            refine (QR.vstore (σ := σ) (k := k) hs.sane hc ha.dev ev1 q5).mono fun m _ x m' fp hx => ⟨fp, ?_⟩
             simpa [qrun, qval, qrun_qconvN, hpl] using hx
           | false =>
           unfold assignEV at hae

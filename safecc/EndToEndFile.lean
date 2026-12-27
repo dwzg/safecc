@@ -62,9 +62,11 @@ file and the files `files` that it can include. Then:
   Annex A.2 that the standard means by its scopes and its rules on typedef names (`Scoping.Right`), of
   which there is only one (`Scoping.right_unique`);
 * `runSource` gives `o`, `v` and `m'` for this tree, by the surface semantics;
-* whatever the devices answer, the process that the executable makes, loaded as `s`, never fails, terminates
+* if the devices answer as the layout says, or if `main` makes no access to a device and they answer anything, the process
+  that the executable makes, loaded as `s`, never fails, terminates
   with the exit status `v` and the accesses of `main` to devices as its trace, with no other, and does not
-  run forever (`runSource_exit`).
+  run forever (`runSource_exit`);
+* the executable is the same whatever the devices answer.
 
 Every hypothesis but that the machine has loaded the executable is a computation. The headers and the
 predefined macros are taken from the implementation (see `Phase4`). -/
@@ -77,18 +79,25 @@ theorem runFile_exit {t : Target} {files : String → Option String} {path src :
       PP.Phase4 .safecc t files path src (pts.map Tok.pp) ∧ tokens t.dataModel pts = .ok ts ∧
       Scoping.Right (ts.toList.map (·.tok)) tu.tree ∧
       runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) ∧
-    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
-    let L := Rv.eflts ((o.cfg t).withInput I)
-    L.Safe s ∧
-      (∀ x tr, L.Terminates s x tr ↔
-        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
-      ¬ L.Diverges s := by
+    t.dataModel.inRange .int v.toInt ∧
+    (∀ I : Rv.Input, I = ly.input ∨ deviceEvents o.pf m'.events.reverse = [] →
+      let L := Rv.eflts ((o.cfg t).withInput I)
+      L.Safe s ∧
+        (∀ x tr, L.Terminates s x tr ↔
+          x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+        ¬ L.Diverges s) ∧
+    ∀ (I : Rv.Input) (o' : Compiled) (v' : SV) (m2 : Mem),
+      runFile t files path src { ly with input := I } fuel d fpFuel = .ok (o', v', m2) → o'.file = o.file := by
   unfold runFile at h
   split at h
   · cases h
   rename_i tu htu
   obtain ⟨pts, ts, h1, h2, h3⟩ := parseFile_sound htu
-  exact ⟨⟨pts, ts, tu, h1, h2, h3, h⟩, runSource_exit ht h hp hs⟩
+  obtain ⟨h4, h5, h6⟩ := runSource_exit ht h hp hs
+  refine ⟨⟨pts, ts, tu, h1, h2, h3, h⟩, h4, h5, fun I o' v' m2 h' => h6 I o' v' m2 ?_⟩
+  unfold runFile at h'
+  rw [htu] at h'
+  exact h'
 
 /-- **From the characters to the process, by the specifications alone.** `runFile_exit` with phases 5 to 7 by
 their specification (`Phase7`), and with the tree as the only one that the text has: the text has the
@@ -107,17 +116,41 @@ theorem runFile_exit_spec {t : Target} {files : String → Option String} {path 
       (∀ pts' ts' tree, PP.Phase4 .safecc t files path src pts' → Phase7 t.dataModel pts' ts' →
         Scoping.Right (ts'.map (·.tok)) tree → tree = tu.tree) ∧
       runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) ∧
-    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
-    let L := Rv.eflts ((o.cfg t).withInput I)
-    L.Safe s ∧
-      (∀ x tr, L.Terminates s x tr ↔
-        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
-      ¬ L.Diverges s := by
+    t.dataModel.inRange .int v.toInt ∧
+    (∀ I : Rv.Input, I = ly.input ∨ deviceEvents o.pf m'.events.reverse = [] →
+      let L := Rv.eflts ((o.cfg t).withInput I)
+      L.Safe s ∧
+        (∀ x tr, L.Terminates s x tr ↔
+          x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+        ¬ L.Diverges s) ∧
+    ∀ (I : Rv.Input) (o' : Compiled) (v' : SV) (m2 : Mem),
+      runFile t files path src { ly with input := I } fuel d fpFuel = .ok (o', v', m2) → o'.file = o.file := by
   obtain ⟨⟨pts, ts, tu, h1, h2, h3, h4⟩, h5⟩ := runFile_exit ht h hp hs
   have h6 := tokens_iff.1 h2
   refine ⟨⟨_, _, tu, h1, h6, h3, fun pts' ts' tree a b c => ?_, h4⟩, h5⟩
   cases PP.phase4_unique a h1
   cases phase7_unique b h6
   exact Scoping.right_unique c h3
+
+/-- **`runFile_exit_spec` for a program that makes no access to a device**: whatever the devices answer, all of it holds. -/
+theorem runFile_exit_nodev {t : Target} {files : String → Option String} {path src : String} {ly : Layout}
+    {fuel d fpFuel : Nat} {o : Compiled} {v : SV} {m' : Mem} (ht : t ∈ Target.all)
+    (h : runFile t files path src ly fuel d fpFuel = .ok (o, v, m'))
+    {img : Rv.Elf.Image} {s : Rv.State} (hp : Rv.Elf.parse o.file = some img)
+    (hs : EmitProof.Loads img s) (hd : deviceEvents o.pf m'.events.reverse = []) :
+    (∃ (pts : List PP.PTok) (ts : List LTok) (tu : Ast.TransUnit),
+      PP.Phase4 .safecc t files path src pts ∧ Phase7 t.dataModel pts ts ∧
+      Scoping.Right (ts.map (·.tok)) tu.tree ∧
+      (∀ pts' ts' tree, PP.Phase4 .safecc t files path src pts' → Phase7 t.dataModel pts' ts' →
+        Scoping.Right (ts'.map (·.tok)) tree → tree = tu.tree) ∧
+      runSource t path tu ly fuel d fpFuel = .ok (o, v, m')) ∧
+    t.dataModel.inRange .int v.toInt ∧ ∀ I : Rv.Input,
+    let L := Rv.eflts ((o.cfg t).withInput I)
+    L.Safe s ∧
+      (∀ x tr, L.Terminates s x tr ↔
+        x = v.toInt ∧ tr = deviceEvents o.pf m'.events.reverse) ∧
+      ¬ L.Diverges s := by
+  obtain ⟨h1, h2, h3, -⟩ := runFile_exit_spec ht h hp hs
+  exact ⟨h1, h2, fun I => h3 I (.inr hd)⟩
 
 end safecc.Front.Sem

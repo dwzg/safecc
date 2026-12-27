@@ -108,6 +108,9 @@ structure LProg where
   (`FpStore`). Without it only the operations computed at translation
   have a meaning (§6.6p2, `fcVal`). -/
   fst : FpStore := fun _ _ => none
+  /-- The devices of the environment in which the program runs and what they answer (§5.1.2.1,
+  `PEnv.pf`): none, unless they are given. -/
+  pf : Platform := {}
 
 /-- Whether a direct declarator is an identifier (§6.7.6p1). -/
 def isIdent : Ast.DirectDecl → Bool
@@ -351,13 +354,13 @@ def LProg.sigs (P : LProg) (g : String) : Option (CType × List CType) :=
 defined, and each parameter, which denotes the object at its pointer of
 `ps` (§6.2.1p4, §6.9.1p9); `return` converts to the return type, the
 calls mean what `call` says, the functions of the program have the
-types `sigs` (§6.9.1p2, §6.5.2.2p9), and the operations on floating types
-use the storage `fst`. -/
+types `sigs` (§6.9.1p2, §6.5.2.2p9), the operations on floating types
+use the storage `fst`, and volatile accesses reach the devices of `pf` (§6.7.3p7). -/
 def LFun.env (f : LFun) (sigs : String → Option (CType × List CType))
     (call : String → List SV → Mem → Except Err (Option SV × Mem)) (ps : List Pointer)
-    (fst : FpStore := fun _ _ => none) : PEnv :=
+    (fst : FpStore := fun _ _ => none) (pf : Platform := {}) : PEnv :=
   (f.params.zip ps).foldl (fun σ (xt, p) => σ.bind xt.1 (.obj xt.2 { const := f.consts.contains xt.1 } p))
-    { f.σ with ret := f.ret, call := call, sigs := sigs, fst := fst }
+    { f.σ with ret := f.ret, call := call, sigs := sigs, fst := fst, pf := pf }
 
 /-- A call of the function `f`, of the name `g`, with the arguments `vs`
 in the memory `m` returns the value `v`, if any, and the memory `m'`,
@@ -382,11 +385,11 @@ def LCall (P : LProg) (call : String → List SV → Mem → Except Err (Option 
       some (m1, ps) ∧
     lstores dm f.σ (f.params.map (·.2)) ps vs m1 = .ok m2 ∧
     ((∃ w, v = some w ∧ f.ret ≠ .void ∧
-        LRun dm (f.env P.sigs call ps P.fst) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
+        LRun dm (f.env P.sigs call ps P.fst P.pf) m2 (.compound f.body) none (.jump (.ret (some (f.ret, w))) m3)) ∨
       v = none ∧ f.ret = .void ∧
-        LRun dm (f.env P.sigs call ps P.fst) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
+        LRun dm (f.env P.sigs call ps P.fst P.pf) m2 (.compound f.body) none (.jump (.ret none) m3) ∨
       (if g = "main" then f.ret = .int .int ∧ v = some (.int 0) else v = none) ∧
-        LRun dm (f.env P.sigs call ps P.fst) m2 (.compound f.body) none (.ok .normal m3)) ∧
+        LRun dm (f.env P.sigs call ps P.fst P.pf) m2 (.compound f.body) none (.ok .normal m3)) ∧
     m' = lkillM ps { m3 with frames := m3.frames - f.frame }
 
 /-- The meanings of the calls of the program `P` at the depth of calls
@@ -1947,26 +1950,6 @@ def lampOf (x : String) : Ast.Expr → Bool
   | .unary op e => op == "&" && lampId e == some x
   | _ => false
 
-/-- Whether the expression is a cast of an integer constant other than 0 to
-a pointer through which volatile objects are accessed (§6.3.2.3p5, §6.7.3p7):
-to a volatile type, or to a structure or union type with a volatile member.
-Such a pointer is the address of the registers of a device, which the
-semantics does not have: it points to no object, and an access through it
-would be undefined. The types are those at file scope, `σ`. A program that
-computes such an address otherwise is of the fragment, but its accesses to a
-device are undefined in the semantics. -/
-def ldevCast (σ : PEnv) : Ast.Expr → Bool
-  | .cast tn@(.mk specs _) e =>
-    (match ltyName σ.stags σ.tds tn with
-      | some (.pointer q t) => q.volatile || match arrElem t with
-        | .composite k tag =>
-          (σ.tags.find? k tag).isSome && !volFree σ (σ.tags.length + 1) (.composite k tag)
-        | _ => false
-      | some _ => false
-      | none => specs.any fun s => match s with | .qual q => q == "volatile" | _ => false) &&
-      (iceT dm σ e).any fun r => r.2 != 0
-  | _ => false
-
 /-- Whether `main`, if the program defines it, is defined as a hosted
 environment requires (§5.1.2.2.1p1): it returns `int`, and has no
 parameters or two, of the types `int` and `char **` (`argvParamTy`, the
@@ -2001,14 +1984,12 @@ meet the constraints it does not check: each body as `lbodyOk` says
 with `register` (`lampOf`, §6.5.3.2p1), each initializer of an object a constant
 expression (`lconstI`, §6.7.9p4) whose value is defined, as the
 initialization of the object at its pointer `ptrs` evaluates it
-(`linitN`, §6.6p11, §6.5.6p8, §6.3.2.3p7), `main` as `lmainOk` says
-(§5.1.2.2.1p1), and no expression the address of a device (`ldevCast`). -/
+(`linitN`, §6.6p11, §6.5.6p8, §6.3.2.3p7), and `main` as `lmainOk` says
+(§5.1.2.2.1p1). -/
 def lunitOk (ptrs : String → Pointer) (r : List (String × LFun) × List LObj) : Bool :=
   r.1.all (fun p => lbodyOk p.2.ret p.2.params p.2.body && p.2.regs.all fun x => !lanyI (lampOf x) p.2.body) &&
     r.2.all (fun o => o.init.all (lconstI dm o.consts)) && lmainOk r.1 &&
-    r.2.all (fun o => o.init.all (linitN dm ptrs (ltab dm r.2) o)) &&
-    (r.1.all (fun p => !lanyI (ldevCast dm p.2.σ) p.2.body) &&
-      r.2.all fun o => o.init.all fun i => !lanyIn (ldevCast dm o.σ) i)
+    r.2.all (fun o => o.init.all (linitN dm ptrs (ltab dm r.2) o))
 
 /-- The function definitions and the objects with static storage
 duration of a translation unit of the fragment (§6.9p1, §6.9.1, §6.9.2),

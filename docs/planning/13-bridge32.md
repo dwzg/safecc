@@ -222,6 +222,7 @@ ticking, the hart is in the trap of the executable's call of `exit`
 | `hdevs : BoardDevices ly R` | The layout has no devices, or the model's CLINT |
 | `hcr : ReservationIdle` | `cancel_reservation`, which the model leaves open, changes no state |
 | `hp : PreReset σ` | What reset does not set: triggers off, no HTIF, no pointer masking, hart 0 |
+| `hd` | The run makes no access to a device: `runSource` reads the answers from the layout's input, and nothing ties the model's answers to it |
 
 - `runSource_sail_run` is the whole run: after every number of steps the
   model agrees with safecc's machine of the executable on `pc`, registers and
@@ -237,14 +238,10 @@ ticking, the hart is in the trap of the executable's call of `exit`
 **Devices.** The run theorems now also say what the program does to the
 CLINT: `msip` and `mtimecmp` hold what the device accesses of the run leave
 (`ClintWrites`; `mtime` moves with the clock).
-- The surface semantics has no devices. `runSource` gives no value for a
-  program that accesses a device register: `lunit` rejects a constant address
-  cast to a pointer to a volatile type, and an access through another address
-  that belongs to no object is undefined. So `runSource_sail` with the CLINT
-  says of a program that `runSource` accepts that it runs beside the CLINT.
-- That its trace `deviceEvents o.pf m'.events.reverse` is always empty is
-  argued ([10-volatile.md](10-volatile.md)), not proved. The theorem has the
-  trace, so it does not depend on it.
+- The surface semantics has devices ([10-volatile.md](10-volatile.md)), which answer as the
+  layout's input says. The CLINT of the model answers with its own registers, `mtime` with the
+  clock. Nothing ties the two together yet, so `runSource_sail` asks that the run makes no
+  access to a device (`hd`, a computation like `h`), and with the CLINT it says that such a program runs beside it.
 - A program that does access the CLINT is covered from the core language on,
   by `compile_sail`.
 

@@ -1736,8 +1736,9 @@ theorem Reads.fnOfPtr {m M : Mem} {rd : List Span} (h : Reads m M rd) (p : Point
       simp only [e1, e2]
   · rfl
 
-/-- The lvalue conversion of an object that is not volatile. -/
-theorem Reads.lconv {m M : Mem} {rd : List Span} {c : Option Cl} {v : SV} (h : Reads m M rd)
+/-- The lvalue conversion of an object that is not volatile. (What a register of a device
+gives depends on the events before, too.) -/
+theorem Reads.lconv {m M : Mem} {rd : List Span} {c : Option Cl} {v : SV} (h : Reads m M rd) (hv : vty c = none)
     (hs : ∀ s ∈ rdOf dm σ c v, s ∈ rd) : lconv dm σ M c v = lconv dm σ m c v := by
   rcases c with _ | ⟨t, q⟩ | t
   · rfl
@@ -1747,7 +1748,12 @@ theorem Reads.lconv {m M : Mem} {rd : List Span} {c : Option Cl} {v : SV} (h : R
   | int k =>
     have hl := h.load ⟨v.toPtr, szOf dm σ.tags (.int k), none⟩ (hs _ (by simp [rdOf])) v.toPtr (dm.sizeOf k)
       (dm.sizeOf k) rfl (Nat.le_refl _) (by simp [szOf, sizeAlign])
-    simp only [Sem.lconv, readSV, hl]
+    have hq : q.volatile = false := by
+      obtain ⟨a, b⟩ := q
+      cases b with
+      | false => rfl
+      | true => cases hv
+    simp only [Sem.lconv, hq, Bool.false_eq_true, ↓reduceIte, readSV, hl]
   | pointer q' t' =>
     have hl := h.load ⟨v.toPtr, szOf dm σ.tags (.pointer q' t'), none⟩ (hs _ (by simp [rdOf])) v.toPtr
       dm.sizeofPointer dm.sizeofPointer rfl (Nat.le_refl _) (by simp [szOf, sizeAlign])

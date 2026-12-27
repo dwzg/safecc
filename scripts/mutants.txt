@@ -748,6 +748,29 @@ edit safecc/Safe/Seq.lean
 -  x.startsWith "__safecc_" || x.startsWith ".wide."
 +  x.startsWith "__" || x.startsWith ".wide."
 
+mutant spec-device-size
+kind spec
+what a store in a register of a device is seen with another number of bytes (§5.1.2.3p6)
+edit safecc/Front/Sem/PBase.lean
+-  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
++  pure (emitEv m' (.vwrite p.addr 1 v.toInt))
+
+mutant spec-device-history
+kind spec
+what a register answers as if no access had been made before (§6.7.3p7)
+edit safecc/Front/Sem/Ptr.lean
+-    let n := Interp.deviceBits σ.pf m.events.reverse p.addr (dm.sizeOf k)
++    let n := Interp.deviceBits σ.pf [] p.addr (dm.sizeOf k)
+
+mutant spec-device-write
+kind spec
+what a store in a register of a device makes no access (§5.1.2.3p6)
+edit safecc/Front/Sem/PBase.lean
+-  let m' ← writeVol dm σ m k p v
+-  pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
++  let m' ← writeVol dm σ m k p v
++  pure (if devAt σ p (dm.sizeOf k) then m' else emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
+
 mutant spec-octal
 kind spec
 what an octal escape sequence has at most two digits (§6.4.4.4p1)

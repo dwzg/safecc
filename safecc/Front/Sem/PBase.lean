@@ -983,11 +983,11 @@ def placeAt (x : String) : Option Pointer :=
   | _ => none
 
 /-- The implementation's object for the address of an lvalue that an assignment
-must not evaluate twice (`Ast.placeDecls`), if it is in scope. -/
+must not evaluate twice (`Ast.valueDecls`), if it is in scope. -/
 def placePtr : Option Pointer := placeAt σ Elab.placeName
 
 /-- The implementation's object for a value of type `long double`
-(`Ast.wideDecls`), if it is in scope. No program can write its name
+(`Ast.valueDecls`), if it is in scope. No program can write its name
 (§6.4.2.1), so none designates it. -/
 def widePtr : Option Pointer :=
   match σ.ids Elab.wideName with
@@ -1243,16 +1243,23 @@ theorem qconv_none {c : Option Cl} (h : vty c = none) (r : SV × Mem × BFoot) :
 
 /-- A read of the volatile object of type `k` at `p` in the memory `m`
 (§6.3.2.1p2, §6.7.3p7): the value, and the memory with the access. The access
-is observed with a number, so there must be one. -/
+is observed with a number, so there must be one. The object may be a register of a device (`readVol`). -/
 def vget (k : IntKind) (m : Mem) (p : Pointer) : Except UB (SV × Mem) := do
-  let v ← readSV dm m k p
+  let v ← readVol dm σ m k p
   let _ ← v.num
   pure (v, emitEv m (.vread p.addr (dm.sizeOf k) v.toInt))
+
+/-- The memory after the value `v` of the type `k` is stored in the volatile object at `p`
+(§6.5.16.1p2), which lies in memory or is a register of a device (`devAt`). A store in a register
+changes no object; its address has to be aligned for the type (§6.3.2.3p7). -/
+def writeVol (m : Mem) (k : IntKind) (p : Pointer) (v : SV) : Except UB Mem :=
+  if devAt σ p (dm.sizeOf k) then (if p.addr % dm.sizeOf k ≠ 0 then throw .misaligned else pure m)
+  else writeSV dm m k p v
 
 /-- A store of the value `x` of the type `k` in the volatile object at `p`
 (§6.5.16.1p2, §6.7.3p7), one access: the memory after it. -/
 def vput (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB Mem := do
-  let m' ← writeSV dm m k p v
+  let m' ← writeVol dm σ m k p v
   pure (emitEv m' (.vwrite p.addr (dm.sizeOf k) v.toInt))
 
 /-- The store of a simple assignment to the volatile object of type `k` at
@@ -1261,7 +1268,7 @@ of the expression is the value stored, which is not read back
 (§6.5.16p3). -/
 def vasgn (k : IntKind) (m : Mem) (p : Pointer) (v : SV) : Except UB (SV × Mem) := do
   let _ ← v.num
-  let m' ← vput dm k m p (v.conv dm k)
+  let m' ← vput dm σ k m p (v.conv dm k)
   pure (v.conv dm k, m')
 
 /-- As `vasgn`, for a volatile object of the pointer type `t` (§6.5.16.1p2): the bytes of
@@ -1278,10 +1285,10 @@ was read, without the byte (`SV.byte`): the implementation computes it from
 the new value. -/
 def vupd (k : IntKind) (aop : DataModel.ArithOp) (kr : IntKind) (post : Bool) (m : Mem) (p : Pointer)
     (y : SV) : Except UB (SV × Mem) := do
-  let (old, m1) ← vget dm k m p
+  let (old, m1) ← vget dm σ k m p
   let res ← arithE dm aop k kr old.toInt y.toInt
   let new := dm.convert k res
-  let m2 ← vput dm k m1 p (.int new)
+  let m2 ← vput dm σ k m1 p (.int new)
   pure (.int (if post then old.toInt else new), m2)
 
 /-- The integer kind of the value of an expression of the
@@ -1415,7 +1422,7 @@ def qvupd (stash : Option Pointer) (k : IntKind) (aop : DataModel.ArithOp) (kr :
   let m2 ← keepInt dm stash m1 y.toInt
   let (p, m3, fl) ← r1 m2
   qstore dm σ (.int k) true (fun m => pure (p, m, fl)) (fun m => pure (y, m, fr))
-    (fun m p y => vupd dm k aop kr post m p y) m3
+    (fun m p y => vupd dm σ k aop kr post m p y) m3
 
 /-- Whether an expression of the classification `c`, whose evaluation has
 an access to a volatile object if `b`, has one with its lvalue conversion
