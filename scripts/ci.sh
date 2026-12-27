@@ -5,6 +5,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+echo "== SPDX headers"
+missing="$(git ls-files '*.lean' '*.sh' | while read -r f; do
+  head -3 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' || echo "$f"
+done)"
+if [ -n "$missing" ]; then
+  echo "missing SPDX header in:"; echo "$missing"; exit 1
+fi
+
 echo "== the evaluator's copy of the semantics (scripts/gen-fast.py)"
 python3 scripts/gen-fast.py --check
 
@@ -52,14 +60,6 @@ if [ "${SAFECC_SKIP_BRIDGE:-}" = 1 ]; then
   echo "bridge  skip SAFECC_SKIP_BRIDGE=1 (CI builds the bridge in its own job)"
 else
   scripts/bridge.sh
-fi
-
-echo "== SPDX headers"
-missing="$(git ls-files '*.lean' '*.sh' | while read -r f; do
-  head -3 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception' || echo "$f"
-done)"
-if [ -n "$missing" ]; then
-  echo "missing SPDX header in:"; echo "$missing"; exit 1
 fi
 
 echo "== paper"
