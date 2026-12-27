@@ -46,6 +46,10 @@ and the limits found while writing this paper.
 
 \paragraph{Unproved parts of the compiler.}
 \begin{itemize}
+\item \emph{A known fault.} On RV32, \lean{--safe} cuts a 64-bit index of a pointer parameter to 32 bits before it checks
+  it: with two elements, the index $2^{32}+1$ reads the second one, where RV64 ends the program. The access stays inside the array. \lean{--profile}
+  says of such a program that the one with checks is not the one without them, so no theorem from the source covers it,
+  but the compiler takes it. The correction comes with the change of the driver that \cref{sec:wide} names.
 \item A few operations on floating types (item~2, \cref{sec:fp}).
 \item The preprocessor accepts every file that has a meaning (\lean{preprocess_iff}), up to three limits: 200 levels of
   \lean{\#include}, 4{,}000 of conditional groups, and 100 million steps for each text that is replaced. §5.2.4.1 asks for
