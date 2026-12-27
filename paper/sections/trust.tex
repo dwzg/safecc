@@ -131,6 +131,12 @@ script & Meta code, unverified. Each has planted faults that it must
   subnormal numbers, NaNs. It computes the results itself, in exact rational
   arithmetic, because the hosts differ in the format of \lean{long double}. A thirteenth
   generator writes macros, whose tokens are compared after preprocessing.
+\item \emph{The same target, another compiler} (\lean{scripts/difftest-gcc-riscv.sh}): the tests above compare with
+  compilers for the host, whose types have other sizes. Here GCC~14.2 for RISC-V compiles the programs for RV64 and RV32
+  as well, in three ways, with and without registers for floating types, and all run under the same emulator. Two generators
+  aim at what depends on the target: conversions, calls, types and layout. The largest run, on 2026-12-27, had
+  3{,}162 programs and 15{,}810 executables, with no difference. In an earlier batch 18 of 1{,}500 programs had undefined behaviour by a mistake of
+  the generator; our interpreter named it in all of them, and the three versions of GCC disagreed in 14.
 \item \emph{Differential tests of layout} (\lean{scripts/difftest-static.sh}):
   sizes, alignments and offsets against clang for both targets.
 \item \emph{Bare-metal runs}: the programs of \lean{tests/Device} write
