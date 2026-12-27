@@ -260,6 +260,35 @@ def narrow (src : String) : Bool :=
 #guard !narrow "int main(void) { return 1LL != 2; }"
 #guard !narrow "int f(long long x) { return 0; } int main(void) { return 0; }"
 
+/-! ## The safe profile
+
+What the theorems `Safe.compileSafe_wide` and `Safe.compileBounded_wide` ask of a program, by computation. The check is
+asked of the core program with the empty functions in front, not of the lowered one. -/
+
+/-- Whether the lowering changes the program, and all hypotheses about it hold. -/
+def profile (src : String) : Bool :=
+  let T := Target.rv32
+  match core src with
+  | .error _ => false
+  | .ok p =>
+    let low := Wide.lowered .ilp32 true p
+    let q := Wide.withAdded T p true
+    Wide.changes T p && Wide.okProg .ilp32 p && p.composites.all (·.tag != Wide.tag) &&
+      decide (low.funs.map (·.name)).Nodup && (Safe.check T q).isOk &&
+      match Compiler.compileChecked T low with
+      | .ok o =>
+        let U := Wide.userPlatform T p (Compiler.Stk.stackPlatform o.pf o.top) true
+        (startProgram T low U).isOk && Safe.bounded T q U o.top
+      | .error _ => false
+
+#guard profile "int main(void) { long long x = 5; x = x * 3; return (int)(x / 2); }"
+#guard profile "static unsigned long long s = 3; static unsigned long long f(unsigned long long p) { return p + 1; } int main(void) {
+  s <<= 4; s = f(s); return (int)s; }"
+-- the hypotheses can fail: an uninitialized object, a function that calls itself (no bound), a volatile object
+#guard !profile "int main(void) { long long x; return (int)x; }"
+#guard !profile "static long long f(long long x) { return x > 0 ? f(x - 1) : 0; } int main(void) { return (int)f(3); }"
+#guard !profile "volatile long long v; int main(void) { return (int)v; }"
+
 /-! ## Refused -/
 
 #guard rejects "int __safecc_ll_add(int x) { return x; } int main(void) { return __safecc_ll_add(1); }"

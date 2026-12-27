@@ -42,6 +42,23 @@ def userPlatform (t : Target) (p : Program) (pf : Platform) (chk : Bool := false
     | none => { pf with floor := 2 ^ t.xlen }
   else pf
 
+/-- A program `prog` that the target takes for `p`: `p` itself if there is nothing to change, and otherwise the lowered
+one, whose names and tags do not clash. -/
+def LowerOk (t : Target) (chk : Bool) (p prog : Program) : Prop :=
+  (changes t p = false ∧ prog = p) ∨
+  (changes t p = true ∧ prog = lowered t.dataModel chk p ∧ (∀ d ∈ p.composites, d.tag ≠ tag) ∧
+    ((lowered t.dataModel chk p).funs.map (·.name)).Nodup)
+
+/-- The devices are the same. -/
+theorem userPlatform_inDevice (t : Target) (p : Program) (pf : Platform) (chk : Bool) (a s : Nat) :
+    inDevice (userPlatform t p pf chk) a s = inDevice pf a s := by
+  unfold userPlatform
+  split
+  · split
+    · split <;> rfl
+    · rfl
+  · rfl
+
 theorem target_narrow : ∀ t ∈ Target.all, t.xlen < 64 → t.dataModel = .ilp32 ∧ t.xlen = 32 := by
   decide +kernel
 

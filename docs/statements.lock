@@ -3832,6 +3832,109 @@ type:
                                       tr0)
                                     (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0))))))
 
+## safecc.Safe.compileSafe_wide
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: d4bcd3d0fb610db43cf681404a9314a55bb5a760e547816897fafa0ed712dc1d
+type:
+    ∀ {t : safecc.Target} {p prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {q : safecc.C.Pointer} {img : safecc.Rv.Elf.Image}
+      {s : safecc.Rv.State} {dev : Nat → Nat → Bool},
+      List.instMembership.mem safecc.Target.all t →
+        safecc.Front.Wide.LowerOk t Bool.true p prog →
+          (Eq (safecc.Front.Wide.changes t p) Bool.true → Eq (safecc.Front.Wide.okProg t.dataModel p) Bool.true) →
+            Eq (safecc.Safe.check t (safecc.Front.Wide.withAdded t p Bool.true) dev) (Except.ok Unit.unit) →
+              (∀ (a s : Nat), Eq (dev a s) Bool.true → Eq (safecc.C.Interp.inDevice o.pf a s) Bool.true) →
+                Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
+                  Eq
+                      (safecc.C.startProgram t prog
+                        (safecc.Front.Wide.userPlatform t p (safecc.Compiler.Stk.stackPlatform o.pf o.top) Bool.true))
+                      (Except.ok { fst := ctx, snd := { fst := m, snd := q } }) →
+                    Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+                      safecc.Compiler.EmitProof.Loads img s →
+                        Exists fun (ctx0 : safecc.C.Ctx safecc.C.Stmt) =>
+                          And
+                            (Eq
+                              (safecc.C.startProgram t (safecc.Front.Wide.withAdded t p Bool.true)
+                                (safecc.Front.Wide.userPlatform t p (safecc.Compiler.Stk.stackPlatform o.pf o.top)
+                                  Bool.true))
+                              (Except.ok { fst := ctx0, snd := { fst := m, snd := q } }))
+                            ((∀ (n : Nat),
+                                Ne ((safecc.Compiler.cChecked ctx0).run n (safecc.Front.Wide.mainCall q m))
+                                  (Except.error safecc.C.Fault.outOfMemory)) →
+                              let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o);
+                              And (L.Safe s)
+                                (And
+                                  (∀ (v : Int) (tr : List safecc.C.Event),
+                                    Iff (L.Terminates s v tr)
+                                      (Exists fun (tr0 : List safecc.C.Event) =>
+                                        And
+                                          ((safecc.Compiler.cChecked ctx0).Terminates (safecc.Front.Wide.mainCall q m) v
+                                            tr0)
+                                          (Eq (safecc.C.Interp.deviceEvents o.pf tr0) tr)))
+                                  (And
+                                    (Iff ((safecc.Compiler.cChecked ctx0).Diverges (safecc.Front.Wide.mainCall q m))
+                                      (L.Diverges s))
+                                    (∀ (tr : List safecc.C.Event),
+                                      Iff (L.Observes s tr)
+                                        (Exists fun (tr0 : List safecc.C.Event) =>
+                                          And
+                                            ((safecc.Compiler.cChecked ctx0).Observes (safecc.Front.Wide.mainCall q m) tr0)
+                                            (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0)))))))
+
+## safecc.Safe.compileBounded_wide
+kind: theorem
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 290afb546eefd3b65efa264e987927e624bde23ef73ba8fc0458cfb66668bca2
+type:
+    ∀ {t : safecc.Target} {p prog : safecc.C.Program} {ly : safecc.Compiler.Layout} {o : safecc.Compiler.Compiled}
+      {ctx : safecc.C.Ctx safecc.C.Stmt} {m : safecc.C.Mem} {q : safecc.C.Pointer} {img : safecc.Rv.Elf.Image}
+      {s : safecc.Rv.State} {dev : Nat → Nat → Bool},
+      List.instMembership.mem safecc.Target.all t →
+        safecc.Front.Wide.LowerOk t Bool.true p prog →
+          (Eq (safecc.Front.Wide.changes t p) Bool.true → Eq (safecc.Front.Wide.okProg t.dataModel p) Bool.true) →
+            Eq (safecc.Safe.check t (safecc.Front.Wide.withAdded t p Bool.true) dev) (Except.ok Unit.unit) →
+              (∀ (a s : Nat), Eq (dev a s) Bool.true → Eq (safecc.C.Interp.inDevice o.pf a s) Bool.true) →
+                Eq (safecc.Compiler.compileChecked t prog ly) (Except.ok o) →
+                  Eq
+                      (safecc.Safe.bounded t (safecc.Front.Wide.withAdded t p Bool.true)
+                        (safecc.Front.Wide.userPlatform t p (safecc.Compiler.Stk.stackPlatform o.pf o.top) Bool.true) o.top)
+                      Bool.true →
+                    Eq
+                        (safecc.C.startProgram t prog
+                          (safecc.Front.Wide.userPlatform t p (safecc.Compiler.Stk.stackPlatform o.pf o.top) Bool.true))
+                        (Except.ok { fst := ctx, snd := { fst := m, snd := q } }) →
+                      Eq (safecc.Rv.Elf.parse o.file) (Option.some img) →
+                        safecc.Compiler.EmitProof.Loads img s →
+                          Exists fun (ctx0 : safecc.C.Ctx safecc.C.Stmt) =>
+                            And
+                              (Eq
+                                (safecc.C.startProgram t (safecc.Front.Wide.withAdded t p Bool.true)
+                                  (safecc.Front.Wide.userPlatform t p (safecc.Compiler.Stk.stackPlatform o.pf o.top)
+                                    Bool.true))
+                                (Except.ok { fst := ctx0, snd := { fst := m, snd := q } }))
+                              (let L := safecc.Rv.eflts (safecc.Compiler.Compiled.cfg t o);
+                              And (L.Safe s)
+                                (And
+                                  (∀ (v : Int) (tr : List safecc.C.Event),
+                                    Iff (L.Terminates s v tr)
+                                      (Exists fun (tr0 : List safecc.C.Event) =>
+                                        And
+                                          ((safecc.Compiler.cChecked ctx0).Terminates (safecc.Front.Wide.mainCall q m) v
+                                            tr0)
+                                          (Eq (safecc.C.Interp.deviceEvents o.pf tr0) tr)))
+                                  (And
+                                    (Iff ((safecc.Compiler.cChecked ctx0).Diverges (safecc.Front.Wide.mainCall q m))
+                                      (L.Diverges s))
+                                    (∀ (tr : List safecc.C.Event),
+                                      Iff (L.Observes s tr)
+                                        (Exists fun (tr0 : List safecc.C.Event) =>
+                                          And
+                                            ((safecc.Compiler.cChecked ctx0).Observes (safecc.Front.Wide.mainCall q m) tr0)
+                                            (tr.IsPrefix (safecc.C.Interp.deviceEvents o.pf tr0)))))))
+
 ## safecc.Safe.checked_fault
 kind: theorem
 universes: []
@@ -5777,6 +5880,23 @@ body:
     fun (q : safecc.C.Pointer) (m : safecc.C.Mem) =>
       { fst := safecc.C.Machine.State.call safecc.C.mainType (safecc.C.Value.ptr q) List.nil List.nil, snd := m }
 
+## safecc.Front.Wide.LowerOk
+kind: def
+universes: []
+axioms: Classical.choice, Quot.sound, propext
+type-digest: 496114d9412a3aa81d29f2e0ddc9d7a841bf90689fed722653a2905364a5656e
+body-digest: 21fc3b1ef0f6be834d01b4eb7c4e3a79253e9b131c9aea55142916d1a2b1f854
+type:
+    safecc.Target → Bool → safecc.C.Program → safecc.C.Program → Prop
+body:
+    fun (t : safecc.Target) (chk : Bool) (p prog : safecc.C.Program) =>
+      Or (And (Eq (safecc.Front.Wide.changes t p) Bool.false) (Eq prog p))
+        (And (Eq (safecc.Front.Wide.changes t p) Bool.true)
+          (And (Eq prog (safecc.Front.Wide.lowered t.dataModel chk p))
+            (And (∀ (d : safecc.C.CompositeDef), List.instMembership.mem p.composites d → Ne d.tag safecc.Front.Wide.tag)
+              (List.map (fun (x : safecc.C.Fun safecc.C.Stmt) => x.name)
+                  (safecc.Front.Wide.lowered t.dataModel chk p).funs).Nodup)))
+
 ## safecc.Front.Wide.addedFuns
 kind: def
 universes: []
@@ -5806,12 +5926,16 @@ kind: def
 universes: []
 axioms: 
 type-digest: 4d6bdf73a3b544ec3ce8a19cedc46c0b9ccbe98a21b2420aa2822b5a9d26e462
-body-digest: 8e438082e79506b3f729d3a0e202dc24e36fc3cbc4aceaa688aef5c88e90a803
+body-digest: 48c47bb958e3c08e02b682bf03078662aba3b940dc1f11fa3e387e93f596e793
 type:
     safecc.C.FunDef → safecc.C.FunDef
 body:
     fun (g : safecc.C.FunDef) =>
-      { name := g.name, ret := safecc.Front.Wide.S, params := List.nil, body := safecc.C.Stmt.skip, counts := g.counts }
+      { name := g.name, ret := safecc.C.CType.void,
+        params :=
+          List.cons { fst := "x", snd := safecc.C.CType.pointer { } (safecc.C.CType.pointer { } safecc.Front.Wide.S) }
+            List.nil,
+        body := safecc.C.Stmt.skip, counts := g.counts }
 
 ## safecc.Front.Wide.memNeed
 kind: def

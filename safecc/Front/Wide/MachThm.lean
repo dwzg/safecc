@@ -125,6 +125,24 @@ theorem lowered_behaves {chk : Bool} {t : Target} (ht : t ∈ Target.all) {p : P
 
 theorem Behaves.refl {A : LTS} {a : A.S} (h : A.Safe a) : Behaves A A a a := ⟨h, fun _ _ => .rfl, .rfl, fun _ => .rfl⟩
 
+/-- `lowered_behaves` for any program that the target takes for `p`, changed or not. -/
+theorem LowerOk.behaves {chk : Bool} {t : Target} (ht : t ∈ Target.all) {p prog : Program} (h : LowerOk t chk p prog)
+    (hw : changes t p = true → okProg t.dataModel p = true) {pf : Platform} {top code : Nat} (hp : pf.place = .stack top code)
+    (htop : top ≤ 2 ^ t.xlen) (hdev : ∀ d ∈ pf.devices, 4096 ≤ d.1 ∧ (top ≤ d.1 ∨ d.1 + d.2 + 4096 ≤ pf.floor))
+    {ctx : Ctx Stmt} {m : Mem} {q : Pointer} (hs : startProgram t prog (userPlatform t p pf chk) = .ok (ctx, m, q)) :
+    ∃ ctx0 ctx1 m', startProgram t (withAdded t p chk) (userPlatform t p pf chk) = .ok (ctx0, m, q) ∧
+      startProgram t prog pf = .ok (ctx1, m', q) ∧
+      ((cLTS ctx0).Safe (mainCall q m) → Behaves (cLTS ctx0) (cLTS ctx1) (mainCall q m) (mainCall q m')) ∧
+      (chk = true → (cChecked ctx0).Safe (mainCall q m) →
+        Behaves (cChecked ctx0) (cChecked ctx1) (mainCall q m) (mainCall q m')) := by
+  rcases h with ⟨hc, rfl⟩ | ⟨hc, rfl, h1, h2⟩
+  · have e : withAdded t prog chk = prog := by simp [withAdded, addedFuns, hc, Fp.withFuns]
+    have e2 : userPlatform t prog pf chk = pf := by simp [userPlatform, hc]
+    rw [e2] at hs ⊢
+    rw [e]
+    exact ⟨ctx, ctx, m, hs, hs, .refl, fun _ => .refl⟩
+  · exact lowered_behaves ht hc (hw hc) h1 h2 hp htop hdev hs
+
 /-- **The program that the compiler takes behaves as the program**, on any target and with no condition on its run: `forTarget_room` for a
 program that need not end. For a program that the lowering does not change the two are the same. -/
 theorem forTarget_behaves {t : Target} (ht : t ∈ Target.all) {p p' : Program} (h : forTarget t p = .ok p')
@@ -134,14 +152,11 @@ theorem forTarget_behaves {t : Target} (ht : t ∈ Target.all) {p p' : Program} 
     ∃ ctx0 ctx1 m', startProgram t (withAdded t p) (userPlatform t p pf) = .ok (ctx0, m, q) ∧
       startProgram t p' pf = .ok (ctx1, m', q) ∧
       ((cLTS ctx0).Safe (mainCall q m) → Behaves (cLTS ctx0) (cLTS ctx1) (mainCall q m) (mainCall q m')) := by
-  rcases forTarget_cases ht h with ⟨hc, rfl⟩ | ⟨hc, hd, -, rfl, h1, h2, -⟩
-  · have e : withAdded t p' = p' := by simp [withAdded, addedFuns, hc, Fp.withFuns]
-    have e2 : userPlatform t p' pf = pf := by simp [userPlatform, hc]
-    rw [e2] at hs ⊢
-    rw [e]
-    exact ⟨ctx, ctx, m, hs, hs, .refl⟩
-  · rw [← hd] at h2 hs ⊢
-    obtain ⟨ctx0, ctx1, m', a1, a2, a3, -⟩ := lowered_behaves (chk := false) ht hc (hw hc) h1 h2 hp htop hdev hs
-    exact ⟨ctx0, ctx1, m', a1, a2, a3⟩
+  have hl : LowerOk t false p p' := by
+    rcases forTarget_cases ht h with ⟨hc, e⟩ | ⟨hc, hd, -, e, h1, h2, -⟩
+    · exact .inl ⟨hc, e⟩
+    · rw [← hd] at e h2; exact .inr ⟨hc, e, h1, h2⟩
+  obtain ⟨ctx0, ctx1, m', a1, a2, a3, -⟩ := hl.behaves ht hw hp htop hdev hs
+  exact ⟨ctx0, ctx1, m', a1, a2, a3⟩
 
 end safecc.Front.Wide

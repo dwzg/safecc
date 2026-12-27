@@ -120,7 +120,7 @@ theorem EnvR.lookup {f : AllocId → AllocId} {n : Nat} {x : Ident} : ∀ {env e
 /-- A function of the core program that only has the place of one of the
 lowering: no program calls it, since its type has the structure of the
 lowering in it. -/
-def Dummy (fd : FunDef) : Prop := fd.ret = S
+def Dummy (fd : FunDef) : Prop := tyOk fd.type = false
 
 /-- The context of the core program and that of the lowered one. `used` are
 the names of the functions of `Core.funs` that the lowered program calls,

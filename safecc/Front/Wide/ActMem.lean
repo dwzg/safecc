@@ -480,8 +480,8 @@ theorem enterFun_rel (hc : CtxR chk used gs ctx ctx') {fty : CType} (hfty : tyOk
   · -- no program calls a dummy
     exfalso
     unfold Dummy at hdum
-    rw [hfe, Fun.type, hdum] at hfty
-    simp [tyOk, S] at hfty
+    rw [hfe, hdum] at hfty
+    cases hfty
   refine ⟨hfe, hok, hcal, hgen, ?_⟩
   have hpar : fd.params.all (fun d => tyOk d.2 && objOk .ilp32 ctx.tenv d.2) = true := by
     simp only [okFn, Bool.and_eq_true] at hok; exact hok.1.1.2
